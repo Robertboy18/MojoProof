@@ -404,7 +404,9 @@ Its final grids (the reachable grids in which every thread has returned) agree o
   - `m` is closed for the arguments;
   - the three buffers are distinct blocks;
   - each is a live global buffer owned by all threads, of at least `n` elements, at addresses
-    that `al` divides; the inputs are read-only and the output is writable;
+    that `al` divides, a block other than 0 at a generic address other than 0 (an access at the
+    generic address 0 is undefined behavior, `Mem.check`); the inputs are read-only and the
+    output is writable;
   - the generic addresses of each buffer's first `n` elements do not wrap;
   - the inputs hold `x` and `y` row-major from offset 0;
   - `n ≤ N` and `n < 2 ^ 31`.
@@ -728,7 +730,8 @@ before it. Tests in MojoProofTest/SymCall.lean:
 
 `Sym.Grid.start_ok` gives `Grid.start`'s `.ok` for every program, kernel, launch, arguments,
 memory, address choice and oracle. Its premises are ones a caller checks:
-- `Func.check` passes;
+- `Func.check` passes, which asks among its checks that the module define a function of the
+  kernel's name with a body (`Module.defines`; the names are compared, not the bodies);
 - the launch passes `Func.checkLaunch`: as many arguments as parameters, and the block within the
   kernel's `nvvm.maxntid` or of its `nvvm.reqntid` shape, if it has one, as a string attribute
   or as `!nvvm.annotations` entries (`maxntidx` to `reqntidz`; `kernel` admitted, other keys
@@ -739,10 +742,15 @@ memory, address choice and oracle. Its premises are ones a caller checks:
 - every other parameter's attributes accept its argument on every memory;
 - the kernel has a body;
 - every `byval` copy has a placement (`Func.byvalPlaced`): its type has no padding
-  (`Layout.dense`), and some aligned address `x` in address space 0 is `placed`, that is
+  (`Layout.dense`: no byte between or after fields, and no bit of an integer whose width is not
+  a multiple of 8, such as `i1`, alone or in an array, vector or struct), and some aligned address `x` in address space 0 is `placed`, that is
   nonzero, with `x + size < 2 ^ w` (no wrap, the address one past the end included) and
   `size < 2 ^ (w - 1)` for `w`-bit pointers (the index width); `launchArgs` refuses every other
-  copy, and moves an address choice outside these rules to the lowest placed one (`place`).
+  copy, and moves an address choice outside these rules to the lowest placed one (`place`). The
+  same `place` gives every shared array its addresses (`shared`: the generic one nonzero, the one
+  in space 3 any placed one, 0 included) and every `alloca` (`exec`: the generic one nonzero, and
+  the one in its own space nonzero when that space is 0); an alignment of 0 is the type's ABI
+  alignment (`Layout.alignOf`).
 
 Its invariant is `Mem.FreeAbove` (`Mem.Closed.above`): on such a memory, every allocation of the
 start (`Mem.allocNext`) succeeds, whatever the address choice. Neither the address choice nor
@@ -916,7 +924,9 @@ choice and oracle, under the premises given.
   addresses up to `size` stay below `2 ^ w`. Each byte of a buffer that fits has an address with
   no wrap (`addr_buffer`, MojoProof/Sym/OblLemmas.lean). A `getelementptr inbounds` past the wrap is
   `poison`, so a kernel faults on a buffer that wraps; `Map2.Pre` requires its buffers to fit
-  (field `fits`).
+  (field `fits`). With a generic address other than 0 (`Mem.Buffer`), no byte of a buffer that
+  fits is at the generic address 0, so `addr_buffer` gives the address and its being other than
+  0, which `Mem.check_ok` needs.
 - **What a thread's frame holds at the start.** For every program, kernel, launch, arguments,
   memory, address choice and oracle:
   - `Grid.start_arg`: the register of parameter `i` of thread `k`'s frame holds what

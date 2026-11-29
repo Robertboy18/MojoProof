@@ -19,7 +19,12 @@ ones of `MojoProof.Sem.Op` lane by lane; lane `i` gets the oracle number `ch i` 
   partial sum reaches `2 ^ width` (so an index into a zero-sized type never makes it poison);
   under `inbounds` with a nonzero index, if the base offset or the offset after a partial sum lies
   outside `[0, size]` of the base's block (LangRef, "getelementptr": `trunc nsw`/`trunc nuw`,
-  `mul nsw`/`mul nuw`, `add nsw`/`add nuw`).
+  `mul nsw`/`mul nuw`, `add nsw`/`add nuw`). A base with no address (a pointer to no block, or
+  into a block of another non-generic space: `Mem.addr`) needs none when there is no flag or every
+  index is zero (LangRef: a GEP with all-zero indices is inbounds "even if the base pointer does
+  not point to an allocated object"), and gives the same result as a base with one; with
+  `inbounds`, a nonzero index and the base outside its block (a pointer to no block is outside
+  any), poison; otherwise unsupported.
 * A cast in a constant expression is one LangRef admits there (`CastOp.const`; LangRef, "Constant
   Expressions"); the others are unsupported. So evaluating an operand reads no oracle number.
 * Pointer comparisons and `ptrtoint` read addresses (`Mem.addr`); `addrspacecast` keeps the block
@@ -204,12 +209,14 @@ theorem floatLit_dec (t : FloatTy) (neg : Bool) (i f : String) (e : Int)
 width): each index with the byte offset it adds and whether it selects a struct field. The first
 index steps over `src`, each later one into the current type: array and vector elements by `i`
 times the allocation size, struct fields by field `n` at its offset, converted to the index width
-by `cv`; a struct index of another width than `i32` is refused (LangRef, "getelementptr",
+by `cv` (LangRef, "getelementptr": "If the currently indexed type is a struct type, the struct
+offset corresponding to the index is sign-extended or truncated to the pointer index type.
+Otherwise, the index itself is sign-extended or truncated"). A struct index of another width
+than `i32`, or not below the field count, is refused, never truncated (LangRef, "getelementptr",
 Arguments: "When indexing into a (optionally packed) structure, only i32 integer constants are
-allowed"; the importer refuses one that is not a constant, `Parser.gepStructOk`) (LangRef,
-"getelementptr": "If the currently indexed type is a struct type, the struct offset
-corresponding to the index is sign-extended or truncated to the pointer index type. Otherwise,
-the index itself is sign-extended or truncated"). -/
+allowed"); the importer, and `Func.check` for every function that runs, refuse one that is not
+an `i32` constant below the field count (`gepStructOk`), so in a run each struct index here is
+its field's number as written. -/
 def gepSteps (l : Layout) (cv : Int → Int) (src : Ty) :
     List (Int × Option Nat) → Except Fault (List (Int × Int × Bool))
   | [] => pure []
@@ -234,7 +241,20 @@ index values `idx` (scalars only). A struct index selects its field by its own v
 field's offset is converted to the index width (`gepSteps`); every other index is converted, and
 `nusw` and `nuw` check that conversion (LangRef: "If the type of an index is larger than the
 pointer index type, the truncation to the pointer index type preserves the signed value"), which
-a struct index does not undergo. -/
+a struct index does not undergo. With every index's own value zero the result is `p` itself
+(LangRef, "getelementptr": "a getelementptr with all-zero indices is always considered to be
+inbounds, even if the base pointer does not point to an allocated object", and it adds no
+offset), its offset as it is; otherwise the offset is `p`'s plus the indices', reduced into the
+signed range of the index width (`Int.bmod`), the pointer arithmetic of LangRef at that width (a
+struct index whose value the conversion would make 0, `i32 256` at an 8-bit index width, still
+selects its field and adds its offset). The checks of `nusw` (and `inbounds`, which implies it)
+and `nuw` that read no address are made whether `p` has an address or not, and give poison: a
+conversion that loses its index's value, a product of an index and its type's size or a running
+sum of the offsets outside the index width's signed (`nusw`) or unsigned (`nuw`) range. When `p`
+has no address (`Mem.addr`), the checks that read one are not made: with no flag, or every index
+zero, the result is the one a base with an address gets; with `inbounds`, a nonzero index and `p`
+outside its block (a pointer to no block is outside any), poison; otherwise the address's fault,
+which is unsupported. -/
 def gepPtr (l : Layout) (m : Mem) (fl : GepFlags) (src : Ty) (a : Nat) (p : Ptr)
     (idx : List Val) : Except Fault Val := do
   let iw := (l.ptr a).1
@@ -252,12 +272,17 @@ def gepPtr (l : Layout) (m : Mem) (fl : GepFlags) (src : Ty) (a : Nat) (p : Ptr)
   let steps ← gepSteps l (Int.bmod · (2 ^ iw)) src (ix.map (·.1))
   let terms := steps.map (·.2.1)
   let sums := (terms.scanl (· + ·) 0).tail
-  let ad : Int := (← m.addr l a p)
+  let outside := match m.block p with
+    | some b => (p.off :: sums.map (p.off + ·)).any fun o => o < 0 || o > b.size
+    | none => true
+  -- every index's own value is zero (a lossless conversion to 0)
+  let zero := ix.all fun x => x.1.1 == 0 && x.2.1
+  -- the result without the address's checks: `p` itself for all-zero indices
+  let q : Val := if zero then .ptr p
+    else .ptr ⟨p.block, Int.bmod (p.off + sums.getLastD 0) (2 ^ iw)⟩
   -- the converted indices (not a struct's) that lose their value
   let lossS := (ix.zip steps).any fun (x, st) => !st.2.2 && !x.2.1
   let lossU := (ix.zip steps).any fun (x, st) => !st.2.2 && !x.2.2
-  let badS := lossS || (terms ++ sums).any (outS iw) ||
-    sums.any fun s => ad + s < 0 || ad + s ≥ 2 ^ iw
   -- the unsigned reading (`nuw`): each index's value at the index width as an unsigned number
   -- and each struct offset so converted (the steps succeed, as the signed ones do: a struct
   -- index selects the same field in both)
@@ -267,15 +292,28 @@ def gepPtr (l : Layout) (m : Mem) (fl : GepFlags) (src : Ty) (a : Nat) (p : Ptr)
     | .ok us => us.map (·.2.1)
     | .error _ => [2 ^ iw]
   let usums := (uterms.scanl (· + ·) 0).tail
-  let badU := lossU || (uterms ++ usums).any (· ≥ 2 ^ iw) ||
-    usums.any fun s => ad + s ≥ 2 ^ iw
-  let outside := match m.block p with
-    | some b => (p.off :: sums.map (p.off + ·)).any fun o => o < 0 || o > b.size
-    | none => true
-  if (fl.nusw || fl.inbounds) && badS || fl.nuw && badU ||
-      fl.inbounds && steps.any (·.1 != 0) && outside then
-    return .poison
-  return .ptr ⟨p.block, Int.bmod (p.off + sums.getLastD 0) (2 ^ iw)⟩
+  -- the checks that read no address: conversions, products and running sums of the offsets
+  let badS₀ := lossS || (terms ++ sums).any (outS iw)
+  let badU₀ := lossU || (uterms ++ usums).any (· ≥ 2 ^ iw)
+  match m.addr l a p with
+  | .error e =>
+    -- the checks that read no address are made with or without an address
+    if (fl.nusw || fl.inbounds) && badS₀ || fl.nuw && badU₀ then return .poison
+    -- no address: without flags, or with every index zero, no check needs one (LangRef: a GEP
+    -- with all-zero indices is inbounds "even if the base pointer does not point to an allocated
+    -- object"); a nonzero `inbounds` step from outside a block is poison; else unsupported
+    if !(fl.inbounds || fl.nusw || fl.nuw) || zero then
+      return q
+    if fl.inbounds && steps.any (·.1 != 0) && outside then return .poison
+    throw e
+  | .ok x =>
+    let ad : Int := x
+    let badS := badS₀ || sums.any fun s => ad + s < 0 || ad + s ≥ 2 ^ iw
+    let badU := badU₀ || usums.any fun s => ad + s ≥ 2 ^ iw
+    if (fl.nusw || fl.inbounds) && badS || fl.nuw && badU ||
+        fl.inbounds && steps.any (·.1 != 0) && outside then
+      return .poison
+    return q
 
 /-- `getelementptr` on a base value: poison gives poison. -/
 def gep (l : Layout) (m : Mem) (fl : GepFlags) (src : Ty) (a : Nat) (idx : List Val) :

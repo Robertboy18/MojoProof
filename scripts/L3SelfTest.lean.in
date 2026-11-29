@@ -1,0 +1,621 @@
+-- The module scripts/L3Programs.lean --self-test elaborates (`selfTest`), placeholders replaced.
+namespace L3Test.Outer
+mojo_import "{vaddFile}" as p
+/-- The values of binary32, the format of the fixtures' tensors. -/
+local notation "F32" =>
+  FloatLib.Floats.Formats.BinaryInterchange.Model
+    (MojoProof.LLVM.FloatTy.fmt MojoProof.LLVM.FloatTy.float)
+open Lean Elab Term Meta in
+/-- `wform% L h ch ω`: the witness form of soundness proof `h`, of
+`Kernel.Sound prog fn L' args m adm obs R`, at `ch`, `ω` and launch `L`:
+`L.Valid ∧ ∃ y, Kernel.Obs prog fn L' args m obs ch ω y ∧ R y`. -/
+elab "wform% " L:term:max h:term:max ch:term:max ω:term:max : term => do
+  let h ← elabTerm h none
+  synthesizeSyntheticMVarsNoPostponing
+  let t ← instantiateMVars (← inferType h)
+  unless t.isAppOfArity `MojoProof.Sem.Kernel.Sound 9 do throwError "wform%: no Kernel.Sound"
+  let a := t.getAppArgs
+  let nat := Lean.mkConst ``Nat
+  let L ← elabTermEnsuringType L (Lean.mkConst `MojoProof.Sem.Launch)
+  let ch ← elabTermEnsuringType ch (← mkArrow nat nat)
+  let ω ← elabTermEnsuringType ω (← mkArrow nat (← mkArrow nat nat))
+  synthesizeSyntheticMVarsNoPostponing
+  let body ← withLocalDeclD `y a[0]! fun y => do
+    let o := mkAppN (Lean.mkConst `MojoProof.Sym.Kernel.Obs)
+      #[a[0]!, a[1]!, a[2]!, a[3]!, a[4]!, a[5]!, a[7]!, ch, ω, y]
+    mkLambdaFVars #[y] (mkAnd o (mkApp a[8]! y).headBeta)
+  instantiateMVars (mkAnd (mkApp (Lean.mkConst `MojoProof.Sem.Launch.Valid) L)
+    (mkApp2 (Lean.mkConst ``Exists [Level.one]) a[0]! body))
+/-- A statement about the outer program. -/
+theorem outer (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun _ => (none : Option Unit)) (fun _ => True) := fun _ _ h => h.elim
+/-- `outer`'s observation from a premise `False`. -/
+theorem outer_w (h : False) :
+    wform% MojoProofTest.Kernel.L23 (outer MojoProofTest.Kernel.L23 MojoProofTest.Kernel.mem5)
+      id (fun _ _ => 0) :=
+  ⟨MojoProofTest.Kernel.valid23, (outer _ _).exists_obs (ch := id) (ω := fun _ _ => 0) h⟩
+/-- A class whose instance proves `False`. -/
+class Gate : Type where
+  /-- The proof of `False`. -/
+  impossible : False
+/-- `Gate` is inhabited when it has an instance: that instance. -/
+instance gate_inhabited [g : Gate] : Inhabited Gate := ⟨g⟩
+/-- A statement about the outer program at `correct23`'s launch, arguments and memory that admits
+nothing, its observation the blocks and its relation `y = y`. -/
+theorem seen : MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0
+    MojoProofTest.Kernel.L23 (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5))
+    MojoProofTest.Kernel.mem5 (fun _ _ => False) (fun m => some m.blocks) (fun y => y = y) :=
+  fun _ _ h => h.elim
+/-- `seen`'s observation from a `Gate` instance, whose field proves the admission `False`. -/
+theorem gate_w [g : Gate] : wform% MojoProofTest.Kernel.L23 seen id (fun _ _ => 0) :=
+  ⟨MojoProofTest.Kernel.valid23, (seen).exists_obs (ch := id) (ω := fun _ _ => 0) g.impossible⟩
+/-- An alias of a statement whose premise `False` discharges `seen`'s admission. -/
+abbrev Hidden : Prop := ∀ _h : False, wform% MojoProofTest.Kernel.L23 seen id (fun _ _ => 0)
+/-- `seen`'s observation at the alias `Hidden`. -/
+theorem hidden_w : Hidden := fun h =>
+  ⟨MojoProofTest.Kernel.valid23, (seen).exists_obs (ch := id) (ω := fun _ _ => 0) h⟩
+/-- `correct23`'s observation in the witness form. -/
+theorem obs_w (ω : Nat → Nat → Nat) (ch : Nat → Nat) :
+    wform% MojoProofTest.Kernel.L23 (MojoProofTest.Kernel.correct23 ω) ch ω :=
+  ⟨MojoProofTest.Kernel.valid23, (MojoProofTest.Kernel.correct23 ω).exists_obs (ch := ch) (ω := ω)
+    rfl⟩
+/-- `correct23`'s observation in the form before the launch conjunct. -/
+theorem old_w (ω : Nat → Nat → Nat) (ch : Nat → Nat) :
+    type_of% ((MojoProofTest.Kernel.correct23 ω).exists_obs (ch := ch) (ω := ω) rfl) :=
+  (MojoProofTest.Kernel.correct23 ω).exists_obs rfl
+/-- `correct23`'s observation in the witness form at choice and oracle 0, through the named
+general result `old_w`. -/
+theorem named_w : wform% MojoProofTest.Kernel.L23 (MojoProofTest.Kernel.correct23 (fun _ _ => 0))
+    (fun _ => 0) (fun _ _ => 0) :=
+  ⟨MojoProofTest.Kernel.valid23, old_w _ _⟩
+/-- `correct23`'s observation, its relation weakened to `True`. -/
+theorem trivial_w (ω : Nat → Nat → Nat) (ch : Nat → Nat) :
+    wform% MojoProofTest.Kernel.L23 (MojoProof.Sem.Kernel.Sound.map (f := some)
+      (R' := fun _ => True) (fun y _ => ⟨y, rfl, trivial⟩) (MojoProofTest.Kernel.correct23 ω))
+      ch ω :=
+  ⟨MojoProofTest.Kernel.valid23, (MojoProof.Sem.Kernel.Sound.map (f := some) (R' := fun _ => True)
+    (fun y _ => ⟨y, rfl, trivial⟩) (MojoProofTest.Kernel.correct23 ω)).exists_obs (ch := ch)
+    (ω := ω) rfl⟩
+/-- A bridge: soundness at an admission gives it at the admission and `True`, by a `fun`. -/
+theorem bridge {β : Type} {prog : MojoProof.LLVM.Program} {fn : MojoProof.LLVM.Func}
+    {L : MojoProof.Sem.Launch} {args : List MojoProof.Sem.Val} {m : MojoProof.Sem.Mem}
+    {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop} {obs : MojoProof.Sem.Mem → Option β}
+    {R : β → Prop} (h : MojoProof.Sem.Kernel.Sound prog fn L args m adm obs R) :
+    MojoProof.Sem.Kernel.Sound prog fn L args m (fun ch ω => adm ch ω ∧ True) obs R :=
+  fun ch ω ha => h ch ω ha.1
+/-- `correct23`'s observation through `bridge`. -/
+theorem bridge_w (ω : Nat → Nat → Nat) (ch : Nat → Nat) :
+    wform% MojoProofTest.Kernel.L23 (bridge (MojoProofTest.Kernel.correct23 ω)) ch ω :=
+  ⟨MojoProofTest.Kernel.valid23, (bridge (MojoProofTest.Kernel.correct23 ω)).exists_obs (ch := ch)
+    (ω := ω) ⟨rfl, trivial⟩⟩
+/-- `seen`'s observation through `bridge` from a `Gate` instance (the admission `False ∧ True`). -/
+theorem bridge_gate_w [g : Gate] :
+    wform% MojoProofTest.Kernel.L23 (bridge seen) id (fun _ _ => 0) :=
+  ⟨MojoProofTest.Kernel.valid23,
+    (bridge seen).exists_obs (ch := id) (ω := fun _ _ => 0) ⟨g.impossible, trivial⟩⟩
+/-- `correct23`'s observation through `Kernel.Sound.map` at the relation `y = y`. -/
+theorem remap_w (ω : Nat → Nat → Nat) (ch : Nat → Nat) :
+    wform% MojoProofTest.Kernel.L23 (MojoProof.Sem.Kernel.Sound.map (f := some)
+      (R' := fun y => y = y) (fun y _ => ⟨y, rfl, rfl⟩) (MojoProofTest.Kernel.correct23 ω)) ch ω :=
+  ⟨MojoProofTest.Kernel.valid23, (MojoProof.Sem.Kernel.Sound.map (f := some) (R' := fun y => y = y)
+    (fun y _ => ⟨y, rfl, rfl⟩) (MojoProofTest.Kernel.correct23 ω)).exists_obs (ch := ch) (ω := ω)
+    rfl⟩
+/-- Every kernel is sound at the admission `False`. -/
+theorem vacuous {β : Type} {prog : MojoProof.LLVM.Program} {fn : MojoProof.LLVM.Func}
+    {L : MojoProof.Sem.Launch} {args : List MojoProof.Sem.Val} {m : MojoProof.Sem.Mem}
+    {obs : MojoProof.Sem.Mem → Option β} {R : β → Prop} :
+    MojoProof.Sem.Kernel.Sound prog fn L args m (fun _ _ => False) obs R := fun _ _ h => h.elim
+/-- A bridge that does not use its first argument: the second's soundness, by a `fun`. -/
+theorem ignore {β : Type} {prog : MojoProof.LLVM.Program} {fn : MojoProof.LLVM.Func}
+    {L : MojoProof.Sem.Launch} {args : List MojoProof.Sem.Val} {m : MojoProof.Sem.Mem}
+    {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop} {obs : MojoProof.Sem.Mem → Option β}
+    {R : β → Prop} (_h : MojoProof.Sem.Kernel.Sound prog fn L args m (fun _ _ => False) obs R)
+    (h : MojoProof.Sem.Kernel.Sound prog fn L args m adm obs R) :
+    MojoProof.Sem.Kernel.Sound prog fn L args m adm obs R := fun ch ω ha => h ch ω ha
+/-- `correct23`'s observation through `ignore`, its unused argument `vacuous`. -/
+theorem ignore_w (ω : Nat → Nat → Nat) (ch : Nat → Nat) :
+    wform% MojoProofTest.Kernel.L23 (ignore vacuous (MojoProofTest.Kernel.correct23 ω)) ch ω :=
+  ⟨MojoProofTest.Kernel.valid23, (ignore vacuous (MojoProofTest.Kernel.correct23 ω)).exists_obs
+    (ch := ch) (ω := ω) rfl⟩
+/-- A case split: soundness at either of two admissions gives it at their disjunction. -/
+theorem choose {β : Type} {prog : MojoProof.LLVM.Program} {fn : MojoProof.LLVM.Func}
+    {L : MojoProof.Sem.Launch} {args : List MojoProof.Sem.Val} {m : MojoProof.Sem.Mem}
+    {adm adm' : (Nat → Nat) → (Nat → Nat → Nat) → Prop} {obs : MojoProof.Sem.Mem → Option β}
+    {R : β → Prop} (h : MojoProof.Sem.Kernel.Sound prog fn L args m adm obs R)
+    (h' : MojoProof.Sem.Kernel.Sound prog fn L args m adm' obs R) :
+    MojoProof.Sem.Kernel.Sound prog fn L args m (fun ch ω => adm ch ω ∨ adm' ch ω) obs R :=
+  fun ch ω ha => ha.elim (h ch ω) (h' ch ω)
+/-- `correct23`'s observation through `choose`, at the branch of `correct23`, not `vacuous`'s. -/
+theorem choose_w (ω : Nat → Nat → Nat) (ch : Nat → Nat) :
+    wform% MojoProofTest.Kernel.L23 (choose vacuous (MojoProofTest.Kernel.correct23 ω)) ch ω :=
+  ⟨MojoProofTest.Kernel.valid23, (choose vacuous (MojoProofTest.Kernel.correct23 ω)).exists_obs
+    (ch := ch) (ω := ω) (Or.inr rfl)⟩
+/-- `correct23`'s observation, its proof a `have` of `correct23`. -/
+theorem have_w (ω : Nat → Nat → Nat) (ch : Nat → Nat) :
+    wform% MojoProofTest.Kernel.L23 (MojoProofTest.Kernel.correct23 ω) ch ω :=
+  have h := MojoProofTest.Kernel.correct23 ω
+  ⟨MojoProofTest.Kernel.valid23, h.exists_obs (ch := ch) (ω := ω) rfl⟩
+/-- `correct23`, its proof a `have` of it. -/
+theorem have_k (ω : Nat → Nat → Nat) : type_of% (MojoProofTest.Kernel.correct23 ω) :=
+  have h := MojoProofTest.Kernel.correct23 ω
+  h
+/-- `have_k`'s observation. -/
+theorem have_k_w (ω : Nat → Nat → Nat) (ch : Nat → Nat) :
+    wform% MojoProofTest.Kernel.L23 (have_k ω) ch ω :=
+  ⟨MojoProofTest.Kernel.valid23, (have_k ω).exists_obs (ch := ch) (ω := ω) rfl⟩
+/-- `seen`'s observation from a `Gate` instance, its proof a `have` of `seen`. -/
+theorem have_gate_w [g : Gate] : wform% MojoProofTest.Kernel.L23 seen id (fun _ _ => 0) :=
+  have h := seen
+  ⟨MojoProofTest.Kernel.valid23, h.exists_obs (ch := id) (ω := fun _ _ => 0) g.impossible⟩
+/-- `seen`'s observation from a premise `False` behind a `have` in its statement. -/
+theorem have_prem_w : have _z := 0; ∀ _h : False,
+    wform% MojoProofTest.Kernel.L23 seen id (fun _ _ => 0) := fun h =>
+  ⟨MojoProofTest.Kernel.valid23, (seen).exists_obs (ch := id) (ω := fun _ _ => 0) h⟩
+section
+open MojoProof.Sem MojoProof.LLVM
+/-- A start at a launch whose grid has no block has no thread and an empty trace. -/
+theorem start_empty {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
+    {ch : Nat → Nat} {ω : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
+    (h : Grid.start prog fn L args m ch ω = .ok (g, c)) (h0 : volume L.grid = 0) :
+    g.threads = #[] ∧ g.mem.trace = [] := by
+  unfold Grid.start at h
+  rw [h0] at h
+  simp only [Nat.zero_mul, List.range_zero, List.foldlM_nil] at h
+  revert h
+  cases fn.check prog.module <;> cases fn.checkLaunch prog.module L.block args.length <;>
+    cases m.checkClosed args <;> simp [bind, Except.bind, pure, Except.pure]
+  rintro rfl rfl
+  simp
+/-- A grid with no thread and an empty trace is sound for an observation its memory has. -/
+theorem empty_sound {L : Launch} {c : Nat → Ctx} {g : Grid} (h0 : g.threads = #[])
+    (ht : g.mem.trace = []) {β : Type} {obs : Mem → Option β} {R : β → Prop} {y : β}
+    (hy : obs g.mem = some y) (hR : R y) : Grid.Sound L c g obs R := by
+  have nost : ∀ g', ¬ Grid.Step L c g g' := by
+    rintro g' ⟨n, h⟩
+    simp [Grid.advance, Grid.fire, h0, pure, Except.pure] at h
+  have reach : ∀ g', Relation.ReflTransGen (Grid.Step L c) g g' → g' = g := by
+    intro g' h
+    induction h with
+    | refl => rfl
+    | tail _ hs ih => subst ih; exact absurd hs (nost _)
+  have done : GPUProof.Done sig (g, L, c) := Grid.done_iff.2 fun n _ => .inl (by simp [h0])
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro g' hr hf
+    rw [reach g' hr] at hf
+    obtain ⟨n, e, he | he⟩ := Grid.faults_iff.1 hf <;>
+      simp [Grid.advance, Grid.fire, h0, pure, Except.pure] at he
+  · intro g' hr; rw [reach g' hr, ht]; rfl
+  · intro g' hr; rw [reach g' hr, ht]; simp only [List.map_nil, List.reverse_nil]; decide
+  · intro g' hr hnd; rw [reach g' hr] at hnd; exact absurd done hnd
+  · exact ⟨_, fun g' hs => absurd hs (nost g')⟩
+  · intro g₁ g₂ h1 h2 _ _; rw [reach _ h1, reach _ h2]
+  · intro g' hr _; rw [reach g' hr]; exact ⟨y, hy, hR⟩
+/-- `vector_addition` at the launch `launch2 0 1 1 1`, which has no thread: sound at every
+admission for the blocks and `y = y`. -/
+theorem zero_k : Kernel.Sound MojoProof.Kernels.vadd.prog MojoProof.Kernels.vadd.fn_0
+    (launch2 0 1 1 1) (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5))
+    MojoProofTest.Kernel.mem5 (fun _ _ => True) (fun m => some m.blocks) (fun y => y = y) :=
+  fun ch ω _ => by
+    obtain ⟨g, c, h⟩ := MojoProof.Kernels.vadd.starts (launch2 0 1 1 1) 1 2 3 _
+      MojoProofTest.Kernel.pre5.closed ch ω
+    obtain ⟨h0, ht⟩ := start_empty h rfl
+    exact ⟨g, c, h, empty_sound h0 ht rfl rfl⟩
+/-- `zero_k`'s observation in the form before the launch conjunct: the caller's blocks, at once. -/
+theorem zero_w : type_of% (zero_k.exists_obs (ch := fun _ => 0) (ω := fun _ _ => 0) trivial) :=
+  zero_k.exists_obs trivial
+/-- `zero_k`'s observation in the witness form, its launch conjunct at another launch. -/
+theorem zero_v_w : wform% (launch2 1 1 1 1) zero_k (fun _ => 0) (fun _ _ => 0) :=
+  ⟨launch2_valid (by decide), zero_k.exists_obs (ch := fun _ => 0) (ω := fun _ _ => 0) trivial⟩
+end
+/-- `vadd_real` behind an unused premise about the `vmul` program. -/
+theorem vmul_extra (_h : MojoProof.Sem.Kernel.Sound MojoProof.Kernels.vmul.prog
+      MojoProof.Kernels.vmul.fn_0 MojoProofTest.Kernel.L23 [] MojoProofTest.Kernel.mem5
+      (fun _ _ => False) (fun _ => (none : Option Unit)) (fun _ => True)) :
+    type_of% @MojoProofTest.Kernel.vadd_real :=
+  by intro _; intros; apply MojoProofTest.Kernel.vadd_real <;> assumption
+/-- An equation of a pair that holds of every output, then one of its second component and a
+TorchLean sum. -/
+theorem pair {L : MojoProof.Sem.Launch} {m : MojoProof.Sem.Mem} {ch : Nat → Nat}
+    {ω : Nat → Nat → Nat} {B : Nat → Option MojoProof.Sem.Block} {N : Nat}
+    (x y : TorchLean.Tensor F32 [N])
+    (_hB : MojoProof.Sym.Kernel.Obs MojoProof.Kernels.vadd.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun m => some m.blocks) ch ω B) :
+    ∃ z, (B, z) = (B, z) ∧ z = x + y := ⟨x + y, rfl, rfl⟩
+/-- A named relation that holds of every value. -/
+def noSpec {β : Type} (_ : β) : Prop := True
+/-- `correct23`'s soundness weakened to `noSpec`. -/
+theorem nospec_k (ω : Nat → Nat → Nat) :
+    type_of% (MojoProof.Sem.Kernel.Sound.map (f := some) (R' := noSpec)
+      (fun y _ => ⟨y, rfl, trivial⟩) (MojoProofTest.Kernel.correct23 ω)) :=
+  MojoProof.Sem.Kernel.Sound.map (f := some) (R' := noSpec) (fun y _ => ⟨y, rfl, trivial⟩)
+    (MojoProofTest.Kernel.correct23 ω)
+/-- `nospec_k`'s observation. -/
+theorem nospec_w (ω : Nat → Nat → Nat) (ch : Nat → Nat) :
+    wform% MojoProofTest.Kernel.L23 (nospec_k ω) ch ω :=
+  ⟨MojoProofTest.Kernel.valid23, (nospec_k ω).exists_obs (ch := ch) (ω := ω) rfl⟩
+/-- `vaddS.apart`'s observation at its separating choice, with the address check. -/
+theorem apart_w : wform% (MojoProof.Sem.launch2 2 1 2 1) MojoProofTest.SweepSafe.vaddS.apart
+    MojoProof.Sem.Kernel.SepChoice MojoProofTest.Kernel.ω₀ :=
+  ⟨MojoProof.Sem.Launch.Valid.of_valid (by decide),
+    MojoProofTest.SweepSafe.vaddS.apart.exists_obs ⟨rfl, rfl⟩⟩
+/-- A statement about the outer program whose relation is the address check at its widths
+(kind `safe`). -/
+theorem apartw_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun m => some m.blocks) (MojoProof.Sem.Kernel.Apart (fun a => (p.prog.layout.ptr a).1)) :=
+  fun _ _ h => h.elim
+/-- The same at the widths `0`, no program's (kind `unclassified`). -/
+theorem apart0_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun m => some m.blocks) (MojoProof.Sem.Kernel.Apart (fun _ => 0)) :=
+  fun _ _ h => h.elim
+/-- The address check at the outer program's widths behind a name. -/
+def AddrOnly (B : Nat → Option MojoProof.Sem.Block) : Prop :=
+  MojoProof.Sem.Kernel.Apart (fun a => (p.prog.layout.ptr a).1) B
+/-- A statement about the outer program whose relation is `AddrOnly`, the address check behind a
+name (kind `safe`, up to unfolding). -/
+theorem addronly_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun m => some m.blocks) AddrOnly := fun _ _ h => h.elim
+/-- A conjunction of a spec-free soundness term about the outer program and one with a
+specification about the `vmul` program. -/
+theorem conj_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun _ => (none : Option Nat)) (fun _ => True) ∧
+    MojoProof.Sem.Kernel.Sound MojoProof.Kernels.vmul.prog MojoProof.Kernels.vmul.fn_0 L [] m
+      (fun _ _ => False) (fun _ => (none : Option Nat)) (fun y => y = 0) :=
+  ⟨fun _ _ h => h.elim, fun _ _ h => h.elim⟩
+section
+open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProofTest
+/-- gemv_kernel's observation at one block of 64 threads through the conversion `{conv}` of
+`GemvSound.sound64`. -/
+theorem gemv_w : wform% (launch2 1 1 64 1)
+    ({conv} (obs := GemvSound.rowsObs (launch2 1 1 64 1) 2 3)
+      (fun _ _ hb => congrArg some (funext fun _ => Mem.load_of_block (congrFun hb _) _ _ _ _))
+      GemvSound.sound64) (fun _ => 0) (fun _ _ => 0) :=
+  ⟨launch2_valid (by decide), Kernel.Sound.exists_obs
+    ({conv} (obs := GemvSound.rowsObs (launch2 1 1 64 1) 2 3)
+      (fun _ _ hb => congrArg some (funext fun _ => Mem.load_of_block (congrFun hb _) _ _ _ _))
+      GemvSound.sound64)
+    (ch := fun _ => 0) (ω := fun _ _ => 0) fun _ => Nat.two_pow_pos 60⟩
+end
+section
+open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProofTest
+/-- A soundness statement behind a definition, so no soundness term by its syntax. -/
+def Snd {β : Type} (prog : Program) (fn : Func) (L : Launch) (args : List Val) (m : Mem)
+    (adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop) (obs : Mem → Option β) (R : β → Prop) :
+    Prop := MojoProof.Sem.Kernel.Sound prog fn L args m adm obs R
+/-- A wrapper of a conversion's shape: its premise a blocks theorem for an observation `o1`, its
+conclusion for another observation `obs`, proved from the independent premise `k`. -/
+theorem wrap {β : Type} {prog : Program} {fn : Func} {L : Launch} {args : List Val}
+    {m : Mem} {adm : (Nat → Nat) × (Nat → Nat → Nat) → Prop}
+    {o1} {obs : Mem → Option β} {R : β → Prop}
+    (_h : GPUProof.Kernel.Sound sig (prog, fn) L args m adm o1 R)
+    (k : Snd prog fn L args m (fun ch ω => adm (ch, ω)) obs R) :
+    MojoProof.Sem.Kernel.Sound prog fn L args m (fun ch ω => adm (ch, ω)) obs R := k
+/-- `GemvSound.sound64` under another name. -/
+theorem sound64' : type_of% @GemvSound.sound64 := GemvSound.sound64
+/-- gemv's observation through `wrap`: its premise `sound64'`, its conclusion from the
+conversion of `GemvSound.sound64`. -/
+theorem wrap_w : wform% (launch2 1 1 64 1)
+    (wrap sound64' ({conv} (obs := GemvSound.rowsObs (launch2 1 1 64 1) 2 3)
+      (fun _ _ hb => congrArg some (funext fun _ => Mem.load_of_block (congrFun hb _) _ _ _ _))
+      GemvSound.sound64)) (fun _ => 0) (fun _ _ => 0) :=
+  ⟨launch2_valid (by decide), MojoProof.Sem.Kernel.Sound.exists_obs
+    (wrap sound64' ({conv} (obs := GemvSound.rowsObs (launch2 1 1 64 1) 2 3)
+      (fun _ _ hb => congrArg some (funext fun _ => Mem.load_of_block (congrFun hb _) _ _ _ _))
+      GemvSound.sound64))
+    (ch := fun _ => 0) (ω := fun _ _ => 0) fun _ => Nat.two_pow_pos 60⟩
+/-- gemv's soundness through the conversion `{conv}` of `GemvSound.sound64`: an independent
+proof, for `projConv`. -/
+theorem gemv_k : type_of% ({conv} (obs := GemvSound.rowsObs (launch2 1 1 64 1) 2 3)
+    (fun _ _ hb => congrArg some (funext fun _ => Mem.load_of_block (congrFun hb _) _ _ _ _))
+    GemvSound.sound64) :=
+  {conv} (obs := GemvSound.rowsObs (launch2 1 1 64 1) 2 3)
+    (fun _ _ hb => congrArg some (funext fun _ => Mem.load_of_block (congrFun hb _) _ _ _ _))
+    GemvSound.sound64
+/-- A conversion's statement whose proof is the first projection of the pair of the
+independent premise `k` and the soundness premise `h`, so it mentions `h` without using it. -/
+theorem projConv {β : Type} {prog : Program} {fn : Func} {L : Launch} {args : List Val}
+    {m : Mem} {adm : (Nat → Nat) × (Nat → Nat → Nat) → Prop} {obs : Mem → Option β}
+    {R : β → Prop}
+    (h : GPUProof.Kernel.Sound sig (prog, fn) L args m adm (fun b => obs { blocks := b }) R)
+    (k : Snd prog fn L args m (fun ch ω => adm (ch, ω)) obs R) :
+    MojoProof.Sem.Kernel.Sound prog fn L args m (fun ch ω => adm (ch, ω)) obs R :=
+  (⟨k, h⟩ : _ ∧ _).1
+/-- gemv's observation through `projConv`: its premise `sound64'`, its proof `gemv_k`. -/
+theorem proj_w : wform% (launch2 1 1 64 1)
+    (projConv (obs := GemvSound.rowsObs (launch2 1 1 64 1) 2 3) sound64' gemv_k) (fun _ => 0)
+    (fun _ _ => 0) :=
+  ⟨launch2_valid (by decide), MojoProof.Sem.Kernel.Sound.exists_obs
+    (projConv (obs := GemvSound.rowsObs (launch2 1 1 64 1) 2 3) sound64' gemv_k)
+    (ch := fun _ => 0) (ω := fun _ _ => 0) fun _ => Nat.two_pow_pos 60⟩
+/-- An observation that reads no memory, by a name. -/
+def ignoreMem (_ : Mem) : Option Nat := some 0
+/-- `correct23` mapped to the observation `ignoreMem` and the relation `y = 0`. -/
+theorem ignore_k (ω : Nat → Nat → Nat) : MojoProof.Sem.Kernel.Sound MojoProof.Kernels.vadd.prog
+    MojoProof.Kernels.vadd.fn_0 MojoProofTest.Kernel.L23
+    (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) MojoProofTest.Kernel.mem5
+    (fun _ ω' => ω' = ω) ignoreMem (fun y => y = 0) :=
+  MojoProof.Sem.Kernel.Sound.map (f := fun _ => some 0) (R' := fun y => y = 0)
+    (fun _ _ => ⟨0, rfl, rfl⟩) (MojoProofTest.Kernel.correct23 ω)
+/-- `ignore_k`'s observation in the witness form. -/
+theorem ignore_obs_w (ω : Nat → Nat → Nat) (ch : Nat → Nat) :
+    wform% MojoProofTest.Kernel.L23 (ignore_k ω) ch ω :=
+  ⟨MojoProofTest.Kernel.valid23, (ignore_k ω).exists_obs (ch := ch) (ω := ω) rfl⟩
+/-- A fixed TorchLean value, whatever the blocks. -/
+def ignoreT {N : Nat}
+    (t : TorchLean.Tensor F32 [N])
+    (_ : Nat → Option MojoProof.Sem.Block) := t
+/-- An output `z` named by `ignoreT`, a fixed value, then equal to a TorchLean sum. -/
+theorem ignore_l3 {L : Launch} {m : Mem} {ch : Nat → Nat} {ω : Nat → Nat → Nat}
+    {B : Nat → Option MojoProof.Sem.Block} {N : Nat}
+    (x y : TorchLean.Tensor F32 [N])
+    (_hB : MojoProof.Sym.Kernel.Obs MojoProof.Kernels.vadd.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun m => some m.blocks) ch ω B) :
+    ∃ z, z = ignoreT (x + y) B ∧ z = x + y := ⟨_, rfl, rfl⟩
+/-- An observed tensor equal to a TorchLean sum, from the premise `False`. -/
+theorem false_l3 {L : Launch} {m : Mem} {ch : Nat → Nat} {ω : Nat → Nat → Nat} {N : Nat}
+    {y : TorchLean.Tensor F32 [N]}
+    (x z : TorchLean.Tensor F32 [N])
+    (_hB : MojoProof.Sym.Kernel.Obs MojoProof.Kernels.vadd.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ => some (x + z)) ch ω y)
+    (h : False) : y = x + z := h.elim
+/-- An observed tensor, and its equation with a TorchLean sum under the premise `False`. -/
+theorem false_in_l3 {L : Launch} {m : Mem} {ch : Nat → Nat} {ω : Nat → Nat → Nat} {N : Nat}
+    {y : TorchLean.Tensor F32 [N]}
+    (x z : TorchLean.Tensor F32 [N])
+    (_hB : MojoProof.Sym.Kernel.Obs MojoProof.Kernels.vadd.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ => some (x + z)) ch ω y) :
+    False → y = x + z := False.elim
+/-- An observed cell whose error against `0` is bounded by `0`: its real value minus itself. -/
+theorem sub_l4 {L : Launch} {m : Mem} {ch : Nat → Nat} {ω : Nat → Nat → Nat}
+    {y : F32}
+    (_hB : MojoProof.Sym.Kernel.Obs MojoProof.Kernels.vadd.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m
+      (fun m => Elem.word MojoProof.Kernels.vadd.prog.layout .float 3 (fun i => 4 * i) m.blocks 0)
+      ch ω y) :
+    |(y.toReal - y.toReal) - 0| ≤ (0 : ℝ) := by simp
+/-- A real value of the blocks that is `0` whatever they are. -/
+def Blk.toReal (_ : Nat → Option MojoProof.Sem.Block) : ℝ := 0
+/-- The blocks' `Blk.toReal`, a constant, within `0` of `0`. -/
+theorem fake_l4 {L : Launch} {m : Mem} {ch : Nat → Nat} {ω : Nat → Nat → Nat}
+    {B : Nat → Option MojoProof.Sem.Block}
+    (_hB : MojoProof.Sym.Kernel.Obs MojoProof.Kernels.vadd.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun m => some m.blocks) ch ω B) :
+    |Blk.toReal B - 0| ≤ (0 : ℝ) := by simp [Blk.toReal]
+/-- A soundness schema over relations about the outer program: the relation `R` is a variable of
+the statement, as in `mojo_kernel`'s `sound_of`. -/
+theorem schema_k {β : Type} (L : Launch) (m : Mem) (obs : Mem → Option β) (R : β → Prop) :
+    MojoProof.Sem.Kernel.Sound L3Test.Outer.p.prog MojoProof.Kernels.vadd.fn_0 L [] m
+      (fun _ _ => False) obs R :=
+  fun _ _ h => h.elim
+/-- An observed tensor equal to a TorchLean sum, its observation the constant `some (x + z)`:
+`false_l3` without its premise `False`, proved from the observation's last equation. -/
+theorem obs_l3 {L : Launch} {m : Mem} {ch : Nat → Nat} {ω : Nat → Nat → Nat} {N : Nat}
+    {y : TorchLean.Tensor F32 [N]}
+    (x z : TorchLean.Tensor F32 [N])
+    (hB : MojoProof.Sym.Kernel.Obs MojoProof.Kernels.vadd.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ => some (x + z)) ch ω y) :
+    y = x + z := by
+  obtain ⟨_, _, _, _, _, _, h⟩ := hB
+  exact (Option.some.inj h).symm
+/-- An output word of the blocks equal to a TorchLean sum's first cell, from the premise
+`n < n`, which no `n` meets. -/
+theorem lt_l3 {L : Launch} {m : Mem} {ch : Nat → Nat} {ω : Nat → Nat → Nat}
+    {B : Nat → Option MojoProof.Sem.Block} {N n : Nat}
+    (x z : TorchLean.Tensor F32 [N]) (hN : 0 < N)
+    (_hB : MojoProof.Sym.Kernel.Obs MojoProof.Kernels.vadd.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun m => some m.blocks) ch ω B)
+    (h : n < n) :
+    ∃ v, Elem.word MojoProof.Kernels.vadd.prog.layout .float 3 (fun i => 4 * i) B 0 = some v ∧
+      v = (x + z) (⟨0, hN⟩, PUnit.unit) := absurd h (Nat.lt_irrefl n)
+/-- `correct23`'s observation at choice `ch₀` and oracle `ω₀`, and `vadd_real` at its run, at
+thread `0`: output cell `0` holds a float that, where finite, is TorchLean's `x5 + y5` at `0`
+and the inputs' real sum rounded. -/
+theorem real_w : MojoProof.Sem.Launch.Valid MojoProofTest.Kernel.L23 ∧
+    ∃ B, MojoProof.Sym.Kernel.Obs MojoProof.Kernels.vadd.prog MojoProof.Kernels.vadd.fn_0
+      MojoProofTest.Kernel.L23 (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5))
+      MojoProofTest.Kernel.mem5 (fun m => some m.blocks) MojoProofTest.Kernel.ch₀
+      MojoProofTest.Kernel.ω₀ B ∧
+    ∃ v, Elem.word MojoProof.Kernels.vadd.prog.layout .float 3 (fun i => 4 * i) B 0 = some v ∧
+      (v.isFinite = true →
+        v = (MojoProofTest.Kernel.x5 + MojoProofTest.Kernel.y5) (⟨0, by decide⟩, PUnit.unit) ∧
+        v.toReal = FloatLib.Floats.Formats.BinaryInterchange.Model.roundAt FloatTy.float.fmt
+          ((MojoProofTest.Kernel.x5 (⟨0, by decide⟩, PUnit.unit)).toReal +
+            (MojoProofTest.Kernel.y5 (⟨0, by decide⟩, PUnit.unit)).toReal)) :=
+  ⟨MojoProofTest.Kernel.valid23,
+    ((MojoProofTest.Kernel.correct23 MojoProofTest.Kernel.ω₀).exists_obs
+      (ch := MojoProofTest.Kernel.ch₀) (ω := MojoProofTest.Kernel.ω₀) rfl).imp fun _ h =>
+      ⟨h.1, MojoProofTest.Kernel.vadd_real MojoProofTest.Kernel.valid23 ⟨rfl, rfl⟩ ⟨rfl, rfl⟩
+        (by decide) MojoProofTest.Kernel.pre5 h.1 (k := 0) (by decide) (by decide)
+        (by decide)⟩⟩
+unseal Array.anyM.loop in
+/-- `real_w` with the address check, at `ElemSep.memS` (blocks apart) and `Kernel.SepChoice`:
+`Kernel.apart_of_obs` and `vadd_real` at the run. -/
+theorem sep_w : MojoProof.Sem.Launch.Valid MojoProofTest.Kernel.L23 ∧
+    ∃ B, MojoProof.Sym.Kernel.Obs MojoProof.Kernels.vadd.prog MojoProof.Kernels.vadd.fn_0
+      MojoProofTest.Kernel.L23 (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5))
+      MojoProofTest.ElemSep.memS (fun m => some m.blocks) MojoProof.Sem.Kernel.SepChoice
+      MojoProofTest.Kernel.ω₀ B ∧
+    MojoProof.Sem.Kernel.Apart (fun a => (MojoProof.Kernels.vadd.prog.layout.ptr a).1) B ∧
+    ∃ v, Elem.word MojoProof.Kernels.vadd.prog.layout .float 3 (fun i => 4 * i) B 0 = some v ∧
+      (v.isFinite = true →
+        v = (MojoProofTest.Kernel.x5 + MojoProofTest.Kernel.y5) (⟨0, by decide⟩, PUnit.unit) ∧
+        v.toReal = FloatLib.Floats.Formats.BinaryInterchange.Model.roundAt FloatTy.float.fmt
+          ((MojoProofTest.Kernel.x5 (⟨0, by decide⟩, PUnit.unit)).toReal +
+            (MojoProofTest.Kernel.y5 (⟨0, by decide⟩, PUnit.unit)).toReal)) :=
+  ⟨MojoProofTest.Kernel.valid23,
+    ((MojoProof.Kernels.vadd.correct MojoProofTest.Kernel.valid23 ⟨rfl, rfl⟩ ⟨rfl, rfl⟩
+      (by decide) MojoProofTest.ElemSep.preS).exists_obs (ch := MojoProof.Sem.Kernel.SepChoice)
+      (ω := MojoProofTest.Kernel.ω₀) rfl).imp fun _ h =>
+      ⟨h.1, MojoProof.Sem.Kernel.apart_of_obs MojoProof.Kernels.vadd.covers
+          MojoProofTest.ElemSep.preS.closed.bytesIn (MojoProofTest.ElemSep.map2_free _ _ _ _ _ _ _
+          _ _) (by decide +kernel) h.1,
+        MojoProofTest.Kernel.vadd_real MojoProofTest.Kernel.valid23 ⟨rfl, rfl⟩ ⟨rfl, rfl⟩
+          (by decide) MojoProofTest.ElemSep.preS h.1 (k := 0) (by decide) (by decide)
+          (by decide)⟩⟩
+unseal Array.anyM.loop in
+/-- `sep_w` with the output cell's finiteness (`ElemSep.vadd_fin`, from the run's relation): the
+level witness of `vadd_real` that proves its premise `v.isFinite = true`. -/
+theorem fin_w : MojoProof.Sem.Launch.Valid MojoProofTest.Kernel.L23 ∧
+    ∃ B, MojoProof.Sym.Kernel.Obs MojoProof.Kernels.vadd.prog MojoProof.Kernels.vadd.fn_0
+      MojoProofTest.Kernel.L23 (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5))
+      MojoProofTest.ElemSep.memS (fun m => some m.blocks) MojoProof.Sem.Kernel.SepChoice
+      MojoProofTest.Kernel.ω₀ B ∧
+    MojoProof.Sem.Kernel.Apart (fun a => (MojoProof.Kernels.vadd.prog.layout.ptr a).1) B ∧
+    (∃ v, Elem.word MojoProof.Kernels.vadd.prog.layout .float 3 (fun i => 4 * i) B 0 = some v ∧
+      v.isFinite = true) ∧
+    ∃ v, Elem.word MojoProof.Kernels.vadd.prog.layout .float 3 (fun i => 4 * i) B 0 = some v ∧
+      (v.isFinite = true →
+        v = (MojoProofTest.Kernel.x5 + MojoProofTest.Kernel.y5) (⟨0, by decide⟩, PUnit.unit) ∧
+        v.toReal = FloatLib.Floats.Formats.BinaryInterchange.Model.roundAt (FloatTy.fmt .float)
+          ((MojoProofTest.Kernel.x5 (⟨0, by decide⟩, PUnit.unit)).toReal +
+            (MojoProofTest.Kernel.y5 (⟨0, by decide⟩, PUnit.unit)).toReal)) :=
+  ⟨MojoProofTest.Kernel.valid23,
+    ((MojoProof.Kernels.vadd.correct MojoProofTest.Kernel.valid23 ⟨rfl, rfl⟩ ⟨rfl, rfl⟩
+      (by decide) MojoProofTest.ElemSep.preS).exists_obs (ch := MojoProof.Sem.Kernel.SepChoice)
+      (ω := MojoProofTest.Kernel.ω₀) rfl).imp fun _ h =>
+      ⟨h.1, MojoProof.Sem.Kernel.apart_of_obs MojoProof.Kernels.vadd.covers
+          MojoProofTest.ElemSep.preS.closed.bytesIn (MojoProofTest.ElemSep.map2_free _ _ _ _ _ _ _
+          _ _) (by decide +kernel) h.1, MojoProofTest.ElemSep.vadd_fin h.2,
+        MojoProofTest.Kernel.vadd_real MojoProofTest.Kernel.valid23 ⟨rfl, rfl⟩ ⟨rfl, rfl⟩
+          (by decide) MojoProofTest.ElemSep.preS h.1 (k := 0) (by decide) (by decide)
+          (by decide)⟩⟩
+/-- An observed output cell's equation with a TorchLean sum under a binder over `Empty`, which has
+no value: `True ∧ ∀ _ : Empty, ∃ v, …`, proved by `Empty.elim`. -/
+theorem empty_l3 {L : Launch} {m : Mem} {ch : Nat → Nat} {ω : Nat → Nat → Nat}
+    {B : Nat → Option MojoProof.Sem.Block}
+    (_hB : MojoProof.Sym.Kernel.Obs MojoProof.Kernels.vadd.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun m => some m.blocks) ch ω B) :
+    True ∧ ∀ _ : Empty, ∃ v,
+      Elem.word MojoProof.Kernels.vadd.prog.layout .float 3 (fun i => 4 * i) B 0 = some v ∧
+      v = (MojoProofTest.Kernel.x5 + MojoProofTest.Kernel.y5) (⟨0, by decide⟩, PUnit.unit) :=
+  ⟨trivial, fun e => e.elim⟩
+unseal Array.anyM.loop in
+/-- `sep_w` applying `empty_l3` at its run: the witness gives `empty_l3` no level. -/
+theorem empty_w : MojoProof.Sem.Launch.Valid MojoProofTest.Kernel.L23 ∧
+    ∃ B, MojoProof.Sym.Kernel.Obs MojoProof.Kernels.vadd.prog MojoProof.Kernels.vadd.fn_0
+      MojoProofTest.Kernel.L23 (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5))
+      MojoProofTest.ElemSep.memS (fun m => some m.blocks) MojoProof.Sem.Kernel.SepChoice
+      MojoProofTest.Kernel.ω₀ B ∧
+    MojoProof.Sem.Kernel.Apart (fun a => (MojoProof.Kernels.vadd.prog.layout.ptr a).1) B ∧
+    True ∧ ∀ _ : Empty, ∃ v,
+      Elem.word MojoProof.Kernels.vadd.prog.layout .float 3 (fun i => 4 * i) B 0 = some v ∧
+      v = (MojoProofTest.Kernel.x5 + MojoProofTest.Kernel.y5) (⟨0, by decide⟩, PUnit.unit) :=
+  ⟨MojoProofTest.Kernel.valid23,
+    ((MojoProof.Kernels.vadd.correct MojoProofTest.Kernel.valid23 ⟨rfl, rfl⟩ ⟨rfl, rfl⟩
+      (by decide) MojoProofTest.ElemSep.preS).exists_obs (ch := MojoProof.Sem.Kernel.SepChoice)
+      (ω := MojoProofTest.Kernel.ω₀) rfl).imp fun _ h =>
+      ⟨h.1, MojoProof.Sem.Kernel.apart_of_obs MojoProof.Kernels.vadd.covers
+          MojoProofTest.ElemSep.preS.closed.bytesIn (MojoProofTest.ElemSep.map2_free _ _ _ _ _ _ _
+          _ _) (by decide +kernel) h.1, empty_l3 h.1⟩⟩
+end
+/-- A conjunction, about the outer program. -/
+theorem both (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun _ => (none : Option Unit)) (fun _ => True) ∧ True := ⟨fun _ _ h => h.elim, trivial⟩
+/-- A function that only returns, with the outer program's kernel's header. -/
+def void.fn : MojoProof.LLVM.Func :=
+  { MojoProof.Kernels.vadd.fn_0 with blocks := #[⟨0, #[], .ret none⟩] }
+/-- A statement about the outer program and the function that only returns. -/
+theorem void_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog void.fn L [] m (fun _ _ => False)
+      (fun _ => (none : Option Unit)) (fun _ => True) := fun _ _ h => h.elim
+/-- Two statements about the outer program: at its kernel and at the function that only returns,
+two functions of one program (the evidence join's two rows). -/
+theorem two_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun _ => (none : Option Unit)) (fun _ => True) ∧
+    MojoProof.Sem.Kernel.Sound p.prog void.fn L [] m (fun _ _ => False)
+      (fun _ => (none : Option Unit)) (fun _ => True) :=
+  ⟨fun _ _ h => h.elim, fun _ _ h => h.elim⟩
+/-- The determination rule's refusals, about the outer program's kernel at an observation of the
+memory: an implication from `False`, an `∃` with no substitutable witness, `y = y`, and an
+equation under a binder over `Empty` (each `unclassified`); and an `∃` whose witness is
+substitutable, `∃ z, z = 0 ∧ y = z` (`correct`). -/
+theorem false_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun m => some m.next) (fun y : Nat => False → y = 0) := fun _ _ h => h.elim
+/-- `∃ z, y = z ∧ z = z`: no substitutable witness. -/
+theorem exists_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun m => some m.next) (fun y : Nat => ∃ z, y = z ∧ z = z) := fun _ _ h => h.elim
+/-- `y = y`: both sides keep the output. -/
+theorem refl_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun m => some m.next) (fun y : Nat => y = y) := fun _ _ h => h.elim
+/-- `∀ _ : Empty, y = 0`: an equation under a binder of no inhabitant. -/
+theorem empty_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun m => some m.next) (fun y : Nat => ∀ _ : Empty, y = 0) := fun _ _ h => h.elim
+/-- `∃ z, z = 0 ∧ y = z`: the witness `0` substituted, `y = 0`. -/
+theorem subst_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun m => some m.next) (fun y : Nat => ∃ z, z = 0 ∧ y = z) := fun _ _ h => h.elim
+/-- `Elem.Out`'s frame alone, `∀ b x, b ≠ 3 → m.blocks b = some x → B b = some x`: the blocks of
+`m` other than 3 unchanged, nothing about block 3 (`unclassified`). -/
+theorem frame_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun m => some m.blocks)
+      (fun B => ∀ b x, b ≠ 3 → m.blocks b = some x → B b = some x) := fun _ _ h => h.elim
+/-- `∀ i, i ≠ 0 → y i = 0`: an equation under a guard, and no equation at `0` (`unclassified`). -/
+theorem guard_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun m => some (fun i : Nat => m.next + i)) (fun y => ∀ i, i ≠ 0 → y i = 0) :=
+  fun _ _ h => h.elim
+/-- `y 0 = 1 ∧ ∀ i, i ≠ 0 → y i = 0`: the guard's `0` fixed by the first conjunct (`correct`). -/
+theorem cover_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun m => some (fun i : Nat => m.next + i)) (fun y => y 0 = 1 ∧ ∀ i, i ≠ 0 → y i = 0) :=
+  fun _ _ h => h.elim
+/-- Two statements about the outer program, a `safe` one at its kernel and a `correct` one at the
+function that only returns (the kinds join's two rows). -/
+theorem entry_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun _ => (none : Option Unit)) (fun _ => True) ∧
+    MojoProof.Sem.Kernel.Sound p.prog void.fn L [] m (fun _ _ => False)
+      (fun m => some m.next) (fun y : Nat => y = 0) :=
+  ⟨fun _ _ h => h.elim, fun _ _ h => h.elim⟩
+/-- The reference `vadd_real` states at element 0 of `ElemSep.memS`'s run: `x5 + y5`. -/
+def ref_ok : F32 :=
+  (MojoProofTest.Kernel.x5 + MojoProofTest.Kernel.y5) (⟨0, by decide⟩, PUnit.unit)
+/-- A reference of no input's tensors there: `y5 + y5`. -/
+def ref_yy : F32 :=
+  (MojoProofTest.Kernel.y5 + MojoProofTest.Kernel.y5) (⟨0, by decide⟩, PUnit.unit)
+/-- The inputs swapped: `y5 + x5`. -/
+def ref_yx : F32 :=
+  (MojoProofTest.Kernel.y5 + MojoProofTest.Kernel.x5) (⟨0, by decide⟩, PUnit.unit)
+/-- The sum at element 1. -/
+def ref_1 : F32 :=
+  (MojoProofTest.Kernel.x5 + MojoProofTest.Kernel.y5) (⟨1, by decide⟩, PUnit.unit)
+/-- A statement about the outer program in `GPUProof`'s form. -/
+theorem gpu (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    GPUProof.Kernel.Sound MojoProof.Sem.sig (p.prog, MojoProof.Kernels.vadd.fn_0) L [] m
+      (fun _ => False) (fun _ => (none : Option Unit)) (fun _ => True) := fun _ h => h.elim
+/-- A premise about the outer program and a conclusion about none. -/
+theorem premise (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem)
+    (_h : MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun _ => (none : Option Unit)) (fun _ => True)) : True := trivial
+/-- A negated statement about the outer program. -/
+theorem negated (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    ¬ (MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun _ => (none : Option Unit)) (fun _ => True) ∧ False) := fun h => h.2
+/-- A mutant of the outer program: the `vmul` module, the outer program's digest. -/
+def q.prog : MojoProof.LLVM.Program :=
+  MojoProof.LLVM.Mutate.Mutant.program p.prog
+    { (default : MojoProof.LLVM.Mutate.Mutant) with module := MojoProof.Kernels.vmul.module }
+/-- A statement about the mutant. -/
+theorem mutant (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound q.prog MojoProof.Kernels.vmul.fn_0 L [] m (fun _ _ => False)
+      (fun _ => (none : Option Unit)) (fun _ => True) := fun _ _ h => h.elim
+namespace Inner
+/-- The inner program, shadowing the outer one in `Inner`. -/
+def p.prog : MojoProof.LLVM.Program := MojoProof.Kernels.vmul.prog
+/-- A statement about the inner program. -/
+theorem inner (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vmul.fn_0 L [] m (fun _ _ => False)
+      (fun _ => (none : Option Unit)) (fun _ => True) := fun _ _ h => h.elim
+end Inner
+end L3Test.Outer

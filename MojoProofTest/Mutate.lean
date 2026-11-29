@@ -431,12 +431,12 @@ malformed (the printed mutant does not import: line 34: empty name or NUL in a n
 #eval IO.println ("\n".intercalate ((classify Kernels.vadd.prog [badBr 0, badBr 99]).toList.map
   (·.2.label)))
 
--- `gepIdx 1` on field 0 of `{ i32 }` names field 1, which the struct lacks, and `gepTy` from
--- `{ i32 }` to `float` leaves an index into a float: admission admits the original and refuses
--- both mutants.
+-- `gepIdx 1` on field 0 of `{ i32 }` names field 1, which the struct lacks (the importer refuses
+-- it), and `gepTy` from `{ i32 }` to `float` leaves an index into a float: admission admits the
+-- original and refuses both mutants.
 /--
 info: admitted
-a getelementptr in block %entry of @f does not index its type: field 1 of a 1-field struct
+the printed mutant does not import: line 5: unsupported getelementptr struct index other than an i32 constant below the struct's field count
 a getelementptr in block %entry of @f does not index its type: an index into float
 -/
 #guard_msgs in

@@ -30,15 +30,15 @@ as bytes, and loads, stores and allocation.
   Lifetime") makes a load from a stack object outside its lifetime poison, and an access to
   storage reclaimed on return (`alloca`) undefined behavior; the memory does not tell the two
   apart (a block is live or dead), so the thread semantics does (`exec`, Thread.lean): a load
-  from a dead block of the loading frame's own `alloca`s (necessarily outside its lifetime,
-  as the frame has not returned) is unsupported, not undefined behavior, and a load from
-  another dead block (a returned frame's) is undefined behavior. Still stricter than LangRef:
-  a callee's load from a caller's `alloca` outside its lifetime is undefined behavior, not
-  poison. The owner of a thread's local memory (its
-  `alloca`s and `byval` copies) is the thread, of shared memory the block of threads: PTX ISA
-  9.5 makes local memory private to each thread (section 5.1.5) and shared memory accessible to
-  the threads of its cluster (5.1.7; a launch here has no clusters, so a cluster is one block of
-  threads). LLVM's single memory does not say what another thread's access means.
+  from a dead block of an `alloca` of the loading frame or of a frame below it on the call stack
+  (`Frame.outer`; necessarily outside its lifetime, as none of those frames has returned) is
+  unsupported, not undefined behavior, unless it carries `!noundef` (then undefined behavior, as
+  in LangRef), and a load from another dead block (a returned frame's) is undefined behavior. The
+  owner of a thread's local memory (its `alloca`s and `byval` copies) is the thread, of shared
+  memory the block of threads: PTX ISA 9.5 makes local memory private to each thread (section 5.1.5)
+  and shared memory accessible to the threads of its cluster (5.1.7; a launch here has no clusters,
+  so a cluster is one block of threads). LLVM's single memory does not say what another thread's
+  access means.
 * The memory records a trace, newest first, of the accesses of the run (thread, block, offset,
   bytes, write or read, by `atomicrmw` or not, by a load with `!invariant.load` or not) and of
   the barriers that completed: ghost state
@@ -210,13 +210,48 @@ def stored (l : Layout) : Ty → Nat
   | t@(.arr _ _) | t@(.struct _) => l.size t
   | t => l.storeSize t
 
+/-- The alignment an `align al` gives a value of type `t`: `al` when it is a nonzero number, else
+the ABI alignment `l.align t`, the one of a missing `align`. LangRef reads a zero alignment of a
+global as none ("If not present, or if the alignment is set to zero, the alignment of the global
+is set by the target to whatever it feels convenient") and gives none to a zero alignment of a
+`load`, `store` or `alloca`, whose missing one is the ABI alignment ("An omitted align argument
+means that the operation has the ABI alignment for the target") or the target's choice ("the
+target can choose to align the allocation on any convenient boundary compatible with the type");
+the semantics reads every zero alignment as missing and takes the ABI alignment for each. -/
+def alignOf (l : Layout) (al : Option Nat) (t : Ty) : Nat :=
+  match al with
+  | some (k + 1) => k + 1
+  | _ => l.align t
+
+mutual
+  /-- The semantics stores the values of type `t` (`encode`): an integer, a floating-point
+  number, a pointer, a vector of scalars at least a byte wide, and an array or struct of such
+  types (an array of no elements of every type). Not stored: `void`, `label` and `metadata`, which
+  have no size (LangRef, "Void Type": it "does not represent any value and has no size"; "store":
+  "Only values of first class types of known size ... can be stored"), and a vector whose elements
+  are not scalars or are narrower than a byte, `<8 x i1>` or `<2 x i4>`, whose elements are packed
+  into bytes (LangRef, "Vector Type", "Memory Layout"), which `encode` and `decode` do not model. -/
+  def encodes (l : Layout) : Ty → Bool
+    | .int _ | .fp _ | .ptr _ => true
+    | .vec _ t => t.scalar && l.scalarBits t % 8 == 0
+    | .arr n t => n == 0 || l.encodes t
+    | .struct fs => l.encodesAll fs
+    | .void | .label | .metadata => false
+
+  /-- The semantics stores the values of each of the types `ts` (`encodes`). -/
+  def encodesAll (l : Layout) : List Ty → Bool
+    | [] => true
+    | t :: ts => l.encodes t && l.encodesAll ts
+end
+
 mutual
   /-- The bytes of value `v` of type `t`, `l.stored t` of them (`encode_length`); `none` if `v`
-  is not a value of `t`, or for vectors of elements that are not scalars (`Ty.scalar`) or are
-  narrower than a byte, which the semantics does not store. -/
+  is not a value of `t`, or if `t` is a type the semantics does not store (`encodes`: a vector of
+  elements that are not scalars (`Ty.scalar`) or are narrower than a byte, or an aggregate holding
+  one), whatever `v` is, a whole poison or `undef` value included. -/
   def encode (l : Layout) : Ty → Val → Option (List MemByte)
-    | t, .poison => some (List.replicate (l.stored t) .poison)
-    | t, .undef => some (List.replicate (l.stored t) .undef)
+    | t, .poison => if l.encodes t then some (List.replicate (l.stored t) .poison) else none
+    | t, .undef => if l.encodes t then some (List.replicate (l.stored t) .undef) else none
     | .int w, .bits w' b => if w' = w then some (leBytes ((w + 7) / 8) b.toNat) else none
     | .fp f, .bits w b => if w = f.fmt.bitWidth then some (leBytes (w / 8) b.toNat) else none
     | .ptr a, .ptr p => some ((List.range (l.storeSize (.ptr a))).map (.ptr p ·))
@@ -430,6 +465,24 @@ position `i` as `init.getD i .undef`, the first bytes `init` and the others unde
 @[csimp] theorem ByteTree.bytesOf_csimp : @ByteTree.bytesOf = @ByteTree.bytesOfList :=
   funext fun init => bytesOf_eq init
 
+/-- Address `x` of a block of `size` bytes, for pointers and indices of `w` bits, keeps LangRef's
+rules for allocated objects ("Allocated Objects": "no allocated object may cross the unsigned
+address space boundary (including the pointer after the end of the object)", and its size must
+"not exceed the largest signed integer that fits into the index type"), and is nonzero if `nz`:
+`x + size < 2 ^ w`, `size < 2 ^ (w - 1)`, and `x ≠ 0` if `nz`. -/
+def placed (w size : Nat) (nz : Bool) (x : Nat) : Bool :=
+  decide (x + size < 2 ^ w) && decide (size < 2 ^ (w - 1)) && (!nz || x != 0)
+
+/-- The address choice of a block of `size` bytes with alignment `al`, for pointers of `w` bits,
+nonzero if `nz`, from choice `a`: `a` if its address `a * al % 2 ^ w` is `placed`, else `1` if
+`nz` (the address `al`, the lowest nonzero aligned one) and `0` if not (the address 0). So when
+that lowest address is `placed`, every choice's address is (`place_placed`), and every `placed`
+multiple of `al` below `2 ^ w` is some choice's (`place_onto`): the addresses of all choices are
+exactly the aligned ones LangRef admits, and when the lowest is not `placed` no aligned address
+is. -/
+def place (w al size : Nat) (nz : Bool) (a : Nat) : Nat :=
+  if placed w size nz (a * al % 2 ^ w) then a else if nz then 1 else 0
+
 namespace Mem
 
 /-- The block a pointer points into, if it exists. -/
@@ -468,22 +521,30 @@ def fresh (m : Mem) (n k : Nat) : Nat := m.next + Nat.pair n k
 
 /-- The address of `p` as a pointer of address space `a`: its block's address in its own space
 or (for `a = 0`) in the generic space, plus the offset, wrapped to the pointer width; null is 0.
-A pointer into a block of another non-generic space has no address in space `a`. -/
+A pointer into a block of another non-generic space has no address in space `a`, and a pointer to
+no block has none here: both are unsupported. LLVM gives a pointer to no allocated object an
+address (LangRef, "Object Lifetime": `ptrtoint` and `icmp` of a pointer to a dead object "return a
+valid result"), which the semantics does not model; only an access through such a pointer is
+undefined behavior (`check`). -/
 def addr (l : Layout) (m : Mem) (a : Nat) (p : Ptr) : Except Fault Nat :=
   if p.block = 0 then pure ((p.off % 2 ^ (l.ptr a).1).toNat)
   else match m.block p with
-    | none => throw (.ub "pointer to no block")
+    | none => throw (.unsupported "address of a pointer to no block")
     | some b =>
       let base := if a = b.space then b.addr else b.gaddr
       if a = b.space ∨ a = 0 then pure (((base : Int) + p.off) % 2 ^ (l.ptr a).1).toNat
       else throw (.unsupported s!"address of a space-{b.space} pointer in space {a}")
 
 /-- Check an access by thread `w` of `n` bytes at `p` with alignment `align` through a pointer of
-space `a`: the block is live, its owner admits `w`, the bytes lie within it, the address is
-aligned. Returns the block and the offset. An access to a dead block (an `alloca` outside its
+space `a`: the block is live, its owner admits `w`, the bytes lie within it, the address is not
+the generic address 0 when `a = 0` (LangRef, "Pointer Type": "Pointers with the bit-value 0 are
+only assumed to be non-dereferenceable in address space 0"; an address 0 of another space is
+allowed, and so is none of the exceptions LangRef makes for address 0 of space 0, a `volatile`
+access or a function with `null_pointer_is_valid`), the address is aligned.
+Returns the block and the offset. An access to a dead block (an `alloca` outside its
 lifetime or of a returned frame) is undefined behavior here; `exec` (MojoProof/Sem/Thread.lean)
-makes a load from one of the loading frame's own dead `alloca`s unsupported, as LangRef makes it
-poison (see the module docstring). -/
+makes a load from a dead `alloca` of the loading frame's call stack unsupported, as LangRef makes
+it poison, unless the load carries `!noundef` (see the module docstring). -/
 def check (l : Layout) (m : Mem) (w : Who) (a : Nat) (p : Ptr) (n : Nat) (align : Option Nat) :
     Except Fault (Block × Nat) := do
   let some b := m.block p | throw (.ub "access to no block")
@@ -491,6 +552,8 @@ def check (l : Layout) (m : Mem) (w : Who) (a : Nat) (p : Ptr) (n : Nat) (align 
   unless b.owner.admits w do throw (.ub "access to another thread's or block's memory")
   unless 0 ≤ p.off ∧ p.off + n ≤ b.size do throw (.ub "access out of bounds")
   let ad ← m.addr l a p
+  unless a ≠ 0 ∨ ad ≠ 0 do
+    throw (.ub "access at address 0 of address space 0 (LangRef, \"Pointer Type\")")
   if let some al := align then
     unless ad % al = 0 do throw (.ub "misaligned access")
   return (b, p.off.toNat)

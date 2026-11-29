@@ -10,7 +10,7 @@ tests: MojoProofTest.FloatRel.contract_est_inst, MojoProofTest.FloatRel.contract
 upstream:
 depends: binary-op-rounding
 level: L3
-evidence: L2: tests/gpu/naive/record.txt, tests/gpu/vadd/record.txt, tests/gpu/vsub/record.txt; L3: naive-matmul, vadd, vsub
+evidence: L2: tests/gpu/naive/record.txt, tests/gpu/vadd/record.txt, tests/gpu/vsub/record.txt; L3: vadd, vsub
 ---
 
 # contract
@@ -43,10 +43,11 @@ Not tested: the separately rounded choice where a product is offered (no record'
 takes it), formats other than binary32, and NaN operands (the naive record's sums reach
 infinity in 476 cells, but no operand is a NaN).
 
-**Used by a proved kernel (L3).** naive-matmul: `NaiveKernel.correct`, `matmul_nanEq` and
-`matmul_error` are about the kernel built with contraction on, for every oracle family, so for
-every choice, fused or not, at each `fadd contract`. vadd and vsub: their `fadd contract` and
-`fsub contract` have no product to fuse, so every choice is the one rounding.
+**Used by a proved kernel (L3).** vadd and vsub: their `fadd contract` and `fsub contract` have
+no product to fuse, so every choice is the one rounding. The naive matmul's
+`NaiveKernel.correct`, `matmul_nanEq` and `matmul_error` are about the kernel built with
+contraction on, for every oracle family, so for every choice, fused or not, at each `fadd
+contract`; that card has no L2 credit (no witness with the address check).
 
 **Out of scope.** The other fast-math flags (`reassoc`, `afn` and the rest) are a separate
 matter.

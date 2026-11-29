@@ -1074,15 +1074,15 @@ theorem exec_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat → Nat
         cases pr
         · exact absurd hq' (hM hpr q hx)
         · simpa using hok.2
-      have hl := Mem.load_skel hm hd c.prog.layout c.who a (some (al.getD (c.prog.layout.align t)))
+      have hl := Mem.load_skel hm hd c.prog.layout c.who a (some (c.prog.layout.alignOf al t))
       revert hl
-      generalize m₁.load c.prog.layout c.who a t q (some (al.getD (c.prog.layout.align t))) = r₁
-      generalize m₂.load c.prog.layout c.who a t q (some (al.getD (c.prog.layout.align t))) = r₂
+      generalize m₁.load c.prog.layout c.who a t q (some (c.prog.layout.alignOf al t)) = r₁
+      generalize m₂.load c.prog.layout c.who a t q (some (c.prog.layout.alignOf al t)) = r₂
       intro hl
       cases hl with
       | error e =>
         dsimp only
-        rw [congrArg Frame.allocas hf.shape]
+        rw [congrArg Frame.allocas hf.shape, congrArg Frame.outer hf.shape]
         exact (Except.Rel.error (R := fun (_ _ : Val) => False) _).bind fun _ _ h => h.elim
       | ok hv =>
       simp only [pure_bind]

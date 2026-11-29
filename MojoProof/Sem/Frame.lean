@@ -179,9 +179,12 @@ theorem Mem.check_agree (h : m₁.Agree w S P m₂) (hp : S p.block) {x : Block}
   have hl' : y.live = true := (hxy.live hw) ▸ hl
   have hw' : y.owner.admits w = true := hxy.owner ▸ hw
   have hz : y.size = x.size := congrArg (·.2.1) hxy.shape.symm
+  obtain ⟨_, had', hn⟩ := Mem.check_nonzero he
+  rw [had] at had'
+  cases had'
   refine ⟨y, hy, hxy, hw, ?_⟩
   simp only [Mem.check, Mem.block, hy, hl', hw', hz, hb, ← Mem.addr_shape h.sameShape hp l a, had,
-    bind, Except.bind, pure, Except.pure, and_self, ↓reduceIte]
+    bind, Except.bind, pure, Except.pure, and_self, ↓reduceIte, if_pos hn]
   cases al <;> simp [hal]
 
 /-- A load from a block of `S` whose bytes a read of `P` reads gives on `m₂` what it gives on
@@ -529,7 +532,7 @@ theorem exec_agree {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {e : 
           simp only [LLVM.Stmt.pending, bind, Except.bind, *] at h
           first
             | (have hl := Mem.load_agree h hq List.mem_cons_self
-                 ‹Mem.load _ _ _ _ _ _ _ = .ok _›
+                 (by with_reducible assumption)
                refine ⟨[.log _], fun o ho => by
                  rw [List.mem_singleton] at ho
                  subst ho
@@ -537,13 +540,13 @@ theorem exec_agree {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {e : 
                simp only [exec, bind, Except.bind, pure, Except.pure, Eff.withMem, Mem.run,
                  Mem.apply, List.foldl, ↓reduceIte, Bool.false_eq_true, *])
             | (obtain ⟨ops, ha, rfl, h₂⟩ := Mem.store_agree h hq
-                 ‹Mem.store _ _ _ _ _ _ _ _ _ = .ok _›
+                 (by with_reducible assumption)
                refine ⟨ops, fun o ho => ha o ho _ _, rfl, ?_⟩
                simp only [exec, bind, Except.bind, pure, Except.pure, Eff.withMem, *])
             | (have hl := Mem.load_agree h hq (List.mem_cons_of_mem _ List.mem_cons_self)
-                 ‹Mem.load _ _ _ _ _ _ _ = .ok _›
+                 (by with_reducible assumption)
                obtain ⟨ops, ha, rfl, h₂⟩ := Mem.store_agree (h.log _) hq
-                 ‹Mem.store _ _ _ _ _ _ _ _ _ = .ok _›
+                 (by with_reducible assumption)
                refine ⟨.log _ :: ops, fun o ho => ?_, rfl, ?_⟩
                · rcases List.mem_cons.1 ho with rfl | ho
                  · exact ⟨_, rfl⟩

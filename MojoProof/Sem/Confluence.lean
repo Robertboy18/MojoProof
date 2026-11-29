@@ -1428,9 +1428,12 @@ theorem Mem.check_put {l : Layout} {m : Mem} {w : Who} {a n : Nat} {p : Ptr} {al
     (h : m.check l w a p n al = .ok (blk, o)) :
     (m.set p.block (blk.put o' bs)).check l w a p n al = .ok (blk.put o' bs, o) := by
   obtain ⟨hb, hl, hadm, ⟨h0, hn⟩, ad, had, hal, rfl⟩ := Mem.check_inv h
+  obtain ⟨ad', had', hz⟩ := Mem.check_nonzero h
+  rw [had] at had'
+  cases had'
   exact Mem.check_ok (by simp [Mem.set]) hl hadm h0 hn
     (Mem.addr_keeps (Mem.set_keeps (fun x hx => by rw [hb] at hx; cases hx; rfl)
-      (.inl (by simp [hb]))) had) hal
+      (.inl (by simp [hb]))) had) hz hal
 
 /-- The converse of `Mem.load_of_check`: a load that succeeds passed its check, at the pointer's
 offset, and what it gives is what the bytes there decode to. -/
@@ -1531,17 +1534,18 @@ theorem Layout.scalar_round {l : Layout} {w : Nat} (hw : 0 < w) {v : Val} (hv : 
   rcases hv with ⟨a, rfl⟩ | rfl | rfl
   · obtain ⟨bs, he, -, hd⟩ := (Codec.int l w).round a
     exact ⟨bs, he, hd⟩
-  · refine ⟨List.replicate (l.stored (.int w)) .poison, by simp only [Layout.encode], ?_⟩
+  · refine ⟨List.replicate (l.stored (.int w)) .poison, by simp [Layout.encode, Layout.encodes], ?_⟩
     simp only [Layout.decode, Layout.scalarOf]
     simp [List.mem_replicate, hs.ne']
-  · refine ⟨List.replicate (l.stored (.int w)) .undef, by simp only [Layout.encode], ?_⟩
+  · refine ⟨List.replicate (l.stored (.int w)) .undef, by simp [Layout.encode, Layout.encodes], ?_⟩
     simp only [Layout.decode, Layout.scalarOf]
     simp [List.mem_replicate, hs.ne']
 
 /-- The bytes of a value at an integer type are the same in every layout. -/
 theorem Layout.encode_int (l l' : Layout) (w : Nat) (v : Val) :
     l.encode (.int w) v = l'.encode (.int w) v := by
-  cases v <;> simp [Layout.encode, Layout.stored, Layout.storeSize, Layout.scalarBits]
+  cases v <;>
+    simp [Layout.encode, Layout.encodes, Layout.stored, Layout.storeSize, Layout.scalarBits]
 
 /-- The update an `atomicrmw` of operation `op` by operand `x` makes at `q` (a pointer of space
 `a`, alignment `al`) of type `t`, by thread `w`, as `exec` makes it once the operands are
@@ -1655,6 +1659,9 @@ theorem Mem.update_before {l₁ l₂ : Layout} {m m₁ m₂ : Mem} {w₁ w₂ : 
   obtain ⟨blk₂, v₂, r₂, bs₂, hc₂, -, hd₂, hr₂, -, -⟩ := Mem.update_eq_ok.1 h₂
   obtain ⟨hb, hl, -, ⟨h0, hsz⟩, -⟩ := Mem.check_inv hc₁
   obtain ⟨hb₂, -, hw₂, -, ad, had, hal, -⟩ := Mem.check_inv hc₂
+  obtain ⟨ad', had₂, hz⟩ := Mem.check_nonzero hc₂
+  rw [had] at had₂
+  cases had₂
   simp only [Mem.log, Mem.set, ↓reduceIte, Option.some.injEq] at hb₂
   subst hb₂
   have key : ∀ m' : Mem, m'.blocks q.block = some (blk.put q.off.toNat bs₁) →
@@ -1673,7 +1680,7 @@ theorem Mem.update_before {l₁ l₂ : Layout} {m m₁ m₂ : Mem} {w₁ w₂ : 
   cases hd₂
   obtain ⟨r, hr⟩ := rmw_ok (rmw_commutes hr₂) hv hx (rmw_undef hr₁).1 (rmw_undef hr₂).2
   obtain ⟨bs', he', -⟩ := Layout.scalar_round (l := l₂) hn (rmw_scalar hv hr)
-  exact ⟨_, Mem.update_eq_ok.2 ⟨blk, v, r, bs', Mem.check_ok hb hl hw₂ h0 hsz had' hal, hro,
+  exact ⟨_, Mem.update_eq_ok.2 ⟨blk, v, r, bs', Mem.check_ok hb hl hw₂ h0 hsz had' hz hal, hro,
     by simp only [Layout.decode, Layout.stored, Layout.storeSize, Layout.scalarBits]; exact hd₁,
     hr, he', rfl⟩⟩
 

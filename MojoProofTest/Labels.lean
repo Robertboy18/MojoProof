@@ -177,8 +177,11 @@ def storeAt (pc : Nat) : Frame :=
     regs := fun n => if n = 0 then some (.bits 8 7) else if n = 1 then some (.ptr ⟨1, 0⟩) else none,
     prods := fun _ => none, allocas := [], dest := none }
 
-/-- One thread at `storeAt 0` on the memory of block 1 of 8 live bytes. -/
-def storeGrid : Grid := { threads := #[.run ⟨[storeAt 0], 0⟩], mem := memOf [(1, blk 8 true)] }
+/-- One thread at `storeAt 0` on the memory of block 1 of 8 live bytes at address 4 (an access at
+address 0 of space 0 is undefined behavior, `Mem.check`). -/
+def storeGrid : Grid :=
+  { threads := #[.run ⟨[storeAt 0], 0⟩],
+    mem := memOf [(1, { blk 8 true with addr := 4, gaddr := 4 })] }
 
 /-- The grids `storeGrid` reaches: itself, one thread at `ret void` after its step, and one
 returned thread, on any memory. -/

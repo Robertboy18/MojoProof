@@ -173,7 +173,7 @@ areas:
   - id: kernels
     title: "Kernels"
     readme: roadmap/kernels/README.md
-    levels: {L0: 9, L1: 0, L2: 0, L3: 0, L4: 4}
+    levels: {L0: 9, L1: 1, L2: 0, L3: 0, L4: 3}
     cards:
       - id: gemv
         title: "gemv_kernel, a matrix-vector product (TorchLean.Tensor.matVecLoop)"
@@ -218,10 +218,10 @@ areas:
       - id: naive-matmul
         title: "matmul_kernel_naive, one thread per output cell of C = A B (TorchLean.Tensor.matmul)"
         kind: kernel
-        level: L4
+        level: L1
         evidence_present: []
-        evidence_scope: {L2: "valid launches with block and grid of side 1 in z", L3: "valid launches with block and grid of side 1 in z, NaiveKernel.matmul_nanEq only for a thread whose oracle fuses no round (no oracle number 2 modulo 3)", L4: "valid launches with block and grid of side 1 in z, where the output is finite"}
-        next: "top level"
+        evidence_scope: {}
+        next: "L2 needs a Kernel.Sound theorem with a witness that passes the address check"
         corpus_kernels: 24
         lean: [TorchLean.Tensor.matmul, MojoProof.Sem.matmul_cell_real]
         depends: [gpu-model/launch, floats/contract, floats/binary-op-rounding]
@@ -280,7 +280,7 @@ areas:
         kind: kernel
         level: L4
         evidence_present: []
-        evidence_scope: {L2: "valid one-dimensional launches (block and grid of side 1 in y and z)", L3: "valid one-dimensional launches (block and grid of side 1 in y and z), where the output is finite and is the exact real result rounded to the format", L4: "valid one-dimensional launches (block and grid of side 1 in y and z), where the output is finite and is the exact real result rounded to the format"}
+        evidence_scope: {L2: "valid one-dimensional launches (block and grid of side 1 in y and z); witnessed with the address check by ElemSep.vadd_sep", L3: "valid one-dimensional launches (block and grid of side 1 in y and z), where the output is finite and is the exact real result rounded to the format", L4: "valid one-dimensional launches (block and grid of side 1 in y and z), where the output is finite and is the exact real result rounded to the format"}
         next: "top level"
         corpus_kernels: 1
         lean: [TorchLean.Tensor.add, MojoProof.Kernels.vadd.bytes, MojoProof.Kernels.vadd.correct]
@@ -290,7 +290,7 @@ areas:
         kind: kernel
         level: L4
         evidence_present: []
-        evidence_scope: {L2: "valid one-dimensional launches (block and grid of side 1 in y and z)", L3: "valid one-dimensional launches (block and grid of side 1 in y and z), where the output is finite and is the exact real result rounded to the format", L4: "valid one-dimensional launches (block and grid of side 1 in y and z), where the output is finite and is the exact real result rounded to the format"}
+        evidence_scope: {L2: "valid one-dimensional launches (block and grid of side 1 in y and z); witnessed with the address check by ElemSep.vmul_sep", L3: "valid one-dimensional launches (block and grid of side 1 in y and z), where the output is finite and is the exact real result rounded to the format", L4: "valid one-dimensional launches (block and grid of side 1 in y and z), where the output is finite and is the exact real result rounded to the format"}
         next: "top level"
         corpus_kernels: 1
         lean: [TorchLean.Tensor.mul, MojoProof.Kernels.vmul.bytes, MojoProof.Kernels.vmul.correct]
@@ -300,7 +300,7 @@ areas:
         kind: kernel
         level: L4
         evidence_present: []
-        evidence_scope: {L2: "valid one-dimensional launches (block and grid of side 1 in y and z)", L3: "valid one-dimensional launches (block and grid of side 1 in y and z), where the output is finite and is the exact real result rounded to the format", L4: "valid one-dimensional launches (block and grid of side 1 in y and z), where the output is finite and is the exact real result rounded to the format"}
+        evidence_scope: {L2: "valid one-dimensional launches (block and grid of side 1 in y and z); witnessed with the address check by ElemSep.vsub_sep", L3: "valid one-dimensional launches (block and grid of side 1 in y and z), where the output is finite and is the exact real result rounded to the format", L4: "valid one-dimensional launches (block and grid of side 1 in y and z), where the output is finite and is the exact real result rounded to the format"}
         next: "top level"
         corpus_kernels: 1
         lean: [TorchLean.Tensor.sub, MojoProof.Kernels.vsub.bytes, MojoProof.Kernels.vsub.correct]
@@ -463,7 +463,7 @@ areas:
   - id: llvm-ir
     title: "LLVM IR constructs"
     readme: roadmap/llvm-ir/README.md
-    levels: {L0: 8, L1: 36, L2: 0, L3: 20, L4: 0}
+    levels: {L0: 8, L1: 36, L2: 3, L3: 17, L4: 0}
     cards:
       - id: asm-cp-async-cg-shared-global-3
         title: "Inline asm `cp.async.cg.shared.global` with 3 operands"
@@ -728,10 +728,10 @@ areas:
       - id: inst-phi
         title: "The `phi` instruction"
         kind: construct
-        level: L3
+        level: L2
         evidence_present: []
         evidence_scope: {}
-        next: "top level"
+        next: "L3 needs a proved kernel that uses it"
         corpus_kernels: 5
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec]
         depends: []
@@ -758,10 +758,10 @@ areas:
       - id: inst-select
         title: "The `select` instruction"
         kind: construct
-        level: L3
+        level: L2
         evidence_present: []
         evidence_scope: {}
-        next: "top level"
+        next: "L3 needs a proved kernel that uses it"
         corpus_kernels: 5
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sym.exec_select]
         depends: []
@@ -978,10 +978,10 @@ areas:
       - id: intrinsic-minmax
         title: "The intrinsic family `Intrinsic.minmax`"
         kind: construct
-        level: L3
+        level: L2
         evidence_present: []
         evidence_scope: {}
-        next: "top level"
+        next: "L3 needs a proved kernel that uses it"
         corpus_kernels: 5
         lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sem.intMinMax, MojoProof.Sym.exec_minmax]
         depends: []

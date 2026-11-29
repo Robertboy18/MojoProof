@@ -40,9 +40,11 @@ def ld : Stmt := { res := some 1, inst := .load false (.int 32) ⟨.ptr 0, .loc 
 /-- A thread at `ld` with a pointer to block 1 in register 0. -/
 def loader : Thread := ⟨[{ frameAt 1 with fn := kernel #[ld] }], 0⟩
 
-/-- A block of 8 live bytes of every thread: byte 0 is `x`, byte 4 is `y`, the others are 0. -/
+/-- A block of 8 live bytes of every thread at address 16 (an access at address 0 of space 0 is
+undefined behavior, `Mem.check`): byte 0 is `x`, byte 4 is `y`, the others are 0. -/
 def blkXY (x y : BitVec 8) : MojoProof.Sem.Block :=
   { blk 8 true with
+    addr := 16, gaddr := 16,
     bytes := fun i => if i = 0 then .byte x else if i = 4 then .byte y else .byte 0 }
 
 /-- The memory of block 1 `blkXY x y` and the blocks `bs`, with `next = 2`. -/
@@ -62,8 +64,8 @@ theorem agree_of {x y x' y' : BitVec 8} {bs : List (Nat × MojoProof.Sem.Block)}
   · simp only [mem, memOf, List.lookup, beq_eq_false_iff_ne.2 h1, h5 b h5b]
     exact .none
 
-/-- The blocks `[(5, blk 4 true)]` are at 5 only. -/
-theorem lookup5 (b : Nat) (hb : b ≠ 5) : [(5, blk 4 true)].lookup b = none := by
+/-- The blocks `[(5, x)]` are at 5 only. -/
+theorem lookup5 {x : MojoProof.Sem.Block} (b : Nat) (hb : b ≠ 5) : [(5, x)].lookup b = none := by
   simp only [List.lookup, beq_eq_false_iff_ne.2 hb]
 
 /-- A read by thread 0 of the 4 bytes of block 1 from offset `o`. -/
@@ -155,14 +157,17 @@ theorem store :
   subst e
   exact ⟨t', ops, h, h₂⟩
 
+/-- A live block of 4 undefined bytes of every thread at address 16. -/
+def blk5 : MojoProof.Sem.Block := { blk 4 true with addr := 16, gaddr := 16 }
+
 /-- The twin: `storerAt 5` holds a pointer to block 5, outside `· ≠ 5`. `mem 7 0 [(5, _)]` and
 `mem 7 0 []` agree at every number but 5 at its pending access, but its step continues on the first
 and faults on the second, which has no block 5: `step_agree` needs `S` to have the numbers the
 scope names. -/
 theorem names_twin :
-    (mem 7 0 [(5, blk 4 true)]).Agree ctx0.who (· ≠ 5)
-        ((storerAt 5).pending ctx0 (mem 7 0 [(5, blk 4 true)])) (mem 7 0 []) ∧
-      (∃ t' m', step ctx0 (storerAt 5) (mem 7 0 [(5, blk 4 true)]) = .ok (.next t' m')) ∧
+    (mem 7 0 [(5, blk5)]).Agree ctx0.who (· ≠ 5)
+        ((storerAt 5).pending ctx0 (mem 7 0 [(5, blk5)])) (mem 7 0 []) ∧
+      (∃ t' m', step ctx0 (storerAt 5) (mem 7 0 [(5, blk5)]) = .ok (.next t' m')) ∧
       ∃ x, step ctx0 (storerAt 5) (mem 7 0 []) = .error x :=
   ⟨(agree_of lookup5 fun _ _ => rfl).symm,
     ⟨_, _, rfl⟩, _, rfl⟩
@@ -204,7 +209,8 @@ theorem changes_agree : Closed.mem1.Agree ctx0.who (· < 2) [read1 4] stored := 
 agree: byte 0 of block 1 is undefined in the first and 7 in the second. -/
 theorem changes_twin : ¬ Closed.mem1.Agree ctx0.who (· < 2) [read1 0] stored := by
   intro h
-  obtain ⟨y, hy, hxy⟩ := h.block (b := 1) (by decide) (x := blk 8 true) rfl
+  obtain ⟨y, hy, hxy⟩ := h.block (b := 1) (by decide)
+    (x := { blk 8 true with addr := 4, gaddr := 4 }) rfl
   have e : (stored.blocks 1).map (·.bytes 0) = some (.byte 7) := rfl
   rw [hy] at e
   have := hxy.bytes rfl 0 ⟨_, List.mem_singleton_self _, rfl, rfl, by decide, by decide⟩

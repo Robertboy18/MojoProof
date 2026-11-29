@@ -126,7 +126,7 @@ theorem SNode.eval_loadAfter_elem {V : Valuation} {vs : List (Except Fault Val)}
     (ho : q.off = r.off + ((k * P.layout.size t : Nat) : Int))
     (hm : SEff.run V vs es = .ok M₀)
     (hq : M₀.check P.layout V.ctx.who a q (P.layout.stored t)
-      (some (al.getD (P.layout.align t))) = .ok rr) :
+      (some (P.layout.alignOf al t)) = .ok rr) :
     (SNode.loadAfter lbl pc p (es ++ [.store lbl' pc' x y])).eval V vs =
       .ok (enc (xs[k]'(hn ▸ hk))) := by
   subst hP hn

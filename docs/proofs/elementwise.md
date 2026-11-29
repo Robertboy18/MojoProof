@@ -40,7 +40,9 @@ them on floats is not covered by its retyping (none of the three has).
 whose grid and block have side 1 in `y` and `z`, alignment `al` that `t`'s ABI alignment under
 `vadd.prog.layout` divides, block numbers `a`, `b`, `out`, count `n`, tensors `x`, `y` of
 `Model t.fmt` of length `N`, oracle `ω` and caller's memory `m` of `Map2.Pre` at `.fp t` and
-`Val.ofFloat t` (docs/proofs/precond.md):
+`Val.ofFloat t` (docs/proofs/precond.md; its buffers are blocks other than 0 at generic addresses
+other than 0, since an access at the generic address 0 is undefined behavior, so a caller whose
+buffer is at generic address 0 is outside the theorem):
 
 ```
 Kernel.Sound (vadd.prog.retype t) (vadd.fn_0.retype vadd.prog.layout t) L

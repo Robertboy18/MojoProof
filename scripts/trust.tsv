@@ -14,6 +14,9 @@ T9	const	MojoProof.Sem.contract
 T10	const	MojoProof.Sem.rsqrtOk
 T11	const	MojoProof.Sem.Mem.alloc
 T11	const	MojoProof.Sem.place
+T11	const	MojoProof.Sem.Layout.dense
+T11	const	MojoProof.Sem.Layout.encodes
+T11	const	MojoProof.Sem.Kernel.Apart
 T12	const	MojoProof.Sem.withAttrs
 T12	const	MojoProof.LLVM.Func.check
 T12	const	MojoProof.Sem.Grid.Kept
@@ -39,3 +42,9 @@ T17	const	MojoProof.Float.Ex2Close
 T18	const	MojoProof.Import.torchLean
 T19	const	MojoProof.Sem.intrinsic
 T19	const	MojoProof.LLVM.Func.griddepBad
+T19	const	MojoProof.LLVM.Module.cpu
+T19	const	MojoProof.LLVM.Module.cpuMixed
+T19	const	MojoProof.LLVM.Module.defines
+T20	const	MojoProofTest.Kernel.vadd_real
+T20	const	MojoProofTest.Kernel.vmul_real
+T20	const	MojoProofTest.Kernel.vsub_real

@@ -9,14 +9,22 @@ import MojoProofTest.SymNaive
 
 * the two `bitonic_global_step` kernels of tests/sweep/483e1348/ (`True`, the ascending compare
   `sgt`, and `False`, `slt`), each safe for every launch, arguments and memory of its admission
-  (`bitonicT.safe`, `bitonicF.safe`), and at one launch of 2 blocks of 4 threads on 8 cells
-  (`bitonicT.safe_at`, `bitonicF.safe_at`, with the witnesses `bitonicT.obs`, `bitonicF.obs`);
-* `vector_addition` (`Kernels.vadd`, whose `covers` the command reuses), at the launch, memory,
-  choice and oracle of `MojoProofTest.Kernel.kernel22`: `vaddS.safe_at` is
-  `Kernel.Safe.of_sound kernel22` (the cross-check, `rfl`);
+  (`bitonicT.safe`, `bitonicF.safe`), and at one launch of 2 blocks of 4 threads on 8 cells at
+  the separating choice `Kernel.SepChoice` (`bitonicT.safe_at`, `bitonicF.safe_at`; the blocks
+  of every run there are `Kernel.Apart`, `bitonicT.apart`, `bitonicF.apart`, with the witnesses
+  `bitonicT.obs`, `bitonicF.obs`); at the constant
+  choice 0 the kernels are safe too (`bitonicT_safe_zero`, `bitonicF_safe_zero`), but the
+  command refuses that choice and names the overlapping pair (a buffer and a `byval` copy);
+* `vector_addition` (`Kernels.vadd`, whose `covers` the command reuses), at the launch, memory
+  and oracle of `MojoProofTest.Kernel.kernel22` at the separating choice (`vaddS`); at
+  `kernel22`'s choice 0 the mode's safety (`vadd_safe_zero`) is `Kernel.Safe.of_sound kernel22`
+  (the cross-check, `rfl`), and the command refuses it (two `byval` copies of thread 0 at one
+  address);
 * the twins: the bitonic step with its value buffer shorter than the count (a load out of
   bounds) and `vector_addition` with its output one cell after its first input (a data race),
-  each refused with the first obligation left named, and its admission false.
+  each refused with the first obligation left named, and its admission false;
+* `Launch.Valid.of_valid` at a launch of `2 × 3 × 4` blocks of `8 × 4 × 2` threads, and the
+  test false at a block 65 threads deep and at one of `16 × 16 × 8` threads.
 
 With `mojo_kernel.share`, a bitonic block whose summary an imported definition has is that
 definition (`MojoProofTest.SymNaive.body`, `MojoProof.Kernels.vadd.b3`). They cover these kernels
@@ -59,6 +67,11 @@ theorem memRW_bytesIn (l : Layout) (w : Nat) (a b : List Nat) :
   exact Mem.alloc_bytesIn (Mem.alloc_bytesIn h0 (hA a) _ _ _ _ _ _ _ _ _ _) (hA b)
     _ _ _ _ _ _ _ _ _ _
 
+/-- `memRW l w a b` has no block from its `next` on (`Mem.alloc_freeAbove`), for every layout,
+width and contents. -/
+theorem memRW_free (l : Layout) (w : Nat) (a b : List Nat) : (memRW l w a b).FreeAbove :=
+  Mem.alloc_freeAbove (Mem.alloc_freeAbove Mem.empty_freeAbove _ _ _ _ _ _ _ _ _) _ _ _ _ _ _ _ _ _
+
 /-- The bitonic step's arguments: the indices in block 1 and the values in block 2, of length
 `len`, the count `n`, the partner distance `j` and the run length `k`. -/
 def argsB (len n j k : Nat) : List Val :=
@@ -70,15 +83,67 @@ def memB : Mem := memRW bt.prog.layout 8 (List.range 8) [5, 3, 8, 1, 9, 2, 7, 4]
 
 set_option mojo_kernel.share true in
 mojo_safe bitonicT := bt.prog bt.fn_0
-  at (launch2 2 1 4 1) (argsB 8 8 1 2) memB ch₀ ω₀ (memRW_bytesIn _ _ _ _)
+  at (launch2 2 1 4 1) (argsB 8 8 1 2) memB Kernel.SepChoice ω₀ (memRW_bytesIn _ _ _ _)
+    (memRW_free _ _ _ _)
 
 set_option mojo_kernel.share true in
 mojo_safe bitonicF := bf.prog bf.fn_0
-  at (launch2 2 1 4 1) (argsB 8 8 1 2) memB ch₀ ω₀ (memRW_bytesIn _ _ _ _)
+  at (launch2 2 1 4 1) (argsB 8 8 1 2) memB Kernel.SepChoice ω₀ (memRW_bytesIn _ _ _ _)
+    (memRW_free _ _ _ _)
 
 unseal Array.anyM.loop in
-/-- At `bitonicT.safe_at`'s launch, arguments, memory, choice and oracle, `Kernel.firstFail` names
-no obligation (a test of one launch). -/
+/-- **`bitonic_global_step` (`True`) is safe at the constant choice 0** (`bitonicT.safe` at
+`bitonicT.safe_at`'s launch, arguments and memory, the admission at `ch₀` and `ω₀` by
+`decide +kernel`): a test of one launch at a choice whose addresses fail the address check. -/
+theorem bitonicT_safe_zero : Kernel.Safe bt.prog bt.fn_0 (launch2 2 1 4 1) (argsB 8 8 1 2) memB
+    (fun ch' ω' => ch' = ch₀ ∧ ω' = ω₀) (fun m => some m.blocks) :=
+  Kernel.Safe.narrow (bitonicT.safe _ _ _ (memRW_bytesIn _ _ _ _))
+    (fun _ _ ⟨h1, h2⟩ => by subst h1 h2; decide +kernel)
+
+unseal Array.anyM.loop in
+/-- **`bitonic_global_step` (`False`) is safe at the constant choice 0** (`bitonicF.safe` at
+`bitonicF.safe_at`'s launch, arguments and memory, the admission at `ch₀` and `ω₀` by
+`decide +kernel`): a test of one launch at a choice whose addresses fail the address check. -/
+theorem bitonicF_safe_zero : Kernel.Safe bf.prog bf.fn_0 (launch2 2 1 4 1) (argsB 8 8 1 2) memB
+    (fun ch' ω' => ch' = ch₀ ∧ ω' = ω₀) (fun m => some m.blocks) :=
+  Kernel.Safe.narrow (bitonicF.safe _ _ _ (memRW_bytesIn _ _ _ _))
+    (fun _ _ ⟨h1, h2⟩ => by subst h1 h2; decide +kernel)
+
+/-- **A witness at the constant choice 0** of `bitonic_global_step` (`True`): the launch is
+valid, and some complete run at `ch₀` and `ω₀` is observed (`Kernel.Sound.exists_obs` at
+`bitonicT_safe_zero`); its blocks fail the address check (the twin below). -/
+theorem bitonicT_obs_zero : Launch.Valid (launch2 2 1 4 1) ∧ ∃ y, Kernel.Obs bt.prog bt.fn_0
+    (launch2 2 1 4 1) (argsB 8 8 1 2) memB (fun m => some m.blocks) ch₀ ω₀ y ∧ True :=
+  ⟨Launch.Valid.of_valid (by decide), Kernel.Sound.exists_obs bitonicT_safe_zero ⟨rfl, rfl⟩⟩
+
+/-- **A witness at the constant choice 0** of `bitonic_global_step` (`False`): the launch is
+valid, and some complete run at `ch₀` and `ω₀` is observed (`Kernel.Sound.exists_obs` at
+`bitonicF_safe_zero`); its blocks fail the address check (the twin below). -/
+theorem bitonicF_obs_zero : Launch.Valid (launch2 2 1 4 1) ∧ ∃ y, Kernel.Obs bf.prog bf.fn_0
+    (launch2 2 1 4 1) (argsB 8 8 1 2) memB (fun m => some m.blocks) ch₀ ω₀ y ∧ True :=
+  ⟨Launch.Valid.of_valid (by decide), Kernel.Sound.exists_obs bitonicF_safe_zero ⟨rfl, rfl⟩⟩
+
+-- At the constant choice 0 the value buffer (block 1, 64 bytes at 16) and thread 0's copy of its
+-- first argument (block 5, 16 bytes at 8) share bytes 16 to 23.
+/--
+error: mojo_safe: the addresses at the choice ch₀ fail the address check at (launch2 2 1 4 1):
+block 1 (space 1, every thread's, 64 bytes at 16, generic 16) and block 5 (space 0, thread 0's, 16
+bytes at 8, generic 8) overlap, and one thread can access both (bt.fn_0)
+-/
+#guard_msgs (whitespace := lax) in
+set_option mojo_kernel.share true in
+mojo_safe bitonicZero := bt.prog bt.fn_0
+  at (launch2 2 1 4 1) (argsB 8 8 1 2) memB ch₀ ω₀ (memRW_bytesIn _ _ _ _) (memRW_free _ _ _ _)
+
+unseal Array.anyM.loop in
+-- The test at the constant choice 0 is false.
+example : Kernel.admitsApart bt.prog bt.fn_0 (launch2 2 1 4 1) (argsB 8 8 1 2) memB
+    bitonicT.paths ch₀ ω₀ = false := by
+  decide +kernel
+
+unseal Array.anyM.loop in
+/-- At `bitonicT_safe_zero`'s launch, arguments, memory, choice and oracle, `Kernel.firstFail`
+names no obligation (a test of one launch). -/
 theorem bitonicT_firstFail :
     Kernel.firstFail bt.prog bt.fn_0 (launch2 2 1 4 1) (argsB 8 8 1 2) memB bitonicT.paths
       ch₀ ω₀ = none := by
@@ -100,13 +165,37 @@ access out of bounds (bt.fn_0)
 #guard_msgs (whitespace := lax) in
 mojo_safe bitonicShort := bt.prog bt.fn_0
   at (launch2 2 1 4 1) (argsB 8 8 4 8) memShort ch₀ ω₀ (memRW_bytesIn _ _ _ _)
+    (memRW_free _ _ _ _)
+
+/-- `mem0` has no block from its `next` on (`Mem.alloc_freeAbove`). -/
+theorem mem0_free : mem0.FreeAbove :=
+  Mem.alloc_freeAbove (Mem.alloc_freeAbove (Mem.alloc_freeAbove Mem.empty_freeAbove
+    _ _ _ _ _ _ _ _ _) _ _ _ _ _ _ _ _ _) _ _ _ _ _ _ _ _ _
 
 mojo_safe vaddS := Kernels.vadd.prog Kernels.vadd.fn_0
-  at (launch2 2 1 2 1) args3 mem0 ch₀ ω₀ mem0_bytesIn
+  at (launch2 2 1 2 1) args3 mem0 Kernel.SepChoice ω₀ mem0_bytesIn mem0_free
+
+unseal Array.anyM.loop in
+/-- **`vector_addition` is safe at `kernel22`'s choice 0** in the spec-free mode
+(`Kernel.safe_of_admits` at `Kernels.vadd.covers`, the admission at `ch₀` and `ω₀` by
+`decide +kernel`): a test of one launch at a choice whose addresses fail the address check. -/
+theorem vadd_safe_zero : Kernel.Safe Kernels.vadd.prog Kernels.vadd.fn_0 (launch2 2 1 2 1) args3
+    mem0 (fun ch' ω' => ch' = ch₀ ∧ ω' = ω₀) (fun m => some m.blocks) :=
+  Kernel.Safe.narrow (Kernel.safe_of_admits Kernels.vadd.covers _ _ _ mem0_bytesIn)
+    (fun _ _ ⟨h1, h2⟩ => by subst h1 h2; decide +kernel)
 
 -- The cross-check: at `kernel22`'s launch, arguments, memory, choice and oracle, the mode's
 -- theorem is the spec-free weakening of the kernel theorem.
-example : vaddS.safe_at = Kernel.Safe.of_sound kernel22 := rfl
+example : vadd_safe_zero = Kernel.Safe.of_sound kernel22 := rfl
+
+/--
+error: mojo_safe: the addresses at the choice ch₀ fail the address check at (launch2 2 1 2 1):
+block 6 (space 0, thread 0's, 8 bytes at 8, generic 8) and block 7 (space 0, thread 0's, 8 bytes
+at 8, generic 8) overlap, and one thread can access both (Kernels.vadd.fn_0)
+-/
+#guard_msgs (whitespace := lax) in
+mojo_safe vaddZero := Kernels.vadd.prog Kernels.vadd.fn_0
+  at (launch2 2 1 2 1) args3 mem0 ch₀ ω₀ mem0_bytesIn mem0_free
 
 /-- `vector_addition`'s arguments with the output one cell (4 bytes) after the first input's
 start, in block 1, and the count 3. -/
@@ -128,6 +217,26 @@ the threads, run in turn, has a data race (GPUProof.racy) (Kernels.vadd.fn_0)
 -/
 #guard_msgs (whitespace := lax) in
 mojo_safe vaddRace := Kernels.vadd.prog Kernels.vadd.fn_0
-  at (launch2 2 1 2 1) argsRace memRace ch₀ ω₀ (memRW_bytesIn _ _ _ _)
+  at (launch2 2 1 2 1) argsRace memRace ch₀ ω₀ (memRW_bytesIn _ _ _ _) (memRW_free _ _ _ _)
+
+/-- A launch of `2 × 3 × 4` blocks of `8 × 4 × 2` threads (64 a block). -/
+def launch3 : Launch where
+  grid := fun | .x => 2 | .y => 3 | .z => 4
+  block := fun | .x => 8 | .y => 4 | .z => 2
+
+-- Every closed launch's validity by evaluation, here one with a third side.
+example : launch3.Valid := Launch.Valid.of_valid (by decide)
+
+-- A block 65 threads deep (PTX's `%ntid.z` is at most 64) fails the test, and is not valid.
+example : ({ launch3 with block := fun | .x => 1 | .y => 1 | .z => 65 } : Launch).valid = false :=
+  by decide
+example : ¬ ({ launch3 with block := fun | .x => 1 | .y => 1 | .z => 65 } : Launch).Valid :=
+  fun h => absurd (h.block_le .z) (by decide)
+
+-- A block of `16 × 16 × 8` threads has every side within its maximum but 2048 threads.
+example : ({ launch3 with block := fun | .x => 16 | .y => 16 | .z => 8 } : Launch).valid = false :=
+  by decide
+example : ¬ ({ launch3 with block := fun | .x => 16 | .y => 16 | .z => 8 } : Launch).Valid :=
+  fun h => absurd h.threads (by decide)
 
 end MojoProofTest.SweepSafe

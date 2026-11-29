@@ -38,30 +38,54 @@ that every step can stop and resume:
       prints the checker revision (`revision`: a digest of `scripts/SafeSweep.lean` and the
       repository modules it imports, transitively, with the toolchain and the manifest), the third
       argument of `lake env lean --run scripts/SafeSweep.lean <state> <files> <revision>`, which
-      writes <state>/attempts.tsv (`file, sha256, revision, outcome, reason`) and attempts again
-      every kept file with no row at its digest and that revision.
-  safe_sweep.py table <src-root> <state> <modular-commit> <nightly> <round>
+      writes <state>/attempts.tsv (`file, sha256, kernel, revision, outcome, reason`) and
+      attempts again every kept row whose file's digest and kernel have no row at that revision,
+      reading each file once and attempting the bytes it hashed at the row's kernel (the entry);
+      when a kept file's bytes have another digest than kept.tsv records, or its kernel is none of
+      the file's, it names the files, writes nothing and exits 1 (the keep step runs again
+      first).
+  safe_sweep.py attempt <state> <files> --workers <k>
+      the attempt step in k (1 to 8) fresh `lake env lean --run scripts/SafeSweep.lean <state>
+      <files> <revision> <i>/<k>` processes, all started before any loads the checker and none
+      forked from a loaded one, each attempting the kept rows at the indices `i` modulo k into
+      <state>/attempts.<i>.tsv, then merged into <state>/attempts.tsv (`cmd_attempt`), and a row
+      `revision, tree, attempts, workers, seconds` appended to <state>/runs.tsv; prints each
+      worker's exit, time and peak RSS, and the count with the revision and the tree. One such job
+      runs under tools/mbuild.sh at a 24G cap with 6 workers (each holds the checker's modules,
+      3.3 to 3.4 GB at peak).
+  safe_sweep.py table <src-root> <state> <modular-commit> <nightly> <round> [--files <dir>]
       writes roadmap/kernels/sweep.tsv (`table`) from order.tsv, compile.tsv, kept.tsv and
-      attempts.tsv, each kept file by its attempt at its digest and the current revision, each
+      attempts.tsv, each kept file by its attempt at its digest, its kernel and the current
+      revision, after
+      hashing each kept file under <dir> (default <state>/kept): when one's bytes have another
+      digest than kept.tsv records, it names the files, writes nothing and exits 1; each
       universe function keyed by (source path, name): a test file's launch or specialization of a
-      name is of the function `fn_path` resolves from the file's imports under <src-root>.
+      name is of the function `fn_path` resolves from the file's imports under <src-root>; its
+      header names the tree the table is written at (`tree`) and says what its rows count
+      (`counts`): the rows, the kept files' rows attempted at the current checker revision and the
+      trees the attempt step made those attempts at (runs.tsv, `ran_at`), by outcome, the rest,
+      and the rows its `theorem` column annotates, the theorems supplied for each digest
+      (`supplied`), read from roadmap/llvm-ir/.
   safe_sweep.py --self-test
-      exits 1 unless `universe_fn`, `arch_of`, `order`, `universe_rows`, `fn_path`, `table` and
-      `revision` give the expected results on the cases `self_test` lists.
+      exits 1 unless `universe_fn`, `arch_of`, `order`, `universe_rows`, `fn_path`, `table`,
+      `counts`, `ran_at`, `supplied`, `merge_attempts` and `revision` give the expected results
+      on the cases
+      `self_test` lists.
 
 The outcome of a (universe function, its path, file, specialization, digest) row of sweep.tsv is
-one of:
-`proved` (a `mojo_safe n := x.prog x.fn_0 at …` of a test module MojoProofTest/Safe*.lean or
-MojoProofTest/Sweep*.lean, at the file `x` imports from tests/sweep/ with that digest, not under
-`#guard_msgs`, proves `Kernel.Safe` and the witness `n.obs`: `proofs`; the row names that
-theorem), `importer refusal` (the importer's
-message), `automation failure` (where the automation stopped), `counterexample` (a race, an
-out-of-bounds access, a deadlock or a nontermination the checker found), and for a file with no
-kept specialization of that function `not compiled` (the round's budget ended before it, the
-target is not NVIDIA, or the file built and emitted no specialization of it), `the file does not
-build` (the compile's exit and first error line); a
-universe function that no compiled file specializes gets one row with `no test launches it` when
-no listed file launches it by name, else the outcome of those files.
+the sweep's own, one of: `importer refusal` (the importer's message), `automation failure`
+(where the automation stopped), `counterexample` (a race, an out-of-bounds access, a deadlock or a
+nontermination the checker found), and for a file with no kept specialization of that function
+`not compiled` (the round's budget ended before it, the target is not NVIDIA, or the file built
+and emitted no specialization of it), `the file does not build` (the compile's exit and first
+error line); a universe function that no compiled file specializes gets one row with `no test
+launches it` when no listed file launches it by name, else the outcome of those files. The
+attempt proves nothing, so no row is `proved` (the outcome is kept in the vocabulary, `OUTCOMES`,
+for a checker that does). Its last column, `theorem`, is apart: the theorems a test module
+supplies for the row's digest (`supplied`: a spec-free theorem, `Kernel.Safe` or `mojo_safe`'s
+`n.apart`, with a witness that has the address check, bound to the file by the built
+environment), or `-`; a supplied theorem never changes the outcome, and an
+outcome never hides a theorem.
 """
 import collections
 import hashlib
@@ -394,54 +418,94 @@ def first_error(log: str) -> str:
     return 'no error line'
 
 
-PROOF_IMPORT = re.compile(r'set_option mojo_import\.root "tests/sweep" in\s*\n'
-                          r'mojo_import "([^"]+)" as (\w+)')
-PROOF_SAFE = re.compile(r'^(#guard_msgs.*\n)?mojo_safe (\w+) := (\w+)\.prog \3\.fn_0\s+at\b', re.M)
-
-
-def proofs(texts: dict[str, str], digest) -> dict[str, str]:
-    """The `proved` rows' theorems, by digest: in each test module's text (`texts`, by module
-    path), each `mojo_safe n := x.prog x.fn_0 at …` that no `#guard_msgs` line precedes (a refused
-    twin), where `x` is a `mojo_import "<p>" as x` under `set_option mojo_import.root
-    "tests/sweep"`, gives `digest(<p>)` (the SHA-256 of tests/sweep/<p>) the theorem `<ns>.n.obs`
-    (`ns` the module's first `namespace`)."""
-    out = {}
-    for _, t in sorted(texts.items()):
-        ns = re.search(r'^namespace (\S+)', t, re.M)
-        imps = {x: f for f, x in PROOF_IMPORT.findall(t)}
-        for g, n, x in PROOF_SAFE.findall(t):
-            if not g and x in imps:
-                out.setdefault(digest(imps[x]), (ns.group(1) + '.' if ns else '') + n + '.obs')
-    return out
+def supplied(programs: str, kinds: str, witnesses: str,
+             digest) -> dict[tuple[str, str], list[str]]:
+    """The theorems supplied for each (digest, entry), the entry a kernel's name in its file, read
+    from the elaborated environment through the tables scripts/L3Programs.lean writes from the built
+    modules (roadmap/llvm-ir/programs.tsv, kinds.tsv and witnesses.tsv, which the gate checks
+    against the build with `--check`), never from a module's text: a theorem `T` with a programs.tsv
+    row (`theorem, module, program, file, sha256, entry`) whose file is under `tests/sweep/` and
+    whose bytes have the row's digest now (`digest(file)`, the file's SHA-256; the row's digest is
+    the one the imported program constant records, which `mojo_import` checked against the file),
+    whose kinds.tsv row (`theorem, program, entry, kind`) at that program and entry is `safe` (its
+    relation constant `True` or the address check), and which has a witness in witnesses.tsv at that
+    program and entry with the address check (a row `theorem, witness, check, program, function,
+    entry` whose witness is a theorem in the witness form, not `-`, whose `check` column is `apart`:
+    its observed blocks are apart, and whose `program` and `entry` are the row's: the witness
+    observes a run of that kernel of that program), gives that (digest, entry) `T (witness W)`, one
+    per such witness, sorted. So a witness at a choice whose blocks overlap supplies nothing, a
+    theorem about two programs whose witness runs one supplies nothing at the other's digest, a
+    theorem about two kernels of one file whose witness runs one supplies nothing at the other's
+    entry, a row whose entry is `-` (an open function) is supplied by no witness, and a `mojo_safe`
+    in a comment, a string or a refused twin under `#guard_msgs` adds no declaration and supplies
+    nothing; a theorem with a `safe` term at one kernel of a file and a `correct` one at another is
+    supplied at the first only. Rows of the older formats (five columns, no entry; kinds.tsv's
+    three, no entry) are read as no row."""
+    def rows(text: str, n: int) -> list[list[str]]:
+        out = []
+        for line in text.split('\n')[1:]:
+            cols = line.split('\t')
+            if line and not line.startswith('#') and len(cols) == n:
+                out.append(cols)
+        return out
+    safe = {(r[0], r[1], r[2]) for r in rows(kinds, 4) if r[3] == 'safe'}
+    wit = collections.defaultdict(list)
+    for th, w, c, prog, _, entry in rows(witnesses, 6):
+        if w != '-' and c == 'apart' and entry != '-':
+            wit[th, prog, entry].append(w)
+    out = collections.defaultdict(set)
+    for th, _, prog, fp, sha, entry in rows(programs, 6):
+        if not fp.startswith('tests/sweep/') or (th, prog, entry) not in safe:
+            continue
+        if not wit[th, prog, entry] or digest(fp) != sha:
+            continue
+        for w in wit[th, prog, entry]:
+            out[sha, entry].add(f'{th} (witness {w})')
+    return {d: sorted(v) for d, v in out.items()}
 
 
 def table(fns: list[tuple[str, str]], where, order_rows: list[dict], compiled: list[dict],
           kept: list[dict], attempts: list[dict], rev: str, logs: dict[str, str],
-          header: str, proved: dict[str, str] | None = None) -> str:
+          header: str, now, theorems: dict[tuple[str, str], list[str]] | None = None,
+          ran: list[str] | None = None) -> str:
     """sweep.tsv's text (the module docstring's outcomes), its functions keyed by (source path,
-    name) (`fns`, `universe_rows`), `where(name, test file)` naming the path of the function a test
-    file refers to by that name (`fn_path`, `-` when its imports do not say which): a row per kept
-    file, by the outcome of its attempt at its digest and the checker revision `rev` (`automation
-    failure` with reason `not attempted at revision <rev>` when attempts.tsv has no row with that
-    digest and revision: an attempt at another revision or at another digest is not reused), per
-    (function, compiled file with no kept specialization of it) when the file launches the
-    function by name, per (function, file not compiled or failed) for the files that launch it by
-    name, and one row per universe function with none of those. A kept file whose digest has a
-    theorem in `proved` (`proofs`) is `proved`, with that theorem."""
+    name) (`fns`, `universe_rows`), `where(name, test file)` naming the path of the function a
+    test file refers to by that name (`fn_path`, `-` when its imports do not say which): a row
+    per kept file, by the outcome of its attempt at its digest, its kernel (the row's entry) and
+    the checker revision `rev` (`automation failure` with reason `not attempted at revision
+    <rev>` when attempts.tsv has no row with that digest, kernel and revision: an attempt at
+    another revision, at another digest or at another kernel of the file is not reused; a row of
+    the older format, with no kernel, is none), per (function, compiled file with no kept
+    specialization of it) when the file launches the function by name, per (function, file not
+    compiled or failed) for the files that launch it by name, and one row per universe function
+    with none of those. The last column, `theorem`, is a kept file's supplied theorems at its
+    digest and kernel (`theorems`, from `supplied`: `T (witness W)`, joined by `; `) or `-`: the
+    sweep's own outcome and a supplied theorem are two columns, and neither overrides the other
+    (a file whose attempt failed and that has a theorem is reported as both). It fails closed on
+    a stale keep: `now(file)` is the digest of a kept file's bytes now (None for no file), and
+    when it is not the digest its kept.tsv row records for some kept file, it raises ValueError
+    naming each such file and gives no table (the row's digest, function, kernel and attempt
+    describe bytes that are gone, so the keep step must run again). The first line is `header`,
+    then a space and `counts` of the rows, the attempts at `rev` and `ran` (the trees the attempt
+    step made them at, `ran_at`)."""
+    stale = [f'{k["file"]}: bytes at digest {now(k["file"])}, kept.tsv records {k["sha256"]}'
+             for k in kept if now(k['file']) != k['sha256']]
+    if stale:
+        raise ValueError('; '.join(stale) + '; kept.tsv is stale: run `safe_sweep.py keep` again')
     rows = []
-    proved = proved or {}
-    by_key = {(a['sha256'], a['revision']): a for a in attempts}
+    theorems = theorems or {}
+    by_key = {(a['sha256'], a.get('kernel'), a['revision']): a for a in attempts}
     comp = {c['path']: c for c in compiled}
     has = collections.defaultdict(list)
     none = {'outcome': 'automation failure', 'reason': f'not attempted at revision {rev}'}
+    tried: collections.Counter = collections.Counter()
     for k in kept:
-        a = by_key.get((k['sha256'], rev), none)
-        if k['sha256'] in proved:
-            a = {'outcome': 'proved', 'reason': f'{proved[k["sha256"]]} (mojo_safe, with '
-                 f'Kernel.Safe at the admission Kernel.Admits for every launch)'}
+        a = by_key.get((k['sha256'], k['kernel'], rev), none)
+        if a is not none:
+            tried[a['outcome']] += 1
         fp = where(k['function'], k['source']) or '-'
         rows.append((k['function'], fp, k['source'], k['kernel'], k['sha256'], a['outcome'],
-                     a['reason']))
+                     a['reason'], '; '.join(theorems.get((k['sha256'], k['kernel']), [])) or '-'))
         has[fp, k['function']].append(k['source'])
     launched = collections.defaultdict(list)
     for r in order_rows:
@@ -462,15 +526,57 @@ def table(fns: list[tuple[str, str]], where, order_rows: list[dict], compiled: l
             else:
                 out = 'not compiled'
                 why = f'the file built at {c["arch"]} and emitted no specialization of it'
-            rows.append((n, fp, r['path'], '-', '-', out, why))
+            rows.append((n, fp, r['path'], '-', '-', out, why, '-'))
         if fp != '-' and not has[fp, n] and not launched.get((fp, n)):
             why = ('no listed file launches it by name' if not any(
                 m == n for _, m in launched) else 'the files that launch its name launch '
                 'another function of that name, or do not say which')
-            rows.append((n, fp, '-', '-', '-', 'no test launches it', why))
+            rows.append((n, fp, '-', '-', '-', 'no test launches it', why, '-'))
     rows.sort()
-    return header + '\nfunction\tpath\tfile\tspecialization\tsha256\toutcome\treason\n' + \
+    return header + ' ' + counts(rows, tried, rev, ran or []) + \
+        '\nfunction\tpath\tfile\tspecialization\tsha256\toutcome\treason\ttheorem\n' + \
         ''.join('\t'.join(r) + '\n' for r in rows)
+
+
+def counts(rows: list[tuple[str, ...]], tried: collections.Counter, rev: str,
+           ran: list[str]) -> str:
+    """What sweep.tsv's rows count, for its header: the rows; the kept files' rows (a digest in
+    the `sha256` column, one row per kept file and kernel), split into those attempted at
+    checker revision `rev` (`tried`, by outcome: each such row's outcome is its attempt's) and
+    those not attempted at it; the trees the attempt step at `rev` ran at (`ran`; `a tree
+    runs.tsv does not record` when empty); the rows of no kept file, by outcome; and the kept
+    rows the `theorem` column annotates, by outcome (each is counted at its own outcome too: a
+    supplied theorem is not an outcome)."""
+    kept = [r for r in rows if r[4] != '-']
+    other = collections.Counter(r[5] for r in rows if r[4] == '-')
+    sup = collections.Counter(r[5] for r in kept if r[7] != '-')
+    n = sum(tried.values())
+
+    def by(c: collections.Counter, outs: list[str]) -> str:
+        return ', '.join(f'{o} {c[o]}' for o in outs)
+    at = (('tree ' if len(ran) == 1 else 'trees ') + ', '.join(ran)) if ran else \
+        'a tree runs.tsv does not record'
+    return (f'{len(rows)} rows. {len(kept)} rows of kept files (a digest and a kernel each): {n} '
+            f'attempted at checker revision {rev} (the attempt step at {at}), by outcome '
+            f'{by(tried, OUTCOMES[:4])}; {len(kept) - n} not attempted at that revision '
+            f'(automation failure, reason `not attempted at revision {rev}`). '
+            f'{len(rows) - len(kept)} rows of no kept file, by outcome {by(other, OUTCOMES[4:])}. '
+            f'The theorem column annotates {sum(sup.values())} of the kept files\' rows '
+            f'({by(sup, sorted(sup)) or "none"}), each counted at its outcome above: a supplied '
+            'theorem is not an outcome.')
+
+
+def ran_at(runs: str, rev: str) -> list[str]:
+    """The trees at which the attempt step made attempts at checker revision `rev`: the `tree` of
+    each row of `runs` (<state>/runs.tsv's text, `revision, tree, attempts, workers, seconds`,
+    one row per `cmd_attempt`) at `rev` with at least one attempt, in order, each once."""
+    out = []
+    for line in runs.split('\n')[1:]:
+        cols = line.split('\t')
+        if len(cols) == 5 and cols[0] == rev and cols[2].isdigit() and int(cols[2]) > 0 \
+                and cols[1] not in out:
+            out.append(cols[1])
+    return out
 
 
 def where_in(src: pathlib.Path, fns: list[tuple[str, str]]):
@@ -489,7 +595,23 @@ def where_in(src: pathlib.Path, fns: list[tuple[str, str]]):
     return where
 
 
-def cmd_table(src: pathlib.Path, state: pathlib.Path, commit: str, nightly: str, rnd: str) -> int:
+def tree(root: pathlib.Path) -> str:
+    """The repository tree at `root`: its `git rev-parse HEAD`, with ` (uncommitted changes)` when
+    `git status --porcelain -uno` lists a tracked file, or `unknown` outside a repository."""
+    head = subprocess.run(['git', '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True,
+                          text=True)
+    if head.returncode != 0:
+        return 'unknown'
+    st = subprocess.run(['git', '-C', str(root), 'status', '--porcelain', '-uno'],
+                        capture_output=True, text=True)
+    return head.stdout.strip() + (' (uncommitted changes)' if st.stdout.strip() else '')
+
+
+def cmd_table(src: pathlib.Path, state: pathlib.Path, files: pathlib.Path, commit: str,
+              nightly: str, rnd: str) -> int:
+    """Writes roadmap/kernels/sweep.tsv (`table`), the kept files' bytes read under `files`;
+    writes nothing and returns 1 when a kept file's bytes have another digest than kept.tsv
+    records."""
     fns = universe_rows(UNIVERSE.read_text())
     order_rows = read_tsv(state / 'order.tsv')
     ranks = {r['path']: r['rank'] for r in order_rows}
@@ -498,19 +620,99 @@ def cmd_table(src: pathlib.Path, state: pathlib.Path, commit: str, nightly: str,
     for c in compiled:
         lf = state / 'out' / ranks[c['path']] / 'compile.log'
         logs[c['path']] = lf.read_text() if lf.exists() else ''
-    rev = revision(ROOT)
+    rev, here = revision(ROOT), tree(ROOT)
     header = (f'# The breadth sweep at modular/modular@{commit}, Mojo {nightly}, round {rnd}, '
-              f'checker revision {rev}, written by scripts/safe_sweep.py table: '
-              f'{len(order_rows)} test files, {len(compiled)} compiled this round.')
-    tests = {str(f.relative_to(ROOT)): f.read_text() for pat in ('Safe*.lean', 'Sweep*.lean')
-             for f in (ROOT / 'MojoProofTest').glob(pat)}
-    proved = proofs(tests, lambda p: hashlib.sha256((ROOT / 'tests' / 'sweep' / p).read_bytes())
-                    .hexdigest())
-    text = table(fns, where_in(src, fns), order_rows, compiled, read_tsv(state / 'kept.tsv'),
-                 read_tsv(state / 'attempts.tsv'), rev, logs, header, proved)
+              f'written by scripts/safe_sweep.py table at tree {here}: {len(order_rows)} test '
+              f'files ordered, {len(compiled)} compiled this round; the theorem column from '
+              'roadmap/llvm-ir/ (scripts/L3Programs.lean).')
+    runs = state / 'runs.tsv'
+    ran = ran_at(runs.read_text() if runs.exists() else '', rev)
+    ir = ROOT / 'roadmap' / 'llvm-ir'
+
+    def digest(p: str) -> str:
+        f = ROOT / p
+        return hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else '-'
+    theorems = supplied((ir / 'programs.tsv').read_text(), (ir / 'kinds.tsv').read_text(),
+                        (ir / 'witnesses.tsv').read_text(), digest)
+    def now(f: str) -> str | None:
+        p = files / f
+        return hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else None
+    try:
+        text = table(fns, where_in(src, fns), order_rows, compiled, read_tsv(state / 'kept.tsv'),
+                     read_tsv(state / 'attempts.tsv'), rev, logs, header, now, theorems, ran)
+    except ValueError as e:
+        print(f'table: {e}; {SWEEP} not written')
+        return 1
     SWEEP.write_text(text)
-    counts = collections.Counter(l.split('\t')[5] for l in text.split('\n')[2:] if l)
-    print(', '.join(f'{o} {counts[o]}' for o in OUTCOMES))
+    rows = [l.split('\t') for l in text.split('\n')[2:] if l]
+    by = collections.Counter(r[5] for r in rows)
+    print(f'at checker revision {rev}, tree {here}: '
+          + ', '.join(f'{o} {by[o]}' for o in OUTCOMES)
+          + f'; with a supplied theorem {sum(r[7] != "-" for r in rows)}')
+    return 0
+
+
+def merge_attempts(old: str, parts: list[str]) -> str:
+    """attempts.tsv's text after a sharded attempt step: the header, the rows of `old` (the file
+    before the step) that no row of `parts` (the shards' new rows, each file's text with its
+    header) has at the same digest, kernel and revision, then the new rows in shard order; rows
+    of the older formats (five columns, no kernel; three) are dropped."""
+    head = 'file\tsha256\tkernel\trevision\toutcome\treason\n'
+
+    def body(text: str) -> list[str]:
+        return [l for l in text.split('\n')[1:] if l and len(l.split('\t')) == 6]
+    new = [l for p in parts for l in body(p)]
+    keys = {tuple(l.split('\t')[1:4]) for l in new}
+    kept = [l for l in body(old) if tuple(l.split('\t')[1:4]) not in keys]
+    return head + ''.join(l + '\n' for l in kept + new)
+
+
+def cmd_attempt(state: pathlib.Path, files: pathlib.Path, workers: int) -> int:
+    """The attempt step in `workers` (1 to 8) fresh processes: each `lake env lean --run
+    scripts/SafeSweep.lean <state> <files> <revision> <i>/<workers>` under `/usr/bin/time -v`,
+    all started before any of them loads the checker (this process loads nothing large and starts
+    no other), then their rows merged into <state>/attempts.tsv (`merge_attempts`) and the run
+    recorded in <state>/runs.tsv (`revision, tree, attempts, workers, seconds`; `ran_at`). Prints
+    each worker's exit, seconds and peak RSS, and the counts with the revision and the tree."""
+    if not 1 <= workers <= 8:
+        print('attempt: --workers must be 1 to 8')
+        return 2
+    rev, here = revision(ROOT), tree(ROOT)
+    start = time.time()
+    procs = []
+    for i in range(workers):
+        for f in (state / f'attempts.{i}.tsv', state / f'attempt.{i}.log'):
+            f.unlink(missing_ok=True)
+        log = open(state / f'attempt.{i}.log', 'w')
+        procs.append((subprocess.Popen(
+            ['/usr/bin/time', '-v', 'lake', 'env', 'lean', '--run', 'scripts/SafeSweep.lean',
+             str(state), str(files), rev, f'{i}/{workers}'], cwd=ROOT, stdout=log,
+            stderr=subprocess.STDOUT), log))
+    bad = 0
+    for i, (p, log) in enumerate(procs):
+        p.wait()
+        log.close()
+        text = (state / f'attempt.{i}.log').read_text(errors='replace')
+        rss = re.search(r'Maximum resident set size \(kbytes\): (\d+)', text)
+        wall = re.search(r'Elapsed \(wall clock\) time \(h:mm:ss or m:ss\): (\S+)', text)
+        print(f'worker {i}/{workers}: exit {p.returncode}, {wall.group(1) if wall else "?"}, '
+              f'peak RSS {rss.group(1) if rss else "?"} kB')
+        bad += p.returncode != 0
+    if bad:
+        print(f'attempt: {bad} workers failed; attempts.tsv unchanged (logs in {state})')
+        return 1
+    att = state / 'attempts.tsv'
+    parts = [(state / f'attempts.{i}.tsv').read_text() for i in range(workers)]
+    att.write_text(merge_attempts(att.read_text() if att.exists() else '', parts))
+    new = sum(len(p.split('\n')) - 2 for p in parts)
+    secs = time.time() - start
+    runs = state / 'runs.tsv'
+    if not runs.exists():
+        runs.write_text('revision\ttree\tattempts\tworkers\tseconds\n')
+    with open(runs, 'a') as f:
+        f.write(f'{rev}\t{here}\t{new}\t{workers}\t{secs:.0f}\n')
+    print(f'at checker revision {rev}, tree {here}: {new} attempts in {workers} workers, '
+          f'{secs:.0f} s')
     return 0
 
 
@@ -555,9 +757,12 @@ def self_test() -> int:
                  arch='sm_80')]
     # the attempt at k_1 is at the current revision `r1`; k_2's at an older one; the row at k_3's
     # file name is of another digest: neither is reused
-    att = [dict(file='d_k_1.nvptx.ll', sha256='aa', revision='r1', outcome='proved', reason='-'),
-           dict(file='d_k_2.nvptx.ll', sha256='bb', revision='r0', outcome='proved', reason='-'),
-           dict(file='d_k_3.nvptx.ll', sha256='dd', revision='r1', outcome='proved', reason='-')]
+    att = [dict(file='d_k_1.nvptx.ll', sha256='aa', kernel='k_1', revision='r1',
+                outcome='automation failure', reason='a loop at block %3'),
+           dict(file='d_k_2.nvptx.ll', sha256='bb', kernel='k_2', revision='r0', outcome='proved',
+                reason='-'),
+           dict(file='d_k_3.nvptx.ll', sha256='dd', kernel='k_3', revision='r1', outcome='proved',
+                reason='-')]
     fns = [('g.mojo', n) for n in names]
     lib = 'max/kernels/src/nn/attention/gpu/'
     fns += [(lib + 'mha.mojo', '_bmm0_bs'), (lib + 'mha_cross.mojo', '_bmm0_bs')]
@@ -578,35 +783,169 @@ def self_test() -> int:
     paths = collections.defaultdict(list)
     for fp, n in fns:
         paths[n].append(fp)
+    at = {k['file']: k['sha256'] for k in kept}
     got = table(fns, lambda n, t: fn_path(n, texts.get(t, ''), paths[n]), orows, comp, kept, att,
-                'r1', {'b.mojo': 'mojo: error: no such module\n'}, '# h')
-    want = ('# h\nfunction\tpath\tfile\tspecialization\tsha256\toutcome\treason\n'
-            f'_bmm0_bs\t{lib}mha.mojo\th.mojo\t-\t-\tnot compiled\tan AMD or Apple test\n'
+                'r1', {'b.mojo': 'mojo: error: no such module\n'}, '# h', at.get)
+    # the header's counts: 10 rows, 3 of kept files (k_1 attempted at r1, k_2 and k_3 not), 7 of
+    # no kept file; no tree recorded, no theorem
+    want = ('# h 10 rows. 3 rows of kept files (a digest and a kernel each): 1 attempted at '
+            'checker revision r1 (the attempt step at a tree runs.tsv does not record), by '
+            'outcome proved 0, importer refusal 0, automation failure 1, counterexample 0; 2 not '
+            'attempted at that revision (automation failure, reason `not attempted at revision '
+            'r1`). 7 rows of no kept file, by outcome not compiled 3, no test launches it 3, the '
+            'file does not build 1. The theorem column annotates 0 of the kept files\' rows '
+            '(none), each counted at its outcome above: a supplied theorem is not an outcome.\n'
+            'function\tpath\tfile\tspecialization\tsha256\toutcome\treason\ttheorem\n'
+            f'_bmm0_bs\t{lib}mha.mojo\th.mojo\t-\t-\tnot compiled\tan AMD or Apple test\t-\n'
             f'_bmm0_bs\t{lib}mha_cross.mojo\t-\t-\t-\tno test launches it\tthe files that '
-            'launch its name launch another function of that name, or do not say which\n'
+            'launch its name launch another function of that name, or do not say which\t-\n'
             'gemv_kernel\tg.mojo\t-\t-\t-\tno test launches it\tno listed file launches it by '
-            'name\n'
+            'name\t-\n'
             'gemv_kernel_vector\tg.mojo\t-\t-\t-\tno test launches it\tno listed file launches '
-            'it by name\n'
-            'k\tg.mojo\tb.mojo\t-\t-\tthe file does not build\tno such module\n'
-            'k\tg.mojo\td.mojo\tk_1\taa\tproved\t-\n'
-            'k\tg.mojo\td.mojo\tk_2\tbb\tautomation failure\tnot attempted at revision r1\n'
-            'k\tg.mojo\td.mojo\tk_3\tcc\tautomation failure\tnot attempted at revision r1\n'
+            'it by name\t-\n'
+            'k\tg.mojo\tb.mojo\t-\t-\tthe file does not build\tno such module\t-\n'
+            'k\tg.mojo\td.mojo\tk_1\taa\tautomation failure\ta loop at block %3\t-\n'
+            'k\tg.mojo\td.mojo\tk_2\tbb\tautomation failure\tnot attempted at revision r1\t-\n'
+            'k\tg.mojo\td.mojo\tk_3\tcc\tautomation failure\tnot attempted at revision r1\t-\n'
             'k\tg.mojo\tf.mojo\t-\t-\tnot compiled\t'
-            'the file built at sm_80 and emitted no specialization of it\n'
-            'vector_addition\tg.mojo\te.mojo\t-\t-\tnot compiled\tan AMD or Apple test\n')
+            'the file built at sm_80 and emitted no specialization of it\t-\n'
+            'vector_addition\tg.mojo\te.mojo\t-\t-\tnot compiled\tan AMD or Apple test\t-\n')
     check('table', got, want)
-    lean = ('namespace T\nset_option mojo_import.root "tests/sweep" in\n'
-            'mojo_import "c/a.ll" as a\nmojo_import "c/b.ll" as b\n'
-            'mojo_safe n := a.prog a.fn_0\n  at L args m ch ω hm\n'
-            '#guard_msgs in\nmojo_safe tw := a.prog a.fn_0\n  at L args m ch ω hm\n'
-            'mojo_safe u := b.prog b.fn_0\n  at L args m ch ω hm\nmojo_safe v := a.prog a.fn_0\n')
-    check('proofs', proofs({'M.lean': lean}, lambda p: p.upper()), {'C/A.LL': 'T.n.obs'})
+    # supplied theorems from the elaborated environment's tables: a safe theorem with a witness at
+    # a sweep file whose bytes have the row's digest; not one with no witness, of another kind, at
+    # a file outside tests/sweep/, at a file whose bytes changed since the build, or whose only
+    # witness has no address check (T.f: check `-`)
+    progs = ('theorem\tmodule\tprogram\tfile\tsha256\tentry\n'
+             'T.a.safe_at\tT\tT.a.prog\ttests/sweep/c/a.ll\tcc\tka\n'
+             'T.b.safe_at\tT\tT.b.prog\ttests/sweep/c/b.ll\tee\tkb\n'
+             'T.a.sound_of\tT\tT.a.prog\ttests/sweep/c/a.ll\tcc\tka\n'
+             'T.d.safe_at\tT\tT.d.prog\ttests/corpus/d.ll\tcc\tka\n'
+             'T.e.safe_at\tT\tT.e.prog\ttests/sweep/c/e.ll\tff\tke\n'
+             'T.f.safe_at\tT\tT.f.prog\ttests/sweep/c/f.ll\thh\tkf\n')
+    kinds = ('theorem\tprogram\tentry\tkind\nT.a.safe_at\tT.a.prog\tka\tsafe\n'
+             'T.b.safe_at\tT.b.prog\tkb\tsafe\nT.a.sound_of\tT.a.prog\tka\tsummary\n'
+             'T.d.safe_at\tT.d.prog\tka\tsafe\nT.e.safe_at\tT.e.prog\tke\tsafe\n'
+             'T.f.safe_at\tT.f.prog\tkf\tsafe\n')
+    wits = ('theorem\twitness\tcheck\tprogram\tfunction\tentry\n'
+            'T.a.safe_at\tT.a.obs\tapart\tT.a.prog\tT.a.fn\tka\nT.b.safe_at\t-\t-\t-\t-\t-\n'
+            'T.a.sound_of\tT.a.obs\tapart\tT.a.prog\tT.a.fn\tka\n'
+            'T.d.safe_at\tT.d.obs\tapart\tT.d.prog\tT.d.fn\tka\n'
+            'T.e.safe_at\tT.e.obs\tapart\tT.e.prog\tT.e.fn\tke\n'
+            'T.f.safe_at\tT.f.obs\t-\tT.f.prog\tT.f.fn\tkf\n')
+    now = {'tests/sweep/c/a.ll': 'cc', 'tests/sweep/c/b.ll': 'ee', 'tests/corpus/d.ll': 'cc',
+           'tests/sweep/c/e.ll': 'gg', 'tests/sweep/c/f.ll': 'hh'}
+    sup = supplied(progs, kinds, wits, now.get)
+    check('supplied', sup, {('cc', 'ka'): ['T.a.safe_at (witness T.a.obs)']})
+    # a module whose only `mojo_safe` is in a block comment adds no declaration: the tables the
+    # build writes have no row for it, and nothing is supplied whatever the module's text says
+    check('supplied: a block-comment mojo_safe', supplied(
+        'theorem\tmodule\tprogram\tfile\tsha256\tentry\n', 'theorem\tprogram\tentry\tkind\n',
+        'theorem\twitness\tcheck\tprogram\tfunction\tentry\n', now.get), {})
+    # the older formats (programs.tsv and witnesses.tsv with no entry column) are read as no row
+    check('supplied: the five-column format', supplied(
+        'theorem\tmodule\tprogram\tfile\tsha256\n'
+        'T.a.safe_at\tT\tT.a.prog\ttests/sweep/c/a.ll\tcc\n', kinds,
+        'theorem\twitness\tcheck\tprogram\tfunction\n'
+        'T.a.safe_at\tT.a.obs\tapart\tT.a.prog\tT.a.fn\n', now.get), {})
+    # kinds.tsv's three-column format (no entry) is read as no row: nothing is safe
+    check('supplied: the three-column kinds', supplied(
+        progs, 'theorem\tprogram\tkind\nT.a.safe_at\tT.a.prog\tsafe\n', wits, now.get), {})
+    # a safe theorem about two sweep programs (T.g.prog at gg2, T.h.prog at hh2) whose one
+    # witness observes a run of T.g.prog only: T.g.prog's digest gets it, T.h.prog's nothing
+    two = supplied(progs + 'T.gh.safe_at\tT\tT.g.prog\ttests/sweep/c/g.ll\tgg2\tkg\n'
+                   'T.gh.safe_at\tT\tT.h.prog\ttests/sweep/c/h.ll\thh2\tkh\n',
+                   kinds + 'T.gh.safe_at\tT.g.prog\tkg\tsafe\nT.gh.safe_at\tT.h.prog\tkh\tsafe\n',
+                   wits + 'T.gh.safe_at\tT.gh.obs\tapart\tT.g.prog\tT.g.fn\tkg\n',
+                   {**now, 'tests/sweep/c/g.ll': 'gg2', 'tests/sweep/c/h.ll': 'hh2'}.get)
+    check('supplied: a witness of one program of two', two,
+          {('cc', 'ka'): ['T.a.safe_at (witness T.a.obs)'],
+           ('gg2', 'kg'): ['T.gh.safe_at (witness T.gh.obs)']})
+    # a safe theorem about both kernels `e1` and `e2` of one file `w.ll` (one program) whose one
+    # witness observes a run of the second only: (ww, e2) gets it, (ww, e1) nothing, and the
+    # table's row of the file at kernel e1 has no theorem (and no attempt: the attempt at e2 is
+    # not the attempt at e1)
+    ent = supplied(progs + 'T.w.safe_at\tT\tT.w.prog\ttests/sweep/c/w.ll\tww\te1\n'
+                   'T.w.safe_at\tT\tT.w.prog\ttests/sweep/c/w.ll\tww\te2\n',
+                   kinds + 'T.w.safe_at\tT.w.prog\te1\tsafe\nT.w.safe_at\tT.w.prog\te2\tsafe\n',
+                   wits + 'T.w.safe_at\tT.w.obs\tapart\tT.w.prog\tT.w.fn_1\te2\n',
+                   {**now, 'tests/sweep/c/w.ll': 'ww'}.get)
+    # the kinds join: a theorem with a `safe` term at kernel e2 and a `correct` one at e1 of one
+    # file, witnessed with the check at both: (ww, e2) gets it, (ww, e1) nothing (its kind there
+    # is no `safe`)
+    kj = supplied(progs + 'T.w.safe_at\tT\tT.w.prog\ttests/sweep/c/w.ll\tww\te1\n'
+                  'T.w.safe_at\tT\tT.w.prog\ttests/sweep/c/w.ll\tww\te2\n',
+                  kinds + 'T.w.safe_at\tT.w.prog\te1\tcorrect\nT.w.safe_at\tT.w.prog\te2\tsafe\n',
+                  wits + 'T.w.safe_at\tT.w.obs\tapart\tT.w.prog\tT.w.fn_0\te1\n'
+                  'T.w.safe_at\tT.w.obs\tapart\tT.w.prog\tT.w.fn_1\te2\n',
+                  {**now, 'tests/sweep/c/w.ll': 'ww'}.get)
+    check('supplied: the kinds join on the entry', kj,
+          {('cc', 'ka'): ['T.a.safe_at (witness T.a.obs)'],
+           ('ww', 'e2'): ['T.w.safe_at (witness T.w.obs)']})
+    check('supplied: a witness of one entry of two', ent,
+          {('cc', 'ka'): ['T.a.safe_at (witness T.a.obs)'],
+           ('ww', 'e2'): ['T.w.safe_at (witness T.w.obs)']})
+    wk = [dict(file='w.ll', source='d.mojo', function='k', kernel=e, sha256='ww', arch='sm_80')
+          for e in ('e1', 'e2')]
+    wa = [dict(file='w.ll', sha256='ww', kernel='e2', revision='r1', outcome='automation failure',
+               reason='the mode applies')]
+    check('table: the entry join', [l.split('\t')[3:] for l in table(
+        fns, lambda n, t: None, orows, comp, wk, wa, 'r1', {}, '# h', {'w.ll': 'ww'}.get, ent
+    ).split('\n') if '\tww\t' in l],
+          [['e1', 'ww', 'automation failure', 'not attempted at revision r1', '-'],
+           ['e2', 'ww', 'automation failure', 'the mode applies', 'T.w.safe_at (witness T.w.obs)']])
+    # a stale keep through the table: kept.tsv records x.ll at aa, attempts.tsv has its attempt
+    # at aa and an attempt at the bytes' new digest zz (written by a step that rehashed and went
+    # on), and x.ll's bytes now have digest zz: the table names x.ll and gives no row
+    xk = [dict(file='x.ll', source='d.mojo', function='k', kernel='k_9', sha256='aa',
+               arch='sm_80')]
+    xa = [dict(file='x.ll', sha256='aa', kernel='k_9', revision='r1',
+               outcome='automation failure', reason='the mode applies'),
+          dict(file='x.ll', sha256='zz', kernel='k_9', revision='r1', outcome='importer refusal',
+               reason='e')]
+    try:
+        stale = table(fns, lambda n, t: None, orows, comp, xk, xa, 'r1', {}, '# h',
+                      {'x.ll': 'zz'}.get)
+    except ValueError as e:
+        stale = str(e)
+    check('table: a stale keep', stale.split(';')[0], 'x.ll: bytes at digest zz, kept.tsv '
+          'records aa')
+    check('table: a fresh keep', [l.split('\t')[4:7] for l in table(
+        fns, lambda n, t: None, orows, comp, xk, xa, 'r1', {}, '# h', {'x.ll': 'aa'}.get
+    ).split('\n') if '\tk_9\t' in l], [['aa', 'automation failure', 'the mode applies']])
+    # a failed attempt with a supplied theorem is reported as both, neither overriding the other
     got = table(fns, lambda n, t: fn_path(n, texts.get(t, ''), paths[n]), orows, comp, kept, att,
-                'r1', {'b.mojo': 'mojo: error: no such module\n'}, '# h', {'cc': 'T.n.obs'})
-    check('table proved', [l.split('\t')[5:] for l in got.split('\n') if '\tcc\t' in l],
-          [['proved', 'T.n.obs (mojo_safe, with Kernel.Safe at the admission Kernel.Admits for '
-            'every launch)']])
+                'r1', {'b.mojo': 'mojo: error: no such module\n'}, '# h', at.get,
+                {('aa', 'k_1'): ['T.a.safe_at (witness T.a.obs)']})
+    check('table: an attempt and a theorem', [l.split('\t')[5:] for l in got.split('\n')
+                                              if '\taa\t' in l],
+          [['automation failure', 'a loop at block %3', 'T.a.safe_at (witness T.a.obs)']])
+    # the theorem is an annotation of k_1's row, counted at its outcome: still 1 attempt, 1
+    # automation failure, and the attempt step's trees from runs.tsv
+    runs = ('revision\ttree\tattempts\tworkers\tseconds\nr1\tt0\t0\t6\t1\nr0\tt1\t5\t6\t9\n'
+            'r1\tt2\t3\t6\t9\nr1\tt3 (uncommitted changes)\t1\t6\t9\nr1\tt2\t2\t6\t9\n')
+    check('ran_at', ran_at(runs, 'r1'), ['t2', 't3 (uncommitted changes)'])
+    check('ran_at: no runs.tsv', ran_at('', 'r1'), [])
+    rows = [tuple(l.split('\t')) for l in got.split('\n')[2:] if l]
+    check('counts: a theorem and two trees', counts(
+        rows, collections.Counter({'automation failure': 1}), 'r1', ran_at(runs, 'r1')),
+        '10 rows. 3 rows of kept files (a digest and a kernel each): 1 attempted at checker '
+        'revision r1 (the attempt step at trees t2, t3 (uncommitted changes)), by outcome proved '
+        '0, importer refusal 0, automation failure 1, counterexample 0; 2 not attempted at that '
+        'revision (automation failure, reason `not attempted at revision r1`). 7 rows of no kept '
+        'file, by outcome not compiled 3, no test launches it 3, the file does not build 1. The '
+        'theorem column annotates 1 of the kept files\' rows (automation failure 1), each counted '
+        'at its outcome above: a supplied theorem is not an outcome.')
+    check('table: the counts line', got.split('\n')[0], '# h ' + counts(
+        rows, collections.Counter({'automation failure': 1}), 'r1', []))
+    head = 'file\tsha256\tkernel\trevision\toutcome\treason\n'
+    # a new row replaces the old row at its digest, kernel and revision only (y's at kernel k2
+    # stays beside y2's at k); a five-column row (no kernel) is dropped
+    check('merge_attempts', merge_attempts(
+        head + 'x\taa\tk\tr1\to\t-\ny\tbb\tk\tr0\to\t-\ny\tbb\tk2\tr0\to\t-\n'
+        'v\tdd\tr1\to\t-\n',
+        [head + 'y2\tbb\tk\tr0\tp\t-\n', head + 'z\tcc\tk\tr1\tq\t-\n']),
+        head + 'x\taa\tk\tr1\to\t-\ny\tbb\tk2\tr0\to\t-\ny2\tbb\tk\tr0\tp\t-\n'
+        'z\tcc\tk\tr1\tq\t-\n')
     with tempfile.TemporaryDirectory() as d:
         r = pathlib.Path(d)
         (r / 'scripts').mkdir()
@@ -645,8 +984,11 @@ def main(argv: list[str]) -> int:
         return cmd_keep(pathlib.Path(a[1]), pathlib.Path(a[2]), pathlib.Path(a[3]))
     if a[:1] == ['corpus'] and len(a) == 5:
         return cmd_corpus(pathlib.Path(a[1]), pathlib.Path(a[2]), a[3], a[4])
-    if a[:1] == ['table'] and len(a) == 6:
-        return cmd_table(pathlib.Path(a[1]), pathlib.Path(a[2]), a[3], a[4], a[5])
+    if a[:1] == ['table'] and len(a) in (6, 8) and (len(a) == 6 or a[6] == '--files'):
+        files = pathlib.Path(a[7]) if len(a) == 8 else pathlib.Path(a[2]) / 'kept'
+        return cmd_table(pathlib.Path(a[1]), pathlib.Path(a[2]), files, a[3], a[4], a[5])
+    if a[:1] == ['attempt'] and len(a) == 5 and a[3] == '--workers' and a[4].isdigit():
+        return cmd_attempt(pathlib.Path(a[1]).resolve(), pathlib.Path(a[2]).resolve(), int(a[4]))
     if a == ['revision']:
         print(revision(ROOT))
         return 0

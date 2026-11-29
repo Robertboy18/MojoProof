@@ -88,8 +88,9 @@ related results; the twin of its premise that no attribute is a `range` or the v
 The twin of the skeleton relation's premise (T3b) that the two runs have one address choice:
 from `start2`'s grid (MojoProofTest/Confluence.lean), whose memory is related to
 itself, thread 0's `alloca i32` under `c2` and under `c2'`, which differs from `c2` only in the
-address choices, makes block 2 at address 0 and at address 4, so the memories after are related
-for no set of payload blocks (`addr_twin`).
+address choices, makes block 2 at address 4 (`place` takes the choice 0, which would put the
+block at 0 in space 0, to 1) and at address 8, so the memories after are related for no set of
+payload blocks (`addr_twin`).
 
 Statements about these values, memories and grids.
 -/
@@ -110,9 +111,11 @@ theorem skel_vals : Val.Skel (.agg [.vec [.bits 8 1, .ptr ⟨1, 0⟩], .bits 32 
     ¬ Val.Skel (.bits 8 1) .poison := by
   refine ⟨rfl, ?_, ?_, ?_⟩ <;> intro h <;> simp [Val.Skel, Val.erase] at h
 
-/-- `Close.blk` with 4 bytes, byte 0 the data byte `x` and the others undefined. -/
+/-- `Close.blk` with 4 bytes at address 16 (`Mem.check` refuses an access in space 0 at address
+0), byte 0 the data byte `x` and the others undefined. -/
 def blkX (x : BitVec 8) : Block :=
-  { MojoProofTest.Close.blk with size := 4, bytes := fun i => if i = 0 then .byte x else .undef }
+  { MojoProofTest.Close.blk with
+    size := 4, addr := 16, gaddr := 16, bytes := fun i => if i = 0 then .byte x else .undef }
 
 /-- Block 1 is `blkX x`, and `next = 2`. -/
 def memX (x : BitVec 8) : Mem :=
@@ -202,8 +205,8 @@ theorem skel_grid : (gridX 1).SkelRel (lab0 true) (· = 1) (gridX 2) ∧
   · have e := h.2.2.2
     simp [Labels.Rel, Thread.payRes, MojoProof.LLVM.Intrinsic.eraseArgs, Val.erase] at e
 
-/-- `c2` with address choice 1 everywhere. -/
-def c2' (n : Nat) : Ctx := { c2 n with addr := fun _ => 1 }
+/-- `c2` with address choice 2 everywhere. -/
+def c2' (n : Nat) : Ctx := { c2 n with addr := fun _ => 2 }
 
 /-- Counterexample (iii), the twin of T3b's premise of one address choice: `start2`'s memory is
 related to itself, thread 0's `alloca` steps under `c2` and under `c2'`, and the memories after
@@ -213,8 +216,8 @@ theorem addr_twin (pay : Nat → Prop) : run2.1.mem.SkelEq pay run2.1.mem ∧
     ¬ (adv c2 run2.1 0).mem.SkelEq pay (adv c2' run2.1 0).mem := by
   refine ⟨.refl pay _, ⟨0, .inl rfl⟩, ⟨0, .inl rfl⟩, fun h => ?_⟩
   have e := (h.blocks 2).map_eq (f := Block.addr) fun hB => (congrArg Block.addr hB.shape :)
-  rw [show ((adv c2 run2.1 0).mem.blocks 2).map Block.addr = some 0 from rfl,
-    show ((adv c2' run2.1 0).mem.blocks 2).map Block.addr = some 4 from rfl] at e
+  rw [show ((adv c2 run2.1 0).mem.blocks 2).map Block.addr = some 4 from rfl,
+    show ((adv c2' run2.1 0).mem.blocks 2).map Block.addr = some 8 from rfl] at e
   cases e
 
 /-- The twins of `Layout.decode_erase`'s premises: the `i1` that the byte 2 holds is poison, and
@@ -421,7 +424,7 @@ theorem icmp_skel :
       (icmpV {} (memX 2) .eq (.ptr 0) (.ptr ⟨1, 0⟩) (.ptr ⟨1, 0⟩)) ∧
     icmpV {} (memX 1) .eq (.ptr 0) (.ptr ⟨1, 0⟩) (.ptr ⟨1, 0⟩) = .ok (.bits 1 1) ∧
     icmpV {} { memX 1 with blocks := fun _ => none } .eq (.ptr 0) (.ptr ⟨1, 0⟩) (.ptr ⟨1, 0⟩) =
-      .error (.ub "pointer to no block") ∧
+      .error (.unsupported "address of a pointer to no block") ∧
     icmpV {} (memX 1) .eq (.int 8) (.bits 8 1) (.bits 8 1) = .ok (.bits 1 1) ∧
     icmpV {} (memX 1) .eq (.int 8) (.bits 8 1) (.bits 16 1) =
       .error (.unsupported "icmp operands of different widths") :=
@@ -578,7 +581,7 @@ theorem cast_skel :
     Except.Rel Val.Skel (castV {} (memX 1) .ptrtoint (.ptr 0) p1 (.int 64) id)
       (castV {} (memX 2) .ptrtoint (.ptr 0) p1 (.int 64) id) ∧
     castV {} { memX 1 with blocks := fun _ => none } .ptrtoint (.ptr 0) p1 (.int 64) id =
-      .error (.ub "pointer to no block") ∧
+      .error (.unsupported "address of a pointer to no block") ∧
     (∃ v, castV {} (memX 1) .ptrtoint (.ptr 0) p1 (.int 64) id = .ok v) := by
   refine ⟨castV_skel skel_pay.1 _ _ _ _ rfl _ _, castV_skel skel_pay.1 _ _ _ _ ?_ _ _, rfl,
     castV_skel skel_pay.1 _ _ _ _ rfl _ _, rfl, _, rfl⟩

@@ -1440,7 +1440,12 @@ floats of `lnStores B n tid` (the floats `B j + tid < n`, `lnStores_eq`), newest
 event (`LnTrace`), and its blocks are `m`'s with the bytes of `lnVal X[k] G[k] Bt[k] mu rs` put at
 each of those floats `k` of `y`, in turn, and no other block changed (`LnOut` at `LnBytes`).
 `run_fromB` at `K = n`, `i = 0` (`0 < B`: `n ≤ B n`). A run theorem (IR :677-774); the mean and
-inverse deviation are given registers. `run` is its instance at 128. -/
+inverse deviation are given registers. `run` is its instance at 128.
+
+It is evidence about a supplied thread state and frame (`f` at the header with `LnHead`), not
+about a reachable launch: no launch of `ln.prog` starts, since the kernel's `byval` argument (:9)
+has padding (4 bytes after its `float` field) and `launchArgs` refuses the copy of a type with
+padding (`Layout.dense`), so `Grid.start` is unsupported at every launch and no run reaches `f`. -/
 theorem runB {B n tid y g b x : Nat}
     {X G Bt : TorchLean.Tensor (Model FloatTy.float.fmt) [n]} {mu rs : Model FloatTy.float.fmt}
     {c : Ctx} (hc : c.prog = ln.prog) (hcv : LnCovers B) (hB0 : 0 < B) (ht : tid < 1024)

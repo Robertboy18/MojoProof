@@ -7,7 +7,9 @@ import MojoProofTest.Gpu
 # The test runner (`lake test`)
 
 1. SHA-256 against the FIPS 180-4 example vectors.
-2. Refusals: inputs outside the subset are refused with the construct named.
+2. Refusals: inputs outside the subset are refused with the construct named (and the neighbours
+   of a refused branch to the entry block, of a refused `phi` in the entry block and of a refused
+   `store void`, without the refused construct, are accepted: `#guard`s).
 3. The corpus: for every file in `tests/corpus/MANIFEST.tsv`, the SHA-256 equals the manifest's,
    the file parses, printing it gives the file's tokens (`printDiff`), `parse (print m) = m`, and
    the closure check either accepts it or refuses it with exactly the reason listed in
@@ -27,6 +29,46 @@ def shaVectors : List (String × String) :=
    ("abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
    ("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
     "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")]
+
+/-- A kernel whose loop's back edge is a branch to the entry block `%entry`, which LLVM's verifier
+refuses (the entry block has no predecessors) and `Module.check` refuses. -/
+def entryBranch : String :=
+  "define ptx_kernel void @k(ptr %0) {\nentry:\n  %v = load i32, ptr %0, align 4\n" ++
+  "  %c = icmp eq i32 %v, 7\n  br i1 %c, label %done, label %set\nset:\n" ++
+  "  store i32 7, ptr %0, align 4\n  br label %entry\ndone:\n  ret void\n}\n"
+
+/-- `entryBranch`'s neighbour without the branch to the entry block: the entry block branches to a
+loop header `%head`, the back edge's target, and the importer accepts it. -/
+def entryBranchTwin : String :=
+  "define ptx_kernel void @k(ptr %0) {\nentry:\n  br label %head\nhead:\n" ++
+  "  %v = load i32, ptr %0, align 4\n  %c = icmp eq i32 %v, 7\n" ++
+  "  br i1 %c, label %done, label %set\nset:\n  store i32 7, ptr %0, align 4\n" ++
+  "  br label %head\ndone:\n  ret void\n}\n"
+
+#guard importBytes entryBranchTwin.toUTF8 matches .ok _
+
+/-- A kernel whose entry block starts with a `phi`, which LangRef ("Functions") forbids (the entry
+block has no predecessors) and `Module.check` refuses. -/
+def entryPhi : String :=
+  "define ptx_kernel void @k() {\nentry:\n  %v = phi i32 [0, %dead]\n  ret void\n" ++
+  "dead:\n  ret void\n}\n"
+
+/-- `entryPhi`'s neighbour with the `phi` in a loop header `%head` after the entry block, which
+the importer accepts. -/
+def entryPhiTwin : String :=
+  "define ptx_kernel void @k(ptr %0) {\nentry:\n  br label %head\nhead:\n" ++
+  "  %i = phi i32 [0, %entry], [%j, %head]\n  store i32 %i, ptr %0, align 4\n" ++
+  "  %j = add i32 %i, 1\n  %c = icmp eq i32 %j, 4\n  br i1 %c, label %done, label %head\n" ++
+  "done:\n  ret void\n}\n"
+
+#guard importBytes entryPhiTwin.toUTF8 matches .ok _
+
+/-- A kernel storing `v` of type `t` through its argument. -/
+def storeText (t v : String) : String :=
+  s!"define ptx_kernel void @k(ptr %0) \{\n  store {t} {v}, ptr %0, align 1\n  ret void\n}\n"
+
+-- The `i8` neighbour of the refused `store void` kernels is accepted.
+#guard importBytes (storeText "i8" "0").toUTF8 matches .ok _
 
 /-- Inputs outside the subset, with a fragment the refusal must contain. -/
 def refusals : List (String × String) :=
@@ -65,7 +107,15 @@ def refusals : List (String × String) :=
    ("define void @f(i8 %0, ptr %1) {\n  store i8 %0, ptr getelementptr (i8, ptr %1, i8 %0)\n" ++
     "  ret void\n}", "local name in a constant"),
    ("define void @f(i8 %0, ptr %1) {\n  store <1 x i8> <i8 %0>, ptr %1\n  ret void\n}",
-    "local name in a constant")]
+    "local name in a constant"),
+   (entryBranch, "branch from '%set' to the entry block '%entry' in '@k'"),
+   (entryPhi, "phi in the entry block '%entry' of '@k'"),
+   (storeText "void" "poison", "store of type void, which has no size, in '@k'"),
+   (storeText "void" "undef", "store of type void, which has no size, in '@k'"),
+   ("define ptx_kernel void @k(ptr %0) {\n  %v = load void, ptr %0, align 1\n  ret void\n}\n",
+    "load of type void, which has no size, in '@k'"),
+   ("define void @f(i32 %0) {\n  switch i32 %0, label %2 [\n    i32 0, label %1\n  ]\n2:\n" ++
+    "  ret void\n}", "branch from '%1' to the entry block '%1' in '@f'")]
 
 /-- The tab-separated rows of a file without its header. -/
 def rows (path : System.FilePath) : IO (List (List String)) := do

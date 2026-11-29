@@ -236,12 +236,13 @@ theorem shape_twin :
       (threadAt 5).pending ctx0 (memOf [(1, blk 8 true)]) = [] :=
   ⟨rfl, rfl, rfl, rfl⟩
 
-/-- W5 for memory operations, on the memory of block 1 of 8 live bytes: a store of the `i32` 7 at
+/-- W5 for memory operations, on the memory of block 1 of 8 live bytes at address 4 (a store
+at address 0 of space 0 is undefined behavior, `Mem.check`): a store of the `i32` 7 at
 offset 0, making block 1 dead and allocating block 2 keep every block (`Mem.store_keeps`,
 `Mem.setLive_keeps`, `Mem.alloc_keeps`), so the stored memory has the shape of the first at block 1
 (`Mem.Keeps.sameShape`). -/
 theorem keeps :
-    let m := memOf [(1, blk 8 true)]
+    let m := memOf [(1, { blk 8 true with addr := 4, gaddr := 4 })]
     ∃ m', m.store {} ⟨0, 0⟩ 0 (.int 32) (.bits 32 7) ⟨1, 0⟩ (some 4) = .ok m' ∧ m.Keeps m' ∧
       m.SameShape (· = 1) m' ∧ m.Keeps (m.setLive 1 false) ∧
       m.Keeps (m.alloc {} 0 4 1 true false .all 0 0 [] (some 2)).1 := by

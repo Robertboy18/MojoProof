@@ -563,18 +563,20 @@ library. Four steps are now one library theorem each, for every program
 The rest is per kernel. Hand-written proof lines (prooflines.py):
 
 - gemv_kernel: 2352 lines in 12 files (was 2378);
-- gevm_kernel: 1148 lines in 9 files (1145 before `GevmSound.starts`' launch check; 1301 in 10, with
-  OblGevmWhole.lean, before that).
+- gevm_kernel: 1207 lines in the 10 files MojoProofTest/Gevm*.lean and OblGevm*.lean (1234 before
+  the run by `Kernel.run_of_prefixes`); earlier counts were of 9 files: 1148, 1145 before
+  `GevmSound.starts`' launch check, and 1301 in 10, with OblGevmWhole.lean, before that.
 
 A generator would have to produce the following:
 - each block's or segment's summary and its `covers` check (by `decide +kernel` today);
 - the thread's run through its loop: the loop's invariant and its rounds (`GemvLoop`,
   `OblGevmRun`);
-- the warp's run through its shuffles (`GemvWarpRun`, 770 lines; `GevmWarp1.warp` and `resume`,
-  85 lines);
-- for gevm, the block's run to the barrier and after it (`GevmWarp0.block`, `GevmWarp1.block`,
-  130 lines);
-- the grid's run (`GemvSound.grid_end`, 44 lines; `GevmWarp1.blocks` and `grid`, 110 lines);
+- the warp's run through its shuffles (`GemvWarpRun`, 770 lines; `GevmWarp1.Warp.segs` and
+  `resume`, 108 lines);
+- for gevm, each phase's memory predicate and its steps (`GevmWarp0.warp_to` and `phase0`;
+  `GevmWarp1.Inv1.step`, `phase1`, `Inv1.bar` and `Inv1.cols`; 119 lines);
+- the grid's run (`GemvSound.grid_end`, 44 lines; gevm's `Inv.bufs`, `Inv.step`, `Pre.zero` and
+  `grid`, 136 lines);
 - the cells and owners of each access (gevm's `grid_bad`);
 - the spec's relation (`rows_holds` and `cols_holds`).
 
@@ -607,9 +609,9 @@ thread its statement names:
 | `CanonRun.of_inv` | Canon.lean:598 | the warps in turn (`CanonRun`) by a memory invariant |
 | `BlockBar.of_waits`, `CanonWait.of_merge`, `BlockRun.of_inv`, `PhaseRun.of_inv` | MojoProof/Sym/CanonBar.lean:142, :626, :665, :696 | a block's barrier from its threads' waits, the warps to their waits, a block's phases, the blocks in turn |
 | `CanonRun.start_sound`, `PhaseRun.start_sound` | CanonBar.lean:808, :546 | Theorem 0 at a canonical run, or at a run at the phase level, with `EndChecks` (:532) |
-| `WarpSegs.run`, `WarpSegsTo.wait`, `WarpSegsBar.wait` | MojoProof/Sym/KernelWarps.lean:103, :225, :272 | one warp's run to its end (`WarpRun`), or to a barrier (`WarpWait`), from its premises in the checker's form (`WarpSegs`, :79; `WarpSegsTo`, :189, its lanes' runs stopping at the barrier; `WarpSegsBar`, :138, its lanes' runs to their ends, cut by `WarpSegsBar.to`, :251) |
-| `Kernel.run_of_prefixes`, `Kernel.run_of_phases` | KernelWarps.lean:328, :410 | a start's run through each block's phases (`Kernel.Prefixes`, :297; or each phase to a barrier a `WarpSegsBar`) to a done grid whose memory is of the last memory predicate, with no end checks: the run and done conjuncts of `kernel_sound_sig`'s run premise (MojoProof/Sym/SigKernel.lean:156) |
-| `Kernel.sound_of_prefixes`, `Kernel.sound_of_phases`, `Kernel.sound_of_warps` | KernelWarps.lean:446, :485, :532 | the kernel theorem from each block's phases between its barriers (`Kernel.Prefixes`, or `WarpSegsBar`), or with no barrier |
+| `WarpSegs.run`, `WarpSegsTo.wait`, `WarpSegsBar.wait` | MojoProof/Sym/KernelWarps.lean:107, :238, :356 | one warp's run to its end (`WarpRun`), or to a barrier (`WarpWait`), from its premises in the checker's form (`WarpSegs`, :79; `WarpSegsTo`, :189, its lanes' runs stopping at the barrier; `WarpSegsBar`, :138, its lanes' runs to their ends, cut by `WarpSegsBar.to`, :251) |
+| `Kernel.run_of_prefixes`, `Kernel.run_of_phases` | KernelWarps.lean:412, :494 | a start's run through each block's phases (`Kernel.Prefixes`, :381; or each phase to a barrier a `WarpSegsBar`) to a done grid whose memory is of the last memory predicate, with no end checks: the run and done conjuncts of `kernel_sound_sig`'s run premise (MojoProof/Sym/SigKernel.lean:156) |
+| `Kernel.sound_of_prefixes`, `Kernel.sound_of_phases`, `Kernel.sound_of_warps` | KernelWarps.lean:530, :569, :616 | the kernel theorem from each block's phases between its barriers (`Kernel.Prefixes`, or `WarpSegsBar`), or with no barrier |
 
 The command uses none of these: it calls `summarizeAt` (MojoProof/Sym/Checker.lean:526)
 on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:280) on paths of whole blocks, and
@@ -618,7 +620,7 @@ on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:280) on paths of who
 
 **The kernel theorem.** It is in two parts, warps first and then blocks with barriers.
 
-1. Built: `Kernel.sound_of_warps` (MojoProof/Sym/KernelWarps.lean:532), for kernels whose
+1. Built: `Kernel.sound_of_warps` (MojoProof/Sym/KernelWarps.lean:616), for kernels whose
    collectives are shuffles. `WarpSegs` is one warp's premises in the checker's form: its lanes'
    `RunsVia` through their waits (`RunsVia.of_fires`), each lane's `Piece.Wait.shflOk`, the
    declarations' keeping, the waits' memories and each phase's start, that is,
@@ -650,7 +652,7 @@ on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:280) on paths of who
    warps are the blocks' in turn, `warps_blocks`, and `Grid.start_size`), and 7 the warp's
    `WarpSegs` at the grid's index with its lanes' threads the start's. Its memory invariant is
    indexed by warps where `Kernel.sound_of_chainsAt`'s is indexed by threads.
-2. Built: `Kernel.sound_of_phases` (KernelWarps.lean:485), with barriers. `WarpSegsBar … bar l p
+2. Built: `Kernel.sound_of_phases` (KernelWarps.lean:569), with barriers. `WarpSegsBar … bar l p
    V Q` (:126) is one warp's phase that ends at a barrier: `WarpSegs`' premises for the phase's
    `J` shuffles out of `N > J` waits, each lane's `J`-th wait the barrier call on the word `bar`
    at block `l`, position `p`, delivering no value, `Q` of the memory after the last lane, and
@@ -702,7 +704,7 @@ on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:280) on paths of who
    the block of `T b i`; its memory predicate `P b i 0` up to `J b`, then `P (b + 1) 0 0`), the
    blocks by `PhaseRun.of_inv`, then `PhaseRun.start_sound`: 57 proof lines, and 15 for
    `WarpSegsBar.wait`. No lemma was missing. Since then the run part is its own theorem,
-   `Kernel.run_of_phases` (KernelWarps.lean:410): the same proof up to the blocks, then
+   `Kernel.run_of_phases` (KernelWarps.lean:494): the same proof up to the blocks, then
    `PhaseRun.start_done` in place of `PhaseRun.start_sound`, concluding the run to a done grid
    whose memory is of `P (volume L.grid) 0 0`, with no `EndChecks`; `Kernel.sound_of_phases` is
    that theorem, then `Grid.start_done_sound` with `EndChecks` at the end memory.
@@ -765,16 +767,14 @@ the trace's extension, which are library theorems already):
 | gemv_kernel | `GemvSound.grid_end` (MojoProofTest/GemvSound.lean:283), the end of the run | 44 | `Kernel.sound_of_warps` |
 | | `GemvWarpRun.Lanes.grid_run_inv` (MojoProofTest/GemvWarpRun.lean:1367), the warps in turn | 117 | the same |
 | | `GemvWarpRun.Lanes.warp` (GemvWarpRun.lean:791) and `GemvWarpRun.Out.warp` (:1229), their `WarpRun.of_waits` calls | 18 and 14 | `WarpSegs.run` |
-| gevm_kernel | `GevmWarp1.grid` (MojoProofTest/GevmWarp1.lean:795) and `GevmWarp1.blocks` (:697), the grid's run | 43 and 67 | `Kernel.sound_of_phases` |
-| | `GevmWarp0.block` (MojoProofTest/GevmWarp0.lean:279) and `GevmWarp1.block` (GevmWarp1.lean:558), the block to its barrier and after it | 42 and 88 | the same |
-| | `GevmWarp0.warp` (GevmWarp0.lean:227) and `GevmWarp1.Warp.warp` (GevmWarp1.lean:375), each warp's run to the barrier and after it | 26 and 59 | `WarpSegsBar`, `WarpSegs` |
+| gevm_kernel | replaced (built): `GevmWarp1.grid` (MojoProofTest/GevmWarp1.lean:1145) takes the phases' premises `GevmWarp0.phase0`, `GevmWarp1.Inv1.bar`, `phase1`, `Inv1.cols` and `Inv.step` (docs/proofs/gemv.md, item (e)); the grid's, blocks' and warps' runs it no longer uses stay theorems: `GevmWarp1.blocks` (by `Inv.step`), `GevmWarp1.block` (by `Inv1.step` and `Inv1.cols`), `GevmWarp0.block`, `GevmWarp0.warp` and `GevmWarp1.Warp.warp` (by `Warp.segs`) | `grid` 43 before, 89 now; 119 (`warp_to`, `phase0`, `Inv1.step`, `phase1`, `Inv1.bar`, `Inv1.cols`) and 47 (`Inv.bufs`, `Inv.step`, `Pre.zero`); the five runs 67, 88, 38, 17 and 6 before, 52, 31, 38, 17 and 6 now | `Kernel.run_of_prefixes` |
 
 What stays per kernel is what the premises ask: the memory invariant and its frame lemmas
 (gemv's `Pre.frame`, `warp_frame`, `row_eq`), the lane lemmas (gevm's `GevmWarp1.resume`, 26
 proof lines) and their symbolic premises, and the end's
 checks (`racy_ev`, `kept_ev`, `rows_of_loads`; gevm's `grid_bad`). Both kernels' theorems are
 at `sig` (`GPUProof.Kernel.Sound`, by `kernel_sound_sig`); for them the run part applies,
-`Kernel.run_of_phases` (KernelWarps.lean:410, by `PhaseRun.start_done`, CanonBar.lean:518, in
+`Kernel.run_of_phases` (KernelWarps.lean:494, by `PhaseRun.start_done`, CanonBar.lean:518, in
 place of `PhaseRun.start_sound`): it gives `kernel_sound_sig`'s run and done conjuncts, and the
 kernel gives not bad and the observation from the end memory's predicate.
 
@@ -783,19 +783,19 @@ lanes' runs (`RunsVia`, MojoProof/Sym/OblSeg.lean:78) go through all of each lan
 end, the barrier's and the ones after it, from the memory the barrier's wait names (`dlv.2`);
 only the clause for `V` uses the part after the barrier, and the next phase's `WarpSegs` asks for
 it again. At a gevm warp the part after the barrier is `GevmWarp1.resume`'s run
-(MojoProofTest/GevmWarp1.lean:84) through the five shuffles, which needs a memory whose shared
-array holds binary32 values (its premise `hv`, :93). A lane's phase to the barrier has only
-`GevmWarp0.Bufs` (MojoProofTest/GevmWarp0.lean:46), which says nothing of the shared array's
+(MojoProofTest/GevmWarp1.lean:102) through the five shuffles, which needs a memory whose shared
+array holds binary32 values (its premise `hv`, :111). A lane's phase to the barrier has only
+`GevmWarp0.Bufs` (MojoProofTest/GevmWarp0.lean:56), which says nothing of the shared array's
 bytes, and the memory past the barrier is the block's, after all its warps. So at gevm the
 `WarpSegsBar` premise would need a memory built for that purpose (the shared array filled with
 binary32 bytes), besides each lane's memories `M 0 j` chosen in turn from `GevmWarp0.lane`'s
-runs (`GevmWarp0.lane`, :172, concludes an existential memory). A form whose lanes' runs stop at
+runs (`GevmWarp0.lane`, :182, concludes an existential memory). A form whose lanes' runs stop at
 the barrier's wait (a `RunsVia` with no run to the end, and `WarpWait.of_waits` for it) removes
-the first; the reduction of gevm's `grid` and `blocks` waits for it. The prefix form below is
-that form. The second point needs no choice: `WarpSegsTo.of_inv` (KernelWarps.lean) takes the
+the first. The prefix form below is that form. The second point needs no choice:
+`WarpSegsTo.of_inv` (KernelWarps.lean) takes the
 lanes' memories from `nextWait`, one function, from an invariant on each lane's run to the
-barrier's wait. The plan for gevm and its remaining obligations are in docs/proofs/gemv.md,
-item (e).
+barrier's wait. gevm's run goes through the prefix form (`GevmWarp1.grid` by
+`Kernel.run_of_prefixes`; docs/proofs/gemv.md, item (e)).
 
 **The prefix form: a phase's runs stop at its barrier (steps 1 to 5 built).** A phase to a
 barrier asks
@@ -832,15 +832,16 @@ premise, which `Kernel.sound_of_phases` already asks (`WarpSegs` or `WarpSegsBar
    A premise is dropped, none added: the new theorems generalize the old ones (the old are their
    instances at the `WarpSegsTo` that `WarpSegsBar.to` gives).
    As built, the start's premises on the phases are one definition, `Kernel.Prefixes prog fn L c
-   g J T P` (KernelWarps.lean:297: the start's threads and memory, each phase to a barrier a
+   g J T P` (KernelWarps.lean:381: the start's threads and memory, each phase to a barrier a
    `WarpSegsTo`, the barrier's log, the last phase's `WarpSegs`, each block's end), which
-   `Kernel.run_of_prefixes` (:328) takes and `Kernel.sound_of_prefixes` (:446) asks for each
+   `Kernel.run_of_prefixes` (:412) takes and `Kernel.sound_of_prefixes` (:530) asks for each
    admitted start with the end checks: restating `Kernel.sound_of_phases`' 33 lines with one word
    changed made the two a near-duplicate cluster (scripts/near_dups.py). `Kernel.run_of_phases`
-   (:410) and `Kernel.sound_of_phases` (:485) keep their statements and are corollaries
+   (:494) and `Kernel.sound_of_phases` (:569) keep their statements and are corollaries
    (`WarpSegsBar.to` at each phase); `WarpWait.of_waits` (WarpWaits.lean:270) and
-   `WarpSegsBar.wait` (:272) keep theirs and are corollaries of `WarpWait.of_upto` (:155) and
-   `WarpSegsTo.wait` (:225). The cut is `RunsVia.cut` (WarpWaits.lean:113).
+   `WarpSegsBar.wait` (KernelWarps.lean:356) keep theirs and are corollaries of
+   `WarpWait.of_upto` (WarpWaits.lean:155) and `WarpSegsTo.wait` (KernelWarps.lean:238). The cut
+   is `RunsVia.cut` (WarpWaits.lean:113).
 5. Tests. In MojoProofTest/KernelPhases.lean, `seg_to`: SymColl's warp's phase to the barrier as
    a `WarpSegsTo` from SymChain's `waits` alone (`seg_bar` needs `lane` past the barrier too),
    and the kernel sound by `Kernel.sound_of_prefixes` from it. The instance the review asks for

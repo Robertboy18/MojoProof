@@ -1,5 +1,6 @@
 import MojoProof.Sem.Eval
 import MojoProof.LLVM.Import
+import MojoProof.LLVM.Printer
 import Mathlib.Data.Nat.Pairing
 
 /-!
@@ -46,10 +47,10 @@ Statements about all executions quantify over both.
   any metadata on another instruction (a `phi` included), is unsupported, and so is a `volatile`
   access (`Stmt.checkMd`). A store to a dead `alloca` (outside its lifetime or of a returned
   frame) is undefined behavior (`Mem.check`), and so is a load from a returned frame's; a load
-  from one of the loading frame's own `alloca`s outside its lifetime is unsupported, as LangRef
-  ("Object Lifetime") makes it poison, which the semantics does not carry to the load's uses.
-  Stricter than LangRef: a callee's load from a caller's `alloca` outside its lifetime is
-  undefined behavior, not poison (the frame knows its own `alloca`s only).
+  from an `alloca` of the loading frame or of a frame below it on the call stack (`Frame.outer`)
+  outside its lifetime is unsupported, as LangRef ("Object Lifetime") makes it poison, which the
+  semantics does not carry to the load's uses, unless the load carries `!noundef`, which makes
+  that poison undefined behavior (LangRef, "'load' Instruction"; `deadLoad`).
   Call-site attributes other than `noundef` are unsupported, and so are fast-math flags on a
   call except `nnan` / `ninf` on `maxnum`, `minnum` and `rsqrt.approx`.
 * Intrinsics: the special registers read the thread's `Env`; `smax`/`smin`/`umax`/`umin`,
@@ -118,10 +119,10 @@ structure Ctx where
   oracle : Nat → Nat
 
 /-- A call frame: the function, the current block and the position in it, the registers, the
-operands of `fmul contract` results, the blocks its `alloca`s made, and the caller's register
-for the result. -/
+operands of `fmul contract` results, the blocks its `alloca`s made, the caller's register for the
+result, and the blocks the `alloca`s of the frames below it on the call stack made. -/
 structure Frame where
-  /-- Builds a frame from its seven fields. -/
+  /-- Builds a frame from its eight fields. -/
   mk ::
   /-- The function. -/
   fn : Func
@@ -137,6 +138,9 @@ structure Frame where
   allocas : List Nat
   /-- The caller's register for the result, if any. -/
   dest : Option Nat
+  /-- The blocks the `alloca`s of the frames below this one on the call stack made (its callers,
+  which have not returned): set at the call (`step`), empty for a kernel's frame. -/
+  outer : List Nat := []
 
 /-- A thread: its call stack (innermost first) and the number of steps it has taken. -/
 structure Thread where
@@ -303,25 +307,43 @@ def _root_.MojoProof.LLVM.Func.callsGriddep (fn : Func) : Bool :=
 def _root_.MojoProof.LLVM.Func.cpu (md : Module) (fn : Func) : Option String :=
   (fn.attrs md).findSome? fun | .str "target-cpu" v => some v | _ => none
 
-/-- The `"target-cpu"` of module `md`: the one value that every function of `md` with a
-`"target-cpu"` gives (`Func.cpu`); `none` when no function has one or two give different
-values. -/
+/-- The `"target-cpu"` of module `md`: the one value that every defined function of `md` gives
+(`Func.cpu`); `none` when a defined function has none, two give different values, or there is no
+defined function. The IR does not record the target the module is compiled for: a function with
+no `"target-cpu"` is compiled for the code generator's own, which the file does not name, so
+only a value every defined function gives is known to be the target of all the code. -/
 def _root_.MojoProof.LLVM.Module.cpu (md : Module) : Option String :=
+  match (md.funcs.toList.filter (!·.blocks.isEmpty)).map (·.cpu md) with
+  | some v :: vs => if vs.all (· == some v) then some v else none
+  | _ => none
+
+/-- Two functions of module `md` have different `"target-cpu"` values (`Func.cpu`; a function
+with none gives none). PTX allows a module several `.target` directives (PTX ISA 9.5 section
+11.1.2: such a program runs "only on devices that support all features of the highest-numbered
+architecture listed"); refusing such a module (`Func.check`) is this library's restriction, so
+that a module's code has one target. -/
+def _root_.MojoProof.LLVM.Module.cpuMixed (md : Module) : Bool :=
   match md.funcs.toList.filterMap (·.cpu md) with
-  | v :: vs => if vs.all (· == v) then some v else none
-  | [] => none
+  | v :: vs => !vs.all (· == v)
+  | [] => false
 
 /-- The names of the functions of a launch of function `fn` of module `md` (`fn` and every
 function of `md`, reachable or not) that call a grid dependency control intrinsic
-(`Func.callsGriddep`) at an effective target below `sm_90` or unresolved: the effective target
-of `g` is its own `"target-cpu"` (`Func.cpu`), else the module's (`Module.cpu`), and it must
-name `sm_NN` or `sm_NNa` (`smVersion`) with `NN` at least 90. No function's target depends on
-`fn`, so the check at the launch of the kernel and the check at each call agree. -/
+(`Func.callsGriddep`) when the launch's effective target is below `sm_90` or unknown: the
+effective target is the module's (`Module.cpu`, the one value every defined function's
+`"target-cpu"` gives; a function's own value never replaces it, and a function with none makes
+it unknown), and it must name `sm_NN` or `sm_NNa` (`smVersion`) with `NN` at least 90. No
+function's target depends on `fn`, so the check at the launch of the kernel and the check at each
+call agree. -/
 def _root_.MojoProof.LLVM.Func.griddepBad (md : Module) (fn : Func) : List String :=
   (fn :: md.funcs.toList).filterMap fun g =>
-    if !g.callsGriddep || (((g.cpu md).orElse fun _ => md.cpu).bind smVersion).any (90 ≤ ·) then
-      none
-    else some g.name
+    if !g.callsGriddep || (md.cpu.bind smVersion).any (90 ≤ ·) then none else some g.name
+
+/-- Module `md` defines a function named `name`: one of its functions has that name and a body.
+`Func.check` asks it of every defined function it checks, the kernel of a launch included. It
+compares names, not bodies: the syntax's equality on functions is not one a proof can evaluate. -/
+def _root_.MojoProof.LLVM.Module.defines (md : Module) (name : String) : Bool :=
+  md.funcs.toList.any fun g => g.name == name && !g.blocks.isEmpty
 
 /-- The attributes of function `fn` of module `md` are ones the semantics gives a meaning to;
 `i` is the intrinsic a declaration denotes. Parameter and return attributes `noundef`,
@@ -342,12 +364,20 @@ the grid layer matches at one instruction (the barrier, `shfl.sync`) must be `co
 Every other attribute (`willreturn` on a defined function, `writeonly`, `dereferenceable(n)`,
 `noreturn`, ...) is a promise the semantics does not check: unsupported. A defined function's
 lifetime markers must take operands LangRef admits (`Func.lifetimeOk`): another operand is
-ill-formed IR, unsupported. A defined function `fn` is unsupported when it or any function of
-`md` calls a grid dependency control intrinsic at an effective target (the function's own
-`"target-cpu"`, else the module's: the one value its functions agree on) that is not `sm_NN` or
-`sm_NNa` with `NN` at least 90, an absent, ambiguous or unrecognized target included
+ill-formed IR, unsupported. A defined function's `getelementptr`s, constant expressions
+included, must index every struct by an `i32` constant below its field count
+(`Func.gepsOk`, LangRef, "getelementptr", Arguments): another is unsupported, so no struct field
+number is ever truncated or read from a register. A defined function of a module whose functions
+give different `"target-cpu"` values is unsupported (`Module.cpuMixed`, this library's
+restriction: PTX allows several `.target` directives, PTX ISA 9.5 section 11.1.2). A defined
+function `fn` is unsupported when it or any function of `md` calls a grid dependency control
+intrinsic and the module's target (`Module.cpu`: the one value every defined function gives) is
+not `sm_NN` or `sm_NNa` with `NN` at least 90, an unknown or unrecognized target included
 (`Func.griddepBad`): the instructions "Require sm_90 or higher" (PTX ISA 9.5 section 9.7.15.14,
-Target ISA Notes), so such PTX does not assemble, or its target is unknown. -/
+Target ISA Notes), so such PTX does not assemble, or its target is not known. A defined function
+whose name no function `md` defines has (`Module.defines`) is unsupported: a launch runs a kernel
+of its module (CUDA Driver API, `cuModuleGetFunction`), and the importer's checks are of the
+module's functions; a function with the name of one of `md`'s and another body passes. -/
 def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intrinsic := none) :
     Except Fault Unit := do
   let decl := fn.blocks.isEmpty
@@ -357,10 +387,18 @@ def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intri
   if decl && e.isNone then throw (.unsupported s!"declaration @{fn.name} of no intrinsic")
   unless fn.lifetimeOk do
     throw (.unsupported s!"lifetime marker in @{fn.name} on a value no alloca defines")
+  unless fn.gepsOk do
+    throw (.unsupported s!"getelementptr in @{fn.name} with a struct index that is not an i32 \
+      constant below the struct's field count")
   if !decl then
+    unless md.defines fn.name do
+      throw (.unsupported s!"@{fn.name}, which the module does not define")
+    if md.cpuMixed then
+      throw (.unsupported "functions with different target-cpu values (this library takes one \
+        target per module)")
     if let g :: _ := fn.griddepBad md then
-      throw (.unsupported s!"griddepcontrol in @{g}, whose target-cpu (its own, else \
-        the module's) is not sm_90 or higher")
+      throw (.unsupported s!"griddepcontrol in @{g}, whose module's target-cpu is not sm_90 or \
+        higher, or not one value of every defined function")
   for a in fn.attrs md do
     match e, a with
     | _, .flag "convergent" | _, .flag "nounwind" => pure ()
@@ -546,16 +584,20 @@ def _root_.MojoProof.LLVM.Stmt.checkAtomic (fn : Func) (st : Stmt) : Except Faul
   if st.res.any fn.uses then
     throw (.unsupported "atomicrmw whose result is used (it depends on the order)")
 
-/-- The fault of a load from block `b`, which faulted with `e`, by a frame whose `alloca`s are
-`allocas`: for a dead block (`Mem.check`), unsupported when `b` is one of them (dead only outside
-its lifetime, as the frame has not returned: LangRef, "Object Lifetime", makes that load poison,
-which the semantics does not give), else undefined behavior (another frame's block, dead after
-its `ret` or after its `lifetime.end`: the case where the semantics is stricter than LangRef,
-TRUST T7); every other fault `e` itself. -/
-def deadLoad (allocas : List Nat) (b : Nat) : Fault → Fault
+/-- The fault of a load from block `b`, which faulted with `e`, by a frame whose call stack's
+`alloca`s (its own and those of the frames below it, `Frame.outer`) made the blocks `allocas`,
+the load carrying `!noundef` if `noundef`: for a dead block (`Mem.check`) that is one of them
+(dead only outside its lifetime, as the frame that made it has not returned: LangRef, "Object
+Lifetime", makes that load poison), undefined behavior for a `!noundef` load (LangRef, "'load'
+Instruction": a `!noundef` load whose value "isn't well defined" is undefined behavior, its result
+used or not), else unsupported (the semantics does not give the poison); for another dead block,
+undefined behavior (a block reclaimed when its frame returned, or a block no `alloca` made); every
+other fault `e` itself. -/
+def deadLoad (allocas : List Nat) (b : Nat) (noundef : Bool) : Fault → Fault
   | .ub "access to a dead block" =>
     if allocas.contains b then
-      .unsupported "load from an alloca outside its lifetime (poison in LLVM)"
+      if noundef then .ub "noundef load from an alloca outside its lifetime"
+      else .unsupported "load from an alloca outside its lifetime (poison in LLVM)"
     else .ub "access to a dead block"
   | e => e
 
@@ -565,7 +607,10 @@ def Ctx.scope (c : Ctx) (m : Mem) (f : Frame) (k : Nat) : Scope :=
 
 /-- The effect of statement `st` of frame `f` with scope `s` at step `k`; an `alloca` makes block
 number `m.fresh` of the thread and `k` (unsupported if that number is in use, so no block is
-overwritten), with addresses `c.addr (Nat.pair k 0)` and `c.addr (Nat.pair k 1)`. -/
+overwritten), of the alignment `Layout.alignOf` gives, at the addresses `place` makes of the
+choices `c.addr (Nat.pair k 0)` (in the alloca space, nonzero when that is space 0) and
+`c.addr (Nat.pair k 1)` (in the generic space, nonzero), so no access through a pointer of space
+0 meets its bytes at address 0 when the lowest nonzero aligned address is `placed`. -/
 def exec (c : Ctx) (s : Scope) (k : Nat) (f : Frame) (st : Stmt) : Except Fault Eff := do
   let l := c.prog.layout
   let m := s.mem
@@ -605,22 +650,26 @@ def exec (c : Ctx) (s : Scope) (k : Nat) (f : Frame) (st : Stmt) : Except Fault 
     let b := m.fresh c.who.thread k
     if (m.blocks b).isSome then throw (.unsupported "alloca number in use")
     let (m', b) :=
-      m.alloc l l.allocaSpace (n * l.size t) (al.getD (l.align t)) live false
-        (.thread c.who.thread) (c.addr (Nat.pair k 0)) (c.addr (Nat.pair k 1)) (num := some b)
+      m.alloc l l.allocaSpace (n * l.size t) (l.alignOf al t) live false (.thread c.who.thread)
+        (place (l.ptr l.allocaSpace).1 (l.alignOf al t) (n * l.size t) (l.allocaSpace == 0)
+          (c.addr (Nat.pair k 0)))
+        (place (l.ptr 0).1 (l.alignOf al t) (n * l.size t) true (c.addr (Nat.pair k 1)))
+        (num := some b)
     pure (.next { f.set st.res (some (.ptr ⟨b, 0⟩)) none with
       pc := f.pc + 1, allocas := b :: f.allocas } m')
   | .load _ t (.mk (.ptr a) p) al => do
     let q ← (← ev (.ptr a) p).addr?
-    let v ← match m.load l c.who a t q (some (al.getD (l.align t))) with
+    let v ← match m.load l c.who a t q (some (l.alignOf al t)) with
       | .ok v => pure v
-      | .error e => .error (deadLoad f.allocas q.block e)
+      | .error e =>
+        .error (deadLoad (f.allocas ++ f.outer) q.block (st.md.any (·.1 == "noundef")) e)
     if st.md.any (·.1 == "noundef") && !v.defined then throw (.ub "noundef load not defined")
     let inv := st.md.any (·.1 == "invariant.load")
     pure (.next { f.set st.res (some v) none with pc := f.pc + 1 }
       (m.log (.access ⟨c.who, q, l.stored t, false, none, inv⟩)))
   | .store _ (.mk t v) (.mk (.ptr a) p) al => do
     let x ← ev t v
-    let m' ← m.store l c.who a t x (← (← ev (.ptr a) p).addr?) (some (al.getD (l.align t)))
+    let m' ← m.store l c.who a t x (← (← ev (.ptr a) p).addr?) (some (l.alignOf al t))
     pure (.next { f with pc := f.pc + 1 } m')
   | .gep fl src (.mk (.ptr a) b) idx => do
     next (← gep l m fl src a (← evalTVs s idx) (← ev (.ptr a) b))
@@ -715,7 +764,7 @@ def step (c : Ctx) (t : Thread) (m : Mem) : Except Fault Step := do
       let regs := fun r => ((g.params.zip args).find? (·.1.name == some r)).map (·.2)
       let callee : Frame := { fn := g, label := e.label, pc := 0, regs,
                               prods := fun _ => none, allocas := [],
-                              dest := b.stmts[f.pc].res }
+                              dest := b.stmts[f.pc].res, outer := f.allocas ++ f.outer }
       return .next { t' with frames := callee :: f :: rest } m
   else
     match b.term with
@@ -738,24 +787,6 @@ def step (c : Ctx) (t : Thread) (m : Mem) : Except Fault Step := do
       | [] => return .done m
       | g :: rest =>
         return .next { t' with frames := { g.set f.dest v none with pc := g.pc + 1 } :: rest } m
-
-/-- Address `x` of a block of `size` bytes, for pointers and indices of `w` bits, keeps LangRef's
-rules for allocated objects ("Allocated Objects": "no allocated object may cross the unsigned
-address space boundary (including the pointer after the end of the object)", and its size must
-"not exceed the largest signed integer that fits into the index type"), and is nonzero if `nz`:
-`x + size < 2 ^ w`, `size < 2 ^ (w - 1)`, and `x ≠ 0` if `nz`. -/
-def placed (w size : Nat) (nz : Bool) (x : Nat) : Bool :=
-  decide (x + size < 2 ^ w) && decide (size < 2 ^ (w - 1)) && (!nz || x != 0)
-
-/-- The address choice of a block of `size` bytes with alignment `al`, for pointers of `w` bits,
-nonzero if `nz`, from choice `a`: `a` if its address `a * al % 2 ^ w` is `placed`, else `1` if
-`nz` (the address `al`, the lowest nonzero aligned one) and `0` if not (the address 0). So when
-that lowest address is `placed`, every choice's address is (`place_placed`), and every `placed`
-multiple of `al` below `2 ^ w` is some choice's (`place_onto`): the addresses of all choices are
-exactly the aligned ones LangRef admits, and when the lowest is not `placed` no aligned address
-is. -/
-def place (w al size : Nat) (nz : Bool) (a : Nat) : Nat :=
-  if placed w size nz (a * al % 2 ^ w) then a else if nz then 1 else 0
 
 /-- **Every choice is placed**: for every width `w`, alignment `al`, size, `nz` and choice `a`, if
 the lowest address (`al % 2 ^ w` if `nz`, else 0) is `placed`, so is choice `a`'s address
@@ -784,13 +815,16 @@ copies all its bytes: for each parameter paired with an argument, the type `T` o
 `byval(T)` attribute (the one `launchArgs` reads) has a nonzero lowest aligned address `al % 2 ^ w`
 at which a block of `T`'s size is `placed` (its end below `2 ^ w`, its size below `2 ^ (w - 1)`,
 for pointers of `w` bits in address space 0), so every address choice gives a placed address
-(`place_placed`), and `T` has no padding (`Layout.dense`), so the copy of a value of `T` is the
-caller's bytes (LangRef, "byval": a copy of the bytes, padding included, which a value does not
-hold). -/
+(`place_placed`), `T` has no padding (`Layout.dense`: no padding bytes, and no integer whose
+width is not a multiple of 8, whose last byte holds padding bits), so the copy of a value of `T`
+is the caller's bytes (LangRef, "byval": a copy of the bytes, padding included, which a value
+does not hold), and the semantics stores values of `T` (`Layout.encodes`: no vector of elements
+narrower than a byte). -/
 def _root_.MojoProof.LLVM.Func.byvalPlaced (l : Layout) (fn : Func) (args : List Val) : Bool :=
   (fn.params.zip args).all fun pv =>
     match pv.1.attrs.findSome? fun | .ty "byval" t => some t | _ => none with
-    | some t => placed (l.ptr 0).1 (l.size t) true (l.align t % 2 ^ (l.ptr 0).1) && l.dense t
+    | some t =>
+      placed (l.ptr 0).1 (l.size t) true (l.align t % 2 ^ (l.ptr 0).1) && l.dense t && l.encodes t
     | none => true
 
 /-- **No `byval` parameter, every copy placed**: for every layout, kernel `fn` and argument values
@@ -809,6 +843,21 @@ theorem _root_.MojoProof.LLVM.Func.byvalPlaced_of_none {l : Layout} {fn : Func}
     · cases hfa
   · rfl
 
+/-- The reason `launchArgs` gives when `Func.byvalPlaced` refuses kernel `fn` on argument values
+`args`: the first `byval` type of a parameter paired with an argument that has padding
+(`Layout.dense`), named, else the first whose values the semantics does not store
+(`Layout.encodes`), named, else that no address admits one of the copies. -/
+def byvalRefusal (l : Layout) (fn : Func) (args : List Val) : String :=
+  let ts := (fn.params.zip args).filterMap fun pv =>
+    pv.1.attrs.findSome? fun | .ty "byval" t => some t | _ => none
+  match ts.find? (!l.dense ·), ts.find? (!l.encodes ·) with
+  | some t, _ => s!"byval copy of {Printer.ty t}, a type with padding (bytes, or bits of an \
+      integer or vector whose bits are not a multiple of 8)"
+  | none, some t => s!"byval copy of {Printer.ty t}, a type whose values the semantics does not \
+      store (a vector of elements narrower than a byte)"
+  | none, none => "byval copy with no nonzero aligned address whose end is below \
+      2 ^ (pointer width) at a size below 2 ^ (index width - 1)"
+
 /-- The arguments of kernel `fn` in thread number `n` from argument values `args`: a `byval(T)`
 parameter gets a fresh block owned by the thread holding its argument as a `T` (LangRef, "byval":
 a hidden copy made between the caller and the callee; each thread is a call of the kernel),
@@ -818,10 +867,13 @@ admitted by LangRef's rules for allocated objects and nonzero (`place`, `placed`
 `T`, or if the block's number has a block (`Mem.allocNext`); the others get their argument under
 the parameter's attributes (`withAttrs`). Before any allocation, a copy that no address admits
 (for pointers of `w` bits in address space 0: the lowest nonzero aligned address, `T`'s alignment,
-plus its size reaches `2 ^ w`, or its size is not below `2 ^ (w - 1)`) or whose type has padding
-(`Layout.dense`: a copy of a value would not hold the caller's padding bytes) is unsupported
-(`Func.byvalPlaced`). Parameters and arguments are paired in order; `Grid.start` checks that
-their numbers are equal (`Func.checkLaunch`) before it calls this. -/
+plus its size reaches `2 ^ w`, or its size is not below `2 ^ (w - 1)`), whose type has padding
+(`Layout.dense`: padding bytes, or padding bits as in an integer whose width is not a multiple of
+8; a copy of a value would not hold the caller's padding), or whose type's values the semantics
+does not store (`Layout.encodes`) is unsupported (`Func.byvalPlaced`, with the reason
+`byvalRefusal`, which names the type). Parameters and arguments are paired in
+order; `Grid.start` checks that their numbers are equal (`Func.checkLaunch`) before it calls
+this. -/
 def launchArgs (l : Layout) (m : Mem) (n : Nat) (fn : Func) (args : List Val)
     (ch : Nat → Nat) : Except Fault (Mem × List Val) :=
   if fn.byvalPlaced l args then
@@ -834,8 +886,7 @@ def launchArgs (l : Layout) (m : Mem) (n : Nat) (fn : Func) (args : List Val)
           (place (l.ptr 0).1 (l.align t) (l.size t) true (ch (2 * i))) (ch (2 * i + 1)) bs
         pure (m, acc ++ [.ptr ⟨b, 0⟩])
       | none => do pure (m, acc ++ [← withAttrs l m p.ty p.attrs v])
-  else .error (.unsupported "byval copy of a type with padding, or with no nonzero aligned \
-    address whose end is below 2 ^ (pointer width) at a size below 2 ^ (index width - 1)")
+  else .error (.unsupported (byvalRefusal l fn args))
 
 /-- **Every made copy is placed**: for every layout, memory `m`, thread number, kernel `fn`,
 argument values `args` and address choice, if `launchArgs` returns memory `m'`, every block of
@@ -890,7 +941,7 @@ theorem launchArgs_placed {l : Layout} {m : Mem} {n : Nat} {fn : Func} {args : L
                   · rename_i t' ht'
                     obtain rfl : t' = t := Option.some.inj (ht'.symm.trans ht)
                     simp only [Bool.and_eq_true] at hpv
-                    exact place_placed (by simpa using hpv.1) _
+                    exact place_placed (by simpa using hpv.1.1) _
                   · rename_i hn; rw [ht] at hn; cases hn
                 · exact h0 c cb hc
           · simp [throw, throwThe, MonadExceptOf.throw] at hs'

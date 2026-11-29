@@ -604,6 +604,74 @@ def Term.operands : Term → List TValue
   | .switch t v _ _ => [⟨t, v⟩]
   | .br _ | .unreachable => []
 
+/-- The value of an integer constant operand: `k` for `k`, and 0 for `zeroinitializer` (LangRef,
+"Complex Constants": `zeroinitializer` is the zero of its type, scalar types included); `none`
+for any other operand. -/
+def Value.intConst : Value → Option Int
+  | .int k => some k
+  | .zero => some 0
+  | _ => none
+
+/-- The indices `idx` of a `getelementptr` with source type `src` index every struct by an `i32`
+constant below its field count (LangRef, "getelementptr", Arguments: "When indexing into a
+(optionally packed) structure, only i32 integer constants are allowed"; the constant names a
+field): the first index steps over `src`, each later one into the current type (an array's or
+vector's element, a struct's field). At every struct step the index is such a constant
+(`Value.intConst`: written as a number or as `zeroinitializer`), from 0 to below both the field
+count and `2 ^ 32` (so its value at `i32` is the field's number, with no truncation), and the
+indices after it are checked in the field's type; there is no step after a refused one. An index
+into another type is left to the semantics, which refuses it (`Eval.gepSteps`: "index into a
+scalar type"). -/
+def gepStructOk (src : Ty) : List TValue → Bool
+  | [] => true
+  | _ :: idx => go src idx
+where
+  /-- The later indices `idx` into type `t`. -/
+  go : Ty → List TValue → Bool
+    | _, [] => true
+    | .arr _ e, _ :: idx | .vec _ e, _ :: idx => go e idx
+    | .struct fs, .mk (.int 32) v :: idx => match v.intConst with
+      | some k => 0 ≤ k && k.toNat < 2 ^ 32 && match fs[k.toNat]? with
+        | some f => go f idx
+        | none => false
+      | none => false
+    | .struct _, _ :: _ => false
+    | _, _ :: _ => true
+
+mutual
+  /-- Every constant-expression `getelementptr` inside operand `v` passes `gepStructOk`. -/
+  def Value.gepsOk : Value → Bool
+    | .vec es | .arr es | .struct es => TValue.allGepsOk es
+    | .splat e | .cast _ e _ => e.gepsOk
+    | .gep _ src b idx => gepStructOk src idx && b.gepsOk && TValue.allGepsOk idx
+    | .loc _ | .glob _ | .int _ | .float _ | .null | .undef | .poison | .zero => true
+
+  /-- Every constant-expression `getelementptr` inside typed operand `v` passes
+  `gepStructOk`. -/
+  def TValue.gepsOk : TValue → Bool
+    | .mk _ v => v.gepsOk
+
+  /-- Every constant-expression `getelementptr` inside the operands `es` passes
+  `gepStructOk`. -/
+  def TValue.allGepsOk : List TValue → Bool
+    | [] => true
+    | e :: es => e.gepsOk && TValue.allGepsOk es
+end
+
+/-- Instruction `i` is no `getelementptr` or one whose indices pass `gepStructOk`. -/
+def Inst.gepOk : Inst → Bool
+  | .gep _ src _ idx => gepStructOk src idx
+  | _ => true
+
+/-- Every `getelementptr` of function `fn` passes `gepStructOk`: each instruction (`Inst.gepOk`)
+and each constant expression inside an operand of an instruction or terminator
+(`TValue.allGepsOk`). The importer refuses every other one (`Parser.gepIdx`), and the semantics
+checks this of every function it runs (`Func.check`). -/
+def Func.gepsOk (fn : Func) : Bool :=
+  fn.blocks.toList.all fun b =>
+    b.stmts.toList.all (fun st => st.inst.gepOk && TValue.allGepsOk st.inst.operands) &&
+      TValue.allGepsOk b.term.operands
+
 /-- Function `fn` uses local `r`: an operand of one of its instructions or terminators mentions
 it. -/
 def Func.uses (fn : Func) (r : Nat) : Bool :=

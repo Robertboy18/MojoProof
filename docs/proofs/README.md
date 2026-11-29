@@ -298,11 +298,12 @@ pointer facts' definitions) unless another file is named.
     - gevm_kernel's `%59` thread with its six waits whole (`thread`, `waits`,
       `MojoProofTest/GevmLane.lean`) and its thread from the entry to the barrier as a `ToWait`
       (`bar`, `MojoProofTest/GevmBar.lean`);
-    - gevm_kernel's first phase by warp and block (`warp`, `block`, `MojoProofTest/GevmWarp0.lean`:
-      `WarpWait.of_inv`, `CanonWait.of_merge`, `BlockBar.of_waits`, the trace's extension `Ev0`,
-      the shared array after the barrier), its second phase by warp (`Warp.warp`, `WarpRun.of_waits` at `J = 5`;
-      `acc_nanEq`), each block, the blocks in turn and the grid from `Grid.start` to a done grid
-      with every column's `warpDot` up to NaNs (`block`, `blocks`, `grid`, `ColsDot`,
+    - gevm_kernel's first phase by warp (`phase0`, `MojoProofTest/GevmWarp0.lean`:
+      `WarpSegsTo.of_inv`, the trace's extension `Ev0`, the shared array after the barrier,
+      `shared`), its barrier and second phase by warp (`Inv1.bar`, `phase1`: `Warp.segs`,
+      `WarpSegs.mono`; `acc_nanEq`), each block's columns and the blocks in turn (`Inv1.cols`,
+      `Inv.step`), and the grid from `Grid.start` to a done grid by `Kernel.run_of_prefixes` with
+      every column's `warpDot` up to NaNs (`grid`, `Thr`, `Pre`, `ColsDot`,
       `MojoProofTest/GevmWarp1.lean`), the shared arrays from the start (`Grid.start_shared`,
       `MojoProof/Sym/StartShared.lean`) and every access of the trace with its phase (`Acc`,
       `PhaseInv`, `MojoProof/Sym/PhaseExt.lean`);
@@ -577,8 +578,10 @@ pointer facts' definitions) unless another file is named.
     and oracle; `MojoProofTest/NaiveStart.lean`). Its start evaluates in the kernel with its
     check of the caller's memory in place, for every `K` (`NaiveStart.start12`). At `K = 768`,
     `NaiveKernel.sound12` is `correct` at that start; at every address choice and oracle some
-    complete run exists, and its blocks meet `Elem.Out` (`NaiveStart.obs12`, by
-    `Grid.Sound.result`), so `NaiveKernel.read12`'s cells of row 0 are those of a run that exists
+    complete run exists, and its blocks meet `Elem.Out` (`NaiveStart.obs12`, by `Grid.Sound.result`;
+    `obs12` is a run of the semantics on `mem12`, whose blocks 1 and 2 share bytes, so no run there
+    passes the address check, and it credits nothing (docs/proofs/safe.md)), so
+    `NaiveKernel.read12`'s cells of row 0 are those of a run that exists
     (`NaiveStart.cells12`).
 
 ## 7. Compile flags
@@ -614,7 +617,9 @@ pointer facts' definitions) unless another file is named.
     `bf16_fbinOracle`, a kernel with `fpext`, outside the fragment;
     `MojoProofTest/NaiveOff.lean`). At the launch and memory of `NaiveKernel.sound12` (`K = 768`)
     it is sound, and has an observation at every address choice and oracle family
-    (`NaiveStart.soundOff12`, `NaiveStart.obsOff12`). At a
+    (`NaiveStart.soundOff12`, `NaiveStart.obsOff12`; `obsOff12` is a run of the semantics on
+    `mem12`, whose blocks 1 and 2 share bytes, so no run there passes the address check, and it
+    credits nothing (docs/proofs/safe.md)). At a
     family with a fusing row the converse fails: the twin `ContractOff.twin`, one kernel with one
     `fmul contract` and one `fadd contract`, whose flags-removed form is sound for `+0` at the
     family `fun _ _ => 1` while a complete run of the kernel there observes `-2 ^ -46`
@@ -917,7 +922,8 @@ pointer facts' definitions) unless another file is named.
     holds of every output; `MojoProof/Kernels/Safe.lean`) for every program, kernel, launch,
     arguments, memory, admission and observation, and `Kernel.Safe.of_sound` from every kernel
     theorem; its instance at `vector_addition` (`MojoProofTest/SafeVadd.lean` `vadd_safe`,
-    `vadd_safe23`, `vadd_safe_obs23`); the kinds table roadmap/llvm-ir/kinds.tsv; and the sweep of
+    `vadd_safe23`, `vadd_safe_obs23`); the kinds table roadmap/llvm-ir/kinds.tsv (keyed by theorem,
+    program and entry; `correct` only when the relation determines the output); and the sweep of
     Modular's GPU tests (scripts/safe_sweep.py, scripts/SafeSweep.lean, roadmap/kernels/sweep.tsv,
     tests/sweep/); the spec-free mode (`MojoProof/Kernels/SafeCmd.lean`: `Kernel.safe_of_admits`
     for every program, kernel and list of paths that `coversEntry` accepts, at the admission

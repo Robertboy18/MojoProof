@@ -150,13 +150,24 @@ mutual
 end
 
 mutual
-  /-- Type `t` has no padding in layout `l`: every byte of its allocation size holds bits of its
-  values. A scalar or vector whose store size is its allocation size, an array of such elements,
-  and a struct whose fields have none and lie back to back up to its allocation size; the types
-  of no value (`void`, `label`, `metadata`) have no byte. A `byval` copy of a value of a type
-  with padding would lose the padding bytes the caller's copy holds (`launchArgs`). -/
+  /-- Type `t` has no padding in layout `l`: every bit of every byte of its allocation size is a
+  bit of its values, so a value of `t` determines all its bytes. Integers whose width is a
+  multiple of 8, floating-point types and pointers, each with its store size its allocation size;
+  vectors whose elements' bits together are a multiple of 8, with their store size their
+  allocation size; arrays of no element or of elements with none; structs whose fields have none
+  and lie back to back up to the struct's allocation size; and the types of no value (`void`,
+  `label`, `metadata`), which have no byte. An integer whose width is not a multiple of 8 has
+  padding bits in its last byte (LangRef, "'load' Instruction": a load of a non-byte-sized scalar
+  reads the next larger multiple of the byte size and makes the byte's value bits poison if a
+  padding bit is nonzero). A vector's elements are packed without padding (LangRef, "Vector
+  Type", "Memory Layout": as a bitcast to an integer of all their bits), so `<8 x i1>` fills its
+  byte; a vector whose bits are not a multiple of 8, `<3 x i1>`, has padding, at a position
+  LangRef leaves unspecified. A `byval` copy of a value of a type with padding would lose padding
+  bits the caller's copy holds (`launchArgs`). -/
   def dense (l : Layout) : Ty → Bool
-    | .arr _ t => l.dense t
+    | .int w => w % 8 == 0 && l.storeSize (.int w) == l.size (.int w)
+    | .vec n t => n * l.scalarBits t % 8 == 0 && l.storeSize (.vec n t) == l.size (.vec n t)
+    | .arr n t => n == 0 || l.dense t
     | .struct fs => l.denseFrom 0 fs && l.fieldsEnd 0 fs == l.size (.struct fs)
     | .void | .label | .metadata => true
     | t => l.storeSize t == l.size t

@@ -71,12 +71,13 @@ thread 0's step faults at `exec`'s check of its operand (`advance_rmw_fault`), t
 succeeds, and after it thread 0's step still faults and the grid is bad (`rmw_fault`).
 
 The instance of `Grid.start_reach_bad_trace`: the launch `startP` of a store of `i32 7` to its
-pointer argument on two threads, with a pointer to block 1 of `Close.mem (some 5)`, starts; after
-thread 0's store the trace is not racy but thread 1's store races, and after it the trace is racy
-(`start_bad`). The instance of `Grid.start_reach_bad`: the launch `startF` of an `alloca` and that
-store on two threads, with a pointer to byte 4 of block 1, of 4 bytes, of `Close.mem none`; after
-thread 0's `alloca` its store faults, and after thread 1's `alloca` thread 0's store still faults
-and the grid is bad (`start_fault`).
+pointer argument on two threads, with a pointer to block 1 of `memA` (`Close.mem (some 5)` with
+its blocks at address 16), starts; after thread 0's store the trace is not racy but thread 1's
+store races, and after it the trace is racy (`start_bad`). The instance of
+`Grid.start_reach_bad`: the launch `startF` of an `alloca` and that store on two threads, with a
+pointer to byte 4 of block 1, of 4 bytes, of `Close.mem none`; after thread 0's `alloca` its store
+faults, and after thread 1's `alloca` thread 0's store still faults and the grid is bad
+(`start_fault`).
 
 The twin of `Grid.Step.bad`'s premise that the grid is closed, a thread that names a number with
 no block: in `ctxOf` on `dangle` (thread 0 at `ptrtoint` of a pointer
@@ -517,10 +518,27 @@ def progP : Program :=
   { module := { (default : Module) with funcs := #[kernP] }, sha256 := "", layout := {},
     intrinsics := [], kernels := ["k"] }
 
-/-- The launch of `kernP` on `two` with a pointer to block 1 on `Close.mem (some 5)`, with
-address choice and oracle 0. -/
+/-- `Close.mem (some 5)` with its blocks at address 16: blocks 1 and 5, each a live block of 4
+undefined bytes in space 1, and `next = 2`. `Mem.check` refuses an access in space 0 at address
+0, so the blocks of `Close.mem`, at 0, take no store through a generic pointer. -/
+def memA : Mem :=
+  { blocks := fun c => if c = 1 ∨ c = 5 then some { Close.blk with addr := 16, gaddr := 16 }
+      else none,
+    next := 2 }
+
+/-- `memA` has no pointer byte. -/
+theorem memA_bytesIn : memA.BytesIn memA.Known :=
+  fun c b i p j hc _ hp => by
+    simp only [memA] at hc
+    split at hc
+    · cases hc
+      cases hp
+    · cases hc
+
+/-- The launch of `kernP` on `two` with a pointer to block 1 on `memA`, with address choice and
+oracle 0. -/
 def startP : Except Fault (Grid × (Nat → Ctx)) :=
-  Grid.start progP kernP two [.ptr ⟨1, 0⟩] (Close.mem (some 5)) (fun _ => 0) (fun _ _ => 0)
+  Grid.start progP kernP two [.ptr ⟨1, 0⟩] memA (fun _ => 0) (fun _ _ => 0)
 
 /-- The grid and contexts of `startP`. -/
 def runP : Grid × (Nat → Ctx) :=
@@ -549,7 +567,7 @@ theorem start_bad : ∃ g, runP.1.advance cP 0 = .ok (some g) ∧
   refine ⟨by decide +kernel, Grid.raceEnabled_iff.2 (.inl ⟨1, _, rfl, by decide +kernel⟩), _, rfl,
     ?_⟩
   refine ⟨by decide +kernel, ?_⟩
-  exact Grid.start_reach_bad_trace startP_eq (Closed.mem_bytesIn _) (.single ⟨0, .inl rfl⟩)
+  exact Grid.start_reach_bad_trace startP_eq memA_bytesIn (.single ⟨0, .inl rfl⟩)
     ⟨1, .inl rfl⟩ (.inr (.inr (Grid.raceEnabled_iff.2 (.inl ⟨1, _, rfl, by decide +kernel⟩))))
 
 

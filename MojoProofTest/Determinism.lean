@@ -86,7 +86,7 @@ theorem confluent2 :
 
 /-- The run of `done2`. -/
 theorem run2_path : Path (Grid.Step two c2) 6 run2.1 done2 :=
-  path_advs run2.1 [0, 0, 0, 1, 1, 1] rfl (.nil _)
+  path_advs run2.1 [0, 0, 0, 1, 1, 1] (by decide +kernel) (.nil _)
 
 /-- In `done2` every thread has returned, it is not bad, and block 2 holds the bytes of 7. -/
 theorem done2_good : GPUProof.Done sig (done2, two, c2) ∧ ¬ GPUProof.Bad sig (done2, two, c2) ∧
@@ -137,7 +137,7 @@ without a step is bad. -/
 theorem refuteP : ∀ z, Relation.ReflTransGen (Grid.Step two cP) runP.1 z →
     (∀ g, ¬ Grid.Step two cP z g) → GPUProof.Bad sig (z, two, cP) :=
   fun _ hz hn =>
-    Grid.start_refute startP_eq (Closed.mem_bytesIn _) racy_twin.1 racy_twin.2.2.2.1 hz hn
+    Grid.start_refute startP_eq memA_bytesIn racy_twin.1 racy_twin.2.2.2.1 hz hn
 
 /-- The twin of its premise that some reachable grid is bad: `done2`, reachable from `start2`'s,
 has no step and is not bad. -/

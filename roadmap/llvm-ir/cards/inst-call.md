@@ -9,7 +9,7 @@ corpus: tests/corpus/gemv/gemv_f32_gemv_kernel_float32_float32_float32_False_b79
 tests: MojoProofTest.Rule, MojoProofTest.Corpus, MojoProofTest.Modelled
 upstream:
 level: L3
-evidence: L2: tests/gpu/naive/record.txt, tests/gpu/vadd/record.txt, tests/gpu/vmul/record.txt, tests/gpu/vsub/record.txt; L3: naive-matmul, vadd, vmul, vsub
+evidence: L2: tests/gpu/naive/record.txt, tests/gpu/vadd/record.txt, tests/gpu/vmul/record.txt, tests/gpu/vsub/record.txt; L3: vadd, vmul, vsub
 ---
 # The `call` instruction
 
@@ -29,7 +29,7 @@ A conformance test, not a proof. The records of GPU runs of corpus kernels whose
 
 ## Proved kernels
 
-Used by a proved kernel, not proved on its own. The kernel cards with L2 evidence whose `Kernel.Sound` theorems are about a program whose IR uses it, with those theorems: naive-matmul (`MojoProofTest.NaiveKernel.correct`, `MojoProofTest.NaiveOff.correct`); vadd (`MojoProof.Kernels.vadd.correct`); vmul (`MojoProof.Kernels.vmul.correct`); vsub (`MojoProof.Kernels.vsub.correct`). A theorem's program is the corpus file `mojo_import` or `mojo_corpus` binds it to; the other files a kernel card cites do not count. Each such theorem covers the forms of the construct in the IR of the program it is about, at the launches and on the memories its premises admit.
+Used by a proved kernel, not proved on its own. The kernel cards with L2 evidence whose `Kernel.Sound` theorems are about a program whose IR uses it, with those theorems: vadd (`MojoProof.Kernels.vadd.correct`); vmul (`MojoProof.Kernels.vmul.correct`); vsub (`MojoProof.Kernels.vsub.correct`). A theorem's program is the corpus file `mojo_import` or `mojo_corpus` binds it to; the other files a kernel card cites do not count. Each such theorem covers the forms of the construct in the IR of the program it is about, at the launches and on the memories its premises admit.
 
 ## Out of scope
 

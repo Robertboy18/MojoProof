@@ -1,6 +1,6 @@
 import MojoProofTest.GevmBar
 import MojoProofTest.SegEvents
-import MojoProof.Sym.CanonBar
+import MojoProof.Sym.KernelWarps
 
 /-!
 # gevm_kernel's first phase, warp by warp, and its block's barrier
@@ -18,17 +18,27 @@ the cell `laneid * 32 + tid.x / 32` of its block's shared array, and waits at th
   with the same input blocks and shared array.
 * `lane`: one thread's run to the barrier, from every memory with the buffers, keeping them; its
   trace extends the memory's by events of `Ev0` (`Ext`).
+* `lane_step`: one lane under its warp's invariant: the buffers and the cells the earlier lanes
+  stored and their events (`Turns` of `Cell` and `Ext`), by `lane`.
 * `warp`: **every warp of every block** runs to the barrier (`WarpWait`), by `WarpWait.of_inv`
-  at `J = 0`, lane by lane by `lane`, with the invariant: the buffers and the cells the earlier
-  lanes stored and their events (`Turns` of `Cell` and `Ext`).
+  at `J = 0`, lane by lane by `lane_step`.
+* `warp_to`: the same warp as `Kernel.Prefixes` asks it (`WarpSegsTo`, by `WarpSegsTo.of_inv`
+  lane by lane by `lane_step`), from a memory with the cells and events of earlier threads: each
+  lane resumed at the barrier from a wait with `AtBar`.
+* `phase0`: `warp_to` at the block-level predicate `Kernel.Prefixes` asks for phase 0: some
+  memory of a given predicate, and the turns of the threads of the block's first warps from it;
+* `shared`: from the turns of all of a block's threads, the shared array at the barrier holds at
+  cell `x` the sum of thread `1024 g + tpose 32 x` (`SegEvents.gevm_buffer`), and the trace
+  extends the memory's by events of `Ev0`. In MojoProofTest/GevmWarp1.lean's `grid` the block's
+  warps in turn and its barrier are `Kernel.run_of_prefixes`'.
 * `block`: **every block's 32 warps** run in turn to the barrier (`CanonWait`, by
   `CanonWait.of_merge` from `warp`), the barrier's checks hold (`BlockBar`, by
   `BlockBar.of_waits`), and on the memory with the block's barrier logged, the shared array holds
-  at cell `x` the sum of thread `1024 g + tpose 32 x` (`SegEvents.gevm_buffer`); the waits'
-  trace extends the memory's by events of `Ev0`.
+  the sums as in `shared`.
 
 Tests of one program, gevm_kernel float32 `1308aaae`; the lemmas they use
-(MojoProof/Sym/CanonBar.lean, MojoProof/Sym/SchedWait.lean) are for every program.
+(MojoProof/Sym/KernelWarps.lean, MojoProof/Sym/CanonBar.lean, MojoProof/Sym/SchedWait.lean) are
+for every program.
 -/
 
 open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProofTest.SymLane
@@ -214,6 +224,40 @@ theorem lane {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat → C
   · show (if q = b then _ else m'.blocks q) = _
     rw [ite_eq_right hq, hbl]
 
+/-- **A lane of a warp of gevm_kernel to the barrier, under the warp's invariant** (test): for
+every valid launch `L` with 1024 threads per block in `x`, contexts `c`, threads `t`, `N`, `K`,
+`A` and `B` as in `lane`, every warp from first thread `k` (lane 0, `k % 1024 % 32 = 0`, of block
+`g = k / 1024`) whose threads have `Lane`'s premises, memory `m`, lane `j` of the warp and memory
+`m₁` with `Bufs`, `m`'s blocks other than `b` and the cells and events of lanes `0` to `j - 1`
+from `m` (`Turns` of `Cell` and `Ext`): thread `k + j` runs from `m₁` to a status at the barrier
+(`AtBar`) on a memory with the same three facts for lanes `0` to `j`. By `lane` and
+`Turns.append`. -/
+theorem lane_step {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat → Ctx}
+    {t : Nat → Thread} {N K p0 bA bB b g : Nat} (hN : N < 2 ^ 31) (hK : K < 2 ^ 31)
+    (hK32 : K % 32 = 0) (hKN : K * N < 2 ^ 29)
+    {A : TorchLean.Tensor (Model FloatTy.float.fmt) [K]}
+    {B : TorchLean.Tensor (Model FloatTy.float.fmt) [K, N]} {k : Nat} (hk : k % 1024 % 32 = 0)
+    (hkg : k / 1024 = g) (hl : ∀ n ∈ warpThreads L k, Lane L c t N K p0 bA bB b g n) {m : Mem}
+    {j : Nat} (hj : j ∈ warpLanes L k) {m₁ : Mem}
+    (h₁ : Bufs N K p0 bA bB b g A B m₁ ∧ (∀ q, q ≠ b → m₁.blocks q = m.blocks q) ∧
+      ∃ Es, Turns (fun n m m' => Cell L b g (word L c t N A B) n m m' ∧
+        Ext (Ev0 L c bA bB b g) m m') ((List.range j).map (k + ·)) m Es m₁) :
+    ∃ σ m₂, ToWait (c (k + j)) (t (k + j)) m₁ σ m₂ ∧ AtBar c t N K p0 bA bB b g A B (k + j) σ ∧
+      Bufs N K p0 bA bB b g A B m₂ ∧ (∀ q, q ≠ b → m₂.blocks q = m.blocks q) ∧
+      ∃ Es, Turns (fun n m m' => Cell L b g (word L c t N A B) n m m' ∧
+        Ext (Ev0 L c bA bB b g) m m') ((List.range (j + 1)).map (k + ·)) m Es m₂ := by
+  obtain ⟨hm₁, hq₁, Es₁, hT₁⟩ := h₁
+  have hj32 : j < 32 := by
+    have := mem_warpLanes.1 hj
+    rw [warpLanes_eq, List.length_range] at this
+    omega
+  obtain ⟨σ, m₂, hw, hσ, hm₂, hc, hx₂, hq₂⟩ := lane hL hx hN hK hK32 hKN (by omega)
+    (hl _ (List.mem_map.2 ⟨j, hj, rfl⟩)) hm₁
+  obtain ⟨E, hE⟩ := hw.trace
+  refine ⟨σ, m₂, hw, hσ, hm₂, fun q hq => (hq₂ q hq).trans (hq₁ q hq), Es₁ ++ [E], ?_⟩
+  rw [List.range_succ, List.map_append]
+  exact hT₁.append (.cons ⟨hc, hx₂⟩ hE (.nil _))
+
 /-- **Every warp of gevm_kernel to the barrier** (test): for every valid launch `L` with 1024
 threads per block in `x`, contexts `c`, threads `t`, `N`, `K`, `A` and `B` as in `lane`, and
 every warp of every block, from first thread `k` (lane 0, `k % 1024 % 32 = 0`, of block
@@ -221,9 +265,8 @@ every warp of every block, from first thread `k` (lane 0, `k % 1024 % 32 = 0`, o
 runs to the barrier (`WarpWait`) from `t` on `m`, each thread `n` of it at a status with `AtBar`,
 to a memory with `Bufs` and `m`'s blocks other than `b` that its threads' runs in turn make from
 `m` each by the store of its sum to its cell and events of `Ev0` (`Turns` of `Cell` and
-`Ext`). By `WarpWait.of_inv` at `J = 0`, lane `j` by `lane`, the invariant after `j` lanes
-`Bufs`, `m`'s blocks other than `b` and the cells and events of lanes `0` to `j - 1`
-(`Turns.append`). -/
+`Ext`). By `WarpWait.of_inv` at `J = 0`, lane `j` by `lane_step`, the invariant after `j` lanes
+`Bufs`, `m`'s blocks other than `b` and the cells and events of lanes `0` to `j - 1`. -/
 theorem warp {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat → Ctx}
     {t : Nat → Thread} {N K p0 bA bB b g : Nat} (hN : N < 2 ^ 31) (hK : K < 2 ^ 31)
     (hK32 : K % 32 = 0) (hKN : K * N < 2 ^ 29)
@@ -246,22 +289,133 @@ theorem warp {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat → C
       ∃ Es', Turns (fun n m m' => Cell L b g (word L c t N A B) n m m' ∧
         Ext (Ev0 L c bA bB b g) m m') ((List.range j).map (k + ·)) m Es' m')
     (fun _ h => absurd h (Nat.not_lt_zero _)) (fun _ h => absurd h (Nat.not_lt_zero _))
-    (fun j hj u m₁ hu ⟨hm₁, hq₁, Es₁, hT₁⟩ => by
+    (fun j hj u m₁ hu h₁ => by
       subst hu
-      have hj32 : j < 32 := by
-        have := mem_warpLanes.1 hj
-        rw [warpLanes_eq, List.length_range] at this
-        omega
-      obtain ⟨σ, m₂, hw, hσ, hm₂, hc, hx₂, hq₂⟩ := lane hL hx hN hK hK32 hKN (by omega)
-        (hl _ (List.mem_map.2 ⟨j, hj, rfl⟩)) hm₁
-      obtain ⟨E, hE⟩ := hw.trace
-      refine ⟨σ, m₂, hw, hσ, hm₂, fun q hq => (hq₂ q hq).trans (hq₁ q hq), Es₁ ++ [E], ?_⟩
-      rw [List.range_succ, List.map_append]
-      exact hT₁.append (.cons ⟨hc, hx₂⟩ hE (.nil _)))
+      exact lane_step hL hx hN hK hK32 hKN hk hkg hl hj h₁)
     (fun _ _ => rfl) ⟨hm, fun _ _ => rfl, [], .nil m⟩
   refine ⟨s, Es, m', hw, fun n hn => ?_, hP, hq, Es', hth ▸ hT⟩
   obtain ⟨j, hj, rfl⟩ := List.mem_map.1 hn
   exact hW j hj
+
+/-- **Every warp of gevm_kernel to the barrier, as `Kernel.Prefixes` asks it** (test): for every
+valid launch `L` with 1024 threads per block in `x`, contexts `c`, threads `t`, `N`, `K`, `A` and
+`B` as in `lane`, every warp of every block, from first thread `k` (lane 0, `k % 1024 % 32 = 0`,
+of block `g = k / 1024`) whose threads have `Lane`'s premises, threads `t'` that are `t`'s on the
+warp's lanes, memories `m` and `m₀` and threads `ns` such that `m₀` has `Bufs`, `m`'s blocks
+other than `b` and the cells and events of `ns` from `m` (`Turns` of `Cell` and `Ext`): the warp
+has `WarpSegsTo` from `t'` on `m₀` with no shuffle, to
+the barrier call with argument `i32 0` at statement 6 of `%59`, each lane `n` there a wait of a
+thread `u` with `AtBar` resumed as `u.resume none`, to a memory with the same three facts for `ns`
+and then the warp's threads. At `m` the block's entry memory and `ns` the threads of its first
+warps, this is the premise of `Kernel.Prefixes` for phase 0 at one warp, with `T b 1 n v` the
+existential over `u` and `P b 0 w` these facts. By `WarpSegsTo.of_inv` with the invariant after
+`j` lanes (`Bufs`, `m₀`'s blocks other than `b`, the cells and events of lanes `0` to `j - 1`
+from `m₀`), lane by lane by `lane_step`, then `Turns.append`. -/
+theorem warp_to {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat → Ctx}
+    {t : Nat → Thread} {N K p0 bA bB b g : Nat} (hN : N < 2 ^ 31) (hK : K < 2 ^ 31)
+    (hK32 : K % 32 = 0) (hKN : K * N < 2 ^ 29)
+    {A : TorchLean.Tensor (Model FloatTy.float.fmt) [K]}
+    {B : TorchLean.Tensor (Model FloatTy.float.fmt) [K, N]} {k : Nat} (hk : k % 1024 % 32 = 0)
+    (hkg : k / 1024 = g) (hl : ∀ n ∈ warpThreads L k, Lane L c t N K p0 bA bB b g n)
+    {t' : Nat → Thread} (ht : ∀ j ∈ warpLanes L k, t' (k + j) = t (k + j))
+    {m m₀ : Mem} {ns : List Nat}
+    (h₀ : Bufs N K p0 bA bB b g A B m₀ ∧ (∀ q, q ≠ b → m₀.blocks q = m.blocks q) ∧
+      ∃ Es, Turns (fun n m m' => Cell L b g (word L c t N A B) n m m' ∧
+        Ext (Ev0 L c bA bB b g) m m') ns m Es m₀) :
+    WarpSegsTo gevm.prog gevm.fn_0 L c k t' m₀ 0 gevm.fn_0.b_5.label 6
+      (fun n v => ∃ u xs e, AtBar c t N K p0 bA bB b g A B n (.wait u .barrier xs e) ∧
+        v = u.resume none)
+      (fun m' => Bufs N K p0 bA bB b g A B m' ∧ (∀ q, q ≠ b → m'.blocks q = m.blocks q) ∧
+        ∃ Es, Turns (fun n m m' => Cell L b g (word L c t N A B) n m m' ∧
+          Ext (Ev0 L c bA bB b g) m m') (ns ++ warpThreads L k) m Es m') := by
+  obtain ⟨hm₀, hq₀, Es₀, hT₀⟩ := h₀
+  refine WarpSegsTo.of_inv (fun j m' => Bufs N K p0 bA bB b g A B m' ∧
+      (∀ q, q ≠ b → m'.blocks q = m₀.blocks q) ∧
+      ∃ Es, Turns (fun n m m' => Cell L b g (word L c t N A B) n m m' ∧
+        Ext (Ev0 L c bA bB b g) m m') ((List.range j).map (k + ·)) m₀ Es m')
+    ⟨hm₀, fun _ _ => rfl, [], .nil m₀⟩ (fun j hj m₁ h₁ => ?_) (fun m' ⟨h1, h2, Es, hT⟩ => ?_)
+  · obtain ⟨σ, m₂, hw, hσ, hI⟩ := lane_step hL hx hN hK hK32 hKN hk hkg hl hj h₁
+    obtain ⟨-, -, -, -, u, e, rfl, hu⟩ := id hσ
+    exact ⟨u, _, e, m₂, by rw [ht j hj]; exact hw, rfl, hu, ⟨u, _, e, hσ, rfl⟩, hI⟩
+  · rw [show (List.range (warpLanes L k).length).map (k + ·) = warpThreads L k from
+      (congrArg (List.map (k + ·)) (warpLanes_range L k)).symm] at hT
+    exact ⟨h1, fun q hq => (h2 q hq).trans (hq₀ q hq), Es₀ ++ Es, hT₀.append hT⟩
+
+/-- **Phase 0 of a block of gevm_kernel, warp by warp, as `Kernel.Prefixes` asks it** (test): for
+every valid launch `L` with 1024 threads per block in `x`, contexts `c`, threads `t`, `N`, `K`,
+`A` and `B` as in `lane`, block of threads `g` whose threads have `Lane`'s premises, predicate `I`
+of memories, warp `w` of the block (`blockWarps`), threads `t'` that are `t`'s on the warp's
+lanes and memory `m₀` of `Pre w`: the warp has `WarpSegsTo` from `t'` on `m₀` to the barrier as in
+`warp_to`, to a memory of `Pre (w + 1)`. Here `Pre w m'` says that `m'` has `Bufs` and, for a
+memory `m` of `I`, `m`'s blocks other than `b` and the cells and events of the threads of the
+block's first `w` warps from `m` (`Turns` of `Cell` and `Ext`). At `t` the start's threads and `I`
+the memories after the blocks before `g`, this is the premise of `Kernel.Prefixes` for phase 0 of
+block `g`, with `P g 0 w := Pre w`. By `warp_to` and `WarpSegsTo.mono`. -/
+theorem phase0 {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat → Ctx}
+    {t : Nat → Thread} {N K p0 bA bB b g : Nat} (hN : N < 2 ^ 31) (hK : K < 2 ^ 31)
+    (hK32 : K % 32 = 0) (hKN : K * N < 2 ^ 29)
+    {A : TorchLean.Tensor (Model FloatTy.float.fmt) [K]}
+    {B : TorchLean.Tensor (Model FloatTy.float.fmt) [K, N]}
+    (hl : ∀ n, n / 1024 = g → Lane L c t N K p0 bA bB b g n) (I : Mem → Prop) {w : Nat}
+    (hw : w < (blockWarps L g).length) {t' : Nat → Thread}
+    (ht : ∀ j ∈ warpLanes L (blockWarps L g)[w],
+      t' ((blockWarps L g)[w] + j) = t ((blockWarps L g)[w] + j)) {m₀ : Mem}
+    (h₀ : ∃ m, I m ∧ Bufs N K p0 bA bB b g A B m₀ ∧ (∀ q, q ≠ b → m₀.blocks q = m.blocks q) ∧
+      ∃ Es, Turns (fun n m m' => Cell L b g (word L c t N A B) n m m' ∧
+        Ext (Ev0 L c bA bB b g) m m') (((blockWarps L g).take w).flatMap (warpThreads L)) m Es
+        m₀) :
+    WarpSegsTo gevm.prog gevm.fn_0 L c (blockWarps L g)[w] t' m₀ 0 gevm.fn_0.b_5.label 6
+      (fun n v => ∃ u xs e, AtBar c t N K p0 bA bB b g A B n (.wait u .barrier xs e) ∧
+        v = u.resume none)
+      (fun m' => ∃ m, I m ∧ Bufs N K p0 bA bB b g A B m' ∧
+        (∀ q, q ≠ b → m'.blocks q = m.blocks q) ∧
+        ∃ Es, Turns (fun n m m' => Cell L b g (word L c t N A B) n m m' ∧
+          Ext (Ev0 L c bA bB b g) m m') (((blockWarps L g).take (w + 1)).flatMap (warpThreads L))
+          m Es m') := by
+  obtain ⟨m, hI, hm₀, hq₀, Es₀, hT₀⟩ := h₀
+  have hv1 : volume L.block = 1024 := (Launch.tpose_env hL hx 0).1
+  have hs : 0 < volume L.block := by rw [hv1]; decide
+  obtain ⟨hkg, hk⟩ := (mem_blockWarps hs).1 (List.getElem_mem hw)
+  rw [hv1] at hkg hk
+  have hth : ∀ n ∈ warpThreads L (blockWarps L g)[w], n / 1024 = g := fun n hn => by
+    have h1 := warp_base_div hs n
+    rw [(warpThreads_iff hs (hv1 ▸ hk)).1 hn, hv1, hkg] at h1
+    exact h1.symm
+  refine (warp_to hL hx hN hK hK32 hKN hk hkg (fun n hn => hl n (hth n hn)) ht
+    ⟨hm₀, hq₀, Es₀, hT₀⟩).mono fun m' ⟨h1, h2, Es, hT⟩ => ⟨m, hI, h1, h2, Es, ?_⟩
+  rw [List.take_succ_eq_append_getElem hw, List.flatMap_append, List.flatMap_singleton]
+  exact hT
+
+/-- **gevm_kernel's shared array at its block's barrier, from the threads' turns** (test): for
+every valid launch `L` with 1024 threads per block in `x`, contexts `c`, threads `t`, `N`, `K`,
+`A` and `B` as in `lane`, block of threads `g`, threads `ns` among which are all of `g`'s, and
+memories `m` and `m₁`, both with `Bufs`, such that the threads `ns` run in turn from `m` to `m₁`
+each by the store of its sum to its cell and events of `Ev0` (`Turns` of `Cell` and `Ext`): the
+memory with the block's barrier logged has `Bufs`, and its shared array holds row-major the
+tensor whose element `x` is the sum (`word`) of thread `1024 g + tpose 32 x`; and `m₁`'s trace
+extends `m`'s by events of `Ev0` (`Ext`). This is the barrier's step of `Kernel.Prefixes` at
+gevm (`P b 0 32` to `P b 1 0`) but for the counts of the blocks' invariant (`PhaseInv.bar`). By
+`SegEvents.gevm_buffer` and `Ext.turns`. -/
+theorem shared {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat → Ctx}
+    {t : Nat → Thread} {N K p0 bA bB b g : Nat}
+    {A : TorchLean.Tensor (Model FloatTy.float.fmt) [K]}
+    {B : TorchLean.Tensor (Model FloatTy.float.fmt) [K, N]} {ns : List Nat}
+    (hall : ∀ n, n / 1024 = g → n ∈ ns) {m m₁ : Mem} {Es : List (List Event)}
+    (hm : Bufs N K p0 bA bB b g A B m) (hm₁ : Bufs N K p0 bA bB b g A B m₁)
+    (hT : Turns (fun n m m' => Cell L b g (word L c t N A B) n m m' ∧
+      Ext (Ev0 L c bA bB b g) m m') ns m Es m₁) :
+    Bufs N K p0 bA bB b g A B (m₁.log (.barrier g)) ∧
+      (m₁.log (.barrier g)).Holds gevm.prog.layout b (.fp .float) (Val.ofFloat .float)
+        (rowMajor gevm.prog.layout (.fp .float) 0)
+        (TorchLean.Tensor.Rep.ofFn fun i : TorchLean.Shape.Coord [1024] =>
+          Model.ofBits (word L c t N A B (1024 * g + tpose 32 i.1.val))) ∧
+      Ext (Ev0 L c bA bB b g) m m₁ := by
+  obtain ⟨-, -, hH⟩ := SegEvents.gevm_buffer L hL hx (R₁ := fun n m m' =>
+      Cell L b g (word L c t N A B) n m m' ∧ Ext (Ev0 L c bA bB b g) m m')
+    (ns := ns) b g (word L c t N A B) (fun _ _ _ _ h => h.1)
+    (fun k' hk' => hall _ (by omega)) hT [g] (m₂ := m₁.log (.barrier g)) rfl
+    hm.2.2.2.2.2.2.2.2.1 hm.2.2.2.2.2.2.2.2.2
+  exact ⟨hm₁, hH, (Ext.turns hT fun _ _ _ _ h => h.2).mono fun _ ⟨_, _, h⟩ => h⟩
 
 /-- **A block of gevm_kernel to its barrier, and the shared array there** (test): for every
 valid launch `L` with 1024 threads per block in `x`, contexts `c`, threads `t`, `N`, `K`, `A` and
@@ -274,8 +428,8 @@ holds row-major the tensor whose element `x` is the sum (`word`) of thread `1024
 the thread whose cell `32 laneid + tid.x / 32` is `x`; `m₁`'s trace extends `m`'s by events of
 `Ev0` (`Ext`, by `Ext.turns` of the warps' turns), and `m₁` has `m`'s blocks other than `b`. By
 `CanonWait.of_merge` with, after `i` warps, `Bufs`, `m`'s blocks other than `b` and the cells of
-the first `i` warps' threads (`warp`, `Turns.append`); then `BlockBar.of_waits` and
-`SegEvents.gevm_buffer`. -/
+the first `i` warps' threads (`warp`, `Turns.append`); then `BlockBar.of_waits` and `shared`.
+-/
 theorem block {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat → Ctx}
     {t : Nat → Thread} {N K p0 bA bB b g : Nat} (hN : N < 2 ^ 31) (hK : K < 2 ^ 31)
     (hK32 : K % 32 = 0) (hKN : K * N < 2 ^ 29)
@@ -324,14 +478,10 @@ theorem block {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat → 
     (a := some (gevm.fn_0.name, gevm.fn_0.b_5.label, 6)) hs (by decide) fun n hn => by
       obtain ⟨-, -, -, -, u, e, he, hu⟩ := hAt n (hv ▸ hn)
       exact ⟨u, _, e, he, rfl, hu⟩
-  obtain ⟨-, -, hH⟩ := SegEvents.gevm_buffer L hL hx (R₁ := fun n m m' =>
-      Cell L b g (word L c t N A B) n m m' ∧ Ext (Ev0 L c bA bB b g) m m')
-    (ns := ns) b g (word L c t N A B) (fun _ _ _ _ h => h.1) (fun k' hk' => by
-      obtain ⟨k, hk, hnk⟩ := hblk (1024 * g + k') (by omega)
+  obtain ⟨-, hH, hE⟩ := shared hL hx (fun n hn => by
+      obtain ⟨k, hk, hnk⟩ := hblk n hn
       obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.1 hk
-      exact hns i hi hi _ hnk) hT [g] (m₂ := m₁.log (.barrier g)) rfl hm.2.2.2.2.2.2.2.2.1
-    hm.2.2.2.2.2.2.2.2.2
-  exact ⟨s, u, Es, m₁, hc, hbar, hAt, hm₁, hH,
-    (Ext.turns hT fun _ _ _ _ h => h.2).mono fun _ ⟨_, _, h⟩ => h, hq₁⟩
+      exact hns i hi hi _ hnk) hm hm₁ hT
+  exact ⟨s, u, Es, m₁, hc, hbar, hAt, hm₁, hH, hE, hq₁⟩
 
 end MojoProofTest.GevmWarp0

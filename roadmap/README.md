@@ -91,9 +91,9 @@ Kernel cards:
 |---|---|---|
 | L0 | card written | the card, with every check passing |
 | L1 | imported, and the evaluator agrees with a GPU run: a conformance test of the evaluator against the GPU on the recorded inputs, not a proof | `L1:` a file of this repository recording a run on a GPU of a corpus file of the card: the GPU and its driver, the file and its digest, the launch and inputs, and the outputs of the GPU and of the evaluator, equal |
-| L2 | memory safety and race freedom for every valid launch of the shape the theorem states | `L2:` a theorem `Kernel.Sound` (`MojoProof.Kernels.vadd.correct`, for one-dimensional launches, the shape `vector_addition` indexes: its index reads `tid.x` and not `tid.y`, so the theorem's premises exclude a two-dimensional block, `MojoProofTest.Kernel.twin_2d`) |
-| L3 | the outputs are the TorchLean operation's, under the theorem's premises | `L3:` a theorem that the outputs are the TorchLean operation's (`MojoProofTest.Kernel.vadd_real`: where an output is finite it is TorchLean's `x + y`, and its real value is the real sum rounded to binary32) |
-| L4 | an IEEE bound, or bit-exact | `L4:` a theorem bounding the outputs' error against the real result, or giving their exact bits |
+| L2 | memory safety and race freedom for every valid launch of the shape the theorem states | `L2:` a theorem `Kernel.Sound` (`MojoProof.Kernels.vadd.correct`, for one-dimensional launches, the shape `vector_addition` indexes: its index reads `tid.x` and not `tid.y`, so the theorem's premises exclude a two-dimensional block, `MojoProofTest.Kernel.twin_2d`), with a witness whose observed run passes the address check: a closed theorem that applies it at a launch, a memory and an address choice where some complete run's blocks are `MojoProof.Sem.Kernel.Apart` (`MojoProofTest.ElemSep.vadd_sep`; roadmap/llvm-ir/witnesses.tsv, check `apart`). A witness with check `-` (a memory whose blocks share bytes, so a run no allocator gives) does not count |
+| L3 | the outputs are the TorchLean operation's, under the theorem's premises | `L3:` a theorem that the outputs are the TorchLean operation's (`MojoProofTest.Kernel.vadd_real`: where an output is finite it is TorchLean's `x + y`, and its real value is the real sum rounded to binary32), applied by a witness with the address check at its run (roadmap/llvm-ir/evidence.tsv) |
+| L4 | an IEEE bound, or bit-exact | `L4:` a theorem bounding the outputs' error against the real result, or giving their exact bits, applied as for L3 |
 
 So L3 is not equality over the reals: a binary32 sum is rounded (`1 + 2⁻²⁴` is `1`), and the
 theorem may assume a finite output. STATUS.md's column "Scope of the cited theorems" says, for
@@ -125,7 +125,7 @@ Construct cards:
 | L0 | card written | the card, with every check passing |
 | L1 | modelled in Lean | the card's `lean` names (not `not stated yet`); no `evidence` entry |
 | L2 | tested against the GPU: a conformance test of the model against the GPU on the recorded inputs, not a proof | `L2:` a file of this repository recording a run on a GPU of a test of the construct, as for kernel L1 |
-| L3 | used by a proved kernel: a `Kernel.Sound` theorem of a kernel card with L2 evidence is about a program whose IR uses the construct | `L3:` kernel card ids, each with L2 evidence and a theorem about a program (the program of its elaborated statement and the corpus file whose manifest sha256 that program records: roadmap/llvm-ir/programs.tsv, which scripts/L3Programs.lean writes) whose IR uses the construct; the other corpus files a kernel card cites do not count (scripts/roadmap_llvm.py) |
+| L3 | used by a proved kernel: a `Kernel.Sound` theorem of a kernel card with L2 evidence is about a program whose IR uses the construct | `L3:` kernel card ids, each with L2 evidence witnessed with the address check and a theorem about a program (the program of its elaborated statement and the corpus file whose manifest sha256 that program records: roadmap/llvm-ir/programs.tsv, which scripts/L3Programs.lean writes) whose IR uses the construct; the other corpus files a kernel card cites do not count (scripts/roadmap_llvm.py) |
 
 Kernel L1 and construct L2 are the only levels a theorem does not give: they compare the model
 with a GPU on the inputs a record lists, which tests the model on those inputs and proves

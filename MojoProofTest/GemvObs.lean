@@ -35,6 +35,14 @@ address choice and oracle family, whose proof is `launch2_valid` and `Kernel.Sou
 `Kernel.Sound.of_sig` applied to the kernel's theorem, so the kernel theorem's premises hold
 together at this launch and memory, its admission at this choice, and its relation of an
 observed output. Each covers its launch, memory and choice only; none evaluates a run.
+
+None has the address check (`Kernel.Apart` of the observed blocks, MojoProof/Kernels/Apart.lean),
+nor can at these memories: `GemvWarpRun.n3`'s block 1 (32 bytes at 16) and block 2 (16 bytes at
+32) share bytes, and a run keeps them. At another memory the check needs the run's blocks: the
+kernels have loops and gemv_kernel three `alloca`s a thread, so `Kernel.apart_of_obs` (for paths
+from the entry to `ret`) does not apply, and no result here gives the blocks for a `decide` of
+`Kernel.apartBelow`. So the chain gives these witnesses no credit (check `-` in
+roadmap/llvm-ir/witnesses.tsv).
 -/
 
 namespace MojoProofTest.GemvObs

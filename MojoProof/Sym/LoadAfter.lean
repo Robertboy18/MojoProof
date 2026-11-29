@@ -106,7 +106,7 @@ theorem SNode.eval_loadAfter_store {V : Valuation} {vs : List (Except Fault Val)
     {m : Mem} {v v' : Val} {bs : List MemByte}
     (hl : V.stmt lbl pc = some ⟨d, .load vol t (.mk (.ptr a) o) al, md⟩)
     (hs : V.stmt lbl' pc' = some ⟨d', .store vol' (.mk t w) (.mk (.ptr a) o') al', md'⟩)
-    (hal : al'.getD (V.ctx.prog.layout.align t) = al.getD (V.ctx.prog.layout.align t))
+    (hal : V.ctx.prog.layout.alignOf al' t = V.ctx.prog.layout.alignOf al t)
     (hr : SEff.run V vs (es ++ [.store lbl' pc' x y]) = .ok m) (hy : y.eval V vs = p.eval V vs)
     (hx : x.eval V vs = .ok v) (hbs : V.ctx.prog.layout.encode t v = some bs)
     (hd : V.ctx.prog.layout.decode t bs = some v')

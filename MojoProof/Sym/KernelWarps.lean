@@ -25,12 +25,14 @@ runs go past the barrier to their ends (`WarpSegsBar`, cut by `WarpSegsBar.to`),
   (`Piece.Wait.shflOk`), the shuffle declarations' keeping of the deliveries, the waits'
   memories and each phase's start;
 * `WarpSegs.run`: the warp's run (`WarpRun`) from them, for lanes whose contexts run the program;
+  `WarpSegs.mono`: they hold for every weaker final predicate;
 * `WarpSegsBar`: one warp's premises for a phase that ends at a barrier: `WarpSegs`' for the
   phase's shuffles, the barrier wait's facts and the lanes' threads resumed past it;
 * `WarpSegsTo`: `WarpSegsBar`'s premises with each lane's run stopping at the barrier's wait
   (`RunsUpto`), no run after it asked; `WarpSegsBar.to`: `WarpSegsBar` gives it;
   `WarpSegsTo.of_inv`: a warp with no shuffle before the barrier has it from an invariant on the
-  memory after each lane's run to the barrier's wait (`ToWait`);
+  memory after each lane's run to the barrier's wait (`ToWait`); `WarpSegsTo.mono`: it holds for
+  every weaker memory predicate;
 * `WarpSegsTo.wait`: the warp's run to the barrier (`WarpWait`) from them; `WarpSegsBar.wait`:
   the same from `WarpSegsBar`;
 * `Kernel.Prefixes`: a start's premises on each block's phases, each phase to a barrier a
@@ -113,6 +115,15 @@ theorem WarpSegs.run {prog : Program} {fn : Func} {L : Launch} {c : Nat → Ctx}
       (ofs := ofs) (cl := cl) (X := X) (M := fun i => M i (warpLanes L k).length) (d := d)
       (us := us) hP hok hK) hm h0
   exact ⟨Es, _, hw, hQ⟩
+
+/-- **`WarpSegs` for a weaker final predicate**: for every program `prog`, function `fn`, launch
+`L`, contexts `c`, warp `k`, threads `t`, memory `m₀` and predicates `Q`, `Q'` with `Q` implying
+`Q'`, a warp with `WarpSegs` to `Q` has it to `Q'`, at the same waits and memories. -/
+theorem WarpSegs.mono {prog : Program} {fn : Func} {L : Launch} {c : Nat → Ctx} {k : Nat}
+    {t : Nat → Thread} {m₀ : Mem} {Q Q' : Mem → Prop} (h : WarpSegs prog fn L c k t m₀ Q)
+    (hQ : ∀ m, Q m → Q' m) : WarpSegs prog fn L c k t m₀ Q' := by
+  obtain ⟨J, lbl, mo, pos, ofs, cl, X, d, us, M, h0, hq, h⟩ := h
+  exact ⟨J, lbl, mo, pos, ofs, cl, X, d, us, M, h0, hQ _ hq, h⟩
 
 /-- **A warp's phase that ends at a barrier, in the segment checker's form**, for program
 `prog`, function `fn`, launch `L`, contexts `c`, warp `k`, threads `t`, memory `m₀`, barrier word
@@ -322,6 +333,17 @@ theorem WarpSegsTo.of_inv {prog : Program} {fn : Func} {L : Launch} {c : Nat →
   · simp only [List.range_zero, List.map_nil, statusAt, hn] at hs
     obtain ⟨rfl, -, -, -⟩ := Status.wait.inj hs
     exact hV
+
+/-- **`WarpSegsTo` for a weaker memory predicate**: for every program `prog`, function `fn`,
+launch `L`, contexts `c`, warp `k`, threads `t`, memory `m₀`, barrier word `bar`, block `l`,
+position `p`, thread predicate `V` and memory predicates `Q`, `Q'` with `Q` implying `Q'`, a warp
+with `WarpSegsTo` to `Q` has it to `Q'`, at the same waits and memories. -/
+theorem WarpSegsTo.mono {prog : Program} {fn : Func} {L : Launch} {c : Nat → Ctx} {k : Nat}
+    {t : Nat → Thread} {m₀ : Mem} {bar l p : Nat} {V : Nat → Thread → Prop} {Q Q' : Mem → Prop}
+    (h : WarpSegsTo prog fn L c k t m₀ bar l p V Q) (hQ : ∀ m, Q m → Q' m) :
+    WarpSegsTo prog fn L c k t m₀ bar l p V Q' := by
+  obtain ⟨J, lbl, mo, pos, ofs, cl, X, d, us, M, h0, hq, h⟩ := h
+  exact ⟨J, lbl, mo, pos, ofs, cl, X, d, us, M, h0, hQ _ hq, h⟩
 
 /-- **A warp's run to a barrier from its lanes' runs through their waits**: for every program
 `prog`, function `fn`, launch `L`, contexts `c`, warp `k`, threads `t`, memory `m₀`, barrier word

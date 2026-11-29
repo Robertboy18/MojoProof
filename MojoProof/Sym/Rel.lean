@@ -678,12 +678,12 @@ theorem Frame.foldl_with {α : Type} (F : Frame → α → Frame)
       Frame.foldl_with F hF zs (F f z) (F g z) (by rw [e]) (by rw [e]), e]
 
 /-- `enter` reads the frame's function, block, registers and `fmul contract` operands only: on
-a frame `g` with those of `f`, it gives `f`'s result with `g`'s `alloca` blocks and caller's
-register. -/
+a frame `g` with those of `f`, it gives `f`'s result with `g`'s `alloca` blocks, caller's
+register and blocks of the frames below (`Frame.outer`). -/
 theorem enter_congr {s : Scope} {f g f' : Frame} {d : Nat} (h : enter s f d = .ok f')
     (hfn : g.fn = f.fn) (hl : g.label = f.label) (hr : g.regs = f.regs)
     (hp : g.prods = f.prods) :
-    enter s g d = .ok { f' with allocas := g.allocas, dest := g.dest } := by
+    enter s g d = .ok { f' with allocas := g.allocas, dest := g.dest, outer := g.outer } := by
   unfold enter at h ⊢
   rw [hfn, hl]
   cases hb : f.fn.blocks.find? (·.label == d) with

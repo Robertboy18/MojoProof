@@ -1,3 +1,4 @@
+import MojoProof.Kernels.Apart
 import MojoProof.Kernels.Safe
 import MojoProof.Sym.KernelCmd
 
@@ -7,8 +8,10 @@ import MojoProof.Sym.KernelCmd
 `Kernel.Safe` of a kernel from the function alone, with no specification and no hand-written
 proof line (docs/proofs/safe.md, "The spec-free mode").
 
-* `MojoProof.Sem.Kernel.admits` and `Kernel.Admits`: the admission, a closed form decided by
-  evaluation. The start succeeds; each thread in turn, from the memory the threads before it
+* `MojoProof.Sem.Kernel.admits` and `Kernel.Admits`: the admission, a test decided by
+  evaluation at one choice and one oracle at a time; it is no closed form of the choices it
+  admits, names no footprint of the addresses a run touches and no family of launches or
+  memories. The start succeeds; each thread in turn, from the memory the threads before it
   left, has a path of `paths` that `MojoProof.Sym.Ret.check` accepts
   (`MojoProof.Sym.Kernel.check`: the obligations of every block of the path, the exits between
   them, `ret`, and the last block's effects); and the trace of the memory the threads leave in
@@ -25,14 +28,25 @@ proof line (docs/proofs/safe.md, "The spec-free mode").
   them (the summaries, the paths, `n.covers`), unless an earlier `covers` theorem of the same
   program and kernel exists, which it then uses; and adds `n.safe`, `Kernel.safe_of_admits` at
   that theorem (or uses an earlier theorem of that statement). `mojo_safe n := P fn at L args m
-  ch ω hm` also adds `n.safe_at`, the kernel safe at the one choice `ch` and oracle `ω` at that
-  launch, arguments and memory (`hm` its `Mem.BytesIn`), the admission decided by
-  `decide +kernel`, and the witness `n.obs` (`L.Valid ∧ ∃ y, Kernel.Obs … ∧ True`, for a launch
-  `launch2 …`). When the admission is false the command fails with `Kernel.firstFail`'s text,
-  the first obligation left, and adds nothing after `mojo_kernel`'s declarations.
+  ch ω hm hf` also adds `n.safe_at`, the kernel safe at the one choice `ch` and oracle `ω` at
+  that launch, arguments and memory (`hm` its `Mem.BytesIn`), the admission decided by
+  `decide +kernel`; `n.apart`, the kernel sound there for the relation `Kernel.Apart w` (`w`
+  the program's pointer widths: the run's blocks pass the address check), by
+  `MojoProof.Sem.Kernel.sound_apart` (`hf` the memory's `Mem.FreeAbove`, the admission with the
+  test by `decide +kernel`); and the witness `n.obs` at that choice and oracle,
+  `L.Valid ∧ ∃ y, Kernel.Obs … ∧ Kernel.Apart w y`, the launch's validity by
+  `Launch.Valid.of_valid` (every closed launch) and the run by `Kernel.Sound.exists_obs` at
+  `n.apart`. When the admission is false the command fails with `Kernel.firstFail`'s
+  text, the first obligation left; when the addresses at the choice fail the address check, with
+  `Kernel.apartWhy`'s (the first block or pair of blocks that fails and the check, say the
+  overlapping pair at the constant choice 0); in either case it adds nothing after
+  `mojo_kernel`'s declarations. The separating choice `MojoProof.Sem.Kernel.SepChoice` passes
+  the test at the kernels here (each has one shared block per block of threads, of no bytes,
+  whose address the choice puts in a window from `2 ^ 48`, above the other blocks).
 
 The theorems are for every program, kernel, launch, arguments and memory; the command's are
-about the one kernel it is given. Nothing here is trusted: `n.covers` and the admission are
+about the one kernel it is given, and `n.safe_at` and `n.obs` about one launch, one choice and
+one oracle. Nothing here is trusted: `n.covers` and the admission are
 decided by the kernel.
 -/
 
@@ -59,8 +73,9 @@ def Kernel.admits (prog : Program) (fn : Func) (L : Launch) (args : List Val) (m
 
 /-- **The admission of the spec-free mode**: the address choices `ch` and oracles `ω` at which
 `Kernel.admits` holds, for every program, kernel, launch, arguments, memory and list of paths.
-A closed form: on a concrete launch, arguments, memory, choice and oracle the kernel decides it
-(`decide +kernel`). -/
+The kernel decides it at one concrete launch, arguments, memory, choice and oracle at a time
+(`decide +kernel`); it is no closed form of the choices and oracles it admits, with no footprint
+of the addresses a run touches and no family of launches or memories. -/
 abbrev Kernel.Admits (prog : Program) (fn : Func) (L : Launch) (args : List Val) (m : Mem)
     (paths : List (List (Nat × List MojoProof.Sym.Cond × MojoProof.Sym.Summary)))
     (ch : Nat → Nat) (ω : Nat → Nat → Nat) : Prop :=
@@ -206,10 +221,10 @@ partial def synthAt (ref : Syntax) : Syntax → Syntax
   | .ident _ r v p => .ident (SourceInfo.fromRef ref) r v p
   | .missing => .missing
 
-/-- `mojo_safe n := P fn`, and `mojo_safe n := P fn at L args m ch ω hm`: the spec-free mode
+/-- `mojo_safe n := P fn`, and `mojo_safe n := P fn at L args m ch ω hm hf`: the spec-free mode
 (the module docstring). -/
 syntax (name := mojoSafe) "mojo_safe " ident " := " term:max term:max
-  (&" at " term:max term:max term:max term:max term:max term:max)? : command
+  (&" at " term:max term:max term:max term:max term:max term:max term:max)? : command
 
 /-- Elaborates `mojo_safe`; `unsafe` because it evaluates the function and the admission's
 first failure. -/
@@ -255,24 +270,30 @@ first failure. -/
         modify fun s => { s with messages := msgs0 }
         throwError "mojo_safe: mojo_kernel{cls}: {← e.data.toString} ({fnText})"
       pure (base ++ `covers)
-  -- 3. with `at`: the admission's first failure at the launch, evaluated (a refused launch adds
-  -- nothing more)
+  -- 3. with `at`: the admission's first failure at the launch, then the addresses' test,
+  -- evaluated (a refused launch adds nothing more)
   let a := stx[5]
   let (L, args, m) : Lean.Term × Lean.Term × Lean.Term := (⟨a[1]⟩, ⟨a[2]⟩, ⟨a[3]⟩)
   let (ch, ω, hm) : Lean.Term × Lean.Term × Lean.Term := (⟨a[4]⟩, ⟨a[5]⟩, ⟨a[6]⟩)
+  let hf : Lean.Term := ⟨a[7]⟩
   let Ltext := toString L.raw.prettyPrint
-  let fail ← if a.isNone then pure none else liftTermElabM do
+  let evalWhy (f : Name) : CommandElabM (Option String) := liftTermElabM do
     let t ← inferType (mkConst coversN)
     let some (_, lhs, _) := t.eq? | throwError "mojo_safe: {coversN} is not an equation"
     let paths ← Term.exprToSyntax lhs.appArg!
     let e ← Term.elabTermEnsuringType
-      (← `($(mkCIdent ``Kernel.firstFail) $Pstx $fnstx $L $args $m $paths $ch $ω))
+      (← `($(mkCIdent f) $Pstx $fnstx $L $args $m $paths $ch $ω))
       (mkApp (mkConst ``Option [0]) (mkConst ``String))
     Term.synthesizeSyntheticMVarsNoPostponing
     evalExpr (Option String) (mkApp (mkConst ``Option [0]) (mkConst ``String))
       (← instantiateMVars e)
+  let fail ← if a.isNone then pure none else evalWhy ``Kernel.firstFail
   if let some why := fail then
     throwError "mojo_safe: the admission does not hold at {Ltext}: {why} ({fnText})"
+  let apart ← if a.isNone then pure none else evalWhy ``Kernel.apartWhy
+  if let some why := apart then
+    throwError "mojo_safe: the addresses at the choice {ch.raw.prettyPrint} fail the address \
+      check at {Ltext}: {why} ({fnText})"
   -- 4. `n.safe`: an earlier theorem of the same statement, or one added
   let (safeE, safeT) ← liftTermElabM do
     let e ← Term.elabTerm (← `($(mkCIdent ``Kernel.safe_of_admits) $(mkCIdent coversN))) none
@@ -310,14 +331,32 @@ first failure. -/
     `{m.raw.prettyPrint}`, at the one address choice `{ch.raw.prettyPrint}` and oracle \
     `{ω.raw.prettyPrint}`, whose admission the kernel decides (`decide +kernel`). A test of one \
     launch."
+  let apartId := mkIdent (n ++ `apart)
+  elabCommand (← unsealIn (← `(command|
+    theorem $apartId : $(mkCIdent ``MojoProof.Sem.Kernel.Sound) $Pstx $fnstx $L $args $m
+        (fun ch' ω' => ch' = $ch ∧ ω' = $ω) (fun m => some m.blocks)
+        ($(mkCIdent ``MojoProof.Sem.Kernel.Apart) (fun a => (($Pstx).layout.ptr a).1)) :=
+      $(mkCIdent ``MojoProof.Sem.Kernel.sound_apart) $(mkCIdent coversN) $hm $hf
+        (by decide +kernel))))
+  addDocStringCore (base ++ `apart) s!"**`{fnText}` is safe at one launch with addresses that \
+    pass the address check**: at the launch `{Ltext}`, the arguments \
+    `{args.raw.prettyPrint}` and the memory `{m.raw.prettyPrint}`, at the one address choice \
+    `{ch.raw.prettyPrint}` and oracle `{ω.raw.prettyPrint}`, the kernel is sound for the \
+    observation of the blocks and the relation `Kernel.Apart` at the program's pointer widths \
+    (`Kernel.sound_apart` at \
+    `{coversN}`, the admission with the test decided by `decide +kernel`). A test of one \
+    launch, one choice and one oracle: it names no footprint and no family."
   let obsId := mkIdent (n ++ `obs)
   elabCommand (← `(command|
     theorem $obsId : Launch.Valid $L ∧ ∃ y, $(mkCIdent ``Kernel.Obs) $Pstx $fnstx $L $args $m
-        (fun m => some m.blocks) $ch $ω y ∧ True :=
-      ⟨$(mkCIdent ``launch2_valid) (by decide),
-        $(mkCIdent ``Kernel.Sound.exists_obs) $(mkCIdent (base ++ `safe_at)) ⟨rfl, rfl⟩⟩))
-  addDocStringCore (base ++ `obs) s!"**The witness of `{n}.safe_at`**: the launch `{Ltext}` is \
-    valid, and some complete run of `{fnText}` on it at that choice and oracle is observed \
-    (`Kernel.Sound.exists_obs` at `{n}.safe_at`). A test of one launch."
+        (fun m => some m.blocks) $ch $ω y ∧
+        $(mkCIdent ``MojoProof.Sem.Kernel.Apart) (fun a => (($Pstx).layout.ptr a).1) y :=
+      ⟨$(mkCIdent ``Launch.Valid.of_valid) (by decide),
+        $(mkCIdent ``Kernel.Sound.exists_obs) $(mkCIdent (base ++ `apart)) ⟨rfl, rfl⟩⟩))
+  addDocStringCore (base ++ `obs) s!"**The witness of `{n}.apart`**: the launch `{Ltext}` is \
+    valid (`Launch.Valid.of_valid`), and some complete run of `{fnText}` on it at the choice \
+    `{ch.raw.prettyPrint}` and oracle `{ω.raw.prettyPrint}` is observed with blocks whose \
+    addresses pass the address check (`Kernel.Apart` at the program's pointer widths; \
+    `Kernel.Sound.exists_obs` at `{n}.apart`). A test of one launch, one choice and one oracle."
 
 end MojoProof.Sym

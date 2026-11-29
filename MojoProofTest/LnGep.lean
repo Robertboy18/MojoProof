@@ -9,8 +9,8 @@ kernel of block size `B = 128`) computes at :699 the float index `B j + tid` of 
 branches (:709) to the store (:722) or past it. `ln_gep` (MojoProofTest/GPUProof/ViewWords.lean)
 gives the pointer at a buffer of `4 B X` bytes. On a row of `n` floats in a buffer of `4 n`
 bytes, the threads whose float `B j + tid` is past the row compute a `getelementptr` out of the
-buffer. What the semantics gives there (`gepPtr`, MojoProof/Sem/Eval.lean:217-243, the rule at
-:240-242; its module docstring :11-20):
+buffer. What the semantics gives there (`gepPtr`, MojoProof/Sem/Eval.lean:239-309, the rule at
+:306-308; its module docstring :11-27):
 
 * inside the row (`B j + tid < n`), the pointer to the float's first byte (`ln_gep_row`);
 * exactly at the row's end (`B j + tid = n`, the offset `4 n`, the block's size), a pointer one
@@ -41,7 +41,7 @@ flags `fl` with `inbounds`, element type `src`, block `c` of `M` (`M.blocks c = 
 address space `a` (the block's or the generic space 0), width `w ≤ (l.ptr a).1` and index `K`
 with `2 K < 2 ^ w` whose offset `K · l.size src` is past the block's end
 (`blk.size < K · l.size src`): the `gep` from `⟨c, 0⟩` by the word of `K` is poison, not a fault
-(`gepPtr`, MojoProof/Sem/Eval.lean:240-242: under `inbounds`, a nonzero index and an offset
+(`gepPtr`, MojoProof/Sem/Eval.lean:306-308: under `inbounds`, a nonzero index and an offset
 outside `[0, blk.size]`). -/
 theorem gep_inbounds_past {l : Layout} {M : Mem} {fl : GepFlags} {src : Ty} {a c K w : Nat}
     {blk : MojoProof.Sem.Block} (hb : M.blocks c = some blk) (ha : a = blk.space ∨ a = 0)

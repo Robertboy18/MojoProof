@@ -30,7 +30,7 @@ digraph roadmap {
     "kernels/layernorm" [label="layernorm L0"];
     "kernels/layout-mma" [label="layout-mma L0"];
     "kernels/multistage-gemm" [label="multistage-gemm L0"];
-    "kernels/naive-matmul" [label="naive-matmul L4"];
+    "kernels/naive-matmul" [label="naive-matmul L1"];
     "kernels/reduction" [label="reduction L0"];
     "kernels/rms-norm" [label="rms-norm L0"];
     "kernels/softmax" [label="softmax L0"];
@@ -86,10 +86,10 @@ digraph roadmap {
     "llvm-ir/inst-lshr" [label="inst-lshr L1"];
     "llvm-ir/inst-mul" [label="inst-mul L3"];
     "llvm-ir/inst-or" [label="inst-or L1"];
-    "llvm-ir/inst-phi" [label="inst-phi L3"];
+    "llvm-ir/inst-phi" [label="inst-phi L2"];
     "llvm-ir/inst-ptrtoint" [label="inst-ptrtoint L1"];
     "llvm-ir/inst-sdiv" [label="inst-sdiv L1"];
-    "llvm-ir/inst-select" [label="inst-select L3"];
+    "llvm-ir/inst-select" [label="inst-select L2"];
     "llvm-ir/inst-sext" [label="inst-sext L3"];
     "llvm-ir/inst-shl" [label="inst-shl L1"];
     "llvm-ir/inst-shufflevector" [label="inst-shufflevector L1"];
@@ -111,7 +111,7 @@ digraph roadmap {
     "llvm-ir/intrinsic-laneid" [label="intrinsic-laneid L1"];
     "llvm-ir/intrinsic-ldmatrix" [label="intrinsic-ldmatrix L0"];
     "llvm-ir/intrinsic-lifetime" [label="intrinsic-lifetime L1"];
-    "llvm-ir/intrinsic-minmax" [label="intrinsic-minmax L3"];
+    "llvm-ir/intrinsic-minmax" [label="intrinsic-minmax L2"];
     "llvm-ir/intrinsic-mma" [label="intrinsic-mma L0"];
     "llvm-ir/intrinsic-reduceand" [label="intrinsic-reduceand L1"];
     "llvm-ir/intrinsic-rsqrtapprox" [label="intrinsic-rsqrtapprox L1"];

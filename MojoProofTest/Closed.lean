@@ -31,8 +31,9 @@ namespace MojoProofTest.Closed
 
 open MojoProof.Sem MojoProof.LLVM MojoProofTest.Pending
 
-/-- The memory of block 1 of 8 live bytes, with `next = 2`. -/
-def mem1 : Mem := { memOf [(1, blk 8 true)] with next := 2 }
+/-- The memory of block 1 of 8 live bytes at address 4 (an access at address 0 of space 0 is
+undefined behavior, `Mem.check`), with `next = 2`. -/
+def mem1 : Mem := { memOf [(1, { blk 8 true with addr := 4, gaddr := 4 })] with next := 2 }
 
 /-- The grid of the one thread `threadAt 1` on `mem1`. -/
 def grid1 : Grid := { threads := #[.run (threadAt 1)], mem := mem1 }

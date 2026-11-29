@@ -288,7 +288,7 @@ def SEff.apply (V : Valuation) (vs : List (Except Fault Val)) (m : Mem) : SEff �
     | some ⟨_, .store _ (.mk t _) (.mk (.ptr a) _) al, _⟩ => do
       let x ← v.eval V vs
       m.store V.ctx.prog.layout V.ctx.who a t x (← (← p.eval V vs).addr?)
-        (some (al.getD (V.ctx.prog.layout.align t)))
+        (some (V.ctx.prog.layout.alignOf al t))
     | _ => throw (.unsupported "symbolic store at no store")
   | .alloca lbl pc n cnt => match V.stmt lbl pc with
     | some ⟨res, .alloca t _ al, _⟩ => do
@@ -296,9 +296,12 @@ def SEff.apply (V : Valuation) (vs : List (Except Fault Val)) (m : Mem) : SEff �
       let b := V.mem.fresh V.ctx.who.thread (V.k + n)
       if (m.blocks b).isSome then throw (.unsupported "alloca number in use")
       let l := V.ctx.prog.layout
-      pure (m.alloc l l.allocaSpace (c * l.size t) (al.getD (l.align t))
+      pure (m.alloc l l.allocaSpace (c * l.size t) (l.alignOf al t)
         (!(res.any (lifetimeStarted V.ctx V.fn))) false (.thread V.ctx.who.thread)
-        (V.ctx.addr (Nat.pair (V.k + n) 0)) (V.ctx.addr (Nat.pair (V.k + n) 1)) (num := some b)).1
+        (place (l.ptr l.allocaSpace).1 (l.alignOf al t) (c * l.size t) (l.allocaSpace == 0)
+          (V.ctx.addr (Nat.pair (V.k + n) 0)))
+        (place (l.ptr 0).1 (l.alignOf al t) (c * l.size t) true (V.ctx.addr (Nat.pair (V.k + n) 1)))
+        (num := some b)).1
     | _ => throw (.unsupported "symbolic alloca at no alloca")
 
 /-- The memory effects `es`, in order, from the entry memory, given the values `vs` of the
@@ -421,7 +424,7 @@ def SNode.eval (V : Valuation) (vs : List (Except Fault Val)) : SNode → Except
     | some ⟨_, .load _ t (.mk (.ptr a) _) al, md⟩ => do
       let q ← (← p.eval V vs).addr?
       let v ← V.mem.load V.ctx.prog.layout V.ctx.who a t q
-        (some (al.getD (V.ctx.prog.layout.align t)))
+        (some (V.ctx.prog.layout.alignOf al t))
       bif md.any (·.1 == "noundef") && !v.defined then throw (.ub "noundef load not defined")
       else pure v
     | _ => throw (.unsupported "symbolic load at no load")
@@ -455,7 +458,7 @@ def SNode.eval (V : Valuation) (vs : List (Except Fault Val)) : SNode → Except
       let q ← (← p.eval V vs).addr?
       let m ← SEff.run V vs es
       let v ← m.load V.ctx.prog.layout V.ctx.who a t q
-        (some (al.getD (V.ctx.prog.layout.align t)))
+        (some (V.ctx.prog.layout.alignOf al t))
       bif md.any (·.1 == "noundef") && !v.defined then throw (.ub "noundef load not defined")
       else pure v
     | _ => throw (.unsupported "symbolic load at no load")

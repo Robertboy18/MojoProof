@@ -67,17 +67,20 @@ the same memory tabulated (`Mem.compact_csimp`); the check's loop `allBelow` is
 a closed memory passes the start's
 check (`Mem.checkClosed_of_closed`), for every memory and argument values; a start that
 succeeds keeps every block of the caller's memory unchanged (`Grid.start_blocks`, through
-`Mem.allocNext_blocks`, `shared_blocks`, `launchArgs_blocks` and the fold invariants
-`foldlM_mem_inv`, `foldlM_inv`, cases of `foldlM_idx_inv`, an invariant indexed by the
-position), and its contexts give thread `n` the program, the number
-`n`, the launch's special registers and the oracle's row `n` (`Grid.start_ctx`), for every
-program, kernel, launch, memory and choices; a fold in `Except` over elements of a predicate,
-from a state of an invariant, succeeds with a state of the invariant when every step on such an
-element does (`Sym.foldlM_res`), and an invariant indexed by the next number of a fold over
-consecutive numbers that succeeds holds at its end (`Sym.foldlM_range'_inv`); `foldlM_idx_inv`
-and `Sym.foldlM_res` are cases of `foldlM_idx`, a fold whose every step from a state of an
-invariant indexed by the position gives a state of the invariant or an error of a property `E`
-(with `E` true, and with `E` false); on a memory with
+`Mem.allocNext_blocks`, `shared_blocks`, `launchArgs_blocks`, cases of `shared_inv` and
+`launchArgs_inv`, which carry every property of memories that every launch allocation keeps, and
+the fold invariants `foldlM_mem_inv`, `foldlM_inv`, cases of `foldlM_idx_inv`, an invariant indexed
+by the position); a launch allocation takes the number `next` and increases it by one
+(`Mem.allocNext_next`), and the start's check passes only at a positive `next`
+(`Mem.checkClosed_pos`), so every block the start allocates has a number other than 0; its contexts
+give thread `n` the program, the number `n`, the launch's special registers and the oracle's row `n`
+(`Grid.start_ctx`), for every program, kernel, launch, memory and choices; a fold in `Except` over
+elements of a predicate, from a state of an invariant, succeeds with a state of the invariant when
+every step on such an element does (`Sym.foldlM_res`), and an invariant indexed by the next number
+of a fold over consecutive numbers that succeeds holds at its end (`Sym.foldlM_range'_inv`);
+`foldlM_idx_inv` and `Sym.foldlM_res` are cases of `foldlM_idx`, a fold whose every step from a
+state of an invariant indexed by the position gives a state of the invariant or an error of a
+property `E` (with `E` true, and with `E` false); on a memory with
 no block from its `next` on (`Mem.FreeAbove`), a launch allocation succeeds and keeps it
 (`Sym.allocNext_res`), and so does the shared memory of a block of threads whose globals `shared`
 supports (`Sym.shared_res`), and so does the start's fold of the blocks' shared memories
@@ -127,15 +130,19 @@ def Launch.env (L : Launch) (n : Nat) : Env where
 
 /-- The shared memory of block of threads `c`: a block for each `internal` shared global of `gs`,
 with undefined bytes, read-only if the global is `constant` (LangRef, "Global Variables": its
-contents never change), and one of `dyn` bytes for all `external` ones, owned by `c`; addresses
-from `ch`. A global outside address space 3, a global with an initializer other than `undef`
-and an `external` `constant` shared global (its block would be the writable dynamic shared
-memory) are unsupported, and so is a block at a number that already has one
-(`Mem.allocNext`). Returns the memory and the pointer each global names. -/
+contents never change), and one of `dyn` bytes for all `external` ones, owned by `c`; each of
+the alignment `Layout.alignOf` gives its global (the largest of the `external` ones' for the
+dynamic block), at the addresses `place` makes of the choices `ch` (its generic one nonzero, so no
+access through a generic pointer meets its bytes at address 0 when the lowest nonzero aligned
+address is `placed`; its own one in space 3 may be 0). A global outside address space 3, a global
+with an initializer other than `undef` and an `external` `constant` shared global (its block would
+be the writable dynamic shared memory) are unsupported, and so is a block at a number that already
+has one (`Mem.allocNext`). Returns the memory and the pointer each global names. -/
 def shared (l : Layout) (gs : List Global) (dyn c : Nat) (ch : Nat → Nat) (m : Mem) :
     Except Fault (Mem × List (String × Ptr)) := do
-  let al := gs.foldl (fun a g => if g.init.isNone then max a (g.align.getD (l.align g.ty)) else a) 1
-  let (m, d) ← m.allocNext l 3 dyn al true false (.cta c) (ch 0) (ch 1)
+  let al := gs.foldl (fun a g => if g.init.isNone then max a (l.alignOf g.align g.ty) else a) 1
+  let (m, d) ← m.allocNext l 3 dyn al true false (.cta c) (place (l.ptr 3).1 al dyn false (ch 0))
+    (place (l.ptr 0).1 al dyn true (ch 1))
   gs.zipIdx.foldlM (init := (m, [])) fun (m, acc) (g, i) => do
     if g.addrSpace ≠ 3 then throw (.unsupported "global outside shared memory")
     match g.init with
@@ -143,8 +150,9 @@ def shared (l : Layout) (gs : List Global) (dyn c : Nat) (ch : Nat → Nat) (m :
       if g.isConst then throw (.unsupported "external constant shared global")
       pure (m, (g.name, ⟨d, 0⟩) :: acc)
     | some .undef =>
-      let (m, b) ← m.allocNext l 3 (l.size g.ty) (g.align.getD (l.align g.ty)) true g.isConst
-        (.cta c) (ch (2 * i + 2)) (ch (2 * i + 3))
+      let (m, b) ← m.allocNext l 3 (l.size g.ty) (l.alignOf g.align g.ty) true g.isConst
+        (.cta c) (place (l.ptr 3).1 (l.alignOf g.align g.ty) (l.size g.ty) false (ch (2 * i + 2)))
+        (place (l.ptr 0).1 (l.alignOf g.align g.ty) (l.size g.ty) true (ch (2 * i + 3)))
       pure (m, (g.name, ⟨b, 0⟩) :: acc)
     | some _ => throw (.unsupported "initialized global")
 
@@ -565,6 +573,26 @@ theorem Mem.allocNext_blocks {l : Layout} {m m' : Mem} {space size align : Nat}
       simp [hb] at hn
     simp [Mem.set, hne, hb]
 
+/-- A launch allocation that succeeds takes the number `next`, which then increases by one. -/
+theorem Mem.allocNext_next {l : Layout} {m m' : Mem} {space size align : Nat}
+    {live readOnly : Bool} {owner : Owner} {addr gaddr : Nat} {init : List MemByte} {d : Nat}
+    (h : m.allocNext l space size align live readOnly owner addr gaddr init = .ok (m', d)) :
+    d = m.next ∧ m'.next = m.next + 1 := by
+  unfold Mem.allocNext at h
+  split at h
+  · cases h
+  · cases h
+    exact ⟨rfl, rfl⟩
+
+/-- The start's check passes only if `next` is positive. -/
+theorem Mem.checkClosed_pos {m : Mem} {vs : List Val} {u : Unit} (h : m.checkClosed vs = .ok u) :
+    0 < m.next := by
+  unfold Mem.checkClosed at h
+  split at h
+  · cases h
+  · rename_i h0
+    exact Nat.pos_of_ne_zero fun hn => h0 (.inl hn)
+
 /-- No block of `m` has a number from `next` on (the field `above` of `Mem.Closed`). -/
 def Mem.FreeAbove (m : Mem) : Prop := ∀ c, m.next ≤ c → m.blocks c = none
 
@@ -692,17 +720,22 @@ theorem _root_.MojoProof.Sym.foldlM_range'_inv {β ε : Type} {f : β → Nat �
     simpa only [Nat.add_assoc] using hP _ c c' h1 hc) hr hb
   rwa [List.length_range'] at this
 
-/-- The shared memory of a block of threads keeps every block. -/
-theorem shared_blocks {l : Layout} {gs : List Global} {dyn c : Nat} {ch : Nat → Nat} {m m' : Mem}
-    {tab : List (String × Ptr)} (h : shared l gs dyn c ch m = .ok (m', tab)) {b : Nat} {x : Block}
-    (hb : m.blocks b = some x) : m'.blocks b = some x := by
+/-- **An invariant of the shared memory of a block of threads**: every property of memories
+that every launch allocation that succeeds keeps (`Mem.allocNext`), for every layout, globals,
+dynamic size, block of threads and address choice. -/
+theorem shared_inv {l : Layout} {gs : List Global} {dyn c : Nat} {ch : Nat → Nat} {m m' : Mem}
+    {tab : List (String × Ptr)} {P : Mem → Prop}
+    (hP : ∀ {m m' : Mem} {space size align : Nat} {live readOnly : Bool} {owner : Owner}
+      {addr gaddr : Nat} {init : List MemByte} {d : Nat},
+      m.allocNext l space size align live readOnly owner addr gaddr init = .ok (m', d) →
+        P m → P m')
+    (h : shared l gs dyn c ch m = .ok (m', tab)) (hm : P m) : P m' := by
   unfold shared at h
   simp only [bind, Except.bind] at h
   split at h
   · cases h
   · rename_i v hv
-    refine foldlM_inv (P := fun r => r.1.blocks b = some x) (fun r gi r' hs hr => ?_) _ _ h
-      (Mem.allocNext_blocks hv hb)
+    refine foldlM_inv (P := fun r => P r.1) (fun r gi r' hs hr => ?_) _ _ h (hP hv hm)
     obtain ⟨m1, acc⟩ := r
     obtain ⟨g, i⟩ := gi
     simp only [pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at hs
@@ -717,18 +750,30 @@ theorem shared_blocks {l : Layout} {gs : List Global} {dyn c : Nat} {ch : Nat �
         · cases hs
         · rename_i v' hv'
           cases hs
-          exact Mem.allocNext_blocks hv' hr
+          exact hP hv' hr
       · cases hs
 
-/-- The arguments of a launch keep every block. -/
-theorem launchArgs_blocks {l : Layout} {m m' : Mem} {n : Nat} {fn : Func} {args vs : List Val}
-    {ch : Nat → Nat} (h : launchArgs l m n fn args ch = .ok (m', vs)) {b : Nat} {x : Block}
-    (hb : m.blocks b = some x) : m'.blocks b = some x := by
+/-- The shared memory of a block of threads keeps every block. -/
+theorem shared_blocks {l : Layout} {gs : List Global} {dyn c : Nat} {ch : Nat → Nat} {m m' : Mem}
+    {tab : List (String × Ptr)} (h : shared l gs dyn c ch m = .ok (m', tab)) {b : Nat} {x : Block}
+    (hb : m.blocks b = some x) : m'.blocks b = some x :=
+  shared_inv (P := fun m => m.blocks b = some x) (fun hv hr => Mem.allocNext_blocks hv hr) h hb
+
+/-- **An invariant of the arguments of a launch**: every property of memories that every launch
+allocation that succeeds keeps (`Mem.allocNext`), for every layout, thread, kernel, argument
+values and address choice. -/
+theorem launchArgs_inv {l : Layout} {m m' : Mem} {n : Nat} {fn : Func} {args vs : List Val}
+    {ch : Nat → Nat} {P : Mem → Prop}
+    (hP : ∀ {m m' : Mem} {space size align : Nat} {live readOnly : Bool} {owner : Owner}
+      {addr gaddr : Nat} {init : List MemByte} {d : Nat},
+      m.allocNext l space size align live readOnly owner addr gaddr init = .ok (m', d) →
+        P m → P m')
+    (h : launchArgs l m n fn args ch = .ok (m', vs)) (hm : P m) : P m' := by
   unfold launchArgs at h
   split at h
   swap
   · cases h
-  refine foldlM_inv (P := fun r => r.1.blocks b = some x) (fun r pv r' hs hr => ?_) _ _ h hb
+  refine foldlM_inv (P := fun r => P r.1) (fun r pv r' hs hr => ?_) _ _ h hm
   obtain ⟨m1, acc⟩ := r
   obtain ⟨⟨p, v⟩, i⟩ := pv
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at hs
@@ -738,12 +783,18 @@ theorem launchArgs_blocks {l : Layout} {m m' : Mem} {n : Nat} {fn : Func} {args 
       · cases hs
       · rename_i v' hv'
         cases hs
-        exact Mem.allocNext_blocks hv' hr
+        exact hP hv' hr
     · cases hs
   · split at hs
     · cases hs
     · cases hs
       exact hr
+
+/-- The arguments of a launch keep every block. -/
+theorem launchArgs_blocks {l : Layout} {m m' : Mem} {n : Nat} {fn : Func} {args vs : List Val}
+    {ch : Nat → Nat} (h : launchArgs l m n fn args ch = .ok (m', vs)) {b : Nat} {x : Block}
+    (hb : m.blocks b = some x) : m'.blocks b = some x :=
+  launchArgs_inv (P := fun m => m.blocks b = some x) (fun hv hr => Mem.allocNext_blocks hv hr) h hb
 
 /-- **The start keeps every block of the caller's memory**: for every
 program, kernel, launch, argument values, memory, address choice and oracle, if the launch

@@ -44,6 +44,7 @@ digraph modules {
     "MojoProof.Import.Command";
     "MojoProof.Import.TorchLean";
     "MojoProof.Kernels";
+    "MojoProof.Kernels.Apart";
     "MojoProof.Kernels.Formats";
     "MojoProof.Kernels.Safe";
     "MojoProof.Kernels.SafeCmd";
@@ -173,6 +174,7 @@ digraph modules {
     "MojoProof.Util.SHA256";
   }
   subgraph "cluster_MojoProofTest" { label="MojoProofTest";
+    "MojoProofTest.ApartCheck";
     "MojoProofTest.Asm";
     "MojoProofTest.Async";
     "MojoProofTest.AsyncGpu";
@@ -192,6 +194,7 @@ digraph modules {
     "MojoProofTest.Dot";
     "MojoProofTest.DotGrade";
     "MojoProofTest.ElemObs";
+    "MojoProofTest.ElemSep";
     "MojoProofTest.Elementwise";
     "MojoProofTest.Embed";
     "MojoProofTest.Eval";
@@ -546,11 +549,16 @@ digraph modules {
   "MojoProof.Import.TorchLean" -> "TorchLean.NN.FDeriv.TensorVectorization";
   "MojoProof.Import.TorchLean" -> "TorchLean.Tensor.LinearAlgebra.Real";
   "MojoProof.Kernels" -> "MojoProof.LLVM.Corpus";
+  "MojoProof.Kernels.Apart" -> "MojoProof.Kernels.Safe";
+  "MojoProof.Kernels.Apart" -> "MojoProof.Sym.Exec";
+  "MojoProof.Kernels.Apart" -> "MojoProof.Sym.Kernel";
+  "MojoProof.Kernels.Apart" -> "MojoProof.Sym.LaneFrame";
   "MojoProof.Kernels.Formats" -> "MojoProof.Kernels.Vadd";
   "MojoProof.Kernels.Formats" -> "MojoProof.Kernels.Vmul";
   "MojoProof.Kernels.Formats" -> "MojoProof.Kernels.Vsub";
   "MojoProof.Kernels.Formats" -> "MojoProof.Sym.Formats";
   "MojoProof.Kernels.Safe" -> "MojoProof.Sem.Spec";
+  "MojoProof.Kernels.SafeCmd" -> "MojoProof.Kernels.Apart";
   "MojoProof.Kernels.SafeCmd" -> "MojoProof.Kernels.Safe";
   "MojoProof.Kernels.SafeCmd" -> "MojoProof.Sym.KernelCmd";
   "MojoProof.Kernels.Vadd" -> "MojoProof.Kernels";
@@ -574,6 +582,7 @@ digraph modules {
   "MojoProof.LLVM.Import" -> "MojoProof.LLVM.Asm";
   "MojoProof.LLVM.Import" -> "MojoProof.LLVM.Intrinsic";
   "MojoProof.LLVM.Import" -> "MojoProof.LLVM.Parser";
+  "MojoProof.LLVM.Import" -> "MojoProof.LLVM.Printer";
   "MojoProof.LLVM.Import" -> "MojoProof.Sem.Layout";
   "MojoProof.LLVM.Import" -> "MojoProof.Util.SHA256";
   "MojoProof.LLVM.Intrinsic" -> "MojoProof.LLVM.Syntax";
@@ -696,6 +705,7 @@ digraph modules {
   "MojoProof.Sem.TensorCoreWarp" -> "MojoProof.Sem.TensorCore";
   "MojoProof.Sem.Thread" -> "Mathlib.Data.Nat.Pairing";
   "MojoProof.Sem.Thread" -> "MojoProof.LLVM.Import";
+  "MojoProof.Sem.Thread" -> "MojoProof.LLVM.Printer";
   "MojoProof.Sem.Thread" -> "MojoProof.Sem.Eval";
   "MojoProof.Sem.Trace" -> "GPUProof.Sound";
   "MojoProof.Sem.Trace" -> "MojoProof.Sem.Buffer";
@@ -849,6 +859,7 @@ digraph modules {
   "MojoProof.Tile.Words" -> "MojoProof.Sem.Grid";
   "MojoProof.Tile.Words" -> "MojoProof.Tile.MatVec";
   "MojoProof.Util.Modules" -> "Lean";
+  "MojoProofTest.ApartCheck" -> "MojoProof.Kernels.Apart";
   "MojoProofTest.Asm" -> "MojoProof.LLVM.Import";
   "MojoProofTest.Async" -> "MojoProof.Sem.Async";
   "MojoProofTest.AsyncGpu" -> "MojoProof.Sem.Async";
@@ -880,6 +891,8 @@ digraph modules {
   "MojoProofTest.DotGrade" -> "MojoProof.Sem.Dot";
   "MojoProofTest.DotGrade" -> "MojoProofTest.FloatRel";
   "MojoProofTest.ElemObs" -> "MojoProofTest.Kernel";
+  "MojoProofTest.ElemSep" -> "MojoProof.Kernels.Apart";
+  "MojoProofTest.ElemSep" -> "MojoProofTest.Kernel";
   "MojoProofTest.Elementwise" -> "MojoProof.Sem.Elementwise";
   "MojoProofTest.Elementwise" -> "MojoProof.Sem.FloatRel";
   "MojoProofTest.Elementwise" -> "MojoProofTest.Tiles";
@@ -1052,7 +1065,7 @@ digraph modules {
   "MojoProofTest.GevmSpec" -> "MojoProofTest.SymLane";
   "MojoProofTest.GevmSpec" -> "MojoProofTest.TileGrade";
   "MojoProofTest.GevmTrace" -> "MojoProofTest.SegEvents";
-  "MojoProofTest.GevmWarp0" -> "MojoProof.Sym.CanonBar";
+  "MojoProofTest.GevmWarp0" -> "MojoProof.Sym.KernelWarps";
   "MojoProofTest.GevmWarp0" -> "MojoProofTest.GevmBar";
   "MojoProofTest.GevmWarp0" -> "MojoProofTest.SegEvents";
   "MojoProofTest.GevmWarp1" -> "MojoProof.Sym.LaneFrame";

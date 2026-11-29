@@ -18,7 +18,8 @@ The cards are generated, not written by hand. The inputs are:
   kernel it ran (its `kernel:` line, with the file's sha256 on its `kernel sha256:` line) and
   says whether the evaluator agreed with the GPU (its `result:` line);
 * the kernel cards, roadmap/kernels/cards/*.md: those with L2 evidence (a theorem concluding
-  `Kernel.Sound`, which scripts/roadmap_status.py checks by the same table), with, for each L2
+  `Kernel.Sound`, which scripts/roadmap_status.py checks by the same table, with a witness with
+  the address check by roadmap/llvm-ir/witnesses.tsv: `proved_kernels`), with, for each L2
   theorem, the corpus file of the program it is about (`theorem_files`), read from
   roadmap/llvm-ir/programs.tsv, the table scripts/L3Programs.lean writes from the built
   environment (`roadmap_status.programs`): for each L2 theorem the kernel cards name and each
@@ -60,13 +61,14 @@ evaluator and the GPU gave the same output buffer, bit for bit, on the launches 
 whose result is agreement but that fails the check scripts/roadmap_status.py reads cards' records
 by (scripts/gpu_record.py: its kernel file's sha256, and each launch comparing as many words, at
 least one, as its `launches:` line states the output has) is an error here. An L2 card is L3 when
-the IR of a proved kernel uses the construct: a kernel card with L2 evidence has an L2 theorem
-about a program whose corpus file's token scan finds it, and the card's `evidence: L3:` lists those
-kernel card ids. Only the files of the theorems' programs count, not every file a kernel card's
-`corpus` field cites (which must cite them); a theorem whose program is bound to no corpus file
-(a conclusion about no fixed program or about two, or a program that unfolds to no program
-constant `mojo_import` added, even one that records a corpus file's digest) is an error here,
-not a pass, and so is an L2 theorem with no row in the table. L3 means
+the IR of a proved kernel uses the construct: a kernel card with L2 evidence, each L2 theorem of
+which has a witness with the address check (roadmap/llvm-ir/witnesses.tsv, check `apart`), has an
+L2 theorem about a program whose corpus file's token scan finds it, and the card's `evidence: L3:`
+lists those kernel card ids. Only the files of the theorems' programs count, not every file a kernel
+card's `corpus` field cites (which must cite them); a theorem whose program is bound to no corpus
+file (a conclusion about no fixed program or about two, or a program that unfolds to no program
+constant `mojo_import` added, even one that records a corpus file's digest) is an error here, not a
+pass, and so is an L2 theorem with no row in the table. L3 means
 used by a proved kernel, not that the construct has a theorem of its own: the kernel's theorem
 covers the forms of the construct in that kernel's IR, at the launches and on the memories its
 premises admit. A card's `lean` lists only
@@ -523,7 +525,7 @@ def theorem_files(names: list[str], table=None) -> dict[str, str]:
         mod, ps = table[n]
         assert mod != '-', f'{n}: no declaration has that name'
         assert len(ps) == 1, f'{n}: its conclusion is about {len(ps)} programs {ps}, not one'
-        prog, f, sha = ps[0]
+        prog, f, sha, _ = ps[0]
         assert f != '-', f'{n}: its program {prog} is bound to no corpus file'
         out[n] = corpus_file(f, sha, f'{n} (its program {prog})')
     return out
@@ -544,15 +546,22 @@ def is_kernels(mod: str) -> bool:
     return mod == 'MojoProof.Kernels' or mod.startswith('MojoProof.Kernels.')
 
 
-def proved_kernels(table=None) -> dict[str, dict[str, str]]:
+def proved_kernels(table=None, wit=None) -> dict[str, dict[str, str]]:
     """The kernel cards (roadmap/kernels/cards/*.md) with L2 evidence, the proved kernels: for
     each card id, its L2 theorems, each with the corpus file of the program it is about
     (`theorem_files`, from the elaborated statement, not from the card). The card's `corpus`
     field (files or directories, each path a glob) must cite each of those files, else it is an
-    error here. The other files a card cites do not count: a construct that only they use is used
-    by no proved kernel. The table (`programs`) has rows of other theorems too (every theorem of
-    MojoProof/ and MojoProofTest/ about a bound program); they are not read here."""
+    error here. A card counts only when each of its L2 theorems is about the file's kernel (its
+    row's entry the corpus manifest's `kernel` of the file, `roadmap_status.entries`) and has a
+    witness with the address check of a run of its program at that entry (the witness table
+    `wit`, `roadmap_status.witnesses`, check `apart`, the witness's entry the row's): one whose
+    witnesses all have check `-` (runs whose blocks may share bytes), or observe another kernel
+    of the file, is no proved kernel, as scripts/roadmap_status.py gives it no L2 credit. The
+    other files a card cites do not count: a construct that only they use is used by no proved
+    kernel. The table (`programs`) has rows of other theorems too (every theorem of MojoProof/
+    and MojoProofTest/ about a bound program); they are not read here."""
     table = programs() if table is None else table
+    wit = roadmap_status.witnesses() if wit is None else wit
     out = {}
     for p in sorted(KERNEL_CARDS.glob('*.md')):
         keys, _ = roadmap_status.front_matter(p.read_text())
@@ -567,6 +576,12 @@ def proved_kernels(table=None) -> dict[str, dict[str, str]]:
         files = theorem_files(ev['L2'], table)
         for n, f in sorted(files.items()):
             assert f in cites, f'{p.relative_to(ROOT)}: {n} is about {f}, which it does not cite'
+        def checked(n: str) -> bool:
+            prog, f, _, e = table[n][1][0]
+            return e == roadmap_status.entries().get(f) and \
+                (prog, e) in {(q, e2) for _, c, q, e2 in wit.get(n, []) if c == 'apart'}
+        if not all(checked(n) for n in files):
+            continue
         out[keys['id']] = files
     return out
 
@@ -739,8 +754,9 @@ def open_text(run: str, gpu=(), kernels=(), recs=(), thm=None) -> str:
                 'kernel, not that it has a theorem of its own: the forms of it that no proved '
                 'kernel\'s IR uses are covered by no theorem.\n')
     if run == 'returns' and gpu:
-        return ('L3 needs a kernel card (roadmap/kernels/) with L2 evidence, a proved kernel, '
-                'with a theorem about a program whose IR uses the construct; there is none.\n')
+        return ('L3 needs a kernel card (roadmap/kernels/) with L2 evidence witnessed with the '
+                'address check, a proved kernel, with a theorem about a program whose IR uses the '
+                'construct; there is none.\n')
     if run == 'returns' and not recs:
         return 'L2 needs a recorded GPU run of a test of the construct; there is none.\n'
     if run == 'returns':
@@ -1066,7 +1082,9 @@ def readme(items, total, nops, records, proved) -> str:
                    'evaluator ran a corpus kernel whose IR uses the construct ('
                    + ', '.join(records) + '; a conformance test, not a proof). '
                    if records else 'No card is L2, since no GPU run is recorded. ')
-                + (f'{l3} of the L2 cards are L3: a kernel card with L2 evidence, a proved kernel, '
+                + (f'{l3} of the L2 cards are L3: a kernel card with L2 evidence, each L2 '
+                   'theorem of which has a witness whose run passes the address check '
+                   '(witnesses.tsv, check `apart`), a proved kernel, '
                    'has a `Kernel.Sound` theorem about a program whose IR uses the construct. The '
                    'proved kernels, their L2 theorems and the corpus files of the programs those '
                    'are about (the program of the elaborated conclusion and the corpus file of '
@@ -1178,20 +1196,24 @@ def self_test() -> int:
     bf16 member, not the f64 one), and the record tests/gpu/mma/record.txt with its result's
     line. The records counted include tests/gpu/vadd/record.txt, and that record with its first
     launch comparing no word (`launch: 1 1 1 0`, its evaluator line `0 words agree`) fails their
-    check."""
+    check. On the tables, the vadd card is a proved kernel, and is none when every witness's
+    check is `-`."""
     m = manifest(CORPUS)
     vadd, vmul = (next(p for p in sorted(m) if p.startswith(d + '/')) for d in ('vadd', 'vmul'))
     fa, fm = f'tests/corpus/{vadd}', f'tests/corpus/{vmul}'
+    ea, em = (roadmap_status.entries()[f] for f in (fa, fm))
     t = programs(roadmap_status.PROGRAMS_HEADER + '\n'
-                 f'L3Test.Outer.Inner.inner\tL3Test\tMojoProof.Kernels.vmul.prog\t{fm}\t{m[vmul]}\n'
-                 f'L3Test.Outer.outer\tL3Test\tL3Test.Outer.p.prog\t{fa}\t{m[vadd]}\n'
-                 'L3Test.premise\tL3Test\t-\t-\t-\n'
-                 f'L3Test.two\tL3Test\tL3Test.a.prog\t{fa}\t{m[vadd]}\n'
-                 f'L3Test.two\tL3Test\tL3Test.b.prog\t{fm}\t{m[vmul]}\n'
-                 'L3Test.mutant\tL3Test\tL3Test.Outer.q.prog\t-\t-\n'
-                 f'L3Test.unlisted\tL3Test\tL3Test.c.prog\ttests/corpus/vadd/none.ll\t{m[vadd]}\n'
-                 f'L3Test.forged\tL3Test\tL3Test.d.prog\t{fa}\t{"0" * 64}\n'
-                 'L3Test.missing\t-\t-\t-\t-\n')
+                 f'L3Test.Outer.Inner.inner\tL3Test\tMojoProof.Kernels.vmul.prog\t{fm}\t{m[vmul]}'
+                 f'\t{em}\n'
+                 f'L3Test.Outer.outer\tL3Test\tL3Test.Outer.p.prog\t{fa}\t{m[vadd]}\t{ea}\n'
+                 'L3Test.premise\tL3Test\t-\t-\t-\t-\n'
+                 f'L3Test.two\tL3Test\tL3Test.a.prog\t{fa}\t{m[vadd]}\t{ea}\n'
+                 f'L3Test.two\tL3Test\tL3Test.b.prog\t{fm}\t{m[vmul]}\t{em}\n'
+                 'L3Test.mutant\tL3Test\tL3Test.Outer.q.prog\t-\t-\t-\n'
+                 f'L3Test.unlisted\tL3Test\tL3Test.c.prog\ttests/corpus/vadd/none.ll\t{m[vadd]}'
+                 f'\t{ea}\n'
+                 f'L3Test.forged\tL3Test\tL3Test.d.prog\t{fa}\t{"0" * 64}\t{ea}\n'
+                 'L3Test.missing\t-\t-\t-\t-\t-\n')
     want = {'L3Test.Outer.Inner.inner': fm, 'L3Test.Outer.outer': fa}
     bad = [] if theorem_files(sorted(want), t) == want else ['L3Test.Outer']
     for n in ('L3Test.premise', 'L3Test.two', 'L3Test.mutant', 'L3Test.unlisted', 'L3Test.forged',
@@ -1216,12 +1238,21 @@ def self_test() -> int:
     if 'tests/gpu/vadd/record.txt' not in gpu_records() or zero == rec \
             or gpu_record.problem(zero, ROOT) is None:
         bad.append('the vadd record and its zero-word change')
+    real, rwit = programs(), roadmap_status.witnesses()
+    unchecked = {n: [(w, '-', q, e) for w, _, q, e in ws] for n, ws in rwit.items()}
+    other = {n: [(w, c, q, 'second_entry') for w, c, q, _ in ws] for n, ws in rwit.items()}
+    if 'vadd' not in proved_kernels(real, rwit) or 'vadd' in proved_kernels(real, unchecked):
+        bad.append('the vadd card with and without the address check')
+    if 'vadd' in proved_kernels(real, other):
+        bad.append('the vadd card with its witnesses at another kernel of its file')
     for n in bad:
         print(f'self-test: {n} is not what the reader should make of it')
     print('self-test: ' + ('failed' if bad else 'the shadowing program is taken to the inner '
                            'declaration\'s file; the bad rows are refused; the mma card\'s open '
                            'text names the failed test kernel, the theorem of a whole warp and the '
-                           'instruction\'s record; the zero-word record fails'))
+                           'instruction\'s record; the zero-word record fails; the vadd card is '
+                           'a proved kernel only with the address check, and not with its '
+                           'witnesses moved to another kernel of its file'))
     return 1 if bad else 0
 
 

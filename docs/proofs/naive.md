@@ -145,4 +145,10 @@ read every byte again for each. At `K = 768`, `correct` at this start is `NaiveK
 `obs12` gives it a valid launch and a complete run at every address choice and oracle
 (`Grid.Sound.result`), the witness form of scripts/L3Programs.lean, and
 `cells12` is `read12` at that run, its premise discharged. `soundOff12` and `obsOff12` are their
-counterparts for the contraction-off build.
+counterparts for the contraction-off build. Neither witness has the address check
+(`Kernel.Apart` of the observed blocks, MojoProof/Kernels/Apart.lean), nor can at `mem12`, whose
+blocks 1 and 2 share bytes; at another memory the check needs the run's blocks (the kernel loops
+over `K`, so `Kernel.apart_of_obs` does not apply). Their rows of roadmap/llvm-ir/witnesses.tsv
+have check `-`, and scripts/roadmap_status.py gives `NaiveKernel.correct` and `NaiveOff.correct`
+no L2 credit from them, nor the matmul theorems L3 or L4 credit: they are statements about the
+model, not yet evidence for a run on memory an allocator gives.

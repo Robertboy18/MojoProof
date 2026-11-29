@@ -9,7 +9,7 @@ corpus: none
 tests: MojoProofTest.FloatRel, MojoProofTest.Kernel.vadd_finEq, MojoProofTest.Gpu
 upstream:
 level: L3
-evidence: L2: tests/gpu/naive/record.txt, tests/gpu/vadd/record.txt, tests/gpu/vmul/record.txt, tests/gpu/vsub/record.txt; L3: naive-matmul, vadd, vmul, vsub
+evidence: L2: tests/gpu/naive/record.txt, tests/gpu/vadd/record.txt, tests/gpu/vmul/record.txt, tests/gpu/vsub/record.txt; L3: vadd, vmul, vsub
 ---
 
 # deliver
@@ -32,10 +32,10 @@ is no result), so the records test only the case where `deliver` returns the IEE
 (`deliver_of_isNaN_eq_false`); the oracles (always 0, and always 2 for naive) encode no NaN.
 The choice of a NaN's bits is not tested.
 
-**Used by a proved kernel (L3).** naive-matmul, vadd, vmul and vsub: every float result of
-their programs is delivered, and their theorems hold for every oracle, so for every NaN
-`deliver` may give (`MojoProofTest.Kernel.vadd_finEq` with `FinEq.deliver`; the naive matmul's
-`matmul_nanEq` states `NaNEq`).
+**Used by a proved kernel (L3).** vadd, vmul and vsub: every float result of their programs is
+delivered, and their theorems hold for every oracle, so for every NaN `deliver` may give
+(`MojoProofTest.Kernel.vadd_finEq` with `FinEq.deliver`). The naive matmul's `matmul_nanEq`
+states `NaNEq`, but that card has no L2 credit (no witness with the address check).
 
 **Open.** The construct ladder's top level. A GPU run that makes a NaN would test the NaN
 case. Ref: quote to be added.

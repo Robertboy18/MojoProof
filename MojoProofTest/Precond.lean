@@ -30,7 +30,10 @@ closed for the arguments and `vadd` starts on them on every launch, but `Map2.Pr
 (`alias_twin`). Of `Map2.Pre.closed`: with the output at block 7, which `memX` does not have
 (`next` is 4), `memX` is not closed for the arguments (`missing_twin`). Of `Map2.Pre.fits`: with
 every block at generic address `2 ^ 64 - 16` (`memW`), block 1 is a `Mem.Buffer` of 5 floats but
-does not fit below `2 ^ 64`, and `Map2.pre_mem`'s premise `hG` fails (`fits_twin`).
+does not fit below `2 ^ 64`, and `Map2.pre_mem`'s premise `hG` fails (`fits_twin`). Of the
+generic addresses other than 0 in `Map2.Pre.bufs`: with every block at generic address 0
+(`memZ`), a load of block 1 through a generic pointer is undefined behavior, the same load through
+a pointer of space 1 succeeds, and `Map2.pre_mem`'s premise `hG0` fails (`null_twin`).
 
 A store at another block (`Mem.Buffer.store`, `Mem.Fits.store`, `Mem.Holds.store`): a store of a
 float at block 3 of `memX` succeeds and keeps `pre5`'s buffer, fit and `x` at block 1, the first
@@ -79,7 +82,7 @@ element count 5. -/
 theorem pre5 : Map2.Pre lV (.fp .float) (Val.ofFloat .float) 16 argTail memX 1 2 3 5 x5 y5 :=
   Map2.pre_mem (Layout.Codec.float lV .float) (fun _ => trivial) 16 x5 y5 (by decide) (by decide)
     (Nat.le_refl 5) (fun i => i.val + 1) (fun i => i.val + 1) (by decide +kernel)
-    (by decide +kernel) rfl
+    (by decide +kernel) (by decide +kernel) rfl
 
 /-- **The precondition gives `vadd`'s start and W1.** For every layout, element type, encoder,
 alignment, memory, block numbers, element count and tensors meeting `Map2.Pre` with tail
@@ -117,6 +120,7 @@ theorem allocs5 : (∀ vs : List Val, Val.bounds vs ≤ 5 + 1 → memK5.Closed v
   Mem.allocs_spec lV 16 (fun _ => 20) (fun i => decide (i.val < 4)) (I := fun _ => [])
     (fun _ _ _ => List.not_mem_nil) (A := fun i => i.val + 1) (G := fun i => i.val + 1)
     (n := fun _ => 20) (fun _ => Nat.le_refl 20) (by decide +kernel) (by decide +kernel)
+    (by decide +kernel)
 
 /-- **The twin of `Map2.Pre.ne`**: with the output at block 1, the first input, `memX` is closed
 for the arguments and `vadd` starts on them, on every launch, for every address choice and
@@ -148,10 +152,27 @@ every `i`). -/
 theorem fits_twin : memW.Buffer 1 (5 * lV.size (.fp .float)) 16 false ∧
     ¬ memW.Fits lV 1 (5 * lV.size (.fp .float)) ∧
     ¬ (2 ^ 60 - 1) * 16 + 5 * lV.size (.fp .float) ≤ 2 ^ (lV.ptr 0).1 := by
-  refine ⟨⟨_, rfl, rfl, rfl, rfl, rfl, by decide +kernel, by decide +kernel, by decide +kernel⟩,
+  refine ⟨⟨_, rfl, rfl, rfl, rfl, rfl, by decide +kernel, by decide +kernel, by decide +kernel,
+    by decide, by decide +kernel⟩,
     fun ⟨blk, hb, hle⟩ => ?_, by decide +kernel⟩
   obtain rfl := Option.some.inj hb
   exact absurd hle (by decide +kernel)
+
+/-- The memory of `memX` with every block at generic address 0 (address choice `G i = 0`). -/
+def memZ : Mem :=
+  Map2.mem lV (.fp .float) (Val.ofFloat .float) 16 x5 y5 5 (fun i => i.val + 1) (fun _ => 0)
+
+/-- **The twin of the generic addresses other than 0 in `Map2.Pre.bufs`** (`Mem.Buffer`'s
+`blk.gaddr ≠ 0`, `Map2.pre_mem`'s premise `hG0`, `Mem.check_ok`'s and `Mem.load_holds`'s `hz`): in
+`memZ`, block 1 is at generic address 0, so a load of its first float through a generic pointer
+is undefined behavior (`Mem.check`; LangRef, "Pointer Type"), while the same load through a
+pointer of space 1, at the block's address 16 there, succeeds; and `hG0` fails at this choice. -/
+theorem null_twin :
+    memZ.load lV ⟨0, 0⟩ 0 (.fp .float) ⟨1, 0⟩ (some 4) =
+      .error (.ub "access at address 0 of address space 0 (LangRef, \"Pointer Type\")") ∧
+    (memZ.load lV ⟨0, 0⟩ 1 (.fp .float) ⟨1, 0⟩ (some 4)).isOk = true ∧
+    ¬ 0 < 0 * 16 % 2 ^ (lV.ptr 0).1 :=
+  ⟨rfl, rfl, by decide⟩
 
 /-- **A store at another block keeps an input**: a store of a float from thread 0 at offset 0 of
 block 3 of `memX`, the output, succeeds, and after it block 1 is the same read-only buffer, fits
@@ -190,7 +211,8 @@ block 1, the inputs at blocks 2 and 3, `m = 2`, `n = 3`, `K = 5` and strides 768
 theorem preN : Mat.Pre lN (.fp .float) (Val.ofFloat .float) 4 NaiveSpec.z memN 1 2 3 2 3 5 768 768
     50257 xN yN :=
   Mat.pre_mem (Layout.Codec.float lN .float) (fun _ => trivial) 4 xN yN (by decide) (by decide)
-    (fun i => i.val + 1) (fun i => i.val + 1) (by decide +kernel) (by decide +kernel) rfl
+    (fun i => i.val + 1) (fun i => i.val + 1) (by decide +kernel) (by decide +kernel)
+    (by decide +kernel) rfl
 
 /-- **The twin of `Mat.Pre.ne`**: with the output at block 2, the input `A`, `memN` is closed for
 the arguments, but it does not meet the precondition. -/

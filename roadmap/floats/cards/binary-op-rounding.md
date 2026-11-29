@@ -10,7 +10,7 @@ tests: MojoProofTest.FloatRel, MojoProofTest.Ops, MojoProofTest.Gpu
 upstream:
 depends: deliver
 level: L3
-evidence: L2: tests/gpu/vadd/record.txt, tests/gpu/vmul/record.txt, tests/gpu/vsub/record.txt; L3: naive-matmul, vadd, vmul, vsub
+evidence: L2: tests/gpu/vadd/record.txt, tests/gpu/vmul/record.txt, tests/gpu/vsub/record.txt; L3: vadd, vmul, vsub
 ---
 
 # The rounding of the binary operations
@@ -37,10 +37,11 @@ not count here: its oracle fuses every `fadd contract` (the contract card).
 
 **Used by a proved kernel (L3).** vadd, vmul and vsub: their real theorems
 (`MojoProofTest.Kernel.vadd_real` and the others) give a finite output's real value as the
-exact one rounded, with `toReal_add_eq_roundAt` and the others. naive-matmul: its theorems
+exact one rounded, with `toReal_add_eq_roundAt` and the others. The naive matmul's theorems
 hold for every oracle, the separately rounded `fmul` and `fadd` among the choices, and
 `NaiveOff.correct` is about the kernel compiled with contraction off
-(tests/corpus/mgemm_nocontract), whose `fmul` and `fadd` have no flag.
+(tests/corpus/mgemm_nocontract), whose `fmul` and `fadd` have no flag; that card has no L2
+credit (no witness with the address check).
 
 **Reductions.** In every IEEE format, the rounded `Model.add` along any tree of the inputs (a
 loop, a butterfly of any width and order, a block's halving loop) is within

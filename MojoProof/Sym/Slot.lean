@@ -64,11 +64,12 @@ theorem Mem.store_blocks_self {l : Layout} {m m' : Mem} {w : Who} {a : Nat} {t :
   exact ⟨blk, bs, (Mem.check_inv hc).1, by simp [Mem.log, Mem.set]⟩
 
 /-- Block `b` of `m` is a writable block of space 0 owned by thread `who`, of at least `n` bytes,
-at an address `a` divides with `n` bytes below `2 ^ 64`. -/
+at a nonzero address `a` divides with `n` bytes below `2 ^ 64` (an `alloca`'s address is nonzero,
+`place`; `Mem.check` refuses an access at address 0 of address space 0). -/
 def Mem.slot (m : Mem) (who b n a : Nat) : Bool :=
   match m.blocks b with
   | some B => B.space == 0 && !B.readOnly && B.owner == .thread who && decide (n ≤ B.size) &&
-      B.addr % a == 0 && B.gaddr % a == 0 && decide (B.addr + n ≤ 2 ^ 64)
+      B.addr % a == 0 && B.gaddr % a == 0 && decide (B.addr + n ≤ 2 ^ 64) && B.addr != 0
   | none => false
 
 /-- Block `b` of `m` exists and is live. -/
@@ -150,7 +151,7 @@ theorem Mem.slot_owner {who : Nat} {m : Mem} {b n a : Nat} (h : m.slot who b n a
   split at h
   · rename_i B hB
     simp only [Bool.and_eq_true, beq_iff_eq] at h
-    obtain ⟨⟨⟨⟨⟨⟨-, -⟩, hown⟩, -⟩, -⟩, -⟩, -⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨⟨-, -⟩, hown⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
     simp [hB, hown]
   · cases h
 
@@ -168,7 +169,8 @@ theorem Mem.slot_check {l : Layout} {w : Who} {m : Mem} {b n a o n' a' : Nat}
   split at h
   · rename_i B hB
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Bool.not_eq_true'] at h
-    obtain ⟨⟨⟨⟨⟨⟨hs, hr⟩, hown⟩, hsz⟩, hal⟩, -⟩, hf⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨⟨hs, hr⟩, hown⟩, hsz⟩, hal⟩, -⟩, hf⟩, hz⟩ := h
+    have hz' : B.addr ≠ 0 := by simpa using hz
     simp only [hB, Option.any_some] at hl
     refine ⟨B, hB, hr, ?_⟩
     have had := Mem.addr_own (l := l) (m := m) (p := ⟨b, (o : Int)⟩) hB hb
@@ -180,7 +182,7 @@ theorem Mem.slot_check {l : Layout} {w : Who} {m : Mem} {b n a o n' a' : Nat}
     simp only [Int.toNat_natCast]
     have h2 : (B.addr + o) % a' = 0 := Nat.mod_eq_zero_of_dvd
       (Nat.dvd_add (Nat.dvd_trans ha (Nat.dvd_of_mod_eq_zero hal)) ho)
-    simp [h2, pure, Except.pure, bind, Except.bind]
+    simp [h2, hz', pure, Except.pure, bind, Except.bind]
     omega
   · cases h
 
@@ -194,19 +196,19 @@ theorem Mem.slot_store_ok {l : Layout} {w : Who} {m : Mem} {b n a o a' : Nat} {t
   exact ⟨_, Mem.store_of_check he hc hr⟩
 
 
-/-- For every memory: a live slot of thread `who` of `n` bytes aligned to `a` is a writable
-`Mem.BufferIn` of space 0 owned by `who`. -/
+/-- For every memory: a live slot `b ≠ 0` of thread `who` of `n` bytes aligned to `a` is a
+writable `Mem.BufferIn` of space 0 owned by `who`. -/
 theorem Mem.slot_bufferIn {who : Nat} {m : Mem} {b n a : Nat} (h : m.slot who b n a = true)
-    (hl : m.liveAt b = true) : m.BufferIn 0 b n a (.thread who) true := by
+    (hl : m.liveAt b = true) (hb : b ≠ 0) : m.BufferIn 0 b n a (.thread who) true := by
   unfold Mem.slot at h
   unfold Mem.liveAt at hl
   split at h
   · rename_i B hB
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Bool.not_eq_true'] at h
-    obtain ⟨⟨⟨⟨⟨⟨hs, hr⟩, hown⟩, hsz⟩, hal⟩, hgal⟩, -⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨⟨hs, hr⟩, hown⟩, hsz⟩, hal⟩, hgal⟩, -⟩, hz⟩ := h
     simp only [hB, Option.any_some] at hl
     exact ⟨B, hB, hs, hl, hown, by rw [hr]; rfl, hsz, Nat.dvd_of_mod_eq_zero hal,
-      Nat.dvd_of_mod_eq_zero hgal⟩
+      Nat.dvd_of_mod_eq_zero hgal, hb, by simpa using hz⟩
   · cases h
 
 /-- For every memory: a slot's block is in space 0 and its `n` bytes end at or below `2 ^ 64`. -/
@@ -216,7 +218,7 @@ theorem Mem.slot_fits {who : Nat} {m : Mem} {b n a : Nat} (h : m.slot who b n a 
   split at h
   · rename_i B hB
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Bool.not_eq_true'] at h
-    exact ⟨B, hB, h.1.1.1.1.1.1, h.2⟩
+    exact ⟨B, hB, h.1.1.1.1.1.1.1, h.1.2⟩
   · cases h
 
 /-- For every memory and thread: `Mem.fresh` gives different blocks at different indices. -/
@@ -226,13 +228,14 @@ theorem Mem.fresh_ne (m : Mem) (n : Nat) {i j : Nat} (h : i ≠ j) : m.fresh n i
   exact h e.2
 
 open MojoProof.Sym in
-/-- For every layout with 64-bit pointers in space 0 and memory: a live slot of `n > 0` bytes has
-an address `g` with `g + n` at or below the pointer range. -/
+/-- For every layout with 64-bit pointers in space 0 and memory: a live slot `b ≠ 0` of `n > 0`
+bytes has an address `g` with `g + n` at or below the pointer range. -/
 theorem Mem.slot_addr {l : Layout} {who : Nat} {m : Mem} {b n a : Nat}
-    (h : m.slot who b n a = true) (hl : m.liveAt b = true) (hw : (l.ptr 0).1 = 64) (hn : 0 < n) :
+    (h : m.slot who b n a = true) (hl : m.liveAt b = true) (hb : b ≠ 0) (hw : (l.ptr 0).1 = 64)
+    (hn : 0 < n) :
     ∃ g, m.addr l 0 ⟨b, 0⟩ = .ok g ∧ g + n ≤ 2 ^ (l.ptr 0).1 := by
   obtain ⟨B, hB, -, hf⟩ := Mem.slot_fits h
-  obtain ⟨g, hg, hgs, -⟩ := addr_buffer (l := l) (o := 0) (Mem.slot_bufferIn h hl) (Or.inl rfl)
+  obtain ⟨g, hg, hgs, -⟩ := addr_buffer (l := l) (o := 0) (Mem.slot_bufferIn h hl hb) (Or.inl rfl)
     ⟨B, hB, by rw [ite_eq_left rfl, hw]; exact hf⟩ hn
   exact ⟨g, by simpa using hg, hgs⟩
 

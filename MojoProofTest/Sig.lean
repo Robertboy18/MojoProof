@@ -6,8 +6,9 @@ import MojoProofTest.Embed
 
 One program (vadd, `Kernels.vadd.prog`) at two launches, 2 blocks of 2 threads (`launch2 2 1 2 1`)
 and 1 block of 4 threads (`launch2 1 1 4 1`), with the buffers of `memV`
-(`MojoProofTest/Start.lean`) filled with zero bytes (`memZ`; `memV`'s bytes are undefined, and
-adding them faults), zero address choices and the zero oracle, by evaluation (`check`):
+(`MojoProofTest/Start.lean`) filled with zero bytes at address 16 (`memZ`; `memV`'s bytes are
+undefined, and adding them faults), zero address choices and the zero oracle, by evaluation
+(`check`):
 
 * `sig`'s own steps (`run`: each thread steps until it waits or returns, then the calls complete)
   from `sig.start` end with every thread returned, and their trace is the reversed trace of the
@@ -33,10 +34,13 @@ namespace MojoProofTest.Sig
 
 open MojoProof.Sem MojoProof.LLVM MojoProof MojoProofTest.Start
 
-/-- `memV` with zero bytes: blocks 1 to 3, each `Close.blk` with 16 bytes `0`, and `next = 4`. -/
+/-- `memV` with zero bytes at address 16: blocks 1 to 3, each `Close.blk` with 16 bytes `0` at
+address 16 (`Mem.check` refuses an access in space 0 at address 0), and `next = 4`. -/
 def memZ : Mem :=
   { blocks := fun c =>
-      if 1 ≤ c ∧ c ≤ 3 then some { Close.blk with size := 16, bytes := fun _ => .byte 0 } else none,
+      if 1 ≤ c ∧ c ≤ 3 then
+        some { Close.blk with size := 16, bytes := fun _ => .byte 0, addr := 16, gaddr := 16 }
+      else none,
     next := 4 }
 
 /-- Thread `n` takes `sig`'s steps until it waits or returns, for at most `fuel` steps. -/

@@ -144,7 +144,7 @@ def frameC (n : Nat) : Frame :=
     fun r => if r = 7 then some (.bits 64 (BitVec.ofNat 64 n))
       else if r = 8 then some (.ptr ⟨outC.2, 0⟩)
       else none,
-    fun _ => none, [], none⟩
+    fun _ => none, [], none, []⟩
 
 /-- The entry block: a `br` into the header. -/
 sym_summary cntE := cntP cnt 0 0
@@ -253,7 +253,9 @@ theorem body_vals {W : Valuation} (hfn : W.fn = cnt) (hP : W.ctx.prog = cntP) {i
     apply BitVec.eq_of_toNat_eq
     simp
   · rw [Int.bmod_eq_of_le (n := (i : Int) * 8) (m := 18446744073709551616) (by omega) (by omega)]
-    exact Int.mul_comm _ _
+    split
+    · next h0 => subst h0; simp
+    · rw [Int.mul_comm]
 
 /-- The cells of the loop's output: block `b` of memory `m` is not the null block 0, and is live,
 writable, in address space 1, 8-aligned, admits thread `w`, has room for `n` cells of `i64`
@@ -271,7 +273,7 @@ theorem Cells.check {w : Who} {n b : Nat} {m : Mem} {blk : Sem.Block} (hb0 : b �
     m.check cntP.layout w 1 ⟨b, 8 * (j : Int)⟩ 8 (some 8) = .ok (blk, 8 * j) := by
   have hc := Mem.check_ok (l := cntP.layout) (p := ⟨b, 8 * (j : Int)⟩) (n := 8) (al := some 8)
     hb hl hw (by simp) (by simp; omega)
-    (hs ▸ Mem.addr_own (l := cntP.layout) (p := ⟨b, 8 * (j : Int)⟩) hb hb0)
+    (hs ▸ Mem.addr_own (l := cntP.layout) (p := ⟨b, 8 * (j : Int)⟩) hb hb0) (.inl (by decide))
     (fun k hk => by
       cases hk
       rw [cntP_ptr]
@@ -604,7 +606,7 @@ def frame2 : Frame :=
       else if r = 11 then some (.ptr ⟨out2.2, 0⟩)
       else if r = 16 then some (.ptr ⟨out3.2, 0⟩)
       else none,
-    fun _ => none, [], none⟩
+    fun _ => none, [], none, []⟩
 
 /-- The first header from position 1, after its `phi`. -/
 sym_summary c2H := cnt2P cnt2 1 1
@@ -742,7 +744,7 @@ def frameT : Frame :=
     fun r => if r = 9 then some (.bits 64 (BitVec.ofNat 64 2))
       else if r = 13 then some (.ptr ⟨out2.2, 0⟩)
       else none,
-    fun _ => none, [], none⟩
+    fun _ => none, [], none, []⟩
 
 /-- The outer header from position 1, after its `phi`; its `condBr` enters the inner header
 (`Exit.phi`). -/

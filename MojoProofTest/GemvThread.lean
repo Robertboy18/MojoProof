@@ -368,9 +368,10 @@ theorem mem_caller {M K : Nat} (hM : M < 2 ^ 31) (hK : K < 2 ^ 31) (hMK : M * K 
     (fun i => by fin_cases i <;> simp [TorchLean.Shape.size, h4])
     (fun i => by fin_cases i <;> simp [hw1])
     (fun i => by fin_cases i <;> simp [hw0] <;> omega)
+    (fun i => by fin_cases i <;> simp [hw0])
   have al : ∀ {q n : Nat} {w : Bool}, (mem A v).Buffer q n 16 w → (mem A v).Buffer q n 4 w :=
-    fun ⟨b, hb, hs, hl, ho, hr, hn, ha, hg⟩ =>
-      ⟨b, hb, hs, hl, ho, hr, hn, dvd_trans (by decide) ha, dvd_trans (by decide) hg⟩
+    fun ⟨b, hb, hs, hl, ho, hr, hn, ha, hg, h0, hz⟩ =>
+      ⟨b, hb, hs, hl, ho, hr, hn, dvd_trans (by decide) ha, dvd_trans (by decide) hg, h0, hz⟩
   obtain ⟨bx, hbx, hx⟩ := Mem.holds_alloc (Layout.Codec.float _ .float) A ({} : Mem) 1 16 true
     true .all 1 1
   obtain ⟨by', hby, hy⟩ := Mem.holds_alloc (Layout.Codec.float _ .float) v
@@ -397,7 +398,7 @@ def cl (i : Nat) : Ctx :=
 0, `K = 4`), no `alloca` block. -/
 def f3 : Frame :=
   ⟨gemv.fn_0, 6, 0, fun i => [Val.ptr ⟨3, 0⟩, .ptr ⟨1, 0⟩, .ptr ⟨2, 0⟩, .bits 32 (.ofNat 32 1),
-    .bits 32 0, .bits 32 (.ofNat 32 4)][i]?, fun _ => none, [], none⟩
+    .bits 32 0, .bits 32 (.ofNat 32 4)][i]?, fun _ => none, [], none, []⟩
 
 /-- `m3` after the three `alloca`s of threads `0, ..., j - 1`, each at its steps 0 to 2 and its
 `Mem.fresh` numbers (`slotsAll`): the memory when the lanes run in turn, each to its first wait.

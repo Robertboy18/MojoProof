@@ -233,7 +233,7 @@ def frameL : Frame :=
       else if r = idx "12" then some (.ptr ⟨2, 0⟩)
       else if r = idx "40" then some (.ptr ⟨3, 0⟩)
       else none,
-    fun _ => none, [], none⟩
+    fun _ => none, [], none, []⟩
 
 /-- **The premises of two rounds**: under `ctxN` on `mem0`, from `frameL`'s entry valuation, the
 premises of rounds 0 and 1 of `naiveL` with `fmul contract` hold (`RoundWith true` at the

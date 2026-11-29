@@ -178,10 +178,13 @@ def Map2.args (z : Val) (a b o n : Nat) : List Val :=
 
 /-- Block `c` of `m` is a live global buffer (space 1) of at least `size` bytes, owned by all
 threads, writable exactly if `w`, at addresses in its space and in the generic space that `al`
-divides. -/
+divides, not the null pointer's number 0 and at a generic address other than 0: an access
+through a generic pointer to its first byte is not at the generic address 0, which `Mem.check`
+refuses (LangRef, "Pointer Type"). -/
 def Mem.Buffer (m : Mem) (c size al : Nat) (w : Bool) : Prop :=
   ∃ blk, m.blocks c = some blk ∧ blk.space = 1 ∧ blk.live = true ∧ blk.owner = .all ∧
-    blk.readOnly = !w ∧ size ≤ blk.size ∧ al ∣ blk.addr ∧ al ∣ blk.gaddr
+    blk.readOnly = !w ∧ size ≤ blk.size ∧ al ∣ blk.addr ∧ al ∣ blk.gaddr ∧ c ≠ 0 ∧
+    blk.gaddr ≠ 0
 
 /-- Block `c` of `m` exists and its generic address `gaddr` plus `size` is at most `2 ^ w`, for
 `w` the pointer width of address space 0 in layout `l`: the block's first `size` bytes have
@@ -269,11 +272,13 @@ theorem Mem.Holds.store {l : Layout} {m m' : Mem} {w : Who} {a : Nat} {t : Ty} {
 every layout, element type `t` with encoder `enc`, alignment `al`, tail value `z`, memory, block
 numbers, element count, length `N` and tensors: `m` is closed under the arguments
 (`Map2.args z a b o n`); `a`, `b` and `o` are distinct; each is a live global buffer owned by all
-threads of at least `n` elements at addresses `al` divides (`Mem.Buffer`), `a` and `b` read-only,
-`o` writable; `a` holds `x` and `b` holds `y` row-major from offset 0 (`Mem.Holds`); `n ≤ N`, and
-`n < 2 ^ 31`, so the i32 count is not negative; and the first `n` elements of each of `a`, `b`,
-`o` have generic addresses that do not wrap `2 ^ w` (`Mem.Fits`, field `fits`), so an
-`inbounds` `getelementptr` into them is not `poison`. -/
+threads of at least `n` elements at addresses `al` divides, not block 0 and at a generic address
+other than 0 (`Mem.Buffer`, so that no access through a generic pointer into them is at the
+generic address 0, which `Mem.check` refuses), `a` and `b` read-only, `o` writable; `a` holds `x`
+and `b` holds `y` row-major from offset 0 (`Mem.Holds`); `n ≤ N`, and `n < 2 ^ 31`, so the i32 count
+is not negative; and the first `n` elements of each of `a`, `b`, `o` have generic addresses that do
+not wrap `2 ^ w` (`Mem.Fits`, field `fits`), so an `inbounds` `getelementptr` into them is not
+`poison`. -/
 structure Map2.Pre (l : Layout) (t : Ty) (enc : α → Val) (al : Nat) (z : Val) (m : Mem)
     (a b o n : Nat) {N : Nat} (x y : Tensor α [N]) : Prop where
   /-- Builds `Map2.Pre` from its eight fields. -/
@@ -283,7 +288,7 @@ structure Map2.Pre (l : Layout) (t : Ty) (enc : α → Val) (al : Nat) (z : Val)
   /-- The three buffers are distinct blocks. -/
   ne : a ≠ b ∧ a ≠ o ∧ b ≠ o
   /-- `a` and `b` are read-only and `o` writable buffers of `n` elements at addresses `al`
-  divides. -/
+  divides and generic addresses other than 0. -/
   bufs : m.Buffer a (n * l.size t) al false ∧ m.Buffer b (n * l.size t) al false ∧
     m.Buffer o (n * l.size t) al true
   /-- `a` holds `x` row-major from offset 0. -/
@@ -296,6 +301,17 @@ structure Map2.Pre (l : Layout) (t : Ty) (enc : α → Val) (al : Nat) (z : Val)
   lt : n < 2 ^ 31
   /-- The first `n` elements of each buffer have generic addresses that do not wrap. -/
   fits : m.Fits l a (n * l.size t) ∧ m.Fits l b (n * l.size t) ∧ m.Fits l o (n * l.size t)
+
+/-- What `Map2.Pre` says of the generic addresses of its buffers (in `bufs`, `Mem.Buffer`): each
+of `a`, `b` and `o` is a block other than 0 whose generic address `gaddr` is not 0. -/
+example {l : Layout} {t : Ty} {enc : α → Val} {al : Nat} {z : Val} {m : Mem} {a b o n N : Nat}
+    {x y : Tensor α [N]} (h : Map2.Pre l t enc al z m a b o n x y) :
+    ∀ c ∈ [a, b, o], c ≠ 0 ∧ ∃ blk, m.blocks c = some blk ∧ blk.gaddr ≠ 0 := by
+  obtain ⟨⟨_, ha, -, -, -, -, -, -, -, ha0, hga⟩, ⟨_, hb, -, -, -, -, -, -, -, hb0, hgb⟩,
+    ⟨_, ho, -, -, -, -, -, -, -, ho0, hgo⟩⟩ := h.bufs
+  simp only [List.mem_cons, List.not_mem_nil, or_false]
+  rintro c (rfl | rfl | rfl)
+  exacts [⟨ha0, _, ha, hga⟩, ⟨hb0, _, hb, hgb⟩, ⟨ho0, _, ho, hgo⟩]
 
 /-- `k` live global blocks owned by all threads, from the empty memory, for every layout,
 alignment `al`, block count `k`, sizes `S`, read-only flags `R`, initial bytes `I` and address
@@ -315,13 +331,14 @@ def Mem.allocs (l : Layout) (al : Nat) : (k : Nat) → (Fin k → Nat) → (Fin 
 count `k`, sizes `S`, read-only flags `R`, initial bytes `I` holding no pointer byte, sizes
 `n i ≤ S i` and address choices with `A i * al < 2 ^ w₁` and `G i * al + n i ≤ 2 ^ w₀` (`w₁`,
 `w₀` the pointer widths of space 1 and of the generic space): `Mem.allocs` is closed under every
-list of values naming numbers up to `k` (`Val.bounds vs ≤ k + 1`), and its block `i + 1` is a
-`Mem.Buffer` of `n i` bytes at addresses `al` divides, writable exactly if not `R i`, that fits
-below `2 ^ w₀` for `n i` bytes (`Mem.Fits`). `Mem.three_spec` is its instance at `k = 3`. -/
+list of values naming numbers up to `k` (`Val.bounds vs ≤ k + 1`), and, if each generic address
+`G i * al` wrapped to `2 ^ w₀` is not 0, its block `i + 1` is a `Mem.Buffer` of `n i` bytes at
+addresses `al` divides, writable exactly if not `R i`, that fits below `2 ^ w₀` for `n i` bytes
+(`Mem.Fits`). `Mem.three_spec` is its instance at `k = 3`. -/
 theorem Mem.allocs_spec (l : Layout) (al : Nat) {k : Nat} (S : Fin k → Nat) (R : Fin k → Bool)
     {I : Fin k → List MemByte} (hI : ∀ i p j, MemByte.ptr p j ∉ I i) {A G n : Fin k → Nat}
     (hn : ∀ i, n i ≤ S i) (hA : ∀ i, A i * al < 2 ^ (l.ptr 1).1)
-    (hG : ∀ i, G i * al + n i ≤ 2 ^ (l.ptr 0).1) :
+    (hG : ∀ i, G i * al + n i ≤ 2 ^ (l.ptr 0).1) (hG0 : ∀ i, 0 < G i * al % 2 ^ (l.ptr 0).1) :
     (∀ vs : List Val, Val.bounds vs ≤ k + 1 → (Mem.allocs l al k S R I A G).Closed vs) ∧
       ∀ i : Fin k, (Mem.allocs l al k S R I A G).Buffer (i.val + 1) (n i) al (!R i) ∧
         (Mem.allocs l al k S R I A G).Fits l (i.val + 1) (n i) := by
@@ -335,7 +352,7 @@ theorem Mem.allocs_spec (l : Layout) (al : Nat) {k : Nat} (S : Fin k → Nat) (R
   | succ k ih =>
     obtain ⟨hc, hb⟩ := ih (S ∘ Fin.castSucc) (R ∘ Fin.castSucc) (I := I ∘ Fin.castSucc)
       (fun i => hI _) (A := A ∘ Fin.castSucc) (G := G ∘ Fin.castSucc) (n := n ∘ Fin.castSucc)
-      (fun i => hn _) (fun i => hA _) (fun i => hG _)
+      (fun i => hn _) (fun i => hA _) (fun i => hG _) (fun i => hG0 _)
     have hm := hnext k (S ∘ Fin.castSucc) (R ∘ Fin.castSucc) (I ∘ Fin.castSucc)
       (A ∘ Fin.castSucc) (G ∘ Fin.castSucc)
     refine ⟨fun vs hv => ?_, fun i => ?_⟩
@@ -364,7 +381,8 @@ theorem Mem.allocs_spec (l : Layout) (al : Nat) {k : Nat} (S : Fin k → Nat) (R
           show (if k + 1 = _ then _ else _) = _
           rw [hm]
           simp
-        exact ⟨⟨_, he, rfl, rfl, rfl, (Bool.not_not _).symm, hn _, ha, hg⟩, ⟨_, he, hf⟩⟩
+        exact ⟨⟨_, he, rfl, rfl, rfl, (Bool.not_not _).symm, hn _, ha, hg, by omega,
+          Nat.pos_iff_ne_zero.1 (hG0 _)⟩, ⟨_, he, hf⟩⟩
       · have hi : (i.castSucc.val + 1) ≠ k + 1 := by simp only [Fin.val_castSucc]; omega
         exact ⟨Mem.Buffer.of_block (hq _ hi) (hb i).1, Mem.Fits.of_block (hq _ hi) (hb i).2⟩
 
@@ -383,17 +401,18 @@ def Mem.three (l : Layout) (al : Nat) (S : Fin 3 → Nat) (R : Fin 3 → Bool)
 `S`, read-only flags `R`, initial bytes `I` holding no pointer byte, sizes `n i ≤ S i` and address
 choices with `A i * al < 2 ^ w₁` and `G i * al + n i ≤ 2 ^ w₀` (`w₁`, `w₀` the pointer widths of
 space 1 and of the generic space): `Mem.three` is closed under every list of values naming numbers
-up to 3 (`Val.bounds vs ≤ 4`), and its block `i + 1` is a `Mem.Buffer` of `n i` bytes at addresses
+up to 3 (`Val.bounds vs ≤ 4`), and, if each generic address `G i * al` wrapped to `2 ^ w₀` is not
+0, its block `i + 1` is a `Mem.Buffer` of `n i` bytes at addresses
 `al` divides, writable exactly if not `R i`, that fits below `2 ^ w₀` for `n i` bytes
 (`Mem.Fits`): `Mem.allocs_spec` at `k = 3`, since `Mem.three` unfolds to `Mem.allocs` at 3. -/
 theorem Mem.three_spec (l : Layout) (al : Nat) (S : Fin 3 → Nat) (R : Fin 3 → Bool)
     {I : Fin 3 → List MemByte} (hI : ∀ i p j, MemByte.ptr p j ∉ I i) {A G n : Fin 3 → Nat}
     (hn : ∀ i, n i ≤ S i) (hA : ∀ i, A i * al < 2 ^ (l.ptr 1).1)
-    (hG : ∀ i, G i * al + n i ≤ 2 ^ (l.ptr 0).1) :
+    (hG : ∀ i, G i * al + n i ≤ 2 ^ (l.ptr 0).1) (hG0 : ∀ i, 0 < G i * al % 2 ^ (l.ptr 0).1) :
     (∀ vs : List Val, Val.bounds vs ≤ 4 → (Mem.three l al S R I A G).Closed vs) ∧
       ∀ i : Fin 3, (Mem.three l al S R I A G).Buffer (i.val + 1) (n i) al (!R i) ∧
         (Mem.three l al S R I A G).Fits l (i.val + 1) (n i) :=
-  Mem.allocs_spec l al S R hI hn hA hG
+  Mem.allocs_spec l al S R hI hn hA hG hG0
 
 /-- The caller memory `Map2.args` names: from the empty memory, blocks 1 and 2 in space 1 holding
 `tensorBytes l t enc x` and `tensorBytes l t enc y` (read-only), and block 3 of `no` undefined
@@ -412,14 +431,15 @@ def Map2.mem (l : Layout) (t : Ty) (enc : α → Val) (al : Nat) {N : Nat} (x y 
 name no block, alignment, length `N`, inputs `x` and `y`, element count `n ≤ N` with `n < 2 ^ 31`,
 output length `no ≥ n`, address choices `A`, `G` whose addresses `A i * al` are below `2 ^ w₁`
 and `G i * al` plus the `n` elements' bytes `n * l.size t` are at most `2 ^ w₀` (`w₁`, `w₀` the
-pointer widths of space 1 and of the generic space; the second premise gives the field `fits`), and
+pointer widths of space 1 and of the generic space; the second premise gives the field `fits`),
+`G i * al` wrapped to `2 ^ w₀` not 0 (the buffers' generic addresses, in `Mem.Buffer`), and
 tail value `z` naming no block: `Map2.mem` meets `Map2.Pre` at blocks 1, 2 and 3 (`Mem.three_spec`
 and `Mem.holds_alloc`). -/
 theorem Map2.pre_mem {l : Layout} {t : Ty} {enc : α → Val} (hc : l.Codec t enc)
     (hn : ∀ v, (enc v).NamesIn fun _ => False) (al : Nat) {N : Nat} (x y : Tensor α [N])
     {n no : Nat} (hN : n ≤ N) (h31 : n < 2 ^ 31) (hno : n ≤ no) (A G : Fin 3 → Nat)
     (hA : ∀ i, A i * al < 2 ^ (l.ptr 1).1) (hG : ∀ i, G i * al + n * l.size t ≤ 2 ^ (l.ptr 0).1)
-    {z : Val} (hz : z.bound = 0) :
+    (hG0 : ∀ i, 0 < G i * al % 2 ^ (l.ptr 0).1) {z : Val} (hz : z.bound = 0) :
     Map2.Pre l t enc al z (Map2.mem l t enc al x y no A G) 1 2 3 n x y := by
   have hs : n * l.size t ≤ Shape.size [N] * l.size t :=
     Nat.mul_le_mul_right _ (by simpa [Shape.size] using hN)
@@ -430,7 +450,7 @@ theorem Map2.pre_mem {l : Layout} {t : Ty} {enc : α → Val} (hc : l.Codec t en
       exacts [tensorBytes_namesIn hn x p j hp, tensorBytes_namesIn hn y p j hp])
     (n := fun _ => n * l.size t) (fun i => by
       fin_cases i
-      exacts [hs, hs, Nat.mul_le_mul_right _ hno]) hA hG
+      exacts [hs, hs, Nat.mul_le_mul_right _ hno]) hA hG hG0
   obtain ⟨bx, hbx, hx⟩ := Mem.holds_alloc hc x ({} : Mem) 1 al true true .all (A 0) (G 0)
   obtain ⟨b', hby, hy⟩ := Mem.holds_alloc hc y
     (({} : Mem).alloc l 1 (Shape.size [N] * l.size t) al true true .all (A 0) (G 0)
@@ -454,8 +474,9 @@ tensors `x` (`m × sA`) and `y` (`n × sB`): `mem` is closed under the arguments
 (`Mat.args z o a b m n K`), so `mem.BytesIn mem.Known` is `closed.bytesIn`
 (`Mem.Closed.bytesIn`, which is how `Kernel.sound_map2` gets it from `Map2.Pre`); `o`, `a` and
 `b` are distinct; `a` and `b` are read-only and `o` writable live global buffers owned by all
-threads of `m * sA`, `n * sB` and `m * sC` elements at addresses `al` divides (`Mem.Buffer`); `a`
-holds `x` and `b` holds `y` row-major from offset 0 (`Mem.Holds`); `n ≤ sC`, `K ≤ sA`, `K ≤ sB`;
+threads of `m * sA`, `n * sB` and `m * sC` elements at addresses `al` divides and generic
+addresses other than 0 (`Mem.Buffer`); `a` holds `x` and `b` holds `y` row-major from offset 0
+(`Mem.Holds`); `n ≤ sC`, `K ≤ sA`, `K ≤ sB`;
 `m * sC`, `m * sA` and `n * sB` are below `2 ^ 31`, so the i32 offsets `r * sC + c`,
 `r * sA + k` and `c * sB + k` are nonnegative; and the three buffers' bytes have generic addresses
 that do not wrap `2 ^ w` (`Mem.Fits`). -/
@@ -468,7 +489,7 @@ structure Mat.Pre (l : Layout) (t : Ty) (enc : α → Val) (al : Nat) (z : Val) 
   /-- The three buffers are distinct blocks. -/
   ne : o ≠ a ∧ o ≠ b ∧ a ≠ b
   /-- `a` and `b` are read-only buffers of `m * sA` and `n * sB` elements and `o` a writable one
-  of `m * sC` elements, at addresses `al` divides. -/
+  of `m * sC` elements, at addresses `al` divides and generic addresses other than 0. -/
   bufs : mem.Buffer a (m * sA * l.size t) al false ∧ mem.Buffer b (n * sB * l.size t) al false ∧
     mem.Buffer o (m * sC * l.size t) al true
   /-- `a` holds `x` row-major from offset 0. -/
@@ -496,7 +517,8 @@ def Mat.mem (l : Layout) (t : Ty) (enc : α → Val) (al : Nat) {m n sA sB : Nat
 values name no block, alignment, sizes `m`, `n`, `K`, strides with `n ≤ sC`, `K ≤ sA`, `K ≤ sB`
 and `m * sC`, `m * sA`, `n * sB` below `2 ^ 31`, inputs `x` (`m × sA`) and `y` (`n × sB`),
 address choices `A`, `G` with `A i * al < 2 ^ w₁` and `G i * al` plus the bytes of block `i + 1`
-at most `2 ^ w₀`, and tail value `z` naming no block: `Mat.mem` meets `Mat.Pre` at the output
+at most `2 ^ w₀` and `G i * al` wrapped to `2 ^ w₀` not 0, and tail value `z` naming no block:
+`Mat.mem` meets `Mat.Pre` at the output
 block 1 and the input blocks 2 and 3 (`Mem.three_spec` and `Mem.holds_alloc`). -/
 theorem Mat.pre_mem {l : Layout} {t : Ty} {enc : α → Val} (hc : l.Codec t enc)
     (hn : ∀ v, (enc v).NamesIn fun _ => False) (al : Nat) {m n sA sB : Nat}
@@ -504,7 +526,7 @@ theorem Mat.pre_mem {l : Layout} {t : Ty} {enc : α → Val} (hc : l.Codec t enc
     (hlt : m * sC < 2 ^ 31 ∧ m * sA < 2 ^ 31 ∧ n * sB < 2 ^ 31) (A G : Fin 3 → Nat)
     (hA : ∀ i, A i * al < 2 ^ (l.ptr 1).1)
     (hG : ∀ i, G i * al + ![m * sC, m * sA, n * sB] i * l.size t ≤ 2 ^ (l.ptr 0).1)
-    {z : Val} (hz : z.bound = 0) :
+    (hG0 : ∀ i, 0 < G i * al % 2 ^ (l.ptr 0).1) {z : Val} (hz : z.bound = 0) :
     Mat.Pre l t enc al z (Mat.mem l t enc al x y sC A G) 1 2 3 m n K sA sB sC x y := by
   have h := Mem.three_spec l al ![m * sC * l.size t, Shape.size [m, sA] * l.size t,
     Shape.size [n, sB] * l.size t] ![false, true, true]
@@ -513,7 +535,7 @@ theorem Mat.pre_mem {l : Layout} {t : Ty} {enc : α → Val} (hc : l.Codec t enc
       fin_cases i <;> simp at hp
       exacts [tensorBytes_namesIn hn x p j hp, tensorBytes_namesIn hn y p j hp])
     (n := fun i => ![m * sC, m * sA, n * sB] i * l.size t) (fun i => by
-      fin_cases i <;> simp [Shape.size, Nat.mul_assoc]) hA hG
+      fin_cases i <;> simp [Shape.size, Nat.mul_assoc]) hA hG hG0
   let m₁ := (({} : Mem).alloc l 1 (m * sC * l.size t) al true false .all (A 0) (G 0)).1
   obtain ⟨bx, hbx, hx⟩ := Mem.holds_alloc hc x m₁ 1 al true true .all (A 1) (G 1)
   obtain ⟨b', hby, hy⟩ := Mem.holds_alloc hc y

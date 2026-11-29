@@ -248,14 +248,16 @@ theorem naive_gep (c N : Nat) {σ : Sizes} {L : Launch} (hN : σ 5 = N)
   exact e
 
 /-- The memory with one buffer of `size` bytes, block 1: live, writable, owned by every thread,
-in address space 1 at address 0 there and in the generic space. -/
+in address space 1 at address 0 there and at address 4 in the generic space (an access at the
+generic address 0 is undefined behavior, `Mem.check`). -/
 def oneBuf (size : Nat) : Mem where
-  blocks := fun b => if b = 1 then some ⟨1, size, true, false, .all, fun _ => .undef, 0, 0⟩
+  blocks := fun b => if b = 1 then some ⟨1, size, true, false, .all, fun _ => .undef, 0, 4⟩
     else none
 
 /-- `oneBuf size`'s block 1 is a buffer of space 1 and `size` bytes, aligned to 4. -/
 theorem oneBuf_in (size : Nat) : (oneBuf size).BufferIn 1 1 size 4 .all true :=
-  ⟨_, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, Nat.dvd_zero _, Nat.dvd_zero _⟩
+  ⟨_, rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, Nat.dvd_zero _, Nat.dvd_refl _, by decide,
+    by simp⟩
 
 /-- `naive_gep`'s premises at one memory: the corpus kernel's stride `N = 50257` at `m = 2`, grid
 (1,1,1) and block (2,2,1), thread 3 (row 1, column 1), the default layout (64-bit pointers in

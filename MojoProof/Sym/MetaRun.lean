@@ -44,7 +44,7 @@ def mem (M : Metas) : Mem :=
 
 /-- The checks of `Mem.write` of `n` bytes read from metadata `M`, for every layout, thread, space,
 pointer and alignment: the block exists, is live, admits `w`, holds the bytes, its address in
-space `a` is aligned, and it is not read-only. -/
+space `a` is not address 0 of space 0 and is aligned, and it is not read-only. -/
 def write (l : Layout) (M : Metas) (w : Who) (a : Nat) (p : Ptr) (n : Nat)
     (align : Option Nat) : Except Fault Unit := do
   let some b := M p.block | throw (.ub "access to no block")
@@ -52,6 +52,8 @@ def write (l : Layout) (M : Metas) (w : Who) (a : Nat) (p : Ptr) (n : Nat)
   unless b.owner.admits w do throw (.ub "access to another thread's or block's memory")
   unless 0 ≤ p.off ∧ p.off + n ≤ b.size do throw (.ub "access out of bounds")
   let ad ← M.mem.addr l a p
+  unless a ≠ 0 ∨ ad ≠ 0 do
+    throw (.ub "access at address 0 of address space 0 (LangRef, \"Pointer Type\")")
   if let some al := align then
     unless ad % al = 0 do throw (.ub "misaligned access")
   if b.readOnly then throw (.ub "store to read-only memory")
@@ -105,11 +107,13 @@ theorem MetaAgree.write {m : Mem} {M : Metas} (h : MetaAgree m M) {l : Layout} {
         by_cases h3 : (0 ≤ p.off ∧ p.off + (bs.length : Int) ≤ k.size) <;>
         simp [h1, h2, h3, ha, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hw
     | ok ad =>
+      simp only [ha] at hw ⊢
       by_cases h1 : k.live <;> by_cases h2 : k.owner.admits w <;>
         by_cases h3 : (0 ≤ p.off ∧ p.off + (bs.length : Int) ≤ k.size) <;>
-        by_cases h4 : k.readOnly <;> rcases al with _ | al <;>
-        simp [h1, h2, h3, h4, ha, bind, Except.bind, throw, throwThe, MonadExceptOf.throw, pure,
-          Except.pure] at hw ⊢
+        by_cases h4 : k.readOnly <;> by_cases h5 : a = 0 <;> by_cases h6 : ad = 0 <;>
+        rcases al with _ | al <;>
+        simp [h1, h2, h3, h4, h5, h6, ha, bind, Except.bind, throw, throwThe, MonadExceptOf.throw,
+          pure, Except.pure] at hw ⊢
       all_goals first
         | exact h.set hm rfl
         | (split_ifs at hw ⊢; done)
@@ -134,7 +138,7 @@ def SEff.applyMeta (V : Valuation) (vs : List (Except Fault Val)) (M : Metas) :
       let some bs := V.ctx.prog.layout.encode t x
         | throw (.unsupported "store of a value not of the type")
       M.write V.ctx.prog.layout V.ctx.who a q bs.length
-        (some (al.getD (V.ctx.prog.layout.align t)))
+        (some (V.ctx.prog.layout.alignOf al t))
       pure M
     | _ => throw (.unsupported "symbolic store at no store")
   | .alloca lbl pc n cnt => match V.stmt lbl pc with
@@ -144,9 +148,12 @@ def SEff.applyMeta (V : Valuation) (vs : List (Except Fault Val)) (M : Metas) :
       if (M b).isSome then throw (.unsupported "alloca number in use")
       let l := V.ctx.prog.layout
       pure fun c' => if c' = b then
-        sig.metaAt (V.mem.alloc l l.allocaSpace (c * l.size t) (al.getD (l.align t))
+        sig.metaAt (V.mem.alloc l l.allocaSpace (c * l.size t) (l.alignOf al t)
           (!(res.any (lifetimeStarted V.ctx V.fn))) false (.thread V.ctx.who.thread)
-          (V.ctx.addr (Nat.pair (V.k + n) 0)) (V.ctx.addr (Nat.pair (V.k + n) 1))
+          (place (l.ptr l.allocaSpace).1 (l.alignOf al t) (c * l.size t) (l.allocaSpace == 0)
+            (V.ctx.addr (Nat.pair (V.k + n) 0)))
+          (place (l.ptr 0).1 (l.alignOf al t) (c * l.size t) true
+            (V.ctx.addr (Nat.pair (V.k + n) 1)))
           (num := some b)).1.blocks b
         else M c'
     | _ => throw (.unsupported "symbolic alloca at no alloca")
@@ -272,11 +279,13 @@ theorem MetaAgree.write_ok {m m' : Mem} {M : Metas} (h : MetaAgree m M) {l : Lay
         by_cases h3 : (0 ≤ p.off ∧ p.off + (bs.length : Int) ≤ k.size) <;>
         simp [h1, h2, h3, ha, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hw
     | ok ad =>
+      simp only [ha] at hw ⊢
       by_cases h1 : k.live <;> by_cases h2 : k.owner.admits w <;>
         by_cases h3 : (0 ≤ p.off ∧ p.off + (bs.length : Int) ≤ k.size) <;>
-        by_cases h4 : k.readOnly <;> rcases al with _ | al <;>
-        simp [h1, h2, h3, h4, ha, bind, Except.bind, throw, throwThe, MonadExceptOf.throw, pure,
-          Except.pure] at hw ⊢
+        by_cases h4 : k.readOnly <;> by_cases h5 : a = 0 <;> by_cases h6 : ad = 0 <;>
+        rcases al with _ | al <;>
+        simp [h1, h2, h3, h4, h5, h6, ha, bind, Except.bind, throw, throwThe, MonadExceptOf.throw,
+          pure, Except.pure] at hw ⊢
       all_goals first
         | (subst hw; exact h.set hm rfl)
         | (split_ifs at hw ⊢; simp [h4] at hw ⊢; done)

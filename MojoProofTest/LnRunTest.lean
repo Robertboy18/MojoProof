@@ -18,16 +18,17 @@ MojoProofTest/LnRun.lean's `run_entry`, from `%453`'s branch into the loop (:675
   frame of layer norm's function at `%453`'s statement 21 with exactly the registers `run_entry`
   reads (the thread index, `%65 = n`, the mean `%460` and inverse deviation `%464` as `mu` and
   `rs`, and the pointers `%466`, `%467`, `%468`, `%70` to blocks 4, 2, 3 and 1).
-* `run_mem`: `run_entry` at that state, for every `n < 2 ^ 32`, thread `tid < 128`, rows, `mu`
-  and `rs`. Every premise is proved there for every row length and tensor: the buffers and their
-  fits by `Mem.allocs_spec` (alignment 16, which 4 divides), the tensors by `Mem.holds_alloc`,
-  the registers by evaluation.
+* `run_mem`: `run_entry` at that state, for every `0 < n < 2 ^ 32`, thread `tid < 128`, rows,
+  `mu` and `rs` (at `n = 0`, `mem` puts every block at address 0, where `Mem.check` refuses an
+  access through a generic pointer, so its buffers are not `Mem.Buffer`s). Every premise is proved
+  there for every row length and tensor: the buffers and their fits by `Mem.allocs_spec` (alignment
+  16, which 4 divides), the tensors by `Mem.holds_alloc`, the registers by evaluation.
 * `run_300`: `run_mem` at `n = 300` with `lnStores 128 300 tid` evaluated: thread 43 writes floats
   43, 171 and 299; thread 44 floats 44 and 172 (its third round's float 300 is one past the row);
   thread 45 floats 45 and 173 (its third round's float 301 is past the buffer, where the
   `getelementptr inbounds` of :700 is poison, MojoProofTest/LnGep.lean's `ln_gep_past`); in both
   the guard (:708) is false there and the round has no access.
-* `run_floats`: for every `n < 2 ^ 32`, thread `tid < 128`, rows, `mu` and `rs`, the final
+* `run_floats`: for every `0 < n < 2 ^ 32`, thread `tid < 128`, rows, `mu` and `rs`, the final
   blocks other than 4 are `mem`'s, block 4's bytes at every float outside `lnStores 128 n tid` are
   `mem`'s, and those at each float `k` of `lnStores 128 n tid` are those of a value `lnVal` of
   `X[k]`, `G[k]`, `Bt[k]`, `mu` and `rs` (`LnBytes`, `LnOut.read`, `lnStores_nodup`), which, if
@@ -35,11 +36,11 @@ MojoProofTest/LnRun.lean's `run_entry`, from `%453`'s branch into the loop (:675
   of `μ₀` and `rs` within relative error `κ` of `w` (`LnBytes.error`); `float_43` is its instance
   at `n = 300`, thread 43 and float 43, with `run_mem`'s final frame at `%534` and its trace
   (`LnTrace` at floats 43, 171 and 299).
-* `row`, `run_lnorm`: for every `n < 2 ^ 32`, thread `tid < 128`, rows, reduction tree `t`, word
+* `row`, `run_lnorm`: for every `0 < n < 2 ^ 32`, thread `tid < 128`, rows, reduction tree `t`, word
   `ε` and oracle number `q`, with the registers `mu` and `rs` the float library's Welford mean
   word and `Sem.rsqrt (wvar t (row X) + ε) q` (MojoProof/Float/Norm.lean), each float the thread
   stores is, if finite, `lnorm t (row X) (row G) (row Bt) ε q fused k`, fused or not.
-* `run_torch`: `run_lnorm` and `MojoProof.Float.lnorm_error`. For `n ≤ 2 ^ 24`, a tree whose
+* `run_torch`: `run_lnorm` and `MojoProof.Float.lnorm_error`. For `0 < n ≤ 2 ^ 24`, a tree whose
   leaves are the row's indices up to order, `X` within `Bd` in magnitude, `ε > 0` and
   `lnorm_error`'s premises on the words of `row X`, each float the thread stores is, if finite,
   within FloatLib's mixed error `(u, lnErr …)` of TorchLean's real layer norm
@@ -57,7 +58,7 @@ MojoProofTest/LnRun.lean's `run_entry`, from `%453`'s branch into the loop (:675
 * `short`: the mutant memory whose output has 299 words fails `run_entry`'s premise on `y`.
 
 Tests of one program at the sizes named; `run_mem`, `run_floats`, `run_lnorm` and `run_torch`
-cover every row length (`run_torch` up to `2 ^ 24`), thread and tensor; `torch_iota` is one
+cover every positive row length (`run_torch` up to `2 ^ 24`), thread and tensor; `torch_iota` is one
 example.
 -/
 
@@ -107,22 +108,22 @@ def regs (n tid : Nat) (mu rs : Model FloatTy.float.fmt) : Nat → Option Val
 /-- The frame at `%453`'s branch (statement 21, :675): `ln.fn_0`, the registers `regs`, no
 recorded product, no `alloca` block, no caller register. A test definition. -/
 def frame (n tid : Nat) (mu rs : Model FloatTy.float.fmt) : Frame :=
-  ⟨ln.fn_0, ln.fn_0.b_42.label, 21, regs n tid mu rs, fun _ => none, [], none⟩
+  ⟨ln.fn_0, ln.fn_0.b_42.label, 21, regs n tid mu rs, fun _ => none, [], none, []⟩
 
 /-- The thread: the one frame `frame`, no step taken. A test definition. -/
 def thread (n tid : Nat) (mu rs : Model FloatTy.float.fmt) : Thread :=
   ⟨[frame n tid mu rs], 0⟩
 
 /-- **`run_entry` at a constructed state.** Layer norm (the corpus file) at block size 128, for
-every row length `n < 2 ^ 32`, thread `tid < 128` of one block of 128 threads (`ctx`), rows `X`,
-`G`, `Bt`, `mu` and `rs`: from `thread` and `mem n X G Bt`, the thread's steps reach `%534`'s
+every row length `0 < n < 2 ^ 32`, thread `tid < 128` of one block of 128 threads (`ctx`), rows
+`X`, `G`, `Bt`, `mu` and `rs`: from `thread` and `mem n X G Bt`, the thread's steps reach `%534`'s
 first statement (:774) in its one frame, and the memory's trace (newest first) is `mem`'s with
 thread `tid`'s accesses of the rounds at `lnStores 128 n tid` in front, newest first (`LnTrace`,
 reads of blocks 1, 2 and 3 and writes of block 4) and its blocks are `mem`'s with the bytes of a
 value `lnVal` of `X[k]`, `G[k]`, `Bt[k]`, `mu` and `rs` put at each of those floats `k` of block 4
 (`LnOut` at `LnBytes`). Every premise of `run_entry` proved for every row length and tensor. A run
 theorem (IR :675-774); `mu` and `rs` are given registers. -/
-theorem run_mem {n tid : Nat} (hn : n < 2 ^ 32) (ht : tid < 128)
+theorem run_mem {n tid : Nat} (hn : n < 2 ^ 32) (hn0 : 0 < n) (ht : tid < 128)
     (X G Bt : TorchLean.Tensor (Model FloatTy.float.fmt) [n]) (mu rs : Model FloatTy.float.fmt) :
     ∃ t' m' f', Steps (ctx tid) (thread n tid mu rs) (mem n X G Bt) t' m' ∧ t'.frames = [f'] ∧
       f'.fn = ln.fn_0 ∧ f'.label = ln.fn_0.b_58.label ∧ f'.pc = 0 ∧ f'.dest = none ∧
@@ -149,10 +150,15 @@ theorem run_mem {n tid : Nat} (hn : n < 2 ^ 32) (ht : tid < 128)
     (fun i => by fin_cases i <;> simp [TorchLean.Shape.size, h4])
     (fun i => by fin_cases i <;> simp [hw1] <;> omega)
     (fun i => by fin_cases i <;> simp [hw0] <;> omega)
+    (fun i => by
+      rw [hw0]
+      refine lt_of_lt_of_le ?_ (Nat.le_of_eq (Nat.mod_eq_of_lt ?_).symm)
+      · fin_cases i <;> simp <;> omega
+      · fin_cases i <;> simp <;> omega)
   have al : ∀ {q k : Nat} {w : Bool}, (mem n X G Bt).Buffer q k 16 w →
       (mem n X G Bt).Buffer q k 4 w :=
-    fun ⟨b, hb, hs, hl, ho, hr, hk, ha, hg⟩ =>
-      ⟨b, hb, hs, hl, ho, hr, hk, dvd_trans (by decide) ha, dvd_trans (by decide) hg⟩
+    fun ⟨b, hb, hs, hl, ho, hr, hk, ha, hg, h0, hz⟩ =>
+      ⟨b, hb, hs, hl, ho, hr, hk, dvd_trans (by decide) ha, dvd_trans (by decide) hg, h0, hz⟩
   have hc := Layout.Codec.float ln.prog.layout .float
   obtain ⟨bx, hbx, hx⟩ := Mem.holds_alloc hc X ({} : Mem) 1 16 true true .all n n
   obtain ⟨bg, hbg, hg⟩ := Mem.holds_alloc hc G (put {} n X) 1 16 true true .all (2 * n) (2 * n)
@@ -188,13 +194,13 @@ theorem run_300 (X G Bt : TorchLean.Tensor (Model FloatTy.float.fmt) [300])
       LnTrace ⟨45, 0⟩ 4 2 3 1 [45, 173] (mem 300 X G Bt) m') := by
   have e : lnStores 128 300 43 = [43, 171, 299] ∧ lnStores 128 300 44 = [44, 172] ∧
       lnStores 128 300 45 = [45, 173] := by decide
-  exact ⟨e.1 ▸ run_mem (by decide) (by decide) X G Bt mu rs,
-    e.2.1 ▸ run_mem (by decide) (by decide) X G Bt mu rs,
-    e.2.2 ▸ run_mem (by decide) (by decide) X G Bt mu rs⟩
+  exact ⟨e.1 ▸ run_mem (by decide) (by decide) (by decide) X G Bt mu rs,
+    e.2.1 ▸ run_mem (by decide) (by decide) (by decide) X G Bt mu rs,
+    e.2.2 ▸ run_mem (by decide) (by decide) (by decide) X G Bt mu rs⟩
 
 /-- **Block 4 at the end: every float a thread writes, named, and its error.** Layer norm (the
-corpus file) at block size 128, for every row length `n < 2 ^ 32`, thread `tid < 128` of one block
-of 128 threads (`ctx`), rows `X`, `G`, `Bt`, `mu` and `rs`, and reals `μ₀`, `w`, `e`, `κ` with
+corpus file) at block size 128, for every row length `0 < n < 2 ^ 32`, thread `tid < 128` of one
+block of 128 threads (`ctx`), rows `X`, `G`, `Bt`, `mu` and `rs`, and reals `μ₀`, `w`, `e`, `κ` with
 `mu` within `e` of `μ₀` and `rs` within relative error `κ` of `w`: from `thread` and
 `mem n X G Bt`, whose block 4 is `B₀`, the thread's steps reach a memory (`run_mem`) whose other
 blocks are `mem`'s and whose block 4 `B` (by `LnOut.read` with `lnStores_nodup`):
@@ -205,7 +211,7 @@ blocks are `mem`'s and whose block 4 `B` (by `LnOut.read` with `lnStores_nodup`)
 
 A run theorem (IR :675-774) at every row length, thread and float; the accuracy of `mu` and `rs`
 is the premise. -/
-theorem run_floats {n tid : Nat} (hn : n < 2 ^ 32) (ht : tid < 128)
+theorem run_floats {n tid : Nat} (hn : n < 2 ^ 32) (hn0 : 0 < n) (ht : tid < 128)
     (X G Bt : TorchLean.Tensor (Model FloatTy.float.fmt) [n]) (mu rs : Model FloatTy.float.fmt)
     {μ₀ w e κ : ℝ} (hμ : |mu.toReal - μ₀| ≤ e)
     (hr : FloatLib.Numerics.MixedError rs.toReal w κ 0) :
@@ -225,7 +231,7 @@ theorem run_floats {n tid : Nat} (hn : n < 2 ^ 32) (ht : tid < 128)
               (Model.underflowErrorAt FloatTy.float.fmt) e κ w
               (TorchLean.Tensor.Rep.get G (⟨k, hk⟩, ())).toReal
               ((TorchLean.Tensor.Rep.get X (⟨k, hk⟩, ())).toReal - μ₀))) := by
-  obtain ⟨t', m', -, hS, -, -, -, -, -, hO, -⟩ := run_mem hn ht X G Bt mu rs
+  obtain ⟨t', m', -, hS, -, -, -, -, -, hO, -⟩ := run_mem hn hn0 ht X G Bt mu rs
   obtain ⟨B₀, hB₀⟩ : ∃ B₀, (mem n X G Bt).blocks 4 = some B₀ := ⟨_, rfl⟩
   obtain ⟨B, hB, hin, hout⟩ := hO.read LnBytes.length (lnStores_nodup (by decide) n tid) hB₀
   exact ⟨t', m', hS, B₀, B, hB₀, hB, hO.1, hout,
@@ -263,7 +269,7 @@ theorem float_43 (X G Bt : TorchLean.Tensor (Model FloatTy.float.fmt) [300])
               (TorchLean.Tensor.Rep.get G (⟨43, by decide⟩, ())).toReal
               ((TorchLean.Tensor.Rep.get X (⟨43, by decide⟩, ())).toReal - μ₀))) := by
   obtain ⟨t', m', f', hS, h1, h2, h3, h4, h5, hO, hT⟩ :=
-    run_mem (tid := 43) (by decide) (by decide) X G Bt mu rs
+    run_mem (tid := 43) (by decide) (by decide) (by decide) X G Bt mu rs
   have e43 : lnStores 128 300 43 = [43, 171, 299] := by decide
   obtain ⟨B₀, hB₀⟩ : ∃ B₀, (mem 300 X G Bt).blocks 4 = some B₀ := ⟨_, rfl⟩
   obtain ⟨B, hB, hin, -⟩ := hO.read LnBytes.length (lnStores_nodup (by decide) 300 43) hB₀
@@ -297,9 +303,9 @@ def row {n : Nat} (T : TorchLean.Tensor (Model FloatTy.float.fmt) [n]) : Fin n �
   fun j => TorchLean.Tensor.Rep.get T (j, ())
 
 /-- **Given the float library's statistics, the floats a thread writes are its layer norm
-words.** Layer norm (the corpus file) at block size 128, for every row length `n < 2 ^ 32`, thread
-`tid < 128` of one block of 128 threads (`ctx`), rows `X`, `G`, `Bt`, reduction tree `t` over the
-row's indices, word `ε` and oracle number `q`, with the mean register `%460` (:666) the Welford
+words.** Layer norm (the corpus file) at block size 128, for every row length `0 < n < 2 ^ 32`,
+thread `tid < 128` of one block of 128 threads (`ctx`), rows `X`, `G`, `Bt`, reduction tree `t` over
+the row's indices, word `ε` and oracle number `q`, with the mean register `%460` (:666) the Welford
 mean word `(welford t (row X)).2.1` and the inverse deviation `%464` (:670) the word
 `Sem.rsqrt (wvar t (row X) + ε) q`: from `thread` and `mem n X G Bt` the thread's steps reach a
 memory whose block 4 has, at each float `k` of `lnStores 128 n tid`, the binary32 bytes of a
@@ -307,7 +313,7 @@ float that, if finite, is MojoProof/Float/Norm.lean's `lnorm t (row X) (row G) (
 k`, fused or not (`LnOut.read`, `lnVal_finite`). A run theorem (IR :675-774) at every row length,
 thread, tree, `ε` and `q`; that the two registers hold these words is the premise (the code
 before :675, which computes them, is not run). -/
-theorem run_lnorm {n tid : Nat} (hn : n < 2 ^ 32) (ht : tid < 128)
+theorem run_lnorm {n tid : Nat} (hn : n < 2 ^ 32) (hn0 : 0 < n) (ht : tid < 128)
     (X G Bt : TorchLean.Tensor (Model FloatTy.float.fmt) [n])
     (t : FloatLib.Numerics.ReductionTree (Fin n)) (ε : Model .binary32) (q : Nat) :
     ∃ t' m', Steps (ctx tid) (thread n tid (MojoProof.Float.welford t (row X)).2.1
@@ -318,7 +324,7 @@ theorem run_lnorm {n tid : Nat} (hn : n < 2 ^ 32) (ht : tid < 128)
           ln.prog.layout.encode (.fp .float) (.ofFloat .float v) = some (B.read (4 * k) 4) ∧
           (v.isFinite = true → ∃ fused,
             v = MojoProof.Float.lnorm t (row X) (row G) (row Bt) ε q fused ⟨k, hk⟩) := by
-  obtain ⟨t', m', -, hS, -, -, -, -, -, hO, -⟩ := run_mem hn ht X G Bt _ _
+  obtain ⟨t', m', -, hS, -, -, -, -, -, hO, -⟩ := run_mem hn hn0 ht X G Bt _ _
   obtain ⟨B₀, hB₀⟩ : ∃ B₀, (mem n X G Bt).blocks 4 = some B₀ := ⟨_, rfl⟩
   obtain ⟨B, hB, hin, -⟩ := hO.read LnBytes.length (lnStores_nodup (by decide) n tid) hB₀
   refine ⟨t', m', hS, B, hB, fun k hk => ?_⟩
@@ -332,7 +338,7 @@ theorem run_lnorm {n tid : Nat} (hn : n < 2 ^ 32) (ht : tid < 128)
 attribute [local irreducible] FloatLib.Floats.Formats.Flocq.bpow in
 /-- **Given the float library's statistics, the floats a thread writes against TorchLean's layer
 norm.** `run_lnorm` and `MojoProof.Float.lnorm_error`: layer norm (the corpus file) at block size
-128, for every row length `n ≤ 2 ^ 24`, thread `tid < 128`, rows `X` within `Bd` in magnitude,
+128, for every row length `0 < n ≤ 2 ^ 24`, thread `tid < 128`, rows `X` within `Bd` in magnitude,
 `G` and `Bt`, tree `t` whose leaves are the row's indices up to order, word `ε > 0` and oracle
 number `q`, under `lnorm_error`'s premises on the words of `row X` (the Welford words and the
 variance word finite, `wvar + ε` finite, positive and normal, and `u + lnDev … / (V + ε) < 1`),
@@ -345,6 +351,7 @@ theorem run_torch {n tid : Nat} (ht : tid < 128)
     (X G Bt : TorchLean.Tensor (Model FloatTy.float.fmt) [n])
     (t : FloatLib.Numerics.ReductionTree (Fin n)) (hl : t.leaves.Perm (List.finRange n)) {Bd : ℝ}
     (hB : ∀ j, |(row X j).toReal| ≤ Bd) (hn : n ≤ 2 ^ (FloatFormat.binary32.fracWidth + 1))
+    (hn0 : 0 < n)
     {ε : Model .binary32} (q : ℕ)
     (h₁ : (MojoProof.Float.welford t (row X)).1.isFinite = true)
     (h₂ : (MojoProof.Float.welford t (row X)).2.1.isFinite = true)
@@ -380,7 +387,7 @@ theorem run_torch {n tid : Nat} (ht : tid < 128)
                 (TorchLean.var (fun j => (row X j).toReal) + ε.toReal))
               (1 / √(TorchLean.var (fun j => (row X j).toReal) + ε.toReal)) (row G ⟨k, hk⟩).toReal
               ((row X ⟨k, hk⟩).toReal - 𝔼 i, (row X i).toReal))) := by
-  obtain ⟨t', m', hS, B, h4, hF⟩ := run_lnorm (lt_of_le_of_lt hn (by decide)) ht X G Bt t ε q
+  obtain ⟨t', m', hS, B, h4, hF⟩ := run_lnorm (lt_of_le_of_lt hn (by decide)) hn0 ht X G Bt t ε q
   refine ⟨t', m', hS, B, h4, fun k hk => ?_⟩
   obtain ⟨hk', v, he, hf⟩ := hF k hk
   refine ⟨hk', v, he, fun h => ?_⟩
@@ -413,7 +420,7 @@ together at one memory, row and tree. -/
 theorem torch_iota := run_torch (n := 2 ^ 2) (tid := 0) (by decide) (ofRow (iota _))
   (ofRow fun _ => one) (ofRow fun _ => Model.posZero _) (halveFin 2) (leaves_halveFin 2)
   (Bd := ((2 ^ 2 : ℕ) : ℝ)) (by rw [row_ofRow]; exact iota_bound (by decide) (by decide +kernel))
-  (by decide) (ε := eps) 0x3f000000 (by rw [row_ofRow]; decide +kernel)
+  (by decide) (by decide) (ε := eps) 0x3f000000 (by rw [row_ofRow]; decide +kernel)
   (by rw [row_ofRow]; decide +kernel) (by rw [row_ofRow]; decide +kernel)
   (by rw [row_ofRow]; decide +kernel)
   (by rw [Model.Algebraic.toReal_of_toRat?_eq_some (q := 11 / 4) (by decide +kernel)]; norm_num)

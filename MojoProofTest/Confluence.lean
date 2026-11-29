@@ -717,26 +717,30 @@ theorem start_bars : Relation.ReflTransGen (Grid.Step (launch2 2 1 1 1) cB) runB
   rw [e, rj] at rn
   cases rn
 
+/-- A live block of 8 undefined bytes of every thread at address 16 (an access at address 0 of
+space 0 is undefined behavior, `Mem.check`). -/
+def live8 : MojoProof.Sem.Block := { blk 8 true with addr := 16, gaddr := 16 }
+
 /-- The instance of `Mem.load_store_codec`: after thread 0 stores the `i32` 7 at offset 0 of block
 1, its load of an `i32` there gives 7. -/
-theorem store_load : ∃ m', (memOf [(1, blk 8 true)]).store {} ⟨0, 0⟩ 0 (.int 32) (.bits 32 7)
+theorem store_load : ∃ m', (memOf [(1, live8)]).store {} ⟨0, 0⟩ 0 (.int 32) (.bits 32 7)
     ⟨1, 0⟩ (some 4) = .ok m' ∧ m'.load {} ⟨0, 0⟩ 0 (.int 32) ⟨1, 0⟩ (some 4) = .ok (.bits 32 7) :=
-  have ⟨m', h⟩ : ∃ m', (memOf [(1, blk 8 true)]).store {} ⟨0, 0⟩ 0 (.int 32) (.bits 32 7)
+  have ⟨m', h⟩ : ∃ m', (memOf [(1, live8)]).store {} ⟨0, 0⟩ 0 (.int 32) (.bits 32 7)
       ⟨1, 0⟩ (some 4) = .ok m' := ⟨_, rfl⟩
   ⟨m', h, Mem.load_store_codec (Layout.Codec.int {} 32) 7 h rfl⟩
 
 /-- The instance of `Mem.load_store` by another thread at another alignment: after thread 0's
 store of `store_load`, thread 1's load of an `i32` there with alignment 2 gives 7. -/
-theorem store_load_other : ∃ m', (memOf [(1, blk 8 true)]).store {} ⟨0, 0⟩ 0 (.int 32)
+theorem store_load_other : ∃ m', (memOf [(1, live8)]).store {} ⟨0, 0⟩ 0 (.int 32)
     (.bits 32 7) ⟨1, 0⟩ (some 4) = .ok m' ∧
       m'.load {} ⟨1, 0⟩ 0 (.int 32) ⟨1, 0⟩ (some 2) = .ok (.bits 32 7) :=
-  have ⟨m', h⟩ : ∃ m', (memOf [(1, blk 8 true)]).store {} ⟨0, 0⟩ 0 (.int 32) (.bits 32 7)
+  have ⟨m', h⟩ : ∃ m', (memOf [(1, live8)]).store {} ⟨0, 0⟩ 0 (.int 32) (.bits 32 7)
       ⟨1, 0⟩ (some 4) = .ok m' := ⟨_, rfl⟩
   ⟨m', h, Mem.load_store_codec (Layout.Codec.int {} 32) 7 h rfl⟩
 
 /-- The twin of `Mem.load_store`'s premise `hc`: in a block owned by thread 0, thread 0's store
 succeeds, but thread 1's check fails before the store and its load faults after it. -/
-theorem load_other : ∃ m', (memOf [(1, { blk 8 true with owner := .thread 0 })]).store {}
+theorem load_other : ∃ m', (memOf [(1, { live8 with owner := .thread 0 })]).store {}
     ⟨0, 0⟩ 0 (.int 32) (.bits 32 7) ⟨1, 0⟩ (some 4) = .ok m' ∧
       m'.load {} ⟨1, 0⟩ 0 (.int 32) ⟨1, 0⟩ (some 4) =
         .error (.ub "access to another thread's or block's memory") :=
@@ -744,14 +748,14 @@ theorem load_other : ∃ m', (memOf [(1, { blk 8 true with owner := .thread 0 })
 
 /-- The twin of `Mem.load_store`'s premise `hd`: a poison `i0` is stored as no bytes, which
 decode to the `i0` 0, so the load after the store gives `bits 0 0` and not the stored poison. -/
-theorem store_load_i0 : ∃ m', (memOf [(1, blk 8 true)]).store {} ⟨0, 0⟩ 0 (.int 0) .poison
+theorem store_load_i0 : ∃ m', (memOf [(1, live8)]).store {} ⟨0, 0⟩ 0 (.int 0) .poison
     ⟨1, 0⟩ none = .ok m' ∧ m'.load {} ⟨0, 0⟩ 0 (.int 0) ⟨1, 0⟩ none = .ok (.bits 0 0) :=
-  have ⟨m', h⟩ : ∃ m', (memOf [(1, blk 8 true)]).store {} ⟨0, 0⟩ 0 (.int 0) .poison
+  have ⟨m', h⟩ : ∃ m', (memOf [(1, live8)]).store {} ⟨0, 0⟩ 0 (.int 0) .poison
       ⟨1, 0⟩ none = .ok m' := ⟨_, rfl⟩
   ⟨m', h, Mem.load_store (bs := []) h rfl rfl (by simp [Layout.decode, Layout.scalarOf, ofLeBytes])⟩
 
 /-- The instance of `Mem.load_scalar`: the `i32` load of `store_load` gives an `i32` scalar. -/
-theorem load_scalar : ∃ m', (memOf [(1, blk 8 true)]).store {} ⟨0, 0⟩ 0 (.int 32) (.bits 32 7)
+theorem load_scalar : ∃ m', (memOf [(1, live8)]).store {} ⟨0, 0⟩ 0 (.int 32) (.bits 32 7)
     ⟨1, 0⟩ (some 4) = .ok m' ∧ ∃ v, m'.load {} ⟨0, 0⟩ 0 (.int 32) ⟨1, 0⟩ (some 4) = .ok v ∧
       v.Scalar 32 :=
   have ⟨m', h, hl⟩ := store_load
@@ -759,10 +763,10 @@ theorem load_scalar : ∃ m', (memOf [(1, blk 8 true)]).store {} ⟨0, 0⟩ 0 (.
 
 /-- The twin of `Mem.load_scalar`'s integer type: after a store of a pointer to block 1, a load
 of a pointer type gives that pointer, which is no scalar. -/
-theorem load_ptr : ∃ m', (memOf [(1, blk 8 true)]).store {} ⟨0, 0⟩ 0 (.ptr 0) (.ptr ⟨1, 0⟩)
+theorem load_ptr : ∃ m', (memOf [(1, live8)]).store {} ⟨0, 0⟩ 0 (.ptr 0) (.ptr ⟨1, 0⟩)
     ⟨1, 0⟩ (some 8) = .ok m' ∧ m'.load {} ⟨0, 0⟩ 0 (.ptr 0) ⟨1, 0⟩ (some 8) = .ok (.ptr ⟨1, 0⟩) ∧
       ¬ (Val.ptr ⟨1, 0⟩).Scalar 64 :=
-  have ⟨m', h⟩ : ∃ m', (memOf [(1, blk 8 true)]).store {} ⟨0, 0⟩ 0 (.ptr 0) (.ptr ⟨1, 0⟩)
+  have ⟨m', h⟩ : ∃ m', (memOf [(1, live8)]).store {} ⟨0, 0⟩ 0 (.ptr 0) (.ptr ⟨1, 0⟩)
       ⟨1, 0⟩ (some 8) = .ok m' := ⟨_, rfl⟩
   ⟨m', h, Mem.load_store h rfl rfl (by simp only [Layout.decode]; rfl), by simp [Val.Scalar]⟩
 
@@ -776,7 +780,7 @@ decode to `bits 0 0`, so it does not round-trip. -/
 theorem poison_i0 : ¬ ∃ bs, ({} : Layout).encode (.int 0) .poison = some bs ∧
     ({} : Layout).decode (.int 0) bs = some .poison := by
   rintro ⟨bs, he, hd⟩
-  simp only [Layout.encode, Option.some.injEq] at he
+  simp only [Layout.encode, Layout.encodes, ↓reduceIte, Option.some.injEq] at he
   subst he
   simp [Layout.decode, Layout.scalarOf, Layout.stored, Layout.storeSize, Layout.scalarBits,
     ofLeBytes] at hd
@@ -790,8 +794,8 @@ theorem ptr_i32 : ¬ ∃ bs, ({} : Layout).encode (.int 32) (.ptr ⟨1, 0⟩) = 
 
 /-! ## Two updates of one operation (`Mem.update_comm`) -/
 
-/-- Block 1 of 8 bytes of every thread, each 0. -/
-def zeros : MojoProof.Sem.Block := { blk 8 true with bytes := fun _ => .byte 0 }
+/-- Block 1 of 8 bytes of every thread at address 16, each 0. -/
+def zeros : MojoProof.Sem.Block := { live8 with bytes := fun _ => .byte 0 }
 
 /-- The memory of block 1 `zeros`, with `next = 2`. -/
 def memZ : Mem := { memOf [(1, zeros)] with next := 2 }

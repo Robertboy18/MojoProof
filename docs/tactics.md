@@ -192,12 +192,14 @@ and lets the kernel do the reductions: it reads the summaries, statements and pa
    computed by the kernel; `∀ i < K, P i` by `forall_lt_zero'` and `forall_lt_succ'` for a
    literal `K`, else by introducing `i` and `i < K`.
    The buffer lemmas (`addr_buffer`, `gep_buffer`, `load_buffer`, `store_buffer`) take a buffer
-   of any address space `s` and any owner (`Mem.BufferIn`; a global buffer `m.Buffer` is one of
-   space 1 owned by every thread, `Mem.Buffer.bufferIn`) and the pointer's address space `a`
-   (0 or `s`) as arguments, so the counting loop's store through a pointer of space 1 is proved
-   as `vector_addition`'s through generic ones (`MojoProofTest/Obl.lean`, `cnt_rounds`), and the
-   same loop's on a buffer of shared memory through pointers of space 3, owned by a block of
-   threads that admits the thread (`MojoProofTest/OblShared.lean`, `cnt3_rounds`).
+   of any address space `s` and any owner (`Mem.BufferIn`, which takes the block other than 0 and
+   its address in the generic space other than 0, so that `addr_buffer` gives an address that
+   `Mem.check` accepts; a global buffer `m.Buffer` is one of space 1 owned by every thread,
+   `Mem.Buffer.bufferIn`) and the pointer's address space `a` (0 or `s`) as arguments, so the
+   counting loop's store through a pointer of space 1 is proved as `vector_addition`'s through
+   generic ones (`MojoProofTest/Obl.lean`, `cnt_rounds`), and the same loop's on a buffer of
+   shared memory through pointers of space 3, owned by a block of threads that admits the thread
+   (`MojoProofTest/OblShared.lean`, `cnt3_rounds`).
 
 Each obligation and exit it proves is checked by the kernel against its statement
 (`Kernel.check`), and an attempt that fails, the kernel's rejection or a resource limit included,
@@ -795,7 +797,10 @@ theorem `n.sound_of`; when `fn` elaborates to a constant and `P` has no globals,
 block outside the checker's fragment and a loop (a branch to a block on the current path) that no
 `loop` clause names, and with `map2` an `fn` that is not a constant, a program with globals and a
 kernel of another shape; a refused command adds nothing. An `n.ret` that `mojo_ret` does not prove
-is an error. A `loop h := pre inv trips post by tac` clause, one per loop for loops in sequence (a
+is an error. `n.starts` closes `Grid.start_ok`'s premise `Func.check` by `rfl`, and the check asks
+that `P`'s module define a function of `fn`'s name (`Module.defines`), so a kernel that is not one
+of `P`'s functions is an error there; `mojo_safe`'s admission at a launch fails at the start for it
+(`the start faults: … which the module does not define`). A `loop h := pre inv trips post by tac` clause, one per loop for loops in sequence (a
 loop nested in another is refused), takes the loop with header block `h`, its invariant `inv` and
 trip count, and adds the loop's obligations (proved by `tac`), `n.chains`, `n.coversChains`,
 `n.loop` and, when `fn` is a constant and the program has no globals, `n.sound_loop`: the kernel
@@ -816,6 +821,36 @@ a hypothesis `Map2.Pre …` (its three facts) and the alignment `d ∣ e`, intro
 its open-goal twin); at half and bfloat each kernel's threads are a library theorem of their own
 (`vadd.step_half` and the others), since one declaration's heartbeats do not hold two 16-bit runs
 (docs/proofs/elementwise.md).
+
+## `mojo_safe` (`MojoProof/Kernels/SafeCmd.lean`)
+
+`mojo_safe n := P fn` proves `Kernel.Safe` of kernel `fn` of program `P` with no specification and
+no proof line: it derives `mojo_kernel`'s parameter clauses from `fn.params`
+(`MojoProof.Sym.clausesFor`), runs `mojo_kernel` unless the environment has a `covers` theorem of
+the same program and kernel, and adds `n.safe` (`Kernel.safe_of_admits` at that `covers`): for every
+launch, arguments and memory whose pointer bytes are known, `Kernel.Safe` at the admission
+`Kernel.Admits`, a test decided by evaluation at one launch, arguments, memory, address choice and
+oracle at a time (no footprint, no family of launches). `mojo_safe n := P fn at L args m ch ω hm
+hf` (`hm : m.BytesIn m.Known`, `hf : m.FreeAbove`, by `Mem.alloc_freeAbove` from
+`Mem.empty_freeAbove`) evaluates the admission (`Kernel.firstFail`) and the address check
+(`Kernel.apartWhy`) there, and when both pass also adds `n.safe_at` (`Kernel.Safe` at the one
+choice and oracle, by `Kernel.Safe.narrow`), `n.apart` (`Kernel.Sound … (Kernel.Apart w)` with
+`w := fun a => (P.layout.ptr a).1`, by `Kernel.sound_apart`) and the witness `n.obs`
+(`Launch.Valid L ∧ ∃ y, Kernel.Obs … ch ω y ∧ Kernel.Apart w y`, the launch by
+`Launch.Valid.of_valid (by decide)` for any closed launch). It refuses a kernel `mojo_kernel`
+refuses (with its message), a parameter that is not a `byval` buffer, an integer or a plain
+pointer, an admission that fails (`mojo_safe: the admission does not hold at <L>: …`, the first
+obligation left) and addresses the check refuses (`mojo_safe: the addresses at the choice <ch>
+fail the address check at <L>: <why> (<fn>)`, where <why> is the first block that does not fit,
+past its space's end, larger than the largest signed index, holding the generic address 0, or of a
+space the check does not know, or the first two blocks that are not apart: an overlap one thread can access, two window bases of
+one space, or a window's range over another window's or over a generic or global block); a
+refused command adds nothing after `mojo_kernel`'s declarations. One choice and
+one oracle per `at` clause: the tests take `Kernel.SepChoice`. docs/proofs/safe.md has what is
+proved and what is not; tests: `MojoProofTest/SweepSafe.lean` (the bitonic step at
+`Kernel.SepChoice`, its refused twins at the constant choice 0, `vector_addition` with
+`Kernels.vadd.covers` reused, a load out of bounds and a data race refused, `Launch.Valid.of_valid`
+at a 3-D launch).
 
 ## `#mojo_info` (`MojoProof/Sym/Info.lean`)
 
@@ -1006,7 +1041,17 @@ and constraints. The semantics gives the accepted calls no meaning: `exec` fault
 launch that reaches one is `Kernel.Sound`. Tests (`MojoProofTest/Asm.lean`): the strings each form
 is recognized by and five near misses, each check of `AsmCall.checkCall` failing, and
 `Module.check` on modules of one call (both forms accepted, a near miss refused with its check,
-the two e4m3 conversions refused).
+the two e4m3 conversions refused). It also refuses a terminator (`br`, conditional `br`, `switch`)
+with its function's entry block, the first block, as a target, naming the branching block, the
+entry block and the function, since LLVM's verifier allows the entry block no predecessors (tests
+in `MojoProofTest/Main.lean`: `entryBranch` and a `switch` case refused, and `entryBranchTwin`,
+the same loop with a header block after the entry block, accepted). It refuses an entry block
+with a `phi`, naming the block and the function (LangRef, "Functions": the entry block "cannot
+have any PHI nodes"; `entryPhi` refused, `entryPhiTwin`, a `phi` in a loop header after the entry
+block, accepted), and a `load`, `store` or `alloca` of a type with no size (`Ty.noSize`: `void`,
+`label`, `metadata`, or a vector, array or struct holding one), naming the instruction, the type
+and the function (`store void poison`, `store void undef` and `load void` refused, an `i8`
+store accepted). These are `Module.check`'s refusals, after the parser, which accepts both.
 
 ## `mojo_family` (`MojoProof/LLVM/Family.lean`)
 

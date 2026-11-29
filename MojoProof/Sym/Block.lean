@@ -603,7 +603,7 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
           subst htr
           refine ⟨_, _, exec_load hmd hi hb ha
             ((Mem.load_retrace V.ctx.prog.layout V.mem tr V.ctx.who as ty a
-              (some (al.getD (V.ctx.prog.layout.align ty)))).trans hv₀) hu, ?_, rfl,
+              (some (V.ctx.prog.layout.alignOf al ty))).trans hv₀) hu, ?_, rfl,
             fun j l pc' p' hj hn => ?_, fun l pc' v' p' hm => ?_⟩
           · exact (hR.def₂ st.res hq hv).push
               (by simp only [SEff.apply, hst', hq, ha, bind, Except.bind, pure, Except.pure,
@@ -641,7 +641,7 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
         subst htr
         refine ⟨_, _, exec_load hmd hi (SState.op_eval hR rfl hx hpv') hq
           ((Mem.load_retrace V.ctx.prog.layout V.mem tr V.ctx.who as ty q
-            (some (al.getD (V.ctx.prog.layout.align ty)))).trans hv₀) hu, ?_, rfl,
+            (some (V.ctx.prog.layout.alignOf al ty))).trans hv₀) hu, ?_, rfl,
           fun j l pc' p' hj hn => ?_, fun l pc' v' p' hm => ?_⟩
         · exact (hR.def st.res hv).push
             (by simp only [SEff.apply, hst', hpv', hq, bind, Except.bind, pure, Except.pure,

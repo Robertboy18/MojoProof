@@ -183,9 +183,9 @@ theorem Grid.start_arg {prog : Program} {fn : Func} {L : Launch} {args : List Va
     (hu : (fn.params.take i).all (·.name != some r) = true) :
     ∃ w, f.regs r = some w ∧
       LaunchArg prog.layout g.mem k (fun j => ch (Nat.pair 0 (Nat.pair k j))) i p v w := by
-  obtain ⟨m₁, m₂, ws, t, h1, h2, h3, h4⟩ := (Grid.start_args h).2 k hk
+  obtain ⟨m₁, m₂, ws, t, h0, h1, h2, h3, h4⟩ := (Grid.start_args h).2 k hk
   obtain ⟨f', hf', hreg⟩ := Thread.start_regs h2
-  obtain ⟨hlen, hA⟩ := launchArgs_byval h1
+  obtain ⟨hlen, hA⟩ := launchArgs_byval h1 h0
   have e : Grid.thread g k = t := by unfold Grid.thread; rw [h3]
   rw [e, hf', List.cons.injEq] at hf
   obtain rfl := hf.1
@@ -197,23 +197,29 @@ theorem Grid.start_arg {prog : Program} {fn : Func} {L : Launch} {args : List Va
   exact ⟨ws[i], hreg i p _ r hp hr hu (List.getElem?_eq_getElem hi),
     (hA i p v _ hp hv (List.getElem?_eq_getElem hi)).mono h4⟩
 
-/-- **A load from a `byval` copy.** For every layout, memory, block `b` that is `byvalBlock` of
-bytes `bs` encoding `v` as a `T` that decode back to `v`, thread of the block's owner and
-alignment `al` dividing `T`'s and `2 ^ w` (`w` the width of an address-space-0 pointer): the
-load of a `T` from `⟨b, 0⟩` with alignment `al` gives `v`. -/
+/-- **A load from a `byval` copy.** For every layout, memory, block `b` other than the null
+pointer's number 0 that is `byvalBlock` of bytes `bs` encoding `v` as a `T` that decode back to
+`v`, with `T`'s lowest nonzero aligned address `placed` (so the block's address is nonzero,
+`place_placed`, and `Mem.check` admits the access), thread of the block's owner and alignment `al`
+dividing `T`'s and `2 ^ w` (`w` the width of an address-space-0 pointer): the load of a `T` from
+`⟨b, 0⟩` with alignment `al` gives `v`. -/
 theorem _root_.MojoProof.Sem.Mem.load_byval {l : Layout} {m : Mem} {b n i : Nat}
     {ch : Nat → Nat} {t : Ty} {ro : Bool} {bs : List MemByte} {v : Val}
-    (hb : m.blocks b = some (byvalBlock l n ch i t ro bs)) (he : l.encode t v = some bs)
+    (hb : m.blocks b = some (byvalBlock l n ch i t ro bs)) (hb0 : b ≠ 0)
+    (hpl : placed (l.ptr 0).1 (l.size t) true (l.align t % 2 ^ (l.ptr 0).1))
+    (he : l.encode t v = some bs)
     (hd : l.decode t bs = some v) {w : Who} (hw : w.thread = n) {al : Nat}
     (hal : al ∣ l.align t) (hal' : al ∣ 2 ^ (l.ptr 0).1) :
     m.load l w 0 t ⟨b, 0⟩ (some al) = .ok v := by
   have hlen := Layout.encode_length l t v bs he
-  obtain ⟨ad, ha, hdv⟩ : ∃ ad, m.addr l 0 ⟨b, 0⟩ = .ok ad ∧ al ∣ ad := by
-    by_cases hb0 : b = 0
-    · exact ⟨0, by simp [Mem.addr, hb0, pure, Except.pure], Nat.dvd_zero al⟩
-    · refine ⟨place (l.ptr 0).1 (l.align t) (l.size t) true (ch (2 * i)) * l.align t %
+  obtain ⟨ad, ha, hdv, hz⟩ : ∃ ad, m.addr l 0 ⟨b, 0⟩ = .ok ad ∧ al ∣ ad ∧ ad ≠ 0 := by
+    · have hp := place_placed (w := (l.ptr 0).1) (al := l.align t) (size := l.size t) (nz := true)
+        (by simpa using hpl) (ch (2 * i))
+      simp only [placed, Bool.and_eq_true, decide_eq_true_eq, Bool.not_true, Bool.false_or,
+        bne_iff_ne] at hp
+      refine ⟨place (l.ptr 0).1 (l.align t) (l.size t) true (ch (2 * i)) * l.align t %
         2 ^ (l.ptr 0).1, ?_,
-        (Nat.dvd_mod_iff hal').2 (Nat.dvd_trans hal (Nat.dvd_mul_left _ _))⟩
+        (Nat.dvd_mod_iff hal').2 (Nat.dvd_trans hal (Nat.dvd_mul_left _ _)), hp.2⟩
       have key : ∀ x : Nat, x < 2 ^ (l.ptr 0).1 → ((x : Int) % 2 ^ (l.ptr 0).1).toNat = x := by
         intro x hx
         have hx' : (x : Int) < 2 ^ (l.ptr 0).1 := by exact_mod_cast hx
@@ -226,7 +232,7 @@ theorem _root_.MojoProof.Sem.Mem.load_byval {l : Layout} {m : Mem} {b n i : Nat}
   have hc := Mem.check_ok (n := l.stored t) (p := ⟨b, 0⟩) (al := some al) (w := w) hb rfl
     (by simp [byvalBlock, Owner.admits, hw]) (Int.le_refl 0)
     (by have := Layout.stored_le_size l t; simp only [byvalBlock]; omega) ha
-    (fun k hk => by cases hk; exact Nat.mod_eq_zero_of_dvd hdv)
+    (.inr hz) (fun k hk => by cases hk; exact Nat.mod_eq_zero_of_dvd hdv)
   refine Mem.load_of_check hc ?_
   show l.decode t ((List.range (l.stored t)).map fun j => bs.getD (0 + j) .undef) = some v
   rw [read_alloc bs (by omega), Layout.slice, List.drop_zero, ← hlen, List.take_length]
@@ -250,11 +256,12 @@ theorem Grid.start_buffer {prog : Program} {fn : Func} {L : Launch} {args : List
     ∃ q blk, f.regs r = some (.ptr ⟨q, 0⟩) ∧ g.mem.blocks q = some blk ∧ blk.owner = .thread k ∧
       g.mem.load prog.layout (c k).who 0 t ⟨q, 0⟩ (some al) = .ok (enc x) := by
   obtain ⟨w, hw, hA⟩ := Grid.start_arg h hk hf hp hv hr hu
-  obtain ⟨q, bs, rfl, he, hb⟩ := hA.1 t ht
+  obtain ⟨q, bs, rfl, hq0, hpl, he, hb⟩ := hA.1 t ht
   obtain ⟨bs', he', -, hd⟩ := hc.round x
   rw [he, Option.some.injEq] at he'
   subst he'
-  exact ⟨q, _, hw, hb, rfl, Mem.load_byval hb he hd (by rw [(Grid.start_ctx h k).2.1]) hal hal'⟩
+  exact ⟨q, _, hw, hb, rfl,
+    Mem.load_byval hb hq0 hpl he hd (by rw [(Grid.start_ctx h k).2.1]) hal hal'⟩
 
 /-- **A non-`byval` argument at the start.** For every program, kernel, launch, argument values,
 memory, address choice and oracle whose start gives `(g, c)`, thread `k` of `g` with frame `f`,

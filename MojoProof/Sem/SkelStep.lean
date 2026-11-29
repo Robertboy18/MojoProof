@@ -337,11 +337,11 @@ theorem step_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat → Nat
   | @cons f₁ f₂ rest₁ rest₂ hf hrest =>
   have e := hf.shape
   simp only [Frame.mk.injEq] at e
-  obtain ⟨efn, elb, epc, -, -, eal, edest⟩ := e
+  obtain ⟨efn, elb, epc, -, -, eal, edest, eout⟩ := e
   have hok := hw.funcOk hL f₁ List.mem_cons_self
   unfold step
   dsimp only
-  rw [← efn, ← elb, ← epc, ← eal, ← edest]
+  rw [← efn, ← elb, ← epc, ← eal, ← edest, ← eout]
   generalize hB : f₁.fn.blocks.find? (·.label == f₁.label) = B
   cases B with
   | none => exact .error _

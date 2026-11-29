@@ -9,7 +9,7 @@ corpus: none
 tests: MojoProofTest.Launch, MojoProofTest.Start, MojoProofTest.SymLaunch, MojoProofTest.Gpu
 upstream:
 level: L3
-evidence: L2: tests/gpu/naive/record.txt, tests/gpu/vadd/record.txt, tests/gpu/vmul/record.txt, tests/gpu/vsub/record.txt; L3: naive-matmul, vadd, vmul, vsub
+evidence: L2: tests/gpu/naive/record.txt, tests/gpu/vadd/record.txt, tests/gpu/vmul/record.txt, tests/gpu/vsub/record.txt; L3: vadd, vmul, vsub
 ---
 
 # Threads and the launch
@@ -42,9 +42,10 @@ their fill, so the agreement tests which threads the evaluator starts and the re
 reads, at these launches. Not tested: `nctaid`, the lane id and the `z` registers (no kernel
 of the records reads them), sides above 1 in `z`, and dynamic shared memory.
 
-**Used by a proved kernel (L3).** The `Kernel.Sound` theorems of naive-matmul, vadd, vmul and
-vsub are stated over `Grid.start` and `Grid.Step`, for every launch their premises admit
-(STATUS.md gives the launches each admits).
+**Used by a proved kernel (L3).** The `Kernel.Sound` theorems of vadd, vmul and vsub (and the
+naive matmul's, whose card has no L2 credit: no witness with the address check) are stated over
+`Grid.start` and `Grid.Step`, for every launch their premises admit (STATUS.md gives the launches
+each admits).
 
 **Out of scope.** Clusters, cooperative launches, and the scheduling guarantees of the
 hardware beyond the interleaving.

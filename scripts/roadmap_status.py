@@ -43,23 +43,42 @@ card and checks, reporting every problem it finds:
   conclusion, after its binders, is `Kernel.Sound` of a program (or a conjunction of such), and
   every such program must be bound to a corpus file, that is, unfold to a program constant
   `mojo_import` added for that file, one of the card's corpus files, whose sha256 is the digest
-  the row records. A theorem that mentions `Kernel.Sound` only in a premise or under a negation,
-  or about a program that keeps an imported program's digest with another module, or another
-  kernel's program, does not count. It must also have a witness, by the table
-  roadmap/llvm-ir/witnesses.tsv (`witnesses`): a closed theorem
-  `L.Valid ∧ ∃ y, Kernel.Obs … L … y ∧ Q y`, proved by `Kernel.Sound.exists_obs` at a proof that
-  applies it (directly, through a conversion from `GPUProof.Kernel.Sound`, or as an instance), so
-  that its premises hold together at a launch with a thread and some complete run observes an
-  output its relation constrains; a theorem true for want of a run (its premises unsatisfiable,
-  no thread, or no observation) has none;
+  the row records, at the file's kernel: the row's entry (the kernel's name in the file that the
+  function constant records) must be the corpus manifest's `kernel` of the file
+  (tests/corpus/MANIFEST.tsv, `entries`). A theorem that mentions `Kernel.Sound` only in a
+  premise or under a negation, or about a program that keeps an imported program's digest with
+  another module, another kernel's program or another kernel of the file, does not count. It
+  must also have a witness of a run of each program and entry it concludes `Kernel.Sound` of, by
+  the table roadmap/llvm-ir/witnesses.tsv (`witnesses`; rows `theorem, witness, check, program,
+  function, entry`, the program, function and entry those of the run the witness observes): a
+  closed theorem `L.Valid ∧ ∃ y, Kernel.Obs … L … y ∧ Q y`, proved by
+  `Kernel.Sound.exists_obs` at a proof that applies it (directly, through a certified conversion
+  from `GPUProof.Kernel.Sound`, or as an instance), so that its premises hold together at a
+  launch with a thread and some complete run observes an output its relation constrains, and
+  the run's blocks pass the address check (the table's `check` column `apart`, `Kernel.Apart`
+  in MojoProof/Kernels/Apart.lean: the blocks of each address space share no byte, lie within
+  the signed index range and hold no byte at address 0, and the windows are apart; a layout an
+  allocator could give, which the check does not show that one gives); a witness with check `-`
+  (its blocks may share bytes) gives no credit, a theorem true for want of a run (its premises
+  unsatisfiable, no thread, or no observation) has none, and a theorem about two programs, or
+  two kernels of one file, whose witnesses observe runs of one has no witness at the other
+  (`l2_problem`). The card's L2 scope names the checked witnesses;
 * a kernel's L3 and L4 evidence is a theorem whose statement states that level about a run of a
   program bound to one of the card's corpus files, by the table roadmap/llvm-ir/evidence.tsv
   (`evidence_table`, `l34_problem`): each row is one program the statement mentions, with the
-  levels the statement states about that program's observed runs only, and the row with the
-  level must be bound to one of the card's files with that file's digest. A definition, a
-  theorem about another kernel's run (one that mentions this kernel only in a premise), or one
-  about no program does not count. The gate checks the three tables against the build
-  (`lake env lean --run scripts/L3Programs.lean --check`); this script only reads them.
+  levels the statement states about that program's observed runs only, each a token
+  `level:shape` naming the shape of the atom that gives it (`SHAPES`), and only when a witness
+  with the address check applies the theorem at a closed launch and memory and the observer
+  reads the output buffer (L3Programs' level rule: else the row's levels are `-`), and the row
+  with the level at an accepted shape must be bound to one of the card's files with that file's
+  digest and kernel (its entry the manifest's). A token `if:level:shape` is a conditional
+  statement (the equation holds under a hypothesis the witness does not prove) and gives no
+  level. A
+  definition, a theorem about another kernel's run (one that mentions this kernel only in a
+  premise), one about no program, one whose premises the level rule refuses (no level), or a row
+  of the old form (a level with no shape) does not count. The gate checks the three tables
+  against the build (`lake env lean --run scripts/L3Programs.lean --check`); this script only
+  reads them.
 
 For a kernel's L2 to L4 evidence it also reads what the cited theorems' premises restrict, from the
 theorem's statement and the section variables it takes (those it `include`s or names), in its
@@ -100,13 +119,23 @@ import gpu_record  # noqa: E402  (the check of a GPU run record: `problem`)
 ROADMAP = ROOT / 'roadmap'
 PROGRAMS = ROADMAP / 'llvm-ir' / 'programs.tsv'   # written by scripts/L3Programs.lean
 REGEN = 'lake env lean --run scripts/L3Programs.lean'
-PROGRAMS_HEADER = 'theorem\tmodule\tprogram\tfile\tsha256'
+PROGRAMS_HEADER = 'theorem\tmodule\tprogram\tfile\tsha256\tentry'
 WITNESSES = ROADMAP / 'llvm-ir' / 'witnesses.tsv'   # written by scripts/L3Programs.lean
-WITNESSES_HEADER = 'theorem\twitness'
+WITNESSES_HEADER = 'theorem\twitness\tcheck\tprogram\tfunction\tentry'
 EVIDENCE_TSV = ROADMAP / 'llvm-ir' / 'evidence.tsv'   # written by scripts/L3Programs.lean
-EVIDENCE_HEADER = 'name\tkind\tlevels\tprogram\tfile\tsha256'
-# an evidence name's kind and its rows: (program, file, sha256, the levels stated of its runs)
-Evidence = dict[str, tuple[str, list[tuple[str, str, str, set[str]]]]]
+EVIDENCE_HEADER = 'name\tkind\tlevels\tprogram\tfile\tsha256\tentry'
+MANIFEST = ROOT / 'tests' / 'corpus' / 'MANIFEST.tsv'   # the corpus files and their kernels
+# an evidence name's kind and its rows: (program, file, sha256, entry, the level tokens of its
+# runs)
+Evidence = dict[str, tuple[str, list[tuple[str, str, str, str, set[str]]]]]
+# a theorem's module and its programs: (program, file, sha256, entry)
+Programs = dict[str, tuple[str, list[tuple[str, str, str, str]]]]
+# a theorem's witnesses: (witness, check, program, entry)
+Witnesses = dict[str, list[tuple[str, str, str, str]]]
+# The shapes of the level rule's atoms (scripts/L3Programs.lean, `atomLevels`) that give a level:
+# an output equal to, NaN-equal to or finitely equal to a TorchLean operation's value (L3); an
+# output's real value equal to a real rounded, or its error against a reference bounded (L4).
+SHAPES = {'L3': ('eq', 'naneq', 'fineq'), 'L4': ('round', 'bound')}
 REQUIRED = ('id', 'title', 'kind', 'ref', 'quote', 'lean', 'corpus', 'tests', 'upstream', 'level')
 OPTIONAL = ('depends', 'evidence')
 NONE = {'lean': 'not stated yet', 'corpus': 'none', 'tests': 'none'}
@@ -121,8 +150,9 @@ LADDER = {
          'repository)'),
         ('L2', 'memory safety and race freedom for every valid launch of the shape the theorem '
          'states',
-         'a Kernel.Sound theorem (declaration name); the launches its premises admit are listed '
-         'per card'),
+         'a Kernel.Sound theorem (declaration name) with a witness whose observed run passes the '
+         'address check (roadmap/llvm-ir/witnesses.tsv, check apart); the launches its premises '
+         'admit and the witnesses are listed per card'),
         ('L3', 'the outputs are the TorchLean operation\'s, under the theorem\'s premises',
          'a theorem equating the output with the TorchLean operation (declaration name); its '
          'launch shape, and whether it needs a finite output and gives the real value rounded, '
@@ -144,7 +174,8 @@ LADDER = {
 GPU_LEVEL = {'kernel': 'L1', 'construct': 'L2'}
 NEXT = {
     ('kernel', 'L1'): 'L1 needs a recorded GPU run (a conformance test, not a proof)',
-    ('kernel', 'L2'): 'L2 needs a Kernel.Sound theorem',
+    ('kernel', 'L2'): 'L2 needs a Kernel.Sound theorem with a witness that passes the address '
+                      'check',
     ('kernel', 'L3'): 'L3 needs a theorem against TorchLean',
     ('kernel', 'L4'): 'L4 needs an IEEE bound or bit-exact theorem',
     ('construct', 'L1'): 'L1 needs a Lean model',
@@ -324,17 +355,17 @@ class Index:
         for m in TEMPLATE.finditer(cmd):
             self.templates.setdefault(m.group(1), cmd[m.start():].split(':=', 1)[0])
         self.packages: dict[str, set[str]] = {}
-        self.table: dict[str, tuple[str, list[tuple[str, str, str]]]] | None = None
-        self.wit: dict[str, list[str]] | None = None
+        self.table: Programs | None = None
+        self.wit: Witnesses | None = None
         self.ev: Evidence | None = None
 
-    def programs(self) -> dict[str, tuple[str, list[tuple[str, str, str]]]]:
+    def programs(self) -> Programs:
         """The table of programs (`programs`), read once."""
         if self.table is None:
             self.table = programs()
         return self.table
 
-    def witnesses(self) -> dict[str, list[str]]:
+    def witnesses(self) -> Witnesses:
         """The witness table (`witnesses`), read once."""
         if self.wit is None:
             self.wit = witnesses()
@@ -408,29 +439,30 @@ class Index:
         return pkg is not None and name in pkg
 
 
-def programs(text: str | None = None) -> dict[str, tuple[str, list[tuple[str, str, str]]]]:
+def programs(text: str | None = None) -> Programs:
     """The table scripts/L3Programs.lean writes from the built environment
     (roadmap/llvm-ir/programs.tsv, or `text`): for each theorem, its module (`-`: no declaration)
-    and the programs its conclusion is about, each as (program, file, sha256): the program
+    and the programs its conclusion is about, each as (program, file, sha256, entry): the program
     constant `mojo_import` added that it unfolds to, that constant's corpus file and recorded
-    digest, or for a program bound to no file its term and `-`, `-`. Raises ValueError on a table
-    of another shape."""
+    digest, and the entry, the kernel's name in the file that the function constant records, or
+    for a program bound to no file its term and `-`, `-`, `-`. Raises ValueError on a table of
+    another shape (the older five-column one, with no entry, included)."""
     if text is None:
         text = PROGRAMS.read_text() if PROGRAMS.is_file() else ''
     rows = text.split('\n')
     if rows[0] != PROGRAMS_HEADER:
         raise ValueError(f'roadmap/llvm-ir/programs.tsv is no table of programs; run `{REGEN}`')
-    out: dict[str, tuple[str, list[tuple[str, str, str]]]] = {}
+    out: Programs = {}
     for r in rows[1:]:
         if r:
             cols = r.split('\t')
-            if len(cols) != 5:
+            if len(cols) != 6:
                 raise ValueError(f'roadmap/llvm-ir/programs.tsv: a row of {len(cols)} columns, '
-                                 f'not 5: {r!r}; run `{REGEN}`')
-            n, mod, prog, f, sha = cols
+                                 f'not 6: {r!r}; run `{REGEN}`')
+            n, mod, prog, f, sha, entry = cols
             ps = out.setdefault(n, (mod, []))[1]
             if prog != '-':
-                ps.append((prog, f, sha))
+                ps.append((prog, f, sha, entry))
     return out
 
 
@@ -455,16 +487,22 @@ def table_rows(path: pathlib.Path, header: str, cols: int,
     return out
 
 
-def witnesses(text: str | None = None) -> dict[str, list[str]]:
+def witnesses(text: str | None = None) -> Witnesses:
     """The witness table scripts/L3Programs.lean writes (roadmap/llvm-ir/witnesses.tsv, or
-    `text`): for each theorem of the table of programs, its witnesses, the theorems that apply it
-    by `Kernel.Sound.exists_obs` at premises they prove, with no premise of their own, and an
-    observation and a relation that depend on the output (none: an empty list)."""
-    out: dict[str, list[str]] = {}
-    for n, w in table_rows(WITNESSES, WITNESSES_HEADER, 2, text):
+    `text`; rows `theorem, witness, check, program, function, entry`): for each theorem of the
+    table of programs, its witnesses, the theorems that apply it by `Kernel.Sound.exists_obs` at
+    premises they prove, with no premise of their own, and an observation and a relation that
+    depend on the output (none: an empty list), each as (witness, check, program, entry): `check`
+    is `apart` when the witness's observed blocks pass the address check, else `-` (`l2_problem`
+    counts only the first), and `program` and `entry` the program constant and the kernel's name
+    in its file whose run the witness observes (as in the table of programs), so a theorem about
+    two programs, or two kernels of one file, with a witness of one has no witness at the
+    other."""
+    out: Witnesses = {}
+    for n, w, c, prog, _, entry in table_rows(WITNESSES, WITNESSES_HEADER, 6, text):
         ws = out.setdefault(n, [])
         if w != '-':
-            ws.append(w)
+            ws.append((w, c, prog, entry))
     return out
 
 
@@ -473,17 +511,35 @@ def evidence_table(text: str | None = None) -> Evidence:
     (roadmap/llvm-ir/evidence.tsv, or `text`): for each name, its kind (`theorem`, `definition`,
     `other`, or `-` for no declaration) and one row per program its type mentions (in a
     `Kernel.Sound`, `Kernel.Safe`, `GPUProof.Kernel.Sound` or `Kernel.Obs` anywhere in it):
-    (program, file, sha256) as in `programs`, and the levels the statement states about the
-    observed runs of that program and function only (L3Programs' level rule, `runLevels`: `L3`
-    for an output of the run equal to a TorchLean operation's value, `L4` for an output's real
-    value equal to a real rounded or an error bound on it; none for `-`). A name whose type
-    mentions no program has no row."""
+    (program, file, sha256, entry) as in `programs`, and the level tokens the statement states
+    about the observed runs of that program and function only (L3Programs' level rule:
+    `L3:eq`, `L3:naneq` or `L3:fineq` for an output of the run equal, NaN-equal or finitely equal
+    to a TorchLean operation's value, `L4:round` for an output's real value equal to a real
+    rounded, `L4:bound` for an error bound on it, each prefixed `if:` when it holds only under a
+    hypothesis the witness does not prove; none for `-`), as written. A name whose type mentions
+    no program has no row."""
     out: Evidence = {}
-    for n, kind, lvs, prog, f, sha in table_rows(EVIDENCE_TSV, EVIDENCE_HEADER, 6, text):
+    for n, kind, lvs, prog, f, sha, entry in table_rows(EVIDENCE_TSV, EVIDENCE_HEADER, 7, text):
         rows = out.setdefault(n, (kind, []))[1]
         if prog != '-':
-            rows.append((prog, f, sha, set(lvs.split()) - {'-'}))
+            rows.append((prog, f, sha, entry, set(lvs.split()) - {'-'}))
     return out
+
+
+ENTRIES: dict[str, str] = {}
+
+
+def entries() -> dict[str, str]:
+    """The kernel of each corpus file, by the corpus manifest (tests/corpus/MANIFEST.tsv, its
+    `path` and `kernel` columns), keyed by the file's path relative to the repository, read
+    once: the entry a theorem's row must name to be about the file's kernel."""
+    if not ENTRIES and MANIFEST.is_file():
+        rows = [r.split('\t') for r in MANIFEST.read_text().split('\n') if r]
+        head = rows[0]
+        ip, ik = head.index('path'), head.index('kernel')
+        for r in rows[1:]:
+            ENTRIES[f'tests/corpus/{r[ip]}'] = r[ik]
+    return ENTRIES
 
 
 DIGESTS: dict[str, str | None] = {}
@@ -498,17 +554,23 @@ def digest(rel: str) -> str | None:
     return DIGESTS[rel]
 
 
-def l2_problem(table: dict[str, tuple[str, list[tuple[str, str, str]]]], name: str,
-               corpus: set[str] | None = None,
-               wit: dict[str, list[str]] | None = None) -> str | None:
+def l2_problem(table: Programs, name: str, corpus: set[str] | None = None,
+               wit: Witnesses | None = None) -> str | None:
     """Why theorem `name` is no L2 evidence by the table of programs (`programs`), or None when
     it is: it must have a row (else the table is stale), be a declaration, conclude `Kernel.Sound`
     of a program, and have every program its conclusion is about bound to a corpus file. For a
-    kernel card, `corpus` is the card's corpus files: each such file must be one of them and have
-    the digest its row records. With the witness table `wit` (`witnesses`), it must have a
-    witness: a theorem with no premise that applies it at an admitted choice and reaches an
+    kernel card, `corpus` is the card's corpus files: each such file must be one of them, have
+    the digest its row records, and have as kernel (`entries`, the corpus manifest's) the row's
+    entry. With the witness table `wit` (`witnesses`), it must have a witness with the address
+    check: a theorem with no premise that applies it at an admitted choice and reaches an
     observed output its relation constrains (scripts/L3Programs.lean, `witnessOf`), so that its
-    premises can be met and it is not true for want of a run."""
+    premises can be met and it is not true for want of a run, and whose observed run's blocks
+    pass the address check (check `apart`: the blocks of each space share no byte, lie within the
+    signed index range and hold no byte at address 0, and the windows are apart, a layout an
+    allocator could give; the check does not show that one gives it); a witness with check `-`
+    does not count. Every program and entry its conclusion is about must have such a witness of
+    its own run (a witness of another program, or another kernel of the file, that the theorem is
+    about does not count for it)."""
     if name not in table:
         return f'has no row in roadmap/llvm-ir/programs.tsv; run `{REGEN}`'
     mod, ps = table[name]
@@ -516,18 +578,22 @@ def l2_problem(table: dict[str, tuple[str, list[tuple[str, str, str]]]], name: s
         return 'is no declaration (roadmap/llvm-ir/programs.tsv)'
     if not ps:
         return 'does not conclude Kernel.Sound of a program (roadmap/llvm-ir/programs.tsv)'
-    unbound = [p for p, f, _ in ps if f == '-']
+    unbound = [p for p, f, _, _ in ps if f == '-']
     if unbound:
         return (f'concludes Kernel.Sound of {", ".join(unbound)}, which no corpus file\'s '
                 'imported program is (roadmap/llvm-ir/programs.tsv)')
     if corpus is not None:
-        for p, f, sha in ps:
+        for p, f, sha, e in ps:
             if f not in corpus:
                 return (f'concludes Kernel.Sound of {p}, bound to {f}, which is none of the '
                         'card\'s corpus files (roadmap/llvm-ir/programs.tsv)')
             if digest(f) != sha:
                 return (f'concludes Kernel.Sound of {p}, which records the digest {sha}, not the '
                         f'sha256 of {f} (roadmap/llvm-ir/programs.tsv)')
+            if e != entries().get(f):
+                return (f'concludes Kernel.Sound of {p} at entry {e}, not at {f}\'s kernel '
+                        f'{entries().get(f, "(none in tests/corpus/MANIFEST.tsv)")} '
+                        '(roadmap/llvm-ir/programs.tsv)')
     if wit is not None:
         if name not in wit:
             return f'has no row in roadmap/llvm-ir/witnesses.tsv; run `{REGEN}`'
@@ -535,6 +601,19 @@ def l2_problem(table: dict[str, tuple[str, list[tuple[str, str, str]]]], name: s
             return ('has no witness (roadmap/llvm-ir/witnesses.tsv): no theorem without premises '
                     'applies it by Kernel.Sound.exists_obs to an admitted choice and an observed '
                     'output that its relation constrains')
+        runs = {(prog, e) for _, c, prog, e in wit[name] if c == 'apart'}
+        if not runs:
+            return ('has no witness with the address check (roadmap/llvm-ir/witnesses.tsv): its '
+                    f'witnesses {", ".join(sorted({w for w, _, _, _ in wit[name]}))} have check '
+                    '-, so the blocks of the runs they observe may share bytes, and an output '
+                    'read there says nothing of a run of the kernel on blocks laid out apart')
+
+        def said(rs) -> str:
+            return ', '.join(f'{p} (entry {e})' for p, e in sorted(rs))
+        if missing := {(p, e) for p, _, _, e in ps} - runs:
+            return (f'has no witness with the address check of a run of {said(missing)}: '
+                    f'its checked witnesses run {said(runs)} only '
+                    '(roadmap/llvm-ir/witnesses.tsv)')
     return None
 
 
@@ -543,9 +622,14 @@ def l34_problem(ev: Evidence, name: str, corpus: set[str], level: str) -> str | 
     `corpus`, by the table of the cards' L3 and L4 names (`evidence_table`), or None when it is:
     it must have a row (else the table is stale), be a theorem, and state `level` about a run of
     the kernel: one of its rows, a program bound with its function to one of the card's corpus
-    files with that file's digest, must have `level` among the levels stated of that program's
-    runs. A statement that mentions the kernel only in a premise (its levels are another run's),
-    or concludes soundness and nothing about an output, has no level for it."""
+    files with that file's digest and kernel (its entry the manifest's, `entries`), must have a
+    token `level:shape` with a shape the level rule accepts (`SHAPES`) among the tokens stated of
+    that program's runs. A token of the old form (`L3`, no shape) or of another shape is refused,
+    the table then stale. A conditional token `if:level:shape` (the equation holds under a
+    hypothesis its witness does not prove) gives no level. A statement that mentions the kernel
+    only in a premise (its levels are another run's), has a premise the level rule refuses
+    (`False`, a soundness premise about another kernel), or concludes soundness and nothing
+    about an output, has no level for it."""
     if name not in ev:
         return f'has no row in roadmap/llvm-ir/evidence.tsv; run `{REGEN}`'
     kind, rows = ev[name]
@@ -553,13 +637,28 @@ def l34_problem(ev: Evidence, name: str, corpus: set[str], level: str) -> str | 
         return 'is no declaration (roadmap/llvm-ir/evidence.tsv)'
     if kind != 'theorem':
         return f'is a {kind}, not a theorem (roadmap/llvm-ir/evidence.tsv)'
-    if not any(level in lvs for _, _, _, lvs in rows):
-        said = '; '.join(f'{p}: {" ".join(sorted(lvs)) or "none"}' for p, _, _, lvs in rows)
+    def shaped(lvs: set[str]) -> bool:
+        return any(tok.partition(':')[0] == level and tok.partition(':')[2] in SHAPES[level]
+                   for tok in lvs)
+    old = [p for p, _, _, _, lvs in rows
+           if any(tok.partition(':')[0] == level and not shaped({tok}) for tok in lvs)]
+    if old and not any(shaped(lvs) for _, _, _, _, lvs in rows):
+        return (f'states {level} of {", ".join(old)} in a form with no accepted shape '
+                f'({level}:{"/".join(SHAPES[level])}); run `{REGEN}` '
+                '(roadmap/llvm-ir/evidence.tsv)')
+    cond = [p for p, _, _, _, lvs in rows if any(tok.startswith(f'if:{level}:') for tok in lvs)]
+    if cond and not any(shaped(lvs) for _, _, _, _, lvs in rows):
+        return (f'states {level} of {", ".join(cond)} only under a hypothesis its witness does '
+                'not prove (a conditional token if:..., credited at no level; '
+                'roadmap/llvm-ir/evidence.tsv)')
+    if not any(shaped(lvs) for _, _, _, _, lvs in rows):
+        said = '; '.join(f'{p}: {" ".join(sorted(lvs)) or "none"}' for p, _, _, _, lvs in rows)
         return (f'states {level} of no run: the levels of its programs\' runs are '
                 f'{said or "none (no program)"} (roadmap/llvm-ir/evidence.tsv)')
-    if not any(level in lvs and f in corpus and digest(f) == sha for _, f, sha, lvs in rows):
-        said = ', '.join(f'{p} ({f})' for p, f, _, lvs in rows if level in lvs)
-        return (f'states {level} only of runs of {said}, no program of the card\'s corpus files '
+    if not any(shaped(lvs) and f in corpus and digest(f) == sha and e == entries().get(f)
+               for _, f, sha, e, lvs in rows):
+        said = ', '.join(f'{p} ({f}, entry {e})' for p, f, _, e, lvs in rows if shaped(lvs))
+        return (f'states {level} only of runs of {said}, no kernel of the card\'s corpus files '
                 '(roadmap/llvm-ir/evidence.tsv)')
     return None
 
@@ -570,33 +669,43 @@ def self_test() -> int:
     programs alone: a theorem about a program bound to a file and one about two such programs
     pass; a premise-only or negated mention (a declaration with no program), a mutant that keeps
     a corpus digest (a program bound to no file), a theorem with a bound and an unbound program, a
-    name with no declaration and a name with no row fail; a table of the old four-column shape is
-    refused.
+    name with no declaration and a name with no row fail; tables of the old four- and five-column
+    shapes (the latter with no entry) are refused.
     At the vadd card's corpus files, on the tables' rows of the real theorems: vadd's theorem with
-    its witness passes; vmul's theorem (another kernel's file), a row whose digest is not its
-    file's, a theorem with no witness (`outer`, true for want of a run) and one with no row in the
-    witness table fail. As L3 and as L4 evidence of that card: vadd's `vadd_real` (of both
-    forms) passes; the definition `vadd.bytes`, vmul's `vmul_real`, a theorem about vadd's
-    program only in a premise (`premise`), one whose conclusion is soundness and `True` (`both`),
-    both of no level, `pair` (its output identified by no equation, no level), and a theorem
-    about no program (an old row with levels and no program) fail; a theorem of the form of L3
-    only passes as L3 and fails as L4; `vmul_extra`, about vadd's run with a premise about a vmul
-    run, passes at the vadd card and fails at the vmul card. As GPU run
-    records of that card: tests/gpu/vadd/record.txt passes; a record of three lines (its first
-    line, the kernel and an agreeing result), one whose kernel sha256 is changed, one with a
-    launch that disagrees and one whose first launch compares no word (`launch: 1 1 1 0`, its
-    evaluator line `0 words agree`) fail; and scripts/gpu_record.py's own self-test passes."""
+    its witness with the address check passes; vmul's theorem (another kernel's file), a row whose
+    digest is not its file's, a theorem with no witness (`outer`, true for want of a run), one with
+    no row in the witness table, one whose only witness has check `-` (`unchecked`) and one about
+    vadd's and vmul's programs whose witness runs vmul's (`both`) fail; at both kernels' files,
+    `both` fails, `both2`, with a checked witness of each program, passes, and `both3`, whose
+    witness of vadd's run has check `-`, fails. At two kernels of vadd's file: `first`, about the
+    manifest's kernel, whose one checked witness runs the other kernel `second_entry`, and
+    `other`, about `second_entry` only, fail. As L3 and as L4 evidence of that card: vadd's
+    `vadd_real` (`L3:eq L4:round`) passes; the definition `vadd.bytes`, vmul's `vmul_real`, a
+    theorem about vadd's program only in a premise (`premise`), one whose conclusion is soundness
+    and `True` (`both`), both of no level, `pair` (its output identified by no equation, no level),
+    `vmul_extra` (a premise about a vmul run, which the level rule refuses: no level at either
+    card), `false_l3` (a premise `False`) and `sub_l4` (a bound on an output minus itself), both of
+    no level, a row of the old form (`L3 L4`, no shape; its reason names the regeneration), a row of
+    shapes the rule does not give (`L3:sum L4:any`), a theorem about no program, `second` (its
+    levels at `second_entry`, none at the file's kernel) and `cond` (`if:L3:eq if:L4:round`, its
+    reason naming the hypothesis) fail; a theorem of the form `L3:eq` only passes as L3 and fails
+    as L4, one of `L4:bound` passes as L4, and `half` (`L4:round if:L3:eq`) passes as L4 and
+    fails as L3. As GPU
+    run records of that card: tests/gpu/vadd/record.txt passes; a record of three lines (its first
+    line, the kernel and an agreeing result), one whose kernel sha256 is changed, one with a launch
+    that disagrees and one whose first launch compares no word (`launch: 1 1 1 0`, its evaluator
+    line `0 words agree`) fail; and scripts/gpu_record.py's own self-test passes."""
     d = '8e4779ad' + '0' * 56
     t = programs(PROGRAMS_HEADER + '\n'
-                 f'T.outer\tT\tT.p.prog\ttests/corpus/vadd/a.ll\t{d}\n'
-                 f'T.two\tT\tT.p.prog\ttests/corpus/vadd/a.ll\t{d}\n'
-                 f'T.two\tT\tT.q.prog\ttests/corpus/vmul/b.ll\t{d}\n'
-                 'T.premise\tT\t-\t-\t-\n'
-                 'T.negated\tT\t-\t-\t-\n'
-                 'T.mutant\tT\tT.m.prog\t-\t-\n'
-                 f'T.mixed\tT\tT.p.prog\ttests/corpus/vadd/a.ll\t{d}\n'
-                 'T.mixed\tT\tT.m.prog\t-\t-\n'
-                 'T.missing\t-\t-\t-\t-\n')
+                 f'T.outer\tT\tT.p.prog\ttests/corpus/vadd/a.ll\t{d}\te\n'
+                 f'T.two\tT\tT.p.prog\ttests/corpus/vadd/a.ll\t{d}\te\n'
+                 f'T.two\tT\tT.q.prog\ttests/corpus/vmul/b.ll\t{d}\te\n'
+                 'T.premise\tT\t-\t-\t-\t-\n'
+                 'T.negated\tT\t-\t-\t-\t-\n'
+                 'T.mutant\tT\tT.m.prog\t-\t-\t-\n'
+                 f'T.mixed\tT\tT.p.prog\ttests/corpus/vadd/a.ll\t{d}\te\n'
+                 'T.mixed\tT\tT.m.prog\t-\t-\t-\n'
+                 'T.missing\t-\t-\t-\t-\t-\n')
     bad = [n for n in ('T.outer', 'T.two') if l2_problem(t, n) is not None]
     bad += [n for n in ('T.premise', 'T.negated', 'T.mutant', 'T.mixed', 'T.missing', 'T.absent')
             if l2_problem(t, n) is None]
@@ -605,43 +714,99 @@ def self_test() -> int:
         bad.append('the four-column table')
     except ValueError:
         pass
+    try:
+        programs('theorem\tmodule\tprogram\tfile\tsha256\n'
+                 f'T.outer\tT\tT.p.prog\ttests/corpus/vadd/a.ll\t{d}\n')
+        bad.append('the five-column table (no entry)')
+    except ValueError:
+        pass
     va = 'tests/corpus/vadd/vadd_vector_addition_vector_addition6A6A_793e5fe36a195e73.nvptx.ll'
+    ea = 'vector_addition_vector_addition6A6A_793e5fe36a195e73'
+    em = 'vector_multiply_vector_multiply6A6A_227fc544da3deaff'
     vm = ('tests/corpus/vmul/'
           'vector_multiply_vector_multiply_vector_multiply6A6A_227fc544da3deaff.nvptx.ll')
     corpus = {va}
     real = programs(PROGRAMS_HEADER + '\n'
-                    f'K.vadd.correct\tK\tK.vadd.prog\t{va}\t{digest(va)}\n'
-                    f'K.vmul.correct\tK\tK.vmul.prog\t{vm}\t{digest(vm)}\n'
-                    f'K.stale\tK\tK.vadd.prog\t{va}\t{d}\n'
-                    f'T.outer\tT\tK.vadd.prog\t{va}\t{digest(va)}\n'
-                    f'T.unlisted\tT\tK.vadd.prog\t{va}\t{digest(va)}\n')
+                    f'K.vadd.correct\tK\tK.vadd.prog\t{va}\t{digest(va)}\t{ea}\n'
+                    f'K.vmul.correct\tK\tK.vmul.prog\t{vm}\t{digest(vm)}\t{em}\n'
+                    f'K.stale\tK\tK.vadd.prog\t{va}\t{d}\t{ea}\n'
+                    f'T.outer\tT\tK.vadd.prog\t{va}\t{digest(va)}\t{ea}\n'
+                    f'T.unlisted\tT\tK.vadd.prog\t{va}\t{digest(va)}\t{ea}\n'
+                    f'T.unchecked\tT\tK.vadd.prog\t{va}\t{digest(va)}\t{ea}\n')
+    real.update(programs(PROGRAMS_HEADER + '\n'
+                         f'T.both\tT\tK.vadd.prog\t{va}\t{digest(va)}\t{ea}\n'
+                         f'T.both\tT\tK.vmul.prog\t{vm}\t{digest(vm)}\t{em}\n'
+                         f'T.both2\tT\tK.vadd.prog\t{va}\t{digest(va)}\t{ea}\n'
+                         f'T.both2\tT\tK.vmul.prog\t{vm}\t{digest(vm)}\t{em}\n'
+                         f'T.both3\tT\tK.vadd.prog\t{va}\t{digest(va)}\t{ea}\n'
+                         f'T.both3\tT\tK.vmul.prog\t{vm}\t{digest(vm)}\t{em}\n'))
     wit = witnesses(WITNESSES_HEADER + '\n'
-                    'K.vadd.correct\tT.vadd_obs23\n'
-                    'K.vmul.correct\tT.vmul_obs23\n'
-                    'K.stale\tT.vadd_obs23\n'
-                    'T.outer\t-\n')
+                    f'K.vadd.correct\tT.vadd_sep\tapart\tK.vadd.prog\tK.vadd.fn_0\t{ea}\n'
+                    f'K.vmul.correct\tT.vmul_sep\tapart\tK.vmul.prog\tK.vmul.fn_0\t{em}\n'
+                    f'K.stale\tT.vadd_sep\tapart\tK.vadd.prog\tK.vadd.fn_0\t{ea}\n'
+                    'T.outer\t-\t-\t-\t-\t-\n'
+                    f'T.unchecked\tT.vadd_obs23\t-\tK.vadd.prog\tK.vadd.fn_0\t{ea}\n'
+                    f'T.both\tT.vmul_sep\tapart\tK.vmul.prog\tK.vmul.fn_0\t{em}\n'
+                    f'T.both2\tT.vmul_sep\tapart\tK.vmul.prog\tK.vmul.fn_0\t{em}\n'
+                    f'T.both2\tT.vadd_sep\tapart\tK.vadd.prog\tK.vadd.fn_0\t{ea}\n'
+                    f'T.both3\tT.vmul_sep\tapart\tK.vmul.prog\tK.vmul.fn_0\t{em}\n'
+                    f'T.both3\tT.vadd_obs23\t-\tK.vadd.prog\tK.vadd.fn_0\t{ea}\n')
     if l2_problem(real, 'K.vadd.correct', corpus, wit) is not None:
         bad.append('vadd.correct at the vadd card')
-    bad += [f'{n} at the vadd card' for n in ('K.vmul.correct', 'K.stale', 'T.outer', 'T.unlisted')
+    bad += [f'{n} at the vadd card' for n in ('K.vmul.correct', 'K.stale', 'T.outer', 'T.unlisted',
+                                              'T.unchecked', 'T.both')
             if l2_problem(real, n, corpus, wit) is None]
+    if l2_problem(real, 'T.both', {va, vm}, wit) is None:
+        bad.append('T.both at both kernels\' files')
+    if l2_problem(real, 'T.both2', {va, vm}, wit) is not None:
+        bad.append('T.both2 at both kernels\' files')
+    if l2_problem(real, 'T.both3', {va, vm}, wit) is None:
+        bad.append('T.both3 at both kernels\' files')
+    # two kernels of vadd's file: `first` is about the manifest's kernel and its one checked
+    # witness runs `second_entry`, so it has no witness of its own entry; `other` is about
+    # `second_entry` only, not the file's kernel
+    two = programs(PROGRAMS_HEADER + '\n'
+                   f'T.first\tT\tK.vadd.prog\t{va}\t{digest(va)}\t{ea}\n'
+                   f'T.other\tT\tK.vadd.prog\t{va}\t{digest(va)}\tsecond_entry\n')
+    twow = witnesses(WITNESSES_HEADER + '\n'
+                     'T.first\tT.second_w\tapart\tK.vadd.prog\tK.second\tsecond_entry\n'
+                     'T.other\tT.second_w\tapart\tK.vadd.prog\tK.second\tsecond_entry\n')
+    if 'entry' not in (l2_problem(two, 'T.first', corpus, twow) or ''):
+        bad.append('T.first (a witness of the other entry only) at the vadd card')
+    if 'entry second_entry' not in (l2_problem(two, 'T.other', corpus, twow) or ''):
+        bad.append('T.other (about the other entry) at the vadd card')
+    vae, vme = f'{va}\t{digest(va)}\t{ea}', f'{vm}\t{digest(vm)}\t{em}'
     ev = evidence_table(EVIDENCE_HEADER + '\n'
-                        f'T.vadd_real\ttheorem\tL3 L4\tK.vadd.prog\t{va}\t{digest(va)}\n'
-                        f'T.vadd_eq\ttheorem\tL3\tK.vadd.prog\t{va}\t{digest(va)}\n'
-                        f'K.vadd.bytes\tdefinition\t-\tK.vadd.prog\t{va}\t{digest(va)}\n'
-                        f'T.vmul_real\ttheorem\tL3 L4\tK.vmul.prog\t{vm}\t{digest(vm)}\n'
-                        f'T.premise\ttheorem\t-\tT.p.prog\t{va}\t{digest(va)}\n'
-                        f'T.both\ttheorem\t-\tT.p.prog\t{va}\t{digest(va)}\n'
-                        f'T.pair\ttheorem\t-\tK.vadd.prog\t{va}\t{digest(va)}\n'
-                        f'T.vmul_extra\ttheorem\tL3 L4\tK.vadd.prog\t{va}\t{digest(va)}\n'
-                        f'T.vmul_extra\ttheorem\t-\tK.vmul.prog\t{vm}\t{digest(vm)}\n'
-                        'T.nothing\ttheorem\tL3 L4\t-\t-\t-\n')
+                        f'T.vadd_real\ttheorem\tL3:eq L4:round\tK.vadd.prog\t{vae}\n'
+                        f'T.vadd_eq\ttheorem\tL3:eq\tK.vadd.prog\t{vae}\n'
+                        f'T.vadd_bound\ttheorem\tL4:bound\tK.vadd.prog\t{vae}\n'
+                        f'K.vadd.bytes\tdefinition\t-\tK.vadd.prog\t{vae}\n'
+                        f'T.vmul_real\ttheorem\tL3:eq L4:round\tK.vmul.prog\t{vme}\n'
+                        f'T.premise\ttheorem\t-\tT.p.prog\t{vae}\n'
+                        f'T.both\ttheorem\t-\tT.p.prog\t{vae}\n'
+                        f'T.pair\ttheorem\t-\tK.vadd.prog\t{vae}\n'
+                        f'T.vmul_extra\ttheorem\t-\tK.vadd.prog\t{vae}\n'
+                        f'T.vmul_extra\ttheorem\t-\tK.vmul.prog\t{vme}\n'
+                        f'T.false_l3\ttheorem\t-\tK.vadd.prog\t{vae}\n'
+                        f'T.sub_l4\ttheorem\t-\tK.vadd.prog\t{vae}\n'
+                        f'T.old\ttheorem\tL3 L4\tK.vadd.prog\t{vae}\n'
+                        f'T.odd\ttheorem\tL3:sum L4:any\tK.vadd.prog\t{vae}\n'
+                        'T.nothing\ttheorem\tL3:eq L4:round\t-\t-\t-\t-\n'
+                        f'T.second\ttheorem\t-\tK.vadd.prog\t{vae}\n'
+                        f'T.second\ttheorem\tL3:eq L4:round\tK.vadd.prog\t{va}\t{digest(va)}\t'
+                        'second_entry\n'
+                        f'T.cond\ttheorem\tif:L3:eq if:L4:round\tK.vadd.prog\t{vae}\n'
+                        f'T.half\ttheorem\tL4:round if:L3:eq\tK.vadd.prog\t{vae}\n')
     for lv in ('L3', 'L4'):
-        for n in ('T.vadd_real', 'T.vmul_extra'):
-            if l34_problem(ev, n, corpus, lv) is not None:
-                bad.append(f'{n} as {lv} evidence of the vadd card')
+        if l34_problem(ev, 'T.vadd_real', corpus, lv) is not None:
+            bad.append(f'T.vadd_real as {lv} evidence of the vadd card')
         bad += [f'{n} as {lv} evidence of the vadd card'
                 for n in ('K.vadd.bytes', 'T.vmul_real', 'T.premise', 'T.both', 'T.pair',
-                          'T.nothing', 'T.absent') if l34_problem(ev, n, corpus, lv) is None]
+                          'T.vmul_extra', 'T.false_l3', 'T.sub_l4', 'T.old', 'T.odd',
+                          'T.nothing', 'T.absent', 'T.second', 'T.cond')
+                if l34_problem(ev, n, corpus, lv) is None]
+        if 'hypothesis' not in (l34_problem(ev, 'T.cond', corpus, lv) or ''):
+            bad.append(f'the conditional row\'s reason as {lv} (no hypothesis named)')
         if l34_problem(ev, 'T.vmul_extra', {vm}, lv) is None:
             bad.append(f'vmul_extra as {lv} evidence of the vmul card')
         if l34_problem(ev, 'T.vmul_real', {vm}, lv) is not None:
@@ -650,6 +815,14 @@ def self_test() -> int:
         bad.append('vadd_eq as L3 evidence of the vadd card')
     if l34_problem(ev, 'T.vadd_eq', corpus, 'L4') is None:
         bad.append('vadd_eq as L4 evidence of the vadd card')
+    if l34_problem(ev, 'T.vadd_bound', corpus, 'L4') is not None:
+        bad.append('vadd_bound as L4 evidence of the vadd card')
+    if l34_problem(ev, 'T.half', corpus, 'L4') is not None:
+        bad.append('half (L4:round if:L3:eq) as L4 evidence of the vadd card')
+    if l34_problem(ev, 'T.half', corpus, 'L3') is None:
+        bad.append('half (L4:round if:L3:eq) as L3 evidence of the vadd card')
+    if 'run `' not in (l34_problem(ev, 'T.old', corpus, 'L3') or ''):
+        bad.append('the old-form row\'s reason (no regeneration named)')
     rec = (ROOT / 'tests/gpu/vadd/record.txt').read_text()
     if (why := gpu_record.problem(rec, ROOT, corpus)) is not None:
         bad.append(f'tests/gpu/vadd/record.txt ({why})')
@@ -666,11 +839,16 @@ def self_test() -> int:
         print(f'self-test: {n} is not what the check should make of it')
     print('self-test: ' + ('failed' if bad else
                            'the bound rows pass; the premise, the negation, the mutant, the mixed '
-                           'row, the missing name and the old table fail; at the vadd card, '
+                           'row, the missing name and the old tables fail; at the vadd card, '
                            'vmul\'s theorem, the stale digest, the theorem with no witness, the '
-                           'definition, the other kernel\'s theorem, the premise, the soundness '
-                           'conjunction, the unidentified pair and the program-less theorem as L3 '
-                           'and L4, the L3 form as L4, the extra premise\'s run at the vmul card, '
+                           'unchecked witnesses, the witness of the other program, the theorem '
+                           'witnessed at the file\'s other kernel only, the theorem about that '
+                           'kernel, the definition, the other kernel\'s theorem, the premise, the '
+                           'soundness conjunction, the unidentified pair and the program-less '
+                           'theorem as L3 and L4, the false premise, the self-difference bound, '
+                           'the old-form and odd-shape rows, the levels at the other kernel, the '
+                           'conditional levels, the L3 form as L4, the conditional L3 of a theorem '
+                           'with an unconditional L4, the extra premise\'s run at both cards, '
                            'the three-line, re-hashed, disagreeing and zero-word records '
                            'fail'))
     return 1 if bad else 0
@@ -822,6 +1000,9 @@ def check_card(c: Card, index: Index) -> list[str]:
                         if table is not None and index.has(n) and \
                                 (bad := l2_problem(table, n, c.corpus, wit)) is not None:
                             errs.append(f'L2 evidence {n} {bad}')
+                    if ws := sorted({short(w) for n in its
+                                     for w, ck, _, _ in (wit or {}).get(n, []) if ck == 'apart'}):
+                        c.scopes[lv] += f'; witnessed with the address check by {", ".join(ws)}'
                 elif lv in ('L3', 'L4'):
                     try:
                         ev = index.evidence()

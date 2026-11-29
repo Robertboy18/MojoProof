@@ -8,8 +8,9 @@ import MojoProofTest.Kernel
 (`Kernels.vadd.correct`, MojoProof/Kernels/Vadd.lean): the spec-free statement for every launch
 and input of its premises (`vadd_safe`), at the launch `L23` and memory `mem5` of
 MojoProofTest/Kernel.lean (`vadd_safe23`), and the observation of a complete run there
-(`vadd_safe_obs23`, `MojoProof.Sem.Kernel.Sound.exists_obs` at a valid launch, the witness form
-of scripts/L3Programs.lean). They are about `vector_addition` (tests/corpus/vadd/) only.
+(`vadd_safe_obs23`, `MojoProof.Sem.Kernel.Sound.exists_obs` at a valid launch, in the witness
+form of scripts/L3Programs.lean but no witness there: it has no address check). They are
+about `vector_addition` (tests/corpus/vadd/) only.
 -/
 
 namespace MojoProofTest.SafeVadd
@@ -52,8 +53,11 @@ theorem vadd_safe23 : Kernel.Safe Kernels.vadd.prog Kernels.vadd.fn_0 L23
 /-- **`vadd_safe23` has an observation**, for every oracle family `ω` and address choice `ch`: `L23`
 is a valid launch (`valid23`), and some complete run of `vector_addition` on `L23` at `mem5` under
 `ch` and `ω` (`Kernel.Obs`) observes blocks `Bk` (`MojoProof.Sem.Kernel.Sound.exists_obs` at
-`vadd_safe23`). For this program, launch and memory only: a test, the witness of `vadd_safe23` and
-`vadd_safe`. -/
+`vadd_safe23`). For this program, launch and memory only: a test. It is no witness of
+scripts/L3Programs.lean: its property is `True`, with no address check, and `mem5`'s blocks
+1 and 2 (the two inputs, 20 bytes at 16 and 32) overlap, so no choice makes its blocks apart
+(`Kernel.Apart`); `MojoProofTest.SweepSafe.vaddS.obs` is `vector_addition`'s witness with the
+check. -/
 theorem vadd_safe_obs23 (ω : Nat → Nat → Nat) (ch : Nat → Nat) :
     L23.Valid ∧ ∃ Bk, Kernel.Obs Kernels.vadd.prog Kernels.vadd.fn_0 L23
       (Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) mem5 (fun m => some m.blocks) ch ω Bk ∧

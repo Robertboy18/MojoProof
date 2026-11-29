@@ -1138,6 +1138,20 @@ theorem Mem.check_inv {l : Layout} {m : Mem} {w : Who} {a n : Nat} {p : Ptr} {al
     all_goals first | cases ‹throw _ = Except.ok _› | cases h
     all_goals exact ⟨rfl, ‹_›, ‹_›, ‹_›, _, ‹_›, fun k hk => by simp_all, rfl⟩
 
+/-- A check that succeeds is not at the generic address 0 (`Mem.check`, LangRef, "Pointer
+Type"): for every layout, memory, thread, address space `a`, pointer, size and alignment, its
+pointer has an address `ad` in space `a` with `a ≠ 0` or `ad ≠ 0`. -/
+theorem Mem.check_nonzero {l : Layout} {m : Mem} {w : Who} {a n : Nat} {p : Ptr}
+    {al : Option Nat} {b : Block} {o : Nat} (h : m.check l w a p n al = .ok (b, o)) :
+    ∃ ad, m.addr l a p = .ok ad ∧ (a ≠ 0 ∨ ad ≠ 0) := by
+  cases hb : m.blocks p.block with
+  | none => simp [Mem.check, Mem.block, hb] at h
+  | some b' =>
+    simp only [Mem.check, Mem.block, hb, bind, Except.bind, pure, Except.pure] at h
+    repeat' split at h
+    all_goals first | cases ‹throw _ = Except.ok _› | cases h
+    all_goals exact ⟨_, ‹_›, by simp_all⟩
+
 /-- A check that succeeds is of a block of the memory, whose owner admits the thread. -/
 theorem Mem.check_block {l : Layout} {m : Mem} {w : Who} {a n : Nat} {p : Ptr} {al : Option Nat}
     {b : Block} {o : Nat} (h : m.check l w a p n al = .ok (b, o)) :

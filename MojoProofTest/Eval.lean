@@ -125,7 +125,7 @@ programs the terms `mojo_import` added (`MojoProof.Kernels`).
   thread's pending accesses (`Thread.pending`) in front of the trace, 10 in all
   (`pendingTests`). Twin: a load through null has its access pending, but the step faults and
   logs nothing.
-* 19 small kernels and 2 corpus files for the launch (`launchTests`): a `byval` copy declared
+* 31 small kernels and 2 corpus files for the launch (`launchTests`): a `byval` copy declared
   `noundef nonnull` has a nonzero address at four address choices (`place`), and a plain
   `noundef nonnull` parameter given null is undefined behavior; gevm_t512's kernel
   (`"nvvm.maxntid"="512"`) starts on 512 threads and not 513, gemv's gevm_kernel (`"1024"`) on
@@ -138,17 +138,29 @@ programs the terms `mojo_import` added (`MojoProof.Kernels`).
   copy at the choice 255 (whose end would wrap) is at address 1 and at the choice 7 at 7, a
   128-byte copy (above the index width's largest signed value) is unsupported and a 127-byte one
   is at its choice 3; a `byval` copy of `{i8, i32}` (with padding) is unsupported, one of
-  `{i32, i32}` gives its byte 1; an annotation value of type `i64` is unsupported;
+  `{i32, i32}` gives its byte 1; a `byval` copy of a type with padding bits (`i1`, `{i8, i1}`,
+  `[2 x i1]`, `<3 x i1>`) is unsupported with the type named, one of `<8 x i1>` or `<2 x i4>`
+  (packed, no padding, but not stored by the semantics) with its own message, its twins `i8`,
+  `{i8, i8}`, `[2 x i8]` and `<2 x i8>` give their byte 0x81, `half` its low byte, and a copied
+  pointer stores through it; an annotation value of type `i64` is unsupported;
   `"target-cpu"` is admitted and `"denormal-fp-math"` unsupported; a kernel runs on as many
   arguments as parameters, and one fewer or one more is unsupported.
-* 38 small kernels and 2 index steps for accesses (`accessTests`): `griddepcontrol` does nothing
-  (TRUST T19) and an unknown name of it is unsupported, and `griddepcontrol.wait` in a kernel whose
-  `"target-cpu"` is "sm_80" is unsupported while at "sm_90a" it runs; in a helper with no
-  `"target-cpu"` it is unsupported from an "sm_80" entry, from one with none and from an "sm_90"
-  entry beside an "sm_80" function, and runs from an "sm_90" entry; a `volatile` load, store and
-  `atomicrmw` are unsupported, and their plain twins run; a load from an `alloca` after
-  `lifetime.end` or before `lifetime.start` is unsupported (poison in LLVM)
-  and a store after `lifetime.end` undefined behavior, and both run in the lifetime; a lifetime
+* 71 small kernels, 2 index steps, a function check and 2 struct index checks for accesses
+  (`accessTests`):
+  `griddepcontrol` does nothing (TRUST T19) and an unknown name of it is unsupported, and
+  `griddepcontrol.wait` in a kernel whose `"target-cpu"` is "sm_80" is unsupported while at
+  "sm_90a" it runs; in a helper with no `"target-cpu"` it is unsupported from an "sm_80" entry,
+  from one with none, from an "sm_90" entry (the module's target is then unknown) and from an
+  "sm_90" entry beside an "sm_80" function (two targets); in an entry with none beside an "sm_90"
+  function it is unsupported, and an "sm_90" entry beside it runs; in an "sm_90" helper it is
+  unsupported from an "sm_80" entry and runs from an "sm_90" one, and with no `"target-cpu"` in the
+  module it is unsupported; without it an "sm_90" helper of an "sm_80" entry is unsupported
+  (`Module.cpuMixed`), and an "sm_80" helper of an "sm_80" entry and a module with no `"target-cpu"`
+  run; a `volatile` load, store and `atomicrmw` are unsupported, and their plain twins run; a load
+  from an `alloca` after `lifetime.end` or before `lifetime.start` is unsupported (poison in LLVM),
+  with `!noundef` undefined behavior, and a store after `lifetime.end` undefined behavior, and both
+  run in the lifetime; the same holds for a helper's load (used or discarded, with `!noundef` too)
+  and store of its caller's `alloca` (`Frame.outer`); a lifetime
   marker on a `getelementptr` of an `alloca` or on a pointer a callee returned is unsupported, one
   on poison runs; a load through a pointer to a callee's returned `alloca` is undefined behavior,
   and the same load before the return gives the stored word; `getelementptr nuw` of index -1 into a
@@ -157,10 +169,41 @@ programs the terms `mojo_import` added (`MojoProof.Kernels`).
   the struct unsupported; an `f0x` literal with `float`'s 8 digits at `double` is unsupported, and
   with `double`'s 16 digits it stores its bits, as `float`'s 8 digits do at `float` (a quiet NaN
   with payload 1 among them); a struct index `i64 1` or `i32 %f` is unsupported, and `i32 1` stores
-  to field 1; in the semantics (`gepSteps`) a struct index not of type `i32` is unsupported and
-  `i32 1` is field 1 at offset 4.
+  to field 1; into `{ { i8 } }` the indices `i32 4294967296` (alone or before `i32 %f`),
+  `i32 -1` and `i32 0, i32 %f` are unsupported, and `i32 0, i32 0` stores to the inner field;
+  `Func.check` refuses the parsed kernel with `i32 0, i32 4294967296, i32 %f` put into its
+  `getelementptr` and accepts the kernel; in the semantics (`gepSteps`) a struct index not of type
+  `i32` is unsupported and `i32 1` is field 1 at offset 4; the struct index `i32 zeroinitializer`
+  is field 0 (`gepStructOk` accepts it, and refuses `i64 zeroinitializer`); on a pointer to no
+  block, a `getelementptr` of index 0 (`inbounds` or `nuw`) or with no flag gives the pointer, so
+  the store through it is undefined behavior (an access to no block), one `inbounds` of index 1
+  is poison, one `nusw` of index 1, a `ptrtoint`, an `icmp` and a `nonnull` or `align 4`
+  parameter given it are unsupported (no address), and the `inbounds` index 0 on the buffer
+  stores 12.
+* 16 index and store checks at the edges of the representation (`gepStoreTests`, `gepPtr`,
+  `Layout.encode`): at 32-bit pointers every index zero gives the pointer back at offset `2 ^ 32`
+  (`inbounds`, two indices, and an `i64` index that is 0 at the index width), and the access there
+  is undefined behavior; a nonzero index reduces the offset at the index width (`2 ^ 32 + 1` by -1
+  is 0), and under `inbounds` it is poison; an `i64` index of `2 ^ 32` is poison under `nusw` and
+  under `nuw` with no address as with one, and without flags it reduces; `nusw` index 1 with no
+  address is unsupported; a poison, `undef` or defined `<8 x i1>` and a poison `[2 x <8 x i1>]`
+  are not stored, and a poison `<4 x i8>` is.
+* 3 small kernels for the function a launch starts (`startModuleTests`, `Module.defines`): a
+  kernel of another module (one at "sm_80" beside an "sm_90" module, one with an `alloca` of
+  `2 ^ 31` bytes) is unsupported, and the module's own kernel starts.
+* 6 accesses at and near address 0 (`nullTests`, `Mem.check`, `place`): a load at generic address
+  0, and one whose address wraps to 0, is undefined behavior; at generic address 1, and at address
+  0 of space 3 through a space-3 pointer, it gives the byte; an `i32` `alloca` at choice 0 is at
+  generic address 4, and a kernel's store and load through it run.
+* 5 index checks (`gepZeroTests`, `gepPtr`): an `inbounds` struct index `i32 256` at 8-bit
+  pointers selects its field at offset 1 (not the all-zero result), and the load there reads its
+  byte; an index whose product leaves the index width is poison under `nusw` and `nuw` on a
+  pointer to no block, and reduces without flags.
+* 5 store and alignment checks (`alignTests`, `Layout.encode`, `Layout.alignOf`): `void` and
+  `label` are not stored, `i8` is; an `i8` shared global with `align 0` is at generic addresses 1
+  to 4 for choices 1 to 4 (its alignment 1), and with `align 4` at 4 to 16.
 
-These run the evaluator on two corpus kernels and 146 small ones, start two more corpus files,
+These run the evaluator on two corpus kernels and 194 small ones, start two more corpus files,
 check a third, and the contract on fixed operands; they prove nothing.
 -/
 
@@ -1034,7 +1077,20 @@ to 128 bytes (`i64:1024`) it is at address 128 at the choice 3. With 8-bit point
 is above 127, the largest signed 8-bit index: LangRef, "Allocated Objects"), and one of
 `[127 x i8]` is at its choice 3. A `byval` copy of `{i8, i32}` (three padding bytes, which
 LangRef's byte copy would keep) is unsupported (`Layout.dense`, TRUST T11), and its twin
-`{i32, i32}` gives its byte 1. An `!nvvm.annotations` value of type `i64` is unsupported
+`{i32, i32}` gives its byte 1. A `byval` copy of a type with padding bits, an integer whose
+width is not a multiple of 8 alone or inside a struct or array (`i1` of true, `{i8, i1}`,
+`[2 x i1]`), or a vector whose bits are not (`<3 x i1>`), is unsupported with the type named
+(`Layout.dense`, `byvalRefusal`): the caller's byte 0x81 has no `i1` value (it reads as poison),
+so a copy of the value would not be the caller's byte. A copy of `<8 x i1>` or `<2 x i4>`, whose
+packed elements fill their byte, is unsupported with its own message: the semantics stores no
+vector of elements narrower than a byte (`Layout.encodes`). Their twins `i8` of 0x81, `{i8, i8}`,
+`[2 x i8]` and `<2 x i8>` give byte 0 0x81, `half` gives its low byte, and a copy of a pointer
+stores through it. At the default layout, for `i8`, `i16`, `half`, `bfloat`, `float`, `double`,
+`ptr` (the bytes of one pointer), `<2 x i8>`, `[2 x i16]` and `{i8, i8, i16}`, the bytes read at the
+type and written again are the same bytes (`Layout.dense`'s claim); `i1`, `{i8, i1}`, `[2 x i1]`,
+`<3 x i1>` and `i33` are not dense, `<8 x i1>`, `<2 x i4>` and `{i8, <2 x i4>}` are dense and not
+stored (`Layout.encodes`), and the byte 0x81 read at `i1` and written again is a poison byte. An
+`!nvvm.annotations` value of type `i64` is unsupported
 (`Func.annots`: only `i32` values). `"target-cpu"` is admitted
 and `"denormal-fp-math"` is unsupported. A kernel with an unused second parameter runs on two
 arguments and is unsupported on one and on three. -/
@@ -1082,6 +1138,14 @@ def launchTests : IO (Array String) := do
       store i8 %4, ptr addrspace(1) %0, align 1\n\
       ret void\n\
     }\n"
+  -- a `byval` copy of type `t` whose byte 0 the kernel copies out
+  let byte0 (t : String) := "define ptx_kernel void @k(ptr addrspace(1) %0, \
+      ptr noundef nonnull byval(" ++ t ++ ") %1) {\n\
+      %3 = load i8, ptr %1, align 1\n\
+      store i8 %3, ptr addrspace(1) %0, align 1\n\
+      ret void\n\
+    }\n"
+  let l0 : Layout := {}
   let zeros (n : Nat) : Val := .agg (List.replicate n (.bits 8 0))
   -- a `byval` copy of no bytes aligned to `al` bits with 8-bit pointers, its element a vector of
   -- `al` bits (no padding): at 2048 every aligned address is 0
@@ -1142,6 +1206,65 @@ def launchTests : IO (Array String) := do
     checkWords "byval of a type without padding: byte 1" [2]
       (runText (byte1 "{ i32, i32 }") 1 (fun b => [b, .agg [.bits 32 0x0201, .bits 32 2]]) 1
         (ty := .int 8)) ++
+    checkFault "byval(i1) of true" "byval copy of i1, a type with padding"
+      (runText (byte0 "i1") 1 (fun b => [b, .bits 1 1]) 1 (ty := .int 8)) ++
+    checkWords "byval(i8) of 0x81" [0x81]
+      (runText (byte0 "i8") 1 (fun b => [b, .bits 8 0x81]) 1 (ty := .int 8)) ++
+    checkFault "byval({ i8, i1 })" "byval copy of { i8, i1 }, a type with padding"
+      (runText (byte0 "{ i8, i1 }") 1 (fun b => [b, .agg [.bits 8 0x81, .bits 1 1]]) 1
+        (ty := .int 8)) ++
+    checkWords "byval({ i8, i8 })" [0x81]
+      (runText (byte0 "{ i8, i8 }") 1 (fun b => [b, .agg [.bits 8 0x81, .bits 8 1]]) 1
+        (ty := .int 8)) ++
+    checkFault "byval([2 x i1])" "byval copy of [2 x i1], a type with padding"
+      (runText (byte0 "[2 x i1]") 1 (fun b => [b, .agg [.bits 1 1, .bits 1 0]]) 1
+        (ty := .int 8)) ++
+    checkWords "byval([2 x i8])" [0x81]
+      (runText (byte0 "[2 x i8]") 1 (fun b => [b, .agg [.bits 8 0x81, .bits 8 0]]) 1
+        (ty := .int 8)) ++
+    checkFault "byval(<8 x i1>)" "byval copy of <8 x i1>, a type whose values the semantics"
+      (runText (byte0 "<8 x i1>") 1 (fun b => [b, .vec (List.replicate 8 (.bits 1 1))]) 1
+        (ty := .int 8)) ++
+    checkFault "byval(<2 x i4>)" "byval copy of <2 x i4>, a type whose values the semantics"
+      (runText (byte0 "<2 x i4>") 1 (fun b => [b, .vec [.bits 4 1, .bits 4 8]]) 1
+        (ty := .int 8)) ++
+    checkFault "byval(<3 x i1>)" "byval copy of <3 x i1>, a type with padding"
+      (runText (byte0 "<3 x i1>") 1 (fun b => [b, .vec (List.replicate 3 (.bits 1 1))]) 1
+        (ty := .int 8)) ++
+    checkWords "byval(<2 x i8>)" [0x81]
+      (runText (byte0 "<2 x i8>") 1 (fun b => [b, .vec [.bits 8 0x81, .bits 8 0]]) 1
+        (ty := .int 8)) ++
+    checkWords "byval(half): byte 0" [0x81]
+      (runText (byte0 "half") 1 (fun b => [b, .bits 16 0x3c81]) 1 (ty := .int 8)) ++
+    checkWords "byval(ptr addrspace(1)): the copied pointer stores" [5]
+      (runText "define ptx_kernel void @k(ptr addrspace(1) %0, \
+          ptr noundef nonnull byval(ptr addrspace(1)) %1) {\n\
+          %3 = load ptr addrspace(1), ptr %1, align 8\n\
+          store i32 5, ptr addrspace(1) %3, align 4\n\
+          ret void\n\
+        }\n" 1 (fun b => [b, b]) 1) ++
+    -- `Layout.dense`'s claim per type former, at the default layout: the bytes of a value read
+    -- back at a type with no padding and written again are the same bytes; at `i1` the byte
+    -- 0x81 reads as poison (a nonzero padding bit), written back as a poison byte
+    ((([(.int 8, [.byte 0x81]), (.int 16, [.byte 0x81, .byte 0x7f]),
+        (.fp .half, [.byte 0x81, .byte 0x3c]), (.fp .bfloat, [.byte 0x81, .byte 0x3f]),
+        (.fp .float, [.byte 1, .byte 0x80, .byte 0xc0, .byte 0x7f]),
+        (.fp .double, (List.range 8).map fun i => .byte (BitVec.ofNat 8 (0x81 + i))),
+        (.ptr 0, (List.range 8).map (.ptr ⟨3, 4⟩ ·)), (.vec 2 (.int 8), [.byte 1, .byte 0x81]),
+        (.arr 2 (.int 16), [.byte 1, .byte 2, .byte 3, .byte 0x81]),
+        (.struct [.int 8, .int 8, .int 16], [.byte 0x81, .byte 0, .byte 0xff, .byte 7])] :
+          List (Ty × List MemByte)).filter fun (t, bs) => !(l0.dense t &&
+            (l0.decode t bs).bind (l0.encode t) == some bs)).map fun (t, _) =>
+        s!"round trip of the bytes at {Printer.ty t}: fails").toArray ++
+    (if ([.int 1, .struct [.int 8, .int 1], .arr 2 (.int 1), .vec 3 (.int 1), .int 33] :
+        List Ty).any l0.dense then #["a type with padding bits: dense"] else #[]) ++
+    -- vectors of elements narrower than a byte fill their bytes (packed, LangRef "Vector Type")
+    -- but the semantics stores no value of them (`Layout.encodes`)
+    (if ([.vec 8 (.int 1), .vec 2 (.int 4), .struct [.int 8, .vec 2 (.int 4)]] : List Ty).all
+        fun t => l0.dense t && !l0.encodes t then #[]
+      else #["a vector of elements below a byte: not dense, or stored"]) ++
+    (if (l0.decode (.int 1) [.byte 0x81]).bind (l0.encode (.int 1)) == some [.poison] then #[]
+      else #["i1 at the byte 0x81: not poison"]) ++
     checkFault "reqntidx annotation of type i64" "of another form"
       (runText ("define ptx_kernel void @k(ptr addrspace(1) %0) {\n\
           ret void\n\
@@ -1162,29 +1285,55 @@ def launchTests : IO (Array String) := do
 T19); an unknown `griddepcontrol` name is unsupported, and so is `griddepcontrol.wait` in a kernel
 whose `"target-cpu"` is "sm_80" (`Func.check`: the instruction requires "sm_90"); at "sm_90a" it
 runs. A helper `@h` with no `"target-cpu"` calling `griddepcontrol.wait` is unsupported from an
-"sm_80" entry, from an entry with no `"target-cpu"` and from an "sm_90" entry in a module with an
-"sm_80" function too (`Func.griddepBad`: the helper has the module's target, the one value its
-functions agree on), and runs from an "sm_90" entry, at the launch and at the call. A `volatile`
-load, store and `atomicrmw` are unsupported (`Stmt.checkMd`); without `volatile` each runs. A load
-from an `alloca` after `lifetime.end` or
-before `lifetime.start` is unsupported (LangRef, "Object Lifetime": poison, which the semantics does
-not give to a load), and a store after `lifetime.end` is undefined behavior (`Mem.check`: the block
-is dead); in the lifetime the load gives the stored word. A lifetime marker on a `getelementptr` of
-an `alloca` or on a pointer a callee returned is unsupported (`Func.lifetimeOk`), one on poison does
-nothing. A load through the pointer a callee returned to its `alloca` is undefined behavior (the
-frame's blocks are dead after `ret`); the same load in the callee, before its `ret`, gives the
-stored word. `getelementptr nuw` (unsigned offsets): index -1 into the zero-size `[0 x i8]`, at
-`i64` and at `i32`, is the base pointer; `i8` at -1 (the address wraps) and `i32` at `2 ^ 62` (the
-product wraps) are poison, so the store through them is undefined behavior; `i8` at 4 stores at byte
-4. A struct of 128 fields of size zero and an `i32`, at an 8-bit index width (`e-p:8:8`): `i32 128`
-selects the `i32` at offset 0 (the field by its own value, LangRef `getelementptr`), and `i32 129`
-is beyond the struct, unsupported. An `f0x` literal has exactly its type's hexadecimal digits
-(LangRef, "Simple Constants"): `double f0x3f800000` is unsupported (the parser's `litFits`), `double
-f0x3FF0000000000000`, `float f0x3f800000` and `float f0x7fc00001` (a quiet NaN with payload 1) store
-their bits. A struct index is a constant `i32` (LangRef, `getelementptr`): `i64 1` and `i32 %f` into
-`{i32, i32}` are unsupported (the parser's `gepStructOk`), and `i32 1` stores 11 to word 1; the
-semantics refuses a struct index of another type too (`gepSteps` at `(1, none)`), and steps `i32 1`
-to field 1 at offset 4. -/
+"sm_80" entry, from an entry with no `"target-cpu"` and from an "sm_90" entry, at the launch and at
+the call (`Func.griddepBad`: the module's target, `Module.cpu`, is the one value every defined
+function gives, unknown when one gives none); so is an entry with none beside an "sm_90" function,
+and an "sm_90" entry beside it runs. A module whose functions give two `"target-cpu"` values is
+unsupported (`Module.cpuMixed`, this library's one target per module): an "sm_90" entry beside an
+"sm_80" function, and an "sm_80" entry calling an "sm_90" helper, with `griddepcontrol.wait` in the
+helper or without; the same helper runs under an "sm_90" entry, and an "sm_80" helper runs under an
+"sm_80" entry. With no `"target-cpu"` in the module, the helper's
+`griddepcontrol.wait` is unsupported and a helper without it runs. A `volatile` load, store and
+`atomicrmw` are unsupported (`Stmt.checkMd`); without `volatile` each runs. A load from an `alloca`
+after `lifetime.end` or before `lifetime.start` is unsupported (LangRef, "Object Lifetime": poison,
+which the semantics does not give to a load), and a store after `lifetime.end` is undefined behavior
+(`Mem.check`: the block is dead); in the lifetime the load gives the stored word. With `!noundef`
+the dead load is undefined behavior (LangRef, "'load' Instruction": a `!noundef` load of a value
+not well defined), and in the lifetime it gives the stored word. The same holds for
+a helper given the pointer to its caller's `alloca` (`Frame.outer`, the blocks of the frames below):
+its load after the caller's `lifetime.end` is unsupported, also when it discards the value (with
+`!noundef`, discarded, undefined behavior), its store there is undefined behavior, and in the
+lifetime it loads 7 and stores 9. A lifetime marker on a `getelementptr` of an `alloca` or on a
+pointer a callee returned is unsupported (`Func.lifetimeOk`), one on poison does nothing. A load
+through the pointer a callee returned to its `alloca` is undefined behavior (the frame's blocks are
+dead after `ret`); the same load in the callee, before its `ret`, gives the stored word.
+`getelementptr nuw` (unsigned offsets): index -1 into the zero-size `[0 x i8]`, at `i64` and at
+`i32`, is the base pointer; `i8` at -1 (the address wraps) and `i32` at `2 ^ 62` (the product wraps)
+are poison, so the store through them is undefined behavior; `i8` at 4 stores at byte 4. A struct of
+128 fields of size zero and an `i32`, at an 8-bit index width (`e-p:8:8`): `i32 128` selects the
+`i32` at offset 0 (the field by its own value, LangRef `getelementptr`), and `i32 129` is beyond the
+struct, unsupported. Every struct index of `{ { i8 } }` is checked (LangRef `getelementptr`: a
+constant `i32` below the field count): `i32 4294967296` (beyond `i32`, before `i32 %f` or `i32 0`),
+`i32 -1` and `i32 %f` after `i32 0` are unsupported (the parser's `gepStructOk`), `i32 0, i32 0`
+stores 7, and `Func.check` refuses the `getelementptr` with the indices `i32 4294967296, i32 %f` put
+back into the parsed program (`Func.gepsOk`). An `f0x` literal has exactly its type's hexadecimal
+digits (LangRef, "Simple Constants"): `double f0x3f800000` is unsupported (the parser's `litFits`),
+`double f0x3FF0000000000000`, `float f0x3f800000` and `float f0x7fc00001` (a quiet NaN with payload
+1) store their bits. A struct index is a constant `i32` (LangRef, `getelementptr`): `i64 1` and
+`i32 %f` into `{i32, i32}` are unsupported (the parser's `gepStructOk`), and `i32 1` stores 11 to
+word 1; the semantics refuses a struct index of another type too (`gepSteps` at `(1, none)`) and one
+beyond the fields (`(2, some 2)` into two fields), and steps `i32 1` to field 1 at offset 4. The
+struct index `i32 zeroinitializer` is the constant 0 (LangRef, "Constants": the zero of any type;
+`Value.intConst`): it stores 11 to word 0, and `gepStructOk` accepts it and refuses
+`i64 zeroinitializer`. A pointer to no block (`.ptr ⟨5, 0⟩` below `next` 8) has an address in
+LLVM (LangRef, "Object Lifetime": `getelementptr`, `ptrtoint` and `icmp` on it give valid
+results), which the semantics does not choose: a `getelementptr` that needs none, with no flag or
+every index zero (LangRef: an all-zero `getelementptr` is `inbounds` "even if the base pointer
+does not point to an allocated object"), gives the pointer, and the store through it is undefined
+behavior (`Mem.check`: an access to no block); `inbounds` of index 1 is poison (the base is
+outside every block), and the store through it undefined behavior; `nusw` of index 1, `ptrtoint`,
+`icmp` and a kernel parameter `nonnull` or `align 4` given the pointer (`withAttrs`) are
+unsupported (`Mem.addr`); the `inbounds` index 0 on the buffer stores 12. -/
 def accessTests : Array String :=
   let buf (b : Val) : List Val := [b]
   let kernel (body decls : String) := "define ptx_kernel void @k(ptr addrspace(1) %0) {\n" ++
@@ -1225,6 +1374,43 @@ def accessTests : Array String :=
       ret void\n\
     }\n\
     attributes #1 = { \"target-cpu\"=\"sm_80\" }\n"
+  -- an entry with the function attributes `e` calling a helper `@h` with the attributes `h`
+  -- that calls `griddepcontrol.wait` if `w`
+  let helperWith (e h : String) (w : Bool) := "define ptx_kernel void @k(ptr addrspace(1) %0) \
+      #0 {\n\
+      call void @h()\n\
+      store i32 3, ptr addrspace(1) %0, align 4\n\
+      ret void\n\
+    }\n\
+    define void @h() #1 {\n" ++
+    (if w then "  call void @llvm.nvvm.griddepcontrol.wait()\n" else "") ++
+      "  ret void\n\
+    }\n\
+    declare void @llvm.nvvm.griddepcontrol.wait()\n\
+    attributes #0 = { " ++ e ++ " }\n\
+    attributes #1 = { " ++ h ++ " }\n"
+  let sm (v : String) := "\"target-cpu\"=\"" ++ v ++ "\""
+  -- `griddepcontrol.wait` in an entry with the attributes `e`, beside a function `@z` at "sm_90"
+  let beside (e : String) := "define ptx_kernel void @k(ptr addrspace(1) %0) " ++ e ++ "{\n\
+      call void @llvm.nvvm.griddepcontrol.wait()\n\
+      store i32 3, ptr addrspace(1) %0, align 4\n\
+      ret void\n\
+    }\n\
+    define void @z() #0 {\n\
+      ret void\n\
+    }\n\
+    declare void @llvm.nvvm.griddepcontrol.wait()\n\
+    attributes #0 = { \"target-cpu\"=\"sm_90\" }\n"
+  -- the instruction `i` (`%3`) given `%1`, a pointer to block 5, which the memory `m8` (`next`
+  -- 8) does not have (`Mem.Closed` allows it), then a store of 12 through `%3` if `st`
+  let noBlock (i : String) (st := true) := "define ptx_kernel void @k(ptr addrspace(1) %0, \
+      ptr addrspace(1) %1) {\n\
+      %3 = " ++ i ++ "\n" ++
+    (if st then "  store i32 12, ptr addrspace(1) %3, align 4\n" else "") ++
+      "  ret void\n}\n"
+  let m8 : Mem := { next := 8 }
+  let nob (b : Val) : List Val := [b, .ptr ⟨5, 0⟩]
+  let md0 := "!0 = !{}\n"
   let vol (v : String) := [
     ("load", "  %2 = load " ++ v ++ "i32, ptr addrspace(1) %0, align 4\n\
         store i32 5, ptr addrspace(1) %0, align 4\n", 5),
@@ -1260,6 +1446,18 @@ def accessTests : Array String :=
       store i32 10, ptr addrspace(1) %2, align 4\n") ""
   -- a store of the literal `v` of float type `t`
   let lit (t v : String) := kernel ("  store " ++ t ++ " " ++ v ++ ", ptr addrspace(1) %0\n") ""
+  -- an entry whose `alloca` holds 7 in its lifetime (ended if `d`) calling a helper `@h` with the
+  -- body `body` on the `alloca`'s pointer (`%0`) and the buffer (`%1`)
+  let lifeCall (d : Bool) (body : String) := kernel ("  %2 = alloca i32, align 4\n\
+      call void @llvm.lifetime.start.p0(ptr %2)\n\
+      store i32 7, ptr %2, align 4\n" ++ (if d then dead else "") ++
+      "  call void @h(ptr %2, ptr addrspace(1) %0)\n") (decls ++
+    "define void @h(ptr %0, ptr addrspace(1) %1) {\n" ++ body ++ "  ret void\n}\n")
+  let fromH := "  %3 = load i32, ptr %0, align 4\n  store i32 %3, ptr addrspace(1) %1, align 4\n"
+  -- a store of 7 through the indices `idx` into `{ { i8 } }` (`%f` is 0)
+  let nested (idx : String) := kernel ("  %f = add i32 0, 0\n\
+      %2 = getelementptr { { i8 } }, ptr addrspace(1) %0, i32 0, " ++ idx ++ "\n\
+      store i8 7, ptr addrspace(1) %2, align 1\n") ""
   -- a store of 11 to field `idx` of `{i32, i32}` (`%f` is 1)
   let sgep (idx : String) := kernel ("  %f = add i32 1, 0\n\
       %2 = getelementptr { i32, i32 }, ptr addrspace(1) %0, i32 0, " ++ idx ++ "\n\
@@ -1272,12 +1470,30 @@ def accessTests : Array String :=
   checkWords "griddepcontrol at sm_90a" [3] (runText (griddepAt "sm_90a") 1 buf 1) ++
   checkFault "griddepcontrol in a helper of an sm_80 entry" "griddepcontrol in @h"
     (runText (helperAt (some "sm_80")) 1 buf 1) ++
-  checkWords "griddepcontrol in a helper of an sm_90 entry" [3]
-    (runText (helperAt (some "sm_90")) 1 buf 1) ++
+  checkFault "griddepcontrol in a helper with no target-cpu of an sm_90 entry"
+    "griddepcontrol in @h" (runText (helperAt (some "sm_90")) 1 buf 1) ++
   checkFault "griddepcontrol with no target-cpu" "griddepcontrol in @h"
     (runText (helperAt none) 1 buf 1) ++
-  checkFault "griddepcontrol in a helper, two module targets" "griddepcontrol in @h"
+  checkFault "griddepcontrol in a helper, two module targets" "different target-cpu values"
     (runText helperMixed 1 buf 1) ++
+  checkFault "griddepcontrol in an sm_90 helper of an sm_80 entry" "different target-cpu values"
+    (runText (helperWith (sm "sm_80") (sm "sm_90") true) 1 buf 1) ++
+  checkWords "griddepcontrol in an sm_90 helper of an sm_90 entry" [3]
+    (runText (helperWith (sm "sm_90") (sm "sm_90") true) 1 buf 1) ++
+  checkFault "griddepcontrol in a nounwind helper with no target-cpu of an sm_90 entry"
+    "griddepcontrol in @h" (runText (helperWith (sm "sm_90") "nounwind" true) 1 buf 1) ++
+  checkFault "griddepcontrol in an entry with no target-cpu beside an sm_90 function"
+    "griddepcontrol in @k" (runText (beside "") 1 buf 1) ++
+  checkWords "griddepcontrol in an sm_90 entry beside an sm_90 function" [3]
+    (runText (beside "#0 ") 1 buf 1) ++
+  checkFault "griddepcontrol with no target-cpu in the module" "is not sm_90 or higher"
+    (runText (helperWith "nounwind" "nounwind" true) 1 buf 1) ++
+  checkFault "an sm_90 helper of an sm_80 entry" "different target-cpu values"
+    (runText (helperWith (sm "sm_80") (sm "sm_90") false) 1 buf 1) ++
+  checkWords "an sm_80 helper of an sm_80 entry" [3]
+    (runText (helperWith (sm "sm_80") (sm "sm_80") false) 1 buf 1) ++
+  checkWords "no target-cpu in the module" [3]
+    (runText (helperWith "nounwind" "nounwind" false) 1 buf 1) ++
   (vol "volatile ").foldl (fun acc (k, body, _) => acc ++
     checkFault s!"volatile {k}" "volatile access" (runText (kernel body "") 1 buf 1)) #[] ++
   (vol "").foldl (fun acc (k, body, w) => acc ++
@@ -1300,8 +1516,30 @@ def accessTests : Array String :=
   checkWords "lifetime marker on poison" [8]
     (runText (kernel "  call void @llvm.lifetime.start.p0(ptr poison)\n\
         store i32 8, ptr addrspace(1) %0, align 4\n" decls) 1 buf 1) ++
-  checkFault "load from a returned frame" "access to a dead block"
+  checkFault "load from a returned frame" "ub \"access to a dead block"
     (runText (callee false ++ kernel ("  %2 = call ptr @f()\n" ++ copy) "") 1 buf) ++
+  checkFault "helper's load of its caller's alloca after lifetime.end"
+    "unsupported \"load from an alloca outside its lifetime"
+    (runText (lifeCall true fromH) 1 buf) ++
+  checkWords "helper's load of its caller's alloca in the lifetime" [7]
+    (runText (lifeCall false fromH) 1 buf 1) ++
+  checkFault "helper's discarded load of its caller's alloca after lifetime.end"
+    "unsupported \"load from an alloca outside its lifetime"
+    (runText (lifeCall true "  %3 = load i32, ptr %0, align 4\n") 1 buf) ++
+  checkFault "!noundef load after lifetime.end" "ub \"noundef load from an alloca outside"
+    (runText (life (dead ++ "  %3 = load i32, ptr %2, align 4, !noundef !0\n") ++ md0) 1 buf) ++
+  checkWords "!noundef load in the lifetime" [7]
+    (runText (life ("  %3 = load i32, ptr %2, align 4, !noundef !0\n\
+        store i32 %3, ptr addrspace(1) %0, align 4\n") ++ md0) 1 buf 1) ++
+  checkFault "helper's discarded !noundef load of its caller's alloca after lifetime.end"
+    "ub \"noundef load from an alloca outside"
+    (runText (lifeCall true "  %3 = load i32, ptr %0, align 4, !noundef !0\n" ++ md0) 1 buf) ++
+  checkFault "helper's store to its caller's alloca after lifetime.end"
+    "ub \"access to a dead block"
+    (runText (lifeCall true "  store i32 9, ptr %0, align 4\n") 1 buf) ++
+  checkWords "helper's store to its caller's alloca in the lifetime" [9]
+    (runText (lifeCall false "  store i32 9, ptr %0, align 4\n  store i32 9, ptr addrspace(1) %1, \
+      align 4\n") 1 buf 1) ++
   checkWords "load before the return" [5]
     (runText (callee true ++ kernel "  %2 = call i32 @f()\n\
         store i32 %2, ptr addrspace(1) %0, align 4\n" "") 1 buf 1) ++
@@ -1323,8 +1561,38 @@ def accessTests : Array String :=
     | .error e => #[s!"nuw, i8 4: {e}"]) ++
   checkWords "struct field 128 at an 8-bit index width" [11]
     (runText (fields 128 128) 1 buf 1 (addr := 1)) ++
-  checkFault "struct field beyond the struct" "struct index out of range"
+  checkFault "struct field beyond the struct" "struct index other than an i32 constant below"
     (runText (fields 128 129) 1 buf (addr := 1)) ++
+  checkFault "struct index i32 4294967296, then i32 %f"
+    "struct index other than an i32 constant below" (runText (nested "i32 4294967296, i32 %f") 1 buf
+      (ty := .int 8)) ++
+  checkFault "struct index i32 4294967296" "struct index other than an i32 constant below"
+    (runText (nested "i32 4294967296, i32 0") 1 buf (ty := .int 8)) ++
+  checkFault "struct index i32 -1" "struct index other than an i32 constant below"
+    (runText (nested "i32 -1, i32 0") 1 buf (ty := .int 8)) ++
+  checkFault "struct index i32 0, then i32 %f" "struct index other than an i32 constant below"
+    (runText (nested "i32 0, i32 %f") 1 buf (ty := .int 8)) ++
+  checkWords "struct indices i32 0, i32 0" [7]
+    (runText (nested "i32 0, i32 0") 1 buf 1 (ty := .int 8)) ++
+  -- the semantics' check of a function (`Func.check`, `Func.gepsOk`) on the parsed
+  -- `{ { i8 } }` kernel with the indices `i32 0, i32 4294967296, i32 %f` put into its
+  -- `getelementptr`
+  (match parse (nested "i32 0, i32 0").toUTF8 with
+    | .ok md => match md.funcs.toList with
+      | [fn] =>
+        let edit (st : Stmt) : Stmt := match st.inst with
+          | .gep fl src p _ => { st with inst := .gep fl src p [⟨.int 32, .int 0⟩,
+              ⟨.int 32, .int 4294967296⟩, ⟨.int 32, .loc 2⟩] }
+          | _ => st
+        let bad : Func :=
+          { fn with blocks := fn.blocks.map fun b => { b with stmts := b.stmts.map edit } }
+        match fn.check md, bad.check md with
+        | .ok (), .error (.unsupported e) =>
+          if (e.splitOn "struct index that is not an i32 constant").length > 1 then #[]
+          else #[s!"Func.check of i32 4294967296, i32 %f: wrong fault {e}"]
+        | _, _ => #["Func.check of i32 4294967296, i32 %f: not refused, or its twin refused"]
+      | _ => #["the nested struct kernel: not one function"]
+    | .error e => #[s!"the nested struct kernel: {e}"]) ++
   checkFault "f0x literal of float's size at double" "f0x float literal with another size"
     (runText (lit "double" "f0x3f800000") 1 buf 1 (ty := .int 64)) ++
   checkWords "f0x literal of double's size at double" [0x3FF0000000000000]
@@ -1346,7 +1614,42 @@ def accessTests : Array String :=
     | _ => #["struct index of another type than i32 in the semantics: not refused"]) ++
   (match gepSteps {} id (.struct [.int 32, .int 32]) [(0, some 0), (1, some 1)] with
     | .ok [_, (1, 4, true)] => #[]
-    | _ => #["struct index i32 1 in the semantics: not field 1 at offset 4"])
+    | _ => #["struct index i32 1 in the semantics: not field 1 at offset 4"]) ++
+  (match gepSteps {} id (.struct [.int 32, .int 32]) [(0, some 0), (2, some 2)] with
+    | .error (.unsupported "struct index out of range") => #[]
+    | _ => #["struct index i32 2 of two fields in the semantics: not refused"]) ++
+  (match runText (sgep "i32 zeroinitializer") 1 buf 2 with
+    | .ok [v, _] =>
+      if v.word? == some 11 then #[] else #["struct index zeroinitializer: wrong word"]
+    | .ok _ => #["struct index zeroinitializer: not two values"]
+    | .error e => #[s!"struct index zeroinitializer: {e}"]) ++
+  (if gepStructOk (.struct [.int 32, .int 32]) [⟨.int 32, .int 0⟩, ⟨.int 32, .zero⟩] &&
+      !gepStructOk (.struct [.int 32, .int 32]) [⟨.int 32, .int 0⟩, ⟨.int 64, .zero⟩] then #[]
+    else #["gepStructOk: i32 zeroinitializer refused or i64 zeroinitializer accepted"]) ++
+  checkFault "inbounds GEP of index 0 on a pointer to no block" "ub \"access to no block"
+    (runText (noBlock "getelementptr inbounds i8, ptr addrspace(1) %1, i32 0") 1 nob (m0 := m8)) ++
+  checkFault "nuw GEP of index 0 on a pointer to no block" "ub \"access to no block"
+    (runText (noBlock "getelementptr nuw i8, ptr addrspace(1) %1, i64 0") 1 nob (m0 := m8)) ++
+  checkFault "GEP of index 1 on a pointer to no block" "ub \"access to no block"
+    (runText (noBlock "getelementptr i8, ptr addrspace(1) %1, i32 1") 1 nob (m0 := m8)) ++
+  checkFault "inbounds GEP of index 1 on a pointer to no block" "memory access through poison"
+    (runText (noBlock "getelementptr inbounds i8, ptr addrspace(1) %1, i32 1") 1 nob (m0 := m8)) ++
+  checkFault "nusw GEP of index 1 on a pointer to no block"
+    "unsupported \"address of a pointer to no block"
+    (runText (noBlock "getelementptr nusw i8, ptr addrspace(1) %1, i32 1") 1 nob (m0 := m8)) ++
+  checkWords "inbounds GEP of index 0 on a pointer to a block" [12]
+    (runText (noBlock "getelementptr inbounds i8, ptr addrspace(1) %0, i32 0") 1 nob 1
+      (m0 := m8)) ++
+  checkFault "ptrtoint of a pointer to no block" "unsupported \"address of a pointer to no block"
+    (runText (noBlock "ptrtoint ptr addrspace(1) %1 to i64" false) 1 nob (m0 := m8)) ++
+  checkFault "icmp of a pointer to no block" "unsupported \"address of a pointer to no block"
+    (runText (noBlock "icmp eq ptr addrspace(1) %1, %0" false) 1 nob (m0 := m8)) ++
+  -- a parameter attribute that reads the address (`withAttrs`), given the pointer to no block
+  (["nonnull", "align 4"].foldl (fun acc a => acc ++
+    checkFault s!"{a} parameter given a pointer to no block"
+      "unsupported \"address of a pointer to no block"
+      (runText ("define ptx_kernel void @k(ptr addrspace(1) %0, ptr addrspace(1) " ++ a ++
+        " %1) {\n  ret void\n}\n") 1 nob (m0 := m8))) #[])
 
 /-- **`bitcast <4 x i8>` to `i32` puts lane 0 low**, a test of `castV_join` at a second size
 (`castV_halves` is its instance at `<2 x i32>`): for every layout, memory and oracle numbers, the
@@ -1356,15 +1659,232 @@ theorem castV_bytes4 (l : Layout) (m : Mem) (ch : Nat → Nat) :
       (.int 32) ch = .ok (.bits 32 0x04030201#32) :=
   (castV_join l m ch (n := 4) (w := 8) 0x04030201#32).trans rfl
 
+/-- A pointer result's block and offset, or what else the GEP or access gave, as a message. -/
+def ptrOrMsg : Except Fault Val → String
+  | .ok (.ptr p) => s!"ptr {p.block} {p.off}"
+  | .ok v => s!"{repr v}"
+  | .error e => err e
+
+/-- `getelementptr` and stores at the edges of the representation (`gepPtr`, `Layout.encode`),
+each with the result it must give. On a layout with 32-bit pointers and a block of 1 byte at
+address 16: every index zero gives the pointer back, an offset of `2 ^ 32` included (`inbounds`),
+and the access through it is refused as the direct one is; a nonzero index reduces the offset
+modulo the index width (offset `2 ^ 32 + 1` by `-1` is 0, the address LangRef's arithmetic gives),
+an `i64` index of `2 ^ 32`, whose value at the index width is 0, included (offset `2 ^ 32` to 0,
+the same address). An `i64` index of `2 ^ 32`
+loses its value at the index width: poison under `nusw` and under `nuw` on a pointer to no block
+(no address) as on the block's, and no poison without flags. A poison, `undef` or defined
+`<8 x i1>` is not stored, with the same fault; a poison `<4 x i8>` is. -/
+def gepStoreTests : Array String :=
+  let l32 : Layout := match Layout.parse "e-p:32:32" with
+    | .ok l => l
+    | .error _ => Kernels.vadd.prog.layout
+  let l64 := Kernels.vadd.prog.layout
+  let blk (sz : Nat) : Sem.Block :=
+    { space := 0, size := sz, live := true, readOnly := false, owner := Owner.all,
+      bytes := fun _ => .byte 7, addr := 16, gaddr := 16 }
+  let mem (sz : Nat) : Mem :=
+    { blocks := fun c => if c = 1 then some (blk sz) else Option.none, next := 2 }
+  let m := mem 1
+  let big : Int := 2 ^ 32
+  let want (name : String) (got want : String) : Array String :=
+    if got == want then #[] else #[s!"{name}: {got}, not {want}"]
+  let gep (fl : GepFlags) (src : Ty) (p : Ptr) (idx : List Val) := gepPtr l32 m fl src 0 p idx
+  let loadAt (p : Ptr) : String :=
+    match m.load l32 default 0 (.int 8) p (some 1) with
+    | .ok v => s!"{repr v}"
+    | .error e => err e
+  let storeOf (t : Ty) (v : Val) : String :=
+    match (mem 8).store l64 default 0 t v ⟨1, 0⟩ (some 1) with
+    | .ok _ => "stored"
+    | .error e => err e
+  let notType := err (.unsupported "store of a value not of the type")
+  want "all-zero inbounds GEP of offset 2^32" (ptrOrMsg (gep { inbounds := true } (.int 8)
+    ⟨1, big⟩ [.bits 32 0])) s!"ptr 1 {big}" ++
+  want "all-zero GEP, two indices" (ptrOrMsg (gep { inbounds := true } (.arr 4 (.int 8))
+    ⟨1, big⟩ [.bits 32 0, .bits 32 0])) s!"ptr 1 {big}" ++
+  want "i64 index of 2^32, no flags" (ptrOrMsg (gep {} (.int 8) ⟨1, big⟩
+    [.bits 64 (BitVec.ofNat 64 (2 ^ 32))])) "ptr 1 0" ++
+  want "access at offset 2^32 after the GEP" (loadAt ⟨1, big⟩)
+    (err (.ub "access out of bounds")) ++
+  want "nonzero GEP from offset 2^32 + 1" (ptrOrMsg (gep {} (.int 8) ⟨1, big + 1⟩
+    [.bits 32 (BitVec.ofInt 32 (-1))])) "ptr 1 0" ++
+  want "nonzero inbounds GEP from offset 2^32 + 1" (ptrOrMsg (gep { inbounds := true } (.int 8)
+    ⟨1, big + 1⟩ [.bits 32 (BitVec.ofInt 32 (-1))])) (repr Val.poison).pretty ++
+  want "lossy nusw index, no address" (ptrOrMsg (gep { nusw := true } (.int 8) ⟨5, 0⟩
+    [.bits 64 (BitVec.ofNat 64 (2 ^ 32))])) (repr Val.poison).pretty ++
+  want "lossy nuw index, no address" (ptrOrMsg (gep { nuw := true } (.int 8) ⟨5, 0⟩
+    [.bits 64 (BitVec.ofNat 64 (2 ^ 32))])) (repr Val.poison).pretty ++
+  want "lossy nusw index, an address" (ptrOrMsg (gep { nusw := true } (.int 8) ⟨1, 0⟩
+    [.bits 64 (BitVec.ofNat 64 (2 ^ 32))])) (repr Val.poison).pretty ++
+  want "lossy index, no flags, no address" (ptrOrMsg (gep {} (.int 8) ⟨5, 0⟩
+    [.bits 64 (BitVec.ofNat 64 (2 ^ 32 + 3))])) "ptr 5 3" ++
+  want "nusw index 1, no address (control)" (ptrOrMsg (gep { nusw := true } (.int 8) ⟨5, 0⟩
+    [.bits 64 1])) (err (.unsupported "address of a pointer to no block")) ++
+  want "store poison <8 x i1>" (storeOf (.vec 8 (.int 1)) .poison) notType ++
+  want "store undef <8 x i1>" (storeOf (.vec 8 (.int 1)) .undef) notType ++
+  want "store defined <8 x i1>" (storeOf (.vec 8 (.int 1))
+    (.vec (List.replicate 8 (.bits 1 0)))) notType ++
+  want "store poison [2 x <8 x i1>]" (storeOf (.arr 2 (.vec 8 (.int 1))) .poison) notType ++
+  want "store poison <4 x i8> (control)" (storeOf (.vec 4 (.int 8)) .poison) "stored"
+
+#guard gepStoreTests.isEmpty
+
+/-- The start of a function against the module of kernel text `src`, on the buffer of
+`startText` as its argument: the function of text `fsrc` named `name`, or `src`'s kernel. -/
+def startIn (src : String) (fsrc : Option String) (name : String) :
+    Except String (List Val) := do
+  let prog ← importBytes src.toUTF8
+  let fn ← match fsrc with
+    | some f =>
+      let other ← importBytes f.toUTF8
+      match other.module.funcs.find? (·.name == name) with
+      | some fn => pure fn
+      | none => throw "no function"
+    | none => match prog.module.funcs.find? (·.name == name) with
+      | some fn => pure fn
+      | none => throw "no function"
+  let (m, c) := ({} : Mem).alloc prog.layout 1 64 16 true false .all 0x100 0x100
+  let _ ← (Grid.start prog fn (launch2 1 1 1 1) [.ptr ⟨c, 0⟩] m (fun _ => 0)
+    fun _ _ => 0).mapError err
+  return []
+
+/-- The start runs a function its module defines (`Module.defines`, in `Func.check`): a kernel of
+another module, with `"target-cpu"="sm_80"`, is refused against an `sm_90` module, and so is
+one of another module with an `alloca [2147483648 x i8]`; the module's own kernel starts. -/
+def startModuleTests : Array String :=
+  let host := "define ptx_kernel void @k(ptr %0) #0 {\n  ret void\n}\n\
+    attributes #0 = { \"target-cpu\"=\"sm_90\" }\n"
+  let sm80 := "define ptx_kernel void @k80(ptr %0) #0 {\n  ret void\n}\n\
+    attributes #0 = { \"target-cpu\"=\"sm_80\" }\n"
+  let huge := "define ptx_kernel void @big(ptr %0) {\n\
+      %2 = alloca [2147483648 x i8], align 1\n\
+      ret void\n\
+    }\n"
+  let notDefined (n : String) := s!"@{n}, which the module does not define"
+  checkFault "a kernel of an sm_80 module" (notDefined "k80") (startIn host (some sm80) "k80") ++
+  checkFault "a kernel with a 2^31-byte alloca" (notDefined "big")
+    (startIn host (some huge) "big") ++
+  checkWords "the module's own kernel (control)" [] (startIn host none "k")
+
+#guard startModuleTests.isEmpty
+
+/-- The result `got` named `name` is `want`, or one failure that says what it is. -/
+def want (name got want : String) : Array String :=
+  if got == want then #[] else #[s!"{name}: {got}, not {want}"]
+
+/-- Accesses at address 0 of the generic space (LangRef, "Pointer Type": "The default address
+space is number zero"; address 0 there is the null pointer, which no object has), each with the
+result it must give, on blocks of one byte (or two) of value 7: a load through a pointer of space
+0 from a block at generic address 0 is undefined behavior (`Mem.check`), the same block at
+generic address 1 gives its byte, a block of 2 bytes at `2 ^ 64 - 1` whose offset 1 wraps to
+address 0 is undefined behavior there, and a block of space 3 at its own address 0 gives its byte
+through a pointer of space 3. An `alloca` at the choice 0 gets the address of its alignment
+(`place`: the generic address 4 for `i32`), and a kernel that stores 5 there, loads it back and
+stores it to its buffer, run with every choice 0, writes 5. -/
+def nullTests : Array String :=
+  let l := Kernels.vadd.prog.layout
+  let blk (sp sz ad gad : Nat) : Sem.Block :=
+    { space := sp, size := sz, live := true, readOnly := false, owner := Owner.all,
+      bytes := fun _ => .byte 7, addr := ad, gaddr := gad }
+  let load (b : Sem.Block) (a : Nat) (o : Int) : String :=
+    let m : Mem := { blocks := fun c => if c = 1 then some b else Option.none, next := 2 }
+    match m.load l default a (.int 8) ⟨1, o⟩ (some 1) with
+    | .ok v => s!"{repr v}"
+    | .error e => err e
+  let null := err (.ub "access at address 0 of address space 0 (LangRef, \"Pointer Type\")")
+  let byte := s!"{repr (Val.bits 8 7)}"
+  let src := "define ptx_kernel void @k(ptr %0) {\n  %p = alloca i32, align 4\n\
+    store i32 5, ptr %p, align 4\n  %v = load i32, ptr %p, align 4\n\
+    store i32 %v, ptr %0, align 4\n  ret void\n}\n"
+  want "a load at generic address 0" (load (blk 0 1 0 0) 0 0) null ++
+  want "a load at generic address 1 (control)" (load (blk 0 1 1 1) 0 0) byte ++
+  want "a load whose address wraps to 0" (load (blk 0 2 (2 ^ 64 - 1) (2 ^ 64 - 1)) 0 1) null ++
+  want "a load of space 3 at its address 0 (control)" (load (blk 3 1 0 16) 3 0) byte ++
+  want "the generic address of an i32 alloca at choice 0"
+    s!"{place (l.ptr 0).1 4 4 true 0 * 4 % 2 ^ (l.ptr 0).1}" "4" ++
+  checkWords "a kernel's alloca at choice 0" [5] (runText src 1 (fun b => [b]) (n := 1))
+
+#guard nullTests.isEmpty
+
+/-- The struct index of a `getelementptr` that its conversion would make 0, and the checks of
+`nusw` and `nuw` that read no address, each with the result it must give. At 8-bit pointers, on
+a block of 16 bytes at address 16 whose byte `i` is `40 + i`: the `inbounds` index `0, i32 256`
+into `{ i8, [0 x i8] × 255, i8 }` selects field 256 at offset 1 (the all-zero test reads the
+indices' own values, and `i32 256` is not 0), and the load there gives byte 41. At 32-bit
+pointers, on a pointer to no block, an `i32` index of `2 ^ 30` into `i32` (offset `2 ^ 32`, outside
+the index width) is poison under `nusw` and under `nuw`, and without flags reduces to offset 0. -/
+def gepZeroTests : Array String :=
+  let layout (s : String) : Layout := match Layout.parse s with
+    | .ok l => l
+    | .error _ => Kernels.vadd.prog.layout
+  let l8 := layout "e-p:8:8"
+  let l32 := layout "e-p:32:32"
+  let b1 : Sem.Block :=
+    { space := 0, size := 16, live := true, readOnly := false, owner := Owner.all,
+      bytes := fun i => .byte (BitVec.ofNat 8 (i + 40)), addr := 16, gaddr := 16 }
+  let m : Mem := { blocks := fun c => if c = 1 then some b1 else Option.none, next := 2 }
+  let st : Ty := .struct ((.int 8) :: List.replicate 255 (.arr 0 (.int 8)) ++ [.int 8])
+  let field := gepPtr l8 m { inbounds := true } st 0 ⟨1, 0⟩ [.bits 32 0, .bits 32 256]
+  let loaded := match field with
+    | .ok (.ptr p) => match m.load l8 default 0 (.int 8) p (some 1) with
+      | .ok v => s!"{repr v}"
+      | .error e => err e
+    | _ => "no pointer"
+  let big (fl : GepFlags) := ptrOrMsg (gepPtr l32 m fl (.int 32) 0 ⟨5, 0⟩ [.bits 32 (2 ^ 30)])
+  let poison := (repr Val.poison).pretty
+  want "field 256 of an all-zero-looking struct index" (ptrOrMsg field) "ptr 1 1" ++
+  want "the load of field 256" loaded s!"{repr (Val.bits 8 41)}" ++
+  want "nusw product outside the index width, no address" (big { nusw := true }) poison ++
+  want "nuw product outside the index width, no address" (big { nuw := true }) poison ++
+  want "the product without flags, no address (control)" (big {}) "ptr 5 0"
+
+#guard gepZeroTests.isEmpty
+
+/-- Stores of types with no size and the alignment 0, each with the result it must give: a
+`store` of `void` (poison) or of `label` (`undef`) is not stored (`Layout.encode` encodes no type
+with no size), an `i8` one is; the shared global `@g` of `i8` with `align 0` gets the alignment of
+`i8`, 1 (`Layout.alignOf`), and at every choice a generic address other than 0, the choice itself
+(choices 1, 2, 3, 4, after `place` keeps them); with `align 4`, the address is 4 times the
+choice. -/
+def alignTests : Array String :=
+  let l := Kernels.vadd.prog.layout
+  let b1 : Sem.Block :=
+    { space := 0, size := 8, live := true, readOnly := false, owner := Owner.all,
+      bytes := fun _ => .byte 7, addr := 16, gaddr := 16 }
+  let m : Mem := { blocks := fun c => if c = 1 then some b1 else Option.none, next := 2 }
+  let storeOf (t : Ty) (v : Val) : String :=
+    match m.store l default 0 t v ⟨1, 0⟩ (some 1) with
+    | .ok _ => "stored"
+    | .error e => err e
+  let notType := err (.unsupported "store of a value not of the type")
+  let gaddr (p : Program) (c : Nat) : Nat :=
+    match shared p.layout p.module.globals.toList 0 0 (fun _ => c + 1) {} with
+    | .ok (m, _) => ((m.blocks (m.next - 1)).map fun (x : Sem.Block) => x.gaddr).getD 0
+    | .error _ => 0
+  let gaddrs (al : String) : String :=
+    match importBytes (s!"@g = internal addrspace(3) global i8 undef, align {al}\n" ++
+        "define ptx_kernel void @k() {\n  ret void\n}\n").toUTF8 with
+    | .ok p => s!"{(List.range 4).map (gaddr p)}"
+    | .error e => e
+  want "store void poison" (storeOf .void .poison) notType ++
+  want "store label undef" (storeOf .label .undef) notType ++
+  want "store i8 (control)" (storeOf (.int 8) (.bits 8 1)) "stored" ++
+  want "the generic addresses of an align 0 i8 global" (gaddrs "0") "[1, 2, 3, 4]" ++
+  want "the generic addresses of an align 4 i8 global (control)" (gaddrs "4") "[4, 8, 12, 16]"
+
+#guard alignTests.isEmpty
+
 /-- The evaluator tests, on the imported programs of `MojoProof.Kernels`; returns the failures. -/
 def evalTests : IO (Array String) := do
   let fails := vaddTests Kernels.vadd.prog ++ matmulTests Kernels.matmul.prog
   IO.println "evaluator: vector_addition (2 oracles, written tiles and their twin, 2 faults), \
     tiled_matmul (2 oracles, the full launch and one block race-checked), rsqrt, 3 oracle \
-    counterexamples, 147 small kernels, 2 index steps, 2 corpus starts, the reduction's atomic \
-    and 2 twins"
+    counterexamples, 195 small kernels, 2 index steps, 16 index and store checks, 2 corpus \
+    starts, the reduction's atomic and 2 twins, 6 null accesses, 5 index checks, 5 store and \
+    alignment checks"
   return fails ++ rsqrtTests ++ oracleTests ++ textTests ++ paramAttrTests ++ intrinsicAttrTests ++
     startMemTests ++ callAttrTests ++ pendingTests ++ (← atomicTests) ++ (← launchTests) ++
-    accessTests
+    accessTests ++ gepStoreTests ++ startModuleTests ++ nullTests ++ gepZeroTests ++ alignTests
 
 end MojoProofTest

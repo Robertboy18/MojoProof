@@ -32,7 +32,7 @@ theorem load29 {V : Valuation} {vs : List (Except Fault Val)} {x y p : SVal} {q�
     (hq : V.mem.check gemv.prog.layout V.ctx.who 0 r (gemv.prog.layout.stored (.ptr 0))
       (some 8) = .ok rr) :
     (SNode.loadAfter 6 31 p [.store 6 29 x y]).eval V vs = .ok (.ptr q₉) :=
-  SNode.eval_loadAfter_elem (es := []) (xs := [q₉, q₈]) (n := 2) (k := 0) hF hP
+  SNode.eval_loadAfter_elem (es := []) (xs := [q₉, q₈]) (n := 2) (k := 0) (al := some 8) hF hP
     (Layout.Codec.ptr _ 0 (by decide)) rfl (by decide) (by rfl) (by rfl) hr hx hy hp rfl
     (by simp) rfl hq
 
@@ -47,7 +47,8 @@ theorem load33 {V : Valuation} {vs : List (Except Fault Val)} {x y p : SVal} {q�
     (hq : V.mem.check gemv.prog.layout V.ctx.who 0 q (gemv.prog.layout.stored (.ptr 0))
       (some 8) = .ok rr) :
     (SNode.loadAfter 6 35 p [.store 6 29 x y]).eval V vs = .ok (.ptr q₈) :=
-  SNode.eval_loadAfter_elem (es := []) (xs := [q₉, q₈]) (n := 2) (k := 1) hF hP
+  SNode.eval_loadAfter_elem (es := []) (xs := [q₉, q₈]) (n := 2) (k := 1) (al := some 8)
+    hF hP
     (Layout.Codec.ptr _ 0 (by decide)) rfl (by decide) (by rfl) (by rfl) hr hx hy hp hb
     (by rw [ho]; rfl) rfl hq
 

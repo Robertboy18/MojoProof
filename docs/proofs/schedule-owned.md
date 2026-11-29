@@ -291,8 +291,8 @@ in `exec` is kept anyway, because with it L1b needs no invariant.
 **Counterexample without the start's check (MojoProofTest/Eval.lean, `startMemTests`).** Two
 threads run `%a = alloca i32; %x = ptrtoint ptr %p to i64; ret void` with `%p = .ptr ⟨5, 0⟩`.
 Without the check, `next = 3` after the buffer (block 1) and the dynamic shared memory (block 2),
-and thread 1's `alloca` takes `3 + Nat.pair 1 0 = 5`. Thread 0 first: its `ptrtoint` is undefined
-behavior (pointer to no block). Thread 1 first: block 5 exists, and both threads run to the end. A
+and thread 1's `alloca` takes `3 + Nat.pair 1 0 = 5`. Thread 0 first: its `ptrtoint` is unsupported
+(the address of a pointer to no block). Thread 1 first: block 5 exists, and both threads run to the end. A
 step takes a faulting grid to one that does not fault, against `bad_step`. With the check, the
 caller's memory (the buffer as block 1, `next = 2`) names block 5 from `next` on through the
 argument, so the start (`Mem.checkClosed`) refuses the launch, in both orders; the test checks the

@@ -128,7 +128,7 @@ def frame0 (i out : Nat) : Frame :=
       else if r = local? "8" then some (.ptr ⟨2, 0⟩)
       else if r = local? "6" then some (.ptr ⟨out, 0⟩)
       else none,
-    fun _ => none, [], none⟩
+    fun _ => none, [], none, []⟩
 
 /-- **`hds` holds**: for every index `i < 4`, every obligation of block `%21`'s summary holds on
 the values of its table at `frame0 i 3`. -/
@@ -201,7 +201,7 @@ def frame4 (n : Nat) : Frame :=
       else if r = local? "2" then some (.ptr ⟨6, 0⟩)
       else if r = local? "3" then some (.bits 32 (BitVec.ofNat 32 n))
       else none,
-    fun _ => none, [], none⟩
+    fun _ => none, [], none, []⟩
 
 /-- **`hds` at the entry block**: for every thread index `i < 4`, every obligation of block
 `%4`'s summary, its three special-register calls included, holds on the values of its table at

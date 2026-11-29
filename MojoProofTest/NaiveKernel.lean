@@ -76,7 +76,7 @@ theorem pre12 (A : Tensor (Model FloatTy.float.fmt) [1, 768])
       768 50257 A B :=
   Mat.pre_mem (Layout.Codec.float _ .float) (fun _ => trivial) 4 A B ⟨by decide, hK, hK⟩
     (by decide) (fun i => i.val + 1) (fun i => i.val + 1) (by decide +kernel) (by decide +kernel)
-    rfl
+    (by decide +kernel) rfl
 
 /-- **`correct` at a concrete memory with two threads in bounds**: for every `A` (`1 × 768`),
 `B` (`2 × 768`) and oracles `ω`, `naive` on `L12` at `m = 1`, `n = 2`, `K = 768` and `mem12 A B`

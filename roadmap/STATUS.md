@@ -19,7 +19,7 @@ roadmap/README.md describes the cards and the levels.
 |---|---|---|
 | L0 | card written | the card, with every check passing |
 | L1 | imported, and the evaluator agrees with a GPU run: a conformance test of the evaluator against the GPU on the recorded inputs, not a proof | a tracked record of a GPU run of the corpus kernel that agrees (a file of this repository) |
-| L2 | memory safety and race freedom for every valid launch of the shape the theorem states | a Kernel.Sound theorem (declaration name); the launches its premises admit are listed per card |
+| L2 | memory safety and race freedom for every valid launch of the shape the theorem states | a Kernel.Sound theorem (declaration name) with a witness whose observed run passes the address check (roadmap/llvm-ir/witnesses.tsv, check apart); the launches its premises admit and the witnesses are listed per card |
 | L3 | the outputs are the TorchLean operation's, under the theorem's premises | a theorem equating the output with the TorchLean operation (declaration name); its launch shape, and whether it needs a finite output and gives the real value rounded, are listed per card |
 | L4 | an IEEE bound, or bit-exact | a theorem bounding the error, or giving the exact bits (declaration name); its premises are listed per card as for L3 |
 
@@ -29,9 +29,9 @@ roadmap/README.md describes the cards and the levels.
 |---|---|---|---|---|---|---|
 | [Floats](floats/README.md) | 7 | 0 | 4 | 0 | 3 | 0 |
 | [The GPU model](gpu-model/README.md) | 9 | 0 | 8 | 0 | 1 | 0 |
-| [Kernels](kernels/README.md) | 13 | 9 | 0 | 0 | 0 | 4 |
+| [Kernels](kernels/README.md) | 13 | 9 | 1 | 0 | 0 | 3 |
 | [Layout laws](layout/README.md) | 15 | 0 | 15 | 0 | 0 | 0 |
-| [LLVM IR constructs](llvm-ir/README.md) | 64 | 8 | 36 | 0 | 20 | 0 |
+| [LLVM IR constructs](llvm-ir/README.md) | 64 | 8 | 36 | 3 | 17 | 0 |
 | [std.math functions the corpus kernels call](std-math/README.md) | 3 | 0 | 3 | 0 | 0 | 0 |
 
 Records of GPU runs the cards cite: 4.
@@ -76,15 +76,15 @@ Records of GPU runs the cards cite: 4.
 | [layernorm](kernels/cards/layernorm.md): layer_norm_gpu, the 34 row-wise layer norm specializations (TorchLean.Tensor.layerNorm) | kernel | L0 | - | - | L1 needs a recorded GPU run (a conformance test, not a proof) | 34 |
 | [layout-mma](kernels/cards/layout-mma.md): the layout tensor-core tests, mma_layout_tc, matmul_naive and c_fragment_kernel (TorchLean.Tensor.matmul) | kernel | L0 | - | - | L1 needs a recorded GPU run (a conformance test, not a proof) | 13 |
 | [multistage-gemm](kernels/cards/multistage-gemm.md): multistage_gemm, the tiled tensor-core GEMM with asynchronous copies (TorchLean.Tensor.matmul) | kernel | L0 | - | - | L1 needs a recorded GPU run (a conformance test, not a proof) | 24 |
-| [naive-matmul](kernels/cards/naive-matmul.md): matmul_kernel_naive, one thread per output cell of C = A B (TorchLean.Tensor.matmul) | kernel | L4 | - | L2: valid launches with block and grid of side 1 in z; L3: valid launches with block and grid of side 1 in z, NaiveKernel.matmul_nanEq only for a thread whose oracle fuses no round (no oracle number 2 modulo 3); L4: valid launches with block and grid of side 1 in z, where the output is finite | top level | 24 |
+| [naive-matmul](kernels/cards/naive-matmul.md): matmul_kernel_naive, one thread per output cell of C = A B (TorchLean.Tensor.matmul) | kernel | L1 | - | - | L2 needs a Kernel.Sound theorem with a witness that passes the address check | 24 |
 | [reduction](kernels/cards/reduction.md): sum_kernel, a block sum in shared memory with one atomic add per block (TorchLean.Tensor.sum) | kernel | L0 | - | - | L1 needs a recorded GPU run (a conformance test, not a proof) | 1 |
 | [rms-norm](kernels/cards/rms-norm.md): rms_norm_gpu, root mean square normalization (TorchLean.Tensor.rmsNorm) | kernel | L0 | - | - | L1 needs a recorded GPU run (a conformance test, not a proof) | 0 |
 | [softmax](kernels/cards/softmax.md): softmax_kernel, the row-wise softmax (TorchLean.Tensor.softmax) | kernel | L0 | - | - | L1 needs a recorded GPU run (a conformance test, not a proof) | 0 |
 | [split-k-reduce](kernels/cards/split-k-reduce.md): matmul split-k reduce, the sum of the partial products of a split GEMM (TorchLean.Tensor.sum) | kernel | L0 | - | - | L1 needs a recorded GPU run (a conformance test, not a proof) | 12 |
 | [tiled-matmul](kernels/cards/tiled-matmul.md): tiled_matmul_kernel, a matmul by shared-memory tiles (TorchLean.Tensor.matmul) | kernel | L0 | - | - | L1 needs a recorded GPU run (a conformance test, not a proof) | 1 |
-| [vadd](kernels/cards/vadd.md): vector_addition, the elementwise sum of two float32 vectors (TorchLean.Tensor.add) | kernel | L4 | - | L2: valid one-dimensional launches (block and grid of side 1 in y and z); L3, L4: valid one-dimensional launches (block and grid of side 1 in y and z), where the output is finite and is the exact real result rounded to the format | top level | 1 |
-| [vmul](kernels/cards/vmul.md): vector_multiply, the elementwise product of two float32 vectors (TorchLean.Tensor.mul) | kernel | L4 | - | L2: valid one-dimensional launches (block and grid of side 1 in y and z); L3, L4: valid one-dimensional launches (block and grid of side 1 in y and z), where the output is finite and is the exact real result rounded to the format | top level | 1 |
-| [vsub](kernels/cards/vsub.md): vector_subtraction, the tutorial's elementwise difference of two float32 vectors (TorchLean.Tensor.sub) | kernel | L4 | - | L2: valid one-dimensional launches (block and grid of side 1 in y and z); L3, L4: valid one-dimensional launches (block and grid of side 1 in y and z), where the output is finite and is the exact real result rounded to the format | top level | 1 |
+| [vadd](kernels/cards/vadd.md): vector_addition, the elementwise sum of two float32 vectors (TorchLean.Tensor.add) | kernel | L4 | - | L2: valid one-dimensional launches (block and grid of side 1 in y and z); witnessed with the address check by ElemSep.vadd_sep; L3, L4: valid one-dimensional launches (block and grid of side 1 in y and z), where the output is finite and is the exact real result rounded to the format | top level | 1 |
+| [vmul](kernels/cards/vmul.md): vector_multiply, the elementwise product of two float32 vectors (TorchLean.Tensor.mul) | kernel | L4 | - | L2: valid one-dimensional launches (block and grid of side 1 in y and z); witnessed with the address check by ElemSep.vmul_sep; L3, L4: valid one-dimensional launches (block and grid of side 1 in y and z), where the output is finite and is the exact real result rounded to the format | top level | 1 |
+| [vsub](kernels/cards/vsub.md): vector_subtraction, the tutorial's elementwise difference of two float32 vectors (TorchLean.Tensor.sub) | kernel | L4 | - | L2: valid one-dimensional launches (block and grid of side 1 in y and z); witnessed with the address check by ElemSep.vsub_sep; L3, L4: valid one-dimensional launches (block and grid of side 1 in y and z), where the output is finite and is the exact real result rounded to the format | top level | 1 |
 
 ## Layout laws
 
@@ -140,10 +140,10 @@ Records of GPU runs the cards cite: 4.
 | [inst-lshr](llvm-ir/cards/inst-lshr.md): The `lshr` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
 | [inst-mul](llvm-ir/cards/inst-mul.md): The `mul` instruction | construct | L3 | - | - | top level | 5 |
 | [inst-or](llvm-ir/cards/inst-or.md): The `or` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-phi](llvm-ir/cards/inst-phi.md): The `phi` instruction | construct | L3 | - | - | top level | 5 |
+| [inst-phi](llvm-ir/cards/inst-phi.md): The `phi` instruction | construct | L2 | - | - | L3 needs a proved kernel that uses it | 5 |
 | [inst-ptrtoint](llvm-ir/cards/inst-ptrtoint.md): The `ptrtoint` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
 | [inst-sdiv](llvm-ir/cards/inst-sdiv.md): The `sdiv` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-select](llvm-ir/cards/inst-select.md): The `select` instruction | construct | L3 | - | - | top level | 5 |
+| [inst-select](llvm-ir/cards/inst-select.md): The `select` instruction | construct | L2 | - | - | L3 needs a proved kernel that uses it | 5 |
 | [inst-sext](llvm-ir/cards/inst-sext.md): The `sext` instruction | construct | L3 | - | - | top level | 5 |
 | [inst-shl](llvm-ir/cards/inst-shl.md): The `shl` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
 | [inst-shufflevector](llvm-ir/cards/inst-shufflevector.md): The `shufflevector` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
@@ -165,7 +165,7 @@ Records of GPU runs the cards cite: 4.
 | [intrinsic-laneid](llvm-ir/cards/intrinsic-laneid.md): The intrinsic family `Intrinsic.laneid` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
 | [intrinsic-ldmatrix](llvm-ir/cards/intrinsic-ldmatrix.md): The intrinsic family `Intrinsic.ldmatrix` | construct | L0 | - | - | L1 needs a Lean model | 5 |
 | [intrinsic-lifetime](llvm-ir/cards/intrinsic-lifetime.md): The intrinsic family `Intrinsic.lifetime` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [intrinsic-minmax](llvm-ir/cards/intrinsic-minmax.md): The intrinsic family `Intrinsic.minmax` | construct | L3 | - | - | top level | 5 |
+| [intrinsic-minmax](llvm-ir/cards/intrinsic-minmax.md): The intrinsic family `Intrinsic.minmax` | construct | L2 | - | - | L3 needs a proved kernel that uses it | 5 |
 | [intrinsic-mma](llvm-ir/cards/intrinsic-mma.md): The intrinsic family `Intrinsic.mma` | construct | L0 | - | - | L1 needs a Lean model | 5 |
 | [intrinsic-reduceand](llvm-ir/cards/intrinsic-reduceand.md): The intrinsic family `Intrinsic.reduceAnd` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
 | [intrinsic-rsqrtapprox](llvm-ir/cards/intrinsic-rsqrtapprox.md): The intrinsic family `Intrinsic.rsqrtApprox` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |

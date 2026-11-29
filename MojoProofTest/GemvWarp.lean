@@ -136,8 +136,8 @@ theorem start_eq {x : Cfg} (h : (start x).toBool = true) : start x = .ok (g0 x, 
   | error => rw [hs] at h; cases h
   | ok r => rfl
 
-/-- The frame at statement 0 of `%6` with no register, product or `alloca` block. -/
-def fr : Frame := ⟨gemv.fn_0, 6, 0, fun _ => none, fun _ => none, [], none⟩
+/-- The frame at statement 0 of `%6` with no register, product, `alloca` block or caller. -/
+def fr : Frame := ⟨gemv.fn_0, 6, 0, fun _ => none, fun _ => none, [], none, []⟩
 
 /-- Thread `n`'s frame at the start (`fr` if it has none). -/
 def f0 (x : Cfg) (n : Nat) : Frame := (Grid.thread (g0 x) n).frames.headD fr

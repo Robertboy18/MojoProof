@@ -517,7 +517,10 @@ theorem encode_namesIn (l : Layout) : ∀ (t : Ty) {v : Val} {bs : List MemByte}
       split at h
       · exact encodeAll_namesIn (fun _ _ => encode_namesIn l t) h hv p j hp
       · cases h
-    case poison | undef => simp [Layout.encode] at h; subst h; simp at hp
+    case poison | undef =>
+      simp only [Layout.encode] at h
+      split at h <;> simp only [Option.some.injEq, reduceCtorEq] at h
+      subst h; simp at hp
     all_goals simp [Layout.encode] at h
   | .arr n t, v, bs, h, hv, p, j, hp => by
     cases v
@@ -526,7 +529,10 @@ theorem encode_namesIn (l : Layout) : ∀ (t : Ty) {v : Val} {bs : List MemByte}
       split at h
       · exact encodeAll_namesIn (fun _ _ => encode_namesIn l t) h hv p j hp
       · cases h
-    case poison | undef => simp [Layout.encode] at h; subst h; simp at hp
+    case poison | undef =>
+      simp only [Layout.encode] at h
+      split at h <;> simp only [Option.some.injEq, reduceCtorEq] at h
+      subst h; simp at hp
     all_goals simp [Layout.encode] at h
   | .struct fs, v, bs, h, hv, p, j, hp => by
     cases v
@@ -535,7 +541,10 @@ theorem encode_namesIn (l : Layout) : ∀ (t : Ty) {v : Val} {bs : List MemByte}
       obtain ⟨b, hb, rfl⟩ := h
       simp only [List.mem_append, List.mem_replicate, reduceCtorEq, and_false, or_false] at hp
       exact encodeFields_namesIn (fun t _ _ _ => encode_namesIn l t) hb hv p j hp
-    case poison | undef => simp [Layout.encode] at h; subst h; simp at hp
+    case poison | undef =>
+      simp only [Layout.encode] at h
+      split at h <;> simp only [Option.some.injEq, reduceCtorEq] at h
+      subst h; simp at hp
     all_goals simp [Layout.encode] at h
   | .int w, v, bs, h, _, p, j, hp | .fp w, v, bs, h, _, p, j, hp => by
     cases v
@@ -546,7 +555,10 @@ theorem encode_namesIn (l : Layout) : ∀ (t : Ty) {v : Val} {bs : List MemByte}
         subst h
         simp [leBytes] at hp
       · cases h
-    case poison | undef => simp [Layout.encode] at h; subst h; simp at hp
+    case poison | undef =>
+      simp only [Layout.encode] at h
+      split at h <;> simp only [Option.some.injEq, reduceCtorEq] at h
+      subst h; simp at hp
     all_goals simp [Layout.encode] at h
   | .ptr a, v, bs, h, hv, p, j, hp => by
     cases v
@@ -556,11 +568,15 @@ theorem encode_namesIn (l : Layout) : ∀ (t : Ty) {v : Val} {bs : List MemByte}
       obtain ⟨i, -, he⟩ := List.mem_map.1 hp
       cases he
       exact hv
-    case poison | undef => simp [Layout.encode] at h; subst h; simp at hp
+    case poison | undef =>
+      simp only [Layout.encode] at h
+      split at h <;> simp only [Option.some.injEq, reduceCtorEq] at h
+      subst h; simp at hp
     all_goals simp [Layout.encode] at h
   | .void, v, bs, h, _, p, j, hp | .label, v, bs, h, _, p, j, hp
   | .metadata, v, bs, h, _, p, j, hp => by
-    cases v <;> simp [Layout.encode] at h <;> (subst h; simp at hp)
+    cases v <;> simp only [Layout.encode, reduceCtorEq] at h <;> split at h <;>
+      simp only [Option.some.injEq, reduceCtorEq] at h <;> (subst h; simp at hp)
 
 /-- A check of an access of `n` bytes that succeeds gives a block and an offset `o` with
 `o + n` at most the block's size. -/

@@ -563,18 +563,20 @@ theorem Mem.holds_set {m : Mem} {b b' : Nat} (blk' : Block) (hb : b ≠ b')
   obtain ⟨blk, hm, hh⟩ := h
   exact ⟨blk, by simp [Mem.set, hb, hm], hh⟩
 
-/-- An access of `n` bytes at `p` passes `Mem.check`, giving the block and the offset, when the
-block exists, is live, admits the accessor, the bytes lie in it, and its address is a multiple of
-the alignment `al` if there is one. -/
+/-- An access of `n` bytes at `p` through a pointer of space `a` passes `Mem.check`, giving the
+block and the offset, when the block exists, is live, admits the accessor, the bytes lie in it,
+its address `ad` is not 0 when `a = 0`, and `ad` is a multiple of the alignment `al` if there is
+one. -/
 theorem Mem.check_ok {m : Mem} {w : Who} {a n ad : Nat} {p : Ptr} {al : Option Nat}
     {blk : Block} (hb : m.blocks p.block = some blk) (hl : blk.live = true)
     (hw : blk.owner.admits w = true) (h0 : 0 ≤ p.off) (hn : p.off + n ≤ blk.size)
-    (ha : m.addr l a p = .ok ad) (hal : ∀ k ∈ al, ad % k = 0) :
+    (ha : m.addr l a p = .ok ad) (hz : a ≠ 0 ∨ ad ≠ 0) (hal : ∀ k ∈ al, ad % k = 0) :
     m.check l w a p n al = .ok (blk, p.off.toNat) := by
   cases al with
-  | none => simp [check, block, hb, hl, hw, h0, hn, ha, bind, Except.bind, pure, Except.pure]
+  | none => simp [check, block, hb, hl, hw, h0, hn, ha, hz, bind, Except.bind, pure, Except.pure]
   | some k =>
-    simp [check, block, hb, hl, hw, h0, hn, ha, hal k rfl, bind, Except.bind, pure, Except.pure]
+    simp [check, block, hb, hl, hw, h0, hn, ha, hz, hal k rfl, bind, Except.bind, pure,
+      Except.pure]
 
 /-- A load of type `t` whose check passes gives the value its `l.stored t` bytes decode to. -/
 theorem Mem.load_of_check {m : Mem} {w : Who} {a : Nat} {p : Ptr} {al : Option Nat}
@@ -589,14 +591,15 @@ theorem Mem.write_of_check {m : Mem} {w : Who} {a : Nat} {p : Ptr} {al : Option 
   simp [write, hc, hr, bind, Except.bind, pure, Except.pure]
 
 /-- Lookup: a load of type `t` from element `i` of a block that holds `x` returns `enc (x i)`,
-when the block is live, its owner admits the thread and the address is aligned. -/
+when the block is live, its owner admits the thread and the address is aligned and, through a
+pointer of space 0, not 0. -/
 theorem Mem.load_holds {m : Mem} {b : Nat} {blk : Block} (hb : m.blocks b = some blk)
     (h : blk.Holds l t enc off x) (hl : blk.live = true) {w : Who}
     (hw : blk.owner.admits w = true) (i : Shape.Coord s) {a ad : Nat} {al : Option Nat}
-    (ha : m.addr l a ⟨b, off i⟩ = .ok ad) (hal : ∀ k ∈ al, ad % k = 0) :
+    (ha : m.addr l a ⟨b, off i⟩ = .ok ad) (hz : a ≠ 0 ∨ ad ≠ 0) (hal : ∀ k ∈ al, ad % k = 0) :
     m.load l w a t ⟨b, off i⟩ al = .ok (enc (x i)) := by
   have hc := Mem.check_ok (n := l.stored t) hb hl hw (by simp)
-    (by show ((off i : Nat) : Int) + _ ≤ _; exact_mod_cast (h i).1) ha hal
+    (by show ((off i : Nat) : Int) + _ ≤ _; exact_mod_cast (h i).1) ha hz hal
   exact Mem.load_of_check hc (by simpa using (h i).2)
 
 /-- The `n` bytes at offset `o` of a block made from `init` are `init`'s slice there, when they lie

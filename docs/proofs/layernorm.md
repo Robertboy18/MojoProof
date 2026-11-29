@@ -330,6 +330,12 @@ left.
   those block sizes are about the family's function `lnFam.fn B` in a context of `ln.prog`, the
   bs128 file's program. At 128 the family's function is the file's.
 * The whole launch, with every thread at once (this is one thread's run).
+* That a launch reaches the frames these theorems start at. `runB`, `run_entryB` and the bs128
+  theorems are about a supplied thread state and frame (at `%469` with `LnHead`, or at `%453`'s
+  branch with its registers), not a reachable launch: the kernel's `byval` argument (:9) has
+  padding (4 bytes after its `float` field; `Layout.dense` is false at it, and it has an `i1`
+  field), `launchArgs` refuses the copy of a type with padding, so `Grid.start` is unsupported
+  at every launch of these files and no run of the semantics reaches the loop.
 * That the kernel's `mu` and `rs` are the float library's Welford words, or close to the row's
   mean and to `1 / √(var + ε)`. The code that computes them is not run, so `lnVal_error`'s
   premises and the registers of `run_lnorm` and `run_torch` are not discharged.
@@ -368,9 +374,9 @@ The left-out premises are `run_entryB`'s, at `ln256.prog.layout`. Two routes:
   its program only through the layout. With it, the runs at `lnFam.fn B` in `ln.prog` transport
   to `ln256.fn_0` in `ln256.prog`. That layer is MojoProof/Sym/.
 
-What a step reads, and where the files differ. `step` (MojoProof/Sem/Thread.lean:567) reads the
-current block (:571), the program's layout (:434, :440), its intrinsics (:396, :504, :515) and
-its module, for callees by name and their attribute groups (:502, :516, :523, :579-580).
+What a step reads, and where the files differ. `step` (MojoProof/Sem/Thread.lean:742) reads the
+current block (:746), the program's layout (:606, :612), its intrinsics (:546, :679, :690) and
+its module, for callees by name and their attribute groups (:677, :691, :698, :754-755).
 Evaluated, `lnFam.fn 256` and `ln256.fn_0` (likewise at 64 and 1024) differ in 5 of their 60
 blocks, at labels 1, 73, 97, 451 and 455. The loop's blocks (labels 471, 473, 486, 487, 488, 499,
 500, 501 and 510) and the exit's target 38 are equal, and the entry edge's block 455

@@ -167,7 +167,8 @@ theorem exec_closed {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {e :
                 | exact Mem.load_namesIn hs.null hm ‹_›)
        · first
            | exact hm
-           | exact Mem.store_bytesIn ‹_› hm (ev _ _ _ ‹_›)
+           | exact Mem.store_bytesIn (by with_reducible assumption) hm
+               (ev _ _ _ (by with_reducible assumption))
            | (refine Mem.store_bytesIn ‹_› ?_ (rmw_namesIn ‹_› (Mem.load_namesIn hs.null hm ‹_›)
                 (ev _ _ _ ‹_›))
               exact hm))

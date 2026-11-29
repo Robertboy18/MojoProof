@@ -218,11 +218,12 @@ theorem SEff.apply_alloca_at {V : Valuation} {vs : List (Except Fault Val)} {M :
     {z a b : Nat} {lv : Bool} (hF : V.fn = F)
     (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) = some ⟨res, .alloca t x al, md⟩)
     (hc : SEff.count V vs cnt = .ok k) (hl : V.ctx.prog.layout = l) (hz : k * l.size t = z)
-    (ha : al.getD (l.align t) = a) (hlv : (!(res.any (lifetimeStarted V.ctx V.fn))) = lv)
+    (ha : l.alignOf al t = a) (hlv : (!(res.any (lifetimeStarted V.ctx V.fn))) = lv)
     (hb : V.mem.fresh V.ctx.who.thread (V.k + n) = b) (hM : M.blocks b = none) :
     (SEff.alloca lbl pc n cnt).apply V vs M = .ok (M.alloc l l.allocaSpace z a lv false
-      (.thread V.ctx.who.thread) (V.ctx.addr (Nat.pair (V.k + n) 0))
-      (V.ctx.addr (Nat.pair (V.k + n) 1)) (num := some b)).1 := by
+      (.thread V.ctx.who.thread)
+      (place (l.ptr l.allocaSpace).1 a z (l.allocaSpace == 0) (V.ctx.addr (Nat.pair (V.k + n) 0)))
+      (place (l.ptr 0).1 a z true (V.ctx.addr (Nat.pair (V.k + n) 1))) (num := some b)).1 := by
   subst hl hz ha hlv hb
   simp only [SEff.apply, Valuation.stmt_of_fn hF hs, hc, hM, Option.isSome_none,
     Bool.false_eq_true, ite_false]
@@ -421,13 +422,19 @@ macro "entry_obls" : tactic => `(tactic| (
 and block numbers `b7`, `b8`, `b9`: `m` with `b7` (16 bytes aligned to 8) and then `b8` and `b9`
 (4 bytes aligned to 4) allocated (`Mem.alloc`) at those numbers in space 0, not live (a
 `lifetime.start` follows each), writable and owned by thread `c.who.thread`, at the addresses
-`c.addr` gives at steps `k`, `k + 1` and `k + 2`. -/
+`place` makes (nonzero, as `exec`'s `alloca` does) of the choices `c.addr` gives at steps `k`,
+`k + 1` and `k + 2`. -/
 def slots (c : Ctx) (k : Nat) (m : Mem) (b7 b8 b9 : Nat) : Mem :=
-  (((m.alloc gemv.prog.layout 0 16 8 false false (.thread c.who.thread) (c.addr (Nat.pair k 0))
-    (c.addr (Nat.pair k 1)) (num := some b7)).1.alloc gemv.prog.layout 0 4 4 false false
-    (.thread c.who.thread) (c.addr (Nat.pair (k + 1) 0)) (c.addr (Nat.pair (k + 1) 1))
+  (((m.alloc gemv.prog.layout 0 16 8 false false (.thread c.who.thread)
+    (place (gemv.prog.layout.ptr 0).1 8 16 true (c.addr (Nat.pair k 0)))
+    (place (gemv.prog.layout.ptr 0).1 8 16 true (c.addr (Nat.pair k 1)))
+    (num := some b7)).1.alloc gemv.prog.layout 0 4 4 false false (.thread c.who.thread)
+    (place (gemv.prog.layout.ptr 0).1 4 4 true (c.addr (Nat.pair (k + 1) 0)))
+    (place (gemv.prog.layout.ptr 0).1 4 4 true (c.addr (Nat.pair (k + 1) 1)))
     (num := some b8)).1.alloc gemv.prog.layout 0 4 4 false false (.thread c.who.thread)
-    (c.addr (Nat.pair (k + 2) 0)) (c.addr (Nat.pair (k + 2) 1)) (num := some b9)).1
+    (place (gemv.prog.layout.ptr 0).1 4 4 true (c.addr (Nat.pair (k + 2) 0)))
+    (place (gemv.prog.layout.ptr 0).1 4 4 true (c.addr (Nat.pair (k + 2) 1)))
+    (num := some b9)).1
 
 /-- For every context, step, memory and block numbers: the three `alloca`s change only the three
 numbers (`Mem.SameOff.alloc`). -/
@@ -833,7 +840,7 @@ theorem entry (c : Ctx) (hcp : c.prog = gemv.prog) (L : Launch) (hL : L.Valid) (
       [.store 6 29 (.reg 27) (.reg 7)] = .ok S8 := fun _ =>
     (SEff.run_store_eq (a := 0) (t := .arr 2 (.ptr 0)) (al := some 8) hF8 hcp (by rfl)
       (SVal.eval_reg r27₈) (SVal.eval_reg r7₈)).trans hS8
-  obtain ⟨g7, hA7, hg7⟩ := Mem.slot_addr (l := gemv.prog.layout) I₈.1 lv7₈ hw (by decide)
+  obtain ⟨g7, hA7, hg7⟩ := Mem.slot_addr (l := gemv.prog.layout) I₈.1 lv7₈ z7 hw (by decide)
   obtain ⟨B7, hB7, -, hf7⟩ := Mem.slot_fits I₈.1
   obtain ⟨_, -, -, hq0⟩ := Mem.slot_check (l := gemv.prog.layout) (w := c.who) (o := 0)
     (n' := gemv.prog.layout.stored (.ptr 0)) (a' := 8) I₈.1 lv7₈ hw z7 (by decide)
@@ -884,7 +891,8 @@ theorem entry (c : Ctx) (hcp : c.prog = gemv.prog) (L : Launch) (hL : L.Valid) (
     vals_getElem?_eval rfl (SNode.eval_gep_at hF8 hcp (by rfl) rfl
       (SVal.eval_node_take (by decide) k0)
       (gep_buffer (K := 1) (w := 32) (src := .ptr 0) (a := 0) rfl
-        (Mem.slot_bufferIn I₈.1 lv7₈) (Or.inl rfl) ⟨B7, hB7, by rw [ite_eq_left rfl, hw]; exact hf7⟩
+        (Mem.slot_bufferIn I₈.1 lv7₈ z7) (Or.inl rfl)
+        ⟨B7, hB7, by rw [ite_eq_left rfl, hw]; exact hf7⟩
         (by rw [hw]; decide) (by decide) (by decide) (by decide)))
   have k6 : (vals (Valuation.entry c t₈.k m₈ fr₈) (gp_8.toSummary 9).nodes)[6]? =
       some (.ok (.ptr ⟨b8, 0⟩)) :=

@@ -344,8 +344,9 @@ theorem vadd4_reg6 {V : Valuation} (hf : V.fn = Kernels.vadd.fn_0)
       (.struct [.ptr 0, .struct [.struct [.struct []], .struct [.struct []]]])
       (.mk (.ptr 0) (.loc 2)) (some 8), []⟩ := by
     rw [Valuation.stmt, hf]; rfl
+  have ha : ∀ t, Kernels.vadd.prog.layout.alignOf (some 8) t = 8 := fun _ => rfl
   have h0 : SNode.eval V [] (.load 4 0 (.reg 2)) = .ok (.agg [.ptr ⟨out, 0⟩, tl]) := by
-    simp only [SNode.eval, SVal.eval, hs0, hr2, hP, bind, Except.bind, pure, Except.pure,
+    simp only [SNode.eval, SVal.eval, hs0, hr2, hP, bind, Except.bind, pure, Except.pure, ha,
       Sem.Val.addr?, Option.getD_some, hv2, List.any_nil, Bool.false_and, Bool.cond_false]
   have h1 : (vals V Kernels.vadd.b0.nodes)[1]? = some (.ok (.ptr ⟨out, 0⟩)) := by
     rw [vals_getElem?]

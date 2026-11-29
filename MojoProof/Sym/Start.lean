@@ -11,7 +11,8 @@ oracle.
   `allocNext_res` and `shared_res` are in MojoProof/Sem/Grid.lean, with their names, so that the
   semantics' own start results use them.
 * `launchArgs_res`: on a memory with `Mem.FreeAbove` the arguments of a thread (`launchArgs`)
-  are made when every `byval` copy can be placed and has no padding (`Func.byvalPlaced`), every
+  are made when every `byval` copy can be placed and has no padding, of a type the semantics
+  stores (`Func.byvalPlaced`, `Layout.encodes`), every
   `byval(T)` parameter's argument encodes as a `T` (`Layout.encode`) and every other
   parameter's attributes accept its argument on every memory (`withAttrs`).
 * `Grid.start_ok`: the launch starts when the kernel passes its check (`Func.check`), the
@@ -41,8 +42,9 @@ open MojoProof.LLVM MojoProof.Sem
 
 /-- **The arguments of a thread are made.** For every layout, memory with `Mem.FreeAbove`, thread
 number, kernel `fn`, argument values `args` and address choice: if every `byval` copy has a
-nonzero address LangRef's rules for allocated objects allow and its type has no padding
-(`Func.byvalPlaced`, for pointers of `w` bits in address space 0), the argument of every
+nonzero address LangRef's rules for allocated objects allow and its type has no padding and is
+one the semantics stores (`Func.byvalPlaced`, for pointers of `w` bits in address space 0), the
+argument of every
 parameter with an attribute
 `byval(T)` encodes as a `T` (`Layout.encode`), and the attributes of every parameter with no
 `byval` accept its argument on every memory (`withAttrs`), then `launchArgs` returns `.ok`, with
@@ -109,7 +111,8 @@ theorem launchArgs_res {l : Layout} {m : Mem} {n : Nat} {fn : Func} {args : List
   parameter accept its argument on every memory (`launchArgs`);
 * `fn` has a body (`Thread.start`);
 * every `byval` copy has a nonzero address LangRef's rules for allocated objects allow and its
-  type has no padding (`Func.byvalPlaced`, for pointers of `w` bits in address space 0;
+  type has no padding and is one the semantics stores (`Func.byvalPlaced`, for pointers of `w`
+  bits in address space 0;
   `launchArgs`). -/
 theorem Grid.start_ok {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     (ch : Nat → Nat) (oracle : Nat → Nat → Nat) (hf : fn.check prog.module = .ok ())
@@ -159,16 +162,21 @@ theorem Grid.start_ok {prog : Program} {fn : Func} {L : Launch} {args : List Val
 /-- **The start's threads, one by one.** For every program, kernel `fn`, launch, argument values,
 memory, address choice `ch` and oracle whose start gives grid `g`: `g` has
 `volume L.grid * volume L.block` threads, and every thread `k` of them runs at the start of `fn`
-(`Thread.start`) with the arguments `launchArgs` makes for thread `k` (from some memory, with
-thread `k`'s address choices), every block of the memory that `launchArgs` returns being, unchanged,
-a block of `g`'s memory. -/
+(`Thread.start`) with the arguments `launchArgs` makes for thread `k` (from some memory with a
+positive `next`, with thread `k`'s address choices), every block of the memory that `launchArgs`
+returns being, unchanged, a block of `g`'s memory. -/
 theorem Grid.start_args {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) :
     g.threads.size = volume L.grid * volume L.block ∧ ∀ k < g.threads.size,
-      ∃ m₁ m₂ as t, launchArgs prog.layout m₁ k fn args (fun i => ch (Nat.pair 0 (Nat.pair k i))) =
+      ∃ m₁ m₂ as t, 0 < m₁.next ∧
+        launchArgs prog.layout m₁ k fn args (fun i => ch (Nat.pair 0 (Nat.pair k i))) =
         .ok (m₂, as) ∧ Thread.start fn as = .ok t ∧ g.threads[k]? = some (.run t) ∧
         ∀ b x, m₂.blocks b = some x → g.mem.blocks b = some x := by
+  have hnext : ∀ {m m' : Mem} {space size align : Nat} {live readOnly : Bool} {owner : Owner}
+      {addr gaddr : Nat} {init : List MemByte} {d : Nat},
+      m.allocNext prog.layout space size align live readOnly owner addr gaddr init = .ok (m', d) →
+        0 < m.next → 0 < m'.next := fun hv _ => by rw [(Mem.allocNext_next hv).2]; omega
   unfold Grid.start at h
   simp only [bind, Except.bind] at h
   split at h
@@ -177,21 +185,33 @@ theorem Grid.start_args {prog : Program} {fn : Func} {L : Launch} {args : List V
   · cases h
   split at h
   · cases h
+  rename_i u hu
   split at h
   · cases h
+  rename_i v1 h1
+  have hp1 := foldlM_inv (P := fun r : Mem × List (List (String × Ptr)) => 0 < r.1.next)
+    (fun r k r' hs hr => by
+      simp only [pure, Except.pure] at hs
+      split at hs
+      · cases hs
+      · rename_i v hv
+        cases hs
+        exact shared_inv hnext hv hr) _ _ h1 (Mem.checkClosed_pos hu)
   split at h
   · cases h
   rename_i v2 h2
   cases h
   rw [List.range_eq_range'] at h2
-  have I := foldlM_range'_inv (P := fun i (r : Mem × Array Status) => r.2.size = i ∧ ∀ k < i,
-      ∃ m₁ m₂ as t, launchArgs prog.layout m₁ k fn args (fun j => ch (Nat.pair 0 (Nat.pair k j))) =
+  have I := foldlM_range'_inv (P := fun i (r : Mem × Array Status) => 0 < r.1.next ∧
+      r.2.size = i ∧ ∀ k < i,
+      ∃ m₁ m₂ as t, 0 < m₁.next ∧
+        launchArgs prog.layout m₁ k fn args (fun j => ch (Nat.pair 0 (Nat.pair k j))) =
         .ok (m₂, as) ∧ Thread.start fn as = .ok t ∧ r.2[k]? = some (.run t) ∧
         ∀ b x, m₂.blocks b = some x → r.1.blocks b = some x)
     (fun i r r' hs hr => by
       obtain ⟨m1, ts⟩ := r
-      obtain ⟨hsz, hr⟩ := hr
-      dsimp only at hsz hr
+      obtain ⟨hpos, hsz, hr⟩ := hr
+      dsimp only at hpos hsz hr
       simp only [pure, Except.pure] at hs
       split at hs
       · cases hs
@@ -200,23 +220,24 @@ theorem Grid.start_args {prog : Program} {fn : Func} {L : Launch} {args : List V
         · cases hs
         · rename_i t ht
           cases hs
-          refine ⟨by simp [hsz], fun k hk => ?_⟩
+          refine ⟨launchArgs_inv hnext hv hpos, by simp [hsz], fun k hk => ?_⟩
           by_cases hki : k < i
-          · obtain ⟨m₁, m₂, as, t', h1, h2, h3, h4⟩ := hr k hki
-            refine ⟨m₁, m₂, as, t', h1, h2, ?_, fun b x hb => launchArgs_blocks hv (h4 b x hb)⟩
+          · obtain ⟨m₁, m₂, as, t', h0, h1, h2, h3, h4⟩ := hr k hki
+            refine ⟨m₁, m₂, as, t', h0, h1, h2, ?_,
+              fun b x hb => launchArgs_blocks hv (h4 b x hb)⟩
             rw [Array.getElem?_push, ite_eq_right (by omega)]
             exact h3
           · obtain rfl : k = i := by omega
-            refine ⟨m1, v.1, v.2, t, hv, ht, ?_, fun _ _ hb => hb⟩
+            refine ⟨m1, v.1, v.2, t, hpos, hv, ht, ?_, fun _ _ hb => hb⟩
             rw [Array.getElem?_push, ite_eq_left hsz.symm])
-    _ 0 _ h2 ⟨rfl, fun k hk => absurd hk (Nat.not_lt_zero k)⟩
+    _ 0 _ h2 ⟨hp1, rfl, fun k hk => absurd hk (Nat.not_lt_zero k)⟩
   rw [Nat.zero_add] at I
-  refine ⟨I.1, fun k hk => ?_⟩
+  refine ⟨I.2.1, fun k hk => ?_⟩
   have hk' : k < volume L.grid * volume L.block := by
-    rw [← I.1]
+    rw [← I.2.1]
     exact hk
-  obtain ⟨m₁, m₂, as, t, h1, h2, h3, h4⟩ := I.2 k hk'
-  exact ⟨m₁, m₂, as, t, h1, h2, h3, fun b x hb => by simpa [Mem.compact_eq] using h4 b x hb⟩
+  obtain ⟨m₁, m₂, as, t, h0, h1, h2, h3, h4⟩ := I.2.2 k hk'
+  exact ⟨m₁, m₂, as, t, h0, h1, h2, h3, fun b x hb => by simpa [Mem.compact_eq] using h4 b x hb⟩
 
 /-- The type `T` of the first `byval(T)` attribute of parameter `p`, the one `launchArgs` reads;
 `none` if `p` has no `byval` attribute. -/
@@ -239,11 +260,14 @@ def byvalBlock (l : Layout) (n : Nat) (ch : Nat → Nat) (i : Nat) (t : Ty) (ro 
 
 /-- **Value `w` is what `launchArgs` makes in thread `n` for parameter `p` at position `i` from
 argument `v`**, in memory `m` with address choice `ch`: if `p` has the attribute `byval(T)`
-(`Param.byval?`), `w` points to offset 0 of a block of `m` that is `byvalBlock` of `v`'s
-encoding as a `T`; otherwise `w` is `v` under `p`'s attributes (`withAttrs`) on some memory. -/
+(`Param.byval?`), `w` points to offset 0 of a block of `m`, other than the null pointer's number
+0, that is `byvalBlock` of `v`'s encoding as a `T`, whose lowest nonzero aligned address is
+`placed` (as `Func.byvalPlaced` checks; so the block's address is nonzero, `place_placed`);
+otherwise `w` is `v` under `p`'s attributes (`withAttrs`) on some memory. -/
 def LaunchArg (l : Layout) (m : Mem) (n : Nat) (ch : Nat → Nat) (i : Nat) (p : Param)
     (v w : Val) : Prop :=
-  (∀ t, p.byval? = some t → ∃ b bs, w = .ptr ⟨b, 0⟩ ∧ l.encode t v = some bs ∧
+  (∀ t, p.byval? = some t → ∃ b bs, w = .ptr ⟨b, 0⟩ ∧ b ≠ 0 ∧
+      placed (l.ptr 0).1 (l.size t) true (l.align t % 2 ^ (l.ptr 0).1) ∧ l.encode t v = some bs ∧
       m.blocks b = some (byvalBlock l n ch i t (p.attrs.contains (.flag "readonly")) bs)) ∧
     (p.byval? = none → ∃ m', withAttrs l m' p.ty p.attrs v = .ok w)
 
@@ -252,8 +276,8 @@ theorem LaunchArg.mono {l : Layout} {m m' : Mem} {n : Nat} {ch : Nat → Nat} {i
     {p : Param} {v w : Val} (h : LaunchArg l m n ch i p v w)
     (hm : ∀ b x, m.blocks b = some x → m'.blocks b = some x) : LaunchArg l m' n ch i p v w :=
   ⟨fun t ht => by
-    obtain ⟨b, bs, h1, h2, h3⟩ := h.1 t ht
-    exact ⟨b, bs, h1, h2, hm _ _ h3⟩, h.2⟩
+    obtain ⟨b, bs, h1, h0, hp, h2, h3⟩ := h.1 t ht
+    exact ⟨b, bs, h1, h0, hp, h2, hm _ _ h3⟩, h.2⟩
 
 /-- **An invariant along a fold over a list with its indices.** For every step function `f` in
 `Except` and invariant `P` indexed by the position: if every step on entry `i` of `xs` from a
@@ -269,27 +293,33 @@ theorem foldlM_zipIdx_inv {α β ε : Type} {f : β → α × Nat → Except ε 
     simpa only [Nat.zero_add] using hP i a c c' ha) h hb
   rwa [List.length_zipIdx] at this
 
-/-- **The arguments `launchArgs` makes.** For every layout, memory, thread number `n`, kernel
-`fn`, argument values `args` and address choice `ch`: if `launchArgs` returns memory `m'` and
+/-- **The arguments `launchArgs` makes.** For every layout, memory with a positive `next`,
+thread number `n`, kernel `fn`, argument values `args` and address choice `ch`: if `launchArgs`
+returns memory `m'` and
 values `vs`, then there is one value per parameter with an argument, and the value at every
 position `i` with parameter `p` and argument `v` is what `launchArgs` makes for them in `m'`
 (`LaunchArg`: a pointer to the `byval` copy, a block of `m'`, or `v` under the attributes). -/
 theorem launchArgs_byval {l : Layout} {m m' : Mem} {n : Nat} {fn : Func} {args vs : List Val}
-    {ch : Nat → Nat} (h : launchArgs l m n fn args ch = .ok (m', vs)) :
+    {ch : Nat → Nat} (h : launchArgs l m n fn args ch = .ok (m', vs)) (h0 : 0 < m.next) :
     vs.length = (fn.params.zip args).length ∧ ∀ i p v w, fn.params[i]? = some p →
       args[i]? = some v → vs[i]? = some w → LaunchArg l m' n ch i p v w := by
   unfold launchArgs at h
   split at h
   swap
   · cases h
-  refine foldlM_zipIdx_inv (P := fun i (r : Mem × List Val) => r.2.length = i ∧
+  rename_i hg
+  suffices H : 0 < m'.next ∧ vs.length = (fn.params.zip args).length ∧ ∀ i p v w,
+      fn.params[i]? = some p → args[i]? = some v → vs[i]? = some w →
+        LaunchArg l m' n ch i p v w from
+    H.2
+  refine foldlM_zipIdx_inv (P := fun i (r : Mem × List Val) => 0 < r.1.next ∧ r.2.length = i ∧
       ∀ j p v w, fn.params[j]? = some p → args[j]? = some v → r.2[j]? = some w →
         LaunchArg l r.1 n ch j p v w) (fn.params.zip args)
-    (fun i pv r r' hpv hs hr => ?_) h ⟨rfl, fun _ _ _ _ _ _ hw => by simp at hw⟩
+    (fun i pv r r' hpv hs hr => ?_) h ⟨h0, rfl, fun _ _ _ _ _ _ hw => by simp at hw⟩
   obtain ⟨m1, acc⟩ := r
   obtain ⟨p, v⟩ := pv
-  obtain ⟨hlen, hr⟩ := hr
-  dsimp only at hlen hr
+  obtain ⟨hpos, hlen, hr⟩ := hr
+  dsimp only at hpos hlen hr
   obtain ⟨hp, hv⟩ := List.getElem?_zip_eq_some.1 hpv
   dsimp only at hp hv
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at hs
@@ -307,7 +337,7 @@ theorem launchArgs_byval {l : Layout} {m m' : Mem} {n : Nat} {fn : Func} {args v
         · cases hw
         · rename_i hnx
           cases hw
-          refine ⟨by simp [hlen], fun j q u x hq hu hx => ?_⟩
+          refine ⟨Nat.succ_pos _, by simp [hlen], fun j q u x hq hu hx => ?_⟩
           by_cases hj : j < i
           · rw [List.getElem?_append_left (by omega)] at hx
             exact (hr j q u x hq hu hx).mono fun b y hb => by
@@ -330,7 +360,18 @@ theorem launchArgs_byval {l : Layout} {m m' : Mem} {n : Nat} {fn : Func} {args v
             refine ⟨fun t' ht'' => ?_, fun hn => by rw [ht'] at hn; cases hn⟩
             rw [ht'] at ht''
             cases ht''
-            exact ⟨m1.next, bs, rfl, hbs, by simp [Mem.alloc, Mem.set, byvalBlock]⟩
+            have hpl : placed (l.ptr 0).1 (l.size t) true (l.align t % 2 ^ (l.ptr 0).1) := by
+              have hq := List.all_eq_true.1 hg _ (List.mem_of_getElem? hpv)
+              dsimp only at hq
+              split at hq
+              · rename_i t' ht''
+                obtain rfl : t' = t := Option.some.inj (ht''.symm.trans ht)
+                simp only [Bool.and_eq_true] at hq
+                exact hq.1.1
+              · rename_i hn
+                rw [ht] at hn
+                cases hn
+            exact ⟨m1.next, bs, rfl, by omega, hpl, hbs, by simp [Mem.alloc, Mem.set, byvalBlock]⟩
     · cases hs
   · rename_i hn
     have hn' : p.byval? = none := hn
@@ -338,7 +379,7 @@ theorem launchArgs_byval {l : Layout} {m m' : Mem} {n : Nat} {fn : Func} {args v
     · cases hs
     · rename_i w hw
       cases hs
-      refine ⟨by simp [hlen], fun j q u x hq hu hx => ?_⟩
+      refine ⟨hpos, by simp [hlen], fun j q u x hq hu hx => ?_⟩
       by_cases hj : j < i
       · rw [List.getElem?_append_left (by omega)] at hx
         exact hr j q u x hq hu hx

@@ -48,6 +48,13 @@ place.
 For this program, launch, memory (every `A` and `B`) and address choice only; `obs12`,
 `cells12`, `soundOff12` and `obsOff12` are for every address choice (`soundOff12` and `obsOff12`
 for the program compiled with contraction off).
+
+`obs12` and `obsOff12` have no address check (`Kernel.Apart` of the observed blocks,
+MojoProof/Kernels/Apart.lean), nor can at `mem12`, whose blocks 1 and 2 share bytes (a run keeps
+them). At another memory the check needs the run's blocks: the kernel loops over `K`, so
+`Kernel.apart_of_obs` (for paths from the entry to `ret`) does not apply, and no result here gives
+the blocks for a `decide` of `Kernel.apartBelow`. So the chain gives them no credit (check `-` in
+roadmap/llvm-ir/witnesses.tsv).
 -/
 
 namespace MojoProofTest.NaiveStart
@@ -102,7 +109,8 @@ theorem start12 (A : Tensor (Model FloatTy.float.fmt) [1, 768])
 
 /-- Thread `k`'s first frame in the grid `g` (a frame of `naive`'s function if it has none). -/
 def fr (g : Grid) (k : Nat) : Frame :=
-  ((Grid.thread g k).frames.head?).getD ⟨naive.fn_0, 0, 0, fun _ => none, fun _ => none, [], none⟩
+  ((Grid.thread g k).frames.head?).getD
+    ⟨naive.fn_0, 0, 0, fun _ => none, fun _ => none, [], none, []⟩
 
 /-- **The start's memory has an empty trace**, for every `A`, `B`, `K`, oracle `ω` and start `g`,
 `c` of the launch: `Grid.start_trace`, which holds for every start, at this program, launch,

@@ -24,34 +24,85 @@ admission `Kernel.Admits`: the start succeeds, the block checker accepts each th
 the trace has no data race and keeps `!invariant.load`'s promise, decided by evaluation at each
 choice (not a formula of the sizes). The command `mojo_safe` applies it to one kernel; it proves
 the two `bitonic_global_step` kernels of Modular's tests (MojoProofTest/SweepSafe.lean
-`bitonicT.safe`, `bitonicF.safe`, one kernel each, every launch of the admission, each with a
-witness at one valid launch), the sweep's second round ([proofs/safe.md](proofs/safe.md),
-roadmap/kernels/sweep.tsv: 2 of 820 attempts proved; a loop, a warp shuffle or a CTA barrier stops
-the rest). roadmap/llvm-ir/kinds.tsv gives each soundness term of each listed theorem its kind,
-`correct` or `safe`, and the coverage history counts only the `correct` ones.
+`bitonicT.safe`, `bitonicF.safe`, one kernel each, every launch of the admission), each with a
+witness at one valid launch at the separating choice `Kernel.SepChoice` whose run's blocks pass
+the address check (`Kernel.Apart`, MojoProof/Kernels/Apart.lean: the blocks fit their spaces with sizes at most the
+largest signed index, no block of bytes holds the generic address 0, every two blocks one thread can
+address at once are disjoint, and they are consistent with one window per space whose extent covers
+every block's address; `bitonicT.obs` from `bitonicT.apart`, by `Kernel.sound_apart`).
+The sweep's second round ([proofs/safe.md](proofs/safe.md), roadmap/kernels/sweep.tsv) has
+1,266 rows. 820 are the kept files' rows, each an attempt at checker revision
+`d70913015c12b21f` on tree 3d77a60: 28 importer refusals, 792 automation failures, 0 proved, 0
+counterexamples. The other 446 rows have no kept file: 39 not compiled, 393 that no test
+launches, 14 whose file does not build. 2 supplied theorems (`MojoProofTest.SweepSafe.bitonicT.apart`,
+`bitonicF.apart`, at one launch, at `Kernel.SepChoice`, with the address check) annotate two of
+the automation-failure rows; they are not outcomes. A loop, a warp shuffle or a CTA barrier stops
+the rest. `MojoProofTest.SafeVadd.vadd_safe` and `vadd_safe23` have no witness
+(roadmap/llvm-ir/witnesses.tsv: no run of theirs with the address check).
+roadmap/llvm-ir/kinds.tsv gives each soundness term of each listed theorem its kind at its
+program and entry (`theorem, program, entry, kind`): `correct` when the observation reads the
+memory and the relation determines the observed value from the inputs (a conjunction of equations
+`y = t`, `t = y` or `∀ i, y i = t i`, with `t` free of `y`, no guard leaving an index free, and
+each input premise decided at the statement's memory or at a witness at that program and entry);
+`summary` (the relation the block checker generated from the IR); `safe` (the relation `True` or
+the address check); `unclassified` (anything else: a bound such as gemv's and gevm's, a relation
+true of every output, an observation that ignores the memory). The coverage history counts only
+the `correct` ones: 2 kernel functions (vector_addition and the naive matmul).
+roadmap/llvm-ir/evidence.tsv awards a level only from a statement that constrains the observed
+result, read from the output parameter's block at the declared tensor's cells, its reference read
+from the input arguments' blocks at the launch's start (the interface scripts/L3Programs.lean's
+`ifaces` gives for vadd, vmul and vsub; any other kernel gets no level): `L3:eq L4:round` for vadd, vmul and vsub (`MojoProofTest.Kernel.vadd_real` and the others),
+witnessed with the address check by `MojoProofTest.ElemSep.vadd_sep`, `vmul_sep` and `vsub_sep`. The
+naive matmul's theorems have no level: no witness has the check, because `mem12`'s blocks 1 and 2
+share bytes.
 
 The semantics follows LLVM's LangRef where the corpus reaches it. A `byval` copy lies where
 LangRef's allocated objects may (`place`, `launchArgs_placed`): at a nonzero aligned address `x`
 with `x + size < 2 ^ w` and `size < 2 ^ (w - 1)` for `w`-bit pointers; an address choice outside
 these rules is moved to the lowest placed address, and every placed aligned address is some choice's
-(`place_onto`). A copy with no placed address, or whose type has padding (LangRef copies the bytes,
-the semantics re-encodes the typed value), is unsupported (`Func.byvalPlaced`). A store to a stack
-object outside its lifetime, and every access to a returned frame's object, is undefined behavior
-(`Mem.check`); a load from the function's own `alloca` outside its lifetime, poison in LangRef, is
-unsupported (`deadLoad`); a callee's load from its caller's `alloca` outside its lifetime is still
-undefined behavior, stricter than LangRef ([TRUST.md](TRUST.md) T7). A lifetime marker takes poison
-or a value an `alloca` of the function defines (`Func.lifetimeOk`); a struct index is an `i32`
-constant (the importer and the evaluator refuse any other) and selects its field by its value; an
-`f0x` literal has exactly its type's number of digits. `getelementptr nuw` reads its indices
-unsigned. `volatile` accesses, string attributes other than those of `strAttrs`, and a launch with
-another number of arguments than the kernel's parameters or a block beyond its `nvvm.maxntid` (the
-product of its sides) or `nvvm.reqntid` (each side), given as string attributes or as `i32`
-`!nvvm.annotations` entries, are unsupported, and so is any other annotation key than `kernel`
-(`Func.checkLaunch`). `griddepcontrol.wait` and `griddepcontrol.launch_dependents` do nothing: a
-launch is one grid with no prerequisite or dependent grid in flight, and a module in which a
-function calls either while its target (its own `"target-cpu"`, else the module's: the one value its
-functions agree on) is missing, ambiguous or below `"sm_90"` is unsupported (`Func.check`,
-`Func.griddepBad`; [TRUST.md](TRUST.md) T19).
+(`place_onto`). A copy with no placed address, or whose type has padding bytes or padding bits (an
+integer whose width, or a vector whose total bits, is not a multiple of 8, alone or in a struct or
+array: LangRef copies the bytes, the semantics re-encodes the typed value), or whose type holds a
+vector of elements narrower than a byte, which the semantics does not store (`Layout.encodes`), is
+unsupported with the type named (`Layout.dense`, `byvalRefusal`). A store to a stack object outside
+its lifetime, and every access
+to a returned frame's object, is undefined behavior (`Mem.check`); a load from an `alloca` outside
+its lifetime, poison in LangRef, is undefined behavior with `!noundef` and unsupported without it,
+whether the `alloca` is the loading function's or a caller's still on the call stack (`deadLoad`,
+`Frame.outer`; [TRUST.md](TRUST.md) T7). The address of a pointer to no block is unsupported
+(`Mem.addr`: its `ptrtoint`, its `icmp`, a `nonnull` or `align` attribute given it). A
+`getelementptr` of such a pointer with no flag, or with every index zero, gives its pointer; with
+`inbounds` and a nonzero index it gives poison (`gepPtr`). A `getelementptr` whose indices are all zero by their
+own values (before the conversion to the index width) gives its base pointer itself, its offset as
+it is; an index conversion that loses its value, and an offset product or running sum outside the
+index width's range, is poison under `nusw`, `inbounds` or `nuw` whether the base has an address
+or not (decided before the address); a store of a whole
+poison or `undef` value of a type the semantics does not store (`Layout.encodes`) is refused as a
+defined value is; `Func.check` refuses a function its module does not define (`Module.defines`, by
+name and a nonempty body: a function of the same name with another body passes). An access whose
+offset is outside its block but whose reduced address is inside it is refused ([TRUST.md](TRUST.md)
+T7). An access in address space 0 at generic address 0 is undefined behavior (`Mem.check`;
+[TRUST.md](TRUST.md) T7), and a kernel theorem's buffers are blocks other than 0 at generic
+addresses other than 0 (`Mem.Buffer`). Allocas, shared blocks and byval copies are placed at
+generic addresses other than 0 (`place`), and an alignment of 0, or none, is the type's ABI
+alignment (`Layout.alignOf`). A `load`, `store` or `alloca` of a type with no size, and a `phi` in
+the entry block, are refused at import (`Module.check`). A lifetime
+marker takes poison or a value an `alloca` of the function defines (`Func.lifetimeOk`); every struct
+index of a `getelementptr` is an `i32` constant (a number or `zeroinitializer`: `Value.intConst`)
+below the struct's field count (the importer,
+`Func.check` by `Func.gepsOk` and the evaluator's `gepSteps` refuse any other and never truncate
+one) and selects its field by its value; an `f0x` literal has exactly its type's number of digits.
+`getelementptr nuw` reads its indices unsigned. `volatile` accesses, string attributes other than
+those of `strAttrs`, and a launch with another number of arguments than the kernel's parameters or a
+block beyond its `nvvm.maxntid` (the product of its sides) or `nvvm.reqntid` (each side), given as
+string attributes or as `i32` `!nvvm.annotations` entries, are unsupported, and so is any other
+annotation key than `kernel` (`Func.checkLaunch`). `griddepcontrol.wait` and
+`griddepcontrol.launch_dependents` do nothing: a launch is one grid with no prerequisite or
+dependent grid in flight. This library takes one target per module (PTX allows several `.target`
+architectures): a module whose functions give different `"target-cpu"` values is unsupported
+(`Module.cpuMixed`), and one in which a function calls either intrinsic while the module's target
+(`Module.cpu`, the one value every defined function gives, unknown when one gives none) is unknown
+or below `"sm_90"` is unsupported (`Func.check`, `Func.griddepBad`; [TRUST.md](TRUST.md) T19).
 
 - **The core** (`GPUProof/`), for every machine: a signature `Sig`, trace events, a race check
   `racy`, one pass that gives each position the set of the positions that happen before it and
@@ -460,14 +511,14 @@ functions agree on) is missing, ambiguous or below `"sm_90"` is unsupported (`Fu
   the memory the store of `%60` to cell `laneid · 32 + tid.x / 32` of the shared array makes.
   `GevmLane.thread` (MojoProofTest/GevmLane.lean) states `%59`'s six waits whole (`Piece.Wait.via`:
   the barrier's `i32 0` and memory, the shuffles' mask, value, offset and clamp), as
-  `RunsVia.of_block` takes them at `J = 6`. The warps' and blocks' runs are built: each warp to the
-  barrier by `WarpWait.of_inv` (`MojoProofTest.GevmWarp0.warp`), each block's warps by
-  `CanonWait.of_merge` (each warp at its own statuses) and its barrier by `BlockBar.of_waits`
-  (`GevmWarp0.block`; after it the
-  shared array holds thread `1024 g + tpose 32 x`'s sum at cell `x`), each warp's five shuffles
-  by `WarpRun.of_waits` (`GevmWarp1.Warp.warp`), each block from its entry to its end
-  (`GevmWarp1.block`), the blocks in turn (`GevmWarp1.blocks`, `PhaseRun.of_inv`) and the grid
-  from `Grid.start` to a done grid (`GevmWarp1.grid`, `PhaseRun.start_done`). Each level carries
+  `RunsVia.of_block` takes them at `J = 6`. The grid's run is built by
+  `MojoProof.Sym.Kernel.run_of_prefixes` (every program) at gevm_kernel's thread and memory
+  predicates (`MojoProofTest.GevmWarp1.Thr`, `GevmWarp1.Pre`, one barrier per block): each warp to
+  the barrier by `WarpSegsTo.of_inv` (`MojoProofTest.GevmWarp0.phase0`), the block's barrier, after
+  which the shared array holds thread `1024 g + tpose 32 x`'s sum at cell `x` (`GevmWarp1.Inv1.bar`,
+  by `GevmWarp0.shared`), each warp's five shuffles after it (`GevmWarp1.phase1`, a `WarpSegs`), the
+  block's 32 columns at its end (`GevmWarp1.Inv1.cols`), block to block (`GevmWarp1.Inv.step`), and
+  the grid from `Grid.start` to a done grid (`GevmWarp1.grid`). Each level carries
   its trace's extension (`GevmWarp0.Ev0`, `GevmWarp1.Ev1`), and `MojoProof.Sym.PhaseInv` gives
   every access of the done grid's trace with its phase (`GevmWarp1.Acc`).
 - **A start through one barrier, and butterfly rounds**, every program and launch: a launch whose

@@ -88,38 +88,17 @@ def litFits : Ty → Value → Bool
     | .double => 16
   | _, _ => true
 
-/-- The indices `idx` of a `getelementptr` with source type `src` index every struct by an `i32`
-constant (LangRef, "getelementptr", Arguments: "When indexing into a (optionally packed)
-structure, only i32 integer constants are allowed"): the first index steps over `src`, each later
-one into the current type (an array's or vector's element, a struct's field). An index into
-another type, and the indices after a struct constant out of range, are left to the semantics,
-which refuses them (`Eval.gepSteps`: "struct index out of range"). -/
-def gepStructOk (src : Ty) : List TValue → Bool
-  | [] => true
-  | _ :: idx => go src idx
-where
-  /-- The later indices `idx` into type `t`. -/
-  go : Ty → List TValue → Bool
-    | _, [] => true
-    | .arr _ e, _ :: idx | .vec _ e, _ :: idx => go e idx
-    | .struct fs, .mk (.int 32) (.int k) :: idx =>
-      if 0 ≤ k then match fs[k.toNat]? with
-        | some f => go f idx
-        | none => true
-      else true
-    | .struct _, _ :: _ => false
-    | _, _ :: _ => true
-
 /-- Value `v`, refused unless it fits type `t` (`litFits`). -/
 private def fits (t : Ty) (v : Value) : P Value := do
   unless litFits t v do fail "unsupported f0x float literal with another size than its type"
   return v
 
 /-- The indices `idx`, refused unless they index every struct of source type `src` by an `i32`
-constant (`gepStructOk`). -/
+constant below its field count (`gepStructOk`). -/
 private def gepIdx (src : Ty) (idx : List TValue) : P (List TValue) := do
   unless gepStructOk src idx do
-    fail "unsupported getelementptr struct index other than an i32 constant"
+    fail "unsupported getelementptr struct index other than an i32 constant below the struct's \
+      field count"
   return idx
 
 private def expectP (c : Char) : P Unit := do

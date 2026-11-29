@@ -82,23 +82,30 @@ open MojoProofTest.GemvLoop MojoProofTest.GemvLoopTail MojoProofTest.GemvEntryRu
 open MojoProofTest.GemvThread MojoProofTest.GemvWarp MojoProofTest.GemvShfl
 open FloatLib.Floats.Formats.BinaryInterchange
 
-/-- **Three `alloca`s give three slots**: gemv_kernel, for every context `c` whose address
-oracle is below `2 ^ 60`, step `k`, memory `m` and three distinct block numbers: `slots` makes
-the three blocks thread `c.who.thread`'s slots (`EntryInv` at the memory itself). -/
+/-- **Three `alloca`s give three slots**: gemv_kernel, for every context `c`, step `k`, memory
+`m` and three distinct block numbers: `slots` makes the three blocks thread `c.who.thread`'s slots
+(`EntryInv` at the memory itself), since `place` makes every choice's address nonzero and placed
+(`place_placed`). -/
 theorem slots_inv (c : Ctx) (k : Nat) (m : Mem) {b7 b8 b9 : Nat} (h78 : b7 ≠ b8) (h79 : b7 ≠ b9)
-    (h89 : b8 ≠ b9) (ha : ∀ q, c.addr q < 2 ^ 60) :
+    (h89 : b8 ≠ b9) :
     EntryInv c.who.thread b7 b8 b9 (slots c k m b7 b8 b9) (slots c k m b7 b8 b9) := by
   have hw : (gemv.prog.layout.ptr 0).1 = 64 := by rfl
-  have key : ∀ (m' : Mem) (n al b a g : Nat), n ≤ 16 → (al = 4 ∨ al = 8) → a < 2 ^ 60 →
-      g < 2 ^ 60 → (m'.alloc gemv.prog.layout 0 n al false false (.thread c.who.thread) a g
+  have key : ∀ (m' : Mem) (n al b a g : Nat), n ≤ 16 → (al = 4 ∨ al = 8) →
+      (m'.alloc gemv.prog.layout 0 n al false false (.thread c.who.thread)
+        (place (gemv.prog.layout.ptr 0).1 al n true a)
+        (place (gemv.prog.layout.ptr 0).1 al n true g)
         (num := some b)).1.slot c.who.thread b n al = true := by
-    intro m' n al b a g hn hal ha hg
-    have h1 : a * al < 2 ^ 64 := by rcases hal with rfl | rfl <;> omega
-    have h2 : g * al < 2 ^ 64 := by rcases hal with rfl | rfl <;> omega
-    simp only [Mem.slot, Mem.alloc, Mem.set, hw]
-    rw [Nat.mod_eq_of_lt h1, Nat.mod_eq_of_lt h2]
+    intro m' n al b a g hn hal
+    have hA := place_placed (w := 64) (al := al) (size := n) (nz := true)
+      (by rcases hal with rfl | rfl <;> simp [placed] <;> omega) a
+    have hd : ∀ x, x * al % 2 ^ 64 % al = 0 := fun x => Nat.mod_eq_zero_of_dvd
+      ((Nat.dvd_mod_iff (by rcases hal with rfl | rfl <;> decide)).2 (Nat.dvd_mul_left al x))
+    simp only [Mem.slot, Mem.alloc, Mem.set, hw, ↓reduceIte, hd]
+    generalize place 64 al n true a * al % 2 ^ 64 = A at hA ⊢
+    simp only [placed, Bool.and_eq_true, decide_eq_true_eq, Bool.not_true, Bool.false_or,
+      bne_iff_ne, ne_eq] at hA
     simp
-    rcases hal with rfl | rfl <;> omega
+    omega
   have hb : ∀ (m' : Mem) (q b n al a g : Nat), q ≠ b →
       (m'.alloc gemv.prog.layout 0 n al false false (.thread c.who.thread) a g
         (num := some b)).1.blocks q = m'.blocks q :=
@@ -106,21 +113,20 @@ theorem slots_inv (c : Ctx) (k : Nat) (m : Mem) {b7 b8 b9 : Nat} (h78 : b7 ≠ b
   refine ⟨?_, ?_, ?_, fun _ _ _ _ => rfl⟩
   · exact (Mem.slot_blocks (hb _ _ _ _ _ _ _ h79) _ _ _).trans
       ((Mem.slot_blocks (hb _ _ _ _ _ _ _ h78) _ _ _).trans
-        (key _ 16 8 _ _ _ (by decide) (.inr rfl) (ha _) (ha _)))
+        (key _ 16 8 _ _ _ (by decide) (.inr rfl)))
   · exact (Mem.slot_blocks (hb _ _ _ _ _ _ _ h89) _ _ _).trans
-      (key _ 4 4 _ _ _ (by decide) (.inl rfl) (ha _) (ha _))
-  · exact key _ 4 4 _ _ _ (by decide) (.inl rfl) (ha _) (ha _)
+      (key _ 4 4 _ _ _ (by decide) (.inl rfl))
+  · exact key _ 4 4 _ _ _ (by decide) (.inl rfl)
 
-/-- **A slot replaces a buffer**: gemv_kernel, for every context `c` whose address oracle is below
-`2 ^ 60`, step `k`, memory `m`, three distinct block numbers, size, alignment and writability:
-`slots`' memory has no buffer at `b7`, whatever block `m` has there, since `Mem.alloc` at a number
-sets that block (a slot of thread `c.who.thread`, `slots_inv`, which no buffer is,
-`Mem.Buffer.ne_slot`). So a buffer at a lane's `alloca` number does not outlive the lane's
-`alloca`s: the twin of `Lanes.Pre.hfresh`. -/
+/-- **A slot replaces a buffer**: gemv_kernel, for every context `c`, step `k`, memory `m`, three
+distinct block numbers, size, alignment and writability: `slots`' memory has no buffer at `b7`,
+whatever block `m` has there, since `Mem.alloc` at a number sets that block (a slot of thread
+`c.who.thread`, `slots_inv`, which no buffer is, `Mem.Buffer.ne_slot`). So a buffer at a lane's
+`alloca` number does not outlive the lane's `alloca`s: the twin of `Lanes.Pre.hfresh`. -/
 theorem slots_buffer (c : Ctx) (k : Nat) (m : Mem) {b7 b8 b9 : Nat} (h78 : b7 ≠ b8)
-    (h79 : b7 ≠ b9) (h89 : b8 ≠ b9) (ha : ∀ q, c.addr q < 2 ^ 60) {size al : Nat} {wr : Bool} :
+    (h79 : b7 ≠ b9) (h89 : b8 ≠ b9) {size al : Nat} {wr : Bool} :
     ¬ (slots c k m b7 b8 b9).Buffer b7 size al wr :=
-  fun hB => hB.ne_slot (slots_inv c k m h78 h79 h89 ha).1 rfl
+  fun hB => hB.ne_slot (slots_inv c k m h78 h79 h89).1 rfl
 
 /-- **`out` keeps the output buffer**: for every layout `l`, thread, value, block numbers `p0`,
 `b7`, `b8`, `b9` with `p0` not one of the three, offset, decidable `z`, memory `my`, size,
@@ -282,7 +288,7 @@ theorem start_lanes {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
 /-- **A lane's slots among a warp's**: gemv_kernel, for every contexts `c`, first thread `k`,
 threads `t` and memories `mm` where `mm (i + 1)` is `mm i` with lane `i`'s three `alloca` slots
 (`slots`) at its numbers `B i e`, the `fresh` numbers of its thread at steps `t.k + e` on `mm 0`,
-with the 32 lanes' threads distinct, their address oracles below `2 ^ 60` and no block of `mm 0`
+with the 32 lanes' threads distinct and no block of `mm 0`
 at their numbers: for lane `j < 32` and every memory `me` with `mm 32`'s blocks outside lanes `0`
 to `j - 1`'s numbers, `mm j` has `mm 0`'s `next`, lane `j`'s `fresh` numbers `B j e` and no
 block at them, lane `j`'s three slots are its own in `me` (`EntryInv`, `slots_inv`,
@@ -292,7 +298,6 @@ theorem lane_slots {c : Nat → Ctx} {k : Nat} {t : Nat → Thread} {mm : Nat �
     (hB : ∀ i e, B i e = (mm 0).fresh (c (k + i)).who.thread ((t (k + i)).k + e))
     (hmm : ∀ i, mm (i + 1) = slots (c (k + i)) (t (k + i)).k (mm i) (B i 0) (B i 1) (B i 2))
     (hwho : ∀ i < 32, ∀ j < 32, (c (k + i)).who.thread = (c (k + j)).who.thread → i = j)
-    (had : ∀ j < 32, ∀ q, (c (k + j)).addr q < 2 ^ 60)
     (hfresh : ∀ j < 32, ∀ e < 3, (mm 0).blocks (B j e) = none) {j : Nat} (hj : j < 32)
     {me : Mem}
     (hS : (mm 32).SameOff (fun q => ∃ i, i < j ∧ (q = B i 0 ∨ q = B i 1 ∨ q = B i 2)) me) :
@@ -324,7 +329,7 @@ theorem lane_slots {c : Nat → Ctx} {k : Nat} {t : Nat → Thread} {mm : Nat �
     have hc := hch (j + 1) (31 - j)
     rw [show j + 1 + (31 - j) = 32 by omega, hmm j] at hc
     exact EntryInv.frame (slots_inv _ _ _ (hne 0 1 (by decide)) (hne 0 2 (by decide))
-      (hne 1 2 (by decide)) (had j hj)) hc
+      (hne 1 2 (by decide))) hc
       (fun ⟨i, h1, h2, hT⟩ => hnot 0 i (by omega) h2 hT)
       (fun ⟨i, h1, h2, hT⟩ => hnot 1 i (by omega) h2 hT)
       (fun ⟨i, h1, h2, hT⟩ => hnot 2 i (by omega) h2 hT)
@@ -612,7 +617,7 @@ theorem lane {bA bV : Nat} (h : w.Pre bA bV) {j : Nat} (hj : j < 32)
       (w.mem2 j) (w.mem2 (j + 1)) := by
   obtain ⟨f, ht, hf, hlb, hpc, hfa, g0, g1, g2, g3, g5⟩ := h.hfr j hj
   obtain ⟨hn, hI, hb, hm, hk⟩ := lane_slots (mm := w.mem0) (B := w.b) (fun _ _ => rfl)
-    (fun _ => rfl) h.hwho h.had h.hfresh hj hS
+    (fun _ => rfl) h.hwho h.hfresh hj hS
   have hd₁ : (w.D 0 j).1 = some (.bits 32 ((BitVec.ofNat 64 w.r.val).extractLsb' 0 32)) := by
     show some (half w.L w.k 0 0) = _
     rw [half, Nat.add_zero, h.hrow]
@@ -1136,7 +1141,7 @@ theorem lane {bA bV : Nat} (h : w.Pre bA bV) {j : Nat} (hj : j < 32)
       (w.memE (j + 1)) := by
   obtain ⟨f, ht, hf, hlb, hpc, hfa, g0, g1, g2, g3, g5⟩ := h.hfr j hj
   obtain ⟨hn, hI, hb, hm, hk⟩ := lane_slots (mm := w.mem0) (B := w.b) (fun _ _ => rfl)
-    (fun _ => rfl) h.hwho h.had h.hfresh hj hS
+    (fun _ => rfl) h.hwho h.hfresh hj hS
   have hd₁ : (w.D 0 j).1 =
       some (.bits 32 ((BitVec.ofNat 64 (row (w.L.env w.k))).extractLsb' 0 32)) := by
     show some (half w.L w.k 0 0) = _
@@ -1664,7 +1669,7 @@ theorem fresh_mutant : m4.Buffer 4 4 4 true ∧ ({ w0 with m := m4 } : Lanes).b 
   refine ⟨⟨_, rfl, rfl, rfl, rfl, rfl, by decide +kernel, by decide +kernel, by decide +kernel⟩,
     rfl, ?_⟩
   show ¬ (slots (cl 0) 0 m4 4 5 8).Buffer 4 4 4 true
-  exact slots_buffer _ _ _ (by decide) (by decide) (by decide) fun _ => show 0 < 2 ^ 60 by decide
+  exact slots_buffer _ _ _ (by decide) (by decide) (by decide)
 
 /-- **A warp leaves a block from `next` on** (test of gemv_kernel at one block of 32 threads,
 `M = 1`, `K = 4`, row 0, on `m3`, `w0`): the memory after the warp, `w0.mem7 32`, has `m3`'s
@@ -1686,7 +1691,7 @@ theorem w0_not_free : ¬ (w0.mem7 32).FreeAbove := by
   have h1 : (w0.mem0 1).blocks 4 ≠ none := by
     show (slots (cl 0) 0 m3 4 5 8).blocks 4 ≠ none
     have h7 := (slots_inv (cl 0) 0 m3 (b7 := 4) (b8 := 5) (b9 := 8) (by decide) (by decide)
-      (by decide) fun _ => show 0 < 2 ^ 60 by decide).1
+      (by decide)).1
     intro hn
     simp [Mem.slot, hn] at h7
   have h32 : (w0.mem0 32).blocks 4 ≠ none := by
@@ -1755,7 +1760,7 @@ def c64 (i : Nat) : Ctx :=
 2, `M = 2`, 0, `K = 4`), no `alloca` block. A test definition. -/
 def f64 : Frame :=
   ⟨gemv.fn_0, 6, 0, fun i => [Val.ptr ⟨3, 0⟩, .ptr ⟨1, 0⟩, .ptr ⟨2, 0⟩, .bits 32 (.ofNat 32 2),
-    .bits 32 0, .bits 32 (.ofNat 32 4)][i]?, fun _ => none, [], none⟩
+    .bits 32 0, .bits 32 (.ofNat 32 4)][i]?, fun _ => none, [], none, []⟩
 
 /-- The first warp of one block of 64 threads (`launch2 1 1 64 1`), threads 0 to 31: the
 contexts `c64`, the threads at `f64`'s start, the memory `n3`, `M = 2`, `K = 4`, row 0. A test

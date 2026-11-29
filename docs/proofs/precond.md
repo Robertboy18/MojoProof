@@ -20,8 +20,9 @@ memory.
   structures `.agg [.ptr ⟨c, 0⟩, z]` for `c = a, b, o` and the i32 `n`;
 - `ne`: `a`, `b` and `o` are distinct;
 - `bufs`: each is a live global buffer (`Mem.Buffer`: space 1, owned by all threads) of at least
-  `n * l.size t` bytes at addresses in space 1 and in the generic space that `al` divides; `a` and
-  `b` are read-only and `o` is writable;
+  `n * l.size t` bytes at addresses in space 1 and in the generic space that `al` divides, a
+  block other than 0 at a generic address other than 0; `a` and `b` are read-only and `o` is
+  writable;
 - `x`, `y`: `a` holds `x` and `b` holds `y` row-major from offset 0 (`Mem.Holds`);
 - `le`, `lt`: `n ≤ N` and `n < 2 ^ 31`;
 - `fits`: the first `n * l.size t` bytes of each of `a`, `b` and `o` have generic addresses
@@ -35,7 +36,10 @@ memory.
   premise of `Grid.start_reach_closed` (W1 from the start) and of `Grid.owned_sound`.
 - `ne`: an output that overlaps an input makes the kernel an in-place update. `alias_twin` shows the
   start does not see it.
-- `bufs`: the kernel's loads and stores go through `Mem.check` (live, owner, bounds, alignment).
+- `bufs`: the kernel's loads and stores go through `Mem.check` (live, owner, bounds, alignment,
+  and no access through a generic pointer at the generic address 0, which LangRef ("Pointer
+  Type") makes undefined: `null_twin`, a buffer at generic address 0 whose load through a generic
+  pointer is undefined behavior while the load through a pointer of space 1 succeeds).
 - `x`, `y`: the observation of the inputs (`Mem.tensor_eq`) and the values the loads give
   (`Mem.load_holds`).
 - `le`, `lt`: the guard `icmp slt i, n` compares the i32 count as a signed number, which is `n` only
@@ -71,8 +75,9 @@ from it. So the kernel needs `decode` after `encode` to be the identity at that 
 and `y` (read-only), block 3 has `no` undefined elements (writable). `Map2.pre_mem`: if the codec's
 values name no block, `n ≤ N`, `n < 2 ^ 31`, `n ≤ no`, the addresses `A i * al` are below
 `2 ^ w₁` (`hA`, `w₁` the pointer width of space 1), `G i * al + n * l.size t ≤ 2 ^ w₀` (`hG`, `w₀`
-the generic space's: room for the `n` elements below `2 ^ w₀`), and `z` names no block, then `Map2.mem` meets `Map2.Pre` at blocks 1, 2
-and 3.
+the generic space's: room for the `n` elements below `2 ^ w₀`), `G i * al % 2 ^ w₀` is not 0
+(`hG0`: the generic addresses are not 0), and `z` names no block, then `Map2.mem` meets
+`Map2.Pre` at blocks 1, 2 and 3.
 
 Proof.
 - `closed`: `Mem.Closed.alloc` three times from `Mem.closed_empty`. An allocation at the next number
@@ -85,7 +90,8 @@ Proof.
 - `bufs`: the fields are `Mem.alloc`'s; the sizes from `n ≤ N` and `n ≤ no`; the addresses are
   `A i * al` and `G i * al` reduced modulo the pointer width. That leaves `A i * al` unchanged, and
   `G i * al` too unless it is `2 ^ w₀` (only when `n * l.size t = 0`), where it becomes 0, which
-  `al` divides as well.
+  `al` divides as well; the blocks are 1, 2 and 3, not 0, and `hG0` is the generic addresses'
+  being other than 0.
 - `fits`: the generic address is `G i * al % 2 ^ w₀ ≤ G i * al` (`Nat.mod_le`), so `hG` bounds it
   plus `n * l.size t`.
 - `x`, `y`: `Mem.holds_alloc`.
@@ -103,7 +109,9 @@ Proof.
   but `Map2.Pre` fails (`alias_twin`); the output at block 7, which `memX` does not have: `memX` is not
   closed for the arguments (`missing_twin`); `memW`, `memX` with every block's generic address
   `16 (2 ^ 60 - 1)`: block 1 is an input buffer of 20 bytes (`Mem.Buffer`) but does not fit
-  below `2 ^ 64` (`¬ Mem.Fits`), and `pre_mem`'s `hG` fails at that address (`fits_twin`).
+  below `2 ^ 64` (`¬ Mem.Fits`), and `pre_mem`'s `hG` fails at that address (`fits_twin`);
+  `memZ`, `memX` with every block at generic address 0: a load of block 1 through a generic
+  pointer is undefined behavior, and `pre_mem`'s `hG0` fails (`null_twin`).
 
 ## The precondition of a matmul kernel
 
@@ -122,7 +130,8 @@ followed by the i32 words of `m`, `n` and `K`: the output first, as the kernel t
   `closed.bytesIn` (`Mem.Closed.bytesIn`), as `Kernel.sound_map2` gets it from `Map2.Pre`;
 - `ne`: `o`, `a` and `b` are distinct, so the output overlaps no input;
 - `bufs`: `a` and `b` are read-only and `o` writable live global buffers (`Mem.Buffer`) of
-  `m * sA`, `n * sB` and `m * sC` elements (times `l.size t` bytes) at addresses `al` divides;
+  `m * sA`, `n * sB` and `m * sC` elements (times `l.size t` bytes) at addresses `al` divides,
+  blocks other than 0 at generic addresses other than 0;
 - `x`, `y`: `a` holds `x` and `b` holds `y` row-major from offset 0 (`Mem.Holds`);
 - `le`: `n ≤ sC`, `K ≤ sA` and `K ≤ sB`: a row of `C` has room for `n` cells and a row of `A` or
   `B` for `K` elements;
@@ -141,10 +150,10 @@ three allocations, `Mem.three_spec` below.
 **Satisfiability.** `Mem.allocs l al k S R I A G` is the memory of `k` live global allocations
 owned by all threads from `{}`, for every `k`: block `i + 1` (`i : Fin k`) of `S i` bytes,
 read-only exactly if `R i`, whose first bytes are `I i`, at addresses `A i * al` and `G i * al`.
-`Mem.allocs_spec`: if no `I i` holds a pointer byte, `n i ≤ S i`, `A i * al < 2 ^ w₁` and
-`G i * al + n i ≤ 2 ^ w₀`, then the memory is closed under every list of values naming numbers
-up to `k` (`Val.bounds vs ≤ k + 1`), and block `i + 1` is a `Mem.Buffer` of `n i` bytes, writable
-exactly if not `R i`, that fits (`Mem.Fits`). Proof: by induction on `k`; the memory's `next` is
+`Mem.allocs_spec`: if no `I i` holds a pointer byte, `n i ≤ S i`, `A i * al < 2 ^ w₁`,
+`G i * al + n i ≤ 2 ^ w₀` and `G i * al % 2 ^ w₀` is not 0 (`hG0`), then the memory is closed
+under every list of values naming numbers up to `k` (`Val.bounds vs ≤ k + 1`), and block `i + 1`
+is a `Mem.Buffer` of `n i` bytes, writable exactly if not `R i`, that fits (`Mem.Fits`). Proof: by induction on `k`; the memory's `next` is
 `k + 1`, so `Mem.Closed.alloc` extends the closed memory and the last block is the new one, while
 the earlier blocks carry over (`Mem.Buffer.of_block`, `Mem.Fits.of_block`). `Mem.three` is
 `Mem.allocs` at `k = 3` unrolled, and `Mem.three_spec` is `Mem.allocs_spec` at 3. `Map2.pre_mem`
@@ -154,9 +163,10 @@ twice. A second size: `allocs5` (MojoProofTest/Precond.lean), five blocks of 20 
 `Mat.mem l t enc al x y sC A G` is `Mem.three` with block 1 the output (`m * sC` undefined
 elements, writable), blocks 2 and 3 the bytes of `x` and `y` (read-only). `Mat.pre_mem`: if the
 codec's values name no block, `n ≤ sC ∧ K ≤ sA ∧ K ≤ sB`, the three products are below `2 ^ 31`,
-`A i * al < 2 ^ w₁`, `G i * al` plus the size of block `i + 1` is at most `2 ^ w₀`, and `z` names
-no block, then `Mat.mem` meets `Mat.Pre` at `o = 1`, `a = 2`, `b = 3`. Proof: `Mem.three_spec`,
-`Mem.holds_alloc` for `x` and `y`, and the arguments name blocks 1 to 3 only.
+`A i * al < 2 ^ w₁`, `G i * al` plus the size of block `i + 1` is at most `2 ^ w₀`,
+`G i * al % 2 ^ w₀` is not 0, and `z` names no block, then `Mat.mem` meets `Mat.Pre` at `o = 1`,
+`a = 2`, `b = 3`. Proof: `Mem.three_spec`, `Mem.holds_alloc` for `x` and `y`, and the arguments
+name blocks 1 to 3 only.
 
 **Instance and twins** (MojoProofTest/Precond.lean). `preN`: the naive kernel's layout, binary32,
 alignment 4, strides 768, 768, 50257, `m = 2`, `n = 3`, `K = 5`, inputs whose cells differ

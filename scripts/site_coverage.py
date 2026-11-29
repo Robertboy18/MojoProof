@@ -3,8 +3,11 @@
 The kernels are the ones roadmap/kernels/universe.tsv lists (scripts/kernel_universe.py universe, from Modular's
 repository at a pinned commit). A kernel has a proved specialization when a theorem of roadmap/llvm-ir/programs.tsv
 (scripts/L3Programs.lean: each theorem concluding `Kernel.Sound`, with the corpus file its program is bound to by its
-term) is about a file compiled from it (`kernel_universe.proved_functions`, through the file's manifest row); the page
-names those files and their digests, and the revision they were compiled from, which need not be the universe's. A
+term and the function its term launches) of kind `correct` at that program and function (roadmap/llvm-ir/kinds.tsv of
+the same tree, joined on the theorem, the program and the entry; none when the table is present but has no row) is
+about a file compiled from it and launches the file's kernel
+(`kernel_universe.proved_functions`, through the file's manifest row); the page names
+those files and their digests, and the revision they were compiled from, which need not be the universe's. A
 kernel card's level is shown next to it but does not decide the count. Other kernels are on the roadmap when a card's
 `ref` and `quote` name their file and function, or name a function of the same directory their name starts with.
 Nothing is claimed about a function's other specializations or about its source at the universe's revision.
@@ -98,7 +101,8 @@ def statuses(site):
                 c['fn'] = max(above, key=lambda r: r['line'])['name']
     exact = {(c['path'], c['fn']): c for c in cards if c['path'] and c['fn']}
     proofs = kernel_universe.proved_functions(_read(site, 'roadmap/llvm-ir/programs.tsv'),
-                                              _read(site, 'tests/corpus/MANIFEST.tsv'), rows)
+                                              _read(site, 'tests/corpus/MANIFEST.tsv'), rows,
+                                              kernel_universe.tree_kinds(site.root))
     out = []
     for r in rows:
         r['proofs'] = proofs.get((r['path'], r['name']), [])
@@ -452,8 +456,8 @@ A function counts once however many launches name it. A function has a proved sp
 <a href="{site.blob}roadmap/llvm-ir/programs.tsv"><code>roadmap/llvm-ir/programs.tsv</code></a> is about a corpus file
 compiled from it. <a href="{site.blob}scripts/L3Programs.lean"><code>scripts/L3Programs.lean</code></a> writes that
 table: each theorem that a kernel card gives as evidence or that a module of <code>MojoProof.Kernels</code> proves,
-concluding <code>Kernel.Sound</code> of a program, with the corpus file the program is bound to by its term and that
-file's digest. The file's row in <code>tests/corpus/MANIFEST.tsv</code> names the Mojo file that defines its kernel and
+concluding <code>Kernel.Sound</code> of a program, with the corpus file the program is bound to by its term, that
+file's digest, and the function the term launches (<code>entry</code>), which must be the file's kernel. The file's row in <code>tests/corpus/MANIFEST.tsv</code> names the Mojo file that defines its kernel and
 the kernel's name, which is the function's name followed by the specialization; the function is the one of that file
 whose name it starts with. A kernel theorem that the table does not list is not counted. The card's level is shown
 next to the function but does not decide the count, and the card's other corpus files, which no theorem is about, are

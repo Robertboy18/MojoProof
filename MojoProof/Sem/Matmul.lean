@@ -263,18 +263,18 @@ theorem rowMajor_two (l : Layout) (t : Ty) (o : Nat) {M S r k : Nat} (hr : r < M
 /-- **A load of a matrix element**: for every layout, element type `t` with encoder `enc`, memory
 `m` whose block `c` is live, admits thread `w` and holds the `M × S` tensor `A` row-major from
 offset `o` (`Block.Holds`), indices `r < M`, `k < S`, address space `a` and alignment `al` that
-the address `ad` of the element meets, the load of type `t` at offset `o + (r * S + k) * l.size t`
-of block `c` gives `enc (get2 A r k)`. -/
+the address `ad` of the element meets, with `a ≠ 0` or `ad ≠ 0` (not the generic address 0), the
+load of type `t` at offset `o + (r * S + k) * l.size t` of block `c` gives `enc (get2 A r k)`. -/
 theorem Mem.load_get2 {α : Type} [Storage α] {l : Layout} {t : Ty} {enc : α → Val} {m : Mem}
     {c : Nat} {blk : Block} (hb : m.blocks c = some blk) {M S : Nat} {A : Tensor α [M, S]}
     {o : Nat} (h : blk.Holds l t enc (rowMajor l t o) A) (hl : blk.live = true) {w : Who}
     (hw : blk.owner.admits w = true) {r k : Nat} (hr : r < M) (hk : k < S) {a ad : Nat}
     {al : Option Nat} (ha : m.addr l a ⟨c, ((o + (r * S + k) * l.size t : Nat) : Int)⟩ = .ok ad)
-    (hal : ∀ q ∈ al, ad % q = 0) :
+    (hz : a ≠ 0 ∨ ad ≠ 0) (hal : ∀ q ∈ al, ad % q = 0) :
     m.load l w a t ⟨c, ((o + (r * S + k) * l.size t : Nat) : Int)⟩ al =
       .ok (enc (Tensor.get2 A ⟨r, hr⟩ ⟨k, hk⟩)) := by
   have e := rowMajor_two l t o hr hk
-  have := Mem.load_holds hb h hl hw (⟨r, hr⟩, ⟨k, hk⟩, ()) (by rw [e]; exact ha) hal
+  have := Mem.load_holds hb h hl hw (⟨r, hr⟩, ⟨k, hk⟩, ()) (by rw [e]; exact ha) hz hal
   rwa [e, ← Tensor.get2_eq_apply] at this
 
 /-- **The transpose of a matrix**, for every element type with TorchLean's `Storage`, all sizes

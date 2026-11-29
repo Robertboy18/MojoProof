@@ -487,7 +487,7 @@ theorem SNode.eval_load {V : Valuation} {vs : List (Except Fault Val)} {lbl pc :
     (hs : V.stmt lbl pc = some ⟨dst, .load vol t (.mk (.ptr a) pv) al, md⟩)
     (hp : p.eval V vs = .ok (.ptr q))
     (hl : V.mem.load V.ctx.prog.layout V.ctx.who a t q
-      (some (al.getD (V.ctx.prog.layout.align t))) = .ok v)
+      (some (V.ctx.prog.layout.alignOf al t)) = .ok v)
     (hu : (md.any (·.1 == "noundef") && !v.defined) = false) :
     (SNode.load lbl pc p).eval V vs = .ok v := by
   simp only [SNode.eval, hs]
@@ -618,14 +618,17 @@ theorem Exit.target_cond {V : Valuation} {vs : List (Except Fault Val)} {c : SVa
 
 /-- **A buffer of address space `s`**: block `c` of `m` is live, in address space `s`, owned by
 `o`, writable exactly if `w`, of at least `size` bytes, at addresses in its space and in the
-generic space that `al` divides. `Mem.Buffer` is the case of a global buffer (space 1, owned by
-every thread, `Mem.Buffer.bufferIn`); the semantics also makes blocks in shared memory (space 3,
-owned by a block of threads: `shared`) and `alloca` blocks (space `l.allocaSpace`, owned by one
-thread). -/
+generic space that `al` divides, not block 0 and at a generic address other than 0 (its address
+`addr` for a block of space 0, else `gaddr`, as `Mem.addr` takes them), so that no access through
+a generic pointer into it is at the generic address 0, which `Mem.check` refuses. `Mem.Buffer` is
+the case of a global buffer (space 1, owned by every thread, `Mem.Buffer.bufferIn`); the semantics
+also makes blocks in shared memory (space 3, owned by a block of threads: `shared`) and `alloca`
+blocks (space `l.allocaSpace`, owned by one thread). -/
 def _root_.MojoProof.Sem.Mem.BufferIn (m : Mem) (s c size al : Nat) (o : Owner) (w : Bool) :
     Prop :=
   ∃ blk, m.blocks c = some blk ∧ blk.space = s ∧ blk.live = true ∧ blk.owner = o ∧
-    blk.readOnly = !w ∧ size ≤ blk.size ∧ al ∣ blk.addr ∧ al ∣ blk.gaddr
+    blk.readOnly = !w ∧ size ≤ blk.size ∧ al ∣ blk.addr ∧ al ∣ blk.gaddr ∧ c ≠ 0 ∧
+    (if s = 0 then blk.addr else blk.gaddr) ≠ 0
 
 /-- A global buffer is a buffer of address space 1 owned by every thread: for every memory,
 block, size, alignment and writability, `m.Buffer c size al w` gives
@@ -637,14 +640,16 @@ theorem _root_.MojoProof.Sem.Mem.Buffer.bufferIn {m : Mem} {c size al : Nat} {w 
 pointer of address space `a`, the generic space 0 or the buffer's own space `s`, is its base `g`
 plus `o`, for every layout, memory, space, owner, buffer and offset: the base is the block's
 address `addr` in space `s` and, for a buffer of a space `s ≠ 0`, its generic address `gaddr` in
-space 0 (`Mem.addr`); `g + size ≤ 2 ^ (l.ptr a).1` (the space's pointer width) and `al ∣ g`. In
-space 0 of a buffer of another space, `hF` is `m.Fits l c size` (`Mem.Fits`). -/
+space 0 (`Mem.addr`); `g + size ≤ 2 ^ (l.ptr a).1` (the space's pointer width), `al ∣ g`, and
+`g ≠ 0` in space 0 (`Mem.BufferIn`). In space 0 of a buffer of another space, `hF` is
+`m.Fits l c size` (`Mem.Fits`). -/
 theorem addr_buffer {l : Layout} {m : Mem} {s a c size al o : Nat} {ow : Owner} {w : Bool}
     (hB : m.BufferIn s c size al ow w) (ha : a = 0 ∨ a = s)
     (hF : ∃ blk, m.blocks c = some blk ∧ (if a = s then blk.addr else blk.gaddr) + size ≤
       2 ^ (l.ptr a).1) (ho : o < size) :
-    ∃ g, m.addr l a ⟨c, (o : Int)⟩ = .ok (g + o) ∧ g + size ≤ 2 ^ (l.ptr a).1 ∧ al ∣ g := by
-  obtain ⟨blk, hb, hsp, -, -, -, -, haa, hga⟩ := hB
+    ∃ g, m.addr l a ⟨c, (o : Int)⟩ = .ok (g + o) ∧ g + size ≤ 2 ^ (l.ptr a).1 ∧ al ∣ g ∧
+      (a ≠ 0 ∨ g ≠ 0) := by
+  obtain ⟨blk, hb, hsp, -, -, -, -, haa, hga, h0, hnz⟩ := hB
   obtain ⟨blk', hb', hg⟩ := hF
   rw [hb] at hb'
   cases hb'
@@ -654,21 +659,21 @@ theorem addr_buffer {l : Layout} {m : Mem} {s a c size al o : Nat} {ow : Owner} 
     split
     · exact haa
     · exact hga
-  generalize hb1 : (if a = blk.space then blk.addr else blk.gaddr) = G at hg hGd
+  have hGz : a ≠ 0 ∨ (if a = blk.space then blk.addr else blk.gaddr) ≠ 0 := by
+    by_cases h : a = 0
+    · subst h
+      by_cases hs : blk.space = 0
+      · simpa [hs] using hnz
+      · simpa [hs, Ne.symm hs] using hnz
+    · exact .inl h
+  generalize hb1 : (if a = blk.space then blk.addr else blk.gaddr) = G at hg hGd hGz
   have hlt : G + o < 2 ^ (l.ptr a).1 := by omega
-  by_cases h0 : c = 0
-  · subst h0
-    refine ⟨0, ?_, by omega, Nat.dvd_zero al⟩
-    have h1 : ((o : Int) % 2 ^ (l.ptr a).1) = o :=
-      Int.emod_eq_of_lt (by omega) (by exact_mod_cast (show o < 2 ^ (l.ptr a).1 by omega))
-    simp only [Mem.addr, ite_true, h1, Int.toNat_natCast, Nat.zero_add]
-    rfl
-  · refine ⟨G, ?_, hg, hGd⟩
-    have h1 : (((G : Int) + o) % 2 ^ (l.ptr a).1) = ((G + o : Nat) : Int) := by
-      rw [Int.emod_eq_of_lt (by omega) (by exact_mod_cast hlt)]
-      push_cast; rfl
-    simp only [Mem.addr, h0, ite_false, Mem.block, hb, hb1, hor, ite_true, h1, Int.toNat_natCast]
-    rfl
+  refine ⟨G, ?_, hg, hGd, hGz⟩
+  have h1 : (((G : Int) + o) % 2 ^ (l.ptr a).1) = ((G + o : Nat) : Int) := by
+    rw [Int.emod_eq_of_lt (by omega) (by exact_mod_cast hlt)]
+    push_cast; rfl
+  simp only [Mem.addr, h0, ite_false, Mem.block, hb, hb1, hor, ite_true, h1, Int.toNat_natCast]
+  rfl
 
 /-- Two memories with the same blocks give every pointer the same address. -/
 theorem Mem.addr_blocks {l : Layout} {M m : Mem} (h : M.blocks = m.blocks) (a : Nat) (p : Ptr) :
@@ -725,7 +730,9 @@ theorem gep_buffer {l : Layout} {M m : Mem} {fl : GepFlags} {src : Ty} {s a c si
     rw [hpow] at hc
     rcases hc with (⟨-, h | h | h⟩ | ⟨-, h | h⟩) | ⟨-, h | h | h⟩
     all_goals first | omega | (rw [hout] at h; cases h) | (rw [hKm, e] at h; omega)
-  · rfl
+  · split
+    · next hK0 => subst hK0; simp
+    · rfl
 
 /-- Cell `(r, k)` of a row-major `R × S` matrix of cells of `z > 0` bytes starts below `size`
 when the matrix fits in it: `(r S + k) z < size` from `r < R`, `k < S` and `R S z ≤ size`, for
@@ -814,13 +821,14 @@ theorem load_buffer_at {α : Type} [TorchLean.Storage α] {l : Layout} {M m : Me
     (i : TorchLean.Shape.Coord sh) (hi : rowMajor l t 0 i = K * l.size t)
     (hin : K * l.size t < size) :
     M.load l who a t ⟨c, ((K * l.size t : Nat) : Int)⟩ (some A) = .ok (enc (x i)) := by
-  obtain ⟨g, hg, -, hga⟩ := addr_buffer hB ha hF hin
+  obtain ⟨g, hg, -, hga, hgz⟩ := addr_buffer hB ha hF hin
   obtain ⟨blk, hb, -, hl, ho, -, -, -, -⟩ := hB
   obtain ⟨blk', hb', hh⟩ := hH
   rw [hb] at hb'
   cases hb'
   have := Mem.load_holds (l := l) (w := who) (a := a) (al := some A) (by rw [hMb]; exact hb) hh hl
     (by rw [ho]; exact hw) i (ad := g + K * l.size t) (by rw [hi, Mem.addr_blocks hMb]; exact hg)
+    (by omega)
     (fun k hk => by
       cases hk
       exact Nat.mod_eq_zero_of_dvd
@@ -879,14 +887,14 @@ theorem store_buffer {l : Layout} {M m : Mem} {s a c size al A K : Nat} {ow : Ow
     (hin : K * l.size t < size) (hin' : K * l.size t + l.size t ≤ size) :
     ∃ M', M.store l who a t v ⟨c, ((K * l.size t : Nat) : Int)⟩ (some A) = .ok M' := by
   obtain ⟨bs, he⟩ := Option.isSome_iff_exists.1 he
-  obtain ⟨g, hg, -, hga⟩ := addr_buffer hB ha hF hin
+  obtain ⟨g, hg, -, hga, hgz⟩ := addr_buffer hB ha hF hin
   obtain ⟨blk, hb, -, hl, ho, hro, hsz, -, -⟩ := hB
   have hlen := Layout.encode_length l t v bs he
   have hst := Layout.stored_le_size l t
   have hb2 : M.blocks c = some blk := by rw [hMb]; exact hb
   have hc := Mem.check_ok (l := l) (w := who) (a := a) (n := bs.length) (al := some A)
     (p := ⟨c, ((K * l.size t : Nat) : Int)⟩) hb2 hl (by rw [ho]; exact hw) (Int.natCast_nonneg _)
-    (by simp only; omega) (by rw [Mem.addr_blocks hMb]; exact hg)
+    (by simp only; omega) (by rw [Mem.addr_blocks hMb]; exact hg) (by omega)
     (by
       intro k hk
       cases hk
@@ -983,7 +991,7 @@ theorem SEff.apply_store_ex {V : Valuation} {vs : List (Except Fault Val)} {m : 
     (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) =
       some ⟨dst, .store vol (.mk t pv) (.mk (.ptr a) pv') al, md⟩)
     (hv : v.eval V vs = .ok x) (hp : p.eval V vs = .ok (.ptr q))
-    (h : ∃ M', m.store P.layout V.ctx.who a t x q (some (al.getD (P.layout.align t))) = .ok M') :
+    (h : ∃ M', m.store P.layout V.ctx.who a t x q (some (P.layout.alignOf al t)) = .ok M') :
     ∃ M', (SEff.store lbl pc v p).apply V vs m = .ok M' := by
   subst hP
   simp only [SEff.apply, Valuation.stmt_of_fn hF hs, hv, hp]
@@ -1002,7 +1010,7 @@ theorem SEff.run_store_eq {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
       some ⟨dst, .store vol (.mk t pv) (.mk (.ptr a) pv') al, md⟩)
     (hv : v.eval V vs = .ok x) (hp : p.eval V vs = .ok (.ptr q)) :
     SEff.run V vs [.store lbl pc v p] =
-      V.mem.store P.layout V.ctx.who a t x q (some (al.getD (P.layout.align t))) := by
+      V.mem.store P.layout V.ctx.who a t x q (some (P.layout.alignOf al t)) := by
   subst hP
   simp only [SEff.run, List.foldlM_cons, List.foldlM_nil, bind_pure, SEff.apply,
     Valuation.stmt_of_fn hF hs, hv, hp]
@@ -1022,7 +1030,7 @@ theorem SEff.run_store_one {V : Valuation} {vs : List (Except Fault Val)} {P : P
       some ⟨dst, .store vol (.mk t pv) (.mk (.ptr a) pv') al, md⟩)
     (hv : v.eval V vs = .ok x) (hp : p.eval V vs = .ok (.ptr q))
     (h : SEff.run V vs [.store lbl pc v p] = .ok M) :
-    V.mem.store P.layout V.ctx.who a t x q (some (al.getD (P.layout.align t))) = .ok M :=
+    V.mem.store P.layout V.ctx.who a t x q (some (P.layout.alignOf al t)) = .ok M :=
   (SEff.run_store_eq hF hP hs hv hp).symm.trans h
 
 /-! ## Loads after a store, at a known program
@@ -1059,7 +1067,7 @@ theorem SNode.eval_loadAfter_store_codec {V : Valuation} {vs : List (Except Faul
       some ⟨d, .load vol t (.mk (.ptr a) o) al, md⟩)
     (hs : (F.blocks.find? (·.label == lbl')).bind (·.stmts[pc']?) =
       some ⟨d', .store vol' (.mk t w) (.mk (.ptr a) o') al', md'⟩)
-    (hal : al'.getD (P.layout.align t) = al.getD (P.layout.align t))
+    (hal : P.layout.alignOf al' t = P.layout.alignOf al t)
     (hr : ∃ m, SEff.run V vs (es ++ [.store lbl' pc' x y]) = .ok m)
     (hy : y.eval V vs = p.eval V vs) (hx : x.eval V vs = .ok (enc u)) :
     (SNode.loadAfter lbl pc p (es ++ [.store lbl' pc' x y])).eval V vs = .ok (enc u) := by
@@ -1106,7 +1114,7 @@ theorem SNode.eval_load_at {V : Valuation} {vs : List (Except Fault Val)} {P : P
     (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) =
       some ⟨dst, .load vol t (.mk (.ptr a) pv) al, md⟩)
     (hp : p.eval V vs = .ok (.ptr q))
-    (hl : V.mem.load P.layout V.ctx.who a t q (some (al.getD (P.layout.align t))) = .ok v)
+    (hl : V.mem.load P.layout V.ctx.who a t q (some (P.layout.alignOf al t)) = .ok v)
     (hu : (md.any (·.1 == "noundef") && !v.defined) = false) :
     (SNode.load lbl pc p).eval V vs = .ok v := by
   subst hP

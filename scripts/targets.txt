@@ -622,3 +622,9 @@ GPUProof.View.cover_guardAt
 MojoProof.Util.modulesIn
 MojoProof.Sem.Kernel.Safe.of_sound
 MojoProof.Sym.mojoSafe
+MojoProof.Sem.Kernel.obs_apart
+MojoProof.Sem.Kernel.apart_of_obs
+MojoProof.Sym.Kernel.apartWhy
+MojoProof.Sem.Kernel.Apart.not_of_fits
+MojoProof.Sem.Kernel.Apart.not_of_apart
+MojoProof.Sem.Kernel.Apart.insert

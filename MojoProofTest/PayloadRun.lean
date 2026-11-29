@@ -48,11 +48,12 @@ open Relation
 -- `Array.any` recurses by well-founded recursion, so `rfl` cannot evaluate a step without this.
 unseal Array.anyM.loop
 
-/-- Block 1 of `memF w ro`: `Close.blk` with the word `w` in bytes 0 to 3, little-endian, read-only
-if `ro`. -/
+/-- Block 1 of `memF w ro`: `Close.blk` at address 16 (`Mem.check` refuses an access in space 0
+at address 0) with the word `w` in bytes 0 to 3, little-endian, read-only if `ro`. -/
 def blkF (w : BitVec 32) (ro : Bool) : Sem.Block :=
   { MojoProofTest.Close.blk with
-    readOnly := ro, bytes := fun i => if i < 4 then .byte (w.extractLsb' (8 * i) 8) else .undef }
+    readOnly := ro, addr := 16, gaddr := 16,
+    bytes := fun i => if i < 4 then .byte (w.extractLsb' (8 * i) 8) else .undef }
 
 /-- Block 1 is `blkF w ro`, and `next = 2`. -/
 def memF (w : BitVec 32) (ro : Bool := false) : Mem :=

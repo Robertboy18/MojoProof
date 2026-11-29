@@ -237,7 +237,7 @@ theorem load_inst (w : Who) :
   subst e
   rw [show Tensor.get2 tBT 0 1 = Tensor.get2 tB 1 0 from get2_swap tB 0 1]
   exact Mem.load_get2 (w := w) (r := 1) (k := 0) (a := 0) (ad := 28) hb h rfl rfl (by decide)
-    (by decide) rfl
+    (by decide) rfl (.inr (by decide))
     (fun q hq => by simp only [Option.mem_def, Option.some.injEq] at hq; subst hq; rfl)
 
 /-- The flags of the naive kernel's `fmul` and `fadd`: `contract` only. -/

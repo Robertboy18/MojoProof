@@ -28,6 +28,9 @@ record that agrees:
   words (`n N grid G block B` for a 1-D launch, `m M n N k K grid GX GY block BX BY` for a 2-D
   one) and says `W words agree`, W the launch's words; an `evaluator: L launches, 0 differ` line
   with L the number of launches; and a `compare:` command whose last argument is L;
+* its dump is one the comparator reads: parsed by the comparator's grammar (`dump_cases`, which
+  mirrors `dumpCases` of MojoProofTest/Gpu.lean and the functions it calls), so a token the
+  comparator refuses, such as `bogus*64`, fails the record;
 * its launches are the dump's, in order: each `case` line of the dump starts with the launch's
   numbers, words included, and the dump's output buffer of that case (`out` or `c`) holds that
   many words (`dump_problem`).
@@ -47,7 +50,9 @@ import ast
 import hashlib
 import pathlib
 import re
+import shutil
 import sys
+import tempfile
 
 HEADER = 'GPU run record:'
 
@@ -165,24 +170,118 @@ def launch_problem(text: str) -> str | None:
     return None
 
 
+# A number as Lean's `String.toNat?` reads one (the toolchain's Init/Data/String/Search.lean:302,
+# through Slice.lean:977 `isNat` and :1015 `toNat?`): ASCII digits (`Char.isDigit`), an underscore
+# only between two digits, and ignored.
+NAT = re.compile(r'[0-9]+(?:_[0-9]+)*')
+
+
+def lean_lines(data: str) -> list[str]:
+    """The lines of the text `data` as Lean's `IO.FS.lines` reads a file (Init/System/IO.lean:1026,
+    `Handle.lines`): the text up to each newline, one carriage return before it dropped, and the
+    text after the last newline, if any, as is."""
+    parts = data.split('\n')
+    last = parts.pop()
+    return [p[:-1] if p.endswith('\r') else p for p in parts] + ([last] if last else [])
+
+
+def nat(v: str) -> int:
+    """The number `v` as Lean's `String.toNat?` reads it (`NAT`); ValueError when it gives none."""
+    if not NAT.fullmatch(v):
+        raise ValueError(f'not a number: {v}')
+    return int(v.replace('_', ''))
+
+
+def run(w: str) -> tuple[int, int]:
+    """The token `w` as `token` of MojoProofTest/Gpu.lean:120 reads it, as a word and how many
+    times it repeats: split at each `*`, one part is the number `v` once, two parts `v*k` are `v`
+    `k` times, each part a number by `nat`; ValueError for any other token (`bogus*64`, `7*`,
+    `1*2*3`). The copies are not made, so a count of `2 ^ 40` takes no memory."""
+    parts = w.split('*')
+    if len(parts) == 1:
+        return nat(parts[0]), 1
+    if len(parts) == 2:
+        return nat(parts[0]), nat(parts[1])
+    raise ValueError(f'not a number: {w}')
+
+
+def token(w: str) -> list[int]:
+    """The words of the token `w`: its word (`run`) as many times as it repeats."""
+    v, k = run(w)
+    return [v] * k
+
+
+def tokens(tag: str, line: str) -> list[str]:
+    """The fields of line `line` after its first field, which must be `tag`, as `nums` of
+    MojoProofTest/Gpu.lean:132 splits them: at single spaces, empty ones dropped; ValueError
+    otherwise."""
+    ws = [w for w in line.split(' ') if w]
+    if not ws:
+        raise ValueError(f'expected {tag}, found an empty line')
+    if ws[0] != tag:
+        raise ValueError(f'expected {tag}, found {ws[0]}')
+    return ws[1:]
+
+
+def nums(tag: str, line: str) -> list[int]:
+    """The numbers of line `line` after its first field, which must be `tag`, as `nums` of
+    MojoProofTest/Gpu.lean:132 reads them: each field (`tokens`) a `token`; ValueError
+    otherwise."""
+    return [x for w in tokens(tag, line) for x in token(w)]
+
+
+def count(tag: str, line: str) -> int:
+    """The number of numbers `nums` reads of line `line`, with its checks: each field (`tokens`)
+    read once by `run` and its repeats added, not made; ValueError when `nums` gives none."""
+    return sum(run(w)[1] for w in tokens(tag, line))
+
+
 def dump_cases(dump: str, tag: str) -> list[tuple[list[int], int]]:
-    """The launches of a dump (tests/gpu/Compare.lean's format): for each `case` line its numbers
-    and the number of words of its output buffer, the line tagged `tag` after it (a token `v*k`
-    is `k` words)."""
+    """The launches of a dump as the comparator reads them, `dumpCases` of
+    MojoProofTest/Gpu.lean:173 (its lines by `lean_lines`, the `seed` and `gpu` lines and the
+    empty ones removed, the rest five lines a launch as `parseCases`, :146, reads them, by `nums`):
+    for each launch its `case` line's numbers and the number of words of its output buffer. A
+    1-D launch is `case n grid block total`, `lhs`, `rhs`, `init` (one word) and `out`, each
+    buffer `total` words; a 2-D launch `case m n K gx gy bx by c a b`, `a`, `b`, `init` (one
+    word) and `c`, of `a`, `b` and `c` words. ValueError for every dump the comparator refuses
+    (a token that is no number, a wrong tag, count or length, a truncated launch, no launch), and
+    when an output buffer's tag is not `tag` (the table's buffer for the kernel). A buffer's
+    length is counted (`count`), its repeated words not expanded."""
+    ls = [ln for ln in lean_lines(dump)
+          if not (ln.startswith('seed ') or ln.startswith('gpu ') or ln == '')]
     cases: list[tuple[list[int], int]] = []
-    for line in dump.split('\n'):
-        key, _, rest = line.partition(' ')
-        if key == 'case':
-            cases.append(([int(x) for x in rest.split()], -1))
-        elif key == tag and cases and cases[-1][1] < 0:
-            cases[-1] = (cases[-1][0], sum(int(w.partition('*')[2] or 1) for w in rest.split()))
+    while ls:
+        if len(ls) < 5:
+            raise ValueError('truncated dump')
+        c, lhs, rhs, i, o = ls[:5]
+        ls = ls[5:]
+        if count('init', i) != 1:
+            raise ValueError(f'bad init line: {i}')
+        if count('case', c) not in (4, 10):
+            raise ValueError(f'bad case line: {c}')
+        head = nums('case', c)
+        if len(head) == 4:
+            ins, sizes, out_tag = ('lhs', 'rhs'), (head[3], head[3]), 'out'
+            words = head[3]
+        else:
+            ins, sizes, out_tag = ('a', 'b'), (head[8], head[9]), 'c'
+            words = head[7]
+        got = (count(ins[0], lhs), count(ins[1], rhs), count(out_tag, o))
+        if got != (*sizes, words):
+            raise ValueError(f'case {" ".join(map(str, head[:3]))}: a buffer of the wrong length')
+        if out_tag != tag:
+            raise ValueError(f'a launch whose output buffer is {out_tag}, not the table\'s {tag}')
+        cases.append((head, words))
+    if not cases:
+        raise ValueError('no launch in the dump')
     return cases
 
 
 def dump_problem(text: str, root: pathlib.Path) -> str | None:
     """Why the record's dump, compare and evaluator-program lines are not the table's comparator
-    run on the table's dump of the record's kernel, or the record's launches not the dump's (their
-    numbers and the length of the dump's output buffer); or None."""
+    run on the table's dump of the record's kernel, the dump not one the comparator reads
+    (`dump_cases`), or the record's launches not the dump's (their numbers and the length of the
+    dump's output buffer); or None."""
     keys = fields(text)
     kern = keys.get('kernel', '')
     entry = KERNELS.get(kern)
@@ -201,7 +300,11 @@ def dump_problem(text: str, root: pathlib.Path) -> str | None:
     if f'\nevaluator: program {name}: corpus file sha256 {sha}\n' not in text:
         return f'has no evaluator: line saying the comparator {name} ran the program of {kern}'
     launches = [[int(x) for x in line.split()] for line in LAUNCH.findall(text)]
-    cases = dump_cases(data.decode(), tag)
+    try:
+        cases = dump_cases(data.decode('utf-8'), tag)
+    except (UnicodeDecodeError, ValueError) as e:
+        return f'has a dump {dump} the comparator refuses ({e})'
+
     if len(cases) != len(launches):
         return f'has {len(launches)} launches and its dump {len(cases)}'
     for lt, (nums, words) in zip(launches, cases):
@@ -247,7 +350,15 @@ def self_test(root: pathlib.Path) -> list[str]:
     those agree), one whose launches: line states no word count, one with a launch that differs,
     one whose evaluator misses a launch, and one whose compare command counts another number of
     launches fail; from tests/gpu/naive/record.txt, the 2-D record, one whose first launch's words
-    are not m * 50257 fails."""
+    are not m * 50257 fails. On a copy of the vadd record's kernel file and of its dump with the
+    first launch's 64 padding words of `out` written as one token, the record with that dump's
+    sha256 passes when the token is `2142952365*64` and fails when it is `bogus*64` (the
+    comparator refuses it, MojoProofTest/Gpu.lean:120) or `2142952365*1099511627776` (`2 ^ 40`
+    words, a buffer of the wrong length, counted without making them). `token` gives the
+    comparator's words of `7`, `7*3`, `1_000` and `7*0`, and refuses `bogus*64`, `7*`, `*3`,
+    `1*2*3`, `-1`, `+1`, `0x10`, `_1`, `1__0`, `1_` and `٣` (a digit that is not ASCII, which
+    `Char.isDigit` refuses); `run` reads `7*1099511627776` as 7 repeated `2 ^ 40` times and
+    `count` the line `out 1 7*1099511627776` as `2 ^ 40 + 1` numbers."""
     bad = []
     gpu = (root / 'MojoProofTest/Gpu.lean').read_text()
     for kern, (name, dump, _, _, _) in KERNELS.items():
@@ -310,6 +421,36 @@ def self_test(root: pathlib.Path) -> list[str]:
             bad.append(f'the {n} case changes nothing')
         elif problem(t, root) is None:
             bad.append(f'the {n} record passes')
+    dump = (root / 'tests/gpu/vadd/dump.txt').read_text()
+    pad = ' 2142952365' * 64
+    first = re.search(r'^out \d+' + pad + '$', dump, re.M)
+    if first is None:
+        bad.append('the vadd dump\'s first out line is not a word and 64 padding words')
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            for word, want in (('2142952365*64', None), ('bogus*64', 'refuses'),
+                               (f'2142952365*{2 ** 40}', 'wrong length')):
+                d = dump.replace(first.group(0), first.group(0)[:-len(pad)] + ' ' + word, 1)
+                for f in (va, 'tests/gpu/vadd/dump.txt'):
+                    (pathlib.Path(tmp) / f).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(root / f, pathlib.Path(tmp) / f)
+                (pathlib.Path(tmp) / 'tests/gpu/vadd/dump.txt').write_text(d)
+                t = rec.replace(fields(rec)['dump'].split(', sha256 ')[1][:64],
+                                hashlib.sha256(d.encode()).hexdigest())
+                why = problem(t, pathlib.Path(tmp))
+                if (why is None) != (want is None) or want and want not in why:
+                    bad.append(f'the vadd record whose dump has {word}: {why}')
+    for w, ws in (('7', [7]), ('7*3', [7, 7, 7]), ('1_000', [1000]), ('7*0', [])):
+        if token(w) != ws:
+            bad.append(f'the token {w} is not the words {ws}')
+    if run(f'7*{2 ** 40}') != (7, 2 ** 40) or count('out', f'out 1 7*{2 ** 40}') != 2 ** 40 + 1:
+        bad.append('the token 7*1099511627776 is not 7 repeated 2 ^ 40 times')
+    for w in ('bogus*64', '7*', '*3', '1*2*3', '-1', '+1', '0x10', '_1', '1__0', '1_', '\u0663'):
+        try:
+            token(w)
+            bad.append(f'the token {w} is read')
+        except ValueError:
+            pass
     return bad
 
 
@@ -324,7 +465,9 @@ def main(argv: list[str]) -> int:
                            'relabeled-with-the-dump, relabeled-with-the-comparator, one-word, '
                            'not-the-dump\'s, another-launch, headerless, three-line, re-hashed, '
                            'zero-word, one-word-more, uncounted, differing, short and miscounted '
-                           'records fail'))
+                           'records fail; a dump token bogus*64 fails, one repeated 2 ^ 40 times '
+                           'fails uncopied, and 2142952365*64 passes; the comparator\'s tokens '
+                           'read and its refused ones refused'))
     return 1 if bad else 0
 
 

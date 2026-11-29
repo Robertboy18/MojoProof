@@ -519,22 +519,28 @@ directly from `Seq.ToWait.grid`, `Grid.fire_barriers` and `Seq.grid`.
 gevm_kernel (docs/proofs/gemv.md) has one barrier and five shuffles after it, on every valid
 launch with 1024 threads per block:
 
-* `GevmWarp0.warp`: `WarpWait.of_inv` at `J = 0`, each lane to the barrier by `GevmWarp0.lane`,
-  the invariant the buffers, the other blocks and the cells the earlier lanes stored (`Turns`,
-  `Turns.append`); `GevmWarp0.block`: `CanonWait.of_merge` over the block's 32 warps, then
-  `BlockBar.of_waits`.
-* `GevmWarp1.Warp.warp`: each warp from the barrier through its five shuffles by
-  `WarpRun.of_waits` at `J = 5` (`Program.shfl_deliver_bfly` for the deliveries);
-  `GevmWarp1.block`: `BlockRun.bar` at phase 0's `CanonWait` and `BlockBar`, then `BlockRun.ends`
-  at `CanonRun.of_inv` over the warps.
-* `GevmWarp1.blocks`: `PhaseRun.of_inv` over the blocks of a one-dimensional grid, the invariant
-  the output buffer, the blocks not yet written, the columns done and the trace's accesses at
-  their phases (`PhaseInv`, MojoProof/Sym/PhaseExt.lean, for every property of accesses at a
+* `GevmWarp0.warp_to` and `GevmWarp0.phase0`: each warp to the barrier by `WarpSegsTo.of_inv`
+  at `J = 0` (MojoProof/Sym/KernelWarps.lean), each lane by `GevmWarp0.lane_step` from
+  `GevmWarp0.lane`, the invariant the buffers, the other blocks and the cells the earlier lanes
+  stored (`Turns`, `Turns.append`), then `WarpSegsTo.mono` to the memory predicate of
+  `Kernel.Prefixes` in phase 0; `GevmWarp1.Inv1.bar`: the block's barrier from its 32 warps'
+  turns, by `GevmWarp0.shared`.
+* `GevmWarp1.Warp.segs` and `GevmWarp1.phase1`: each warp from the barrier through its five
+  shuffles as `WarpSegs` at `J = 5` (`Program.shfl_deliver_bfly` for the deliveries), then
+  `WarpSegs.mono` at the invariant step `Inv1.step`; `GevmWarp1.Inv1.cols`: the block's end, its
+  32 columns.
+* `GevmWarp1.Inv` and `Inv.step`: the invariant after the first blocks of a one-dimensional
+  grid, the output buffer, the blocks not yet written, the columns done and the trace's accesses
+  at their phases (`PhaseInv`, MojoProof/Sym/PhaseExt.lean, for every property of accesses at a
   phase: each block's run extends the trace by its phase-0 events, its barrier, then its
   phase-1 events, so `PhaseInv.ext` at the block's count 0, `PhaseInv.bar`, `PhaseInv.ext` at
-  count 1); `GevmWarp1.grid` is `PhaseRun.start_done` at that run, from a start with the
-  kernel's arguments and the caller's buffers, the threads' premises by `Grid.start_ctx`,
-  `Grid.start_thread` and `Grid.start_scalar`, the shared arrays by `Grid.start_shared`.
+  count 1); `GevmWarp1.grid` is `Kernel.run_of_prefixes` at one barrier per block with the
+  thread predicates `Thr` and the memory predicates `Pre` (phase 0 from `Inv`, phase 1 `Inv1`),
+  from a start with the kernel's arguments and the caller's buffers, the threads' premises by
+  `Grid.start_ctx`, `Grid.start_thread` and `Grid.start_scalar`, the shared arrays by
+  `Grid.start_shared`. `Kernel.run_of_prefixes` composes the warps, barriers and blocks
+  (`CanonWait.of_merge`, `BlockBar.of_waits`, `CanonRun.of_inv`, `BlockRun.of_inv`,
+  `PhaseRun.of_inv`, `PhaseRun.start_done`) once for every program.
   `GevmSound.grid_bad` (MojoProofTest/GevmSound.lean) takes the accesses at their phases to
   `racy_cells` directly: a run of the phase level needs no rounds of the whole grid.
 

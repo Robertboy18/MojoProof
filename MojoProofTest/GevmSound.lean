@@ -171,7 +171,8 @@ and `bB` of `K` and `K N` words that fit and hold the vector `A` and the matrix 
 width `bits` and input words `I` that hold `A` and `B`: the kernel is sound at `sig`
 (`GPUProof.Kernel.Sound`) for the admission "the address choice puts every block of threads'
 shared array below `2 ^ 32`" (`ch (Nat.pair (β + 2) 2) · 4 mod 2 ^ 32 + 4096 ≤ 2 ^ 32`, the
-array's 4096 bytes at its address in address space 3, whose pointers have 32 bits), the output
+array's 4096 bytes at its address in address space 3, whose pointers have 32 bits; the proof does
+not use it, as the start places every shared block below `2 ^ 32`, `place_placed`), the output
 columns (`GevmSpec.colsObs`) and the rule of
 `GPUProof.Spec.vecMat (GPUProof.vecMatLaneGrade 32 5 fun m => ⌈m / 32⌉)` (`GevmSpec.ColsRule`).
 An instance of `kernel_sound_sig` (MojoProof/Sym/SigKernel.lean, Theorem 0 at `sig` by
@@ -202,9 +203,9 @@ theorem kernel_sound {L : Launch} {m : Mem} {N K p0 bA bB : Nat} {x3 : BitVec 32
       (fun b => colsObs L N p0 { blocks := b }) (ColsRule K bits I) := by
   refine kernel_sound_sig hC.bytesIn
     (fun m₁ m₂ hb => congrArg some (funext fun _ => Mem.load_of_block (congrFun hb _) _ _ _ _))
-    (fun ω _ => starts L hL.threads hC ω.1 ω.2) fun ω g c hch hs => ?_
+    (fun ω _ => starts L hL.threads hC ω.1 ω.2) fun ω g c _ hs => ?_
   obtain ⟨z, ⟨_, hp⟩, hd, hcols, sb, hsb, hP⟩ := grid hs hL hx hgy hgz rfl hN hK hK32 hKN hNg hb0
-    hf0 hbA hbB hfA hfB hA hB hch
+    hf0 hbA hbB hfA hfB hA hB
   have hz := GPUProof.Path.exists_iff.1 ⟨_, hp⟩
   exact ⟨z, hz, hd, grid_bad hs hL hx hgy hgz hNg hb0 hbA hbB hz hd hsb hP, _, rfl,
     cols_holds bits hIA hIB hcols⟩

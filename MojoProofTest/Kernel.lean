@@ -274,7 +274,7 @@ def mem5 : Mem :=
 theorem pre5 : Map2.Pre Kernels.vadd.prog.layout (.fp .float) (Val.ofFloat .float) 16
     Kernels.vadd.argTail mem5 1 2 3 5 x5 y5 :=
   Map2.pre_mem (Layout.Codec.float _ .float) (fun _ => trivial) 16 x5 y5 (by decide) (by decide)
-    (Nat.le_refl 5) _ _ (by decide +kernel) (by decide +kernel) rfl
+    (Nat.le_refl 5) _ _ (by decide +kernel) (by decide +kernel) (by decide +kernel) rfl
 
 /-- **`vector_addition`'s kernel theorem at a launch with an idle thread** (`Kernels.vadd.correct`
 with every premise discharged): on 2 blocks of 3 threads with count 5, inputs `x5`, `y5` at
@@ -483,7 +483,7 @@ def mem4 : Mem :=
 theorem pre4 : Map2.Pre Kernels.vadd.prog.layout (.fp .float) (Val.ofFloat .float) 16
     Kernels.vadd.argTail mem4 1 2 3 4 x5 y5 :=
   Map2.pre_mem (Layout.Codec.float _ .float) (fun _ => trivial) 16 x5 y5 (by decide) (by decide)
-    (Nat.le_refl 4) _ _ (by decide +kernel) (by decide +kernel) rfl
+    (Nat.le_refl 4) _ _ (by decide +kernel) (by decide +kernel) (by decide +kernel) rfl
 
 /-- **Negative twin (a), the precondition without the output's length**: at count 5, `mem4` meets
 every field of `Map2.Pre` (`vector_addition`'s tail, blocks 1, 2 and 3, alignment 16) but the
@@ -679,7 +679,7 @@ def memV : Mem :=
 theorem preV : Map2.Pre Kernels.vmul.prog.layout (.fp .float) (Val.ofFloat .float) 16
     Kernels.vadd.argTail memV 1 2 3 5 x5 x5 :=
   Map2.pre_mem (Layout.Codec.float _ .float) (fun _ => trivial) 16 x5 x5 (by decide) (by decide)
-    (Nat.le_refl 5) _ _ (by decide +kernel) (by decide +kernel) rfl
+    (Nat.le_refl 5) _ _ (by decide +kernel) (by decide +kernel) (by decide +kernel) rfl
 
 /-- **`vector_multiply`'s kernel theorem at a launch with an idle thread**
 (`Kernels.vmul.correct` with every premise discharged): on `L23` with count 5, inputs `x5` and

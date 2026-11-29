@@ -156,6 +156,25 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_lifetimeOk (fn : Func) :
   congr 1; funext b; congr 1; funext st
   cases st.inst <;> rfl
 
+/-- The flags removed keep an instruction's `getelementptr` check. -/
+theorem _root_.MojoProof.LLVM.Inst.contractOff_gepOk (i : Inst) :
+    i.contractOff.gepOk = i.gepOk := by
+  cases i <;> rfl
+
+/-- The flags removed keep a function's `getelementptr` check. -/
+theorem _root_.MojoProof.LLVM.Func.contractOff_gepsOk (fn : Func) :
+    fn.contractOff.gepsOk = fn.gepsOk := by
+  simp only [Func.gepsOk, Func.contractOff, LLVM.Block.contractOff, List.toList_toArray,
+    List.all_map, Function.comp_def, Stmt.contractOff, Inst.contractOff_operands,
+    Inst.contractOff_gepOk]
+
+/-- The flags removed keep whether a module's functions give different targets. -/
+theorem _root_.MojoProof.LLVM.Module.contractOff_cpuMixed (md : LLVM.Module) :
+    md.contractOff.cpuMixed = md.cpuMixed := by
+  unfold LLVM.Module.cpuMixed
+  simp only [LLVM.Module.contractOff, List.toList_toArray, List.filterMap_map, Function.comp_def]
+  rfl
+
 /-- The flags removed keep a function's calls of the grid dependency control intrinsics. -/
 theorem _root_.MojoProof.LLVM.Func.contractOff_callsGriddep (fn : Func) :
     fn.contractOff.callsGriddep = fn.callsGriddep := by
@@ -166,10 +185,17 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_callsGriddep (fn : Func) :
   cases st.inst <;> rfl
 
 /-- The flags removed keep the functions of a launch that call the grid dependency control
-intrinsics below `sm_90`. -/
+intrinsics at a target below `sm_90` or unknown (`Func.griddepBad`; the module's target,
+`Module.cpu`, is kept too). -/
 theorem _root_.MojoProof.LLVM.Func.contractOff_griddepBad (md : LLVM.Module) (fn : Func) :
     fn.contractOff.griddepBad md.contractOff = fn.griddepBad md := by
-  unfold Func.griddepBad LLVM.Module.cpu
+  have hc : md.contractOff.cpu = md.cpu := by
+    unfold LLVM.Module.cpu
+    simp only [LLVM.Module.contractOff, List.toList_toArray, List.filter_map, List.map_map,
+      Function.comp_def, Func.contractOff_isEmpty]
+    rfl
+  unfold Func.griddepBad
+  simp only [hc]
   simp only [LLVM.Module.contractOff, List.toList_toArray, ← List.map_cons, List.filterMap_map,
     Function.comp_def, Func.contractOff_callsGriddep]
   rfl
@@ -177,8 +203,13 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_griddepBad (md : LLVM.Module) (fn
 /-- The flags removed keep a function's check. -/
 theorem _root_.MojoProof.LLVM.Func.contractOff_check (md : LLVM.Module) (fn : Func)
     (i : Option Intrinsic) : fn.contractOff.check md.contractOff i = fn.check md i := by
+  have hd : ∀ n, md.contractOff.defines n = md.defines n := fun n => by
+    simp only [LLVM.Module.defines, LLVM.Module.contractOff, List.toList_toArray, List.any_map,
+      Function.comp_def, Func.contractOff_isEmpty]
+    rfl
   unfold Func.check
-  rw [Func.contractOff_isEmpty, Func.contractOff_lifetimeOk, Func.contractOff_griddepBad]
+  rw [Func.contractOff_isEmpty, Func.contractOff_lifetimeOk, Func.contractOff_gepsOk,
+    LLVM.Module.contractOff_cpuMixed, Func.contractOff_griddepBad, hd]
   rfl
 
 /-- The flags removed keep a statement's metadata check. -/
@@ -359,8 +390,9 @@ theorem _root_.MojoProof.LLVM.Stmt.checkAtomic_contractOff (fn : Func) (st : Stm
 
 /-- `Frame.contractOff` of a frame with its position, label or blocks changed. -/
 @[simp] theorem Frame.contractOff_upd (f : Frame) (l pc : Nat) (al : List Nat) :
-    (Frame.mk f.fn l pc f.regs f.prods al f.dest).contractOff =
-      Frame.mk f.contractOff.fn l pc f.contractOff.regs f.contractOff.prods al f.contractOff.dest :=
+    (Frame.mk f.fn l pc f.regs f.prods al f.dest f.outer).contractOff =
+      Frame.mk f.contractOff.fn l pc f.contractOff.regs f.contractOff.prods al f.contractOff.dest
+        f.contractOff.outer :=
   by cases f; rfl
 
 /-- The fragment's premise on the intrinsics, at every name the program maps to one. -/

@@ -159,6 +159,7 @@ theorem naive_pre {sA sB sC m K : Nat} (hle : 1 ≤ sC ∧ K ≤ sA ∧ K ≤ sB
     (fun i => by
       simp only [hl, hp.1, hp.2.2]
       fin_cases i <;> simp <;> omega)
+    (fun i => by simp only [hl, hp.1]; fin_cases i <;> simp)
     rfl
 
 /-- The caller's memory of `naive_words`: `Mat.mem` at naive's layout, binary32 and alignment 4,

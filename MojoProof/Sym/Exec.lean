@@ -128,7 +128,7 @@ theorem exec_gep {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {fl src
 theorem exec_load {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {vol t a p al pv q v}
     (hmd : st.checkMd = .ok ()) (hi : st.inst = .load vol t (.mk (.ptr a) p) al)
     (hp : evalV s (.ptr a) p = .ok pv) (hq : pv.addr? = .ok q)
-    (hv : s.mem.load c.prog.layout c.who a t q (some (al.getD (c.prog.layout.align t))) = .ok v)
+    (hv : s.mem.load c.prog.layout c.who a t q (some (c.prog.layout.alignOf al t)) = .ok v)
     (hu : (st.md.any (·.1 == "noundef") && !v.defined) = false) :
     exec c s k f st = .ok (.next { f.set st.res (some v) none with pc := f.pc + 1 }
       (s.mem.log (.access ⟨c.who, q, c.prog.layout.stored t, false, none,
@@ -141,7 +141,7 @@ theorem exec_store {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
     {vol t v a p al x pv q m'} (hmd : st.checkMd = .ok ())
     (hi : st.inst = .store vol (.mk t v) (.mk (.ptr a) p) al) (hx : evalV s t v = .ok x)
     (hp : evalV s (.ptr a) p = .ok pv) (hq : pv.addr? = .ok q)
-    (hm : s.mem.store c.prog.layout c.who a t x q (some (al.getD (c.prog.layout.align t))) =
+    (hm : s.mem.store c.prog.layout c.who a t x q (some (c.prog.layout.alignOf al t)) =
       .ok m') :
     exec c s k f st = .ok (.next { f with pc := f.pc + 1 } m') := by
   simp only [exec, hmd, hi, hx, hp, hq, hm, bind, Except.bind, pure, Except.pure]
@@ -300,8 +300,12 @@ theorem exec_alloca {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {t :
     exec c s k f st = .ok (.next { f.set st.res (some (.ptr ⟨s.mem.fresh c.who.thread k, 0⟩))
         none with pc := f.pc + 1, allocas := s.mem.fresh c.who.thread k :: f.allocas }
       (s.mem.alloc c.prog.layout c.prog.layout.allocaSpace (n * c.prog.layout.size t)
-        (al.getD (c.prog.layout.align t)) (!(st.res.any (lifetimeStarted c f.fn))) false
-        (.thread c.who.thread) (c.addr (Nat.pair k 0)) (c.addr (Nat.pair k 1))
+        (c.prog.layout.alignOf al t) (!(st.res.any (lifetimeStarted c f.fn))) false
+        (.thread c.who.thread)
+        (place (c.prog.layout.ptr c.prog.layout.allocaSpace).1 (c.prog.layout.alignOf al t)
+          (n * c.prog.layout.size t) (c.prog.layout.allocaSpace == 0) (c.addr (Nat.pair k 0)))
+        (place (c.prog.layout.ptr 0).1 (c.prog.layout.alignOf al t) (n * c.prog.layout.size t)
+          true (c.addr (Nat.pair k 1)))
         (num := some (s.mem.fresh c.who.thread k))).1) := by
   cases cnt with
   | none =>
