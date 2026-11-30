@@ -22,8 +22,8 @@ that such a trace makes the done grid not bad, then the kernel's soundness by Th
 * `starts`: gevm_kernel's launch starts on a memory closed for its arguments
   (`Grid.start_of_check`, its check by `kernel_rfl`), with a twin whose check fails;
 * `kernel_sound`: gevm_kernel is sound at `sig` (`GPUProof.Kernel.Sound`) against
-  `GPUProof.Spec.vecMat` (`GevmSpec.ColsRule`) for the admission "every block of threads' shared
-  array fits below `2 ^ 32`": `grid`, `grid_bad`, `GevmSpec.cols_holds` and Theorem 0 at `sig`
+  `GPUProof.Spec.vecMat` (`GevmSpec.ColsRule`) at every address choice and oracle family (the
+  admission `True`): `grid`, `grid_bad`, `GevmSpec.cols_holds` and Theorem 0 at `sig`
   (`kernel_sound_sig`); `gevm_torchLean`: the same against TorchLean's `.vecMat`
   (`GevmSpec.TorchCols`, by `GevmSpec.torchCols_of_rule`);
 * `mem_closed`: the memory `GemvThread.mem B A` (gemv_kernel's caller memory at `M = K = 32`) is
@@ -169,11 +169,10 @@ values `p0`, `bA`, `bB` (pointers at offset 0), a word `%3`, `N` and `K`, caller
 closed for them (`Mem.Closed`) with a writable buffer `p0` of `N` words and read-only buffers `bA`
 and `bB` of `K` and `K N` words that fit and hold the vector `A` and the matrix `B` row-major,
 width `bits` and input words `I` that hold `A` and `B`: the kernel is sound at `sig`
-(`GPUProof.Kernel.Sound`) for the admission "the address choice puts every block of threads'
-shared array below `2 ^ 32`" (`ch (Nat.pair (β + 2) 2) · 4 mod 2 ^ 32 + 4096 ≤ 2 ^ 32`, the
-array's 4096 bytes at its address in address space 3, whose pointers have 32 bits; the proof does
-not use it, as the start places every shared block below `2 ^ 32`, `place_placed`), the output
-columns (`GevmSpec.colsObs`) and the rule of
+(`GPUProof.Kernel.Sound`) at every address choice and oracle family (the admission `True`: the
+start places every block of threads' shared array, its 4096 bytes in address space 3, whose
+pointers have 32 bits, below `2 ^ 32`, `place_placed`), the output columns (`GevmSpec.colsObs`)
+and the rule of
 `GPUProof.Spec.vecMat (GPUProof.vecMatLaneGrade 32 5 fun m => ⌈m / 32⌉)` (`GevmSpec.ColsRule`).
 An instance of `kernel_sound_sig` (MojoProof/Sym/SigKernel.lean, Theorem 0 at `sig` by
 `GPUProof.Sound.of_one_run`): at each admitted choice the launch starts (`starts`),
@@ -199,13 +198,13 @@ theorem kernel_sound {L : Launch} {m : Mem} {N K p0 bA bB : Nat} {x3 : BitVec 32
     (hIB : ∀ i j, I (.inr (i, j)) = TorchLean.Tensor.get2 B i j) :
     GPUProof.Kernel.Sound sig (gevm.prog, gevm.fn_0) L [.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩,
       .ptr ⟨bB, 0⟩, .bits 32 x3, .bits 32 (BitVec.ofNat 32 N), .bits 32 (BitVec.ofNat 32 K)] m
-      (fun ω => ∀ β < L.grid .x, ω.1 (Nat.pair (β + 2) 2) * 4 % 2 ^ 32 + 4096 ≤ 2 ^ 32)
-      (fun b => colsObs L N p0 { blocks := b }) (ColsRule K bits I) := by
+      (fun _ => True) (fun b => colsObs L N p0 { blocks := b }) (ColsRule K bits I) := by
   refine kernel_sound_sig hC.bytesIn
     (fun m₁ m₂ hb => congrArg some (funext fun _ => Mem.load_of_block (congrFun hb _) _ _ _ _))
     (fun ω _ => starts L hL.threads hC ω.1 ω.2) fun ω g c _ hs => ?_
-  obtain ⟨z, ⟨_, hp⟩, hd, hcols, sb, hsb, hP⟩ := grid hs hL hx hgy hgz rfl hN hK hK32 hKN hNg hb0
-    hf0 hbA hbB hfA hfB hA hB
+  obtain ⟨z, ⟨_, hp⟩, hd, ⟨_, hf, hcols⟩, sb, hsb, hP⟩ := grid hs hL hx hgy hgz rfl hN hK hK32 hKN
+    hNg hb0 hf0 hbA hbB hfA hfB hA hB
+  obtain rfl := Option.some.inj hf
   have hz := GPUProof.Path.exists_iff.1 ⟨_, hp⟩
   exact ⟨z, hz, hd, grid_bad hs hL hx hgy hgz hNg hb0 hbA hbB hz hd hsb hP, _, rfl,
     cols_holds bits hIA hIB hcols⟩
@@ -213,8 +212,8 @@ theorem kernel_sound {L : Launch} {m : Mem} {N K p0 bA bB : Nat} {x3 : BitVec 32
 /-- **gevm_kernel is sound against TorchLean's vector-matrix contraction**: gevm_kernel (one
 program, the corpus file), for every launch, sizes, argument values, caller's memory, vector,
 matrix, width and input words with `kernel_sound`'s premises, and every grade `g` of the
-importer's `.matVec`: the kernel is sound at `sig` for the same admission and output columns and
-`GevmSpec.TorchCols` (each column within the grade of
+importer's `.matVec`: the kernel is sound at `sig` for the same admission (`True`) and output
+columns and `GevmSpec.TorchCols` (each column within the grade of
 `GPUProof.vecMatLaneGrade 32 5 fun m => ⌈m / 32⌉` of TorchLean's `.vecMat` of every real vector and
 matrix the input words approximate). `kernel_sound`, each done state's columns by
 `GevmSpec.torchCols_of_rule`. -/
@@ -240,8 +239,8 @@ theorem gevm_torchLean {L : Launch} {m : Mem} {N K p0 bA bB : Nat} {x3 : BitVec 
     (mono : ∀ σ E A, Monotone (g σ E A)) :
     GPUProof.Kernel.Sound sig (gevm.prog, gevm.fn_0) L [.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩,
       .ptr ⟨bB, 0⟩, .bits 32 x3, .bits 32 (BitVec.ofNat 32 N), .bits 32 (BitVec.ofNat 32 K)] m
-      (fun ω => ∀ β < L.grid .x, ω.1 (Nat.pair (β + 2) 2) * 4 % 2 ^ 32 + 4096 ≤ 2 ^ 32)
-      (fun b => colsObs L N p0 { blocks := b }) (TorchCols K bits g mono I) := fun ω hω => by
+      (fun _ => True) (fun b => colsObs L N p0 { blocks := b }) (TorchCols K bits g mono I) :=
+    fun ω hω => by
   obtain ⟨s₀, h, hS⟩ := kernel_sound hC hL hx hgy hgz hN hK hK32 hKN hNg hb0 hf0 hbA hbB hfA hfB
     hA hB bits I hIA hIB ω hω
   refine ⟨s₀, h, { hS with post := fun s hr hd => ?_ }⟩
@@ -268,17 +267,15 @@ theorem mem_closed (A : TorchLean.Tensor (Model FloatTy.float.fmt) [32])
 (`launch2 1 1 1024 1`: 32 warps, columns 0 to 31), `N = K = 32`, every vector `A` (length 32) and
 matrix `B` (`32 × 32`) of binary32 words, the memory `GemvThread.mem B A` (the matrix at block 1,
 the vector at block 2, the output at block 3), `%3` any word, width 32 and the input words
-`GevmSpec.colWords 32 A B`: gevm_kernel is sound at `sig` for the admission "the shared array
-fits below `2 ^ 32`", the output columns (`GevmSpec.colsObs`) and `GevmSpec.ColsRule`. The memory
-premises by `GemvThread.mem_caller` and `mem_closed`, the launch's by `launch2_valid`, `decide`
-on numerals and `rfl`, `hIA` and `hIB` by `rfl`; no run is evaluated. -/
+`GevmSpec.colWords 32 A B`: gevm_kernel is sound at `sig` at every address choice and oracle
+family (the admission `True`), the output columns (`GevmSpec.colsObs`) and `GevmSpec.ColsRule`.
+The memory premises by `GemvThread.mem_caller` and `mem_closed`, the launch's by `launch2_valid`,
+`decide` on numerals and `rfl`, `hIA` and `hIB` by `rfl`; no run is evaluated. -/
 theorem sound1024 (A : TorchLean.Tensor (Model FloatTy.float.fmt) [32])
     (B : TorchLean.Tensor (Model FloatTy.float.fmt) [32, 32]) (x3 : BitVec 32) :
     GPUProof.Kernel.Sound sig (gevm.prog, gevm.fn_0) (launch2 1 1 1024 1) [.ptr ⟨3, 0⟩,
       .ptr ⟨2, 0⟩, .ptr ⟨1, 0⟩, .bits 32 x3, .bits 32 (BitVec.ofNat 32 32),
-      .bits 32 (BitVec.ofNat 32 32)] (GemvThread.mem B A)
-      (fun ω => ∀ β < (launch2 1 1 1024 1).grid .x,
-        ω.1 (Nat.pair (β + 2) 2) * 4 % 2 ^ 32 + 4096 ≤ 2 ^ 32)
+      .bits 32 (BitVec.ofNat 32 32)] (GemvThread.mem B A) (fun _ => True)
       (fun b => colsObs (launch2 1 1 1024 1) 32 3 { blocks := b })
       (ColsRule 32 32 (colWords 32 A B)) :=
   have h := GemvThread.mem_caller (by decide) (by decide) (by decide) B A
@@ -296,9 +293,7 @@ theorem torch1024 (A : TorchLean.Tensor (Model FloatTy.float.fmt) [32])
     (B : TorchLean.Tensor (Model FloatTy.float.fmt) [32, 32]) (x3 : BitVec 32) :
     GPUProof.Kernel.Sound sig (gevm.prog, gevm.fn_0) (launch2 1 1 1024 1) [.ptr ⟨3, 0⟩,
       .ptr ⟨2, 0⟩, .ptr ⟨1, 0⟩, .bits 32 x3, .bits 32 (BitVec.ofNat 32 32),
-      .bits 32 (BitVec.ofNat 32 32)] (GemvThread.mem B A)
-      (fun ω => ∀ β < (launch2 1 1 1024 1).grid .x,
-        ω.1 (Nat.pair (β + 2) 2) * 4 % 2 ^ 32 + 4096 ≤ 2 ^ 32)
+      .bits 32 (BitVec.ofNat 32 32)] (GemvThread.mem B A) (fun _ => True)
       (fun b => colsObs (launch2 1 1 1024 1) 32 3 { blocks := b })
       (TorchCols 32 32 GPUProof.matVecGrade GPUProof.matVecGrade_mono (colWords 32 A B)) :=
   have h := GemvThread.mem_caller (by decide) (by decide) (by decide) B A

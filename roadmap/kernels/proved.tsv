@@ -2,7 +2,8 @@
 # history): roadmap/llvm-ir/programs.tsv, kinds.tsv and tests/corpus/MANIFEST.tsv of that commit, read by
 # proved_functions against the current universe.tsv (`correct` theorems only, not the `summary` or
 # spec-free `safe` ones), as path:name separated by `;`. The days before programs.tsv was first written are
-# not listed.
+# not listed. A day whose kinds.tsv has no witness column (every day before 2026-11-29) counts a `correct`
+# theorem with no witness; a five-column table counts only the rows with one.
 date	functions
 2026-11-23	max/examples/gpu-functions/vector_addition.mojo:vector_addition;max/kernels/src/linalg/matmul/gpu/__init__.mojo:matmul_kernel_naive
 2026-11-24	max/examples/gpu-functions/vector_addition.mojo:vector_addition;max/kernels/src/linalg/matmul/gpu/__init__.mojo:matmul_kernel_naive
@@ -10,4 +11,5 @@ date	functions
 2026-11-26	max/examples/gpu-functions/vector_addition.mojo:vector_addition;max/kernels/src/linalg/matmul/gpu/__init__.mojo:matmul_kernel_naive
 2026-11-27	max/examples/gpu-functions/vector_addition.mojo:vector_addition;max/kernels/src/linalg/matmul/gpu/__init__.mojo:matmul_kernel_naive
 2026-11-28	max/examples/gpu-functions/vector_addition.mojo:vector_addition;max/kernels/src/linalg/gemv.mojo:gemv_kernel;max/kernels/src/linalg/gemv.mojo:gevm_kernel;max/kernels/src/linalg/matmul/gpu/__init__.mojo:matmul_kernel_naive
-2026-11-29	max/examples/gpu-functions/vector_addition.mojo:vector_addition;max/kernels/src/linalg/matmul/gpu/__init__.mojo:matmul_kernel_naive
+2026-11-29	max/examples/gpu-functions/vector_addition.mojo:vector_addition;max/kernels/src/linalg/gemv.mojo:gemv_kernel;max/kernels/src/linalg/matmul/gpu/__init__.mojo:matmul_kernel_naive
+2026-11-30	max/examples/gpu-functions/vector_addition.mojo:vector_addition;max/kernels/src/linalg/gemv.mojo:gemv_kernel;max/kernels/src/linalg/matmul/gpu/__init__.mojo:matmul_kernel_naive

@@ -8,8 +8,12 @@ import MojoProofTest.Gpu
 
 1. SHA-256 against the FIPS 180-4 example vectors.
 2. Refusals: inputs outside the subset are refused with the construct named (and the neighbours
-   of a refused branch to the entry block, of a refused `phi` in the entry block and of a refused
-   `store void`, without the refused construct, are accepted: `#guard`s).
+   of a refused branch to the entry block, of a refused `phi` in the entry block, of a refused
+   `store void`, of the refused parameters, `alloca` and `getelementptr` of types with no size and
+   of the refused alignments, without the refused construct, are accepted: `#guard`s). At build
+   time (`#guard_msgs`): a type with no size written inside a constant operand is refused, the
+   constant `getelementptr ([0 x void], ptr null, i64 0)` as a `store`'s value (`unsizedGep`) and
+   inside each other constant form and place (`constForms`), each accepted with `[0 x i8]`.
 3. The corpus: for every file in `tests/corpus/MANIFEST.tsv`, the SHA-256 equals the manifest's,
    the file parses, printing it gives the file's tokens (`printDiff`), `parse (print m) = m`, and
    the closure check either accepts it or refuses it with exactly the reason listed in
@@ -70,6 +74,102 @@ def storeText (t v : String) : String :=
 -- The `i8` neighbour of the refused `store void` kernels is accepted.
 #guard importBytes (storeText "i8" "0").toUTF8 matches .ok _
 
+/-- A kernel with parameters `ps` and body `b` (before its `ret void`). -/
+def kernelText (ps b : String) : String :=
+  s!"define ptx_kernel void @k({ps}) \{\n{b}  ret void\n}\n"
+
+-- The neighbours of the refused types with no size and alignments, with a sized type (`[0 x i8]`)
+-- or an alignment LangRef allows (`2 ^ 32`, the largest; 0 on a global, the ABI alignment), are
+-- accepted.
+#guard importBytes (kernelText "ptr byval([0 x i8]) %0" "").toUTF8 matches .ok _
+#guard importBytes (kernelText "ptr %0" "  %p = alloca [0 x i8], align 1\n").toUTF8 matches .ok _
+#guard importBytes (kernelText "ptr %0" "  store i8 1, ptr %0, align 4294967296\n").toUTF8 matches
+  .ok _
+#guard importBytes ("@g = internal addrspace(3) global i8 undef, align 0\n" ++
+  kernelText "ptr %0" "").toUTF8 matches .ok _
+
+/-- The importer's verdict on the module text `s`: `ok`, or its refusal message. -/
+def importMsg (s : String) : String :=
+  match importBytes s.toUTF8 with
+  | .ok _ => "ok"
+  | .error e => e
+
+/-- A kernel `@k(ptr %out)` storing the constant `c` of type `t` through `%out`. -/
+def constStore (t c : String) : String :=
+  s!"define ptx_kernel void @k(ptr %out) \{\nentry:\n  store {t} {c}, ptr %out, align 8\n" ++
+  "  ret void\n}\n"
+
+/-- The constant `getelementptr` of source type `t` from `null` by `i64 0`. -/
+def nullGep (t : String) : String := s!"getelementptr ({t}, ptr null, i64 0)"
+
+/-- A kernel storing a constant `getelementptr` of source type `[0 x void]`, which has no size
+(LangRef, "Array Type"), though both of the `store`'s operands are of type `ptr`; it is
+`constStore "ptr" (nullGep "[0 x void]")`. -/
+def unsizedGep : String :=
+  "define ptx_kernel void @k(ptr %out) {\nentry:\n" ++
+  "  store ptr getelementptr ([0 x void], ptr null, i64 0), ptr %out, align 8\n  ret void\n}\n"
+
+#guard unsizedGep = constStore "ptr" (nullGep "[0 x void]")
+
+/--
+info: "operand or result of type [0 x void], which has no size, in '@k' (block '%entry',
+statement 0)"
+-/
+#guard_msgs (whitespace := lax) in
+#eval importMsg unsizedGep
+
+/-- info: "ok" -/
+#guard_msgs in
+#eval importMsg (constStore "ptr" (nullGep "[0 x i8]"))
+
+/-- Module texts holding the constant `nullGep t` in each other form the importer's traversal of
+constants reaches (`Value.tys`), by name: as the base and, through `ptrtoint`, the index of another
+constant `getelementptr`; under a cast; as the element of a vector, an array and a struct constant
+and of a `splat`; as a call's argument; as a returned value; through `ptrtoint` and `trunc` as a
+conditional branch's condition; and in a global's initializer. -/
+def constForms (t : String) : List (String × String) :=
+  let g := nullGep t
+  [("gep base", constStore "ptr" s!"getelementptr (i8, ptr {g}, i64 1)"),
+   ("gep index", constStore "ptr" s!"getelementptr (i8, ptr null, i64 ptrtoint (ptr {g} to i64))"),
+   ("cast", constStore "i64" s!"ptrtoint (ptr {g} to i64)"),
+   ("vector", constStore "<1 x ptr>" s!"<ptr {g}>"),
+   ("array", constStore "[1 x ptr]" s!"[ptr {g}]"),
+   ("struct", constStore "{ ptr }" s!"\{ ptr {g} }"),
+   ("splat", constStore "<2 x ptr>" s!"splat (ptr {g})"),
+   ("call", "define void @h(ptr %p) {\n  ret void\n}\n" ++
+     kernelText "ptr %out" s!"  call void @h(ptr {g})\n"),
+   ("ret", s!"define ptr @f() \{\n  ret ptr {g}\n}\n"),
+   ("br", s!"define void @f() \{\n  br i1 trunc (i64 ptrtoint (ptr {g} to i64) to i1), " ++
+     "label %a, label %b\na:\n  ret void\nb:\n  ret void\n}\n"),
+   ("global", s!"@q = global ptr {g}\n")]
+
+/--
+info: [("gep base", "operand or result of type [0 x void], which has no size, in '@k'
+  (block '%entry', statement 0)"),
+  ("gep index", "operand or result of type [0 x void], which has no size, in '@k'
+  (block '%entry', statement 0)"),
+  ("cast", "operand or result of type [0 x void], which has no size, in '@k'
+  (block '%entry', statement 0)"),
+  ("vector", "operand or result of type [0 x void], which has no size, in '@k'
+  (block '%entry', statement 0)"),
+  ("array", "operand or result of type [0 x void], which has no size, in '@k'
+  (block '%entry', statement 0)"),
+  ("struct", "operand or result of type [0 x void], which has no size, in '@k'
+  (block '%entry', statement 0)"),
+  ("splat", "operand or result of type [0 x void], which has no size, in '@k'
+  (block '%entry', statement 0)"),
+  ("call", "operand or result of type [0 x void], which has no size, in '@k'
+  (block '%0', statement 0)"),
+  ("ret", "terminator operand of type [0 x void], which has no size, in '@f' (block '%0')"),
+  ("br", "terminator operand of type [0 x void], which has no size, in '@f' (block '%0')"),
+  ("global", "initializer of global '@q' holds type [0 x void], which has no size")]
+-/
+#guard_msgs (whitespace := lax) in
+#eval (constForms "[0 x void]").map fun (n, s) => (n, importMsg s)
+
+-- With the sized source type `[0 x i8]`, every form is accepted.
+#guard (constForms "[0 x i8]").all fun (_, s) => importMsg s == "ok"
+
 /-- Inputs outside the subset, with a fragment the refusal must contain. -/
 def refusals : List (String × String) :=
   [("define void @f() {\n  invoke void @g()\n  ret void\n}", "unsupported instruction 'invoke'"),
@@ -115,7 +215,36 @@ def refusals : List (String × String) :=
    ("define ptx_kernel void @k(ptr %0) {\n  %v = load void, ptr %0, align 1\n  ret void\n}\n",
     "load of type void, which has no size, in '@k'"),
    ("define void @f(i32 %0) {\n  switch i32 %0, label %2 [\n    i32 0, label %1\n  ]\n2:\n" ++
-    "  ret void\n}", "branch from '%1' to the entry block '%1' in '@f'")]
+    "  ret void\n}", "branch from '%1' to the entry block '%1' in '@f'"),
+   (kernelText "ptr byval([0 x void]) %0" "",
+    "parameter of type [0 x void], which has no size, in '@k'"),
+   (kernelText "ptr sret({ i32, void }) %0" "",
+    "parameter of type { i32, void }, which has no size, in '@k'"),
+   (kernelText "void %0" "", "parameter of type void, which has no size, in '@k'"),
+   (kernelText "ptr %0" "  %p = alloca [0 x void], align 1\n",
+    "alloca of type [0 x void], which has no size, in '@k'"),
+   (kernelText "ptr %0" "  %p = alloca { i32, void }, align 4\n",
+    "alloca of type { i32, void }, which has no size, in '@k'"),
+   (kernelText "ptr %0" "  %p = getelementptr [0 x void], ptr %0, i64 0\n",
+    "operand or result of type [0 x void], which has no size, in '@k'"),
+   (kernelText "ptr %0" "  %v = extractvalue { i32, [0 x void] } undef, 0\n",
+    "operand or result of type { i32, [0 x void] }, which has no size, in '@k'"),
+   ("@g = internal addrspace(3) global [0 x void] undef, align 1\n" ++ kernelText "ptr %0" "",
+    "global '@g' of type [0 x void], which has no size"),
+   (kernelText "ptr %0" "  store i8 1, ptr %0, align 8589934592\n",
+    "alignment 8589934592 of store is not a power of two at most 2^32"),
+   (kernelText "ptr %0" "  store i8 1, ptr %0, align 3\n",
+    "alignment 3 of store is not a power of two at most 2^32"),
+   (kernelText "ptr %0" "  %v = load i8, ptr %0, align 3\n",
+    "alignment 3 of load is not a power of two at most 2^32"),
+   (kernelText "ptr %0" "  %p = alloca i8, align 3\n",
+    "alignment 3 of alloca is not a power of two at most 2^32"),
+   (kernelText "ptr %0" "  %v = atomicrmw add ptr %0, i32 1 monotonic, align 3\n",
+    "alignment 3 of atomicrmw is not a power of two at most 2^32"),
+   (kernelText "ptr align 3 %0" "",
+    "alignment 3 of an align attribute is not a power of two at most 2^32"),
+   ("@g = internal addrspace(3) global i8 undef, align 3\n" ++ kernelText "ptr %0" "",
+    "alignment 3 of global @g is not a power of two at most 2^32")]
 
 /-- The tab-separated rows of a file without its header. -/
 def rows (path : System.FilePath) : IO (List (List String)) := do

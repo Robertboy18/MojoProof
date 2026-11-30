@@ -187,8 +187,9 @@ already checks the compiled code (`MojoProof/Sym/`), and there is to be one sema
   gemv_kernel's rows.
 * The stored words of a warp per output (`MojoProof/Tile/Words.lean`), one form for rows and
   columns, shared by gemv_kernel (rows) and gevm_kernel (columns):
-  * `warpObs l L M p0 m`: for every layout, launch, count, output block and memory, the binary32
-    loads that thread `32 i` makes at offset `4 i` of `p0`, `i < M`. Thread `32 i` has the lane
+  * `warpObs l ft L M p0 m`: for every layout, float type, launch, count, output block and memory,
+    the loads of `ft` that thread `32 i` makes at offset `i · l.stored (.fp ft)` of `p0`, `i < M`
+    (binary32 at offset `4 i` at gemv's and gevm's layouts). Thread `32 i` has the lane
     `32 i % volume L.block % 32` (`Launch.env`), which is 0, with threads `32 i` to `32 i + 31`
     one warp of one block, when 32 divides the block's volume, as at gemv_kernel's and
     gevm_kernel's launches; at a block of 33 threads, thread 64 has lane 31;
@@ -201,12 +202,12 @@ already checks the compiled code (`MojoProof/Sym/`), and there is to be one sema
   Which kernel uses each:
   * gemv_kernel's rows: the observation `rowsObs` is `warpObs` at gemv's layout, the relation
     `RowsDot` is `WarpWords` at `matVecPairs A v`, the rule `RowsRule` is `Loads` at
-    `GPUProof.Spec.matVec`'s rule, met by `rows_holds` through `warpDot_matVec_holds`;
+    `GPUProof.Spec.matVec`'s rule, met through `warpDot_matVec_holds` (`GemvDet.rowsEq_holds` grades the runs' rows);
   * gevm_kernel's columns: the observation `colsObs` is `warpObs` at gevm's layout, the relation
     is `WarpWords` at `vecMatPairs A B`, the rule `ColsRule` is `Loads` at
     `GPUProof.Spec.vecMat`'s rule, met by `cols_holds` through `warpDot_vecMat_holds`.
 
-  gemv's are in `MojoProofTest/GemvSound.lean` (`rowsObs`, `RowsDot`, `RowsRule`, `rows_holds`)
+  gemv's are in `MojoProofTest/GemvSound.lean` (`rowsObs`, `RowsDot`, `RowsRule`)
   and `MojoProofTest/GemvTorch.lean` (`TorchRows`, `torchRows_of_rule`); gevm's in
   `MojoProofTest/GevmSpec.lean` (`colsObs`, `ColsRule`, `cols_holds`, `TorchCols`,
   `torchCols_of_rule`). The two programs' layouts are the same (`layout_eq`, by `rfl`), so

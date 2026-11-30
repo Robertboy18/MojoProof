@@ -140,6 +140,11 @@ theorem Grid.start_shared {prog : Program} {fn : Func} {L : Launch} {args : List
   unfold Grid.start at h
   simp only [bind, Except.bind] at h
   split at h
+  rotate_left
+  · cases h
+  split at h
+  · cases h
+  split at h
   · cases h
   split at h
   · cases h

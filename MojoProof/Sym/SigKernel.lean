@@ -82,11 +82,11 @@ def _root_.MojoProof.LLVM.Param.takes (p : Param) (v : Val) : Bool :=
     !(v matches .vec _)
 
 /-- The checks of `Grid.start_ok`'s premises other than the memory's: the kernel passes its check
-(`Func.check`), every global passes `Global.shared`, every parameter takes its argument
-(`Param.takes`, the pairs of `List.zip`) and the kernel has a body. -/
+(`Func.check`), every global passes `Global.shared` and every parameter takes its argument
+(`Param.takes`, the pairs of `List.zip`). -/
 def startCheck (prog : Program) (fn : Func) (args : List Val) : Bool :=
   (fn.check prog.module).toBool && prog.module.globals.toList.all Global.shared &&
-    (fn.params.zip args).all (fun pv => pv.1.takes pv.2) && decide (0 < fn.blocks.size)
+    (fn.params.zip args).all (fun pv => pv.1.takes pv.2)
 
 end MojoProof.Sem
 
@@ -98,14 +98,16 @@ open LLVM Sem
 memory closed for them (`Mem.Closed`), address choice and oracle, if `startCheck` passes and the
 launch passes the kernel's launch check (`Func.checkLaunch`: one argument per parameter, and the
 block within the kernel's `nvvm.maxntid` or `nvvm.reqntid`), `Grid.start` returns a grid and
-contexts. `Grid.start_ok`. -/
+contexts, with `fn` the module's `ptx_kernel` definition of its name (`Program.entry`) and its
+shared memory placed (`sharedFits`), both by `rfl` at a concrete module. `Grid.start_ok`. -/
 theorem Grid.start_of_check {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     (ch : Nat → Nat) (oracle : Nat → Nat → Nat) (hC : m.Closed args)
     (hl : fn.checkLaunch prog.module L.block args.length = .ok ())
-    (hk : startCheck prog fn args = true) :
+    (hk : startCheck prog fn args = true) (hfn : prog.entry fn.name = some fn := by rfl)
+    (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
     ∃ g c, Grid.start prog fn L args m ch oracle = .ok (g, c) := by
   simp only [startCheck, Bool.and_eq_true] at hk
-  obtain ⟨⟨⟨hf, hg⟩, hp⟩, hb⟩ := hk
+  obtain ⟨⟨hf, hg⟩, hp⟩ := hk
   have hp' : ∀ p v, (p, v) ∈ fn.params.zip args →
       p.attrs.all (fun a => keepsBits a && !(a matches .ty "byval" _)) = true ∧
         v.defined = true ∧ (v matches .vec _) = false := fun p v h => by
@@ -117,9 +119,8 @@ theorem Grid.start_of_check {prog : Program} {fn : Func} {L : Launch} {args : Li
     (fun p v h _ _ => ⟨v, withAttrs_keepsBits _ _ _ (List.all_eq_true.2 fun a ha =>
       ((Bool.and_eq_true _ _).mp (List.all_eq_true.1 (hp' p v h).1 a ha)).1) (hp' p v h).2.2
       (hp' p v h).2.1⟩)
-    (of_decide_eq_true hb)
     (Func.byvalPlaced_of_none fun p v h t ht =>
-      absurd (List.all_eq_true.1 (hp' p v h).1 _ ht) (by simp [keepsBits]))
+      absurd (List.all_eq_true.1 (hp' p v h).1 _ ht) (by simp [keepsBits])) hfn hsh
   revert hf
   cases fn.check prog.module <;> simp [Except.toBool]
 

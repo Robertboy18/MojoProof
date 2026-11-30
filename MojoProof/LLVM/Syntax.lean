@@ -398,8 +398,9 @@ inductive Inst
   | fcmp (fm : FastMath) (p : FCmp) (t : Ty) (a b : Value)
   /-- `op a to ty`, a conversion. -/
   | cast (op : CastOp) (a : TValue) (to : Ty)
-  /-- `select c, a, b`: `a` if `c` is true, else `b`. -/
-  | select (c a b : TValue)
+  /-- `select fm c, a, b`: `a` if `c` is true, else `b`, with fast-math flags `fm` (LangRef,
+  "'select' Instruction": on a floating-point result, applied to the result only). -/
+  | select (fm : FastMath) (c a b : TValue)
   /-- `phi t [v, %l], ...`: the `v` of the pair whose block `l` control came from. -/
   | phi (t : Ty) (incoming : List (Value × Nat))
   /-- `alloca t[, count][, align n]`: stack memory for `count` (default one) values of type `t`. -/
@@ -590,7 +591,7 @@ end
 def Inst.operands : Inst → List TValue
   | .bin _ _ t a b | .fbin _ _ t a b | .icmp _ t a b | .fcmp _ _ t a b => [⟨t, a⟩, ⟨t, b⟩]
   | .fneg _ a | .cast _ a _ | .load _ _ a _ | .extractvalue a _ => [a]
-  | .select a b c | .insertelement a b c | .shufflevector a b c => [a, b, c]
+  | .select _ a b c | .insertelement a b c | .shufflevector a b c => [a, b, c]
   | .phi t inc => inc.map (⟨t, ·.1⟩)
   | .alloca _ cnt _ => cnt.toList
   | .store _ a b _ | .extractelement a b | .insertvalue a b _ | .atomicrmw _ _ a b _ _ _ => [a, b]
@@ -671,6 +672,96 @@ def Func.gepsOk (fn : Func) : Bool :=
   fn.blocks.toList.all fun b =>
     b.stmts.toList.all (fun st => st.inst.gepOk && TValue.allGepsOk st.inst.operands) &&
       TValue.allGepsOk b.term.operands
+
+/-- The names of the fast-math flags `fm` sets, in LangRef's order ("Fast-Math Flags"): `nnan`,
+`ninf`, `nsz`, `arcp`, `contract`, `afn`, `reassoc` (`fast` sets all seven). -/
+def FastMath.names (fm : FastMath) : List String :=
+  [(fm.nnan, "nnan"), (fm.ninf, "ninf"), (fm.nsz, "nsz"), (fm.arcp, "arcp"),
+    (fm.contract, "contract"), (fm.afn, "afn"), (fm.reassoc, "reassoc")].filterMap
+    fun (b, n) => if b then some n else none
+
+mutual
+  /-- Types `a` and `b` are one type, constructor by constructor, by structural recursion on `a`
+  (the derived `BEq Ty` does not reduce in the kernel; `selectBad` compares two arms' types). -/
+  def Ty.same : Ty → Ty → Bool
+    | .void, .void | .label, .label | .metadata, .metadata => true
+    | .int w, .int w' => w == w'
+    | .fp t, .fp t' => t == t'
+    | .ptr a, .ptr a' => a == a'
+    | .vec n e, .vec n' e' | .arr n e, .arr n' e' => n == n' && e.same e'
+    | .struct fs, .struct gs => Ty.sameAll fs gs
+    | _, _ => false
+  termination_by structural a => a
+
+  /-- Lists of types `as` and `bs` are of one length and `Ty.same` at each position. -/
+  def Ty.sameAll : List Ty → List Ty → Bool
+    | [], [] => true
+    | a :: as, b :: bs => a.same b && Ty.sameAll as bs
+    | _, _ => false
+  termination_by structural as => as
+end
+
+/-- Why a `select` with fast-math flags `fm`, condition type `ct` and arms written at types `t`
+and `t'` is outside what this library runs, or `none` if it is inside. LangRef ("'select'
+Instruction", Arguments and Semantics) requires two arms of one first-class type and a condition
+`i1`, which selects a whole arm (a whole vector for vector arms), or `<n x i1>`, which selects
+lane by lane between vectors of `n` lanes: here `Ty.same t t'`, `t` is not `void`, `label` or
+`metadata`, and `ct` is `i1`, or `<n x i1>` with `t` of `n` lanes. LangRef admits fast-math flags
+on a `select` with a floating-point result and applies them to the result only, not to the arms:
+here none, or `contract` alone on a floating-point result or a vector of them (the value is
+the flagless one: a `select` computes nothing that could be fused); every other flag is refused,
+and the reason names each refused one (`FastMath.names`). -/
+def selectBad (fm : FastMath) (ct t t' : Ty) : Option String :=
+  if !t.same t' then some "select with arms of different types"
+  else if t matches .void | .label | .metadata then
+    some "select of arms of a type that is not first-class"
+  else if !(match ct, t with
+      | .int 1, _ => true
+      | .vec n (.int 1), .vec n' _ => n == n'
+      | _, _ => false) then
+    some "select whose condition is not i1, or <n x i1> with arms of n lanes"
+  else
+    let fp := t matches .fp _ | .vec _ (.fp _)
+    let bad := if fp then fm.names.filter (· != "contract") else fm.names
+    if bad.isEmpty then none
+    else some s!"select with the fast-math flags {" ".intercalate bad} on a \
+      {if fp then "floating-point" else "non-floating-point"} result: only contract, \
+      on a floating-point result, is admitted"
+
+/-- Why a call of function `@g` with result type `ret` and arguments `args` is a call of
+`llvm.vector.extract` (a name with the prefix `llvm.vector.extract.`, the intrinsic's names,
+whatever the declaration's attributes) outside what LangRef admits, or `none` if it is inside or
+a call of another function. LangRef ("'llvm.vector.extract' Intrinsic", Arguments) requires the
+index to be a constant multiple of the result's length and the result's lanes from the index to
+be lanes of the source: here a result `<n x _>` with `0 < n`, a source `<n' x _>` and an `i64`
+index that is an integer constant `k` (`Value.intConst`) with `0 ≤ k`, `k` a multiple of `n` and
+`k + n ≤ n'`. Read from the call's written types; the semantics reads the declaration's
+(`intrinsic`), and keeps its own checks of the index. -/
+def extractBad (g : String) (ret : Ty) (args : List (TValue × List Attr)) : Option String :=
+  if !"llvm.vector.extract.".toList.isPrefixOf g.toList then none
+  else match ret, args with
+    | .vec n _, [(.mk (.vec n' _) _, _), (.mk (.int 64) idx, _)] => match idx.intConst with
+      | some k =>
+        if 0 < n && 0 ≤ k && k.toNat % n == 0 && k.toNat + n ≤ n' then none
+        else some s!"@{g} at index {k}, not a multiple of the result's {n} lanes with the \
+          result inside the source's {n'} lanes"
+      | none => some s!"@{g} at an index that is not an integer constant"
+    | _, _ => some s!"@{g} not of a vector at an i64 index"
+
+/-- Why instruction `i` is outside what this library runs by its written types and constants
+alone, or `none`: a `select` by `selectBad` (its flags, condition type and arm types), a call by
+`extractBad`; every other instruction gives `none`. -/
+def Inst.staticBad : Inst → Option String
+  | .select fm (.mk ct _) (.mk t _) (.mk t' _) => selectBad fm ct t t'
+  | .call _ ret (.fn g) args => extractBad g ret args
+  | _ => none
+
+/-- The first reason (`Inst.staticBad`) a statement of function `fn` gives, in block order,
+reachable or not; `none` if no statement gives one. The semantics checks this of every function
+it runs (`Func.check`), so a function it runs has no `select` and no `llvm.vector.extract` call
+that `selectBad` or `extractBad` refuses. -/
+def Func.staticBad (fn : Func) : Option String :=
+  fn.blocks.toList.findSome? fun b => b.stmts.toList.findSome? (·.inst.staticBad)
 
 /-- Function `fn` uses local `r`: an operand of one of its instructions or terminators mentions
 it. -/

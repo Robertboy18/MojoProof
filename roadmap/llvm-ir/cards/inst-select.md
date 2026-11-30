@@ -15,7 +15,7 @@ evidence: L2: tests/gpu/naive/record.txt
 
 ## Rule
 
-LangRef's section on `select` (the quote is the first sentence of its overview). The importer reads `select` as `Inst.select` (`Parser.inst`); the semantics gives it a meaning in `MojoProof.Sem.exec`. MojoProofTest/Modelled.lean runs a kernel of it (its row `select`), and the run returns. The block checker (MojoProof/Sym/Rules.lean): `Sym.exec_select` (of integers); refused (of floats, pointers or vectors): SState.stmt takes select of integers only.
+LangRef's section on `select` (the quote is the first sentence of its overview). The importer reads `select` as `Inst.select` (`Parser.inst`); the semantics gives it a meaning in `MojoProof.Sem.exec`. MojoProofTest/Modelled.lean runs a kernel of it (its row `select`), and the run returns. The block checker (MojoProof/Sym/Rules.lean): `Sym.exec_select` (at every first-class type, at the first operand's type); refused (flags but contract on a floating-point result, a condition not i1 or <n x i1> with arms of n lanes, or arms of different types): SState.stmt refuses the selects selectBad names, which Func.check refuses.
 
 ## Corpus
 

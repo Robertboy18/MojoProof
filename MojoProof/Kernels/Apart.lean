@@ -81,7 +81,8 @@ blocks' fields for these properties.
   the start's memory has one, at the same shape (`Mem.SameShape`, `SEff.run_shape`).
 * `Kernel.admitsApart`, `Kernel.sound_apart`, `Kernel.obs_apart` and `Kernel.apart_of_obs`: the
   admission of the spec-free mode with the test on the blocks the threads leave in turn; for
-  every program, kernel, list of paths that `coversEntry` accepts, launch, arguments, memory with
+  every flag `contract` (`fmul contract` in the fragment), program, kernel, list of paths that
+  `coversEntryWith contract` accepts, launch, arguments, memory with
   known pointer bytes and no block from its `next` on, choice and oracle at which it holds, every
   complete run at that choice and oracle is observed with blocks that are `Kernel.Apart`
   (`Sym.Kernel.sound_eval`), and one exists. Every block a run makes is in its final memory, dead
@@ -439,14 +440,14 @@ theorem Valuation.lastWith_shape (contract : Bool) : ∀ (V : Valuation) (l : Na
     exact ⟨Mem.SameShape.trans' (Valuation.after_shape hS) h₁, h₂⟩
 
 /-- The memory the last block of a path whose summaries have no `alloca`'s effects leaves
-(`Ret.out`) has the entry memory's shape at every number, for every valuation `V` whose memory
-is the default memory `d`. -/
-theorem Ret.out_shape {V : Valuation} {d : Mem} (hV : V.mem = d) :
+(`Ret.out contract`) has the entry memory's shape at every number, for every flag and valuation
+`V` whose memory is the default memory `d`. -/
+theorem Ret.out_shape {contract : Bool} {V : Valuation} {d : Mem} (hV : V.mem = d) :
     ∀ {ps : List (Nat × List Cond × Summary)}, (∀ x ∈ ps, SEff.allocates x.2.2.effs = false) →
-      d.SameShape (fun _ => True) (Ret.out V d ps)
+      d.SameShape (fun _ => True) (Ret.out contract V d ps)
   | [], _ => fun _ _ => rfl
   | (l, ds, S) :: ps, h => by
-    obtain ⟨h₁, h₂⟩ := Valuation.lastWith_shape false V l S ps (h _ List.mem_cons_self)
+    obtain ⟨h₁, h₂⟩ := Valuation.lastWith_shape contract V l S ps (h _ List.mem_cons_self)
       (fun x hx => h x (List.mem_cons_of_mem _ hx))
     simp only [Ret.out]
     split
@@ -455,24 +456,25 @@ theorem Ret.out_shape {V : Valuation} {d : Mem} (hV : V.mem = d) :
       exact Mem.SameShape.trans' h₁ (SEff.run_shape hme _ (by simp [SEff.blocks_eq_nil h₂]))
     · exact fun _ _ => rfl
 
-/-- **With no `alloca`'s effects, the threads keep the start's blocks' shapes**: for every grid
-`g`, contexts and paths with `noAlloca`, the memory threads `0` to `k - 1` leave in turn
-(`Kernel.mems`) has `g`'s memory's shape at every number, a number with no block included. -/
-theorem Kernel.mems_shape {g : Grid} {c : Nat → Ctx}
+/-- **With no `alloca`'s effects, the threads keep the start's blocks' shapes**: for every flag,
+grid `g`, contexts and paths with `noAlloca`, the memory threads `0` to `k - 1` leave in turn
+(`Kernel.mems contract`) has `g`'s memory's shape at every number, a number with no block
+included. -/
+theorem Kernel.mems_shape {contract : Bool} {g : Grid} {c : Nat → Ctx}
     {paths : List (List (Nat × List Cond × Summary))} (hn : noAlloca paths = true) :
-    ∀ k, g.mem.SameShape (fun _ => True) (Kernel.mems g c paths k)
+    ∀ k, g.mem.SameShape (fun _ => True) (Kernel.mems contract g c paths k)
   | 0 => fun _ _ => rfl
   | k + 1 => by
-    have ih := Kernel.mems_shape (g := g) (c := c) hn k
+    have ih := Kernel.mems_shape (contract := contract) (g := g) (c := c) hn k
     simp only [Kernel.mems]
     split
     · rename_i f _
       refine Mem.SameShape.trans' ih
-        (Ret.out_shape (V := Valuation.entry (c k) 0 (Kernel.mems g c paths k) f) rfl
+        (Ret.out_shape (V := Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f) rfl
           fun x hx => ?_)
       unfold Ret.pick at hx
-      cases hp : paths.find? (Ret.check (Valuation.entry (c k) 0 (Kernel.mems g c paths k) f))
-        with
+      cases hp : paths.find?
+          (Ret.check contract (Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f)) with
       | none => simp [hp] at hx
       | some ps =>
         simp only [hp, Option.getD_some] at hx
@@ -481,14 +483,14 @@ theorem Kernel.mems_shape {g : Grid} {c : Nat → Ctx}
     · exact ih
 
 /-- The memory the threads leave in turn has no block from the start memory's `next` on, for
-every grid whose memory has none (`Mem.FreeAbove`), contexts, paths with `noAlloca` and number of
-threads (`Kernel.mems_shape`). -/
-theorem Kernel.mems_free {g : Grid} {c : Nat → Ctx}
+every flag, grid whose memory has none (`Mem.FreeAbove`), contexts, paths with `noAlloca` and
+number of threads (`Kernel.mems_shape`). -/
+theorem Kernel.mems_free {contract : Bool} {g : Grid} {c : Nat → Ctx}
     {paths : List (List (Nat × List Cond × Summary))} (hn : noAlloca paths = true)
     (hg : g.mem.FreeAbove) (k : Nat) :
-    ∀ b, g.mem.next ≤ b → (Kernel.mems g c paths k).blocks b = none := by
+    ∀ b, g.mem.next ≤ b → (Kernel.mems contract g c paths k).blocks b = none := by
   intro b hb
-  have := Kernel.mems_shape (g := g) (c := c) hn k b trivial
+  have := Kernel.mems_shape (contract := contract) (g := g) (c := c) hn k b trivial
   rw [hg b hb] at this
   exact Option.map_eq_none_iff.1 this.symm
 
@@ -498,43 +500,47 @@ namespace MojoProof.Sem
 
 open MojoProof.LLVM
 
-/-- The admission of the spec-free mode with the address check, as a test: every global is a
-shared one `Grid.start` allocates (`Program.sharedGlobals`), no summary of `paths` has an
-`alloca`'s effect (`Sym.noAlloca`), the start at choice `ch` and oracle `ω` succeeds with grid `g`
-and contexts `c`, every thread has a path that `Ret.check` accepts (`Sym.Kernel.check`), the
-trace of the memory the threads leave in turn (`Sym.Kernel.mems`) has no data race and keeps the
-promise of `!invariant.load`, and that memory's blocks below the start memory's `next` pass
-`apartBelow` at the program's pointer widths (`Kernel.Apart`'s checks); false when the start
-faults. -/
-def Kernel.admitsApart (prog : Program) (fn : Func) (L : Launch) (args : List Val) (m : Mem)
+/-- The admission of the spec-free mode with the address check, as a test, with or without
+`fmul contract` (the flag `contract`): every global is a shared one `Grid.start` allocates
+(`Program.sharedGlobals`), no summary of `paths` has an `alloca`'s effect (`Sym.noAlloca`), the
+start at choice `ch` and oracle `ω` succeeds with grid `g` and contexts `c`, every thread has a
+path that `Ret.check contract` accepts (`Sym.Kernel.check contract`), the trace of the memory the
+threads leave in turn (`Sym.Kernel.mems contract`) has no data race and keeps the promise of
+`!invariant.load`, and that memory's blocks below the start memory's `next` pass `apartBelow` at
+the program's pointer widths (`Kernel.Apart`'s checks); false when the start faults. -/
+def Kernel.admitsApart (contract : Bool) (prog : Program) (fn : Func) (L : Launch)
+    (args : List Val) (m : Mem)
     (paths : List (List (Nat × List MojoProof.Sym.Cond × MojoProof.Sym.Summary)))
     (ch : Nat → Nat) (ω : Nat → Nat → Nat) : Bool :=
   prog.sharedGlobals && MojoProof.Sym.noAlloca paths && match Grid.start prog fn L args m ch ω with
-  | .ok (g, c) => MojoProof.Sym.Kernel.check g c paths &&
-      !GPUProof.racy sig ((MojoProof.Sym.Kernel.mems g c paths g.threads.size).trace.map
+  | .ok (g, c) => MojoProof.Sym.Kernel.check contract g c paths &&
+      !GPUProof.racy sig ((MojoProof.Sym.Kernel.mems contract g c paths g.threads.size).trace.map
         (Event.toCore L)).reverse &&
-      GPUProof.kept sig ((MojoProof.Sym.Kernel.mems g c paths g.threads.size).trace.map
+      GPUProof.kept sig ((MojoProof.Sym.Kernel.mems contract g c paths g.threads.size).trace.map
         (Event.toCore L)).reverse &&
       Kernel.apartBelow (fun a => (prog.layout.ptr a).1) g.mem.next
-        (MojoProof.Sym.Kernel.mems g c paths g.threads.size).blocks
+        (MojoProof.Sym.Kernel.mems contract g c paths g.threads.size).blocks
   | .error _ => false
 
-/-- **Every observed run passes the address check.** For every program `prog`, kernel `fn`, list
-of paths that `coversEntry` accepts, launch `L`, arguments `args`, memory `m` whose pointer bytes
-are known (`Mem.BytesIn`) and with no block from its `next` on (`Mem.FreeAbove`), choice `ch` and
-oracle `ω` at which `Kernel.admitsApart` holds: the kernel is sound at that one choice and oracle
-for the observation of the blocks and the relation `Kernel.Apart` at the program's pointer widths
-(`Sym.Kernel.sound_eval`; the memory the threads leave in turn has no block from the start
-memory's `next` on, `Sym.Kernel.mems_free`, `Sym.Grid.start_free`): the run's blocks share no
-byte where one thread can access two, have sizes at most the largest signed index, hold no byte
-at the generic address 0, and are consistent with some placement of one window per space that
-covers its blocks' ranges and addresses; not that the hardware's windows are that large, nor that
-a machine would choose these addresses. -/
-theorem Kernel.sound_apart {prog : Program} {fn : Func}
+/-- **Every observed run passes the address check.** For every flag `contract`, program `prog`,
+kernel `fn` that is the module's `ptx_kernel` definition of its name (`Program.entry`, by `rfl`
+at a concrete module), list of paths that `coversEntryWith contract` accepts (`coversEntry` at
+`contract := false`, the `example` after it), launch `L`, arguments `args`, memory `m` whose
+pointer bytes are known (`Mem.BytesIn`) and with no block from its `next` on (`Mem.FreeAbove`),
+choice `ch` and oracle `ω` at which `Kernel.admitsApart contract` holds: the kernel is sound at
+that one choice and oracle for the observation of the blocks and the relation `Kernel.Apart` at
+the program's pointer widths (`Sym.Kernel.sound_eval`; the memory the threads leave in turn has
+no block from the start memory's `next` on, `Sym.Kernel.mems_free`, `Sym.Grid.start_free`): the
+run's blocks share no byte where one thread can access two, have sizes at most the largest signed
+index, hold no byte at the generic address 0, and are consistent with some placement of one
+window per space that covers its blocks' ranges and addresses; not that the hardware's windows
+are that large, nor that a machine would choose these addresses. -/
+theorem Kernel.sound_apart {contract : Bool} {prog : Program} {fn : Func}
     {paths : List (List (Nat × List MojoProof.Sym.Cond × MojoProof.Sym.Summary))}
-    (hc : MojoProof.Sym.coversEntry prog fn paths = true) {L : Launch} {args : List Val}
-    {m : Mem} (hm : m.BytesIn m.Known) (hf : m.FreeAbove) {ch : Nat → Nat}
-    {ω : Nat → Nat → Nat} (ha : Kernel.admitsApart prog fn L args m paths ch ω = true) :
+    (hc : MojoProof.Sym.coversEntryWith contract prog fn paths = true) {L : Launch}
+    {args : List Val} {m : Mem} (hm : m.BytesIn m.Known) (hf : m.FreeAbove) {ch : Nat → Nat}
+    {ω : Nat → Nat → Nat} (ha : Kernel.admitsApart contract prog fn L args m paths ch ω = true)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Sound prog fn L args m (fun ch' ω' => ch' = ch ∧ ω' = ω) (fun m => some m.blocks)
       (Kernel.Apart (fun a => (prog.layout.ptr a).1)) := by
   unfold Kernel.admitsApart at ha
@@ -548,38 +554,79 @@ theorem Kernel.sound_apart {prog : Program} {fn : Func}
       MojoProof.Sym.Grid.start_free hs (MojoProof.LLVM.Program.sharedGlobals_spec hg) hf
     exact MojoProof.Sym.Kernel.sound_eval hc hm hs (fun _ _ h => congrArg some h) hk
       ⟨hr, hp⟩ (R := Kernel.Apart (fun a => (prog.layout.ptr a).1))
-      ⟨_, rfl, Kernel.Apart.of_below hA (MojoProof.Sym.Kernel.mems_free hn hfree _)⟩
+      ⟨_, rfl, Kernel.Apart.of_below hA (MojoProof.Sym.Kernel.mems_free hn hfree _)⟩ hfn
   · cases ha
 
-/-- **An observed run that passes the address check**, for every program, kernel, paths that
-`coversEntry` accepts, launch, arguments, memory with known pointer bytes and no block from its
-`next` on, choice `ch` and oracle `ω` at which `Kernel.admitsApart` holds: some complete run of
-`fn` at `ch` and `ω` is observed (`Kernel.Obs`, the blocks) with blocks that are `Kernel.Apart`
-at the program's pointer widths (`Kernel.Sound.exists_obs` at `Kernel.sound_apart`). -/
-theorem Kernel.obs_apart {prog : Program} {fn : Func}
+-- `Kernel.sound_apart` at f709d3c, without the flag (`coversEntry`): the theorem's statement at
+-- `contract := false`.
+example {prog : Program} {fn : Func}
     {paths : List (List (Nat × List MojoProof.Sym.Cond × MojoProof.Sym.Summary))}
     (hc : MojoProof.Sym.coversEntry prog fn paths = true) {L : Launch} {args : List Val}
     {m : Mem} (hm : m.BytesIn m.Known) (hf : m.FreeAbove) {ch : Nat → Nat}
-    {ω : Nat → Nat → Nat} (ha : Kernel.admitsApart prog fn L args m paths ch ω = true) :
+    {ω : Nat → Nat → Nat} (ha : Kernel.admitsApart false prog fn L args m paths ch ω = true)
+    (hfn : prog.entry fn.name = some fn) :
+    Kernel.Sound prog fn L args m (fun ch' ω' => ch' = ch ∧ ω' = ω) (fun m => some m.blocks)
+      (Kernel.Apart (fun a => (prog.layout.ptr a).1)) :=
+  Kernel.sound_apart hc hm hf ha hfn
+
+/-- **An observed run that passes the address check**, for every flag `contract`, program,
+kernel, paths that `coversEntryWith contract` accepts, launch, arguments, memory with known
+pointer bytes and no block from its `next` on, choice `ch` and oracle `ω` at which
+`Kernel.admitsApart contract` holds: some complete run of
+`fn` at `ch` and `ω` is observed (`Kernel.Obs`, the blocks) with blocks that are `Kernel.Apart`
+at the program's pointer widths (`Kernel.Sound.exists_obs` at `Kernel.sound_apart`). -/
+theorem Kernel.obs_apart {contract : Bool} {prog : Program} {fn : Func}
+    {paths : List (List (Nat × List MojoProof.Sym.Cond × MojoProof.Sym.Summary))}
+    (hc : MojoProof.Sym.coversEntryWith contract prog fn paths = true) {L : Launch}
+    {args : List Val} {m : Mem} (hm : m.BytesIn m.Known) (hf : m.FreeAbove) {ch : Nat → Nat}
+    {ω : Nat → Nat → Nat} (ha : Kernel.admitsApart contract prog fn L args m paths ch ω = true)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
     ∃ y, MojoProof.Sym.Kernel.Obs prog fn L args m (fun m => some m.blocks) ch ω y ∧
       Kernel.Apart (fun a => (prog.layout.ptr a).1) y :=
-  Kernel.Sound.exists_obs (Kernel.sound_apart hc hm hf ha) ⟨rfl, rfl⟩
+  Kernel.Sound.exists_obs (Kernel.sound_apart hc hm hf ha hfn) ⟨rfl, rfl⟩
 
-/-- **The address check of any observed run**, for every program, kernel, paths that
-`coversEntry` accepts, launch, arguments, memory with known pointer bytes and no block from its
-`next` on, choice `ch` and oracle `ω` at which `Kernel.admitsApart` holds, and blocks `y` of a
+-- `Kernel.obs_apart` at f709d3c, without the flag (`coversEntry`): the theorem's statement at
+-- `contract := false`.
+example {prog : Program} {fn : Func}
+    {paths : List (List (Nat × List MojoProof.Sym.Cond × MojoProof.Sym.Summary))}
+    (hc : MojoProof.Sym.coversEntry prog fn paths = true) {L : Launch} {args : List Val}
+    {m : Mem} (hm : m.BytesIn m.Known) (hf : m.FreeAbove) {ch : Nat → Nat}
+    {ω : Nat → Nat → Nat} (ha : Kernel.admitsApart false prog fn L args m paths ch ω = true)
+    (hfn : prog.entry fn.name = some fn) :
+    ∃ y, MojoProof.Sym.Kernel.Obs prog fn L args m (fun m => some m.blocks) ch ω y ∧
+      Kernel.Apart (fun a => (prog.layout.ptr a).1) y :=
+  Kernel.obs_apart hc hm hf ha hfn
+
+/-- **The address check of any observed run**, for every flag `contract`, program, kernel, paths
+that `coversEntryWith contract` accepts, launch, arguments, memory with known pointer bytes and
+no block from its `next` on, choice `ch` and oracle `ω` at which `Kernel.admitsApart contract`
+holds, and blocks `y` of a
 complete run at `ch` and `ω` (`Kernel.Obs`): `y` is `Kernel.Apart` at the program's pointer
 widths (`Kernel.Sound.obs` at `Kernel.sound_apart`). It adds the test to a witness of another
 relation at that choice and oracle. -/
-theorem Kernel.apart_of_obs {prog : Program} {fn : Func}
+theorem Kernel.apart_of_obs {contract : Bool} {prog : Program} {fn : Func}
+    {paths : List (List (Nat × List MojoProof.Sym.Cond × MojoProof.Sym.Summary))}
+    (hc : MojoProof.Sym.coversEntryWith contract prog fn paths = true) {L : Launch}
+    {args : List Val} {m : Mem} (hm : m.BytesIn m.Known) (hf : m.FreeAbove) {ch : Nat → Nat}
+    {ω : Nat → Nat → Nat} (ha : Kernel.admitsApart contract prog fn L args m paths ch ω = true)
+    {y : Nat → Option Block}
+    (hy : MojoProof.Sym.Kernel.Obs prog fn L args m (fun m => some m.blocks) ch ω y)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
+    Kernel.Apart (fun a => (prog.layout.ptr a).1) y :=
+  MojoProof.Sym.Kernel.Sound.obs (Kernel.sound_apart hc hm hf ha hfn) ⟨rfl, rfl⟩ hy
+
+-- `Kernel.apart_of_obs` at f709d3c, without the flag (`coversEntry`): the theorem's statement at
+-- `contract := false`.
+example {prog : Program} {fn : Func}
     {paths : List (List (Nat × List MojoProof.Sym.Cond × MojoProof.Sym.Summary))}
     (hc : MojoProof.Sym.coversEntry prog fn paths = true) {L : Launch} {args : List Val}
     {m : Mem} (hm : m.BytesIn m.Known) (hf : m.FreeAbove) {ch : Nat → Nat}
-    {ω : Nat → Nat → Nat} (ha : Kernel.admitsApart prog fn L args m paths ch ω = true)
+    {ω : Nat → Nat → Nat} (ha : Kernel.admitsApart false prog fn L args m paths ch ω = true)
     {y : Nat → Option Block}
-    (hy : MojoProof.Sym.Kernel.Obs prog fn L args m (fun m => some m.blocks) ch ω y) :
+    (hy : MojoProof.Sym.Kernel.Obs prog fn L args m (fun m => some m.blocks) ch ω y)
+    (hfn : prog.entry fn.name = some fn) :
     Kernel.Apart (fun a => (prog.layout.ptr a).1) y :=
-  MojoProof.Sym.Kernel.Sound.obs (Kernel.sound_apart hc hm hf ha) ⟨rfl, rfl⟩ hy
+  Kernel.apart_of_obs hc hm hf ha hy hfn
 
 /-- **A block apart from every block keeps the check**: for every widths `w`, blocks `bs` that
 pass `Kernel.Apart`, number `n` and block `b` that fits (`Block.fits`), if `b` and every block of
@@ -661,8 +708,10 @@ or the first block, or pair of blocks, of the memory the threads leave in turn t
 address check (`Kernel.apartFail` below the start memory's `next`), with the check that fails: a
 block's end, its size above the largest signed index, its space or window base, its bytes at the
 generic address 0, an overlap one thread can access, two window bases of one space, or a window's
-range over another window's or over a block of the generic or global space or its address. -/
-def Kernel.apartWhy (prog : Program) (fn : Func) (L : Launch) (args : List Val) (m : Mem)
+range over another window's or over a block of the generic or global space or its address. With
+or without `fmul contract` (the flag `contract`, `Kernel.mems contract`). -/
+def Kernel.apartWhy (contract : Bool) (prog : Program) (fn : Func) (L : Launch)
+    (args : List Val) (m : Mem)
     (paths : List (List (Nat × List Cond × Summary))) (ch : Nat → Nat) (ω : Nat → Nat → Nat) :
     Option String :=
   if !prog.sharedGlobals then
@@ -671,7 +720,7 @@ def Kernel.apartWhy (prog : Program) (fn : Func) (L : Launch) (args : List Val) 
   else match Grid.start prog fn L args m ch ω with
     | .error _ => some "the start faults"
     | .ok (g, c) => MojoProof.Sem.Kernel.apartFail (fun a => (prog.layout.ptr a).1) g.mem.next
-        (Kernel.mems g c paths g.threads.size).blocks
+        (Kernel.mems contract g c paths g.threads.size).blocks
 
 /-- **The puts of an elementwise kernel keep a block's key**, for every cells, bytes, number of
 threads and block: `Elem.put` changes bytes only (`Block.put`). -/

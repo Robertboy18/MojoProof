@@ -1,4 +1,5 @@
-import MojoProof.Sem.Thread
+import MojoProof.Sym.ArgsOnly
+import MojoProof.Sem.SigDef
 
 /-!
 # Symbolic values: an indexed node table
@@ -13,15 +14,17 @@ for each global or constant operand that has a node of its own, `SNode.globalAt`
 `SNode.constAt`, whatever the sharing).
 
 * `SVal`: an operand. Atoms are the registers at the block entry (kernel arguments and values
-  from earlier blocks alike, `SVal.reg`) and integer constants (`SVal.int`); `SVal.node j` is
-  the `j`-th node of the table.
+  from earlier blocks alike, `SVal.reg`), integer constants (`SVal.int`) and the pointer constant
+  `null` (`SVal.null`); `SVal.node j` is the `j`-th node of the table.
 * `SNode`: a node. Integer operators with their width, integer casts, integer `icmp`,
   `extractvalue`, `getelementptr` (`SNode.gep` with one index, `SNode.gepN` with any other
   number), float operators with their flags and the step number whose oracle
   numbers they read (`SNode.fbin`, `n` steps after the block entry), memory reads from the entry
   memory (`SNode.load`), calls of a special register or of the lane number (`SNode.call`), integer
-  `select` with its width (`SNode.select`) and the integer maximum and minimum (`SNode.minmax`, the
-  calls of `llvm.smax`, `llvm.smin`, `llvm.umax` and `llvm.umin`), float operators whose operands'
+  `select` at its operands' type, every first-class type (`SNode.select`, the interpreter's
+  `selectV` at that type, a vector condition lane by lane), the integer maximum and minimum of
+  two scalar integers (`SNode.minmax`, the calls of `llvm.smax`, `llvm.smin`, `llvm.umax` and
+  `llvm.umin` at an integer type), float operators whose operands'
   `fmul contract` operands are terms of the table (`SNode.fbinP`, for the checker `coversC`;
   `SNode.factors`, `SVal.factors`: the operand terms of an `fmul contract` node), float constants
   (`SNode.flit`, which carries the literal; the table holds one per float constant operand of the
@@ -37,7 +40,10 @@ blocks' addresses and sizes after an `alloca` (`SNode.icmpAfter`, `SNode.castAft
   a statement's operand is when its type alone gives its value (`SNode.constAt`, at a
   `zeroinitializer`, `undef` or `poison`, `tyConst`; the checker's node for a stored one and for
   the aggregate or vector an `insertvalue` or `insertelement` starts from), `insertvalue`
-  (`SNode.insert`), and `extractelement` and `insertelement` (`SNode.eltAt`, `SNode.insEltAt`). A
+  (`SNode.insert`), `extractelement` and `insertelement` (`SNode.eltAt`, `SNode.insEltAt`), and
+  the calls of an intrinsic whose value its arguments alone give (`SNode.callAt`,
+  `Intrinsic.argsOnly`: `llvm.vector.reduce.and`, `llvm.vector.extract`, `llvm.stepvector`),
+  whose value is `intrinsic`'s on its operands' values (`argsOnlyVal`). A
   node whose instruction has a type the node does not hold (a `getelementptr`'s source type, a
   `load`'s type, a call's declaration, a cast's types, a constant's type, a vector type) or a name
   (a global's) names the statement by its block label and position, and its value reads the type
@@ -57,7 +63,8 @@ blocks' addresses and sizes after an `alloca` (`SNode.icmpAfter`, `SNode.castAft
   element), `scanSnoc_snoc`, `scanSnoc_append` and `scanSnoc_getElem?` (entry `j` is `f` of the
   entries of the first `j` elements and element `j`).
 * `SEff`, `SEff.run`: a block's memory effects (the trace entry of a `load`, the bytes and trace
-  entry of a `store`) and the memory they make from the entry memory; `SVal.before` and
+  entry of a `store`, an `alloca`'s new block, a lifetime marker's block made live or dead) and
+  the memory they make from the entry memory; `SVal.before` and
   `SEff.before`: the operands refer to nodes before a given index only.
 * `Cond`, `Cond.Holds`: the obligations a block summary carries (an operand evaluates without a
   fault, a branch condition evaluates to a word, the effects run without a fault), with a
@@ -77,8 +84,9 @@ longer table) and its corollary `SVal.eval_append`; and the effect-run lemmas
 `SEff.run_snoc`, `SEff.run_prefix`, `SEff.run_append`, and `SEff.run_before` (effects that refer
 to nodes of a prefix run the same on the longer table, by `SVal.eval_before`).
 
-`SVal`, `SNode`, `SEff` and `Cond` have decidable equality that the kernel reduces (derived; no
-field has the type `Ty`, whose derived equality the kernel does not reduce; two `SNode.flit`
+`SVal`, `SNode`, `SEff` and `Cond` have decidable equality that the kernel reduces (derived; the
+one field of type `Ty`, `SNode.select`'s, compares by `Ty.decEq`, MojoProof/Sem/SigDef.lean,
+structural recursion the kernel reduces, not by `Ty`'s derived `BEq`; two `SNode.flit`
 nodes compare their literals' strings and numbers, so no `floatLit` is evaluated), so `covers`
 compares a computed summary with a given one by `decide`, in time linear in the table's size.
 -/
@@ -95,6 +103,9 @@ inductive SVal where
   | int (w : Nat) (i : Int)
   /-- The `j`-th node of the table. -/
   | node (j : Nat)
+  /-- The pointer constant `null`, at every address space: the pointer at offset 0 of block 0, as
+  `evalV` gives it. -/
+  | null
   deriving DecidableEq, Repr, Inhabited, Lean.ToExpr
 
 /-- A memory effect of a block. -/
@@ -107,6 +118,9 @@ inductive SEff where
   with the count term `cnt` (`none`: one element): a new block at number
   `V.mem.fresh thread (V.k + n)` (`SEff.apply`). -/
   | alloca (lbl pc n : Nat) (cnt : Option SVal)
+  /-- The lifetime marker at position `pc` of block `lbl` (`llvm.lifetime.start.p0` when `start`,
+  else `llvm.lifetime.end.p0`) on `p`: its block made live or dead (`SEff.apply`). -/
+  | live (lbl pc : Nat) (p : SVal) (start : Bool)
   deriving DecidableEq, Repr, Inhabited, Lean.ToExpr
 
 /-- The constants whose type alone gives their value (`evalV`): `zeroinitializer`, `undef` and
@@ -135,11 +149,14 @@ inductive SNode where
   /-- Float operator `op` with flags `fm` on floats `ft`, at the step `n` steps after the block
   entry (whose oracle numbers it reads). -/
   | fbin (op : FBinOp) (fm : FastMath) (ft : FloatTy) (n : Nat) (a b : SVal)
-  /-- `select` on condition `c` of the integers `a` and `b` of width `w`. -/
-  | select (w : Nat) (c a b : SVal)
+  /-- `select` on condition `c` of `a` and `b`, values of type `t` (any first-class type: an
+  integer, float, pointer or vector type; a vector condition picks lane by lane), as the
+  interpreter's `selectV t`. -/
+  | select (t : Ty) (c a b : SVal)
   /-- The integer maximum (`max`) or minimum of `a` and `b`, signed or unsigned (`signed`): the
-  call of a declaration that `P.intrinsics` names `minmax signed max t` (`llvm.smax`,
-  `llvm.smin`, `llvm.umax`, `llvm.umin`). -/
+  call of a declaration that `P.intrinsics` names `minmax signed max (.int w)` (`llvm.smax`,
+  `llvm.smin`, `llvm.umax`, `llvm.umin` at a scalar integer type; at a vector type the call is
+  `SNode.callAt`). -/
   | minmax (signed max : Bool) (a b : SVal)
   /-- Float operator `op` with flags `fm` on floats `ft`, at the step `n` steps after the block
   entry, as `fbin`, whose operands' `fmul contract` operands are given by the terms `pa` and `pb`
@@ -197,6 +214,12 @@ inductive SNode where
   /-- The `getelementptr` at position `pc` of block `lbl`, as `gepN`, on the memory the effects
   `es` make from the entry memory: one with other than one index after an `alloca`. -/
   | gepNAfter (lbl pc : Nat) (base : SVal) (idx : List SVal) (es : List SEff)
+  /-- The call at position `pc` of block `lbl` of an intrinsic whose value its arguments alone
+  give (`Intrinsic.argsOnly`), with one operand per argument: `some x`, the operand `x`; `none`,
+  the argument's own constant, whose value the layout alone gives (`Value.closedLit`, evaluated
+  in `Valuation.scope0`). Its value is `intrinsic`'s on the operands' values (`argsOnlyVal`),
+  with the semantics' `nocreateundeforpoison` test. -/
+  | callAt (lbl pc : Nat) (xs : List (Option SVal))
   deriving DecidableEq, Repr, Inhabited
 
 /-- The operand terms of node `nd` when it is an `fmul contract` (an `fbin` or `fbinP` node with
@@ -236,6 +259,12 @@ structure Valuation where
 def Valuation.stmt (V : Valuation) (lbl pc : Nat) : Option Stmt :=
   (V.fn.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?)
 
+/-- A scope of the valuation's context, entry memory and entry registers with every oracle number
+0: the scope `SNode.callAt` evaluates its constant arguments and its intrinsic in, which read only
+the layout (`evalV_closedLit`) and nothing of it (`argsOnlyVal_eq`). -/
+def Valuation.scope0 (V : Valuation) : Scope :=
+  ⟨V.ctx.prog.layout, V.mem, V.ctx.globals, V.regs, fun _ => 0⟩
+
 /-- The `fmul contract` operands an operand carries: an entry register's. -/
 def SVal.prods (V : Valuation) : SVal → Option (Val × Val)
   | .reg r => V.prods r
@@ -252,6 +281,14 @@ def SVal.eval (V : Valuation) (vs : List (Except Fault Val)) : SVal → Except F
     | none => throw (.unsupported "register with no value at the block entry")
   | .int w i => pure (.bits w (BitVec.ofInt w i))
   | .node j => vs[j]?.getD (throw (.unsupported "symbolic node not in the table"))
+  | .null => pure (.ptr ⟨0, 0⟩)
+
+/-- The value of an argument of an `SNode.callAt` node: of its operand `x` when `some x`, else of
+the argument's own constant in `Valuation.scope0`. -/
+def SVal.argEval (V : Valuation) (vs : List (Except Fault Val)) :
+    Option SVal × (TValue × List Attr) → Except Fault Val
+  | (some x, _) => x.eval V vs
+  | (none, (tv, _)) => evalTV V.scope0 tv
 
 /-- The values of the operand terms `pq` of an `fmul contract` under valuation `V`, given the
 values `vs` of the nodes: the pair of their values when both evaluate, else `none`. -/
@@ -296,6 +333,7 @@ def SEff.apply (V : Valuation) (vs : List (Except Fault Val)) (m : Mem) : SEff �
       let b := V.mem.fresh V.ctx.who.thread (V.k + n)
       if (m.blocks b).isSome then throw (.unsupported "alloca number in use")
       let l := V.ctx.prog.layout
+      if !l.allocaFits t al c then throw (.ub (allocaMsg l t al c))
       pure (m.alloc l l.allocaSpace (c * l.size t) (l.alignOf al t)
         (!(res.any (lifetimeStarted V.ctx V.fn))) false (.thread V.ctx.who.thread)
         (place (l.ptr l.allocaSpace).1 (l.alignOf al t) (c * l.size t) (l.allocaSpace == 0)
@@ -303,6 +341,38 @@ def SEff.apply (V : Valuation) (vs : List (Except Fault Val)) (m : Mem) : SEff �
         (place (l.ptr 0).1 (l.alignOf al t) (c * l.size t) true (V.ctx.addr (Nat.pair (V.k + n) 1)))
         (num := some b)).1
     | _ => throw (.unsupported "symbolic alloca at no alloca")
+  | .live lbl pc p start => match V.stmt lbl pc with
+    | some ⟨_, .call _ _ (.fn g) [_], _⟩ =>
+      if V.ctx.prog.intrinsics.lookup g == some (.lifetime start) then do
+        -- the semantics' rule (`intrinsic`, MojoProof/Sem/Thread.lean, `.lifetime start, [x]`)
+        match ← p.eval V vs with
+        | .ptr q =>
+          if (m.block q).any fun b : Sem.Block => b.owner == Owner.thread V.ctx.who.thread then
+            pure (m.setLive q.block start)
+          else throw (.unsupported "lifetime marker on memory the thread does not own")
+        | .poison => pure m
+        | _ => throw (.unsupported "lifetime marker on a non-pointer")
+      else throw (.unsupported "symbolic lifetime marker at another call")
+    | _ => throw (.unsupported "symbolic lifetime marker at no call")
+
+/-- A lifetime marker's effect that applies gives the memory it is given (on poison), or that
+memory with one block made live (when `start`) or dead (`Mem.setLive`). -/
+theorem SEff.apply_live {V : Valuation} {vs : List (Except Fault Val)} {m m' : Mem}
+    {lbl pc : Nat} {p : SVal} {start : Bool}
+    (h : (SEff.live lbl pc p start).apply V vs m = .ok m') :
+    m' = m ∨ ∃ b, m' = m.setLive b start := by
+  simp only [SEff.apply] at h
+  split at h
+  · split at h
+    · obtain ⟨x, -, h⟩ := Except.bind_eq_ok.1 h
+      split at h
+      · split at h
+        · exact .inr ⟨_, (Except.ok.inj h).symm⟩
+        · cases h
+      · exact .inl (Except.ok.inj h).symm
+      · cases h
+    · cases h
+  · cases h
 
 /-- The memory effects `es`, in order, from the entry memory, given the values `vs` of the
 nodes. -/
@@ -310,7 +380,8 @@ def SEff.run (V : Valuation) (vs : List (Except Fault Val)) (es : List SEff) : E
   es.foldlM (SEff.apply V vs) V.mem
 
 /-- The number of the block that effect `e` makes, under valuation `V`: an `alloca`'s
-(`V.mem.fresh` of the thread at step count `V.k + n`), none for a `load` or a `store`. -/
+(`V.mem.fresh` of the thread at step count `V.k + n`), none for a `load`, a `store` or a lifetime
+marker. -/
 def SEff.block? (V : Valuation) : SEff → Option Nat
   | .alloca _ _ n _ => some (V.mem.fresh V.ctx.who.thread (V.k + n))
   | _ => none
@@ -326,12 +397,14 @@ theorem SEff.blocks_snoc (V : Valuation) (es : List SEff) (e : SEff) :
   cases h : e.block? V <;>
     simp [SEff.blocks, List.filterMap_append, h]
 
-/-- Whether the effects `es` have an `alloca`'s (`SEff.alloca`). -/
+/-- Whether the effects `es` have an `alloca`'s or a lifetime marker's (`SEff.alloca`,
+`SEff.live`), the effects that log no access: the checker takes both only with its `alloca`
+flag (`SState.stmt`). -/
 def SEff.allocates (es : List SEff) : Bool :=
-  es.any fun | .alloca .. => true | _ => false
+  es.any fun | .alloca .. | .live .. => true | _ => false
 
-/-- Effects without an `alloca`'s make no block: for every valuation `V`, effects `es` with
-`SEff.allocates es = false` have `SEff.blocks V es = []`. -/
+/-- Effects without an `alloca`'s (nor a lifetime marker's) make no block: for every valuation
+`V`, effects `es` with `SEff.allocates es = false` have `SEff.blocks V es = []`. -/
 theorem SEff.blocks_eq_nil {V : Valuation} {es : List SEff} (h : SEff.allocates es = false) :
     SEff.blocks V es = [] := by
   simp only [SEff.allocates, List.any_eq_false] at h
@@ -343,9 +416,9 @@ theorem SEff.blocks_eq_nil {V : Valuation} {es : List SEff} (h : SEff.allocates 
 
 /-- The value of node `nd` under valuation `V`, given the values `vs` of the nodes before it,
 for the nodes of `SNode.eval`'s last case (`constAt`, `insert`, `eltAt`, `insEltAt`, `gepN`,
-`fresh`, `icmpAfter`, `castAfter`, `gepAfter` and `gepNAfter`), with the faults of the instruction
-each stands for; a fault for the others, which `SNode.eval` takes before. (`SNode.eval` takes
-these ten in one case, which keeps its unfolding small.) -/
+`fresh`, `icmpAfter`, `castAfter`, `gepAfter`, `gepNAfter` and `callAt`), with the faults of the
+instruction each stands for; a fault for the others, which `SNode.eval` takes before.
+(`SNode.eval` takes these eleven in one case, which keeps its unfolding small.) -/
 def SNode.evalMore (V : Valuation) (vs : List (Except Fault Val)) : SNode → Except Fault Val
   | .constAt lbl pc i => match V.stmt lbl pc with
     | some st => match st.inst.operands[i]? with
@@ -395,6 +468,18 @@ def SNode.evalMore (V : Valuation) (vs : List (Except Fault Val)) : SNode → Ex
       let m ← SEff.run V vs es
       MojoProof.Sem.gep V.ctx.prog.layout m fl src a is b
     | _ => throw (.unsupported "symbolic getelementptr at no getelementptr")
+  | .callAt lbl pc xs => match V.stmt lbl pc with
+    | some ⟨_, .call _ _ (.fn g) args, _⟩ =>
+      match V.ctx.prog.module.funcs.find? (·.name == g), V.ctx.prog.intrinsics.lookup g with
+      | some fn, some i => do
+        let ws ← (xs.zip args).mapM (SVal.argEval V vs)
+        let v ← argsOnlyVal V.ctx V.scope0 i ws
+        bif (fn.attrs V.ctx.prog.module).contains (.flag "nocreateundeforpoison") &&
+            ws.all Val.defined && !v.defined then
+          throw (.ub "nocreateundeforpoison result not defined")
+        else pure v
+      | _, _ => throw (.unsupported "symbolic call of no intrinsic")
+    | _ => throw (.unsupported "symbolic call at no call")
   | _ => throw (.unsupported "a node SNode.eval takes before its last case")
 
 /-- The value of node `nd` under valuation `V`, given the values `vs` of the nodes before it,
@@ -433,7 +518,7 @@ def SNode.eval (V : Valuation) (vs : List (Except Fault Val)) : SNode → Except
     let y ← b.eval V vs
     lanes2 (fun i u v => floatBin ft op fm u v (laneOf (a.prods V) i) (laneOf (b.prods V) i)
       (V.ctx.oracle (Nat.pair (V.k + n) i))) x y
-  | .select w c a b => do selectV (.int w) (← c.eval V vs) (← a.eval V vs) (← b.eval V vs)
+  | .select t c a b => do selectV t (← c.eval V vs) (← a.eval V vs) (← b.eval V vs)
   | .minmax signed max a b => do intMinMax signed max (← a.eval V vs) (← b.eval V vs)
   | .fbinP op fm ft n a b pa pb => do
     let x ← a.eval V vs
@@ -724,6 +809,7 @@ def SEff.before (n : Nat) : SEff → Bool
   | .load _ _ p => p.before n
   | .store _ _ v p => v.before n && p.before n
   | .alloca _ _ _ cnt => cnt.all (·.before n)
+  | .live _ _ p _ => p.before n
 
 /-- **Effects that refer to nodes of `vs` only run the same on every longer table**: for every
 valuation, node values `vs` and `us` and effects `es` whose operands refer to nodes before
@@ -747,6 +833,9 @@ theorem SEff.run_before {V : Valuation} {vs : List (Except Fault Val)} {es : Lis
       | some x =>
         simp only [SEff.before, Option.all_some] at he
         simp only [SEff.apply, SEff.count, SVal.eval_before he]
+    | live lbl pc p start =>
+      simp only [SEff.before] at he
+      simp only [SEff.apply, SVal.eval_before he]
   unfold SEff.run
   generalize V.mem = m
   induction es generalizing m with

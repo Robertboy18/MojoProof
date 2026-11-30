@@ -51,6 +51,97 @@ namespace MojoProof.Sym
 
 open MojoProof.LLVM MojoProof.Sem
 
+/-- The arguments of an `SNode.callAt` node evaluate as `exec` evaluates the call's arguments:
+for every valuation `V`, node values `vs`, scope `s` with `V`'s layout and state `σ` whose
+operands (`SState.op`) have in `s` their values under `V`, arguments `args` with operands `xs`
+(`SState.argOp`) on which `SVal.argEval` gives `ws`, `evalTV` in `s` gives `ws` (a closed
+constant by `evalV_closedLit`). -/
+theorem argOps_eval {σ : SState} {V : Valuation} {vs : List (Except Fault Val)} {s : Scope}
+    (hl : s.layout = V.ctx.prog.layout)
+    (hop : ∀ {t a x v}, σ.op t a = some x → x.eval V vs = .ok v → evalV s t a = .ok v) :
+    ∀ {args : List (TValue × List Attr)} {xs : List (Option SVal)} {ws : List Val},
+      args.mapM σ.argOp = some xs → (xs.zip args).mapM (SVal.argEval V vs) = .ok ws →
+        args.mapM (fun a => evalTV s a.1) = .ok ws
+  | [], xs, ws, h, hw => by
+    simp only [List.mapM_nil, pure, Option.some.injEq] at h
+    subst h
+    simp only [List.zip_nil_left, List.mapM_nil, pure, Except.pure, Except.ok.injEq] at hw
+    subst hw
+    rfl
+  | a :: args, xs, ws, h, hw => by
+    rw [List.mapM_cons] at h
+    obtain ⟨x, hx, h⟩ := Option.bind_eq_some_iff.1 h
+    obtain ⟨xs', hxs, h⟩ := Option.bind_eq_some_iff.1 h
+    simp only [pure, Option.some.injEq] at h
+    subst h
+    rw [List.zip_cons_cons, List.mapM_cons] at hw
+    obtain ⟨w, hw1, hw⟩ := Except.bind_eq_ok.1 hw
+    obtain ⟨ws', hws, hw⟩ := Except.bind_eq_ok.1 hw
+    simp only [pure, Except.pure, Except.ok.injEq] at hw
+    subst hw
+    obtain ⟨⟨t, e⟩, as⟩ := a
+    have he : evalTV s ⟨t, e⟩ = .ok w := by
+      simp only [SState.argOp] at hx
+      split at hx
+      · rename_i y hy
+        cases hx
+        exact hop hy hw1
+      · split at hx
+        · rename_i hc
+          cases hx
+          rw [evalTV, evalV_closedLit (s' := V.scope0) hl t hc]
+          exact hw1
+        · cases hx
+    rw [List.mapM_cons, he, argOps_eval hl hop hxs hws]
+    rfl
+
+/-- **A call of an intrinsic whose value its arguments alone give** (`SNode.callAt`, the case of
+`SState.stmt_sound` at each of its three arms in `SState.stmt`): for every valuation, node
+values, frames, state, memory and statement in the relation `Rel`, a call that
+`SState.argsOps` takes, with operands `xs`, whose node's obligation holds in a final table that
+extends the next state's: `exec` sets its register to the node's value (`exec_argsOnly`) and
+moves to the next statement, on the same memory, in the next state's relation. -/
+theorem SState.callAt_sound {V : Valuation} {vs : List (Except Fault Val)} {lbl n : Nat}
+    {f fi : Frame} {σ : SState} {mi : Mem} {st : Stmt} {fm ty g args} {xs : List (Option SVal)}
+    {ws : List (Except Fault Val)} (hR : Rel V vs f σ fi mi) (hst : V.stmt lbl fi.pc = some st)
+    (hmd : st.checkMd = .ok ()) (hi : st.inst = .call fm ty (.fn g) args)
+    (h : σ.argsOps V.ctx.prog fm g args = some xs)
+    (hO : ∀ d ∈ (σ.def st.res (.callAt lbl fi.pc xs)).obls, d.Holds V vs)
+    (hN : vs = vals V (σ.def st.res (.callAt lbl fi.pc xs)).nodes ++ ws) :
+    ∃ fi' mi', exec V.ctx (V.ctx.scope mi fi (V.k + n)) (V.k + n) fi st = .ok (.next fi' mi') ∧
+      Rel V vs f (σ.def st.res (.callAt lbl fi.pc xs)) fi' mi' ∧ fi'.pc = fi.pc + 1 ∧
+      StmtPtrs V vs lbl fi.pc σ (σ.def st.res (.callAt lbl fi.pc xs)) st
+        (V.ctx.scope mi fi (V.k + n)) := by
+  obtain ⟨v, hv⟩ := hO (.ok _) (List.Mem.head _)
+  obtain ⟨hv', hus⟩ := SState.node_ok hN hv
+  unfold SState.argsOps at h
+  split at h
+  · rename_i fn i hfn hg
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨ho, hfm⟩, hd⟩, hra⟩, hl⟩, hpa⟩, has⟩, him⟩, hck⟩ := hc
+      simp only [SNode.eval, SNode.evalMore, stmt_inst hst hi, hfn, hg] at hv'
+      obtain ⟨ws', hws, hv'⟩ := Except.bind_eq_ok.1 hv'
+      obtain ⟨u, hu, hv'⟩ := Except.bind_eq_ok.1 hv'
+      have hop : ∀ {t a x w}, σ.op t a = some x → x.eval V (vals V σ.nodes) = .ok w →
+          evalV (V.ctx.scope mi fi (V.k + n)) t a = .ok w := fun hx hw =>
+        SState.op_eval hR rfl hx (by
+          rw [hus]
+          exact SVal.eval_append (by rw [vals_length]; exact SState.op_wf hR hx) hw _)
+      have hev := argOps_eval (s := V.ctx.scope mi fi (V.k + n)) rfl hop h hws
+      cases hb : ((fn.attrs V.ctx.prog.module).contains (.flag "nocreateundeforpoison") &&
+          ws'.all Val.defined && !u.defined)
+      · simp only [hb, Bool.cond_false, pure, Except.pure, Except.ok.injEq] at hv'
+        subst hv'
+        exact ⟨_, _, exec_argsOnly hmd hi hfn hg ho hfm hd (List.isEmpty_iff.1 hra)
+          (beq_iff_eq.1 hl) hpa has him (isOk_unit hck) hev
+          ((argsOnlyVal_eq ho _ _ _ _ _).trans hu) hb, hR.def st.res hv, rfl, SState.def_ptrs⟩
+      · simp only [hb, Bool.cond_true] at hv'
+        cases hv'
+    · cases h
+  · cases h
+
 /-- A statement in the fragment whose obligations hold and whose effects run, in a final table
 that extends the next state's: `exec` runs it to a frame and memory that the next state
 describes, and its pointer facts hold in the scope `exec` runs it in (`StmtPtrs`). -/
@@ -795,6 +886,8 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
             | none => rfl
           · cases h
             rfl
+          · cases h
+            rfl
           · obtain ⟨j, rfl, hj⟩ := SState.op_flit h
             show none = SVal.prodsWith V _ (.node j) (σ.nodes[j]?.bind SNode.factors)
             rw [hj]
@@ -857,10 +950,49 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
               (by trivial) ..).symm.trans hv'),
             hR.def st.res hv, rfl, SState.def_ptrs⟩
         · cases h
-      · cases h
+      · -- a call of grid dependency control (`griddepWait`): no node and no effect
+        -- (`exec_griddep`); the frame keeps its registers
+        rename_i hg
+        split at h
+        · rename_i hc
+          cases h
+          simp only [Bool.and_eq_true] at hc
+          obtain ⟨⟨hfm, hd⟩, hck⟩ := hc
+          have hex := exec_griddep (k := V.k + n) (f := fi) (s := V.ctx.scope mi fi (V.k + n))
+            hmd hi hfn hg (.inl rfl) hfm hd (isOk_unit hck)
+          have hset : fi.set st.res none none = fi := by cases st.res <;> rfl
+          rw [hset, show (V.ctx.scope mi fi (V.k + n)).mem = mi from rfl] at hex
+          refine ⟨_, _, hex, hR.frame rfl rfl rfl rfl rfl rfl, rfl, fun j l pc' p' hj hn => ?_,
+            fun l pc' v' p' hm => ?_⟩
+          · simp only [List.getElem?_eq_none hj, reduceCtorEq] at hn
+          · simp at hm
+        · cases h
+      · -- a call of grid dependency control (`griddepLaunch`): no node and no effect
+        -- (`exec_griddep`); the frame keeps its registers
+        rename_i hg
+        split at h
+        · rename_i hc
+          cases h
+          simp only [Bool.and_eq_true] at hc
+          obtain ⟨⟨hfm, hd⟩, hck⟩ := hc
+          have hex := exec_griddep (k := V.k + n) (f := fi) (s := V.ctx.scope mi fi (V.k + n))
+            hmd hi hfn hg (.inr rfl) hfm hd (isOk_unit hck)
+          have hset : fi.set st.res none none = fi := by cases st.res <;> rfl
+          rw [hset, show (V.ctx.scope mi fi (V.k + n)).mem = mi from rfl] at hex
+          refine ⟨_, _, hex, hR.frame rfl rfl rfl rfl rfl rfl, rfl, fun j l pc' p' hj hn => ?_,
+            fun l pc' v' p' hm => ?_⟩
+          · simp only [List.getElem?_eq_none hj, reduceCtorEq] at hn
+          · simp at hm
+        · cases h
+      · -- another intrinsic with no arguments: `SNode.callAt`
+        obtain ⟨xs, hxs, h⟩ := Option.bind_eq_some_iff.1 h
+        cases h
+        exact SState.callAt_sound hR hst hmd hi hxs hO hN
     · cases h
-  · -- select
-    rename_i ct cv w a tb b hi
+  · -- select, not one `selectBad` refuses
+    rename_i fm ct cv w a tb b hi
+    split at h
+    · cases h
     obtain ⟨x, hx, h⟩ := Option.bind_eq_some_iff.1 h
     obtain ⟨y, hy, h⟩ := Option.bind_eq_some_iff.1 h
     obtain ⟨z, hz, h⟩ := Option.bind_eq_some_iff.1 h
@@ -874,14 +1006,12 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
     exact ⟨_, _, exec_select hmd hi (SState.op_eval hR rfl hx (lift hx hus hu))
       (SState.op_eval hR rfl hy (lift hy hus hu')) (SState.op_eval hR rfl hz (lift hz hus hu''))
       hv', hR.def st.res hv, rfl, SState.def_ptrs⟩
-  · -- a call of an integer maximum or minimum
+  · -- a call of a scalar integer maximum or minimum on two operands `SState.op` takes
     rename_i fm ty g ta a tb b hi
     split at h
-    · rename_i fn sg mx t hfn hg
+    · rename_i fn sg mx w x y hfn hg hx hy
       split at h
       · rename_i hc
-        obtain ⟨x, hx, h⟩ := Option.bind_eq_some_iff.1 h
-        obtain ⟨y, hy, h⟩ := Option.bind_eq_some_iff.1 h
         cases h
         simp only [Bool.and_eq_true] at hc
         obtain ⟨⟨⟨⟨⟨hfm, hd⟩, hra⟩, hl⟩, hpa⟩, hck⟩ := hc
@@ -894,8 +1024,125 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
           (beq_iff_eq.1 hl) hpa (isOk_unit hck) (SState.op_eval hR rfl hx (lift hx hus hu))
           (SState.op_eval hR rfl hy (lift hy hus hu')) hv', hR.def st.res hv, rfl,
           SState.def_ptrs⟩
+      · -- the declaration's conditions fail: `SNode.callAt`
+        obtain ⟨xs, hxs, h⟩ := Option.bind_eq_some_iff.1 h
+        cases h
+        exact SState.callAt_sound hR hst hmd hi hxs hO hN
+    · -- another intrinsic with two arguments, a vector maximum or minimum, or one on a closed
+      -- constant: `SNode.callAt`
+      obtain ⟨xs, hxs, h⟩ := Option.bind_eq_some_iff.1 h
+      cases h
+      exact SState.callAt_sound hR hst hmd hi hxs hO hN
+  · -- a call: a lifetime marker (`SState.lifeAt`, with the `alloca` flag), whose `intrinsic`
+    -- case on the pointer (`exec_lifetime`) is the effect's (`SEff.apply`), on the memory the
+    -- effects before it make, the frame keeping its registers; or another call of an intrinsic
+    -- whose value its arguments alone give: `SNode.callAt`
+    rename_i fm ty g args _ _ hi
+    split at h
+    · rename_i start x hw
+      split at h
       · cases h
-    · cases h
+        rw [SState.lifeAt, ite_eq_left (by rw [hmd]; rfl), hi] at hw
+        dsimp only at hw
+        split at hw
+        · rename_i fn start' hfn hg
+          split at hw
+          · rename_i hc
+            split at hw
+            · rename_i x' hxs
+              simp only [Option.some.injEq, Prod.mk.injEq] at hw
+              obtain ⟨h1, h2⟩ := hw
+              subst start' x'
+              -- one argument, as its one entry says
+              obtain ⟨a, rfl⟩ : ∃ a, args = [a] := by
+                rcases args with _ | ⟨a, _ | ⟨b, rest⟩⟩
+                · simp at hxs
+                · exact ⟨a, rfl⟩
+                · simp only [List.mapM_cons, Option.bind_eq_bind, Option.pure_def,
+                    Option.bind_eq_some_iff, Option.some.injEq] at hxs
+                  obtain ⟨_, _, _, ⟨_, _, _, _, rfl⟩, hc'⟩ := hxs
+                  simp at hc'
+              simp only [Bool.and_eq_true] at hc
+              obtain ⟨⟨⟨⟨⟨⟨hfm, hd⟩, hl⟩, hpa⟩, has⟩, hck⟩, -⟩ := hc
+              have hst' := stmt_inst hst hi
+              obtain ⟨mf, hmf⟩ := hM
+              obtain ⟨m₀, h₀, he⟩ := SEff.run_snoc (es := σ.effs) (e := .live lbl fi.pc x start)
+                hmf
+              have hm₀ : m₀ = mi := Except.ok.inj (h₀.symm.trans hR.mem)
+              rw [hm₀] at he
+              have he' := he
+              have hbeq : (V.ctx.prog.intrinsics.lookup g == some (.lifetime start)) = true := by
+                rw [hg]; cases start <;> rfl
+              simp only [SEff.apply, hst'] at he
+              rw [ite_eq_left hbeq] at he
+              obtain ⟨u, hu, he⟩ := Except.bind_eq_ok.1 he
+              have hr : intrinsic V.ctx (V.ctx.scope mi fi (V.k + n)) {} (.lifetime start) [u] =
+                  .ok (some (none, mf)) := by
+                cases u with
+                | ptr q =>
+                  simp only at he
+                  split at he
+                  · next hown =>
+                    simp only [pure, Except.pure, Except.ok.injEq] at he
+                    subst he
+                    simp only [intrinsic]
+                    split
+                    · rfl
+                    · next hno => exact absurd hown hno
+                  · simp [throw, throwThe, MonadExceptOf.throw] at he
+                | poison =>
+                  simp only [pure, Except.pure, Except.ok.injEq] at he
+                  subst he
+                  simp only [intrinsic, Ctx.scope]
+                  rfl
+                | _ => simp [throw, throwThe, MonadExceptOf.throw] at he
+              have hv : [a].mapM (fun b => evalTV (V.ctx.scope mi fi (V.k + n)) b.1) = .ok [u] :=
+                SState.args_eval hR rfl hxs (by
+                  simp only [List.mapM_cons, List.mapM_nil, hu, bind, Except.bind, pure,
+                    Except.pure])
+              have hex := exec_lifetime (k := V.k + n) (f := fi) hmd hi hfn hg hfm hd
+                (beq_iff_eq.1 hl) hpa has (isOk_unit hck) hv hr
+              have hset : fi.set st.res none none = fi := by cases st.res <;> rfl
+              rw [hset] at hex
+              refine ⟨_, _, hex, hR.store he', rfl,
+                fun j l pc' p' hj hn => ?_, fun l pc' v' p' hm => ?_⟩
+              · simp only [List.getElem?_eq_none hj, reduceCtorEq] at hn
+              · simp only [List.drop_left, List.mem_singleton, reduceCtorEq] at hm
+            · cases hw
+          · cases hw
+        · cases hw
+      · cases h
+    · split at h
+      · -- a lifetime marker on `poison` (`SState.lifeNoop`): `intrinsic` does nothing on it
+        -- (`exec_lifetime`), so no node and no effect; the frame keeps its registers
+        rename_i hno
+        cases h
+        simp only [SState.lifeNoop, hmd, hi, Except.isOk, Except.toBool, Bool.true_and] at hno
+        split at hno
+        · rename_i fn start hfn hg
+          simp only [Bool.and_eq_true] at hno
+          obtain ⟨⟨⟨⟨⟨⟨hfm, hd⟩, hl⟩, hpa⟩, has⟩, hck⟩, hpo⟩ := hno
+          obtain ⟨as, rfl⟩ := poisonArg_eq hpo
+          have hv : [((TValue.mk (.ptr 0) .poison), as)].mapM
+              (fun b => evalTV (V.ctx.scope mi fi (V.k + n)) b.1) = .ok [.poison] := by
+            simp only [List.mapM_cons, List.mapM_nil, evalTV, evalV, fill, bind, Except.bind,
+              pure, Except.pure]
+          have hr : intrinsic V.ctx (V.ctx.scope mi fi (V.k + n)) {} (.lifetime start) [.poison] =
+              .ok (some (none, mi)) := by
+            simp only [intrinsic, Ctx.scope]
+            rfl
+          have hex := exec_lifetime (k := V.k + n) (f := fi) hmd hi hfn hg hfm hd
+            (beq_iff_eq.1 hl) hpa has (isOk_unit hck) hv hr
+          have hset : fi.set st.res none none = fi := by cases st.res <;> rfl
+          rw [hset] at hex
+          refine ⟨_, _, hex, hR.frame rfl rfl rfl rfl rfl rfl, rfl, fun j l pc' p' hj hn => ?_,
+            fun l pc' v' p' hm => ?_⟩
+          · simp only [List.getElem?_eq_none hj, reduceCtorEq] at hn
+          · simp at hm
+        · cases hno
+      · obtain ⟨xs, hxs, h⟩ := Option.bind_eq_some_iff.1 h
+        cases h
+        exact SState.callAt_sound hR hst hmd hi hxs hO hN
   · -- alloca: the pointer to the block its effect makes, at the number `exec` gives it, as the
     -- effects keep `next` (`SEff.run_next`)
     rename_i t cnt al hi
@@ -915,6 +1162,9 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
       split at he
       · cases he
       rename_i hfree
+      split at he
+      · cases he
+      rename_i hfit
       cases he
       obtain ⟨v, hv⟩ := hO (.ok _) (List.Mem.head _)
       obtain ⟨hv', -⟩ := SState.node_ok hN hv
@@ -942,7 +1192,7 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
       have hx := exec_alloca (c := V.ctx) (s := V.ctx.scope mi fi (V.k + n)) (k := V.k + n)
         (f := fi) hmd hi hn1 hn (by
           show (mi.blocks (mi.fresh V.ctx.who.thread (V.k + n))).isSome = false
-          rw [hfr]; exact Bool.eq_false_iff.2 hfree)
+          rw [hfr]; exact Bool.eq_false_iff.2 hfree) (by simpa using hfit)
       simp only [Ctx.scope] at hx
       rw [hfr, hR.fn, ← hR.vfn] at hx
       have hR' := (hR.def st.res (nd := .fresh n) hv).alloca
@@ -1067,7 +1317,7 @@ theorem SState.run_ptrs {V : Valuation} {vs : List (Except Fault Val)} {f : Fram
             have hj' := List.getElem?_append_left (l₂ := ns) (List.getElem?_eq_some_iff.1 hj).1
             rw [hj] at hj'
             cases w <;> simp only [tyConst, Bool.false_eq_true] at hc <;>
-              exact .inr ⟨j, _, _, _, rfl, hj'⟩
+              exact .inr (.inr ⟨j, _, _, _, rfl, hj'⟩)
         · obtain ⟨hq, hv⟩ := hSt' l pc v p (by rw [hmo2, List.drop_left]; exact hm)
           exact ⟨PtrAt.pre (.cons hstep (.refl _ _)) hq, hv⟩
     · cases h

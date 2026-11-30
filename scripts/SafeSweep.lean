@@ -33,17 +33,40 @@ steps:
    `MojoProof.LLVM.Module.check` at the file's SHA-256): on its error, `importer refusal` with
    its message;
 2. the kept kernel (a `ptx_kernel` function of the program by its name, else the step refuses),
-   block by block, by the block checker with both
-   flags (`MojoProof.Sym.summarizeAt true`, with `fmul contract`), from after each block's `phi`s
-   (`MojoProof.Sym.phiCount`): at the first block it refuses, `automation failure` with
-   `outside the fragment: <opcode>:` and the block and statement (`MojoProof.Sym.refusalAt`,
-   `MojoProof.Sym.refusedText`);
+   block by block, from after each block's `phi`s (`MojoProof.Sym.phiCount`): a block with no
+   collective call by the block checker with both flags (`MojoProof.Sym.summarizeAt true`, with
+   `fmul contract`); a block with one by the segment checker at its collective calls
+   (`MojoProof.Sym.pieceStops` with the `alloca` flag, the barrier and the shuffles, which
+   `SState.waitAt` takes), `MojoProof.Sym.summarizePieces` with the `alloca` flag and without
+   `fmul contract` (it has no contract flag), whose segments `Piece.through` runs a thread
+   through for every program. At the first block refused, `automation failure` with `outside
+   the fragment: <opcode>:` and the block and statement (`MojoProof.Sym.refusalAt`,
+   `MojoProof.Sym.refusedText`); in a block with collective calls the statement is the first
+   that the block checker refuses in the first segment refused (`piecesRefusal`), with `in a
+   segment between collective calls`, or the call that ends it, with `a collective call the
+   segment checker refuses (SState.waitAt)`;
 3. the branches between the summaries' exits (`MojoProof.Sym.Exit.succs`), depth first from the
-   entry block: at a branch back to a block on the current path, `automation failure` with
-   `a loop at block <label>` (`backEdge`: the spec-free mode would need the loop's invariant);
-4. the spec-free mode, as `mojo_safe` runs it (MojoProof/Kernels/SafeCmd.lean, `mode`): the
-   parameter clauses from the function (`MojoProof.Sym.clausesFor`; on its error, `automation
-   failure` with `the mode: <error>`), each block's summary with both flags off
+   entry block: at a branch back to a block on the current path (`backEdge`, the header of a
+   loop), the walk mode (`walkMode`), as `mojo_safe … contract walk F` runs it
+   (MojoProof/Kernels/SafeCmd.lean): each block's summary with `fmul contract` on and the
+   `alloca` flag off (`MojoProof.Sym.summarizeAt false … true`, from after its `phi`s; at a block
+   refused there, `a loop at block <label>; the walk mode summarizes with fmul contract on and
+   alloca off: block <label> is outside the fragment at statement <i>: <statement>`, the first
+   statement there that the block checker with those flags refuses, `MojoProof.Sym.refusalAt
+   false true`, or `at the terminator: …`), then the table check `MojoProof.Sym.coversTable
+   true` on these summaries, evaluated (the block checker's own summaries, so it is true when
+   every block has one; `mojo_safe` proves it by `decide +kernel`): when it is false, `…; the
+   walk mode: the table check refuses`; when it is true, `automation failure` with `a loop at
+   block <label>; the walk mode applies`: `Kernel.safe_of_walks` at that table is
+   `MojoProof.Sem.Kernel.Safe` at the admission `Kernel.admitsWalk true … F` for every fuel `F`,
+   launch, arguments and memory whose pointer bytes are known, with no loop invariant. The rule
+   for the fuel: none is chosen. The theorem holds at every fuel, and a fuel matters only to the
+   admission, which is decided by running the walks at one launch, arguments, memory, choice
+   and oracle (a loop's trips are the arguments' and the launch's, as the naive matmul's `K`);
+   the attempt chooses none of them, so the outcome is not `proved`;
+4. without a loop, the spec-free mode, as `mojo_safe` runs it (MojoProof/Kernels/SafeCmd.lean,
+   `mode`): the parameter clauses from the function (`MojoProof.Sym.clausesFor`; on its error,
+   `automation failure` with `the mode: <error>`), each block's summary with both flags off
    (`MojoProof.Sym.summarizeAt false`, as `mojo_kernel` without `fmul contract` and `alloca`;
    at a block refused there, `the mode: block <label> needs fmul contract or alloca`), the
    paths from the entry block to `ret` (`MojoProof.Sym.kernelSegs`), and `coversEntry` on them,
@@ -53,13 +76,23 @@ steps:
    launch, arguments and memory, but the attempt chooses no launch, arguments or memory at which
    the admission holds (the witness), so the outcome is not `proved`.
 
+A kernel with a collective call whose blocks all pass step 2 goes to neither mode: the outcome is
+`automation failure` with `collective calls (…) in <n> blocks`, the callees with their numbers
+of calls, after `a loop at block <label>; ` when it has a loop (`collReason`). Each block's
+segments pass, but no theorem of the spec-free mode is automated for collective calls: the
+theorems of a kernel with them (`Kernel.sound_of_warps`, `Kernel.sound_of_prefixes`,
+`Kernel.sound_of_phases`, MojoProof/Sym/KernelWarps.lean) take each lane's runs and what the
+collectives deliver as premises.
+
 No step proves anything and no outcome is `proved` or `counterexample`: the attempt measures how
 far the per-kernel automation gets without a specification. A `mojo_safe … at` theorem of a test
 module about a kept file does not change its row's outcome: the row stays an `automation failure`
 and `scripts/safe_sweep.py table` names the theorem in the separate `theorem` column. With
 `--self-test` it checks `reusable` at `reuseCases`, the attempt at the files of `tests/corpus/` it
 names (`selfTest`), the entry (`entryCase`: a module of two kernels, `vector_addition` and one
-that only returns, attempted at each by its name, and at a name of neither, refused), a stale
+that only returns, attempted at each by its name, and at a name of neither, refused), the walk's
+message (`walkCase`: a loop whose header makes an `alloca`, refused by the walk mode at that
+statement, with both flags named), a stale
 digest (`staleCase`: when a kept file's bytes have another digest than kept.tsv records, the step
 refuses with an error naming the file and writes nothing) and a file that changes after its first
 read (`raceCase`: the step reads it once and attempts the bytes it hashed), and exits 1 on a
@@ -126,6 +159,53 @@ def mode (P : Program) (fn : Func) : String × String := Id.run do
     paths): coversEntry holds, so Kernel.safe_of_admits gives Kernel.Safe at the admission \
     Kernel.Admits; no admitted launch, arguments and memory are chosen")
 
+/-- Step 3's walk mode at kernel `fn` of program `P`, whose first loop the search finds at block
+`h`: the outcome and reason (the module docstring). -/
+def walkMode (P : Program) (fn : Func) (h : Nat) : String × String := Id.run do
+  let name (l : Nat) : String := s!"%{fn.names[l]?.getD (toString l)}"
+  let mut sums : Array (Nat × Summary) := #[]
+  for b in fn.blocks do
+    let p0 := phiCount fn b.label
+    -- `summarizeAt alloca …  contract`: the `alloca` flag off, `fmul contract` on
+    match summarizeAt false P fn b.label p0 (fun σ tm => σ.exitAt fn b.label tm) true with
+    | some S => sums := sums.push (b.label, S)
+    | none =>
+      let i := (refusalAt false true P fn b p0).getD b.stmts.size
+      return ("automation failure", oneLine s!"a loop at block {name h}; the walk mode \
+        summarizes with fmul contract on and alloca off: block {name b.label} is outside the \
+        fragment {refusedText fn b i}")
+  if !coversTable true P fn sums.toList then
+    return ("automation failure", s!"a loop at block {name h}; the walk mode: the table check \
+      refuses the {sums.size} summaries (coversTable is false)")
+  return ("automation failure", s!"a loop at block {name h}; the walk mode applies \
+    ({sums.size} blocks): coversTable holds, so Kernel.safe_of_walks gives Kernel.Safe at the \
+    admission Kernel.admitsWalk at every fuel; no launch, arguments, memory or fuel are chosen")
+
+/-- Where the segment checker refuses block `b` of `fn` from position `p` at the stops `ps`
+(`summarizePieces P fn b.label p ps true`: with the `alloca` flag, without `fmul contract`): at
+the first segment that `summarizePiece` refuses, the first statement there that the block checker
+refuses (`refusalAt true false`) when it is before the segment's call, with `false`, or else the
+call itself (not as `SState.waitAt` takes it), with `true`; after the last call, the first
+statement the block checker refuses, or the terminator (`b.stmts.size`), with `false`. -/
+def piecesRefusal (P : Program) (fn : Func) (b : LLVM.Block) : Nat → List Nat → Nat × Bool
+  | p, [] => ((refusalAt true false P fn b p).getD b.stmts.size, false)
+  | p, p1 :: ps => match summarizePiece P fn b.label p p1 true with
+    | some _ => piecesRefusal P fn b (p1 + 1) ps
+    | none => match refusalAt true false P fn b p with
+      | some i => if i < p1 then (i, false) else (p1, true)
+      | none => (p1, true)
+
+/-- The reason of a kernel whose blocks all pass step 2 and that has collective calls: their
+callees with their numbers (`calls`), the number of blocks with one (`nb`), what passed, and that
+no theorem of the spec-free mode is automated for collective calls. -/
+def collReason (calls : List (String × Nat)) (nb : Nat) : String :=
+  let cs := ", ".intercalate (calls.map fun (g, n) => s!"@{g} {n}")
+  let bs := if nb == 1 then "block" else "blocks"
+  s!"collective calls ({cs}) in {nb} {bs}: every block passes the per-thread block checker \
+    (summarizePieces with alloca at those calls, Piece.through; summarizeAt elsewhere), but the \
+    spec-free mode has no automated theorem for collective calls (Kernel.sound_of_warps, \
+    sound_of_prefixes, sound_of_phases take per-lane runs and the deliveries as premises)"
+
 /-- The outcome and reason of the attempt at kernel `k` (its name in the file, kept.tsv's
 `kernel`) of the file with bytes `bytes` and SHA-256 digest `sha` (the module docstring's steps);
 `.error` when the importer accepts the bytes and `k` is none of the program's `ptx_kernel`
@@ -142,37 +222,80 @@ def attempt (bytes : ByteArray) (sha k : String) : Except String (String × Stri
     throw s!"kernel {k} is no ptx_kernel function of the file (its kernels: {P.kernels})"
   let some fn := m.funcs.find? (·.name == k) | return ("importer refusal", "no ptx_kernel body")
   let some b0 := fn.blocks[0]? | return ("importer refusal", "a kernel with no block")
+  let name (l : Nat) : String := s!"%{fn.names[l]?.getD (toString l)}"
   let mut succ : List (Nat × List Nat) := []
+  let mut calls : List (String × Nat) := []
+  let mut nb := 0
   for b in fn.blocks do
     let p0 := phiCount fn b.label
-    match summarizeAt true P fn b.label p0 (fun σ tm => σ.exitAt fn b.label tm) true with
-    | some S => succ := (b.label, S.exit.succs) :: succ
+    let ps := pieceStops P b true
+    let r := if ps.isEmpty then
+        (summarizeAt true P fn b.label p0 (fun σ tm => σ.exitAt fn b.label tm) true).map (·.exit)
+      else (summarizePieces P fn b.label p0 ps true).map (·.2.exit)
+    match r with
+    | some x =>
+      succ := (b.label, x.succs) :: succ
+      unless ps.isEmpty do
+        nb := nb + 1
+        for j in ps do
+          if let some (.call _ _ (.fn g) _) := b.stmts[j]?.map Stmt.inst then
+            calls := match calls.lookup g with
+              | some n => (calls.filter (·.1 != g)) ++ [(g, n + 1)]
+              | none => calls ++ [(g, 1)]
     | none =>
-      let i := (refusalAt true true P fn b p0).getD b.stmts.size
+      let (i, atCall) := if ps.isEmpty then
+          ((refusalAt true true P fn b p0).getD b.stmts.size, false)
+        else piecesRefusal P fn b p0 ps
       let t := refusedText fn b i
       let op := match b.stmts[i]? with
         | some _ => opcode ((t.splitOn ": ").drop 1 |> ": ".intercalate)
         | none => "terminator"
-      let lbl := fn.names[b.label]?.getD (toString b.label)
-      return ("automation failure", oneLine s!"outside the fragment: {op}: block %{lbl} {t}")
+      let seg := if ps.isEmpty then "" else if atCall then
+          ", a collective call the segment checker refuses (SState.waitAt),"
+        else ", in a segment between collective calls (summarizePieces, no fmul contract),"
+      return ("automation failure",
+        oneLine s!"outside the fragment: {op}: block {name b.label}{seg} {t}")
   let succOf (i : Nat) := (succ.lookup i).getD []
   let loop := ((backEdge succOf [] b0.label).run' #[]).run
   match loop with
   | some h =>
-    return ("automation failure",
-      s!"a loop at block %{fn.names[h]?.getD (toString h)}: the spec-free mode has no invariant")
-  | none => return mode P fn
+    if nb > 0 then
+      return ("automation failure", s!"a loop at block {name h}; {collReason calls nb}")
+    return walkMode P fn h
+  | none =>
+    if nb > 0 then return ("automation failure", collReason calls nb)
+    return mode P fn
 
 /-- The attempt's expected outcome at corpus files: the mode applies at `vector_addition`; the
-naive matmul's kernel has its loop. Each a path under `tests/corpus/`, the kernel and the start of
-the reason. -/
+naive matmul's kernel has its loop at `%46`, and the walk mode applies at its 9 blocks;
+gemv_kernel (the two `shfl.sync.idx` of its entry block and the five `shfl.sync.bfly` of its warp
+reduction) and gevm_kernel (the CTA barrier and five shuffles in one block) have loops and every
+block passes step 2, the reason for collective calls; the layernorm kernel of
+tests/corpus/layernorm/ (block size 128) is refused inside a segment of block `%151`, at the
+`llvm.maxnum.f32` call of statement 31. Each a path under `tests/corpus/`, the kernel and the
+start of the reason. -/
 def selfTest : List (String × String × String × String) := [
   ("vadd/vadd_vector_addition_vector_addition6A6A_793e5fe36a195e73.nvptx.ll",
     "vector_addition_vector_addition6A6A_793e5fe36a195e73",
     "automation failure", "the mode applies (4 blocks, 2 paths)"),
   ("mgemm/g_matmul_kernel_naive_float32_float32_float32_True_16_16826c8c.nvptx.ll",
     "matmul_kernel_naive_float32_float32_float32_True_16_16826c8c",
-    "automation failure", "a loop at block")]
+    "automation failure", "a loop at block %46; the walk mode applies (9 blocks)"),
+  ("gemv/gemv_f32_gemv_kernel_float32_float32_float32_False_b79a852b.nvptx.ll",
+    "gemv_kernel_float32_float32_float32_False_b79a852b",
+    "automation failure", "a loop at block %54; collective calls \
+      (@llvm.nvvm.shfl.sync.idx.i32 2, @llvm.nvvm.shfl.sync.bfly.i32 5) in 2 blocks: every block \
+      passes the per-thread block checker"),
+  ("gemv/gemv_f32_gevm_kernel_float32_float32_float32_1024_1308aaae.nvptx.ll",
+    "gevm_kernel_float32_float32_float32_1024_1308aaae",
+    "automation failure", "a loop at block %39; collective calls \
+      (@llvm.nvvm.barrier.cta.sync.aligned.all 1, @llvm.nvvm.shfl.sync.bfly.i32 5) in 1 block: \
+      every block passes the per-thread block checker"),
+  ("layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs128_847b1b53.nvptx.ll",
+    "rowwise_block_t0_r1_ax0_w1_bs128_847b1b53",
+    "automation failure", "outside the fragment: call: block %151, in a segment between \
+      collective calls (summarizePieces, no fmul contract), at statement 31: %173 = call float \
+      @llvm.maxnum.f32(float %172, float 1.000000e+00)")]
 
 /-- The row of `prev` (rows `file, sha256, kernel, revision, outcome, reason`) that the attempt at
 kernel `k` of a file of digest `sha` at revision `rev` reuses: the last with that digest, that
@@ -315,6 +438,21 @@ def entryCase : IO (List String) := do
       | _, _ => false
     if ok then none else some s!"self-test: entry {k}: {repr got}, not {want}"
 
+/-- The walk case of the self-test: a kernel `@w` whose entry block branches to block `%loop`,
+which makes an `alloca` and branches back to itself. Every block passes step 2 (with the `alloca`
+flag), `%loop` is the loop's header, and the walk mode refuses `%loop` at its `alloca` with the
+message that names both flags and the statement. The differences, as lines. -/
+def walkCase : List String :=
+  let text := "define ptx_kernel void @w() {\nentry:\n  br label %loop\n\nloop:\n" ++
+    "  %a = alloca i32, align 4\n  br label %loop\n}\n"
+  let bytes := text.toUTF8
+  let want := "a loop at block %loop; the walk mode summarizes with fmul contract on and alloca \
+    off: block %loop is outside the fragment at statement 0: %a = alloca i32"
+  match attempt bytes (SHA256.hex bytes) "w" with
+  | .ok ("automation failure", r) => if r.startsWith want then [] else
+    [s!"self-test: walk: {r}, not {want}…"]
+  | r => [s!"self-test: walk: {repr r}, not automation failure: {want}…"]
+
 /-- The race case of the self-test, in a new directory under the system's temporary directory:
 kept.tsv names file `x.ll` at `vector_addition`'s digest and kernel, and the reader gives
 `vector_addition`'s bytes at its first read of `x.ll` and other bytes at every later one (the
@@ -364,7 +502,7 @@ def run (args : List String) : IO UInt32 := do
         unless o' == o && r'.startsWith r do
           IO.println s!"self-test: {p}: {o'}: {r'}, not {o}: {r}…"; bad := bad + 1
       | .error e => IO.println s!"self-test: {p}: {e}, not {o}: {r}…"; bad := bad + 1
-    for e in (← entryCase) ++ (← staleCase) ++ (← raceCase) do
+    for e in (← entryCase) ++ (← staleCase) ++ (← raceCase) ++ walkCase do
       IO.println e; bad := bad + 1
     IO.println s!"self-test: {bad} differences"
     return if bad == 0 then 0 else 1

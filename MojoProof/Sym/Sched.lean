@@ -343,7 +343,7 @@ theorem Grid.start_threads {prog : Program} {fn : Func} {L : Launch} {args : Lis
     {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) :
     ∀ n < g.threads.size, g.threads[n]? = some (.run (Grid.thread g n)) := fun n hn => by
-  obtain ⟨-, _, t, -, e⟩ := Grid.start_run h n _ (Array.getElem?_eq_getElem hn)
+  obtain ⟨-, _, _, t, -, -, e⟩ := Grid.start_run h n _ (Array.getElem?_eq_getElem hn)
   have e' : g.threads[n]? = some (.run t) := by rw [Array.getElem?_eq_getElem hn, e]
   unfold Grid.thread
   rw [e']

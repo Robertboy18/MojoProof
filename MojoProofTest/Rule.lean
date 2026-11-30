@@ -63,8 +63,10 @@ Inst.cast: Sym.exec_cast (the casts castV evaluates (castOk): not fptoui, fptosi
 ptrtoint after an alloca on the memory the effects before it make (SNode.castAfter)); refused
 (fptoui, fptosi, inttoptr or an ill-typed cast): SState.stmt takes the casts castOk admits
 (castOk_iff: those castV evaluates)
-Inst.select: Sym.exec_select (of integers); refused (of floats, pointers or vectors): SState.stmt
-takes select of integers only
+Inst.select: Sym.exec_select (at every first-class type, at the first operand's type); refused
+(flags but contract on a floating-point result, a condition not i1 or <n x i1> with arms of n
+lanes, or arms of different types): SState.stmt refuses the selects selectBad names, which
+Func.check refuses
 Inst.phi: refused: set on the edge into its block (SState.phiConds), not by SState.stmt
 Inst.alloca: Sym.exec_alloca (with SState.alloca on: the new block's pointer (SNode.fresh) and its
 effect (SEff.alloca), at a number no block has); refused (without SState.alloca): SState.stmt takes
@@ -83,9 +85,14 @@ Inst.insertelement: Sym.exec_insertelement (into an operand or a constant its ty
 (zeroinitializer, undef or poison))
 Inst.shufflevector: refused: SState.stmt has no case for it
 Inst.call: Sym.exec_sreg (a special register: no arguments, no fast-math flags); Sym.exec_laneid
-(the lane number: no arguments, no fast-math flags); Sym.exec_minmax (two arguments, no flags or
-attributes); refused (another callee, arguments or fast-math flags): SState.stmt takes calls of
-special registers and of minmax only
+(the lane number: no arguments, no fast-math flags); Sym.exec_griddep (grid dependency control: no
+arguments, no fast-math flags; no node and no effect); Sym.exec_minmax (a scalar integer maximum or
+minimum: two operands, no flags or attributes); Sym.exec_argsOnly (an intrinsic whose value its
+arguments alone give: no fast-math flags or call-site attributes, each argument an operand or a
+closed constant (SNode.callAt)); Sym.exec_lifetime (a lifetime marker, with SState.alloca on: one
+argument, no flags or call-site attributes (SState.lifeAt), the effect SEff.live; on poison, with
+SState.alloca on or off: no node and no effect (SState.lifeNoop)); refused (another callee,
+arguments or fast-math flags): SState.stmt takes the calls of its rules only
 Inst.atomicrmw: refused: SState.stmt has no case for it
 Term.ret: Sym.SState.exit_sound (ret void); refused (ret with a value): SState.exit takes ret void
 only
@@ -99,23 +106,40 @@ Term.switch: refused: SState.exitAt has no case for it
 Term.unreachable: refused: SState.exitAt has no case for it
 Intrinsic.sreg: Sym.exec_sreg (a special register: no arguments, no fast-math flags)
 Intrinsic.laneid: Sym.exec_laneid (the lane number: no arguments, no fast-math flags)
-Intrinsic.barrier: refused: SState.stmt takes calls of special registers and of minmax only
-Intrinsic.shfl: refused: SState.stmt takes calls of special registers and of minmax only
-Intrinsic.minmax: Sym.exec_minmax (two arguments, no flags or attributes); refused (with other
-arguments, flags or attributes): SState.stmt takes minmax with two arguments and no flags or
-attributes only
-Intrinsic.fminmax: refused: SState.stmt takes calls of special registers and of minmax only
-Intrinsic.rsqrtApprox: refused: SState.stmt takes calls of special registers and of minmax only
-Intrinsic.lifetime: refused: SState.stmt takes calls of special registers and of minmax only
-Intrinsic.reduceAnd: refused: SState.stmt takes calls of special registers and of minmax only
-Intrinsic.extract: refused: SState.stmt takes calls of special registers and of minmax only
-Intrinsic.stepvector: refused: SState.stmt takes calls of special registers and of minmax only
-Intrinsic.griddepWait: refused: SState.stmt takes calls of special registers and of minmax only
-Intrinsic.griddepLaunch: refused: SState.stmt takes calls of special registers and of minmax only
-Intrinsic.cpAsyncCommit: refused: SState.stmt takes calls of special registers and of minmax only
-Intrinsic.cpAsyncWait: refused: SState.stmt takes calls of special registers and of minmax only
-Intrinsic.ldmatrix: refused: SState.stmt takes calls of special registers and of minmax only
-Intrinsic.mma: refused: SState.stmt takes calls of special registers and of minmax only
+Intrinsic.barrier: refused: SState.stmt has no case for a call of it
+Intrinsic.shfl: refused: SState.stmt has no case for a call of it
+Intrinsic.minmax: Sym.exec_minmax (a scalar integer maximum or minimum: two operands, no flags or
+attributes); Sym.exec_argsOnly (an intrinsic whose value its arguments alone give: no fast-math
+flags or call-site attributes, each argument an operand or a closed constant (SNode.callAt));
+refused (with fast-math flags, call-site attributes, or an argument neither an operand nor a closed
+constant): SState.argsOps gives none
+Intrinsic.fminmax: refused: SState.stmt has no case for a call of it
+Intrinsic.rsqrtApprox: refused: SState.stmt has no case for a call of it
+Intrinsic.lifetime: Sym.exec_lifetime (a lifetime marker, with SState.alloca on: one argument, no
+flags or call-site attributes (SState.lifeAt), the effect SEff.live; on poison, with SState.alloca
+on or off: no node and no effect (SState.lifeNoop)); refused (without SState.alloca on an operand
+other than poison, or another argument, declaration or flags): SState.stmt takes a lifetime marker
+on an operand other than poison only with SState.alloca on, which SState.start leaves off
+Intrinsic.reduceAnd: Sym.exec_argsOnly (an intrinsic whose value its arguments alone give: no
+fast-math flags or call-site attributes, each argument an operand or a closed constant
+(SNode.callAt)); refused (with fast-math flags, call-site attributes, or an argument neither an
+operand nor a closed constant): SState.argsOps gives none
+Intrinsic.extract: Sym.exec_argsOnly (an intrinsic whose value its arguments alone give: no
+fast-math flags or call-site attributes, each argument an operand or a closed constant
+(SNode.callAt)); refused (with fast-math flags, call-site attributes, or an argument neither an
+operand nor a closed constant): SState.argsOps gives none
+Intrinsic.stepvector: Sym.exec_argsOnly (an intrinsic whose value its arguments alone give: no
+fast-math flags or call-site attributes, each argument an operand or a closed constant
+(SNode.callAt)); refused (with fast-math flags, call-site attributes, or an argument neither an
+operand nor a closed constant): SState.argsOps gives none
+Intrinsic.griddepWait: Sym.exec_griddep (grid dependency control: no arguments, no fast-math
+flags; no node and no effect)
+Intrinsic.griddepLaunch: Sym.exec_griddep (grid dependency control: no arguments, no fast-math
+flags; no node and no effect)
+Intrinsic.cpAsyncCommit: refused: SState.stmt has no case for a call of it
+Intrinsic.cpAsyncWait: refused: SState.stmt has no case for a call of it
+Intrinsic.ldmatrix: refused: SState.stmt has no case for a call of it
+Intrinsic.mma: refused: SState.stmt has no case for a call of it
 -/
 #guard_msgs (whitespace := lax) in
 #mojo_rules Inst Term Intrinsic

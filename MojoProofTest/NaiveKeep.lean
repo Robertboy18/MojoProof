@@ -57,6 +57,13 @@ def fnK : Func :=
   { naive.fn_0 with blocks := #[naive.fn_0.b_0, naive.fn_0.b_1, naive.fn_0.b_2, naive.fn_0.b_3,
       bodyB, naive.fn_0.b_5, latchB, naive.fn_0.b_7, naive.fn_0.b_8] }
 
+/-- `naive`'s program with `fnK` in place of the module's definition of its name, which the start
+runs (`Program.entry`). -/
+def progK : Program :=
+  { naive.prog with module := { naive.prog.module with
+      funcs := (naive.prog.module.funcs.toList.map fun f =>
+        if f.name == fnK.name then fnK else f).toArray } }
+
 /-- The summary of `bodyB` from position 0. -/
 sym_summary bodyK := naive.prog fnK naive.fn_0.b_4.label 0
 
@@ -89,7 +96,7 @@ theorem loopK_bases :
 error: mojo_kernel: mat: inv: naiveK.runInv does not elaborate: `Mat.Head.iterate`'s premise `LoopSeg.loadsFrom` at `LoopSeg.bases` (%12) is false: block %52 of the loop path loads through a pointer whose base is not a register the loop keeps (fnK)
 -/
 #guard_msgs in
-mojo_kernel naiveK := naive.prog fnK reads bA := a1, bB := a2 writes bC := a0
+mojo_kernel naiveK := progK fnK reads bA := a1, bB := a2 writes bC := a0
   scalars m := a3, n := a4, K := a5 contract mat [skipN] [chainK] inv
 
 /-- The statement `s` with the base of its address, if it is a `getelementptr`, the local
@@ -106,6 +113,13 @@ def latchOB : LLVM.Block := { naive.fn_0.b_6 with stmts := naive.fn_0.b_6.stmts.
 def fnO : Func :=
   { naive.fn_0 with blocks := #[naive.fn_0.b_0, naive.fn_0.b_1, naive.fn_0.b_2, naive.fn_0.b_3,
       naive.fn_0.b_4, naive.fn_0.b_5, latchOB, naive.fn_0.b_7, naive.fn_0.b_8] }
+
+/-- `naive`'s program with `fnO` in place of the module's definition of its name, which the start
+runs (`Program.entry`). -/
+def progO : Program :=
+  { naive.prog with module := { naive.prog.module with
+      funcs := (naive.prog.module.funcs.toList.map fun f =>
+        if f.name == fnO.name then fnO else f).toArray } }
 
 /-- The summary of `latchOB` from position 0 with `fmul contract` in the fragment (`summarizeC`;
 the default summary if it refuses, which `chainO_covers` excludes). -/
@@ -135,7 +149,7 @@ theorem loopO_bases :
 error: mojo_kernel: mat: inv: naiveW.runInv does not elaborate: `Mat.Head.iterate`'s premise on the registers `LoopSeg.bases` fails at %10: its value at the loop head is not shown to name a block other than the output's by `hne` (`a` or `b` other than the output) (fnO): ⊢ bC ≠ bC
 -/
 #guard_msgs in
-mojo_kernel naiveW := naive.prog fnO reads bA := a1, bB := a2 writes bC := a0
+mojo_kernel naiveW := progO fnO reads bA := a1, bB := a2 writes bC := a0
   scalars m := a3, n := a4, K := a5 contract mat [skipN] [chainO] inv
 
 end MojoProofTest.NaiveKeep

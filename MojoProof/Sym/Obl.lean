@@ -1032,7 +1032,7 @@ partial def nodeEval (V S : Expr) (j : Nat) (nd : Expr) : M (Expr × Expr) := do
     | some ``ICmp.sge => fin (← use ``SNode.eval_icmp_sge_ofNat [] [.pf ha, .pf hb, .arith, .arith])
     | some ``ICmp.ne => fin (← use ``SNode.eval_icmp_ne_ofNat [] [.pf ha, .pf hb, .arith, .arith])
     | _ => throwError "mojo_obl: comparison{indentExpr pr}"
-  | (``SNode.select, #[w, c, a, b]) =>
+  | (``SNode.select, #[t, c, a, b]) =>
     let (cv, hc) ← op c
     let (av, ha) ← op a
     let (bv, hb) ← op b
@@ -1041,18 +1041,18 @@ partial def nodeEval (V S : Expr) (j : Nat) (nd : Expr) : M (Expr × Expr) := do
     -- words, else the `if` of the condition's boolean
     let both : M (Expr × Expr) := do
       if ← isDefEq av bv then
-        return ← fin (← use ``SNode.eval_select_same [(`w, w)] [.pf hc, .pf ha, .pf hb])
-      try fin (← use ``SNode.eval_select_word [(`w, w)] [.pf hc, .pf ha, .pf hb])
-      catch _ => fin (← use ``SNode.eval_select_ofBool [(`w, w)] [.pf hc, .pf ha, .pf hb])
+        return ← fin (← use ``SNode.eval_select_same [(`t, t)] [.pf hc, .pf ha, .pf hb])
+      try fin (← use ``SNode.eval_select_word [(`t, t)] [.pf hc, .pf ha, .pf hb])
+      catch _ => fin (← use ``SNode.eval_select_ofBool [(`t, t)] [.pf hc, .pf ha, .pf hb])
     -- the operand the condition picks, when `omega` decides it
     let (``Decidable.decide, #[q, _]) := p.getAppFnArgs | both
     try
       let hp ← mkAppM ``decide_eq_true #[← arith q]
-      fin (← use ``SNode.eval_select_true [(`w, w)] [.pf hc, .pf hp, .pf ha, .pf hb])
+      fin (← use ``SNode.eval_select_true [(`t, t)] [.pf hc, .pf hp, .pf ha, .pf hb])
     catch _ =>
       try
         let hp ← mkAppM ``decide_eq_false #[← arith (mkNot q)]
-        fin (← use ``SNode.eval_select_false [(`w, w)] [.pf hc, .pf hp, .pf ha, .pf hb])
+        fin (← use ``SNode.eval_select_false [(`t, t)] [.pf hc, .pf hp, .pf ha, .pf hb])
       catch _ => both
   | (``SNode.minmax, #[sg, mx, a, b]) =>
     unless (← kwhnf sg).isConstOf ``Bool.true && (← kwhnf mx).isConstOf ``Bool.true do

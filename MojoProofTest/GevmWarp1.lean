@@ -43,8 +43,8 @@ gemv/gemv_f32_gevm_kernel_float32_float32_float32_1024_1308aaae.nvptx.ll).
 * `block`: **every block** runs from its entry to its end (`BlockRun`: phase 0 by
   `GevmWarp0.block`, the barrier, phase 1 by `CanonRun.of_inv` over its warps by `Warp.warp` and
   `Inv1.step`), with `Inv1.cols`' conclusion.
-* `ColsDot`: every output column's load is its `warpDot` up to NaNs (`MojoProof.Tile.WarpWords` at
-  `vecMatPairs`), the relation of the output.
+* `ColsDot`: every output column's load (`MojoProof.Tile.warpObs`) is its `warpDot` up to NaNs
+  (`MojoProof.Tile.WarpWords` at `vecMatPairs`), the relation of the output.
 * `blocks`: on a one-dimensional grid, **the blocks in turn** (`PhaseRun`, by `PhaseRun.of_inv`
   over `block`) to a memory with `ColsDot` whose trace's accesses, from an empty trace, are
   `Acc`s at their phases (`PhaseInv`).
@@ -879,18 +879,26 @@ theorem block {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat → 
 
 
 /-- The output columns of a memory, for every launch `L`, column count `N`, output block `p0`,
-loop oracle numbers `o j` of column `j`'s warp, and inputs `A : [K]`, `B : [K, N]`: each column
-`j < N` loads, by thread `32 j` of `L` (`⟨32 j, 32 j / volume L.block⟩`) at offset `4 j` of
-`p0`, as a binary32 that is column `j`'s `MojoProof.Sem.warpDot true` at `o j` up to NaNs
-(`NaNEq`): `MojoProof.Tile.WarpWords` at `vecMatPairs A B` and the loads of
-`MojoProof.Tile.warpObs`, the premise of `MojoProofTest.GevmSpec.cols_holds`. The relation of
-gevm_kernel's output. A test definition. -/
+loop oracle numbers `o j` of column `j`'s warp, and inputs `A : [K]`, `B : [K, N]`: the loads `f`
+of `MojoProof.Tile.warpObs` at gevm's layout and binary32 (column `j < N` by thread `32 j` of `L`,
+`⟨32 j, 32 j / volume L.block⟩`, at offset `4 j` of `p0`, gevm's layout storing a binary32 in 4
+bytes) meet `MojoProof.Tile.WarpWords` at `vecMatPairs A B`: each loads as a binary32 that is
+column `j`'s `MojoProof.Sem.warpDot true` at `o j` up to NaNs (`NaNEq`), the premise of
+`MojoProofTest.GevmSpec.cols_holds`. The relation of gevm_kernel's output. A test definition. -/
 def ColsDot (L : Launch) (N p0 : Nat) {K : Nat} (o : Fin N → Nat → Nat → Nat × Nat)
     (A : TorchLean.Tensor (Model FloatTy.float.fmt) [K])
     (B : TorchLean.Tensor (Model FloatTy.float.fmt) [K, N]) (m : Mem) : Prop :=
-  MojoProof.Tile.WarpWords .float true o (vecMatPairs A B) fun j =>
-    m.load gevm.prog.layout ⟨32 * j.val, 32 * j.val / volume L.block⟩ 0 (.fp .float)
-      ⟨p0, ((j.val * 4 : Nat) : Int)⟩ (some 4)
+  ∃ f, MojoProof.Tile.warpObs gevm.prog.layout .float L N p0 m = some f ∧
+    MojoProof.Tile.WarpWords .float true o (vecMatPairs A B) f
+
+-- `ColsDot`'s body at f6df072, the loads written out at offset `4 j` and alignment 4, holds
+-- exactly when `ColsDot` does.
+example {L : Launch} {N p0 K : Nat} {o : Fin N → Nat → Nat → Nat × Nat} {A B} {m : Mem} :
+    ColsDot L N p0 (K := K) o A B m ↔
+      MojoProof.Tile.WarpWords .float true o (vecMatPairs A B) fun j =>
+        m.load gevm.prog.layout ⟨32 * j.val, 32 * j.val / volume L.block⟩ 0 (.fp .float)
+          ⟨p0, ((j.val * 4 : Nat) : Int)⟩ (some 4) :=
+  ⟨fun ⟨_, hf, h⟩ => by obtain rfl := Option.some.inj hf; exact h, fun h => ⟨_, rfl, h⟩⟩
 
 /-- The invariant of gevm_kernel's blocks after the first `i`, for launch `L`, contexts `c`,
 threads at the entry `t`, sizes `N` and `K`, output block `p0`, input blocks `bA` and `bB`,
@@ -1072,7 +1080,7 @@ theorem blocks {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) (hgy : L.gri
     ⟨(hm 0 hG).1, (hm 0 hG).2.1, fun _ _ _ => rfl,
       fun h0 => PhaseInv.nil _ h0 fun j => ite_eq_right (Nat.not_lt_zero j),
       fun _ h => absurd h (Nat.not_lt_zero _)⟩
-  refine ⟨Es, m', hr, fun j => hcols j ?_, fun h0 => (hPI h0).phases⟩
+  refine ⟨Es, m', hr, ⟨_, rfl, fun j => hcols j ?_⟩, fun h0 => (hPI h0).phases⟩
   rw [List.length_range]
   omega
 
@@ -1261,8 +1269,8 @@ theorem grid {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
   rw [hvg] at hP
   simp only [Pre, Nat.lt_irrefl, ↓reduceIte] at hP
   obtain ⟨-, -, -, hPI, hcols⟩ := hP
-  refine ⟨z, GPUProof.Path.exists_iff.2 hz, hd, fun j => hcols j (by omega), sb, fun g hg => ?_,
-    hPI.phases⟩
+  refine ⟨z, GPUProof.Path.exists_iff.2 hz, hd, ⟨_, rfl, fun j => hcols j (by omega)⟩, sb,
+    fun g hg => ?_, hPI.phases⟩
   unfold Mem.ctaOf
   rw [hS g (by rw [hvg]; exact hg)]
   rfl

@@ -62,7 +62,8 @@ theorem StoreVal.mentions {lab : Labels} {fn : Func} {ns : List SNode}
   · obtain ⟨j, ft, rfl, hj⟩ := h
     have hr : (roles lab fn ns)[j]? = some false := by rw [roles_getElem?, hj]; rfl
     simp [SVal.pay, List.getD_eq_getElem?_getD, hr] at hx
-  · rcases h with ⟨n, i, rfl⟩ | ⟨j, l, pc, i, rfl, hj⟩
+  · rcases h with ⟨n, i, rfl⟩ | rfl | ⟨j, l, pc, i, rfl, hj⟩
+    · simp [SVal.pay] at hx
     · simp [SVal.pay] at hx
     · have hr : (roles lab fn ns)[j]? = some false := by rw [roles_getElem?, hj]; rfl
       simp [SVal.pay, List.getD_eq_getElem?_getD, hr] at hx

@@ -32,13 +32,13 @@ unseal Array.anyM.loop
 /-- **The instance of `Kernel.skel_sound`** at one address choice: under `labB` with block 1
 payload, for every word `w` in block 1, the kernel `kF` launched on one thread on `memF w` with a
 pointer to block 1 is sound at address choice 0 and every oracle, for the blocks and the trivial
-relation. The premises: `memF_bytesIn`, `okF`, the lookup by `rfl`, and at address choice 0 the
-start `startF_eq` with oracle 0, `memF_ok` and the run `runF_run` on `memF w1`; `memF_skel`
-relates `memF w1` to `memF w`. -/
+relation. The premises: `memF_bytesIn`, `okF`, and at address choice 0 the start `startF_eq`
+with oracle 0, `memF_ok` and the run `runF_run` on `memF w1`; `memF_skel` relates `memF w1` to
+`memF w`. -/
 theorem kernel_six_inst (w : BitVec 32) :
     Kernel.Sound progF kF .one [.ptr ⟨1, 0⟩] (memF w) (fun ch _ => ch = fun _ => 0)
       (fun m => some m.blocks) (fun _ => True) :=
-  Kernel.skel_sound (lab := labB) (memF_bytesIn w1 false) okF rfl
+  Kernel.skel_sound (lab := labB) (memF_bytesIn w1 false) okF
     (fun ch h => by
       subst h
       exact ⟨fun _ _ => 0, (runF w1).1, (runF w1).2, doneF w1, startF_eq w1 false, memF_ok,

@@ -10,9 +10,10 @@ fragment, for every context, scope, step count, frame and statement: the frame a
 `exec` gives when the statement's operands evaluate to given values (`exec_bin`, `exec_icmp`,
 `exec_cast`, `exec_extract`, `exec_insertvalue`, `exec_extractelement`, `exec_insertelement`,
 `exec_gep`, `exec_load`, `exec_store`, `exec_fbin`, `exec_fbinC`, `exec_nullary`, `exec_sreg`,
-`exec_laneid`, `exec_select`, `exec_minmax`, `exec_alloca`), and `castOk_iff`, the casts `castV`
-evaluates. And the shape of the memory a block's effects make (`SEff.run_shape`): every block but
-those its `alloca`s make keeps its address and size (`Mem.write_shape`, `Mem.store_shape`), so a
+`exec_laneid`, `exec_select`, `exec_minmax`, `exec_alloca`, `exec_lifetime`), and `castOk_iff`,
+the casts `castV` evaluates. And the shape of the memory a block's effects make
+(`SEff.run_shape`): every block but those its `alloca`s make keeps its address and size
+(`Mem.write_shape`, `Mem.store_shape`, `Mem.setLive_shape`), so a
 statement that reads only those gives on it what it gives on the entry memory; and the effects
 keep `next` (`SEff.run_next`), so an `alloca` numbers its block as on the entry memory.
 `SState.stmt_sound` (MojoProof/Sym/Block.lean) uses them.
@@ -182,11 +183,28 @@ theorem Mem.store_shape {l : Layout} {m m' : Mem} {w : Who} {a : Nat} {t : Ty} {
     exact Mem.write_shape hw S
   · cases h
 
+/-- **Making a block live or dead keeps the shape**: for every memory, block number `b`, flag
+and set of block numbers `S`, `m.setLive b live` has `m`'s shape (`Block.shape`) at every number
+of `S`, a number with no block included: it sets only block `b`, to the block with another
+liveness and other bytes. -/
+theorem Mem.setLive_shape (m : Mem) (b : Nat) (live : Bool) (S : Nat → Prop) :
+    m.SameShape S (m.setLive b live) := by
+  intro b' _
+  unfold Mem.setLive
+  split
+  · rename_i blk hb
+    by_cases h : b' = b
+    · subst h
+      simp [Mem.set, hb, Block.shape]
+    · simp [Mem.set, h]
+  · rfl
+
 /-- **A block's effects keep the shape**: for every valuation `V`, node values `vs`, effects `es`
 that run (`SEff.run`) to memory `m` and set of block numbers `S` without a block the effects
 allocate (`SEff.blocks`), `m` has the entry memory's shape at every number of `S`
 (`Mem.SameShape`, `Block.shape`), a number with no block included: a `load`'s effect adds a trace
-entry, a `store`'s is a store (`Mem.store_shape`), and an `alloca`'s sets only its own block. So a
+entry, a `store`'s is a store (`Mem.store_shape`), a lifetime marker's sets a block live or dead
+(`Mem.setLive_shape`), and an `alloca`'s sets only its own block. So a
 statement that reads only the blocks' addresses and sizes (`getelementptr`, `icmp`, `ptrtoint`, a
 special register) gives on `m` what it gives on the entry memory, on values that name no block an
 `alloca` made (all values when the effects have no `alloca`'s, `SEff.blocks_eq_nil`). -/
@@ -227,13 +245,20 @@ theorem SEff.run_shape {V : Valuation} {vs : List (Except Fault Val)} {es : List
       · obtain ⟨c, -, he⟩ := Except.bind_eq_ok.1 he
         split at he
         · cases he
-        · cases he
-          simp [Mem.alloc, Mem.set, hne]
+        · split at he
+          · cases he
+          · cases he
+            simp [Mem.alloc, Mem.set, hne]
       · cases he
+    | live lbl pc p start =>
+      rcases SEff.apply_live he with rfl | ⟨b', rfl⟩
+      · rfl
+      · exact Mem.setLive_shape m₀ b' start S b hb
 
 /-- **A block's effects keep `next`**: for every valuation `V`, node values `vs` and effects `es`
 that run (`SEff.run`) to memory `m`, `m.next = V.mem.next`: a `load`'s effect adds a trace entry,
-a `store`'s sets a block, an `alloca`'s sets the block of the number it is given
+a `store`'s and a lifetime marker's set a block, an `alloca`'s sets the block of the number it
+is given
 (`Mem.alloc` with `num`). So an `alloca` after them numbers its block as on the entry memory
 (`Mem.fresh`). -/
 theorem SEff.run_next {V : Valuation} {vs : List (Except Fault Val)} {es : List SEff} {m : Mem}
@@ -281,22 +306,29 @@ theorem SEff.run_next {V : Valuation} {vs : List (Except Fault Val)} {es : List 
       · obtain ⟨c, -, he⟩ := Except.bind_eq_ok.1 he
         split at he
         · cases he
-        · cases he
-          rfl
+        · split at he
+          · cases he
+          · cases he
+            rfl
       · cases he
+    | live lbl pc p start =>
+      rcases SEff.apply_live he with rfl | ⟨b, rfl⟩
+      · rfl
+      · exact (Mem.setLive_keeps m₀ b start).next
 
 /-- `exec` of an `alloca`: for every context, scope, step count and frame, a statement whose
 metadata `checkMd` accepts, of type `t`, count `cnt` and alignment `al`, whose count evaluates to
-`n` elements, at a block number `s.mem.fresh` of the thread and step count that has no block: a
-block of `n` elements of `t` at that number, live unless the function starts the register's
-lifetime (`lifetimeStarted`), the register its pointer at offset 0, and the number in front of the
-frame's `allocas`. -/
+`n` elements that fit (`Layout.allocaFits`), at a block number `s.mem.fresh` of the thread and
+step count that has no block: a block of `n` elements of `t` at that number, live unless the
+function starts the register's lifetime (`lifetimeStarted`), the register its pointer at offset 0,
+and the number in front of the frame's `allocas`. -/
 theorem exec_alloca {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {t : Ty}
     {cnt : Option TValue} {al : Option Nat} {n : Nat}
     (hmd : st.checkMd = .ok ()) (hi : st.inst = .alloca t cnt al) (hn1 : cnt = none → n = 1)
     (hn : ∀ ct cv, cnt = some (.mk ct cv) →
       ∃ (w : Nat) (b : BitVec w), evalV s ct cv = .ok (.bits w b) ∧ b.toNat = n)
-    (hb : (s.mem.blocks (s.mem.fresh c.who.thread k)).isSome = false) :
+    (hb : (s.mem.blocks (s.mem.fresh c.who.thread k)).isSome = false)
+    (hp : c.prog.layout.allocaFits t al n = true) :
     exec c s k f st = .ok (.next { f.set st.res (some (.ptr ⟨s.mem.fresh c.who.thread k, 0⟩))
         none with pc := f.pc + 1, allocas := s.mem.fresh c.who.thread k :: f.allocas }
       (s.mem.alloc c.prog.layout c.prog.layout.allocaSpace (n * c.prog.layout.size t)
@@ -310,13 +342,13 @@ theorem exec_alloca {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {t :
   cases cnt with
   | none =>
     obtain rfl := hn1 rfl
-    simp only [exec, hmd, hi, hb, bind, Except.bind, pure, Except.pure, Mem.alloc,
-      Bool.false_eq_true, ↓reduceIte]
+    simp only [exec, hmd, hi, hb, hp, bind, Except.bind, pure, Except.pure, Mem.alloc,
+      Bool.false_eq_true, Bool.not_true, ↓reduceIte]
   | some x =>
     obtain ⟨ct, cv⟩ := x
     obtain ⟨w, b, he, rfl⟩ := hn ct cv rfl
-    simp only [exec, hmd, hi, he, hb, bind, Except.bind, pure, Except.pure, Mem.alloc,
-      Bool.false_eq_true, ↓reduceIte]
+    simp only [exec, hmd, hi, he, hb, hp, bind, Except.bind, pure, Except.pure, Mem.alloc,
+      Bool.false_eq_true, Bool.not_true, ↓reduceIte]
 
 /-- `exec` of a float operator: for every context, scope, step count and frame, a statement whose
 metadata `checkMd` accepts, on floats `ft`, whose operands evaluate to `x` and `y` and on which
@@ -397,16 +429,50 @@ theorem exec_laneid {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {fm 
     exec c s k f st = .ok (.next { f.set st.res (some w) none with pc := f.pc + 1 } s.mem) :=
   exec_nullary hmd hi hfn hg hfm hd hc rfl rfl hw
 
+/-- `exec` of a call of grid dependency control: for every context, scope, step count and frame,
+a statement whose metadata `checkMd` accepts that calls, with no arguments and no fast-math
+flags, a declaration that `P.intrinsics` names `griddepWait` or `griddepLaunch`, has no blocks
+and whose attributes `Func.check` accepts, moves to the next statement on the same memory and
+writes no register: `Frame.set` with no value keeps the frame, a binding the result's register
+already has included (`intrinsic`'s case does nothing: a launch is an isolated grid, TRUST T19). -/
+theorem exec_griddep {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {fm ty g fn i}
+    (hmd : st.checkMd = .ok ()) (hi : st.inst = .call fm ty (.fn g) [])
+    (hfn : c.prog.module.funcs.find? (·.name == g) = some fn)
+    (hg : c.prog.intrinsics.lookup g = some i) (hgd : i = .griddepWait ∨ i = .griddepLaunch)
+    (hfm : (fm == {}) = true) (hd : fn.blocks.isEmpty = true)
+    (hc : fn.check c.prog.module (some i) = .ok ()) :
+    exec c s k f st = .ok (.next { f.set st.res none none with pc := f.pc + 1 } s.mem) := by
+  obtain rfl : fm = {} := beq_iff_eq.1 hfm
+  have hm : intrinsic c s {} i [] = .ok (some (none, s.mem)) := by
+    rcases hgd with rfl | rfl <;> rfl
+  have hu : ownUndef c s i [] = false := by
+    simp only [ownUndef, hm]
+  simp only [exec, hmd, hi, hfn, hg, hfm, hd, hc, hm, hu, List.mapM_nil,
+    List.zip_nil_right, List.all_nil, Bool.true_or, Bool.not_true, Bool.and_false,
+    Option.mapM_none, bind, Except.bind, pure, Except.pure, Bool.false_eq_true, ↓reduceIte]
+
 /-- `exec` of a `select`: for every context, scope, step count and frame, a statement whose
-metadata `checkMd` accepts, whose condition and operands evaluate, and on which `selectV` gives
-`r`, sets its register to `r` and moves to the next statement, on the same memory. -/
+metadata `checkMd` accepts, a `select` with any fast-math flags `fm`, whose condition and
+operands evaluate, and on which `selectV` gives `r`, sets its register to `r` and moves to the
+next statement, on the same memory (`step` gives the flagless value; `Func.check` refuses the
+flags `selectBad` names). -/
 theorem exec_select {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
-    {ct cv t a tb b x y z r} (hmd : st.checkMd = .ok ())
-    (hi : st.inst = .select (.mk ct cv) (.mk t a) (.mk tb b))
+    {fm ct cv t a tb b x y z r} (hmd : st.checkMd = .ok ())
+    (hi : st.inst = .select fm (.mk ct cv) (.mk t a) (.mk tb b))
     (hc : evalV s ct cv = .ok x) (ha : evalV s t a = .ok y) (hb : evalV s t b = .ok z)
     (hr : selectV t x y z = .ok r) :
     exec c s k f st = .ok (.next { f.set st.res (some r) none with pc := f.pc + 1 } s.mem) := by
   simp only [exec, hmd, hi, hc, ha, hb, hr, bind, Except.bind, pure, Except.pure]
+
+-- `exec_select` at edd0ae8, whose `select` had no fast-math flags: its statement is this one's
+-- at `fm := {}`, the flagless `select`.
+example {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
+    {ct cv t a tb b x y z r} (hmd : st.checkMd = .ok ())
+    (hi : st.inst = .select {} (.mk ct cv) (.mk t a) (.mk tb b))
+    (hc : evalV s ct cv = .ok x) (ha : evalV s t a = .ok y) (hb : evalV s t b = .ok z)
+    (hr : selectV t x y z = .ok r) :
+    exec c s k f st = .ok (.next { f.set st.res (some r) none with pc := f.pc + 1 } s.mem) :=
+  exec_select hmd hi hc ha hb hr
 
 /-- For every layout, memory, type and value, `withAttrs` with no attribute gives the value. -/
 theorem withAttrs_nil (l : Layout) (m : Mem) (t : Ty) (v : Val) :
@@ -465,5 +531,205 @@ theorem exec_minmax {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
   cases hxy : (x.defined && y.defined) <;>
   simp [exec, hmd, hi, hfn, hg, hfm, hd, hc, hpq, hp, hq, hra, ha, hb, hu, hxy, hlr, evalTV,
     withAttrs_nil, intrinsic, bind, Except.bind, pure, Except.pure]
+
+/-- For every layout and memory, the arguments `exec` passes to a declaration, with as many
+parameters as arguments, at each of whose parameters `withAttrs` with its attributes keeps every
+value, with no call-site attributes, are the arguments' values. -/
+theorem mapM_withAttrs_keep {l : Layout} {m : Mem} {s : Scope} :
+    ∀ {ps : List Param} {args : List (TValue × List Attr)} {vs : List Val},
+      (∀ p ∈ ps, ∀ v, withAttrs l m p.ty p.attrs v = .ok v) → args.all (·.2.isEmpty) = true →
+      ps.length = args.length → args.mapM (fun a => evalTV s a.1) = .ok vs →
+      ((ps.zip vs).zip args).mapM
+        (fun x => withAttrs l m x.1.1.ty (x.1.1.attrs ++ x.2.2) x.1.2) = .ok vs
+  | [], [], vs, _, _, _, hv => by
+    cases hv
+    rfl
+  | p :: ps, a :: args, vs, hp, ha, hl, hv => by
+    simp only [List.all_cons, Bool.and_eq_true, List.isEmpty_iff] at ha
+    rw [List.mapM_cons] at hv
+    cases he : evalTV s a.1 with
+    | error e => simp [he, bind, Except.bind] at hv
+    | ok v =>
+      cases hr : args.mapM (fun a => evalTV s a.1) with
+      | error e => simp [he, hr, bind, Except.bind] at hv
+      | ok ws =>
+        simp only [he, hr, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hv
+        subst hv
+        simp only [List.zip_cons_cons, List.mapM_cons, ha.1, List.append_nil,
+          hp p List.mem_cons_self v,
+          mapM_withAttrs_keep (fun q hq => hp q (List.mem_cons_of_mem p hq)) ha.2
+            (Nat.succ.inj hl) hr, bind, Except.bind, pure, Except.pure]
+  | [], _ :: _, _, _, _, hl, _ => by simp at hl
+  | _ :: _, [], _, _, _, hl, _ => by simp at hl
+
+/-- Attributes that are all keywords with parenthesized keyword lists (`Attr.args`, such as
+`captures(none)`) contain no bare keyword. -/
+theorem contains_flag_of_args (n : String) :
+    ∀ {as : List Attr}, as.all (· matches .args ..) = true → as.contains (.flag n) = false
+  | [], _ => rfl
+  | a :: as, ha => by
+    simp only [List.all_cons, Bool.and_eq_true] at ha
+    obtain ⟨h1, h2⟩ := ha
+    cases a <;> simp at h1
+    simp only [List.contains_cons, contains_flag_of_args n h2]
+    rfl
+
+/-- For every layout, memory, type that is not a vector, attributes that are all `Attr.args`
+(such as `captures(none)`) and value, `withAttrs` gives the value. -/
+theorem withAttrs_args (l : Layout) (m : Mem) {t : Ty} (ht : (t matches .vec ..) = false)
+    {as : List Attr} (ha : as.all (· matches .args ..) = true) (v : Val) :
+    withAttrs l m t as v = .ok v := by
+  have hn := contains_flag_of_args "noundef" ha
+  unfold withAttrs
+  dsimp only
+  split
+  · simp at ht
+  · rw [foldlM_fix]
+    · simp only [hn, Bool.false_and, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure,
+        Except.pure]
+    · intro a hm
+      have := List.all_eq_true.1 ha a hm
+      cases a <;> simp at this
+      split <;> first | rfl | contradiction
+
+/-- `exec` of a lifetime marker: for every context, scope, step count and frame, a statement
+whose metadata `checkMd` accepts that calls, with no fast-math flags and no call-site
+attributes, a declaration that `c.prog.intrinsics` names `lifetime start`, has no blocks, has as
+many parameters as arguments, each of a type that is not a vector and with attributes that are
+all `Attr.args`, and whose attributes `Func.check` accepts, on an argument with value `x` at
+which `intrinsic` gives no value and memory `m'`, sets no register and moves to the next
+statement, on `m'`. -/
+theorem exec_lifetime {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
+    {fm ty g args fn start x m'} (hmd : st.checkMd = .ok ())
+    (hi : st.inst = .call fm ty (.fn g) args)
+    (hfn : c.prog.module.funcs.find? (·.name == g) = some fn)
+    (hg : c.prog.intrinsics.lookup g = some (.lifetime start)) (hfm : (fm == {}) = true)
+    (hd : fn.blocks.isEmpty = true) (hl : fn.params.length = args.length)
+    (hpa : fn.params.all
+      (fun p => p.attrs.all (· matches .args ..) && !(p.ty matches .vec ..)) = true)
+    (has : args.all (·.2.isEmpty) = true)
+    (hc : fn.check c.prog.module (some (.lifetime start)) = .ok ())
+    (hv : args.mapM (fun a => evalTV s a.1) = .ok [x])
+    (hm : intrinsic c s {} (.lifetime start) [x] = .ok (some (none, m'))) :
+    exec c s k f st = .ok (.next { f.set st.res none none with pc := f.pc + 1 } m') := by
+  obtain rfl : fm = {} := beq_iff_eq.1 hfm
+  have hna : args.all (·.2.all (· == .flag "noundef")) = true :=
+    List.all_eq_true.2 fun a ha => by
+      have h := List.all_eq_true.1 has a ha
+      simp only [List.isEmpty_iff] at h
+      simp [h]
+  have hwa := mapM_withAttrs_keep (l := c.prog.layout) (m := s.mem)
+    (fun p h v => by
+      have hp := List.all_eq_true.1 hpa p h
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hp
+      exact withAttrs_args _ _ hp.2 hp.1 v) has hl hv
+  have hu : ownUndef c s (.lifetime start) [x] = false := by
+    simp only [ownUndef, hm]
+  simp only [exec, hmd, hi, hfn, hg, hfm, hd, hc, hv, hm, hna, hwa, hu, Bool.true_or,
+    Bool.not_true, Bool.and_false, Option.mapM_none, bind, Except.bind, pure, Except.pure,
+    Bool.false_eq_true, ↓reduceIte]
+  -- no parameter is `immarg`
+  split
+  · rfl
+  · rename_i h
+    refine absurd (List.all_eq_true.2 fun x hx => ?_) h
+    obtain ⟨p, ⟨t, a⟩, as⟩ := x
+    have hp := List.all_eq_true.1 hpa p (List.of_mem_zip hx).1
+    simp only [Bool.and_eq_true] at hp
+    simp [contains_flag_of_args "immarg" hp.1]
+
+
+/-- An attribute equal (`==`) to the flag `immarg` is the flag `immarg`. -/
+theorem Attr.eq_immarg {a : Attr} (h : (a == .flag "immarg") = true) : a = .flag "immarg" := by
+  cases a with
+  | flag n =>
+    have h' : (n == "immarg") = true := h
+    rw [beq_iff_eq.1 h']
+  | _ => cases h
+
+/-- Attributes that are all the flag `immarg` contain no other flag. -/
+theorem contains_of_immarg {n : String} (hn : n ≠ "immarg") :
+    ∀ {as : List Attr}, as.all (· == .flag "immarg") = true → as.contains (.flag n) = false
+  | [], _ => rfl
+  | a :: as, ha => by
+    simp only [List.all_cons, Bool.and_eq_true] at ha
+    obtain ⟨h1, ha⟩ := ha
+    obtain rfl := Attr.eq_immarg h1
+    simp only [List.contains_cons, contains_of_immarg hn ha, Bool.or_false]
+    have h' : (Attr.flag n == Attr.flag "immarg") = (n == "immarg") := rfl
+    rw [h', beq_eq_false_iff_ne.2 hn]
+
+/-- For every list on which `f` keeps every element, `mapM f` gives the list. -/
+theorem mapM_fix {ε α : Type} {f : α → Except ε α} :
+    ∀ {xs : List α}, (∀ x ∈ xs, f x = .ok x) → xs.mapM f = .ok xs
+  | [], _ => rfl
+  | x :: xs, h => by
+    rw [List.mapM_cons, h x (by simp), mapM_fix fun y hy => h y (List.mem_cons_of_mem x hy)]
+    rfl
+
+/-- For every layout, memory, type (a vector's included) and value, `withAttrs` with attributes
+that are all the flag `immarg` gives the value (LangRef, "Parameter Attributes": `immarg` adds no
+undefined behavior and no poison; `exec` checks that its argument is a constant). -/
+theorem withAttrs_immarg (l : Layout) (m : Mem) (t : Ty) {as : List Attr}
+    (ha : as.all (· == .flag "immarg") = true) (v : Val) : withAttrs l m t as v = .ok v := by
+  have hn := contains_of_immarg (n := "noundef") (by decide) ha
+  have hl : ∀ a ∈ as, a = .flag "immarg" := fun a hm => Attr.eq_immarg (List.all_eq_true.1 ha a hm)
+  unfold withAttrs
+  dsimp only
+  split
+  · rw [mapM_fix]
+    · simp only [hn, Bool.false_and, Bool.false_eq_true, ↓reduceIte, Functor.map, Except.map,
+        bind, Except.bind, pure, Except.pure]
+    · intro x _
+      refine foldlM_fix fun a hm => ?_
+      obtain rfl := hl a hm
+      split <;> first | rfl | contradiction | simp_all
+  · rw [foldlM_fix]
+    · simp only [hn, Bool.false_and, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure,
+        Except.pure]
+    · intro a hm
+      obtain rfl := hl a hm
+      split <;> first | rfl | contradiction | simp_all
+
+/-- `exec` of a call of an intrinsic whose value its arguments alone give (`Intrinsic.argsOnly`:
+the integer maximum and minimum, `llvm.vector.reduce.and`, `llvm.vector.extract`,
+`llvm.stepvector`): for every context, scope, step count and frame, a statement whose metadata
+`checkMd` accepts that calls, with no fast-math flags and no call-site attributes, a declaration
+that `c.prog.intrinsics` names `i`, with no blocks, no return attributes, as many parameters as
+arguments, each with no attribute but `immarg`, a constant argument at each `immarg` parameter,
+and attributes `Func.check` accepts, on arguments with values `ws` on which `argsOnlyVal` gives
+`v`, without the `nocreateundeforpoison` fault, sets its register to `v` and moves to the next
+statement, on the same memory. -/
+theorem exec_argsOnly {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
+    {fm ty g args fn i ws v} (hmd : st.checkMd = .ok ())
+    (hi : st.inst = .call fm ty (.fn g) args)
+    (hfn : c.prog.module.funcs.find? (·.name == g) = some fn)
+    (hg : c.prog.intrinsics.lookup g = some i) (ho : i.argsOnly = true)
+    (hfm : (fm == {}) = true) (hd : fn.blocks.isEmpty = true) (hra : fn.retAttrs = [])
+    (hl : fn.params.length = args.length)
+    (hpa : fn.params.all (·.attrs.all (· == .flag "immarg")) = true)
+    (has : args.all (·.2.isEmpty) = true)
+    (him : ((fn.params.zip args).all fun (p, (⟨_, a⟩, _)) =>
+      !p.attrs.contains (.flag "immarg") || a matches .int _ | .float _) = true)
+    (hc : fn.check c.prog.module (some i) = .ok ())
+    (hv : args.mapM (fun a => evalTV s a.1) = .ok ws) (hr : argsOnlyVal c s i ws = .ok v)
+    (hu : ((fn.attrs c.prog.module).contains (.flag "nocreateundeforpoison") &&
+      ws.all Val.defined && !v.defined) = false) :
+    exec c s k f st = .ok (.next { f.set st.res (some v) none with pc := f.pc + 1 } s.mem) := by
+  obtain rfl : fm = {} := beq_iff_eq.1 hfm
+  have hna : args.all (·.2.all (· == .flag "noundef")) = true :=
+    List.all_eq_true.2 fun a ha => by
+      have h := List.all_eq_true.1 has a ha
+      simp only [List.isEmpty_iff] at h
+      simp [h]
+  have hwa := mapM_withAttrs_keep (l := c.prog.layout) (m := s.mem)
+    (fun p h v => withAttrs_immarg _ _ _ (List.all_eq_true.1 hpa p h) v) has hl hv
+  have hm := intrinsic_argsOnly ho c c s s {} ws
+  rw [hr] at hm
+  have hou := ownUndef_argsOnly ho hr
+  simp only [exec, hmd, hi, hfn, hg, hfm, hd, hc, hv, hm, hna, hwa, hou, hra, hu,
+    Except.map, withAttrs_nil, Option.mapM_some, Bool.true_or, Bool.not_true, bind, Except.bind,
+    pure, Except.pure, Bool.false_eq_true, ↓reduceIte, Functor.map]
+  exact ite_eq_left him
 
 end MojoProof.Sym

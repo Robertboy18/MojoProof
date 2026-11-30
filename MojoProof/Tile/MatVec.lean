@@ -593,7 +593,7 @@ are NaNs (`NaNEq`), `O` meets the rule of
 `groupDot_rows_holds` at `k = 5`: `matVecPairs A v i` is the list of the pairs of `I` at row `i`
 (by `hIA`, `hIv`), and `warpDot` is `groupDot 5` by definition; the twin of
 `warpDot_vecMat_holds`. These are the words of gemv_kernel's rows
-(`MojoProofTest.GemvSound.rows_holds`); that a run of the kernel stores them is not proved here. -/
+(`MojoProofTest.GemvDet.rowsEq_holds`); that a run of the kernel stores them is not proved here. -/
 theorem warpDot_matVec_holds {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (bits : Nat)
     (c : Bool) {σ : ℕ × ℕ} (o : Fin σ.1 → Nat → Nat → Nat × Nat)
     (A : Tensor (Model fmt) [σ.1, σ.2]) (v : Tensor (Model fmt) [σ.2])

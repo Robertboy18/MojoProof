@@ -115,8 +115,9 @@ open MojoProofTest.SymPhi
 
 /-- The counting loop: `for i in [0, n): p[i] = i`. -/
 def cnt : Func :=
-  { linkage := [], cconv := none, retAttrs := [], ret := .void, name := "cnt", params := [],
-    group := none, names := #["entry", "hdr", "body", "exit", "i", "inext", "c", "n", "p", "q"],
+  { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "cnt",
+    params := [], group := none,
+    names := #["entry", "hdr", "body", "exit", "i", "inext", "c", "n", "p", "q"],
     blocks := #[⟨0, #[], .br 1⟩,
       ⟨1, #[{ res := some 4, inst := .phi (.int 64) [(.int 0, 0), (.loc 5, 2)] },
         { res := some 6, inst := .icmp .slt (.int 64) (.loc 4) (.loc 7) }], .condBr (.loc 6) 2 3⟩,
@@ -560,8 +561,8 @@ theorem cnt_inv_twin : badC 3 0 (hdrC 3) ∧
 /-- Two counting loops in sequence: `for i in [0, n): p[i] = i`, then `for j in [0, n): s[j] = j`.
 The first loop's exit `3` branches to the second loop's header `4`. -/
 def cnt2 : Func :=
-  { linkage := [], cconv := none, retAttrs := [], ret := .void, name := "cnt2", params := [],
-    group := none,
+  { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "cnt2",
+    params := [], group := none,
     names := #["entry", "hdr", "body", "mid", "hdr2", "body2", "exit", "i", "inext", "c", "n",
       "p", "q", "j", "jnext", "d", "s", "r"],
     blocks := #[⟨0, #[], .br 1⟩,

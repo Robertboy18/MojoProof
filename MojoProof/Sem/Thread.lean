@@ -265,20 +265,34 @@ def _root_.MojoProof.LLVM.Func.allocaReg (fn : Func) (r : Nat) : Bool :=
     fn.blocks.toList.all (·.stmts.toList.all fun st =>
       st.res != some r || st.inst matches .alloca ..)
 
+/-- The written argument `a` of a lifetime marker (`@llvm.lifetime.start.p0`,
+`@llvm.lifetime.end.p0`) is one LangRef admits, where `isAlloca` says which registers hold an
+`alloca`'s result: its type is `ptr`, address space 0, the type of the `.p0` declarations' one
+parameter ("'call' Instruction", Arguments: the arguments' types match the function signature's),
+and its value is poison or a register `isAlloca` admits ("'llvm.lifetime.start' Intrinsic",
+Arguments). `Func.lifetimeOk` takes `Func.allocaReg`; the block checker's marker
+(`SState.lifeAt`, MojoProof/Sym/Checker.lean) takes every register, since the markers of the
+function it runs passed `Func.lifetimeOk` and `intrinsic` faults on a block the thread does not
+own. -/
+def lifetimeArg (isAlloca : Nat → Bool) : TValue → Bool
+  | .mk (.ptr 0) .poison => true
+  | .mk (.ptr 0) (.loc r) => isAlloca r
+  | _ => false
+
 /-- The operands of the lifetime markers of function `fn` are ones LangRef admits
 ("llvm.lifetime.start", Arguments: "either a poison value or an SSA variable whose defining
 instruction is alloca or a call of the llvm.structured.alloca intrinsics. Otherwise, the IR is
 considered ill-formed"): every call of `@llvm.lifetime.start.p0` or `@llvm.lifetime.end.p0` (the
-names of `Intrinsic.lifetime`, by which `Module.check` finds them) has one argument, poison or a
-register `Func.allocaReg` admits. So a marker never takes a pointer into a block at another
-offset (a `getelementptr` of the `alloca`), nor a pointer a callee returned. -/
+names of `Intrinsic.lifetime`, by which `Module.check` finds them) has one argument, written at
+type `ptr` and poison or a register `Func.allocaReg` admits (`lifetimeArg`). So a marker never
+takes a pointer into a block at another offset (a `getelementptr` of the `alloca`), nor a
+pointer a callee returned, nor an operand of another type. -/
 def _root_.MojoProof.LLVM.Func.lifetimeOk (fn : Func) : Bool :=
   fn.blocks.toList.all (·.stmts.toList.all fun st => match st.inst with
     | .call _ _ (.fn g) args =>
       !(g == "llvm.lifetime.start.p0" || g == "llvm.lifetime.end.p0") ||
         match args with
-        | [(.mk _ .poison, _)] => true
-        | [(.mk _ (.loc r), _)] => fn.allocaReg r
+        | [(a, _)] => lifetimeArg fn.allocaReg a
         | _ => false
     | _ => true)
 
@@ -367,7 +381,13 @@ lifetime markers must take operands LangRef admits (`Func.lifetimeOk`): another 
 ill-formed IR, unsupported. A defined function's `getelementptr`s, constant expressions
 included, must index every struct by an `i32` constant below its field count
 (`Func.gepsOk`, LangRef, "getelementptr", Arguments): another is unsupported, so no struct field
-number is ever truncated or read from a register. A defined function of a module whose functions
+number is ever truncated or read from a register. A function's `select`s and
+`llvm.vector.extract` calls, reachable or not, must be of the written forms LangRef admits
+(`Func.staticBad`: a `select`'s condition `i1` or `<n x i1>` with arms of one first-class type, of
+`n` lanes for `<n x i1>`, and no fast-math flag but `contract` on a floating-point result; an
+extract's index an `i64` constant multiple of the result's length with the result inside the
+source): another is unsupported, with the reason `selectBad` or `extractBad` gives, which names
+each refused flag. A defined function of a module whose functions
 give different `"target-cpu"` values is unsupported (`Module.cpuMixed`, this library's
 restriction: PTX allows several `.target` directives, PTX ISA 9.5 section 11.1.2). A defined
 function `fn` is unsupported when it or any function of `md` calls a grid dependency control
@@ -386,10 +406,13 @@ def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intri
     a promise its semantics does not keep"
   if decl && e.isNone then throw (.unsupported s!"declaration @{fn.name} of no intrinsic")
   unless fn.lifetimeOk do
-    throw (.unsupported s!"lifetime marker in @{fn.name} on a value no alloca defines")
+    throw (.unsupported
+      s!"lifetime marker in @{fn.name} not on a ptr that an alloca defines or poison")
   unless fn.gepsOk do
     throw (.unsupported s!"getelementptr in @{fn.name} with a struct index that is not an i32 \
       constant below the struct's field count")
+  if let some r := fn.staticBad then
+    throw (.unsupported s!"{r} in @{fn.name}")
   if !decl then
     unless md.defines fn.name do
       throw (.unsupported s!"@{fn.name}, which the module does not define")
@@ -448,7 +471,10 @@ def Val.bit? : Val → Option Bool
 
 /-- The effect of intrinsic `i` (not a collective one) on arguments `args` with call flags `fm`
 (`nnan` / `ninf` on `maxnum`, `minnum` and `rsqrt.approx` as `withFlags` says; `exec` refuses
-other flags): the result and the memory; `none` for a collective intrinsic. -/
+other flags): the result and the memory; `none` for a collective intrinsic. `vector.extract` at
+an index that is not a multiple of the result's length is ill-formed ("'llvm.vector.extract'
+Intrinsic", Arguments: "idx must be a constant multiple of the known-minimum vector length of the
+result type"): unsupported, as a call on arguments of other types is. -/
 def intrinsic (c : Ctx) (s : Scope) (fm : FastMath) (i : Intrinsic) (args : List Val) :
     Except Fault (Option (Option Val × Mem)) :=
   let m := s.mem
@@ -483,7 +509,10 @@ def intrinsic (c : Ctx) (s : Scope) (fm : FastMath) (i : Intrinsic) (args : List
     | none => if xs.any (· matches .undef) then throw (.unsupported "use of undef") else ret .poison
   | .extract r _, [.vec xs, .bits _ k] => match r with
     | .vec n _ =>
-      ret (if k.toNat + n ≤ xs.length then .vec ((xs.drop k.toNat).take n) else fill .poison r)
+      if k.toNat % n = 0 then
+        ret (if k.toNat + n ≤ xs.length then .vec ((xs.drop k.toNat).take n) else fill .poison r)
+      else throw (.unsupported "vector.extract at an index that is not a multiple of the \
+        result's length")
     | _ => throw (.unsupported "vector.extract of a non-vector type")
   | .stepvector t, [] => match t with
     | .vec n (.int w) => ret (.vec ((List.range n).map fun j => .bits w (BitVec.ofNat w j)))
@@ -638,7 +667,8 @@ def exec (c : Ctx) (s : Scope) (k : Nat) (f : Frame) (st : Stmt) : Except Fault 
   | .icmp p t a b => next (← icmpV l m p t (← ev t a) (← ev t b))
   | .fcmp fm p t a b => next (← fcmpV fm p t (← ev t a) (← ev t b))
   | .cast op (.mk t a) ty => next (← castV l m op t (← ev t a) ty s.ch)
-  | .select (.mk ct c') (.mk t a) (.mk _ b) => next (← selectV t (← ev ct c') (← ev t a) (← ev t b))
+  | .select _ (.mk ct c') (.mk t a) (.mk _ b) =>
+    next (← selectV t (← ev ct c') (← ev t a) (← ev t b))
   | .phi _ _ => throw (.unsupported "phi after a non-phi instruction")
   | .alloca t cnt al => do
     let n ← match cnt with
@@ -649,6 +679,7 @@ def exec (c : Ctx) (s : Scope) (k : Nat) (f : Frame) (st : Stmt) : Except Fault 
     let live := !(st.res.any (lifetimeStarted c f.fn))
     let b := m.fresh c.who.thread k
     if (m.blocks b).isSome then throw (.unsupported "alloca number in use")
+    if !l.allocaFits t al n then throw (.ub (allocaMsg l t al n))
     let (m', b) :=
       m.alloc l l.allocaSpace (n * l.size t) (l.alignOf al t) live false (.thread c.who.thread)
         (place (l.ptr l.allocaSpace).1 (l.alignOf al t) (n * l.size t) (l.allocaSpace == 0)
@@ -809,6 +840,24 @@ theorem place_onto {w al size x : Nat} {nz : Bool} (hx : x < 2 ^ w) (hal : al �
   rw [he]
   simp only [hp, ↓reduceIte]
   exact he
+
+/-- **`placeable` is exact**: for every width `w`, alignment `al`, size, `nz` and multiple `x` of
+`al` below `2 ^ w` that is `placed`, the lowest aligned address is `placed` (`placeable`), so
+`placeable` fails only when no aligned address is `placed`. -/
+theorem placeable_of_placed {w al size x : Nat} {nz : Bool} (hx : x < 2 ^ w) (hal : al ∣ x)
+    (hp : placed w size nz x) : placeable w al size nz := by
+  simp only [placed, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true',
+    bne_iff_ne, ne_eq] at hp
+  obtain ⟨⟨h1, h2⟩, h3⟩ := hp
+  cases nz with
+  | false => simp only [placeable, placed]; simp; omega
+  | true =>
+    have hx0 : x ≠ 0 := by simpa using h3
+    have hle : al ≤ x := Nat.le_of_dvd (Nat.pos_of_ne_zero hx0) hal
+    have hal0 : al ≠ 0 := by rintro rfl; exact hx0 (Nat.eq_zero_of_zero_dvd hal)
+    simp only [placeable, placed, ↓reduceIte, Nat.one_mul,
+      Nat.mod_eq_of_lt (show al < 2 ^ w by omega)]
+    simp; omega
 
 /-- Every `byval` copy of kernel `fn` on argument values `args` can be placed in layout `l`, and
 copies all its bytes: for each parameter paired with an argument, the type `T` of its first

@@ -30,8 +30,9 @@ token for token, no use of an undefined local).
   `alloca` to `ret void`; with the flag off the tail from statement 2 has no summary, with it on
   it has one. On every thread at statement 0, the thread runs the block through the marker to its
   end (`Piece.through`).
-* `alloca_tail_mutant`: with the flag on, `kA`'s block with the stop 0 (no marker there) and
-  `kB`'s with no stop (the marker in the tail) have no summary.
+* `alloca_tail_mutant`: with the flag on, `kA`'s block with the stop 0 (no marker there) has no
+  summary, and `kB`'s with no stop (the marker in the tail, which the block checker takes with
+  the flag, `SEff.live`) has one.
 -/
 
 namespace MojoProofTest.SymSegAlloca
@@ -128,11 +129,11 @@ theorem alloca_after_marker :
   exact ⟨Ss, L, hx, Piece.through hP hx w ht hfn hl hp⟩
 
 /-- **The mutants**: with the `alloca` flag on, `kA`'s block with the stop 0 (an `alloca`, neither
-a collective call nor a marker) has no summary, nor has `kB`'s block with no stop (its
-`lifetime.start` in the tail, which the block checker refuses). -/
+a collective call nor a marker) has no summary, while `kB`'s block with no stop has one (its
+`lifetime.start` in the tail, which the block checker takes with the flag, `SEff.live`). -/
 theorem alloca_tail_mutant :
     (summarizePieces (prog kA) kA 0 0 [0] true).isNone ∧
-    (summarizePieces (prog kB) kB 0 0 [] true).isNone := by
+    (summarizePieces (prog kB) kB 0 0 [] true).isSome := by
   decide +kernel
 
 end MojoProofTest.SymSegAlloca

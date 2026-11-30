@@ -35,9 +35,9 @@ only in their oracles agree if thread `n`'s program passes `Labels.Ok`, its fram
 keeps it under contexts whose program is `prog`, if `prog` passes `Labels.Ok`
 (`Grid.advance_framesOk`, by `step_framesOk`), and so does a fire (`Grid.fire_framesOk`, by
 `Thread.resume_framesOk`), so it holds at every grid reachable from one that has it
-(`Grid.reach_framesOk`). The grid of `Grid.start` has it if the kernel is the module's function of
-its name (`Grid.start_framesOk`; from the start, `Grid.start_reach_framesOk`), which `Grid.start`
-does not check.
+(`Grid.reach_framesOk`). The grid of `Grid.start` has it: the start runs the module's function of
+the kernel's name (`Program.entry`; `Grid.start_framesOk`; from the start,
+`Grid.start_reach_framesOk`).
 
 The pending accesses of threads related by `Thread.Skel`, the first's frames meeting
 `Labels.FramesOk`, on memories related by `Mem.SkelEq` in a context whose program passes
@@ -63,8 +63,8 @@ in their oracles. The start reads the caller's memory only in `Mem.checkClosed`,
 blocks exist, their sizes and pointer bytes (`Mem.checkClosed_skel`), allocates at `next`
 (`Mem.allocNext_skel`, in `shared_skel` and `launchArgs_skel`) and reads the shape in `withAttrs`.
 
-T3b (`Grid.skel_lockstep`): for a start whose program passes `Labels.Ok`, whose kernel is the
-module's function of its name and every grid reachable from whose grid meets `Labels.MemAll`
+T3b (`Grid.skel_lockstep`): for a start whose program passes `Labels.Ok` and every grid reachable
+from whose grid meets `Labels.MemAll`
 (`Labels.MemOk`), relating the reachable grids by `Grid.SkelRel` to grids under contexts that
 differ only in their oracles is a lockstep bisimulation (`Grid.Lockstep`): `advance` and `fire` by
 `Grid.advance_skel` and `Grid.fire_skel` (with `Grid.Agree.imp`, as a step's target is reachable),
@@ -110,8 +110,8 @@ Tests (MojoProofTest/SkelStep.lean):
   `Labels.FramesOk`;
 - `advance_inst`: `Grid.advance_skel` on one-thread grids of `step_inst`'s threads;
 - `start_framesOk`: every grid reachable from the start of `callProg`'s kernel meets
-  `Grid.FramesOk`; `start_framesOk_twin`, of the premise on the kernel: the start of `kernel #[]`,
-  which has the name of `callProg`'s kernel, does not;
+  `Grid.FramesOk`; `start_framesOk_entry`: the start of `kernel #[]`, which has the name of
+  `callProg`'s kernel, runs that kernel, and its grid meets `Grid.FramesOk`;
 - `pending_inst`: the store of `store01` (MojoProofTest/SkelExec.lean) on frames whose payload
   register 0 holds 5 and 6 has the same pending access; `pending_twin`, of `Labels.Ok`: a store
   through `getelementptr` indexed by the payload register fails (O1), and the pending accesses are
@@ -132,7 +132,7 @@ Tests (MojoProofTest/SkelStep.lean):
 - `lockstep_inst`: `Grid.skel_lockstep` on the start of `kernel #[]` on `memX 1`, with no payload
   register and block 1 payload; `Labels.MemOk` holds as every frame's function is `kernel #[]`,
   which has no statement. The twins of its premises are those of the lemmas it composes:
-  `call_framesOk_twin` and `fire_ok_twin` (`Labels.Ok`), `start_framesOk_twin` (the kernel) and
+  `call_framesOk_twin` and `fire_ok_twin` (`Labels.Ok`) and
   `store_ok` (`Labels.MemOk`, MojoProofTest/Labels.lean);
 - `run_inst`: `Grid.skel_run` on the one-step runs of `kernel #[]` on `memX 1` and `memX 2`, with
   no payload register and block 1 payload: the ends are related, the second holds byte 2, and the
@@ -623,30 +623,32 @@ theorem Grid.reach_framesOk {lab : Labels} {prog : Program} {L : Launch} {c : Na
   Grid.reach_inv (fun _ _ _ => Grid.advance_framesOk hp hL) (fun _ _ _ => Grid.fire_framesOk) h
     hg
 
-/-- The grid that `Grid.start` gives meets `Grid.FramesOk`, for every labelling, if the kernel is
-the module's function of its name: every thread has one frame of the kernel. -/
+/-- The grid that `Grid.start` gives meets `Grid.FramesOk`, for every labelling: every thread has
+one frame of the module's function of the kernel's name (`Grid.start_run`,
+`Program.entry_find`). -/
 theorem Grid.start_framesOk {lab : Labels} {prog : Program} {fn : Func} {L : Launch}
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
-    {c : Nat → Ctx} (h : Grid.start prog fn L args m ch oracle = .ok (g, c))
-    (hfn : prog.module.funcs.find? (·.name == fn.name) = some fn) : g.FramesOk lab prog := by
+    {c : Nat → Ctx} (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) :
+    g.FramesOk lab prog := by
   intro j s hs
-  obtain ⟨-, as, t, ht, rfl⟩ := Grid.start_run h j s hs
+  obtain ⟨-, f, as, t, hf, ht, rfl⟩ := Grid.start_run h j s hs
+  obtain ⟨hfind, hname⟩ := Program.entry_find hf
   unfold Thread.start at ht
   split at ht
   · cases ht
-    exact Labels.FramesOk.mk (fun f hf => by obtain rfl := List.mem_singleton.1 hf; exact hfn)
-      (.singleton _)
+    exact Labels.FramesOk.mk (fun f' hf' => by
+      obtain rfl := List.mem_singleton.1 hf'
+      simpa only [hname] using hfind) (.singleton _)
   · cases ht
 
 /-- `Grid.FramesOk` from the start: for every labelling under which the program passes
-`Labels.Ok`, if the kernel is the module's function of its name, every grid reachable from the
-grid that `Grid.start` gives meets `Grid.FramesOk`. -/
+`Labels.Ok`, every grid reachable from the grid that `Grid.start` gives meets `Grid.FramesOk`. -/
 theorem Grid.start_reach_framesOk {lab : Labels} {prog : Program} {fn : Func} {L : Launch}
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g g' : Grid}
     {c : Nat → Ctx} (h : Grid.start prog fn L args m ch oracle = .ok (g, c))
-    (hL : Labels.Ok prog lab = true) (hfn : prog.module.funcs.find? (·.name == fn.name) = some fn)
+    (hL : Labels.Ok prog lab = true)
     (hr : Relation.ReflTransGen (Grid.Step L c) g g') : g'.FramesOk lab prog :=
-  Grid.reach_framesOk (fun n => (Grid.start_ctx h n).1) hL hr (Grid.start_framesOk h hfn)
+  Grid.reach_framesOk (fun n => (Grid.start_ctx h n).1) hL hr (Grid.start_framesOk h)
 
 /-- The pending accesses agree: for every labelling `lab`, payload blocks `pay`, context `c` whose
 program passes `Labels.Ok`, oracle `o`, threads related by `Thread.Skel` whose first's frames meet
@@ -1278,9 +1280,14 @@ theorem Grid.start_skel {lab : Labels} {pay : Nat → Prop} {m₁ m₂ : Mem} (h
       (Grid.start prog fn L args m₁ ch o₁) (Grid.start prog fn L args m₂ ch o₂) := by
   unfold Grid.start
   dsimp only
+  cases prog.entry fn.name
+  · exact .error _
+  rename_i fn
+  dsimp only
   refine Except.Rel.bind_eq _ fun _ _ => ?_
   refine Except.Rel.bind_eq _ fun _ _ => ?_
   rw [Mem.checkClosed_skel h]
+  refine Except.Rel.bind_eq _ fun _ _ => ?_
   refine Except.Rel.bind_eq _ fun _ _ => ?_
   refine Except.Rel.bind (R := fun r₁ r₂ : Mem × List (List (String × Ptr)) =>
     r₁.1.SkelEq pay r₂.1 ∧ r₁.2 = r₂.2) ?_ fun x y hxy => ?_
@@ -1343,7 +1350,7 @@ theorem Grid.SkelRel.done {lab : Labels} {pay : Nat → Prop} {L : Launch} {c₁
   | @some a b hs => cases a <;> cases b <;> first | exact (hs : False).elim | simp
 
 /-- **T3b's lockstep.** For every labelling `lab`, payload blocks `pay`, program `prog` that
-passes `Labels.Ok` under `lab`, kernel `fn` that is the module's function of its name, launch,
+passes `Labels.Ok` under `lab`, kernel `fn`, launch,
 arguments, memory, address choice and oracle whose start gives grid `g₁` and contexts `c₁`, if
 every grid reachable from `g₁` meets `Labels.MemAll` (`Labels.MemOk`), then for all contexts `c₂`
 that differ from `c₁` only in their oracles, relating the grids reachable from `g₁` to grids by
@@ -1354,7 +1361,7 @@ and their contexts have the program `prog` (`Grid.start_ctx`), so `Grid.advance_
 theorem Grid.skel_lockstep {lab : Labels} {pay : Nat → Prop} {prog : Program} {fn : Func}
     {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat}
     {g₁ : Grid} {c₁ c₂ : Nat → Ctx} (h : Grid.start prog fn L args m ch oracle = .ok (g₁, c₁))
-    (hL : Labels.Ok prog lab = true) (hfn : prog.module.funcs.find? (·.name == fn.name) = some fn)
+    (hL : Labels.Ok prog lab = true)
     (hM : lab.MemOk pay L c₁ g₁) (hc : ∀ n, c₂ n = { c₁ n with oracle := (c₂ n).oracle }) :
     Grid.Lockstep L c₁ c₂ fun x y => Relation.ReflTransGen (Grid.Step L c₁) g₁ x ∧
       x.SkelRel lab pay y where
@@ -1364,17 +1371,17 @@ theorem Grid.skel_lockstep {lab : Labels} {pay : Nat → Prop} {prog : Program} 
     refine Grid.Agree.imp (Grid.advance_skel hc hg n (by rw [hp]; exact hL) (fun t ht => ?_)
       (hM x hr)) fun _ _ e hs => ⟨hr.tail ⟨n, .inl e⟩, hs⟩
     rw [hp]
-    exact Grid.start_reach_framesOk h hL hfn hr n _ ht
+    exact Grid.start_reach_framesOk h hL hr n _ ht
   fire := by
     rintro x y ⟨hr, hg⟩ n
     exact Grid.Agree.imp (Grid.fire_skel hc (fun n => (Grid.start_ctx h n).1) hL hg
-      (Grid.start_reach_framesOk h hL hfn hr) (Grid.start_reach_atCalls h hr) n)
+      (Grid.start_reach_framesOk h hL hr) (Grid.start_reach_atCalls h hr) n)
       fun _ _ e hs => ⟨hr.tail ⟨n, .inr e⟩, hs⟩
   done h := h.2.done
   trace h := h.2.mem.trace
   race := by
     rintro x y ⟨hr, hg⟩
-    have hw := Grid.start_reach_framesOk h hL hfn hr
+    have hw := Grid.start_reach_framesOk h hL hr
     rw [Grid.raceEnabled_iff, Grid.raceEnabled_iff]
     refine or_congr (exists_congr fun n => ?_) (exists_congr fun n => ?_)
     · have hp := (Grid.start_ctx h n).1
@@ -1402,7 +1409,7 @@ theorem Grid.skel_lockstep {lab : Labels} {pay : Nat → Prop} {prog : Program} 
         first | exact (ha : False).elim | simp
 
 /-- **T3b's run.** For every labelling `lab`, payload blocks `pay`, program `prog` that passes
-`Labels.Ok` under `lab`, kernel `fn` that is the module's function of its name, launch, arguments,
+`Labels.Ok` under `lab`, kernel `fn`, launch, arguments,
 address choice, two caller memories related by `Mem.SkelEq` the first of which names only known
 numbers in its pointer bytes, and two oracles: if the start on the first memory and oracle gives
 grid `g₁` and contexts `c₁` whose reachable grids meet `Labels.MemAll` (`Labels.MemOk`), and a run
@@ -1416,7 +1423,7 @@ theorem Grid.skel_run {lab : Labels} {pay : Nat → Prop} {prog : Program} {fn :
     {L : Launch} {args : List Val} {m₁ m₂ : Mem} {ch : Nat → Nat} {o₁ o₂ : Nat → Nat → Nat}
     {g₁ : Grid} {c₁ : Nat → Ctx} (h : Grid.start prog fn L args m₁ ch o₁ = .ok (g₁, c₁))
     (hm : m₁.SkelEq pay m₂) (hk : m₁.BytesIn m₁.Known) (hL : Labels.Ok prog lab = true)
-    (hfn : prog.module.funcs.find? (·.name == fn.name) = some fn) (hM : lab.MemOk pay L c₁ g₁)
+    (hM : lab.MemOk pay L c₁ g₁)
     {k : Nat} {z₁ : Grid} (run : Path (Grid.Step L c₁) k g₁ z₁)
     (hz : GPUProof.Done sig (z₁, L, c₁)) (hb : ¬ GPUProof.Bad sig (z₁, L, c₁)) :
     ∃ g₂ c₂ z₂, Grid.start prog fn L args m₂ ch o₂ = .ok (g₂, c₂) ∧
@@ -1433,7 +1440,7 @@ theorem Grid.skel_run {lab : Labels} {pay : Nat → Prop} {prog : Program} {fn :
   obtain ⟨g₂, c₂⟩ := r₂
   obtain ⟨hg, hc⟩ := hr
   obtain ⟨z₂, p, hz₂, hb₂, ⟨-, hr⟩, hs⟩ := Grid.payload_run e (hm.bytesIn hk)
-    (Grid.skel_lockstep h hL hfn hM hc) ⟨.refl, hg⟩ run hz hb
+    (Grid.skel_lockstep h hL hM hc) ⟨.refl, hg⟩ run hz hb
   exact ⟨g₂, c₂, z₂, rfl, p, hz₂, hb₂, hr, hs⟩
 
 /-- **The seventh field from one final grid.** For every launch, contexts and grid that meets the
@@ -1457,7 +1464,7 @@ theorem Grid.Sound.of_blocks {L : Launch} {c : Nat → Ctx} {g : Grid} {β : Typ
 
 /-- **The six fields from one run of the skeleton (T3 for the unit payload).** For every
 labelling `lab`, payload blocks `pay`, program `prog` that passes `Labels.Ok` under `lab`, kernel
-`fn` that is the module's function of its name, launch, arguments, address choice `ch`, caller
+`fn`, launch, arguments, address choice `ch`, caller
 memory `m₁` that names only known numbers in its pointer bytes and oracle `o₁`: if the start on
 `m₁` and `o₁` gives grid `g₁` and contexts `c₁` whose reachable grids meet `Labels.MemAll`
 (`Labels.MemOk`), and one run from `g₁` ends at a grid `z₁` in which every thread has returned and
@@ -1473,21 +1480,21 @@ theorem Grid.skel_six {lab : Labels} {pay : Nat → Prop} {prog : Program} {fn :
     {L : Launch} {args : List Val} {m₁ : Mem} {ch : Nat → Nat} {o₁ : Nat → Nat → Nat}
     {g₁ : Grid} {c₁ : Nat → Ctx} (h : Grid.start prog fn L args m₁ ch o₁ = .ok (g₁, c₁))
     (hk : m₁.BytesIn m₁.Known) (hL : Labels.Ok prog lab = true)
-    (hfn : prog.module.funcs.find? (·.name == fn.name) = some fn) (hM : lab.MemOk pay L c₁ g₁)
+    (hM : lab.MemOk pay L c₁ g₁)
     {z₁ : Grid} (run : Relation.ReflTransGen (Grid.Step L c₁) g₁ z₁)
     (hz : GPUProof.Done sig (z₁, L, c₁)) (hb : ¬ GPUProof.Bad sig (z₁, L, c₁)) {m₂ : Mem}
     (hm : m₁.SkelEq pay m₂) (o₂ : Nat → Nat → Nat) :
     ∃ g₂ c₂, Grid.start prog fn L args m₂ ch o₂ = .ok (g₂, c₂) ∧
       Grid.Sound L c₂ g₂ (fun m => some m.blocks) (fun _ => True) := by
   obtain ⟨_, p⟩ := Path.exists_iff.2 run
-  obtain ⟨g₂, c₂, z₂, e, -, -, -, -, hs⟩ := Grid.skel_run (o₂ := o₂) h hm hk hL hfn hM p hz hb
+  obtain ⟨g₂, c₂, z₂, e, -, -, -, -, hs⟩ := Grid.skel_run (o₂ := o₂) h hm hk hL hM p hz hb
   exact ⟨g₂, c₂, e, hs (fun _ _ h => by rw [h]) rfl trivial⟩
 
 /-! ### The kernel theorem (docs/proofs/skel-kernel.md) -/
 
 /-- **`Kernel.Sound` from one run per address choice.** For every labelling `lab`, payload blocks
-`pay`, program `prog` that passes `Labels.Ok` under `lab`, kernel `fn` that is the module's
-function of its name, launch, arguments, first memory `m₁` that names only known numbers in its
+`pay`, program `prog` that passes `Labels.Ok` under `lab`, kernel `fn`, launch, arguments, first
+memory `m₁` that names only known numbers in its
 pointer bytes and set `A` of address choices: if at every `ch` in `A` some oracle `o₁` gives a
 start on `m₁` with grid `g₁` and contexts `c₁` that meets `Labels.MemOk`, and one run from `g₁`
 ends at a grid in which every thread has returned and that is not bad (no fault, no enabled race,
@@ -1500,7 +1507,7 @@ admitted address choice. -/
 theorem Kernel.skel_sound {lab : Labels} {pay : Nat → Prop} {prog : Program} {fn : Func}
     {L : Launch} {args : List Val} {m₁ : Mem} (hk : m₁.BytesIn m₁.Known)
     (hL : Labels.Ok prog lab = true)
-    (hfn : prog.module.funcs.find? (·.name == fn.name) = some fn) {A : (Nat → Nat) → Prop}
+    {A : (Nat → Nat) → Prop}
     (H : ∀ ch, A ch → ∃ o₁ g₁ c₁ z₁, Grid.start prog fn L args m₁ ch o₁ = .ok (g₁, c₁) ∧
       lab.MemOk pay L c₁ g₁ ∧ Relation.ReflTransGen (Grid.Step L c₁) g₁ z₁ ∧
       GPUProof.Done sig (z₁, L, c₁) ∧ ¬ GPUProof.Bad sig (z₁, L, c₁))
@@ -1509,7 +1516,7 @@ theorem Kernel.skel_sound {lab : Labels} {pay : Nat → Prop} {prog : Program} {
       (fun _ => True) := by
   intro ch o₂ ha
   obtain ⟨_, _, _, _, h, hM, run, hz, hb⟩ := H ch ha
-  exact Grid.skel_six h hk hL hfn hM run hz hb hm o₂
+  exact Grid.skel_six h hk hL hM run hz hb hm o₂
 
 /-- **The seventh field of `Kernel.Sound` from one final grid per admitted pair.** For every
 program, kernel, launch, arguments, memory `m`, admission `adm`, observation `obs` that reads only

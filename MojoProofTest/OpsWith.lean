@@ -56,7 +56,7 @@ example : type_of% @map2_contract.ret := by
 (1), `%exit` (2) and `%x` (3): block `%entry` computes `%x = fmul contract float 3.0, 2.0` and
 branches to `%exit`, which returns. -/
 def kh : Func :=
-  { linkage := [], cconv := none, retAttrs := [], ret := .void, name := "kh",
+  { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "kh",
     params := [⟨.ptr 1, [], some 0⟩], group := none,
     names := #["p", "entry", "exit", "x"],
     blocks := #[
@@ -121,7 +121,7 @@ example {c : Bool} {V : Valuation} {m₀ : Mem} {out k : Nat} {bs : Nat → Opti
 `%y = phi float [%x, %entry]` and `%z = phi i32 [7, %entry]`, then computes
 `%w = add nsw i32 %z, 1` and returns. -/
 def kq : Func :=
-  { linkage := [], cconv := none, retAttrs := [], ret := .void, name := "kq",
+  { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "kq",
     params := [⟨.ptr 1, [], some 0⟩], group := none,
     names := #["p", "entry", "exit", "x", "y", "z", "w"],
     blocks := #[

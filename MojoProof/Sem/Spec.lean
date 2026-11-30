@@ -538,25 +538,34 @@ theorem Launch.sreg_bound {L : Launch} (h : L.Valid) (n : Nat) (r : SReg) (d : D
 /-- The launch of one thread is valid: `launch2_valid` at `launch2 1 1 1 1`. -/
 theorem Launch.valid_one : Launch.one.Valid := launch2_valid (by decide)
 
-/-- A kernel with one block, `entry`, of no instruction and terminator `term`. -/
+/-- A kernel `@k` (calling convention `ptx_kernel`) with one block, `entry`, of no instruction
+and terminator `term`. -/
 def _root_.MojoProof.LLVM.Func.ofTerm (term : Term) : Func :=
-  { linkage := [], cconv := none, retAttrs := [], ret := .void, name := "k", params := [],
-    group := none, names := #["entry"], blocks := #[{ label := 0, stmts := #[], term }] }
+  { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "k",
+    params := [], group := none, names := #["entry"],
+    blocks := #[{ label := 0, stmts := #[], term }] }
 
 /-- A program of kernel `fn` alone, with the default data layout. -/
 def _root_.MojoProof.LLVM.Program.ofFunc (fn : Func) : Program :=
   { module := { (default : Module) with funcs := #[fn] }, sha256 := "", layout := {},
     intrinsics := [], kernels := [fn.name] }
 
-/-- The kernel `define void @k() { unreachable }`, launched on one thread, is not safe, for
-every closed memory (`Mem.Closed`), address choice and oracle. -/
+/-- The kernel `define ptx_kernel void @k() { unreachable }`, launched on one thread, is not safe,
+for every closed memory (`Mem.Closed`), address choice and oracle. -/
 theorem Grid.not_safe_unreachable {m : Mem} (hm : m.Closed []) (ch : Nat → Nat)
     (oracle : Nat → Nat → Nat) :
     ∃ g c, Grid.start (.ofFunc (.ofTerm .unreachable)) (.ofTerm .unreachable) .one [] m ch
       oracle = .ok (g, c) ∧ ¬ Grid.Safe .one c g :=
   have h0 : m.blocks m.next = none := hm.above _ le_rfl
   ⟨_, _, by
-    rw [Grid.start, Mem.checkClosed_of_closed hm]
+    have he : (Program.ofFunc (.ofTerm .unreachable)).entry (Func.ofTerm .unreachable).name =
+        some (.ofTerm .unreachable) := rfl
+    have hsc : sharedCheck (Program.ofFunc (.ofTerm .unreachable)).layout
+        (Program.ofFunc (.ofTerm .unreachable)).module.globals.toList Launch.one.dynShared =
+          .ok () := sharedCheck_ok rfl
+    rw [Grid.start, he]
+    dsimp only
+    rw [Mem.checkClosed_of_closed hm, hsc]
     simp only [volume, Launch.one, launch2, Nat.mul_one, List.range_one, List.foldlM_cons,
       List.foldlM_nil, shared, Mem.allocNext, h0]
     rfl, by exact Grid.not_safe_one rfl⟩

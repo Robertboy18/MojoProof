@@ -43,10 +43,10 @@ of `step_inst`'s threads are related by `Grid.SkelRel`, and thread 0's steps und
 
 The instance of `Grid.start_reach_framesOk`: for every launch, arguments, memory, address choice
 and oracle, every grid reachable from the start of `callProg`'s kernel `kernel #[callSt]` meets
-`Grid.FramesOk` with no payload (`start_framesOk`). Its twin, of the premise on the kernel:
-`kernel #[]` has the name of `kernel #[callSt]`, and for every address choice and oracle its launch
-in `callProg` on `Close.mem (some 5)` starts, but its grid does not meet `Grid.FramesOk`, though
-`callProg` passes `Labels.Ok` (`start_framesOk_twin`).
+`Grid.FramesOk` with no payload (`start_framesOk`). The start runs the module's definition of the
+kernel's name: `kernel #[]` has the name of `kernel #[callSt]`, and for every address choice and
+oracle its launch in `callProg` on `Close.mem (some 5)` starts and its grid meets `Grid.FramesOk`
+(`start_framesOk_entry`).
 
 The instance of `Thread.pending_skel`: under `lab0`, for every oracle of the second run and memory,
 the threads of `stAt 5` and `stAt 6` (`store01`, MojoProofTest/SkelExec.lean) have the same
@@ -105,7 +105,7 @@ differ from its contexts only in their oracles the relation is a lockstep bisimu
 (`lockstep_inst`); `Labels.MemOk` holds as every frame's function is `kernel #[]`, which has no
 statement (`kernel_memOk`, for every payload blocks, memory, address choice and oracle). The twins
 of its premises are those of the lemmas it composes: `call_framesOk_twin` and `fire_ok_twin`
-(`Labels.Ok`), `start_framesOk_twin` (the kernel) and `store_ok`'s (`Labels.MemOk`,
+(`Labels.Ok`) and `store_ok`'s (`Labels.MemOk`,
 MojoProofTest/Labels.lean).
 
 The instance of `Grid.skel_run` (T3b's run): `runX x ch o` is the grid and contexts of the launch
@@ -332,27 +332,19 @@ theorem start_framesOk {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Na
     (h : Grid.start callProg (kernel #[callSt]) L args m ch oracle = .ok (g, c))
     (hr : Relation.ReflTransGen (Grid.Step L c) g g') :
     g'.FramesOk (Skeleton.lab0 false) callProg :=
-  Grid.start_reach_framesOk h rfl rfl hr
+  Grid.start_reach_framesOk h rfl hr
 
-/-- The twin of `Grid.start_reach_framesOk`'s premise on the kernel: `kernel #[]` has the
-name of `callProg`'s kernel `kernel #[callSt]`, and for every address choice and oracle its launch
-in `callProg` on `Close.mem (some 5)` starts, but its grid does not meet `Grid.FramesOk` with no
-payload, though `callProg` passes `Labels.Ok`: the frame's function is `kernel #[]`, and the
-module's function of its name is `kernel #[callSt]`. -/
-theorem start_framesOk_twin (ch : Nat → Nat) (oracle : Nat → Nat → Nat) :
-    Labels.Ok callProg (Skeleton.lab0 false) = true ∧
-    callProg.module.funcs.find? (·.name == (kernel #[]).name) = some (kernel #[callSt]) ∧
+/-- The start runs the module's definition of the kernel's name (`Program.entry`), not the kernel
+it is given: `kernel #[]` has the name of `callProg`'s kernel `kernel #[callSt]`, and for every
+address choice and oracle its launch in `callProg` on `Close.mem (some 5)` starts and its grid
+meets `Grid.FramesOk` with no payload, every frame being of `kernel #[callSt]`. -/
+theorem start_framesOk_entry (ch : Nat → Nat) (oracle : Nat → Nat → Nat) :
+    callProg.entry (kernel #[]).name = some (kernel #[callSt]) ∧
     ∃ g c, Grid.start callProg (kernel #[]) .one [] (Close.mem (some 5)) ch oracle = .ok (g, c) ∧
-      ¬ g.FramesOk (Skeleton.lab0 false) callProg := by
+      g.FramesOk (Skeleton.lab0 false) callProg := by
   have h : Grid.start callProg (kernel #[]) .one [] (Close.mem (some 5)) ch oracle =
     .ok (_, _) := rfl
-  have hk : callProg.module.funcs.find? (·.name == (kernel #[]).name) = some (kernel #[callSt]) :=
-    rfl
-  refine ⟨rfl, hk, _, _, h, fun hg => ?_⟩
-  have h0 : callProg.module.funcs.find? (·.name == (kernel #[]).name) = some (kernel #[]) :=
-    Labels.FramesOk.fn (hg 0 _ rfl) _ List.mem_cons_self
-  exact absurd (congrArg (fun f : Func => f.blocks[0]?.map (·.stmts.size))
-    (Option.some.inj (hk.symm.trans h0))) (by decide)
+  exact ⟨rfl, _, _, h, Grid.start_framesOk h⟩
 
 /-- The instance of `Thread.pending_skel`: under `lab0` (register 0 payload), the program of
 `kernel #[store01]` passes `Labels.Ok`, the thread of `stAt 5` meets `Labels.FramesOk`, and for
@@ -610,7 +602,7 @@ theorem bfly_memOk (pay : Nat → Prop) {m : Mem} {ch : Nat → Nat} {o : Nat �
     labB.MemOk pay Confluence.two c g := by
   intro x hr n t ht f rest b st hf hb hst
   have e := Array.mem_of_find?_eq_some (Labels.FramesOk.fn
-    (Grid.start_reach_framesOk (lab := labB) h bfly_ok rfl hr n _ ht) f
+    (Grid.start_reach_framesOk (lab := labB) h bfly_ok hr n _ ht) f
     (by rw [hf]; exact List.mem_cons_self))
   have e' : f.fn = bflyKern ∨ f.fn = bflyFn := by simpa [bflyProg] using e
   rcases e' with e' | e' <;> rw [e'] at hb ⊢
@@ -706,7 +698,7 @@ theorem fire_inst (ch : Nat → Nat) (o₁ o₂ : Nat → Nat → Nat) :
         { (runB 1 ch o₁).2 n with oracle := ((runB 2 ch o₂).2 n).oracle } := by
     cases h with
     | ok h => exact h
-  have hS := Grid.skel_lockstep (lab := labB) (pay := (· = 1)) (startB_eq 1 ch o₁).1 bfly_ok rfl
+  have hS := Grid.skel_lockstep (lab := labB) (pay := (· = 1)) (startB_eq 1 ch o₁).1 bfly_ok
     (bfly_memOk _ (startB_eq 1 ch o₁).1) hc
   have h1 := hS.advance ⟨.refl, h0⟩ 0
   rw [ld0B 1 (.inl rfl), ld0B 2 (.inr rfl)] at h1
@@ -717,7 +709,7 @@ theorem fire_inst (ch : Nat → Nat) (o₁ o₂ : Nat → Nat → Nat) :
   have h6 := lockstep_advs hS [1, 1] h4 (ok1B 1 (.inl rfl) ch o₁) (ok1B 2 (.inr rfl) ch o₂)
   rw [adv1B 1 (.inl rfl), adv1B 2 (.inr rfl)] at h6
   have hr := reachB 1 (.inl rfl) ch o₁
-  have hw := Grid.start_reach_framesOk (startB_eq 1 ch o₁).1 bfly_ok rfl hr
+  have hw := Grid.start_reach_framesOk (startB_eq 1 ch o₁).1 bfly_ok hr
   have ha := Grid.start_reach_atCalls (startB_eq 1 ch o₁).1 hr
   have hp : ∀ n, ((runB 1 ch o₁).2 n).prog = bflyProg :=
     fun n => (Grid.start_ctx (startB_eq 1 ch o₁).1 n).1
@@ -905,7 +897,7 @@ theorem kernel_memOk (pay : Nat → Prop) {m : Mem} {ch : Nat → Nat} {o : Nat 
     (Skeleton.lab0 false).MemOk pay .one c g := by
   intro x hr n t ht f rest b st hf hb hst
   have e := Array.mem_of_find?_eq_some (Labels.FramesOk.fn
-    (Grid.start_reach_framesOk (lab := Skeleton.lab0 false) h rfl rfl hr n _ ht) f
+    (Grid.start_reach_framesOk (lab := Skeleton.lab0 false) h rfl hr n _ ht) f
     (by rw [hf]; exact List.mem_cons_self))
   simp only [Program.ofFunc, Array.mem_singleton] at e
   rw [e] at hb
@@ -952,7 +944,7 @@ theorem lockstep_inst (ch : Nat → Nat) (o : Nat → Nat → Nat) :
         Grid.Lockstep .one c₁ c₂ fun x y => Relation.ReflTransGen (Grid.Step .one c₁) g₁ x ∧
           x.SkelRel (Skeleton.lab0 false) (· = 1) y :=
   ⟨_, _, startX_eq 1 ch o, fun _ hc => Grid.skel_lockstep (lab := Skeleton.lab0 false)
-    (startX_eq 1 ch o) rfl rfl (kernel_memOk _ (startX_eq 1 ch o)) hc⟩
+    (startX_eq 1 ch o) rfl (kernel_memOk _ (startX_eq 1 ch o)) hc⟩
 
 /-- The instance of `Grid.skel_run` (T3b's run): with no payload register (`Skeleton.lab0 false`)
 and block 1 payload, for every address choice and two oracles, the run of one step from the
@@ -967,7 +959,7 @@ theorem run_inst (ch : Nat → Nat) (o₁ o₂ : Nat → Nat → Nat) :
       Grid.Sound .one (runX 2 ch o₂).2 (runX 2 ch o₂).1 obsX (· = .byte 2) := by
   obtain ⟨p₁, hd₁, hb₁, -, -⟩ := runX_run 1 ch o₁
   obtain ⟨g₂, c₂, z₂, e, p₂, -, -, hr, hs⟩ := Grid.skel_run (lab := Skeleton.lab0 false)
-    (o₂ := o₂) (startX_eq 1 ch o₁) skel_pay.1 (memX_bytesIn 1) rfl rfl
+    (o₂ := o₂) (startX_eq 1 ch o₁) skel_pay.1 (memX_bytesIn 1) rfl
     (kernel_memOk _ (startX_eq 1 ch o₁)) p₁ hd₁ hb₁
   rw [startX_eq] at e
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj e)
@@ -991,5 +983,79 @@ theorem run_twin (lab : Labels) (ch : Nat → Nat) (o₁ o₂ : Nat → Nat → 
   change obsX (doneX 1 ch o₁).mem = obsX (doneX 2 ch o₂).mem at e
   rw [(runX_run 1 ch o₁).2.2.2.1, (runX_run 2 ch o₂).2.2.2.1] at e
   exact absurd e (by decide)
+
+
+/-! ### The old statements of the start's frame lemmas and the skeleton theorems
+
+At 9b165ad these took the premise that the kernel is the module's function of its name, which
+they no longer take (the start runs the module's ptx_kernel definition of the kernel's name,
+`Program.entry`). Each `example` is the old statement, a use of the new theorem. -/
+
+-- `Grid.start_framesOk` at 9b165ad.
+example {lab : Labels} {prog : Program} {fn : Func} {L : Launch}
+    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
+    {c : Nat → Ctx} (h : Grid.start prog fn L args m ch oracle = .ok (g, c))
+    (_hfn : prog.module.funcs.find? (·.name == fn.name) = some fn) : g.FramesOk lab prog :=
+  Grid.start_framesOk h
+
+-- `Grid.start_reach_framesOk` at 9b165ad.
+example {lab : Labels} {prog : Program} {fn : Func} {L : Launch}
+    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g g' : Grid}
+    {c : Nat → Ctx} (h : Grid.start prog fn L args m ch oracle = .ok (g, c))
+    (hL : Labels.Ok prog lab = true) (_hfn : prog.module.funcs.find? (·.name == fn.name) = some fn)
+    (hr : Relation.ReflTransGen (Grid.Step L c) g g') : g'.FramesOk lab prog :=
+  Grid.start_reach_framesOk h hL hr
+
+-- `Grid.skel_lockstep` at 9b165ad.
+example {lab : Labels} {pay : Nat → Prop} {prog : Program} {fn : Func}
+    {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat}
+    {g₁ : Grid} {c₁ c₂ : Nat → Ctx} (h : Grid.start prog fn L args m ch oracle = .ok (g₁, c₁))
+    (hL : Labels.Ok prog lab = true) (_hfn : prog.module.funcs.find? (·.name == fn.name) = some fn)
+    (hM : lab.MemOk pay L c₁ g₁) (hc : ∀ n, c₂ n = { c₁ n with oracle := (c₂ n).oracle }) :
+    Grid.Lockstep L c₁ c₂ fun x y => Relation.ReflTransGen (Grid.Step L c₁) g₁ x ∧
+      x.SkelRel lab pay y :=
+  Grid.skel_lockstep h hL hM hc
+
+-- `Grid.skel_run` at 9b165ad.
+example {lab : Labels} {pay : Nat → Prop} {prog : Program} {fn : Func}
+    {L : Launch} {args : List Val} {m₁ m₂ : Mem} {ch : Nat → Nat} {o₁ o₂ : Nat → Nat → Nat}
+    {g₁ : Grid} {c₁ : Nat → Ctx} (h : Grid.start prog fn L args m₁ ch o₁ = .ok (g₁, c₁))
+    (hm : m₁.SkelEq pay m₂) (hk : m₁.BytesIn m₁.Known) (hL : Labels.Ok prog lab = true)
+    (_hfn : prog.module.funcs.find? (·.name == fn.name) = some fn) (hM : lab.MemOk pay L c₁ g₁)
+    {k : Nat} {z₁ : Grid} (run : Path (Grid.Step L c₁) k g₁ z₁)
+    (hz : GPUProof.Done sig (z₁, L, c₁)) (hb : ¬ GPUProof.Bad sig (z₁, L, c₁)) :
+    ∃ g₂ c₂ z₂, Grid.start prog fn L args m₂ ch o₂ = .ok (g₂, c₂) ∧
+      Path (Grid.Step L c₂) k g₂ z₂ ∧ GPUProof.Done sig (z₂, L, c₂) ∧
+      ¬ GPUProof.Bad sig (z₂, L, c₂) ∧ z₁.SkelRel lab pay z₂ ∧
+      ∀ {β : Type} {obs : Mem → Option β} {R : β → Prop},
+        (∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m') →
+        ∀ {y : β}, obs z₂.mem = some y → R y → Grid.Sound L c₂ g₂ obs R :=
+  Grid.skel_run h hm hk hL hM run hz hb
+
+-- `Grid.skel_six` at 9b165ad.
+example {lab : Labels} {pay : Nat → Prop} {prog : Program} {fn : Func}
+    {L : Launch} {args : List Val} {m₁ : Mem} {ch : Nat → Nat} {o₁ : Nat → Nat → Nat}
+    {g₁ : Grid} {c₁ : Nat → Ctx} (h : Grid.start prog fn L args m₁ ch o₁ = .ok (g₁, c₁))
+    (hk : m₁.BytesIn m₁.Known) (hL : Labels.Ok prog lab = true)
+    (_hfn : prog.module.funcs.find? (·.name == fn.name) = some fn) (hM : lab.MemOk pay L c₁ g₁)
+    {z₁ : Grid} (run : Relation.ReflTransGen (Grid.Step L c₁) g₁ z₁)
+    (hz : GPUProof.Done sig (z₁, L, c₁)) (hb : ¬ GPUProof.Bad sig (z₁, L, c₁)) {m₂ : Mem}
+    (hm : m₁.SkelEq pay m₂) (o₂ : Nat → Nat → Nat) :
+    ∃ g₂ c₂, Grid.start prog fn L args m₂ ch o₂ = .ok (g₂, c₂) ∧
+      Grid.Sound L c₂ g₂ (fun m => some m.blocks) (fun _ => True) :=
+  Grid.skel_six h hk hL hM run hz hb hm o₂
+
+-- `Kernel.skel_sound` at 9b165ad.
+example {lab : Labels} {pay : Nat → Prop} {prog : Program} {fn : Func}
+    {L : Launch} {args : List Val} {m₁ : Mem} (hk : m₁.BytesIn m₁.Known)
+    (hL : Labels.Ok prog lab = true)
+    (_hfn : prog.module.funcs.find? (·.name == fn.name) = some fn) {A : (Nat → Nat) → Prop}
+    (H : ∀ ch, A ch → ∃ o₁ g₁ c₁ z₁, Grid.start prog fn L args m₁ ch o₁ = .ok (g₁, c₁) ∧
+      lab.MemOk pay L c₁ g₁ ∧ Relation.ReflTransGen (Grid.Step L c₁) g₁ z₁ ∧
+      GPUProof.Done sig (z₁, L, c₁) ∧ ¬ GPUProof.Bad sig (z₁, L, c₁))
+    {m₂ : Mem} (hm : m₁.SkelEq pay m₂) :
+    Kernel.Sound prog fn L args m₂ (fun ch _ => A ch) (fun m => some m.blocks)
+      (fun _ => True) :=
+  Kernel.skel_sound hk hL H hm
 
 end MojoProofTest.SkelStep

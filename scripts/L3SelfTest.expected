@@ -1,0 +1,199 @@
+# The expected output of `lake env lean --run scripts/L3Programs.lean --self-test`, which
+# `runSelfTest` reads (`expected`). A section runs from its line `[name]` to the next one; its
+# rows are its lines but blank lines and comments (`#`): a table's rows without its header,
+# columns separated by tabs, in the table's order, or the words of the closing message. In them
+# `{vaddFile}` and `{vmulFile}` stand for the corpus files of vector addition and multiplication
+# (`vaddFile`, `vmulFile`), `{vadd}` and `{vmul}` for their digests in tests/corpus/MANIFEST.tsv.
+# The fixtures `L3Test.Outer.*` are the declarations of scripts/L3SelfTest.lean.in.
+
+[programs]
+# The programs and entries of the outer, shadowed, mutant and void programs: the shadowing
+# program bound through the inner declaration to the vmul file, the conjunction and the GPUProof
+# form to the vadd file; the mutant (whose digest is vadd's) bound to no file; the premise and the
+# negation about no program; the function that only returns bound to no file with the vadd
+# program.
+L3Test.Outer.Inner.inner	L3Test	MojoProof.Kernels.vmul.prog	tests/corpus/{vmulFile}	{vmul}	vector_multiply_vector_multiply6A6A_227fc544da3deaff
+L3Test.Outer.both	L3Test	L3Test.Outer.p.prog	tests/corpus/{vaddFile}	{vadd}	vector_addition_vector_addition6A6A_793e5fe36a195e73
+L3Test.Outer.gpu	L3Test	L3Test.Outer.p.prog	tests/corpus/{vaddFile}	{vadd}	vector_addition_vector_addition6A6A_793e5fe36a195e73
+L3Test.Outer.mutant	L3Test	L3Test.Outer.q.prog	-	-	-
+L3Test.Outer.negated	L3Test	-	-	-	-
+L3Test.Outer.outer	L3Test	L3Test.Outer.p.prog	tests/corpus/{vaddFile}	{vadd}	vector_addition_vector_addition6A6A_793e5fe36a195e73
+L3Test.Outer.premise	L3Test	-	-	-	-
+L3Test.Outer.void_k	L3Test	L3Test.Outer.p.prog	-	-	-
+MojoProof.Kernels.vadd.correct	MojoProof.Kernels.Vadd	MojoProof.Kernels.vadd.prog	tests/corpus/{vaddFile}	{vadd}	vector_addition_vector_addition6A6A_793e5fe36a195e73
+
+[witnesses]
+# The witnesses of `MojoProof.Kernels.vadd.correct` (`obs_w`, `have_w`, `have_k_w`, `named_w`
+# through the named `old_w`, `real_w`, check `-`; `sep_w`, `fin_w` and `empty_w`, check
+# `apart`), of `vaddS.apart` (`apart_w`, check `apart`) and of `vadd_real` (`sep_w` and `fin_w`,
+# its level witnesses with the check; `real_w` applies `vadd_real` at its run without the check
+# and is none), each with its run's program, function and entry; the other theorems of the
+# programs table with none.
+L3Test.Outer.Inner.inner	-	-	-	-	-
+L3Test.Outer.both	-	-	-	-	-
+L3Test.Outer.gpu	-	-	-	-	-
+L3Test.Outer.mutant	-	-	-	-	-
+L3Test.Outer.negated	-	-	-	-	-
+L3Test.Outer.outer	-	-	-	-	-
+L3Test.Outer.premise	-	-	-	-	-
+L3Test.Outer.void_k	-	-	-	-	-
+MojoProof.Kernels.vadd.correct	L3Test.Outer.empty_w	apart	MojoProof.Kernels.vadd.prog	MojoProof.Kernels.vadd.fn_0	vector_addition_vector_addition6A6A_793e5fe36a195e73
+MojoProof.Kernels.vadd.correct	L3Test.Outer.fin_w	apart	MojoProof.Kernels.vadd.prog	MojoProof.Kernels.vadd.fn_0	vector_addition_vector_addition6A6A_793e5fe36a195e73
+MojoProof.Kernels.vadd.correct	L3Test.Outer.have_k_w	-	MojoProof.Kernels.vadd.prog	MojoProof.Kernels.vadd.fn_0	vector_addition_vector_addition6A6A_793e5fe36a195e73
+MojoProof.Kernels.vadd.correct	L3Test.Outer.have_w	-	MojoProof.Kernels.vadd.prog	MojoProof.Kernels.vadd.fn_0	vector_addition_vector_addition6A6A_793e5fe36a195e73
+MojoProof.Kernels.vadd.correct	L3Test.Outer.named_w	-	MojoProof.Kernels.vadd.prog	MojoProof.Kernels.vadd.fn_0	vector_addition_vector_addition6A6A_793e5fe36a195e73
+MojoProof.Kernels.vadd.correct	L3Test.Outer.obs_w	-	MojoProof.Kernels.vadd.prog	MojoProof.Kernels.vadd.fn_0	vector_addition_vector_addition6A6A_793e5fe36a195e73
+MojoProof.Kernels.vadd.correct	L3Test.Outer.real_w	-	MojoProof.Kernels.vadd.prog	MojoProof.Kernels.vadd.fn_0	vector_addition_vector_addition6A6A_793e5fe36a195e73
+MojoProof.Kernels.vadd.correct	L3Test.Outer.sep_w	apart	MojoProof.Kernels.vadd.prog	MojoProof.Kernels.vadd.fn_0	vector_addition_vector_addition6A6A_793e5fe36a195e73
+MojoProofTest.Kernel.vadd_real	L3Test.Outer.fin_w	apart	MojoProof.Kernels.vadd.prog	MojoProof.Kernels.vadd.fn_0	vector_addition_vector_addition6A6A_793e5fe36a195e73
+MojoProofTest.Kernel.vadd_real	L3Test.Outer.sep_w	apart	MojoProof.Kernels.vadd.prog	MojoProof.Kernels.vadd.fn_0	vector_addition_vector_addition6A6A_793e5fe36a195e73
+MojoProofTest.SweepSafe.vaddS.apart	L3Test.Outer.apart_w	apart	MojoProof.Kernels.vadd.prog	MojoProof.Kernels.vadd.fn_0	vector_addition_vector_addition6A6A_793e5fe36a195e73
+
+[kinds]
+# The kinds of the outer, shadowed, mutant and void programs, the conjunction `conj_k` (one
+# `safe` and one `unclassified` row: its observation reads no memory), `nospec_k` (`safe`),
+# `schema_k` (`summary`: its relation a variable), `ignore_k` (`unclassified`: `ignoreMem`),
+# `apartw_k` and `addronly_k` (`safe`: the check at the program's widths, directly and behind the
+# name `AddrOnly`), `apart0_k` (`unclassified`: at widths `0`) and
+# `MojoProofTest.SweepSafe.vaddS.apart` (`safe`). The determination rule at vector addition's
+# projection (output block `3`, count `5`), each fixture at an admission no choice meets
+# (`fun _ _ => False`, so with no witness): `false_k`, `exists_k`, `refl_k` and `empty_k`
+# (`False → B = m.blocks`, `∃ z, B = z ∧ z = z`, `B = B`, `∀ _ : Empty, B = m.blocks`), `frame_k`
+# and `guard_k` (`Elem.Out`'s frame alone, `∀ b, b ≠ 3 → B b = none`), the lossy `mod_k` and
+# `even_k` (`y % 2 = 0`, `∀ i, y (2 * i) = 0`, at no projection), `size_k` and `half_k`
+# (`(B 3).map (·.size) = some 20`, `∀ i, B (2 * i + 1) = m.blocks (2 * i + 1)`), `cells3_k`
+# (three of five active cells), `range3_k` (the cells below `3`), `below_k` (`∀ b, b < 3 → B b =
+# m.blocks b`), `rangeBind_k` (`∀ k, k < 5 → 3 = k → …`), `rangeNone_k` and `rangeOpt_k` (the
+# cells below `5` equal to `none` and to the start memory's reads, an `Option` the rule does not
+# resolve) and `kernel22` (`sums3 B = true`, a Boolean check of three floats), all `unclassified`; `subst_k`, `whole_k`, `cover_k` (`∃ z, z =
+# m.blocks ∧ B = z`, `∀ b, B b = m.blocks b`, `B 3 = … ∧ ∀ b, b ≠ 3 → B b = none`), `cells5_k`
+# (every active cell), `range5_k` and `range7_k` (the cells below `5` and `7`) and `rangeN_k`
+# (`Tile.Cells` below `n` at count `BitVec.ofNat 32 n`), `correct` with no witness (`-`: no
+# credit). The kinds join: `entry_k` is `safe` at the kernel's entry only and `unclassified` at the
+# function that only returns, which has no interface. The theorems with input premises are `correct`
+# only at a witness with the address check: the three elementwise theorems, at their first such
+# witnesses; `correct23`'s witnesses have no check, so it is `correct` with no witness (`-`).
+L3Test.Outer.Inner.inner	MojoProof.Kernels.vmul.prog	vector_multiply_vector_multiply6A6A_227fc544da3deaff	safe	-
+L3Test.Outer.addronly_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	safe	-
+L3Test.Outer.apart0_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+L3Test.Outer.apartw_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	safe	-
+L3Test.Outer.below_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+L3Test.Outer.both	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	safe	-
+L3Test.Outer.cells3_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+L3Test.Outer.cells5_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	correct	-
+L3Test.Outer.conj_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	safe	-
+L3Test.Outer.conj_k	MojoProof.Kernels.vmul.prog	vector_multiply_vector_multiply6A6A_227fc544da3deaff	unclassified	-
+L3Test.Outer.cover_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	correct	-
+L3Test.Outer.empty_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+L3Test.Outer.entry_k	L3Test.Outer.p.prog	-	unclassified	-
+L3Test.Outer.entry_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	safe	-
+L3Test.Outer.even_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+L3Test.Outer.exists_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+L3Test.Outer.false_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+L3Test.Outer.frame_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+L3Test.Outer.gpu	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	safe	-
+L3Test.Outer.guard_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+L3Test.Outer.half_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+L3Test.Outer.ignore_k	MojoProof.Kernels.vadd.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+L3Test.Outer.mod_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+L3Test.Outer.mutant	L3Test.Outer.q.prog	-	safe	-
+L3Test.Outer.negated	-	-	safe	-
+L3Test.Outer.nospec_k	MojoProof.Kernels.vadd.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	safe	-
+L3Test.Outer.outer	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	safe	-
+L3Test.Outer.premise	-	-	safe	-
+L3Test.Outer.range3_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+L3Test.Outer.range5_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	correct	-
+L3Test.Outer.range7_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	correct	-
+L3Test.Outer.rangeBind_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+L3Test.Outer.rangeN_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	correct	-
+L3Test.Outer.rangeNone_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+L3Test.Outer.rangeOpt_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+L3Test.Outer.refl_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+L3Test.Outer.schema_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	summary	-
+L3Test.Outer.size_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+L3Test.Outer.subst_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	correct	-
+L3Test.Outer.void_k	L3Test.Outer.p.prog	-	safe	-
+L3Test.Outer.whole_k	L3Test.Outer.p.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	correct	-
+MojoProof.Kernels.vadd.correct	MojoProof.Kernels.vadd.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	correct	L3Test.Outer.empty_w
+MojoProof.Kernels.vmul.correct	MojoProof.Kernels.vmul.prog	vector_multiply_vector_multiply6A6A_227fc544da3deaff	correct	MojoProofTest.ElemSep.vmul_sep
+MojoProof.Kernels.vsub.correct	MojoProof.Kernels.vsub.prog	vector_subtraction_vector_subtr6A6A_a0b4d9d2b6e652e1	correct	MojoProofTest.ElemSep.vsub_sep
+MojoProofTest.Kernel.correct23	MojoProof.Kernels.vadd.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	correct	-
+MojoProofTest.Kernel.kernel22	MojoProof.Kernels.vadd.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+MojoProofTest.SweepSafe.vaddS.apart	MojoProof.Kernels.vadd.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	safe	L3Test.Outer.apart_w
+
+[kinds at no witness]
+# `vadd.correct` at no witness.
+MojoProof.Kernels.vadd.correct	MojoProof.Kernels.vadd.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	unclassified	-
+
+[evidence]
+# The evidence rows of `MojoProofTest.Kernel.vadd_real` (`L3:eq L4:round`, from `fin_w`),
+# `vmul_extra` (`-` at both programs: its premise about `vmul` is no data), `pair`, `premise`,
+# `both`, `ignore_l3` (`z = ignoreT … B`), `false_l3` and `false_in_l3` (the premise `False`),
+# `sub_l4` (`|(toReal y - toReal y) - 0| ≤ 0`), `fake_l4` (a constant `Blk.toReal`), `obs_l3`
+# (`false_l3` without `False`: the constant observation `fun _ => some (x + z)`), `lt_l3` (the
+# premise `n < n`: no witness can supply it) and `empty_l3` (under `∀ _ : Empty`), all `-`.
+L3Test.Outer.both	theorem	-	L3Test.Outer.p.prog	tests/corpus/{vaddFile}	{vadd}	vector_addition_vector_addition6A6A_793e5fe36a195e73
+L3Test.Outer.empty_l3	theorem	-	MojoProof.Kernels.vadd.prog	tests/corpus/{vaddFile}	{vadd}	vector_addition_vector_addition6A6A_793e5fe36a195e73
+L3Test.Outer.fake_l4	theorem	-	MojoProof.Kernels.vadd.prog	tests/corpus/{vaddFile}	{vadd}	vector_addition_vector_addition6A6A_793e5fe36a195e73
+L3Test.Outer.false_in_l3	theorem	-	MojoProof.Kernels.vadd.prog	tests/corpus/{vaddFile}	{vadd}	vector_addition_vector_addition6A6A_793e5fe36a195e73
+L3Test.Outer.false_l3	theorem	-	MojoProof.Kernels.vadd.prog	tests/corpus/{vaddFile}	{vadd}	vector_addition_vector_addition6A6A_793e5fe36a195e73
+L3Test.Outer.ignore_l3	theorem	-	MojoProof.Kernels.vadd.prog	tests/corpus/{vaddFile}	{vadd}	vector_addition_vector_addition6A6A_793e5fe36a195e73
+L3Test.Outer.lt_l3	theorem	-	MojoProof.Kernels.vadd.prog	tests/corpus/{vaddFile}	{vadd}	vector_addition_vector_addition6A6A_793e5fe36a195e73
+L3Test.Outer.obs_l3	theorem	-	MojoProof.Kernels.vadd.prog	tests/corpus/{vaddFile}	{vadd}	vector_addition_vector_addition6A6A_793e5fe36a195e73
+L3Test.Outer.pair	theorem	-	MojoProof.Kernels.vadd.prog	tests/corpus/{vaddFile}	{vadd}	vector_addition_vector_addition6A6A_793e5fe36a195e73
+L3Test.Outer.premise	theorem	-	L3Test.Outer.p.prog	tests/corpus/{vaddFile}	{vadd}	vector_addition_vector_addition6A6A_793e5fe36a195e73
+L3Test.Outer.sub_l4	theorem	-	MojoProof.Kernels.vadd.prog	tests/corpus/{vaddFile}	{vadd}	vector_addition_vector_addition6A6A_793e5fe36a195e73
+L3Test.Outer.vmul_extra	theorem	-	MojoProof.Kernels.vadd.prog	tests/corpus/{vaddFile}	{vadd}	vector_addition_vector_addition6A6A_793e5fe36a195e73
+L3Test.Outer.vmul_extra	theorem	-	MojoProof.Kernels.vmul.prog	tests/corpus/{vmulFile}	{vmul}	vector_multiply_vector_multiply6A6A_227fc544da3deaff
+MojoProofTest.Kernel.vadd_real	theorem	L3:eq L4:round	MojoProof.Kernels.vadd.prog	tests/corpus/{vaddFile}	{vadd}	vector_addition_vector_addition6A6A_793e5fe36a195e73
+
+[join evidence]
+# The entry join: `two_k`, about the outer program's kernel and the function that only returns,
+# credited by a verdict at the second's run only (`inj_w`, which `runSelfTest` gives): its first
+# row `-`, its second `L4:round if:L3:eq`.
+L3Test.Outer.two_k	theorem	-	L3Test.Outer.p.prog	tests/corpus/{vaddFile}	{vadd}	vector_addition_vector_addition6A6A_793e5fe36a195e73
+L3Test.Outer.two_k	theorem	L4:round if:L3:eq	L3Test.Outer.p.prog	-	-	-
+
+[join witnesses]
+# The join's witness row: the second function's.
+L3Test.Outer.two_k	L3Test.Outer.inj_w	apart	L3Test.Outer.p.prog	L3Test.Outer.void.fn	-
+
+[message]
+# The closing message, printed when every check passes (its lines joined by spaces).
+self-test: the shadowing program is bound through the inner declaration to the vmul file, the
+conjunction and the GPUProof form to the vadd file; the mutant keeps the vadd digest and is bound to
+no file, and the function that only returns is bound to no file with the vadd program; the premise
+and the negation are about no program; in the witness form, correct23's observation (directly,
+through a have, or through have_k, an instance) witnesses vadd.correct, and gemv's through the
+conversion reaches sound64 and kernel_sound, whose proof by cases (kernel_det at each oracle family)
+ends the chain (unclassified, so not credited without the check), through wrap not its unused
+premise, through projConv (a projection of a pair)
+only projConv; the bridge, the unused-argument bridge, the remap and the case split credit their
+head only; the premise, Gate, alias, constant-relation, old-form, empty-launch, other-launch and
+ignoreMem candidates are refused, and noSpec's observation has no address check; vaddS.apart's
+observation at its separating choice has the check and witnesses it; real_w applies vadd_real at its
+run without the check, no level witness; sep_w applies apart_of_obs and vadd_real at its run with
+the check and proves no finiteness, so its levels are conditional (if:L3:eq if:L4:round), and fin_w,
+which proves it, is the one level witness (L3:eq L4:round); empty_w's empty_l3 (an equation under a
+binder over Empty) is credited no level; noSpec, the conjunction's True term, the check at the
+program's widths and AddrOnly (the check by a definition, unfolded) are safe, vadd.correct correct,
+its vmul term (an observation of no memory), ignore_k (ignoreMem) and the check at widths 0
+unclassified, schema_k a summary; vadd_real is of L3:eq and L4:round at vadd, with its witness, and
+vmul_extra, pair, ignore_l3, false_l3, false_in_l3, sub_l4, fake_l4, obs_l3 (a constant
+observation), empty_l3 and lt_l3 (n < n, no witness) of no level; two_k's levels at the function
+that only returns stay in its row, not the vadd entry's; an output is read only from a live block
+present at a cell within its bytes; at vadd's projection, False → B = m.blocks, ∃ z, B = z ∧ z = z,
+B = B, ∀ _ : Empty, B = m.blocks, Elem.Out's frame alone, an equation under a guard, the size of the
+output block, the odd blocks, three of five active cells, the cells below 5 equal to none or to the
+start memory's reads and kernel22's Boolean check are unclassified, and so are y % 2 = 0 and ∀ i, y (2 * i) = 0 (no projection); the substituted whole
+map, ∀ b, B b = m.blocks b, the output block and every active cell are correct with no witness (an
+admission no choice meets: no credit); entry_k is safe at the kernel's entry and unclassified at the
+function that only returns; vadd, vmul and vsub.correct are correct at their first witnesses with
+the check, correct23 correct at none (its witnesses have no check) and vadd.correct unclassified at
+none; a witness through sorryAx is refused; an input
+premise is decided at a block present for every value of a variable and at no variable memory;
+vadd's arguments bind the output to block 3, the inputs to blocks 1 and 2 and the count, and the
+output and reference checks refuse an input's block, another block, another offset, an element of a
+count-0 launch, past the count or past the launch, a reference of no input, the inputs swapped,
+another element and another operation (x5 - y5 at vadd, y5 - x5 and x5 + y5 at vsub), and a no-op
+run has no interface

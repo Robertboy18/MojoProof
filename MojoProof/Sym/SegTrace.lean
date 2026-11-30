@@ -64,7 +64,8 @@ open MojoProof.LLVM MojoProof.Sem
 program and launch: for a load, a read by `V.ctx.who` of `stored t` bytes at the address its
 pointer term evaluates to, invariant when the load has `!invariant.load`; for a store, a write of
 `stored t` bytes there, not atomic. It faults where `SEff.apply` reads no such statement or
-pointer, and for an `alloca`'s effect (`SEff.alloca`), which logs no access. -/
+pointer, and for an `alloca`'s effect (`SEff.alloca`) and a lifetime marker's (`SEff.live`), which
+log no access. -/
 def SEff.access (V : Valuation) (vs : List (Except Fault Val)) : SEff → Except Fault Access
   | .load lbl pc p => match V.stmt lbl pc with
     | some ⟨_, .load _ t (.mk (.ptr _) _) _, md⟩ => do
@@ -78,11 +79,12 @@ def SEff.access (V : Valuation) (vs : List (Except Fault Val)) : SEff → Except
       pure ⟨V.ctx.who, q, V.ctx.prog.layout.stored t, true, none, false⟩
     | _ => throw (.unsupported "symbolic store at no store")
   | .alloca .. => throw (.unsupported "symbolic alloca logs no access")
+  | .live .. => throw (.unsupported "symbolic lifetime marker logs no access")
 
 /-- **An effect logs its access**, for every program, valuation `V`, node values `vs`, effect
-`e` other than an `alloca`'s (`SEff.allocates [e] = false`) and memory: if `e` applies to `m`
-giving `m'`, its access (`SEff.access`) is defined and `m'`'s trace is that access in front of
-`m`'s. A store by `Mem.store_trace`. -/
+`e` other than an `alloca`'s and a lifetime marker's (`SEff.allocates [e] = false`) and memory:
+if `e` applies to `m` giving `m'`, its access (`SEff.access`) is defined and `m'`'s trace is that
+access in front of `m`'s. A store by `Mem.store_trace`. -/
 theorem SEff.apply_trace {V : Valuation} {vs : List (Except Fault Val)} {m m' : Mem} {e : SEff}
     (ha : SEff.allocates [e] = false) (h : e.apply V vs m = .ok m') :
     ∃ a, e.access V vs = .ok a ∧ m'.trace = .access a :: m.trace := by
@@ -112,11 +114,11 @@ theorem SEff.apply_trace {V : Valuation} {vs : List (Except Fault Val)} {m m' : 
       exact ⟨_, Except.bind_eq_ok.2 ⟨u, hu, Except.bind_eq_ok.2 ⟨q, hq, rfl⟩⟩, Mem.store_trace h⟩
     · intro h
       cases h
-  | alloca => cases ha
+  | alloca | live => cases ha
 
 /-- **Effects log their accesses, in order**, for every program, valuation `V`, node values `vs`,
-effects `es` without an `alloca`'s (`SEff.allocates`) and memory `m`: if `es` run from `m`
-(`SEff.apply` in turn) to `m'`, their accesses
+effects `es` without an `alloca`'s or a lifetime marker's (`SEff.allocates`) and memory `m`: if
+`es` run from `m` (`SEff.apply` in turn) to `m'`, their accesses
 are defined (`SEff.access`, `as` in the effects' order) and `m'`'s trace is `as`, newest first, in
 front of `m`'s. A segment's run of its summary's effects (`SEff.run`) is the case `m = V.mem`. -/
 theorem SEff.foldlM_trace {V : Valuation} {vs : List (Except Fault Val)} :

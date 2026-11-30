@@ -4,7 +4,7 @@ title: The intrinsic family `Intrinsic.minmax`
 kind: construct
 ref: LLVM LangRef 24.0.0git #llvm-smax-intrinsic
 quote: "Return the larger of %a and %b comparing the values as signed integers."
-lean: MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sem.intMinMax, MojoProof.Sym.exec_minmax
+lean: MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sem.intMinMax, MojoProof.Sym.exec_minmax, MojoProof.Sym.exec_argsOnly
 corpus: tests/corpus/gemv/gemv_f32_gemv_kernel_float32_float32_float32_False_b79a852b.nvptx.ll, tests/corpus/gemv/gemv_f32_gevm_kernel_float32_float32_float32_1024_1308aaae.nvptx.ll, tests/corpus/gemv_dev2026112705/gemv_f32_gemv_kernel_float32_float32_float32_False_b79a852b.nvptx.ll, tests/corpus/gemv_dev2026112705/gemv_f32_gevm_kernel_float32_float32_float32_1024_1308aaae.nvptx.ll, tests/corpus/gevm_t512/gevm_f32_t512_gevm_kernel_float32_float32_float32_512_7a789db0.nvptx.ll
 tests: MojoProofTest.Rule, MojoProofTest.Corpus, MojoProofTest.Modelled
 upstream:
@@ -15,7 +15,7 @@ evidence: L2: tests/gpu/naive/record.txt
 
 ## Rule
 
-LangRef's section on the intrinsic (the quote is the section's first sentence). The importer accepts a declaration of this family only if `Intrinsic.ofDecl` recognizes its name and signature (`Intrinsic.name`, `Intrinsic.sig`). The family is `llvm.smax`, `llvm.smin`, `llvm.umax` and `llvm.umin`; the ref is the section on `llvm.smax`. The semantics gives a call its meaning in `MojoProof.Sem.intrinsic`. MojoProofTest/Modelled.lean runs a kernel of a call (its row `Intrinsic.minmax`), and the run returns. The block checker (MojoProof/Sym/Rules.lean): `Sym.exec_minmax` (two arguments, no flags or attributes); refused (with other arguments, flags or attributes): SState.stmt takes minmax with two arguments and no flags or attributes only.
+LangRef's section on the intrinsic (the quote is the section's first sentence). The importer accepts a declaration of this family only if `Intrinsic.ofDecl` recognizes its name and signature (`Intrinsic.name`, `Intrinsic.sig`). The family is `llvm.smax`, `llvm.smin`, `llvm.umax` and `llvm.umin`; the ref is the section on `llvm.smax`. The semantics gives a call its meaning in `MojoProof.Sem.intrinsic`. MojoProofTest/Modelled.lean runs a kernel of a call (its row `Intrinsic.minmax`), and the run returns. The block checker (MojoProof/Sym/Rules.lean): `Sym.exec_minmax` (a scalar integer maximum or minimum: two operands, no flags or attributes); `Sym.exec_argsOnly` (an intrinsic whose value its arguments alone give: no fast-math flags or call-site attributes, each argument an operand or a closed constant (SNode.callAt)); refused (with fast-math flags, call-site attributes, or an argument neither an operand nor a closed constant): SState.argsOps gives none.
 
 ## Corpus
 

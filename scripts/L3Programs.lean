@@ -54,36 +54,56 @@ declaration is the constant Lean resolved it to, then unfolded. A file with two 
 entries, and every table that names a run carries its entry, so a theorem about one kernel of a
 file is never credited to the other.
 
-`kinds.tsv` has, for each theorem of `programs.tsv`, one row `theorem, program, entry, kind` per
-soundness term (`kindRows`; the program and the entry as in `programs.tsv`, the entry `-` for a term
-bound to no file), by its observation and relation only (`soundKind`), never by the theorem's name,
-each test unfolding by the head at default transparency (`whnfD`, through definitions and
-abbreviations): `safe` when the relation is constant `True` (`isTrueRel`) or, up to unfolding, the
-address check `MojoProof.Sem.Kernel.Apart w` at the program's pointer widths (`apartAt?`,
-`mojo_safe`'s `n.apart`: the blocks of every run apart, a property of the addresses; so `AddrOnly B
-:= Kernel.Apart w B` is `safe`); `unclassified` for the check at other widths; `summary` when the
-relation is, up to eta, a variable the theorem quantifies, as the relation `R` of `mojo_kernel`'s
-`n.sound_of`: the block checker's reduction of soundness at every relation to its generated
-premises, no specification; **`correct` only by a positive rule**: the observation depends on the
-memory (`dependsOnArg`) and the relation **determines** the observed value from the inputs
-(`determines`): a conjunction of equations `y = t`, `t = y` or `∀ i, y i = t i` (`=`, `NaNEq` or
-`FinEq`; FloatLib's rounding `Model.toReal o = Model.roundAt fmt r` is one) whose `t` does not
-mention `y`, under `∀`s over inhabited data, binding premises `e = some x` and guards `i ≠ c` only,
-an `∃` only when one conjunct gives its witness (`∃ z, z = t ∧ …`, substituted), with at least one
-equation under no guard and no binding premise of a local, and every guard's `c` an index such an
-equation fixes (`y c = t`); so `Elem.Out` counts (its frame `b ≠ out → …` beside `B out = …`), its
-frame alone and `∀ i, i ≠ 0 → y i = 0` do not, and gemv's `Tile.Loads` (a bound) does not. A
-binding premise whose `e` mentions no local of the reading is an **input premise** (`m.blocks
-out = some x` of `Elem.Out`): when one is not decided some for every value of the statement's
-variables (`decidedSome`), the term is `correct` only at a witness of the theorem whose run is at
-the row's program and entry and decides every input premise at its inputs (`Verdict.det`,
-`determinedAt`), else `unclassified`. Everything else is `unclassified`. A theorem with no
-soundness term has one row `-, -`, `safe`. So each conjunct of a `Kernel.Sound … ∧ Kernel.Sound …`
-has its own kind at its own entry, and a reader joins the kinds on the theorem, the program and
-the entry; an observation that ignores the memory (`ignoreMem := some
-0`), a relation that ignores its argument but is no `True` (`fun _ => 1 = 1`), one whose equations
-hold of every value (`fun y => y = y`, `fun y => ∃ z, y = z ∧ z = z`), an implication from `False`,
-an equation under a binder over `Empty`, a bound and the check at widths `0` are `unclassified`.
+`kinds.tsv` has, for each theorem of `programs.tsv`, one row `theorem, program, entry, kind,
+witness` per soundness term (`kindRows`; the program and the entry as in `programs.tsv`, the entry
+`-` for a term bound to no file), its kind by its observation and relation only (`soundKind`),
+never by the theorem's name, each test unfolding by the head at default transparency (`whnfD`,
+through definitions and abbreviations): `safe` when the relation is constant `True` (`isTrueRel`)
+or, up to unfolding, the address check `MojoProof.Sem.Kernel.Apart w` at the program's pointer
+widths (`apartAt?`, `mojo_safe`'s `n.apart`: the blocks of every run apart, a property of the
+addresses; so `AddrOnly B := Kernel.Apart w B` is `safe`); `unclassified` for the check at other
+widths; `summary` when the relation is, up to eta, a variable the theorem quantifies, as the
+relation `R` of `mojo_kernel`'s `n.sound_of`: the block checker's reduction of soundness at every
+relation to its generated premises, no specification; **`correct` only by a positive rule**: the
+relation **determines the interface's declared output**, the output tensor's cells at every active
+element (`projOf?`, `determines`). The chain is told each kernel's interface (`Iface`, `ifaces`:
+by file digest and entry, the output's, the inputs' and the count's parameters, the float type and
+the operation, read off the kernel's Mojo source); a term's **projection** is the output
+argument's block, the float type, the program's layout, the count argument's bits and the launch's
+extent along `x`, when the interface is told and the observation is the blocks (`fun m => some
+m.blocks`), and a term with none is `unclassified` (fail closed). The relation is read
+(`detRead`) as a conjunction of equations (`=`; `NaNEq` and `FinEq`, equalities up to NaN payloads
+or non-finite values, fix nothing) under `∀`s over inhabited data, binding premises `e = some x`,
+guards `i ≠ c` and bounds `k < n` only, an `∃` only when one conjunct gives its witness
+(substituted), and it determines the projection when an equation under no guard and no binding
+premise of a local has the output side (`outSide`, read without unfolding) `y` itself or `y i` at
+every `i`, or the output's block `y out` (`Elem.Out`'s `B out = some (Elem.put …)`), or
+`Elem.word l ft out cell y k` at every active element `k`: every element the reading leaves free
+is decided inactive (not below the count, or outside the launch), or the equation is under one
+bound `k < n` and every active element is below `n` (`Tile.Cells`' `∀ k (h : k < M), Elem.word … y k
+= some (r ⟨k, h⟩)` at a count `BitVec.ofNat 32 M`). A lossy function of the output (`y % 2 = 0`,
+`sums3 B = true`, `(B 3).map (·.size) = some 20`), the output at computed indices (`∀ i, y (2 * i) =
+0`), some active cells only (three of five), an equation under a guard (`Elem.Out`'s frame, `∀ i, i
+≠ 0 → y i = 0`), FloatLib's rounding (`Model.toReal o = Model.roundAt fmt r`, the real value only)
+and gemv's `Tile.Loads` (a bound) determine nothing. A binding premise whose `e` mentions no local
+of the reading is an **input premise** (`m.blocks out = some x` of `Elem.Out`): when one is not
+decided some for every value of the statement's variables (`decidedSome`), the term needs a witness
+that decides it at its inputs (`Verdict.det`, `determinedAt`), and is `unclassified` without one. A
+row's **witness** is the first by name of the witnesses with the address check (`witnessOf`,
+`hasCheck`, below: a run whose blocks may overlap is no evidence) whose soundness proof applies
+the theorem (`chain`) at the row's program and entry, depending on no axiom but
+`propext`, `Classical.choice` and `Quot.sound` (`axiomsOk`), determined at its inputs when the term
+needs it; `-` for none. **A reader credits a `correct` row only with a witness**: the witness is a
+proof the kernel checked of the theorem's premises (`hfn : prog.entry fn.name = some fn` among
+them) and of its admission at one launch and choice (`Kernel.Sound.exists_obs`'s `adm ch ω`), so
+a theorem whose admission is `fun _ _ => False`, or whose premises no closed value meets, has
+none. A theorem with no soundness term has one row `-, -`, `safe`, `-`. So each conjunct of a
+`Kernel.Sound … ∧ Kernel.Sound …` has its own kind at its own entry, and a reader joins the kinds
+on the theorem, the program and the entry; an observation that ignores the memory (`ignoreMem :=
+some 0`) or is not the blocks, a relation that ignores its argument but is no `True` (`fun _ => 1
+= 1`), one whose equations hold of every value (`fun y => y = y`, `fun y => ∃ z, y = z ∧ z = z`),
+an implication from `False`, an equation under a binder over `Empty`, a bound and the check at
+widths `0` are `unclassified`.
 
 `witnesses.tsv` has, for each theorem of `programs.tsv` and each name of the cards' `L3:` and `L4:`
 parts, one row `theorem, witness, check, program, function, entry` per witness of it, `check`
@@ -124,7 +144,8 @@ has no witness. A witness with the check whose second component is `Exists.imp f
 observation and `f` `fun y h => ⟨h.1, t⟩`, is a **level witness** of the theorems `t` applies at
 the run `h.1`, fully applied (`appliedAt`), when its run's memory is closed: their premises are
 then met together on that run by closed proofs. A witness without the check is a level witness of
-none, and its rows of the witness table (check `-`) get no credit downstream
+none and the kinds table's witness of none, and its rows of the witness table (check `-`) get no
+credit downstream
 (`scripts/roadmap_status.py`): only a run whose blocks pass the check is evidence for the kernel.
 
 `evidence.tsv` has, for each name of the cards' `L3:` and `L4:` parts, one row `name, kind,
@@ -144,14 +165,19 @@ observed blocks `y` and its run's memory `m`:
   some v` (`readOf?`, `MojoProof.Sym.Elem.word`, all but `y` closed), from a block of `m` that is
   live and holds the read's bytes at a positive length (`readLive`: `(m.blocks out).any (fun x =>
   x.live && 0 < l.stored (.fp ft) && cell k + l.stored (.fp ft) ≤ x.size)` decided true), and that
-  read the run's **output tensor** at its element `k` (`outputAt`): `out` is the block of the
-  output parameter's argument, `ft` the tensors' float type and `cell k = l.stored (.fp ft) * k`
-  decided true (the contiguous row-major layout from offset `0`). The chain learns which parameter
-  is the output and which are the inputs from the kernel's **interface** (`Iface`, `ifaces`), told
-  for each file digest and entry and read off the kernel's Mojo source (the IR's parameters carry
-  no direction), and binds it at the run's arguments (`bindOf?`, `bindAt?`: each a pointer, or a
-  tensor struct whose first field is one, at offset `0` of a numeral block); a run of a kernel
-  whose interface is not told has no output (fail closed). A run keeps its launch blocks, their
+  read the run's **output tensor** at an active element `k` (`outputAt`): `out` is the block of
+  the output parameter's argument, `ft` the tensors' float type, `l` the program's layout, `cell k
+  = l.stored (.fp ft) * k` decided true (the contiguous row-major layout from offset `0`) and `k`
+  decided **active**, `(k : Int) < n.toInt ∧ k < L.grid .x * L.block .x` (`activeAt`) at the run's
+  count argument `n` (the interface's count parameter, a 32-bit word: the IR stores element `k`
+  only under `icmp slt k, sext n`) and its launch `L`, so a cell the kernel does not write (a count
+  of `0`, an element past the count or the launch's threads) is no output. The chain learns which
+  parameter is the output and which are the inputs from the kernel's **interface** (`Iface`,
+  `ifaces`), told for each file digest and entry and read off the kernel's Mojo source (the IR's
+  parameters carry no direction), and binds it at the run's arguments (`bindOf?`, `bindAt?`: each
+  a pointer, or a tensor struct whose first field is one, at offset `0` of a numeral block, and the
+  count's a 32-bit word); a run of a kernel whose interface is not told has no output (fail
+  closed). A run keeps its launch blocks, their
   sizes and their liveness, so these are reads of the checked final blocks. Nothing else is an
   output: not `y` itself, not a value of another observation (`MojoProof.Tile.warpObs` at any
   width, a constant `fun _ => some (x + z)`), not a variable an equation names, not a read of an
@@ -163,8 +189,11 @@ observed blocks `y` and its run's memory `m`:
   its reference is **the operation at the run's inputs** (`refBound`): its leaf tensors
   (`tensorReads`) are as many as the interface's inputs, each read at the output's element `k`,
   and the `j`-th holds there what the `j`-th input's block of the start memory `m` holds
-  (`Elem.word l ft in_j cell m.blocks k = some (x_j i)` decided true); so `y + y` where the inputs
-  are `x` and `y`, the inputs swapped and another element give nothing;
+  (`Elem.word l ft in_j cell m.blocks k = some (x_j i)` decided true), and the reference is the
+  interface's operation of those reads in operand order (`opIs`: `isDefEq` at instance
+  transparency to `(op x₀ x₁) a`, `op (x₀ a).toReal (x₁ a).toReal` or `Model.roundAt ft.fmt (op
+  (x₀ a).toReal (x₁ a).toReal) .nearest`); so `y + y` where the inputs are `x` and `y`, the inputs
+  swapped, another element and another operation (`x - y` for vadd) give nothing;
 * a token is unconditional when every premise above its fact is **discharged** by the witness
   (`discharged`: decided true when closed, else, its outputs replaced by the witness's outputs at
   the same read, an unconditional fact of the witness's own reading of `t`'s type), and else
@@ -183,51 +212,33 @@ levels in its own row only.
 `MojoProofTest.Kernel`, `MojoProofTest.GemvObs`, `MojoProofTest.SweepSafe` and
 `MojoProofTest.ElemSep` only, elaborates a module (`selfTest`, the text of
 scripts/L3SelfTest.lean.in) at the first conversion found by shape, and exits with 1 unless its
-tables, verdicts, chains and refusals are the expected ones (`runSelfTest` lists them): the
-programs, entries and kinds of the outer, shadowed, mutant and void
-programs, the conjunction `conj_k` (one `safe` and one `unclassified` row: its observation reads no
-memory), `nospec_k` (`safe`), `schema_k` (`summary`: its relation a variable), `ignore_k`
-(`unclassified`: `ignoreMem`), `apartw_k` and `addronly_k` (`safe`: the check at the program's
-widths, directly and behind the name `AddrOnly`), `apart0_k` (`unclassified`: at widths `0`) and
-`MojoProofTest.SweepSafe.vaddS.apart` (`safe`); the witnesses of `MojoProof.Kernels.vadd.correct`
-(`obs_w`, `have_w`, `have_k_w`, `named_w` through the named `old_w`, `real_w`, check `-`; `sep_w`,
-`fin_w` and `empty_w`, check `apart`), of `vaddS.apart` (`apart_w`, check `apart`) and of
-`vadd_real` (`sep_w` and `fin_w`, its level witnesses with the check; `real_w` applies `vadd_real`
-at its run without the check and is none), each with its run's program, function and entry; the
-credits of the three level witnesses (`sep_w`: `if:L3:eq if:L4:round`, no finiteness; `fin_w`:
+tables, verdicts, chains and refusals are the expected ones (`runSelfTest` lists them). The
+expected tables and the closing message are the sections of scripts/L3SelfTest.expected
+(`expected`), whose comments say what each fixture's rows show: the programs, entries,
+witnesses, kinds and evidence of the outer, shadowed, mutant and void programs and of the kind,
+determination, level and join fixtures. The rest are checked in `runSelfTest`: the credits of
+the three level witnesses (`sep_w`: `if:L3:eq if:L4:round`, no finiteness; `fin_w`:
 `L3:eq L4:round`; `empty_w`: `empty_l3`, nothing) and no level theorem at any other verdict; the
 chains of a bridge, a case split (`choose_w`: `choose` only), `Kernel.Sound.map`, gemv's
-observation through the conversion (the conversion, then `kernel_sound_sig`, which it reaches
-through `GemvSound.sound64` and `GemvSound.kernel_sound`, `unclassified` and so not credited without
-the check) and through `wrap`, whose premise `_h` is unused and at another observation (`wrap`, then
+observation through the conversion (the conversion only: it reaches `GemvSound.sound64` and
+`GemvSound.kernel_sound`, `unclassified` and so not credited without the check, and
+`kernel_sound`'s proof by cases, `GemvDet.kernel_det` at each choice's oracle family, ends the
+chain) and through `wrap`, whose premise `_h` is unused and at another observation (`wrap`, then
 the conversion: no credit through `_h`'s `sound64'`) and through `projConv`, whose proof is the
-first
-projection of `⟨gemv_k, h⟩` (`projConv` only: none of `sound64'`, `GemvSound.sound64`,
+first projection of `⟨gemv_k, h⟩` (`projConv` only: none of `sound64'`, `GemvSound.sound64`,
 `GemvSound.kernel_sound`); the refusals of a premise, a class binder whose instance proves
 `False`, a statement behind an abbreviation, a constant relation, the old form, a launch with no
 thread, the observation `ignoreMem` (`some 0` behind a name) and `nospec_k`'s observation
-(`nospec_w`: spec-free, its relation `True`, no address check); the evidence rows of
-`MojoProofTest.Kernel.vadd_real` (`L3:eq L4:round`, from `fin_w`), `vmul_extra` (`-` at both
-programs: its premise about `vmul` is no data), `pair`, `premise`, `both`, `ignore_l3` (`z =
-ignoreT … B`), `false_l3` and `false_in_l3` (the premise `False`), `sub_l4` (`|(toReal y - toReal
-y) - 0| ≤ 0`), `fake_l4` (a constant `Blk.toReal`), `obs_l3` (`false_l3` without `False`: the
-constant observation `fun _ => some (x + z)`), `lt_l3` (the premise `n < n`: no witness can supply
-it) and `empty_l3` (under `∀ _ : Empty`), all `-`; the entry join (`two_k`, about the outer
-program's kernel and the function that only returns, credited by a verdict at the second's run
-only: its first row `-`, its second `L4:round if:L3:eq`, its witness row the second function's);
-the read check at `ElemSep.memS`'s output block (accepted), at it made dead, at an absent
-block and past its end (refused); the determination rule (`false_k`, `exists_k`, `refl_k` and
-`empty_k`: `False → y = 0`, `∃ z, y = z ∧ z = z`, `y = y` and `∀ _ : Empty, y = 0`, all
-`unclassified`; `subst_k`, `∃ z, z = 0 ∧ y = z`, `correct`; `frame_k` and `guard_k`, `Elem.Out`'s
-frame alone and `∀ i, i ≠ 0 → y i = 0`, `unclassified`; `cover_k`, `y 0 = 1 ∧ ∀ i, i ≠ 0 → y i =
-0`, `correct`), the kinds join (`entry_k`: `safe` at
-the kernel's entry only and `correct` at the function that only returns only), the three
-elementwise theorems `correct` at `ElemSep`'s witnesses and `vadd.correct` `unclassified` at none;
-and the interface: `vadd.args 1 2 3 n` binds the output to block 3 and the inputs to blocks 1 and
-2, the output check refuses a read of an input's block, of another block and at another offset, a
-run of the function that only returns (a no-op kernel, whatever its blocks hold) has no interface,
-and the reference check refuses `y5 + y5`, `y5 + x5` and element 1 (`ref_ok`, `ref_yy`, `ref_yx`,
-`ref_1`).
+(`nospec_w`: spec-free, its relation `True`, no address check); the axiom and input premise
+checks; the read check at `ElemSep.memS`'s output block (accepted), at it made dead, at an absent
+block and past its end (refused); and the interface: `vadd.args 1 2 3 n` binds the output to
+block 3, the inputs to blocks 1 and 2 and the count to `n`, the output check refuses a read of an
+input's block, of another block, at another offset, at element `0` of a count-`0` one-thread
+launch, at element `5` at count `5` and at element `6` past `L23`'s six threads, a run of the
+function that only returns (a no-op kernel, whatever its blocks hold) has no interface, and the
+reference check refuses `y5 + y5`, `y5 + x5`, element 1 and `x5 - y5` at vector addition's
+interface and `y5 - x5` and `x5 + y5` at vector subtraction's (`ref_ok`, `ref_yy`, `ref_yx`,
+`ref_1`, `ref_sub`, `ref_subyx`).
 -/
 
 open Lean
@@ -434,7 +445,8 @@ def isEqn (a : Expr) : Bool :=
     a.isAppOfArity `MojoProof.Sem.FinEq 3
 
 /-- The state of the determination rule's reading (`detRead`): the output, the locals of the
-`∀`s over data read so far, those a binding premise binds and those a premise restricts. -/
+`∀`s over data read so far, those a binding premise binds, those a premise restricts and those a
+bound premise bounds. -/
 structure DetCtx where
   /-- The output. -/
   y : FVarId
@@ -444,6 +456,8 @@ structure DetCtx where
   bound : Array Expr := #[]
   /-- The locals a premise restricts: an equation under it must keep each in its output side. -/
   guards : Array Expr := #[]
+  /-- The locals a bound premise `k < n` bounds, each with its bound `n`. -/
+  below : Array (Expr × Expr) := #[]
 
 /-- A premise the determination rule accepts (`premiseForm`). -/
 inductive Premise where
@@ -451,14 +465,20 @@ inductive Premise where
   | bind (x e : Expr) (opt : Bool)
   /-- `i ≠ c`: index `i` other than `c`. -/
   | guard (i c : Expr)
+  /-- `k < n`: index `k` below the bound `n`. -/
+  | below (k n : Expr)
 
 /-- The **premise forms** of the determination rule, of premise `p` at reading state `c`:
 * a **binding premise** `e = x` or `e = some x` (either side), `x` a local of a `∀` over data
   that no premise binds yet, `e` mentioning neither the output, nor `x`, nor a bound local: it
   binds `x` to the value `e` gives (`m.blocks out = some x`);
 * a **guard** `i ≠ c` (`Ne`, or `¬ (i = c)`; either side), `i` such a local, `c` mentioning
-  neither the output nor `i`: the index `i` other than `c` (`b ≠ out`).
-`none` for any other premise (`False`, `i < n`, a premise about the output). -/
+  neither the output nor `i`: the index `i` other than `c` (`b ≠ out`);
+* a **bound** `k < n` (`LT.lt` at `Nat` and its instance `instLTNat`), `k` such a local, `n`
+  mentioning neither the output nor a local of the reading: the index `k` below `n` (`Tile.Cells`'
+  `k < M`).
+`none` for any other premise (`False`, `n > k`, `k ≤ n`, `k < i` at a local `i`, a premise about
+the output). -/
 def premiseForm (c : DetCtx) (p : Expr) : Option Premise := Id.run do
   let p := p.consumeMData
   let free (e x : Expr) := !e.containsFVar c.y && !e.containsFVar x.fvarId! &&
@@ -479,213 +499,13 @@ def premiseForm (c : DetCtx) (p : Expr) : Option Premise := Id.run do
     for (i, e) in [(a, b), (b, a)] do
       let i := i.consumeMData
       if open? i && free e i then return some (.guard i e)
+  if p.isAppOfArity ``LT.lt 4 && (p.getArg! 0).consumeMData.isConstOf ``Nat &&
+      (p.getArg! 1).consumeMData.isConstOf ``instLTNat then
+    let k := (p.getArg! 2).consumeMData
+    let n := p.getArg! 3
+    if open? k && !n.containsFVar c.y && !c.idx.any (n.containsFVar ·.fvarId!) then
+      return some (.below k n)
   return none
-
-/-- What the determination rule's reading (`detRead`) of a proposition found: `ps`, the values
-of the binding premises `e = some x` whose `e` mentions no local of the reading (the **input
-premises**, which a witness must decide at its inputs, `determinedAt`); `core`, whether some
-equation is under no guard and no binding premise that restricts a local; `covers`, the first
-arguments `a` of the output's applications `y a …` on the output side of such an equation, `a`
-mentioning no local of the reading (the indices it fixes); `holes`, the values `c` of the guards
-`i ≠ c` above an equation (the indices it leaves free). -/
-structure Det where
-  /-- The input premises' values. -/
-  ps : Array Expr := #[]
-  /-- Whether an equation is under no guard and no restricting binding premise. -/
-  core : Bool := false
-  /-- The indices such an equation fixes. -/
-  covers : Array Expr := #[]
-  /-- The indices a guard leaves free. -/
-  holes : Array Expr := #[]
-
-/-- The findings of both sides of a conjunction. -/
-def Det.add (a b : Det) : Det :=
-  ⟨a.ps ++ b.ps, a.core || b.core, a.covers ++ b.covers, a.holes ++ b.holes⟩
-
-/-- **The determination rule's reading** of proposition `e` at state `c` (`DetCtx`; at most
-`fuel` steps, then refused): `some d` when `e` determines the output where its guards allow, `d`
-what it found (`Det`: the input premises, the equations under no guard and the indices they fix,
-the indices the guards leave free), and `none` when not. Each proposition, metadata and head
-beta-redexes dropped, is:
-* an **equation** (`isEqn`): one side keeps the output after unfolding (`keepsVar`) and keeps
-  every guarded local (`DetCtx.guards`), the other mentions no output; and every local of a `∀`
-  over data above it that no premise binds has a type with a closed inhabitant
-  (`closedInhabited`: `∀ _ : Empty, y = 0` holds of every `y`);
-* else, unfolded by its head at default transparency (`whnfD`, the transparency of `isTrueRel`,
-  through `Elem.Out` and the relation's definitions):
-  * `a ∧ b`, both determining;
-  * `∃ z, b` with a conjunct `z = t` or `t = z` of `b` (`conjuncts`, unfolding none), `t`
-    mentioning no output: the other conjuncts, `t` substituted for `z`, at least one, each
-    determining (a witness the reader can substitute; `∃ z, y = z ∧ z = z` has none);
-  * `∀ x : T, b` over data (`T` no proposition, mentioning no output): `b` at a new local;
-  * `P → b`, `P` a binding premise or a guard (`premiseForm`), `b` determining under it (a
-    binding premise whose `e` mentions a local restricts that local, as a guard does; a guard's
-    `c` mentions no local of the reading, and is one of `holes`);
-* anything else (`False`, `True`, a premise of another form, an `∃` with no substitutable
-  witness, an atom no equation) refused. -/
-partial def detRead (c : DetCtx) (e : Expr) (fuel : Nat) : Meta.MetaM (Option Det) := do
-  if fuel == 0 then return none
-  let e := e.consumeMData.headBeta
-  if isEqn e then
-    for x in c.idx do
-      unless c.bound.contains x || (← closedInhabited (← Meta.inferType x)) do return none
-    let n := e.getAppNumArgs
-    let (l, r) := (e.getArg! (n - 2), e.getArg! (n - 1))
-    for (s, t) in [(l, r), (r, l)] do
-      if t.containsFVar c.y || !c.guards.all (s.containsFVar ·.fvarId!) then continue
-      if ← keepsVar c.y s then
-        unless c.guards.isEmpty do return some {}
-        let s := s.consumeMData
-        let a := if s.getAppFn.consumeMData == .fvar c.y && 0 < s.getAppNumArgs then
-          some (s.getArg! 0).consumeMData else none
-        let covers := match a with
-          | some a => if c.idx.any (a.containsFVar ·.fvarId!) then #[] else #[a]
-          | none => #[]
-        return some { core := true, covers }
-    return none
-  let e ← try Meta.whnfD e catch _ => return none
-  let e := e.consumeMData
-  if e.isAppOfArity ``And 2 then
-    let some a ← detRead c (e.getArg! 0) (fuel - 1) | return none
-    let some b ← detRead c (e.getArg! 1) (fuel - 1) | return none
-    return some (a.add b)
-  if e.isAppOfArity ``Exists 2 then
-    let .lam _ _ b _ := (e.getArg! 1).consumeMData | return none
-    let cs := (conjuncts b).toArray
-    let defining (a : Expr) : Option Expr := Id.run do
-      unless a.isAppOfArity ``Eq 3 do return none
-      for (z, t) in [(a.getArg! 1, a.getArg! 2), (a.getArg! 2, a.getArg! 1)] do
-        if z.consumeMData == .bvar 0 && !t.hasLooseBVars && !t.containsFVar c.y then
-          return some t
-      return none
-    let some i := cs.findIdx? (defining · |>.isSome) | return none
-    let some t := defining cs[i]! | return none
-    let rest := (cs.eraseIdxIfInBounds i).map (·.instantiate1 t)
-    if rest.isEmpty then return none
-    let mut d : Det := {}
-    for a in rest do
-      let some q ← detRead c a (fuel - 1) | return none
-      d := d.add q
-    return some d
-  let .forallE n ty b bi := e | return none
-  if ty.containsFVar c.y then return none
-  Meta.withLocalDecl n bi ty fun h => do
-    let body := b.instantiate1 h
-    unless ← Meta.isProp ty do return ← detRead { c with idx := c.idx.push h } body (fuel - 1)
-    match premiseForm c ty with
-    | some (.bind x v opt) =>
-      let used := c.idx.filter fun i => !c.bound.contains i && v.containsFVar i.fvarId!
-      let c' := { c with bound := c.bound.push x, guards := c.guards ++ used }
-      let some d ← detRead c' body (fuel - 1) | return none
-      return some (if opt && used.isEmpty then { d with ps := d.ps.push v } else d)
-    | some (.guard i k) =>
-      let k := k.consumeMData
-      if c.idx.any (k.containsFVar ·.fvarId!) then return none
-      let some d ← detRead { c with guards := c.guards.push i } body (fuel - 1) | return none
-      return some { d with holes := d.holes.push k }
-    | none => return none
-
-/-- **The determination rule** (a positive rule: what makes a relation a specification): `some
-ps` when relation `r`, applied to a new variable `y` of its argument's type (its type's first
-binder, at reducible transparency) and beta-reduced, **determines** `y` (`detRead`: a conjunction
-of equations `y = t`, `t = y`, `∀ i, y i = t i`, `NaNEq` or `FinEq` of the same shapes, `t` not
-mentioning `y`, under `∀`s over inhabited data, binding premises and guards only, an `∃` only with
-a substitutable witness; definitions unfolded by their head at default transparency), with an
-equation under no guard and no binding premise of a local (`Det.core`) and each guard's index
-`c` fixed by such an equation `y c = t` (`Det.holes` within `Det.covers`: a guard leaves no index
-free), with `ps`
-the values `e` of its input premises `e = some x` (`some #[]` when it has none); `none` when it
-does not. So `Elem.Out m out cell bs N` (`B out = some (Elem.put cell bs N x)` under the input
-premise `m.blocks out = some x`, and `B b = some x` for every other block `b` of `m`) determines
-its argument at the input premise `m.blocks out`; FloatLib's rounding, `Model.toReal o =
-Model.roundAt fmt r`, is an equation and counts (it determines `o`'s real value); gemv's `Tile.Loads
-t Q f`, `∃ W, (∀ i, f i = ok (ofFloat (W i))) ∧ Q W`, has no substitutable witness and `Q` is a
-bound (`FloatRule.Holds`), so it does not; nor do `True`, `fun y => y = y` and `fun _ => 1 = 1`
-(no side keeps `y` apart from the other), `fun y => False → y = 0` (the premise `False`), `fun y =>
-∃ z, y = z ∧ z = z` (no substitutable witness), `fun y => ∀ _ : Empty, y = 0` (no inhabitant),
-`Elem.Out`'s frame alone, `fun B => ∀ b x, b ≠ out → m.blocks b = some x → B b = some x` (no
-equation under no guard: nothing about block `out`), `fun y => ∀ i, i ≠ 0 → y i = 0` (`y 0` free)
-and the address check. -/
-def determines (r : Expr) : Meta.MetaM (Option (Array Expr)) := do
-  Meta.forallBoundedTelescope (← Meta.whnfR (← Meta.inferType r)) (some 1) fun xs _ => do
-    let some y := xs[0]? | return none
-    let some d ← detRead { y := y.fvarId! } (mkApp r y).headBeta 256 | return none
-    unless d.core && d.holes.all (fun k => d.covers.contains k) do return none
-    return some d.ps
-
-/-- Whether input premise value `e` (`determines`) is **decided some** for every value of its
-free variables: no meta or loose bound variable, and `(e).isSome` unfolds (`whnf` at default
-transparency) to `true`, or, `e` closed, `(e).isSome = true` is decided true (`decidesTrue`); so
-the binding premise `e = some x` holds for the value `e` gives at every instance. `(mem12 A
-B).blocks 1` is, for every `A` and `B` (the memory's blocks 1 to 3 do not depend on the matrices'
-values); `m.blocks 1` at a variable memory `m` is not. -/
-def decidedSome (e : Expr) : Meta.MetaM Bool := do
-  if e.hasMVar || e.hasLooseBVars then return false
-  try
-    let s ← Meta.mkAppM ``Option.isSome #[e]
-    if (← Meta.withTransparency .default (Meta.whnf s)).isConstOf ``Bool.true then return true
-    if e.hasFVar then return false
-    decidesTrue (← Meta.mkEq s (mkConst ``Bool.true))
-  catch _ => return false
-
-/-- Whether relation `r` of a witness's run **determines the output at its inputs**: it passes the
-determination rule (`determines`) and each input premise's value is decided some (`decidedSome`)
-for every value of the witness's variables, so each binding premise above an equation holds at the
-witness's inputs. -/
-def determinedAt (r : Expr) : Meta.MetaM Bool := do
-  let some ps ← determines r | return false
-  ps.allM decidedSome
-
-/-- The kind of a soundness term of program `p`, observation `o` and relation `r` (both `none`
-for `Kernel.Safe`), read from the statement, never from a name, each test unfolding at default
-transparency, with whether it needs a witness: `safe` for `Kernel.Safe`, a relation constant
-`True` (`isTrueRel`) or the address check at `p` up to unfolding (`apartAt?`: the blocks of every
-observed run apart, a property of the addresses, no specification); `unclassified` for the check
-at other widths; `summary` when the relation, unfolded by its head (`whnfD`) and eta-reduced, is a
-variable the statement binds (a free variable of the telescope `soundTerms` opens): the statement
-holds of every relation its premises carry, as `mojo_kernel`'s `sound` and `sound_of` do, whose
-premises are the block checker's summaries of the IR (paths, chains, invariants), so the term
-states no specification. **`correct`** only by this positive rule: the observation depends on the
-memory (`dependsOnArg`: at a new memory it keeps it after unfolding, so it reads the run's result)
-and the relation determines the observed value (`determines`: a conjunction of equations of the
-output with terms that do not mention it); it **needs a witness** (`true`) when an input premise of
-the relation (`m.blocks out = some x` of `Elem.Out`) is not decided some (`decidedSome`: at the
-statement's own memory, for every value of its variables), which only a witness then decides
-(`kindRows`); else **`unclassified`** (an observation that ignores the memory, `ignoreMem := some
-0`, a relation that ignores its argument, `fun _ => 1 = 1`, one whose equations hold of every value,
-`fun y => y = y`, or one that bounds the output, gemv's). -/
-def soundKind (p : Expr) (o r : Option Expr) : Meta.MetaM (String × Bool) := do
-  let some r := r | return ("safe", false)
-  if ← isTrueRel r then return ("safe", false)
-  match ← apartAt? p r with
-  | some true => return ("safe", false)
-  | some false => return ("unclassified", false)
-  | none => pure ()
-  if (← Meta.whnfD r).eta.isFVar then return ("summary", false)
-  let some o := o | return ("unclassified", false)
-  unless ← dependsOnArg o do return ("unclassified", false)
-  match ← determines r with
-  | some ps => return ("correct", !(← ps.allM decidedSome))
-  | none => return ("unclassified", false)
-
-/-- The soundness terms type `t` concludes: after the binders of `t` (opened without unfolding),
-its conclusion must be a soundness term (`soundParts?`: `MojoProof.Sem.Kernel.Sound`,
-`MojoProof.Sem.Kernel.Safe`, or `GPUProof.Kernel.Sound` at `MojoProof.Sem.sig`), which counts
-when its program has no free variable, or a conjunction, whose two sides count; anything else
-concludes nothing. Each term has the kind of its observation and relation (`soundKind`:
-`correct`, `summary`, `safe` or `unclassified`; the observation the eighth argument of both
-`Sound`s). -/
-partial def soundTerms (t : Expr) : Meta.MetaM (Array SoundTerm) :=
-  Meta.forallTelescope t fun _ c => do
-    let c := c.consumeMData
-    if c.isAppOfArity ``And 2 then
-      return (← soundTerms c.appFn!.appArg!) ++ (← soundTerms c.appArg!)
-    if let some (p, f, r) ← soundParts? c then
-      if p.hasFVar || p.hasMVar then return #[]
-      let o := if c.isAppOfArity `MojoProof.Sem.Kernel.Safe 8 then none else some (c.getArg! 7)
-      let (k, nd) ← soundKind p o r
-      return #[⟨p, f, k, nd⟩]
-    return #[]
 
 /-- The program constant `mojo_import` added (`progFiles`, with its file) that program `p`
 unfolds to by its head at transparency `all`, stopping at the first such constant; `none` when
@@ -763,6 +583,576 @@ def digestOf (p : Expr) : Meta.MetaM (Option String) := do
   match ← Meta.withTransparency .all (Meta.whnf e) with
   | .lit (.strVal s) => return some s
   | _ => return none
+
+/-- A kernel's **interface**: which parameter is its output tensor, which are its input tensors and
+its count, their element format, and the operation it computes. The IR's parameters carry no
+direction (a tensor is a `readonly byval` struct of a pointer, input or output alike) and no
+operation, so the chain is told them (`ifaces`), and a kernel whose interface it is not told has
+no projection (`projOf?`: no term about it is `correct`) and no binding (`bindOf?`: no level
+credit), so both fail closed. -/
+structure Iface where
+  /-- The file's digest, as `Program.sha256` records it. -/
+  sha256 : String
+  /-- The kernel's name in the file (`entryOf`). -/
+  entry : String
+  /-- The output tensor's parameter. -/
+  out : Nat
+  /-- The input tensors' parameters, in the operation's operand order. -/
+  ins : List Nat
+  /-- The tensors' float type, a `MojoProof.LLVM.FloatTy` constructor. -/
+  ft : Name
+  /-- The count's parameter, when the kernel has one: a 32-bit integer `n` that the kernel
+  compares, signed, with the index of the element a thread stores, storing element `k` only when
+  `k < n`: the global index along `x` (`ctaid.x * ntid.x + tid.x`; `icmp slt` of the index with
+  `sext n`) for the elementwise kernels, the global warp index (that index divided by 32) for
+  gemv_kernel, whose warp `k` stores row `k` only when `k < n` (it returns at `icmp sge` of the
+  warp index with `sext n`). Activity (`activeProp`) bounds `k` by the launch's threads along `x`,
+  not by its warps, so at gemv_kernel it holds of more elements than the kernel stores: the
+  determination rule then asks for more cells (fail closed), and gemv_kernel has no operation, so
+  no level credit (`refBound`) reads an output there. -/
+  count : Option Nat
+  /-- The operation, when the kernel is elementwise: the output's element `k` is `op` of the
+  inputs' elements `k`, in operand order (`HAdd.hAdd`, `HMul.hMul`, `HSub.hSub`). -/
+  op : Option Name
+
+/-- The interfaces the chain is told, each read off its kernel's Mojo source, about one file's
+digest and entry: `vector_addition`, `vector_multiply` and `vector_subtraction`
+(tests/gpu/vadd/vector_addition.mojo, tests/corpus/vmul/vector_multiply.mojo,
+tests/corpus/vsub/vector_subtraction.mojo) take `lhs` and `rhs` at `ImmutAnyOrigin` (inputs,
+parameters 0 and 1), `out` at `MutAnyOrigin` (the output, parameter 2) and the size (parameter 3,
+an `Int32`, the guard `i < size`), and compute `lhs + rhs`, `lhs * rhs` and `lhs - rhs`; the
+naive matmul (`matmul_kernel_naive`, launched in tests/gpu/naive/test_multistage_gemm_kernel.mojo
+as `c, a, b, m, n, k`; its two corpus builds, tests/corpus/mgemm/ and
+tests/corpus/mgemm_nocontract/) takes the output `c` at parameter 0 and the inputs `a` and `b` at
+1 and 2, with no single count and no elementwise operation (so no level credit); `gemv_kernel`
+(modular/modular@bbc13a71:max/kernels/src/linalg/gemv.mojo:178, `def gemv_kernel[`, launched in
+tests/corpus/gemv/gemv_f32.mojo:45 as `c_device, a_device, b_device, Int32(M), Int32(N), Int32(K)`;
+tests/corpus/gemv/, its `float32` build) takes the output `c` at parameter 0, the matrix `a` and the
+vector `b` at 1 and 2 and the row count `M` at 3 (the warp guard of `Iface.count`), with no
+elementwise operation (a dot product per row, so no level credit). Every tensor is of `float32` in
+one contiguous row-major layout. -/
+def ifaces : List Iface :=
+  [⟨"8e4779ad54f40f0a4a38467397efdf29deaa0a4c39c35825e5c4eeb13b458b0c",
+      "vector_addition_vector_addition6A6A_793e5fe36a195e73", 2, [0, 1],
+      `MojoProof.LLVM.FloatTy.float, some 3, some ``HAdd.hAdd⟩,
+    ⟨"3270cf2f35a8fe3f37cd819e17d2eea1cf948d4cc7ad6ed02d473b3e7d072fb4",
+      "vector_multiply_vector_multiply6A6A_227fc544da3deaff", 2, [0, 1],
+      `MojoProof.LLVM.FloatTy.float, some 3, some ``HMul.hMul⟩,
+    ⟨"9c3a334431793b409af813ba0121c82a05feef604e8d50cb41ca110797576762",
+      "vector_subtraction_vector_subtr6A6A_a0b4d9d2b6e652e1", 2, [0, 1],
+      `MojoProof.LLVM.FloatTy.float, some 3, some ``HSub.hSub⟩,
+    ⟨"d5f8c3c9d6c6b69f3a939797096e83a87f3d4d218a1e3a65231161bba3cba3f5",
+      "matmul_kernel_naive_float32_float32_float32_True_16_16826c8c", 0, [1, 2],
+      `MojoProof.LLVM.FloatTy.float, none, none⟩,
+    ⟨"a515679fd65eff818831e10d9f62b40cba8495eddd697584402fd07cf7eb7be2",
+      "matmul_kernel_naive_float32_float32_float32_True_16_16826c8c", 0, [1, 2],
+      `MojoProof.LLVM.FloatTy.float, none, none⟩,
+    ⟨"77d440501b55558d8735b7181881861b872832090a350ef6f48bac59597128c0",
+      "gemv_kernel_float32_float32_float32_False_b79a852b", 0, [1, 2],
+      `MojoProof.LLVM.FloatTy.float, some 3, none⟩]
+
+/-- A run's **binding** of its kernel's interface (`bindAt?`): the block of the output tensor's
+argument, the blocks of the input tensors' arguments in operand order, the float type, the
+program's layout, the count argument's bits, the launch's extent along `x` and the operation. -/
+structure Binding where
+  /-- The output tensor's block. -/
+  out : Nat
+  /-- The input tensors' blocks, in operand order. -/
+  ins : Array Nat
+  /-- The float type, a `MojoProof.LLVM.FloatTy` term. -/
+  ft : Expr
+  /-- The program's layout, `Program.layout p`. -/
+  layout : Expr
+  /-- The count argument's bits (a `BitVec 32` term), when the interface has a count. -/
+  count : Option Expr
+  /-- The launch's extent along `x`, `L.grid .x * L.block .x` (`extentOf`). -/
+  extent : Expr
+  /-- The interface's operation (`Iface.op`). -/
+  op : Option Name
+
+/-- Element `i` of list term `e`, each tail unfolded by its head at default transparency
+(`whnfD`) to a `List.cons`; `none` at another tail or past `fuel` tails. -/
+partial def listAt? (e : Expr) (i : Nat) (fuel : Nat := 64) : Meta.MetaM (Option Expr) := do
+  if fuel == 0 then return none
+  let e ← Meta.whnfD e
+  unless e.isAppOfArity ``List.cons 3 do return none
+  if i == 0 then return some (e.getArg! 1) else listAt? (e.getArg! 2) (i - 1) (fuel - 1)
+
+/-- The block term of argument value `a` (unfolded by its head at default transparency): `a` is a
+pointer `.ptr ⟨b, off⟩` or an aggregate whose first field is one (a tensor's `byval` struct,
+`Map2.args`, `Mat.args`), `off` decided `0`; `b` as the term gives it (a numeral, or a variable
+of the statement); `none` otherwise. -/
+def argTerm? (a : Expr) : Meta.MetaM (Option Expr) := do
+  try
+    let a ← Meta.whnfD a
+    let a ← if a.isAppOfArity `MojoProof.Sem.Val.agg 1 then
+        match ← listAt? (a.getArg! 0) 0 with
+        | some p => Meta.whnfD p
+        | none => return none
+      else pure a
+    unless a.isAppOfArity `MojoProof.Sem.Val.ptr 1 do return none
+    let p ← Meta.whnfD (a.getArg! 0)
+    unless p.isAppOfArity `MojoProof.Sem.Ptr.mk 2 do return none
+    unless ← decidesTrue (← Meta.mkEq (p.getArg! 1) (toExpr (0 : Int))) do return none
+    return some (p.getArg! 0)
+  catch _ => return none
+
+/-- The block of argument value `a`: its block term (`argTerm?`) a numeral; `none` otherwise. -/
+def argBlock? (a : Expr) : Meta.MetaM (Option Nat) := do
+  let some b ← argTerm? a | return none
+  try Meta.evalNat (← Meta.whnfD b) catch _ => return none
+
+/-- The bits of count argument `a` (unfolded by its head at default transparency): `a` is a
+32-bit word `.bits 32 c`, and `c` is returned; `none` otherwise. -/
+def countArg? (a : Expr) : Meta.MetaM (Option Expr) := do
+  try
+    let a ← Meta.whnfD a
+    unless a.isAppOfArity `MojoProof.Sem.Val.bits 2 do return none
+    unless (← Meta.evalNat (← Meta.whnfD (a.getArg! 0))) == some 32 do return none
+    return some (a.getArg! 1)
+  catch _ => return none
+
+/-- The count's bits of interface `i` at argument list `args`: `some none` when `i` has no count,
+`some (some c)` when its count's argument is a 32-bit word of bits `c` (`countArg?`), `none` when
+it is not (fail closed). -/
+def countOf? (i : Iface) (args : Expr) : Meta.MetaM (Option (Option Expr)) := do
+  let some j := i.count | return some none
+  let some a ← listAt? args j | return none
+  let some c ← countArg? a | return none
+  return some (some c)
+
+/-- The extent of launch `L` along `x`, `L.grid .x * L.block .x`: the global indices
+`ctaid.x * ntid.x + tid.x` of its threads are below it. -/
+def extentOf (L : Expr) : Meta.MetaM Expr := do
+  let x := mkConst `MojoProof.LLVM.Dim.x
+  Meta.mkAppM ``HMul.hMul #[mkApp (← Meta.mkAppM `MojoProof.Sem.Launch.grid #[L]) x,
+    mkApp (← Meta.mkAppM `MojoProof.Sem.Launch.block #[L]) x]
+
+/-- Element `k`'s **activity** at count bits `c` and launch extent `e`, the proposition
+`(k : Int) < c.toInt ∧ k < e`: below the count (the IR's guard, `icmp slt` of the global index with
+the count sign-extended, so a count of `0` or a negative one has no active element) and inside
+the launch's threads along `x`. -/
+def activeProp (c e k : Expr) : Meta.MetaM Expr := do
+  let lt ← Meta.mkAppM ``LT.lt #[mkApp (mkConst ``Int.ofNat) k, ← Meta.mkAppM ``BitVec.toInt #[c]]
+  return mkApp2 (mkConst ``And) lt (← Meta.mkAppM ``LT.lt #[k, e])
+
+/-- Whether element `k` is decided **active** (`activeProp`, `decidesTrue`); `false` when it is
+not, or when the count or the extent is open. -/
+def activeAt (c e k : Expr) : Meta.MetaM Bool := do
+  try decidesTrue (← activeProp c e k) catch _ => return false
+
+/-- Whether element `k` is decided **inactive** (`¬ activeProp`, `decidesTrue`); `false` when it is
+active, or when the count or the extent is open. -/
+def inactiveAt (c e k : Expr) : Meta.MetaM Bool := do
+  try decidesTrue (mkNot (← activeProp c e k)) catch _ => return false
+
+/-- The binding of interface `i` at program `p`, launch `L` and argument list `args` of a run
+(`Kernel.Obs`'s second, fourth and fifth arguments): the blocks of its output's and its inputs'
+arguments (`listAt?`, `argBlock?`), its count's bits (`countOf?`), the launch's extent
+(`extentOf`) and the interface's float type and operation; `none` when a tensor's argument is no
+pointer at offset `0` of a numeral block or the count's is no 32-bit word. -/
+def bindAt? (i : Iface) (p L args : Expr) : Meta.MetaM (Option Binding) := do
+  let some a ← listAt? args i.out | return none
+  let some out ← argBlock? a | return none
+  let mut ins := #[]
+  for j in i.ins do
+    let some a ← listAt? args j | return none
+    let some b ← argBlock? a | return none
+    ins := ins.push b
+  let some count ← countOf? i args | return none
+  return some ⟨out, ins, mkConst i.ft, ← Meta.mkAppM `MojoProof.LLVM.Program.layout #[p], count,
+    ← extentOf L, i.op⟩
+
+/-- The interface told for program `p` and function `fn` (`ifaces`): `p`'s digest (`digestOf`) and
+the entry (`entryOf`) of the kernel function constant `fn` unfolds to in `p`'s file
+(`boundSound`) are the interface's; `none` when either is unknown or no interface is told. -/
+def ifaceOf? (p fn : Expr) : Meta.MetaM (Option Iface) := do
+  let env ← getEnv
+  let some (_, _, k) ← boundSound env (MojoProof.LLVM.progFiles.getState env) p fn | return none
+  let some d ← digestOf p | return none
+  let e := entryOf env k
+  return ifaces.find? fun i => i.sha256 == d && i.entry == e
+
+/-- The **projection** a soundness term or a run is about (`projOf?`): the interface's declared
+output, the output tensor's cells. Its block (the output argument's block, as the term gives
+it), its float type, the program's layout, the count's bits when the interface has a count, and
+the launch's extent along `x`; element `k`'s cell is `layout.stored (.fp ft) * k` bytes into the
+block (the contiguous row-major layout of `ifaces`). -/
+structure Proj where
+  /-- The output tensor's block. -/
+  out : Expr
+  /-- The float type, a `MojoProof.LLVM.FloatTy` term. -/
+  ft : Expr
+  /-- The program's layout. -/
+  layout : Expr
+  /-- The count's bits, when the interface has a count. -/
+  count : Option Expr
+  /-- The launch's extent along `x` (`extentOf`). -/
+  extent : Expr
+
+/-- **The projection** of a soundness term or a run at program `p`, function `fn`, launch `L`,
+arguments `args` and observation `o`: the interface told for `p` and `fn` (`ifaceOf?`), when the
+observation is the blocks (`o` `isDefEq` `fun m => some m.blocks`, at default transparency), the
+output's argument a pointer at offset `0` (`argTerm?`; its block term the projection's `out`) and
+the count's argument a 32-bit word when the interface has a count (`countOf?`); `none` otherwise
+(fail closed: a kernel whose interface is not told, an observation other than the blocks, an
+output argument that is no pointer at offset `0`, a count that is no 32-bit word). -/
+def projOf? (p fn L args o : Expr) : Meta.MetaM (Option Proj) := do
+  try
+    let some i ← ifaceOf? p fn | return none
+    let blocks ← Meta.withLocalDeclD `m (mkConst `MojoProof.Sem.Mem) fun m => do
+      Meta.mkLambdaFVars #[m]
+        (← Meta.mkAppM ``Option.some #[← Meta.mkAppM `MojoProof.Sem.Mem.blocks #[m]])
+    unless ← Meta.isDefEq o blocks do return none
+    let some a ← listAt? args i.out | return none
+    let some out ← argTerm? a | return none
+    let some count ← countOf? i args | return none
+    return some ⟨out, mkConst i.ft, ← Meta.mkAppM `MojoProof.LLVM.Program.layout #[p], count,
+      ← extentOf L⟩
+  catch _ => return none
+
+/-- A **range** of cells an equation under one bound premise fixes (`outSide`): the cell reads
+`Elem.word layout ft out cell y k` of every `k < bound`. -/
+structure CellRange where
+  /-- The layout. -/
+  layout : Expr
+  /-- The float type. -/
+  ft : Expr
+  /-- The block. -/
+  out : Expr
+  /-- The cell of element `k`, a function of `k`. -/
+  cell : Expr
+  /-- The bound. -/
+  bound : Expr
+
+/-- What the determination rule's reading (`detRead`) of a proposition found: `ps`, the values
+of the binding premises `e = some x` whose `e` mentions no local of the reading (the **input
+premises**, which a witness must decide at its inputs, `determinedAt`); `core`, whether some
+equation under no guard and no binding premise that restricts a local has an output side of the
+forms `outSide` reads; and what such equations fix: the whole output (`whole`), the blocks `a`
+of the output's applications `y a` (`covers`, `a` mentioning no local of the reading), the cell
+reads `Elem.word l ft b cell y k` (`cells`) and the ranges of cell reads below a bound
+(`ranges`). -/
+structure Det where
+  /-- The input premises' values. -/
+  ps : Array Expr := #[]
+  /-- Whether an equation under no guard and no restricting binding premise fixes something. -/
+  core : Bool := false
+  /-- Whether such an equation fixes the whole output. -/
+  whole : Bool := false
+  /-- The blocks such an equation fixes. -/
+  covers : Array Expr := #[]
+  /-- The cell reads such an equation fixes. -/
+  cells : Array Expr := #[]
+  /-- The ranges of cell reads such an equation under one bound premise fixes. -/
+  ranges : Array CellRange := #[]
+
+/-- The findings of both sides of a conjunction. -/
+def Det.add (a b : Det) : Det :=
+  ⟨a.ps ++ b.ps, a.core || b.core, a.whole || b.whole, a.covers ++ b.covers, a.cells ++ b.cells,
+    a.ranges ++ b.ranges⟩
+
+/-- What an equation under no guard fixes by its **output side** `s` (the side that keeps the
+output `y`; metadata dropped, no definition unfolded), at reading state `c`, a positive list.
+Under bound premises (`DetCtx.below`), only:
+* `MojoProof.Sym.Elem.word l ft b cell y k` under exactly one, `k < n`, `k` the local it bounds,
+  no premise binding `k`, none of `l`, `ft`, `b` and `cell` mentioning the output or a local of
+  the reading: the cells of every element below `n` (`Det.ranges`);
+and nothing else (`∀ i, i < 5 → y i = x`, which fixes five blocks only, `∀ k, k < n → y = x`,
+which fixes nothing at `n = 0`, two bounds). Under none:
+* `y` itself, or `y i` at a local `i` of a `∀` over data that no premise binds (the equation is
+  under no guard, so no premise restricts `i`): the whole output (`Det.whole`);
+* `y a`, `a` mentioning no local of the reading: block `a` (`Det.covers`);
+* `MojoProof.Sym.Elem.word l ft b cell y k` (the float that cell `cell k` of block `b` holds), none
+  of `l`, `ft`, `b`, `cell` and `k` mentioning the output or a local of the reading: that cell
+  (`Det.cells`).
+Any other output side fixes nothing (`{}`): a function of the output that loses its value
+(`y % 2`, `sums3 y = true`, `(y 3).map (·.size)`, a real value `toReal`), or the output at an
+index computed from a local (`y (2 * i)`, which fixes the even indices only). -/
+def outSide (c : DetCtx) (s : Expr) : Det :=
+  let s := s.consumeMData
+  let local? (a : Expr) := c.idx.any (a.containsFVar ·.fvarId!)
+  let word := s.isAppOfArity `MojoProof.Sym.Elem.word 6 && (s.getArg! 4).consumeMData == .fvar c.y
+  if let some (k, n) := c.below[0]? then
+    if c.below.size == 1 && word && (s.getArg! 5).consumeMData == k && !c.bound.contains k &&
+        !([0, 1, 2, 3].any fun j => (s.getArg! j).containsFVar c.y || local? (s.getArg! j)) then
+      { core := true, ranges := #[⟨s.getArg! 0, s.getArg! 1, s.getArg! 2, s.getArg! 3, n⟩] }
+    else {}
+  else if s == .fvar c.y then { core := true, whole := true }
+  else if s.getAppFn.consumeMData == .fvar c.y && s.getAppNumArgs == 1 then
+    let a := (s.getArg! 0).consumeMData
+    if a.isFVar && c.idx.contains a && !c.bound.contains a then { core := true, whole := true }
+    else if local? a then {}
+    else { core := true, covers := #[a] }
+  else if word &&
+      !([0, 1, 2, 3, 5].any fun j => (s.getArg! j).containsFVar c.y || local? (s.getArg! j)) then
+    { core := true, cells := #[s] }
+  else {}
+
+/-- Whether `t` unfolds by its head at default transparency (`whnfD`) to `Option.some _`. A cell
+read (`Elem.word`) is fixed only by an equation with such a side: `none` (a missing block, or bytes
+that decode to no float) or an `Option` the reader cannot resolve (another memory's read) is no
+float. -/
+def isSomeD (t : Expr) : Meta.MetaM Bool := do
+  let t ← try Meta.whnfD t catch _ => return false
+  return t.consumeMData.isAppOfArity ``Option.some 2
+
+/-- **The determination rule's reading** of proposition `e` at state `c` (`DetCtx`; at most
+`fuel` steps, then refused): `some d` when `e` is of the forms below, `d` what its equations fix
+(`Det`), and `none` when not. Each proposition, metadata and head beta-redexes dropped, is:
+* an **equation** (`isEqn`): one side keeps the output after unfolding (`keepsVar`) and keeps
+  every guarded local (`DetCtx.guards`), the other mentions no output; and every local of a `∀`
+  over data above it that no premise binds has a type with a closed inhabitant
+  (`closedInhabited`: `∀ _ : Empty, y = 0` holds of every `y`). It fixes what its output side
+  gives (`outSide`) when it is an `Eq` under no guard, its cells (`Det.cells`, `Det.ranges`)
+  only when the other side unfolds to `some _` (`isSomeD`: `Elem.word … y k = none` fixes
+  nothing); an equation under a guard, and a `NaNEq` or `FinEq` (equality up to NaN payloads, up
+  to non-finite values, so not of the value), fixes nothing;
+* else, unfolded by its head at default transparency (`whnfD`, the transparency of `isTrueRel`,
+  through `Elem.Out` and the relation's definitions):
+  * `a ∧ b`, both read;
+  * `∃ z, b` with a conjunct `z = t` or `t = z` of `b` (`conjuncts`, unfolding none), `t`
+    mentioning no output: the other conjuncts, `t` substituted for `z`, at least one, each
+    read (a witness the reader can substitute; `∃ z, y = z ∧ z = z` has none);
+  * `∀ x : T, b` over data (`T` no proposition, mentioning no output): `b` at a new local;
+  * `P → b`, `P` a binding premise, a guard or a bound (`premiseForm`), `b` read under it (a
+    binding premise whose `e` mentions a local restricts that local, as a guard does; a guard's
+    `c` mentions no local of the reading; a bound `k < n` bounds `k`, `DetCtx.below`);
+* anything else (`False`, `True`, a premise of another form, an `∃` with no substitutable
+  witness, an atom no equation) refused. -/
+partial def detRead (c : DetCtx) (e : Expr) (fuel : Nat) : Meta.MetaM (Option Det) := do
+  if fuel == 0 then return none
+  let e := e.consumeMData.headBeta
+  if isEqn e then
+    for x in c.idx do
+      unless c.bound.contains x || (← closedInhabited (← Meta.inferType x)) do return none
+    let n := e.getAppNumArgs
+    let (l, r) := (e.getArg! (n - 2), e.getArg! (n - 1))
+    for (s, t) in [(l, r), (r, l)] do
+      if t.containsFVar c.y || !c.guards.all (s.containsFVar ·.fvarId!) then continue
+      if ← keepsVar c.y s then
+        unless c.guards.isEmpty && e.isAppOfArity ``Eq 3 do return some {}
+        let d := outSide c s
+        if !(d.cells.isEmpty && d.ranges.isEmpty) && !(← isSomeD t) then return some {}
+        return some d
+    return none
+  let e ← try Meta.whnfD e catch _ => return none
+  let e := e.consumeMData
+  if e.isAppOfArity ``And 2 then
+    let some a ← detRead c (e.getArg! 0) (fuel - 1) | return none
+    let some b ← detRead c (e.getArg! 1) (fuel - 1) | return none
+    return some (a.add b)
+  if e.isAppOfArity ``Exists 2 then
+    let .lam _ _ b _ := (e.getArg! 1).consumeMData | return none
+    let cs := (conjuncts b).toArray
+    let defining (a : Expr) : Option Expr := Id.run do
+      unless a.isAppOfArity ``Eq 3 do return none
+      for (z, t) in [(a.getArg! 1, a.getArg! 2), (a.getArg! 2, a.getArg! 1)] do
+        if z.consumeMData == .bvar 0 && !t.hasLooseBVars && !t.containsFVar c.y then
+          return some t
+      return none
+    let some i := cs.findIdx? (defining · |>.isSome) | return none
+    let some t := defining cs[i]! | return none
+    let rest := (cs.eraseIdxIfInBounds i).map (·.instantiate1 t)
+    if rest.isEmpty then return none
+    let mut d : Det := {}
+    for a in rest do
+      let some q ← detRead c a (fuel - 1) | return none
+      d := d.add q
+    return some d
+  let .forallE n ty b bi := e | return none
+  if ty.containsFVar c.y then return none
+  Meta.withLocalDecl n bi ty fun h => do
+    let body := b.instantiate1 h
+    unless ← Meta.isProp ty do return ← detRead { c with idx := c.idx.push h } body (fuel - 1)
+    match premiseForm c ty with
+    | some (.bind x v opt) =>
+      let used := c.idx.filter fun i => !c.bound.contains i && v.containsFVar i.fvarId!
+      let c' := { c with bound := c.bound.push x, guards := c.guards ++ used }
+      let some d ← detRead c' body (fuel - 1) | return none
+      return some (if opt && used.isEmpty then { d with ps := d.ps.push v } else d)
+    | some (.guard i k) =>
+      if c.idx.any (k.consumeMData.containsFVar ·.fvarId!) then return none
+      detRead { c with guards := c.guards.push i } body (fuel - 1)
+    | some (.below k n) => detRead { c with below := c.below.push (k, n) } body (fuel - 1)
+    | none => return none
+
+/-- The element of cell read `w` (`Elem.word l ft b cell y k`) in projection `pj`: `k`, when `b`
+is the projection's block, `ft` its float type and `l` its layout (each `isDefEq` at default
+transparency), `k` a numeral, and the cell of element `k` is `k` elements into the block, `cell k =
+l.stored (.fp ft) * k` decided true (`decidesTrue`); `none` otherwise. -/
+def cellAt (pj : Proj) (w : Expr) : Meta.MetaM (Option Nat) := do
+  try
+    unless ← Meta.isDefEq (w.getArg! 2) pj.out do return none
+    unless ← Meta.isDefEq (w.getArg! 1) pj.ft do return none
+    unless ← Meta.isDefEq (w.getArg! 0) pj.layout do return none
+    let some k ← Meta.evalNat (← Meta.whnfD (w.getArg! 5)) | return none
+    let len ← Meta.mkAppM `MojoProof.Sem.Layout.stored
+      #[w.getArg! 0, ← Meta.mkAppM `MojoProof.LLVM.Ty.fp #[w.getArg! 1]]
+    let k' := mkNatLit k
+    unless ← decidesTrue (← Meta.mkEq (mkApp (w.getArg! 3) k') (mkApp2 (mkConst ``Nat.mul) len k'))
+      do return none
+    return some k
+  catch _ => return none
+
+/-- Whether range `r` (`CellRange`) **covers** the active cells of projection `pj` at count bits
+`cnt`: its block, float type and layout are the projection's (`isDefEq` at default transparency),
+its cell of element `k` is `k` elements into the block (`cell k` `isDefEq` `l.stored (.fp ft) * k`
+at a new local `k`), and every active element is below its bound `n`: the count is
+`BitVec.ofNat 32 n` (`isDefEq`), whose `toInt` is at most `n` at every `n`, or `cnt.toInt ≤ n` is
+decided true (`decidesTrue`); either way an active `k`, `(k : Int) < cnt.toInt` (`activeProp`), is
+below `n`. So `Tile.Cells l .float p0 M r` covers the cells of a count `BitVec.ofNat 32 M` at every
+`M`, and `k < 3` does not cover a count of 5. -/
+def rangeCovers (pj : Proj) (cnt : Expr) (r : CellRange) : Meta.MetaM Bool := do
+  try
+    unless ← Meta.isDefEq r.out pj.out do return false
+    unless ← Meta.isDefEq r.ft pj.ft do return false
+    unless ← Meta.isDefEq r.layout pj.layout do return false
+    let len ← Meta.mkAppM `MojoProof.Sem.Layout.stored
+      #[r.layout, ← Meta.mkAppM `MojoProof.LLVM.Ty.fp #[r.ft]]
+    let inBlock ← Meta.withLocalDeclD `k (mkConst ``Nat) fun k =>
+      Meta.isDefEq (mkApp r.cell k).headBeta (mkApp2 (mkConst ``Nat.mul) len k)
+    unless inBlock do return false
+    if ← Meta.isDefEq cnt (← Meta.mkAppM ``BitVec.ofNat #[mkNatLit 32, r.bound]) then return true
+    decidesTrue (← Meta.mkAppM ``LE.le
+      #[← Meta.mkAppM ``BitVec.toInt #[cnt], mkApp (mkConst ``Int.ofNat) r.bound])
+  catch _ => return false
+
+/-- Whether reading `d` (`detRead`) **determines projection** `pj` (`projOf?`), the interface's
+declared output, the output tensor's cells at its layout at every active element: an equation
+under no guard fixes the whole output (`Det.whole`), or the output tensor's block (a cover
+`isDefEq` `pj.out` at default transparency: the whole block, so every cell in it), or every
+active cell: the count known (`Proj.count`) and a range of `d` covers them (`Det.ranges`,
+`rangeCovers`), or, `M` the first element that no cell read of `d` (`Det.cells`) is at
+(`cellAt`), `M` decided inactive (`inactiveAt`: not below the count, or outside the launch's
+extent), so every active element, below `M`, has its cell fixed. A reading that fixes some cells
+and leaves an active one free (three cells of five active, the cells below 3 at a count of 5)
+determines no projection; so does one whose count or launch is open, unless it fixes the block or
+a range covers the count. -/
+def projDetermined (pj : Proj) (d : Det) : Meta.MetaM Bool := do
+  if d.whole then return true
+  if ← d.covers.anyM fun a => try Meta.isDefEq a pj.out catch _ => pure false then return true
+  let some cnt := pj.count | return false
+  if ← d.ranges.anyM (rangeCovers pj cnt) then return true
+  let ks ← d.cells.filterMapM (cellAt pj)
+  let m := ((List.range (ks.size + 1)).find? (!ks.contains ·)).getD ks.size
+  inactiveAt cnt pj.extent (mkNatLit m)
+
+/-- **The determination rule** (a positive rule: what makes a relation a specification of the
+kernel's declared output): `some ps` when relation `r`, applied to a new variable `y` of its
+argument's type (its type's first binder, at reducible transparency) and beta-reduced, is read
+(`detRead`: conjunctions of equations, under `∀`s over inhabited data, binding premises, guards
+and bounds only, an `∃` only with a substitutable witness; definitions unfolded by their head at
+default transparency) and **determines projection** `pj` (`projDetermined`: an equation under no
+guard whose output side is the whole output, the output tensor's block, or every active cell of
+it, one by one or as a range below a bound), with `ps` the values `e` of its input premises `e =
+some x` (`some #[]` when it has none); `none` when it does not. So `Elem.Out m out cell bs N` (`B
+out = some (Elem.put cell bs N x)` under the input premise `m.blocks out = some x`, and `B b = some
+x` for every other block `b` of `m`) determines the projection whose block is `out`, at the input
+premise `m.blocks out`; `B = m.blocks` and `∀ b, B b = m.blocks b` determine every projection;
+`Elem.word … B k = some v` at the cells of every active element determine it, at three of five
+active elements do not; `∀ k (h : k < M), Elem.word … B k = some (r ⟨k, h⟩)` (`Tile.Cells`)
+determines it at a count `BitVec.ofNat 32 M` (gemv_kernel's rows, `GemvDet.kernel_cells`), `∀ k, k <
+3 → …` at a count of 5 does not. FloatLib's rounding, `Model.toReal o = Model.roundAt fmt r`, fixes
+the real value only (not the sign of zero nor a NaN), so it fixes no cell; nor do gemv's `Tile.Loads
+t Q f` (no substitutable witness, `Q` a bound), `True`, `fun y => y = y`, `fun y => False → y = 0`,
+`fun y => ∃ z, y = z ∧ z = z`, `fun y => ∀ _ : Empty, y = 0`, a Boolean check of some cells (`sums3
+B = true`), `Elem.Out`'s frame alone, `fun B => ∀ b x, b ≠ out → m.blocks b = some x → B b = some x`
+(an equation under a guard), and the address check. -/
+def determines (pj : Proj) (r : Expr) : Meta.MetaM (Option (Array Expr)) := do
+  Meta.forallBoundedTelescope (← Meta.whnfR (← Meta.inferType r)) (some 1) fun xs _ => do
+    let some y := xs[0]? | return none
+    let some d ← detRead { y := y.fvarId! } (mkApp r y).headBeta 256 | return none
+    unless d.core && (← projDetermined pj d) do return none
+    return some d.ps
+
+/-- Whether input premise value `e` (`determines`) is **decided some** for every value of its
+free variables: no meta or loose bound variable, and `(e).isSome` unfolds (`whnf` at default
+transparency) to `true`, or, `e` closed, `(e).isSome = true` is decided true (`decidesTrue`); so
+the binding premise `e = some x` holds for the value `e` gives at every instance. `(mem12 A
+B).blocks 1` is, for every `A` and `B` (the memory's blocks 1 to 3 do not depend on the matrices'
+values); `m.blocks 1` at a variable memory `m` is not. -/
+def decidedSome (e : Expr) : Meta.MetaM Bool := do
+  if e.hasMVar || e.hasLooseBVars then return false
+  try
+    let s ← Meta.mkAppM ``Option.isSome #[e]
+    if (← Meta.withTransparency .default (Meta.whnf s)).isConstOf ``Bool.true then return true
+    if e.hasFVar then return false
+    decidesTrue (← Meta.mkEq s (mkConst ``Bool.true))
+  catch _ => return false
+
+/-- Whether relation `r` of a witness's run, of projection `pj` (the run's, `projOf?`),
+**determines the output at its inputs**: it passes the determination rule (`determines`) and each
+input premise's value is decided some (`decidedSome`) for every value of the witness's variables,
+so each binding premise above an equation holds at the witness's inputs; `false` with no
+projection. -/
+def determinedAt (pj : Option Proj) (r : Expr) : Meta.MetaM Bool := do
+  let some pj := pj | return false
+  let some ps ← determines pj r | return false
+  ps.allM decidedSome
+
+/-- The kind of a soundness term of program `p`, projection `pj` (`projOf?`), observation `o`
+and relation `r` (`o` and `r` both `none` for `Kernel.Safe`), read from the statement, never from
+a name, each test unfolding at default transparency, with whether it needs a witness: `safe` for
+`Kernel.Safe`, a relation constant `True` (`isTrueRel`) or the address check at `p` up to
+unfolding (`apartAt?`: the blocks of every observed run apart, a property of the addresses, no
+specification); `unclassified` for the check at other widths; `summary` when the relation,
+unfolded by its head (`whnfD`) and eta-reduced, is a variable the statement binds (a free variable
+of the telescope `soundTerms` opens): the statement holds of every relation its premises carry, as
+`mojo_kernel`'s `sound` and `sound_of` do, whose premises are the block checker's summaries of the
+IR (paths, chains, invariants), so the term states no specification. **`correct`** only by this
+positive rule: the observation depends on the memory (`dependsOnArg`), the term has a projection
+(`pj`: the kernel's interface is told, the observation is the blocks and the output's argument is
+a pointer) and the relation determines it (`determines`: the output tensor's cells at every active
+element, by equations whose output side is the output, its block or its cells); it **needs a
+witness** (`true`) when an input premise of the relation (`m.blocks out = some x` of `Elem.Out`) is
+not decided some (`decidedSome`: at the statement's own memory, for every value of its
+variables), which only a witness then decides (`kindRows`); else **`unclassified`** (an
+observation that ignores the memory, `ignoreMem := some 0`, one other than the blocks, a kernel
+whose interface is not told, a relation that ignores its argument, `fun _ => 1 = 1`, one whose
+equations hold of every value, `fun y => y = y`, one that checks some cells by a Boolean function,
+kernel22's `sums3 B = true`, one that fixes some active cells only, or one that bounds the output,
+gemv's). -/
+def soundKind (p : Expr) (pj : Option Proj) (o r : Option Expr) :
+    Meta.MetaM (String × Bool) := do
+  let some r := r | return ("safe", false)
+  if ← isTrueRel r then return ("safe", false)
+  match ← apartAt? p r with
+  | some true => return ("safe", false)
+  | some false => return ("unclassified", false)
+  | none => pure ()
+  if (← Meta.whnfD r).eta.isFVar then return ("summary", false)
+  let some o := o | return ("unclassified", false)
+  unless ← dependsOnArg o do return ("unclassified", false)
+  let some pj := pj | return ("unclassified", false)
+  match ← determines pj r with
+  | some ps => return ("correct", !(← ps.allM decidedSome))
+  | none => return ("unclassified", false)
+
+/-- The soundness terms type `t` concludes: after the binders of `t` (opened without unfolding),
+its conclusion must be a soundness term (`soundParts?`: `MojoProof.Sem.Kernel.Sound`,
+`MojoProof.Sem.Kernel.Safe`, or `GPUProof.Kernel.Sound` at `MojoProof.Sem.sig`), which counts
+when its program has no free variable, or a conjunction, whose two sides count; anything else
+concludes nothing. Each term has the kind of its observation and relation (`soundKind`:
+`correct`, `summary`, `safe` or `unclassified`; the launch, the arguments and the observation the
+fourth, fifth and eighth arguments of both `Sound`s, read for its projection, `projOf?`). The
+binders are opened and not read: a premise (a guard of the launch, `hfn : prog.entry fn.name =
+some fn`) is neither a guard nor an output premise of the relation, and is discharged only by a
+witness that applies the theorem (`chain`). -/
+partial def soundTerms (t : Expr) : Meta.MetaM (Array SoundTerm) :=
+  Meta.forallTelescope t fun _ c => do
+    let c := c.consumeMData
+    if c.isAppOfArity ``And 2 then
+      return (← soundTerms c.appFn!.appArg!) ++ (← soundTerms c.appArg!)
+    if let some (p, f, r) ← soundParts? c then
+      if p.hasFVar || p.hasMVar then return #[]
+      let o := if c.isAppOfArity `MojoProof.Sem.Kernel.Safe 8 then none else some (c.getArg! 7)
+      let pj ← match o with
+        | some o => projOf? p f (c.getArg! 3) (c.getArg! 4) o
+        | none => pure none
+      let (k, nd) ← soundKind p pj o r
+      return #[⟨p, f, k, nd⟩]
+    return #[]
 
 /-- A program's text: its name if a constant, else the term on one line. -/
 def programText (p : Expr) : String :=
@@ -1113,102 +1503,28 @@ def readLive (m w : Expr) : Meta.MetaM Bool := do
     decidesTrue (← Meta.mkEq (← Meta.mkAppM ``Option.any #[f, blk]) (mkConst ``Bool.true))
   catch _ => return false
 
-/-- A kernel's **interface**: which parameter is its output tensor and which are its input tensors,
-and their element format. The IR's parameters carry no direction (a tensor is a `readonly byval`
-struct of a pointer, input or output alike), so the chain is told it (`ifaces`), and a run of a
-kernel whose interface it is not told gets no level credit (fail closed). -/
-structure Iface where
-  /-- The file's digest, as `Program.sha256` records it. -/
-  sha256 : String
-  /-- The kernel's name in the file (`entryOf`). -/
-  entry : String
-  /-- The output tensor's parameter. -/
-  out : Nat
-  /-- The input tensors' parameters, in the operation's operand order. -/
-  ins : List Nat
-  /-- The tensors' float type, a `MojoProof.LLVM.FloatTy` constructor. -/
-  ft : Name
-
-/-- The interfaces the chain is told, each read off its kernel's Mojo source: `vector_addition`,
-`vector_multiply` and `vector_subtraction` (tests/gpu/vadd/vector_addition.mojo,
-tests/corpus/vmul/vector_multiply.mojo, tests/corpus/vsub/vector_subtraction.mojo) take `lhs`
-and `rhs` at `ImmutAnyOrigin` (inputs, parameters 0 and 1, the operation `lhs ∘ rhs`), `out` at
-`MutAnyOrigin` (the output, parameter 2) and the size, every tensor of `float32` in one contiguous
-row-major layout. Each is about one file's digest and entry. -/
-def ifaces : List Iface :=
-  [⟨"8e4779ad54f40f0a4a38467397efdf29deaa0a4c39c35825e5c4eeb13b458b0c",
-      "vector_addition_vector_addition6A6A_793e5fe36a195e73", 2, [0, 1],
-      `MojoProof.LLVM.FloatTy.float⟩,
-    ⟨"3270cf2f35a8fe3f37cd819e17d2eea1cf948d4cc7ad6ed02d473b3e7d072fb4",
-      "vector_multiply_vector_multiply6A6A_227fc544da3deaff", 2, [0, 1],
-      `MojoProof.LLVM.FloatTy.float⟩,
-    ⟨"9c3a334431793b409af813ba0121c82a05feef604e8d50cb41ca110797576762",
-      "vector_subtraction_vector_subtr6A6A_a0b4d9d2b6e652e1", 2, [0, 1],
-      `MojoProof.LLVM.FloatTy.float⟩]
-
-/-- A run's **binding** of its kernel's interface (`bindAt?`): the block of the output tensor's
-argument, the blocks of the input tensors' arguments in operand order, and the float type. -/
-structure Binding where
-  /-- The output tensor's block. -/
-  out : Nat
-  /-- The input tensors' blocks, in operand order. -/
-  ins : Array Nat
-  /-- The float type, a `MojoProof.LLVM.FloatTy` term. -/
-  ft : Expr
-
-/-- Element `i` of list term `e`, each tail unfolded by its head at default transparency
-(`whnfD`) to a `List.cons`; `none` at another tail or past `fuel` tails. -/
-partial def listAt? (e : Expr) (i : Nat) (fuel : Nat := 64) : Meta.MetaM (Option Expr) := do
-  if fuel == 0 then return none
-  let e ← Meta.whnfD e
-  unless e.isAppOfArity ``List.cons 3 do return none
-  if i == 0 then return some (e.getArg! 1) else listAt? (e.getArg! 2) (i - 1) (fuel - 1)
-
-/-- The block of argument value `a` (unfolded by its head at default transparency): `a` is a
-pointer `.ptr ⟨b, off⟩` or an aggregate whose first field is one (a tensor's `byval` struct,
-`Map2.args`), `off` decided `0` and `b` a numeral; `none` otherwise. -/
-def argBlock? (a : Expr) : Meta.MetaM (Option Nat) := do
-  try
-    let a ← Meta.whnfD a
-    let a ← if a.isAppOfArity `MojoProof.Sem.Val.agg 1 then
-        match ← listAt? (a.getArg! 0) 0 with
-        | some p => Meta.whnfD p
-        | none => return none
-      else pure a
-    unless a.isAppOfArity `MojoProof.Sem.Val.ptr 1 do return none
-    let p ← Meta.whnfD (a.getArg! 0)
-    unless p.isAppOfArity `MojoProof.Sem.Ptr.mk 2 do return none
-    unless ← decidesTrue (← Meta.mkEq (p.getArg! 1) (toExpr (0 : Int))) do return none
-    Meta.evalNat (← Meta.whnfD (p.getArg! 0))
-  catch _ => return none
-
-/-- The binding of interface `i` at the argument list `args` of a run (`Kernel.Obs`'s fifth
-argument): the blocks of its output's and its inputs' arguments (`listAt?`, `argBlock?`); `none`
-when one is no pointer at offset `0` of a numeral block. -/
-def bindAt? (i : Iface) (args : Expr) : Meta.MetaM (Option Binding) := do
-  let some a ← listAt? args i.out | return none
-  let some out ← argBlock? a | return none
-  let mut ins := #[]
-  for j in i.ins do
-    let some a ← listAt? args j | return none
-    let some b ← argBlock? a | return none
-    ins := ins.push b
-  return some ⟨out, ins, mkConst i.ft⟩
-
 /-- **The output check.** Whether read `w` (`Elem.word l ft out cell y k`, `readOf?`) reads the
-run's output tensor at its element `k`: `out` is the output argument's block (`Binding.out`), `ft`
-the interface's float type (`isDefEq`), and the cell of element `k` is `k` elements into the
-block, `cell k = l.stored (.fp ft) * k` decided true (`decidesTrue`), the contiguous row-major
-layout from offset `0`. A read of an input's block, of another block holding the expected bytes,
-or at another offset gets no credit. -/
+run's output tensor at an **active** element `k`: `out` is the output argument's block
+(`Binding.out`), `ft` the interface's float type and `l` the program's layout (`isDefEq` at default
+transparency), the cell of element `k` is `k` elements into the block, `cell k = l.stored (.fp ft)
+* k` decided true (`decidesTrue`), the contiguous row-major layout from offset `0`, and `k` is
+decided active (`activeAt`: below the run's count argument, `Binding.count`, and inside its
+launch's extent along `x`, `Binding.extent`). A read of an input's block, of another block holding
+the expected bytes, at another offset, at an element the kernel does not store (a count of `0`, an
+element past the count or past the launch's threads, whose value is the memory's own), or of a
+kernel whose interface has no count gets no credit. -/
 def outputAt (b : Binding) (w : Expr) : Meta.MetaM Bool := do
   try
     unless (← Meta.evalNat (← Meta.whnfD (w.getArg! 2))) == some b.out do return false
     unless ← Meta.isDefEq (w.getArg! 1) b.ft do return false
+    unless ← Meta.isDefEq (w.getArg! 0) b.layout do return false
+    let some c := b.count | return false
     let len ← Meta.mkAppM `MojoProof.Sem.Layout.stored
       #[w.getArg! 0, ← Meta.mkAppM `MojoProof.LLVM.Ty.fp #[w.getArg! 1]]
     let k := w.getArg! 5
-    decidesTrue (← Meta.mkEq (mkApp (w.getArg! 3) k) (mkApp2 (mkConst ``Nat.mul) len k))
+    unless ← decidesTrue (← Meta.mkEq (mkApp (w.getArg! 3) k) (mkApp2 (mkConst ``Nat.mul) len k))
+      do return false
+    activeAt c b.extent k
   catch _ => return false
 
 /-- Whether `e`'s type is a TorchLean tensor's: its head constant, after instantiating, is
@@ -1260,15 +1576,48 @@ def indexIs (a k : Expr) : Meta.MetaM Bool := do
     decidesTrue (← Meta.mkEq (← Meta.mkAppM ``Fin.val #[← Meta.mkAppM ``Prod.fst #[a]]) k)
   catch _ => return false
 
+/-- **The operation check.** Whether reference `r` is operation `op` (`Iface.op`, a binary
+operator's name) of the leaf reads `reads` (`tensorReads`), two, `(x₀, a₀)` and `(x₁, a₁)`, in
+operand order: `r` is `isDefEq`, at **instance transparency** (`.instances`, for every form:
+reducible definitions and instances unfold, so `x + y` meets `HAdd.hAdd x y` at the instance the
+elaborator synthesizes, and no operation's definition unfolds into another's), to one of
+* the tensor form `(op x₀ x₁) a₀` (`Tensor.Rep.get (op x₀ x₁) a₀`, the reference of `L3:eq`,
+  `L3:naneq` and `L3:fineq`);
+* the real form `op (x₀ a₀).toReal (x₁ a₁).toReal` (`Model.toReal`, the reference of `L4:bound`);
+* the rounded form `Model.roundAt ft.fmt (op (x₀ a₀).toReal (x₁ a₁).toReal) .nearest` (FloatLib's
+  rounding to nearest, ties to even, at the interface's format, the reference of `L4:round`).
+A reference of another operation (`x - y` where the interface's is `+`), at another format or
+rounding mode, or of other than two reads, gets no credit. -/
+def opIs (op : Name) (ft : Expr) (reads : Array (Expr × Expr)) (r : Expr) : Meta.MetaM Bool := do
+  let #[(x₀, a₀), (x₁, a₁)] := reads | return false
+  try
+    let get (x a : Expr) := Meta.mkAppM `TorchLean.Tensor.Rep.get #[x, a]
+    let real (x a : Expr) := do
+      Meta.mkAppM `FloatLib.Floats.Formats.BinaryInterchange.Model.toReal #[← get x a]
+    let tensor ← get (← Meta.mkAppM op #[x₀, x₁]) a₀
+    let re ← Meta.mkAppM op #[← real x₀ a₀, ← real x₁ a₁]
+    let rounded ← Meta.mkAppM `FloatLib.Floats.Formats.BinaryInterchange.Model.roundAt
+      #[← Meta.mkAppM `MojoProof.LLVM.FloatTy.fmt #[ft], re,
+        mkConst `FloatLib.Floats.Formats.BinaryInterchange.Model.IEEERoundingMode.nearest]
+    Meta.withTransparency .instances do
+      for e in [tensor, re, rounded] do
+        if ← Meta.isDefEq r e then return true
+      return false
+  catch _ => return false
+
 /-- **The reference check.** Whether reference `r` of an atom about the output read `w`
-(`Elem.word l ft out cell y k`) is the operation applied to the run's inputs at the start, at the
-same element: its leaf tensors (`tensorReads`) are as many as the inputs (`Binding.ins`), each read
-at index `k` (`indexIs`), and the `j`-th, at that index, is the value the `j`-th input's block of
-the start memory `m` holds at element `k`: `Elem.word l ft in_j cell m.blocks k = some (x_j i)`
-(`x_j i` the read `Tensor.Rep.get x_j i`) decided true. A reference of no input (`y + y` where the
-inputs are `x` and `y`), of the inputs swapped, or at another element gets no credit. -/
+(`Elem.word l ft out cell y k`) is the interface's operation applied to the run's inputs at the
+start, at the same element: the interface names an operation (`Binding.op`), the leaf tensors of
+`r` (`tensorReads`) are as many as the inputs (`Binding.ins`), each read at index `k` (`indexIs`),
+the `j`-th, at that index, is the value the `j`-th input's block of the start memory `m` holds at
+element `k`: `Elem.word l ft in_j cell m.blocks k = some (x_j i)` (`x_j i` the read
+`Tensor.Rep.get x_j i`) decided true, and `r` is the operation of those reads in operand order
+(`opIs`). A reference of no input (`y + y` where the inputs are `x` and `y`), of the inputs swapped
+(`y - x` for `x - y`), of another operation (`x - y` for `x + y`, even where its value is the
+sum's), at another element, or of a kernel whose interface names no operation gets no credit. -/
 def refBound (b : Binding) (m w r : Expr) : Meta.MetaM Bool := do
   try
+    let some op := b.op | return false
     let reads ← tensorReads r
     unless reads.size == b.ins.size && !reads.isEmpty do return false
     let blocks ← Meta.mkAppM `MojoProof.Sem.Mem.blocks #[m]
@@ -1280,7 +1629,7 @@ def refBound (b : Binding) (m w r : Expr) : Meta.MetaM Bool := do
       let v ← Meta.mkAppM `TorchLean.Tensor.Rep.get #[x, a]
       unless ← decidesTrue (← Meta.mkEq word (← Meta.mkAppM ``Option.some #[v])) do
         return false
-    return true
+    opIs op b.ft reads r
   catch _ => return false
 
 /-- The **outputs** of a strict reading (`readStrict`: its `∃` locals `xs` and facts `fs`) at the
@@ -1470,13 +1819,13 @@ def runText (env : Environment) (prog fn : Expr) : Meta.MetaM (String × String 
 
 /-- The binding of the interface of run `o` (a `Kernel.Obs` application): the interface told for
 its program's digest (`digestOf`) and its function's entry (`runText`) (`ifaces`), bound at its
-arguments (`bindAt?`); `none` when no interface is told for them. -/
+arguments and launch (`bindAt?`); `none` when no interface is told for them. -/
 def bindOf? (env : Environment) (o : Expr) : Meta.MetaM (Option Binding) := do
   try
     let some d ← digestOf (o.getArg! 1) | return none
     let (_, _, entry) ← runText env (o.getArg! 1) (o.getArg! 2)
     let some i := ifaces.find? fun i => i.sha256 == d && i.entry == entry | return none
-    bindAt? i (o.getArg! 4)
+    bindAt? i (o.getArg! 1) (o.getArg! 3) (o.getArg! 4)
   catch _ => return none
 
 /-- The observation proof and the map of a witness's second component `e` (its head's `let`s
@@ -1594,7 +1943,8 @@ def witnessOf (env : Environment) (ty v : Expr) : Meta.MetaM (Except String Verd
       return .error (if ← ts.anyM specFree then "no address check" else "a constant relation")
     let mem := o.getArg! 5
     let (prog, fn, entry) ← runText env (o.getArg! 1) (o.getArg! 2)
-    let det ← determinedAt (h.getArg! 8)
+    let pj ← projOf? (o.getArg! 1) (o.getArg! 2) (o.getArg! 3) (o.getArg! 4) (o.getArg! 6)
+    let det ← determinedAt pj (h.getArg! 8)
     if ← hasCheck o q then
       let lv ← match imp with
         | some f =>
@@ -1635,12 +1985,28 @@ def candidates (env : Environment) (mods : NameSet) : Array (Name × Expr × Exp
     | none => acc) out
   return out.qsort (fun a b => a.1.lt b.1)
 
+/-- The axioms a witness may use: `propext`, `Classical.choice` and `Quot.sound`. -/
+def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
+
+/-- Whether constant `n` depends on no axiom but the allowed ones (`allowedAxioms`), by
+`Lean.collectAxioms` (every constant its type and value reach): a proof through `sorryAx` or a
+declared axiom proves no inhabitant. -/
+def axiomsOk (n : Name) : Meta.MetaM Bool :=
+  return (← Lean.collectAxioms n).all allowedAxioms.contains
+
 /-- The witness rule's verdict on each candidate (`candidates`, `witnessOf`); an exception
-raised while checking one is its verdict, as `.error`. -/
+raised while checking one is its verdict, as `.error`, and so is `"an axiom beyond propext,
+Classical.choice and Quot.sound"` for a candidate the rule accepts whose proof depends on another
+axiom (`axiomsOk`). -/
 def verdicts (env : Environment) (mods : NameSet) : IO (Array (Name × Except String Verdict)) :=
   (candidates env mods).mapM fun (w, ty, v) => do
     let r ← runMeta env do
-      try witnessOf env ty v catch e => return .error s!"error: {← e.toMessageData.toString}"
+      let r ← try witnessOf env ty v
+        catch e => return .error s!"error: {← e.toMessageData.toString}"
+      if r matches .ok _ then
+        unless ← axiomsOk w do
+          return .error "an axiom beyond propext, Classical.choice and Quot.sound"
+      return r
     return (w, r)
 
 /-- The witness table's header line. -/
@@ -1741,39 +2107,48 @@ def evidenceTable (env : Environment) (names : Array Name)
   return evidenceHeader ++ String.join (rows.toList.map (· ++ "\n"))
 
 /-- The kinds rows of theorem `n` at the witness verdicts `vs`: one row `theorem, program, entry,
-kind` per soundness term of its conclusion (`soundTerms`), its program and entry as in `rowsOf`
-(the program constant it is bound to and its kernel's entry, `entryOf`, or its program's term and
-`-`), its kind the term's (`soundKind`): `correct` (its relation determines the output),
-`summary` (its relation a variable of the statement, carried by premises: `mojo_kernel`'s
-`sound_of`), `safe` (`Kernel.Safe`, a relation constant `True` after unfolding, or the address
-check) or `unclassified`; a `correct` term that needs a witness (input premises, `Elem.Out`'s
-`m.blocks out = some x`) is `correct` only when a verdict of `vs` lists `n` (`Verdict.ts`) at the
-term's program and entry and determines the output at its inputs (`Verdict.det`), and
-else `unclassified`. One row `theorem, -, -, safe` for a theorem with no soundness term or no
-declaration. Without repetition: a conjunction's two terms at two programs give a row each, at two
-entries of one program a row each, at one entry with two kinds two rows. -/
+kind, witness` per soundness term of its conclusion (`soundTerms`), its program and entry as in
+`rowsOf` (the program constant it is bound to and its kernel's entry, `entryOf`, or its program's
+term and `-`), its kind the term's (`soundKind`): `correct` (its relation determines the
+interface's output tensor, `determines`), `summary` (its relation a variable of the statement,
+carried by premises: `mojo_kernel`'s `sound_of`), `safe` (`Kernel.Safe`, a relation constant `True`
+after unfolding, or the address check) or `unclassified`. Its **witness** is the first by name of
+the verdicts of `vs` (`witnessOf`, each a theorem the kernel checked, depending on no axiom but the
+three, `axiomsOk`) that have the address check (`Verdict.check`) and list `n` (`Verdict.ts`: its
+soundness proof applies `n` to arguments, so the kernel checked a proof of each of `n`'s premises,
+`hfn : prog.entry fn.name = some fn` among them, and `exists_obs` took a proof of `n`'s admission
+at the witness's launch and choice) at the term's program and entry, and, when the term needs one
+(`soundKind`: an input premise of its relation not decided some, `Elem.Out`'s `m.blocks out =
+some x`), determine the output at its inputs (`Verdict.det`); `-` when none does. A `correct` term that needs a witness and has none is
+`unclassified`; a `correct` term with `-` (a statement whose admission is `fun _ _ => False`, or
+whose premises no witness proves) keeps its kind and gets **no credit**: a reader counts a
+`correct` row only with a witness. One row `theorem, -, -, safe, -` for a theorem with no soundness
+term or no declaration. Without repetition: a conjunction's two terms at two programs give a row
+each, at two entries of one program a row each, at one entry with two kinds two rows. -/
 def kindRows (env : Environment) (vs : Array (Name × Except String Verdict)) (n : Name) :
     Meta.MetaM (Array String) := do
-  let some ci := env.find? n | return #[s!"{n}\t-\t-\tsafe"]
+  let some ci := env.find? n | return #[s!"{n}\t-\t-\tsafe\t-"]
   let ss ← soundTerms ci.type
-  if ss.isEmpty then return #[s!"{n}\t-\t-\tsafe"]
+  if ss.isEmpty then return #[s!"{n}\t-\t-\tsafe\t-"]
   let files := MojoProof.LLVM.progFiles.getState env
   dedup <$> ss.mapM fun s => do
     let (p, e) := match ← boundSound env files s.prog s.fn with
       | some (c, _, k) => (c.toString, entryOf env k)
       | none => (programText s.prog, "-")
-    let seen := vs.any fun (_, r) => match r with
-      | .ok v => v.det && v.ts.contains n && v.prog == p && v.entry == e
-      | .error _ => false
-    let kind := if s.kind == "correct" && s.needs && !seen then "unclassified" else s.kind
-    return s!"{n}\t{p}\t{e}\t{kind}"
+    let ws := (vs.filterMap fun (w, r) => match r with
+      | .ok v => if v.check && v.ts.contains n && v.prog == p && v.entry == e &&
+          (v.det || !s.needs) then
+          some w else none
+      | .error _ => none).qsort Name.lt
+    let kind := if s.kind == "correct" && s.needs && ws.isEmpty then "unclassified" else s.kind
+    return s!"{n}\t{p}\t{e}\t{kind}\t{(ws[0]?.map toString).getD "-"}"
 
 /-- The kinds table's header line. -/
-def kindsHeader : String := "theorem\tprogram\tentry\tkind\n"
+def kindsHeader : String := "theorem\tprogram\tentry\tkind\twitness\n"
 
 /-- The kinds table's text for the theorems `names` (those of `programs.tsv`) at the witness
-verdicts `vs`: the rows of each (`kindRows`: `theorem, program, entry, kind`, one per soundness
-term), header first, rows sorted, without repetition. -/
+verdicts `vs`: the rows of each (`kindRows`: `theorem, program, entry, kind, witness`, one per
+soundness term), header first, rows sorted, without repetition. -/
 def kindsTable (env : Environment) (vs : Array (Name × Except String Verdict))
     (names : Array Name) : IO String := do
   let rows ← runMeta env (names.flatMapM (kindRows env vs))
@@ -1798,12 +2173,28 @@ without the check, and the level witnesses with the check `sep_w` and `fin_w` of
 without and with the cell's finiteness, and `empty_w` of `empty_l3`), the candidates the witness
 rule refuses or credits less (the module docstring), the kind fixtures `schema_k`, `ignore_k` and
 `addronly_k`, the join fixtures `two_k` and `entry_k`, the determination fixtures `false_k`,
-`exists_k`, `refl_k`, `empty_k` and `subst_k`, the references `ref_ok`, `ref_yy`, `ref_yx` and
+`exists_k`, `refl_k`, `empty_k` and `subst_k`, the range fixtures `range5_k`, `range3_k`,
+`range7_k`, `rangeN_k`, `below_k` and `rangeBind_k`, the references `ref_ok`, `ref_yy`, `ref_yx` and
 `ref_1`, and the level fixtures `vmul_extra`, `pair`, `ignore_l3`, `false_l3`, `false_in_l3`,
 `sub_l4`, `fake_l4`, `obs_l3`, `lt_l3` and `empty_l3`. -/
 def selfTest (conv : String) : IO String := do
   let t ← IO.FS.readFile "scripts/L3SelfTest.lean.in"
   return (t.replace "{conv}" conv).replace "{vaddFile}" vaddFile
+
+/-- Section `name` of the self-test's expected text `t` (the text of scripts/L3SelfTest.expected):
+the lines after the line `[name]` up to the next section's, blank lines and comments (`#`) left
+out, each ended by a newline, with `{vaddFile}` and `{vmulFile}` replaced by the corpus files and
+`{vadd}` and `{vmul}` by their digests `vadd` and `vmul`. -/
+def expected (t name vadd vmul : String) : String := Id.run do
+  let mut out := ""
+  let mut inside := false
+  for l in t.splitOn "\n" do
+    if l.startsWith "[" then
+      inside := l == s!"[{name}]"
+    else if inside && !l.isEmpty && !l.startsWith "#" then
+      out := out ++ l ++ "\n"
+  return [("{vaddFile}", vaddFile), ("{vmulFile}", vmulFile), ("{vadd}", vadd),
+    ("{vmul}", vmul)].foldl (fun s (k, v) => s.replace k v) out
 
 /-- The manifest's digest of corpus file `path` (under tests/corpus). -/
 def manifestDigest (path : String) : IO String := do
@@ -1851,20 +2242,9 @@ unsafe def runSelfTest : IO UInt32 := do
   let got ← table env names
   let vadd ← manifestDigest vaddFile
   let vmul ← manifestDigest vmulFile
-  let vaddEntry := "vector_addition_vector_addition6A6A_793e5fe36a195e73"
-  let vmulEntry := "vector_multiply_vector_multiply6A6A_227fc544da3deaff"
-  let row (n p f d e : String) := s!"L3Test.Outer.{n}\tL3Test\t{p}\t{f}\t{d}\t{e}\n"
-  let want := header ++
-    row "Inner.inner" "MojoProof.Kernels.vmul.prog" s!"tests/corpus/{vmulFile}" vmul vmulEntry ++
-    row "both" "L3Test.Outer.p.prog" s!"tests/corpus/{vaddFile}" vadd vaddEntry ++
-    row "gpu" "L3Test.Outer.p.prog" s!"tests/corpus/{vaddFile}" vadd vaddEntry ++
-    row "mutant" "L3Test.Outer.q.prog" "-" "-" "-" ++
-    row "negated" "-" "-" "-" "-" ++
-    row "outer" "L3Test.Outer.p.prog" s!"tests/corpus/{vaddFile}" vadd vaddEntry ++
-    row "premise" "-" "-" "-" "-" ++
-    row "void_k" "L3Test.Outer.p.prog" "-" "-" "-" ++
-    s!"MojoProof.Kernels.vadd.correct\tMojoProof.Kernels.Vadd\tMojoProof.Kernels.vadd.prog\t\
-      tests/corpus/{vaddFile}\t{vadd}\t{vaddEntry}\n"
+  let xt ← IO.FS.readFile "scripts/L3SelfTest.expected"
+  let exp (name : String) := expected xt name vadd vmul
+  let want := header ++ exp "programs"
   IO.print got
   -- The mutant records the outer program's digest: the digest alone would bind it to `vadd`.
   let kept ← runMeta env (digestOf (mkConst `L3Test.Outer.q.prog))
@@ -1891,16 +2271,7 @@ unsafe def runSelfTest : IO UInt32 := do
   let sa := `MojoProofTest.SweepSafe.vaddS.apart
   let vr := `MojoProofTest.Kernel.vadd_real
   let wt := witnessTable ((names.push sa).push vr) vs
-  let wrow (n : String) := s!"L3Test.Outer.{n}\t-\t-\t-\t-\t-\n"
-  let run := s!"MojoProof.Kernels.vadd.prog\tMojoProof.Kernels.vadd.fn_0\t{vaddEntry}"
-  let vrow (w c : String) := s!"MojoProof.Kernels.vadd.correct\tL3Test.Outer.{w}\t{c}\t{run}\n"
-  let wwant := witnessHeader ++ wrow "Inner.inner" ++ wrow "both" ++ wrow "gpu" ++
-    wrow "mutant" ++ wrow "negated" ++ wrow "outer" ++ wrow "premise" ++
-    wrow "void_k" ++ vrow "empty_w" "apart" ++ vrow "fin_w" "apart" ++ vrow "have_k_w" "-" ++
-    vrow "have_w" "-" ++ vrow "named_w" "-" ++ vrow "obs_w" "-" ++ vrow "real_w" "-" ++
-    vrow "sep_w" "apart" ++ s!"{vr}\tL3Test.Outer.fin_w\tapart\t{run}\n" ++
-    s!"{vr}\tL3Test.Outer.sep_w\tapart\t{run}\n" ++
-    s!"{sa}\tL3Test.Outer.apart_w\tapart\t{run}\n"
+  let wwant := witnessHeader ++ exp "witnesses"
   IO.print wt
   -- `obs_w`'s chain `ts0` starts at `correct23` and holds `vadd.correct`.
   let ts0 := ts (o `obs_w)
@@ -1912,11 +2283,10 @@ unsafe def runSelfTest : IO UInt32 := do
   -- `apart_w`'s chain starts at `vaddS.apart`, with the check.
   let apartT := ts (o `apart_w)
   -- gemv's chain: the conversion, `sound64` and `kernel_sound`, the theorem it is an instance of,
-  -- then `kernel_sound_sig`, which `kernel_sound` is an instance of. gemv's relation bounds the
-  -- output (`unclassified`), so the witness, which has no check, credits the conversion and the
-  -- summary only.
-  let sig := `MojoProof.Sem.kernel_sound_sig
-  let gemvWant := #[conv, sig]
+  -- whose proof by cases (`GemvDet.kernel_det` at each choice's oracle family) ends the chain.
+  -- gemv's relation bounds the output (`unclassified`), so the witness, which has no check,
+  -- credits the conversion only.
+  let gemvWant := #[conv]
   let refused : List (Name × String) := [(o `outer_w, "a premise"),
     (o `gate_w, "a binder of no known inhabitant"),
     (o `bridge_gate_w, "a binder of no known inhabitant"),
@@ -1936,7 +2306,7 @@ unsafe def runSelfTest : IO UInt32 := do
     ((env.find? (o `have_prem_w)).map (·.type.consumeMData.isLet)) == some true]
   -- `wrap`'s premise is no conversion's: the chain goes through its proof, to the conversion.
   let wrapT := ts (o `wrap_w)
-  let wrapWant := #[o `wrap, conv, sig]
+  let wrapWant := #[o `wrap, conv]
   -- `projConv` returns the first projection of `⟨gemv_k, h⟩`: no credit through `h`'s `sound64'`.
   let projT := ts (o `proj_w)
   let gemvNames := [o `sound64', `MojoProofTest.GemvSound.sound64,
@@ -1963,8 +2333,8 @@ unsafe def runSelfTest : IO UInt32 := do
   for (w, _) in refused do
     IO.println s!"{w}: {why w}"
   if wt != wwant || ts0.size < 2 || ts0[0]? != some `MojoProofTest.Kernel.correct23 ||
-      !ts0.contains `MojoProof.Kernels.vadd.correct || gemv.extract 0 2 != gemvWant ||
-      wrapT.extract 0 3 != wrapWant || wrapT.contains (o `sound64') ||
+      !ts0.contains `MojoProof.Kernels.vadd.correct || gemv != gemvWant ||
+      wrapT != wrapWant || wrapT.contains (o `sound64') ||
       apartT[0]? != some sa || why (o `apart_w) != "accepted, checked" ||
       projT[0]? != some (o `projConv) || gemvNames.any projT.contains ||
       why (o `proj_w) != "accepted" || why (o `real_w) != "accepted" || realT != ts0 ||
@@ -1977,47 +2347,26 @@ unsafe def runSelfTest : IO UInt32 := do
       chains.any (fun (w, want) => why w != "accepted" || ts w != want) ||
       refused.any (fun (w, r) => why w != r) || forms.any (!·) then
     IO.eprintln s!"self-test failed: expected the witness table\n{wwant}obs_w's chain {ts0} to \
-      start with correct23 and hold vadd.correct, gemv_w's to start with {gemvWant}, wrap_w's \
-      with {wrapWant} and not hold sound64', apart_w's to start with {sa}, checked, proj_w's \
+      start with correct23 and hold vadd.correct, gemv_w's to be {gemvWant}, wrap_w's \
+      {wrapWant} and not hold sound64', apart_w's to start with {sa}, checked, proj_w's \
       with projConv and hold none of {gemvNames}, real_w's to be obs_w's with no level theorem, \
       sep_w's to start with vadd.correct, checked, with the level theorems {sepL}, the credits \
       {creds} (fin_w and empty_w with sep_w's chain, no other witness with a level theorem), the \
       chains {chains}, the refusals {refused}, and each have fixture's let (got {forms})"
     ok := false
   -- The kinds, at the verdicts of the main module's and `ElemSep`'s candidates (the witnesses of
-  -- the three elementwise theorems at concrete inputs). The theorems with input premises are
-  -- `correct` only there: `vadd.correct`, `vmul.correct` and `vsub.correct`.
+  -- the three elementwise theorems at concrete inputs), each row with its first witness with the
+  -- address check or `-`.
   let vsK ← verdicts env (({} : NameSet).insert `MojoProofTest.ElemSep)
   let knames := names ++ #[o `conj_k, o `nospec_k, o `schema_k, o `ignore_k, o `apartw_k,
     o `apart0_k, o `addronly_k, sa, o `false_k, o `exists_k, o `refl_k, o `empty_k, o `subst_k,
-    o `frame_k, o `guard_k, o `cover_k,
+    o `frame_k, o `guard_k, o `cover_k, o `mod_k, o `even_k, o `size_k, o `half_k, o `whole_k,
+    o `cells3_k, o `cells5_k, o `range5_k, o `range3_k, o `range7_k, o `rangeN_k, o `below_k,
+    o `rangeNone_k, o `rangeOpt_k,
+    o `rangeBind_k, `MojoProofTest.Kernel.kernel22, `MojoProofTest.Kernel.correct23,
     o `entry_k, `MojoProof.Kernels.vmul.correct, `MojoProof.Kernels.vsub.correct]
   let kt ← kindsTable env vsK knames
-  let op := "L3Test.Outer.p.prog"
-  let ve := vaddEntry
-  let krow (n p e k : String) := s!"L3Test.Outer.{n}\t{p}\t{e}\t{k}\n"
-  let kern (n e k : String) :=
-    s!"MojoProof.Kernels.{n}.correct\tMojoProof.Kernels.{n}.prog\t{e}\t{k}\n"
-  let kwant := kindsHeader ++
-    krow "Inner.inner" "MojoProof.Kernels.vmul.prog" vmulEntry "safe" ++
-    krow "addronly_k" op ve "safe" ++ krow "apart0_k" op ve "unclassified" ++
-    krow "apartw_k" op ve "safe" ++ krow "both" op ve "safe" ++
-    krow "conj_k" op ve "safe" ++
-    krow "conj_k" "MojoProof.Kernels.vmul.prog" vmulEntry "unclassified" ++
-    krow "cover_k" op ve "correct" ++ krow "empty_k" op ve "unclassified" ++
-    krow "entry_k" op "-" "correct" ++ krow "entry_k" op ve "safe" ++
-    krow "exists_k" op ve "unclassified" ++ krow "false_k" op ve "unclassified" ++
-    krow "frame_k" op ve "unclassified" ++ krow "gpu" op ve "safe" ++
-    krow "guard_k" op ve "unclassified" ++
-    krow "ignore_k" "MojoProof.Kernels.vadd.prog" ve "unclassified" ++
-    krow "mutant" "L3Test.Outer.q.prog" "-" "safe" ++ krow "negated" "-" "-" "safe" ++
-    krow "nospec_k" "MojoProof.Kernels.vadd.prog" ve "safe" ++ krow "outer" op ve "safe" ++
-    krow "premise" "-" "-" "safe" ++ krow "refl_k" op ve "unclassified" ++
-    krow "schema_k" op ve "summary" ++ krow "subst_k" op ve "correct" ++
-    krow "void_k" op "-" "safe" ++
-    kern "vadd" ve "correct" ++ kern "vmul" vmulEntry "correct" ++
-    kern "vsub" "vector_subtraction_vector_subtr6A6A_a0b4d9d2b6e652e1" "correct" ++
-    s!"{sa}\tMojoProof.Kernels.vadd.prog\t{ve}\tsafe\n"
+  let kwant := kindsHeader ++ exp "kinds"
   IO.print kt
   if kt != kwant then
     IO.eprintln s!"self-test failed: expected the kinds table\n{kwant}"
@@ -2025,8 +2374,16 @@ unsafe def runSelfTest : IO UInt32 := do
   -- Without a witness, `vadd.correct`'s input premise `m.blocks out = some x` is decided at no
   -- inputs: `unclassified`.
   let kt0 ← kindsTable env #[] #[`MojoProof.Kernels.vadd.correct]
-  if kt0 != kindsHeader ++ kern "vadd" ve "unclassified" then
+  if kt0 != kindsHeader ++ exp "kinds at no witness" then
     IO.eprintln s!"self-test failed: expected vadd.correct unclassified at no witness, got\n{kt0}"
+    ok := false
+  -- The axiom check (`axiomsOk`): `ElemSep`'s witness of `vmul.correct` uses no axiom but the
+  -- three; `sorryAx` (the axiom of `sorry`) is refused, so a witness through it is no inhabitant.
+  let axs ← runMeta env do
+    [`MojoProofTest.ElemSep.vmul_sep, ``sorryAx].mapM axiomsOk
+  IO.println s!"axiom check (vmul_sep, sorryAx): {axs}"
+  if axs != [true, false] then
+    IO.eprintln "self-test failed: expected the axiom check [true, false]"
     ok := false
   -- The input premise check (`decidedSome`): block 3 of `ElemSep.memS` made live or dead by a
   -- variable `b` is some for every `b`, and so is `memS`'s; its block 7 is none, and block 3 of a
@@ -2046,18 +2403,7 @@ unsafe def runSelfTest : IO UInt32 := do
   let ev ← evidenceTable env #[o `premise, o `both, `MojoProofTest.Kernel.vadd_real,
     o `vmul_extra, o `pair, o `ignore_l3, o `false_l3, o `false_in_l3, o `sub_l4, o `fake_l4,
     o `obs_l3, o `lt_l3, o `empty_l3] vs
-  let erow (n lv p f d e : String) :=
-    s!"{n}\ttheorem\t{lv}\t{p}\ttests/corpus/{f}\t{d}\t{e}\n"
-  let va := "MojoProof.Kernels.vadd.prog"
-  let erows := #[erow "L3Test.Outer.both" "-" op vaddFile vadd vaddEntry,
-    erow "L3Test.Outer.pair" "-" va vaddFile vadd vaddEntry,
-    erow "L3Test.Outer.premise" "-" op vaddFile vadd vaddEntry,
-    erow "L3Test.Outer.vmul_extra" "-" "MojoProof.Kernels.vmul.prog" vmulFile vmul vmulEntry,
-    erow "L3Test.Outer.vmul_extra" "-" va vaddFile vadd vaddEntry,
-    erow "MojoProofTest.Kernel.vadd_real" "L3:eq L4:round" va vaddFile vadd vaddEntry] ++
-    #["ignore_l3", "false_l3", "false_in_l3", "sub_l4", "fake_l4", "obs_l3", "lt_l3",
-      "empty_l3"].map fun n => erow s!"L3Test.Outer.{n}" "-" va vaddFile vadd vaddEntry
-  let ewant := evidenceHeader ++ String.join (erows.qsort (· < ·)).toList
+  let ewant := evidenceHeader ++ exp "evidence"
   IO.print ev
   if ev != ewant then
     IO.eprintln s!"self-test failed: expected the evidence table\n{ewant}"
@@ -2066,16 +2412,13 @@ unsafe def runSelfTest : IO UInt32 := do
   -- function that only returns. A verdict at the second's run only (given here) credits the
   -- second's rows only: the first's evidence row has no level and the witness table names the
   -- second function only.
-  let vf := "L3Test.Outer.void.fn"
   let inj : Array (Name × Except String Verdict) :=
-    #[(o `inj_w, .ok ⟨#[o `two_k], true, #[(o `two_k, #["if:L3:eq", "L4:round"])], op, vf, "-",
-      true⟩)]
+    #[(o `inj_w, .ok ⟨#[o `two_k], true, #[(o `two_k, #["if:L3:eq", "L4:round"])],
+      "L3Test.Outer.p.prog", "L3Test.Outer.void.fn", "-", true⟩)]
   let jev ← evidenceTable env #[o `two_k] inj
-  let jwant := evidenceHeader ++
-    s!"L3Test.Outer.two_k\ttheorem\t-\t{op}\ttests/corpus/{vaddFile}\t{vadd}\t{vaddEntry}\n" ++
-    s!"L3Test.Outer.two_k\ttheorem\tL4:round if:L3:eq\t{op}\t-\t-\t-\n"
+  let jwant := evidenceHeader ++ exp "join evidence"
   let jwt := witnessTable #[o `two_k] inj
-  let jwwant := witnessHeader ++ s!"L3Test.Outer.two_k\tL3Test.Outer.inj_w\tapart\t{op}\t{vf}\t-\n"
+  let jwwant := witnessHeader ++ exp "join witnesses"
   IO.print jev
   IO.print jwt
   if jev != jwant || jwt != jwwant then
@@ -2099,85 +2442,73 @@ unsafe def runSelfTest : IO UInt32 := do
   if reads != [true, false, false, false] then
     IO.eprintln "self-test failed: expected the read check [true, false, false, false]"
     ok := false
-  -- The interface binding (`bindAt?`): `vector_addition`'s arguments `vadd.args 1 2 3 5` bind the
-  -- output to block 3 and the inputs to blocks 1 and 2. The output check (`outputAt`) accepts the
-  -- read of block 3 at cell `4 k` and refuses an input's block (1), another block (4) and another
-  -- offset (`4 k + 4`); the reference check (`refBound`) at `ElemSep.memS` accepts `x5 + y5` at
-  -- element 0 and refuses `y5 + y5` (no input's tensors), `y5 + x5` (swapped) and element 1.
+  -- The interface binding (`bindAt?`): `vector_addition`'s arguments `vadd.args 1 2 3 5` at `L23`
+  -- bind the output to block 3, the inputs to blocks 1 and 2 and the count to 5. The output check
+  -- (`outputAt`) accepts the read of block 3 at cell `4 k` and refuses an input's block (1),
+  -- another block (4) and another offset (`4 k + 4`); then the active elements: element 0 at
+  -- count 0 on one thread (`Launch.one`: refused, the kernel stores nothing), element 0 at count 5
+  -- on `L23` (accepted), element 5 there (refused: not below the count) and element 6 at count 7
+  -- there (refused: past the launch's six threads). The reference check (`refBound`) at
+  -- `ElemSep.memS` accepts `x5 + y5` at element 0 and refuses `y5 + y5` (no input's tensors),
+  -- `y5 + x5` (swapped), element 1 and `x5 - y5` (another operation); at vector subtraction's
+  -- interface it accepts `x5 - y5` and refuses `y5 - x5` (the inputs swapped, the operation not
+  -- commutative) and `x5 + y5` (another operation).
   let (bound, outs, refs) ← runMeta env do
     let nat := mkConst ``Nat
-    let none' : Option (Nat × Array Nat) × List Bool × List Bool := (none, [], [])
+    let none' : Option (Nat × Array Nat × Bool) × List Bool × List Bool := (none, [], [])
     let some i := ifaces.head? | return none'
-    let bv ← Meta.mkAppM ``BitVec.ofNat #[mkNatLit 32, mkNatLit 5]
-    let args ← Meta.mkAppM `MojoProof.Kernels.vadd.args #[mkNatLit 1, mkNatLit 2, mkNatLit 3, bv]
-    let some b ← bindAt? i args | return none'
-    let l ← Meta.mkAppM `MojoProof.LLVM.Program.layout #[mkConst `MojoProof.Kernels.vadd.prog]
+    let some isub := ifaces[2]? | return none'
+    let args (n : Nat) : Meta.MetaM Expr := do
+      let bv ← Meta.mkAppM ``BitVec.ofNat #[mkNatLit 32, mkNatLit n]
+      Meta.mkAppM `MojoProof.Kernels.vadd.args #[mkNatLit 1, mkNatLit 2, mkNatLit 3, bv]
+    let vp := mkConst `MojoProof.Kernels.vadd.prog
+    let l23 := mkConst `MojoProofTest.Kernel.L23
+    let some b ← bindAt? i vp l23 (← args 5) | return none'
+    let some b0 ← bindAt? i vp (mkConst `MojoProof.Sem.Launch.one) (← args 0) | return none'
+    let some b7 ← bindAt? i vp l23 (← args 7) | return none'
+    let some bsub ← bindAt? isub vp l23 (← args 5) | return none'
+    let l ← Meta.mkAppM `MojoProof.LLVM.Program.layout #[vp]
     let cell (c : Nat) : Meta.MetaM Expr := Meta.withLocalDeclD `i nat fun i => do
       Meta.mkLambdaFVars #[i]
         (← Meta.mkAppM ``HAdd.hAdd #[← Meta.mkAppM ``HMul.hMul #[mkNatLit 4, i], mkNatLit c])
     let memS := mkConst `MojoProofTest.ElemSep.memS
     let bs ← Meta.mkAppM `MojoProof.Sem.Mem.blocks #[memS]
-    let w (out : Nat) (cl : Expr) := mkAppN (mkConst `MojoProof.Sym.Elem.word)
-      #[l, mkConst `MojoProof.LLVM.FloatTy.float, mkNatLit out, cl, bs, mkNatLit 0]
+    let w (out : Nat) (cl : Expr) (k : Nat := 0) := mkAppN (mkConst `MojoProof.Sym.Elem.word)
+      #[l, mkConst `MojoProof.LLVM.FloatTy.float, mkNatLit out, cl, bs, mkNatLit k]
     let c0 ← cell 0
     let c4 ← cell 4
     let outs ← [w 3 c0, w 1 c0, w 4 c0, w 3 c4].mapM (outputAt b)
-    let refs ← [`ref_ok, `ref_yy, `ref_yx, `ref_1].mapM fun n => do
+    let act ← [(b0, 0), (b, 0), (b, 5), (b7, 6)].mapM fun (bd, k) => outputAt bd (w 3 c0 k)
+    let ref (bd : Binding) (n : Name) : Meta.MetaM Bool := do
       let some r := (env.find? (o n)).bind (·.value?) | return false
-      refBound b memS (w 3 c0) r
-    -- A run's binding (`bindOf?`, read at a `Kernel.Obs` term's program, function and arguments):
-    -- vadd's kernel is bound; the function that only returns, in the outer program (vadd's
-    -- digest), has no interface, so a no-op run, whatever its memory's blocks hold, is bound to
-    -- none and its reads are no outputs.
-    let run (p f : Expr) := mkAppN (mkConst `MojoProof.Sem.Kernel.Obs)
-      #[nat, p, f, nat, args, nat, nat, nat, nat, nat]
-    let runs := [run (mkConst `MojoProof.Kernels.vadd.prog) (mkConst `MojoProof.Kernels.vadd.fn_0),
-      run (mkConst (o `p.prog)) (mkConst (o `void.fn))]
+      refBound bd memS (w 3 c0) r
+    let refs ← [`ref_ok, `ref_yy, `ref_yx, `ref_1, `ref_sub].mapM (ref b)
+    let subs ← [`ref_sub, `ref_subyx, `ref_ok].mapM (ref bsub)
+    -- A run's binding (`bindOf?`, read at a `Kernel.Obs` term's program, function, launch and
+    -- arguments): vadd's kernel is bound; the function that only returns, in the outer program
+    -- (vadd's digest), has no interface, so a no-op run, whatever its memory's blocks hold, is
+    -- bound to none and its reads are no outputs.
+    let run (p f : Expr) := do
+      return mkAppN (mkConst `MojoProof.Sem.Kernel.Obs)
+        #[nat, p, f, l23, ← args 5, nat, nat, nat, nat, nat]
+    let runs := [← run vp (mkConst `MojoProof.Kernels.vadd.fn_0),
+      ← run (mkConst (o `p.prog)) (mkConst (o `void.fn))]
     let binds ← runs.mapM fun r => return ((← bindOf? env r).map (·.out)).isSome
-    return (some (b.out, b.ins), outs ++ binds, refs)
-  IO.println s!"interface binding: {bound}; output check (block 3, 1, 4, offset 4), then the \
-    binding of vadd's run and of a no-op run: {outs}; reference check (x5 + y5, y5 + y5, \
-    y5 + x5, element 1): {refs}"
-  if bound != some (3, #[1, 2]) || outs != [true, false, false, false, true, false] ||
-      refs != [true, false, false, false] then
-    IO.eprintln "self-test failed: expected the binding (3, [1, 2]), the output checks [true, \
-      false, false, false], vadd's run bound and the no-op run not, and the reference checks \
-      [true, false, false, false]"
+    return (some (b.out, b.ins, b.count.isSome), outs ++ act ++ binds, refs ++ subs)
+  IO.println s!"interface binding: {bound}; output check (block 3, 1, 4, offset 4; count 0 on \
+    one thread, element 0, 5 at count 5 on L23, element 6 at count 7 there), then the binding \
+    of vadd's run and of a no-op run: {outs}; reference check (x5 + y5, y5 + y5, y5 + x5, \
+    element 1, x5 - y5; at vsub's interface x5 - y5, y5 - x5, x5 + y5): {refs}"
+  if bound != some (3, #[1, 2], true) ||
+      outs != [true, false, false, false, false, true, false, false, true, false] ||
+      refs != [true, false, false, false, false, true, false, false] then
+    IO.eprintln "self-test failed: expected the binding (3, [1, 2]) with a count, the output \
+      checks [true, false, false, false], the active-element checks [false, true, false, false], \
+      vadd's run bound and the no-op run not, and the reference checks [true, false, false, \
+      false, false] and [true, false, false]"
     ok := false
   unless ok do return 1
-  IO.println "self-test: the shadowing program is bound through the inner declaration to the \
-    vmul file, the conjunction and the GPUProof form to the vadd file; the mutant keeps the vadd \
-    digest and is bound to no file, and the function that only returns is bound to no file with \
-    the vadd program; the premise and the negation are about no program; in the witness form, \
-    correct23's observation (directly, through a have, or through have_k, an instance) witnesses \
-    vadd.correct, and gemv's through the conversion reaches kernel_sound_sig through sound64 and \
-    kernel_sound (unclassified, so not credited without the check), through wrap not its unused \
-    premise, through projConv (a projection of a pair) only projConv; the \
-    bridge, the unused-argument bridge, the remap and the case split credit their head only; \
-    the premise, Gate, alias, constant-relation, old-form, empty-launch, other-launch and \
-    ignoreMem candidates are refused, and noSpec's observation has no address check; \
-    vaddS.apart's observation at its separating choice has the check and witnesses it; real_w \
-    applies vadd_real at its run without the check, no level witness; sep_w applies apart_of_obs \
-    and vadd_real at its run with the check and proves no finiteness, so its levels are \
-    conditional (if:L3:eq if:L4:round), and fin_w, which proves it, is the one level witness \
-    (L3:eq L4:round); empty_w's empty_l3 (an equation under a binder over Empty) is credited no \
-    level; noSpec, the conjunction's True term, the check at the program's widths and AddrOnly \
-    (the check by a definition, unfolded) are safe, vadd.correct correct, its vmul term (an \
-    observation of no memory), ignore_k (ignoreMem) and the check at widths 0 unclassified, \
-    schema_k a summary; vadd_real is of L3:eq and L4:round at vadd, with its witness, and \
-    vmul_extra, pair, ignore_l3, false_l3, false_in_l3, sub_l4, fake_l4, obs_l3 (a constant \
-    observation), empty_l3 and lt_l3 (n < n, no witness) of no level; two_k's levels at the \
-    function that only returns stay in its row, not the vadd entry's; an output is read only \
-    from a live block present at a cell within its bytes; False → y = 0, ∃ z, y = z ∧ z = z, \
-    y = y, ∀ _ : Empty, y = 0, Elem.Out's frame alone and ∀ i, i ≠ 0 → y i = 0 are unclassified \
-    and ∃ z, z = 0 ∧ y = z and y 0 = 1 ∧ ∀ i, i ≠ 0 → y i = 0 correct; entry_k is \
-    safe at the kernel's entry and correct at the function that only returns; vadd, vmul and \
-    vsub.correct are correct at their witnesses and vadd.correct unclassified at none; an input \
-    premise is decided at a block present for every value of a variable and at no variable \
-    memory; vadd's \
-    arguments bind the output to block 3 and the inputs to blocks 1 and 2, and the output and \
-    reference checks refuse an input's block, another block, another offset, a reference of no \
-    input, the inputs swapped and another element, and a no-op run has no interface"
+  IO.println ((trim (exp "message")).replace "\n" " ")
   return 0
 
 /-- The four tables' files. -/

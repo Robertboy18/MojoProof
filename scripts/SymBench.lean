@@ -105,7 +105,7 @@ def chain (n : Nat) : Func := bfn <| (List.range n).map fun i =>
 
 /-- `n` chained integer `select`s on the entry register `%0`. -/
 def sels (n : Nat) : Func := bfn <| (List.range n).map fun i =>
-  ⟨some (1001 + i), .select (.mk (.int 1) (.loc 0)) (.mk (.int 32) (.loc (1000 + i)))
+  ⟨some (1001 + i), .select {} (.mk (.int 1) (.loc 0)) (.mk (.int 32) (.loc (1000 + i)))
     (.mk (.int 32) (.int 1)), []⟩
 
 /-- `n` loads through `%0`, with metadata `md`. -/

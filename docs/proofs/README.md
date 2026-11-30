@@ -376,9 +376,12 @@ pointer facts' definitions) unless another file is named.
       `Out.memE_ext`), so every event of the grid's canonical run is one of `Ev` (`lanes_events`,
       `out_events`, `Lanes.grid_run_inv`); no race among `Ev` events (`racy_ev`, through
       `GPUProof.racy_iff`) and the `!invariant.load` promise kept (`kept_ev`); `Grid.Sound` for
-      the output rows (`grid_sound`, by `CanonRun.start_sound`; `grid_end`), its premises at one
-      block of 32 threads, `M = 1`, `K = 4`, the start proved; `GPUProof.Kernel.Sound` against
-      `GPUProof.Spec.matVec` through Theorem 0 (`kernel_sound`, `rows_holds`) and against
+      the output rows (`grid_sound`, by `CanonRun.start_sound`; `GemvDet.grid_det_end`), its
+      premises at one block of 32 threads, `M = 1`, `K = 4`, the start proved;
+      `GPUProof.Kernel.Sound` against `GPUProof.Spec.matVec` through Theorem 0 (`kernel_sound`,
+      a corollary of `GemvDet.kernel_det`; `GemvDet.kernel_cells`, the rows in the blocks,
+      `correct` in the tables with the witness `GemvDet.cellsSep` and its address check) and
+      against
       TorchLean's contraction (`gemv_torchLean`, `MojoProofTest/GemvTorch.lean`), at every valid
       launch with `y` and `z` sizes 1 whose block's `x` size 32 divides and whose warps' rows
       cover the matrix's rows, every premise of both proved at one block of 64 threads, `M = 2`,
@@ -923,13 +926,19 @@ pointer facts' definitions) unless another file is named.
     arguments, memory, admission and observation, and `Kernel.Safe.of_sound` from every kernel
     theorem; its instance at `vector_addition` (`MojoProofTest/SafeVadd.lean` `vadd_safe`,
     `vadd_safe23`, `vadd_safe_obs23`); the kinds table roadmap/llvm-ir/kinds.tsv (keyed by theorem,
-    program and entry; `correct` only when the relation determines the output); and the sweep of
+    program and entry, with a witness; `correct` only when the relation determines the kernel's
+    declared output tensor at every active element, and credited only with a witness); and the sweep of
     Modular's GPU tests (scripts/safe_sweep.py, scripts/SafeSweep.lean, roadmap/kernels/sweep.tsv,
     tests/sweep/); the spec-free mode (`MojoProof/Kernels/SafeCmd.lean`: `Kernel.safe_of_admits`
     for every program, kernel and list of paths that `coversEntry` accepts, at the admission
     `Kernel.Admits` decided by evaluation, and the command `mojo_safe`), which proves the two
-    `bitonic_global_step` kernels (`MojoProofTest/SweepSafe.lean`), the sweep's second round, and
-    the plan for loops.
+    `bitonic_global_step` kernels (`MojoProofTest/SweepSafe.lean`); the mode by walks for loops
+    (`Kernel.safe_of_walks`, `mojo_safe … walk F`), which proves the naive matmul kernel
+    (`naiveT.safe`, every launch of its admission; `naiveW.obs` at one launch with the address
+    check, MojoProofTest/NaiveWalk.lean; `naiveW2.obs`, the same at six threads in bounds on
+    inputs of 1,536 and 2,304 cells, MojoProofTest/NaiveWalk2.lean; `naive_sep`,
+    MojoProofTest/NaiveWalkSep.lean); and the sweep's third and fourth rounds (the walk mode; the
+    order by the call graph and the lifetime markers).
 
 ## Not proved
 

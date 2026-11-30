@@ -226,15 +226,17 @@ def alignOf (l : Layout) (al : Option Nat) (t : Ty) : Nat :=
 mutual
   /-- The semantics stores the values of type `t` (`encode`): an integer, a floating-point
   number, a pointer, a vector of scalars at least a byte wide, and an array or struct of such
-  types (an array of no elements of every type). Not stored: `void`, `label` and `metadata`, which
-  have no size (LangRef, "Void Type": it "does not represent any value and has no size"; "store":
-  "Only values of first class types of known size ... can be stored"), and a vector whose elements
-  are not scalars or are narrower than a byte, `<8 x i1>` or `<2 x i4>`, whose elements are packed
-  into bytes (LangRef, "Vector Type", "Memory Layout"), which `encode` and `decode` do not model. -/
+  types (an array of no elements of such a type, `[0 x i8]`). Not stored: `void`, `label` and
+  `metadata`, which have no size (LangRef, "Void Type": it "does not represent any value and has no
+  size"; "store": "Only values of first class types of known size ... can be stored"), an array of
+  them even of no elements (`[0 x void]`: LangRef, "Array Type", makes the element a type "with
+  size"), and a vector whose elements are not scalars or are narrower than a byte, `<8 x i1>` or
+  `<2 x i4>`, whose elements are packed into bytes (LangRef, "Vector Type", "Memory Layout"), which
+  `encode` and `decode` do not model. -/
   def encodes (l : Layout) : Ty → Bool
     | .int _ | .fp _ | .ptr _ => true
     | .vec _ t => t.scalar && l.scalarBits t % 8 == 0
-    | .arr n t => n == 0 || l.encodes t
+    | .arr _ t => l.encodes t
     | .struct fs => l.encodesAll fs
     | .void | .label | .metadata => false
 
@@ -248,7 +250,9 @@ mutual
   /-- The bytes of value `v` of type `t`, `l.stored t` of them (`encode_length`); `none` if `v`
   is not a value of `t`, or if `t` is a type the semantics does not store (`encodes`: a vector of
   elements that are not scalars (`Ty.scalar`) or are narrower than a byte, or an aggregate holding
-  one), whatever `v` is, a whole poison or `undef` value included. -/
+  one), whatever `v` is, a whole poison or `undef` value included, except the empty aggregate of
+  an array of no elements, which has no bytes whatever the element type (`[0 x void]` included;
+  the importer refuses a type with no size, `Module.check`). -/
   def encode (l : Layout) : Ty → Val → Option (List MemByte)
     | t, .poison => if l.encodes t then some (List.replicate (l.stored t) .poison) else none
     | t, .undef => if l.encodes t then some (List.replicate (l.stored t) .undef) else none
@@ -482,6 +486,29 @@ exactly the aligned ones LangRef admits, and when the lowest is not `placed` no 
 is. -/
 def place (w al size : Nat) (nz : Bool) (a : Nat) : Nat :=
   if placed w size nz (a * al % 2 ^ w) then a else if nz then 1 else 0
+
+/-- Some address of a block of `size` bytes with alignment `al`, for pointers of `w` bits, nonzero
+if `nz`, is `placed`: the lowest one, `al % 2 ^ w` if `nz` and 0 if not, which is `place`'s
+fallback. Exact: it holds when some multiple of `al` below `2 ^ w` is `placed`
+(`placeable_of_placed`), and then the address of every choice is (`place_placed`). -/
+def placeable (w al size : Nat) (nz : Bool) : Bool :=
+  placed w size nz ((if nz then 1 else 0) * al % 2 ^ w)
+
+/-- An `alloca` of `n` elements of type `t` with alignment `al` has an address in layout `l`: its
+`n * l.size t` bytes at alignment `l.alignOf al t` are `placeable` in the alloca address space
+(nonzero if that is space 0) and at a nonzero generic address. Else no address LangRef admits
+holds it ("Allocated Objects"), and the `alloca` is undefined behavior ("'alloca' Instruction":
+"The operation itself is undefined if there is insufficient stack space for the allocation"). -/
+def Layout.allocaFits (l : Layout) (t : Ty) (al : Option Nat) (n : Nat) : Bool :=
+  placeable (l.ptr l.allocaSpace).1 (l.alignOf al t) (n * l.size t) (l.allocaSpace == 0) &&
+    placeable (l.ptr 0).1 (l.alignOf al t) (n * l.size t) true
+
+/-- The undefined-behavior message of an `alloca` of `n` elements of type `t` with alignment `al`
+that does not fit (`Layout.allocaFits`). -/
+def allocaMsg (l : Layout) (t : Ty) (al : Option Nat) (n : Nat) : String :=
+  s!"alloca of {n * l.size t} bytes at alignment {l.alignOf al t}: no address of address space \
+    {l.allocaSpace} and the generic space holds it (LangRef, \"Allocated Objects\"; \
+    insufficient stack space)"
 
 namespace Mem
 

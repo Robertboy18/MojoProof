@@ -14,6 +14,7 @@ itself is proved sound.
 | `MojoProof/Sym/Rel.lean` | the relation `Rel` of the checker's state to a frame and a memory, its lemmas, the terminator's step (`SState.exitAt_sound`) and the pointer facts' definitions |
 | `MojoProof/Sym/Block.lean` | its soundness: `SState.stmt_sound`, `Block.sound`, `Block.soundC`, the pointer facts |
 | `MojoProof/Sym/Exec.lean` | the statements `exec` runs (`exec_bin` to `exec_minmax`) and the shape of the memory the effects make (`SEff.run_shape`) |
+| `MojoProof/Sym/ArgsOnly.lean` | the intrinsics whose value their arguments alone give (`Intrinsic.argsOnly`), their purity (`intrinsic_argsOnly`) and the closed constants (`Value.closedLit`, `evalV_closedLit`) |
 | `MojoProof/Sym/Segment.lean` | segments that end at a barrier or a warp shuffle: `summarizeTo`, `SegSummary`, `Seg.sound`, `Seg.through`; or at a lifetime marker: `summarizeLife`, `Seg.lifetime`, `Seg.lifetime_ptr` |
 | `MojoProof/Sym/Path.lean` | along a path: `coversPathWith`, `WalkWith`, edges into blocks with `phi`s, returns |
 | `MojoProof/Sym/Loop.lean` | loops: `Block.sound_loop`, invariants, sequences of loops and nested loops |
@@ -119,13 +120,37 @@ The fragment the checker accepts:
   global (`SNode.gepN`); `load` and `store` (on a global, the global's pointer, `SNode.globalAt` at
   the pointer operand, then the `load` or `store` on that node); float operators except `fmul
   contract` (`fadd contract` may fuse with its product, which the frame records and the summary of
-  `covers` does not model; the checker `coversC` admits it, below); `select` of integers
-  (`SNode.select`); calls of a special register or of the lane number (a declaration that
-  `P.intrinsics` names `sreg r d` or `laneid`, called with no arguments and no fast-math flags,
-  whose attributes `Func.check` accepts; `exec_sreg`, `exec_laneid`); calls of an integer maximum or
-  minimum (`llvm.smax`, `llvm.smin`, `llvm.umax`, `llvm.umin`: a declaration that `P.intrinsics`
-  names `minmax signed max t`, called with two arguments, no fast-math flags and no parameter,
-  return or call-site attributes, whose attributes `Func.check` accepts; `SNode.minmax`);
+  `covers` does not model; the checker `coversC` admits it, below); `select` at every
+  first-class type, at the type of its first operand (`SNode.select t`, the interpreter's
+  `selectV t`; a vector condition picks lane by lane), but not one that the importer's static
+  check `selectBad` refuses, which `Func.check` refuses too (a fast-math flag other than
+  `contract` alone on a floating-point result, whose value is the flagless one; a condition that
+  is not `i1` or `<n x i1>` with arms of `n` lanes; arms of different types); an operand may be
+  a register, an integer or float constant or the pointer constant `null` of any address space
+  (`SVal.null`); calls of a special register or of the
+  lane number (a declaration that `P.intrinsics` names `sreg r d` or `laneid`, called with no
+  arguments and no fast-math flags, whose attributes `Func.check` accepts; `exec_sreg`,
+  `exec_laneid`); calls of a scalar integer
+  maximum or minimum (`llvm.smax`, `llvm.smin`, `llvm.umax`, `llvm.umin`: a declaration that
+  `P.intrinsics` names `minmax signed max (.int w)`, called with two operands the checker takes,
+  no fast-math flags and no parameter, return or call-site attributes, whose attributes
+  `Func.check` accepts; `SNode.minmax`; a vector one, or one on a closed constant, is a call of
+  the pure intrinsics below, `SNode.callAt`);
+  calls of the grid dependency control (`llvm.nvvm.griddepcontrol.wait` and
+  `llvm.nvvm.griddepcontrol.launch.dependents`, with no arguments and no fast-math flags, of a
+  declaration whose attributes `Func.check` accepts: no node and no effect, as the semantics'
+  call does nothing; `exec_griddep`; tests in MojoProofTest/SymGriddep.lean); the other calls of
+  an intrinsic whose value its arguments alone give (`Intrinsic.argsOnly`: `llvm.vector.reduce.and`,
+  `llvm.vector.extract`, `llvm.stepvector`, and an integer maximum or minimum not taken above),
+  of a declaration with no return attributes, whose parameters have no attribute but `immarg`
+  (an `immarg` parameter's argument an integer or float constant) and whose attributes
+  `Func.check` accepts, with no fast-math flags and no call-site attributes, each argument an
+  operand the checker takes (`SState.op`) or a closed constant (`Value.closedLit`: an integer,
+  float, `null`, `undef`, `poison` or `zeroinitializer` constant, a `splat` of one or a vector of
+  them; `SState.argsOps`): `SNode.callAt`, whose value is the semantics' own
+  `intrinsic` on the arguments' values (`argsOnlyVal`, `exec_argsOnly`); always a payload node
+  that fails the payload check (O3) (`SNode.pay` true, `SNode.payOk` false), so `Summary.payOk`
+  refuses a summary with one; tests in MojoProofTest/SymPure.lean);
 - operands: registers and integer constants, a global as a one-index `getelementptr`'s base or a
   `load`'s or `store`'s pointer, and a `zeroinitializer`, `undef` or `poison` as the aggregate
   or vector an `insertvalue` or `insertelement` inserts into, or as the value a `store` through
@@ -150,10 +175,20 @@ Everything else makes `summarize` give `none`, so `covers` is `false`:
 
 - other calls (barriers, other intrinsics, module functions); a barrier or a warp shuffle can
   end a segment instead (`summarizeTo`, below);
-- `select` of floats, pointers or vectors, float compares, atomics, `alloca`;
+- float compares, atomics, `alloca`;
 - aggregates other than `extractvalue`, and vectors as `getelementptr` indices;
 - `phi`s inside the range (a block with `phi`s is summarized from the position after them);
 - `ret` of a value.
+
+With the flag `alloca` (`summarizeAt true`), `alloca` and the calls of `llvm.lifetime.start.p0`
+and `llvm.lifetime.end.p0` with one argument (`SState.lifeAt`, the segment checker's test) are in
+the fragment: the effects `SEff.alloca` and `SEff.live`, the latter the semantics' `Mem.setLive`
+on the pointer's block when the thread owns it, so an access to the block outside its lifetime is
+a fault of the summary's obligations (docs/proofs/safe.md, under What it does not cover; tests in
+MojoProofTest/SymLifetime.lean). A lifetime marker on `poison` (`ptr poison`), with the flag on or
+off, has no node and no effect (`SState.lifeNoop`): LangRef ("'llvm.lifetime.start' Intrinsic",
+Semantics) says "If ptr is a poison value, the intrinsic has no effect", and the semantics' marker
+does nothing on it (tests in MojoProofTest/SymStatic.lean).
 
 `coversTo P fn lbl p0 d₀` is `covers` with only the obligations of the edge into block `d₀`, for
 a `br i1` into blocks with `phi`s. An operand of the untaken edge that is outside the fragment or
@@ -531,8 +566,9 @@ a := a1, b := a2` (gemv's the same with `m`, `x`, `k`, `out`, `a`, `v`), with an
     thread from the empty memory, the two `alloca` blocks dead at the end.
   - Next in line:
     - `%6` statements 17 and 18, its two `shfl.sync.idx` calls. Then come the calls of
-      `llvm.lifetime.start` and `llvm.lifetime.end` in statements 19 to 28. `summarizeAt`
-      refuses these too. The checker's segments end at them (`summarizeLife`), but
+      `llvm.lifetime.start` and `llvm.lifetime.end` in statements 19 to 28, which
+      `summarizeAt true` takes as the effect `SEff.live` (below the fragment's list) and
+      `summarizeAt false` refuses. The checker's segments can end at them (`summarizeLife`), but
       `mojo_kernel` summarizes whole blocks (the plan below);
     - `%78` stops at its first `shfl.sync.bfly` (statement 2), with or without the flag;
     - `%70` needs `contract`: statement 2 is `%73 = fmul contract float %71, %72`;
@@ -556,7 +592,7 @@ library. Four steps are now one library theorem each, for every program
 | Step | Library theorem | What each kernel writes |
 |---|---|---|
 | The start | `Grid.start_of_check` | `starts`, 1 line by `kernel_rfl` for gemv and 3 for gevm, whose launch check is `Func.checkLaunch_maxntid` (were 8 and 14) |
-| The assembly | `kernel_sound_sig`, through Theorem 0 at `sig` (`sound_sig`) | `kernel_sound`, 10 lines for gemv and 8 for gevm (were 17 and 11) |
+| The assembly | `kernel_sound_sig`, through Theorem 0 at `sig` (`sound_sig`) | `kernel_sound`, 5 lines for gemv (a corollary of `GemvDet.kernel_det`) and 8 for gevm (were 17 and 11) |
 | Not bad | `Grid.not_bad` and `Grid.not_bad_cells` | gevm's `grid_bad`, 71 lines (was 106); gemv's `racy_ev` and `kept_ev` are its own argument by owners, 40 lines |
 | A store's write in the trace | `Ext.store` | gemv's `ext_out`, 7 lines (was 12); gevm's `Warp.mout_ext`, 4 lines (was 15) |
 
@@ -575,10 +611,10 @@ A generator would have to produce the following:
   `resume`, 108 lines);
 - for gevm, each phase's memory predicate and its steps (`GevmWarp0.warp_to` and `phase0`;
   `GevmWarp1.Inv1.step`, `phase1`, `Inv1.bar` and `Inv1.cols`; 119 lines);
-- the grid's run (`GemvSound.grid_end`, 44 lines; gevm's `Inv.bufs`, `Inv.step`, `Pre.zero` and
+- the grid's run (`GemvDet.grid_det_end`, 44 lines; gevm's `Inv.bufs`, `Inv.step`, `Pre.zero` and
   `grid`, 136 lines);
 - the cells and owners of each access (gevm's `grid_bad`);
-- the spec's relation (`rows_holds` and `cols_holds`).
+- the spec's relation (`GemvDet.rowsEq_holds` and `cols_holds`).
 
 ### The plan: blocks cut at their collectives
 
@@ -592,11 +628,11 @@ thread its statement names:
 
 | Declaration | Where | What it gives |
 |---|---|---|
-| `summarizeTo` | MojoProof/Sym/Segment.lean:158 | the summary (`SegSummary`, :131) of positions `p0` to `p1 - 1`, ending at the collective call at `p1` with its argument terms |
-| `Seg.sound` | Segment.lean:333 | from a frame at `p0` that meets the obligations, the steps reach `p1` and the step there is the collective's `.wait` |
-| `summarizeLife` | Segment.lean:668 | a segment that ends at a lifetime marker; `Seg.lifetime` (:805) runs it past the marker |
-| `summarizePieces` | Segment.lean:883 | a block's segments at the positions `ps` (`Piece`, :862, a collective's or a marker's, by `summarizePiece`, :872), and the summary of the rest |
-| `Piece.through` | Segment.lean:1042 | one thread runs the segments and the rest of the block (`Piece.Through`, :952), the deliveries a parameter |
+| `summarizeTo` | MojoProof/Sym/Segment.lean:161 | the summary (`SegSummary`, :134) of positions `p0` to `p1 - 1`, ending at the collective call at `p1` with its argument terms |
+| `Seg.sound` | Segment.lean:269 | from a frame at `p0` that meets the obligations, the steps reach `p1` and the step there is the collective's `.wait` |
+| `summarizeLife` | Segment.lean:506 | a segment that ends at a lifetime marker; `Seg.lifetime` (:643) runs it past the marker |
+| `summarizePieces` | Segment.lean:721 | a block's segments at the positions `ps` (`Piece`, :700, a collective's or a marker's, by `summarizePiece`, :710), and the summary of the rest |
+| `Piece.through` | Segment.lean:897 | one thread runs the segments and the rest of the block (`Piece.Through`, :807), the deliveries a parameter |
 | `RunsVia` | MojoProof/Sym/OblSeg.lean:78 | a thread's run through a list of waits to its end; a block's waits are `Piece.Wait` (:246) at `Piece.Wait.via` (:265) |
 | `RunsVia.of_fires` | OblSeg.lean:358 | `RunsVia` through `Piece.waits` (:317) from `Piece.Through` and the Boolean `Piece.fires` (:340) at the entry valuation |
 | `RunsVia.of_ends`, `RunsVia.of_chain` | OblSeg.lean:221, :474 | after the last collective, a path to the `ret`; a chain of loops into a block |
@@ -613,9 +649,9 @@ thread its statement names:
 | `Kernel.run_of_prefixes`, `Kernel.run_of_phases` | KernelWarps.lean:412, :494 | a start's run through each block's phases (`Kernel.Prefixes`, :381; or each phase to a barrier a `WarpSegsBar`) to a done grid whose memory is of the last memory predicate, with no end checks: the run and done conjuncts of `kernel_sound_sig`'s run premise (MojoProof/Sym/SigKernel.lean:156) |
 | `Kernel.sound_of_prefixes`, `Kernel.sound_of_phases`, `Kernel.sound_of_warps` | KernelWarps.lean:530, :569, :616 | the kernel theorem from each block's phases between its barriers (`Kernel.Prefixes`, or `WarpSegsBar`), or with no barrier |
 
-The command uses none of these: it calls `summarizeAt` (MojoProof/Sym/Checker.lean:526)
-on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:280) on paths of whole blocks, and
-`Kernel.sound_of_chainsAt` (Kernel.lean:332), whose threads run in turn, one after another
+The command uses none of these: it calls `summarizeAt` (MojoProof/Sym/Checker.lean:629)
+on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:303) on paths of whole blocks, and
+`Kernel.sound_of_chainsAt` (Kernel.lean:355), whose threads run in turn, one after another
 (`Seq.start_sound_inv`, MojoProof/Sym/Sched.lean:374), with no collective between them.
 
 **The kernel theorem.** It is in two parts, warps first and then blocks with barriers.
@@ -723,7 +759,7 @@ on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:280) on paths of who
    and through it `Kernel.sound_of_chainsAt`, the case with no collective, where each warp's
    `WarpSegs` at no shuffle is its lanes' runs (`RunsVia.of_runs`). The second reduction is not
    proved: Kernel.lean is not changed here. Its statement is `Kernel.sound_of_chainsAt`'s
-   (Kernel.lean:332) unchanged, and its proof plan:
+   (Kernel.lean:355) unchanged, and its proof plan:
 
    1. Kernel.lean cannot import KernelWarps.lean: KernelWarps reaches Kernel.lean through
       WarpWaits, WaitAt, WaitVia, SegTrace and OblLemmas. So `Kernel.sound_of_chainsAt` (name
@@ -731,7 +767,7 @@ on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:280) on paths of who
       imports it, and KernelCmd.lean, its one user in the library, imports that module (it is
       not in KernelWarps' imports, so there is no cycle); the tests that name it import it too.
    2. The per-thread part of the present proof (from `Grid.start_thread` to `Runs.of_chainsAt`,
-      Kernel.lean:359-382) becomes a lemma: for every thread `k < g.threads.size` and memory `m'`
+      Kernel.lean:383-403) becomes a lemma: for every thread `k < g.threads.size` and memory `m'`
       of `P k`, `∃ me, Runs (c k) (Grid.thread g k) m' me ∧ P (k + 1) me`.
    3. The statement has no premise `0 < volume L.block`, which `Kernel.sound_of_warps` takes: at
       `volume L.block = 0` the grid has no thread (`Grid.start_size`) and the present proof
@@ -764,10 +800,10 @@ the trace's extension, which are library theorems already):
 
 | Kernel | Lemma (file:line) | Proof lines | By |
 |---|---|---|---|
-| gemv_kernel | `GemvSound.grid_end` (MojoProofTest/GemvSound.lean:283), the end of the run | 44 | `Kernel.sound_of_warps` |
+| gemv_kernel | `GemvDet.grid_det_end` (MojoProofTest/GemvSound.lean:609), the end of the run | 44 | `Kernel.sound_of_warps` |
 | | `GemvWarpRun.Lanes.grid_run_inv` (MojoProofTest/GemvWarpRun.lean:1367), the warps in turn | 117 | the same |
 | | `GemvWarpRun.Lanes.warp` (GemvWarpRun.lean:791) and `GemvWarpRun.Out.warp` (:1229), their `WarpRun.of_waits` calls | 18 and 14 | `WarpSegs.run` |
-| gevm_kernel | replaced (built): `GevmWarp1.grid` (MojoProofTest/GevmWarp1.lean:1145) takes the phases' premises `GevmWarp0.phase0`, `GevmWarp1.Inv1.bar`, `phase1`, `Inv1.cols` and `Inv.step` (docs/proofs/gemv.md, item (e)); the grid's, blocks' and warps' runs it no longer uses stay theorems: `GevmWarp1.blocks` (by `Inv.step`), `GevmWarp1.block` (by `Inv1.step` and `Inv1.cols`), `GevmWarp0.block`, `GevmWarp0.warp` and `GevmWarp1.Warp.warp` (by `Warp.segs`) | `grid` 43 before, 89 now; 119 (`warp_to`, `phase0`, `Inv1.step`, `phase1`, `Inv1.bar`, `Inv1.cols`) and 47 (`Inv.bufs`, `Inv.step`, `Pre.zero`); the five runs 67, 88, 38, 17 and 6 before, 52, 31, 38, 17 and 6 now | `Kernel.run_of_prefixes` |
+| gevm_kernel | replaced (built): `GevmWarp1.grid` (MojoProofTest/GevmWarp1.lean:1153) takes the phases' premises `GevmWarp0.phase0`, `GevmWarp1.Inv1.bar`, `phase1`, `Inv1.cols` and `Inv.step` (docs/proofs/gemv.md, item (e)); the grid's, blocks' and warps' runs it no longer uses stay theorems: `GevmWarp1.blocks` (by `Inv.step`), `GevmWarp1.block` (by `Inv1.step` and `Inv1.cols`), `GevmWarp0.block`, `GevmWarp0.warp` and `GevmWarp1.Warp.warp` (by `Warp.segs`) | `grid` 43 before, 89 now; 119 (`warp_to`, `phase0`, `Inv1.step`, `phase1`, `Inv1.bar`, `Inv1.cols`) and 47 (`Inv.bufs`, `Inv.step`, `Pre.zero`); the five runs 67, 88, 38, 17 and 6 before, 52, 31, 38, 17 and 6 now | `Kernel.run_of_prefixes` |
 
 What stays per kernel is what the premises ask: the memory invariant and its frame lemmas
 (gemv's `Pre.frame`, `warp_frame`, `row_eq`), the lane lemmas (gevm's `GevmWarp1.resume`, 26

@@ -85,6 +85,7 @@ def relabelEff (a b : Nat) : SEff → SEff
   | .load l pc y => .load l pc (relabel a b y)
   | .store l pc v y => .store l pc (relabel a b v) (relabel a b y)
   | .alloca l pc n c => .alloca l pc n (c.map (relabel a b))
+  | .live l pc y s => .live l pc (relabel a b y) s
 
 /-- Register `a` read as register `b` in a node's operands. -/
 def relabelNode (a b : Nat) : SNode → SNode
@@ -119,6 +120,7 @@ def relabelNode (a b : Nat) : SNode → SNode
     .gepAfter l pc (relabel a b x) (relabel a b y) (es.map (relabelEff a b))
   | .gepNAfter l pc x ys es =>
     .gepNAfter l pc (relabel a b x) (ys.map (relabel a b)) (es.map (relabelEff a b))
+  | .callAt l pc xs => .callAt l pc (xs.map (·.map (relabel a b)))
 
 /-- The number of local `%n` of `vector_addition`. -/
 def local? (n : String) : Nat :=

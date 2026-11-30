@@ -550,16 +550,23 @@ theorem Grid.reach_atCalls {L : Launch} {c : Nat → Ctx} {g g' : Grid}
     (h : Relation.ReflTransGen (Grid.Step L c) g g') (hg : g.AtCalls c) : g'.AtCalls c :=
   Grid.reach_inv (fun _ _ _ => Grid.advance_atCalls) (fun _ _ _ => Grid.fire_atCalls) h hg
 
-/-- Every thread of the grid that `Grid.start` gives runs at the start of kernel `fn`
-(`Thread.start`), with some arguments; and there is one only if the blocks of threads are not
-empty. -/
+/-- Every thread of the grid that `Grid.start` gives runs at the start of the module's
+`ptx_kernel` definition `f` named `fn.name` (`Program.entry`, `Thread.start`), with some
+arguments; and there is one only if the blocks of threads are not empty. With
+`prog.entry fn.name = some fn`, `f` is `fn`. -/
 theorem Grid.start_run {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) :
-    ∀ (j : Nat) s, g.threads[j]? = some s →
-      0 < volume L.block ∧ ∃ as t, Thread.start fn as = .ok t ∧ s = .run t := by
+    ∀ (j : Nat) s, g.threads[j]? = some s → 0 < volume L.block ∧
+      ∃ f as t, prog.entry fn.name = some f ∧ Thread.start f as = .ok t ∧ s = .run t := by
   unfold Grid.start at h
   simp only [bind, Except.bind] at h
+  split at h
+  rotate_left
+  · cases h
+  rename_i f hf
+  split at h
+  · cases h
   split at h
   · cases h
   split at h
@@ -574,7 +581,7 @@ theorem Grid.start_run {prog : Program} {fn : Func} {L : Launch} {args : List Va
   cases h
   refine foldlM_mem_inv (P := fun r : Mem × Array Status =>
       ∀ (j : Nat) s, r.2[j]? = some s → 0 < volume L.block ∧
-        ∃ as t, Thread.start fn as = .ok t ∧ s = .run t)
+        ∃ f as t, prog.entry fn.name = some f ∧ Thread.start f as = .ok t ∧ s = .run t)
     (Q := (· < volume L.grid * volume L.block))
     (fun r k r' hk hs hr => ?_) _ _ (fun _ hk => List.mem_range.1 hk) h2
     (fun _ _ h => by simp at h)
@@ -588,8 +595,19 @@ theorem Grid.start_run {prog : Program} {fn : Func} {L : Launch} {args : List Va
       rw [Array.getElem?_push] at hj
       split at hj
       · cases hj
-        exact ⟨Nat.pos_of_ne_zero fun h0 => by simp [h0] at hk, _, _, ‹_›, rfl⟩
+        exact ⟨Nat.pos_of_ne_zero fun h0 => by simp [h0] at hk, f, _, _, hf, ‹_›, rfl⟩
       · exact hr j s hj
+
+/-- `Grid.start_run` at a kernel that is the module's `ptx_kernel` definition of its name
+(`hfn`): every thread runs at the start of `fn`. -/
+example {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
+    {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
+    (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) (hfn : prog.entry fn.name = some fn) :
+    ∀ (j : Nat) s, g.threads[j]? = some s →
+      0 < volume L.block ∧ ∃ as t, Thread.start fn as = .ok t ∧ s = .run t := fun j s hs => by
+  obtain ⟨hb, f, as, t, hf, ht, e⟩ := Grid.start_run h j s hs
+  obtain rfl := Option.some.inj (hf.symm.trans hfn)
+  exact ⟨hb, as, t, ht, e⟩
 
 /-- Every thread of the grid that `Grid.start` gives runs, so its waiting threads are at their
 calls in every context. -/
@@ -597,7 +615,7 @@ theorem Grid.start_atCalls {prog : Program} {fn : Func} {L : Launch} {args : Lis
     {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) (c' : Nat → Ctx) : g.AtCalls c' :=
   fun j s hs => by
-    obtain ⟨-, _, _, -, rfl⟩ := Grid.start_run h j s hs
+    obtain ⟨-, _, _, _, -, -, rfl⟩ := Grid.start_run h j s hs
     trivial
 
 /-- Waiting threads at their calls from the start: in every grid reachable from the grid that
@@ -774,6 +792,9 @@ theorem Grid.start_closed {prog : Program} {fn : Func} {L : Launch} {args : List
   unfold Grid.start at h
   simp only [bind, Except.bind] at h
   split at h
+  rotate_left
+  · cases h
+  split at h
   · cases h
   split at h
   · cases h
@@ -781,6 +802,8 @@ theorem Grid.start_closed {prog : Program} {fn : Func} {L : Launch} {args : List
   · cases h
   rename_i u hu
   obtain ⟨hpos, hargs⟩ := Mem.checkClosed_ok hu
+  split at h
+  · cases h
   split at h
   · cases h
   rename_i v1 h1

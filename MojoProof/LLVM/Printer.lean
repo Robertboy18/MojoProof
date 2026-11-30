@@ -197,7 +197,7 @@ def inst (ns : Array String) : Inst → String
   | .icmp p t a b => s!"icmp {icmp p} {ty t} {valueAt ns t a}, {valueAt ns t b}"
   | .fcmp f p t a b => s!"fcmp {fastMath f}{fcmp p} {ty t} {value ns a}, {value ns b}"
   | .cast op a t => s!"{castOp op} {tvalue ns a} to {ty t}"
-  | .select c a b => s!"select {tvalue ns c}, {tvalue ns a}, {tvalue ns b}"
+  | .select f c a b => s!"select {fastMath f}{tvalue ns c}, {tvalue ns a}, {tvalue ns b}"
   | .phi t inc =>
     s!"phi {ty t} " ++
       ", ".intercalate (inc.map fun (v, l) => s!"[ {valueAt ns t v}, {lname ns l} ]")

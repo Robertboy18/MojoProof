@@ -219,7 +219,7 @@ theorem latch_reads {contract : Bool} {c : Ctx} {t : Thread} {m : Mem} {f : Fram
     cases e with
     | load lbl pc p => exact ⟨lbl, pc, p, rfl⟩
     | store => cases this
-    | alloca => cases this
+    | alloca | live => cases this
 
 /-- **Lane 0's output cell on a grid of one row**, for every valid launch `L` with
 `ntid.x = 1024` whose grid has side 1 in `y` and `z` and every thread `k` of its grid: the cell

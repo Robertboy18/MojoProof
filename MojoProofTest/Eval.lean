@@ -91,13 +91,14 @@ programs the terms `mojo_import` added (`MojoProof.Kernels`).
   `constant` shared global is undefined behavior; an `external constant` shared global and a
   phi's `!noundef` are unsupported.
 
-* 20 small kernels for intrinsic declarations' attributes (`intrinsicAttrTests`): an intrinsic
+* 21 small kernels for intrinsic declarations' attributes (`intrinsicAttrTests`): an intrinsic
   declaration's
   `nosync`, `willreturn`, `memory(none)` or `memory(argmem: readwrite)` on the barrier,
   `nosync` or `speculatable` on a shuffle, `speculatable`, `memory(argmem: read)`,
   `memory(none)` or a `readonly` parameter on `lifetime.start`, and an unknown `memory`
   location are unsupported, and so are a barrier and a shuffle declared without `convergent`;
-  `vector.extract` declared `nocreateundeforpoison` and giving poison is undefined behavior.
+  `vector.extract` past its source is unsupported at import (`extractBad`), with or without
+  `nocreateundeforpoison`, and within it runs.
   The controls carry the attributes LLVM declares (those of the corpus files) and run.
 * 8 small kernels for the start's check of the caller's memory (`startMemTests`,
   `Mem.checkClosed`, `Mem.allocNext`): two threads `alloca` and take the address of a pointer
@@ -195,13 +196,26 @@ programs the terms `mojo_import` added (`MojoProof.Kernels`).
   0, and one whose address wraps to 0, is undefined behavior; at generic address 1, and at address
   0 of space 3 through a space-3 pointer, it gives the byte; an `i32` `alloca` at choice 0 is at
   generic address 4, and a kernel's store and load through it run.
-* 5 index checks (`gepZeroTests`, `gepPtr`): an `inbounds` struct index `i32 256` at 8-bit
+* 10 index checks (`gepZeroTests`, `gepPtr`): an `inbounds` struct index `i32 256` at 8-bit
   pointers selects its field at offset 1 (not the all-zero result), and the load there reads its
   byte; an index whose product leaves the index width is poison under `nusw` and `nuw` on a
-  pointer to no block, and reduces without flags.
+  pointer to no block and on one into a live block, and reduces without flags on both; an `inbounds`
+  `i16 256` index at index width 8 is poison (its truncation loses its value), and reduces
+  without flags.
 * 5 store and alignment checks (`alignTests`, `Layout.encode`, `Layout.alignOf`): `void` and
   `label` are not stored, `i8` is; an `i8` shared global with `align 0` is at generic addresses 1
   to 4 for choices 1 to 4 (its alignment 1), and with `align 4` at 4 to 16.
+* 4 placement checks (`fitTests`, `Layout.allocaFits`, `sharedCheck`): at 8-bit pointers an
+  `alloca` of `[128 x i8]`, and one of `i8` with `align 256`, is undefined behavior (no address
+  holds it), and one of `[127 x i8]` runs at address 1; the start refuses a shared global of 200
+  bytes in an 8-bit space 3.
+* 5 entry checks (`entryTests`, `Program.entry`): the start runs the module's ptx_kernel
+  definition of the kernel's name, not a given body of that name (two runs that differ), the
+  module's own `@k` runs, and a module with only a helper, or whose `@k` is a helper, refuses the
+  start.
+* 6 encoding checks (`sizedTests`, `Layout.encodes`, `Layout.encode`): `[0 x void]` has no
+  encoding of a poison or an `undef`, nor has `{ i8, [0 x void] }`; the empty aggregates of
+  `[0 x void]` and of `[0 x i8]` encode to no bytes.
 
 These run the evaluator on two corpus kernels and 194 small ones, start two more corpus files,
 check a third, and the contract on fixed operands; they prove nothing.
@@ -877,8 +891,8 @@ def intrinsicAttrTests : Array String :=
     }\n\
     declare void @llvm.lifetime.start.p0(ptr " ++ ps ++ ") #0\n\
     attributes #0 = { " ++ attrs ++ " }") 1 none
-  -- elements `k` and `k + 1` of a `<4 x i32>`, poison past the vector (LangRef,
-  -- "llvm.vector.extract"), declared with `attrs`
+  -- elements `k` and `k + 1` of a `<4 x i32>`, declared with `attrs`; past the vector,
+  -- `Func.check` refuses the call whatever the attributes (`extractBad`)
   let extract (k : Nat) (attrs : String) := runText ("define ptx_kernel void @k() {\n\
       %1 = call <2 x i32> @llvm.vector.extract.v2i32.v4i32(<4 x i32> <i32 1, i32 2, i32 3, \
       i32 4>, i64 " ++ toString k ++ ")\n\
@@ -888,6 +902,8 @@ def intrinsicAttrTests : Array String :=
     attributes #0 = { " ++ attrs ++ " }") 1 none
   let lifetime := "nocallback nofree nosync nounwind willreturn memory(argmem: readwrite)"
   let pure := "nocallback nofree nosync nounwind speculatable willreturn memory(none)"
+  let past := "at index 4, not a multiple of the result's 2 lanes with the result inside the \
+    source's 4 lanes"
   checkFault "nosync barrier" "function attribute nosync" (barrier "convergent nosync") ++
   checkFault "willreturn barrier" "function attribute willreturn"
     (barrier "convergent willreturn") ++
@@ -915,11 +931,12 @@ def intrinsicAttrTests : Array String :=
   checkFault "unknown memory location" "memory location kind"
     (marker "captures(none)" "memory(othermem: readwrite)") ++
   checkWords "lifetime (control)" [] (marker "captures(none)" lifetime) ++
-  checkFault "nocreateundeforpoison extract" "nocreateundeforpoison result not defined"
+  checkFault "nocreateundeforpoison extract past the source" past
     (extract 4 (pure ++ " nocreateundeforpoison")) ++
+  checkFault "extract past the source" past (extract 4 pure) ++
   checkWords "nocreateundeforpoison extract in range" []
     (extract 2 (pure ++ " nocreateundeforpoison")) ++
-  checkWords "extract (control)" [] (extract 4 pure)
+  checkWords "extract (control)" [] (extract 2 pure)
 
 /-- Small kernels for the start's check of the caller's memory, each with the fault or the words it
 must give. A pointer argument to the number that thread 1's `alloca` takes is refused in both
@@ -1504,12 +1521,12 @@ def accessTests : Array String :=
   checkFault "load before lifetime.start" "load from an alloca outside its lifetime"
     (runText (kernel ("  %2 = alloca i32, align 4\n" ++ copy ++
       "  call void @llvm.lifetime.start.p0(ptr %2)\n") decls) 1 buf) ++
-  checkFault "lifetime marker on a getelementptr" "on a value no alloca defines"
+  checkFault "lifetime marker on a getelementptr" "not on a ptr that an alloca defines or poison"
     (runText (kernel ("  %2 = alloca [2 x i32], align 4\n\
         %3 = getelementptr [2 x i32], ptr %2, i64 0, i64 1\n\
         store i32 7, ptr %2, align 4\n\
         call void @llvm.lifetime.end.p0(ptr %3)\n") decls) 1 buf) ++
-  checkFault "lifetime marker on a returned pointer" "on a value no alloca defines"
+  checkFault "lifetime marker on a returned pointer" "not on a ptr that an alloca defines or poison"
     (runText (callee false ++ kernel ("  %2 = call ptr @f()\n\
         call void @llvm.lifetime.start.p0(ptr %2)\n\
         store i32 7, ptr %2, align 4\n" ++ copy) decls) 1 buf) ++
@@ -1761,7 +1778,7 @@ def startModuleTests : Array String :=
       %2 = alloca [2147483648 x i8], align 1\n\
       ret void\n\
     }\n"
-  let notDefined (n : String) := s!"@{n}, which the module does not define"
+  let notDefined (n : String) := s!"no ptx_kernel definition @{n} in the module"
   checkFault "a kernel of an sm_80 module" (notDefined "k80") (startIn host (some sm80) "k80") ++
   checkFault "a kernel with a 2^31-byte alloca" (notDefined "big")
     (startIn host (some huge) "big") ++
@@ -1813,7 +1830,13 @@ a block of 16 bytes at address 16 whose byte `i` is `40 + i`: the `inbounds` ind
 into `{ i8, [0 x i8] × 255, i8 }` selects field 256 at offset 1 (the all-zero test reads the
 indices' own values, and `i32 256` is not 0), and the load there gives byte 41. At 32-bit
 pointers, on a pointer to no block, an `i32` index of `2 ^ 30` into `i32` (offset `2 ^ 32`, outside
-the index width) is poison under `nusw` and under `nuw`, and without flags reduces to offset 0. -/
+the index width) is poison under `nusw` and under `nuw`, and without flags reduces to offset 0; on
+a pointer into a live block (block 1 at address 16) the same, poison under `nusw` and under `nuw`
+and, without flags, the pointer at offset 0 of block 1: the product is checked before the
+address (LangRef, "'getelementptr' Instruction": the multiplications are `mul nsw` under `nusw`
+and `mul nuw` under `nuw`). At 8-bit pointers, an `i16` index of 256 into `i8` on block 1 is not
+all-zero (its own value is 256) and its truncation to the index width, `trunc nsw` under
+`inbounds`, loses its value, so it is poison; without flags it reduces to offset 0. -/
 def gepZeroTests : Array String :=
   let layout (s : String) : Layout := match Layout.parse s with
     | .ok l => l
@@ -1831,13 +1854,20 @@ def gepZeroTests : Array String :=
       | .ok v => s!"{repr v}"
       | .error e => err e
     | _ => "no pointer"
-  let big (fl : GepFlags) := ptrOrMsg (gepPtr l32 m fl (.int 32) 0 ⟨5, 0⟩ [.bits 32 (2 ^ 30)])
+  let big (fl : GepFlags) (p : Ptr := ⟨5, 0⟩) :=
+    ptrOrMsg (gepPtr l32 m fl (.int 32) 0 p [.bits 32 (2 ^ 30)])
+  let wide (fl : GepFlags) := ptrOrMsg (gepPtr l8 m fl (.int 8) 0 ⟨1, 0⟩ [.bits 16 256])
   let poison := (repr Val.poison).pretty
   want "field 256 of an all-zero-looking struct index" (ptrOrMsg field) "ptr 1 1" ++
   want "the load of field 256" loaded s!"{repr (Val.bits 8 41)}" ++
   want "nusw product outside the index width, no address" (big { nusw := true }) poison ++
   want "nuw product outside the index width, no address" (big { nuw := true }) poison ++
-  want "the product without flags, no address (control)" (big {}) "ptr 5 0"
+  want "the product without flags, no address (control)" (big {}) "ptr 5 0" ++
+  want "nusw product outside the index width, a live block" (big { nusw := true } ⟨1, 0⟩) poison ++
+  want "nuw product outside the index width, a live block" (big { nuw := true } ⟨1, 0⟩) poison ++
+  want "the product without flags, a live block (control)" (big {} ⟨1, 0⟩) "ptr 1 0" ++
+  want "an inbounds i16 256 index at index width 8" (wide { inbounds := true }) poison ++
+  want "an i16 256 index at index width 8 without flags (control)" (wide {}) "ptr 1 0"
 
 #guard gepZeroTests.isEmpty
 
@@ -1875,16 +1905,110 @@ def alignTests : Array String :=
 
 #guard alignTests.isEmpty
 
+/-- Start the kernel `name` of text `fsrc`, or of `src` if none, against the module of text `src`
+on one thread, with a buffer of 64 bytes at address 16 as its argument, run it, and give the
+start's or the run's fault, or `ran` with the blocks of `sz` bytes (address, generic address),
+if `sz` is given, and the buffer's first word. -/
+def startRun (src : String) (fsrc : Option String := none) (name := "k")
+    (sz : Option Nat := none) : String :=
+  match importBytes src.toUTF8, importBytes (fsrc.getD src).toUTF8 with
+  | .ok prog, .ok other =>
+    match other.module.funcs.find? (·.name == name) with
+    | none => "no function"
+    | some fn =>
+      let (m, c) := ({} : Mem).alloc prog.layout 1 64 16 true false .all 1 1
+      match Grid.start prog fn (launch2 1 1 1 1) [.ptr ⟨c, 0⟩] m (fun _ => 0) fun _ _ => 0 with
+      | .error e => err e
+      | .ok (g, ctx) =>
+        match g.run (launch2 1 1 1 1) ctx 1000 10 with
+        | .error e => err e
+        | .ok g =>
+          let bs := match sz with
+            | none => ""
+            | some sz => s!", blocks {(List.range (g.mem.next + 4096)).filterMap fun b =>
+              (g.mem.blocks b).bind fun x => if x.size = sz then some (x.addr, x.gaddr) else none}"
+          let w := match g.mem.load prog.layout default 1 (.int 32) ⟨c, 0⟩ (some 4) with
+            | .ok v => s!"{repr v}"
+            | .error e => err e
+          s!"ran{bs}, word {w}"
+  | .error e, _ | _, .error e => e
+
+/-- The `alloca` and shared fallbacks (LangRef, "Allocated Objects"), each with the result it
+must give. At 8-bit pointers, where a block lies below `2 ^ 7` (`placed`): an `alloca` of
+`[128 x i8]` and one of `i8` with `align 256` have no address, and the `alloca` is undefined
+behavior with `allocaMsg`'s message; `[127 x i8]` runs, at address 1 (nonzero). A shared global of
+200 bytes in an 8-bit space 3 has no address, and the start refuses it (`sharedCheck`). -/
+def fitTests : Array String :=
+  let k (dl body : String) := s!"target datalayout = \"{dl}\"\n" ++
+    s!"define ptx_kernel void @k(ptr %0) \{\n{body}  ret void\n}\n"
+  let a128 := k "e-p:8:8" "  %p = alloca [128 x i8], align 1\n  store i8 1, ptr %p, align 1\n"
+  let a256 := k "e-p:8:8" "  %p = alloca i8, align 256\n"
+  let a127 := k "e-p:8:8" "  %p = alloca [127 x i8], align 1\n  store i8 1, ptr %p, align 1\n"
+  let sh := "target datalayout = \"e-p:16:16-p3:8:8\"\n\
+    @g = internal addrspace(3) global [200 x i8] undef, align 1\n\
+    define ptx_kernel void @k(ptr %0) {\n  ret void\n}\n"
+  let ub (n al : Nat) := err (.ub s!"alloca of {n} bytes at alignment {al}: no address of \
+    address space 0 and the generic space holds it (LangRef, \"Allocated Objects\"; \
+    insufficient stack space)")
+  want "an alloca of [128 x i8] at 8-bit pointers" (startRun a128) (ub 128 1) ++
+  want "an alloca of i8 with align 256 at 8-bit pointers" (startRun a256) (ub 1 256) ++
+  want "an alloca of [127 x i8] at 8-bit pointers (control)" (startRun a127 (sz := some 127))
+    s!"ran, blocks [(1, 1)], word {repr Val.undef}" ++
+  want "a shared global of 200 bytes in an 8-bit space 3" (startRun sh)
+    (err (.unsupported "shared memory with no address of address space 3 and the generic \
+      space that holds it (LangRef, \"Allocated Objects\")"))
+
+#guard fitTests.isEmpty
+
+/-- The start runs the module's `ptx_kernel` definition of the kernel's name (`Program.entry`),
+each with the result it must give: a module whose `@k` stores 7 to its buffer runs that body
+when it is given the body of another `@k` that only returns (word 7), and the module of that
+other `@k` does not store when given the storing one (word `undef`); the module's own `@k` runs
+(control). A module with only a helper `@h` and a module whose `@k` is a helper (no `ptx_kernel`,
+a `.func` in PTX) refuse the start. -/
+def entryTests : Array String :=
+  let storing := "define ptx_kernel void @k(ptr %0) {\n  store i32 7, ptr %0, align 4\n\
+    ret void\n}\n"
+  let retOnly := "define ptx_kernel void @k(ptr %0) {\n  ret void\n}\n"
+  let helperK := "define void @k(ptr %0) {\n  store i32 7, ptr %0, align 4\n  ret void\n}\n"
+  let helperH := "define void @h(ptr %0) {\n  ret void\n}\n"
+  let word (v : Val) := s!"ran, word {repr v}"
+  let none' := err (.unsupported "no ptx_kernel definition @k in the module")
+  want "the storing module given the returning @k" (startRun storing retOnly) (word (.bits 32 7)) ++
+  want "the returning module given the storing @k" (startRun retOnly storing) (word .undef) ++
+  want "the storing module's own @k (control)" (startRun storing) (word (.bits 32 7)) ++
+  want "a module with only the helper @h" (startRun helperH storing) none' ++
+  want "a module whose @k is a helper" (startRun helperK) none'
+
+#guard entryTests.isEmpty
+
+/-- Types with no size have no encoding (`Layout.encodes`, `Layout.encode`), each with the result
+it must give: `[0 x void]` none, by a poison or an `undef`, nor `{ i8, [0 x void] }`; the empty
+aggregate of `[0 x void]` has one, of no bytes, as `encode` says (an array of no elements; the
+importer refuses the type), and so has that of `[0 x i8]` (control). -/
+def sizedTests : Array String :=
+  let l := Kernels.vadd.prog.layout
+  let enc (t : Ty) (v : Val) := s!"{(l.encode t v).map List.length}"
+  want "[0 x void] encodes" s!"{l.encodes (.arr 0 .void)}" "false" ++
+  want "poison [0 x void]" (enc (.arr 0 .void) .poison) "none" ++
+  want "undef [0 x void]" (enc (.arr 0 .void) .undef) "none" ++
+  want "the empty aggregate of [0 x void]" (enc (.arr 0 .void) (.agg [])) "(some 0)" ++
+  want "poison { i8, [0 x void] }" (enc (.struct [.int 8, .arr 0 .void]) .poison) "none" ++
+  want "the empty aggregate of [0 x i8] (control)" (enc (.arr 0 (.int 8)) (.agg [])) "(some 0)"
+
+#guard sizedTests.isEmpty
+
 /-- The evaluator tests, on the imported programs of `MojoProof.Kernels`; returns the failures. -/
 def evalTests : IO (Array String) := do
   let fails := vaddTests Kernels.vadd.prog ++ matmulTests Kernels.matmul.prog
   IO.println "evaluator: vector_addition (2 oracles, written tiles and their twin, 2 faults), \
     tiled_matmul (2 oracles, the full launch and one block race-checked), rsqrt, 3 oracle \
-    counterexamples, 195 small kernels, 2 index steps, 16 index and store checks, 2 corpus \
-    starts, the reduction's atomic and 2 twins, 6 null accesses, 5 index checks, 5 store and \
-    alignment checks"
+    counterexamples, 196 small kernels, 2 index steps, 16 index and store checks, 2 corpus \
+    starts, the reduction's atomic and 2 twins, 6 null accesses, 10 index checks, 5 store and \
+    alignment checks, 4 placement checks, 5 entry checks, 6 encoding checks"
   return fails ++ rsqrtTests ++ oracleTests ++ textTests ++ paramAttrTests ++ intrinsicAttrTests ++
     startMemTests ++ callAttrTests ++ pendingTests ++ (← atomicTests) ++ (← launchTests) ++
-    accessTests ++ gepStoreTests ++ startModuleTests ++ nullTests ++ gepZeroTests ++ alignTests
+    accessTests ++ gepStoreTests ++ startModuleTests ++ nullTests ++ gepZeroTests ++ alignTests ++
+    fitTests ++ entryTests ++ sizedTests
 
 end MojoProofTest

@@ -363,6 +363,11 @@ theorem start_above {prog : Program} {fn : Func} {L : Launch} {args : List Val} 
   unfold Grid.start at h
   simp only [bind, Except.bind] at h
   split at h
+  rotate_left
+  · cases h
+  split at h
+  · cases h
+  split at h
   · cases h
   split at h
   · cases h
@@ -592,7 +597,7 @@ theorem skel_vadd23 {m₂ : Mem} (hm : mem5.SkelEq (payV · = true) m₂) :
       (Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m₂ (fun ch _ => ch = ch₀)
       (fun m => some m.blocks) (fun _ => True) :=
   Kernel.skel_sound (lab := labV) MojoProofTest.Kernel.pre5.closed.bytesIn
-    MojoProofTest.Labels.vadd_ok rfl
+    MojoProofTest.Labels.vadd_ok
     (fun ch h => by
       subst h
       obtain ⟨g, c, z, hs, hM, hr, hd, hb⟩ := vadd23Ok

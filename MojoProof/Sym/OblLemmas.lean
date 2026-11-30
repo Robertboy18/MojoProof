@@ -51,11 +51,11 @@ The node kinds, for every valuation and node values:
   any two numbers' words, `icmp eq` of their residues modulo `2 ^ w` (`ICmp.eq_ofNat_mod`,
   `SNode.eval_icmp_eq_mod`).
 * `SNode.eval_select_ofBool`, `SNode.eval_select_true`, `SNode.eval_select_false`: a `select`
-  on a boolean is the operand it picks, `SNode.eval_select_word` on `decide q` and two numbers'
-  words the word of `if q then x else y`, `SNode.eval_select_same` on two operands of one value
-  that value; `SNode.eval_smax_ofNat`: `llvm.smax` of two small natural numbers' words is the
-  word of their maximum; `SNode.eval_word_eq`: a node that is the word of `x` is that of every
-  `y = x`.
+  on a boolean is the operand it picks, at every type, `SNode.eval_select_word` on `decide q`
+  and two numbers' words the word of `if q then x else y`, `SNode.eval_select_same` on two
+  operands of one value that value; `SNode.eval_smax_ofNat`: `llvm.smax` of two small natural
+  numbers' words is the word of their maximum; `SNode.eval_word_eq`: a node that is the word of
+  `x` is that of every `y = x`.
 * `SNode.eval_load`, `SNode.eval_load_at`: a `load` node is the value `Mem.load` reads, when that
   read succeeds and the value is defined if the statement says `noundef`.
 * `SNode.eval_gep_at`: a `getelementptr` node with one index is what the semantics' `gep` gives
@@ -1367,48 +1367,88 @@ theorem SNode.eval_and_decide {V : Valuation} {vs : List (Except Fault Val)} {fl
 /-! ## Selections, maxima and contracted sums -/
 
 /-- **A `select` node** on the boolean `p` with operands of values `x` and `y` is `x` if `p`,
-else `y`, for every valuation, node values and width. -/
-theorem SNode.eval_select_ofBool {V : Valuation} {vs : List (Except Fault Val)} {w : Nat}
+else `y`, for every valuation, node values and type. -/
+theorem SNode.eval_select_ofBool {V : Valuation} {vs : List (Except Fault Val)} {t : Ty}
     {c a b : SVal} {p : Bool} {x y : Val} (hc : c.eval V vs = .ok (.ofBool p))
     (ha : a.eval V vs = .ok x) (hb : b.eval V vs = .ok y) :
-    (SNode.select w c a b).eval V vs = .ok (bif p then x else y) := by
+    (SNode.select t c a b).eval V vs = .ok (bif p then x else y) := by
   simp only [SNode.eval, hc, ha, hb, bind, Except.bind]
   cases p <;> rfl
 
-/-- A `select` node on a true boolean is its first operand's value (`SNode.eval_select_ofBool`). -/
-theorem SNode.eval_select_true {V : Valuation} {vs : List (Except Fault Val)} {w : Nat}
+-- `SNode.eval_select_ofBool` at c9eeda0, whose node `SNode.select w` of the integers of width `w`
+-- is now `SNode.select (.int w)`: its instance at `t = .int w`
+example {V : Valuation} {vs : List (Except Fault Val)} {w : Nat}
+    {c a b : SVal} {p : Bool} {x y : Val} (hc : c.eval V vs = .ok (.ofBool p))
+    (ha : a.eval V vs = .ok x) (hb : b.eval V vs = .ok y) :
+    (SNode.select (.int w) c a b).eval V vs = .ok (bif p then x else y) :=
+  SNode.eval_select_ofBool hc ha hb
+
+/-- A `select` node on a true boolean is its first operand's value (`SNode.eval_select_ofBool`),
+for every type. -/
+theorem SNode.eval_select_true {V : Valuation} {vs : List (Except Fault Val)} {t : Ty}
     {c a b : SVal} {p : Bool} {x y : Val} (hc : c.eval V vs = .ok (.ofBool p)) (hp : p = true)
     (ha : a.eval V vs = .ok x) (hb : b.eval V vs = .ok y) :
-    (SNode.select w c a b).eval V vs = .ok x := by
+    (SNode.select t c a b).eval V vs = .ok x := by
   rw [SNode.eval_select_ofBool hc ha hb, hp]; rfl
+
+-- `SNode.eval_select_true` at c9eeda0 (node `SNode.select w`, now `SNode.select (.int w)`)
+example {V : Valuation} {vs : List (Except Fault Val)} {w : Nat}
+    {c a b : SVal} {p : Bool} {x y : Val} (hc : c.eval V vs = .ok (.ofBool p)) (hp : p = true)
+    (ha : a.eval V vs = .ok x) (hb : b.eval V vs = .ok y) :
+    (SNode.select (.int w) c a b).eval V vs = .ok x :=
+  SNode.eval_select_true hc hp ha hb
 
 /-- A `select` node on a false boolean is its second operand's value
-(`SNode.eval_select_ofBool`). -/
-theorem SNode.eval_select_false {V : Valuation} {vs : List (Except Fault Val)} {w : Nat}
+(`SNode.eval_select_ofBool`), for every type. -/
+theorem SNode.eval_select_false {V : Valuation} {vs : List (Except Fault Val)} {t : Ty}
     {c a b : SVal} {p : Bool} {x y : Val} (hc : c.eval V vs = .ok (.ofBool p)) (hp : p = false)
     (ha : a.eval V vs = .ok x) (hb : b.eval V vs = .ok y) :
-    (SNode.select w c a b).eval V vs = .ok y := by
+    (SNode.select t c a b).eval V vs = .ok y := by
   rw [SNode.eval_select_ofBool hc ha hb, hp]; rfl
 
+-- `SNode.eval_select_false` at c9eeda0 (node `SNode.select w`, now `SNode.select (.int w)`)
+example {V : Valuation} {vs : List (Except Fault Val)} {w : Nat}
+    {c a b : SVal} {p : Bool} {x y : Val} (hc : c.eval V vs = .ok (.ofBool p)) (hp : p = false)
+    (ha : a.eval V vs = .ok x) (hb : b.eval V vs = .ok y) :
+    (SNode.select (.int w) c a b).eval V vs = .ok y :=
+  SNode.eval_select_false hc hp ha hb
+
 /-- A `select` node on the boolean `decide q` between the words of `x` and `y` is the word of
-`if q then x else y`, for every valuation, node values and width. -/
-theorem SNode.eval_select_word {V : Valuation} {vs : List (Except Fault Val)} {w : Nat}
+`if q then x else y`, for every valuation, node values, type and width. -/
+theorem SNode.eval_select_word {V : Valuation} {vs : List (Except Fault Val)} {t : Ty} {w : Nat}
     {c a b : SVal} {q : Prop} [Decidable q] {x y : Nat}
     (hc : c.eval V vs = .ok (.ofBool (decide q)))
     (ha : a.eval V vs = .ok (.bits w (BitVec.ofNat w x)))
     (hb : b.eval V vs = .ok (.bits w (BitVec.ofNat w y))) :
-    (SNode.select w c a b).eval V vs = .ok (.bits w (BitVec.ofNat w (if q then x else y))) := by
+    (SNode.select t c a b).eval V vs = .ok (.bits w (BitVec.ofNat w (if q then x else y))) := by
   rw [SNode.eval_select_ofBool hc ha hb]
   by_cases h : q <;> simp [h]
 
+-- `SNode.eval_select_word` at c9eeda0 (node `SNode.select w`, now `SNode.select (.int w)`)
+example {V : Valuation} {vs : List (Except Fault Val)} {w : Nat}
+    {c a b : SVal} {q : Prop} [Decidable q] {x y : Nat}
+    (hc : c.eval V vs = .ok (.ofBool (decide q)))
+    (ha : a.eval V vs = .ok (.bits w (BitVec.ofNat w x)))
+    (hb : b.eval V vs = .ok (.bits w (BitVec.ofNat w y))) :
+    (SNode.select (.int w) c a b).eval V vs =
+      .ok (.bits w (BitVec.ofNat w (if q then x else y))) :=
+  SNode.eval_select_word hc ha hb
+
 /-- A `select` node between two operands of the same value `x` is `x`, for every valuation,
-node values, width and boolean. -/
-theorem SNode.eval_select_same {V : Valuation} {vs : List (Except Fault Val)} {w : Nat}
+node values, type and boolean. -/
+theorem SNode.eval_select_same {V : Valuation} {vs : List (Except Fault Val)} {t : Ty}
     {c a b : SVal} {p : Bool} {x : Val} (hc : c.eval V vs = .ok (.ofBool p))
     (ha : a.eval V vs = .ok x) (hb : b.eval V vs = .ok x) :
-    (SNode.select w c a b).eval V vs = .ok x := by
+    (SNode.select t c a b).eval V vs = .ok x := by
   rw [SNode.eval_select_ofBool hc ha hb]
   cases p <;> rfl
+
+-- `SNode.eval_select_same` at c9eeda0 (node `SNode.select w`, now `SNode.select (.int w)`)
+example {V : Valuation} {vs : List (Except Fault Val)} {w : Nat}
+    {c a b : SVal} {p : Bool} {x : Val} (hc : c.eval V vs = .ok (.ofBool p))
+    (ha : a.eval V vs = .ok x) (hb : b.eval V vs = .ok x) :
+    (SNode.select (.int w) c a b).eval V vs = .ok x :=
+  SNode.eval_select_same hc ha hb
 
 /-- **An `smax` node** (`llvm.smax`: `SNode.minmax` signed, maximum) on the words of `x` and `y`,
 both with `2 x`, `2 y` below `2 ^ w`, is the word of `max x y`, for every valuation and node

@@ -18,7 +18,7 @@ states gevm's output words, their relation and its rule in the forms MojoProof/T
 shares with gemv_kernel's rows (MojoProofTest/GemvSound.lean):
 
 * `layout_eq`: the two programs' layouts are the same (by `rfl`);
-* `colsObs`: the output columns, `MojoProof.Tile.warpObs` at gevm's layout;
+* `colsObs`: the output columns, `MojoProof.Tile.warpObs` at gevm's layout and binary32;
 * `ColsRule`: the columns load as binary32 words that meet the rule of
   `GPUProof.Spec.vecMat (GPUProof.vecMatLaneGrade 32 5 fun m => ⌈m / 32⌉)` at
   `MojoProof.Tile.vecMatEnc` (`MojoProof.Tile.Loads`);
@@ -50,10 +50,11 @@ theorem layout_eq : gemv.prog.layout = gevm.prog.layout := rfl
 /-- The output columns of a memory, for every launch `L`, column count `N` and output block `p0`:
 column `j`'s binary32 load at offset `4 j` of `p0` by thread `32 j` of `L`
 (`⟨32 j, 32 j / volume L.block⟩`), for each `j < N`: `MojoProof.Tile.warpObs` at gevm_kernel's
-layout (gevm IR line 115 stores column `j` at `%29`, line 32, from lane 0, line 111, of the warp
-whose `ctaid · ntid + tid` is `32 j` to `32 j + 31`, lines 17-31). It reads only the blocks. -/
+layout and binary32, 4 bytes a word at that layout (gevm IR line 115 stores column `j` at `%29`,
+line 32, from lane 0, line 111, of the warp whose `ctaid · ntid + tid` is `32 j` to `32 j + 31`,
+lines 17-31). It reads only the blocks. -/
 def colsObs (L : Launch) (N p0 : Nat) (m : Mem) : Option (Fin N → Except Fault Val) :=
-  MojoProof.Tile.warpObs gevm.prog.layout L N p0 m
+  MojoProof.Tile.warpObs gevm.prog.layout .float L N p0 m
 
 /-- The vector-matrix rule's relation of the output columns, for every sizes `K`, `N`, width
 `bits` and input words `I`: the columns load as binary32 words `W j` (`Val.ofFloat`) that meet the

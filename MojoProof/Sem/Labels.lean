@@ -104,7 +104,7 @@ def Labels.stmtOk (lab : Labels) (prog : Program) (fn : Func) (st : Stmt) : Bool
   | .icmp _ t a b => ops [⟨t, a⟩, ⟨t, b⟩]
   | .fcmp fm _ t a b => flags fm && ops [⟨t, a⟩, ⟨t, b⟩]
   | .cast op a _ => (pr || !(op matches .fpext | .fptrunc)) && ops [a]
-  | .select c a b => sk c && ops [a, b]
+  | .select _ c a b => sk c && ops [a, b]
   | .phi t inc => ops (inc.map (⟨t, ·.1⟩))
   | .alloca _ cnt _ => cnt.all sk
   | .load _ t p _ => sk p && (!pr || t.data)

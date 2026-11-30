@@ -4,7 +4,7 @@ title: The `call` instruction
 kind: construct
 ref: LLVM LangRef 24.0.0git #call-instruction
 quote: "The ‘call’ instruction represents a simple function call."
-lean: MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sym.exec_sreg, MojoProof.Sym.exec_laneid, MojoProof.Sym.exec_minmax
+lean: MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sym.exec_sreg, MojoProof.Sym.exec_laneid, MojoProof.Sym.exec_griddep, MojoProof.Sym.exec_minmax, MojoProof.Sym.exec_argsOnly, MojoProof.Sym.exec_lifetime
 corpus: tests/corpus/gemv/gemv_f32_gemv_kernel_float32_float32_float32_False_b79a852b.nvptx.ll, tests/corpus/gemv/gemv_f32_gevm_kernel_float32_float32_float32_1024_1308aaae.nvptx.ll, tests/corpus/gemv_dev2026112705/gemv_f32_gemv_kernel_float32_float32_float32_False_b79a852b.nvptx.ll, tests/corpus/gemv_dev2026112705/gemv_f32_gevm_kernel_float32_float32_float32_1024_1308aaae.nvptx.ll, tests/corpus/gevm_t512/gevm_f32_t512_gevm_kernel_float32_float32_float32_512_7a789db0.nvptx.ll
 tests: MojoProofTest.Rule, MojoProofTest.Corpus, MojoProofTest.Modelled
 upstream:
@@ -15,7 +15,7 @@ evidence: L2: tests/gpu/naive/record.txt, tests/gpu/vadd/record.txt, tests/gpu/v
 
 ## Rule
 
-LangRef's section on `call` (the quote is the first sentence of its overview). The importer reads `call` as `Inst.call` (`Parser.inst`); the semantics gives it a meaning in `MojoProof.Sem.exec`. MojoProofTest/Modelled.lean runs a kernel of it (its row `call`), and the run returns. The block checker (MojoProof/Sym/Rules.lean): `Sym.exec_sreg` (a special register: no arguments, no fast-math flags); `Sym.exec_laneid` (the lane number: no arguments, no fast-math flags); `Sym.exec_minmax` (two arguments, no flags or attributes); refused (another callee, arguments or fast-math flags): SState.stmt takes calls of special registers and of minmax only.
+LangRef's section on `call` (the quote is the first sentence of its overview). The importer reads `call` as `Inst.call` (`Parser.inst`); the semantics gives it a meaning in `MojoProof.Sem.exec`. MojoProofTest/Modelled.lean runs a kernel of it (its row `call`), and the run returns. The block checker (MojoProof/Sym/Rules.lean): `Sym.exec_sreg` (a special register: no arguments, no fast-math flags); `Sym.exec_laneid` (the lane number: no arguments, no fast-math flags); `Sym.exec_griddep` (grid dependency control: no arguments, no fast-math flags; no node and no effect); `Sym.exec_minmax` (a scalar integer maximum or minimum: two operands, no flags or attributes); `Sym.exec_argsOnly` (an intrinsic whose value its arguments alone give: no fast-math flags or call-site attributes, each argument an operand or a closed constant (SNode.callAt)); `Sym.exec_lifetime` (a lifetime marker, with SState.alloca on: one argument, no flags or call-site attributes (SState.lifeAt), the effect SEff.live; on poison, with SState.alloca on or off: no node and no effect (SState.lifeNoop)); refused (another callee, arguments or fast-math flags): SState.stmt takes the calls of its rules only.
 
 ## Corpus
 

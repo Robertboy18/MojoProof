@@ -110,8 +110,9 @@ A block through its lifetime markers (`summarizePieces`, `Piece.through`):
 * `gemv_segs_alloca`: with the `alloca` flag, the whole of `%6` from statement 0: the same eleven
   segments, the first with the three `alloca`s' effects, and the summary to the branch; on a
   thread at statement 0, the thread runs the block through them (`Piece.Through`).
-  `gemv_segs_alloca_mutant`: with the flag, the stops without the shuffle at 17 or the marker at
-  28 give none, and without the flag the first segment has none.
+  `gemv_segs_alloca_mutant`: with the flag, the stops without the shuffle at 17 give none and
+  those without the marker at 28 give one (the checker takes the marker, `SEff.live`), and
+  without the flag the first segment has none.
 
 Tests of six blocks of three kernels; `Seg.sound`, `Seg.resume`, `Seg.resume_regs`,
 `Seg.through`, `Seg.lifetime` and `Piece.through` cover every program, `SNode.eval_globalAt` and
@@ -691,12 +692,13 @@ theorem gemv_segs_alloca :
   exact ⟨Ss, L, hx, Piece.through hP hx w ht hfn hl hp⟩
 
 /-- **The mutants of `gemv_segs_alloca`**: with the flag on, the stops without the shuffle at 17
-give no summary (the checker refuses the shuffle inside a segment), nor do the stops without the
-`lifetime.start` at 28; and with the flag off the first segment, to the shuffle at 17, has no
+give no summary (the checker refuses the shuffle inside a segment), while the stops without the
+`lifetime.start` at 28 give one (with the flag the checker takes the marker inside a segment, the
+effect `SEff.live`); and with the flag off the first segment, to the shuffle at 17, has no
 summary (the `alloca` at 0 is refused). -/
 theorem gemv_segs_alloca_mutant :
     (summarizePieces gemv.prog gemv.fn_0 gemv.fn_0.b_0.label 0 (gemvStops.erase 17) true).isNone ∧
-    (summarizePieces gemv.prog gemv.fn_0 gemv.fn_0.b_0.label 0 (gemvStops.erase 28) true).isNone ∧
+    (summarizePieces gemv.prog gemv.fn_0 gemv.fn_0.b_0.label 0 (gemvStops.erase 28) true).isSome ∧
     (summarizeTo gemv.prog gemv.fn_0 gemv.fn_0.b_0.label 0 17).isNone := by
   decide +kernel
 

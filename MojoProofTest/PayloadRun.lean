@@ -149,7 +149,7 @@ theorem memF_ok : labB.MemOk (· = 1) .one (runF w1).2 (runF w1).1 := by
     · decide +kernel
     · exact every_sound hr ptr1_every
   have e := Array.mem_of_find?_eq_some (Labels.FramesOk.fn
-    (Grid.start_reach_framesOk (lab := labB) (startF_eq w1 false) okF rfl hr n _ ht) f
+    (Grid.start_reach_framesOk (lab := labB) (startF_eq w1 false) okF hr n _ ht) f
     (by rw [hf]; exact List.mem_cons_self))
   simp only [progF, Program.ofFunc, Array.mem_singleton] at e
   rw [e] at hb ⊢
@@ -249,7 +249,7 @@ theorem run_inst {m₂ : Mem} (hm : (memF w1).SkelEq (· = 1) m₂) (o₂ : Nat 
       Grid.Sound .one c₂ g₂ obsF (· = 4) := by
   obtain ⟨p₁, hd₁, hb₁, -⟩ := runF_run
   obtain ⟨g₂, c₂, z₂, e, p₂, hd₂, hb₂, hr, hs⟩ := Grid.skel_run (lab := labB) (o₂ := o₂)
-    (startF_eq w1 false) hm (memF_bytesIn w1 false) okF rfl memF_ok p₁ hd₁ hb₁
+    (startF_eq w1 false) hm (memF_bytesIn w1 false) okF memF_ok p₁ hd₁ hb₁
   have hy : obsF z₂.mem = some 4 := by
     have hB := hr.mem.blocks 1
     unfold obsF
@@ -273,7 +273,7 @@ blocks. From the one run of `runF_run` on `memF w1` with oracle 0; the premises 
 theorem six_inst (w : BitVec 32) (o₂ : Nat → Nat → Nat) :
     ∃ g₂ c₂, Grid.start progF kF .one [.ptr ⟨1, 0⟩] (memF w) (fun _ => 0) o₂ = .ok (g₂, c₂) ∧
       Grid.Sound .one c₂ g₂ (fun m => some m.blocks) (fun _ => True) :=
-  Grid.skel_six (lab := labB) (startF_eq w1 false) (memF_bytesIn w1 false) okF rfl memF_ok
+  Grid.skel_six (lab := labB) (startF_eq w1 false) (memF_bytesIn w1 false) okF memF_ok
     (Path.exists_iff.1 ⟨_, runF_run.1⟩) runF_run.2.1 runF_run.2.2.1 (memF_skel w1 w).1 o₂
 
 /-- `Grid.Sound.of_blocks` on `six_inst` at `w1` and oracle 0: the one run's final grid

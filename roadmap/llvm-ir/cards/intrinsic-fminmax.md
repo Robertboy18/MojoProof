@@ -14,7 +14,7 @@ level: L1
 
 ## Rule
 
-LangRef's section on the intrinsic (the quote is the section's first sentence). The importer accepts a declaration of this family only if `Intrinsic.ofDecl` recognizes its name and signature (`Intrinsic.name`, `Intrinsic.sig`). The family is `llvm.maxnum` and `llvm.minnum`; the ref is the section on `llvm.maxnum`. The semantics gives a call its meaning in `MojoProof.Sem.intrinsic`. MojoProofTest/Modelled.lean runs a kernel of a call (its row `Intrinsic.fminmax`), and the run returns. The block checker (MojoProof/Sym/Rules.lean): refused: SState.stmt takes calls of special registers and of minmax only.
+LangRef's section on the intrinsic (the quote is the section's first sentence). The importer accepts a declaration of this family only if `Intrinsic.ofDecl` recognizes its name and signature (`Intrinsic.name`, `Intrinsic.sig`). The family is `llvm.maxnum` and `llvm.minnum`; the ref is the section on `llvm.maxnum`. The semantics gives a call its meaning in `MojoProof.Sem.intrinsic`. MojoProofTest/Modelled.lean runs a kernel of a call (its row `Intrinsic.fminmax`), and the run returns. The block checker (MojoProof/Sym/Rules.lean): refused: SState.stmt has no case for a call of it.
 
 ## Corpus
 

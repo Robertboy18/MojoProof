@@ -208,10 +208,10 @@ theorem life_hds {V : Valuation} {vs : List (Except Fault Val)} {x : SVal} {es :
 
 /-- For every function, valuation, node list, memory `M`, layout `l` and numbers: an `alloca`
 statement's effect, whose count evaluates to `k`, at a program of layout `l`, whose fresh block
-`b` has no block in `M`, applies to `M` with block `b` allocated (`Mem.alloc`) in `l`'s `alloca`
-space: `z` bytes (`k` times the type's size), alignment `a` (the statement's, else the type's),
-liveness `lv` (false when a `lifetime.start` of the result follows), writable, owned by the
-thread, at the context's two addresses for the step. -/
+`b` has no block in `M` and which fits (`Layout.allocaFits`), applies to `M` with block `b`
+allocated (`Mem.alloc`) in `l`'s `alloca` space: `z` bytes (`k` times the type's size),
+alignment `a` (the statement's, else the type's), liveness `lv` (false when a `lifetime.start` of
+the result follows), writable, owned by the thread, at the context's two addresses for the step. -/
 theorem SEff.apply_alloca_at {V : Valuation} {vs : List (Except Fault Val)} {M : Mem}
     {F : Func} {lbl pc n : Nat} {cnt : Option SVal} {res : Option Nat} {t : Ty}
     {x : Option TValue} {al : Option Nat} {md : List (String × Nat)} {k : Nat} {l : Layout}
@@ -219,15 +219,15 @@ theorem SEff.apply_alloca_at {V : Valuation} {vs : List (Except Fault Val)} {M :
     (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) = some ⟨res, .alloca t x al, md⟩)
     (hc : SEff.count V vs cnt = .ok k) (hl : V.ctx.prog.layout = l) (hz : k * l.size t = z)
     (ha : l.alignOf al t = a) (hlv : (!(res.any (lifetimeStarted V.ctx V.fn))) = lv)
-    (hb : V.mem.fresh V.ctx.who.thread (V.k + n) = b) (hM : M.blocks b = none) :
+    (hb : V.mem.fresh V.ctx.who.thread (V.k + n) = b) (hM : M.blocks b = none)
+    (hp : l.allocaFits t al k = true) :
     (SEff.alloca lbl pc n cnt).apply V vs M = .ok (M.alloc l l.allocaSpace z a lv false
       (.thread V.ctx.who.thread)
       (place (l.ptr l.allocaSpace).1 a z (l.allocaSpace == 0) (V.ctx.addr (Nat.pair (V.k + n) 0)))
       (place (l.ptr 0).1 a z true (V.ctx.addr (Nat.pair (V.k + n) 1))) (num := some b)).1 := by
   subst hl hz ha hlv hb
-  simp only [SEff.apply, Valuation.stmt_of_fn hF hs, hc, hM, Option.isSome_none,
-    Bool.false_eq_true, ite_false]
-  rfl
+  simp only [SEff.apply, Valuation.stmt_of_fn hF hs, hc, hM, hp, Option.isSome_none,
+    Bool.false_eq_true, Bool.not_true, ↓reduceIte, bind, Except.bind, pure, Except.pure]
 
 /-- For every function, valuation and node list: the node of an `extractelement` statement
 evaluates from its two operands' values. -/
@@ -595,18 +595,19 @@ theorem entry (c : Ctx) (hcp : c.prog = gemv.prog) (L : Launch) (hL : L.Valid) (
     refine SEff.run_append
       (es := [.alloca 6 0 0 (some (.int 64 1)), .alloca 6 1 1 (some (.int 64 1))]) ?_
       (SEff.apply_alloca_at (z := 4) (a := 4) hF0 (by rfl) rfl hly (by decide +kernel)
-        (by decide +kernel) (lt 9 (Or.inr (Or.inr rfl))) f9 ?_)
+        (by decide +kernel) (lt 9 (Or.inr (Or.inr rfl))) f9 ?_ (by decide +kernel))
     rotate_left
     · rw [Mem.alloc_num_ne _ _ _ _ _ _ _ _ _ _ _ n98, Mem.alloc_num_ne _ _ _ _ _ _ _ _ _ _ _ n97]
       exact hm9
     refine SEff.run_append (es := [.alloca 6 0 0 (some (.int 64 1))]) ?_
       (SEff.apply_alloca_at (z := 4) (a := 4) hF0 (by rfl) rfl hly (by decide +kernel)
-        (by decide +kernel) (lt 8 (Or.inr (Or.inl rfl))) f8 ?_)
+        (by decide +kernel) (lt 8 (Or.inr (Or.inl rfl))) f8 ?_ (by decide +kernel))
     rotate_left
     · rw [Mem.alloc_num_ne _ _ _ _ _ _ _ _ _ _ _ n87]
       exact hm8
     exact SEff.run_append (es := []) rfl (SEff.apply_alloca_at (z := 16) (a := 8) hF0 (by rfl)
-      rfl hly (by decide +kernel) (by decide +kernel) (lt 7 (Or.inl rfl)) f7 hm7)
+      rfl hly (by decide +kernel) (by decide +kernel) (lt 7 (Or.inl rfl)) f7 hm7
+      (by decide +kernel))
   refine RunsVia.of_coll hT rfl hf hpc rfl ?_ ?_ fun fr₁ t₁ ht₁ hf₁ hp₁ a₁ hT₁ hV₁ => ?_
   · repeat' first | exact forall_mem_nil' _ | refine forall_mem_cons' ?_ ?_
     · exact Cond.holds_ok rfl

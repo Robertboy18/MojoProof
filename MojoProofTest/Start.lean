@@ -78,7 +78,7 @@ theorem invariants (ch : Nat → Nat) (oracle : Nat → Nat → Nat) :
     fun n => (Grid.start_ctx h n).imp_right And.left, fun g' hr =>
     ⟨Grid.start_reach_closed h memV_bytesIn hr, Grid.reach_owns hr (Grid.start_owns h c),
       Grid.start_reach_byThreads h hr, Grid.start_reach_atCalls h hr, Grid.reach_keeps hr⟩⟩
-  obtain ⟨-, -, t, -, e⟩ := Grid.start_run h n s hs
+  obtain ⟨-, -, -, t, -, -, e⟩ := Grid.start_run h n s hs
   exact ⟨t, e⟩
 
 /-- A block of `memV`'s shape whose byte 0 is a pointer to block 2000. -/

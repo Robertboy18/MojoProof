@@ -509,7 +509,7 @@ unseal Array.anyM.loop
 
 /-- The kernel `@k(ptr %0)`: `store i32 7, ptr %0`, then `ret void`. -/
 def kernP : Func :=
-  { linkage := [], cconv := none, retAttrs := [], ret := .void, name := "k",
+  { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "k",
     params := [⟨.ptr 0, [], some 0⟩], group := none, names := #["entry"],
     blocks := #[⟨0, #[storeOf 7], .ret none⟩] }
 

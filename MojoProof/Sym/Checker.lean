@@ -35,35 +35,59 @@ number of indices on a base that is not a global (`SNode.gepN`),
 `store` on it; of a `zeroinitializer`, `undef` or `poison` through a pointer that is not a global,
 the `SNode.constAt` node of the stored operand, then the `store` of that node), `fbin` but `fmul
 contract` (in the fragment of `coversC`, whose float nodes carry their operands' products:
-`SNode.fbinOf`), `select` of integers (node `SNode.select`), calls of a special register or of the
-lane number (a declaration that `P.intrinsics` names `sreg r d` or `laneid`, with no arguments and
-no fast-math flags, whose attributes `Func.check` accepts: node `SNode.call`), and calls of an
-integer maximum or minimum (a declaration that `P.intrinsics` names `minmax signed max t`, with two
-arguments, no fast-math flags and no parameter, return or call-site attributes, whose attributes
-`Func.check` accepts: node `SNode.minmax`), with operands that are registers, integer constants or
-float constants. The nodes of `getelementptr`, `icmp`, `ptrtoint` and the calls of a special
-register or the lane number read the entry memory's blocks' addresses and sizes, which the block's
-stores keep (`SEff.run_shape`), so the checker takes them after a `store` too; it takes a `load`
-after a `store` as `SNode.loadAfter` (on a global, on the global's `SNode.globalAt` node), which
-carries the effects before it (the memory it reads; their operands are nodes of the table before
-it, `SEff.before`); terminators `br`, `br i1` and `ret void`. A branch to blocks that start with
-`phi`s is `Exit.phi`: for each target, each `phi`'s incoming operand from this block must be a
-register, an integer constant or a float constant, and its obligation is that the operand
-evaluates (`SState.phiConds`; a float constant's obligation is that its node evaluates, which
-`decide` checks only when the kernel reduces `floatLit` of the literal). Anything else (other calls
-among them) makes `summarize` fail.
-`summarize` and `covers` are `summarizeWith` and `coversWith` with the exit function
-`SState.exitAt`; `coversTo P fn lbl p0 d₀` is `coversWith` with `SState.exitTo`, whose `br i1` into
-blocks with `phi`s has the obligations of its edge into block `d₀` only, so a `phi` operand of the
-other edge that is outside the fragment or faults does not refuse the block.
-`summarizeAt alloca` and `coversAt alloca` are these with the checker's `alloca` flag
-(`SState.alloca`) set to `alloca`; `summarizeWith` and `coversWith` are their instances with the
-flag off. With it on, the fragment has `alloca` too (a pointer node `SNode.fresh` to the block at
-the number `exec` gives it, the effect `SEff.alloca` that makes the block, and `SState.count` of
-the count operand), and after an `alloca` the nodes of `getelementptr`, `icmp` and `ptrtoint`
-read the memory the effects before them make (`SNode.gepAfter`, `SNode.gepNAfter`,
-`SNode.icmpAfter`, `SNode.castAfter`), as the entry memory has no block where the `alloca` made
-one.
+`SNode.fbinOf`), `select` at every first-class type (node `SNode.select`, at the type of the first
+operand, as `exec` evaluates both; not one that `selectBad` refuses, which `Func.check` refuses:
+flags but `contract` on a floating-point result, a condition that is not `i1` or `<n x i1>` with
+arms of `n` lanes, arms of different types), calls of a special register or of the lane number
+(a declaration that `P.intrinsics` names `sreg r d` or `laneid`, with no arguments and no
+fast-math flags, whose attributes `Func.check` accepts: node `SNode.call`), calls of grid
+dependency control (`griddepWait`
+or `griddepLaunch`, the same conditions: no node and no effect, as the semantics' call does
+nothing), and calls of a scalar integer maximum or minimum (a declaration that `P.intrinsics` names
+`minmax signed max (.int w)`, with two arguments that `SState.op` takes, no fast-math flags and no
+parameter, return or call-site attributes, whose attributes `Func.check` accepts: node
+`SNode.minmax`), and the other calls of an intrinsic whose value its arguments alone give
+(`Intrinsic.argsOnly`: `minmax`, `llvm.vector.reduce.and`, `llvm.vector.extract`, `llvm.stepvector`;
+`SState.argsOps`: a declaration that `P.intrinsics` names, with as many parameters as arguments and
+no parameter attribute but `immarg`, whose `immarg` arguments are integer or float constants, no
+fast-math flags and no return or call-site attributes, whose attributes `Func.check` accepts, each
+argument an operand or a closed constant, `Value.closedLit`: node `SNode.callAt`, which evaluates
+Sem's `intrinsic`; a vector maximum or minimum, or one on a closed constant, is such a call), with
+operands that are registers, integer constants, float constants or the pointer constant `null`
+(`SVal.null`). The nodes of `getelementptr`,
+`icmp`, `ptrtoint` and the calls of a special register or the lane number read the entry memory's
+blocks' addresses and sizes, which the block's stores keep (`SEff.run_shape`), so the checker takes
+them after a `store` too; it takes a `load` after a `store` as `SNode.loadAfter` (on a global, on
+the global's `SNode.globalAt` node), which carries the effects before it (the memory it reads; their
+operands are nodes of the table before it, `SEff.before`); terminators `br`, `br i1` and `ret void`.
+A branch to blocks that start with `phi`s is `Exit.phi`: for each target, each `phi`'s incoming
+operand from this block must be a register, an integer constant or a float constant, and its
+obligation is that the operand evaluates (`SState.phiConds`; a float constant's obligation is that
+its node evaluates, which `decide` checks only when the kernel reduces `floatLit` of the literal).
+Anything else (other calls among them) makes `summarize` fail. `summarize` and `covers` are
+`summarizeWith` and `coversWith` with the exit function `SState.exitAt`; `coversTo P fn lbl p0 d₀`
+is `coversWith` with `SState.exitTo`, whose `br i1` into blocks with `phi`s has the obligations of
+its edge into block `d₀` only, so a `phi` operand of the other edge that is outside the fragment or
+faults does not refuse the block. `summarizeAt alloca` and `coversAt alloca` are these with the
+checker's `alloca` flag (`SState.alloca`) set to `alloca`; `summarizeWith` and `coversWith` are
+their instances with the flag off. With it on, the fragment has `alloca` too (a pointer node
+`SNode.fresh` to the block at the number `exec` gives it, the effect `SEff.alloca` that makes the
+block, and `SState.count` of the count operand) and the lifetime markers (a call of a declaration
+that `P.intrinsics` names `lifetime start`, `llvm.lifetime.start.p0` or `llvm.lifetime.end.p0`, with
+one argument, no fast-math flags and no call-site attributes, written at type `ptr` (`lifetimeArg`,
+the semantics' test of `Func.lifetimeOk`), whose one parameter is not a vector and has attributes
+that are all `Attr.args` (such as `captures(none)`) and whose attributes `Func.check` accepts, which
+`SState.lifeAt` gives, as the segment checker's markers (MojoProof/Sym/Segment.lean,
+`summarizeLife`) do: the effect `SEff.live`, the semantics' `Mem.setLive` of the argument's block,
+which makes its bytes undefined when it starts the block's lifetime, so the loads after it read the
+memory the effects make, `stored`). A lifetime marker on `poison` (`SState.lifeNoop`), flag on or
+off, has no node and no effect, as the semantics' marker does nothing on it. After an `alloca` or
+a marker (`SEff.allocates`) the nodes of `getelementptr`, `icmp` and `ptrtoint` read the memory
+the effects before them make
+(`SNode.gepAfter`, `SNode.gepNAfter`, `SNode.icmpAfter`, `SNode.castAfter`), as the entry memory has
+no block where the `alloca` made one. A load or a store on a block outside its lifetime faults
+(`Mem.check`: an access to a dead block is undefined behavior), a store in the effects' run and a
+load in its node's evaluation, so the block's obligations do not hold.
 
 This module holds the checker's definitions, which the kernel evaluates; MojoProof/Sym/Block.lean
 proves them sound (`Block.sound`, `Block.sound_to`), and MojoProof/Sym/Path.lean along paths
@@ -126,13 +150,15 @@ def SState.init : SState := ⟨[], [], [], [], false, false⟩
 /-- The entry of register `r`: its node, or the register at the block entry. -/
 def SState.get (σ : SState) (r : Nat) : SVal := (σ.regs.lookup r).getD (.reg r)
 
-/-- The entry of operand `a` of type `t`: a register's, an integer constant, or for a float
-constant `lit` of float type `ft` the first node `SNode.flit ft lit` of the table (`none` when the
-table has none; `summarizeWith` starts from a table that holds one per float constant operand of
-the block, `SState.start`). -/
+/-- The entry of operand `a` of type `t`: a register's, an integer constant, the pointer
+constant `null` at a pointer type (`ptr null`, `ptr addrspace(N) null`: `SVal.null`), or for a
+float constant `lit` of float type `ft` the first node `SNode.flit ft lit` of the table (`none`
+when the table has none; `summarizeWith` starts from a table that holds one per float constant
+operand of the block, `SState.start`). -/
 def SState.op (σ : SState) : Ty → Value → Option SVal
   | _, .loc r => some (σ.get r)
   | .int w, .int i => some (.int w i)
+  | .ptr _, .null => some .null
   | .fp ft, .float lit => (σ.nodes.findIdx? (· == .flit ft lit)).map .node
   | _, _ => none
 
@@ -175,15 +201,109 @@ def castOk (op : CastOp) (s t : Ty) : Bool :=
   | .addrspacecast, _, _ => true
   | _, _, _ => false
 
+/-- The entry of typed operand `a` (`SState.op` at its type). -/
+def SState.tvOp (σ : SState) : TValue → Option SVal
+  | .mk t v => σ.op t v
+
+/-- The lifetime marker statement `st` makes from state `σ`, with its pointer's term: `st`'s
+metadata passes `checkMd`, and it calls, with no fast-math flags and no call-site attributes,
+on one argument with an entry (`SState.tvOp`), a declaration (no blocks) of `P` that
+`P.intrinsics` names `lifetime start`, with as many parameters as arguments, each of a type that
+is not a vector and with attributes that are all `Attr.args` (such as `captures(none)`), and
+whose attributes `Func.check` accepts, on arguments the semantics admits (`lifetimeArg`, of
+`Func.lifetimeOk`: written at type `ptr`; every register, as `exec` checks the owner); `start`
+is whether it is `llvm.lifetime.start`. `none` otherwise. -/
+def SState.lifeAt (P : Program) (σ : SState) (st : Stmt) : Option (Bool × SVal) :=
+  if st.checkMd.isOk then
+    match st.inst with
+    | .call fm _ (.fn g) args =>
+      match P.module.funcs.find? (·.name == g), P.intrinsics.lookup g with
+      | some fn, some (.lifetime start) =>
+        if (fm == {}) && fn.blocks.isEmpty && fn.params.length == args.length &&
+            fn.params.all (fun p => p.attrs.all (· matches .args ..) && !(p.ty matches .vec ..)) &&
+            args.all (·.2.isEmpty) && (fn.check P.module (some (.lifetime start))).isOk &&
+            args.all (lifetimeArg (fun _ => true) ·.1) then
+          match args.mapM fun a => σ.tvOp a.1 with
+          | some [x] => some (start, x)
+          | _ => none
+        else none
+      | _, _ => none
+    | _ => none
+  else none
+
+/-- The arguments `args` are one `poison` written at type `ptr` (address space 0), with any
+attributes. -/
+def poisonArg : List (TValue × List Attr) → Bool
+  | [(.mk (.ptr 0) .poison, _)] => true
+  | _ => false
+
+/-- Arguments `poisonArg` accepts are one `poison` at type `ptr`, with some attributes. -/
+theorem poisonArg_eq {args : List (TValue × List Attr)} (h : poisonArg args = true) :
+    ∃ as, args = [(.mk (.ptr 0) .poison, as)] := by
+  unfold poisonArg at h
+  split at h
+  · exact ⟨_, rfl⟩
+  · cases h
+
+/-- Statement `st` is a lifetime marker on `poison`, which does nothing (LangRef,
+"'llvm.lifetime.start' Intrinsic" and "'llvm.lifetime.end' Intrinsic", Semantics: "If ptr is a
+poison value, the intrinsic has no effect"; `intrinsic`'s case): `st`'s metadata passes
+`checkMd`, and it calls, with no fast-math flags and no call-site attributes, on one argument
+`ptr poison` (`poisonArg`), a declaration (no blocks) of `P` that `P.intrinsics` names
+`lifetime start` (the start marker when `start`, the end marker otherwise), with
+as many parameters as arguments, each of a type that is not a vector and with attributes that
+are all `Attr.args`, and whose attributes `Func.check` accepts: the conditions of
+`SState.lifeAt` but the operand's, which `SState.op` does not take. -/
+def SState.lifeNoop (P : Program) (st : Stmt) : Bool :=
+  st.checkMd.isOk && match st.inst with
+    | .call fm _ (.fn g) args =>
+      match P.module.funcs.find? (·.name == g), P.intrinsics.lookup g with
+      | some fn, some (.lifetime start) =>
+        (fm == {}) && fn.blocks.isEmpty && fn.params.length == args.length &&
+          fn.params.all (fun p => p.attrs.all (· matches .args ..) && !(p.ty matches .vec ..)) &&
+          args.all (·.2.isEmpty) && (fn.check P.module (some (.lifetime start))).isOk &&
+          poisonArg args
+      | _, _ => false
+    | _ => false
+
+/-- The operand of a call's argument for `SNode.callAt`: `some x` for the operand `x` that
+`SState.op` gives it, else `none` for a closed constant (`Value.closedLit`), whose value the
+layout alone gives; outside the fragment (`none`) otherwise. -/
+def SState.argOp (σ : SState) : TValue × List Attr → Option (Option SVal)
+  | (.mk t a, _) => match σ.op t a with
+    | some x => some (some x)
+    | none => if a.closedLit then some none else none
+
+/-- The operands (`SState.argOp`) of a call, with fast-math flags `fm`, of function `g` on the
+arguments `args`, for its node `SNode.callAt`: when `P.intrinsics` names `g` an intrinsic whose
+value its arguments alone give (`Intrinsic.argsOnly`), `g` has no blocks and no return
+attributes, the call has no fast-math flags and no call-site attributes, `g` has as many
+parameters as the call has arguments, each with no attribute but `immarg`, an `immarg` parameter
+has an integer or float constant argument (as `exec` checks), and `Func.check` accepts `g`'s
+attributes; `none` otherwise. -/
+def SState.argsOps (σ : SState) (P : Program) (fm : FastMath) (g : String)
+    (args : List (TValue × List Attr)) : Option (List (Option SVal)) :=
+  match P.module.funcs.find? (·.name == g), P.intrinsics.lookup g with
+  | some fn, some i =>
+    if i.argsOnly && (fm == {}) && fn.blocks.isEmpty && fn.retAttrs.isEmpty &&
+        fn.params.length == args.length &&
+        fn.params.all (·.attrs.all (· == .flag "immarg")) && args.all (·.2.isEmpty) &&
+        ((fn.params.zip args).all fun (p, (⟨_, a⟩, _)) =>
+          !p.attrs.contains (.flag "immarg") || a matches .int _ | .float _) &&
+        (fn.check P.module (some i)).isOk then
+      args.mapM σ.argOp
+    else none
+  | _, _ => none
+
 /-- Statement `st` at position `pc` of block `lbl`, `n` statements after the entry, from state
 `σ`; `none` outside the fragment. With `contract` (`coversC`), `fmul contract` is in the
 fragment too; a float operator's node is `SNode.fbinOf` of its operands' `fmul contract` operand
 terms, which is `SNode.fbin` when no node of the table is an `fmul contract` (always so without
-`contract`). An `alloca` is in the fragment when the state's `alloca` is set; after one, the
-statements that read the blocks' addresses and sizes (`icmp`, `getelementptr`, `ptrtoint`) have
-nodes that read the memory the effects before them make (`SNode.icmpAfter`, `SNode.castAfter`,
-`SNode.gepAfter`, `SNode.gepNAfter`), not the entry memory, which has no block where the `alloca`
-made one. -/
+`contract`). An `alloca` and a lifetime marker (`SEff.live`) are in the fragment when the
+state's `alloca` is set; after one (`SEff.allocates`), the statements that read the blocks'
+addresses and sizes (`icmp`, `getelementptr`, `ptrtoint`) have nodes that read the memory the
+effects before them make (`SNode.icmpAfter`, `SNode.castAfter`, `SNode.gepAfter`,
+`SNode.gepNAfter`), not the entry memory, which has no block where the `alloca` made one. -/
 def SState.stmt (P : Program) (lbl pc n : Nat) (σ : SState) (st : Stmt)
     (contract : Bool := false) : Option SState :=
   if st.checkMd.isOk then
@@ -330,24 +450,59 @@ def SState.stmt (P : Program) (lbl pc n : Nat) (σ : SState) (st : Stmt)
           if (fm == {}) && fn.blocks.isEmpty && (fn.check P.module (some .laneid)).isOk then
             some (σ.def st.res (.call lbl pc))
           else none
-        | _ => none
+        | some .griddepWait =>
+          -- grid dependency control, which does nothing in the semantics (`intrinsic`: a launch
+          -- is an isolated grid, TRUST T19): no node and no effect
+          if (fm == {}) && fn.blocks.isEmpty && (fn.check P.module (some .griddepWait)).isOk then
+            some σ
+          else none
+        | some .griddepLaunch =>
+          if (fm == {}) && fn.blocks.isEmpty && (fn.check P.module (some .griddepLaunch)).isOk
+          then some σ
+          else none
+        -- another intrinsic with no arguments (`llvm.stepvector`): `SNode.callAt`
+        | _ => do
+          let xs ← σ.argsOps P fm g []
+          pure (σ.def st.res (.callAt lbl pc xs))
       | none => none
-    | .select (.mk ct c) (.mk (.int w) a) (.mk _ b) => do
-      let x ← σ.op ct c
-      let y ← σ.op (.int w) a
-      let z ← σ.op (.int w) b
-      pure (σ.def st.res (.select w x y z))
+    -- `select` at the first operand's type `t`, as `exec` evaluates both operands; not one
+    -- `selectBad` refuses (its flags, its condition's type, its arms' types), which `Func.check`
+    -- refuses too
+    | .select fm (.mk ct c) (.mk t a) (.mk t' b) => if (selectBad fm ct t t').isSome then none
+      else do
+        let x ← σ.op ct c
+        let y ← σ.op t a
+        let z ← σ.op t b
+        pure (σ.def st.res (.select t x y z))
     | .call fm _ (.fn g) [(.mk ta a, []), (.mk tb b, [])] =>
-      match P.module.funcs.find? (·.name == g), P.intrinsics.lookup g with
-      | some fn, some (.minmax sg mx t) =>
+      match P.module.funcs.find? (·.name == g), P.intrinsics.lookup g, σ.op ta a, σ.op tb b with
+      -- a scalar integer maximum or minimum on two operands `SState.op` takes: `SNode.minmax`
+      | some fn, some (.minmax sg mx (.int w)), some x, some y =>
         if (fm == {}) && fn.blocks.isEmpty && fn.retAttrs.isEmpty && fn.params.length == 2 &&
-            fn.params.all (·.attrs.isEmpty) && (fn.check P.module (some (.minmax sg mx t))).isOk
-        then do
-          let x ← σ.op ta a
-          let y ← σ.op tb b
+            fn.params.all (·.attrs.isEmpty) &&
+            (fn.check P.module (some (.minmax sg mx (.int w)))).isOk then
           pure (σ.def st.res (.minmax sg mx x y))
+        else do
+          let xs ← σ.argsOps P fm g [(.mk ta a, []), (.mk tb b, [])]
+          pure (σ.def st.res (.callAt lbl pc xs))
+      -- another intrinsic with two arguments (`llvm.vector.extract`, a vector maximum or minimum,
+      -- one on a closed constant): `SNode.callAt`
+      | _, _, _, _ => do
+        let xs ← σ.argsOps P fm g [(.mk ta a, []), (.mk tb b, [])]
+        pure (σ.def st.res (.callAt lbl pc xs))
+    -- a lifetime marker (`SState.lifeAt`), with the `alloca` flag: the effect that makes its
+    -- block live or dead; the loads after it read the memory the effects make (`stored`), and the
+    -- `getelementptr`s, `icmp`s and `ptrtoint`s after it read it too (`SEff.allocates`); a
+    -- lifetime marker on `poison` (`SState.lifeNoop`), with or without the flag: no node and no
+    -- effect; a call of another intrinsic whose value its arguments alone give
+    -- (`llvm.vector.reduce.and`): `SNode.callAt`
+    | .call fm _ (.fn g) args => match σ.lifeAt P st with
+      | some (start, x) => if σ.alloca then
+          pure { σ with effs := σ.effs ++ [.live lbl pc x start], stored := true }
         else none
-      | _, _ => none
+      | none => if SState.lifeNoop P st then some σ else do
+        let xs ← σ.argsOps P fm g args
+        pure (σ.def st.res (.callAt lbl pc xs))
     | .alloca _ cnt _ => if σ.alloca then do
         -- the pointer to the new block, then the effect that makes it
         let c ← σ.count cnt

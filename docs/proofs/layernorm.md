@@ -243,8 +243,10 @@ bound:
 ## The instance at block size 128 (MojoProofTest/LnRunTest.lean)
 
 * `mem n X G Bt` builds blocks 1, 2, 3 from the tensors `X`, `G`, `Bt` (`tensorBytes`, read-only)
-  and block 4, a writable output of `n` words. The blocks are at addresses `16 n`, `32 n`, `48 n`,
-  `64 n`, so they do not overlap.
+  and block 4, a writable output of `n` words. The blocks are at addresses `16 (n + 1)`,
+  `32 (n + 1)`, `48 (n + 1)`, `64 (n + 1)`, so they do not overlap and none is at address 0, where
+  an access through a generic pointer is undefined behavior (`n = 0` included: the run then
+  reaches `%534` with no access).
 * `ctx tid` is thread `tid` of one block of 128 threads (`launch2`). `frame` is at `%453`'s branch
   with exactly the registers that `run_entry` reads.
 * `run_mem`: `run_entry` at that state, for every `n < 2 ^ 32`, thread `tid < 128`, rows, `mu` and
@@ -264,13 +266,14 @@ bound:
     float that, if finite, is within `lnErr` of `(X[k] - μ₀) · w · G[k] + Bt[k]`
     (`LnBytes.error`).
 * `float_43`: `run_floats` at `n = 300`, thread 43 and float 43.
-* `run_lnorm`: for every `n < 2 ^ 32`, thread `tid < 128`, rows, reduction tree `t`, word `ε` and
-  oracle number `q`, run the thread with `mu` the float library's Welford mean word
+* `run_lnorm`: for every `0 < n < 2 ^ 32` (a reduction tree over `Fin n` has a leaf, so there is
+  none at `n = 0`), thread `tid < 128`, rows, reduction tree `t`, word `ε` and oracle number `q`,
+  run the thread with `mu` the float library's Welford mean word
   `(welford t X).2.1` and `rs` the word `Sem.rsqrt (wvar t X + ε) q` (MojoProof/Float/Norm.lean,
   with `X` read by index as `row X`). Each float `k` of `lnStores 128 n tid` that it stores is
   then, if finite, `lnorm t X G Bt ε q fused k` for a `fused` (`lnVal_finite`).
-* `run_torch`: `run_lnorm` and `MojoProof.Float.lnorm_error`. For every `n ≤ 2 ^ 24`, tree whose
-  leaves are the row's indices up to order, `X` within `Bd` in magnitude and `ε > 0`, under
+* `run_torch`: `run_lnorm` and `MojoProof.Float.lnorm_error`. For every `0 < n ≤ 2 ^ 24`, tree
+  whose leaves are the row's indices up to order, `X` within `Bd` in magnitude and `ε > 0`, under
   `lnorm_error`'s premises on the words of `X` (the Welford and variance words finite,
   `wvar t X + ε` finite, positive and normal, and `u + lnDev … / (V + ε) < 1`), each float the
   thread stores is, if finite, within FloatLib's mixed error `(u, lnErr …)` of TorchLean's real
@@ -289,9 +292,11 @@ bound:
 * `log_blind`: `LnOut` holds after a logged event and `LnTrace` at `[]` does not.
 * `short`: an output buffer of 299 words fails `run_entry`'s premise on `y`.
 
-These are tests of one program. `run_mem`, `run_floats` and `run_lnorm` cover every row length,
-thread and tensor, and `run_torch` every row length up to `2 ^ 24`. `run_300` and `float_43` are
-at `n = 300`, for every row of that length. `torch_iota` and `lnVal_two` are at one input each.
+These are tests of one program. `run_mem` and `run_floats` cover every row length, thread and
+tensor, the empty row included, `run_lnorm` every nonempty row and `run_torch` every row length
+from 1 to `2 ^ 24`: neither says anything of the empty row, which has no reduction tree.
+`run_300` and `float_43` are at `n = 300`, for every row of that length. `torch_iota` and
+`lnVal_two` are at one input each.
 
 ## The other block sizes (MojoProofTest/LnFamily.lean)
 
@@ -434,7 +439,7 @@ The plan, in order:
    `s = a`), with a NaN payload chosen by an oracle number (MojoProof/Sym/Payload.lean:104), and
    `fptrunc` from `a` to `s`, one rounding to nearest even at `s` (overflow to an infinity), also
    with a NaN payload by an oracle number. The block checker already summarizes both casts
-   (MojoProof/Sym/Checker.lean:164-171); `Program.retype` (MojoProof/Sym/Formats.lean) does not
+   (the `cast` case of `SState.stmt`, MojoProof/Sym/Checker.lean); `Program.retype` (MojoProof/Sym/Formats.lean) does not
    apply, because the files add statements.
 2. `lnVal` and `lnVal_cases`: the same definitions at `Model a.fmt` (a format parameter in
    place of `FloatTy.float`), with the Float32 ones their instances at `a = .float`.

@@ -89,8 +89,9 @@ and 6 use the constant it denotes), and, when the command is elaborated:
    `.ptr ⟨b, 0⟩` to offset 0 of a block number `b`; a scalar's is a bit vector), the theorem
    `n.starts`, that the start on
    `n.args` succeeds for every launch, block numbers, scalars, memory closed for the arguments
-   (`Mem.Closed`), address choice and oracle (`Sym.Grid.start_ok`, each premise by `rfl`,
-   `decide +kernel` or `simp` on `fn`'s parameters), and `n.sound`, `n.sound_of` on `n.args` with
+   (`Mem.Closed`), address choice and oracle (`Sym.Grid.start_ok`, each premise by `rfl` or
+   `simp` on `fn`'s parameters; `fn` the module's ptx_kernel definition of its name,
+   `Program.entry`, by the premise's default `rfl`), and `n.sound`, `n.sound_of` on `n.args` with
    the start's premise replaced by `Mem.Closed`. A scalar or pointer whose attributes `withAttrs`
    does not accept by evaluation on every memory (a pointer's `nonnull` or `align`, which depend
    on its address) is an error at `n.starts`. With the loop clause it also adds
@@ -948,7 +949,7 @@ unsafe def elabMat (stx : Syntax) : CommandElabM Unit := do
           ∃ g c, Sem.Grid.start $Pstx $fnstx L (Mat.args $zt $xs*) mem ch oracle = .ok (g, c) := by
         refine Sym.Grid.start_ok ch oracle rfl rfl hC
           (fun g hg => by rw [show ($Pstx).module.globals.toList = [] from rfl] at hg; cases hg)
-          (fun p v hpv t ht => ?_) (fun p v hpv hnb m' => ?_) (by decide +kernel) rfl
+          (fun p v hpv t ht => ?_) (fun p v hpv hnb m' => ?_) rfl
         all_goals
           simp only [Mat.args, $fnUnf,*, List.zip_cons_cons, List.zip_nil_left,
             List.mem_cons, Prod.mk.injEq, List.not_mem_nil] at hpv
@@ -1452,7 +1453,7 @@ def elabArgs (n ns : Name) (Pstx fnstx : Lean.Term) (fnText : String) (P : Progr
         ∃ g c, Sem.Grid.start $Pstx $fnstx L ($argsId $xs*) m ch oracle = .ok (g, c) := by
       refine Sym.Grid.start_ok ch oracle rfl rfl hC
         (fun g hg => by rw [show ($Pstx).module.globals.toList = [] from rfl] at hg; cases hg)
-        (fun p v hpv t ht => ?_) (fun p v hpv hnb m' => ?_) (by decide +kernel) rfl
+        (fun p v hpv t ht => ?_) (fun p v hpv hnb m' => ?_) rfl
       all_goals
         simp only [$argsId:ident, $fnUnf,*, List.zip_cons_cons, List.zip_nil_left,
           List.mem_cons, Prod.mk.injEq, List.not_mem_nil] at hpv
@@ -1575,7 +1576,7 @@ def elabMap2 (stx : Syntax) (n ns : Name) (Pstx fnstx : Lean.Term) (fnText : Str
   let coversId' := mkCIdent (base ++ `covers)
   let startsId' := mkCIdent (base ++ `starts)
   let retId' := mkCIdent (base ++ `ret)
-  let soundId : Lean.Term ← if contract then `(Kernel.sound_map2With (contract := true))
+  let soundId : Lean.Term ← if contract then `(@Kernel.sound_map2With true)
     else `(Kernel.sound_map2)
   let soundText := if contract then "`Kernel.sound_map2With (contract := true)`" else
     "`Kernel.sound_map2`"
@@ -1836,17 +1837,17 @@ unsafe def elabMojoKernel : CommandElab := fun stx => do
   liftTermElabM do
     let thm ← match chainsN? with
       | none =>
-        if alloca then `(@Kernel.sound_of_chainsAt true $(quote contract) $Pstx $fnstx L args m
-          adm β obs R $(mkCIdent pathsN) [] $(mkCIdent (base ++ `covers)) rfl)
-        else if contract then `(@Kernel.sound_of_chainsAt false true $Pstx $fnstx L args m adm β
-          obs R $(mkCIdent pathsN) [] $(mkCIdent (base ++ `covers)) rfl)
-        else `(@Kernel.sound_of_paths $Pstx $fnstx L args m adm β obs R $(mkCIdent pathsN)
-          $(mkCIdent (base ++ `covers)))
+        if alloca then `(@Kernel.sound_of_chainsAt (hfn := rfl) true $(quote contract) $Pstx $fnstx
+          L args m adm β obs R $(mkCIdent pathsN) [] $(mkCIdent (base ++ `covers)) rfl)
+        else if contract then `(@Kernel.sound_of_chainsAt (hfn := rfl) false true $Pstx $fnstx L
+          args m adm β obs R $(mkCIdent pathsN) [] $(mkCIdent (base ++ `covers)) rfl)
+        else `(@Kernel.sound_of_paths (hfn := rfl) false $Pstx $fnstx L args m adm β obs R
+          $(mkCIdent pathsN) $(mkCIdent (base ++ `covers)))
       | some chainsN =>
-        if contract then `(@Kernel.sound_of_chainsAt false true $Pstx $fnstx L args m adm β obs R
-          $(mkCIdent pathsN) $(mkCIdent chainsN) $(mkCIdent (base ++ `covers))
+        if contract then `(@Kernel.sound_of_chainsAt (hfn := rfl) false true $Pstx $fnstx L args m
+          adm β obs R $(mkCIdent pathsN) $(mkCIdent chainsN) $(mkCIdent (base ++ `covers))
           $(mkCIdent (base ++ `coversChains)))
-        else `(@Kernel.sound_of_chains $Pstx $fnstx L args m adm β obs R
+        else `(@Kernel.sound_of_chains (hfn := rfl) $Pstx $fnstx L args m adm β obs R
           $(mkCIdent pathsN) $(mkCIdent chainsN) $(mkCIdent (base ++ `covers))
           $(mkCIdent (base ++ `coversChains)))
     let e ← Term.elabTerm (← `(fun {L : Launch} {args : List Val} {m : Mem}
@@ -1856,10 +1857,16 @@ unsafe def elabMojoKernel : CommandElab := fun stx => do
     let e ← instantiateMVars e
     -- the statement with each `Mem.Dead false m Q` (a partial application) unfolded to `Q`, its
     -- definition at `false` up to eta, so that at `alloca := false` it is the one of the theorem
-    -- with the predicate itself; the kernel checks `e` against it by definitional unfolding
+    -- with the predicate itself, and, from `Kernel.sound_of_paths` at `false`, each
+    -- `RetWith false V Q ps` folded to `Ret V Q ps` (its definition), so that it is the one of
+    -- the paths' `Ret`; the kernel
+    -- checks `e` against it by definitional unfolding
     let ty ← Meta.transform (← instantiateMVars (← inferType e)) (pre := fun t => do
       if t.isAppOf ``Mem.Dead && t.getAppNumArgs ≥ 3 && (t.getArg! 0).isConstOf ``Bool.false then
         return .visit (mkAppN (t.getArg! 2) (t.getAppArgs.extract 3 t.getAppNumArgs))
+      if t.isAppOfArity ``RetWith 4 && (t.getArg! 0).isConstOf ``Bool.false && !contract &&
+          !alloca && chainsN?.isNone then
+        return .visit (mkAppN (mkConst ``Ret) (t.getAppArgs.extract 1 4))
       return .continue)
     addDecl <| .thmDecl { name := soundN, levelParams := [], type := ty, value := e }
   let alongText := match chainsN? with

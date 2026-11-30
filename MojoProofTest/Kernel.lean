@@ -299,8 +299,9 @@ theorem phi_runs : ∃ m', Runs SymPhi.ctxN ⟨[SymPhi.frameH 0], 0⟩ mem0 m' �
     m'.load SymPhi.naive.prog.layout SymPhi.ctxN.who 0 (.fp .float) ⟨3, 0⟩ (some 4) =
       .ok (.ofFloat .float (Model.ofNatBits 0x3f800000)) := by
   obtain ⟨_, hR, rfl⟩ := Runs.of_ret (c := SymPhi.ctxN) (t := ⟨[SymPhi.frameH 0], 0⟩) (m := mem0)
-    rfl SymPhi.trip0_covers rfl rfl rfl rfl rfl (Ret.of_check (d := mem0) (by decide +kernel))
-  have hc : (match (Ret.out (Valuation.entry SymPhi.ctxN 0 mem0 (SymPhi.frameH 0)) mem0
+    rfl SymPhi.trip0_covers rfl rfl rfl rfl rfl (Ret.of_check (contract := false) (d := mem0)
+      (by decide +kernel))
+  have hc : (match (Ret.out false (Valuation.entry SymPhi.ctxN 0 mem0 (SymPhi.frameH 0)) mem0
       ((SymPhi.naive.fn_0.b_3.label, SymPhi.hdr.obls, SymPhi.hdr) :: SymPhi.trip0)).load
         SymPhi.naive.prog.layout SymPhi.ctxN.who 0 (.fp .float) ⟨3, 0⟩ (some 4) with
       | .ok v => decide (v.float? .float = some (Model.ofNatBits 0x3f800000))

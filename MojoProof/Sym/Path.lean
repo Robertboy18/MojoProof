@@ -536,7 +536,7 @@ theorem _root_.MojoProof.Sem.Mem.Adds.trans {m₀ m₁ m₂ : Mem} {xs ys : List
 /-- **An effect adds its own block**: for every valuation `V`, node values `vs`, memory `m` and
 effect `e` that applies (`SEff.apply`) to memory `m'`, `m'` adds exactly `e`'s block
 (`SEff.block?`) to `m`: an `alloca`'s, at a number with no block in `m`, and none for a `load`
-(a trace entry) or a `store` (`Mem.store_shape`). -/
+(a trace entry), a `store` (`Mem.store_shape`) or a lifetime marker (`Mem.setLive_shape`). -/
 theorem SEff.apply_adds {V : Valuation} {vs : List (Except Fault Val)} {m m' : Mem} {e : SEff}
     (h : SEff.apply V vs m e = .ok m') : m.Adds (e.block? V).toList m' := by
   cases e with
@@ -563,16 +563,22 @@ theorem SEff.apply_adds {V : Valuation} {vs : List (Except Fault Val)} {m m' : M
       split at h
       · cases h
       · rename_i hb
-        cases h
-        have hb0 : m.blocks (V.mem.fresh V.ctx.who.thread (V.k + n)) = none := by simpa using hb
-        refine ⟨fun b => ?_, fun b hb' => ?_⟩
-        · by_cases e : b = V.mem.fresh V.ctx.who.thread (V.k + n)
-          · subst e
-            simp [SEff.block?, Mem.alloc, Mem.set, hb0]
-          · simp [SEff.block?, Mem.alloc, Mem.set, e]
-        · by_cases e : b = V.mem.fresh V.ctx.who.thread (V.k + n) <;>
-            simp [Mem.alloc, Mem.set, e, hb']
+        split at h
+        · cases h
+        · cases h
+          have hb0 : m.blocks (V.mem.fresh V.ctx.who.thread (V.k + n)) = none := by simpa using hb
+          refine ⟨fun b => ?_, fun b hb' => ?_⟩
+          · by_cases e : b = V.mem.fresh V.ctx.who.thread (V.k + n)
+            · subst e
+              simp [SEff.block?, Mem.alloc, Mem.set, hb0]
+            · simp [SEff.block?, Mem.alloc, Mem.set, e]
+          · by_cases e : b = V.mem.fresh V.ctx.who.thread (V.k + n) <;>
+              simp [Mem.alloc, Mem.set, e, hb']
     · cases h
+  | live lbl pc p start =>
+    rcases SEff.apply_live h with rfl | ⟨b, rfl⟩
+    · exact Mem.Adds.of_shape fun _ _ => rfl
+    · exact Mem.Adds.of_shape (Mem.setLive_shape m b start _)
 
 /-- **A block's effects add their `alloca` blocks**: for every valuation `V`, node values `vs`
 and effects `es` that run (`SEff.run`) to memory `m`, `m` adds exactly the effects' blocks

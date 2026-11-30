@@ -122,6 +122,11 @@ theorem Grid.start_free {prog : Program} {fn : Func} {L : Launch} {args : List V
   unfold Grid.start at h
   simp only [bind, Except.bind] at h
   split at h
+  rotate_left
+  · cases h
+  split at h
+  · cases h
+  split at h
   · cases h
   split at h
   · cases h
@@ -158,6 +163,11 @@ theorem Grid.start_addr {prog : Program} {fn : Func} {L : Launch} {args : List V
     (c n).addr = fun j => ch (Nat.pair 1 (Nat.pair n j)) := by
   unfold Grid.start at h
   simp only [bind, Except.bind] at h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  · cases h
   split at h
   · cases h
   split at h

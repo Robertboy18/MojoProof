@@ -8,7 +8,8 @@ A block summary's `mem` obligation (`Cond.mem es`) says that its memory effects 
 fault (`SEff.run`). Each effect's faults depend on the metadata of the blocks (`sig.metaAt`: space,
 size, liveness, read-only flag, owner, addresses), on its operand terms and on the entry memory's
 `next`, never on bytes: a `store` writes bytes and keeps every block's metadata, a `load` only logs
-its access, and an `alloca` adds one block. This module runs the effects on metadata alone:
+its access, an `alloca` adds one block, and a lifetime marker sets one block's liveness. This
+module runs the effects on metadata alone:
 
 * `Metas`: the metadata of the blocks by number; `Metas.write` is the checks of `Mem.write` read
   from metadata, with addresses by `Mem.addr` on `Metas.mem`, the memory of that metadata and
@@ -57,6 +58,10 @@ def write (l : Layout) (M : Metas) (w : Who) (a : Nat) (p : Ptr) (n : Nat)
   if let some al := align then
     unless ad % al = 0 do throw (.ub "misaligned access")
   if b.readOnly then throw (.ub "store to read-only memory")
+
+/-- Metadata `M` with block `b` live or dead (if it has one), as `Mem.setLive` leaves it. -/
+def setLive (M : Metas) (b : Nat) (live : Bool) : Metas :=
+  fun c => if c = b then (M c).map ({ · with live }) else M c
 
 end Metas
 
@@ -112,7 +117,7 @@ theorem MetaAgree.write {m : Mem} {M : Metas} (h : MetaAgree m M) {l : Layout} {
         by_cases h3 : (0 ≤ p.off ∧ p.off + (bs.length : Int) ≤ k.size) <;>
         by_cases h4 : k.readOnly <;> by_cases h5 : a = 0 <;> by_cases h6 : ad = 0 <;>
         rcases al with _ | al <;>
-        simp [h1, h2, h3, h4, h5, h6, ha, bind, Except.bind, throw, throwThe, MonadExceptOf.throw,
+        simp [h1, h2, h3, h4, h5, h6, bind, Except.bind, throw, throwThe, MonadExceptOf.throw,
           pure, Except.pure] at hw ⊢
       all_goals first
         | exact h.set hm rfl
@@ -123,7 +128,8 @@ theorem MetaAgree.write {m : Mem} {M : Metas} (h : MetaAgree m M) {l : Layout} {
 /-- Effect `e` on metadata `M`, under valuation `V` with node values `vs`, for every effect: a
 `load` evaluates its pointer, a `store` its value and pointer, encodes the value and runs
 `Metas.write`, and an `alloca` evaluates its count and adds the metadata of the block that
-`SEff.apply` makes, refusing a number that has metadata; the faults are `SEff.apply`'s. -/
+`SEff.apply` makes, refusing a number that has metadata, and a lifetime marker evaluates its
+pointer and sets the liveness of its block (`Metas.setLive`); the faults are `SEff.apply`'s. -/
 def SEff.applyMeta (V : Valuation) (vs : List (Except Fault Val)) (M : Metas) :
     SEff → Except Fault Metas
   | .load lbl pc p => match V.stmt lbl pc with
@@ -147,6 +153,7 @@ def SEff.applyMeta (V : Valuation) (vs : List (Except Fault Val)) (M : Metas) :
       let b := V.mem.fresh V.ctx.who.thread (V.k + n)
       if (M b).isSome then throw (.unsupported "alloca number in use")
       let l := V.ctx.prog.layout
+      if !l.allocaFits t al c then throw (.ub (allocaMsg l t al c))
       pure fun c' => if c' = b then
         sig.metaAt (V.mem.alloc l l.allocaSpace (c * l.size t) (l.alignOf al t)
           (!(res.any (lifetimeStarted V.ctx V.fn))) false (.thread V.ctx.who.thread)
@@ -157,6 +164,37 @@ def SEff.applyMeta (V : Valuation) (vs : List (Except Fault Val)) (M : Metas) :
           (num := some b)).1.blocks b
         else M c'
     | _ => throw (.unsupported "symbolic alloca at no alloca")
+  | .live lbl pc p start => match V.stmt lbl pc with
+    | some ⟨_, .call _ _ (.fn g) [_], _⟩ =>
+      if V.ctx.prog.intrinsics.lookup g == some (.lifetime start) then do
+        match ← p.eval V vs with
+        | .ptr q =>
+          if (M q.block).any fun k => k.owner == Owner.thread V.ctx.who.thread then
+            pure (M.setLive q.block start)
+          else throw (.unsupported "lifetime marker on memory the thread does not own")
+        | .poison => pure M
+        | _ => throw (.unsupported "lifetime marker on a non-pointer")
+      else throw (.unsupported "symbolic lifetime marker at another call")
+    | _ => throw (.unsupported "symbolic lifetime marker at no call")
+
+/-- On memory `m` with metadata `M`, making block `b` live or dead (`Mem.setLive`) leaves the
+metadata `M.setLive b live`, for every memory, block and liveness. -/
+theorem MetaAgree.setLive {m : Mem} {M : Metas} (h : MetaAgree m M) (b : Nat) (live : Bool) :
+    MetaAgree (m.setLive b live) (M.setLive b live) := by
+  intro c
+  have hc := h c
+  simp only [sig, Metas.setLive] at hc ⊢
+  unfold Mem.setLive
+  split
+  · rename_i k hk
+    simp only [Mem.set]
+    split
+    · subst c; rw [← hc, hk]; rfl
+    · exact hc
+  · rename_i hk
+    split
+    · subst c; rw [← hc, hk]; rfl
+    · exact hc
 
 /-- On memory `m` with metadata `M`, an effect that succeeds on `M` (`SEff.applyMeta`) succeeds
 (`SEff.apply`), and the memory it leaves has the metadata it leaves, for every valuation, node
@@ -223,12 +261,50 @@ theorem MetaAgree.apply {m : Mem} {M M' : Metas} (h : MetaAgree m M) {V : Valuat
       · simp [h1, h2, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hw
       · have h3 : (m.blocks (V.mem.fresh V.ctx.who.thread (V.k + n))).isSome = false := by
           rw [← Option.isSome_map (f := Block.meta), hb]; simpa using h2
-        simp [h1, h2, h3, bind, Except.bind, pure, Except.pure] at hw ⊢
+        rename_i _ t _ al _
+        by_cases h5 : V.ctx.prog.layout.allocaFits t al c = true
+        swap
+        · simp [h1, h2, h5, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hw
+        simp [h1, h2, h3, h5, bind, Except.bind, pure, Except.pure] at hw ⊢
         subst hw
         intro c'
         have := h c'
         simp only [sig, Mem.alloc, Mem.set] at this ⊢
         split <;> simp_all
+    · simp [throw, throwThe, MonadExceptOf.throw] at hw
+  | live lbl pc p start =>
+    simp only [SEff.applyMeta] at hw
+    simp only [SEff.apply]
+    split at hw
+    · next heq =>
+      simp only [heq]
+      split at hw
+      · next hg =>
+        rw [ite_eq_left hg]
+        cases h1 : p.eval V vs with
+        | error => simp [h1, bind, Except.bind] at hw
+        | ok x =>
+        simp only [h1, bind, Except.bind] at hw ⊢
+        cases x with
+        | ptr q =>
+          simp only at hw ⊢
+          have hq := h q.block
+          simp only [sig] at hq
+          have ho : ((m.block q).any fun b : Sem.Block => b.owner == Owner.thread V.ctx.who.thread)
+              = ((M q.block).any fun k => k.owner == Owner.thread V.ctx.who.thread) := by
+            rw [Mem.block, ← hq]; cases m.blocks q.block <;> rfl
+          rw [ho]
+          split at hw
+          · next hc =>
+            simp only [pure, Except.pure, Except.ok.injEq] at hw
+            subst hw
+            exact ⟨_, by rw [ite_eq_left hc]; rfl, h.setLive q.block start⟩
+          · simp [throw, throwThe, MonadExceptOf.throw] at hw
+        | poison =>
+          simp only [pure, Except.pure, Except.ok.injEq] at hw ⊢
+          subst hw; exact ⟨_, rfl, h⟩
+        | _ => simp [throw, throwThe, MonadExceptOf.throw] at hw
+      · simp [throw, throwThe, MonadExceptOf.throw] at hw
     · simp [throw, throwThe, MonadExceptOf.throw] at hw
 
 /-- The effects `es` in order on metadata (`SEff.applyMeta`), from the entry memory's
@@ -284,7 +360,7 @@ theorem MetaAgree.write_ok {m m' : Mem} {M : Metas} (h : MetaAgree m M) {l : Lay
         by_cases h3 : (0 ≤ p.off ∧ p.off + (bs.length : Int) ≤ k.size) <;>
         by_cases h4 : k.readOnly <;> by_cases h5 : a = 0 <;> by_cases h6 : ad = 0 <;>
         rcases al with _ | al <;>
-        simp [h1, h2, h3, h4, h5, h6, ha, bind, Except.bind, throw, throwThe, MonadExceptOf.throw,
+        simp [h1, h2, h3, h4, h5, h6, bind, Except.bind, throw, throwThe, MonadExceptOf.throw,
           pure, Except.pure] at hw ⊢
       all_goals first
         | (subst hw; exact h.set hm rfl)
@@ -355,12 +431,50 @@ theorem MetaAgree.apply_ok {m m' : Mem} {M : Metas} (h : MetaAgree m M) {V : Val
       · simp [h1, h3, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hw
       · have h2 : (M (V.mem.fresh V.ctx.who.thread (V.k + n))).isSome = false := by
           rw [← hb, Option.isSome_map]; simpa using h3
-        simp [h1, h2, h3, bind, Except.bind, pure, Except.pure] at hw ⊢
+        rename_i _ t _ al _
+        by_cases h5 : V.ctx.prog.layout.allocaFits t al c = true
+        swap
+        · simp [h1, h3, h5, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hw
+        simp [h1, h2, h3, h5, bind, Except.bind, pure, Except.pure] at hw ⊢
         subst hw
         intro c'
         have := h c'
         simp only [sig, Mem.alloc, Mem.set] at this ⊢
         split <;> simp_all
+    · simp [throw, throwThe, MonadExceptOf.throw] at hw
+  | live lbl pc p start =>
+    simp only [SEff.apply] at hw
+    simp only [SEff.applyMeta]
+    split at hw
+    · next heq =>
+      simp only [heq]
+      split at hw
+      · next hg =>
+        rw [ite_eq_left hg]
+        cases h1 : p.eval V vs with
+        | error => simp [h1, bind, Except.bind] at hw
+        | ok x =>
+        simp only [h1, bind, Except.bind] at hw ⊢
+        cases x with
+        | ptr q =>
+          simp only at hw ⊢
+          have hq := h q.block
+          simp only [sig] at hq
+          have ho : ((m.block q).any fun b : Sem.Block => b.owner == Owner.thread V.ctx.who.thread)
+              = ((M q.block).any fun k => k.owner == Owner.thread V.ctx.who.thread) := by
+            rw [Mem.block, ← hq]; cases m.blocks q.block <;> rfl
+          rw [ho] at hw
+          split at hw
+          · next hc =>
+            simp only [pure, Except.pure, Except.ok.injEq] at hw
+            subst hw
+            exact ⟨_, by rw [ite_eq_left hc]; rfl, h.setLive q.block start⟩
+          · simp [throw, throwThe, MonadExceptOf.throw] at hw
+        | poison =>
+          simp only [pure, Except.pure, Except.ok.injEq] at hw ⊢
+          subst hw; exact ⟨_, rfl, h⟩
+        | _ => simp [throw, throwThe, MonadExceptOf.throw] at hw
+      · simp [throw, throwThe, MonadExceptOf.throw] at hw
     · simp [throw, throwThe, MonadExceptOf.throw] at hw
 
 /-- On memory `m` with metadata `M`, effects `es` that succeed succeed on `M`, and the memory they

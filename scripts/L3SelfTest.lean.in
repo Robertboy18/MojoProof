@@ -158,15 +158,9 @@ open MojoProof.Sem MojoProof.LLVM
 theorem start_empty {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     {ch : Nat → Nat} {ω : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch ω = .ok (g, c)) (h0 : volume L.grid = 0) :
-    g.threads = #[] ∧ g.mem.trace = [] := by
-  unfold Grid.start at h
-  rw [h0] at h
-  simp only [Nat.zero_mul, List.range_zero, List.foldlM_nil] at h
-  revert h
-  cases fn.check prog.module <;> cases fn.checkLaunch prog.module L.block args.length <;>
-    cases m.checkClosed args <;> simp [bind, Except.bind, pure, Except.pure]
-  rintro rfl rfl
-  simp
+    g.threads = #[] ∧ g.mem.trace = [] :=
+  ⟨Array.eq_empty_of_size_eq_zero (by rw [Grid.start_size h, h0, Nat.zero_mul]),
+    Grid.start_trace h⟩
 /-- A grid with no thread and an empty trace is sound for an observation its memory has. -/
 theorem empty_sound {L : Launch} {c : Nat → Ctx} {g : Grid} (h0 : g.threads = #[])
     (ht : g.mem.trace = []) {β : Type} {obs : Mem → Option β} {R : β → Prop} {y : β}
@@ -278,7 +272,7 @@ theorem gemv_w : wform% (launch2 1 1 64 1)
     ({conv} (obs := GemvSound.rowsObs (launch2 1 1 64 1) 2 3)
       (fun _ _ hb => congrArg some (funext fun _ => Mem.load_of_block (congrFun hb _) _ _ _ _))
       GemvSound.sound64)
-    (ch := fun _ => 0) (ω := fun _ _ => 0) fun _ => Nat.two_pow_pos 60⟩
+    (ch := fun _ => 0) (ω := fun _ _ => 0) trivial⟩
 end
 section
 open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProofTest
@@ -306,7 +300,7 @@ theorem wrap_w : wform% (launch2 1 1 64 1)
     (wrap sound64' ({conv} (obs := GemvSound.rowsObs (launch2 1 1 64 1) 2 3)
       (fun _ _ hb => congrArg some (funext fun _ => Mem.load_of_block (congrFun hb _) _ _ _ _))
       GemvSound.sound64))
-    (ch := fun _ => 0) (ω := fun _ _ => 0) fun _ => Nat.two_pow_pos 60⟩
+    (ch := fun _ => 0) (ω := fun _ _ => 0) trivial⟩
 /-- gemv's soundness through the conversion `{conv}` of `GemvSound.sound64`: an independent
 proof, for `projConv`. -/
 theorem gemv_k : type_of% ({conv} (obs := GemvSound.rowsObs (launch2 1 1 64 1) 2 3)
@@ -330,7 +324,7 @@ theorem proj_w : wform% (launch2 1 1 64 1)
     (fun _ _ => 0) :=
   ⟨launch2_valid (by decide), MojoProof.Sem.Kernel.Sound.exists_obs
     (projConv (obs := GemvSound.rowsObs (launch2 1 1 64 1) 2 3) sound64' gemv_k)
-    (ch := fun _ => 0) (ω := fun _ _ => 0) fun _ => Nat.two_pow_pos 60⟩
+    (ch := fun _ => 0) (ω := fun _ _ => 0) trivial⟩
 /-- An observation that reads no memory, by a name. -/
 def ignoreMem (_ : Mem) : Option Nat := some 0
 /-- `correct23` mapped to the observation `ignoreMem` and the relation `y = 0`. -/
@@ -531,47 +525,189 @@ theorem two_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
     MojoProof.Sem.Kernel.Sound p.prog void.fn L [] m (fun _ _ => False)
       (fun _ => (none : Option Unit)) (fun _ => True) :=
   ⟨fun _ _ h => h.elim, fun _ _ h => h.elim⟩
-/-- The determination rule's refusals, about the outer program's kernel at an observation of the
-memory: an implication from `False`, an `∃` with no substitutable witness, `y = y`, and an
-equation under a binder over `Empty` (each `unclassified`); and an `∃` whose witness is
-substitutable, `∃ z, z = 0 ∧ y = z` (`correct`). -/
+/-- The determination rule's refusals, about the outer program's kernel (vector addition's
+interface: output block `3` of `vadd.args 1 2 3 5`, count `5`) at the blocks observation, each a
+statement whose admission is `fun _ _ => False`, so that no witness can exist: an implication from
+`False`, an `∃` with no substitutable witness, `B = B`, and an equation under a binder over
+`Empty` (each `unclassified`); and an `∃` whose witness is substitutable, `∃ z, z = m.blocks ∧ B =
+z` (`correct`, the whole map, with no witness). -/
 theorem false_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
-    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
-      (fun m => some m.next) (fun y : Nat => False → y = 0) := fun _ _ h => h.elim
-/-- `∃ z, y = z ∧ z = z`: no substitutable witness. -/
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B => False → B = m.blocks) := fun _ _ h => h.elim
+/-- `∃ z, B = z ∧ z = z`: no substitutable witness. -/
 theorem exists_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
-    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
-      (fun m => some m.next) (fun y : Nat => ∃ z, y = z ∧ z = z) := fun _ _ h => h.elim
-/-- `y = y`: both sides keep the output. -/
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B => ∃ z, B = z ∧ z = z) := fun _ _ h => h.elim
+/-- `B = B`: both sides keep the output. -/
 theorem refl_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
-    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
-      (fun m => some m.next) (fun y : Nat => y = y) := fun _ _ h => h.elim
-/-- `∀ _ : Empty, y = 0`: an equation under a binder of no inhabitant. -/
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B => B = B) := fun _ _ h => h.elim
+/-- `∀ _ : Empty, B = m.blocks`: an equation under a binder of no inhabitant. -/
 theorem empty_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
-    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
-      (fun m => some m.next) (fun y : Nat => ∀ _ : Empty, y = 0) := fun _ _ h => h.elim
-/-- `∃ z, z = 0 ∧ y = z`: the witness `0` substituted, `y = 0`. -/
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B => ∀ _ : Empty, B = m.blocks) := fun _ _ h => h.elim
+/-- `∃ z, z = m.blocks ∧ B = z`: the witness substituted, `B = m.blocks`, the whole map
+(`correct`). -/
 theorem subst_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
-    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
-      (fun m => some m.next) (fun y : Nat => ∃ z, z = 0 ∧ y = z) := fun _ _ h => h.elim
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B => ∃ z, z = m.blocks ∧ B = z) := fun _ _ h => h.elim
 /-- `Elem.Out`'s frame alone, `∀ b x, b ≠ 3 → m.blocks b = some x → B b = some x`: the blocks of
 `m` other than 3 unchanged, nothing about block 3 (`unclassified`). -/
 theorem frame_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
-    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
-      (fun m => some m.blocks)
-      (fun B => ∀ b x, b ≠ 3 → m.blocks b = some x → B b = some x) := fun _ _ h => h.elim
-/-- `∀ i, i ≠ 0 → y i = 0`: an equation under a guard, and no equation at `0` (`unclassified`). -/
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B => ∀ b x, b ≠ 3 → m.blocks b = some x → B b = some x) :=
+  fun _ _ h => h.elim
+/-- `∀ b, b ≠ 3 → B b = none`: an equation under a guard, nothing about the output block
+(`unclassified`). -/
 theorem guard_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
-    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
-      (fun m => some (fun i : Nat => m.next + i)) (fun y => ∀ i, i ≠ 0 → y i = 0) :=
-  fun _ _ h => h.elim
-/-- `y 0 = 1 ∧ ∀ i, i ≠ 0 → y i = 0`: the guard's `0` fixed by the first conjunct (`correct`). -/
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B => ∀ b, b ≠ 3 → B b = none) := fun _ _ h => h.elim
+/-- `B 3 = mem5.blocks 3 ∧ ∀ b, b ≠ 3 → B b = none`: the output block fixed (`correct`), at an
+admission no choice meets (`fun _ _ => False`, proved by `h.elim`): no witness, so no credit. -/
 theorem cover_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
-    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
-      (fun m => some (fun i : Nat => m.next + i)) (fun y => y 0 = 1 ∧ ∀ i, i ≠ 0 → y i = 0) :=
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks)
+      (fun B => B 3 = MojoProofTest.Kernel.mem5.blocks 3 ∧ ∀ b, b ≠ 3 → B b = none) :=
   fun _ _ h => h.elim
-/-- Two statements about the outer program, a `safe` one at its kernel and a `correct` one at the
-function that only returns (the kinds join's two rows). -/
+/-- A lossy equation at an observation of the memory's next block, `y % 2 = 0` (`unclassified`:
+no interface's projection, and no equation whose output side is the output). -/
+theorem mod_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun m => some m.next) (fun y : Nat => y % 2 = 0) := fun _ _ h => h.elim
+/-- The output at the even indices only, `∀ i, y (2 * i) = 0` (`unclassified`). -/
+theorem even_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
+      (fun m => some (fun i : Nat => m.next + i)) (fun y => ∀ i, y (2 * i) = 0) :=
+  fun _ _ h => h.elim
+/-- A lossy function of the output block, its size, `(B 3).map (·.size) = some 20`
+(`unclassified`). -/
+theorem size_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B => (B 3).map (·.size) = some 20) := fun _ _ h => h.elim
+/-- The blocks at odd indices only, `∀ i, B (2 * i + 1) = m.blocks (2 * i + 1)`
+(`unclassified`). -/
+theorem half_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B => ∀ i, B (2 * i + 1) = m.blocks (2 * i + 1)) :=
+  fun _ _ h => h.elim
+/-- The whole map, `∀ b, B b = m.blocks b` (`correct`: it fixes the output block). -/
+theorem whole_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B => ∀ b, B b = m.blocks b) := fun _ _ h => h.elim
+/-- Three of the five active cells of the output, at `L23` (six threads) and count `5`: elements
+`0`, `1` and `2` (`unclassified`: elements `3` and `4` are active and free). -/
+theorem cells3_k (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 MojoProofTest.Kernel.L23
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B =>
+        MojoProof.Sym.Elem.word p.prog.layout .float 3 (fun i => 4 * i) B 0 =
+          some ((MojoProofTest.Kernel.x5 + MojoProofTest.Kernel.y5) (⟨0, by decide⟩, PUnit.unit)) ∧
+        MojoProof.Sym.Elem.word p.prog.layout .float 3 (fun i => 4 * i) B 1 =
+          some ((MojoProofTest.Kernel.x5 + MojoProofTest.Kernel.y5) (⟨1, by decide⟩, PUnit.unit)) ∧
+        MojoProof.Sym.Elem.word p.prog.layout .float 3 (fun i => 4 * i) B 2 =
+          some ((MojoProofTest.Kernel.x5 + MojoProofTest.Kernel.y5) (⟨2, by decide⟩, PUnit.unit)))
+    :=
+  fun _ _ h => h.elim
+/-- Every active cell of the output, elements `0` to `4` at count `5` (`correct`: element `5` is
+not below the count). -/
+theorem cells5_k (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 MojoProofTest.Kernel.L23
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B =>
+        MojoProof.Sym.Elem.word p.prog.layout .float 3 (fun i => 4 * i) B 0 =
+          some ((MojoProofTest.Kernel.x5 + MojoProofTest.Kernel.y5) (⟨0, by decide⟩, PUnit.unit)) ∧
+        MojoProof.Sym.Elem.word p.prog.layout .float 3 (fun i => 4 * i) B 1 =
+          some ((MojoProofTest.Kernel.x5 + MojoProofTest.Kernel.y5) (⟨1, by decide⟩, PUnit.unit)) ∧
+        MojoProof.Sym.Elem.word p.prog.layout .float 3 (fun i => 4 * i) B 2 =
+          some ((MojoProofTest.Kernel.x5 + MojoProofTest.Kernel.y5) (⟨2, by decide⟩, PUnit.unit)) ∧
+        MojoProof.Sym.Elem.word p.prog.layout .float 3 (fun i => 4 * i) B 3 =
+          some ((MojoProofTest.Kernel.x5 + MojoProofTest.Kernel.y5) (⟨3, by decide⟩, PUnit.unit)) ∧
+        MojoProof.Sym.Elem.word p.prog.layout .float 3 (fun i => 4 * i) B 4 =
+          some ((MojoProofTest.Kernel.x5 + MojoProofTest.Kernel.y5) (⟨4, by decide⟩, PUnit.unit)))
+    :=
+  fun _ _ h => h.elim
+/-- Every active cell as a range, `∀ k (h : k < 5), Elem.word … B k = some ((x5 + y5) (⟨k, h⟩,
+()))` at count `5` (`correct`: the count `BitVec.ofNat 32 5`, every active element below `5`). -/
+theorem range5_k (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 MojoProofTest.Kernel.L23
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B => ∀ k (h : k < 5),
+        MojoProof.Sym.Elem.word p.prog.layout .float 3 (fun i => 4 * i) B k =
+          some ((MojoProofTest.Kernel.x5 + MojoProofTest.Kernel.y5) (⟨k, h⟩, PUnit.unit))) :=
+  fun _ _ h => h.elim
+/-- The cells below `3` at count `5` (`unclassified`: elements `3` and `4` are active and
+free). -/
+theorem range3_k (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 MojoProofTest.Kernel.L23
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B => ∀ k (h : k < 3),
+        MojoProof.Sym.Elem.word p.prog.layout .float 3 (fun i => 4 * i) B k =
+          some ((MojoProofTest.Kernel.x5 + MojoProofTest.Kernel.y5) (⟨k, by omega⟩, PUnit.unit))) :=
+  fun _ _ h => h.elim
+/-- The cells below `7` at count `5` (`correct`: `(BitVec.ofNat 32 5).toInt ≤ 7` decided). -/
+theorem range7_k (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 MojoProofTest.Kernel.L23
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B => ∀ k, k < 7 →
+        MojoProof.Sym.Elem.word p.prog.layout .float 3 (fun i => 4 * i) B k =
+          some (MojoProofTest.Kernel.x5 (⟨0, by decide⟩, PUnit.unit))) :=
+  fun _ _ h => h.elim
+/-- The cells below `5` read as failed, `∀ k, k < 5 → Elem.word … B k = none` (`unclassified`:
+five missing blocks or undecodable bytes, no float). -/
+theorem rangeNone_k (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 MojoProofTest.Kernel.L23
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B => ∀ k, k < 5 →
+        MojoProof.Sym.Elem.word p.prog.layout .float 3 (fun i => 4 * i) B k = none) :=
+  fun _ _ h => h.elim
+/-- The cells below `5` read as the start memory's, `∀ k, k < 5 → Elem.word … B k = Elem.word …
+m.blocks k` (`unclassified`: an `Option` the reader cannot resolve, `none` where `m` has no
+block `3`). -/
+theorem rangeOpt_k (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 MojoProofTest.Kernel.L23
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B => ∀ k, k < 5 →
+        MojoProof.Sym.Elem.word p.prog.layout .float 3 (fun i => 4 * i) B k =
+          MojoProof.Sym.Elem.word p.prog.layout .float 3 (fun i => 4 * i) m.blocks k) :=
+  fun _ _ h => h.elim
+/-- `Tile.Cells` at every count `n` and launch `L`, the cells below `n` (`correct`: the count
+`BitVec.ofNat 32 n`, at an open count and launch). -/
+theorem rangeN_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) (n : Nat) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 n)) m (fun _ _ => False)
+      (fun m => some m.blocks)
+      (MojoProof.Tile.Cells p.prog.layout .float 3 n
+        fun _ => MojoProofTest.Kernel.x5 (⟨0, by decide⟩, PUnit.unit)) :=
+  fun _ _ h => h.elim
+/-- The blocks below `3`, `∀ b, b < 3 → B b = m.blocks b` (`unclassified`: the output block `3`
+is free; under a bound, `B b` is no whole output). -/
+theorem below_k (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 MojoProofTest.Kernel.L23
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B => ∀ b, b < 3 → B b = m.blocks b) :=
+  fun _ _ h => h.elim
+/-- A range whose index a premise binds, `∀ k, k < 5 → 3 = k → Elem.word … B k = …`
+(`unclassified`: the cell of element `3` only). -/
+theorem rangeBind_k (m : MojoProof.Sem.Mem) :
+    MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 MojoProofTest.Kernel.L23
+      (MojoProof.Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m (fun _ _ => False)
+      (fun m => some m.blocks) (fun B => ∀ k, k < 5 → 3 = k →
+        MojoProof.Sym.Elem.word p.prog.layout .float 3 (fun i => 4 * i) B k =
+          some (MojoProofTest.Kernel.x5 (⟨0, by decide⟩, PUnit.unit))) :=
+  fun _ _ h => h.elim
+/-- Two statements about the outer program, a `safe` one at its kernel and one at the function
+that only returns (`unclassified`: no interface is told for it), the kinds join's two rows. -/
 theorem entry_k (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
     MojoProof.Sem.Kernel.Sound p.prog MojoProof.Kernels.vadd.fn_0 L [] m (fun _ _ => False)
       (fun _ => (none : Option Unit)) (fun _ => True) ∧
@@ -590,6 +726,12 @@ def ref_yx : F32 :=
 /-- The sum at element 1. -/
 def ref_1 : F32 :=
   (MojoProofTest.Kernel.x5 + MojoProofTest.Kernel.y5) (⟨1, by decide⟩, PUnit.unit)
+/-- Another operation of the inputs: `x5 - y5`. -/
+def ref_sub : F32 :=
+  (MojoProofTest.Kernel.x5 - MojoProofTest.Kernel.y5) (⟨0, by decide⟩, PUnit.unit)
+/-- The difference with the inputs swapped: `y5 - x5`. -/
+def ref_subyx : F32 :=
+  (MojoProofTest.Kernel.y5 - MojoProofTest.Kernel.x5) (⟨0, by decide⟩, PUnit.unit)
 /-- A statement about the outer program in `GPUProof`'s form. -/
 theorem gpu (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
     GPUProof.Kernel.Sound MojoProof.Sem.sig (p.prog, MojoProof.Kernels.vadd.fn_0) L [] m

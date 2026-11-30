@@ -81,7 +81,7 @@ blocks' labels 2 to 5 and the results 6 to 16. Blocks: the entry `2`; the header
 `icmp slt %i, %n`); the body `4` (`%m = fmul contract %a, 2.0`, `%a1 = fadd contract %m, 1.0`,
 `%i1 = add nsw %i, 1`, the back edge); the store `5`. -/
 def kf : Func :=
-  { linkage := [], cconv := none, retAttrs := [], ret := .void, name := "kf",
+  { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "kf",
     params := [⟨.int 32, [], some 0⟩, ⟨.ptr 1, [], some 1⟩], group := none,
     names := #["n", "p", "entry", "hdr", "body", "st", "b", "t", "i", "a", "c", "m", "a1", "i1",
       "r", "x", "q"],
@@ -511,7 +511,7 @@ and `%1`: thread `(b, t)` (`%ctaid.x`, `%tid.x`) computes `%a = fadd contract (f
 ending in `ret`; its label is local 9, after the parameters (0, 1) and the results (2 to 8), as
 the three share one index space. -/
 def kg : Func :=
-  { linkage := [], cconv := none, retAttrs := [], ret := .void, name := "kg",
+  { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "kg",
     params := [⟨.int 32, [], some 0⟩, ⟨.ptr 1, [], some 1⟩], group := none,
     names := #["n", "p", "b", "t", "m", "a", "r", "x", "q", "entry"],
     blocks := #[

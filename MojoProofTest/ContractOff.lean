@@ -27,9 +27,12 @@ Tests of one example. The kernel `fmaK`, a hand-built `Func` with one `fmul cont
   also in the form of `Kernel.Sound.contractOff`'s conclusion: its admission here,
   `fun ch ω => ch = (fun _ => 0) ∧ (fun n => neverFuse (ω n)) = fun _ _ => 1`, is empty, and the
   contraction-off kernel is sound for it with nothing to check.
+* Three `example`s: the statements of `Grid.start_ctxOff`, `Kernel.Sound.contractOff` and
+  `Kernel.Sound.contractOff_iff` with the premise that the kernel is of the fragment
+  (`Func.fbinOracle`), which they no longer take, for every program pair, kernel and launch.
 
-Everything here covers one program pair, one launch, one argument list, one memory, one address
-choice and one oracle family (docs/proofs/contract-off.md).
+Apart from those, everything here covers one program pair, one launch, one argument list, one
+memory, one address choice and one oracle family (docs/proofs/contract-off.md).
 -/
 
 namespace MojoProofTest.ContractOff
@@ -46,7 +49,7 @@ unseal Array.anyM.loop
 `1 - 2 ^ -23`), `%2 = fadd contract float %1, -1.0`, `store float %2, ptr addrspace(1) %p`,
 `ret void`. -/
 def fmaK : Func :=
-  { linkage := [], cconv := none, retAttrs := [], ret := .void, name := "fk",
+  { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "fk",
     params := [⟨.ptr 1, [], some 0⟩], group := none, names := #["entry", "p", "m", "s"],
     blocks := #[⟨0, #[
       { res := some 1, inst := .fbin .fmul { contract := true } (.fp .float)
@@ -180,11 +183,45 @@ theorem twin :
         Kernel.Obs fmaP fmaK Launch.one argsK outK.1 obs1 (fun _ => 0)
           (fun _ => neverFuse fun _ => 1) y :=
     fun _ => Kernel.Obs.contractOff_iff (P := fmaP) (Q := fmaQ) rfl rfl rfl (by decide +kernel)
-      (by decide +kernel)
   refine ⟨hP, hS, nQ, fun h => ne (Kernel.Sound.obs h ⟨rfl, rfl⟩ hP), fun ω h => ?_,
     (hiff _).1 hQ, fun h => nQ ((hiff _).2 h)⟩
   have h0 := congrFun (congrFun h 0) 0
   simp only [neverFuse] at h0
   omega
+
+/-- `Grid.start_ctxOff` at 9b165ad, before the start ran the module's definition of the kernel's
+name: with the premise that the kernel is of the fragment (`Func.fbinOracle`), which it no longer
+takes, as the program's `Program.fbinOracle` covers every function the start can run. -/
+example {P Q : Program} (hQ : Q.module = P.module.contractOff)
+    (hl : Q.layout = P.layout) (hi : Q.intrinsics = P.intrinsics) (hP : P.fbinOracle = true)
+    {fn : Func} (_hfn : fn.fbinOracle = true) (L : Launch) (args : List Val) (m : Mem)
+    (ch : Nat → Nat) (ω : Nat → Nat → Nat) :
+    Except.Rel (fun r₁ r₂ : Grid × (Nat → Ctx) =>
+        (r₁.1.FbinOracle ∧ r₂.1 = r₁.1.contractOff) ∧ CtxOff P Q ω r₁.2 r₂.2)
+      (Grid.start P fn L args m ch fun n => neverFuse (ω n))
+      (Grid.start Q fn.contractOff L args m ch ω) :=
+  Grid.start_ctxOff hQ hl hi hP L args m ch ω
+
+/-- `Kernel.Sound.contractOff` at 9b165ad, before the start ran the module's definition: with
+the premise `Func.fbinOracle` it no longer takes. -/
+example {P Q : Program} (hQ : Q.module = P.module.contractOff)
+    (hl : Q.layout = P.layout) (hi : Q.intrinsics = P.intrinsics) (hP : P.fbinOracle = true)
+    {fn : Func} (_hfn : fn.fbinOracle = true) {L : Launch} {args : List Val} {m : Mem}
+    {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop} {β : Type} {obs : Mem → Option β}
+    {R : β → Prop} (h : Kernel.Sound P fn L args m adm obs R) :
+    Kernel.Sound Q fn.contractOff L args m (fun ch ω => adm ch fun n => neverFuse (ω n)) obs R :=
+  Kernel.Sound.contractOff hQ hl hi hP h
+
+/-- `Kernel.Sound.contractOff_iff` at 9b165ad, before the start ran the module's definition:
+with the premise `Func.fbinOracle` it no longer takes. -/
+example {P Q : Program} (hQ : Q.module = P.module.contractOff)
+    (hl : Q.layout = P.layout) (hi : Q.intrinsics = P.intrinsics) (hP : P.fbinOracle = true)
+    {fn : Func} (_hfn : fn.fbinOracle = true) {L : Launch} {args : List Val} {m : Mem}
+    {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop} {β : Type} {obs : Mem → Option β}
+    {R : β → Prop} :
+    Kernel.Sound Q fn.contractOff L args m adm obs R ↔
+      Kernel.Sound P fn L args m (fun ch ω' => ∃ ω, adm ch ω ∧ ω' = fun n => neverFuse (ω n))
+        obs R :=
+  Kernel.Sound.contractOff_iff hQ hl hi hP
 
 end MojoProofTest.ContractOff

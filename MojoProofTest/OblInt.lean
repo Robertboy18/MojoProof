@@ -166,7 +166,7 @@ theorem ashr_neg_open (c : Ctx) (m : Mem) (f : Frame) (x y : Nat) (hx : 2 * x < 
 
 /-- `select %2, %0, %1` at width 32, then its `add` to `%0`. -/
 def selSameB : Summary :=
-  blk [.select 32 (.reg 2) (.reg 0) (.reg 1), .bin .add {} 32 (.node 0) (.reg 0)]
+  blk [.select (.int 32) (.reg 2) (.reg 0) (.reg 1), .bin .add {} 32 (.node 0) (.reg 0)]
 
 /-- `x = y`; irreducible, so that mojo_obl does not find it. -/
 @[irreducible] def Same (x y : Nat) : Prop := x = y
@@ -195,7 +195,7 @@ theorem select_same_open (c : Ctx) (m : Mem) (f : Frame) (p : Bool) (x y : Nat)
 /-- `%2 <u %3`, `select` on it of `%0` and `%1`, then the `add` of the `select` to `%1`, at
 width 32. -/
 def selWordB : Summary :=
-  blk [.icmp .ult 32 (.reg 2) (.reg 3), .select 32 (.node 0) (.reg 0) (.reg 1),
+  blk [.icmp .ult 32 (.reg 2) (.reg 3), .select (.int 32) (.node 0) (.reg 0) (.reg 1),
     .bin .add {} 32 (.node 1) (.reg 1)]
 
 /-- `u` is the 32-bit word of `x`; irreducible, so that mojo_obl does not find it. -/

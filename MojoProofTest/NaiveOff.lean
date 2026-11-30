@@ -95,7 +95,7 @@ theorem soundF {sA sB sC : Nat} {Q : Program} {F : Func}
         (volume L.grid * volume L.block)) := by
   obtain ⟨hQ, hl, hi, rfl⟩ := hQ
   intro ch ω' hω
-  exact Kernel.Sound.contractOff hQ hl hi (progF_fbinOracle sA sB sC) (fnF_fbinOracle sA sB sC)
+  exact Kernel.Sound.contractOff hQ hl hi (progF_fbinOracle sA sB sC)
     (NaiveFam.sound (ω := fun k => neverFuse (ω k)) hL hz h hsz) ch ω' (by rw [hω])
 
 /-- **The family's bytes at the never-fusing rows are the unfused fold, at every row stride.** For
@@ -158,7 +158,7 @@ theorem matmul_nanEqF (hKA : K ≤ sA) (hKB : K ≤ sB) :
   obtain ⟨hQ, hl, hi, rfl⟩ := hQ
   obtain ⟨y, hy, hc⟩ := NaiveFam.matmul_nanEq hL hz h.le.1 hKA hKB
     (NaiveFam.sound (ω := fun k => neverFuse (ω k)) hL hz h hsz) h.bufs.2.2.choose_spec.1
-    (hB.contractOff hQ hl hi (progF_fbinOracle sA sB sC) (fnF_fbinOracle sA sB sC))
+    (hB.contractOff hQ hl hi (progF_fbinOracle sA sB sC))
   refine ⟨y, hy, fun r c hr hc' hX hY => ?_⟩
   obtain ⟨k, hk, ex, ey, v, he, hu⟩ := hc r c hr hc' hX hY
   exact ⟨k, hk, ex, ey, v, he, hu fun j => by simp only [o, neverFuse]; omega⟩
@@ -188,7 +188,7 @@ theorem matmul_errorF (hKA : K ≤ sA) (hKB : K ≤ sB) :
   obtain ⟨hQ, hl, hi, rfl⟩ := hQ
   exact NaiveFam.matmul_error hL hz h.le.1 hKA hKB
     (NaiveFam.sound (ω := fun k => neverFuse (ω k)) hL hz h hsz) h.bufs.2.2.choose_spec.1
-    (hB.contractOff hQ hl hi (progF_fbinOracle sA sB sC) (fnF_fbinOracle sA sB sC))
+    (hB.contractOff hQ hl hi (progF_fbinOracle sA sB sC))
 
 end MatmulF
 

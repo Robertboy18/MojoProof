@@ -11,12 +11,15 @@ T6	module	MojoProof.Kernels
 T7	modules	MojoProof.Sem
 T8	const	MojoProof.Sem.Layout.align
 T9	const	MojoProof.Sem.contract
+T9	const	MojoProof.LLVM.selectBad
 T10	const	MojoProof.Sem.rsqrtOk
 T11	const	MojoProof.Sem.Mem.alloc
 T11	const	MojoProof.Sem.place
 T11	const	MojoProof.Sem.Layout.dense
 T11	const	MojoProof.Sem.Layout.encodes
 T11	const	MojoProof.Sem.Kernel.Apart
+T11	const	MojoProof.Sem.Layout.allocaFits
+T11	const	MojoProof.Sem.sharedFits
 T12	const	MojoProof.Sem.withAttrs
 T12	const	MojoProof.LLVM.Func.check
 T12	const	MojoProof.Sem.Grid.Kept
@@ -45,6 +48,7 @@ T19	const	MojoProof.LLVM.Func.griddepBad
 T19	const	MojoProof.LLVM.Module.cpu
 T19	const	MojoProof.LLVM.Module.cpuMixed
 T19	const	MojoProof.LLVM.Module.defines
+T19	const	MojoProof.LLVM.Program.entry
 T20	const	MojoProofTest.Kernel.vadd_real
 T20	const	MojoProofTest.Kernel.vmul_real
 T20	const	MojoProofTest.Kernel.vsub_real

@@ -1,6 +1,7 @@
 import MojoProof.Kernels.SafeCmd
 import MojoProofTest.Kernel
 import MojoProofTest.SymNaive
+import MojoProofTest.SymSelect
 
 /-!
 # The spec-free mode on the sweep's bitonic step and on `vector_addition`
@@ -24,10 +25,22 @@ import MojoProofTest.SymNaive
   bounds) and `vector_addition` with its output one cell after its first input (a data race),
   each refused with the first obligation left named, and its admission false;
 * `Launch.Valid.of_valid` at a launch of `2 × 3 × 4` blocks of `8 × 4 × 2` threads, and the
-  test false at a block 65 threads deep and at one of `16 × 16 × 8` threads.
+  test false at a block 65 threads deep and at one of `16 × 16 × 8` threads;
+* the flag `contract` (`fmul contract` in the fragment): no kernel of tests/corpus or tests/sweep
+  has an `fmul contract` and no loop (the naive matmul kernels' products are in their `k` loop,
+  tiled_matmul's blocks after its barrier calls are refused), so `mojo_safe … contract` is tested
+  by the naive matmul kernel's two refusals at the end: without the flag its block with
+  the `fmul contract` is outside the fragment, with it the checker accepts that block and stops at
+  the loop, which has no clause;
+* the mode by walks (`mojo_safe … walk F`) at that kernel with the flag (`naiveT`): the block
+  checker accepts the table of every block's summary from after its `phi`s (`naiveT.table`), so
+  the kernel is safe for every launch, arguments and memory whose threads' walks of at most 18
+  blocks pass the admission (`naiveT.safe`); no launch is evaluated here
+  (MojoProofTest/NaiveWalk.lean evaluates one, reusing `naiveT.table` and `naiveT.safe`).
 
-With `mojo_kernel.share`, a bitonic block whose summary an imported definition has is that
-definition (`MojoProofTest.SymNaive.body`, `MojoProof.Kernels.vadd.b3`). They cover these kernels
+With `mojo_kernel.share`, a block whose summary an imported definition has is that definition
+(the bitonic blocks' `MojoProofTest.SymNaive.body` and `MojoProof.Kernels.vadd.b3`, `naiveT`'s
+entry block `MojoProofTest.SymSelect.entry`). They cover these kernels
 at these launches; the `safe` theorems cover every launch, arguments and memory of the admission.
 -/
 
@@ -137,7 +150,7 @@ mojo_safe bitonicZero := bt.prog bt.fn_0
 
 unseal Array.anyM.loop in
 -- The test at the constant choice 0 is false.
-example : Kernel.admitsApart bt.prog bt.fn_0 (launch2 2 1 4 1) (argsB 8 8 1 2) memB
+example : Kernel.admitsApart false bt.prog bt.fn_0 (launch2 2 1 4 1) (argsB 8 8 1 2) memB
     bitonicT.paths ch₀ ω₀ = false := by
   decide +kernel
 
@@ -145,7 +158,7 @@ unseal Array.anyM.loop in
 /-- At `bitonicT_safe_zero`'s launch, arguments, memory, choice and oracle, `Kernel.firstFail`
 names no obligation (a test of one launch). -/
 theorem bitonicT_firstFail :
-    Kernel.firstFail bt.prog bt.fn_0 (launch2 2 1 4 1) (argsB 8 8 1 2) memB bitonicT.paths
+    Kernel.firstFail false bt.prog bt.fn_0 (launch2 2 1 4 1) (argsB 8 8 1 2) memB bitonicT.paths
       ch₀ ω₀ = none := by
   decide +kernel
 
@@ -153,7 +166,7 @@ theorem bitonicT_firstFail :
 def memShort : Mem := memRW bt.prog.layout 8 (List.range 8) [5, 3, 8, 1]
 
 -- At partner distance 4, thread 0 loads value 4, past the four values.
-example : ¬ Kernel.Admits bt.prog bt.fn_0 (launch2 2 1 4 1) (argsB 8 8 4 8) memShort
+example : ¬ Kernel.Admits false bt.prog bt.fn_0 (launch2 2 1 4 1) (argsB 8 8 4 8) memShort
     bitonicT.paths ch₀ ω₀ := by
   decide +kernel
 
@@ -207,8 +220,8 @@ def argsRace : List Val :=
 def memRace : Mem := memRW Kernels.vadd.prog.layout 4 inA inB
 
 -- Thread 0 stores cell 1 of block 1, which thread 1 loads.
-example : ¬ Kernel.Admits Kernels.vadd.prog Kernels.vadd.fn_0 (launch2 2 1 2 1) argsRace memRace
-    Kernels.vadd.paths ch₀ ω₀ := by
+example : ¬ Kernel.Admits false Kernels.vadd.prog Kernels.vadd.fn_0 (launch2 2 1 2 1) argsRace
+    memRace Kernels.vadd.paths ch₀ ω₀ := by
   decide +kernel
 
 /--
@@ -238,5 +251,28 @@ example : ({ launch3 with block := fun | .x => 16 | .y => 16 | .z => 8 } : Launc
   by decide
 example : ¬ ({ launch3 with block := fun | .x => 16 | .y => 16 | .z => 8 } : Launch).Valid :=
   fun h => absurd h.threads (by decide)
+
+/--
+error: mojo_safe: mojo_kernel reads p0 := a0, p1 := a1, p2 := a2 scalars p3 := a3, p4 := a4,
+p5 := a5: mojo_kernel: block %52 (block 6 of SymPhi.naive.fn_0 ) is outside the checker's
+fragment (SymPhi.naive.fn_0)
+-/
+#guard_msgs (whitespace := lax) in
+mojo_safe naiveOff := SymPhi.naive.prog SymPhi.naive.fn_0
+
+/--
+error: mojo_safe: mojo_kernel reads p0 := a0, p1 := a1, p2 := a2 scalars p3 := a3, p4 := a4,
+p5 := a5 contract: mojo_kernel: loop at block %46 (block 3 of SymPhi.naive.fn_0 ) with no loop
+clause; give its precondition, invariant, trip count and postcondition by loop 3 := pre inv
+trips post (SymPhi.naive.fn_0)
+-/
+#guard_msgs (whitespace := lax) in
+set_option mojo_kernel.share true in
+mojo_safe naiveOn := SymPhi.naive.prog SymPhi.naive.fn_0 contract
+
+-- The mode by walks at the naive matmul kernel, with the flag: the table and the safety at every
+-- launch whose walks of at most 18 blocks pass the admission.
+set_option mojo_kernel.share true in
+mojo_safe naiveT := SymPhi.naive.prog SymPhi.naive.fn_0 contract walk 18
 
 end MojoProofTest.SweepSafe

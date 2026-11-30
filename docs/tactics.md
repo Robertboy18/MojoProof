@@ -363,9 +363,9 @@ integer constant of a natural number or a float constant; and the nodes of the f
 gives no value, integer operators other than `add`, `mul`, `sub`, `udiv`, `sdiv`, `xor` and an
 `ashr` by `w - 1` of a `xor`, comparisons other than `slt`, `ult`, `eq`, `sge` and `ne`, and casts
 other than `sext` of a word of no small number, whose obligations and exits stay open. The
-statements the block checker refuses (`fcmp`, `select` of floats, pointers or vectors, float
-casts, calls other than special registers, the lane number and the integer maximum and minimum,
-`alloca`, barriers) are no nodes: `summarize` gives their blocks no summary.
+statements the block checker refuses (`fcmp`, float casts, calls other than special registers,
+the lane number and the pure intrinsics, `alloca`, barriers) are no nodes: `summarize` gives their
+blocks no summary.
 
 ## `mojo_vals` (`MojoProof/Sym/Vals.lean`)
 
@@ -797,10 +797,11 @@ theorem `n.sound_of`; when `fn` elaborates to a constant and `P` has no globals,
 block outside the checker's fragment and a loop (a branch to a block on the current path) that no
 `loop` clause names, and with `map2` an `fn` that is not a constant, a program with globals and a
 kernel of another shape; a refused command adds nothing. An `n.ret` that `mojo_ret` does not prove
-is an error. `n.starts` closes `Grid.start_ok`'s premise `Func.check` by `rfl`, and the check asks
-that `P`'s module define a function of `fn`'s name (`Module.defines`), so a kernel that is not one
-of `P`'s functions is an error there; `mojo_safe`'s admission at a launch fails at the start for it
-(`the start faults: … which the module does not define`). A `loop h := pre inv trips post by tac` clause, one per loop for loops in sequence (a
+is an error. `n.starts` closes `Grid.start_ok`'s premises `Func.check` and
+`P.entry fn.name = some fn` (`Program.entry`: `fn` is the module's `ptx_kernel` definition of its
+name, the one the start runs) by `rfl`, so a kernel that is not that definition is an error there;
+`mojo_safe`'s admission at a launch fails at the start for it (`the start faults: no ptx_kernel
+definition …`). A `loop h := pre inv trips post by tac` clause, one per loop for loops in sequence (a
 loop nested in another is refused), takes the loop with header block `h`, its invariant `inv` and
 trip count, and adds the loop's obligations (proved by `tac`), `n.chains`, `n.coversChains`,
 `n.loop` and, when `fn` is a constant and the program has no globals, `n.sound_loop`: the kernel
@@ -851,6 +852,30 @@ proved and what is not; tests: `MojoProofTest/SweepSafe.lean` (the bitonic step 
 `Kernel.SepChoice`, its refused twins at the constant choice 0, `vector_addition` with
 `Kernels.vadd.covers` reused, a load out of bounds and a data race refused, `Launch.Valid.of_valid`
 at a 3-D launch).
+
+`mojo_safe n := P fn contract …` runs the same with `fmul contract` in the checker's fragment:
+`mojo_kernel … contract` (or an earlier `coversEntryWith true` theorem of the same program and
+kernel), `Kernel.safe_of_admits` at `contract := true` and the admission `Kernel.Admits true`;
+without the keyword the flag is off and every declaration is as before. `mojo_safe n := P fn
+[contract] walk F [at …]` is the mode for a kernel with loops (MojoProof/Sym/Walk.lean): it runs
+no `mojo_kernel` and asks for no loop invariant; it summarizes every block from after its `phi`s
+(`n.b<i>`, the table `n.sums`), proves `n.table` (`coversTable … = true` by `decide +kernel`, or
+reuses an earlier `table` theorem of the same statement) and adds `n.safe` (`Kernel.safe_of_walks`
+at `n.table` and the fuel `F`: `Kernel.Safe` at the admission `Kernel.admitsWalk`, each thread's
+path its walk through the table of at most `F` blocks, evaluated at each launch); with `at` it
+adds `n.safe_at`, `n.apart` (`Kernel.sound_apart` at `Kernel.walks_covers n.table F …`) and
+`n.obs` as above. A short fuel loses the theorem and never gives a false one: a thread whose walk
+reaches no `ret` within `F` blocks has no path, the admission is false and the command refuses
+with `thread <k>: its walk from the entry block reaches no ret within <F> blocks (the fuel), …`.
+A block outside the fragment is refused with `mojo_safe: block %<label> (block <i> of <fn>) is
+outside the checker's fragment[ with fmul contract] (<fn>)`. The result covers the admitted
+launches, each decided by evaluation, not a family by formula. An earlier `table` or `safe`
+theorem of the same statement is reused, and under `mojo_kernel.share` an imported command's
+summaries are too, so a test at a launch of a kernel, flag and fuel already proved adds only
+`n.safe_at`, `n.apart` and `n.obs`. Tests:
+`MojoProofTest/SweepSafe.lean` (`naiveT`, the naive matmul at every launch of its admission) and
+`MojoProofTest/NaiveWalk.lean` (`naiveW`, the same at one launch, reusing `naiveT`'s table and
+`safe`, with its twins at the fuel one short and at the flag off).
 
 ## `#mojo_info` (`MojoProof/Sym/Info.lean`)
 
@@ -1051,7 +1076,17 @@ have any PHI nodes"; `entryPhi` refused, `entryPhiTwin`, a `phi` in a loop heade
 block, accepted), and a `load`, `store` or `alloca` of a type with no size (`Ty.noSize`: `void`,
 `label`, `metadata`, or a vector, array or struct holding one), naming the instruction, the type
 and the function (`store void poison`, `store void undef` and `load void` refused, an `i8`
-store accepted). These are `Module.check`'s refusals, after the parser, which accepts both.
+store accepted), and so any operand, result or `getelementptr` source type of no size
+(`Inst.sizedTys`, `Term.sizedTys`), any type of no size written inside a constant operand or a
+global's initializer, at every depth (`TValue.tys`: `store ptr getelementptr ([0 x void], ptr
+null, i64 0), ...` refused although both operands are of type `ptr`, and that constant inside
+another constant `getelementptr`, a cast, a vector, array or struct constant, a `splat`, a call
+argument, a returned value, a branch condition and a global's initializer, `constForms`),
+parameter, parameter type attribute (`byval([0 x void])`) or global (each accepted with
+`[0 x i8]`). These are `Module.check`'s refusals, after the parser, which accepts them. The parser
+refuses an alignment that is not a power of two at most `2 ^ 32` (0 allowed on an instruction or a
+global, which the semantics reads as the ABI alignment), naming the construct: `align 3` and
+`align 8589934592` refused, `align 4294967296` accepted.
 
 ## `mojo_family` (`MojoProof/LLVM/Family.lean`)
 

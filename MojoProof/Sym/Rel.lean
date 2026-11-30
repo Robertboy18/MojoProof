@@ -10,11 +10,11 @@ The definitions and lemmas that the block checker's soundness (`SState.stmt_soun
   (`Steps.trans`, `Steps.trans_step`); `Exit.next`, the step a summary's exit makes.
 * `Rel`, the relation of a symbolic state to a frame and a memory, with the values of the final
   table. The operands' entries evaluate to the operands' values (`SState.op_eval`,
-  `SState.ops_eval`, `SState.op_flit`) and refer to the table's nodes (`SState.op_wf`); the node
-  a state appends evaluates (`SState.node_ok`). `Rel` holds after a statement that appends nodes
-  (`Rel.defP`, `Rel.def`, `Rel.def₂`), after an effect (`Rel.push`, `Rel.store`), after an
-  `alloca`'s effect (`Rel.alloca`), and of every frame with the same fields but the position
-  (`Rel.frame`).
+  `SState.ops_eval`, `SState.op_flit`; a call's typed arguments, `SState.tvOp_eval` and
+  `SState.args_eval`) and refer to the table's nodes (`SState.op_wf`); the node a state appends
+  evaluates (`SState.node_ok`). `Rel` holds after a statement that appends nodes (`Rel.defP`,
+  `Rel.def`, `Rel.def₂`), after an effect (`Rel.push`, `Rel.store`), after an `alloca`'s effect
+  (`Rel.alloca`), and of every frame with the same fields but the position (`Rel.frame`).
 * The checker's run keeps the obligations and extends the effects, the table and the register
   entries (`SState.stmt_mono`, `SState.run_mono`). With the `alloca` flag off it adds no
   `alloca`'s effect (`SState.stmt_alloca`, `SState.run_alloca`, `summarizeWith_allocates`);
@@ -152,10 +152,51 @@ theorem SState.op_eval {V : Valuation} {vs : List (Except Fault Val)} {f fi : Fr
     simp only [SVal.eval, pure, Except.pure, Except.ok.injEq] at hv
     subst hv
     rfl
+  · cases h
+    simp only [SVal.eval, pure, Except.pure, Except.ok.injEq] at hv
+    subst hv
+    rfl
   · obtain ⟨j, rfl, hj⟩ := SState.op_flit h
     rw [hR.lits j _ _ hj] at hv
     exact hv
   · cases h
+
+/-- The typed operand whose entry `SState.tvOp` gives evaluates, in a scope with the frame's
+registers, to the entry's value (`SState.op_eval`). -/
+theorem SState.tvOp_eval {V : Valuation} {vs : List (Except Fault Val)} {f fi : Frame}
+    {σ : SState} {mi : Mem} (hR : Rel V vs f σ fi mi) {s : Scope} (hs : s.regs = fi.regs)
+    {a : TValue} {x : SVal} (h : σ.tvOp a = some x) {v : Val} (hv : x.eval V vs = .ok v) :
+    evalTV s a = .ok v := by
+  cases a with
+  | mk t a => simpa only [evalTV] using SState.op_eval hR hs h hv
+
+/-- Call arguments whose entries `SState.tvOp` gives and whose terms have values `ws` evaluate,
+in a scope with the frame's registers, to `ws` (`SState.tvOp_eval`). -/
+theorem SState.args_eval {V : Valuation} {vs : List (Except Fault Val)} {f fi : Frame}
+    {σ : SState} {mi : Mem} (hR : Rel V vs f σ fi mi) {s : Scope} (hs : s.regs = fi.regs) :
+    ∀ {args : List (TValue × List Attr)} {xs : List SVal} {ws : List Val},
+      args.mapM (fun a => σ.tvOp a.1) = some xs → xs.mapM (·.eval V vs) = .ok ws →
+      args.mapM (fun a => evalTV s a.1) = .ok ws
+  | [], xs, ws, h, hw => by
+    cases h
+    cases hw
+    rfl
+  | a :: args, xs, ws, h, hw => by
+    rw [List.mapM_cons] at h
+    obtain ⟨x, hx, h⟩ := Option.bind_eq_some_iff.1 h
+    obtain ⟨xs', hxs', h⟩ := Option.bind_eq_some_iff.1 h
+    obtain rfl : x :: xs' = xs := Option.some.inj h
+    rw [List.mapM_cons] at hw
+    cases hx' : x.eval V vs with
+    | error e => simp [hx', bind, Except.bind] at hw
+    | ok w =>
+      cases hr : xs'.mapM (·.eval V vs) with
+      | error e => simp [hx', hr, bind, Except.bind] at hw
+      | ok ws' =>
+        simp only [hx', hr, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hw
+        subst hw
+        rw [List.mapM_cons, SState.tvOp_eval hR hs hx hx', SState.args_eval hR hs hxs' hr]
+        rfl
 
 /-- An operand's entry refers to nodes of the state's table only. -/
 theorem SState.op_wf {V : Valuation} {vs : List (Except Fault Val)} {f fi : Frame} {σ : SState}
@@ -176,6 +217,7 @@ theorem SState.op_wf {V : Valuation} {vs : List (Except Fault Val)} {f fi : Fram
     | none =>
       rw [hl, Option.getD_none] at h
       cases h
+  · cases h
   · cases h
   · obtain ⟨j', he, hj'⟩ := SState.op_flit h
     cases he
@@ -431,6 +473,9 @@ theorem SState.stmt_mono {P : Program} {lbl pc n : Nat} {σ σ' : SState} {st : 
     | (cases h; exact ⟨fun d hd => List.mem_cons_of_mem _ hd, ⟨[], (List.append_nil _).symm⟩,
         ⟨_, rfl⟩, SState.def_regs _ _ _⟩)
     | (cases h; exact ⟨fun d hd => hd, ⟨_, rfl⟩, ⟨[], (List.append_nil _).symm⟩, ⟨[], rfl⟩⟩)
+    -- grid dependency control: the state as it was
+    | (cases h; exact ⟨fun d hd => hd, ⟨[], (List.append_nil _).symm⟩,
+        ⟨[], (List.append_nil _).symm⟩, ⟨[], rfl⟩⟩)
     | (cases h; done)
     | (cases h
        refine ⟨fun d hd => List.mem_cons_of_mem _ hd, ⟨_, rfl⟩, ⟨_, rfl⟩, ?_⟩
@@ -881,12 +926,14 @@ def PtrIs : Bool → Stmt → Scope → Except Fault Val → Prop
 /-- The stored operand `w` of a `store` whose effect stores the term `x`, with node table `ns`
 and register entries `regs`: a register `r` that is `x` (`.reg r`, its value at the block's
 entry) or that an entry of `regs` sets to `x`, a float constant whose term `x` is a node of `ns`
-that is the constant's `SNode.flit`, or another operand, whose term `x` is an integer constant or
-a node of `ns` that is an `SNode.constAt` (a `zeroinitializer`, `undef` or `poison`). -/
+that is the constant's `SNode.flit`, or another operand, whose term `x` is an integer constant,
+the pointer constant `null` (`SVal.null`) or a node of `ns` that is an `SNode.constAt` (a
+`zeroinitializer`, `undef` or `poison`). -/
 def StoreVal (ns : List SNode) (regs : List (Nat × SVal)) (x : SVal) : Value → Prop
   | .loc r => x = .reg r ∨ (r, x) ∈ regs
   | .float lit => ∃ j ft, x = .node j ∧ ns[j]? = some (.flit ft lit)
-  | _ => (∃ n i, x = .int n i) ∨ ∃ j l pc i, x = .node j ∧ ns[j]? = some (.constAt l pc i)
+  | _ => (∃ n i, x = .int n i) ∨ x = .null ∨
+    ∃ j l pc i, x = .node j ∧ ns[j]? = some (.constAt l pc i)
 
 /-- Statement `pc` of block `lbl` of function `fn` is a `store` whose stored operand the term `x`
 describes with node table `ns` and register entries `regs` (`StoreVal`). -/
@@ -914,6 +961,8 @@ theorem SState.op_storeVal {σ : SState} {t : Ty} {w : Value} {x : SVal}
       exact .inr (List.mem_append_right _ (by rw [he]; simp))
   · cases h
     exact .inl ⟨_, _, rfl⟩
+  · cases h
+    exact .inr (.inl rfl)
   · obtain ⟨j, rfl, hj⟩ := SState.op_flit h
     obtain ⟨hlt, -⟩ := List.getElem?_eq_some_iff.1 hj
     exact ⟨j, _, rfl, by rw [List.getElem?_append_left hlt]; exact hj⟩

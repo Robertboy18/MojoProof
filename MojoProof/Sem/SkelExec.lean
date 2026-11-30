@@ -948,7 +948,7 @@ theorem exec_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat → Nat
       exact .bind_eq _ fun v _ => .ok ⟨hf.next (.some (.of_eq hpr rfl)) .none, hm⟩
     · exact (hpo t a hok).bind fun x₁ x₂ hx => (castV_skel hm _ op t ty hx _ _).bind
         fun v₁ v₂ hv => .ok ⟨hf.next (.some (.of_rel hpr hv)) .none, hm⟩
-  case select cv a b =>
+  case select fm cv a b =>
     obtain ⟨ct, cv⟩ := cv
     obtain ⟨t, a⟩ := a
     obtain ⟨t', b⟩ := b
@@ -1054,6 +1054,7 @@ theorem exec_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat → Nat
       all_goals try exact .error _
     all_goals
       refine .bind_eq _ fun n _ => ?_
+      refine .ite (fun _ => .error _) (fun _ => ?_)
       refine .ite (fun _ => .error _) (fun _ => ?_)
       rw [← (Mem.alloc_skel hm _ _ _ _ _ _ _ _ _ _ _).2]
       exact .ok ⟨hf.alloca _ _ _, (Mem.alloc_skel hm _ _ _ _ _ _ _ _ _ _ _).1⟩

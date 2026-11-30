@@ -576,14 +576,15 @@ oracles `ω₁`, `ω₂`:
   and `done` has no frames), and so does a fire (`Grid.fire_framesOk`: a resume replaces the first
   frame by one of the same function and `dest`, `Thread.resume_framesOk` by `Labels.FramesOk.head`),
   so every grid reachable from one that meets it does (`Grid.reach_framesOk`, by `Grid.reach_inv`).
-  It holds at the start if the kernel is the module's `find?` of its name, as every thread has one
-  frame of the kernel (`Grid.start_framesOk`, by `Grid.start_run`), and so at every grid reachable
-  from the start if the program passes `Labels.Ok` (`Grid.start_reach_framesOk`; instance
-  `start_framesOk`, twin `start_framesOk_twin`: a kernel with the name of the module's kernel and
-  other statements). So two threads at one `Thread.at` (which compares function names) are at one
-  statement of one function, and their next results are both payload or both not. Without the
-  start's condition this fails: `step` refuses a call to a function already on the stack only if it
-  is `norecurse`, so a kernel outside the module can call a module function with its name.
+  It holds at every start, as the start runs the module's `ptx_kernel` definition of the kernel's
+  name (`Program.entry`) and every thread has one frame of it (`Grid.start_framesOk`, by
+  `Grid.start_run`), and so at every grid reachable from the start if the program passes
+  `Labels.Ok` (`Grid.start_reach_framesOk`; instance `start_framesOk`, and
+  `start_framesOk_entry`: a kernel with the name of the module's kernel and other statements
+  starts the module's). So two threads at one `Thread.at` (which compares function names) are at
+  one statement of one function, and their next results are both payload or both not. A start of
+  a kernel outside the module would break this: `step` refuses a call to a function already on the
+  stack only if it is `norecurse`, so such a kernel could call a module function with its name.
 - `Grid.fire_skel` (proved, MojoProof/Sem/SkelStep.lean; instance `fire_inst`, on the launches of
   one kernel for every address choice and every two oracles, twins `fire_atCalls_twin`,
   `fire_prog_twin`, `fire_ok_twin` and `fire_framesOk_twin` in MojoProofTest/SkelStep.lean),

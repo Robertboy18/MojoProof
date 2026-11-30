@@ -183,8 +183,13 @@ def theorem_kinds(kinds: str | None) -> dict[str | tuple[str, ...], set[str]] | 
     there is no table (`kinds` is None: the days before kinds.tsv). The kinds (`KINDS`): `correct` for a soundness term
     whose relation determines the observed value from the inputs, `summary` for one whose relation is the block
     checker's summary of the IR, `safe` for the spec-free statement (no fault, race free, one observation for every
-    schedule, with no claim about the output's values). A row `theorem, program, entry, kind` adds the kind of one of
-    that theorem's soundness terms about that program and the kernel it launches, keyed `(theorem, program, entry)`; a
+    schedule, with no claim about the output's values). A row `theorem, program, entry, kind, witness` adds the kind
+    of one of that theorem's soundness terms about that program and the kernel it launches, keyed `(theorem, program,
+    entry)`, only when its witness is not `-`: the witness is a theorem the Lean kernel checked whose soundness proof
+    applies the theorem at that program and entry, so it proves the theorem's premises and its admission at one launch
+    and choice; a row whose witness is `-` (no such proof: an admission `fun _ _ => False`, a premise no closed value
+    meets) adds no kind, whatever its kind column says. A row `theorem, program, entry, kind` (the table before it had
+    a witness column) adds the kind keyed `(theorem, program, entry)`; a
     row `theorem, program, kind` (the table before it had an entry column) adds it keyed `(theorem, program)`; a row
     `theorem, kind` (the table before it had a program column) the theorem's, keyed by its name. A key with several
     rows has all their kinds, so a conjunction's `correct` term is kept beside its `safe` one. A row of kind
@@ -198,12 +203,13 @@ def theorem_kinds(kinds: str | None) -> dict[str | tuple[str, ...], set[str]] | 
         cols = line.split('\t')
         if not line or cols[0] == 'theorem' or line.startswith('#'):
             continue
-        if len(cols) not in (2, 3, 4) or cols[-1] not in KINDS + (UNCLASSIFIED,):
-            raise ValueError(f'kinds.tsv:{n}: {line!r} is not a row `theorem[, program[, entry]], kind` of a kind in '
-                             f'{KINDS + (UNCLASSIFIED,)}')
-        ks = out[tuple(cols[:-1]) if len(cols) > 2 else cols[0]]
-        if cols[-1] != UNCLASSIFIED:
-            ks.add(cols[-1])
+        kind = cols[3] if len(cols) == 5 else cols[-1]
+        if len(cols) not in (2, 3, 4, 5) or kind not in KINDS + (UNCLASSIFIED,):
+            raise ValueError(f'kinds.tsv:{n}: {line!r} is not a row `theorem[, program[, entry]], kind[, witness]` '
+                             f'of a kind in {KINDS + (UNCLASSIFIED,)}')
+        ks = out[tuple(cols[:3]) if len(cols) == 5 else tuple(cols[:-1]) if len(cols) > 2 else cols[0]]
+        if kind != UNCLASSIFIED and (len(cols) < 5 or cols[4] != '-'):
+            ks.add(kind)
     return dict(out)
 
 
@@ -220,7 +226,9 @@ def proved_functions(programs: str, manifest: str, rows: list[dict], kinds: str 
     roadmap/llvm-ir/kinds.tsv (`theorem_kinds`; `tree_kinds` reads a tree's; the coverage page counts only `correct`
     theorems as proved) and of tests/corpus/MANIFEST.tsv. A theorem counts when `kind` (one of `KINDS`) is one of its
     kinds for its program and entry (in the three-column table, for its program; in the two-column table, for its
-    name); a row of the five-column programs table has no entry, so the four-column kinds table gives it no kind. With
+    name); in the five-column kinds table a row counts only with a witness (`theorem_kinds`: a `correct` row whose
+    witness is `-` gives no kind); a row of the five-column programs table has no entry, so the four- and five-column
+    kinds tables give it no kind. With
     a kinds table, a theorem it does not list or
     lists as `unclassified` counts for no kind, and so does every theorem of a table with no row; with none (`kinds`
     None: the days before kinds.tsv, when programs.tsv listed only spec theorems) every theorem is `correct`. Raises
@@ -289,7 +297,8 @@ def history() -> int:
               '# history): roadmap/llvm-ir/programs.tsv, kinds.tsv and tests/corpus/MANIFEST.tsv of that commit, read by',
               '# proved_functions against the current universe.tsv (`correct` theorems only, not the `summary` or',
               '# spec-free `safe` ones), as path:name separated by `;`. The days before programs.tsv was first written are',
-              '# not listed.',
+              '# not listed. A day whose kinds.tsv has no witness column (every day before 2026-11-29) counts a `correct`',
+              '# theorem with no witness; a five-column table counts only the rows with one.',
               'date\tfunctions']
     for d, h in sorted(days.items()):
         try:
@@ -303,7 +312,7 @@ def history() -> int:
             kinds = None
         proved.append(f'{d}\t' + ';'.join(sorted(f'{p}:{n}' for p, n in proved_functions(programs, manifest, uni, kinds))))
     (ROOT / 'roadmap' / 'kernels' / 'proved.tsv').write_text('\n'.join(proved) + '\n')
-    print(f'{len(rows) - 5} days of theorem counts, {len(proved) - 5} days of proved functions')
+    print(f'{len(rows) - 5} days of theorem counts, {len(proved) - 6} days of proved functions')
     return 0
 
 
@@ -390,15 +399,26 @@ PROVED_KINDS4 = ('theorem\tprogram\tentry\tkind\nN.correct\tN.prog\tmatmul_kerne
 FOUR_WANT = [(PROVED_SIX_OK, 'correct', {**PROVED_WANT, **{k: [('V.safe', f, d) for _, f, d in v]
                                                            for k, v in SAFE_WANT.items()}}),
              (PROVED_SIX_OK, 'safe', {}), (PROVED_PROGRAMS, 'correct', {})]
-# Tables `theorem_kinds` refuses: an unknown kind, and a row of five columns.
+# The five-column table: a row counts only with a witness. `N.correct` is `correct` at its file's kernel with the
+# witness `N.w`; `V.safe` is `correct` at its own entry with none (`-`, its admission `fun _ _ => False`, say), so it
+# counts for no kind; with a witness it counts at `correct`.
+PROVED_KINDS5 = ('theorem\tprogram\tentry\tkind\twitness\n'
+                 'N.correct\tN.prog\tmatmul_kernel_naive_float32_True_16_abc\tcorrect\tN.w\n'
+                 'V.safe\tV.prog\tvector_addition_6A6A_def\tcorrect\t-\n')
+FIVE_WANT = [(PROVED_KINDS5, 'correct', PROVED_WANT), (PROVED_KINDS5, 'safe', {}),
+             (PROVED_KINDS5.replace('correct\t-', 'correct\tV.w'), 'correct', FOUR_WANT[0][2])]
+# Tables `theorem_kinds` refuses: an unknown kind, a row of six columns, and a five-column row whose fourth column is
+# no kind.
 KINDS_BAD = ['theorem\tprogram\tkind\nN.correct\tN.prog\tproved\n',
-             'theorem\tprogram\tentry\tkind\nN.correct\tN.prog\te\tcorrect\tx\n']
+             'theorem\tprogram\tentry\tkind\twitness\nN.correct\tN.prog\te\tcorrect\tx\ty\n',
+             'theorem\tprogram\tentry\tkind\twitness\nN.correct\tN.prog\te\tx\tcorrect\n']
 
 
 def self_test() -> int:
     """Check `launches` on `LAUNCH_CASES`, `resolve_in` on an alias, `count_theorems` on `THEOREM_CASES`,
     `proved_functions` on `PROVED_*` at each kind, with no kinds table, with tables of no row, with an
-    `unclassified` row and with the four-column table keyed by the entry, its refusal of the kind `unclassified`, and
+    `unclassified` row, with the four-column table keyed by the entry and with the five-column table's witness
+    column, its refusal of the kind `unclassified`, and
     `theorem_kinds` on `KINDS_BAD`; print each failure and return 1 if there is one."""
     bad = []
     for text, want, other in LAUNCH_CASES:
@@ -425,6 +445,9 @@ def self_test() -> int:
     for programs, kind, want in FOUR_WANT:
         if (got := proved_functions(programs, PROVED_MANIFEST, PROVED_ROWS, PROVED_KINDS4, kind)) != want:
             bad.append(f'proved_functions on the four-column kinds at {kind} is {got!r}, not {want!r}')
+    for kinds, kind, want in FIVE_WANT:
+        if (got := proved_functions(PROVED_SIX_OK, PROVED_MANIFEST, PROVED_ROWS, kinds, kind)) != want:
+            bad.append(f'proved_functions on the five-column kinds at {kind} ({kinds!r}) is {got!r}, not {want!r}')
     try:
         proved_functions(PROVED_PROGRAMS, PROVED_MANIFEST, PROVED_ROWS, PROVED_UNCL, UNCLASSIFIED)
         bad.append(f'proved_functions at kind {UNCLASSIFIED!r} is accepted')
@@ -436,7 +459,8 @@ def self_test() -> int:
             bad.append(f'theorem_kinds({kinds!r}) is accepted')
         except ValueError:
             pass
-    n = len(LAUNCH_CASES) + 1 + len(THEOREM_CASES) + len(cases) + len(SIX_WANT) + len(FOUR_WANT) + 1 + len(KINDS_BAD)
+    n = (len(LAUNCH_CASES) + 1 + len(THEOREM_CASES) + len(cases) + len(SIX_WANT) + len(FOUR_WANT) + len(FIVE_WANT) + 1 +
+         len(KINDS_BAD))
     print('\n'.join(bad) or f'self-test: {n} cases pass')
     return 1 if bad else 0
 

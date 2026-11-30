@@ -45,6 +45,7 @@ digraph modules {
     "MojoProof.Import.TorchLean";
     "MojoProof.Kernels";
     "MojoProof.Kernels.Apart";
+    "MojoProof.Kernels.ApartKeys";
     "MojoProof.Kernels.Formats";
     "MojoProof.Kernels.Safe";
     "MojoProof.Kernels.SafeCmd";
@@ -99,6 +100,7 @@ digraph modules {
     "MojoProof.Sem.SkelExec";
     "MojoProof.Sem.SkelStep";
     "MojoProof.Sem.Skeleton";
+    "MojoProof.Sem.Slots";
     "MojoProof.Sem.Spec";
     "MojoProof.Sem.TensorCore";
     "MojoProof.Sem.TensorCoreAcc";
@@ -110,6 +112,7 @@ digraph modules {
     "MojoProof.Sem.Value";
     "MojoProof.Sem.WarpDot";
     "MojoProof.Sem.Writes";
+    "MojoProof.Sym.ArgsOnly";
     "MojoProof.Sym.Block";
     "MojoProof.Sym.Bounds";
     "MojoProof.Sym.Canon";
@@ -162,6 +165,7 @@ digraph modules {
     "MojoProof.Sym.Vals";
     "MojoProof.Sym.WaitAt";
     "MojoProof.Sym.WaitVia";
+    "MojoProof.Sym.Walk";
     "MojoProof.Sym.WarpRoute";
     "MojoProof.Sym.WarpWaits";
     "MojoProof.Tile.Basic";
@@ -169,6 +173,7 @@ digraph modules {
     "MojoProof.Tile.Map2";
     "MojoProof.Tile.Mat";
     "MojoProof.Tile.MatVec";
+    "MojoProof.Tile.Reobs";
     "MojoProof.Tile.Words";
     "MojoProof.Util.Modules";
     "MojoProof.Util.SHA256";
@@ -227,6 +232,7 @@ digraph modules {
     "MojoProofTest.GPUProof.ViewStride";
     "MojoProofTest.GPUProof.ViewTiling";
     "MojoProofTest.GPUProof.ViewWords";
+    "MojoProofTest.GemvDet";
     "MojoProofTest.GemvEntry";
     "MojoProofTest.GemvEntryRun";
     "MojoProofTest.GemvLoop";
@@ -298,6 +304,9 @@ digraph modules {
     "MojoProofTest.NaiveSpec";
     "MojoProofTest.NaiveStart";
     "MojoProofTest.NaiveThread";
+    "MojoProofTest.NaiveWalk";
+    "MojoProofTest.NaiveWalk2";
+    "MojoProofTest.NaiveWalkSep";
     "MojoProofTest.Nightly";
     "MojoProofTest.Obl";
     "MojoProofTest.OblGemv";
@@ -349,19 +358,25 @@ digraph modules {
     "MojoProofTest.SymColl";
     "MojoProofTest.SymContract";
     "MojoProofTest.SymGemvTail";
+    "MojoProofTest.SymGriddep";
     "MojoProofTest.SymInfo";
     "MojoProofTest.SymLane";
     "MojoProofTest.SymLaunch";
+    "MojoProofTest.SymLifetime";
     "MojoProofTest.SymLoop";
     "MojoProofTest.SymLoopAlloca";
     "MojoProofTest.SymNaive";
     "MojoProofTest.SymPhi";
+    "MojoProofTest.SymPure";
     "MojoProofTest.SymRun";
     "MojoProofTest.SymSched";
     "MojoProofTest.SymSeg";
     "MojoProofTest.SymSegAlloca";
     "MojoProofTest.SymSelect";
     "MojoProofTest.SymStart";
+    "MojoProofTest.SymStatic";
+    "MojoProofTest.SymStops";
+    "MojoProofTest.SymTyped";
     "MojoProofTest.SymWait";
     "MojoProofTest.TensorCore";
     "MojoProofTest.TensorCoreGpu";
@@ -553,6 +568,7 @@ digraph modules {
   "MojoProof.Kernels.Apart" -> "MojoProof.Sym.Exec";
   "MojoProof.Kernels.Apart" -> "MojoProof.Sym.Kernel";
   "MojoProof.Kernels.Apart" -> "MojoProof.Sym.LaneFrame";
+  "MojoProof.Kernels.ApartKeys" -> "MojoProof.Kernels.Apart";
   "MojoProof.Kernels.Formats" -> "MojoProof.Kernels.Vadd";
   "MojoProof.Kernels.Formats" -> "MojoProof.Kernels.Vmul";
   "MojoProof.Kernels.Formats" -> "MojoProof.Kernels.Vsub";
@@ -561,6 +577,7 @@ digraph modules {
   "MojoProof.Kernels.SafeCmd" -> "MojoProof.Kernels.Apart";
   "MojoProof.Kernels.SafeCmd" -> "MojoProof.Kernels.Safe";
   "MojoProof.Kernels.SafeCmd" -> "MojoProof.Sym.KernelCmd";
+  "MojoProof.Kernels.SafeCmd" -> "MojoProof.Sym.Walk";
   "MojoProof.Kernels.Vadd" -> "MojoProof.Kernels";
   "MojoProof.Kernels.Vadd" -> "MojoProof.Sem.Elementwise";
   "MojoProof.Kernels.Vadd" -> "MojoProof.Sym.KernelCmd";
@@ -689,6 +706,11 @@ digraph modules {
   "MojoProof.Sem.SkelStep" -> "MojoProof.Sem.SkelExec";
   "MojoProof.Sem.Skeleton" -> "MojoProof.Sem.Rel";
   "MojoProof.Sem.Skeleton" -> "MojoProof.Sem.Schedule";
+  "MojoProof.Sem.Slots" -> "MojoProof.Sem.Bad";
+  "MojoProof.Sem.Slots" -> "MojoProof.Sem.SkelStep";
+  "MojoProof.Sem.Slots" -> "MojoProof.Sem.Writes";
+  "MojoProof.Sem.Slots" -> "MojoProof.Sym.Info";
+  "MojoProof.Sem.Slots" -> "MojoProof.Sym.LaneFrame";
   "MojoProof.Sem.Spec" -> "MojoProof.Sem.SigDef";
   "MojoProof.Sem.TensorCore" -> "MojoProof.Sem.Grid";
   "MojoProof.Sem.TensorCore" -> "MojoProof.Sem.Matmul";
@@ -718,6 +740,7 @@ digraph modules {
   "MojoProof.Sem.WarpDot" -> "MojoProof.Sem.Bfly";
   "MojoProof.Sem.WarpDot" -> "MojoProof.Sem.Matmul";
   "MojoProof.Sem.Writes" -> "MojoProof.Sem.Closed";
+  "MojoProof.Sym.ArgsOnly" -> "MojoProof.Sem.Thread";
   "MojoProof.Sym.Block" -> "MojoProof.Sym.Rel";
   "MojoProof.Sym.Bounds" -> "Lean";
   "MojoProof.Sym.Canon" -> "MojoProof.Sym.OblSeg";
@@ -833,11 +856,13 @@ digraph modules {
   "MojoProof.Sym.Slot" -> "MojoProof.Sym.OblPieces";
   "MojoProof.Sym.Start" -> "MojoProof.Sem.Grid";
   "MojoProof.Sym.StartShared" -> "MojoProof.Sym.Start";
-  "MojoProof.Sym.Term" -> "MojoProof.Sem.Thread";
+  "MojoProof.Sym.Term" -> "MojoProof.Sem.SigDef";
+  "MojoProof.Sym.Term" -> "MojoProof.Sym.ArgsOnly";
   "MojoProof.Sym.Vals" -> "MojoProof.Sym.Obl";
   "MojoProof.Sym.WaitAt" -> "MojoProof.Sym.WaitVia";
   "MojoProof.Sym.WaitVia" -> "MojoProof.Sym.OblSeg";
   "MojoProof.Sym.WaitVia" -> "MojoProof.Sym.SegTrace";
+  "MojoProof.Sym.Walk" -> "MojoProof.Sym.Kernel";
   "MojoProof.Sym.WarpRoute" -> "Mathlib.Tactic.IntervalCases";
   "MojoProof.Sym.WarpRoute" -> "MojoProof.Sym.Canon";
   "MojoProof.Sym.WarpRoute" -> "MojoProof.Sym.WaitVia";
@@ -856,6 +881,7 @@ digraph modules {
   "MojoProof.Tile.MatVec" -> "GPUProof.Spec.DecEq";
   "MojoProof.Tile.MatVec" -> "MojoProof.Sem.WarpDot";
   "MojoProof.Tile.MatVec" -> "MojoProof.Tile.Mat";
+  "MojoProof.Tile.Reobs" -> "MojoProof.Sym.SigKernel";
   "MojoProof.Tile.Words" -> "MojoProof.Sem.Grid";
   "MojoProof.Tile.Words" -> "MojoProof.Tile.MatVec";
   "MojoProof.Util.Modules" -> "Lean";
@@ -1008,6 +1034,11 @@ digraph modules {
   "MojoProofTest.GPUProof.ViewWords" -> "MojoProof.Sym.OblLemmas";
   "MojoProofTest.GPUProof.ViewWords" -> "MojoProofTest.GPUProof.View";
   "MojoProofTest.GPUProof.ViewWords" -> "MojoProofTest.GPUProof.ViewStride";
+  "MojoProofTest.GemvDet" -> "MojoProof.Kernels.ApartKeys";
+  "MojoProofTest.GemvDet" -> "MojoProof.Sem.Slots";
+  "MojoProofTest.GemvDet" -> "MojoProof.Tile.Reobs";
+  "MojoProofTest.GemvDet" -> "MojoProofTest.GemvObs";
+  "MojoProofTest.GemvDet" -> "MojoProofTest.GemvSound";
   "MojoProofTest.GemvEntry" -> "MojoProof.Sym.OblPieces";
   "MojoProofTest.GemvEntry" -> "MojoProofTest.SymLane";
   "MojoProofTest.GemvEntryRun" -> "MojoProof.Sym.SigKernel";
@@ -1208,6 +1239,12 @@ digraph modules {
   "MojoProofTest.NaiveThread" -> "MojoProofTest.NaiveRun";
   "MojoProofTest.NaiveThread" -> "MojoProofTest.SymNaive";
   "MojoProofTest.NaiveThread" -> "MojoProofTest.SymSelect";
+  "MojoProofTest.NaiveWalk" -> "MojoProofTest.Precond";
+  "MojoProofTest.NaiveWalk" -> "MojoProofTest.SweepSafe";
+  "MojoProofTest.NaiveWalk2" -> "MojoProofTest.KernelXY";
+  "MojoProofTest.NaiveWalk2" -> "MojoProofTest.NaiveWalk";
+  "MojoProofTest.NaiveWalkSep" -> "MojoProofTest.NaiveKernel";
+  "MojoProofTest.NaiveWalkSep" -> "MojoProofTest.NaiveWalk";
   "MojoProofTest.Nightly" -> "MojoProof.Kernels.Formats";
   "MojoProofTest.Nightly" -> "MojoProof.Sym.ContractOff";
   "MojoProofTest.Nightly" -> "MojoProofTest.Family";
@@ -1310,6 +1347,7 @@ digraph modules {
   "MojoProofTest.SweepSafe" -> "MojoProof.Kernels.SafeCmd";
   "MojoProofTest.SweepSafe" -> "MojoProofTest.Kernel";
   "MojoProofTest.SweepSafe" -> "MojoProofTest.SymNaive";
+  "MojoProofTest.SweepSafe" -> "MojoProofTest.SymSelect";
   "MojoProofTest.Sym" -> "MojoProof.Kernels.Vadd";
   "MojoProofTest.Sym" -> "MojoProof.Sym.Command";
   "MojoProofTest.SymAlloca" -> "MojoProof.Sym.SchedWait";
@@ -1347,6 +1385,7 @@ digraph modules {
   "MojoProofTest.SymGemvTail" -> "MojoProof.Sym.OblSeg";
   "MojoProofTest.SymGemvTail" -> "MojoProofTest.SymLane";
   "MojoProofTest.SymGemvTail" -> "MojoProofTest.SymSeg";
+  "MojoProofTest.SymGriddep" -> "MojoProofTest.SymLifetime";
   "MojoProofTest.SymInfo" -> "MojoProof.Kernels";
   "MojoProofTest.SymInfo" -> "MojoProof.Sym.Info";
   "MojoProofTest.SymInfo" -> "MojoProofTest.SymPhi";
@@ -1354,6 +1393,8 @@ digraph modules {
   "MojoProofTest.SymLane" -> "MojoProofTest.SymInfo";
   "MojoProofTest.SymLaunch" -> "MojoProof.Kernels.Vadd";
   "MojoProofTest.SymLaunch" -> "MojoProofTest.Start";
+  "MojoProofTest.SymLifetime" -> "MojoProof.Sem.Spec";
+  "MojoProofTest.SymLifetime" -> "MojoProof.Sym.Block";
   "MojoProofTest.SymLoop" -> "MojoProof.Sem.Index";
   "MojoProofTest.SymLoop" -> "MojoProof.Sym.Loop";
   "MojoProofTest.SymLoop" -> "MojoProofTest.SymPhi";
@@ -1362,6 +1403,7 @@ digraph modules {
   "MojoProofTest.SymNaive" -> "MojoProof.Sym.Info";
   "MojoProofTest.SymNaive" -> "MojoProofTest.SymContract";
   "MojoProofTest.SymPhi" -> "MojoProofTest.SymRun";
+  "MojoProofTest.SymPure" -> "MojoProofTest.SymGriddep";
   "MojoProofTest.SymRun" -> "MojoProof.Sym.PtrMem";
   "MojoProofTest.SymRun" -> "MojoProofTest.Labels";
   "MojoProofTest.SymRun" -> "MojoProofTest.Sym";
@@ -1380,6 +1422,10 @@ digraph modules {
   "MojoProofTest.SymSelect" -> "MojoProofTest.SymPhi";
   "MojoProofTest.SymStart" -> "MojoProof.Sym.Sched";
   "MojoProofTest.SymStart" -> "MojoProofTest.Confluence";
+  "MojoProofTest.SymStatic" -> "MojoProof.LLVM.Printer";
+  "MojoProofTest.SymStatic" -> "MojoProofTest.SymTyped";
+  "MojoProofTest.SymStops" -> "MojoProofTest.SymSeg";
+  "MojoProofTest.SymTyped" -> "MojoProofTest.SymPure";
   "MojoProofTest.SymWait" -> "MojoProof.Sym.SchedWait";
   "MojoProofTest.SymWait" -> "MojoProofTest.Confluence";
   "MojoProofTest.SymWait" -> "MojoProofTest.SymSeg";

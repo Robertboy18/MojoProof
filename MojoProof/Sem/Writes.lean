@@ -501,7 +501,7 @@ theorem Grid.start_owns {prog : Program} {fn : Func} {L : Launch} {args : List V
     {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) (c' : Nat → Ctx) : g.Owns c' :=
   fun n s hs => by
-    obtain ⟨-, _, _, ht, rfl⟩ := Grid.start_run h n s hs
+    obtain ⟨-, _, _, _, -, ht, rfl⟩ := Grid.start_run h n s hs
     exact fun f hf b hb => (Thread.start_allocas ht f hf b hb).elim
 
 /-- What a step writes, in every grid reachable from the start, for every program, kernel,

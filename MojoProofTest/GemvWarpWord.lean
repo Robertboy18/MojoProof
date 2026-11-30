@@ -262,7 +262,7 @@ theorem warp_row (w : Lanes) {bA bV : Nat} (h : w.Pre bA bV) (bits : Nat)
 grid are one-dimensional (`y` and `z` sizes 1), whose block's `x` size 32 divides and whose warps'
 rows cover the matrix's rows (`M ≤ L.block .x / 32 · L.grid .x`), argument values `p0`, `bA`,
 `bV` (pointers at offset 0), `M`, any `%4` and `K`, caller's memory `m` with no block from `next`
-on, address choice below `2 ^ 60` and oracle whose start gives `(g, c)`, with `grid_rows`' bounds
+on, address choice and oracle whose start gives `(g, c)`, with `grid_rows`' bounds
 and buffers, and every memory `m'` where each warp whose row `r : Fin M` is below `M` has its row
 word load as its lane 0's `word 0` (`Lanes.grid_run`'s and `Lanes.grid_run_inv`'s end memory):
 for every row `i < M`, the output word at row `i` of `m'` loads as a word that is row `i`'s
@@ -276,7 +276,7 @@ theorem rows_of_loads {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat
     (ha : args = [.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩, .ptr ⟨bV, 0⟩, .bits 32 (BitVec.ofNat 32 M), x4,
       .bits 32 (BitVec.ofNat 32 K)])
     (hL : L.Valid) (hx : 32 ∣ L.block .x) (hby : L.block .y = 1) (hbz : L.block .z = 1)
-    (hgy : L.grid .y = 1) (hgz : L.grid .z = 1) (hch : ∀ q, ch q < 2 ^ 60)
+    (hgy : L.grid .y = 1) (hgz : L.grid .z = 1)
     (hM : M < 2 ^ 31) (hK : K < 2 ^ 31) (hMK : M * K < 2 ^ 61)
     (hMx : M ≤ L.block .x / 32 * L.grid .x)
     {A : TorchLean.Tensor (Model FloatTy.float.fmt) [M, K]}
@@ -313,16 +313,46 @@ theorem rows_of_loads {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat
   have hri : i.val = GemvShfl.row (L.env (32 * i.val)) := by
     rw [row_eq hL hby hbz hgy hgz hlt]
     omega
-  have hpre := Lanes.Pre.of_warps hs ha hL h32 hch hM hK hMK hm hb0 hf0 hbA hbV hfA hfV hA hV
+  have hpre := Lanes.Pre.of_warps hs ha hL h32 hM hK hMK hm hb0 hf0 hbA hbV hfA hfV hA hV
     hk hri
   exact ⟨_, hl _ hk i hri, word_warpDot_nanEq _ hpre⟩
+
+-- `rows_of_loads`'s statement at f709d3c, from it: with the premise `hch` (the address choice below
+-- `2 ^ 60`), which it no longer takes.
+example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
+    {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
+    (hs : Grid.start gemv.prog gemv.fn_0 L args m ch oracle = .ok (g, c))
+    {M K p0 bA bV : Nat} {x4 : Val}
+    (ha : args = [.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩, .ptr ⟨bV, 0⟩, .bits 32 (BitVec.ofNat 32 M), x4,
+      .bits 32 (BitVec.ofNat 32 K)])
+    (hL : L.Valid) (hx : 32 ∣ L.block .x) (hby : L.block .y = 1) (hbz : L.block .z = 1)
+    (hgy : L.grid .y = 1) (hgz : L.grid .z = 1) (_hch : ∀ q, ch q < 2 ^ 60)
+    (hM : M < 2 ^ 31) (hK : K < 2 ^ 31) (hMK : M * K < 2 ^ 61)
+    (hMx : M ≤ L.block .x / 32 * L.grid .x)
+    {A : TorchLean.Tensor (Model FloatTy.float.fmt) [M, K]}
+    {v : TorchLean.Tensor (Model FloatTy.float.fmt) [K]} (hm : m.FreeAbove)
+    (hb0 : m.Buffer p0 (M * 4) 4 true) (hf0 : m.Fits gemv.prog.layout p0 (M * 4))
+    (hbA : m.Buffer bA (M * K * 4) 4 false) (hbV : m.Buffer bV (K * 4) 4 false)
+    (hfA : m.Fits gemv.prog.layout bA (M * K * 4)) (hfV : m.Fits gemv.prog.layout bV (K * 4))
+    (hA : m.Holds gemv.prog.layout bA (.fp .float) (Val.ofFloat .float)
+      (rowMajor gemv.prog.layout (.fp .float) 0) A)
+    (hV : m.Holds gemv.prog.layout bV (.fp .float) (Val.ofFloat .float)
+      (rowMajor gemv.prog.layout (.fp .float) 0) v) {m' : Mem}
+    (hl : ∀ k ∈ warps L g.threads.size, ∀ r : Fin M, r.val = GemvShfl.row (L.env k) →
+      m'.load gemv.prog.layout (c k).who 0 (.fp .float) ⟨p0, ((r.val * 4 : Nat) : Int)⟩
+        (some 4) = .ok (Val.ofFloat .float ((Lanes.ofStart L g c k M K p0 A v r).word 0))) :
+    ∀ i : Fin M, ∃ x, m'.load gemv.prog.layout (c (32 * i.val)).who 0 (.fp .float)
+        ⟨p0, ((i.val * 4 : Nat) : Int)⟩ (some 4) = .ok (Val.ofFloat .float x) ∧
+      NaNEq x (warpDot true (lo (Lanes.ofStart L g c (32 * i.val) M K p0 A v i) i)
+        (matVecPairs A v i)) :=
+  rows_of_loads hs ha hL hx hby hbz hgy hgz hM hK hMK hMx hm hb0 hf0 hbA hbV hfA hfV hA hV hl
 
 /-- **Every output row of the done grid is its row's `warpDot` up to NaNs**: gemv_kernel, for
 every valid launch `L` whose blocks and grid are one-dimensional (`y` and `z` sizes 1), whose
 block's `x` size 32 divides and whose warps' rows cover the matrix's rows
 (`M ≤ L.block .x / 32 · L.grid .x`), argument values `p0`, `bA`, `bV` (pointers at offset 0),
-`M`, any `%4` and `K`, caller's memory `m` with no block from `next` on, address choice below
-`2 ^ 60` and oracle whose start gives `(g, c)`: if `M`, `K` and `M K` are in range and `m` has
+`M`, any `%4` and `K`, caller's memory `m` with no block from `next` on, address choice
+and oracle whose start gives `(g, c)`: if `M`, `K` and `M K` are in range and `m` has
 the writable output buffer and the read-only matrix and vector buffers, which fit, the last two
 holding `A` and `v`, then the start's grid steps (`Grid.Step`) to a done grid (`GPUProof.Done`
 at `sig`) where, for every row `i < M`, the output word at row `i` loads as a word that is row
@@ -335,7 +365,7 @@ theorem grid_rows {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     (ha : args = [.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩, .ptr ⟨bV, 0⟩, .bits 32 (BitVec.ofNat 32 M), x4,
       .bits 32 (BitVec.ofNat 32 K)])
     (hL : L.Valid) (hx : 32 ∣ L.block .x) (hby : L.block .y = 1) (hbz : L.block .z = 1)
-    (hgy : L.grid .y = 1) (hgz : L.grid .z = 1) (hch : ∀ q, ch q < 2 ^ 60)
+    (hgy : L.grid .y = 1) (hgz : L.grid .z = 1)
     (hM : M < 2 ^ 31) (hK : K < 2 ^ 31) (hMK : M * K < 2 ^ 61)
     (hMx : M ≤ L.block .x / 32 * L.grid .x)
     {A : TorchLean.Tensor (Model FloatTy.float.fmt) [M, K]}
@@ -352,10 +382,38 @@ theorem grid_rows {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
           ⟨p0, ((i.val * 4 : Nat) : Int)⟩ (some 4) = .ok (Val.ofFloat .float x) ∧
         NaNEq x (warpDot true (lo (Lanes.ofStart L g c (32 * i.val) M K p0 A v i) i)
           (matVecPairs A v i)) := by
-  obtain ⟨z, hp, hd, hl⟩ := Lanes.grid_done hs ha hL hx hby hbz hgy hgz hch hM hK hMK hm hb0
+  obtain ⟨z, hp, hd, hl⟩ := Lanes.grid_done hs ha hL hx hby hbz hgy hgz hM hK hMK hm hb0
     hf0 hbA hbV hfA hfV hA hV
-  exact ⟨z, hp, hd, rows_of_loads hs ha hL hx hby hbz hgy hgz hch hM hK hMK hMx hm hb0 hf0 hbA hbV
+  exact ⟨z, hp, hd, rows_of_loads hs ha hL hx hby hbz hgy hgz hM hK hMK hMx hm hb0 hf0 hbA hbV
     hfA hfV hA hV hl⟩
+
+-- `grid_rows`'s statement at f709d3c, from it: with the premise `hch` (the address choice below
+-- `2 ^ 60`), which it no longer takes.
+example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
+    {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
+    (hs : Grid.start gemv.prog gemv.fn_0 L args m ch oracle = .ok (g, c))
+    {M K p0 bA bV : Nat} {x4 : Val}
+    (ha : args = [.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩, .ptr ⟨bV, 0⟩, .bits 32 (BitVec.ofNat 32 M), x4,
+      .bits 32 (BitVec.ofNat 32 K)])
+    (hL : L.Valid) (hx : 32 ∣ L.block .x) (hby : L.block .y = 1) (hbz : L.block .z = 1)
+    (hgy : L.grid .y = 1) (hgz : L.grid .z = 1) (_hch : ∀ q, ch q < 2 ^ 60)
+    (hM : M < 2 ^ 31) (hK : K < 2 ^ 31) (hMK : M * K < 2 ^ 61)
+    (hMx : M ≤ L.block .x / 32 * L.grid .x)
+    {A : TorchLean.Tensor (Model FloatTy.float.fmt) [M, K]}
+    {v : TorchLean.Tensor (Model FloatTy.float.fmt) [K]} (hm : m.FreeAbove)
+    (hb0 : m.Buffer p0 (M * 4) 4 true) (hf0 : m.Fits gemv.prog.layout p0 (M * 4))
+    (hbA : m.Buffer bA (M * K * 4) 4 false) (hbV : m.Buffer bV (K * 4) 4 false)
+    (hfA : m.Fits gemv.prog.layout bA (M * K * 4)) (hfV : m.Fits gemv.prog.layout bV (K * 4))
+    (hA : m.Holds gemv.prog.layout bA (.fp .float) (Val.ofFloat .float)
+      (rowMajor gemv.prog.layout (.fp .float) 0) A)
+    (hV : m.Holds gemv.prog.layout bV (.fp .float) (Val.ofFloat .float)
+      (rowMajor gemv.prog.layout (.fp .float) 0) v) :
+    ∃ z, (∃ i, GPUProof.Path (Grid.Step L c) i g z) ∧ GPUProof.Done sig (z, L, c) ∧
+      ∀ i : Fin M, ∃ x, z.mem.load gemv.prog.layout (c (32 * i.val)).who 0 (.fp .float)
+          ⟨p0, ((i.val * 4 : Nat) : Int)⟩ (some 4) = .ok (Val.ofFloat .float x) ∧
+        NaNEq x (warpDot true (lo (Lanes.ofStart L g c (32 * i.val) M K p0 A v i) i)
+          (matVecPairs A v i)) :=
+  grid_rows hs ha hL hx hby hbz hgy hgz hM hK hMK hMx hm hb0 hf0 hbA hbV hfA hfV hA hV
 
 /-- Test: `word_warpDot_nanEq` at one block of 32 threads, `M = 1`, `K = 4`, row 0
 (`MojoProofTest.GemvWarpRun.w0`, `w0_pre`): lane 0's word and row 0's `warpDot` are the same word
@@ -366,10 +424,10 @@ example : NaNEq (total (w0.c w0.k) (w0.n 0) (w0.x 0) (w0.acc 0 16) (w0.acc 1 8) 
 
 /-- Test: `grid_rows` at one block of 64 threads (`launch2 1 1 64 1`), `M = 2`, `K = 4`, the
 output at block 3, the matrix `A24` and vector `GemvThread.v3` at blocks 1 and 2 of `n3`
-(MojoProofTest/GemvWarpRun.lean), any `%4` and every address choice below `2 ^ 60` and oracle
+(MojoProofTest/GemvWarpRun.lean), any `%4` and every address choice and oracle
 whose start gives `(g, c)`: the start's grid steps to a done grid where rows 0 and 1 of the
 output are their rows' `warpDot` up to NaNs. -/
-example {ch : Nat → Nat} (hch : ∀ q, ch q < 2 ^ 60) {oracle : Nat → Nat → Nat} {g : Grid}
+example {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
     {c : Nat → Ctx} {x4 : Val}
     (hs : Grid.start gemv.prog gemv.fn_0 (launch2 1 1 64 1) [.ptr ⟨3, 0⟩, .ptr ⟨1, 0⟩,
       .ptr ⟨2, 0⟩, .bits 32 (BitVec.ofNat 32 2), x4, .bits 32 (BitVec.ofNat 32 4)] n3 ch oracle =
@@ -381,16 +439,16 @@ example {ch : Nat → Nat} (hch : ∀ q, ch q < 2 ^ 60) {oracle : Nat → Nat �
         NaNEq x (warpDot true
           (lo (Lanes.ofStart (launch2 1 1 64 1) g c (32 * i.val) 2 4 3 A24 GemvThread.v3 i) i)
           (matVecPairs A24 GemvThread.v3 i)) :=
-  grid_rows hs rfl (launch2_valid (by decide)) (by decide) rfl rfl rfl rfl hch (by decide)
+  grid_rows hs rfl (launch2_valid (by decide)) (by decide) rfl rfl rfl rfl (by decide)
     (by decide) (by decide) (by decide) (n3_caller.closed 0).above w64_pre.hb0 w64_pre.hf0
     w64_pre.hbA w64_pre.hbV w64_pre.hfA w64_pre.hfV w64_pre.hA w64_pre.hV
 
 /-- Test: `grid_rows` at one block of 64 threads (`launch2 1 1 64 1`), `M = 1`, `K = 4`, the
 output at block 3, the matrix `GemvThread.A3` and vector `GemvThread.v3` at blocks 1 and 2 of
-`GemvThread.m3`, any `%4` and every address choice below `2 ^ 60` and oracle whose start gives
+`GemvThread.m3`, any `%4` and every address choice and oracle whose start gives
 `(g, c)`: the second warp's row 1 is `M`, and the start's grid steps to a done grid where row 0
 of the output is its row's `warpDot` up to NaNs. -/
-example {ch : Nat → Nat} (hch : ∀ q, ch q < 2 ^ 60) {oracle : Nat → Nat → Nat} {g : Grid}
+example {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
     {c : Nat → Ctx} {x4 : Val}
     (hs : Grid.start gemv.prog gemv.fn_0 (launch2 1 1 64 1) [.ptr ⟨3, 0⟩, .ptr ⟨1, 0⟩,
       .ptr ⟨2, 0⟩, .bits 32 (BitVec.ofNat 32 1), x4, .bits 32 (BitVec.ofNat 32 4)]
@@ -401,7 +459,7 @@ example {ch : Nat → Nat} (hch : ∀ q, ch q < 2 ^ 60) {oracle : Nat → Nat �
           ⟨3, ((i.val * 4 : Nat) : Int)⟩ (some 4) = .ok (Val.ofFloat .float x) ∧
         NaNEq x (warpDot true (lo (Lanes.ofStart (launch2 1 1 64 1) g c (32 * i.val) 1 4 3
           GemvThread.A3 GemvThread.v3 i) i) (matVecPairs GemvThread.A3 GemvThread.v3 i)) :=
-  grid_rows hs rfl (launch2_valid (by decide)) (by decide) rfl rfl rfl rfl hch (by decide)
+  grid_rows hs rfl (launch2_valid (by decide)) (by decide) rfl rfl rfl rfl (by decide)
     (by decide) (by decide) (by decide) (GemvThread.m3_caller.closed 0).above w0_pre.hb0
     w0_pre.hf0 w0_pre.hbA w0_pre.hbV w0_pre.hfA w0_pre.hfV w0_pre.hA w0_pre.hV
 

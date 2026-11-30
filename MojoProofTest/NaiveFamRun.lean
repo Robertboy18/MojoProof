@@ -556,8 +556,7 @@ theorem startsF (sA sB sC : Nat) (L : Launch) (bC bA bB m n K : Nat) {mem : Mem}
       mem ch oracle = .ok (g, c) := by
   refine Sym.Grid.start_ok ch oracle rfl rfl hC
     (fun g hg => by rw [show (prog sA sB sC).module.globals.toList = [] from rfl] at hg; cases hg)
-    (fun p v hpv t ht => ?_) (fun p v hpv hnb m' => ?_) (of_decide_eq_true (by kernel_rfl))
-    (by kernel_rfl)
+    (fun p v hpv t ht => ?_) (fun p v hpv hnb m' => ?_) (by kernel_rfl)
   all_goals
     change (p, v) ∈ naive.fn_0.params.zip _ at hpv
     simp only [Mat.args, SymPhi.naive.fn_0, List.zip_cons_cons, List.zip_nil_left,

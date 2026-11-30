@@ -83,8 +83,8 @@ def body : Array Stmt :=
 
 /-- The kernel `@k`: `body`, then `ret void`. -/
 def kern : Func :=
-  { linkage := [], cconv := none, retAttrs := [], ret := .void, name := "k", params := [],
-    group := none, names := #["entry"], blocks := #[⟨0, body, .ret none⟩] }
+  { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "k",
+    params := [], group := none, names := #["entry"], blocks := #[⟨0, body, .ret none⟩] }
 
 /-- The module of `kern` and the three intrinsics, with attribute group 0 `convergent`. -/
 def md : Module :=

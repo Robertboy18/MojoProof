@@ -54,7 +54,7 @@ theorem entry_nodes :
     entry.regs.lookup (idx "16") = some (.node 9) ∧
     entry.nodes[9]? = some (.minmax true true (.node 8) (.int 64 0)) ∧
     entry.regs.lookup (idx "43") = some (.node 36) ∧
-    entry.nodes[36]? = some (.select 1 (.node 34) (.int 1 1) (.node 35)) ∧
+    entry.nodes[36]? = some (.select (.int 1) (.node 34) (.int 1 1) (.node 35)) ∧
     entry.exit = .cond (.node 36) naive.fn_0.b_1.label naive.fn_0.b_2.label := by
   decide +kernel
 
@@ -73,7 +73,8 @@ theorem entry_twins :
       { entry with nodes := entry.nodes.set 9 (.minmax true false (.node 8) (.int 64 0)) } =
         false ∧
     covers naive.prog naive.fn_0 naive.fn_0.b_0.label 0 entry.obls
-      { entry with nodes := entry.nodes.set 36 (.select 1 (.node 34) (.node 35) (.int 1 1)) } =
+      { entry with
+        nodes := entry.nodes.set 36 (.select (.int 1) (.node 34) (.node 35) (.int 1 1)) } =
         false := by
   decide +kernel
 

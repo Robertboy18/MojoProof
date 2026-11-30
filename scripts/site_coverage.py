@@ -3,9 +3,9 @@
 The kernels are the ones roadmap/kernels/universe.tsv lists (scripts/kernel_universe.py universe, from Modular's
 repository at a pinned commit). A kernel has a proved specialization when a theorem of roadmap/llvm-ir/programs.tsv
 (scripts/L3Programs.lean: each theorem concluding `Kernel.Sound`, with the corpus file its program is bound to by its
-term and the function its term launches) of kind `correct` at that program and function (roadmap/llvm-ir/kinds.tsv of
-the same tree, joined on the theorem, the program and the entry; none when the table is present but has no row) is
-about a file compiled from it and launches the file's kernel
+term and the function its term launches) of kind `correct` with a witness (not `-`) at that program and function
+(roadmap/llvm-ir/kinds.tsv of the same tree, joined on the theorem, the program and the entry; none when the table is
+present but has no row) is about a file compiled from it and launches the file's kernel
 (`kernel_universe.proved_functions`, through the file's manifest row); the page names
 those files and their digests, and the revision they were compiled from, which need not be the universe's. A
 kernel card's level is shown next to it but does not decide the count. Other kernels are on the roadmap when a card's
@@ -15,7 +15,8 @@ Nothing is claimed about a function's other specializations or about its source 
 The progress figure reads roadmap/kernels/proved.tsv and roadmap/kernels/theorems.tsv (scripts/kernel_universe.py
 history) and adds the current tree's proved kernels and theorem counts (`kernel_universe.count_theorems`: the
 `theorem` and `lemma` declarations in the source, not the theorems commands generate), so it is never older than the
-site.
+site. Each day is counted by its own tables: a day whose kinds table has no witness column (every day before
+2026-11-29) counts a `correct` theorem with no witness.
 
 Like the home page's figures, these are inline SVG coloured by the stylesheet, with no JavaScript: marks are links,
 hover is CSS, tooltips are SVG titles, and the page's filters are radio buttons read by CSS `:has()`.
@@ -407,7 +408,11 @@ def coverage_page(site) -> str:
 {s["none"]} are not started.</p>
 <p>A proved specialization is a kernel theorem (<code>Kernel.Sound</code>) about one compiled program of the
 function: the IR of one choice of its element types and parameters, compiled from Modular's source at the revision
-the corpus records ({revs_text}), {same}. The list below names each such file and its digest. It
+the corpus records ({revs_text}), {same}. Its relation determines the kernel's declared output tensor from the
+inputs (every cell its interface names, at every active element: below the count where the kernel has one, and
+inside the launch), and it has a witness: a closed theorem Lean checked that applies it at one launch, arguments,
+memory and choice, so its premises and its admission are not vacuous. The list below names each such file and its
+digest. It
 says nothing about the function's other specializations, or about its source at another revision. The theorem says
 that every valid launch of the shape it states, at every choice of addresses and of the oracle that the theorem
 admits, is memory safe, race free and deadlock free, terminates, and meets its spec, and that the runs that finish
@@ -427,7 +432,9 @@ built.</figcaption>
 {progress_svg(site, "cov2")}
 <figcaption><span class="fig">Figure 2.</span> Progress over time. (a) Modular's kernels with a proved
 specialization, by day, from the table of theorem programs at the last commit of each day, which exists from
-{esc(lv_start)} (MojoProof's own corpus kernels are not counted).
+{esc(lv_start)} (MojoProof's own corpus kernels are not counted). Each day is counted by the rules of its own
+tables: on the days before 2026-11-29 the kinds table had no witness column, and a theorem of kind
+<code>correct</code> counted with no witness.
 (b) The <code>theorem</code> and <code>lemma</code> declarations in the source of the library and of the kernel and
 test programs at the last commit of each day, outside comments, strings and quoted templates. Lean checks each of
 them (the build allows no <code>sorry</code>); the theorems that commands such as <code>mojo_kernel</code> generate

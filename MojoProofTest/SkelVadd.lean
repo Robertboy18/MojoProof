@@ -255,7 +255,7 @@ theorem skel_vadd {m₂ : Mem} (hm : mem5.SkelEq (payV · = true) m₂) :
     Kernel.Sound Kernels.vadd.prog Kernels.vadd.fn_0 .one
       (Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) m₂ (fun ch _ => ch = ch₀)
       (fun m => some m.blocks) (fun _ => True) :=
-  Kernel.skel_sound (lab := labV) pre5.closed.bytesIn vadd_ok rfl
+  Kernel.skel_sound (lab := labV) pre5.closed.bytesIn vadd_ok
     (fun ch h => by
       subst h
       obtain ⟨g, c, z, hs, hM, hr, hd, hb, -⟩ := vaddOk

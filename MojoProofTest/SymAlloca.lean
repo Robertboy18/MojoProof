@@ -90,8 +90,8 @@ def allocStmt (i : Nat) : Stmt :=
 /-- The kernel `@k` of `n` `alloca`s (`allocStmt 0` to `allocStmt (n - 1)`), then `ret void`, in
 block 0. -/
 def allocK (n : Nat) : Func :=
-  { linkage := [], cconv := none, retAttrs := [], ret := .void, name := "k", params := [],
-    group := none, names := #["entry"],
+  { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "k",
+    params := [], group := none, names := #["entry"],
     blocks := #[⟨0, (List.range n).toArray.map allocStmt, .ret none⟩] }
 
 /-- The program of `allocK n` alone, with the default data layout. -/
@@ -224,8 +224,9 @@ def readStmts : List Stmt :=
 
 /-- The kernel `@k` of `readStmts`, then `ret void`, in block 0. -/
 def readK : Func :=
-  { linkage := [], cconv := none, retAttrs := [], ret := .void, name := "k", params := [],
-    group := none, names := #["entry"], blocks := #[⟨0, readStmts.toArray, .ret none⟩] }
+  { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "k",
+    params := [], group := none, names := #["entry"],
+    blocks := #[⟨0, readStmts.toArray, .ret none⟩] }
 
 /-- The program of `readK` alone, with the default data layout. -/
 def readP : Program :=

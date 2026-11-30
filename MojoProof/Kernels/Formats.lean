@@ -11,9 +11,10 @@ MojoProof/Kernels/Vmul.lean, MojoProof/Kernels/Vsub.lean) at every float format 
 kernel's Float32 program retyped at `t` (`Program.retype t`, MojoProof/Sym/Formats.lean). This
 module has:
 
-* `vadd.startsOf`: every kernel with `vector_addition`'s layout and parameters, no globals and a
-  first block, whose check passes, starts on `vadd.args` at every launch that passes its launch
-  check (`Func.checkLaunch`);
+* `vadd.startsOf`: every kernel with `vector_addition`'s layout and parameters and no globals,
+  the module's ptx_kernel definition of its name, whose check passes, starts on `vadd.args` at
+  every launch that passes its launch check (`Func.checkLaunch`);
+* `Program.entry_retype`: retyping a program keeps its ptx_kernel definitions, retyped;
 * `vadd.sound_retype`: the kernel theorem at `t` of every such kernel retyped at `t`, from the
   path checker at `t` and each thread's `Ret` at `t` (`Map2.Step`). It is `Kernel.sound_map2`
   (MojoProof/Sym/Kernel.lean) at `vadd.startsOf`;
@@ -37,21 +38,22 @@ open MojoProof.LLVM MojoProof.Sem MojoProof.Sym TorchLean FloatLib.Floats.Format
 
 unseal Array.anyM.loop in
 /-- Every kernel `F` of a program `P` with `vector_addition`'s layout, no globals, `vadd.fn_0`'s
-parameters and a first block, whose check passes (`Func.check`), starts on `vadd.args` for every
+parameters, the module's `ptx_kernel` definition of its name (`Program.entry`), whose check passes
+(`Func.check`), starts on `vadd.args` for every
 launch that passes its launch check (`Func.checkLaunch`: within `F`'s launch limits, if it has
 any), block numbers, count, memory closed for them (`Mem.Closed`), address choice and oracle
 (`Sym.Grid.start_ok`). The three elementwise kernels at every float format (`Program.retype`,
 MojoProof/Sym/Formats.lean) are such kernels, with no launch limit. -/
 theorem vadd.startsOf {P : Program} {F : Func} (hf : F.check P.module = .ok ())
     (hl : P.layout = vadd.prog.layout) (hg : P.module.globals.toList = [])
-    (hp : F.params = vadd.fn_0.params) (hb : 0 < F.blocks.size) (L : Launch) (a b out : Nat)
+    (hp : F.params = vadd.fn_0.params) (hfn : P.entry F.name = some F) (L : Launch) (a b out : Nat)
     (n : BitVec 32) (hk : F.checkLaunch P.module L.block (vadd.args a b out n).length = .ok ())
     {m : Mem} (hC : m.Closed (vadd.args a b out n)) (ch : Nat → Nat)
     (oracle : Nat → Nat → Nat) :
     ∃ g c, Sem.Grid.start P F L (vadd.args a b out n) m ch oracle = .ok (g, c) := by
   refine Sym.Grid.start_ok ch oracle hf hk hC (fun g hg' => by rw [hg] at hg'; cases hg')
-    (fun p v hpv t ht => ?_) (fun p v hpv hnb m' => ?_) hb
-    (by unfold Func.byvalPlaced; rw [hp, hl]; rfl)
+    (fun p v hpv t ht => ?_) (fun p v hpv hnb m' => ?_)
+    (by unfold Func.byvalPlaced; rw [hp, hl]; rfl) hfn (by rw [hl, hg]; rfl)
   all_goals
     rw [hl]
     rw [hp] at hpv
@@ -65,9 +67,22 @@ theorem vadd.startsOf {P : Program} {F : Func} (hf : F.check P.module = .ok ())
     | (simp at ht; done)
     | (simp at ht; subst ht; rfl)
 
+/-- Retyping keeps the entries: for every program `P`, format `t` and name `n`, the `ptx_kernel`
+definition `n` of `P.retype t` is `P`'s retyped under `P`'s layout (`Program.entry`). -/
+theorem _root_.MojoProof.LLVM.Program.entry_retype (P : Program) (t : LLVM.FloatTy) (n : String) :
+    (P.retype t).entry n = (P.entry n).map (·.retype P.layout t) := by
+  have hb : ∀ f : Func, (f.retype P.layout t).blocks.isEmpty = f.blocks.isEmpty := fun f => by
+    rw [← Array.isEmpty_toList, ← Array.isEmpty_toList]
+    exact List.isEmpty_map
+  have hn : ∀ f : Func, (f.retype P.layout t).name = f.name := fun _ => rfl
+  have hc : ∀ f : Func, (f.retype P.layout t).cconv = f.cconv := fun _ => rfl
+  simp only [Program.entry, Program.retype, List.find?_map, Option.filter_map, Function.comp_def,
+    hn, hc, hb]
+
 /-- **The kernel theorem at float format `t` of every kernel with `vector_addition`'s layout and
 parameters.** For every program `P` with `vector_addition`'s layout and no globals, kernel `F`
-with `vadd.fn_0`'s parameters and a first block whose check at `t` passes, paths `paths` that the
+with `vadd.fn_0`'s parameters, the module's `ptx_kernel` definition of its name (`Program.entry`,
+by `rfl` at a concrete module, its default), whose check at `t` passes, paths `paths` that the
 path checker at `t` accepts from the entry (`coversEntry`), launch `L` that passes the retyped
 kernel's launch check (`Func.checkLaunch`), caller's memory of
 `Map2.Pre` at `t`, oracle `ω` and bytes `bs`: if every thread takes one of the paths at `t` to
@@ -80,7 +95,6 @@ theorem vadd.sound_retype {P : Program} {F : Func}
     (hl : P.layout = vadd.prog.layout)
     (hf : (F.retype P.layout t).check (P.retype t).module = .ok ())
     (hg : P.module.globals.toList = []) (hp : F.params = vadd.fn_0.params)
-    (hb : 0 < F.blocks.size)
     (hc : coversEntry (P.retype t) (F.retype P.layout t) (Paths.retype t paths) = true)
     {L : Launch} {al a b out n N : Nat} {x y : Tensor (Model t.fmt) [N]} {m : Mem}
     (hk : (F.retype P.layout t).checkLaunch (P.retype t).module L.block
@@ -89,13 +103,15 @@ theorem vadd.sound_retype {P : Program} {F : Func}
     {ω : Nat → Nat → Nat} {bs : Nat → Option (List MemByte)}
     (H : Map2.Step (P.retype t) (F.retype P.layout t) L (Paths.retype t paths) vadd.argTy 8
       vadd.argTail (.fp t) (Val.ofFloat t) al a b out n x y ω (P.layout.size (.fp t))
-      (fun i => P.layout.size (.fp t) * i) bs) :
+      (fun i => P.layout.size (.fp t) * i) bs) (hfn : P.entry F.name = some F := by rfl) :
     Kernel.Sound (P.retype t) (F.retype P.layout t) L
       (vadd.args a b out (BitVec.ofNat 32 n)) m (fun _ ω' => ω' = ω) (fun m => some m.blocks)
       (Elem.Out m out (fun i => P.layout.size (.fp t) * i) bs
         (volume L.grid * volume L.block)) := by
   have hl' : (P.retype t).layout = vadd.prog.layout := hl
-  have hb' : 0 < (F.retype P.layout t).blocks.size := by simpa [Func.retype] using hb
+  have hfn' : (P.retype t).entry (F.retype P.layout t).name = some (F.retype P.layout t) := by
+    rw [Program.entry_retype]
+    exact congrArg (Option.map _) hfn
   exact Kernel.sound_map2 (prog := P.retype t) (fn := F.retype P.layout t)
     (paths := Paths.retype t paths) hc hp ⟨rfl, rfl, rfl, rfl⟩ (T := vadd.argTy)
     ⟨rfl, rfl, rfl, rfl⟩
@@ -104,8 +120,8 @@ theorem vadd.sound_retype {P : Program} {F : Func}
       exact Layout.Codec.ptrArg vadd.prog.layout 0 (by decide +kernel) (by decide +kernel) rfl rfl
         rfl)
     (al' := 8) ⟨by rw [hl']; decide, by rw [hl']; decide⟩ hP (fun _ => rfl)
-    (fun ch => vadd.startsOf (P := P.retype t) (F := F.retype P.layout t) hf hl' hg hp hb' L a b
-      out _ hk hP.closed ch ω) (apart_mul _) H
+    (fun ch => vadd.startsOf (P := P.retype t) (F := F.retype P.layout t) hf hl' hg hp hfn' L a b
+      out _ hk hP.closed ch ω) (apart_mul _) H hfn'
 
 /-- `mojo_map2_step`: closes a goal `Map2.Step` (MojoProof/Sym/Formats.lean) for one kernel at
 one format by mojo_ret. It finds its facts by type, whatever their names: a hypothesis
@@ -186,7 +202,7 @@ theorem vadd.family (t : LLVM.FloatTy) {L : Launch} (hL : L.Valid)
         (Elem.map2 vadd.prog.layout t Model.add (fun k => ω k (Nat.pair 23 0) / 3) x y n)
         (volume L.grid * volume L.block)) := by
   refine vadd.sound_retype (P := vadd.prog) (F := vadd.fn_0) (paths := vadd.paths) t rfl
-    (by cases t <;> rfl) rfl rfl (Nat.succ_pos _) (by cases t <;> decide +kernel)
+    (by cases t <;> rfl) rfl rfl (by cases t <;> decide +kernel)
     (by cases t <;> rfl) hP ?_
   cases t
   · exact vadd.step_half hL hg hb hal hP ω
@@ -250,7 +266,7 @@ theorem vmul.family (t : LLVM.FloatTy) {L : Launch} (hL : L.Valid)
         (Elem.map2 vmul.prog.layout t Model.mul (fun k => ω k (Nat.pair 23 0) / 3) x y n)
         (volume L.grid * volume L.block)) := by
   refine vadd.sound_retype (P := vmul.prog) (F := vmul.fn_0) (paths := vmul.paths) t rfl
-    (by cases t <;> rfl) rfl rfl (Nat.succ_pos _) (by cases t <;> decide +kernel)
+    (by cases t <;> rfl) rfl rfl (by cases t <;> decide +kernel)
     (by cases t <;> rfl) hP ?_
   cases t
   · exact vmul.step_half hL hg hb hal hP ω
@@ -314,7 +330,7 @@ theorem vsub.family (t : LLVM.FloatTy) {L : Launch} (hL : L.Valid)
         (Elem.map2 vsub.prog.layout t Model.sub (fun k => ω k (Nat.pair 23 0) / 3) x y n)
         (volume L.grid * volume L.block)) := by
   refine vadd.sound_retype (P := vsub.prog) (F := vsub.fn_0) (paths := vsub.paths) t rfl
-    (by cases t <;> rfl) rfl rfl (Nat.succ_pos _) (by cases t <;> decide +kernel)
+    (by cases t <;> rfl) rfl rfl (by cases t <;> decide +kernel)
     (by cases t <;> rfl) hP ?_
   cases t
   · exact vsub.step_half hL hg hb hal hP ω

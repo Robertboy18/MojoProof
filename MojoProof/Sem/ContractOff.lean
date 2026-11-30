@@ -31,11 +31,12 @@ removed and `P`'s layout and intrinsics:
   (`Grid.FbinOracle`)" is a lockstep bisimulation, hence `Grid.Sound.contractOff`;
 - `Grid.start_contractOff`: the start of `fn.contractOff` in `Q` under `ω` is the start of `fn`
   in `P` under the rows `neverFuse (ω n)`, mapped;
-- `Grid.start_ctxOff`: for `P` and a kernel of the fragment (`Func.fbinOracle`), the two starts
-  are related by the lockstep relation, with context families related by `CtxOff`;
-- `Kernel.Sound.contractOff`: for `P` of the fragment (`Program.fbinOracle`) and a kernel of the
-  fragment, `Kernel.Sound` of `fn` in `P` gives `Kernel.Sound` of `fn.contractOff` in `Q` for
-  every oracle family whose never-fusing rows are admitted;
+- `Grid.start_ctxOff`: for `P` of the fragment (`Program.fbinOracle`, which the kernel the start
+  runs is a function of, `Grid.start_fbinOracle`), the two starts are related by the lockstep
+  relation, with context families related by `CtxOff`;
+- `Kernel.Sound.contractOff`: for `P` of the fragment, `Kernel.Sound` of `fn` in `P` gives
+  `Kernel.Sound` of `fn.contractOff` in `Q` for every oracle family whose never-fusing rows are
+  admitted;
 - `Kernel.Sound.contractOff_iff`: the converse, `fn.contractOff` in `Q` is sound for an
   admissibility exactly when `fn` in `P` is sound at the never-fusing rows of the families it
   admits.
@@ -150,7 +151,7 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_allocaReg (fn : Func) (r : Nat) :
 theorem _root_.MojoProof.LLVM.Func.contractOff_lifetimeOk (fn : Func) :
     fn.contractOff.lifetimeOk = fn.lifetimeOk := by
   unfold Func.lifetimeOk
-  simp only [Func.contractOff_allocaReg]
+  rw [show fn.contractOff.allocaReg = fn.allocaReg from funext (Func.contractOff_allocaReg fn)]
   simp only [Func.contractOff, LLVM.Block.contractOff, List.all_map, Function.comp_def,
     Stmt.contractOff]
   congr 1; funext b; congr 1; funext st
@@ -167,6 +168,18 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_gepsOk (fn : Func) :
   simp only [Func.gepsOk, Func.contractOff, LLVM.Block.contractOff, List.toList_toArray,
     List.all_map, Function.comp_def, Stmt.contractOff, Inst.contractOff_operands,
     Inst.contractOff_gepOk]
+
+/-- The flags removed keep an instruction's static check (`Inst.staticBad`): a float binary
+operation gives `none` with its flags and without them, and every other instruction is kept. -/
+theorem _root_.MojoProof.LLVM.Inst.contractOff_staticBad (i : Inst) :
+    i.contractOff.staticBad = i.staticBad := by
+  cases i <;> rfl
+
+/-- The flags removed keep a function's static check (`Func.staticBad`). -/
+theorem _root_.MojoProof.LLVM.Func.contractOff_staticBad (fn : Func) :
+    fn.contractOff.staticBad = fn.staticBad := by
+  simp only [Func.staticBad, Func.contractOff, LLVM.Block.contractOff, List.toList_toArray,
+    List.findSome?_map, Function.comp_def, Stmt.contractOff, Inst.contractOff_staticBad]
 
 /-- The flags removed keep whether a module's functions give different targets. -/
 theorem _root_.MojoProof.LLVM.Module.contractOff_cpuMixed (md : LLVM.Module) :
@@ -209,7 +222,7 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_check (md : LLVM.Module) (fn : Fu
     rfl
   unfold Func.check
   rw [Func.contractOff_isEmpty, Func.contractOff_lifetimeOk, Func.contractOff_gepsOk,
-    LLVM.Module.contractOff_cpuMixed, Func.contractOff_griddepBad, hd]
+    Func.contractOff_staticBad, LLVM.Module.contractOff_cpuMixed, Func.contractOff_griddepBad, hd]
   rfl
 
 /-- The flags removed keep a statement's metadata check. -/
@@ -536,8 +549,8 @@ theorem exec_contractOff {c : Ctx} {Q : Program} (hQ : Q.module = c.prog.module.
     refine exec_contractOff_cast hl o s ch k f res ?_ tv ty md
     revert hst
     cases op <;> simp [LLVM.Stmt.fbinOracle]
-  rcases inst with _ | _ | ⟨_, ⟨_, _⟩⟩ | _ | _ | ⟨_, ⟨_, _⟩, _⟩ | ⟨⟨_, _⟩, ⟨_, _⟩, ⟨_, _⟩⟩ | _ | _ |
-    ⟨_, _, ⟨(_ | _ | _ | _ | _ | _ | _ | _ | _), _⟩, _⟩ |
+  rcases inst with _ | _ | ⟨_, ⟨_, _⟩⟩ | _ | _ | ⟨_, ⟨_, _⟩, _⟩ | ⟨_, ⟨_, _⟩, ⟨_, _⟩, ⟨_, _⟩⟩ |
+    _ | _ | ⟨_, _, ⟨(_ | _ | _ | _ | _ | _ | _ | _ | _), _⟩, _⟩ |
     ⟨_, ⟨_, _⟩, ⟨(_ | _ | _ | _ | _ | _ | _ | _ | _), _⟩, _⟩ |
     ⟨_, _, ⟨(_ | _ | _ | _ | _ | _ | _ | _ | _), _⟩, _⟩ | ⟨⟨_, _⟩, _⟩ | ⟨⟨_, _⟩, ⟨_, _⟩, _⟩ |
     ⟨⟨_, _⟩, _⟩ | ⟨⟨_, _⟩, _, _⟩ | ⟨⟨_, _⟩, _, _⟩ | ⟨_, _, (_ | _), _⟩ |
@@ -1247,6 +1260,16 @@ theorem Grid.Sound.contractOff {P Q : Program} {ω : Nat → Nat → Nat} {c c' 
 
 /-! ### The start -/
 
+/-- The flags removed keep the kernel a name gives: for every programs `P` and `Q` with the module
+of `P.contractOff` and name `n`, `Q`'s `ptx_kernel` definition named `n` is `P`'s with the flags
+removed (`Program.entry`). -/
+theorem _root_.MojoProof.LLVM.Program.entry_contractOff {P Q : Program}
+    (hQ : Q.module = P.module.contractOff) (n : String) :
+    Q.entry n = (P.entry n).map Func.contractOff := by
+  have hc : ∀ f : Func, f.contractOff.cconv = f.cconv := fun _ => rfl
+  simp only [Program.entry, hQ, LLVM.Module.contractOff_funcs, Array.toList_map, List.find?_map,
+    Option.filter_map, Function.comp_def, Func.contractOff_name, hc, Func.contractOff_isEmpty]
+
 /-- The flags removed keep a kernel's start: for every kernel `fn` and arguments `args`, the
 thread at the start of `fn.contractOff` is the thread at the start of `fn` mapped by
 `Thread.contractOff` (or both fail, with the same fault). -/
@@ -1269,8 +1292,13 @@ theorem Grid.start_contractOff {P Q : Program} (hQ : Q.module = P.module.contrac
       (Grid.start P fn L args m ch fun n => neverFuse (ω n))
       (Grid.start Q fn.contractOff L args m ch ω) := by
   unfold Grid.start
-  dsimp only
+  rw [Program.entry_contractOff hQ, show fn.contractOff.name = fn.name from rfl]
+  cases P.entry fn.name
+  · exact .error _
+  rename_i fn
+  dsimp only [Option.map]
   rw [hQ, hl, Func.contractOff_check]
+  refine Except.Rel.bind_eq _ fun _ _ => ?_
   refine Except.Rel.bind_eq _ fun _ _ => ?_
   refine Except.Rel.bind_eq _ fun _ _ => ?_
   refine Except.Rel.bind_eq _ fun _ _ => ?_
@@ -1295,21 +1323,24 @@ theorem Grid.start_contractOff {P Q : Program} (hQ : Q.module = P.module.contrac
   subst hxy
   exact .ok ⟨rfl, fun _ => rfl⟩
 
-/-- The start grid of a kernel of the fragment meets `Grid.FbinOracle`: its threads run the
-kernel's entry frame alone. -/
+/-- The start grid of a program of the fragment meets `Grid.FbinOracle`: its threads run the
+entry frame of a function of the module alone (`Grid.start_run`, `Program.entry_find`). -/
 theorem Grid.start_fbinOracle {prog : Program} {fn : Func} {L : Launch} {args : List Val}
     {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
-    (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) (hfn : fn.fbinOracle = true) :
+    (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) (hP : prog.fbinOracle = true) :
     g.FbinOracle := by
   intro j s hs
-  obtain ⟨-, as, t, ht, rfl⟩ := Grid.start_run h j s hs
+  obtain ⟨-, f', as, t, he, ht, rfl⟩ := Grid.start_run h j s hs
+  have hf' : f'.fbinOracle = true := by
+    simp only [Program.fbinOracle, Bool.and_eq_true] at hP
+    exact Array.all_eq_true'.1 hP.1 _ (Array.mem_of_find?_eq_some (Program.entry_find he).1)
   intro f hf
   unfold Thread.start at ht
   split at ht
   · cases ht
     simp only [List.mem_singleton] at hf
     subst hf
-    exact hfn
+    exact hf'
   · cases ht
 
 /-- For every relation `R`: if result `x`, related by `R` to result `y`, is the value `a`, then
@@ -1330,7 +1361,7 @@ theorem _root_.Except.Rel.ok_right {ε α β : Type} {R : α → β → Prop} {x
 
 /-- **The two starts, related.** For every program `P` of the fragment (`Program.fbinOracle`),
 program `Q` with the module of `P.contractOff`, the layout of `P` and the intrinsics of `P`,
-kernel `fn` with no `fpext` or `fptrunc` (`Func.fbinOracle`), launch, arguments, memory, address
+kernel `fn`, launch, arguments, memory, address
 choices `ch` and oracle family `ω`: the start of `fn` in `P` under the rows `neverFuse (ω n)` and
 the start of `fn.contractOff` in `Q` under `ω` both fail, with one fault, or both succeed, with
 grids related by the relation of `Grid.lockstep_contractOff` (the first's frames are of the
@@ -1338,7 +1369,7 @@ fragment, the second grid is the first mapped by `Grid.contractOff`) and context
 by `CtxOff`. -/
 theorem Grid.start_ctxOff {P Q : Program} (hQ : Q.module = P.module.contractOff)
     (hl : Q.layout = P.layout) (hi : Q.intrinsics = P.intrinsics) (hP : P.fbinOracle = true)
-    {fn : Func} (hfn : fn.fbinOracle = true) (L : Launch) (args : List Val) (m : Mem)
+    {fn : Func} (L : Launch) (args : List Val) (m : Mem)
     (ch : Nat → Nat) (ω : Nat → Nat → Nat) :
     Except.Rel (fun r₁ r₂ : Grid × (Nat → Ctx) =>
         (r₁.1.FbinOracle ∧ r₂.1 = r₁.1.contractOff) ∧ CtxOff P Q ω r₁.2 r₂.2)
@@ -1351,7 +1382,7 @@ theorem Grid.start_ctxOff {P Q : Program} (hQ : Q.module = P.module.contractOff)
   | error e => exact .error e
   | @ok a _ hr =>
     obtain ⟨g, c⟩ := a
-    exact .ok ⟨⟨Grid.start_fbinOracle hs hfn, hr.1⟩,
+    exact .ok ⟨⟨Grid.start_fbinOracle hs hP, hr.1⟩,
       { prog := fun n => (Grid.start_ctx hs n).1
         ctx := hr.2
         oracle := fun n => (Grid.start_ctx hs n).2.2.2
@@ -1362,26 +1393,26 @@ theorem Grid.start_ctxOff {P Q : Program} (hQ : Q.module = P.module.contractOff)
 
 /-- **`Kernel.Sound` with contraction off.** For every program `P` of the fragment
 (`Program.fbinOracle`), program `Q` with the module of `P.contractOff`, the layout of `P` and the
-intrinsics of `P`, kernel `fn` with no `fpext` or `fptrunc` (`Func.fbinOracle`), launch,
+intrinsics of `P`, kernel `fn`, launch,
 arguments, memory, admissibility `adm`, observation and relation `R`: if `fn` is sound in `P`
 for `adm`, then `fn.contractOff` is sound in `Q` for every address choices `ch` and oracle family
 `ω` whose rows `neverFuse (ω n)` `adm` admits with `ch`. -/
 theorem Kernel.Sound.contractOff {P Q : Program} (hQ : Q.module = P.module.contractOff)
     (hl : Q.layout = P.layout) (hi : Q.intrinsics = P.intrinsics) (hP : P.fbinOracle = true)
-    {fn : Func} (hfn : fn.fbinOracle = true) {L : Launch} {args : List Val} {m : Mem}
+    {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop} {β : Type} {obs : Mem → Option β}
     {R : β → Prop} (h : Kernel.Sound P fn L args m adm obs R) :
     Kernel.Sound Q fn.contractOff L args m (fun ch ω => adm ch fun n => neverFuse (ω n)) obs R := by
   intro ch ω ha
   obtain ⟨g, c, hs, hg⟩ := h ch _ ha
   obtain ⟨⟨g₂, c₂⟩, hs₂, ⟨hf, e⟩, hC⟩ :=
-    (Grid.start_ctxOff hQ hl hi hP hfn L args m ch ω).ok_left hs
+    (Grid.start_ctxOff hQ hl hi hP L args m ch ω).ok_left hs
   obtain rfl : g₂ = g.contractOff := e
   exact ⟨_, c₂, hs₂, Grid.Sound.contractOff hC hf hg⟩
 
 /-- **The converse of `Kernel.Sound.contractOff`.** For every program `P` of the fragment
 (`Program.fbinOracle`), program `Q` with the module of `P.contractOff`, the layout of `P` and the
-intrinsics of `P`, kernel `fn` with no `fpext` or `fptrunc` (`Func.fbinOracle`), launch,
+intrinsics of `P`, kernel `fn`, launch,
 arguments, memory, admissibility `adm`, observation and relation `R`: `fn.contractOff` is sound in
 `Q` for `adm` exactly when `fn` is sound in `P` for the oracle families `neverFuse (ω n)` of the
 families `ω` that `adm` admits, at the same address choices. Right to left is
@@ -1390,17 +1421,17 @@ bisimulation. Families with a fusing row are not covered on the right
 (docs/proofs/contract-off.md). -/
 theorem Kernel.Sound.contractOff_iff {P Q : Program} (hQ : Q.module = P.module.contractOff)
     (hl : Q.layout = P.layout) (hi : Q.intrinsics = P.intrinsics) (hP : P.fbinOracle = true)
-    {fn : Func} (hfn : fn.fbinOracle = true) {L : Launch} {args : List Val} {m : Mem}
+    {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop} {β : Type} {obs : Mem → Option β}
     {R : β → Prop} :
     Kernel.Sound Q fn.contractOff L args m adm obs R ↔
       Kernel.Sound P fn L args m (fun ch ω' => ∃ ω, adm ch ω ∧ ω' = fun n => neverFuse (ω n))
         obs R := by
   refine ⟨fun h => ?_, fun h ch ω ha =>
-    Kernel.Sound.contractOff hQ hl hi hP hfn h ch ω ⟨ω, ha, rfl⟩⟩
+    Kernel.Sound.contractOff hQ hl hi hP h ch ω ⟨ω, ha, rfl⟩⟩
   rintro ch _ ⟨ω, ha, rfl⟩
   obtain ⟨g₂, c₂, hs₂, hg⟩ := h ch ω ha
-  obtain ⟨⟨g, c⟩, hs, hS, hC⟩ := (Grid.start_ctxOff hQ hl hi hP hfn L args m ch ω).ok_right hs₂
+  obtain ⟨⟨g, c⟩, hs, hS, hC⟩ := (Grid.start_ctxOff hQ hl hi hP L args m ch ω).ok_right hs₂
   refine ⟨g, c, hs, (Grid.lockstep_contractOff hC L).symm.sound hS ?_ hg⟩
   intro x y hxy _
   obtain ⟨-, rfl⟩ := hxy

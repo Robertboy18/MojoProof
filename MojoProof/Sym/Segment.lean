@@ -27,14 +27,17 @@ the summary of a segment of a block that ends at one:
   program, the thread runs them in turn (`Seg.Through`), with the values and memories the
   collectives deliver as parameters and each segment's obligations a premise at its start frame;
   `Seg.through` is `Piece.through` with collectives only.
-* `SState.lifeAt`, `summarizeLife`, `Seg.life` and `Seg.lifetime`: a segment that ends at a call of
-  `llvm.lifetime.start` or `llvm.lifetime.end`, whose effect (`Mem.setLive`, or none on
-  `poison`) the summary's effects cannot replay; for every program, the thread's steps reach the
+* `summarizeLife`, `Seg.life` and `Seg.lifetime`: a segment that ends at a call of
+  `llvm.lifetime.start` or `llvm.lifetime.end` (`SState.lifeAt`, MojoProof/Sym/Checker.lean, which
+  the statement case calls too), whose effect (`Mem.setLive`, or none on `poison`) the summary's
+  effects replay only with the `alloca` flag (`SEff.live`, the statement case with `SState.alloca`
+  on); with the flag off they cannot, so a segment ends at the marker, and with it on a marker may
+  end a segment too (`summarizePiece` takes either); for every program, the thread's steps reach the
   marker on the memory the segment's effects make, and the step there moves, on the memory
-  `intrinsic` gives, to the position after it, where the next segment starts (`exec_lifetime`;
-  `withAttrs_args` for the parameter's `captures(none)`), with the frame's registers there
-  (`Seg.life`; `Seg.lifetime` without them); `Seg.lifetime_ptr`, that memory on a pointer the
-  thread owns (`Mem.setLive`, `intrinsic_lifetime_ptr`) and on `poison`.
+  `intrinsic` gives, to the position after it, where the next segment starts (`exec_lifetime`,
+  MojoProof/Sym/Exec.lean; `withAttrs_args` for the parameter's `captures(none)`), with the frame's
+  registers there (`Seg.life`; `Seg.lifetime` without them); `Seg.lifetime_ptr`, that memory on a
+  pointer the thread owns (`Mem.setLive`, `intrinsic_lifetime_ptr`) and on `poison`.
 * `Piece`, `summarizePiece`, `summarizePieces`, `Piece.ThroughTo`, `Piece.throughTo`,
   `Piece.Through` and `Piece.through`: a block through its collectives and its lifetime markers.
   The segments end at the calls at given positions, each a collective's (`summarizeTo`) or a
@@ -47,6 +50,9 @@ the summary of a segment of a block that ends at one:
   `Piece.ThroughTo` whose continuation is the rest of the block to its end, and `Piece.through`
   is `Piece.throughTo` with `Block.sound_withAt` there. `summarizeSegs_pieces` and
   `Piece.Through.seg`: with collectives only, the same segments and `Seg.Through`.
+* `pieceStops P b alloca`: the positions of block `b`'s calls of a collective and, with the
+  `alloca` flag off, of a lifetime marker, by the callee's name: the stops that
+  `summarizePieces` takes (MojoProofTest/SymStops.lean: gemv_kernel's hand list is its value).
 * The `alloca` flag: `summarizeTo`, `summarizeLife`, `summarizePiece` and `summarizePieces` take
   the block checker's flag (`SState.alloca`, off by default), so a segment, and the rest after
   the last call (`summarizeAt`), may make `alloca`s (`SEff.alloca`); `Waits`, `Seg.life` and
@@ -95,10 +101,6 @@ theorem Coll.of_intr {i : Intrinsic} {cl : Coll} (h : Coll.of i = some cl) : cl.
 theorem Coll.intrinsic_none (cl : Coll) (c : Ctx) (s : Scope) (fm : FastMath) (vs : List Val) :
     intrinsic c s fm cl.intr vs = .ok none := by
   cases cl <;> rfl
-
-/-- The entry of typed operand `a` (`SState.op` at its type). -/
-def SState.tvOp (σ : SState) : TValue → Option SVal
-  | .mk t v => σ.op t v
 
 /-- The collective call statement `st` makes from state `σ`, with its argument terms: `st`'s
 metadata passes `checkMd`, and it calls, with no fast-math flags and no call-site attributes, a
@@ -189,43 +191,6 @@ def Waits (c : Ctx) (t : Thread) (m : Mem) (f : Frame) (rest : List Frame) :
       S.args.mapM (·.eval V (vals V S.nodes)) = .ok ws ∧
       step c ⟨fe :: rest, V.k + S.len⟩ me = .ok (.wait S.call.intr ws fd)
 
-/-- The typed operand whose entry `SState.tvOp` gives evaluates, in a scope with the frame's
-registers, to the entry's value (`SState.op_eval`). -/
-theorem SState.tvOp_eval {V : Valuation} {vs : List (Except Fault Val)} {f fi : Frame}
-    {σ : SState} {mi : Mem} (hR : Rel V vs f σ fi mi) {s : Scope} (hs : s.regs = fi.regs)
-    {a : TValue} {x : SVal} (h : σ.tvOp a = some x) {v : Val} (hv : x.eval V vs = .ok v) :
-    evalTV s a = .ok v := by
-  cases a with
-  | mk t a => simpa only [evalTV] using SState.op_eval hR hs h hv
-
-/-- Call arguments whose entries `SState.tvOp` gives and whose terms have values `ws` evaluate,
-in a scope with the frame's registers, to `ws` (`SState.tvOp_eval`). -/
-theorem SState.args_eval {V : Valuation} {vs : List (Except Fault Val)} {f fi : Frame}
-    {σ : SState} {mi : Mem} (hR : Rel V vs f σ fi mi) {s : Scope} (hs : s.regs = fi.regs) :
-    ∀ {args : List (TValue × List Attr)} {xs : List SVal} {ws : List Val},
-      args.mapM (fun a => σ.tvOp a.1) = some xs → xs.mapM (·.eval V vs) = .ok ws →
-      args.mapM (fun a => evalTV s a.1) = .ok ws
-  | [], xs, ws, h, hw => by
-    cases h
-    cases hw
-    rfl
-  | a :: args, xs, ws, h, hw => by
-    rw [List.mapM_cons] at h
-    obtain ⟨x, hx, h⟩ := Option.bind_eq_some_iff.1 h
-    obtain ⟨xs', hxs', h⟩ := Option.bind_eq_some_iff.1 h
-    obtain rfl : x :: xs' = xs := Option.some.inj h
-    rw [List.mapM_cons] at hw
-    cases hx' : x.eval V vs with
-    | error e => simp [hx', bind, Except.bind] at hw
-    | ok w =>
-      cases hr : xs'.mapM (·.eval V vs) with
-      | error e => simp [hx', hr, bind, Except.bind] at hw
-      | ok ws' =>
-        simp only [hx', hr, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hw
-        subst hw
-        rw [List.mapM_cons, SState.tvOp_eval hR hs hx hx', SState.args_eval hR hs hxs' hr]
-        rfl
-
 /-- Terms that each evaluate have values. -/
 theorem SVal.mapM_ok {V : Valuation} {vs : List (Except Fault Val)} :
     ∀ {xs : List SVal}, (∀ x ∈ xs, ∃ v, x.eval V vs = .ok v) →
@@ -235,36 +200,6 @@ theorem SVal.mapM_ok {V : Valuation} {vs : List (Except Fault Val)} :
     obtain ⟨w, hw⟩ := h x List.mem_cons_self
     obtain ⟨ws, hws⟩ := SVal.mapM_ok fun y hy => h y (List.mem_cons_of_mem x hy)
     exact ⟨w :: ws, by simp only [List.mapM_cons, hw, hws, bind, Except.bind, pure, Except.pure]⟩
-
-/-- For every layout and memory, the arguments `exec` passes to a declaration, with as many
-parameters as arguments, at each of whose parameters `withAttrs` with its attributes keeps every
-value, with no call-site attributes, are the arguments' values. -/
-theorem mapM_withAttrs_keep {l : Layout} {m : Mem} {s : Scope} :
-    ∀ {ps : List Param} {args : List (TValue × List Attr)} {vs : List Val},
-      (∀ p ∈ ps, ∀ v, withAttrs l m p.ty p.attrs v = .ok v) → args.all (·.2.isEmpty) = true →
-      ps.length = args.length → args.mapM (fun a => evalTV s a.1) = .ok vs →
-      ((ps.zip vs).zip args).mapM
-        (fun x => withAttrs l m x.1.1.ty (x.1.1.attrs ++ x.2.2) x.1.2) = .ok vs
-  | [], [], vs, _, _, _, hv => by
-    cases hv
-    rfl
-  | p :: ps, a :: args, vs, hp, ha, hl, hv => by
-    simp only [List.all_cons, Bool.and_eq_true, List.isEmpty_iff] at ha
-    rw [List.mapM_cons] at hv
-    cases he : evalTV s a.1 with
-    | error e => simp [he, bind, Except.bind] at hv
-    | ok v =>
-      cases hr : args.mapM (fun a => evalTV s a.1) with
-      | error e => simp [he, hr, bind, Except.bind] at hv
-      | ok ws =>
-        simp only [he, hr, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hv
-        subst hv
-        simp only [List.zip_cons_cons, List.mapM_cons, ha.1, List.append_nil,
-          hp p List.mem_cons_self v,
-          mapM_withAttrs_keep (fun q hq => hp q (List.mem_cons_of_mem p hq)) ha.2
-            (Nat.succ.inj hl) hr, bind, Except.bind, pure, Except.pure]
-  | [], _ :: _, _, _, _, hl, _ => by simp at hl
-  | _ :: _, [], _, _, _, hl, _ => by simp at hl
 
 /-- For every layout and memory, the arguments `exec` passes to a declaration whose parameters,
 as many as the arguments, have no attributes, with no call-site attributes, are the arguments'
@@ -543,39 +478,11 @@ def Seg.Through (c : Ctx) (lbl : Nat) (rest : List Frame) (L : Summary) :
 /-! ## Lifetime markers
 
 A call of `llvm.lifetime.start` or `llvm.lifetime.end` changes the memory outside the effects a
-summary replays (`Mem.setLive` of the pointer's block, whose bytes are undefined when its lifetime
-starts), so a segment ends at it, as at a collective, and the next segment starts after it, on the
-memory the marker makes. -/
-
-/-- Attributes that are all keywords with parenthesized keyword lists (`Attr.args`, such as
-`captures(none)`) contain no bare keyword. -/
-theorem contains_flag_of_args (n : String) :
-    ∀ {as : List Attr}, as.all (· matches .args ..) = true → as.contains (.flag n) = false
-  | [], _ => rfl
-  | a :: as, ha => by
-    simp only [List.all_cons, Bool.and_eq_true] at ha
-    obtain ⟨h1, h2⟩ := ha
-    cases a <;> simp at h1
-    simp only [List.contains_cons, contains_flag_of_args n h2]
-    rfl
-
-/-- For every layout, memory, type that is not a vector, attributes that are all `Attr.args`
-(such as `captures(none)`) and value, `withAttrs` gives the value. -/
-theorem withAttrs_args (l : Layout) (m : Mem) {t : Ty} (ht : (t matches .vec ..) = false)
-    {as : List Attr} (ha : as.all (· matches .args ..) = true) (v : Val) :
-    withAttrs l m t as v = .ok v := by
-  have hn := contains_flag_of_args "noundef" ha
-  unfold withAttrs
-  dsimp only
-  split
-  · simp at ht
-  · rw [foldlM_fix]
-    · simp only [hn, Bool.false_and, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure,
-        Except.pure]
-    · intro a hm
-      have := List.all_eq_true.1 ha a hm
-      cases a <;> simp at this
-      split <;> first | rfl | contradiction
+summary replays without the checker's `alloca` flag (`Mem.setLive` of the pointer's block, whose
+bytes are undefined when its lifetime starts; with the flag, the effect `SEff.live`), so a segment
+ends at it, as at a collective, and the next segment starts after it, on the memory the marker
+makes. `exec_lifetime`, `withAttrs_args` and `contains_flag_of_args` are in
+MojoProof/Sym/Exec.lean, where the block checker's case (`SState.stmt_sound`) uses them too. -/
 
 /-- `intrinsic` of a lifetime marker on a pointer into a block of `s.mem` that the thread owns:
 no value, and the memory with the block's lifetime started or ended (`Mem.setLive`). -/
@@ -588,76 +495,6 @@ theorem intrinsic_lifetime_ptr {c : Ctx} {s : Scope} {fm : FastMath} {start : Bo
 /-- `intrinsic` of a lifetime marker on `poison`: no value, and the same memory. -/
 theorem intrinsic_lifetime_poison {c : Ctx} {s : Scope} {fm : FastMath} {start : Bool} :
     intrinsic c s fm (.lifetime start) [.poison] = .ok (some (none, s.mem)) := rfl
-
-/-- The lifetime marker statement `st` makes from state `σ`, with its pointer's term: `st`'s
-metadata passes `checkMd`, and it calls, with no fast-math flags and no call-site attributes,
-on one argument with an entry (`SState.tvOp`), a declaration (no blocks) of `P` that
-`P.intrinsics` names `lifetime start`, with as many parameters as arguments, each of a type that
-is not a vector and with attributes that are all `Attr.args` (such as `captures(none)`), and
-whose attributes `Func.check` accepts; `start` is whether it is `llvm.lifetime.start`. `none`
-otherwise. -/
-def SState.lifeAt (P : Program) (σ : SState) (st : Stmt) : Option (Bool × SVal) :=
-  if st.checkMd.isOk then
-    match st.inst with
-    | .call fm _ (.fn g) args =>
-      match P.module.funcs.find? (·.name == g), P.intrinsics.lookup g with
-      | some fn, some (.lifetime start) =>
-        if (fm == {}) && fn.blocks.isEmpty && fn.params.length == args.length &&
-            fn.params.all (fun p => p.attrs.all (· matches .args ..) && !(p.ty matches .vec ..)) &&
-            args.all (·.2.isEmpty) && (fn.check P.module (some (.lifetime start))).isOk then
-          match args.mapM fun a => σ.tvOp a.1 with
-          | some [x] => some (start, x)
-          | _ => none
-        else none
-      | _, _ => none
-    | _ => none
-  else none
-
-/-- `exec` of a lifetime marker: for every context, scope, step count and frame, a statement
-whose metadata `checkMd` accepts that calls, with no fast-math flags and no call-site
-attributes, a declaration that `c.prog.intrinsics` names `lifetime start`, has no blocks, has as
-many parameters as arguments, each of a type that is not a vector and with attributes that are
-all `Attr.args`, and whose attributes `Func.check` accepts, on an argument with value `x` at
-which `intrinsic` gives no value and memory `m'`, sets no register and moves to the next
-statement, on `m'`. -/
-theorem exec_lifetime {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
-    {fm ty g args fn start x m'} (hmd : st.checkMd = .ok ())
-    (hi : st.inst = .call fm ty (.fn g) args)
-    (hfn : c.prog.module.funcs.find? (·.name == g) = some fn)
-    (hg : c.prog.intrinsics.lookup g = some (.lifetime start)) (hfm : (fm == {}) = true)
-    (hd : fn.blocks.isEmpty = true) (hl : fn.params.length = args.length)
-    (hpa : fn.params.all
-      (fun p => p.attrs.all (· matches .args ..) && !(p.ty matches .vec ..)) = true)
-    (has : args.all (·.2.isEmpty) = true)
-    (hc : fn.check c.prog.module (some (.lifetime start)) = .ok ())
-    (hv : args.mapM (fun a => evalTV s a.1) = .ok [x])
-    (hm : intrinsic c s {} (.lifetime start) [x] = .ok (some (none, m'))) :
-    exec c s k f st = .ok (.next { f.set st.res none none with pc := f.pc + 1 } m') := by
-  obtain rfl : fm = {} := beq_iff_eq.1 hfm
-  have hna : args.all (·.2.all (· == .flag "noundef")) = true :=
-    List.all_eq_true.2 fun a ha => by
-      have h := List.all_eq_true.1 has a ha
-      simp only [List.isEmpty_iff] at h
-      simp [h]
-  have hwa := mapM_withAttrs_keep (l := c.prog.layout) (m := s.mem)
-    (fun p h v => by
-      have hp := List.all_eq_true.1 hpa p h
-      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hp
-      exact withAttrs_args _ _ hp.2 hp.1 v) has hl hv
-  have hu : ownUndef c s (.lifetime start) [x] = false := by
-    simp only [ownUndef, hm]
-  simp only [exec, hmd, hi, hfn, hg, hfm, hd, hc, hv, hm, hna, hwa, hu, Bool.true_or,
-    Bool.not_true, Bool.and_false, Option.mapM_none, bind, Except.bind, pure, Except.pure,
-    Bool.false_eq_true, ↓reduceIte]
-  -- no parameter is `immarg`
-  split
-  · rfl
-  · rename_i h
-    refine absurd (List.all_eq_true.2 fun x hx => ?_) h
-    obtain ⟨p, ⟨t, a⟩, as⟩ := x
-    have hp := List.all_eq_true.1 hpa p (List.of_mem_zip hx).1
-    simp only [Bool.and_eq_true] at hp
-    simp [contains_flag_of_args "immarg" hp.1]
 
 /-- The statements at positions `p0 ≤ pc < p1` of block `lbl` of `fn`, run as `summarizeTo` runs
 them, ending at the lifetime marker at position `p1` (`SState.lifeAt`): the state after them,
@@ -766,7 +603,7 @@ theorem Seg.life {P : Program} {fn : Func} {lbl p0 p1 : Nat} {alloca : Bool} {σ
                       obtain ⟨h1, h2⟩ := hw
                       subst start' x''
                       simp only [Bool.and_eq_true] at hcond
-                      obtain ⟨⟨⟨⟨⟨hfm, hd⟩, hlp⟩, hpa⟩, has⟩, hc⟩ := hcond
+                      obtain ⟨⟨⟨⟨⟨⟨hfm, hd⟩, hlp⟩, hpa⟩, has⟩, hc⟩, -⟩ := hcond
                       have he := exec_lifetime (s := c.scope me fe (k + (p1 - f.pc)))
                         (k := k + (p1 - f.pc)) (f := fe) (isOk_unit hmd) hi hfd hg hfm hd
                         (beq_iff_eq.1 hlp) hpa has (isOk_unit hc)
@@ -888,6 +725,23 @@ def summarizePieces (P : Program) (fn : Func) (lbl p0 : Nat) (ps : List Nat)
       summarizePieces P fn lbl (p1 + 1) ps alloca with
     | some S, some (Ss, L) => some (S :: Ss, L)
     | _, _ => none
+
+/-- The stops of block `b` for `summarizePieces` with the `alloca` flag, in order: the positions
+of `b`'s statements that call a function that `P.intrinsics` names a collective (`Coll.of`: the
+barrier or a warp shuffle), where only a segment can end (`summarizeTo`, `SState.waitAt`: the
+block checker's statement case has no collective), and, with the flag off, those that call one
+it names `lifetime start`, where a segment ends (`summarizeLife`, `SState.lifeAt`), since only
+the statement case with the flag on takes a lifetime marker (`SEff.live`). It reads the callee's
+name only: whether `SState.waitAt` or `SState.lifeAt` takes the call (fast-math flags,
+attributes, declaration, arguments) is `summarizePieces`' check, which gives `none` otherwise.
+It needs no soundness theorem of its own: `Piece.through` holds at every list of positions at
+which `summarizePieces` gives segments. -/
+def pieceStops (P : Program) (b : LLVM.Block) (alloca : Bool := false) : List Nat :=
+  (List.range b.stmts.size).filter fun j => match b.stmts[j]?.map Stmt.inst with
+    | some (.call _ _ (.fn g) _) => match P.intrinsics.lookup g with
+      | some i => (Coll.of i).isSome || (!alloca && i matches .lifetime _)
+      | none => false
+    | _ => false
 
 /-- The run on one thread of the segments `Ss` of block `lbl`, then the continuation `K` on the
 thread, memory and frame after the last call, when the `i`-th collective delivers `w i` (the

@@ -128,19 +128,56 @@ def Launch.env (L : Launch) (n : Nat) : Env where
     | .nctaid => L.grid d
   laneid := n % volume L.block % 32
 
+/-- The alignment of the dynamic shared block of globals `gs` in layout `l`: the largest of the
+`external` globals' (`Layout.alignOf`), 1 if there is none. -/
+def dynAlign (l : Layout) (gs : List Global) : Nat :=
+  gs.foldl (fun a g => if g.init.isNone then max a (l.alignOf g.align g.ty) else a) 1
+
+/-- The size of the dynamic shared block of globals `gs` for `dyn` bytes of a launch: `dyn` if
+some `external` global names it, else 0 (no global of the module is that object). -/
+def dynSize (gs : List Global) (dyn : Nat) : Nat :=
+  if gs.any (·.init.isNone) then dyn else 0
+
+/-- Every block `shared` makes for globals `gs` and `dyn` dynamic bytes in layout `l` has an
+address: the dynamic block (`dynSize`, at `dynAlign`) and the block of each global initialized
+with `undef`, at its size and `Layout.alignOf`, are `placeable` in address space 3 and at a
+nonzero generic address. Else no address LangRef admits holds one of them ("Allocated Objects"). -/
+def sharedFits (l : Layout) (gs : List Global) (dyn : Nat) : Bool :=
+  (placeable (l.ptr 3).1 (dynAlign l gs) (dynSize gs dyn) false &&
+    placeable (l.ptr 0).1 (dynAlign l gs) (dynSize gs dyn) true) &&
+  gs.all fun g => match g.init with
+    | some .undef => placeable (l.ptr 3).1 (l.alignOf g.align g.ty) (l.size g.ty) false &&
+      placeable (l.ptr 0).1 (l.alignOf g.align g.ty) (l.size g.ty) true
+    | _ => true
+
+/-- The launch's check of its shared memory (`sharedFits`): unsupported, the launch refused, if a
+block of it has no address, as a device refuses a launch whose shared memory it cannot hold. -/
+def sharedCheck (l : Layout) (gs : List Global) (dyn : Nat) : Except Fault Unit :=
+  if sharedFits l gs dyn then pure ()
+  else throw (.unsupported "shared memory with no address of address space 3 and the generic \
+    space that holds it (LangRef, \"Allocated Objects\")")
+
+/-- The shared memory's check passes when its blocks have addresses (`sharedFits`). -/
+theorem sharedCheck_ok {l : Layout} {gs : List Global} {dyn : Nat}
+    (h : sharedFits l gs dyn = true) : sharedCheck l gs dyn = .ok () := by
+  unfold sharedCheck
+  rw [ite_eq_left h]
+  rfl
+
 /-- The shared memory of block of threads `c`: a block for each `internal` shared global of `gs`,
 with undefined bytes, read-only if the global is `constant` (LangRef, "Global Variables": its
-contents never change), and one of `dyn` bytes for all `external` ones, owned by `c`; each of
-the alignment `Layout.alignOf` gives its global (the largest of the `external` ones' for the
-dynamic block), at the addresses `place` makes of the choices `ch` (its generic one nonzero, so no
-access through a generic pointer meets its bytes at address 0 when the lowest nonzero aligned
-address is `placed`; its own one in space 3 may be 0). A global outside address space 3, a global
-with an initializer other than `undef` and an `external` `constant` shared global (its block would
-be the writable dynamic shared memory) are unsupported, and so is a block at a number that already
-has one (`Mem.allocNext`). Returns the memory and the pointer each global names. -/
+contents never change), and one of `dyn` bytes for all `external` ones (of no bytes if there is
+none, `dynSize`), owned by `c`; each of the alignment `Layout.alignOf` gives its global (the
+largest of the `external` ones' for the dynamic block, `dynAlign`), at the addresses `place` makes
+of the choices `ch` (its generic one nonzero; its own one in space 3 may be 0), which the start
+has checked exist (`sharedCheck`). A global outside address space 3, a global with an initializer
+other than `undef` and an `external` `constant` shared global (its block would be the writable
+dynamic shared memory) are unsupported, and so is a block at a number that already has one
+(`Mem.allocNext`). Returns the memory and the pointer each global names. -/
 def shared (l : Layout) (gs : List Global) (dyn c : Nat) (ch : Nat → Nat) (m : Mem) :
     Except Fault (Mem × List (String × Ptr)) := do
-  let al := gs.foldl (fun a g => if g.init.isNone then max a (l.alignOf g.align g.ty) else a) 1
+  let al := dynAlign l gs
+  let dyn := dynSize gs dyn
   let (m, d) ← m.allocNext l 3 dyn al true false (.cta c) (place (l.ptr 3).1 al dyn false (ch 0))
     (place (l.ptr 0).1 al dyn true (ch 1))
   gs.zipIdx.foldlM (init := (m, [])) fun (m, acc) (g, i) => do
@@ -472,26 +509,31 @@ theorem _root_.MojoProof.LLVM.Func.checkLaunch_maxntid {md : Module} {fn : Func}
   simp [Func.checkLaunch, Func.ntidLimit, annotDims, hn, ha, hv, hr, hd, hb, bind, Except.bind,
     pure, Except.pure]
 
-/-- The kernel `fn` of `prog` launched with `L` on argument values `args` and memory `m`: the
-grid with every thread at the start, and the context of each thread number. Every address comes
-from the skeleton choices `ch`: block of threads `b`'s shared memory reads
+/-- The kernel named `fn.name` of `prog` launched with `L` on argument values `args` and memory
+`m`: the grid with every thread at the start of the module's `ptx_kernel` definition of that name
+(`Program.entry`; unsupported if there is none, so neither a helper nor a body that is not the
+module's runs; of `fn` itself only its name is read), and the context of each thread number. Every
+address comes from the skeleton choices `ch`: block of threads `b`'s shared memory reads
 `ch (Nat.pair (b + 2) i)`, thread `n`'s `byval` copies `ch (Nat.pair 0 (Nat.pair n i))` and its
 `alloca`s `ch (Nat.pair 1 (Nat.pair n j))` (`Ctx.addr`). Thread `n` gets the payload choices
 `oracle n`. The kernel (`Func.check`), the launch (`Func.checkLaunch`: as many arguments as
 parameters, and the block within the kernel's launch limits) and then the caller's memory
-(`Mem.checkClosed`, unsupported if a pointer names a block from `next` on) are checked before any
-allocation; the
+(`Mem.checkClosed`, unsupported if a pointer names a block from `next` on) and the shared
+memory's addresses (`sharedCheck`) are checked before any allocation; the
 memory is changed by nothing but the launch's allocations, each at a
 number with no block (`Mem.allocNext`): the start keeps every block of `m`
 (`Grid.start_blocks`), and no pointer of the launch names a number from `next` on but those of
 the launch's blocks. -/
 def Grid.start (prog : Program) (fn : Func) (L : Launch) (args : List Val) (m : Mem)
     (ch : Nat → Nat) (oracle : Nat → Nat → Nat) : Except Fault (Grid × (Nat → Ctx)) := do
+  let some fn := prog.entry fn.name
+    | throw (.unsupported s!"no ptx_kernel definition @{fn.name} in the module")
   let l := prog.layout
   let size := volume L.block
   fn.check prog.module
   fn.checkLaunch prog.module L.block args.length
   m.checkClosed args
+  sharedCheck l prog.module.globals.toList L.dynShared
   let (m, tabs) ← (List.range (volume L.grid)).foldlM (init := (m, [])) fun (m, acc) b => do
     let (m, tab) ← shared l prog.module.globals.toList L.dynShared b
       (fun i => ch (Nat.pair (b + 2) i)) m
@@ -806,6 +848,11 @@ theorem Grid.start_blocks {prog : Program} {fn : Func} {L : Launch} {args : List
   unfold Grid.start at h
   simp only [bind, Except.bind] at h
   split at h
+  rotate_left
+  · cases h
+  split at h
+  · cases h
+  split at h
   · cases h
   split at h
   · cases h
@@ -848,6 +895,11 @@ theorem Grid.start_ctx {prog : Program} {fn : Func} {L : Launch} {args : List Va
   unfold Grid.start at h
   simp only [bind, Except.bind] at h
   split at h
+  rotate_left
+  · cases h
+  split at h
+  · cases h
+  split at h
   · cases h
   split at h
   · cases h
@@ -859,6 +911,35 @@ theorem Grid.start_ctx {prog : Program} {fn : Func} {L : Launch} {args : List Va
   · cases h
   cases h
   exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-- **A launch that starts runs a definition of the module**: for every program, kernel, launch,
+argument values, memory, address choice and oracle, if the launch starts, the module has a
+`ptx_kernel` definition named `fn.name` (`Program.entry`); the start runs it. -/
+theorem Grid.start_entry {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
+    {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {r : Grid × (Nat → Ctx)}
+    (h : Grid.start prog fn L args m ch oracle = .ok r) : ∃ f, prog.entry fn.name = some f := by
+  unfold Grid.start at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · exact ⟨_, ‹_›⟩
+  · cases h
+
+/-- The module's `ptx_kernel` definition named `n` (`Program.entry`) is its first function of that
+name, the one a call to `@n` reaches, and has that name. -/
+theorem _root_.MojoProof.LLVM.Program.entry_find {prog : Program} {n : String} {f : Func}
+    (h : prog.entry n = some f) : prog.module.funcs.find? (·.name == n) = some f ∧ f.name = n := by
+  have h1 := Option.eq_some_of_filter_eq_some h
+  rw [Array.find?_toList] at h1
+  exact ⟨h1, by simpa using Array.find?_some h1⟩
+
+/-- The module's `ptx_kernel` definition named `n` (`Program.entry`) has that calling convention
+and a block. -/
+theorem _root_.MojoProof.LLVM.Program.entry_body {prog : Program} {n : String} {f : Func}
+    (h : prog.entry n = some f) : f.cconv = some "ptx_kernel" ∧ 0 < f.blocks.size := by
+  have h1 := (Option.filter_eq_some_iff.1 h).2
+  simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at h1
+  exact ⟨h1.1, Nat.pos_of_ne_zero fun h0 =>
+    Bool.noConfusion ((Array.isEmpty_iff_size_eq_zero.2 h0).symm.trans h1.2)⟩
 
 /-- Thread `n` takes one step; `none` if it is not running. -/
 def Grid.advance (c : Nat → Ctx) (g : Grid) (n : Nat) : Except Fault (Option Grid) :=

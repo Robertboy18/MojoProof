@@ -14,7 +14,7 @@ level: L0
 
 ## Rule
 
-PTX ISA's section on the instruction NVPTX lowers it to (the quote is the section's first sentence). The importer accepts a declaration of this family only if `Intrinsic.ofDecl` recognizes its name and signature (`Intrinsic.name`, `Intrinsic.sig`). The family is parsed, not modelled: MojoProofTest/Modelled.lean's kernel of a call (its row `Intrinsic.ldmatrix`) stops with `unsupported: ldmatrix in a grid`. The declarations: `MojoProof.LLVM.Intrinsic.ofDecl`, `MojoProof.LLVM.Intrinsic`, `MojoProof.Sem.intrinsic`. The block checker (MojoProof/Sym/Rules.lean): refused: SState.stmt takes calls of special registers and of minmax only.
+PTX ISA's section on the instruction NVPTX lowers it to (the quote is the section's first sentence). The importer accepts a declaration of this family only if `Intrinsic.ofDecl` recognizes its name and signature (`Intrinsic.name`, `Intrinsic.sig`). The family is parsed, not modelled: MojoProofTest/Modelled.lean's kernel of a call (its row `Intrinsic.ldmatrix`) stops with `unsupported: ldmatrix in a grid`. The declarations: `MojoProof.LLVM.Intrinsic.ofDecl`, `MojoProof.LLVM.Intrinsic`, `MojoProof.Sem.intrinsic`. The block checker (MojoProof/Sym/Rules.lean): refused: SState.stmt has no case for a call of it.
 
 ## Corpus
 

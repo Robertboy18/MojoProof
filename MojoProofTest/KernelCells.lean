@@ -79,7 +79,7 @@ cell `b * n + t` of the `i32` array at `%p`. Blocks: the entry `0`; the header `
 (`%i = phi i32 [0, %0], [%i1, %2]`, `icmp slt %i, %n`); the body `2` (`%i1 = add nsw %i, 1`, the
 back edge); the test `3`; the store `4`; the skip `5`. -/
 def kc : Func :=
-  { linkage := [], cconv := none, retAttrs := [], ret := .void, name := "kc",
+  { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "kc",
     params := [⟨.int 32, [], some 6⟩, ⟨.ptr 1, [], some 7⟩], group := none,
     names := #["entry", "hdr", "body", "test", "st", "skip", "n", "p", "b", "t", "i", "c", "i1",
       "d", "r", "x", "q"],

@@ -42,13 +42,15 @@ open MojoProof.LLVM MojoProof.Sem
 /-- The register operand `x` reads: `[r]` for register `r`, none for a constant or a node. -/
 def SVal.reads : SVal → List Nat
   | .reg r => [r]
-  | .int .. | .node _ => []
+  | .int .. | .node _ | .null => []
 
-/-- The registers effect `e`'s operands read (`SVal.reads`), an `alloca`'s count included. -/
+/-- The registers effect `e`'s operands read (`SVal.reads`), an `alloca`'s count and a lifetime
+marker's pointer included. -/
 def SEff.reads : SEff → List Nat
   | .load _ _ p => p.reads
   | .store _ _ v p => v.reads ++ p.reads
   | .alloca _ _ _ c => c.elim [] SVal.reads
+  | .live _ _ p _ => p.reads
 
 /-- The registers node `n`'s operands read (`SVal.reads`), the `fmul contract` operand terms of
 an `fbinP` and the effects a `loadAfter` or another node after an `alloca` carries (`SEff.reads`)
@@ -68,6 +70,7 @@ def SNode.reads : SNode → List Nat
   | .icmpAfter _ _ a b es | .gepAfter _ _ a b es => a.reads ++ b.reads ++ es.flatMap SEff.reads
   | .castAfter _ _ _ a es => a.reads ++ es.flatMap SEff.reads
   | .gepNAfter _ _ a is es => a.reads ++ is.flatMap SVal.reads ++ es.flatMap SEff.reads
+  | .callAt _ _ xs => xs.flatMap fun | some x => x.reads | none => []
 
 /-- The registers obligation `d`'s operands read (`SVal.reads`). -/
 def Cond.reads : Cond → List Nat
@@ -116,7 +119,7 @@ theorem LoopSeg.kept_round {c : Bool} {F : Func} {L : LoopSeg} {r : Nat} (hr : r
 def Summary.loadsIn (rs : List Nat) (S : Summary) : Bool :=
   S.effs.all fun
     | .load _ _ p => p.baseIn S.nodes rs
-    | .store .. | .alloca .. => false
+    | .store .. | .alloca .. | .live .. => false
 
 /-- Whether the loop path `L.H :: L.B` of loop `L` of function `F` reads memory only through
 registers `rs` that it keeps: it keeps each register of `rs` (`Func.keeps`), and each block's
@@ -177,7 +180,7 @@ theorem Valuation.iterate_loads {c : Bool} {F : Func} {L : LoopSeg} {rs : List N
         refine ih (fun e' he' => hes e' (List.mem_cons_of_mem _ he')) m1 m ?_ h2
         have he' := hT e (hes e (by simp))
         cases e with
-        | store | alloca => simp at he'
+        | store | alloca | live => simp at he'
         | load lbl pc p =>
           rw [SEff.apply] at h1
           split at h1

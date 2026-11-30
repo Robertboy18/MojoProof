@@ -563,7 +563,7 @@ areas:
         evidence_scope: {}
         next: "top level"
         corpus_kernels: 5
-        lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sym.exec_sreg, MojoProof.Sym.exec_laneid, MojoProof.Sym.exec_minmax]
+        lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sym.exec_sreg, MojoProof.Sym.exec_laneid, MojoProof.Sym.exec_griddep, MojoProof.Sym.exec_minmax, MojoProof.Sym.exec_argsOnly, MojoProof.Sym.exec_lifetime]
         depends: []
       - id: inst-extractelement
         title: "The `extractelement` instruction"
@@ -913,7 +913,7 @@ areas:
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
         corpus_kernels: 5
-        lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic]
+        lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sym.exec_argsOnly]
         depends: []
       - id: intrinsic-fminmax
         title: "The intrinsic family `Intrinsic.fminmax`"
@@ -933,7 +933,7 @@ areas:
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
         corpus_kernels: 5
-        lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic]
+        lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sym.exec_griddep]
         depends: []
       - id: intrinsic-griddepwait
         title: "The intrinsic family `Intrinsic.griddepWait`"
@@ -943,7 +943,7 @@ areas:
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
         corpus_kernels: 5
-        lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic]
+        lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sym.exec_griddep]
         depends: []
       - id: intrinsic-laneid
         title: "The intrinsic family `Intrinsic.laneid`"
@@ -973,7 +973,7 @@ areas:
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
         corpus_kernels: 5
-        lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sem.lifetimeStarted]
+        lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sem.lifetimeStarted, MojoProof.Sym.exec_lifetime]
         depends: []
       - id: intrinsic-minmax
         title: "The intrinsic family `Intrinsic.minmax`"
@@ -983,7 +983,7 @@ areas:
         evidence_scope: {}
         next: "L3 needs a proved kernel that uses it"
         corpus_kernels: 5
-        lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sem.intMinMax, MojoProof.Sym.exec_minmax]
+        lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sem.intMinMax, MojoProof.Sym.exec_minmax, MojoProof.Sym.exec_argsOnly]
         depends: []
       - id: intrinsic-mma
         title: "The intrinsic family `Intrinsic.mma`"
@@ -1003,7 +1003,7 @@ areas:
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
         corpus_kernels: 5
-        lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic]
+        lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sym.exec_argsOnly]
         depends: []
       - id: intrinsic-rsqrtapprox
         title: "The intrinsic family `Intrinsic.rsqrtApprox`"
@@ -1043,7 +1043,7 @@ areas:
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
         corpus_kernels: 5
-        lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic]
+        lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sym.exec_argsOnly]
         depends: []
       - id: refused-asm-cvt-rn-f16x2-e4m3x2-2
         title: "Refused: inline asm `cvt.rn.f16x2.e4m3x2` with 2 operands"

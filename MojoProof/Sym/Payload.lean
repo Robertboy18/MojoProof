@@ -112,7 +112,7 @@ def floatCastAt (fn : Func) (lbl pc : Nat) : Bool :=
 nodes before it: an entry register by its label, a constant never, a node by its role. -/
 def SVal.pay (lab : Labels) (fn : Func) (ps : List Bool) : SVal → Bool
   | .reg r => lab.reg fn.name r
-  | .int _ _ => false
+  | .int _ _ | .null => false
   | .node j => ps.getD j false
 
 /-- The role of a node of function `fn` under `lab`, given the roles `ps` of the nodes before
@@ -135,7 +135,7 @@ def SNode.pay (lab : Labels) (fn : Func) (ps : List Bool) : SNode → Bool
   | .gepN lbl pc a is =>
     a.pay lab fn ps || is.any (·.pay lab fn ps) || (resReg fn lbl pc).any (lab.reg fn.name)
   | .load lbl pc p => p.pay lab fn ps || (resReg fn lbl pc).any (lab.reg fn.name)
-  | .fbin .. | .fbinP .. => true
+  | .fbin .. | .fbinP .. | .callAt .. => true
   | .select _ c a b | .insEltAt _ _ c a b => c.pay lab fn ps || a.pay lab fn ps || b.pay lab fn ps
   | .flit .. | .globalAt .. | .constAt .. => false
   | .castAt lbl pc _ a => a.pay lab fn ps || floatCastAt fn lbl pc
@@ -161,17 +161,17 @@ theorem roles_getElem? (lab : Labels) (fn : Func) (ns : List SNode) (j : Nat) :
 def SVal.payloadFree (lab : Labels) (fn : Func) (ns : List SNode) (x : SVal) : Bool :=
   !x.pay lab fn (roles lab fn ns)
 
-/-- The pointer operand of an effect; none for an `alloca`. -/
+/-- The pointer operand of an effect; none for an `alloca` and a lifetime marker. -/
 def SEff.ptr : SEff → Option SVal
   | .load _ _ p | .store _ _ _ p => some p
-  | .alloca .. => none
+  | .alloca .. | .live .. => none
 
 /-- **Obliviousness** ((O1) on terms): the summary's
 exit condition (of a `cond` or `phi` exit), the pointer of each of its effects (so it has no
-`alloca`, whose block's number the two runs' step counts choose), the base, index
-and pointer operands of each of its `getelementptr` and `load` nodes, the condition of each of
-its `select` nodes and the index of each of its `extractelement` and `insertelement` nodes are
-payload-free under `lab`. -/
+`alloca`, whose block's number the two runs' step counts choose, and no lifetime marker), the
+base, index and pointer operands of each of its `getelementptr` and `load` nodes, the condition
+of each of its `select` nodes and the index of each of its `extractelement` and `insertelement`
+nodes are payload-free under `lab`. -/
 def Summary.oblivious (lab : Labels) (fn : Func) (S : Summary) : Bool :=
   let free := SVal.payloadFree lab fn S.nodes
   (match S.exit with | .cond x _ _ | .phi x _ _ => free x | .br _ | .ret => true) &&
@@ -187,7 +187,7 @@ def Summary.oblivious (lab : Labels) (fn : Func) (S : Summary) : Bool :=
     -- the other nodes neither choose nor address memory
     | .bin .. | .icmp .. | .cast .. | .extract .. | .call .. | .fbin .. | .minmax .. | .fbinP ..
     | .flit .. | .castAt .. | .globalAt .. | .constAt .. | .insert .. | .fresh .. | .icmpAfter ..
-    | .castAfter .. => true
+    | .castAfter .. | .callAt .. => true
 
 /-- **The roles agree with the labelling**: every register the summary sets whose entry is
 payload is labelled payload under `lab`. A register labelled payload may have a skeleton entry
@@ -294,6 +294,7 @@ theorem SVal.eval_skel {lab : Labels} {pay : Nat → Prop} {V₁ V₂ : Valuatio
   | reg r => simp only [SVal.eval, h.regs r hx]
   | int w i => rfl
   | node j => simp only [SVal.eval, hvs j hx]
+  | null => rfl
 
 /-- For every labelling, payload blocks and valuations related at the skeleton, node values
 equal at the skeleton roles `ps`, and operands `xs` none of whose roles on `ps` is payload, `xs`
@@ -363,7 +364,7 @@ theorem SNode.eval_skel {lab : Labels} {pay : Nat → Prop} {V₁ V₂ : Valuati
       obtain rfl := hv.2 hnp
       exact .refl (fun _ => rfl) _
     · rfl
-  | fbin | fbinP | loadAfter | fresh | icmpAfter | castAfter | gepAfter | gepNAfter =>
+  | fbin | fbinP | loadAfter | fresh | icmpAfter | castAfter | gepAfter | gepNAfter | callAt =>
     simp [SNode.pay] at hnd
   | flit ft lit => rfl
   | globalAt lbl pc i => simp only [SNode.eval, hst, hg]
@@ -562,6 +563,8 @@ def SNode.payOk (lab : Labels) (fn : Func) (ps : List Bool) : SNode → Bool
   -- the reads of the blocks' addresses and sizes after an `alloca`, whose memory has the
   -- `alloca`'s block, whose number is the step count's
   | .fresh .. | .icmpAfter .. | .castAfter .. | .gepAfter .. | .gepNAfter .. => false
+  -- a call of an intrinsic of `Intrinsic.argsOnly` other than through `minmax`: not checked
+  | .callAt .. => false
 
 /-- **(O3) on a summary's table**: each node whose role is payload passes `SNode.payOk` on the
 roles of the nodes before it. -/
@@ -654,7 +657,7 @@ theorem SVal.eval_rel {lab : Labels} {pay : Nat → Prop} {V₁ V₂ : Valuation
     cases hr with
     | none => exact .error _
     | some hr => exact .ok hr
-  | int w i => exact Except.Rel.refl (Labels.Rel.refl Val.Skel.refl _) _
+  | int w i | null => exact Except.Rel.refl (Labels.Rel.refl Val.Skel.refl _) _
   | node j =>
     have hj := hvs j
     simp only [SVal.eval, SVal.pay]
@@ -701,7 +704,7 @@ theorem SEff.run_rel {lab : Labels} {pay : Nat → Prop} {V₁ V₂ : Valuation}
       · rw [hpv] at hx; exact Labels.Rel.eq hx
       · exact absurd (hs lbl pc v p _ he hpv (hpe.trans hy)) hnp
     · exact .error _
-  | alloca => simp [SEff.ptr] at hp'
+  | alloca | live => simp [SEff.ptr] at hp'
 
 /-- For every labelling, payload blocks and valuations related by `Valuation.Rel`, node values
 related at the roles `ps`, and node `nd` that passes (O3) (`SNode.payOk`) if its role is payload
@@ -807,7 +810,7 @@ theorem SNode.eval_rel {lab : Labels} {pay : Nat → Prop} {V₁ V₂ : Valuatio
     · exact (hto a).bind fun _ _ hx => castV_skel h.mem _ _ _ _ hx _ _
     · exact .error _
   | globalAt | constAt => simp [SNode.pay] at hp
-  | fresh | icmpAfter | castAfter | gepAfter | gepNAfter => simp [SNode.payOk] at hok
+  | fresh | icmpAfter | castAfter | gepAfter | gepNAfter | callAt => simp [SNode.payOk] at hok
   | insert is a b =>
     simp only [SNode.eval, SNode.evalMore]
     exact (hto a).bind fun _ _ hx => (hto b).bind fun _ _ hy => insertV_skel hy is hx
@@ -1127,14 +1130,15 @@ def SVal.baseIn (ns : List SNode) (rs : List Nat) : SVal → Bool
   | .node j => match ns[j]? with
     | some (.gep _ _ (.reg r) _) => r ∈ rs
     -- a `getelementptr` on a node or a constant, or another node: no base register to check
-    | some (.gep _ _ (.int ..) _) | some (.gep _ _ (.node _) _) => false
+    | some (.gep _ _ (.int ..) _) | some (.gep _ _ (.node _) _)
+    | some (.gep _ _ .null _) => false
     | some (.bin ..) | some (.icmp ..) | some (.cast ..) | some (.extract ..) | some (.call ..)
     | some (.load ..) | some (.fbin ..) | some (.select ..) | some (.minmax ..) | some (.fbinP ..)
     | some (.flit ..) | some (.castAt ..) | some (.globalAt ..) | some (.loadAfter ..)
     | some (.constAt ..) | some (.insert ..) | some (.eltAt ..) | some (.insEltAt ..)
     | some (.gepN ..) | some (.fresh ..) | some (.icmpAfter ..) | some (.castAfter ..)
-    | some (.gepAfter ..) | some (.gepNAfter ..) | none => false
-  | .int .. => false
+    | some (.gepAfter ..) | some (.gepNAfter ..) | some (.callAt ..) | none => false
+  | .int .. | .null => false
 
 /-- **A pointer from its base register.** For every set of blocks `B`, valuation `V`, table
 `ns`, registers `rs` whose values under `V` name only blocks of `B` (`Val.NamesIn`) and operand
@@ -1153,7 +1157,7 @@ theorem SVal.eval_baseIn {B : Nat → Prop} {V : Valuation} {ns : List SNode} {r
       simp only [SVal.eval, hv, pure, Except.pure, Except.ok.injEq] at he
       subst he
       simpa only [Val.NamesIn] using hr r hp _ hv
-  | int w i => cases hp
+  | int w i | null => cases hp
   | node j =>
     simp only [SVal.baseIn] at hp
     split at hp

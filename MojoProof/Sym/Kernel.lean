@@ -19,7 +19,10 @@ address choice and oracle.
   (`coversPathWith false`) and that is a `Ret` from the frame's entry valuation, runs to its end
   (`Runs`) leaving a memory of `Q` (`Runs.of_retWith` at `contract = false`).
 * `Grid.start_thread`: every thread of the grid `Grid.start` gives has one frame of the kernel,
-  at its first block's label, instruction 0, with no `alloca` blocks, and step count 0.
+  at its first block's label, instruction 0, with no `alloca` blocks, and step count 0, when the
+  kernel is the module's ptx_kernel definition of its name (`hfn : prog.entry fn.name = some fn`,
+  `Program.entry`; `Grid.start` runs that definition). Every result here from the start on takes
+  `hfn`, closed by `rfl` (its default) at a concrete module.
 * What a thread's frame holds at the start. `Grid.start_arg`: each register a parameter names
   holds what `launchArgs` makes for its argument. `Grid.start_buffer`: for a `byval(T)` parameter
   whose argument has a codec, a pointer to a block owned by the thread from which the load of a
@@ -38,7 +41,9 @@ address choice and oracle.
   race under the premises of `racy_iff`, and an observation meeting `R` (`Seq.start_sound_inv`,
   `Runs.of_ret`, `Runs.of_chainsWith`). It covers kernels whose threads each run one path without a
   cycle or one sequence of loops to `ret`, with no call of a defined function and no collective
-  call. `Kernel.sound_of_paths`: its case without loops (`chains = []`).
+  call. `Kernel.sound_of_paths`: `Kernel.sound_of_chainsAt`'s case without loops
+  (`chains = []`) and without `alloca`, with the flag `contract` (`coversEntryWith contract`,
+  each thread's path a `RetWith contract`).
 * `coversEntryWith`: the same with the flag `contract` of the path
   checker (`coversPathWith`, `coversChainsWith`, `RetWith`, `RetLsWith`): at `true` a block with
   `fmul contract` is summarized with its operands recorded (`summarizeC`). `coversEntry` and
@@ -57,14 +62,16 @@ address choice and oracle.
   `byval(T)` parameter whose argument has a codec, a pointer to a block of `m₀` owned by the
   thread from which the load of a `T` gives the argument (`Grid.start_buffer`).
   `Kernel.sound_entry` is its `false` case with `I` not depending on `m₀`.
-* `Ret.check`, `Ret.out`, `Ret.of_check`: a Boolean test of `Ret` and the memory the path
-  leaves, with the theorem that a path it accepts is a `Ret` to that memory. `Ret.pick`: the first
-  path of a list that `Ret.check` accepts. `Kernel.mems`, `Kernel.check`: the memories threads
-  leave in turn, each along its picked path, and the test that every thread's picked path is
-  accepted. `Kernel.sound_eval`: the kernel theorem at one address choice and oracle from
-  `Kernel.check` and the final memory's trace and observation (`Kernel.sound_of_paths`), so that
-  at a concrete launch, memory, choice and oracle the kernel decides every premise but the start's
-  equation, the pointer bytes and the observation's.
+* `Ret.check`, `Ret.out`, `Ret.of_check`: a Boolean test of `RetWith contract` and the memory
+  the path leaves, with the theorem that a path it accepts is a `RetWith contract` to that memory.
+  `Ret.pick`: the first path of a list that `Ret.check` accepts. `Kernel.mems`, `Kernel.check`:
+  the memories threads leave in turn, each along its picked path, and the test that every
+  thread's picked path is accepted. `Kernel.sound_eval`: the kernel theorem at one address choice
+  and oracle from `Kernel.check` and the final memory's trace and observation
+  (`Kernel.sound_of_paths`), so that at a concrete launch, memory, choice and oracle the kernel
+  decides every premise but the start's equation, the pointer bytes and the observation's. Each
+  takes the flag `contract` (`fmul contract` in the fragment, the operands recorded in the
+  valuations); at `false` their statements are the ones without it (the `example`s after them).
 * `Elem`: the invariant of an elementwise kernel, for an output block `out` and cells `cell i`
   of `w` bytes: block `out` holds the first `k` threads' stores in turn (`Elem.put`), every
   other block is unchanged, and every access of the trace is owned (`Elem.Own`). `Elem.zero`:
@@ -149,15 +156,18 @@ theorem Runs.of_ret {P : Program} {fn : Func} {c : Ctx} (hP : c.prog = P) {p0 : 
   Runs.of_retWith (contract := false) hP hc ht hfn hl hp ha hR
 
 /-- **The start's threads.** For every program, kernel `fn`, launch, arguments, memory, address
-choice and oracle whose start gives grid `g`: every thread `k` of `g` (`Grid.thread`) has one
-frame `f` of `fn` at the label of `fn`'s first block, position 0, with no `alloca` blocks, and
-step count 0 (`Grid.start_run`, `Thread.start`). -/
+choice and oracle whose start gives grid `g`, with `fn` the module's `ptx_kernel` definition of
+its name (`Program.entry`, by `rfl` at a concrete module): every thread `k` of `g`
+(`Grid.thread`) has one frame `f` of `fn` at the label of `fn`'s first block, position 0, with no
+`alloca` blocks, and step count 0 (`Grid.start_run`, `Thread.start`). -/
 theorem Grid.start_thread {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
-    (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size) :
+    (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
     ∃ f, Grid.thread g k = ⟨[f], 0⟩ ∧ f.fn = fn ∧ fn.blocks[0]?.map (·.label) = some f.label ∧
       f.pc = 0 ∧ f.allocas = [] := by
-  obtain ⟨-, as, t, ht, e⟩ := Grid.start_run h k _ (Array.getElem?_eq_getElem hk)
+  obtain ⟨-, f', as, t, hf', ht, e⟩ := Grid.start_run h k _ (Array.getElem?_eq_getElem hk)
+  obtain rfl : fn = f' := Option.some.inj (hfn.symm.trans hf')
   have e' : g.threads[k]? = some (.run t) := by rw [Array.getElem?_eq_getElem hk, e]
   unfold Grid.thread
   rw [e']
@@ -170,20 +180,22 @@ theorem Grid.start_thread {prog : Program} {fn : Func} {L : Launch} {args : List
     exact ⟨_, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **A thread's argument at the start.** For every program, kernel `fn`, launch, argument values
-`args`, memory, address choice `ch` and oracle whose start gives `(g, c)`, and every thread `k` of
-`g` with frame `f`: for every position `i` whose parameter `p` names register `r` (no earlier
-parameter naming `r`) and whose argument is `v`, register `r` of `f` holds a value `w` that is
-what `launchArgs` makes for `p` and `v` in `g`'s memory (`LaunchArg`, with thread `k`'s address
-choices; `Grid.start_args`, `Thread.start_regs`, `launchArgs_byval`). -/
+`args`, memory, address choice `ch` and oracle whose start gives `(g, c)`, with `fn` the module's
+`ptx_kernel` definition of its name (`Program.entry`), and every thread `k` of `g` with frame
+`f`: for every position `i` whose parameter `p` names register `r` (no earlier parameter naming
+`r`) and whose argument is `v`, register `r` of `f` holds a value `w` that is what `launchArgs`
+makes for `p` and `v` in `g`'s memory (`LaunchArg`, with thread `k`'s address choices;
+`Grid.start_args`, `Thread.start_regs`, `launchArgs_byval`). -/
 theorem Grid.start_arg {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
     {f : Frame} (hf : (Grid.thread g k).frames = [f]) {i : Nat} {p : Param} {v : Val} {r : Nat}
     (hp : fn.params[i]? = some p) (hv : args[i]? = some v) (hr : p.name = some r)
-    (hu : (fn.params.take i).all (·.name != some r) = true) :
+    (hu : (fn.params.take i).all (·.name != some r) = true)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
     ∃ w, f.regs r = some w ∧
       LaunchArg prog.layout g.mem k (fun j => ch (Nat.pair 0 (Nat.pair k j))) i p v w := by
-  obtain ⟨m₁, m₂, ws, t, h0, h1, h2, h3, h4⟩ := (Grid.start_args h).2 k hk
+  obtain ⟨m₁, m₂, ws, t, h0, h1, h2, h3, h4⟩ := (Grid.start_args h hfn).2 k hk
   obtain ⟨f', hf', hreg⟩ := Thread.start_regs h2
   obtain ⟨hlen, hA⟩ := launchArgs_byval h1 h0
   have e : Grid.thread g k = t := by unfold Grid.thread; rw [h3]
@@ -239,8 +251,9 @@ theorem _root_.MojoProof.Sem.Mem.load_byval {l : Layout} {m : Mem} {b n i : Nat}
   exact hd
 
 /-- **A `byval` argument at the start.** For every program, kernel, launch, argument values,
-memory, address choice and oracle whose start gives `(g, c)`, thread `k` of `g` with frame `f`,
-and position `i` whose parameter `p` is `byval(T)` and names register `r` (no earlier parameter
+memory, address choice and oracle whose start gives `(g, c)`, with the kernel the module's
+`ptx_kernel` definition of its name (`Program.entry`), thread `k` of `g` with frame `f`, and
+position `i` whose parameter `p` is `byval(T)` and names register `r` (no earlier parameter
 naming `r`), with argument `enc x` for a codec of `T` (`Layout.Codec`) and alignment `al`
 dividing `T`'s and `2 ^ w`: register `r` of `f` points to offset 0 of a block `q` of `g`'s memory
 owned by thread `k`, from which a load of a `T` with alignment `al` by thread `k` gives `enc x`. -/
@@ -252,10 +265,10 @@ theorem Grid.start_buffer {prog : Program} {fn : Func} {L : Launch} {args : List
     (hu : (fn.params.take i).all (·.name != some r) = true) (ht : p.byval? = some t)
     {α : Type} {enc : α → Val} (hc : prog.layout.Codec t enc) {x : α}
     (hv : args[i]? = some (enc x)) {al : Nat} (hal : al ∣ prog.layout.align t)
-    (hal' : al ∣ 2 ^ (prog.layout.ptr 0).1) :
+    (hal' : al ∣ 2 ^ (prog.layout.ptr 0).1) (hfn : prog.entry fn.name = some fn := by rfl) :
     ∃ q blk, f.regs r = some (.ptr ⟨q, 0⟩) ∧ g.mem.blocks q = some blk ∧ blk.owner = .thread k ∧
       g.mem.load prog.layout (c k).who 0 t ⟨q, 0⟩ (some al) = .ok (enc x) := by
-  obtain ⟨w, hw, hA⟩ := Grid.start_arg h hk hf hp hv hr hu
+  obtain ⟨w, hw, hA⟩ := Grid.start_arg h hk hf hp hv hr hu hfn
   obtain ⟨q, bs, rfl, hq0, hpl, he, hb⟩ := hA.1 t ht
   obtain ⟨bs', he', -, hd⟩ := hc.round x
   rw [he, Option.some.injEq] at he'
@@ -264,8 +277,9 @@ theorem Grid.start_buffer {prog : Program} {fn : Func} {L : Launch} {args : List
     Mem.load_byval hb hq0 hpl he hd (by rw [(Grid.start_ctx h k).2.1]) hal hal'⟩
 
 /-- **A non-`byval` argument at the start.** For every program, kernel, launch, argument values,
-memory, address choice and oracle whose start gives `(g, c)`, thread `k` of `g` with frame `f`,
-and position `i` whose parameter `p` has no `byval` and names register `r` (no earlier parameter
+memory, address choice and oracle whose start gives `(g, c)`, with the kernel the module's
+`ptx_kernel` definition of its name (`Program.entry`), thread `k` of `g` with frame `f`, and
+position `i` whose parameter `p` has no `byval` and names register `r` (no earlier parameter
 naming `r`), with argument `v` that `p`'s attributes take to `w` on every memory: register `r` of
 `f` is `w`. -/
 theorem Grid.start_scalar {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
@@ -274,9 +288,10 @@ theorem Grid.start_scalar {prog : Program} {fn : Func} {L : Launch} {args : List
     {f : Frame} (hf : (Grid.thread g k).frames = [f]) {i : Nat} {p : Param} {r : Nat} {v w : Val}
     (hp : fn.params[i]? = some p) (hr : p.name = some r)
     (hu : (fn.params.take i).all (·.name != some r) = true) (ht : p.byval? = none)
-    (hv : args[i]? = some v) (hw : ∀ m', withAttrs prog.layout m' p.ty p.attrs v = .ok w) :
+    (hv : args[i]? = some v) (hw : ∀ m', withAttrs prog.layout m' p.ty p.attrs v = .ok w)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
     f.regs r = some w := by
-  obtain ⟨w', hw', hA⟩ := Grid.start_arg h hk hf hp hv hr hu
+  obtain ⟨w', hw', hA⟩ := Grid.start_arg h hk hf hp hv hr hu hfn
   obtain ⟨m', hm'⟩ := hA.2 ht
   rw [hw m', Except.ok.injEq] at hm'
   rw [hw', hm']
@@ -357,14 +372,15 @@ theorem Kernel.sound_of_chainsAt {alloca contract : Bool} {prog : Program} {fn :
               a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
             GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
           GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
-          ∃ y, obs m' = some y ∧ R y)) :
+          ∃ y, obs m' = some y ∧ R y))
+    (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Sound prog fn L args m adm obs R := by
   intro ch oracle ha
   obtain ⟨g, c, h⟩ := hs ch oracle ha
   obtain ⟨P, h0, hk, hb⟩ := H ch oracle g c ha h
   refine ⟨g, c, h, Seq.start_sound_inv h hm hO h0 (fun k hk' m' hm' => ?_)
     (fun m' hm' => ⟨(hb m' hm').1, (hb m' hm').2.1⟩) fun m' hm' => (hb m' hm').2.2⟩
-  obtain ⟨f, ht, hfn, hl, hp, ha'⟩ := Grid.start_thread h hk'
+  obtain ⟨f, ht, hff, hl, hp, ha'⟩ := Grid.start_thread h hk' hfn
   rw [ht]
   rcases hk k hk' m' f hm' (by rw [ht]) with ⟨ps, hps, hR⟩ | hR
   · have hcp := List.all_eq_true.1 hc ps hps
@@ -374,9 +390,9 @@ theorem Kernel.sound_of_chainsAt {alloca contract : Bool} {prog : Program} {fn :
     obtain ⟨hW, hret, me, hme, hq⟩ := hR
     have hl' : f.label = l := (Option.some.inj (hcp.1.trans hl)).symm
     obtain ⟨fe, me', hS, hm', hst⟩ :=
-      Block.sound_retWith (t := ⟨[f], 0⟩) (Grid.start_ctx h k).1 hcp.2 rfl hfn hl' hp hW rfl hret
+      Block.sound_retWith (t := ⟨[f], 0⟩) (Grid.start_ctx h k).1 hcp.2 rfl hff hl' hp hW rfl hret
     obtain rfl : me = me' := Except.ok.inj (hme.symm.trans hm')
-    have hA := (Block.sound_pathAt_ptrs (t := ⟨[f], 0⟩) (Grid.start_ctx h k).1 ps hcp.2 rfl hfn
+    have hA := (Block.sound_pathAt_ptrs (t := ⟨[f], 0⟩) (Grid.start_ctx h k).1 ps hcp.2 rfl hff
       hl' hp hW).2.2 me hme
     rw [ha', List.append_nil] at hst
     cases alloca
@@ -384,7 +400,7 @@ theorem Kernel.sound_of_chainsAt {alloca contract : Bool} {prog : Program} {fn :
       exact ⟨_, ⟨_, _, hS, hst⟩, hq⟩
     · exact ⟨_, ⟨_, _, hS, hst⟩, hq _ hA⟩
   · obtain ⟨bs, me, hr, hq, hA⟩ :=
-      Runs.of_chainsAt (t := ⟨[f], 0⟩) (Grid.start_ctx h k).1 hcL rfl hfn hl hp ha' hR
+      Runs.of_chainsAt (t := ⟨[f], 0⟩) (Grid.start_ctx h k).1 hcL rfl hff hl hp ha' hR
     cases alloca
     · exact ⟨me, hr, hq⟩
     · exact ⟨_, hr, hq _ hA⟩
@@ -409,9 +425,10 @@ example {contract : Bool} {prog : Program} {fn : Func} {L : Launch}
               a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
             GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
           GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
-          ∃ y, obs m' = some y ∧ R y)) :
+          ∃ y, obs m' = some y ∧ R y))
+    (hfn : prog.entry fn.name = some fn) :
     Kernel.Sound prog fn L args m adm obs R :=
-  Kernel.sound_of_chainsAt (alloca := false) hc hcL hm hs hO H
+  Kernel.sound_of_chainsAt (alloca := false) hc hcL hm hs hO H hfn
 
 /-- **Kernel soundness from one covered path or sequence of loops per thread.** For every
 program `prog`, kernel `fn`, launch `L`, arguments, caller's memory `m` whose pointer bytes are
@@ -449,9 +466,10 @@ theorem Kernel.sound_of_chains {prog : Program} {fn : Func} {L : Launch} {args :
               a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
             GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
           GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
-          ∃ y, obs m' = some y ∧ R y)) :
+          ∃ y, obs m' = some y ∧ R y))
+    (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Sound prog fn L args m adm obs R :=
-  Kernel.sound_of_chainsAt (alloca := false) (contract := false) hc hcL hm hs hO H
+  Kernel.sound_of_chainsAt (alloca := false) (contract := false) hc hcL hm hs hO H hfn
 
 /-- **Kernel soundness from each thread's entry facts, with or without `fmul contract`.** For
 every flag `contract`, program `prog`, kernel `fn`, launch `L`, arguments `args`, caller's memory
@@ -511,19 +529,20 @@ theorem Kernel.sound_entryWith {contract : Bool} {prog : Program} {fn : Func} {L
           a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
         GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
       GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
-        ∃ y, obs m' = some y ∧ R y) :
+        ∃ y, obs m' = some y ∧ R y)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Sound prog fn L args m adm obs R :=
-  Kernel.sound_of_chainsAt (alloca := false) hc hcL hm hs hO fun ch oracle g c ha h => by
-    have hn := (Grid.start_args h).1
+  Kernel.sound_of_chainsAt (alloca := false) hc hcL hm hs hO (fun ch oracle g c ha h => by
+    have hn := (Grid.start_args h hfn).1
     refine ⟨I g.mem, h0 _ (fun _ _ => Grid.start_blocks h) (Grid.start_trace h),
       fun k hk m' f hm' hf => ?_, fun m' h' => hend g.mem m' (hn ▸ h')⟩
-    obtain ⟨f', ht, hfn, -⟩ := Grid.start_thread h hk
+    obtain ⟨f', ht, hff, -⟩ := Grid.start_thread h hk hfn
     obtain rfl : f' = f := by rw [ht] at hf; exact (List.cons.inj hf).1
     obtain ⟨hp, hw, he, ho⟩ := Grid.start_ctx h k
-    exact H ch oracle ha g.mem (fun _ _ => Grid.start_blocks h) k (hn ▸ hk) _ hp hw he ho hfn
-      (fun _ _ _ _ _ hp hv hr hu hb hw => Grid.start_scalar h hk hf hp hr hu hb hv hw)
+    exact H ch oracle ha g.mem (fun _ _ => Grid.start_blocks h) k (hn ▸ hk) _ hp hw he ho hff
+      (fun _ _ _ _ _ hp hv hr hu hb hw => Grid.start_scalar h hk hf hp hr hu hb hv hw hfn)
       (fun _ _ _ _ hp hr hu hb _ _ hcod _ _ hv hal hal' =>
-        Grid.start_buffer h hk hf hp hr hu hb hcod hv hal hal') hm'
+        Grid.start_buffer h hk hf hp hr hu hb hcod hv hal hal' hfn) hm') hfn
 
 /-- **Kernel soundness from each thread's entry facts.** For every program `prog`, kernel `fn`,
 launch `L`, arguments `args`, caller's memory `m` whose pointer bytes are known (`Mem.BytesIn`),
@@ -564,17 +583,44 @@ theorem Kernel.sound_entry {prog : Program} {fn : Func} {L : Launch} {args : Lis
           a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
         GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
       GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
-        ∃ y, obs m' = some y ∧ R y) :
+        ∃ y, obs m' = some y ∧ R y)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Sound prog fn L args m adm obs R :=
   Kernel.sound_entryWith (contract := false) hc hcL hm hs hO (fun _ => I) h0
-    (fun _ _ _ _ _ k hk V hp hw he _ hfn hr _ hI => H k hk V hp hw he hfn hr hI) fun _ => hend
+    (fun _ _ _ _ _ k hk V hp hw he _ hV hr _ hI => H k hk V hp hw he hV hr hI) (fun _ => hend) hfn
 
-/-- **Kernel soundness from one covered path per thread**: `Kernel.sound_of_chains` with no
-sequence of loops (`chains = []`), for every program, kernel, launch, arguments, memory whose
-pointer bytes are known, admission, observation that reads only the blocks, predicate and list
-of paths from the entry (`coversEntry`), when each thread `k`, from every memory of `P k`, takes
-some path of `paths` that is a `Ret` to `P (k + 1)`. -/
-theorem Kernel.sound_of_paths {prog : Program} {fn : Func} {L : Launch} {args : List Val}
+/-- **Kernel soundness from one covered path per thread, with or without `fmul contract`**:
+`Kernel.sound_of_chainsAt` at `alloca := false` with no sequence of loops (`chains = []`), for
+every flag `contract`, program, kernel, launch, arguments, memory whose pointer bytes are known,
+admission, observation that reads only the blocks, predicate and list of paths from the entry
+(`coversEntryWith contract`), when each thread `k`, from every memory of `P k`, takes some path of
+`paths` that is a `RetWith contract` to `P (k + 1)`. At `contract := false` the paths are
+`coversEntry`'s and each thread's path a `Ret` (the `example` after it). -/
+theorem Kernel.sound_of_paths {contract : Bool} {prog : Program} {fn : Func} {L : Launch}
+    {args : List Val} {m : Mem} {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop} {β : Type}
+    {obs : Mem → Option β} {R : β → Prop} {paths : List (List (Nat × List Cond × Summary))}
+    (hc : coversEntryWith contract prog fn paths = true) (hm : m.BytesIn m.Known)
+    (hs : ∀ ch oracle, adm ch oracle → ∃ g c, Grid.start prog fn L args m ch oracle = .ok (g, c))
+    (hO : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
+    (H : ∀ ch oracle g c, adm ch oracle → Grid.start prog fn L args m ch oracle = .ok (g, c) →
+      ∃ P : Nat → Mem → Prop, P 0 g.mem ∧
+        (∀ k < g.threads.size, ∀ m' f, P k m' → (Grid.thread g k).frames = [f] →
+          ∃ ps ∈ paths, RetWith contract (Valuation.entry (c k) 0 m' f) (P (k + 1)) ps) ∧
+        (∀ m', P g.threads.size m' →
+          ((∀ a, Event.access a ∈ m'.trace → a.who.thread < volume L.grid * volume L.block ∧
+              a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
+            GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
+          GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
+          ∃ y, obs m' = some y ∧ R y))
+    (hfn : prog.entry fn.name = some fn := by rfl) :
+    Kernel.Sound prog fn L args m adm obs R :=
+  Kernel.sound_of_chainsAt (alloca := false) (chains := []) hc rfl hm hs hO
+    (fun ch ω g c ha h => (H ch ω g c ha h).imp fun _ ⟨h0, hk, hb⟩ =>
+      ⟨h0, fun k hk' m' f hm' => Or.inl ∘ hk k hk' m' f hm', hb⟩) hfn
+
+-- `Kernel.sound_of_paths` at f709d3c, without the flag (`coversEntry`, each thread's path a
+-- `Ret`): the theorem's statement at `contract := false`.
+example {prog : Program} {fn : Func} {L : Launch} {args : List Val}
     {m : Mem} {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop} {β : Type} {obs : Mem → Option β}
     {R : β → Prop} {paths : List (List (Nat × List Cond × Summary))}
     (hc : coversEntry prog fn paths = true) (hm : m.BytesIn m.Known)
@@ -589,39 +635,43 @@ theorem Kernel.sound_of_paths {prog : Program} {fn : Func} {L : Launch} {args : 
               a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
             GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
           GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
-          ∃ y, obs m' = some y ∧ R y)) :
+          ∃ y, obs m' = some y ∧ R y))
+    (hfn : prog.entry fn.name = some fn) :
     Kernel.Sound prog fn L args m adm obs R :=
-  Kernel.sound_of_chains (chains := []) hc rfl hm hs hO fun ch ω g c ha h => (H ch ω g c ha h).imp
-    fun _ ⟨h0, hk, hb⟩ => ⟨h0, fun k hk' m' f hm' => Or.inl ∘ hk k hk' m' f hm', hb⟩
+  Kernel.sound_of_paths (contract := false) hc hm hs hO H hfn
 
-/-- The memory the last block of path `ps` leaves from `V` (`SEff.run` at its entry valuation,
-`Valuation.lastWith false`), `d` if the path is empty or the effects fault. -/
-def Ret.out (V : Valuation) (d : Mem) : List (Nat × List Cond × Summary) → Mem
+/-- The memory the last block of path `ps` leaves from `V`, with or without `fmul contract`
+(`SEff.run` at its entry valuation, `Valuation.lastWith contract`), `d` if the path is empty or
+the effects fault. -/
+def Ret.out (contract : Bool) (V : Valuation) (d : Mem) :
+    List (Nat × List Cond × Summary) → Mem
   | [] => d
   | (l, _, S) :: ps =>
-    match SEff.run (V.lastWith false l S ps).1
-        (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes)
-        (V.lastWith false l S ps).2.2.effs with
+    match SEff.run (V.lastWith contract l S ps).1
+        (vals (V.lastWith contract l S ps).1 (V.lastWith contract l S ps).2.2.nodes)
+        (V.lastWith contract l S ps).2.2.effs with
     | .ok me => me
     | .error _ => d
 
-/-- Whether path `ps` is a `Ret` from `V`: its premises hold (`WalkWith false`, decided), its last
-block returns, and its last block's effects succeed. The kernel evaluates it on a concrete
-valuation. -/
-def Ret.check (V : Valuation) : List (Nat × List Cond × Summary) → Bool
+/-- Whether path `ps` is a `RetWith contract` from `V`, with or without `fmul contract`: its
+premises hold (`WalkWith contract`, decided), its last block returns, and its last block's
+effects succeed. The kernel evaluates it on a concrete valuation. -/
+def Ret.check (contract : Bool) (V : Valuation) : List (Nat × List Cond × Summary) → Bool
   | [] => false
-  | (l, ds, S) :: ps => decide (WalkWith false V ((l, ds, S) :: ps)) &&
-      decide ((V.lastWith false l S ps).2.2.exit = .ret) &&
-      match SEff.run (V.lastWith false l S ps).1
-          (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes)
-          (V.lastWith false l S ps).2.2.effs with
+  | (l, ds, S) :: ps => decide (WalkWith contract V ((l, ds, S) :: ps)) &&
+      decide ((V.lastWith contract l S ps).2.2.exit = .ret) &&
+      match SEff.run (V.lastWith contract l S ps).1
+          (vals (V.lastWith contract l S ps).1 (V.lastWith contract l S ps).2.2.nodes)
+          (V.lastWith contract l S ps).2.2.effs with
       | .ok _ => true
       | .error _ => false
 
-/-- A path that `Ret.check` accepts is a `Ret` to the memory `Ret.out` gives, for every
-valuation, path and default memory. -/
-theorem Ret.of_check {V : Valuation} {d : Mem} :
-    ∀ {ps : List (Nat × List Cond × Summary)}, Ret.check V ps = true → Ret V (· = Ret.out V d ps) ps
+/-- A path that `Ret.check contract` accepts is a `RetWith contract` to the memory
+`Ret.out contract` gives, for every flag, valuation, path and default memory. At
+`contract := false` it is a `Ret` (the `example` after it). -/
+theorem Ret.of_check {contract : Bool} {V : Valuation} {d : Mem} :
+    ∀ {ps : List (Nat × List Cond × Summary)}, Ret.check contract V ps = true →
+      RetWith contract V (· = Ret.out contract V d ps) ps
   | [], h => by cases h
   | (l, ds, S) :: ps, h => by
     simp only [Ret.check, Bool.and_eq_true, decide_eq_true_eq] at h
@@ -632,6 +682,11 @@ theorem Ret.of_check {V : Valuation} {d : Mem} :
     · rename_i me hme
       exact ⟨me, hme, by simp only⟩
     · cases he
+
+-- `Ret.of_check` at f709d3c, without the flag: the theorem's statement at `contract := false`.
+example {V : Valuation} {d : Mem} {ps : List (Nat × List Cond × Summary)}
+    (h : Ret.check false V ps = true) : Ret V (· = Ret.out false V d ps) ps :=
+  Ret.of_check h
 
 /-- **`RetWith contract` is monotone in its predicate**: for every flag, valuation `V`, predicates
 `Q`, `Q'` with `Q'` holding of every memory of `Q`, and path, a path that is a `RetWith contract`
@@ -651,76 +706,101 @@ theorem Ret.mono {V : Valuation} {Q Q' : Mem → Prop} (h : ∀ m, Q m → Q' m)
     ∀ {ps : List (Nat × List Cond × Summary)}, Ret V Q ps → Ret V Q' ps :=
   fun {_} hR => RetWith.mono (contract := false) h hR
 
-/-- The first path of `paths` that `Ret.check` accepts from `V` (the empty path if none). -/
-def Ret.pick (V : Valuation) (paths : List (List (Nat × List Cond × Summary))) :
+/-- The first path of `paths` that `Ret.check contract` accepts from `V` (the empty path if
+none), with or without `fmul contract`. -/
+def Ret.pick (contract : Bool) (V : Valuation) (paths : List (List (Nat × List Cond × Summary))) :
     List (Nat × List Cond × Summary) :=
-  (paths.find? (Ret.check V)).getD []
+  (paths.find? (Ret.check contract V)).getD []
 
-/-- The memory threads `0` to `k - 1` of grid `g` leave when they run in turn from `g.mem`, each
-with one frame `f` along the path `Ret.pick` gives from its entry valuation (`Ret.out`); a thread
-without exactly one frame leaves the memory unchanged. -/
-def Kernel.mems (g : Grid) (c : Nat → Ctx) (paths : List (List (Nat × List Cond × Summary))) :
-    Nat → Mem
+/-- The memory threads `0` to `k - 1` of grid `g` leave when they run in turn from `g.mem`, with
+or without `fmul contract`, each with one frame `f` along the path `Ret.pick contract` gives from
+its entry valuation (`Ret.out contract`); a thread without exactly one frame leaves the memory
+unchanged. -/
+def Kernel.mems (contract : Bool) (g : Grid) (c : Nat → Ctx)
+    (paths : List (List (Nat × List Cond × Summary))) : Nat → Mem
   | 0 => g.mem
   | k + 1 => match (Grid.thread g k).frames with
-    | [f] => Ret.out (Valuation.entry (c k) 0 (Kernel.mems g c paths k) f)
-        (Kernel.mems g c paths k)
-        (Ret.pick (Valuation.entry (c k) 0 (Kernel.mems g c paths k) f) paths)
-    | _ => Kernel.mems g c paths k
+    | [f] => Ret.out contract (Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f)
+        (Kernel.mems contract g c paths k)
+        (Ret.pick contract (Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f) paths)
+    | _ => Kernel.mems contract g c paths k
 
-/-- Whether every thread of grid `g` with one frame, from the memory `Kernel.mems` gives for the
-threads before it, has a path of `paths` that `Ret.check` accepts. The kernel evaluates it on a
-concrete grid. -/
-def Kernel.check (g : Grid) (c : Nat → Ctx) (paths : List (List (Nat × List Cond × Summary))) :
-    Bool :=
+/-- Whether every thread of grid `g` with one frame, from the memory `Kernel.mems contract` gives
+for the threads before it, has a path of `paths` that `Ret.check contract` accepts, with or
+without `fmul contract`. The kernel evaluates it on a concrete grid. -/
+def Kernel.check (contract : Bool) (g : Grid) (c : Nat → Ctx)
+    (paths : List (List (Nat × List Cond × Summary))) : Bool :=
   (List.range g.threads.size).all fun k => match (Grid.thread g k).frames with
-    | [f] => Ret.check (Valuation.entry (c k) 0 (Kernel.mems g c paths k) f)
-        (Ret.pick (Valuation.entry (c k) 0 (Kernel.mems g c paths k) f) paths)
+    | [f] => Ret.check contract (Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f)
+        (Ret.pick contract (Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f) paths)
     | _ => true
 
-/-- **Kernel soundness at one address choice and oracle, by evaluation.** For every program
-`prog`, kernel `fn`, launch `L`, arguments, memory `m` whose pointer bytes are known, address
-choice `ch`, oracle `ω`, observation `obs` that reads only the blocks, predicate `R` and paths
-from the entry (`coversEntry`): if the start at `ch` and `ω` gives grid `g` and contexts `c`, each
-thread has a path that `Ret.check` accepts (`Kernel.check`), and the memory the threads leave
-in turn (`Kernel.mems` after all of them) has a trace with no data race that keeps the promise
+/-- **Kernel soundness at one address choice and oracle, by evaluation, with or without
+`fmul contract`.** For every flag `contract`, program `prog`, kernel `fn`, launch `L`, arguments,
+memory `m` whose pointer bytes are known, address choice `ch`, oracle `ω`, observation `obs` that
+reads only the blocks, predicate `R` and paths from the entry (`coversEntryWith contract`): if
+the start at `ch` and `ω` gives grid `g` and contexts `c`, each thread has a path that
+`Ret.check contract` accepts (`Kernel.check contract`), and the memory the threads leave in turn
+(`Kernel.mems contract` after all of them) has a trace with no data race that keeps the promise
 of `!invariant.load` and an observation meeting `R`, then the kernel is sound at the admission of
-`ch` and `ω` alone (`Kernel.sound_of_paths` with the invariant `m = Kernel.mems g c paths k`).
-On a concrete launch, memory, choice and oracle the premises are closed and the kernel decides
-them. -/
-theorem Kernel.sound_eval {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
+`ch` and `ω` alone (`Kernel.sound_of_paths` with the invariant
+`m = Kernel.mems contract g c paths k`). On a concrete launch, memory, choice and oracle the
+premises are closed and the kernel decides them. At `contract := false` the paths are
+`coversEntry`'s (the `example` after it). -/
+theorem Kernel.sound_eval {contract : Bool} {prog : Program} {fn : Func} {L : Launch}
+    {args : List Val} {m : Mem} {ch : Nat → Nat} {ω : Nat → Nat → Nat} {β : Type}
+    {obs : Mem → Option β} {R : β → Prop} {paths : List (List (Nat × List Cond × Summary))}
+    {g : Grid} {c : Nat → Ctx}
+    (hc : coversEntryWith contract prog fn paths = true) (hm : m.BytesIn m.Known)
+    (hs : Grid.start prog fn L args m ch ω = .ok (g, c))
+    (hO : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
+    (hr : Kernel.check contract g c paths = true)
+    (hf : GPUProof.racy sig ((Kernel.mems contract g c paths g.threads.size).trace.map
+        (Event.toCore L)).reverse = false ∧
+      GPUProof.kept sig ((Kernel.mems contract g c paths g.threads.size).trace.map
+        (Event.toCore L)).reverse = true)
+    (hR : ∃ y, obs (Kernel.mems contract g c paths g.threads.size) = some y ∧ R y)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
+    Kernel.Sound prog fn L args m (fun ch' ω' => ch' = ch ∧ ω' = ω) obs R := by
+  refine Kernel.sound_of_paths hc hm (by rintro _ _ ⟨rfl, rfl⟩; exact ⟨_, _, hs⟩) hO ?_ hfn
+  rintro _ _ g' c' ⟨rfl, rfl⟩ h
+  rw [hs] at h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj h)
+  refine ⟨fun k m' => m' = Kernel.mems contract g c paths k, rfl, fun k hk m' f hm' hf' => ?_,
+    fun m' hm' => by subst hm'; exact ⟨fun _ _ => hf.1, hf.2, hR⟩⟩
+  subst hm'
+  have hk' := List.all_eq_true.1 hr k (List.mem_range.2 hk)
+  simp only [hf'] at hk'
+  have e : Kernel.mems contract g c paths (k + 1) = Ret.out contract (Valuation.entry (c k) 0
+      (Kernel.mems contract g c paths k) f) (Kernel.mems contract g c paths k)
+      (Ret.pick contract (Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f) paths) := by
+    simp only [Kernel.mems, hf']
+  simp only [e]
+  refine ⟨Ret.pick contract (Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f) paths,
+    ?_, Ret.of_check hk'⟩
+  unfold Ret.pick at hk' ⊢
+  cases h : paths.find?
+      (Ret.check contract (Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f)) with
+  | none => simp [h, Ret.check] at hk'
+  | some ps => exact List.mem_of_find?_eq_some h
+
+-- `Kernel.sound_eval` at f709d3c, without the flag (`coversEntry`): the theorem's statement at
+-- `contract := false`.
+example {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     {ch : Nat → Nat} {ω : Nat → Nat → Nat} {β : Type} {obs : Mem → Option β} {R : β → Prop}
     {paths : List (List (Nat × List Cond × Summary))} {g : Grid} {c : Nat → Ctx}
     (hc : coversEntry prog fn paths = true) (hm : m.BytesIn m.Known)
     (hs : Grid.start prog fn L args m ch ω = .ok (g, c))
     (hO : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
-    (hr : Kernel.check g c paths = true)
-    (hf : GPUProof.racy sig ((Kernel.mems g c paths g.threads.size).trace.map
+    (hr : Kernel.check false g c paths = true)
+    (hf : GPUProof.racy sig ((Kernel.mems false g c paths g.threads.size).trace.map
         (Event.toCore L)).reverse = false ∧
-      GPUProof.kept sig ((Kernel.mems g c paths g.threads.size).trace.map
+      GPUProof.kept sig ((Kernel.mems false g c paths g.threads.size).trace.map
         (Event.toCore L)).reverse = true)
-    (hR : ∃ y, obs (Kernel.mems g c paths g.threads.size) = some y ∧ R y) :
-    Kernel.Sound prog fn L args m (fun ch' ω' => ch' = ch ∧ ω' = ω) obs R := by
-  refine Kernel.sound_of_paths hc hm (by rintro _ _ ⟨rfl, rfl⟩; exact ⟨_, _, hs⟩) hO ?_
-  rintro _ _ g' c' ⟨rfl, rfl⟩ h
-  rw [hs] at h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj h)
-  refine ⟨fun k m' => m' = Kernel.mems g c paths k, rfl, fun k hk m' f hm' hf' => ?_,
-    fun m' hm' => by subst hm'; exact ⟨fun _ _ => hf.1, hf.2, hR⟩⟩
-  subst hm'
-  have hk' := List.all_eq_true.1 hr k (List.mem_range.2 hk)
-  simp only [hf'] at hk'
-  have e : Kernel.mems g c paths (k + 1) = Ret.out (Valuation.entry (c k) 0
-      (Kernel.mems g c paths k) f) (Kernel.mems g c paths k)
-      (Ret.pick (Valuation.entry (c k) 0 (Kernel.mems g c paths k) f) paths) := by
-    simp only [Kernel.mems, hf']
-  simp only [e]
-  refine ⟨Ret.pick (Valuation.entry (c k) 0 (Kernel.mems g c paths k) f) paths, ?_,
-    Ret.of_check hk'⟩
-  unfold Ret.pick at hk' ⊢
-  cases h : paths.find? (Ret.check (Valuation.entry (c k) 0 (Kernel.mems g c paths k) f)) with
-  | none => simp [h, Ret.check] at hk'
-  | some ps => exact List.mem_of_find?_eq_some h
+    (hR : ∃ y, obs (Kernel.mems false g c paths g.threads.size) = some y ∧ R y)
+    (hfn : prog.entry fn.name = some fn) :
+    Kernel.Sound prog fn L args m (fun ch' ω' => ch' = ch ∧ ω' = ω) obs R :=
+  Kernel.sound_eval hc hm hs hO hr hf hR hfn
 
 /-- The ownership discipline of an elementwise kernel's output block `out`, with thread `i`'s
 cell of `w` bytes at offset `cell i`: an access to `out` lies in its thread's cell, an access to
@@ -955,7 +1035,8 @@ theorem Elem.Only.log {out : Nat} {S : Nat → Prop} {m : Mem} (h : Elem.Only ou
 /-- **An effect of a thread of `S` keeps `Elem.Only`.** For every output block, set of threads
 `S`, memory, valuation `V` whose thread is in `S`, node values and effect: the memory the effect
 gives (`SEff.apply`: a load or a store logs one access by `V`'s thread, `Mem.store_inv`; an
-`alloca`'s logs none) has every access to `out` by a thread of `S` if the memory before it has. -/
+`alloca`'s and a lifetime marker's log none, `Mem.setLive_trace`) has every access to `out` by a
+thread of `S` if the memory before it has. -/
 theorem Elem.Only.apply {out : Nat} {S : Nat → Prop} {m : Mem} (h : Elem.Only out S m)
     {V : Valuation} {vs : List (Except Fault Val)} {e : SEff} {m' : Mem}
     (hS : S V.ctx.who.thread) (ha : SEff.apply V vs m e = .ok m') : Elem.Only out S m' := by
@@ -983,9 +1064,17 @@ theorem Elem.Only.apply {out : Nat} {S : Nat → Prop} {m : Mem} (h : Elem.Only 
     · obtain ⟨c, -, ha⟩ := Except.bind_eq_ok.1 ha
       split at ha
       · cases ha
-      · cases ha
-        exact h
+      · split at ha
+        · cases ha
+        · cases ha
+          exact h
     · cases ha
+  | live lbl pc p start =>
+    rcases SEff.apply_live ha with rfl | ⟨b, rfl⟩
+    · exact h
+    · intro a hm
+      rw [Mem.setLive_trace] at hm
+      exact h a hm
 
 /-- **Cells apart on the threads that access the output are safe**: for every memory meeting
 `Elem` whose accesses to block `out` are by threads of `S` (`Elem.Only`), with the cells of the
@@ -1088,18 +1177,19 @@ theorem Kernel.sound_cellsWith {contract : Bool} {prog : Program} {fn : Func} {L
           (fun me => Elem g.mem out w cell bs (k + 1) me ∧ Elem.Only out S me) ps) ∨
         ∃ C ∈ chains, RetLsWith contract
           (fun me => Elem g.mem out w cell bs (k + 1) me ∧ Elem.Only out S me)
-          C.loops (Valuation.entry (c k) 0 m' f) C.l C.ds C.S C.E) :
+          C.loops (Valuation.entry (c k) 0 m' f) C.l C.ds C.S C.E)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Sound prog fn L args m adm (fun m => some m.blocks)
       (Elem.Out m out cell bs (volume L.grid * volume L.block)) := by
   refine Kernel.sound_of_chainsAt (alloca := false) hc hcL hm hs (fun _ _ h => congrArg some h)
-    ?_
+    ?_ hfn
   intro ch oracle g c ha h
   refine ⟨fun k me => Elem g.mem out w cell bs k me ∧ Elem.Only out S me,
     ⟨Elem.zero (Grid.start_trace h), fun a ha => by rw [Grid.start_trace h] at ha; cases ha⟩,
     fun k hk m' f hm' => H ch oracle g c ha h k hk m' f hm'.1 hm'.2,
     fun m' hm' => ⟨(Elem.safe_on (L := L) hap hm'.1 hm'.2).1, (Elem.safe_on hap hm'.1 hm'.2).2,
       _, rfl, And.intro (fun x hx => ?_) fun b x hb hx => ?_⟩⟩
-  · rw [hm'.1.cells, Grid.start_blocks h hx, (Grid.start_args h).1]
+  · rw [hm'.1.cells, Grid.start_blocks h hx, (Grid.start_args h hfn).1]
     rfl
   · rw [hm'.1.rest b hb, Grid.start_blocks h hx]
 
@@ -1132,10 +1222,11 @@ theorem Kernel.sound_cells {prog : Program} {fn : Func} {L : Launch} {args : Lis
         (∃ ps ∈ paths, Ret (Valuation.entry (c k) 0 m' f)
           (fun me => Elem g.mem out w cell bs (k + 1) me ∧ Elem.Only out S me) ps) ∨
         ∃ C ∈ chains, RetLs (fun me => Elem g.mem out w cell bs (k + 1) me ∧ Elem.Only out S me)
-          C.loops (Valuation.entry (c k) 0 m' f) C.l C.ds C.S C.E) :
+          C.loops (Valuation.entry (c k) 0 m' f) C.l C.ds C.S C.E)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Sound prog fn L args m adm (fun m => some m.blocks)
       (Elem.Out m out cell bs (volume L.grid * volume L.block)) :=
-  Kernel.sound_cellsWith (contract := false) hc hcL hm hs hap H
+  Kernel.sound_cellsWith (contract := false) hc hcL hm hs hap H hfn
 
 /-- **The kernel theorem of an elementwise kernel.** For every program,
 kernel `fn`, launch `L`, arguments, caller's memory `m` whose pointer bytes are known, oracle `ω`,
@@ -1157,14 +1248,15 @@ theorem Kernel.sound_elem {prog : Program} {fn : Func} {L : Launch} {args : List
     (H : ∀ ch g c, Grid.start prog fn L args m ch ω = .ok (g, c) →
       ∀ k < g.threads.size, ∀ m' f, Elem g.mem out w cell bs k m' →
         (Grid.thread g k).frames = [f] →
-        ∃ ps ∈ paths, Ret (Valuation.entry (c k) 0 m' f) (Elem g.mem out w cell bs (k + 1)) ps) :
+        ∃ ps ∈ paths, Ret (Valuation.entry (c k) 0 m' f) (Elem g.mem out w cell bs (k + 1)) ps)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Sound prog fn L args m (fun _ ω' => ω' = ω) (fun m => some m.blocks)
       (Elem.Out m out cell bs (volume L.grid * volume L.block)) :=
   Kernel.sound_cells (chains := []) (S := fun _ => True) hc rfl hm (fun ch _ e => e ▸ hs ch)
-    (hap.comp Subtype.val_injective) fun ch _ g c e h k hk m' f hE _ hf => .inl <| by
+    (hap.comp Subtype.val_injective) (fun ch _ g c e h k hk m' f hE _ hf => .inl <| by
       subst e
       exact (H ch g c h k hk m' f hE hf).imp fun _ ⟨hp, hR⟩ =>
-        ⟨hp, hR.mono fun _ h => ⟨h, fun _ _ _ => trivial⟩⟩
+        ⟨hp, hR.mono fun _ h => ⟨h, fun _ _ _ => trivial⟩⟩) hfn
 
 /-- Parameters named by their positions name no register twice: for every function whose
 parameter at each position `j` is named `%j` and every position `i`, no parameter before `i` is
@@ -1235,15 +1327,17 @@ theorem Kernel.sound_mapNWith {contract : Bool} {prog : Program} {fn : Func} {L 
         (fun me => Elem m₀ o w cell bs (k + 1) me ∧ Elem.Only o S me) ps) ∨
       ∃ C ∈ chains, RetLsWith contract
         (fun me => Elem m₀ o w cell bs (k + 1) me ∧ Elem.Only o S me)
-        C.loops (Valuation.entry c 0 m' f) C.l C.ds C.S C.E) :
+        C.loops (Valuation.entry c 0 m' f) C.l C.ds C.S C.E)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Sound prog fn L (bl.map (fun a => Val.agg [.ptr ⟨a, 0⟩, z]) ++ sc.map (·.2.1)) m adm
       (fun m => some m.blocks) (Elem.Out m o cell bs (volume L.grid * volume L.block)) := by
-  refine Kernel.sound_cellsWith hc hcL hm hs hap fun ch oracle g c ha h k hk m' f hE hS hfr => ?_
+  refine Kernel.sound_cellsWith hc hcL hm hs hap
+    (fun ch oracle g c ha h k hk m' f hE hS hfr => ?_) hfn
   obtain ⟨xo, hxo, hxo'⟩ := hO
   have hgo := Grid.start_blocks h hxo
-  obtain ⟨f', ht, hf, -⟩ := Grid.start_thread h hk
+  obtain ⟨f', ht, hf, -⟩ := Grid.start_thread h hk hfn
   have e : [f'] = [f] := by rw [← hfr, ht]
-  refine H ch oracle ha k (by rw [← (Grid.start_args h).1]; exact hk) (c k)
+  refine H ch oracle ha k (by rw [← (Grid.start_args h hfn).1]; exact hk) (c k)
     (Grid.start_ctx h k).1 (Grid.start_ctx h k).2.2.1 (Grid.start_ctx h k).2.1
     (Grid.start_ctx h k).2.2.2 g.mem m' f (by rw [← (List.cons.inj e).1]; exact hf)
     (fun i hi => ?_) (fun j hj => ?_) (fun q hq => Elem.start_block h hE hq)
@@ -1255,7 +1349,7 @@ theorem Kernel.sound_mapNWith {contract : Bool} {prog : Program} {fn : Func} {L 
     obtain ⟨q, B, hr, hb, ho, hv⟩ := Grid.start_buffer h hk hfr hp (hn i _ hp) (take_names hn i)
       (hT _ (List.getElem_mem hi')) hcod (x := ⟨bl[i], 0⟩)
       (by rw [List.getElem?_append_left (by simpa using hi), List.getElem?_map,
-        List.getElem?_eq_getElem hi]; rfl) hal'.1 hal'.2
+        List.getElem?_eq_getElem hi]; rfl) hal'.1 hal'.2 hfn
     have hqo : q ≠ o := by
       rintro rfl
       rw [hgo, Option.some.injEq] at hb
@@ -1270,7 +1364,7 @@ theorem Kernel.sound_mapNWith {contract : Bool} {prog : Program} {fn : Func} {L 
     exact Grid.start_scalar h hk hfr hp (hn _ _ hp) (take_names hn _)
       (hsc _ (List.getElem_mem hj))
       (by rw [List.getElem?_append_right (by simp), List.length_map, Nat.add_sub_cancel_left,
-        List.getElem?_map, List.getElem?_eq_getElem hj]; rfl) (hw _ (List.getElem_mem hj))
+        List.getElem?_map, List.getElem?_eq_getElem hj]; rfl) (hw _ (List.getElem_mem hj)) hfn
 
 /-- **The kernel theorem of an elementwise kernel over any number of buffer structs and a count
 of any type.** For every program `prog`, kernel `fn` whose parameters are `ps ++ [pc]`, the one
@@ -1317,7 +1411,8 @@ theorem Kernel.sound_mapN {prog : Program} {fn : Func} {L : Launch}
       (∀ q, q ≠ o → ∀ x, m.blocks q = some x → m'.blocks q = some x) →
       (∀ x, m.blocks o = some x → m₀.blocks o = some x) →
       Elem m₀ o w cell bs k m' →
-      ∃ ps ∈ paths, Ret (Valuation.entry c 0 m' f) (Elem m₀ o w cell bs (k + 1)) ps) :
+      ∃ ps ∈ paths, Ret (Valuation.entry c 0 m' f) (Elem m₀ o w cell bs (k + 1)) ps)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Sound prog fn L (bl.map (fun a => Val.agg [.ptr ⟨a, 0⟩, z]) ++ [v]) m
       (fun _ ω' => ω' = ω) (fun m => some m.blocks)
       (Elem.Out m o cell bs (volume L.grid * volume L.block)) :=
@@ -1325,10 +1420,10 @@ theorem Kernel.sound_mapN {prog : Program} {fn : Func} {L : Launch}
     (S := fun _ => True) hc rfl hps hn hT (fun _ hs => by rw [List.mem_singleton.1 hs]; exact hpc)
     hcod hal' hbl (fun _ hs => by rw [List.mem_singleton.1 hs]; exact hw) hm hO
     (fun ch _ e => e ▸ hs ch) (hap.comp Subtype.val_injective)
-    fun ch _ e k hk c hP hE hW hω m₀ m' f hf hb hr hq ho hE' _ => .inl <| by
+    (fun ch _ e k hk c hP hE hW hω m₀ m' f hf hb hr hq ho hE' _ => .inl <| by
       subst e
       exact (H k hk c hP hE hW hω m₀ m' f hf hb (hr 0 (by simp)) hq ho hE').imp
-        fun _ ⟨hp, hR⟩ => ⟨hp, hR.mono fun _ h => ⟨h, fun _ _ _ => trivial⟩⟩
+        fun _ ⟨hp, hR⟩ => ⟨hp, hR.mono fun _ h => ⟨h, fun _ _ _ => trivial⟩⟩) hfn
 
 /-- **The kernel theorem of a binary elementwise kernel from its threads' runs, with or without
 `fmul contract`.** For every flag `contract`, program `prog`, kernel `fn` whose parameters `p0` to
@@ -1380,7 +1475,8 @@ theorem Kernel.sound_map2With {contract : Bool} {prog : Program} {fn : Func} {L 
       m'.Fits prog.layout b (n * prog.layout.size t) →
       m'.Fits prog.layout o (n * prog.layout.size t) → q0 ≠ o ∧ q1 ≠ o ∧ q2 ≠ o →
       Elem m₀ o w cell bs k m' →
-      ∃ ps ∈ paths, RetWith contract (Valuation.entry c 0 m' f) (Elem m₀ o w cell bs (k + 1)) ps) :
+      ∃ ps ∈ paths, RetWith contract (Valuation.entry c 0 m' f) (Elem m₀ o w cell bs (k + 1)) ps)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Sound prog fn L (Map2.args z a b o n) m (fun _ ω' => ω' = ω) (fun m => some m.blocks)
       (Elem.Out m o cell bs (volume L.grid * volume L.block)) := by
   obtain ⟨hC, hne, ⟨hA, hB, hO⟩, hx, hy, -, -, hFa, hFb, hFo⟩ := hP
@@ -1396,7 +1492,7 @@ theorem Kernel.sound_map2With {contract : Bool} {prog : Program} {fn : Func} {L 
     (fun _ hs => by rw [List.mem_singleton.1 hs]; exact hw) hC.bytesIn
     (by obtain ⟨xo, hxo, -, -, hown, -⟩ := hO; exact ⟨xo, hxo, hown⟩) (fun ch _ e => e ▸ hs ch)
     (hap.comp Subtype.val_injective)
-    fun ch _ e k hk c hcp hce hcw hco m₀ m' f hf hq hr hrest hm₀ hE _ => .inl ?_
+    (fun ch _ e k hk c hcp hce hcw hco m₀ m' f hf hq hr hrest hm₀ hE _ => .inl ?_) hfn
   subst e
   obtain ⟨q0, hr0, hp0, hv0⟩ := hq 0 (by simp)
   obtain ⟨q1, hr1, hp1, hv1⟩ := hq 1 (by simp)
@@ -1459,10 +1555,11 @@ theorem Kernel.sound_map2 {prog : Program} {fn : Func} {L : Launch}
       m'.Fits prog.layout b (n * prog.layout.size t) →
       m'.Fits prog.layout o (n * prog.layout.size t) → q0 ≠ o ∧ q1 ≠ o ∧ q2 ≠ o →
       Elem m₀ o w cell bs k m' →
-      ∃ ps ∈ paths, Ret (Valuation.entry c 0 m' f) (Elem m₀ o w cell bs (k + 1)) ps) :
+      ∃ ps ∈ paths, Ret (Valuation.entry c 0 m' f) (Elem m₀ o w cell bs (k + 1)) ps)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Sound prog fn L (Map2.args z a b o n) m (fun _ ω' => ω' = ω) (fun m => some m.blocks)
       (Elem.Out m o cell bs (volume L.grid * volume L.block)) :=
-  Kernel.sound_map2With (contract := false) hc hps hn hT hcod hal' hP hw hs hap H
+  Kernel.sound_map2With (contract := false) hc hps hn hT hcod hal' hP hw hs hap H hfn
 
 /-- `Elem.put` after `k + 1` threads: thread `k`'s bytes, if any, put on the block after `k`. -/
 theorem Elem.put_succ (cell : Nat → Nat) (bs : Nat → Option (List MemByte)) (k : Nat)

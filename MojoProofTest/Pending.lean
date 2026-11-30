@@ -4,14 +4,15 @@ import MojoProofTest.Same
 /-!
 # Instances and twins of L1a, L1c and W5's block part
 
-For every context, a thread at the start of a kernel `@k` whose one block is `alloca i32` (its
-result unnamed) and `ret void`: on the empty memory it has no pending access, and its step
-succeeds and logs nothing (`alloca`, by `step_pending`). A thread at `load i32, ptr null` has the
+For every context whose layout places one `i32` (`Layout.allocaFits`), a thread at the start of a
+kernel `@k` whose one block is `alloca i32` (its result unnamed) and `ret void`: on the empty
+memory it has no pending access, and its step succeeds and logs nothing (`alloca`, by
+`step_pending`). A thread at `load i32, ptr null` has the
 load's access pending: by its thread, at null, of the store size of `i32`, a read (`load`). The
 twin: on the empty memory that step faults (an access to no block) and so logs nothing; the
 premise of `step_pending` that the step succeeds is needed (`load_twin`). Statements about one
 thread for every context, not about a kernel. On a grid of that one `alloca` thread, for every
-context, the thread's step succeeds and logs nothing (`grid`, by `Grid.advance_pending`); the
+such context, the thread's step succeeds and logs nothing (`grid`, by `Grid.advance_pending`); the
 twin: a finished thread takes no step, so the theorem says nothing of it (`grid_twin`). For every
 context, the one thread of a block at barrier 0 completes it, and the fire logs one `.barrier` of
 block 0 (`fire`, by `Grid.fire_trace`); the twin: in a block of two, one thread at the barrier and
@@ -21,11 +22,11 @@ MojoProofTest/Eval.lean `pendingTests` checks `step_pending` on one launch.
 No step reads the trace: for every context and every trace, the grid of the one thread at
 `load i32, ptr null` faults as it does on the empty memory (`retrace`, by
 `Grid.advance_retrace`). Grids of the `alloca` thread whose traces are two writes by two threads in
-either order are the same (`Grid.Same`), and for every launch and context the step from the first
-has a step from the second to a grid the same as its result (`bisim`, by `Grid.Same.step`); the
-grid of the `load` thread with either trace faults (`faults`, by `Grid.Same.faults`). The twin: a
-grid with the same memory whose one thread has returned, not the same as the `alloca` grid, has no
-step (`bisim_twin`).
+either order are the same (`Grid.Same`), and for every launch and such context the step from the
+first has a step from the second to a grid the same as its result (`bisim`, by `Grid.Same.step`);
+the grid of the `load` thread with either trace faults (`faults`, by `Grid.Same.faults`). The twin:
+a grid with the same memory whose one thread has returned, not the same as the `alloca` grid, has
+no step (`bisim_twin`).
 
 Pending accesses read only the shape of the named blocks (L1c): for every context whose globals
 name no block 5, a thread at `load i32, ptr (getelementptr inbounds i32, ptr %0, i64 1)` with a
@@ -55,8 +56,8 @@ open MojoProofTest.Same (w)
 
 /-- A kernel `@k` with one block: statements `sts`, then `ret void`. -/
 def kernel (sts : Array Stmt) : Func :=
-  { linkage := [], cconv := none, retAttrs := [], ret := .void, name := "k", params := [],
-    group := none, names := #[], blocks := #[⟨0, sts, .ret none⟩] }
+  { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "k",
+    params := [], group := none, names := #[], blocks := #[⟨0, sts, .ret none⟩] }
 
 /-- A thread at the start of `kernel sts`. -/
 def thread (sts : Array Stmt) : Thread :=
@@ -69,11 +70,19 @@ def alloc : Stmt := { res := none, inst := .alloca (.int 32) none none }
 /-- `load i32, ptr null`, its result unnamed. -/
 def loadNull : Stmt := { res := none, inst := .load false (.int 32) ⟨.ptr 0, .null⟩ none }
 
+/-- At every context whose layout places one `i32` (`Layout.allocaFits`), the `alloca` thread's
+step succeeds on a memory of every trace. -/
+theorem step_alloc (c : Ctx) (hc : c.prog.layout.allocaFits (.int 32) none 1 = true)
+    (tr : List Event) : ∃ t' m', step c (thread #[alloc]) { trace := tr } = .ok (.next t' m') := by
+  simp [step, exec, thread, alloc, kernel, hc, Ctx.scope, Stmt.checkMd, bind, Except.bind, pure,
+    Except.pure]
+
 /-- A step of `alloca` logs nothing, as it has no pending access. -/
-theorem alloca (c : Ctx) : ∃ t' m', step c (thread #[alloc]) {} = .ok (.next t' m') ∧
+theorem alloca (c : Ctx) (hc : c.prog.layout.allocaFits (.int 32) none 1 = true) :
+    ∃ t' m', step c (thread #[alloc]) {} = .ok (.next t' m') ∧
     (thread #[alloc]).pending c {} = [] ∧ m'.trace = [] := by
-  refine ⟨_, _, rfl, rfl, ?_⟩
-  exact step_pending (c := c) (t := thread #[alloc]) (m := {}) rfl
+  obtain ⟨t', m', h⟩ := step_alloc c hc []
+  exact ⟨t', m', h, rfl, step_pending (c := c) (t := thread #[alloc]) (m := {}) h⟩
 
 /-- A `load` through null has its access pending. -/
 theorem load (c : Ctx) : (thread #[loadNull]).pending c {} =
@@ -83,16 +92,18 @@ theorem load (c : Ctx) : (thread #[loadNull]).pending c {} =
 theorem load_twin (c : Ctx) : step c (thread #[loadNull]) {} = .error (.ub "access to no block") :=
   rfl
 
-/-- A grid of one `alloca` thread, for every context: its step succeeds and logs nothing, by
-`Grid.advance_pending`. -/
-theorem grid (c : Nat → Ctx) :
+/-- A grid of one `alloca` thread, for every context whose thread 0's layout places one `i32`:
+its step succeeds and logs nothing, by `Grid.advance_pending`. -/
+theorem grid (c : Nat → Ctx) (hc : (c 0).prog.layout.allocaFits (.int 32) none 1 = true) :
     ∃ g', ({ threads := #[.run (thread #[alloc])], mem := {} } : Grid).advance c 0 = .ok (some g') ∧
       g'.mem.trace = [] := by
-  refine ⟨_, rfl, ?_⟩
-  obtain ⟨t, ht, h⟩ := Grid.advance_pending (c := c)
-    (g := { threads := #[.run (thread #[alloc])], mem := {} }) (n := 0) rfl
+  obtain ⟨t', m', hs⟩ := step_alloc (c 0) hc []
+  have ha : ({ threads := #[.run (thread #[alloc])], mem := {} } : Grid).advance c 0 =
+      .ok (some { threads := #[.run t'], mem := m' }) := by
+    simp [Grid.advance, hs, bind, Except.bind, pure, Except.pure]
+  obtain ⟨t, ht, h⟩ := Grid.advance_pending ha
   cases ht
-  exact h
+  exact ⟨_, ha, h⟩
 
 /-- A thread of `kernel #[]` waiting at barrier 0. -/
 def atBarrier : Status := .wait (thread #[]) .barrier [.bits 32 0] (kernel #[])
@@ -133,13 +144,19 @@ the same. -/
 theorem same (sts : Array Stmt) : (grid1 sts [w 1 0, w 2 4]).Same (grid1 sts [w 2 4, w 1 0]) :=
   ⟨rfl, rfl, rfl, Trace.Same.swap₁ rfl []⟩
 
-/-- For every launch and context, the step of the `alloca` grid with one trace has a step of the
-`alloca` grid with the other to a grid the same as its result (`Grid.Same.step`). -/
-theorem bisim (L : Launch) (c : Nat → Ctx) :
+/-- For every launch and every context whose thread 0's layout places one `i32`, the step of the
+`alloca` grid with one trace has a step of the `alloca` grid with the other to a grid the same as
+its result (`Grid.Same.step`). -/
+theorem bisim (L : Launch) (c : Nat → Ctx)
+    (hc : (c 0).prog.layout.allocaFits (.int 32) none 1 = true) :
     ∃ g₁ g₂, Grid.Step L c (grid1 #[alloc] [w 1 0, w 2 4]) g₁ ∧
       Grid.Step L c (grid1 #[alloc] [w 2 4, w 1 0]) g₂ ∧ g₁.Same g₂ := by
-  obtain ⟨g₂, h₂, h⟩ := (same #[alloc]).step (L := L) (c := c) ⟨0, .inl rfl⟩
-  exact ⟨_, g₂, ⟨0, .inl rfl⟩, h₂, h⟩
+  obtain ⟨t', m', hs⟩ := step_alloc (c 0) hc [w 1 0, w 2 4]
+  have ha : (grid1 #[alloc] [w 1 0, w 2 4]).advance c 0 =
+      .ok (some { threads := #[.run t'], mem := m' }) := by
+    simp [Grid.advance, grid1, hs, bind, Except.bind, pure, Except.pure]
+  obtain ⟨g₂, h₂, h⟩ := (same #[alloc]).step (L := L) (c := c) ⟨0, .inl ha⟩
+  exact ⟨_, g₂, ⟨0, .inl ha⟩, h₂, h⟩
 
 /-- For every launch and context, the `load` grid with either trace faults (`Grid.Same.faults`). -/
 theorem faults (L : Launch) (c : Nat → Ctx) :

@@ -249,7 +249,9 @@ private def isFloatTy : Ty → Bool
   | _ => false
 
 /-- LLVM's signature (return type, parameter types) of a family member, if its type parameters
-are admissible (for example `smax` on an integer or integer vector type). -/
+are admissible (for example `smax` on an integer or integer vector type; `stepvector` on a vector
+of integers of at least 8 bits, "'llvm.stepvector' Intrinsic": "This intrinsic can only be used
+for vectors with integer elements that are at least 8 bits in size"). -/
 def sig : Intrinsic → Option (Ty × List Ty)
   | .sreg _ _ | .laneid => some (.int 32, [])
   | .barrier => some (.void, [.int 32])
@@ -263,7 +265,7 @@ def sig : Intrinsic → Option (Ty × List Ty)
   | .extract r@(.vec n e) s@(.vec n' e') =>
     if e == e' && 0 < n && n ≤ n' then some (r, [s, .int 64]) else none
   | .extract _ _ => none
-  | .stepvector t@(.vec _ (.int _)) => some (t, [])
+  | .stepvector t@(.vec _ (.int w)) => if 8 ≤ w then some (t, []) else none
   | .stepvector _ => none
   | .griddepWait | .griddepLaunch | .cpAsyncCommit => some (.void, [])
   | .cpAsyncWait => some (.void, [.int 32])

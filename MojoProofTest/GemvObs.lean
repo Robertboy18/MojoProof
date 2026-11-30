@@ -18,15 +18,13 @@ MojoProofTest/ElemObs.lean has it for the elementwise kernels).
   memory `GemvWarpRun.n3`) at the address choice 0 everywhere and the oracle family 0
   everywhere: the launch is valid, a complete run is observed, and its two output rows meet
   `GemvSound.RowsRule`, the rule of `GPUProof.Spec.matVec` at the input words of the `2 × 4`
-  matrix of ones and the vector of twos. The choice 0 meets the admission "address choice below
-  `2 ^ 60`".
+  matrix of ones and the vector of twos. The admission is `True`.
 * `obsTorch64`: the same from `GemvTorch.torch64`: the two rows meet `GemvTorch.TorchRows`, graded
   against TorchLean's contraction of every real matrix and vector the input words approximate.
 * `obs1024`: `GevmSound.sound1024` (gevm_kernel at one block of 1024 threads, `N = K = 32`) at the
   vector `GemvLoopBfly.v32` of ones, the matrix `b32` of twos, `%3 = 0`, the address choice 0 and
   the oracle family 0: the launch is valid, a complete run is observed, and its 32 output columns
-  meet `GevmSpec.ColsRule`. The choice 0 meets the admission "the shared array fits below
-  `2 ^ 32`" (its address 0, 4096 bytes).
+  meet `GevmSpec.ColsRule`. The admission is `True`.
 * `obsTorch1024`: the same from `GevmSound.torch1024`: the 32 columns meet `GevmSpec.TorchCols`,
   graded against TorchLean's contraction.
 
@@ -50,14 +48,20 @@ namespace MojoProofTest.GemvObs
 open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProofTest.SymLane
 open FloatLib.Floats.Formats.BinaryInterchange
 
-/-- **The output words read only the blocks**, for every layout, launch, count, output block and
-two memories with the same blocks: `MojoProof.Tile.warpObs` is the same at both
+/-- **The output words read only the blocks**, for every layout, float type, launch, count,
+output block and two memories with the same blocks: `MojoProof.Tile.warpObs` is the same at both
 (`Mem.load_of_block`). The premise `Kernel.Sound.of_sig` asks of `GemvSound.rowsObs` and
-`GevmSpec.colsObs`. -/
-theorem warpObs_blocks {l : Layout} {L : Launch} {M p0 : Nat} {m m' : Mem}
+`GevmSpec.colsObs` (binary32). -/
+theorem warpObs_blocks {l : Layout} {ft : FloatTy} {L : Launch} {M p0 : Nat} {m m' : Mem}
     (hb : m.blocks = m'.blocks) :
-    MojoProof.Tile.warpObs l L M p0 m = MojoProof.Tile.warpObs l L M p0 m' :=
+    MojoProof.Tile.warpObs l ft L M p0 m = MojoProof.Tile.warpObs l ft L M p0 m' :=
   congrArg some (funext fun _ => Mem.load_of_block (congrFun hb _) _ _ _ _)
+
+-- `warpObs_blocks`' statement at f6df072, `MojoProof.Tile.warpObs` at binary32, from
+-- `warpObs_blocks`.
+example {l : Layout} {L : Launch} {M p0 : Nat} {m m' : Mem} (hb : m.blocks = m'.blocks) :
+    MojoProof.Tile.warpObs l .float L M p0 m = MojoProof.Tile.warpObs l .float L M p0 m' :=
+  warpObs_blocks hb
 
 /-- **`GemvSound.sound64` has an observation**: gemv_kernel at one block of 64 threads
 (`launch2 1 1 64 1`, valid), the output at block 3, the `2 × 4` matrix of ones at block 1 and the
@@ -65,8 +69,8 @@ vector of twos at block 2 (`GemvWarpRun.n3`), `%4 = 0`, at the address choice 0 
 oracle family 0 everywhere: some complete run (`Kernel.Obs`) observes output rows (`rowsObs`)
 that meet `GemvSound.RowsRule` at the input words `words 32 A24 v3` (each row a binary32 word
 within the rule of `GPUProof.Spec.matVec` of its row and the vector). `Kernel.Sound.exists_obs`
-at `Kernel.Sound.of_sig` of `sound64`; the choice 0 is below `2 ^ 60`. For this launch, memory
-and choice only. -/
+at `Kernel.Sound.of_sig` of `sound64`; the admission is `True`. For this launch, memory and
+choice only. -/
 theorem obs64 : (launch2 1 1 64 1).Valid ∧
     ∃ y, Kernel.Obs gemv.prog gemv.fn_0 (launch2 1 1 64 1) [.ptr ⟨3, 0⟩, .ptr ⟨1, 0⟩,
       .ptr ⟨2, 0⟩, .bits 32 (BitVec.ofNat 32 2), .bits 32 0, .bits 32 (BitVec.ofNat 32 4)]
@@ -75,7 +79,7 @@ theorem obs64 : (launch2 1 1 64 1).Valid ∧
   ⟨launch2_valid (by decide), Kernel.Sound.exists_obs
     (Kernel.Sound.of_sig (obs := GemvSound.rowsObs (launch2 1 1 64 1) 2 3)
       (fun _ _ => warpObs_blocks) GemvSound.sound64)
-    (ch := fun _ => 0) (ω := fun _ _ => 0) fun _ => Nat.two_pow_pos 60⟩
+    (ch := fun _ => 0) (ω := fun _ _ => 0) trivial⟩
 
 /-- **`GemvTorch.torch64` has an observation**: at `obs64`'s launch, arguments, memory, address
 choice and oracle family, some complete run observes output rows that meet `GemvTorch.TorchRows`
@@ -91,7 +95,7 @@ theorem obsTorch64 : (launch2 1 1 64 1).Valid ∧
   ⟨launch2_valid (by decide), Kernel.Sound.exists_obs
     (Kernel.Sound.of_sig (obs := GemvSound.rowsObs (launch2 1 1 64 1) 2 3)
       (fun _ _ => warpObs_blocks) GemvTorch.torch64)
-    (ch := fun _ => 0) (ω := fun _ _ => 0) fun _ => Nat.two_pow_pos 60⟩
+    (ch := fun _ => 0) (ω := fun _ _ => 0) trivial⟩
 
 /-- The `32 × 32` matrix of binary32 twos, gevm_kernel's `B` in `obs1024`. A test definition. -/
 def b32 : TorchLean.Tensor (Model FloatTy.float.fmt) [32, 32] :=
@@ -104,8 +108,8 @@ address choice 0 everywhere and the oracle family 0 everywhere: some complete ru
 observes output columns (`GevmSpec.colsObs`) that meet `GevmSpec.ColsRule` at the input words
 `colWords 32 GemvLoopBfly.v32 b32` (each column a binary32 word within the rule of
 `GPUProof.Spec.vecMat` of the vector and its column). `Kernel.Sound.exists_obs` at
-`Kernel.Sound.of_sig` of `sound1024`; the choice 0 puts the shared array at address 0, its 4096
-bytes below `2 ^ 32`. For this launch, memory and choice only. -/
+`Kernel.Sound.of_sig` of `sound1024`; the admission is `True`. For this launch, memory and choice
+only. -/
 theorem obs1024 : (launch2 1 1 1024 1).Valid ∧
     ∃ y, Kernel.Obs gevm.prog gevm.fn_0 (launch2 1 1 1024 1) [.ptr ⟨3, 0⟩, .ptr ⟨2, 0⟩,
       .ptr ⟨1, 0⟩, .bits 32 0, .bits 32 (BitVec.ofNat 32 32), .bits 32 (BitVec.ofNat 32 32)]
@@ -115,7 +119,7 @@ theorem obs1024 : (launch2 1 1 1024 1).Valid ∧
   ⟨launch2_valid (by decide), Kernel.Sound.exists_obs
     (Kernel.Sound.of_sig (obs := GevmSpec.colsObs (launch2 1 1 1024 1) 32 3)
       (fun _ _ => warpObs_blocks) (GevmSound.sound1024 GemvLoopBfly.v32 b32 0))
-    (ch := fun _ => 0) (ω := fun _ _ => 0) fun _ _ => by norm_num⟩
+    (ch := fun _ => 0) (ω := fun _ _ => 0) trivial⟩
 
 /-- **`GevmSound.torch1024` has an observation**: at `obs1024`'s launch, arguments, memory,
 address choice and oracle family, some complete run observes output columns that meet
@@ -133,6 +137,6 @@ theorem obsTorch1024 : (launch2 1 1 1024 1).Valid ∧
   ⟨launch2_valid (by decide), Kernel.Sound.exists_obs
     (Kernel.Sound.of_sig (obs := GevmSpec.colsObs (launch2 1 1 1024 1) 32 3)
       (fun _ _ => warpObs_blocks) (GevmSound.torch1024 GemvLoopBfly.v32 b32 0))
-    (ch := fun _ => 0) (ω := fun _ _ => 0) fun _ _ => by norm_num⟩
+    (ch := fun _ => 0) (ω := fun _ _ => 0) trivial⟩
 
 end MojoProofTest.GemvObs

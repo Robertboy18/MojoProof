@@ -85,8 +85,10 @@ structure Mat.Entry (prog : Program) (fn : Func) (L : Launch) (T : Ty) (z : Val)
     m'.Fits prog.layout o (m * sC * prog.layout.size t)
 
 /-- **The kernel theorem of a matmul kernel from its threads' runs, with or without
-`fmul contract`.** For every flag `contract`, program `prog`, kernel `fn` whose parameters are
-`p0` to `p5`, the one at each position `j` named `%j`, `p0`, `p1`, `p2` `byval` of a struct type
+`fmul contract`.** For every flag `contract`, program `prog`, kernel `fn` that is the module's
+`ptx_kernel` definition of its name (`Program.entry`, by `rfl` at a concrete module) whose
+parameters are `p0` to `p5`, the one at each position `j` named `%j`, `p0`, `p1`, `p2` `byval` of
+a struct type
 `T` whose values `.agg [.ptr p, z]` have a codec (`Layout.Codec`) and `p3`, `p4`, `p5` not
 `byval`, alignment `al'` of `T` and of the generic space's addresses, launch `L` valid with `z`
 sides 1, paths from the entry (`coversEntryWith contract`), sequences of loops from the entry
@@ -171,7 +173,8 @@ theorem Kernel.sound_mat {contract : Bool} {prog : Program} {fn : Func} {L : Lau
       ∃ ps ∈ paths, RetWith contract (Valuation.entry c 0 m' f)
         (fun me => Elem m₀ o w (fun k => (L.index k .x * sC + L.index k .y) * w) bs (k + 1) me ∧
           Elem.Only o (fun k => k < volume L.grid * volume L.block ∧ L.index k .x < m ∧
-            L.index k .y < n) me) ps) :
+            L.index k .y < n) me) ps)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Sound prog fn L (Mat.args z o a b m n K) mem adm (fun m => some m.blocks)
       (Elem.Out mem o (fun k => (L.index k .x * sC + L.index k .y) * w) bs
         (volume L.grid * volume L.block)) := by
@@ -198,7 +201,7 @@ theorem Kernel.sound_mat {contract : Bool} {prog : Program} {fn : Func} {L : Lau
       rcases h with rfl | rfl | rfl
       exacts [(hw m').1, (hw m').2.1, (hw m').2.2])
     hC.bytesIn (by obtain ⟨xo, hxo, -, -, hown, -⟩ := hO; exact ⟨xo, hxo, hown⟩) hs
-    (Launch.apart_xy hL hz hsC w) ?_
+    (Launch.apart_xy hL hz hsC w) ?_ hfn
   intro ch oracle ha k hk c hcp hce hcw hco m₀ m' f hf hq hr hrest hm₀ hE hOn
   obtain ⟨q0, hr0, hp0, hv0⟩ := hq 0 (by simp)
   obtain ⟨q1, hr1, hp1, hv1⟩ := hq 1 (by simp)

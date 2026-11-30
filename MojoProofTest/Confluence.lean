@@ -313,8 +313,8 @@ def allocStore : Array Stmt :=
 
 /-- The kernel `@k`: `allocStore`, then `ret void`. -/
 def kern : Func :=
-  { linkage := [], cconv := none, retAttrs := [], ret := .void, name := "k", params := [],
-    group := none, names := #["entry"], blocks := #[⟨0, allocStore, .ret none⟩] }
+  { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "k",
+    params := [], group := none, names := #["entry"], blocks := #[⟨0, allocStore, .ret none⟩] }
 
 /-- The program of `kern` alone, with the default data layout. -/
 def kprog : Program :=

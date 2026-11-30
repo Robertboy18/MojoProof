@@ -15,11 +15,12 @@ oracle.
   stores (`Func.byvalPlaced`, `Layout.encodes`), every
   `byval(T)` parameter's argument encodes as a `T` (`Layout.encode`) and every other
   parameter's attributes accept its argument on every memory (`withAttrs`).
-* `Grid.start_ok`: the launch starts when the kernel passes its check (`Func.check`), the
-  launch passes `Func.checkLaunch` (as many arguments as parameters, the block within the
-  kernel's launch limits), the caller's memory is closed for the arguments (`Mem.Closed`), the
-  globals and arguments are as above, the kernel has a body and its `byval` copies have nonzero
-  addresses. No premise is about the address
+* `Grid.start_ok`: the launch starts when the kernel is the module's ptx_kernel definition of
+  its name (`Program.entry`) and passes its check (`Func.check`), the launch passes
+  `Func.checkLaunch` (as many arguments as parameters, the block within the kernel's launch
+  limits), the caller's memory is closed for the arguments (`Mem.Closed`), the globals and
+  arguments are as above, the shared memory has addresses (`sharedFits`) and the kernel's `byval`
+  copies have nonzero addresses. No premise is about the address
   choice or the oracle: `Grid.start` checks neither.
 * `foldlM_range'_inv` (MojoProof/Sem/Grid.lean): an invariant indexed by the next number of a
   fold over consecutive numbers that succeeds, a case of `foldlM_idx_inv` (the same file), an
@@ -109,11 +110,14 @@ theorem launchArgs_res {l : Layout} {m : Mem} {n : Nat} {fn : Func} {args : List
   `constant` or is initialized with `undef` (`shared`);
 * the argument of every `byval(T)` parameter encodes as a `T`, and the attributes of every other
   parameter accept its argument on every memory (`launchArgs`);
-* `fn` has a body (`Thread.start`);
 * every `byval` copy has a nonzero address LangRef's rules for allocated objects allow and its
   type has no padding and is one the semantics stores (`Func.byvalPlaced`, for pointers of `w`
   bits in address space 0;
-  `launchArgs`). -/
+  `launchArgs`);
+* `fn` is the module's `ptx_kernel` definition of its name (`Program.entry`, so it has a body for
+  `Thread.start`, `Program.entry_body`), by `rfl` at a concrete module;
+* every block of the shared memory has an address (`sharedFits`, checked by `sharedCheck`), by
+  `rfl` at a concrete module. -/
 theorem Grid.start_ok {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     (ch : Nat → Nat) (oracle : Nat → Nat → Nat) (hf : fn.check prog.module = .ok ())
     (hk : fn.checkLaunch prog.module L.block args.length = .ok ()) (hC : m.Closed args)
@@ -123,14 +127,18 @@ theorem Grid.start_ok {prog : Program} {fn : Func} {L : Launch} {args : List Val
       (prog.layout.encode t v).isSome)
     (hpl : ∀ p v, (p, v) ∈ fn.params.zip args → (∀ t, Attr.ty "byval" t ∉ p.attrs) →
       ∀ m : Mem, ∃ v', withAttrs prog.layout m p.ty p.attrs v = .ok v')
-    (hb : 0 < fn.blocks.size) (hal : fn.byvalPlaced prog.layout args = true) :
+    (hal : fn.byvalPlaced prog.layout args = true)
+    (hfn : prog.entry fn.name = some fn := by rfl)
+    (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
     ∃ g c, Grid.start prog fn L args m ch oracle = .ok (g, c) := by
+  have hb := (Program.entry_body hfn).2
   cases hs : Grid.start prog fn L args m ch oracle with
   | ok r => exact ⟨r.1, r.2, rfl⟩
   | error e =>
     exfalso
     unfold Grid.start at hs
-    simp only [bind, Except.bind, hf, hk, Mem.checkClosed_of_closed hC] at hs
+    simp only [bind, Except.bind, hfn, hf, hk, Mem.checkClosed_of_closed hC, sharedCheck_ok hsh]
+      at hs
     split at hs
     · rename_i e' he
       obtain ⟨r, hr, -⟩ := sharedFold_res hg _ _ hC.above he
@@ -160,14 +168,16 @@ theorem Grid.start_ok {prog : Program} {fn : Func} {L : Launch} {args : List Val
       · cases hs
 
 /-- **The start's threads, one by one.** For every program, kernel `fn`, launch, argument values,
-memory, address choice `ch` and oracle whose start gives grid `g`: `g` has
+memory, address choice `ch` and oracle whose start gives grid `g`, with `fn` the module's
+`ptx_kernel` definition of its name (`Program.entry`, by `rfl` at a concrete module): `g` has
 `volume L.grid * volume L.block` threads, and every thread `k` of them runs at the start of `fn`
 (`Thread.start`) with the arguments `launchArgs` makes for thread `k` (from some memory with a
 positive `next`, with thread `k`'s address choices), every block of the memory that `launchArgs`
 returns being, unchanged, a block of `g`'s memory. -/
 theorem Grid.start_args {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
-    (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) :
+    (h : Grid.start prog fn L args m ch oracle = .ok (g, c))
+    (hfn : prog.entry fn.name = some fn := by rfl) :
     g.threads.size = volume L.grid * volume L.block ∧ ∀ k < g.threads.size,
       ∃ m₁ m₂ as t, 0 < m₁.next ∧
         launchArgs prog.layout m₁ k fn args (fun i => ch (Nat.pair 0 (Nat.pair k i))) =
@@ -178,7 +188,7 @@ theorem Grid.start_args {prog : Program} {fn : Func} {L : Launch} {args : List V
       m.allocNext prog.layout space size align live readOnly owner addr gaddr init = .ok (m', d) →
         0 < m.next → 0 < m'.next := fun hv _ => by rw [(Mem.allocNext_next hv).2]; omega
   unfold Grid.start at h
-  simp only [bind, Except.bind] at h
+  simp only [bind, Except.bind, hfn] at h
   split at h
   · cases h
   split at h
@@ -186,6 +196,8 @@ theorem Grid.start_args {prog : Program} {fn : Func} {L : Launch} {args : List V
   split at h
   · cases h
   rename_i u hu
+  split at h
+  · cases h
   split at h
   · cases h
   rename_i v1 h1

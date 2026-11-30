@@ -184,7 +184,7 @@ theorem Mem.check_agree (h : m₁.Agree w S P m₂) (hp : S p.block) {x : Block}
   cases had'
   refine ⟨y, hy, hxy, hw, ?_⟩
   simp only [Mem.check, Mem.block, hy, hl', hw', hz, hb, ← Mem.addr_shape h.sameShape hp l a, had,
-    bind, Except.bind, pure, Except.pure, and_self, ↓reduceIte, if_pos hn]
+    bind, Except.bind, pure, Except.pure, and_self, ↓reduceIte, ite_eq_left hn]
   cases al <;> simp [hal]
 
 /-- A load from a block of `S` whose bytes a read of `P` reads gives on `m₂` what it gives on
@@ -515,8 +515,8 @@ theorem exec_agree {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {e : 
   have hb := h.isSome hk
   have h' := h.symm.sameShape
   -- Destructure the operands and types `exec` matches on, so that `simp` reduces its `match`.
-  rcases inst with _ | _ | ⟨_, ⟨_, _⟩⟩ | _ | _ | ⟨_, ⟨_, _⟩, _⟩ | ⟨⟨_, _⟩, ⟨_, _⟩, ⟨_, _⟩⟩ | _ | _ |
-    ⟨_, _, ⟨(_ | _ | _ | _ | _ | _ | _ | _ | _), _⟩, _⟩ |
+  rcases inst with _ | _ | ⟨_, ⟨_, _⟩⟩ | _ | _ | ⟨_, ⟨_, _⟩, _⟩ | ⟨_, ⟨_, _⟩, ⟨_, _⟩, ⟨_, _⟩⟩ |
+    _ | _ | ⟨_, _, ⟨(_ | _ | _ | _ | _ | _ | _ | _ | _), _⟩, _⟩ |
     ⟨_, ⟨_, _⟩, ⟨(_ | _ | _ | _ | _ | _ | _ | _ | _), _⟩, _⟩ |
     ⟨_, _, ⟨(_ | _ | _ | _ | _ | _ | _ | _ | _), _⟩, _⟩ | ⟨⟨_, _⟩, _⟩ | ⟨⟨_, _⟩, ⟨_, _⟩, _⟩ |
     ⟨⟨_, _⟩, _⟩ | ⟨⟨_, _⟩, _, _⟩ | ⟨⟨_, _⟩, _, _⟩ | ⟨_, _, (_ | _), _⟩ |

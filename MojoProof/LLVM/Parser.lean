@@ -126,6 +126,24 @@ private def nat : P Nat := do
   | .int (.ofNat n) => bump; return n
   | _ => fail s!"expected a natural number, found '{(← peek).show}'"
 
+/-- An alignment of `what`: a power of two at most `2 ^ 32`, or 0 if `zero`. Another number is
+refused, naming `what`. LangRef's bounds: "'load' Instruction" and "'store' Instruction": "The
+maximum possible alignment is 1 << 32"; "'alloca' Instruction": "The alignment may not be greater
+than 1 << 32"; "Global Variables": an explicit alignment "must be a power of 2". That a `load`'s,
+a `store`'s, an `alloca`'s and an `atomicrmw`'s alignment is a power of two is this parser's
+requirement (LangRef's sections on them state none). Of 0, LangRef's `load` and `store` sections
+say only "An omitted align argument means that the operation has the ABI alignment for the
+target", and "Global Variables" says "If not present, or if the alignment is set to zero, the
+alignment of the global is set by the target to whatever it feels convenient": reading `align 0`
+on a `load`, a `store` or an `alloca` as the omitted case, the type's ABI alignment
+(`Layout.alignOf`), and a global's alignment 0 as that ABI alignment too, is this semantics'
+reading, not LangRef's text. -/
+private def alignment (what : String) (zero : Bool := false) : P Nat := do
+  let n ← nat
+  unless (zero && n == 0) || (List.range 33).any (2 ^ · == n) do
+    fail s!"alignment {n} of {what} is not a power of two at most 2^32"
+  return n
+
 private def int : P Int := do
   match ← peek with
   | .int v => bump; return v
@@ -311,7 +329,7 @@ known attribute nor the start of a type is refused. -/
 def attr? : P (Option Attr) := do
   match ← peek with
   | .str k => bump; expectP '='; return some (.str k (← str))
-  | .kw "align" => bump; return some (.int "align" (← nat))
+  | .kw "align" => bump; return some (.int "align" (← alignment "an align attribute"))
   | .kw "range" =>
     bump; expectP '('; let t ← ty; let lo ← int; expectP ','; let hi ← int; expectP ')'
     return some (.range t lo hi)
@@ -386,10 +404,10 @@ private partial def fastMath (f : FastMath := {}) : P FastMath := do
   | .kw "reassoc" => bump; fastMath { f with reassoc := true }
   | _ => return f
 
-/-- `, align N` if present. -/
-private def align? : P (Option Nat) := do
+/-- `, align N` if present, an `alignment` of `what`, 0 allowed. -/
+private def align? (what : String) : P (Option Nat) := do
   if (← peek) == .punct ',' && (← peekAt 1) == .kw "align" then
-    bump; bump; return some (← nat)
+    bump; bump; return some (← alignment what true)
   return none
 
 private def isNat : Tok → Bool
@@ -434,7 +452,8 @@ partial def inst (op : String) : P Inst := do
     let p ← choice fcmp? "fcmp predicate"
     let t ← ty; let a ← fits t (← value); expectP ','; return .fcmp f p t a (← fits t (← value))
   | "select" =>
-    let c ← tvalue; expectP ','; let a ← tvalue; expectP ','; return .select c a (← tvalue)
+    let f ← fastMath
+    let c ← tvalue; expectP ','; let a ← tvalue; expectP ','; return .select f c a (← tvalue)
   | "phi" =>
     let t ← ty
     let one : P (Value × Nat) := do
@@ -445,15 +464,15 @@ partial def inst (op : String) : P Inst := do
     let t ← ty
     let n ← commaMany startsTy tvalue
     if n.length > 1 then fail "alloca with more than one count"
-    return .alloca t n.head? (← align?)
+    return .alloca t n.head? (← align? "alloca")
   | "load" =>
     if (← peek) == .kw "atomic" then fail "unsupported instruction 'load atomic'"
     let v ← acceptKw "volatile"
-    let t ← ty; expectP ','; let p ← tvalue; return .load v t p (← align?)
+    let t ← ty; expectP ','; let p ← tvalue; return .load v t p (← align? "load")
   | "store" =>
     if (← peek) == .kw "atomic" then fail "unsupported instruction 'store atomic'"
     let v ← acceptKw "volatile"
-    let x ← tvalue; expectP ','; let p ← tvalue; return .store v x p (← align?)
+    let x ← tvalue; expectP ','; let p ← tvalue; return .store v x p (← align? "store")
   | "getelementptr" =>
     let f ← gepFlags
     let src ← ty; expectP ','; let b ← tvalue
@@ -479,7 +498,7 @@ partial def inst (op : String) : P Inst := do
         expectP '('; let s ← str; expectP ')'; pure (some s)
       else pure none
     let ord ← choice ordering? "ordering"
-    return .atomicrmw v o p x sc ord (← align?)
+    return .atomicrmw v o p x sc ord (← align? "atomicrmw")
   | _ => fail s!"unsupported instruction '{op}'"
 
 /-- Metadata attachments `, !name !n`. -/
@@ -629,7 +648,7 @@ private def global (n : String) : P Global := do
   let t ← ty
   let init ← if (← peek) == .punct ',' || (← peek) == .eof || "external" ∈ lk then pure none
     else some <$> (value >>= fits t)
-  let al ← align?
+  let al ← align? s!"global @{n}"
   return { name := n, linkage := lk, addrSpace := a, isConst := c, ty := t, init, align := al }
 
 /-- Metadata operands. -/

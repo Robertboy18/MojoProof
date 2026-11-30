@@ -11,6 +11,8 @@ MojoProof.Kernels.vsub.correct	MojoProofTest.ElemObs.vsub_obs23	-	MojoProof.Kern
 MojoProof.Kernels.vsub.correct	MojoProofTest.ElemSep.vsub_sep	apart	MojoProof.Kernels.vsub.prog	MojoProof.Kernels.vsub.fn_0	vector_subtraction_vector_subtr6A6A_a0b4d9d2b6e652e1
 MojoProof.Kernels.vsub.sound	-	-	-	-	-
 MojoProof.Kernels.vsub.sound_of	-	-	-	-	-
+MojoProofTest.GemvDet.kernel_cells	MojoProofTest.GemvDet.cellsSep	apart	MojoProofTest.SymLane.gemv.prog	MojoProofTest.SymLane.gemv.fn_0	gemv_kernel_float32_float32_float32_False_b79a852b
+MojoProofTest.GemvDet.kernel_det	-	-	-	-	-
 MojoProofTest.GemvSound.kernel_sound	-	-	-	-	-
 MojoProofTest.GemvSound.sound64	-	-	-	-	-
 MojoProofTest.GemvTorch.gemv_torchLean	-	-	-	-	-
@@ -31,6 +33,7 @@ MojoProofTest.Kernel.vmul_real	MojoProofTest.ElemSep.vmul_sep	apart	MojoProof.Ke
 MojoProofTest.Kernel.vsub_min	-	-	-	-	-
 MojoProofTest.Kernel.vsub_real	MojoProofTest.ElemSep.vsub_sep	apart	MojoProof.Kernels.vsub.prog	MojoProof.Kernels.vsub.fn_0	vector_subtraction_vector_subtr6A6A_a0b4d9d2b6e652e1
 MojoProofTest.NaiveKernel.correct	MojoProofTest.NaiveStart.obs12	-	MojoProofTest.SymPhi.naive.prog	MojoProofTest.SymPhi.naive.fn_0	matmul_kernel_naive_float32_float32_float32_True_16_16826c8c
+MojoProofTest.NaiveKernel.correct	MojoProofTest.NaiveWalkSep.naive_sep	apart	MojoProofTest.SymPhi.naive.prog	MojoProofTest.SymPhi.naive.fn_0	matmul_kernel_naive_float32_float32_float32_True_16_16826c8c
 MojoProofTest.NaiveKernel.sound12	MojoProofTest.NaiveStart.obs12	-	MojoProofTest.SymPhi.naive.prog	MojoProofTest.SymPhi.naive.fn_0	matmul_kernel_naive_float32_float32_float32_True_16_16826c8c
 MojoProofTest.NaiveOff.correct	MojoProofTest.NaiveStart.obsOff12	-	MojoProofTest.SymInfo.mgemm_nocontract.g_matmul_kernel_naive_float32_float32_float32_True_16_16826c8c.prog	MojoProofTest.SymInfo.mgemm_nocontract.g_matmul_kernel_naive_float32_float32_float32_True_16_16826c8c.fn_0	matmul_kernel_naive_float32_float32_float32_True_16_16826c8c
 MojoProofTest.NaiveOff.correct_unfused	-	-	-	-	-
@@ -38,6 +41,10 @@ MojoProofTest.NaiveSound.naive.sound_inv	-	-	-	-	-
 MojoProofTest.NaiveSound.naive.sound_mat	-	-	-	-	-
 MojoProofTest.NaiveSound.naive_sound	-	-	-	-	-
 MojoProofTest.NaiveStart.soundOff12	MojoProofTest.NaiveStart.obsOff12	-	MojoProofTest.SymInfo.mgemm_nocontract.g_matmul_kernel_naive_float32_float32_float32_True_16_16826c8c.prog	MojoProofTest.SymInfo.mgemm_nocontract.g_matmul_kernel_naive_float32_float32_float32_True_16_16826c8c.fn_0	matmul_kernel_naive_float32_float32_float32_True_16_16826c8c
+MojoProofTest.NaiveWalk.naiveW.apart	MojoProofTest.NaiveWalk.naiveW.obs	apart	MojoProofTest.SymPhi.naive.prog	MojoProofTest.SymPhi.naive.fn_0	matmul_kernel_naive_float32_float32_float32_True_16_16826c8c
+MojoProofTest.NaiveWalk.naiveW.safe_at	-	-	-	-	-
+MojoProofTest.NaiveWalk2.naiveW2.apart	MojoProofTest.NaiveWalk2.naiveW2.obs	apart	MojoProofTest.SymPhi.naive.prog	MojoProofTest.SymPhi.naive.fn_0	matmul_kernel_naive_float32_float32_float32_True_16_16826c8c
+MojoProofTest.NaiveWalk2.naiveW2.safe_at	-	-	-	-	-
 MojoProofTest.SafeVadd.vadd_safe	-	-	-	-	-
 MojoProofTest.SafeVadd.vadd_safe23	-	-	-	-	-
 MojoProofTest.SkelVadd.correct_one	-	-	-	-	-
@@ -55,6 +62,7 @@ MojoProofTest.SweepSafe.bitonicT.safe	-	-	-	-	-
 MojoProofTest.SweepSafe.bitonicT.safe_at	-	-	-	-	-
 MojoProofTest.SweepSafe.bitonicT.sound_of	-	-	-	-	-
 MojoProofTest.SweepSafe.bitonicT_safe_zero	-	-	-	-	-
+MojoProofTest.SweepSafe.naiveT.safe	-	-	-	-	-
 MojoProofTest.SweepSafe.vaddS.apart	MojoProofTest.SweepSafe.vaddS.obs	apart	MojoProof.Kernels.vadd.prog	MojoProof.Kernels.vadd.fn_0	vector_addition_vector_addition6A6A_793e5fe36a195e73
 MojoProofTest.SweepSafe.vaddS.safe	-	-	-	-	-
 MojoProofTest.SweepSafe.vaddS.safe_at	-	-	-	-	-
