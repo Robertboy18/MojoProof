@@ -102,7 +102,7 @@ prints back to the file's tokens.
 The program of the mutant `MojoProofTest.Mutate.vadd.m0` (the term `vaddMutant 0`: operator `icmp
 slt->sle` at fn 0 %4 stmt 15, index 0 of `selected table Kernels.vadd.prog 32`, of the program
 `Kernels.vadd.prog`), whose printed module has SHA-256
-`22bc7d3a05d2249774d6f67468f4548c47114e3bb5ac141a9ec0d77db13c3d71` (added by `mojo_mutant`; no
+`4ed45cca4476444e19f384b82347d6cfdc27f3f5bd709bf195dfaded4307e1d5` (added by `mojo_mutant`; no
 corpus file or manifest row holds it): its module, and the data layout, intrinsic declarations,
 kernel names and `sha256` field `8e4779ad54f40f0a4a38467397efdf29deaa0a4c39c35825e5c4eeb13b458b0c`
 of the program it mutates (`Mutant.program` keeps them, so the field is that program's digest, not
@@ -111,7 +111,7 @@ and that its module prints back to the printed module's tokens.
 Block 0 (`%4`) of function 0 (`@vector_addition_vector_addition6A6A_793e5fe36a195e73`) of the mutant
 `MojoProofTest.Mutate.vadd.m0` (the term `vaddMutant 0`: operator `icmp slt->sle` at fn 0 %4 stmt
 15, index 0 of `selected table Kernels.vadd.prog 32`, of the program `Kernels.vadd.prog`), whose
-printed module has SHA-256 `22bc7d3a05d2249774d6f67468f4548c47114e3bb5ac141a9ec0d77db13c3d71` (added
+printed module has SHA-256 `4ed45cca4476444e19f384b82347d6cfdc27f3f5bd709bf195dfaded4307e1d5` (added
 by `mojo_mutant`; no corpus file or manifest row holds it).
 -/
 #guard_msgs (whitespace := lax) in
@@ -422,22 +422,22 @@ def badBr (l : Nat) : Mutant :=
     { Kernels.vadd.module with funcs := Kernels.vadd.module.funcs.modify 0 (·.setTerm 1 (.br l)) }⟩
 
 -- A branch to local `%0` (a parameter, no block) and to local 99 (the name table lacks it): both
--- are malformed.
+-- are malformed, the first by the importer's control-flow check.
 /--
-info: malformed (the terminator in block %21 of @vector_addition_vector_addition6A6A_793e5fe36a195e73 names no block)
-malformed (the printed mutant does not import: line 34: empty name or NUL in a name)
+info: malformed (the printed mutant does not import: not well formed: a branch to '%0', which is no block, in '@vector_addition_vector_addition6A6A_793e5fe36a195e73' (block '%21', terminator))
+malformed (the printed mutant does not import: line 35: empty name or NUL in a name)
 -/
 #guard_msgs in
 #eval IO.println ("\n".intercalate ((classify Kernels.vadd.prog [badBr 0, badBr 99]).toList.map
   (·.2.label)))
 
--- `gepIdx 1` on field 0 of `{ i32 }` names field 1, which the struct lacks (the importer refuses
--- it), and `gepTy` from `{ i32 }` to `float` leaves an index into a float: admission admits the
--- original and refuses both mutants.
+-- `gepIdx 1` on field 0 of `{ i32 }` names field 1, which the struct lacks, and `gepTy` from
+-- `{ i32 }` to `float` leaves an index into a float: admission admits the original and refuses
+-- both mutants, at the import (the parser's walk, `gepStop`).
 /--
 info: admitted
-the printed mutant does not import: line 5: unsupported getelementptr struct index other than an i32 constant below the struct's field count
-a getelementptr in block %entry of @f does not index its type: an index into float
+the printed mutant does not import: line 5: unsupported getelementptr struct index other than an i32 constant below the struct's field count (or a vector of one such constant)
+the printed mutant does not import: line 5: getelementptr index into a type that is no array, vector or struct
 -/
 #guard_msgs in
 #eval IO.println <|

@@ -928,11 +928,13 @@ identity, once per module: the control). The test table is `MojoProofTest/Mutate
 
 `run tbl P n` enumerates every mutant of every operator (`mutants`), selects at most `n` stratified
 by operator (`select`, round robin), and classifies them (`classify`). Admission (`admission`): the
-printed mutant imports (`importBytes`: parse, closure, data layout), has the tokens of its import
-printed back (`printDiff`, as `mojo_import` checks), parses back to the same AST, uses no local it
-does not define (`Func.undefinedUse`), and indexes its type with every `getelementptr` instruction
-(each index after the first steps into an array's or vector's element or names a struct's field by
-an `i32` constant in range); the admitted mutant is the AST the text parses to. Then exact AST
+printed mutant imports (`importBytes`: parse, closure, data layout, and `Module.check`'s locals
+and operand typing, which refuse a use whose definition does not dominate it), has the tokens of
+its import printed back (`printDiff`, as `mojo_import` checks), parses back to the same AST, uses
+no local it does not define (`Func.undefinedUse`), and indexes its type with every
+`getelementptr` instruction (each index after the first steps into an array's or vector's element
+or names a struct's field by an `i32` constant in range); the admitted mutant is the AST the text
+parses to. Then exact AST
 deduplication: equal to the original is `equivalent` (certified by the equality), equal to an
 earlier mutant is `duplicate j`. Then the checker (`refused`): `unsupported` when `Sym.summarize`
 refuses a block of a ptx_kernel function (so `Sym.covers` holds for no summary). Then, given an
@@ -949,16 +951,16 @@ so not survived). With no instance a mutant is `unclassified`. Conforming and su
 against the contract and no proof search runs, so they and infrastructure failure, timeout and open
 proof are 0. `Counts.lines` prints the summary counts (generated, selected, admitted, equivalent,
 conforming, killed, unknown) and each class; `Report.text` adds one line per selected mutant.
-Admission does not check that a definition dominates its use, and of the types it checks only the
-indices of `getelementptr` instructions. `storeTo` redirects only to a parameter or an earlier
-result of the same block, and `gepIdx`'s new local is defined just before its use, so those
-definitions dominate their uses. The operators do not all preserve types: `gepIdx` on a struct's
-field index and `gepTy` on an instruction with more than one index can give indices that do not
-index the type (a field the struct lacks, an index into a scalar); admission refuses those mutants
-as malformed. The other edits keep the types: `storeTo`'s pointer has the store's address space,
-type and alignment, `gepIdx`'s new local has the index's type, `gepTy` on an instruction with one
-index changes only its stride, and the other operators delete a store or change a predicate, a
-branch condition to the constant `true`, a flag or an attribute.
+Admission's import refuses a mutant in which a definition does not dominate a use (`Func.defBad`);
+`storeTo` redirects only to a parameter or an earlier result of the same block, and `gepIdx`'s new
+local is defined just before its use, so those definitions dominate their uses. The operators do
+not all preserve types: `gepIdx` on a struct's field index and `gepTy` on an instruction with more
+than one index can give indices that do not index the type (a field the struct lacks, an index
+into a scalar); admission refuses those mutants as malformed. The other edits keep the types:
+`storeTo`'s pointer has the store's address space, type and alignment, `gepIdx`'s new local has
+the index's type, `gepTy` on an instruction with one index changes only its stride, and the other
+operators delete a store or change a predicate, a branch condition to the constant `true`, a flag
+or an attribute.
 
 A certified kill is a theorem. `mojo_mutant x := e` evaluates `e : Program` (a mutant's) and adds
 its term as `mojo_import` does (`quoteProgram`: `x.fn_<i>.b_<j>`, `x.fn_<i>`, `x.module`, `x.prog`,

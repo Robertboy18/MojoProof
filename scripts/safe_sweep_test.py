@@ -1,0 +1,73 @@
+"""The self-test of safe_sweep.py (the breadth sweep's steps): `self_test` checks them on the cases
+safe_sweep.py's docstring lists and returns 1 unless each gives its expected result. `python3
+scripts/safe_sweep.py --self-test` (the gate's command) runs it, as does `python3
+scripts/safe_sweep_test.py`. The checks are in the modules beside this one, by step:
+sweep_test_keep.py (keep's crediting rules, keep and corpus), sweep_test_compile.py (compile),
+sweep_test_order.py (order and the call graph) and sweep_test_table.py (table and attempt), each a
+few parts (functions of a dict `env`: the self-test's `check`, `result` and `S`, and the values
+earlier parts return); `self_test` runs the parts in the order of `BEFORE`, `INSIDE` (in one
+temporary directory, `env['o']`) and `AFTER`."""
+import sys
+
+from safe_sweep import *  # noqa: F403  (the steps, their constants and the modules they import)
+import sweep_test_compile
+import sweep_test_keep
+import sweep_test_order
+import sweep_test_table
+
+# the number of checks `self_test` runs (each call of its `check`, a check in a loop once per
+# round) at the tree that last added one: a run of fewer fails, so a check removed or skipped
+# is seen; a change that adds checks raises it to the new count
+FLOOR = 167
+
+# the parts, in the order their checks run: before the temporary directory, in it, after it
+BEFORE = (sweep_test_keep.part_names, sweep_test_compile.part_targets,
+          sweep_test_order.part_launches, sweep_test_table.part_rows, sweep_test_order.part_graph,
+          sweep_test_table.part_counts, sweep_test_order.part_states)
+INSIDE = (sweep_test_compile.part_child, sweep_test_keep.part_step, sweep_test_compile.part_signals,
+          sweep_test_keep.part_cut, sweep_test_compile.part_versions, sweep_test_table.part_attempt)
+AFTER = (sweep_test_table.part_picks,)
+
+
+def self_test() -> int:
+    """Runs each check (`check`: the result a step or function gives on a case, against the
+    expected one), printing each failure; then prints `self-test: N checks run, M failed` and
+    returns 1 when a check failed or fewer than `FLOOR` ran, else 0."""
+    bad = ran = 0
+    # the steps' module, whose globals they read: a fake in a part replaces a function or a
+    # path there, so the steps call it, and restores it after
+    S = sys.modules[cmd_compile.__module__]
+
+    def check(what, got, want):
+        nonlocal bad, ran
+        ran += 1
+        if got != want:
+            print(f'FAIL {what}: got {got!r}, want {want!r}')
+            bad += 1
+
+    def result(f, *a):
+        # what a step returns, or the error it raises (`raised <type>: <message>`): a step a
+        # case expects refused that goes on, and fails on the case's state, fails that check
+        # instead of ending the self-test
+        try:
+            return f(*a)
+        except Exception as e:
+            return f'raised {type(e).__name__}: {e}'
+    env = {'check': check, 'result': result, 'S': S}
+    for part in BEFORE:
+        env.update(part(env))
+    with tempfile.TemporaryDirectory() as d:
+        env['o'] = pathlib.Path(d)
+        for part in INSIDE:
+            env.update(part(env))
+    for part in AFTER:
+        env.update(part(env))
+    if ran < FLOOR:
+        print(f'FAIL the floor: {ran} checks run, fewer than FLOOR, {FLOOR} (a check removed or '
+              'skipped)')
+    print(f'self-test: {ran} checks run, {bad} failed')
+    return 1 if bad or ran < FLOOR else 0
+
+
+if __name__ == '__main__':
+    sys.exit(self_test())

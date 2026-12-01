@@ -89,10 +89,12 @@ Inst.call: Sym.exec_sreg (a special register: no arguments, no fast-math flags);
 arguments, no fast-math flags; no node and no effect); Sym.exec_minmax (a scalar integer maximum or
 minimum: two operands, no flags or attributes); Sym.exec_argsOnly (an intrinsic whose value its
 arguments alone give: no fast-math flags or call-site attributes, each argument an operand or a
-closed constant (SNode.callAt)); Sym.exec_lifetime (a lifetime marker, with SState.alloca on: one
-argument, no flags or call-site attributes (SState.lifeAt), the effect SEff.live; on poison, with
-SState.alloca on or off: no node and no effect (SState.lifeNoop)); refused (another callee,
-arguments or fast-math flags): SState.stmt takes the calls of its rules only
+closed constant (SNode.callAt)); Sym.exec_argsOnly (llvm.trap, whose node (SNode.callAt) is the
+abort: its obligation holds at no valuation, so no walk through it passes the admission);
+Sym.exec_lifetime (a lifetime marker, with SState.alloca on: one argument, no flags or call-site
+attributes (SState.lifeAt), the effect SEff.live; on poison, with SState.alloca on or off: no node
+and no effect (SState.lifeNoop)); refused (another callee, arguments or fast-math flags):
+SState.stmt takes the calls of its rules only
 Inst.atomicrmw: refused: SState.stmt has no case for it
 Term.ret: Sym.SState.exit_sound (ret void); refused (ret with a value): SState.exit takes ret void
 only
@@ -140,6 +142,17 @@ Intrinsic.cpAsyncCommit: refused: SState.stmt has no case for a call of it
 Intrinsic.cpAsyncWait: refused: SState.stmt has no case for a call of it
 Intrinsic.ldmatrix: refused: SState.stmt has no case for a call of it
 Intrinsic.mma: refused: SState.stmt has no case for a call of it
+Intrinsic.countZeros: Sym.exec_argsOnly (an intrinsic whose value its arguments alone give: no
+fast-math flags or call-site attributes, each argument an operand or a closed constant
+(SNode.callAt)); refused (with fast-math flags, call-site attributes, or an argument neither an
+operand nor a closed constant): SState.argsOps gives none
+Intrinsic.prefetchTensormap: refused: SState.stmt has no case for a call of it: its meaning reads
+the block its pointer names (the owner, liveness, space and size), which no node of the block
+checker reads
+Intrinsic.trap: Sym.exec_argsOnly (llvm.trap, whose node (SNode.callAt) is the abort: its
+obligation holds at no valuation, so no walk through it passes the admission); refused (with
+fast-math flags, call-site attributes, or an argument neither an operand nor a closed constant):
+SState.argsOps gives none
 -/
 #guard_msgs (whitespace := lax) in
 #mojo_rules Inst Term Intrinsic

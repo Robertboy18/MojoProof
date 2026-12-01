@@ -613,31 +613,70 @@ def Value.intConst : Value → Option Int
   | .zero => some 0
   | _ => none
 
-/-- The indices `idx` of a `getelementptr` with source type `src` index every struct by an `i32`
-constant below its field count (LangRef, "getelementptr", Arguments: "When indexing into a
-(optionally packed) structure, only i32 integer constants are allowed"; the constant names a
-field): the first index steps over `src`, each later one into the current type (an array's or
-vector's element, a struct's field). At every struct step the index is such a constant
-(`Value.intConst`: written as a number or as `zeroinitializer`), from 0 to below both the field
-count and `2 ^ 32` (so its value at `i32` is the field's number, with no truncation), and the
-indices after it are checked in the field's type; there is no step after a refused one. An index
-into another type is left to the semantics, which refuses it (`Eval.gepSteps`: "index into a
-scalar type"). -/
-def gepStructOk (src : Ty) : List TValue → Bool
-  | [] => true
+/-- Operand `a`, written at type `t`, is an argument LangRef admits at an `immarg` parameter
+("Parameter Attributes", `immarg`: "This must be a trivial immediate integer or floating-point
+constant. Undef or constant expressions are not valid."): an integer constant or
+`zeroinitializer` at an integer type, or a floating-point literal or `zeroinitializer` at a
+floating-point type ("Complex Constants" makes `zeroinitializer` the zero of its type, scalar
+types included). Nothing at a vector, aggregate or pointer type is one: `<2 x i1>
+zeroinitializer` is a vector constant, not an immediate integer. -/
+def Value.immargOk (a : Value) (t : Ty) : Bool :=
+  match t, a with
+  | .int _, .int _ | .int _, .zero | .fp _, .float _ | .fp _, .zero => true
+  | _, _ => false
+
+/-- The value of a vector operand that is one `i32` constant `k` in every lane: `k` for a vector
+constant whose elements are all `i32 k` (`Value.intConst`), for `splat (i32 k)`, and 0 for
+`zeroinitializer`; `none` for any other operand (an empty vector included). -/
+def Value.splatConst : Value → Option Int
+  | .zero => some 0
+  | .splat (.mk (.int 32) c) => c.intConst
+  | .vec (.mk (.int 32) c :: es) => c.intConst.filter fun k =>
+    es.all fun | .mk (.int 32) v => v.intConst == some k | _ => false
+  | _ => none
+
+/-- The type at which the indices `idx` of a `getelementptr` with source type `src` stop being an
+index LangRef admits, or `none` if every index is one. The first index steps over `src`, each later
+one into the current type (an array's or vector's element, a struct's field) (LangRef,
+"getelementptr", Arguments: "The first index always indexes the pointer value given as the second
+argument, the second index indexes a value of the type pointed to (not necessarily the value
+directly pointed to, since the first index can be non-zero), etc. The first type indexed into must
+be a pointer value, subsequent types can be arrays, vectors, and structs. Note that subsequent
+types being indexed into can never be pointers"). At every struct step the index is an `i32`
+constant ("When indexing into a (optionally packed) structure, only i32 integer constants are
+allowed (when using a vector of indices they must all be the same i32 integer constant)"), written
+at `i32` (`Value.intConst`: as a number or as `zeroinitializer`) or at a vector of `i32` with that
+constant in every lane (`Value.splatConst`), from 0 to below both the field count and `2 ^ 32` (so
+its value at `i32` is the field's number, with no truncation); otherwise the walk stops at the
+struct. An index into a type that is no array, vector or struct (a scalar, a pointer or a vector's
+element) stops the walk at that type; there is no step after a stop. -/
+def gepStop (src : Ty) : List TValue → Option Ty
+  | [] => none
   | _ :: idx => go src idx
 where
   /-- The later indices `idx` into type `t`. -/
-  go : Ty → List TValue → Bool
-    | _, [] => true
+  go : Ty → List TValue → Option Ty
+    | _, [] => none
     | .arr _ e, _ :: idx | .vec _ e, _ :: idx => go e idx
-    | .struct fs, .mk (.int 32) v :: idx => match v.intConst with
-      | some k => 0 ≤ k && k.toNat < 2 ^ 32 && match fs[k.toNat]? with
-        | some f => go f idx
-        | none => false
-      | none => false
-    | .struct _, _ :: _ => false
-    | _, _ :: _ => true
+    | .struct fs, .mk t v :: idx =>
+      match (match t with
+        | .int 32 => v.intConst
+        | .vec _ (.int 32) => v.splatConst
+        | _ => none) with
+      | some k => if 0 ≤ k && k.toNat < 2 ^ 32 then
+          match fs[k.toNat]? with
+          | some f => go f idx
+          | none => some (.struct fs)
+        else some (.struct fs)
+      | none => some (.struct fs)
+    | t, _ :: _ => some t
+
+/-- The indices `idx` of a `getelementptr` with source type `src` are ones LangRef admits, as
+`gepStop` walks them: every struct indexed by an `i32` constant below its field count (or a vector
+of one such constant), and nothing indexed after the walk reaches a type that is no array, vector
+or struct. The semantics' "index into a scalar type" (`Eval.gepSteps`) is therefore never reached
+from an imported function. -/
+def gepStructOk (src : Ty) (idx : List TValue) : Bool := (gepStop src idx).isNone
 
 mutual
   /-- Every constant-expression `getelementptr` inside operand `v` passes `gepStructOk`. -/
@@ -701,16 +740,32 @@ mutual
   termination_by structural as => as
 end
 
+/-- Type `t` is a floating-point type in LangRef's sense for the fast-math flags of `phi`,
+`select` and `call` ("Fast-Math Flags": "Floating-point scalar or vector types", "Array types
+(nested to any depth) of floating-point scalar or vector types", "Homogeneous literal struct
+types of floating-point scalar or vector types"): a floating-point scalar type or a vector of
+one, an array whose element is no struct and is a type `Ty.floating` accepts (so arrays of
+floating-point scalars or vectors nested to any depth), or a struct of one field or more, each
+`Ty.same` as the first, which is a floating-point scalar type or a vector of one. The empty
+struct, an array of structs and a struct of arrays are not one. Every struct type here is a
+literal one: the parser reads no named and no packed struct type. -/
+def Ty.floating : Ty → Bool
+  | .fp _ | .vec _ (.fp _) => true
+  | .arr _ e => e.floating && !(e matches .struct _)
+  | .struct (f :: fs) => (f matches .fp _ | .vec _ (.fp _)) && fs.all (·.same f)
+  | _ => false
+
 /-- Why a `select` with fast-math flags `fm`, condition type `ct` and arms written at types `t`
 and `t'` is outside what this library runs, or `none` if it is inside. LangRef ("'select'
 Instruction", Arguments and Semantics) requires two arms of one first-class type and a condition
 `i1`, which selects a whole arm (a whole vector for vector arms), or `<n x i1>`, which selects
 lane by lane between vectors of `n` lanes: here `Ty.same t t'`, `t` is not `void`, `label` or
 `metadata`, and `ct` is `i1`, or `<n x i1>` with `t` of `n` lanes. LangRef admits fast-math flags
-on a `select` with a floating-point result and applies them to the result only, not to the arms:
-here none, or `contract` alone on a floating-point result or a vector of them (the value is
-the flagless one: a `select` computes nothing that could be fused); every other flag is refused,
-and the reason names each refused one (`FastMath.names`). -/
+on a `select` with a floating-point result (`Ty.floating`: scalars and vectors, arrays of them
+nested to any depth, homogeneous literal structs of them) and applies them to the result only:
+here none, or `contract` alone on such a result (the value is the flagless one; the result's
+`fmul contract` operands are its chosen arm's, `exec`); every other flag is refused, and the
+reason names each refused one (`FastMath.names`). -/
 def selectBad (fm : FastMath) (ct t t' : Ty) : Option String :=
   if !t.same t' then some "select with arms of different types"
   else if t matches .void | .label | .metadata then
@@ -721,7 +776,7 @@ def selectBad (fm : FastMath) (ct t t' : Ty) : Option String :=
       | _, _ => false) then
     some "select whose condition is not i1, or <n x i1> with arms of n lanes"
   else
-    let fp := t matches .fp _ | .vec _ (.fp _)
+    let fp := t.floating
     let bad := if fp then fm.names.filter (· != "contract") else fm.names
     if bad.isEmpty then none
     else some s!"select with the fast-math flags {" ".intercalate bad} on a \
@@ -735,7 +790,8 @@ a call of another function. LangRef ("'llvm.vector.extract' Intrinsic", Argument
 index to be a constant multiple of the result's length and the result's lanes from the index to
 be lanes of the source: here a result `<n x _>` with `0 < n`, a source `<n' x _>` and an `i64`
 index that is an integer constant `k` (`Value.intConst`) with `0 ≤ k`, `k` a multiple of `n` and
-`k + n ≤ n'`. Read from the call's written types; the semantics reads the declaration's
+`k + n ≤ n'`. Read from the call's written types, which the importer requires to be the
+declaration's (`Func.typeBad`, in `Module.check`); the semantics reads the declaration's
 (`intrinsic`), and keeps its own checks of the index. -/
 def extractBad (g : String) (ret : Ty) (args : List (TValue × List Attr)) : Option String :=
   if !"llvm.vector.extract.".toList.isPrefixOf g.toList then none
@@ -756,12 +812,30 @@ def Inst.staticBad : Inst → Option String
   | .call _ ret (.fn g) args => extractBad g ret args
   | _ => none
 
-/-- The first reason (`Inst.staticBad`) a statement of function `fn` gives, in block order,
-reachable or not; `none` if no statement gives one. The semantics checks this of every function
-it runs (`Func.check`), so a function it runs has no `select` and no `llvm.vector.extract` call
-that `selectBad` or `extractBad` refuses. -/
+/-- Why terminator `tm` of a function of result type `r` is a `ret` LangRef does not allow
+there, or `none` ("'ret' Instruction", Arguments: "A function is not well formed if it has a
+non-void return type and contains a 'ret' instruction with no return value or a return value with
+a type that does not match its type, or if it has a void return type and contains a 'ret'
+instruction with a return value."): a `ret void` in a function whose result type is not `void`,
+or a `ret` with a value in a function whose result type is `void`. A value's type against a
+non-void result type is the importer's typing (`Func.typeBad`); every other terminator gives
+`none`. -/
+def Term.retBad (r : Ty) : Term → Option String
+  | .ret none => if r matches .void then none
+    else some "ret void in a function whose result type is not void"
+  | .ret (some _) => if r matches .void then some "ret with a value in a void function" else none
+  | _ => none
+
+/-- The first reason a block of function `fn` gives, in block order, reachable or not: in a
+block, the first reason `Inst.staticBad` gives one of its statements, then the reason
+`Term.retBad` gives its terminator at the function's result type; `none` if no block gives one.
+The importer checks this of every function of the module, called or not (`Module.check`, with the
+statement's or terminator's place), and the semantics of every function it runs (`Func.check`,
+at a launch and at each call), so a function it runs has no `select` and no `llvm.vector.extract`
+call that `selectBad` or `extractBad` refuses, and no `ret` that `Term.retBad` refuses. -/
 def Func.staticBad (fn : Func) : Option String :=
-  fn.blocks.toList.findSome? fun b => b.stmts.toList.findSome? (·.inst.staticBad)
+  fn.blocks.toList.findSome? fun b =>
+    (b.stmts.toList.findSome? (·.inst.staticBad)).orElse fun _ => b.term.retBad fn.ret
 
 /-- Function `fn` uses local `r`: an operand of one of its instructions or terminators mentions
 it. -/

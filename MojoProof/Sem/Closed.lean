@@ -74,6 +74,21 @@ theorem Frame.set_namesIn {f : Frame} (hf : f.NamesIn S) {r : Option Nat} {v : O
     · exact hf q x hq
   · exact hf
 
+/-- `ctlz` or `cttz` (`countZeros`) that succeeds gives a value that names no number: it names
+only numbers of every `S`. -/
+theorem countZeros_namesIn {lead : Bool} {z x w : Val} (h : countZeros lead z x = .ok w) :
+    w.NamesIn S := by
+  simp only [countZeros, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
+  repeat' split at h
+  all_goals cases h
+  all_goals trivial
+
+/-- `countZeros` lane by lane (`lanes`) that succeeds on a value that names only numbers of `S`
+gives a value that does. -/
+theorem lanes_countZeros_namesIn {lead : Bool} {z x y : Val}
+    (h : lanes (fun _ => countZeros lead z) x = .ok y) (hx : x.NamesIn S) : y.NamesIn S :=
+  lanes_namesIn (fun _ _ _ hw _ => countZeros_namesIn hw) hx h
+
 /-- The value of an intrinsic that completes names only numbers of `S` if its arguments do, and
 its memory keeps that every pointer byte names a number of `S`. -/
 theorem intrinsic_namesIn {c : Ctx} {s : Scope} {fm : FastMath} {i : Intrinsic}
@@ -103,6 +118,7 @@ theorem intrinsic_namesIn {c : Ctx} {s : Scope} {fm : FastMath} {i : Intrinsic}
         | (refine Val.allNamesIn_iff.2 fun y hy => ?_
            obtain ⟨j, -, rfl⟩ := List.mem_map.1 hy
            trivial)
+        | exact lanes_countZeros_namesIn ‹_› (hargs _ (by simp))
 
 end Frames
 

@@ -15,8 +15,18 @@ results, contraction, `maxnum`, `rsqrt.approx`) and are read by float operations
 Statements about all executions quantify over both.
 
 * Registers hold values; an `fmul contract` result also records its operands, which a later
-  `fadd contract` / `fsub contract` may fuse (`MojoProof.Sem.contract`). Nothing is fused through
-  `phi`, memory or a conversion.
+  `fadd contract` / `fsub contract` may fuse (`MojoProof.Sem.contract`) when it reads the result
+  directly as a register. A `select` gives its result its chosen arm's record, lane by lane for
+  a vector condition (`selectProd`), as LLVM may fold a `select` or sink the addition into its
+  arms and then fuse. No other contraction is modeled, and every result about a program assumes
+  that the code generator performs none (TRUST T9): neither along another path from an
+  `fmul contract` result to an `fadd` or `fsub contract` (for example a `phi`, by SimplifyCFG or
+  sinking; memory, by store-to-load forwarding; `insertvalue`/`extractvalue` and
+  `insertelement`/`extractelement`/`shufflevector`, by InstCombine folding a matching pair; a
+  call, by inlining, through an argument or the return value; a conversion; `fneg`), nor of a
+  multiply that a rewrite creates (an `fdiv` by a constant whose reciprocal is exact, turned into
+  an `fmul`, then fused with the `fadd contract` that reads it; any rewrite that leaves a
+  multiply feeding an addition with `contract`).
 * On entry to a block its `phi`s are evaluated together, for the edge taken (LangRef, "phi").
 * `alloca` allocates a block in the layout's alloca space, owned by the thread, numbered from the
   thread and its step count (`Mem.fresh`), so that the numbers do not depend on the schedule; a
@@ -38,10 +48,12 @@ Statements about all executions quantify over both.
   `nosync`, `nofree` and `memory(...)` on a defined function; promises such as `writeonly` or
   `dereferenceable` anywhere), and so is a promise of an intrinsic declaration that the
   member's effects (`Intrinsic.effects`) break, such as `nosync` or `memory(none)` on the
-  barrier; a collective declared without `convergent` is unsupported, and an `immarg` argument
-  must be a constant. An intrinsic declared `nocreateundeforpoison` whose own result (without
-  the call's `nnan` and `ninf`, which may still make it poison) is not defined while its
-  arguments are is undefined behavior (LangRef).
+  barrier, or `noreturn` on one that returns; a collective declared without `convergent` is
+  unsupported, and an `immarg` argument must be a scalar integer or floating-point constant at
+  its written type (`Value.immargOk`).
+  An intrinsic declared `nocreateundeforpoison` whose own result (without the call's `nnan`
+  and `ninf`, which may still make it poison) is not defined while its arguments are is
+  undefined behavior (LangRef).
   A load records `!invariant.load` in the trace, whose promise is an obligation
   (MojoProof/Sem/Spec.lean, `Grid.Kept`); other metadata than it and `!noundef` on a load, and
   any metadata on another instruction (a `phi` included), is unsupported, and so is a `volatile`
@@ -55,12 +67,15 @@ Statements about all executions quantify over both.
   call except `nnan` / `ninf` on `maxnum`, `minnum` and `rsqrt.approx`.
 * Intrinsics: the special registers read the thread's `Env`; `smax`/`smin`/`umax`/`umin`,
   `maxnum`/`minnum` (`MojoProof.Sem.maxnum`), `vector.reduce.and`, `vector.extract` and
-  `stepvector` lane by lane; `rsqrt.approx.ftz.f` returns a word that meets PTX's contract
-  (`MojoProof.Sem.rsqrt`, TRUST T10); `cp.async` commit and wait do nothing (the subset has no
-  asynchronous copies), and so do grid dependency control's `llvm.nvvm.griddepcontrol.wait`
-  and `llvm.nvvm.griddepcontrol.launch.dependents`, since a launch here is an isolated grid with no
-  prerequisite or dependent grid in flight (TRUST T19). The barrier, warp shuffles, `ldmatrix` and
-  `mma` involve other threads: the thread stops at them (`Step.wait`) for the grid layer.
+  `stepvector` lane by lane, and so do `ctlz` and `cttz` (`countZeros`); `rsqrt.approx.ftz.f`
+  returns a word that meets PTX's contract (`MojoProof.Sem.rsqrt`, TRUST T10); `cp.async` commit
+  and wait do nothing (the subset has no asynchronous copies), and so do grid dependency
+  control's `llvm.nvvm.griddepcontrol.wait` and `llvm.nvvm.griddepcontrol.launch.dependents`,
+  since a launch here is an isolated grid with no prerequisite or dependent grid in flight (TRUST
+  T19); `prefetch.tensormap` does nothing (a cache hint) on a pointer into a live block of the
+  constant space and is unsupported on every other operand; `trap` aborts (`Fault.abort`). The
+  barrier, warp shuffles, `ldmatrix` and `mma` involve other threads: the thread stops at them
+  (`Step.wait`) for the grid layer.
 * `atomicrmw` must be `seq_cst` at system scope (no `syncscope`), of an integer type whose width
   is a power of two of at least 8, with a commutative and associative operation (`add`, `and`,
   `or`, `xor`, `max`, `min`, `umax`, `umin`), and its result must be unused
@@ -268,7 +283,7 @@ def _root_.MojoProof.LLVM.Func.allocaReg (fn : Func) (r : Nat) : Bool :=
 /-- The written argument `a` of a lifetime marker (`@llvm.lifetime.start.p0`,
 `@llvm.lifetime.end.p0`) is one LangRef admits, where `isAlloca` says which registers hold an
 `alloca`'s result: its type is `ptr`, address space 0, the type of the `.p0` declarations' one
-parameter ("'call' Instruction", Arguments: the arguments' types match the function signature's),
+parameter ("'call' Instruction", Semantics: the signature of a call of an intrinsic must match it),
 and its value is poison or a register `isAlloca` admits ("'llvm.lifetime.start' Intrinsic",
 Arguments). `Func.lifetimeOk` takes `Func.allocaReg`; the block checker's marker
 (`SState.lifeAt`, MojoProof/Sym/Checker.lean) takes every register, since the markers of the
@@ -308,14 +323,20 @@ def smVersion (v : String) : Option Nat :=
     else none
   | _ => none
 
-/-- Function `fn` calls a grid dependency control intrinsic: a call of
-`@llvm.nvvm.griddepcontrol.wait` or `@llvm.nvvm.griddepcontrol.launch.dependents` (the names of
-`Intrinsic.griddepWait` and `Intrinsic.griddepLaunch`). -/
-def _root_.MojoProof.LLVM.Func.callsGriddep (fn : Func) : Bool :=
-  fn.blocks.toList.any (·.stmts.toList.any fun st => match st.inst with
-    | .call _ _ (.fn g) _ =>
-      g == "llvm.nvvm.griddepcontrol.wait" || g == "llvm.nvvm.griddepcontrol.launch.dependents"
-    | _ => false)
+/-- The intrinsics whose PTX instructions require a target of `sm_90` or higher: grid dependency
+control, whose instructions "Require sm_90 or higher" (PTX ISA 9.5, section 9.7.15.14, Target ISA
+Notes), and `prefetch.tensormap`, of which "Support for the .tensormap qualifier requires sm_90 or
+higher" (section 9.7.10.16, Target ISA Notes). -/
+def _root_.MojoProof.LLVM.Intrinsic.sm90 : List Intrinsic :=
+  [.griddepWait, .griddepLaunch, .prefetchTensormap]
+
+/-- The first intrinsic of `Intrinsic.sm90` that function `fn` calls, by its LLVM name: a call of
+`@llvm.nvvm.griddepcontrol.wait`, `@llvm.nvvm.griddepcontrol.launch.dependents` or
+`@llvm.nvvm.prefetch.tensormap.p0`, in any block. -/
+def _root_.MojoProof.LLVM.Func.gatedCall (fn : Func) : Option String :=
+  fn.blocks.toList.findSome? (·.stmts.toList.findSome? fun st => match st.inst with
+    | .call _ _ (.fn g) _ => if Intrinsic.sm90.any (·.name == some g) then some g else none
+    | _ => none)
 
 /-- The `"target-cpu"` string attribute of function `fn` of module `md`, if it has one. -/
 def _root_.MojoProof.LLVM.Func.cpu (md : Module) (fn : Func) : Option String :=
@@ -341,17 +362,16 @@ def _root_.MojoProof.LLVM.Module.cpuMixed (md : Module) : Bool :=
   | v :: vs => !vs.all (· == v)
   | [] => false
 
-/-- The names of the functions of a launch of function `fn` of module `md` (`fn` and every
-function of `md`, reachable or not) that call a grid dependency control intrinsic
-(`Func.callsGriddep`) when the launch's effective target is below `sm_90` or unknown: the
-effective target is the module's (`Module.cpu`, the one value every defined function's
-`"target-cpu"` gives; a function's own value never replaces it, and a function with none makes
-it unknown), and it must name `sm_NN` or `sm_NNa` (`smVersion`) with `NN` at least 90. No
-function's target depends on `fn`, so the check at the launch of the kernel and the check at each
-call agree. -/
-def _root_.MojoProof.LLVM.Func.griddepBad (md : Module) (fn : Func) : List String :=
-  (fn :: md.funcs.toList).filterMap fun g =>
-    if !g.callsGriddep || (md.cpu.bind smVersion).any (90 ≤ ·) then none else some g.name
+/-- The functions of a launch of function `fn` of module `md` (`fn` and every function of `md`,
+reachable or not) that call an intrinsic of `Intrinsic.sm90` (`Func.gatedCall`), each with that
+intrinsic's name, when the launch's effective target is below `sm_90` or unknown: the effective
+target is the module's (`Module.cpu`, the one value every defined function's `"target-cpu"`
+gives; a function's own value never replaces it, and a function with none makes it unknown), and
+it must name `sm_NN` or `sm_NNa` (`smVersion`) with `NN` at least 90. No function's target
+depends on `fn`, so the check at the launch of the kernel and the check at each call agree. -/
+def _root_.MojoProof.LLVM.Func.targetBad (md : Module) (fn : Func) : List (String × String) :=
+  (fn :: md.funcs.toList).filterMap fun g => g.gatedCall.bind fun i =>
+    if (md.cpu.bind smVersion).any (90 ≤ ·) then none else some (g.name, i)
 
 /-- Module `md` defines a function named `name`: one of its functions has that name and a body.
 `Func.check` asks it of every defined function it checks, the kernel of a launch included. It
@@ -368,33 +388,42 @@ the string attributes of `strAttrs`, and `byval` parameters, with `readonly`, `n
 `noundef` hold of it). An intrinsic declaration may make the promises its member keeps
 (`Intrinsic.effects`; LangRef, "Function Attributes", "Parameter Attributes"): `nounwind`,
 `nocallback`, `nofree` and the strings of `strAttrs` always (no intrinsic here raises, calls
-back into the module or frees memory); `nosync`,
-`willreturn` and `nocreateundeforpoison` (checked at calls) only if it completes alone;
-`speculatable` only if it has no effect but its result; `memory(...)` only if it allows the
-member's accesses (all memory, read and written, for one that orders other memory); the
-parameter attributes `captures(none)` (no intrinsic here keeps a pointer), `readonly` unless it
-writes through its argument, and `immarg` (a constant argument, checked at calls). A collective
-the grid layer matches at one instruction (the barrier, `shfl.sync`) must be `convergent`.
-Every other attribute (`willreturn` on a defined function, `writeonly`, `dereferenceable(n)`,
-`noreturn`, ...) is a promise the semantics does not check: unsupported. A defined function's
-lifetime markers must take operands LangRef admits (`Func.lifetimeOk`): another operand is
-ill-formed IR, unsupported. A defined function's `getelementptr`s, constant expressions
-included, must index every struct by an `i32` constant below its field count
-(`Func.gepsOk`, LangRef, "getelementptr", Arguments): another is unsupported, so no struct field
-number is ever truncated or read from a register. A function's `select`s and
-`llvm.vector.extract` calls, reachable or not, must be of the written forms LangRef admits
+back into the module or frees memory); `cold` always (a hint: "This attribute indicates that this
+function is rarely called"); `noreturn` only if every call of it stops the run (`Effects.aborts`:
+`trap`; "This produces undefined behavior at runtime if the function ever does dynamically
+return"); `nosync`, `willreturn` and `nocreateundeforpoison` (checked at calls) only if it
+completes alone; `speculatable` only if it has no effect but its result; `memory(...)` only if it
+allows the member's accesses (all memory, read and written, for one that orders other memory);
+the parameter attributes `captures(none)` (no intrinsic here keeps a pointer), `readonly` unless
+it writes through its argument, and `immarg` (a constant argument, checked at calls). A
+collective the grid layer matches at one instruction (the barrier, `shfl.sync`) must be
+`convergent`.
+Every other attribute (`willreturn` or `noreturn` on a defined function, `writeonly`,
+`dereferenceable(n)`, ...) is a promise the semantics does not check: unsupported. A defined
+function's lifetime markers must take operands LangRef admits (`Func.lifetimeOk`): another
+operand is ill-formed IR, unsupported. A defined function's `getelementptr`s, constant expressions
+included, must index every struct by an `i32` constant below its field count, or a vector of
+`i32` with one such constant in every lane, and index nothing after reaching a type that is no
+array, vector or struct (`Func.gepsOk`, LangRef, "getelementptr", Arguments): another is
+unsupported, so no struct field number is ever truncated or read from a register, and no index
+goes into a scalar or pointer (the vector form is unsupported in a run with a pointer base,
+`Eval.gepSteps`). A function's `select`s and `llvm.vector.extract` calls, reachable or not, must
+be of the written forms LangRef admits
 (`Func.staticBad`: a `select`'s condition `i1` or `<n x i1>` with arms of one first-class type, of
 `n` lanes for `<n x i1>`, and no fast-math flag but `contract` on a floating-point result; an
 extract's index an `i64` constant multiple of the result's length with the result inside the
-source): another is unsupported, with the reason `selectBad` or `extractBad` gives, which names
-each refused flag. A defined function of a module whose functions
+source), and its `ret`s of the form LangRef admits at its result type (`Term.retBad`: no `ret
+void` in a non-void function, no `ret` with a value in a void one): another is unsupported, with
+the reason `selectBad`, `extractBad` or `Term.retBad` gives, which names each refused flag. A
+defined function of a module whose functions
 give different `"target-cpu"` values is unsupported (`Module.cpuMixed`, this library's
 restriction: PTX allows several `.target` directives, PTX ISA 9.5 section 11.1.2). A defined
-function `fn` is unsupported when it or any function of `md` calls a grid dependency control
-intrinsic and the module's target (`Module.cpu`: the one value every defined function gives) is
-not `sm_NN` or `sm_NNa` with `NN` at least 90, an unknown or unrecognized target included
-(`Func.griddepBad`): the instructions "Require sm_90 or higher" (PTX ISA 9.5 section 9.7.15.14,
-Target ISA Notes), so such PTX does not assemble, or its target is not known. A defined function
+function `fn` is unsupported when it or any function of `md` calls an intrinsic of
+`Intrinsic.sm90` (grid dependency control, `prefetch.tensormap`) and the module's target
+(`Module.cpu`: the one value every defined function gives) is not `sm_NN` or `sm_NNa` with `NN` at
+least 90, an unknown or unrecognized target included (`Func.targetBad`): their instructions
+require sm_90 or higher (PTX ISA 9.5 sections 9.7.15.14 and 9.7.10.16, Target ISA Notes), so such
+PTX does not assemble, or its target is not known. A defined function
 whose name no function `md` defines has (`Module.defines`) is unsupported: a launch runs a kernel
 of its module (CUDA Driver API, `cuModuleGetFunction`), and the importer's checks are of the
 module's functions; a function with the name of one of `md`'s and another body passes. -/
@@ -410,7 +439,8 @@ def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intri
       s!"lifetime marker in @{fn.name} not on a ptr that an alloca defines or poison")
   unless fn.gepsOk do
     throw (.unsupported s!"getelementptr in @{fn.name} with a struct index that is not an i32 \
-      constant below the struct's field count")
+      constant below the struct's field count (or a vector of one such constant), or an index \
+      into a type that is no array, vector or struct")
   if let some r := fn.staticBad then
     throw (.unsupported s!"{r} in @{fn.name}")
   if !decl then
@@ -419,15 +449,16 @@ def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intri
     if md.cpuMixed then
       throw (.unsupported "functions with different target-cpu values (this library takes one \
         target per module)")
-    if let g :: _ := fn.griddepBad md then
-      throw (.unsupported s!"griddepcontrol in @{g}, whose module's target-cpu is not sm_90 or \
-        higher, or not one value of every defined function")
+    if let (g, i) :: _ := fn.targetBad md then
+      throw (.unsupported s!"@{i} in @{g}, whose module's target-cpu is not sm_90 or higher, or \
+        not one value of every defined function (PTX requires sm_90 or higher for it)")
   for a in fn.attrs md do
     match e, a with
     | _, .flag "convergent" | _, .flag "nounwind" => pure ()
     | _, .str k _ => unless strAttrs.contains k do throw (.unsupported s!"function attribute {k}")
     | none, .flag "norecurse" | none, .flag "noinline" => pure ()
-    | some _, .flag "nocallback" | some _, .flag "nofree" => pure ()
+    | some _, .flag "nocallback" | some _, .flag "nofree" | some _, .flag "cold" => pure ()
+    | some e, .flag "noreturn" => unless e.aborts do throw (broken a)
     | some e, .flag "nosync" | some e, .flag "willreturn" | some e, .flag "nocreateundeforpoison" =>
       unless e.alone do throw (broken a)
     | some e, .flag "speculatable" => unless e.pure do throw (broken a)
@@ -469,12 +500,46 @@ def Val.bit? : Val → Option Bool
   | .bits _ b => some (b.getLsbD 0)
   | _ => none
 
+/-- `llvm.ctlz` (`lead`) or `llvm.cttz` of an integer scalar `x` with the flag `z`
+(`is_zero_poison`, an `i1` constant: `immarg`), "'llvm.ctlz.*' Intrinsic", Semantics: "counts the
+leading (most significant) zeros in a variable, or within each element of the vector. If src == 0
+then the result is the size in bits of the type of src if is_zero_poison == 0 and poison
+otherwise", and "'llvm.cttz.*' Intrinsic" with the trailing (least significant) zeros. A poison
+`x` gives poison; using `undef` is unsupported. -/
+def countZeros (lead : Bool) (z : Val) : Val → Except Fault Val
+  | .bits w b => match z.bit? with
+    | some zp => pure (if zp && b == 0 then .poison else .bits w (if lead then b.clz else b.ctz))
+    | none => throw (.unsupported "ctlz or cttz with a flag that is not an i1 constant")
+  | .poison => pure .poison
+  | .undef => throw (.unsupported "use of undef")
+  | _ => throw (.unsupported "ctlz or cttz of a non-integer")
+
 /-- The effect of intrinsic `i` (not a collective one) on arguments `args` with call flags `fm`
 (`nnan` / `ninf` on `maxnum`, `minnum` and `rsqrt.approx` as `withFlags` says; `exec` refuses
 other flags): the result and the memory; `none` for a collective intrinsic. `vector.extract` at
 an index that is not a multiple of the result's length is ill-formed ("'llvm.vector.extract'
 Intrinsic", Arguments: "idx must be a constant multiple of the known-minimum vector length of the
-result type"): unsupported, as a call on arguments of other types is. -/
+result type"): unsupported, as a call on arguments of other types is. `ctlz` and `cttz` count
+lane by lane (`countZeros`). `prefetch.tensormap` does nothing (a cache hint; the semantics has no
+caches) at the operands PTX ISA 9.5 describes, and is unsupported at every other: section 9.7.10.16
+(Description) says "If the .tensormap qualifier is specified then the prefetch instruction brings
+the cache line containing the specified address in the .const or .param memory state space for
+subsequent use by the cp.async.bulk.tensor instruction. If no state space is given, the prefetch
+uses Generic Addressing", and "Supported addressing modes for operand a and alignment requirements
+are described in Addresses as Operands" (section 6.4.1: "The address must be naturally aligned to a
+multiple of the access size", with no access size given for `prefetch`). The `.p0` intrinsic takes a
+generic address (section 6.4.1.1: the state spaces are "modeled as windows within the generic
+address space"): the semantics gives it a meaning only at a pointer into a live block of address
+space 4 (the constant space, whose generic addresses are the `.const` window) whose owner admits the
+thread (as an access's must, `Mem.check`), at an offset inside the block, and no alignment is
+required (none is given). A kernel parameter's `byval` copy
+(`launchArgs`) is a block of the generic space that the semantics cannot tell from a thread's local
+memory (the `.param` form needs `"nvvm.grid_constant"`, to which the semantics gives no meaning), so
+it is not in the domain. A null, poison or other pointer is unsupported, with a message saying "this
+library gives prefetch.tensormap no meaning" and why; the target, sm_90 or higher, is `Func.check`'s
+(`Func.targetBad`). `trap` aborts (`Fault.abort`): LangRef ("'llvm.trap' Intrinsic") lowers it to
+"the target-dependent trap instruction", PTX's `trap`, which does "Abort execution and generate an
+interrupt to the host CPU" (PTX ISA 9.5, section 9.7.21.4). -/
 def intrinsic (c : Ctx) (s : Scope) (fm : FastMath) (i : Intrinsic) (args : List Val) :
     Except Fault (Option (Option Val × Mem)) :=
   let m := s.mem
@@ -519,6 +584,22 @@ def intrinsic (c : Ctx) (s : Scope) (fm : FastMath) (i : Intrinsic) (args : List
     | _ => throw (.unsupported "stepvector of a non-integer-vector type")
   | .griddepWait, [] | .griddepLaunch, [] | .cpAsyncCommit, [] | .cpAsyncWait, [_] =>
     pure (some (none, m))
+  | .countZeros lead _, [x, z] => do ret (← lanes (fun _ => countZeros lead z) x)
+  | .prefetchTensormap, [x] =>
+    let refuse (why : String) : Except Fault (Option (Option Val × Mem)) :=
+      throw (.unsupported s!"this library gives prefetch.tensormap no meaning {why}")
+    match x with
+    | .ptr p =>
+      if p.block = 0 then refuse "on a null pointer"
+      else if (m.block p).any fun b : Block =>
+          b.owner.admits c.who && b.live && b.space == 4 && 0 ≤ p.off && p.off < b.size then
+        pure (some (none, m))
+      else refuse "outside a live block of the constant space (address space 4), the .const \
+        window, that the thread may access"
+    | .poison => refuse "on poison"
+    | .undef => throw (.unsupported "use of undef")
+    | _ => throw (.unsupported "prefetch.tensormap of a non-pointer")
+  | .trap, [] => throw (.abort "llvm.trap: the program aborts")
   | .barrier, _ | .shfl _, _ | .ldmatrix _, _ | .mma _, _ => pure none
   | _, _ => throw (.unsupported "intrinsic call with ill-typed arguments")
 
@@ -634,12 +715,67 @@ def deadLoad (allocas : List Nat) (b : Nat) (noundef : Bool) : Fault → Fault
 def Ctx.scope (c : Ctx) (m : Mem) (f : Frame) (k : Nat) : Scope :=
   ⟨c.prog.layout, m, c.globals, f.regs, fun i => c.oracle (Nat.pair k i)⟩
 
+/-- The `fmul contract` operands (`Frame.prods`) of the result of a `select` of type `t` on
+condition `c` whose arms have the operands `p` and `q` (`none` for an arm that is no `fmul
+contract` result). LangRef ("Fast-Math Flags", Rewrite-based flags; "'select' Instruction")
+lets LLVM remove a `select` whose condition it knows, or sink an `fadd` into both arms, and then
+fuse, so the result carries its chosen arm's operands: on a scalar condition, those of the arm
+bit 0 of `c` picks (`none` on `poison` or another value: no arm is chosen); on a vector
+condition, lane by lane (`selectV` on the two arms' operand vectors), where an arm with no
+operands gives `poison` lanes, which no float operation reads as factors (`floatBin`'s `prod`:
+no float, no fusion), so each lane fuses with its own arm's factors only and the record stays one
+per register. `none` when both arms have none, when `selectV` faults on the operand vectors, or
+when `t` is no floating-point type (`Ty.floating`): an `fmul contract` result is a float scalar
+or vector, and the importer refuses a register written at another type than its definition's,
+so no arm of such a `select` has operands. The record never faults: `exec` faults on what the
+values give alone. -/
+def selectProd (t : Ty) (c : Val) (p q : Option (Val × Val)) : Option (Val × Val) :=
+  if !t.floating then none
+  else match c with
+    | .bits _ x => if x.getLsbD 0 then p else q
+    | .vec _ =>
+      if p.isNone && q.isNone then none
+      else
+        let d := (fill .poison t, fill .poison t)
+        do pure ((← (selectV t c (p.getD d).1 (q.getD d).1).toOption),
+          (← (selectV t c (p.getD d).2 (q.getD d).2).toOption))
+    | _ => none
+
+/-- The `fmul contract` operands frame `f` records for operand `a`, as `exec` reads them: a
+register's (`Frame.prods`), `none` for every other operand. -/
+def Frame.prodOf (f : Frame) : Value → Option (Val × Val)
+  | .loc r => f.prods r
+  | _ => none
+
+/-- `selectProd` of two arms with no `fmul contract` operands is `none`, for every type and
+condition. -/
+theorem selectProd_none (t : Ty) (c : Val) : selectProd t c none none = none := by
+  unfold selectProd
+  split
+  · rfl
+  · split <;> simp
+
+/-- `selectProd` of a `select` whose type is no floating-point type (`Ty.floating`) is `none`,
+for every condition and arms. -/
+theorem selectProd_of_floating {t : Ty} (h : t.floating = false) (c : Val)
+    (p q : Option (Val × Val)) : selectProd t c p q = none := by
+  simp [selectProd, h]
+
 /-- The effect of statement `st` of frame `f` with scope `s` at step `k`; an `alloca` makes block
 number `m.fresh` of the thread and `k` (unsupported if that number is in use, so no block is
 overwritten), of the alignment `Layout.alignOf` gives, at the addresses `place` makes of the
 choices `c.addr (Nat.pair k 0)` (in the alloca space, nonzero when that is space 0) and
 `c.addr (Nat.pair k 1)` (in the generic space, nonzero), so no access through a pointer of space
-0 meets its bytes at address 0 when the lowest nonzero aligned address is `placed`. -/
+0 meets its bytes at address 0 when the lowest nonzero aligned address is `placed`. A call of a
+function with blocks runs its body and a call of a declaration its intrinsic; the importer refuses
+a function with blocks named in the namespace `llvm.` (`Module.check`; LangRef, "Intrinsic
+Functions": "you cannot define the body of intrinsic functions"), so a call to an intrinsic's name
+never runs a body the module wrote. A call's argument at a parameter with `immarg` must be a
+constant (`Value.immargOk`), else unsupported: the check stays, for programs not made by the
+importer and for declared `immarg` parameters; at the positions LangRef makes immediate
+(`Intrinsic.imm`) the importer refuses a non-constant argument in every block (`Module.check`),
+so for an imported program it never fails there. A `phi` here, after the block's first other
+statement, is unsupported; the importer refuses it in every block (`Func.cfgBad`). -/
 def exec (c : Ctx) (s : Scope) (k : Nat) (f : Frame) (st : Stmt) : Except Fault Eff := do
   let l := c.prog.layout
   let m := s.mem
@@ -647,9 +783,6 @@ def exec (c : Ctx) (s : Scope) (k : Nat) (f : Frame) (st : Stmt) : Except Fault 
   let nextP (v : Val) (prod : Option (Val × Val)) : Except Fault Eff :=
     pure (.next { f.set st.res (some v) prod with pc := f.pc + 1 } m)
   let next (v : Val) := nextP v none
-  let prodOf : Value → Option (Val × Val) := fun
-    | .loc r => f.prods r
-    | _ => none
   let laneOf (p : Option (Val × Val)) (i : Nat) := p.map fun (u, v) => (u.lane i, v.lane i)
   st.checkMd
   match st.inst with
@@ -660,15 +793,16 @@ def exec (c : Ctx) (s : Scope) (k : Nat) (f : Frame) (st : Stmt) : Except Fault 
       let x ← ev t a
       let y ← ev t b
       let r ← lanes2 (fun i u v =>
-        floatBin ft op fm u v (laneOf (prodOf a) i) (laneOf (prodOf b) i) (s.ch i)) x y
+        floatBin ft op fm u v (laneOf (f.prodOf a) i) (laneOf (f.prodOf b) i) (s.ch i)) x y
       nextP r (if op == .fmul && fm.contract then some (x, y) else none)
     | _ => throw (.unsupported "float operator on non-floats")
   | .fneg fm (.mk t a) => next (← fnegV fm t (← ev t a))
   | .icmp p t a b => next (← icmpV l m p t (← ev t a) (← ev t b))
   | .fcmp fm p t a b => next (← fcmpV fm p t (← ev t a) (← ev t b))
   | .cast op (.mk t a) ty => next (← castV l m op t (← ev t a) ty s.ch)
-  | .select _ (.mk ct c') (.mk t a) (.mk _ b) =>
-    next (← selectV t (← ev ct c') (← ev t a) (← ev t b))
+  | .select _ (.mk ct c') (.mk t a) (.mk _ b) => do
+    let x ← ev ct c'
+    nextP (← selectV t x (← ev t a) (← ev t b)) (selectProd t x (f.prodOf a) (f.prodOf b))
   | .phi _ _ => throw (.unsupported "phi after a non-phi instruction")
   | .alloca t cnt al => do
     let n ← match cnt with
@@ -726,8 +860,8 @@ def exec (c : Ctx) (s : Scope) (k : Nat) (f : Frame) (st : Stmt) : Except Fault 
       return .call fn vs
     let some i := c.prog.intrinsics.lookup g | throw (.unsupported s!"no intrinsic @{g}")
     fn.check c.prog.module i
-    unless (fn.params.zip args).all fun (p, (⟨_, a⟩, _)) =>
-        !p.attrs.contains (.flag "immarg") || a matches .int _ | .float _ do
+    unless (fn.params.zip args).all fun (p, (⟨t, a⟩, _)) =>
+        !p.attrs.contains (.flag "immarg") || a.immargOk t do
       throw (.unsupported "immarg argument that is not a constant")
     match ← intrinsic c s fm i vs with
     | none => return .wait i vs fn
@@ -772,7 +906,9 @@ def enter (s : Scope) (f : Frame) (dest : Nat) : Except Fault Frame := do
 is the instruction at the top frame's `pc` (`exec`); a call of a defined function checks it
 (`Func.check`) and pushes its frame (unsupported for a declaration, undefined behavior for a
 `norecurse` function already on the stack). At the end of the block it is the terminator: a
-branch or `switch` enters its target (undefined behavior on poison), `unreachable` is undefined
+branch or `switch` enters its target (undefined behavior on poison; a `switch` the first case
+whose value at the condition's width is the condition's, of at most one, since the importer
+refuses two cases of one value at that width, `Func.cfgBad`), `unreachable` is undefined
 behavior, and `ret` ends the frame's `alloca`s and gives its value to the caller's frame, or
 finishes the thread from the kernel's. Unsupported for a thread with no frame or a label with no
 block. -/

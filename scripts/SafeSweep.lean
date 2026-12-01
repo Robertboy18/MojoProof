@@ -17,17 +17,18 @@ digest of this script and the repository modules it imports), which `scripts/saf
 reads. Each file is **read once** (`attemptAll`): its bytes are hashed, compared with kept.tsv's
 digest and, when equal, attempted, those same bytes; when a kept file's bytes have another digest
 than kept.tsv records, or the importer accepts them and the kept kernel is none of their
-`ptx_kernel` functions, the step refuses and writes nothing, so the keep step runs again before
-any attempt. An attempt is keyed by (digest, kernel, revision): a kept row whose digest and
-kernel have a row at `<revision>` in an existing `<state>/attempts.tsv` is not attempted again
-(`reusable`), so the step resumes after a new compile and keep; a row at another revision, digest
-or kernel is kept in the file and not reused, so a change to the importer or the block checker, or
-a new keep of a changed file, attempts it again. Rows of the older formats (five columns, no
-kernel; three) are dropped. With a fifth argument
-`<i>/<k>` it attempts only the kept rows at the indices `i` modulo `k` and writes their new rows to
-`<state>/attempts.<i>.tsv` (`scripts/safe_sweep.py attempt` starts the `k` processes and merges
-them). The count it prints names the revision and the tree (`tree`, `git rev-parse HEAD`). The
-steps:
+`ptx_kernel` functions, the step refuses and writes no attempts.tsv (a shard's file keeps the
+rows completed before it refused, which `scripts/safe_sweep.py attempt` does not merge from a
+worker that fails), so the keep step runs again before any attempt. An attempt is keyed by
+(digest, kernel, revision): a kept row whose digest and kernel have a row at `<revision>` in an
+existing `<state>/attempts.tsv` is not attempted again (`reusable`), so the step resumes after a
+new compile and keep; a row at another revision, digest or kernel is kept in the file and not
+reused, so a change to the importer or the block checker, or a new keep of a changed file,
+attempts it again. Rows of the older formats (five columns, no kernel; three) are dropped. With a
+fifth argument `<i>/<k>` it attempts only the kept rows at the indices `i` modulo `k` and writes
+their new rows to `<state>/attempts.<i>.tsv`, each as its attempt completes
+(`scripts/safe_sweep.py attempt` starts the `k` processes and merges them). The count it prints
+names the revision and the tree (`tree`, `git rev-parse HEAD`). The steps:
 
 1. the importer, as `mojo_import` runs it (`MojoProof.LLVM.parse`, then
    `MojoProof.LLVM.Module.check` at the file's SHA-256): on its error, `importer refusal` with
@@ -339,13 +340,16 @@ and compares the digest with the kept.tsv row's; at the same digest the row of `
 that digest, the row's kernel and `rev` is reused (`reusable`), else those bytes are attempted at
 the row's kernel (`attempt`). It **fails closed**: when any file's bytes have another digest than
 its kept.tsv row records, or the importer accepts them and the row's kernel is none of their
-`ptx_kernel` functions, it throws an error naming each such file and writes nothing (kept.tsv's
-row, its function, kernel and corpus pick, describes the bytes that were kept, so the keep step
-must run again). A file that changes after its read is not read again, so no bytes but those
-hashed are attempted. Without a shard it writes `<state>/attempts.tsv` (the old rows, then the
-new); with shard `(i, k)` it writes only the new rows to `<state>/attempts.<i>.tsv`
-(`scripts/safe_sweep.py attempt` merges them). The number of attempts, of rows reused and of old
-rows. -/
+`ptx_kernel` functions, it throws an error naming each such file and writes no attempts.tsv
+(kept.tsv's row, its function, kernel and corpus pick, describes the bytes that were kept, so the
+keep step must run again). A file that changes after its read is not read again, so no bytes but
+those hashed are attempted. Without a shard it writes `<state>/attempts.tsv` (the old rows, then the
+new) once every file is attempted; with shard `(i, k)` it writes only the new rows to
+`<state>/attempts.<i>.tsv`, the header first and then each row as its attempt completes (flushed),
+so a worker ended before its last attempt leaves the rows it completed, each on a complete line
+(`scripts/safe_sweep.py attempt` merges each shard's complete lines; on a stale file the rows before
+it stay in the shard and the error is thrown at the end, and that step merges no shard of a worker
+that fails). The number of attempts, of rows reused and of old rows. -/
 def attemptAll (state files rev : String) (shard : Option (Nat × Nat))
     (read : System.FilePath → IO ByteArray := IO.FS.readBinFile) : IO (Nat × Nat × Nat) := do
   let kept ← rows (System.FilePath.mk state / "kept.tsv")
@@ -358,6 +362,17 @@ def attemptAll (state files rev : String) (shard : Option (Nat × Nat))
   let mut stale := #[]
   let mut n := 0
   let mut reused := 0
+  let dest := match shard with
+    | some (i, _) => System.FilePath.mk state / s!"attempts.{i}.tsv"
+    | none => att
+  -- with a shard, its file is written as the rows complete: the header now, each row after it
+  let h? ← match shard with
+    | some _ => do
+      let h ← IO.FS.Handle.mk dest .write
+      h.putStr header
+      h.flush
+      pure (some h)
+    | none => pure none
   for (r, j) in kept.zipIdx do
     let some f := r.head? | continue
     unless inShard shard j do continue
@@ -370,16 +385,17 @@ def attemptAll (state files rev : String) (shard : Option (Nat × Nat))
     if (reusable prev d k rev).isSome then reused := reused + 1; continue
     match attempt bytes d k with
     | .ok (o, why) =>
-      out := out ++ s!"{f}\t{d}\t{k}\t{rev}\t{o}\t{why}\n"
+      let row := s!"{f}\t{d}\t{k}\t{rev}\t{o}\t{why}\n"
+      match h? with
+      | some h => h.putStr row; h.flush
+      | none => out := out ++ row
       n := n + 1
     | .error e => stale := stale.push s!"{f}: {e}"
   unless stale.isEmpty do
     throw <| IO.userError <| "\n".intercalate stale.toList ++
-      "\nkept.tsv is stale: run `scripts/safe_sweep.py keep` again; nothing written"
-  let dest := match shard with
-    | some (i, _) => System.FilePath.mk state / s!"attempts.{i}.tsv"
-    | none => att
-  IO.FS.writeFile dest out
+      "\nkept.tsv is stale: run `scripts/safe_sweep.py keep` again; " ++
+      if h?.isSome then "the shard's rows are not to be merged" else "nothing written"
+  if h?.isNone then IO.FS.writeFile dest out
   return (n, reused, prev.length)
 
 /-- The stale-digest case of the self-test, in a new directory under the system's temporary

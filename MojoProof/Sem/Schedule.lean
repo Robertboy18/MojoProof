@@ -881,10 +881,10 @@ theorem castV_namesIn {m : Mem} {x y : Val} (hx : x.NamesIn S) {l op s t ch}
   split at h
   all_goals first
     | (unfold bitcast at h
-       simp only [bind, Except.bind, pure, Except.pure] at h
+       simp only [bind, Except.bind, pure, Except.pure, Val.lane0] at h
        repeat' split at h
        all_goals cases h
-       all_goals first | exact hx | exact ofBitList_namesIn ..)
+       all_goals first | exact hx | exact ofBitList_namesIn .. | exact ⟨hx, trivial⟩ | exact hx.1)
     | refine lanes_namesIn (fun i v w hw hv => ?_) hx h
       simp only [intCast, floatCast, intToFloat, bind, Except.bind, pure, Except.pure] at hw
       repeat' split at hw
@@ -901,9 +901,16 @@ theorem gep_namesIn {m : Mem} {x y : Val} (hx : x.NamesIn S) {l fl src a idx}
     repeat' split at h
     all_goals cases h
     all_goals trivial
+  case poison =>
+    simp only [gep, pure, Except.pure] at h
+    cases h
+    split
+    · simp only [Val.NamesIn, Val.allNamesIn_iff, List.mem_replicate]
+      rintro _ ⟨_, rfl⟩
+      trivial
+    · trivial
   all_goals simp only [gep, pure, Except.pure] at h
   all_goals cases h
-  trivial
 
 mutual
 /-- L1c for values: evaluating a value reads the memory only at the shape of the blocks that the

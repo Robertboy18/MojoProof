@@ -1,6 +1,7 @@
 import MojoProof.Sym.Checker
 import MojoProof.Sem.Skeleton
 import MojoProof.Sem.Frame
+import MojoProof.Sem.Confluence
 
 /-!
 # The statements `exec` runs, and the shape of the memory the effects make
@@ -22,11 +23,6 @@ keep `next` (`SEff.run_next`), so an `alloca` numbers its block as on the entry 
 namespace MojoProof.Sym
 
 open MojoProof.LLVM MojoProof.Sem
-
-/-- The `fmul contract` operands an operand carries in frame `f`: a register's. -/
-def valProd (f : Frame) : Value → Option (Val × Val)
-  | .loc r => f.prods r
-  | _ => none
 
 /-! ### The statements `exec` runs -/
 
@@ -77,6 +73,14 @@ theorem castOk_iff {l : Layout} {m : Mem} {op : CastOp} {s t : Ty} {ch : Nat →
         Except.pure]
       split
       · simp
+      · split_ifs
+        · simp
+        · intro h
+          injection h with h
+          injection h with h
+          exact absurd h (by decide)
+      · simp
+      · simp [Val.lane0, pure, Except.pure]
       · simp only [bind, Except.bind]
         split_ifs
         · simp
@@ -358,8 +362,8 @@ register is `r`, with the `fmul contract` operands `(x, y)` when the statement i
 theorem exec_fbinC {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {op fm t ft a b x y r}
     (hmd : st.checkMd = .ok ()) (hi : st.inst = .fbin op fm t a b) (he : t.elt = .fp ft)
     (ha : evalV s t a = .ok x) (hb : evalV s t b = .ok y)
-    (hr : lanes2 (fun i u v => floatBin ft op fm u v (laneOf (valProd f a) i)
-      (laneOf (valProd f b) i) (s.ch i)) x y = .ok r) :
+    (hr : lanes2 (fun i u v => floatBin ft op fm u v (laneOf (f.prodOf a) i)
+      (laneOf (f.prodOf b) i) (s.ch i)) x y = .ok r) :
     exec c s k f st = .ok (.next { f.set st.res (some r)
       (if op == .fmul && fm.contract then some (x, y) else none) with pc := f.pc + 1 } s.mem) := by
   simp only [exec, hmd, hi, he, ha, hb, bind, Except.bind, pure, Except.pure]
@@ -376,8 +380,8 @@ theorem exec_fbin {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {op fm
     (hmd : st.checkMd = .ok ()) (hi : st.inst = .fbin op fm t a b) (he : t.elt = .fp ft)
     (hc : (op == .fmul && fm.contract) = false)
     (ha : evalV s t a = .ok x) (hb : evalV s t b = .ok y)
-    (hr : lanes2 (fun i u v => floatBin ft op fm u v (laneOf (valProd f a) i)
-      (laneOf (valProd f b) i) (s.ch i)) x y = .ok r) :
+    (hr : lanes2 (fun i u v => floatBin ft op fm u v (laneOf (f.prodOf a) i)
+      (laneOf (f.prodOf b) i) (s.ch i)) x y = .ok r) :
     exec c s k f st = .ok (.next { f.set st.res (some r) none with pc := f.pc + 1 } s.mem) := by
   rw [exec_fbinC hmd hi he ha hb hr, hc]
   rfl
@@ -452,27 +456,41 @@ theorem exec_griddep {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {fm
     Option.mapM_none, bind, Except.bind, pure, Except.pure, Bool.false_eq_true, ↓reduceIte]
 
 /-- `exec` of a `select`: for every context, scope, step count and frame, a statement whose
-metadata `checkMd` accepts, a `select` with any fast-math flags `fm`, whose condition and
-operands evaluate, and on which `selectV` gives `r`, sets its register to `r` and moves to the
-next statement, on the same memory (`step` gives the flagless value; `Func.check` refuses the
-flags `selectBad` names). -/
+metadata `checkMd` accepts, a `select` with any fast-math flags `fm`, whose condition evaluates
+to `x` and whose operands evaluate, and on which `selectV` gives `r`, sets its register to `r`
+with the `fmul contract` operands `selectProd` gives of the arms' (`Frame.prodOf`: a register's
+record, `none` for a constant) and moves to the next statement, on the same memory (`step`
+gives the flagless value; `Func.check` refuses the flags `selectBad` names). -/
 theorem exec_select {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
     {fm ct cv t a tb b x y z r} (hmd : st.checkMd = .ok ())
     (hi : st.inst = .select fm (.mk ct cv) (.mk t a) (.mk tb b))
     (hc : evalV s ct cv = .ok x) (ha : evalV s t a = .ok y) (hb : evalV s t b = .ok z)
     (hr : selectV t x y z = .ok r) :
-    exec c s k f st = .ok (.next { f.set st.res (some r) none with pc := f.pc + 1 } s.mem) := by
+    exec c s k f st = .ok (.next { f.set st.res (some r)
+      (selectProd t x (f.prodOf a) (f.prodOf b)) with pc := f.pc + 1 } s.mem) := by
   simp only [exec, hmd, hi, hc, ha, hb, hr, bind, Except.bind, pure, Except.pure]
 
--- `exec_select` at edd0ae8, whose `select` had no fast-math flags: its statement is this one's
--- at `fm := {}`, the flagless `select`.
-example {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
-    {ct cv t a tb b x y z r} (hmd : st.checkMd = .ok ())
-    (hi : st.inst = .select {} (.mk ct cv) (.mk t a) (.mk tb b))
+/-- `exec_select` when `selectProd` gives the result no `fmul contract` operands (as when
+neither arm has any, `selectProd_none`, or the type is no floating-point type,
+`selectProd_of_floating`): the register is set to `r` with none. -/
+theorem exec_select_none {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
+    {fm ct cv t a tb b x y z r} (hmd : st.checkMd = .ok ())
+    (hi : st.inst = .select fm (.mk ct cv) (.mk t a) (.mk tb b))
     (hc : evalV s ct cv = .ok x) (ha : evalV s t a = .ok y) (hb : evalV s t b = .ok z)
-    (hr : selectV t x y z = .ok r) :
+    (hr : selectV t x y z = .ok r) (hp : selectProd t x (f.prodOf a) (f.prodOf b) = none) :
+    exec c s k f st = .ok (.next { f.set st.res (some r) none with pc := f.pc + 1 } s.mem) := by
+  rw [exec_select hmd hi hc ha hb hr, hp]
+
+-- `exec_select` before the result kept its arm's `fmul contract` operands (and, at `fm := {}`,
+-- at edd0ae8, whose `select` had no fast-math flags): its statement where neither arm has any
+-- (`selectProd_none`), which it needs now.
+example {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
+    {fm ct cv t a tb b x y z r} (hmd : st.checkMd = .ok ())
+    (hi : st.inst = .select fm (.mk ct cv) (.mk t a) (.mk tb b))
+    (hc : evalV s ct cv = .ok x) (ha : evalV s t a = .ok y) (hb : evalV s t b = .ok z)
+    (hr : selectV t x y z = .ok r) (hpa : f.prodOf a = none) (hpb : f.prodOf b = none) :
     exec c s k f st = .ok (.next { f.set st.res (some r) none with pc := f.pc + 1 } s.mem) :=
-  exec_select hmd hi hc ha hb hr
+  exec_select_none hmd hi hc ha hb hr (by rw [hpa, hpb, selectProd_none])
 
 /-- For every layout, memory, type and value, `withAttrs` with no attribute gives the value. -/
 theorem withAttrs_nil (l : Layout) (m : Mem) (t : Ty) (v : Val) :
@@ -693,13 +711,15 @@ theorem withAttrs_immarg (l : Layout) (m : Mem) (t : Ty) {as : List Attr}
 
 /-- `exec` of a call of an intrinsic whose value its arguments alone give (`Intrinsic.argsOnly`:
 the integer maximum and minimum, `llvm.vector.reduce.and`, `llvm.vector.extract`,
-`llvm.stepvector`): for every context, scope, step count and frame, a statement whose metadata
-`checkMd` accepts that calls, with no fast-math flags and no call-site attributes, a declaration
-that `c.prog.intrinsics` names `i`, with no blocks, no return attributes, as many parameters as
-arguments, each with no attribute but `immarg`, a constant argument at each `immarg` parameter,
-and attributes `Func.check` accepts, on arguments with values `ws` on which `argsOnlyVal` gives
-`v`, without the `nocreateundeforpoison` fault, sets its register to `v` and moves to the next
-statement, on the same memory. -/
+`llvm.stepvector`, `llvm.ctlz`, `llvm.cttz`, and `llvm.trap`, on whose arguments `argsOnlyVal`
+gives no value, so that the premise `hr` holds for no call of it): for every context, scope,
+step count and frame, a statement whose metadata `checkMd` accepts that calls, with no fast-math
+flags and no call-site attributes, a declaration that `c.prog.intrinsics` names `i`, with no
+blocks, no return attributes, as many parameters as arguments, each with no attribute but
+`immarg`, at each `immarg` parameter an argument `Value.immargOk` accepts at its written type (a
+scalar integer or floating-point constant), and attributes `Func.check` accepts, on arguments
+with values `ws` on which `argsOnlyVal` gives `v`, without the `nocreateundeforpoison` fault,
+sets its register to `v` and moves to the next statement, on the same memory. -/
 theorem exec_argsOnly {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
     {fm ty g args fn i ws v} (hmd : st.checkMd = .ok ())
     (hi : st.inst = .call fm ty (.fn g) args)
@@ -709,8 +729,8 @@ theorem exec_argsOnly {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
     (hl : fn.params.length = args.length)
     (hpa : fn.params.all (·.attrs.all (· == .flag "immarg")) = true)
     (has : args.all (·.2.isEmpty) = true)
-    (him : ((fn.params.zip args).all fun (p, (⟨_, a⟩, _)) =>
-      !p.attrs.contains (.flag "immarg") || a matches .int _ | .float _) = true)
+    (him : ((fn.params.zip args).all fun (p, (⟨t, a⟩, _)) =>
+      !p.attrs.contains (.flag "immarg") || a.immargOk t) = true)
     (hc : fn.check c.prog.module (some i) = .ok ())
     (hv : args.mapM (fun a => evalTV s a.1) = .ok ws) (hr : argsOnlyVal c s i ws = .ok v)
     (hu : ((fn.attrs c.prog.module).contains (.flag "nocreateundeforpoison") &&
@@ -731,5 +751,70 @@ theorem exec_argsOnly {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
     Except.map, withAttrs_nil, Option.mapM_some, Bool.true_or, Bool.not_true, bind, Except.bind,
     pure, Except.pure, Bool.false_eq_true, ↓reduceIte, Functor.map]
   exact ite_eq_left him
+
+-- `exec_argsOnly` as 068e9b3 stated it, before `immarg` arguments were read through
+-- `Value.intConst`: an integer or float literal at each `immarg` parameter. An argument that
+-- evaluates (`hv`) is a literal of its written type's kind (`evalV` faults on an integer at a
+-- non-integer type and on a float at a non-float type), so `Value.immargOk` accepts it there.
+example {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
+    {fm ty g args fn i ws v} (hmd : st.checkMd = .ok ())
+    (hi : st.inst = .call fm ty (.fn g) args)
+    (hfn : c.prog.module.funcs.find? (·.name == g) = some fn)
+    (hg : c.prog.intrinsics.lookup g = some i) (ho : i.argsOnly = true)
+    (hfm : (fm == {}) = true) (hd : fn.blocks.isEmpty = true) (hra : fn.retAttrs = [])
+    (hl : fn.params.length = args.length)
+    (hpa : fn.params.all (·.attrs.all (· == .flag "immarg")) = true)
+    (has : args.all (·.2.isEmpty) = true)
+    (him : ((fn.params.zip args).all fun (p, (⟨_, a⟩, _)) =>
+      !p.attrs.contains (.flag "immarg") || a matches .int _ | .float _) = true)
+    (hc : fn.check c.prog.module (some i) = .ok ())
+    (hv : args.mapM (fun a => evalTV s a.1) = .ok ws) (hr : argsOnlyVal c s i ws = .ok v)
+    (hu : ((fn.attrs c.prog.module).contains (.flag "nocreateundeforpoison") &&
+      ws.all Val.defined && !v.defined) = false) :
+    exec c s k f st = .ok (.next { f.set st.res (some v) none with pc := f.pc + 1 } s.mem) := by
+  exact exec_argsOnly hmd hi hfn hg ho hfm hd hra hl hpa has
+    (List.all_eq_true.2 fun ⟨p, ⟨t, a⟩, as⟩ hx => by
+      have h := List.all_eq_true.1 him _ hx
+      obtain ⟨w, hw, -⟩ := mapM_ok_mem hv (List.of_mem_zip hx).2
+      cases hp : p.attrs.contains (.flag "immarg")
+      · simp [hp]
+      · simp only [hp, Bool.not_true, Bool.false_or] at h ⊢
+        cases a <;> simp at h <;> cases t <;> simp [evalTV, evalV, Value.immargOk] at hw ⊢)
+    hc hv hr hu
+
+-- `exec_argsOnly` as 4dcd524 stated it, with the untyped check of `Value.immargOk` then (an
+-- integer constant, `zeroinitializer` included, or a float literal, at any type), with the
+-- premise `hsc` that every `immarg` argument is written at an integer or floating-point type:
+-- without it the old statement is false, since `exec` now faults on `<2 x i1> zeroinitializer`
+-- at an `immarg` parameter, which the untyped check accepted.
+example {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
+    {fm ty g args fn i ws v} (hmd : st.checkMd = .ok ())
+    (hi : st.inst = .call fm ty (.fn g) args)
+    (hfn : c.prog.module.funcs.find? (·.name == g) = some fn)
+    (hg : c.prog.intrinsics.lookup g = some i) (ho : i.argsOnly = true)
+    (hfm : (fm == {}) = true) (hd : fn.blocks.isEmpty = true) (hra : fn.retAttrs = [])
+    (hl : fn.params.length = args.length)
+    (hpa : fn.params.all (·.attrs.all (· == .flag "immarg")) = true)
+    (has : args.all (·.2.isEmpty) = true)
+    (him : ((fn.params.zip args).all fun (p, (⟨_, a⟩, _)) =>
+      !p.attrs.contains (.flag "immarg") || (a.intConst.isSome || a matches .float _)) = true)
+    (hsc : ((fn.params.zip args).all fun (p, (⟨t, _⟩, _)) =>
+      !p.attrs.contains (.flag "immarg") || t matches .int _ | .fp _) = true)
+    (hc : fn.check c.prog.module (some i) = .ok ())
+    (hv : args.mapM (fun a => evalTV s a.1) = .ok ws) (hr : argsOnlyVal c s i ws = .ok v)
+    (hu : ((fn.attrs c.prog.module).contains (.flag "nocreateundeforpoison") &&
+      ws.all Val.defined && !v.defined) = false) :
+    exec c s k f st = .ok (.next { f.set st.res (some v) none with pc := f.pc + 1 } s.mem) := by
+  exact exec_argsOnly hmd hi hfn hg ho hfm hd hra hl hpa has
+    (List.all_eq_true.2 fun ⟨p, ⟨t, a⟩, as⟩ hx => by
+      have h := List.all_eq_true.1 him _ hx
+      have ht := List.all_eq_true.1 hsc _ hx
+      obtain ⟨w, hw, -⟩ := mapM_ok_mem hv (List.of_mem_zip hx).2
+      cases hp : p.attrs.contains (.flag "immarg")
+      · simp [hp]
+      · simp only [hp, Bool.not_true, Bool.false_or] at h ht ⊢
+        cases a <;> simp [Value.intConst] at h <;> cases t <;> simp at ht <;>
+          simp [evalTV, evalV, Value.immargOk] at hw ⊢)
+    hc hv hr hu
 
 end MojoProof.Sym

@@ -185,7 +185,7 @@ that order, and nothing else. `lnStores_nodup`: at every block size `B ≥ 1` no
 ## The floats stored
 
 `lnVal x g bt mu rs d₀ d₁ d₂ o` is `%503` by MojoProof/Sem/Float.lean's rules (its docstring,
-:25-28 and :35-45). The IR is:
+:25-29 and :36-46). The IR is:
 
 * `%500 = fsub contract %497, %460` (:718);
 * `%501 = fmul contract %500, %464` (:719);
@@ -199,14 +199,14 @@ def lnVal (x g bt mu rs : Model FloatTy.float.fmt) (d₀ d₁ d₂ o : Nat) : Mo
 ```
 
 * Each step is FloatLib's operation (`Model.sub`, `Model.mul`, `Model.add`, `Model.fma`) through
-  `deliver` (Float.lean:92). A NaN result's payload is chosen by an oracle number; any other
+  `deliver` (Float.lean:93). A NaN result's payload is chosen by an oracle number; any other
   result is kept.
 * `%500`'s operands have no recorded product, so its contraction is never fused
   (`contract_none`).
-* `%503` is `contract` (Float.lean:115) with `%502`'s recorded factors `(%501, G[k])`. At an
+* `%503` is `contract` (Float.lean:116) with `%502`'s recorded factors `(%501, G[k])`. At an
   oracle number `o` with `o % 3 = 1` it is `Model.fma %501 G[k] Bt[k]`, a single rounding of
   `%501 · G[k] + Bt[k]`. Otherwise it is `Model.add %502 Bt[k]`, rounded separately. `py` is
-  `none` (`Bt[k]` is a load), so the third case of `contract_cases` (Float.lean:124) does not
+  `none` (`Bt[k]` is a load), so the third case of `contract_cases` (Float.lean:125) does not
   arise.
 * `lnVal_cases` states both results up to NaN payloads (`NaNEq`, MojoProof/Sem/FloatRel.lean:108),
   with `p` the rounded `(X[k] - mu) * rs`:
@@ -379,9 +379,9 @@ The left-out premises are `run_entryB`'s, at `ln256.prog.layout`. Two routes:
   its program only through the layout. With it, the runs at `lnFam.fn B` in `ln.prog` transport
   to `ln256.fn_0` in `ln256.prog`. That layer is MojoProof/Sym/.
 
-What a step reads, and where the files differ. `step` (MojoProof/Sem/Thread.lean:742) reads the
-current block (:746), the program's layout (:606, :612), its intrinsics (:546, :679, :690) and
-its module, for callees by name and their attribute groups (:677, :691, :698, :754-755).
+What a step reads, and where the files differ. `step` (MojoProof/Sem/Thread.lean:837) reads the
+current block (:840), the program's layout (:648, :703), its intrinsics (:588, :773, :784) and its
+module, for callees by name and their attribute groups (:771, :785, :792, :848-849).
 Evaluated, `lnFam.fn 256` and `ln256.fn_0` (likewise at 64 and 1024) differ in 5 of their 60
 blocks, at labels 1, 73, 97, 451 and 455. The loop's blocks (labels 471, 473, 486, 487, 488, 499,
 500, 501 and 510) and the exit's target 38 are equal, and the entry edge's block 455

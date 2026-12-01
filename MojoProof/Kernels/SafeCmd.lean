@@ -215,6 +215,7 @@ def Cond.text : Cond → String
 /-- A fault as text. -/
 def faultText : Fault → String
   | .ub e => s!"undefined behavior: {e}"
+  | .abort e => s!"aborts: {e}"
   | .unsupported e => s!"unsupported: {e}"
 
 /-- Why the path `ps` of kernel `fn` is or is not a `RetWith contract` from valuation `V`

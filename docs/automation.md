@@ -14,7 +14,7 @@ itself is proved sound.
 | `MojoProof/Sym/Rel.lean` | the relation `Rel` of the checker's state to a frame and a memory, its lemmas, the terminator's step (`SState.exitAt_sound`) and the pointer facts' definitions |
 | `MojoProof/Sym/Block.lean` | its soundness: `SState.stmt_sound`, `Block.sound`, `Block.soundC`, the pointer facts |
 | `MojoProof/Sym/Exec.lean` | the statements `exec` runs (`exec_bin` to `exec_minmax`) and the shape of the memory the effects make (`SEff.run_shape`) |
-| `MojoProof/Sym/ArgsOnly.lean` | the intrinsics whose value their arguments alone give (`Intrinsic.argsOnly`), their purity (`intrinsic_argsOnly`) and the closed constants (`Value.closedLit`, `evalV_closedLit`) |
+| `MojoProof/Sym/ArgsOnly.lean` | the intrinsics whose outcome their arguments alone give (`Intrinsic.argsOnly`), their purity (`intrinsic_argsOnly`), `llvm.trap`'s lack of a value (`argsOnlyVal_trap`) and the closed constants (`Value.closedLit`, `evalV_closedLit`) |
 | `MojoProof/Sym/Segment.lean` | segments that end at a barrier or a warp shuffle: `summarizeTo`, `SegSummary`, `Seg.sound`, `Seg.through`; or at a lifetime marker: `summarizeLife`, `Seg.lifetime`, `Seg.lifetime_ptr` |
 | `MojoProof/Sym/Path.lean` | along a path: `coversPathWith`, `WalkWith`, edges into blocks with `phi`s, returns |
 | `MojoProof/Sym/Loop.lean` | loops: `Block.sound_loop`, invariants, sequences of loops and nested loops |
@@ -122,10 +122,19 @@ The fragment the checker accepts:
   contract` (`fadd contract` may fuse with its product, which the frame records and the summary of
   `covers` does not model; the checker `coversC` admits it, below); `select` at every
   first-class type, at the type of its first operand (`SNode.select t`, the interpreter's
-  `selectV t`; a vector condition picks lane by lane), but not one that the importer's static
-  check `selectBad` refuses, which `Func.check` refuses too (a fast-math flag other than
-  `contract` alone on a floating-point result, whose value is the flagless one; a condition that
-  is not `i1` or `<n x i1>` with arms of `n` lanes; arms of different types); an operand may be
+  `selectV t`; a vector condition picks lane by lane), but not one that the static check
+  `selectBad` refuses, which the importer's `Module.check` refuses in every function and
+  `Func.check` refuses too (a fast-math flag other than `contract` alone on a floating-point
+  result, `Ty.floating`, whose value is the flagless one; a condition that is not `i1` or `<n x
+  i1>` with arms of `n` lanes; arms of different types), and not one at a floating-point type
+  with an arm whose entry may carry an `fmul contract` record (`SState.noProd` refuses an entry
+  register and a node with factors): the result keeps its chosen arm's record (`selectProd`),
+  which the table's `regProdIn` does not follow through a `select`. The semantics fuses a
+  product read directly as a register or through a `select`, and offers no other contraction;
+  every result about a program assumes that the code generator performs none (TRUST T9), neither
+  along another path from an `fmul contract` result (for example a `phi`, memory, an aggregate or
+  vector element, a call, a conversion, `fneg`) nor of a multiply a rewrite creates (an `fdiv`
+  by a constant whose reciprocal is exact, turned into an `fmul`). An operand may be
   a register, an integer or float constant or the pointer constant `null` of any address space
   (`SVal.null`); calls of a special register or of the
   lane number (a declaration that `P.intrinsics` names `sreg r d` or `laneid`, called with no
@@ -141,16 +150,23 @@ The fragment the checker accepts:
   declaration whose attributes `Func.check` accepts: no node and no effect, as the semantics'
   call does nothing; `exec_griddep`; tests in MojoProofTest/SymGriddep.lean); the other calls of
   an intrinsic whose value its arguments alone give (`Intrinsic.argsOnly`: `llvm.vector.reduce.and`,
-  `llvm.vector.extract`, `llvm.stepvector`, and an integer maximum or minimum not taken above),
-  of a declaration with no return attributes, whose parameters have no attribute but `immarg`
-  (an `immarg` parameter's argument an integer or float constant) and whose attributes
+  `llvm.vector.extract`, `llvm.stepvector`, `llvm.ctlz` and `llvm.cttz` lane by lane, an integer
+  maximum or minimum not taken above, and `llvm.trap`, whose node has no value: its obligation
+  holds at no valuation, so a thread's walk through a block that calls it fails the admission,
+  while a block no walk enters costs nothing), of a declaration with no return attributes, whose
+  parameters have no attribute but `immarg` (an `immarg` parameter's argument an integer or float
+  constant; the importer already refuses a call whose argument at an intrinsic's immediate
+  position, `Intrinsic.imm`, is not a constant integer, whatever the declaration spells) and whose
+  attributes
   `Func.check` accepts, with no fast-math flags and no call-site attributes, each argument an
   operand the checker takes (`SState.op`) or a closed constant (`Value.closedLit`: an integer,
   float, `null`, `undef`, `poison` or `zeroinitializer` constant, a `splat` of one or a vector of
   them; `SState.argsOps`): `SNode.callAt`, whose value is the semantics' own
   `intrinsic` on the arguments' values (`argsOnlyVal`, `exec_argsOnly`); always a payload node
   that fails the payload check (O3) (`SNode.pay` true, `SNode.payOk` false), so `Summary.payOk`
-  refuses a summary with one; tests in MojoProofTest/SymPure.lean);
+  refuses a summary with one; tests in MojoProofTest/SymPure.lean); no call of
+  `llvm.nvvm.prefetch.tensormap.p0`, whose meaning reads the block its pointer names (the owner,
+  liveness, space and size), which no node reads;
 - operands: registers and integer constants, a global as a one-index `getelementptr`'s base or a
   `load`'s or `store`'s pointer, and a `zeroinitializer`, `undef` or `poison` as the aggregate
   or vector an `insertvalue` or `insertelement` inserts into, or as the value a `store` through
@@ -649,7 +665,7 @@ thread its statement names:
 | `Kernel.run_of_prefixes`, `Kernel.run_of_phases` | KernelWarps.lean:412, :494 | a start's run through each block's phases (`Kernel.Prefixes`, :381; or each phase to a barrier a `WarpSegsBar`) to a done grid whose memory is of the last memory predicate, with no end checks: the run and done conjuncts of `kernel_sound_sig`'s run premise (MojoProof/Sym/SigKernel.lean:156) |
 | `Kernel.sound_of_prefixes`, `Kernel.sound_of_phases`, `Kernel.sound_of_warps` | KernelWarps.lean:530, :569, :616 | the kernel theorem from each block's phases between its barriers (`Kernel.Prefixes`, or `WarpSegsBar`), or with no barrier |
 
-The command uses none of these: it calls `summarizeAt` (MojoProof/Sym/Checker.lean:629)
+The command uses none of these: it calls `summarizeAt` (MojoProof/Sym/Checker.lean:631)
 on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:303) on paths of whole blocks, and
 `Kernel.sound_of_chainsAt` (Kernel.lean:355), whose threads run in turn, one after another
 (`Seq.start_sound_inv`, MojoProof/Sym/Sched.lean:374), with no collective between them.

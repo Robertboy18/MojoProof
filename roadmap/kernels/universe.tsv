@@ -1,5 +1,5 @@
 # Modular GPU kernels at modular/modular@bead9c4fd641d143377ebf67ba792eec5c117d80 (2026-11-26), written by scripts/kernel_universe.py.
-# 449 kernels launched with enqueue_function from 564 launch sites; 3 launched names are type parameters, not functions (chain_kernel, kernel, kernel_i32); 16 uses of enqueue_function name no function in brackets (a compiled function passed as a value) and are not listed (max/kernels/src/comm/allreduce_residual_rmsnorm.mojo:1346, max/kernels/src/graph_compiler/builtin_primitives/primitives.mojo:1540, max/kernels/src/nn/attention/gpu/amd_structured/mha_prefill_v2.mojo:2488, ...); 167 elementwise call sites in max/kernels/src build further kernels from closures and are not listed.
+# 464 kernels launched with enqueue_function from 564 launch sites; 3 launched names are type parameters, not functions (chain_kernel, kernel, kernel_i32); 0 are parametric aliases, not followed; 16 uses of enqueue_function name no function in brackets (a compiled function passed as a value) and are not listed (max/kernels/src/comm/allreduce_residual_rmsnorm.mojo:1346, max/kernels/src/graph_compiler/builtin_primitives/primitives.mojo:1540, max/kernels/src/nn/attention/gpu/amd_structured/mha_prefill_v2.mojo:2488, ...); 167 elementwise call sites in max/kernels/src build further kernels from closures and are not listed.
 name	area	path	line	launch_sites
 _all_to_all_p2p_kernel	comm	max/kernels/src/comm/alltoall.mojo	66	1
 _allgather_gated_residual_rmsnorm_kernel	comm	max/kernels/src/comm/allgather_rmsnorm.mojo	1040	1
@@ -170,12 +170,19 @@ quantize_dynamic_block_scaled_mxfp4_kernel	linalg	max/kernels/src/linalg/block_s
 quantize_dynamic_scaled_async_kernel	linalg	max/kernels/src/linalg/block_scaled_quantization.mojo	1056	1
 quantize_dynamic_scaled_fp4fp8_kernel	linalg	max/kernels/src/linalg/block_scaled_quantization.mojo	375	1
 rms_norm_quantize_mxfp8_q_kv_kernel	linalg	max/kernels/src/linalg/block_scaled_quantization.mojo	4601	1
-run	linalg	max/kernels/src/linalg/matmul/gpu/amd/amd_4wave_matmul.mojo	781	13
+run	linalg	max/kernels/src/linalg/matmul/gpu/amd/amd_4wave_matmul.mojo	781	3
+run	linalg	max/kernels/src/linalg/matmul/gpu/amd/amd_matmul.mojo	170	1
+run	linalg	max/kernels/src/linalg/matmul/gpu/amd/amd_ping_pong_matmul.mojo	302	1
 run	linalg	max/kernels/src/linalg/matmul/gpu/amd/block_scaled_matmul_amd.mojo	935	2
 run	linalg	max/kernels/src/linalg/matmul/gpu/apple/fp4_matmul.mojo	166	1
 run	linalg	max/kernels/src/linalg/matmul/gpu/apple/int8_matmul.mojo	697	2
 run	linalg	max/kernels/src/linalg/matmul/gpu/apple/matmul2d_fp4.mojo	602	1
-run	linalg	max/kernels/src/linalg/matmul/gpu/apple/matmul_kernel.mojo	1213	1
+run	linalg	max/kernels/src/linalg/matmul/gpu/apple/matmul_kernel.mojo	1213	2
+run	linalg	max/kernels/src/linalg/matmul/gpu/sm100_structured/blockwise_fp8/blockwise_fp8_matmul_kernel.mojo	828	1
+run	linalg	max/kernels/src/linalg/matmul/gpu/sm100_structured/blockwise_fp8_1d2d/blockwise_fp8_1d2d_matmul_kernel.mojo	511	1
+run	linalg	max/kernels/src/linalg/matmul/gpu/sm100_structured/default/matmul_kernels.mojo	1724	2
+run	linalg	max/kernels/src/linalg/matmul/gpu/sm100_structured/grouped_block_scaled/grouped_block_scaled_matmul_kernel.mojo	1198	1
+run	linalg	max/kernels/src/linalg/matmul/gpu/sm100_structured/grouped_block_scaled_1d1d/grouped_1d1d_matmul_kernel.mojo	1639	2
 run_2sm	linalg	max/kernels/src/linalg/matmul/gpu/sm100_structured/grouped_block_scaled/grouped_block_scaled_matmul_kernel.mojo	1847	1
 run_chained	linalg	max/kernels/src/linalg/matmul/gpu/apple/matmul_kernel.mojo	1434	4
 run_conv	linalg	max/kernels/src/linalg/matmul/gpu/apple/matmul_kernel.mojo	1529	1
@@ -187,14 +194,21 @@ run_split_k_partial	linalg	max/kernels/src/linalg/matmul/gpu/apple/matmul_kernel
 run_split_k_reduce	linalg	max/kernels/src/linalg/matmul/gpu/apple/matmul_kernel.mojo	1999	1
 run_split_k_reduce_with_compute_fn	linalg	max/kernels/src/linalg/matmul/gpu/apple/matmul_kernel.mojo	2061	1
 run_split_k_reduce_with_epilogue_fn	linalg	max/kernels/src/linalg/matmul/gpu/apple/matmul_kernel.mojo	2029	1
-run_splitk	linalg	max/kernels/src/linalg/matmul/gpu/sm100_structured/default/matmul_kernels.mojo	2522	2
+run_splitk	linalg	max/kernels/src/linalg/matmul/gpu/sm100_structured/default/matmul_kernels.mojo	2522	1
+run_splitk	linalg	max/kernels/src/linalg/matmul/gpu/sm90/matmul_kernels.mojo	1075	1
 run_swap	linalg	max/kernels/src/linalg/matmul/gpu/sm100_structured/blockwise_fp8/blockwise_fp8_matmul_kernel.mojo	867	1
-run_with_compute_fn	linalg	max/kernels/src/linalg/matmul/gpu/amd/amd_4wave_matmul.mojo	879	5
+run_with_compute_fn	linalg	max/kernels/src/linalg/matmul/gpu/amd/amd_4wave_matmul.mojo	879	1
+run_with_compute_fn	linalg	max/kernels/src/linalg/matmul/gpu/amd/amd_matmul.mojo	259	1
+run_with_compute_fn	linalg	max/kernels/src/linalg/matmul/gpu/amd/amd_ping_pong_matmul.mojo	389	1
 run_with_compute_fn	linalg	max/kernels/src/linalg/matmul/gpu/amd/block_scaled_matmul_amd.mojo	1080	1
 run_with_compute_fn	linalg	max/kernels/src/linalg/matmul/gpu/apple/matmul_kernel.mojo	1312	1
-run_with_epilogue_fn	linalg	max/kernels/src/linalg/matmul/gpu/amd/amd_4wave_matmul.mojo	831	5
+run_with_compute_fn	linalg	max/kernels/src/linalg/matmul/gpu/sm100_structured/default/matmul_kernels.mojo	1871	2
+run_with_epilogue_fn	linalg	max/kernels/src/linalg/matmul/gpu/amd/amd_4wave_matmul.mojo	831	1
+run_with_epilogue_fn	linalg	max/kernels/src/linalg/matmul/gpu/amd/amd_matmul.mojo	213	1
+run_with_epilogue_fn	linalg	max/kernels/src/linalg/matmul/gpu/amd/amd_ping_pong_matmul.mojo	342	1
 run_with_epilogue_fn	linalg	max/kernels/src/linalg/matmul/gpu/amd/block_scaled_matmul_amd.mojo	1014	1
-run_with_epilogue_fn	linalg	max/kernels/src/linalg/matmul/gpu/apple/matmul_kernel.mojo	1266	1
+run_with_epilogue_fn	linalg	max/kernels/src/linalg/matmul/gpu/apple/matmul_kernel.mojo	1266	2
+run_with_epilogue_fn	linalg	max/kernels/src/linalg/matmul/gpu/sm100_structured/default/matmul_kernels.mojo	1796	1
 DSparkDraftSampleClusterKernel	nn	max/kernels/src/nn/sampling/dspark_draft.mojo	212	1
 TopKTopPMaskedProbsClusterKernel	nn	max/kernels/src/nn/sampling/topk_fi_cluster.mojo	352	1
 TopKTopPMaskedProbsKernel	nn	max/kernels/src/nn/sampling/topk_fi.mojo	2255	2
@@ -351,7 +365,8 @@ group_norm_gpu_warp_tiling	nn	max/kernels/src/nn/normalization.mojo	1963	1
 hyper_connection_gates_kernel	nn	max/kernels/src/nn/mhc.mojo	82	1
 ihc_collapse_rms_norm_kernel	nn	max/kernels/src/nn/ihc.mojo	401	1
 ihc_mix_gemv_kernel	nn	max/kernels/src/nn/ihc.mojo	223	1
-kernel	nn	max/kernels/src/nn/attention/compress_windows.mojo	214	4
+kernel	nn	max/kernels/src/nn/attention/gpu/nvidia/sm100/kernel.mojo	304	4
+kernel	nn	max/kernels/src/nn/attention/gpu/nvidia/sm100/mla_decode_sparse_qkv_fp8.mojo	1597	2
 kernel	nn	max/kernels/src/nn/attention/gpu/nvidia/sm100/mla_prefill_sparse_qkv_fp8.mojo	1158	1
 kernel_pair	nn	max/kernels/src/nn/attention/gpu/nvidia/sm100/mla_decode_sparse_qkv_fp8.mojo	835	1
 kpool_compress_kernel	nn	max/kernels/src/nn/attention/gpu/mla_index_kpool.mojo	93	1
@@ -397,10 +412,10 @@ roi_align_kernel	nn	max/kernels/src/nn/roi_align_gpu.mojo	37	1
 router_gemv_mma_kernel	nn	max/kernels/src/nn/moe.mojo	2909	1
 router_gemv_partials_kernel	nn	max/kernels/src/nn/moe.mojo	2810	1
 router_gemv_partials_warp_kernel	nn	max/kernels/src/nn/moe.mojo	3018	1
-run	nn	max/kernels/src/nn/attention/cpu/mha.mojo	704	1
 run	nn	max/kernels/src/nn/conv/gpu/nvidia/sm100/conv2d_column_fprop.mojo	273	1
 run	nn	max/kernels/src/nn/conv/gpu/nvidia/sm100/conv2d_f192_fprop.mojo	325	1
 run	nn	max/kernels/src/nn/conv/gpu/nvidia/sm100/conv2d_f96_fprop.mojo	332	1
+run	nn	max/kernels/src/nn/conv/gpu/nvidia/sm100/conv2d_fprop_kernel.mojo	721	1
 run	nn	max/kernels/src/nn/conv/gpu/nvidia/sm100/conv2d_k1x5_fprop.mojo	304	1
 run	nn	max/kernels/src/nn/conv/gpu/nvidia/sm100/conv2d_patch_fprop.mojo	226	1
 run	nn	max/kernels/src/nn/conv/gpu/nvidia/sm100/conv3d_col_umma.mojo	293	1

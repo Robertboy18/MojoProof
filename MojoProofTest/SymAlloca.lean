@@ -312,11 +312,12 @@ def pathP : Program :=
   | .ok p => p.diff pathP == [] && p.module.twice == none
   | .error _ => false
 -- the mutant with the result `%1` of the first `alloca` also the second block's label, as a
--- hand-built function could give: the parser refuses it ("'%1 in @k' defined twice")
+-- hand-built function could give: the parser refuses it, the label `1:` coming after the counter
+-- of unnamed values has passed 1 (as LLVM's parser refuses it)
 #guard match parse ("define ptx_kernel void @k() {\n  %1 = alloca i32, align 4\n" ++
     "  br label %1\n\n1:\n  %2 = alloca i32, align 4\n  ret void\n}\n").toUTF8 with
   | .ok _ => false
-  | .error e => e == "'%1 in @k' defined twice"
+  | .error e => e == "line 5: '%1' expected to be numbered '%2' or greater"
 
 /-- The summary of `pathK`'s block `l` with the `alloca` flag (`summarizeAt true`, the exit from
 `SState.exitAt`), the default summary when there is none. -/

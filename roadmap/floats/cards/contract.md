@@ -46,8 +46,9 @@ infinity in 476 cells, but no operand is a NaN).
 **Used by a proved kernel (L3).** vadd and vsub: their `fadd contract` and `fsub contract` have
 no product to fuse, so every choice is the one rounding. The naive matmul's
 `NaiveKernel.correct`, `matmul_nanEq` and `matmul_error` are about the kernel built with
-contraction on, for every oracle family, so for every choice, fused or not, at each `fadd
-contract`; that card has no L2 credit (no witness with the address check).
+contraction on, for every oracle family, so for every choice the semantics offers, fused or not
+(TRUST.md T7, T9), at each `fadd contract`; that card has no L2 credit (no witness with the
+address check).
 
 **Out of scope.** The other fast-math flags (`reassoc`, `afn` and the rest) are a separate
 matter.

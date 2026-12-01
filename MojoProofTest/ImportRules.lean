@@ -1,0 +1,249 @@
+import MojoProofTest.Eval
+import MojoProofTest.SymStatic
+
+/-!
+# The importer's rules for immediate arguments, `switch` conditions, `llvm.` globals and repeated
+`phi` edges, and the one-lane pointer casts at run time
+
+Each test is by evaluation, at build time (`#guard_msgs`), on a small module; each result is the
+import's verdict (`MojoProofTest.SymStatic.importMsg`: "ok", or the refusal) or a run of a kernel
+(`runText`: `Grid.start`, then `Grid.run`, on one block, with a buffer of 64 bytes as `%0`). The
+results are for these modules only; the checks themselves are `Module.check`'s for every module.
+
+* Immediate arguments (`Intrinsic.imm`, checked by `Module.check`): with the declaration
+  `declare i32 @llvm.ctlz.i32(i32, i1)`, which does not spell `immarg`, the call with the flag
+  `i1 %z` is refused, also in a block the entry does not reach, and so are `i1 poison` and
+  `i1 undef`; `i1 false` and `i1 true` are accepted, also in the unreachable block. The index of
+  `llvm.vector.extract` and the operand of `llvm.nvvm.cp.async.wait.group` given a register are
+  refused; `i32 0` to the latter is accepted.
+* `switch` conditions (`Func.cfgBad`): `switch float 0.0` and a `<2 x i32>` condition, with no
+  cases, are refused; an `i32` condition with no case and with one case is accepted.
+* `llvm.` globals (`Module.check`): `@llvm.used = global i32 0` and the declaration
+  `@llvm.foo = external global i32` are refused, `@g = global i32 0` is accepted, and a module
+  that defines `@llvm.f` and has `@llvm.used` is refused for the definition (the first name of
+  the one check).
+* Repeated `phi` edges (`Ty.sameConst`, which expands no constant): at `[0 x i8]` and `{}`,
+  `undef` and `poison` are two values (refused), `zeroinitializer` and the empty list are one
+  (accepted), `undef` and `undef` one, `zeroinitializer` and `undef` two; at `[2 x i8]`,
+  `zeroinitializer` and `[i8 0, i8 0]` are one, `[i8 0, i8 1]` another, and a written list of 2
+  elements is not a value of `[3 x i8]`; `splat (i32 0)` and `zeroinitializer` at `<2 x i32>`
+  are one, `undef` and `poison` two; in a struct, `zeroinitializer` and `{ i32 0, [2 x i8]
+  zeroinitializer }` are one, with `[i8 0, i8 1]` two. At `[4 x i8]`, `[2 ^ 20 x i8]` and
+  `[1024 x [1024 x i8]]`: `zeroinitializer` on both edges is accepted and `zeroinitializer` with
+  `undef` (or `poison`) refused, and at the nested type a written list of one `[1024 x i8]`
+  is refused (one element for 1024).
+* One-lane pointer casts at run time (`bitcast`, `Val.lane0`): `ptr` to `<1 x ptr>` and back, on
+  the buffer's generic address and on null, then the store of `extractelement` of the vector's lane
+  through the result, or a comparison with null: each kernel stores its word.
+-/
+
+namespace MojoProofTest.ImportRules
+
+open MojoProof MojoProof.LLVM MojoProof.Sem MojoProofTest.SymStatic
+
+/-- A function calling `llvm.ctlz.i32` of `%x` with the flag `flag`, declared without `immarg`;
+in a block the entry does not reach if `dead`. -/
+def ctlzCall (flag : String) (dead : Bool) : String :=
+  "define i32 @f(i32 %x, i1 %z) {\nentry:\n" ++
+  (if dead then "  ret i32 0\ndead:\n" else "") ++
+  s!"  %a = call i32 @llvm.ctlz.i32(i32 %x, i1 {flag})\n  ret i32 %a\n}\n" ++
+  "declare i32 @llvm.ctlz.i32(i32, i1)\n"
+
+/-- The calls of `vector.extract` at the index `i64 %i` and of `cp.async.wait.group` at `%n` and
+at `i32 0`, each declared without `immarg`. -/
+def otherImm : List String :=
+  ["declare <2 x i32> @llvm.vector.extract.v2i32.v4i32(<4 x i32>, i64)\n\
+    define <2 x i32> @f(<4 x i32> %v, i64 %i) {\n\
+      %a = call <2 x i32> @llvm.vector.extract.v2i32.v4i32(<4 x i32> %v, i64 %i)\n\
+      ret <2 x i32> %a\n\
+    }\n",
+   "declare void @llvm.nvvm.cp.async.wait.group(i32)\n\
+    define void @f(i32 %n) {\n\
+      call void @llvm.nvvm.cp.async.wait.group(i32 %n)\n\
+      ret void\n\
+    }\n",
+   "declare void @llvm.nvvm.cp.async.wait.group(i32)\n\
+    define void @f(i32 %n) {\n\
+      call void @llvm.nvvm.cp.async.wait.group(i32 0)\n\
+      ret void\n\
+    }\n"]
+
+/--
+info: not well formed: argument 1 (from 0) of the call of '@llvm.ctlz.i32' in '@f' (block '%entry',
+statement 0) is %z at type i1, not a constant, where the intrinsic takes a constant whatever its
+declaration says (LangRef's Arguments of the intrinsic, or the PTX ISA's for cp.async.wait.group; a
+constant integer, not undef or poison)
+not well formed: argument 1 (from 0) of the call of '@llvm.ctlz.i32' in '@f' (block '%dead',
+statement 0) is %z at type i1, not a constant, where the intrinsic takes a constant whatever its
+declaration says (LangRef's Arguments of the intrinsic, or the PTX ISA's for cp.async.wait.group; a
+constant integer, not undef or poison)
+ok
+ok
+ok
+not well formed: argument 1 (from 0) of the call of '@llvm.ctlz.i32' in '@f' (block '%entry',
+statement 0) is poison at type i1, not a constant, where the intrinsic takes a constant whatever
+its declaration says (LangRef's Arguments of the intrinsic, or the PTX ISA's for
+cp.async.wait.group; a constant integer, not undef or poison)
+not well formed: argument 1 (from 0) of the call of '@llvm.ctlz.i32' in '@f' (block '%entry',
+statement 0) is undef at type i1, not a constant, where the intrinsic takes a constant whatever its
+declaration says (LangRef's Arguments of the intrinsic, or the PTX ISA's for cp.async.wait.group; a
+constant integer, not undef or poison)
+not well formed: argument 1 (from 0) of the call of '@llvm.vector.extract.v2i32.v4i32' in '@f'
+(block '%0', statement 0) is %i at type i64, not a constant, where the intrinsic takes a constant
+whatever its declaration says (LangRef's Arguments of the intrinsic, or the PTX ISA's for
+cp.async.wait.group; a constant integer, not undef or poison)
+not well formed: argument 0 (from 0) of the call of '@llvm.nvvm.cp.async.wait.group' in '@f'
+(block '%0', statement 0) is %n at type i32, not a constant, where the intrinsic takes a constant
+whatever its declaration says (LangRef's Arguments of the intrinsic, or the PTX ISA's for
+cp.async.wait.group; a constant integer, not undef or poison)
+ok
+-/
+#guard_msgs (whitespace := lax) in
+#eval show IO Unit from do
+  for s in [ctlzCall "%z" false, ctlzCall "%z" true, ctlzCall "false" false,
+      ctlzCall "true" false, ctlzCall "true" true, ctlzCall "poison" false,
+      ctlzCall "undef" false] ++ otherImm do
+    IO.println (importMsg s)
+
+/-- A function whose entry ends in `switch c, label %exit [cases]`. -/
+def switchOn (c cases : String) : String :=
+  s!"define void @f(<2 x i32> %v, i32 %x) \{\nentry:\n  switch {c}, label %exit [{cases}]\n\
+    exit:\n  ret void\n}\n"
+
+/--
+info: not well formed: a switch on a condition of type float, which is no integer type (LangRef,
+"'switch' Instruction", Arguments: an integer comparison value) in '@f' (block '%entry',
+terminator)
+not well formed: a switch on a condition of type <2 x i32>, which is no integer type (LangRef,
+"'switch' Instruction", Arguments: an integer comparison value) in '@f' (block '%entry',
+terminator)
+ok
+ok
+-/
+#guard_msgs (whitespace := lax) in
+#eval show IO Unit from do
+  for s in [switchOn "float 0.0" "", switchOn "<2 x i32> %v" "", switchOn "i32 %x" "",
+      switchOn "i32 %x" "\n    i32 0, label %exit\n  "] do
+    IO.println (importMsg s)
+
+/--
+info: unsupported: the global variable '@llvm.used', a name in the namespace 'llvm.', which LangRef
+reserves for LLVM's own variables ("Intrinsic Global Variables": all globals that start with
+'llvm.' are reserved for use by LLVM); this library gives none of them a meaning
+unsupported: the global variable '@llvm.foo', a name in the namespace 'llvm.', which LangRef
+reserves for LLVM's own variables ("Intrinsic Global Variables": all globals that start with
+'llvm.' are reserved for use by LLVM); this library gives none of them a meaning
+ok
+not well formed: a definition of '@llvm.f', a name in the namespace 'llvm.', which LangRef reserves
+for intrinsics, whose bodies cannot be defined
+-/
+#guard_msgs (whitespace := lax) in
+#eval show IO Unit from do
+  for s in ["@llvm.used = global i32 0\n", "@llvm.foo = external global i32\n",
+      "@g = global i32 0\n",
+      "define void @llvm.f() {\n  ret void\n}\n@llvm.used = global i32 0\n"] do
+    IO.println (importMsg s)
+
+/-- A function with two edges from `%entry` to `%b` (a `switch` case and its default) and one
+from `%c`, whose `phi` at type `ty` takes `a` and `b` on the two edges from `%entry`. -/
+def phiAt (ty a b : String) : String :=
+  "define void @f(i32 %x) {\nentry:\n  switch i32 %x, label %b [\n    i32 0, label %b\n" ++
+  s!"    i32 1, label %c\n  ]\nc:\n  br label %b\nb:\n  %r = phi {ty} [ {a}, %entry ], \
+    [ {b}, %entry ], [ {a}, %c ]\n  ret void\n}\n"
+
+/-- The rows of the repeated-edge test: the type and the two values. -/
+def phiRows : List (String × String × String) :=
+  [("[0 x i8]", "undef", "poison"), ("{}", "undef", "poison"),
+    ("[0 x i8]", "zeroinitializer", "[]"), ("{}", "zeroinitializer", "{}"),
+    ("[0 x i8]", "undef", "undef"), ("[0 x i8]", "zeroinitializer", "undef"),
+    ("[2 x i8]", "zeroinitializer", "[i8 0, i8 0]"),
+    ("[2 x i8]", "zeroinitializer", "[i8 0, i8 1]"),
+    ("[3 x i8]", "zeroinitializer", "[i8 0, i8 0]"),
+    ("<2 x i32>", "splat (i32 0)", "zeroinitializer"), ("<2 x i32>", "undef", "poison"),
+    ("{ i32, [2 x i8] }", "zeroinitializer", "{ i32 0, [2 x i8] zeroinitializer }"),
+    ("{ i32, [2 x i8] }", "zeroinitializer", "{ i32 0, [2 x i8] [i8 0, i8 1] }"),
+    ("[4 x i8]", "zeroinitializer", "zeroinitializer"),
+    ("[4 x i8]", "zeroinitializer", "undef"),
+    ("[1048576 x i8]", "zeroinitializer", "zeroinitializer"),
+    ("[1048576 x i8]", "zeroinitializer", "undef"),
+    ("[1024 x [1024 x i8]]", "zeroinitializer", "zeroinitializer"),
+    ("[1024 x [1024 x i8]]", "zeroinitializer", "poison"),
+    ("[1024 x [1024 x i8]]", "zeroinitializer", "[[1024 x i8] zeroinitializer]")]
+
+/--
+info: [0 x i8] undef/poison: refused
+{} undef/poison: refused
+[0 x i8] zeroinitializer/[]: ok
+{} zeroinitializer/{}: ok
+[0 x i8] undef/undef: ok
+[0 x i8] zeroinitializer/undef: refused
+[2 x i8] zeroinitializer/[i8 0, i8 0]: ok
+[2 x i8] zeroinitializer/[i8 0, i8 1]: refused
+[3 x i8] zeroinitializer/[i8 0, i8 0]: refused
+<2 x i32> splat (i32 0)/zeroinitializer: ok
+<2 x i32> undef/poison: refused
+{ i32, [2 x i8] } zeroinitializer/{ i32 0, [2 x i8] zeroinitializer }: ok
+{ i32, [2 x i8] } zeroinitializer/{ i32 0, [2 x i8] [i8 0, i8 1] }: refused
+[4 x i8] zeroinitializer/zeroinitializer: ok
+[4 x i8] zeroinitializer/undef: refused
+[1048576 x i8] zeroinitializer/zeroinitializer: ok
+[1048576 x i8] zeroinitializer/undef: refused
+[1024 x [1024 x i8]] zeroinitializer/zeroinitializer: ok
+[1024 x [1024 x i8]] zeroinitializer/poison: refused
+[1024 x [1024 x i8]] zeroinitializer/[[1024 x i8] zeroinitializer]: refused
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for (t, a, b) in phiRows do
+    let m := importMsg (phiAt t a b)
+    let v := if m == "ok" then "ok"
+      else if m == "not well formed: two phi pairs for '%entry' with different values in '@f' \
+        (block '%b', statement 0)" then "refused" else m
+    IO.println s!"{t} {a}/{b}: {v}"
+
+/-- A kernel running `body`, then storing 7 to the buffer. -/
+def castKernel (body : String) : String :=
+  "define ptx_kernel void @k(ptr addrspace(1) %0) {\n" ++ body ++
+  "  store i32 7, ptr addrspace(1) %0, align 4\n  ret void\n}\n"
+
+/-- The one-lane pointer casts at run time: `ptr` to `<1 x ptr>` and back, on the buffer's generic
+address (the store through the round trip's result, and through the vector's lane 0) and on null
+(the result compared with null, selecting the buffer), each checked to store 7; returns the
+failures. -/
+def castTests : Array String :=
+  let one (p : Val) : List Val := [p]
+  checkWords "wrap and unwrap the buffer" [7] (runText (castKernel
+    "  %q = addrspacecast ptr addrspace(1) %0 to ptr\n\
+      %v = bitcast ptr %q to <1 x ptr>\n\
+      %r = bitcast <1 x ptr> %v to ptr\n\
+      store i32 1, ptr %r, align 4\n") 1 one 1) ++
+  checkWords "wrap the buffer, extract lane 0" [7] (runText (castKernel
+    "  %q = addrspacecast ptr addrspace(1) %0 to ptr\n\
+      %v = bitcast ptr %q to <1 x ptr>\n\
+      %e = extractelement <1 x ptr> %v, i64 0\n\
+      store i32 1, ptr %e, align 4\n") 1 one 1) ++
+  checkWords "unwrap an inserted buffer" [7] (runText (castKernel
+    "  %q = addrspacecast ptr addrspace(1) %0 to ptr\n\
+      %v = insertelement <1 x ptr> poison, ptr %q, i32 0\n\
+      %r = bitcast <1 x ptr> %v to ptr\n\
+      store i32 1, ptr %r, align 4\n") 1 one 1) ++
+  checkWords "wrap and unwrap null" [7] (runText (castKernel
+    "  %v = bitcast ptr null to <1 x ptr>\n\
+      %r = bitcast <1 x ptr> %v to ptr\n\
+      %z = icmp eq ptr %r, null\n\
+      %q = addrspacecast ptr addrspace(1) %0 to ptr\n\
+      %s = select i1 %z, ptr %q, ptr null\n\
+      store i32 1, ptr %s, align 4\n") 1 one 1) ++
+  checkWords "unwrap an inserted null" [7] (runText (castKernel
+    "  %v = insertelement <1 x ptr> poison, ptr null, i32 0\n\
+      %r = bitcast <1 x ptr> %v to ptr\n\
+      %z = icmp eq ptr %r, null\n\
+      %q = addrspacecast ptr addrspace(1) %0 to ptr\n\
+      %s = select i1 %z, ptr %q, ptr null\n\
+      store i32 1, ptr %s, align 4\n") 1 one 1)
+
+/-- info: cast failures: #[] -/
+#guard_msgs in
+#eval IO.println s!"cast failures: {castTests}"
+
+end MojoProofTest.ImportRules

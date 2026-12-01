@@ -1,16 +1,17 @@
-import MojoProof.LLVM.Lexer
+import MojoProof.LLVM.Parser
 
 /-!
 # LLVM IR printer
 
 Prints a `MojoProof.LLVM.Module` as textual LLVM IR in LLVM's layout: `i1` constants as `true` and
-`false`, no label on an entry block whose label is a number, names that are not valid unquoted
-identifiers quoted, and strings escaped as LLVM escapes them. A local is printed with its name in
-the function's table (`Func.names`); a local the table lacks prints as `%""`, which does not lex,
-so `printDiff` reports it. The text is not byte-equal to the
-compiler's output, but it has the same tokens (comments and whitespace are not tokens), and
-`parse (print m) = m`: the test runner checks both on every corpus file, and `mojo_import` checks
-the first on every file it imports (`printDiff`).
+`false`, every name (an unnamed result, parameter or block, the entry block included, with the
+number the parser gave it), numbered names as the decimal of their number, names that are not valid
+unquoted identifiers quoted, and strings escaped as LLVM escapes them. A local is printed with its
+name in the function's table (`Func.names`); a local the table lacks prints as `%""`, which does not
+lex, so `printDiff` reports it. The text is not byte-equal to the compiler's output, but it has the
+same tokens (comments and whitespace are not tokens) once the names LLVM leaves out are put in
+(`parseTokens`), and `parse (print m) = m`: the test runner checks both on every corpus file, and
+`mojo_import` checks the first on every file it imports (`printDiff`).
 
 This module is executable code with no theorems; its correctness is trusted (docs/TRUST.md, T4).
 -/
@@ -32,12 +33,22 @@ def escape (s : String) : String :=
 /-- A quoted string literal. -/
 def quote (s : String) : String := "\"" ++ escape s ++ "\""
 
-/-- A name after its sigil: unquoted when it is all digits or a valid identifier, else quoted. -/
+/-- A name after its sigil, quoted exactly when the unquoted form would not lex back to it
+(`LLLexer`'s rule): unquoted when it is all digits (a numbered value) or a run of name characters
+`[-a-zA-Z$._0-9]` not starting with a digit (so `-0` prints as `%-0`, the name `%"-0"` reads as),
+else quoted. -/
 def name (s : String) : String :=
   let bs := s.toUTF8
   let ok := bs.size > 0 &&
     (bs.data.all Lexer.isDigit || (!Lexer.isDigit bs[0]! && bs.data.all Lexer.isNameChar))
   if ok then s else quote s
+
+/-- A block's label before its colon, unquoted exactly when it lexes back as that label: a
+nonempty run of name characters `[-a-zA-Z$._0-9]` (`LLLexer` reads such a run right before a
+colon as a label, so `-0:` and `1a:` are the blocks `%-0` and `%"1a"`), else quoted. -/
+def labelName (s : String) : String :=
+  let bs := s.toUTF8
+  if bs.size > 0 && bs.data.all Lexer.isNameChar then s else quote s
 
 /-- Hexadecimal digits of `n`, at least `w` of them. -/
 def hex (w n : Nat) : String :=
@@ -72,7 +83,8 @@ def ty : Ty → String
   | .label => "label"
   | .metadata => "metadata"
 
-private def castOp : CastOp → String
+/-- The keyword of a cast. -/
+def castOp : CastOp → String
   | .trunc => "trunc" | .zext => "zext" | .sext => "sext" | .fptrunc => "fptrunc"
   | .fpext => "fpext" | .fptoui => "fptoui" | .fptosi => "fptosi" | .uitofp => "uitofp"
   | .sitofp => "sitofp" | .ptrtoint => "ptrtoint" | .inttoptr => "inttoptr"
@@ -126,7 +138,8 @@ mutual
     | e :: es => tvalue ns e ++ ", " ++ tvalues ns es
 end
 
-/-- Attributes. -/
+/-- Attributes; a string attribute of empty value as its key alone (`"nvvm.grid_constant"`, as
+the parser reads it). -/
 def attr : Attr → String
   | .flag k => k
   | .int "align" n => s!"align {n}"
@@ -134,6 +147,7 @@ def attr : Attr → String
   | .ty k t => s!"{k}({ty t})"
   | .range t lo hi => s!"range({ty t} {lo}, {hi})"
   | .args k xs => k ++ "(" ++ ", ".intercalate (xs.map (": ".intercalate ·)) ++ ")"
+  | .str k "" => quote k
   | .str k v => quote k ++ "=" ++ quote v
 
 /-- The nonempty strings of `xs`, separated by spaces. -/
@@ -239,10 +253,10 @@ def term (ns : Array String) : Term → String
       "\n  ]"
   | .unreachable => "unreachable"
 
-/-- A basic block; the label of an entry block is omitted when it is a number, as LLVM does. -/
-def block (ns : Array String) (entry : Bool) (b : Block) : String :=
-  let l := ns.getD b.label ""
-  (if entry && l.all Char.isDigit then "" else name l ++ ":\n") ++
+/-- A basic block, with its label (an entry block's numbered label included, which LLVM's printer
+leaves out and `parseTokens` puts in). -/
+def block (ns : Array String) (b : Block) : String :=
+  labelName (ns.getD b.label "") ++ ":\n" ++
     String.join (b.stmts.toList.map fun s => "  " ++ stmt ns s ++ "\n") ++ "  " ++
     term ns b.term ++ "\n"
 
@@ -255,7 +269,7 @@ def func (f : Func) : String :=
     f.group.toList.map (s!"#{·}"))
   if f.blocks.isEmpty then "declare " ++ head ++ "\n"
   else "define " ++ head ++ " {\n" ++
-    "\n".intercalate (f.blocks.toList.zipIdx.map fun (b, i) => block f.names (i == 0) b) ++ "}\n"
+    "\n".intercalate (f.blocks.toList.map (block f.names)) ++ "}\n"
 
 /-- A global variable. -/
 def global (g : Global) : String :=
@@ -287,10 +301,17 @@ def print (m : Module) : String :=
     sec (m.mds.toList.map fun (k, d) => s!"!{k} = {md d}\n")
 
 /-- The line of `text` at which its tokens and those of `print m` first differ, if they do (line 0
-when either does not lex, or when `text` ends first). -/
+when either does not lex or `text` does not parse, or when `text` ends first). The tokens of
+`text` are its normalized ones (`parseTokens`): the names the parser gives to unnamed results,
+parameters and blocks, by LLVM's counter, put in as the printer writes them (`%n = `, `%n`, `n:`).
+That is the one normalization; on both sides a numbered name is the lexer's token, which keeps the
+decimal of the number (`Lexer.numName`: `%00`, `@00` and the label `01:` are `%0`, `@0` and
+`1:`), and a minus sign and digits after a sigil or before a label's colon (`%-0`, `%"-0"`,
+`-0:`) is the name of those characters, never the number of its digits. Every other token, a
+numbered name of another number included, must be the printed one. -/
 def printDiff (text : ByteArray) (m : Module) : Option Nat :=
-  match lex text, lex (print m).toUTF8 with
-  | .ok a, .ok b =>
+  match parseTokens text, lex (print m).toUTF8 with
+  | .ok (_, a), .ok b =>
     (List.range (max a.size b.size)).find? (fun i => a[i]?.map (·.tok) != b[i]?.map (·.tok))
       |>.map fun i => (a[i]?.map (·.line)).getD 0
   | _, _ => some 0

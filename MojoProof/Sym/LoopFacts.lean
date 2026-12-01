@@ -58,7 +58,7 @@ included. -/
 def SNode.reads : SNode → List Nat
   | .bin _ _ _ a b | .icmp _ _ a b | .gep _ _ a b | .fbin _ _ _ _ a b | .minmax _ _ a b =>
     a.reads ++ b.reads
-  | .cast _ _ a | .extract _ a | .load _ _ a | .castAt _ _ _ a => a.reads
+  | .cast _ _ a | .extract _ a | .load _ _ a | .castAt _ _ _ a | .arg a => a.reads
   | .select _ c a b => c.reads ++ a.reads ++ b.reads
   | .fbinP _ _ _ _ a b pa pb => a.reads ++ b.reads ++
     pa.elim [] (fun p => p.1.reads ++ p.2.reads) ++ pb.elim [] (fun p => p.1.reads ++ p.2.reads)

@@ -7,7 +7,10 @@ Each kernel is LLVM text, parsed and checked by the importer; the obligations ar
 thread 0 of a launch of one thread from the empty memory with the argument 5
 (MojoProofTest/SymGriddep.lean's `entryV`, `oblMsgs`, `run`), and the interpreter's registers
 after the summary's steps from the same launch are the cross-check (`regsCheck`, a pointer by its
-block and offset). Tests, all by evaluation:
+block and offset). Each case says its stage: the importer's verdict (an import refusal, its
+message pinned, leaves no program, so no summary and no launch), the semantics' own check
+(`parsedCheckMsg`: `Func.check` on the parsed module, without the importer's check), the block
+checker's summary, or a launch (the obligations and the cross-check). Tests, all by evaluation:
 
 * `selFloat`: `select i1 %2, float %4, float %3`, the form of the sweep's first gap in the kept
   file of fuzz_rms_norm's rms_norm_gpu_warp_per_row_float32_True_2 (digest d8307f083a7e9531),
@@ -27,17 +30,17 @@ block and offset). Tests, all by evaluation:
   `SNode.callAt` (the semantics' `intrinsic`, lane by lane), and their obligations hold;
   `smax(i32 %0, i32 3)` is `SNode.minmax`, as before.
 * `extText 1`: `llvm.vector.extract.v2i32.v4i32` at index 1, not a multiple of the result's
-  length 2: the importer accepts it (the index is an operand) and the block checker summarizes
-  the block (a summary only), but `Func.check` refuses the kernel (`extractBad`), so there is no
-  launch: `Grid.start` refuses it, with the reason; `extText 2` is accepted, every obligation
-  holds at the launch and the registers agree (MojoProofTest/SymStatic.lean has the other
-  indices).
+  length 2: an import refusal (`Module.check`'s static check, `extractBad`, with the function,
+  block and statement), so there is no summary and no launch; the semantics' own check refuses
+  the kernel with the same reason; `extText 2` is a launch: every obligation holds and the
+  registers agree (MojoProofTest/SymStatic.lean has the other indices).
 * `stepText "i1"`: `llvm.stepvector.v4i1` is refused by the importer (`Intrinsic.sig` needs
   elements of at least 8 bits); `stepText "i8"` is accepted, `<0, 1, 2, 3>`.
-* `lifeText "i32"`: `call void @llvm.lifetime.start.p0(i32 %1)` after `%1 = alloca i8`: the
-  importer accepts it, `Func.check` refuses the kernel (`Func.lifetimeOk`, so `Grid.start`
-  refuses the launch) and the block checker with the `alloca` flag refuses the block
-  (`SState.lifeAt`); `lifeText "ptr"` passes both.
+* `lifeText "i32"`: `call void @llvm.lifetime.start.p0(i32 %1)` after `%1 = alloca i8`: an
+  import refusal (the operand typing: `%1` is a `ptr` written at type `i32`), so there is no
+  summary and no launch; the semantics' own check refuses the kernel (`Func.lifetimeOk`);
+  `lifeText "ptr"` passes the importer, `Func.check` and the block checker with the `alloca`
+  flag (a summary), and runs (a launch).
 -/
 
 namespace MojoProofTest.SymTyped
@@ -115,6 +118,18 @@ def lifeText (t : String) : String :=
   "define ptx_kernel void @k() {\n  %1 = alloca i8, align 1\n" ++
   s!"  call void @llvm.lifetime.start.p0({t} %1)\n  ret void\n}\n" ++ SymLifetime.decls
 
+/-- The semantics' own check: `Func.check` of the first function `@k` of the module text `s`
+parses to, without the importer's `Module.check`: `ok`, or the fault; the parse's refusal, or
+`no kernel`. -/
+def parsedCheckMsg (s : String) : String :=
+  match parse s.toUTF8 with
+  | .ok m => match m.funcs.toList.find? (·.name == "k") with
+    | some K => match K.check m with
+      | .ok () => "ok"
+      | .error e => faultStr e
+    | none => "no kernel"
+  | .error e => e
+
 /-- A scalar value: a word as `i<w> <n>`, a pointer by its block and offset. -/
 def scalarStr : Val → String
   | .bits w b => s!"i{w} {b.toNat}"
@@ -157,9 +172,10 @@ def regsCheck (s : String) : Except String (List (Nat × String × String)) := d
 /-- The summary's nodes by kind. -/
 def kinds (s : String) : Option (List String) := (summ s).map (·.nodes.map nodeKind)
 
--- The importer accepts every text but `stepvector` of `<4 x i1>`.
-#guard [selFloat, selPtr, selVec, mmText, extText 1, extText 2, stepText "i8", lifeText "i32",
-  lifeText "ptr"].all fun s => (prog s) matches .ok _
+-- The importer accepts every text but `stepvector` of `<4 x i1>`, `extText 1` and
+-- `lifeText "i32"`.
+#guard [selFloat, selPtr, selVec, mmText, extText 2, stepText "i8", lifeText "ptr"].all fun s =>
+  (prog s) matches .ok _
 
 /-! ### `select` of floats and of pointers -/
 
@@ -236,24 +252,26 @@ info: Except.ok [(2, "<i32 0, i32 1, i32 2, i32 3>", "<i32 0, i32 1, i32 2, i32 
 
 /-! ### `vector.extract` at an index that is not a multiple of the result's length -/
 
--- a summary only: the block checker summarizes the block (its `extract` node is `SNode.callAt`)
-#guard (kinds (extText 1)).map (·.getLast?) == some (some "callAt")
-
--- no launch: `Func.check` refuses the kernel (`extractBad`), so `Grid.start` refuses the launch
--- and there is no obligation to evaluate and no run
+-- an import refusal: `Module.check`'s static check (`extractBad`) names the function, the
+-- block and the statement
 /--
-info: Except.error "Grid.start: unsupported: @llvm.vector.extract.v2i32.v4i32 at index 1, not a
-  multiple of the result's 2 lanes with the result inside the source's 4 lanes in @k"
+info: Except.error "unsupported: @llvm.vector.extract.v2i32.v4i32 at index 1, not a multiple of
+  the result's 2 lanes with the result inside the source's 4 lanes in '@k' (block '%1',
+  statement 1)"
 -/
 #guard_msgs (whitespace := lax) in
-#eval (oblMsgs (extText 1)).map (·.filter (· != "ok"))
+#eval (prog (extText 1)).map fun _ => ()
 
+-- so no program: no summary and no launch
+#guard (summ (extText 1)).isNone && run (extText 1) == "no kernel"
+
+-- the semantics' own check refuses the kernel with the same reason
 /--
-info: "Grid.start: unsupported: @llvm.vector.extract.v2i32.v4i32 at index 1, not a multiple of the
-  result's 2 lanes with the result inside the source's 4 lanes in @k"
+info: "unsupported: @llvm.vector.extract.v2i32.v4i32 at index 1, not a multiple of the result's 2
+  lanes with the result inside the source's 4 lanes in @k"
 -/
 #guard_msgs (whitespace := lax) in
-#eval run (extText 1)
+#eval parsedCheckMsg (extText 1)
 
 -- every obligation holds at the launch
 #guard match oblMsgs (extText 2) with
@@ -279,21 +297,22 @@ info: Except.ok [(2, "<i32 0, i32 1, i32 2, i32 3>", "<i32 0, i32 1, i32 2, i32 
 
 /-! ### A lifetime marker's operand written at a type other than `ptr` -/
 
+-- an import refusal: the operand typing (`%1` is the `alloca`'s `ptr`)
 /--
-info: some (Except.error (MojoProof.Sem.Fault.unsupported
-  "lifetime marker in @k not on a ptr that an alloca defines or poison"))
+info: Except.error "type mismatch in '@k' (block '%0', statement 1, operand 0): %1 of type ptr
+  written at type i32"
 -/
 #guard_msgs (whitespace := lax) in
-#eval (kern (lifeText "i32")).map fun (P, K) => K.check P.module
+#eval (prog (lifeText "i32")).map fun _ => ()
 
-/--
-info: "Grid.start: unsupported: lifetime marker in @k not on a ptr that an alloca defines or poison"
--/
+-- so no program: no summary (with the `alloca` flag) and no launch
+#guard (SymLifetime.summ true (lifeText "i32")).isNone &&
+  SymLifetime.run (lifeText "i32") == "no kernel"
+
+-- the semantics' own check refuses the kernel (`Func.lifetimeOk`)
+/-- info: "unsupported: lifetime marker in @k not on a ptr that an alloca defines or poison" -/
 #guard_msgs in
-#eval SymLifetime.run (lifeText "i32")
-
--- the block checker with the `alloca` flag refuses the block (`SState.lifeAt`)
-#guard (SymLifetime.summ true (lifeText "i32")).isNone
+#eval parsedCheckMsg (lifeText "i32")
 
 -- at type `ptr` both pass
 #guard match kern (lifeText "ptr") with

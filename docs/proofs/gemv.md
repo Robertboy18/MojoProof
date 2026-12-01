@@ -377,7 +377,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
 
      So the route takes lane `j`'s start frame and context as the facts that `Grid.start_thread`
      and `Grid.start_arg` (MojoProof/Sym/Kernel.lean:163, :189) and `Grid.start_ctx`
-     (MojoProof/Sem/Grid.lean:890) give at every thread, as premises on a free frame in place of
+     (MojoProof/Sem/Grid.lean:899) give at every thread, as premises on a free frame in place of
      the term `f0 x j`, as MojoProofTest/OblGevmThread.lean's `thread` does for `gevm_kernel`. On a
      free frame and memory no lane is evaluated: the memory is a variable with the facts the
      `alloca`s and the loads read as premises, and each node's value comes from its value lemma
@@ -741,7 +741,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
    `example` at :728 derives that form, the statement of the deleted `grid_end`);
    `grid_sound` (GemvSound.lean:765), with `m.BytesIn m.Known` too:
    `Grid.Sound L c g (rowsObs L M p0) (RowsDot L g c M K p0 A v)`; `rowsObs` reads the `M` rows
-   at `p0` with the `who` that `Grid.start_ctx` (MojoProof/Sem/Grid.lean:890) gives thread
+   at `p0` with the `who` that `Grid.start_ctx` (MojoProof/Sem/Grid.lean:899) gives thread
    `32 i`, `⟨32 i, 32 i / volume L.block⟩`, so it names no start's contexts; `RowsDot` is
    `grid_rows`' relation (each row a word that is its row's `warpDot true` up to NaNs). Its
    instance, with the start from `starts` and every premise proved: one block of 32 threads,
@@ -867,10 +867,10 @@ and the segments take them, item 6) and the schedule through the reductions' col
      to a done grid whose memory has `ColsDot`, with shared arrays `sb β` of the blocks of threads
      (`g₀.mem.ctaOf (sb β) = some β`) such that every access of its trace with its phase is one of
      `Acc` (`Inv`'s `PhaseInv` at the grid's end, from the start's empty trace): `Lane` by
-     `Grid.start_ctx` (MojoProof/Sem/Grid.lean:890, the contexts' program, registers and `who`),
+     `Grid.start_ctx` (MojoProof/Sem/Grid.lean:899, the contexts' program, registers and `who`),
      `Grid.start_thread` (MojoProof/Sym/Kernel.lean:163, the entry frames) and `Grid.start_scalar`
      (:285, the registers, each parameter `noundef`), as gemv's `start_lanes` does; the buffers on
-     `g₀.mem` by `Grid.start_blocks` (Grid.lean:844); the shared arrays by `Grid.start_shared`
+     `g₀.mem` by `Grid.start_blocks` (Grid.lean:853); the shared arrays by `Grid.start_shared`
      (MojoProof/Sym/StartShared.lean:128, for every program and launch: each context of block `β`
      has an internal shared global's table entry at offset 0 of a block `q β`, `g₀.mem` has at `q β`
      the block `shared` allocates, `sharedBlock`, :41, and the `q β` are apart), here gevm's one

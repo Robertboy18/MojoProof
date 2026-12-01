@@ -5,7 +5,8 @@ with `DeviceContext.enqueue_function` (or its `_checked`, `_experimental` and `_
 launch names the function directly or through a `comptime`/`alias` in the launching file; this script follows the
 nearest such alias above the launch, one step, and records the function's definition in those same directories. A
 dotted name (`Self._kernel`, `Kernel.run`, directly or as an alias's target) names the function by its last
-component, cited at the definition `where` picks (the launching file's, else its package's, else the first). Kernels
+component, cited at the definition `where` picks (the file defining the struct its qualifier names, `owner_in`,
+else the launching file's, else its package's, else the first). Kernels
 launched only through other paths (the
 `elementwise` helper, which builds a kernel from a closure, and launches behind further indirection) are not in
 the list; the elementwise call sites are counted on the summary line instead.
@@ -42,9 +43,20 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / 'roadmap' / 'kernels' / 'universe.tsv'
 PATHS = ['max/kernels/src', 'max/examples', 'Mojo/examples']
 LAUNCH = re.compile(r'\benqueue_function(?:_checked|_experimental|_collective_checked)?\[\s*([A-Za-z_][A-Za-z0-9_.]*)')
-DEF = re.compile(r'^\s*(?:@[A-Za-z_][\w.]*(?:\[[^\]]*\]|\([^)]*\))?\s*)*(?:def|fn)\s+([A-Za-z_][A-Za-z0-9_]*)\s*[\[(]')
+DEF = re.compile(r'^\s*(?:@[A-Za-z_][\w.]*(?:\[[^\]]*\]|\([^)]*\))?\s*)*(?:def|fn)\s+([A-Za-z_][A-Za-z0-9_]*)\s*([\[(]|$)')
 ALIAS = re.compile(r'^\s*(?:comptime|alias|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]*)?=\s*([A-Za-z_][A-Za-z0-9_.]*)')
 USE = re.compile(r'\benqueue_function(?:_checked|_experimental|_collective_checked)?\b')
+PARAMETRIC = re.compile(r'^\s*(?:comptime|alias)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\[')
+STRUCT = re.compile(r'^\s*(?:@[A-Za-z_][\w.]*(?:\[[^\]]*\]|\([^)]*\))?\s*)*struct\s+([A-Za-z_][A-Za-z0-9_]*)')
+
+
+def def_name(line: str, after) -> str | None:
+    """The name a `def` or `fn` line defines: its name is followed by `[` or `(` on the line or, when it ends the
+    line, at the start of the next line, `after()` (a signature broken after the name, as sweep_graph.def_args reads
+    it); else None."""
+    if (m := DEF.match(line)) and (m.group(2) or after().lstrip().startswith(('[', '('))):
+        return m.group(1)
+    return None
 
 
 def mojo_code(text: str) -> str:
@@ -81,8 +93,8 @@ def launches(text: str) -> tuple[list[tuple[int, str]], list[int]]:
     """The launches of a Mojo file: (line, launched name) for each `enqueue_function[` form, whose name may be on a
     later line than the bracket, and the lines of the other uses of `enqueue_function` (no bracket: a compiled
     function passed as a value), both in `mojo_code(text)`, so never in a comment or a string. A launched name with a
-    dot (`Self._kernel`, `mod.kernel`) is its last component; a definition of a method named `enqueue_function`
-    (a wrapper's `def enqueue_function[...]`) is no use."""
+    dot (`Self._kernel`, `mod.kernel`) keeps its qualifier (`resolve_in` reads it); a definition of a method named
+    `enqueue_function` (a wrapper's `def enqueue_function[...]`) is no use."""
     code = mojo_code(text)
     found, other = [], []
     named = {m.start(): m for m in LAUNCH.finditer(code)}
@@ -91,22 +103,96 @@ def launches(text: str) -> tuple[list[tuple[int, str]], list[int]]:
             continue
         line = code.count('\n', 0, u.start()) + 1
         if u.start() in named:
-            found.append((line, named[u.start()].group(1).split('.')[-1]))
+            found.append((line, named[u.start()].group(1)))
         else:
             other.append(line)
     return found, other
 
 
-def resolve_in(lines: list[str], ln: int, name: str, defs) -> str | None:
-    """The function a launch at line `ln` of a file (its `mojo_code` lines) names: the nearest alias of that name at
-    or above the launch (files define several `comptime kernel = ...` in different scopes), else the name itself;
-    `None` when that is no function of `defs` (a type parameter)."""
+def alias_at(lines: list[str], ln: int, name: str) -> re.Match | None:
+    """The nearest alias of the unqualified `name` in scope at line `ln` of a file (its `mojo_code` lines), plain
+    (`ALIAS`) or parametric (`PARAMETRIC`), else `None`. Scanning up from the launch's line, an alias counts only
+    while no code line from just below it down to the launch's line is indented less than the alias: such a line
+    closes the alias's block, so an alias local to an earlier function, a sibling method or an ended branch is out
+    of scope (Mojo's names are lexically scoped). Blank lines (comments and docstrings are blank in `mojo_code`) are
+    skipped."""
+    least = None   # the least indentation of a code line below the current one, down to the launch's
     for line in reversed(lines[:ln]):
-        if (m := ALIAS.match(line)) and m.group(1) == name:
-            target = m.group(2).split('.')[-1]
-            return target if target in defs else None
-    return name if name in defs else None
+        if not line.strip():
+            continue
+        ind = len(line) - len(line.lstrip())
+        if least is None or ind <= least:
+            for pat in (PARAMETRIC, ALIAS):
+                if (m := pat.match(line)) and m.group(1) == name:
+                    return m
+        least = ind if least is None else min(least, ind)
+    return None
 
+
+def local_name(name: str) -> str | None:
+    """The name a launched `name` gives to the file's aliases: itself when unqualified, its last component when the
+    qualifier is `Self` (a struct's `comptime` member), and `None` for any other qualifier (`mod.kernel` names a
+    member of `mod`, which no alias of the file binds)."""
+    qual, _, base = name.rpartition('.')
+    return base if qual in ('', 'Self') else None
+
+
+def parametric_at(lines: list[str], ln: int, name: str) -> bool:
+    """Whether the nearest alias of launched `name` in scope at line `ln` of a file (`alias_at`, of `local_name`) is a
+    parametric one (`comptime K[T: SomeTrait] = T.run`, `PARAMETRIC`): its target may depend on its parameters, and
+    the launch's name (`LAUNCH`) keeps no actual parameters to substitute, so the launch is not followed."""
+    local = local_name(name)
+    return local is not None and (m := alias_at(lines, ln, local)) is not None and m.re is PARAMETRIC
+
+
+def resolve_in(lines: list[str], ln: int, name: str, defs) -> str | None:
+    """The function a launch at line `ln` of a file (its `mojo_code` lines) names: for an unqualified or `Self.`
+    name, the target of the nearest alias of it in scope (`alias_at`: files define several `comptime kernel = ...`
+    in different scopes), else the name's last component; `None` when that is no function of `defs` (a type
+    parameter) or the nearest alias is parametric (`parametric_at`, not followed)."""
+    base = name.rsplit('.', 1)[-1]
+    local = local_name(name)
+    m = alias_at(lines, ln, local) if local is not None else None
+    if m is not None and m.re is PARAMETRIC:
+        return None
+    target = m.group(2).split('.')[-1] if m is not None else base
+    return target if target in defs else None
+
+
+
+def owner_in(lines: list[str], ln: int, name: str) -> str | None:
+    """The struct whose method a launch at line `ln` of a file (its `mojo_code` lines) names, for `where`: for `Q.f`
+    (the launched name, or the target of its nearest plain alias in scope, `alias_at`), the last component of `Q`,
+    or, when `Q` is one name with a plain alias in scope (`comptime KernelType = Kernel[N]`), that alias's target's
+    last component (`Kernel`); `None` for an unqualified or a `Self.` name (the launching file's own struct) and
+    when either alias is parametric."""
+    local = local_name(name)
+    if local is not None and (m := alias_at(lines, ln, local)) is not None:
+        if m.re is PARAMETRIC:
+            return None
+        name = m.group(2)
+    qual = name.rpartition('.')[0]
+    if qual in ('', 'Self'):
+        return None
+    head = qual.rsplit('.', 1)[-1]
+    if '.' not in qual and (m := alias_at(lines, ln, head)) is not None:
+        return None if m.re is PARAMETRIC else m.group(2).rsplit('.', 1)[-1]
+    return head
+
+
+def where(defs, structs, name: str, launch_path: str, owner: str | None) -> tuple[str, int]:
+    """The definition of function `name` to cite for a launch in `launch_path` (`defs`: function name -> [(path,
+    line)]; `structs`: struct name -> paths defining it): one in a file defining the struct `owner` (`owner_in`),
+    else one in the launching file, else in the launching package, else the first."""
+    cands = defs[name]
+    for pred in (lambda p: p in structs.get(owner, ()),
+                 lambda p: p == launch_path,
+                 lambda p: p.split('/')[:4] == launch_path.split('/')[:4],
+                 lambda p: True):
+        hit = [c for c in cands if pred(c[0])]
+        if hit:
+            return sorted(hit)[0]
+    raise KeyError(name)
 
 def git(clone: str, *args: str) -> str:
     return subprocess.run(['git', '-C', clone, *args], check=True, capture_output=True, text=True).stdout
@@ -328,7 +414,7 @@ LAUNCH_CASES = [
     ('s = "a # b"\nctx.enqueue_function[after_hash](s)\n', [(2, 'after_hash')], []),
     ("s = 'it\\'s'\nctx.enqueue_function[after_quote]()\n", [(2, 'after_quote')], []),
     ('ctx.enqueue_function(compiled, grid_dim=1)\n', [], [1]),
-    ('ctx.enqueue_function[\n    Self._planes_kernel[N=N]\n]()\n', [(1, '_planes_kernel')], []),
+    ('ctx.enqueue_function[\n    Self._planes_kernel[N=N]\n]()\n', [(1, 'Self._planes_kernel')], []),
     ('    @inline\n    def enqueue_function[\n        declared: TypeList,\n    ](self):\n', [], []),
 ]
 # Lean texts and `count_theorems` of each.
@@ -413,10 +499,55 @@ KINDS_BAD = ['theorem\tprogram\tkind\nN.correct\tN.prog\tproved\n',
              'theorem\tprogram\tentry\tkind\twitness\nN.correct\tN.prog\te\tcorrect\tx\ty\n',
              'theorem\tprogram\tentry\tkind\twitness\nN.correct\tN.prog\te\tx\tcorrect\n']
 
+# `resolve_in` by scope and qualifier: (text, launch line, launched name, want). An alias local to an earlier
+# function binds nothing at a later function's launch (parametric or plain), but does in its own function and in an
+# enclosing scope; a module-qualified name is no alias's, a `Self.` one is its struct's `comptime` member's.
+SCOPE_DEFS = {'K': [], 'other': [], 'run': []}
+SCOPE_CASES = [
+    ('def f():\n    comptime K[T: SomeTrait] = T.run\n    pass\n\ndef g(ctx):\n    ctx.enqueue_function[K]()\n',
+     6, 'K', 'K'),
+    ('def f(ctx):\n    comptime K[T: SomeTrait] = T.run\n    ctx.enqueue_function[K]()\n', 3, 'K', None),
+    ('def f():\n    comptime K = other\n\ndef g(ctx):\n    ctx.enqueue_function[K]()\n', 5, 'K', 'K'),
+    ('comptime K = other\n\ndef g(ctx):\n    if c:\n        ctx.enqueue_function[K]()\n', 5, 'K', 'other'),
+    ('def g(ctx):\n    comptime K = other\n    ctx.enqueue_function[mod.K]()\n', 3, 'mod.K', 'K'),
+    ('struct S:\n    comptime K = other\n\n    def run(self, ctx):\n        ctx.enqueue_function[Self.K]()\n', 5,
+     'Self.K', 'other'),
+    ('struct S:\n    def a(self):\n        comptime K = other\n\n    def b(self, ctx):\n'
+     '        ctx.enqueue_function[Self.K]()\n', 6, 'Self.K', 'K'),
+]
+
+# `owner_in`: (text, launch line, launched name, want): a qualifier that is a struct, directly, through a plain alias
+# in scope (with parameters) or as a plain alias's target's; none for `Self.`, an unqualified name, a parametric
+# alias of the qualifier, or a plain alias out of scope.
+OWNER_CASES = [
+    ('def g(ctx):\n    comptime KernelType = Big[4]\n    ctx.enqueue_function[KernelType.kernel]()\n', 3,
+     'KernelType.kernel', 'Big'),
+    ('def g(ctx):\n    ctx.enqueue_function[pkg.Big.kernel]()\n', 2, 'pkg.Big.kernel', 'Big'),
+    ('def g(ctx):\n    comptime k = Big.run\n    ctx.enqueue_function[k]()\n', 3, 'k', 'Big'),
+    ('struct S:\n    def b(self, ctx):\n        ctx.enqueue_function[Self.kernel]()\n', 3, 'Self.kernel', None),
+    ('def g(ctx):\n    ctx.enqueue_function[kernel]()\n', 2, 'kernel', None),
+    ('def g(ctx):\n    comptime KernelType[T: X] = T\n    ctx.enqueue_function[KernelType.kernel]()\n', 3,
+     'KernelType.kernel', None),
+    ('def f():\n    comptime KernelType = Big[4]\n\ndef g(ctx):\n    ctx.enqueue_function[KernelType.kernel]()\n', 5,
+     'KernelType.kernel', 'KernelType'),
+]
+# `where` at a launch in dispatch.mojo of a `kernel` that two files of its package define: the owner struct's file,
+# else the package's first (the control).
+WHERE_DEFS = {'kernel': [('max/kernels/src/nn/a/compress.mojo', 214), ('max/kernels/src/nn/a/sparse.mojo', 1597)]}
+WHERE_STRUCTS = {'Big': {'max/kernels/src/nn/a/sparse.mojo'}}
+# `def_name` at a line and the next: the bracket on the line or, after a name that ends the line, on the next; a
+# name at the line's end with no bracket next, and a commented-out definition, define nothing (the controls).
+DEF_CASES = [('def f(x):', '', 'f'), ('    fn g[T: AnyType](x: T):', '', 'g'), ('def f', '(x):', 'f'),
+             ('@always_inline fn h  ', '    [T: AnyType](x: T):', 'h'),
+             ('def k', 'pass', None), ('    # def m', '(x)', None)]
+WHERE_CASES = [('Big', ('max/kernels/src/nn/a/sparse.mojo', 1597)), (None, ('max/kernels/src/nn/a/compress.mojo', 214)),
+               ('Other', ('max/kernels/src/nn/a/compress.mojo', 214))]
+
 
 def self_test() -> int:
-    """Check `launches` on `LAUNCH_CASES`, `resolve_in` on an alias, `count_theorems` on `THEOREM_CASES`,
-    `proved_functions` on `PROVED_*` at each kind, with no kinds table, with tables of no row, with an
+    """Check `launches` on `LAUNCH_CASES`, `resolve_in` on an alias and on `SCOPE_CASES`, `owner_in` on
+    `OWNER_CASES`, `def_name` on `DEF_CASES`, `where` on `WHERE_CASES`, `count_theorems` on
+    `THEOREM_CASES`, `proved_functions` on `PROVED_*` at each kind, with no kinds table, with tables of no row, with an
     `unclassified` row, with the four-column table keyed by the entry and with the five-column table's witness
     column, its refusal of the kind `unclassified`, and
     `theorem_kinds` on `KINDS_BAD`; print each failure and return 1 if there is one."""
@@ -427,6 +558,25 @@ def self_test() -> int:
     lines = mojo_code('comptime kernel = mod.real_kernel\nctx.enqueue_function[kernel, kernel]()\n').split('\n')
     if (got := resolve_in(lines, 2, 'kernel', {'real_kernel': []})) != 'real_kernel':
         bad.append(f'resolve_in at an alias is {got!r}')
+    # an alias whose target is one of its own parameters, nearer the launch than a plain alias of the name: not
+    # followed (neither to the plain alias's function nor to the module's `T.run`); the control, the plain alias alone
+    lines = mojo_code('comptime K = real_kernel\ncomptime K[T: SomeTrait] = T.run\n'
+                      'ctx.enqueue_function[K[Impl]]()\n').split('\n')
+    if (got := (resolve_in(lines, 3, 'K', {'real_kernel': [], 'run': []}),
+                resolve_in(lines[:1] + lines[2:], 2, 'K', {'real_kernel': [], 'run': []}))) != (None, 'real_kernel'):
+        bad.append(f'resolve_in at a parametric alias, the control: {got!r}')
+    for text, ln, name, want in SCOPE_CASES:
+        if (got := resolve_in(mojo_code(text).split('\n'), ln, name, SCOPE_DEFS)) != want:
+            bad.append(f'resolve_in({text!r}, {ln}, {name!r}) is {got!r}, not {want!r}')
+    for text, ln, name, want in OWNER_CASES:
+        if (got := owner_in(mojo_code(text).split('\n'), ln, name)) != want:
+            bad.append(f'owner_in({text!r}, {ln}, {name!r}) is {got!r}, not {want!r}')
+    for line, after, want in DEF_CASES:
+        if (got := def_name(line, lambda: after)) != want:
+            bad.append(f'def_name({line!r}, {after!r}) is {got!r}, not {want!r}')
+    for owner, want in WHERE_CASES:
+        if (got := where(WHERE_DEFS, WHERE_STRUCTS, 'kernel', 'max/kernels/src/nn/a/dispatch.mojo', owner)) != want:
+            bad.append(f'where at owner {owner!r} is {got!r}, not {want!r}')
     for text, want in THEOREM_CASES:
         if (got := count_theorems(text)) != want:
             bad.append(f'count_theorems({text!r}) is {got}, not {want}')
@@ -459,8 +609,8 @@ def self_test() -> int:
             bad.append(f'theorem_kinds({kinds!r}) is accepted')
         except ValueError:
             pass
-    n = (len(LAUNCH_CASES) + 1 + len(THEOREM_CASES) + len(cases) + len(SIX_WANT) + len(FOUR_WANT) + len(FIVE_WANT) + 1 +
-         len(KINDS_BAD))
+    n = (len(LAUNCH_CASES) + 2 + len(SCOPE_CASES) + len(OWNER_CASES) + len(DEF_CASES) + len(WHERE_CASES) + len(THEOREM_CASES)
+         + len(cases) + len(SIX_WANT) + len(FOUR_WANT) + len(FIVE_WANT) + 1 + len(KINDS_BAD))
     print('\n'.join(bad) or f'self-test: {n} cases pass')
     return 1 if bad else 0
 
@@ -485,42 +635,48 @@ def main(argv: list[str]) -> int:
         sites += [(path, ln, name) for ln, name in found]
         others += [(path, ln) for ln in other]
     defs = collections.defaultdict(list)   # function name -> [(path, line)]
+    shown: dict[str, list[str]] = {}   # path -> lines, read for a definition whose name ends its line
+
+    def line_after(path: str, ln: int) -> str:
+        if path not in shown:
+            shown[path] = git(clone, 'show', f'{commit}:{path}').split('\n')
+        return shown[path][ln] if ln < len(shown[path]) else ''
+
     for line in git(clone, 'grep', '-I', '-n', '-E', r'(def|fn)\s+[A-Za-z_]', commit, '--', *PATHS).splitlines():
         if line.count(':') < 3:
             continue
         _, path, ln, text = line.split(':', 3)
-        if path.endswith('.mojo') and (m := DEF.match(text)):
-            defs[m.group(1)].append((path, int(ln)))
+        if path.endswith('.mojo') and (name := def_name(text, lambda: line_after(path, int(ln)))):
+            defs[name].append((path, int(ln)))
+
+    structs = collections.defaultdict(set)   # struct name -> paths defining it
+    for line in git(clone, 'grep', '-I', '-n', '-E', r'struct\s+[A-Za-z_]', commit, '--', *PATHS).splitlines():
+        if line.count(':') < 3:
+            continue
+        _, path, ln, text = line.split(':', 3)
+        if path.endswith('.mojo') and (m := STRUCT.match(text)):
+            structs[m.group(1)].add(path)
 
     def resolve(path: str, ln: int, name: str) -> str | None:
         return resolve_in(files[path], ln, name, defs)
 
-    def where(name: str, launch_path: str) -> tuple[str, int]:
-        """The definition to cite: one in the launching file, else in the launching package, else the first."""
-        cands = defs[name]
-        for pred in (lambda p: p == launch_path,
-                     lambda p: p.split('/')[:4] == launch_path.split('/')[:4],
-                     lambda p: True):
-            hit = [c for c in cands if pred(c[0])]
-            if hit:
-                return sorted(hit)[0]
-        raise KeyError(name)
-
     kernels: dict[tuple[str, str, int], set] = collections.defaultdict(set)
-    unresolved = set()
+    unresolved, parametric = set(), set()
     for path, ln, name in sites:
         target = resolve(path, ln, name)
         if target is None:
-            unresolved.add(name)
+            (parametric if parametric_at(files[path], ln, name) else unresolved).add(name)
             continue
-        dpath, dline = where(target, path)
+        dpath, dline = where(defs, structs, target, path, owner_in(files[path], ln, name))
         kernels[(target, dpath, dline)].add((path, ln))
     elementwise = sum(int(l.rsplit(':', 1)[1]) for l in
                       git(clone, 'grep', '-c', '-E', r'\belementwise\[', commit, '--', 'max/kernels/src').splitlines())
     rows = sorted(kernels.items(), key=lambda kv: (area(kv[0][1]), kv[0][0], kv[0][1]))
+    named = lambda names: f' ({", ".join(sorted(names))})' if names else ''
     out = [f'# Modular GPU kernels at modular/modular@{commit} ({date}), written by scripts/kernel_universe.py.',
            f'# {len(rows)} kernels launched with enqueue_function from {len(sites)} launch sites; '
            f'{len(unresolved)} launched names are type parameters, not functions ({", ".join(sorted(unresolved))}); '
+           f'{len(parametric)} are parametric aliases, not followed{named(parametric)}; '
            f'{len(others)} uses of enqueue_function name no function in brackets (a compiled function passed as a value) '
            f'and are not listed ({", ".join(f"{p}:{l}" for p, l in sorted(others)[:3])}{", ..." if len(others) > 3 else ""}); '
            f'{elementwise} elementwise call sites in max/kernels/src build further kernels from closures and are not listed.',

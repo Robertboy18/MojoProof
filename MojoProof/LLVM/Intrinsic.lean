@@ -12,9 +12,11 @@ if both its name and its signature are the ones LLVM defines for that family mem
 Families: the PTX special registers `%tid`, `%ntid`, `%ctaid`, `%nctaid` (x, y, z) and `%laneid`;
 the block barrier; warp shuffles; integer `smax`/`smin`/`umax`/`umin` and float `maxnum`/`minnum`
 on scalars and vectors; `rsqrt.approx.ftz.f`; lifetime markers; `vector.reduce.and`,
-`vector.extract`, `stepvector`; grid dependency control; `cp.async` commit and wait; `ldmatrix`
-`m8n8.x4`; and the tensor-core `mma` at the shapes and input types of `Mma.table`, those the
-PTX ISA lists whose names the importer decodes.
+`vector.extract`, `stepvector`; `ctlz` and `cttz` on integers and integer vectors; grid
+dependency control; `cp.async` commit and wait; `ldmatrix` `m8n8.x4`; the tensor-core `mma` at
+the shapes and input types of `Mma.table`, those the PTX ISA lists whose names the importer
+decodes; `prefetch.tensormap` at a generic address (given a meaning only into a live block of the
+constant space, on a target of sm_90 or higher); and `trap`.
 
 This module defines data and executable checks; it proves nothing.
 -/
@@ -194,6 +196,14 @@ inductive Intrinsic
   | ldmatrix (trans : Bool)
   /-- `llvm.nvvm.mma.m<m>n<n>k<k>.row.col.<types>`, a warp's tensor-core multiply-accumulate. -/
   | mma (v : Mma)
+  /-- `llvm.ctlz` (`lead`) or `llvm.cttz` at integer or integer vector type `t`: the number of
+  leading or trailing zero bits of each element, with the flag `is_zero_poison`. -/
+  | countZeros (lead : Bool) (t : Ty)
+  /-- `llvm.nvvm.prefetch.tensormap.p0`, PTX's `prefetch.tensormap` at a generic address: a hint
+  to bring a tensor map into the cache. -/
+  | prefetchTensormap
+  /-- `llvm.trap`, the abort of the program. -/
+  | trap
   deriving Repr, Inhabited, BEq
 
 namespace Intrinsic
@@ -239,6 +249,9 @@ def name : Intrinsic → Option String
   | .ldmatrix t =>
     some s!"llvm.nvvm.ldmatrix.sync.aligned.m8n8.x4.{if t then "trans." else ""}b16.p3"
   | .mma v => v.suffix.map (s!"llvm.nvvm.mma.m{v.m}n{v.n}k{v.k}.row.col." ++ ·)
+  | .countZeros l t => (mangle t).map (s!"llvm.{if l then "ctlz" else "cttz"}." ++ ·)
+  | .prefetchTensormap => some "llvm.nvvm.prefetch.tensormap.p0"
+  | .trap => some "llvm.trap"
 
 private def isIntTy : Ty → Bool
   | .int _ | .vec _ (.int _) => true
@@ -251,7 +264,11 @@ private def isFloatTy : Ty → Bool
 /-- LLVM's signature (return type, parameter types) of a family member, if its type parameters
 are admissible (for example `smax` on an integer or integer vector type; `stepvector` on a vector
 of integers of at least 8 bits, "'llvm.stepvector' Intrinsic": "This intrinsic can only be used
-for vectors with integer elements that are at least 8 bits in size"). -/
+for vectors with integer elements that are at least 8 bits in size"; `ctlz` and `cttz` on an
+integer or integer vector type with an `i1` flag, "'llvm.ctlz.*' Intrinsic": "You can use
+llvm.ctlz on any integer bit width, or any vector whose elements are integers", "The return type
+must match the first argument type", the second "a constant flag"; `llvm.trap`, "declare void
+@llvm.trap() cold noreturn nounwind"). -/
 def sig : Intrinsic → Option (Ty × List Ty)
   | .sreg _ _ | .laneid => some (.int 32, [])
   | .barrier => some (.void, [.int 32])
@@ -277,13 +294,20 @@ def sig : Intrinsic → Option (Ty × List Ty)
       some (.struct (List.replicate c acc),
         List.replicate a v.ab.reg ++ List.replicate b v.ab.reg ++ List.replicate c acc)
     else none
+  | .countZeros _ t => if isIntTy t then some (t, [t, .int 1]) else none
+  | .prefetchTensormap => some (.void, [.ptr 0])
+  | .trap => some (.void, [])
 
 /-- What a family member does, against which the promises of its declaration are checked
 (`Func.check`): as the semantics gives it (MojoProof/Sem/Thread.lean, `intrinsic`; Grid.lean,
 `Grid.fire`), and for the members it leaves unsupported as the PTX ISA 9.5 describes them
 (`ldmatrix` reads shared memory through its pointer, 9.7.16.5.15; `mma` reads registers only,
 9.7.16.5.14; `cp.async` groups complete asynchronous copies, 9.7.10.28.3.2-3; `griddepcontrol`
-orders the memory of dependent grids, 9.7.15.14). -/
+orders the memory of dependent grids, 9.7.15.14). `prefetch.tensormap` is a cache hint: "If
+the .tensormap qualifier is specified then the prefetch instruction brings the cache line
+containing the specified address in the .const or .param memory state space for subsequent use by
+the cp.async.bulk.tensor instruction" (9.7.10.16); `trap` aborts (LangRef, "'llvm.trap'
+Intrinsic"; PTX ISA 9.5, 9.7.21.4). -/
 structure Effects where
   /-- The effects from their flags. -/
   mk ::
@@ -299,13 +323,18 @@ structure Effects where
   other : Bool := false
   /-- It is a collective whose participants the semantics matches at one call instruction. -/
   convergent : Bool := false
+  /-- Every call of it stops the run with a fault: it never returns (LangRef, `noreturn`). -/
+  aborts : Bool := false
 
 /-- The effects of each family member. The barrier orders the memory accesses of its block of
 threads (PTX ISA 9.5, 9.7.15.1); a shuffle exchanges registers and orders no access; `lifetime`
-markers change the liveness and bytes of the block their argument points to. -/
+markers change the liveness and bytes of the block their argument points to; `ctlz` and `cttz`
+are functions of their operands; `prefetch.tensormap` changes nothing the semantics has (it has no
+caches); `trap` never completes, and changes no memory before the run stops. -/
 def effects : Intrinsic → Effects
   | .sreg .. | .laneid | .minmax .. | .fminmax .. | .rsqrtApprox | .reduceAnd _ | .extract ..
-  | .stepvector _ => { alone := true, pure := true }
+  | .stepvector _ | .countZeros .. | .prefetchTensormap => { alone := true, pure := true }
+  | .trap => { alone := false, pure := false, aborts := true }
   | .lifetime _ => { alone := true, pure := false, argWrite := true }
   | .barrier => { alone := false, pure := false, other := true, convergent := true }
   | .shfl _ => { alone := false, pure := false, convergent := true }
@@ -314,17 +343,30 @@ def effects : Intrinsic → Effects
   | .ldmatrix _ => { alone := false, pure := false, argRead := true }
   | .mma _ => { alone := false, pure := false }
 
+/-- The argument positions (from 0) at which a call of a family member must pass a constant,
+whatever its declaration spells: the second argument of `ctlz` and `cttz` ("'llvm.ctlz.*'
+Intrinsic" and "'llvm.cttz.*' Intrinsic", Arguments: "The second argument is a constant flag"),
+the index of `vector.extract` ("'llvm.vector.extract' Intrinsic", Arguments: "idx must be a
+constant multiple of the known-minimum vector length of the result type") and the operand of
+`cp.async.wait.group` (PTX ISA 9.5, section 9.7.10.28.3.3: "Operand N is an integer constant").
+No other member has one: the barrier's operand may be a register, and the others take values. -/
+def imm : Intrinsic → List Nat
+  | .countZeros .. | .extract .. => [1]
+  | .cpAsyncWait => [0]
+  | _ => []
+
 /-- The family members a declaration `ret @name(params)` could be: every fixed member, and the
 overloaded members instantiated at the declaration's own types. -/
 def candidates (name : String) (ret : Ty) (params : List Ty) : List Intrinsic :=
   let p := params.headD .void
   let bools := [true, false]
   ([SReg.tid, .ntid, .ctaid, .nctaid].flatMap fun r => [Dim.x, .y, .z].map (sreg r)) ++
-  [laneid, barrier, rsqrtApprox, griddepWait, griddepLaunch, cpAsyncCommit, cpAsyncWait] ++
+  [laneid, barrier, rsqrtApprox, griddepWait, griddepLaunch, cpAsyncCommit, cpAsyncWait,
+    prefetchTensormap, trap] ++
   [Shfl.bfly, .idx, .up, .down].map shfl ++
   bools.flatMap (fun s => bools.map fun m => minmax s m ret) ++
   bools.map (fminmax · ret) ++ bools.map lifetime ++ bools.map ldmatrix ++
-  [reduceAnd p, extract ret p, stepvector ret] ++
+  [reduceAnd p, extract ret p, stepvector ret] ++ bools.map (countZeros · ret) ++
   (Mma.ofName? name).toList.map mma
 
 /-- The supported intrinsic a declaration denotes: the family member whose LLVM name and

@@ -161,6 +161,31 @@ theorem SState.op_eval {V : Valuation} {vs : List (Except Fault Val)} {f fi : Fr
     exact hv
   · cases h
 
+/-- An operand whose entry `SState.op` gives and `SState.noProd` accepts has no `fmul contract`
+operands in a frame `Rel` relates to the state (`Frame.prodOf`): a register the block set has
+its node's (`Rel.prods`, `regProdIn`), and the entry is a node with none; a constant has none. -/
+theorem SState.prodOf_none {V : Valuation} {vs : List (Except Fault Val)} {f fi : Frame}
+    {σ : SState} {mi : Mem} (hR : Rel V vs f σ fi mi) {t : Ty} {a : Value} {y : SVal}
+    (h : σ.op t a = some y) (hn : σ.noProd y = true) : fi.prodOf a = none := by
+  cases a with
+  | loc r =>
+    simp only [SState.op, Option.some.injEq] at h
+    subst h
+    simp only [Frame.prodOf, hR.prods r, regProdIn]
+    unfold SState.get at hn
+    cases hl : σ.regs.lookup r with
+    | none => simp [hl, SState.noProd] at hn
+    | some x =>
+      simp only [hl, Option.getD_some] at hn
+      cases x with
+      | reg _ => simp [SState.noProd] at hn
+      | node j =>
+        simp only [SState.noProd, Option.isNone_iff_eq_none] at hn
+        simp only [hn, Option.bind_none]
+      | int _ _ => rfl
+      | null => rfl
+  | _ => rfl
+
 /-- The typed operand whose entry `SState.tvOp` gives evaluates, in a scope with the frame's
 registers, to the entry's value (`SState.op_eval`). -/
 theorem SState.tvOp_eval {V : Valuation} {vs : List (Except Fault Val)} {f fi : Frame}

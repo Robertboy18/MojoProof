@@ -93,11 +93,19 @@ inductive MemByte
   | poison
   deriving DecidableEq, Repr, Inhabited
 
-/-- Why a run stops abnormally: undefined behavior, or a construct the semantics gives no meaning
-to (including any use of `undef`). Theorems about kernels show that no run stops either way. -/
+/-- Why a run stops abnormally: undefined behavior, a defined abort of the program, or a construct
+the semantics gives no meaning to (including any use of `undef`). Theorems about kernels show that
+no run stops in any of these ways. -/
 inductive Fault
   /-- Undefined behavior, with a message saying which. -/
   | ub (msg : String)
+  /-- The program aborts, a defined outcome that is not undefined behavior, with a message saying
+  why: `llvm.trap`, of which LangRef ("'llvm.trap' Intrinsic", Semantics) says "This intrinsic is
+  lowered to the target-dependent trap instruction. If the target does not have a trap
+  instruction, this intrinsic will be lowered to a call of the abort() function", and PTX's
+  `trap` (PTX ISA 9.5, 9.7.21.4, Description) "Abort execution and generate an interrupt to the
+  host CPU". Only `llvm.trap` gives it. -/
+  | abort (msg : String)
   /-- A construct the semantics gives no meaning to, with a message saying which. -/
   | unsupported (msg : String)
   deriving Repr, Inhabited

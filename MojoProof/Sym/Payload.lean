@@ -128,7 +128,7 @@ pointer (`SNode.globalAt`), which the context's table of globals gives, one tabl
 def SNode.pay (lab : Labels) (fn : Func) (ps : List Bool) : SNode → Bool
   | .bin _ _ _ a b | .icmp _ _ a b | .minmax _ _ a b | .insert _ a b | .eltAt _ _ a b =>
     a.pay lab fn ps || b.pay lab fn ps
-  | .cast _ _ a | .extract _ a => a.pay lab fn ps
+  | .cast _ _ a | .extract _ a | .arg a => a.pay lab fn ps
   | .call lbl pc => (resReg fn lbl pc).any (lab.reg fn.name)
   | .gep lbl pc a b =>
     a.pay lab fn ps || b.pay lab fn ps || (resReg fn lbl pc).any (lab.reg fn.name)
@@ -187,7 +187,7 @@ def Summary.oblivious (lab : Labels) (fn : Func) (S : Summary) : Bool :=
     -- the other nodes neither choose nor address memory
     | .bin .. | .icmp .. | .cast .. | .extract .. | .call .. | .fbin .. | .minmax .. | .fbinP ..
     | .flit .. | .castAt .. | .globalAt .. | .constAt .. | .insert .. | .fresh .. | .icmpAfter ..
-    | .castAfter .. | .callAt .. => true
+    | .castAfter .. | .callAt .. | .arg .. => true
 
 /-- **The roles agree with the labelling**: every register the summary sets whose entry is
 payload is labelled payload under `lab`. A register labelled payload may have a skeleton entry
@@ -338,6 +338,9 @@ theorem SNode.eval_skel {lab : Labels} {pay : Nat → Prop} {V₁ V₂ : Valuati
     simp only [SNode.pay] at hnd
     simp only [SNode.eval, SVal.eval_skel h hvs hnd]
   | extract is a =>
+    simp only [SNode.pay] at hnd
+    simp only [SNode.eval, SVal.eval_skel h hvs hnd]
+  | arg x =>
     simp only [SNode.pay] at hnd
     simp only [SNode.eval, SVal.eval_skel h hvs hnd]
   | call lbl pc =>
@@ -552,7 +555,7 @@ def SNode.payOk (lab : Labels) (fn : Func) (ps : List Bool) : SNode → Bool
   | .select _ c _ _ | .eltAt _ _ _ c | .insEltAt _ _ _ _ c => !c.pay lab fn ps
   -- related operands give related values or the same fault (`SNode.eval_rel`; for a cast that
   -- names its statement, under any oracle numbers: `castV_skel`)
-  | .icmp .. | .cast .. | .extract .. | .minmax .. | .castAt .. | .insert .. => true
+  | .icmp .. | .cast .. | .extract .. | .minmax .. | .castAt .. | .insert .. | .arg .. => true
   -- a special-register call and a float constant have no operand, and their value is the same
   -- in both runs; a global's pointer and a constant's node are never payload (`SNode.pay`)
   | .call .. | .flit .. | .globalAt .. | .constAt .. => true
@@ -752,6 +755,9 @@ theorem SNode.eval_rel {lab : Labels} {pay : Nat → Prop} {V₁ V₂ : Valuatio
   | extract is a =>
     simp only [SNode.eval]
     exact (hto a).bind fun _ _ hx => extractV_skel is hx
+  | arg x =>
+    simp only [SNode.eval]
+    exact hto x
   | call lbl pc =>
     have hw : ∀ l t attrs v, withAttrs l V₁.mem t attrs v = withAttrs l V₂.mem t attrs v :=
       fun l t attrs v => withAttrs_shape hS (Val.namesIn_top v) l t attrs
@@ -1137,7 +1143,8 @@ def SVal.baseIn (ns : List SNode) (rs : List Nat) : SVal → Bool
     | some (.flit ..) | some (.castAt ..) | some (.globalAt ..) | some (.loadAfter ..)
     | some (.constAt ..) | some (.insert ..) | some (.eltAt ..) | some (.insEltAt ..)
     | some (.gepN ..) | some (.fresh ..) | some (.icmpAfter ..) | some (.castAfter ..)
-    | some (.gepAfter ..) | some (.gepNAfter ..) | some (.callAt ..) | none => false
+    | some (.gepAfter ..) | some (.gepNAfter ..) | some (.callAt ..) | some (.arg ..)
+    | none => false
   | .int .. | .null => false
 
 /-- **A pointer from its base register.** For every set of blocks `B`, valuation `V`, table

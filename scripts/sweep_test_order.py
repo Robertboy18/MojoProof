@@ -1,0 +1,593 @@
+"""The self-test's checks of the order step and the call graph (scripts/safe_sweep_test.py's
+`self_test` runs them, in its order, with the other modules'): `launch_sites`, `file_defs`,
+`bound_names`, `file_launches` and `order`; the graph's reach (`Graph`, `reached`, `def_scopes`,
+`parse_reached`, `kept_path`); and the order's keyed output layout (`publish`, `migrated`),
+`linked_out` and `compile_cmd`."""
+from safe_sweep import *  # noqa: F403  (the steps, their constants and the modules they import)
+
+
+def part_launches(env: dict) -> dict:
+    """Checks `launch_sites`, `file_defs`, `bound_names`, `file_launches` and `order` on small texts
+    (a part of `self_test`: see safe_sweep_test.py)."""
+    check, names = env['check'], env['names']
+    # one launch scanner: `launch_sites` gives kernel_universe's launches on its own cases
+    sites = []
+    for text, found, _ in kernel_universe.LAUNCH_CASES:
+        code = kernel_universe.mojo_code(text)
+        sites.append([(code.count('\n', 0, o) + 1, n) for o, n in launch_sites(code)] == found)
+    check('launch_sites: kernel_universe.LAUNCH_CASES', sites, [True] * len(sites))
+    sig = ('def f[T: AnyType, //, n: Int = 4](mut self, x: T, *args: Int, ref [o] y: Int, '
+           'owned z: Int) -> Int:\n')
+    body = ('    var a, b = g(1), 2\n    comptime C = 3\n    for i, j in zip(p, q):\n'
+            '        pass\n    with open(p) as fh:\n        pass\n    fn inner(\n'
+            '        w: Int,\n    ):\n        pass\n    if (m := g()):\n        e = 1\n'
+            '    h(\n        kw=1,\n    )\n    return T(a)\n')
+    bl = kernel_universe.mojo_code(sig + body).split('\n')
+    check('file_defs: the def line, the signature\'s last line, the end',
+          file_defs(sig + body)[0], ('f', 0, 0, len(bl)))
+    # the nested function `inner` (lines 7 to 10) binds `w` on its own lines only
+    outer = set('T n x args y z a b C i j fh inner m e'.split())
+    check('bound_names: parameters, locals, targets, a nested function and its scope',
+          bound_names(bl, 0, 0, len(bl)), [outer] * 7 + [outer | {'w'}] * 4 + [outer] * 7)
+    cf = kernel_universe.mojo_code(
+        'def g():\n    comptime for q, r in zip(a, b):\n        comptime if q:\n'
+        '            pass\n    comptime match q:\n        pass\n    comptime assert q\n'
+        '    comptime N = 2\n').split('\n')
+    check('bound_names: a comptime for target, comptime if, match and assert bind nothing',
+          bound_names(cf, 0, 0, len(cf))[0], {'q', 'r', 'N'})
+    own = 'def k():\n    pass\nctx.enqueue_function[k, k]()\n'
+    alias = 'comptime kk = mod.gemv_kernel\nctx.enqueue_function[kk, kk]()\n'
+    check('file_launches: on a line of no function, read at the file\'s level',
+          [file_launches(own), file_launches(alias)],
+          [[(2, 'k', 'k')], [(1, 'kk', 'mod.gemv_kernel')]])
+    # sm90/matmul.mojo's chain: `kernel` is `matmul_kernel_swapAB.run[...]`, that alias is
+    # `matmul_kernel[...]`, and `matmul_kernel` a parametric alias of HopperMatmulSM90Kernel, its
+    # parameter list on lines of its own
+    para = ('def f(ctx):\n    comptime mk[\n        a: Int,\n        e: E = D[w=1],\n'
+            '    ] = mod.Hopper[\n        a,\n    ]\n    comptime swap = mk[2, 1]\n'
+            '    comptime kernel = swap.run[\n        3,\n    ]\n'
+            '    ctx.enqueue_function[kernel](x)\n    comptime one[n: Int] = mod.k_one[n]\n'
+            '    ctx.enqueue_function[one[4]](x)\n    comptime tup[n: Int] = (n, n)\n'
+            '    ctx.enqueue_function[tup](x)\n    comptime reg[n: Int = 1] = mod.Hopper[n]\n'
+            '    comptime k3 = reg[].run_persistent[\n        1,\n    ]\n'
+            '    ctx.enqueue_function[k3](x)\n    comptime k4 = reg[\n        2,\n    ].run[3]\n'
+            '    ctx.enqueue_function[k4](x)\n    comptime k5 = reg[2]\n'
+            '    ctx.enqueue_function[k5](x)\n')
+    check('file_launches: an alias through a parametric alias (comptime name[...] =), as '
+          'sm90/matmul.mojo\'s, and through S[...].run; the controls: one on one line, one '
+          'bound to no name, one with no method',
+          [t for _, _, t in file_launches(para)],
+          ['mod.Hopper.run', 'mod.k_one', None, 'mod.Hopper.run_persistent', 'mod.Hopper.run',
+           'mod.Hopper'])
+    # an alias whose target is one of its own parameters (`comptime K[T: SomeTrait] = T.run`)
+    # is not followed: a launch of `K[Impl]` is not the module's own `T.run` (a struct `T` with
+    # a method `run`), on one line or over three, and the graph counts it (`formal`); the
+    # controls: an alias of the module's `T.run` with a parameter it does not use, and sm90's
+    # chain above (a parametric alias whose target is no parameter of it)
+    fa = ('struct T:\n    def run(self):\n        pass\n\n'
+          'comptime K[T: SomeTrait] = T.run\ncomptime K3[\n    T: SomeTrait,\n] = T.run[1]\n'
+          'comptime KT[U: SomeTrait] = T.run\n\n'
+          'def f(ctx):\n    ctx.enqueue_function[K[Impl]](x)\n'
+          '    ctx.enqueue_function[K3[Impl]](x)\n    ctx.enqueue_function[KT[Impl]](x)\n')
+    gf = Graph(pathlib.Path('/nonexistent'), files={'fa.mojo': fa})
+    check('file_launches and the graph: an alias whose target is its own parameter not followed',
+          ([t for _, _, t in file_launches(fa)], sorted(gf.out(('fa.mojo', 'f'))[1]),
+           dict(gf.unfollowed)),
+          ([None, None, 'T.run'], [('fa.mojo', 'T.run')], {'formal': 2}))
+    check('order: a file\'s own kernel not a launch by name; an alias\'s target',
+          {r[0]: r[2] for r in order({'own.mojo': own, 'alias.mojo': alias}, names)},
+          {'own.mojo': [], 'alias.mojo': ['gemv_kernel']})
+    files = {'b.mojo': 'x' * 50 + '\nctx.enqueue_function[k, k]()\n', 'a.mojo': 'x' * 10,
+             'c.mojo': '# ctx.enqueue_function[k, k]()\n',
+             'd.mojo': 'ctx.enqueue_function[k, k]()\n'}
+    check('order', [p for p, *_ in order(files, names)], ['d.mojo', 'b.mojo', 'a.mojo', 'c.mojo'])
+    return {}
+
+
+def part_graph(env: dict) -> dict:
+    """Checks the call graph's reach (`Graph`, `reached`, `def_scopes`, `file_defs`,
+    `parse_reached`) and `kept_path` (a part of `self_test`: see safe_sweep_test.py)."""
+    check = env['check']
+    # the call graph (`Graph`, `reached`): a test file `t1` calls `run_one` (a wrapper one call
+    # deep: it launches k_one), `run_two` (two calls deep: it calls `outer_call` of another module,
+    # `.deep`, which launches k_two through a `comptime` alias of a module-qualified name), `ping`
+    # (a cycle with `pong`; `ping` launches k_three), `over` (overloaded: its launch of k_four is
+    # not followed), a method of a value and a name from a package outside the trees (unresolved),
+    # and launches its own `k_five` (not the universe's k_five); `t2` reaches k_one through a
+    # module beside it (`helper`, the directory `-I` adds)
+    kl = 'max/kernels/src/linalg/'
+    tree = {
+        kl + 'kern.mojo': ''.join(f'fn k_{w}(x: Int):\n    pass\n\n'
+                                  for w in ('one', 'two', 'three', 'four', 'five')),
+        kl + 'wrap.mojo': (
+            'from linalg.kern import k_one, k_three, k_four\nfrom .deep import outer_call\n\n'
+            'def run_one(ctx: DeviceContext):\n'
+            '    ctx.enqueue_function[k_one, k_one](grid_dim=1)\n\n'
+            'def run_two(\n    ctx: DeviceContext,\n):\n    outer_call(ctx)\n\n'
+            'def ping(n: Int):\n    if n > 0:\n        pong(n - 1)\n'
+            '    ctx.enqueue_function[k_three, k_three]()\n\n'
+            'def pong(n: Int):\n    ping(n)\n\n'
+            'def over(n: Int):\n    ctx.enqueue_function[k_four, k_four]()\n\n'
+            'def over(n: Float32):\n    pass\n'),
+        kl + 'deep.mojo': ('import linalg.kern as kern\n\ndef outer_call(ctx: DeviceContext):\n'
+                           '    comptime kk = kern.k_two\n    ctx.enqueue_function[kk, kk]()\n'),
+        'max/kernels/test/gpu/a/t1.mojo': (
+            'from linalg.wrap import run_one, run_two, ping, over\nfrom gpu.host import '
+            'DeviceContext\n\nfn k_five(x: Int):\n    pass\n\ndef main():\n'
+            '    var ctx = DeviceContext()\n    run_one(ctx)\n    run_two(ctx)\n    ping(3)\n'
+            '    over(1)\n    ctx.enqueue_function[k_five, k_five]()\n    ctx.synchronize()\n'),
+        'max/kernels/test/gpu/a/helper.mojo': ('from linalg.wrap import run_one\n\n'
+                                               'def go(ctx: DeviceContext):\n    run_one(ctx)\n'),
+        'max/kernels/test/gpu/a/t2.mojo': 'from helper import go\n\ndef main():\n    go(ctx)\n'}
+    ufns = {(kl + 'kern.mojo', 'k_' + w) for w in ('one', 'two', 'three', 'four', 'five')}
+    g = Graph(pathlib.Path('/nonexistent'), files=tree)
+    check('reached: one deep, two deep, a cycle; not overloaded, not its own',
+          reached(g, 'max/kernels/test/gpu/a/t1.mojo', ufns),
+          [f'k_one@{kl}kern.mojo<{kl}wrap.mojo:run_one',
+           f'k_three@{kl}kern.mojo<{kl}wrap.mojo:ping',
+           f'k_two@{kl}kern.mojo<{kl}wrap.mojo:run_two'])
+    check('reached: a module beside the test', reached(g, 'max/kernels/test/gpu/a/t2.mojo', ufns),
+          [f'k_one@{kl}kern.mojo<max/kernels/test/gpu/a/helper.mojo:go'])
+    check('graph: unresolved calls by kind', dict(g.unresolved),
+          {'outside': 1, 'overloaded': 1, 'method': 1})
+    # a wrapper whose launch's name is on the line after its `enqueue_function[` (reached from
+    # t3); the names a function binds: a parameter and a local alias that shadow the imported
+    # wrapper `run_one` and a parameter that shadows the imported kernel `k_three` are calls and
+    # a launch of no node (t4 reaches nothing); the control, the unshadowed call of `run_one`,
+    # is followed (t5)
+    tree[kl + 'wrap2.mojo'] = (
+        'from linalg.kern import k_two, k_three\nfrom linalg.wrap import run_one\n\n'
+        'def run_split(ctx: DeviceContext):\n    ctx.enqueue_function[\n'
+        '        k_two, k_two\n    ](grid_dim=1)\n\n'
+        'def by_param(run_one: OpaquePointer, ctx: DeviceContext):\n    run_one(ctx)\n\n'
+        'def by_alias(ctx: DeviceContext):\n    comptime run_one = Int\n    run_one(ctx)\n\n'
+        'def by_launch_param[k_three: AnyType](ctx: DeviceContext):\n'
+        '    ctx.enqueue_function[k_three, k_three]()\n\n'
+        'def plain(ctx: DeviceContext):\n    run_one(ctx)\n')
+    for t, calls in (('t3', 'run_split'), ('t4', 'by_param, by_alias, by_launch_param'),
+                     ('t5', 'plain')):
+        tree[f'max/kernels/test/gpu/b/{t}.mojo'] = (
+            f'from linalg.wrap2 import {calls}\n\ndef main():\n'
+            + ''.join(f'    {c}(1)\n' for c in calls.split(', ')))
+    g = Graph(pathlib.Path('/nonexistent'), files=tree)
+    check('reached: a launch over two lines, shadowed names, the control',
+          [reached(g, f'max/kernels/test/gpu/b/{t}.mojo', ufns) for t in ('t3', 't4', 't5')],
+          [[f'k_two@{kl}kern.mojo<{kl}wrap2.mojo:run_split'], [],
+           [f'k_one@{kl}kern.mojo<{kl}wrap2.mojo:plain']])
+    check('graph: the calls of bound names', dict(g.unresolved), {'local': 2})
+    # a `comptime for` target that shadows the imported wrapper `run_one`, and a nested
+    # function's parameter that shadows it inside the nested function: calls of no node (t6
+    # reaches nothing); a nested function's parameter or local of that name leaves the outer
+    # function's call of `run_one` followed (t7, t8)
+    tree[kl + 'wrap3.mojo'] = (
+        'from linalg.wrap import run_one\n\n'
+        'def by_comptime_for(ctx: DeviceContext):\n    comptime for run_one in range(2):\n'
+        '        run_one(ctx)\n\n'
+        'def nested_own(ctx: DeviceContext):\n    def helper(run_one: Int):\n'
+        '        run_one(ctx)\n    helper(1)\n\n'
+        'def nested_param(ctx: DeviceContext):\n    def helper(run_one: Int):\n'
+        '        pass\n    run_one(ctx)\n\n'
+        'def nested_local(ctx: DeviceContext):\n    def helper():\n'
+        '        var run_one = 1\n    run_one(ctx)\n')
+    for t, calls in (('t6', 'by_comptime_for, nested_own'), ('t7', 'nested_param'),
+                     ('t8', 'nested_local')):
+        tree[f'max/kernels/test/gpu/b/{t}.mojo'] = (
+            f'from linalg.wrap3 import {calls}\n\ndef main():\n'
+            + ''.join(f'    {c}(1)\n' for c in calls.split(', ')))
+    g = Graph(pathlib.Path('/nonexistent'), files=tree)
+    check('reached: a comptime for target, a nested function\'s parameter and local',
+          [reached(g, f'max/kernels/test/gpu/b/{t}.mojo', ufns) for t in ('t6', 't7', 't8')],
+          [[], [f'k_one@{kl}kern.mojo<{kl}wrap3.mojo:nested_param'],
+           [f'k_one@{kl}kern.mojo<{kl}wrap3.mojo:nested_local']])
+    # an alias's owning scope: an outer alias, then a nested function's alias of that name, then
+    # the outer launch resolves to the outer alias (t9); a file-level alias, then another
+    # function's local alias of that name, then a launch resolves to the file-level one (t12);
+    # the controls: an alias in the nested function holding the launch (t10), one in the
+    # enclosing function of the nested function holding the launch (t11), and both in a function
+    # whose signature's last line is at its `def`'s indent, its nested functions in its body
+    # (t13, as in test_wmma.mojo)
+    tree[kl + 'wrap4.mojo'] = (
+        'from linalg.kern import k_one, k_two, k_three, k_four, k_five\n\n'
+        'comptime KF = k_four\n\ndef other():\n    comptime KF = k_five\n    pass\n\n'
+        'def nested_exited(ctx: DeviceContext):\n    comptime K = k_one\n    def helper():\n'
+        '        comptime K = k_two\n        pass\n    ctx.enqueue_function[K, K]()\n\n'
+        'def same_scope(ctx: DeviceContext):\n    comptime K = k_one\n    def helper():\n'
+        '        comptime K = k_two\n        ctx.enqueue_function[K, K]()\n    helper()\n\n'
+        'def enclosing(ctx: DeviceContext):\n    comptime K = k_three\n    def helper():\n'
+        '        ctx.enqueue_function[K, K]()\n    helper()\n\n'
+        'def file_level(ctx: DeviceContext):\n    ctx.enqueue_function[KF, KF]()\n')
+    tree['max/kernels/test/gpu/b/t13.mojo'] = (
+        'from linalg.kern import k_one, k_two\n\ndef run_outer(\n    n: Int,\n):\n'
+        '    comptime K = k_one\n    def helper(ctx: DeviceContext):\n'
+        '        ctx.enqueue_function[K, K]()\n    def helper2(ctx: DeviceContext):\n'
+        '        comptime K = k_two\n        ctx.enqueue_function[K, K]()\n'
+        '    helper(1)\n    helper2(1)\n\ndef main():\n    run_outer(1)\n')
+    fours = ('nested_exited', 'same_scope', 'enclosing', 'file_level')
+    for t, f in zip(('t9', 't10', 't11', 't12'), fours):
+        tree[f'max/kernels/test/gpu/b/{t}.mojo'] = (
+            f'from linalg.wrap4 import {f}\n\ndef main():\n    {f}(1)\n')
+    g = Graph(pathlib.Path('/nonexistent'), files=tree)
+    check('reached: an alias in its owning scope, not an exited nested function\'s or another '
+          'function\'s', [reached(g, f'max/kernels/test/gpu/b/{t}.mojo', ufns)
+                           for t in ('t9', 't10', 't11', 't12', 't13')],
+          [[f'{k}@{kl}kern.mojo<{kl}wrap4.mojo:{f}'] for k, f in
+           zip(('k_one', 'k_two', 'k_three', 'k_four'), fours)]
+          + [[f'k_one@{kl}kern.mojo<-', f'k_two@{kl}kern.mojo<-']])
+    check('file_defs: a signature\'s last line at its def\'s indent',
+          file_defs(tree['max/kernels/test/gpu/b/t13.mojo']),
+          [('run_outer', 2, 4, 14), ('main', 14, 14, 17)])
+    # a launch of a function nested directly in the scope that binds its name is followed, to
+    # the node `<function>/<name>`: a launch of it by name, through a local alias, and from a
+    # function nested one deeper (the kernel nested in that one); the controls, a parameter of
+    # that name, two nested functions of one name, and a parameter of the name of a function
+    # nested one deeper than the launch's scope, are not followed
+    w5 = kl + 'wrap5.mojo'
+    tree[w5] = (
+        'def by_name(ctx: DeviceContext):\n    def k_nest():\n        pass\n'
+        '    ctx.enqueue_function[k_nest, k_nest]()\n\n'
+        'def by_alias(ctx: DeviceContext):\n    def k_nest2():\n        pass\n'
+        '    comptime K = k_nest2\n    ctx.enqueue_function[K, K]()\n\n'
+        'def deeper(ctx: DeviceContext):\n    def mid():\n        def k_deep():\n'
+        '            pass\n        ctx.enqueue_function[k_deep, k_deep]()\n    mid()\n\n'
+        'def by_param[k_nest: AnyType](ctx: DeviceContext):\n'
+        '    ctx.enqueue_function[k_nest, k_nest]()\n\n'
+        'def twice(ctx: DeviceContext):\n    def k_two_defs():\n        pass\n'
+        '    def k_two_defs(n: Int):\n        pass\n'
+        '    ctx.enqueue_function[k_two_defs, k_two_defs]()\n\n'
+        'def shadow[k_inner: AnyType](ctx: DeviceContext):\n    def mid():\n'
+        '        def k_inner():\n            pass\n    ctx.enqueue_function[k_inner, k_inner]()\n')
+    nests = ('by_name', 'by_alias', 'deeper', 'by_param', 'twice', 'shadow')
+    tree['max/kernels/test/gpu/b/t20.mojo'] = (
+        f'from linalg.wrap5 import {", ".join(nests)}\n\ndef main():\n'
+        + ''.join(f'    {f}(1)\n' for f in nests))
+    g = Graph(pathlib.Path('/nonexistent'), files=tree)
+    nfns = ufns | {(w5, k) for k in ('k_nest', 'k_nest2', 'k_deep', 'k_two_defs', 'k_inner')}
+    check('reached: a launch of a nested function, by name, through an alias, one deeper; not a '
+          'parameter, not two of one name, not one nested deeper',
+          ([t for _, _, t in file_launches(tree[w5])], g.out((w5, 'deeper')),
+           g.out((w5, 'deeper/mid')), reached(g, 'max/kernels/test/gpu/b/t20.mojo', nfns)),
+          (['/k_nest', '/k_nest2', '/mid/k_deep', None, None, None], ({(w5, 'deeper/mid')}, set()),
+           (set(), {(w5, 'deeper/mid/k_deep')}),
+           sorted(f'{k}@{w5}<{w5}:{f}' for k, f in
+                  (('k_deep', 'deeper'), ('k_nest', 'by_name'), ('k_nest2', 'by_alias')))))
+    # a nested function's body is its own node's, reached only through a call or a launch of it:
+    # the launch in `mid` of `deeper` with no call of `mid` is not reached (`deeper/mid/k_deep`);
+    # the control, a nested function called from its sibling, is (`sibling/a/k_deep`)
+    w6 = kl + 'wrap6.mojo'
+    tree[w6] = (
+        'def deeper(ctx: DeviceContext):\n    def mid():\n        def k_deep():\n'
+        '            pass\n        ctx.enqueue_function[k_deep, k_deep]()\n\n'
+        'def sibling(ctx: DeviceContext):\n    def a():\n        def k_deep():\n'
+        '            pass\n        ctx.enqueue_function[k_deep, k_deep]()\n'
+        '    def b():\n        a()\n    b()\n')
+    tree['max/kernels/test/gpu/b/t29.mojo'] = (
+        'from linalg.wrap6 import deeper, sibling\n\ndef main():\n    deeper(1)\n    sibling(1)\n')
+    g = Graph(pathlib.Path('/nonexistent'), files=tree)
+    check('reached: a nested function\'s launch only through a call of it (not `deeper/mid`, '
+          'never called; a sibling\'s call, `sibling/a`)',
+          ([n for n, _ in g.reaches('max/kernels/test/gpu/b/t29.mojo')],
+           reached(g, 'max/kernels/test/gpu/b/t29.mojo', {(w6, 'k_deep')})),
+          ([(w6, 'sibling/a/k_deep')], [f'k_deep@{w6}<{w6}:sibling']))
+    # a nested function named where it is not called, passed as a value (`ctx.execution_time(f,
+    # n)`) or as an argument (`unswitch(c, f)`), is reached as through a call of it; the control,
+    # a nested function never named, is not (`unmentioned/mid/k_none`)
+    w7 = kl + 'wrap7.mojo'
+    tree[w7] = (
+        'def by_value(ctx: DeviceContext):\n    def run_func(ctx: DeviceContext):\n'
+        '        def k_val():\n            pass\n        ctx.enqueue_function[k_val, k_val]()\n'
+        '    ctx.execution_time(run_func, 3)\n\n'
+        'def by_param(ctx: DeviceContext):\n    def dispatch[flag: Bool]():\n'
+        '        def k_par():\n            pass\n        ctx.enqueue_function[k_par, k_par]()\n'
+        '    unswitch(True, dispatch)\n\n'
+        'def unmentioned(ctx: DeviceContext):\n    def mid():\n        def k_none():\n'
+        '            pass\n        ctx.enqueue_function[k_none, k_none]()\n')
+    tree['max/kernels/test/gpu/b/t30.mojo'] = (
+        'from linalg.wrap7 import by_value, by_param, unmentioned\n\ndef main():\n'
+        '    by_value(1)\n    by_param(1)\n    unmentioned(1)\n')
+    g = Graph(pathlib.Path('/nonexistent'), files=tree)
+    check('reached: a nested function named where it is not called (a value, an argument), as '
+          'through a call of it; the control, one never named',
+          (sorted(n for n, _ in g.reaches('max/kernels/test/gpu/b/t30.mojo')),
+           reached(g, 'max/kernels/test/gpu/b/t30.mojo',
+                   {(w7, 'k_val'), (w7, 'k_par'), (w7, 'k_none')})),
+          ([(w7, 'by_param/dispatch/k_par'), (w7, 'by_value/run_func/k_val')],
+           [f'k_par@{w7}<{w7}:by_param', f'k_val@{w7}<{w7}:by_value']))
+    # an overload chosen by the call's arguments (`Graph.choose`): by count (u1: `run#0`, k_one),
+    # after a parameter list, a trailing comma (u2: `run#1`, k_two), a required keyword-only
+    # argument (u3: `run#2`, k_three), a keyword that names one overload's argument only, its
+    # other argument's default (u4: `pick#1`, k_five), a method call `self.go` without its
+    # `self` (u5: `S.go#0`, k_one); the controls: two that fit (u6: `pick(1)`), none that fits
+    # (u7), an unpacked argument (u8), each not followed
+    tu = 'max/kernels/test/gpu/b/'
+    w7 = kl + 'over.mojo'
+    tree[w7] = (
+        'from linalg.kern import k_one, k_two, k_three, k_four, k_five\n\n'
+        'def run(a: Int):\n    ctx.enqueue_function[k_one, k_one]()\n\n'
+        'def run[T: AnyType](\n    a: Int,\n    ctx: DeviceContext,\n):\n'
+        '    ctx.enqueue_function[k_two, k_two]()\n\n'
+        'def run(a: Int, *, flag: Bool):\n    ctx.enqueue_function[k_three, k_three]()\n\n'
+        'def pick(a: Int):\n    ctx.enqueue_function[k_four, k_four]()\n\n'
+        'def pick(b: Float32, scale: Float32 = 1.0):\n'
+        '    ctx.enqueue_function[k_five, k_five]()\n\n'
+        'struct S:\n    def go(self, x: Int):\n        ctx.enqueue_function[k_one, k_one]()\n\n'
+        '    def go(self, x: Int, y: Int):\n        ctx.enqueue_function[k_two, k_two]()\n\n'
+        '    def start(self):\n        self.go(1)\n')
+    calls7 = {'u1': 'run(1)', 'u2': 'run[Int](\n        1, c,\n    )', 'u3': 'run(1, flag=True)',
+              'u4': 'pick(b=f(1, 2))', 'u5': 'S.start(s)', 'u6': 'pick(1)', 'u7': 'run(1, 2, 3, 4)',
+              'u8': 'run(*xs)'}
+    for t, c in calls7.items():
+        tree[f'{tu}{t}.mojo'] = f'from linalg.over import run, pick, S\n\ndef main():\n    {c}\n'
+    g = Graph(pathlib.Path('/nonexistent'), files=tree)
+    check('reached: an overload chosen by the call\'s arguments: by count, a default, a '
+          'keyword-only argument, a keyword, `self.go`; not two that fit, none, an unpacked '
+          'argument', [reached(g, f'{tu}{t}.mojo', ufns) for t in calls7],
+          [[f'k_one@{kl}kern.mojo<{w7}:run'], [f'k_two@{kl}kern.mojo<{w7}:run'],
+           [f'k_three@{kl}kern.mojo<{w7}:run'], [f'k_five@{kl}kern.mojo<{w7}:pick'],
+           [f'k_one@{kl}kern.mojo<{w7}:S.start'], [], [], []])
+    # a keyword that `**kwargs` absorbs binds no named argument: `f(x=v)` of `def f(x, /,
+    # **kwargs)` leaves the positional-only `x` unbound, and `f(v, x=w)` puts `x=w` in `kwargs`;
+    # the controls, `f(v)`, and `f(x=v)` of `def f(x, **kwargs)`; a signature with spaces or a
+    # line break between the name, the parameters and the arguments is read (the control, none)
+    kwsig = [def_args([f'def f(x: Int, {sep}**kwargs):'], 0, 0) for sep in ('/, ', '')]
+    check('fits: a keyword `**kwargs` absorbs binds no positional-only argument; the controls',
+          [fits(kwsig[k], call_args(c, 1)) for k, c in ((0, 'f(x=v)'), (0, 'f(v, x=w)'),
+                                                         (0, 'f(v)'), (1, 'f(x=v)'))],
+          [False, True, True, True])
+    check('def_args: spaces or a line break after the name and after the parameters; the control',
+          [def_args(c, 0, len(c) - 1) for c in (['def f (x: Int):'], ['def f[T] (x: T):'],
+                                                ['def f[T]', '    (x: T):'], ['def f(x: Int):'])],
+          [[('x', 'pos', False)]] * 4)
+    # an overload whose signature is not read (a bracket never closed) is unknown: it may bind
+    # the call, so `h(1)` follows neither (u12, `overloaded`); the control, the second
+    # signature read (u13: `h#0`, k_one)
+    for t, sig in (('u12', 'b: Int = g(1'), ('u13', 'b: Int')):
+        tree[f'{kl}{t}.mojo'] = (
+            'from linalg.kern import k_one, k_two\n\ndef h(a: Int):\n'
+            f'    ctx.enqueue_function[k_one, k_one]()\n\ndef h(a: Int, {sig}):\n'
+            '    ctx.enqueue_function[k_two, k_two]()\n')
+        tree[f'{tu}{t}.mojo'] = f'from linalg.{t} import h\n\ndef main():\n    h(1)\n'
+    g = Graph(pathlib.Path('/nonexistent'), files=tree)
+    check('reached: an overload whose signature is not read follows no definition; the control',
+          [reached(g, f'{tu}{t}.mojo', ufns) for t in ('u12', 'u13')],
+          [[], [f'k_one@{kl}kern.mojo<{kl}u13.mojo:h']])
+    # a call `S[...].f(...)` read as `S.f` (a method of a parameterized struct, as in
+    # test_mxfp4_preshuffle_layouts.mojo), also of a struct imported under another name
+    # (`from linalg.shuf import Shuffler as T`, `T[1].pre`: `Shuffler.pre`) or re-exported under
+    # one by a module imported whole (`re.Sh[1].pre`); a module of max/kernels/src/
+    # graph_compiler's packages imported by its package's name (`builtin_kernels`); the
+    # control: a package of neither root
+    tree[kl + 'shuf.mojo'] = (
+        'from linalg.kern import k_one\n\nstruct Shuffler[n: Int]:\n    @staticmethod\n'
+        '    def pre[N: Int](x: Int, ctx: DeviceContext):\n'
+        '        ctx.enqueue_function[k_one, k_one]()\n')
+    gc = 'max/kernels/src/graph_compiler/builtin_kernels/gs/__init__.mojo'
+    tree[gc] = ('fn k_sq(x: Int):\n    pass\n\ndef squeeze_gpu(ctx: DeviceContext):\n'
+                '    ctx.enqueue_function[k_sq, k_sq]()\n')
+    tree['max/kernels/src/elsewhere/gs.mojo'] = tree[gc]
+    roots = {'u9': 'from linalg.shuf import Shuffler\n\ndef main():\n'
+                   '    Shuffler[1].pre[N=2](x, ctx)\n',
+             'u10': 'from builtin_kernels.gs import squeeze_gpu\n\ndef main():\n'
+                    '    squeeze_gpu(1)\n',
+             'u11': 'from gs import squeeze_gpu\n\ndef main():\n    squeeze_gpu(1)\n',
+             'u14': 'from linalg.shuf import Shuffler as T\n\ndef main():\n'
+                    '    T[1].pre[N=2](x, ctx)\n',
+             'u15': 'import linalg.re as re\n\ndef main():\n    re.Sh[1].pre(x, ctx)\n'}
+    tree[kl + 're.mojo'] = 'from linalg.shuf import Shuffler as Sh\n'
+    for t, body in roots.items():
+        tree[f'{tu}{t}.mojo'] = body
+    g = Graph(pathlib.Path('/nonexistent'), files=tree)
+    pre = [f'k_one@{kl}kern.mojo<{kl}shuf.mojo:Shuffler.pre']
+    check('reached: `S[...].f(...)` as `S.f`, `S` imported or re-exported under another name; '
+          'a graph_compiler package by its name; the control, a package of no root',
+          [reached(g, f'{tu}{t}.mojo', ufns | {(gc, 'k_sq')}) for t in roots],
+          [pre, [f'k_sq@{gc}<{gc}:squeeze_gpu'], [], pre, pre])
+    # the nearest binding: an outer alias of K and a nested function binding K by a parameter
+    # (t14) or by a local assignment (t15), its launch of K left unresolved; a nested function's
+    # own alias of K after a multiline expression whose closing `)` is at the nested `def`'s
+    # indent, which does not end the nested function (t16: k_three, not the outer k_two); the
+    # control: an outer alias of K with the nested function binding another name (t17)
+    tree[kl + 'wrap5.mojo'] = (
+        'from linalg.kern import k_one, k_two, k_three\n\n'
+        'def shadow_param(ctx: DeviceContext):\n    comptime K = k_one\n'
+        '    def helper[K: AnyType](ctx: DeviceContext):\n'
+        '        ctx.enqueue_function[K, K]()\n    helper[Int](ctx)\n\n'
+        'def shadow_local(ctx: DeviceContext):\n    comptime K = k_one\n'
+        '    def helper(ctx: DeviceContext):\n        K = 2\n'
+        '        ctx.enqueue_function[K, K]()\n    helper(ctx)\n\n'
+        'def dedent(ctx: DeviceContext):\n    comptime K = k_two\n'
+        '    def helper(ctx: DeviceContext):\n        comptime K = k_three\n'
+        '        var x = f(\n            1,\n    )\n        ctx.enqueue_function[K, K]()\n'
+        '    helper(ctx)\n\n'
+        'def enclosing_other(ctx: DeviceContext):\n    comptime K = k_one\n'
+        '    def helper[J: AnyType](ctx: DeviceContext):\n'
+        '        ctx.enqueue_function[K, K]()\n    helper[Int](ctx)\n')
+    fives = ('shadow_param', 'shadow_local', 'dedent', 'enclosing_other')
+    for t, f in zip(('t14', 't15', 't16', 't17'), fives):
+        tree[f'max/kernels/test/gpu/b/{t}.mojo'] = (
+            f'from linalg.wrap5 import {f}\n\ndef main():\n    {f}(1)\n')
+    g = Graph(pathlib.Path('/nonexistent'), files=tree)
+    check('reached: the nearest binding, not an enclosing alias a parameter or local shadows; a '
+          'dedented closing bracket in a nested function; the control',
+          [reached(g, f'max/kernels/test/gpu/b/{t}.mojo', ufns)
+           for t in ('t14', 't15', 't16', 't17')],
+          [[], [], [f'k_three@{kl}kern.mojo<{kl}wrap5.mojo:dedent'],
+           [f'k_one@{kl}kern.mojo<{kl}wrap5.mojo:enclosing_other']])
+    # one reading of a launched name for the call graph and order's launches by name
+    # (`launch_target`), in a test file: an outer alias K of k_one and a nested function binding K
+    # by a parameter (t18: followed by neither); the nested function binding k_one by a parameter
+    # instead, the alias's target read in the alias's scope (t19: k_one); an alias K of A, A a
+    # file-level alias of k_two, the nested function binding A (t20: k_two); the controls: the
+    # alias in the launch's own function (t21), an enclosing alias with no nearer binding (t22)
+    tb = 'max/kernels/test/gpu/b/'
+    nest = ('def main():\n    comptime K = {a}\n'
+            '    def helper[{p}: AnyType](ctx: DeviceContext):\n'
+            '        ctx.enqueue_function[K, K]()\n    helper[Int](ctx)\n')
+    ones = {'t18': nest.format(a='k_one', p='K'), 't19': nest.format(a='k_one', p='k_one'),
+            't20': 'comptime A = k_two\n\n' + nest.format(a='A', p='A'),
+            't21': 'def main(ctx: DeviceContext):\n    comptime K = k_one\n'
+                   '    ctx.enqueue_function[K, K]()\n',
+            't22': nest.format(a='k_one', p='J')}
+    for t, body in ones.items():
+        tree[f'{tb}{t}.mojo'] = 'from linalg.kern import k_one, k_two\n\n' + body
+    g = Graph(pathlib.Path('/nonexistent'), files=tree)
+    named = {r[0]: r[2] for r in order({f'{tb}{t}.mojo': tree[f'{tb}{t}.mojo'] for t in ones},
+                                       sorted({n for _, n in ufns}))}
+    want = [[], ['k_one'], ['k_two'], ['k_one'], ['k_one']]
+    check('one reading of a launched name, the call graph\'s and order\'s: an alias a parameter '
+          'shadows, its target read in its own scope, an alias of an alias, the controls',
+          ([reached(g, f'{tb}{t}.mojo', ufns) for t in ones],
+           [named[f'{tb}{t}.mojo'] for t in ones]),
+          ([[f'{k}@{kl}kern.mojo<-' for k in w] for w in want], want))
+    # a binding in a type's body is a member, read only through its type (`launch_target`,
+    # `file_types`), by the call graph and order alike: a free function's launch of the imported
+    # `kernel` after a struct (t23) or a trait (t24) with a member `kernel` of k_member; the
+    # controls: a module-level alias K of k_member above a struct with a member K of k_other
+    # (t25: k_member), `Self.kernel` in the struct's method (t26: the member's k_member),
+    # `Other.kernel` in a free function (t27: k_member); a bare `kernel` in the struct's method
+    # (t28: not followed, neither the member nor the import)
+    km = kl + 'members.mojo'
+    tree[km] = ''.join(f'fn {n}(x: Int):\n    pass\n\n' for n in ('kernel', 'k_member', 'k_other'))
+    mfns = {(km, n) for n in ('kernel', 'k_member', 'k_other')}
+    other = ('{k} Other:\n    comptime {m} = {v}\n\n'
+             '    def run(self, ctx: DeviceContext):\n        {b}\n\n'
+             'def free(ctx: DeviceContext):\n    {f}\n')
+    launch = 'ctx.enqueue_function[{0}, {0}]()'.format
+    typed = {'t23': other.format(k='struct', m='kernel', v='k_member', b='pass',
+                                 f=launch('kernel')),
+             't24': other.format(k='trait', m='kernel', v='k_member', b='...', f=launch('kernel')),
+             't25': 'comptime K = k_member\n\n' + other.format(
+                 k='struct', m='K', v='k_other', b='pass', f=launch('K')),
+             't26': other.format(k='struct', m='kernel', v='k_member', b=launch('Self.kernel'),
+                                 f='pass'),
+             't27': other.format(k='struct', m='kernel', v='k_member', b='pass',
+                                 f=launch('Other.kernel')),
+             't28': other.format(k='struct', m='kernel', v='k_member', b=launch('kernel'),
+                                 f='pass')}
+    for t, body in typed.items():
+        tree[f'{tb}{t}.mojo'] = 'from linalg.members import kernel, k_member, k_other\n\n' + body
+    g = Graph(pathlib.Path('/nonexistent'), files=tree)
+    named = {r[0]: r[2] for r in order({f'{tb}{t}.mojo': tree[f'{tb}{t}.mojo'] for t in typed},
+                                       sorted({n for _, n in mfns}))}
+    want = [['kernel'], ['kernel'], ['k_member'], ['k_member'], ['k_member'], []]
+    check('a type\'s member read only through its type, by the call graph and order: a struct\'s '
+          'and a trait\'s member do not shadow an import; the controls: a module alias, '
+          'Self.kernel, Other.kernel; a bare member name in a method not followed',
+          ([reached(g, f'{tb}{t}.mojo', mfns) for t in typed],
+           [named[f'{tb}{t}.mojo'] for t in typed]),
+          ([[f'{k}@{km}<-' for k in w] for w in want], want))
+    w5 = tree[kl + 'wrap5.mojo']
+    c5 = kernel_universe.mojo_code(w5).split('\n')
+    _, d5, j5, k5 = next(n for n in file_defs(w5) if n[0] == 'dedent')
+    # the nested `helper` of `dedent` (lines 17 to 22) ends at `helper(ctx)`, not at the `)`,
+    # as file_defs ends it read alone
+    check('def_scopes: a nested function ends where file_defs would end it',
+          (def_scopes(c5, d5, j5, k5, line_indents(w5)), def_scopes(c5, d5, j5, k5)[1],
+           [n[1:] for n in file_defs('\n'.join(l[4:] for l in c5[d5 + 2:k5]))]),
+          ([(15, 15, 25), (17, 17, 23)], (17, 17, 23), [(0, 0, 6)]))
+    # a struct header's last line at the struct's indent, a string's last line at column 0 in a
+    # call, after an MLIR attribute whose `#` mojo_code reads as a comment (as in amd_tile_io.mojo
+    # and test_fast_div.mojo)
+    check('file_defs: lines inside brackets opened on an earlier line',
+          file_defs('comptime A = __mlir_attr.`[#llvm.x<id= "a">]`\nstruct S[\n    n: Int,\n'
+                    '](Copyable):\n    def f(self):\n        g(\n"""x\n""",\n        )\n'
+                    '    def h(self):\n        pass\ndef k():\n    pass\n'),
+          [('S.f', 4, 4, 9), ('S.h', 9, 9, 11), ('k', 11, 11, 14)])
+    check('parse_reached', parse_reached(f'k_one@{kl}kern.mojo<{kl}wrap.mojo:run_one,k@p<-'),
+          [('k_one', kl + 'kern.mojo', kl + 'wrap.mojo:run_one'), ('k', 'p', '-')])
+    check('parse_reached: an old order.tsv', parse_reached(None), [])
+    # the imports' one path against the reaches (`kept_path`): a test with an unused `import a`
+    # that calls a wrapper launching `b.run`, both modules defining `run`, is credited to
+    # neither (conflicting evidence: an ambiguous row per function); the controls: the import
+    # with no reach of `run`, with a reach of both, and the reach with no import
+    ka, kb = kl + 'a.mojo', kl + 'b.mojo'
+    gt = {ka: 'fn run(x: Int):\n    pass\n', kb: 'fn run(x: Int):\n    pass\n',
+          kl + 'w.mojo': 'from linalg.b import run\n\ndef wrapper(ctx: DeviceContext):\n'
+                         '    ctx.enqueue_function[run, run]()\n',
+          'max/kernels/test/gpu/c/t1.mojo': 'import linalg.a\nfrom linalg.w import wrapper\n\n'
+                                            'def main():\n    wrapper(1)\n',
+          'max/kernels/test/gpu/c/t2.mojo': 'from linalg.w import wrapper\n\ndef main():\n'
+                                            '    wrapper(1)\n'}
+    gr = Graph(pathlib.Path('/nonexistent'), files=gt)
+    seen = {t: {p for _, p, _ in parse_reached(','.join(reached(
+        gr, f'max/kernels/test/gpu/c/{t}.mojo', {(ka, 'run'), (kb, 'run')})))}
+        for t in ('t1', 't2')}
+    two = [(ka, 'run'), (kb, 'run')]
+    check('kept_path: an unused whole import against a reach of the other path is no path '
+          '(`CONFLICT`); the import alone, the import and a reach of both, the reach alone',
+          ([kept_path(two, gt['max/kernels/test/gpu/c/t1.mojo'], r)
+            for r in (seen['t1'], set(), {ka, kb})]
+           + [kept_path(two, gt['max/kernels/test/gpu/c/t2.mojo'], seen['t2'])]),
+          [(None, CONFLICT), (ka, ''), (ka, ''), (kb, '')])
+    return {}
+
+
+def part_states(env: dict) -> dict:
+    """Checks `order` with a reach, the keyed output layout (`publish`, `migrated`), `linked_out`
+    and `compile_cmd` (a part of `self_test`: see safe_sweep_test.py)."""
+    check, names = env['check'], env['names']
+    check('order: a file that reaches one first', [p for p, *_ in order(
+        {'a.mojo': 'x', 'b.mojo': 'xx' * 9}, names, {'b.mojo': ['k@g.mojo<-']})],
+        ['b.mojo', 'a.mojo'])
+    # the output directories keyed by source: a state of the rank layout (a.mojo at 0, b.mojo at
+    # 1, c/d.mojo at 2) that a new order (a and b swapped) migrates, uninterrupted, stopped after
+    # its first move, and stopped after its moves before order.tsv is written: each rerun ends in
+    # the uninterrupted run's state; a later reorder moves nothing; a rank directory of no rank of
+    # order.tsv, or beside its source's key, moves nothing and writes no order.tsv
+    old_tsv = 'rank\tpath\n0\ta.mojo\n1\tb.mojo\n2\tc/d.mojo\n'
+    new_tsv = 'rank\tpath\n0\tb.mojo\n1\ta.mojo\n2\tc/d.mojo\n'
+
+    def rank_state(st: pathlib.Path) -> None:
+        for r, w in (('0', 'a.mojo'), ('1', 'b.mojo'), ('2', 'c/d.mojo')):
+            (st / 'out' / r).mkdir(parents=True)
+            (st / 'out' / r / 'compile.log').write_text(w)
+        (st / 'order.tsv').write_text(old_tsv)
+
+    def layout(st: pathlib.Path) -> dict[str, str]:
+        return {str(f.relative_to(st)): f.read_text() for f in sorted(st.rglob('*'))
+                if f.is_file()}
+    with tempfile.TemporaryDirectory() as d:
+        ends = []
+        for stop in ('none', 'first', 'write'):
+            st = pathlib.Path(d) / stop
+            rank_state(st)
+            if stop == 'first':
+                (st / 'out' / '0').rename(st / 'out' / out_key('a.mojo'))
+            elif stop == 'write':
+                migrate(st / 'out', {'a.mojo': '0', 'b.mojo': '1', 'c/d.mojo': '2'})
+            check(f'publish: stopped at {stop}', publish(st, new_tsv), {'none': 3, 'first': 2,
+                                                                         'write': 0}[stop])
+            ends.append(layout(st))
+        check('publish: the keyed state', ends[0], {
+            'order.tsv': new_tsv, 'out/a.mojo/compile.log': 'a.mojo',
+            'out/b.mojo/compile.log': 'b.mojo', 'out/c%2Fd.mojo/compile.log': 'c/d.mojo'})
+        check('publish: a stopped migration rerun', ends[1:], [ends[0], ends[0]])
+        st = pathlib.Path(d) / 'none'
+        check('publish: a reorder moves nothing', (publish(st, old_tsv), layout(st)),
+              (0, dict(ends[0], **{'order.tsv': old_tsv})))
+        check('migrated: keep and table read the keyed layout only',
+              (migrated(st, 'keep'), migrated(pathlib.Path(d) / 'x', 'table'),
+               migrated(pathlib.Path(d) / 'first', 'keep') is None), (None, None, True))
+        for name, w in (('stray', '7'), ('beside', '0')):
+            st = pathlib.Path(d) / name
+            rank_state(st)
+            (st / 'out' / ('7' if name == 'stray' else out_key('a.mojo'))).mkdir()
+            before = layout(st)
+            check(f'publish: refused, {name}', (publish(st, new_tsv), layout(st),
+                                                 migrated(st, 'keep') is not None),
+                  (None, before, True))
+    with tempfile.TemporaryDirectory() as d:
+        o = pathlib.Path(d)
+        # a state whose `out` links another state's: order and compile refuse it, writing nothing
+        st = o / 'copy'
+        st.mkdir()
+        (st / 'out').symlink_to(o)
+        check('linked_out', linked_out(st) is not None and linked_out(o) is None, True)
+        check('compile: a linked out', cmd_compile(o, st, 'm.sh', 9, '0'), 1)
+        check('order: a linked out', (cmd_order(o, st), (st / 'order.tsv').exists()), (1, False))
+    # the compile step's command line passes the test's own directory to `mojo build -I`
+    check('compile_cmd', compile_cmd('m.sh', pathlib.Path('/s/out/3'),
+                                     pathlib.Path('/e/max/kernels/test/gpu/a/t2.mojo'), 'sm_80',
+                                     '48-55'),
+          ['taskset', '-c', '48-55', '/usr/bin/time', '-v', 'm.sh', '/s/out/3',
+           '/e/max/kernels/test/gpu/a/t2.mojo', 'sm_80', '-I', '/e/max/kernels/test/gpu/a'])
+    return {}

@@ -271,10 +271,30 @@ where
       .bits w (BitVec.ofNat w ((bits.zipIdx.map fun (b, i) => if b then 2 ^ i else 0).sum))
     | none => .poison
 
-/-- `bitcast` between non-pointer types of the same size: the same bits read at type `t`. -/
+/-- The one lane of a one-lane vector `x`: unsupported for a vector of another length and for
+`undef`; any other value (`poison`, or a value of no vector type, which no well-typed run gives)
+itself. -/
+def Val.lane0 : Val → Except Fault Val
+  | .vec [y] => pure y
+  | .vec _ => throw (.unsupported "bitcast of a pointer vector that is not one lane")
+  | .undef => throw (.unsupported "use of undef")
+  | x => pure x
+
+/-- `bitcast` from type `s` to type `t`: between pointer types the pointer itself; between vectors
+of pointers of one length the vector itself; from `ptr` to `<1 x ptr>` the one-lane vector of the
+pointer, and back its one lane (`Val.lane0`), so a null, poison or any other pointer lane is kept
+("'bitcast .. to' Instruction", Semantics: "The 'bitcast' instruction converts value to type
+ty2. It is always a no-op cast because no bits change with this conversion"; the importer admits
+pointer casts within one address space only, `castWhy`); between non-pointer types of the same
+size the same bits read at type `t`. -/
 def bitcast (l : Layout) (s t : Ty) (x : Val) : Except Fault Val := do
   match s, t with
   | .ptr _, .ptr _ => return x
+  | .vec n (.ptr _), .vec n' (.ptr _) =>
+    if n = n' then return x
+    else throw (.unsupported "bitcast between vectors of pointers of different lengths")
+  | .ptr _, .vec 1 (.ptr _) => return .vec [x]
+  | .vec 1 (.ptr _), .ptr _ => x.lane0
   | _, _ =>
     let bs ← toBitList l s x
     let width := match t with

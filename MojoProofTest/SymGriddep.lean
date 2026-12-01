@@ -10,7 +10,7 @@ the semantics' call does nothing (`intrinsic`'s case, MojoProof/Sem/Thread.lean:
 isolated grid), and the case of `SState.stmt_sound` is by `exec_griddep`
 (MojoProof/Sym/Exec.lean). The instructions need sm_90 or higher (PTX ISA 9.5 section
 9.7.15.14, Target ISA Notes): `Func.check` refuses a defined function of a module that calls one
-when the module's target-cpu is lower or not known (`Func.griddepBad`), and with it `Grid.start`
+when the module's target-cpu is lower or not known (`Func.targetBad`), and with it `Grid.start`
 refuses the launch. The kernels are LLVM text (`gdText`: one `i32` parameter, so its entry block
 is `%1`, both calls around an `add`, `ret void`, the declarations as the corpus writes them),
 parsed and checked by the importer; the obligations are evaluated at thread 0 of a launch of one
@@ -125,13 +125,13 @@ def run (s : String) : String :=
 
 /--
 info: some (Except.error (MojoProof.Sem.Fault.unsupported
-  "griddepcontrol in @k, whose module's target-cpu is not sm_90 or higher, or not one value of every defined function"))
+  "@llvm.nvvm.griddepcontrol.wait in @k, whose module's target-cpu is not sm_90 or higher, or not one value of every defined function (PTX requires sm_90 or higher for it)"))
 -/
 #guard_msgs (whitespace := lax) in
 #eval (kern gd80).map fun (P, K) => K.check P.module
 
 /--
-info: "Grid.start: unsupported: griddepcontrol in @k, whose module's target-cpu is not sm_90 or higher, or not one value of every defined function"
+info: "Grid.start: unsupported: @llvm.nvvm.griddepcontrol.wait in @k, whose module's target-cpu is not sm_90 or higher, or not one value of every defined function (PTX requires sm_90 or higher for it)"
 -/
 #guard_msgs in
 #eval run gd80

@@ -9,10 +9,10 @@ grid `g₀`. The skeleton choices (every address,
 is one step of any schedule.
 
 * The faults are the core's `GPUProof.Faults` at `sig` (`Grid.faults_iff`): some thread's step,
-  or the completion of the collective call some thread waits at, is undefined behavior or
-  unsupported. `Grid.Safe`: no grid reachable from `g₀` faults; it covers both `Grid.advance`
-  and `Grid.fire`, so a barrier with a returned participant or with participants at different
-  barriers is a fault.
+  or the completion of the collective call some thread waits at, is undefined behavior, an abort
+  (`Fault.abort`, `llvm.trap`) or unsupported. `Grid.Safe`: no grid reachable from `g₀` faults;
+  it covers both `Grid.advance` and `Grid.fire`, so a barrier with a returned participant or with
+  participants at different barriers is a fault.
 * A grid is done when every thread of the launch has returned: the core's `GPUProof.Done` at
   `sig` (`Grid.done_iff`: each thread number below `volume L.grid * volume L.block` is absent
   from the grid or has returned).
@@ -181,7 +181,7 @@ theorem trace_examples :
 
 /-- The core's faults at `sig` (`GPUProof.Faults`), for every grid, launch and contexts: some
 thread's step, or the completion of the collective call some thread waits at, is undefined
-behavior or unsupported. -/
+behavior, an abort or unsupported (any `Fault`). -/
 theorem Grid.faults_iff {g : Grid} {L : Launch} {c : Nat → Ctx} :
     GPUProof.Faults sig (g, L, c) ↔ ∃ n e, g.advance c n = .error e ∨ g.fire L c n = .error e := by
   have hm : ∀ {γ δ : Type} {x : Except Fault γ} {f : γ → δ} {e : Fault},

@@ -31,12 +31,28 @@ by 32 (indices in x, y, z order, x fastest). A thread's special registers come f
 * `Grid.Step` is one step of any schedule: a running thread takes a step (`Grid.advance`), or a
   collective call completes for all its participants (`Grid.fire`).
 * `barrier.cta.sync.aligned.all` completes when every thread of the block waits at the same
-  barrier instruction with the same barrier number. A thread of the block that waits at another
-  barrier, or has returned, makes it undefined behavior: `.aligned` requires all threads of the
-  block to execute the same barrier instruction (PTX ISA 9.5, section 9.7.15.1). PTX lets the
-  other threads go on when some have exited; the semantics is stricter there. A barrier number
-  outside 0-15 (PTX has 16 barriers per block, same section) is undefined behavior. Its
-  completion is recorded in the memory's trace.
+  barrier instruction with the same barrier number, an instruction being an LLVM site
+  (`Thread.at`: function, block, position). A thread of the block that waits at another site is
+  undefined behavior in the semantics, and in PTX on a premise about the lowering: `.aligned`
+  "indicates that all threads in CTA will execute the same barrier{.cta} instruction", and in
+  conditionally executed code all threads must evaluate the condition identically, "otherwise
+  behavior is undefined" (PTX ISA 9.5, section 9.7.15.1). The section speaks of PTX
+  instructions, and two LLVM sites are two PTX instructions only if the lowering keeps
+  divergently executed LLVM sites distinct PTX instructions, which no cited PTX or LLVM rule
+  gives: two identical barrier calls at the ends of two branches could lower to one instruction.
+  So a run of the semantics that faults there is evidence of undefined behavior in PTX only on
+  that premise (TRUST T7). Two faults of the same kind are stricter than PTX. A thread that
+  waits at the same instruction with another barrier number: the number is "an immediate
+  constant or register with value 0 through 15" (same section), so the threads of one
+  instruction may name different
+  barriers, `.aligned` asks only that they execute the same instruction, and such barriers do
+  not complete, which the section does not make undefined. And a thread of the block that has
+  returned: a barrier waits only for the non-exited threads (section 9.7.15.1), and "Barriers
+  exclusively waiting on arrivals from exited threads are always released" (section 9.7.14.7,
+  `exit`). Neither is evidence of a divergent conditional barrier, so a run of the semantics that
+  faults there is no evidence of undefined behavior in PTX (TRUST T7). A barrier number outside
+  0-15 (PTX has 16 barriers per block, same section) is undefined behavior. Its completion is
+  recorded in the memory's trace.
 * `shfl.sync` is supported with the full member mask (all 32 bits) and the whole warp taking
   part (the lanes of a last, partial warp past the block are not threads): it completes when
   every lane of the warp waits at the same `shfl.sync` instruction with the same mode and mask,
@@ -959,7 +975,10 @@ def Thread.resume (t : Thread) (v : Option Val) : Thread :=
     { frames := { f.set r v none with pc := f.pc + 1 } :: rest, k := t.k + 1 }
   | [] => t
 
-/-- The instruction a thread is at: function, block, position. -/
+/-- The instruction a thread is at: function, block, position. This is an LLVM site; two threads
+at different sites are at different barrier instructions (`Grid.fire`), which are different PTX
+instructions only if the lowering keeps divergently executed LLVM sites distinct (the module
+docstring; TRUST T7). -/
 def Thread.at (t : Thread) : Option (String × Nat × Nat) :=
   t.frames.head?.map fun f => (f.fn.name, f.label, f.pc)
 
@@ -1045,11 +1064,16 @@ def mmaRes (A : MmaAcc) (sts : List (Option Status)) (p : Option (String × Nat 
 under the callee's return attributes, in thread `n`'s context), or `none`; `none` if thread `n`
 does not wait. Every participant is looked at, so a fault at one is the result even when another
 still runs.
-- At a barrier the participants are the threads of `n`'s block of threads. One that waits at a
-  barrier with another number or at another instruction, or has returned, is undefined behavior
-  (as are an undefined barrier number and one outside 0-15). If no participant faults and one
-  runs or waits at another collective call, the result is `none`; if all wait at this barrier,
-  it completes.
+- At a barrier the participants are the threads of `n`'s block of threads. One that waits at
+  another barrier instruction (another LLVM site, `Thread.at`) is undefined behavior here, and
+  in PTX only on the premise that the lowering keeps divergently executed LLVM sites distinct
+  PTX instructions, which no cited PTX or LLVM rule gives (the module docstring; TRUST T7). An
+  undefined barrier number and one outside 0-15 are undefined behavior, and so, in the
+  semantics, are one that waits at this instruction with another barrier number and one that
+  has returned: both stricter than PTX, which admits a barrier number in a register and
+  releases a barrier from waiting on exited threads (the module docstring; TRUST T7). If no
+  participant faults and one runs or waits at another collective call, the result is `none`; if
+  all wait at this barrier, it completes.
 - At a shuffle the participants are the lanes of `n`'s warp inside its block of threads. One that
   waits at another collective, or at this one with another mode, mask or instruction, or has
   returned, is unsupported (as is a partial member mask of `n`; another lane's undefined mask

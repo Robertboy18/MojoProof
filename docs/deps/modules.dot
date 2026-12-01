@@ -258,10 +258,12 @@ digraph modules {
     "MojoProofTest.Import";
     "MojoProofTest.ImportDom";
     "MojoProofTest.ImportFacts";
+    "MojoProofTest.ImportRules";
     "MojoProofTest.ImportSpec";
     "MojoProofTest.ImportTorchLean";
     "MojoProofTest.Index";
     "MojoProofTest.IntrinsicForms";
+    "MojoProofTest.IntrinsicMeanings";
     "MojoProofTest.Inv";
     "MojoProofTest.Kernel";
     "MojoProofTest.KernelCells";
@@ -350,6 +352,7 @@ digraph modules {
     "MojoProofTest.SymAlloca";
     "MojoProofTest.SymBounds";
     "MojoProofTest.SymCall";
+    "MojoProofTest.SymCallDef";
     "MojoProofTest.SymCanon";
     "MojoProofTest.SymCanonBar";
     "MojoProofTest.SymCast";
@@ -600,6 +603,7 @@ digraph modules {
   "MojoProof.LLVM.Import" -> "MojoProof.LLVM.Intrinsic";
   "MojoProof.LLVM.Import" -> "MojoProof.LLVM.Parser";
   "MojoProof.LLVM.Import" -> "MojoProof.LLVM.Printer";
+  "MojoProof.LLVM.Import" -> "MojoProof.Sem.Eval";
   "MojoProof.LLVM.Import" -> "MojoProof.Sem.Layout";
   "MojoProof.LLVM.Import" -> "MojoProof.Util.SHA256";
   "MojoProof.LLVM.Intrinsic" -> "MojoProof.LLVM.Syntax";
@@ -612,7 +616,7 @@ digraph modules {
   "MojoProof.LLVM.Parser" -> "MojoProof.LLVM.Lexer";
   "MojoProof.LLVM.Parser" -> "Std.Data.HashMap";
   "MojoProof.LLVM.Parser" -> "Std.Data.HashSet";
-  "MojoProof.LLVM.Printer" -> "MojoProof.LLVM.Lexer";
+  "MojoProof.LLVM.Printer" -> "MojoProof.LLVM.Parser";
   "MojoProof.LLVM.Quote" -> "Lean";
   "MojoProof.LLVM.Quote" -> "MojoProof.LLVM.Import";
   "MojoProof.LLVM.Quote" -> "MojoProof.LLVM.Printer";
@@ -751,6 +755,7 @@ digraph modules {
   "MojoProof.Sym.Command" -> "MojoProof.Sym.Block";
   "MojoProof.Sym.ContractOff" -> "MojoProof.Sem.ContractOff";
   "MojoProof.Sym.ContractOff" -> "MojoProof.Sym.Kernel";
+  "MojoProof.Sym.Exec" -> "MojoProof.Sem.Confluence";
   "MojoProof.Sym.Exec" -> "MojoProof.Sem.Frame";
   "MojoProof.Sym.Exec" -> "MojoProof.Sem.Skeleton";
   "MojoProof.Sym.Exec" -> "MojoProof.Sym.Checker";
@@ -1116,11 +1121,15 @@ digraph modules {
   "MojoProofTest.ImportDom" -> "MojoProofTest.ImportFacts";
   "MojoProofTest.ImportFacts" -> "GPUProof.Spec.Basic";
   "MojoProofTest.ImportFacts" -> "Mathlib.Data.Fintype.Sum";
+  "MojoProofTest.ImportRules" -> "MojoProofTest.Eval";
+  "MojoProofTest.ImportRules" -> "MojoProofTest.SymStatic";
   "MojoProofTest.ImportSpec" -> "GPUProof.Spec.Linear";
   "MojoProofTest.ImportSpec" -> "MojoProof.Import.Command";
   "MojoProofTest.ImportTorchLean" -> "MojoProof.Import.TorchLean";
   "MojoProofTest.Index" -> "MojoProof.Sem.Index";
   "MojoProofTest.IntrinsicForms" -> "MojoProof.LLVM.Intrinsic";
+  "MojoProofTest.IntrinsicMeanings" -> "MojoProof.LLVM.Mutate";
+  "MojoProofTest.IntrinsicMeanings" -> "MojoProofTest.Eval";
   "MojoProofTest.Inv" -> "MojoProof.Sym.Inv";
   "MojoProofTest.Inv" -> "MojoProofTest.NaiveThread";
   "MojoProofTest.Inv" -> "MojoProofTest.Ops";
@@ -1188,6 +1197,7 @@ digraph modules {
   "MojoProofTest.Main" -> "MojoProof.LLVM.Printer";
   "MojoProofTest.Main" -> "MojoProofTest.Eval";
   "MojoProofTest.Main" -> "MojoProofTest.Gpu";
+  "MojoProofTest.Main" -> "MojoProofTest.SymStatic";
   "MojoProofTest.Map2Step" -> "MojoProof.Kernels.Formats";
   "MojoProofTest.Matmul" -> "MojoProof.Sem.Matmul";
   "MojoProofTest.Matmul" -> "MojoProofTest.FloatRel";
@@ -1357,6 +1367,7 @@ digraph modules {
   "MojoProofTest.SymBounds" -> "MojoProof.Sym.Bounds";
   "MojoProofTest.SymCall" -> "MojoProof.Kernels.Vadd";
   "MojoProofTest.SymCall" -> "MojoProofTest.SymRun";
+  "MojoProofTest.SymCallDef" -> "MojoProof.Sym.Term";
   "MojoProofTest.SymCanon" -> "MojoProof.LLVM.Import";
   "MojoProofTest.SymCanon" -> "MojoProof.Sym.CanonBar";
   "MojoProofTest.SymCanon" -> "MojoProof.Sym.WarpRoute";
@@ -1403,6 +1414,7 @@ digraph modules {
   "MojoProofTest.SymNaive" -> "MojoProof.Sym.Info";
   "MojoProofTest.SymNaive" -> "MojoProofTest.SymContract";
   "MojoProofTest.SymPhi" -> "MojoProofTest.SymRun";
+  "MojoProofTest.SymPure" -> "MojoProof.Sym.Walk";
   "MojoProofTest.SymPure" -> "MojoProofTest.SymGriddep";
   "MojoProofTest.SymRun" -> "MojoProof.Sym.PtrMem";
   "MojoProofTest.SymRun" -> "MojoProofTest.Labels";

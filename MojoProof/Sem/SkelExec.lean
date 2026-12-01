@@ -398,6 +398,69 @@ theorem Labels.Rel.to {α : Type} {R : α → α → Prop} (hR : ∀ x, R x x) {
     exact hR x
   · exact h
 
+/-- Two pairs of related results give, through `Except.toOption`, related options of pairs:
+`none` on a fault, else the pair of the values. -/
+theorem _root_.Except.Rel.toOption_pair {ε α β γ δ : Type} {R : α → β → Prop}
+    {S : γ → δ → Prop} {x₁ : Except ε α} {x₂ : Except ε β} {y₁ : Except ε γ} {y₂ : Except ε δ}
+    (hx : Except.Rel R x₁ x₂) (hy : Except.Rel S y₁ y₂) :
+    Option.Rel (fun a b => R a.1 b.1 ∧ S a.2 b.2)
+      (do pure ((← x₁.toOption), (← y₁.toOption)))
+      (do pure ((← x₂.toOption), (← y₂.toOption))) := by
+  cases hx with
+  | error e => exact .none
+  | ok hx =>
+    cases hy with
+    | error e => exact .none
+    | ok hy => exact .some ⟨hx, hy⟩
+
+/-- For every type and condition, `selectProd` of arms whose `fmul contract` operands are related
+component by component by `Val.Skel` gives operands so related (`selectV_skel` lane by lane). -/
+theorem selectProd_skel (t : Ty) (c : Val) {p₁ p₂ q₁ q₂ : Option (Val × Val)}
+    (hp : Option.Rel (fun a b : Val × Val => a.1.Skel b.1 ∧ a.2.Skel b.2) p₁ p₂)
+    (hq : Option.Rel (fun a b : Val × Val => a.1.Skel b.1 ∧ a.2.Skel b.2) q₁ q₂) :
+    Option.Rel (fun a b : Val × Val => a.1.Skel b.1 ∧ a.2.Skel b.2)
+      (selectProd t c p₁ q₁) (selectProd t c p₂ q₂) := by
+  have e₁ : p₁.isNone = p₂.isNone := by cases hp <;> rfl
+  have e₂ : q₁.isNone = q₂.isNone := by cases hq <;> rfl
+  have hd : (fill .poison t).Skel (fill .poison t) := Val.Skel.refl _
+  have hP := hp.getD (d₁ := (fill .poison t, fill .poison t))
+    (d₂ := (fill .poison t, fill .poison t)) ⟨hd, hd⟩
+  have hQ := hq.getD (d₁ := (fill .poison t, fill .poison t))
+    (d₂ := (fill .poison t, fill .poison t)) ⟨hd, hd⟩
+  unfold selectProd
+  rw [e₁, e₂]
+  split
+  · exact .none
+  · split
+    · split
+      · exact hp
+      · exact hq
+    · split
+      · exact .none
+      · exact Except.Rel.toOption_pair (selectV_skel t _ hP.1 hQ.1) (selectV_skel t _ hP.2 hQ.2)
+    · exact .none
+
+/-- Frames related by `Frame.Skel` record, for every operand, `fmul contract` operands
+(`Frame.prodOf`) related component by component by `Val.Skel`. -/
+theorem Frame.Skel.prodOf {lab : Labels} {f₁ f₂ : Frame} (hf : f₁.Skel lab f₂) (a : Value) :
+    Option.Rel (fun a b : Val × Val => a.1.Skel b.1 ∧ a.2.Skel b.2) (f₁.prodOf a)
+      (f₂.prodOf a) := by
+  cases a with
+  | loc r =>
+    exact (hf.prods r).imp fun _ _ h =>
+      Labels.Rel.to (fun a : Val × Val => ⟨Val.Skel.refl a.1, Val.Skel.refl a.2⟩) h
+  | _ => exact .none
+
+/-- Frames related by `Frame.Skel` record the same `fmul contract` operands (`Frame.prodOf`) for
+an operand that mentions no payload register. -/
+theorem Frame.Skel.prodOf_eq {lab : Labels} {f₁ f₂ : Frame} (hf : f₁.Skel lab f₂) {a : Value}
+    (h : a.mentions (lab.reg f₁.fn.name) = false) : f₁.prodOf a = f₂.prodOf a := by
+  cases a with
+  | loc r =>
+    simp only [Value.mentions] at h
+    exact Labels.Rel.option_eq (h ▸ hf.prods r)
+  | _ => rfl
+
 /-- Lists related at each index `j` by `Labels.Rel (q j) R`, with every `q j` false, are equal. -/
 theorem _root_.List.eq_of_rel {α : Type} {R : α → α → Prop} {q : Nat → Bool} {xs ys : List α}
     (h : ∀ j, Option.Rel (Labels.Rel (q j) R) xs[j]? ys[j]?) (hq : ∀ j, q j = false) :
@@ -425,6 +488,24 @@ theorem intrinsic_skel {pay : Nat → Prop} (c : Ctx) (o : Nat → Nat) {s₁ s�
     · have e := congrArg Block.owner h.shape
       dsimp only at e
       simp only [Option.any_some, e]
+    · rfl
+  have hp : ∀ (p : Ptr) w, ((s₂.mem.block p).any fun B : Block => B.owner.admits w && B.live &&
+      B.space == 4 && decide (0 ≤ p.off) && decide (p.off < B.size)) =
+      ((s₁.mem.block p).any fun B : Block => B.owner.admits w && B.live && B.space == 4 &&
+        decide (0 ≤ p.off) && decide (p.off < B.size)) := by
+    intro p w
+    simp only [Mem.block]
+    have h := hm.blocks p.block
+    revert h
+    generalize s₁.mem.blocks p.block = x₁
+    generalize s₂.mem.blocks p.block = x₂
+    rintro (h | _)
+    · have e₁ := congrArg Block.owner h.shape
+      have e₂ := congrArg Block.live h.shape
+      have e₃ := congrArg Block.space h.shape
+      have e₄ := congrArg Block.size h.shape
+      dsimp only at e₁ e₂ e₃ e₄
+      simp only [Option.any_some, e₁, e₂, e₃, e₄]
     · rfl
   cases h : intrinsic c s₁ fm i vs <;>
   · unfold intrinsic at h ⊢
@@ -956,13 +1037,16 @@ theorem exec_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat → Nat
     cases pr <;> simp only [Labels.stmtOk, hpr, ↓reduceIte, List.all_cons, List.all_nil,
       Bool.and_true, Bool.and_eq_true, Bool.not_eq_true', Bool.false_eq_true,
       TValue.mentions] at hok
-    · rw [hsk ct cv hok.1, hsk t a hok.2.1, hsk t b hok.2.2]
+    · rw [hsk ct cv hok.1, hsk t a hok.2.1, hsk t b hok.2.2, hf.prodOf_eq hok.2.1,
+        hf.prodOf_eq hok.2.2]
       exact .bind_eq _ fun x _ => .bind_eq _ fun y _ => .bind_eq _ fun z _ => .bind_eq _
-        fun v _ => .ok ⟨hf.next (.some (.of_eq hpr rfl)) .none, hm⟩
+        fun v _ => .ok ⟨hf.next (.some (.of_eq hpr rfl))
+          (Option.Rel.refl (fun _ => .of_eq hpr rfl) _), hm⟩
     · rw [hsk ct cv hok.1]
       exact .bind_eq _ fun x _ => (hpo t a hok.2.1).bind fun y₁ y₂ hy =>
         (hpo t b hok.2.2).bind fun z₁ z₂ hz => (selectV_skel t x hy hz).bind fun v₁ v₂ hv =>
-          .ok ⟨hf.next (.some (.of_rel hpr hv)) .none, hm⟩
+          .ok ⟨hf.next (.some (.of_rel hpr hv)) ((selectProd_skel t x (hf.prodOf a)
+            (hf.prodOf b)).imp fun _ _ h => .of_rel hpr h), hm⟩
   case phi => exact .error _
   case gep fl src b idx =>
     obtain ⟨bt, b⟩ := b

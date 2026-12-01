@@ -96,6 +96,11 @@ recorded factors. -/
 def Frame.contractOff (f : Frame) : Frame :=
   { f with fn := f.fn.contractOff, prods := fun _ => none }
 
+/-- `Frame.contractOff` records no `fmul contract` operands of any operand (`Frame.prodOf`). -/
+@[simp] theorem Frame.contractOff_prodOf (f : Frame) (a : Value) :
+    f.contractOff.prodOf a = none := by
+  cases a <;> rfl
+
 /-- The effect `e` with its frames and functions mapped as `Frame.contractOff` and
 `Func.contractOff` do. -/
 def Eff.contractOff : Eff → Eff
@@ -188,29 +193,30 @@ theorem _root_.MojoProof.LLVM.Module.contractOff_cpuMixed (md : LLVM.Module) :
   simp only [LLVM.Module.contractOff, List.toList_toArray, List.filterMap_map, Function.comp_def]
   rfl
 
-/-- The flags removed keep a function's calls of the grid dependency control intrinsics. -/
-theorem _root_.MojoProof.LLVM.Func.contractOff_callsGriddep (fn : Func) :
-    fn.contractOff.callsGriddep = fn.callsGriddep := by
-  unfold Func.callsGriddep
-  simp only [Func.contractOff, LLVM.Block.contractOff, List.any_map, Function.comp_def,
+/-- The flags removed keep the first intrinsic of `Intrinsic.sm90` a function calls
+(`Func.gatedCall`). -/
+theorem _root_.MojoProof.LLVM.Func.contractOff_gatedCall (fn : Func) :
+    fn.contractOff.gatedCall = fn.gatedCall := by
+  unfold Func.gatedCall
+  simp only [Func.contractOff, LLVM.Block.contractOff, List.findSome?_map, Function.comp_def,
     Stmt.contractOff]
   congr 1; funext b; congr 1; funext st
   cases st.inst <;> rfl
 
-/-- The flags removed keep the functions of a launch that call the grid dependency control
-intrinsics at a target below `sm_90` or unknown (`Func.griddepBad`; the module's target,
-`Module.cpu`, is kept too). -/
-theorem _root_.MojoProof.LLVM.Func.contractOff_griddepBad (md : LLVM.Module) (fn : Func) :
-    fn.contractOff.griddepBad md.contractOff = fn.griddepBad md := by
+/-- The flags removed keep the functions of a launch that call an intrinsic of `Intrinsic.sm90`
+at a target below `sm_90` or unknown (`Func.targetBad`; the module's target, `Module.cpu`, is kept
+too). -/
+theorem _root_.MojoProof.LLVM.Func.contractOff_targetBad (md : LLVM.Module) (fn : Func) :
+    fn.contractOff.targetBad md.contractOff = fn.targetBad md := by
   have hc : md.contractOff.cpu = md.cpu := by
     unfold LLVM.Module.cpu
     simp only [LLVM.Module.contractOff, List.toList_toArray, List.filter_map, List.map_map,
       Function.comp_def, Func.contractOff_isEmpty]
     rfl
-  unfold Func.griddepBad
+  unfold Func.targetBad
   simp only [hc]
   simp only [LLVM.Module.contractOff, List.toList_toArray, ← List.map_cons, List.filterMap_map,
-    Function.comp_def, Func.contractOff_callsGriddep]
+    Function.comp_def, Func.contractOff_gatedCall]
   rfl
 
 /-- The flags removed keep a function's check. -/
@@ -222,7 +228,7 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_check (md : LLVM.Module) (fn : Fu
     rfl
   unfold Func.check
   rw [Func.contractOff_isEmpty, Func.contractOff_lifetimeOk, Func.contractOff_gepsOk,
-    Func.contractOff_staticBad, LLVM.Module.contractOff_cpuMixed, Func.contractOff_griddepBad, hd]
+    Func.contractOff_staticBad, LLVM.Module.contractOff_cpuMixed, Func.contractOff_targetBad, hd]
   rfl
 
 /-- The flags removed keep a statement's metadata check. -/
@@ -564,7 +570,7 @@ theorem exec_contractOff {c : Ctx} {Q : Program} (hQ : Q.module = c.prog.module.
         Stmt.contractOff_md, Inst.contractOff, bind, Except.bind, pure, Except.pure,
         hl, evalV_ch, evalTV_ch, evalTVs_ch, floatBin_contractOff, lifetimeStarted_contractOff c hi,
         Stmt.checkAtomic_contractOff, Frame.contractOff_fn, Frame.contractOff_regs,
-        Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+        Frame.contractOff_prodOf, selectProd_none, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
       repeat' split at h
       all_goals cases h
       all_goals simp only [Except.map, Eff.contractOff,

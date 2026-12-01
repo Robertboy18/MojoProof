@@ -10,9 +10,17 @@ It accepts exactly the subset that `MojoProof.LLVM.Syntax` describes and refuses
 with an error naming the construct and its line, for example
 `line 12: unsupported instruction 'invoke'` or `line 3: unsupported attribute 'inalloca'`.
 
-Unnamed values are numbered as in LLVM: the counter runs over the unnamed or numbered parameters,
-the entry block when it has no label, and numbered results and labels. The parser uses the
-counter only to name an unlabeled entry block (and the unnamed parameters of a definition).
+Unnamed values are numbered as in LLVM (LangRef, "Identifiers"): one counter per function runs
+over the parameters, block labels and results in order; an unnamed parameter of a definition, an
+unlabeled block and an instruction with a result but no name (every instruction but `store` and
+a `call` of type `void`) take the next number, and a numbered one moves the counter past its
+number. A number below the counter is refused, as LLVM's parser refuses it ("expected to be
+numbered '%n' or greater"), so no number is given twice. A number is read by its value (`%00` is
+`%0`, the lexer's `Lexer.numName`). The names the parser gives are recorded with the tokens the
+text leaves out (`St.implicit`): `%n =` before an unnamed result's instruction, `%n` after an
+unnamed parameter's attributes, `n:` before an unlabeled block. `parseTokens` returns the text's
+tokens with those put in, the one normalization of the fidelity check (`printDiff`): the printer
+prints every name, so a printed module has exactly those tokens.
 Local names are interned: each function's names, in the order the parser meets them, form its
 table `Func.names`, and a local is its index there; a local name outside a function is refused,
 and so is one in an aggregate constant or a constant expression.
@@ -52,6 +60,9 @@ structure St where
   index : Std.HashMap String Nat := {}
   /-- Whether the parser is inside a function body. -/
   inFn : Bool := false
+  /-- The names the parser gave to unnamed values and blocks, in order, each as the position of
+  the token it is put before and the tokens the text leaves out there (`defineNext`). -/
+  implicit : Array (Nat × List Tok) := #[]
 
 /-- The parser monad. -/
 abbrev P := StateT St (Except String)
@@ -68,10 +79,12 @@ private def peek : P Tok := peekAt 0
 
 private def bump : P Unit := modify fun s => { s with pos := s.pos + 1 }
 
-private def fail {α : Type} (msg : String) : P α := do
-  let s ← get
-  let line := (s.toks[s.pos]?.map (·.line)).getD 0
+/-- Fail with `msg` at the line of the token at position `pos`. -/
+private def failAt {α : Type} (pos : Nat) (msg : String) : P α := do
+  let line := ((← get).toks[pos]?.map (·.line)).getD 0
   throw s!"line {line}: {msg}"
+
+private def fail {α : Type} (msg : String) : P α := do failAt (← get).pos msg
 
 private def unsupported {α : Type} (what : String) : P α := do
   fail s!"unsupported {what} '{(← peek).show}'"
@@ -93,13 +106,17 @@ private def fits (t : Ty) (v : Value) : P Value := do
   unless litFits t v do fail "unsupported f0x float literal with another size than its type"
   return v
 
-/-- The indices `idx`, refused unless they index every struct of source type `src` by an `i32`
-constant below its field count (`gepStructOk`). -/
+/-- The indices `idx`, refused where `gepStop` stops their walk from source type `src`: at a
+struct whose index is no `i32` constant below its field count, or vector of one such constant, and
+at a type that is no array, vector or struct, which LangRef's "getelementptr" never indexes into.
+The instruction and the constant expression both read their indices here. -/
 private def gepIdx (src : Ty) (idx : List TValue) : P (List TValue) := do
-  unless gepStructOk src idx do
+  match gepStop src idx with
+  | none => return idx
+  | some (.struct _) =>
     fail "unsupported getelementptr struct index other than an i32 constant below the struct's \
-      field count"
-  return idx
+      field count (or a vector of one such constant)"
+  | some _ => fail "getelementptr index into a type that is no array, vector or struct"
 
 private def expectP (c : Char) : P Unit := do
   if (← peek) == .punct c then bump else fail s!"expected '{c}', found '{(← peek).show}'"
@@ -186,11 +203,23 @@ private def sepBy {α : Type} (close : Char) (p : P α) : P (List α) := do
   let x ← p
   return x :: (← commaMany (fun _ => true) p)
 
-/-- Record a defined name: a numeric name moves LLVM's unnamed-value counter past it. Returns
-its index. -/
-private def define (n : String) : P Nat := do
-  if let some k := n.toNat? then modify fun s => { s with next := k + 1 }
+/-- Record a defined name, written at the token at position `pos`: a numeric name moves LLVM's
+unnamed-value counter past it, and one below the counter is refused at that token's line (LLVM:
+"expected to be numbered '%n' or greater"). Returns its index. -/
+private def define (n : String) (pos : Nat) : P Nat := do
+  if let some k := n.toNat? then
+    let nx := (← get).next
+    if k < nx then failAt pos s!"'%{k}' expected to be numbered '%{nx}' or greater"
+    modify fun s => { s with next := k + 1 }
   intern n
+
+/-- A name for the next unnamed parameter, block or result: the counter's number `n`, defined, and
+recorded in `St.implicit` with the tokens `form n` that would write it, put before the token at
+position `pos`. -/
+private def defineNext (pos : Nat) (form : Nat → List Tok) : P Nat := do
+  let n := (← get).next
+  modify fun s => { s with implicit := s.implicit.push (pos, form n) }
+  define (toString n) pos
 
 /-! ## Types -/
 
@@ -325,10 +354,16 @@ private partial def kwPath : P (List String) := do
   | _ => unsupported "attribute argument"
 
 /-- One attribute, or `none` if the next token does not start one. A keyword that is neither a
-known attribute nor the start of a type is refused. -/
+known attribute nor the start of a type is refused. A string attribute is `"k"="v"`, or a string
+alone (LangRef, "Function Attributes": "Function attributes are simple keywords or strings that
+follow the specified type", with the example `define void @f() "no-sse" { ... }`; "Parameter
+Attributes" likewise), such as `"nvvm.grid_constant"` on a kernel's `byval` parameter, kept as
+`.str k ""`; the printer prints that as `"k"` alone, so the fidelity check (`printDiff`) refuses
+the spelling `"k"=""`. The semantics gives no string parameter attribute a meaning: `Func.check`
+refuses one as an unsupported parameter attribute. -/
 def attr? : P (Option Attr) := do
   match ← peek with
-  | .str k => bump; expectP '='; return some (.str k (← str))
+  | .str k => bump; return some (.str k (← if ← acceptP '=' then str else pure ""))
   | .kw "align" => bump; return some (.int "align" (← alignment "an align attribute"))
   | .kw "range" =>
     bump; expectP '('; let t ← ty; let lo ← int; expectP ','; let hi ← int; expectP ')'
@@ -414,7 +449,14 @@ private def isNat : Tok → Bool
   | .int (.ofNat _) => true
   | _ => false
 
-private def idxList : P (List Nat) := commaMany isNat nat
+/-- The indices of `extractvalue` and `insertvalue`: at least one, as LangRef's syntax
+`<idx>{, <idx>}*` requires. With none the instruction would be the identity or a replacement of
+its operand, which LLVM refuses; refused here, the one place both instructions read them, at the
+line of the operand's last token. -/
+private def idxList : P (List Nat) := do
+  let is ← commaMany isNat nat
+  if is.isEmpty then failAt ((← get).pos - 1) "an extractvalue or insertvalue with no index"
+  return is
 
 private def label : P Nat := do expectKw "label"; loc
 
@@ -535,6 +577,13 @@ partial def terminator (op : String) : P Term := do
 
 private def isTerm (k : String) : Bool := k ∈ ["ret", "br", "switch", "unreachable"]
 
+/-- Whether an instruction has a result: every one but `store` and a `call` of type `void`
+(LangRef: such an instruction, unnamed, takes the next number). -/
+private def hasResult : Inst → Bool
+  | .store .. => false
+  | .call _ .void _ _ => false
+  | _ => true
+
 /-- A basic block with label `lbl`. -/
 partial def block (lbl : Nat) : P Block := do
   let rec /-- The rest of the block after the statements `acc`: more statements, then its
@@ -542,30 +591,39 @@ partial def block (lbl : Nat) : P Block := do
     go (acc : Array Stmt) : P Block := do
     match ← peek with
     | .loc r =>
+      let pos := (← get).pos
       bump; expectP '='
       match ← peek with
       | .kw op =>
         bump
         if isTerm op then fail s!"terminator '{op}' cannot have a result"
         let i ← inst op; let md ← attachments
-        go (acc.push { res := some (← define r), inst := i, md })
+        go (acc.push { res := some (← define r pos), inst := i, md })
       | _ => unsupported "instruction"
     | .kw op =>
+      let pos := (← get).pos
       bump
       if isTerm op then
         let t ← terminator op
         unless (← attachments).isEmpty do unsupported "metadata attachment on a terminator"
         return { label := lbl, stmts := acc, term := t }
       let i ← inst op; let md ← attachments
-      go (acc.push { res := none, inst := i, md })
+      let res ← if hasResult i then
+          some <$> defineNext pos (fun n => [.loc (toString n), .punct '='])
+        else pure none
+      go (acc.push { res, inst := i, md })
     | _ => unsupported "instruction"
   go #[]
 
-/-- A block label `n:` or `name:` if one comes next. -/
+/-- A block label `n:` (read by its value, `Lexer.numName`) or `name:` if one comes next (the
+lexer admits a colon only right after a name character, so `0 :` never reaches here, and reads
+`-0:` as the bare word `-0`, a named label). -/
 private def label? : P (Option String) := do
   if (← peekAt 1) == .punct ':' then
     match ← peek with
-    | .int (.ofNat n) => bump; bump; return some (toString n)
+    | .int (.ofNat n) => match Lexer.numName n with
+      | .ok l => bump; bump; return some l
+      | .error e => fail e
     | .kw k => bump; bump; return some k
     | _ => return none
   return none
@@ -585,13 +643,13 @@ private partial def kwsIn (ks : List String) : P (List String) := do
   | .kw k => if k ∈ ks then bump; return k :: (← kwsIn ks) else return []
   | _ => return []
 
-/-- A parameter: type, attributes and name, if written. -/
-private def param : P (Ty × List Attr × Option String) := do
+/-- A parameter: type, attributes and name, if written, else the position after its attributes. -/
+private def param : P (Ty × List Attr × (String ⊕ Nat)) := do
   let t ← ty
   let as ← attrs
   match ← peek with
-  | .loc n => bump; return (t, as, some n)
-  | _ => return (t, as, none)
+  | .loc n => bump; return (t, as, .inl n)
+  | _ => return (t, as, .inr (← get).pos)
 
 /-- A function header after `define` or `declare`: `linkage cconv retattrs T @f(params) #n`. -/
 private def header (isDef : Bool) : P Func := do
@@ -608,7 +666,12 @@ private def header (isDef : Bool) : P Func := do
   expectP ')'
   -- name unnamed parameters of a definition as LLVM does, and advance the counter
   let ps ← ps.mapM fun (t, as, x) => do
-    let x ← if isDef then some <$> define (x.getD (toString (← get).next)) else x.mapM intern
+    let pos := (← get).pos
+    let x ← match isDef, x with
+      | true, .inl n => some <$> define n pos
+      | true, .inr at_ => some <$> defineNext at_ fun n => [.loc (toString n)]
+      | false, .inl n => some <$> intern n
+      | false, .inr _ => pure none
     pure { ty := t, attrs := as, name := x }
   let g ← match ← peek with
     | .attrRef k => do bump; pure (some k)
@@ -628,11 +691,10 @@ private partial def definition : P Func := do
   expectP '{'
   let rec blocks (acc : Array Block) : P (Array Block) := do
     if ← acceptP '}' then return acc
+    let pos := (← get).pos
     let l ← match ← label? with
-      | some l => define l
-      | none =>
-        if acc.isEmpty then do define (toString (← get).next)
-        else fail "expected a block label"
+      | some l => define l pos
+      | none => defineNext pos fun n => [.int n, .punct ':']
     blocks (acc.push (← block l))
   let bs ← blocks #[]
   if bs.isEmpty then fail "function definition without blocks"
@@ -718,12 +780,34 @@ def Module.twice (m : Module) : Option String :=
     f.blocks.toList.flatMap fun b => b.label :: b.stmts.toList.filterMap (·.res))).map
       fun i => s!"%{f.names.getD i ""} in @{f.name}"
 
-/-- Parse a module from its text. Errors name the refused construct and its line. -/
-def parse (s : ByteArray) : Except String Module := do
+/-- The tokens `toks` with the tokens of `ins` put in, each list before the token at its position
+(in the order of `ins`, by position), at that token's line. -/
+def splice (toks : Array Token) (ins : Array (Nat × List Tok)) : Array Token := Id.run do
+  let mut out : Array Token := #[]
+  let mut k := 0
+  for (t, i) in toks.zipIdx do
+    while h : k < ins.size do
+      if ins[k].1 == i then
+        out := ins[k].2.foldl (fun o x => o.push ⟨x, t.line⟩) out
+        k := k + 1
+      else break
+    out := out.push t
+  return out
+
+/-- Parse a module from its text, with the text's tokens normalized: the tokens of the names the
+parser gives to unnamed parameters, blocks and results put in where LLVM's printer writes them
+(`St.implicit`, `splice`). That is the only change to the tokens: a numbered name is already the
+lexer's token by value (`Lexer.numName`), and a signed one (`%-0`, `-0:`) the lexer refuses.
+Errors name the refused construct and its line. -/
+def parseTokens (s : ByteArray) : Except String (Module × Array Token) := do
   let toks ← lex s
   let (m, st) ← Parser.top.run { toks }
   if st.pos + 1 != toks.size then throw "trailing tokens"
   if let some n := m.twice then throw s!"'{n}' defined twice"
-  return m
+  return (m, splice toks st.implicit)
+
+/-- Parse a module from its text (`parseTokens`). Errors name the refused construct and its
+line. -/
+def parse (s : ByteArray) : Except String Module := (·.1) <$> parseTokens s
 
 end MojoProof.LLVM

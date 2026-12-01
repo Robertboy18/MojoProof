@@ -1485,7 +1485,7 @@ block of the witnessed run's memory `m` (closed) at a positive length inside it:
 `(m.blocks out).any (fun x => x.live && 0 < l.stored (.fp ft) && cell k + l.stored (.fp ft) ≤
 x.size) = true` is decided true (`decidesTrue`). A run keeps its launch's blocks, their sizes and
 their liveness (only an `alloca`'s block, which no launch block is, changes liveness, by its
-lifetime markers, MojoProof/Sem/Thread.lean:183), so the check on `m` is the check on the
+lifetime markers, MojoProof/Sem/Thread.lean:186), so the check on `m` is the check on the
 observed final blocks. A read of no block, of a dead block, of length 0 or past the block's end
 gets no credit, whatever equation it meets. -/
 def readLive (m w : Expr) : Meta.MetaM Bool := do

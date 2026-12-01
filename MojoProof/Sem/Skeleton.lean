@@ -1370,6 +1370,22 @@ theorem ofBitList_skel (l : Layout) (t : Ty) {bs₁ bs₂ : List (Option Bool)}
     exact List.forall₂_same.2 fun i _ => scalar _ (by simp only [List.map_take, List.map_drop, h])
   | _ => exact scalar _ h
 
+/-- For every two related values, `Val.lane0` gives related results: one fault, or related
+values. -/
+theorem Val.lane0_skel {x₁ x₂ : Val} (hx : x₁.Skel x₂) :
+    Except.Rel Val.Skel x₁.lane0 x₂.lane0 := by
+  cases x₁ with
+  | vec xs =>
+    obtain ⟨ys, rfl, h⟩ := Val.skel_vec.1 hx
+    rcases h with _ | ⟨h1, _ | ⟨_, _⟩⟩
+    · exact .error _
+    · exact .ok h1
+    · exact .error _
+  | _ =>
+    have h := hx
+    rcases x₂ with _ | _ | _ | _ | _ | _ <;> simp only [Val.Skel, Val.erase, reduceCtorEq] at h
+    first | exact .error _ | exact .ok hx
+
 /-- For every layout and two types, `bitcast` on related values gives related results: one fault,
 or values related by `Val.Skel` (the `bitcast` row of `Op.total_skel`, for all types, not only
 data types). -/
@@ -1378,6 +1394,11 @@ theorem bitcast_skel (l : Layout) (s t : Ty) {x₁ x₂ : Val} (hx : x₁.Skel x
   unfold bitcast
   split
   · exact .ok hx
+  · split_ifs
+    · exact .ok hx
+    · exact .error _
+  · exact .ok (Val.skel_vec.2 ⟨_, rfl, .cons hx .nil⟩)
+  · exact Val.lane0_skel hx
   · refine (toBitList_skel l s hx).bind fun bs₁ bs₂ h => ?_
     have hl : bs₁.length = bs₂.length := by simpa using congrArg List.length h
     simp only [hl]

@@ -42,10 +42,13 @@ blocks' addresses and sizes after an `alloca` (`SNode.icmpAfter`, `SNode.castAft
   the aggregate or vector an `insertvalue` or `insertelement` starts from), `insertvalue`
   (`SNode.insert`), `extractelement` and `insertelement` (`SNode.eltAt`, `SNode.insEltAt`), and
   the calls of an intrinsic whose value its arguments alone give (`SNode.callAt`,
-  `Intrinsic.argsOnly`: `llvm.vector.reduce.and`, `llvm.vector.extract`, `llvm.stepvector`),
-  whose value is `intrinsic`'s on its operands' values (`argsOnlyVal`). A
-  node whose instruction has a type the node does not hold (a `getelementptr`'s source type, a
-  `load`'s type, a call's declaration, a cast's types, a constant's type, a vector type) or a name
+  `Intrinsic.argsOnly`: `llvm.vector.reduce.and`, `llvm.vector.extract`, `llvm.stepvector`,
+  `llvm.ctlz`, `llvm.cttz`, `llvm.trap`), whose value is `intrinsic`'s on its operands' values
+  (`argsOnlyVal`; `llvm.trap` has none, its outcome is the abort), and an operand's value
+  with no `fmul contract` operands (`SNode.arg`, for a called function's formal parameters and
+  result; no summary has one yet). A node whose instruction has a type the node does not hold
+  (a `getelementptr`'s source type, a `load`'s type, a call's declaration, a cast's types, a
+  constant's type, a vector type) or a name
   (a global's) names the statement by its block label and position, and its value reads the type
   or the name there.
 * `SNode.eval`, `SVal.eval`, `vals`: the value of a node given the values of the nodes before it,
@@ -218,8 +221,14 @@ inductive SNode where
   give (`Intrinsic.argsOnly`), with one operand per argument: `some x`, the operand `x`; `none`,
   the argument's own constant, whose value the layout alone gives (`Value.closedLit`, evaluated
   in `Valuation.scope0`). Its value is `intrinsic`'s on the operands' values (`argsOnlyVal`),
-  with the semantics' `nocreateundeforpoison` test. -/
+  with the semantics' `nocreateundeforpoison` test; a call of `llvm.trap` has none (the abort),
+  so its node's obligation holds at no valuation. -/
   | callAt (lbl pc : Nat) (xs : List (Option SVal))
+  /-- The value of operand `x`, with no `fmul contract` operands (`SNode.factors`): a formal
+  parameter of a called function with blocks, at its argument's operand, or the call's result, at
+  the `ret` operand's (`exec` sets the result register with no record). It names no statement.
+  No summary of the block checker has one yet: it refuses the call of a function with blocks. -/
+  | arg (x : SVal)
   deriving DecidableEq, Repr, Inhabited
 
 /-- The operand terms of node `nd` when it is an `fmul contract` (an `fbin` or `fbinP` node with
@@ -547,6 +556,7 @@ def SNode.eval (V : Valuation) (vs : List (Except Fault Val)) : SNode → Except
       bif md.any (·.1 == "noundef") && !v.defined then throw (.ub "noundef load not defined")
       else pure v
     | _ => throw (.unsupported "symbolic load at no load")
+  | .arg x => x.eval V vs
   | nd => nd.evalMore V vs
 
 section scan
@@ -700,11 +710,12 @@ theorem bitcast_bits (l : Layout) {s t : Ty} {w : Nat} (hs : l.scalarBits s = w)
   cases t <;> simp only [Ty.scalar, Bool.false_eq_true] at ht
   all_goals
     unfold bitcast
-    split
-    · rfl
-    · simp only [hb, bind, Except.bind, List.length_map, List.length_range, hw, ite_true, ofBitList,
-        hv]
-      rfl
+    split <;> first
+      | rfl
+      | contradiction
+      | (simp only [hb, bind, Except.bind, List.length_map, List.length_range, hw, ite_true,
+          ofBitList, hv]
+         rfl)
 
 /-- **A same-width scalar `bitcast` node keeps its operand's word**: for every valuation `V`, node
 values `vs`, step offset `n` and operand `a` whose value is a `w`-bit word `u`, if the statement

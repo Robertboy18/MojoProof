@@ -862,7 +862,7 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
         -- an operand's `fmul contract` operands are its entry's: an entry register's, or the
         -- values of its node's `fmul contract` operand terms
         have hp : ∀ {t : Ty} {a : Value} {x : SVal}, σ.op t a = some x →
-            valProd fi a = x.prodsWith V (vals V σ.nodes) (x.factors σ.nodes) := by
+            fi.prodOf a = x.prodsWith V (vals V σ.nodes) (x.factors σ.nodes) := by
           intro t a x h
           unfold SState.op at h
           split at h
@@ -989,13 +989,18 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
         cases h
         exact SState.callAt_sound hR hst hmd hi hxs hO hN
     · cases h
-  · -- select, not one `selectBad` refuses
+  · -- select, not one `selectBad` refuses; at a floating-point type, on arms with no `fmul
+    -- contract` operands (`SState.noProd`, `SState.prodOf_none`), so `exec` gives the result none
+    -- (`selectProd_none`), as the node's `regProdIn` does; at another type `selectProd` gives none
     rename_i fm ct cv w a tb b hi
     split at h
     · cases h
     obtain ⟨x, hx, h⟩ := Option.bind_eq_some_iff.1 h
     obtain ⟨y, hy, h⟩ := Option.bind_eq_some_iff.1 h
     obtain ⟨z, hz, h⟩ := Option.bind_eq_some_iff.1 h
+    split at h
+    · cases h
+    rename_i hnp
     cases h
     obtain ⟨v, hv⟩ := hO (.ok _) (List.Mem.head _)
     obtain ⟨hv', hus⟩ := SState.node_ok hN hv
@@ -1003,9 +1008,15 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
     obtain ⟨u, hu, hv'⟩ := Except.bind_eq_ok.1 hv'
     obtain ⟨u', hu', hv'⟩ := Except.bind_eq_ok.1 hv'
     obtain ⟨u'', hu'', hv'⟩ := Except.bind_eq_ok.1 hv'
-    exact ⟨_, _, exec_select hmd hi (SState.op_eval hR rfl hx (lift hx hus hu))
+    have hp : selectProd w u (fi.prodOf a) (fi.prodOf b) = none := by
+      cases hfl : w.floating
+      · exact selectProd_of_floating hfl _ _ _
+      · simp only [hfl, Bool.true_and, Bool.not_eq_true', Bool.not_eq_false,
+          Bool.and_eq_true] at hnp
+        rw [SState.prodOf_none hR hy hnp.1, SState.prodOf_none hR hz hnp.2, selectProd_none]
+    exact ⟨_, _, exec_select_none hmd hi (SState.op_eval hR rfl hx (lift hx hus hu))
       (SState.op_eval hR rfl hy (lift hy hus hu')) (SState.op_eval hR rfl hz (lift hz hus hu''))
-      hv', hR.def st.res hv, rfl, SState.def_ptrs⟩
+      hv' hp, hR.def st.res hv, rfl, SState.def_ptrs⟩
   · -- a call of a scalar integer maximum or minimum on two operands `SState.op` takes
     rename_i fm ty g ta a tb b hi
     split at h
@@ -1045,10 +1056,10 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
         rw [SState.lifeAt, ite_eq_left (by rw [hmd]; rfl), hi] at hw
         dsimp only at hw
         split at hw
-        · rename_i fn start' hfn hg
+        · rename_i start' hdecl
+          obtain ⟨fn, hfn, hg, hfm, hd, hl, hpa, has, hck⟩ := lifeDecl_some hdecl
           split at hw
-          · rename_i hc
-            split at hw
+          · split at hw
             · rename_i x' hxs
               simp only [Option.some.injEq, Prod.mk.injEq] at hw
               obtain ⟨h1, h2⟩ := hw
@@ -1062,8 +1073,6 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
                     Option.bind_eq_some_iff, Option.some.injEq] at hxs
                   obtain ⟨_, _, _, ⟨_, _, _, _, rfl⟩, hc'⟩ := hxs
                   simp at hc'
-              simp only [Bool.and_eq_true] at hc
-              obtain ⟨⟨⟨⟨⟨⟨hfm, hd⟩, hl⟩, hpa⟩, has⟩, hck⟩, -⟩ := hc
               have hst' := stmt_inst hst hi
               obtain ⟨mf, hmf⟩ := hM
               obtain ⟨m₀, h₀, he⟩ := SEff.run_snoc (es := σ.effs) (e := .live lbl fi.pc x start)
@@ -1117,29 +1126,27 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
         -- (`exec_lifetime`), so no node and no effect; the frame keeps its registers
         rename_i hno
         cases h
-        simp only [SState.lifeNoop, hmd, hi, Except.isOk, Except.toBool, Bool.true_and] at hno
-        split at hno
-        · rename_i fn start hfn hg
-          simp only [Bool.and_eq_true] at hno
-          obtain ⟨⟨⟨⟨⟨⟨hfm, hd⟩, hl⟩, hpa⟩, has⟩, hck⟩, hpo⟩ := hno
-          obtain ⟨as, rfl⟩ := poisonArg_eq hpo
-          have hv : [((TValue.mk (.ptr 0) .poison), as)].mapM
-              (fun b => evalTV (V.ctx.scope mi fi (V.k + n)) b.1) = .ok [.poison] := by
-            simp only [List.mapM_cons, List.mapM_nil, evalTV, evalV, fill, bind, Except.bind,
-              pure, Except.pure]
-          have hr : intrinsic V.ctx (V.ctx.scope mi fi (V.k + n)) {} (.lifetime start) [.poison] =
-              .ok (some (none, mi)) := by
-            simp only [intrinsic, Ctx.scope]
-            rfl
-          have hex := exec_lifetime (k := V.k + n) (f := fi) hmd hi hfn hg hfm hd
-            (beq_iff_eq.1 hl) hpa has (isOk_unit hck) hv hr
-          have hset : fi.set st.res none none = fi := by cases st.res <;> rfl
-          rw [hset] at hex
-          refine ⟨_, _, hex, hR.frame rfl rfl rfl rfl rfl rfl, rfl, fun j l pc' p' hj hn => ?_,
-            fun l pc' v' p' hm => ?_⟩
-          · simp only [List.getElem?_eq_none hj, reduceCtorEq] at hn
-          · simp at hm
-        · cases hno
+        simp only [SState.lifeNoop, hmd, hi, Except.isOk, Except.toBool, Bool.true_and,
+          Bool.and_eq_true, Option.isSome_iff_exists] at hno
+        obtain ⟨⟨start, hdecl⟩, hpo⟩ := hno
+        obtain ⟨fn, hfn, hg, hfm, hd, hl, hpa, has, hck⟩ := lifeDecl_some hdecl
+        obtain ⟨as, rfl⟩ := poisonArg_eq hpo
+        have hv : [((TValue.mk (.ptr 0) .poison), as)].mapM
+            (fun b => evalTV (V.ctx.scope mi fi (V.k + n)) b.1) = .ok [.poison] := by
+          simp only [List.mapM_cons, List.mapM_nil, evalTV, evalV, fill, bind, Except.bind,
+            pure, Except.pure]
+        have hr : intrinsic V.ctx (V.ctx.scope mi fi (V.k + n)) {} (.lifetime start) [.poison] =
+            .ok (some (none, mi)) := by
+          simp only [intrinsic, Ctx.scope]
+          rfl
+        have hex := exec_lifetime (k := V.k + n) (f := fi) hmd hi hfn hg hfm hd
+          (beq_iff_eq.1 hl) hpa has (isOk_unit hck) hv hr
+        have hset : fi.set st.res none none = fi := by cases st.res <;> rfl
+        rw [hset] at hex
+        refine ⟨_, _, hex, hR.frame rfl rfl rfl rfl rfl rfl, rfl, fun j l pc' p' hj hn => ?_,
+          fun l pc' v' p' hm => ?_⟩
+        · simp only [List.getElem?_eq_none hj, reduceCtorEq] at hn
+        · simp at hm
       · obtain ⟨xs, hxs, h⟩ := Option.bind_eq_some_iff.1 h
         cases h
         exact SState.callAt_sound hR hst hmd hi hxs hO hN

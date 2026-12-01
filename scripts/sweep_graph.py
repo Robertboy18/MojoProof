@@ -1,0 +1,967 @@
+#!/usr/bin/env python3
+"""The launch reading and the call graph of the sweep (scripts/safe_sweep.py, which imports every
+name of this module, its steps and its self-test reading them there): the functions a Mojo file
+defines (`local_defs`, and as the graph's nodes `file_defs`, with the scope rule of
+`line_depths`, `line_indents` and `scope_end`), the names each function's scopes bind (`def_scopes`,
+`scope_names`, `bound_names`), the launches a file writes and the name each launches
+(`launch_sites`, `launch_target` through `alias_at`, `body_launches`, `file_launches`), the
+static call graph over the test files and the library (`Graph`), the universe functions a test
+file reaches through it (`reached`, read back from order.tsv by `parse_reached`) and the compile
+order of the `order` step (`order`)."""
+import bisect
+import collections
+import pathlib
+import posixpath
+import re
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import kernel_universe  # noqa: E402  (read only: its launch scanner)
+
+
+def local_defs(text: str) -> set[str]:
+    """The names of the functions a Mojo file defines itself (`kernel_universe.DEF`, outside
+    comments and strings)."""
+    lines = kernel_universe.mojo_code(text).split('\n')
+    return {m.group(1) for line in lines if (m := kernel_universe.DEF.match(line))}
+
+
+def launch_sites(code: str) -> list[tuple[int, str]]:
+    """The launches in `code` (`kernel_universe.mojo_code`'s text, comments and strings blanked):
+    the offset of each `enqueue_function[` form and the name it launches as written (dotted),
+    `kernel_universe.LAUNCH` over the whole text, so the name may be on a later line than the
+    bracket, except a definition of a method named `enqueue_function` (`def` or `fn` before it on
+    its line): `kernel_universe.launches`'s rule, and the one scanner of the call graph's
+    launches (`body_launches`, a function's body) and of `order`'s (`file_launches`)."""
+    out = []
+    for m in kernel_universe.LAUNCH.finditer(code):
+        if not re.search(r'\b(?:def|fn)\s+$', code[code.rfind('\n', 0, m.start()) + 1:m.start()]):
+            out.append((m.start(), m.group(1)))
+    return out
+
+
+LIB = 'max/kernels/src'
+TYPE = re.compile(r'^\s*(?:@[A-Za-z_][\w.]*(?:\[[^\]]*\]|\([^)]*\))?\s*)*(?:struct|trait)\s+'
+                  r'([A-Za-z_]\w*)')
+TICKED = re.compile(r"`[^`\n]*`")
+FROM = re.compile(r'^\s*from\s+([\w.]+)\s+import\s+(\([^)]*\)|[^\n]*)', re.M)
+WHOLE = re.compile(r'^\s*import\s+([\w.]+)(?:\s+as\s+(\w+))?', re.M)
+CALL = re.compile(r'(?<![\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)[^\S\n]*[\[(]')
+UNRESOLVED = ['method', 'outside', 'overloaded', 'local', 'other']
+
+
+def sig_end(lines: list[str], i: int) -> int:
+    """The last line of the signature of the `def` or `fn` at line `i` of `mojo_code`'s lines: the
+    first line from `i` on where the brackets opened from `i` on are closed and that ends in `:`
+    (the file's last line when none does)."""
+    depth = 0
+    for j in range(i, len(lines)):
+        depth += sum(lines[j].count(c) for c in '([{') - sum(lines[j].count(c) for c in ')]}')
+        if depth <= 0 and lines[j].rstrip().endswith(':'):
+            return j
+    return len(lines) - 1
+
+
+def line_depths(text: str) -> list[int]:
+    """The count of brackets open where each line of `text` begins (`(`, `[` and `{` opened on
+    earlier lines and not yet closed, never below 0), counted in `mojo_code`'s lines with each
+    backquoted name's contents, such as an MLIR attribute's `#`, blanked first: a line of depth
+    above 0 continues the line that opened them, whatever it holds (a comment or nothing)."""
+    ticked = kernel_universe.mojo_code(TICKED.sub(lambda m: ' ' * len(m.group()), text))
+    out, depth = [], 0
+    for t in ticked.split('\n'):
+        out.append(depth)
+        depth = max(0, depth + sum(t.count(c) for c in '([{') - sum(t.count(c) for c in ')]}'))
+    return out
+
+
+def line_indents(text: str) -> list[int | None]:
+    """The indent of each line of `text` (in `mojo_code`'s lines) that can open or close a scope,
+    None for the others: a blank line, and a line that begins inside brackets opened on an
+    earlier line (`line_depths` above 0: a signature's `) raises:`, a struct header's
+    `](Trait):`, an argument list's or a multiline expression's closing `)`), which continues
+    that line, whatever its indent. The one scope rule of `file_defs` and `def_scopes`
+    (`scope_end`)."""
+    lines = kernel_universe.mojo_code(text).split('\n')
+    return [len(l) - len(l.lstrip()) if l.strip() and d == 0 else None
+            for l, d in zip(lines, line_depths(text))]
+
+
+def scope_end(ind: list[int | None], i: int, start: int, stop: int) -> int:
+    """The end (exclusive) of the scope opened at line `i` whose body starts at line `start`: the
+    first line from `start` before `stop` that `line_indents` (`ind`) gives an indent no deeper
+    than line `i`'s, else `stop`."""
+    return next((m for m in range(start, stop) if ind[m] is not None and ind[m] <= ind[i]), stop)
+
+
+def file_defs(text: str) -> list[tuple[str, int, int, int]]:
+    """The functions a Mojo file defines, as nodes of the call graph: (name, the `def` line, the
+    signature's last line (`sig_end`), end line) (0-based, end exclusive) for each `def` or `fn`
+    at the top level (`f`) or directly in a `struct` or `trait` (`S.f`, `TYPE`), its body being
+    the rest of the signature's last line after its last `:` and the lines after it indented deeper
+    than the `def` (the lines of a function nested in it among them: a nested function is no node of
+    this list but the graph's `<function>/<name>`, its body its own, `Graph.out`), in `mojo_code`'s
+    lines; a name defined twice at one place (an overload) is listed twice. A line that continues an
+    earlier one (`line_indents`) opens no scope and closes none (`scope_end`)."""
+    lines = kernel_universe.mojo_code(text).split('\n')
+    ind = line_indents(text)
+    out, scope = [], []          # scope: (indent, struct name or None for a function)
+    for i, line in enumerate(lines):
+        if ind[i] is None:
+            continue
+        while scope and scope[-1][0] >= ind[i]:
+            scope.pop()
+        if (m := TYPE.match(line)) and all(s is not None for _, s in scope):
+            scope.append((ind[i], m.group(1)))
+        elif (m := kernel_universe.DEF.match(line)):
+            if all(s is not None for _, s in scope):
+                j = sig_end(lines, i)
+                q = '.'.join([s for _, s in scope] + [m.group(1)])
+                out.append((q, i, j, scope_end(ind, i, j + 1, len(lines))))
+            scope.append((ind[i], None))
+    return out
+
+
+def file_types(lines: list[str], ind: list[int | None]) -> list[tuple[str, int, int, int]]:
+    """The types a Mojo file defines, each `struct` or `trait` (`TYPE`) at any depth: (name, its
+    line, its header's last line (`sig_end`), the end of its body, `scope_end`) (0-based, end
+    exclusive), in `mojo_code`'s lines `lines`, `ind` their `line_indents`: the type scopes of
+    `launch_target`, by the scope rule of `file_defs`."""
+    out = []
+    for i, line in enumerate(lines):
+        if ind[i] is not None and (m := TYPE.match(line)):
+            j = sig_end(lines, i)
+            out.append((m.group(1), i, j, scope_end(ind, i, j + 1, len(lines))))
+    return out
+
+
+PARAMETRIC = re.compile(r'^\s*(?:comptime|alias)\s+([A-Za-z_]\w*)\s*\[')
+NAME = re.compile(r'[A-Za-z_][\w.]*')
+
+
+def bracket_end(code: list[str], j: int, c: int) -> tuple[int, int] | None:
+    """Where the bracket at column `c` of line `j` of `mojo_code` lines `code` is closed: (the
+    line, the column after the bracket that closes it), on that line or a later one; None if
+    none does."""
+    depth = 0
+    for j in range(j, len(code)):
+        for c in range(c, len(code[j])):
+            depth += (code[j][c] in '([{') - (code[j][c] in ')]}')
+            if depth == 0:
+                return j, c + 1
+        c = 0
+    return None
+
+
+def alias_at(code: list[str], l: int) -> tuple[str, str, set[str]] | None:
+    """The alias on line `l` of a file's `mojo_code` lines `code`, as (its name, the name it is
+    bound to, the names its parameter list binds): a `comptime`, `alias` or `var` of a name
+    (`kernel_universe.ALIAS`, no parameters), or a parametric alias, `comptime name[...] =
+    target` (`PARAMETRIC`), its parameter list from line `l` to the `]` that closes it
+    (`bracket_end`; its names by `params`), then `=` and the target on the line of that `]`; else
+    None. The name bound to is the target's dotted name, then, for each `[...]` after it (on its
+    lines) that a `.` and a name follow, `.` and that name: `S[...].run[` is bound to `S.run`."""
+    formals: set[str] = set()
+    if (a := kernel_universe.ALIAS.match(code[l])):
+        name, j, c = a.group(1), l, a.start(2)
+    elif ((p := PARAMETRIC.match(code[l])) and (e := bracket_end(code, l, p.end() - 1))
+          and (t := re.compile(r'\s*=\s*').match(code[e[0]], e[1]))
+          and NAME.match(code[e[0]], t.end())):
+        name, (j, _), c = p.group(1), e, t.end()
+        part = code[l:e[0] + 1]
+        part[-1] = part[-1][:e[1]]
+        part[0] = part[0][p.end() - 1:]
+        formals = params(name + '\n'.join(part))
+    else:
+        return None
+    to = ''
+    while (m := NAME.match(code[j], c)):
+        to += m.group(0)
+        if not code[j].startswith('[', m.end()) or not (e := bracket_end(code, j, m.end())) or (
+                not re.compile(r'\.(?=[A-Za-z_])').match(code[e[0]], e[1])):
+            break
+        (j, c), to = (e[0], e[1] + 1), to + '.'
+    return name, to, formals
+
+
+def members(code: list[str], scopes: set[tuple[int, int]], types: list[tuple[str, int, int, int]],
+            t: tuple[str, int, int, int]) -> dict[str, int]:
+    """The members of the type `t` (`file_types`' row) that `launch_target` follows: name -> the
+    line of each `comptime`, `alias` or `var` of it (`alias_at`) in the type's body
+    outside its methods and the functions in them (the lines of `scopes`) and outside the types
+    in it, the last such line of a name."""
+    _, i, j, e = t
+    return {a[0]: l for l in range(j + 1, e)
+            if not any(x <= l < z for x, z in scopes)
+            and not any(i < y and z <= e and y < l < z for _, y, _, z in types if (y, z) != (i, e))
+            and (a := alias_at(code, l))}
+
+
+def params(sig: str) -> set[str]:
+    """The names a signature binds (`sig`: its text from the function's name on): the name of each
+    item of its parameter and argument lists (`[...]`, `(...)`) before the first `:` or `-` (of
+    `->`) outside brackets, an item's name being the last name before its first `:` or `=` (so
+    after `mut`, `owned`, `out`, `ref [o]`, `*`, `**`), the text inside nested brackets skipped;
+    an item with no name (`//`, `*`) binds none."""
+    names, depth, item = set(), 0, []
+    for ch in sig:
+        if depth == 0 and ch in ':-':
+            break
+        if ch in '([{':
+            depth += 1
+            if depth == 1:
+                continue
+        elif ch in ')]}':
+            depth -= 1
+        if depth == 0 or (depth == 1 and ch == ','):
+            w = re.findall(r'[A-Za-z_]\w*', re.split(r'[:=]', ''.join(item))[0])
+            if w:
+                names.add(w[-1])
+            item = []
+        elif depth == 1:
+            item.append(ch)
+    return names
+
+
+KEYWORD_ARG = re.compile(r'([A-Za-z_]\w*)[^\S\n]*=(?!=)')
+MEMBER_CALL = re.compile(r'\.([A-Za-z_]\w*)[^\S\n]*[\[(]')
+BARE = re.compile(r'(?<![\w.])[A-Za-z_]\w*')
+
+
+def bracket_items(text: str, at: int) -> tuple[list[str], int] | None:
+    """The items of the bracket opened at offset `at` of `text` (`mojo_code`'s text), its text
+    split at the commas outside the brackets in it, each stripped, an empty last item (after a
+    trailing comma) dropped, and the offset after the bracket that closes it; None if none does."""
+    depth, item, out = 0, [], []
+    for c in range(at, len(text)):
+        ch = text[c]
+        depth += (ch in '([{') - (ch in ')]}')
+        if depth == 0:
+            out.append(''.join(item).strip())
+            return out if out[-1] else out[:-1], c + 1
+        if depth == 1 and ch == ',':
+            out.append(''.join(item).strip())
+            item = []
+        elif c > at:
+            item.append(ch)
+    return None
+
+
+def flat(x: str) -> str:
+    """`x` with every bracket and the text inside brackets blanked: its top level."""
+    depth, out = 0, []
+    for ch in x:
+        depth += ch in '([{'
+        out.append(ch if depth == 0 and ch not in ')]}' else ' ')
+        depth -= ch in ')]}'
+    return ''.join(out)
+
+
+def call_args(text: str, at: int) -> tuple[int, frozenset[str]] | None:
+    """The arguments of the call whose name a `[` or `(` at offset `at` of `text` (`mojo_code`'s
+    text) follows: (the count of the positional arguments, the names of the keyword arguments,
+    `name=`) of its `(...)`, the one after the name or after the `[...]` of its parameters; None
+    when no `(` follows the `[...]` (spaces between), a bracket is not closed, or an argument is
+    unpacked (`*x`, `**x`: their count is not read)."""
+    if text.startswith('[', at):
+        if (e := bracket_items(text, at)) is None:
+            return None
+        at = e[1] + len(text[e[1]:]) - len(text[e[1]:].lstrip(' \t'))
+    if not text.startswith('(', at) or (e := bracket_items(text, at)) is None:
+        return None
+    pos, kw = 0, set()
+    for x in e[0]:
+        if x.startswith('*'):
+            return None
+        if (m := KEYWORD_ARG.match(x)):
+            kw.add(m.group(1))
+        else:
+            pos += 1
+    return pos, frozenset(kw)
+
+
+def def_args(code: list[str], d: int, j: int,
+             implicit: bool = False) -> list[tuple[str, str, bool]] | None:
+    """The arguments of the function whose `def` or `fn` is line `d` of `code` (`mojo_code`'s
+    lines) and whose signature ends on line `j`: (name, kind, whether it has a default) of each
+    item of its `(...)`, the one after its name or after its `[...]` parameter list, kind `pos`,
+    `posonly` (before a `/`), `kwonly` (after a `*` or a `*args`), `*` (`*args`) or `**`
+    (`**kwargs`), the name the last before the item's first `:` or `=` outside brackets (after a
+    convention: `mut`, `owned`, `ref [o]`, `var`, `deinit`); an `out` argument (the result, which a
+    call does not pass) is not one, nor, when `implicit` (a call `self.f`), a first one named
+    `self`. Spaces and line breaks may come between the name, the `[...]` and the `(...)`. None
+    when the signature has no such `(...)` (unreadable)."""
+    text = '\n'.join(code[d:j + 1])
+    at = kernel_universe.DEF.match(code[d]).end(1)
+    at += len(text[at:]) - len(text[at:].lstrip())
+    if text.startswith('[', at):
+        if (e := bracket_items(text, at)) is None:
+            return None
+        at = e[1] + len(text[e[1]:]) - len(text[e[1]:].lstrip())
+    if not text.startswith('(', at) or (e := bracket_items(text, at)) is None:
+        return None
+    out, kind = [], 'pos'
+    for x in e[0]:
+        if x == '/':
+            out = [(n, 'posonly', f) for n, _, f in out]
+            continue
+        if x == '*':
+            kind = 'kwonly'
+            continue
+        top = flat(x)
+        words = re.findall(r'[A-Za-z_]\w*', re.split(r'[:=]', top)[0])
+        if not words or words[0] == 'out' and len(words) > 1:
+            continue
+        star = '**' if x.startswith('**') else '*' if x.startswith('*') else kind
+        out.append((words[-1], star, bool(re.search(r'(?<![=!<>])=(?!=)', top))))
+        kind = 'kwonly' if star == '*' else kind
+    if implicit and out and out[0][0] == 'self':
+        out = out[1:]
+    return out
+
+
+def fits(args: list[tuple[str, str, bool]] | None, call: tuple[int, frozenset[str]]) -> bool:
+    """Whether a call with the arguments `call` (`call_args`) binds to a function whose arguments
+    are `args` (`def_args`): its positional arguments to the positional ones in order (the rest
+    to a `*args`), each keyword to the argument of that name, neither positional-only nor a
+    `*args`, when there is one (not already bound), else to a `**kwargs`, which binds no named
+    argument (so `f(x=v)` of `def f(x, /, **kwargs)` leaves `x` unbound, and `f(v, x=w)` puts
+    `x=w` in `kwargs`), and every argument with no default bound; False for `args` None."""
+    if args is None:
+        return False
+    pos, kw = call
+    slots = [a for a in args if a[1] in ('pos', 'posonly')]
+    if pos > len(slots) and not any(a[1] == '*' for a in args):
+        return False
+    given = {a[0] for a in slots[:pos]}
+    for n in kw:
+        if any(a[0] == n and a[1] in ('pos', 'kwonly') for a in args):
+            if n in given:
+                return False
+            given.add(n)
+        elif not any(a[1] == '**' for a in args):
+            return False
+    return all(a[2] or a[0] in given for a in args if a[1] in ('pos', 'posonly', 'kwonly'))
+
+
+BINDS = [re.compile(r'^\s*(?:var|let|comptime|alias|ref)\s+'
+                    r'(?!(?:for|if|elif|else|while|assert|match)\b)'
+                    r'([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)'),
+         re.compile(r'^\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(?::[^=]*)?=(?!=)')]
+FOR = re.compile(r'^\s*(?:comptime\s+)?for\s+(.*?)\s+in\b')
+WITH = re.compile(r'^\s*(?:with|except)\b(.*)')
+
+
+def def_scopes(lines: list[str], d: int, j: int, k: int,
+               ind: list[int | None] | None = None) -> list[tuple[int, int, int]]:
+    """The scopes of the function at lines `d`, `j`, `k` (`file_defs`'s node, in `mojo_code`'s
+    lines `lines`, `ind` their `line_indents`, of the file's text; by default of the lines): its
+    own, `(d, j, k)`, then for each function nested in it, at any depth, (its `def` line, its
+    signature's last line, its end by `file_defs`'s rule, `scope_end`, within `k`)."""
+    ind = line_indents('\n'.join(lines)) if ind is None else ind
+    scopes = [(d, j, k)]
+    for l in range(d + 1, k):
+        if ind[l] is not None and kernel_universe.DEF.match(lines[l]):
+            e = sig_end(lines, l)
+            scopes.append((l, e, scope_end(ind, l, e + 1, k)))
+    return scopes
+
+
+def scope_names(lines: list[str], d: int, j: int, k: int,
+                ind: list[int | None] | None = None) -> tuple[list, list[set[str]]]:
+    """The scopes of the function at lines `d` (its `def`), `j` (its signature's last line) to
+    `k` (`file_defs`'s node, in `mojo_code`'s lines; `def_scopes`, `ind` as there), each with the
+    names it binds itself: its parameters (`params`), the names of the functions nested directly
+    in it, and on a line of its body outside brackets and outside the functions nested in it,
+    the names after `var`, `let`, `comptime` (not `comptime for`, `if`, `assert` or `match`),
+    `alias` or `ref`, the names an assignment begins with (`a, b = ...`, `x: T = ...`), the names
+    of a `for` or `comptime for` target, the names after `as` in a `with` or `except`, and
+    anywhere on such a line the name before a `:=`; `self`, `Self` and the keywords (`KEYWORDS`)
+    are not bound names."""
+    scopes = def_scopes(lines, d, j, k, ind)
+    own = []
+    for a, b, c in scopes:
+        inner = [(x, z) for x, _, z in scopes if a < x < c]
+        m = kernel_universe.DEF.match(lines[a])
+        names = params('\n'.join(lines[a:b + 1])[m.start(1):])
+        names |= {kernel_universe.DEF.match(lines[x]).group(1) for x, _ in inner
+                  if not any(y < x < w for y, w in inner)}
+        depth = 0
+        for l in range(b + 1, c):
+            if any(x <= l < z for x, z in inner):
+                continue
+            line = lines[l]
+            if depth <= 0:
+                for bind in BINDS:
+                    if (m := bind.match(line)):
+                        names |= {w.strip() for w in m.group(1).split(',')}
+                if (m := FOR.match(line)):
+                    names |= set(re.findall(r'[A-Za-z_]\w*', m.group(1)))
+                if (m := WITH.match(line)):
+                    names |= set(re.findall(r'\bas\s+([A-Za-z_]\w*)', m.group(1)))
+            names |= set(re.findall(r'([A-Za-z_]\w*)\s*:=', line))
+            depth += sum(line.count(ch) for ch in '([{') - sum(line.count(ch) for ch in ')]}')
+        own.append(names - KEYWORDS - {'self', 'Self'})
+    return scopes, own
+
+
+def bound_names(lines: list[str], d: int, j: int, k: int,
+                ind: list[int | None] | None = None) -> list[set[str]]:
+    """The names bound on each line of the function at lines `d`, `j`, `k` (`scope_names`'s
+    arguments): element `l - d` holds the names of the scopes line `l` is in, the function's own
+    and those of the functions nested in it whose lines hold `l` (`def_scopes`). So a name a
+    scope binds (`scope_names`) is bound on all its lines, before the binding too, and a nested
+    function's parameters and locals on its own lines only."""
+    scopes, own = scope_names(lines, d, j, k, ind)
+    return [set().union(*(n for (a, _, c), n in zip(scopes, own) if a <= l < c))
+            for l in range(d, k)]
+
+
+def launch_target(code: list[str], scopes: set[tuple[int, int]],
+                  binding: list[tuple[tuple[int, int, int], set[str]]], at: int,
+                  name: str, types: list[tuple[str, int, int, int]] = (),
+                  why: collections.Counter | None = None) -> str | None:
+    """The name a launch of `name` (as written, dotted) on line `at` of a file's `mojo_code` lines
+    `code` launches: its first component through its nearest binding, the innermost scope of
+    `binding` (a function's scopes, each with the names it binds itself, `scope_names`; [] for a
+    line in no function) that holds line `at` and binds the component, whose lines from line `at`
+    up (and those of the scopes in it that hold the line) give a `comptime`, `alias` or `var` of
+    it (`alias_at`), or none (a parameter, a local: None, not followed, even when an enclosing
+    scope has an alias of it; one function of that name nested directly in that scope: `/name`,
+    or `/mid/name` for that scope a function `mid` nested in the launch's function, `nested`, for
+    a name with no `.`); when no scope binds it, the
+    nearest such line above in the file; a line of a scope of `scopes` ((first line, end) of the
+    file's functions and of the functions nested in this one) that does not hold line `at` is
+    never read, nor a line of the body of a type of `types` (`file_types`) that does not hold it:
+    a binding in a `struct` or `trait` body is a member, not a module binding. A member is read
+    only through its type, for a name `T.m` (`T` the one type of that name in the file) or
+    `Self.m` (`Self` the innermost type holding line `at`) that no scope binds: `m`'s line in the
+    type's body (`members`), or the name as written when the type has no such member (a method,
+    a parameter: the graph's `S.f`, `Self.f`); a bare name in a method of a type that has a
+    member of that name is None (not followed: neither the member nor a module binding). An
+    alias or member found, its target (with the rest of the dotted name) is read by the same
+    rule at its line, from the line above it: in its own scope, where the launch's parameters and
+    locals are not bound (in a type's body, its other members), so an alias of an alias is
+    followed (a member met twice: None); an alias whose target's first component is one of its
+    own parameters (`comptime K[T: Tr] = T.run`: `alias_at`'s third element) gives None, not
+    followed (the launch's actual parameters are not substituted: the target is no name of the
+    alias's scope), counted as `formal` in `why` when given. Else the name, whose first
+    component no scope holding its line binds."""
+    top, seen = at, set()
+    while True:
+        head, dot, rest = name.partition('.')
+        near = nearest(binding, at, head)
+        home = max((t for t in types if t[1] < at < t[3]), key=lambda t: t[1], default=None)
+        if near is None and home is not None and any(x <= at < z for x, z in scopes) and (
+                head in members(code, scopes, types, home)):
+            return None
+        named = [t for t in types if t[0] == head]
+        if near is None and dot and (t := home if head == 'Self' else
+                                     named[0] if len(named) == 1 else None) is not None:
+            m, dot, rest = rest.partition('.')
+            if (l := members(code, scopes, types, t).get(m)) is None:
+                return name
+            if l in seen:
+                return None
+            seen.add(l)
+            a = alias_at(code, l)
+            if a[1].partition('.')[0] in a[2]:
+                return formal(why)
+            name, at, top = a[1] + dot + rest, l, l - 1
+            continue
+        for l in range(top, (near or 0) - 1, -1):
+            if any(x <= l < z and not x <= at < z for x, z in scopes):
+                continue
+            if any(y < l < z and not y < at < z for _, y, _, z in types):
+                continue
+            if (a := alias_at(code, l)) and a[0] == head:
+                break
+        else:
+            if near is None:
+                return name
+            return None if dot else nested(code, binding, near, head)
+        if a[1].partition('.')[0] in a[2]:
+            return formal(why)
+        name, at, top = a[1] + dot + rest, l, l - 1
+
+
+def child(code: list[str], binding: list[tuple[tuple[int, int, int], set[str]]], x: int,
+          name: str) -> tuple[int, int, int] | None:
+    """The scope of `binding` (a function's scopes, `scope_names`) of the one function of name
+    `name` nested directly in the scope whose `def` is line `x` of `code`; None when there is
+    none or two or more (overloads, not told apart)."""
+    z = next(c for (a, _, c), _ in binding if a == x)
+    hits = [s for s, _ in binding if x < s[0] < z
+            and not any(x < y < s[0] < w for (y, _, w), _ in binding)
+            and kernel_universe.DEF.match(code[s[0]]).group(1) == name]
+    return hits[0] if len(hits) == 1 else None
+
+
+def nested(code: list[str], binding: list[tuple[tuple[int, int, int], set[str]]], x: int,
+           name: str) -> str | None:
+    """`launch_target`'s reading of a launch (and `Graph.out`'s of a call) of `name` whose nearest
+    binding is the scope of `binding` whose `def` is line `x` of `code`, when one function of that
+    name is nested directly in that scope (`child`): the rest of its node's name after the
+    enclosing function's (the graph's node `<function>/<name>`, `/name`, or for one nested in a
+    nested function `mid`, `/mid/name`); else None (a parameter or a local of that name, or two
+    nested functions of it: not followed)."""
+    if child(code, binding, x, name) is None:
+        return None
+    top = binding[0][0][0]
+    held = [kernel_universe.DEF.match(code[y]).group(1)
+            for (y, _, w), _ in sorted(binding) if top < y <= x < w]
+    return '/' + '/'.join(held + [name])
+
+
+def nearest(binding: list[tuple[tuple[int, int, int], set[str]]], at: int,
+            name: str) -> int | None:
+    """The `def` line of the innermost scope of `binding` that holds line `at` and binds `name`
+    (`scope_names`), None for none: a name's nearest binding."""
+    return next((x for (x, _, z), n in sorted(binding, reverse=True) if x <= at < z and name in n),
+                None)
+
+
+def formal(why: collections.Counter | None) -> None:
+    """`launch_target`'s None for a launch through an alias whose target is one of its own
+    parameters, counted as `formal` in `why` when given."""
+    if why is not None:
+        why['formal'] += 1
+    return None
+
+
+def fn_parts(code: list[str], ind: list[int | None], nodes: list[tuple[str, int, int, int]],
+             types: list[tuple[str, int, int, int]], d: int, i: int, k: int,
+             own: tuple[int, int, int] | None = None) -> tuple[list, set, str, list[int], list]:
+    """What the edges of the function at lines `d`, `i`, `k` (`file_defs`'s node) of a file, or of
+    the function nested in it whose scope is `own` (`def_scopes`' (def line, signature's last
+    line, end)), are read from (`code` its `mojo_code` lines, `ind` their `line_indents`, `nodes`
+    its `file_defs`, `types` its `file_types`): the scopes of the function at `d`, each with the
+    names it binds (`scope_names`), the scopes of the file, (first line, end) of its functions
+    and of the functions nested in the one at `d` (`def_scopes`), the body's text (the rest of
+    the signature's last line after its last `:`, then the lines to the scope's end, every line
+    of a function nested in it, its `def` line to its end, blank: a nested function's body is its
+    own node's, `Graph.out`), the offsets of the body's line breaks and the file's types."""
+    nested, names = scope_names(code, d, i, k, ind)
+    scopes = {(x, z) for _, x, _, z in nodes} | {(x, z) for x, _, z in nested[1:]}
+    a, b, c = own or (d, i, k)
+    inner = [(x, z) for x, _, z in nested if a < x < c]
+    cut = code[b].rfind(':') + 1
+    body = '\n'.join([' ' * cut + code[b][cut:]] + [
+        '' if any(x <= l < z for x, z in inner) else code[l] for l in range(b + 1, c)])
+    return (list(zip(nested, names)), scopes, body, [m.start() for m in re.finditer('\n', body)],
+            types)
+
+
+def body_launches(code: list[str], parts: tuple, i: int,
+                  why: collections.Counter | None = None) -> list[tuple[int, str, str | None]]:
+    """The launches in a function's body (`parts`: `fn_parts` of the function, or of the nested
+    function, whose signature ends on line `i` of `code`): the line of each `launch_sites`
+    bracket, the name as written, and the name it launches (`launch_target`, its `why`; None: not
+    followed)."""
+    binding, scopes, body, breaks, types = parts
+    out = []
+    for off, t in launch_sites(body):
+        at = i + bisect.bisect_left(breaks, off)
+        out.append((at, t, launch_target(code, scopes, binding, at, t, types, why)))
+    return out
+
+
+def file_launches(text: str) -> list[tuple[int, str, str | None]]:
+    """The launches of a Mojo file, as `body_launches` gives them: those in each function's body
+    and in the body of each function nested in it (`file_defs`'s nodes, `fn_parts` of each of
+    their scopes, `def_scopes`: the call graph's, `Graph.out`), by line within each function,
+    then those on a line of no function (outside every node's `def` line to its end), read at the
+    file's level (no scope binds a name, no function's lines read). A launch on a function's
+    lines outside its body (its signature, a nested function's signature) is not one."""
+    code = kernel_universe.mojo_code(text).split('\n')
+    ind, nodes = line_indents(text), file_defs(text)
+    types = file_types(code, ind)
+    out, inside = [], set()
+    for _, d, i, k in nodes:
+        out += sorted((x for s in def_scopes(code, d, i, k, ind) for x in body_launches(
+            code, fn_parts(code, ind, nodes, types, d, i, k, s), s[1])), key=lambda x: x[0])
+        inside.update(range(d, k))
+    whole = '\n'.join(code)
+    for off, t in launch_sites(whole):
+        if (at := whole.count('\n', 0, off)) not in inside:
+            out.append((at, t, launch_target(code, {(x, z) for _, x, _, z in nodes}, [], at, t,
+                                             types)))
+    return out
+
+
+class Graph:
+    """A static call graph of Mojo sources: its nodes are the functions `file_defs` lists, keyed by
+    (path, name), `path` relative to its tree; a test file under `src` and the modules it imports,
+    resolved as `mojo build -I <the test's directory>` would find them: a module `a.b` is the file
+    `a/b.mojo` or `a/b/__init__.mojo` in the importing file's own directory, else in a package
+    root (`roots`: path prefix -> the tree holding it; `max/kernels/src` and
+    `max/kernels/src/graph_compiler`, whose packages, such as `builtin_kernels`, are installed by
+    their own names, of `lib` when given, else of `src`), and `.a` (`..a`) is relative to the
+    importing file's package (its parent). Each node's edges are the calls in its body (`CALL`: a
+    name or dotted name followed by `[` or `(` on its line, outside comments and strings, the
+    signature's lines excluded; `S[...].f` followed by `[` or `(`, `MEMBER_CALL`, read as `S.f`)
+    and its launches
+    (`body_launches`: `launch_sites` over the whole body, so a launched name on a later line than
+    its `enqueue_function[` is found; the name's first component through its nearest binding:
+    the innermost of the scopes that hold the bracket's line and bind the name (`scope_names`:
+    the function's own and those of the functions nested in it, `def_scopes`, which end where
+    `file_defs`'s do, `scope_end`), through the nearest `comptime`, `alias` or `var` of it above
+    the bracket's line in that scope's lines and those of the scopes in it that hold the line;
+    a launch of a name whose nearest binding gives no such line (a parameter, a local) is not
+    followed, even when an enclosing scope has an alias of it, and one whose nearest binding is
+    a function nested directly in that scope launches the node `<function>/<name>` (`nested`;
+    `<function>/<mid>/<name>` one deeper: `file_defs` lists no nested function, and a nested
+    function's body is its own node's, not its enclosing function's, its calls and launches
+    reached only through a launch, a call or a mention of it, a bare name called or named (passed
+    as a value) where its nearest binding is that nested function, `Graph.out`); when no scope of
+    the function binds the name, the nearest such line of the file's lines in no function
+    (`file_defs`'s nodes), so never another function's local, nor a `struct`'s or `trait`'s
+    member (`file_types`), which is read only through its type (`T.m`, `Self.m`: `members`); an
+    alias's target read by the same rule at the alias's line, in the alias's scope, so an alias
+    of an alias is followed, except a parametric alias whose target's first component is one of
+    its own parameters (`comptime A[T: K] = T.run`: the target depends on the actual, which the
+    graph does not read), not followed and counted (`unfollowed['formal']`, printed by `order`):
+    `launch_target`, the one reading of `order`'s launches by name too), the name launched
+    resolved by `resolve` with no names bound (none binds its first component where it is read):
+    a call's name the function binds (`bound_names`: a parameter, a local `var`, `let`,
+    `comptime` or `alias`, a `for` or `with ... as` target, a nested function, anywhere in the
+    function) as a call of no node, except a call of the nested function above; else a bare name to
+    the file's own function of that name, else to the function a `from m import` of the file brings
+    (by its local name, `as` renamings included, `*` too), followed through the re-exports of `m`'s
+    file; `self.f`, `Self.f` to the enclosing struct's method; `S.f` to struct `S`'s method, `S` the
+    file's own or imported; `m.f` to module `m`'s function, `m` an `import m [as n]` or a submodule
+    a `from` import brings; a name with two or more definitions there (overloads) to the one
+    whose arguments bind the call's (`choose`), the node `<name>#<k>`, the `k`-th definition of
+    the name (from 0) only. A call it cannot resolve is counted, never followed, by kind
+    (`UNRESOLVED`): `method` (a method of a value or a trait: `x.f` with `x` a name the function
+    binds, or no module or struct of the graph), `outside` (a name imported from a module the graph
+    has no file of: a package outside the trees, the standard library's among them), `overloaded`
+    (two or more definitions of the name where it resolves and none or two or more that bind the
+    call's arguments by their count and keywords, or arguments not read: their types are not; or
+    one of them whose signature is not read, unknown),
+    `local` (a bare name the function binds: a parameter, a closure, a local callable, even one that
+    shadows an imported or top-level function), `other` (no definition: a builtin, a type). Imports
+    anywhere in a file count for the whole file. It reads a file when an import first reaches it."""
+
+    def __init__(self, src: pathlib.Path, lib: pathlib.Path | None = None,
+                 files: dict[str, str] | None = None):
+        self.src, self.files = src, files
+        self.roots = {LIB: lib or src, LIB + '/graph_compiler': lib or src}
+        self.texts: dict[str, str | None] = {}
+        self.code: dict[str, list[str]] = {}
+        self.ind: dict[str, list[int | None]] = {}
+        self.types: dict[str, list[tuple[str, int, int, int]]] = {}
+        self.bound: dict[str, tuple[dict, dict, list]] = {}
+        self.nodes: dict[str, list[tuple[str, int, int, int]]] = {}
+        self.edges: dict[tuple[str, str], tuple[set, set]] = {}
+        self.unresolved: collections.Counter = collections.Counter()
+        self.unfollowed: collections.Counter = collections.Counter()
+        self.resolved = 0
+
+    def text(self, path: str) -> str | None:
+        """The text of the file at `path`, read once: from `files` when given (the self-test's
+        trees), else from the tree its prefix names (`roots`), else from `src`; None if none."""
+        if path not in self.texts:
+            if self.files is not None:
+                self.texts[path] = self.files.get(path)
+            else:
+                base = next((t for r, t in self.roots.items() if path.startswith(r + '/')),
+                            self.src)
+                f = base / path
+                self.texts[path] = f.read_text(errors='replace') if f.is_file() else None
+            if self.texts[path] is not None:
+                self.nodes[path] = file_defs(self.texts[path])
+                self.code[path] = kernel_universe.mojo_code(self.texts[path]).split('\n')
+                self.ind[path] = line_indents(self.texts[path])
+                self.types[path] = file_types(self.code[path], self.ind[path])
+        return self.texts[path]
+
+    def module(self, mod: str, at: str) -> str | None:
+        """The file of module `mod` imported by the file at `at` (the class docstring's rule)."""
+        here = posixpath.dirname(at)
+        if mod.startswith('.'):
+            up = len(mod) - len(mod.lstrip('.'))
+            base = here
+            for _ in range(up - 1):
+                base = posixpath.dirname(base)
+            rest = mod[up:].replace('.', '/')
+            bases = [posixpath.join(base, rest) if rest else base]
+        else:
+            rest = mod.replace('.', '/')
+            bases = [posixpath.join(here, rest)] + [posixpath.join(r, rest) for r in self.roots]
+        for b in bases:
+            for p in (b + '.mojo', b + '/__init__.mojo'):
+                if self.text(p) is not None:
+                    return p
+        return None
+
+    def binds(self, path: str) -> tuple[dict, dict, list]:
+        """The file's imports: local name -> (module, original name) of each `from` import, local
+        name -> module of each `import`, and the modules of `from m import *` (computed once)."""
+        if path in self.bound:
+            return self.bound[path]
+        names, mods, star = {}, {}, []
+        self.text(path)
+        code = '\n'.join(self.code.get(path, []))
+        for m in FROM.finditer(code):
+            for w in re.sub(r'[()]', ' ', m.group(2)).split(','):
+                ws = w.split()
+                if ws == ['*']:
+                    star.append(m.group(1))
+                elif ws:
+                    names[ws[-1] if len(ws) == 3 and ws[1] == 'as' else ws[0]] = (m.group(1),
+                                                                                    ws[0])
+        for m in WHOLE.finditer(code):
+            mods[m.group(2) or m.group(1)] = m.group(1)
+        self.bound[path] = names, mods, star
+        return self.bound[path]
+
+    def choose(self, path: str, q: str, call: tuple[str, int] | None,
+               implicit: bool = False) -> tuple[str, object]:
+        """The node a call of `q` defined in the file at `path` is a call of: ('fn', (path, q))
+        for one definition; for two or more (overloads), ('fn', (path, f'{q}#{k}')) when exactly
+        one of them, the `k`-th (from 0, in the file's order), binds the call's arguments (`call`:
+        the text and the offset of the bracket after the call's name, `call_args`; `fits` of the
+        definition's `def_args`, `implicit` for a call `self.f`) and every other one's signature
+        is read, else 'overloaded' (none, two or more, arguments not read, or a signature not
+        read: unknown, it may bind them too); 'method' for no definition."""
+        defs = [d for d in self.nodes.get(path, []) if d[0] == q]
+        if len(defs) == 1:
+            return 'fn', (path, q)
+        if not defs:
+            return 'method', None
+        got = call_args(*call) if call is not None else None
+        sigs = [def_args(self.code[path], d, j, implicit) for _, d, j, _ in defs]
+        hit = [k for k, a in enumerate(sigs) if got is not None and fits(a, got)]
+        if len(hit) == 1 and None not in sigs:
+            return 'fn', (path, f'{q}#{hit[0]}')
+        return 'overloaded', None
+
+    def member(self, path: str | None, name: str, seen=None,
+               call: tuple[str, int] | None = None) -> tuple[str, object]:
+        """What `name` is in the file at `path`: ('fn', node) (an overload by `call`'s arguments,
+        `choose`), ('struct', (path, its name there)), ('module', path), or an unresolved kind;
+        a name the file imports is followed to its module (re-exports), under the name it has
+        there (`from m import S as T`: `T` is `S` of m's file, and `T.f` is `S.f`)."""
+        if path is None:
+            return 'outside', None
+        seen = seen or set()
+        if (path, name) in seen:
+            return 'other', None
+        seen.add((path, name))
+        self.text(path)
+        if any(d[0] == name for d in self.nodes.get(path, [])):
+            return self.choose(path, name, call)
+        if any(d[0].startswith(name + '.') for d in self.nodes.get(path, [])):
+            return 'struct', (path, name)
+        names, mods, star = self.binds(path)
+        if name in names:
+            mod, orig = names[name]
+            f = self.module(mod, path)
+            sub = mod + ('' if mod.endswith('.') else '.') + orig
+            if f is None:
+                f = self.module(sub, path)
+                return ('module', f) if f else ('outside', None)
+            got = self.member(f, orig, seen, call)
+            if got[0] in ('outside', 'other') and (f := self.module(sub, path)):
+                return 'module', f
+            return got
+        if name in mods:
+            f = self.module(mods[name], path)
+            return ('module', f) if f else ('outside', None)
+        for mod in star:
+            got = self.member(self.module(mod, path), name, seen, call)
+            if got[0] in ('fn', 'struct', 'module', 'overloaded'):
+                return got
+        return 'other', None
+
+    def resolve(self, path: str, scope: str, dotted: str, bound: set[str] | frozenset = frozenset(),
+                call: tuple[str, int] | None = None) -> tuple[str, object]:
+        """The node a name or dotted name used in function `scope` of the file at `path`, which
+        binds the names `bound`, refers to: ('fn', (path, name)) (an overload by the arguments of
+        the call `call`, `choose`) or an unresolved kind (the class docstring's rule: `local` for a
+        bound name, `method` for a bound name's member)."""
+        parts = dotted.split('.')
+        if parts[0] in bound:
+            return ('local' if len(parts) == 1 else 'method'), None
+        if len(parts) == 1:
+            return self.member(path, parts[0], call=call)
+        if parts[0] in ('self', 'Self') and '.' in scope and len(parts) == 2:
+            return self.choose(path, scope.rsplit('.', 1)[0] + '.' + parts[1], call,
+                               parts[0] == 'self')
+        _, mods, _ = self.binds(path)
+        for k in range(len(parts) - 1, 0, -1):        # `import a.b` then `a.b.f`
+            if '.'.join(parts[:k]) in mods:
+                f = self.module(mods['.'.join(parts[:k])], path)
+                return self.chain(f, parts[k:], call) if f else ('outside', None)
+        kind, what = self.member(path, parts[0])
+        if kind == 'module':
+            return self.chain(what, parts[1:], call)
+        if kind == 'struct' and len(parts) == 2:
+            return self.choose(what[0], what[1] + '.' + parts[1], call)
+        if kind in ('outside', 'overloaded'):
+            return kind, None
+        return 'method', None
+
+    def chain(self, path: str, parts: list[str],
+              call: tuple[str, int] | None = None) -> tuple[str, object]:
+        """`parts` (a dotted name's rest) looked up from the module at `path` (`call` as in
+        `resolve`)."""
+        kind, what = self.member(path, parts[0], call=call if len(parts) == 1 else None)
+        if len(parts) == 1:
+            return (kind, what) if kind in ('fn', 'outside', 'overloaded') else ('other', None)
+        if kind == 'module':
+            return self.chain(what, parts[1:], call)
+        if kind == 'struct' and len(parts) == 2:
+            return self.choose(what[0], what[1] + '.' + parts[1], call)
+        return ('outside', None) if kind == 'outside' else ('method', None)
+
+    def out(self, node: tuple[str, str]) -> tuple[set, set]:
+        """The node's edges, computed once: (the nodes its body calls, the nodes it launches). A
+        node `<function>/<name>` (`/<name>` again for each level deeper) is the one function of
+        that name nested directly in the scope before it (`child`; none or two: no edges), its
+        body its own lines, outside the functions nested in it (`fn_parts`), its names bound by
+        its scopes and those that hold it; a bare name called where its nearest binding is the
+        one function of that name nested directly in that scope (`nearest`, `nested`) is a call
+        of that node, and so is such a name where it is not called (`BARE`: passed as a value or
+        a parameter, as `unswitch(c, f)` or `ctx.execution_time(f, n)`) in a body that does not
+        launch that node, so a nested function's calls and launches are reached only through a
+        call, a launch or a mention of it. A node `<name>#<k>` is the `k`-th definition (from 0)
+        of `name` only (`choose`), a node `<name>` with two or more definitions all of them."""
+        if node in self.edges:
+            return self.edges[node]
+        path, name = node
+        head, *chain = name.split('/')
+        top, _, which = head.partition('#')
+        self.text(path)
+        code = self.code.get(path, [])
+        calls, launched = set(), set()
+        self.edges[node] = (calls, launched)
+        for nth, (q, d, i, k) in enumerate(n for n in self.nodes.get(path, []) if n[0] == top):
+            if which and nth != int(which):
+                continue
+            parts = fn_parts(code, self.ind[path], self.nodes[path], self.types[path], d, i, k)
+            own = parts[0][0][0]
+            for n in chain:
+                if (own := child(code, parts[0], own[0], n)) is None:
+                    break
+            if own is None:
+                continue
+            parts = fn_parts(code, self.ind[path], self.nodes[path], self.types[path], d, i, k,
+                             own)
+            binding, _, body, breaks, _ = parts
+            bound_at = [set().union(*(n for (a, _, c), n in binding if a <= l < c))
+                        for l in range(d, k)]
+            # a launched name read where it is bound (`launch_target`), so resolved with no names
+            # bound: no scope holding the line it is read at binds its first component
+            for _, _, t in body_launches(code, parts, own[1], self.unfollowed):
+                if t is not None and t.startswith('/'):
+                    launched.add((path, head + t))
+                elif t is not None and (r := self.resolve(path, top, t))[0] == 'fn':
+                    launched.add(r[1])
+            for m in CALL.finditer(body):
+                if m.group(1) in KEYWORDS or 'enqueue_function' in m.group(1):
+                    continue
+                at = own[1] + bisect.bisect_left(breaks, m.start())
+                bound = bound_at[at - d]
+                if m.group(1) in bound and (x := nearest(binding, at, m.group(1))) is not None \
+                        and (t := nested(code, binding, x, m.group(1))) is not None:
+                    self.resolved += 1
+                    calls.add((path, head + t))
+                    continue
+                q, b = m.group(1), m.end() - 1
+                if body[b] == '[' and (e := bracket_items(body, b)) and (
+                        x := MEMBER_CALL.match(body, e[1])):      # `S[...].f(`: `S.f`
+                    q, b = q + '.' + x.group(1), x.end() - 1
+                kind, what = self.resolve(path, top, q, bound, (body, b))
+                if kind == 'fn':
+                    self.resolved += 1
+                    calls.add(what)
+                else:
+                    self.unresolved[kind if kind in UNRESOLVED else 'other'] += 1
+            # a nested function named where it is not called (passed as a value or a parameter):
+            # an edge to its node too, as for a call of it (a launched one, by its launch, is not)
+            inner = {m.group(1) for (x, _, _), _ in binding[1:]
+                     if (m := kernel_universe.DEF.match(code[x]))}
+            for m in BARE.finditer(body):
+                if m.group(0) not in inner:
+                    continue
+                at = own[1] + bisect.bisect_left(breaks, m.start())
+                if m.group(0) in bound_at[at - d] and (
+                        x := nearest(binding, at, m.group(0))) is not None and (
+                        t := nested(code, binding, x, m.group(0))) is not None \
+                        and (path, head + t) not in launched:
+                    calls.add((path, head + t))
+        return calls, launched
+
+    def reaches(self, test: str) -> list[tuple[tuple[str, str], str]]:
+        """The nodes some function of the test file at `test` launches through a chain of calls,
+        each with the wrapper it is reached through (the first function of another file on a
+        shortest chain, `path:name`, `name` without an overload's `#<k>`, or `-` when the chain
+        stays in the test file), sorted; a launch of a function the test file defines itself is
+        not listed."""
+        self.text(test)
+        start = [(test, q) for q, *_ in self.nodes.get(test, [])]
+        via = {n: '-' for n in start}
+        todo = collections.deque(start)
+        found: dict[tuple[str, str], str] = {}
+        while todo:
+            n = todo.popleft()
+            calls, launched = self.out(n)
+            for t in sorted(launched):
+                if t[0] != test and t not in found:
+                    found[t] = via[n]
+            for c in sorted(calls):
+                if c not in via:
+                    via[c] = (via[n] if via[n] != '-' or c[0] == test
+                              else f'{c[0]}:{re.sub(r"#[0-9]+", "", c[1])}')
+                    todo.append(c)
+        return sorted(found.items())
+
+
+KEYWORDS = {'def', 'fn', 'if', 'elif', 'while', 'for', 'return', 'struct', 'trait', 'with', 'and',
+            'or', 'not', 'in', 'is', 'raise', 'var', 'comptime', 'alias', 'assert', 'else', 'del',
+            'yield', 'lambda', 'except', 'try', 'import', 'from', 'as', 'ref', 'owned', 'out',
+            'mut', 'read', 'inout', 'borrowed', 'deinit', 'pass', 'break', 'continue'}
+
+
+def reached(g: Graph, test: str, fns: set[tuple[str, str]]) -> list[str]:
+    """The universe functions (`fns`: (path, name)) the test file at `test` reaches in the call
+    graph `g` (`Graph.reaches`), each `name@path<wrapper` (the wrapper `-` for a launch in the
+    test file's own functions), sorted: a node is a universe function when its path and the last
+    component of its name (after its last `.` or `/`) are a row of `fns`."""
+    out = []
+    for (p, q), w in g.reaches(test):
+        if (p, (n := re.split(r'[./]', q)[-1])) in fns:
+            out.append(f'{n}@{p}<{w}')
+    return sorted(set(out))
+
+
+def parse_reached(col: str) -> list[tuple[str, str, str]]:
+    """order.tsv's `reaches` column read back: (name, path, wrapper) of each entry; [] for `-` or
+    a missing column (an order.tsv written before the call graph)."""
+    out = []
+    for e in (col or '-').split(','):
+        if e == '-' or '@' not in e or '<' not in e:
+            continue
+        n, rest = e.split('@', 1)
+        p, w = rest.split('<', 1)
+        out.append((n, p, w))
+    return out
+
+
+def order(files: dict[str, str], names: list[str],
+          reach: dict[str, list[str]] | None = None) -> list[tuple[str, int, list[str], list[str]]]:
+    """The compile order of `files` (path -> text): (path, bytes, the universe functions it
+    launches by name, the universe functions it reaches in the call graph, `reach[path]`), the
+    files that launch or reach one first, the smaller files first within each group, then by
+    path. A file launches by name the last component of each name its launches launch, read as
+    the call graph reads them (`file_launches`, `launch_target`), that is a name of `names` and
+    not that of a function the file defines itself (`local_defs`, a test's own `kernel`), sorted,
+    without repetition."""
+    rows = []
+    for p, text in files.items():
+        hits = {t.split('.')[-1] for _, _, t in file_launches(text) if t is not None}
+        rows.append((p, len(text.encode()), sorted((hits & set(names)) - local_defs(text)),
+                     (reach or {}).get(p, [])))
+    return sorted(rows, key=lambda r: (not (r[2] or r[3]), r[1], r[0]))

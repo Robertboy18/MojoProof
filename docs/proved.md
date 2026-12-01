@@ -6,11 +6,15 @@ through [FloatLib](https://github.com/lean-dojo/FloatLib)), and proves theorems 
 semantics leaves two things to choices: an address choice (where the blocks a launch allocates
 are placed) and a float choice (the payload of each NaN result, whether and how a `contract`
 operation is fused, and the other float freedoms of [TRUST.md](TRUST.md) T7). A kernel theorem (`Kernel.Sound`) says that, at every address choice and float
-choice it admits, the launch starts and has no undefined behavior, no unsupported operation, no
-data race and no deadlock, that no write touches bytes that a load marked `!invariant.load` reads,
-that every run terminates, that every schedule gives the same result, and that the result meets
-the spec. Each line below gives its scope (every program, a family of kernels, one named kernel,
-one intrinsic, every formula or every float format) and the Lean declaration.
+choice it admits, the launch starts and has no undefined behavior (no fault of the semantics, some
+of whose faults are stricter than LangRef and PTX, such as an aligned barrier with a returned peer;
+one, threads of a block at two barrier sites, is undefined behavior in PTX only on a premise about
+the lowering: [TRUST.md](TRUST.md) T7; a call of `llvm.trap` aborts the program, a fault of its own
+kind (`Fault.abort`), not undefined behavior), no
+unsupported operation, no data race and no deadlock, that no write touches bytes that a load marked
+`!invariant.load` reads, that every run terminates, that every schedule gives the same result, and
+that the result meets the spec. Each line below gives its scope (every program, a family of kernels,
+one named kernel, one intrinsic, every formula or every float format) and the Lean declaration.
 
 A spec-free kernel theorem (`Kernel.Safe`, MojoProof/Kernels/Safe.lean) is `Kernel.Sound` at the
 relation that holds of every result: all of the above but the spec. Every kernel theorem gives it
@@ -43,34 +47,55 @@ MojoProofTest/NaiveWalk2.lean `naiveW2.obs` is the same witness with all six thr
 `2 × 768` and a `3 × 768` matrix (`m = 2`, `n = 3`, `K = 4`), at the default heartbeat limit. Its
 tensors are built from the list of their cells: built by `Tensor.Rep.ofFn`, a tensor's buffer is one
 `Array.push` per cell, and from `2 × 768` on the kernel's evaluation stops on it.
-The sweep's seventh round ([proofs/safe.md](proofs/safe.md), roadmap/kernels/sweep.tsv), with
-`select`'s flags and typing, `ptr null` operands and the lifetime no-op on `poison` in the block
-checker, has 4,486 rows. 4,073 are the kept files' rows (of 62 functions from 153 test files;
-round 6's 3,893 less 3 among them), each an attempt at checker revision `3102ad05b2c9c4d8` on
-tree 34ded55: 587 importer refusals, 3,486 automation failures, 0 proved, 0 counterexamples. 467
-of the automation failures are files whose first gap is a loop (154 specializations of
-`matmul_kernel_naive`, 99 of `naive_grouped_matmul_kernel`, 61 of
-`matmul_kernel_naive_epilogue_fn`, 51 of `matmul_kernel_naive_compute_fn`, 42 of
-`conv2d_gpu_naive_nhwc_rscf`, 42 of `mha`, 9 of `naive_batched_matmul_kernel`, 6 of
-`conv2d_gpu_naive_nhwc_rscf_epilogue_fn`, 3 of `_rebase_row_offsets_kernel`), each `a loop at
-block %<h>; the walk mode applies`: every block summarizes with `fmul contract` on and `alloca`
-off, and `coversTable` accepts the summaries. That is the premise of `Kernel.safe_of_walks` on
-the kernel's side only: the attempt evaluates no walk and chooses no launch, arguments, memory or
-fuel, so none of the 467 is proved. 373 more have collective calls and a loop, and every block
-passes the per-thread block checker (the segment checker at the calls; 235 of them with the CTA
-barrier): no theorem of the mode is automated for collective calls, so none of them is proved
-either. The other 413 rows have no kept file: 51 not compiled, 361 that no test launches, 1 whose
-file does not build. 2 supplied theorems (`MojoProofTest.SweepSafe.bitonicT.apart`,
-`bitonicF.apart`, at one launch, at `Kernel.SepChoice`, with the address check) annotate two of
-the automation-failure rows; they are not outcomes. A call of a `grid_controls` function (930
-files), a branch to a block with vector `phi`s (746), `sub` with a `ptrtoint` constant operand
-(512, 334 of them between collective calls) or `rsqrt.approx` (211) stops most of the rest. No
-first gap is a `select`, a `ptr null` operand, a collective call, a lifetime marker, a
-`griddepcontrol` call or a `vector.reduce.and`, and the importer's static check refuses no kept
-file. The importer stops the 14 files of round 6's `select contract` at the intrinsic `ctlz.i64`
-(34 files in all) and 37 at the intrinsic `bar.warp.sync`. `MojoProofTest.SafeVadd.vadd_safe`
-and `vadd_safe23` have no witness (roadmap/llvm-ir/witnesses.tsv: no run of theirs with the
-address check).
+The sweep's thirteenth round ([proofs/safe.md](proofs/safe.md), roadmap/kernels/sweep.tsv) has
+11,815 rows. 11,601 are the kept files' rows (of 240 function names, 97 library paths and 247 (path,
+function name) pairs: round 12's 11,595 files and the 6 `_moe_scatter_kernel` kernels that keep
+credits at tree e3973eb's scripts), each an attempt at checker revision `087f6e953573e3bf` (tree
+5adb961: round 12's importer and checker with the `getelementptr` index, `llvm.` definition,
+`switch` value, `phi` place and signed-name checks, `Ty.sameConst`, and the meanings of `ctlz`,
+`cttz`, `prefetch.tensormap` and `trap`, before tree 1a0b4fb's immediate-argument, `switch`
+condition,
+`llvm.` global, constant-bound, one-lane pointer cast and name checks and the abort outcome): 6,064
+importer refusals, 5,537 automation failures, 0 proved, 0 counterexamples. 626 of the automation
+failures are files whose first gap is a loop (154 specializations of `matmul_kernel_naive`, 99 of
+`naive_grouped_matmul_kernel`, 65 of `_cumsum_serial_kernel`, 61 of
+`matmul_kernel_naive_epilogue_fn`, and others), each `a loop at block %<h>; the walk mode applies`:
+every block summarizes with `fmul contract` on and `alloca` off, and `coversTable` accepts the
+summaries. That is the premise of `Kernel.safe_of_walks` on the kernel's side only: the attempt
+evaluates no walk and chooses no launch, arguments, memory or fuel, so none of the 626 is proved.
+436 more have collective calls (432 with a loop), and every block passes the per-thread block
+checker (the segment checker at the calls): no theorem of the mode is automated for collective
+calls, so none of them is proved either. In 94 the loop-free mode applies (`coversEntry` holds) and
+the attempt chooses no admitted launch, arguments and memory, so none of them is proved. The other
+214 rows have no kept file: 26 not compiled, 188 that no test launches (round 12: 26 and 189). 2
+supplied theorems (`MojoProofTest.SweepSafe.bitonicT.apart`, `bitonicF.apart`, at one launch, at
+`Kernel.SepChoice`, with the address check) annotate two of the automation-failure rows; they are
+not outcomes. A call of a `grid_controls` function (1,340 files), a branch to a block with `phi`s
+(1,299: round 12's 1,035, 857 of them with vector `phi`s and 178 with scalar `phi`s that have an
+`undef` incoming value, and 264 that newly import), `sub` with a `ptrtoint` constant operand (512,
+334 of them between collective calls) or a floating-point `select` of an `fmul contract` result and
+a `phi` (414, every one a specialization of `rms_norm_gpu_warp_tiling`, `rms_norm_gpu_warp_per_row`
+or `rms_norm_gpu_block`) stops most of the rest. Of round 12's files, 10,086 have round 12's outcome
+and reason; the other 1,509, whose round 12 first refusal was `ctlz`, `cttz`,
+`nvvm.prefetch.tensormap.p0` or `trap`, stop at a later importer refusal (940) or import (569). None
+of the 569 is proved: the 159 that call `trap` stop at that call, which the block checker has no
+case for, and none of the 410 that call `ctlz` or `cttz` stops at that call (264 at a branch to a
+block with `phi`s, 101 at a call of an fp8 conversion helper, 39 at a `store` or `getelementptr`
+whose address is a constant expression, 6 at a `grid_controls` call). At the block checker's stage,
+no first gap is a collective call, a lifetime marker, a `griddepcontrol` call or a
+`vector.reduce.and`. Of the 6,064 importer refusals, 3,435 are at an unsupported intrinsic (38
+intrinsics; `nvvm.mbarrier.init.p3` in 767, `nvvm.bar.warp.sync` in 653,
+`nvvm.read.ptx.sreg.cluster.ctarank` in 628), 1,515 at inline assembly (`redux.sync.max.NaN.f32` in
+943), 1,111 at an instruction the parser does not read (`fence` 759, `store atomic` 256, `load
+atomic` 96) and 3 at a value the parser does not read. At tree 1a0b4fb's importer no new check is
+the
+first refusal of any of the 11,601 kept files, and at its block checker, which takes `ctlz`, `cttz`
+and `trap`, the 569 were attempted again outside the round: none is proved; the 159 that call `trap`
+get past the trap's block and stop at a `store volatile`, which the semantics leaves unsupported,
+and the 410 that call `ctlz` or `cttz` stop where round 13 found them
+([proofs/safe.md](proofs/safe.md)).
+`MojoProofTest.SafeVadd.vadd_safe` and `vadd_safe23` have no witness
+(roadmap/llvm-ir/witnesses.tsv: no run of theirs with the address check).
 roadmap/llvm-ir/kinds.tsv gives each soundness term of each listed theorem its kind at its
 program and entry, with a witness (`theorem, program, entry, kind, witness`). `correct` names
 determination of the kernel's declared output tensor, not of the whole memory: the observation
@@ -92,10 +117,13 @@ its days before 2026-11-29, whose kinds table had no witness column, count `corr
 roadmap/llvm-ir/evidence.tsv awards a level only from a statement that constrains the observed
 result, read from the output parameter's block at the declared tensor's cells, its reference read
 from the input arguments' blocks at the launch's start (the interface scripts/L3Programs.lean's
-`ifaces` gives for vadd, vmul and vsub; any other kernel gets no level): `L3:eq L4:round` for vadd, vmul and vsub (`MojoProofTest.Kernel.vadd_real` and the others),
-witnessed with the address check by `MojoProofTest.ElemSep.vadd_sep`, `vmul_sep` and `vsub_sep`. The
-naive matmul's theorems have no level: no witness has the check, because `mem12`'s blocks 1 and 2
-share bytes.
+`ifaces` gives with an elementwise operation, for vadd, vmul and vsub; any other kernel gets no
+level): `L3:eq L4:round` for vadd, vmul and vsub (`MojoProofTest.Kernel.vadd_real` and the others),
+witnessed with the address check by `MojoProofTest.ElemSep.vadd_sep`, `vmul_sep` and `vsub_sep`.
+The naive matmul's theorems have no level, because its interface in `ifaces` has no elementwise
+operation (a dot product per cell), so no level credit reads its output. That is not for want of a
+witness: `MojoProofTest.NaiveWalkSep.naive_sep` has the address check, at the memory
+`NaiveWalk.memW`, where the observed blocks are apart (`mem12`'s blocks 1 and 2 share bytes).
 
 The semantics follows LLVM's LangRef where the corpus reaches it. A `byval` copy lies where
 LangRef's allocated objects may (`place`, `launchArgs_placed`): at a nonzero aligned address `x`
@@ -145,10 +173,75 @@ below the struct's field count (the importer,
 `Func.check` by `Func.gepsOk` and the evaluator's `gepSteps` refuse any other and never truncate
 one) and selects its field by its value; a `select` has arms of one first-class type, a condition
 `i1` or `<n x i1>` with arms of `n` lanes, and no fast-math flag but `contract` on a floating-point
-result, which changes nothing ([TRUST.md](TRUST.md) T9), and a call of `llvm.vector.extract` has an
-`i64` constant index, a multiple of the result's length with the result inside the source
-(`Func.check` by `Func.staticBad`: `selectBad`, `extractBad`, at every statement, reachable or
-not); an `f0x` literal has exactly its type's number of digits.
+result (`Ty.floating`: LangRef's floating-point types, scalars and vectors of them, arrays of them
+nested to any depth and homogeneous literal structs of them), whose value is the flagless one; its
+result keeps its chosen arm's `fmul contract` operands, lane by lane for a vector condition
+(`selectProd`, [TRUST.md](TRUST.md) T9; the semantics contracts nothing else, and every result
+about a program assumes that the code generator performs no other contraction, T9: neither along
+another path from an `fmul contract` result to an `fadd` or `fsub contract`, such as a `phi`,
+memory, an aggregate or vector element instruction or a call, nor with a multiply a rewrite
+creates, such as an `fdiv` by a constant of exact reciprocal); and a call of `llvm.vector.extract`
+has an `i64` constant
+index (`Value.intConst`: a number or `zeroinitializer`), a multiple of the result's length with the
+result inside the source. The importer refuses a module with any other `select` or
+`llvm.vector.extract` call, or a `ret void` in a non-`void` function or a `ret` with a value in a
+`void` one (`Term.retBad`), in any function, called or not, naming the function, block and
+statement or terminator (`Module.check` by `Func.staticBadAt`), and the semantics refuses it at a
+launch and at each call (`Func.check` by `Func.staticBad`: `selectBad`, `extractBad` at every
+statement, `Term.retBad` at every terminator, reachable or not). The parser numbers unnamed values
+by LLVM's counter and refuses a number below it, and an `extractvalue` or `insertvalue` with no
+index. Before the typing, the importer refuses a function with a local that no parameter or
+statement defines, a use whose definition does not dominate it in a block the entry reaches (a
+`phi`'s incoming value at the end of its predecessor; `Func.dominance`), a result name on a `store`
+or a `void` call, or a statement other than a `store` whose written types give its result no type,
+such as a `getelementptr` whose vector arguments have different lane counts (`Func.defBad`,
+`gepTy`), so every local it types is defined and dominating. It then types every operand
+(`Func.typeBad`): a register at its definition's type
+(a parameter's, or `Inst.resTy` of its defining statement), a constant at its written type at every
+depth (a constant `getelementptr` at `gepTy`'s type, a global at its declared address space, and a
+name that no global or function of the module declares refused: `Module.spaces`), every call of a
+named function at its callee's signature (argument count, argument and result types), an
+`insertvalue`'s value at the member its indices reach, the indices within the aggregate
+(`Ty.atIndices`), an `insertelement`'s element at the vector's element type and its index at an
+integer type, an `extractelement`'s index at an integer type, a `shufflevector`'s second vector at
+the first's type and its mask at a vector of `i32`, and a `ret` at the function's result type, each
+refusal naming the function,
+block, statement or terminator, operand
+and both types; each global's initializer is typed at the global's written type (`Module.check`);
+an `f0x` literal has exactly its type's number of digits. The importer refuses a function with
+blocks named in the namespace `llvm.`, which LangRef reserves for intrinsics, and every global
+variable in it, defined or external, which LangRef reserves for LLVM's own variables
+(`Module.check`);
+a call that passes anything but a constant at an intrinsic's immediate position (the flag of `ctlz`
+and `cttz`, the index of `vector.extract`, the operand of `cp.async.wait.group`: `Intrinsic.imm`),
+in every block, whatever the declaration spells (`Module.check`); a `switch` whose condition has no
+integer type (`Func.cfgBad`); a branch or `switch` to no block, two `switch` cases of one value at
+the condition's width, a `phi`
+after its block's first other statement (in every block), a `phi` pair of no block or of a block
+that does not branch to it, a predecessor with no pair or with pairs not one per edge, and two pairs
+of one predecessor whose values differ at the `phi`'s type (`Ty.sameConst`: integers by value at the
+width, floats by their bits, `null` and `zeroinitializer` as the zero, written lists element by
+element and a uniform constant (`zeroinitializer`, `undef`, `poison`, `splat`) by its one element,
+without expanding any constant, so in time linear in the written size; at a type of no elements
+zero, `undef` and `poison` are three values; `undef`, `poison`, registers and constant expressions
+otherwise as written) (`Func.cfgBad`; the dominance is computed
+only after it passes); a `shufflevector` mask that is not a constant vector or `splat` of `i32`
+elements below twice the lane count, `poison` or `undef`, read by value (`i32 zeroinitializer` is 0)
+(`maskWhy`); a `getelementptr` index of no integer or vector-of-integers type, at a struct step
+anything but an `i32` constant or a vector of one such constant, and any index after the walk
+reaches a type that is no array, vector or struct, in an instruction or a constant expression
+(`gepTy`, `gepStop`); a cast, instruction or constant, that LangRef does not allow between its
+types, `bitcast` between `ptr` and `<1 x ptr>` of one address space being allowed (`castWhy`) and
+running both ways on every pointer, null and `poison` included (`bitcast`, `Val.lane0`); and
+an intrinsic used as a value (`Module.spaces`). Unnamed results, parameters and blocks import
+through `mojo_import`: the printer prints every name, and the token check puts in the names the text
+leaves out (the one normalization, `parseTokens`). Numbered names are read by value (`%00` is `%0`;
+2^32 or more is refused, as LLVM refuses it); a name or label of a minus sign and digits (`%-0`,
+`-0:`) is the name of those characters, as LLVM's lexer reads it (`%-0` and `%"-0"` are one value),
+never the number of its digits; a colon not written right after a name is refused (`-0 :` is no
+label), and the printer quotes a name exactly when LLVM's lexer needs the quotes. A
+valueless string parameter attribute (`"nvvm.grid_constant"`) parses and prints back; the semantics
+refuses it in a run.
 `getelementptr nuw` reads its indices unsigned. `volatile` accesses, string attributes other than
 those of `strAttrs`, and a launch with another number of arguments than the kernel's parameters or a
 block beyond its `nvvm.maxntid` (the product of its sides) or `nvvm.reqntid` (each side), given as
@@ -157,9 +250,20 @@ annotation key than `kernel` (`Func.checkLaunch`). `griddepcontrol.wait` and
 `griddepcontrol.launch_dependents` do nothing: a launch is one grid with no prerequisite or
 dependent grid in flight. This library takes one target per module (PTX allows several `.target`
 architectures): a module whose functions give different `"target-cpu"` values is unsupported
-(`Module.cpuMixed`), and one in which a function calls either intrinsic while the module's target
+(`Module.cpuMixed`), and one in which a function calls grid dependency control or
+`prefetch.tensormap` (`Intrinsic.sm90`) while the module's target
 (`Module.cpu`, the one value every defined function gives, unknown when one gives none) is unknown
-or below `"sm_90"` is unsupported (`Func.check`, `Func.griddepBad`; [TRUST.md](TRUST.md) T19).
+or below `"sm_90"` is unsupported (`Func.check`, `Func.targetBad`; [TRUST.md](TRUST.md) T19).
+`llvm.ctlz` and `llvm.cttz` at every integer and integer vector type count lane by lane: the width
+at 0 when the flag is_zero_poison is false, `poison` when it is true (`countZeros`; LangRef,
+"'llvm.ctlz.*' Intrinsic"). `llvm.nvvm.prefetch.tensormap.p0` does nothing at a pointer into a live
+block of the constant space (address space 4, the `.const` window) that the thread may access, at an
+offset inside the block (PTX ISA 9.5 sections 9.7.10.16, 6.4.1 and 6.4.1.1), and is unsupported at
+every other operand: null, `poison`, another space's block, a kernel parameter's `byval` copy
+([TRUST.md](TRUST.md) T19). `llvm.trap` aborts the program (`Fault.abort`, section 9.7.21.4), an
+outcome of its own that the replay reports as an abort (`Replay.Found.abort`). An intrinsic
+declaration may be
+`cold`, and `noreturn` only on `llvm.trap`.
 
 - **The core** (`GPUProof/`), for every machine: a signature `Sig`, trace events, a race check
   `racy`, one pass that gives each position the set of the positions that happen before it and
@@ -481,7 +585,10 @@ or below `"sm_90"` is unsupported (`Func.check`, `Func.griddepBad`; [TRUST.md](T
   the symbolic checker accepts runs as its summary says whenever the path's conditions hold at its
   entry (`Block.sound`, `Block.sound_pathWith_ptrs`, `Block.sound_retWith`). Its fragment includes
   `select` at every first-class type with no flag or `contract` alone (`SNode.select t`, the
-  interpreter's `selectV t`; the checker refuses what `selectBad` refuses), the pointer constant
+  interpreter's `selectV t`; the checker refuses what `selectBad` refuses, and, at a floating-point
+  type, a `select` with an arm that is a register at the block entry or an `fmul contract` node,
+  `SState.noProd`, whose operands the interpreter forwards, `selectProd`, and `SNode.select` does
+  not carry), the pointer constant
   `null` as an operand of any statement (`SVal.null`), the `llvm.smax`, `smin`, `umax` and `umin` intrinsics (`SNode.minmax` at a scalar integer type,
   `SNode.callAt` otherwise), the lane number
   (`llvm.nvvm.read.ptx.sreg.laneid`, `exec_laneid`), the casts `castV` evaluates (`castOk`, exactly
@@ -497,7 +604,8 @@ or below `"sm_90"` is unsupported (`Func.check`, `Func.griddepBad`; [TRUST.md](T
   `poison` (`SNode.constAt`); `insertvalue`, `extractelement` and `insertelement` (`SNode.insert`,
   `eltAt`, `insEltAt`) and `getelementptr` with any number of indices on a base that is not a global
   (`SNode.gepN`); a block with `fmul contract` (whose products a later `fadd contract` may fuse) is
-  checked with the products it records (`Block.soundC`, and along a path `Block.sound_pathC`); and
+  checked with the products it records (`Block.soundC`, and along a path `Block.sound_pathC`; a
+  product forwarded through a `select` is outside the fragment, above); and
   with the checker's `alloca` flag on, a block with `alloca`s runs as its summary says, each
   `alloca` a fresh block (`SNode.fresh`) put in front of the frame's `alloca` blocks
   (`Block.soundAt`, `Block.sound_alloca`); after an `alloca`, `getelementptr`, `icmp` and `ptrtoint`
@@ -508,10 +616,18 @@ or below `"sm_90"` is unsupported (`Func.check`, `Func.griddepBad`; [TRUST.md](T
   MojoProofTest/SymLifetime.lean). The block checker also takes a call of grid dependency control
   (`llvm.nvvm.griddepcontrol.wait`, `.launch.dependents`) with no arguments and no fast-math flags
   as no node and no effect (`exec_griddep`; the target check stays at the launch, `Func.check`),
-  and a call of `llvm.vector.reduce.and`, `llvm.vector.extract` or `llvm.stepvector`, with no
-  fast-math flags or call-site attributes and each argument an operand or a closed constant
-  (`Value.closedLit`), as one node `SNode.callAt` whose value is the semantics' own `intrinsic` on
-  the arguments' values (`intrinsic_argsOnly`, `SState.callAt_sound`), for every program; a
+  and a call of `llvm.vector.reduce.and`, `llvm.vector.extract`, `llvm.stepvector`, `llvm.ctlz` or
+  `llvm.cttz` (lane by lane), or `llvm.trap`, with no fast-math flags or call-site attributes and
+  each argument an operand or a closed constant
+  (`Value.closedLit`), each `immarg` argument an integer constant or `zeroinitializer` at an
+  integer type or a float literal or `zeroinitializer` at a floating-point type (`Value.immargOk`
+  at the written type, as `exec` checks), as one node `SNode.callAt` whose value is the semantics'
+  own `intrinsic` on
+  the arguments' values (`intrinsic_argsOnly`, `SState.callAt_sound`), for every program; a call of
+  `llvm.trap` has no value (`argsOnlyVal_trap`), so its node's obligation holds at no valuation and
+  a kernel with a walk into its block is not admitted, while a block no walk enters costs nothing;
+  `llvm.nvvm.prefetch.tensormap.p0` has no case, its meaning reading the block its pointer names,
+  which no node reads; a
   lifetime marker is the statement case's when `SState.lifeAt` gives it (the segment checker's
   test), and a marker on `ptr poison` is no node and no effect, the semantics' no-op
   (`SState.lifeNoop`, with the `alloca` flag on or off; tested in MojoProofTest/SymStatic.lean). A
@@ -827,9 +943,14 @@ or below `"sm_90"` is unsupported (`Func.check`, `Func.griddepBad`; [TRUST.md](T
   `fmul contract` and one `fadd contract` observes a word under fusion that its contraction-off
   build never observes (`MojoProofTest.ContractOff.twin`, one example).
 - **Refutations**, every program: a violation the trace-replay checker reports disproves the kernel
-  theorem at that input (`Kernel.replay_sound`). For every program, five wrong elementwise outputs
-  (a cell left out, the output left unchanged, two cells swapped, zeros, a copy of an input) are
-  each refuted once the checker reports their violation (`Kernel.replay_canaries`).
+  theorem at that input (`Kernel.replay_sound`). A fault the semantics has and PTX does not (an
+  aligned barrier with a returned peer, [TRUST.md](TRUST.md) T7) disproves the theorem of the
+  semantics, not safety on the GPU. A fault at two barrier sites disproves safety on the GPU only if
+  the lowering keeps the sites distinct PTX instructions, and an abort at `llvm.trap`
+  (`Found.abort`) shows that the program aborts. For every program, five wrong elementwise outputs
+  (a cell left out, the output
+  left unchanged, two cells swapped, zeros, a copy of an input) are each refuted once the checker
+  reports their violation (`Kernel.replay_canaries`).
 - **`rsqrt.approx`**, one intrinsic: the semantics gives `rsqrt.approx.ftz.f32` exactly the results
   that meet our reading of PTX's documented contract (`rsqrtOk`, with a rational relative error
   bound of 1.0718 times `2^-23`, just above PTX's `2^-22.9`; `rsqrtOk_of_rsqrt`,

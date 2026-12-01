@@ -25,7 +25,8 @@ LLVM's freedoms are functions of an oracle number `n`; the semantics quantifies 
 * Contraction (`contract`): an `fadd contract` / `fsub contract` with an operand that an
   `fmul contract` computed may be one fused multiply-add (LangRef, "Fast-Math Flags": "Allow
   floating-point contraction (e.g., fusing a multiply followed by an addition into a fused
-  multiply-and-add)").
+  multiply-and-add)"). The thread semantics offers it for an operand read as a register or
+  through a `select`; that the code generator contracts nothing else is TRUST T9's assumption.
 * `llvm.maxnum` / `llvm.minnum` (`maxnum`): LangRef's rules, with its choices for signaling
   NaNs; `-0` is below `+0` (`nsz`, which would allow either, is refused).
 * `llvm.nvvm.rsqrt.approx.ftz.f` (`rsqrt`): any word that meets the contract of PTX's

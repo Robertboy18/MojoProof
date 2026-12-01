@@ -7,12 +7,13 @@ The importer reads more than the semantics runs: `MojoProof.Sem.exec`, `MojoProo
 `MojoProof.Sem.intrinsic` and `MojoProof.Sem.Grid.fire` stop a run with `Fault.unsupported` at
 a construct they give no meaning to. This module runs one small kernel per opcode keyword of the
 importer and per intrinsic family (`MojoProof.LLVM.Intrinsic`) through the grid evaluator
-(`Grid.start`, then `Grid.run`), on one block of one thread with a buffer of 64 bytes, and prints
+(`Grid.start`, then `Grid.run`), on one block of one thread with a buffer of 64 bytes (and, for a
+kernel of two parameters, a pointer into a block of the constant space, `constArg`), and prints
 what the run does:
 
 * `returns`: every thread returned, so the semantics executed each instruction of the kernel's
   straight-line body (the `br` and `switch` kernels branch on constants);
-* `undefined behavior: msg` or `unsupported: msg`: the run's fault;
+* `undefined behavior: msg`, `aborts: msg` or `unsupported: msg`: the run's fault;
 * `not started: msg`: the import or the launch's start failed.
 
 The `#guard_msgs` block pins the table, so a change of the semantics that changes an outcome
@@ -39,10 +40,22 @@ def kernel (body : String) (decls : String := "") : String :=
 def calls (call decl : String) : String := kernel ("  " ++ call ++ "\n") (decl ++ "\n")
 
 /-- `calls` in a kernel whose `"target-cpu"` is `sm_90`, which the grid dependency control
-instructions require (`Func.griddepBad`). -/
+instructions require (`Func.targetBad`). -/
 def callsAt90 (call decl : String) : String :=
   "define ptx_kernel void @k(ptr addrspace(1) %0) #9 {\n  " ++ call ++ "\n  ret void\n}\n" ++
     decl ++ "\nattributes #9 = { \"target-cpu\"=\"sm_90\" }\n"
+
+/-- The kernel calling `llvm.nvvm.prefetch.tensormap.p0` on the generic address of its second
+argument, a pointer into the constant space (address space 4), with the `"target-cpu"` `sm_90`
+that `prefetch.tensormap` requires (`Func.targetBad`). -/
+def prefetchAt90 : String :=
+  "define ptx_kernel void @k(ptr addrspace(1) %0, ptr addrspace(4) %1) #9 {\n\
+    %g = addrspacecast ptr addrspace(4) %1 to ptr\n\
+    call void @llvm.nvvm.prefetch.tensormap.p0(ptr %g)\n\
+    ret void\n\
+  }\n\
+  declare void @llvm.nvvm.prefetch.tensormap.p0(ptr readonly captures(none))\n\
+  attributes #9 = { \"target-cpu\"=\"sm_90\" }\n"
 
 /-- One binary operation `op` on two `i32` constants. -/
 def bin (op : String) : String := kernel s!"  %a = {op} i32 7, 2\n"
@@ -160,17 +173,38 @@ def cases : List (String × String) :=
       float 0.000000e+00, float 0.000000e+00, float 0.000000e+00, float 0.000000e+00)"
       "declare { float, float, float, float } @llvm.nvvm.mma.m16n8k16.row.col.bf16(i32, i32, \
       i32, i32, i32, i32, float, float, float, float) #0\n\
-      attributes #0 = { nocallback nounwind memory(none) }")]
+      attributes #0 = { nocallback nounwind memory(none) }"),
+   ("Intrinsic.countZeros", calls "%a = call i32 @llvm.ctlz.i32(i32 2, i1 false)"
+      "declare i32 @llvm.ctlz.i32(i32, i1 immarg)"),
+   ("Intrinsic.prefetchTensormap", prefetchAt90),
+   ("Intrinsic.trap", calls "call void @llvm.trap()" "declare void @llvm.trap() #0\n\
+      attributes #0 = { cold noreturn nounwind memory(inaccessiblemem: write) }")]
+
+/-- The memory before the start of kernel text `src` and its arguments after the buffer: for a
+kernel of two parameters, a live read-only block of 64 bytes of address space 4 (the constant
+space) at address `0x400` that every thread may access (block 1), and a pointer to it; for any
+other kernel, the empty memory and no argument. -/
+def constArg (src : String) : Mem × List Val :=
+  match importBytes src.toUTF8 with
+  | .ok prog =>
+    if prog.module.funcs.any (fun f => some f.name == prog.kernels.head? &&
+        f.params.length == 2) then
+      ((({} : Mem).alloc prog.layout 4 64 16 true true .all 0x40 0x40).1, [.ptr ⟨1, 0⟩])
+    else ({}, [])
+  | .error _ => ({}, [])
 
 /-- What the grid evaluator does with kernel text `src` on one block of one thread with the
-buffer as its argument (`startText`), at most 10 phases of 1000 steps per thread. -/
+buffer as its argument (`startText`) and `constArg`'s memory and second argument, at most 10
+phases of 1000 steps per thread. -/
 def outcome (src : String) : String :=
-  match startText src 1 fun b => [b] with
+  let (m0, more) := constArg src
+  match startText src 1 (fun b => b :: more) (m0 := m0) with
   | .error e => s!"not started: {e}"
   | .ok (_, L, _, g, ctx) =>
     match g.run L ctx 1000 10 with
     | .ok _ => "returns"
     | .error (.ub m) => s!"undefined behavior: {m}"
+    | .error (.abort m) => s!"aborts: {m}"
     | .error (.unsupported m) => s!"unsupported: {m}"
 
 /--
@@ -242,6 +276,9 @@ Intrinsic.cpAsyncCommit: returns
 Intrinsic.cpAsyncWait: returns
 Intrinsic.ldmatrix: unsupported: ldmatrix in a grid
 Intrinsic.mma: unsupported: mma in a warp cut by its block of threads
+Intrinsic.countZeros: returns
+Intrinsic.prefetchTensormap: returns
+Intrinsic.trap: aborts: llvm.trap: the program aborts
 -/
 #guard_msgs in
 #eval do

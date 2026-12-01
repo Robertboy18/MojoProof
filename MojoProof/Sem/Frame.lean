@@ -324,12 +324,16 @@ end Shape
 
 section Exec
 
-/-- The owners of the blocks of `S` are those of `m₁`. -/
-theorem Mem.Agree.owner {w : Who} {P : List Event} {m₁ m₂ : Mem} (h : m₁.Agree w S P m₂) {b : Nat}
-    (hb : S b) : (m₂.blocks b).map (·.owner) = (m₁.blocks b).map (·.owner) :=
-  match m₁.blocks b, m₂.blocks b, h.blocks b hb with
-  | _, _, .none => rfl
-  | _, _, .some hxy => congrArg some hxy.owner.symm
+/-- At the numbers of `S`, `m₂` has the blocks of `m₁` as far as an intrinsic reads them
+(`intrinsic_agree`): both none, or blocks with the same owner and shape, and the same liveness if
+the owner admits `w`. -/
+theorem Mem.Agree.intrinsic {w : Who} {P : List Event} {m₁ m₂ : Mem} (h : m₁.Agree w S P m₂)
+    {b : Nat} (hb : S b) :
+    Option.Rel (fun x y : Block => x.owner = y.owner ∧ x.shape = y.shape ∧
+      (x.owner.admits w → x.live = y.live)) (m₂.blocks b) (m₁.blocks b) :=
+  match m₂.blocks b, m₁.blocks b, h.symm.blocks b hb with
+  | _, _, .none => .none
+  | _, _, .some hxy => .some ⟨hxy.owner, hxy.shape, hxy.live⟩
 
 /-- The changes intrinsic `i` on `args` makes to the memory: `llvm.lifetime.start` and `.end` on
 a pointer make its block live or dead; no other intrinsic changes it. -/
@@ -337,21 +341,53 @@ def _root_.MojoProof.LLVM.Intrinsic.ops : Intrinsic → List Val → List Mem.Op
   | .lifetime start, [.ptr p] => [.live p.block start]
   | _, _ => []
 
-/-- An intrinsic reads the memory only at the owners of the blocks its pointer arguments name: on
-a memory `m` with those owners it gives the same fault or result, and `m` with the changes
-`Intrinsic.ops`. -/
+/-- An intrinsic reads the memory only at the owners and shapes of the blocks its pointer
+arguments name and at the liveness of those whose owner admits the thread: on a memory `m` that
+has them at the numbers of `S` it gives the same fault or result, and `m` with the changes
+`Intrinsic.ops`. The lifetime markers read the owner, `prefetch.tensormap` the owner, space, size
+and liveness. -/
 theorem intrinsic_agree {c : Ctx} {s : Scope} {m : Mem} {fm : FastMath} {i : Intrinsic}
-    {vs : List Val} (ho : ∀ b, S b → (m.blocks b).map (·.owner) = (s.mem.blocks b).map (·.owner))
+    {vs : List Val} (ho : ∀ b, S b → Option.Rel (fun x y : Block => x.owner = y.owner ∧
+      x.shape = y.shape ∧ (x.owner.admits c.who → x.live = y.live)) (m.blocks b) (s.mem.blocks b))
     (hvs : ∀ x ∈ vs, x.NamesIn S) :
     intrinsic c { s with mem := m } fm i vs =
       (intrinsic c s fm i vs).map (Option.map fun x => (x.1, m.run (i.ops vs))) := by
+  have hown : ∀ b, S b → (m.blocks b).map (·.owner) = (s.mem.blocks b).map (·.owner) :=
+    fun b hb => match m.blocks b, s.mem.blocks b, ho b hb with
+      | _, _, .none => rfl
+      | _, _, .some h => congrArg some h.1
   by_cases hl : ∃ start p, i = .lifetime start ∧ vs = [.ptr p]
   · obtain ⟨start, p, rfl, rfl⟩ := hl
     have e := congrArg (Option.any (· == Owner.thread c.who.thread))
-      (ho _ (hvs _ List.mem_cons_self))
+      (hown _ (hvs _ List.mem_cons_self))
     simp only [Option.any_map] at e
     simp only [intrinsic, Mem.block, Intrinsic.ops, e]
     split <;> rename_i hc <;> simp only [hc, ↓reduceIte] <;> rfl
+  by_cases hp : i = .prefetchTensormap ∧ ∃ p, vs = [.ptr p]
+  · obtain ⟨rfl, p, rfl⟩ := hp
+    have e : ∀ x y : Block, x.owner = y.owner ∧ x.shape = y.shape ∧
+        (x.owner.admits c.who → x.live = y.live) →
+        (x.owner.admits c.who && x.live && x.space == 4 && decide (0 ≤ p.off) &&
+          decide (p.off < x.size)) =
+        (y.owner.admits c.who && y.live && y.space == 4 && decide (0 ≤ p.off) &&
+          decide (p.off < y.size)) := by
+      rintro x y ⟨h1, h2, h3⟩
+      simp only [Block.shape, Prod.mk.injEq] at h2
+      rw [← h1, ← h2.1, ← h2.2.1]
+      cases ha : x.owner.admits c.who
+      · rfl
+      · rw [h3 ha]
+    have e' : ((m.blocks p.block).any fun x : Block => x.owner.admits c.who && x.live &&
+          x.space == 4 && decide (0 ≤ p.off) && decide (p.off < x.size)) =
+        ((s.mem.blocks p.block).any fun x : Block => x.owner.admits c.who && x.live &&
+          x.space == 4 && decide (0 ≤ p.off) && decide (p.off < x.size)) :=
+      match m.blocks p.block, s.mem.blocks p.block, ho _ (hvs _ List.mem_cons_self) with
+      | _, _, .none => rfl
+      | _, _, .some h => e _ _ h
+    simp only [intrinsic, Mem.block, Intrinsic.ops, e']
+    split
+    · rfl
+    · split <;> rename_i hc <;> simp only [hc, ↓reduceIte] <;> rfl
   · cases h : intrinsic c s fm i vs <;>
     · unfold intrinsic at h ⊢
       repeat' (first | split at h | (simp only [bind, Except.bind, pure, Except.pure] at h))
@@ -359,6 +395,7 @@ theorem intrinsic_agree {c : Ctx} {s : Scope} {m : Mem} {fm : FastMath} {i : Int
       all_goals first
         | rfl
         | (exfalso; exact hl ⟨_, _, rfl, rfl⟩)
+        | (exfalso; exact hp ⟨rfl, _, rfl⟩)
         | simp [bind, Except.bind, pure, Except.pure, Except.map, *]
       all_goals rfl
 
@@ -367,7 +404,10 @@ by `Intrinsic.ops`. -/
 theorem intrinsic_run {c : Ctx} {s : Scope} {fm : FastMath} {i : Intrinsic} {vs : List Val}
     {v : Option Val} {m' : Mem} (hvs : ∀ x ∈ vs, x.NamesIn S)
     (h : intrinsic c s fm i vs = .ok (some (v, m'))) : m' = s.mem.run (i.ops vs) := by
-  have := intrinsic_agree (c := c) (s := s) (fm := fm) (i := i) (fun _ _ => rfl) hvs
+  have := intrinsic_agree (c := c) (s := s) (m := s.mem) (fm := fm) (i := i)
+    (fun b _ => match s.mem.blocks b with
+      | none => .none
+      | some _ => .some ⟨rfl, rfl, fun _ => rfl⟩) hvs
   rw [h] at this
   simp only [Except.map, Option.map_some] at this
   injection this with this
@@ -393,9 +433,11 @@ theorem intrinsic_at {c : Ctx} {s : Scope} {fm : FastMath} {i : Intrinsic} {vs :
   · cases ho
 
 /-- Whether an intrinsic's result is undefined before fast-math flags (`ownUndef`), on arguments
-that name only numbers of `S`, is the same on every memory with the owners of `s.mem` at `S`. -/
+that name only numbers of `S`, is the same on every memory with the owners and shapes of `s.mem`
+at `S`, and its liveness where the owner admits the thread (`intrinsic_agree`). -/
 theorem ownUndef_agree {c : Ctx} {s : Scope} {m : Mem} {i : Intrinsic} {vs : List Val}
-    (ho : ∀ b, S b → (m.blocks b).map (·.owner) = (s.mem.blocks b).map (·.owner))
+    (ho : ∀ b, S b → Option.Rel (fun x y : Block => x.owner = y.owner ∧
+      x.shape = y.shape ∧ (x.owner.admits c.who → x.live = y.live)) (m.blocks b) (s.mem.blocks b))
     (hvs : ∀ x ∈ vs, x.NamesIn S) : ownUndef c { s with mem := m } i vs = ownUndef c s i vs := by
   unfold ownUndef
   rw [intrinsic_agree ho hvs]
@@ -458,8 +500,7 @@ theorem exec_agree_call {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {P : List Ev
         withAttrs c.prog.layout s.mem x.1.1.ty (x.1.1.attrs ++ x.2.2) x.1.2) ‹_› fun q hq w hw => by
         obtain ⟨⟨p, v⟩, tv, as⟩ := q
         exact withAttrs_namesIn hw (hvs v (List.of_mem_zip (List.of_mem_zip hq).1).2)
-    have ho : ∀ b, S b → (m₂.blocks b).map (·.owner) = (s.mem.blocks b).map (·.owner) :=
-      fun b hb => h.owner hb
+    have ho := fun b (hb : S b) => h.intrinsic hb
     -- The intrinsic `exec` looks up twice, once to tell a float intrinsic.
     try
       have e := (‹List.lookup g c.prog.intrinsics = some (.fminmax _ _)›).symm.trans

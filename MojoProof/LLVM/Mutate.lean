@@ -65,14 +65,14 @@ proof do not arise. Those classes are 0. `Counts.lines` gives the summary counts
 generated, selected, admitted, equivalent, conforming, killed and unknown (`Counts.unknown`:
 admitted, not a duplicate, neither killed, equivalent nor conforming), then each class.
 
-Admission checks that every local a mutant uses is defined, not that the definition dominates
-the use, and it checks the indices of each `getelementptr` instruction against its source type,
-but no other typing (the parser has no type checker). `storeTo` redirects only to a parameter or
-an earlier result of the same block, so the definition dominates the use, and `gepIdx`'s new
-local is defined just before its use, from an operand of that use, with its type. `gepIdx` on a
-struct's field index and `gepTy` on an instruction with more than one index can give indices
-that do not index the type (a field the struct lacks, an index into a scalar): admission refuses
-those as malformed.
+Admission's import (`importBytes`, which runs `Module.check`) refuses a mutant with a use its
+definition does not dominate (`Func.defBad`) and types every operand (`Func.typeBad`); it also
+checks the indices of each `getelementptr` instruction against its source type. `storeTo`
+redirects only to a parameter or an earlier result of the same block, so the definition dominates
+the use, and `gepIdx`'s new local is defined just before its use, from an operand of that use,
+with its type. `gepIdx` on a struct's field index and `gepTy` on an instruction with more than one
+index can give indices that do not index the type (a field the struct lacks, an index into a
+scalar): admission refuses those as malformed.
 
 The one theorem, `Instance.refutes`, is `Sem.Kernel.replay_block` on an instance. The kernel cannot
 run the enumeration itself: the derived `BEq` of the nested `Ty` is `partial`, so `Op`'s equality,
@@ -119,7 +119,11 @@ def Func.compatible (fn : Func) (b i a : Nat) (t : Ty) (al : Option Nat) (p : Na
   (fn.accesses.filterMap fun (a', t', al', q) => if ok a' t' al' q then some q else none).eraseDups
 
 /-- The first use in `fn` of a local that `fn` does not define, described, if there is one: an
-operand that names no parameter or result, or a branch or `phi` edge that names no block. -/
+operand that names no parameter or result, or a branch or `phi` edge that names no block. In
+`admission` the two "names no block" reasons are never the first refusal: the import before it
+(`importBytes`) refuses a branch or `phi` pair that names no block first (`Func.cfgBad`), so a
+mutant such as `badBr` is refused there; they are kept for a module checked without that
+import. -/
 def Func.undefinedUse (fn : Func) : Option String :=
   let vals := fn.params.filterMap (·.name) ++
     fn.blocks.toList.flatMap (·.stmts.toList.filterMap (·.res))
@@ -320,7 +324,11 @@ def selected (tbl : List Op) (P : Program) (n : Nat) : List Mutant :=
 /-- Why the indices `idx` (those of a `getelementptr` after its first, which strides over the
 source type) do not index type `t`, if they do not: each index steps into an array's or vector's
 element (any index) or into the field of a struct that an `i32` constant in range names; an index
-into any other type, or a struct index that is no such constant, does not index it. -/
+into any other type, or a struct index that is no such constant, does not index it. In
+`admission` the import before it has refused every index into a type that is no array, vector or
+struct and every struct index out of range or of another type (the parser's walk, `gepStop`), so
+the one reason this gives first is a struct index the import accepts written otherwise than as a
+number (`i32 zeroinitializer`, or a vector of one constant). -/
 private def gepMisfit : Ty → List TValue → Option String
   | _, [] => none
   | .arr _ e, _ :: idx | .vec _ e, _ :: idx => gepMisfit e idx
@@ -442,6 +450,7 @@ theorem Instance.refutes {I : Instance} {Q : Program} {fn : Func}
 /-- A replay's result in reports. -/
 def found {β : Type} : Sem.Replay.Found β → String
   | .ub n msg => s!"undefined behavior at thread {n}: {msg}"
+  | .abort n msg => s!"thread {n} aborts: {msg}"
   | .race .. => "a race"
   | .broken .. => "a broken invariant.load promise"
   | .stuck => "a stuck grid"

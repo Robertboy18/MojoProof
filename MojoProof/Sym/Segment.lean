@@ -594,16 +594,14 @@ theorem Seg.life {P : Program} {fn : Func} {lbl p0 p1 : Nat} {alloca : Bool} {σ
               split at hw
               · rename_i fm ty g args hi
                 split at hw
-                · rename_i fd start' hfd hg
+                · rename_i start' hdecl
+                  obtain ⟨fd, hfd, hg, hfm, hd, hlp, hpa, has, hc⟩ := lifeDecl_some hdecl
                   split at hw
-                  · rename_i hcond
-                    split at hw
+                  · split at hw
                     · rename_i x'' hxs
                       simp only [Option.some.injEq, Prod.mk.injEq] at hw
                       obtain ⟨h1, h2⟩ := hw
                       subst start' x''
-                      simp only [Bool.and_eq_true] at hcond
-                      obtain ⟨⟨⟨⟨⟨⟨hfm, hd⟩, hlp⟩, hpa⟩, has⟩, hc⟩, -⟩ := hcond
                       have he := exec_lifetime (s := c.scope me fe (k + (p1 - f.pc)))
                         (k := k + (p1 - f.pc)) (f := fe) (isOk_unit hmd) hi hfd hg hfm hd
                         (beq_iff_eq.1 hlp) hpa has (isOk_unit hc)

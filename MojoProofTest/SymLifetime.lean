@@ -90,6 +90,7 @@ def summ (alloca : Bool) (s : String) : Option Summary := do
 /-- A fault's kind and message. -/
 def faultStr : Fault → String
   | .ub m => s!"ub: {m}"
+  | .abort m => s!"abort: {m}"
   | .unsupported m => s!"unsupported: {m}"
 
 /-- An effect's kind: a marker by the lifetime it starts or ends. -/

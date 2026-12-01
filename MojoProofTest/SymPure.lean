@@ -1,20 +1,21 @@
 import MojoProofTest.SymGriddep
+import MojoProof.Sym.Walk
 
 /-!
-# Intrinsics whose value their arguments alone give, in the block checker
+# Intrinsics whose outcome their arguments alone give, in the block checker
 
-A call of `llvm.vector.reduce.and`, `llvm.vector.extract` or `llvm.stepvector` (an intrinsic of
-`Intrinsic.argsOnly`, MojoProof/Sym/ArgsOnly.lean) whose arguments are operands or closed
-constants (`Value.closedLit`: `splat (i1 true)`, `zeroinitializer`), with no fast-math flags and
-no call-site attributes, is in the block checker's fragment (`SState.argsOps`): its node
-`SNode.callAt` evaluates the semantics' own `intrinsic` on the arguments' values, and the case of
-`SState.stmt_sound` is `SState.callAt_sound` (MojoProof/Sym/Block.lean). The kernel is LLVM text
-(`pureText`: one `i32` parameter, so its entry block is `%1`; the declarations and their
-attribute groups as the corpus writes them, `llvm.vector.reduce.and` with
-`nocreateundeforpoison`), parsed and checked by the importer; the obligations are evaluated at
-thread 0 of a launch of one thread from the empty memory with the argument 5 (`entryV`), and the
-interpreter's registers after the summary's steps from the same launch are the cross-check
-(`regsCheck`). Tests, all by evaluation:
+A call of `llvm.vector.reduce.and`, `llvm.vector.extract`, `llvm.stepvector`, `llvm.ctlz`,
+`llvm.cttz` or `llvm.trap` (an intrinsic of `Intrinsic.argsOnly`, MojoProof/Sym/ArgsOnly.lean)
+whose arguments are operands or closed constants (`Value.closedLit`: `splat (i1 true)`,
+`zeroinitializer`), with no fast-math flags and no call-site attributes, is in the block
+checker's fragment (`SState.argsOps`): its node `SNode.callAt` evaluates the semantics' own
+`intrinsic` on the arguments' values, and the case of `SState.stmt_sound` is
+`SState.callAt_sound` (MojoProof/Sym/Block.lean). The kernels are LLVM text (one `i32`
+parameter, so the entry block is `%1`; the declarations and their attribute groups as the corpus
+writes them, `llvm.vector.reduce.and` with `nocreateundeforpoison`), parsed and checked by the
+importer; the obligations are evaluated at thread 0 of a launch of one thread from the empty
+memory with the argument 5 (`entryV`), and the interpreter's registers after the summary's steps
+from the same launch are the cross-check (`regsCheck`). Tests, all by evaluation:
 
 * `pure4`: `reduce.and` of `splat (i1 true)`, of `zeroinitializer` and of a mask computed by
   `insertelement` from `icmp eq i32 %0, 5`, `stepvector` of `<4 x i32>`, and `extract` of
@@ -25,11 +26,22 @@ interpreter's registers after the summary's steps from the same launch are the c
 * `pureAttr`: `reduce.and` with the call-site attribute `noundef` on its argument: the block
   checker refuses the block (`SState.argsOps` takes no call-site attribute), which the
   interpreter runs.
+* `cz5`: `ctlz` of `%0` (5) with the flag `false`, `cttz` of it with `true`, `cttz` of 0 with
+  `false`, `ctlz` of 0 with `true` and `ctlz` of `<2 x i32> splat (i32 1)`: five `SNode.callAt`
+  nodes, the obligations hold, and the values are the interpreter's (29, 0, 32, `poison`,
+  `<31, 31>`).
+* `trapK`: `%2 = icmp eq i32 %0, 7`, a branch on it to block `%3`, which calls `llvm.trap` and
+  branches to `%4`, and `%4`, `ret void`. The block checker accepts the table of the three
+  blocks' summaries (`coversTable`); `%3`'s one node is the call's, whose obligation (that it has
+  a value) is the abort. At the argument 5 the thread's walk is `%1`, `%4` and the walks pass
+  the admission (`Kernel.check`, so `Kernel.sound_eval` applies at that launch); at 7 it is `%1`,
+  `%3`, `%4`, the admission fails at the trap's obligation, and the interpreter's run aborts.
 
 The helpers are MojoProofTest/SymLifetime.lean's (`prog`, `kern`, `faultStr`, `condMsg`,
 `runMsg`) and MojoProofTest/SymGriddep.lean's (`entryLabel`, `summ`, `launch`, `entryV`,
 `oblMsgs`, `run`: the entry block, the summary with the `alloca` flag off, the launch with the
-argument 5). Each test is of one program; the obligations are of one context, thread and memory.
+argument 5). Each test is of one program; the obligations are of one context, thread and memory,
+and the walks of one launch.
 -/
 
 namespace MojoProofTest.SymPure
@@ -170,5 +182,127 @@ info: Except.ok [(2, "i1 1", "i1 1"), (3, "<i1 1, poison, poison, poison>", "<i1
 /-- info: "done at step 1" -/
 #guard_msgs in
 #eval run pureAttr
+
+/-! ### Accepted: `ctlz` and `cttz` -/
+
+/-- The kernel `@k(i32 %0)` with body `body`, then `ret void`, with the declarations of `ctlz` and
+`cttz` at `i32` and of `ctlz` at `<2 x i32>` and the corpus's attribute group for them. -/
+def czText (body : String) : String :=
+  "define ptx_kernel void @k(i32 %0) #0 {\n" ++ body ++ "  ret void\n}\n" ++
+  "declare i32 @llvm.ctlz.i32(i32, i1 immarg) #1\n" ++
+  "declare i32 @llvm.cttz.i32(i32, i1 immarg) #1\n" ++
+  "declare <2 x i32> @llvm.ctlz.v2i32(<2 x i32>, i1 immarg) #1\n" ++
+  "attributes #0 = { \"target-cpu\"=\"sm_80\" }\n" ++
+  "attributes #1 = { nocallback nofree nosync nounwind speculatable willreturn memory(none) }\n"
+
+/-- The kernel with the five calls: `%2` is `ctlz` of `%0` with the flag `false`, `%3` `cttz` of
+it with `true`, `%4` `cttz` of 0 with `false`, `%5` `ctlz` of 0 with `true` (`poison`), `%6`
+`ctlz` of `<2 x i32> splat (i32 1)`. -/
+def cz5 : String := czText (
+  "  %2 = call i32 @llvm.ctlz.i32(i32 %0, i1 false)\n" ++
+  "  %3 = call i32 @llvm.cttz.i32(i32 %0, i1 true)\n" ++
+  "  %4 = call i32 @llvm.cttz.i32(i32 0, i1 false)\n" ++
+  "  %5 = call i32 @llvm.ctlz.i32(i32 0, i1 true)\n" ++
+  "  %6 = call <2 x i32> @llvm.ctlz.v2i32(<2 x i32> splat (i32 1), i1 false)\n")
+
+/-- info: some (["callAt", "callAt", "callAt", "callAt", "callAt"], 0, 5) -/
+#guard_msgs in
+#eval (summ cz5).map fun S => (S.nodes.map nodeKind, S.effs.length, S.len)
+
+-- the checker accepts the block with its summary's own obligations (`coversAt false`)
+#guard match kern cz5, entryLabel cz5, summ cz5 with
+  | some (P, K), some l, some S => coversAt false P K l 0 (fun σ tm => σ.exitAt K l tm) S.obls S
+  | _, _, _ => false
+
+-- every obligation holds at the launch
+#guard match oblMsgs cz5 with
+  | .ok ms => ms.all (· == "ok")
+  | .error _ => false
+
+/--
+info: Except.ok [(2, "i32 29", "i32 29"), (3, "i32 0", "i32 0"), (4, "i32 32", "i32 32"),
+  (5, "poison", "poison"), (6, "<i32 31, i32 31>", "<i32 31, i32 31>")]
+-/
+#guard_msgs (whitespace := lax) in
+#eval regsCheck cz5
+
+/-- info: "done at step 5" -/
+#guard_msgs in
+#eval run cz5
+
+/-! ### A trap: accepted where no thread reaches it -/
+
+/-- The kernel whose block `%3` calls `llvm.trap`, reached when `%0` is 7, with the declaration
+and attribute group the corpus gives it. -/
+def trapK : String :=
+  "define ptx_kernel void @k(i32 %0) #0 {\n  %2 = icmp eq i32 %0, 7\n" ++
+  "  br i1 %2, label %3, label %4\n\n3:\n  call void @llvm.trap()\n  br label %4\n\n" ++
+  "4:\n  ret void\n}\n" ++
+  "declare void @llvm.trap() #1\n" ++
+  "attributes #0 = { \"target-cpu\"=\"sm_80\" }\n" ++
+  "attributes #1 = { cold noreturn nounwind memory(inaccessiblemem: write) }\n"
+
+/-- The table of the block checker's summaries of every block of `@k` of text `s`, each from after
+its `phi`s, with the `alloca` flag off. -/
+def sums (s : String) : Option (List (Nat × Summary)) := do
+  let (P, K) ← kern s
+  K.blocks.toList.mapM fun b => do
+    let S ← summarizeAt false P K b.label (phiCount K b.label) fun σ tm => σ.exitAt K b.label tm
+    pure (b.label, S)
+
+/-- The walks of the threads of the launch of `@k` of text `s` as one thread with the argument
+`a` from the empty memory (`Kernel.walks`, fuel 8, the choices of `launch`), by their labels, and
+whether they pass the admission (`Kernel.check`). -/
+def walkAt (s : String) (a : Nat) : Except String (List (List Nat) × Bool) := do
+  let some (P, K) := kern s | throw "no kernel"
+  let some T := sums s | throw "no table"
+  match Grid.start P K Launch.one [.bits 32 a] {} (fun i => i) (fun _ _ => 0) with
+  | .error e => throw s!"Grid.start: {faultStr e}"
+  | .ok (g, c) =>
+    let ps := Kernel.walks false P K Launch.one [.bits 32 a] {} T 8 (fun i => i) (fun _ _ => 0)
+    pure (ps.map (·.map (·.1)), Kernel.check false g c ps)
+
+/-- The interpreter's run of thread 0 of the launch with the argument `a`, at most 20 steps. -/
+def runAt (s : String) (a : Nat) : String :=
+  match kern s with
+  | none => "no kernel"
+  | some (P, K) =>
+    match Grid.start P K Launch.one [.bits 32 a] {} (fun i => i) (fun _ _ => 0) with
+    | .error e => s!"Grid.start: {faultStr e}"
+    | .ok (g, c) => match g.threads[0]? with
+      | some (Status.run t) => runMsg (c 0) 20 t g.mem
+      | _ => "no running thread"
+
+-- The importer accepts the text.
+#guard (prog trapK) matches .ok _
+
+-- the block checker accepts the table of the three blocks
+#guard match kern trapK, sums trapK with
+  | some (P, K), some T => T.map (·.1) == [1, 3, 4] && coversTable false P K T
+  | _, _ => false
+
+/-- info: some (["callAt"], ["ok", "abort: llvm.trap: the program aborts"]) -/
+#guard_msgs in
+#eval do
+  let T ← sums trapK
+  let S ← sumAt T 3
+  let V ← (entryV trapK).toOption
+  pure (S.nodes.map nodeKind, S.obls.map (condMsg V (vals V S.nodes)))
+
+/-- info: Except.ok ([[1, 4]], true) -/
+#guard_msgs in
+#eval walkAt trapK 5
+
+/-- info: Except.ok ([[1, 3, 4]], false) -/
+#guard_msgs in
+#eval walkAt trapK 7
+
+/-- info: "done at step 2" -/
+#guard_msgs in
+#eval runAt trapK 5
+
+/-- info: "step 2: abort: llvm.trap: the program aborts" -/
+#guard_msgs in
+#eval runAt trapK 7
 
 end MojoProofTest.SymPure

@@ -215,8 +215,12 @@ Otherwise, the index itself is sign-extended or truncated"). A struct index of a
 than `i32`, or not below the field count, is refused, never truncated (LangRef, "getelementptr",
 Arguments: "When indexing into a (optionally packed) structure, only i32 integer constants are
 allowed"); the importer, and `Func.check` for every function that runs, refuse one that is not
-an `i32` constant below the field count (`gepStructOk`), so in a run each struct index here is
-its field's number as written. -/
+an `i32` constant below the field count or a vector of `i32` with one such constant in every lane
+(`gepStructOk`, after LangRef's "when using a vector of indices they must all be the same i32
+integer constant"), so in a run each struct index here is its field's number as written. A vector
+index never reaches these steps: `gepPtr` refuses it as unsupported ("GEP index that is not an
+integer scalar"), so a run of a struct step at such a vector faults with a pointer base, and with
+a `poison` base gives a vector of poison pointers (`gep`). -/
 def gepSteps (l : Layout) (cv : Int → Int) (src : Ty) :
     List (Int × Option Nat) → Except Fault (List (Int × Int × Bool))
   | [] => pure []
@@ -315,11 +319,23 @@ def gepPtr (l : Layout) (m : Mem) (fl : GepFlags) (src : Ty) (a : Nat) (p : Ptr)
       return .poison
     return q
 
-/-- `getelementptr` on a base value: poison gives poison. -/
+/-- `getelementptr` on a base value: a pointer by `gepPtr`; poison gives poison, and when an
+index is a vector of `n` lanes a vector of `n` poison pointers (LangRef, "'getelementptr'
+Instruction", "Vector of pointers": the result is then a vector of pointers, of the type
+`Inst.resTy` gives it; the importer refuses vector arguments of different lane counts, `gepTy`).
+A vector index with a pointer base is unsupported (`gepPtr`), and so is a vector base. The poison
+base walks no types: an index after the walk reaches a type that is no array, vector or struct
+(`getelementptr { i8 }, ptr poison, i32 0, <1 x i32> zeroinitializer, i32 0`, whose last index is
+into the `i8`) would give a vector of one poison pointer here, a lane `insertelement` can
+overwrite; such indices never reach a run, since the importer refuses them (`gepStop`, LangRef,
+"getelementptr": subsequent types indexed into are arrays, vectors and structs) and `Func.check`
+refuses a function with one (`Func.gepsOk`). -/
 def gep (l : Layout) (m : Mem) (fl : GepFlags) (src : Ty) (a : Nat) (idx : List Val) :
     Val → Except Fault Val
   | .ptr p => gepPtr l m fl src a p idx
-  | .poison => pure .poison
+  | .poison => pure (match idx.find? (· matches .vec _) with
+    | some (.vec xs) => .vec (List.replicate xs.length .poison)
+    | _ => .poison)
   | .undef => throw (.unsupported "use of undef")
   | _ => throw (.unsupported "vector or non-pointer GEP base")
 
@@ -516,7 +532,11 @@ def insertE (t : Ty) : Val → Val → Val → Except Fault Val
   | _, _, _ => throw (.unsupported "insertelement of ill-typed operands")
 
 /-- `shufflevector` of `a` and `b` (of type `t`) with mask `ms`: lane `j` is lane `ms[j]` of
-`a` followed by `b`; a poison or `undef` mask element gives a poison lane (LangRef). -/
+`a` followed by `b`; a poison or `undef` mask element gives a poison lane (LangRef). The importer
+admits only a constant mask whose elements are each below twice the lane count of `a`, `poison`
+or `undef` (`maskWhy`, after LangRef's "shuffle mask vector constant"), so for an imported
+program every element names a lane; an element past the lanes, of a `Program` built otherwise,
+gives a poison lane here. -/
 def shuffleV (t : Ty) : Val → Val → Val → Except Fault Val
   | .vec xs, .vec ys, .vec ms =>
     .vec <$> ms.mapM fun

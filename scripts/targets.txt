@@ -177,6 +177,10 @@ MojoProof.Sem.place_placed
 MojoProof.Sem.place_onto
 MojoProof.Sem.placeable_of_placed
 MojoProof.Sem.Grid.start_entry
+MojoProof.LLVM.Func.gatedCall
+MojoProof.LLVM.Func.targetBad
+MojoProof.LLVM.Func.contractOff_gatedCall
+MojoProof.LLVM.Func.contractOff_targetBad
 # kernel theorem (Sym/Sched, Sym/Start, Sym/Kernel, Sym/KernelMat, Sym/KernelIter, Sym/KernelCmd, Kernels/)
 MojoProof.Sym.Grid.start_ok
 MojoProof.Sym.Kernel.sound_of_paths
@@ -441,6 +445,10 @@ MojoProofTest.kernelRflLate
 MojoProof.Sym.warpRoute
 MojoProof.Sym.evalWarpRoute
 MojoProof.Kernels.tacticMojo_map2_step
+MojoProof.LLVM.Ty.sameEachAs
+MojoProof.LLVM.Ty.sameFieldsAs
+MojoProof.LLVM.Printer.labelName
+MojoProof.Sym.argsOnlyVal_trap
 # layout laws (GPUProof/Layout/)
 GPUProof.Layout.Lay.compose
 GPUProof.Layout.Lay.call_add

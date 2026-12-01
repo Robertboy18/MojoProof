@@ -509,14 +509,18 @@ theorem run_ok {fuel phases : Nat} {g g' : Grid} (h : run L c fuel phases g = .o
   ⟨Grid.run_reach h', Grid.run_done h'⟩
 
 /-- What the replay of one execution found: a violation (`ub`: thread `n`'s step or collective
-call is undefined behavior; `race`: an access of the final trace and the earlier access it races
-with; `broken`: a load with `!invariant.load` and a write to its bytes; `stuck`: a phase completed
-nothing and left a thread that has not returned; `post`: the final grid's observation, `none` or
-one that fails `R`), none (`pass`, with the observation), or unknown (`unknown`: out of fuel or
-phases, an `.unsupported` fault, or a launch that does not start). -/
+call is undefined behavior; `abort`: thread `n` aborts the program, a defined outcome that is not
+undefined behavior and is not safe either (`Fault.abort`, `llvm.trap`); `race`: an access of the
+final trace and the earlier access it races with; `broken`: a load with `!invariant.load` and a
+write to its bytes; `stuck`: a phase completed nothing and left a thread that has not returned;
+`post`: the final grid's observation, `none` or one that fails `R`), none (`pass`, with the
+observation), or unknown (`unknown`: out of fuel or phases, an `.unsupported` fault, or a launch
+that does not start). -/
 inductive Found (β : Type)
   /-- Thread `n`'s step or collective call is undefined behavior, with the message. -/
   | ub (n : Nat) (msg : String)
+  /-- Thread `n` aborts the program (`Fault.abort`), with the message. -/
+  | abort (n : Nat) (msg : String)
   /-- An access `a` of the final trace and the earlier access `e` it races with. -/
   | race (a e : Access)
   /-- A load with `!invariant.load` and a write that touches a byte it reads. -/
@@ -546,6 +550,7 @@ trace (`race?`), then a broken promise (`broken?`), then its observation `obs` a
 def found {β : Type} (obs : Mem → Option β) (R : β → Prop) [DecidablePred R] :
     Except Stop Grid → Found β
   | .error (.fault _ n _ (.ub msg)) => .ub n msg
+  | .error (.fault _ n _ (.abort msg)) => .abort n msg
   | .error (.fault _ _ _ (.unsupported msg)) => .unknown msg
   | .error (.deadlock _) => .stuck
   | .error (.out msg) => .unknown msg
@@ -560,9 +565,9 @@ def found {β : Type} (obs : Mem → Option β) (R : β → Prop) [DecidablePred
 launch's number of threads every grid reachable from which has the premises of `racy_iff`
 (`Grid.Fits`, as every grid reachable from a start's has, `Grid.start_reach_fits`), fuel, phases,
 observation and decidable relation: if the replay of `g` reports a violation, `g` is not sound.
-A fault is `¬ Safe` at its grid, a deadlock `¬ Progress`, a race `¬ RaceFree` (`racy_of_race`), a
-broken promise `¬ Kept`, and a final observation that is `none` or fails `R` contradicts the
-field `post`. -/
+A fault (undefined behavior or an abort) is `¬ Safe` at its grid, a deadlock `¬ Progress`, a race
+`¬ RaceFree` (`racy_of_race`), a broken promise `¬ Kept`, and a final observation that is `none`
+or fails `R` contradicts the field `post`. -/
 theorem found_bad {β : Type} {obs : Mem → Option β} {R : β → Prop} [DecidablePred R]
     {fuel phases : Nat} {g : Grid} (hsz : g.threads.size ≤ volume L.grid * volume L.block)
     (hf : ∀ g', ReflTransGen (Grid.Step L c) g g' → g'.Fits L c)
@@ -577,6 +582,12 @@ theorem found_bad {β : Type} {obs : Mem → Option β} {R : β → Prop} [Decid
       | ub msg =>
         intro _
         refine hs.safe g' hh.1 (Grid.faults_iff.2 ⟨n, .ub msg, ?_⟩)
+        cases b
+        · exact .inl hh.2
+        · exact .inr hh.2
+      | abort msg =>
+        intro _
+        refine hs.safe g' hh.1 (Grid.faults_iff.2 ⟨n, .abort msg, ?_⟩)
         cases b
         · exact .inl hh.2
         · exact .inr hh.2
@@ -679,7 +690,8 @@ def Kernel.replay {β : Type} (prog : Program) (fn : Func) (L : Launch) (args : 
     (R : β → Prop) [DecidablePred R] : Replay.Found β :=
   match Grid.start prog fn L args m ch oracle with
   | .ok (g, c) => Replay.found obs R (Replay.run L c fuel phases g)
-  | .error (.ub msg) | .error (.unsupported msg) => .unknown ("the launch does not start: " ++ msg)
+  | .error (.ub msg) | .error (.abort msg) | .error (.unsupported msg) =>
+    .unknown ("the launch does not start: " ++ msg)
 
 /-- **A violation the checker reports refutes the kernel theorem** at those arguments and memory,
 for every admission that admits the address choice and oracle, for every program, kernel, launch,

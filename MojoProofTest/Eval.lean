@@ -44,6 +44,22 @@ programs the terms `mojo_import` added (`MojoProof.Kernels`).
   `maxnum` of a signaling NaN and 1 is a NaN or 1 (row `maxnum`); the contracted
   `(1 + 2 ^ -23) * (1 - 2 ^ -23) - 1` is `+0` rounded separately and `-2 ^ -46` fused (row
   `fadd contract`).
+* 6 small kernels for the `fmul contract` operands a `select` forwards (`selectProdTests`, run by
+  `lake test` and at build time, the words stored checked under every contraction choice 0 and
+  every choice 1): the same product through `select contract i1 true` gives `+0` and `-2 ^ -46`;
+  `select contract i1 false`, choosing a literal, gives one result; on a `<2 x i1>` condition
+  each lane fuses with its own arm's operands when both arms are `fmul contract` results, no lane
+  fuses when neither is, and with one such arm its lanes fuse and the other arm's lanes give one
+  result, on both conditions `<true, false>` and `<false, true>`.
+* 3 small kernels for contractions the semantics does not represent (`aggPathTests`,
+  `callPathTests`, `divPathTests`, run the same way): the same product through `insertvalue` and
+  `extractvalue` of `{ float }`, and through the identity helper `@id`, gives `+0` under both
+  choices, where LLVM permits `-2 ^ -46` too; `fdiv contract` of `2 ^ 127` by 0.5 then
+  `fadd contract` of `-2 ^ 127` gives `+inf` under both, where LLVM permits `2 ^ 127` (a rewrite
+  to a multiplication by 2.0, then fused). Each rests on TRUST T9's assumption.
+* 2 small kernels for the importer's numbering and vector `getelementptr` (`numberingGepTests`):
+  a helper's unnamed `add i32 1, 2` returned as `%0` gives 3; `getelementptr` of a poison base at
+  a `<1 x i32>` index, its one lane set to `null`, gives `null`.
 
 * 14 small kernels for attributes, flags and private memory (`runText`): a barrier number 16, a
   `monotonic`
@@ -66,8 +82,10 @@ programs the terms `mojo_import` added (`MojoProof.Kernels`).
   commute).
   Races are on byte ranges: a `<2 x i32>` store at byte 0 races with an `i32` store at byte 4,
   an `i32` store at byte 0 does not.
-* 2 small kernels for barriers: a thread that returns before the barrier the other waits at, and
-  two threads at two barrier instructions, are undefined behavior (`.aligned`).
+* 2 small kernels for barriers: two threads at two barrier instructions are undefined behavior
+  (`.aligned`, PTX ISA 9.5 section 9.7.15.1); a thread that returns before the barrier the other
+  waits at is a fault of the semantics, stricter than PTX, whose barrier waits only for the
+  non-exited threads (sections 9.7.15.1 and 9.7.14.7; TRUST T7).
 * 4 small kernels for shuffles: a `bfly` shuffle of two lanes exchanges their values; a partial
   member mask, a lane that has returned and lanes at two different shuffles are unsupported. Every
   run of a small kernel, of `vector_addition` and of `tiled_matmul` (the full launch without
@@ -81,13 +99,15 @@ programs the terms `mojo_import` added (`MojoProof.Kernels`).
   `willreturn` on a defined function is unsupported; a null argument for a `nonnull noundef`
   parameter is poison, so undefined behavior. Every run of a small kernel and of
   `vector_addition` (whose two loads have `!invariant.load`) is checked to keep the promise.
-* 17 small kernels for parameter attributes, declarations and globals (`paramAttrTests`), each
+* 18 small kernels for parameter attributes, declarations and globals (`paramAttrTests`), each
   fault with a control that
   differs only in the construct and runs: `range` on a `<2 x i32>` parameter applies to each
   element; `nonnull` at address 0 and `align 64` at address 16 make a `noundef` parameter
   poison, as does an intrinsic declaration's `align 64` (on an `alloca` at address 16); a
   declaration's `dereferenceable` and
-  `noreturn` are unsupported; a non-constant `immarg` operand is unsupported; a store to a
+  `noreturn` on the barrier, which returns, are unsupported; a register operand of
+  `cp.async.wait.group` is refused by the importer (an immediate position, `Intrinsic.imm`), and
+  one of the barrier declared `immarg` is unsupported at run time; a store to a
   `constant` shared global is undefined behavior; an `external constant` shared global and a
   phi's `!noundef` are unsupported.
 
@@ -97,8 +117,9 @@ programs the terms `mojo_import` added (`MojoProof.Kernels`).
   `nosync` or `speculatable` on a shuffle, `speculatable`, `memory(argmem: read)`,
   `memory(none)` or a `readonly` parameter on `lifetime.start`, and an unknown `memory`
   location are unsupported, and so are a barrier and a shuffle declared without `convergent`;
-  `vector.extract` past its source is unsupported at import (`extractBad`), with or without
-  `nocreateundeforpoison`, and within it runs.
+  `vector.extract` past its source is refused at import (`Module.check`'s static check,
+  `extractBad`: the fault's message is the importer's, with the block and the statement), with
+  or without `nocreateundeforpoison`, and within it runs.
   The controls carry the attributes LLVM declares (those of the corpus files) and run.
 * 8 small kernels for the start's check of the caller's memory (`startMemTests`,
   `Mem.checkClosed`, `Mem.allocNext`): two threads `alloca` and take the address of a pointer
@@ -500,6 +521,177 @@ def checkWords (name : String) (ws : List Nat) : Except String (List Val) → Ar
   | .ok vs => if vs.map Val.word? == ws.map some then #[] else #[s!"{name}: wrong words"]
   | .error e => #[s!"{name}: {e}"]
 
+/-- Six small kernels for the `fmul contract` operands a `select` forwards to its result
+(`selectProd`), each run (by evaluation) with every contraction choice 0 and with every choice 1
+of the oracle, the words stored checked; `a` is `1 + 2 ^ -23`, `b` is `1 - 2 ^ -23`, and `ab - 1`
+is `+0` unfused and `-2 ^ -46` (`0xa8800000`) fused. `select contract i1 true` of `a * b` and
+`0.0`, then `fsub contract` of 1: `+0` with choice 0 and `-2 ^ -46` with choice 1 (both results
+LLVM may give, as it may fold the `select` and fuse). `select contract i1 false` of the same,
+which chooses the literal 1.5: `0.5` with both choices (no operands, no fusion). On the vector
+condition `<true, false>`: two `fmul contract` arms, `<a * b, 2 * 3>` and `<2 * 3, a * b>`, give
+both lanes `+0` with choice 0 and `-2 ^ -46` with choice 1, so each lane fuses its own arm's
+operands (lane 1 with the first arm's would give 5); two arms with no operands give `<0.5, 3.5>`
+with both choices; one `fmul contract` arm `<a * b, a * b>` and one `fadd` arm `<3.5, 4.5>`
+give the product's lane `+0` or `-2 ^ -46` and the other lane its value minus 1 with both
+choices, on `<true, false>` (`<+0 or -2 ^ -46, 3.5>`) and on `<false, true>` (`<2.5, +0 or
+-2 ^ -46>`). Returns the failures. -/
+def selectProdTests : Array String :=
+  let a := "0x3FF0000020000000"
+  let b := "0x3FEFFFFFC0000000"
+  -- the kernel `@k(ptr %0)` of body `body`, run with every contraction choice `o`, the first
+  -- `n` words of the buffer
+  let run (body : String) (n o : Nat) :=
+    runText ("define ptx_kernel void @k(ptr %0) {\n" ++ body ++ "  ret void\n}\n") 1
+      (fun p => [p]) n (oracle := fun _ _ => o)
+  let scalar (c x : String) := s!"  %2 = fmul contract float {a}, {b}\n\
+      %3 = select contract i1 {c}, float %2, float {x}\n\
+      %4 = fsub contract float %3, 1.000000e+00\n\
+      store float %4, ptr %0, align 4\n"
+  -- the constant `<x, y>` of type `<2 x float>`
+  let v2 (x y : String) := s!"<float {x}, float {y}>"
+  let vec (c d e : String) := s!"  %2 = {d}\n  %3 = {e}\n\
+      %4 = select contract <2 x i1> {c}, <2 x float> %2, <2 x float> %3\n\
+      %5 = fsub contract <2 x float> %4, {v2 "1.000000e+00" "1.000000e+00"}\n\
+      store <2 x float> %5, ptr %0, align 8\n"
+  let tf := "<i1 true, i1 false>"
+  let ft := "<i1 false, i1 true>"
+  let half := v2 "5.000000e-01" "5.000000e-01"
+  let both := vec tf s!"fmul contract <2 x float> {v2 a "2.000000e+00"}, {v2 b "3.000000e+00"}"
+    s!"fmul contract <2 x float> {v2 "2.000000e+00" a}, {v2 "3.000000e+00" b}"
+  let neither := vec tf s!"fadd <2 x float> {v2 "1.000000e+00" "2.000000e+00"}, {half}"
+    s!"fadd <2 x float> {v2 "3.000000e+00" "4.000000e+00"}, {half}"
+  let prod := s!"fmul contract <2 x float> {v2 a a}, {v2 b b}"
+  let sum := s!"fadd <2 x float> {v2 "3.000000e+00" "4.000000e+00"}, {half}"
+  checkWords "select of a product, unfused" [0] (run (scalar "true" "0.000000e+00") 1 0) ++
+  checkWords "select of a product, fused" [0xa8800000] (run (scalar "true" "0.000000e+00") 1 1) ++
+  checkWords "select of the literal, choice 0" [0x3f000000]
+    (run (scalar "false" "1.500000e+00") 1 0) ++
+  checkWords "select of the literal, choice 1" [0x3f000000]
+    (run (scalar "false" "1.500000e+00") 1 1) ++
+  checkWords "lanewise select of two products, unfused" [0, 0] (run both 2 0) ++
+  checkWords "lanewise select of two products, fused" [0xa8800000, 0xa8800000] (run both 2 1) ++
+  checkWords "lanewise select of no products, choice 0" [0x3f000000, 0x40600000]
+    (run neither 2 0) ++
+  checkWords "lanewise select of no products, choice 1" [0x3f000000, 0x40600000]
+    (run neither 2 1) ++
+  checkWords "lanewise select of one product, unfused" [0, 0x40600000]
+    (run (vec tf prod sum) 2 0) ++
+  checkWords "lanewise select of one product, fused" [0xa8800000, 0x40600000]
+    (run (vec tf prod sum) 2 1) ++
+  checkWords "lanewise select of one product, other condition, unfused" [0x40200000, 0]
+    (run (vec ft prod sum) 2 0) ++
+  checkWords "lanewise select of one product, other condition, fused" [0x40200000, 0xa8800000]
+    (run (vec ft prod sum) 2 1)
+
+/-- info: #[] -/
+#guard_msgs in
+#eval selectProdTests
+
+/-- `fmul contract` of `a = 0x3FF0000020000000` and `b = 0x3FEFFFFFC0000000` as floats
+(`1 + 2 ^ -23` and `1 - 2 ^ -23`), inserted into `{ float }` by `insertvalue`, read back by
+`extractvalue`, then `fsub contract` of 1: `+0` with contraction choice 0 and with choice 1. The
+frame records the `fmul contract` operands of a register its `fmul` set (`Frame.prods`), and
+`extractvalue`'s result has none, so the `fsub` does not fuse. LLVM permits `-2 ^ -46`
+(`0xa8800000`) here: InstCombine folds the `extractvalue` of the matching `insertvalue` to the
+product, which the code generator may then fuse with the `fsub`. The `+0` with choice 1 rests on
+TRUST T9's assumption that the code generator performs no contraction the model does not
+represent, here none along such a path. The control, the product read directly as a register,
+reaches both words: `selectProdTests`' first two checks (through `select`) and `oracleTests`'
+contraction. Returns the failures. -/
+def aggPathTests : Array String :=
+  let body := "  %2 = fmul contract float 0x3FF0000020000000, 0x3FEFFFFFC0000000\n\
+    %3 = insertvalue { float } undef, float %2, 0\n\
+    %4 = extractvalue { float } %3, 0\n\
+    %5 = fsub contract float %4, 1.000000e+00\n\
+    store float %5, ptr %0, align 4\n"
+  let run (o : Nat) :=
+    runText ("define ptx_kernel void @k(ptr %0) {\n" ++ body ++ "  ret void\n}\n") 1
+      (fun p => [p]) 1 (oracle := fun _ _ => o)
+  checkWords "insertvalue and extractvalue of a product, choice 0" [0] (run 0) ++
+  checkWords "insertvalue and extractvalue of a product, choice 1" [0] (run 1)
+
+/-- info: #[] -/
+#guard_msgs in
+#eval aggPathTests
+
+/-- `fmul contract` of `a = 0x3FF0000020000000` and `b = 0x3FEFFFFFC0000000` as floats, passed to
+the identity helper `define float @id(float %0) { ret float %0 }`, then `fsub contract` of its
+result and 1: `+0` with contraction choice 0 and with choice 1. A call's frame starts with no
+`fmul contract` operands and its `ret` sets the caller's register with none (`exec`), so the
+`fsub` does not fuse. LLVM permits `-2 ^ -46` (`0xa8800000`) here: inlining `@id` makes the
+`fsub`'s operand the product, which the code generator may then fuse. The `+0` with choice 1 rests
+on TRUST T9's assumption that the code generator performs no contraction the model does not
+represent, here none along such a path. The control,
+the product read directly as a register, reaches both words: `selectProdTests`' first two checks
+and `oracleTests`' contraction. Returns the failures. -/
+def callPathTests : Array String :=
+  let src := "define float @id(float %0) {\n  ret float %0\n}\n\
+    define ptx_kernel void @k(ptr %0) {\n\
+    %2 = fmul contract float 0x3FF0000020000000, 0x3FEFFFFFC0000000\n\
+    %3 = call float @id(float %2)\n\
+    %4 = fsub contract float %3, 1.000000e+00\n\
+    store float %4, ptr %0, align 4\n\
+    ret void\n}\n"
+  let run (o : Nat) := runText src 1 (fun p => [p]) 1 (oracle := fun _ _ => o)
+  checkWords "a product through the identity helper, choice 0" [0] (run 0) ++
+  checkWords "a product through the identity helper, choice 1" [0] (run 1)
+
+/-- info: #[] -/
+#guard_msgs in
+#eval callPathTests
+
+/-- `fdiv contract` of `x = 2 ^ 127` (`0x7f000000`) by `0.5`, then `fadd contract` of the quotient
+and `y = -2 ^ 127` (`0xff000000`), as floats: `+inf` (`0x7f800000`) with contraction choice 0 and
+with choice 1. The quotient `2 ^ 128` overflows to `+inf` when rounded, and only an
+`fmul contract`'s result records operands (`Frame.prods`), so the `fadd` does not fuse. LLVM
+permits `2 ^ 127` (`0x7f000000`) here: the reciprocal of 0.5 is exact, so the division may be
+rewritten as a multiplication by 2.0 with the same rounded result, and the code generator may
+then fuse that multiplication with the `fadd` (LangRef, "Fast-Math Flags", `contract`), which
+rounds `2 ^ 128 - 2 ^ 127` once. The `+inf` with choice 1 rests on TRUST T9's assumption that the
+code generator performs no contraction the model does not represent. Returns the failures. -/
+def divPathTests : Array String :=
+  let body := "  %2 = fdiv contract float 0x47E0000000000000, 5.000000e-01\n\
+    %3 = fadd contract float %2, 0xC7E0000000000000\n\
+    store float %3, ptr %0, align 4\n"
+  let run (o : Nat) :=
+    runText ("define ptx_kernel void @k(ptr %0) {\n" ++ body ++ "  ret void\n}\n") 1
+      (fun p => [p]) 1 (oracle := fun _ _ => o)
+  checkWords "a quotient by 0.5 and a sum, choice 0" [0x7f800000] (run 0) ++
+  checkWords "a quotient by 0.5 and a sum, choice 1" [0x7f800000] (run 1)
+
+/-- info: #[] -/
+#guard_msgs in
+#eval divPathTests
+
+/-- Two small kernels of the importer's numbering and of vector `getelementptr`. The helper
+`@three`, whose labeled block holds the unnamed `add i32 1, 2` then `ret i32 %0`, called and its
+result stored: 3 (the `add` is `%0`, LangRef, "Identifiers"). `getelementptr i8, ptr poison,
+<1 x i32> zeroinitializer`, a vector of one poison pointer, its lane then set to `null` by
+`insertelement` and read back by `extractelement`, compared with `null` by `icmp eq`: 1 (the
+vector of `null`; a scalar poison result would make `insertelement` fault). Returns the
+failures. -/
+def numberingGepTests : Array String :=
+  let three := "define i32 @three() {\nentry:\n  add i32 1, 2\n  ret i32 %0\n}\n\
+    define ptx_kernel void @k(ptr %0) {\n\
+    %2 = call i32 @three()\n\
+    store i32 %2, ptr %0, align 4\n\
+    ret void\n}\n"
+  let gep := "define ptx_kernel void @k(ptr %0) {\n\
+    %2 = getelementptr i8, ptr poison, <1 x i32> zeroinitializer\n\
+    %3 = insertelement <1 x ptr> %2, ptr null, i32 0\n\
+    %4 = extractelement <1 x ptr> %3, i32 0\n\
+    %5 = icmp eq ptr %4, null\n\
+    %6 = zext i1 %5 to i32\n\
+    store i32 %6, ptr %0, align 4\n\
+    ret void\n}\n"
+  checkWords "an unnamed add returned" [3] (runText three 1 (fun p => [p]) 1) ++
+  checkWords "a vector of poison pointers, its lane set to null" [1]
+    (runText gep 1 (fun p => [p]) 1)
+
+/-- info: #[] -/
+#guard_msgs in
+#eval numberingGepTests
+
 /-- Small kernels for attributes, flags and private memory, each with the fault or the words it
 must give. -/
 def textTests : Array String :=
@@ -819,7 +1011,8 @@ def paramAttrTests : Array String :=
       store i32 1, ptr addrspace(3) @g, align 4\n\
       ret void\n\
     }") 1 none
-  -- `cp.async.wait.group` on operand `x`, whose parameter is `immarg`
+  -- `cp.async.wait.group` on operand `x`, whose parameter is `immarg`: the importer refuses a
+  -- register (`Intrinsic.imm`); the barrier's operand, declared `immarg`, is checked at run time
   let wait (x : String) := runText ("define ptx_kernel void @k() {\n\
       %1 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
       call void @llvm.nvvm.cp.async.wait.group(i32 " ++ x ++ ")\n\
@@ -852,8 +1045,18 @@ def paramAttrTests : Array String :=
     }\n\
     declare void @llvm.nvvm.barrier.cta.sync.aligned.all(i32) #0\n\
     attributes #0 = { noreturn }" 1 none) ++
-  checkFault "immarg" "immarg argument that is not a constant" (wait "%1") ++
+  checkFault "immarg (import)" "not a constant, where the intrinsic takes a constant"
+    (wait "%1") ++
   checkWords "immarg (constant)" [] (wait "0") ++
+  checkFault "immarg (run time)" "immarg argument that is not a constant"
+    (runText "define ptx_kernel void @k() {\n\
+      %1 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
+      call void @llvm.nvvm.barrier.cta.sync.aligned.all(i32 %1)\n\
+      ret void\n\
+    }\n\
+    declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
+    declare void @llvm.nvvm.barrier.cta.sync.aligned.all(i32 immarg) #0\n\
+    attributes #0 = { convergent }" 1 none) ++
   checkFault "constant shared global" "store to read-only memory"
     (shared "internal addrspace(3) constant i32 undef") ++
   checkWords "shared global (control)" [] (shared "internal addrspace(3) global i32 undef") ++
@@ -891,8 +1094,9 @@ def intrinsicAttrTests : Array String :=
     }\n\
     declare void @llvm.lifetime.start.p0(ptr " ++ ps ++ ") #0\n\
     attributes #0 = { " ++ attrs ++ " }") 1 none
-  -- elements `k` and `k + 1` of a `<4 x i32>`, declared with `attrs`; past the vector,
-  -- `Func.check` refuses the call whatever the attributes (`extractBad`)
+  -- elements `k` and `k + 1` of a `<4 x i32>`, declared with `attrs`; past the vector, the
+  -- importer refuses the module whatever the attributes (`Module.check`'s static check,
+  -- `extractBad`: its message names the block and the statement, which `Func.check`'s does not)
   let extract (k : Nat) (attrs : String) := runText ("define ptx_kernel void @k() {\n\
       %1 = call <2 x i32> @llvm.vector.extract.v2i32.v4i32(<4 x i32> <i32 1, i32 2, i32 3, \
       i32 4>, i64 " ++ toString k ++ ")\n\
@@ -903,7 +1107,7 @@ def intrinsicAttrTests : Array String :=
   let lifetime := "nocallback nofree nosync nounwind willreturn memory(argmem: readwrite)"
   let pure := "nocallback nofree nosync nounwind speculatable willreturn memory(none)"
   let past := "at index 4, not a multiple of the result's 2 lanes with the result inside the \
-    source's 4 lanes"
+    source's 4 lanes in '@k' (block '%0', statement 0)"
   checkFault "nosync barrier" "function attribute nosync" (barrier "convergent nosync") ++
   checkFault "willreturn barrier" "function attribute willreturn"
     (barrier "convergent willreturn") ++
@@ -1303,7 +1507,7 @@ T19); an unknown `griddepcontrol` name is unsupported, and so is `griddepcontrol
 whose `"target-cpu"` is "sm_80" (`Func.check`: the instruction requires "sm_90"); at "sm_90a" it
 runs. A helper `@h` with no `"target-cpu"` calling `griddepcontrol.wait` is unsupported from an
 "sm_80" entry, from an entry with no `"target-cpu"` and from an "sm_90" entry, at the launch and at
-the call (`Func.griddepBad`: the module's target, `Module.cpu`, is the one value every defined
+the call (`Func.targetBad`: the module's target, `Module.cpu`, is the one value every defined
 function gives, unknown when one gives none); so is an entry with none beside an "sm_90" function,
 and an "sm_90" entry beside it runs. A module whose functions give two `"target-cpu"` values is
 unsupported (`Module.cpuMixed`, this library's one target per module): an "sm_90" entry beside an
@@ -1485,11 +1689,11 @@ def accessTests : Array String :=
   checkFault "griddepcontrol at sm_80" "is not sm_90 or higher"
     (runText (griddepAt "sm_80") 1 buf 1) ++
   checkWords "griddepcontrol at sm_90a" [3] (runText (griddepAt "sm_90a") 1 buf 1) ++
-  checkFault "griddepcontrol in a helper of an sm_80 entry" "griddepcontrol in @h"
+  checkFault "griddepcontrol in a helper of an sm_80 entry" "griddepcontrol.wait in @h"
     (runText (helperAt (some "sm_80")) 1 buf 1) ++
   checkFault "griddepcontrol in a helper with no target-cpu of an sm_90 entry"
-    "griddepcontrol in @h" (runText (helperAt (some "sm_90")) 1 buf 1) ++
-  checkFault "griddepcontrol with no target-cpu" "griddepcontrol in @h"
+    "griddepcontrol.wait in @h" (runText (helperAt (some "sm_90")) 1 buf 1) ++
+  checkFault "griddepcontrol with no target-cpu" "griddepcontrol.wait in @h"
     (runText (helperAt none) 1 buf 1) ++
   checkFault "griddepcontrol in a helper, two module targets" "different target-cpu values"
     (runText helperMixed 1 buf 1) ++
@@ -1498,9 +1702,9 @@ def accessTests : Array String :=
   checkWords "griddepcontrol in an sm_90 helper of an sm_90 entry" [3]
     (runText (helperWith (sm "sm_90") (sm "sm_90") true) 1 buf 1) ++
   checkFault "griddepcontrol in a nounwind helper with no target-cpu of an sm_90 entry"
-    "griddepcontrol in @h" (runText (helperWith (sm "sm_90") "nounwind" true) 1 buf 1) ++
+    "griddepcontrol.wait in @h" (runText (helperWith (sm "sm_90") "nounwind" true) 1 buf 1) ++
   checkFault "griddepcontrol in an entry with no target-cpu beside an sm_90 function"
-    "griddepcontrol in @k" (runText (beside "") 1 buf 1) ++
+    "griddepcontrol.wait in @k" (runText (beside "") 1 buf 1) ++
   checkWords "griddepcontrol in an sm_90 entry beside an sm_90 function" [3]
     (runText (beside "#0 ") 1 buf 1) ++
   checkFault "griddepcontrol with no target-cpu in the module" "is not sm_90 or higher"
@@ -2001,14 +2205,18 @@ def sizedTests : Array String :=
 /-- The evaluator tests, on the imported programs of `MojoProof.Kernels`; returns the failures. -/
 def evalTests : IO (Array String) := do
   let fails := vaddTests Kernels.vadd.prog ++ matmulTests Kernels.matmul.prog
+  -- the small kernels: the sum of the counts of the module docstring's bullets (every test
+  -- function that runs a small kernel is in the list below)
   IO.println "evaluator: vector_addition (2 oracles, written tiles and their twin, 2 faults), \
     tiled_matmul (2 oracles, the full launch and one block race-checked), rsqrt, 3 oracle \
-    counterexamples, 196 small kernels, 2 index steps, 16 index and store checks, 2 corpus \
+    counterexamples, 210 small kernels, 2 index steps, 16 index and store checks, 2 corpus \
     starts, the reduction's atomic and 2 twins, 6 null accesses, 10 index checks, 5 store and \
     alignment checks, 4 placement checks, 5 entry checks, 6 encoding checks"
-  return fails ++ rsqrtTests ++ oracleTests ++ textTests ++ paramAttrTests ++ intrinsicAttrTests ++
-    startMemTests ++ callAttrTests ++ pendingTests ++ (← atomicTests) ++ (← launchTests) ++
-    accessTests ++ gepStoreTests ++ startModuleTests ++ nullTests ++ gepZeroTests ++ alignTests ++
+  return fails ++ rsqrtTests ++ oracleTests ++ selectProdTests ++ aggPathTests ++ callPathTests ++
+    divPathTests ++ numberingGepTests ++ textTests ++ paramAttrTests ++
+    intrinsicAttrTests ++ startMemTests ++ callAttrTests ++ pendingTests ++ (← atomicTests) ++
+    (← launchTests) ++ accessTests ++ gepStoreTests ++ startModuleTests ++ nullTests ++
+    gepZeroTests ++ alignTests ++
     fitTests ++ entryTests ++ sizedTests
 
 end MojoProofTest

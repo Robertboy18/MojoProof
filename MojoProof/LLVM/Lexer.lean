@@ -11,10 +11,23 @@ special and bit-pattern float literals `+inf`, `-inf`, `+qnan`, `-qnan` and `f0x
 ("Identifiers", its lexical example): "Comments are delimited with a ';' and go until the end of
 line. Alternatively, comments can start with /* and terminate with */." So `;` to the end of the
 line, and `/*` to the next `*/` (anywhere between tokens, such as `/* (inf) */` among a call's
-arguments; an unterminated one is refused). A label `21:` is the integer `21` followed by the
-punctuation `:`; the parser recognizes it. A name
+arguments; an unterminated one is refused). Labels follow `LLLexer`'s label tokens (LangRef,
+"Identifiers", the named values `[%@][-a-zA-Z$._][-a-zA-Z$._0-9]*`, and "Functions": a basic block
+may have a label): a run of name characters `[-a-zA-Z$._0-9]` written right before a colon is a
+label, numbered when it is all digits (`21:` is the integer `21` followed by the punctuation `:`)
+and else named (`-0:`, `1a:`, `a-b:` and `entry:` are the bare word of the run followed by `:`);
+the parser recognizes both. A colon not written right after a name character or a string's closing
+quote is refused: LLVM's lexer has no colon token, and reads one only as the end of a label (or of
+a metadata field's name, `line:`), so `0 :` and `-0 :` are no labels. A name
 token keeps the name as a string, which is all digits exactly for LLVM's numbered values (`%0`,
-`@1`): a quoted name that is all digits (`%"0"`, a named value) is refused.
+`@1`): a quoted name that is all digits (`%"0"`, a named value) is refused. A numbered value is an
+unsigned number, not a spelling (LangRef, "Identifiers": "Unnamed values are represented as an
+unsigned numeric value with their prefix"), so `%00` and `%0` are one value: the token keeps the
+decimal of the number (`numName`, which the parser's labels `00:` read too), and a number of
+2^32 or more is refused, as LLVM's lexer refuses it ("invalid value number (too large)"). A
+minus sign and digits after a sigil (`%-0`) is the named value of that name, as LLVM reads it (one
+value with `%"-0"`), and before a label's colon (`-0:`) the block of that name: neither is ever
+read as the unsigned numbered value or block of its digits.
 
 This module is executable code with no theorems; its correctness is trusted (docs/TRUST.md, T4)
 and tested by the corpus round trip and the token comparison (`printDiff`).
@@ -42,7 +55,8 @@ inductive Tok
   | float (lit : FloatLit)
   /-- A string literal `"s"`. -/
   | str (s : String)
-  /-- A keyword or a bare word: letters, digits, `_`, `.` and `$`, such as `define` or `i32`. -/
+  /-- A keyword or a bare word: letters, digits, `_`, `.` and `$`, such as `define` or `i32`; or
+  a named label's name before its colon, which may hold `-` too (`-0`, `a-b`). -/
   | kw (s : String)
   /-- One of the punctuation characters `= , ( ) [ ] { } < > * : !`. -/
   | punct (c : Char)
@@ -108,20 +122,41 @@ private def natOf (s : ByteArray) (i j : Nat) : Nat :=
 private def hexOf (s : ByteArray) (i j : Nat) : Nat :=
   (List.range (j - i)).foldl (fun n k => n * 16 + hexVal s[i + k]!) 0
 
+/-- The name of the numbered value, global or block `n`: the decimal of `n`, the one spelling of
+each number (`%00` and `%0` are one value; LangRef, "Identifiers": "Unnamed values are
+represented as an unsigned numeric value with their prefix"), which the printer prints back. A
+number of 2^32 or more is refused, as LLVM's lexer refuses it ("invalid value number (too
+large)"): LLVM's numbers are 32-bit unsigned. -/
+def numName (n : Nat) : Except String String :=
+  if n < 2 ^ 32 then .ok (toString n) else .error s!"invalid value number {n} (too large)"
+
 /-- A name after a sigil, as `LLLexer` reads it: quoted (any string), a number `[0-9]+` (an
-unnamed value or global), or a run of name characters not starting with a digit. Tokens keep the
-name as a string, so a quoted name that is empty, contains NUL (LLVM refuses both) or is all
-digits is refused: `%"0"` is a named value, not the unnamed `%0` (LangRef, "Identifiers"). -/
+unnamed value or global, kept as `numName` of its value), or a run of name characters not
+starting with a digit. Tokens keep the name as a string, so a quoted name that is empty, contains
+NUL (LLVM refuses both) or is all digits is refused: `%"0"` is a named value, not the unnamed
+`%0` (LangRef, "Identifiers"). An unquoted name that is a minus sign and digits (`%-0`) is the
+named value of that name, as LLVM reads it, never the numbered value of its digits. -/
 private def lexName (s : ByteArray) (i : Nat) : Except String (String × Nat) :=
   if i < s.size && s[i]! == 34 then do
     let (n, j) ← lexString s (i + 1) .empty
     if n.isEmpty || n.contains '\x00' then throw "empty name or NUL in a name"
     if n.all Char.isDigit then throw s!"quoted numeric name \"{n}\" (LLVM tells it from {n})"
     return (n, j)
+  else if i < s.size && isDigit s[i]! then do
+    let j := scan s isDigit i
+    return (← numName (natOf s i j), j)
   else
-    let j := if i < s.size && isDigit s[i]! then scan s isDigit i else scan s isNameChar i
+    let j := scan s isNameChar i
     if j == i then .error "empty name after sigil" else do
       return (← slice s i j, j)
+
+/-- The end of a named label at `i`, as `LLLexer` reads one: a run of name characters
+(`isNameChar`, `[-a-zA-Z$._0-9]`) from `i` that is followed right away by a colon and is not all
+digits (an all-digit run is a numbered label, the integer and the colon); `none` otherwise. -/
+private def labelEnd (s : ByteArray) (i : Nat) : Option Nat :=
+  let j := scan s isNameChar i
+  if i < j && j < s.size && s[j]! == 58 && !(List.range (j - i)).all (fun k => isDigit s[i + k]!)
+  then some j else none
 
 /-- A special float literal at `i` (a `+` or `-`, then a word), as LangRef ("Simple Constants")
 lists them: "`+inf`, `-inf`: Positive or negative infinity. The sign is required." and
@@ -231,6 +266,10 @@ private partial def go (s : ByteArray) (i line : Nat) (acc : Array Token) :
       match lexString s (i + 1) .empty with
       | .ok (t, j) => push (.str t) j
       | .error m => err m
+    else if let some j := labelEnd s i then
+      match slice s i j with
+      | .ok k => push (.kw k) j
+      | .error m => err m
     else if isDigit b || (b == 45 && i + 1 < s.size && isDigit s[i+1]!) then
       match lexNumber s i with
       | .ok (t, j) => push t j
@@ -249,6 +288,9 @@ private partial def go (s : ByteArray) (i line : Nat) (acc : Array Token) :
       match slice s i j with
       | .ok k => push (.kw k) j
       | .error m => err m
+    else if b == 58 && !(0 < i && (isNameChar s[i-1]! || s[i-1]! == 34)) then
+      err "a colon not written right after a name: LLVM's lexer reads a colon only as the end of a \
+        label or field name written before it (`0:`, `entry:`), so `0 :` is no label"
     else if "=,()[]{}<>*:".toList.contains (Char.ofNat b.toNat) then
       push (.punct (Char.ofNat b.toNat)) (i + 1)
     else err s!"unexpected character '{Char.ofNat b.toNat}'"

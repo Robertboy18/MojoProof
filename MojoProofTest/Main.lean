@@ -2,6 +2,7 @@ import MojoProof.LLVM.Import
 import MojoProof.LLVM.Printer
 import MojoProofTest.Eval
 import MojoProofTest.Gpu
+import MojoProofTest.SymStatic
 
 /-!
 # The test runner (`lake test`)
@@ -14,6 +15,40 @@ import MojoProofTest.Gpu
    time (`#guard_msgs`): a type with no size written inside a constant operand is refused, the
    constant `getelementptr ([0 x void], ptr null, i64 0)` as a `store`'s value (`unsizedGep`) and
    inside each other constant form and place (`constForms`), each accepted with `[0 x i8]`.
+   Also at build time, the import's verdict (`MojoProofTest.SymStatic.importMsg`: the parse,
+   then `Module.check`; the message checked): the static check
+   refuses a module whose uncalled helper has a `vector.extract` at an index that is not a
+   multiple of the result's length, or a `select nnan`, naming the function, block and statement;
+   the operand typing refuses a vector constant of another number of elements than its written
+   type's, an element written at another type than the constant's element type, a register
+   written at another type than its definition's, a call whose result or argument types differ
+   from its callee's declaration (an intrinsic, without and with `nocreateundeforpoison`, and a
+   defined function, its argument count too) and a `ret` of another type than the function's,
+   naming the function, block, statement and operand and both types; each neighbour is accepted,
+   as are `vector.extract`'s index written `i64 zeroinitializer` and `select contract` on an
+   array, a nested array and a homogeneous struct of floating-point type, while `select contract`
+   on `{ float, i32 }` is refused. The operand typing also refuses an `insertvalue` of a value of
+   another type than the member its indices reach, a `getelementptr` constant written at another
+   type than the one its base and indices give, and a global written at another address space
+   than its declaration's; the locals' check (`Func.defBad`) refuses a local no parameter or
+   statement defines, a result name on a `store` or a `void` call, and a statement whose written
+   types give no result type (an `extractvalue` index past its type, an `extractelement` or
+   `shufflevector` of a non-vector, a `getelementptr` base that is no pointer); each with its
+   accepted neighbour. The locals' check also refuses a use whose definition does not dominate
+   it: a self-use (`%x = add i32 1, %x`), a use before its definition in one block, an `if`
+   arm's value used at the join without a `phi`, and a `phi`'s incoming value defined in a block
+   that does not dominate the incoming block; a loop header's `phi` reading the loop body's value
+   from the back edge, a value of a dominating block and a self-use in a block unreachable from
+   the entry are accepted. The parser numbers unnamed values in order (parameters, block labels,
+   results) and refuses a number out of sequence; a `void` call takes no number. The operand
+   typing refuses an `extractvalue` or `insertvalue` with no index (at the parse),
+   `insertelement`'s element at another type than the vector's element type, an index of
+   `insertelement` or `extractelement` that is no integer, `shufflevector`'s second vector at
+   another type than the first's or a mask that is not a vector of `i32`, a `getelementptr`
+   instruction or constant whose vector arguments differ in lane count, a global initializer
+   that writes a global at another address space than its declaration's, and a global no global
+   or function declares; each with its accepted neighbour (a function's name is a global of
+   address space 0).
 3. The corpus: for every file in `tests/corpus/MANIFEST.tsv`, the SHA-256 equals the manifest's,
    the file parses, printing it gives the file's tokens (`printDiff`), `parse (print m) = m`, and
    the closure check either accepts it or refuses it with exactly the reason listed in
@@ -26,6 +61,7 @@ run of `lean --run tests/gpu/Compare.lean` interprets it).
 -/
 
 open MojoProof MojoProof.LLVM
+open MojoProofTest.SymStatic (importMsg)
 
 /-- Example vectors of FIPS 180-4 (and the empty message). -/
 def shaVectors : List (String × String) :=
@@ -87,12 +123,6 @@ def kernelText (ps b : String) : String :=
   .ok _
 #guard importBytes ("@g = internal addrspace(3) global i8 undef, align 0\n" ++
   kernelText "ptr %0" "").toUTF8 matches .ok _
-
-/-- The importer's verdict on the module text `s`: `ok`, or its refusal message. -/
-def importMsg (s : String) : String :=
-  match importBytes s.toUTF8 with
-  | .ok _ => "ok"
-  | .error e => e
 
 /-- A kernel `@k(ptr %out)` storing the constant `c` of type `t` through `%out`. -/
 def constStore (t c : String) : String :=
@@ -170,6 +200,624 @@ info: [("gep base", "operand or result of type [0 x void], which has no size, in
 -- With the sized source type `[0 x i8]`, every form is accepted.
 #guard (constForms "[0 x i8]").all fun (_, s) => importMsg s == "ok"
 
+/-- A module of the helper `@h(<4 x i32> %0, float %1)`, which nothing calls, whose one block sets
+`%3` to `s` and returns, with the declarations `decls`, and the kernel `@k(ptr %0)`, which
+returns. -/
+def helperText (decls s : String) : String :=
+  decls ++ s!"define void @h(<4 x i32> %0, float %1) \{\n  %3 = {s}\n  ret void\n}\n" ++
+  "define ptx_kernel void @k(ptr %0) {\n  ret void\n}\n"
+
+/-- The kernel `@k(i32 %0, ptr %1)`, whose one block is `b` then `ret void`, with the declarations
+or definitions `decls`. -/
+def typedText (decls b : String) : String :=
+  decls ++ s!"define ptx_kernel void @k(i32 %0, ptr %1) \{\n{b}  ret void\n}\n"
+
+/-- The declaration of `llvm.vector.extract` of `<2 x i32>` from `<4 x i32>`, its index
+`immarg`. -/
+def ext24 : String := "declare <2 x i32> @llvm.vector.extract.v2i32.v4i32(<4 x i32>, i64 immarg)\n"
+
+/-- The declaration of `llvm.vector.extract` of `<4 x i32>` from `<8 x i32>`, its index `immarg`,
+with the function attribute `nocreateundeforpoison` if `attr`. -/
+def ext48 (attr : Bool) : String :=
+  "declare <4 x i32> @llvm.vector.extract.v4i32.v8i32(<8 x i32>, i64 immarg)" ++
+  (if attr then " #0\nattributes #0 = { nocreateundeforpoison }\n" else "\n")
+
+/-- The defined function `@h(i32 %0)`, which returns. -/
+def hDef : String := "define void @h(i32 %0) {\n  ret void\n}\n"
+
+/-- The declaration of the intrinsic `llvm.nvvm.read.ptx.sreg.tid.x`. -/
+def tidX : String := "declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n"
+
+-- Import refusals by the static check (`Module.check` runs `Func.staticBadAt` on every defined
+-- function, called or not): the uncalled helper's `vector.extract` at index 1 and its
+-- `select nnan` on a float; the neighbours, index 2 and `select contract`, are accepted.
+/--
+info: ["unsupported: @llvm.vector.extract.v2i32.v4i32 at index 1, not a multiple of the result's
+  2 lanes with the result inside the source's 4 lanes in '@h' (block '%2', statement 0)", "ok",
+  "unsupported: select with the fast-math flags nnan on a floating-point result: only contract,
+  on a floating-point result, is admitted in '@h' (block '%2', statement 0)", "ok"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval [helperText ext24 "call <2 x i32> @llvm.vector.extract.v2i32.v4i32(<4 x i32> %0, i64 1)",
+  helperText ext24 "call <2 x i32> @llvm.vector.extract.v2i32.v4i32(<4 x i32> %0, i64 2)",
+  helperText "" "select nnan i1 true, float %1, float %1",
+  helperText "" "select contract i1 true, float %1, float %1"].map importMsg
+
+-- Import refusals by the operand typing (`Func.typeBad`), each followed by its accepted
+-- neighbour: a vector constant of one element at type `<2 x i32>`, a `float` element in a
+-- constant of `i32` elements, and `%3` (an `add i32`) written at type `float`.
+/--
+info: ["type mismatch in '@k' (block '%2', statement 0, operand 1): a vector constant of 1
+  element, of type <1 x i32>, written at type <2 x i32>", "ok",
+  "type mismatch in '@k' (block '%2', statement 0, operand 0): an element written at type float
+  in a constant of elements of type i32", "ok",
+  "type mismatch in '@k' (block '%2', statement 1, operand 0): %3 of type i32 written at type
+  float", "ok"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval [typedText "" "  %3 = select i1 true, <2 x i32> <i32 7>, <2 x i32> zeroinitializer\n",
+  typedText "" "  %3 = select i1 true, <2 x i32> <i32 7, i32 8>, <2 x i32> zeroinitializer\n",
+  typedText "" "  store <2 x i32> <i32 1, float 2.0>, ptr %1, align 8\n",
+  typedText "" "  store <2 x i32> <i32 1, i32 2>, ptr %1, align 8\n",
+  typedText "" "  %3 = add i32 %0, 1\n  %4 = fadd float %3, 1.0\n",
+  typedText "" "  %3 = add i32 %0, 1\n  %4 = add i32 %3, 1\n"].map importMsg
+
+-- Import refusals by the operand typing of a call against its callee's declaration, without and
+-- with `nocreateundeforpoison`: `vector.extract.v4i32.v8i32` written with the result
+-- `<2 x i32>`, then with the argument `<2 x i32>`; the call as declared is accepted.
+/--
+info: [("without", ["type mismatch in '@k' (block '%2', statement 0): a call of
+  @llvm.vector.extract.v4i32.v8i32 whose result is written at type <2 x i32>, declared
+  <4 x i32>", "type mismatch in '@k' (block '%2', statement 0): argument 0 of a call of
+  @llvm.vector.extract.v4i32.v8i32 written at type <2 x i32>, declared <8 x i32>", "ok"]),
+  ("with", ["type mismatch in '@k' (block '%2', statement 0): a call of
+  @llvm.vector.extract.v4i32.v8i32 whose result is written at type <2 x i32>, declared
+  <4 x i32>", "type mismatch in '@k' (block '%2', statement 0): argument 0 of a call of
+  @llvm.vector.extract.v4i32.v8i32 written at type <2 x i32>, declared <8 x i32>", "ok"])]
+-/
+#guard_msgs (whitespace := lax) in
+#eval [false, true].map fun a => (if a then "with" else "without",
+  ["<2 x i32> @llvm.vector.extract.v4i32.v8i32(<2 x i32> zeroinitializer, i64 0)",
+   "<4 x i32> @llvm.vector.extract.v4i32.v8i32(<2 x i32> zeroinitializer, i64 0)",
+   "<4 x i32> @llvm.vector.extract.v4i32.v8i32(<8 x i32> zeroinitializer, i64 4)"].map fun c =>
+    importMsg (typedText (ext48 a) s!"  %3 = call {c}\n"))
+
+-- Import refusals by the operand typing of a call of the defined `@h(i32 %0)`: an argument of
+-- type `i64`, two arguments, a result of type `i32`; the call `@h(i32 %0)` is accepted. A `ret`
+-- of type `i64` in a function of result type `i32` is refused, `ret i32 0` accepted.
+/--
+info: ["type mismatch in '@k' (block '%2', statement 0): argument 0 of a call of @h written at
+  type i64, declared i32", "type mismatch in '@k' (block '%2', statement 0): a call of @h with 2
+  arguments, declared with 1 parameter", "type mismatch in '@k' (block '%2', statement 0): a call
+  of @h whose result is written at type i32, declared void", "ok", "type mismatch in '@f' (block
+  '%0', terminator): ret written at type i64, the function's result type i32", "ok"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval [typedText hDef "  call void @h(i64 0)\n", typedText hDef "  call void @h(i32 0, i32 1)\n",
+  typedText hDef "  %3 = call i32 @h(i32 0)\n", typedText hDef "  call void @h(i32 %0)\n",
+  "define i32 @f() {\n  ret i64 0\n}\n", "define i32 @f() {\n  ret i32 0\n}\n"].map importMsg
+
+-- Accepted at import: `vector.extract` with the `immarg` index written `i64 zeroinitializer` and
+-- `i64 0`, and `select contract` on `[2 x float]`, `{ float, float }` and
+-- `[2 x [3 x <2 x half>]]` (LangRef's floating-point types, `Ty.floating`); refused: `select
+-- contract` on `{ float, i32 }`, on the array of structs `[2 x { float, float }]` and on the
+-- struct of arrays `{ [2 x float], [2 x float] }`, none of them of a floating-point type.
+/--
+info: ["ok", "ok", "ok", "ok", "ok", "unsupported: select with the fast-math flags contract on a
+  non-floating-point result: only contract, on a floating-point result, is admitted in '@k'
+  (block '%2', statement 0)", "unsupported: select with the fast-math flags contract on a
+  non-floating-point result: only contract, on a floating-point result, is admitted in '@k'
+  (block '%2', statement 0)", "unsupported: select with the fast-math flags contract on a
+  non-floating-point result: only contract, on a floating-point result, is admitted in '@k'
+  (block '%2', statement 0)"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval ["<2 x i32> @llvm.vector.extract.v2i32.v4i32(<4 x i32> zeroinitializer, i64 zeroinitializer)",
+  "<2 x i32> @llvm.vector.extract.v2i32.v4i32(<4 x i32> zeroinitializer, i64 0)"].map
+    (fun c => importMsg (typedText ext24 s!"  %3 = call {c}\n")) ++
+  ["[2 x float] [float 1.0, float 2.0], [2 x float] zeroinitializer",
+   "{ float, float } zeroinitializer, { float, float } zeroinitializer",
+   "[2 x [3 x <2 x half>]] zeroinitializer, [2 x [3 x <2 x half>]] zeroinitializer",
+   "{ float, i32 } zeroinitializer, { float, i32 } zeroinitializer",
+   "[2 x { float, float }] zeroinitializer, [2 x { float, float }] zeroinitializer",
+   "{ [2 x float], [2 x float] } zeroinitializer, { [2 x float], [2 x float] } zeroinitializer"
+  ].map fun a =>
+    importMsg (typedText "" s!"  %3 = select contract i1 true, {a}\n")
+
+-- Import refusals by the operand typing (`Func.typeBad`), each followed by its accepted
+-- neighbour: an `insertvalue` of a `float` into the `i32` member of `{ i32 }` (the `float` member
+-- of `{ float }`); a `getelementptr` constant of type `ptr` (a pointer base, scalar indices)
+-- written at type `<2 x ptr>` (at `ptr`, and with a vector index at its vector type
+-- `<2 x ptr>`); the global `@g` of address space 3 written at `ptr` (at `ptr addrspace(3)`), and
+-- of address space 0 written at `ptr addrspace(3)` (at `ptr`).
+/--
+info: ["type mismatch in '@k' (block '%2', statement 0): insertvalue of a value written at type
+  float into a member of type i32", "ok",
+  "type mismatch in '@k' (block '%2', statement 0, operand 0): a getelementptr constant of type
+  ptr written at type <2 x ptr>", "ok", "ok",
+  "type mismatch in '@k' (block '%2', statement 0, operand 1): the global @g of address space 3
+  written at type ptr", "ok",
+  "type mismatch in '@k' (block '%2', statement 0, operand 1): the global @g of address space 0
+  written at type ptr addrspace(3)", "ok"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval [typedText "" "  %3 = insertvalue { i32 } zeroinitializer, float 1.0, 0\n",
+  typedText "" "  %3 = insertvalue { float } zeroinitializer, float 1.0, 0\n",
+  typedText "" "  store <2 x ptr> getelementptr (i8, ptr null, i32 0), ptr %1, align 16\n",
+  typedText "" "  store ptr getelementptr (i8, ptr null, i32 0), ptr %1, align 8\n",
+  typedText "" ("  store <2 x ptr> getelementptr (i8, ptr null, <2 x i32> <i32 0, i32 1>), " ++
+    "ptr %1, align 16\n"),
+  typedText "@g = internal addrspace(3) global i32 undef, align 4\n"
+    "  store i32 1, ptr @g, align 4\n",
+  typedText "@g = internal addrspace(3) global i32 undef, align 4\n"
+    "  store i32 1, ptr addrspace(3) @g, align 4\n",
+  typedText "@g = internal global i32 undef, align 4\n"
+    "  store i32 1, ptr addrspace(3) @g, align 4\n",
+  typedText "@g = internal global i32 undef, align 4\n"
+    "  store i32 1, ptr @g, align 4\n"].map importMsg
+
+-- Import refusals by the locals' check (`Func.defBad`), each followed by its accepted neighbour:
+-- `%ghost`, which nothing defines, as a statement's operand (`%0`) and as a `ret`'s (`ret i32 0`);
+-- a result name on a `store` and on a call of the `void` `@h` (the store and the call without
+-- one); an `extractvalue` at index 1 of `{ i32 }` and at index 2 of `[2 x i32]` (index 0 and 1);
+-- an `extractelement` of an `i32` (of a `<2 x i32>`); a `shufflevector` of `i32`s (of
+-- `<2 x i32>`s); a `getelementptr` on an `i32` base (on the `ptr` `%1`).
+/--
+info: ["not well formed: %ghost, which no parameter or statement defines in '@k' (block '%2',
+  statement 0)", "ok",
+  "not well formed: %ghost, which no parameter or statement defines in '@f' (block '%0',
+  terminator)", "ok",
+  "not well formed: a result name on a store, which has no result in '@k' (block '%2', statement
+  0)", "ok",
+  "not well formed: a result name on a call of result type void, which has no result in '@k'
+  (block '%2', statement 0)", "ok",
+  "not well formed: extractvalue at indices 1, not within the type { i32 } in '@k' (block '%2',
+  statement 0)", "ok",
+  "not well formed: extractvalue at indices 2, not within the type [2 x i32] in '@k' (block '%2',
+  statement 0)", "ok",
+  "not well formed: extractelement of an operand of type i32, no vector in '@k' (block '%2',
+  statement 0)", "ok",
+  "not well formed: shufflevector of an operand of type i32 with a mask of type <2 x i32>, not
+  both vectors in '@k' (block '%2', statement 0)", "ok",
+  "not well formed: getelementptr whose base is written at type i32, no pointer or vector of
+  pointers in '@k' (block '%2', statement 0)", "ok"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval [typedText "" "  %3 = add i32 %ghost, 1\n", typedText "" "  %3 = add i32 %0, 1\n",
+  "define i32 @f() {\n  ret i32 %ghost\n}\n", "define i32 @f() {\n  ret i32 0\n}\n",
+  typedText "" "  %bad = store i32 1, ptr %1, align 4\n",
+  typedText "" "  store i32 1, ptr %1, align 4\n",
+  typedText hDef "  %bad = call void @h(i32 0)\n", typedText hDef "  call void @h(i32 0)\n",
+  typedText "" "  %3 = extractvalue { i32 } zeroinitializer, 1\n",
+  typedText "" "  %3 = extractvalue { i32 } zeroinitializer, 0\n",
+  typedText "" "  %3 = extractvalue [2 x i32] zeroinitializer, 2\n",
+  typedText "" "  %3 = extractvalue [2 x i32] zeroinitializer, 1\n",
+  typedText "" "  %3 = extractelement i32 %0, i32 0\n",
+  typedText "" "  %3 = extractelement <2 x i32> zeroinitializer, i32 0\n",
+  typedText "" "  %3 = shufflevector i32 %0, i32 %0, <2 x i32> zeroinitializer\n",
+  typedText "" ("  %3 = shufflevector <2 x i32> zeroinitializer, <2 x i32> zeroinitializer, " ++
+    "<2 x i32> zeroinitializer\n"),
+  typedText "" "  %3 = getelementptr i8, i32 %0, i64 1\n",
+  typedText "" "  %3 = getelementptr i8, ptr %1, i64 1\n"].map importMsg
+
+/-- The function `@f(i1 %c)`: block `%entry` sets `%a` and branches on `%c` to `%then` or
+`%else`, which run `t` and `e` and branch to `%join`, which runs `j` and returns the `i32` `r`. -/
+def diamond (t e j r : String) : String :=
+  "define i32 @f(i1 %c) {\nentry:\n  %a = add i32 1, 2\n  br i1 %c, label %then, label %else\n" ++
+  s!"then:\n{t}  br label %join\nelse:\n{e}  br label %join\njoin:\n{j}  ret i32 {r}\n}\n"
+
+/-- The loop of `@f(i32 %n)`: the header `%loop`'s `phi` reads `%j`, which the loop's own block
+defines after it, from the back edge, and `%exit` returns `%j`. -/
+def loopText : String :=
+  "define i32 @f(i32 %n) {\nentry:\n  br label %loop\nloop:\n" ++
+  "  %i = phi i32 [ 0, %entry ], [ %j, %loop ]\n  %j = add i32 %i, 1\n" ++
+  "  %c = icmp slt i32 %j, %n\n  br i1 %c, label %loop, label %exit\nexit:\n  ret i32 %j\n}\n"
+
+-- Import refusals by the dominance check (`Func.defBad` with `Func.dominance`), each followed by
+-- its accepted neighbour: `%x = add i32 1, %x` (LangRef's example of a use its definition does
+-- not dominate; `%x = add i32 1, %0`); `%b` used by the statement before the one that defines it
+-- (the two swapped); the arm `%then`'s `%v` used at the join, which `%then` does not dominate
+-- (the entry's `%a`, used in the arm and at the join); a `phi` whose incoming value from `%else`
+-- is `%then`'s `%v` (from `%else`, the entry's `%a`). Accepted: a loop header's `phi` of a value
+-- the loop's block defines after it, from the back edge (`loopText`), and a block the entry does
+-- not reach whose `%x = add i32 1, %x` is not refused (LLVM's verifier counts every use there as
+-- dominated).
+/--
+info: ["not well formed: %x, whose definition does not dominate this use in '@k' (block '%2',
+  statement 0)", "ok",
+  "not well formed: %b, whose definition does not dominate this use in '@k' (block '%2', statement
+  0)", "ok",
+  "not well formed: %v, whose definition does not dominate this use in '@f' (block '%join',
+  terminator)", "ok",
+  "not well formed: %v, whose definition does not dominate the incoming block '%else' in '@f'
+  (block '%join', statement 0)", "ok", "ok", "ok"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval [typedText "" "  %x = add i32 1, %x\n", typedText "" "  %x = add i32 1, %0\n",
+  typedText "" "  %a = add i32 %b, 1\n  %b = add i32 %0, 1\n",
+  typedText "" "  %b = add i32 %0, 1\n  %a = add i32 %b, 1\n",
+  diamond "  %v = add i32 1, 2\n" "" "" "%v", diamond "  %v = add i32 %a, 1\n" "" "" "%a",
+  diamond "  %v = add i32 1, 2\n" "" "  %r = phi i32 [ %v, %then ], [ %v, %else ]\n" "%r",
+  diamond "  %v = add i32 1, 2\n" "" "  %r = phi i32 [ %v, %then ], [ %a, %else ]\n" "%r",
+  loopText,
+  "define void @f() {\nentry:\n  ret void\ndead:\n  %x = add i32 1, %x\n  br label %dead\n}\n"
+  ].map importMsg
+
+-- The numbering of unnamed values (LangRef, "Identifiers"): the unnamed `add` is `%0`, which
+-- the `ret` reads (accepted); a `%0` after it, below the counter, is refused, as LLVM's parser
+-- refuses it; an unlabeled block after a terminator takes the next number (`%0` after the
+-- labeled entry) and is accepted.
+/--
+info: ["ok", "line 4: '%0' expected to be numbered '%1' or greater", "ok"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval ["define i32 @f() {\nentry:\n  add i32 1, 2\n  ret i32 %0\n}\n",
+  "define i32 @f() {\nentry:\n  add i32 1, 2\n  %0 = add i32 3, 4\n  ret i32 %0\n}\n",
+  "define void @f() {\nentry:\n  br label %0\n\n  ret void\n}\n"].map importMsg
+
+-- The parse's result names, per function, block and statement: a `call void` keeps no result,
+-- and the unnamed `add` after it is `%0`.
+/-- info: [[], [[none, some "0"]]] -/
+#guard_msgs in
+#eval match parse ("declare void @g()\ndefine i32 @f() {\nentry:\n  call void @g()\n" ++
+    "  add i32 1, 2\n  ret i32 %0\n}\n").toUTF8 with
+  | .ok (m : Module) => m.funcs.toList.map fun (f : Func) =>
+    f.blocks.toList.map fun (b : Block) => b.stmts.toList.map fun (s : Stmt) =>
+      s.res.map (f.names.getD · "")
+  | .error e => [[[some e]]]
+
+-- Import refusals by the operand rules of the aggregate and vector instructions, each followed by
+-- its accepted neighbour: `extractvalue` and `insertvalue` with no index (refused by the parser,
+-- at the operand's line; with index 0 of `{ i32 }`); an `insertelement` of an `i64` into
+-- `<1 x i32>` (of an `i32`), and at a `float` index; an `extractelement` at a `float` index (at
+-- an `i32`); a `shufflevector` whose second vector is `<2 x float>` beside `<2 x i32>` (both
+-- `<2 x i32>`), and one with the mask `<2 x i64>`.
+/--
+info: ["line 2: an extractvalue or insertvalue with no index", "ok",
+  "line 2: an extractvalue or insertvalue with no index", "ok",
+  "type mismatch in '@k' (block '%2', statement 0): insertelement of a value written at type i64
+  into a vector of type <1 x i32>", "ok",
+  "type mismatch in '@k' (block '%2', statement 0): insertelement at an index written at type
+  float, no integer",
+  "type mismatch in '@k' (block '%2', statement 0): extractelement at an index written at type
+  float, no integer", "ok",
+  "type mismatch in '@k' (block '%2', statement 0): shufflevector of a second vector written at
+  type <2 x float>, the first written at type <2 x i32>", "ok",
+  "type mismatch in '@k' (block '%2', statement 0): shufflevector with a mask written at type
+  <2 x i64>, no vector of i32"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval [typedText "" "  %3 = extractvalue i32 7\n",
+  typedText "" "  %3 = extractvalue { i32 } zeroinitializer, 0\n",
+  typedText "" "  %3 = insertvalue i32 0, i32 7\n",
+  typedText "" "  %3 = insertvalue { i32 } zeroinitializer, i32 7, 0\n",
+  typedText "" "  %3 = insertelement <1 x i32> zeroinitializer, i64 4294967296, i32 0\n",
+  typedText "" "  %3 = insertelement <1 x i32> zeroinitializer, i32 7, i32 0\n",
+  typedText "" "  %3 = insertelement <1 x i32> zeroinitializer, i32 7, float 0.0\n",
+  typedText "" "  %3 = extractelement <2 x i32> zeroinitializer, float 0.0\n",
+  typedText "" "  %3 = extractelement <2 x i32> zeroinitializer, i32 1\n",
+  typedText "" ("  %3 = shufflevector <2 x i32> zeroinitializer, <2 x float> zeroinitializer, " ++
+    "<2 x i32> zeroinitializer\n"),
+  typedText "" ("  %3 = shufflevector <2 x i32> zeroinitializer, <2 x i32> zeroinitializer, " ++
+    "<2 x i32> <i32 0, i32 3>\n"),
+  typedText "" ("  %3 = shufflevector <2 x i32> zeroinitializer, <2 x i32> zeroinitializer, " ++
+    "<2 x i64> zeroinitializer\n")].map importMsg
+
+-- Import refusals of vector `getelementptr`s whose vector arguments have different lane counts,
+-- as an instruction and as a constant: a `<2 x ptr>` base with a `<3 x i32>` index (with a
+-- `<2 x i32>` index, and a scalar base with a vector index, accepted).
+/--
+info: ["not well formed: getelementptr whose vector arguments have different lane counts (2, 3) in
+  '@k' (block '%2', statement 0)", "ok", "ok",
+  "type mismatch in '@k' (block '%2', statement 0, operand 0): a getelementptr constant whose
+  vector arguments have different lane counts (2, 3)", "ok"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval [("<2 x ptr> zeroinitializer", "<3 x i32>"), ("<2 x ptr> zeroinitializer", "<2 x i32>"),
+  ("ptr %1", "<2 x i32>")].map (fun ((b, i) : String × String) =>
+    typedText "" s!"  %3 = getelementptr i8, {b}, {i} zeroinitializer\n") ++
+  ["<3 x i32>", "<2 x i32>"].map (fun i =>
+    typedText "" s!"  store <2 x ptr> getelementptr (i8, <2 x ptr> zeroinitializer, \
+      {i} zeroinitializer), ptr %1, align 16\n") |>.map importMsg
+
+-- Import refusals of global references: the initializer `ptr @g` of a global of address space 3
+-- (at `ptr addrspace(3)` accepted), and `ret ptr @missing`, which no global or function declares
+-- (`ret ptr @g` of a declared global of address space 0 accepted); a function's name is a pointer
+-- of address space 0 in an initializer (`ptr @f` accepted, `ptr addrspace(3) @f` refused).
+/--
+info: ["type mismatch in the initializer of global '@p': the global @g of address space 3 written
+  at type ptr", "ok",
+  "type mismatch in '@f' (block '%0', terminator, operand 0): @missing, which no global or
+  function of the module declares", "ok", "ok",
+  "type mismatch in the initializer of global '@p': the global @f of address space 0 written at
+  type ptr addrspace(3)"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval ["@g = addrspace(3) global i32 0\n@p = global ptr @g\n",
+  "@g = addrspace(3) global i32 0\n@p = addrspace(3) global ptr addrspace(3) @g\n",
+  "define ptr @f() {\n  ret ptr @missing\n}\n",
+  "@g = global i32 0\ndefine ptr @f() {\n  ret ptr @g\n}\n",
+  "@p = global ptr @f\ndefine void @f() {\n  ret void\n}\n",
+  "@p = global ptr addrspace(3) @f\ndefine void @f() {\n  ret void\n}\n"].map importMsg
+
+/-- The function `@f(i32 %x)`: the entry's `switch` has two edges to `%b` (its default and case
+0) and one to `%c`, which branches to `%b`; `%b`'s `phi` has the pairs `ps` and is returned. -/
+def switchPhi (ps : String) : String :=
+  "define i32 @f(i32 %x) {\nentry:\n  switch i32 %x, label %b [\n    i32 0, label %b\n" ++
+  s!"    i32 1, label %c\n  ]\nc:\n  br label %b\nb:\n  %r = phi i32 {ps}\n  ret i32 %r\n}\n"
+
+-- Import refusals by the control-flow check (`Func.cfgBad`), with their accepted neighbours: a
+-- `phi` pair for `%bogus`, which labels no block, and a branch to `%nowhere`; at `diamond`'s join,
+-- a `phi` with no pair for the predecessor `%else`, and one with a pair for `%entry` too, which
+-- does not branch to the join (one pair per predecessor accepted); `switchPhi`'s two edges from
+-- `%entry` to `%b`, which need two pairs for `%entry` of one value (accepted), not one and not two
+-- of different values; and a loop header's `phi` of the back edge (`loopText`, accepted).
+/--
+info: ["not well formed: a phi pair for '%bogus', which is no block in '@f' (block '%join',
+  statement 0)",
+  "not well formed: a branch to '%nowhere', which is no block, in '@f' (block '%entry',
+  terminator)",
+  "not well formed: no phi pair for the predecessor '%else' in '@f' (block '%join', statement 0)",
+  "not well formed: a phi pair for '%entry', which does not branch to this block in '@f' (block
+  '%join', statement 0)", "ok", "ok",
+  "not well formed: 1 phi pair for '%entry', which branches to this block 2 times in '@f' (block
+  '%b', statement 0)",
+  "not well formed: two phi pairs for '%entry' with different values in '@f' (block '%b',
+  statement 0)", "ok"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval [diamond "" "" "  %r = phi i32 [ 1, %then ], [ 2, %bogus ]\n" "%r",
+  "define void @f() {\nentry:\n  br label %nowhere\n}\n",
+  diamond "" "" "  %r = phi i32 [ 1, %then ]\n" "%r",
+  diamond "" "" "  %r = phi i32 [ 1, %then ], [ 2, %else ], [ 3, %entry ]\n" "%r",
+  diamond "" "" "  %r = phi i32 [ 1, %then ], [ 2, %else ]\n" "%r",
+  switchPhi "[ 1, %entry ], [ 1, %entry ], [ 2, %c ]", switchPhi "[ 1, %entry ], [ 2, %c ]",
+  switchPhi "[ 1, %entry ], [ 2, %entry ], [ 2, %c ]", loopText].map importMsg
+
+-- Import refusals of `shufflevector` masks (`maskWhy`), with their accepted neighbours: the
+-- parameter `%0` as the mask of the helper `@h`; the element 2 and the element -1 of a mask on
+-- `<1 x i32>` inputs, whose two inputs have the lanes 0 and 1 (the element 1, a `poison` and an
+-- `undef` element, and the mask `undef`, accepted).
+/--
+info: ["type mismatch in '@h' (block '%2', statement 0): shufflevector with the mask %0, a
+  register, no constant",
+  "type mismatch in '@k' (block '%2', statement 0): shufflevector with the mask element 2, no lane
+  of the two inputs' 2",
+  "type mismatch in '@k' (block '%2', statement 0): shufflevector with the mask element -1, no lane
+  of the two inputs' 2", "ok", "ok", "ok"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval helperText "" "shufflevector <4 x i32> %0, <4 x i32> %0, <4 x i32> %0" ::
+  ["<1 x i32> <i32 2>", "<1 x i32> <i32 -1>", "<1 x i32> <i32 1>",
+    "<2 x i32> <i32 poison, i32 undef>", "<1 x i32> undef"].map (fun m =>
+    typedText "" s!"  %3 = shufflevector <1 x i32> zeroinitializer, <1 x i32> zeroinitializer, \
+      {m}\n") |>.map importMsg
+
+-- Import refusals of `getelementptr` indices, with their accepted neighbours: an index of type
+-- `<1 x float>`, as an instruction, and one of type `float` in a constant; a struct step at the
+-- vector `<i32 0, i32 1>`, whose lanes name different fields (refused by the parser; the vectors
+-- `splat (i32 1)` and `<i32 1, i32 1>`, of one field in every lane, accepted).
+/--
+info: ["not well formed: getelementptr with an index written at type <1 x float>, no integer or
+  vector of integers in '@k' (block '%2', statement 0)",
+  "type mismatch in '@k' (block '%2', statement 0, operand 0): a getelementptr constant with an
+  index written at type float, no integer or vector of integers",
+  "line 3: unsupported getelementptr struct index other than an i32 constant below the struct's
+  field count (or a vector of one such constant)", "ok", "ok"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval [typedText "" "  %3 = getelementptr i8, ptr %1, <1 x float> zeroinitializer\n",
+  typedText "" "  store ptr getelementptr (i8, ptr null, float 0.0), ptr %1, align 8\n"] ++
+  ["<i32 0, i32 1>", "splat (i32 1)", "<i32 1, i32 1>"].map (fun i =>
+    typedText "" s!"  %3 = getelementptr \{ i32, i32 }, ptr %1, i64 0, <2 x i32> {i}\n")
+  |>.map importMsg
+
+-- Import refusals of casts (`castWhy`) and intrinsic addresses (`Module.spaces`), with their
+-- accepted neighbours: the cast constant `bitcast (i8 1 to i32)`, whose sizes differ, in a
+-- statement and in a global's initializer (`bitcast (float 1.0 to i32)` accepted); the
+-- instructions `trunc i32 %0 to i64`, which widens, and `bitcast i32 %0 to ptr` (`zext` to `i64`
+-- and `bitcast` to `float` accepted); the intrinsic `@llvm.nvvm.read.ptx.sreg.tid.x` as a stored
+-- value and as an initializer (a defined function's address, `@h`, accepted).
+/--
+info: ["type mismatch in '@k' (block '%2', statement 0, operand 0): a cast constant: bitcast of an
+  operand written at type i8 to type i32, which LangRef does not allow",
+  "type mismatch in the initializer of global '@p': a cast constant: bitcast of an operand written
+  at type i8 to type i32, which LangRef does not allow", "ok",
+  "type mismatch in '@k' (block '%2', statement 0): trunc of an operand written at type i32 to
+  type i64, which LangRef does not allow",
+  "type mismatch in '@k' (block '%2', statement 0): bitcast of an operand written at type i32 to
+  type ptr, which LangRef does not allow", "ok", "ok",
+  "type mismatch in '@k' (block '%2', statement 0, operand 0): the intrinsic
+  @llvm.nvvm.read.ptx.sreg.tid.x as a value, whose address LangRef forbids taking (an intrinsic is
+  only a call's callee)",
+  "type mismatch in the initializer of global '@p': the intrinsic @llvm.nvvm.read.ptx.sreg.tid.x
+  as a value, whose address LangRef forbids taking (an intrinsic is only a call's callee)", "ok"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval [typedText "" "  store i32 bitcast (i8 1 to i32), ptr %1, align 4\n",
+  "@p = global i32 bitcast (i8 1 to i32)\n",
+  typedText "" "  store i32 bitcast (float 1.0 to i32), ptr %1, align 4\n",
+  typedText "" "  %3 = trunc i32 %0 to i64\n", typedText "" "  %3 = bitcast i32 %0 to ptr\n",
+  typedText "" "  %3 = zext i32 %0 to i64\n", typedText "" "  %3 = bitcast i32 %0 to float\n",
+  typedText tidX "  store ptr @llvm.nvvm.read.ptx.sreg.tid.x, ptr %1, align 8\n",
+  "@p = global ptr @llvm.nvvm.read.ptx.sreg.tid.x\n" ++ tidX,
+  typedText hDef "  store ptr @h, ptr %1, align 8\n"].map importMsg
+
+-- Import refusals of a `getelementptr` index after the walk reaches a type that is no array,
+-- vector or struct (`gepStop`; LangRef, "getelementptr": the types indexed into after the first
+-- are arrays, vectors and structs, never pointers): an instruction whose vector index
+-- names the `i8` field of `{ i8 }` and whose last index is into that `i8`; the same after the
+-- struct step `i32 0`; the same in a constant expression; an index into the `ptr` element of
+-- `[2 x ptr]`. Accepted: a struct step then an array step, and a struct step at a vector of one
+-- constant with nothing after it.
+/--
+info: ["line 3: getelementptr index into a type that is no array, vector or struct",
+  "line 3: getelementptr index into a type that is no array, vector or struct",
+  "line 2: getelementptr index into a type that is no array, vector or struct",
+  "line 3: getelementptr index into a type that is no array, vector or struct", "ok", "ok"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval ["{ i8 }, ptr poison, i32 0, <1 x i32> zeroinitializer, i32 0",
+    "{ i8 }, ptr %1, i32 0, i32 0, i32 0"].map
+    (fun g => typedText "" s!"  %3 = getelementptr {g}\n") ++
+  [typedText "" ("  store ptr getelementptr ({ i8 }, ptr null, i32 0, i32 0, i32 0), ptr %1, " ++
+    "align 8\n")] ++
+  ["[2 x ptr], ptr %1, i64 0, i64 1, i64 0", "{ [4 x i32] }, ptr %1, i64 0, i32 0, i64 3",
+    "{ i8 }, ptr poison, i32 0, <1 x i32> zeroinitializer"].map
+    (fun g => typedText "" s!"  %3 = getelementptr {g}\n") |>.map importMsg
+
+-- The semantics' check of a function (`Func.check`, `Func.gepsOk`) refuses the index into `i8`
+-- put after `{ i8 }`'s struct step in the parsed kernel, whose own `getelementptr` it accepts.
+/--
+info: "getelementptr in @k with a struct index that is not an i32 constant below the struct's field
+  count (or a vector of one such constant), or an index into a type that is no array, vector or
+  struct"
+-/
+#guard_msgs (whitespace := lax) in
+#eval match parse (typedText "" "  %3 = getelementptr { i8 }, ptr %1, i32 0, i32 0\n").toUTF8 with
+  | .ok md => match md.funcs.toList with
+    | [fn] =>
+      let edit (st : Stmt) : Stmt := match st.inst with
+        | .gep fl src p idx =>
+          { st with inst := .gep fl src p (idx ++ [(⟨.int 32, .int 0⟩ : TValue)]) }
+        | _ => st
+      let bad : Func :=
+        { fn with blocks := fn.blocks.map fun (b : Block) => { b with stmts := b.stmts.map edit } }
+      match fn.check md, bad.check md with
+      | .ok (), .error (.unsupported e) => e
+      | _, _ => "not refused, or its twin refused"
+    | _ => "not one function"
+  | .error e => e
+
+-- Import refusal of a function with blocks named in the namespace `llvm.` (`Module.check`;
+-- LangRef, "Intrinsic Functions": "you cannot define the body of intrinsic functions"): a
+-- body of `@llvm.nvvm.read.ptx.sreg.tid.x`, which returns 7, called by the kernel.
+-- Accepted: the declared intrinsic called, and the defined `@h` called.
+/--
+info: ["not well formed: a definition of '@llvm.nvvm.read.ptx.sreg.tid.x', a name in the namespace
+  'llvm.', which LangRef reserves for intrinsics, whose bodies cannot be defined", "ok", "ok"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval [typedText "define i32 @llvm.nvvm.read.ptx.sreg.tid.x() {\n  ret i32 7\n}\n"
+    "  %3 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n  store i32 %3, ptr %1, align 4\n",
+  typedText tidX
+    "  %3 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n  store i32 %3, ptr %1, align 4\n",
+  typedText hDef "  call void @h(i32 %0)\n"].map importMsg
+
+/-- The function `@f(i8 %x)`, whose entry's `switch` on `%x` goes to `%b` at the case `k`, to
+`%c` at the case `k'`, and to `%a` otherwise; each returns its own number. -/
+def switch8 (k k' : String) : String :=
+  s!"define i32 @f(i8 %x) \{\nentry:\n  switch i8 %x, label %a [\n    i8 {k}, label %b\n" ++
+  s!"    i8 {k'}, label %c\n  ]\na:\n  ret i32 0\nb:\n  ret i32 1\nc:\n  ret i32 2\n}\n"
+
+-- Import refusals by the control-flow check (`Func.cfgBad`) of `switch` cases and `phi`
+-- placement: the cases `i8 -1` and `i8 255`, one value at `i8` (LangRef, "'switch'
+-- Instruction": "The table is not allowed to contain duplicate constant entries"), and the case
+-- `i8 1` twice; a `phi` after an `add` at `diamond`'s join, and one in a block the entry
+-- does not reach (LangRef, "'phi' Instruction": "PHI instructions must be first in a basic
+-- block"). Accepted: the cases `i8 -1` and `i8 127`, and the `add` after the `phi`.
+/--
+info: ["not well formed: two switch cases of value 255 at i8 in '@f' (block '%entry', terminator)",
+  "not well formed: two switch cases of value 1 at i8 in '@f' (block '%entry', terminator)", "ok",
+  "not well formed: a phi after a statement that is no phi in '@f' (block '%join', statement 1)",
+  "not well formed: a phi after a statement that is no phi in '@f' (block '%u', statement 1)", "ok"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval [switch8 "-1" "255", switch8 "1" "1", switch8 "-1" "127",
+  diamond "" "" "  %s = add i32 1, 2\n  %r = phi i32 [ 1, %then ], [ 2, %else ]\n" "%r",
+  "define i32 @f() {\nentry:\n  ret i32 0\nu:\n  %a = add i32 1, 2\n  %p = phi i32 [ 0, %u ]\n" ++
+    "  br label %u\n}\n",
+  diamond "" "" "  %r = phi i32 [ 1, %then ], [ 2, %else ]\n  %s = add i32 %r, 2\n" "%s"].map
+    importMsg
+
+-- The two pairs for `%entry` of `switchPhi`'s `phi` are compared as values at the `phi`'s type
+-- (`Ty.sameConst`): accepted, `0` and `zeroinitializer` (LangRef, "Complex
+-- Constants": `zeroinitializer` is the zero of every type), `-1` and `4294967295` (one `i32`), and
+-- one register twice; refused, `0` and `1`, and `undef` and `poison` (two constants).
+/--
+info: ["ok", "ok", "ok",
+  "not well formed: two phi pairs for '%entry' with different values in '@f' (block '%b', statement
+  0)",
+  "not well formed: two phi pairs for '%entry' with different values in '@f' (block '%b', statement
+  0)"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval [switchPhi "[ 0, %entry ], [ zeroinitializer, %entry ], [ 1, %c ]",
+  switchPhi "[ -1, %entry ], [ 4294967295, %entry ], [ 1, %c ]",
+  switchPhi "[ %x, %entry ], [ %x, %entry ], [ 1, %c ]",
+  switchPhi "[ 0, %entry ], [ 1, %entry ], [ 2, %c ]",
+  switchPhi "[ undef, %entry ], [ poison, %entry ], [ 2, %c ]"].map importMsg
+
+-- `shufflevector` masks and one-lane pointer casts LangRef admits: the mask `splat (i32
+-- 1)` and the element `i32 zeroinitializer` (`maskWhy` reads both by `Value.intConst`), on
+-- `<1 x i32>` inputs, and `splat (i32 poison)` and `<i32 zeroinitializer>`, accepted, and `splat
+-- (i32 2)`, out of range, refused; `bitcast` from `<1 x ptr>` to `ptr` and back (`castWhy`, as an
+-- instruction and as a constant) accepted, and to `<2 x ptr>` (another size) and to `<1 x ptr
+-- addrspace(3)>` (another address space) refused.
+/--
+info: ["ok", "ok",
+  "type mismatch in '@k' (block '%2', statement 0): shufflevector with the mask element 2, no lane
+  of the two inputs' 2", "ok", "ok", "ok",
+  "type mismatch in '@k' (block '%2', statement 0): bitcast of an operand written at type ptr to
+  type <2 x ptr>, which LangRef does not allow",
+  "type mismatch in '@k' (block '%2', statement 0): bitcast of an operand written at type ptr to
+  type <1 x ptr addrspace(3)>, which LangRef does not allow", "ok"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval (["<2 x i32> splat (i32 1)", "<2 x i32> <i32 zeroinitializer, i32 1>",
+    "<1 x i32> splat (i32 2)", "<1 x i32> <i32 zeroinitializer>",
+    "<1 x i32> splat (i32 poison)"].map
+    (fun m => typedText "" s!"  %3 = shufflevector <1 x i32> zeroinitializer, <1 x i32> \
+      zeroinitializer, {m}\n") ++
+  [typedText "" ("  %3 = insertelement <1 x ptr> poison, ptr %1, i32 0\n" ++
+      "  %4 = bitcast <1 x ptr> %3 to ptr\n  %5 = bitcast ptr %4 to <1 x ptr>\n"),
+    typedText "" "  %3 = bitcast ptr %1 to <2 x ptr>\n",
+    typedText "" "  %3 = bitcast ptr %1 to <1 x ptr addrspace(3)>\n",
+    typedText "" "  store <1 x ptr> bitcast (ptr null to <1 x ptr>), ptr %1, align 8\n"]).map
+    importMsg
+
+-- Names as LLVM's lexer reads them (these replace the earlier refusals of a minus sign before a
+-- number): `%"-0"` and `%-0` are one name, "-0", in both orders of definition and use; the block
+-- `-0:` is the block named "-0", which `br label %-0` reaches and `br label %0` does not (no block
+-- is `%0`); `-0 :` and `0 :`, a colon not written right after the name, are refused (LLVM's lexer
+-- reads no colon alone); `0:` after a named entry, reached by `br label %0`, the global `@-1` and
+-- the local `%-a` are accepted.
+/--
+info: ["ok", "ok", "ok",
+  "not well formed: a branch to '%0', which is no block, in '@f' (block '%entry', terminator)",
+  "line 4: a colon not written right after a name: LLVM's lexer reads a colon only as the end of a
+  label or field name written before it (`0:`, `entry:`), so `0 :` is no label",
+  "line 4: a colon not written right after a name: LLVM's lexer reads a colon only as the end of a
+  label or field name written before it (`0:`, `entry:`), so `0 :` is no label", "ok", "ok", "ok"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval ["define i32 @f() {\n  %\"-0\" = add i32 1, 2\n  ret i32 %-0\n}\n",
+  "define i32 @f() {\n  %-0 = add i32 1, 2\n  ret i32 %\"-0\"\n}\n",
+  "define i32 @f() {\nentry:\n  br label %-0\n-0:\n  ret i32 0\n}\n",
+  "define i32 @f() {\nentry:\n  br label %0\n-0:\n  ret i32 0\n}\n",
+  "define i32 @f() {\nentry:\n  br label %-0\n-0 :\n  ret i32 0\n}\n",
+  "define i32 @f() {\nentry:\n  br label %0\n0 :\n  ret i32 0\n}\n",
+  "define i32 @f() {\nentry:\n  br label %0\n0:\n  ret i32 0\n}\n", "@-1 = global i32 0\n",
+  "define i32 @f() {\n  %-a = add i32 1, 2\n  ret i32 %-a\n}\n"].map importMsg
+
+/-- Text `src` parses to a module whose print has `src`'s tokens (`printDiff` finds no line) and
+parses back to the same module. -/
+def roundTrips (src : String) : Bool :=
+  match parse src.toUTF8 with
+  | .ok m => printDiff src.toUTF8 m == none && match parse (print m).toUTF8 with
+    | .ok m' => m == m'
+    | .error _ => false
+  | .error _ => false
+
+-- The printer quotes a name exactly when its unquoted form would not lex back to it
+-- (`Printer.name`, `Printer.labelName`): `%"-0"` prints as `%-0`, the block `-0:` as `-0:`, the
+-- block `1a:` as `1a:` and its use as `%"1a"`, `@"a b"` quoted; each prints to its tokens and
+-- parses back to its module.
+#guard ["define i32 @f() {\n  %\"-0\" = add i32 1, 2\n  ret i32 %\"-0\"\n}\n",
+  "define i32 @f() {\nentry:\n  br label %-0\n-0:\n  ret i32 0\n}\n",
+  "define i32 @f() {\nentry:\n  br label %\"1a\"\n1a:\n  ret i32 0\n}\n",
+  "@-1 = global i32 0\n@\"a b\" = global i32 0\n"].all roundTrips
+
 /-- Inputs outside the subset, with a fragment the refusal must contain. -/
 def refusals : List (String × String) :=
   [("define void @f() {\n  invoke void @g()\n  ret void\n}", "unsupported instruction 'invoke'"),
@@ -197,7 +845,8 @@ def refusals : List (String × String) :=
    ("define void @f() {\n  br label %1, !llvm.loop !0\n1:\n  ret void\n}\n!0 = !{}",
     "unsupported metadata attachment on a terminator"),
    ("define void @f(i32 %a, i32 %a) {\n  ret void\n}", "'%a in @f' defined twice"),
-   ("define void @f(i32 %0) {\n0:\n  ret void\n}", "'%0 in @f' defined twice"),
+   ("define void @f(i32 %0) {\n0:\n  ret void\n}",
+    "'%0' expected to be numbered '%1' or greater"),
    ("declare void @f()\ndeclare void @f()", "'@f' defined twice"),
    ("@f = external addrspace(3) global i32\ndeclare void @f()", "'@f' defined twice"),
    ("!0 = !{}\n!0 = !{}", "'!0' defined twice"),

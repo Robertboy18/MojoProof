@@ -38,7 +38,10 @@ contract` (in the fragment of `coversC`, whose float nodes carry their operands'
 `SNode.fbinOf`), `select` at every first-class type (node `SNode.select`, at the type of the first
 operand, as `exec` evaluates both; not one that `selectBad` refuses, which `Func.check` refuses:
 flags but `contract` on a floating-point result, a condition that is not `i1` or `<n x i1>` with
-arms of `n` lanes, arms of different types), calls of a special register or of the lane number
+arms of `n` lanes, arms of different types; at a floating-point type, `Ty.floating`, not one with
+an arm that is a register at the block entry or an `fmul contract` node, `SState.noProd`, whose
+`fmul contract` operands `exec` forwards to the result, `selectProd`, while the node has none),
+calls of a special register or of the lane number
 (a declaration that `P.intrinsics` names `sreg r d` or `laneid`, with no arguments and no
 fast-math flags, whose attributes `Func.check` accepts: node `SNode.call`), calls of grid
 dependency control (`griddepWait`
@@ -47,12 +50,14 @@ nothing), and calls of a scalar integer maximum or minimum (a declaration that `
 `minmax signed max (.int w)`, with two arguments that `SState.op` takes, no fast-math flags and no
 parameter, return or call-site attributes, whose attributes `Func.check` accepts: node
 `SNode.minmax`), and the other calls of an intrinsic whose value its arguments alone give
-(`Intrinsic.argsOnly`: `minmax`, `llvm.vector.reduce.and`, `llvm.vector.extract`, `llvm.stepvector`;
+(`Intrinsic.argsOnly`: `minmax`, `llvm.vector.reduce.and`, `llvm.vector.extract`, `llvm.stepvector`,
+`llvm.ctlz`, `llvm.cttz`, and `llvm.trap`, whose node has no value, so its obligation never holds;
 `SState.argsOps`: a declaration that `P.intrinsics` names, with as many parameters as arguments and
-no parameter attribute but `immarg`, whose `immarg` arguments are integer or float constants, no
-fast-math flags and no return or call-site attributes, whose attributes `Func.check` accepts, each
-argument an operand or a closed constant, `Value.closedLit`: node `SNode.callAt`, which evaluates
-Sem's `intrinsic`; a vector maximum or minimum, or one on a closed constant, is such a call), with
+no parameter attribute but `immarg`, whose `immarg` arguments are scalar integer or float
+constants at their written types (`Value.immargOk`), no fast-math flags and no return or call-site
+attributes, whose attributes `Func.check` accepts, each argument an operand or a closed constant,
+`Value.closedLit`: node `SNode.callAt`, which evaluates Sem's `intrinsic`; a vector maximum or
+minimum, or one on a closed constant, is such a call), with
 operands that are registers, integer constants, float constants or the pointer constant `null`
 (`SVal.null`). The nodes of `getelementptr`,
 `icmp`, `ptrtoint` and the calls of a special register or the lane number read the entry memory's
@@ -150,6 +155,13 @@ def SState.init : SState := ⟨[], [], [], [], false, false⟩
 /-- The entry of register `r`: its node, or the register at the block entry. -/
 def SState.get (σ : SState) (r : Nat) : SVal := (σ.regs.lookup r).getD (.reg r)
 
+/-- Entry `x` carries no `fmul contract` operands in state `σ`, whatever the valuation: it is
+no register at the block entry (whose operands, `Valuation.prods`, the block does not know) and
+no `fmul contract` node (`SVal.factors`). -/
+def SState.noProd (σ : SState) : SVal → Bool
+  | .reg _ => false
+  | x => (x.factors σ.nodes).isNone
+
 /-- The entry of operand `a` of type `t`: a register's, an integer constant, the pointer
 constant `null` at a pointer type (`ptr null`, `ptr addrspace(N) null`: `SVal.null`), or for a
 float constant `lit` of float type `ft` the first node `SNode.flit ft lit` of the table (`none`
@@ -205,29 +217,63 @@ def castOk (op : CastOp) (s t : Ty) : Bool :=
 def SState.tvOp (σ : SState) : TValue → Option SVal
   | .mk t v => σ.op t v
 
+/-- The marker kind (`start`: whether it is `llvm.lifetime.start`) of a call, with fast-math flags
+`fm`, of function `g` on the arguments `args`, by the conditions both paths of the lifetime rule
+check (`SState.lifeAt`, `SState.lifeNoop`): the call has no fast-math flags and no call-site
+attributes, and `g` is a declaration (no blocks) of `P` that `P.intrinsics` names `lifetime
+start`, with as many parameters as arguments, each of a type that is not a vector and with
+attributes that are all `Attr.args` (such as `captures(none)`), and whose attributes `Func.check`
+accepts. `none` otherwise. -/
+def lifeDecl (P : Program) (fm : FastMath) (g : String) (args : List (TValue × List Attr)) :
+    Option Bool :=
+  match P.module.funcs.find? (·.name == g), P.intrinsics.lookup g with
+  | some fn, some (.lifetime start) =>
+    if (fm == {}) && fn.blocks.isEmpty && fn.params.length == args.length &&
+        fn.params.all (fun p => p.attrs.all (· matches .args ..) && !(p.ty matches .vec ..)) &&
+        args.all (·.2.isEmpty) && (fn.check P.module (some (.lifetime start))).isOk then
+      some start
+    else none
+  | _, _ => none
+
+/-- What `lifeDecl` checks when it gives a marker kind: the declaration it finds and each of its
+conditions. -/
+theorem lifeDecl_some {P : Program} {fm : FastMath} {g : String} {args : List (TValue × List Attr)}
+    {start : Bool} (h : lifeDecl P fm g args = some start) :
+    ∃ fn, P.module.funcs.find? (·.name == g) = some fn ∧
+      P.intrinsics.lookup g = some (.lifetime start) ∧ (fm == {}) = true ∧
+      fn.blocks.isEmpty = true ∧ (fn.params.length == args.length) = true ∧
+      fn.params.all (fun p => p.attrs.all (· matches .args ..) && !(p.ty matches .vec ..)) = true ∧
+      args.all (·.2.isEmpty) = true ∧ (fn.check P.module (some (.lifetime start))).isOk = true := by
+  unfold lifeDecl at h
+  split at h
+  · rename_i fn start' hfn hg
+    split at h
+    · rename_i hc
+      cases h
+      simp only [Bool.and_eq_true] at hc
+      obtain ⟨⟨⟨⟨⟨hfm, hd⟩, hl⟩, hpa⟩, has⟩, hck⟩ := hc
+      exact ⟨fn, hfn, hg, hfm, hd, hl, hpa, has, hck⟩
+    · cases h
+  · cases h
+
 /-- The lifetime marker statement `st` makes from state `σ`, with its pointer's term: `st`'s
-metadata passes `checkMd`, and it calls, with no fast-math flags and no call-site attributes,
-on one argument with an entry (`SState.tvOp`), a declaration (no blocks) of `P` that
-`P.intrinsics` names `lifetime start`, with as many parameters as arguments, each of a type that
-is not a vector and with attributes that are all `Attr.args` (such as `captures(none)`), and
-whose attributes `Func.check` accepts, on arguments the semantics admits (`lifetimeArg`, of
+metadata passes `checkMd`, and it calls a declaration of `P` that `lifeDecl` names a marker
+(no fast-math flags, no call-site attributes, the declaration's parameters and attributes) on one
+argument with an entry (`SState.tvOp`), which the semantics admits (`lifetimeArg`, of
 `Func.lifetimeOk`: written at type `ptr`; every register, as `exec` checks the owner); `start`
 is whether it is `llvm.lifetime.start`. `none` otherwise. -/
 def SState.lifeAt (P : Program) (σ : SState) (st : Stmt) : Option (Bool × SVal) :=
   if st.checkMd.isOk then
     match st.inst with
     | .call fm _ (.fn g) args =>
-      match P.module.funcs.find? (·.name == g), P.intrinsics.lookup g with
-      | some fn, some (.lifetime start) =>
-        if (fm == {}) && fn.blocks.isEmpty && fn.params.length == args.length &&
-            fn.params.all (fun p => p.attrs.all (· matches .args ..) && !(p.ty matches .vec ..)) &&
-            args.all (·.2.isEmpty) && (fn.check P.module (some (.lifetime start))).isOk &&
-            args.all (lifetimeArg (fun _ => true) ·.1) then
+      match lifeDecl P fm g args with
+      | some start =>
+        if args.all (lifetimeArg (fun _ => true) ·.1) then
           match args.mapM fun a => σ.tvOp a.1 with
           | some [x] => some (start, x)
           | _ => none
         else none
-      | _, _ => none
+      | none => none
     | _ => none
   else none
 
@@ -248,22 +294,12 @@ theorem poisonArg_eq {args : List (TValue × List Attr)} (h : poisonArg args = t
 /-- Statement `st` is a lifetime marker on `poison`, which does nothing (LangRef,
 "'llvm.lifetime.start' Intrinsic" and "'llvm.lifetime.end' Intrinsic", Semantics: "If ptr is a
 poison value, the intrinsic has no effect"; `intrinsic`'s case): `st`'s metadata passes
-`checkMd`, and it calls, with no fast-math flags and no call-site attributes, on one argument
-`ptr poison` (`poisonArg`), a declaration (no blocks) of `P` that `P.intrinsics` names
-`lifetime start` (the start marker when `start`, the end marker otherwise), with
-as many parameters as arguments, each of a type that is not a vector and with attributes that
-are all `Attr.args`, and whose attributes `Func.check` accepts: the conditions of
-`SState.lifeAt` but the operand's, which `SState.op` does not take. -/
+`checkMd`, and it calls a declaration of `P` that `lifeDecl` names a marker (the conditions of
+`SState.lifeAt` on the call and the declaration, one predicate for both) on one argument `ptr
+poison` (`poisonArg`), which `SState.op` does not take. -/
 def SState.lifeNoop (P : Program) (st : Stmt) : Bool :=
   st.checkMd.isOk && match st.inst with
-    | .call fm _ (.fn g) args =>
-      match P.module.funcs.find? (·.name == g), P.intrinsics.lookup g with
-      | some fn, some (.lifetime start) =>
-        (fm == {}) && fn.blocks.isEmpty && fn.params.length == args.length &&
-          fn.params.all (fun p => p.attrs.all (· matches .args ..) && !(p.ty matches .vec ..)) &&
-          args.all (·.2.isEmpty) && (fn.check P.module (some (.lifetime start))).isOk &&
-          poisonArg args
-      | _, _ => false
+    | .call fm _ (.fn g) args => (lifeDecl P fm g args).isSome && poisonArg args
     | _ => false
 
 /-- The operand of a call's argument for `SNode.callAt`: `some x` for the operand `x` that
@@ -279,8 +315,9 @@ arguments `args`, for its node `SNode.callAt`: when `P.intrinsics` names `g` an 
 value its arguments alone give (`Intrinsic.argsOnly`), `g` has no blocks and no return
 attributes, the call has no fast-math flags and no call-site attributes, `g` has as many
 parameters as the call has arguments, each with no attribute but `immarg`, an `immarg` parameter
-has an integer or float constant argument (as `exec` checks), and `Func.check` accepts `g`'s
-attributes; `none` otherwise. -/
+has an argument `Value.immargOk` accepts at its written type (an integer constant or
+`zeroinitializer` at an integer type, a float literal or `zeroinitializer` at a floating-point
+type, as `exec` checks), and `Func.check` accepts `g`'s attributes; `none` otherwise. -/
 def SState.argsOps (σ : SState) (P : Program) (fm : FastMath) (g : String)
     (args : List (TValue × List Attr)) : Option (List (Option SVal)) :=
   match P.module.funcs.find? (·.name == g), P.intrinsics.lookup g with
@@ -288,8 +325,8 @@ def SState.argsOps (σ : SState) (P : Program) (fm : FastMath) (g : String)
     if i.argsOnly && (fm == {}) && fn.blocks.isEmpty && fn.retAttrs.isEmpty &&
         fn.params.length == args.length &&
         fn.params.all (·.attrs.all (· == .flag "immarg")) && args.all (·.2.isEmpty) &&
-        ((fn.params.zip args).all fun (p, (⟨_, a⟩, _)) =>
-          !p.attrs.contains (.flag "immarg") || a matches .int _ | .float _) &&
+        ((fn.params.zip args).all fun (p, (⟨t, a⟩, _)) =>
+          !p.attrs.contains (.flag "immarg") || a.immargOk t) &&
         (fn.check P.module (some i)).isOk then
       args.mapM σ.argOp
     else none
@@ -460,20 +497,23 @@ def SState.stmt (P : Program) (lbl pc n : Nat) (σ : SState) (st : Stmt)
           if (fm == {}) && fn.blocks.isEmpty && (fn.check P.module (some .griddepLaunch)).isOk
           then some σ
           else none
-        -- another intrinsic with no arguments (`llvm.stepvector`): `SNode.callAt`
+        -- another intrinsic with no arguments (`llvm.stepvector`, `llvm.trap`): `SNode.callAt`
         | _ => do
           let xs ← σ.argsOps P fm g []
           pure (σ.def st.res (.callAt lbl pc xs))
       | none => none
     -- `select` at the first operand's type `t`, as `exec` evaluates both operands; not one
     -- `selectBad` refuses (its flags, its condition's type, its arms' types), which `Func.check`
-    -- refuses too
+    -- refuses too; at a floating-point type (`Ty.floating`), not one with an arm that may carry
+    -- `fmul contract` operands (`SState.noProd`), which `exec` forwards (`selectProd`) and the
+    -- node does not
     | .select fm (.mk ct c) (.mk t a) (.mk t' b) => if (selectBad fm ct t t').isSome then none
       else do
         let x ← σ.op ct c
         let y ← σ.op t a
         let z ← σ.op t b
-        pure (σ.def st.res (.select t x y z))
+        if t.floating && !(σ.noProd y && σ.noProd z) then none
+        else pure (σ.def st.res (.select t x y z))
     | .call fm _ (.fn g) [(.mk ta a, []), (.mk tb b, [])] =>
       match P.module.funcs.find? (·.name == g), P.intrinsics.lookup g, σ.op ta a, σ.op tb b with
       -- a scalar integer maximum or minimum on two operands `SState.op` takes: `SNode.minmax`
@@ -485,8 +525,8 @@ def SState.stmt (P : Program) (lbl pc n : Nat) (σ : SState) (st : Stmt)
         else do
           let xs ← σ.argsOps P fm g [(.mk ta a, []), (.mk tb b, [])]
           pure (σ.def st.res (.callAt lbl pc xs))
-      -- another intrinsic with two arguments (`llvm.vector.extract`, a vector maximum or minimum,
-      -- one on a closed constant): `SNode.callAt`
+      -- another intrinsic with two arguments (`llvm.vector.extract`, `llvm.ctlz`, `llvm.cttz`, a
+      -- vector maximum or minimum, one on a closed constant): `SNode.callAt`
       | _, _, _, _ => do
         let xs ← σ.argsOps P fm g [(.mk ta a, []), (.mk tb b, [])]
         pure (σ.def st.res (.callAt lbl pc xs))
