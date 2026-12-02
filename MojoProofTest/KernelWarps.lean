@@ -22,6 +22,11 @@ and oracle, 0 (`adm0`).
   fails `Piece.Wait.shflOk`, so `seg0`'s premise is refused there.
 
 Statements about this kernel at this launch, memory and admission, not about every kernel.
+
+The decisions at a site inside two loops (`Thread.decisions_congr`): on the hand-built function
+`tilesFn` (a loop whose body runs an inner loop, then the site's block), two threads at the site
+whose traces differ at the inner loop and agree at the outer loop's header have equal decisions
+(`decisions_tile`), and a thread one outer iteration further has other decisions.
 -/
 
 namespace MojoProofTest.KernelWarps
@@ -117,5 +122,38 @@ theorem sound40 :
 example : Piece.Wait.shflOk (warpLanes (L 40) 0) (fun _ => .bfly) (fun _ => 0) (fun _ => 8)
     (fun _ => 31) (fun _ j => b (0 + j)) ⟨0, .barrier, [], {}, (none, {})⟩ 1 0 (ws [] 40 0 0) =
     false := by decide +kernel
+
+/-! ## Decisions at a site inside two loops -/
+
+/-- A hand-built function of the shape of MojoProofTest/AlignedRelease.lean's tiles loop, its
+terminators only: `entry: br tile`, `tile: br c, body, exit`, `body: br inner`, `inner: br c,
+inner, after` (an inner loop the threads may run different numbers of times), `after: br tile`
+(the site's block) and `exit: ret`. A test definition. -/
+def tilesFn : Func :=
+  { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "k",
+    params := [], group := none, names := #["entry", "tile", "body", "inner", "after", "exit", "c"],
+    blocks := #[⟨0, #[], .br 1⟩, ⟨1, #[], .condBr (.loc 6) 2 5⟩, ⟨2, #[], .br 3⟩,
+      ⟨3, #[], .condBr (.loc 6) 3 4⟩, ⟨4, #[], .br 1⟩, ⟨5, #[], .ret none⟩] }
+
+/-- A thread with one frame of `tilesFn` at the start of `after`, with decisions `tr`, newest
+first. A test definition. -/
+def atAfter (tr : List (Nat × Nat)) : Thread :=
+  ⟨[{ fn := tilesFn, label := 4, pc := 0, regs := fun _ => none, prods := fun _ => none,
+      allocas := [], dest := none, trace := tr }], 0⟩
+
+-- The site's conditions are the header `tile` alone (`Func.ctrlDeps`).
+example : tilesFn.ctrlDeps 4 = [1] := by decide +kernel
+
+/-- **Two threads in the first tile with equal decisions at the site**: one that ran the inner
+loop once and one that ran it twice. Their traces differ at `inner` and agree at `tile`, the
+site's one condition, so `Thread.decisions_congr` gives them equal decisions. -/
+theorem decisions_tile :
+    (atAfter [(3, 4), (1, 2)]).decisions = (atAfter [(3, 4), (3, 3), (1, 2)]).decisions :=
+  Thread.decisions_congr (.cons ⟨rfl, rfl, rfl, by decide +kernel⟩ .nil)
+
+-- The twin: a thread in the second tile has one more decision at `tile`, so its decisions
+-- differ from the first tile's.
+example : (atAfter [(3, 4), (1, 2)]).decisions ≠
+    (atAfter [(3, 4), (1, 2), (3, 4), (1, 2)]).decisions := by decide +kernel
 
 end MojoProofTest.KernelWarps

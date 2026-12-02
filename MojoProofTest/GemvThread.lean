@@ -398,7 +398,7 @@ def cl (i : Nat) : Ctx :=
 0, `K = 4`), no `alloca` block. -/
 def f3 : Frame :=
   ⟨gemv.fn_0, 6, 0, fun i => [Val.ptr ⟨3, 0⟩, .ptr ⟨1, 0⟩, .ptr ⟨2, 0⟩, .bits 32 (.ofNat 32 1),
-    .bits 32 0, .bits 32 (.ofNat 32 4)][i]?, fun _ => none, [], none, []⟩
+    .bits 32 0, .bits 32 (.ofNat 32 4)][i]?, fun _ => none, [], none, [], []⟩
 
 /-- `m3` after the three `alloca`s of threads `0, ..., j - 1`, each at its steps 0 to 2 and its
 `Mem.fresh` numbers (`slotsAll`): the memory when the lanes run in turn, each to its first wait.

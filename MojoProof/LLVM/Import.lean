@@ -489,6 +489,21 @@ def Value.fpBits (t : FloatTy) : Value → Option Nat
     | _ => none
   | _ => none
 
+/-- Constant `u`, written at type `t`, with a float literal or `zeroinitializer` at a float type
+replaced by its bits (`Value.fpBits`) written as an `f0x` literal of the type's width, which
+`Sem.floatLit` reads back at no cost; any other operand as it is. `Ty.sameConst` at `t` gives the
+same answer on it as on `u`: both decode to the same bits, and when the other operand does not
+decode, neither is written as it is. The comparison of a uniform constant with each of `n` written
+elements (`Ty.sameEachAs`) reads it so: a uniform float element that decodes is decoded once, not
+once per element; one that does not (a literal `Sem.floatLit` refuses, such as a decimal that
+overflows its type) is given back as written, and each of the `n` comparisons tries to decode it
+again (an integer element is reduced at its width at each comparison, `Ty.sameConst`). -/
+def Ty.normConst : Ty → Value → Value
+  | .fp t, u => match u.fpBits t with
+    | some b => .float (.bits (t.fmt.bitWidth / 4) b)
+    | none => u
+  | _, u => u
+
 mutual
   /-- Operands `a` and `b`, both written at type `t`, are one LLVM value, as LLVM's verifier
   compares a `phi`'s values (one uniqued constant or one register): integer constants by their
@@ -504,8 +519,19 @@ mutual
   element with the uniform one, the list having `n` elements (or one per field); and two uniform
   constants of a vector or array by their one element value at the element type (so
   `zeroinitializer` and `splat (i32 0)` are one value, and `undef` and `poison` are not), of a
-  struct as written. The time is linear in the written size of `a` and `b` and of `t`, whatever `n`
-  is. Anything else is compared as written: `undef` is only `undef` and `poison` only `poison` (two
+  struct as written. The uniform float element of a vector or array is decoded once when it
+  decodes (`Ty.normConst`), so the time is then linear in the written size of `a` and `b` and of
+  `t`, whatever `n` is, plus the decoding of each written constant once (`Sem.floatLit` of a
+  decimal literal, whose cost grows with the literal's digits and exponent); when it does not
+  decode (a literal `Sem.floatLit` refuses, such as a decimal that overflows its type), it is
+  compared as written, and each of the `n` comparisons tries `Value.fpBits` on it again, so the
+  time is also linear in `n` times the cost of that failed decoding; a uniform integer element is
+  not decoded once: each of the `n` comparisons reduces it and the written element at the width `w`
+  of the element type (`BitVec.ofInt w`), a cost that grows with `w`, so the time is also linear
+  in `n` times that cost. A struct's uniform constant is compared with each field at the field's
+  type, so it is decoded once per field (LangRef's `splat` is a vector's; `zeroinitializer`
+  decodes at no cost).
+  Anything else is compared as written: `undef` is only `undef` and `poison` only `poison` (two
   constants), a register only itself, and constant expressions by their written operands (so one
   LLVM folds to another constant is refused). A vector mixing `undef` and `poison` elements, which
   LLVM folds to `undef`, is not `undef` here. -/
@@ -522,8 +548,10 @@ mutual
         (a.elems == some [] || a == .zero) && (b.elems == some [] || b == .zero) || a == b
       else match a.elems, b.elems with
         | some xs, some ys => Ty.sameEach e xs ys
-        | some xs, none => b.uniform.any fun u => xs.length == n && Ty.sameEachAs e u xs
-        | none, some ys => a.uniform.any fun u => ys.length == n && Ty.sameEachAs e u ys
+        | some xs, none => b.uniform.any fun u =>
+          xs.length == n && Ty.sameEachAs e (e.normConst u) xs
+        | none, some ys => a.uniform.any fun u =>
+          ys.length == n && Ty.sameEachAs e (e.normConst u) ys
         | none, none => match a.uniform, b.uniform with
           | some u, some v => e.sameConst u v
           | _, _ => a == b
@@ -980,9 +1008,15 @@ every `insertelement`, `extractelement` and `shufflevector` at its operand rules
 (`castWhy`), and every `ret` with a value at the function's result type (`Func.typeBad`, whose
 reason names the function, block, statement or terminator, operand and both types); every call of a
 recognized intrinsic passes a constant (`Value.immargOk` at its written type) at each position the
-intrinsic takes an immediate (`Intrinsic.imm`), whatever its declaration's attributes, in every
-block, reachable or not (the reason names the position, the intrinsic, the function, block and
-statement, and the operand); and no statement
+intrinsic takes an immediate (`Intrinsic.imm`), whatever its declaration's attributes, and at each
+position its declaration marks `immarg` (LangRef, "Parameter Attributes": "This indicates the
+parameter is required to be an immediate value"), in every block, reachable or not (the reason
+names the position, the intrinsic, the function, block and statement, the operand, and which rule
+makes the position immediate); no call, of any callee, has an argument written with `immarg` at
+the call site, and no defined function has a parameter marked `immarg` (LangRef, "Parameter
+Attributes", `immarg`: "This is only valid on intrinsic declarations and cannot be applied to a
+call site or arbitrary function"; a declaration that is no recognized intrinsic is refused before,
+whatever its attributes); and no statement
 is one `Inst.staticBad` refuses and no `ret` one `Term.retBad` refuses (`Func.staticBadAt`, whose
 reason names the function, block and statement or terminator): the static check of `select`,
 `llvm.vector.extract` and `ret`, on every function, called or not (`Func.check` repeats it at a
@@ -1003,15 +1037,25 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
       LangRef reserves for LLVM's own variables (\"Intrinsic Global Variables\": all globals that \
       start with 'llvm.' are reserved for use by LLVM); this library gives none of them a meaning"
   | none => pure ()
-  let intrinsics ← m.funcs.toList.filter (·.blocks.isEmpty) |>.mapM fun f =>
+  -- each intrinsic declaration with its member and the positions the declaration marks `immarg`
+  -- that the recognizer's table (`Intrinsic.imm`) does not list, read while the declaration is in
+  -- hand: the call's immediate positions are the union of the two
+  let imms ← m.funcs.toList.filter (·.blocks.isEmpty) |>.mapM fun f =>
     match Intrinsic.ofDecl f.name f.ret (f.params.map (·.ty)) with
-    | some i => pure (f.name, i)
+    | some i => pure (f.name, i, (f.params.zipIdx.filter fun (p, j) =>
+        p.attrs.contains (.flag "immarg") && !i.imm.contains j).map (·.2))
     | none => throw s!"unsupported intrinsic '@{f.name}' (declared, not defined)"
   for f in m.funcs do
+    if !f.blocks.isEmpty then
+      if let some j := f.params.findIdx? (·.attrs.contains (.flag "immarg")) then
+        throw s!"not well formed: parameter {j} (from 0) of the defined function '@{f.name}' is \
+          marked immarg, where LangRef (\"Parameter Attributes\", immarg) says \"This is only \
+          valid on intrinsic declarations and cannot be applied to a call site or arbitrary \
+          function\""
     for c in f.callees do
       match c with
       | .fn n =>
-        unless defs.contains n || intrinsics.any (·.1 == n) do
+        unless defs.contains n || imms.any (·.1 == n) do
           throw s!"call to undeclared function '@{n}' in '@{f.name}'"
       | .asm se t k =>
         if (AsmCall.ofText? se t k).isNone then
@@ -1054,17 +1098,28 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
     for b in f.blocks do
       let mut k := 0
       for s in b.stmts do
-        if let .call _ _ (.fn n) args := s.inst then
-          if let some i := intrinsics.lookup n then
-            for j in i.imm do
-              if let some (⟨t, a⟩, _) := args[j]? then
-                unless a.immargOk t do
-                  throw s!"not well formed: argument {j} (from 0) of the call of '@{n}' in \
-                    '@{f.name}' (block '%{f.names.getD b.label ""}', statement {k}) is \
-                    {Printer.value f.names a} at type {Printer.ty t}, not a constant, where \
-                    the intrinsic takes a constant whatever its declaration says (LangRef's \
-                    Arguments of the intrinsic, or the PTX ISA's for cp.async.wait.group; a \
-                    constant integer, not undef or poison)"
+        if let .call _ _ c args := s.inst then
+          let loc := s!"in '@{f.name}' (block '%{f.names.getD b.label ""}', statement {k})"
+          if let some j := args.findIdx? (·.2.contains (.flag "immarg")) then
+            throw s!"not well formed: argument {j} (from 0) of the call {loc} is written with \
+              immarg at the call site, where LangRef (\"Parameter Attributes\", immarg) says \
+              \"This is only valid on intrinsic declarations and cannot be applied to a call \
+              site or arbitrary function\""
+          if let .fn n := c then
+            if let some (i, ds) := imms.lookup n then
+              for j in i.imm ++ ds do
+                if let some (⟨t, a⟩, _) := args[j]? then
+                  unless a.immargOk t do
+                    throw <| s!"not well formed: argument {j} (from 0) of the call of '@{n}' \
+                      {loc} is {Printer.value f.names a} at type {Printer.ty t}, not a \
+                      constant, " ++
+                      if i.imm.contains j then "where the intrinsic takes a constant whatever \
+                        its declaration says (LangRef's Arguments of the intrinsic, or the PTX \
+                        ISA's for cp.async.wait.group; a constant integer, not undef or poison)"
+                      else "where the declaration marks the parameter immarg (LangRef, \
+                        \"Parameter Attributes\": \"This indicates the parameter is required \
+                        to be an immediate value. This must be a trivial immediate integer or \
+                        floating-point constant. Undef or constant expressions are not valid.\")"
         k := k + 1
     if let some e := f.staticBadAt then throw e
   for g in m.globals do
@@ -1076,6 +1131,7 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
     if let some e := g.init.bind fun v => v.typeBad (fun _ => none) m.spaces #[] g.ty then
       throw s!"type mismatch in the initializer of global '@{g.name}': {e}"
   let kernels := m.funcs.toList.filter (·.cconv == some "ptx_kernel") |>.map (·.name)
+  let intrinsics := imms.map fun (n, i, _) => (n, i)
   return { module := m, sha256 := sha, layout, intrinsics, kernels }
 
 /-- The `ptx_kernel` definition of `prog`'s module named `name`: the module's first function of

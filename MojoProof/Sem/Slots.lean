@@ -479,6 +479,16 @@ theorem step_first {M : Module} {fn : Func} {p : Nat} {e : LLVM.Block} {c : Ctx}
       d ∈ Sym.succs b.term → Thread.First fn e p ⟨[f'], t.k + 1⟩ := fun hb h' hd =>
     ⟨_, rfl, (enter_fn h').1.trans hfn, fun hl =>
       absurd ((Sym.enter_fields h').2.1.symm.trans hl) ((hB _ (hfound hb)).1 _ hd)⟩
+  have brB : ∀ {b : LLVM.Block} {s : Scope} {d d₁ d₂ : Nat} {f' : Frame},
+      f.fn.blocks.find? (·.label == f.label) = some b → enter s f d = .ok f' →
+      d ∈ Sym.succs b.term → Thread.First fn e p ⟨[f.branched d₁ d₂ f'], t.k + 1⟩ :=
+    fun hb h' hd => ⟨_, rfl, (enter_fn h').1.trans hfn, fun hl =>
+      absurd ((Sym.enter_fields h').2.1.symm.trans hl) ((hB _ (hfound hb)).1 _ hd)⟩
+  have brS : ∀ {b : LLVM.Block} {s : Scope} {d : Nat} {f' : Frame},
+      f.fn.blocks.find? (·.label == f.label) = some b → enter s f d = .ok f' →
+      d ∈ Sym.succs b.term → Thread.First fn e p ⟨[f.switched f'], t.k + 1⟩ :=
+    fun hb h' hd => ⟨_, rfl, (enter_fn h').1.trans hfn, fun hl =>
+      absurd ((Sym.enter_fields h').2.1.symm.trans hl) ((hB _ (hfound hb)).1 _ hd)⟩
   unfold step at h
   rw [hf] at h
   simp only [bind, Except.bind, pure, Except.pure] at h
@@ -493,12 +503,13 @@ theorem step_first {M : Module} {fn : Func} {p : Nat} {e : LLVM.Block} {c : Ctx}
         · exact .inl (by dsimp only; omega)
         · exact .inr (by omega)⟩
     | (refine br ‹_› ‹_› ?_
-       first
-         | simp only [Sym.succs, ‹_ = Term.br _›, List.mem_singleton]
-         | (simp only [Sym.succs, ‹_ = Term.condBr _ _ _›]
-            split <;> simp)
-         | (simp only [Sym.succs, ‹_ = Term.switch _ _ _ _›]
-            exact switch_dest))
+       simp only [Sym.succs, ‹_ = Term.br _›, List.mem_singleton])
+    | (refine brB ‹_› ‹_› ?_
+       simp only [Sym.succs, ‹_ = Term.condBr _ _ _›]
+       split <;> simp)
+    | (refine brS ‹_› ‹_› ?_
+       simp only [Sym.succs, ‹_ = Term.switch _ _ _ _›]
+       exact switch_dest)
     | (exfalso
        obtain ⟨_, _, _, _, hi, hg, hne⟩ := exec_call ‹_›
        rw [hc] at hg

@@ -193,30 +193,45 @@ theorem _root_.MojoProof.LLVM.Module.contractOff_cpuMixed (md : LLVM.Module) :
   simp only [LLVM.Module.contractOff, List.toList_toArray, List.filterMap_map, Function.comp_def]
   rfl
 
-/-- The flags removed keep the first intrinsic of `Intrinsic.sm90` a function calls
+/-- The flags removed keep the first call a function makes of a callee `bad` gives a value
 (`Func.gatedCall`). -/
-theorem _root_.MojoProof.LLVM.Func.contractOff_gatedCall (fn : Func) :
-    fn.contractOff.gatedCall = fn.gatedCall := by
+theorem _root_.MojoProof.LLVM.Func.contractOff_gatedCall (fn : Func)
+    (bad : Callee → Option (String × Req)) : fn.contractOff.gatedCall bad = fn.gatedCall bad := by
   unfold Func.gatedCall
   simp only [Func.contractOff, LLVM.Block.contractOff, List.findSome?_map, Function.comp_def,
     Stmt.contractOff]
   congr 1; funext b; congr 1; funext st
   cases st.inst <;> rfl
 
-/-- The flags removed keep the functions of a launch that call an intrinsic of `Intrinsic.sm90`
-at a target below `sm_90` or unknown (`Func.targetBad`; the module's target, `Module.cpu`, is kept
-too). -/
+-- `Func.contractOff_gatedCall` of commit e10909d took for `bad` a list of names with their rows;
+-- its statement is the one above at the lookup of such a list among the named callees
+example (fn : Func) (bad : List (String × Req)) :
+    (fn.contractOff.gatedCall fun | .fn g => (bad.lookup g).map (g, ·) | _ => none) =
+      fn.gatedCall fun | .fn g => (bad.lookup g).map (g, ·) | _ => none :=
+  Func.contractOff_gatedCall fn _
+
+/-- The flags removed keep the reason a launch is refused for its target (`Func.targetBad`: the
+functions' `"target-cpu"` and `"target-features"` values, the module's target `Module.cpu` and
+PTX ISA version bound `Module.ptxBound`, the intrinsic declarations and the calls of them and of
+inline assembly are kept). -/
 theorem _root_.MojoProof.LLVM.Func.contractOff_targetBad (md : LLVM.Module) (fn : Func) :
     fn.contractOff.targetBad md.contractOff = fn.targetBad md := by
   have hc : md.contractOff.cpu = md.cpu := by
     unfold LLVM.Module.cpu
-    simp only [LLVM.Module.contractOff, List.toList_toArray, List.filter_map, List.map_map,
+    simp only [LLVM.Module.contractOff, List.toList_toArray, List.filter_map, List.filterMap_map,
+      Function.comp_def, Func.contractOff_isEmpty]
+    rfl
+  have hb : md.contractOff.ptxBound = md.ptxBound := by
+    unfold LLVM.Module.ptxBound
+    rw [hc]
+    simp only [LLVM.Module.contractOff, List.toList_toArray, List.filter_map, List.flatMap_map,
       Function.comp_def, Func.contractOff_isEmpty]
     rfl
   unfold Func.targetBad
-  simp only [hc]
+  simp only [hc, hb]
   simp only [LLVM.Module.contractOff, List.toList_toArray, ← List.map_cons, List.filterMap_map,
-    Function.comp_def, Func.contractOff_gatedCall]
+    List.findSome?_map, List.flatMap_map, Function.comp_def, Func.contractOff_gatedCall,
+    Func.contractOff_isEmpty]
   rfl
 
 /-- The flags removed keep a function's check. -/
@@ -409,9 +424,9 @@ theorem _root_.MojoProof.LLVM.Stmt.checkAtomic_contractOff (fn : Func) (st : Stm
 
 /-- `Frame.contractOff` of a frame with its position, label or blocks changed. -/
 @[simp] theorem Frame.contractOff_upd (f : Frame) (l pc : Nat) (al : List Nat) :
-    (Frame.mk f.fn l pc f.regs f.prods al f.dest f.outer).contractOff =
+    (Frame.mk f.fn l pc f.regs f.prods al f.dest f.outer f.trace).contractOff =
       Frame.mk f.contractOff.fn l pc f.contractOff.regs f.contractOff.prods al f.contractOff.dest
-        f.contractOff.outer :=
+        f.contractOff.outer f.contractOff.trace :=
   by cases f; rfl
 
 /-- The fragment's premise on the intrinsics, at every name the program maps to one. -/
@@ -835,6 +850,11 @@ theorem step_fbinOracle {c : Ctx} {t t' : Thread} {m m' : Mem} (hP : c.prog.fbin
     all_goals intro g hg
     all_goals first
       | (rcases List.mem_cons.1 hg with rfl | hg
+         · simp only [Frame.branched, Frame.switched]
+           rw [(enter_fn ‹_›).1]
+           exact hf
+         · exact hr g hg)
+      | (rcases List.mem_cons.1 hg with rfl | hg
          · rw [(enter_fn ‹_›).1]
            exact hf
          · exact hr g hg)
@@ -975,6 +995,36 @@ theorem Grid.done_contractOff {L : Launch} {c c' : Nat → Ctx} (g : Grid) :
 theorem Thread.at_contractOff (t : Thread) : t.contractOff.at = t.at := by
   obtain ⟨_ | ⟨f, rest⟩, k⟩ := t <;> rfl
 
+/-- The flags removed keep every block's control dependences (`Func.ctrlDeps`): the function's
+names and its blocks' labels and terminators are kept. -/
+theorem _root_.MojoProof.LLVM.Func.contractOff_ctrlDeps (fn : Func) (l : Nat) :
+    fn.contractOff.ctrlDeps l = fn.ctrlDeps l := by
+  unfold Func.ctrlDeps
+  rw [Func.contractOff_blocks, Array.map_map]
+  rfl
+
+/-- `Thread.contractOff` keeps a thread's conditions (`Thread.conds`). -/
+theorem Thread.conds_contractOff (t : Thread) : t.contractOff.conds = t.conds := by
+  unfold Thread.conds Thread.contractOff
+  rw [List.map_map]
+  exact List.map_congr_left fun f _ => Func.contractOff_ctrlDeps f.fn f.label
+
+/-- `Thread.contractOff` keeps a thread's decisions at every conditions (`Thread.ctrlAt`): it
+keeps every frame's function name, block, position and trace. -/
+theorem Thread.ctrlAt_contractOff (t : Thread) (cs : List (List Nat)) :
+    t.contractOff.ctrlAt cs = t.ctrlAt cs := by
+  unfold Thread.ctrlAt Thread.contractOff
+  dsimp only
+  generalize t.frames = fs
+  induction fs generalizing cs with
+  | nil => rfl
+  | cons f fs ih => simp only [List.map_cons, Frame.ctrls, ih]; rfl
+
+/-- `Thread.contractOff` keeps a thread's decisions (`Thread.decisions`). -/
+theorem Thread.decisions_contractOff (t : Thread) : t.contractOff.decisions = t.decisions := by
+  unfold Thread.decisions
+  rw [Thread.conds_contractOff, Thread.ctrlAt_contractOff]
+
 /-- Resuming with every value `v` commutes with `Thread.contractOff`: for every thread `t`,
 `(t.resume v).contractOff = t.contractOff.resume v` (the map keeps the block, the position and
 the call's result register). -/
@@ -1093,7 +1143,7 @@ theorem Grid.fire_contractOff {P Q : Program} {ω : Nat → Nat → Nat} {c c' :
       rcases b with _ | ⟨x', _ | ⟨y', r'⟩⟩
       all_goals try exact .ok rfl
       dsimp only
-      simp only [Thread.at_contractOff]
+      simp only [Thread.at_contractOff, Thread.decisions_contractOff]
       exact .refl (fun _ => rfl) _
     · intro s₁ s₂ hs
       rw [List.forall₂_eq_eq_eq] at hs
@@ -1152,9 +1202,9 @@ theorem Grid.fire_contractOff {P Q : Program} {ω : Nat → Nat → Nat} {c c' :
     refine Except.Rel.ite (fun _ => ?_) (fun _ => .error _)
     generalize n - n % volume L.block % 32 = base
     have e : mmaRes L.acc ((List.range 32).map fun j => g.contractOff.threads[base + j]?)
-        t.contractOff.at v =
-          mmaRes L.acc ((List.range 32).map fun j => g.threads[base + j]?) t.at v := by
-      rw [Thread.at_contractOff]
+        t.contractOff.at t.contractOff.decisions v =
+          mmaRes L.acc ((List.range 32).map fun j => g.threads[base + j]?) t.at t.decisions v := by
+      rw [Thread.at_contractOff, Thread.decisions_contractOff]
       unfold mmaRes
       congr 1
       rw [List.mapM_map, List.mapM_map]
@@ -1169,7 +1219,8 @@ theorem Grid.fire_contractOff {P Q : Program} {ω : Nat → Nat → Nat} {c c' :
         | wait u i a fn =>
           cases i <;> first
             | rfl
-            | simp only [Option.map, Status.contractOff, Thread.at_contractOff]
+            | simp only [Option.map, Status.contractOff, Thread.at_contractOff,
+                Thread.decisions_contractOff]
     rw [e]
     refine Except.Rel.bind (R := Eq) (.refl (fun _ => rfl) _) fun r₁ r₂ hr => ?_
     subst hr

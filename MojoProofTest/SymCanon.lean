@@ -74,7 +74,7 @@ unseal Array.anyM.loop
 def text : String := "declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()
 declare i32 @llvm.nvvm.shfl.sync.bfly.i32(i32, i32, i32, i32) #0
 
-define ptx_kernel void @k() {
+define ptx_kernel void @k() #1 {
 entry:
   %0 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()
   %1 = and i32 %0, 32
@@ -88,13 +88,14 @@ end:
 }
 
 attributes #0 = { convergent }
+attributes #1 = { \"target-cpu\"=\"sm_90\" }
 "
 
 /-- The kernel `@k`, numbered as the parser numbers it: `entry` is label 0, `%0` to `%2` are
-locals 1 to 3, `sh` and `end` labels 4 and 5, `%3` local 6. -/
+locals 1 to 3, `sh` and `end` labels 4 and 5, `%3` local 6; attribute group 1. -/
 def kern : Func :=
   { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "k",
-    params := [], group := none, names := #["entry", "0", "1", "2", "sh", "end", "3"],
+    params := [], group := some 1, names := #["entry", "0", "1", "2", "sh", "end", "3"],
     blocks := #[
       ⟨0, #[{ res := some 1, inst := .call {} (.int 32) (.fn tidDecl.name) [] },
             { res := some 2, inst := .bin .and {} (.int 32) (.loc 1) (.int 32) },
@@ -103,12 +104,12 @@ def kern : Func :=
       ⟨4, #[{ res := some 6, inst := shflCall 1 16 }], .br 5⟩,
       ⟨5, #[], .ret none⟩] }
 
-/-- The module of the two intrinsics and `kern`, with attribute group 0 `convergent`, the
-shuffle's declaration putting the attributes `ra` on its result. -/
+/-- The module of the two intrinsics and `kern`, with attribute group 0 `convergent` and group 1
+`SymColl.sm90`, the shuffle's declaration putting the attributes `ra` on its result. -/
 def md (ra : List Attr) : Module :=
   { (default : Module) with
     funcs := #[tidDecl, { shflDecl with retAttrs := ra }, kern]
-    attrGroups := #[(0, [.flag "convergent"])] }
+    attrGroups := #[(0, [.flag "convergent"]), SymColl.sm90] }
 
 /-- The program of `md ra`. -/
 def prog (ra : List Attr) : Program :=
@@ -203,7 +204,7 @@ theorem shP_eq {ra : List Attr} (h : Checks ra) :
 
 /-- The frame of `kern` at the shuffle's instruction (block `sh`, position 0), with no register,
 product, `alloca` block, caller register or caller's `alloca` block. -/
-def fr : Frame := ⟨kern, 4, 0, fun _ => none, fun _ => none, [], none, []⟩
+def fr : Frame := ⟨kern, 4, 0, fun _ => none, fun _ => none, [], none, [], []⟩
 
 /-- Thread `n`'s frame at the start (`fr` if it has none). -/
 def f0 (ra : List Attr) (B n : Nat) : Frame := (Grid.thread (g0 ra B) n).frames.headD fr

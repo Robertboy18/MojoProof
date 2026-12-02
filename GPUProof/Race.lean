@@ -13,23 +13,30 @@ exempts (`Sig.exempt`). On a trace of machine `S`, oldest first, positions are l
   or the event at `i` releases the phase of an object that the event at `j` acquires.
 * `HB`: happens-before, the transitive closure of `edge` (Mathlib's `Relation.TransGen`). It only
   goes forward (`HB.lt`).
-* `scan`: one pass over the trace in order, since every edge goes forward. It gives each position
-  its clock, the set of positions that are it or happen before it, kept as the bits of a number:
-  the join of the position, the clocks of its agents so far and, at an acquire, the clock of the
-  phase it acquires (`testBit_clock`). `hb`, the check of one pair against the clock of the
-  later position (`clock`), decides `HB` (`hb_iff`).
+* `scan`: one pass over the trace's list in order, since every edge goes forward: one walk of
+  the list of its first `K` events, each event with its position (`Scan.walk`, `Scan.push`), so
+  that no step looks its event up by position (`scan_add` gives the walk as steps by position,
+  `Scan.step`, from any position on). It gives each position its clock, the set of positions
+  that are it or happen before it, kept as the bits of a number: the join of the position, the
+  clocks of its agents so far and, at an acquire, the clock of the phase it acquires
+  (`testBit_clock`). `hb`, the check of one pair against the clock of the later position
+  (`clock`), decides `HB` (`hb_iff`).
 * `Ordered`: an access through proxy `p` is ordered before an access through proxy `q` when
   `p = q` and `HB` orders them, or when `HB` orders the first before a fence from `p` to `q` and
   that fence before the second; `ordered` decides it (`ordered_iff`).
 * `Racy`: two accesses that conflict (`Access.conflict`) and that the trace does not order.
-  `racy`, the same pass, checks each access against the writes before it and, when it writes,
-  against the other accesses before it too, since a conflict needs a write: first the order,
-  through its clock and the clocks of the fences before it, then whether they share a byte
-  (`Sig.share`), then the machine's exemption. On a machine that proves its placement injective
-  (`Sig.placeInj`, a proof of the law `PlaceInj`) the shared byte is decided by the two buffers and
-  intervals of offsets (`Access.meets_iff`), and on the others by the bytes, which the pass keeps
-  with each access. It decides `Racy` (`racy_iff`). One agent's accesses through one proxy are
-  ordered by its program order, so a race needs two agents, or one agent and two proxies.
+  `racy` takes the trace's length and runs `scan` over that many events, the whole trace. At each
+  access the pass (`Scan.push`) still searches the lists of the accesses before it: the writes
+  and, when it writes, the other accesses too, since a conflict needs a write. A trace of `A`
+  accesses then takes at most `A·(A-1)/2` checks of a pair, each of which also searches the
+  fences before the later access; the pass is one walk of the list, not one look at each access.
+  Each check takes first the order, through the later access's clock and the clocks of the fences
+  before it, then whether they share a byte (`Sig.share`), then the machine's exemption. On a
+  machine that proves its placement injective (`Sig.placeInj`, a proof of the law `PlaceInj`) the
+  shared byte is decided by the two buffers and intervals of offsets (`Access.meets_iff`), and on
+  the others by the bytes, which the pass keeps with each access. It decides `Racy` (`racy_iff`).
+  One agent's accesses through one proxy are ordered by its program order, so a race needs two
+  agents, or one agent and two proxies.
 * `kept`: no access that writes shares a byte with a frozen read of the trace, before or after it.
   It collects the bytes written and the frozen bytes in one walk of the trace (`keptFrom`), sorts
   them by the machine's numbering of bytes (`Sig.key`) and walks the two sorted lists once. It
@@ -232,41 +239,81 @@ def Scan.races (s : Scan S) (c : Nat) (b : S.Access) (L : List S.Loc)
         decide (x.1 < f.1) && f.2.2.2.testBit x.1 && c.testBit f.1) &&
     S.share x.2.1 b x.2.2 L && !S.exempt x.2.1 b
 
-/-- One step of the pass over trace `tr`, at position `j`, for every machine: the event there gets
-its clock (`Scan.clock`), which becomes part of the clock of each of its agents; a release joins
-it into the clock of its phase, a fence is kept with it, and an access, with its bytes
-(`Access.locs`), is checked (`Scan.races`) against the writes before it and, when it writes,
+/-- One step of the pass, at event `e` at position `j`, after state `s`, for every machine: the
+event gets its clock (`Scan.clock`), which becomes part of the clock of each of its agents; a
+release joins it into the clock of its phase, a fence is kept with it, and an access, with its
+bytes (`Access.locs`), is checked (`Scan.races`) against the writes before it and, when it writes,
 against the other accesses before it too, then kept with the writes or with the others. -/
+def Scan.push (s : Scan S) (j : Nat) (e : S.Event) : Scan S :=
+  let c := s.clock j e
+  let cur := e.agents.foldl (fun l b => addClock l b c) s.cur
+  match e with
+  | .access b =>
+    let L := b.locs S
+    match b.kind.writes with
+    | true =>
+      { s with
+        cur := cur
+        writes := (j, b, L) :: s.writes
+        racy := s.racy || s.writes.any (s.races c b L) || s.reads.any (s.races c b L) }
+    | false =>
+      { s with
+        cur := cur
+        reads := (j, b, L) :: s.reads
+        racy := s.racy || s.writes.any (s.races c b L) }
+  | .rel _ o ph => { s with cur := cur, rel := addClock s.rel (o, ph) c }
+  | .fence _ p q => { s with cur := cur, fences := (j, p, q, c) :: s.fences }
+  | _ => { s with cur := cur }
+
+/-- One step of the pass over trace `tr`, at position `j`, for every machine: `Scan.push` at the
+event there, none past the trace's end. -/
 def Scan.step (tr : List S.Event) (s : Scan S) (j : Nat) : Scan S :=
   match tr[j]? with
   | none => s
-  | some e =>
-    let c := s.clock j e
-    let cur := e.agents.foldl (fun l b => addClock l b c) s.cur
-    match e with
-    | .access b =>
-      let L := b.locs S
-      match b.kind.writes with
-      | true =>
-        { s with
-          cur := cur
-          writes := (j, b, L) :: s.writes
-          racy := s.racy || s.writes.any (s.races c b L) || s.reads.any (s.races c b L) }
-      | false =>
-        { s with
-          cur := cur
-          reads := (j, b, L) :: s.reads
-          racy := s.racy || s.writes.any (s.races c b L) }
-    | .rel _ o ph => { s with cur := cur, rel := addClock s.rel (o, ph) c }
-    | .fence _ p q => { s with cur := cur, fences := (j, p, q, c) :: s.fences }
-    | _ => { s with cur := cur }
+  | some e => s.push j e
+
+/-- The pass over the events `es` from position `j` on, from state `s`, for every machine: each
+event in turn with its position (`Scan.push`), one walk of the list. -/
+def Scan.walk : List S.Event → Nat → Scan S → Scan S
+  | [], _, s => s
+  | e :: es, j, s => Scan.walk es (j + 1) (s.push j e)
+
+/-- Walking the list `l ++ l'` from position `j` is walking `l'` from position `j + l.length`
+after walking `l`, for every machine, lists, position and state. -/
+theorem Scan.walk_append (l l' : List S.Event) (j : Nat) (s : Scan S) :
+    Scan.walk (l ++ l') j s = Scan.walk l' (j + l.length) (Scan.walk l j s) := by
+  induction l generalizing j s with
+  | nil => simp [Scan.walk]
+  | cons e l ih =>
+    simp only [List.cons_append, Scan.walk, ih, List.length_cons]
+    congr 1
+    omega
 
 end Pass
 
 /-- The pass of the race check over the first `K` positions of trace `tr` of machine `S`, in
-order from no clocks (`Scan.step`), for every machine. -/
+order from no clocks, for every machine: one walk of the list of the first `K` events, each with
+its position (`Scan.walk`), so that no step looks its event up by position; `scan_add` gives it
+as `Scan.step`s. -/
 def scan (tr : List S.Event) (K : Nat) : Scan S :=
-  (List.range K).foldl (Scan.step tr) ⟨[], [], [], [], [], false⟩
+  Scan.walk (tr.take K) 0 ⟨[], [], [], [], [], false⟩
+
+/-- The pass over the first `K + m` positions of trace `tr` is `m` more steps (`Scan.step`, at
+positions `K` to `K + m - 1`) from the pass over the first `K`, for every machine, trace, `K` and
+`m`. -/
+theorem scan_add (tr : List S.Event) (K m : Nat) :
+    scan S tr (K + m) = (List.range' K m).foldl (Scan.step tr) (scan S tr K) := by
+  induction m with
+  | zero => rfl
+  | succ m ih =>
+    rw [← Nat.add_assoc, List.range'_concat, List.foldl_append, ← ih, Nat.one_mul]
+    simp only [scan, Scan.step, List.take_add_one, List.foldl_cons, List.foldl_nil]
+    cases h : tr[K + m]? with
+    | none => simp
+    | some e =>
+      have hK : K + m < tr.length := (List.getElem?_eq_some_iff.1 h).1
+      simp only [Option.toList_some, Scan.walk_append, Scan.walk, List.length_take, Nat.zero_add,
+        Nat.min_eq_left (Nat.le_of_lt hK)]
 
 /-- The clock of position `j` of trace `tr` of machine `S`, from the pass over the positions
 before it, for every machine: the positions that are `j` or happen before `j`
@@ -391,11 +438,12 @@ theorem Scan.Inv.testBit_clock {tr : List S.Event} {K : Nat} {s : Scan S} {e : S
 theorem scan_inv (tr : List S.Event) (K : Nat) : (scan S tr K).Inv tr K := by
   induction K with
   | zero =>
-    exact ⟨fun _ _ => by simp [scan, clockOf], fun _ _ _ => by simp [scan, clockOf],
-      fun _ hf => by simp [scan] at hf, fun _ _ _ _ hk => absurd hk (Nat.not_lt_zero _),
-      fun _ _ _ => by simp [scan], fun _ _ _ => by simp [scan]⟩
+    exact ⟨fun _ _ => by simp [scan, Scan.walk, clockOf],
+      fun _ _ _ => by simp [scan, Scan.walk, clockOf],
+      fun _ hf => by simp [scan, Scan.walk] at hf, fun _ _ _ _ hk => absurd hk (Nat.not_lt_zero _),
+      fun _ _ _ => by simp [scan, Scan.walk], fun _ _ _ => by simp [scan, Scan.walk]⟩
   | succ K ih =>
-    rw [show scan S tr (K + 1) = Scan.step tr (scan S tr K) K by simp [scan, List.range_succ]]
+    rw [show scan S tr (K + 1) = Scan.step tr (scan S tr K) K from scan_add S tr K 1]
     generalize scan S tr K = s at ih
     cases he : tr[K]? with
     | none =>
@@ -425,7 +473,7 @@ theorem scan_inv (tr : List S.Event) (K : Nat) : (scan S tr K).Inv tr K := by
       have hc := ih.testBit_clock he
       have hcur : (Scan.step tr s K).cur =
           e.agents.foldl (fun l b => addClock l b (s.clock K e)) s.cur := by
-        simp only [Scan.step, he]
+        simp only [Scan.step, Scan.push, he]
         cases e
         case access a => cases hw : a.kind.writes <;> simp [hw]
         all_goals rfl
@@ -433,7 +481,7 @@ theorem scan_inv (tr : List S.Event) (K : Nat) : (scan S tr K).Inv tr K := by
           (clockOf s.rel (o, ph)).testBit i = true ∨
             ((∃ w, e = .rel w o ph) ∧ (s.clock K e).testBit i = true) := by
         intro o ph i
-        simp only [Scan.step, he]
+        simp only [Scan.step, Scan.push, he]
         cases e
         case rel w o' ph' =>
           dsimp only
@@ -454,7 +502,7 @@ theorem scan_inv (tr : List S.Event) (K : Nat) : (scan S tr K).Inv tr K := by
       have hfen : ∀ f, f ∈ (Scan.step tr s K).fences ↔
           (∃ w p q, e = .fence w p q ∧ f = (K, p, q, s.clock K e)) ∨ f ∈ s.fences := by
         intro f
-        simp only [Scan.step, he]
+        simp only [Scan.step, Scan.push, he]
         cases e
         case fence w p q =>
           dsimp only
@@ -468,14 +516,14 @@ theorem scan_inv (tr : List S.Event) (K : Nat) : (scan S tr K).Inv tr K := by
       have hwr : ∀ x, x ∈ (Scan.step tr s K).writes ↔
           (∃ a, e = .access a ∧ a.kind.writes = true ∧ x = (K, a, a.locs S)) ∨ x ∈ s.writes := by
         intro x
-        simp only [Scan.step, he]
+        simp only [Scan.step, Scan.push, he]
         cases e
         case access a => cases hw : a.kind.writes <;> simp [hw]
         all_goals simp
       have hrd : ∀ x, x ∈ (Scan.step tr s K).reads ↔
           (∃ a, e = .access a ∧ a.kind.writes = false ∧ x = (K, a, a.locs S)) ∨ x ∈ s.reads := by
         intro x
-        simp only [Scan.step, he]
+        simp only [Scan.step, Scan.push, he]
         cases e
         case access a => cases hw : a.kind.writes <;> simp [hw]
         all_goals simp
@@ -595,10 +643,10 @@ theorem Scan.Inv.races_iff {tr : List S.Event} {K i : Nat} {s : Scan S} {a b : S
 theorem racy_scan (tr : List S.Event) (K : Nat) :
     (scan S tr K).racy = true ↔ ∃ i j, i < j ∧ j < K ∧ racePair S tr i j = true := by
   induction K with
-  | zero => simp [scan]
+  | zero => simp [scan, Scan.walk]
   | succ K ih =>
     have hs := scan_inv tr K
-    rw [show scan S tr (K + 1) = Scan.step tr (scan S tr K) K by simp [scan, List.range_succ]]
+    rw [show scan S tr (K + 1) = Scan.step tr (scan S tr K) K from scan_add S tr K 1]
     generalize scan S tr K = s at ih hs
     have hsplit : (∃ i j, i < j ∧ j < K + 1 ∧ racePair S tr i j = true) ↔
         (∃ i j, i < j ∧ j < K ∧ racePair S tr i j = true) ∨
@@ -627,7 +675,7 @@ theorem racy_scan (tr : List S.Event) (K : Nat) :
       case access b =>
         cases hbw : b.kind.writes
         · -- `b` does not write: a race needs an earlier write
-          simp only [Scan.step, he, hbw, Bool.or_eq_true, List.any_eq_true]
+          simp only [Scan.step, Scan.push, he, hbw, Bool.or_eq_true, List.any_eq_true]
           refine or_congr Iff.rfl ⟨?_, ?_⟩
           · rintro ⟨⟨i, a, L⟩, hm, h⟩
             obtain ⟨hi, ha, haw, rfl⟩ := (hs.writes i a L).1 hm
@@ -642,7 +690,7 @@ theorem racy_scan (tr : List S.Event) (K : Nat) :
             exact ⟨(i, a, a.locs S), (hs.writes i a _).2 ⟨hi, ha, haw, rfl⟩,
               (hs.races_iff he ha hi (by simp [haw])).2 h⟩
         · -- `b` writes: every earlier access is checked
-          simp only [Scan.step, he, hbw, Bool.or_eq_true, List.any_eq_true, or_assoc]
+          simp only [Scan.step, Scan.push, he, hbw, Bool.or_eq_true, List.any_eq_true, or_assoc]
           refine or_congr Iff.rfl ⟨?_, ?_⟩
           · rintro (⟨⟨i, a, L⟩, hm, h⟩ | ⟨⟨i, a, L⟩, hm, h⟩)
             · obtain ⟨hi, ha, -, rfl⟩ := (hs.writes i a L).1 hm
@@ -658,14 +706,18 @@ theorem racy_scan (tr : List S.Event) (K : Nat) :
             · exact .inr ⟨(i, a, a.locs S), (hs.reads i a _).2 ⟨hi, ha, haw, rfl⟩, hr⟩
             · exact .inl ⟨(i, a, a.locs S), (hs.writes i a _).2 ⟨hi, ha, haw, rfl⟩, hr⟩
       all_goals
-        simp only [Scan.step, he]
+        simp only [Scan.step, Scan.push, he]
         exact hno fun b => by simp [he]
 
 end Pass
 
-/-- The check of `Racy S tr`, for every machine: one pass over the trace (`scan`), which gives
-each position its clock and checks each access against the writes before it and, when it writes,
-against the other accesses before it too (`Scan.races`). -/
+/-- The check of `Racy S tr`, for every machine: it takes the length of `tr` and runs the pass
+(`scan`) over that many events, the whole trace: one walk of the trace's list, each event with
+its position, which gives each position its clock. At each access the pass (`Scan.push`) still
+searches the lists of the accesses before it, checking the access (`Scan.races`) against each
+write before it and, when it writes, against each other access before it too: on a trace of `A`
+accesses at most `A·(A-1)/2` checks of a pair, each of which also searches the fences before the
+later access. -/
 def racy (tr : List S.Event) : Bool :=
   (scan S tr tr.length).racy
 

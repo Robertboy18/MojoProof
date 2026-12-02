@@ -144,7 +144,7 @@ theorem resume {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat →
   have hS' : m'.BufferIn 3 b 4096 4 (.cta g) true := by unfold Mem.BufferIn; rw [hbl]; exact hS
   have hF' : ∃ blk, m'.blocks b = some blk ∧ blk.addr + 4096 ≤ 2 ^ (gevm.prog.layout.ptr 3).1 := by
     rw [hbl]; exact hF
-  obtain ⟨-, -, M₀, -, -, -, hM₀⟩ :=
+  obtain ⟨-, -, M₀, -, -, -, -, hM₀⟩ :=
     GevmBar.at59 (c n) hcp t' m' f' [] ht' hf' hlb' hpc' _ _ hl hw32 _ h13 h11 h60 b g hg hS' hin
       hF'
   have hT := GevmLane.thread (c n) hcp t' m' f' ht' hf' hlb' hpc' (ha'.trans ha) _ _ _ hl hw32 hx'
@@ -1239,7 +1239,8 @@ theorem grid {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
       intro b hb i hi
       rw [hvg] at hb
       obtain rfl := Nat.lt_one_iff.1 hi
-      refine ⟨0, by decide, gevm.fn_0.b_5.label, 6, fun w hw t' m₀ ht hm₀ => ?_⟩
+      refine ⟨0, by decide, gevm.fn_0.b_5.label, 6, [(gevm.fn_0.name, gevm.fn_0.b_5.label, 6, [])],
+        fun w hw t' m₀ ht hm₀ => ?_⟩
       simp only [Pre, hb, ↓reduceIte] at hm₀
       refine (phase0 hL hx hN hK hK32 hKN (hlg b hb) _ hw ht hm₀).mono fun M hM => ?_
       simp only [Pre, hb, ↓reduceIte]

@@ -99,7 +99,7 @@ def frameS (k : Int) (rows cols : Nat) : Frame :=
       else if r = idx "14" then some (.bits 64 (BitVec.ofNat 64 cols))
       else if r = idx "10" then some (.ptr ⟨1, 0⟩)
       else none,
-    fun _ => none, [], none, []⟩
+    fun _ => none, [], none, [], []⟩
 
 /-- `head`'s obligations hold at `frameS k rows cols` under `ctxS i` on `mem0`, and the registers
 `%16` and `%43` its summary gives are the words `a` and `b`. -/

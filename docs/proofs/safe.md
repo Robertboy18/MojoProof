@@ -754,7 +754,14 @@ whose output and reference are bound to that run (scripts/L3Programs.lean, `leve
 ## The sweep
 
 One round compiles the test files, keeps the per-kernel files of the functions of
-roadmap/kernels/universe.tsv, and tries the spec-free theorem at each.
+roadmap/kernels/universe.tsv (written by scripts/kernel_universe.py: a launch of `Q.f` or `Self.f`,
+`Q` followed through the launching file's aliases, each alias read where the alias before it is
+bound, cites `f` in the body of struct `Q` or of an `__extension Q`, and an unqualified name a free
+function, or a function nested in the function around the launch (a nested function is cited only
+there, never as a fallback elsewhere), an alias's unqualified target being looked up where the alias
+is bound; an alias of a conditional expression is not followed; only `.mojo` files are scanned for
+launches; 477 kernels at modular/modular@483e1348, the commit the sweep compiles, which the table
+checks), and tries the spec-free theorem at each.
 
 1. **Order** (`safe_sweep.py order`): the `.mojo` files under the two directories, the files that
    launch a universe function by name in an `enqueue_function[...]` (not a function the file
@@ -787,20 +794,31 @@ roadmap/kernels/universe.tsv, and tries the spec-free theorem at each.
    `for`, `comptime for` or `with` target, a nested function other than the one its nearest binding
    is, of the calling function or of the nested function the line is in, even one that shadows an
    import, a nested function's parameters and locals being bound on its own lines only; an
-   overloaded name of which not exactly one definition binds the call's arguments by their count and
-   keywords, or one of whose definitions' signatures is not read (when exactly one binds them and
-   every signature is read, the call is of that definition, a node `<name>#<k>`; a required
+   overloaded name of which no definition binds the call's arguments by their count and keywords, or
+   one of whose definitions' signatures is not read (when one or more bind them and every signature
+   is read, the call is of each definition that binds them, a node `<name>#<k>` each: the arguments'
+   types, which would tell two apart, are not read, so a reach through a call that two or more bind
+   may be one the compile never takes; the order step counts those calls; a required
    parameter is bound only by a positional argument or a keyword of its own name that the signature
    allows, so a keyword that `**kwargs` absorbs binds none of the named parameters and `f(x=v)`
    leaves the positional-only `x` of `f(x, /, **kwargs)` unbound; a signature is read across spaces
    and line breaks between the name, its `[...]` and its `(...)`); a name from
-   outside the trees) is counted and never followed; a call `S[...].f(...)` is read as `S.f`, `S`
-   being the struct's name in the file that defines it (after `from pkg import S as T`, `T[N].f()`
-   is pkg's `S.f`, also through a module that re-exports `S` under another name), and
-   max/kernels/src/graph_compiler is a package root (its packages, such as `builtin_kernels`,
-   imported by their own names). The first target is read from the path: an AMD or Apple test is not
-   compiled; Blackwell (`sm_100a`), Hopper, its TMA and clusters, and the multistage GEMM
-   (`sm_90a`); `sm_80` otherwise.
+   outside the trees) is counted and never followed; a call `S[...].f(...)` is read as `S.f`, and a
+   call `T.f(...)` whose first component no scope binds, through the file's alias `T` of `S[...]`
+   (read as a launch's alias is) as `S.f`, `S` being the struct's name in the file that defines it
+   (after `from pkg import S as T`, `T[N].f()` is pkg's `S.f`, also through a module that re-exports
+   `S` under another name), and max/kernels/src/graph_compiler is a package root (its packages, such
+   as `builtin_kernels`, imported by their own names). The first target is read from the path: an
+   AMD or Apple test is not compiled; Blackwell (`sm_100a`), Hopper, its TMA and clusters, and the
+   multistage GEMM (`sm_90a`); `sm_80` otherwise. Each `reaches` entry of order.tsv is
+   `name@path:line`, the line of the definition reached, or `name@path:-` when the function reached
+   is no universe definition at that path (another function of the name there), followed by `?` when
+   the only edges to it are calls that two or more overloads bind (may-edges); keep reads a reach as
+   evidence only through must-edges, and a reach `:-` never as a reach of a universe definition. The
+   `own` column names the universe names that the file launches a function of its own of.
+   order.tsv's third line is its format line (format 2, with the commit of the universe.tsv the step
+   read); keep and the table refuse an order.tsv without it, of another format or of another
+   universe.tsv, saying to run order again.
 2. **Compile** (`safe_sweep.py compile`): one file at a time with tools/mojoc.sh (the per-kernel
    `.nvptx.ll` files of the corpus's form) and `-I` the test's directory, into a directory named by
    the test's path, one generation per commit (so a new order moves no output), until the round's
@@ -848,29 +866,53 @@ roadmap/kernels/universe.tsv, and tries the spec-free theorem at each.
    so a built row lacking one is compiled again), says so and removes the file's directory, so the
    next compile
    compiles that file as one
-   with no rows.
+   with no rows. Each compile hashes its inputs: the bytes of the test, of every file the test's
+   imports can name (mojo resolves an import from `-I <the test's directory>`, its importable files
+   and packages, and the library modules from the compiler's own packages, not from a source tree),
+   and the toolchain's distributions, packages and compiler files (the launcher, its `mojo`
+   package, the driver and the other files of `modular/bin/` and of `modular/lib/` outside the
+   packages). It compiles a read-only copy of the test and those files (`compile-inputs.*` in the
+   state), hashes them again after each attempt, and refuses the compile, writing no row, when they
+   moved (`inputs changed during the compile`), when it names no toolchain (`toolchain -`:
+   `$MOJO` unset or naming no mojo; mojoc.sh's own default is never used) and when a `MODULAR_`
+   variable is set. It writes `compile.deps` beside its outputs: the input lines
+   and the digest of each IR file it emitted (`scripts/sweep_deps.py`'s docstring). Keep and the
+   table refuse a missing compile table, an order.tsv with no `# read` line, a compile with no
+   record, one of an earlier format (no compiler or IR digests: an earlier compile's, or the
+   removed legacy step's), and one whose inputs or IR files are not those now (`compile it
+   again`); the table also refuses a kept row whose source has no built compile or whose digest is
+   no IR file's of that compile (`deps_changed`, the check a step that reads kept rows calls). The
+   compile step compiles each such file again and, for a built one, appends to the new record the
+   two compiles' digests of each IR file (the reproduction). A kept file of a compile made before
+   the record is credited only when the new compile emitted the same bytes (its digest an `ir`
+   line of the new record); the host file can differ, as it holds the path of the copy mojoc.sh
+   compiled (in the attempt's directory) for its error messages.
 3. **Keep** (`safe_sweep.py keep`): each per-kernel file a built attempt (mojo's status 0, its host
    file and every listed per-kernel file there) emitted whose one
    `ptx_kernel` is a specialization of a universe function (its name is the function's name or
-   starts with it and `_`, the longest such name; or, for a name the compiler cut short (the
-   module's name, `_`, the start of the function's name, then `6A` and the compiler's other
-   parameter codes, then `_` and a 16-digit hexadecimal hash at its end), the one function of all
-   those the module's source file defines, launched or not, whose name begins with the cut part, or
-   else the longest of their names that, followed by `_`, begins the cut part (a name the compiler
-   cut in the function's parameters), when it is a universe function; none when two do or the module
-   has no source file; or, when neither rule credits one, the one function of the universe's modules
-   whose `@__name` template (a `@__name(…)` decorator in the code (not in a comment or a string)
-   whose argument is one string literal (`"…"`, `'…'`, `t"…"` or `t'…'`, not triple-quoted) or two
-   or more side by side, read as their concatenation, on one line or several, with comments between
-   them, optionally followed by a comma, each placeholder `{…}` of a t-string (it ends at the `}` of
-   its own bracket depth, its string literals read whole, so `{"_gated" if gated else ""}` is one
-   placeholder) standing for any text, none included, then `_` and 8 hexadecimal digits; any other
-   argument (a call, a `+` of strings, a triple-quoted string) gives no template; a function's
-   decorators are the lines at its indent that begin with `@`, with their continuations, above its
-   `def`: inside a decorator's open brackets every line continues it (a blank or comment-only one
-   included) and only its closing bracket ends it; outside brackets the scan stops at a blank or
-   comment-only line, at a line that is no decorator at the def's indent, and at another function's
-   body) matches the whole name, among those that match the one
+   starts with it and `_`, the longest such name, unless an `@__name` template below of a function
+   of another name matches the whole name with more literal characters than that name has and no
+   template of that name matches as many, when the template rule decides (`mha_bmm0_…` is
+   `_bmm0_bs`'s, `t"mha_bmm0_{q_type}_{p_type}_{ragged}"`, not `mha`'s); or, for a name the compiler
+   cut short (the module's name, `_`, the start of the function's name, then `6A` and the compiler's
+   other parameter codes, then `_` and a 16-digit hexadecimal hash at its end), the one function of
+   all those the module's source file defines, launched or not, whose name begins with the cut part,
+   or else the longest of their names that, followed by `_`, begins the cut part (a name the
+   compiler cut in the function's parameters), when it is a universe function; none when two do or
+   the module has no source file; or, when neither rule credits one, the one function of the
+   universe's modules whose `@__name` template (a `@__name(…)` decorator in the code (not in a
+   comment or a string) whose argument is one string literal (`"…"`, `'…'`, `t"…"` or `t'…'`, not
+   triple-quoted) or two or more side by side, read as their concatenation, on one line or several,
+   with comments between them, optionally followed by a comma, each placeholder `{…}` of a t-string
+   (it ends at the `}` of its own bracket depth, its string literals read whole, so `{"_gated" if
+   gated else ""}` is one placeholder) standing for any text, none included, then `_` and 8
+   hexadecimal digits; any other argument (a call, a `+` of strings, a triple-quoted string) gives
+   no template; a function's decorators are the lines at its indent that begin with `@`, with their
+   continuations, above its `def` (the def or fn line and the name, its `(` or `[` after spaces or
+   on a later line): inside a decorator's open brackets every line continues it (a blank or
+   comment-only one included) and only its closing bracket ends it; outside brackets the scan stops
+   at a blank or comment-only line, at a line that is no decorator at the def's indent, and at
+   another function's body) matches the whole name, among those that match the one
    with the most literal characters, when it is a universe function), unless a function of the test
    file explains the name as well (`keep_credit`: `explains` counts the characters of the name each
    rule reads literally: the function's name for the first rule, the text before the cut for a cut
@@ -880,35 +922,51 @@ roadmap/kernels/universe.tsv, and tries the spec-free theorem at each.
    is that module, credited with its path), and, for a kernel the first rule credits to one function
    by its name alone, unless the test file neither reaches the name at that path (order.tsv's
    reaches) nor imports it from there (the name, a star or the whole module), one file per sha256.
-   kept.tsv's columns are `file, source, function, kernel,
-   sha256, arch, path` (`KEPT_COLS`), `path` being the source file of the function the kernel is
-   credited to: the one function the rule matched, else the one path among those functions that the
-   test file imports the name from (a module imported whole among them) when the test file reaches
-   the name at that path or at no path, else the one that order.tsv says the test file reaches; an
-   import of one path and a reach of only another decide nothing; a kernel whose path none of these
-   decides is written to ambiguous.tsv, one row per candidate. The table and the corpus step read
-   `path` and refuse a kept.tsv without it, or with a row at `-` (run `keep` again). A kernel that
-   no universe function is credited with, whose cut name two or more functions of its module begin
-   with, or which two or more functions' templates match alike, or that a function of the test file
-   explains as well under another name, or that the first rule alone credits to one function the
-   test file neither reaches nor imports, or whose path none of the rules above decides, is written
-   to ambiguous.tsv (`file, source, function, path, kernel, why`: one row per such universe
-   function, `why` one of `two or more functions match its name alike`, `a function of the compiled
-   file matches its name as well`, `the file neither reaches nor imports the one function of its
-   name`, `the imports name one path and the reaches others`, `neither the imports nor the reaches
-   decide among the paths`), and a kernel that no rule credits and no rule names two or more
-   functions for, and that no function of the test file explains, one row with function and path `-`
-   and why `no function matches its name` (a kernel credited to no function), and the table reports
-   it apart (step 5). Both files carry one generation on
-   their second line (`# generation <id>`, the digest of both files' rows): they are written to new
-   names and renamed, kept.tsv first, so a stop leaves the earlier pair, or a pair of two
-   generations that the table refuses. The attempt runs at every kept file. Of them, the smallest
-   for each (library path, function, test file) triple, kept.tsv's `path`, `function` and `source`
-   goes to the corpus (`safe_sweep.py corpus`, by `corpus.py add --root tests/sweep`): the directory
-   tests/sweep/ (the step adds files only when every kept file's bytes hash to kept.tsv's sha256;
-   else it names each such file, adds nothing and exits 1), with a manifest of its own
-   (tests/sweep/MANIFEST.tsv, checked by `corpus.py check --root tests/sweep`), so that the gate's
-   `#mojo_corpus`, which reads tests/corpus/MANIFEST.tsv, does not read them.
+   kept.tsv's columns are `file, source, function, kernel, sha256, arch, path, line` (`KEPT_COLS`),
+   `line` being the line of the definition the kernel specializes (`def_line`: the name's one
+   definition at the path; of two or more in one file, the one whose `@__name` template matches the
+   kernel's name with the most literal characters, else the one the test file reaches at its line
+   through must-edges only; else none, and a row per definition in ambiguous.tsv), and `path` being
+   the source file of the function the kernel is credited to: the one function the rule matched,
+   else the one path among those functions that the test file imports the name from (a module
+   imported whole among them) when the test file reaches the name at that path or at no path, else
+   the one that order.tsv says the test file reaches; an import of one path and a reach of only
+   another decide nothing; a kernel whose path none of these decides is written to ambiguous.tsv,
+   one row per candidate. The table and the corpus step read `path` and refuse a kept.tsv without
+   it, or with a row at `-` (run `keep` again). A kernel that no universe function is credited with,
+   whose cut name two or more functions of its module begin with, or which two or more functions'
+   templates match alike, or that a function of the test file explains as well under another name,
+   or under the very name when the call graph has the test file reach the name at no one of the
+   candidates' paths through must-edges (a must-reach at exactly one credits the library function
+   there; an import is no evidence, the file's own definition taking the name), or that the first
+   rule alone credits to one function the test file neither reaches nor imports, or whose path none
+   of the rules above decides, is written to ambiguous.tsv
+   (`file, source, function, path, kernel, why, line`: one row per such universe definition, `line`
+   universe.tsv's, `-` with function `-`; `why` one of `two or more functions match its name alike`,
+   `a function of the compiled file matches its name as well`, `the file neither reaches nor imports
+   the one function of its name`, `the imports name one path and the reaches others`, `neither the
+   imports nor the reaches decide among the paths`, `the compiled file defines a function of its
+   name too, and reaches no one library one` (a reach through a may-edge, a call two or more
+   overloads bind, is none), `the compiled file launches its own function of its name too, and
+   nothing in its name tells which it specializes` (order.tsv's `own`: a must-reach of the library's
+   function then decides nothing), `the file reaches a function of its name at the path that is no
+   universe definition, and nothing in its name tells which it specializes` (a reach `:-`, unless a
+   template of a universe definition of the name matches the kernel), `two or more definitions of
+   its function's name in one file, and nothing tells which of them it specializes`), and a kernel
+   that no rule credits and no rule names
+   two or more functions for, and that no function of the test file explains, one row with function
+   and path `-` and why `no function matches its name` (a kernel credited to no function), and the
+   table reports it apart (step 6). Both files carry one generation on their second line (`#
+   generation <id>`, the digest of both files' rows, then the commit of the universe.tsv the step
+   read): they are written to new names and renamed,
+   kept.tsv first, so a stop leaves the earlier pair, or a pair of two generations that the table
+   refuses. The attempt runs at every kept file. Of them, the smallest for each (library path,
+   function, test file) triple, kept.tsv's `path`, `function` and `source` goes to the corpus
+   (`safe_sweep.py corpus`, by `corpus.py add --root tests/sweep`): the directory tests/sweep/ (the
+   step adds files only when every kept file's bytes hash to kept.tsv's sha256; else it names each
+   such file, adds nothing and exits 1), with a manifest of its own (tests/sweep/MANIFEST.tsv,
+   checked by `corpus.py check --root tests/sweep`), so that the gate's `#mojo_corpus`, which reads
+   tests/corpus/MANIFEST.tsv, does not read them.
 4. **Attempt** (scripts/SafeSweep.lean, `lake env lean --run scripts/SafeSweep.lean <state>
    <files> <revision>`): each kept file is imported as `mojo_import` imports it (the parser, then
    the module's checks at the file's SHA-256), and its kernel is run, block by block, by the block
@@ -923,10 +981,11 @@ roadmap/kernels/universe.tsv, and tries the spec-free theorem at each.
    function, the summaries with both flags off, the paths, and `coversEntry` on them, evaluated),
    with reason `the mode: <the step that fails>` or `the mode applies`: then
    `Kernel.safe_of_admits` gives `Kernel.Safe` at the admission `Kernel.Admits` for every
-   launch, arguments and memory, but the attempt chooses no launch, arguments and memory at which
-   the admission holds, so the outcome stays `automation failure`. No step proves a theorem and
-   no step finds a counterexample: the attempt measures how far the automation gets without a
-   specification, and no step's outcome is `proved`. The kernel attempted is the kept row's
+   launch, arguments and memory, but the attempt itself chooses no launch, arguments and memory at
+   which the admission holds, so its outcome stays `automation failure`; the witness step (step 5)
+   chooses the test's own launch. The attempt proves no theorem and finds no counterexample: it
+   measures how far the automation gets without a specification, and only step 5's kernel-checked
+   theorem makes a row `proved`. The kernel attempted is the kept row's
    `kernel`, the entry, by its name among the file's `ptx_kernel` functions; when the importer
    accepts the file and the name is none of them, the step fails closed as for a stale digest,
    and no other kernel of the file is attempted in its place. An attempt is keyed by the file's
@@ -949,44 +1008,129 @@ roadmap/kernels/universe.tsv, and tries the spec-free theorem at each.
    <i>/<k>` processes, each in a session of its own, worker `i` taking every `k`-th of those rows,
    and none when every row is reused (a run of 0 attempts in 0 workers). Each worker reads each of
    its files once and attempts the bytes it read, hashing them again: a file changed after the
-   step's hash fails the worker, the step exits 1 and publishes nothing. A worker writes each row to
-   its shard as its attempt completes; the command merges that run's shards (each shard's complete
-   lines), and no other's, into the state's attempts.tsv (through `attempts.tsv.new` and a rename)
-   and appends `revision, tree, attempts, workers, seconds` to the state's runs.tsv, the tree being
-   the commit it ran at (`git rev-parse HEAD`, with ` (uncommitted changes)` when a tracked file
-   differs). Its SIGTERM handler only records the signal; the step looks for one each second while
-   its workers run and once after the last exits. A SIGTERM up to then ends the workers' sessions,
-   merges the rows they completed, records the run and exits 143, so the next run attempts the rest;
-   one after that look changes only the exit, 143. On an exception it ends the workers' sessions and
-   raises, and when a worker fails with no SIGTERM it exits 1: in both cases attempts.tsv is
-   unchanged and no run is recorded.
-5. **Table** (`safe_sweep.py table … [--files <dir>]`): roadmap/kernels/sweep.tsv, one row per
-   (universe function, its source path, test file, specialization, sha256) with its outcome and
-   reason; it first hashes each kept file under `<dir>` (default `<state>/kept`) and, as the attempt
-   step, writes nothing and exits 1 when one's bytes have another digest than kept.tsv records. The
-   outcome is that of the attempt at the row's sha256, its kernel and the current revision (else
-   `not attempted at revision <revision>`), and a last column `theorem`: the theorems a test
-   module supplies for the row's digest and kernel, `T (witness W)`, or `-`. A theorem is
-   supplied when it is of kind `safe` in roadmap/llvm-ir/kinds.tsv at that program and entry with
-   a witness (not `-`), its
-   programs.tsv row has the row's sha256 and the row's kernel as entry, and witnesses.tsv has a
-   witness of it with the check (`apart`) that observes a run of that row's program at that entry
-   (the table's `program` and `entry` columns); so a theorem about two kernels of one file whose
-   witness runs one, or that is `safe` at one and `correct` at the other, is supplied at that
-   kernel's row only. The elaborated environment's tables are read, never a module's text, so a
-   `mojo_safe` in a comment supplies nothing. The outcome and the theorem are two columns and
-   neither overrides the other: a file whose attempt fails and that has a supplied theorem is
-   reported as both. The header names the tree the table was written at and the files compiled
-   in all (compile.tsv's paths) and by the last compile run (compile_runs.tsv), and says what its
-   rows count: the rows; the kept files' rows (one per kept file and kernel), those attempted at the
-   current checker revision by outcome, with the trees runs.tsv records for the attempt step at
-   that revision (`a tree runs.tsv does not record` for a state with no such row), and those not
-   attempted at it; the rows of no kept file, by outcome; and the kept files' rows the `theorem`
-   column annotates, by outcome, each also counted at its outcome (an annotation, not an outcome).
-   A test file that launches a function and was not compiled this round, is an AMD or Apple test
-   by its path or by its compile log (the log's first constraint note names an AMD or Apple target
-   and no NVIDIA one), built and emitted a specialization whose name is ambiguous (uncredited:
-   ambiguous.tsv names it), or kernels keep credits to no function (`the file built at <arch> and
+   step's hash fails the worker, the step exits 1 and publishes nothing. Such a worker first cuts
+   its shard back to the header line (scripts/SafeSweep.lean, `attemptAll`), so no merge can read a
+   row of a rejected shard, and hashes the rest of its files, attempting none of them, so that its
+   error names each changed file. A worker writes each row to its shard as its attempt completes;
+   the command merges that run's shards (each read as bytes, cut after its last line break, then
+   decoded, so a worker ended inside a multi-byte character leaves its complete rows), and no
+   other's, but a missing shard and the shard of a worker the step last saw ended by a failure of
+   its own (an exit status other than 0 that is no signal's end, a stale input among them; the
+   statuses are read before the step ends the sessions), each skipped with a line saying so, on a
+   SIGTERM as on a normal end, into the state's attempts.tsv (through `attempts.tsv.new` and a
+   rename) and appends `revision, tree, attempts, workers, seconds` to the state's runs.tsv, the
+   tree being the commit it ran at (`git rev-parse HEAD`, with ` (uncommitted changes)` when a
+   tracked file differs). After the merge it reconciles the kept rows it attempted against the
+   merged rows at the revision, and prints, for each worker with any, `worker i/k: N of its M kept
+   rows have no attempt at revision REV: <files>`. On a normal end with any such row it records the
+   run and exits 3 (`INCOMPLETE`; 2 is its usage error); with none, 0. A run chain must treat 3 as
+   incomplete (run the attempt step again: it attempts only the rows with no attempt at the
+   revision), 143 as stopped (the complete rows are merged; run it again), 1 as failed (nothing
+   merged) and 0 as complete. Its SIGTERM handler only records the signal; the step looks for one
+   each second while its workers run and once after the last exits. A SIGTERM up to then ends the
+   workers' sessions, merges the rows they completed (but those of a worker that had failed by
+   itself), prints the rows still missing as above, records the run and exits 143, so the next run
+   attempts the rest; one after that look changes only the exit, 143. On an exception it ends the
+   workers' sessions and raises, and when a worker fails with no SIGTERM it exits 1: in both cases
+   attempts.tsv is unchanged and no run is recorded.
+5. **Witness** (`safe_sweep.py witness <src> <state> --lib <lib> --limit <s> --max-threads <n>
+   --wrap <cmd>`, scripts/sweep_witness.py; the theorems by `lake env lean --run
+   scripts/SafeSweep.lean --theorems <state> <files>`): for each row of `the mode applies` the
+   witness is the launch its test performs: the grid and block of the `enqueue_function` that
+   launches the kernel, in the test or in the library file that defines it, its buffers (element
+   type and count) and its integers, evaluated at the test's own values; the source is read with
+   comments and string contents blanked; a name is the one binding that reaches its use (the
+   enclosing block, the enclosing function's assignments and parameters, then the module); a
+   parameter is the argument of each call that reaches the launch, in its file, in the test and in
+   the file of each wrapper through which order.tsv's call graph has the test reach the function
+   (its `reaches` column), each file checked against its read digest, up to 4 calls deep, and calls
+   that give different launches leave it unresolved; an incomplete call path (a launcher that calls
+   itself, a function used as a value, a call the step cannot close) is unresolved, with the path
+   named; a call in a file the step does not read is unseen; integers carry their types, and a cast
+   or fixed-width operation out of its type's range is unresolved, not wrapped; a tuple declaration
+   is unresolved; every other write to a name that reaches its use (an augmented assignment such as
+   `<<=`, a field or element write, a `for` or `as` target, a transfer `^`, a method call on a
+   mutable name other than the reads the pinned library defines, an argument to a `mut`, `inout`,
+   `owned`, `var`, `deinit` or `ref` parameter, a mutable name passed to a function not known only
+   to read it) is unresolved, with the write named (the pinned `enqueue_copy` and
+   `enqueue_create_host_buffer` read every argument); a launch keyword other than `grid_dim` and
+   `block_dim` (`attributes`, `execution_config`, `shared_mem_bytes`, …) is unresolved before any
+   argument is read, with the keyword named: the theorem's launch has no dynamic shared memory,
+   cluster or other launch option; `as_imm()` and `as_unsafe_any_origin()` are views of the same
+   allocation only on the kinds the pinned library defines them for, `_raw` only where the name
+   resolves to the pinned definition (max/kernels/src/nn/indexer_candidates.mojo, by its definition
+   digest), and a sub-buffer's offset and count are elements of the view's own dtype, its extent in
+   bytes within the parent's (beyond them, unresolved); two arguments of one allocation, or a view
+   at an offset, are unresolved (`Witness.mem` gives each argument its own block at offset 0); a
+   value the step cannot evaluate is unresolved, with the expression named, never guessed. The
+   theorem is generated, not written: `mojo_safe n := P fn at L args (Witness.mem P.layout bufs)
+   Kernel.SepChoice (fun _ _ => 0) (Witness.mem_bytesIn _ _) (Witness.mem_free _ _)`
+   (MojoProof/Kernels/Witness.lean: one global block of zero cells per buffer, and its two premises
+   for every list of buffers), the arguments built from the importer's parameter types, after the
+   file's `mojo_import` an `example` that pins the imported program's digest to the kept file's
+   (`rfl`: a check of the file with its IR and its manifest row both replaced fails), and a comment
+   that says where the launch came from (the test's, read by the witness step, or one supplied by
+   hand: the generator's origin argument), `#print axioms` pinned to `propext`, `Classical.choice`
+   and `Quot.sound`. Each file is checked by `lake env lean` under the time limit, and
+   `<state>/proofs.tsv` records the outcome: `proved` only when the check's wrapper exits 0, its
+   fresh log (named by the theorem's digest and a nonce) ends with no error and holds the file's
+   completion record (`witness check complete: <name> <digest>`, printed by the file's last command
+   only when the theorem is in the environment with no axiom beyond the three), else `automation
+   failure` with the reason (unresolved; a witness that does not fit the parameters; the admission
+   false at the witness, with `Kernel.firstFail`'s obligation; over the time limit, with the sizes
+   and the seconds; ended by the memory cap); above `--max-threads` threads, `not checked`, with the
+   measured scale. A `proved` row is `Kernel.Safe` (and `Kernel.Sound` for `Kernel.Apart`) at that
+   one launch, those arguments, that memory, one address choice and one oracle: one kept file at one
+   launch, not every launch. A `proved` row is the kernel safe at the test's geometry and sizes with
+   zero-filled memory, not at the test's data. The step is refused, nothing checked, when
+   `deps_changed` refuses the state's compile evidence (as keep and table) or order.tsv is missing;
+   before each check the theorem's imports must be built from their sources (`lake build
+   --no-build`), else the row is refused unchecked. Each proofs row records the digests of the
+   sources it read, of its witness, of its theorem's import closure and of the built `.olean` files
+   it imports (taken before the check and compared after it), the witness reader's revision
+   (sweep_witness.py, the Python it imports and SafeSweep.lean) and the kept row's source, function
+   and path; the table counts it only at its checker revision (which follows the generated header's
+   imports) and while its theorem file, those sources, that witness, that closure, those `.olean`
+   files, that reader and that kept row are unchanged. At 483e1348 (checker revision
+   `092aaa43e2200b1f`, tree cb514b7; the attempt first, and every one of the 96 rows still ends at
+   `the mode applies`): of the 96 rows, 1 is proved (vector_addition of max/examples/gpu-functions,
+   at its example's geometry and sizes, 2 blocks of 5 threads, with zero-filled memory,
+   `safe_vector_addition_vector_addition6A6A_793e5fe36a195e73` in MojoProofTest/SweepWitness.lean;
+   20.45 s, scope peak 1,898,148 kB), 1 is not checked (gpu-intro's vector_addition, 4 blocks of
+   256: 1024 threads, above the measured scale of 128), and 94 are unresolved (64 at
+   `filter.reshape(row_major(…))` in `_fcrs_to_krsc`'s launcher, a view the step does not read; 30
+   at a launch that passes `attributes=pdl_launch_attributes(PDLLevel.ON)`, 7 launches, which lets
+   the grid overlap the stream's previous one on targets that support it).
+6. **Table** (`safe_sweep.py table … [--files <dir>]`): roadmap/kernels/sweep.tsv, one row per
+   (universe definition: function, source path and line; test file, specialization, sha256) with its
+   outcome and reason (columns `function, path, line, file, …`; the header counts the rows and the
+   definitions (function, path, line)); it first hashes each kept file under `<dir>` (default
+   `<state>/kept`) and, as the attempt step, writes nothing and exits 1 when one's bytes have
+   another digest than kept.tsv records. The outcome is that of the attempt at the row's sha256, its
+   kernel and the current revision (else `not attempted at revision <revision>`), and a last column
+   `theorem`: the theorems a test module supplies for the row's digest and kernel, `T (witness W)`,
+   or `-`. A theorem is supplied when it is of kind `safe` in roadmap/llvm-ir/kinds.tsv at that
+   program and entry with a witness (not `-`), its programs.tsv row has the row's sha256 and the
+   row's kernel as entry, and witnesses.tsv has a witness of it with the check (`apart`) that
+   observes a run of that row's program at that entry (the table's `program` and `entry` columns);
+   so a theorem about two kernels of one file whose witness runs one, or that is `safe` at one and
+   `correct` at the other, is supplied at that kernel's row only. The elaborated environment's
+   tables are read, never a module's text, so a `mojo_safe` in a comment supplies nothing. The
+   outcome and the theorem are two columns and neither overrides the other: a file whose attempt
+   fails and that has a supplied theorem is reported as both. The header names the tree the table
+   was written at and the files compiled in all (compile.tsv's paths) and by the last compile run
+   (compile_runs.tsv), and says what its rows count: the rows; the kept files' rows (one per kept
+   file and kernel), those attempted at the current checker revision by outcome, with the trees
+   runs.tsv records for the attempt step at that revision (`a tree runs.tsv does not record` for a
+   state with no such row), and those not attempted at it; the rows of no kept file, by outcome; and
+   the kept files' rows the `theorem` column annotates, by outcome, each also counted at its outcome
+   (an annotation, not an outcome). A test file that launches a function and was not compiled this
+   round, is an AMD or Apple test by its path or by its compile log (the log's first constraint note
+   names an AMD or Apple target and no NVIDIA one), built and emitted a specialization keep credits
+   to no function (ambiguous.tsv names it: `the file built at <arch> and emitted a specialization
+   keep credits to no function, why: <whys>`, its rows' whys in keep's order, or
+   `no why recorded (a keep step before the column)`; the header counts these rows by why, a row
+   once per why it gives), or kernels keep credits to no function (`the file built at <arch> and
    emitted N kernel(s) credited to no function`), or no kernel keep could credit to it or leave
    uncredited at its target, failed at a target older than the one its log's constraint or
    unselectable intrinsic names, its compile there still to come, or was ended by mojoc.sh's timeout
@@ -997,22 +1141,30 @@ roadmap/kernels/universe.tsv, and tries the spec-free theorem at each.
    (`no test launches it`), get a row too, its reason saying whether a listed file reaches it in the
    static call graph of the tests and the library (`scripts/sweep_graph.py`, `Graph`: a chain of
    calls in the source, unresolved calls counted and never followed) and, if so, the most advanced
-   status of those files (they built and emitted a specialization whose name is ambiguous
-   (uncredited), built and emitted kernels credited to no function, built and emitted no
+   status of those files (they built and emitted a specialization keep credits to no function, with
+   the whys as above, built and emitted kernels credited to no function, built and emitted no
    specialization of it, did not build, failed at an older target than their constraint names, or
-   were not compiled), with the first few and their wrappers. A function is keyed by its source path
-   and its name: universe.tsv has 15 names of two or more functions (the two `_bmm0_bs` of the
-   attention kernels, `mha.mojo` and `mha_cross.mojo`, among them), and a test file's launch of such
-   a name is of the function of the module it imports the name from (or imports whole), or of none
-   when its imports do not say which; a kept file's row is at the path kept.tsv records, and a
-   launch row at no decided path is not called "emitted no specialization of it" when the file
-   emitted an uncredited kernel of that name. The table refuses a state whose keep step wrote no
-   ambiguous.tsv, a pair of which either file has no generation line (written before generations:
-   the keep step runs again once), and a pair of two generations.
+   were not compiled), with the first few and their wrappers. A function is keyed by its source
+   path, its name and its definition's line: universe.tsv has 15 names of two or more functions (the
+   two `_bmm0_bs` of the attention kernels, `mha.mojo` and `mha_cross.mojo`, among them), and a test
+   file's launch of such a name is of the function of the module it imports the name from (or
+   imports whole), or of none when its imports do not say which; a kept file's row is at the path
+   kept.tsv records, and a launch row at no decided path is not called "emitted no specialization of
+   it" when the file emitted an uncredited kernel of that name. A direct launch (a `reaches` entry
+   through no wrapper) is a launch of the definition at its line only; a launch that does not tell
+   which of two or more definitions of the name at the path it is gives a row of each, its reason
+   ending `(the file launches the name, and nothing tells which of its two or more definitions at
+   the path: a row for each)`, which the header counts; and a launch of a function that is no
+   universe definition (`:-`) is one of none. The table refuses a universe.tsv whose commit is not
+   the sweep's source commit (its `commit` argument), an order.tsv keep would refuse, a state whose
+   keep step wrote no ambiguous.tsv, a pair of which either file has no generation line (written
+   before generations: the keep step runs again once), a pair of two generations, and a pair of a
+   keep step at another universe.tsv or at none recorded.
 
-The table is the round's measurement, not a proof: no row's outcome is `proved`, and the Lean
-theorems it names are those of its `theorem` column, in MojoProofTest/Safe*.lean or
-MojoProofTest/Sweep*.lean.
+The table is the round's measurement: a row's outcome is `proved` only by step 5's theorem,
+checked by Lean at that row's launch (proofs.tsv, its text under the state's theorems/ by digest),
+and the Lean theorems it names are those of its `theorem` column, in MojoProofTest/Safe*.lean or
+MojoProofTest/Sweep*.lean (MojoProofTest/SweepWitness.lean keeps the proved kept files' theorems).
 
 ## Round 1
 
@@ -1110,7 +1262,7 @@ the launch, arguments, memory and choice by hand, and the theorem column names t
 (`MojoProofTest.SweepSafe.bitonicT.apart (witness MojoProofTest.SweepSafe.bitonicT.obs)` and
 `bitonicF`'s; `bitonicT.safe` and `bitonicF.safe` are for every launch, arguments and memory of
 the admission). The table as first written for this round counted the two rows `proved`, read from
-the module's text; the outcome and the theorem are two columns since (step 5), so the sweep proved
+the module's text; the outcome and the theorem are two columns since (step 6), so the sweep proved
 0 of the 820 files and 2 have a supplied theorem. No file stops inside the mode: these two are the
 only files that reach step 4. The rows of no kept file differ by the keys alone: round 1 had one
 row per bare
@@ -1463,8 +1615,9 @@ the `gemv_split_k` family) with no arguments and no fast-math flags, of a declar
 attributes `Func.check` accepts, adds no node and no effect (`exec_griddep`,
 MojoProof/Sym/Exec.lean), as the semantics' call does nothing (T19 of docs/TRUST.md: a launch is
 an isolated grid). The target check stays at the launch (`Func.check` of the kernel,
-`Func.targetBad`). MojoProofTest/SymGriddep.lean, by evaluation at one kernel parsed from LLVM
-text: at `sm_90a` the summary of the entry block, its obligations holding at a launch, the
+`Func.targetBad`, with the table of minimum targets of docs/TRUST.md T21).
+MojoProofTest/SymGriddep.lean, by evaluation at one kernel parsed from LLVM text: at `sm_90a` the
+summary of the entry block, its obligations holding at a launch, the
 checker accepting it and the interpreter's run reaching the end; at `sm_80` the refusal of
 `Func.check` and of `Grid.start`, with its message (the block checker still summarizes the
 block: it checks the declarations, not the kernel). A call of `llvm.vector.reduce.and` (404
@@ -2110,6 +2263,175 @@ volatile` in a later block (test_scatter_scatter_pull_uint32_91167318: block `%4
 which the semantics leaves unsupported; the 410 that call `ctlz` or `cttz` have round 13's first
 failures, and no first failure names a `ctlz`, `cttz` or `trap` call.
 
+**Round 14 of the sweep** ran at the importer and checker of tree 493c66a (checker revision
+`f30c82145464b31d`), on a copy of round 13's state. Only the attempt and table steps ran: order,
+keep, compile and corpus did not, so round 13's kept.tsv (11,601 kept files) is the round's. All
+11,601 were attempted, in 8 workers, 3,826 s, at most 3.41 GB a worker
+(attempt_runs/20261201T102412Z.3777645.0). 11,442 have round 13's outcome and reason. The other 159
+are the files that call `trap`: at tree 493c66a's block checker they get past the call and stop, as
+the scan of the paragraph above found, at a `store volatile i32` in a later block, which the
+semantics leaves unsupported (`_allreduce_1stage_kernel` 67, `_reducescatter_kernel` 34,
+`_allgather_p2p_kernel` 21, `_all_to_all_p2p_kernel` 16, `broadcast_pull_1stage_kernel` 15,
+`scatter_pull_kernel` 6). roadmap/kernels/sweep.tsv has 11,830 rows:
+- 11,601 of kept files, of 240 function names, 97 library paths and 247 (path, function name) pairs:
+  6,064 importer refusals, 5,537 automation failures, 0 proved, 0 counterexamples, as in round 13;
+- 229 of no kept file: 26 not compiled, as in round 13, and 203 that no test launches. The table
+  step reads the tree's roadmap/kernels/universe.tsv, which has 464 kernels at tree 493c66a (449 at
+  round 13's tree). 17 rows are new, all no test launches it: the files that launch the name launch
+  another function of it or do not say which 8 (`run` of the AMD matmul and ping-pong matmul, of
+  five sm100_structured matmul kernels and of sm100's `conv2d_fprop_kernel`), no listed file reaches
+  it 9 (`run_with_compute_fn` and `run_with_epilogue_fn` of the AMD matmul, the ping-pong matmul and
+  sm100_structured's default `matmul_kernels.mojo`, `run_splitk` of sm90's `matmul_kernels.mojo`,
+  and `kernel` of sm100 attention's `kernel.mojo` and `mla_decode_sparse_qkv_fp8.mojo`). 2 are gone
+  (`kernel` of `compress_windows.mojo` and `run` of the CPU `mha.mojo`). The other 212 have round
+  13's outcome and reason; the 203 by reason: no listed file reaches it 56, the files that launch
+  the name launch another function of it or do not say which 10, a specialization whose name is
+  ambiguous 8, kernels credited to no function 86, no specialization of it 12, did not build 12,
+  were not compiled 19.
+
+The first gaps are round 13's table above with one change: the row of the 159 `llvm.trap` calls is
+gone, and the `store` row has 289 files (28 inside a segment), 159 of them at a `store volatile`.
+No kept file of the round is proved. The corpus step was not run: tests/sweep/ keeps its 131 files.
+
+**The kept files at tree 8a733e2's importer and target check** (a scan outside the round, of round
+14's 11,601 kept files, from a copy of that tree: `parse` and `Module.check`, then `Func.targetBad`
+at the first defined function of each file that parses; 8 shards, 21:50, at most 3.17 GB a process).
+No first refusal of the importer changes: the 6,064 importer refusals have round 14's messages, and
+the 5,537 automation failures still import, with no immediate-position, call-site `immarg` or colon
+refusal. The target check, which the attempt does not run, passes 10,091 files (1,114 do not parse)
+and refuses 396, each at a minimum not met and none at an unrecognized target: at the barrier 210,
+`shfl.sync.bfly` 168, `shfl.sync.idx` 17 (the barrier and the shuffles, sm_30, not gated at tree
+493c66a) and `griddepcontrol.wait` 1 (refused at tree 493c66a too). Each of the 396 is a module
+whose defined functions do not all give one `"target-cpu"` (`sm_80` and none in 395, `sm_100a` and
+none in 1; in the example, `blockwise_scaled_fp8_gemv_nvidia`'s kernel gives `sm_80` and the helper
+`__kgen_pop_cast_f8e4m3fn_to_f32`, `internal` with `alwaysinline` only, gives none), so the module's
+target, `Module.cpu`, is unknown and meets no minimum. 263 of them are automation failures of round
+14: they import, and a theorem at their launch is now refused at the target; the other 133 are
+importer refusals. The target's value per file: `sm_80` 5,137, `sm_100a` 4,991, `sm_90a` 359 and
+none 531 (a file once per value it gives); no `f` target and no value outside the table. No corpus
+file is refused: 120 of the 127 import, the 7 others refused at the inline assembly of REFUSALS.tsv,
+and the target check passes all 127.
+
+**Round 15 of the sweep** ran its attempt at the importer and checker of tree e10909d (checker
+revision `8e4279ffd5489a55`) and its table at tree e1fbadb's scripts, whose checker revision is the
+same. Compile and corpus did not run, so the round's compiled files are round 14's. Order and keep
+ran at tree e10909d on a copy of round 14's state and keep 13,153 files. The attempt took them in
+four runs of 8 workers; each run but the last was stopped by its timeout and merged its completed
+rows, which the next run reused (3,531, 2,772, 3,197 and 3,653 files in 3,156, 2,385, 2,390 and
+1,446 s: 9,377 s in all, about 0.71 s a file; at most 3.45 GB a worker in the last run,
+attempt_runs/20261201T173742Z.1782316.0). The table ran on a reflink copy of that state after order
+and keep at tree e1fbadb's scripts, which keep the same 13,153 rows (file, source, function, kernel,
+sha256) and add their `line`; roadmap/kernels/universe.tsv has 477 kernels at that tree.
+roadmap/kernels/sweep.tsv has 13,372 rows:
+- 13,153 of kept files, of 254 function names, 113 library paths, 269 (path, function name) pairs
+  and 270 definitions (path, function name, line): 7,632 importer refusals, 5,521 automation
+  failures, 0 proved, 0 counterexamples. 11,562 are round 14's files (by sha256 and kernel), each
+  with round 14's outcome and reason. 1,591 are new: 1,573 importer refusals and 18 automation
+  failures, of `kernel` of sm100 attention's `kernel.mojo` 1,118, `kernel` of
+  `mla_decode_qkv_fp8.mojo` 104, `run` of sm100_structured's `matmul_kernels.mojo` 69, and others.
+  39 of round 14's kept rows are not kept: 38 that the keep leaves unreached, with the why "the file
+  neither reaches nor imports the one function of its name" (`mha` 35 and `mha_splitk_reduce` 3, of
+  `mha.mojo`), and 1 now credited to its test file's own `mtp_eh_norm_base_kernel`;
+- 219 of no kept file: 26 not compiled, as in round 14, and 193 that no test launches, by reason:
+  the files that reach it built and emitted kernels credited to no function 103, no listed file
+  reaches it 40, no specialization of it 16, were not compiled 13, did not build 12, the files that
+  reach it emitted a specialization the keep credits to no function 7 (each with the why "two or
+  more functions match its name alike"), and the files that launch its name launch another function
+  of it or do not say which 2. 176 rows have round 14's function, path, outcome and reason. A row is
+  now one definition: `int8_matmul.mojo`'s two `run`s (lines 697 and 1045) are two rows. 15 of round
+  14's no-kept rows now have kept files (the examples `vector_addition` in two directories,
+  `mandelbrot`, `naive_matrix_multiplication`, `color_to_grayscale`, `sum_kernel`,
+  `tiled_matmul_kernel` and `top_k_gpu`, sm100 attention's `kernel`, sm100 conv2d's `run`, and five
+  library kernels), and 1 is no longer a kernel of the universe (`color_to_grayscale` of
+  `image_pipeline.mojo`).
+
+The first gaps are round 14's, with the counts that the 1,591 new and the 39 gone rows move: an
+unsupported intrinsic 5,008 (3,435 in round 14; 42 intrinsics, `nvvm.mbarrier.init.p3` in 1,737,
+`nvvm.read.ptx.sreg.cluster.ctarank` in 768, `nvvm.bar.warp.sync` in 653), inline assembly 1,510
+(1,515), a call of a `grid_controls` function 1,313 (1,340), a branch to a block with `phi`s 1,297
+(1,299), a loop where the walk mode applies 624 (626), a call of an fp8 conversion helper 112
+(101), the mode applies 96 (94). The 1,573 new importer refusals are each at an unsupported
+intrinsic (`nvvm.mbarrier.init.p3` 970, `nvvm.read.ptx.sreg.cluster.nctaid.x` 234,
+`nvvm.read.ptx.sreg.cluster.ctarank` 140, `nvvm.elect.sync` 51, and 9 others). Of the 18 new
+automation failures, 11 stop at an fp8 conversion helper's call, in 2 the mode applies (the two
+`vector_addition` examples), and 1 each stops at a loop where the walk mode applies
+(`naive_matrix_multiplication`), an `fptoui` (`color_to_grayscale`), an `atomicrmw` (`sum_kernel`),
+an `fmul` between collective calls (`tiled_matmul_kernel`) and a branch to a block with `phi`s
+(`top_k_gpu`). The round's rows are at tree e10909d's checker, not tree 451077e's (revision
+`cd9e838899b24af1`): the attempt does not run the target check, and the next paragraph's scan finds
+that tree 5499d0b's importer changes no first refusal of the 12,869 kept files it covers. No kept
+file of the round is proved. The corpus step was not run: tests/sweep/ keeps its 131 files.
+
+**The kept files at tree 5499d0b's importer and target check** (a scan outside the round, of round
+15's 13,153 kept files, each checked against its sha256: `parse` and `Module.check`, then
+`Func.targetBad` at the first defined function of each file that parses, at this check and at tree
+e10909d's; 8 shards, stopped at a time limit of 2,700 s). It covers 12,869 files: the 284 largest
+(2.79 to 4.26 MB) were not reached, each an importer refusal of the round. No first refusal of the
+importer changes: the round's 5,521 automation failures import, and the 7,348 importer refusals
+covered are refused with the round's message (its first 60 characters compared), 1,114 of them at
+the parse; no defined function has an `immarg` parameter. The target check refuses no file. 398
+files that tree e10909d's check refuses at a module with no one `"target-cpu"` (the barrier 210,
+`shfl.sync.bfly` 170, `shfl.sync.idx` 17, `griddepcontrol.wait` 1) pass, since the module's target
+is now the one target its functions state (`sm_80` beside a helper that states none in 397,
+`sm_100a` in 1): these are round 14's 396 of the paragraph above and 2 new files of round 15. 263 of
+them are automation failures of round 14, 133 importer refusals of round 14, and the 2 new files had
+no attempt then. No file is refused at PTX's target, at the library's `sm_70` for the barrier and
+the shuffles (no module is below `sm_80`), at a PTX ISA version, at an inline-assembly form's row
+(`cpAsyncCgSrc` in 795 files and `cpAsyncCg` in 402, all at `sm_80` or higher with `+ptx81` or
+more), at a `+sm_` feature, at two `+ptxNN` values or at a `"target-cpu"` that names no target:
+11,755 pass, 1,114 do not parse. Every module that parses states a target, `sm_100a` in 6,268 files,
+`sm_80` in 5,057 and `sm_90a` in 430 (and in 544 files a helper states none), with `+ptx88`,
+`+ptx81` and `+ptx85` exactly (and `+sm_100a`, `+sm_80` and `+sm_90a`), so no module's PTX bound
+comes from its target alone. No corpus file is refused: 120 of the 127 import, the 7 others refused
+at the inline assembly of REFUSALS.tsv, and the target check passes all 127.
+
+**Round 16 of the sweep** ran its attempt at the importer and checker of tree 451077e (checker
+revision `cd9e838899b24af1`) and its table at tree 5ce0e84's scripts, whose checker revision is the
+same. Compile and corpus did not run, so the round's compiled files are round 14's. Its state was a
+copy of round 15's as round 15's table read it: order and keep at tree e1fbadb's scripts, which are
+tree 451077e's (scripts/*.py and roadmap/kernels/universe.tsv the same), and the 13,153 kept files.
+The attempt took them in four runs of 8 workers; each run but the last was stopped by its timeout of
+2,400 s and merged its completed rows, which the next run reused (3,446, 1,574, 3,220 and 4,913
+files in 2,385, 2,387, 2,391 and 2,000 s of attempts, runs.tsv's: 9,163 s in all, about 0.70 s a
+file; at most 3.49 GB a worker in the last run, attempt_runs/20261201T210535Z.283539.0). Each of the
+13,153 rows has round 15's outcome and reason (by sha256 and kernel; the reason compared in full),
+so tree 451077e's checker changes no row. The table ran on a reflink copy of that state after order,
+keep and the attempt at tree 5ce0e84's scripts and roadmap/kernels/universe.tsv (477 kernels at
+modular/modular@483e1348): the table there refuses the state as the attempt left it (its order.tsv
+has no format line, its kept.tsv names no universe commit), so order and keep ran again there and
+keep 13,188 files; the attempt took the 35 new ones (44.5 s, at most 3.31 GB).
+roadmap/kernels/sweep.tsv has 13,405 rows:
+- 13,188 of kept files, of 256 function names, 113 library paths, 271 (path, function name) pairs
+  and 272 definitions: 7,634 importer refusals, 5,554 automation failures, 0 proved, 0
+  counterexamples. 13,153 are round 15's files, each with round 15's outcome and reason; 228 of
+  them are now credited to `mha.mojo`'s `_bmm0_bs` (133) or `_bmm1_bs` (95), not to `mha`, since
+  the `@__name` template of each reads more of the kernel's name than `mha` does. The 35 new ones
+  are kernels of those two functions (18 and 17) that round 15 left with the why "the file neither
+  reaches nor imports the one function of its name" under `mha`: 33 automation failures (27 at a
+  call of a `grid_controls` function, 3 at a branch to a block with `phi`s and 3 at a loop where
+  the walk mode applies) and 2 importer refusals at inline assembly;
+- 217 of no kept file: 24 not compiled and 193 that no test launches, each reason with round 15's
+  count. 215 are round 15's rows. The two
+  `mla_graph.mojo` rows (`_mla_split_dispatch_triple_kernel` and `_mla_split_row_lengths_kernel`)
+  are at their lines of modular/modular@483e1348, 5520 and 5704 (round 15 gave bead9c4fd's 5290
+  and 5474), and the two not-compiled rows of `_bmm0_bs` and `_bmm1_bs` of
+  test_mha_fallback_pdl_wait.mojo are gone, the kernels of their names that file emits now being
+  theirs. No row is of a launch that does not tell which definition it is, and no row gives the
+  why of a reach `:-` or of a file's own function.
+
+The first gaps are round 15's, with the 35 new rows: a call of a `grid_controls` function 1,340
+(1,313 in round 15), inline assembly 1,512 (1,510), a branch to a block with `phi`s 1,300 (1,297)
+and a loop where the walk mode applies 627 (624); every other count is round 15's. The round's rows
+are at tree 451077e's checker, not this tree's (revision `092aaa43e2200b1f`): the trees between them
+change, in the files the revision digests, docstrings, the target check, which the attempt does not
+run, the release of the aligned barrier and `mma` (the participants' decisions, then also at the
+cycles that contain the site, then at every round of cutting them and, in a cycle with several
+entries, at its blocks with two or more successors), the race check's pass, a branch on `undef`, and
+scripts/SafeSweep.lean's witness theorems and their text (the digest pin after the import, and the
+origin comment); the round's rows are not attempted again at this tree.
+No kept file of the round is proved. The corpus step was not run: tests/sweep/ keeps
+its 131 files.
+
 ## Next: the spec-free mode with warp shuffles (plan)
 
 No theorem of this section exists; it is the plan for the files whose first gap is a warp
@@ -2146,6 +2468,11 @@ The warp-uniform reach check is in the second premise: `lbl`, `mo`, `pos`, `ofs`
 function of the phase for all the warp's lanes, and every lane has the `J` waits. So every lane
 of a warp calls the same shuffles, in the same order, with the same lane operand and clamp; the
 lanes' paths between two shuffles may differ (a loop with a lane-dependent trip count passes).
+That release is PTX's meaning at `sm_70` and higher (section 9.7.10.6: each thread waits "until
+all non-exited threads corresponding to membermask have executed shfl.sync with the same
+qualifiers and same membermask value"); a module whose target is below `sm_70` is refused at the
+launch (`Func.targetBad`, this library's `sm_70` for the shuffles and the barrier, docs/TRUST.md
+T21), since the Notes of sections 9.7.10.6 and 9.7.15.1 require convergence at `sm_6x`.
 A kernel with a shuffle that some lanes of a warp branch around, or call with a lane-dependent
 offset, fails it and is outside `Kernel.sound_of_warps`. The check is decided per warp at a
 launch, as the admission is: each lane's walk gives its waits, and lane 0's give `lbl`, `mo`,
@@ -2627,6 +2954,269 @@ is needed, since the case assumes the term evaluates at `V.mem`, which needs the
 The term names no node, so the facts on the table (`SVal.eval_append`, `SState.op_wf`) hold of it
 as of a constant. It is a new address term, so it waits for its own change.
 
+## Volatile accesses (plan)
+
+A `volatile` load, store or `atomicrmw` is unsupported (`Stmt.checkMd`, MojoProof/Sem/Thread.lean,
+which `exec` and the block checker's `load` and `store` rules run first), so a kernel that writes
+one has no theorem: in the kept files of round 13 the 159 files that call `llvm.trap` pass the
+trap's block and stop at a `store volatile`. The plan gives a volatile `load` or `store` of the
+global or shared space the meaning of the ordinary access.
+
+**The texts.** LangRef, "Volatile Memory Accesses": "The optimizers must not change the number of
+volatile operations or change their order of execution relative to other volatile operations",
+"This is not Java's “volatile” and has no cross-thread synchronization behavior", and "A volatile
+load or store may have additional target-specific semantics. Any volatile operation can have side
+effects, and any volatile operation can read and/or modify state which is not accessible via a
+regular load or store in this module"; its memory model's read rule: "If R is volatile, the result
+is target-dependent". So LangRef gives the access no meaning of its own; the target's is the one to
+read. PTX ISA 9.5 section 8.4.2 ("volatile Operation"): "A volatile operation is a memory
+operation with .volatile qualifier specified. The semantics of volatile operations are
+equivalent to a relaxed memory operation with system-scope but with the following extra
+implementation-specific constraints: The number of volatile instructions (not operations) executed
+by a program is preserved. ... Volatile instructions are not re-ordered around other volatile
+instructions, but the memory operations performed by those instructions may be re-ordered around
+each other"; and sections 9.7.10.8 and 9.7.10.11 (`ld`, `st`): ".volatile: May be used with .global,
+.shared, .local spaces, or with generic addressing where the address points to .global, .shared,
+or .local space". NVPTX writes a volatile IR access as `ld.volatile` or `st.volatile` (its
+instruction selection; to be checked in the LLVM sources of the corpus's Mojo before the trust
+item is written). Section 8.4.2's "relaxed memory operation with system-scope" is a term of the
+memory consistency model, and section 8.1 ("Scope and applicability of the model") limits that
+model: "The constraints specified under this model apply to PTX programs with any PTX ISA version
+number, running on sm_70 or later architectures". Below `sm_70` the texts read here give a
+volatile access no meaning.
+
+**The rule.** A `volatile` `load` or `store` whose pointer is into a block of address space 1
+(global) or 3 (shared), written in that space or generic, has the meaning of the same access
+without `volatile`: the same bytes, the same value, the same alignment and bounds checks, and the
+same race check. A relaxed operation at system scope is a strong operation, and PTX calls two
+morally strong accesses no data race; the semantics' race check still refuses two threads'
+volatile stores to one address without an order between them, a restriction of this library (it
+admits fewer programs, and a theorem says nothing of those). Every other volatile access stays
+unsupported, with a message that names the space and says the restriction is the library's: the
+local space (an `alloca`; PTX allows `.local`, the semantics does not read it), the constant and
+parameter spaces (PTX does not allow `.volatile` there), and a volatile `atomicrmw` (no PTX text
+read). The rule holds only in a module whose target is `sm_70` or higher (`Module.cpu`; section
+8.1): a volatile access in a module with a lower or unknown target is refused at the launch, with
+a message that quotes section 8.1 and says the restriction is the library's (PTX writes
+`ld.volatile` at every target; the model that gives it a meaning starts at `sm_70`). The number
+and order of volatile instructions need nothing: the semantics runs each instruction once, in
+program order per thread.
+
+**The definitions it changes.** `Stmt.checkMd` admits a volatile `load` and `store` (its metadata
+rule unchanged, the `atomicrmw` case kept); `exec`'s `load` and `store` cases refuse a volatile
+access whose block is not of space 1 or 3, after the pointer's block is known (the generic case);
+`Func.targetBad` (MojoProof/Sem/Thread.lean) refuses a volatile `load` or `store` in any function
+of a module whose target does not meet `sm_70`, a row (`Req`) of this library's `lib` 70 with
+section 8.1's sentence as its reason, scanned as the inline-assembly forms are;
+the block checker's `load` and `store` rules (MojoProof/Sym/Block.lean) admit a volatile access
+whose pointer's space is statically 1 or 3 and refuse the others, each rule's soundness case by
+the same lemma as the access without `volatile`; and a new trust item of docs/TRUST.md: that a
+volatile access of these spaces is the target's ordinary relaxed access (section 8.4.2), not a
+meaning LangRef gives.
+
+**The tests.** By `Grid.run`: a volatile store then a volatile load of one global address by one
+thread gives the stored value; the same through a generic pointer; two threads' volatile stores to
+one global address with no barrier between them are a race; a volatile store to an `alloca`, a
+volatile `atomicrmw` and a volatile load of the constant space are unsupported, each message naming
+the space; a volatile store at `sm_60` and in a module with no `"target-cpu"` refused at the
+launch, at `sm_70` run. The block checker: the summary of a block with a volatile global store and
+load, its obligations holding at a launch, equal to the summary of the twin without `volatile`; a
+volatile access to an `alloca` refused. The sweep: the 159 trap files attempted again at the
+revision.
+
+## Aligned barriers in divergent code
+
+The semantics releases an aligned barrier, and an `mma`, only when the threads that wait at it
+reached it by the same decisions at the site's conditions; a release it refuses is unsupported, this
+library's restriction (docs/TRUST.md T23, which says what of the release stays trusted). PTX ISA 9.5
+section 9.7.15.1: "Instruction barrier{.cta} has optional .aligned modifier. When specified, it
+indicates that all threads in CTA will execute the same barrier{.cta} instruction. In conditionally
+executed code, an aligned barrier{.cta} instruction should only be used if it is known that all
+threads in CTA evaluate the condition identically, otherwise behavior is undefined." Section
+9.7.16.5.14, of `mma`, whose `.aligned` is mandatory: "The mandatory .aligned qualifier indicates
+that all threads in the warp must execute the same mma instruction. In conditionally executed code,
+a mma instruction should only be used if it is known that all threads in the warp evaluate the
+condition identically, otherwise behavior is undefined." The intrinsic
+`llvm.nvvm.barrier.cta.sync.aligned.all` is the aligned barrier. Neither rule is one of `sm_6x`
+only: the release at one site whatever iteration each thread reached it at is PTX's meaning of
+`shfl.sync` from `sm_70` (section 9.7.10.6), which is not `.aligned`, and only the shuffles'.
+`ldmatrix`, `.aligned` too (section 9.7.16.5.15), is unsupported in a grid.
+
+**What the release checks.** A block `B` is control dependent on the terminator of a block `A` when
+`B` post-dominates a successor of `A` but does not strictly post-dominate `A`. The function's exits
+are its blocks with no successor (`ret`, `unreachable`) and its blocks from which none is reachable
+(a loop with no way out; taking them as exits counts more dependences there, not fewer). A site's
+conditions are the terminators on which the site's block is control dependent, and those on which
+their blocks are, iterated (`depsIn`), together with, round by round, the same in each graph that
+cutting the cycle that contains the site's block at its entries leaves (`cycleOf`, `cutCycles`;
+`ctrlDepsOf` and `Func.ctrlDeps`, MojoProof/Sem/Thread.lean), and, for a cycle with more than one
+entry, every block of the cycle with two or more distinct successors. The cycle of a block `b` is
+the set of blocks reachable from `b` from which `b` is reachable (`reachBack` both ways, no
+dominators); its entries are its blocks with a predecessor outside it, and the function's entry
+block if it is in it. A round redirects every edge from a block of the cycle to one of its entries
+to a new block with no successor; the next round takes the cycle of `b` in what is left, until `b`
+is in no cycle, and every round's dependences count, not only the last's. The cut cycles and the
+rule for a cycle with several entries are this library's rule, not LLVM's convergence model: neither
+PTX nor LangRef states them. Each frame records the decisions of its conditional branches and
+switches, newest first (`Frame.trace`: the label of the block and the label of the successor taken;
+a conditional branch whose two targets are one block decides nothing and records nothing). At a
+release (`Grid.fire`'s barrier case and `mmaRes`, MojoProof/Sem/Grid.lean), every participant's
+frames must be the waiting thread's, level by level: the same function, block and position, and the
+same decisions at the conditions of that frame's block (for a frame below the top, the block of its
+call; `Thread.decisions`, `Thread.ctrlAt`). Otherwise the release is refused, unsupported
+(`Fault.unsupported`), with a message that names the collective and gives the rule as the reason of
+the refusal: section 9.7.15.1 for the barrier, whose participants are the threads of the block;
+section 9.7.16.5.14 for `mma`, whose participants are the 32 lanes of the warp. A refusal is not a
+claim of undefined behavior in PTX: the decisions are LLVM branch decisions, and no lowering
+invariant relates them to PTX's evaluation of the guarding condition. Threads of a block at two
+barrier sites keep the semantics' own fault, "threads of a block at different barriers" (TRUST T7).
+
+**Why it is the rule's, and what it keeps.** Two threads whose restricted traces are equal have
+evaluated the same conditions of the site, in the same order, with the same outcomes, so each
+condition under which they execute the site, at each of its evaluations, they evaluate identically,
+on T23's reading of the LLVM conditions as PTX's; a thread that reaches the site by another sequence
+of decisions is refused. The reduction pattern `if tid < s {..}; barrier`, alone or in a loop over
+`s`, stays admitted: the barrier's block post-dominates both successors of `if tid < s`, so that
+branch is not among its conditions; the loop's branch is (whether the barrier is reached again
+depends on it), and every thread decides it alike when `s` is the same for all. In a kernel of 32
+threads with the loop `for i in 0..2: if (tid < 16 ? i == 0 : i == 1): barrier`, threads 0-15 reach
+the barrier at iteration 0 and threads 16-31 at iteration 1: thread 0's restricted trace is the
+condition taken at iteration 0, thread 16's the condition not taken, the loop's branch, then the
+condition taken, so the release is refused. A loop around the site whose trip count differs between
+threads is refused too (their traces differ at the loop's branch), as the text requires when it is
+read per evaluation of the condition. Control dependence alone misses a cycle whose branch the
+site's block post-dominates: in `h: if i >= sp then b else h`, `b: site; if done then exit else h`,
+every path from `h` to an exit passes `b`, so `b`'s only control dependence is its own branch, and
+threads that spin at `h` a different number of times (`sp` 0 for threads below 16, 1 for the others)
+and decide `done` alike reached `b` with equal restricted traces and were released (reproduced for
+the barrier at 32 and 48 threads and for `mma` at 32 and 64). With the edges `h -> h` and `b -> h`
+into the cycle's entry `h` cut, `b` is control dependent on `h`, so `h`'s decisions are compared and
+those threads are refused; so are they when `h`'s other way goes through a latch `l: br h`. Taking
+the last round's graph alone missed a cycle inside another: in `h: br j`, `j: br b`,
+`b: site; if second visit then exit else a`, `a: if p then h else j`, block `b` post-dominates `a`,
+and `a` is a control dependence of `b` once the first round cuts `a -> h` and no longer once the
+second cuts `a -> j`, so threads below 16 back to `h` (the outer cycle's next iteration) and the
+others to `j` (the inner one's) reached `b` the second time with equal restricted traces and were
+released (reproduced for the barrier at 32 and 48 threads and for `mma` at 32 and 64); with every
+round's dependences, `a` is a condition and they are refused. A cycle with two entries lost its
+decisions in one round: in `entry: if c then h else b`, `h: if i >= sp then b else h`,
+`b: site; if done then exit else h`, with `c` true for every thread, both `h` and `b` are entries,
+the round cuts `h -> h`, `h -> b` and `b -> h`, and `h` is no control dependence of `b` in what is
+left, so threads that spin at `h` a different number of times were released (reproduced the same
+way); every block of such a cycle with two or more distinct successors is now a condition, and they
+are refused. A loop that does not contain the site adds nothing: after
+`for i in range(tid, 40, ntid)` the site's block has no condition, and the threads are released
+whatever trip counts they took. Nor does an inner loop of a cycle that contains the site but not the
+site itself: in a loop over tiles whose header is not the site's block, with an inner loop that even
+threads run once and odd ones twice before the site, the site's only condition is the tile loop's
+header, which every thread decides alike, and the threads are released. Evaluated next to the
+conditions before the cut cycles at every collective call site of the corpus's and the sweep's
+kernels (259 files, 247 imported, 721 call sites) and, counted apart, of the test modules' kernel
+texts (10 call sites), the cut cycles added a condition to none; next to those, every round's
+dependences and the rule for several entries change the conditions of none of the 721 corpus sites
+and none of the 10 test sites, nor those of any other block of those functions: every kernel theorem
+and `Grid.run` test keeps its result. The shuffles are not changed: `shfl.sync` has no `.aligned`
+modifier (section 9.7.10.6's syntax), and its release is the one the warp shuffles' plan above
+reads.
+
+**Two callers.** A barrier in a function called from two blocks, the two sides of a branch on `tid <
+16`: the threads wait at the one barrier site of the callee, but their callers' frames are at two
+call sites, so their decisions differ and the release is refused, unsupported. That is this
+library's restriction, not undefined behavior PTX is known to give: two LLVM call sites are not by
+themselves two PTX instructions, or divergently executed ones (the code generator may inline the
+callee at both and merge the two copies of the barrier into one instruction, which both sides then
+execute). Under a branch every thread takes alike (`ntid > 16`), the threads come from one call site
+and are released.
+
+**What is built.** In MojoProof/Sem/Thread.lean: `Frame.trace` (empty at a frame's start); `step`'s
+`condBr` case (`Frame.branched`, `Frame.decided`) and `switch` case (`Frame.switched`); `reachBack`,
+`predsOf`, `depsIn` (the post-dominance by a backward search from the exits that avoids the block,
+each block marked once; the closure adds each block once), `cycleOf`, `cutCycles` (one round),
+`ctrlDepsOf` (the rounds, at most one more than the graph's edges, each redirecting at least one),
+`Func.ctrlDeps`, `Thread.conds`, `Frame.ctrls`, `Thread.ctrlAt` and `Thread.decisions`. In
+MojoProof/Sem/Grid.lean: `Grid.fire`'s barrier case and `mmaRes` compare every participant's
+decisions with the waiting thread's, and `mmaRes_ok`'s conclusion gains their equality. Every module
+after them that unfolds `step` or the release, or builds a `Frame`, follows, in MojoProof/Sem/
+(among them Closed.lean, Bad.lean, SkelExec.lean, SkelStep.lean, ContractOff.lean, Confluence.lean
+and TensorCoreWarp.lean) and in MojoProof/Sym/: the decision recorded at a block's exit
+(`Exit.next`, Rel.lean, with `enter_trace`); `Grid.fire_barrier` and `Grid.fire_barriers`
+(SchedWait.lean) with the decisions' equality as a premise; `BlockBar` (CanonBar.lean), which
+compares them; and `WarpSegsBar`, `WarpSegsTo` and `Kernel.sound_of_phases` (KernelWarps.lean),
+whose premise is, for each phase, decisions `D` that every lane's waiting thread has.
+`Thread.decisions_one` (KernelWarps.lean) gives them for a thread of one frame at a block with no
+condition (`Func.ctrlDeps` empty): `[(name, block, position, [])]`. The kernel theorems that release
+a barrier or `mma` supply `D` by that static premise or by computing each lane's decisions: gevm's
+barrier (`gevm.fn_0`'s block `b_5`, position 6, after the row loop, which depends on no branch; the
+waiting thread's one frame from MojoProofTest/GevmBar.lean, its decisions by `Thread.decisions_one`
+in GevmWarp0.lean, passed on by GevmWarp1.lean), and the barrier phases of
+MojoProofTest/KernelPhases.lean, KernelTwoWarp.lean (whose barrier's block post-dominates the branch
+on `tid`), SymCanonBar.lean and SymWait.lean, each kernel's result unchanged; the grid steps at an
+`mma` of MojoProofTest/TensorCoreGrid.lean take the lanes' equal decisions as a premise.
+
+**The tests.** MojoProofTest/AlignedRelease.lean, by `Grid.run` at two sizes each (32 and 48 threads
+for the barrier, 32 and 64 for `mma`): the split loop above, with the barrier and with the f16/f32
+`m16n8k16` `mma` on zero operands, refused at the release, unsupported; the same loop with the
+condition `tid < 1024`, which every thread of these blocks evaluates alike, released;
+`if tid < 16 {store}; barrier`, the reduction loop
+`for s in [16, 8, 4, 2, 1]: if tid < s {store s to word tid}; barrier` and the loop
+`for i in 0..2: barrier`, released, the stored words checked; the barrier in a function called from
+the two sides of a branch on `tid < 16`, refused, and on `ntid > 16`, released; an `mma` in the
+entry block, released; the cycle above and its latch variant, with threads from 16 on spinning once
+more (half of a warp's lanes, for `mma`), the barrier and `mma`, refused, and with every thread
+spinning `ntid / 32` times, released; the strided loop before the site and the tiles loop, the
+barrier and `mma`, released; the cycle inside another above (`reenter`), with the threads below 16
+back to `h`, and the cycle with two entries (`spin2`), with threads from 16 on spinning once more,
+the barrier and `mma`, refused, and the same with every thread taking the same path (back to `h`;
+spinning `ntid / 32` times), released; and the conditions (`Func.ctrlDeps`) of the cycle's site, `b`
+and `h`, of the strided loop's site, none, of the tiles loop's site, its header, of `reenter`'s
+site, `b` and `a`, and of the site of the cycle with two entries, `b`, `h` and the entry block.
+
+**What is left.** A barrier or `mma` whose block depends on a branch, which `Thread.decisions_one`
+does not cover: a barrier in a loop (its block depends on the loop's branch), layernorm's barriers
+(whose block depends on a branch that reads a phi of constants of the row loop, a block-uniform
+condition) and mgemm's `mma` sites in its k-loop. There the symbolic walk must carry the trace
+(`Exit.next` records it, `enter_trace` relates it), and a uniformity fact must show the lanes'
+recorded decisions at the dependent blocks equal: a Boolean of the walk's values, equal across the
+block's lanes (the warp's, for `mma`). No kernel theorem of the library or of the test modules needs
+it yet. The kept files that call the barrier or `mma` have not been attempted again with the check.
+
+**The plan for the loops**, in order, each step for every program:
+1. *The frame's trace in the block relation.* No statement of a block changes a frame's trace: only
+   a terminator's step does (`Frame.decided` at a conditional branch, `Frame.switched` at a
+   `switch`), a call pushes a frame with an empty trace and a return pops it. `Rel`
+   (MojoProof/Sym/Rel.lean) gets the fact that the frame's trace is the entry frame's, so
+   `SState.exit_sound` and `SState.exitAt_sound` give the trace after the exit as `fe.decided d e`
+   at the branch's value, which `Exit.next` records.
+2. *The walk's decisions.* The walk over blocks (`walkAt`, MojoProof/Sym/Walk.lean) and the loop
+   rules (MojoProof/Sym/Loop.lean) record, at each conditional exit, the block and the exit's
+   condition term; at a lane's valuation these give that lane's `Frame.trace`.
+3. *Uniformity as obliviousness at two lanes.* The two-run relation of payload.md
+   (`Valuation.Skel`, MojoProof/Sym/Payload.lean) asks one environment and one thread; two lanes of
+   a block are two runs whose environments differ in the thread and lane indices only. With those
+   relaxed to equal special registers where the labelling leaves the call's result skeleton (the
+   thread and lane indices labelled payload, the block index, the block's and grid's sizes and the
+   kernel's arguments skeleton), `Summary.oblivious_skel` gives one exit block under two lanes'
+   valuations. It is asked only of the summaries of the site's conditions (`Func.ctrlDeps`), so a
+   branch on the thread index elsewhere stays allowed. Layernorm's condition reads a `phi` of
+   constants of the row loop, whose edges a skeleton condition picks; mgemm's reads the k-loop's
+   counter and a kernel argument.
+4. *From the walk to the release's premise.* Lanes whose frames agree on the function, block and
+   position and whose traces agree at their blocks' conditions have equal decisions
+   (`Thread.decisions_congr`, MojoProof/Sym/KernelWarps.lean, for every two threads), which is
+   `WarpSegsBar`'s `u.decisions = D` with `D` the first lane's; `Thread.decisions_one` stays the
+   case of a block with no condition.
+5. *The instances*, each a kernel theorem whose result is the Grid test's: the barrier in the
+   loop `for i in 0..2` of MojoProofTest/AlignedRelease.lean, then layernorm's barriers, then
+   mgemm's `mma` sites.
+
+Step 4's lemma is written, with its instance in MojoProofTest/KernelWarps.lean: a hand-built
+function of the tiles loop's shape (a loop whose body runs an inner loop, which the threads may run
+different numbers of times, then the site's block), two threads at the site with traces that
+differ at the inner loop's block and agree at the tiles loop's header, which the lemma gives equal
+decisions (`decisions_tile`), and a thread one iteration further, whose decisions differ. Steps 1
+to 3 wait: they change Rel.lean, Walk.lean, Loop.lean and Payload.lean, below the symbolic layer's
+kernel theorems, a build of most of the library.
+
 ## Files
 
 - MojoProof/Kernels/Safe.lean: `Kernel.Safe`, `Kernel.Safe.of_sound`.
@@ -2654,15 +3244,30 @@ as of a constant. It is a new address term, so it waits for its own change.
   operand at a type other than `ptr`.
 - MojoProofTest/SymStatic.lean: the importer's static check of `select` (flags, condition and
   arm types) and of `llvm.vector.extract` (the index, with and without `immarg`: an immediate
-  position, `Intrinsic.imm`), `select` of the pointer constant `null`, and lifetime markers on
-  `poison`.
+  position, `Intrinsic.imm`), `select` of the pointer constant `null`, lifetime markers on
+  `poison`, and a vector constant at a parameter declared `immarg` (refused by the importer).
+- MojoProofTest/Main.lean: the immediate positions as the union of the recognizer's table and the
+  declaration's `immarg` (a register at a declared `immarg` parameter in an unreachable block
+  refused, `immarg` on a call's argument refused, a constant accepted), `immarg` on a parameter
+  of a defined function refused and on a declared intrinsic's accepted, a uniform constant against
+  a vector of 2 ^ 10 and of 2 ^ 20 written elements (`Ty.normConst`), a uniform `i4096` constant
+  against 2 ^ 10 and 2 ^ 12 written elements (an integer element reduced at each comparison, a
+  cost linear in the lanes), and the colon refusal's message, which quotes the text written
+  (`-0 :`, `12 :`).
 - MojoProofTest/ImportRules.lean: the importer's rules for immediate arguments (`Intrinsic.imm`,
   in reachable and unreachable blocks), `switch` conditions (`Func.cfgBad`), `llvm.` globals,
   repeated `phi` edges (`Ty.sameConst`, at types of up to 2 ^ 20 bytes), and the one-lane
   pointer casts at run time (`Val.lane0`, on a buffer pointer and on null).
 - MojoProofTest/IntrinsicMeanings.lean: the meanings of `ctlz`, `cttz`, `prefetch.tensormap`
-  (at `sm_90` and higher, on a constant block the thread may access; unsupported elsewhere) and
-  `trap` (the abort), each through `Grid.run`.
+  (at `sm_90` with PTX ISA version 8.0 and higher, on a constant block the thread may access;
+  unsupported elsewhere) and `trap` (the abort), each through `Grid.run`; the table of minimums
+  (`targetTests`: `cp.async` at `sm_70`, `sm_80`, `sm_90a`, `sm_100a` and `sm_100f` and with no
+  target, five values that name no target of PTX's list, this library's `sm_70` for a shuffle and
+  the barrier, the barrier's PTX ISA version 7.8 (this library's choice), the `cp.async` inline
+  assembly of a second entry, and the `+sm_` and `+ptxNN` features; `versionTests`: a `+ptx`
+  item that names no PTX ISA version, a negative item, two values in one function, and the
+  version-only rows, `%laneid` at 1.3 and `rsqrt.approx.ftz.f32` at this library's 1.4; the
+  table of PTX ISA versions; docs/TRUST.md T21 and T22).
 - MojoProofTest/SymLifetime.lean: the block checker's lifetime markers (`SEff.live`) at the
   `alloca` flag on: a block whose obligations hold at a launch, a marker on a `getelementptr`
   (refused by the importer's `Func.check`), and accesses outside the lifetime (faults of the

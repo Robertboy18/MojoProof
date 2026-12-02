@@ -117,7 +117,7 @@ theorem SState.exitTo_sound {V : Valuation} {vs : List (Except Fault Val)} {f fe
         rw [← hd'] at h₀
         obtain ⟨f', hf'⟩ := SState.enter_ok hR (s := V.ctx.scope me fe k) rfl h₀
           fun c hc => hcs c (List.mem_cons_of_mem _ hc)
-        refine ⟨.next ⟨f' :: rest, k + 1⟩ me, ?_, ?_⟩
+        refine ⟨.next ⟨fe.branched d e f' :: rest, k + 1⟩ me, ?_, ?_⟩
         · (simp only [Exit.next, hv, hf', bind, Except.bind, pure, Except.pure])
         · (simp only [step, hb, hpc, ↓reduceDIte, hterm, hcv, hf', bind, Except.bind, pure,
             Except.pure])
@@ -260,18 +260,18 @@ theorem Valuation.into_k (V : Valuation) (l : Nat) (S : Summary) :
   Valuation.intoWith_k false V l S
 
 /-- An exit with target `d`: its step enters block `d` at position 0 (`Exit.br` and
-`Exit.cond` go to blocks without `phi`s), with the frame's other fields and the memory
-unchanged. -/
+`Exit.cond` go to blocks without `phi`s), with some trace (`Exit.cond` records its decision,
+`Frame.decided`), the frame's other fields and the memory unchanged. -/
 theorem Exit.next_target {V : Valuation} {vs : List (Except Fault Val)} {rest : List Frame}
     {k : Nat} {fe : Frame} {me : Mem} {x : Exit} {d : Nat} {r : Step}
     (h : x.target V vs = some d) (hn : x.next V vs rest k fe me = .ok r) :
-    r = .next ⟨{ fe with label := d, pc := 0 } :: rest, k + 1⟩ me := by
+    ∃ tr, r = .next ⟨{ fe with label := d, pc := 0, trace := tr } :: rest, k + 1⟩ me := by
   cases x with
   | br d' =>
     simp only [Exit.target, Option.some.injEq] at h
     subst h
     simp only [Exit.next, pure, Except.pure, Except.ok.injEq] at hn
-    exact hn.symm
+    exact ⟨fe.trace, hn.symm⟩
   | cond y d' e' =>
     simp only [Exit.target] at h
     split at h
@@ -279,7 +279,7 @@ theorem Exit.next_target {V : Valuation} {vs : List (Except Fault Val)} {rest : 
       simp only [Option.some.injEq] at h
       subst h
       simp only [Exit.next, hy, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hn
-      exact hn.symm
+      exact ⟨_, hn.symm⟩
     · cases h
   | ret => cases h
   | phi => cases h
@@ -329,8 +329,9 @@ theorem Ends.edgeWith {contract : Bool} {c : Ctx} {t : Thread} {m : Mem} {f : Fr
         step V.ctx t₁ m₁ = .ok (.next ⟨f' :: rest, V.k + S.len + 1⟩ m₁) ∧ f'.fn = V.fn ∧
         f'.label = d ∧ f'.pc = 0 ∧ f'.allocas = f.allocas ∧ f'.dest = f.dest ∧
         Valuation.entry V.ctx (V.k + S.len + 1) m₁ f' = V.intoWith contract l S := by
-    obtain rfl := Exit.next_target ht hn
-    refine ⟨_, me, { fe with label := d, pc := 0 }, hS, hst, hfn, rfl, rfl, hal, hde, ?_⟩
+    obtain ⟨tr, rfl⟩ := Exit.next_target ht hn
+    refine ⟨_, me, { fe with label := d, pc := 0, trace := tr }, hS, hst, hfn, rfl, rfl, hal, hde,
+      ?_⟩
     rw [(Exit.of_targetWith contract ht).2.2, Valuation.afterWith, Valuation.after, hm]
     simp only [Valuation.entry, Except.toOption, Option.getD, e1, e2, hfn]
   cases hx : S.exit
@@ -360,11 +361,12 @@ theorem Ends.edgeWith {contract : Bool} {c : Ctx} {t : Thread} {m : Mem} {f : Fr
           unfold Valuation.intoWith
           rw [hx]
           simp only [Exit.dest, hy, hs, hg]
-        refine ⟨_, me, f', hS, hst, hf1.trans hfn, hf2, by rw [hf3, hfn]; rfl, hf4.trans hal,
+        refine ⟨_, me, fe.branched d₁ e₁ f', hS, hst, hf1.trans hfn, hf2,
+          by rw [show (fe.branched d₁ e₁ f').pc = f'.pc from rfl, hf3, hfn]; rfl, hf4.trans hal,
           hf5.trans hde, ?_⟩
         rw [hi]
-        simp only [Valuation.entry, Valuation.afterWith, Valuation.after, hf1, hfn, hm,
-          Except.toOption, Option.getD]
+        simp only [Valuation.entry, Valuation.afterWith, Valuation.after, Frame.branched, hf1,
+          hfn, hm, Except.toOption, Option.getD]
     · cases hd
   all_goals
     obtain ⟨t₁, m₁, f', h1, h2, h3, h4, h5, h6, h7, h8⟩ := nophi (by rw [hx] at hd ⊢; exact hd)

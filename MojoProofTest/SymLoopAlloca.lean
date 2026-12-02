@@ -108,7 +108,7 @@ def ctxK : Ctx := { ctx0 with prog := prog kL }
 
 /-- The frame at `kL`'s first block, position 0, with no register, product, `alloca` block or
 caller. -/
-def frameK : Frame := ⟨kL, 0, 0, fun _ => none, fun _ => none, [], none, []⟩
+def frameK : Frame := ⟨kL, 0, 0, fun _ => none, fun _ => none, [], none, [], []⟩
 
 /-- The start memory: one launch block at number 1, as the launch allocates it on the empty
 memory (`Mem.alloc` at `next`, which becomes 2): global, 4 bytes, live, writable, every thread's,

@@ -30,15 +30,25 @@ names a step writes through (`compile.tsv.new`, `order.tsv.new`, `kept.tsv.new`,
       a local `var`, `comptime` or `alias`, a `for`, `comptime for` or `with ... as` target, a
       nested function other than the one a bare name's nearest binding is, of the calling function
       or of the nested function the line is in, even when it shadows an imported function:
-      `bound_names`), an overload of which no one alone binds the call's arguments by their count
-      and keywords (`Graph.choose`), a name from a package outside the trees, the standard library's
-      among them) is counted and never followed,
-      so a file can launch a function the graph does not see it reach, and a reach is a chain in the
-      source, not a specialization the compile emits (the compiled IR stays the evidence: `keep`
-      reads it). Writes <state>/order.tsv (`rank, path, bytes, arch, launches, reaches`: the target
+      `bound_names`), an overload when none binds the call's arguments by their count and keywords
+      or one's signature is not read (`Graph.choose`), a name from a package outside the trees, the
+      standard library's among them) is counted and never followed, while a call that two or more
+      overloads bind (the arguments' types are not read) is followed to each of them, so a file can
+      launch a function the graph does not see it reach, a reach through such a call may be one
+      the compile never takes, and a reach is a chain in the source, not a specialization the
+      compile emits (the compiled IR stays the evidence: `keep` reads it). Writes <state>/order.tsv
+      (`rank, path, bytes, arch, launches, reaches, own`: the target
       each file is compiled for (`arch_of`), the universe functions it launches by name, and those
-      it reaches, `name@path<wrapper`, the wrapper the first function of another file on the chain,
-      `path:name`, or `-`), through a temporary file renamed onto it, after moving the output
+      it reaches, `name@path[:line|:-][?]<wrapper`, the wrapper the first function of another file
+      on the chain, `path:name`, or `-`; `:line` the line of universe.tsv's definition reached, when
+      the node's definition is one of the name's at that path, `:-` when it is none of them (another
+      function of the name there, never evidence of a universe definition), `?` when every chain to
+      it has a call that two or more overloads bind, a may-edge: `reached`, `reach_entries`; `own`
+      the universe names of the file's own functions it launches, `Graph.own_launches`; its third
+      line the format line, `order_line`, with universe.tsv's commit: `keep` and `table` refuse an
+      order.tsv with none, of another format or of another universe.tsv, saying to run order again,
+      `order_refused`; written nothing when universe.tsv names no commit), through a
+      temporary file renamed onto it, after moving the output
       directories of the earlier layout, `out/<rank>`, to their sources' keys with the ranks of the
       order.tsv it replaces (`migrate`, `publish`: a directory is named by its source, `out_key`, so
       no reorder moves one, and a migration stopped at any point is finished by the next `order`;
@@ -77,8 +87,18 @@ names a step writes through (`compile.tsv.new`, `order.tsv.new`, `kept.tsv.new`,
       (`write_rows`) by a copy without its old rows and with its new ones (`commit`); the
       directories and entries no row names are removed only after it (`collect`, `garbage`), and
       at the run's start, before any log is read. Every reader (`final`, the retry rule, `keep`,
-      `table`) reads a row's own directory (`out_dir`). So after any stop, every committed row
-      names an existing directory whose log is that row's: a stop before the replace leaves the
+      `table`) reads a row's own directory (`out_dir`). Each attempt compiles a read-only copy of
+      the test and the files its imports can name, the inputs hashed before and after it, and a
+      change refuses the compile (no row; the step exits 1); its directory holds its record,
+      `compile.deps` (sweep_deps.py's docstring: the bytes compiled, every file the test's
+      imports can name, the compiler's packages and files, the IR files it emitted, all by
+      digest), which `keep` and `table` take again and compare (`compiles_changed`,
+      `deps_changed`). A built file whose record they would refuse (`unverified`: none, an
+      earlier format, no toolchain, inputs or IR files that moved), and a failed one whose
+      record of this format has inputs that moved, is compiled again as a file with no rows; a
+      built one's new record compares its IR files with the old compile's (`reproduction`). So after
+      any stop, every committed row names an existing directory whose log is that row's: a stop
+      before the replace leaves the
       old rows and their directory, one after it the new rows and theirs, and the next run
       removes the other. Its SIGTERM handler only records the signal, which the step looks for
       before each file, each second of a wait or a compile, before a retry and before a commit
@@ -116,7 +136,10 @@ names a step writes through (`compile.tsv.new`, `order.tsv.new`, `kept.tsv.new`,
   safe_sweep.py keep <src-root> <state> <dest> [--lib <tree>]
       copies to <dest> every emitted per-kernel file whose one `ptx_kernel` is a specialization of a
       universe function (`universe_fn`: the kernel's name is the function's name, or starts with it
-      followed by `_`, the longest such name; or a name the compiler cut short, ending in its hash,
+      followed by `_`, the longest such name, unless a template of a function of another name,
+      `@__name`, reads more of it, by literal characters, than that name's length, `credited`, or
+      as many, a tie that credits neither, `tied`; or
+      a name the compiler cut short, ending in its hash,
       its module's name and the start of the name of the one function of all those the module's file
       defines that begins so, or the longest name of those functions followed by `_` (the compiler
       cut the name in the function's parameters); or a name a function gives its kernels, `@__name`,
@@ -126,30 +149,55 @@ names a step writes through (`compile.tsv.new`, `order.tsv.new`, `kept.tsv.new`,
       against the library's by the characters each rule reads, `explains`; a file at the library
       function's path is that module), of a built attempt's row (`built`, its host file and listed
       per-kernel files there), one file per digest (the first in compile order), and writes
-      <state>/kept.tsv (`file, source, function, kernel, sha256, arch, path`, `KEPT_COLS`: `path`
+      <state>/kept.tsv (`file, source, function, kernel, sha256, arch, path, line`, `KEPT_COLS`:
+      `line` the line of the definition keep credits it to, `def_line`: of the definitions of
+      the name in the file at the path whose templates match the kernel best (a universe
+      definition or not: a template two definitions share is no identity), else of its universe
+      definitions there, the one, else the one the file reaches at its line through must-edges
+      only, else none and a row per definition, `SAME_NAME_DEF` (`OFF_NAMED` when the one is no
+      universe definition); `path`
       the source path of the universe function keep matched, `credited`: the one a template or a cut
       name matched, the one function of the longest name when the compiled file reaches it or
       imports it, or of two or more the one the compiled file imports by that name (or imports the
       module of, whole) unless order.tsv's `reaches` says the file reaches that name at other paths
       only, else the one `reaches` says the file reaches, `kept_path`; the only place it is
-      decided), and <state>/ambiguous.tsv (`file, source, function, path, kernel, why`): for an
-      emitted kernel credited to no function, a row per universe function it may be, with the reason
+      decided), and <state>/ambiguous.tsv (`file, source, function, path, kernel, why, line`): for
+      an emitted kernel credited to no function, a row per universe definition it may be (`line`
+      universe.tsv's, `-` with function `-`), with the reason
       (`why`): two or more functions match its cut name, or their templates its name, alike
       (`ALIKE`, `ambiguous`), a function of the compiled file explains it as well under another name
-      (`LOCAL`), the file neither reaches nor imports the one function its name alone names
-      (`UNREACHED`), or the imports and the reaches name apart (`CONFLICT`) or do not decide among
-      (`UNDECIDED`) the paths of its name's functions, the kernel kept nowhere; and a row with
-      function and path `-` (`NO_MATCH`) for each emitted kernel no rule credits to a function nor
-      names two or more functions for, and that no function of the compiled file explains: a kernel
-      credited to no function; it and `table` read each row's own directory (`out_dir`) and refuse a
-      state of an earlier layout or columns (`migrated`). The two are one generation: both are
-      written to temporary names (`kept.tsv.new`, `ambiguous.tsv.new`), each with the second line
-      `# generation <id>`, the id the digest of both files' rows, then renamed onto their names,
-      kept.tsv first; `table` reads them only when both name one id (`pair_refused`), so a keep
-      stopped between the two renames leaves a pair `table` refuses, and one stopped before them
-      leaves the earlier pair; a pair with no generation (written before generations) is refused
-      too, until the keep step runs again. Only `table` reads both; the attempt step and `corpus`
-      read kept.tsv alone (its rename is atomic), skipping the `#` line.
+      (`LOCAL`) or under the very name while the file reaches that name through must-edges only
+      at none or two or more of the library's paths in the call graph (`SAME_NAME`; a reach through
+      a may-edge is no evidence that the file runs the library's) or while the file launches its
+      own function of the name too (`OWN_TOO`, order.tsv's `own`: its own `f_...` and the
+      library's are alike), the file reaches the name at the path only at a function that is no
+      universe definition and no one universe definition's template there names the kernel (a
+      template another definition shares names none) (`OFF_DEF`, an entry `:-`, `named_by`),
+      the one template that names it best is of a definition there that is no universe
+      definition (`OFF_NAMED`), the file neither reaches nor
+      imports the one function its name alone names (`UNREACHED`), the imports and the reaches name
+      apart (`CONFLICT`) or do not decide among (`UNDECIDED`) the paths of its name's functions, or
+      nothing tells apart the two or more definitions of its function's name in one file, their
+      templates alike or none (`SAME_NAME_DEF`), the
+      kernel kept nowhere; and a row with function and path `-` (`NO_MATCH`) for each emitted kernel
+      no rule credits to a function nor names two or more functions for, and that no function of the
+      compiled file explains: a kernel credited to no function; it and `table` read each row's own
+      directory (`out_dir`) and refuse a state of an earlier layout or columns (`migrated`), an
+      order.tsv `order_refused` refuses, a missing compile table, an order.tsv with no `# read`
+      line, a built file whose compile read other bytes than order.tsv's or records none
+      (`compiled_changed`) and one whose record `snapshot_changed` refuses (none, an earlier
+      format, no toolchain, a module the test imports changed while the test did not, the
+      compiler moved, IR files not the bytes recorded), naming the file: compile it again
+      (`compiles_changed`); `table` refuses too a kept row whose source has no built compile or
+      whose bytes are no IR file of its record (`deps_changed`). The two
+      are one generation: both are written to temporary names (`kept.tsv.new`, `ambiguous.tsv.new`),
+      each with the second line `# generation <id>` (and universe.tsv's commit), the id the digest
+      of both files' rows, then
+      renamed onto their names, kept.tsv first; `table` reads them only when both name one id
+      (`pair_refused`), so a keep stopped between the two renames leaves a pair `table` refuses, and
+      one stopped before them leaves the earlier pair; a pair with no generation (written before
+      generations) is refused too, until the keep step runs again. Only `table` reads both; the
+      attempt step and `corpus` read kept.tsv alone (its rename is atomic), skipping the `#` line.
   safe_sweep.py corpus <src-root> <state> <modular-commit> <nightly>
       adds to the sweep's corpus tests/sweep/<modular-commit>/ (`scripts/corpus.py add --root
       tests/sweep`, its own MANIFEST.tsv) the smallest kept file of each (library path, universe
@@ -186,93 +234,141 @@ names a step writes through (`compile.tsv.new`, `order.tsv.new`, `kept.tsv.new`,
       run's directory, which no later run reads), and a row `revision, tree, attempts, workers,
       seconds` appended to <state>/runs.tsv; with no row to attempt it starts no worker; on a
       SIGTERM it ends every worker's session and merges the rows they completed (each shard's
-      complete lines), exit 143, so the next run attempts only the rest; on an exception, or a
-      worker's failure, it publishes nothing; it ends every worker's session before the lock is
-      released; every run's directory is kept; prints each worker's exit, time and peak RSS, and
-      the count with the revision and the tree. One such job
-      runs under tools/mbuild.sh at a 24G cap with 6 workers (each holds the checker's modules,
-      3.3 to 3.4 GB at peak).
+      complete lines, cut in bytes after the last line break, `shard_text`), exit 143, so the next
+      run attempts only the rest, but not the shard of a worker it last saw ended by a failure of
+      its own (an exit status other than 0, not a signal's: a stale input among them,
+      `own_failure`), nor a missing shard, each with a line saying so; then each kept row it
+      attempted with no attempt at its digest, kernel and revision in the merged attempts.tsv
+      counted on a line of its worker's, and on a normal end with one, exit 3 (`INCOMPLETE`: a
+      missing shard or a shard short of a row; 0 only when every row it attempted has its
+      attempt); on an exception, or a worker's failure, it publishes nothing; it ends every
+      worker's session before the lock is released; every run's directory is kept; prints each
+      worker's exit, time and peak RSS, and the count with the revision and the tree. One such
+      job runs under tools/mbuild.sh at a 24G cap with 6 workers (each holds the checker's
+      modules, 3.3 to 3.4 GB at peak).
+  safe_sweep.py witness <src-root> <state> [--lib <tree>] [--limit <s>] [--wrap <command>]
+                [--max-threads <n>]
+      the witness step (scripts/sweep_witness.py, its docstring the design), on a state whose
+      compile evidence `deps_changed` accepts (as keep and table; else refused, nothing checked):
+      for each kept row whose attempt at the current revision stops at `the mode applies`, the
+      launch its test performs, read from the source (<src-root>, a library path from <tree>;
+      each file only when its bytes are the ones <state>/order.tsv's `# read` lines record), into
+      <state>/witness.tsv, the value it cannot evaluate named (`unresolved: …`); the theorems of
+      the resolved ones (`lake env lean --run scripts/SafeSweep.lean --theorems`, kept in
+      <state>/theorems/ by digest, each ending in its completion record); each checked by `lake
+      env lean` through <command> (its `{n}` the theorem's digest and a nonce, a new log path per
+      check; its last word the log the wrapper writes; tools/mbuild.sh on the box) at most <s>
+      seconds (default 600), a launch of more than <n> threads not checked (`not checked: N
+      threads, above the measured scale`); <state>/proofs.tsv, which `table` applies (`proved`
+      only by a checked theorem whose check printed its completion record, while the witness
+      reader, the kept row, its file, its sources, its witness, its import closure and the
+      closure's .olean files are the ones it was checked at, the modules built from their sources
+      before the check). It holds the writer lock.
   safe_sweep.py table <src-root> <state> <modular-commit> <nightly> <round> [--files <dir>]
       writes roadmap/kernels/sweep.tsv (`table`) from order.tsv, compile.tsv, kept.tsv,
       ambiguous.tsv (refused, nothing written, when the two are not one keep step's pair:
-      `pair_refused`) and attempts.tsv, each kept
-      file by its attempt at its digest, its kernel and the current
-      revision, after
-      hashing each kept file under <dir> (default <state>/kept): when one's bytes have another
-      digest than kept.tsv records, it names the files, writes nothing and exits 1; each
-      universe function keyed by (source path, name): a kept file is at its kept.tsv row's
-      `path` (refused, nothing written, when a row has none: `pathless`), a test file's launch of a
-      name of the function `fn_path` resolves from the file's imports under <src-root>; its
-      header names the tree the table is written at (`tree`), the files compiled in all and by
-      the last compile run (`compiled_counts`), and says what its rows count (`counts`): the
-      rows, the kept files' rows attempted at the current checker revision and the trees the
-      attempt step made those attempts at (runs.tsv, `ran_at`), by outcome, the rest, and the
-      rows its `theorem` column annotates, the theorems supplied for each digest
-      (`supplied`), read from roadmap/llvm-ir/.
+      `pair_refused`, or are of a keep step at another universe.tsv, `kept_refused`; so too when
+      universe.tsv's commit does not begin with <modular-commit>, the sweep's source, and for an
+      order.tsv `order_refused` refuses) and attempts.tsv, each kept file by its attempt at its
+      digest, its kernel and
+      the current revision, after hashing each kept file under <dir> (default <state>/kept): when
+      one's bytes have another digest than kept.tsv records, it names the files, writes nothing and
+      exits 1; each universe definition keyed by (source path, name, line), universe.tsv's rows
+      (`universe_rows`, 477 at its commit, two definitions of one name in one file two): a kept file
+      is at its kept.tsv row's `path` and `line` (refused, nothing written, when a row has no path,
+      `pathless`, or no line, `lineless`), a test file's launch of a name at the path of the
+      function `fn_path` resolves from the file's imports under <src-root>, a launch of the
+      definitions there its own functions launch (order.tsv's `reaches` entries through no wrapper,
+      by line, `launching`; of none for an entry `:-` alone), of each of them when no entry tells
+      one (its reason says so, `LAUNCH_ALIKE`, and the header counts them); sweep.tsv's columns are
+      `SWEEP_COLS`, `line` after `path`; its header names the tree the table is written at (`tree`),
+      the files compiled in all and by the last compile run (`compiled_counts`), and says what its
+      rows count (`counts`): the rows, the kept files' rows attempted at the current checker
+      revision and the trees the attempt step made those attempts at (runs.tsv, `ran_at`), by
+      outcome, the rest, and the rows its `theorem` column annotates, the theorems supplied for each
+      digest (`supplied`), read from roadmap/llvm-ir/.
   safe_sweep.py --self-test
       exits 1 unless `universe_fn`, `ambiguous`, `module_defs`, `name_templates` (a name a function
-      gives its kernels; a placeholder's string literals read whole, a placeholder giving no
-      text), `arch_of`, `retry_arch`, `amd_only`, `launch_sites`, `file_defs`,
-      `bound_names`, `def_scopes`, `order` (its launches by name, `file_launches`), `universe_rows`,
-      `fn_path`, `table` (with ambiguous.tsv's rows), `counts`, `ran_at`, `supplied`,
-      `merge_attempts`, `revision`, the call graph (`reached`, an alias in its owning scope, a
-      launch's nearest binding and an alias's target read in the alias's scope among them, a
-      struct's or trait's member read only through its type, an alias whose target is one of its
-      own parameters not followed, a launch of a function nested in the scope that binds its
-      name followed, a nested function's launches reached only through a call, a launch or a
-      mention of it, the same reading as `order`'s, `parse_reached`), `publish`,
-      `migrate`, `migrated`, `linked_out`, `compile_cmd`, `compiled_counts`, `cmd_compile` (a
-      migrated built row whose host file is missing compiled again), `statuses`, `versions` (a
-      file whose log, or a built row's host file or listed per-kernel file, is missing or empty
-      left out), the writer lock (a second step refused while a compile holds the state),
-      `cmd_attempt` (a fake worker: the shard a killed run's worker writes after a later run took
-      the lock is not merged; a SIGTERM and an exception end the workers' sessions; a SIGTERM
-      after the last wait exits 143 with the completed rows merged, a row cut by the kill not;
-      a stale kept file refused before any worker starts; the run's kept.tsv holds only the rows
-      with no attempt at their digest, kernel and revision; a rerun with every row reused starts
-      no worker), `unattempted`, `cmd_table`'s refusal of a state with
-      no ambiguous.tsv, of a pair of two generations or none and of a kept row with no path, and
-      `cmd_keep` (its ambiguous.tsv, a kernel credited by its function's `@__name`, the path of
-      the function it matched under each rule, its pair's generation, a stop between its writes
-      and between its renames; `cmd_corpus`'s refusal of the kept bytes a keep stopped before its
-      renames left under the earlier kept.tsv; a fake mojoc.sh: its child ended at the budget's
-      end and on a SIGTERM,
-      at its start, within 30 s, between two attempts and as the last one ends, its leftover process
-      ended, retries, a resume, the file compiled again first, rows replaced only at a commit, a
-      kill at each point of a commit, a SIGTERM inside the last one and inside the run record's
-      write, mojo's status, the kernels of a built attempt only) give the expected results on the
-      cases that `self_test` lists, and unless it runs at least `FLOOR` checks (a check removed or
-      skipped fails it); it prints `self-test: N checks run, M failed`. `self_test` and `FLOOR` are
-      in scripts/safe_sweep_test.py, which this flag imports and runs (as does `python3
+      gives its kernels; a placeholder's string literals read whole, a placeholder giving no text),
+      `keep_credit` (a tie with the file's own function credited only on a must-edge, never when
+      the file launches its own function of the name too), `def_line`, `order_refused`,
+      `Graph.own_launches`,
+      `arch_of`, `retry_arch`, `amd_only`, `launch_sites`, `file_defs`, `bound_names`, `def_scopes`,
+      `order` (its launches by name, `file_launches`), `universe_rows` (two definitions of one name
+      in one file two rows), `fn_path`, `table` (with ambiguous.tsv's rows), `counts`, `ran_at`,
+      `supplied`, `merge_attempts`, `revision`, the call graph (`reached`, an alias in its owning
+      scope, a launch's nearest binding and an alias's target read in the alias's scope among them,
+      a struct's or trait's member read only through its type, an alias whose target is one of its
+      own parameters not followed, a launch of a function nested in the scope that binds its name
+      followed, a nested function's launches reached only through a call, a launch or a mention of
+      it, the same reading as `order`'s, the line of the definition reached, `:-` for none of the
+      universe's and a may-edge's `?`,
+      a call through the file's alias of a parametric struct, `reach_entries`, `parse_reached`),
+      `publish`, `migrate`, `migrated`, `linked_out`,
+      `compile_cmd`, `compiled_counts`, `cmd_compile` (a migrated built row whose host file is
+      missing compiled again), `statuses`, `versions` (a file whose log, or a built row's host file
+      or listed per-kernel file, is missing or empty left out), the writer lock (a second step
+      refused while a compile holds the state), `cmd_attempt` (a fake worker: the shard a killed
+      run's worker writes after a later run took the lock is not merged; a SIGTERM and an exception
+      end the workers' sessions; a SIGTERM after the last wait exits 143 with the completed rows
+      merged, a row cut by the kill not; a SIGTERM after a worker exited reporting a stale input:
+      that worker's rows not merged, the killed worker's complete ones merged; a missing shard
+      skipped with its line, its rows counted, exit 3, and so a shard short of a row; every shard
+      complete, exit 0; a SIGTERM with a shard missing, 143; a shard cut inside a two-byte
+      character: its complete rows merged; a stale kept file refused before any worker starts; the
+      run's kept.tsv holds only the rows with no attempt at their digest, kernel and revision; a
+      rerun with every row reused starts no worker), `unattempted`, `cmd_table`'s refusal of a state
+      with no ambiguous.tsv, of a pair of two generations or none, of a kept row with no path or
+      no line, of a universe.tsv of another revision and of a kept.tsv of another universe.tsv,
+      `table`'s launches by definition, `cmd_keep` and `cmd_table`'s refusal of an order.tsv with
+      no format line or of another universe.tsv, and `cmd_keep` (a reach of a function that is no
+      universe definition, a file launching its own function of the name too, its ambiguous.tsv,
+      a kernel credited by its function's `@__name`, a template of another name reading more of
+      the name than the universe name it begins with, the
+      path of the function it matched under each rule, two definitions of one name in one file told
+      apart by their templates or a must-reach of one, else a row of each, the table's rows by line,
+      its pair's generation, a stop between its writes and between its renames; `cmd_corpus`'s
+      refusal of the kept bytes a keep stopped before its renames left under the earlier kept.tsv; a
+      fake mojoc.sh: its child ended at the budget's end and on a SIGTERM, at its start, within 30
+      s, between two attempts and as the last one ends, its leftover process ended, retries, a
+      resume, the file compiled again first, rows replaced only at a commit, a kill at each point of
+      a commit, a SIGTERM inside the last one and inside the run record's write, mojo's status, the
+      kernels of a built attempt only) give the expected results on the cases that `self_test`
+      lists, and unless it runs at least `FLOOR` checks (a check removed or skipped fails it); it
+      prints `self-test: N checks run, M failed`. `self_test` and `FLOOR` are in
+      scripts/safe_sweep_test.py, which this flag imports and runs (as does `python3
       scripts/safe_sweep_test.py`); the checks it runs are in scripts/sweep_test_keep.py,
       sweep_test_compile.py, sweep_test_order.py and sweep_test_table.py.
 
-The outcome of a (universe function, its path, file, specialization, digest) row of sweep.tsv is
-the sweep's own, one of: `importer refusal` (the importer's message), `automation failure`
-(where the automation stopped), `counterexample` (a race, an out-of-bounds access, a deadlock or a
-nontermination the checker found), and for a file with no kept specialization of that function
-`not compiled` (the round's budget ended before it, the target is not NVIDIA by the file's path
-or by the first constraint its compile log at an NVIDIA target notes (`amd_only`), the file built
-and emitted no specialization of it or one whose cut name may be of it or of another function
-of its module (`ambiguous`; the reason says the name is ambiguous, uncredited) or kernels keep
-credits to no function (the reason gives their count), it failed at
-an older target than its constraint names and its compile at that target is pending, or its
-compile timed out, was killed or left no status line: `OWN_EXIT`), `the file does not build`
-(the compile's first error line); a universe function that no compiled file specializes gets
-one row with `no test launches it` when no listed file launches it by name, else the outcome of
-those files; the row's reason says whether a listed file reaches it in the call graph and, if
-so, the most advanced status of those files (`unlaunched`: no listed file reaches it; they
-built and emitted a specialization whose name is ambiguous, uncredited (ambiguous.tsv); they
-built and emitted kernels credited to no function; they built and emitted no kernel keep could
-credit to it or leave uncredited; they did not build; they failed at an older target
-than their constraint names; they were not compiled), with the first few and their wrappers.
-The call graph orders the files and gives that reason only: no row is an outcome of a
-kept file because of it. The attempt proves nothing, so no row is `proved` (the outcome is kept
-in the vocabulary, `OUTCOMES`, for a checker that does). Its last column, `theorem`, is apart:
-the theorems a test module supplies for the row's digest (`supplied`: a spec-free theorem,
-`Kernel.Safe` or `mojo_safe`'s `n.apart`, with a witness that has the address check, bound to
-the file by the built environment), or `-`; a supplied theorem never changes the outcome, and an
-outcome never hides a theorem.
+The outcome of a (universe function, its path and line, file, specialization, digest) row of
+sweep.tsv is the sweep's own, one of: `importer refusal` (the importer's message), `automation
+failure` (where the automation stopped), `counterexample` (a race, an out-of-bounds access, a
+deadlock or a nontermination the checker found), and for a file with no kept specialization of that
+function `not compiled` (the round's budget ended before it, the target is not NVIDIA by the file's
+path or by the first constraint its compile log at an NVIDIA target notes (`amd_only`), the file
+built and emitted no specialization of it or one whose cut name may be of it or of another function
+of its module, or that keep credits to no function for another reason (ambiguous.tsv's row: the
+reason gives its why, `the file neither reaches nor imports the one function of its name` for an
+unreached one, `two or more functions match its name alike` for a tie, and the rest of keep's:
+`keep_credit`) or kernels no function explains (the reason gives their count), it failed at an older
+target than its constraint names and its compile at that target is pending, or its compile timed
+out, was killed or left no status line: `OWN_EXIT`), `the file does not build` (the compile's first
+error line); a universe function that no compiled file specializes gets one row with `no test
+launches it` when no listed file launches it by name, else the outcome of those files; the row's
+reason says whether a listed file reaches it in the call graph and, if so, the most advanced status
+of those files (`unlaunched`: no listed file reaches it; they built and emitted a specialization
+keep credits to no function, with ambiguous.tsv's whys; they built and emitted kernels credited to
+no function; they built and emitted no kernel keep could credit to it or leave uncredited; they did
+not build; they failed at an older target than their constraint names; they were not compiled), with
+the first few and their wrappers. The call graph orders the files and gives that reason only: no row
+is an outcome of a kept file because of it. The attempt proves nothing: a row is `proved` only by
+the witness step's theorem, checked by Lean at the row's revision while its file, the sources its
+witness was read from, the witness and the theorem's import closure are at the digests proofs.tsv
+records (scripts/sweep_witness.py). Its last column, `theorem`,
+is apart: the theorems a test module supplies for the row's digest (`supplied`: a spec-free theorem,
+`Kernel.Safe` or `mojo_safe`'s `n.apart`, with a witness that has the address check, bound to the
+file by the built environment), or `-`; a supplied theorem never changes the outcome, and an outcome
+never hides a theorem.
 """
 import collections
 import contextlib
@@ -297,17 +393,23 @@ import urllib.parse
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import kernel_universe  # noqa: E402  (read only: its launch scanner)
 from sweep_graph import *  # noqa: E402,F403  (the launch reading and the call graph)
+# keep's crediting rules (`universe_rows`, `fn_path`, `universe_fn`, `credited`, `keep_credit`,
+# `ambiguous`, `name_templates`, `module_defs` and the rest that the docstring cites) are in
+# sweep_credit.py; every name of it is read here as this module's
+from sweep_credit import *  # noqa: E402,F403  (keep's crediting rules)
+import sweep_witness  # noqa: E402  (the witness step, its theorems and proofs.tsv)
+# the state's files and a compile's command, process and log; every name of each is read here
+# as this module's
+from sweep_files import *  # noqa: E402,F403  (the state's files)
+from sweep_proc import *  # noqa: E402,F403  (a compile's target, command, process and log)
+from sweep_deps import *  # noqa: E402,F403  (a compile's record and its checks)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 UNIVERSE = ROOT / 'roadmap' / 'kernels' / 'universe.tsv'
 SWEEP = ROOT / 'roadmap' / 'kernels' / 'sweep.tsv'
 DIRS = ['max/kernels/test/gpu', 'max/examples']
-KERNEL = re.compile(r'^define [^@]*ptx_kernel [^@]*@([\w.$-]+)\(', re.M)
 MIN_AVAIL_GB = 400
 MAX_BUSY = 75.0
-COMPILE_COLS = ['path', 'arch', 'exit', 'seconds', 'peak_rss_kb', 'avail_gb', 'busy_pct', 'kernels',
-                'when', 'built', 'dir']
-STATUS = re.compile(r'^mojoc\.sh: mojo exit (\d+)', re.M)
 OWN_EXIT = {'124': 'the compile timed out (exit 124, mojoc.sh\'s 900 s timeout)',
             '137': 'the compile was killed (exit 137, as at the memory cap)',
             '-': 'no status line (the compile log has no `mojoc.sh: mojo exit` line)'}
@@ -315,709 +417,18 @@ OUTCOMES = ['proved', 'importer refusal', 'automation failure', 'counterexample'
             'no test launches it', 'the file does not build']
 
 
-def universe_rows(text: str) -> list[tuple[str, str]]:
-    """The functions of universe.tsv's text, each keyed by (source path, name) (its `path` and
-    `name` columns, comment lines skipped), in the file's order, without repetition: two functions
-    of one name in two files are two rows."""
-    out = []
-    for line in text.split('\n'):
-        cols = line.split('\t')
-        if line.startswith('#') or len(cols) < 5 or cols[0] == 'name':
-            continue
-        if (cols[2], cols[0]) not in out:
-            out.append((cols[2], cols[0]))
-    return out
-
-
-IMPORT = re.compile(r'^\s*from\s+([\w.]+)\s+import\s+(\([^)]*\)|[^\n]*)'
-                    r'|^\s*import\s+([\w.]+)', re.M)
-
-
-def imports(text: str) -> list[tuple[str, set[str] | None]]:
-    """The modules a Mojo file imports, outside comments and strings: (module, the names `from
-    module import ...` brings, `as` renamings by their original name, `*` kept) for a `from`
-    import, (module, None) for `import module`."""
-    out = []
-    for m in IMPORT.finditer(kernel_universe.mojo_code(text)):
-        if m.group(3):
-            out.append((m.group(3), None))
-            continue
-        names = {w.split()[0] for w in re.sub(r'[()]', ' ', m.group(2)).split(',') if w.split()}
-        out.append((m.group(1), names))
-    return out
-
-
-def module_matches(path: str, module: str) -> bool:
-    """Whether the Mojo file at `path` is the module `module` (`a.b.c`): the path, without
-    `.mojo` and a final `/__init__`, ends with `/a/b/c` or is `a/b/c`."""
-    stem = re.sub(r'(/__init__)?\.mojo$', '', path)
-    tail = module.replace('.', '/')
-    return stem == tail or stem.endswith('/' + tail)
-
-
-def fn_path(name: str, text: str, paths: list[str]) -> str | None:
-    """The universe function of name `name` that a Mojo file with text `text` refers to, given the
-    source paths of the universe's functions of that name (`paths`): the one path when there is
-    one, else the one path among them of a module the file imports `name` from (or imports whole),
-    else None (the file's imports do not say which)."""
-    if len(paths) == 1:
-        return paths[0]
-    hit = imported(name, text, paths)
-    return hit.pop() if len(hit) == 1 else None
-
-
-def imported(name: str, text: str, paths: list[str]) -> set[str]:
-    """The paths of `paths` whose module a Mojo file with text `text` imports `name` from (`from
-    m import name`, or `*`) or imports whole (`import m`), by `imports`."""
-    return {p for p in paths for mod, ns in imports(text)
-            if module_matches(p, mod) and (ns is None or name in ns or '*' in ns)}
-
-
 def revision(root: pathlib.Path, script: str = 'scripts/SafeSweep.lean') -> str:
     """The checker revision the attempt runs at: the first 16 hexadecimal digits of the SHA-256
     digest of the lines `path<TAB>sha256(file)` (sorted by path, each ending in a line break) of
-    `script`, of every repository module it imports, transitively (`import A.B` is the file
-    `A/B.lean` under `root` when it exists: the importer, the block checker and the spec-free
-    mode, with everything they import), and of `lean-toolchain` and `lake-manifest.json` (the
+    `script`, of every repository module it imports, transitively (`sweep_witness.imports`:
+    `import A.B` at a line's start, or inside a string literal, as the header of the theorem files
+    the script writes, which import modules the script itself does not; the file `A/B.lean` under
+    `root` when it exists: the importer, the block checker, the spec-free mode and the witness's
+    memory, with everything they import), and of `lean-toolchain` and `lake-manifest.json` (the
     Lean release and the dependencies' commits). A digest of the sources, not a commit: a change
     to any of those files, committed or not, is a new revision."""
-    todo, seen = [script], set()
-    while todo:
-        f = todo.pop()
-        if f in seen:
-            continue
-        seen.add(f)
-        for m in re.finditer(r'^import\s+([\w.]+)', (root / f).read_text(), re.M):
-            g = m.group(1).replace('.', '/') + '.lean'
-            if (root / g).is_file():
-                todo.append(g)
-    seen |= {f for f in ('lean-toolchain', 'lake-manifest.json') if (root / f).is_file()}
-    lines = ''.join(f'{f}\t{hashlib.sha256((root / f).read_bytes()).hexdigest()}\n'
-                    for f in sorted(seen))
-    return hashlib.sha256(lines.encode()).hexdigest()[:16]
-
-
-CUT = re.compile(r'^(\w+?)(?:6A)+\w*?_[0-9a-f]{16}$')
-
-
-def module_keys(path: str) -> set[str]:
-    """The names a kernel name may begin with for the module of the Mojo file at `path`: each
-    tail of its path's components (without `.mojo` and a final `/__init__`) joined by `_`
-    (`max/kernels/src/nn/moe.mojo` gives `moe`, `nn_moe`, `src_nn_moe`, ...)."""
-    parts = re.sub(r'(/__init__)?\.mojo$', '', path).split('/')
-    return {'_'.join(parts[i:]) for i in range(len(parts))}
-
-
-def universe_fn(kernel: str, fns: list[tuple[str, str]],
-                defs: dict[str, set[str]] | None = None, names: dict | None = None) -> str | None:
-    """The universe function kernel `kernel` specializes, of the functions `fns` ((source path,
-    name), `universe_rows`): the longest name `n` with `kernel == n` or `kernel` starting with
-    `n + '_'` (kernel_universe.proved_functions' rule); else, for a name the compiler cut short
-    (`CUT`: it ends in `_` and 16 hexadecimal digits, the hash the compiler puts after a cut, and
-    has a `6A` run, the first of the parameter codes after the cut; its text before its first
-    `6A` run: a module's name (`module_keys`), `_`, then the start of a function's name, at least
-    one character, or a function's name and `_`, the cut in its parameters), the functions of the
-    universe's modules whose path gives that module name and whose name begins with that start, or
-    the longest of their names that, followed by `_`, begins it, of all the functions each module's
-    file defines (`defs`: source path -> `local_defs` of its file, `module_defs`; a module with no
-    entry gives none), launched or not: that function when it is the only one and a universe
-    function, else None. So a cut name two functions of its module begin with maps to none. Else,
-    for a name a function gives its kernels (`named_candidates`, the templates of its `@__name`
-    decorator, `names`: source path -> `name_templates` of its file, `module_defs`), the one
-    function of the universe's modules whose template matches it with the most literal
-    characters, when that is a universe function; else None. The name of `credited`'s
-    functions."""
-    got = credited(kernel, fns, defs, names)
-    return got[0][1] if got else None
-
-
-def credited(kernel: str, fns: list[tuple[str, str]], defs: dict[str, set[str]] | None = None,
-             names: dict | None = None) -> list[tuple[str, str]]:
-    """The universe functions (source path, name) `universe_fn`'s rules credit kernel `kernel`
-    to, sorted: by the first rule, every function of `fns` of the longest name it gives (one per
-    module of the universe that defines a function of that name); by the cut and the `@__name`
-    rules, the one function the rule matched, with the path of the module it matched in; else
-    none."""
-    hit = [n for _, n in fns if kernel == n or kernel.startswith(n + '_')]
-    if hit:
-        top = max(hit, key=len)
-        return sorted({f for f in fns if f[1] == top})
-    for got in (cut_candidates(kernel, fns, defs), named_candidates(kernel, names)):
-        if got:
-            return sorted(got) if len(got) == 1 and next(iter(got)) in set(fns) else []
-    return []
-
-
-def kept_path(pairs: list[tuple[str, str]], text: str, reached: set[str]) -> tuple[str | None, str]:
-    """The path keep records for a kept file (kept.tsv's `path`) from the library functions
-    `credited` gives its kernel (`pairs`, one name), and '', or None and why there is none:
-    the path of the one function; of two or more, the one path among theirs that the compiled
-    test file (its text `text`) imports the name from (`fn_path`, a module imported whole among
-    them) when the file reaches the name at that path in the call graph or at none of theirs
-    (`reached`, order.tsv's `reaches` of the file for that name), else none (`CONFLICT`: the
-    imports' one path and reaches of the name at other paths only are conflicting evidence);
-    when the imports say none, the one path among theirs that the file reaches the name at,
-    else none (`UNDECIDED`). With none, the kernel is credited to none (keep lists it in
-    ambiguous.tsv, a row per function, with that reason)."""
-    ps = [p for p, _ in pairs]
-    if not ps:
-        return None, UNDECIDED
-    hit = set(ps) & reached
-    if len(ps) == 1:
-        return ps[0], ''
-    if (p := fn_path(pairs[0][1], text, ps)) is not None:
-        return (p, '') if p in hit or not hit else (None, CONFLICT)
-    return (hit.pop(), '') if len(hit) == 1 else (None, UNDECIDED)
-
-
-# ambiguous.tsv's `why`: the reason keep credits a kernel to none of its rows' functions
-ALIKE = 'two or more functions match its name alike'
-LOCAL = 'a function of the compiled file matches its name as well'
-NO_MATCH = 'no function matches its name'
-UNREACHED = 'the file neither reaches nor imports the one function of its name'
-CONFLICT = 'the imports name one path and the reaches others'
-UNDECIDED = 'neither the imports nor the reaches decide among the paths'
-
-
-def explains(kern: str, n: str, templates: list[tuple[int, re.Pattern]],
-             keys: set[str] = frozenset()) -> int:
-    """How much of a kernel's name `kern` the function named `n` explains, by `universe_fn`'s
-    rules, given its `@__name` templates `templates` (`name_templates`' entry of it) and the
-    module names of its file `keys` (`module_keys`): the count of the name's characters the rule
-    reads literally, the most of `len(n)` when `kern` is `n` or begins with `n + '_'`, the
-    literal characters of a template that matches `kern` whole, and for a name the compiler cut
-    short (`CUT`) whose text before the cut is a name of `keys`, `_`, then a start of `n` or `n`
-    and `_` (`cut_candidates`' rule), the length of that text; 0 when no rule reads it so."""
-    head = m.group(1) if (m := CUT.match(kern)) else ''
-    cut = [len(head) for k in keys if head.startswith(k + '_') and len(head) > len(k) + 1
-           and (n.startswith(head[len(k) + 1:]) or head[len(k) + 1:].startswith(n + '_'))]
-    return max([len(n)] * (kern == n or kern.startswith(n + '_'))
-               + [k for k, r in templates if r.fullmatch(kern)] + cut, default=0)
-
-
-def keep_credit(kern: str, here: str, text: str, mine: set[str], named: dict,
-                fns: list[tuple[str, str]], defs: dict, names: dict,
-                reach: dict) -> tuple[str | None, str | None, list[tuple[str, ...]]]:
-    """What keep makes of a kernel `kern` emitted by the compiled file at `here` (its text
-    `text`, its functions `mine`, `local_defs`, and their templates `named`,
-    `name_templates`): (function, path, []) for a kernel credited to a library function, else
-    (None, None, ambiguous.tsv's rows (function, path, why)). The library's candidates are
-    `credited`'s (over `fns`, `defs`, `names`), else `ambiguous`'s; a file at a candidate's path
-    is that module (its functions are the library's), else the file's own function that
-    explains the name best (`explains`, with the file's module names) is weighed against the
-    candidates (`explains`, each with its template and its module's names) before any credit:
-    when it explains more of the name, or as much and is of a candidate's name (the file
-    defines the very name, and its definition is the one it refers to), the kernel is the
-    file's own: no credit and no row (`foo_local_...` of the file's `foo_local`, never library
-    `foo`'s); as much under another name, a row per candidate (`LOCAL`: the two explain it
-    alike, and the name does not say which). Else `ambiguous`'s candidates give a row each
-    (`ALIKE`), and with no candidate, a row `-` (`NO_MATCH`) when no function of the file's
-    explains the name. A name credited to the library by its name alone (`universe_fn`'s first
-    rule: the name reads no module, and a function of that name outside the universe's modules
-    or the file gives it too) to one function needs evidence that the file runs that one: the
-    file reaches the name at its path (`reach[here, name]`: order.tsv's `reaches`, (source,
-    name) -> paths) or imports it from there (`imported`), else a row (`UNREACHED`); a cut name
-    reads its module and a template its function's own text, the path's evidence. A name
-    credited to the library takes its path from `kept_path` (with the file's reaches of the
-    name), else a row per function with `kept_path`'s reason."""
-    pairs = credited(kern, fns, defs, names)
-    cand = pairs or ambiguous(kern, fns, defs, names)
-    if here in {p for p, _ in cand}:
-        return (cand[0][1], here, []) if pairs else (None, None, [(n, p, ALIKE) for p, n in cand])
-    lib = max((explains(kern, n, (names or {}).get(p, {}).get(n, []), module_keys(p))
-               for p, n in cand), default=0)
-    best = {n: explains(kern, n, named.get(n, []), module_keys(here))
-            for n in set(mine) | set(named)}
-    top = max(best.values(), default=0)
-    if top > lib or (top and top == lib and any(best.get(n) == top for _, n in cand)):
-        return None, None, []
-    if top and top == lib:
-        return None, None, [(n, p, LOCAL) for p, n in cand]
-    if not pairs:
-        return None, None, [(n, p, ALIKE) for p, n in cand] or [('-', '-', NO_MATCH)]
-    fn, reached = pairs[0][1], reach.get((here, pairs[0][1]), set())
-    if len(pairs) == 1 and (kern == fn or kern.startswith(fn + '_')) and not (
-            pairs[0][0] in reached or imported(fn, text, [pairs[0][0]])):
-        return None, None, [(fn, pairs[0][0], UNREACHED)]
-    path, why = kept_path(pairs, text, reached)
-    if path is None:
-        return None, None, [(n, p, why) for p, n in pairs]
-    return fn, path, []
-
-
-def cut_candidates(kernel: str, fns: list[tuple[str, str]],
-                   defs: dict[str, set[str]] | None = None) -> set[tuple[str, str]]:
-    """The functions (source path, name) a name the compiler cut short (`CUT`) can be, by
-    `universe_fn`'s rule: of the universe's modules (`fns`' paths), those of the functions each
-    module's file defines (`defs`) whose path gives the name's module and whose name begins with
-    the rest of its text before its first `6A` run, and the longest of their names that, followed
-    by `_`, begins that rest (a cut in the function's parameters, as `top_k_gpu_SIMD`); empty for
-    a name not cut."""
-    m = CUT.match(kernel)
-    head = m.group(1) if m else ''
-    out = set()
-    for p in {p for p, _ in fns}:
-        for k in module_keys(p):
-            if head.startswith(k + '_') and len(head) > len(k) + 1:
-                rest, ns = head[len(k) + 1:], (defs or {}).get(p, set())
-                out |= {(p, n) for n in ns if n.startswith(rest)}
-                after = [n for n in ns if rest.startswith(n + '_')]
-                out |= {(p, n) for n in after if len(n) == max(map(len, after))}
-    return out
-
-
-def ambiguous(kernel: str, fns: list[tuple[str, str]], defs: dict[str, set[str]] | None = None,
-              names: dict | None = None) -> list[tuple[str, str]]:
-    """The universe functions a kernel's name may specialize though `universe_fn` credits none:
-    for a name no universe function's name begins (`universe_fn`'s first rule) and that the
-    compiler cut short, when two or more functions of its module begin with its cut part
-    (`cut_candidates`), or that two or more functions' `@__name` templates match with the most
-    literal characters (`named_candidates`), those of them in `fns`, sorted; else none."""
-    if any(kernel == n or kernel.startswith(n + '_') for _, n in fns):
-        return []
-    for got in (cut_candidates(kernel, fns, defs), named_candidates(kernel, names)):
-        if got:
-            return sorted(got & set(fns)) if len(got) > 1 else []
-    return []
-
-
-NAMED = re.compile(r'@__name\(')
-DEF_AT = re.compile(r'^(\s*)(?:def|fn)\s+([A-Za-z_]\w*)\s*[\[(]')
-
-
-def decorator_lines(code: list[str], depth: list[int], i: int) -> list[int]:
-    """The lines of the decorators of the `def` or `fn` at line `i` of `mojo_code`'s lines `code`
-    (`depth` their `line_depths`): from line `i` up, each line at the `def`'s indent that begins
-    with `@`, with the lines after it that continue it (inside its brackets, depth above 0, a
-    comment-only or blank line among them: only the closing bracket ends a decorator), up to the
-    first other line outside brackets (a blank or comment-only line, a line that is no
-    decorator, a line of another function's body at any indent, a nested `def` of it
-    included)."""
-    out, held, j = [], [], i
-    at = len(code[i]) - len(code[i].lstrip())
-    while j > 0:
-        j -= 1
-        if depth[j]:
-            held.append(j)
-        elif code[j].strip().startswith('@') and len(code[j]) - len(code[j].lstrip()) == at:
-            out += held + [j]
-            held = []
-        else:
-            break
-    return sorted(out)
-
-
-def literal_end(text: str, i: int, t: bool) -> tuple[int, list[str]] | None:
-    """The offset after the string literal whose opening quote (`"` or `'`) is at offset `i` of
-    `text`, and its pieces (its text as written, split at its placeholders when it is a t-string,
-    `t`); None when it is triple-quoted or not closed on its line. A backslash escapes the next
-    character; in a t-string each `{` opens a placeholder (`placeholder_end`)."""
-    q = text[i]
-    if text.startswith(q * 3, i):
-        return None
-    j, pieces, cur = i + 1, [], ''
-    while j is not None and j < len(text) and text[j] not in (q, '\n'):
-        if text[j] == '\\':
-            cur, j = cur + text[j:j + 2], j + 2
-        elif t and text[j] == '{':
-            pieces, cur, j = pieces + [cur], '', placeholder_end(text, j + 1)
-        else:
-            cur, j = cur + text[j], j + 1
-    return (j + 1, pieces + [cur]) if j is not None and text[j:j + 1] == q else None
-
-
-def placeholder_end(text: str, j: int) -> int | None:
-    """The offset after the `}` that closes the t-string placeholder whose text begins at offset
-    `j` of `text` (the `}` at its bracket depth: `(`, `[` and `{` open, `)`, `]` and `}` close),
-    the string literals in it (`{"_gated" if gated else ""}`, a `t` right before a quote a
-    t-string's prefix) read whole (`literal_end`), so their quotes and brackets are not the
-    placeholder's; None when it is not closed."""
-    depth = 1
-    while j is not None and j < len(text):
-        if text[j] in '"\'':
-            t = text[j - 1] == 't' and not re.match(r'\w', text[j - 2:j - 1])
-            j = (literal_end(text, j, t) or (None,))[0]
-            continue
-        depth += (text[j] in '([{') - (text[j] in ')]}')
-        j += 1
-        if not depth:
-            return j
-    return None
-
-
-def name_strings(text: str, i: int) -> list[list[str]] | None:
-    """The string literals of the `@__name(` argument that begins at offset `i` of `text` (right
-    after its bracket), each its pieces (`literal_end`: `"…"`, `'…'`, `t"…"` or `t'…'`), when the
-    argument is one string literal or two or more side by side, with spaces, line breaks and `#`
-    comments before, between and after them, a comma after the last allowed, then `)`; None for
-    any other argument (`StaticString(config.get_kernel_name())`, a `+` of strings)."""
-    out = []
-
-    def blank(i: int) -> int:
-        while i < len(text) and (text[i].isspace() or text[i] == '#'):
-            i = i + 1 if text[i] != '#' else text.find('\n', i) + 1 or len(text)
-        return i
-    while True:
-        i = blank(i)
-        t = text[i:i + 1] == 't' and text[i + 1:i + 2] in ('"', "'")
-        if text[i + t:i + t + 1] not in ('"', "'"):
-            break
-        if (got := literal_end(text, i + t, t)) is None:
-            return None
-        i, pieces = got
-        out.append(pieces)
-    if out and text.startswith(',', i):
-        i = blank(i + 1)
-    return out if out and text.startswith(')', i) else None
-
-
-def template(parts: list[list[str]]) -> tuple[int, re.Pattern]:
-    """The count of literal characters and the pattern of the names the compiler emits for the
-    `@__name` string that is the concatenation of the string literals `parts` (each its pieces,
-    `name_strings`): the literal text, each placeholder any text, none included (a placeholder
-    `{"_gated" if gated else ""}` may give none), then `_` and 8 hexadecimal digits (the
-    compiler's hash)."""
-    pat, n = '', 0
-    for pieces in parts:
-        for k, piece in enumerate(pieces):
-            pat += ('.*' if k else '') + re.escape(piece)
-            n += len(piece)
-    return n, re.compile(pat + '_[0-9a-f]{8}')
-
-
-def name_templates(text: str) -> dict[str, list[tuple[int, re.Pattern]]]:
-    """The kernel names each function a Mojo file defines gives itself by an `@__name("...")` or
-    `@__name(t"...")` decorator (one string, or two or more string literals side by side, on one
-    line or more, comment-only or blank lines between them allowed, which Mojo reads as their
-    concatenation, as in `@__name(t"a_{x}" t"_b")`; a comma after it allowed; a placeholder's
-    own string literals read whole; another argument gives none: `name_strings`) on its
-    decorator lines (`decorator_lines`), its `@__name(` matched where it is in the code
-    (`mojo_code`: never in a comment or a string) and its argument read from the text at the
-    same offset: name -> for each template, its count of literal characters and the pattern of
-    the names the compiler emits for it (`template`)."""
-    raw, code = text.split('\n'), kernel_universe.mojo_code(text).split('\n')
-    depth = line_depths(text)
-    out: dict[str, list[tuple[int, re.Pattern]]] = {}
-    for i, line in enumerate(code):
-        if not (m := DEF_AT.match(line)):
-            continue
-        lines = decorator_lines(code, depth, i)
-        text_at = '\n'.join(raw[k] for k in lines)
-        for d in NAMED.finditer('\n'.join(code[k] for k in lines)):
-            if (parts := name_strings(text_at, d.end())) is not None:
-                out.setdefault(m.group(2), []).append(template(parts))
-    return out
-
-
-def named_candidates(kernel: str, names: dict | None) -> set[tuple[str, str]]:
-    """The functions (source path, name) whose `@__name` templates (`names`: source path ->
-    `name_templates` of its file) match `kernel` whole with the most literal characters, the
-    most specific (`histsel_topk_bounded_{d}` over `histsel_topk_{d}` for
-    `histsel_topk_bounded_bfloat16_8bdc0d63`); empty when none matches."""
-    hits = [(k, (p, n)) for p, ts in (names or {}).items() for n, rs in ts.items()
-            for k, r in rs if r.fullmatch(kernel)]
-    top = max((k for k, _ in hits), default=None)
-    return {f for k, f in hits if k == top}
-
-
-def module_defs(src_root: pathlib.Path | None, lib: pathlib.Path | None,
-                paths: set[str], read=local_defs) -> dict:
-    """The names each module at `paths` (the universe's source paths) defines (`local_defs` of
-    its file; or `read` of it, `name_templates`): a path under `LIB` read from `lib` when given,
-    else every path from `src_root`; a path with no file there has no entry."""
-    out = {}
-    for p in sorted(paths):
-        base = lib if lib and p.startswith(LIB + '/') else src_root
-        if base and (base / p).is_file():
-            out[p] = read((base / p).read_text(errors='replace'))
-    return out
-
-
-ARCH_RULES = [
-    (re.compile(r'amd|mi300|mi355|rdna|cdna|apple|metal|hip_', re.I), None),
-    (re.compile(r'sm100|sm_100|blackwell|b200|tcgen05|umma|sm120|gb10|rtx5090', re.I), 'sm_100a'),
-    (re.compile(r'sm90|sm_90|hopper|h100|wgmma|tma|cluster|multistage', re.I), 'sm_90a'),
-]
-
-
-def arch_of(path: str) -> str | None:
-    """The target a test file is compiled for, from its path: None (not compiled: an AMD or Apple
-    test) for a path naming those targets, `sm_100a` for one naming Blackwell, `sm_90a` for one
-    naming Hopper, its TMA or clusters, or the multistage GEMM (as the corpus's rows were),
-    `sm_80` otherwise."""
-    for pat, arch in ARCH_RULES:
-        if pat.search(path):
-            return arch
-    return 'sm_80'
-
-
-CONSTRAINT = re.compile(r'note: constraint failed: ([^\n]*)')
-INTRINSIC = re.compile(r'Cannot select: intrinsic %llvm\.nvvm\.([\w.]+)')
-# The lowest target whose PTX ISA 9.5 Target ISA Notes admit the instruction of an NVVM intrinsic
-# the backend cannot select, by the start of the intrinsic's name (the dot after it included)
-INTRINSIC_TARGET = [
-    # fence.proxy.tensormap::generic.{acquire,release}: section 9.7.15.4 (membar / fence), Target
-    # ISA Notes: the .to_proxykind::from_proxykind qualifier, and the .acquire and .release
-    # qualifiers of fence, require sm_90 or higher
-    ('fence.proxy.tensormap_generic.', 'sm_90a'),
-    # mbarrier.arrive.expect_tx: section 9.7.15.16.16 (mbarrier.arrive), Target ISA Notes: the
-    # qualifier .expect_tx requires sm_90 or higher
-    ('mbarrier.arrive.expect.tx.', 'sm_90a')]
-TARGET_NAME = re.compile(r'\bsm[ _]?(\d{2,3})|\b(blackwell)\b|\b(hopper)\b|(cluster launch)', re.I)
-
-
-def retry_arch(log: str, arch: str) -> str | None:
-    """The next target of a compile that failed at `arch`, read from its log: the
-    first `note: constraint failed:` text of `log` (the constraint the first error's note chain
-    ends at), the targets it names (`TARGET_NAME`: `SM<n>`, `SM <n>`, `sm_<n>` as the number
-    `n`, Blackwell as 100, Hopper and a cluster launch, which NVIDIA targets support from SM90
-    on, as 90), the smallest of those numbers above `arch`'s: `sm_100a` for 100 or more, else
-    `sm_90a`; None when the log has no such note, the note names no newer NVIDIA target (an AMD
-    or Apple constraint, a build flag), or that target is `arch`. A log with no such note: the
-    target `INTRINSIC_TARGET` gives the first intrinsic of its `Cannot select: intrinsic` lines
-    when that is newer than `arch` (a retry there, not a prediction that the file builds), else
-    None (an intrinsic the table does not name gives no retry)."""
-    m = CONSTRAINT.search(log)
-    have = int(re.sub(r'\D', '', arch))
-    if not m:
-        i = INTRINSIC.search(log)
-        to = next((t for p, t in INTRINSIC_TARGET if i and i.group(1).startswith(p)), None)
-        return to if to and int(re.sub(r'\D', '', to)) > have else None
-    named = [int(t.group(1)) if t.group(1) else 100 if t.group(2) else 90
-             for t in TARGET_NAME.finditer(m.group(1))]
-    newer = [n for n in named if n > have]
-    if not newer:
-        return None
-    to = 'sm_100a' if min(newer) >= 100 else 'sm_90a'
-    return None if to == arch else to
-
-
-AMD_NAME = re.compile(r'\b(?:amd(?:gpu)?|cdna\d*|rdna\d*|mi\d{3}x?|apple|metal)\b', re.I)
-NVIDIA_NAME = re.compile(r'\b(?:nvidia|cuda|ptx)\b', re.I)
-
-
-def amd_only(log: str) -> str | None:
-    """The constraint by which a file compiled for an NVIDIA target is an AMD or Apple test,
-    read from its compile log `log`: the first `note: constraint failed:` text of `log` (the
-    one `retry_arch` reads) when it names an AMD or Apple target (`AMD_NAME`: AMD, AMDGPU,
-    CDNA, RDNA, an MI<n> part, Apple, Metal, in any case) and no NVIDIA one (`TARGET_NAME`, or
-    `NVIDIA_NAME`: NVIDIA, CUDA, PTX); else None (no such note, or a note that names no AMD or
-    Apple target or also an NVIDIA one). A path that names those targets is not compiled at all
-    (`arch_of`); this is the same test for the files whose path does not say so."""
-    m = CONSTRAINT.search(log)
-    if not m or not AMD_NAME.search(m.group(1)):
-        return None
-    return None if TARGET_NAME.search(m.group(1)) or NVIDIA_NAME.search(m.group(1)) else \
-        m.group(1).strip()
-
-
-def read_tsv_text(text: str) -> list[dict]:
-    """The rows of a TSV text with a header line, as dicts, lines starting with `#` skipped."""
-    lines = text.split('\n')
-    head = lines[0].split('\t')
-    return [dict(zip(head, l.split('\t'))) for l in lines[1:] if l and not l.startswith('#')]
-
-
-def read_tsv(path: pathlib.Path) -> list[dict]:
-    """The rows of a TSV file with a header line (`read_tsv_text`); [] if the file is missing."""
-    return read_tsv_text(path.read_text()) if path.exists() else []
-
-
-def linked_out(state: pathlib.Path) -> str | None:
-    """The refusal of the steps that write `<state>/out` (order, compile) when it is a symbolic
-    link: a copy of a state that links its `out` shares it with the state it was copied from, so
-    their moves and compiles would change that state's outputs; None when `out` is no link."""
-    o = state / 'out'
-    if o.is_symlink():
-        return (f'{o} is a link to {o.resolve()}: the outputs of another state; replace it with a '
-                'copy of that directory first')
-    return None
-
-
-LOCK = 'writer.lock'
-
-
-def hold(state: pathlib.Path, step: str) -> int | None:
-    """Takes <state>'s writer lock: an exclusive `fcntl.flock` on <state>/writer.lock (made when
-    missing, never removed), not waiting. Returns the lock's descriptor, the lock held until it is
-    closed (by the caller, or the process's exit; the descriptor is not inherited by a child,
-    `os.open`'s default), or None, printing that another step holds it, when one does: a lock
-    of another descriptor, of this process or another, until that one is closed."""
-    fd = os.open(state / LOCK, os.O_RDWR | os.O_CREAT, 0o644)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(fd)
-        print(f'{step}: {state / LOCK} is held by another step on this state (one writer at a '
-              'time); nothing done')
-        return None
-    return fd
-
-
-def one_writer(step: str, make: bool = False):
-    """The decorator of the steps that write <state> (order, compile, statuses, versions, keep,
-    attempt) or read it whole (table, corpus): the step's argument `state` is bound first, then
-    the step runs holding its writer lock (`hold`; with `make`, <state> made first), taken before
-    the step reads, writes or removes anything of the state and released when the step returns
-    or raises. When another step holds the lock it returns 1 having done nothing else."""
-    def wrap(f):
-        @functools.wraps(f)
-        def run(*a, **kw):
-            state = pathlib.Path(inspect.signature(f).bind(*a, **kw).arguments['state'])
-            if make:
-                state.mkdir(parents=True, exist_ok=True)
-            fd = hold(state, step)
-            if fd is None:
-                return 1
-            try:
-                return f(*a, **kw)
-            finally:
-                os.close(fd)
-        return run
-    return wrap
-
-
-def out_key(path: str) -> str:
-    """The name of a test file's compile output directory under `<state>/out`: its path (relative
-    to <src-root>) quoted (`urllib.parse.quote(path, safe='')`, `/` as `%2F`), a name of that path
-    alone (no other path has it, and no rank, a name of digits only, is one), so a new order moves
-    no output directory."""
-    return urllib.parse.quote(path, safe='')
-
-
-def rank_dirs(out: pathlib.Path) -> list[str]:
-    """The output directories under `out` named by a rank (digits only): those of the layout of an
-    earlier version of the sweep, `out/<rank>`, which `migrate` moves."""
-    return sorted(d.name for d in out.iterdir() if d.name.isdigit()) if out.is_dir() else []
-
-
-def migrate(out: pathlib.Path, ranks: dict[str, str]) -> int | None:
-    """Moves each output directory `out/<rank>` of the earlier layout to `out/<out_key(path)>`,
-    `path` the one at that rank in `ranks` (path -> rank: the order.tsv those directories were
-    written under, which the caller does not replace before this returns), one rename each, so a
-    migration stopped at any point is finished by running it again with the same `ranks`.
-    Returns the number moved; None, moving nothing, when a rank directory is no rank of `ranks`
-    or a path's key directory exists beside its rank directory."""
-    path_of = {r: p for p, r in ranks.items()}
-    left = rank_dirs(out)
-    if any(r not in path_of or (out / out_key(path_of[r])).exists() for r in left):
-        return None
-    for r in left:
-        (out / r).rename(out / out_key(path_of[r]))
-    return len(left)
-
-
-def migrated(state: pathlib.Path, step: str) -> str | None:
-    """The refusal of the steps that read the output directories (keep, table) when `<state>/out`
-    still has the earlier layout (`rank_dirs`): `order` or `compile` migrates it first."""
-    left = rank_dirs(state / 'out')
-    if left:
-        return (f'{step}: {len(left)} output directories under {state / "out"} are named by rank '
-                '(an earlier layout); run `safe_sweep.py order` first, which moves them')
-    return unstatused(state, step)
-
-
-def unstatused(state: pathlib.Path, step: str) -> str | None:
-    """The refusal of the steps that read compile.tsv (compile, keep, table) when its header is not
-    `COMPILE_COLS`: a compile.tsv with no `dir` (`COMPILE_COLS[:-1]`, each file's outputs in
-    `out/<key>` itself, a layout `versions` moves), or of the earliest columns, with no `built`
-    either (whose exit says whether mojo emitted the host file), which `statuses` rewrites first;
-    None for no compile.tsv or the current header."""
-    f = state / 'compile.tsv'
-    head = f.read_text().split('\n', 1)[0].split('\t') if f.exists() else COMPILE_COLS
-    if head == COMPILE_COLS[:-1]:
-        return (f'{step}: {f} has no `dir` column (the outputs in out/<key> itself); run '
-                '`safe_sweep.py versions` first')
-    if head != COMPILE_COLS:
-        return (f'{step}: {f} has the earlier columns (no `built`); run `safe_sweep.py statuses` '
-                'first')
-    return None
-
-
-def out_dir(state: pathlib.Path, c: dict) -> pathlib.Path:
-    """The output directory a compile.tsv row names: `out/<out_key(path)>/<dir>`, `dir` the
-    generation (digits) of the commit that wrote the row. Every row of a file names the
-    directory of the file's last commit, which holds the logs of all its attempts."""
-    return state / 'out' / out_key(c['path']) / c['dir']
-
-
-def row_log(state: pathlib.Path, rows: list[dict], i: int) -> pathlib.Path:
-    """The log of row `i` of a file's rows (`rows`, in compile.tsv's order): `compile.log` in the
-    row's directory for the last row, `compile.<arch>.log` for an earlier one."""
-    return out_dir(state, rows[i]) / ('compile.log' if i == len(rows) - 1
-                                      else f'compile.{rows[i]["arch"]}.log')
-
-
-def by_path(rows: list[dict]) -> dict[str, list[dict]]:
-    """compile.tsv's rows grouped by path, each file's in compile.tsv's order."""
-    out = collections.defaultdict(list)
-    for c in rows:
-        out[c['path']].append(c)
-    return out
-
-
-def garbage(state: pathlib.Path, rows: dict[str, list[dict]],
-            only: str | None = None) -> list[pathlib.Path]:
-    """The entries under <state>/out that no row of `rows` (path -> its rows) names: each
-    `out/<name>` that is no key of a path of `rows` (`out_key`), and in a path's `out/<key>` each
-    entry no row of that path names (`out_dir`); with `only`, those of that path's `out/<key>`
-    only."""
-    named = {out_key(p): {c['dir'] for c in rs} for p, rs in rows.items()}
-    out = state / 'out'
-    left = []
-    for d in sorted(out.iterdir()) if out.is_dir() else []:
-        if only is not None and d.name != out_key(only):
-            continue
-        if d.name not in named or d.is_symlink() or not d.is_dir():
-            left.append(d)
-        else:
-            left += [g for g in sorted(d.iterdir()) if g.name not in named[d.name]]
-    return left
-
-
-def discard(d: pathlib.Path, out: pathlib.Path) -> None:
-    """Removes the entry `d` under the directory `out` (a directory's whole tree; a link itself),
-    then `d`'s parent when it is not `out` and is left empty."""
-    if d.is_dir() and not d.is_symlink():
-        shutil.rmtree(d)
-    elif d.exists() or d.is_symlink():
-        d.unlink()
-    if d.parent != out and d.parent.is_dir() and not any(d.parent.iterdir()):
-        d.parent.rmdir()
-
-
-def collect(state: pathlib.Path, rows: dict[str, list[dict]], only: str | None = None) -> int:
-    """Removes the entries under <state>/out that no row of `rows` names (`garbage`, `discard`);
-    returns their number."""
-    left = garbage(state, rows, only)
-    for d in left:
-        discard(d, state / 'out')
-    return len(left)
-
-
-def generation(state: pathlib.Path, path: str) -> str:
-    """The name of the directory a new commit of `path`'s rows writes into: one more than the
-    largest generation under its `out/<key>` (0 when there is none), so no committed row names
-    it."""
-    d = state / 'out' / out_key(path)
-    gens = [int(g.name) for g in d.iterdir() if g.name.isdigit()] if d.is_dir() else []
-    return str(max(gens, default=-1) + 1)
-
-
-def row_text(c: dict) -> str:
-    """A compile.tsv row's line (`COMPILE_COLS`)."""
-    return '\t'.join(c[k] for k in COMPILE_COLS) + '\n'
-
-
-def write_rows(state: pathlib.Path, text: str) -> None:
-    """Writes `text` as <state>/compile.tsv: through compile.tsv.new, flushed and synced, then
-    one `os.replace` onto it, so a stop leaves either the old text or `text`."""
-    tmp = state / 'compile.tsv.new'
-    with tmp.open('w') as f:
-        f.write(text)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, state / 'compile.tsv')
+    mods = sweep_witness.imports(root, pathlib.Path(script))
+    return sweep_witness.digest_files(root, {script} | mods)[:16]
 
 
 def classes(state: pathlib.Path, rows: dict[str, list[dict]],
@@ -1036,51 +447,6 @@ def classes(state: pathlib.Path, rows: dict[str, list[dict]],
         out[p] = (final(rs, log), built(rs[-1]), retry_arch(log, rs[-1]['arch']) or '-',
                   emitted(d, posixpath.basename(p)[:-5], ks))
     return out
-
-
-def first_dir(state: pathlib.Path, path: str) -> pathlib.Path:
-    """Where `versions` finds a file's outputs: its first generation `out/<key>/0` once moved,
-    `out/<key>.v/0` in the middle of its move, else `out/<key>` itself (the earlier layout)."""
-    k = out_key(path)
-    for d in (state / 'out' / (k + '.v') / '0', state / 'out' / k / '0'):
-        if d.is_dir():
-            return d
-    return state / 'out' / k
-
-
-def versions(state: pathlib.Path) -> tuple[str, int] | None:
-    """Moves the outputs of the layout before versioned directories (compile.tsv without `dir`,
-    `COMPILE_COLS[:-1]`; each file's outputs in `out/<key>` itself) into each file's first
-    generation, `out/<key>/0`, through `out/<key>.v`: `out/<key>` renamed to `out/<key>.v/0`
-    (an empty one made for a file that has none), then `out/<key>.v` to `out/<key>`, so each
-    file's outputs are in one place at every point (`first_dir`) and a run stopped at any point
-    is finished by running it again; an `out/<key>` that holds only a directory `0` has been
-    moved. Returns compile.tsv's text with each row's `dir` `0` and the number of files moved,
-    writing nothing else; None, moving nothing, when the header is another one, or an
-    `out/<key>` of a row holds an entry `0` beside others or a file `0`."""
-    log = state / 'compile.tsv'
-    if not log.exists() or log.read_text().split('\n', 1)[0].split('\t') != COMPILE_COLS[:-1]:
-        return None
-    rows = read_tsv(log)
-    keys = sorted({out_key(c['path']) for c in rows})
-    out = state / 'out'
-    if any((out / k / '0').exists() and not (out / (k + '.v')).exists() and (
-            not (out / k / '0').is_dir() or len(list((out / k).iterdir())) > 1) for k in keys):
-        return None
-    moved = 0
-    for k in keys:
-        d, tmp = out / k, out / (k + '.v')
-        if (d / '0').is_dir() and not tmp.exists():
-            continue
-        tmp.mkdir(parents=True, exist_ok=True)
-        if not (tmp / '0').exists():
-            if d.exists():
-                d.rename(tmp / '0')
-            else:
-                (tmp / '0').mkdir()
-        tmp.rename(d)
-        moved += 1
-    return ''.join(row_text(dict(c, dir='0')) for c in rows), moved
 
 
 @one_writer('versions')
@@ -1160,27 +526,52 @@ def cmd_order(src: pathlib.Path, state: pathlib.Path, lib: pathlib.Path | None =
     """Writes <state>/order.tsv (`order`, the `reaches` column from the call graph `Graph(src,
     lib)`) after moving the output directories of the earlier layout to their sources' keys with
     the ranks of the order.tsv it replaces (`migrate`; when that cannot be done, it writes nothing
-    and returns 1), through a temporary file renamed onto it, and prints the graph's size."""
+    and returns 1), through a temporary file renamed onto it, and prints the graph's size. After
+    its rows it writes one `# read` line (`READ_LINE`) per file it read, each with the SHA-256 of
+    the bytes it read (`read_source`; a blob digest per file, not one per tree) and the file's
+    absolute name: the test files under `DIRS`, every file the call graph read or looked for
+    (`Graph.read`, `-` for one it found absent) and every module file of the universe (`keep`
+    reads them: the templates and definitions), each from the tree the graph reads it from
+    (`Graph.root`), in path order; a file whose bytes two reads found different (changed while
+    order ran) writes nothing and returns 1. `keep` and `table` refuse the order.tsv when one of
+    those files is not at its digest now (`sources_changed`)."""
     if linked_out(state):
         print(f'order: {linked_out(state)}; order.tsv not written')
         return 1
-    files = {}
+    files, read = {}, {}
     for d in DIRS:
         for p in sorted((src / d).rglob('*.mojo')):
-            files[str(p.relative_to(src))] = p.read_text(errors='replace')
-    rows = universe_rows(UNIVERSE.read_text())
-    names, fns = sorted({n for _, n in rows}), set(rows)
-    g = Graph(src, lib)
-    reach = {p: reached(g, p, fns) for p in files}
-    state.mkdir(parents=True, exist_ok=True)
-    out = ['rank\tpath\tbytes\tarch\tlaunches\treaches',
-           f'# reaches: the call graph over {src} and the library {LIB} of {lib or src}']
-    for i, (p, n, hits, via) in enumerate(order(files, names, reach)):
-        out.append(f'{i}\t{p}\t{n}\t{arch_of(p) or "-"}\t{",".join(hits) or "-"}\t'
-                   f'{",".join(via) or "-"}')
-    if publish(state, '\n'.join(out) + '\n') is None:
+            files[k := str(p.relative_to(src))], digest = read_source(p)
+            read[k] = (p, digest)
+    utext = UNIVERSE.read_text()
+    if (commit := universe_commit(utext)) is None:
+        print(f'order: {UNIVERSE} names no commit on its first line; order.tsv not written')
         return 1
-    cols = [l.split('\t') for l in out[2:]]
+    rows = universe_rows(utext)
+    names, fns = sorted({n for _, n, _ in rows}), set(universe_keys(rows))
+    lines = {k: set(v) for k, v in def_lines(rows).items()}
+    g = Graph(src, lib)
+    reach = {p: reached(g, p, fns, lines) for p in files}
+    for p in sorted({p for p, _ in fns}):
+        if p not in g.read:
+            g.read[p] = (g.root(p) / p, file_digest(g.root(p) / p))
+    if (two := sorted(p for p, (_, d) in g.read.items() if p in read and read[p][1] != d)):
+        print(f'order: {two[0]} read at two digests (changed while order ran); order.tsv not '
+              'written')
+        return 1
+    read.update(g.read)
+    state.mkdir(parents=True, exist_ok=True)
+    out = ['rank\tpath\tbytes\tarch\tlaunches\treaches\town',
+           f'# reaches: the call graph over {src} and the library {LIB} of {lib or src}',
+           order_line(commit)]
+    for i, (p, n, hits, via) in enumerate(order(files, names, reach)):
+        own = sorted(g.own_launches(p) & set(names))
+        out.append(f'{i}\t{p}\t{n}\t{arch_of(p) or "-"}\t{",".join(hits) or "-"}\t'
+                   f'{",".join(via) or "-"}\t{",".join(own) or "-"}')
+    reads = [f'{READ_LINE}{p}\t{d}\t{os.path.abspath(f)}' for p, (f, d) in sorted(read.items())]
+    if publish(state, '\n'.join(out + reads) + '\n') is None:
+        return 1
+    cols = [l.split('\t') for l in out[3:]]
     loaded = [f for f, t in g.texts.items() if t is not None]
     print(f'{len(files)} files, {sum(c[4] != "-" for c in cols)} launch a universe function by '
           f'name, {sum(c[5] != "-" for c in cols)} reach one in the call graph '
@@ -1188,190 +579,15 @@ def cmd_order(src: pathlib.Path, state: pathlib.Path, lib: pathlib.Path | None =
           f'enqueue_function); the graph: {len(loaded)} files read '
           f'({sum(f.startswith(LIB + "/") for f in loaded)} under {LIB}), '
           f'{sum(len(g.nodes[f]) for f in loaded)} functions, {len(g.edges)} of them reached, '
-          f'{g.resolved + sum(g.unresolved.values())} calls in those, {g.resolved} resolved, '
+          f'{g.resolved + sum(g.unresolved.values())} calls in those, {g.resolved} resolved '
+          f'({g.alike} of them to each of two or more overloads that bind their arguments), '
           f'{sum(g.unresolved.values())} unresolved ('
           + ', '.join(f'{k} {g.unresolved[k]}' for k in UNRESOLVED) + '), '
           f'{sum(len(l) for _, l in g.edges.values())} launches resolved, '
           f'{g.unfollowed["formal"]} not followed through an alias whose target is one of its '
-          'own parameters (formal)')
+          f'own parameters (formal); {len(reads)} files\' digests recorded '
+          f'({sum(d == "-" for _, d in read.values())} of them absent)')
     return 0
-
-
-def publish(state: pathlib.Path, text: str) -> int | None:
-    """Writes `text` as <state>/order.tsv after `migrate` with the ranks of the order.tsv there
-    now, through `order.tsv.new` renamed onto it; returns the number of directories moved, or
-    None, writing nothing, when the migration is refused."""
-    moved = migrate(state / 'out', {r['path']: r['rank'] for r in read_tsv(state / 'order.tsv')})
-    if moved is None:
-        print(f'order: an output directory under {state / "out"} named by rank is no rank of '
-              'order.tsv, or its source has a directory already; order.tsv not written')
-        return None
-    (state / 'order.tsv.new').write_text(text)
-    (state / 'order.tsv.new').replace(state / 'order.tsv')
-    print(f'{moved} output directories moved from their ranks to their sources\' keys')
-    return moved
-
-
-def box() -> tuple[int, float]:
-    """The available memory in GB (`free -g`) and the busy percentage (100 minus mpstat's idle over
-    5 s)."""
-    free = subprocess.run(['free', '-g'], capture_output=True, text=True).stdout
-    mp = subprocess.run(['mpstat', '5', '1'], capture_output=True, text=True).stdout
-    free, mp = free.split('\n')[1].split(), mp.strip().split('\n')[-1]
-    return int(free[6]), round(100.0 - float(mp.split()[-1]), 1)
-
-
-def compile_cmd(mojoc: str, out: pathlib.Path, file: pathlib.Path, arch: str,
-                cores: str) -> list[str]:
-    """The command line of one compile: `<mojoc.sh> <out> <file> <arch> -I <the file's
-    directory>` (mojoc.sh passes the arguments after its third to `mojo build`, whose `-I <PATH>`
-    appends a directory to those searched for imported Mojo files: mojoc.sh compiles a copy of the
-    file in <out>, so without it a module beside the test is not found) under `taskset -c <cores>`
-    and `/usr/bin/time -v`, the directory absolute."""
-    return ['taskset', '-c', cores, '/usr/bin/time', '-v', mojoc, str(out), str(file), arch, '-I',
-            str(file.resolve().parent)]
-
-
-class Stop(Exception):
-    """A SIGTERM to the compile or the attempt step, raised where the step next looks
-    (`stopped`), never by the signal's handler, which only records the signal (`SIGTERMS`): so no
-    SIGTERM interrupts the start of a child before the step holds it (`Popen`'s return) or a file
-    between two attempts or two rows."""
-
-
-SIGTERMS: list[int] = []
-
-
-def stopped() -> None:
-    """Raises `Stop` when the step's handler has recorded a SIGTERM (`SIGTERMS`)."""
-    if SIGTERMS:
-        raise Stop()
-
-
-def take_term(mask: set) -> None:
-    """With SIGTERM blocked, takes a pending SIGTERM (`sigtimedwait`) as recorded (`SIGTERMS`),
-    unless the signal mask the step found (`mask`, which it restores as it ends) blocks SIGTERM:
-    a SIGTERM its caller blocks is none of the step's, left pending for the caller."""
-    if signal.SIGTERM not in mask and signal.sigtimedwait([signal.SIGTERM], 0) is not None:
-        SIGTERMS.append(signal.SIGTERM)
-
-
-def session(sid: int) -> list[tuple[int, int]]:
-    """The processes of session `sid` (zombies included), (pid, process group) each, read from
-    /proc/<pid>/stat (the fields after the command's closing parenthesis: state, parent, group,
-    session)."""
-    out = []
-    for d in os.listdir('/proc'):
-        if not d.isdigit():
-            continue
-        try:
-            st = pathlib.Path('/proc', d, 'stat').read_text()
-        except OSError:
-            continue
-        f = st[st.rindex(')') + 2:].split()
-        if int(f[3]) == sid:
-            out.append((int(d), int(f[2])))
-    return out
-
-
-def end_session(p: subprocess.Popen) -> None:
-    """Ends the child `p`, started in a session of its own (`start_new_session`, so the session's
-    id is its pid), with everything it started: SIGTERM to each process group of that session by
-    its id (mojoc.sh's `timeout` runs the compile in a group of its own, in the session), then
-    SIGKILL to the groups left after 10 s; returns when `p` is reaped and the session has no
-    process left (a killed process whose parent died is reaped by the system), or after a further
-    10 s."""
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        for g in sorted({g for _, g in session(p.pid)}):
-            try:
-                os.killpg(g, sig)
-            except ProcessLookupError:
-                pass
-        t = time.time()
-        while time.time() - t < 10 and (p.poll() is None or session(p.pid)):
-            time.sleep(0.1)
-        if p.poll() is not None and not session(p.pid):
-            break
-    p.wait()
-
-
-def run_compile(cmd: list[str], timeout: float) -> tuple[int | None, str]:
-    """Runs one compile's command line in a session of its own and returns (its exit, its standard
-    output then its standard error); the exit is None when it was still running after `timeout`
-    seconds (the budget's end). On every return, and on an exception, it ends the child's
-    session (`end_session`), so a process the child left behind, holding no pipe, does not
-    outlive it. A SIGTERM recorded before the start starts nothing (`stopped`); one recorded
-    from the start on is seen within a second of waiting, when the child and its session are
-    ended and `Stop` is raised (the handler raises nothing, so the child is held from `Popen`'s
-    return on); one recorded while the child ends is the caller's to see (`cmd_compile` looks
-    before it commits a file's rows)."""
-    stopped()
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                         start_new_session=True)
-    end = time.time() + max(timeout, 0.1)
-    out = err = None
-    try:
-        while out is None and not SIGTERMS and time.time() < end:
-            try:
-                out, err = p.communicate(timeout=min(1.0, max(end - time.time(), 0.01)))
-            except subprocess.TimeoutExpired:
-                pass
-    finally:
-        end_session(p)
-        if out is None:
-            p.communicate()
-    if out is None:
-        stopped()
-        return None, ''
-    return p.returncode, out + err
-
-
-def status_of(log: str) -> str:
-    """mojo's exit status in a compile's log, as the last `mojoc.sh: mojo exit <status>` line
-    (`STATUS`) says it, or `-` when the log has no such line (no status line: mojoc.sh stopped
-    before it, or failed to copy the file)."""
-    m = STATUS.findall(log)
-    return m[-1] if m else '-'
-
-
-def lacking(out: pathlib.Path, names: list[str]) -> list[str]:
-    """The files of `names` that `out` lacks: each one that is not a file there, or is empty, in
-    the order of `names`. The one check of a compile's outputs: the compile step's (`emitted`,
-    `required`) and the migration's (`cmd_versions`, `required`)."""
-    return [n for n in names if not (out / n).is_file() or (out / n).stat().st_size == 0]
-
-
-def outputs(stem: str, kernels: list[str]) -> list[str]:
-    """The files a built compile emits: the host file `<stem>.ll` and the per-kernel files
-    `kernels` it lists."""
-    return [stem + '.ll'] + kernels
-
-
-def emitted(out: pathlib.Path, stem: str, kernels: list[str]) -> bool:
-    """Whether a compile's outputs are in `out`: `outputs`, each a file there and not empty
-    (`lacking`)."""
-    return not lacking(out, outputs(stem, kernels))
-
-
-def required(state: pathlib.Path, rows: list[dict]) -> list[str]:
-    """The files a file's compile.tsv rows (`rows`, in compile.tsv's order, all naming one
-    directory, `out_dir`) need there, in order: each row's log (`row_log`), then for each built
-    row (`built`) its `outputs`, the host file and every per-kernel file it lists. The one list
-    of a file's artifacts: the migration commits no row of a file whose directory lacks one of
-    them (`lacking`), and the compile step compiles such a file again, from its order.tsv
-    target, as a file with no rows."""
-    stem = posixpath.basename(rows[0]['path'])[:-5]
-    return [row_log(state, rows, i).name for i in range(len(rows))] + [
-        n for c in rows if built(c)
-        for n in outputs(stem, c['kernels'].split(',') if c['kernels'] != '-' else [])]
-
-
-def built(c: dict) -> bool:
-    """Whether a compile.tsv row is of a built attempt: `built` is `yes` (mojo's status 0, the
-    host file and every per-kernel file listed there, `compile_one`), or `host` (a row of the
-    earlier columns, whose exit says whether mojo emitted the host file, `statuses`) and the
-    exit is 0."""
-    return c['built'] == 'yes' or c['built'] == 'host' and c['exit'] == '0'
 
 
 def compile_one(mojoc: str, out: pathlib.Path, file: pathlib.Path, arch: str, cores: str,
@@ -1385,18 +601,51 @@ def compile_one(mojoc: str, out: pathlib.Path, file: pathlib.Path, arch: str, co
     failed: so the directory holds only the last attempt's kernels, and only a built attempt's
     are listed), the attempt having built when mojo's status is 0 and the file's `.ll` and every
     listed per-kernel file are there (`emitted`; mojoc.sh's own exit is its last command's, the
-    count of those files). Returns None, `out` removed, when the budget ended (at `deadline`)
+    count of those files). The inputs are immutable (sweep_deps.py's docstring): it refuses
+    (`Refused`, `out` removed) a toolchain `toolchain_refused` refuses (`$MOJO` unset among them:
+    `toolchain`, never mojoc.sh's default) and an environment `env_refused` refuses; it hashes
+    the inputs (`inputs`: the file, each file its imports can name, the toolchain's lines) before
+    the first attempt, copies the file and those files into a read-only directory of the state
+    (`copy_inputs`, `compile-inputs.*` beside `out`'s `out/`, removed at the end, `drop_copy`)
+    and compiles that copy, its directory the `-I` directory;
+    the copy must hash to the inputs, and after each attempt the copy, the files it was copied
+    from, the toolchain and the copy of the file mojoc.sh compiled must hash to them still, else
+    it refuses (`inputs changed during the compile`, naming the first line that moved). After
+    each attempt `compile.sha256` holds the SHA-256 of the file's read-only copy that mojoc.sh was
+    given (`inputs`' `test` line, `-` for no file), the bytes the attempt read (`compiled_changed`
+    reads it), and `compile.deps` the attempt's record (`record`: the input
+    lines hashed before and the attempt's IR files with their digests, `ir_digests`;
+    `deps_changed` reads it). Returns None, `out` removed, when the budget ended (at `deadline`)
     during an attempt; on a SIGTERM recorded during an attempt or before a retry (`stopped`) it
     removes `out` and raises `Stop`."""
     tries = []
+    site = toolchain()
+    copy = None
     try:
+        tools = toolchain_lines(site)
+        if (why := toolchain_refused(tools) or env_refused()):
+            raise Refused(f'compile refused: {why}')
+        before = inputs(file, tools)
+        copy = pathlib.Path(tempfile.mkdtemp(prefix=COPY, dir=out.parents[2]))
+        test = copy_inputs(file, copy)
+        if (now := inputs(test, tools)) != before:
+            raise Refused('inputs changed during the compile (the read-only copy is not the '
+                          f'inputs hashed before it: {first_moved(before, now)})')
         while True:
             t0 = time.time()
-            code, text = run_compile(compile_cmd(mojoc, out, file, arch, cores),
+            code, text = run_compile(compile_cmd(mojoc, out, test, arch, cores),
                                      deadline - t0)
             if code is None:
                 shutil.rmtree(out)
                 return None
+            tools_now = toolchain_lines(site)
+            for what, f in (('the read-only copy', test), ('the test tree', file)):
+                if (now := inputs(f, tools_now)) != before:
+                    raise Refused(f'inputs changed during the compile ({what}: '
+                                  f'{first_moved(before, now)})')
+            if (d := file_digest(out / file.name)) not in ('-', before[0].rsplit(' ', 1)[1]):
+                raise Refused('inputs changed during the compile (the copy mojoc.sh compiled is '
+                              f'at digest {d}, the inputs record `{before[0]}`)')
             (out / 'compile.log').write_text(text)
             rss = re.search(r'Maximum resident set size \(kbytes\): (\d+)', text)
             status = status_of(text)
@@ -1404,6 +653,8 @@ def compile_one(mojoc: str, out: pathlib.Path, file: pathlib.Path, arch: str, co
             ok = status == '0' and emitted(out, file.stem, ks)
             tries.append((arch, status, ok, round(time.time() - t0, 1),
                           rss.group(1) if rss else '-', ks if ok else []))
+            (out / 'compile.sha256').write_text(before[0].rsplit(' ', 1)[1] + '\n')
+            (out / SNAPSHOT).write_text(record(before, ir_digests(out)))
             for f in out.glob('*.mojo'):
                 f.unlink()
             to = None if ok else retry_arch(text, arch)
@@ -1415,9 +666,12 @@ def compile_one(mojoc: str, out: pathlib.Path, file: pathlib.Path, arch: str, co
                 if not f.name.startswith('compile.'):
                     shutil.rmtree(f) if f.is_dir() else f.unlink()
             arch = to
-    except Stop:
+    except (Stop, Refused):
         shutil.rmtree(out, ignore_errors=True)
         raise
+    finally:
+        if copy is not None:
+            drop_copy(copy)
 
 
 def final(rows: list[dict], log: str) -> bool:
@@ -1436,9 +690,13 @@ def cmd_compile(src: pathlib.Path, state: pathlib.Path, mojoc: str, budget: floa
     no rows, at that target, after its old rows, its old logs copied, the last as
     `compile.<its target>.log`), and each whose rows' directory lacks a file they need
     (`required`, `lacking`: the migration's list; compiled again as a file with no rows, its rows
-    replaced at its commit), each in order.tsv's order, at its order.tsv target, into a new
-    directory, `out/<out_key(path)>/<generation>` (`generation`, `compile_one`), which no
-    committed row names, then committed (`commit`): compile.tsv rewritten by one `os.replace`
+    replaced at its commit), and each whose last compile read other bytes than its file's now
+    (`compile.sha256`, `compile_one`; compiled again so), and each whose last compile `unverified`
+    does not credit (a built one; a failed one whose record of this format has inputs that moved:
+    compiled again so, a built one's new record comparing its IR files with the old compile's,
+    `reproduction`), each in order.tsv's order, at its order.tsv target, into a new directory,
+    `out/<out_key(path)>/<generation>` (`generation`, `compile_one`), which no committed row names,
+    then committed (`commit`): compile.tsv rewritten by one `os.replace`
     without the file's old rows and with its new ones, each naming the new directory, and only
     then the old rows' directory removed. The invariant: after any stop, every committed row
     names an existing directory whose log is that row's. A stop before the replace leaves the
@@ -1465,7 +723,8 @@ def cmd_compile(src: pathlib.Path, state: pathlib.Path, mojoc: str, budget: floa
     ends the running compile at the budget's end and on a SIGTERM (`run_compile`), commits
     nothing of the file and removes its new directory. Each run appends
     `start, end, compiled, again, exit` (UTC times; the files it wrote rows of, those of them
-    compiled again at a newer target, its exit: 143 stopped, 1 an error) to compile_runs.tsv. It
+    compiled again at a newer target, its exit: 143 stopped, 1 an error or a compile `compile_one`
+    refused, `Refused`, which writes no row of its file) to compile_runs.tsv. It
     migrates a state of the rank layout first (`migrate`, with order.tsv's ranks) and refuses
     (1, nothing compiled) a linked `out`, a migration it cannot do or a compile.tsv of the
     earlier columns (`unstatused`)."""
@@ -1485,6 +744,8 @@ def cmd_compile(src: pathlib.Path, state: pathlib.Path, mojoc: str, budget: floa
     if not log.exists():
         log.write_text('\t'.join(COMPILE_COLS) + '\n')
     rows = by_path(read_tsv(log))
+    for d in state.glob(COPY + '*'):
+        drop_copy(d)
     removed = collect(state, rows)
     if removed:
         print(f'compile: {removed} entries under {state / "out"} that no row names (a stopped '
@@ -1495,7 +756,29 @@ def cmd_compile(src: pathlib.Path, state: pathlib.Path, mojoc: str, budget: floa
         return f.read_text(errors='replace') if f.exists() else ''
     lost = {p: miss for p, rs in rows.items() if (miss := lacking(out_dir(state, rs[-1]),
                                                                   required(state, rs)))}
-    again_paths = {p for p, rs in rows.items() if p not in lost and not final(rs, last_log(p))}
+    # files whose last compile read other bytes than the file's now (`compile.sha256`): compiled
+    # again as files with no rows, as `lost` ones are
+    changed = {p for p, rs in rows.items() if p not in lost
+               and (f := out_dir(state, rs[-1]) / 'compile.sha256').is_file()
+               and (d := f.read_text().strip()) != '-' and d != file_digest(src / p)}
+    # files whose last compile `unverified` does not credit (a built one: no record, an earlier
+    # format, no toolchain, inputs or IR files that moved; a failed one: a record of this format
+    # whose inputs moved): compiled again as files with no rows, a built one's IR files compared
+    # with the new compile's (`reproduction`)
+    stale_dirs = {p: out_dir(state, rs[-1]) for p, rs in rows.items()
+                  if p not in lost and p not in changed and (built(rs[-1]) or (
+                      (f := out_dir(state, rs[-1]) / SNAPSHOT).is_file()
+                      and f.read_text().split('\n')[1:2] == [FORMAT]))}
+    moved = unverified(src, stale_dirs)
+    again_paths = {p for p, rs in rows.items() if p not in lost and p not in changed
+                   and p not in moved and not final(rs, last_log(p))}
+    for p in sorted(moved):
+        print(f'compile: {p}: {moved[p]}; compiled again as a file with no rows, its rows '
+              'replaced when its new rows are committed', flush=True)
+    for p in sorted(changed):
+        print(f'compile: {p}: its last compile read other bytes than its file\'s now '
+              '(compile.sha256); compiled again as a file with no rows, its rows replaced when its '
+              'new rows are committed', flush=True)
     if again_paths:
         print(f'compile: {len(again_paths)} files whose rows end in a failure with a newer target '
               'to try, compiled first, their rows replaced when their new rows are committed: '
@@ -1504,9 +787,10 @@ def cmd_compile(src: pathlib.Path, state: pathlib.Path, mojoc: str, budget: floa
         print(f'compile: {p}: its rows\' directory lacks {", ".join(lost[p])}; compiled again as '
               'a file with no rows, its rows replaced when its new rows are committed', flush=True)
     todo = sorted((r for r in order_rows if r['arch'] != '-' and
-                   (r['path'] in again_paths or r['path'] in lost or r['path'] not in rows)),
+                   (r['path'] in again_paths or r['path'] in lost or r['path'] in changed
+                    or r['path'] in moved or r['path'] not in rows)),
                   key=lambda r: r['path'] not in again_paths)
-    n = again = 0
+    n = again = refused = 0
     code, done = 0, False
     doing = None
     SIGTERMS.clear()
@@ -1543,8 +827,17 @@ def cmd_compile(src: pathlib.Path, state: pathlib.Path, mojoc: str, budget: floa
                 for f in out_dir(state, old[-1]).glob('compile*.log'):
                     shutil.copyfile(f, state / 'out' / out_key(r['path']) / gen / (
                         f'compile.{old[-1]["arch"]}.log' if f.name == 'compile.log' else f.name))
-            tries = compile_one(mojoc, state / 'out' / out_key(r['path']) / gen,
-                                src / r['path'], arch, cores, start + budget)
+            new = state / 'out' / out_key(r['path']) / gen
+            try:
+                tries = compile_one(mojoc, new, src / r['path'], arch, cores, start + budget)
+            except Refused as e:
+                print(f'{r["rank"]} {r["path"]}: {e}; no row written', flush=True)
+                refused += 1
+                continue
+            if tries is not None and r['path'] in moved and built(rows[r['path']][-1]):
+                with (new / SNAPSHOT).open('a') as f:
+                    f.write(''.join(l + '\n' for l in reproduction(
+                        out_dir(state, rows[r['path']][-1]), new)))
             if tries is None:
                 print(f'{r["rank"]} {r["path"]}: the budget ended during its compile, which was '
                       'ended; no row written', flush=True)
@@ -1560,6 +853,9 @@ def cmd_compile(src: pathlib.Path, state: pathlib.Path, mojoc: str, budget: floa
             for arch, status, ok, secs, rss, ks in tries:
                 print(f'{r["rank"]} {r["path"]} {arch}: {"ok" if ok else "FAILED"} (mojo exit '
                       f'{status}) {secs}s {rss} kB, {len(ks)} kernels', flush=True)
+        if refused:
+            print(f'compile: {refused} compiles refused (no row written): exit 1', flush=True)
+            code = 1
         done = True
     except Stop:
         print('compile: SIGTERM; the rows committed before it are kept; a compile it interrupted '
@@ -1621,38 +917,6 @@ def commit(state: pathlib.Path, path: str, text: str) -> None:
     collect(state, by_path(read_tsv_text(lines[0] + '\n' + text)), path)
 
 
-def statuses(state: pathlib.Path) -> str | None:
-    """The text of compile.tsv in `COMPILE_COLS[:-1]` (with `built`, before `dir`: each file's
-    outputs in `out/<key>` itself, which `versions` then moves) from the earliest columns (no
-    `built`, its exit 0 when mojo emitted the host file, else 1), or None when it has later
-    ones: each row of an attempt whose log has mojoc.sh's status line (`status_of` of the file's
-    `compile.log` for its last row, of `compile.<arch>.log` for an earlier one) gets that status
-    as its exit, and `built` `yes` when that status is 0, the row's exit was 0 and, for a last
-    row, the host file and every listed per-kernel file are there (`emitted`), else `no`; every
-    other row keeps its exit, derived from the host file, with `built` `host` (`built` reads it
-    as before)."""
-    lines = (state / 'compile.tsv').read_text().split('\n')
-    if lines[0].split('\t') != COMPILE_COLS[:-2]:
-        return None
-    rows = read_tsv_text('\n'.join(lines))
-    last = {c['path']: i for i, c in enumerate(rows)}
-    out = []
-    for i, c in enumerate(rows):
-        d = state / 'out' / out_key(c['path'])
-        f = d / ('compile.log' if last[c['path']] == i else f'compile.{c["arch"]}.log')
-        status = status_of(f.read_text(errors='replace')) if f.exists() else '-'
-        ks = c['kernels'].split(',') if c['kernels'] != '-' else []
-        if status == '-':
-            c['built'] = 'host'
-        else:
-            c['built'] = 'yes' if status == '0' and c['exit'] == '0' and (
-                last[c['path']] != i or emitted(d, posixpath.basename(c['path'])[:-5], ks)) \
-                else 'no'
-            c['exit'] = status
-        out.append('\t'.join(c[k] for k in COMPILE_COLS[:-1]) + '\n')
-    return '\t'.join(COMPILE_COLS[:-1]) + '\n' + ''.join(out)
-
-
 @one_writer('statuses')
 def cmd_statuses(state: pathlib.Path) -> int:
     """The statuses step: compile.tsv rewritten with `built` (`statuses`) through
@@ -1674,57 +938,17 @@ def cmd_statuses(state: pathlib.Path) -> int:
     return 0
 
 
-def kernel_of(text: str) -> str | None:
-    """The one `ptx_kernel` of a per-kernel file's text, or None."""
-    ks = KERNEL.findall(text)
-    return ks[0] if len(ks) == 1 else None
-
-
-GENERATION = re.compile(r'# generation ([0-9a-f]+)\b')
-# kept.tsv's columns: `path` is the source path of the credited function, the one keep matched
-# (`kept_path`); the checker reads `kernel` and `sha256` by position, so a column goes last
-KEPT_COLS = ['file', 'source', 'function', 'kernel', 'sha256', 'arch', 'path']
-
-
-def pathless(kept: list[dict]) -> str | None:
-    """Why kept.tsv's rows (`kept`) are not read, or None: the files of the rows that record no
-    path of their function (no `path`, or `-`: a kept.tsv of a keep step before kept.tsv had
-    that column, or a row cut short), the first three named; `table` and `corpus` refuse such a
-    kept.tsv, and a path is never recovered from the function's name afterwards."""
-    bad = [k['file'] for k in kept if k.get('path') in (None, '', '-')]
-    if not bad:
-        return None
-    return (f'{len(bad)} kept rows record no path of their function ('
-            + ', '.join(bad[:3]) + (', ...' if len(bad) > 3 else '') + '); kept.tsv is of a keep '
-            'step before kept.tsv recorded it')
-
-
-def generation_of(path: pathlib.Path) -> str | None:
-    """The generation a keep step wrote into its kept.tsv or ambiguous.tsv at `path`: the id on
-    the file's second line, `# generation <id>`; None for a file with no such line (written by a
-    keep step before generations)."""
-    lines = path.read_text().split('\n', 2)
-    m = GENERATION.match(lines[1]) if len(lines) > 1 else None
-    return m.group(1) if m else None
-
-
-def pair_refused(state: pathlib.Path) -> str | None:
-    """Why the state's kept.tsv and ambiguous.tsv are not read as one keep step's pair, or None
-    when they are: either file is missing (ambiguous.tsv: a keep step before it wrote none),
-    either has no generation line (`generation_of`: a pair written before generations, read as
-    one generation never, so its keep step runs again once), or their generations differ (a keep
-    step stopped between its two renames, `cmd_keep`)."""
-    k, a = state / 'kept.tsv', state / 'ambiguous.tsv'
-    if not k.exists() or not a.exists():
-        return (f'{a} is missing (kept.tsv is of a keep step that did not write it)'
-                if k.exists() else f'{k} is missing')
-    gk, ga = generation_of(k), generation_of(a)
-    if gk is None or ga is None:
-        return (f'{k if gk is None else a} has no generation line (written by a keep step before '
-                'kept.tsv and ambiguous.tsv carried one)')
-    if gk != ga:
-        return (f'kept.tsv is of generation {gk}, ambiguous.tsv of {ga} (not one keep step\'s '
-                'pair: a keep step stopped between its two renames)')
+def kept_refused(state: pathlib.Path, commit: str | None) -> str | None:
+    """Why the state's kept.tsv (one keep step's, with its ambiguous.tsv: `pair_refused`) is not
+    read with the universe.tsv at `commit`, or None: its generation line names no universe.tsv
+    (`KEPT_AT`: a keep step before it did) or another one's commit (its `line` column and
+    ambiguous.tsv's are lines of another revision's definitions)."""
+    lines = (state / 'kept.tsv').read_text().split('\n', 2)
+    m = KEPT_AT.match(lines[1]) if len(lines) > 1 else None
+    if m is None or m.group(1) != commit:
+        return (f'kept.tsv is of a keep step at universe.tsv of '
+                f'{"no recorded commit" if m is None else "modular/modular@" + m.group(1)}, '
+                f'universe.tsv is at {commit}')
     return None
 
 
@@ -1734,19 +958,46 @@ def cmd_keep(src_root: pathlib.Path, state: pathlib.Path, dest: pathlib.Path,
     if migrated(state, 'keep'):
         print(migrated(state, 'keep'))
         return 1
-    fns = universe_rows(UNIVERSE.read_text())
+    utext = UNIVERSE.read_text()
+    commit = universe_commit(utext)
+    ot = state / 'order.tsv'
+    if (why := order_refused(ot.read_text() if ot.exists() else None, commit)):
+        print(f'keep: {why}; nothing kept')
+        return 1
+    otext = ot.read_text()
+
+    def here(p: str, f: pathlib.Path) -> pathlib.Path | None:
+        base = lib if lib and p.startswith(LIB + '/') else src_root
+        return base / p if base else None
+    if (why := sources_changed(otext, here) or compiles_changed(state, src_root, otext)):
+        print(f'keep: {why}; nothing kept')
+        return 1
+    urows = universe_rows(utext)
+    fns, lines = universe_keys(urows), def_lines(urows)
     defs = module_defs(src_root, lib, {p for p, _ in fns})
-    names = module_defs(src_root, lib, {p for p, _ in fns}, name_templates)
+    dnames = module_defs(src_root, lib, {p for p, _ in fns}, def_templates)
+    names = {p: by_name(t) for p, t in dnames.items()}
     own: dict[str, tuple[str, set[str], dict]] = {}
     order_rows = read_tsv(state / 'order.tsv')
     ranks = {r['path']: r['rank'] for r in order_rows}
-    reach = collections.defaultdict(set)
+    reach, sure = collections.defaultdict(set), collections.defaultdict(set)
+    at, at_sure = collections.defaultdict(set), collections.defaultdict(set)
+    # (source, name) -> the paths of its reaches of a function of the name that is no universe
+    # definition (`NO_DEF`): a reach of the path still, never of a universe definition's line
+    off = collections.defaultdict(set)
+    own_of = {r['path']: set(r.get('own', '-').split(',')) - {'-'} for r in order_rows}
     for r in order_rows:
-        for n, p, _ in parse_reached(r.get('reaches', '-')):
+        for n, p, line, must, _ in reach_entries(r.get('reaches', '-')):
             reach[r['path'], n].add(p)
+            sure[r['path'], n] |= {p} if must else set()
+            if line == NO_DEF:
+                off[r['path'], n].add(p)
+            elif line is not None:
+                at[r['path'], n, p].add(line)
+                at_sure[r['path'], n, p] |= {line} if must else set()
     seen = set()
     rows = ['\t'.join(KEPT_COLS)]
-    amb = ['file\tsource\tfunction\tpath\tkernel\twhy']
+    amb = ['\t'.join(AMB_COLS)]
     gone = 0
     dest.mkdir(parents=True, exist_ok=True)
     for c in sorted(read_tsv(state / 'compile.tsv'), key=lambda c: int(ranks[c['path']])):
@@ -1764,48 +1015,44 @@ def cmd_keep(src_root: pathlib.Path, state: pathlib.Path, dest: pathlib.Path,
                 t = (src_root / c['path']).read_text(errors='replace') if src_root else ''
                 own[c['path']] = (t, local_defs(t), name_templates(t))
             test, mine, mine_named = own[c['path']]
-            fn = path = None
+            fn = path = line = None
             if kern:
                 fn, path, why = keep_credit(kern, c['path'], test, mine, mine_named, fns, defs,
-                                            names, reach)
-                amb += [f'{k}\t{c["path"]}\t{n}\t{p}\t{kern}\t{w}' for n, p, w in why]
+                                            names, reach, sure, own_of.get(c['path'], set()))
+                if fn is not None and path in off[c['path'], fn] and not named_by(
+                        kern, path, fn, lines, dnames.get(path, {})):
+                    fn, why = None, [(fn, path, OFF_DEF)]
+                if fn is not None and (line := def_line(
+                        kern, path, fn, lines, dnames.get(path, {}), at[c['path'], fn, path],
+                        at_sure[c['path'], fn, path])) is None:
+                    one = len(template_lines(kern, fn, dnames.get(path, {}))) == 1
+                    fn, why = None, [(fn, path, OFF_NAMED if one else SAME_NAME_DEF)]
+                amb += [f'{k}\t{c["path"]}\t{n}\t{p}\t{kern}\t{w}\t{d}' for n, p, w in why
+                        for d in lines.get((p, n), ['-'])]
             digest = digest_of(f)
             if fn is None or digest in seen:
                 continue
             seen.add(digest)
             shutil.copyfile(f, dest / k)
-            rows.append(f'{k}\t{c["path"]}\t{fn}\t{kern}\t{digest}\t{c["arch"]}\t{path}')
+            rows.append(f'{k}\t{c["path"]}\t{fn}\t{kern}\t{digest}\t{c["arch"]}\t{path}\t'
+                        f'{line}')
     gen = hashlib.sha256('\n'.join(rows + ['\0'] + amb).encode()).hexdigest()[:16]
     line = (f'# generation {gen}: kept.tsv and ambiguous.tsv of one keep step (the digest of '
-            'both; `table` reads the two only at one generation)')
+            'both; `table` reads the two only at one generation); universe.tsv at '
+            f'modular/modular@{commit}')
     for name, text in (('kept.tsv', rows), ('ambiguous.tsv', amb)):
         (state / (name + '.new')).write_text('\n'.join(text[:1] + [line] + text[1:]) + '\n')
     for name in ('kept.tsv', 'ambiguous.tsv'):
         (state / (name + '.new')).replace(state / name)
     two = [a.split('\t') for a in amb[1:] if a.split('\t')[2] != '-']
     none = [a.split('\t') for a in amb[1:] if a.split('\t')[2] == '-']
+    by = collections.Counter(a[5] for a in two)
     print(f'kept {len(rows) - 1} files; {gone} built rows read as not built, their host file or a '
-          f'listed per-kernel file missing; ambiguous.tsv: {len(two)} rows, of '
-          f'{len({a[1] for a in two})} test files that emitted a kernel whose name is ambiguous '
-          f'(uncredited), and {len(none)} rows of kernels credited to no function, of '
+          f'listed per-kernel file missing; ambiguous.tsv: {len(two)} rows of a function a kernel '
+          f'keep credits to no function may be, of {len({a[1] for a in two})} test files, by why: '
+          f'{why_counts(by)}; and {len(none)} rows of kernels no function explains, of '
           f'{len({a[1] for a in none})} test files')
     return 0
-
-
-def digest_of(f: pathlib.Path) -> str | None:
-    """The SHA-256 digest (hex) of a file's bytes, None when there is no file there: the digest
-    keep records for a kept file (kept.tsv's `sha256`) and `stale` checks it against."""
-    return hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else None
-
-
-def stale(kept: list[dict], now) -> list[str]:
-    """`file: bytes at digest D, kept.tsv records R` for each kept row (`kept`, kept.tsv's rows)
-    whose file's bytes now are not at its digest (`now(file)`, `digest_of` the kept file, None
-    for no file), in kept.tsv's order: the one check that the kept files are the bytes kept.tsv
-    names, `table`'s and `cmd_corpus`'s (a keep step copies the files before it renames its
-    manifests, so one stopped between leaves new bytes under the earlier kept.tsv)."""
-    return [f'{k["file"]}: bytes at digest {now(k["file"])}, kept.tsv records {k["sha256"]}'
-            for k in kept if now(k['file']) != k['sha256']]
 
 
 def corpus_pick(kept: list[dict], sizes: dict[str, int]) -> list[dict]:
@@ -1815,7 +1062,7 @@ def corpus_pick(kept: list[dict], sizes: dict[str, int]) -> list[dict]:
     the first in `kept`'s order among equals."""
     best: dict[tuple[str, str, str], dict] = {}
     for k in kept:
-        key = (k['path'], k['function'], k['source'])
+        key = (k['path'], k['function'], k.get('line', '-'), k['source'])
         if key not in best or sizes[k['file']] < sizes[best[key]['file']]:
             best[key] = k
     return sorted(best.values(), key=lambda k: k['file'])
@@ -1912,29 +1159,39 @@ def supplied(programs: str, kinds: str, witnesses: str,
     return {d: sorted(v) for d, v in out.items()}
 
 
-def table(fns: list[tuple[str, str]], where, order_rows: list[dict], compiled: list[dict],
+def table(fns: list[tuple[str, str, int]], where, order_rows: list[dict], compiled: list[dict],
           kept: list[dict], attempts: list[dict], rev: str, logs: dict[str, str],
           header: str, now, theorems: dict[tuple[str, str], list[str]] | None = None,
           ran: list[str] | None = None, amb: list[dict] | None = None) -> str:
     """sweep.tsv's text (the module docstring's outcomes), its functions keyed by (source path,
-    name) (`fns`, `universe_rows`), `where(name, test file)` naming the path of the function a
+    name, line) (`fns`, `universe_rows`: one definition each, its `line` its `def`'s, a kept file's
+    the one keep credited, kept.tsv's `line`; `-` for a launch whose path the file's imports do not
+    say), `where(name, test file)` naming the path of the function a
     test file refers to by that name (`fn_path`, `-` when its imports do not say which): a row
     per kept file, by the outcome of its attempt at its digest, its kernel (the row's entry) and
     the checker revision `rev` (`automation failure` with reason `not attempted at revision
     <rev>` when attempts.tsv has no row with that digest, kernel and revision: an attempt at
     another revision, at another digest or at another kernel of the file is not reused; a row of
     the older format, with no kernel, is none), per (function, compiled file with no kept
-    specialization of it) when the file launches the function by name (built: whether it emitted
-    a specialization whose name is ambiguous, `amb`, ambiguous.tsv's rows, at the function's path
-    or, for a launch whose path the file's imports do not say, `-`, at any; else whether it
+    specialization of it) when the file launches the function: first by the launch sites the call
+    graph resolved (order.tsv's `reaches` entries through no wrapper, the path and name of the
+    function the file's own functions launch, with its line when the entry has one), then by name
+    for a name of order.tsv's `launches` of which the graph resolved no launch from the file's own
+    functions (the path `where` gives, a name with no line: a launch of each definition of the
+    name at its path); built: whether it
+    emitted a specialization keep credits to no function, `amb`, ambiguous.tsv's rows, at the
+    function's path and line or, for a launch whose path the file's imports do not say, `-`, at
+    any, the reason giving those rows' whys after `WHY_MARK`, `why_list`; else whether it
     emitted kernels credited to no function, `amb`'s rows with function `-`, and how many: only a
     file with neither emitted no specialization of it), per (function, file not
     compiled or failed) for the files that launch it by name, and one row per universe function
     with none of those (`no test launches it`, its reason from `unlaunched` and the order rows'
     `reaches`, read as empty for an order.tsv with no such column). A kept file's function path
-    is its kept.tsv row's `path`, the one keep recorded of the function it matched, never read
-    back from the name; a kept row with none (`pathless`: a kept.tsv of a keep step before the
-    column) raises ValueError naming it and gives no table. The last column, `theorem`,
+    is its kept.tsv row's `path`, and its definition the row's `line`, the ones keep recorded of
+    the function it matched, never read back from the name; a kept row with no path (`pathless`)
+    or no line (`lineless`: a kept.tsv of a keep step before the column) raises ValueError naming
+    it and gives no table. The rows of a definition the files reach (`reaches`) are those of the
+    entries at its line or at no line. The last column, `theorem`,
     is a kept file's supplied theorems at its digest and kernel (`theorems`, from `supplied`: `T
     (witness W)`, joined by `; `) or `-`: the
     sweep's own outcome and a supplied theorem are two columns, and neither overrides the other
@@ -1945,41 +1202,77 @@ def table(fns: list[tuple[str, str]], where, order_rows: list[dict], compiled: l
     attempt describe bytes that are gone, so the keep step must run again). The first line is
     `header`, then a space and `counts` of the rows, the attempts at `rev` and `ran` (the trees
     the attempt step made them at, `ran_at`)."""
-    if (why := pathless(kept)):
+    if (why := pathless(kept) or lineless(kept)):
         raise ValueError(why + '; run `safe_sweep.py keep` again')
     if (bad := stale(kept, now)):
         raise ValueError('; '.join(bad) + '; kept.tsv is stale: run `safe_sweep.py keep` again')
     rows = []
     theorems = theorems or {}
-    uncredited = {(a['source'], a['path'], a['function']) for a in amb or []
-                  if a['function'] != '-'}
-    named = {(s, m) for s, _, m in uncredited}
+    # (source, path, function, line) -> ambiguous.tsv's whys
+    whys = collections.defaultdict(set)
+    for a in amb or []:
+        if a['function'] != '-':
+            whys[a['source'], a['path'], a['function'], a.get('line') or '-'].add(
+                a.get('why') or NO_WHY)
+    uncredited = set(whys)
+    named = collections.defaultdict(set)
+    for (s, _, m, _), w in whys.items():
+        named[s, m] |= w
     nowhere = collections.Counter(a['source'] for a in amb or [] if a['function'] == '-')
     by_key = {(a['sha256'], a.get('kernel'), a['revision']): a for a in attempts}
     comp = {c['path']: c for c in compiled}
     has = collections.defaultdict(list)
     none = {'outcome': 'automation failure', 'reason': f'not attempted at revision {rev}'}
     tried: collections.Counter = collections.Counter()
-    reach = collections.defaultdict(list)
+    reach = collections.defaultdict(list)   # (path, name) -> (row, wrapper, line or None)
+    # (file, path, name) -> the lines of the definitions its own functions launch (`reaches`
+    # entries through no wrapper), `NO_DEF` for one that is no universe definition
+    direct = collections.defaultdict(set)
     for r in order_rows:
-        for n, p, w in parse_reached(r.get('reaches', '-')):
-            reach[p, n].append((r, w))
+        for n, p, line, _, w in reach_entries(r.get('reaches', '-')):
+            reach[p, n].append((r, w, line))
+            if w == '-' and line is not None:
+                direct[r['path'], p, n].add(line)
     for k in kept:
         a = by_key.get((k['sha256'], k['kernel'], rev), none)
         if a is not none:
             tried[a['outcome']] += 1
         fp = k['path']
-        rows.append((k['function'], fp, k['source'], k['kernel'], k['sha256'], a['outcome'],
-                     a['reason'], '; '.join(theorems.get((k['sha256'], k['kernel']), [])) or '-'))
-        has[fp, k['function']].append(k['source'])
+        rows.append((k['function'], fp, k['line'], k['source'], k['kernel'], k['sha256'],
+                     a['outcome'], a['reason'],
+                     '; '.join(theorems.get((k['sha256'], k['kernel']), [])) or '-'))
+        has[fp, k['function'], k['line']].append(k['source'])
+    # (path, name) -> the files that launch it: the launch sites the call graph resolved first
+    # (order.tsv's `reaches` entries through no wrapper: the file's own functions launch the
+    # function of that name at that path), then, for a name of the `launches` column of which the
+    # graph resolved no launch from the file's own functions, the path its imports say (`where`)
+    resolved = collections.defaultdict(set)   # file -> (path, name) of its resolved launches
+    for r in order_rows:
+        for n, p, _, _, w in reach_entries(r.get('reaches', '-')):
+            if w == '-':
+                resolved[r['path']].add((p, n))
     launched = collections.defaultdict(list)
     for r in order_rows:
+        sure = resolved[r['path']]
+        for p, n in sorted(sure):
+            launched[p, n].append(r)
         for n in (r['launches'].split(',') if r['launches'] != '-' else []):
-            launched[where(n, r['path']) or '-', n].append(r)
-    names = {n for _, n in fns}
-    for fp, n in sorted(set(fns) | {(fp, n) for fp, n in launched if fp == '-' and n in names}):
-        for r in launched.get((fp, n), []):
-            if r['path'] in has[fp, n]:
+            if all(m != n for _, m in sure):
+                launched[where(n, r['path']) or '-', n].append(r)
+    names = {n for _, n, _ in fns}
+    alike = collections.Counter((fp, n) for fp, n, _ in fns)   # definitions of a name at a path
+
+    def launching(fp: str, n: str, at: str) -> list[dict]:
+        # the files whose launch of `n` at `fp` is one of the definition at line `at`: those whose
+        # own functions launch that one (`direct`), and those whose launch tells no definition
+        # (a row of each definition, `LAUNCH_ALIKE`); a launch of a function of the name that is
+        # no universe definition (`NO_DEF` alone) is a launch of none of them
+        return [r for r in launched.get((fp, n), [])
+                if fp == '-' or not direct[r['path'], fp, n] or int(at) in direct[r['path'], fp, n]]
+    for fp, n, at in sorted({(fp, n, str(line)) for fp, n, line in fns}
+                            | {(fp, n, '-') for fp, n in launched if fp == '-' and n in names}):
+        for r in launching(fp, n, at):
+            if r['path'] in has[fp, n, at]:
                 continue
             c = comp.get(r['path'])
             if r['arch'] == '-':
@@ -1998,10 +1291,11 @@ def table(fns: list[tuple[str, str]], where, order_rows: list[dict], compiled: l
                 out, why = 'the file does not build', first_error(logs.get(r['path'], '')) \
                     if c['exit'] != '0' else 'mojo exited 0 but its host file or a per-kernel ' \
                     'file is missing'
-            elif (r['path'], fp, n) in uncredited or fp == '-' and (r['path'], n) in named:
+            elif (r['path'], fp, n, at) in uncredited or fp == '-' and (r['path'], n) in named:
                 out = 'not compiled'
-                why = (f'the file built at {c["arch"]} and emitted a specialization whose name '
-                       'is ambiguous (uncredited)')
+                ws = whys[r['path'], fp, n, at] if (r['path'], fp, n, at) in uncredited else \
+                    named[r['path'], n]
+                why = f'the file built at {c["arch"]} and {AMB_TEXT}{WHY_MARK}{why_list(ws)}'
             elif nowhere[r['path']]:
                 out, m = 'not compiled', nowhere[r['path']]
                 why = (f'the file built at {c["arch"]} and emitted {m} kernel{"s" * (m != 1)} '
@@ -2009,28 +1303,63 @@ def table(fns: list[tuple[str, str]], where, order_rows: list[dict], compiled: l
             else:
                 out = 'not compiled'
                 why = f'the file built at {c["arch"]} and emitted no specialization of it'
-            rows.append((n, fp, r['path'], '-', '-', out, why, '-'))
-        if fp != '-' and not has[fp, n] and not launched.get((fp, n)):
-            why = unlaunched(reach.get((fp, n), []), comp, any(m == n for _, m in launched),
-                             logs, {s for s, q, m in uncredited if (q, m) == (fp, n)},
+            if fp != '-' and alike[fp, n] > 1 and not direct[r['path'], fp, n]:
+                why += LAUNCH_ALIKE
+            rows.append((n, fp, at, r['path'], '-', '-', out, why, '-'))
+        if fp != '-' and not has[fp, n, at] and not launching(fp, n, at):
+            # the files that reach this definition: an entry at its line, or at no line
+            near = [(r, w) for r, w, line in reach.get((fp, n), []) if line in (None, int(at))]
+            why = unlaunched(near, comp, any(m == n for _, m in launched), logs,
+                             {s: w for (s, q, m, li), w in whys.items()
+                              if (q, m, li) == (fp, n, at)},
                              set(nowhere))
-            rows.append((n, fp, '-', '-', '-', 'no test launches it', why, '-'))
-    rows.sort()
-    return header + ' ' + counts(rows, tried, rev, ran or []) + \
-        '\nfunction\tpath\tfile\tspecialization\tsha256\toutcome\treason\ttheorem\n' + \
-        ''.join('\t'.join(r) + '\n' for r in rows)
+            rows.append((n, fp, at, '-', '-', '-', 'no test launches it', why, '-'))
+    # by function, path, the line's number (`-` first), then the rest
+    rows.sort(key=lambda r: (r[:2], int(r[2]) if r[2].isdigit() else -1, r[3:]))
+    return header + ' ' + counts(rows, tried, rev, ran or []) + '\n' + '\t'.join(SWEEP_COLS) + \
+        '\n' + ''.join('\t'.join(r) + '\n' for r in rows)
+
+
+# sweep.tsv's columns: `line` the line of the definition of `function` in `path` (universe.tsv's
+# `line`; `-` with path `-`, a launch whose path the file's imports do not say)
+SWEEP_COLS = ['function', 'path', 'line', 'file', 'specialization', 'sha256', 'outcome', 'reason',
+              'theorem']
 
 
 NAMED_WHY = ('the files that launch its name launch another function of that name, or do not say '
              'which')
-REACH_WHY = ['the files that reach it built and emitted a specialization whose name is ambiguous '
-             '(uncredited)',
+# a reason that gives ambiguous.tsv's whys: its text, then `WHY_MARK`, then the whys (`why_list`)
+AMB_TEXT = 'emitted a specialization keep credits to no function'
+WHY_MARK = ', why: '
+# ambiguous.tsv's whys of a row that names a function, in the order a reason and the header give
+# them; `NO_WHY` for a row of a keep step before the column
+AMB_WHYS = [UNREACHED, ALIKE, LOCAL, SAME_NAME, OWN_TOO, CONFLICT, UNDECIDED, SAME_NAME_DEF,
+            OFF_DEF, OFF_NAMED]
+# the end of the reason of a launch row of one of two or more definitions of a name at a path that
+# the file's launch does not tell apart (no `reaches` entry of its own functions' at a line)
+LAUNCH_ALIKE = (' (the file launches the name, and nothing tells which of its two or more '
+                'definitions at the path: a row for each)')
+NO_WHY = 'no why recorded (a keep step before the column)'
+REACH_WHY = ['the files that reach it built and ' + AMB_TEXT,
              'the files that reach it built and emitted kernels credited to no function',
              'the files that reach it built and emitted no specialization of it',
              'the files that reach it did not build',
              'the files that reach it failed at an older target than their constraint names',
              'the files that reach it were not compiled']
 UNLAUNCHED = ['no listed file reaches it', NAMED_WHY] + REACH_WHY
+
+
+def why_list(ws: set[str]) -> str:
+    """ambiguous.tsv's whys `ws` as a reason gives them: in `AMB_WHYS`' order (another after
+    them, sorted), joined by `; `."""
+    return '; '.join(sorted(ws, key=lambda w: (AMB_WHYS.index(w) if w in AMB_WHYS
+                                                 else len(AMB_WHYS), w)))
+
+
+def why_counts(c: collections.Counter) -> str:
+    """A count per ambiguous.tsv why (`c`), as the keep summary and the table's header give it:
+    each of `AMB_WHYS` with its count, then any other why with its own, `why n` joined by `, `."""
+    return ', '.join(f'{w} {c[w]}' for w in AMB_WHYS + sorted(set(c) - set(AMB_WHYS)))
 
 
 def pending(c: dict | None, log: str) -> str | None:
@@ -2041,15 +1370,16 @@ def pending(c: dict | None, log: str) -> str | None:
 
 
 def unlaunched(reaching: list[tuple[dict, str]], comp: dict[str, dict], named: bool,
-               logs: dict[str, str], uncredited: set[str] = frozenset(),
+               logs: dict[str, str], uncredited: dict[str, set[str]] | None = None,
                nowhere: set[str] = frozenset()) -> str:
     """The reason of the `no test launches it` row of a universe function that no listed file
     launches by name (with that path) and no compiled file specializes, from the files that reach
     it in the call graph (`reaching`: each file's order.tsv row and the wrapper, order.tsv's
     order): with none, `no listed file reaches it` (or, when some file launches its name,
     `NAMED_WHY`); else the most advanced status of those files, `REACH_WHY`'s order (some built
-    and emitted a specialization whose name is ambiguous, of it or of another function (the
-    files `uncredited` names, those of ambiguous.tsv's rows of the function, `ambiguous`); else
+    and emitted a specialization keep credits to no function, of it or of another (the files
+    `uncredited` names, those of ambiguous.tsv's rows of the function, each with its rows' whys:
+    the reason gives the whys of those at that status, `WHY_MARK`, `why_list`); else
     some built and emitted kernels credited to no function (the files `nowhere` names, those of
     ambiguous.tsv's rows with function `-`), else some built and emitted no kernel keep could
     credit to it or leave uncredited, else some did not build, else some failed
@@ -2062,6 +1392,7 @@ def unlaunched(reaching: list[tuple[dict, str]], comp: dict[str, dict], named: b
     or `its own function`)."""
     if not reaching:
         return NAMED_WHY if named else UNLAUNCHED[0]
+    uncredited = uncredited or {}
 
     def status(r: dict) -> int:
         c = comp.get(r['path'])
@@ -2077,39 +1408,58 @@ def unlaunched(reaching: list[tuple[dict, str]], comp: dict[str, dict], named: b
     first = '; '.join(r['path'] + ' through ' + (
         f'{w.split(":", 1)[1]} ({w.split(":", 1)[0]})' if w != '-' else 'its own function')
         for r, w in sel[:3])
-    return (f'{REACH_WHY[best]} ({len(sel)} of the {len(reaching)} files that reach it: {first}'
-            f'{"; ..." if len(sel) > 3 else ""})')
+    ws = set().union(*(uncredited[r['path']] for r, _ in sel)) if best == 0 else set()
+    return (f'{REACH_WHY[best]}{WHY_MARK + why_list(ws) if ws else ""} ({len(sel)} of the '
+            f'{len(reaching)} files that reach it: {first}{"; ..." if len(sel) > 3 else ""})')
 
 
 def counts(rows: list[tuple[str, ...]], tried: collections.Counter, rev: str,
            ran: list[str]) -> str:
-    """What sweep.tsv's rows count, for its header: the rows; the kept files' rows (a digest in
+    """What sweep.tsv's rows count, for its header: first the proved rows, their kept files and
+    their functions, named (the witness step's theorems, `sweep_witness.applied`); the rows; the
+    definitions they name (their (function, path, line), a line `-` not one); the kept files'
+    rows (a digest in
     the `sha256` column, one row per kept file and kernel), split into those attempted at
     checker revision `rev` (`tried`, by outcome: each such row's outcome is its attempt's) and
     those not attempted at it; the trees the attempt step at `rev` ran at (`ran`; `a tree
     runs.tsv does not record` when empty); the rows of no kept file, by outcome, and the `no test
     launches it` rows by the start of their reason (`UNLAUNCHED`, from `unlaunched`; a reason none
-    of those starts is counted as `another`); and the kept
-    rows the `theorem` column annotates, by outcome (each is counted at its own outcome too: a
+    of those starts is counted as `another`); the rows whose reason gives ambiguous.tsv's whys
+    (`WHY_MARK`: a file that emitted a specialization keep credited to no function, a `not
+    compiled` row of the file or a `no test launches it` row of the files that reach it), by why
+    (`AMB_WHYS`, `why_counts`), a row once per why it gives; the rows of a launch that does not
+    tell which of two or more definitions of its name at the path it is (`LAUNCH_ALIKE`); and the
+    kept rows the `theorem` column annotates, by outcome (each is counted at its own outcome too: a
     supplied theorem is not an outcome)."""
-    kept = [r for r in rows if r[4] != '-']
-    other = collections.Counter(r[5] for r in rows if r[4] == '-')
-    sup = collections.Counter(r[5] for r in kept if r[7] != '-')
+    kept = [r for r in rows if r[5] != '-']
+    other = collections.Counter(r[6] for r in rows if r[5] == '-')
+    sup = collections.Counter(r[6] for r in kept if r[8] != '-')
     n = sum(tried.values())
-    nl = collections.Counter(next((u for u in UNLAUNCHED if r[6].startswith(u)), 'another')
-                             for r in rows if r[5] == 'no test launches it')
+    nl = collections.Counter(next((u for u in UNLAUNCHED if r[7].startswith(u)), 'another')
+                             for r in rows if r[6] == 'no test launches it')
     why = ', '.join(f'{u} {nl[u]}' for u in UNLAUNCHED + ['another'] * ('another' in nl))
+    amb = collections.Counter(w for r in rows if WHY_MARK in r[7]
+                              for w in AMB_WHYS + [NO_WHY] if w in r[7].split(WHY_MARK, 1)[1])
 
     def by(c: collections.Counter, outs: list[str]) -> str:
         return ', '.join(f'{o} {c[o]}' for o in outs)
     at = (('tree ' if len(ran) == 1 else 'trees ') + ', '.join(ran)) if ran else \
         'a tree runs.tsv does not record'
-    return (f'{len(rows)} rows. {len(kept)} rows of kept files (a digest and a kernel each): {n} '
+    pv = [r for r in rows if r[6] == 'proved']
+    return (f'Proved: {len(pv)} rows, {len({r[5] for r in pv})} kept files, '
+            f'{len({r[0] for r in pv})} functions ({", ".join(sorted({r[0] for r in pv})) or "none"}). '
+            f'{len(rows)} rows, of {len({r[:3] for r in rows if r[2] != "-"})} definitions '
+            f'(function, path, line). {len(kept)} rows of kept files (a digest and a kernel '
+            f'each): {n} '
             f'attempted at checker revision {rev} (the attempt step at {at}), by outcome '
             f'{by(tried, OUTCOMES[:4])}; {len(kept) - n} not attempted at that revision '
             f'(automation failure, reason `not attempted at revision {rev}`). '
             f'{len(rows) - len(kept)} rows of no kept file, by outcome {by(other, OUTCOMES[4:])}; '
             f'`no test launches it` by reason: {why}. '
+            f'Rows of a file or files that {AMB_TEXT} (their reason gives ambiguous.tsv\'s why '
+            f'after `{WHY_MARK.strip()}`; a row once per why it gives), by why: {why_counts(amb)}. '
+            f'{sum(r[7].endswith(LAUNCH_ALIKE) for r in rows)} rows of a launch that does not tell '
+            'which definition of its name at the path it is (their reason ends `a row for each)`). '
             f'The theorem column annotates {sum(sup.values())} of the kept files\' rows '
             f'({by(sup, sorted(sup)) or "none"}), each counted at its outcome above: a supplied '
             'theorem is not an outcome.')
@@ -2174,16 +1524,35 @@ def compiled_counts(compiled: list[dict], runs: str) -> str:
 def cmd_table(src: pathlib.Path, state: pathlib.Path, files: pathlib.Path, commit: str,
               nightly: str, rnd: str) -> int:
     """Writes roadmap/kernels/sweep.tsv (`table`), the kept files' bytes read under `files`;
-    writes nothing and returns 1 when kept.tsv and ambiguous.tsv are not one keep step's pair
-    (`pair_refused`: one missing, one with no generation, or two generations) or a kept file's
-    bytes have another digest than kept.tsv records."""
+    writes nothing and returns 1 when universe.tsv's commit does not begin with `commit` (the
+    sweep's source: its lines would be another revision's), order.tsv is refused
+    (`order_refused`), kept.tsv and ambiguous.tsv are not one keep step's pair (`pair_refused`:
+    one missing, one with no generation, or two generations) or are of a keep step at another
+    universe.tsv (`kept_refused`), or a kept file's bytes have another digest than kept.tsv
+    records."""
     if migrated(state, 'table'):
         print(migrated(state, 'table'))
         return 1
-    if (why := pair_refused(state)):
+    utext = UNIVERSE.read_text()
+    if not ((u := universe_commit(utext)) and re.fullmatch(r'[0-9a-f]{7,40}', commit)
+            and u.startswith(commit)):
+        print(f'table: universe.tsv is at modular/modular@{u}, not the sweep\'s source commit '
+              f'{commit}: run `kernel_universe.py universe` at {commit}, then order and keep '
+              f'again; {SWEEP} not written')
+        return 1
+    ot = state / 'order.tsv'
+    if (why := order_refused(ot.read_text() if ot.exists() else None, u)):
+        print(f'table: {why}; {SWEEP} not written')
+        return 1
+    otext = ot.read_text()
+    if (why := sources_changed(otext, lambda p, f: f if p.startswith(LIB + '/') else src / p)
+            or deps_changed(state, src, otext)):
+        print(f'table: {why}; {SWEEP} not written')
+        return 1
+    if (why := pair_refused(state) or kept_refused(state, u)):
         print(f'table: {why}; run `safe_sweep.py keep` again; {SWEEP} not written')
         return 1
-    fns = universe_rows(UNIVERSE.read_text())
+    fns = universe_rows(utext)
     order_rows = read_tsv(state / 'order.tsv')
     compiled = read_tsv(state / 'compile.tsv')
     logs = {}
@@ -2208,18 +1577,21 @@ def cmd_table(src: pathlib.Path, state: pathlib.Path, files: pathlib.Path, commi
     def now(f: str) -> str | None:
         return digest_of(files / f)
     try:
-        text = table(fns, where_in(src, fns), order_rows, compiled, read_tsv(state / 'kept.tsv'),
-                     read_tsv(state / 'attempts.tsv'), rev, logs, header, now, theorems, ran,
+        text = table(fns, where_in(src, universe_keys(fns)), order_rows, compiled,
+                     read_tsv(state / 'kept.tsv'),
+                     sweep_witness.applied(read_tsv(state / 'attempts.tsv'),
+                                           sweep_witness.proofs(state, ROOT)),
+                     rev, logs, header, now, theorems, ran,
                      read_tsv(state / 'ambiguous.tsv'))
     except ValueError as e:
         print(f'table: {e}; {SWEEP} not written')
         return 1
     SWEEP.write_text(text)
     rows = [l.split('\t') for l in text.split('\n')[2:] if l]
-    by = collections.Counter(r[5] for r in rows)
+    by = collections.Counter(r[6] for r in rows)
     print(f'at checker revision {rev}, tree {here}: '
           + ', '.join(f'{o} {by[o]}' for o in OUTCOMES)
-          + f'; with a supplied theorem {sum(r[7] != "-" for r in rows)}')
+          + f'; with a supplied theorem {sum(r[8] != "-" for r in rows)}')
     return 0
 
 
@@ -2229,6 +1601,28 @@ def attempt_rows(text: str) -> list[str]:
     row as its attempt completes, so the shard of a worker ended mid-row ends in a part of one)
     with six columns (the older formats, five columns with no kernel and three, are dropped)."""
     return [l for l in text.split('\n')[1:-1] if len(l.split('\t')) == 6]
+
+
+def shard_text(path: pathlib.Path) -> str | None:
+    """A shard's text up to its last line break (its bytes cut after the last `\n`, then decoded,
+    so a worker ended inside a multi-byte character of its last row leaves its complete rows
+    readable, the cut line dropped as `attempt_rows` drops it), or None when there is no such
+    file (a worker that ended before it opened its shard)."""
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    return data[:data.rfind(b'\n') + 1].decode()
+
+
+def own_failure(code: int | None, log: str) -> bool:
+    """Whether a worker its parent last saw with status `code` (`Popen.poll`: None while it runs)
+    had ended by a failure of its own, its log `log` holding `/usr/bin/time -v`'s report: an exit
+    status other than 0 (the worker's error, a stale input among them: SafeSweep.lean throws on
+    one after the rows it wrote) that is no signal's end (a negative status, the wrapper itself
+    ended by a signal, or the wrapper's `Command terminated by signal`: a worker killed, its
+    complete rows its attempts')."""
+    return code is not None and code > 0 and 'Command terminated by signal' not in log
 
 
 def merge_attempts(old: str, parts: list[str]) -> str:
@@ -2258,6 +1652,9 @@ def unattempted(kept: str, attempts: str, rev: str) -> list[str]:
 
 # the attempt step's worker, before its arguments `<state> <files> <revision> <i>/<k>`
 ATTEMPT = ['lake', 'env', 'lean', '--run', 'scripts/SafeSweep.lean']
+# the attempt step's exit on a normal end that leaves a kept row it attempted with no attempt at the
+# revision (a missing shard, or a shard short of a row): not 2, the step's usage error
+INCOMPLETE = 3
 
 
 def run_dir(state: pathlib.Path, kept: str) -> pathlib.Path:
@@ -2293,8 +1690,8 @@ def cmd_attempt(state: pathlib.Path, files: pathlib.Path, workers: int) -> int:
     <files> <revision> <i>/<k>` (`lake env lean --run scripts/SafeSweep.lean`) under
     `/usr/bin/time -v`, in a session of its own, its log `<run>/attempt.<i>.log`, all started
     before any of them loads the checker (this process loads nothing large and starts no other);
-    then their rows, `<run>/attempts.<i>.tsv` (a missing one none), merged with the run's copy of
-    attempts.tsv (`merge_attempts`, each shard's complete lines) into <state>/attempts.tsv
+    then their rows, `<run>/attempts.<i>.tsv`, merged with the run's copy of attempts.tsv
+    (`merge_attempts`, each shard's complete lines, `shard_text`) into <state>/attempts.tsv
     (through `attempts.tsv.new`), and the run recorded in <state>/runs.tsv (`revision, tree,
     attempts, workers, seconds`; `ran_at`). With no row to attempt it starts no worker and records
     a run of 0 attempts. So the merge reads only its own run's shards: a worker of an earlier run,
@@ -2304,7 +1701,17 @@ def cmd_attempt(state: pathlib.Path, files: pathlib.Path, workers: int) -> int:
     session (`end_session`: each process group of it, SIGTERM then SIGKILL, the worker reaped), as
     it does after the workers exit, for a process one left behind, and then merges and records as
     above the rows its workers completed, and returns 143: so a run a SIGTERM stops keeps its
-    finished attempts, and the next run attempts the rest. A SIGTERM after that look, up to the
+    finished attempts, and the next run attempts the rest. The merge, on a SIGTERM as on a normal
+    end, skips a missing shard and the shard of a worker that, when the step last looked (as it
+    handles the SIGTERM, before it ends the sessions), had ended by a failure of its own
+    (`own_failure`: a stale input among them), each with a line saying so: a worker running then,
+    ended by the step, has its complete rows merged. Then it reconciles: each kept row the run
+    attempted (worker `i`'s, those at the indices `i` modulo k) with no row of the merged
+    attempts.tsv at its digest, kernel and revision (`unattempted`; a missing shard's rows, a
+    shard short of a row, a skipped shard's) is counted on a line per worker naming its first
+    files; on a normal end with any such row it records the run and returns `INCOMPLETE` (3, not
+    the usage error 2) after a line with the count, so a caller that reads the exit tells a run
+    that left rows unattempted from a complete one (0). A SIGTERM after that look, up to the
     handler's restore, is recorded too and changes nothing but the exit, 143. On an exception
     while it starts or waits for its workers it ends their sessions and raises; when a worker
     exits other than 0 with no SIGTERM recorded it returns 1; in either case attempts.tsv is
@@ -2357,12 +1764,14 @@ def cmd_attempt(state: pathlib.Path, files: pathlib.Path, workers: int) -> int:
         except Stop:
             pass
         finally:
+            seen = [p.poll() for p, _ in procs]
             for p, log in procs:
                 end_session(p)
                 log.close()
-        failed = 0
+        failed, logs = 0, []
         for i, (p, log) in enumerate(procs):
             out = (run / f'attempt.{i}.log').read_text(errors='replace')
+            logs.append(out)
             rss = re.search(r'Maximum resident set size \(kbytes\): (\d+)', out)
             wall = re.search(r'Elapsed \(wall clock\) time \(h:mm:ss or m:ss\): (\S+)', out)
             print(f'worker {i}/{k}: exit {p.returncode}, {wall.group(1) if wall else "?"}, '
@@ -2372,12 +1781,26 @@ def cmd_attempt(state: pathlib.Path, files: pathlib.Path, workers: int) -> int:
             print(f'attempt: {failed} workers failed; attempts.tsv unchanged (logs in {run})')
             return 1
         old = run / 'attempts.tsv'
-        shards = [run / f'attempts.{i}.tsv' for i in range(k)]
-        parts = [s.read_text() if s.exists() else '' for s in shards]
-        (state / 'attempts.tsv.new').write_text(
-            merge_attempts(old.read_text() if old.exists() else '', parts))
+        parts = []
+        for i in range(k):
+            shard = shard_text(run / f'attempts.{i}.tsv')
+            if shard is None:
+                print(f'worker {i}/{k}: no attempts.{i}.tsv; skipped')
+            elif own_failure(seen[i], logs[i]):
+                print(f'worker {i}/{k}: had exited {seen[i]} by itself; its '
+                      f'{len(attempt_rows(shard))} complete rows not merged')
+            else:
+                parts.append(shard)
+        merged = merge_attempts(old.read_text() if old.exists() else '', parts)
+        (state / 'attempts.tsv.new').write_text(merged)
         os.replace(state / 'attempts.tsv.new', state / 'attempts.tsv')
         new = sum(len(attempt_rows(p)) for p in parts)
+        left = set(unattempted(text.split('\n')[0] + '\n' + '\n'.join(todo), merged, rev))
+        for i in range(k):
+            if (miss := [l.split('\t')[0] for l in todo[i::k] if l in left]):
+                print(f'worker {i}/{k}: {len(miss)} of its {len(todo[i::k])} kept rows have no '
+                      f'attempt at revision {rev}: {", ".join(miss[:3])}'
+                      f'{", ..." if len(miss) > 3 else ""}')
         secs = time.time() - start
         runs = state / 'runs.tsv'
         if not runs.exists():
@@ -2390,8 +1813,13 @@ def cmd_attempt(state: pathlib.Path, files: pathlib.Path, workers: int) -> int:
             f'{len(read_tsv_text(text)) - len(todo)} kept rows reused, {secs:.0f} s (logs in '
             f'{run})')
     if SIGTERMS:
-        print(f'attempt: SIGTERM; its {k} workers ended; {said}')
+        print(f'attempt: SIGTERM; its {k} workers ended; {said}; {len(left)} of the {len(todo)} '
+              'kept rows it attempted have no attempt at the revision (the next run attempts them)')
         return 143
+    if left:
+        print(f'attempt: incomplete: {len(left)} of the {len(todo)} kept rows it attempted have no '
+              f'attempt at the revision; the complete rows merged; {said}')
+        return INCOMPLETE
     print(said)
     return 0
 
@@ -2428,6 +1856,13 @@ def main(argv: list[str]) -> int:
         return cmd_table(pathlib.Path(a[1]), pathlib.Path(a[2]), files, a[3], a[4], a[5])
     if a[:1] == ['attempt'] and len(a) == 5 and a[3] == '--workers' and a[4].isdigit():
         return cmd_attempt(pathlib.Path(a[1]).resolve(), pathlib.Path(a[2]).resolve(), int(a[4]))
+    if a[:1] == ['witness'] and len(a) >= 3 and len(a) % 2 == 1:
+        o = dict(zip(a[3::2], a[4::2]))
+        return one_writer('witness')(sweep_witness.cmd_witness)(
+            pathlib.Path(a[2]).resolve(), pathlib.Path(a[1]),
+            pathlib.Path(o['--lib']) if '--lib' in o else None, LIB, revision(ROOT), ROOT,
+            float(o.get('--limit', '600')), o.get('--wrap'),
+            int(o['--max-threads']) if '--max-threads' in o else None, deps_changed)
     if a == ['revision']:
         print(revision(ROOT))
         return 0

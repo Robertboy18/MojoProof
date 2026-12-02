@@ -1,7 +1,7 @@
 MojoProof sweep corpus: notice for the files in tests/sweep/
 
 The files named *.nvptx.ll here are LLVM IR that the Mojo compiler (1.3.0.dev2026112705) wrote
-for the GPU kernels of the Mojo test sources listed below (`mojo build --emit llvm
+for the GPU kernels of the Mojo test and example sources listed below (`mojo build --emit llvm
 --target-accelerator <arch>`), kept by scripts/safe_sweep.py (docs/proofs/safe.md): of each
 (kernel library function, test file) pair, the smallest per-kernel file. Each file's row in
 MANIFEST.tsv (this directory's own manifest, which scripts/corpus.py reads with
@@ -23,8 +23,11 @@ kernels import comes from the same commit: the Mojo standard library and the MAX
 
 Sources at 483e1348 and the number of files kept from each (all in 483e1348/):
 
+    max/examples/gpu-functions/vector_addition.mojo                            1
     max/kernels/test/gpu/basics/test_wmma.mojo                                 1
     max/kernels/test/gpu/examples/test_double_buffer_gemm.mojo                 1
+    max/kernels/test/gpu/fuzz/repro_decode_hang.mojo                           3
+    max/kernels/test/gpu/kv_cache/test_ragged_matmul_native_views.mojo         8
     max/kernels/test/gpu/layout/test_ldmatrix.mojo                             1
     max/kernels/test/gpu/layout/test_stmatrix.mojo                             1
     max/kernels/test/gpu/layout/test_vendor_blas_matmul.mojo                   1
@@ -33,18 +36,25 @@ Sources at 483e1348 and the number of files kept from each (all in 483e1348/):
     max/kernels/test/gpu/linalg/test_gemv_bf16.mojo                            2
     max/kernels/test/gpu/linalg/test_gemv_multirow.mojo                        4
     max/kernels/test/gpu/linalg/test_gemv_pdl_race.mojo                        1
+    max/kernels/test/gpu/linalg/test_linalg_matmul_gpu.mojo                    8
     max/kernels/test/gpu/linalg/test_matmul_custom.mojo                        15
+    max/kernels/test/gpu/linalg/test_matmul_epilogue_fn_sm100_dispatch.mojo    13
     max/kernels/test/gpu/linalg/test_mma_ws_partial_sm100.mojo                 1
     max/kernels/test/gpu/linalg/test_multistage_gemm_epilogue_owners.mojo      1
     max/kernels/test/gpu/linalg/test_multistage_gemm_kernel.mojo               4
+    max/kernels/test/gpu/linalg/test_multistage_gemm_split_k.mojo              3
     max/kernels/test/gpu/linalg/test_router_gate_mixed_gemv_sm100.mojo         7
     max/kernels/test/gpu/linalg/test_stream_k.mojo                             1
     max/kernels/test/gpu/linalg/test_vendor_blas.mojo                          1
     max/kernels/test/gpu/memory/test_ldmatrix_fp8.mojo                         1
+    max/kernels/test/gpu/nn/attention/test_mha_sm100_crossp_last_block.mojo    1
+    max/kernels/test/gpu/nn/test_argsort.mojo                                  2
     max/kernels/test/gpu/nn/test_conv_gpu.mojo                                 13
+    max/kernels/test/gpu/nn/test_conv_grouped.mojo                             1
     max/kernels/test/gpu/nn/test_mha_fallback_pdl_wait.mojo                    3
     max/kernels/test/gpu/nn/test_mha_splitk_reduce.mojo                        1
     max/kernels/test/gpu/quantization/test_multistage_gemm_q.mojo              2
+    max/kernels/test/gpu/quantization/test_repack_q4_0.mojo                    1
 
 MANIFEST.tsv and this file belong to MojoProof. They are under the Apache License 2.0 in the
 repository's top-level LICENSE.

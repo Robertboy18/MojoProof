@@ -4,6 +4,12 @@ them, in its order, with the other modules'): the targets (`arch_of`, `retry_arc
 directory: its child's process groups, retries, budgets, signals, resumes, statuses, versioned
 directories, commits, the one writer and migrations."""
 from safe_sweep import *  # noqa: F403  (the steps, their constants and the modules they import)
+from sweep_test_deps import keep_ev  # noqa: E402
+
+# an order.tsv's header and format line, at the universe.tsv the steps read (`order_refused`)
+U_AT = universe_commit(UNIVERSE.read_text())
+ORDER_AT = order_line(U_AT) + '\n'
+ORDER_HEAD = 'rank\tpath\tbytes\tarch\n' + ORDER_AT
 
 
 def part_targets(env: dict) -> dict:
@@ -103,7 +109,7 @@ def part_child(env: dict) -> dict:
     for how, budget, want in (('budget', 3, 0), ('SIGTERM', 60, 143)):
         st = o / how
         st.mkdir()
-        (st / 'order.tsv').write_text('rank\tpath\tbytes\tarch\n0\tt.mojo\t1\tsm_80\n')
+        (st / 'order.tsv').write_text(ORDER_HEAD + '0\tt.mojo\t1\tsm_80\n')
         if how == 'SIGTERM':
             threading.Timer(3, os.kill, (os.getpid(), signal.SIGTERM)).start()
         got = cmd_compile(o / 'src', st, str(fake), budget, cores, idle)
@@ -134,7 +140,7 @@ def part_child(env: dict) -> dict:
     fake.chmod(0o755)
     st = o / 'retry'
     st.mkdir()
-    (st / 'order.tsv').write_text('rank\tpath\tbytes\tarch\n0\tt.mojo\t1\tsm_80\n'
+    (st / 'order.tsv').write_text(ORDER_HEAD + '0\tt.mojo\t1\tsm_80\n'
                                   '1\tu.mojo\t1\tsm_80\n')
     got = cmd_compile(o / 'src', st, str(fake), 60, cores, idle)
     check('compile: the retries at the targets the constraints name',
@@ -145,12 +151,43 @@ def part_child(env: dict) -> dict:
           (0, [('t.mojo', 'sm_80', '1', '-'), ('t.mojo', 'sm_90a', '1', '-'),
                ('t.mojo', 'sm_100a', '0', 't_k.nvptx.ll'), ('u.mojo', 'sm_80', '1', '-'),
                ('u.mojo', 'sm_100a', '0', 'u_k.nvptx.ll')],
-           [['compile.log', 'compile.sm_80.log', 'compile.sm_90a.log', 't.ll',
-             't_k.nvptx.ll'], ['compile.log', 'compile.sm_80.log', 'u.ll', 'u_k.nvptx.ll']]))
+           [['compile.deps', 'compile.log', 'compile.sha256', 'compile.sm_80.log',
+             'compile.sm_90a.log', 't.ll', 't_k.nvptx.ll'],
+            ['compile.deps', 'compile.log', 'compile.sha256', 'compile.sm_80.log', 'u.ll',
+             'u_k.nvptx.ll']]))
+    # compile.sha256: the digest of the copy of the file mojoc.sh compiled (`compile_one`; this
+    # fake copies it as mojoc.sh does); a file whose last compile read other bytes than its
+    # file's now is compiled again, its rows replaced; the control, the same bytes, compiled once
+    fake_c = o / 'copy.sh'
+    fake_c.write_text('#!/bin/sh\ncp "$2" "$1/"\nstem=$(basename "$2" .mojo)\n'
+                      'echo x > "$1/$stem.ll"\necho x > "$1/${stem}_k.nvptx.ll"\n'
+                      'echo "mojoc.sh: mojo exit 0"\n')
+    fake_c.chmod(0o755)
+    bf, st, seen = o / 'src' / 'b.mojo', o / 'bytes', []
+    bf.write_text('def main():\n    pass\n')
+    st.mkdir()
+    (st / 'order.tsv').write_text(ORDER_HEAD + '0\tb.mojo\t1\tsm_80\n')
+    for text in (None, None, 'def main():\n    pass\n# x\n'):
+        if text:
+            bf.write_text(text)
+        with contextlib.redirect_stdout(io.StringIO()):
+            got = cmd_compile(o / 'src', st, str(fake_c), 60, cores, idle)
+        rs = read_tsv(st / 'compile.tsv')
+        seen.append((got, [(c['path'], c['dir']) for c in rs], file_digest(bf) == (
+            out_dir(st, rs[-1]) / 'compile.sha256').read_text().strip()))
+    snap = out_dir(st, rs[-1]) / SNAPSHOT
+    check('compile: compile.deps, the dependency snapshot of the bytes compiled, the files beside '
+          'the test and the toolchain, is the snapshot now (`snapshot_changed` finds none moved)',
+          [body_of(snap.read_text())[0], snapshot_changed(o / 'src', {'b.mojo': snap.parent})],
+          [f'test b.mojo {file_digest(bf)}', None])
+    bf.unlink()
+    check('compile: compile.sha256, the bytes compiled; a changed file compiled again; the '
+          'control', seen, [(0, [('b.mojo', '0')], True), (0, [('b.mojo', '0')], True),
+                            (0, [('b.mojo', '1')], True)])
     # a budget that ends while the box is busy ends the step with its count line, no row
     st = o / 'busy'
     st.mkdir()
-    (st / 'order.tsv').write_text('rank\tpath\tbytes\tarch\n0\tt.mojo\t1\tsm_80\n')
+    (st / 'order.tsv').write_text(ORDER_HEAD + '0\tt.mojo\t1\tsm_80\n')
     said = io.StringIO()
     with contextlib.redirect_stdout(said):
         got = cmd_compile(o / 'src', st, str(fake), 30, cores, lambda: (MIN_AVAIL_GB, 100.0))
@@ -180,7 +217,7 @@ def part_child(env: dict) -> dict:
         '  u:sm_80) emit 80; echo "$note"; st=1;;\n'
         '  *) echo x > "$out/$stem.ll";;\nesac\necho "mojoc.sh: mojo exit $st"\n')
     fake.chmod(0o755)
-    two = 'rank\tpath\tbytes\tarch\n0\tt.mojo\t1\tsm_80\n1\tu.mojo\t1\tsm_80\n'
+    two = ORDER_HEAD + '0\tt.mojo\t1\tsm_80\n1\tu.mojo\t1\tsm_80\n'
 
     def snap(st: pathlib.Path) -> tuple:
         return ([(c['path'], c['arch'], c['exit'], c['kernels'])
@@ -193,7 +230,7 @@ def part_child(env: dict) -> dict:
     (whole / 'order.tsv').write_text(two)
     with contextlib.redirect_stdout(io.StringIO()):
         got = (cmd_compile(o / 'src', whole, str(fake), 60, cores, idle),
-               cmd_keep(o / 'src', whole, whole / 'kept'))
+               keep_ev(o / 'src', whole, whole / 'kept'))
     kept = [(k['file'], k['source'], k['function'], k['kernel'], k['arch'])
             for k in read_tsv(whole / 'kept.tsv')]
     check('compile and keep: only a built attempt\'s kernels',
@@ -209,7 +246,7 @@ def part_child(env: dict) -> dict:
         ['t.mojo', 'sm_80', '1', '1', '-', '900', '0', 'u_k.nvptx.ll', '-', 'host', '0'])
         + '\n')
     with contextlib.redirect_stdout(io.StringIO()):
-        got = cmd_keep(o / 'src', st, st / 'kept')
+        got = keep_ev(o / 'src', st, st / 'kept')
     check('keep: a failed row of an older state', (got, read_tsv(st / 'kept.tsv')), (0, []))
     return {'cores': cores, 'fake': fake, 'idle': idle, 'snap': snap, 'two': two, 'whole': whole}
 
@@ -332,7 +369,7 @@ def part_signals(env: dict) -> dict:
     st = o / 'resume_first'
     (st / 'out' / out_key('t.mojo') / '0').mkdir(parents=True)
     (st / 'out' / out_key('t.mojo') / '0' / 'compile.log').write_text(note + 'requires SM90+\n')
-    (st / 'order.tsv').write_text('rank\tpath\tbytes\tarch\n0\tu.mojo\t1\tsm_80\n'
+    (st / 'order.tsv').write_text(ORDER_HEAD + '0\tu.mojo\t1\tsm_80\n'
                                   '1\tt.mojo\t1\tsm_80\n')
     (st / 'compile.tsv').write_text('\t'.join(COMPILE_COLS) + '\n' + '\t'.join(
         ['t.mojo', 'sm_80', '1', '1', '-', '900', '0', '-', '-', 'host', '0']) + '\n')
@@ -357,18 +394,18 @@ def part_signals(env: dict) -> dict:
     fake.chmod(0o755)
     st = o / 'status'
     st.mkdir()
-    (st / 'order.tsv').write_text('rank\tpath\tbytes\tarch\n' + ''.join(
+    (st / 'order.tsv').write_text(ORDER_HEAD + ''.join(
         f'{i}\t{t}.mojo\t1\tsm_80\n' for i, t in enumerate('pchmnz')))
     for t in 'pchmnz':
         (o / 'src' / f'{t}.mojo').write_text('from kernels import copy_rows_kernel\n\n'
                                              'def main():\n    pass\n')
     with contextlib.redirect_stdout(io.StringIO()):
         got = (cmd_compile(o / 'src', st, str(fake), 60, cores, idle),
-               cmd_keep(o / 'src', st, st / 'kept'))
+               keep_ev(o / 'src', st, st / 'kept'))
     kept = [k['file'] for k in read_tsv(st / 'kept.tsv')]
     (st / 'out' / out_key('z.mojo') / '0' / 'z_k.nvptx.ll').unlink()
     with contextlib.redirect_stdout(io.StringIO()):
-        cmd_keep(o / 'src', st, st / 'kept2')
+        keep_ev(o / 'src', st, st / 'kept2')
     check('compile and keep: mojo\'s status',
           (got, [(c['path'], c['exit'], c['built'], c['kernels'])
                  for c in read_tsv(st / 'compile.tsv')], kept, read_tsv(st / 'kept.tsv'),
@@ -404,13 +441,13 @@ def part_versions(env: dict) -> dict:
             'x\n' + ('' if e is None else f'mojoc.sh: mojo exit {e} (124: ...)\n1\n'))
     for f in ('a/a.ll', 'a/a_k.nvptx.ll', 'e/e.ll'):
         (st / 'out' / out_key(f.split('/')[0] + '.mojo') / f.split('/')[1]).write_text('x')
-    (st / 'order.tsv').write_text('rank\tpath\tbytes\tarch\n' + ''.join(
+    (st / 'order.tsv').write_text(ORDER_HEAD + ''.join(
         f'{i}\t{t}.mojo\t1\tsm_80\n' for i, t in enumerate('abcde')))
     (st / 'compile.tsv').write_text('\t'.join(COMPILE_COLS[:-2]) + '\n' + ''.join(
         f'{t}.mojo\t{a}\t{e}\t1\t-\t900\t0\t{k}\t-\n' for t, a, e, k in rows9))
     with contextlib.redirect_stdout(io.StringIO()):
         refused = (cmd_compile(o / 'src', st, str(fake), 60, cores, idle),
-                   cmd_keep(o / 'src', st, st / 'kept'), (st / 'kept').exists())
+                   keep_ev(o / 'src', st, st / 'kept'), (st / 'kept').exists())
         got = cmd_statuses(st)
         text = (st / 'compile.tsv').read_text()
         again = (cmd_statuses(st), (st / 'compile.tsv').read_text() == text)
@@ -485,7 +522,7 @@ def part_versions(env: dict) -> dict:
     fake.chmod(0o755)
     st = o / 'term'
     st.mkdir()
-    (st / 'order.tsv').write_text('rank\tpath\tbytes\tarch\n0\tt.mojo\t1\tsm_80\n')
+    (st / 'order.tsv').write_text(ORDER_HEAD + '0\tt.mojo\t1\tsm_80\n')
     os.environ['FAKE_TERM'] = str(os.getpid())
     try:
         with contextlib.redirect_stdout(io.StringIO()):
@@ -501,7 +538,7 @@ def part_versions(env: dict) -> dict:
     fake.chmod(0o755)
     st = o / 'left'
     st.mkdir()
-    (st / 'order.tsv').write_text('rank\tpath\tbytes\tarch\n0\tt.mojo\t1\tsm_80\n')
+    (st / 'order.tsv').write_text(ORDER_HEAD + '0\tt.mojo\t1\tsm_80\n')
     with contextlib.redirect_stdout(io.StringIO()):
         got = cmd_compile(o / 'src', st, str(fake), 60, cores, idle)
     pid = int((o / 'leftpid').read_text())
@@ -524,7 +561,7 @@ def part_versions(env: dict) -> dict:
                     ('u.mojo', note + 'requires SM90+\nmojoc.sh: mojo exit 1\n')):
         (st / 'out' / out_key(t) / '0').mkdir(parents=True)
         (st / 'out' / out_key(t) / '0' / 'compile.log').write_text(text)
-    (st / 'order.tsv').write_text('rank\tpath\tbytes\tarch\n0\tw.mojo\t1\tsm_80\n'
+    (st / 'order.tsv').write_text(ORDER_HEAD + '0\tw.mojo\t1\tsm_80\n'
                                   '1\tt.mojo\t1\tsm_80\n2\tu.mojo\t1\tsm_80\n')
     (st / 'compile.tsv').write_text('\t'.join(COMPILE_COLS) + '\n' + ''.join(
         f'{t}\tsm_80\t{e}\t1\t-\t900\t0\t-\t-\tno\t0\n' for t, e in (('t.mojo', '134'),
@@ -574,7 +611,7 @@ def part_versions(env: dict) -> dict:
     (base / 'out' / out_key('t.mojo') / '0').mkdir(parents=True)
     (base / 'out' / out_key('t.mojo') / '0' / 'compile.log').write_text(
         sel + 'fence.proxy.tensormap_generic.acquire.gpu\nmojoc.sh: mojo exit 134\n')
-    (base / 'order.tsv').write_text('rank\tpath\tbytes\tarch\n0\tt.mojo\t1\tsm_80\n'
+    (base / 'order.tsv').write_text(ORDER_HEAD + '0\tt.mojo\t1\tsm_80\n'
                                     '1\tw.mojo\t1\tsm_80\n')
     (base / 'compile.tsv').write_text('\t'.join(COMPILE_COLS) + '\n' + '\t'.join(
         ['t.mojo', 'sm_80', '134', '261.5', '-', '900', '0', '-', '-', 'no', '0']) + '\n')
@@ -587,7 +624,7 @@ def part_versions(env: dict) -> dict:
     def finish(st: pathlib.Path) -> tuple:
         with contextlib.redirect_stdout(io.StringIO()):
             got = (cmd_compile(o / 'src', st, str(fake), 60, cores, idle),
-                   cmd_keep(o / 'src', st, st / 'kept'))
+                   keep_ev(o / 'src', st, st / 'kept'))
         return got, snap(st), [(k['file'], k['function'], k['sha256'], k['arch'])
                                for k in read_tsv(st / 'kept.tsv')]
     whole = o / 'kill_whole'
@@ -637,8 +674,10 @@ def part_versions(env: dict) -> dict:
           (want[0], want[1][0], sorted(f for f, _ in want[1][1]), agree(whole)),
           ((0, 0), [('t.mojo', 'sm_80', '134', '-'), ('t.mojo', 'sm_90a', '0', 't_k.nvptx.ll'),
                     ('w.mojo', 'sm_80', '0', '-')],
-           ['t.mojo/1/compile.log', 't.mojo/1/compile.sm_80.log', 't.mojo/1/t.ll',
-            't.mojo/1/t_k.nvptx.ll', 'w.mojo/0/compile.log', 'w.mojo/0/w.ll'], True))
+           ['t.mojo/1/compile.deps', 't.mojo/1/compile.log', 't.mojo/1/compile.sha256',
+            't.mojo/1/compile.sm_80.log', 't.mojo/1/t.ll', 't.mojo/1/t_k.nvptx.ll',
+            'w.mojo/0/compile.deps', 'w.mojo/0/compile.log', 'w.mojo/0/compile.sha256',
+            'w.mojo/0/w.ll'], True))
     # a SIGTERM inside a commit (the fake `os.replace` signals the step, then replaces): in
     # the last file's commit, and in the first of two files' (the second not compiled), the
     # step keeps the committed rows, exits 143 and records the run as stopped
@@ -647,7 +686,7 @@ def part_versions(env: dict) -> dict:
             ('0\tw.mojo\t1\tsm_80\n1\tu.mojo\t1\tsm_90a\n', [('w.mojo', 'sm_80', '0', 'yes')])):
         st = o / f'commit_signal_{order_text.count(chr(10))}'
         st.mkdir()
-        (st / 'order.tsv').write_text('rank\tpath\tbytes\tarch\n' + order_text)
+        (st / 'order.tsv').write_text(ORDER_HEAD + order_text)
 
         def signalling(a, b):
             if pathlib.Path(b).name == 'compile.tsv':
@@ -672,7 +711,7 @@ def part_versions(env: dict) -> dict:
     for fires in (0, 1, 2):
         st, left = o / f'record_signal_{fires}', [fires]
         st.mkdir()
-        (st / 'order.tsv').write_text('rank\tpath\tbytes\tarch\n0\tw.mojo\t1\tsm_80\n')
+        (st / 'order.tsv').write_text(ORDER_HEAD + '0\tw.mojo\t1\tsm_80\n')
 
         def hooked(self, *a, **kw):
             f = real_open(self, *a, **kw)
@@ -711,7 +750,7 @@ def part_versions(env: dict) -> dict:
     # step's error, if one raises, is its result (`result`)
     st, seconds = o / 'one_writer', []
     st.mkdir()
-    (st / 'order.tsv').write_text('rank\tpath\tbytes\tarch\n0\tw.mojo\t1\tsm_80\n')
+    (st / 'order.tsv').write_text(ORDER_HEAD + '0\tw.mojo\t1\tsm_80\n')
 
     def second(a, b):
         if pathlib.Path(b).name == 'compile.tsv' and not seconds:
@@ -741,7 +780,7 @@ def part_versions(env: dict) -> dict:
     finally:
         os.replace = real_replace
     with contextlib.redirect_stdout(io.StringIO()):
-        after = result(cmd_keep, o / 'src', st, st / 'kept')
+        after = result(keep_ev, o / 'src', st, st / 'kept')
     held = f'{st / LOCK} is held by another step on this state (one writer at a time); ' \
         'nothing done\n'
     steps = ('compile', 'order', 'statuses', 'versions', 'keep', 'corpus', 'table', 'attempt')

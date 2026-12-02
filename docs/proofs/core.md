@@ -69,7 +69,8 @@ Positions are indices into a trace, oldest first.
 * `HB S tr`: Mathlib's `Relation.TransGen` of `edge`. `HB.lt`: it goes forward. `HB.tail_iff`:
   `HB S tr i j` holds when an edge into `j` comes from `i` or from a position `k` with
   `HB S tr i k`.
-* `scan S tr K`: one pass over the first `K` positions in order (`Scan.step`). A clock is a set of
+* `scan S tr K`: one walk of the list of the first `K` events, each with its position
+  (`Scan.walk`, `Scan.push`; `scan_add` gives it as `Scan.step`s). A clock is a set of
   positions kept as the bits of a number: `Nat.testBit` reads it and `Nat.lor` joins two. The
   event at position `j` gets the clock `Scan.clock`: `j`, joined with the clocks of its agents so
   far and, at an acquire, the clock of the phase it acquires. Then each of its agents joins that
@@ -148,10 +149,15 @@ agents, or one agent and two proxies.
    order relates any two positions of one agent, the clock of an agent stands for all of its
    events so far, which gives `testBit_clock` and `hb_iff`.
 2. **`racy` is one pass with a clock per position.** The design asks for the plain check of every
-   pair, with `HB` decided by one reachability pass. `racy` is one pass over the trace (`scan`). It
-   gives each position its clock, the set of the positions that are it or happen before it, kept
-   as the bits of a number. It checks each access against the accesses before it through its own
-   clock and the clocks of the fences before it. `hb` and `ordered` read the same clocks
+   pair, with `HB` decided by one reachability pass. `racy` takes the trace's length and runs the
+   pass (`scan`) over that many events, the whole trace: one walk of the trace's list, each event
+   with its position (`Scan.walk`, `Scan.push`), with no lookup by position. It gives each
+   position its clock, the set of the positions that are it or happen before it, kept as the bits
+   of a number. It checks each access against the accesses before it through its own clock and
+   the clocks of the fences before it: at each access, `Scan.push` still searches the lists of
+   the accesses kept before it, so a trace of `A` accesses takes at most `A·(A-1)/2` checks of a
+   pair, each of which also searches the fences kept before the later access. The walk is one
+   look at each event, the checks are not. `hb` and `ordered` read the same clocks
    (`clock`). A clock is indexed by position, not by agent as a vector clock is. Joining two
    clocks is then one `Nat.lor` and reading one is one `Nat.testBit`, which the kernel computes on
    numbers. A clock indexed by agent, as an association list, would take time in the number of
@@ -168,7 +174,7 @@ agents, or one agent and two proxies.
    `b.proxy`. A fence from `p` to `q` is any agent's, as in the design ("an `HB` path between them
    passes a fence").
 4. **`racePair`, `Event.relAcq`, `Event.agents`, `Event.access?`, `Kind.writes`, `isFence`, the
-   clocks (`clock`, `clockOf`, `addClock`) and the pass (`Scan`, `Scan.step`, `scan`) are
+   clocks (`clock`, `clockOf`, `addClock`) and the pass (`Scan`, `Scan.push`, `Scan.step`, `Scan.walk`, `scan`) are
    helpers** that the design leaves inside its definitions. `Event.bind_access?_eq_some`,
    `isFence_iff`, `racePair_iff`, `testBit_clock`, `Scan.Inv.races_iff` and `racy_scan` relate them
    to the propositions.
@@ -276,7 +282,7 @@ of pairs still grows with the square of the accesses: one block of `tiled_matmul
 by `Sig.key`, is measured below and not taken ("Visiting the pairs sorted by `Sig.key`").
 
 **By chunks.** GPUProof/Chunks.lean proves `racy S tr = false` on a trace too long for one proof.
-`GPUProof.scan_add` splits the pass, for every machine: the pass over `K + m` positions is `m` more
+`GPUProof.scan_add` (GPUProof/Race.lean) splits the pass, for every machine: the pass over `K + m` positions is `m` more
 steps (`GPUProof.Scan.step`) from the pass over `K`. The tactic `racy_by_chunks m` runs the pass in
 the evaluator and writes out its state after every `m` positions (`GPUProof.quoteChunks`, through
 `Lean.ToExpr` instances for the machine's types). Each chunk is a lemma of its own, `List.foldl
@@ -472,23 +478,24 @@ process under a limit of 24 GB:
   most of each test's time is in computing its trace, which the change does not touch: the
   literal traces of the item above take 3 to 8 ms.
 
-**`kept`'s cost.** `GPUProof.kept` walks the trace once and collects the bytes of the accesses
-that write and the bytes of the frozen ones (`GPUProof.keptFrom`), sorts the two lists by the
-machine's numbering of bytes (`GPUProof.keySort` at `S.key`), and walks the two sorted lists
-once (`GPUProof.disjointSorted`). On a trace of `A` accesses, `W` of which write and `Z` are
-frozen, with at most `ℓ` bytes per access, the two lists have `B ≤ (W + Z)·ℓ` bytes: the sort
-makes about `B·log₂ B` comparisons of numbers, and the walk compares each byte written with the
-frozen bytes of its number only. When the numbering gives different bytes different numbers, as
-`MojoProof.Sem.sig`'s does, a frozen byte of that number is that byte, so the walk compares no
-two bytes when no write meets a frozen byte; at the default numbering, which gives every byte `0`
+**`kept`'s cost.** `GPUProof.kept` walks the trace's list once, looking at each event once (where
+`racy`'s walk searches the accesses before each access, departure 2), and collects the bytes of the
+accesses that write and the bytes of the frozen ones (`GPUProof.keptFrom`), sorts the two lists by
+the machine's numbering of bytes (`GPUProof.keySort` at `S.key`), and walks the two sorted lists
+once (`GPUProof.disjointSorted`). On a trace of `A` accesses, `W` of which write and `Z` are frozen,
+with at most `ℓ` bytes per access, the two lists have `B ≤ (W + Z)·ℓ` bytes: the sort makes about
+`B·log₂ B` comparisons of numbers, and the walk compares each byte written with the frozen bytes of
+its number only. When the numbering gives different bytes different numbers, as
+`MojoProof.Sem.sig`'s does, a frozen byte of that number is that byte, so the walk compares no two
+bytes when no write meets a frozen byte; at the default numbering, which gives every byte `0`
 (`MojoProofTest.GPUProof.Toy.toy`'s), it compares each byte written with all the frozen bytes,
 `W·ℓ·Z·ℓ` comparisons. The body before collected the frozen bytes once, without repeated lists
 (`List.eraseDups`), and searched them from their start for each byte written: with `Z'` distinct
-lists of `D` bytes together, at most `Z·Z'` comparisons of lists and `W·ℓ·D` of bytes, all of
-them when no write meets a frozen byte. The body before that checked each write against every
-access of the trace and built the bytes of both at each frozen one: `W·A` pairs. Bytes are
-`S.Loc`, with decidable equality and the numbering `S.key` (`GPUProof.Sig.key`, a field with a
-default, so that no machine has to give one); `GPUProof.kept_iff` holds for every numbering.
+lists of `D` bytes together, at most `Z·Z'` comparisons of lists and `W·ℓ·D` of bytes, all of them
+when no write meets a frozen byte. The body before that checked each write against every access of
+the trace and built the bytes of both at each frozen one: `W·A` pairs. Bytes are `S.Loc`, with
+decidable equality and the numbering `S.key` (`GPUProof.Sig.key`, a field with a default, so that no
+machine has to give one); `GPUProof.kept_iff` holds for every numbering.
 
 The evaluator tests (`lake test`, after `lake build mojoproof_test`, under a limit of 16 GB) check
 `kept` through `sig` on every run with `race` (`MojoProofTest.runF32`, `MojoProofTest.runText`).

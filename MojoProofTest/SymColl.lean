@@ -81,16 +81,24 @@ def body : Array Stmt :=
     { res := some 3, inst := shflCall 2 2 },
     { res := some 4, inst := .bin .add {} (.int 32) (.loc 2) (.loc 3) }]
 
-/-- The kernel `@k`: `body`, then `ret void`. -/
+/-- Attribute group 1, `"target-cpu"="sm_90"`: a target that meets every minimum target of
+`Intrinsic.minTarget`'s table, and whose PTX ISA version bound, 7.8 (the version that introduced
+sm_90), meets every row's but `prefetch.tensormap`'s 8.0, which no declaration of the module
+names, so that `Func.targetBad` scans no call of the runs that MojoProofTest/SymChain.lean's
+proofs evaluate. -/
+def sm90 : Nat × List Attr := (1, [.str "target-cpu" "sm_90"])
+
+/-- The kernel `@k`: `body`, then `ret void`, with attribute group 1 (`sm90`). -/
 def kern : Func :=
   { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "k",
-    params := [], group := none, names := #["entry"], blocks := #[⟨0, body, .ret none⟩] }
+    params := [], group := some 1, names := #["entry"], blocks := #[⟨0, body, .ret none⟩] }
 
-/-- The module of `kern` and the three intrinsics, with attribute group 0 `convergent`. -/
+/-- The module of `kern` and the three intrinsics, with attribute group 0 `convergent` and group 1
+`sm90`. -/
 def md : Module :=
   { (default : Module) with
     funcs := #[kern, tidDecl, Launch.barrierDecl, shflDecl]
-    attrGroups := #[(0, [.flag "convergent"])] }
+    attrGroups := #[(0, [.flag "convergent"]), sm90] }
 
 /-- The program of `md`, with the default data layout. -/
 def prog : Program :=
@@ -255,7 +263,7 @@ theorem hb1 : BlockBar L 0 (fun n => .wait (u1 n) .barrier [.bits 32 0] Launch.b
       have h4 : volume L.block = 4 := rfl
       rw [h4] at hn
       omega
-    interval_cases n <;> exact ⟨rfl, rfl, by kernel_rfl⟩⟩
+    interval_cases n <;> exact ⟨rfl, rfl, by kernel_rfl, by kernel_rfl⟩⟩
 
 /-- **The first shuffle** (`WarpShfl`; `hx2` at 67bd004, its `m2` unfolded): from the threads at
 it (`hw2`'s statuses) on the memory they leave, lane `j` resumed from `u2 j` with `r2 j`, lane

@@ -194,9 +194,8 @@ theorem bar0 (k : Nat) (hk : k = 4 ∨ k = 8) :
   refine ⟨fun _ => .bits 32 0, fun _ => Launch.barrierDecl, 0, by decide, fun n hn => ?_⟩
   rw [block k hk] at hn
   have hn : n < k := by rcases hk with rfl | rfl <;> omega
-  refine ⟨rfl, rfl, ?_⟩
-  rw [Nat.zero_mul]
-  rcases hk with rfl | rfl <;> interval_cases n <;> kernel_rfl
+  refine ⟨rfl, rfl, ?_, ?_⟩ <;> rw [Nat.zero_mul] <;>
+    rcases hk with rfl | rfl <;> interval_cases n <;> kernel_rfl
 
 /-- **Lane `j` past the barrier through its two shuffles** (`RunsVia` at `Piece.Wait.via` of
 block 0, the waits `SymColl.ws` on the memory past the barrier), as `runTo` computes it, at 4 and

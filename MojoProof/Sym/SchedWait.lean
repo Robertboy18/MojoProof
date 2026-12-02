@@ -240,9 +240,9 @@ theorem mapM_ok_map {α β ε : Type} {f : α → Except ε β} {g : α → β} 
 threads, contexts `c`, grid `g` and block of threads `b`: if every thread `k` of block `b` waits,
 from thread `u k`, at a barrier call with argument `x k` and callee `d k`, every `x k` is the
 number `bar < 16`, and every `u k` is at the instruction `u (b * volume L.block)` is at
-(`Thread.at`), then the barrier fired by thread `b * volume L.block` resumes each thread `k` of
-the block running `(u k).resume none`, in turn, every other thread unchanged, and logs the
-block's `.barrier b`. -/
+(`Thread.at`) with its decisions (`Thread.decisions`), then the barrier fired by thread
+`b * volume L.block` resumes each thread `k` of the block running `(u k).resume none`, in turn,
+every other thread unchanged, and logs the block's `.barrier b`. -/
 theorem Grid.fire_barrier {L : Launch} {c : Nat → Ctx} {g : Grid} {b bar : Nat}
     {u : Nat → Thread} {x : Nat → Val} {d : Nat → Func} (hs : 0 < volume L.block)
     (hbar : bar < 16)
@@ -250,7 +250,8 @@ theorem Grid.fire_barrier {L : Launch} {c : Nat → Ctx} {g : Grid} {b bar : Nat
         some (.wait (u (b * volume L.block + k)) .barrier [x (b * volume L.block + k)]
           (d (b * volume L.block + k))) ∧
       (x (b * volume L.block + k)).word? = some bar ∧
-      (u (b * volume L.block + k)).at = (u (b * volume L.block)).at) :
+      (u (b * volume L.block + k)).at = (u (b * volume L.block)).at ∧
+      (u (b * volume L.block + k)).decisions = (u (b * volume L.block)).decisions) :
     g.fire L c (b * volume L.block) = .ok (some
       ⟨((List.range (volume L.block)).map (b * volume L.block + ·)).foldl
         (fun ts k => ts.set! k (.run ((u k).resume none))) g.threads,
@@ -271,22 +272,23 @@ theorem Grid.fire_barrier {L : Launch} {c : Nat → Ctx} {g : Grid} {b bar : Nat
       exact ⟨_, _, _, (hw a (List.mem_range.1 ha)).1, rfl⟩
   · intro k hk
     obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hk
-    obtain ⟨hk, hx, hat⟩ := hw a (List.mem_range.1 ha)
-    simp only [hk, hx, hat, and_self, ↓reduceIte]
+    obtain ⟨hk, hx, hat, hdc⟩ := hw a (List.mem_range.1 ha)
+    simp only [hk, hx, hat, hdc, and_self, ↓reduceIte]
 
 /-- **The barriers of blocks `0` to `B - 1`**, for every launch `L` with blocks of
 `volume L.block > 0` threads, contexts `c`, number `B` and grid `g`: if every thread `n` of the
 first `B` blocks waits, from thread `u n`, at a barrier call with argument `x n`, every `x n` is
 the number `bar (n / volume L.block) < 16` of its block, and every `u n` is at the instruction the
-first thread of its block is at, then firing the blocks' barriers in turn is a run of grid steps
-from `g` to a grid with the same number of threads, each thread `n` of the first `B` blocks
-running `(u n).resume none`, every other thread unchanged, and memory `g`'s with the blocks'
-`.barrier`s logged in turn (`Grid.fire_barrier`). -/
+first thread of its block is at, with its decisions (`Thread.decisions`), then firing the
+blocks' barriers in turn is a run of grid steps from `g` to a grid with the same number of
+threads, each thread `n` of the first `B` blocks running `(u n).resume none`, every other thread
+unchanged, and memory `g`'s with the blocks' `.barrier`s logged in turn (`Grid.fire_barrier`). -/
 theorem Grid.fire_barriers {L : Launch} {c : Nat → Ctx} {u : Nat → Thread} {x : Nat → Val}
     {d : Nat → Func} {bar : Nat → Nat} (hs : 0 < volume L.block) (B : Nat) {g : Grid}
     (hw : ∀ n < B * volume L.block, g.threads[n]? = some (.wait (u n) .barrier [x n] (d n)) ∧
       (x n).word? = some (bar (n / volume L.block)) ∧ bar (n / volume L.block) < 16 ∧
-      (u n).at = (u (n / volume L.block * volume L.block)).at) :
+      (u n).at = (u (n / volume L.block * volume L.block)).at ∧
+      (u n).decisions = (u (n / volume L.block * volume L.block)).decisions) :
     ∃ g', (∃ k, Path (Grid.Step L c) k g g') ∧ g'.threads.size = g.threads.size ∧
       (∀ n, g'.threads[n]? = if n < B * volume L.block then some (.run ((u n).resume none))
         else g.threads[n]?) ∧
@@ -306,9 +308,9 @@ theorem Grid.fire_barriers {L : Launch} {c : Nat → Ctx} {u : Nat → Thread} {
       fun k hk => by
         have hn : B * volume L.block + k < (B + 1) * volume L.block := by
           rw [Nat.succ_mul]; omega
-        obtain ⟨h1, h2, -, h4⟩ := hw _ hn
-        rw [hblk k hk] at h2 h4
-        refine ⟨?_, h2, h4⟩
+        obtain ⟨h1, h2, -, h4, h5⟩ := hw _ hn
+        rw [hblk k hk] at h2 h4 h5
+        refine ⟨?_, h2, h4, h5⟩
         simp only [hj, show ¬ B * volume L.block + k < B * volume L.block by omega, ↓reduceIte, h1]
     refine ⟨_, Path.exists_iff.2 ((Path.exists_iff.1 hp).tail ⟨B * volume L.block, .inr hf⟩),
       ?_, fun n => ?_, ?_⟩
@@ -469,7 +471,8 @@ blocks, with blocks of `volume L.block > 0` threads: if threads `0` to `N - 1` (
 threads of `g₀`), each from its thread in `g₀` (`Grid.thread`), run in turn to a barrier call
 (`Seq.ToWait`), thread `n` waiting from thread `u n` with argument `x n`, from `g₀`'s memory to
 `m₁`; every `x n` is the number `bar (n / volume L.block) < 16` of its block and every `u n`
-is at the instruction the first thread of its block is at; the threads resumed with no value
+is at the instruction the first thread of its block is at, with its decisions
+(`Thread.decisions`); the threads resumed with no value
 (`Thread.resume`) then run in turn to their ends (`Seq`) from `m₁` with the `volume L.grid`
 blocks' `.barrier`s logged, to `m'`; and
 `m'`'s trace keeps the promise of `!invariant.load` (the core's `GPUProof.kept` at `sig`), has
@@ -490,7 +493,8 @@ theorem Seq.start_sound_bar {prog : Program} {fn : Func} {L : Launch} {args : Li
     (hw : Seq.ToWait c (Grid.thread g₀) (fun n => .wait (u n) .barrier [x n] (d n))
       (List.range g₀.threads.size) g₀.mem Es₁ m₁)
     (hx : ∀ n < g₀.threads.size, (x n).word? = some (bar (n / volume L.block)) ∧
-      bar (n / volume L.block) < 16 ∧ (u n).at = (u (n / volume L.block * volume L.block)).at)
+      bar (n / volume L.block) < 16 ∧ (u n).at = (u (n / volume L.block * volume L.block)).at ∧
+      (u n).decisions = (u (n / volume L.block * volume L.block)).decisions)
     {Es₂ : List (List Event)} {m' : Mem}
     (hs : Seq c (fun n => (u n).resume none) (List.range g₀.threads.size)
       ((List.range (volume L.grid)).foldl (fun m b => m.log (.barrier b)) m₁) Es₂ m')

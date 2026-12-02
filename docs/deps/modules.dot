@@ -52,6 +52,7 @@ digraph modules {
     "MojoProof.Kernels.Vadd";
     "MojoProof.Kernels.Vmul";
     "MojoProof.Kernels.Vsub";
+    "MojoProof.Kernels.Witness";
     "MojoProof.LLVM.Asm";
     "MojoProof.LLVM.Corpus";
     "MojoProof.LLVM.Family";
@@ -179,6 +180,7 @@ digraph modules {
     "MojoProof.Util.SHA256";
   }
   subgraph "cluster_MojoProofTest" { label="MojoProofTest";
+    "MojoProofTest.AlignedRelease";
     "MojoProofTest.ApartCheck";
     "MojoProofTest.Asm";
     "MojoProofTest.Async";
@@ -348,6 +350,7 @@ digraph modules {
     "MojoProofTest.Start";
     "MojoProofTest.StartShared";
     "MojoProofTest.SweepSafe";
+    "MojoProofTest.SweepWitness";
     "MojoProofTest.Sym";
     "MojoProofTest.SymAlloca";
     "MojoProofTest.SymBounds";
@@ -596,7 +599,8 @@ digraph modules {
   "MojoProof.Kernels.Vsub" -> "MojoProof.Sem.Elementwise";
   "MojoProof.Kernels.Vsub" -> "MojoProof.Sym.KernelCmd";
   "MojoProof.Kernels.Vsub" -> "MojoProof.Sym.Ops";
-  "MojoProof.LLVM.Asm" -> "MojoProof.LLVM.Syntax";
+  "MojoProof.Kernels.Witness" -> "MojoProof.Kernels.Apart";
+  "MojoProof.LLVM.Asm" -> "MojoProof.LLVM.Intrinsic";
   "MojoProof.LLVM.Corpus" -> "MojoProof.LLVM.Quote";
   "MojoProof.LLVM.Family" -> "MojoProof.LLVM.Quote";
   "MojoProof.LLVM.Import" -> "MojoProof.LLVM.Asm";
@@ -890,6 +894,7 @@ digraph modules {
   "MojoProof.Tile.Words" -> "MojoProof.Sem.Grid";
   "MojoProof.Tile.Words" -> "MojoProof.Tile.MatVec";
   "MojoProof.Util.Modules" -> "Lean";
+  "MojoProofTest.AlignedRelease" -> "MojoProofTest.Eval";
   "MojoProofTest.ApartCheck" -> "MojoProof.Kernels.Apart";
   "MojoProofTest.Asm" -> "MojoProof.LLVM.Import";
   "MojoProofTest.Async" -> "MojoProof.Sem.Async";
@@ -1358,6 +1363,10 @@ digraph modules {
   "MojoProofTest.SweepSafe" -> "MojoProofTest.Kernel";
   "MojoProofTest.SweepSafe" -> "MojoProofTest.SymNaive";
   "MojoProofTest.SweepSafe" -> "MojoProofTest.SymSelect";
+  "MojoProofTest.SweepWitness" -> "MojoProof.Kernels";
+  "MojoProofTest.SweepWitness" -> "MojoProof.Kernels.SafeCmd";
+  "MojoProofTest.SweepWitness" -> "MojoProof.Kernels.Witness";
+  "MojoProofTest.SweepWitness" -> "MojoProofTest.SweepSafe";
   "MojoProofTest.Sym" -> "MojoProof.Kernels.Vadd";
   "MojoProofTest.Sym" -> "MojoProof.Sym.Command";
   "MojoProofTest.SymAlloca" -> "MojoProof.Sym.SchedWait";

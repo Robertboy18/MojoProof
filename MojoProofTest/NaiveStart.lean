@@ -110,7 +110,7 @@ theorem start12 (A : Tensor (Model FloatTy.float.fmt) [1, 768])
 /-- Thread `k`'s first frame in the grid `g` (a frame of `naive`'s function if it has none). -/
 def fr (g : Grid) (k : Nat) : Frame :=
   ((Grid.thread g k).frames.head?).getD
-    ⟨naive.fn_0, 0, 0, fun _ => none, fun _ => none, [], none, []⟩
+    ⟨naive.fn_0, 0, 0, fun _ => none, fun _ => none, [], none, [], []⟩
 
 /-- **The start's memory has an empty trace**, for every `A`, `B`, `K`, oracle `ω` and start `g`,
 `c` of the launch: `Grid.start_trace`, which holds for every start, at this program, launch,

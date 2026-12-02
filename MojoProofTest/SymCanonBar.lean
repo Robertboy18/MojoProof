@@ -34,7 +34,7 @@ start on the empty memory with address choice and oracle 0.
   (`BlockRun`) of two phases, by `BlockRun.of_turns` (its threads in order, its warps in turn by
   `CanonWait.of_turns` and `CanonRun.of_turns`), when each lane runs as the evaluator (`runTo`)
   says (`Lanes`), one lane at a time from the memory the lanes before it leave (`chain`), and its
-  threads stop at one instruction, so the barrier fires (`BlockBar`).
+  threads stop at one instruction with no decisions, so the barrier fires (`BlockBar`).
 * `sound34`: at one block of 34 threads (warps 0 and 32, the second of 2 lanes) the launch is
   sound (`Grid.Sound`) by `PhaseRun.start_sound`, observing words 40 to 73 of the block's `@sh`
   as the words `n xor 1`. `warps34`, `phase34`: the block's first phase, each warp by
@@ -61,7 +61,7 @@ def text : String := "@sh = internal addrspace(3) global [80 x i32] undef, align
 declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()
 declare void @llvm.nvvm.barrier.cta.sync.aligned.all(i32) #0
 
-define ptx_kernel void @k() {
+define ptx_kernel void @k() #1 {
 entry:
   %0 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()
   %1 = getelementptr inbounds i32, ptr addrspace(3) @sh, i32 %0
@@ -77,6 +77,7 @@ entry:
 }
 
 attributes #0 = { convergent }
+attributes #1 = { \"target-cpu\"=\"sm_80\" \"target-features\"=\"+ptx81,+sm_80\" }
 "
 
 /-- `%r = getelementptr inbounds i32, ptr addrspace(3) @sh, i32 %i`, with local numbers. -/
@@ -85,10 +86,10 @@ def cell (r i : Nat) : Stmt :=
     inst := .gep { inbounds := true } (.int 32) ⟨.ptr 3, .glob "sh"⟩ [⟨.int 32, .loc i⟩] }
 
 /-- The kernel `@k`, numbered as the parser numbers it: `entry` is label 0 and `%0` to `%6` are
-locals 1 to 7. -/
+locals 1 to 7; attribute group 1. -/
 def kern : Func :=
   { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "k",
-    params := [], group := none, names := #["entry", "0", "1", "2", "3", "4", "5", "6"],
+    params := [], group := some 1, names := #["entry", "0", "1", "2", "3", "4", "5", "6"],
     blocks := #[⟨0, #[
       { res := some 1, inst := .call {} (.int 32) (.fn tidDecl.name) [] }, cell 2 1,
       { res := none, inst := .store false ⟨.int 32, .loc 1⟩ ⟨.ptr 3, .loc 2⟩ (some 4) },
@@ -102,12 +103,13 @@ def kern : Func :=
 /-- `@sh = internal addrspace(3) global [80 x i32] undef, align 4`. -/
 def shG : Global := ⟨"sh", ["internal"], 3, false, .arr 80 (.int 32), some .undef, some 4⟩
 
-/-- The module of `@sh`, the two intrinsics and `kern`, with attribute group 0 `convergent`. -/
+/-- The module of `@sh`, the two intrinsics and `kern`, with attribute group 0 `convergent` and
+group 1 `Launch.sm80`. -/
 def md : Module :=
   { (default : Module) with
     globals := #[shG]
     funcs := #[tidDecl, Launch.barrierDecl, kern]
-    attrGroups := #[(0, [.flag "convergent"])] }
+    attrGroups := #[(0, [.flag "convergent"]), Launch.sm80] }
 
 /-- The program of `md`, with the default data layout. -/
 def prog : Program :=
@@ -196,14 +198,15 @@ def fin (L : Launch) (m : Mem) (k₀ b : Nat) : Mem :=
 /-- The lanes of block `b`, threads `k₀` to `k₀ + volume L.block - 1`, from memory `m`: each
 thread `n`, in turn from the memory the threads before it leave (`chain`), runs from the start
 (`runTo`, 10 steps) to the barrier with argument `i32 0` at thread `stop L m k₀ n`, which is at
-block 0, instruction 3 of `@k`; past the barrier it runs from `atBar L m k₀ b` on in turn to its
+block 0, instruction 3 of `@k`, with no decisions at the conditions of that block
+(`Thread.decisions`); past the barrier it runs from `atBar L m k₀ b` on in turn to its
 return. -/
 def Lanes (L : Launch) (m : Mem) (k₀ b : Nat) : Prop :=
   ∀ n, k₀ ≤ n → n < k₀ + volume L.block →
     runTo (c L n) 10 (t0 L n) (chain L (t0 L) m k₀ n) =
       some (stop L m k₀ n, chain L (t0 L) m k₀ (n + 1),
         .wait .barrier [.bits 32 0] Launch.barrierDecl) ∧
-    (stop L m k₀ n).at = some ("k", 0, 3) ∧
+    ((stop L m k₀ n).at = some ("k", 0, 3) ∧ (stop L m k₀ n).decisions = [("k", 0, 3, [])]) ∧
     runTo (c L n) 10 (past L m k₀ n) (chain L (past L m k₀) (atBar L m k₀ b) k₀ n) =
       some ((next L n (past L m k₀ n) (chain L (past L m k₀) (atBar L m k₀ b) k₀ n)).1,
         (next L n (past L m k₀ n) (chain L (past L m k₀) (atBar L m k₀ b) k₀ n)).2.1,
@@ -213,7 +216,7 @@ def Lanes (L : Launch) (m : Mem) (k₀ b : Nat) : Prop :=
 `volume L.block > 0` threads, memory `m` and block `b` of first thread `k₀` whose warps cover its
 threads (`warpsCover`) and whose lanes run as `Lanes` says, the block has a run (`BlockRun`) from
 `m` to `fin L m k₀ b`: `BlockRun.of_turns`, the barrier's checks (`BlockBar`) from each thread's
-stop at one instruction. -/
+stop at one instruction with no decisions. -/
 theorem block_of_lanes {L : Launch} {m : Mem} {k₀ b : Nat} (hs : 0 < volume L.block)
     (hk : k₀ = b * volume L.block)
     (hT : warpsCover L (blockWarps L b) k₀ (k₀ + volume L.block) = true) (h : Lanes L m k₀ b) :
@@ -223,7 +226,10 @@ theorem block_of_lanes {L : Launch} {m : Mem} {k₀ b : Nat} (hs : 0 < volume L.
       fun n hn => ⟨rfl, rfl, ?_⟩⟩
     obtain ⟨a, ha, rfl⟩ := List.mem_map.1 ((mem_block hs).2 hn)
     have ha' := List.mem_range.1 ha
-    rw [← hk, (h _ (by omega) (by omega)).2.1, (h k₀ (by omega) (by omega)).2.1]
+    have e := h (k₀ + a) (by omega) (by omega)
+    have e₀ := h k₀ (by omega) (by omega)
+    rw [← hk]
+    exact ⟨e.2.1.1.trans e₀.2.1.1.symm, e.2.1.2.trans e₀.2.1.2.symm⟩
   obtain ⟨Es, e⟩ := BlockRun.of_turns (c := c L) (t := t0 L) (S := bars L m k₀) (U := stop L m k₀)
     (M₀ := chain L (t0 L) m k₀) (M₁ := chain L (past L m k₀) (atBar L m k₀ b) k₀) hT
     (fun n h1 h2 => ToWait.of_runTo (h n h1 h2).1) hb (by rw [chain_self]; rfl)
@@ -249,7 +255,8 @@ from the memory the lanes before it leave. -/
 theorem lanes34 : Lanes L34 (g0 L34).mem 0 0 := by
   intro n _ h2
   have h2 : n < 34 := h2
-  interval_cases n <;> exact ⟨by kernel_rfl_late, by kernel_rfl_late, by kernel_rfl_late⟩
+  interval_cases n <;> exact ⟨by kernel_rfl_late, ⟨by kernel_rfl_late, by kernel_rfl_late⟩,
+      by kernel_rfl_late⟩
 
 /-- **The kernel at one block of 34 threads is sound** (`Grid.Sound`), observing words 40 to 73
 of the block's `@sh` (memory block 2) as the words `j xor 1`, by `PhaseRun.start_sound` at the
@@ -337,9 +344,11 @@ def mid : Mem := fin L26 (g0 L26).mem 0 0
 theorem lanes26 : Lanes L26 (g0 L26).mem 0 0 ∧ Lanes L26 mid 6 1 := by
   refine ⟨fun n _ h2 => ?_, fun n h1 h2 => ?_⟩
   · have h2 : n < 6 := h2
-    interval_cases n <;> exact ⟨by kernel_rfl_late, by kernel_rfl_late, by kernel_rfl_late⟩
+    interval_cases n <;> exact ⟨by kernel_rfl_late, ⟨by kernel_rfl_late, by kernel_rfl_late⟩,
+      by kernel_rfl_late⟩
   · have h2 : n < 12 := h2
-    interval_cases n <;> exact ⟨by kernel_rfl_late, by kernel_rfl_late, by kernel_rfl_late⟩
+    interval_cases n <;> exact ⟨by kernel_rfl_late, ⟨by kernel_rfl_late, by kernel_rfl_late⟩,
+      by kernel_rfl_late⟩
 
 /-- **The kernel at two blocks of 6 threads is sound** (`Grid.Sound`), observing words 40 to 45
 of each block of threads' `@sh` (memory blocks 2 and 4) as the words `j xor 1`, by

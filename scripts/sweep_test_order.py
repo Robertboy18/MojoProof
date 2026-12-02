@@ -1,8 +1,8 @@
 """The self-test's checks of the order step and the call graph (scripts/safe_sweep_test.py's
 `self_test` runs them, in its order, with the other modules'): `launch_sites`, `file_defs`,
 `bound_names`, `file_launches` and `order`; the graph's reach (`Graph`, `reached`, `def_scopes`,
-`parse_reached`, `kept_path`); and the order's keyed output layout (`publish`, `migrated`),
-`linked_out` and `compile_cmd`."""
+`reach_entries`, `parse_reached`, `kept_path`); and the order's keyed output layout (`publish`,
+`migrated`), `linked_out` and `compile_cmd`."""
 from safe_sweep import *  # noqa: F403  (the steps, their constants and the modules they import)
 
 
@@ -77,6 +77,20 @@ def part_launches(env: dict) -> dict:
     check('order: a file\'s own kernel not a launch by name; an alias\'s target',
           {r[0]: r[2] for r in order({'own.mojo': own, 'alias.mojo': alias}, names)},
           {'own.mojo': [], 'alias.mojo': ['gemv_kernel']})
+    # a test that defines `f` and launches `m.f`, a module's (kept in `launches`); its own `f`
+    # launched unqualified, as `Self.f` in its struct, or as `S.f` of its own struct `S` (not a
+    # launch by name); the control, `m.f` with no `f` of its own
+    qf = ('from lib import m\n\ndef f():\n    pass\n\ndef go(ctx):\n'
+          '    ctx.enqueue_function[m.f]()\n')
+    of = ('struct S:\n    def f(self):\n        pass\n\n    def go(self, ctx):\n'
+          '        ctx.enqueue_function[Self.f]()\n        ctx.enqueue_function[S.f]()\n\n'
+          'def f():\n    pass\n\ndef h(ctx):\n    ctx.enqueue_function[f]()\n')
+    check('order: a qualified launch of a module\'s f beside the file\'s own f kept; the own f '
+          'unqualified, through Self and its own struct not; the control',
+          {r[0]: r[2] for r in order({'q.mojo': qf, 'o.mojo': of,
+                                      'c.mojo': 'from lib import m\n\ndef go(ctx):\n'
+                                                '    ctx.enqueue_function[m.f]()\n'}, ['f'])},
+          {'q.mojo': ['f'], 'o.mojo': [], 'c.mojo': ['f']})
     files = {'b.mojo': 'x' * 50 + '\nctx.enqueue_function[k, k]()\n', 'a.mojo': 'x' * 10,
              'c.mojo': '# ctx.enqueue_function[k, k]()\n',
              'd.mojo': 'ctx.enqueue_function[k, k]()\n'}
@@ -85,16 +99,18 @@ def part_launches(env: dict) -> dict:
 
 
 def part_graph(env: dict) -> dict:
-    """Checks the call graph's reach (`Graph`, `reached`, `def_scopes`, `file_defs`,
-    `parse_reached`) and `kept_path` (a part of `self_test`: see safe_sweep_test.py)."""
+    """Checks the call graph's reach (`Graph`, `reached` with its lines and may-edges,
+    `def_scopes`, `file_defs`, `reach_entries`, `parse_reached`) and `kept_path` (a part of
+    `self_test`: see safe_sweep_test.py)."""
     check = env['check']
     # the call graph (`Graph`, `reached`): a test file `t1` calls `run_one` (a wrapper one call
     # deep: it launches k_one), `run_two` (two calls deep: it calls `outer_call` of another module,
     # `.deep`, which launches k_two through a `comptime` alias of a module-qualified name), `ping`
-    # (a cycle with `pong`; `ping` launches k_three), `over` (overloaded: its launch of k_four is
-    # not followed), a method of a value and a name from a package outside the trees (unresolved),
-    # and launches its own `k_five` (not the universe's k_five); `t2` reaches k_one through a
-    # module beside it (`helper`, the directory `-I` adds)
+    # (a cycle with `pong`; `ping` launches k_three), `over` (two overloads that bind `over(1)`,
+    # the argument's type not read: each followed, the first's launch of k_four reached), a method
+    # of a value and a name from a package outside the trees (unresolved), and launches its own
+    # `k_five` (not the universe's k_five); `t2` reaches k_one through a module beside it
+    # (`helper`, the directory `-I` adds)
     kl = 'max/kernels/src/linalg/'
     tree = {
         kl + 'kern.mojo': ''.join(f'fn k_{w}(x: Int):\n    pass\n\n'
@@ -121,15 +137,18 @@ def part_graph(env: dict) -> dict:
         'max/kernels/test/gpu/a/t2.mojo': 'from helper import go\n\ndef main():\n    go(ctx)\n'}
     ufns = {(kl + 'kern.mojo', 'k_' + w) for w in ('one', 'two', 'three', 'four', 'five')}
     g = Graph(pathlib.Path('/nonexistent'), files=tree)
-    check('reached: one deep, two deep, a cycle; not overloaded, not its own',
-          reached(g, 'max/kernels/test/gpu/a/t1.mojo', ufns),
-          [f'k_one@{kl}kern.mojo<{kl}wrap.mojo:run_one',
+    # (a launch reached only through a call two or more overloads bind is marked `?`: the call
+    # may be of the other one, a may-edge, `Graph.must_reaches`)
+    check('reached: one deep, two deep, a cycle; two overloads that bind the call, each, `?`; not '
+          'its own', reached(g, 'max/kernels/test/gpu/a/t1.mojo', ufns),
+          [f'k_four@{kl}kern.mojo?<{kl}wrap.mojo:over',
+           f'k_one@{kl}kern.mojo<{kl}wrap.mojo:run_one',
            f'k_three@{kl}kern.mojo<{kl}wrap.mojo:ping',
            f'k_two@{kl}kern.mojo<{kl}wrap.mojo:run_two'])
     check('reached: a module beside the test', reached(g, 'max/kernels/test/gpu/a/t2.mojo', ufns),
           [f'k_one@{kl}kern.mojo<max/kernels/test/gpu/a/helper.mojo:go'])
-    check('graph: unresolved calls by kind', dict(g.unresolved),
-          {'outside': 1, 'overloaded': 1, 'method': 1})
+    check('graph: unresolved calls by kind; the calls followed to two or more overloads',
+          (dict(g.unresolved), g.alike), ({'outside': 1, 'method': 1}, 1))
     # a wrapper whose launch's name is on the line after its `enqueue_function[` (reached from
     # t3); the names a function binds: a parameter and a local alias that shadow the imported
     # wrapper `run_one` and a parameter that shadows the imported kernel `k_three` are calls and
@@ -296,8 +315,8 @@ def part_graph(env: dict) -> dict:
     # after a parameter list, a trailing comma (u2: `run#1`, k_two), a required keyword-only
     # argument (u3: `run#2`, k_three), a keyword that names one overload's argument only, its
     # other argument's default (u4: `pick#1`, k_five), a method call `self.go` without its
-    # `self` (u5: `S.go#0`, k_one); the controls: two that fit (u6: `pick(1)`), none that fits
-    # (u7), an unpacked argument (u8), each not followed
+    # `self` (u5: `S.go#0`, k_one); two that fit (u6: `pick(1)`), each followed (k_four and
+    # k_five); the controls: none that fits (u7), an unpacked argument (u8), neither followed
     tu = 'max/kernels/test/gpu/b/'
     w7 = kl + 'over.mojo'
     tree[w7] = (
@@ -319,11 +338,12 @@ def part_graph(env: dict) -> dict:
         tree[f'{tu}{t}.mojo'] = f'from linalg.over import run, pick, S\n\ndef main():\n    {c}\n'
     g = Graph(pathlib.Path('/nonexistent'), files=tree)
     check('reached: an overload chosen by the call\'s arguments: by count, a default, a '
-          'keyword-only argument, a keyword, `self.go`; not two that fit, none, an unpacked '
-          'argument', [reached(g, f'{tu}{t}.mojo', ufns) for t in calls7],
+          'keyword-only argument, a keyword, `self.go`; two that fit, each, `?`; not none, not '
+          'an unpacked argument', [reached(g, f'{tu}{t}.mojo', ufns) for t in calls7],
           [[f'k_one@{kl}kern.mojo<{w7}:run'], [f'k_two@{kl}kern.mojo<{w7}:run'],
            [f'k_three@{kl}kern.mojo<{w7}:run'], [f'k_five@{kl}kern.mojo<{w7}:pick'],
-           [f'k_one@{kl}kern.mojo<{w7}:S.start'], [], [], []])
+           [f'k_one@{kl}kern.mojo<{w7}:S.start'],
+           [f'k_five@{kl}kern.mojo?<{w7}:pick', f'k_four@{kl}kern.mojo?<{w7}:pick'], [], []])
     # a keyword that `**kwargs` absorbs binds no named argument: `f(x=v)` of `def f(x, /,
     # **kwargs)` leaves the positional-only `x` unbound, and `f(v, x=w)` puts `x=w` in `kwargs`;
     # the controls, `f(v)`, and `f(x=v)` of `def f(x, **kwargs)`; a signature with spaces or a
@@ -350,6 +370,36 @@ def part_graph(env: dict) -> dict:
     check('reached: an overload whose signature is not read follows no definition; the control',
           [reached(g, f'{tu}{t}.mojo', ufns) for t in ('u12', 'u13')],
           [[], [f'k_one@{kl}kern.mojo<{kl}u13.mojo:h']])
+    # a dispatcher with three overloads that each bind eight positional arguments (as the
+    # library's attention entry point does: a dense mask tensor, a cache type with a valid
+    # length, a mask functor; their parameters' types tell them apart, the graph reads none):
+    # a test calling it with eight reaches the launch in each (u16: k_one, k_two, k_three,
+    # through the dispatcher's own callee for the third); with a keyword only the second has
+    # (u17: k_two); the control, eight and a keyword only the third binds (u18: k_three)
+    tree[kl + 'attend.mojo'] = (
+        'from linalg.kern import k_one, k_two, k_three\n\n'
+        'def attend[d: DType](o: T, q: T, k: T, v: T, mask: T, scale: Float32, ctx: C,\n'
+        '        n: Optional[Int] = None):\n    ctx.enqueue_function[k_one, k_one]()\n\n'
+        'def attend[c: K, m: M](o: T, q: T, k: c, v: c, mask: m, valid_length: T, scale: Float32,\n'
+        '        ctx: C, q_max: Optional[Int] = None):\n'
+        '    ctx.enqueue_function[k_two, k_two]()\n\n'
+        'def attend[m: M](\n    o: T,\n    q: T,\n    k: T,\n    v: T,\n    mask: m,\n'
+        '    scale: Float32,\n    ctx: C,\n    n: Optional[Int] = None,\n'
+        '    valid_length: Optional[T] = None,\n) raises:\n    dispatch(ctx)\n\n'
+        'def dispatch(ctx: C):\n    ctx.enqueue_function[k_three, k_three]()\n')
+    att = {'u16': 'attend[sink=True](o, q, k, v, Mask(), scale, ctx, n)',
+           'u17': 'attend(o, q, k, v, Mask(), lens, scale, ctx, q_max=4)',
+           'u18': 'attend(o, q, k, v, Mask(), scale, ctx, n, valid_length=lens)'}
+    for t, c in att.items():
+        tree[f'{tu}{t}.mojo'] = f'from linalg.attend import attend\n\ndef main():\n    {c}\n'
+    g = Graph(pathlib.Path('/nonexistent'), files=tree)
+    aw = f'<{kl}attend.mojo:attend'
+    check('reached: three overloads that bind a call\'s eight arguments, each followed, `?`; a '
+          'keyword one of them has; the control, a keyword one of them binds after eight',
+          ([reached(g, f'{tu}{t}.mojo', ufns) for t in att], g.alike),
+          ([[f'k_one@{kl}kern.mojo?{aw}', f'k_three@{kl}kern.mojo?{aw}',
+             f'k_two@{kl}kern.mojo?{aw}'],
+            [f'k_two@{kl}kern.mojo{aw}'], [f'k_three@{kl}kern.mojo{aw}']], 1))
     # a call `S[...].f(...)` read as `S.f` (a method of a parameterized struct, as in
     # test_mxfp4_preshuffle_layouts.mojo), also of a struct imported under another name
     # (`from linalg.shuf import Shuffler as T`, `T[1].pre`: `Shuffler.pre`) or re-exported under
@@ -381,6 +431,23 @@ def part_graph(env: dict) -> dict:
           'a graph_compiler package by its name; the control, a package of no root',
           [reached(g, f'{tu}{t}.mojo', ufns | {(gc, 'k_sq')}) for t in roots],
           [pre, [f'k_sq@{gc}<{gc}:squeeze_gpu'], [], pre, pre])
+    # a call through the file's `comptime` of a parametric struct (`comptime T = S[1]`, then
+    # `T.f[...](...)`, the test of max/kernels/test/gpu/nn's `MLATests[Vendor]`) is a call of
+    # `S.f`, through an alias of an alias too (`U = Sh`, `T = U[2]`); the controls: `T` a
+    # parameter of the calling function (bound: not followed), no alias of `T`
+    calls = {'v1': 'from linalg.shuf import Shuffler\n\ncomptime T = Shuffler[1]\n\ndef main():\n'
+                   '    T.pre[N=2](x, ctx)\n',
+             'v2': 'from linalg.shuf import Shuffler as Sh\n\ncomptime U = Sh\n'
+                   'comptime T = U[2]\n\ndef main():\n    T.pre(x, ctx)\n',
+             'v3': 'from linalg.shuf import Shuffler\n\ncomptime T = Shuffler[1]\n\n'
+                   'def main(T: Int):\n    T.pre[N=2](x, ctx)\n',
+             'v4': 'from linalg.shuf import Shuffler\n\ndef main():\n    T.pre[N=2](x, ctx)\n'}
+    for t, body in calls.items():
+        tree[f'{tu}{t}.mojo'] = body
+    g = Graph(pathlib.Path('/nonexistent'), files=tree)
+    check('reached: a call through the file\'s alias of a parametric struct, of an alias of it; '
+          'the controls, a parameter of that name and no alias',
+          [reached(g, f'{tu}{t}.mojo', ufns) for t in calls], [pre, pre, [], []])
     # the nearest binding: an outer alias of K and a nested function binding K by a parameter
     # (t14) or by a local assignment (t15), its launch of K left unresolved; a nested function's
     # own alias of K after a multiline expression whose closing `)` is at the nested `def`'s
@@ -495,6 +562,44 @@ def part_graph(env: dict) -> dict:
     check('parse_reached', parse_reached(f'k_one@{kl}kern.mojo<{kl}wrap.mojo:run_one,k@p<-'),
           [('k_one', kl + 'kern.mojo', kl + 'wrap.mojo:run_one'), ('k', 'p', '-')])
     check('parse_reached: an old order.tsv', parse_reached(None), [])
+    # reach_entries reads an entry's definition line (`:<line>`) and its `?` (reached through a
+    # may-edge only) back; parse_reached drops both
+    km, kw, tg = kl + 'm.mojo', kl + 'w.mojo', 'max/kernels/test/gpu/d/'
+    ent = f'run@{km}:6<{kw}:go,run@{km}:2?<-,k@p?<-,k@q<-,run@{km}:-?<-'
+    check('reach_entries: a line; a line and `?`; `?` alone; neither; no universe definition '
+          '(`:-`); parse_reached of them',
+          (reach_entries(ent), parse_reached(ent)),
+          ([('run', km, 6, True, kw + ':go'), ('run', km, 2, False, '-'),
+            ('k', 'p', None, False, '-'), ('k', 'q', None, True, '-'),
+            ('run', km, NO_DEF, False, '-')],
+           [('run', km, kw + ':go'), ('run', km, '-'), ('k', 'p', '-'), ('k', 'q', '-'),
+            ('run', km, '-')]))
+    # the definition a file reaches (`reached`'s `:<line>`, `Graph.node_lines`): m.mojo's two
+    # `run`s, methods of `A` (line 2) and of `B` (line 6); t1 reaches `B.run` through a wrapper,
+    # t2 both (an entry each), t3 `A.run` through a call two overloads bind (`?`); the controls:
+    # no lines given (no `:<line>`); lines the universe lists that are not `A.run`'s: `:-` for
+    # it (a function of the name that is no universe definition, never one of the universe's)
+    gm = {km: 'struct A:\n    fn run(x: Int):\n        pass\n\nstruct B:\n    fn run(x: Int):\n'
+              '        pass\n',
+          kw: ('from linalg.m import A, B\n\ndef go_b(ctx: DeviceContext):\n'
+               '    ctx.enqueue_function[B.run, B.run]()\n\ndef go_both(ctx: DeviceContext):\n'
+               '    ctx.enqueue_function[A.run, A.run]()\n'
+               '    ctx.enqueue_function[B.run, B.run]()\n\n'
+               'def over(n: Int):\n    ctx.enqueue_function[A.run, A.run]()\n\n'
+               'def over(n: Float32):\n    pass\n'),
+          tg + 't1.mojo': 'from linalg.w import go_b\n\ndef main():\n    go_b(1)\n',
+          tg + 't2.mojo': 'from linalg.w import go_both\n\ndef main():\n    go_both(1)\n',
+          tg + 't3.mojo': 'from linalg.w import over\n\ndef main():\n    over(1)\n'}
+    gl = Graph(pathlib.Path('/nonexistent'), files=gm)
+    check('reached: the line of the definition reached, of each of two, through a may-edge (`?`); '
+          'the controls: no lines, another line',
+          [[reached(gl, f'{tg}{t}.mojo', {(km, 'run')}, ls) for t in ('t1', 't2', 't3')]
+           for ls in ({(km, 'run'): {2, 6}}, None, {(km, 'run'): {6, 9}})],
+          [[[f'run@{km}:6<{kw}:go_b'], [f'run@{km}:2<{kw}:go_both', f'run@{km}:6<{kw}:go_both'],
+            [f'run@{km}:2?<{kw}:over']],
+           [[f'run@{km}<{kw}:go_b'], [f'run@{km}<{kw}:go_both'], [f'run@{km}?<{kw}:over']],
+           [[f'run@{km}:6<{kw}:go_b'], [f'run@{km}:-<{kw}:go_both', f'run@{km}:6<{kw}:go_both'],
+            [f'run@{km}:-?<{kw}:over']]])
     # the imports' one path against the reaches (`kept_path`): a test with an unused `import a`
     # that calls a wrapper launching `b.run`, both modules defining `run`, is credited to
     # neither (conflicting evidence: an ambiguous row per function); the controls: the import
@@ -518,6 +623,44 @@ def part_graph(env: dict) -> dict:
             for r in (seen['t1'], set(), {ka, kb})]
            + [kept_path(two, gt['max/kernels/test/gpu/c/t2.mojo'], seen['t2'])]),
           [(None, CONFLICT), (ka, ''), (ka, ''), (kb, '')])
+    # the file's own kernels (order.tsv's `own`, `Graph.own_launches`): o1.mojo launches its own
+    # `gate` and, through go, the library's (`reached` lists that one only); o2.mojo launches
+    # its struct's `S.gate`; the controls: o3.mojo defines a `gate` it does not launch, and
+    # o4.mojo launches the library's only
+    kg, kgw, oi = kl + 'g.mojo', kl + 'gw.mojo', 'from linalg.gw import go\n\n'
+    go = 'def main():\n    go(1)\n'
+    go_own = 'def main():\n    ctx.enqueue_function[gate, gate]()\n    go(1)\n'
+    gg = {kg: 'fn gate(x: Int):\n    pass\n',
+          kgw: 'from linalg.g import gate\n\ndef go(ctx: DeviceContext):\n'
+               '    ctx.enqueue_function[gate, gate]()\n',
+          tg + 'o1.mojo': oi + 'fn gate(x: Int):\n    pass\n\n' + go_own,
+          tg + 'o2.mojo': oi + 'struct S:\n    fn gate(x: Int):\n        pass\n\n'
+                          'def main():\n    ctx.enqueue_function[S.gate, S.gate]()\n',
+          tg + 'o3.mojo': oi + 'fn gate(x: Int):\n    pass\n\n' + go,
+          tg + 'o4.mojo': oi + go}
+    go_g = Graph(pathlib.Path('/nonexistent'), files=gg)
+    check('own_launches: the file\'s own function launched beside the library\'s, a struct\'s; '
+          'the controls: one defined only, the library\'s only',
+          [(go_g.own_launches(f'{tg}o{i}.mojo'), reached(go_g, f'{tg}o{i}.mojo', {(kg, 'gate')}))
+           for i in range(1, 5)],
+          [({'gate'}, [f'gate@{kg}<{kgw}:go']), ({'gate'}, []), (set(), [f'gate@{kg}<{kgw}:go']),
+           (set(), [f'gate@{kg}<{kgw}:go'])])
+    # order.tsv's format line (`order_line`, `order_refused`) read back with the universe.tsv at
+    # its commit; refused: no file, an order.tsv written before the line (an entry with no `?`
+    # read as a must-edge), another format, another universe.tsv's commit
+    u1, u2 = 'a' * 40, 'b' * 40
+    ok = f'rank\tpath\n# reaches: x\n{order_line(u1)}\n0\ta.mojo\n'
+    check('order_refused: the format line at its universe.tsv; no file, no line, another format, '
+          'another universe.tsv',
+          [order_refused(t, u1) for t in (ok, None, 'rank\tpath\n# reaches: x\n0\ta.mojo\n',
+                                          ok.replace('# format 3:', '# format 2:'))]
+          + [order_refused(ok, u2)],
+          [None, 'there is no order.tsv: run order again',
+           'order.tsv has no format line (written before it marked may-edges with `?` and '
+           'definitions that are no universe definition with `:-`): run order again',
+           'order.tsv is of format 2, not 3: run order again',
+           f'order.tsv read the universe.tsv at modular/modular@{u1}, universe.tsv is at {u2}: '
+           'run order again'])
     return {}
 
 
@@ -584,6 +727,26 @@ def part_states(env: dict) -> dict:
         check('linked_out', linked_out(st) is not None and linked_out(o) is None, True)
         check('compile: a linked out', cmd_compile(o, st, 'm.sh', 9, '0'), 1)
         check('order: a linked out', (cmd_order(o, st), (st / 'order.tsv').exists()), (1, False))
+        # order.tsv's `# read` lines (`READ_LINE`, `read_entries`): each file order read with the
+        # SHA-256 of its bytes and its absolute name, the test file, the library module its import
+        # reaches (from `lib`), a module path the import looked for and found absent (`-`), and a
+        # universe module file (keep reads those: absent here); the format line read back
+        t, lb = o / 'tree', o / 'lib'
+        a, m = 'max/kernels/test/gpu/a.mojo', 'max/kernels/src/nn/m.mojo'
+        for root, path, text in ((t, a, 'from nn.m import f\n\ndef main():\n    f()\n'),
+                                 (lb, m, 'def f():\n    pass\n')):
+            (root / path).parent.mkdir(parents=True)
+            (root / path).write_text(text)
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = cmd_order(t, o / 'rd', lb)
+        text = (o / 'rd' / 'order.tsv').read_text()
+        got = {p: (d, f) for p, d, f in read_entries(text)}
+        u = universe_rows(UNIVERSE.read_text())[0][0]
+        check('order: the files it read, with their digests', (
+            code, got.get(a), got.get(m), got.get('max/kernels/test/gpu/nn/m.mojo'),
+            got.get(u, ('', ''))[0], order_refused(text, universe_commit(UNIVERSE.read_text()))),
+            (0, (file_digest(t / a), str(t / a)), (file_digest(lb / m), str(lb / m)),
+             ('-', str(t / 'max/kernels/test/gpu/nn/m.mojo')), '-', None))
     # the compile step's command line passes the test's own directory to `mojo build -I`
     check('compile_cmd', compile_cmd('m.sh', pathlib.Path('/s/out/3'),
                                      pathlib.Path('/e/max/kernels/test/gpu/a/t2.mojo'), 'sm_80',

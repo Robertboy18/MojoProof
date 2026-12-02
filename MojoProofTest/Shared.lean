@@ -229,17 +229,18 @@ def shK (bar : Bool) : Func :=
     #[{ res := some 3, inst := .bin .xor {} (.int 32) (.loc 1) (.int 1) }, cellAt 4 3,
       { res := some 5, inst := .load false (.int 32) ⟨.ptr 3, .loc 4⟩ (some 4) }]
   { kern with
+    group := some 1
     blocks := #[⟨0, before ++ (if bar then #[barCall] else #[]) ++ after, .ret none⟩] }
 
 /-- The program of `shK bar`, `shG n`, the barrier with attribute group 0 `convergent` and
-`%tid.x`, with the default data layout. -/
+`%tid.x`, with group 1 `Launch.sm80` (the kernel's) and the default data layout. -/
 def shP (n : Nat) (bar : Bool) : Program :=
   { kprog with
     module :=
       { (default : Module) with
         globals := #[shG n]
         funcs := #[shK bar, tidDecl, barrierDecl]
-        attrGroups := #[(0, [.flag "convergent"])] }
+        attrGroups := #[(0, [.flag "convergent"]), Launch.sm80] }
     intrinsics := [(tidName, .sreg .tid .x), (barrierName, .barrier)] }
 
 /-- The grid and contexts of the launch of `shK bar` with `@sh` of `n` words on launch `L` on the
@@ -405,20 +406,21 @@ def redK (k : Nat) (bar : Bool) : Func :=
         .condBr (.loc (6 * (j + 1) - 3)) (20 * (j + 1)) (20 * (j + 1) + 10)⟩]
   { kern with
     params := [⟨.ptr 1, [], some 0⟩]
+    group := some 1
     blocks := #[⟨10, #[{ res := some 1, inst := .call {} (.int 32) (.fn tidName) [] },
         cellAt 2 (.loc 1), st 1 2, barCall, test 1], .condBr (.loc 3) 20 30⟩] ++
       ((List.range (k - 1)).flatMap fun i => level (i + 1)).toArray ++
       #[⟨20 * k, body k, .br (20 * k + 10)⟩, ⟨20 * k + 10, #[], .ret none⟩] }
 
 /-- The program of `redK k bar`, `shG (2 ^ k)`, the barrier with attribute group 0 `convergent`
-and `%tid.x`, with the default data layout. -/
+and `%tid.x`, with group 1 `Launch.sm80` (the kernel's) and the default data layout. -/
 def redP (k : Nat) (bar : Bool) : Program :=
   { kprog with
     module :=
       { (default : Module) with
         globals := #[shG (2 ^ k)]
         funcs := #[redK k bar, tidDecl, barrierDecl]
-        attrGroups := #[(0, [.flag "convergent"])] }
+        attrGroups := #[(0, [.flag "convergent"]), Launch.sm80] }
     intrinsics := [(tidName, .sreg .tid .x), (barrierName, .barrier)] }
 
 /-- The caller's memory: block 1, the output word, 4 bytes of global memory holding 0. -/

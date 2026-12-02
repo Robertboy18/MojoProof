@@ -1065,7 +1065,10 @@ without a source size (`AsmCall`, `MojoProof/LLVM/Asm.lean`: the template and co
 exactly, `sideeffect`, a `void` result, no flags or argument attributes, and the operands
 `i32, ptr addrspace(1), i32 16[, i32]`), and refuses every other inline assembly by its template
 and constraints. The semantics gives the accepted calls no meaning: `exec` faults at them, so no
-launch that reaches one is `Kernel.Sound`. Tests (`MojoProofTest/Asm.lean`): the strings each form
+launch that reaches one is `Kernel.Sound`. The target check gives both forms `cp.async`'s row,
+`sm_80` and PTX ISA version 7.0 (`AsmCall.minTarget`, read by `Func.targetBad` with the
+intrinsics' rows; docs/TRUST.md T21), so a module that holds one, in any function, at a lower
+target is refused at every launch. Tests (`MojoProofTest/Asm.lean`): the strings each form
 is recognized by and five near misses, each check of `AsmCall.checkCall` failing, and
 `Module.check` on modules of one call (both forms accepted, a near miss refused with its check,
 the two e4m3 conversions refused). It also refuses a terminator (`br`, conditional `br`, `switch`)

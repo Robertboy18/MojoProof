@@ -112,13 +112,16 @@ def Ev0 (L : Launch) (c : Nat → Ctx) (bA bB b g : Nat) (e : Event) : Prop :=
 
 /-- Thread `n`'s status at the barrier, for contexts `c`, threads `t` and the arguments of
 `Bufs`: thread `t n` runs from some memory with `Bufs` to `σ` (`ToWait`), a wait from a thread at
-statement 6 of `%59` at the barrier call with argument `i32 0`. A test definition. -/
+statement 6 of `%59` at the barrier call with argument `i32 0`, whose decisions
+(`Thread.decisions`) are that statement's with no decision (`%59` has no control dependence). A
+test definition. -/
 def AtBar (c : Nat → Ctx) (t : Nat → Thread) (N K p0 bA bB b g : Nat)
     (A : TorchLean.Tensor (Model FloatTy.float.fmt) [K])
     (B : TorchLean.Tensor (Model FloatTy.float.fmt) [K, N]) (n : Nat) (σ : Status) : Prop :=
   ∃ m m', Bufs N K p0 bA bB b g A B m ∧ ToWait (c n) (t n) m σ m' ∧
     ∃ u e, σ = .wait u .barrier [.bits 32 (BitVec.ofInt 32 0)] e ∧
-      u.at = some (gevm.fn_0.name, gevm.fn_0.b_5.label, 6)
+      u.at = some (gevm.fn_0.name, gevm.fn_0.b_5.label, 6) ∧
+      u.decisions = [(gevm.fn_0.name, gevm.fn_0.b_5.label, 6, [])]
 
 /-- Two buffers (`Mem.BufferIn`) of a memory that differ in address space, owner or writability
 are different blocks, for every memory, spaces, blocks, sizes, alignments, owners and
@@ -175,10 +178,11 @@ theorem Bufs.of_blocks {N K p0 bA bB b g : Nat}
 launch `L` with 1024 threads per block in `x`, contexts `c`, threads `t`, `N < 2 ^ 31`,
 `K < 2 ^ 31` with `K % 32 = 0` and `K * N < 2 ^ 29`, inputs `A : [K]` and `B : [K, N]`, thread
 `n` of block `g` with `Lane`'s premises and memory `m` with `Bufs`: `t n` runs from `m` to a
-status `σ` at the barrier (`AtBar`) on a memory with `Bufs` that has `m`'s blocks but for the
-store of `n`'s sum (`word`) to its cell of the shared array (`Cell`, and `m`'s blocks other than
-`b`), whose trace extends `m`'s by events of `Ev0` (`Ext`: the loop's reads of `bA` and `bB`,
-`GevmBar.bar`, then the store). `GevmBar.bar`, then `Mem.store_inv` and `Bufs.put`. -/
+status `σ` at the barrier (`AtBar`, its decisions by `Thread.decisions_one`) on a memory with
+`Bufs` that has `m`'s blocks but for the store of `n`'s sum (`word`) to its cell of the shared
+array (`Cell`, and `m`'s blocks other than `b`), whose trace extends `m`'s by events of `Ev0`
+(`Ext`: the loop's reads of `bA` and `bB`, `GevmBar.bar`, then the store). `GevmBar.bar`, then
+`Mem.store_inv` and `Bufs.put`. -/
 theorem lane {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat → Ctx}
     {t : Nat → Thread} {N K p0 bA bB b g : Nat} (hN : N < 2 ^ 31) (hK : K < 2 ^ 31)
     (hK32 : K % 32 = 0) (hKN : K * N < 2 ^ 29)
@@ -193,15 +197,19 @@ theorem lane {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat → C
   obtain ⟨-, htid, hlid, -⟩ := Launch.tpose_env hL hx n
   have hc : (L.env n).sreg .ctaid .x * 32 + (L.env n).laneid < N := by omega
   have hy : (L.env n).sreg .ctaid .x * 32 + (L.env n).sreg .tid .x / 32 < N := by omega
-  obtain ⟨u, e, m', M₀, hw, hu, -, hbl, hx₁, hst⟩ := GevmBar.bar L hL n (c n) hcp hce hx (t n) m
-    f [] ht hf hlb hpc N K p0 bA bB hN hK hK32 hKN hr0 hr1 hr2 hr4 hr5 hb0 hf0 hbA hbB hfA hfB A B
-    hA hB hy hc b g hg hS hin hF
+  obtain ⟨u, e, m', M₀, hw, hu, ⟨fe, hfe, hfef⟩, -, hbl, hx₁, hst⟩ := GevmBar.bar L hL n (c n) hcp
+    hce hx (t n) m f [] ht hf hlb hpc N K p0 bA bB hN hK hK32 hKN hr0 hr1 hr2 hr4 hr5 hb0 hf0 hbA
+    hbB hfA hfB A B hA hB hy hc b g hg hS hin hF
+  obtain ⟨-, h2, h3⟩ : fe.fn.name = gevm.fn_0.name ∧ fe.label = gevm.fn_0.b_5.label ∧
+      fe.pc = 6 := by simpa [Thread.at, hfe] using hu
+  have hd : u.decisions = [(gevm.fn_0.name, gevm.fn_0.b_5.label, 6, [])] := by
+    rw [Thread.decisions_one hfe (by rw [hfef, h2]; decide +kernel), hfef, h2, h3]
   have hx₂ : Ext (Ev0 L c bA bB b g) m M₀ := (hx₁.mono fun e ⟨a, h1, h2, h3⟩ =>
     ⟨a, h1, .inl ⟨h2, h3⟩⟩).trans ⟨[_], Mem.store_trace hst, fun e he => by
       rw [List.mem_singleton.1 he]; exact ⟨_, rfl, .inr ⟨n, hng, rfl⟩⟩⟩
   obtain ⟨blk, bs, hck, -, hbs, rfl⟩ := Mem.store_inv hst
   have hblk : m.blocks b = some blk := hbl ▸ (Mem.check_inv hck).1
-  refine ⟨_, _, hw, ⟨m, _, hm, hw, u, e, rfl, hu⟩,
+  refine ⟨_, _, hw, ⟨m, _, hm, hw, u, e, rfl, hu, hd⟩,
     hm.put (β := (blk.put (((L.env n).laneid * 32 + (L.env n).sreg .tid .x / 32) * 4) bs).bytes)
       hblk (fun q hq => ?_) ?_, fun blk' hb' => ?_, hx₂, fun q hq => ?_⟩
   · show (if q = b then _ else m'.blocks q) = _
@@ -304,8 +312,9 @@ of block `g = k / 1024`) whose threads have `Lane`'s premises, threads `t'` that
 warp's lanes, memories `m` and `m₀` and threads `ns` such that `m₀` has `Bufs`, `m`'s blocks
 other than `b` and the cells and events of `ns` from `m` (`Turns` of `Cell` and `Ext`): the warp
 has `WarpSegsTo` from `t'` on `m₀` with no shuffle, to
-the barrier call with argument `i32 0` at statement 6 of `%59`, each lane `n` there a wait of a
-thread `u` with `AtBar` resumed as `u.resume none`, to a memory with the same three facts for `ns`
+the barrier call with argument `i32 0` at statement 6 of `%59` with that statement's decisions and
+no decision (`D`), each lane `n` there a wait of a thread `u` with `AtBar` resumed as
+`u.resume none`, to a memory with the same three facts for `ns`
 and then the warp's threads. At `m` the block's entry memory and `ns` the threads of its first
 warps, this is the premise of `Kernel.Prefixes` for phase 0 at one warp, with `T b 1 n v` the
 existential over `u` and `P b 0 w` these facts. By `WarpSegsTo.of_inv` with the invariant after
@@ -323,6 +332,7 @@ theorem warp_to {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat �
       ∃ Es, Turns (fun n m m' => Cell L b g (word L c t N A B) n m m' ∧
         Ext (Ev0 L c bA bB b g) m m') ns m Es m₀) :
     WarpSegsTo gevm.prog gevm.fn_0 L c k t' m₀ 0 gevm.fn_0.b_5.label 6
+      [(gevm.fn_0.name, gevm.fn_0.b_5.label, 6, [])]
       (fun n v => ∃ u xs e, AtBar c t N K p0 bA bB b g A B n (.wait u .barrier xs e) ∧
         v = u.resume none)
       (fun m' => Bufs N K p0 bA bB b g A B m' ∧ (∀ q, q ≠ b → m'.blocks q = m.blocks q) ∧
@@ -335,8 +345,8 @@ theorem warp_to {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat �
         Ext (Ev0 L c bA bB b g) m m') ((List.range j).map (k + ·)) m₀ Es m')
     ⟨hm₀, fun _ _ => rfl, [], .nil m₀⟩ (fun j hj m₁ h₁ => ?_) (fun m' ⟨h1, h2, Es, hT⟩ => ?_)
   · obtain ⟨σ, m₂, hw, hσ, hI⟩ := lane_step hL hx hN hK hK32 hKN hk hkg hl hj h₁
-    obtain ⟨-, -, -, -, u, e, rfl, hu⟩ := id hσ
-    exact ⟨u, _, e, m₂, by rw [ht j hj]; exact hw, rfl, hu, ⟨u, _, e, hσ, rfl⟩, hI⟩
+    obtain ⟨-, -, -, -, u, e, rfl, hu, hd⟩ := id hσ
+    exact ⟨u, _, e, m₂, by rw [ht j hj]; exact hw, rfl, hu, hd, ⟨u, _, e, hσ, rfl⟩, hI⟩
   · rw [show (List.range (warpLanes L k).length).map (k + ·) = warpThreads L k from
       (congrArg (List.map (k + ·)) (warpLanes_range L k)).symm] at hT
     exact ⟨h1, fun q hq => (h2 q hq).trans (hq₀ q hq), Es₀ ++ Es, hT₀.append hT⟩
@@ -365,6 +375,7 @@ theorem phase0 {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat →
         Ext (Ev0 L c bA bB b g) m m') (((blockWarps L g).take w).flatMap (warpThreads L)) m Es
         m₀) :
     WarpSegsTo gevm.prog gevm.fn_0 L c (blockWarps L g)[w] t' m₀ 0 gevm.fn_0.b_5.label 6
+      [(gevm.fn_0.name, gevm.fn_0.b_5.label, 6, [])]
       (fun n v => ∃ u xs e, AtBar c t N K p0 bA bB b g A B n (.wait u .barrier xs e) ∧
         v = u.resume none)
       (fun m' => ∃ m, I m ∧ Bufs N K p0 bA bB b g A B m' ∧
@@ -476,8 +487,8 @@ theorem block {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat → 
     exact hV k hk n hnk
   obtain ⟨u, hbar⟩ := BlockBar.of_waits (L := L) (b := g) (s := s) (bar := 0)
     (a := some (gevm.fn_0.name, gevm.fn_0.b_5.label, 6)) hs (by decide) fun n hn => by
-      obtain ⟨-, -, -, -, u, e, he, hu⟩ := hAt n (hv ▸ hn)
-      exact ⟨u, _, e, he, rfl, hu⟩
+      obtain ⟨-, -, -, -, u, e, he, hu, hd⟩ := hAt n (hv ▸ hn)
+      exact ⟨u, _, e, he, rfl, hu, hd⟩
   obtain ⟨-, hH, hE⟩ := shared hL hx (fun n hn => by
       obtain ⟨k, hk, hnk⟩ := hblk n hn
       obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.1 hk

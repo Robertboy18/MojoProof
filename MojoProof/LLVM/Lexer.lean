@@ -94,6 +94,11 @@ private def slice (s : ByteArray) (i j : Nat) : Except String String :=
   | some t => .ok t
   | none => .error "invalid UTF-8"
 
+/-- Scan backward from index `i` (exclusive) while `p` holds; returns the start index. -/
+private def scanBack (s : ByteArray) (p : UInt8 → Bool) : Nat → Nat
+  | 0 => 0
+  | k + 1 => if p s[k]! then scanBack s p k else k + 1
+
 /-- Scan while `p` holds; returns the end index. -/
 private partial def scan (s : ByteArray) (p : UInt8 → Bool) (i : Nat) : Nat :=
   if h : i < s.size then (if p s[i] then scan s p (i + 1) else i) else i
@@ -289,8 +294,15 @@ private partial def go (s : ByteArray) (i line : Nat) (acc : Array Token) :
       | .ok k => push (.kw k) j
       | .error m => err m
     else if b == 58 && !(0 < i && (isNameChar s[i-1]! || s[i-1]! == 34)) then
-      err "a colon not written right after a name: LLVM's lexer reads a colon only as the end of a \
-        label or field name written before it (`0:`, `entry:`), so `0 :` is no label"
+      -- the text written: the word before the colon, the blanks between them and the colon
+      let blank (c : UInt8) : Bool := c == 32 || c == 9
+      let p := scanBack s (fun c => !(blank c || c == 10 || c == 13)) (scanBack s blank i)
+      let t := match slice s p (i + 1) with
+        | .ok t => t
+        | .error _ => ":"
+      err s!"a colon not written right after a name, in `{t}`: LLVM's lexer reads a colon only \
+        as the end of a label or field name written right before it (`0:`, `entry:`), so this \
+        colon ends no label"
     else if "=,()[]{}<>*:".toList.contains (Char.ofNat b.toNat) then
       push (.punct (Char.ofNat b.toNat)) (i + 1)
     else err s!"unexpected character '{Char.ofNat b.toNat}'"

@@ -67,9 +67,9 @@ The cases:
   `@h` (`parsedFnMsg`, `Func.check` as at a call); `retH "i32" "ret i32 0"` and `retH "void" "ret
   void"`: the importer and `Func.check` accept them and the run completes.
 * `redImm "<2 x i1> zeroinitializer"`, the vector constant at the parameter of
-  `llvm.vector.reduce.and.v2i1` declared `immarg`: the importer and `Func.check` of the kernel
-  accept it, the run faults at the call (`Value.immargOk` at the written type) and the block
-  checker gives no summary; without `immarg`, a launch.
+  `llvm.vector.reduce.and.v2i1` declared `immarg`: the importer refuses it (`Value.immargOk` at
+  the written type, at each position the declaration marks `immarg`), so there is no launch and no
+  summary; without `immarg`, a launch.
 -/
 
 namespace MojoProofTest.SymStatic
@@ -494,14 +494,12 @@ def redImm (arg : String) : String :=
     "declare i1 @llvm.vector.reduce.and.v2i1(<2 x i1> immarg) #1\n"
 
 -- `<2 x i1> zeroinitializer` is a vector constant, no immediate (`Value.immargOk` at its written
--- type): the importer accepts the text (it does not read `immarg`) and `Func.check` the kernel;
--- the run faults at the call (`exec`'s `immarg` check) and the block checker gives no summary
--- (`SState.argsOps`, the same check)
-#guard importMsg (redImm "<2 x i1> zeroinitializer") == "ok"
-#guard checkMsg (redImm "<2 x i1> zeroinitializer") == "ok"
-/-- info: "step 0: unsupported: immarg argument that is not a constant" -/
-#guard_msgs in
-#eval run (redImm "<2 x i1> zeroinitializer")
+-- type): the importer refuses it at the parameter the declaration marks `immarg` (`Module.check`),
+-- so there is no program, no launch and no summary; the run's `immarg` check (`exec`) and the
+-- block checker's (`SState.argsOps`) are not reached from an imported program
+#guard ((importMsg (redImm "<2 x i1> zeroinitializer")).splitOn
+  "where the declaration marks the parameter immarg").length == 2
+#guard (kern (redImm "<2 x i1> zeroinitializer")).isNone
 #guard (summ (redImm "<2 x i1> zeroinitializer")).isNone
 
 -- the same declaration without `immarg`: a launch, `%2` is false

@@ -236,7 +236,7 @@ theorem sizeC : gC.threads.size = 6 := by decide +kernel
 
 /-- The frame of thread `k` of the start (a frame of `kc` with no register if it has none). -/
 def frC (k : Nat) : Frame :=
-  ((Grid.thread gC k).frames.head?).getD ⟨kc, 0, 0, fun _ => none, fun _ => none, [], none, []⟩
+  ((Grid.thread gC k).frames.head?).getD ⟨kc, 0, 0, fun _ => none, fun _ => none, [], none, [], []⟩
 
 /-- Each thread of the start has the one frame `frC k`: an instance of `Grid.start_thread` (every
 start's thread has one frame) at `startC`. -/

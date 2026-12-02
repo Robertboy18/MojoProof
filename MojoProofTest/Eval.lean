@@ -107,7 +107,9 @@ programs the terms `mojo_import` added (`MojoProof.Kernels`).
   declaration's `dereferenceable` and
   `noreturn` on the barrier, which returns, are unsupported; a register operand of
   `cp.async.wait.group` is refused by the importer (an immediate position, `Intrinsic.imm`), and
-  one of the barrier declared `immarg` is unsupported at run time; a store to a
+  so is one of the barrier declared `immarg` (a position its declaration marks); the kernels that
+  call the barrier, a shuffle or `cp.async` have the `"target-cpu"` "sm_80" (with the
+  `"target-features"` "+ptx81,+sm_80" where they call the barrier); a store to a
   `constant` shared global is undefined behavior; an `external constant` shared global and a
   phi's `!noundef` are unsupported.
 
@@ -172,11 +174,12 @@ programs the terms `mojo_import` added (`MojoProof.Kernels`).
   `griddepcontrol` does nothing (TRUST T19) and an unknown name of it is unsupported, and
   `griddepcontrol.wait` in a kernel whose `"target-cpu"` is "sm_80" is unsupported while at
   "sm_90a" it runs; in a helper with no `"target-cpu"` it is unsupported from an "sm_80" entry,
-  from one with none, from an "sm_90" entry (the module's target is then unknown) and from an
-  "sm_90" entry beside an "sm_80" function (two targets); in an entry with none beside an "sm_90"
-  function it is unsupported, and an "sm_90" entry beside it runs; in an "sm_90" helper it is
-  unsupported from an "sm_80" entry and runs from an "sm_90" one, and with no `"target-cpu"` in the
-  module it is unsupported; without it an "sm_90" helper of an "sm_80" entry is unsupported
+  from one with none and from an "sm_90" entry beside an "sm_80" function (two targets), and runs
+  from an "sm_90" entry (the module's target is the one its functions which state one give); in an
+  entry with none beside an "sm_90" function it runs, and so does an "sm_90" entry beside it; in an
+  "sm_90" helper it is unsupported from an "sm_80" entry and runs from an "sm_90" one, and with no
+  `"target-cpu"` in the module it is unsupported; without it an "sm_90" helper of an "sm_80" entry
+  is unsupported
   (`Module.cpuMixed`), and an "sm_80" helper of an "sm_80" entry and a module with no `"target-cpu"`
   run; a `volatile` load, store and `atomicrmw` are unsupported, and their plain twins run; a load
   from an `alloca` after `lifetime.end` or before `lifetime.start` is unsupported (poison in LLVM),
@@ -699,6 +702,10 @@ def textTests : Array String :=
   let bar := "declare void @llvm.nvvm.barrier.cta.sync.aligned.all(i32) #90\n\
     attributes #90 = { convergent }\n"
   let rsqrt := "declare float @llvm.nvvm.rsqrt.approx.ftz.f(float)\n"
+  -- the target of the kernels that call the barrier, a shuffle or `rsqrt.approx.ftz.f32` (group
+  -- #92 on their `define`): `Func.check` refuses such a call in a module with no target or no
+  -- PTX ISA version, and the barrier at sm_80 with no `+ptxNN` (`Func.targetBad`)
+  let cpu := "attributes #92 = { \"target-cpu\"=\"sm_80\" \"target-features\"=\"+ptx81,+sm_80\" }\n"
   let none (_ : Val) : List Val := []
   let buf (b : Val) : List Val := [b]
   -- every thread publishes its alloca at slot `tid` of the buffer
@@ -723,7 +730,7 @@ def textTests : Array String :=
       ret void\n\
     }\n" 1 buf 1 (ty := .int 64) (ch := ch) (oracle := oracle)
   -- thread 0 publishes its alloca, thread 1 reads through it while thread 0 waits
-  let publish (q : String) := "define ptx_kernel void @k(ptr addrspace(1) %0) {\n\
+  let publish (q : String) := "define ptx_kernel void @k(ptr addrspace(1) %0) #92 {\n\
       %2 = alloca i32, align 4\n\
       store i32 7, ptr %2, align 4\n\
       %3 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
@@ -738,7 +745,7 @@ def textTests : Array String :=
       %8 = load i32, ptr " ++ q ++ ", align 4\n\
       call void @llvm.nvvm.barrier.cta.sync.aligned.all(i32 0)\n\
       ret void\n\
-    }\n" ++ tid ++ bar
+    }\n" ++ tid ++ bar ++ cpu
   -- the threads whose `%reg.x` is 0 store 1 to word 0, then all execute `sync`, then the others
   -- store 2
   let barCall := "call void @llvm.nvvm.barrier.cta.sync.aligned.all(i32 0)\n"
@@ -757,16 +764,16 @@ def textTests : Array String :=
       ret void\n\
     }\n" ++ tid
   -- the threads with `tid` 0 run `first`, then every thread waits at a barrier
-  let diverge (first : String) := "define ptx_kernel void @k() {\n\
+  let diverge (first : String) := "define ptx_kernel void @k() #92 {\n\
       %1 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
       %2 = icmp eq i32 %1, 0\n\
       br i1 %2, label %3, label %4\n\
     3:\n" ++ first ++ "4:\n" ++ barCall ++ "ret void\n\
-    }\n" ++ tid ++ bar
+    }\n" ++ tid ++ bar ++ cpu
   -- every thread writes to word `tid` the `bfly` shuffle of its `tid` with mask `mask`; the
   -- threads with `tid` 0 run `first` before
   let shuffle (mask : String) (first := "br label %5\n") :=
-    "define ptx_kernel void @k(ptr addrspace(1) %0) {\n\
+    "define ptx_kernel void @k(ptr addrspace(1) %0) #92 {\n\
       %2 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
       %3 = icmp eq i32 %2, 0\n\
       br i1 %3, label %4, label %5\n\
@@ -775,10 +782,10 @@ def textTests : Array String :=
       %7 = getelementptr inbounds i32, ptr addrspace(1) %0, i32 %2\n\
       store i32 %6, ptr addrspace(1) %7, align 4\n\
       ret void\n\
-    }\n" ++ tid ++ shflDecl
+    }\n" ++ tid ++ shflDecl ++ cpu
   let race (sync : String) (reg := "tid") :=
     let w (v : String) := s!"store i32 {v}, ptr addrspace(1) %0, align 4\n"
-    s!"define ptx_kernel void @k(ptr addrspace(1) %0) \{\n\
+    s!"define ptx_kernel void @k(ptr addrspace(1) %0) #92 \{\n\
       %2 = call i32 @llvm.nvvm.read.ptx.sreg.{reg}.x()\n\
       %3 = icmp eq i32 %2, 0\n\
       br i1 %3, label %4, label %5\n\
@@ -787,11 +794,11 @@ def textTests : Array String :=
     6:\n" ++ w "2" ++ "br label %7\n\
     7:\n\
       ret void\n\
-    }\n" ++ s!"declare i32 @llvm.nvvm.read.ptx.sreg.{reg}.x()\n" ++ bar ++ shflDecl
+    }\n" ++ s!"declare i32 @llvm.nvvm.read.ptx.sreg.{reg}.x()\n" ++ bar ++ shflDecl ++ cpu
   -- thread 0 stores 0 to word 0; after a barrier, every thread runs `atomicrmw op` on it with
   -- operand `x` (default `tid + 1`), then `after`
   let atomic (op : String) (x := "i32 %6") (after := "") :=
-    "define ptx_kernel void @k(ptr addrspace(1) %0) {\n\
+    "define ptx_kernel void @k(ptr addrspace(1) %0) #92 {\n\
       %2 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
       %3 = icmp eq i32 %2, 0\n\
       br i1 %3, label %4, label %5\n\
@@ -801,18 +808,19 @@ def textTests : Array String :=
     5:\n" ++ barCall ++ "%6 = add i32 %2, 1\n\
       %7 = atomicrmw " ++ op ++ " ptr addrspace(1) %0, " ++ x ++ " seq_cst, align 4\n" ++ after ++
       "ret void\n\
-    }\n" ++ tid ++ bar
+    }\n" ++ tid ++ bar ++ cpu
   let rmw2 (op : String) :=
     "%8 = atomicrmw " ++ op ++ " ptr addrspace(1) %0, i32 %6 seq_cst, align 4\n"
-  let root (fm : String) := "define ptx_kernel void @k(ptr addrspace(1) %0) {\n\
+  let root (fm : String) := "define ptx_kernel void @k(ptr addrspace(1) %0) #92 {\n\
       %2 = call " ++ fm ++ "float @llvm.nvvm.rsqrt.approx.ftz.f(float -1.0)\n\
       store float %2, ptr addrspace(1) %0, align 4\n\
       ret void\n\
-    }\n" ++ rsqrt
-  checkFault "barrier 16" "barrier number outside 0-15" (runText ("define ptx_kernel void @k() {\n\
+    }\n" ++ rsqrt ++ cpu
+  checkFault "barrier 16" "barrier number outside 0-15" (runText ("define ptx_kernel void @k() #92 \
+      {\n\
       call void @llvm.nvvm.barrier.cta.sync.aligned.all(i32 16)\n\
       ret void\n\
-    }\n" ++ bar) 2 none) ++
+    }\n" ++ bar ++ cpu) 2 none) ++
   checkFault "monotonic atomicrmw" "atomicrmw other than seq_cst at system scope"
     (runText "define ptx_kernel void @k(ptr addrspace(1) %0) {\n\
       %2 = atomicrmw add ptr addrspace(1) %0, i32 1 monotonic, align 4\n\
@@ -866,7 +874,7 @@ def textTests : Array String :=
         (if a ≠ d then #[] else #["alloca addresses do not come from the skeleton choices"])
     | .error e, _, _ | _, .error e, _ | _, _, .error e => #[s!"alloca addresses: {e}"]) ++
   checkWords "byval copy per thread" [9, 5]
-    (runText ("define ptx_kernel void @k(ptr byval(i32) %0, ptr addrspace(1) %1) {\n\
+    (runText ("define ptx_kernel void @k(ptr byval(i32) %0, ptr addrspace(1) %1) #92 {\n\
       %3 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
       %4 = icmp eq i32 %3, 0\n\
       br i1 %4, label %5, label %6\n\
@@ -879,7 +887,7 @@ def textTests : Array String :=
       %8 = getelementptr inbounds i32, ptr addrspace(1) %1, i32 %3\n\
       store i32 %7, ptr addrspace(1) %8, align 4\n\
       ret void\n\
-    }\n" ++ tid ++ bar) 2 (fun b => [.bits 32 5, b]) 2) ++
+    }\n" ++ tid ++ bar ++ cpu) 2 (fun b => [.bits 32 5, b]) 2) ++
   checkFault "race in a block" "data race" (runText (race "") 2 buf) ++
   checkWords "barrier in a block" [2] (runText (race barCall) 2 buf 1) ++
   checkFault "race across blocks" "data race" (runText (race barCall "ctaid") 1 buf 1 2) ++
@@ -1011,15 +1019,17 @@ def paramAttrTests : Array String :=
       store i32 1, ptr addrspace(3) @g, align 4\n\
       ret void\n\
     }") 1 none
-  -- `cp.async.wait.group` on operand `x`, whose parameter is `immarg`: the importer refuses a
-  -- register (`Intrinsic.imm`); the barrier's operand, declared `immarg`, is checked at run time
-  let wait (x : String) := runText ("define ptx_kernel void @k() {\n\
+  -- `cp.async.wait.group` on operand `x`, whose parameter is `immarg`, in a kernel at sm_80 (the
+  -- instruction requires sm_80 or higher): the importer refuses a register (`Intrinsic.imm`), and
+  -- so it does at the barrier's operand, declared `immarg` (`Module.check`)
+  let wait (x : String) := runText ("define ptx_kernel void @k() #1 {\n\
       %1 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
       call void @llvm.nvvm.cp.async.wait.group(i32 " ++ x ++ ")\n\
       ret void\n\
     }\n\
     declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
-    declare void @llvm.nvvm.cp.async.wait.group(i32 immarg)") 1 none
+    declare void @llvm.nvvm.cp.async.wait.group(i32 immarg)\n\
+    attributes #1 = { \"target-cpu\"=\"sm_80\" }") 1 none
   -- a phi with attachments `md`
   let phi (md : String) := runText ("define ptx_kernel void @k() {\n\
       br label %1\n\
@@ -1039,24 +1049,26 @@ def paramAttrTests : Array String :=
   checkFault "intrinsic dereferenceable" "parameter attribute dereferenceable"
     (marker "dereferenceable(4)" 16) ++
   checkFault "intrinsic function attribute" "function attribute noreturn"
-    (runText "define ptx_kernel void @k() {\n\
+    (runText "define ptx_kernel void @k() #1 {\n\
       call void @llvm.nvvm.barrier.cta.sync.aligned.all(i32 0)\n\
       ret void\n\
     }\n\
     declare void @llvm.nvvm.barrier.cta.sync.aligned.all(i32) #0\n\
-    attributes #0 = { noreturn }" 1 none) ++
+    attributes #0 = { noreturn }\n\
+    attributes #1 = { \"target-cpu\"=\"sm_80\" \"target-features\"=\"+ptx81,+sm_80\" }" 1 none) ++
   checkFault "immarg (import)" "not a constant, where the intrinsic takes a constant"
     (wait "%1") ++
   checkWords "immarg (constant)" [] (wait "0") ++
-  checkFault "immarg (run time)" "immarg argument that is not a constant"
-    (runText "define ptx_kernel void @k() {\n\
+  checkFault "immarg (declared)" "where the declaration marks the parameter immarg"
+    (runText "define ptx_kernel void @k() #1 {\n\
       %1 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
       call void @llvm.nvvm.barrier.cta.sync.aligned.all(i32 %1)\n\
       ret void\n\
     }\n\
     declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
     declare void @llvm.nvvm.barrier.cta.sync.aligned.all(i32 immarg) #0\n\
-    attributes #0 = { convergent }" 1 none) ++
+    attributes #0 = { convergent }\n\
+    attributes #1 = { \"target-cpu\"=\"sm_80\" \"target-features\"=\"+ptx81,+sm_80\" }" 1 none) ++
   checkFault "constant shared global" "store to read-only memory"
     (shared "internal addrspace(3) constant i32 undef") ++
   checkWords "shared global (control)" [] (shared "internal addrspace(3) global i32 undef") ++
@@ -1071,20 +1083,22 @@ each refused declaration has a control with the attributes LLVM itself declares 
 corpus files), which runs. -/
 def intrinsicAttrTests : Array String :=
   let none (_ : Val) : List Val := []
+  -- the target of the kernels that call the barrier or a shuffle (group #1 on their `define`)
+  let cpu := "\nattributes #1 = { \"target-cpu\"=\"sm_80\" \"target-features\"=\"+ptx81,+sm_80\" }"
   -- one barrier, declared with attributes `attrs`
-  let barrier (attrs : String) := runText ("define ptx_kernel void @k() {\n\
+  let barrier (attrs : String) := runText ("define ptx_kernel void @k() #1 {\n\
       call void @llvm.nvvm.barrier.cta.sync.aligned.all(i32 0)\n\
       ret void\n\
     }\n\
     declare void @llvm.nvvm.barrier.cta.sync.aligned.all(i32) #0\n\
-    attributes #0 = { " ++ attrs ++ " }") 2 none
+    attributes #0 = { " ++ attrs ++ " }" ++ cpu) 2 none
   -- a `bfly` shuffle of two lanes, declared with attributes `attrs`
-  let shuffle (attrs : String) := runText ("define ptx_kernel void @k() {\n\
+  let shuffle (attrs : String) := runText ("define ptx_kernel void @k() #1 {\n\
       %1 = call i32 @llvm.nvvm.shfl.sync.bfly.i32(i32 -1, i32 0, i32 1, i32 31)\n\
       ret void\n\
     }\n\
     declare i32 @llvm.nvvm.shfl.sync.bfly.i32(i32, i32, i32, i32) #0\n\
-    attributes #0 = { " ++ attrs ++ " }") 2 none
+    attributes #0 = { " ++ attrs ++ " }" ++ cpu) 2 none
   -- `lifetime.start` on the thread's `alloca`, declared with parameter attributes `ps` and
   -- function attributes `attrs`
   let marker (ps attrs : String) := runText ("define ptx_kernel void @k() {\n\
@@ -1506,10 +1520,11 @@ def launchTests : IO (Array String) := do
 T19); an unknown `griddepcontrol` name is unsupported, and so is `griddepcontrol.wait` in a kernel
 whose `"target-cpu"` is "sm_80" (`Func.check`: the instruction requires "sm_90"); at "sm_90a" it
 runs. A helper `@h` with no `"target-cpu"` calling `griddepcontrol.wait` is unsupported from an
-"sm_80" entry, from an entry with no `"target-cpu"` and from an "sm_90" entry, at the launch and at
-the call (`Func.targetBad`: the module's target, `Module.cpu`, is the one value every defined
-function gives, unknown when one gives none); so is an entry with none beside an "sm_90" function,
-and an "sm_90" entry beside it runs. A module whose functions give two `"target-cpu"` values is
+"sm_80" entry and from an entry with no `"target-cpu"`, at the launch and at the call
+(`Func.targetBad`), and runs from an "sm_90" entry, a `nounwind` helper included (the module's
+target, `Module.cpu`, is the one value the defined functions which state one give, unknown when
+none states one); an entry with none beside an "sm_90" function runs, and so does an "sm_90" entry
+beside it. A module whose functions give two `"target-cpu"` values is
 unsupported (`Module.cpuMixed`, this library's one target per module): an "sm_90" entry beside an
 "sm_80" function, and an "sm_80" entry calling an "sm_90" helper, with `griddepcontrol.wait` in the
 helper or without; the same helper runs under an "sm_90" entry, and an "sm_80" helper runs under an
@@ -1686,13 +1701,14 @@ def accessTests : Array String :=
   checkWords "griddepcontrol" [3] (runText (griddep "wait") 1 buf 1) ++
   checkFault "griddepcontrol, unknown name" "unsupported intrinsic"
     (runText (griddep "wait.all") 1 buf 1) ++
-  checkFault "griddepcontrol at sm_80" "is not sm_90 or higher"
+  checkFault "griddepcontrol at sm_80" "requires sm_90 or higher (PTX ISA 9.5 section \
+    9.7.15.14, Target ISA Notes), where the module's target-cpu is sm_80"
     (runText (griddepAt "sm_80") 1 buf 1) ++
   checkWords "griddepcontrol at sm_90a" [3] (runText (griddepAt "sm_90a") 1 buf 1) ++
   checkFault "griddepcontrol in a helper of an sm_80 entry" "griddepcontrol.wait in @h"
     (runText (helperAt (some "sm_80")) 1 buf 1) ++
-  checkFault "griddepcontrol in a helper with no target-cpu of an sm_90 entry"
-    "griddepcontrol.wait in @h" (runText (helperAt (some "sm_90")) 1 buf 1) ++
+  checkWords "griddepcontrol in a helper with no target-cpu of an sm_90 entry" [3]
+    (runText (helperAt (some "sm_90")) 1 buf 1) ++
   checkFault "griddepcontrol with no target-cpu" "griddepcontrol.wait in @h"
     (runText (helperAt none) 1 buf 1) ++
   checkFault "griddepcontrol in a helper, two module targets" "different target-cpu values"
@@ -1701,13 +1717,14 @@ def accessTests : Array String :=
     (runText (helperWith (sm "sm_80") (sm "sm_90") true) 1 buf 1) ++
   checkWords "griddepcontrol in an sm_90 helper of an sm_90 entry" [3]
     (runText (helperWith (sm "sm_90") (sm "sm_90") true) 1 buf 1) ++
-  checkFault "griddepcontrol in a nounwind helper with no target-cpu of an sm_90 entry"
-    "griddepcontrol.wait in @h" (runText (helperWith (sm "sm_90") "nounwind" true) 1 buf 1) ++
-  checkFault "griddepcontrol in an entry with no target-cpu beside an sm_90 function"
-    "griddepcontrol.wait in @k" (runText (beside "") 1 buf 1) ++
+  checkWords "griddepcontrol in a nounwind helper with no target-cpu of an sm_90 entry" [3]
+    (runText (helperWith (sm "sm_90") "nounwind" true) 1 buf 1) ++
+  checkWords "griddepcontrol in an entry with no target-cpu beside an sm_90 function" [3]
+    (runText (beside "") 1 buf 1) ++
   checkWords "griddepcontrol in an sm_90 entry beside an sm_90 function" [3]
     (runText (beside "#0 ") 1 buf 1) ++
-  checkFault "griddepcontrol with no target-cpu in the module" "is not sm_90 or higher"
+  checkFault "griddepcontrol with no target-cpu in the module" "where the module has no one \
+    target-cpu"
     (runText (helperWith "nounwind" "nounwind" true) 1 buf 1) ++
   checkFault "an sm_90 helper of an sm_80 entry" "different target-cpu values"
     (runText (helperWith (sm "sm_80") (sm "sm_90") false) 1 buf 1) ++

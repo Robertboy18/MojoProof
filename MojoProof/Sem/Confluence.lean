@@ -805,7 +805,7 @@ theorem Grid.fire_frame {L : Launch} {c : Nat → Ctx} {g g' : Grid} {n : Nat}
               have hmem : ∀ p ∈ (List.range (volume L.block)).map
                   (n / volume L.block * volume L.block + ·), ∃ t' x' fn',
                   g.threads[p]? = some (.wait t' .barrier [x'] fn') ∧ x'.word? = some bar ∧
-                    t'.at = t.at := by
+                    t'.at = t.at ∧ t'.decisions = t.decisions := by
                 intro p hp
                 obtain ⟨y, hy, hys⟩ := mapM_ok_mem hst hp
                 obtain rfl : y = true := List.all_eq_true.1 hall y hys
@@ -814,8 +814,12 @@ theorem Grid.fire_frame {L : Launch} {c : Nat → Ctx} {g g' : Grid} {n : Nat}
                 · rename_i t' x' fn' hp'
                   split
                   · rename_i hc
-                    intro
-                    exact ⟨t', x', fn', hp', hc.1, hc.2⟩
+                    split
+                    · rename_i hd
+                      intro
+                      exact ⟨t', x', fn', hp', hc.1, hc.2, hd⟩
+                    · intro h
+                      cases h
                   · intro h
                     cases h
                 · intro h
@@ -828,14 +832,14 @@ theorem Grid.fire_frame {L : Launch} {c : Nat → Ctx} {g g' : Grid} {n : Nat}
                 exact ⟨t', _, _, fn', hp'⟩
               · simp only [Grid.fired, hn, Mem.log]
                 rfl
-              · obtain ⟨t', x', fn', hp', hx', ht'⟩ := hmem p hp
+              · obtain ⟨t', x', fn', hp', hx', ht', hd'⟩ := hmem p hp
                 have hdiv : p / volume L.block = n / volume L.block := by
                   obtain ⟨k, hk, rfl⟩ := List.mem_map.1 hp
                   rw [List.mem_range] at hk
                   rw [Nat.add_comm, Nat.add_mul_div_right _ _ (by omega), Nat.div_eq_of_lt hk,
                     Nat.zero_add]
                 unfold Grid.fire
-                simp only [hp', hx', h16, ↓reduceIte, hdiv, hc, ht', bind, Except.bind, pure,
+                simp only [hp', hx', h16, ↓reduceIte, hdiv, hc, ht', hd', bind, Except.bind, pure,
                   Except.pure, hst, hall, hts]
               · unfold Grid.fire
                 simp only [hn₂, hn, hx, h16, ↓reduceIte, bind, Except.bind, pure, Except.pure]
@@ -967,10 +971,10 @@ theorem Grid.fire_frame {L : Launch} {c : Nat → Ctx} {g g' : Grid} {n : Nat}
       have e0 : n % volume L.block % 32 ≤ n % volume L.block := Nat.mod_le _ _
       have e1 := Nat.div_add_mod' n (volume L.block)
       have hl : ∀ j < 32, ∃ t' fn', g.threads[n - n % volume L.block % 32 + j]? =
-          some (.wait t' (.mma v) (x j) fn') ∧ t'.at = t.at := by
+          some (.wait t' (.mma v) (x j) fn') ∧ t'.at = t.at ∧ t'.decisions = t.decisions := by
         intro j hj
-        obtain ⟨t', fn', e, ht'⟩ := hx j (by simpa using hj)
-        exact ⟨t', fn', by simpa using e, ht'⟩
+        obtain ⟨t', fn', e, ht', hd'⟩ := hx j (by simpa using hj)
+        exact ⟨t', fn', by simpa using e, ht', hd'⟩
       refine ⟨_, _, fun p hp => ?_, fun hne => absurd hfd hne, hts, by rw [hfd]; rfl,
         fun p hp c' hc => ?_, fun g₂ hn₂ hP => ?_, fun q hq => ?_⟩
       · obtain ⟨j, hj, rfl⟩ := List.mem_map.1 hp
@@ -978,7 +982,7 @@ theorem Grid.fire_frame {L : Launch} {c : Nat → Ctx} {g g' : Grid} {n : Nat}
         exact ⟨_, _, _, _, hp'⟩
       · obtain ⟨j, hj, rfl⟩ := List.mem_map.1 hp
         have hj := List.mem_range.1 hj
-        obtain ⟨t', fn', hp', ht'⟩ := hl j hj
+        obtain ⟨t', fn', hp', ht', hd'⟩ := hl j hj
         have hmod : (n - n % volume L.block % 32 + j) % volume L.block =
             n % volume L.block - n % volume L.block % 32 + j := by
           rw [show n - n % volume L.block % 32 + j =
@@ -996,7 +1000,7 @@ theorem Grid.fire_frame {L : Launch} {c : Nat → Ctx} {g g' : Grid} {n : Nat}
           rw [hmod]
           omega
         unfold Grid.fire
-        simp only [hp', k1, k2, hw, ↓reduceIte, ht', hc, bind, Except.bind, pure,
+        simp only [hp', k1, k2, hw, ↓reduceIte, ht', hd', hc, bind, Except.bind, pure,
           Except.pure, hr, hts]
       · have e3 : (List.range 32).map (fun j => g₂.threads[n - n % volume L.block % 32 + j]?) =
             (List.range 32).map (fun j => g.threads[n - n % volume L.block % 32 + j]?) :=

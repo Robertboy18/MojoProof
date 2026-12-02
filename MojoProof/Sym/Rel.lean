@@ -59,18 +59,21 @@ theorem Steps.trans_step {c : Ctx} {t t₁ t₂ t₃ : Thread} {m m₁ m₂ m₃
 
 /-- The step the summary's exit makes from frame `fe` (above frames `rest`, at step count `k`)
 on memory `me`, given the values `vs` of the nodes; for `Exit.phi`, `enter` sets the target's
-`phi`s, as `step` does. -/
+`phi`s, as `step` does, and a conditional exit records its decision in the frame's trace
+(`Frame.decided`), as `step` does. -/
 def Exit.next (V : Valuation) (vs : List (Except Fault Val)) (rest : List Frame) (k : Nat)
     (fe : Frame) (me : Mem) : Exit → Except Fault Step
   | .br d => pure (.next ⟨{ fe with label := d, pc := 0 } :: rest, k + 1⟩ me)
   | .cond x d e => do
     match ← x.eval V vs with
     | .bits _ b =>
-      pure (.next ⟨{ fe with label := if b.getLsbD 0 then d else e, pc := 0 } :: rest, k + 1⟩ me)
+      pure (.next ⟨{ fe with
+        label := if b.getLsbD 0 then d else e, pc := 0,
+        trace := fe.decided d e (if b.getLsbD 0 then d else e) } :: rest, k + 1⟩ me)
     | _ => throw (.unsupported "branch on a non-word")
   | .phi x d e => do
     match ← x.eval V vs with
-    | .bits _ b => pure (.next ⟨(← enter (V.ctx.scope me fe k) fe
+    | .bits _ b => pure (.next ⟨fe.branched d e (← enter (V.ctx.scope me fe k) fe
         (if b.getLsbD 0 then d else e)) :: rest, k + 1⟩ me)
     | _ => throw (.unsupported "branch on a non-word")
   | .ret => pure (match rest with
@@ -749,11 +752,12 @@ theorem Frame.foldl_with {α : Type} (F : Frame → α → Frame)
 
 /-- `enter` reads the frame's function, block, registers and `fmul contract` operands only: on
 a frame `g` with those of `f`, it gives `f`'s result with `g`'s `alloca` blocks, caller's
-register and blocks of the frames below (`Frame.outer`). -/
+register, blocks of the frames below (`Frame.outer`) and trace (`Frame.trace`). -/
 theorem enter_congr {s : Scope} {f g f' : Frame} {d : Nat} (h : enter s f d = .ok f')
     (hfn : g.fn = f.fn) (hl : g.label = f.label) (hr : g.regs = f.regs)
     (hp : g.prods = f.prods) :
-    enter s g d = .ok { f' with allocas := g.allocas, dest := g.dest, outer := g.outer } := by
+    enter s g d = .ok { f' with
+      allocas := g.allocas, dest := g.dest, outer := g.outer, trace := g.trace } := by
   unfold enter at h ⊢
   rw [hfn, hl]
   cases hb : f.fn.blocks.find? (·.label == d) with
@@ -773,6 +777,27 @@ theorem enter_congr {s : Scope} {f g f' : Frame} {d : Nat} (h : enter s f d = .o
         intro f g z h1 h2
         obtain ⟨st, v⟩ := z
         exact Frame.set_with _ _ _ h1 h2
+
+/-- `enter` keeps the frame's trace (`Frame.trace`): it sets the target's `phi`s, its block and
+its position only. -/
+theorem enter_trace {s : Scope} {f f' : Frame} {d : Nat} (h : enter s f d = .ok f') :
+    f'.trace = f.trace := by
+  unfold enter at h
+  cases hb : f.fn.blocks.find? (·.label == d) with
+  | none => rw [hb] at h; cases h
+  | some b =>
+    rw [hb] at h
+    dsimp only at h
+    generalize (List.mapM _ _ : Except Fault (List Val)) = r at h
+    cases r with
+    | error e => cases h
+    | ok vs =>
+      simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      rw [Frame.foldl_with _ ?_ _ f f rfl rfl]
+      intro f g z h1 h2
+      obtain ⟨st, v⟩ := z
+      exact Frame.set_with _ _ _ h1 h2
 
 /-- `enter` keeps the frame's function, `alloca` blocks (`enter_allocas`) and caller's register,
 and gives block `d` at the position after its `phi`s (`phiCount`). -/
@@ -879,11 +904,12 @@ theorem SState.exit_sound {V : Valuation} {vs : List (Except Fault Val)} {f fe :
           cases bit
           · exact hen.2
           · exact hen.1
-        refine ⟨.next ⟨{ fe with label := if bv.getLsbD 0 then d else e, pc := 0 } :: rest, k + 1⟩
-          me, ?_, ?_⟩
+        refine ⟨.next ⟨{ fe with
+          label := if bv.getLsbD 0 then d else e, pc := 0,
+          trace := fe.decided d e (if bv.getLsbD 0 then d else e) } :: rest, k + 1⟩ me, ?_, ?_⟩
         · (simp only [Exit.next, hv, bind, Except.bind, pure, Except.pure])
         · (simp only [step, hb, hpc, ↓reduceDIte, hterm, hcv, enter_nophi (hen' (bv.getLsbD 0)),
-            bind, Except.bind, pure, Except.pure])
+            bind, Except.bind, pure, Except.pure, Frame.branched])
       · cases hx
     · cases hx
   · rename_i hterm
@@ -917,8 +943,10 @@ theorem SState.exitAt_sound {V : Valuation} {vs : List (Except Fault Val)} {f fe
       obtain ⟨cs', hc', he'⟩ := Option.map_eq_some_iff.1 hx
       cases he'
       obtain ⟨f', hf'⟩ := SState.enter_ok hR (s := V.ctx.scope me fe k) rfl hc' hcs
+      have ht : fe.branched d d f' = f' := by
+        rw [Frame.branched, Frame.decided, ite_eq_left rfl, ← enter_trace hf']
       refine ⟨.next ⟨f' :: rest, k + 1⟩ me, ?_, ?_⟩
-      · (simp only [Exit.next, SVal.eval, ite_self, hf', bind, Except.bind, pure, Except.pure])
+      · (simp only [Exit.next, SVal.eval, ite_self, hf', bind, Except.bind, pure, Except.pure, ht])
       · (simp only [step, hb, hpc, ↓reduceDIte, hterm, hf', bind, Except.bind, pure,
           Except.pure])
     · rename_i cv d e hterm
@@ -933,7 +961,7 @@ theorem SState.exitAt_sound {V : Valuation} {vs : List (Except Fault Val)} {f fe
           split
           · exact SState.enter_ok hR rfl hd fun c hc => hcs' c (List.mem_append_left _ hc)
           · exact SState.enter_ok hR rfl he2 fun c hc => hcs' c (List.mem_append_right _ hc)
-        refine ⟨.next ⟨f' :: rest, k + 1⟩ me, ?_, ?_⟩
+        refine ⟨.next ⟨fe.branched d e f' :: rest, k + 1⟩ me, ?_, ?_⟩
         · (simp only [Exit.next, hv, hf', bind, Except.bind, pure, Except.pure])
         · (simp only [step, hb, hpc, ↓reduceDIte, hterm, hcv, hf', bind, Except.bind, pure,
             Except.pure])

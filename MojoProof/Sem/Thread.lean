@@ -88,7 +88,8 @@ Statements about all executions quantify over both.
   gives data-race-free runs only (TRUST T13). Loads, stores and `atomicrmw` record their
   accesses in the memory's trace (an `atomicrmw` as a read and a write, both marked with its
   operation).
-* Branching on poison and `unreachable` are undefined behavior.
+* A `br` or `switch` on poison or `undef`, and `unreachable`, are undefined behavior (LangRef's
+  'br', 'switch' and 'unreachable' sections).
 
 This module defines functions. Its theorems are a general fact about `Except`, that a bind
 succeeds exactly when its first part succeeds and the rest succeeds on its value
@@ -135,9 +136,10 @@ structure Ctx where
 
 /-- A call frame: the function, the current block and the position in it, the registers, the
 operands of `fmul contract` results, the blocks its `alloca`s made, the caller's register for the
-result, and the blocks the `alloca`s of the frames below it on the call stack made. -/
+result, the blocks the `alloca`s of the frames below it on the call stack made, and the decisions
+of its conditional branches and switches. -/
 structure Frame where
-  /-- Builds a frame from its eight fields. -/
+  /-- Builds a frame from its nine fields. -/
   mk ::
   /-- The function. -/
   fn : Func
@@ -156,6 +158,10 @@ structure Frame where
   /-- The blocks the `alloca`s of the frames below this one on the call stack made (its callers,
   which have not returned): set at the call (`step`), empty for a kernel's frame. -/
   outer : List Nat := []
+  /-- The decisions of the frame's conditional branches and switches, newest first: the label of
+  the block and the label of the successor taken (`step`; `Frame.decided`), empty at the frame's
+  start. The release of an aligned collective compares them (`Thread.decisions`, `Grid.fire`). -/
+  trace : List (Nat × Nat) := []
 
 /-- A thread: its call stack (innermost first) and the number of steps it has taken. -/
 structure Thread where
@@ -262,7 +268,14 @@ def memAccess (xs : List (List String)) (loc : Option String) : Except Fault (Bo
 
 /-- The string function attributes the semantics admits. `"target-cpu"`, `"target-features"` and
 `"tune-cpu"` name the target the code generator compiles for and tunes to; they do not change the
-meaning of the IR (LangRef, "Function Attributes"), so they are informational. `"nvvm.maxntid"`
+meaning of the IR (LangRef, "Function Attributes"), but they decide which PTX instructions the
+module may use, so the check reads two of them (`Func.targetBad`; each at most once in a
+function, `Func.dupKey`): `"target-cpu"`, the module's target (`Module.cpu`, `smTarget`: a
+processor of the pinned NVPTX backend at `sm_30` or above), and of `"target-features"` its
+`+ptxNN` items, the module's PTX ISA version (`Module.ptxBound`; a `+ptx` item that names no
+feature of the pinned backend, `nvptxPtx`, is refused), its `+sm_` items, which must name the
+module's target, and its negative `-ptx` and `-sm_` items, which are refused; its other items and
+`"tune-cpu"` are not read. `"nvvm.maxntid"`
 and `"nvvm.reqntid"` limit the launch, which `Func.checkLaunch` checks at the launch (with the
 module's `!nvvm.annotations`). Every other
 string attribute is unsupported: some change the meaning of the code (such as
@@ -311,67 +324,426 @@ def _root_.MojoProof.LLVM.Func.lifetimeOk (fn : Func) : Bool :=
         | _ => false
     | _ => true)
 
-/-- The compute capability `NN` that a `"target-cpu"` value `sm_NN` or `sm_NNa` names (NVPTX's
-processor names; `a` marks the architecture-specific features), `NN` one or more decimal digits;
-`none` for another value. -/
-def smVersion (v : String) : Option Nat :=
-  match v.toList with
-  | 's' :: 'm' :: '_' :: cs =>
-    let ds := if cs.getLast? = some 'a' then cs.dropLast else cs
-    if ds ≠ [] ∧ ds.all fun c => '0' ≤ c ∧ c ≤ '9' then
+/-- The targets of the `.target` directive, PTX ISA 9.5 section 11.1.2 (Syntax: "sm_120a, sm_120f,
+sm_120, sm_121a, sm_121f, sm_121, sm_110a, sm_110f, sm_110, sm_100a, sm_100f, sm_100, sm_101a,
+sm_101f, sm_101, sm_103a, sm_103f, sm_103, sm_107a, sm_107f, sm_107, sm_90a, sm_90, sm_80, sm_86,
+sm_87, sm_88, sm_89, sm_70, sm_72, sm_75, sm_60, sm_61, sm_62, sm_50, sm_52, sm_53, sm_30, sm_32,
+sm_35, sm_37, sm_20, sm_10, sm_11, sm_12, sm_13"), each with the PTX ISA version that introduced
+it (the section's PTX ISA Notes, "Target string sm_90 introduced in PTX ISA version 7.8", ...,
+"Target string sm_90a introduced in PTX ISA version 8.0", ten times the version as a `+ptxNN`
+feature writes it), as triples `(NN, v, sfx)`: `sm_NN` is a target introduced in version `v`, and
+`sm_NN` followed by letter `c` is one introduced in version `w` for each `(c, w)` of `sfx`. The
+suffix `a` marks the "architecture-specific features that are supported on the specified
+architecture only" and `f` the "family-specific features that are supported only within the same
+architecture family" (Table 70: the families sm_10x, sm_100f, sm_103f and sm_107f; sm_11x, sm_110f
+and sm_101f; sm_12x, sm_120f and sm_121f). Not read: the section's sentence "Targets of the form
+compute_xx are also accepted as synonyms for sm_xx targets" (this library recognizes the `sm_`
+names only), and the notes' "(Renamed to sm_110)" of sm_101, sm_101f and sm_101a (the list still
+has them; no PTX ISA version from which they are refused is read). -/
+def ptxTargets : List (Nat × Nat × List (Char × Nat)) :=
+  [(120, 87, [('a', 87), ('f', 88)]), (121, 88, [('a', 88), ('f', 88)]),
+    (110, 90, [('a', 90), ('f', 90)]), (100, 86, [('a', 86), ('f', 88)]),
+    (101, 86, [('a', 86), ('f', 88)]), (103, 88, [('a', 88), ('f', 88)]),
+    (107, 94, [('a', 94), ('f', 94)]), (90, 78, [('a', 80)]), (80, 70, []), (86, 71, []),
+    (87, 74, []), (88, 90, []), (89, 78, []), (70, 60, []), (72, 61, []), (75, 63, []),
+    (60, 50, []), (61, 50, []), (62, 50, []), (50, 40, []), (52, 41, []), (53, 42, []),
+    (30, 30, []), (32, 40, []), (35, 31, []), (37, 41, []), (20, 20, []), (10, 10, []),
+    (11, 10, []), (12, 12, []), (13, 12, [])]
+
+/-- The number written by the decimal digits `ds`: `none` when `ds` is empty, has a character
+that is no digit, or starts with `0` and is longer than one digit. -/
+def decimal? (ds : List Char) : Option Nat :=
+  match ds with
+  | d :: ds' =>
+    if (d ≠ '0' ∨ ds' = []) ∧ ds.all fun c => '0' ≤ c ∧ c ≤ '9' then
       some (ds.foldl (fun n c => 10 * n + (c.toNat - '0'.toNat)) 0)
     else none
+  | [] => none
+
+/-- **The pinned NVPTX backend's PTX ISA version features**, as `NN` (ten times the version, as a
+`+ptxNN` item writes it): the 36 features `ptxNN` ("Use PTX version NN") of the NVPTX backend of the
+one compiler whose output this library reads, Mojo 1.3.0.dev2026112705, read from the feature
+table of that compiler's LLVM library (its bytes, not its code): versions 3.2, 4.0 to 4.3, 5.0, 6.0
+to 6.5, 7.0 to 7.8, 8.0 to 8.8 and 9.0 to 9.5. The list is that binary's, not checked against
+LLVM's sources; PTX ISA 9.5's release history (section 13, Table 73) has more versions (1.0 to
+3.1), which this backend has no feature for. A module from another compiler is read at this list
+too: a `+ptx` item outside it is refused (`Func.targetBad`), this library's restriction to the one
+compiler whose output it reads. -/
+def nvptxPtx : List Nat :=
+  [32, 40, 41, 42, 43, 50, 60, 61, 62, 63, 64, 65, 70, 71, 72, 73, 74, 75, 76, 77, 78, 80, 81, 82,
+    83, 84, 85, 86, 87, 88, 90, 91, 92, 93, 94, 95]
+
+/-- **The pinned NVPTX backend's processors**, as pairs `(NN, sfx)`: `sm_NN` is a processor, and so
+is `sm_NN` followed by each letter of `sfx`. These are the 43 processor names of the NVPTX backend
+of Mojo 1.3.0.dev2026112705, read with `nvptxPtx` from the same LLVM library's processor table:
+`sm_20`, `sm_21`, `sm_30` to `sm_37`, `sm_50` to `sm_53`, `sm_60` to `sm_62`, `sm_70`, `sm_72`,
+`sm_75`, `sm_80`, `sm_86` to `sm_89`, `sm_90` and `sm_90a`, and `sm_100`, `sm_101`, `sm_103`,
+`sm_107`, `sm_110`, `sm_120` and `sm_121`, each also with `a` and `f`. Not checked against LLVM's
+sources; a `"target-cpu"` outside the list is refused (`Func.targetBad`), whatever another compiler
+accepts. -/
+def nvptxCpus : List (Nat × List Char) :=
+  [(20, []), (21, []), (30, []), (32, []), (35, []), (37, []), (50, []), (52, []), (53, []),
+    (60, []), (61, []), (62, []), (70, []), (72, []), (75, []), (80, []), (86, []), (87, []),
+    (88, []), (89, []), (90, ['a']), (100, ['a', 'f']), (101, ['a', 'f']), (103, ['a', 'f']),
+    (107, ['a', 'f']), (110, ['a', 'f']), (120, ['a', 'f']), (121, ['a', 'f'])]
+
+/-- The PTX ISA version the characters `ds` after `+ptx` in a `"target-features"` item name, as
+`NN`: the number they write (`decimal?`) when the pinned backend has the feature `ptxNN`
+(`nvptxPtx`); `none` for every other `ds` (`999`, `08`, `13`, `30`, `8x`, the empty list). -/
+def ptxVersion? (ds : List Char) : Option Nat :=
+  (decimal? ds).filter (nvptxPtx.contains ·)
+
+/-- The number and the suffix a `"target-cpu"` value writes: `(NN, c)` for `sm_NN` followed by the
+letter `c`, `a` or `f`, and `(NN, none)` for `sm_NN`, with `NN` decimal and no leading zero
+(`decimal?`); `none` for every other value (`sm_80x`, `compute_80`, `sm_`, the empty string). It
+reads `List Char`, which the kernel evaluates. -/
+def smName? (v : String) : Option (Nat × Option Char) :=
+  match v.toList with
+  | 's' :: 'm' :: '_' :: cs =>
+    let (ds, sfx) := match cs.getLast? with
+      | some 'a' => (cs.dropLast, some 'a')
+      | some 'f' => (cs.dropLast, some 'f')
+      | _ => (cs, none)
+    (decimal? ds).map (·, sfx)
   | _ => none
 
-/-- The intrinsics whose PTX instructions require a target of `sm_90` or higher: grid dependency
-control, whose instructions "Require sm_90 or higher" (PTX ISA 9.5, section 9.7.15.14, Target ISA
-Notes), and `prefetch.tensormap`, of which "Support for the .tensormap qualifier requires sm_90 or
-higher" (section 9.7.10.16, Target ISA Notes). -/
-def _root_.MojoProof.LLVM.Intrinsic.sm90 : List Intrinsic :=
-  [.griddepWait, .griddepLaunch, .prefetchTensormap]
+/-- The PTX target a `"target-cpu"` value names, with the PTX ISA version that introduced it
+(`ptxTargets`): `(NN, v)` for `sm_NN`, `sm_NNa` or `sm_NNf` (`smName?`) exactly as the list writes
+it (a suffix only where the list has it); `none` for every other value (`sm_999`, `sm_80x`,
+`sm_90f`, `sm_21`, `compute_80`, the empty string). -/
+def ptxTarget? (v : String) : Option (Nat × Nat) :=
+  (smName? v).bind fun (n, sfx) => (ptxTargets.find? (·.1 == n)).bind fun (_, w, s) =>
+    match sfx with
+    | none => some (n, w)
+    | some c => (s.lookup c).map (n, ·)
 
-/-- The first intrinsic of `Intrinsic.sm90` that function `fn` calls, by its LLVM name: a call of
-`@llvm.nvvm.griddepcontrol.wait`, `@llvm.nvvm.griddepcontrol.launch.dependents` or
-`@llvm.nvvm.prefetch.tensormap.p0`, in any block. -/
-def _root_.MojoProof.LLVM.Func.gatedCall (fn : Func) : Option String :=
+/-- A `"target-cpu"` value names a processor of the pinned NVPTX backend (`nvptxCpus`, `smName?`):
+`sm_10` to `sm_13`, `sm_90f` and `sm_999` do not. -/
+def nvptxCpu (v : String) : Bool :=
+  (smName? v).any fun (n, sfx) => nvptxCpus.any fun (m, s) => m == n && sfx.all s.contains
+
+/-- The target a `"target-cpu"` value names, with the PTX ISA version that introduced it, when
+this library reads it: `ptxTarget?`'s `(NN, v)` when the value is also a processor of the pinned
+backend (`nvptxCpu`) and `NN` is at least 30; `none` for every other value (`Func.targetBad` says
+which of the three it fails). The floor `sm_30` is this library's restriction: below it PTX ISA
+9.5's limits on the launch are below `Launch.Valid`'s (section 10.2, "%ntid": "sm_1x 512 512 64";
+section 10.7, "%nctaid": "sm_1x, sm_20 65535 65535 65535"). -/
+def smTarget (v : String) : Option (Nat × Nat) :=
+  (ptxTarget? v).filter fun (n, _) => nvptxCpu v && 30 ≤ n
+
+/-- The number `NN` of the target a `"target-cpu"` value names (`smTarget`). A requirement "sm_NN
+or higher" of a Target ISA Note is met by every target whose number is at least `NN`, whatever its
+suffix: section 11.1.2 says that "each generation adds new features and retains all features of
+previous generations" (the onion layer model), and the `a` and `f` targets add their features to
+the target of their number ("sm_100f Adds support for sm_100f family specific features", "sm_100a
+Adds support for sm_100a architecture-specific features"); what they do not have is the onion
+model's forward compatibility ("PTX code generated for such targets cannot be run on later
+generation devices"), which no check here needs. -/
+def smVersion (v : String) : Option Nat := (smTarget v).map (·.1)
+
+/-- The least target number of tensor-core `mma` `v` at the rows of `Mma.table` and its least PTX
+ISA version, from PTX ISA 9.5 section 9.7.16.5.14. Target ISA Notes: ".f16 floating point type mma
+operation with .m16n8k8 shape requires sm_75 or higher", "with .m16n8k16 shape requires sm_80 or
+higher"; ".bf16 alternate floating point type mma operation with .m16n8k8 and .m16n8k16 shapes
+requires sm_80 or higher"; ".tf32 ... with .m16n8k4 and .m16n8k8 shapes requires sm_80 or
+higher"; ".f64 floating point type mma operation with .m8n8k4 shape requires sm_80 or higher",
+"with .m16n8k4, .m16n8k8, and .m16n8k16 shapes require sm_90 or higher". PTX ISA Notes: ".f16 ...
+with .m16n8k8 shape introduced in PTX ISA version 6.5", ".f16 ... with .m16n8k16 shape introduced
+in PTX ISA version 7.0", ".bf16 ... with .m16n8k8 and .m16n8k16 shapes", ".tf32 ... with .m16n8k4
+and .m16n8k8 shapes" and ".f64 ... with .m8n8k4 shape introduced in PTX ISA version 7.0", ".f64
+... with .m16n8k4, .m16n8k8, and .m16n8k16 shapes introduced in PTX ISA version 7.8". (An `f16`
+shape outside the table gives sm_70 and 6.4, the section's "Requires sm_70 or higher" and
+"Introduced in PTX ISA version 6.4".) No row requires an `a` or `f` target. -/
+def _root_.MojoProof.LLVM.Mma.minTarget (v : Mma) : Req :=
+  let r (sm ptx : Nat) : Req := { sm, ptx, sec := "9.7.16.5.14" }
+  match v.ab with
+  | .f16 => if v.k = 8 then r 75 65 else if v.k = 16 then r 80 70 else r 70 64
+  | .bf16 | .tf32 => r 80 70
+  | .f64 => if v.m = 16 then r 90 78 else r 80 70
+
+/-- The reason this library requires sm_70 of the barrier and the shuffles (`Req.why`). -/
+def convergenceNote (sec : String) : String :=
+  s!"PTX ISA 9.5 section {sec}'s Note requires the threads at .target sm_6x or below to execute \
+    it in convergence, which this semantics does not model"
+
+/-- **The table of minimums**: for each supported intrinsic, what its PTX instruction requires of
+the module (`Req`), from the PTX ISA 9.5 section whose Target ISA Notes and PTX ISA Notes state it;
+`none` when the instruction is supported on every target or the intrinsic is no NVVM one. The row
+is that of the instruction form the intrinsic's name names. Rows, as the notes have them:
+* `barrier.cta.sync.aligned.all` (the `barrier{.cta}` form): section 9.7.15.1, "barrier{.cta}
+  instruction requires sm_30 or higher"; "bar.sync without a thread count introduced in PTX ISA
+  version 1.0", "barrier instruction introduced in PTX ISA version 6.0", ".cta qualifier
+  introduced in PTX ISA version 7.8". Which of these spellings the code generator prints for the
+  intrinsic is not checked here, so the row takes the highest version, 7.8: this library's choice
+  (`Req.ptxWhy`), not a minimum PTX states;
+* `shfl.sync.<m>.i32`: section 9.7.10.6, "Requires sm_30 or higher", "Introduced in PTX ISA
+  version 6.0";
+* `cp.async.commit.group`: section 9.7.10.28.3.2, and `cp.async.wait.group`: section
+  9.7.10.28.3.3, each "Requires sm_80 or higher" and "Introduced in PTX ISA version 7.0";
+* `ldmatrix.sync.aligned.m8n8.x4[.trans].b16`: section 9.7.16.5.15, "Requires sm_75 or higher",
+  "Introduced in PTX ISA version 6.5" (the `.m16n16` and `.m8n16` shapes, which need an `a` or `f`
+  target and version 8.6, are not recognized);
+* `mma`: section 9.7.16.5.14, by shape and type (`Mma.minTarget`);
+* `griddepcontrol.wait` and `griddepcontrol.launch_dependents`: section 9.7.15.14, "Requires
+  sm_90 or higher", "Introduced in PTX ISA version 7.8";
+* `prefetch.tensormap`: section 9.7.10.16, "Support for the .tensormap qualifier requires sm_90 or
+  higher", "Support for the .tensormap qualifier is introduced in PTX ISA version 8.0";
+* the version-only rows (`sm` 0: "Supported on all target architectures", met by every target and
+  by an unknown one, so only the module's PTX ISA version bound decides them): `%laneid`, section
+  10.3, "Introduced in PTX ISA version 1.3"; `rsqrt.approx.ftz.f32`, section 9.7.3.16, "rsqrt.f32
+  and rsqrt.f64 were introduced in PTX ISA version 1.0. Explicit modifiers .approx and .ftz were
+  introduced in PTX ISA version 1.4", and "For PTX ISA versions 1.0 through 1.3, rsqrt.f32
+  defaults to rsqrt.approx.ftz.f32": which spelling the code generator prints is not checked, so the
+  row takes the explicit one's 1.4, this library's choice (`Req.ptxWhy`);
+* no row, since the construct is in every PTX ISA version (introduced in 1.0, on all targets):
+  `%tid`, `%ntid`, `%ctaid` and `%nctaid` (sections 10.1, 10.2, 10.6 and 10.7, "Introduced in PTX
+  ISA version 1.0 with type .v4.u16. Redefined as type .v4.u32 in PTX ISA version 2.0", "Supported
+  on all target architectures": the intrinsic's `i32` is the register's value, which a 1.x module,
+  whose register is `.v4.u16`, reads by a `cvt` to 32 bits) and `trap` (section 9.7.21.4,
+  "Introduced in PTX ISA version 1.0", "Supported on all target architectures");
+* not NVVM: `smax`, `smin`, `umax`, `umin`, `maxnum`, `minnum`, the lifetime markers,
+  `vector.reduce.and`, `vector.extract`, `stepvector`, `ctlz` and `cttz`, LLVM's own intrinsics,
+  whose instructions the code generator chooses for the target.
+The barrier and the shuffles also require sm_70 (`Req.lib`), this library's restriction, not
+PTX's: at `.target sm_6x` or below, the Notes of sections 9.7.15.1 ("All threads in warp (except
+for those have exited) must execute barrier{.cta} instruction in convergence") and 9.7.10.6 ("all
+threads in membermask must execute the same shfl.sync instruction in convergence, and only threads
+belonging to some membermask can be active when the shfl.sync instruction is executed. Otherwise,
+the behavior is undefined") require a convergence the semantics does not model (`Grid.fire`
+releases a shuffle's threads waiting at one site, PTX's sm_70 meaning of `shfl.sync`; it releases
+the barrier's when they also took the same decisions at the barrier's conditions, the `.aligned`
+rule of section 9.7.15.1 at every target, `Thread.decisions`). The other warp collectives
+recognized, `ldmatrix` and `mma`, require sm_70 or higher of PTX already. No row requires an `a`
+or `f` target. -/
+def _root_.MojoProof.LLVM.Intrinsic.minTarget : Intrinsic → Option Req
+  | .barrier =>
+    some { sm := 30, ptx := 78, sec := "9.7.15.1", lib := 70, why := convergenceNote "9.7.15.1",
+           ptxWhy := "the highest of the versions of the spellings the section lists (bar.sync \
+             1.0, barrier 6.0, its .cta qualifier 7.8), since the spelling the code generator \
+             prints for the intrinsic is not checked" }
+  | .shfl _ =>
+    some { sm := 30, ptx := 60, sec := "9.7.10.6", lib := 70, why := convergenceNote "9.7.10.6" }
+  | .cpAsyncCommit => some { sm := 80, ptx := 70, sec := "9.7.10.28.3.2" }
+  | .cpAsyncWait => some { sm := 80, ptx := 70, sec := "9.7.10.28.3.3" }
+  | .ldmatrix _ => some { sm := 75, ptx := 65, sec := "9.7.16.5.15" }
+  | .mma v => some v.minTarget
+  | .griddepWait | .griddepLaunch => some { sm := 90, ptx := 78, sec := "9.7.15.14" }
+  | .prefetchTensormap => some { sm := 90, ptx := 80, sec := "9.7.10.16" }
+  | .laneid => some { sm := 0, ptx := 13, sec := "10.3" }
+  | .rsqrtApprox => some { sm := 0, ptx := 14, sec := "9.7.3.16", ptxWhy := "the version of the \
+      explicit .approx.ftz spelling, since rsqrt.f32 means rsqrt.approx.ftz.f32 in versions 1.0 \
+      to 1.3 and the spelling the code generator prints is not checked" }
+  | .sreg .. | .trap => none
+  | .minmax .. | .fminmax .. | .lifetime _ | .reduceAnd _ | .extract .. | .stepvector _
+  | .countZeros .. => none
+
+/-- The members of `Intrinsic.minTarget`'s domain, the intrinsics that have a minimum:
+the barrier, the four shuffles, the two `cp.async` group calls, the two `ldmatrix`, the two grid
+dependency calls, `prefetch.tensormap`, `%laneid`, `rsqrt.approx.ftz.f32` and each `mma` of
+`Mma.table`. `Func.targetBad` finds a
+declaration's member here by its LLVM name (`Intrinsic.name`), a comparison of strings that the
+kernel evaluates (the signature comparison of `Intrinsic.ofDecl` is not one it can), so a kernel
+theorem's check of its target is decided with the rest of `Func.check`. A declaration of one of
+these names with another signature is refused at its call, as a declaration of no intrinsic. -/
+def _root_.MojoProof.LLVM.Intrinsic.gated : List Intrinsic :=
+  [.barrier, .shfl .bfly, .shfl .idx, .shfl .up, .shfl .down, .cpAsyncCommit, .cpAsyncWait,
+    .ldmatrix false, .ldmatrix true, .griddepWait, .griddepLaunch, .prefetchTensormap, .laneid,
+    .rsqrtApprox] ++
+    Mma.table.map .mma
+
+/-- The first call in function `fn`, in any block, whose callee (a function's name or inline
+assembly) `bad` gives a value, with that value (`Func.targetBad` gives the intrinsic declarations
+and the inline-assembly forms whose row the module does not meet, each with its name and row). -/
+def _root_.MojoProof.LLVM.Func.gatedCall (fn : Func) (bad : Callee → Option (String × Req)) :
+    Option (String × Req) :=
   fn.blocks.toList.findSome? (·.stmts.toList.findSome? fun st => match st.inst with
-    | .call _ _ (.fn g) _ => if Intrinsic.sm90.any (·.name == some g) then some g else none
+    | .call _ _ c _ => bad c
     | _ => none)
 
 /-- The `"target-cpu"` string attribute of function `fn` of module `md`, if it has one. -/
 def _root_.MojoProof.LLVM.Func.cpu (md : Module) (fn : Func) : Option String :=
   (fn.attrs md).findSome? fun | .str "target-cpu" v => some v | _ => none
 
-/-- The `"target-cpu"` of module `md`: the one value that every defined function of `md` gives
-(`Func.cpu`); `none` when a defined function has none, two give different values, or there is no
-defined function. The IR does not record the target the module is compiled for: a function with
-no `"target-cpu"` is compiled for the code generator's own, which the file does not name, so
-only a value every defined function gives is known to be the target of all the code. -/
-def _root_.MojoProof.LLVM.Module.cpu (md : Module) : Option String :=
-  match (md.funcs.toList.filter (!·.blocks.isEmpty)).map (·.cpu md) with
-  | some v :: vs => if vs.all (· == some v) then some v else none
-  | _ => none
+/-- The items of a `"target-features"` value: its characters split at each comma. -/
+def featItems : List Char → List (List Char)
+  | [] => [[]]
+  | c :: cs => match featItems cs with
+    | w :: ws => if c = ',' then [] :: w :: ws else (c :: w) :: ws
+    | [] => [[c]]
 
-/-- Two functions of module `md` have different `"target-cpu"` values (`Func.cpu`; a function
-with none gives none). PTX allows a module several `.target` directives (PTX ISA 9.5 section
-11.1.2: such a program runs "only on devices that support all features of the highest-numbered
-architecture listed"); refusing such a module (`Func.check`) is this library's restriction, so
-that a module's code has one target. -/
-def _root_.MojoProof.LLVM.Module.cpuMixed (md : Module) : Bool :=
-  match md.funcs.toList.filterMap (·.cpu md) with
+/-- The items of the `"target-features"` string attribute of function `fn` of module `md`
+(`featItems`; none when it has no such attribute). -/
+def _root_.MojoProof.LLVM.Func.feats (md : Module) (fn : Func) : List (List Char) :=
+  match (fn.attrs md).findSome? fun | .str "target-features" v => some v | _ => none with
+  | some v => featItems v.toList
+  | none => []
+
+/-- The PTX ISA versions the `+ptxNN` items of function `fn`'s `"target-features"` state
+(`Func.feats`), as `NN`, for the items whose `NN` the pinned backend has (`ptxVersion?`); a `+ptx`
+item naming none gives nothing here, and `Func.targetBad` refuses it. -/
+def _root_.MojoProof.LLVM.Func.ptxs (md : Module) (fn : Func) : List Nat :=
+  (fn.feats md).filterMap fun | '+' :: 'p' :: 't' :: 'x' :: ds => ptxVersion? ds | _ => none
+
+/-- The first of the keys `"target-cpu"` and `"target-features"` that the attributes of function
+`fn` of module `md` (`Func.attrs`, those of its one attribute group) hold twice or more, if one
+is. -/
+def _root_.MojoProof.LLVM.Func.dupKey (md : Module) (fn : Func) : Option String :=
+  ["target-cpu", "target-features"].find? fun k =>
+    1 < ((fn.attrs md).filter fun | .str k' _ => k' == k | _ => false).length
+
+/-- The one value of list `vs`: `some v` when `vs` is not empty and its every member is `v`. -/
+def oneOf {α : Type} [BEq α] : List α → Option α
+  | v :: vs => if vs.all (· == v) then some v else none
+  | [] => none
+
+/-- List `vs` has two different members. -/
+def twoOf {α : Type} [BEq α] : List α → Bool
   | v :: vs => !vs.all (· == v)
   | [] => false
 
-/-- The functions of a launch of function `fn` of module `md` (`fn` and every function of `md`,
-reachable or not) that call an intrinsic of `Intrinsic.sm90` (`Func.gatedCall`), each with that
-intrinsic's name, when the launch's effective target is below `sm_90` or unknown: the effective
-target is the module's (`Module.cpu`, the one value every defined function's `"target-cpu"`
-gives; a function's own value never replaces it, and a function with none makes it unknown), and
-it must name `sm_NN` or `sm_NNa` (`smVersion`) with `NN` at least 90. No function's target
-depends on `fn`, so the check at the launch of the kernel and the check at each call agree. -/
-def _root_.MojoProof.LLVM.Func.targetBad (md : Module) (fn : Func) : List (String × String) :=
-  (fn :: md.funcs.toList).filterMap fun g => g.gatedCall.bind fun i =>
-    if (md.cpu.bind smVersion).any (90 ≤ ·) then none else some (g.name, i)
+/-- The `"target-cpu"` of module `md`: the one value that the defined functions of `md` which
+state one give (`Func.cpu`, `oneOf`); `none` when none states one or two give different values. A
+defined function with no `"target-cpu"` is taken to be compiled for that target: a trusted reading
+of the code generator, which compiles the module for one target machine (the IR does not name the
+target of the functions with none). -/
+def _root_.MojoProof.LLVM.Module.cpu (md : Module) : Option String :=
+  oneOf ((md.funcs.toList.filter (!·.blocks.isEmpty)).filterMap (·.cpu md))
+
+/-- Two functions of module `md` have different `"target-cpu"` values (`Func.cpu`, `twoOf`; a
+function with none gives none). PTX allows a module several `.target` directives (PTX ISA 9.5
+section 11.1.2: such a program runs "only on devices that support all features of the
+highest-numbered architecture listed"); refusing such a module (`Func.check`) is this library's
+restriction, so that a module's code has one target. -/
+def _root_.MojoProof.LLVM.Module.cpuMixed (md : Module) : Bool :=
+  twoOf (md.funcs.toList.filterMap (·.cpu md))
+
+/-- A lower bound of the PTX ISA version module `md` is compiled to, as `NN`: the larger of the
+one `+ptxNN` value that the defined functions of `md` which state one give (`Func.ptxs`, `oneOf`:
+the items that name a feature of the pinned backend, `nvptxPtx`; `Func.targetBad` refuses the
+others, a negative `-ptx` item and two different values before it reads this bound)
+and the version that introduced its target (`Module.cpu`, `smTarget`), since the `.version` of a
+PTX module whose `.target` is `sm_NN` is at least the version that introduced `sm_NN` (PTX ISA 9.5
+section 11.1.2, PTX ISA Notes); either alone when the other is not known; `none` when neither is. -/
+def _root_.MojoProof.LLVM.Module.ptxBound (md : Module) : Option Nat :=
+  match oneOf ((md.funcs.toList.filter (!·.blocks.isEmpty)).flatMap (·.ptxs md)),
+      (md.cpu.bind smTarget).map (·.2) with
+  | some p, some w => some (max p w)
+  | some p, none => some p
+  | none, w => w
+
+/-- The PTX ISA version `NN` as the notes write it, `7.8` for 78. -/
+def ptxText (n : Nat) : String := s!"{n / 10}.{n % 10}"
+
+/-- The reason a launch of function `fn` of module `md` is refused for its target, if it is.
+First, a function of `md` whose attributes hold `"target-cpu"` or `"target-features"` twice
+(`Func.dupKey`; this library's restriction, since which one LLVM reads of a repeated string
+attribute is not guessed); a function whose `"target-cpu"` value (`Func.cpu`) names no target of
+PTX's `.target` list (`ptxTarget?`: `sm_999`, `sm_80x`, `sm_21` and the empty string are refused),
+no processor of the pinned NVPTX backend (`nvptxCpu`: `sm_10` to `sm_13`; this library's
+restriction to the one compiler whose output it reads), or a target below `sm_30` (`smTarget`:
+`sm_20`; this library's restriction, since PTX's launch limits there are below `Launch.Valid`'s);
+a function whose `"target-features"` (`Func.feats`) has a `+ptx` item that names no feature of the
+pinned backend (`ptxVersion?`, `nvptxPtx`: `+ptx999`, `+ptx08`, `+ptx13`, `+ptx30`; this library's
+restriction, since what another compiler makes of such an item is not checked), or a negative item
+`-ptx...` or `-sm_...` (this library's restriction: it reads only the positive items, and with a
+negative one the version or target the code generator takes depends on its resolution of the
+features, which is not checked); two different `+ptxNN` values, in one function or in two
+(`Func.ptxs`, `twoOf`: this library's restriction, one PTX ISA version per module); a function whose
+`"target-features"` has an item `+sm_X` when `sm_X` is not the module's target (`Module.cpu`, an
+unknown one included: this library's restriction, since the code generator reads the target of a
+function from both attributes). Else the first call, in `fn` or in a function of `md` (reachable or
+not), of an intrinsic declaration of `md` or of an inline-assembly form (`AsmCall.ofText?`) whose
+row (`Intrinsic.minTarget` of the member of `Intrinsic.gated` whose LLVM name, `Intrinsic.name`, is
+the declaration's; `AsmCall.minTarget`) the module does not meet (`Func.gatedCall`): it meets a row
+when the number of its target, `Module.cpu`, is at least the row's `sm` and its `lib` (an unknown
+target counts as 0, so it meets the version-only rows' `sm` 0 and no other), and its PTX ISA
+version bound, `Module.ptxBound`, is at least the row's `ptx` (an unknown bound meets none). The
+message says which of the four is unmet: PTX's target, this library's target, PTX's version, or
+this library's version (a row with `Req.ptxWhy`, whose reason it gives). The rows
+the module meets are set aside first, by their numbers, so a module that meets every row compares
+no names; the names of `Intrinsic.gated` are distinct, so this finds what a search of the whole
+table by name finds. No function's target depends on `fn`, so the check at the launch of the kernel
+and the check at each call agree. -/
+def _root_.MojoProof.LLVM.Func.targetBad (md : Module) (fn : Func) : Option String :=
+  let fs := md.funcs.toList
+  let cpu := md.cpu
+  let target := match cpu with
+    | some v => s!"the module's target-cpu is {v}"
+    | none => "the module has no one target-cpu (no defined function states one, or two differ)"
+  match fs.findSome? fun g => (g.dupKey md).map (g.name, ·) with
+  | some (g, k) => some s!"two \"{k}\" attributes of @{g} (this library's restriction: which \
+      one LLVM reads of a repeated string attribute is not guessed)"
+  | none =>
+  match fs.findSome? fun g => (g.cpu md).bind fun v =>
+      if (smVersion v).isSome then none else some (g.name, v) with
+  | some (g, v) => some <| if (ptxTarget? v).isNone then s!"target-cpu \"{v}\" of @{g}, which \
+      names no target of the .target list of PTX ISA 9.5 section 11.1.2 (this library reads the \
+      sm_ names only, not their compute_ synonyms)"
+    else if !nvptxCpu v then s!"target-cpu \"{v}\" of @{g}, which names no processor of the \
+      pinned NVPTX backend, Mojo 1.3.0.dev2026112705's (this library's restriction to the one \
+      compiler whose output it reads)"
+    else s!"target-cpu \"{v}\" of @{g}, a target below sm_30 (this library's restriction: PTX \
+      ISA 9.5 sections 10.2 and 10.7 limit the block to 512 threads a side on sm_1x and the \
+      grid's x dimension to 65535 on sm_1x and sm_20, below the launches the semantics admits)"
+  | none =>
+  match fs.findSome? fun g => (g.feats md).findSome? fun w => match w with
+      | '+' :: 'p' :: 't' :: 'x' :: ds => if (ptxVersion? ds).isSome then none else some (g.name, w)
+      | '-' :: 'p' :: 't' :: 'x' :: _ | '-' :: 's' :: 'm' :: '_' :: _ => some (g.name, w)
+      | _ => none with
+  | some (g, w) => some <| if w.head? = some '+' then s!"target-features item {String.ofList w} \
+      of @{g}, which names no feature of the pinned NVPTX backend, Mojo 1.3.0.dev2026112705's \
+      (its +ptx features are those of PTX ISA versions 3.2 to 9.5 it lists; this library's \
+      restriction to the one compiler whose output it reads)" else s!"target-features item \
+      {String.ofList w} of @{g}, a negative feature (this library reads only the positive +ptx \
+      and +sm_ items: with a negative one the PTX ISA version or target the code generator takes \
+      depends on its resolution of the features, which is not checked)"
+  | none =>
+  if twoOf (fs.flatMap (·.ptxs md)) then
+    some "two different +ptxNN target features, in one function or in two (this library takes \
+      one PTX ISA version per module)"
+  else
+  match fs.findSome? fun g => (g.feats md).findSome? fun
+      | '+' :: 's' :: 'm' :: '_' :: cs =>
+        if cpu.any (·.toList == 's' :: 'm' :: '_' :: cs) then none
+        else some (g.name, String.ofList ('s' :: 'm' :: '_' :: cs))
+      | _ => none with
+  | some (g, s) => some s!"target-features item +{s} of @{g}, where {target} (this library takes \
+      a +sm_ feature only when it names the module's target)"
+  | none =>
+    let t := (cpu.bind smVersion).getD 0
+    let b := md.ptxBound
+    let met (r : Req) : Bool := max r.sm r.lib ≤ t && b.any (r.ptx ≤ ·)
+    let unmet := Intrinsic.gated.filterMap fun i => i.minTarget.bind fun r =>
+      if met r then none else some (i, r)
+    let asm := AsmCall.all.filter fun a => !met a.minTarget
+    let bad := fs.filterMap fun d =>
+      if d.blocks.isEmpty then
+        (unmet.find? (·.1.name == some d.name)).map fun (_, r) => (d.name, r)
+      else none
+    let badCall : Callee → Option (String × Req)
+      | .fn g => (bad.lookup g).map (s!"@{g}", ·)
+      | .asm se tp k => (asm.find? fun a => se && a.text == (tp, k)).map fun a =>
+        (s!"inline assembly \"{tp}\"", a.minTarget)
+    if bad.isEmpty && asm.isEmpty then none
+    else ((fn :: fs).findSome? fun g => (g.gatedCall badCall).map (g.name, ·)).map
+      fun (g, i, r) =>
+        let known := match b with
+          | some v => s!"the module's PTX ISA version is known to be at least {ptxText v} (the \
+            larger of its +ptxNN feature and the version that introduced its target, PTX ISA 9.5 \
+            section 11.1.2)"
+          | none => "the module's PTX ISA version is not known (no +ptxNN feature and no one \
+            target-cpu)"
+        if t < r.sm then s!"{i} in @{g}, whose PTX instruction requires sm_{r.sm} or \
+          higher (PTX ISA 9.5 section {r.sec}, Target ISA Notes), where {target}"
+        else if t < r.lib then s!"{i} in @{g}, which this library admits at sm_{r.lib} \
+          or higher only, its restriction beyond PTX's sm_{r.sm} (PTX ISA 9.5 section {r.sec}): \
+          {r.why}; {target}"
+        else if r.ptxWhy.isEmpty then s!"{i} in @{g}, whose PTX instruction requires PTX ISA \
+          version {ptxText r.ptx} or higher (PTX ISA 9.5 section {r.sec}, PTX ISA Notes), where \
+          {known}"
+        else s!"{i} in @{g}, which this library admits at PTX ISA version {ptxText r.ptx} or \
+          higher only, its choice (PTX ISA 9.5 section {r.sec}, PTX ISA Notes): {r.ptxWhy}; \
+          where {known}"
 
 /-- Module `md` defines a function named `name`: one of its functions has that name and a body.
 `Func.check` asks it of every defined function it checks, the kernel of a launch included. It
@@ -418,12 +790,20 @@ the reason `selectBad`, `extractBad` or `Term.retBad` gives, which names each re
 defined function of a module whose functions
 give different `"target-cpu"` values is unsupported (`Module.cpuMixed`, this library's
 restriction: PTX allows several `.target` directives, PTX ISA 9.5 section 11.1.2). A defined
-function `fn` is unsupported when it or any function of `md` calls an intrinsic of
-`Intrinsic.sm90` (grid dependency control, `prefetch.tensormap`) and the module's target
-(`Module.cpu`: the one value every defined function gives) is not `sm_NN` or `sm_NNa` with `NN` at
-least 90, an unknown or unrecognized target included (`Func.targetBad`): their instructions
-require sm_90 or higher (PTX ISA 9.5 sections 9.7.15.14 and 9.7.10.16, Target ISA Notes), so such
-PTX does not assemble, or its target is not known. A defined function
+function `fn` is unsupported when a function of `md` holds `"target-cpu"` or `"target-features"`
+twice (`Func.dupKey`), or has a `"target-cpu"` that names no target of PTX's `.target` list (PTX
+ISA 9.5 section 11.1.2), no processor of the pinned NVPTX backend (`nvptxCpus`) or a target below
+`sm_30` (`smTarget`, this library's restrictions), or when it or any function of `md`
+calls an intrinsic or an inline-assembly form whose row (`Intrinsic.minTarget`,
+`AsmCall.minTarget`: from the Target ISA Notes and PTX ISA Notes of its PTX instruction, with this
+library's sm_70 for the barrier and the shuffles and its PTX ISA versions for the barrier and
+`rsqrt.approx.ftz.f32`) the module's target (`Module.cpu`: the one value the defined functions
+which state one give) and its PTX ISA version bound (`Module.ptxBound`) do not meet, an unknown
+target or bound included, or when a `+ptx` feature names no feature of the pinned backend
+(`nvptxPtx`), a negative `-ptx` or
+`-sm_` feature is written, two `+ptxNN` features differ or a `+sm_` feature names another target
+(`Func.targetBad`): such PTX does not assemble, its target or version is not known, or its meaning
+is not the one the semantics gives. A defined function
 whose name no function `md` defines has (`Module.defines`) is unsupported: a launch runs a kernel
 of its module (CUDA Driver API, `cuModuleGetFunction`), and the importer's checks are of the
 module's functions; a function with the name of one of `md`'s and another body passes. -/
@@ -449,9 +829,8 @@ def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intri
     if md.cpuMixed then
       throw (.unsupported "functions with different target-cpu values (this library takes one \
         target per module)")
-    if let (g, i) :: _ := fn.targetBad md then
-      throw (.unsupported s!"@{i} in @{g}, whose module's target-cpu is not sm_90 or higher, or \
-        not one value of every defined function (PTX requires sm_90 or higher for it)")
+    if let some r := fn.targetBad md then
+      throw (.unsupported r)
   for a in fn.attrs md do
     match e, a with
     | _, .flag "convergent" | _, .flag "nounwind" => pure ()
@@ -772,10 +1151,11 @@ a function with blocks named in the namespace `llvm.` (`Module.check`; LangRef, 
 Functions": "you cannot define the body of intrinsic functions"), so a call to an intrinsic's name
 never runs a body the module wrote. A call's argument at a parameter with `immarg` must be a
 constant (`Value.immargOk`), else unsupported: the check stays, for programs not made by the
-importer and for declared `immarg` parameters; at the positions LangRef makes immediate
-(`Intrinsic.imm`) the importer refuses a non-constant argument in every block (`Module.check`),
-so for an imported program it never fails there. A `phi` here, after the block's first other
-statement, is unsupported; the importer refuses it in every block (`Func.cfgBad`). -/
+importer; for an imported program it never fails, since the importer refuses, in every block, a
+non-constant argument at a position that the recognizer makes immediate (`Intrinsic.imm`) or the
+declaration marks `immarg`, and an `immarg` written on a call site (`Module.check`). A `phi` here,
+after the block's first other statement, is unsupported; the importer refuses it in every block
+(`Func.cfgBad`). -/
 def exec (c : Ctx) (s : Scope) (k : Nat) (f : Frame) (st : Stmt) : Except Fault Eff := do
   let l := c.prog.layout
   let m := s.mem
@@ -902,16 +1282,209 @@ def enter (s : Scope) (f : Frame) (dest : Nat) : Except Fault Frame := do
   let f := (phis.zip vals).foldl (fun f (st, v) => f.set st.res (some v) none) f
   return { f with label := dest, pc := phis.length }
 
+/-- The decisions of frame `f` after its conditional branch to `d` or `e` took `dest`: the block's
+label and `dest` before `f.trace`, or `f.trace` when `d` and `e` are one block (the branch
+decides nothing, as an unconditional one). -/
+def Frame.decided (f : Frame) (d e dest : Nat) : List (Nat × Nat) :=
+  if d = e then f.trace else (f.label, dest) :: f.trace
+
+/-- Frame `v`, which frame `f`'s conditional branch to `d` or `e` entered (`enter`), with `f`'s
+decisions and this one (`Frame.decided`, the block taken being `v`'s). -/
+def Frame.branched (f : Frame) (d e : Nat) (v : Frame) : Frame :=
+  { v with trace := f.decided d e v.label }
+
+/-- Frame `v`, which frame `f`'s `switch` entered (`enter`), with `f`'s decisions and this one
+(the block's label and `v`'s before `f.trace`). -/
+def Frame.switched (f v : Frame) : Frame :=
+  { v with trace := (f.label, v.label) :: f.trace }
+
+/-- The blocks, by position, from which a path along the successors `succ` reaches one of the
+blocks `starts` without entering block `avoid` (a start that is `avoid` is dropped): a backward
+search over the predecessors `preds` of `nb` blocks, each block marked at most once. -/
+def reachBack (preds : Array (List Nat)) (nb : Nat) (starts : List Nat) (avoid : Option Nat) :
+    Array Bool := Id.run do
+  let starts := starts.filter (some · != avoid)
+  let mut seen : Array Bool :=
+    starts.foldl (fun a i => a.setIfInBounds i true) (Array.replicate nb false)
+  let mut todo := starts
+  for _ in [0:nb + starts.length + 1] do
+    match todo with
+    | [] => break
+    | x :: rest =>
+      todo := rest
+      for p in preds.getD x [] do
+        if some p != avoid && !seen.getD p false then
+          seen := seen.setIfInBounds p true
+          todo := p :: todo
+  return seen
+
+/-- The predecessors of each block of the graph `succ` (each block's successors, by position):
+block `j`'s list holds every `i` with `j` in `succ[i]`, once per such edge, the last such `i`
+first. -/
+def predsOf (succ : Array (List Nat)) : Array (List Nat) := Id.run do
+  let mut preds : Array (List Nat) := Array.replicate succ.size []
+  for i in [0:succ.size] do
+    for j in succ.getD i [] do
+      preds := preds.modify j (i :: ·)
+  return preds
+
+/-- The control dependences, by position, of block `b0` in the graph `succ` (each block's
+successors, by position): the blocks on whose terminator `b0` is control dependent, and those on
+which theirs are, iterated. Block `b` is control dependent on the terminator of block `a` when
+`b` post-dominates a successor of `a` and does not strictly post-dominate `a`, the exits being
+the blocks with no successor and the blocks from which none is reachable (a loop with no way
+out), which counts more dependences, not fewer, there. `b` post-dominates `x` when `x` is `b` or
+no exit is reachable from `x` without passing `b` (`reachBack`). Each closure step looks at
+every block; the closure adds each block once. -/
+def depsIn (succ : Array (List Nat)) (b0 : Nat) : List Nat := Id.run do
+  let nb := succ.size
+  let preds := predsOf succ
+  let ends := (List.range nb).filter fun i => (succ.getD i []).isEmpty
+  let live := reachBack preds nb ends none
+  let exits := (List.range nb).filter fun i => (succ.getD i []).isEmpty || !live.getD i false
+  let direct (b : Nat) : List Nat :=
+    let esc := reachBack preds nb exits (some b)
+    (List.range nb).filter fun a =>
+      (a == b || esc.getD a false) && (succ.getD a []).any fun s => s == b || !esc.getD s false
+  let mut seen : Array Bool := Array.replicate nb false
+  let mut todo : List Nat := [b0]
+  let mut out : List Nat := []
+  for _ in [0:nb + 2] do
+    match todo with
+    | [] => break
+    | b :: rest =>
+      todo := rest
+      for a in direct b do
+        if !seen.getD a false then
+          seen := seen.setIfInBounds a true
+          out := a :: out
+          todo := a :: todo
+  return out
+
+/-- The cycle of block `b` in the graph `succ` (each block's successors, by position), without
+dominators: each block's membership, by position, and the cycle's entries. The cycle is the set of
+blocks reachable from `b` from which `b` is reachable (`reachBack` both ways), if `b` has a
+successor in it (a self-loop included); its entries are its blocks with a predecessor outside it,
+and block 0 (the function's entry block) if it is in it, or `b` alone if it has none. When `b` is
+in no cycle: no block and no entry. -/
+def cycleOf (succ : Array (List Nat)) (b : Nat) : Array Bool × List Nat :=
+  let preds := predsOf succ
+  let fwd := reachBack succ succ.size [b] none
+  let bwd := reachBack preds succ.size [b] none
+  let inC (i : Nat) : Bool := fwd.getD i false && bwd.getD i false
+  if (succ.getD b []).any inC then
+    let ent := (List.range succ.size).filter fun i =>
+      inC i && (i == 0 || (preds.getD i []).any (!inC ·))
+    ((List.range succ.size).toArray.map inC, if ent.isEmpty then [b] else ent)
+  else (#[], [])
+
+/-- One round of cutting the cycle that contains block `b` in the graph `succ` (each block's
+successors, by position) at its entries (`cycleOf`): every edge from a block of the cycle to one
+of its entries is redirected to a new block of no successor at position `succ.size`; `succ`
+itself when `b` is in no cycle. A round that cuts redirects at least one edge between blocks of
+`succ` (the last edge of a path in the cycle from `b` to an entry), and one with several entries
+(an irreducible cycle) cuts the edges into each of them. -/
+def cutCycles (succ : Array (List Nat)) (b : Nat) : Array (List Nat) :=
+  let (inC, ent) := cycleOf succ b
+  if ent.isEmpty then succ else
+    (succ.mapIdx fun i ds =>
+      if inC.getD i false then ds.map fun d => if ent.contains d then succ.size else d else ds).push []
+
+/-- The conditions of the block labelled `l` in the graph `cfg` (each block's label and its
+terminator's destinations, `Term.dests`; labels below `n`), as labels, each once, at its first
+place: its control dependences in `cfg` (`depsIn`), then, round by round while the block is in a
+cycle of the round's graph (the first round's graph is `cfg`'s, each next one the last one with
+the block's cycle cut at its entries, `cutCycles`): when the cycle has more than one entry
+(`cycleOf`, the function's entry block counting as one), every block of the cycle with two or
+more distinct successors in `cfg`; and the block's control dependences in the cut graph
+(`depsIn`). The rounds stop when the block is in no cycle, after at most one more round than
+`cfg` has edges, each round redirecting at least one of them.
+
+A cut graph's control dependences are the branches at which a thread chose to go around a cycle
+that contains the block again before it reached the block, which `cfg`'s can miss: in
+`h: if p then b else h`, `b: ...; if q then ret else h`, block `b` post-dominates `h`, so `h` is
+no control dependence of `b` in `cfg` (`b` is its own), but it is one once the edges `h -> h` and
+`b -> h` into the cycle's entry `h` are cut. Every round's graph counts, not only the last's: in
+`H: br J`, `J: br B`, `B: ...; if q then ret else A`, `A: if p then H else J` (the outer cycle
+entered at `H`, the inner one at `J`), `A` is a control dependence of `B` once `A -> H` is cut,
+and no longer once the next round cuts `A -> J`. A cycle with several entries has the edges into
+each of them cut in one round, which can leave none of its decisions a dependence: in
+`E: if c then A else B`, `A: if p then B else A`, `B: ...; if q then ret else A`, cutting
+`A -> A`, `A -> B` and `B -> A` leaves `A` no control dependence of `B`; so every block of such a
+cycle that decides is a condition, and the release compares every decision a thread took inside
+the cycle. A block in no cycle has its control dependences only. A label with no block has none.
+This is this library's rule, not LLVM's convergence model. -/
+def ctrlDepsOf (n : Nat) (cfg : Array (Nat × List Nat)) (l : Nat) : List Nat :=
+  let pos : Array (Option Nat) := cfg.zipIdx.foldl (init := Array.replicate n none)
+    fun a (b, i) => a.setIfInBounds b.1 (some i)
+  let succ : Array (List Nat) := cfg.map fun b => b.2.filterMap fun d => (pos[d]?).join
+  match (pos[l]?).join with
+  | none => []
+  | some b0 => Id.run do
+    let mut g := succ
+    let mut ds := depsIn succ b0
+    for _ in [0:succ.foldl (· + ·.length) 1] do
+      let (inC, ent) := cycleOf g b0
+      if ent.isEmpty then break
+      if ent.length > 1 then
+        for i in [0:succ.size] do
+          let es := succ.getD i []
+          if inC.getD i false && es.any (· != es.headD i) && !ds.contains i then
+            ds := ds ++ [i]
+      g := cutCycles g b0
+      for a in depsIn g b0 do
+        if !ds.contains a then ds := ds ++ [a]
+    return ds.filterMap fun a => (cfg[a]?).map (·.1)
+
+/-- The conditions of the block labelled `l` of function `fn`, as labels (`ctrlDepsOf` on its
+blocks' labels and destinations): its control dependences, those it has in each round's graph as
+the cycles that contain it are cut at their entries, and, for a cycle with more than one entry,
+every block of the cycle with two or more distinct successors. These are the branches and switches
+whose decisions the release of an aligned collective call in that block compares
+(`Thread.conds`, `Grid.fire`). -/
+def _root_.MojoProof.LLVM.Func.ctrlDeps (fn : Func) (l : Nat) : List Nat :=
+  ctrlDepsOf fn.names.size (fn.blocks.map fun b => (b.label, b.term.dests)) l
+
+/-- The conditions of each frame of thread `t`, innermost first: those of its current block
+(`Func.ctrlDeps`: its control dependences, those it has as the cycles that contain it are cut at
+their entries, and the branching blocks of such a cycle with several entries); for a frame below
+the top, the block of its call. -/
+def Thread.conds (t : Thread) : List (List Nat) :=
+  t.frames.map fun f => f.fn.ctrlDeps f.label
+
+/-- Frames `fs`, innermost first, each as its function's name, block, position and the decisions
+of its trace (`Frame.trace`) at the blocks of `cs`'s entry for it (none past `cs`'s end). -/
+def Frame.ctrls : List Frame → List (List Nat) → List (String × Nat × Nat × List (Nat × Nat))
+  | [], _ => []
+  | f :: fs, cs => (f.fn.name, f.label, f.pc, f.trace.filter fun e => (cs.headD []).contains e.1) ::
+      Frame.ctrls fs cs.tail
+
+/-- Thread `t`'s frames with their decisions at the conditions `cs` (`Frame.ctrls`). -/
+def Thread.ctrlAt (cs : List (List Nat)) (t : Thread) :
+    List (String × Nat × Nat × List (Nat × Nat)) :=
+  Frame.ctrls t.frames cs
+
+/-- Thread `t`'s frames with their decisions at their own conditions (`Thread.ctrlAt` at
+`Thread.conds`): at the release of an aligned collective every participant's must be the waiting
+thread's (`Grid.fire`, `mmaRes`). Equal values give the same function names, blocks and
+positions, frame by frame, so, for threads of one program, the same conditions, and at them the
+same decisions. One value per thread, the comparison is the same from every participant. -/
+def Thread.decisions (t : Thread) : List (String × Nat × Nat × List (Nat × Nat)) :=
+  t.ctrlAt t.conds
+
 /-- One step of thread `t` on memory `m` in context `c`. Before the end of the current block it
 is the instruction at the top frame's `pc` (`exec`); a call of a defined function checks it
 (`Func.check`) and pushes its frame (unsupported for a declaration, undefined behavior for a
 `norecurse` function already on the stack). At the end of the block it is the terminator: a
-branch or `switch` enters its target (undefined behavior on poison; a `switch` the first case
-whose value at the condition's width is the condition's, of at most one, since the importer
-refuses two cases of one value at that width, `Func.cfgBad`), `unreachable` is undefined
-behavior, and `ret` ends the frame's `alloca`s and gives its value to the caller's frame, or
-finishes the thread from the kernel's. Unsupported for a thread with no frame or a label with no
-block. -/
+branch or `switch` enters its target (undefined behavior on poison and on `undef`, LangRef's
+'br' and 'switch' sections: "If 'cond' is poison or undef, this instruction has undefined
+behavior", and the same of 'value'; unsupported on another value that is not a word; a
+`switch` the first case whose value at the condition's width is the condition's, of at most one,
+since the importer refuses two cases of one value at that width, `Func.cfgBad`), a conditional
+branch and a `switch` recording the decision in the frame's trace (`Frame.trace`,
+`Frame.decided`), `unreachable` is undefined behavior, and `ret` ends the frame's `alloca`s and
+gives its value to the caller's frame, or finishes the thread from the kernel's. Unsupported for
+a thread with no frame or a label with no block. -/
 def step (c : Ctx) (t : Thread) (m : Mem) : Except Fault Step := do
   let f :: rest := t.frames | throw (.unsupported "step of a finished thread")
   let s := c.scope m f t.k
@@ -937,14 +1510,17 @@ def step (c : Ctx) (t : Thread) (m : Mem) : Except Fault Step := do
     match b.term with
     | .br d => return go (← enter s f d) m
     | .condBr cv d e => match ← evalV s (.int 1) cv with
-      | .bits _ x => return go (← enter s f (if x.getLsbD 0 then d else e)) m
+      | .bits _ x =>
+        return go (f.branched d e (← enter s f (if x.getLsbD 0 then d else e))) m
       | .poison => throw (.ub "branch on poison")
+      | .undef => throw (.ub "branch on undef")
       | _ => throw (.unsupported "branch on a non-boolean")
     | .switch ty v d cases => match ← evalV s ty v with
       | .bits w x =>
         let dest := (cases.find? fun (k, _) => BitVec.ofInt w k == x).map (·.2) |>.getD d
-        return go (← enter s f dest) m
+        return go (f.switched (← enter s f dest)) m
       | .poison => throw (.ub "switch on poison")
+      | .undef => throw (.ub "switch on undef")
       | _ => throw (.unsupported "switch on a non-integer")
     | .unreachable => throw (.ub "unreachable")
     | .ret rv => do

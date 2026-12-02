@@ -71,6 +71,14 @@ theorem at_bar (k : Nat) (hk : k = 4 ∨ k = 8) : ∀ j < k,
   intro j hj
   rcases hk with rfl | rfl <;> interval_cases j <;> kernel_rfl
 
+/-- At 4 and at 8 threads, each thread's stop at the barrier has no decisions at the conditions
+of its block (`Thread.decisions`; the kernel has no conditional branch), by the kernel's
+evaluation. -/
+theorem dec_bar (k : Nat) (hk : k = 4 ∨ k = 8) : ∀ j < k,
+    (stop k (ph k 0).1 (ph k 0).2 j).decisions = [(SymColl.kern.name, 0, 1, [])] := by
+  intro j hj
+  rcases hk with rfl | rfl <;> interval_cases j <;> kernel_rfl
+
 /-- At 4 and at 8 threads, the blocks of the memory past the barrier are the start's, by the
 kernel's evaluation: the kernel stores nothing. -/
 theorem blocks_end (k : Nat) (hk : k = 4 ∨ k = 8) : (ph k 1).2.blocks = (g0 k).mem.blocks := by
@@ -84,7 +92,8 @@ resumed with no value are the phase-1 threads `(ph k 1).1`, by `statusAt` at `wa
 after the warp is the one after the `k` threads' runs. -/
 theorem seg_bar (k : Nat) (hk : k = 4 ∨ k = 8) (t : Nat → Thread)
     (ht : ∀ j ∈ warpLanes (L k) 0, t (0 + j) = (ph k 0).1 (0 + j)) :
-    WarpSegsBar SymColl.prog SymColl.kern (L k) (c k) 0 t (ph k 0).2 0 0 1 (T k 0 1)
+    WarpSegsBar SymColl.prog SymColl.kern (L k) (c k) 0 t (ph k 0).2 0 0 1
+      [(SymColl.kern.name, 0, 1, [])] (T k 0 1)
       (P k 0 0 1) := by
   have hl : ∀ j ∈ warpLanes (L k) 0, j < k := fun j hj => List.mem_range.1 (lanes k hk ▸ hj)
   have hN : (warpLanes (L k) 0).length = k := by rw [lanes k hk, List.length_range]
@@ -111,7 +120,7 @@ theorem seg_bar (k : Nat) (hk : k = 4 ∨ k = 8) (t : Nat → Thread)
       waits k hk 0 (by omega) j (by rw [size k hk]; exact hl j hj) _ _ rfl rfl
     rw [nextWait_eq hw] at hs
     obtain ⟨rfl, -, -, -⟩ := Status.wait.inj hs
-    rfl
+    exact ⟨dec_bar k hk j (hl j hj), rfl⟩
 
 /-- **The warp's phase to the barrier has `WarpSegsTo`**, at 4 and at 8 threads, from the start's
 threads on the start's memory, from SymChain's `waits` alone: no shuffle before the barrier
@@ -121,7 +130,8 @@ value are the phase-1 threads `(ph k 1).1`, by `statusAt` at `waits`; the memory
 the one after the `k` threads' runs. -/
 theorem seg_to (k : Nat) (hk : k = 4 ∨ k = 8) (t : Nat → Thread)
     (ht : ∀ j ∈ warpLanes (L k) 0, t (0 + j) = (ph k 0).1 (0 + j)) :
-    WarpSegsTo SymColl.prog SymColl.kern (L k) (c k) 0 t (ph k 0).2 0 0 1 (T k 0 1)
+    WarpSegsTo SymColl.prog SymColl.kern (L k) (c k) 0 t (ph k 0).2 0 0 1
+      [(SymColl.kern.name, 0, 1, [])] (T k 0 1)
       (P k 0 0 1) := by
   have hl : ∀ j ∈ warpLanes (L k) 0, j < k := fun j hj => List.mem_range.1 (lanes k hk ▸ hj)
   have hN : (warpLanes (L k) 0).length = k := by rw [lanes k hk, List.length_range]
@@ -145,7 +155,7 @@ theorem seg_to (k : Nat) (hk : k = 4 ∨ k = 8) (t : Nat → Thread)
       waits k hk 0 (by omega) j (by rw [size k hk]; exact hl j hj) _ _ rfl rfl
     rw [nextWait_eq hw] at hs
     obtain ⟨rfl, -, -, -⟩ := Status.wait.inj hs
-    rfl
+    exact ⟨dec_bar k hk j (hl j hj), rfl⟩
 
 /-- **The warp's phase past the barrier has `WarpSegs`**, at 4 and at 8 threads, from the phase-1
 threads on the memory past the barrier: SymColl's two butterfly shuffles at offsets 1 and 2, the
@@ -170,12 +180,13 @@ theorem seg_end (k : Nat) (hk : k = 4 ∨ k = 8) (t : Nat → Thread)
 word 0, block 0 and position 1, the barrier's log by `pm`, the phase past it by `seg_end`. -/
 theorem phases (k : Nat) (hk : k = 4 ∨ k = 8) :
     (∀ b < volume (L k).grid, ∀ i < 1, ∃ bar < 16, ∃ l p,
+      ∃ D : List (String × Nat × Nat × List (Nat × Nat)),
       ∀ w (hw : w < (blockWarps (L k) b).length), ∀ t m₀,
         (∀ j ∈ warpLanes (L k) (blockWarps (L k) b)[w],
           T k b i ((blockWarps (L k) b)[w] + j) (t ((blockWarps (L k) b)[w] + j))) →
         P k b i w m₀ →
         WarpSegsBar SymColl.prog SymColl.kern (L k) (c k) (blockWarps (L k) b)[w] t m₀ bar l p
-          (T k b (i + 1)) (P k b i (w + 1))) ∧
+          D (T k b (i + 1)) (P k b i (w + 1))) ∧
     (∀ b < volume (L k).grid, ∀ i < 1, ∀ m₁, P k b i (blockWarps (L k) b).length m₁ →
       P k b (i + 1) 0 (m₁.log (.barrier b))) ∧
     (∀ b < volume (L k).grid, ∀ w (hw : w < (blockWarps (L k) b).length), ∀ t m₀,
@@ -192,7 +203,7 @@ theorem phases (k : Nat) (hk : k = 4 ∨ k = 8) :
     fun b hb' m₁ hm₁ => ?_⟩
   · obtain rfl : b = 0 := by omega
     obtain rfl : i = 0 := Nat.lt_one_iff.1 hi
-    refine ⟨0, by decide, 0, 1, fun w hw t m₀ ht hm₀ => ?_⟩
+    refine ⟨0, by decide, 0, 1, [(SymColl.kern.name, 0, 1, [])], fun w hw t m₀ ht hm₀ => ?_⟩
     obtain rfl : w = 0 := by simp only [hb, List.length_cons, List.length_nil] at hw; omega
     simp only [hb, List.getElem_cons_zero] at ht ⊢
     subst hm₀
@@ -222,7 +233,7 @@ theorem prefixes (k : Nat) (hk : k = 4 ∨ k = 8) :
   refine ⟨fun n => rfl, rfl, fun b hb' i hi => ?_, hL, hE, hB⟩
   obtain rfl : b = 0 := by omega
   obtain rfl : i = 0 := Nat.lt_one_iff.1 hi
-  refine ⟨0, by decide, 0, 1, fun w hw t m₀ ht hm₀ => ?_⟩
+  refine ⟨0, by decide, 0, 1, [(SymColl.kern.name, 0, 1, [])], fun w hw t m₀ ht hm₀ => ?_⟩
   obtain rfl : w = 0 := by simp only [hb, List.length_cons, List.length_nil] at hw; omega
   simp only [hb, List.getElem_cons_zero] at ht ⊢
   subst hm₀
@@ -269,13 +280,14 @@ theorem sound (k : Nat) (hk : k = 4 ∨ k = 8) :
   exact ⟨hC.1, hC.2, _, rfl, blocks_end k hk⟩
 
 /-- **The twin: a barrier at another number is refused**, at 4 and at 8 threads: for every barrier
-word `bar ≠ 0`, block, position, thread and memory predicates, the warp from the start's threads
-on the start's memory has no `WarpSegsTo` at `bar`. Lane 0's first wait is the one `waits`
-computes (`ToWait.det`), the barrier call on the word 0: with no shuffle before the barrier its
-word is not `bar`, and with one the wait is not a shuffle (`Piece.Wait.shflOk`). -/
+word `bar ≠ 0`, block, position, decisions, thread and memory predicates, the warp from the start's
+threads on the start's memory has no `WarpSegsTo` at `bar`. Lane 0's first wait is the one `waits`
+computes (`ToWait.det`), the barrier call on the word 0: with no shuffle before the barrier its word
+is not `bar`, and with one the wait is not a shuffle (`Piece.Wait.shflOk`). -/
 theorem bar_other_to (k : Nat) (hk : k = 4 ∨ k = 8) {bar l p : Nat} (hbar : bar ≠ 0)
-    (V : Nat → Thread → Prop) (Q : Mem → Prop) :
-    ¬ WarpSegsTo SymColl.prog SymColl.kern (L k) (c k) 0 (ph k 0).1 (ph k 0).2 bar l p V Q := by
+    (D : List (String × Nat × Nat × List (Nat × Nat))) (V : Nat → Thread → Prop)
+    (Q : Mem → Prop) :
+    ¬ WarpSegsTo SymColl.prog SymColl.kern (L k) (c k) 0 (ph k 0).1 (ph k 0).2 bar l p D V Q := by
   rintro ⟨J, lbl, mo, pos, ofs, cl, X, d, us, M, hM, -, hr, hok, -, -, -, -, hB, -⟩
   have h0 : 0 ∈ warpLanes (L k) 0 :=
     lanes k hk ▸ List.mem_range.2 (by rcases hk with rfl | rfl <;> omega)
@@ -298,12 +310,13 @@ theorem bar_other_to (k : Nat) (hk : k = 4 ∨ k = 8) {bar l p : Nat} (hbar : ba
     cases h'
 
 /-- **The twin: a barrier at another number is refused**, at 4 and at 8 threads: for every barrier
-word `bar ≠ 0`, block, position, thread and memory predicates, the warp from the start's threads
-on the start's memory has no `WarpSegsBar` at `bar`: it would give a `WarpSegsTo` there
+word `bar ≠ 0`, block, position, decisions, thread and memory predicates, the warp from the start's
+threads on the start's memory has no `WarpSegsBar` at `bar`: it would give a `WarpSegsTo` there
 (`WarpSegsBar.to`), which `bar_other_to` refuses. -/
 theorem bar_other (k : Nat) (hk : k = 4 ∨ k = 8) {bar l p : Nat} (hbar : bar ≠ 0)
-    (V : Nat → Thread → Prop) (Q : Mem → Prop) :
-    ¬ WarpSegsBar SymColl.prog SymColl.kern (L k) (c k) 0 (ph k 0).1 (ph k 0).2 bar l p V Q :=
-  fun h => bar_other_to k hk hbar V Q h.to
+    (D : List (String × Nat × Nat × List (Nat × Nat))) (V : Nat → Thread → Prop)
+    (Q : Mem → Prop) :
+    ¬ WarpSegsBar SymColl.prog SymColl.kern (L k) (c k) 0 (ph k 0).1 (ph k 0).2 bar l p D V Q :=
+  fun h => bar_other_to k hk hbar D V Q h.to
 
 end MojoProofTest.KernelPhases

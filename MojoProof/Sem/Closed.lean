@@ -225,6 +225,15 @@ theorem enter_closed {s : Scope} {f f' : Frame} {d : Nat} (h : enter s f d = .ok
         | exact (evalV_shape (m' := s.mem) hs (fun _ _ => rfl) _ _).2 _ hy
   · cases h
 
+/-- A frame a conditional branch entered, with the decision recorded (`Frame.branched`), names
+the numbers the entered frame does: the trace holds labels only. -/
+theorem Frame.branched_namesIn {f v : Frame} {d e : Nat} (hv : v.NamesIn S) :
+    (f.branched d e v).NamesIn S := hv
+
+/-- A frame a `switch` entered, with the decision recorded (`Frame.switched`), names the numbers
+the entered frame does. -/
+theorem Frame.switched_namesIn {f v : Frame} (hv : v.NamesIn S) : (f.switched v).NamesIn S := hv
+
 /-- Every frame of thread `t` names only numbers of `S`. -/
 def Thread.NamesIn (S : Nat → Prop) (t : Thread) : Prop := ∀ f ∈ t.frames, f.NamesIn S
 
@@ -268,6 +277,12 @@ theorem step_closed {c : Ctx} {t : Thread} {m : Mem} {r : Step} (h : step c t m 
        obtain ⟨⟨p, w⟩, hq, rfl⟩ := Option.map_eq_some_iff.1 hr
        exact he _ (List.of_mem_zip (List.mem_of_find?_eq_some hq)).2)
     | exact ⟨List.forall_mem_cons.2 ⟨enter_closed ‹_› hs (hfr f List.mem_cons_self),
+        fun g hg => hfr g (List.mem_cons_of_mem _ hg)⟩, hm⟩
+    | exact ⟨List.forall_mem_cons.2 ⟨Frame.branched_namesIn
+        (enter_closed ‹_› hs (hfr f List.mem_cons_self)),
+        fun g hg => hfr g (List.mem_cons_of_mem _ hg)⟩, hm⟩
+    | exact ⟨List.forall_mem_cons.2 ⟨Frame.switched_namesIn
+        (enter_closed ‹_› hs (hfr f List.mem_cons_self)),
         fun g hg => hfr g (List.mem_cons_of_mem _ hg)⟩, hm⟩
     | exact Mem.BytesIn.mono hk.known (Mem.foldl_setLive_bytesIn hm _ _)
     | (refine ⟨List.forall_mem_cons.2 ⟨Frame.NamesIn.mono hk.known (Frame.set_namesIn

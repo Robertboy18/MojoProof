@@ -479,16 +479,16 @@ def bflySt : Stmt :=
       [(⟨.int 32, .int (-1)⟩, []), (⟨.int 32, .loc 2⟩, []), (⟨.int 32, .int 1⟩, []),
         (⟨.int 32, .int 31⟩, [])] }
 
-/-- The kernel `define void @k(ptr %0)`: `ldSt`, `zextSt`, `bflySt`, then `ret void`. -/
+/-- The kernel `define void @k(ptr %0) #1`: `ldSt`, `zextSt`, `bflySt`, then `ret void`. -/
 def bflyKern : Func :=
-  { kernel #[ldSt, zextSt, bflySt] with params := [⟨.ptr 0, [], some 0⟩] }
+  { kernel #[ldSt, zextSt, bflySt] with params := [⟨.ptr 0, [], some 0⟩], group := some 1 }
 
 /-- The program of `bflyKern` and `bflyFn`, the declaration as the intrinsic `shfl.sync.bfly`,
-with attribute group 0 `convergent`. -/
+with attribute group 0 `convergent` and group 1 `Launch.sm80`. -/
 def bflyProg : Program :=
   { shflProg [] with
     module := { (default : Module) with
-      funcs := #[bflyKern, bflyFn], attrGroups := #[(0, [.flag "convergent"])] } }
+      funcs := #[bflyKern, bflyFn], attrGroups := #[(0, [.flag "convergent"]), Launch.sm80] } }
 
 /-- Every register but 0, the pointer, is payload; no result is. -/
 def labB : Labels := { reg := fun _ r => r != 0, ret := fun _ => false }

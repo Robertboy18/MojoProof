@@ -54,7 +54,7 @@ def text : String := "@sh = internal addrspace(3) global [2 x i32] undef, align 
 declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()
 declare void @llvm.nvvm.barrier.cta.sync.aligned.all(i32) #0
 
-define ptx_kernel void @k() {
+define ptx_kernel void @k() #1 {
 entry:
   %0 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()
   %1 = icmp eq i32 %0, 32
@@ -76,6 +76,7 @@ done:
 }
 
 attributes #0 = { convergent }
+attributes #1 = { \"target-cpu\"=\"sm_90\" }
 "
 
 /-- The twin's text: `text` with the barrier moved before thread 32's store, into one phase with
@@ -85,7 +86,7 @@ def textLate : String := "@sh = internal addrspace(3) global [2 x i32] undef, al
 declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()
 declare void @llvm.nvvm.barrier.cta.sync.aligned.all(i32) #0
 
-define ptx_kernel void @k() {
+define ptx_kernel void @k() #1 {
 entry:
   %0 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()
   call void @llvm.nvvm.barrier.cta.sync.aligned.all(i32 0)
@@ -107,6 +108,7 @@ done:
 }
 
 attributes #0 = { convergent }
+attributes #1 = { \"target-cpu\"=\"sm_90\" }
 "
 
 
@@ -135,10 +137,11 @@ def ldB : LLVM.Block :=
     { res := none, inst := .store false ⟨.int 32, .loc 8⟩ ⟨.ptr 3, .loc 9⟩ (some 4) }], .br 7⟩
 
 /-- The function `@k` with blocks `bs`, numbered as the parser numbers `text`'s: `entry`, `%st`,
-`%bar`, `%ld` and `%done` are labels 0, 3, 4, 6 and 7, `%0` to `%4` locals 1, 2, 5, 8 and 9. -/
+`%bar`, `%ld` and `%done` are labels 0, 3, 4, 6 and 7, `%0` to `%4` locals 1, 2, 5, 8 and 9;
+attribute group 1. -/
 def kernOf (bs : Array LLVM.Block) : Func :=
   { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "k",
-    params := [], group := none,
+    params := [], group := some 1,
     names := #["entry", "0", "1", "st", "bar", "2", "ld", "done", "3", "4"], blocks := bs }
 
 /-- `text`'s kernel: the barrier at position 0 of `%bar` (label 4). -/
@@ -155,11 +158,11 @@ def kernLate : Func :=
 def shG : Global := ⟨"sh", ["internal"], 3, false, .arr 2 (.int 32), some .undef, some 4⟩
 
 /-- The program of `@sh`, the two intrinsics and the kernel `f`, with attribute group 0
-`convergent` and the default data layout. -/
+`convergent`, group 1 `SymColl.sm90` and the default data layout. -/
 def progOf (f : Func) : Program :=
   { module := { (default : Module) with
       globals := #[shG], funcs := #[tidDecl, Launch.barrierDecl, f]
-      attrGroups := #[(0, [.flag "convergent"])] }
+      attrGroups := #[(0, [.flag "convergent"]), SymColl.sm90] }
     sha256 := "", layout := {},
     intrinsics := [(tidDecl.name, .sreg .tid .x), (Launch.barrierName, .barrier)],
     kernels := ["k"] }
@@ -259,14 +262,15 @@ past the barrier from `M1 n` to its return, leaving `M1 (n + 1)`. -/
 def Lane (n : Nat) : Prop :=
   runTo (c n) 10 (t0 n) (M0 n) =
       some (stop n, M0 (n + 1), .wait .barrier [.bits 32 0] Launch.barrierDecl) ∧
-    (stop n).at = some ("k", 4, 0) ∧
+    ((stop n).at = some ("k", 4, 0) ∧ (stop n).decisions = [("k", 4, 0, [])]) ∧
     runTo (c n) 10 (past n) (M1 n) =
       some ((next n (past n) (M1 n)).1, (next n (past n) (M1 n)).2.1, .done (M1 (n + 1)))
 
 /-- Each of the 33 threads runs as `Lane` says, decided by the kernel one thread at a time. -/
 theorem lanes : ∀ n < 33, Lane n := by
   intro n hn
-  interval_cases n <;> exact ⟨by kernel_rfl_late, by kernel_rfl_late, by kernel_rfl_late⟩
+  interval_cases n <;> exact ⟨by kernel_rfl_late, ⟨by kernel_rfl_late, by kernel_rfl_late⟩,
+    by kernel_rfl_late⟩
 
 /-- The block's warps: warp 0 (lanes 0 to 31) and warp 32 (lane 0, thread 32). -/
 theorem warps : blockWarps L33 0 = [0, 32] := by decide
@@ -316,12 +320,12 @@ lane. -/
 theorem seg_to (k : Nat) (hk : k = 0 ∨ k = 32) (t : Nat → Thread)
     (ht : ∀ j ∈ warpLanes L33 k, T 0 0 (k + j) (t (k + j))) (Q : Mem → Prop)
     (hQ : Q (M0 (k + (warpLanes L33 k).length))) :
-    WarpSegsTo prog kern L33 c k t (M0 k) 0 4 0 (T 0 1) Q :=
+    WarpSegsTo prog kern L33 c k t (M0 k) 0 4 0 [("k", 4, 0, [])] (T 0 1) Q :=
   WarpSegsTo.of_inv (fun j m => m = M0 (k + j)) rfl (fun j hj m (hm : m = M0 (k + j)) => by
     have hl := lanes _ (lane_lt hk hj)
     subst hm
     rw [show t (k + j) = t0 (k + j) from ht j hj]
-    exact ⟨_, _, _, _, ToWait.of_runTo hl.1, rfl, hl.2.1, rfl, rfl⟩) fun _ h => h ▸ hQ
+    exact ⟨_, _, _, _, ToWait.of_runTo hl.1, rfl, hl.2.1.1, hl.2.1.2, rfl, rfl⟩) fun _ h => h ▸ hQ
 
 /-- **Each warp's phase past the barrier has `WarpSegs`**, warp `k` of 0 and 32, from the phase-1
 threads on `M1 k`: no shuffle, each lane's run to its return by `lanes`; the memory after the
@@ -374,14 +378,14 @@ theorem len32 : 32 + (warpLanes L33 32).length = 33 := by rw [lanes32]; rfl
 /-- Warp 0's phase to the barrier, from the start's memory, by `seg_to`. -/
 theorem phase0_0 (t : Nat → Thread) (m₀ : Mem)
     (ht : ∀ j ∈ warpLanes L33 0, T 0 0 (0 + j) (t (0 + j))) (hm₀ : P 0 0 0 m₀) :
-    WarpSegsTo prog kern L33 c 0 t m₀ 0 4 0 (T 0 1) (P 0 0 1) := by
+    WarpSegsTo prog kern L33 c 0 t m₀ 0 4 0 [("k", 4, 0, [])] (T 0 1) (P 0 0 1) := by
   rw [P_iff.1 hm₀, pm_000]
   exact seg_to 0 (.inl rfl) t ht _ (by rw [P_iff, len0, pm_001])
 
 /-- Warp 32's phase to the barrier, from the memory warp 0 leaves, by `seg_to`. -/
 theorem phase0_1 (t : Nat → Thread) (m₀ : Mem)
     (ht : ∀ j ∈ warpLanes L33 32, T 0 0 (32 + j) (t (32 + j))) (hm₀ : P 0 0 1 m₀) :
-    WarpSegsTo prog kern L33 c 32 t m₀ 0 4 0 (T 0 1) (P 0 0 2) := by
+    WarpSegsTo prog kern L33 c 32 t m₀ 0 4 0 [("k", 4, 0, [])] (T 0 1) (P 0 0 2) := by
   rw [P_iff.1 hm₀, pm_001]
   exact seg_to 32 (.inr rfl) t ht _ (by rw [P_iff, len32, pm_002])
 
@@ -404,7 +408,7 @@ theorem phase0 : ∀ w (hw : w < (blockWarps L33 0).length), ∀ t m₀,
       (∀ j ∈ warpLanes L33 (blockWarps L33 0)[w],
         T 0 0 ((blockWarps L33 0)[w] + j) (t ((blockWarps L33 0)[w] + j))) →
       P 0 0 w m₀ →
-      WarpSegsTo prog kern L33 c (blockWarps L33 0)[w] t m₀ 0 4 0 (T 0 (0 + 1))
+      WarpSegsTo prog kern L33 c (blockWarps L33 0)[w] t m₀ 0 4 0 [("k", 4, 0, [])] (T 0 (0 + 1))
         (P 0 0 (w + 1)) := by
   intro w hw t m₀ ht hm₀
   simp only [warps, List.length_cons, List.length_nil] at hw
@@ -437,7 +441,7 @@ theorem prefixes : Kernel.Prefixes prog kern L33 c g0 (fun _ => 1) T P := by
     fun b hb => ?_, fun b hb m₁ hm₁ => ?_⟩
   · obtain rfl : b = 0 := by omega
     obtain rfl : i = 0 := Nat.lt_one_iff.1 hi
-    exact ⟨0, by decide, 4, 0, phase0⟩
+    exact ⟨0, by decide, 4, 0, _, phase0⟩
   · obtain rfl : b = 0 := by omega
     obtain rfl : i = 0 := Nat.lt_one_iff.1 hi
     rw [warps, P_iff] at hm₁

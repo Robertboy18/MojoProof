@@ -315,6 +315,44 @@ theorem TValue.payOk_of {P : Nat → Bool} {v : TValue} (h : v.mentions P = fals
   obtain ⟨t, v⟩ := v
   cases v <;> first | rfl | (show (!TValue.mentions P _) = true; rw [h]; rfl)
 
+/-- Frames a conditional branch entered (`Frame.branched`) from frames related by `Frame.Skel`,
+entering frames related by it, are related: the decision recorded reads the label and trace of the
+branching frame and the label of the entered one, which related frames share. -/
+theorem Frame.Skel.branched {lab : Labels} {f₁ f₂ v₁ v₂ : Frame} (hf : f₁.Skel lab f₂)
+    (hv : v₁.Skel lab v₂) (d e : Nat) : (f₁.branched d e v₁).Skel lab (f₂.branched d e v₂) := by
+  have tr : f₁.trace = f₂.trace := by
+    have h := congrArg Frame.trace hf.shape
+    exact h
+  have lb : f₁.label = f₂.label := by
+    have h := congrArg Frame.label hf.shape
+    exact h
+  have vl : v₁.label = v₂.label := by
+    have h := congrArg Frame.label hv.shape
+    exact h
+  have hT : f₁.decided d e v₁.label = f₂.decided d e v₂.label := by
+    unfold Frame.decided
+    rw [tr, lb, vl]
+  have h := congrArg₂ (fun (w : Frame) (T : List (Nat × Nat)) => { w with trace := T }) hv.shape hT
+  exact ⟨h, hv.regs, hv.prods⟩
+
+/-- Frames a `switch` entered (`Frame.switched`) from frames related by `Frame.Skel`, entering
+frames related by it, are related, as for `Frame.Skel.branched`. -/
+theorem Frame.Skel.switched {lab : Labels} {f₁ f₂ v₁ v₂ : Frame} (hf : f₁.Skel lab f₂)
+    (hv : v₁.Skel lab v₂) : (f₁.switched v₁).Skel lab (f₂.switched v₂) := by
+  have tr : f₁.trace = f₂.trace := by
+    have h := congrArg Frame.trace hf.shape
+    exact h
+  have lb : f₁.label = f₂.label := by
+    have h := congrArg Frame.label hf.shape
+    exact h
+  have vl : v₁.label = v₂.label := by
+    have h := congrArg Frame.label hv.shape
+    exact h
+  have hT : (f₁.label, v₁.label) :: f₁.trace = (f₂.label, v₂.label) :: f₂.trace := by
+    rw [tr, lb, vl]
+  have h := congrArg₂ (fun (w : Frame) (T : List (Nat × Nat)) => { w with trace := T }) hv.shape hT
+  exact ⟨h, hv.regs, hv.prods⟩
+
 /-- **T3b's step lemma.** For every labelling `lab`, payload blocks `pay`, context `c` whose program
 passes `Labels.Ok`, oracle `o`, threads related by `Thread.Skel` whose first meets
 `Labels.FramesOk`, and memories related by `Mem.SkelEq`, with `Labels.MemAt` at the first thread's
@@ -337,7 +375,7 @@ theorem step_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat → Nat
   | @cons f₁ f₂ rest₁ rest₂ hf hrest =>
   have e := hf.shape
   simp only [Frame.mk.injEq] at e
-  obtain ⟨efn, elb, epc, -, -, eal, edest, eout⟩ := e
+  obtain ⟨efn, elb, epc, -, -, eal, edest, eout, -⟩ := e
   have hok := hw.funcOk hL f₁ List.mem_cons_self
   unfold step
   dsimp only
@@ -395,14 +433,15 @@ theorem step_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat → Nat
       rw [hsk _ cv (by simpa only [TValue.mentions, Bool.not_eq_true'] using hterm)]
       refine Except.Rel.bind_eq _ fun v _ => ?_
       cases v
-      case bits => exact (hen _).bind fun _ _ h => .ok ⟨⟨rfl, .cons h hrest⟩, hm⟩
+      case bits =>
+        exact (hen _).bind fun _ _ h => .ok ⟨⟨rfl, .cons (hf.branched h d d') hrest⟩, hm⟩
       all_goals exact .error _
     | switch ty v d cs =>
       dsimp only at hterm ⊢
       rw [hsk _ v (by simpa only [TValue.mentions, Bool.not_eq_true'] using hterm)]
       refine Except.Rel.bind_eq _ fun v _ => ?_
       cases v
-      case bits => exact (hen _).bind fun _ _ h => .ok ⟨⟨rfl, .cons h hrest⟩, hm⟩
+      case bits => exact (hen _).bind fun _ _ h => .ok ⟨⟨rfl, .cons (hf.switched h) hrest⟩, hm⟩
       all_goals exact .error _
     | unreachable => exact .error _
     | ret rv =>
@@ -556,6 +595,8 @@ theorem step_framesOk {lab : Labels} {c : Ctx} {t t' : Thread} {m m' : Mem}
     all_goals cases h
     all_goals first
       | exact hw.head (enter_fn ‹_›).1 (enter_fn ‹_›).2
+      | (obtain ⟨h1, h2⟩ := enter_fn ‹_›
+         exact hw.head h1 h2)
       | exact hw.tail.head (Frame.set_fn ..) (Frame.set_dest ..)
 
 /-- Thread state `s`'s frames meet `Labels.FramesOk lab prog` if it runs or waits. -/
@@ -739,6 +780,44 @@ theorem Thread.Skel.at {lab : Labels} {t₁ t₂ : Thread} (h : t₁.Skel lab t�
     have e₂ : f₁.label = f₂.label := congrArg (·.label) hF.shape
     have e₃ : f₁.pc = f₂.pc := congrArg (·.pc) hF.shape
     simp only [List.head?_cons, Option.map_some, e₁, e₂, e₃]
+
+/-- Related threads have the same conditions (`Thread.conds`): their frames have the same
+functions and blocks. -/
+theorem Thread.Skel.conds {lab : Labels} {t₁ t₂ : Thread} (h : t₁.Skel lab t₂) :
+    t₁.conds = t₂.conds := by
+  unfold Thread.conds
+  have hf := h.frames
+  generalize t₁.frames = l₁ at hf ⊢
+  generalize t₂.frames = l₂ at hf ⊢
+  induction hf with
+  | nil => rfl
+  | @cons f₁ f₂ _ _ hF _ ih =>
+    have e₁ : f₁.fn = f₂.fn := congrArg (·.fn) hF.shape
+    have e₂ : f₁.label = f₂.label := congrArg (·.label) hF.shape
+    simp only [List.map_cons, ih, e₁, e₂]
+
+/-- Related threads have the same decisions at every conditions (`Thread.ctrlAt`): their frames
+have the same functions, blocks, positions and traces. -/
+theorem Thread.Skel.ctrlAt {lab : Labels} {t₁ t₂ : Thread} (h : t₁.Skel lab t₂)
+    (cs : List (List Nat)) : t₁.ctrlAt cs = t₂.ctrlAt cs := by
+  unfold Thread.ctrlAt
+  have hf := h.frames
+  generalize t₁.frames = l₁ at hf ⊢
+  generalize t₂.frames = l₂ at hf ⊢
+  induction hf generalizing cs with
+  | nil => rfl
+  | @cons f₁ f₂ _ _ hF _ ih =>
+    have e₁ : f₁.fn = f₂.fn := congrArg (·.fn) hF.shape
+    have e₂ : f₁.label = f₂.label := congrArg (·.label) hF.shape
+    have e₃ : f₁.pc = f₂.pc := congrArg (·.pc) hF.shape
+    have e₄ : f₁.trace = f₂.trace := congrArg (·.trace) hF.shape
+    simp only [Frame.ctrls, ih, e₁, e₂, e₃, e₄]
+
+/-- Related threads have the same decisions (`Thread.decisions`). -/
+theorem Thread.Skel.decisions {lab : Labels} {t₁ t₂ : Thread} (h : t₁.Skel lab t₂) :
+    t₁.decisions = t₂.decisions := by
+  unfold Thread.decisions
+  rw [h.conds, h.ctrlAt]
 
 /-- Threads at one instruction whose frames meet `Labels.FramesOk` under one program are at
 statements whose results are both payload or both not: their first frames' functions are the
@@ -987,7 +1066,7 @@ theorem Grid.fire_skel {lab : Labels} {pay : Nat → Prop} {L : Launch} {prog : 
       rcases b₁ with _ | ⟨x', _ | ⟨y', r'⟩⟩ <;> subst e
       all_goals try exact .ok rfl
       dsimp only
-      rw [← hu.at, ← ht.at]
+      rw [← hu.at, ← ht.at, ← hu.decisions, ← ht.decisions]
       exact .refl (fun _ => rfl) _
     · intro s₁ s₂ hs
       rw [List.forall₂_eq_eq_eq] at hs
@@ -1106,9 +1185,11 @@ theorem Grid.fire_skel {lab : Labels} {pay : Nat → Prop} {L : Launch} {prog : 
     dsimp only
     refine Except.Rel.ite (fun _ => ?_) (fun _ => .error _)
     generalize n - n % volume L.block % 32 = base
-    have e : mmaRes L.acc ((List.range 32).map fun j => g₂.threads[base + j]?) t₂.at v =
-        mmaRes L.acc ((List.range 32).map fun j => g₁.threads[base + j]?) t₁.at v := by
-      rw [← ht.at]
+    have e : mmaRes L.acc ((List.range 32).map fun j => g₂.threads[base + j]?) t₂.at
+        t₂.decisions v =
+          mmaRes L.acc ((List.range 32).map fun j => g₁.threads[base + j]?) t₁.at
+            t₁.decisions v := by
+      rw [← ht.at, ← ht.decisions]
       unfold mmaRes
       congr 1
       rw [List.mapM_map, List.mapM_map]
@@ -1131,7 +1212,7 @@ theorem Grid.fire_skel {lab : Labels} {pay : Nat → Prop} {L : Launch} {prog : 
         simp only [Labels.Rel] at hB
         split at hB <;> exact hB.symm
       subst hb
-      simp only [hu.at]
+      simp only [hu.at, hu.decisions]
     rw [e]
     refine Except.Rel.bind (R := Eq) (.refl (fun _ => rfl) _) fun r₁ r₂ hr => ?_
     subst hr

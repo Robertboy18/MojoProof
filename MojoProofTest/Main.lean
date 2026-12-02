@@ -779,16 +779,18 @@ info: ["ok", "ok",
 -- Names as LLVM's lexer reads them (these replace the earlier refusals of a minus sign before a
 -- number): `%"-0"` and `%-0` are one name, "-0", in both orders of definition and use; the block
 -- `-0:` is the block named "-0", which `br label %-0` reaches and `br label %0` does not (no block
--- is `%0`); `-0 :` and `0 :`, a colon not written right after the name, are refused (LLVM's lexer
--- reads no colon alone); `0:` after a named entry, reached by `br label %0`, the global `@-1` and
--- the local `%-a` are accepted.
+-- is `%0`); `-0 :` and `12 :`, a colon not written right after the name, are refused (LLVM's
+-- lexer reads no colon alone), each message quoting the text written; `0:` after a named entry,
+-- reached by `br label %0`, the global `@-1` and the local `%-a` are accepted.
 /--
 info: ["ok", "ok", "ok",
   "not well formed: a branch to '%0', which is no block, in '@f' (block '%entry', terminator)",
-  "line 4: a colon not written right after a name: LLVM's lexer reads a colon only as the end of a
-  label or field name written before it (`0:`, `entry:`), so `0 :` is no label",
-  "line 4: a colon not written right after a name: LLVM's lexer reads a colon only as the end of a
-  label or field name written before it (`0:`, `entry:`), so `0 :` is no label", "ok", "ok", "ok"]
+  "line 4: a colon not written right after a name, in `-0 :`: LLVM's lexer reads a colon only as
+  the end of a label or field name written right before it (`0:`, `entry:`), so this colon ends no
+  label",
+  "line 4: a colon not written right after a name, in `12 :`: LLVM's lexer reads a colon only as
+  the end of a label or field name written right before it (`0:`, `entry:`), so this colon ends no
+  label", "ok", "ok", "ok"]
 -/
 #guard_msgs (whitespace := lax) in
 #eval ["define i32 @f() {\n  %\"-0\" = add i32 1, 2\n  ret i32 %-0\n}\n",
@@ -796,9 +798,73 @@ info: ["ok", "ok", "ok",
   "define i32 @f() {\nentry:\n  br label %-0\n-0:\n  ret i32 0\n}\n",
   "define i32 @f() {\nentry:\n  br label %0\n-0:\n  ret i32 0\n}\n",
   "define i32 @f() {\nentry:\n  br label %-0\n-0 :\n  ret i32 0\n}\n",
-  "define i32 @f() {\nentry:\n  br label %0\n0 :\n  ret i32 0\n}\n",
+  "define i32 @f() {\nentry:\n  br label %12\n12 :\n  ret i32 0\n}\n",
   "define i32 @f() {\nentry:\n  br label %0\n0:\n  ret i32 0\n}\n", "@-1 = global i32 0\n",
   "define i32 @f() {\n  %-a = add i32 1, 2\n  ret i32 %-a\n}\n"].map importMsg
+
+/-- The kernel whose entry block `%entry` returns and whose block `%dead`, which no branch
+reaches, calls `ctlz.i32` with the arguments `args`, its declaration's parameters written `ps`. -/
+def ctlzDead (args ps : String) : String :=
+  "define ptx_kernel void @k(i32 %x) {\nentry:\n  ret void\ndead:\n" ++
+    s!"  %a = call i32 @llvm.ctlz.i32({args})\n  ret void\n}\n" ++
+    s!"declare i32 @llvm.ctlz.i32({ps})\n"
+
+-- The immediate positions of a call are those of the recognizer's table (`Intrinsic.imm`: the
+-- flag of `ctlz`) and those its declaration marks `immarg`, in every block: the register `%x` at
+-- the value parameter, declared `immarg`, in the unreachable block `%dead` is refused, with the
+-- rule quoted from LangRef; `immarg` written on a call's argument is refused (LangRef: valid on
+-- declarations only); the constant `3` at the parameter declared `immarg` is accepted.
+/--
+info: ["not well formed: argument 0 (from 0) of the call of '@llvm.ctlz.i32' in '@k' (block
+  '%dead', statement 0) is %x at type i32, not a constant, where the declaration marks the
+  parameter immarg (LangRef, \"Parameter Attributes\": \"This indicates the parameter is required
+  to be an immediate value. This must be a trivial immediate integer or floating-point constant.
+  Undef or constant expressions are not valid.\")",
+  "not well formed: argument 0 (from 0) of the call in '@k' (block '%dead', statement 0) is
+  written with immarg at the call site, where LangRef (\"Parameter Attributes\", immarg) says
+  \"This is only valid on intrinsic declarations and cannot be applied to a call site or arbitrary
+  function\"",
+  "ok"]
+-/
+#guard_msgs (whitespace := lax) in
+#eval [ctlzDead "i32 %x, i1 false" "i32 immarg, i1 immarg",
+  ctlzDead "i32 immarg 1, i1 false" "i32, i1 immarg",
+  ctlzDead "i32 3, i1 false" "i32 immarg, i1 immarg"].map importMsg
+
+-- `immarg` on a parameter of a defined function is refused at import, with LangRef's rule quoted
+-- (valid on intrinsic declarations only); on a declared intrinsic's parameter it is accepted (the
+-- third text above)
+#guard (importMsg "define ptx_kernel void @k(ptr addrspace(1) %0) {\n  ret void\n}\n\
+    define void @h(i32 %y, i32 immarg %x) {\n  ret void\n}\n").startsWith "not well formed: \
+    parameter 1 (from 0) of the defined function '@h' is marked immarg, where LangRef"
+
+/-- A `splat` of the `float` literal `1.` followed by 1,000 zeros (the value 1.0, a decimal
+literal whose decoding, `Sem.floatLit`, costs time with its digits) and the vector of `n` written
+elements `f0x3F800000` (1.0 too, bits that decode at no cost) are one constant of type
+`<n x float>` (`Ty.sameConst`), in both orders. -/
+def splatLong (n : Nat) : Bool :=
+  let long : TValue := ⟨.fp .float, .float (.dec false "1" (String.ofList (List.replicate 1000
+    '0')) 0)⟩
+  let v : Value := .vec (List.replicate n ⟨.fp .float, .float (.bits 8 0x3F800000)⟩)
+  (Ty.vec n (.fp .float)).sameConst (.splat long) v && (Ty.vec n (.fp .float)).sameConst v
+    (.splat long)
+
+-- The uniform element is decoded once, not once per written element (`Ty.normConst`), so the
+-- comparison at 2^20 lanes decodes the 1,001-digit literal once and compares bits per lane: it
+-- holds at 2^10 and at 2^20 lanes
+#guard splatLong (2 ^ 10) && splatLong (2 ^ 20)
+
+/-- A `splat` of the integer `-1` and the vector of `n` written elements `2 ^ w - 1` are one
+constant of type `<n x iw>` (`Ty.sameConst`, which reduces both at width `w` in each of the `n`
+comparisons). -/
+def splatWide (w n : Nat) : Bool :=
+  (Ty.vec n (.int w)).sameConst (.splat ⟨.int w, .int (-1)⟩)
+    (.vec (List.replicate n ⟨.int w, .int (2 ^ w - 1)⟩))
+
+-- The uniform integer element is reduced at its width in each comparison, so the time grows with
+-- the lanes times the width: at `i4096`, 1,024 lanes took 2 ms and 4,096 lanes 7 ms, and at
+-- `i65536`, 256 lanes 2 ms and 1,024 lanes 6 ms (`lake env lean`, one run each)
+#guard splatWide 4096 (2 ^ 10) && splatWide 4096 (2 ^ 12)
 
 /-- Text `src` parses to a module whose print has `src`'s tokens (`printDiff` finds no line) and
 parses back to the same module. -/

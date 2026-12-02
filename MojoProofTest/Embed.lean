@@ -73,9 +73,10 @@ theorem tensor_obs {α : Type} {s : Shape} (l : Layout) (b : Nat) (t : Ty) (enc 
     (fun _ _ e => Mem.tensor_blocks b e) m
 
 /-- Thread `%tid.x` of block `%ctaid.x` stores `%tid.x` at word `%ctaid.x * %ntid.x + %tid.x` of
-its buffer, waits at a barrier of its block of threads, and loads the word back. -/
+its buffer, waits at a barrier of its block of threads, and loads the word back; its
+`"target-cpu"` is "sm_80" and its `"target-features"` "+ptx81,+sm_80". -/
 def storeBar : String :=
-  "define ptx_kernel void @k(ptr addrspace(1) %0) {\n\
+  "define ptx_kernel void @k(ptr addrspace(1) %0) #91 {\n\
       %2 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
       %3 = call i32 @llvm.nvvm.read.ptx.sreg.ctaid.x()\n\
       %4 = call i32 @llvm.nvvm.read.ptx.sreg.ntid.x()\n\
@@ -91,7 +92,8 @@ def storeBar : String :=
     declare i32 @llvm.nvvm.read.ptx.sreg.ctaid.x()\n\
     declare i32 @llvm.nvvm.read.ptx.sreg.ntid.x()\n\
     declare void @llvm.nvvm.barrier.cta.sync.aligned.all(i32) #90\n\
-    attributes #90 = { convergent }\n"
+    attributes #90 = { convergent }\n\
+    attributes #91 = { \"target-cpu\"=\"sm_80\" \"target-features\"=\"+ptx81,+sm_80\" }\n"
 
 /-- Every access of the trace `tr` is by a thread below `N`, in the block of threads of its
 number, for blocks of `B` threads (`Grid.ByThreads`, decided). -/

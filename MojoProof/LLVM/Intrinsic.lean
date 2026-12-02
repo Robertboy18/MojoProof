@@ -376,4 +376,31 @@ def ofDecl (name : String) (ret : Ty) (params : List Ty) : Option Intrinsic :=
 
 end Intrinsic
 
+/-- A row of the table of minimums (`Intrinsic.minTarget`, MojoProof/Sem/Thread.lean, and
+`AsmCall.minTarget`): what the PTX instruction of an intrinsic or an inline-assembly form requires
+of the module it is compiled in, from the PTX ISA 9.5 section `sec`. `sm` is the least target
+number its Target ISA Notes give ("requires sm_NN or higher"; 0 when they say "all target
+architectures"), `ptx` the least PTX ISA version its PTX ISA Notes give, ten times the version as a
+`+ptxNN` feature writes it (78 for 7.8), or, when `ptxWhy` is not empty, a version this library
+takes for the reason `ptxWhy` (the notes give several versions, one per spelling, and which
+spelling the code generator prints is not checked). `lib` is a least target number this library
+requires beyond PTX's (0 when it requires none), for the reason `why`. -/
+structure Req where
+  /-- The row from its two minimums, its section, and the library's minimum and reasons. -/
+  mk ::
+  /-- PTX's least target number. -/
+  sm : Nat
+  /-- PTX's least ISA version, times ten. -/
+  ptx : Nat
+  /-- The PTX ISA 9.5 section of the instruction. -/
+  sec : String
+  /-- The library's least target number, when higher than `sm`; else 0. -/
+  lib : Nat := 0
+  /-- Why the library requires `lib`. -/
+  why : String := ""
+  /-- Why `ptx` is this library's choice and not one PTX ISA version of the notes; empty when it
+  is the notes' one version. -/
+  ptxWhy : String := ""
+  deriving Repr, DecidableEq
+
 end MojoProof.LLVM

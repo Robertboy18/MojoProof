@@ -125,15 +125,18 @@ def run (s : String) : String :=
 
 /--
 info: some (Except.error (MojoProof.Sem.Fault.unsupported
-  "@llvm.nvvm.griddepcontrol.wait in @k, whose module's target-cpu is not sm_90 or higher, or not one value of every defined function (PTX requires sm_90 or higher for it)"))
+  "@llvm.nvvm.griddepcontrol.wait in @k, whose PTX instruction requires sm_90 or higher (PTX ISA
+  9.5 section 9.7.15.14, Target ISA Notes), where the module's target-cpu is sm_80"))
 -/
 #guard_msgs (whitespace := lax) in
 #eval (kern gd80).map fun (P, K) => K.check P.module
 
 /--
-info: "Grid.start: unsupported: @llvm.nvvm.griddepcontrol.wait in @k, whose module's target-cpu is not sm_90 or higher, or not one value of every defined function (PTX requires sm_90 or higher for it)"
+info: "Grid.start: unsupported: @llvm.nvvm.griddepcontrol.wait in @k, whose PTX instruction
+  requires sm_90 or higher (PTX ISA 9.5 section 9.7.15.14, Target ISA Notes), where the module's
+  target-cpu is sm_80"
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval run gd80
 
 -- the block checker checks the declarations, not the kernel: it gives the summary at `sm_80` too

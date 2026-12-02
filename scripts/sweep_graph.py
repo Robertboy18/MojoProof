@@ -6,10 +6,15 @@ defines (`local_defs`, and as the graph's nodes `file_defs`, with the scope rule
 `scope_names`, `bound_names`), the launches a file writes and the name each launches
 (`launch_sites`, `launch_target` through `alias_at`, `body_launches`, `file_launches`), the
 static call graph over the test files and the library (`Graph`), the universe functions a test
-file reaches through it (`reached`, read back from order.tsv by `parse_reached`) and the compile
-order of the `order` step (`order`)."""
+file reaches through it (`reached`, read back from order.tsv by `reach_entries` and
+`parse_reached`) and its own functions it launches (`Graph.own_launches`), the compile order of
+the `order` step (`order`), order.tsv's format line (`order_line`, `order_refused`) and its
+`# read` lines, the files it read with their digests (`read_source`, `file_digest`,
+`read_entries`, `sources_changed`)."""
 import bisect
 import collections
+import hashlib
+import io
 import pathlib
 import posixpath
 import re
@@ -625,20 +630,27 @@ class Graph:
     resolved by `resolve` with no names bound (none binds its first component where it is read):
     a call's name the function binds (`bound_names`: a parameter, a local `var`, `let`,
     `comptime` or `alias`, a `for` or `with ... as` target, a nested function, anywhere in the
-    function) as a call of no node, except a call of the nested function above; else a bare name to
+    function) as a call of no node, except a call of the nested function above; a call's name whose
+    first component no scope of the function binds and a `comptime`, `alias` or `var` line of the
+    file does (`aliased`) read first through that line where it binds the name, as a launched name
+    is (`launch_target`: `comptime T = S[...]`, then `T.f(...)`, is a call of `S.f`), the name it
+    gives (when one, and not the name as written) resolved with no names bound; else a bare name to
     the file's own function of that name, else to the function a `from m import` of the file brings
     (by its local name, `as` renamings included, `*` too), followed through the re-exports of `m`'s
     file; `self.f`, `Self.f` to the enclosing struct's method; `S.f` to struct `S`'s method, `S` the
     file's own or imported; `m.f` to module `m`'s function, `m` an `import m [as n]` or a submodule
-    a `from` import brings; a name with two or more definitions there (overloads) to the one
-    whose arguments bind the call's (`choose`), the node `<name>#<k>`, the `k`-th definition of
-    the name (from 0) only. A call it cannot resolve is counted, never followed, by kind
+    a `from` import brings; a name with two or more definitions there (overloads) to each one
+    whose parameters bind the call's arguments by their count and keywords (`choose`), the node
+    `<name>#<k>`, the `k`-th definition of the name (from 0) only: the one when exactly one binds
+    them, each of them when two or more do and every one's signature is read (the graph reads no
+    argument's type, so the call may be of any of them: an edge to each, the call counted in
+    `alike`). A call it cannot resolve is counted, never followed, by kind
     (`UNRESOLVED`): `method` (a method of a value or a trait: `x.f` with `x` a name the function
     binds, or no module or struct of the graph), `outside` (a name imported from a module the graph
     has no file of: a package outside the trees, the standard library's among them), `overloaded`
-    (two or more definitions of the name where it resolves and none or two or more that bind the
-    call's arguments by their count and keywords, or arguments not read: their types are not; or
-    one of them whose signature is not read, unknown),
+    (two or more definitions of the name where it resolves and none that binds the call's
+    arguments by their count and keywords, or arguments not read; or one of them whose signature
+    is not read, unknown: it may be the one the call is of),
     `local` (a bare name the function binds: a parameter, a closure, a local callable, even one that
     shadows an imported or top-level function), `other` (no definition: a builtin, a type). Imports
     anywhere in a file count for the whole file. It reads a file when an import first reaches it."""
@@ -648,6 +660,8 @@ class Graph:
         self.src, self.files = src, files
         self.roots = {LIB: lib or src, LIB + '/graph_compiler': lib or src}
         self.texts: dict[str, str | None] = {}
+        # path -> (the file read from disk, the SHA-256 of its bytes or `-` for no file there)
+        self.read: dict[str, tuple[pathlib.Path, str]] = {}
         self.code: dict[str, list[str]] = {}
         self.ind: dict[str, list[int | None]] = {}
         self.types: dict[str, list[tuple[str, int, int, int]]] = {}
@@ -657,23 +671,37 @@ class Graph:
         self.unresolved: collections.Counter = collections.Counter()
         self.unfollowed: collections.Counter = collections.Counter()
         self.resolved = 0
+        self.alike = 0
+        # node -> the nodes its body calls only by a call two or more overloads bind (`choose`'s
+        # `fns`: may-edges, the call possibly of another of them), never by a call of one
+        self.may: dict[tuple[str, str], set[tuple[str, str]]] = {}
+        # path -> the names a `comptime`, `alias` or `var` line of the file binds (`alias_at`):
+        # a call whose first component is none of them reads no alias
+        self.aliased: dict[str, set[str]] = {}
+
+    def root(self, path: str) -> pathlib.Path:
+        """The tree the graph reads the file at `path` from: the one its prefix names (`roots`),
+        else `src`."""
+        return next((t for r, t in self.roots.items() if path.startswith(r + '/')), self.src)
 
     def text(self, path: str) -> str | None:
         """The text of the file at `path`, read once: from `files` when given (the self-test's
-        trees), else from the tree its prefix names (`roots`), else from `src`; None if none."""
+        trees), else from its tree (`root`, `read_source`, the file and the digest of the bytes
+        read, `-` for no file, recorded in `read`); None if none."""
         if path not in self.texts:
             if self.files is not None:
                 self.texts[path] = self.files.get(path)
             else:
-                base = next((t for r, t in self.roots.items() if path.startswith(r + '/')),
-                            self.src)
-                f = base / path
-                self.texts[path] = f.read_text(errors='replace') if f.is_file() else None
+                f = self.root(path) / path
+                self.texts[path], digest = read_source(f)
+                self.read[path] = (f, digest)
             if self.texts[path] is not None:
                 self.nodes[path] = file_defs(self.texts[path])
                 self.code[path] = kernel_universe.mojo_code(self.texts[path]).split('\n')
                 self.ind[path] = line_indents(self.texts[path])
                 self.types[path] = file_types(self.code[path], self.ind[path])
+                self.aliased[path] = {a[0] for l in range(len(self.code[path]))
+                                      if (a := alias_at(self.code[path], l))}
         return self.texts[path]
 
     def module(self, mod: str, at: str) -> str | None:
@@ -719,12 +747,14 @@ class Graph:
     def choose(self, path: str, q: str, call: tuple[str, int] | None,
                implicit: bool = False) -> tuple[str, object]:
         """The node a call of `q` defined in the file at `path` is a call of: ('fn', (path, q))
-        for one definition; for two or more (overloads), ('fn', (path, f'{q}#{k}')) when exactly
-        one of them, the `k`-th (from 0, in the file's order), binds the call's arguments (`call`:
-        the text and the offset of the bracket after the call's name, `call_args`; `fits` of the
-        definition's `def_args`, `implicit` for a call `self.f`) and every other one's signature
-        is read, else 'overloaded' (none, two or more, arguments not read, or a signature not
-        read: unknown, it may bind them too); 'method' for no definition."""
+        for one definition; for two or more (overloads), when every one's signature is read,
+        ('fn', (path, f'{q}#{k}')) when exactly one of them, the `k`-th (from 0, in the file's
+        order), binds the call's arguments (`call`: the text and the offset of the bracket after
+        the call's name, `call_args`; `fits` of the definition's `def_args`, `implicit` for a call
+        `self.f`), and ('fns', [each such node]) when two or more do (the arguments' types, which
+        would tell them apart, are not read); else 'overloaded' (none binds them, arguments not
+        read, or a signature not read: unknown, it may bind them too); 'method' for no
+        definition."""
         defs = [d for d in self.nodes.get(path, []) if d[0] == q]
         if len(defs) == 1:
             return 'fn', (path, q)
@@ -735,6 +765,8 @@ class Graph:
         hit = [k for k, a in enumerate(sigs) if got is not None and fits(a, got)]
         if len(hit) == 1 and None not in sigs:
             return 'fn', (path, f'{q}#{hit[0]}')
+        if len(hit) > 1 and None not in sigs:
+            return 'fns', [(path, f'{q}#{k}') for k in hit]
         return 'overloaded', None
 
     def member(self, path: str | None, name: str, seen=None,
@@ -771,7 +803,7 @@ class Graph:
             return ('module', f) if f else ('outside', None)
         for mod in star:
             got = self.member(self.module(mod, path), name, seen, call)
-            if got[0] in ('fn', 'struct', 'module', 'overloaded'):
+            if got[0] in ('fn', 'fns', 'struct', 'module', 'overloaded'):
                 return got
         return 'other', None
 
@@ -779,8 +811,9 @@ class Graph:
                 call: tuple[str, int] | None = None) -> tuple[str, object]:
         """The node a name or dotted name used in function `scope` of the file at `path`, which
         binds the names `bound`, refers to: ('fn', (path, name)) (an overload by the arguments of
-        the call `call`, `choose`) or an unresolved kind (the class docstring's rule: `local` for a
-        bound name, `method` for a bound name's member)."""
+        the call `call`, `choose`), ('fns', [(path, name), ...]) for each of two or more overloads
+        that bind them, or an unresolved kind (the class docstring's rule: `local` for a bound
+        name, `method` for a bound name's member)."""
         parts = dotted.split('.')
         if parts[0] in bound:
             return ('local' if len(parts) == 1 else 'method'), None
@@ -809,7 +842,8 @@ class Graph:
         `resolve`)."""
         kind, what = self.member(path, parts[0], call=call if len(parts) == 1 else None)
         if len(parts) == 1:
-            return (kind, what) if kind in ('fn', 'outside', 'overloaded') else ('other', None)
+            return (kind, what) if kind in ('fn', 'fns', 'outside', 'overloaded') else \
+                ('other', None)
         if kind == 'module':
             return self.chain(what, parts[1:], call)
         if kind == 'struct' and len(parts) == 2:
@@ -836,6 +870,7 @@ class Graph:
         self.text(path)
         code = self.code.get(path, [])
         calls, launched = set(), set()
+        maybe, sure = set(), set()
         self.edges[node] = (calls, launched)
         for nth, (q, d, i, k) in enumerate(n for n in self.nodes.get(path, []) if n[0] == top):
             if which and nth != int(which):
@@ -873,10 +908,24 @@ class Graph:
                 if body[b] == '[' and (e := bracket_items(body, b)) and (
                         x := MEMBER_CALL.match(body, e[1])):      # `S[...].f(`: `S.f`
                     q, b = q + '.' + x.group(1), x.end() - 1
+                # a first component no scope binds, read through the file's alias of it where
+                # the alias binds it, as a launch's is (`launch_target`): `comptime T = S[...]`,
+                # then `T.f(...)`, is a call of `S.f`
+                first = q.partition('.')[0]
+                if first not in bound and first not in ('self', 'Self') and first in \
+                        self.aliased.get(path, ()) and (t := launch_target(
+                            code, parts[1], binding, at, q, self.types[path])) not in (None, q):
+                    q, bound = t, frozenset()
                 kind, what = self.resolve(path, top, q, bound, (body, b))
                 if kind == 'fn':
                     self.resolved += 1
                     calls.add(what)
+                    sure.add(what)
+                elif kind == 'fns':        # two or more overloads bind the arguments: each
+                    self.resolved += 1
+                    self.alike += 1
+                    calls.update(what)
+                    maybe.update(what)
                 else:
                     self.unresolved[kind if kind in UNRESOLVED else 'other'] += 1
             # a nested function named where it is not called (passed as a value or a parameter):
@@ -892,22 +941,80 @@ class Graph:
                         t := nested(code, binding, x, m.group(0))) is not None \
                         and (path, head + t) not in launched:
                     calls.add((path, head + t))
+        if maybe - sure:
+            self.may[node] = maybe - sure
         return calls, launched
+
+    def must_reaches(self, test: str) -> set[tuple[str, str]]:
+        """The nodes `reaches` lists for the test file at `test` that it reaches through a chain
+        of must-edges only: no call on the chain is one that two or more overloads bind
+        (`self.may`, `choose`'s `fns`), each call of the one function it resolves to."""
+        self.text(test)
+        start = [(test, q) for q, *_ in self.nodes.get(test, [])]
+        seen, todo, found = set(start), collections.deque(start), set()
+        while todo:
+            n = todo.popleft()
+            calls, launched = self.out(n)
+            found |= {t for t in launched if t[0] != test}
+            for c in sorted(calls - self.may.get(n, set())):
+                if c not in seen:
+                    seen.add(c)
+                    todo.append(c)
+        return found
+
+    def node_lines(self, node: tuple[str, str]) -> set[int]:
+        """The lines (from 1) of the `def` lines of the definitions a node names, those `out`
+        reads: of `<name>#<k>` the `k`-th definition of `name`, of `<name>` each one, and of
+        `<function>/<name>` the one function of that name nested directly in the function (`child`;
+        none or two: none)."""
+        path, name = node
+        head, *chain = name.split('/')
+        top, _, which = head.partition('#')
+        self.text(path)
+        code, out = self.code.get(path, []), set()
+        for nth, (q, d, i, k) in enumerate(n for n in self.nodes.get(path, []) if n[0] == top):
+            if which and nth != int(which):
+                continue
+            if not chain:
+                out.add(d + 1)
+                continue
+            parts = fn_parts(code, self.ind[path], self.nodes[path], self.types[path], d, i, k)
+            own = parts[0][0][0]
+            for n in chain:
+                if (own := child(code, parts[0], own[0], n)) is None:
+                    break
+            if own is not None:
+                out.add(own[0] + 1)
+        return out
 
     def reaches(self, test: str) -> list[tuple[tuple[str, str], str]]:
         """The nodes some function of the test file at `test` launches through a chain of calls,
         each with the wrapper it is reached through (the first function of another file on a
         shortest chain, `path:name`, `name` without an overload's `#<k>`, or `-` when the chain
         stays in the test file), sorted; a launch of a function the test file defines itself is
-        not listed."""
+        not listed (`own_launches` lists those)."""
+        return sorted(self.walk(test)[0].items())
+
+    def own_launches(self, test: str) -> set[str]:
+        """The names (the last component of a node's name, after its last `.` or `/`) of the
+        functions of the test file at `test` that some function of it launches through a chain of
+        calls (`reaches`' chains): the file's own kernels, which `reaches` does not list."""
+        return {re.split(r'[./]', re.sub(r'#[0-9]+', '', q))[-1] for _, q in self.walk(test)[1]}
+
+    def walk(self, test: str) -> tuple[dict[tuple[str, str], str], set[tuple[str, str]]]:
+        """The launches of the chains of calls from the functions of the test file at `test`:
+        the nodes of other files launched, each with its wrapper (`reaches`), and the test file's
+        own nodes launched (`own_launches`)."""
         self.text(test)
         start = [(test, q) for q, *_ in self.nodes.get(test, [])]
         via = {n: '-' for n in start}
         todo = collections.deque(start)
         found: dict[tuple[str, str], str] = {}
+        own: set[tuple[str, str]] = set()
         while todo:
             n = todo.popleft()
             calls, launched = self.out(n)
+            own |= {t for t in launched if t[0] == test}
             for t in sorted(launched):
                 if t[0] != test and t not in found:
                     found[t] = via[n]
@@ -916,7 +1023,7 @@ class Graph:
                     via[c] = (via[n] if via[n] != '-' or c[0] == test
                               else f'{c[0]}:{re.sub(r"#[0-9]+", "", c[1])}')
                     todo.append(c)
-        return sorted(found.items())
+        return found, own
 
 
 KEYWORDS = {'def', 'fn', 'if', 'elif', 'while', 'for', 'return', 'struct', 'trait', 'with', 'and',
@@ -925,29 +1032,148 @@ KEYWORDS = {'def', 'fn', 'if', 'elif', 'while', 'for', 'return', 'struct', 'trai
             'mut', 'read', 'inout', 'borrowed', 'deinit', 'pass', 'break', 'continue'}
 
 
-def reached(g: Graph, test: str, fns: set[tuple[str, str]]) -> list[str]:
+def reached(g: Graph, test: str, fns: set[tuple[str, str]],
+            lines: dict[tuple[str, str], set[int]] | None = None) -> list[str]:
     """The universe functions (`fns`: (path, name)) the test file at `test` reaches in the call
     graph `g` (`Graph.reaches`), each `name@path<wrapper` (the wrapper `-` for a launch in the
-    test file's own functions), sorted: a node is a universe function when its path and the last
-    component of its name (after its last `.` or `/`) are a row of `fns`."""
-    out = []
+    test file's own functions), sorted, without repetition: a node is a universe function when its
+    path and the last component of its name (after its last `.` or `/`) are a row of `fns`. With
+    `lines` ((path, name) -> the lines of universe.tsv's definitions of it), the path is followed
+    by `:<line>` when the node's definition (`Graph.node_lines`, one) is at one of those lines,
+    the definition the file reaches, and by `:-` when the node's definitions are at none of them
+    (another function of the name at the path, `B.run` beside the universe's `A.run`, or a
+    universe.tsv of another revision: `reach_entries` reads it as `NO_DEF`, never as a reach of
+    the universe's definitions); and a `?` before the `<` marks a node the file reaches only
+    through a may-edge (`Graph.must_reaches` does not list it: every chain to it has a call that
+    two or more overloads bind, so the file may not reach it)."""
+    out, sure = [], g.must_reaches(test)
     for (p, q), w in g.reaches(test):
         if (p, (n := re.split(r'[./]', q)[-1])) in fns:
-            out.append(f'{n}@{p}<{w}')
+            node = g.node_lines((p, q)) if lines else set()
+            at = node & (lines or {}).get((p, n), set())
+            line = f':{min(at)}' if len(at) == 1 else ':-' if node and not at else ''
+            out.append(f'{n}@{p}{line}{"" if (p, q) in sure else "?"}<{w}')
     return sorted(set(out))
 
 
-def parse_reached(col: str) -> list[tuple[str, str, str]]:
-    """order.tsv's `reaches` column read back: (name, path, wrapper) of each entry; [] for `-` or
-    a missing column (an order.tsv written before the call graph)."""
+# `reach_entries`' line of an entry `:-`: the node's definition is no universe definition at its
+# path
+NO_DEF = 0
+
+
+def reach_entries(col: str) -> list[tuple[str, str, int | None, bool, str]]:
+    """order.tsv's `reaches` column read back (`reached`'s entries): (name, path, the line of the
+    definition reached, `NO_DEF` for an entry `:-` (a definition that is no universe definition)
+    or None for an entry with no line, whether the file reaches it through must-edges only (no
+    `?`), wrapper) of each entry; [] for `-` or a missing column (an order.tsv written before the
+    call graph; `order_refused` refuses an order.tsv of an earlier format)."""
     out = []
     for e in (col or '-').split(','):
         if e == '-' or '@' not in e or '<' not in e:
             continue
         n, rest = e.split('@', 1)
         p, w = rest.split('<', 1)
-        out.append((n, p, w))
+        must = not p.endswith('?')
+        p, _, line = p.rstrip('?').partition(':')
+        at = int(line) if line.isdigit() else NO_DEF if line == '-' else None
+        out.append((n, p, at, must, w))
     return out
+
+
+# order.tsv's format line (its third line): the format its `reaches` and `own` columns are written
+# in, and the commit of the universe.tsv the `order` step read
+ORDER_FORMAT = 3
+ORDER_LINE = re.compile(
+    r'# format ([0-9]+): .*; universe\.tsv at modular/modular@([0-9a-f]{40})\.$')
+# an order.tsv line naming one file `order` read: `# read<TAB>path<TAB>digest<TAB>file`
+READ_LINE = '# read\t'
+
+
+def order_line(commit: str) -> str:
+    """order.tsv's format line for a universe.tsv at `commit` (`ORDER_LINE` reads it back)."""
+    return (f'# format {ORDER_FORMAT}: `reaches` marks a node reached only through a may-edge `?` '
+            'and a definition that is no universe definition at its path `:-`, `own` names the '
+            'universe names the file launches a function of its own of, and each `# read` line '
+            'names a file order read (path, the SHA-256 of its bytes or - for no file, the file); '
+            f'universe.tsv at modular/modular@{commit}.')
+
+
+def file_digest(f: pathlib.Path) -> str:
+    """The SHA-256 (hex) of the bytes of the file `f`, `-` when there is no file there."""
+    return hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else '-'
+
+
+def read_source(f: pathlib.Path) -> tuple[str | None, str]:
+    """The text of the file `f` (UTF-8, undecodable bytes replaced, universal newlines: as
+    `read_text(errors='replace')` reads it at a UTF-8 locale) and the SHA-256 (hex) of the bytes
+    it was decoded from, one read; (None, `-`) when there is no file there."""
+    if not f.is_file():
+        return None, '-'
+    data = f.read_bytes()
+    return (io.TextIOWrapper(io.BytesIO(data), encoding='utf-8', errors='replace').read(),
+            hashlib.sha256(data).hexdigest())
+
+
+def read_entries(text: str) -> list[tuple[str, str, str]]:
+    """order.tsv's `# read` lines (`READ_LINE`) read back: (path, digest, file) of each, in the
+    file's order."""
+    return [tuple(l[len(READ_LINE):].split('\t', 2)) for l in text.split('\n')
+            if l.startswith(READ_LINE) and l.count('\t') == 3]
+
+
+def sources_changed(text: str, where) -> str | None:
+    """Why the step reading an order.tsv (its text) does not read it: a file of its `# read`
+    lines (`read_entries`) whose bytes where the step reads them (`where(path, file)`, the file
+    order read; None: the step does not read that path) are not at the recorded digest (`-`, no
+    file: so a file the call graph found absent and now there is one too), the first such named
+    with its digest now and the count of the others; None when there is none. Says `run order
+    again`."""
+    bad = [(p, at, now, d) for p, d, f in read_entries(text)
+           if (at := where(p, pathlib.Path(f))) is not None and (now := file_digest(at)) != d]
+    if not bad:
+        return None
+    p, at, now, d = bad[0]
+    more = f' (and {len(bad) - 1} more files)' if len(bad) > 1 else ''
+    return (f'{p}: its bytes at {at} are at digest {now}, order.tsv records {d}{more}: run order '
+            'again')
+
+
+def order_refused(text: str | None, commit: str | None) -> str | None:
+    """Why an order.tsv (its text, None for no file) is not read by `keep` or `table` with the
+    universe.tsv at `commit` (`universe_commit`), or None: no file; no format line among its first
+    three lines (`ORDER_LINE`: written before order.tsv marked may-edges, so every entry with no
+    `?` would read as a must-edge, and before `:-` and `own`); another format than `ORDER_FORMAT`;
+    or the format line's universe commit is not `commit` (its `:<line>` entries are lines of
+    another revision's definitions). Each says `run order again`."""
+    if text is None:
+        return 'there is no order.tsv: run order again'
+    m = next((m for l in text.split('\n')[:3] if (m := ORDER_LINE.match(l))), None)
+    if m is None:
+        return ('order.tsv has no format line (written before it marked may-edges with `?` and '
+                'definitions that are no universe definition with `:-`): run order again')
+    if int(m.group(1)) != ORDER_FORMAT:
+        return f'order.tsv is of format {m.group(1)}, not {ORDER_FORMAT}: run order again'
+    if m.group(2) != commit:
+        return (f'order.tsv read the universe.tsv at modular/modular@{m.group(2)}, universe.tsv '
+                f'is at {commit}: run order again')
+    return None
+
+
+def parse_reached(col: str) -> list[tuple[str, str, str]]:
+    """order.tsv's `reaches` column read back: (name, path, wrapper) of each entry (`reach_entries`,
+    its line and its `?` dropped); [] for `-` or a missing column (an order.tsv written before the
+    call graph)."""
+    return [(n, p, w) for n, p, _, _, w in reach_entries(col)]
+
+
+def own_launch(target: str, own: set[str], types: set[str]) -> bool:
+    """Whether a launch's `target` (`launch_target`'s name, dotted) names a function the file
+    defines itself, for `order`: its last component is one of `own` (`local_defs`) and it is
+    unqualified, or its qualifier's first component is `Self` or one of `types` (the file's own
+    `struct`s and `trait`s, `file_types`); a qualifier that is a module or an imported type
+    (`lib.f`, `lib.S.run`) names another file's function."""
+    *qual, base = target.split('.')
+    return base in own and (not qual or qual[0] == 'Self' or qual[0] in types)
 
 
 def order(files: dict[str, str], names: list[str],
@@ -956,12 +1182,16 @@ def order(files: dict[str, str], names: list[str],
     launches by name, the universe functions it reaches in the call graph, `reach[path]`), the
     files that launch or reach one first, the smaller files first within each group, then by
     path. A file launches by name the last component of each name its launches launch, read as
-    the call graph reads them (`file_launches`, `launch_target`), that is a name of `names` and
-    not that of a function the file defines itself (`local_defs`, a test's own `kernel`), sorted,
-    without repetition."""
+    the call graph reads them (`file_launches`, `launch_target`), that is a name of `names`,
+    sorted, without repetition, but a launch of a function the file defines itself
+    (`own_launch`: a test's own `kernel`, launched unqualified or as a member of `Self` or of a
+    type the file defines); a qualified launch of another module's function of the name
+    (`lib.f` beside the test's own `f`) is kept."""
     rows = []
     for p, text in files.items():
-        hits = {t.split('.')[-1] for _, _, t in file_launches(text) if t is not None}
-        rows.append((p, len(text.encode()), sorted((hits & set(names)) - local_defs(text)),
-                     (reach or {}).get(p, [])))
+        code = kernel_universe.mojo_code(text).split('\n')
+        own, types = local_defs(text), {t[0] for t in file_types(code, line_indents(text))}
+        hits = {t.split('.')[-1] for _, _, t in file_launches(text)
+                if t is not None and not own_launch(t, own, types)}
+        rows.append((p, len(text.encode()), sorted(hits & set(names)), (reach or {}).get(p, [])))
     return sorted(rows, key=lambda r: (not (r[2] or r[3]), r[1], r[0]))

@@ -10,8 +10,10 @@ The kernel `k` is
     call void @llvm.nvvm.barrier.cta.sync.aligned.all(i32 0)
     ret void
 
-with the barrier declared `convergent`. Launched on one thread on the empty memory, with address
-choice and oracle 0, it starts (`start_eq`), and five steps of `Grid.Step` run it (`steps`): the
+with the barrier declared `convergent` and the kernel's `"target-cpu"` "sm_80" with the
+`"target-features"` "+ptx81,+sm_80". Launched on one
+thread on the empty memory, with address choice and oracle 0, it starts (`start_eq`), and five
+steps of `Grid.Step` run it (`steps`): the
 `alloca` makes block 2 (`g1`), the store writes 4 bytes there (`g2`), the call waits at the
 barrier (`g3`), the barrier completes (`g4`) and the return makes block 2 dead (`g5`). Every grid
 reachable from the start is closed, has its frames' `alloca`s owned by their threads and its
@@ -45,14 +47,23 @@ def body : Array Stmt :=
     { res := none, inst := .store false ⟨.int 32, .int 7⟩ ⟨.ptr 0, .loc 0⟩ none },
     { res := none, inst := .call {} .void (.fn barrierName) [(⟨.int 32, .int 0⟩, [])] }]
 
-/-- The kernel `@k`: `body`, then `ret void`. -/
+/-- Attribute group 1, `"target-cpu"="sm_80"` and `"target-features"="+ptx81,+sm_80"` (the corpus
+files' sm_80 group), of the kernels of these tests: `Func.check` refuses a call of the barrier in a
+module with no target, and at sm_80 with no `+ptxNN` (this library admits the barrier at PTX ISA
+version 7.8 or higher only, its choice: the version of the `.cta` form of PTX ISA 9.5 section
+9.7.15.1, the highest of the spellings it lists; sm_80 was introduced in 7.0; `Func.targetBad`). -/
+def sm80 : Nat × List Attr :=
+  (1, [.str "target-cpu" "sm_80", .str "target-features" "+ptx81,+sm_80"])
+
+/-- The kernel `@k`: `body`, then `ret void`, with attribute group 1 (`sm80`). -/
 def k : Func :=
   { linkage := [], cconv := some "ptx_kernel", retAttrs := [], ret := .void, name := "k",
-    params := [], group := none, names := #["entry"], blocks := #[⟨0, body, .ret none⟩] }
+    params := [], group := some 1, names := #["entry"], blocks := #[⟨0, body, .ret none⟩] }
 
-/-- The module of `k` and the barrier, with attribute group 0 `convergent`. -/
+/-- The module of `k` and the barrier, with attribute group 0 `convergent` and group 1 `sm80`. -/
 def md : Module :=
-  { (default : Module) with funcs := #[k, barrierDecl], attrGroups := #[(0, [.flag "convergent"])] }
+  { (default : Module) with
+    funcs := #[k, barrierDecl], attrGroups := #[(0, [.flag "convergent"]), sm80] }
 
 /-- The program of `md`, with the default data layout. -/
 def prog : Program :=

@@ -73,3 +73,7 @@ MojoProofTest.v16.sound_of	-	-	-	-	-
 MojoProofTest.vb16.correct	-	-	-	-	-
 MojoProofTest.vb16.sound	-	-	-	-	-
 MojoProofTest.vb16.sound_of	-	-	-	-	-
+safe_bitonic_global_step_True_06300ccc.apart	safe_bitonic_global_step_True_06300ccc.obs	apart	MojoProofTest.SweepSafe.bt.prog	MojoProofTest.SweepSafe.bt.fn_0	bitonic_global_step_True_06300ccc
+safe_bitonic_global_step_True_06300ccc.safe_at	-	-	-	-	-
+safe_vector_addition_vector_addition6A6A_793e5fe36a195e73.apart	safe_vector_addition_vector_addition6A6A_793e5fe36a195e73.obs	apart	MojoProof.Kernels.vadd.prog	MojoProof.Kernels.vadd.fn_0	vector_addition_vector_addition6A6A_793e5fe36a195e73
+safe_vector_addition_vector_addition6A6A_793e5fe36a195e73.safe_at	-	-	-	-	-

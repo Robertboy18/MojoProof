@@ -435,7 +435,8 @@ grid `g`, thread `n` and every `mma` of the table with bf16 or f16 inputs and an
 (`mmaFrags v = some (FA, FB, FC)`, `gridFmt v.ab = some fi`, `v.cd = .float`): when `n`'s warp,
 the threads from `base = n - n % volume L.block % 32`, lies whole in its block of threads and
 each lane `j < 32` waits, from thread `u j`, at that `mma` at the instruction lane
-`n % volume L.block % 32` is at, with its A, B and C registers encoding tiles `TA`, `TB`, `TC`
+`n % volume L.block % 32` is at, by that lane's decisions at its conditions
+(`Thread.decisions`), with its A, B and C registers encoding tiles `TA`, `TB`, `TC`
 of finite words (`encode`, `wordFinite`) and a callee `d j` none of whose return attributes is a
 `range`, `nonnull` or `align` (the attributes `withAttrs` refuses on an aggregate), the grid's
 step at `n` (`Grid.fire`) succeeds with a grid `g'` on the same memory in which every thread
@@ -453,7 +454,8 @@ theorem Grid.fire_mma {L : Launch} {c : Nat → Ctx} {g : Grid} {n : Nat} {v : M
     {u : Nat → Thread} {d : Nat → Func}
     (hl : ∀ j < 32, g.threads[n - n % volume L.block % 32 + j]? =
       some (.wait (u j) (.mma v) (encode (abForm v.ab) FA TA j ++ encode (abForm v.ab) FB TB j ++
-        encode (accForm v.cd) FC TC j) (d j)) ∧ (u j).at = (u (n % volume L.block % 32)).at)
+        encode (accForm v.cd) FC TC j) (d j)) ∧ (u j).at = (u (n % volume L.block % 32)).at ∧
+        (u j).decisions = (u (n % volume L.block % 32)).decisions)
     (hd : ∀ j < 32, ∀ a ∈ (d j).retAttrs, (∀ t lo hi, a ≠ .range t lo hi) ∧
       a ≠ .flag "nonnull" ∧ ∀ k, a ≠ .int "align" k) :
     ∃ y g', g.fire L c n = .ok (some g') ∧ g'.mem = g.mem ∧
@@ -511,15 +513,15 @@ theorem Grid.fire_mma {L : Launch} {c : Nat → Ctx} {g : Grid} {n : Nat} {v : M
   have hsome : ∀ (ns : List Nat) (F : Nat → List Val),
       (ns.map fun j => some (F j)).mapM id = some (ns.map F) := fun ns F => by
     induction ns <;> simp_all
-  have hres : mmaRes L.acc ((List.range 32).map fun j => g.threads[base + j]?) (u lane).at v =
-      .ok (some y) := by
+  have hres : mmaRes L.acc ((List.range 32).map fun j => g.threads[base + j]?) (u lane).at
+      (u lane).decisions v = .ok (some y) := by
     unfold mmaRes
     rw [List.mapM_map, mapM_congr (g := fun j => pure (some (X j))) fun j hj => ?_,
       List.mapM_pure]
     · simp only [bind, Except.bind, pure, Except.pure, hsome, ← mmaGrid_lanes hx', hgrid]
-    · obtain ⟨e, ht'⟩ := hl j (List.mem_range.1 hj)
+    · obtain ⟨e, ht', hc'⟩ := hl j (List.mem_range.1 hj)
       simp only [Function.comp_apply, e]
-      rw [ite_eq_left ⟨trivial, ht'⟩]
+      rw [ite_eq_left ⟨trivial, ht'⟩, ite_eq_left hc']
   have hn : g.threads[n]? = some (.wait (u lane) (.mma v) (X lane) (d lane)) := by
     rw [← hbn]
     exact (hl lane hlane32).1

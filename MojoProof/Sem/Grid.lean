@@ -36,10 +36,24 @@ by 32 (indices in x, y, z order, x fastest). A thread's special registers come f
   undefined behavior in the semantics, and in PTX on a premise about the lowering: `.aligned`
   "indicates that all threads in CTA will execute the same barrier{.cta} instruction", and in
   conditionally executed code all threads must evaluate the condition identically, "otherwise
-  behavior is undefined" (PTX ISA 9.5, section 9.7.15.1). The section speaks of PTX
-  instructions, and two LLVM sites are two PTX instructions only if the lowering keeps
-  divergently executed LLVM sites distinct PTX instructions, which no cited PTX or LLVM rule
-  gives: two identical barrier calls at the ends of two branches could lower to one instruction.
+  behavior is undefined" (PTX ISA 9.5, section 9.7.15.1), at every target. The semantics
+  releases the barrier only where that rule's premise is evident at the LLVM level: every thread
+  of the block must have reached the site by the decisions of the waiting thread at the
+  barrier's conditions, with the same call sites (`Thread.decisions`, `Thread.conds`,
+  `Func.ctrlDeps`). The conditions of the site's block, and of the block of each of its frames'
+  calls, are the conditional branches and switches it is control dependent on, those it is
+  control dependent on in each round's graph as the cycles of the function's graph that contain
+  it are cut, round by round, at their entries, and, for such a cycle with more than one entry
+  (the function's entry block counting as one), every block of the cycle with two or more
+  distinct successors (`ctrlDepsOf`); a frame's decisions at them are all it took there, newest
+  first. Another thread's other decisions are unsupported, this
+  library's refusal with PTX's rule as its reason, not undefined behavior: the decisions are LLVM
+  branch decisions, and no lowering invariant relates them to PTX's evaluation of the guarding
+  condition (the threads of two callers, say, may execute one PTX instruction). The section
+  speaks of PTX instructions, and two LLVM sites are two PTX instructions only if the lowering
+  keeps divergently executed LLVM sites distinct PTX instructions, which no cited PTX or LLVM
+  rule gives: two identical barrier calls at the ends of two branches could lower to one
+  instruction.
   So a run of the semantics that faults there is evidence of undefined behavior in PTX only on
   that premise (TRUST T7). Two faults of the same kind are stricter than PTX. A thread that
   waits at the same instruction with another barrier number: the number is "an immediate
@@ -52,7 +66,21 @@ by 32 (indices in x, y, z order, x fastest). A thread's special registers come f
   `exit`). Neither is evidence of a divergent conditional barrier, so a run of the semantics that
   faults there is no evidence of undefined behavior in PTX (TRUST T7). A barrier number outside
   0-15 (PTX has 16 barriers per block, same section) is undefined behavior. Its completion is
-  recorded in the memory's trace.
+  recorded in the memory's trace. The rule for conditionally executed code holds at every target
+  (it is no sm_6x rule), and so does the comparison of the decisions. The cut cycles are this
+  library's rule, not PTX's or LangRef's, and not LLVM's convergence model: threads that reach
+  the site after a different number of trips around a cycle that contains it took different
+  decisions at a condition, and are refused, where the site's block branches back to the cycle's
+  header and the header to itself (`h: if p then b else h`, `b: site; if q then ret else h`,
+  where `b` post-dominates `h`), where the header's other way goes through a latch block, where
+  a thread goes around an outer cycle and another around an inner one before the site's second
+  visit (`A: if p then H else J` with `H` and `J` the two cycles' entries, a decision that only
+  an intermediate round's cut graph makes a dependence), and in a cycle with two entries where
+  threads spin a different number of times at one of them; a loop before the site that does not
+  contain it (a strided loop over the threads' indices), and an inner loop of a cycle that
+  contains the site but not the site itself, add no condition, and their threads are released
+  (test module `MojoProofTest.AlignedRelease`; TRUST T23; docs/proofs/safe.md, "Aligned barriers
+  in divergent code").
 * `shfl.sync` is supported with the full member mask (all 32 bits) and the whole warp taking
   part (the lanes of a last, partial warp past the block are not threads): it completes when
   every lane of the warp waits at the same `shfl.sync` instruction with the same mode and mask,
@@ -65,11 +93,16 @@ by 32 (indices in x, y, z order, x fastest). A thread's special registers come f
   sides of it race (test "shuffle in a warp").
 * At an `mma` the participants are the 32 lanes of `n`'s warp, which must lie whole in its block
   of threads and wait at the same `mma` at the same instruction (`mmaRes`; another collective
-  or a returned lane is unsupported). The lanes' results are `mmaGrid`'s on their arguments,
-  with the launch's accumulation policy `L.acc` (bf16 and f16 inputs with an f32 accumulator,
-  finite words; every other `mma` is unsupported); the memory does not change and the trace
-  records nothing.
-  `ldmatrix` has no grid semantics yet (unsupported): its rows are reads of shared memory.
+  or a returned lane is unsupported), reached by the same decisions at its conditions, as for
+  the barrier: the `.aligned` `mma` asks all threads of the warp to execute it and to evaluate
+  its condition identically, "otherwise behavior is undefined" (section 9.7.16.5.14), at every
+  target; a lane reached by other decisions is unsupported, this library's refusal for the
+  barrier's reason. The lanes' results are
+  `mmaGrid`'s on their arguments, with the launch's accumulation policy `L.acc` (bf16 and f16
+  inputs with an f32 accumulator, finite words; every other `mma` is unsupported); the memory
+  does not change and the trace records nothing.
+  `ldmatrix` (also `.aligned`, section 9.7.16.5.15) has no grid semantics yet (unsupported): its
+  rows are reads of shared memory.
 
 `Grid.run` is the evaluator: phases in which every thread runs until it waits or returns, then
 every collective call that can complete does; no progress is a deadlock (undefined behavior).
@@ -978,7 +1011,15 @@ def Thread.resume (t : Thread) (v : Option Val) : Thread :=
 /-- The instruction a thread is at: function, block, position. This is an LLVM site; two threads
 at different sites are at different barrier instructions (`Grid.fire`), which are different PTX
 instructions only if the lowering keeps divergently executed LLVM sites distinct (the module
-docstring; TRUST T7). -/
+docstring; TRUST T7). Threads at one site are at one instruction whatever loop iteration each is
+in. At a shuffle `Grid.fire` releases them together, PTX's sm_70 meaning of `shfl.sync`
+restricted to one site; the older targets, whose Notes require convergence, are refused at the
+check (`Intrinsic.minTarget`'s sm_70, `Func.targetBad`). The barrier and `mma` are `.aligned` at
+every target: their release asks, besides one site, the same decisions at the site's conditions
+(`Thread.decisions`; `Func.ctrlDeps`: its control dependences, those in each round's graph as
+the cycles that contain it are cut at their entries, and the branching blocks of such a cycle
+with several entries), so threads at one site that took different decisions there, as after a
+different number of trips around a cycle that contains it, are refused there. -/
 def Thread.at (t : Thread) : Option (String × Nat × Nat) :=
   t.frames.head?.map fun f => (f.fn.name, f.label, f.pc)
 
@@ -1042,15 +1083,29 @@ theorem _root_.MojoProof.Sym.resumeAll_eq {l : Layout} {m : Mem} {v : Nat → Op
     exact e
 
 /-- The results of the `mma` of the importer's value `v` with the accumulation policy `A` that
-the 32 lanes of a warp, with statuses `sts` in order, wait at at the instruction `p`: lane `l`'s
-result `y l` is `mmaGrid A`'s on the lanes' arguments; `none` while a lane runs. Unsupported: a
-lane that waits at another collective or instruction or has returned, and operands `mmaGrid`
-rejects. -/
-def mmaRes (A : MmaAcc) (sts : List (Option Status)) (p : Option (String × Nat × Nat)) (v : Mma) :
+the 32 lanes of a warp, with statuses `sts` in order, wait at at the instruction `p`
+(`Thread.at`): lane `l`'s result `y l` is `mmaGrid A`'s on the lanes' arguments; `none` while a
+lane runs. Unsupported: a lane that waits at another collective or instruction or has returned,
+and operands `mmaGrid` rejects; and a lane at that instruction whose decisions
+(`Thread.decisions`, at the site's conditions, `Func.ctrlDeps`: its control dependences, those in
+each round's graph as the cycles that contain it are cut at their entries, and the branching
+blocks of such a cycle with several entries) are not `c` (`Grid.fire` gives the waiting
+thread's), this library's refusal:
+the `.aligned` `mma` asks all threads of the warp to evaluate its condition identically,
+"otherwise behavior is undefined" (PTX ISA 9.5, section 9.7.16.5.14), at every target, and lanes
+that took other LLVM decisions are not known to evaluate it identically, nor known not to (no
+lowering invariant relates the two), so the release is refused, not called undefined. -/
+def mmaRes (A : MmaAcc) (sts : List (Option Status)) (p : Option (String × Nat × Nat))
+    (c : List (String × Nat × Nat × List (Nat × Nat))) (v : Mma) :
     Except Fault (Option (Nat → Val)) := do
   let xs : List (Option (List Val)) ← sts.mapM fun
     | some (Status.wait t' (.mma v') args _) =>
-      if v' = v ∧ t'.at = p then pure (some args)
+      if v' = v ∧ t'.at = p then
+        if t'.decisions = c then pure (some args)
+        else throw (.unsupported "mma whose participants' decisions at the site's control \
+          dependences differ (this library's restriction: the .aligned mma requires all threads \
+          in the warp to evaluate its condition identically, PTX ISA 9.5 section 9.7.16.5.14, and \
+          lanes that took other LLVM branch decisions are not known to)")
       else throw (.unsupported "lanes of a warp at different collectives")
     | some (Status.wait ..) => throw (.unsupported "lanes of a warp at different collectives")
     | some .done => throw (.unsupported "mma in a warp with a returned lane")
@@ -1071,21 +1126,41 @@ still runs.
   undefined barrier number and one outside 0-15 are undefined behavior, and so, in the
   semantics, are one that waits at this instruction with another barrier number and one that
   has returned: both stricter than PTX, which admits a barrier number in a register and
-  releases a barrier from waiting on exited threads (the module docstring; TRUST T7). If no
-  participant faults and one runs or waits at another collective call, the result is `none`; if
-  all wait at this barrier, it completes.
+  releases a barrier from waiting on exited threads (the module docstring; TRUST T7). One that
+  waits at this instruction reached by other decisions than `n`'s at `n`'s conditions
+  (`Thread.decisions`: the frames' sites, and each frame's decisions at its block's conditions,
+  `Func.ctrlDeps`: the blocks its block is control dependent on, those it is control dependent
+  on in each round's graph as the cycles that contain it are cut at their entries, and the
+  branching blocks of such a cycle with several entries) is
+  unsupported, this library's refusal with section 9.7.15.1's rule for the aligned barrier in
+  conditionally executed code as its reason ("should only be used if it is known that all
+  threads in CTA evaluate the condition identically, otherwise behavior is undefined"), at every
+  target: LLVM decisions that differ do not show that PTX's evaluations of the condition differ.
+  If no participant faults and one runs or waits at another collective call, the result is
+  `none`; if all wait at this barrier, it completes.
 - At a shuffle the participants are the lanes of `n`'s warp inside its block of threads. One that
   waits at another collective, or at this one with another mode, mask or instruction, or has
   returned, is unsupported (as is a partial member mask of `n`; another lane's undefined mask
   is another mask). An undefined member mask of `n`, and an undefined lane or clamp operand of a
   lane that waits here, are undefined behavior. If no lane faults and one runs, the result is
   `none`; if all wait here, it completes.
+- The release of the lanes waiting at one shuffle site (`Thread.at`), whatever loop iteration
+  each is in, is PTX's meaning at sm_70 and higher restricted to one site: section 9.7.10.6 then
+  has `shfl.sync` "wait until all non-exited threads corresponding to membermask have executed
+  shfl.sync with the same qualifiers and same membermask value", and the convergence its Note
+  requires is for ".target sm_6x or below", which this does not model. Those targets are refused
+  at the check (`Intrinsic.minTarget`'s sm_70, this library's restriction; `Func.targetBad`).
+  This sm_70 meaning is the shuffles' only: the barrier and `mma` are `.aligned` at every target,
+  and their release compares the decisions (`Thread.decisions`).
 - At an `mma` the participants are the 32 lanes of `n`'s warp: a warp not whole in its block of
   threads, a lane that waits at another collective or instruction or has returned (`mmaRes`),
-  and operands `mmaGrid` does not model are unsupported. If no lane faults and one runs, the
+  and operands `mmaGrid` does not model are unsupported, and so is a lane at this instruction
+  reached by other decisions than `n`'s at `n`'s conditions (`mmaRes`, this library's refusal for
+  section 9.7.16.5.14's rule). If no lane faults and one runs, the
   result is `none`; if all wait here, each lane resumes with its aggregate of D registers, from
   the launch's accumulation policy `L.acc`.
-- `ldmatrix`, and a collective call with ill-typed arguments, are unsupported. -/
+- `ldmatrix` (`.aligned` too, section 9.7.16.5.15, but not released here), and a collective call
+  with ill-typed arguments, are unsupported. -/
 def Grid.fire (L : Launch) (c : Nat → Ctx) (g : Grid) (n : Nat) :
     Except Fault (Option Grid) := do
   let some (.wait t i args _) := g.threads[n]? | return none
@@ -1098,7 +1173,13 @@ def Grid.fire (L : Launch) (c : Nat → Ctx) (g : Grid) (n : Nat) :
     let group := (List.range size).map (n / size * size + ·)
     let states : List Bool ← group.mapM fun k => match g.threads[k]? with
       | some (Status.wait t' .barrier [x'] _) =>
-        if x'.word? = some bar ∧ t'.at = t.at then pure true
+        if x'.word? = some bar ∧ t'.at = t.at then
+          if t'.decisions = t.decisions then pure true
+          else throw (.unsupported "aligned barrier whose participants' decisions at the \
+            site's control dependences differ (this library's restriction: the aligned barrier \
+            in conditionally executed code requires all threads in CTA to evaluate the \
+            condition identically, PTX ISA 9.5 section 9.7.15.1, and threads that took other \
+            LLVM branch decisions are not known to)")
         else throw (.ub "threads of a block at different barriers")
       | some .done => throw (.ub "aligned barrier with a returned thread")
       | _ => pure false
@@ -1133,7 +1214,8 @@ def Grid.fire (L : Launch) (c : Nat → Ctx) (g : Grid) (n : Nat) :
     let base := n - lane
     unless n % size - lane + 32 ≤ size do
       throw (.unsupported "mma in a warp cut by its block of threads")
-    let some y ← mmaRes L.acc ((List.range 32).map fun j => g.threads[base + j]?) t.at v |
+    let some y ← mmaRes L.acc ((List.range 32).map fun j => g.threads[base + j]?) t.at
+        t.decisions v |
       return none
     let res (k : Nat) : Option Val := some (y (k - base))
     let lanes := (List.range 32).map (base + ·)
@@ -1142,13 +1224,15 @@ def Grid.fire (L : Launch) (c : Nat → Ctx) (g : Grid) (n : Nat) :
   | _, _ => throw (.unsupported "collective call with ill-typed arguments")
 
 /-- **The `mma` results come from lanes that all wait at it**, for every policy, statuses,
-instruction and `Mma` value: when `mmaRes A sts p v` gives results `y`, the `i`-th status of
-`sts` is a wait at that `mma` at the instruction `p` with arguments `x i`, for some `x` on which
-`mmaGrid A v` gives `y`. -/
+instruction, decisions and `Mma` value: when `mmaRes A sts p c v` gives results `y`, the `i`-th
+status of `sts` is a wait at that `mma` at the instruction `p` with arguments `x i`, for some `x`
+on which `mmaGrid A v` gives `y`, with the decisions `c` (`Thread.decisions`). -/
 theorem mmaRes_ok {A : MmaAcc} {sts : List (Option Status)} {p : Option (String × Nat × Nat)}
-    {v : Mma} {y : Nat → Val} (h : mmaRes A sts p v = .ok (some y)) :
+    {c : List (String × Nat × Nat × List (Nat × Nat))}
+    {v : Mma} {y : Nat → Val} (h : mmaRes A sts p c v = .ok (some y)) :
     ∃ x : Nat → List Val, mmaGrid A v x = some y ∧
-      ∀ i (hi : i < sts.length), ∃ t fn, sts[i] = some (.wait t (.mma v) (x i) fn) ∧ t.at = p := by
+      ∀ i (hi : i < sts.length), ∃ t fn, sts[i] = some (.wait t (.mma v) (x i) fn) ∧ t.at = p ∧
+        t.decisions = c := by
   have key : ∀ {F : Option Status → Except Fault (Option (List Val))} (l : List (Option Status))
       {xs : List (Option (List Val))} {ys : List (List Val)},
       l.mapM F = .ok xs → xs.mapM id = some ys →
@@ -1194,15 +1278,29 @@ theorem mmaRes_ok {A : MmaAcc} {sts : List (Option Status)} {p : Option (String 
       · rename_i t' v' args fn hs
         split
         · rename_i hc
-          intro e
-          cases e
-          obtain ⟨rfl, hat⟩ := hc
-          exact ⟨t', fn, hs, hat⟩
+          split
+          · rename_i hc'
+            intro e
+            cases e
+            obtain ⟨rfl, hat⟩ := hc
+            exact ⟨t', fn, hs, hat, hc'⟩
+          · intro e
+            cases e
         · intro e
           cases e
       all_goals intro e; cases e
     · cases h
   · cases h
+
+-- `mmaRes_ok`'s statement at b145cff, at every value of `mmaRes`'s new argument `c` (the waiting
+-- thread's decisions), from `mmaRes_ok`.
+example {A : MmaAcc} {sts : List (Option Status)} {p : Option (String × Nat × Nat)}
+    {c : List (String × Nat × Nat × List (Nat × Nat))}
+    {v : Mma} {y : Nat → Val} (h : mmaRes A sts p c v = .ok (some y)) :
+    ∃ x : Nat → List Val, mmaGrid A v x = some y ∧
+      ∀ i (hi : i < sts.length), ∃ t fn, sts[i] = some (.wait t (.mma v) (x i) fn) ∧ t.at = p :=
+  let ⟨x, hx, hs⟩ := mmaRes_ok h
+  ⟨x, hx, fun i hi => let ⟨t, fn, h₁, h₂, _⟩ := hs i hi; ⟨t, fn, h₁, h₂⟩⟩
 
 /-- One step of any schedule: a running thread takes a step, or a collective call completes. -/
 def Grid.Step (L : Launch) (c : Nat → Ctx) (g g' : Grid) : Prop :=

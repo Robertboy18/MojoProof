@@ -1,4 +1,4 @@
-import MojoProof.LLVM.Syntax
+import MojoProof.LLVM.Intrinsic
 
 /-!
 # Asm: the inline assembly the importer accepts
@@ -74,6 +74,13 @@ def ofText? (sideEffect : Bool) (template constraints : String) : Option AsmCall
 def signature : AsmCall → String
   | cpAsyncCg => "(i32, ptr addrspace(1), i32 16)"
   | cpAsyncCgSrc => "(i32, ptr addrspace(1), i32 16, i32)"
+
+/-- What form `a` requires of its module (`Req`; `Func.targetBad`, MojoProof/Sem/Thread.lean,
+checks it with the intrinsics' rows): both forms are `cp.async`, PTX ISA 9.5 §9.7.10.28.3.1,
+whose PTX ISA Notes say "Introduced in PTX ISA version 7.0" and whose Target ISA Notes say
+"Requires sm_80 or higher". -/
+def minTarget : AsmCall → Req
+  | cpAsyncCg | cpAsyncCgSrc => { sm := 80, ptx := 70, sec := "9.7.10.28.3.1" }
 
 /-- The operands `args` are those of form `a` (`signature`): a 32-bit integer, a pointer of
 address space 1, the 32-bit constant 16 and, for `cpAsyncCgSrc`, a 32-bit integer. -/

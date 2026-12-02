@@ -7,9 +7,9 @@ import GPUProof.Race
 (`GPUProof.scan`) cut into chunks of positions, each checked by the kernel on its own from a state
 written out to the next.
 
-* `scan_add`: the pass over `K + m` positions is the pass over `m` more positions from the pass
-  over `K`, for every machine. `scan_chunk` chains two such facts and `racy_eq_false_of_scan`
-  reads `racy` off the last state.
+* `scan_chunk` chains two facts of `scan_add` (GPUProof/Race.lean: the pass over `K + m`
+  positions is the pass over `m` more positions from the pass over `K`, for every machine), and
+  `racy_eq_false_of_scan` reads `racy` off the last state.
 * `Scan.quote`, `Event.quote`: a state of the pass and a trace event as terms, for every machine
   whose types `Tid`, `Job`, `Buf`, `Op`, `Proxy`, `Obj` and `Loc` have `Lean.ToExpr` instances,
   with the machine itself as the loose bound variable `0`.
@@ -32,14 +32,6 @@ namespace GPUProof
 open Lean Meta Elab
 
 variable (S : Sig)
-
-/-- The pass over the first `K + m` positions of trace `tr` is `m` more steps (`Scan.step`, at
-positions `K` to `K + m - 1`) from the pass over the first `K`, for every machine, trace, `K` and
-`m`. -/
-theorem scan_add (tr : List S.Event) (K m : Nat) :
-    scan S tr (K + m) = (List.range' K m).foldl (Scan.step tr) (scan S tr K) := by
-  rw [scan, scan, List.range_eq_range', List.range_eq_range', ← List.foldl_append,
-    ← List.range'_append_1 (s := 0), Nat.zero_add]
 
 /-- The pass over no position of trace `tr` is the state with no clock, fence or access, for every
 machine and trace. -/

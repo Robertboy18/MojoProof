@@ -112,7 +112,7 @@ def regs (n tid : Nat) (mu rs : Model FloatTy.float.fmt) : Nat → Option Val
 /-- The frame at `%453`'s branch (statement 21, :675): `ln.fn_0`, the registers `regs`, no
 recorded product, no `alloca` block, no caller register. A test definition. -/
 def frame (n tid : Nat) (mu rs : Model FloatTy.float.fmt) : Frame :=
-  ⟨ln.fn_0, ln.fn_0.b_42.label, 21, regs n tid mu rs, fun _ => none, [], none, []⟩
+  ⟨ln.fn_0, ln.fn_0.b_42.label, 21, regs n tid mu rs, fun _ => none, [], none, [], []⟩
 
 /-- The thread: the one frame `frame`, no step taken. A test definition. -/
 def thread (n tid : Nat) (mu rs : Model FloatTy.float.fmt) : Thread :=

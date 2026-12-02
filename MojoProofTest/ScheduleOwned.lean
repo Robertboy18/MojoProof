@@ -497,7 +497,7 @@ def t1 : Thread := match g1.threads[0]? with | some (Status.run t) => t | _ => �
 /-- The frame of `t1`. -/
 def f1 : Frame := match t1.frames with
   | f :: _ => f
-  | [] => ⟨kernI, 0, 0, fun _ => none, fun _ => none, [], none, []⟩
+  | [] => ⟨kernI, 0, 0, fun _ => none, fun _ => none, [], none, [], []⟩
 
 /-- The pointer in register 0 of `f1`, to the `alloca`'s block. -/
 def q1 : Ptr := match f1.regs 0 with | some (.ptr p) => p | _ => ⟨0, 0⟩

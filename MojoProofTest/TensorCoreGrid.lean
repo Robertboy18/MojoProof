@@ -40,10 +40,10 @@ def mmaBf16k8 : Mma := ⟨16, 8, 8, .bf16, .float⟩
 /-- **The grid's step at a warp's `mma.m16n8k16` with f16 inputs**, the instance of
 `Grid.fire_mma`: for every launch (so every accumulation policy `L.acc`), grid and warp whose 32
 lanes wait at the `mma` with their `<2 x half>` A and B registers and `float` C registers
-encoding tiles of finite words, from callees with no `range`, `nonnull` or `align` return
-attribute, the step succeeds with a grid on the same memory whose threads outside the warp are
-unchanged and whose lanes run on with results whose D tile is `L.acc.bits .binary16` of the
-tiles at every cell. -/
+encoding tiles of finite words, from threads at one site with one sequence of decisions
+(`Thread.decisions`) and callees with no `range`, `nonnull` or `align` return attribute, the step
+succeeds with a grid on the same memory whose threads outside the warp are unchanged and whose
+lanes run on with results whose D tile is `L.acc.bits .binary16` of the tiles at every cell. -/
 theorem f16Grid {L : Launch} {c : Nat → Ctx} {g : Grid} {n : Nat}
     (hb : n % volume L.block - n % volume L.block % 32 + 32 ≤ volume L.block)
     (TA TB TC : Nat → Nat → Nat)
@@ -54,7 +54,8 @@ theorem f16Grid {L : Launch} {c : Nat → Ctx} {g : Grid} {n : Nat}
     (hl : ∀ j < 32, g.threads[n - n % volume L.block % 32 + j]? =
       some (.wait (u j) (.mma mmaF16) (encode .vec2 (fragA 2 2 2) TA j ++
         encode .vec2 (fragB 2 2) TB j ++ encode (.word 32) (fragC 2 1) TC j) (d j)) ∧
-        (u j).at = (u (n % volume L.block % 32)).at)
+        (u j).at = (u (n % volume L.block % 32)).at ∧
+        (u j).decisions = (u (n % volume L.block % 32)).decisions)
     (hd : ∀ j < 32, ∀ a ∈ (d j).retAttrs, (∀ t lo hi, a ≠ .range t lo hi) ∧
       a ≠ .flag "nonnull" ∧ ∀ k, a ≠ .int "align" k) :
     ∃ y g', g.fire L c n = .ok (some g') ∧ g'.mem = g.mem ∧
@@ -70,10 +71,11 @@ theorem f16Grid {L : Launch} {c : Nat → Ctx} {g : Grid} {n : Nat}
 /-- **The grid's step at a warp's `mma.m16n8k8` with bf16 inputs**, the instance of
 `Grid.fire_mma` at a second shape and input format: for every launch (so every policy
 `L.acc`), grid and warp whose 32 lanes wait at the `mma` with their `i32` A and B registers (two
-bf16 each) and `float` C registers encoding tiles of finite words, from callees with no
-`range`, `nonnull` or `align` return attribute, the step succeeds with a grid on the same
-memory whose threads outside the warp are unchanged and whose lanes run on with results whose D
-tile is `L.acc.bits .bfloat16` of the tiles at every cell. -/
+bf16 each) and `float` C registers encoding tiles of finite words, from threads at one site
+with one sequence of decisions (`Thread.decisions`) and callees with no `range`, `nonnull` or
+`align` return attribute, the step succeeds with a grid on the same memory whose threads outside
+the warp are unchanged and whose lanes run on with results whose D tile is `L.acc.bits .bfloat16`
+of the tiles at every cell. -/
 theorem bf16k8Grid {L : Launch} {c : Nat → Ctx} {g : Grid} {n : Nat}
     (hb : n % volume L.block - n % volume L.block % 32 + 32 ≤ volume L.block)
     (TA TB TC : Nat → Nat → Nat)
@@ -84,7 +86,8 @@ theorem bf16k8Grid {L : Launch} {c : Nat → Ctx} {g : Grid} {n : Nat}
     (hl : ∀ j < 32, g.threads[n - n % volume L.block % 32 + j]? =
       some (.wait (u j) (.mma mmaBf16k8) (encode .pair (fragA 2 2 1) TA j ++
         encode .pair (fragB 2 1) TB j ++ encode (.word 32) (fragC 2 1) TC j) (d j)) ∧
-        (u j).at = (u (n % volume L.block % 32)).at)
+        (u j).at = (u (n % volume L.block % 32)).at ∧
+        (u j).decisions = (u (n % volume L.block % 32)).decisions)
     (hd : ∀ j < 32, ∀ a ∈ (d j).retAttrs, (∀ t lo hi, a ≠ .range t lo hi) ∧
       a ≠ .flag "nonnull" ∧ ∀ k, a ≠ .int "align" k) :
     ∃ y g', g.fire L c n = .ok (some g') ∧ g'.mem = g.mem ∧
@@ -115,7 +118,7 @@ def mmaKernel (name decl ops : String) (odd : Option (String × String × String
     | none => ""
     | some (n', d', _) => "declare { float, float, float, float } @" ++ n' ++ "(" ++ d' ++
       ") #0\n"
-  "define ptx_kernel void @k(ptr addrspace(1) %0) {\n\
+  "define ptx_kernel void @k(ptr addrspace(1) %0) #1 {\n\
     %2 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n" ++ pre ++ first ++ "4:\n\
     %5 = extractvalue { float, float, float, float } %3, 0\n\
     %6 = extractvalue { float, float, float, float } %3, 2\n\
@@ -134,7 +137,8 @@ def mmaKernel (name decl ops : String) (odd : Option (String × String × String
   declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
   declare " ++ ret ++ "{ float, float, float, float } @" ++ name ++ "(" ++ decl ++ ") #0\n" ++
   declOdd ++
-  "attributes #0 = { nocallback nounwind memory(none) }\n"
+  "attributes #0 = { nocallback nounwind memory(none) }\n\
+  attributes #1 = { \"target-cpu\"=\"sm_80\" }\n"
 
 /-- `m16n8k16` with f16 inputs: the intrinsic, its parameter types and the arguments, A
 registers `<1, 1>`, `<2, 2>`, `<1, 1>`, `<2, 2>`, B registers `<1, 1>`, C registers 0.5. -/

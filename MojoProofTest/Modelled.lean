@@ -9,7 +9,8 @@ a construct they give no meaning to. This module runs one small kernel per opcod
 importer and per intrinsic family (`MojoProof.LLVM.Intrinsic`) through the grid evaluator
 (`Grid.start`, then `Grid.run`), on one block of one thread with a buffer of 64 bytes (and, for a
 kernel of two parameters, a pointer into a block of the constant space, `constArg`), and prints
-what the run does:
+what the run does; a kernel calling an intrinsic that has a minimum target is at the target
+sm_90 with the feature `+ptx80` (`kernelAt90`):
 
 * `returns`: every thread returned, so the semantics executed each instruction of the kernel's
   straight-line body (the `br` and `switch` kernels branch on constants);
@@ -39,15 +40,21 @@ def kernel (body : String) (decls : String := "") : String :=
 /-- The kernel calling the intrinsic declared by `decl` with the call line `call`. -/
 def calls (call decl : String) : String := kernel ("  " ++ call ++ "\n") (decl ++ "\n")
 
-/-- `calls` in a kernel whose `"target-cpu"` is `sm_90`, which the grid dependency control
-instructions require (`Func.targetBad`). -/
-def callsAt90 (call decl : String) : String :=
-  "define ptx_kernel void @k(ptr addrspace(1) %0) #9 {\n  " ++ call ++ "\n  ret void\n}\n" ++
-    decl ++ "\nattributes #9 = { \"target-cpu\"=\"sm_90\" }\n"
+/-- `kernel body decls` with the `"target-cpu"` `sm_90` and the `"target-features"` `+ptx80`
+(attribute group `#9`), a target and a PTX ISA version that meet every row of
+`Intrinsic.minTarget`'s table (`Func.targetBad`): the grid dependency control instructions and
+`prefetch.tensormap` require sm_90, the others less, and `prefetch.tensormap` PTX ISA version 8.0,
+the others less. -/
+def kernelAt90 (body : String) (decls : String := "") : String :=
+  "define ptx_kernel void @k(ptr addrspace(1) %0) #9 {\n" ++ body ++ "  ret void\n}\n" ++ decls ++
+    "\nattributes #9 = { \"target-cpu\"=\"sm_90\" \"target-features\"=\"+ptx80\" }\n"
+
+/-- `calls` in a kernel whose `"target-cpu"` is `sm_90` (`kernelAt90`). -/
+def callsAt90 (call decl : String) : String := kernelAt90 ("  " ++ call ++ "\n") (decl ++ "\n")
 
 /-- The kernel calling `llvm.nvvm.prefetch.tensormap.p0` on the generic address of its second
 argument, a pointer into the constant space (address space 4), with the `"target-cpu"` `sm_90`
-that `prefetch.tensormap` requires (`Func.targetBad`). -/
+and the `+ptx80` that `prefetch.tensormap` requires (`Func.targetBad`). -/
 def prefetchAt90 : String :=
   "define ptx_kernel void @k(ptr addrspace(1) %0, ptr addrspace(4) %1) #9 {\n\
     %g = addrspacecast ptr addrspace(4) %1 to ptr\n\
@@ -55,7 +62,7 @@ def prefetchAt90 : String :=
     ret void\n\
   }\n\
   declare void @llvm.nvvm.prefetch.tensormap.p0(ptr readonly captures(none))\n\
-  attributes #9 = { \"target-cpu\"=\"sm_90\" }\n"
+  attributes #9 = { \"target-cpu\"=\"sm_90\" \"target-features\"=\"+ptx80\" }\n"
 
 /-- One binary operation `op` on two `i32` constants. -/
 def bin (op : String) : String := kernel s!"  %a = {op} i32 7, 2\n"
@@ -122,12 +129,12 @@ def cases : List (String × String) :=
    ("unreachable", "define ptx_kernel void @k(ptr addrspace(1) %0) {\n  unreachable\n}\n"),
    ("Intrinsic.sreg", calls "%a = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()"
       "declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()"),
-   ("Intrinsic.laneid", calls "%a = call i32 @llvm.nvvm.read.ptx.sreg.laneid()"
+   ("Intrinsic.laneid", callsAt90 "%a = call i32 @llvm.nvvm.read.ptx.sreg.laneid()"
       "declare i32 @llvm.nvvm.read.ptx.sreg.laneid()"),
-   ("Intrinsic.barrier", calls "call void @llvm.nvvm.barrier.cta.sync.aligned.all(i32 0)"
+   ("Intrinsic.barrier", callsAt90 "call void @llvm.nvvm.barrier.cta.sync.aligned.all(i32 0)"
       "declare void @llvm.nvvm.barrier.cta.sync.aligned.all(i32) #0\n\
       attributes #0 = { convergent }"),
-   ("Intrinsic.shfl", calls
+   ("Intrinsic.shfl", callsAt90
       "%a = call i32 @llvm.nvvm.shfl.sync.bfly.i32(i32 -1, i32 0, i32 1, i32 31)"
       "declare i32 @llvm.nvvm.shfl.sync.bfly.i32(i32, i32, i32, i32) #0\n\
       attributes #0 = { convergent }"),
@@ -136,7 +143,7 @@ def cases : List (String × String) :=
    ("Intrinsic.fminmax", calls
       "%a = call float @llvm.maxnum.f32(float 1.000000e+00, float 2.000000e+00)"
       "declare float @llvm.maxnum.f32(float, float)"),
-   ("Intrinsic.rsqrtApprox", calls
+   ("Intrinsic.rsqrtApprox", callsAt90
       "%a = call float @llvm.nvvm.rsqrt.approx.ftz.f(float 4.000000e+00)"
       "declare float @llvm.nvvm.rsqrt.approx.ftz.f(float)"),
    ("Intrinsic.lifetime", kernel "  %p = alloca i32, align 4\n\
@@ -157,18 +164,18 @@ def cases : List (String × String) :=
    ("Intrinsic.griddepLaunch", callsAt90
       "call void @llvm.nvvm.griddepcontrol.launch.dependents()"
       "declare void @llvm.nvvm.griddepcontrol.launch.dependents()"),
-   ("Intrinsic.cpAsyncCommit", calls "call void @llvm.nvvm.cp.async.commit.group()"
+   ("Intrinsic.cpAsyncCommit", callsAt90 "call void @llvm.nvvm.cp.async.commit.group()"
       "declare void @llvm.nvvm.cp.async.commit.group()"),
-   ("Intrinsic.cpAsyncWait", calls "call void @llvm.nvvm.cp.async.wait.group(i32 0)"
+   ("Intrinsic.cpAsyncWait", callsAt90 "call void @llvm.nvvm.cp.async.wait.group(i32 0)"
       "declare void @llvm.nvvm.cp.async.wait.group(i32 immarg)"),
-   ("Intrinsic.ldmatrix", kernel
+   ("Intrinsic.ldmatrix", kernelAt90
       "  %a = call { i32, i32, i32, i32 } @llvm.nvvm.ldmatrix.sync.aligned.m8n8.x4.b16.p3(\
       ptr addrspace(3) @s)\n"
       "@s = internal addrspace(3) global [64 x i8] undef, align 16\n\
       declare { i32, i32, i32, i32 } @llvm.nvvm.ldmatrix.sync.aligned.m8n8.x4.b16.p3(\
       ptr addrspace(3) readonly captures(none)) #0\n\
       attributes #0 = { convergent nocallback nounwind memory(argmem: read) }\n"),
-   ("Intrinsic.mma", calls "%a = call { float, float, float, float } \
+   ("Intrinsic.mma", callsAt90 "%a = call { float, float, float, float } \
       @llvm.nvvm.mma.m16n8k16.row.col.bf16(i32 0, i32 0, i32 0, i32 0, i32 0, i32 0, \
       float 0.000000e+00, float 0.000000e+00, float 0.000000e+00, float 0.000000e+00)"
       "declare { float, float, float, float } @llvm.nvvm.mma.m16n8k16.row.col.bf16(i32, i32, \

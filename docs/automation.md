@@ -155,8 +155,11 @@ The fragment the checker accepts:
   holds at no valuation, so a thread's walk through a block that calls it fails the admission,
   while a block no walk enters costs nothing), of a declaration with no return attributes, whose
   parameters have no attribute but `immarg` (an `immarg` parameter's argument an integer or float
-  constant; the importer already refuses a call whose argument at an intrinsic's immediate
-  position, `Intrinsic.imm`, is not a constant integer, whatever the declaration spells) and whose
+  constant; the importer already refuses, in every block, a call whose argument at an immediate
+  position is not a constant, the positions being those of the recognizer's table,
+  `Intrinsic.imm`, whatever the declaration spells, and those the declaration marks `immarg`, and
+  it refuses `immarg` on a call's argument and on a defined function's parameter, so on an
+  imported program this condition never fails) and whose
   attributes
   `Func.check` accepts, with no fast-math flags and no call-site attributes, each argument an
   operand the checker takes (`SState.op`) or a closed constant (`Value.closedLit`: an integer,
@@ -705,11 +708,12 @@ on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:303) on paths of who
    `WarpSegs` at the grid's index with its lanes' threads the start's. Its memory invariant is
    indexed by warps where `Kernel.sound_of_chainsAt`'s is indexed by threads.
 2. Built: `Kernel.sound_of_phases` (KernelWarps.lean:569), with barriers. `WarpSegsBar … bar l p
-   V Q` (:126) is one warp's phase that ends at a barrier: `WarpSegs`' premises for the phase's
+   D V Q` (:126) is one warp's phase that ends at a barrier: `WarpSegs`' premises for the phase's
    `J` shuffles out of `N > J` waits, each lane's `J`-th wait the barrier call on the word `bar`
    at block `l`, position `p`, delivering no value, `Q` of the memory after the last lane, and
-   each lane resumed there of `V` (from its run through the waits after the `J`-th, as
-   `WarpWait.of_waits` concludes it). The theorem's statement is this one:
+   each lane's thread waiting there with the decisions `D` (`Thread.decisions`) and, resumed, of
+   `V` (from its run through the waits after the `J`-th, as `WarpWait.of_waits` concludes it).
+   The theorem's statement is this one:
 
    ```lean
    theorem Kernel.sound_of_phases {prog : Program} {fn : Func} {L : Launch} {args : List Val}
@@ -727,11 +731,12 @@ on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:303) on paths of who
            (P : Nat → Nat → Nat → Mem → Prop),
            (∀ n, T (n / volume L.block) 0 n (Grid.thread g n)) ∧ P 0 0 0 g.mem ∧
            (∀ b < volume L.grid, ∀ i < J b, ∃ bar < 16, ∃ l p,
+             ∃ D : List (String × Nat × Nat × List (Nat × Nat)),
              ∀ w (hw : w < (blockWarps L b).length), ∀ t m₀,
                (∀ j ∈ warpLanes L (blockWarps L b)[w],
                  T b i ((blockWarps L b)[w] + j) (t ((blockWarps L b)[w] + j))) →
                P b i w m₀ →
-               WarpSegsBar prog fn L c (blockWarps L b)[w] t m₀ bar l p (T b (i + 1))
+               WarpSegsBar prog fn L c (blockWarps L b)[w] t m₀ bar l p D (T b (i + 1))
                  (P b i (w + 1))) ∧
            (∀ b < volume L.grid, ∀ i < J b, ∀ m₁, P b i (blockWarps L b).length m₁ →
              P b (i + 1) 0 (m₁.log (.barrier b))) ∧
@@ -768,8 +773,24 @@ on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:303) on paths of who
    `BlockBar.of_waits` needs the word and the position and `WarpWait.of_waits` the memory; and the
    clause for `V` is an implication from what `WarpWait.of_waits` concludes about the lane (its
    status there, `statusAt` of its first `J` deliveries, is the wait by thread `u`; `u` is at
-   `(fn.name, l, p)`; the lane runs from `u.resume none` through the waits after the `J`-th),
-   so that a test proves `V` from the thread `statusAt` computes.
+   `(fn.name, l, p)`; the lane runs from `u.resume none` through the waits after the `J`-th) to
+   `u.decisions = D` and `V`, so that a test proves both from the thread `statusAt` computes.
+
+   The decisions `D` are those `Grid.fire`'s release compares: it releases the threads of a
+   block waiting at one barrier site only when each has the waiting thread's decisions at the
+   conditions the site's block depends on, and those of each caller's call site
+   (`Thread.decisions`), and refuses the release otherwise, unsupported (PTX ISA 9.5 section
+   9.7.15.1, `.aligned`, leaves a run whose threads evaluate such a condition differently
+   undefined; the same for `mma` at section 9.7.16.5.14). The phase's `∃ D` is chosen once for
+   the block's warps, so every lane's waiting thread has the same decisions; `BlockBar.of_waits`
+   (CanonBar.lean) and `Grid.fire_barrier` (SchedWait.lean) take that equality, and the phase
+   is released. A kernel theorem supplies `D` by `Thread.decisions_one` (KernelWarps.lean) for
+   a thread of one frame at a block with no control dependence, `[(fn.name, l, p, [])]`, by
+   `Thread.decisions_congr` (KernelWarps.lean) for threads whose frames have the same blocks and
+   positions and whose traces agree at the blocks' conditions, or by computing each lane's
+   decisions. What stays trusted is the reading of LLVM's branch decisions
+   as PTX's evaluation of the conditions (docs/TRUST.md T23); the check, its tests and what is
+   left: docs/proofs/safe.md, "Aligned barriers in divergent code".
 
    It generalizes `Kernel.sound_of_warps`, the case `J b = 0` for every block (proved, above),
    and through it `Kernel.sound_of_chainsAt`, the case with no collective, where each warp's

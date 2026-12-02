@@ -331,10 +331,10 @@ mojo_kernel loopK := cntKP cntK
     obtain ⟨hP, hfn, hn, h7, h8, hm⟩ := hV
     first
       | obtain ⟨hW, hd, hpc, -⟩ := invB_entry (c := V.ctx) (k := V.k) (m := V.mem)
-          (f := ⟨V.fn, 0, 0, V.regs, V.prods, [], none, []⟩) hfn h7 h8 hm
+          (f := ⟨V.fn, 0, 0, V.regs, V.prods, [], none, [], []⟩) hfn h7 h8 hm
         exact ⟨hW, hd, hpc⟩
       | exact (invB_entry (c := V.ctx) (k := V.k) (m := V.mem)
-          (f := ⟨V.fn, 0, 0, V.regs, V.prods, [], none, []⟩) hfn h7 h8 hm).2.2.2
+          (f := ⟨V.fn, 0, 0, V.regs, V.prods, [], none, [], []⟩) hfn h7 h8 hm).2.2.2
       | (intro i hi W hW; exact invB_step hP hn hi hW)
       | (intro W hW; exact invB_exit hn hW)
 

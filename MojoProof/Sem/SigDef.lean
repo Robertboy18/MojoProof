@@ -158,8 +158,19 @@ def Launch.maxBlock : Dim → Nat
   | .z => 64
   | _ => 1024
 
-/-- A launch PTX accepts: every side of the grid and of the block is positive and at most the
-maximum, and a block has at most 1024 threads. -/
+/-- The launches the theorems cover: every side of the grid is positive and at most `maxGrid`,
+every side of the block is positive and at most `maxBlock`, and a block has at most 1024 threads.
+The sides' limits are PTX ISA 9.5's per-axis maxima: section 10.2, "%ntid", gives "sm_20, sm_3x,
+sm_5x, sm_6x, sm_7x, sm_8x, sm_9x, sm_10x, sm_12x" "1024 1024 64" (and "sm_1x" "512 512 64"), and
+section 10.7, "%nctaid", gives "sm_3x, sm_5x, sm_6x, sm_7x, sm_8x, sm_9x, sm_10x, sm_12x"
+"2^31 -1 65535 65535" (and "sm_1x, sm_20" "65535 65535 65535"). The 1024-thread bound is not
+read from PTX: section 10.2 says only that "The total number of threads in a CTA is
+(%ntid.x * %ntid.y * %ntid.z)", and section 2.2.3 that "There is a maximum number of threads that
+a CTA can contain" without the number; it is this library's restriction, so a launch with more
+threads in a block is outside every theorem with this premise. Neither table has a row for
+`sm_11x`, while the importer accepts `sm_110`, `sm_110a` and `sm_110f` (`nvptxCpus`): the limits at
+those targets are assumed to be those of the other targets from `sm_30` (TRUST T21), not read
+from the tables; targets below `sm_30` are refused (`smTarget`). -/
 structure Launch.Valid (L : Launch) : Prop where
   /-- Builds `Launch.Valid` from its five fields. -/
   mk ::

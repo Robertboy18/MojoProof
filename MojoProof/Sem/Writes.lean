@@ -419,6 +419,9 @@ theorem step_allocas {c : Ctx} {t : Thread} {m : Mem} {r : Step} (h : step c t m
     | exact allocas_cons h1 h2 (exec_allocas ‹_›)
     | exact allocas_cons h1 (fun _ => id) fun b hb => by simp at hb
     | exact allocas_cons h1 h2 fun b hb => .inl (by rwa [enter_allocas ‹_›] at hb)
+    | exact allocas_cons h1 h2 fun b hb => .inl (by
+        simp only [Frame.branched, Frame.switched] at hb
+        rwa [enter_allocas ‹_›] at hb)
     | exact allocas_cons (h2 _ List.mem_cons_self) (fun g hg => h2 g (List.mem_cons_of_mem _ hg))
         fun b hb => .inl (by simpa only [Frame.set_allocas] using hb)
 
