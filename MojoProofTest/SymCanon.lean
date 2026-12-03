@@ -204,7 +204,7 @@ theorem shP_eq {ra : List Attr} (h : Checks ra) :
 
 /-- The frame of `kern` at the shuffle's instruction (block `sh`, position 0), with no register,
 product, `alloca` block, caller register or caller's `alloca` block. -/
-def fr : Frame := ⟨kern, 4, 0, fun _ => none, fun _ => none, [], none, [], []⟩
+def fr : Frame := ⟨kern, 4, 0, fun _ => none, fun _ => none, [], none, [], [], []⟩
 
 /-- Thread `n`'s frame at the start (`fr` if it has none). -/
 def f0 (ra : List Attr) (B n : Nat) : Frame := (Grid.thread (g0 ra B) n).frames.headD fr

@@ -382,7 +382,8 @@ done and takes no step, so with `n = k = 0` the step of `k` after that of `n` do
 theorem start_twin : Relation.ReflTransGen (Grid.Step .one Launch.c) Launch.g0 Launch.g4 ∧
     Launch.g4.pending Launch.c 0 = [] ∧ Launch.g4.advance Launch.c 0 = .ok (some Launch.g5) ∧
     Launch.g5.advance Launch.c 0 = .ok none :=
-  ⟨Launch.reach4, rfl, Launch.steps.2.2.2.2, rfl⟩
+  ⟨Launch.reach4, by with_unfolding_all rfl, Launch.steps.2.2.2.2,
+    by with_unfolding_all rfl⟩
 
 /-! ## The premise on accesses from ownership (`Grid.pending_apart`) -/
 
@@ -491,7 +492,8 @@ theorem fire_diamond : ∃ gk gf g₁ g₂, fires.advance ctxB 1 = .ok (some gk)
     gk.fire (launch2 1 1 1 1) ctxB 0 = .ok (some g₁) ∧ gf.advance ctxB 1 = .ok (some g₂) ∧
     g₁.Same g₂ := by
   obtain ⟨gk, hk⟩ : ∃ gk, fires.advance ctxB 1 = .ok (some gk) := ⟨_, rfl⟩
-  obtain ⟨gf, hf⟩ : ∃ gf, fires.fire (launch2 1 1 1 1) ctxB 0 = .ok (some gf) := ⟨_, rfl⟩
+  obtain ⟨gf, hf⟩ : ∃ gf, fires.fire (launch2 1 1 1 1) ctxB 0 = .ok (some gf) :=
+    ⟨_, by with_unfolding_all rfl⟩
   obtain ⟨g₁, g₂, h₁, h₂, h⟩ := Grid.advance_fire_comm hk hf (by decide)
   exact ⟨gk, gf, g₁, g₂, hk, hf, h₁, h₂, h⟩
 
@@ -504,7 +506,8 @@ theorem fire_twin : .barrier (ctxOf 1).who.cta ∈ fires.fired (launch2 1 1 1 1)
       fires.fire (launch2 1 1 1 1) ctxOf 0 = .ok (some gf) ∧
       gk.fire (launch2 1 1 1 1) ctxOf 0 = .ok (some g₁) ∧ gf.advance ctxOf 1 = .ok (some g₂) ∧
       ¬ g₁.Same g₂ :=
-  ⟨by decide, _, _, _, _, rfl, rfl, rfl, rfl, fun h => absurd h.2.2.2.clash (by decide +kernel)⟩
+  by with_unfolding_all exact ⟨by decide, _, _, _, _, rfl, rfl, rfl, rfl,
+    fun h => absurd h.2.2.2.clash (by decide +kernel)⟩
 
 /-- The callee of a shuffle, `i32 @llvm.nvvm.shfl.sync.bfly.i32`, its result in
 `range(i32 0, 8)`. -/
@@ -594,7 +597,8 @@ theorem start_fire_diamond : ∃ t vs fn, b4.threads[0]? = some (.wait t .barrie
   obtain ⟨t, vs, fn, hb⟩ : ∃ t vs fn, b4.threads[0]? = some (.wait t .barrier vs fn) :=
     ⟨_, _, _, rfl⟩
   obtain ⟨gk, hk⟩ : ∃ gk, b4.advance cB 1 = .ok (some gk) := ⟨_, rfl⟩
-  obtain ⟨gf, hf⟩ : ∃ gf, b4.fire (launch2 2 1 1 1) cB 0 = .ok (some gf) := ⟨_, rfl⟩
+  obtain ⟨gf, hf⟩ : ∃ gf, b4.fire (launch2 2 1 1 1) cB 0 = .ok (some gf) :=
+    ⟨_, by with_unfolding_all rfl⟩
   obtain ⟨g₁, g₂, h₁, h₂, h⟩ := Grid.start_reach_fire_comm startB_eq b4_reach hk hf
   exact ⟨t, vs, fn, hb, gk, gf, g₁, g₂, hk, hf, h₁, h₂, h⟩
 
@@ -624,9 +628,10 @@ theorem bars_diamond : ∃ gn gj, bars.fire (launch2 1 1 1 1) ctxB 0 = .ok (some
     runs gj = [false, true] ∧ ∃ g₁ g₂, gn.fire (launch2 1 1 1 1) ctxB 1 = .ok (some g₁) ∧
       gj.fire (launch2 1 1 1 1) ctxB 0 = .ok (some g₂) ∧ g₁.Same g₂ := by
   obtain ⟨gn, hn, rn⟩ : ∃ gn, bars.fire (launch2 1 1 1 1) ctxB 0 = .ok (some gn) ∧
-      runs gn = [true, false] := ⟨_, rfl, rfl⟩
+      runs gn = [true, false] :=
+        ⟨_, by with_unfolding_all rfl, by with_unfolding_all rfl⟩
   obtain ⟨gj, hj, rj⟩ : ∃ gj, bars.fire (launch2 1 1 1 1) ctxB 1 = .ok (some gj) ∧
-      runs gj = [false, true] := ⟨_, rfl, rfl⟩
+      runs gj = [false, true] := by with_unfolding_all exact ⟨_, rfl, rfl⟩
   refine ⟨gn, gj, hn, hj, rn, rj,
     (Grid.fire_fire_comm (n := 0) (j := 1) rfl hn hj).resolve_left fun e => ?_⟩
   rw [e, rj] at rn
@@ -637,7 +642,7 @@ threads 0, and either thread's fire completes the barrier for both and gives one
 fire completes, since no thread waits. -/
 theorem bars_same : ∃ g', bars.fire (launch2 1 1 2 1) ctxOf 0 = .ok (some g') ∧
     bars.fire (launch2 1 1 2 1) ctxOf 1 = .ok (some g') ∧ runs g' = [true, true] :=
-  ⟨_, rfl, rfl, rfl⟩
+  by with_unfolding_all exact ⟨_, rfl, rfl, rfl⟩
 
 /-- Threads 0 and 1 at `regT`, waiting at a butterfly shuffle of all lanes with lane mask `1` and
 clamp `31`, of `5` and `6`, on `Closed.mem1`. -/
@@ -708,10 +713,10 @@ theorem start_bars : Relation.ReflTransGen (Grid.Step (launch2 2 1 1 1) cB) runB
         gj.fire (launch2 2 1 1 1) cB 0 = .ok (some g₂) ∧ g₁.Same g₂ := by
   obtain ⟨gn, hn, rn⟩ : ∃ gn, b6.fire (launch2 2 1 1 1) cB 0 = .ok (some gn) ∧
       runs gn = [true, false] :=
-    ⟨_, rfl, rfl⟩
+    ⟨_, by with_unfolding_all rfl, by with_unfolding_all rfl⟩
   obtain ⟨gj, hj, rj⟩ : ∃ gj, b6.fire (launch2 2 1 1 1) cB 1 = .ok (some gj) ∧
       runs gj = [false, true] :=
-    ⟨_, rfl, rfl⟩
+    by with_unfolding_all exact ⟨_, rfl, rfl⟩
   refine ⟨(b4_reach.tail (c := b5) ⟨1, .inl rfl⟩).tail (c := b6) ⟨1, .inl rfl⟩, gn, gj, hn, hj, rn,
     rj, (Grid.start_fire_fire_comm startB_eq hn hj).resolve_left fun e => ?_⟩
   rw [e, rj] at rn

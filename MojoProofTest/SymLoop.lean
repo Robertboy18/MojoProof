@@ -145,7 +145,7 @@ def frameC (n : Nat) : Frame :=
     fun r => if r = 7 then some (.bits 64 (BitVec.ofNat 64 n))
       else if r = 8 then some (.ptr ⟨outC.2, 0⟩)
       else none,
-    fun _ => none, [], none, [], []⟩
+    fun _ => none, [], none, [], [], []⟩
 
 /-- The entry block: a `br` into the header. -/
 sym_summary cntE := cntP cnt 0 0
@@ -607,7 +607,7 @@ def frame2 : Frame :=
       else if r = 11 then some (.ptr ⟨out2.2, 0⟩)
       else if r = 16 then some (.ptr ⟨out3.2, 0⟩)
       else none,
-    fun _ => none, [], none, [], []⟩
+    fun _ => none, [], none, [], [], []⟩
 
 /-- The first header from position 1, after its `phi`. -/
 sym_summary c2H := cnt2P cnt2 1 1
@@ -745,7 +745,7 @@ def frameT : Frame :=
     fun r => if r = 9 then some (.bits 64 (BitVec.ofNat 64 2))
       else if r = 13 then some (.ptr ⟨out2.2, 0⟩)
       else none,
-    fun _ => none, [], none, [], []⟩
+    fun _ => none, [], none, [], [], []⟩
 
 /-- The outer header from position 1, after its `phi`; its `condBr` enters the inner header
 (`Exit.phi`). -/

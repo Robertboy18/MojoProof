@@ -42,25 +42,25 @@ proof line (docs/proofs/safe.md, "The spec-free mode").
   does the same with `fmul contract` in the fragment: `mojo_kernel … contract`, an earlier
   `coversEntryWith true` theorem, the admission `Kernel.Admits true`; without the keyword a block
   with `fmul contract` is refused (`mojo_kernel`'s message). `mojo_safe n := P fn at L args m
-  ch ω hm hf` also adds `n.safe_at`, the kernel safe at the one choice `ch` and oracle `ω` at
-  that launch, arguments and memory (`hm` its `Mem.BytesIn`), the admission decided by
-  `decide +kernel`; `n.apart`, the kernel sound there for the relation `Kernel.Apart w` (`w`
-  the program's pointer widths: the run's blocks pass the address check), by
-  `MojoProof.Sem.Kernel.sound_apart` (`hf` the memory's `Mem.FreeAbove`, the admission with the
-  test by `decide +kernel`); and the witness `n.obs` at that choice and oracle,
-  `L.Valid ∧ ∃ y, Kernel.Obs … ∧ Kernel.Apart w y`, the launch's validity by
-  `Launch.Valid.of_valid` (every closed launch) and the run by `Kernel.Sound.exists_obs` at
-  `n.apart`. The heartbeat limit of one declaration (in thousands of heartbeats) is compared
-  with two counts. The elaborator's is the small allocations since the declaration's start, the
-  kernel's in a `decide +kernel` included, compared only at the elaborator's own checks, none of
-  which runs inside the kernel: the kernel's allocations in the `decide +kernel` of `n.safe_at`
-  and `n.apart` are counted only at the elaborator's next check, and in these two none follows
+  ch ω hm hf` also adds `n.apart`, the kernel sound at the one choice `ch` and oracle `ω` at that
+  launch, arguments and memory for the relation `Kernel.Apart w` (`w` the program's pointer
+  widths: the run's blocks pass the address check), by `MojoProof.Sem.Kernel.sound_apart` (`hm`
+  the memory's `Mem.BytesIn`, `hf` its `Mem.FreeAbove`, the admission with the address test
+  decided by `decide +kernel`: the command's one decision); `n.safe_at`, the kernel safe there
+  (`Kernel.Safe`), by `Kernel.Safe.of_sound` at `n.apart`, with no decision; and the witness
+  `n.obs` at that choice and oracle, `L.Valid ∧ ∃ y, Kernel.Obs … ∧ Kernel.Apart w y`, the
+  launch's validity by `Launch.Valid.of_valid` (every closed launch) and the run by
+  `Kernel.Sound.exists_obs` at `n.apart`. The heartbeat limit of one declaration (in thousands
+  of heartbeats) is compared with two counts. The elaborator's is the small allocations since the
+  declaration's start, the kernel's in a `decide +kernel` included, compared only at the
+  elaborator's own checks, none of which runs inside the kernel: the kernel's allocations in the
+  `decide +kernel` of `n.apart` are counted only at the elaborator's next check, and none follows
   the decision (`n.apart` passes `Kernel.sound_apart`'s `hfn` as the term `rfl`; by its default,
   the tactic `rfl`, a check would run after the decision and fail once the decision's allocations
   pass the limit). The kernel's is the count of its own type checker's steps, compared as it goes
   (past the limit the decision fails with `(kernel) deterministic timeout`). So the limit bounds
-  the elaborator's work and the kernel's steps, not the kernel's allocations in these two
-  decisions. When the admission is false the command fails with `Kernel.firstFail`'s text, the
+  the elaborator's work and the kernel's steps, not the kernel's allocations in this decision.
+  When the admission is false the command fails with `Kernel.firstFail`'s text, the
   first obligation left; when the addresses at the choice fail the address check, with
   `Kernel.apartWhy`'s (the first block or pair of blocks that fails and the check, say the
   overlapping pair at the constant choice 0); in either case it adds nothing after
@@ -74,7 +74,7 @@ proof line (docs/proofs/safe.md, "The spec-free mode").
   (`MojoProof.Sym.coversTable contract`, by `decide +kernel`) and `n.safe`
   (`Kernel.safe_of_walks` at `n.table` and the fuel `F`); with `at` it first evaluates the walks
   (`Kernel.walkFail`: a thread whose walk does not reach `ret` within `F` blocks refuses the
-  launch), then adds `n.safe_at`, `n.apart` (at the walks' paths, `Kernel.walks_covers`) and
+  launch), then adds `n.apart` (at the walks' paths, `Kernel.walks_covers`), `n.safe_at` and
   `n.obs` as above.
 
 The theorems are for every program, kernel, launch, arguments and memory; the command's are
@@ -494,40 +494,26 @@ first failure. -/
       | .str _ "safe", .thmInfo t => if t.type == safeT then some c else none
       | _, _ => none
   let fmd := if contract then ", with `fmul contract` in the checker's fragment" else ""
-  let safeN ← match safeN with
-    | some c => pure c
-    | none => do
-      let name := base ++ `safe
-      liftCoreM <| addDecl (.thmDecl { name, levelParams := [], type := safeT, value := safeE })
-      addDocStringCore (base ++ `safe) <| match sumsN? with
-        | some sumsN => s!"**`{fnText}` is safe** (`Kernel.Safe`) for every launch, arguments \
-          and memory whose pointer bytes are known, at the admission `Kernel.admitsWalk \
-          {contract}` of the walks of its threads through the table `{short sumsN}` of at most \
-          {walkF.getD 0} blocks each, for the observation of the blocks{fmd}: \
-          `Kernel.safe_of_walks` at `{coversN}` (`mojo_safe {n} … walk {walkF.getD 0}`). It \
-          covers this one kernel."
-        | none => s!"**`{fnText}` is safe** (`Kernel.Safe`) for every \
-          launch, arguments and memory whose pointer bytes are known, at the admission \
-          `Kernel.Admits {contract}` of its paths, for the observation of the blocks{fmd}: \
-          `Kernel.safe_of_admits` at `{coversN}`, with the parameters' clauses{cls} derived \
-          from the function (`mojo_safe {n}`). It covers this one kernel."
-      pure (base ++ `safe)
+  if safeN.isNone then
+    let name := base ++ `safe
+    liftCoreM <| addDecl (.thmDecl { name, levelParams := [], type := safeT, value := safeE })
+    addDocStringCore (base ++ `safe) <| match sumsN? with
+      | some sumsN => s!"**`{fnText}` is safe** (`Kernel.Safe`) for every launch, arguments \
+        and memory whose pointer bytes are known, at the admission `Kernel.admitsWalk \
+        {contract}` of the walks of its threads through the table `{short sumsN}` of at most \
+        {walkF.getD 0} blocks each, for the observation of the blocks{fmd}: \
+        `Kernel.safe_of_walks` at `{coversN}` (`mojo_safe {n} … walk {walkF.getD 0}`). It \
+        covers this one kernel."
+      | none => s!"**`{fnText}` is safe** (`Kernel.Safe`) for every \
+        launch, arguments and memory whose pointer bytes are known, at the admission \
+        `Kernel.Admits {contract}` of its paths, for the observation of the blocks{fmd}: \
+        `Kernel.safe_of_admits` at `{coversN}`, with the parameters' clauses{cls} derived \
+        from the function (`mojo_safe {n}`). It covers this one kernel."
   -- 5. with `at`: the kernel safe at the launch, and the witness
   if a.isNone then return
   let sealed := (← getReducibilityStatus ``Array.anyM.loop) matches .irreducible
   let unsealIn (c : TSyntax `command) : CommandElabM (TSyntax `command) :=
     if sealed then `(command| unseal Array.anyM.loop in $c:command) else pure c
-  let atId := mkIdent (n ++ `safe_at)
-  elabCommand (← unsealIn (← `(command|
-    theorem $atId : $(mkCIdent ``Kernel.Safe) $Pstx $fnstx $L $args $m
-        (fun ch' ω' => ch' = $ch ∧ ω' = $ω) (fun m => some m.blocks) :=
-      $(mkCIdent ``Kernel.Safe.narrow) ($(mkCIdent safeN) $L $args $m $hm)
-        (fun _ _ ⟨h1, h2⟩ => by subst h1 h2; decide +kernel))))
-  addDocStringCore (base ++ `safe_at) s!"**`{fnText}` is safe at one launch**: `{safeN}` at \
-    the launch `{Ltext}`, the arguments `{args.raw.prettyPrint}` and the memory \
-    `{m.raw.prettyPrint}`, at the one address choice `{ch.raw.prettyPrint}` and oracle \
-    `{ω.raw.prettyPrint}`, whose admission the kernel decides (`decide +kernel`). A test of one \
-    launch."
   let apartId := mkIdent (n ++ `apart)
   let hc : Lean.Term ← if sumsN?.isSome then
       `($(mkCIdent ``Kernel.walks_covers) $(mkCIdent coversN) $Fq $L $args $m $ch $ω)
@@ -548,6 +534,16 @@ first failure. -/
     (`Kernel.sound_apart` at {atWhat}, the admission with the test decided by \
     `decide +kernel`). A test of one launch, one choice and one oracle: it names no footprint \
     and no family."
+  let atId := mkIdent (n ++ `safe_at)
+  elabCommand (← `(command|
+    theorem $atId : $(mkCIdent ``Kernel.Safe) $Pstx $fnstx $L $args $m
+        (fun ch' ω' => ch' = $ch ∧ ω' = $ω) (fun m => some m.blocks) :=
+      $(mkCIdent ``Kernel.Safe.of_sound) $(mkCIdent (base ++ `apart))))
+  addDocStringCore (base ++ `safe_at) s!"**`{fnText}` is safe at one launch**: at the launch \
+    `{Ltext}`, the arguments `{args.raw.prettyPrint}` and the memory `{m.raw.prettyPrint}`, at \
+    the one address choice `{ch.raw.prettyPrint}` and oracle `{ω.raw.prettyPrint}` \
+    (`Kernel.Safe.of_sound` at `{n}.apart`, whose admission the kernel decides). A test of one \
+    launch."
   let obsId := mkIdent (n ++ `obs)
   elabCommand (← `(command|
     theorem $obsId : Launch.Valid $L ∧ ∃ y, $(mkCIdent ``Kernel.Obs) $Pstx $fnstx $L $args $m

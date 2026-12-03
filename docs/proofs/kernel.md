@@ -948,7 +948,8 @@ mojo_kernel naive := naive.prog naive.fn_0 reads bA := a1, bB := a2 writes bC :=
 
 - `paths : List (List (Nat × List Cond × Summary))` is the kernel's loop-free paths from the entry
   block, and `chains : List LoopChain` is its sequences of loops. Both are terms, as
-  `Kernel.sound_mat` takes them.
+  `Kernel.sound_mat` takes them. With `mat` and no terms the command derives them
+  (below).
 - The clauses must be `reads` of `a1` and `a2`, `writes` of `a0`, and `scalars` of `a3`, `a4`
   and `a5` (the command's clause order is `reads`, `writes`, `scalars`). Their names are the
   binder names of the inputs, the output and the sizes `m`, `n`, `K`.
@@ -957,14 +958,20 @@ mojo_kernel naive := naive.prog naive.fn_0 reads bA := a1, bB := a2 writes bC :=
   clause, with `map2`, or with neither for a loop-free kernel.
 - `mat` is not combined with `map2` or `loop`.
 
-**The chains are arguments, not computed.** The loop clause computes the chains from the
-header, but it needs its own obligations (`pre`, `inv`, `trips` and `post` over valuations), and
-their shapes carry neither the memory facts of `Kernel.sound_mat`'s per-thread premises (`Elem`,
-`Elem.Only`, the buffers) nor the 2-D index facts. The runs are proved over the given chains
-instead. For naive, `NaiveIn.runIn` proves the run over `chainN` through
-`NaiveThread.thread_run`. The command checks the given paths and chains with the path checker,
-by evaluation, before it adds anything. So a wrong chain is refused, and it cannot make a
-theorem hold.
+**The paths and the chains, given or derived.** With terms, the clause takes them as they are.
+With no terms (`mat`, `mat inv`), the command derives them from the program by `kernelLoops`, the
+function the loop clause uses, at the one header of `cutPoints fn`. It adds `n.b<i>`, `n.paths`,
+`n.seg`, `n.chain` and `n.chains = [n.chain]`, for a kernel of one loop with one path into it,
+one round and one path out, and refuses other kernels with a message that names their loops
+(docs/proofs/loop.md, "The paths and the chain from the program", which lists the messages).
+For naive the derived values are `[skipN]` and `[chainN]` by `rfl` (`naive_derived`,
+MojoProofTest/NaiveSound.lean). The loop clause's obligations (`pre`, `inv`, `trips` and `post`
+over valuations) carry neither the memory facts of `Kernel.sound_mat`'s per-thread premises
+(`Elem`, `Elem.Only`, the buffers) nor the 2-D index facts, so `mat` uses the derivation only,
+not those obligations. For naive, `NaiveIn.runIn` proves the run over `chainN` through
+`NaiveThread.thread_run`. The command checks the paths and chains, given or derived, with the
+path checker, by evaluation, before it adds anything. So a wrong chain is refused, and it cannot
+make a theorem hold.
 
 **Checks, each an error naming the reason and `fn`; a refused command adds nothing:**
 
@@ -1260,11 +1267,12 @@ Hand-written proof lines of NaiveThread.lean (the lines of the proofs, after the
 not blank or comment): 178 before, 141 after; `thread_run` 47 to 12, `thread_skip` 41 to 9, and
 `round_inv` 30.
 
-**Syntax.** `mat paths chains inv`, a keyword with no terms:
+**Syntax.** `mat paths chains inv`, a keyword with no terms, or `mat inv` with the paths and the
+chains derived (MojoProofTest/NaiveSound.lean's command):
 
 ```lean
 mojo_kernel naive := naive.prog naive.fn_0 reads bA := a1, bB := a2 writes bC := a0
-  scalars m := a3, n := a4, K := a5 contract mat [skipN] [chainN] inv
+  scalars m := a3, n := a4, K := a5 contract mat inv
 ```
 
 The invariant `I` is a binder of the generated theorems, not a term of the clause; the trip count is

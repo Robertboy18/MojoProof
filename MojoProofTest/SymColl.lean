@@ -256,14 +256,14 @@ theorem hs4 : ∃ Es, Seq c (fun n => (stop t2 (memAt t1 m1 4) n).resume (r3 n))
 theorem warp0 : warpThreads L 0 = List.range 4 := by decide
 
 /-- The barrier (`BlockBar`): every thread of block 0 waits from `u1` at the barrier of number 0,
-at the instruction of thread 0. -/
+at the instruction of thread 0, with its decisions, in no cycle with several entries. -/
 theorem hb1 : BlockBar L 0 (fun n => .wait (u1 n) .barrier [.bits 32 0] Launch.barrierDecl) u1 :=
   ⟨fun _ => .bits 32 0, fun _ => Launch.barrierDecl, 0, by decide, fun n hn => by
     have hn : n < 4 := by
       have h4 : volume L.block = 4 := rfl
       rw [h4] at hn
       omega
-    interval_cases n <;> exact ⟨rfl, rfl, by kernel_rfl, by kernel_rfl⟩⟩
+    interval_cases n <;> exact ⟨rfl, rfl, by kernel_rfl, by kernel_rfl, by kernel_rfl⟩⟩
 
 /-- **The first shuffle** (`WarpShfl`; `hx2` at 67bd004, its `m2` unfolded): from the threads at
 it (`hw2`'s statuses) on the memory they leave, lane `j` resumed from `u2 j` with `r2 j`, lane

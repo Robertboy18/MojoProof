@@ -71,6 +71,7 @@ digraph modules {
     "MojoProof.Sem.Closed";
     "MojoProof.Sem.Confluence";
     "MojoProof.Sem.ContractOff";
+    "MojoProof.Sem.CtrlGraph";
     "MojoProof.Sem.Determinism";
     "MojoProof.Sem.Dot";
     "MojoProof.Sem.Elementwise";
@@ -163,6 +164,7 @@ digraph modules {
     "MojoProof.Sym.Start";
     "MojoProof.Sym.StartShared";
     "MojoProof.Sym.Term";
+    "MojoProof.Sym.TraceStep";
     "MojoProof.Sym.Vals";
     "MojoProof.Sym.WaitAt";
     "MojoProof.Sym.WaitVia";
@@ -290,8 +292,10 @@ digraph modules {
     "MojoProofTest.LnRunTest";
     "MojoProofTest.Lockstep";
     "MojoProofTest.LoopFacts";
+    "MojoProofTest.LoopsRefuse";
     "MojoProofTest.Main";
     "MojoProofTest.Map2Step";
+    "MojoProofTest.MatDerive";
     "MojoProofTest.Matmul";
     "MojoProofTest.MetaRun";
     "MojoProofTest.Modelled";
@@ -323,6 +327,7 @@ digraph modules {
     "MojoProofTest.OblMeta";
     "MojoProofTest.OblNaive";
     "MojoProofTest.OblShared";
+    "MojoProofTest.OldRelease";
     "MojoProofTest.Ops";
     "MojoProofTest.OpsWith";
     "MojoProofTest.Payload";
@@ -637,6 +642,7 @@ digraph modules {
   "MojoProof.Sem.Confluence" -> "MojoProof.Sem.Frame";
   "MojoProof.Sem.Confluence" -> "MojoProof.Sem.Rmw";
   "MojoProof.Sem.ContractOff" -> "MojoProof.Sem.SkelStep";
+  "MojoProof.Sem.CtrlGraph" -> "MojoProof.Sem.Thread";
   "MojoProof.Sem.Determinism" -> "MojoProof.Sem.Bad";
   "MojoProof.Sem.Dot" -> "FloatLib.Floats.Formats.BinaryInterchange.Analysis.HalfUlp";
   "MojoProof.Sem.Dot" -> "FloatLib.Floats.Formats.BinaryInterchange.Conversion.Cast.Proof";
@@ -867,6 +873,7 @@ digraph modules {
   "MojoProof.Sym.StartShared" -> "MojoProof.Sym.Start";
   "MojoProof.Sym.Term" -> "MojoProof.Sem.SigDef";
   "MojoProof.Sym.Term" -> "MojoProof.Sym.ArgsOnly";
+  "MojoProof.Sym.TraceStep" -> "MojoProof.Sym.Rel";
   "MojoProof.Sym.Vals" -> "MojoProof.Sym.Obl";
   "MojoProof.Sym.WaitAt" -> "MojoProof.Sym.WaitVia";
   "MojoProof.Sym.WaitVia" -> "MojoProof.Sym.OblSeg";
@@ -1106,6 +1113,7 @@ digraph modules {
   "MojoProofTest.GevmSpec" -> "MojoProofTest.SymLane";
   "MojoProofTest.GevmSpec" -> "MojoProofTest.TileGrade";
   "MojoProofTest.GevmTrace" -> "MojoProofTest.SegEvents";
+  "MojoProofTest.GevmWarp0" -> "MojoProof.Sem.CtrlGraph";
   "MojoProofTest.GevmWarp0" -> "MojoProof.Sym.KernelWarps";
   "MojoProofTest.GevmWarp0" -> "MojoProofTest.GevmBar";
   "MojoProofTest.GevmWarp0" -> "MojoProofTest.SegEvents";
@@ -1198,12 +1206,15 @@ digraph modules {
   "MojoProofTest.LoopFacts" -> "MojoProofTest.SymLoop";
   "MojoProofTest.LoopFacts" -> "MojoProofTest.SymNaive";
   "MojoProofTest.LoopFacts" -> "MojoProofTest.SymSelect";
+  "MojoProofTest.LoopsRefuse" -> "MojoProofTest.SymLoop";
   "MojoProofTest.Main" -> "MojoProof.LLVM.Import";
   "MojoProofTest.Main" -> "MojoProof.LLVM.Printer";
   "MojoProofTest.Main" -> "MojoProofTest.Eval";
   "MojoProofTest.Main" -> "MojoProofTest.Gpu";
   "MojoProofTest.Main" -> "MojoProofTest.SymStatic";
   "MojoProofTest.Map2Step" -> "MojoProof.Kernels.Formats";
+  "MojoProofTest.MatDerive" -> "MojoProof.Kernels.Vadd";
+  "MojoProofTest.MatDerive" -> "MojoProofTest.SymLoop";
   "MojoProofTest.Matmul" -> "MojoProof.Sem.Matmul";
   "MojoProofTest.Matmul" -> "MojoProofTest.FloatRel";
   "MojoProofTest.MetaRun" -> "MojoProof.Sym.Block";
@@ -1244,6 +1255,7 @@ digraph modules {
   "MojoProofTest.NaiveRun" -> "MojoProofTest.SymPhi";
   "MojoProofTest.NaiveSound" -> "MojoProof.Sym.KernelCmd";
   "MojoProofTest.NaiveSound" -> "MojoProofTest.NaiveFam";
+  "MojoProofTest.NaiveSound" -> "MojoProofTest.SweepSafe";
   "MojoProofTest.NaiveSpec" -> "MojoProof.Sem.Matmul";
   "MojoProofTest.NaiveSpec" -> "MojoProof.Sym.KernelMat";
   "MojoProofTest.NaiveSpec" -> "MojoProofTest.NaiveThread";
@@ -1298,6 +1310,8 @@ digraph modules {
   "MojoProofTest.OblNaive" -> "MojoProofTest.SymPhi";
   "MojoProofTest.OblShared" -> "MojoProof.Sym.Obl";
   "MojoProofTest.OblShared" -> "MojoProofTest.SymLoop";
+  "MojoProofTest.OldRelease" -> "MojoProof.Sym.SchedWait";
+  "MojoProofTest.OldRelease" -> "MojoProofTest.TensorCoreGrid";
   "MojoProofTest.Ops" -> "MojoProof.Kernels.Vadd";
   "MojoProofTest.Ops" -> "MojoProof.Sym.Ops";
   "MojoProofTest.OpsWith" -> "MojoProofTest.KernelContract";

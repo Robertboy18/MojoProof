@@ -4,13 +4,14 @@ scripts/safe_sweep.py --self-test` (the gate's command) runs it, as does `python
 scripts/safe_sweep_test.py`. The checks are in the modules beside this one, by step:
 sweep_test_keep.py (keep's crediting rules, keep and corpus), sweep_test_compile.py (compile),
 sweep_test_order.py (order and the call graph), sweep_test_table.py (table and attempt) and
-sweep_test_witness.py (the witness step) and sweep_test_deps.py (a compile's record), each a few
-parts (functions of a dict `env`: the self-test's `check`, `result` and `S`, and the values earlier
-parts return); `self_test` runs the parts in the order of `BEFORE`, `INSIDE` (in one temporary
+sweep_test_witness.py and sweep_test_bind.py (the witness step) and sweep_test_deps.py (a
+compile's record), each a few parts (functions of a dict `env`: the self-test's `check`, `result`
+and `S`, and the values earlier parts return); `self_test` runs the parts in the order of `BEFORE`, `INSIDE` (in one temporary
 directory, `env['o']`) and `AFTER`."""
 import sys
 
 from safe_sweep import *  # noqa: F403  (the steps, their constants and the modules they import)
+import sweep_test_bind
 import sweep_test_compile
 import sweep_test_deps
 import sweep_test_keep
@@ -21,19 +22,22 @@ import sweep_test_witness
 # the number of checks `self_test` runs (each call of its `check`, a check in a loop once per
 # round) at the tree that last added one: a run of fewer fails, so a check removed or skipped
 # is seen; a change that adds checks raises it to the new count
-FLOOR = 276
+FLOOR = 390
 
 # the parts, in the order their checks run: before the temporary directory, in it, after it
 BEFORE = (sweep_test_keep.part_names, sweep_test_compile.part_targets,
           sweep_test_order.part_launches, sweep_test_table.part_rows, sweep_test_order.part_graph,
           sweep_test_table.part_counts, sweep_test_order.part_states,
-          sweep_test_witness.part_witness)
+          sweep_test_witness.part_witness, sweep_test_bind.part_statements,
+          sweep_test_bind.part_names)
 INSIDE = (sweep_test_compile.part_child, sweep_test_keep.part_step, sweep_test_keep.part_identity,
           sweep_test_deps.part_deps,
           sweep_test_compile.part_signals, sweep_test_keep.part_cut,
           sweep_test_compile.part_versions, sweep_test_table.part_attempt,
           sweep_test_witness.part_check, sweep_test_witness.part_proofs,
-          sweep_test_witness.part_run)
+          sweep_test_witness.part_run, sweep_test_bind.part_cached,
+          sweep_test_bind.part_wrappers, sweep_test_bind.part_bindings,
+          sweep_test_bind.part_closure)
 AFTER = (sweep_test_table.part_picks,)
 
 

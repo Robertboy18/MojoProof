@@ -118,7 +118,7 @@ theorem steps :
     g0.advance c 0 = .ok (some g1) ∧ g1.advance c 0 = .ok (some g2) ∧
       g2.advance c 0 = .ok (some g3) ∧ g3.fire .one c 0 = .ok (some g4) ∧
       g4.advance c 0 = .ok (some g5) :=
-  ⟨rfl, rfl, rfl, rfl, rfl⟩
+  ⟨rfl, rfl, rfl, by with_unfolding_all rfl, by with_unfolding_all rfl⟩
 
 /-- `g1` is reachable from the start. -/
 theorem reach1 : Relation.ReflTransGen (Grid.Step .one c) g0 g1 := .single ⟨0, .inl steps.1⟩
@@ -169,6 +169,7 @@ theorem changes :
         g5.mem ∧
       g5.threads[0]? = some .done ∧ (g5.mem.blocks 2).map (·.live) = some false :=
   ⟨Grid.start_reach_changes (t := ⟨_, 1⟩) start_eq reach1 rfl steps.2.1, rfl,
-    Grid.start_reach_changes (t := ⟨_, 3⟩) start_eq reach4 rfl steps.2.2.2.2, rfl, rfl⟩
+    Grid.start_reach_changes (t := ⟨_, 3⟩) start_eq reach4 (by with_unfolding_all rfl)
+      steps.2.2.2.2, by with_unfolding_all rfl, by with_unfolding_all rfl⟩
 
 end MojoProofTest.Launch

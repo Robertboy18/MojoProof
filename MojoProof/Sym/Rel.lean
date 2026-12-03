@@ -752,12 +752,14 @@ theorem Frame.foldl_with {α : Type} (F : Frame → α → Frame)
 
 /-- `enter` reads the frame's function, block, registers and `fmul contract` operands only: on
 a frame `g` with those of `f`, it gives `f`'s result with `g`'s `alloca` blocks, caller's
-register, blocks of the frames below (`Frame.outer`) and trace (`Frame.trace`). -/
+register, blocks of the frames below (`Frame.outer`), trace (`Frame.trace`) and call positions
+(`Frame.calls`). -/
 theorem enter_congr {s : Scope} {f g f' : Frame} {d : Nat} (h : enter s f d = .ok f')
     (hfn : g.fn = f.fn) (hl : g.label = f.label) (hr : g.regs = f.regs)
     (hp : g.prods = f.prods) :
     enter s g d = .ok { f' with
-      allocas := g.allocas, dest := g.dest, outer := g.outer, trace := g.trace } := by
+      allocas := g.allocas, dest := g.dest, outer := g.outer, trace := g.trace,
+      calls := g.calls } := by
   unfold enter at h ⊢
   rw [hfn, hl]
   cases hb : f.fn.blocks.find? (·.label == d) with
@@ -944,7 +946,7 @@ theorem SState.exitAt_sound {V : Valuation} {vs : List (Except Fault Val)} {f fe
       cases he'
       obtain ⟨f', hf'⟩ := SState.enter_ok hR (s := V.ctx.scope me fe k) rfl hc' hcs
       have ht : fe.branched d d f' = f' := by
-        rw [Frame.branched, Frame.decided, ite_eq_left rfl, ← enter_trace hf']
+        rw [Frame.branched, Frame.decided_eq, ite_eq_left rfl, ← enter_trace hf']
       refine ⟨.next ⟨f' :: rest, k + 1⟩ me, ?_, ?_⟩
       · (simp only [Exit.next, SVal.eval, ite_self, hf', bind, Except.bind, pure, Except.pure, ht])
       · (simp only [step, hb, hpc, ↓reduceDIte, hterm, hf', bind, Except.bind, pure,

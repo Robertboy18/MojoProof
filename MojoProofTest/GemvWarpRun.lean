@@ -1943,7 +1943,7 @@ def c64 (i : Nat) : Ctx :=
 2, `M = 2`, 0, `K = 4`), no `alloca` block. A test definition. -/
 def f64 : Frame :=
   ⟨gemv.fn_0, 6, 0, fun i => [Val.ptr ⟨3, 0⟩, .ptr ⟨1, 0⟩, .ptr ⟨2, 0⟩, .bits 32 (.ofNat 32 2),
-    .bits 32 0, .bits 32 (.ofNat 32 4)][i]?, fun _ => none, [], none, [], []⟩
+    .bits 32 0, .bits 32 (.ofNat 32 4)][i]?, fun _ => none, [], none, [], [], []⟩
 
 /-- The first warp of one block of 64 threads (`launch2 1 1 64 1`), threads 0 to 31: the
 contexts `c64`, the threads at `f64`'s start, the memory `n3`, `M = 2`, `K = 4`, row 0. A test

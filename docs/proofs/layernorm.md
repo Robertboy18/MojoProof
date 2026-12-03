@@ -379,9 +379,9 @@ The left-out premises are `run_entryB`'s, at `ln256.prog.layout`. Two routes:
   its program only through the layout. With it, the runs at `lnFam.fn B` in `ln.prog` transport
   to `ln256.fn_0` in `ln256.prog`. That layer is MojoProof/Sym/.
 
-What a step reads, and where the files differ. `step` (MojoProof/Sem/Thread.lean:837) reads the
-current block (:840), the program's layout (:648, :703), its intrinsics (:588, :773, :784) and its
-module, for callees by name and their attribute groups (:771, :785, :792, :848-849).
+What a step reads, and where the files differ. `step` (MojoProof/Sem/Thread.lean:1542) reads the
+current block (:1546), the program's layout (:1095, :1160), its intrinsics (:1035, :1230, :1241) and its
+module, for callees by name and their attribute groups (:1228, :1242, :1249, :1554-1555).
 Evaluated, `lnFam.fn 256` and `ln256.fn_0` (likewise at 64 and 1024) differ in 5 of their 60
 blocks, at labels 1, 73, 97, 451 and 455. The loop's blocks (labels 471, 473, 486, 487, 488, 499,
 500, 501 and 510) and the exit's target 38 are equal, and the entry edge's block 455
@@ -397,7 +397,7 @@ missing is the second route's congruence, by induction over `EdgeWith` and `Roun
 gives the covers at `ln256.prog` and `ln256.fn_0`. With the congruence, `LnHead`'s fields `prog`
 and `fn` (MojoProofTest/LnRun.lean:646) take a program `P` and a function `F`, and
 `round_trueB` and `round_falseB` (MojoProofTest/LnRound.lean:247, :176) and `entry_edgeB` and
-`run_fromB` (MojoProofTest/LnRun.lean:1509, :1313) are proved again over them.
+`run_fromB` (MojoProofTest/LnRun.lean:1514, :1313) are proved again over them.
 
 A family that covers the files themselves is no route. `mojo_family` abstracts only one integer
 constant of a `bin` statement, and the files differ also at :30 (an `icmp`) and in the names.

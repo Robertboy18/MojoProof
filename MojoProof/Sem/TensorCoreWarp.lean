@@ -436,7 +436,8 @@ grid `g`, thread `n` and every `mma` of the table with bf16 or f16 inputs and an
 the threads from `base = n - n % volume L.block % 32`, lies whole in its block of threads and
 each lane `j < 32` waits, from thread `u j`, at that `mma` at the instruction lane
 `n % volume L.block % 32` is at, by that lane's decisions at its conditions
-(`Thread.decisions`), with its A, B and C registers encoding tiles `TA`, `TB`, `TC`
+(`Thread.decisions`) and in no cycle with several entries at any frame (`Thread.irreducibleAt`),
+with its A, B and C registers encoding tiles `TA`, `TB`, `TC`
 of finite words (`encode`, `wordFinite`) and a callee `d j` none of whose return attributes is a
 `range`, `nonnull` or `align` (the attributes `withAttrs` refuses on an aggregate), the grid's
 step at `n` (`Grid.fire`) succeeds with a grid `g'` on the same memory in which every thread
@@ -455,7 +456,7 @@ theorem Grid.fire_mma {L : Launch} {c : Nat → Ctx} {g : Grid} {n : Nat} {v : M
     (hl : ∀ j < 32, g.threads[n - n % volume L.block % 32 + j]? =
       some (.wait (u j) (.mma v) (encode (abForm v.ab) FA TA j ++ encode (abForm v.ab) FB TB j ++
         encode (accForm v.cd) FC TC j) (d j)) ∧ (u j).at = (u (n % volume L.block % 32)).at ∧
-        (u j).decisions = (u (n % volume L.block % 32)).decisions)
+        (u j).decisions = (u (n % volume L.block % 32)).decisions ∧ (u j).irreducibleAt = none)
     (hd : ∀ j < 32, ∀ a ∈ (d j).retAttrs, (∀ t lo hi, a ≠ .range t lo hi) ∧
       a ≠ .flag "nonnull" ∧ ∀ k, a ≠ .int "align" k) :
     ∃ y g', g.fire L c n = .ok (some g') ∧ g'.mem = g.mem ∧
@@ -519,9 +520,11 @@ theorem Grid.fire_mma {L : Launch} {c : Nat → Ctx} {g : Grid} {n : Nat} {v : M
     rw [List.mapM_map, mapM_congr (g := fun j => pure (some (X j))) fun j hj => ?_,
       List.mapM_pure]
     · simp only [bind, Except.bind, pure, Except.pure, hsome, ← mmaGrid_lanes hx', hgrid]
-    · obtain ⟨e, ht', hc'⟩ := hl j (List.mem_range.1 hj)
+    · obtain ⟨e, ht', hc', hir⟩ := hl j (List.mem_range.1 hj)
       simp only [Function.comp_apply, e]
-      rw [ite_eq_left ⟨trivial, ht'⟩, ite_eq_left hc']
+      rw [ite_eq_left ⟨trivial, ht'⟩]
+      simp only [hir]
+      rw [ite_eq_left hc']
   have hn : g.threads[n]? = some (.wait (u lane) (.mma v) (X lane) (d lane)) := by
     rw [← hbn]
     exact (hl lane hlane32).1

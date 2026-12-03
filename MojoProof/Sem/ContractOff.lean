@@ -326,6 +326,9 @@ proof term. -/
 /-- The flags removed keep a function's name. -/
 @[simp] theorem _root_.MojoProof.LLVM.Func.contractOff_name (fn : Func) :
     fn.contractOff.name = fn.name := by cases fn; rfl
+/-- The flags removed keep a function's local names. -/
+@[simp] theorem _root_.MojoProof.LLVM.Func.contractOff_names (fn : Func) :
+    fn.contractOff.names = fn.names := by cases fn; rfl
 /-- The flags removed keep a function's parameters. -/
 @[simp] theorem _root_.MojoProof.LLVM.Func.contractOff_params (fn : Func) :
     fn.contractOff.params = fn.params := by cases fn; rfl
@@ -424,9 +427,9 @@ theorem _root_.MojoProof.LLVM.Stmt.checkAtomic_contractOff (fn : Func) (st : Stm
 
 /-- `Frame.contractOff` of a frame with its position, label or blocks changed. -/
 @[simp] theorem Frame.contractOff_upd (f : Frame) (l pc : Nat) (al : List Nat) :
-    (Frame.mk f.fn l pc f.regs f.prods al f.dest f.outer f.trace).contractOff =
+    (Frame.mk f.fn l pc f.regs f.prods al f.dest f.outer f.trace f.calls).contractOff =
       Frame.mk f.contractOff.fn l pc f.contractOff.regs f.contractOff.prods al f.contractOff.dest
-        f.contractOff.outer f.contractOff.trace :=
+        f.contractOff.outer f.contractOff.trace f.contractOff.calls :=
   by cases f; rfl
 
 /-- The fragment's premise on the intrinsics, at every name the program maps to one. -/
@@ -843,7 +846,9 @@ theorem step_fbinOracle {c : Ctx} {t t' : Thread} {m m' : Mem} (hP : c.prog.fbin
         intro g' hg'
         rcases List.mem_cons.1 hg' with rfl | hg'
         · exact hg
-        · exact hw g' hg'
+        · rcases List.mem_cons.1 hg' with rfl | hg'
+          · exact hf
+          · exact hr g' hg'
   · rw [dite_eq_right hpc] at h
     repeat' (first | split at h | (simp only [bind, Except.bind, pure, Except.pure] at h))
     all_goals cases h
@@ -1009,6 +1014,28 @@ theorem Thread.conds_contractOff (t : Thread) : t.contractOff.conds = t.conds :=
   rw [List.map_map]
   exact List.map_congr_left fun f _ => Func.contractOff_ctrlDeps f.fn f.label
 
+/-- The flags removed keep, at every block, whether it is in a cycle with several entries
+(`Func.irreducible`): the function's names and its blocks' labels and terminators are kept. -/
+theorem _root_.MojoProof.LLVM.Func.contractOff_irreducible (fn : Func) (l : Nat) :
+    fn.contractOff.irreducible l = fn.irreducible l := by
+  unfold Func.irreducible
+  rw [Func.contractOff_blocks, Array.map_map]
+  rfl
+
+/-- `Thread.contractOff` keeps a thread's first frame at a block in a cycle with several entries
+(`Thread.irreducibleAt`): it keeps every frame's function name, names and block. -/
+theorem Thread.irreducibleAt_contractOff (t : Thread) :
+    t.contractOff.irreducibleAt = t.irreducibleAt := by
+  unfold Thread.irreducibleAt Thread.contractOff
+  dsimp only
+  generalize t.frames = fs
+  induction fs with
+  | nil => rfl
+  | cons f fs ih =>
+    rw [List.map_cons, List.findSome?_cons, List.findSome?_cons, ih]
+    simp only [Frame.contractOff, Func.contractOff_irreducible, Func.contractOff_name,
+      Func.contractOff_names]
+
 /-- `Thread.contractOff` keeps a thread's decisions at every conditions (`Thread.ctrlAt`): it
 keeps every frame's function name, block, position and trace. -/
 theorem Thread.ctrlAt_contractOff (t : Thread) (cs : List (List Nat)) :
@@ -1020,10 +1047,18 @@ theorem Thread.ctrlAt_contractOff (t : Thread) (cs : List (List Nat)) :
   | nil => rfl
   | cons f fs ih => simp only [List.map_cons, Frame.ctrls, ih]; rfl
 
-/-- `Thread.contractOff` keeps a thread's decisions (`Thread.decisions`). -/
+/-- `Thread.contractOff` keeps a thread's decisions (`Thread.decisions`): it keeps every frame's
+block, position and call positions too. -/
 theorem Thread.decisions_contractOff (t : Thread) : t.contractOff.decisions = t.decisions := by
   unfold Thread.decisions
   rw [Thread.conds_contractOff, Thread.ctrlAt_contractOff]
+  congr 1
+  unfold Thread.contractOff
+  dsimp only
+  generalize t.frames = fs
+  cases fs with
+  | nil => rfl
+  | cons f fs => simp only [List.map_cons, List.tail_cons, List.map_map]; rfl
 
 /-- Resuming with every value `v` commutes with `Thread.contractOff`: for every thread `t`,
 `(t.resume v).contractOff = t.contractOff.resume v` (the map keeps the block, the position and
@@ -1143,7 +1178,8 @@ theorem Grid.fire_contractOff {P Q : Program} {ω : Nat → Nat → Nat} {c c' :
       rcases b with _ | ⟨x', _ | ⟨y', r'⟩⟩
       all_goals try exact .ok rfl
       dsimp only
-      simp only [Thread.at_contractOff, Thread.decisions_contractOff]
+      simp only [Thread.at_contractOff, Thread.decisions_contractOff,
+        Thread.irreducibleAt_contractOff]
       exact .refl (fun _ => rfl) _
     · intro s₁ s₂ hs
       rw [List.forall₂_eq_eq_eq] at hs
@@ -1220,7 +1256,7 @@ theorem Grid.fire_contractOff {P Q : Program} {ω : Nat → Nat → Nat} {c c' :
           cases i <;> first
             | rfl
             | simp only [Option.map, Status.contractOff, Thread.at_contractOff,
-                Thread.decisions_contractOff]
+                Thread.decisions_contractOff, Thread.irreducibleAt_contractOff]
     rw [e]
     refine Except.Rel.bind (R := Eq) (.refl (fun _ => rfl) _) fun r₁ r₂ hr => ?_
     subst hr

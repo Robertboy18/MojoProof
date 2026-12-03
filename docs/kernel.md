@@ -75,7 +75,8 @@ that the generated theorems give the block number or the value of that parameter
   count `n`; it is `none` for a thread that stores nothing. The specification is written in Lean
   before the command, and it is the claim the command proves.
 - `mat paths chains` (optional, last) declares the kernel a matmul kernel, with its paths and
-  sequences of loops as terms ("The matmul clause `mat`" below).
+  sequences of loops as terms; `mat` with no terms derives them from the program ("The matmul
+  clause `mat`" below).
 
 Each parameter must be named by exactly one clause.
 
@@ -200,8 +201,15 @@ shape. Here `paths : List (List (Nat × List Cond × Summary))` are the kernel's
 from the entry block and `chains : List LoopChain` its sequences of loops, both terms; the
 command checks them with the path checker (`coversEntryWith contract` and
 `coversChainsWith contract`) by evaluation before it adds anything, so a wrong path or chain is
-refused. `contract` is optional and sets the flag of the checks and the runs. `mat` is not
-combined with `map2` or `loop`. The clauses must be `reads` of `a1`, `a2`, `writes` of `a0` and
+refused. With `mat` alone (no terms), the command derives `paths` and `chains` from the program,
+as the loop clause does, at the one header of `cutPoints fn`: for a kernel of one loop with one
+path into it, one round and one path out, it adds `n.b<i>`, `n.paths`, `n.seg`, `n.chain` and
+`n.chains = [n.chain]` and goes on as with those terms (for the naive kernel they are `[skipN]`
+and `[chainN]`; `mojo_kernel naive := … contract mat inv` is MojoProofTest/NaiveSound.lean's
+command). Another kernel is refused with a message naming its loops, and you give the terms. The
+derivation is not trusted: the derived terms pass the same path checks by evaluation as given
+ones (docs/proofs/loop.md, "The paths and the chain from the program"). `contract` is optional
+and sets the flag of the checks and the runs. `mat` is not combined with `map2` or `loop`. The clauses must be `reads` of `a1`, `a2`, `writes` of `a0` and
 `scalars` of `a3`, `a4`, `a5`, and their names are the binder names of the blocks and sizes in
 the theorems, so none may be one of their other binder names (`matBinders`: `L`, `t`, `x`, `k`,
 `c`, `f`, `h`, `Hin`, …).
@@ -235,7 +243,7 @@ cells.
 
 The command does not find the run of a thread in bounds: a matmul thread's run needs a loop
 invariant over the dot product at every launch, which no tactic of the library finds. With the
-keyword `inv` after the clause's two terms (`mat paths chains inv`), for `chains` one chain of
+keyword `inv` after the clause's two terms (`mat paths chains inv`, or `mat inv`), for `chains` one chain of
 one loop with no nested loop, it proves the run from an invariant you give. It adds three more
 theorems. `n.runInv` is the run of one thread in bounds, from the facts the start gives it
 (`Mat.Entry`, the inputs other than the output, `Elem` and `Elem.Only` before it), its bounds

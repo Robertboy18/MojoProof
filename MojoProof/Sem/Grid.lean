@@ -39,14 +39,20 @@ by 32 (indices in x, y, z order, x fastest). A thread's special registers come f
   behavior is undefined" (PTX ISA 9.5, section 9.7.15.1), at every target. The semantics
   releases the barrier only where that rule's premise is evident at the LLVM level: every thread
   of the block must have reached the site by the decisions of the waiting thread at the
-  barrier's conditions, with the same call sites (`Thread.decisions`, `Thread.conds`,
-  `Func.ctrlDeps`). The conditions of the site's block, and of the block of each of its frames'
-  calls, are the conditional branches and switches it is control dependent on, those it is
-  control dependent on in each round's graph as the cycles of the function's graph that contain
-  it are cut, round by round, at their entries, and, for such a cycle with more than one entry
-  (the function's entry block counting as one), every block of the cycle with two or more
-  distinct successors (`ctrlDepsOf`); a frame's decisions at them are all it took there, newest
-  first. Another thread's other decisions are unsupported, this
+  barrier's conditions, with the same call sites and, at each, the same number of calls made
+  there by the caller's frame (`Thread.decisions`, `Thread.conds`, `Func.ctrlDeps`,
+  `Frame.callNo`). The conditions of the site's block, and of the block of each of its frames'
+  calls, are the conditional branches and switches it is control dependent on, and those it is
+  control dependent on in each round's graph as the cycles that contain it are cut, round by
+  round, at their entries, all in the function's reachable graph, the function's graph without
+  the edges of the blocks its entry block does not reach (`ctrlScan`, `ctrlDepsOf`); a frame's
+  decisions at them are all it took there, newest first. These are compared only where every such
+  block (the site's, and each frame's call's) is in no cycle with more than one entry, in the
+  reachable graph or in any round's cut graph (the function's entry block counting as one entry,
+  a block the entry block does not reach as no entry): at a block in one, the barrier is not
+  released, whatever the decisions, and the fault names the function and the block
+  (`Func.irreducible`, `Thread.irreducibleAt`). That refusal is this library's restriction,
+  not undefined behavior in PTX or LLVM. Another thread's other decisions are unsupported, this
   library's refusal with PTX's rule as its reason, not undefined behavior: the decisions are LLVM
   branch decisions, and no lowering invariant relates them to PTX's evaluation of the guarding
   condition (the threads of two callers, say, may execute one PTX instruction). The section
@@ -75,10 +81,16 @@ by 32 (indices in x, y, z order, x fastest). A thread's special registers come f
   where `b` post-dominates `h`), where the header's other way goes through a latch block, where
   a thread goes around an outer cycle and another around an inner one before the site's second
   visit (`A: if p then H else J` with `H` and `J` the two cycles' entries, a decision that only
-  an intermediate round's cut graph makes a dependence), and in a cycle with two entries where
-  threads spin a different number of times at one of them; a loop before the site that does not
-  contain it (a strided loop over the threads' indices), and an inner loop of a cycle that
-  contains the site but not the site itself, add no condition, and their threads are released
+  an intermediate round's cut graph makes a dependence); a site in a cycle with two entries is
+  refused whether or not its threads took the same path, but not one whose other entry is reached
+  only from a block the entry block does not reach (its threads are released when they took the
+  same path); a loop before the site that does not contain it (a strided loop over the threads'
+  indices), and an inner loop of a cycle that contains the site but not the site itself, add no
+  condition, and their threads are released. Threads whose callers are at different calls of
+  one call site, as at different trips of a caller's loop with no condition (`h: call @f; br h`,
+  the site in `@f` under a condition decided differently at the two trips), took no different
+  decision at a condition of a frame, and are refused by the call numbers (`Frame.callNo`); the
+  top frame's visits of the site's position are not counted (docs/proofs/safe.md's plan)
   (test module `MojoProofTest.AlignedRelease`; TRUST T23; docs/proofs/safe.md, "Aligned barriers
   in divergent code").
 * `shfl.sync` is supported with the full member mask (all 32 bits) and the whole warp taking
@@ -1016,10 +1028,16 @@ in. At a shuffle `Grid.fire` releases them together, PTX's sm_70 meaning of `shf
 restricted to one site; the older targets, whose Notes require convergence, are refused at the
 check (`Intrinsic.minTarget`'s sm_70, `Func.targetBad`). The barrier and `mma` are `.aligned` at
 every target: their release asks, besides one site, the same decisions at the site's conditions
-(`Thread.decisions`; `Func.ctrlDeps`: its control dependences, those in each round's graph as
-the cycles that contain it are cut at their entries, and the branching blocks of such a cycle
-with several entries), so threads at one site that took different decisions there, as after a
-different number of trips around a cycle that contains it, are refused there. -/
+(`Thread.decisions`; `Func.ctrlDeps`: its control dependences, and those in each round's graph
+as the cycles that contain it are cut at their entries, in the function's reachable graph) and,
+for each frame below the top, the same number of calls made at its call's position
+(`Frame.callNo`), so threads at one site that took different decisions there, as after a
+different number of trips around a cycle that contains it, or whose callers are at different
+calls of one call site, as at different trips of a caller's loop that no decision at the call's
+conditions tells apart, are refused there; and a thread whose site, or a frame's call,
+is in a block of a cycle with several entries in that graph or a round's cut graph
+(`Thread.irreducibleAt`; a block the entry block does not reach is no entry) is refused there
+whatever its decisions. -/
 def Thread.at (t : Thread) : Option (String × Nat × Nat) :=
   t.frames.head?.map fun f => (f.fn.name, f.label, f.pc)
 
@@ -1086,26 +1104,34 @@ theorem _root_.MojoProof.Sym.resumeAll_eq {l : Layout} {m : Mem} {v : Nat → Op
 the 32 lanes of a warp, with statuses `sts` in order, wait at at the instruction `p`
 (`Thread.at`): lane `l`'s result `y l` is `mmaGrid A`'s on the lanes' arguments; `none` while a
 lane runs. Unsupported: a lane that waits at another collective or instruction or has returned,
-and operands `mmaGrid` rejects; and a lane at that instruction whose decisions
-(`Thread.decisions`, at the site's conditions, `Func.ctrlDeps`: its control dependences, those in
-each round's graph as the cycles that contain it are cut at their entries, and the branching
-blocks of such a cycle with several entries) are not `c` (`Grid.fire` gives the waiting
-thread's), this library's refusal:
+and operands `mmaGrid` rejects; a lane at that instruction whose site, or a frame's call, is in a
+block of a cycle with several entries, in its function's reachable graph (a block the entry
+block does not reach is no entry) or in a round's cut graph (`Thread.irreducibleAt`, naming the
+function and the block), whatever its decisions, this library's restriction, not undefined
+behavior; and a lane at that instruction whose decisions (`Thread.decisions`, at the site's
+conditions, `Func.ctrlDeps`: its control dependences, and those in each round's graph as the
+cycles that contain it are cut at their entries, in the reachable graph; and the number of each
+caller's current call at its call's position, `Frame.callNo`) are not `c`
+(`Grid.fire` gives the waiting thread's), this library's refusal:
 the `.aligned` `mma` asks all threads of the warp to evaluate its condition identically,
 "otherwise behavior is undefined" (PTX ISA 9.5, section 9.7.16.5.14), at every target, and lanes
 that took other LLVM decisions are not known to evaluate it identically, nor known not to (no
 lowering invariant relates the two), so the release is refused, not called undefined. -/
 def mmaRes (A : MmaAcc) (sts : List (Option Status)) (p : Option (String × Nat × Nat))
-    (c : List (String × Nat × Nat × List (Nat × Nat))) (v : Mma) :
+    (c : List (String × Nat × Nat × List (Nat × Nat)) × List Nat) (v : Mma) :
     Except Fault (Option (Nat → Val)) := do
   let xs : List (Option (List Val)) ← sts.mapM fun
     | some (Status.wait t' (.mma v') args _) =>
       if v' = v ∧ t'.at = p then
-        if t'.decisions = c then pure (some args)
+        if let some (f, blk) := t'.irreducibleAt then
+          throw (.unsupported s!"mma in a cycle with several entries (function @{f}, block \
+            %{blk}): this library does not release an aligned collective there")
+        else if t'.decisions = c then pure (some args)
         else throw (.unsupported "mma whose participants' decisions at the site's control \
-          dependences differ (this library's restriction: the .aligned mma requires all threads \
-          in the warp to evaluate its condition identically, PTX ISA 9.5 section 9.7.16.5.14, and \
-          lanes that took other LLVM branch decisions are not known to)")
+          dependences or numbers of their callers' current calls differ (this library's \
+          restriction: the .aligned mma requires all threads in the warp to evaluate its \
+          condition identically, PTX ISA 9.5 section 9.7.16.5.14, and lanes that took other LLVM \
+          branch decisions are not known to)")
       else throw (.unsupported "lanes of a warp at different collectives")
     | some (Status.wait ..) => throw (.unsupported "lanes of a warp at different collectives")
     | some .done => throw (.unsupported "mma in a warp with a returned lane")
@@ -1128,14 +1154,20 @@ still runs.
   has returned: both stricter than PTX, which admits a barrier number in a register and
   releases a barrier from waiting on exited threads (the module docstring; TRUST T7). One that
   waits at this instruction reached by other decisions than `n`'s at `n`'s conditions
-  (`Thread.decisions`: the frames' sites, and each frame's decisions at its block's conditions,
-  `Func.ctrlDeps`: the blocks its block is control dependent on, those it is control dependent
-  on in each round's graph as the cycles that contain it are cut at their entries, and the
-  branching blocks of such a cycle with several entries) is
-  unsupported, this library's refusal with section 9.7.15.1's rule for the aligned barrier in
+  (`Thread.decisions`: the frames' sites, each frame's decisions at its block's conditions,
+  `Func.ctrlDeps`: the blocks its block is control dependent on, and those it is control
+  dependent on in each round's graph as the cycles that contain it are cut at their entries, in
+  the function's reachable graph, and the number of each frame below the top's current call at
+  its call's position, `Frame.callNo`) is unsupported, this library's refusal with section
+  9.7.15.1's rule for the aligned barrier in
   conditionally executed code as its reason ("should only be used if it is known that all
   threads in CTA evaluate the condition identically, otherwise behavior is undefined"), at every
   target: LLVM decisions that differ do not show that PTX's evaluations of the condition differ.
+  Before the decisions, one that waits at this instruction and whose site, or a frame's call,
+  is in a block of a cycle with several entries, in its function's reachable graph (a block the
+  entry block does not reach is no entry) or in a round's cut graph (`Thread.irreducibleAt`), is
+  unsupported whatever its decisions, the fault naming the function and the block: this
+  library's restriction, not undefined behavior.
   If no participant faults and one runs or waits at another collective call, the result is
   `none`; if all wait at this barrier, it completes.
 - At a shuffle the participants are the lanes of `n`'s warp inside its block of threads. One that
@@ -1154,11 +1186,13 @@ still runs.
   and their release compares the decisions (`Thread.decisions`).
 - At an `mma` the participants are the 32 lanes of `n`'s warp: a warp not whole in its block of
   threads, a lane that waits at another collective or instruction or has returned (`mmaRes`),
-  and operands `mmaGrid` does not model are unsupported, and so is a lane at this instruction
-  reached by other decisions than `n`'s at `n`'s conditions (`mmaRes`, this library's refusal for
-  section 9.7.16.5.14's rule). If no lane faults and one runs, the
-  result is `none`; if all wait here, each lane resumes with its aggregate of D registers, from
-  the launch's accumulation policy `L.acc`.
+  and operands `mmaGrid` does not model are unsupported, and so are a lane at this instruction
+  in a block of a cycle with several entries (`Thread.irreducibleAt`, whatever its decisions)
+  and a lane at this instruction reached by other decisions than `n`'s at `n`'s conditions, or
+  whose callers' current calls have other numbers (`mmaRes`, this library's refusal for section
+  9.7.16.5.14's rule). If no lane faults and one
+  runs, the result is `none`; if all wait here, each lane resumes with its aggregate of D
+  registers, from the launch's accumulation policy `L.acc`.
 - `ldmatrix` (`.aligned` too, section 9.7.16.5.15, but not released here), and a collective call
   with ill-typed arguments, are unsupported. -/
 def Grid.fire (L : Launch) (c : Nat → Ctx) (g : Grid) (n : Nat) :
@@ -1174,12 +1208,15 @@ def Grid.fire (L : Launch) (c : Nat → Ctx) (g : Grid) (n : Nat) :
     let states : List Bool ← group.mapM fun k => match g.threads[k]? with
       | some (Status.wait t' .barrier [x'] _) =>
         if x'.word? = some bar ∧ t'.at = t.at then
-          if t'.decisions = t.decisions then pure true
+          if let some (f, blk) := t'.irreducibleAt then
+            throw (.unsupported s!"aligned barrier in a cycle with several entries (function \
+              @{f}, block %{blk}): this library does not release an aligned collective there")
+          else if t'.decisions = t.decisions then pure true
           else throw (.unsupported "aligned barrier whose participants' decisions at the \
-            site's control dependences differ (this library's restriction: the aligned barrier \
-            in conditionally executed code requires all threads in CTA to evaluate the \
-            condition identically, PTX ISA 9.5 section 9.7.15.1, and threads that took other \
-            LLVM branch decisions are not known to)")
+            site's control dependences or numbers of their callers' current calls differ (this \
+            library's restriction: the aligned barrier in conditionally executed code requires \
+            all threads in CTA to evaluate the condition identically, PTX ISA 9.5 section \
+            9.7.15.1, and threads that took other LLVM branch decisions are not known to)")
         else throw (.ub "threads of a block at different barriers")
       | some .done => throw (.ub "aligned barrier with a returned thread")
       | _ => pure false
@@ -1228,7 +1265,7 @@ instruction, decisions and `Mma` value: when `mmaRes A sts p c v` gives results 
 status of `sts` is a wait at that `mma` at the instruction `p` with arguments `x i`, for some `x`
 on which `mmaGrid A v` gives `y`, with the decisions `c` (`Thread.decisions`). -/
 theorem mmaRes_ok {A : MmaAcc} {sts : List (Option Status)} {p : Option (String × Nat × Nat)}
-    {c : List (String × Nat × Nat × List (Nat × Nat))}
+    {c : List (String × Nat × Nat × List (Nat × Nat)) × List Nat}
     {v : Mma} {y : Nat → Val} (h : mmaRes A sts p c v = .ok (some y)) :
     ∃ x : Nat → List Val, mmaGrid A v x = some y ∧
       ∀ i (hi : i < sts.length), ∃ t fn, sts[i] = some (.wait t (.mma v) (x i) fn) ∧ t.at = p ∧
@@ -1279,13 +1316,16 @@ theorem mmaRes_ok {A : MmaAcc} {sts : List (Option Status)} {p : Option (String 
         split
         · rename_i hc
           split
-          · rename_i hc'
-            intro e
-            cases e
-            obtain ⟨rfl, hat⟩ := hc
-            exact ⟨t', fn, hs, hat, hc'⟩
           · intro e
             cases e
+          · split
+            · rename_i hc'
+              intro e
+              cases e
+              obtain ⟨rfl, hat⟩ := hc
+              exact ⟨t', fn, hs, hat, hc'⟩
+            · intro e
+              cases e
         · intro e
           cases e
       all_goals intro e; cases e
@@ -1295,7 +1335,7 @@ theorem mmaRes_ok {A : MmaAcc} {sts : List (Option Status)} {p : Option (String 
 -- `mmaRes_ok`'s statement at b145cff, at every value of `mmaRes`'s new argument `c` (the waiting
 -- thread's decisions), from `mmaRes_ok`.
 example {A : MmaAcc} {sts : List (Option Status)} {p : Option (String × Nat × Nat)}
-    {c : List (String × Nat × Nat × List (Nat × Nat))}
+    {c : List (String × Nat × Nat × List (Nat × Nat)) × List Nat}
     {v : Mma} {y : Nat → Val} (h : mmaRes A sts p c v = .ok (some y)) :
     ∃ x : Nat → List Val, mmaGrid A v x = some y ∧
       ∀ i (hi : i < sts.length), ∃ t fn, sts[i] = some (.wait t (.mma v) (x i) fn) ∧ t.at = p :=

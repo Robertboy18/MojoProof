@@ -415,8 +415,11 @@ theorem step_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat → Nat
           (f₂ :: rest₂).any fun f => f.fn.name == g.name from
           Frame.Skel.any_fn (fun fn => fn.name == g.name) (.cons hf hrest)]
         exact Except.Rel.ite (fun _ => .error _) fun _ =>
-          .ok ⟨⟨rfl, .cons ⟨rfl, Labels.Rel.params g.params ha, fun _ => .none⟩ (.cons hf hrest)⟩,
-            hm⟩
+          .ok ⟨⟨rfl, .cons ⟨rfl, Labels.Rel.params g.params ha, fun _ => .none⟩
+            (.cons ⟨by
+                have e := hf.shape
+                simp only [Frame.mk.injEq] at e ⊢
+                simp only [e, and_self], hf.regs, hf.prods⟩ hrest)⟩, hm⟩
     · exact .ok hE
   · rw [dite_eq_right hpc, dite_eq_right hpc]
     have hsk : ∀ t v, Value.mentions (lab.reg f₁.fn.name) v = false →
@@ -582,7 +585,8 @@ theorem step_framesOk {lab : Labels} {c : Ctx} {t t' : Thread} {m m' : Mem}
       repeat' (first | split at h | (simp only [bind, Except.bind, pure, Except.pure] at h))
       all_goals cases h
       all_goals
-        refine hw.push ?_ fun hr => ?_
+        refine (hw.head (f' := { f with calls := (f.label, f.pc) :: f.calls }) rfl rfl).push ?_
+          fun hr => ?_
         · dsimp only
           rw [hn]
           exact hf
@@ -813,11 +817,42 @@ theorem Thread.Skel.ctrlAt {lab : Labels} {t₁ t₂ : Thread} (h : t₁.Skel la
     have e₄ : f₁.trace = f₂.trace := congrArg (·.trace) hF.shape
     simp only [Frame.ctrls, ih, e₁, e₂, e₃, e₄]
 
-/-- Related threads have the same decisions (`Thread.decisions`). -/
+/-- Related threads have the same first frame at a block in a cycle with several entries
+(`Thread.irreducibleAt`): their frames have the same functions and blocks. -/
+theorem Thread.Skel.irreducibleAt {lab : Labels} {t₁ t₂ : Thread} (h : t₁.Skel lab t₂) :
+    t₁.irreducibleAt = t₂.irreducibleAt := by
+  unfold Thread.irreducibleAt
+  have hf := h.frames
+  generalize t₁.frames = l₁ at hf ⊢
+  generalize t₂.frames = l₂ at hf ⊢
+  induction hf with
+  | nil => rfl
+  | @cons f₁ f₂ _ _ hF _ ih =>
+    have e₁ : f₁.fn = f₂.fn := congrArg (·.fn) hF.shape
+    have e₂ : f₁.label = f₂.label := congrArg (·.label) hF.shape
+    simp only [List.findSome?_cons, ih, e₁, e₂]
+
+/-- Related threads have the same decisions (`Thread.decisions`): their frames have the same
+blocks, positions and call positions too. -/
 theorem Thread.Skel.decisions {lab : Labels} {t₁ t₂ : Thread} (h : t₁.Skel lab t₂) :
     t₁.decisions = t₂.decisions := by
   unfold Thread.decisions
   rw [h.conds, h.ctrlAt]
+  congr 1
+  have hf := h.frames
+  generalize t₁.frames = l₁ at hf ⊢
+  generalize t₂.frames = l₂ at hf ⊢
+  cases hf with
+  | nil => rfl
+  | cons _ hr =>
+    simp only [List.tail_cons]
+    induction hr with
+    | nil => rfl
+    | @cons f₁ f₂ _ _ hF _ ih =>
+      have e₁ : f₁.calls = f₂.calls := congrArg (·.calls) hF.shape
+      have e₂ : f₁.label = f₂.label := congrArg (·.label) hF.shape
+      have e₃ : f₁.pc = f₂.pc := congrArg (·.pc) hF.shape
+      simp only [List.map_cons, Frame.callNo, e₁, e₂, e₃, ih]
 
 /-- Threads at one instruction whose frames meet `Labels.FramesOk` under one program are at
 statements whose results are both payload or both not: their first frames' functions are the
@@ -1066,7 +1101,7 @@ theorem Grid.fire_skel {lab : Labels} {pay : Nat → Prop} {L : Launch} {prog : 
       rcases b₁ with _ | ⟨x', _ | ⟨y', r'⟩⟩ <;> subst e
       all_goals try exact .ok rfl
       dsimp only
-      rw [← hu.at, ← ht.at, ← hu.decisions, ← ht.decisions]
+      rw [← hu.at, ← ht.at, ← hu.irreducibleAt, ← hu.decisions, ← ht.decisions]
       exact .refl (fun _ => rfl) _
     · intro s₁ s₂ hs
       rw [List.forall₂_eq_eq_eq] at hs
@@ -1212,7 +1247,7 @@ theorem Grid.fire_skel {lab : Labels} {pay : Nat → Prop} {L : Launch} {prog : 
         simp only [Labels.Rel] at hB
         split at hB <;> exact hB.symm
       subst hb
-      simp only [hu.at, hu.decisions]
+      simp only [hu.at, hu.irreducibleAt, hu.decisions]
     rw [e]
     refine Except.Rel.bind (R := Eq) (.refl (fun _ => rfl) _) fun r₁ r₂ hr => ?_
     subst hr

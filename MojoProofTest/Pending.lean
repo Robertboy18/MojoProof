@@ -113,9 +113,9 @@ logs one `.barrier` of block 0, by `Grid.fire_trace`. -/
 theorem fire (c : Nat → Ctx) :
     ∃ g', ({ threads := #[atBarrier], mem := {} } : Grid).fire (launch2 1 1 1 1) c 0 =
       .ok (some g') ∧ g'.mem.trace = [.barrier 0] := by
-  refine ⟨_, rfl, ?_⟩
+  refine ⟨_, by with_unfolding_all rfl, ?_⟩
   obtain ⟨t, i, args, r, ht, h⟩ := Grid.fire_trace (L := launch2 1 1 1 1) (c := c)
-    (g := { threads := #[atBarrier], mem := {} }) (n := 0) rfl
+    (g := { threads := #[atBarrier], mem := {} }) (n := 0) (by with_unfolding_all rfl)
   cases ht
   exact h
 
@@ -123,7 +123,7 @@ theorem fire (c : Nat → Ctx) :
 not complete, so `Grid.fire_trace` says nothing of it. -/
 theorem fire_twin (c : Nat → Ctx) :
     ({ threads := #[atBarrier, .run (thread #[])], mem := {} } : Grid).fire (launch2 1 1 2 1) c 0 =
-      .ok none := rfl
+      .ok none := by with_unfolding_all rfl
 
 /-- The twin: a finished thread takes no step. -/
 theorem grid_twin (c : Nat → Ctx) :

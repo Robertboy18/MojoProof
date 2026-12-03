@@ -130,7 +130,7 @@ def part_child(env: dict) -> dict:
                                       '    pass\n')
     fake = o / 'retry.sh'
     fake.write_text(
-        '#!/bin/sh\nstem=$(basename "$2" .mojo)\n'
+        '#!/bin/sh\ncp "$2" "$1/"\nstem=$(basename "$2" .mojo)\n'
         'echo "x.mojo:1:1: error: function instantiation failed"\n'
         'note="y.mojo:2:2: note: constraint failed:"\nst=1\ncase "$stem:$3" in\n'
         '  *:sm_100a) echo x > "$1/$stem.ll"; echo x > "$1/${stem}_k.nvptx.ll"; st=0;;\n'
@@ -184,6 +184,8 @@ def part_child(env: dict) -> dict:
     check('compile: compile.sha256, the bytes compiled; a changed file compiled again; the '
           'control', seen, [(0, [('b.mojo', '0')], True), (0, [('b.mojo', '0')], True),
                             (0, [('b.mojo', '1')], True)])
+    copied_venv(env, fake_c, cores, idle)
+    python_env(env, cores, idle)
     # a budget that ends while the box is busy ends the step with its count line, no row
     st = o / 'busy'
     st.mkdir()
@@ -206,7 +208,8 @@ def part_child(env: dict) -> dict:
     # it, and nothing in these files decides between vector_addition's two)
     fake = o / 'twice.sh'
     fake.write_text(
-        f'#!/bin/sh\nps -o pgid= -p $$ >> {o}/groups2\nif [ -n "$FAKE_SLOW" ]; then\n'
+        f'#!/bin/sh\ncp "$2" "$1/"\nps -o pgid= -p $$ >> {o}/groups2\n'
+        'if [ -n "$FAKE_SLOW" ]; then\n'
         f'  timeout 120 sleep 120 &\n  echo $! >> {o}/groups2\n  sleep 120\nfi\n'
         'out=$1\nstem=$(basename "$2" .mojo)\nemit() {\n'
         '  printf \'define ptx_kernel void @copy_rows_kernel_%s() {\\n}\\n\' "$1" '
@@ -249,6 +252,92 @@ def part_child(env: dict) -> dict:
         got = keep_ev(o / 'src', st, st / 'kept')
     check('keep: a failed row of an older state', (got, read_tsv(st / 'kept.tsv')), (0, []))
     return {'cores': cores, 'fake': fake, 'idle': idle, 'snap': snap, 'two': two, 'whole': whole}
+
+
+def copied_venv(env: dict, fake: pathlib.Path, cores: str, idle) -> None:
+    """The compile step at a copied venv (`shebang_lines`): venv B a copy of the toolchain MOJO
+    names (venv A, `fake_venv`), its `bin/mojo`'s first line still naming A's `bin/python3`: the
+    compile at B refused (`toolchain_refused`), no row, and again after A's entry module changed;
+    the control: the compile at A, built, its record at A's toolchain; B with its launcher's
+    first line rewritten to its own `bin/python3`: built, its record at B's toolchain. `fake`
+    copies the test and emits IR as mojoc.sh does."""
+    check, o = env['check'], env['o']
+    site_a = toolchain()
+    a, b = site_a.parents[2], o / 'copied'
+    subprocess.run(['cp', '-a', str(a), str(b)], check=True)
+    site_b = b / site_a.relative_to(a)
+    cf = o / 'src' / 'c.mojo'
+    cf.write_text('def main():\n    pass\n')
+    entry = site_a / 'mojo' / '_entrypoints.py'
+    old_entry, mojo_a = entry.read_bytes(), os.environ['MOJO']
+    seen = []
+
+    def at(tag: str, mojo: pathlib.Path) -> None:
+        st = o / f'copied-{tag}'
+        st.mkdir()
+        (st / 'order.tsv').write_text(ORDER_HEAD + '0\tc.mojo\t1\tsm_80\n')
+        os.environ['MOJO'] = str(mojo)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as buf:
+                got = cmd_compile(o / 'src', st, str(fake), 60, cores, idle)
+        finally:
+            os.environ['MOJO'] = mojo_a
+        rs = read_tsv(st / 'compile.tsv')
+        seen.append((got, [(c['path'], c['dir']) for c in rs],
+                     [l for l in buf.getvalue().split('\n') if l.startswith('0 ') and
+                      'refused' in l],
+                     [l for l in body_of((out_dir(st, rs[-1]) / SNAPSHOT).read_text())
+                      if l.startswith('toolchain ')] if rs else []))
+    at('b', b / 'bin' / 'mojo')
+    entry.write_bytes(old_entry + b'# A changed\n')
+    at('b2', b / 'bin' / 'mojo')
+    entry.write_bytes(old_entry)
+    at('a', a / 'bin' / 'mojo')
+    launcher = (b / 'bin' / 'mojo').read_bytes()
+    (b / 'bin' / 'mojo').write_bytes(launcher.replace(f'{a}/bin/python3'.encode(),
+                                                      f'{b}/bin/python3'.encode(), 1))
+    at('own', b / 'bin' / 'mojo')
+    cf.unlink()
+    shutil.rmtree(b)
+    refused = (1, [], [f'0 c.mojo: compile refused: its launcher\'s first line names the '
+                       f'interpreter {a}/bin/python3, not a file of its venv\'s bin directory '
+                       f'({b}/bin): that interpreter imports the site-packages of the venv it is '
+                       'named in, not the modules recorded; no row written'], [])
+    check('compile: at a venv copied from MOJO\'s, its launcher naming the other venv\'s '
+          'interpreter: refused, no row, and after the other venv\'s entry module changed; the '
+          'control at MOJO\'s venv, and the copy with its own interpreter: built', seen,
+          [refused, refused, (0, [('c.mojo', '0')], [], [f'toolchain {site_a}']),
+           (0, [('c.mojo', '0')], [], [f'toolchain {site_b}'])])
+
+
+def python_env(env: dict, cores: str, idle) -> None:
+    """The compile's environment (`compile_env`): with `PYTHONPATH` and `PYTHONSTARTUP` set in the
+    step's, a fake mojoc.sh that records each `PYTHON` variable it sees sees only
+    `PYTHONDONTWRITEBYTECODE=1` and `PYTHONPYCACHEPREFIX=/dev/null`, and builds."""
+    check, o = env['check'], env['o']
+    fake = o / 'env.sh'
+    fake.write_text('#!/bin/sh\ncp "$2" "$1/"\nstem=$(basename "$2" .mojo)\n'
+                    'env | grep \'^PYTHON\' | sort > "$1/python.env"\n'
+                    'echo x > "$1/$stem.ll"\necho "mojoc.sh: mojo exit 0"\n')
+    fake.chmod(0o755)
+    st, pf = o / 'pyenv', o / 'src' / 'p.mojo'
+    st.mkdir()
+    pf.write_text('def main():\n    pass\n')
+    (st / 'order.tsv').write_text(ORDER_HEAD + '0\tp.mojo\t1\tsm_80\n')
+    os.environ['PYTHONPATH'] = str(o / 'elsewhere')
+    os.environ['PYTHONSTARTUP'] = str(o / 'startup.py')
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            got = cmd_compile(o / 'src', st, str(fake), 60, cores, idle)
+    finally:
+        del os.environ['PYTHONPATH'], os.environ['PYTHONSTARTUP']
+    rs = read_tsv(st / 'compile.tsv')
+    pf.unlink()
+    check('compile: PYTHONPATH and PYTHONSTARTUP set in the step\'s environment: the compile sees '
+          'neither, only the two variables compile_env sets; built',
+          (got, [(c['path'], c['exit']) for c in rs],
+           (out_dir(st, rs[-1]) / 'python.env').read_text() if rs else None),
+          (0, [('p.mojo', '0')], f'PYTHONDONTWRITEBYTECODE=1\nPYTHONPYCACHEPREFIX={os.devnull}\n'))
 
 
 def part_signals(env: dict) -> dict:
@@ -384,7 +473,7 @@ def part_signals(env: dict) -> dict:
     # and kept; with z's kernel file gone, keep reads its row as not built
     fake = o / 'status.sh'
     fake.write_text(
-        '#!/bin/sh\nout=$1\nstem=$(basename "$2" .mojo)\nemit() {\n'
+        '#!/bin/sh\ncp "$2" "$1/"\nout=$1\nstem=$(basename "$2" .mojo)\nemit() {\n'
         '  printf \'define ptx_kernel void @copy_rows_kernel_%s() {\\n}\\n\' "$stem" '
         '> "$out/${stem}_k.nvptx.ll"\n  echo x > "$out/$stem.ll"\n}\ncase "$stem" in\n'
         '  p) emit; echo "mojoc.sh: mojo exit 1";;\n'
@@ -517,7 +606,8 @@ def part_versions(env: dict) -> dict:
     # no row, leaves no directory and exits 143; a fake that leaves a process behind, holding
     # no pipe, leaves none after a normal return (its pid is gone)
     fake = o / 'term.sh'
-    fake.write_text('#!/bin/sh\nsleep 1\necho x > "$1/$(basename "$2" .mojo).ll"\n'
+    fake.write_text('#!/bin/sh\ncp "$2" "$1/"\nsleep 1\n'
+                    'echo x > "$1/$(basename "$2" .mojo).ll"\n'
                     'echo "mojoc.sh: mojo exit 0"\nkill -TERM "$FAKE_TERM"\n')
     fake.chmod(0o755)
     st = o / 'term'
@@ -533,7 +623,8 @@ def part_versions(env: dict) -> dict:
           (got, read_tsv(st / 'compile.tsv'), sorted(f.name for f in (st / 'out').iterdir()),
            read_tsv(st / 'compile_runs.tsv')[-1]['exit']), (143, [], [], '143'))
     fake = o / 'left.sh'
-    fake.write_text(f'#!/bin/sh\nsleep 60 </dev/null >/dev/null 2>&1 &\necho $! > {o}/leftpid\n'
+    fake.write_text(f'#!/bin/sh\ncp "$2" "$1/"\nsleep 60 </dev/null >/dev/null 2>&1 &\n'
+                    f'echo $! > {o}/leftpid\n'
                     'echo x > "$1/$(basename "$2" .mojo).ll"\necho "mojoc.sh: mojo exit 0"\n')
     fake.chmod(0o755)
     st = o / 'left'
@@ -790,6 +881,13 @@ def part_versions(env: dict) -> dict:
            sorted(f.name for f in (st / 'out' / out_key('w.mojo')).iterdir()), after),
           ([([1] * 8, ''.join(f'{s}: {held}' for s in steps), 1, f'keep: {held}', True)], 0,
            [('w.mojo', 'sm_80', '0', 'yes', '0')], True, ['0'], 0))
+    # the files the three compiles below compile, in a tree of their own (`vsrc`; the state
+    # above names them, the test tree has none of them): a compile that built leaves mojoc.sh's
+    # copy of its file, or it is refused (`no source copy`)
+    vsrc = o / 'vsrc'
+    vsrc.mkdir()
+    for t in 'abcde':
+        (vsrc / f'{t}.mojo').write_text('def main():\n    pass\n')
     # a migration with one file's outputs missing: d.mojo of the earlier layout's state above
     # (its one row, no log) is reported and left out, as c.mojo (built, no host file), its
     # directory removed; the next compile compiles it, into its first generation
@@ -799,7 +897,7 @@ def part_versions(env: dict) -> dict:
     with contextlib.redirect_stdout(said):
         got = (cmd_versions(v), sorted({c['path'] for c in read_tsv(v / 'compile.tsv')}),
                (v / 'out' / out_key('d.mojo')).exists(),
-               cmd_compile(o / 'src', v, str(fake), 60, cores, idle))
+               cmd_compile(vsrc, v, str(fake), 60, cores, idle))
     check('versions: a file whose outputs are missing left out, then compiled',
           (got, [x for x in said.getvalue().splitlines() if 'left out' in x][:2],
            [(c['arch'], c['exit'], c['built'], c['dir']) for c in read_tsv(v / 'compile.tsv')
@@ -824,7 +922,7 @@ def part_versions(env: dict) -> dict:
     said = io.StringIO()
     with contextlib.redirect_stdout(said):
         got = (cmd_versions(v), sorted({c['path'] for c in read_tsv(v / 'compile.tsv')}),
-               cmd_compile(o / 'src', v, str(fake), 60, cores, idle))
+               cmd_compile(vsrc, v, str(fake), 60, cores, idle))
     check('versions: a built row whose listed per-kernel file is empty or missing left out',
           (got, [x for x in said.getvalue().splitlines() if 'left out' in x][:4],
            sorted((c['path'], c['dir']) for c in read_tsv(v / 'compile.tsv'))),
@@ -847,7 +945,7 @@ def part_versions(env: dict) -> dict:
     (v / 'out' / out_key('a.mojo') / '0' / 'a.ll').unlink()
     said = io.StringIO()
     with contextlib.redirect_stdout(said):
-        got = cmd_compile(o / 'src', v, str(fake), 60, cores, idle)
+        got = cmd_compile(vsrc, v, str(fake), 60, cores, idle)
     check('compile: a migrated built row whose host file is missing compiled again',
           (got, [x for x in said.getvalue().splitlines() if ' lacks ' in x],
            [(c['arch'], c['exit'], c['built'], c['dir']) for c in read_tsv(v / 'compile.tsv')

@@ -67,3 +67,6 @@ T23	const	MojoProof.Sem.Grid.fire
 T23	const	MojoProof.Sem.mmaRes
 T23	const	MojoProof.Sem.Thread.decisions
 T23	const	MojoProof.LLVM.Func.ctrlDeps
+T23	const	MojoProof.Sem.Thread.irreducibleAt
+T23	const	MojoProof.LLVM.Func.irreducible
+T24	module	MojoProof.Kernels

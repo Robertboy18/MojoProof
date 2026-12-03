@@ -151,11 +151,11 @@ mojo_kernel cntk := cntP cnt
     obtain ⟨hP, hfn, hn, h7, h8, hm⟩ := hV
     first
       | obtain ⟨hW, hd, hpc, -⟩ := invN_entry (c := V.ctx) (k := V.k) (m := V.mem)
-          (f := ⟨V.fn, 0, 0, V.regs, V.prods, [], none, [], []⟩) hfn h7 h8 hm
+          (f := ⟨V.fn, 0, 0, V.regs, V.prods, [], none, [], [], []⟩) hfn h7 h8 hm
         rw [← hfn] at hpc
         exact ⟨hW, hd, hpc⟩
       | exact (invN_entry (c := V.ctx) (k := V.k) (m := V.mem)
-          (f := ⟨V.fn, 0, 0, V.regs, V.prods, [], none, [], []⟩) hfn h7 h8 hm).2.2.2
+          (f := ⟨V.fn, 0, 0, V.regs, V.prods, [], none, [], [], []⟩) hfn h7 h8 hm).2.2.2
       | (intro i hi W hW; exact invN_step hP hn hi hW)
       | (intro W hW; exact invN_exit hn hW)
 

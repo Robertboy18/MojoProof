@@ -136,10 +136,10 @@ structure Ctx where
 
 /-- A call frame: the function, the current block and the position in it, the registers, the
 operands of `fmul contract` results, the blocks its `alloca`s made, the caller's register for the
-result, the blocks the `alloca`s of the frames below it on the call stack made, and the decisions
-of its conditional branches and switches. -/
+result, the blocks the `alloca`s of the frames below it on the call stack made, the decisions
+of its conditional branches and switches, and the positions of its calls. -/
 structure Frame where
-  /-- Builds a frame from its nine fields. -/
+  /-- Builds a frame from its ten fields. -/
   mk ::
   /-- The function. -/
   fn : Func
@@ -162,6 +162,11 @@ structure Frame where
   the block and the label of the successor taken (`step`; `Frame.decided`), empty at the frame's
   start. The release of an aligned collective compares them (`Thread.decisions`, `Grid.fire`). -/
   trace : List (Nat × Nat) := []
+  /-- The positions of the frame's calls of defined functions, newest first: the label of the
+  block and the position in it of each (`step`), empty at the frame's start. The release of an
+  aligned collective compares, for each frame below the top, how many are at its position, the
+  call it waits on (`Frame.callNo`, `Thread.decisions`, `Grid.fire`). -/
+  calls : List (Nat × Nat) := []
 
 /-- A thread: its call stack (innermost first) and the number of steps it has taken. -/
 structure Thread where
@@ -1282,11 +1287,28 @@ def enter (s : Scope) (f : Frame) (dest : Nat) : Except Fault Frame := do
   let f := (phis.zip vals).foldl (fun f (st, v) => f.set st.res (some v) none) f
   return { f with label := dest, pc := phis.length }
 
-/-- The decisions of frame `f` after its conditional branch to `d` or `e` took `dest`: the block's
-label and `dest` before `f.trace`, or `f.trace` when `d` and `e` are one block (the branch
-decides nothing, as an unconditional one). -/
+/-- The decision recorded when a thread leaves block `u` for block `v` by terminator `tm`:
+`[(u, v)]` for a conditional branch whose two targets are distinct blocks and for every `switch`
+(one with no case, or whose cases all go to its default, included), `[]` for every other
+terminator (`br`, a conditional branch whose two targets are one block, `ret`, `unreachable`).
+`step` puts it before the frame's trace (`Frame.decided`, `Frame.branched`, `Frame.switched`). -/
+def _root_.MojoProof.LLVM.Term.dec : Term → Nat → Nat → List (Nat × Nat)
+  | .condBr _ d e, u, v => if d = e then [] else [(u, v)]
+  | .switch .., u, v => [(u, v)]
+  | _, _, _ => []
+
+/-- The decisions of frame `f` after its conditional branch to `d` or `e` took `dest`: the
+decision of that branch's edge from `f`'s block to `dest` (`Term.dec`, which does not read the
+branch's condition) before `f.trace`. -/
 def Frame.decided (f : Frame) (d e dest : Nat) : List (Nat × Nat) :=
-  if d = e then f.trace else (f.label, dest) :: f.trace
+  (Term.condBr default d e).dec f.label dest ++ f.trace
+
+/-- `Frame.decided`'s value: the block's label and `dest` before `f.trace`, or `f.trace` when `d`
+and `e` are one block (the branch decides nothing, as an unconditional one). -/
+theorem Frame.decided_eq (f : Frame) (d e dest : Nat) :
+    f.decided d e dest = if d = e then f.trace else (f.label, dest) :: f.trace := by
+  simp only [Frame.decided, Term.dec]
+  split <;> rfl
 
 /-- Frame `v`, which frame `f`'s conditional branch to `d` or `e` entered (`enter`), with `f`'s
 decisions and this one (`Frame.decided`, the block taken being `v`'s). -/
@@ -1294,9 +1316,14 @@ def Frame.branched (f : Frame) (d e : Nat) (v : Frame) : Frame :=
   { v with trace := f.decided d e v.label }
 
 /-- Frame `v`, which frame `f`'s `switch` entered (`enter`), with `f`'s decisions and this one
-(the block's label and `v`'s before `f.trace`). -/
+(the decision of a `switch`'s edge from `f`'s block to `v`'s, `Term.dec`, which reads none of the
+`switch`'s operands, before `f.trace`). -/
 def Frame.switched (f v : Frame) : Frame :=
-  { v with trace := (f.label, v.label) :: f.trace }
+  { v with trace := (Term.switch default default 0 []).dec f.label v.label ++ f.trace }
+
+/-- `Frame.switched`'s value: the block's label and `v`'s before `f.trace`. -/
+theorem Frame.switched_eq (f v : Frame) :
+    f.switched v = { v with trace := (f.label, v.label) :: f.trace } := rfl
 
 /-- The blocks, by position, from which a path along the successors `succ` reaches one of the
 blocks `starts` without entering block `avoid` (a start that is `avoid` is dropped): a backward
@@ -1364,9 +1391,13 @@ def depsIn (succ : Array (List Nat)) (b0 : Nat) : List Nat := Id.run do
 /-- The cycle of block `b` in the graph `succ` (each block's successors, by position), without
 dominators: each block's membership, by position, and the cycle's entries. The cycle is the set of
 blocks reachable from `b` from which `b` is reachable (`reachBack` both ways), if `b` has a
-successor in it (a self-loop included); its entries are its blocks with a predecessor outside it,
-and block 0 (the function's entry block) if it is in it, or `b` alone if it has none. When `b` is
-in no cycle: no block and no entry. -/
+successor in it (a self-loop included); its entries are its blocks with a predecessor outside it
+in `succ`, and block 0 (the function's entry block) if it is in it, or `b` alone if it has none.
+When `b` is in no cycle: no block and no entry. Every block with an edge counts as a
+predecessor here; `ctrlScan` passes the reachable graph, in which a block the entry block does
+not reach has no successor, so is nobody's predecessor. A cycle with more than one entry is
+flagged by `ctrlScan`, and the release of an aligned collective call in it is refused
+(`Func.irreducible`). -/
 def cycleOf (succ : Array (List Nat)) (b : Nat) : Array Bool × List Nat :=
   let preds := predsOf succ
   let fwd := reachBack succ succ.size [b] none
@@ -1383,74 +1414,121 @@ successors, by position) at its entries (`cycleOf`): every edge from a block of 
 of its entries is redirected to a new block of no successor at position `succ.size`; `succ`
 itself when `b` is in no cycle. A round that cuts redirects at least one edge between blocks of
 `succ` (the last edge of a path in the cycle from `b` to an entry), and one with several entries
-(an irreducible cycle) cuts the edges into each of them. -/
+(an irreducible cycle) cuts the edges into each of them; no release relies on the conditions of a
+block whose cycle has several entries at some round (`ctrlScan`'s flag, `Func.irreducible`). -/
 def cutCycles (succ : Array (List Nat)) (b : Nat) : Array (List Nat) :=
   let (inC, ent) := cycleOf succ b
   if ent.isEmpty then succ else
     (succ.mapIdx fun i ds =>
       if inC.getD i false then ds.map fun d => if ent.contains d then succ.size else d else ds).push []
 
-/-- The conditions of the block labelled `l` in the graph `cfg` (each block's label and its
-terminator's destinations, `Term.dests`; labels below `n`), as labels, each once, at its first
-place: its control dependences in `cfg` (`depsIn`), then, round by round while the block is in a
-cycle of the round's graph (the first round's graph is `cfg`'s, each next one the last one with
-the block's cycle cut at its entries, `cutCycles`): when the cycle has more than one entry
-(`cycleOf`, the function's entry block counting as one), every block of the cycle with two or
-more distinct successors in `cfg`; and the block's control dependences in the cut graph
-(`depsIn`). The rounds stop when the block is in no cycle, after at most one more round than
-`cfg` has edges, each round redirecting at least one of them.
-
-A cut graph's control dependences are the branches at which a thread chose to go around a cycle
-that contains the block again before it reached the block, which `cfg`'s can miss: in
-`h: if p then b else h`, `b: ...; if q then ret else h`, block `b` post-dominates `h`, so `h` is
-no control dependence of `b` in `cfg` (`b` is its own), but it is one once the edges `h -> h` and
-`b -> h` into the cycle's entry `h` are cut. Every round's graph counts, not only the last's: in
-`H: br J`, `J: br B`, `B: ...; if q then ret else A`, `A: if p then H else J` (the outer cycle
-entered at `H`, the inner one at `J`), `A` is a control dependence of `B` once `A -> H` is cut,
-and no longer once the next round cuts `A -> J`. A cycle with several entries has the edges into
-each of them cut in one round, which can leave none of its decisions a dependence: in
-`E: if c then A else B`, `A: if p then B else A`, `B: ...; if q then ret else A`, cutting
-`A -> A`, `A -> B` and `B -> A` leaves `A` no control dependence of `B`; so every block of such a
-cycle that decides is a condition, and the release compares every decision a thread took inside
-the cycle. A block in no cycle has its control dependences only. A label with no block has none.
-This is this library's rule, not LLVM's convergence model. -/
-def ctrlDepsOf (n : Nat) (cfg : Array (Nat × List Nat)) (l : Nat) : List Nat :=
+/-- The walk of the rounds for the block labelled `l` in the graph `cfg` (each block's label and
+its terminator's destinations, `Term.dests`; labels below `n`): its conditions, as labels, each
+once, at its first place, and whether the block is in a cycle with more than one entry at some
+round. The graph walked is `cfg`'s reachable graph: each block's successors, by position, for the
+blocks that the first block of `cfg` (position 0, the function's entry block) reaches
+(`reachBack` along the successors), and no successor for the others, so a block that the entry
+block does not reach is no predecessor of an entry, and no condition. The conditions are the
+block's control dependences in that graph (`depsIn`), then, round by round while the block is in
+a cycle of the round's graph (the first round's graph is the reachable graph, each next one the
+last one with the block's cycle cut at its entries, `cutCycles`), its control dependences in the
+cut graph (`depsIn`). The flag is set when a round's cycle has more than one entry (`cycleOf`,
+the function's entry block counting as one). The rounds stop when the block is in no cycle, after
+at most one more round than the reachable graph has edges, each round redirecting at least one of
+them. A label with no block, and a block that the entry block does not reach, has no condition and
+no flag. -/
+def ctrlScan (n : Nat) (cfg : Array (Nat × List Nat)) (l : Nat) : List Nat × Bool :=
   let pos : Array (Option Nat) := cfg.zipIdx.foldl (init := Array.replicate n none)
     fun a (b, i) => a.setIfInBounds b.1 (some i)
-  let succ : Array (List Nat) := cfg.map fun b => b.2.filterMap fun d => (pos[d]?).join
+  let all : Array (List Nat) := cfg.map fun b => b.2.filterMap fun d => (pos[d]?).join
+  let reach := reachBack all all.size [0] none
+  let succ : Array (List Nat) := all.mapIdx fun i ds => if reach.getD i false then ds else []
   match (pos[l]?).join with
-  | none => []
+  | none => ([], false)
   | some b0 => Id.run do
     let mut g := succ
     let mut ds := depsIn succ b0
+    let mut multi := false
     for _ in [0:succ.foldl (· + ·.length) 1] do
-      let (inC, ent) := cycleOf g b0
+      let (_, ent) := cycleOf g b0
       if ent.isEmpty then break
-      if ent.length > 1 then
-        for i in [0:succ.size] do
-          let es := succ.getD i []
-          if inC.getD i false && es.any (· != es.headD i) && !ds.contains i then
-            ds := ds ++ [i]
+      if ent.length > 1 then multi := true
       g := cutCycles g b0
       for a in depsIn g b0 do
         if !ds.contains a then ds := ds ++ [a]
-    return ds.filterMap fun a => (cfg[a]?).map (·.1)
+    return (ds.filterMap fun a => (cfg[a]?).map (·.1), multi)
+
+/-- The conditions of the block labelled `l` in the graph `cfg` (each block's label and its
+terminator's destinations, `Term.dests`; labels below `n`), as labels, each once, at its first
+place: the first component of `ctrlScan`, its control dependences in `cfg`'s reachable graph (the
+blocks the entry block reaches, with their edges; `depsIn`) and, round by round while the block
+is in a cycle of the round's graph, its control dependences in the round's cut graph
+(`cutCycles`, which cuts the edges into the cycle's entries).
+
+A cut graph's control dependences are the branches at which a thread chose to go around a cycle
+that contains the block again before it reached the block, which the reachable graph's can miss:
+in `h: if p then b else h`, `b: ...; if q then ret else h`, block `b` post-dominates `h`, so `h`
+is no control dependence of `b` in that graph (`b` is its own), but it is one once the edges
+`h -> h` and `b -> h` into the cycle's entry `h` are cut. Every round's graph counts, not only the
+last's: in `H: br J`, `J: br B`, `B: ...; if q then ret else A`, `A: if p then H else J` (the
+outer cycle entered at `H`, the inner one at `J`), `A` is a control dependence of `B` once
+`A -> H` is cut, and no longer once the next round cuts `A -> J`. These are compared at a block
+whose cycles, in the reachable graph and in every round's cut graph, each have one entry; at a
+block in a cycle with several entries at some round the release is refused instead, whatever the
+decisions (`Func.irreducible`, `Grid.fire`), so no condition of such a cycle is relied on. A
+block in no cycle has its control dependences only. A label with no block, and a block that the
+entry block does not reach, has none. This is this library's rule, not LLVM's convergence model.
+
+That these conditions suffice in a cycle with one entry at every round is tested, not proved: for
+every graph of at most 4 blocks and an exit (each block with one or two successors), and of 5
+blocks and an exit with the entry block fixed and the site at block 0 or 1 (one graph per renaming
+of the others), every block in a cycle as the site, and every path of at most 8 edges from the
+entry block to it, two paths that reach it equally often with the same decisions at its conditions
+reach it at the same iteration of each cycle that contains it, the cycles taken one inside the
+other as each is cut at its entries (an iteration: the edges into the cycle's entries since the
+path last entered it from outside; an entry: a block of the cycle with a predecessor outside it
+that the entry block reaches, or the entry block), except where the release is refused. No
+theorem relates `ctrlDepsOf` to iteration counts. -/
+def ctrlDepsOf (n : Nat) (cfg : Array (Nat × List Nat)) (l : Nat) : List Nat :=
+  (ctrlScan n cfg l).1
 
 /-- The conditions of the block labelled `l` of function `fn`, as labels (`ctrlDepsOf` on its
-blocks' labels and destinations): its control dependences, those it has in each round's graph as
-the cycles that contain it are cut at their entries, and, for a cycle with more than one entry,
-every block of the cycle with two or more distinct successors. These are the branches and switches
-whose decisions the release of an aligned collective call in that block compares
-(`Thread.conds`, `Grid.fire`). -/
+blocks' labels and destinations): its control dependences in `fn`'s reachable graph, and those it
+has in each round's graph as the cycles that contain it are cut at their entries. These are the
+branches and switches whose decisions the release of an aligned collective call in that block
+compares (`Thread.conds`, `Grid.fire`), at a block in no cycle with several entries, in the
+reachable graph or in any round's cut graph; at a block in one, the release is refused whatever
+the decisions (`Func.irreducible`). -/
 def _root_.MojoProof.LLVM.Func.ctrlDeps (fn : Func) (l : Nat) : List Nat :=
   ctrlDepsOf fn.names.size (fn.blocks.map fun b => (b.label, b.term.dests)) l
 
+/-- Whether the block labelled `l` of function `fn` is in a cycle with more than one entry in
+`fn`'s reachable graph (the blocks its entry block reaches, with their edges) or in some round's
+cut graph: `ctrlScan`'s flag, the function's entry block counting as one entry and a block that
+the entry block does not reach as nobody's predecessor; `false` for a label with no block and for
+a block that the entry block does not reach. The release of an aligned collective call in such a
+block, or in a function called from such a block, is refused whatever the decisions
+(`Thread.irreducibleAt`, `Grid.fire`, `mmaRes`): this library's restriction, not undefined
+behavior. -/
+def _root_.MojoProof.LLVM.Func.irreducible (fn : Func) (l : Nat) : Bool :=
+  (ctrlScan fn.names.size (fn.blocks.map fun b => (b.label, b.term.dests)) l).2
+
 /-- The conditions of each frame of thread `t`, innermost first: those of its current block
-(`Func.ctrlDeps`: its control dependences, those it has as the cycles that contain it are cut at
-their entries, and the branching blocks of such a cycle with several entries); for a frame below
-the top, the block of its call. -/
+(`Func.ctrlDeps`: its control dependences, and those it has as the cycles that contain it are cut
+at their entries); for a frame below the top, the block of its call. The release compares the
+decisions at these only when no frame's block is in a cycle with several entries
+(`Thread.irreducibleAt`); otherwise it is refused. -/
 def Thread.conds (t : Thread) : List (List Nat) :=
   t.frames.map fun f => f.fn.ctrlDeps f.label
+
+/-- The function name and block name of the first frame of thread `t`, innermost first, whose
+block is in a cycle with several entries, in its function's reachable graph or in some round's
+cut graph (`Func.irreducible`; for a frame below the top, the block of its call), or `none`. An
+aligned collective call is not released at a thread for which this is not `none` (`Grid.fire`,
+`mmaRes`), whatever the participants' decisions. -/
+def Thread.irreducibleAt (t : Thread) : Option (String × String) :=
+  t.frames.findSome? fun f =>
+    if f.fn.irreducible f.label then some (f.fn.name, f.fn.names.getD f.label "") else none
 
 /-- Frames `fs`, innermost first, each as its function's name, block, position and the decisions
 of its trace (`Frame.trace`) at the blocks of `cs`'s entry for it (none past `cs`'s end). -/
@@ -1464,18 +1542,37 @@ def Thread.ctrlAt (cs : List (List Nat)) (t : Thread) :
     List (String × Nat × Nat × List (Nat × Nat)) :=
   Frame.ctrls t.frames cs
 
+/-- How many of frame `f`'s calls (`Frame.calls`) are at its current position: for a frame below
+the top of a thread's stack, whose position is the call it waits on, the number of that call
+among the calls the frame made there, itself counted. -/
+def Frame.callNo (f : Frame) : Nat :=
+  f.calls.count (f.label, f.pc)
+
 /-- Thread `t`'s frames with their decisions at their own conditions (`Thread.ctrlAt` at
-`Thread.conds`): at the release of an aligned collective every participant's must be the waiting
+`Thread.conds`), and the number of the current call of each frame below the top, innermost first
+(`Frame.callNo`): at the release of an aligned collective every participant's must be the waiting
 thread's (`Grid.fire`, `mmaRes`). Equal values give the same function names, blocks and
 positions, frame by frame, so, for threads of one program, the same conditions, and at them the
-same decisions. One value per thread, the comparison is the same from every participant. -/
-def Thread.decisions (t : Thread) : List (String × Nat × Nat × List (Nat × Nat)) :=
-  t.ctrlAt t.conds
+same decisions; and, at each frame below the top, the same number of calls made at the call's
+position, so threads at different trips of a caller's loop whose trips no decision at the call's
+conditions tells apart (an unconditional loop) differ. The top frame's visits of its position are
+not counted. One value per thread, the comparison is the same from every participant. -/
+def Thread.decisions (t : Thread) : List (String × Nat × Nat × List (Nat × Nat)) × List Nat :=
+  (t.ctrlAt t.conds, t.frames.tail.map Frame.callNo)
+
+/-- Equality of two values of `Thread.decisions`' type is decidable, component by component (the
+release's comparison, `Grid.fire`, `mmaRes`): the product's instance with each component's found
+on its own, which instance search does not find for the product within its default size bound. -/
+instance Thread.decEqDecisions :
+    DecidableEq (List (String × Nat × Nat × List (Nat × Nat)) × List Nat) :=
+  fun x y => @instDecidableEqProd _ _ (fun a b => (inferInstance : Decidable (a = b)))
+    (fun a b => (inferInstance : Decidable (a = b))) x y
 
 /-- One step of thread `t` on memory `m` in context `c`. Before the end of the current block it
 is the instruction at the top frame's `pc` (`exec`); a call of a defined function checks it
 (`Func.check`) and pushes its frame (unsupported for a declaration, undefined behavior for a
-`norecurse` function already on the stack). At the end of the block it is the terminator: a
+`norecurse` function already on the stack), the caller's frame recording the call's position
+(`Frame.calls`). At the end of the block it is the terminator: a
 branch or `switch` enters its target (undefined behavior on poison and on `undef`, LangRef's
 'br' and 'switch' sections: "If 'cond' is poison or undef, this instruction has undefined
 behavior", and the same of 'value'; unsupported on another value that is not a word; a
@@ -1505,7 +1602,8 @@ def step (c : Ctx) (t : Thread) (m : Mem) : Except Fault Step := do
       let callee : Frame := { fn := g, label := e.label, pc := 0, regs,
                               prods := fun _ => none, allocas := [],
                               dest := b.stmts[f.pc].res, outer := f.allocas ++ f.outer }
-      return .next { t' with frames := callee :: f :: rest } m
+      return .next { t' with frames := callee :: { f with calls := (f.label, f.pc) :: f.calls } ::
+        rest } m
   else
     match b.term with
     | .br d => return go (← enter s f d) m

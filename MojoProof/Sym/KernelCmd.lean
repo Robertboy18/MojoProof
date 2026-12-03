@@ -40,7 +40,8 @@ and 6 use the constant it denotes), and, when the command is elaborated:
    a block outside the checker's fragment is an error naming it. `n.b<i>` and `n.paths` are
    registered for equation lemmas (`enableRealizationsForConst`), so `simp only [n.b<i>]`
    unfolds them in the module that runs the command too;
-3. enumerates the paths from the entry block over the summaries' exits (`kernelSegs`, depth
+3. enumerates the paths from the entry block over the summaries' exits (`kernelLoops`, at the
+   loop clauses' headers, the derivation step 7's `mat` without terms shares; `kernelSegs`, depth
    first; `br d` to `d`, `cond c d e` and `phi c d e` to `d` then `e`, `ret` ends a path); a branch
    into a block with `phi`s is followed, and the path checker with `phi`s (`coversPathWith false`,
    in `coversEntry`) covers its target from after them. It adds `n.paths`, each path a list of
@@ -143,8 +144,20 @@ and 6 use the constant it denotes), and, when the command is elaborated:
    program discharged (the paths and the chains by `decide +kernel`, the parameters by `rfl`, the
    names by `n.names`, the codec by `Layout.Codec.ptrArg`, the alignment by `decide`, `withAttrs`
    by `rfl`, the start by `n.starts`). The launch's and the memory's premises and the threads'
-   runs `Hin` and `Hout` remain, named so that a caller passes them by name. With
-   `mat paths chains inv`, when `chains` reduces (`whnf`) to one chain of one loop with no nested
+   runs `Hin` and `Hout` remain, named so that a caller passes them by name. With `mat` and no
+   terms (`mat`, `mat inv`), the command derives `paths` and `chains` from the program, before the
+   checks of the kernel's shape: `kernelLoops` (step 3's) at the one header of `cutPoints fn`, for
+   a kernel of one loop with one path into it from the entry block, one round and one path out
+   to a `ret` (otherwise an error naming the loops, or the loop's counts, that asks for the terms,
+   before anything is added); after the other checks it adds `n.b<i>` (step 2's summaries),
+   `n.paths` (the paths to a `ret` that do not enter the loop), `n.seg` (the loop, entered at its
+   header's `Exit.pc`), `n.chain` (the path into the loop and `n.seg`) and `n.chains`
+   (`[n.chain]`), which are then `paths` and `chains`. The derivation is not trusted: its values
+   enter `n.sound_mat` only through the premises the path checker decides
+   (`coversEntryWith contract P fn n.paths = true` and `coversChainsWith contract P fn n.chains =
+   true`, by `decide +kernel`), as terms a user gives do; if a later step fails, the command
+   restores the environment, so it adds nothing. With `inv` (`mat paths chains inv`, `mat inv`),
+   when `chains` reduces (`whnf`) to one chain of one loop with no nested
    loop (otherwise an error naming the reason and `fn`, before anything is added), it also adds
    `n.kept`, each register that the loop keeps (`LoopSeg.kept`) at the head of every round with its
    value at the loop head by `obl_have` (or that value itself where `obl_have` gives it only as a
@@ -253,6 +266,119 @@ def kernelSegs (succ : Nat → List Nat) (stop : Nat → Bool) :
           if stop j then pure [([], some j)] else kernelSegs succ stop fuel (i :: stack) j
         pure (pss.flatten.map fun (p, e) => (i :: p, e))
 
+/-- Why `kernelLoops` finds no paths and loops for its headers (block numbers): a block `i` with
+no exit among the exits given (`noExit i`), or whose exit branches to a label `l` that no block
+of the function has (`noLabel i l`); a branch to block
+`j` on the path from a block that is not a header (`loopAt j`, a loop at no header, or a nested
+one); with several headers, `entries c`, the entry block's paths into a header are `c`, not one,
+and `entryNot h`, its one path goes into another header than the first, `h`; with one header `h`,
+`one h c r o`, the entry block has `c` paths into it, `h` has `r` rounds and `o` paths out, not
+one each; with several, `rounds h r o`, for `h`, and `outNot h next`, `h`'s one path out goes
+elsewhere than into the next header `next` (`none`: to a `ret`). -/
+inductive LoopsError where
+  /-- Block `i` has no exit among the exits given (there are fewer exits than blocks). -/
+  | noExit (i : Nat)
+  /-- Block `i`'s exit branches to label `l`, which no block of the function has. -/
+  | noLabel (i l : Nat)
+  /-- A path branches to block `j`, which is on the path and not a header: a loop at no header,
+  or one nested in a header's loop. -/
+  | loopAt (j : Nat)
+  /-- With several headers: the entry block has `c` paths into a header, not one. -/
+  | entries (c : Nat)
+  /-- With several headers: the entry block's one path into a header goes into another header
+  than the first, `h`. -/
+  | entryNot (h : Nat)
+  /-- With one header `h`: the entry block has `c` paths into it, and `h` has `r` rounds and `o`
+  paths out, not one each. -/
+  | one (h c r o : Nat)
+  /-- With several headers: header `h` has `r` rounds and `o` paths out, not one each. -/
+  | rounds (h r o : Nat)
+  /-- With several headers: header `h`'s one path out goes elsewhere than into the next header
+  `next` (`none`: elsewhere than to a `ret`, after the last header). -/
+  | outNot (h : Nat) (next : Option Nat)
+
+/-- **The paths and the loops of a kernel, derived from its program** (shared by `mojo_kernel`'s
+`loop` clauses and its `mat` clause without terms): for function `fn`, the exits `exits` of its
+blocks' summaries (by block number) and the headers `hdrs` (block numbers, in the order a thread
+runs their loops), the paths from block 0 over the exits (`kernelSegs`, each ending at a `ret` or
+at a branch into a header): `.ok (ps, en?, loops)` with `ps` the paths to a `ret` that enter no
+loop, and with headers `en? = some en`, the one path from block 0 into the first header, and
+`loops`, for each header `h` in order, `(h, bk, ou)`, its one round `bk` (from `h` back to it)
+and its one path out `ou` (into the next header, after the last to a `ret`); `.error`
+(`LoopsError`) otherwise, first for a block of `fn` (each one, on a path or not) with no exit
+in `exits` (`noExit`) or whose exit branches to a label no block of `fn` has (`noLabel`): the
+paths are derived only over exits that are there and branches into the function's blocks, so
+that a path ends at a `ret` it reaches, not at a missing exit or label read as one. Code run by
+the command, not a theorem: what it returns enters a
+theorem only through the path checker's decided premises (`coversEntry…`, `coversChains…`). -/
+def kernelLoops (fn : Func) (exits : Array Exit) (hdrs : List Nat) :
+    Except LoopsError (List (List Nat) × Option (List Nat) × List (Nat × List Nat × List Nat)) := do
+  for i in [0:fn.blocks.size] do
+    let some x := exits[i]? | throw (.noExit i)
+    for l in x.succs do
+      unless fn.blocks.any (·.label == l) do throw (.noLabel i l)
+  let idx (l : Nat) : Nat := (fn.blocks.findIdx? (·.label == l)).getD fn.blocks.size
+  let succ (i : Nat) : List Nat := (exits.getD i .ret).succs.map idx
+  let segs (i : Nat) : Except LoopsError (List (List Nat × Option Nat)) :=
+    (kernelSegs succ (hdrs.contains ·) (fn.blocks.size + 1) [] i).mapError LoopsError.loopAt
+  let es ← segs 0
+  let ps := es.filterMap fun (p, e) => if e.isNone then some p else none
+  let ins := es.filterMap fun (p, e) => if e.isSome then some (p, e) else none
+  let en? ← match hdrs, ins with
+    | [], _ => pure none
+    | [_], [(en, _)] => pure (some en)
+    | [_], _ => pure none
+    | h :: _, [(en, e)] => if e == some h then pure (some en) else throw (.entryNot h)
+    | _ :: _, _ => throw (.entries ins.length)
+  let mut loops : Array (Nat × List Nat × List Nat) := #[]
+  for (h, k) in hdrs.zipIdx do
+    let hs ← segs h
+    let next := hdrs[k + 1]?
+    let rounds := hs.filterMap fun (p, e) => if e == some h then some p else none
+    let outs := hs.filterMap fun (p, e) => if e != some h then some (p, e) else none
+    match hdrs, en?, rounds, outs with
+    | [_], some _, [bk], [(ou, _)] => loops := loops.push (h, bk, ou)
+    | [_], _, _, _ => throw (.one h ins.length rounds.length outs.length)
+    | _, _, [bk], [(ou, e)] =>
+      if e == next then loops := loops.push (h, bk, ou) else throw (.outNot h next)
+    | _, _, _, _ => throw (.rounds h rounds.length outs.length)
+  return (ps, en?, loops.toList)
+
+/-- The message of `mojo_kernel`'s `loop` clauses at headers `hdrs` for a `LoopsError`, with
+`blk i` the text of block `i`. -/
+def LoopsError.text (blk : Nat → String) (hdrs : List Nat) : LoopsError → String
+  | .noExit i => s!"mojo_kernel: {blk i} has no exit among the summaries' exits: its paths are \
+      not derived"
+  | .noLabel i l => s!"mojo_kernel: {blk i} branches to label {l}, which no block of the \
+      function has: its paths are not derived"
+  | .loopAt j => match hdrs with
+    | [] => s!"mojo_kernel: loop at {blk j} with no loop clause; give its precondition, \
+        invariant, trip count and postcondition by loop {j} := pre inv trips post"
+    | [h] => s!"mojo_kernel: loop at {blk j}, not at the loop clause's header {blk h}; the \
+        clause covers one loop, with no loop in it or after it"
+    | _ => s!"mojo_kernel: loop at {blk j}, not at a loop clause's header \
+        ({", ".intercalate (hdrs.map blk)}); the clauses cover loops in sequence, with no loop \
+        in one"
+  | .one h c r o => s!"mojo_kernel: the loop clause needs one path into the loop at {blk h}, \
+      one round and one path out; it has {c} paths into it, {r} rounds and {o} paths out"
+  | .entries c => s!"{need} the entry block has {c} paths to a loop"
+  | .entryNot h => s!"{need} the entry block's path to a loop is not into the loop at {blk h}"
+  | .rounds h r o => s!"{need} the loop at {blk h} has {r} rounds and {o} paths out"
+  | .outNot h next => s!"{need} the loop at {blk h}'s path out is not \
+      {match next with | some h' => s!"into the loop at {blk h'}" | none => "to a ret"}"
+where
+  /-- The first part of the messages of several loop clauses: what the clauses need of the
+  paths. -/
+  need : String := "mojo_kernel: the loop clauses need one path from the entry block to a loop, \
+    into the first clause's loop, and for each loop one round and one path out, into the next \
+    clause's loop or, after the last, to a ret;"
+
+/-- The text of block `i` of `fn` (named `fnText`) in `mojo_kernel`'s messages: its register
+name and number. -/
+def kernelBlockText (fn : Func) (fnText : String) (i : Nat) : String :=
+  let l := (fn.blocks.getD i default).label
+  s!"block %{fn.names.getD l s!"{l}"} (block {i} of {fnText})"
+
 /-- The identifiers of `stx`, in order. -/
 partial def identsOf (stx : Syntax) : Array Syntax :=
   if stx.isIdent then #[stx] else stx.getArgs.foldl (fun a s => a ++ identsOf s) #[]
@@ -335,6 +461,106 @@ def kernelDefOf (name : Name) (stx : Lean.Term) (doc : String) : CommandElabM Na
     let e ← instantiateMVars e
     kernelDef name (← instantiateMVars (← inferType e)) e doc
 
+/-- The summaries of the blocks of `fn` (named `fnText`) of program `P`, by block number, as
+`mojo_kernel`'s step 2 evaluates them: `summarizeAt alloca P fn l (phiCount fn l)`, with
+`fmul contract` in the fragment under `contract`. A block outside the checker's fragment is an
+error naming it (with `alloca`, also its first refused statement). -/
+def kernelSums (alloca contract : Bool) (P : Program) (fn : Func) (fnText : String) :
+    CommandElabM (Array Summary) := do
+  let name (l : Nat) : String := s!"%{fn.names.getD l s!"{l}"}"
+  let mut sums : Array Summary := #[]
+  for b in fn.blocks do
+    let l := b.label
+    match summarizeAt alloca P fn l (phiCount fn l) (fun σ tm => σ.exitAt fn l tm) contract with
+    | none =>
+      if alloca then
+        -- the statement the checker stops at, so that the message says what is refused
+        let stop := match refusalAt true contract P fn b (phiCount fn l) with
+          | some i => s!" {refusedText fn b i}"
+          | none => ""
+        throwError "mojo_kernel: block {name l} (block {sums.size} of {fnText}) is outside the \
+          checker's fragment with alloca{if contract then " and fmul contract" else ""}{stop}"
+      else
+        throwError "mojo_kernel: block {name l} (block {sums.size} of {fnText}) is \
+          outside the checker's fragment{if contract then " with fmul contract" else ""}"
+    | some S => sums := sums.push S
+  return sums
+
+/-- The definitions `n.b<i>` (`base` is `n` with its namespace) of the summaries `sums` of the
+blocks of `fn` (named `fnText`), by `kernelDef`, at the flags `alloca` and `contract` the
+summaries were evaluated at (`kernelSums`): their constants, by block number. -/
+def kernelSumDefs (base : Name) (fn : Func) (fnText : String) (sums : Array Summary)
+    (alloca contract : Bool) : CommandElabM (Array Name) := do
+  let mut bns : Array Name := #[]
+  for i in [0:sums.size] do
+    let l := (fn.blocks.getD i default).label
+    bns := bns.push (← liftCoreM <| kernelDef (base ++ .mkSimple s!"b{i}")
+      (mkConst ``Summary) (toExpr sums[i]!) s!"The summary of block `%{fn.names.getD l s!"{l}"}` \
+        (block {i}) of `{fnText}`, from after its `phi`s ({if alloca then s!"`summarizeAt true`, \
+        with `alloca`{if contract then " and `fmul contract`" else ""} in the fragment," else
+        if contract then "`summarizeC`, with `fmul contract` in the fragment," else
+        "`summarize`"} at `phiCount`, computed by `mojo_kernel`).")
+  return bns
+
+/-- The type `Nat × List Cond × Summary` of a path's entries. -/
+def kernelTupleTy : Expr :=
+  mkApp2 (mkConst ``Prod [Level.zero, Level.zero]) (mkConst ``Nat)
+    (mkApp2 (mkConst ``Prod [Level.zero, Level.zero]) (mkApp (mkConst ``List [Level.zero])
+      (mkConst ``Cond)) (mkConst ``Summary))
+
+/-- The entry of block `i` in a path, `(lbl i, n.b<i>.obls, n.b<i>)`, at the summaries' constants
+`bns` and the blocks' labels `lbl`. -/
+def kernelTuple (lbl : Nat → Nat) (bns : Array Name) (i : Nat) : MetaM Expr := do
+  let b := mkConst (bns.getD i .anonymous)
+  mkAppM ``Prod.mk #[toExpr (lbl i), ← mkAppM ``Prod.mk #[mkApp (mkConst ``Summary.obls) b, b]]
+
+/-- The text of a path (block numbers) of `fn`: its blocks' register names. -/
+def kernelPathText (fn : Func) (p : List Nat) : String :=
+  " → ".intercalate (p.map fun i =>
+    let l := (fn.blocks.getD i default).label
+    s!"%{fn.names.getD l s!"{l}"}")
+
+/-- The definition `n.paths` (`base` is `n` with its namespace) of the paths `ps` of `fn` (named
+`fnText`) from its entry block to `ret`, by `kernelDef`, each a list of `kernelTuple`s at the
+summaries' constants `bns`; `loops` is the number of the kernel's loops, which the paths do not
+enter. Its constant. -/
+def kernelPathsDef (base : Name) (fn : Func) (fnText : String) (bns : Array Name)
+    (ps : List (List Nat)) (loops : Nat) : CommandElabM Name := do
+  let lbl (i : Nat) : Nat := (fn.blocks.getD i default).label
+  let pathsText := if ps.isEmpty then "none"
+    else ", ".intercalate (ps.map (s!"`{kernelPathText fn ·}`"))
+  let notIn := match loops with
+    | 0 => "" | 1 => " that do not enter its loop" | _ => " that do not enter its loops"
+  liftTermElabM do
+    let pathTy := mkApp (mkConst ``List [Level.zero]) kernelTupleTy
+    let pes ← ps.mapM fun p => do mkListLit kernelTupleTy (← p.mapM fun i => kernelTuple lbl bns i)
+    kernelDef (base ++ `paths) (mkApp (mkConst ``List [Level.zero]) pathTy)
+      (← mkListLit pathTy pes) s!"The paths of `{fnText}` from its entry block to `ret`\
+        {notIn}, computed by \
+        `mojo_kernel`: {pathsText}."
+
+/-- The `LoopSeg` at the summaries' constants `bns` and the blocks' labels `lbl` of the loop at
+header `h` (a block number) entered at position `p`, with round `bk` and path out `ou` (block
+numbers from `h`; each path's entries after its first block, `kernelTuple`), with no loop nested
+in it. -/
+def kernelSeg (lbl : Nat → Nat) (bns : Array Name) (h p : Nat) (bk ou : List Nat) : MetaM Expr := do
+  let b := mkConst (bns.getD h .anonymous)
+  let tl (q : List Nat) : MetaM Expr := do
+    mkListLit kernelTupleTy (← q.tail.mapM (kernelTuple lbl bns))
+  return mkAppN (mkConst ``LoopSeg.mk) #[toExpr (lbl h), toExpr p, mkApp (mkConst ``Summary.obls) b,
+    b, ← tl bk, ← tl ou, ← mkListLit (mkConst ``LoopSeg) []]
+
+/-- The `LoopChain` at the summaries' constants `bns` and the blocks' labels `lbl`: from the entry
+block along the path `en` (block numbers, from block 0 into the first header; its entries after
+block 0, `kernelTuple`), then the loops `segs` in order (`LoopSeg`s, `kernelSeg`'s or constants of
+them). -/
+def kernelChain (lbl : Nat → Nat) (bns : Array Name) (en : List Nat) (segs : List Expr) :
+    MetaM Expr := do
+  let b := mkConst (bns.getD 0 .anonymous)
+  return mkAppN (mkConst ``LoopChain.mk) #[toExpr (lbl 0), mkApp (mkConst ``Summary.obls) b, b,
+    ← mkListLit kernelTupleTy (← en.tail.mapM (kernelTuple lbl bns)),
+    ← mkListLit (mkConst ``LoopSeg) segs]
+
 /-- `mojo_kernel n := P fn reads … writes … scalars … pointers …` adds the summaries `n.b<i>`, the
 paths `n.paths`, the theorem `n.covers : coversEntry P fn n.paths = true` and the kernel theorem
 `n.sound_of` (`Kernel.sound_of_paths` at `n.covers`) of kernel `fn` of program `P`, and, when
@@ -381,7 +607,11 @@ library module or with `mojo_kernel.share`, one of the module otherwise. With `m
 two `byval` inputs and `i32` sizes `m`, `n`, `K`, the command adds only `n.names`, `n.starts`
 (on `Mat.args`) and `n.sound_mat`, `Kernel.sound_mat` at `paths` and `chains` with every premise
 of the program discharged, whose premises are the memory premises and the threads' runs `Hin` and
-`Hout` (`elabMat`). With `mat paths chains inv` (`chains` one chain of one loop with no nested
+`Hout` (`elabMat`). With `mat` and no terms, the paths and the chain are derived from the program
+(`kernelLoops` at the header of `cutPoints`, for a kernel of one loop with one path into it, one
+round and one path out; an error otherwise) and added as `n.b<i>`, `n.paths`, `n.seg`, `n.chain`
+and `n.chains`; not trusted, they enter `n.sound_mat` through the path checker's decided premises.
+With `inv` (`chains` one chain of one loop with no nested
 loop), it also adds `n.kept`, the registers the loop keeps at the heads of the rounds,
 `n.runInv`, a thread's run from an invariant's three facts `LoopIterWith` at those heads, with
 `Mat.Head` there, and `n.sound_inv`, `n.sound_mat` with `Hin` replaced by those facts at each
@@ -391,7 +621,7 @@ syntax (name := mojoKernel) "mojo_kernel " ident " := " term:max term:max
   (&" scalars " sepBy1(ident " := " ident, ", "))? (&" pointers " sepBy1(ident " := " ident, ", "))?
   (&" map2 " term:max term:max term:max)? (&" contract")? (&" alloca")?
   (&" loop " num " := " term:max term:max term:max term:max (" by " Lean.Parser.Tactic.tacticSeq)?)*
-  (&" mat " term:max term:max (&" inv")?)? : command
+  (&" mat " (atomic(term:max term:max))? (&" inv")?)? : command
 
 /-- Proves the theorem `name : type` by the tactic `tac` without error recovery, and adds it:
 `true` if `tac` closes the goal and its proof has no placeholder (`Expr.hasSorry`) and no
@@ -450,7 +680,7 @@ def loopRun (contract : Bool) : List (Lean.Term × Lean.Term × Ident × Ident �
 
 /-- The declarations of the `loop` clauses of `mojo_kernel n`, in namespace `ns`, for kernel
 `fnstx` (named `fnText`) of program `Pstx`: given the constants `bns` of the blocks' summaries,
-the blocks' labels `lbl`, the path entries `tupleE` (of type `tupleTy`), the path `en` from the
+the blocks' labels `lbl`, the path `en` from the
 entry block into the first loop's header (block numbers, named `enText`) and the clauses `cls`
 in the order a thread runs their loops (`LoopClause`: each loop's round goes from its header back
 to it, and its path out to the next loop's header, the last one's to a `ret`), adds the sequence
@@ -465,8 +695,8 @@ restores the environment. With `contract` (`fmul contract` in the fragment), the
 obligations are over `coversChainsWith true`, `EdgeWith true`, `Valuation.roundWith true`,
 `RoundWith true` and `RetWith true`, and `n.loop` is `RetLsWith true`. -/
 def elabLoopClause (n ns : Name) (Pstx fnstx : Lean.Term) (fnText enText : String)
-    (bns : Array Name) (lbl : Nat → Nat) (tupleE : Nat → TermElabM Expr) (tupleTy : Expr)
-    (en : List Nat) (cls : List LoopClause) (contract : Bool) : CommandElabM Name := do
+    (bns : Array Name) (lbl : Nat → Nat) (en : List Nat) (cls : List LoopClause)
+    (contract : Bool) : CommandElabM Name := do
   let base := ns ++ n
   -- the forms of the obligations, over the variants with `fmul contract` under the flag
   let (edgeF, rvF, roundF, retF, retLsF, ccF) ← if contract then
@@ -476,17 +706,11 @@ def elabLoopClause (n ns : Name) (Pstx fnstx : Lean.Term) (fnText enText : Strin
   let withText := if contract then " with `fmul contract`" else ""
   let w (s : String) : String := if contract then s!"{s}With true" else s
   let one := cls.length == 1
-  let b (i : Nat) : Expr := mkConst (bns.getD i .anonymous)
-  let obls (i : Nat) : Expr := mkApp (mkConst ``Summary.obls) (b i)
   let loopText : String := ", then ".intercalate <| cls.map fun (_, p, _, _, _, _, hT, bT, oT) =>
     s!"the loop at {hT}, entered at position {p}, with the round `{bT}` and the path out `{oT}`"
   let chainsN ← liftTermElabM do
-    let tl (q : List Nat) : TermElabM Expr := do mkListLit tupleTy (← q.tail.mapM tupleE)
-    let segs ← cls.mapM fun (h, p, bk, ou, _) => do
-      pure <| mkAppN (mkConst ``LoopSeg.mk) #[toExpr (lbl h), toExpr p, obls h, b h, ← tl bk,
-        ← tl ou, ← mkListLit (mkConst ``LoopSeg) []]
-    let ch := mkAppN (mkConst ``LoopChain.mk) #[toExpr (lbl 0), obls 0, b 0, ← tl en,
-      ← mkListLit (mkConst ``LoopSeg) segs]
+    let ch ← kernelChain lbl bns en
+      (← cls.mapM fun (h, p, bk, ou, _) => kernelSeg lbl bns h p bk ou)
     kernelDef (base ++ `chains) (mkApp (mkConst ``List [Level.zero]) (mkConst ``LoopChain))
       (← mkListLit (mkConst ``LoopChain) [ch]) <| match cls with
       | [(_, p, _, _, _, _, hT, bT, oT)] => s!"The sequence of loops of `{fnText}` for the \
@@ -739,9 +963,76 @@ def matInvChain (chains : Expr) : MetaM (Except String (Expr × Expr)) := do
     return .error "inv needs a loop with no nested loop; its nested loops do not reduce to []"
   return .ok (C, Lp)
 
+/-- The paths and the loop of the `mat` clause without terms, derived from the program: the
+summaries of the blocks of `fn` (named `fnText`) of `P` at the flag `contract` (`kernelSums`, an
+error naming a block outside the checker's fragment), and, for the one header `h` of `cutPoints fn`
+(a block number), `kernelLoops` at `[h]`: `(sums, ps, en, h, bk, ou)`, the summaries, the paths
+from the entry block to a `ret` that do not enter the loop, the path into it, the header, its
+round and its path out. An error, before anything is added, for a kernel with no loop, with two or
+more (in sequence or nested), or whose loop has other than one path into it, one round and one path
+out. Code run by the command, not trusted: what it returns enters `n.sound_mat` only through the
+path checker's decided premises. -/
+def matDerive (P : Program) (fn : Func) (fnText : String) (contract : Bool) :
+    CommandElabM (Array Summary × List (List Nat) × List Nat × Nat × List Nat × List Nat) := do
+  let sums ← kernelSums false contract P fn fnText
+  let idx (l : Nat) : Nat := (fn.blocks.findIdx? (·.label == l)).getD fn.blocks.size
+  let blk := kernelBlockText fn fnText
+  match (cutPoints fn).map idx with
+  | [] => throwError "mojo_kernel: mat derives the paths and the chain of a kernel of one \
+      loop; {fnText} has no loop (cutPoints is empty): give the paths and the chains as terms"
+  | [h] =>
+    match kernelLoops fn (sums.map Summary.exit) [h] with
+    | .ok (ps, some en, [(_, bk, ou)]) => pure (sums, ps, en, h, bk, ou)
+    | .error (.one _ c r o) => throwError "mojo_kernel: mat derives the paths and the chain \
+        of a kernel of one loop with one path into it, one round and one path out; the loop \
+        at {blk h} has {c} paths into it, {r} rounds and {o} paths out: give the paths and the \
+        chains as terms"
+    | .error (.loopAt j) => throwError "mojo_kernel: mat: loop at {blk j}, not at {blk h}, the \
+        header of cutPoints"
+    | .error e@(.noExit _) | .error e@(.noLabel _ _) => throwError "{e.text blk [h]}"
+    | _ => throwError "mojo_kernel: mat: no path into the loop at {blk h}, round and path \
+        out derived: give the paths and the chains as terms"
+  | hs => throwError "mojo_kernel: mat derives the paths and the chain of a kernel of one \
+      loop; {fnText} has {hs.length} loops, at {", ".intercalate (hs.map blk)} (cutPoints), \
+      in sequence or nested: give the paths and the chains as terms"
+
+/-- The definitions of `matDerive`'s values for `mojo_kernel n` (`base` is `n` with its
+namespace) at kernel `fn` (named `fnText`) and the flag `contract`: `n.b<i>` (`kernelSumDefs`),
+`n.paths` (`kernelPathsDef`), `n.seg`, the loop (`kernelSeg`, entered at its header's
+`phiCount`), `n.chain`, the loop chain (`kernelChain`) of the path into it and `n.seg`, and
+`n.chains`, `[n.chain]`. The constants of the paths and the chains. -/
+def matDeriveDefs (n base : Name) (fn : Func) (fnText : String) (contract : Bool)
+    (d : Array Summary × List (List Nat) × List Nat × Nat × List Nat × List Nat) :
+    CommandElabM (Name × Name) := do
+  let (sums, ps, en, h, bk, ou) := d
+  let bns ← kernelSumDefs base fn fnText sums false contract
+  let pathsN ← kernelPathsDef base fn fnText bns ps 1
+  let lbl (i : Nat) : Nat := (fn.blocks.getD i default).label
+  let pt := kernelPathText fn
+  let p := phiCount fn (lbl h)
+  let chainsN ← liftTermElabM do
+    let g ← kernelDef (base ++ `seg) (mkConst ``LoopSeg) (← kernelSeg lbl bns h p bk ou)
+      s!"The loop of `{fnText}` derived by the `mat` clause of `mojo_kernel {n}` from the program \
+        (`kernelLoops` at the header of `cutPoints`): the loop at {kernelBlockText fn fnText h}, \
+        entered at position {p}, with the round `{pt bk}` and the path out `{pt ou}`, at the \
+        summaries `{n}.b<i>`; no loop is nested in it."
+    let c ← kernelDef (base ++ `chain) (mkConst ``LoopChain) (← kernelChain lbl bns en [mkConst g])
+      s!"The loop chain of `{fnText}` derived by the `mat` clause of `mojo_kernel {n}` from the \
+        program: the path `{pt en}` into the loop `{n}.seg`, with the summaries `{n}.b<i>`. Not \
+        trusted: `{n}.sound_mat` holds at it through the path checker's premise \
+        `coversChainsWith {contract}`, decided."
+    kernelDef (base ++ `chains) (mkApp (mkConst ``List [.zero]) (mkConst ``LoopChain))
+      (← mkListLit (mkConst ``LoopChain) [mkConst c])
+      s!"The one loop chain `{n}.chain` of `{fnText}`, as the list `Kernel.sound_mat` takes \
+        (derived by the `mat` clause of `mojo_kernel {n}`)."
+  return (pathsN, chainsN)
+
 /-- `mojo_kernel n := P fn … mat paths chains`, the `mat` clause (a matmul kernel: three `byval`
 structs, the output then the two inputs, then the `i32` sizes `m`, `n`, `K`), with paths `paths`
-and sequences of loops `chains` from the clause. After the checks (the clauses as in step 1,
+and sequences of loops `chains` from the clause; with no terms (`mat`, `mat inv`), `matDerive`'s
+(after the alloca check, an error before anything is added for a kernel it does not cover),
+defined by `matDeriveDefs` after the checks below as `n.paths` and `n.chains`, not trusted: they
+enter `n.sound_mat` through the decided premises as the clause's terms do. After the checks (the clauses as in step 1,
 `clauseError`; the kernel a constant of a program without globals; six parameters, `a0`, `a1`,
 `a2` `byval` of one struct of a pointer of address space `sp` and a tail with a zero value `z`,
 `a3`, `a4`, `a5` of type `i32`; the clauses `reads a1, a2`, `writes a0`, `scalars a3, a4, a5`
@@ -780,7 +1071,7 @@ no value at the loop head by `obl_have` or one not shown to name a block other t
 with the register, or else that `mojo_obl` does not discharge the edge into the loop or `Mat.Head`
 at the loop head is not proved. After an attempt the error ends with the attempt's first error from
 its first goal (`⊢ …`, without the hypotheses) on; the failed attempt's messages are dropped. -/
-unsafe def elabMat (stx : Syntax) : CommandElabM Unit := do
+unsafe def elabMatCore (stx : Syntax) : CommandElabM Unit := do
   let n := stx[1].getId
   let base := (← getCurrNamespace) ++ n
   let Pstx : Lean.Term := ⟨stx[3]⟩
@@ -807,6 +1098,9 @@ unsafe def elabMat (stx : Syntax) : CommandElabM Unit := do
   unless stx[11].isNone do
     throwError "mojo_kernel: mat is not combined with alloca; Kernel.sound_mat is the theorem \
       with the flag off ({fnText})"
+  -- without terms, the paths and the chain derived from the program, before the checks of the
+  -- kernel's shape; their definitions are added below, after the other checks
+  let drv? ← if stx[13][1].isNone then some <$> matDerive P fn fnText contract else pure none
   let some fnC := fnC? | throwError "mojo_kernel: mat needs the kernel as a constant; {fnText} \
     does not elaborate to one"
   unless P.module.globals.isEmpty do
@@ -840,17 +1134,24 @@ unsafe def elabMat (stx : Syntax) : CommandElabM Unit := do
       {n}.out ({fnText})"
   unless xsN.eraseDups.length == xsN.length do
     throwError "mojo_kernel: mat: two clauses have one name ({fnText})"
-  let inv := !stx[13][3].isNone
+  let inv := !stx[13][2].isNone
   if inv then
     if let some x := xsN.find? fun x => matInvBinders.contains (.mkSimple x) then
       throwError "mojo_kernel: mat: the clause name {x} is a binder name of {n}.runInv, \
         {n}.kept or {n}.sound_inv ({fnText})"
-  let pathsStx : Lean.Term := ⟨stx[13][1]⟩
-  let chainsStx : Lean.Term := ⟨stx[13][2]⟩
+  -- the derived values' definitions, `n.b<i>`, `n.paths`, `n.seg`, `n.chain` and `n.chains`,
+  -- used as the clause's terms: the path checker's decided premises below check them as it checks
+  -- terms given
+  let termsStx : Lean.Term × Lean.Term ← match drv? with
+    | none => pure (⟨stx[13][1][0]⟩, ⟨stx[13][1][1]⟩)
+    | some d => do
+      let (pathsN, chainsN) ← matDeriveDefs n base fn fnText contract d
+      pure (mkCIdent pathsN, mkCIdent chainsN)
+  let (pathsStx, chainsStx) := termsStx
+  let chainsTy := mkApp (mkConst ``List [.zero]) (mkConst ``LoopChain)
   -- no empty list, evaluated, and with `inv` one chain of one loop with no nested loop, by
   -- `whnf`, before the path checker: the checker's cover of no path is vacuous, and the theorem
   -- would then cover only launches with no thread on that side
-  let chainsTy := mkApp (mkConst ``List [.zero]) (mkConst ``LoopChain)
   let scope0 := (← get).nextMacroScope
   let (nP, noC, invE, rs, ks, badS, badL) ← liftTermElabM <| Term.withoutErrToSorry do
     let e ← Term.elabTermEnsuringType (← `(List.length
@@ -1391,6 +1692,14 @@ unsafe def elabMat (stx : Syntax) : CommandElabM Unit := do
     setEnv env0
     throw e
 
+/-- `elabMatCore` with the environment restored when it refuses the command, so that a refused
+command adds nothing (the definitions of derived paths and chains among them). -/
+unsafe def elabMat (stx : Syntax) : CommandElabM Unit := do
+  let env ← getEnv
+  try elabMatCore stx catch e =>
+    setEnv env
+    throw e
+
 /-- Step 5 of `elabMojoKernel`: for a kernel `fnC` (a constant) of a program without globals,
 with no launch limit, the arguments `n.args` from the clauses (a buffer's `byval` struct with a
 pointer to a block number and the zero value of every other field, a pointer parameter's
@@ -1651,29 +1960,10 @@ unsafe def elabMojoKernel : CommandElab := fun stx => do
   -- 2. the summaries (added after every check, so that a refused command adds nothing), with
   -- `fmul contract` and `alloca` in the fragment under their flags (`summarizeAt false` is
   -- `summarize`, and `summarizeC` with `contract`)
-  let name (l : Nat) : String := s!"%{fn.names.getD l s!"{l}"}"
-  let mut sums : Array Summary := #[]
-  for b in fn.blocks do
-    let l := b.label
-    match summarizeAt alloca P fn l (phiCount fn l) (fun σ tm => σ.exitAt fn l tm) contract with
-    | none =>
-      if alloca then
-        -- the statement the checker stops at, so that the message says what is refused
-        let stop := match refusalAt true contract P fn b (phiCount fn l) with
-          | some i => s!" {refusedText fn b i}"
-          | none => ""
-        throwError "mojo_kernel: block {name l} (block {sums.size} of {fnText}) is outside the \
-          checker's fragment with alloca{if contract then " and fmul contract" else ""}{stop}"
-      else
-        throwError "mojo_kernel: block {name l} (block {sums.size} of {fnText}) is \
-          outside the checker's fragment{if contract then " with fmul contract" else ""}"
-    | some S => sums := sums.push S
-  -- 3. the paths, and with the `loop` clause the loop's paths
-  let idx (l : Nat) : Nat := (fn.blocks.findIdx? (·.label == l)).getD fn.blocks.size
-  let exits : Array Exit := sums.map Summary.exit
-  let succ (i : Nat) : List Nat := (exits.getD i .ret).succs.map idx
+  let sums ← kernelSums alloca contract P fn fnText
+  -- 3. the paths, and with the `loop` clause the loop's paths (`kernelLoops`, shared with `mat`)
   let lbl (i : Nat) : Nat := (fn.blocks.getD i default).label
-  let blk (i : Nat) : String := s!"block {name (lbl i)} (block {i} of {fnText})"
+  let blk := kernelBlockText fn fnText
   let hdrs ← loopStxs.mapM fun g => match g[1].isNatLit? with
     | some h =>
       if 0 < h && h < fn.blocks.size then pure h
@@ -1681,46 +1971,9 @@ unsafe def elabMojoKernel : CommandElab := fun stx => do
         {fnText} other than its entry block 0 (it has {fn.blocks.size} blocks)"
     | none => throwErrorAt g[1] "mojo_kernel: the loop clause's header is not a number"
   let hdrsText := ", ".intercalate (hdrs.map blk)
-  let segs (i : Nat) : CommandElabM (List (List Nat × Option Nat)) :=
-    match kernelSegs succ (hdrs.contains ·) (fn.blocks.size + 1) [] i, hdrs with
-    | .ok ss, _ => pure ss
-    | .error j, [] => throwError "mojo_kernel: loop at {blk j} with no loop clause; give its \
-        precondition, invariant, trip count and postcondition by loop {j} := pre inv trips post"
-    | .error j, [h] => throwError "mojo_kernel: loop at {blk j}, not at the loop clause's \
-        header {blk h}; the clause covers one loop, with no loop in it or after it"
-    | .error j, _ => throwError "mojo_kernel: loop at {blk j}, not at a loop clause's header \
-        ({hdrsText}); the clauses cover loops in sequence, with no loop in one"
-  let es ← segs 0
-  let ps := es.filterMap fun (p, e) => if e.isNone then some p else none
-  -- with loop clauses: the path into the first loop, and each loop's round and path out
-  let ins := es.filterMap fun (p, e) => if e.isSome then some (p, e) else none
-  let need := "mojo_kernel: the loop clauses need one path from the entry block to a loop, into \
-    the first clause's loop, and for each loop one round and one path out, into the next \
-    clause's loop or, after the last, to a ret;"
-  let en? ← match hdrs, ins with
-    | [], _ => pure none
-    | [_], [(en, _)] => pure (some en)
-    | [_], _ => pure none
-    | h :: _, [(en, e)] => if e == some h then pure (some en) else throwError "{need} the entry \
-        block's path to a loop is not into the loop at {blk h}"
-    | _ :: _, _ => throwError "{need} the entry block has {ins.length} paths to a loop"
-  let mut loops : Array (Nat × List Nat × List Nat) := #[]
-  for (h, k) in hdrs.zipIdx do
-    let hs ← segs h
-    let next := hdrs[k + 1]?
-    let rounds := hs.filterMap fun (p, e) => if e == some h then some p else none
-    let outs := hs.filterMap fun (p, e) => if e != some h then some (p, e) else none
-    match hdrs, en?, rounds, outs with
-    | [_], some _, [bk], [(ou, _)] => loops := loops.push (h, bk, ou)
-    | [_], _, _, _ => throwError "mojo_kernel: the loop clause needs one path into the loop at \
-        {blk h}, one round and one path out; it has {ins.length} paths into it, \
-        {rounds.length} rounds and {outs.length} paths out"
-    | _, _, [bk], [(ou, e)] =>
-      if e == next then loops := loops.push (h, bk, ou)
-      else throwError "{need} the loop at {blk h}'s path out is not \
-        {match next with | some h' => s!"into the loop at {blk h'}" | none => "to a ret"}"
-    | _, _, _, _ => throwError "{need} the loop at {blk h} has {rounds.length} rounds and \
-        {outs.length} paths out"
+  let (ps, en?, loops) ← match kernelLoops fn (sums.map Summary.exit) hdrs with
+    | .ok r => pure r
+    | .error e => throwError "{e.text blk hdrs}"
   -- the prerequisites of the `loop` clauses, checked before anything is added: the path checker
   -- accepts the loops' paths, and their terms have their types
   let tup (i : Nat) : Nat × List Cond × Summary :=
@@ -1734,7 +1987,7 @@ unsafe def elabMojoKernel : CommandElab := fun stx => do
       ← `(($trips : Valuation → Nat)), ← `(($post : Valuation → Mem → Prop)))
   if let some en := en? then
     let C : LoopChain := ⟨lbl 0, (tup 0).2.1, (tup 0).2.2, en.tail.map tup,
-      loops.toList.map fun (h, bk, ou) => ⟨lbl h, phiCount fn (lbl h), (tup h).2.1, (tup h).2.2,
+      loops.map fun (h, bk, ou) => ⟨lbl h, phiCount fn (lbl h), (tup h).2.1, (tup h).2.2,
         bk.tail.map tup, ou.tail.map tup, []⟩⟩
     unless coversChainsWith contract P fn [C] do
       throwError "mojo_kernel: the path checker does not accept the paths of the loop\
@@ -1779,33 +2032,9 @@ unsafe def elabMojoKernel : CommandElab := fun stx => do
   -- everything below is added after the checks; a loop clause whose discharger leaves an
   -- obligation restores this environment, so that a refused command adds nothing
   let env0 ← getEnv
-  let mut bns : Array Name := #[]
-  for i in [0:sums.size] do
-    let l := (fn.blocks.getD i default).label
-    bns := bns.push (← liftCoreM <| kernelDef (base ++ .mkSimple s!"b{i}")
-      (mkConst ``Summary) (toExpr sums[i]!) s!"The summary of block `{name l}` (block {i}) of \
-        `{fnText}`, from after its `phi`s ({if alloca then s!"`summarizeAt true`, with \
-        `alloca`{if contract then " and `fmul contract`" else ""} in the fragment," else
-        if contract then "`summarizeC`, with `fmul contract` in the fragment," else
-        "`summarize`"} at `phiCount`, computed by `mojo_kernel`).")
-  let pathText (p : List Nat) : String := " → ".intercalate (p.map fun i => name (lbl i))
-  let pathsText (ps : List (List Nat)) : String :=
-    if ps.isEmpty then "none" else ", ".intercalate (ps.map (s!"`{pathText ·}`"))
-  let tupleE (i : Nat) : TermElabM Expr := do
-    let b := mkConst (bns.getD i .anonymous)
-    mkAppM ``Prod.mk #[toExpr (lbl i), ← mkAppM ``Prod.mk #[mkApp (mkConst ``Summary.obls) b, b]]
-  let tupleTy := mkApp2 (mkConst ``Prod [Level.zero, Level.zero]) (mkConst ``Nat)
-    (mkApp2 (mkConst ``Prod [Level.zero, Level.zero]) (mkApp (mkConst ``List [Level.zero])
-      (mkConst ``Cond)) (mkConst ``Summary))
-  let notIn := match hdrs with
-    | [] => "" | [_] => " that do not enter its loop" | _ => " that do not enter its loops"
-  let pathsN ← liftTermElabM do
-    let pathTy := mkApp (mkConst ``List [Level.zero]) tupleTy
-    let pes ← ps.mapM fun p => do mkListLit tupleTy (← p.mapM tupleE)
-    kernelDef (base ++ `paths) (mkApp (mkConst ``List [Level.zero]) pathTy)
-      (← mkListLit pathTy pes) s!"The paths of `{fnText}` from its entry block to `ret`\
-        {notIn}, computed by \
-        `mojo_kernel`: {pathsText ps}."
+  let bns ← kernelSumDefs base fn fnText sums alloca contract
+  let pathText := kernelPathText fn
+  let pathsN ← kernelPathsDef base fn fnText bns ps hdrs.length
   let coversId := mkIdent (n ++ `covers)
   let coversT ← if alloca then
       `(coversEntryAt true $(quote contract) $Pstx $fnstx $(mkCIdent pathsN))
@@ -1823,12 +2052,11 @@ unsafe def elabMojoKernel : CommandElab := fun stx => do
     | none => pure none
     | some en => do
       let pt (q : List Nat) : String := pathText q
-      let cls : List LoopClause ← (loopStxs.zip loops.toList).mapM fun (g, h, bk, ou) => do
+      let cls : List LoopClause ← (loopStxs.zip loops).mapM fun (g, h, bk, ou) => do
         return (h, phiCount fn (lbl h), bk, ou, ← terms g,
           if g[7].isNone then none else some g[7][1], blk h, pt bk, pt ou)
       try
-        some <$> elabLoopClause n ns Pstx fnstx fnText (pathText en) bns lbl tupleE tupleTy en cls
-          contract
+        some <$> elabLoopClause n ns Pstx fnstx fnText (pathText en) bns lbl en cls contract
       catch e =>
         setEnv env0
         throw e

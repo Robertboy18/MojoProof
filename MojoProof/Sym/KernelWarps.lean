@@ -29,10 +29,13 @@ runs go past the barrier to their ends (`WarpSegsBar`, cut by `WarpSegsBar.to`),
 * `WarpSegsBar`: one warp's premises for a phase that ends at a barrier: `WarpSegs`' for the
   phase's shuffles, the barrier wait's facts and the lanes' threads resumed past it;
 * `Thread.decisions_one`: the decisions (`Thread.decisions`) of a thread with one frame at a block
-  with no condition (`Func.ctrlDeps` empty), the `D` of a barrier reached outside every
-  conditional branch and every cycle; `Thread.decisions_congr`: two threads have equal decisions
-  when their frames have the same functions, blocks and positions and their traces the same
-  entries at the blocks' conditions, whatever the traces hold elsewhere;
+  with no condition (`Func.ctrlDeps` empty), the `D` of a barrier reached outside every conditional
+  branch and every cycle (where `Thread.irreducibleAt_eq_none`, MojoProof/Sem/CtrlGraph.lean, gives
+  the thread no cycle with several entries); `Thread.ctrlAt_congr`: two threads have equal
+  decisions at their conditions when their frames have the same functions, blocks and positions
+  and their traces the same entries at the blocks' conditions, whatever the traces hold
+  elsewhere; `Thread.decisions_congr`: with the same call numbers below the top
+  (`Frame.callNo`) too, equal decisions;
 * `WarpSegsTo`: `WarpSegsBar`'s premises with each lane's run stopping at the barrier's wait
   (`RunsUpto`), no run after it asked; `WarpSegsBar.to`: `WarpSegsBar` gives it;
   `WarpSegsTo.of_inv`: a warp with no shuffle before the barrier has it from an invariant on the
@@ -148,14 +151,16 @@ memory after the last lane of phase `J`, such that
   whose word is `bar`, delivers no value and is on the memory `M J (j + 1)`;
 * the thread `u` that waits there, in the status the lane's thread reaches after its first `J`
   deliveries (`statusAt`), at block `l` and position `p`, with the decisions `D`
-  (`Thread.decisions`), resumed with no value, is of `V (k + j)` when from it the lane runs through
-  its waits after the `J`-th to a memory of `F j`.
+  (`Thread.decisions`) and in no cycle with several entries at any frame
+  (`Thread.irreducibleAt`), resumed with no value, is of `V (k + j)` when from it the lane runs
+  through its waits after the `J`-th to a memory of `F j`.
 
 These are `WarpWait.of_waits`' premises with `WarpRun.shfl_of`'s in place of its shuffle premise,
 and the barrier wait's facts; `WarpSegsBar.wait` gives the warp's run to the barrier from them,
 and `WarpSegsBar.to` cuts them at the barrier (`WarpSegsTo`). -/
 def WarpSegsBar (prog : Program) (fn : Func) (L : Launch) (c : Nat → Ctx) (k : Nat)
-    (t : Nat → Thread) (m₀ : Mem) (bar l p : Nat) (D : List (String × Nat × Nat × List (Nat × Nat)))
+    (t : Nat → Thread) (m₀ : Mem) (bar l p : Nat)
+    (D : List (String × Nat × Nat × List (Nat × Nat)) × List Nat)
     (V : Nat → Thread → Prop) (Q : Mem → Prop) :
     Prop :=
   ∃ (J N : Nat) (lbl : Nat → Nat) (mo : Nat → Shfl) (pos : Nat → Nat) (ofs cl : Nat → BitVec 32)
@@ -186,40 +191,61 @@ def WarpSegsBar (prog : Program) (fn : Func) (L : Launch) (c : Nat → Ctx) (k :
       RunsVia (c (k + j)) (F j)
         (((List.range N).map fun i => ((us j).getD i d).via fn (lbl i)).drop (J + 1))
         (u.resume none) ((us j).getD J d).dlv.2 →
-      u.decisions = D ∧ V (k + j) (u.resume none)
+      u.decisions = D ∧ u.irreducibleAt = none ∧ V (k + j) (u.resume none)
 
 /-- **The decisions of a thread with one frame at a block with no condition**: for every thread
 `t` whose only frame is `f`, at a block of `f`'s function with no condition (`Func.ctrlDeps`
 empty: no control dependence, neither in the function's graph nor once the cycles that contain
 the block are cut), `Thread.decisions t` is `f`'s function name, block and position with no
-decision, whatever `f.trace` holds. A barrier whose block has no condition, reached by threads
-with one frame each, so has the same `D` (`WarpSegsTo`) at every lane. -/
+decision, and no call number (no frame below the top), whatever `f.trace` and `f.calls` hold. A
+barrier whose block has no condition, reached by threads with one frame each, so has the same `D`
+(`WarpSegsTo`) at every lane. -/
 theorem _root_.MojoProof.Sem.Thread.decisions_one {t : Thread} {f : Frame} (h : t.frames = [f])
-    (hc : f.fn.ctrlDeps f.label = []) : t.decisions = [(f.fn.name, f.label, f.pc, [])] := by
+    (hc : f.fn.ctrlDeps f.label = []) : t.decisions = ([(f.fn.name, f.label, f.pc, [])], []) := by
   simp only [Thread.decisions, Thread.ctrlAt, Thread.conds, h, List.map_cons, List.map_nil,
-    Frame.ctrls, hc, List.headD_cons, List.contains_nil, List.filter_false]
+    Frame.ctrls, hc, List.headD_cons, List.contains_nil, List.filter_false, List.tail_cons]
 
-/-- **Equal decisions from the frames' blocks and the decisions at their conditions**: for every
-two threads `t` and `t'` whose frames, innermost first, pair off with the same function, block
-and position, and with the same entries of their traces (`Frame.trace`) at the conditions of the
-block (`Func.ctrlDeps`), `Thread.decisions t = Thread.decisions t'`, whatever the traces hold at
-other blocks. Lanes that branched differently before a block that does not depend on that branch
-so have one `D` (`WarpSegsTo`) at a barrier there, as long as they took the same branches at the
-block's conditions. -/
-theorem _root_.MojoProof.Sem.Thread.decisions_congr {t t' : Thread}
+-- `Thread.decisions_one`'s statement at 8e45d8d, where `Thread.decisions` was its first component
+-- (`Thread.ctrlAt` at `Thread.conds`).
+example {t : Thread} {f : Frame} (h : t.frames = [f]) (hc : f.fn.ctrlDeps f.label = []) :
+    t.ctrlAt t.conds = [(f.fn.name, f.label, f.pc, [])] :=
+  congrArg Prod.fst (Thread.decisions_one h hc)
+
+/-- **Equal decisions at the conditions from the frames' blocks and the decisions there**: for
+every two threads `t` and `t'` whose frames, innermost first, pair off with the same function,
+block and position, and with the same entries of their traces (`Frame.trace`) at the conditions
+of the block (`Func.ctrlDeps`), `t.ctrlAt t.conds = t'.ctrlAt t'.conds` (the first component of
+`Thread.decisions`), whatever the traces hold at other blocks. -/
+theorem _root_.MojoProof.Sem.Thread.ctrlAt_congr {t t' : Thread}
     (h : List.Forall₂ (fun f f' : Frame => f.fn = f'.fn ∧ f.label = f'.label ∧ f.pc = f'.pc ∧
       f.trace.filter (fun e => (f.fn.ctrlDeps f.label).contains e.1) =
         f'.trace.filter (fun e => (f.fn.ctrlDeps f.label).contains e.1)) t.frames t'.frames) :
-    t.decisions = t'.decisions := by
+    t.ctrlAt t.conds = t'.ctrlAt t'.conds := by
   obtain ⟨fs, k⟩ := t
   obtain ⟨fs', k'⟩ := t'
-  simp only [Thread.decisions, Thread.ctrlAt, Thread.conds] at h ⊢
+  simp only [Thread.ctrlAt, Thread.conds] at h ⊢
   induction h with
   | nil => rfl
   | cons hf _ ih =>
     obtain ⟨h1, h2, h3, h4⟩ := hf
     simp only [List.map_cons, Frame.ctrls, List.headD_cons, List.tail_cons, ih]
     rw [← h1, ← h2, ← h3, ← h4]
+
+/-- **Equal decisions from the frames' blocks, the decisions at their conditions and the call
+numbers**: for every two threads `t` and `t'` whose frames pair off as in `Thread.ctrlAt_congr`
+and whose frames below the top have the same call numbers (`Frame.callNo`), innermost first,
+`Thread.decisions t = Thread.decisions t'`. Lanes that branched differently before a block that
+does not depend on that branch so have one `D` (`WarpSegsTo`) at a barrier there, as long as they
+took the same branches at the block's conditions and their callers are at the same calls. Without
+the call numbers it is false: one thread whose caller's frame made one call at the caller's
+position and one that made two there have frames that pair off. -/
+theorem _root_.MojoProof.Sem.Thread.decisions_congr {t t' : Thread}
+    (h : List.Forall₂ (fun f f' : Frame => f.fn = f'.fn ∧ f.label = f'.label ∧ f.pc = f'.pc ∧
+      f.trace.filter (fun e => (f.fn.ctrlDeps f.label).contains e.1) =
+        f'.trace.filter (fun e => (f.fn.ctrlDeps f.label).contains e.1)) t.frames t'.frames)
+    (hc : t.frames.tail.map Frame.callNo = t'.frames.tail.map Frame.callNo) :
+    t.decisions = t'.decisions :=
+  Prod.ext (Thread.ctrlAt_congr h) hc
 
 /-- **A warp's phase to a barrier, its lanes' runs stopping there**, for program `prog`, function
 `fn`, launch `L`, contexts `c`, warp `k`, threads `t`, memory `m₀`, barrier word `bar`, block `l`,
@@ -235,12 +261,14 @@ wait `d`, the lanes' waits `us` and memories `M` (phase `i`, `j` lanes done) wit
   `WarpSegsBar`;
 * the thread `u` that waits there, in the status the lane's thread reaches after its first `J`
   deliveries (`statusAt`), at block `l` and position `p`, with the decisions `D`
-  (`Thread.decisions`), resumed with no value, is of `V (k + j)`.
+  (`Thread.decisions`) and in no cycle with several entries at any frame
+  (`Thread.irreducibleAt`), resumed with no value, is of `V (k + j)`.
 
 The run after the barrier is not asked: it is the next phase's premise (`Kernel.sound_of_prefixes`
 asks it from the threads of `V`). `WarpSegsBar.to` gives it from `WarpSegsBar`. -/
 def WarpSegsTo (prog : Program) (fn : Func) (L : Launch) (c : Nat → Ctx) (k : Nat)
-    (t : Nat → Thread) (m₀ : Mem) (bar l p : Nat) (D : List (String × Nat × Nat × List (Nat × Nat)))
+    (t : Nat → Thread) (m₀ : Mem) (bar l p : Nat)
+    (D : List (String × Nat × Nat × List (Nat × Nat)) × List Nat)
     (V : Nat → Thread → Prop) (Q : Mem → Prop) :
     Prop :=
   ∃ (J : Nat) (lbl : Nat → Nat) (mo : Nat → Shfl) (pos : Nat → Nat) (ofs cl : Nat → BitVec 32)
@@ -266,7 +294,8 @@ def WarpSegsTo (prog : Program) (fn : Func) (L : Launch) (c : Nat → Ctx) (k : 
     ∀ j ∈ warpLanes L k, ∀ u e,
       statusAt (c (k + j)) ((List.range J).map fun i => ((us j).getD i d).dlv) (t (k + j))
         (M 0 j) = .wait u .barrier ((us j).getD J d).args e →
-      u.at = some (fn.name, l, p) → u.decisions = D ∧ V (k + j) (u.resume none)
+      u.at = some (fn.name, l, p) →
+      u.decisions = D ∧ u.irreducibleAt = none ∧ V (k + j) (u.resume none)
 
 /-- **A warp's run to a barrier from its lanes' runs to it**: for every program `prog`, function
 `fn`, launch `L`, contexts `c`, warp `k`, threads `t`, memory `m₀`, barrier word `bar`, block `l`,
@@ -274,16 +303,18 @@ position `p`, decisions `D`, thread predicate `V` and memory predicate `Q`, if e
 runs `prog` and the warp has `WarpSegsTo`, the warp runs from `t` on `m₀` to its waits (`WarpWait`,
 each shuffle before them `Grid.fire`'s) to a memory of `Q`, and each lane's status there is the
 barrier wait on one argument whose word is `bar`, by a thread at block `l` and position `p` of `fn`
-which has the decisions `D` (`Thread.decisions`) and, resumed with no value, is of `V`:
+which has the decisions `D` (`Thread.decisions`), is in no cycle with several entries at any frame
+(`Thread.irreducibleAt`) and, resumed with no value, is of `V`:
 `WarpWait.of_upto` at the waits `(us j).getD i d`, its shuffle premise by `WarpRun.shfl_of`. -/
 theorem WarpSegsTo.wait {prog : Program} {fn : Func} {L : Launch} {c : Nat → Ctx} {k : Nat}
     {t : Nat → Thread} {m₀ : Mem} {bar l p : Nat}
-    {D : List (String × Nat × Nat × List (Nat × Nat))} {V : Nat → Thread → Prop} {Q : Mem → Prop}
+    {D : List (String × Nat × Nat × List (Nat × Nat)) × List Nat}
+    {V : Nat → Thread → Prop} {Q : Mem → Prop}
     (hP : ∀ j ∈ warpLanes L k, (c (k + j)).prog = prog)
     (h : WarpSegsTo prog fn L c k t m₀ bar l p D V Q) :
     ∃ s Es m', WarpWait L c k t m₀ Es s m' ∧ (∀ j ∈ warpLanes L k, ∃ u x e,
       s (k + j) = .wait u .barrier [x] e ∧ x.word? = some bar ∧ u.at = some (fn.name, l, p) ∧
-      u.decisions = D ∧ V (k + j) (u.resume none)) ∧ Q m' := by
+      u.decisions = D ∧ u.irreducibleAt = none ∧ V (k + j) (u.resume none)) ∧ Q m' := by
   obtain ⟨J, lbl, mo, pos, ofs, cl, X, d, us, M, rfl, hQ, hr, hok, hK, hm, h0, hl, hB, hV⟩ := h
   obtain ⟨s, Es, hw, hs⟩ := WarpWait.of_upto (L := L) (c := c) (k := k) (J := J)
     (fn := fn) (lbl := lbl) (W := fun i j => (us j).getD i d) (mo := mo) (X := X) (M := M)
@@ -305,7 +336,8 @@ each lane's run through its `N` waits is one through its first `J + 1`, and the 
 that `WarpSegsBar`'s clause for `V` asks is the rest of it (`RunsVia.cut`). -/
 theorem WarpSegsBar.to {prog : Program} {fn : Func} {L : Launch} {c : Nat → Ctx} {k : Nat}
     {t : Nat → Thread} {m₀ : Mem} {bar l p : Nat}
-    {D : List (String × Nat × Nat × List (Nat × Nat))} {V : Nat → Thread → Prop} {Q : Mem → Prop}
+    {D : List (String × Nat × Nat × List (Nat × Nat)) × List Nat}
+    {V : Nat → Thread → Prop} {Q : Mem → Prop}
     (h : WarpSegsBar prog fn L c k t m₀ bar l p D V Q) :
     WarpSegsTo prog fn L c k t m₀ bar l p D V Q := by
   obtain ⟨J, N, lbl, mo, pos, ofs, cl, X, d, us, M, F, hJ, h0, hQ, hr, hok, hK, hm, h0', hl, hB,
@@ -322,8 +354,9 @@ theorem WarpSegsBar.to {prog : Program} {fn : Func} {L : Launch} {c : Nat → Ct
 `bar`, block `l`, position `p`, decisions `D`, thread predicate `V`, memory predicate `Q` and
 invariant `I` (`I j m`: memory `m` after the warp's first `j` lanes): if `I 0 m₀`; each lane `j`,
 from every memory of `I j`, runs to a barrier wait (`ToWait`) on one argument whose word is `bar`,
-by a thread at block `l` and position `p` of `fn` which has the decisions `D` (`Thread.decisions`)
-and, resumed with no value, is of `V (k + j)`, leaving a memory of `I (j + 1)`; and every memory of
+by a thread at block `l` and position `p` of `fn` which has the decisions `D` (`Thread.decisions`),
+is in no cycle with several entries at any frame (`Thread.irreducibleAt`) and, resumed with no
+value, is of `V (k + j)`, leaving a memory of `I (j + 1)`; and every memory of
 `I` after the last lane is of `Q`: then the warp has `WarpSegsTo` with no shuffle (`J = 0`). The
 lanes' memories are one function, lane `j + 1`'s the memory at lane `j`'s wait (`nextWait`, which
 every run to a wait gives, `nextWait_eq`), so the proof makes no choice of its own; each lane's one
@@ -331,11 +364,12 @@ wait is the barrier call on that wait's arguments and memory; the clause for `V`
 `statusAt c [] t m` is `(nextWait c t m).1`. -/
 theorem WarpSegsTo.of_inv {prog : Program} {fn : Func} {L : Launch} {c : Nat → Ctx} {k : Nat}
     {t : Nat → Thread} {m₀ : Mem} {bar l p : Nat}
-    {D : List (String × Nat × Nat × List (Nat × Nat))} {V : Nat → Thread → Prop} {Q : Mem → Prop}
+    {D : List (String × Nat × Nat × List (Nat × Nat)) × List Nat}
+    {V : Nat → Thread → Prop} {Q : Mem → Prop}
     (I : Nat → Mem → Prop) (h0 : I 0 m₀)
     (hw : ∀ j ∈ warpLanes L k, ∀ m, I j m → ∃ u x e m', ToWait (c (k + j)) (t (k + j)) m
       (.wait u .barrier [x] e) m' ∧ x.word? = some bar ∧ u.at = some (fn.name, l, p) ∧
-      u.decisions = D ∧ V (k + j) (u.resume none) ∧ I (j + 1) m')
+      u.decisions = D ∧ u.irreducibleAt = none ∧ V (k + j) (u.resume none) ∧ I (j + 1) m')
     (hQ : ∀ m, I (warpLanes L k).length m → Q m) :
     WarpSegsTo prog fn L c k t m₀ bar l p D V Q := by
   let M : Nat → Mem := fun j => Nat.rec m₀ (fun j m => (nextWait (c (k + j)) (t (k + j)) m).2) j
@@ -345,22 +379,23 @@ theorem WarpSegsTo.of_inv {prog : Program} {fn : Func} {L : Launch} {c : Nat →
     | zero => exact fun _ => h0
     | succ j ih =>
       intro hj
-      obtain ⟨u, x, e, m', hr, -, -, -, -, hI⟩ := hw j (mem_warpLanes.2 hj) _ (ih (by omega))
+      obtain ⟨u, x, e, m', hr, -, -, -, -, -, hI⟩ := hw j (mem_warpLanes.2 hj) _ (ih (by omega))
       show I (j + 1) (nextWait (c (k + j)) (t (k + j)) (M j)).2
       rw [nextWait_eq hr]
       exact hI
   have hr : ∀ j ∈ warpLanes L k, ∃ u x e, ToWait (c (k + j)) (t (k + j)) (M j)
       (.wait u .barrier [x] e) (M (j + 1)) ∧ x.word? = some bar ∧ u.at = some (fn.name, l, p) ∧
-      u.decisions = D ∧ V (k + j) (u.resume none) ∧ nextWait (c (k + j)) (t (k + j)) (M j) =
+      u.decisions = D ∧ u.irreducibleAt = none ∧ V (k + j) (u.resume none) ∧
+      nextWait (c (k + j)) (t (k + j)) (M j) =
         (.wait u .barrier [x] e, M (j + 1)) := by
     intro j hj
-    obtain ⟨u, x, e, m', hr, hx, hat, hD, hV, -⟩ := hw j hj _ (hM j (mem_warpLanes.1 hj).le)
+    obtain ⟨u, x, e, m', hr, hx, hat, hD, hI, hV, -⟩ := hw j hj _ (hM j (mem_warpLanes.1 hj).le)
     have hn := nextWait_eq hr
     have hm : M (j + 1) = m' := by
       show (nextWait (c (k + j)) (t (k + j)) (M j)).2 = m'
       rw [hn]
     rw [hm]
-    exact ⟨u, x, e, hr, hx, hat, hD, hV, hn⟩
+    exact ⟨u, x, e, hr, hx, hat, hD, hI, hV, hn⟩
   let args : Status → List Val := fun s => match s with
     | .wait _ _ xs _ => xs
     | _ => []
@@ -370,13 +405,13 @@ theorem WarpSegsTo.of_inv {prog : Program} {fn : Func} {L : Launch} {c : Nat →
     w 0, fun j => [w j], fun _ => M, rfl, hQ _ (hM _ le_rfl), fun j hj => ?_, fun _ _ => rfl,
     fun _ h => absurd h (Nat.not_lt_zero _), fun _ h => absurd h (Nat.not_lt_zero _),
     fun _ h => absurd h (Nat.not_lt_zero _), rfl, fun j hj => ?_, fun j hj u' e' hs _ => ?_⟩
-  all_goals obtain ⟨u, x, e, hT, hx, hat, hD, hV, hn⟩ := hr j hj
+  all_goals obtain ⟨u, x, e, hT, hx, hat, hD, hI, hV, hn⟩ := hr j hj
   · exact ⟨u, _, _, e, _, hT,
       ⟨hat, rfl, show [x] = (w j).args by simp only [w, args, hn], rfl⟩, trivial⟩
   · exact ⟨rfl, rfl, ⟨x, show (w j).args = [x] by simp only [w, args, hn], hx⟩, rfl, rfl⟩
   · simp only [List.range_zero, List.map_nil, statusAt, hn] at hs
     obtain ⟨rfl, -, -, -⟩ := Status.wait.inj hs
-    exact ⟨hD, hV⟩
+    exact ⟨hD, hI, hV⟩
 
 /-- **`WarpSegsTo` for a weaker memory predicate**: for every program `prog`, function `fn`,
 launch `L`, contexts `c`, warp `k`, threads `t`, memory `m₀`, barrier word `bar`, block `l`,
@@ -384,7 +419,8 @@ position `p`, decisions `D`, thread predicate `V` and memory predicates `Q`, `Q'
 `Q'`, a warp with `WarpSegsTo` to `Q` has it to `Q'`, at the same waits and memories. -/
 theorem WarpSegsTo.mono {prog : Program} {fn : Func} {L : Launch} {c : Nat → Ctx} {k : Nat}
     {t : Nat → Thread} {m₀ : Mem} {bar l p : Nat}
-    {D : List (String × Nat × Nat × List (Nat × Nat))} {V : Nat → Thread → Prop} {Q Q' : Mem → Prop}
+    {D : List (String × Nat × Nat × List (Nat × Nat)) × List Nat}
+    {V : Nat → Thread → Prop} {Q Q' : Mem → Prop}
     (h : WarpSegsTo prog fn L c k t m₀ bar l p D V Q) (hQ : ∀ m, Q m → Q' m) :
     WarpSegsTo prog fn L c k t m₀ bar l p D V Q' := by
   obtain ⟨J, lbl, mo, pos, ofs, cl, X, d, us, M, h0, hq, h⟩ := h
@@ -396,16 +432,18 @@ theorem WarpSegsTo.mono {prog : Program} {fn : Func} {L : Launch} {c : Nat → C
 every lane's context runs `prog` and the warp has `WarpSegsBar`, the warp runs from `t` on `m₀` to
 its waits (`WarpWait`, each shuffle before them `Grid.fire`'s) to a memory of `Q`, and each lane's
 status there is the barrier wait on one argument whose word is `bar`, by a thread at block `l` and
-position `p` of `fn` which has the decisions `D` (`Thread.decisions`) and, resumed with no value, is
-of `V`: `WarpSegsTo.wait` at `WarpSegsBar.to`. -/
+position `p` of `fn` which has the decisions `D` (`Thread.decisions`), is in no cycle with several
+entries at any frame (`Thread.irreducibleAt`) and, resumed with no value, is of `V`:
+`WarpSegsTo.wait` at `WarpSegsBar.to`. -/
 theorem WarpSegsBar.wait {prog : Program} {fn : Func} {L : Launch} {c : Nat → Ctx} {k : Nat}
     {t : Nat → Thread} {m₀ : Mem} {bar l p : Nat}
-    {D : List (String × Nat × Nat × List (Nat × Nat))} {V : Nat → Thread → Prop} {Q : Mem → Prop}
+    {D : List (String × Nat × Nat × List (Nat × Nat)) × List Nat}
+    {V : Nat → Thread → Prop} {Q : Mem → Prop}
     (hP : ∀ j ∈ warpLanes L k, (c (k + j)).prog = prog)
     (h : WarpSegsBar prog fn L c k t m₀ bar l p D V Q) :
     ∃ s Es m', WarpWait L c k t m₀ Es s m' ∧ (∀ j ∈ warpLanes L k, ∃ u x e,
       s (k + j) = .wait u .barrier [x] e ∧ x.word? = some bar ∧ u.at = some (fn.name, l, p) ∧
-      u.decisions = D ∧ V (k + j) (u.resume none)) ∧ Q m' :=
+      u.decisions = D ∧ u.irreducibleAt = none ∧ V (k + j) (u.resume none)) ∧ Q m' :=
   WarpSegsTo.wait hP h.to
 
 /-- **The premises of a start's run through each block's phases, each phase to a barrier cut
@@ -429,7 +467,7 @@ def Kernel.Prefixes (prog : Program) (fn : Func) (L : Launch) (c : Nat → Ctx) 
     Prop :=
   (∀ n, T (n / volume L.block) 0 n (Grid.thread g n)) ∧ P 0 0 0 g.mem ∧
   (∀ b < volume L.grid, ∀ i < J b, ∃ bar < 16, ∃ l p,
-    ∃ D : List (String × Nat × Nat × List (Nat × Nat)),
+    ∃ D : List (String × Nat × Nat × List (Nat × Nat)) × List Nat,
     ∀ w (hw : w < (blockWarps L b).length), ∀ t m₀,
       (∀ j ∈ warpLanes L (blockWarps L b)[w],
         T b i ((blockWarps L b)[w] + j) (t ((blockWarps L b)[w] + j))) →
@@ -482,7 +520,8 @@ theorem Kernel.run_of_prefixes {prog : Program} {fn : Func} {L : Launch} {args :
           obtain ⟨bar, hbar, l, p, D, hw⟩ := hW b hb' i hi
           obtain ⟨s, Es, m₂, hcw, hV, hm₂⟩ := CanonWait.of_merge (L := L) (c := c) (t := t)
             (V := fun n st => ∃ u x e, st = .wait u .barrier [x] e ∧ x.word? = some bar ∧
-              u.at = some (fn.name, l, p) ∧ u.decisions = D ∧ T b (i + 1) n (u.resume none))
+              u.at = some (fn.name, l, p) ∧ u.decisions = D ∧ u.irreducibleAt = none ∧
+              T b (i + 1) n (u.resume none))
             hb (P := P b i) (blockWarps_nodup L b) (fun k hk => ((mem_blockWarps hb).1 hk).2)
             (fun w hw' m₃ hm₃ => by
               obtain ⟨s, Es, m', hww, hs, hm'⟩ := (hw w hw' t m₃
@@ -494,11 +533,11 @@ theorem Kernel.run_of_prefixes {prog : Program} {fn : Func} {L : Launch} {args :
           obtain ⟨u, hu⟩ := BlockBar.of_waits (b := b) (s := s) (a := some (fn.name, l, p))
             (D := D) hb hbar fun n hn => by
               obtain ⟨k, hk, hn'⟩ := List.mem_flatMap.1 ((blockWarps_threads hb).2 hn)
-              obtain ⟨u, x, e, hs, hx, hat, hD, -⟩ := hV k hk n hn'
-              exact ⟨u, x, e, hs, hx, hat, hD⟩
+              obtain ⟨u, x, e, hs, hx, hat, hD, hI, -⟩ := hV k hk n hn'
+              exact ⟨u, x, e, hs, hx, hat, hD, hI⟩
           refine ⟨s, u, Es, m₂, hcw, hu, fun n hn => ?_, ?_⟩
           · obtain ⟨k, hk, hn'⟩ := List.mem_flatMap.1 ((blockWarps_threads hb).2 hn)
-            obtain ⟨u', x, e, hs, -, -, -, hT'⟩ := hV k hk n hn'
+            obtain ⟨u', x, e, hs, -, -, -, -, hT'⟩ := hV k hk n hn'
             obtain ⟨x', d', bar', -, hB'⟩ := hu
             rw [(hB' n hn).1] at hs
             obtain ⟨rfl, -, -, -⟩ := Status.wait.inj hs
@@ -544,7 +583,7 @@ theorem Kernel.run_of_phases {prog : Program} {fn : Func} {L : Launch} {args : L
     {J : Nat → Nat} {T : Nat → Nat → Nat → Thread → Prop} {P : Nat → Nat → Nat → Mem → Prop}
     (hT : ∀ n, T (n / volume L.block) 0 n (Grid.thread g n)) (hP0 : P 0 0 0 g.mem)
     (hW : ∀ b < volume L.grid, ∀ i < J b, ∃ bar < 16, ∃ l p,
-      ∃ D : List (String × Nat × Nat × List (Nat × Nat)),
+      ∃ D : List (String × Nat × Nat × List (Nat × Nat)) × List Nat,
       ∀ w (hw : w < (blockWarps L b).length), ∀ t m₀,
         (∀ j ∈ warpLanes L (blockWarps L b)[w],
           T b i ((blockWarps L b)[w] + j) (t ((blockWarps L b)[w] + j))) →
@@ -606,7 +645,8 @@ warps) such that
   decision history `D` (`Thread.decisions`) for the whole block and phase, chosen before the
   warps, such that each warp `w` of the block (`blockWarps`), from threads of `T b i` on its
   lanes and a memory of `P b i w`, has `WarpSegsBar` to the barrier with the decisions `D` (every
-  lane of every warp of the block waits there with the same decisions), its lanes resumed there
+  lane of every warp of the block waits there with the same decisions, in no cycle with several
+  entries at any frame, `Thread.irreducibleAt`), its lanes resumed there
   of `T b (i + 1)`, and `P b i (w + 1)`; and the memory after the block's last warp with the
   block's `.barrier` logged is of `P b (i + 1) 0`;
 * in phase `J b` each warp has `WarpSegs` to `P b (J b) (w + 1)`, and the memory after the
@@ -626,7 +666,7 @@ theorem Kernel.sound_of_phases {prog : Program} {fn : Func} {L : Launch} {args :
         (P : Nat → Nat → Nat → Mem → Prop),
         (∀ n, T (n / volume L.block) 0 n (Grid.thread g n)) ∧ P 0 0 0 g.mem ∧
         (∀ b < volume L.grid, ∀ i < J b, ∃ bar < 16, ∃ l p,
-          ∃ D : List (String × Nat × Nat × List (Nat × Nat)),
+          ∃ D : List (String × Nat × Nat × List (Nat × Nat)) × List Nat,
           ∀ w (hw : w < (blockWarps L b).length), ∀ t m₀,
             (∀ j ∈ warpLanes L (blockWarps L b)[w],
               T b i ((blockWarps L b)[w] + j) (t ((blockWarps L b)[w] + j))) →

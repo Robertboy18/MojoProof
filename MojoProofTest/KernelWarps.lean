@@ -149,7 +149,7 @@ loop once and one that ran it twice. Their traces differ at `inner` and agree at
 site's one condition, so `Thread.decisions_congr` gives them equal decisions. -/
 theorem decisions_tile :
     (atAfter [(3, 4), (1, 2)]).decisions = (atAfter [(3, 4), (3, 3), (1, 2)]).decisions :=
-  Thread.decisions_congr (.cons ⟨rfl, rfl, rfl, by decide +kernel⟩ .nil)
+  Thread.decisions_congr (.cons ⟨rfl, rfl, rfl, by decide +kernel⟩ .nil) rfl
 
 -- The twin: a thread in the second tile has one more decision at `tile`, so its decisions
 -- differ from the first tile's.

@@ -11,13 +11,15 @@ of whose faults are stricter than LangRef and PTX, such as an aligned barrier wi
 one, threads of a block at two barrier sites, is undefined behavior in PTX only on a premise about
 the lowering: [TRUST.md](TRUST.md) T7; and the release of an aligned barrier or `mma` by threads
 that took other decisions at a condition of the site, which PTX leaves undefined when they evaluate
-the condition differently, is refused, unsupported ([TRUST.md](TRUST.md) T23: the reading of
-LLVM's branch decisions as PTX's evaluation of the condition is trusted); a call of `llvm.trap`
-aborts the program, a fault of its own kind (`Fault.abort`), not undefined behavior), no
-unsupported operation, no data race and no deadlock, that no write touches bytes that a load marked
-`!invariant.load` reads, that every run terminates, that every schedule gives the same result, and
-that the result meets the spec. Each line below gives its scope (every program, a family of kernels,
-one named kernel, one intrinsic, every formula or every float format) and the Lean declaration.
+the condition differently, and, whatever the decisions, in a cycle with several entries of the
+blocks the function's entry block reaches (this library's restriction), is refused, unsupported
+([TRUST.md](TRUST.md) T23: the reading of LLVM's branch decisions as PTX's evaluation of the
+condition is trusted); a call of `llvm.trap` aborts the program, a fault of its own kind
+(`Fault.abort`), not undefined behavior), no unsupported operation, no data race and no deadlock,
+that no write touches bytes that a load marked `!invariant.load` reads, that every run terminates,
+that every schedule gives the same result, and that the result meets the spec. Each line below gives
+its scope (every program, a family of kernels, one named kernel, one intrinsic, every formula or
+every float format) and the Lean declaration.
 
 A spec-free kernel theorem (`Kernel.Safe`, MojoProof/Kernels/Safe.lean) is `Kernel.Sound` at the
 relation that holds of every result: all of the above but the spec. Every kernel theorem gives it
@@ -53,35 +55,47 @@ tensors are built from the list of their cells: built by `Tensor.Rep.ofFn`, a te
 The sweep's sixteenth round ([proofs/safe.md](proofs/safe.md), roadmap/kernels/sweep.tsv) has 13,405
 rows. 13,188 are the kept files' rows (of 256 function names, 113 library paths and 272 definitions
 (path, function name, line)), each an attempt at checker revision `cd9e838899b24af1` (tree 451077e,
-not this tree's `092aaa43e2200b1f`, which differs in docstrings, in the target check, which the
+not this tree's `fe7ecf4435f80a40`, which differs in docstrings, in the target check, which the
 attempt does not run, in the release of the aligned barrier and `mma` (the participants' decisions,
-then also at the cycles that contain the site, then at every round of cutting them and, in a cycle
-with several entries, at its blocks with two or more successors), in the race check's pass, in a
-branch on `undef`, in scripts/SafeSweep.lean's witness theorems, and in the generated theorem's text
-(the digest pin after its import, and the origin comment)): 7,634 importer refusals, 5,554
-automation failures, 0 proved, 0 counterexamples. 13,153 of them are round 15's files, each with
-round 15's outcome and reason (228
-now credited to `mha.mojo`'s `_bmm0_bs` or `_bmm1_bs`, whose `@__name` templates read more of their
-kernels' names than `mha` does); 35 are new (33 automation failures, 2 importer refusals), and none
-of round 15's is gone. 627 of the automation failures are files whose first gap is a loop (154
-specializations of `matmul_kernel_naive`, 99 of `naive_grouped_matmul_kernel`, 65 of
-`_cumsum_serial_kernel`, 61 of `matmul_kernel_naive_epilogue_fn`, and others), each `a loop at block
-%<h>; the walk mode applies`: every block summarizes with `fmul contract` on and `alloca` off, and
-`coversTable` accepts the summaries. That is the premise of `Kernel.safe_of_walks` on the kernel's
-side only: the attempt evaluates no walk and chooses no launch, arguments, memory or fuel, so none
-of the 627 is proved. 436 more have collective calls (432 with a loop), and every block passes the
-per-thread block checker (the segment checker at the calls): no theorem of the mode is automated for
-collective calls, so none of them is proved either. In 96 the loop-free mode applies (`coversEntry`
-holds); the witness step reads each one's launch from its test and checks the generated theorem at
-it (checker revision `092aaa43e2200b1f`): 1 is proved at its example's geometry and sizes with
-zero-filled memory (vector_addition of max/examples/gpu-functions, 2 blocks of 5 threads, three
-buffers of 10 zeros, `safe_vector_addition_vector_addition6A6A_793e5fe36a195e73`; the example fills
-its inputs with 1.25 and 2.5, so the theorem is about neither those values nor every input), 1 is
-not checked (4 blocks of 256 threads: 1024 threads, above the measured scale of 128), and the launch
-of the other 94 is unresolved.
-The other 217 rows have no kept file: 24 not compiled, 193 that no test launches (round 15: 26 and
-193; the tree's universe.tsv has 477 kernels at modular/modular@483e1348, the commit the sweep
-compiles). 2 supplied theorems (`MojoProofTest.SweepSafe.bitonicT.apart`, `bitonicF.apart`, at one
+then also at the cycles that contain the site, then at every round of cutting them, and refused in a
+cycle with several entries, then of the reachable blocks, then with the callers' call numbers), in
+the race check's pass, in a branch on `undef`, in the address check's decision (the blocks sorted by
+start, `Kernel.apartBelow`, its statement of every two blocks `Kernel.apartBelow_iff`), in
+`mojo_safe … at`'s `safe_at` (from its `apart`, the admission decided once), in
+scripts/SafeSweep.lean's witness theorems, in the generated theorem's text (the digest pin after its
+import, and the origin comment), and in `mojo_kernel`'s `mat` clause with no terms (it derives the
+paths and the chain) and that derivation's two refusals (a block with no exit among the exits given,
+a branch to a label no block has; no clause the attempt runs changes); this tree's revision also
+digests the
+packages' module sources, which round 16's did not): 7,634 importer refusals, 5,554 automation
+failures, 0 proved, 0 counterexamples. 13,153 of them are round 15's files, each with round 15's
+outcome and reason (228 now credited to `mha.mojo`'s `_bmm0_bs` or `_bmm1_bs`, whose `@__name`
+templates read more of their kernels' names than `mha` does); 35 are new (33 automation failures, 2
+importer refusals), and none of round 15's is gone. 627 of the automation failures are files whose
+first gap is a loop (154 specializations of `matmul_kernel_naive`, 99 of
+`naive_grouped_matmul_kernel`, 65 of `_cumsum_serial_kernel`, 61 of
+`matmul_kernel_naive_epilogue_fn`, and others), each `a loop at block %<h>; the walk mode applies`:
+every block summarizes with `fmul contract` on and `alloca` off, and `coversTable` accepts the
+summaries. That is the premise of `Kernel.safe_of_walks` on the kernel's side only: the attempt
+evaluates no walk and chooses no launch, arguments, memory or fuel, so none of the 627 is proved.
+436 more have collective calls (432 with a loop), and every block passes the per-thread block
+checker (the segment checker at the calls): no theorem of the mode is automated for collective
+calls, so none of them is proved either. In 96 the loop-free mode applies (`coversEntry` holds); the
+witness step reads each one's launch from its test and checks the generated theorem at it (checker
+revision `fe7ecf4435f80a40`, witness reader `925ef91025f3d4f7`): 1 is proved at its example's
+geometry and sizes with zero-filled memory (vector_addition of max/examples/gpu-functions, 2 blocks
+of 5 threads, three buffers of 10 zeros,
+`safe_vector_addition_vector_addition6A6A_793e5fe36a195e73`; the example fills its inputs with 1.25
+and 2.5, so the theorem is about neither those values nor every input), 1 is not checked (4 blocks
+of 256 threads: 1024 threads, above the measured scale of 128; a check at 1024 threads did not end
+in 900 s), and the launch of the other 94 is unresolved (of the 64 conv rows, read up to 5 calls
+deep and through `range`, 20 at a binding in a cycle, 18 at a view of a scratch buffer whose bytes
+the step does not read, 18 at an expression the step does not evaluate and 8 at a buffer passed to
+a function the files read do not define; 30 at a launch that passes
+`attributes=`). The other 217 rows have no kept file: 24 not compiled, 193 that no test launches
+(round 15: 26 and 193; the tree's universe.tsv has 478 kernels at modular/modular@483e1348, the
+commit the sweep compiles). 2 supplied theorems (`MojoProofTest.SweepSafe.bitonicT.apart`,
+`bitonicF.apart`, at one
 launch, at `Kernel.SepChoice`, with the address check) annotate two of the automation-failure rows;
 they are not outcomes. A call of a `grid_controls` function (1,340 files), a branch to a block with
 `phi`s (1,300), `sub` with a `ptrtoint` constant operand (512, 334 of them between collective calls)
@@ -287,8 +301,9 @@ type, grid dependency control sm_90 and 7.8, `prefetch.tensormap` sm_90 and 8.0,
 this library's sm_70 for the barrier and the shuffles, sections 9.7.15.1 and 9.7.10.6 requiring
 convergence below it (the shuffles' release at one site is PTX's sm_70 meaning of `shfl.sync`; the
 barrier and `mma` are `.aligned` at every target, and their release by threads that took other
-decisions at a condition of the site is refused, unsupported, [TRUST.md](TRUST.md) T23); an `a` or
-`f` target meets every minimum up to its number).
+decisions at a condition of the site, and, whatever the decisions, in a cycle with several entries
+of the reachable blocks (this library's restriction), is refused, unsupported, [TRUST.md](TRUST.md)
+T23); an `a` or `f` target meets every minimum up to its number).
 The module's target is `Module.cpu`, the one value that the defined functions which state a
 `"target-cpu"` give (a helper with none is taken to be compiled for it), unknown when none states
 one, which meets only the rows of a version alone; its PTX ISA version bound is `Module.ptxBound`,
@@ -759,6 +774,22 @@ declaration may be `cold`, and `noreturn` only on `llvm.trap`.
   the grid from `Grid.start` to a done grid (`GevmWarp1.grid`). Each level carries
   its trace's extension (`GevmWarp0.Ev0`, `GevmWarp1.Ev1`), and `MojoProof.Sym.PhaseInv` gives
   every access of the done grid's trace with its phase (`GevmWarp1.Acc`).
+- **The release's refusal in a cycle with several entries**, every label bound, graph, label,
+  function and thread (MojoProof/Sem/CtrlGraph.lean): the release rule's flag (`Func.irreducible`,
+  `ctrlScan`'s second component, on the function's reachable graph: a block the entry block does
+  not reach has no successor) implies a condition, `MojoProof.Sem.ctrlScan_flag :
+  (ctrlScan n cfg l).2 = true → (ctrlScan n cfg l).1 ≠ []`; its corollaries are
+  `MojoProof.LLVM.Func.irreducible_of_ctrlDeps : fn.ctrlDeps l = [] → fn.irreducible l = false`
+  and `MojoProof.Sem.Thread.irreducibleAt_eq_none : (∀ f ∈ t.frames, f.fn.ctrlDeps f.label = [])
+  → t.irreducibleAt = none`, which a kernel theorem uses for a barrier outside every conditional
+  branch and cycle (MojoProofTest/GevmWarp0.lean). For the iteration theorem's plan
+  ([proofs/safe.md](proofs/safe.md)), every graph: `reachBack_of_path` (`reachBack` marks every
+  block with a path to a start, its predecessors below the bound) and `mem_cycleOf` (when the
+  block's cycle has an entry, `cycleOf` marks every block the block reaches and that reaches it).
+  Tests (MojoProofTest/AlignedRelease.lean): a cycle entered a second time only from an unreachable
+  block released for the barrier at 32 and 48 threads and `mma` at 32 and 64 threads, refused with
+  that block made reachable. Not proved: that two threads with equal decisions at the conditions
+  are at the same iteration of each cycle with one entry (stated in the plan, tested).
 - **A start through one barrier, and butterfly rounds**, every program and launch: a launch whose
   threads run in turn to a barrier, then every block's barrier fires (each block's own number,
   below 16, `Grid.fire_barriers`), and then, resumed, in turn to their ends, with no race and the
@@ -1299,10 +1330,16 @@ Not proved yet:
   not dispatch them yet; and a grid `mma` other than bf16 or f16 inputs with an f32 accumulator
   on finite words;
 - the naive matrix product's, gemv_kernel's and gevm_kernel's theorems at their Mojo
-  1.3.0.dev2026112705 compiles (tests/corpus/mgemm_dev2026112705/, gemv_dev2026112705/): that
-  compiler folds blocks of their control flow, and gevm's shared tile has another type, so the
-  hand-written chains and runs do not apply; the vector kernels' compiles there are the pinned
-  files' bytes, so their theorems hold at them (MojoProofTest/Nightly.lean);
+  1.3.0.dev2026112705 compiles (tests/corpus/mgemm_dev2026112705/, gemv_dev2026112705/). For
+  the naive matrix product, `mojo_kernel naiveRun` (MojoProofTest/Nightly.lean) derives the
+  contract file's paths and chain from the program and the path checker accepts them, but
+  `naiveRun.sound_inv` keeps the thread's run through the loop (`LoopIterWith` at each
+  `Mat.Thread`) as a premise; `naiveOff_of_sound` gives the nocontract file's theorem from any
+  theorem of the contract file. gemv_kernel's block 0 is outside the checker's fragment (an
+  `alloca`; with allocas admitted, a `shfl.sync.idx`), and so is gevm_kernel's block 3 (a
+  `barrier.cta.sync.aligned.all`); gevm's shared tile also has another type. The vector
+  kernels' compiles there are the pinned files' bytes, so their theorems hold at them
+  (MojoProofTest/Nightly.lean);
 - anything after the LLVM IR: LLVM's optimizer, the NVPTX backend, `ptxas`, the driver and the GPU;
 - the lexer, parser and printer, which are checked on every corpus file and at every import
   (printing gives back the file's tokens) but not proved.

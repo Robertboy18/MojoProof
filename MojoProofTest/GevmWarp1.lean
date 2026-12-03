@@ -1239,7 +1239,7 @@ theorem grid {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
       intro b hb i hi
       rw [hvg] at hb
       obtain rfl := Nat.lt_one_iff.1 hi
-      refine ⟨0, by decide, gevm.fn_0.b_5.label, 6, [(gevm.fn_0.name, gevm.fn_0.b_5.label, 6, [])],
+      refine ⟨0, by decide, gevm.fn_0.b_5.label, 6, ([(gevm.fn_0.name, gevm.fn_0.b_5.label, 6, [])], []),
         fun w hw t' m₀ ht hm₀ => ?_⟩
       simp only [Pre, hb, ↓reduceIte] at hm₀
       refine (phase0 hL hx hN hK hK32 hKN (hlg b hb) _ hw ht hm₀).mono fun M hM => ?_

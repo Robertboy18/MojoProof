@@ -4,8 +4,8 @@ A kernel here is a Mojo function that some code in max/kernels/src, max/examples
 with `DeviceContext.enqueue_function` (or its `_checked`, `_experimental` and `_collective_checked` forms). Each
 launch names the function directly or through a `comptime`/`alias` in the launching file; this script follows the
 nearest such alias above the launch, and the alias its target names where it is bound, binding by binding, until a
-function or a qualified name (`follow`; each target read through parameter lists, `Kernel[N].run[cfg]`,
-`alias_target`), and records the function's definition in those same directories. Every definition is indexed with
+function or a qualified name (`follow`; each target read through parameter lists, `Kernel[N].run[cfg]`, and only
+when it is the alias's whole value, `alias_value`), and records the function's definition in those same directories. Every definition is indexed with
 the struct whose body holds it, or the function a nested one is defined in (`def_index`, by indentation). A dotted
 name (`Self._kernel`, `Kernel.run`, directly or as an alias's target) names a struct's method, cited at the
 definition of it in that struct (`where`: the struct `owner_in` reads from the qualifier, through the launching
@@ -28,7 +28,8 @@ few listed (`launches`).
 
 Usage:
   python3 scripts/kernel_universe.py universe <modular-clone> <commit>
-      writes roadmap/kernels/universe.tsv; reads the clone with `git show` and `git grep` only.
+      writes roadmap/kernels/universe.tsv, its first line naming the commit by its full hash (as the sweep's readers
+      require), whatever name of it is given; reads the clone with `git rev-parse`, `git show` and `git grep` only.
   python3 scripts/kernel_universe.py history
       writes roadmap/kernels/proved.tsv (Modular's kernel functions with a kernel theorem at the last commit of each
       day, `proved_functions`, from the day roadmap/llvm-ir/programs.tsv was first written) and
@@ -54,7 +55,7 @@ OUT = ROOT / 'roadmap' / 'kernels' / 'universe.tsv'
 PATHS = ['max/kernels/src', 'max/examples', 'Mojo/examples']
 LAUNCH = re.compile(r'\benqueue_function(?:_checked|_experimental|_collective_checked)?\[\s*([A-Za-z_][A-Za-z0-9_.]*)')
 DEF = re.compile(r'^\s*(?:@[A-Za-z_][\w.]*(?:\[[^\]]*\]|\([^)]*\))?\s*)*(?:def|fn)\s+([A-Za-z_][A-Za-z0-9_]*)\s*([\[(]|$)')
-ALIAS = re.compile(r'^\s*(?:comptime|alias|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]*)?=\s*([A-Za-z_][A-Za-z0-9_.]*)')
+ALIAS = re.compile(r'^\s*(?:comptime|alias|var)\s+(?!(?:if|elif|else|for|while|assert|match)\b)([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]*)?(?:=(?!=)\s*([A-Za-z_][A-Za-z0-9_.]*)?|$)')
 USE = re.compile(r'\benqueue_function(?:_checked|_experimental|_collective_checked)?\b')
 PARAMETRIC = re.compile(r'^\s*(?:comptime|alias)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\[')
 TYPE = re.compile(r'^\s*(?:@[A-Za-z_][\w.]*(?:\[[^\]]*\]|\([^)]*\))?\s*)*(struct|trait|__extension)\s+'
@@ -161,18 +162,38 @@ def alias_at(lines: list[str], ln: int, name: str, bound: bool = False) -> re.Ma
     return hit[0] if (hit := alias_line(lines, ln, name, bound)) is not None else None
 
 
+_CONTINUED: dict[int, tuple[list[str], list[bool]]] = {}   # id of a file's lines -> (the lines, `continued`'s)
+
+
+def continued(lines: list[str]) -> list[bool]:
+    """For each of a file's `mojo_code` lines, whether it begins inside brackets opened on an earlier line (`N].run`
+    in `comptime k = K[\nN].run`), counted as `def_index` counts them; computed once for each list."""
+    if (hit := _CONTINUED.get(id(lines))) is not None and hit[0] is lines:
+        return hit[1]
+    out, depth = [], 0
+    for line in lines:
+        out.append(depth > 0)
+        line = TICKED.sub(lambda m: ' ' * len(m.group()), line)
+        depth = max(0, depth + sum(map(line.count, '([{')) - sum(map(line.count, ')]}')))
+    _CONTINUED[id(lines)] = (lines, out)
+    return out
+
+
 def alias_line(lines: list[str], ln: int, name: str, bound: bool = False) -> tuple[re.Match, int] | None:
     """The nearest alias of the unqualified `name` in scope at line `ln` of a file (its `mojo_code` lines), plain
     (`ALIAS`) or parametric (`PARAMETRIC`), and its line's index, else `None`. Scanning up from the launch's line, an
     alias counts only while no code line from just below it down to the launch's line is indented less than the
     alias: such a line closes the alias's block, so an alias local to an earlier function, a sibling method or an
     ended branch is out of scope (Mojo's names are lexically scoped). Blank lines (comments and docstrings are blank
-    in `mojo_code`) are skipped. When `bound`, line `ln` is the line of an alias's binding (`K = Q`, read for the `Q`
-    visible there, `owner_in`): it binds no name the scan reads, and its indentation is the first bound."""
+    in `mojo_code`) and lines that begin inside brackets opened on an earlier line (`continued`: an alias's value or
+    a call's arguments continued at any indentation) are skipped, as `def_index` skips them. When `bound`, line `ln`
+    is the line of an alias's binding (`K = Q`, read for the `Q` visible there, `owner_in`): it binds no name the scan
+    reads, and its indentation is the first bound."""
     least = None   # the least indentation of a code line below the current one, down to the launch's
+    cont = continued(lines)
     for i in range(min(ln, len(lines)) - 1, -1, -1):
         line = lines[i]
-        if not line.strip():
+        if not line.strip() or cont[i]:
             continue
         ind = len(line) - len(line.lstrip())
         if bound and i == ln - 1:
@@ -186,8 +207,9 @@ def alias_line(lines: list[str], ln: int, name: str, bound: bool = False) -> tup
     return None
 
 
-PARAMS, MEMBER, COND = re.compile(r'[ \t]*\['), re.compile(r'[ \t]*\.([A-Za-z_][A-Za-z0-9_]*)'), re.compile(r'[ \t]*if\b')
-ASSIGN = re.compile(r'\s*=\s*([A-Za-z_][A-Za-z0-9_.]*)')
+PARAMS, MEMBER, COND = re.compile(r'[ \t]*\['), re.compile(r'[ \t]*\.([A-Za-z_][A-Za-z0-9_]*)'), re.compile(r'\s*if\b')
+NAME, OPEN, CLOSE = re.compile(r'[ \t]*([A-Za-z_][A-Za-z0-9_.]*)'), re.compile(r'[ \t]*\(\s*'), re.compile(r'\s*\)')
+EQ, END = re.compile(r'[ \t]*=(?!=)[ \t]*'), re.compile(r'[ \t]*(?:\n|$)')
 
 
 def bracket_end(text: str, k: int) -> int | None:
@@ -200,35 +222,67 @@ def bracket_end(text: str, k: int) -> int | None:
     return None
 
 
-def alias_target(lines: list[str], ln: int, name: str, parametric: bool = False, bound: bool = False) -> str | None:
-    """The target of the nearest alias of `name` in scope at line `ln` (`alias_line`, `bound` as there), as a dotted
-    name, each `[...]` parameter list after a component skipped, across lines, and the `.member` after it read:
-    `comptime kernel = Kernel[N,\n M].run[cfg]` targets `Kernel.run` (`ALIAS` alone reads `Kernel`). A parametric
-    alias's (`comptime K[T: X] = Kernel[T]`, after its parameter list) only when `parametric` (`owner_in` reads a
-    qualifier's struct so) and its target's first component is none of its parameters (`comptime K[T: X] = T` names
-    no fixed type). None when there is no such alias, and when the target is a conditional expression (`A[...].f if
-    c else B[...].f`, two functions; `conditional_at`)."""
+def name_value(text: str, at: int) -> tuple[str | None, int]:
+    """The dotted name the expression at `text[at:]` begins with, and the offset just after it: a dotted name, or such
+    a value in parentheses (across lines: `(K[N])` reads `K`), then each `[...]` parameter list (across lines)
+    skipped and each `.member` read, in any order: `Kernel[N,\n M].run[cfg]` reads `Kernel.run`, `(Q).run.f` reads
+    `Q.run.f`. (None, the offset where reading stopped) when the expression begins with no name and no `(`, and when
+    its parentheses hold more than such a value (`(a if c else b)` stops after `a`)."""
+    if p := NAME.match(text, at):
+        target, at = p.group(1), p.end()
+    elif o := OPEN.match(text, at):
+        target, at = name_value(text, o.end())
+        if target is None or not (q := CLOSE.match(text, at)):
+            return None, at
+        at = q.end()
+    else:
+        return None, at
+    while True:
+        if (b := PARAMS.match(text, at)) and (e := bracket_end(text, b.end() - 1)) is not None:
+            at = e
+        elif d := MEMBER.match(text, at):
+            target, at = f'{target}.{d.group(1)}', d.end()
+        else:
+            return target, at
+
+
+CHAIN_PARAMETRIC, CHAIN_CONDITIONAL, CHAIN_VALUE, CHAIN_CYCLE = 'parametric', 'conditional', 'value', 'cycle'
+
+
+def alias_value(lines: list[str], ln: int, name: str, parametric: bool = False,
+                bound: bool = False) -> tuple[str | None, str | None]:
+    """The target of the nearest alias of `name` in scope at line `ln` (`alias_line`, `bound` as there), and why it
+    has none: (the dotted name its value reads as, `name_value`, None) when that name is the whole value, nothing but
+    the line's end after it: `comptime kernel = Kernel[N,\n M].run[cfg]` targets `Kernel.run` (`ALIAS` alone reads
+    `Kernel`), `comptime kernel = (Kernel[N].run)` too. A parametric alias's (`comptime K[T: X] = Kernel[T]`, after
+    its parameter list) only when `parametric` (`owner_in` reads a qualifier's struct so) and its target's first
+    component is none of its parameters (`comptime K[T: X] = T` names no fixed type), else (None, `CHAIN_PARAMETRIC`).
+    (None, `CHAIN_CONDITIONAL`) when an `if` follows the name the value begins with, at its level or inside its
+    parentheses (`A[...].f if c else B[...].f`, `(A.f) if c else B.f`, `(A.f if c else B.f)`: two functions);
+    (None, `CHAIN_VALUE`) for any other value that is more or other than a name (a call's result `make(K)`, an
+    operator's `a.f + 1`, a literal, a declaration with no value); (None, None) when there is no such alias."""
     if (hit := alias_line(lines, ln, name, bound)) is None:
-        return None
+        return None, None
     m, i = hit
     text = '\n'.join(lines[i:i + 400])
     if m.re is PARAMETRIC:
-        if not parametric or (e := bracket_end(text, m.end() - 1)) is None or not (t := ASSIGN.match(text, e)):
-            return None
-        if re.search(rf'(?<![\w.]){re.escape(t.group(1).split(".")[0])}\s*:', text[m.end():e - 1]):
-            return None
-        at, target = t.end(), t.group(1)
+        if not parametric or (e := bracket_end(text, m.end() - 1)) is None or not (q := EQ.match(text, e)):
+            return None, CHAIN_PARAMETRIC
+        target, at = name_value(text, q.end())
+        if target is not None and re.search(rf'(?<![\w.]){re.escape(target.split(".")[0])}\s*:', text[m.end():e - 1]):
+            return None, CHAIN_PARAMETRIC
+    elif '=' not in m.group(0):
+        return None, CHAIN_VALUE
     else:
-        at, target = m.end(2), m.group(2)
-    while (b := PARAMS.match(text, at)) and (e := bracket_end(text, b.end() - 1)) is not None:
-        at = e
-        if not (d := MEMBER.match(text, at)):
-            break
-        target, at = f'{target}.{d.group(1)}', d.end()
-    return None if COND.match(text, at) else target
+        target, at = name_value(text, m.start(2) if m.group(2) is not None else m.end())
+    if target is not None and END.match(text, at):
+        return target, None
+    return None, CHAIN_CONDITIONAL if COND.match(text, at) else CHAIN_VALUE
 
 
-CHAIN_PARAMETRIC, CHAIN_CONDITIONAL, CHAIN_CYCLE = 'parametric', 'conditional', 'cycle'
+def alias_target(lines: list[str], ln: int, name: str, parametric: bool = False, bound: bool = False) -> str | None:
+    """The target of the nearest alias of `name` in scope at line `ln` (`alias_value`'s), else None."""
+    return alias_value(lines, ln, name, parametric, bound)[0]
 
 
 def follow(lines: list[str], ln: int, name: str) -> tuple[str | None, int, bool, str | None]:
@@ -240,7 +294,8 @@ def follow(lines: list[str], ln: int, name: str) -> tuple[str | None, int, bool,
     that line binds an alias, why the chain gives no name): the launched name and `ln` with no alias; the last
     target and the line after its alias's binding otherwise; `None` with `CHAIN_PARAMETRIC` at a parametric alias
     (its target may depend on parameters the launch does not keep), `CHAIN_CONDITIONAL` at an alias of a conditional
-    expression (two functions), and `CHAIN_CYCLE` when an alias's binding is reached twice. Each hop reads a line
+    expression (two functions), `CHAIN_VALUE` at an alias of any other value that is no name (`alias_value`), and
+    `CHAIN_CYCLE` when an alias's binding is reached twice. Each hop reads a line
     strictly above the one before it (`alias_line` with `bound` skips the binding line), so the chain ends; the
     cycle check stands as the guard (a module's `comptime A = B` and `comptime B = A` ends at `B`, looked up above
     both, so no alias and, with no function `B`, no candidate)."""
@@ -252,8 +307,9 @@ def follow(lines: list[str], ln: int, name: str) -> tuple[str | None, int, bool,
         seen.add(i)
         if m.re is PARAMETRIC:
             return None, at, bound, CHAIN_PARAMETRIC
-        if (target := alias_target(lines, at, local, bound=bound)) is None:
-            return None, at, bound, CHAIN_CONDITIONAL
+        target, why = alias_value(lines, at, local, bound=bound)
+        if target is None:
+            return None, at, bound, why
         name, at, bound = target, i + 1, True
     return name, at, bound, None
 
@@ -284,7 +340,8 @@ def resolve_in(lines: list[str], ln: int, name: str, defs) -> str | None:
     alias chain ends at (`follow`: files define several `comptime kernel = ...` in different scopes, each hop read
     where the alias before it is bound), the launched name's own last component when it has no alias; `None` when
     that is no function of `defs` (a type parameter), and when the chain stops at a parametric alias
-    (`parametric_at`), an alias of a conditional expression (`conditional_at`) or a cycle, none followed."""
+    (`parametric_at`), an alias of a conditional expression (`conditional_at`) or of another value that is no name,
+    or a cycle, none followed."""
     target = follow(lines, ln, name)[0]
     if target is None:
         return None
@@ -874,6 +931,20 @@ ALIAS_CHAIN_CASES = [
     ('def f():\n    pass\n\ndef h():\n    pass\n\ncomptime K1 = f\ncomptime K2 = K1\n\ndef g(ctx):\n'
      '    comptime K1 = h\n    ctx.enqueue_function[K2]()\n', '', 12, 'K2', ('m.mojo', 1, FREE)),
 ]
+# An alias's value, as `follow` reads it at a launch of `k` on the next line: (the value, want: (the name the chain
+# ends at, why it gives none)). The reviewer's `(a.launch) if flag else b.launch`, its parenthesized whole and its
+# bare form (a conditional expression: two functions, none followed); a call's result, an operator's, a literal and
+# a declaration with no value (no name, none followed); the controls: a parenthesized whole name, one with its
+# parameter lists and members read inside and after the parentheses, a member after a member, and a target whose
+# parameters span lines, indented or at column 0 (lines inside brackets close no scope, `continued`).
+FOLLOW_CASES = [('(a.launch) if flag else b.launch', (None, CHAIN_CONDITIONAL)),
+                ('(a.launch if flag else b.launch)', (None, CHAIN_CONDITIONAL)),
+                ('a.launch if flag else b.launch', (None, CHAIN_CONDITIONAL)),
+                ('make(a.launch)', (None, CHAIN_VALUE)), ('a.launch + 1', (None, CHAIN_VALUE)),
+                ('4', (None, CHAIN_VALUE)), (None, (None, CHAIN_VALUE)),
+                ('(a.launch)', ('a.launch', None)), ('(\n        K[N].run\n    )[cfg].f', ('K.run.f', None)),
+                ('K[N].run.inner', ('K.run.inner', None)), ('K[\n        N\n    ].run[1]', ('K.run', None)),
+                ('K[\nN\n].run[1]', ('K.run', None))]
 # `elementwise_calls`: two definitions (`def` and `fn`), a call on its own line, two calls on one line, a call in a
 # comment and one in a docstring, a qualified method call (`Op.elementwise[`), and a name that only ends in it: 3.
 ELEMENTWISE_TEXT = ('def elementwise[w: Int](x: Int):\n    pass\n\nfn elementwise[w: Int]():\n    pass\n\n'
@@ -887,7 +958,8 @@ def self_test() -> int:
     """Check `launches` on `LAUNCH_CASES`, `resolve_in` on an alias and on `SCOPE_CASES`, `owner_in` on
     `OWNER_CASES`, `def_name` on `DEF_CASES`, `where` on `WHERE_CASES` and `NESTED_CASES`, the four on
     `CHAIN_TEXT`'s launches (`CHAIN_CASES`, with `conditional_at`), the four with `scope_of` on
-    `ALIAS_SCOPE_CASES` and `ALIAS_CHAIN_CASES` (alias chains, `follow`), `elementwise_calls` on `ELEMENTWISE_TEXT`,
+    `ALIAS_SCOPE_CASES` and `ALIAS_CHAIN_CASES` (alias chains, `follow`), `follow` on `FOLLOW_CASES` (an alias's
+    whole value), `elementwise_calls` on `ELEMENTWISE_TEXT`,
     `scan_launches` on `SCAN_FILES`, `count_theorems` on
     `THEOREM_CASES`, `proved_functions` on `PROVED_*` at each kind, with no kinds table, with tables of no row, with an
     `unclassified` row, with the four-column table keyed by the entry and with the five-column table's witness
@@ -963,6 +1035,11 @@ def self_test() -> int:
                                scope_of(alines, ln, name, inside))
         if got != want:
             bad.append(f'the launch of {name!r} at line {ln} of the alias chain {text!r} cites {got!r}, not {want!r}')
+    for value, want in FOLLOW_CASES:
+        text = f'def g(ctx):\n    comptime k{"" if value is None else " = " + value}\n    ctx.enqueue_function[k]()\n'
+        flines = mojo_code(text).split('\n')
+        if (got := follow(flines, len(flines) - 1, 'k')) and (got[0], got[3]) != want:
+            bad.append(f'follow at an alias of {value!r} is {(got[0], got[3])!r}, not {want!r}')
     if (got := elementwise_calls(ELEMENTWISE_TEXT)) != ELEMENTWISE_WANT:
         bad.append(f'elementwise_calls(ELEMENTWISE_TEXT) is {got}, not {ELEMENTWISE_WANT}')
     read = []
@@ -1004,7 +1081,8 @@ def self_test() -> int:
         except ValueError:
             pass
     n = (len(LAUNCH_CASES) + 2 + len(SCOPE_CASES) + len(OWNER_CASES) + len(DEF_CASES) + len(WHERE_CASES)
-         + len(NESTED_CASES) + len(CHAIN_CASES) + len(ALIAS_SCOPE_CASES) + len(ALIAS_CHAIN_CASES) + 1 + 1
+         + len(NESTED_CASES) + len(CHAIN_CASES) + len(ALIAS_SCOPE_CASES) + len(ALIAS_CHAIN_CASES)
+         + len(FOLLOW_CASES) + 1 + 1
          + 1 + len(THEOREM_CASES)
          + len(cases) + len(SIX_WANT) + len(FOUR_WANT) + len(FIVE_WANT) + 1 + len(KINDS_BAD))
     print('\n'.join(bad) or f'self-test: {n} cases pass')
@@ -1019,7 +1097,8 @@ def main(argv: list[str]) -> int:
     if argv[1:2] != ['universe'] or len(argv) != 4:
         print(__doc__)
         return 2
-    clone, commit = argv[2], argv[3]
+    clone = argv[2]
+    commit = git(clone, 'rev-parse', '--verify', f'{argv[3]}^{{commit}}').strip()
     date = git(clone, 'log', '-1', '--format=%cs', commit).strip()
     files: dict[str, list[str]] = {}   # path -> lines of mojo_code, of the launching files
     texts: dict[str, str] = {}   # path -> text, of the launching files
@@ -1042,14 +1121,14 @@ def main(argv: list[str]) -> int:
         return resolve_in(files[path], ln, name, defs)
 
     kernels: dict[tuple[str, str, int], set] = collections.defaultdict(set)
-    unresolved, parametric, conditional = set(), set(), set()
+    unresolved, parametric, conditional, valued = set(), set(), set(), set()
     hidden = []   # (path, line) of the launches of a name whose only definitions are nested elsewhere (`where`)
     picked = collections.Counter()   # how `where` picked each launch's definition
     for path, ln, name in sites:
         target = resolve(path, ln, name)
         if target is None:
-            (parametric if parametric_at(files[path], ln, name) else
-             conditional if conditional_at(files[path], ln, name) else unresolved).add(name)
+            {CHAIN_PARAMETRIC: parametric, CHAIN_CONDITIONAL: conditional,
+             CHAIN_VALUE: valued}.get(follow(files[path], ln, name)[3], unresolved).add(name)
             continue
         cited = where(defs, structs, target, path, owner_in(files[path], ln, name, around.get(path)),
                       scope_of(files[path], ln, name, inside.get(path)))
@@ -1082,6 +1161,8 @@ def main(argv: list[str]) -> int:
            f'{len(unresolved)} launched names are type parameters, not functions ({", ".join(sorted(unresolved))}); '
            f'{len(parametric)} are parametric aliases, not followed{named(parametric)}; '
            f'{len(conditional)} are aliases of a conditional expression (two functions), not followed{named(conditional)}; '
+           f'{len(valued)} are aliases of another value that is no name (a call\'s result, an operator\'s, a literal), '
+           f'not followed{named(valued)}; '
            f'{len(others)} uses of enqueue_function name no function in brackets (a compiled function passed as a value) '
            f'and are not listed{sites_at(others)}; '
            f'{elementwise} calls of the elementwise helper in the Mojo code of max/kernels/src (each unqualified '

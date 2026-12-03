@@ -199,14 +199,16 @@ def fin (L : Launch) (m : Mem) (k₀ b : Nat) : Mem :=
 thread `n`, in turn from the memory the threads before it leave (`chain`), runs from the start
 (`runTo`, 10 steps) to the barrier with argument `i32 0` at thread `stop L m k₀ n`, which is at
 block 0, instruction 3 of `@k`, with no decisions at the conditions of that block
-(`Thread.decisions`); past the barrier it runs from `atBar L m k₀ b` on in turn to its
-return. -/
+(`Thread.decisions`) and in no cycle with several entries (`Thread.irreducibleAt`); past the
+barrier it runs from `atBar L m k₀ b` on in turn to its return. -/
 def Lanes (L : Launch) (m : Mem) (k₀ b : Nat) : Prop :=
   ∀ n, k₀ ≤ n → n < k₀ + volume L.block →
     runTo (c L n) 10 (t0 L n) (chain L (t0 L) m k₀ n) =
       some (stop L m k₀ n, chain L (t0 L) m k₀ (n + 1),
         .wait .barrier [.bits 32 0] Launch.barrierDecl) ∧
-    ((stop L m k₀ n).at = some ("k", 0, 3) ∧ (stop L m k₀ n).decisions = [("k", 0, 3, [])]) ∧
+    ((stop L m k₀ n).at = some ("k", 0, 3) ∧
+      (stop L m k₀ n).decisions = ([("k", 0, 3, [])], []) ∧
+      (stop L m k₀ n).irreducibleAt = none) ∧
     runTo (c L n) 10 (past L m k₀ n) (chain L (past L m k₀) (atBar L m k₀ b) k₀ n) =
       some ((next L n (past L m k₀ n) (chain L (past L m k₀) (atBar L m k₀ b) k₀ n)).1,
         (next L n (past L m k₀ n) (chain L (past L m k₀) (atBar L m k₀ b) k₀ n)).2.1,
@@ -229,7 +231,7 @@ theorem block_of_lanes {L : Launch} {m : Mem} {k₀ b : Nat} (hs : 0 < volume L.
     have e := h (k₀ + a) (by omega) (by omega)
     have e₀ := h k₀ (by omega) (by omega)
     rw [← hk]
-    exact ⟨e.2.1.1.trans e₀.2.1.1.symm, e.2.1.2.trans e₀.2.1.2.symm⟩
+    exact ⟨e.2.1.1.trans e₀.2.1.1.symm, e.2.1.2.1.trans e₀.2.1.2.1.symm, e.2.1.2.2⟩
   obtain ⟨Es, e⟩ := BlockRun.of_turns (c := c L) (t := t0 L) (S := bars L m k₀) (U := stop L m k₀)
     (M₀ := chain L (t0 L) m k₀) (M₁ := chain L (past L m k₀) (atBar L m k₀ b) k₀) hT
     (fun n h1 h2 => ToWait.of_runTo (h n h1 h2).1) hb (by rw [chain_self]; rfl)
@@ -255,7 +257,8 @@ from the memory the lanes before it leave. -/
 theorem lanes34 : Lanes L34 (g0 L34).mem 0 0 := by
   intro n _ h2
   have h2 : n < 34 := h2
-  interval_cases n <;> exact ⟨by kernel_rfl_late, ⟨by kernel_rfl_late, by kernel_rfl_late⟩,
+  interval_cases n <;> exact ⟨by kernel_rfl_late,
+      ⟨by kernel_rfl_late, by kernel_rfl_late, by kernel_rfl_late⟩,
       by kernel_rfl_late⟩
 
 /-- **The kernel at one block of 34 threads is sound** (`Grid.Sound`), observing words 40 to 73
@@ -344,10 +347,12 @@ def mid : Mem := fin L26 (g0 L26).mem 0 0
 theorem lanes26 : Lanes L26 (g0 L26).mem 0 0 ∧ Lanes L26 mid 6 1 := by
   refine ⟨fun n _ h2 => ?_, fun n h1 h2 => ?_⟩
   · have h2 : n < 6 := h2
-    interval_cases n <;> exact ⟨by kernel_rfl_late, ⟨by kernel_rfl_late, by kernel_rfl_late⟩,
+    interval_cases n <;> exact ⟨by kernel_rfl_late,
+      ⟨by kernel_rfl_late, by kernel_rfl_late, by kernel_rfl_late⟩,
       by kernel_rfl_late⟩
   · have h2 : n < 12 := h2
-    interval_cases n <;> exact ⟨by kernel_rfl_late, ⟨by kernel_rfl_late, by kernel_rfl_late⟩,
+    interval_cases n <;> exact ⟨by kernel_rfl_late,
+      ⟨by kernel_rfl_late, by kernel_rfl_late, by kernel_rfl_late⟩,
       by kernel_rfl_late⟩
 
 /-- **The kernel at two blocks of 6 threads is sound** (`Grid.Sound`), observing words 40 to 45

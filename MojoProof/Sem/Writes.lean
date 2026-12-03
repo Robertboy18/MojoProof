@@ -417,13 +417,17 @@ theorem step_allocas {c : Ctx} {t : Thread} {m : Mem} {r : Step} (h : step c t m
   all_goals first
     | trivial
     | exact allocas_cons h1 h2 (exec_allocas ‹_›)
-    | exact allocas_cons h1 (fun _ => id) fun b hb => by simp at hb
     | exact allocas_cons h1 h2 fun b hb => .inl (by rwa [enter_allocas ‹_›] at hb)
     | exact allocas_cons h1 h2 fun b hb => .inl (by
         simp only [Frame.branched, Frame.switched] at hb
         rwa [enter_allocas ‹_›] at hb)
     | exact allocas_cons (h2 _ List.mem_cons_self) (fun g hg => h2 g (List.mem_cons_of_mem _ hg))
         fun b hb => .inl (by simpa only [Frame.set_allocas] using hb)
+    | (intro g hg b hb
+       rcases List.mem_cons.1 hg with rfl | hg
+       · simp at hb
+       · exact allocas_cons (f' := { f with calls := (f.label, f.pc) :: f.calls }) h1 h2
+           (fun b hb => .inl hb) g hg b hb)
 
 /-- Resuming a thread keeps its frames' allocas: if every alloca of a frame of `t` is a number of
 `P`, so is every alloca of a frame of `t.resume v`, for every result `v`. -/

@@ -55,8 +55,22 @@ blocks' fields for these properties.
   the state space's, is not in the model), that a global block's own address is its generic one,
   that a block of no bytes of space 0 or 1 is outside every other block of those spaces, nor that
   a machine would choose these addresses.
-* `Kernel.apartBelow`: the test on the blocks numbered below `n`, decided by evaluation;
-  `Kernel.Apart.of_below`: with no block from `n` on it gives `Kernel.Apart`.
+* `Kernel.apartBelow`: the test on the blocks numbered below `n`, decided by evaluation of a
+  sort; `Kernel.apartBelow_iff`: it holds exactly when each of those blocks fits and every two
+  at different numbers are apart, for every widths, bound and blocks; `Kernel.Apart.of_below`:
+  with no block from `n` on it gives `Kernel.Apart`. Two blocks are not apart only when
+  their ranges of one kind share a byte (`Block.range`: own, generic, and a window's or a
+  generic address's; `Block.range_of_apart`) or they are of one window space with two bases; so
+  each kind's ranges, sorted by start (`GPUProof.keySort`), are compared each with the next ones
+  that start before its end (`sweepAll`, `sweepAll_sound`, `sweepAll_complete`), the blocks of
+  each pair so found by `Block.apart` both ways (`Block.pairOk`), and each window space's blocks
+  with its first block. With `n` blocks the sort makes about `n·log n` comparisons of numbers;
+  the sweep compares each range with every next one that starts before its end and tests the
+  pair for each (`List.takeWhile`, then `List.all`): about `n` comparisons when few ranges meet,
+  and up to `n·(n-1)/2` comparisons and tests in the worst case, which blocks that are apart
+  reach: the kind-2 ranges of the blocks of one shared window all start at the window's base
+  (`Block.range`), so each meets every later one, and each such pair is tested. The cost is not
+  in `Kernel.apartBelow_iff`, which holds whatever it is.
   `Kernel.Apart.insert`: a block that fits and is apart from every block keeps `Kernel.Apart`
   when it is set at a number (the step of an induction over an allocator's allocations).
   `Block.key`, `Block.key_tests`, `Kernel.Apart.of_key`: the test reads a block's space, size,
@@ -227,32 +241,6 @@ def Kernel.Apart (w : Nat → Nat) (bs : Nat → Option Block) : Prop :=
   (∀ i a, bs i = some a → a.fits w = true) ∧
     ∀ i j a b, i ≠ j → bs i = some a → bs j = some b → a.apart b = true
 
-/-- `Apart`'s test on the blocks of `bs` numbered below `n`, decided by evaluation. -/
-def Kernel.apartBelow (w : Nat → Nat) (n : Nat) (bs : Nat → Option Block) : Bool :=
-  (List.range n).all fun i => match bs i with
-    | none => true
-    | some a => a.fits w && (List.range n).all fun j => i == j || match bs j with
-      | none => true
-      | some b => a.apart b
-
-/-- **The test below `n` gives `Apart`** for every widths, bound `n` and blocks `bs` with no block
-from `n` on. -/
-theorem Kernel.Apart.of_below {w : Nat → Nat} {n : Nat} {bs : Nat → Option Block}
-    (h : Kernel.apartBelow w n bs = true) (hn : ∀ c, n ≤ c → bs c = none) : Kernel.Apart w bs := by
-  have lt : ∀ {i a}, bs i = some a → i < n := fun {i a} hi =>
-    Nat.lt_of_not_le fun hc => by rw [hn i hc] at hi; cases hi
-  have row : ∀ {i a}, bs i = some a → a.fits w = true ∧ ∀ j, j < n → (i == j || match bs j with
-      | none => true
-      | some b => a.apart b) = true := by
-    intro i a hi
-    have := List.all_eq_true.1 h i (List.mem_range.2 (lt hi))
-    simp only [hi, Bool.and_eq_true, List.all_eq_true, List.mem_range] at this
-    exact this
-  refine ⟨fun i a hi => (row hi).1, fun i j a b hij hi hj => ?_⟩
-  have := (row hi).2 j (lt hj)
-  simp only [hj, Bool.or_eq_true, beq_iff_eq, hij, false_or] at this
-  exact this
-
 /-- **A block that does not fit refutes `Apart`**, for every widths, blocks and number. -/
 theorem Kernel.Apart.not_of_fits {w : Nat → Nat} {bs : Nat → Option Block} {i : Nat} {a : Block}
     (hi : bs i = some a) (h : a.fits w = false) : ¬ Kernel.Apart w bs :=
@@ -263,6 +251,256 @@ theorem Kernel.Apart.not_of_apart {w : Nat → Nat} {bs : Nat → Option Block} 
     {a b : Block} (hij : i ≠ j) (hi : bs i = some a) (hj : bs j = some b)
     (h : a.apart b = false) : ¬ Kernel.Apart w bs :=
   fun hA => by simp [hA.2 i j a b hij hi hj] at h
+
+/-- Two different elements of a list come in one order or the other (a sublist `[x, y]` or
+`[y, x]`), for every list. -/
+theorem sublist_pair {α : Type} {x y : α} (hxy : x ≠ y) :
+    ∀ {l : List α}, x ∈ l → y ∈ l → List.Sublist [x, y] l ∨ List.Sublist [y, x] l
+  | [], hx, _ => by simp at hx
+  | z :: zs, hx, hy => by
+    rcases List.mem_cons.1 hx with rfl | hx' <;> rcases List.mem_cons.1 hy with rfl | hy'
+    · exact absurd rfl hxy
+    · exact .inl (List.cons_sublist_cons.2 (List.singleton_sublist.2 hy'))
+    · exact .inr (List.cons_sublist_cons.2 (List.singleton_sublist.2 hx'))
+    · exact (sublist_pair hxy hx' hy').imp (·.cons z) (·.cons z)
+
+section sweep
+
+variable {α : Type} (r : α → Nat × Nat)
+
+/-- Whether test `t` holds of every two elements of list `l` whose ranges (`r`: start and length)
+may share a byte, the first before the second, for every ranges, test and list sorted by start:
+each element is tested against the next elements that start before its end (`List.takeWhile`). -/
+def sweepAll (t : α → α → Bool) : List α → Bool
+  | [] => true
+  | x :: xs => (xs.takeWhile fun y => (r y).1 ≤ (r x).1 + (r x).2 - 1).all (t x) && sweepAll t xs
+
+/-- `sweepAll` tests every two elements, the first before the second, whose ranges share a byte
+(`rangesApart` false), for every ranges, test and list sorted by start. -/
+theorem sweepAll_sound (t : α → α → Bool) :
+    ∀ {l : List α}, l.Pairwise (fun a b => (r a).1 ≤ (r b).1) → sweepAll r t l = true →
+      ∀ x y, List.Sublist [x, y] l → rangesApart (r x).1 (r x).2 (r y).1 (r y).2 = false →
+        t x y = true
+  | [], _, _, x, y, hs, _ => by simp at hs
+  | z :: zs, h, ht, x, y, hs, hr => by
+    rw [List.pairwise_cons] at h
+    simp only [sweepAll, Bool.and_eq_true, List.all_eq_true] at ht
+    rcases List.sublist_cons_iff.1 hs with hs | ⟨q, hq, hy⟩
+    · exact sweepAll_sound t h.2 ht.2 x y hs hr
+    · obtain ⟨rfl, rfl⟩ := List.cons_eq_cons.1 hq
+      have hy' := List.singleton_sublist.1 hy
+      refine ht.1 y ((GPUProof.mem_takeWhile_key (fun e => (r e).1) ?_ h.2).2 hy')
+      have := h.1 y hy'
+      simp only [rangesApart, Bool.or_eq_false_iff, beq_eq_false_iff_ne, decide_eq_false_iff_not]
+        at hr
+      omega
+
+/-- `sweepAll` holds when the test holds of every two elements, the first before the second, for
+every ranges, test and list. -/
+theorem sweepAll_complete (t : α → α → Bool) :
+    ∀ {l : List α}, (∀ x y, List.Sublist [x, y] l → t x y = true) → sweepAll r t l = true
+  | [], _ => rfl
+  | z :: zs, h => by
+    simp only [sweepAll, Bool.and_eq_true, List.all_eq_true]
+    refine ⟨fun y hy => h z y (List.cons_sublist_cons.2 (List.singleton_sublist.2
+      ((List.takeWhile_sublist _).subset hy))), sweepAll_complete t fun x y hs => h x y (hs.cons z)⟩
+
+end sweep
+
+/-- Two ranges share no byte in either order, for every starts and lengths. -/
+theorem rangesApart_comm (x n y k : Nat) : rangesApart x n y k = rangesApart y k x n := by
+  simp only [rangesApart]
+  cases n == 0 <;> cases k == 0 <;> cases decide (x + n ≤ y) <;> cases decide (y + k ≤ x) <;> rfl
+
+/-- The byte ranges of block `b` that the address check compares (`Block.apart`), each a start and
+a length, by kind: its own range (`0`), its generic range (`1`, `Block.gen`), and (`2`) its
+window's range from its base (`Block.span` bytes) for a block of a window space, its generic
+address's (`Block.extent` bytes) for another. -/
+def Block.range (b : Block) : Nat → Nat × Nat
+  | 0 => (b.addr, b.size)
+  | 1 => (b.gen, b.size)
+  | _ => if windowSpace b.space then (b.base, b.span) else (b.gen, b.extent)
+
+/-- **Two blocks not apart share a byte of their ranges of one kind, or a window space with two
+bases**, for every two blocks: `Block.apart` is false only when the ranges of one kind `k < 3` of
+the two (`Block.range`) share a byte, or when the two are of one window space with different
+window bases. -/
+theorem Block.range_of_apart {a b : Block} (h : a.apart b = false) :
+    (∃ k < 3, rangesApart (a.range k).1 (a.range k).2 (b.range k).1 (b.range k).2 = false) ∨
+      (windowSpace a.space = true ∧ a.space = b.space ∧ a.base ≠ b.base) := by
+  simp only [Block.apart, Bool.and_eq_false_iff] at h
+  rcases h with h | h
+  · simp only [Block.disjoint, Bool.or_eq_false_iff, Bool.not_eq_false', Bool.and_eq_false_iff,
+      bne_eq_false_iff_eq] at h
+    rcases h.2 with ⟨-, h⟩ | h
+    · exact .inl ⟨0, by omega, h⟩
+    · exact .inl ⟨1, by omega, h⟩
+  · unfold Block.windows at h
+    cases ha : windowSpace a.space <;> cases hb : windowSpace b.space <;> simp only [ha, hb] at h
+    · cases h
+    · exact .inl ⟨2, by omega, by simpa [Block.range, ha, hb] using h⟩
+    · exact .inl ⟨2, by omega, by simpa [Block.range, ha, hb] using h⟩
+    · by_cases hs : a.space = b.space
+      · simp only [hs, beq_self_eq_true, ↓reduceIte, beq_eq_false_iff_ne] at h
+        exact .inr ⟨rfl, hs, h⟩
+      · have hs' : (a.space == b.space) = false := by simpa using hs
+        simp only [hs', Bool.false_eq_true, ↓reduceIte] at h
+        exact .inl ⟨2, by omega, by simpa [Block.range, ha, hb] using h⟩
+
+/-- **Two apart blocks of one window space have one window base**, for every two blocks. -/
+theorem Block.base_of_apart {a b : Block} (hw : windowSpace a.space = true)
+    (hs : a.space = b.space) (h : a.apart b = true) : a.base = b.base := by
+  simp only [Block.apart, Bool.and_eq_true, Block.windows, hw, ← hs, beq_self_eq_true,
+    ↓reduceIte, beq_iff_eq] at h
+  exact h.2
+
+/-- The blocks of `bs` numbered below `n`, each with its number, in order. -/
+def Kernel.blocksBelow (n : Nat) (bs : Nat → Option Block) : List (Nat × Block) :=
+  (List.range n).filterMap fun i => (bs i).map (i, ·)
+
+/-- The entries of `Kernel.blocksBelow` are the blocks of `bs` below `n` with their numbers, for
+every bound and blocks. -/
+@[simp] theorem Kernel.mem_blocksBelow {n : Nat} {bs : Nat → Option Block} {i : Nat}
+    {a : Block} : (i, a) ∈ Kernel.blocksBelow n bs ↔ i < n ∧ bs i = some a := by
+  simp only [Kernel.blocksBelow, List.mem_filterMap, List.mem_range, Option.map_eq_some_iff,
+    Prod.mk.injEq]
+  constructor
+  · rintro ⟨i', hi, a', ha, rfl, rfl⟩
+    exact ⟨hi, ha⟩
+  · rintro ⟨hi, ha⟩
+    exact ⟨i, hi, a, ha, rfl, rfl⟩
+
+/-- Two numbered blocks pass the test of a pair: they are one number, or they are apart both ways
+(`Block.apart`). -/
+def Block.pairOk (x y : Nat × Block) : Bool := x.1 == y.1 || (x.2.apart y.2 && y.2.apart x.2)
+
+/-- **The address check, by sorting**, of the blocks of `bs` numbered below `n`, for pointer widths
+`w`: each block fits (`Block.fits`); in each window space, each block and the space's first block
+pass `Block.pairOk`; and for each kind of range (`Block.range`), the blocks' ranges of that kind,
+each with its block, sorted by start (`GPUProof.keySort`), each range and the next ones that start
+before its end (`sweepAll`) pass the test of their blocks (`Block.pairOk`). It is `Apart`'s test
+on the blocks numbered below `n` (`Kernel.apartBelow_iff`). -/
+def Kernel.apartBelow (w : Nat → Nat) (n : Nat) (bs : Nat → Option Block) : Bool :=
+  let B := Kernel.blocksBelow n bs
+  B.all (fun x => x.2.fits w) &&
+    ([3, 4, 5].all fun s => match B.find? (·.2.space == s) with
+      | none => true
+      | some f => B.all fun x => x.2.space != s || Block.pairOk x f) &&
+    [0, 1, 2].all fun k =>
+      sweepAll (fun e : (Nat × Nat) × (Nat × Block) => e.1) (fun e e' => Block.pairOk e.2 e'.2)
+        (GPUProof.keySort (fun e => e.1.1) (B.map fun x => (x.2.range k, x)))
+
+/-- **The address check by sorting is `Apart`'s test of every two blocks below `n`**: each fits,
+and every two at different numbers are apart, for every widths, bound and blocks. -/
+theorem Kernel.apartBelow_iff {w : Nat → Nat} {n : Nat} {bs : Nat → Option Block} :
+    Kernel.apartBelow w n bs = true ↔
+      (∀ i a, i < n → bs i = some a → a.fits w = true) ∧
+        ∀ i j a b, i < n → j < n → i ≠ j → bs i = some a → bs j = some b → a.apart b = true := by
+  have hE : ∀ {k : Nat} {p : Nat × Nat} {i : Nat} {a : Block}, (p, (i, a)) ∈
+      GPUProof.keySort (fun e : (Nat × Nat) × (Nat × Block) => e.1.1)
+        ((Kernel.blocksBelow n bs).map fun x => (x.2.range k, x)) ↔
+        p = a.range k ∧ i < n ∧ bs i = some a := by
+    intro k p i a
+    simp only [GPUProof.mem_keySort, List.mem_map, Prod.mk.injEq]
+    constructor
+    · rintro ⟨⟨i', a'⟩, hx, rfl, rfl, rfl⟩
+      exact ⟨rfl, Kernel.mem_blocksBelow.1 hx⟩
+    · rintro ⟨rfl, hx⟩
+      exact ⟨(i, a), Kernel.mem_blocksBelow.2 hx, rfl, rfl⟩
+  simp only [Kernel.apartBelow, Bool.and_eq_true, List.all_eq_true]
+  constructor
+  · rintro ⟨⟨hf, hw⟩, hs⟩
+    refine ⟨fun i a hi ha => hf (i, a) (Kernel.mem_blocksBelow.2 ⟨hi, ha⟩), ?_⟩
+    intro i j a b hi hj hij ha hb
+    cases hab : a.apart b
+    · exfalso
+      have hpair : ∀ (x y : (Nat × Nat) × (Nat × Block)), x.2.1 ≠ y.2.1 →
+          Block.pairOk x.2 y.2 = true → x.2.2.apart y.2.2 = true ∧ y.2.2.apart x.2.2 := by
+        intro x y hxy h
+        simpa [Block.pairOk, hxy] using h
+      rcases Block.range_of_apart hab with ⟨k, hk, hr⟩ | ⟨hws, hsp, hbase⟩
+      · have hs := hs k (by simp only [List.mem_cons, List.not_mem_nil, or_false]; omega)
+        have hx := (hE (k := k)).2 ⟨rfl, hi, ha⟩
+        have hy := (hE (k := k)).2 ⟨rfl, hj, hb⟩
+        have hne : (a.range k, (i, a)) ≠ (b.range k, (j, b)) := fun h => hij (congrArg (·.2.1) h)
+        rcases sublist_pair hne hx hy with h | h
+        · have := hpair _ _ hij
+            (sweepAll_sound (fun e : (Nat × Nat) × (Nat × Block) => e.1) _
+              (GPUProof.pairwise_keySort _ _) hs _ _ h hr)
+          simp [this.1] at hab
+        · rw [rangesApart_comm] at hr
+          have := hpair _ _ (Ne.symm hij)
+            (sweepAll_sound (fun e : (Nat × Nat) × (Nat × Block) => e.1) _
+              (GPUProof.pairwise_keySort _ _) hs _ _ h hr)
+          simp [this.2] at hab
+      · have hs3 : a.space ∈ [3, 4, 5] := by
+          simp only [windowSpace, Bool.or_eq_true, beq_iff_eq] at hws
+          simp only [List.mem_cons, List.not_mem_nil, or_false]
+          omega
+        have hw' := hw a.space hs3
+        cases hfind : (Kernel.blocksBelow n bs).find? (·.2.space == a.space) with
+        | none =>
+          rw [List.find?_eq_none] at hfind
+          exact absurd (by simp) (hfind (i, a) (Kernel.mem_blocksBelow.2 ⟨hi, ha⟩))
+        | some f =>
+          rw [hfind] at hw'
+          simp only [List.all_eq_true] at hw'
+          have hfm := List.mem_of_find?_eq_some hfind
+          have hfs : f.2.space = a.space := by simpa using List.find?_some hfind
+          obtain ⟨fi, fb⟩ := f
+          have hfb := (Kernel.mem_blocksBelow.1 hfm).2
+          have base : ∀ k c, (k, c) ∈ Kernel.blocksBelow n bs → c.space = a.space →
+              c.base = fb.base := by
+            intro k c hk hc
+            have := hw' (k, c) hk
+            simp only [hc, bne_self_eq_false, Bool.false_or, Block.pairOk, Bool.or_eq_true,
+              beq_iff_eq, Bool.and_eq_true] at this
+            rcases this with rfl | ⟨h1, -⟩
+            · rw [(Kernel.mem_blocksBelow.1 hk).2] at hfb
+              cases hfb
+              rfl
+            · exact Block.base_of_apart (hc ▸ hws) (hc.trans hfs.symm) h1
+          exact hbase ((base i a (Kernel.mem_blocksBelow.2 ⟨hi, ha⟩) rfl).trans
+            (base j b (Kernel.mem_blocksBelow.2 ⟨hj, hb⟩) hsp.symm).symm)
+    · rfl
+  · rintro ⟨hf, hp⟩
+    have hok : ∀ x y : Nat × Block, x ∈ Kernel.blocksBelow n bs → y ∈ Kernel.blocksBelow n bs →
+        Block.pairOk x y = true := by
+      rintro ⟨i, a⟩ ⟨j, b⟩ hx hy
+      obtain ⟨hi, ha⟩ := Kernel.mem_blocksBelow.1 hx
+      obtain ⟨hj, hb⟩ := Kernel.mem_blocksBelow.1 hy
+      by_cases hij : i = j
+      · simp [Block.pairOk, hij]
+      · simp [Block.pairOk, hp i j a b hi hj hij ha hb,
+          hp j i b a hj hi (Ne.symm hij) hb ha]
+    refine ⟨⟨fun x hx => ?_, fun s _ => ?_⟩, ?_⟩
+    · obtain ⟨i, a⟩ := x
+      exact hf i a (Kernel.mem_blocksBelow.1 hx).1 (Kernel.mem_blocksBelow.1 hx).2
+    · split
+      · rfl
+      · rename_i f hfind
+        simp only [List.all_eq_true]
+        intro x hx
+        simp [hok x f hx (List.mem_of_find?_eq_some hfind)]
+    · intro k _
+      refine sweepAll_complete _ _ fun x y hs => ?_
+      obtain ⟨p, i, a⟩ := x
+      obtain ⟨q, j, b⟩ := y
+      have hx := (hE.1 (hs.subset (by simp : ((p, (i, a)) : (Nat × Nat) × (Nat × Block)) ∈
+        [(p, (i, a)), (q, (j, b))]))).2
+      have hy := (hE.1 (hs.subset (by simp : ((q, (j, b)) : (Nat × Nat) × (Nat × Block)) ∈
+        [(p, (i, a)), (q, (j, b))]))).2
+      exact hok _ _ (Kernel.mem_blocksBelow.2 hx) (Kernel.mem_blocksBelow.2 hy)
+
+/-- **The test below `n` gives `Apart`** for every widths, bound `n` and blocks `bs` with no block
+from `n` on. -/
+theorem Kernel.Apart.of_below {w : Nat → Nat} {n : Nat} {bs : Nat → Option Block}
+    (h : Kernel.apartBelow w n bs = true) (hn : ∀ c, n ≤ c → bs c = none) : Kernel.Apart w bs := by
+  have lt : ∀ {i a}, bs i = some a → i < n := fun {i a} hi =>
+    Nat.lt_of_not_le fun hc => by rw [hn i hc] at hi; cases hi
+  obtain ⟨hf, hp⟩ := Kernel.apartBelow_iff.1 h
+  exact ⟨fun i a hi => hf i a (lt hi) hi,
+    fun i j a b hij hi hj => hp i j a b (lt hi) (lt hj) hij hi hj⟩
 
 /-- The owner of a block as text. -/
 def Owner.text : Owner → String

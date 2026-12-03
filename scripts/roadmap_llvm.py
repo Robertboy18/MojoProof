@@ -298,7 +298,8 @@ STEP_THEOREMS = {
     'mma': ('MojoProof.Sem.Grid.fire_mma', 'MojoProof/Sem/TensorCoreWarp.lean',
             r'llvm\.nvvm\.mma\.m16n8k(?:8|16)\.row\.col\.(?:bf16|f32\.f32)$',
             'the 32 lanes of the warp lie whole in their block of threads and wait at the same '
-            '`mma` with the same decisions at its conditions (`Thread.decisions`), its inputs are '
+            '`mma` with the same decisions at its conditions (`Thread.decisions`), none of their '
+            'frames in a cycle with several entries (`Thread.irreducibleAt`), its inputs are '
             'bf16 or f16 (`gridFmt`) with an f32 accumulator, and its A, B and C words are finite'),
 }
 # PTX instructions an inline asm string starts with, and their PTX sections.

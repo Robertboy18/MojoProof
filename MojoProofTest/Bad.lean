@@ -170,7 +170,8 @@ theorem fire_race : GPUProof.RaceEnabled sig (fires, launch2 2 1 1 1, ctxB) ∧ 
     GPUProof.RaceEnabled sig (gf, launch2 2 1 1 1, ctxB) := by
   have he : GPUProof.RaceEnabled sig (fires, launch2 2 1 1 1, ctxB) :=
     Grid.raceEnabled_iff.2 (.inl ⟨1, _, rfl, by decide +kernel⟩)
-  refine ⟨he, _, rfl, Grid.Step.raceEnabled_of_ctx (fires_closed fun _ _ => rfl)
+  with_unfolding_all refine ⟨he, _, rfl,
+    Grid.Step.raceEnabled_of_ctx (fires_closed fun _ _ => rfl)
     (fun n _ _ => (Nat.div_one n).symm)
     (fits_of (by decide +kernel)
       (Trace.fits_of_check (L := launch2 2 1 1 1) (by decide +kernel)).2)
@@ -221,7 +222,8 @@ theorem fire_race_twin : fires3.Closed ctx3 ∧ fires3.Fits (launch2 1 1 2 1) ct
       · exact atBarrier_namesIn
       · exact storerAt_namesIn _ _,
     fits_of (by decide +kernel) (Trace.fits_of_check (L := launch2 1 1 2 1) (by decide +kernel)).2,
-    Grid.raceEnabled_iff.2 (.inl ⟨2, _, rfl, by decide +kernel⟩), by decide, by decide, _, rfl,
+    Grid.raceEnabled_iff.2 (.inl ⟨2, _, rfl, by decide +kernel⟩), by decide, by decide, _,
+    by with_unfolding_all rfl,
     fits_of (by decide +kernel) (Trace.fits_of_check (L := launch2 1 1 2 1) (by decide +kernel)).2,
     by decide +kernel, notEnabled_of (by decide +kernel) (by decide +kernel)⟩
 
@@ -319,7 +321,8 @@ theorem fire_error_stays : (∃ e, poisonBar.fire (launch2 1 1 1 1) ctxB 0 = .er
       · exact atBarrier_namesIn
   obtain ⟨e, he⟩ : ∃ e, poisonBar.fire (launch2 1 1 1 1) ctxB 0 = .error e := ⟨_, rfl⟩
   obtain ⟨gk, hk⟩ : ∃ gk, poisonBar.advance ctxB 1 = .ok (some gk) := ⟨_, rfl⟩
-  obtain ⟨gj, hj⟩ : ∃ gj, poisonBar.fire (launch2 1 1 1 1) ctxB 2 = .ok (some gj) := ⟨_, rfl⟩
+  obtain ⟨gj, hj⟩ : ∃ gj, poisonBar.fire (launch2 1 1 1 1) ctxB 2 = .ok (some gj) :=
+    ⟨_, by with_unfolding_all rfl⟩
   exact ⟨⟨e, he⟩, gk, gj, hk, hj, Grid.fire_error_advance hg hk he,
     Grid.fire_error_fire (fun _ => rfl) hj he⟩
 

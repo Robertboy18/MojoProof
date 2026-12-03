@@ -834,9 +834,10 @@ launch, arguments and memory whose pointer bytes are known, `Kernel.Safe` at the
 oracle at a time (no footprint, no family of launches). `mojo_safe n := P fn at L args m ch ω hm
 hf` (`hm : m.BytesIn m.Known`, `hf : m.FreeAbove`, by `Mem.alloc_freeAbove` from
 `Mem.empty_freeAbove`) evaluates the admission (`Kernel.firstFail`) and the address check
-(`Kernel.apartWhy`) there, and when both pass also adds `n.safe_at` (`Kernel.Safe` at the one
-choice and oracle, by `Kernel.Safe.narrow`), `n.apart` (`Kernel.Sound … (Kernel.Apart w)` with
-`w := fun a => (P.layout.ptr a).1`, by `Kernel.sound_apart`) and the witness `n.obs`
+(`Kernel.apartWhy`) there, and when both pass also adds `n.apart` (`Kernel.Sound … (Kernel.Apart
+w)` with `w := fun a => (P.layout.ptr a).1`, by `Kernel.sound_apart`, the admission with the
+address test decided by `decide +kernel` once), `n.safe_at` (`Kernel.Safe` at the one choice and
+oracle, by `Kernel.Safe.of_sound` at `n.apart`, with no decision) and the witness `n.obs`
 (`Launch.Valid L ∧ ∃ y, Kernel.Obs … ch ω y ∧ Kernel.Apart w y`, the launch by
 `Launch.Valid.of_valid (by decide)` for any closed launch). It refuses a kernel `mojo_kernel`
 refuses (with its message), a parameter that is not a `byval` buffer, an integer or a plain
@@ -863,7 +864,7 @@ no `mojo_kernel` and asks for no loop invariant; it summarizes every block from 
 reuses an earlier `table` theorem of the same statement) and adds `n.safe` (`Kernel.safe_of_walks`
 at `n.table` and the fuel `F`: `Kernel.Safe` at the admission `Kernel.admitsWalk`, each thread's
 path its walk through the table of at most `F` blocks, evaluated at each launch); with `at` it
-adds `n.safe_at`, `n.apart` (`Kernel.sound_apart` at `Kernel.walks_covers n.table F …`) and
+adds `n.apart` (`Kernel.sound_apart` at `Kernel.walks_covers n.table F …`), `n.safe_at` and
 `n.obs` as above. A short fuel loses the theorem and never gives a false one: a thread whose walk
 reaches no `ret` within `F` blocks has no path, the admission is false and the command refuses
 with `thread <k>: its walk from the entry block reaches no ret within <F> blocks (the fuel), …`.

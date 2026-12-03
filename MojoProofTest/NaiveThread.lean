@@ -331,7 +331,7 @@ theorem startN :
 /-- Thread `k`'s frame at the start. -/
 def frN (k : Nat) : Frame :=
   ((Grid.thread gN k).frames.head?).getD
-    ⟨naive.fn_0, 0, 0, fun _ => none, fun _ => none, [], none, [], []⟩
+    ⟨naive.fn_0, 0, 0, fun _ => none, fun _ => none, [], none, [], [], []⟩
 
 /-- Thread `k`'s entry valuation: context `cN k`, step count 0, the start's memory, frame
 `frN k`. -/

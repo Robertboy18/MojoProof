@@ -257,20 +257,22 @@ def obs (b : Nat) (m : Mem) : Option (List MemByte) := (m.blocks b).map (·.read
 
 /-- Thread `n`'s runs, each in its context alone (`runTo`, 10 steps): from the start's thread on
 the memory the threads before it leave (`M0 n`) to the barrier with argument `i32 0`, at thread
-`stop n` on `M0 (n + 1)`; `stop n` is at block 4, position 0 of `@k` (`%bar`'s barrier call);
+`stop n` on `M0 (n + 1)`; `stop n` is at block 4, position 0 of `@k` (`%bar`'s barrier call),
+with no decisions, in no cycle with several entries (`Thread.irreducibleAt`);
 past the barrier from `M1 n` to its return, leaving `M1 (n + 1)`. -/
 def Lane (n : Nat) : Prop :=
   runTo (c n) 10 (t0 n) (M0 n) =
       some (stop n, M0 (n + 1), .wait .barrier [.bits 32 0] Launch.barrierDecl) ∧
-    ((stop n).at = some ("k", 4, 0) ∧ (stop n).decisions = [("k", 4, 0, [])]) ∧
+    ((stop n).at = some ("k", 4, 0) ∧ (stop n).decisions = ([("k", 4, 0, [])], []) ∧
+      (stop n).irreducibleAt = none) ∧
     runTo (c n) 10 (past n) (M1 n) =
       some ((next n (past n) (M1 n)).1, (next n (past n) (M1 n)).2.1, .done (M1 (n + 1)))
 
 /-- Each of the 33 threads runs as `Lane` says, decided by the kernel one thread at a time. -/
 theorem lanes : ∀ n < 33, Lane n := by
   intro n hn
-  interval_cases n <;> exact ⟨by kernel_rfl_late, ⟨by kernel_rfl_late, by kernel_rfl_late⟩,
-    by kernel_rfl_late⟩
+  interval_cases n <;> exact ⟨by kernel_rfl_late,
+    ⟨by kernel_rfl_late, by kernel_rfl_late, by kernel_rfl_late⟩, by kernel_rfl_late⟩
 
 /-- The block's warps: warp 0 (lanes 0 to 31) and warp 32 (lane 0, thread 32). -/
 theorem warps : blockWarps L33 0 = [0, 32] := by decide
@@ -320,12 +322,13 @@ lane. -/
 theorem seg_to (k : Nat) (hk : k = 0 ∨ k = 32) (t : Nat → Thread)
     (ht : ∀ j ∈ warpLanes L33 k, T 0 0 (k + j) (t (k + j))) (Q : Mem → Prop)
     (hQ : Q (M0 (k + (warpLanes L33 k).length))) :
-    WarpSegsTo prog kern L33 c k t (M0 k) 0 4 0 [("k", 4, 0, [])] (T 0 1) Q :=
+    WarpSegsTo prog kern L33 c k t (M0 k) 0 4 0 ([("k", 4, 0, [])], []) (T 0 1) Q :=
   WarpSegsTo.of_inv (fun j m => m = M0 (k + j)) rfl (fun j hj m (hm : m = M0 (k + j)) => by
     have hl := lanes _ (lane_lt hk hj)
     subst hm
     rw [show t (k + j) = t0 (k + j) from ht j hj]
-    exact ⟨_, _, _, _, ToWait.of_runTo hl.1, rfl, hl.2.1.1, hl.2.1.2, rfl, rfl⟩) fun _ h => h ▸ hQ
+    exact ⟨_, _, _, _, ToWait.of_runTo hl.1, rfl, hl.2.1.1, hl.2.1.2.1, hl.2.1.2.2, rfl, rfl⟩)
+    fun _ h => h ▸ hQ
 
 /-- **Each warp's phase past the barrier has `WarpSegs`**, warp `k` of 0 and 32, from the phase-1
 threads on `M1 k`: no shuffle, each lane's run to its return by `lanes`; the memory after the
@@ -378,14 +381,14 @@ theorem len32 : 32 + (warpLanes L33 32).length = 33 := by rw [lanes32]; rfl
 /-- Warp 0's phase to the barrier, from the start's memory, by `seg_to`. -/
 theorem phase0_0 (t : Nat → Thread) (m₀ : Mem)
     (ht : ∀ j ∈ warpLanes L33 0, T 0 0 (0 + j) (t (0 + j))) (hm₀ : P 0 0 0 m₀) :
-    WarpSegsTo prog kern L33 c 0 t m₀ 0 4 0 [("k", 4, 0, [])] (T 0 1) (P 0 0 1) := by
+    WarpSegsTo prog kern L33 c 0 t m₀ 0 4 0 ([("k", 4, 0, [])], []) (T 0 1) (P 0 0 1) := by
   rw [P_iff.1 hm₀, pm_000]
   exact seg_to 0 (.inl rfl) t ht _ (by rw [P_iff, len0, pm_001])
 
 /-- Warp 32's phase to the barrier, from the memory warp 0 leaves, by `seg_to`. -/
 theorem phase0_1 (t : Nat → Thread) (m₀ : Mem)
     (ht : ∀ j ∈ warpLanes L33 32, T 0 0 (32 + j) (t (32 + j))) (hm₀ : P 0 0 1 m₀) :
-    WarpSegsTo prog kern L33 c 32 t m₀ 0 4 0 [("k", 4, 0, [])] (T 0 1) (P 0 0 2) := by
+    WarpSegsTo prog kern L33 c 32 t m₀ 0 4 0 ([("k", 4, 0, [])], []) (T 0 1) (P 0 0 2) := by
   rw [P_iff.1 hm₀, pm_001]
   exact seg_to 32 (.inr rfl) t ht _ (by rw [P_iff, len32, pm_002])
 
@@ -408,7 +411,7 @@ theorem phase0 : ∀ w (hw : w < (blockWarps L33 0).length), ∀ t m₀,
       (∀ j ∈ warpLanes L33 (blockWarps L33 0)[w],
         T 0 0 ((blockWarps L33 0)[w] + j) (t ((blockWarps L33 0)[w] + j))) →
       P 0 0 w m₀ →
-      WarpSegsTo prog kern L33 c (blockWarps L33 0)[w] t m₀ 0 4 0 [("k", 4, 0, [])] (T 0 (0 + 1))
+      WarpSegsTo prog kern L33 c (blockWarps L33 0)[w] t m₀ 0 4 0 ([("k", 4, 0, [])], []) (T 0 (0 + 1))
         (P 0 0 (w + 1)) := by
   intro w hw t m₀ ht hm₀
   simp only [warps, List.length_cons, List.length_nil] at hw

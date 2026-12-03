@@ -964,8 +964,7 @@ def part_identity(env: dict) -> dict:
     no_line = order_text.replace(ORDER_AT, '')
     other = [x.replace(f'modular/modular@{U_AT}', f'modular/modular@{z}') for x in kept_text]
     none_at = [x.replace(f'; universe.tsv at modular/modular@{U_AT}', '') for x in kept_text]
-    fmt = ('order.tsv has no format line (written before it marked may-edges with `?` and '
-           'definitions that are no universe definition with `:-`): run order again')
+    fmt = f'order.tsv has no format line: {RUN_ORDER}'
     at_z = f'order.tsv read the universe.tsv at modular/modular@{z}, universe.tsv is at {U_AT}'
     seen = (both_steps(no_line), both_steps(order_text.replace(U_AT, z)),
             both_steps(order_text, 'bead9c4f')[0], both_steps(order_text, kept=other)[0],
@@ -978,8 +977,8 @@ def part_identity(env: dict) -> dict:
           'control', seen,
           ([(1, f'table: {fmt}; {sweep} not written\n', False, True),
             (1, f'keep: {fmt}; nothing kept\n', False, True)],
-           [(1, f'table: {at_z}: run order again; {sweep} not written\n', False, True),
-            (1, f'keep: {at_z}: run order again; nothing kept\n', False, True)],
+           [(1, f'table: {at_z}: {RUN_ORDER}; {sweep} not written\n', False, True),
+            (1, f'keep: {at_z}: {RUN_ORDER}; nothing kept\n', False, True)],
            (1, f'table: universe.tsv is at modular/modular@{U_AT}, not the sweep\'s source commit '
             f'bead9c4f: run `kernel_universe.py universe` at bead9c4f, then order and keep again; '
             f'{sweep} not written\n', False, True),

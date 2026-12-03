@@ -32,8 +32,8 @@ inputs past the size at which the kernel's evaluation used to stop.
   `naiveW2.table` and `naiveW2.safe` are not added) and adds `naiveW2.safe_at`, `naiveW2.apart`
   and the witness `naiveW2.obs`, a theorem with no premise (its statement restated below by an
   `example`). No heartbeat option: the default limit of one declaration bounds the elaborator's
-  work and the kernel's steps, not the kernel's allocations in the two `decide +kernel`
-  (MojoProof/Kernels/SafeCmd.lean's module docstring).
+  work and the kernel's steps, not the kernel's allocations in the `decide +kernel` of
+  `naiveW2.apart` (MojoProof/Kernels/SafeCmd.lean's module docstring).
 -/
 
 namespace MojoProofTest.NaiveWalk2

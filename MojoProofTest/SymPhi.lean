@@ -98,7 +98,7 @@ def frameH (n : Nat) : Frame :=
       else if r = idx "16" then some (.bits 64 (BitVec.ofNat 64 n))
       else if r = idx "40" then some (.ptr ⟨3, 0⟩)
       else none,
-    fun _ => none, [], none, [], []⟩
+    fun _ => none, [], none, [], [], []⟩
 
 /-- **The path premises**: at `frameH 0` under `ctxN` on `mem0`, every block's obligations hold
 under its entry valuation, the header's branch goes to `%51`, `%51`'s to `%67` and `%67`'s to
@@ -199,7 +199,7 @@ def ctxE : Ctx := { ctx0 with prog := edgeP }
 /-- The frame at the entry block's position 0 with the condition `%3 = b`. -/
 def frameE (b : Bool) : Frame :=
   ⟨edgeF, 0, 0, fun r => if r = 3 then some (.bits 1 (BitVec.ofBool b)) else none,
-    fun _ => none, [], none, [], []⟩
+    fun _ => none, [], none, [], [], []⟩
 
 /-- The entry block's summary with both edges' obligations (`summarize`). -/
 sym_summary entryB := edgeP edgeF 0 0
@@ -270,7 +270,7 @@ theorem edge_twins :
 /-- A caller frame for `frameE true`: block 1 of `edgeF` at position 0 with `%4 = 7`; the
 callee's `ret void` returns to its position 1, the `add`. -/
 def callerE : Frame :=
-  ⟨edgeF, 1, 0, fun r => if r = 4 then some (.bits 64 7) else none, fun _ => none, [], none, [], []⟩
+  ⟨edgeF, 1, 0, fun r => if r = 4 then some (.bits 64 7) else none, fun _ => none, [], none, [], [], []⟩
 
 /-- **Return to a caller**: from the thread `[frameE true, callerE]` under `ctxE` on
 `mem0`, the steps run the callee's path `0 → 1` to its `ret`, return to `callerE` at position 1

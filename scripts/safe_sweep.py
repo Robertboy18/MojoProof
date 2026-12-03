@@ -39,14 +39,22 @@ names a step writes through (`compile.tsv.new`, `order.tsv.new`, `kept.tsv.new`,
       compile emits (the compiled IR stays the evidence: `keep` reads it). Writes <state>/order.tsv
       (`rank, path, bytes, arch, launches, reaches, own`: the target
       each file is compiled for (`arch_of`), the universe functions it launches by name, and those
-      it reaches, `name@path[:line|:-][?]<wrapper`, the wrapper the first function of another file
-      on the chain, `path:name`, or `-`; `:line` the line of universe.tsv's definition reached, when
-      the node's definition is one of the name's at that path, `:-` when it is none of them (another
+      it reaches, `name@path[:line|:-][?]<wrapper[>#k]`, the wrapper the first function of
+      another file on the chain, `path:name[:line]`, or `-`, each wrapper its own entry, then
+      after `>#k` the chain `k`, the other files than the test's and the wrapper's holding a
+      function on the chains through it to a launch of the node (`Graph.walk`), each distinct
+      chain written once, in a `# chain<TAB>k<TAB>file>file...` line after the rows
+      (`order_cells`; `reach_cells` reads them back); `:line` the line of
+      universe.tsv's definition reached, when the node's definition is one of the name's at that
+      path, `:-` when it is none of them (another
       function of the name there, never evidence of a universe definition), `?` when every chain to
       it has a call that two or more overloads bind, a may-edge: `reached`, `reach_entries`; `own`
       the universe names of the file's own functions it launches, `Graph.own_launches`; its third
-      line the format line, `order_line`, with universe.tsv's commit: `keep` and `table` refuse an
-      order.tsv with none, of another format or of another universe.tsv, saying to run order again,
+      line the format line, `order_line`, with universe.tsv's commit and the revision of the
+      order step's code that wrote the graph, `producer` (sweep_graph.py, sweep_credit.py and the
+      modules of scripts/ they import): `keep`, `table` and `witness` refuse an order.tsv with
+      none, of another format (every earlier one, which records no such revision), of another
+      producer revision or of another universe.tsv, saying what to run, `format_refused`,
       `order_refused`; written nothing when universe.tsv names no commit), through a
       temporary file renamed onto it, after moving the output
       directories of the earlier layout, `out/<rank>`, to their sources' keys with the ranks of the
@@ -67,7 +75,9 @@ names a step writes through (`compile.tsv.new`, `order.tsv.new`, `kept.tsv.new`,
       generation one more than the largest under `out/<key>`, `generation`, so a directory no
       committed row names). Each compile runs `<mojoc.sh> <that directory> <file> <arch> -I <the
       file's directory>` (`compile_cmd`; the Mojo binary from the environment's MOJO) under
-      `taskset -c <cores>` and `/usr/bin/time -v`, in a session of its own; a compile that fails
+      `taskset -c <cores>` and `/usr/bin/time -v`, in a session of its own and in the compile's
+      environment (`compile_env`: no `PYTHON` variable but two that make the launcher's
+      interpreter read and write no bytecode cache); a compile that fails
       at its target and whose log's first constraint note names a newer NVIDIA target, or, with
       no such note, whose first `Cannot select: intrinsic` line names an intrinsic whose PTX
       instruction needs one (`retry_arch`, `INTRINSIC_TARGET`), runs again at that target,
@@ -91,10 +101,12 @@ names a step writes through (`compile.tsv.new`, `order.tsv.new`, `kept.tsv.new`,
       the test and the files its imports can name, the inputs hashed before and after it, and a
       change refuses the compile (no row; the step exits 1); its directory holds its record,
       `compile.deps` (sweep_deps.py's docstring: the bytes compiled, every file the test's
-      imports can name, the compiler's packages and files, the IR files it emitted, all by
-      digest), which `keep` and `table` take again and compare (`compiles_changed`,
-      `deps_changed`). A built file whose record they would refuse (`unverified`: none, an
-      earlier format, no toolchain, inputs or IR files that moved), and a failed one whose
+      imports can name, the compiler's packages and files, the launcher `$MOJO` resolves to with
+      its interpreter and entry modules, the source copy mojoc.sh compiled, the IR files it
+      emitted, all by digest), which `keep` and `table` take again and compare
+      (`compiles_changed`, `deps_changed`). A built file whose record they would refuse
+      (`unverified`: none, an earlier format, no toolchain, a launcher not read, no source copy,
+      inputs or IR files that moved), and a failed one whose
       record of this format has inputs that moved, is compiled again as a file with no rows; a
       built one's new record compares its IR files with the old compile's (`reproduction`). So after
       any stop, every committed row names an existing directory whose log is that row's: a stop
@@ -248,21 +260,28 @@ names a step writes through (`compile.tsv.new`, `order.tsv.new`, `kept.tsv.new`,
       modules, 3.3 to 3.4 GB at peak).
   safe_sweep.py witness <src-root> <state> [--lib <tree>] [--limit <s>] [--wrap <command>]
                 [--max-threads <n>]
-      the witness step (scripts/sweep_witness.py, its docstring the design), on a state whose
-      compile evidence `deps_changed` accepts (as keep and table; else refused, nothing checked):
-      for each kept row whose attempt at the current revision stops at `the mode applies`, the
-      launch its test performs, read from the source (<src-root>, a library path from <tree>;
-      each file only when its bytes are the ones <state>/order.tsv's `# read` lines record), into
-      <state>/witness.tsv, the value it cannot evaluate named (`unresolved: …`); the theorems of
-      the resolved ones (`lake env lean --run scripts/SafeSweep.lean --theorems`, kept in
-      <state>/theorems/ by digest, each ending in its completion record); each checked by `lake
-      env lean` through <command> (its `{n}` the theorem's digest and a nonce, a new log path per
-      check; its last word the log the wrapper writes; tools/mbuild.sh on the box) at most <s>
-      seconds (default 600), a launch of more than <n> threads not checked (`not checked: N
-      threads, above the measured scale`); <state>/proofs.tsv, which `table` applies (`proved`
-      only by a checked theorem whose check printed its completion record, while the witness
-      reader, the kept row, its file, its sources, its witness, its import closure and the
-      closure's .olean files are the ones it was checked at, the modules built from their sources
+      the witness step (scripts/sweep_witness.py, its docstring the design), run in a new process
+      from a read-only snapshot of its code (`witness_entry`: the reader, the process's program
+      sweep_run.py, the modules they import and SafeSweep.lean; the reader revision recorded is
+      the snapshot's), on a state whose compile
+      evidence `deps_changed` accepts (as keep and table; else refused, nothing checked) and whose
+      <tree> holds the pinned library's device_context.mojo and device_buffer.mojo at their digests
+      (under max/mojo/max/_driver/max_license/device_context_dispatch/; the conventions of the
+      pinned DeviceContext's and DeviceBuffer's methods are read from them) and the two modules that
+      re-export them, max/mojo/max/gpu/host/__init__.mojo and device_context.mojo, at theirs (else
+      refused, nothing checked): for each kept row whose attempt at the current revision stops at
+      `the mode applies`, the launch its test performs, read from the source (<src-root>, a library
+      path from <tree>; each file only when its bytes are the ones <state>/order.tsv's `# read`
+      lines record), into <state>/witness.tsv, the value it cannot evaluate named (`unresolved: …`);
+      the theorems of the resolved ones (`lake env lean --run scripts/SafeSweep.lean --theorems`,
+      kept in <state>/theorems/ by digest, each ending in its completion record); each checked by
+      `lake env lean` through <command> (its `{n}` the theorem's digest and a nonce, a new log path
+      per check; its last word the log the wrapper writes; tools/mbuild.sh on the box) at most <s>
+      seconds (default 600), a launch of more than <n> threads not checked (`not checked: N threads,
+      above the measured scale`); <state>/proofs.tsv, which `table` applies (`proved` only by a
+      checked theorem whose check printed its completion record, while the witness reader, the kept
+      row, its file, its sources, its witness, its import closure and the files Lean's loader reads
+      for the closure's modules are the ones it was checked at, the modules built from their sources
       before the check). It holds the writer lock.
   safe_sweep.py table <src-root> <state> <modular-commit> <nightly> <round> [--files <dir>]
       writes roadmap/kernels/sweep.tsv (`table`) from order.tsv, compile.tsv, kept.tsv,
@@ -377,6 +396,7 @@ import functools
 import hashlib
 import inspect
 import io
+import json
 import os
 import pathlib
 import posixpath
@@ -420,15 +440,76 @@ OUTCOMES = ['proved', 'importer refusal', 'automation failure', 'counterexample'
 def revision(root: pathlib.Path, script: str = 'scripts/SafeSweep.lean') -> str:
     """The checker revision the attempt runs at: the first 16 hexadecimal digits of the SHA-256
     digest of the lines `path<TAB>sha256(file)` (sorted by path, each ending in a line break) of
-    `script`, of every repository module it imports, transitively (`sweep_witness.imports`:
+    `script`, of the source of every module it imports, transitively (`sweep_witness.imports`:
     `import A.B` at a line's start, or inside a string literal, as the header of the theorem files
-    the script writes, which import modules the script itself does not; the file `A/B.lean` under
-    `root` when it exists: the importer, the block checker, the spec-free mode and the witness's
-    memory, with everything they import), and of `lean-toolchain` and `lake-manifest.json` (the
-    Lean release and the dependencies' commits). A digest of the sources, not a commit: a change
+    the script writes, which import modules the script itself does not; each followed to the file
+    Lake builds it from, a package's module included and the toolchain's not: the importer, the
+    block checker, the spec-free mode and the witness's memory, with everything they import), and
+    of `lean-toolchain` and `lake-manifest.json` (the Lean release and the dependencies' commits). A digest of the sources, not a commit: a change
     to any of those files, committed or not, is a new revision."""
     mods = sweep_witness.imports(root, pathlib.Path(script))
     return sweep_witness.digest_files(root, {script} | mods)[:16]
+
+
+def reader_snapshot(root: pathlib.Path, to: pathlib.Path) -> pathlib.Path:
+    """Copies the witness step's code under `root` into the new directory `to`, then makes every
+    file and directory of it read-only: the reader's manifest (`sweep_witness.manifest`:
+    scripts/sweep_run.py (the process's program, `WITNESS_RUN`), sweep_witness.py, sweep_scope.py,
+    sweep_deps.py (the compile evidence's check the step calls), sweep_files.py, sweep_graph.py,
+    sweep_credit.py and sweep_proofs.py, the repository modules they import, transitively, read
+    from the bytes copied, scripts/SafeSweep.lean (the theorems' generator) and the pins), each
+    file's bytes read once; the reader revision the step records is the digest of the same
+    manifest read from the snapshot's bytes (`sweep_witness.reader`). Returns `to`."""
+    to.mkdir()
+    sweep_witness.manifest(root, to)
+    for f in sorted(to.rglob('*'), key=lambda x: -len(x.parts)) + [to]:
+        f.chmod(0o555 if f.is_dir() else 0o444)
+    return to
+
+
+# the program of the witness step's process, one of the reader's files (sweep_run.py's
+# docstring): run from the snapshot, so the reader revision covers it
+WITNESS_RUN = 'scripts/sweep_run.py'
+# its interpreter's flags: isolated (no environment variable, no user site, no script directory on
+# the path), no bytecode written, and no site initialization (`-S`: no `.pth` file or
+# `sitecustomize` of the interpreter's or a virtual environment's site-packages runs, so none
+# imports a module of the reader's name before the snapshot's path is inserted)
+WITNESS_FLAGS = ('-I', '-B', '-S')
+
+
+def witness_entry(state: pathlib.Path, src: pathlib.Path, lib: pathlib.Path | None, limit: float,
+                  wrap: str | None, max_threads: int | None, root: pathlib.Path = ROOT,
+                  python: str | None = None) -> int:
+    """The witness command: the checker revision (`revision` of `root`), then a read-only snapshot
+    of the step's code (`reader_snapshot`, in a new temporary directory), then the step
+    (`sweep_witness.cmd_witness`, with `sweep_deps.deps_changed`) run in a new Python process
+    (`python`, by default this one's interpreter, with `WITNESS_FLAGS`, on the snapshot's
+    `WITNESS_RUN`, scripts/sweep_run.py: a file of the reader's manifest) that imports the reader
+    from the snapshot, refuses the step when a module of the reader it holds is another file
+    (`sweep_proofs.foreign`), and runs the generator from it, so the reader revision proofs.tsv
+    records is that of the bytes the process runs; its output passed on line by line, its exit
+    returned; the snapshot removed after it, the process killed when the entry ends first."""
+    rev = revision(root)
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix='witness-code-'))
+    p = None
+    try:
+        code = reader_snapshot(root, tmp / 'code')
+        a = {'state': str(state), 'src': str(src), 'lib': None if lib is None else str(lib),
+             'prefix': LIB, 'rev': rev, 'root': str(root), 'limit': limit, 'wrap': wrap,
+             'max_threads': max_threads, 'code': str(code)}
+        p = subprocess.Popen([python or sys.executable, *WITNESS_FLAGS, str(code / WITNESS_RUN),
+                              json.dumps(a)], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        for line in p.stdout:
+            print(line, end='', flush=True)
+        return p.wait()
+    finally:
+        if p is not None and p.poll() is None:
+            p.kill()
+            p.wait()
+        for f in [tmp] + list(tmp.rglob('*')):
+            if f.is_dir():
+                f.chmod(0o755)
+        shutil.rmtree(tmp)
 
 
 def classes(state: pathlib.Path, rows: dict[str, list[dict]],
@@ -526,8 +607,12 @@ def cmd_order(src: pathlib.Path, state: pathlib.Path, lib: pathlib.Path | None =
     """Writes <state>/order.tsv (`order`, the `reaches` column from the call graph `Graph(src,
     lib)`) after moving the output directories of the earlier layout to their sources' keys with
     the ranks of the order.tsv it replaces (`migrate`; when that cannot be done, it writes nothing
-    and returns 1), through a temporary file renamed onto it, and prints the graph's size. After
-    its rows it writes one `# read` line (`READ_LINE`) per file it read, each with the SHA-256 of
+    and returns 1), through a temporary file renamed onto it, and prints the graph's size (its
+    unresolved calls by each kind, `UNRESOLVED`). Its format line records universe.tsv's commit
+    and the order step's code revision (`order_line`, `producer`: keep, table and the witness step
+    refuse an order.tsv of another, `format_refused`). After its rows it writes each distinct
+    chain of the `reaches` entries once, a `# chain` line (`order_cells`, `CHAIN_LINE`), then one
+    `# read` line (`READ_LINE`) per file it read, each with the SHA-256 of
     the bytes it read (`read_source`; a blob digest per file, not one per tree) and the file's
     absolute name: the test files under `DIRS`, every file the call graph read or looked for
     (`Graph.read`, `-` for one it found absent) and every module file of the universe (`keep`
@@ -551,7 +636,7 @@ def cmd_order(src: pathlib.Path, state: pathlib.Path, lib: pathlib.Path | None =
     names, fns = sorted({n for _, n, _ in rows}), set(universe_keys(rows))
     lines = {k: set(v) for k, v in def_lines(rows).items()}
     g = Graph(src, lib)
-    reach = {p: reached(g, p, fns, lines) for p in files}
+    reach, chains = order_cells({p: reached(g, p, fns, lines) for p in files})
     for p in sorted({p for p, _ in fns}):
         if p not in g.read:
             g.read[p] = (g.root(p) / p, file_digest(g.root(p) / p))
@@ -569,7 +654,7 @@ def cmd_order(src: pathlib.Path, state: pathlib.Path, lib: pathlib.Path | None =
         out.append(f'{i}\t{p}\t{n}\t{arch_of(p) or "-"}\t{",".join(hits) or "-"}\t'
                    f'{",".join(via) or "-"}\t{",".join(own) or "-"}')
     reads = [f'{READ_LINE}{p}\t{d}\t{os.path.abspath(f)}' for p, (f, d) in sorted(read.items())]
-    if publish(state, '\n'.join(out + reads) + '\n') is None:
+    if publish(state, '\n'.join(out + chains + reads) + '\n') is None:
         return 1
     cols = [l.split('\t') for l in out[3:]]
     loaded = [f for f, t in g.texts.items() if t is not None]
@@ -582,11 +667,13 @@ def cmd_order(src: pathlib.Path, state: pathlib.Path, lib: pathlib.Path | None =
           f'{g.resolved + sum(g.unresolved.values())} calls in those, {g.resolved} resolved '
           f'({g.alike} of them to each of two or more overloads that bind their arguments), '
           f'{sum(g.unresolved.values())} unresolved ('
-          + ', '.join(f'{k} {g.unresolved[k]}' for k in UNRESOLVED) + '), '
+          + ', '.join(f'{k} {g.unresolved[k]}' for k in UNRESOLVED + sorted(
+              set(g.unresolved) - set(UNRESOLVED))) + '), '
           f'{sum(len(l) for _, l in g.edges.values())} launches resolved, '
           f'{g.unfollowed["formal"]} not followed through an alias whose target is one of its '
-          f'own parameters (formal); {len(reads)} files\' digests recorded '
-          f'({sum(d == "-" for _, d in read.values())} of them absent)')
+          f'own parameters (formal), {g.unfollowed["unread"]} through an alias of a value that is '
+          f'no whole name (unread); {len(chains)} distinct chains written once; {len(reads)} '
+          f'files\' digests recorded ({sum(d == "-" for _, d in read.values())} of them absent)')
     return 0
 
 
@@ -602,29 +689,39 @@ def compile_one(mojoc: str, out: pathlib.Path, file: pathlib.Path, arch: str, co
     are listed), the attempt having built when mojo's status is 0 and the file's `.ll` and every
     listed per-kernel file are there (`emitted`; mojoc.sh's own exit is its last command's, the
     count of those files). The inputs are immutable (sweep_deps.py's docstring): it refuses
-    (`Refused`, `out` removed) a toolchain `toolchain_refused` refuses (`$MOJO` unset among them:
-    `toolchain`, never mojoc.sh's default) and an environment `env_refused` refuses; it hashes
+    (`Refused`, `out` removed) a `$MOJO` `mojo_refused` refuses (a relative path, or one that is
+    not its venv's `bin/mojo`), a toolchain `toolchain_refused` refuses (`$MOJO` unset among
+    them: `toolchain`, never mojoc.sh's default; a launcher whose program is not read), an
+    environment `env_refused` refuses and a `file` that is not a file (a source root without it,
+    whose compile would read an empty copy and fail, replacing the file's earlier rows); it hashes
     the inputs (`inputs`: the file, each file its imports can name, the toolchain's lines) before
     the first attempt, copies the file and those files into a read-only directory of the state
     (`copy_inputs`, `compile-inputs.*` beside `out`'s `out/`, removed at the end, `drop_copy`)
     and compiles that copy, its directory the `-I` directory;
     the copy must hash to the inputs, and after each attempt the copy, the files it was copied
     from, the toolchain and the copy of the file mojoc.sh compiled must hash to them still, else
-    it refuses (`inputs changed during the compile`, naming the first line that moved). After
-    each attempt `compile.sha256` holds the SHA-256 of the file's read-only copy that mojoc.sh was
-    given (`inputs`' `test` line, `-` for no file), the bytes the attempt read (`compiled_changed`
-    reads it), and `compile.deps` the attempt's record (`record`: the input
-    lines hashed before and the attempt's IR files with their digests, `ir_digests`;
-    `deps_changed` reads it). Returns None, `out` removed, when the budget ended (at `deadline`)
-    during an attempt; on a SIGTERM recorded during an attempt or before a retry (`stopped`) it
-    removes `out` and raises `Stop`."""
+    it refuses (`inputs changed during the compile`, naming the first line that moved). The copy
+    of the file mojoc.sh compiled is the one its `cp "$SRC" "$OUT/"` leaves in `out` (mojoc.sh's
+    line 9): an attempt that built (mojo's status 0, the per-kernel files there) with no such copy
+    is refused (`no source copy`), and one with a copy at another digest than the inputs' `test`
+    line is refused as above; a failed attempt may leave none. After each attempt
+    `compile.sha256` holds the SHA-256 of the file's read-only copy that mojoc.sh was given
+    (`inputs`' `test` line, `-` for no file), the bytes the attempt read (`compiled_changed` reads
+    it), and `compile.deps` the attempt's record (`record`: the input lines hashed before, the
+    copy's digest as its `source` line, `-` for none, and the attempt's IR files with their digests,
+    `ir_digests`; `deps_changed` reads it). Returns None, `out` removed, when the budget ended (at
+    `deadline`) during an attempt; on a SIGTERM recorded during an attempt or before a retry
+    (`stopped`) it removes `out` and raises `Stop`."""
     tries = []
     site = toolchain()
     copy = None
     try:
         tools = toolchain_lines(site)
-        if (why := toolchain_refused(tools) or env_refused()):
+        if (why := mojo_refused() or toolchain_refused(tools) or env_refused()):
             raise Refused(f'compile refused: {why}')
+        if not file.is_file():
+            raise Refused(f'compile refused: {file} is not a file of the source root (a source '
+                          'root without the file order.tsv lists)')
         before = inputs(file, tools)
         copy = pathlib.Path(tempfile.mkdtemp(prefix=COPY, dir=out.parents[2]))
         test = copy_inputs(file, copy)
@@ -651,10 +748,14 @@ def compile_one(mojoc: str, out: pathlib.Path, file: pathlib.Path, arch: str, co
             status = status_of(text)
             ks = sorted(f.name for f in out.glob('*.nvptx.ll'))
             ok = status == '0' and emitted(out, file.stem, ks)
+            if ok and d == '-':
+                raise Refused('no source copy (mojoc.sh left no copy of the test in its output '
+                              'directory, its `cp "$SRC" "$OUT/"`: the bytes it compiled are not '
+                              'known)')
             tries.append((arch, status, ok, round(time.time() - t0, 1),
                           rss.group(1) if rss else '-', ks if ok else []))
             (out / 'compile.sha256').write_text(before[0].rsplit(' ', 1)[1] + '\n')
-            (out / SNAPSHOT).write_text(record(before, ir_digests(out)))
+            (out / SNAPSHOT).write_text(record(before, ir_digests(out), source=d))
             for f in out.glob('*.mojo'):
                 f.unlink()
             to = None if ok else retry_arch(text, arch)
@@ -769,7 +870,7 @@ def cmd_compile(src: pathlib.Path, state: pathlib.Path, mojoc: str, budget: floa
                   if p not in lost and p not in changed and (built(rs[-1]) or (
                       (f := out_dir(state, rs[-1]) / SNAPSHOT).is_file()
                       and f.read_text().split('\n')[1:2] == [FORMAT]))}
-    moved = unverified(src, stale_dirs)
+    moved = unverified(src, stale_dirs, failed={p for p in stale_dirs if not built(rows[p][-1])})
     again_paths = {p for p, rs in rows.items() if p not in lost and p not in changed
                    and p not in moved and not final(rs, last_log(p))}
     for p in sorted(moved):
@@ -1230,7 +1331,10 @@ def table(fns: list[tuple[str, str, int]], where, order_rows: list[dict], compil
     direct = collections.defaultdict(set)
     for r in order_rows:
         for n, p, line, _, w in reach_entries(r.get('reaches', '-')):
-            reach[p, n].append((r, w, line))
+            # one entry a file and definition line, its first wrapper (order.tsv lists each
+            # wrapper as its own entry): the files that reach it are counted once each
+            if not any(x is r and li == line for x, _, li in reach[p, n]):
+                reach[p, n].append((r, w, line))
             if w == '-' and line is not None:
                 direct[r['path'], p, n].add(line)
     for k in kept:
@@ -1406,7 +1510,7 @@ def unlaunched(reaching: list[tuple[dict, str]], comp: dict[str, dict], named: b
     best = min(status(r) for r, _ in reaching)
     sel = [(r, w) for r, w in reaching if status(r) == best]
     first = '; '.join(r['path'] + ' through ' + (
-        f'{w.split(":", 1)[1]} ({w.split(":", 1)[0]})' if w != '-' else 'its own function')
+        f'{w.split(":")[1]} ({w.split(":")[0]})' if w != '-' else 'its own function')
         for r, w in sel[:3])
     ws = set().union(*(uncredited[r['path']] for r, _ in sel)) if best == 0 else set()
     return (f'{REACH_WHY[best]}{WHY_MARK + why_list(ws) if ws else ""} ({len(sel)} of the '
@@ -1580,7 +1684,7 @@ def cmd_table(src: pathlib.Path, state: pathlib.Path, files: pathlib.Path, commi
         text = table(fns, where_in(src, universe_keys(fns)), order_rows, compiled,
                      read_tsv(state / 'kept.tsv'),
                      sweep_witness.applied(read_tsv(state / 'attempts.tsv'),
-                                           sweep_witness.proofs(state, ROOT)),
+                                           sweep_witness.proofs(state, ROOT, src=src)),
                      rev, logs, header, now, theorems, ran,
                      read_tsv(state / 'ambiguous.tsv'))
     except ValueError as e:
@@ -1858,11 +1962,11 @@ def main(argv: list[str]) -> int:
         return cmd_attempt(pathlib.Path(a[1]).resolve(), pathlib.Path(a[2]).resolve(), int(a[4]))
     if a[:1] == ['witness'] and len(a) >= 3 and len(a) % 2 == 1:
         o = dict(zip(a[3::2], a[4::2]))
-        return one_writer('witness')(sweep_witness.cmd_witness)(
-            pathlib.Path(a[2]).resolve(), pathlib.Path(a[1]),
-            pathlib.Path(o['--lib']) if '--lib' in o else None, LIB, revision(ROOT), ROOT,
+        return one_writer('witness')(witness_entry)(
+            pathlib.Path(a[2]).resolve(), pathlib.Path(a[1]).resolve(),
+            pathlib.Path(o['--lib']).resolve() if '--lib' in o else None,
             float(o.get('--limit', '600')), o.get('--wrap'),
-            int(o['--max-threads']) if '--max-threads' in o else None, deps_changed)
+            int(o['--max-threads']) if '--max-threads' in o else None)
     if a == ['revision']:
         print(revision(ROOT))
         return 0

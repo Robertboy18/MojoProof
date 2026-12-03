@@ -35,12 +35,14 @@ wrapper, in a scratch directory, and `corpus.py add` read the IR from that direc
   loops and launches with side 1 in `y` and `z`.
 - **Matmul kernels: `mat`, with the run in bounds yours.** For a kernel of `Kernel.sound_mat`'s
   shape, `mojo_kernel` with the clause `mat paths chains` (the kernel's loop-free paths and its
-  sequences of loops, which it checks by evaluation) generates the call of `Kernel.sound_mat`:
+  sequences of loops, which it checks by evaluation; with no terms, `mat`, it derives them from
+  the program for a kernel of one loop) generates the call of `Kernel.sound_mat`:
   the start, the register names, the codec, the attributes, the coverage and the run of a thread
   out of bounds (`n.out`, a path of `paths` that stores nothing) are proved by the command, and
   the theorem `n.sound_mat` is left with the memory premises (`Mat.Pre` gives them), the sizes
   below `2 ^ 31`, the bytes none out of bounds, and the run of a thread in bounds `Hin` as
-  premises, which you prove. With `mat paths chains inv`, for a kernel with one loop and no
+  premises, which you prove. With `mat paths chains inv` (or `mat inv`, the paths and the chain
+  derived), for a kernel with one loop and no
   nested loop, `Hin` is proved from your invariant: `n.sound_inv` leaves one premise, at each
   thread in bounds the invariant at the loop head, its step over each round and the path out to
   `ret`, at the heads of the rounds, where the command gives the facts that rounds which only

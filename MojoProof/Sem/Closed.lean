@@ -272,7 +272,8 @@ theorem step_closed {c : Ctx} {t : Thread} {m : Mem} {r : Step} (h : step c t m 
          (hfr g (List.mem_cons_of_mem _ hg)).mono hk.known⟩, he2⟩)
     | exact exec_closed (e := .wait _ _ _) ‹_› hs (hfr f List.mem_cons_self) hm
     | (have he := exec_closed (e := .call _ _) ‹_› hs (hfr f List.mem_cons_self) hm
-       refine ⟨List.forall_mem_cons.2 ⟨fun r v hr => ?_, hfr⟩, hm⟩
+       refine ⟨List.forall_mem_cons.2 ⟨fun r v hr => ?_, List.forall_mem_cons.2
+         ⟨hfr f List.mem_cons_self, fun g hg => hfr g (List.mem_cons_of_mem _ hg)⟩⟩, hm⟩
        dsimp only at hr
        obtain ⟨⟨p, w⟩, hq, rfl⟩ := Option.map_eq_some_iff.1 hr
        exact he _ (List.of_mem_zip (List.mem_of_find?_eq_some hq)).2)

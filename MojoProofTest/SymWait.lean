@@ -107,8 +107,8 @@ theorem sound : Grid.Sound Confluence.two c g0 (fun _ => some ()) fun _ => True 
     (by decide +kernel) rfl trivial
   rw [hsz] at hn
   rcases (by omega : n = 0 ∨ n = 1) with rfl | rfl
-  · exact ⟨rfl, by decide, rfl, by decide +kernel⟩
-  · exact ⟨rfl, by decide, rfl, by decide +kernel⟩
+  · exact ⟨rfl, by decide, rfl, by decide +kernel, by decide +kernel⟩
+  · exact ⟨rfl, by decide, rfl, by decide +kernel, by decide +kernel⟩
 
 /-- **The twin**: with thread 0 alone run to the barrier (the grid `Seq.ToWait.grid` reaches from
 `g0` with `ns = [0]`: thread 0 waiting, thread 1 at the start), the barrier fired by thread 0 does
@@ -116,7 +116,7 @@ not complete (`.ok none`). -/
 theorem bar_twin :
     Grid.fire Confluence.two c
       ⟨g0.threads.set! 0 (.wait (u 0) .barrier [.bits 32 0] Launch.barrierDecl), w0.2.1⟩ 0 =
-      .ok none := rfl
+      .ok none := by with_unfolding_all rfl
 
 /--
 error: unsolved goals
@@ -137,9 +137,9 @@ example : ∃ g', Grid.fire Confluence.two c
       have e : volume Confluence.two.block = 2 := rfl
       rw [e] at hk
       rcases (by omega : k = 0 ∨ k = 1) with rfl | rfl
-      · exact ⟨rfl, rfl, rfl, rfl⟩
+      · exact ⟨rfl, rfl, rfl, rfl, by decide +kernel⟩
       · simp only [e, Nat.zero_mul, Nat.zero_add]
-        refine ⟨?_, rfl, rfl, by decide +kernel⟩⟩
+        refine ⟨?_, rfl, rfl, by decide +kernel, by decide +kernel⟩⟩
 
 /-- The value lane `j` of `Confluence.shfl2` offers: `5` for lane 0, `6` for the others. -/
 def offer (j : Nat) : Val := if j = 0 then .bits 32 5 else .bits 32 6

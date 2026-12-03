@@ -737,6 +737,106 @@ and the pointers `%11` and `%16`; the counters, set by `phi`s, are not kept), `c
 (`LoopSeg.loadsFrom` is false for the loop that stores) and `cnt2_steps` (`LoopSeg.steps_k`: 1
 step for the entry block, 6 a round, 2 to the body).
 
+# The paths and the chain from the program (`kernelLoops`, `mat` with no terms)
+
+`mojo_kernel` computes a kernel's paths, and with loops the sequence of its loops, from the
+program: one function, `kernelLoops` (MojoProof/Sym/KernelCmd.lean), serves the loop clause and
+the `mat` clause. The loop clause gives it the headers its clauses name; `mat` with no terms
+(`mat`, `mat inv`) gives it the header of `cutPoints fn` (MojoProof/Sym/Loop.lean: the targets
+of the back edges, in the order of the edges' source blocks, without repeats). `mat paths chains`
+with terms derives nothing and keeps its behavior.
+
+## Statement
+
+The derivation is code that runs while the command is elaborated, not a theorem. On the
+summaries of every block (`summarize` from after the block's `phi`s, `summarizeC` under
+`contract`), `kernelLoops fn exits hdrs` enumerates the paths from block 0 over the summaries'
+exits (`kernelSegs`, depth first, a path ending at a `ret` or at a branch into a header) and
+returns:
+
+- the paths from block 0 to a `ret` that enter no loop;
+- with headers, the one path from block 0 into the first header, and for each header, in the
+  order given, its one round (the path from the header back to it) and its one path out (into
+  the next header, or after the last to a `ret`).
+
+With `mat` and no terms (`matDerive`, `matDeriveDefs`), the command needs `cutPoints fn` to be one
+header and `kernelLoops` at it to succeed, and adds:
+
+- `n.b<i>`, the summary of block `i`;
+- `n.paths`, each path a list of `(label, n.b<i>.obls, n.b<i>)`;
+- `n.seg`, the loop (`LoopSeg`): its header, entered at the header's `phiCount`, its round and
+  its path out, with no loop nested in it;
+- `n.chain`, the loop chain (`LoopChain`) of the path into the loop and `n.seg`;
+- `n.chains`, `[n.chain]`.
+
+`mat` then runs on `n.paths` and `n.chains` as on terms the user gives. The loop clause builds its
+`n.chains` from the same result, as it did before the function was shared.
+
+**For which programs it succeeds.** A kernel whose blocks are all in the checker's fragment and
+that has one loop: one path into it from the entry block, one round and one path out to a `ret`.
+For the naive kernel the derived values are the hand-written ones. `naive.paths = [skipN]`,
+`naive.seg = SymNaive.naiveL`, `naive.chain = chainN` and `naive.chains = [chainN]` hold by `rfl`
+(MojoProofTest/NaiveSound.lean, `naive_derived`). This is a test on that one kernel, not a theorem
+about all programs.
+
+**What it refuses, before anything is added.** Each message names the function and the blocks:
+
+- a block outside the checker's fragment: `mojo_kernel: block %l (block i of fn) is outside the
+  checker's fragment …`, as without `mat`;
+- with `mat`, no loop: `mojo_kernel: mat derives the paths and the chain of a kernel of one loop;
+  fn has no loop (cutPoints is empty): give the paths and the chains as terms`;
+- with `mat`, two or more loops, in sequence or nested: `mojo_kernel: mat derives the paths and
+  the chain of a kernel of one loop; fn has N loops, at block …, block … (cutPoints), in sequence
+  or nested: give the paths and the chains as terms`. Loops in sequence are the loop clause's
+  (one clause per loop);
+- with `mat`, one loop with other than one path into it, one round and one path out:
+  `mojo_kernel: mat derives the paths and the chain of a kernel of one loop with one path into
+  it, one round and one path out; the loop at block … has c paths into it, r rounds and o paths
+  out: give the paths and the chains as terms`;
+- with the loop clause, a loop at a block that is not a clause's header (a wrong header, or a
+  loop nested in the clause's): `mojo_kernel: loop at block …, not at the loop clause's header
+  block …; the clause covers one loop, with no loop in it or after it`. The loop clause's other
+  messages are unchanged.
+
+**Not trusted.** The derived paths and chains enter the theorems only through the premises the
+path checker decides. `n.sound_mat` takes `coversEntryWith contract P fn n.paths = true` and
+`coversChainsWith contract P fn n.chains = true` by `decide +kernel`, as it does for terms the
+user gives. A wrong derivation makes the command fail ("the path checker does not accept …"). It
+cannot make a theorem hold that the checker's acceptance does not give. If a later step fails, the
+command restores the environment, so the derived definitions are not added either.
+
+## Instances
+
+- `naive` (MojoProofTest/NaiveSound.lean): `mojo_kernel naive := … contract mat inv`, with the
+  derived values equal to the hand-written ones by `rfl` (`naive_derived`). `naive.sound_mat`,
+  `naive.runInv` and `naive.sound_inv` keep their statements up to that equality. Two pinned goals
+  of the test now print `naive.chains`, `naive.chain` and `naive.seg` where they printed
+  `[chainN]`, `chainN` and `SymNaive.naiveL`. The command runs with `mojo_kernel.share`, so each
+  block's summary is the imported definition of the same value (SymSelect's `entry`, SymNaive's
+  `skip` and `body`, SymPhi's `pre`, `hdr`, `out` and `fin`, SweepSafe's `naiveT.b6`,
+  `Kernels.vadd.b3`) and no second definition of one value is added.
+- `naiveRun` (MojoProofTest/Nightly.lean): the same command on the newer compiler's 7-block file,
+  with `mojo_kernel.share`. Its blocks `%6`, `%44`, `%45` and the `ret` block have the older
+  file's summaries, so its one path is `naive.paths`; its chain `naiveRun.chain` is new.
+- The refusals (MojoProofTest/MatDerive.lean):
+  - under `mat`: two loops in sequence (`two`, SymLoop's `cnt2`), a nested loop (`nested`, `nest`)
+    and no loop (`noloop`, `vector_addition`);
+  - under the loop clause: a wrong header (`wrong_header`, `cnt` at its `ret` block) and the outer
+    header of a nested loop alone (`inner_only`).
+
+  None of them adds a definition. A loop clause whose tactic leaves an obligation open is
+  `cnt_open` (MojoProofTest/KernelCmd.lean) and `cnt2_open` (MojoProofTest/KernelLoop.lean).
+
+## Limits
+
+Under `mat`, the derivation covers kernels of one loop. Under the loop clause, it covers loops in
+sequence. Both refuse a nested loop. `skipN`, `chainN` and their covers stay named in
+MojoProofTest/NaiveThread.lean, which is imported before NaiveSound's `mojo_kernel` and whose
+thread proofs are about those summaries; `naive_derived` ties them to the derived values. `chainF`
+and `skipF` of the naive family (MojoProofTest/NaiveFamRun.lean) stay written by hand: their
+summaries are functions of the strides (`sym_summary_family`), and the derivation runs on one
+program's evaluated summaries.
+
 # Design: the loop clause for a matmul thread (partly implemented)
 
 This section is a design. Of its order of work, steps 2 and 3 are in the Lean sources ("Facts at a
@@ -747,9 +847,10 @@ place of the chain and the run the user gives today, and which statements change
 
 ## Today
 
-- `mat paths chains` (docs/proofs/kernel.md, "The 2-D clause") takes the chains as a term
-  (`[chainN]`, written by hand in MojoProofTest/NaiveThread.lean) and leaves the run `Hin` of a
-  thread in bounds to the user.
+- `mat paths chains` (docs/proofs/kernel.md, "The 2-D clause") takes the paths and the chains as
+  terms, and `mat` with no terms derives them from the program ("The paths and the chain from the
+  program" above; for naive they are `[skipN]` and `[chainN]`, written by hand in
+  MojoProofTest/NaiveThread.lean). Both leave the run `Hin` of a thread in bounds to the user.
 - `mat paths chains inv` (docs/proofs/kernel.md, "`Hin` from an invariant" and "The heads of
   the rounds") also generates `n.runInv`, the run of a thread in bounds from its entry facts,
   `Elem`, `Elem.Only` and `LoopIterWith` (an invariant's three facts at the heads of the rounds,
@@ -843,8 +944,9 @@ and the user writes only the loop-carried registers (for naive, `NaiveThread.Inv
   `thread_skip`, `NaiveSpec.At` and `naive_sound` keep their statements. The new run is an
   instance of `Hin`'s shape, so `Kernel.sound_mat` takes it as it is.
 - The loop clause without `mat` keeps its four terms and its obligations.
-- New with `mat` and a loop clause: `n.chains` and `n.coversChains` (as for the loop clause; for
-  naive a test that `n.chains = [chainN]`), the obligations `n.entry`, `n.init`, `n.step` and
+- New with `mat` and a loop clause: `n.chains`, which `mat` with no terms already derives ("The
+  paths and the chain from the program" above; for naive `naive_derived`, `naive.chains =
+  [chainN]` by `rfl`), `n.coversChains` (as for the loop clause), the obligations `n.entry`, `n.init`, `n.step` and
   `n.exit` over `θ` and `Mat.Facts θ`, and `n.loop`, the run of a thread in bounds at every `θ`
   of `pre`: `Hin`'s body with `bs := bytes θ`.
 - New theorem `n.sound_matLoop`: `n.sound_mat` without `Hin`, with the premise `pre θ` and the
@@ -860,7 +962,75 @@ and the user writes only the loop-carried registers (for naive, `NaiveThread.Inv
 The default tactic must be `mojo_obl`, which proves `OblMatmul`'s obligations at every launch,
 not `decide +kernel`, which evaluates one. The accumulator's step (`floatBin_dotStep` and
 `dotLoop` of `ps.take (j + 1)`, NaiveIn's `round_in`) and the stored bytes at the exit stay
-kernel-specific and are the clause's tactic.
+kernel-specific and are the clause's terms (below).
+
+Measured on the newer compile's naive matmul (MojoProofTest/Nightly.lean's `naiveRun`, a scratch
+file run by `lake env lean`, not tracked): at the default `maxHeartbeats`, `mojo_obl` closes a
+round's premises (`RoundWith true naiveRun.seg.h … naiveRun.seg.B W`) and the exit path's
+(`WalkWith true W ((naiveRun.seg.h, naiveRun.seg.dh, naiveRun.seg.H) :: naiveRun.seg.X)`) at the
+register facts of `NaiveFam.roundsF` and `NaiveFam.exitF` with the newer function's register
+numbers (they are the older file's: `%47`, `%48`, `%16`, `%26`, `%37`, `%11`, `%12`, `%40` at the
+same indices), and `obl_have` gives `%47 = j + 1` and `%48` after a round as the `fadd` with
+`fmul contract` of `%48` before it and the product of the round's two loads; the whole file in
+24.2 s and 4.2 GB. So the clause needs no `maxHeartbeats` of its own. The newer loop's body and
+latch are one block (`naiveRun.seg.B` has one block): for a thread whose entry valuation has step
+count `k0`, the head of round `j` is at step `k0 + 39 + 17 j` and the latch 2 steps after it
+(`LoopSeg.stepAt`; the older loop's 18 and 3, `NaiveThread.steps`), so round `j`'s `fmul` and
+`fadd` (the latch's statements 12 and 13) read the oracle at `k0 + 53 + 17 j` and `k0 + 54 + 17 j`,
+not at `NaiveThread.oN`'s `k0 + 54 + 18 j` and `k0 + 55 + 18 j`.
+
+## The clause inside `mat` (plan)
+
+**The syntax.** `mat loop acc := ACC bytes := BYTES` (with `by TAC` for the obligations, default
+`mojo_obl`), after `mat`'s other forms: `ACC : Mat.Thread … → Nat → Val`, the accumulator's value
+at the head of round `j` of the thread `θ`; `BYTES : Mat.Thread … → Nat → Option (List MemByte)`,
+the bytes the thread `k` stores in its cell, which replace `Mat.Thread`'s free bytes `bs`. Both
+are closed terms over `θ`, so they can name its launch, sizes, tensors and oracle family, which a
+closed `pre`, `inv` or `post` over a valuation cannot (reason 1 above); the bytes are fixed by
+the clause, not a binder (reason 2).
+
+**For which programs.** A kernel that `mat` with no terms accepts (its paths and its one chain
+derived and checked), whose chain is one loop with no nested loop (as `mat … inv` requires,
+`matInvChain`), whose header has two `phi`s that the loop does not keep (`LoopSeg.kept`): a
+counter from 0 by 1 (its `phi` from the path in `0`, from the latch an `add … 1` of itself) and
+one accumulator, the loop running `max K 0` rounds (`smax(K, 0)`, as `mat … inv`'s `n.runInv`),
+and whose path out stores the accumulator once, to the thread's cell. The naive matmul at both
+compiles is one; the gemv and gevm kernels are not (block 0 or 3 outside the fragment).
+
+**What it proves.** With `I θ j W` the generated invariant (the counter register is `j`, the
+accumulator register is `ACC θ j`, and the accumulator carries no `fmul contract` operands),
+together with what `mat … inv` already proves at every head (`Mat.Head`, `n.kept`):
+
+- `n.init`: at every `θ`, `I θ 0` at the loop head after the chain's path in;
+- `n.round`: at every `θ`, round `j < max K 0` and head `W` of round `j` where `Mat.Head` and
+  `I θ j` hold, `RoundWith` of the round and `I θ (j + 1)` after it; its accumulator part is the
+  equation between `obl_have`'s value of the accumulator after the round and `ACC θ (j + 1)`,
+  with the round's oracle numbers from `LoopSeg.stepAt` (for naive the `fadd` of `ACC θ j` and the
+  `fmul` of pair `j`, `floatBin_dotStep`);
+- `n.exit`: at the head of round `max K 0` with `I θ (max K 0)`, the path out to `ret` with `Elem`
+  after `k + 1` threads at `BYTES` and `Elem.Only` (`RetWith`);
+- `n.loop`: `LoopIterWith … (I θ)` at every `θ`, from the three (`naiveRun.sound_inv`'s premise
+  `H`), and `n.sound_loop`, `n.sound_inv` at `I` with `H := n.loop`: the kernel theorem with no
+  premise on the threads' runs, `Kernel.Sound` for every launch and memory of `Mat.Pre`.
+
+Each obligation is stated over `θ` and its facts, proved by the tactic and checked by the kernel;
+the clause evaluates no launch. For naive's newer compile, `naiveRun.sound_loop` and its
+contraction-off file by `naiveOff_of_sound` (`Kernel.Sound.contractOff`, as NaiveOff.lean does)
+are two files with a specification; the function is matmul_kernel_naive, already on the coverage
+page, so +0 Modular functions. For the older compile, NaiveIn's `head_in`, `round_in` and
+`exit_in` are `naive.init`, `naive.round` and `naive.exit` at `ACC := ` the `dotLoop` of the
+first `j` pairs (`NaiveThread.Inv`'s accumulator), each kept as an `rfl` corollary of the
+generated one or deleted with an `example` of its statement (listed when done).
+
+**What it refuses** (each message names the command and the block, and the command adds
+nothing): a chain that is not one loop, or a nested loop; a header whose unkept `phi`s are not a
+counter and one accumulator; a counter that does not run `max K 0` rounds; an obligation the
+tactic leaves open (the message names `n.init`, `n.round` or `n.exit` and the goal, as the loop
+clause's `n.step` does); an `ACC` that is not the accumulator's value (at `n.init` when `ACC θ 0`
+is not the path in's value, at `n.round` when `ACC θ (j + 1)` is not the round's step of `ACC θ
+j`), named as the accumulator term; `BYTES` that the exit does not store, named as the bytes term.
+The twins: a tactic that leaves `n.round` open (the goal pinned) and an accumulator term off by
+one round (refused, named).
 
 ## Order of the work
 
@@ -871,4 +1041,11 @@ kernel-specific and are the clause's tactic.
 3. Done: the oracle positions (`pathOff`, `Valuation.lastWith_off`, `LoopSeg.stepAt`,
    `LoopSeg.stepAt_k`, `LoopSeg.steps_k`).
 4. The clause in `elabMat`, and naive as its instance with the twins of the loop clause's tests
-   (a tactic that leaves an obligation, a wrong header).
+   (a tactic that leaves an obligation, a wrong header). Done of it: the paths and the chain
+   derived from the program ("The paths and the chain from the program" above, with the twins of
+   the derivation's refusals), and the measurement of `mojo_obl` at the newer loop (above). Left,
+   in order: (a) the syntax and the refusals of the chain's and the header's shape; (b) the
+   invariant `I` and `n.init`, `n.round`, `n.exit` as goals over `θ`, closed by the tactic; (c)
+   `n.loop` and `n.sound_loop`; (d) naive's newer compile as the first instance (the accumulator
+   at the newer oracle numbers above), then the older compile, with NaiveIn's theorems as its
+   corollaries; (e) the twins.

@@ -8,12 +8,16 @@ PTX ISA 9.5 section 9.7.15.1 (the aligned barrier, across the block of threads) 
 be used if it is known that all threads ... evaluate the condition identically, otherwise behavior
 is undefined", at every target. `Grid.fire` releases the barrier and `mma` only when the waiting
 threads took the same decisions at the conditions of the site and of each caller's call site
-(`Thread.conds`, `Thread.ctrlAt`, `Func.ctrlDeps`: a block's control dependences, those it has in
-each round's graph as the cycles that contain it are cut at their entries, and, for a cycle with
-more than one entry, every block of the cycle that decides; this library's rule, not LLVM's
-convergence model); other decisions are this library's refusal (`Fault.unsupported`, with PTX's
-rule as its reason), not undefined behavior (`Fault.ub`), since no lowering invariant relates
-LLVM's branch decisions to PTX's evaluation of the condition. Each
+(`Thread.conds`, `Thread.ctrlAt`, `Func.ctrlDeps`: a block's control dependences and those it has
+in each round's graph as the cycles that contain it are cut at their entries; this library's
+rule, not LLVM's convergence model), and never when the site's block, or a caller's call site's,
+is in a cycle with more than one entry (`Thread.irreducibleAt`, whatever the decisions); the
+conditions and the cycles are those of the function's reachable graph, the blocks its entry block
+reaches (`ctrlScan`). Other
+decisions are this library's refusal (`Fault.unsupported`, with PTX's rule as its reason), not
+undefined behavior (`Fault.ub`), since no lowering invariant relates LLVM's branch decisions to
+PTX's evaluation of the condition; so is a site in a cycle with several entries, this library's
+restriction, the fault naming the function and the block. Each
 kernel passes the import and the launch's checks and runs through `runText` (`Grid.run`) at two
 sizes of the block of threads (32 and 48 for the barrier, 32 and 64 for `mma`); each case checks
 the run's outcome:
@@ -21,6 +25,13 @@ the run's outcome:
 * the split loop (threads below 16 reach the site at iteration 0, the others at iteration 1) with
   the barrier and with the f16/f32 `m16n8k16` `mma` on zero operands: refused at the release,
   unsupported;
+* the same split in a loop with no exit and an unconditional back edge (`topInf`: the threads
+  below 16 reach the site at iteration 0, the others at iteration 1), with the barrier and with
+  `mma`: refused at the release, unsupported; its control, the same graph at the same sizes with
+  `tid < 1024` (every thread at the site at every iteration): before the first release every
+  thread waits at the site with one value of the decisions (`sameAt`), and the run is released
+  at each iteration until `runText`'s phases are spent, not refused (so a check that refused
+  this graph whatever the threads decide fails it);
 * the same loop with the condition `tid < 1024`, which every thread of these blocks evaluates
   identically (all reach the site at iteration 0), with the barrier and with `mma`: released;
 * `if tid < 16 { store }; barrier`, the reduction loop `for s in [16, 8, 4, 2, 1]: if tid < s
@@ -30,6 +41,16 @@ the run's outcome:
   stored words checked;
 * the barrier in a callee called from two blocks by `tid < 16` (one callee site, two call
   sites): refused at the release, unsupported;
+* a callee `@help(trip)` whose collective is under `trip != 0 || tid < 16`, called at each trip
+  of a caller loop with no condition (`tripLoop`, and the same loop in a callee, `midTrip`): the
+  threads below 16 reach the site at the first call, the others at the second, with the same
+  decisions at every frame's conditions; refused at the release by the numbers of the callers'
+  current calls (`Frame.callNo`), the barrier and `mma`, unsupported, where the comparison
+  without them (the mutant `oldKey`) puts the threads at one site with one value; the controls,
+  released: the same loops with `trip != 0 || tid < 1024` (every thread at the site at every
+  trip; the loop with no condition is released at each trip until `runText`'s phases are spent),
+  a loop with an exit after two trips (`tripLoop2`), and `@help` from two positions of one block
+  (`twoPos`); `tripLoop2` with `tid < 16` refused, by the caller's own branch;
 * a cycle that contains the site, `h: if i >= sp then b else h`, `b: site; if tid < 1024 then
   exit else h` (`spin`; `b` post-dominates `h`, so `h` is a condition of `b` only once the cycle's
   edges into `h` are cut), and the same with a latch block `l` (`h: if p then b else l`,
@@ -42,16 +63,31 @@ the run's outcome:
   inner one is cut at `j`): the conditions of `b` are `b` and `a`, and with the threads below 16
   back to `h` and the others to `j` (`splitRe`) the barrier and `mma` are refused at the release,
   unsupported; with every thread back to `h` (`evenRe`), released;
-* the cycle `{h, b}` of `spin` with a second entry, the entry block branching to `h` or to `b`
-  (`spin2`; cutting the edges into both entries leaves `h` no control dependence of `b`): the
-  conditions of `b` are `b`, `h` and the entry block, and with threads from 16 on spinning once
-  more the barrier and `mma` are refused at the release, unsupported; with every thread spinning
-  `ntid / 32` times, released;
 * a strided loop `for i in range(tid, 40, ntid)` before the site, which it does not contain
   (`strided`; the site's block has no condition), and a loop over two tiles that contains the
   site in a block after an inner loop run once by even threads and twice by odd ones (`tiles`;
   the site's condition is the tile loop's header, the inner loop's branch is none), with the
   barrier and with `mma`: released;
+* a site in a cycle with more than one entry (the function's entry block counting as one): the
+  cycle `{h, b}` of `spin` with a second entry, the entry block branching to `h` or to `b`
+  (`spin2`), with threads from 16 on spinning once more and with every thread spinning
+  `ntid / 32` times; a cycle `{A, C, B}` entered at `A` and at `C` from a block `E` outside it
+  that sends the threads below 16 to `A` and the others to `C`, and at `B` from the entry block,
+  every thread reaching `B` once (`twoPaths`; `E` is no condition of `B`); a cycle `{A, I, B}`
+  entered at `A` and at `B` around an inner loop run once by even threads and twice by odd ones
+  (`innerTwo`); and one pass through a cycle `{h, b}` entered at `h` and at `b`, every thread on the
+  same path (`pass2`), with the barrier in the site's block and in a callee called from it
+  (`pass2Call`): the conditions of the site's block are its own branch and the entry block's, and
+  the release is refused whatever the decisions, unsupported, the fault naming the function and the
+  block (of the caller for `pass2Call`); the refusal does not look at the decisions, so the paths
+  every thread takes alike (`spin2` with `ntid / 32` spins, `pass2`) are refused as the divergent
+  ones are;
+* a cycle `{H, B}` entered at `H` from the entry block and at `B` from a block `dead`, every
+  thread through it twice alike (`deadIn`): when the entry block does not reach `dead`, `dead` is
+  no entry and no condition (the reachable graph), the conditions of `B` are its own branch, and
+  the barrier and `mma` are released; when the entry block branches to `dead` on a condition no
+  thread of these blocks takes, `B` is a second entry, the entry block's branch is a condition of
+  `B`, and the release is refused, unsupported, the fault naming the function and the block;
 * `br` and `switch` on `undef` (`brOn`, `switchOn`), one size: undefined behavior (`Fault.ub`) at
   the thread's step, LangRef's 'br' and 'switch' sections ("If 'cond' is poison or undef, this
   instruction has undefined behavior"), as on poison, the control; on `true` and on 0 the kernel
@@ -106,6 +142,26 @@ def loop2 (lo site decls : String) : String :=
 
 /-- The split loop: `loop2` with the threads below 16 at iteration 0. -/
 def splitLoop (site decls : String) : String := loop2 "icmp ult i32 %t, 16" site decls
+
+/-- The site in the top frame, in a loop with an unconditional back edge and no exit:
+`h: %c = (i != 0) || lo; br %c, b, l`, `b: site; br l`, `l: i1 = i + 1; br h`. -/
+def topInf (lo site decls : String) : String :=
+  "define ptx_kernel void @k(ptr addrspace(1) %0) #0 {\n\
+  entry:\n\
+    %t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
+    %lo = " ++ lo ++ "\n\
+    br label %h\n\
+  h:\n\
+    %i = phi i32 [ 0, %entry ], [ %i1, %l ]\n\
+    %z = icmp ne i32 %i, 0\n\
+    %c = or i1 %z, %lo\n\
+    br i1 %c, label %b, label %l\n\
+  b:\n" ++ site ++
+  "    br label %l\n\
+  l:\n\
+    %i1 = add i32 %i, 1\n\
+    br label %h\n\
+  }\n" ++ tail decls
 
 /-- `loop2` with a condition every thread of a block of at most 1024 threads evaluates
 identically. -/
@@ -219,15 +275,22 @@ def refused (w : String) (o : String) : Bool :=
 
 /-- The words of the barrier's refusal. -/
 def barW : String :=
-  "aligned barrier whose participants' decisions at the site's control dependences differ"
+  "aligned barrier whose participants' decisions at the site's control dependences or numbers of \
+  their callers' current calls differ"
 
 /-- The words of the `mma`'s refusal. -/
-def mmaW : String := "mma whose participants' decisions at the site's control dependences differ"
+def mmaW : String :=
+  "mma whose participants' decisions at the site's control dependences or numbers of their \
+  callers' current calls differ"
 
 #guard refused mmaW (outcome (runText (splitLoop mmaSite mmaDecl) 32 one 1))
 #guard refused mmaW (outcome (runText (splitLoop mmaSite mmaDecl) 64 one 1))
 #guard refused barW (outcome (runText (splitLoop barSite barDecl) 32 one 1))
 #guard refused barW (outcome (runText (splitLoop barSite barDecl) 48 one 1))
+#guard refused barW (outcome (runText (topInf "icmp ult i32 %t, 16" barSite barDecl) 32 one 1))
+#guard refused barW (outcome (runText (topInf "icmp ult i32 %t, 16" barSite barDecl) 48 one 1))
+#guard refused mmaW (outcome (runText (topInf "icmp ult i32 %t, 16" mmaSite mmaDecl) 32 one 1))
+#guard refused mmaW (outcome (runText (topInf "icmp ult i32 %t, 16" mmaSite mmaDecl) 64 one 1))
 #guard outcome (runText (evenLoop mmaSite mmaDecl) 32 one 1) == "ok [(some 7)]"
 #guard outcome (runText (evenLoop mmaSite mmaDecl) 64 one 1) == "ok [(some 7)]"
 #guard outcome (runText (evenLoop barSite barDecl) 32 one 1) == "ok [(some 7)]"
@@ -244,6 +307,171 @@ def mmaW : String := "mma whose participants' decisions at the site's control de
 #guard outcome (runText (calleeBar "icmp ugt i32 %nt, 16") 48 one 1) == "ok [(some 7)]"
 #guard outcome (runText mmaFlat 32 one 1) == "ok [(some 7)]"
 #guard outcome (runText mmaFlat 64 one 1) == "ok [(some 7)]"
+
+/-! ### A callee's collective at different calls of one call site -/
+
+/-- `@help(i32 %trip)`: the collective's call `site` under `%c = (trip != 0) || lo`, `lo` a
+condition on `%t` (the thread's index), then a return. -/
+def help (lo site : String) : String :=
+  "define void @help(i32 %trip) #0 {\n\
+  entry:\n\
+    %t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
+    %z = icmp ne i32 %trip, 0\n\
+    %lo = " ++ lo ++ "\n\
+    %c = or i1 %z, %lo\n\
+    br i1 %c, label %b, label %done\n\
+  b:\n" ++ site ++ "    br label %done\n\
+  done:\n\
+    ret void\n\
+  }\n"
+
+/-- A caller loop with no condition, `h: call @help(i32 %i); br h`, `%i` its trip from 0: with
+`lo` the condition `tid < 16`, the threads below 16 reach the site at trip 0, the others at trip
+1, the caller's frame at one call site and with no decision at its block's conditions. -/
+def tripLoop (lo site decls : String) : String := help lo site ++
+  "define ptx_kernel void @k(ptr addrspace(1) %0) #0 {\n\
+  entry:\n\
+    br label %h\n\
+  h:\n\
+    %i = phi i32 [ 0, %entry ], [ %i1, %h ]\n\
+    call void @help(i32 %i)\n\
+    %i1 = add i32 %i, 1\n\
+    br label %h\n\
+  }\n" ++ tail decls
+
+/-- `tripLoop`'s loop in a callee `@mid`, which the kernel calls once. -/
+def midTrip (lo site decls : String) : String := help lo site ++
+  "define void @mid() #0 {\n\
+  entry:\n\
+    br label %h\n\
+  h:\n\
+    %i = phi i32 [ 0, %entry ], [ %i1, %h ]\n\
+    call void @help(i32 %i)\n\
+    %i1 = add i32 %i, 1\n\
+    br label %h\n\
+  }\n\
+  define ptx_kernel void @k(ptr addrspace(1) %0) #0 {\n\
+  entry:\n\
+    call void @mid()\n\
+    ret void\n\
+  }\n" ++ tail decls
+
+/-- `tripLoop`'s loop with an exit after two trips, the latch the call's block. -/
+def tripLoop2 (lo site decls : String) : String := help lo site ++
+  "define ptx_kernel void @k(ptr addrspace(1) %0) #0 {\n\
+  entry:\n\
+    %t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
+    br label %h\n\
+  h:\n\
+    %i = phi i32 [ 0, %entry ], [ %i1, %h ]\n\
+    call void @help(i32 %i)\n\
+    %i1 = add i32 %i, 1\n\
+    %d = icmp eq i32 %i1, 2\n\
+    br i1 %d, label %exit, label %h\n\
+  exit:\n" ++ store0 ++ tail decls
+
+/-- `@help` called from two positions of one block, with the trips 0 and 1. -/
+def twoPos (lo site decls : String) : String := help lo site ++
+  "define ptx_kernel void @k(ptr addrspace(1) %0) #0 {\n\
+  entry:\n\
+    %t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
+    call void @help(i32 0)\n\
+    call void @help(i32 1)\n" ++ store0 ++ tail decls
+
+/-- The threads below 16 at trip 0. -/
+def lo16 : String := "icmp ult i32 %t, 16"
+/-- Every thread of these blocks. -/
+def lo1024 : String := "icmp ult i32 %t, 1024"
+
+/-- Kernel text `src` on one block of `n` threads, run until every thread waits or returns
+(`Grid.runAll`, before any release): whether threads 0 to `w - 1` all wait at one instruction
+(`Thread.at`) with one value of `key`. -/
+def sameAt {α : Type} [BEq α] (key : Thread → α) (src : String) (n w : Nat) : Bool :=
+  match startText src n one with
+  | .error _ => false
+  | .ok (_, _, _, g, ctx) =>
+    match g.runAll ctx 1000 (List.range n) with
+    | .error _ => false
+    | .ok g =>
+      let ts := (g.threads.toList.take w).filterMap fun
+        | .wait t .. => some t
+        | _ => none
+      ts.length == w && (match ts with
+        | t :: rest => rest.all fun u => u.at == t.at && key u == key t
+        | [] => false)
+
+/-- The mutant: the release's comparison without the call numbers, `Thread.ctrlAt` at
+`Thread.conds` (`Thread.decisions` before them). -/
+def oldKey (t : Thread) : List (String × Nat × Nat × List (Nat × Nat)) := t.ctrlAt t.conds
+
+/-- The run's outcome when the releases go on until `runText`'s ten phases are spent. -/
+def spent : String := "MojoProof.Sem.Fault.unsupported \"out of phases\""
+
+/-! The threads below 16 at the first call and the others at the second, of one call site in a
+loop with no condition (`tripLoop`, and in a callee, `midTrip`): refused at the release; under the
+mutant's comparison they are released together (the mutant's `sameAt` is true). -/
+
+#guard refused barW (outcome (runText (tripLoop lo16 barSite barDecl) 32 one 1))
+#guard refused barW (outcome (runText (tripLoop lo16 barSite barDecl) 48 one 1))
+#guard refused mmaW (outcome (runText (tripLoop lo16 mmaSite mmaDecl) 32 one 1))
+#guard refused mmaW (outcome (runText (tripLoop lo16 mmaSite mmaDecl) 64 one 1))
+#guard refused barW (outcome (runText (midTrip lo16 barSite barDecl) 32 one 1))
+#guard refused barW (outcome (runText (midTrip lo16 barSite barDecl) 48 one 1))
+#guard refused mmaW (outcome (runText (midTrip lo16 mmaSite mmaDecl) 32 one 1))
+#guard refused mmaW (outcome (runText (midTrip lo16 mmaSite mmaDecl) 64 one 1))
+#guard sameAt oldKey (tripLoop lo16 barSite barDecl) 32 32
+#guard sameAt oldKey (tripLoop lo16 barSite barDecl) 48 48
+#guard sameAt oldKey (midTrip lo16 barSite barDecl) 32 32
+#guard sameAt oldKey (midTrip lo16 barSite barDecl) 48 48
+#guard sameAt oldKey (tripLoop lo16 mmaSite mmaDecl) 64 32
+#guard sameAt oldKey (midTrip lo16 mmaSite mmaDecl) 64 32
+#guard !sameAt Thread.decisions (tripLoop lo16 barSite barDecl) 32 32
+#guard !sameAt Thread.decisions (midTrip lo16 barSite barDecl) 48 48
+
+/-! The controls: every thread at the site at every trip (`lo1024`), the loop with no condition
+(released at each trip, until the phases are spent) and with an exit (released, the kernel ends);
+`@help` from two positions of one block, every thread taking the site at both calls; and the
+loop with an exit with the split helper, refused by the decision of the caller's branch, with the
+mutant's comparison too. -/
+
+#guard outcome (runText (tripLoop lo1024 barSite barDecl) 32 one 1) == spent
+#guard outcome (runText (tripLoop lo1024 barSite barDecl) 48 one 1) == spent
+#guard outcome (runText (tripLoop lo1024 mmaSite mmaDecl) 32 one 1) == spent
+#guard outcome (runText (tripLoop lo1024 mmaSite mmaDecl) 64 one 1) == spent
+#guard outcome (runText (midTrip lo1024 barSite barDecl) 32 one 1) == spent
+#guard outcome (runText (midTrip lo1024 barSite barDecl) 48 one 1) == spent
+#guard outcome (runText (tripLoop2 lo1024 barSite barDecl) 32 one 1) == "ok [(some 7)]"
+#guard outcome (runText (tripLoop2 lo1024 barSite barDecl) 48 one 1) == "ok [(some 7)]"
+#guard outcome (runText (tripLoop2 lo1024 mmaSite mmaDecl) 32 one 1) == "ok [(some 7)]"
+#guard outcome (runText (tripLoop2 lo1024 mmaSite mmaDecl) 64 one 1) == "ok [(some 7)]"
+#guard outcome (runText (twoPos lo1024 barSite barDecl) 32 one 1) == "ok [(some 7)]"
+#guard outcome (runText (twoPos lo1024 barSite barDecl) 48 one 1) == "ok [(some 7)]"
+#guard outcome (runText (twoPos lo1024 mmaSite mmaDecl) 32 one 1) == "ok [(some 7)]"
+#guard outcome (runText (twoPos lo1024 mmaSite mmaDecl) 64 one 1) == "ok [(some 7)]"
+#guard sameAt Thread.decisions (tripLoop lo1024 barSite barDecl) 32 32
+#guard sameAt Thread.decisions (tripLoop lo1024 barSite barDecl) 48 48
+#guard refused barW (outcome (runText (tripLoop2 lo16 barSite barDecl) 32 one 1))
+#guard refused barW (outcome (runText (tripLoop2 lo16 barSite barDecl) 48 one 1))
+#guard refused mmaW (outcome (runText (tripLoop2 lo16 mmaSite mmaDecl) 32 one 1))
+#guard refused mmaW (outcome (runText (tripLoop2 lo16 mmaSite mmaDecl) 64 one 1))
+#guard !sameAt oldKey (tripLoop2 lo16 barSite barDecl) 32 32
+#guard !sameAt oldKey (tripLoop2 lo16 barSite barDecl) 48 48
+
+/-! The control of `topInf`'s four refusals, on its graph at their sizes: with `lo1024` every
+thread reaches the site at every iteration. Each run is released at each iteration until the
+phases are spent (`spent`, `Grid.run`'s outcome when its ten phases end with threads left; a
+refusal at the release would be `Fault.unsupported` with `barW` or `mmaW`), and before the first
+release the threads of the barrier's block, and the first warp for `mma`, wait at one
+instruction with one value of `Thread.decisions` (`sameAt`). -/
+
+#guard outcome (runText (topInf lo1024 barSite barDecl) 32 one 1) == spent
+#guard outcome (runText (topInf lo1024 barSite barDecl) 48 one 1) == spent
+#guard outcome (runText (topInf lo1024 mmaSite mmaDecl) 32 one 1) == spent
+#guard outcome (runText (topInf lo1024 mmaSite mmaDecl) 64 one 1) == spent
+#guard sameAt Thread.decisions (topInf lo1024 barSite barDecl) 32 32
+#guard sameAt Thread.decisions (topInf lo1024 barSite barDecl) 48 48
+#guard sameAt Thread.decisions (topInf lo1024 mmaSite mmaDecl) 32 32
+#guard sameAt Thread.decisions (topInf lo1024 mmaSite mmaDecl) 64 32
 
 
 /-! ### Cycles that contain the site -/
@@ -380,12 +608,9 @@ header's, and its inner loop none. -/
 #guard condsOf (strided barSite barDecl) "site" == some []
 #guard condsOf (tiles barSite barDecl) "after" == some ["tile"]
 /-! At the conditions: in `reenter`, `b`'s own branch and `a`'s, a control dependence of `b` in
-the first round's cut graph only; in the cycle `{h, b}` with two entries, both its blocks that
-decide, `h` and `b`, and the entry block's branch, a control dependence of `b` once the cycle is
-cut. -/
+the first round's cut graph only. -/
 
 #guard condsOf (splitRe barSite barDecl) "b" == some ["b", "a"]
-#guard condsOf (spin2 splitSp barSite barDecl) "b" == some ["b", "h", "entry"]
 
 /-! At the release: threads that spin a different number of times before the site are refused,
 for the barrier and for `mma` (half of a warp's lanes spin once more), with and without the latch,
@@ -415,30 +640,188 @@ before the site and the tiles loop are released, the barrier and `mma`, at two s
 #guard outcome (runText (tiles mmaSite mmaDecl) 32 one 1) == "ok [(some 7)]"
 #guard outcome (runText (tiles mmaSite mmaDecl) 64 one 1) == "ok [(some 7)]"
 /-! At the release: threads that reach the site the second time, some at the next iteration of
-the outer cycle and the others at the next of the inner one (`splitRe`), and threads that spin a
-different number of times in the cycle with two entries, are refused, for the barrier and for
-`mma` (half of a warp's lanes on each side), at two sizes each. -/
+the outer cycle and the others at the next of the inner one (`splitRe`), are refused, for the
+barrier and for `mma` (half of a warp's lanes on each side), at two sizes each. -/
 
 #guard refused barW (outcome (runText (splitRe barSite barDecl) 32 one 1))
 #guard refused barW (outcome (runText (splitRe barSite barDecl) 48 one 1))
 #guard refused mmaW (outcome (runText (splitRe mmaSite mmaDecl) 32 one 1))
 #guard refused mmaW (outcome (runText (splitRe mmaSite mmaDecl) 64 one 1))
-#guard refused barW (outcome (runText (spin2 splitSp barSite barDecl) 32 one 1))
-#guard refused barW (outcome (runText (spin2 splitSp barSite barDecl) 48 one 1))
-#guard refused mmaW (outcome (runText (spin2 splitSp mmaSite mmaDecl) 32 one 1))
-#guard refused mmaW (outcome (runText (spin2 splitSp mmaSite mmaDecl) 64 one 1))
-/-! At the release: the same two kernels with every thread taking the same path (`evenRe`, and
-the cycle with two entries with every thread spinning `ntid / 32` times) are released, the barrier
-and `mma`, at two sizes each. -/
+/-! At the release: the same kernel with every thread taking the same path (`evenRe`) is
+released, the barrier and `mma`, at two sizes each. -/
 
 #guard outcome (runText (evenRe barSite barDecl) 32 one 1) == "ok [(some 7)]"
 #guard outcome (runText (evenRe barSite barDecl) 48 one 1) == "ok [(some 7)]"
 #guard outcome (runText (evenRe mmaSite mmaDecl) 32 one 1) == "ok [(some 7)]"
 #guard outcome (runText (evenRe mmaSite mmaDecl) 64 one 1) == "ok [(some 7)]"
-#guard outcome (runText (spin2 evenSp barSite barDecl) 32 one 1) == "ok [(some 7)]"
-#guard outcome (runText (spin2 evenSp barSite barDecl) 48 one 1) == "ok [(some 7)]"
-#guard outcome (runText (spin2 evenSp mmaSite mmaDecl) 32 one 1) == "ok [(some 7)]"
-#guard outcome (runText (spin2 evenSp mmaSite mmaDecl) 64 one 1) == "ok [(some 7)]"
+
+/-! ### Cycles with several entries -/
+
+/-- The words of the refusal of the collective `what` ("aligned barrier" or "mma") at block `blk`
+of `@k`, in a cycle with several entries. -/
+def irrW (what blk : String) : String :=
+  s!"{what} in a cycle with several entries (function @k, block %{blk})"
+
+/-- Outcome `o` is the barrier's refusal at block `blk` of `@k`, in a cycle with several
+entries. -/
+def barI (blk o : String) : Bool := refused (irrW "aligned barrier" blk) o
+
+/-- Outcome `o` is the `mma`'s refusal at block `blk` of `@k`, in a cycle with several entries. -/
+def mmaI (blk o : String) : Bool := refused (irrW "mma" blk) o
+
+/-- A cycle `{A, C, B}` with three entries, `A` and `C` from `E` and `B` from the entry block:
+`entry: if tid < 1024 then E else B`, `E: if tid < 16 then A else C`, `A: br C`, `C: br B`, and
+block `B` holds the collective's call `site` (declaration `decls`) and branches to the end when
+`tid < 1024` and back to `A` otherwise. Every thread of these blocks goes to `E`; the threads below
+16 reach `B` through `A` and `C`, the others through `C` only, once each. -/
+def twoPaths (site decls : String) : String :=
+  "define ptx_kernel void @k(ptr addrspace(1) %0) #0 {\n\
+  entry:\n\
+    %t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
+    %c = icmp ult i32 %t, 1024\n\
+    br i1 %c, label %E, label %B\n\
+  E:\n\
+    %p = icmp ult i32 %t, 16\n\
+    br i1 %p, label %A, label %C\n\
+  A:\n\
+    br label %C\n\
+  C:\n\
+    br label %B\n\
+  B:\n" ++ site ++
+  "    %done = icmp ult i32 %t, 1024\n\
+    br i1 %done, label %exit, label %A\n\
+  exit:\n" ++ store0 ++ tail decls
+
+/-- A cycle `{A, I, B}` with two entries, `A` and `B`, around an inner loop: `entry: if tid < 1024
+then A else B`, `A: br I`, `I` (once for even threads, twice for odd ones) `if again then I else
+B`, and block `B` holds the collective's call `site` (declaration `decls`) and branches to the end
+when `tid < 1024` and back to `A` otherwise. -/
+def innerTwo (site decls : String) : String :=
+  "define ptx_kernel void @k(ptr addrspace(1) %0) #0 {\n\
+  entry:\n\
+    %t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
+    %odd = and i32 %t, 1\n\
+    %lim = add i32 %odd, 1\n\
+    %c = icmp ult i32 %t, 1024\n\
+    br i1 %c, label %A, label %B\n\
+  A:\n\
+    br label %I\n\
+  I:\n\
+    %k = phi i32 [ 0, %A ], [ %k1, %I ]\n\
+    %k1 = add i32 %k, 1\n\
+    %ci = icmp ult i32 %k1, %lim\n\
+    br i1 %ci, label %I, label %B\n\
+  B:\n" ++ site ++
+  "    %done = icmp ult i32 %t, 1024\n\
+    br i1 %done, label %exit, label %A\n\
+  exit:\n" ++ store0 ++ tail decls
+
+/-- One pass through a cycle `{h, b}` with two entries, every thread on the same path:
+`entry: if tid < 1024 then h else b`, `h: br b`, and block `b` holds the collective's call `site`
+(declaration `decls`) and branches to the end when `tid < 1024` and back to `h` otherwise; every
+thread of these blocks goes `entry`, `h`, `b`, end. -/
+def pass2 (site decls : String) : String :=
+  "define ptx_kernel void @k(ptr addrspace(1) %0) #0 {\n\
+  entry:\n\
+    %t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
+    %c = icmp ult i32 %t, 1024\n\
+    br i1 %c, label %h, label %b\n\
+  h:\n\
+    br label %b\n\
+  b:\n" ++ site ++
+  "    %done = icmp ult i32 %t, 1024\n\
+    br i1 %done, label %exit, label %h\n\
+  exit:\n" ++ store0 ++ tail decls
+
+/-- `pass2` with the barrier in `@f`, called from block `b`. -/
+def pass2Call : String :=
+  "define void @f() #0 {\n" ++ barSite ++ "  ret void\n}\n" ++
+  pass2 "    call void @f()\n" barDecl
+
+/-! At the conditions: in each of these cycles with several entries, the site's block's own
+branch and the entry block's, a control dependence of the site's block once the cycle is cut; no
+other block of the cycle is added (`h` of `spin2`, `I` of `innerTwo`), nor `E` of `twoPaths`,
+outside the cycle, whose decision sends the threads to two of its entries. -/
+
+#guard condsOf (spin2 splitSp barSite barDecl) "b" == some ["b", "entry"]
+#guard condsOf (twoPaths barSite barDecl) "B" == some ["B", "entry"]
+#guard condsOf (innerTwo barSite barDecl) "B" == some ["B", "entry"]
+#guard condsOf (pass2 barSite barDecl) "b" == some ["b", "entry"]
+
+/-! At the release: in a cycle with several entries the barrier and `mma` are refused whatever the
+decisions, the fault naming the function and the block: threads that spin a different number of
+times (`spin2` with `splitSp`), threads that reach the site once each through different entries
+(`twoPaths`), threads that run an inner loop a different number of times (`innerTwo`), and paths
+every thread takes alike (`spin2` with `evenSp`, `pass2`), at two sizes each; with the barrier in
+a callee called from the cycle's block, the caller's function and block are named
+(`pass2Call`). -/
+
+#guard barI "b" (outcome (runText (spin2 splitSp barSite barDecl) 32 one 1))
+#guard barI "b" (outcome (runText (spin2 splitSp barSite barDecl) 48 one 1))
+#guard mmaI "b" (outcome (runText (spin2 splitSp mmaSite mmaDecl) 32 one 1))
+#guard mmaI "b" (outcome (runText (spin2 splitSp mmaSite mmaDecl) 64 one 1))
+#guard barI "b" (outcome (runText (spin2 evenSp barSite barDecl) 32 one 1))
+#guard barI "b" (outcome (runText (spin2 evenSp barSite barDecl) 48 one 1))
+#guard mmaI "b" (outcome (runText (spin2 evenSp mmaSite mmaDecl) 32 one 1))
+#guard mmaI "b" (outcome (runText (spin2 evenSp mmaSite mmaDecl) 64 one 1))
+#guard barI "B" (outcome (runText (twoPaths barSite barDecl) 32 one 1))
+#guard barI "B" (outcome (runText (twoPaths barSite barDecl) 48 one 1))
+#guard mmaI "B" (outcome (runText (twoPaths mmaSite mmaDecl) 32 one 1))
+#guard mmaI "B" (outcome (runText (twoPaths mmaSite mmaDecl) 64 one 1))
+#guard barI "B" (outcome (runText (innerTwo barSite barDecl) 32 one 1))
+#guard barI "B" (outcome (runText (innerTwo barSite barDecl) 48 one 1))
+#guard mmaI "B" (outcome (runText (innerTwo mmaSite mmaDecl) 32 one 1))
+#guard mmaI "B" (outcome (runText (innerTwo mmaSite mmaDecl) 64 one 1))
+#guard barI "b" (outcome (runText (pass2 barSite barDecl) 32 one 1))
+#guard barI "b" (outcome (runText (pass2 barSite barDecl) 48 one 1))
+#guard mmaI "b" (outcome (runText (pass2 mmaSite mmaDecl) 32 one 1))
+#guard mmaI "b" (outcome (runText (pass2 mmaSite mmaDecl) 64 one 1))
+#guard barI "b" (outcome (runText pass2Call 32 one 1))
+#guard barI "b" (outcome (runText pass2Call 48 one 1))
+
+/-! ### A second entry from a block the entry block does not reach -/
+
+/-- A cycle `{H, B}` entered at `H` from the entry block and at `B` from a block `dead`:
+`H: br B`, block `B` holds the collective's call `site` (declaration `decls`) and branches to the
+end at its second visit and back to `H` otherwise, `dead: br B`. Without `reach` no block branches
+to `dead`, which the entry block does not reach; with `reach` the entry block branches to `dead`
+when `tid >= 1024`, which no thread of these blocks does. Every thread of these blocks goes
+`entry`, `H`, `B`, `H`, `B`, end. -/
+def deadIn (site decls : String) (reach : Bool) : String :=
+  "define ptx_kernel void @k(ptr addrspace(1) %0) #0 {\n\
+  entry:\n\
+    %t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n" ++
+  (if reach then "    %c = icmp ult i32 %t, 1024\n    br i1 %c, label %H, label %dead\n"
+    else "    br label %H\n") ++
+  "  H:\n\
+    %i = phi i32 [ 0, %entry ], [ %j, %B ]\n\
+    %i1 = add i32 %i, 1\n\
+    br label %B\n\
+  dead:\n\
+    br label %B\n\
+  B:\n\
+    %j = phi i32 [ %i1, %H ], [ 2, %dead ]\n" ++ site ++
+  "    %d = icmp eq i32 %j, 2\n\
+    br i1 %d, label %exit, label %H\n\
+  exit:\n" ++ store0 ++ tail decls
+
+/-! At the conditions: a block the entry block does not reach is no condition and no entry (the
+reachable graph, `ctrlScan`), so the conditions of `B` are its own branch, as in the cycle
+without `dead`; with `dead` reachable, `B` is a second entry and the entry block's branch is a
+condition of `B` once the cycle is cut. At the release: the barrier and `mma` at `B` are released
+when the entry block does not reach `dead`, the stored word checked, and refused, the fault naming
+the function and the block, when it does, at two sizes each. -/
+
+#guard condsOf (deadIn barSite barDecl false) "B" == some ["B"]
+#guard condsOf (deadIn barSite barDecl true) "B" == some ["B", "entry"]
+#guard outcome (runText (deadIn barSite barDecl false) 32 one 1) == "ok [(some 7)]"
+#guard outcome (runText (deadIn barSite barDecl false) 48 one 1) == "ok [(some 7)]"
+#guard outcome (runText (deadIn mmaSite mmaDecl false) 32 one 1) == "ok [(some 7)]"
+#guard outcome (runText (deadIn mmaSite mmaDecl false) 64 one 1) == "ok [(some 7)]"
+#guard barI "B" (outcome (runText (deadIn barSite barDecl true) 32 one 1))
+#guard barI "B" (outcome (runText (deadIn barSite barDecl true) 48 one 1))
+#guard mmaI "B" (outcome (runText (deadIn mmaSite mmaDecl true) 32 one 1))
+#guard mmaI "B" (outcome (runText (deadIn mmaSite mmaDecl true) 64 one 1))
 
 /-! ### Branches on an undefined condition -/
 

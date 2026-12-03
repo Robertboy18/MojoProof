@@ -815,11 +815,14 @@ theorem Grid.fire_frame {L : Launch} {c : Nat → Ctx} {g g' : Grid} {n : Nat}
                   split
                   · rename_i hc
                     split
-                    · rename_i hd
-                      intro
-                      exact ⟨t', x', fn', hp', hc.1, hc.2, hd⟩
                     · intro h
                       cases h
+                    · split
+                      · rename_i hd
+                        intro
+                        exact ⟨t', x', fn', hp', hc.1, hc.2, hd⟩
+                      · intro h
+                        cases h
                   · intro h
                     cases h
                 · intro h

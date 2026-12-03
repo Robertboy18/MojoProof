@@ -100,7 +100,7 @@ theorem startZ :
 /-- Thread `k`'s frame at the start. -/
 def frZ (k : Nat) : Frame :=
   ((Grid.thread gZ k).frames.head?).getD
-    ⟨naive.fn_0, 0, 0, fun _ => none, fun _ => none, [], none, [], []⟩
+    ⟨naive.fn_0, 0, 0, fun _ => none, fun _ => none, [], none, [], [], []⟩
 
 /-- `launch2 1 1 2 2` is valid (`launch2_valid`): every side is 1 or 2, and a block has 4
 threads. For this one launch. -/

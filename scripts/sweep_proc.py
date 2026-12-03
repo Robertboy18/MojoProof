@@ -1,16 +1,20 @@
 """A compile's target, command, process and log (scripts/safe_sweep.py, which imports every name
 of this module, its steps and its self-test reading them there): the target a source path is
 compiled for and the retry a log asks for (`ARCH_RULES`, `arch_of`, `retry_arch`, `amd_only`), the
-box's load (`box`), the compile's command line (`compile_cmd`), and its child process: run in a
-session of its own under a SIGTERM the step records, not handles (`Stop`, `SIGTERMS`, `stopped`,
-`take_term`, `session`, `end_session`, `run_compile`). The docstring of safe_sweep.py says how
-the compile step uses them."""
+box's load (`box`), the compile's command line (`compile_cmd`), and its child process: run in
+its environment (`compile_env`, sweep_deps.py) in a session of its own under a SIGTERM the step
+records, not handles (`Stop`, `SIGTERMS`, `stopped`, `take_term`, `session`, `end_session`,
+`run_compile`). The docstring of safe_sweep.py says how the compile step uses them."""
 import os
 import pathlib
 import re
 import signal
 import subprocess
+import sys
 import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from sweep_deps import compile_env  # noqa: E402
 
 
 ARCH_RULES = [
@@ -183,9 +187,10 @@ def end_session(p: subprocess.Popen) -> None:
 
 
 def run_compile(cmd: list[str], timeout: float) -> tuple[int | None, str]:
-    """Runs one compile's command line in a session of its own and returns (its exit, its standard
-    output then its standard error); the exit is None when it was still running after `timeout`
-    seconds (the budget's end). On every return, and on an exception, it ends the child's
+    """Runs one compile's command line in a session of its own, in the compile's environment
+    (`compile_env`, sweep_deps.py: no `PYTHON` variable but two), and returns (its exit, its
+    standard output then its standard error); the exit is None when it was still running after
+    `timeout` seconds (the budget's end). On every return, and on an exception, it ends the child's
     session (`end_session`), so a process the child left behind, holding no pipe, does not
     outlive it. A SIGTERM recorded before the start starts nothing (`stopped`); one recorded
     from the start on is seen within a second of waiting, when the child and its session are
@@ -194,7 +199,7 @@ def run_compile(cmd: list[str], timeout: float) -> tuple[int | None, str]:
     before it commits a file's rows)."""
     stopped()
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                         start_new_session=True)
+                         start_new_session=True, env=compile_env())
     end = time.time() + max(timeout, 0.1)
     out = err = None
     try:

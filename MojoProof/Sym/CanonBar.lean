@@ -128,36 +128,39 @@ theorem foldl_set_congr (s : Nat → Status) {ns ns' : List Nat} (h : ∀ j, j �
 every thread `n` of block `b` (`n / volume L.block = b`) is at `s n`, a wait from thread `u n` at
 a barrier call with argument `x n` and callee `d n`; every `x n` is one number `bar < 16`; and
 every `u n` is at the instruction the block's first thread is at, with its decisions
-(`Thread.decisions`). These are `Grid.fire`'s checks (`Grid.fire_barrier`), so the resumes and the
-event are the semantics'. -/
+(`Thread.decisions`), and in no cycle with several entries at any frame (`Thread.irreducibleAt`).
+These are `Grid.fire`'s checks (`Grid.fire_barrier`), so the resumes and the event are the
+semantics'. -/
 def BlockBar (L : Launch) (b : Nat) (s : Nat → Status) (u : Nat → Thread) : Prop :=
   ∃ (x : Nat → Val) (d : Nat → Func) (bar : Nat), bar < 16 ∧
     ∀ n, n / volume L.block = b → s n = .wait (u n) .barrier [x n] (d n) ∧
       (x n).word? = some bar ∧ (u n).at = (u (b * volume L.block)).at ∧
-      (u n).decisions = (u (b * volume L.block)).decisions
+      (u n).decisions = (u (b * volume L.block)).decisions ∧ (u n).irreducibleAt = none
 
 /-- **A block's barrier from its threads' waits**: for every launch `L` with blocks of
 `volume L.block > 0` threads, block `b`, number `bar < 16`, instruction `a`, decisions `D` and
 statuses `s`: if every thread `n` of block `b` is at `s n`, a wait from some thread at `a` with
-the decisions `D` (`Thread.decisions`) at a barrier call with one argument, whose number is `bar`,
-then the barrier's checks hold (`BlockBar`) at the threads the waits are from. -/
+the decisions `D` (`Thread.decisions`) and in no cycle with several entries at any frame
+(`Thread.irreducibleAt`), at a barrier call with one argument, whose number is `bar`, then the
+barrier's checks hold (`BlockBar`) at the threads the waits are from. -/
 theorem BlockBar.of_waits {L : Launch} {b bar : Nat} {s : Nat → Status}
-    {a : Option (String × Nat × Nat)} {D : List (String × Nat × Nat × List (Nat × Nat))}
+    {a : Option (String × Nat × Nat)} {D : List (String × Nat × Nat × List (Nat × Nat)) × List Nat}
     (hs : 0 < volume L.block) (hbar : bar < 16)
     (h : ∀ n, n / volume L.block = b → ∃ u x d, s n = .wait u .barrier [x] d ∧
-      x.word? = some bar ∧ u.at = a ∧ u.decisions = D) : ∃ u, BlockBar L b s u := by
+      x.word? = some bar ∧ u.at = a ∧ u.decisions = D ∧ u.irreducibleAt = none) :
+    ∃ u, BlockBar L b s u := by
   have hb : b * volume L.block / volume L.block = b := Nat.mul_div_cancel _ hs
   obtain ⟨u₀, x₀, d₀, -⟩ := h _ hb
   have : ∀ n, ∃ u x d, n / volume L.block = b → s n = .wait u .barrier [x] d ∧
-      x.word? = some bar ∧ u.at = a ∧ u.decisions = D := fun n =>
+      x.word? = some bar ∧ u.at = a ∧ u.decisions = D ∧ u.irreducibleAt = none := fun n =>
     if hn : n / volume L.block = b then
       let ⟨u, x, d, e⟩ := h n hn
       ⟨u, x, d, fun _ => e⟩
     else ⟨u₀, x₀, d₀, fun h => absurd h hn⟩
   choose u x d hu using this
   refine ⟨u, x, d, bar, hbar, fun n hn => ?_⟩
-  obtain ⟨e, hx, ha, hd⟩ := hu n hn
-  exact ⟨e, hx, ha.trans (hu _ hb).2.2.1.symm, hd.trans (hu _ hb).2.2.2.symm⟩
+  obtain ⟨e, hx, ha, hd, hi⟩ := hu n hn
+  exact ⟨e, hx, ha.trans (hu _ hb).2.2.1.symm, hd.trans (hu _ hb).2.2.2.1.symm, hi⟩
 
 /-- **A block's barrier fires**: for every launch `L` with blocks of `volume L.block > 0`
 threads, contexts `c`, block `b`, statuses `s` and threads `u` with `BlockBar L b s u`, and grid
@@ -174,9 +177,9 @@ theorem BlockBar.fire {L : Launch} {c : Nat → Ctx} {b : Nat} {s : Nat → Stat
     (mem_block hs).1 (List.mem_map_of_mem (List.mem_range.2 hk))
   exact ⟨b * volume L.block, .inr (Grid.fire_barrier (c := c) (u := u) (x := x) (d := d) hs hbar
     fun k hk => by
-      obtain ⟨e, hx, hat, hdc⟩ := hw _ (hb k hk)
+      obtain ⟨e, hx, hat, hdc, hir⟩ := hw _ (hb k hk)
       rw [hg _ (hb k hk), e]
-      exact ⟨rfl, hx, hat, hdc⟩)⟩
+      exact ⟨rfl, hx, hat, hdc, hir⟩)⟩
 
 /-- **A warp's shuffle fires**: for every launch `L` with blocks of `volume L.block > 0` threads,
 contexts `c`, warp's first thread `k`, lane-indexed statuses `s`, memory `m`, threads `u` and

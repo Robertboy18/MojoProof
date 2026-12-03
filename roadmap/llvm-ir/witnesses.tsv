@@ -45,6 +45,9 @@ MojoProofTest.NaiveWalk.naiveW.apart	MojoProofTest.NaiveWalk.naiveW.obs	apart	Mo
 MojoProofTest.NaiveWalk.naiveW.safe_at	-	-	-	-	-
 MojoProofTest.NaiveWalk2.naiveW2.apart	MojoProofTest.NaiveWalk2.naiveW2.obs	apart	MojoProofTest.SymPhi.naive.prog	MojoProofTest.SymPhi.naive.fn_0	matmul_kernel_naive_float32_float32_float32_True_16_16826c8c
 MojoProofTest.NaiveWalk2.naiveW2.safe_at	-	-	-	-	-
+MojoProofTest.Nightly.naiveOff_of_sound	-	-	-	-	-
+MojoProofTest.Nightly.naiveRun.sound_inv	-	-	-	-	-
+MojoProofTest.Nightly.naiveRun.sound_mat	-	-	-	-	-
 MojoProofTest.SafeVadd.vadd_safe	-	-	-	-	-
 MojoProofTest.SafeVadd.vadd_safe23	-	-	-	-	-
 MojoProofTest.SkelVadd.correct_one	-	-	-	-	-

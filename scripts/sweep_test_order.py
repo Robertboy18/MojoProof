@@ -74,6 +74,30 @@ def part_launches(env: dict) -> dict:
           ([t for _, _, t in file_launches(fa)], sorted(gf.out(('fa.mojo', 'f'))[1]),
            dict(gf.unfollowed)),
           ([None, None, 'T.run'], [('fa.mojo', 'T.run')], {'formal': 2}))
+    # an alias's value read only when it is a whole name (`alias_at`): a conditional, the
+    # conditional of a parenthesized name and a parenthesized name (parentheses are not read)
+    # bind the alias with an unread value, so a call through it is `alias` (unresolved) and a
+    # launch through it is not followed (`unread`), never a definite edge to `a.launch`; the
+    # controls: the whole name, its parameter list and a member after one
+    sides = ['a.launch if flag else b.launch', '(a.launch) if flag else b.launch', '(a.launch)',
+             'a.launch', 'a.launch[1]', 'a.S[1].launch']
+    two = 'def launch():\n    pass\n\nstruct S:\n    def launch(self):\n        pass\n'
+    got = []
+    for side in sides:
+        top = f'import a\nimport b\ncomptime flag = True\ncomptime choose = {side}\n\n'
+        ga = Graph(pathlib.Path('/nonexistent'), files={
+            'a.mojo': two, 'b.mojo': two, 'c.mojo': top + 'def run():\n    choose()\n',
+            'd.mojo': top + 'def run(ctx):\n    ctx.enqueue_function[choose](x)\n'})
+        got.append((alias_at(top.split('\n'), 3)[1], sorted(ga.out(('c.mojo', 'run'))[0]),
+                    sorted(ga.out(('d.mojo', 'run'))[1]), ga.unresolved['alias'],
+                    ga.unfollowed['unread']))
+    check('alias_at and the graph: an alias of a conditional, of a parenthesized name\'s '
+          'conditional and of a parenthesized name bound with an unread value (no edge; the call '
+          '`alias`, the launch `unread`); the controls, a whole name, with a parameter list, and a '
+          'member after one',
+          got, [(None, [], [], 1, 1)] * 3 + [('a.launch', [('a.mojo', 'launch')],
+                                                [('a.mojo', 'launch')], 0, 0)] * 2 +
+          [('a.S.launch', [('a.mojo', 'S.launch')], [('a.mojo', 'S.launch')], 0, 0)])
     check('order: a file\'s own kernel not a launch by name; an alias\'s target',
           {r[0]: r[2] for r in order({'own.mojo': own, 'alias.mojo': alias}, names)},
           {'own.mojo': [], 'alias.mojo': ['gemv_kernel']})
@@ -138,15 +162,15 @@ def part_graph(env: dict) -> dict:
     ufns = {(kl + 'kern.mojo', 'k_' + w) for w in ('one', 'two', 'three', 'four', 'five')}
     g = Graph(pathlib.Path('/nonexistent'), files=tree)
     # (a launch reached only through a call two or more overloads bind is marked `?`: the call
-    # may be of the other one, a may-edge, `Graph.must_reaches`)
+    # may be of the other one, a may-edge, `Graph.walk`)
     check('reached: one deep, two deep, a cycle; two overloads that bind the call, each, `?`; not '
           'its own', reached(g, 'max/kernels/test/gpu/a/t1.mojo', ufns),
-          [f'k_four@{kl}kern.mojo?<{kl}wrap.mojo:over',
-           f'k_one@{kl}kern.mojo<{kl}wrap.mojo:run_one',
-           f'k_three@{kl}kern.mojo<{kl}wrap.mojo:ping',
-           f'k_two@{kl}kern.mojo<{kl}wrap.mojo:run_two'])
+          [f'k_four@{kl}kern.mojo?<{kl}wrap.mojo:over:20',
+           f'k_one@{kl}kern.mojo<{kl}wrap.mojo:run_one:4',
+           f'k_three@{kl}kern.mojo<{kl}wrap.mojo:ping:12',
+           f'k_two@{kl}kern.mojo<{kl}wrap.mojo:run_two:7>{kl}deep.mojo'])
     check('reached: a module beside the test', reached(g, 'max/kernels/test/gpu/a/t2.mojo', ufns),
-          [f'k_one@{kl}kern.mojo<max/kernels/test/gpu/a/helper.mojo:go'])
+          [f'k_one@{kl}kern.mojo<max/kernels/test/gpu/a/helper.mojo:go:3>{kl}wrap.mojo'])
     check('graph: unresolved calls by kind; the calls followed to two or more overloads',
           (dict(g.unresolved), g.alike), ({'outside': 1, 'method': 1}, 1))
     # a wrapper whose launch's name is on the line after its `enqueue_function[` (reached from
@@ -171,8 +195,8 @@ def part_graph(env: dict) -> dict:
     g = Graph(pathlib.Path('/nonexistent'), files=tree)
     check('reached: a launch over two lines, shadowed names, the control',
           [reached(g, f'max/kernels/test/gpu/b/{t}.mojo', ufns) for t in ('t3', 't4', 't5')],
-          [[f'k_two@{kl}kern.mojo<{kl}wrap2.mojo:run_split'], [],
-           [f'k_one@{kl}kern.mojo<{kl}wrap2.mojo:plain']])
+          [[f'k_two@{kl}kern.mojo<{kl}wrap2.mojo:run_split:4'], [],
+           [f'k_one@{kl}kern.mojo<{kl}wrap2.mojo:plain:19>{kl}wrap.mojo']])
     check('graph: the calls of bound names', dict(g.unresolved), {'local': 2})
     # a `comptime for` target that shadows the imported wrapper `run_one`, and a nested
     # function's parameter that shadows it inside the nested function: calls of no node (t6
@@ -196,8 +220,8 @@ def part_graph(env: dict) -> dict:
     g = Graph(pathlib.Path('/nonexistent'), files=tree)
     check('reached: a comptime for target, a nested function\'s parameter and local',
           [reached(g, f'max/kernels/test/gpu/b/{t}.mojo', ufns) for t in ('t6', 't7', 't8')],
-          [[], [f'k_one@{kl}kern.mojo<{kl}wrap3.mojo:nested_param'],
-           [f'k_one@{kl}kern.mojo<{kl}wrap3.mojo:nested_local']])
+          [[], [f'k_one@{kl}kern.mojo<{kl}wrap3.mojo:nested_param:12>{kl}wrap.mojo'],
+           [f'k_one@{kl}kern.mojo<{kl}wrap3.mojo:nested_local:17>{kl}wrap.mojo']])
     # an alias's owning scope: an outer alias, then a nested function's alias of that name, then
     # the outer launch resolves to the outer alias (t9); a file-level alias, then another
     # function's local alias of that name, then a launch resolves to the file-level one (t12);
@@ -229,8 +253,8 @@ def part_graph(env: dict) -> dict:
     check('reached: an alias in its owning scope, not an exited nested function\'s or another '
           'function\'s', [reached(g, f'max/kernels/test/gpu/b/{t}.mojo', ufns)
                            for t in ('t9', 't10', 't11', 't12', 't13')],
-          [[f'{k}@{kl}kern.mojo<{kl}wrap4.mojo:{f}'] for k, f in
-           zip(('k_one', 'k_two', 'k_three', 'k_four'), fours)]
+          [[f'{k}@{kl}kern.mojo<{kl}wrap4.mojo:{f}:{n}'] for k, f, n in
+           zip(('k_one', 'k_two', 'k_three', 'k_four'), fours, (9, 16, 23, 29))]
           + [[f'k_one@{kl}kern.mojo<-', f'k_two@{kl}kern.mojo<-']])
     check('file_defs: a signature\'s last line at its def\'s indent',
           file_defs(tree['max/kernels/test/gpu/b/t13.mojo']),
@@ -268,7 +292,8 @@ def part_graph(env: dict) -> dict:
           (['/k_nest', '/k_nest2', '/mid/k_deep', None, None, None], ({(w5, 'deeper/mid')}, set()),
            (set(), {(w5, 'deeper/mid/k_deep')}),
            sorted(f'{k}@{w5}<{w5}:{f}' for k, f in
-                  (('k_deep', 'deeper'), ('k_nest', 'by_name'), ('k_nest2', 'by_alias')))))
+                  (('k_deep', 'deeper:12'), ('k_nest', 'by_name:1'),
+                   ('k_nest2', 'by_alias:6')))))
     # a nested function's body is its own node's, reached only through a call or a launch of it:
     # the launch in `mid` of `deeper` with no call of `mid` is not reached (`deeper/mid/k_deep`);
     # the control, a nested function called from its sibling, is (`sibling/a/k_deep`)
@@ -286,7 +311,8 @@ def part_graph(env: dict) -> dict:
           'never called; a sibling\'s call, `sibling/a`)',
           ([n for n, _ in g.reaches('max/kernels/test/gpu/b/t29.mojo')],
            reached(g, 'max/kernels/test/gpu/b/t29.mojo', {(w6, 'k_deep')})),
-          ([(w6, 'sibling/a/k_deep')], [f'k_deep@{w6}<{w6}:sibling']))
+          ([(w6, 'sibling/a/k_deep')],
+           [f'k_deep@{w6}<{w6}:sibling:7']))
     # a nested function named where it is not called, passed as a value (`ctx.execution_time(f,
     # n)`) or as an argument (`unswitch(c, f)`), is reached as through a call of it; the control,
     # a nested function never named, is not (`unmentioned/mid/k_none`)
@@ -310,7 +336,7 @@ def part_graph(env: dict) -> dict:
            reached(g, 'max/kernels/test/gpu/b/t30.mojo',
                    {(w7, 'k_val'), (w7, 'k_par'), (w7, 'k_none')})),
           ([(w7, 'by_param/dispatch/k_par'), (w7, 'by_value/run_func/k_val')],
-           [f'k_par@{w7}<{w7}:by_param', f'k_val@{w7}<{w7}:by_value']))
+           [f'k_par@{w7}<{w7}:by_param:8', f'k_val@{w7}<{w7}:by_value:1']))
     # an overload chosen by the call's arguments (`Graph.choose`): by count (u1: `run#0`, k_one),
     # after a parameter list, a trailing comma (u2: `run#1`, k_two), a required keyword-only
     # argument (u3: `run#2`, k_three), a keyword that names one overload's argument only, its
@@ -340,10 +366,10 @@ def part_graph(env: dict) -> dict:
     check('reached: an overload chosen by the call\'s arguments: by count, a default, a '
           'keyword-only argument, a keyword, `self.go`; two that fit, each, `?`; not none, not '
           'an unpacked argument', [reached(g, f'{tu}{t}.mojo', ufns) for t in calls7],
-          [[f'k_one@{kl}kern.mojo<{w7}:run'], [f'k_two@{kl}kern.mojo<{w7}:run'],
-           [f'k_three@{kl}kern.mojo<{w7}:run'], [f'k_five@{kl}kern.mojo<{w7}:pick'],
-           [f'k_one@{kl}kern.mojo<{w7}:S.start'],
-           [f'k_five@{kl}kern.mojo?<{w7}:pick', f'k_four@{kl}kern.mojo?<{w7}:pick'], [], []])
+          [[f'k_one@{kl}kern.mojo<{w7}:run:3'], [f'k_two@{kl}kern.mojo<{w7}:run:6'],
+           [f'k_three@{kl}kern.mojo<{w7}:run:12'], [f'k_five@{kl}kern.mojo<{w7}:pick:18'],
+           [f'k_one@{kl}kern.mojo<{w7}:S.start:28'],
+           [f'k_five@{kl}kern.mojo?<{w7}:pick:18', f'k_four@{kl}kern.mojo?<{w7}:pick:15'], [], []])
     # a keyword that `**kwargs` absorbs binds no named argument: `f(x=v)` of `def f(x, /,
     # **kwargs)` leaves the positional-only `x` unbound, and `f(v, x=w)` puts `x=w` in `kwargs`;
     # the controls, `f(v)`, and `f(x=v)` of `def f(x, **kwargs)`; a signature with spaces or a
@@ -369,7 +395,7 @@ def part_graph(env: dict) -> dict:
     g = Graph(pathlib.Path('/nonexistent'), files=tree)
     check('reached: an overload whose signature is not read follows no definition; the control',
           [reached(g, f'{tu}{t}.mojo', ufns) for t in ('u12', 'u13')],
-          [[], [f'k_one@{kl}kern.mojo<{kl}u13.mojo:h']])
+          [[], [f'k_one@{kl}kern.mojo<{kl}u13.mojo:h:3']])
     # a dispatcher with three overloads that each bind eight positional arguments (as the
     # library's attention entry point does: a dense mask tensor, a cache type with a valid
     # length, a mask functor; their parameters' types tell them apart, the graph reads none):
@@ -393,13 +419,14 @@ def part_graph(env: dict) -> dict:
     for t, c in att.items():
         tree[f'{tu}{t}.mojo'] = f'from linalg.attend import attend\n\ndef main():\n    {c}\n'
     g = Graph(pathlib.Path('/nonexistent'), files=tree)
-    aw = f'<{kl}attend.mojo:attend'
+    aw = f'<{kl}attend.mojo:attend:{{}}'
     check('reached: three overloads that bind a call\'s eight arguments, each followed, `?`; a '
           'keyword one of them has; the control, a keyword one of them binds after eight',
           ([reached(g, f'{tu}{t}.mojo', ufns) for t in att], g.alike),
-          ([[f'k_one@{kl}kern.mojo?{aw}', f'k_three@{kl}kern.mojo?{aw}',
-             f'k_two@{kl}kern.mojo?{aw}'],
-            [f'k_two@{kl}kern.mojo{aw}'], [f'k_three@{kl}kern.mojo{aw}']], 1))
+          ([[f'k_one@{kl}kern.mojo?{aw.format(3)}',
+             f'k_three@{kl}kern.mojo?{aw.format(11)}',
+             f'k_two@{kl}kern.mojo?{aw.format(7)}'], [f'k_two@{kl}kern.mojo{aw.format(7)}'],
+            [f'k_three@{kl}kern.mojo{aw.format(11)}']], 1))
     # a call `S[...].f(...)` read as `S.f` (a method of a parameterized struct, as in
     # test_mxfp4_preshuffle_layouts.mojo), also of a struct imported under another name
     # (`from linalg.shuf import Shuffler as T`, `T[1].pre`: `Shuffler.pre`) or re-exported under
@@ -426,11 +453,11 @@ def part_graph(env: dict) -> dict:
     for t, body in roots.items():
         tree[f'{tu}{t}.mojo'] = body
     g = Graph(pathlib.Path('/nonexistent'), files=tree)
-    pre = [f'k_one@{kl}kern.mojo<{kl}shuf.mojo:Shuffler.pre']
+    pre = [f'k_one@{kl}kern.mojo<{kl}shuf.mojo:Shuffler.pre:5']
     check('reached: `S[...].f(...)` as `S.f`, `S` imported or re-exported under another name; '
           'a graph_compiler package by its name; the control, a package of no root',
           [reached(g, f'{tu}{t}.mojo', ufns | {(gc, 'k_sq')}) for t in roots],
-          [pre, [f'k_sq@{gc}<{gc}:squeeze_gpu'], [], pre, pre])
+          [pre, [f'k_sq@{gc}<{gc}:squeeze_gpu:4'], [], pre, pre])
     # a call through the file's `comptime` of a parametric struct (`comptime T = S[1]`, then
     # `T.f[...](...)`, the test of max/kernels/test/gpu/nn's `MLATests[Vendor]`) is a call of
     # `S.f`, through an alias of an alias too (`U = Sh`, `T = U[2]`); the controls: `T` a
@@ -477,8 +504,8 @@ def part_graph(env: dict) -> dict:
           'dedented closing bracket in a nested function; the control',
           [reached(g, f'max/kernels/test/gpu/b/{t}.mojo', ufns)
            for t in ('t14', 't15', 't16', 't17')],
-          [[], [], [f'k_three@{kl}kern.mojo<{kl}wrap5.mojo:dedent'],
-           [f'k_one@{kl}kern.mojo<{kl}wrap5.mojo:enclosing_other']])
+          [[], [], [f'k_three@{kl}kern.mojo<{kl}wrap5.mojo:dedent:16'],
+           [f'k_one@{kl}kern.mojo<{kl}wrap5.mojo:enclosing_other:26']])
     # one reading of a launched name for the call graph and order's launches by name
     # (`launch_target`), in a test file: an outer alias K of k_one and a nested function binding K
     # by a parameter (t18: followed by neither); the nested function binding k_one by a parameter
@@ -595,11 +622,11 @@ def part_graph(env: dict) -> dict:
           'the controls: no lines, another line',
           [[reached(gl, f'{tg}{t}.mojo', {(km, 'run')}, ls) for t in ('t1', 't2', 't3')]
            for ls in ({(km, 'run'): {2, 6}}, None, {(km, 'run'): {6, 9}})],
-          [[[f'run@{km}:6<{kw}:go_b'], [f'run@{km}:2<{kw}:go_both', f'run@{km}:6<{kw}:go_both'],
-            [f'run@{km}:2?<{kw}:over']],
-           [[f'run@{km}<{kw}:go_b'], [f'run@{km}<{kw}:go_both'], [f'run@{km}?<{kw}:over']],
-           [[f'run@{km}:6<{kw}:go_b'], [f'run@{km}:-<{kw}:go_both', f'run@{km}:6<{kw}:go_both'],
-            [f'run@{km}:-?<{kw}:over']]])
+          [[[f'run@{km}:6<{kw}:go_b:3'], [f'run@{km}:2<{kw}:go_both:6', f'run@{km}:6<{kw}:go_both:6'],
+            [f'run@{km}:2?<{kw}:over:10']],
+           [[f'run@{km}<{kw}:go_b:3'], [f'run@{km}<{kw}:go_both:6'], [f'run@{km}?<{kw}:over:10']],
+           [[f'run@{km}:6<{kw}:go_b:3'], [f'run@{km}:-<{kw}:go_both:6', f'run@{km}:6<{kw}:go_both:6'],
+            [f'run@{km}:-?<{kw}:over:10']]])
     # the imports' one path against the reaches (`kept_path`): a test with an unused `import a`
     # that calls a wrapper launching `b.run`, both modules defining `run`, is credited to
     # neither (conflicting evidence: an ambiguous row per function); the controls: the import
@@ -643,24 +670,56 @@ def part_graph(env: dict) -> dict:
           'the controls: one defined only, the library\'s only',
           [(go_g.own_launches(f'{tg}o{i}.mojo'), reached(go_g, f'{tg}o{i}.mojo', {(kg, 'gate')}))
            for i in range(1, 5)],
-          [({'gate'}, [f'gate@{kg}<{kgw}:go']), ({'gate'}, []), (set(), [f'gate@{kg}<{kgw}:go']),
-           (set(), [f'gate@{kg}<{kgw}:go'])])
+          [({'gate'}, [f'gate@{kg}<{kgw}:go:3']), ({'gate'}, []), (set(), [f'gate@{kg}<{kgw}:go:3']),
+           (set(), [f'gate@{kg}<{kgw}:go:3'])])
     # order.tsv's format line (`order_line`, `order_refused`) read back with the universe.tsv at
-    # its commit; refused: no file, an order.tsv written before the line (an entry with no `?`
-    # read as a must-edge), another format, another universe.tsv's commit
+    # its commit and the running code's producer revision; refused, each saying what to run: no
+    # file, an order.tsv written before the line, format 5 (no producer revision recorded), a
+    # format-6 line with no revision, another producer revision, an entry's chain no `# chain`
+    # line gives, another universe.tsv's commit
     u1, u2 = 'a' * 40, 'b' * 40
     ok = f'rank\tpath\n# reaches: x\n{order_line(u1)}\n0\ta.mojo\n'
-    check('order_refused: the format line at its universe.tsv; no file, no line, another format, '
+    five = (f'# format 5: `reaches` lists each wrapper ...; universe.tsv at '
+            f'modular/modular@{u1}.')
+    bare = order_line(u1).rsplit('; the order step', 1)[0] + '.'
+    lost = (f'rank\tpath\treaches\n# reaches: x\n{order_line(u1)}\n'
+            '0\ta.mojo\tk@l.mojo:1<w.mojo:f:2>#3\n')
+    check('order_refused: the format line at its universe.tsv and producer revision; no file, no '
+          'line, format 5, a format-6 line with no revision, another revision, a lost chain, '
           'another universe.tsv',
           [order_refused(t, u1) for t in (ok, None, 'rank\tpath\n# reaches: x\n0\ta.mojo\n',
-                                          ok.replace('# format 3:', '# format 2:'))]
+                                          ok.replace(order_line(u1), five),
+                                          ok.replace(order_line(u1), bare),
+                                          ok.replace(order_line(u1), order_line(u1, 'f' * 16)),
+                                          lost)]
           + [order_refused(ok, u2)],
-          [None, 'there is no order.tsv: run order again',
-           'order.tsv has no format line (written before it marked may-edges with `?` and '
-           'definitions that are no universe definition with `:-`): run order again',
-           'order.tsv is of format 2, not 3: run order again',
+          [None, f'there is no order.tsv: {RUN_ORDER}',
+           f'order.tsv has no format line: {RUN_ORDER}',
+           'order.tsv is of format 5, not 6 (format 6 records the revision of the code that '
+           f'wrote its graph, no earlier one does): {RUN_ORDER}',
+           f'order.tsv\'s format line is not format 6\'s: {RUN_ORDER}',
+           f'order.tsv\'s graph was written by the order step\'s code at {"f" * 16}, the running '
+           f'code is at {producer()}: {RUN_ORDER}',
+           f'order.tsv names the chain #3, which no `# chain` line gives: {RUN_ORDER}',
            f'order.tsv read the universe.tsv at modular/modular@{u1}, universe.tsv is at {u2}: '
-           'run order again'])
+           f'{RUN_ORDER}'])
+    # each chain written once (`order_cells`): two entries of one chain through two wrappers, an
+    # entry of another file's row with another chain, an entry with none; read back whole
+    # (`reach_cells`), the rows' cells as `reached` gave them
+    xy = '>x.mojo>y.mojo'
+    reach = {'t1.mojo': [f'k@l.mojo:1<w.mojo:f:2{xy}', f'k@l.mojo:1<v.mojo:g:3{xy}', 'k@l.mojo:1<-'],
+             't2.mojo': ['j@l.mojo:5<w.mojo:f:2>z.mojo']}
+    cells, chains = order_cells(reach)
+    text = (f'rank\tpath\treaches\n# reaches: x\n{order_line(u1)}\n'
+            + ''.join(f'{i}\t{p}\t{",".join(c)}\n' for i, (p, c) in enumerate(cells.items()))
+            + '\n'.join(chains) + '\n')
+    check('order_cells: each chain once, referenced by `>#k`; read back whole (`reach_cells`); '
+          'accepted (`order_refused`)',
+          [cells, chains, reach_cells(text), order_refused(text, u1)],
+          [{'t1.mojo': ['k@l.mojo:1<w.mojo:f:2>#0', 'k@l.mojo:1<v.mojo:g:3>#0', 'k@l.mojo:1<-'],
+            't2.mojo': ['j@l.mojo:5<w.mojo:f:2>#1']},
+           [f'{CHAIN_LINE}0\tx.mojo>y.mojo', f'{CHAIN_LINE}1\tz.mojo'],
+           {p: ','.join(es) for p, es in reach.items()}, None])
     return {}
 
 
@@ -733,12 +792,19 @@ def part_states(env: dict) -> dict:
         # universe module file (keep reads those: absent here); the format line read back
         t, lb = o / 'tree', o / 'lib'
         a, m = 'max/kernels/test/gpu/a.mojo', 'max/kernels/src/nn/m.mojo'
-        for root, path, text in ((t, a, 'from nn.m import f\n\ndef main():\n    f()\n'),
-                                 (lb, m, 'def f():\n    pass\n')):
+        for root, path, text in (
+                (t, a, 'from nn.m import f, S\n\ndef main():\n    f()\n    var s = S()\n'),
+                (lb, m, 'def f():\n    pass\n\nstruct S:\n    def __init__(out self):\n'
+                 '        pass\n')):
             (root / path).parent.mkdir(parents=True)
             (root / path).write_text(text)
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(io.StringIO()) as said:
             code = cmd_order(t, o / 'rd', lb)
+        # the summary names each unresolved kind, a struct's constructor call its own (`struct`)
+        check('order: the summary\'s unresolved calls by each kind',
+              re.search(r'unresolved \(([^)]*)\)', said.getvalue()).group(1),
+              'method 0, outside 0, overloaded 0, local 0, alias 0, twice 0, branch 0, struct 1, '
+              'module 0, other 0')
         text = (o / 'rd' / 'order.tsv').read_text()
         got = {p: (d, f) for p, d, f in read_entries(text)}
         u = universe_rows(UNIVERSE.read_text())[0][0]

@@ -181,6 +181,11 @@ MojoProof.LLVM.Func.gatedCall
 MojoProof.LLVM.Func.targetBad
 MojoProof.LLVM.Func.contractOff_gatedCall
 MojoProof.LLVM.Func.contractOff_targetBad
+MojoProof.Sem.cycleOf_mem
+MojoProof.Sem.cutCycles_path
+MojoProof.Sem.path_cutCycles
+MojoProof.Sem.mem_cycleOf
+MojoProof.Sym.step_term_trace
 # kernel theorem (Sym/Sched, Sym/Start, Sym/Kernel, Sym/KernelMat, Sym/KernelIter, Sym/KernelCmd, Kernels/)
 MojoProof.Sym.Grid.start_ok
 MojoProof.Sym.Kernel.sound_of_paths
