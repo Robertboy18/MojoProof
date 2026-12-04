@@ -96,15 +96,15 @@ namespace MojoProof.Sym
 
 open MojoProof.LLVM MojoProof.Sem
 
-/-- The result register of statement `pc` of block `lbl` of `fn`, if any (`Valuation.stmt`'s
+/-- The result register of statement `pc` of block `lbl` of `fn`, if any (`Func.stmtAt`'s
 lookup, then `Stmt.res`). -/
 def resReg (fn : Func) (lbl pc : Nat) : Option Nat :=
-  ((fn.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?)).bind (·.res)
+  (fn.stmtAt lbl pc).bind (·.res)
 
 /-- Whether the statement at position `pc` of block `lbl` of `fn` is a float cast (`fpext` or
 `fptrunc`), whose NaN results the oracle chooses. -/
 def floatCastAt (fn : Func) (lbl pc : Nat) : Bool :=
-  match (fn.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) with
+  match fn.stmtAt lbl pc with
   | some ⟨_, .cast op _ _, _⟩ => (op matches .fpext | .fptrunc)
   | _ => false
 
@@ -550,7 +550,7 @@ def SNode.payOk (lab : Labels) (fn : Func) (ps : List Bool) : SNode → Bool
   | .gep _ _ a b => !a.pay lab fn ps && !b.pay lab fn ps
   | .gepN _ _ a is => !a.pay lab fn ps && !is.any (·.pay lab fn ps)
   | .load lbl pc p => !p.pay lab fn ps &&
-      ((fn.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?)).all loadData
+      (fn.stmtAt lbl pc).all loadData
   | .fbin _ fm _ _ _ _ | .fbinP _ fm _ _ _ _ _ _ => !fm.nnan && !fm.ninf
   | .select _ c _ _ | .eltAt _ _ _ c | .insEltAt _ _ _ _ c => !c.pay lab fn ps
   -- related operands give related values or the same fault (`SNode.eval_rel`; for a cast that
@@ -562,7 +562,7 @@ def SNode.payOk (lab : Labels) (fn : Func) (ps : List Bool) : SNode → Bool
   -- the effects' memories are related with every block payload (`SNode.eval_rel`), so no store
   -- premise: the node's role is payload
   | .loadAfter lbl pc p es => !p.pay lab fn ps && es.all (fun e => e.ptr.any (!·.pay lab fn ps)) &&
-      ((fn.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?)).all loadData
+      (fn.stmtAt lbl pc).all loadData
   -- the reads of the blocks' addresses and sizes after an `alloca`, whose memory has the
   -- `alloca`'s block, whose number is the step count's
   | .fresh .. | .icmpAfter .. | .castAfter .. | .gepAfter .. | .gepNAfter .. => false

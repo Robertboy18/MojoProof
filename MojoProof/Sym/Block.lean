@@ -1273,7 +1273,7 @@ theorem SState.run_ptrs {V : Valuation} {vs : List (Except Fault Val)} {f : Fram
         rw [← Array.getElem?_toList, ← Nat.add_zero (p0 + n), ← List.getElem?_drop, ← htl]
         rfl
       have hst' : V.stmt lbl fi.pc = some st := by
-        unfold Valuation.stmt
+        unfold Valuation.stmt Func.stmtAt
         rw [hb, hpc]; exact hst
       obtain ⟨hmo1, ⟨es, hmo2⟩, ⟨ns, hmo3⟩, ⟨rs, hmo4⟩⟩ := SState.run_mono h
       have hM : ∃ m, SEff.run V vs σ'.effs = .ok m := by

@@ -46,6 +46,8 @@ digraph modules {
     "MojoProof.Kernels";
     "MojoProof.Kernels.Apart";
     "MojoProof.Kernels.ApartKeys";
+    "MojoProof.Kernels.Foot";
+    "MojoProof.Kernels.FootRun";
     "MojoProof.Kernels.Formats";
     "MojoProof.Kernels.Safe";
     "MojoProof.Kernels.SafeCmd";
@@ -144,6 +146,7 @@ digraph modules {
     "MojoProof.Sym.OblSeg";
     "MojoProof.Sym.Ops";
     "MojoProof.Sym.Path";
+    "MojoProof.Sym.PathTree";
     "MojoProof.Sym.Payload";
     "MojoProof.Sym.PhaseExt";
     "MojoProof.Sym.PtrMem";
@@ -164,6 +167,7 @@ digraph modules {
     "MojoProof.Sym.Start";
     "MojoProof.Sym.StartShared";
     "MojoProof.Sym.Term";
+    "MojoProof.Sym.TraceRun";
     "MojoProof.Sym.TraceStep";
     "MojoProof.Sym.Vals";
     "MojoProof.Sym.WaitAt";
@@ -218,6 +222,8 @@ digraph modules {
     "MojoProofTest.FloatStats";
     "MojoProofTest.FloatTree";
     "MojoProofTest.FloatWelford";
+    "MojoProofTest.Foot";
+    "MojoProofTest.FootRun";
     "MojoProofTest.Formats";
     "MojoProofTest.Frame";
     "MojoProofTest.GPUProof.Chunks";
@@ -330,6 +336,7 @@ digraph modules {
     "MojoProofTest.OldRelease";
     "MojoProofTest.Ops";
     "MojoProofTest.OpsWith";
+    "MojoProofTest.PathTree";
     "MojoProofTest.Payload";
     "MojoProofTest.PayloadRun";
     "MojoProofTest.Pending";
@@ -401,6 +408,7 @@ digraph modules {
     "MojoProofTest.TileMatVec";
     "MojoProofTest.TileNaive";
     "MojoProofTest.Tiles";
+    "MojoProofTest.TraceRun";
     "MojoProofTest.Transpose";
     "MojoProofTest.Vals";
     "MojoProofTest.Vmul";
@@ -580,6 +588,10 @@ digraph modules {
   "MojoProof.Kernels.Apart" -> "MojoProof.Sym.Kernel";
   "MojoProof.Kernels.Apart" -> "MojoProof.Sym.LaneFrame";
   "MojoProof.Kernels.ApartKeys" -> "MojoProof.Kernels.Apart";
+  "MojoProof.Kernels.Foot" -> "MojoProof.Kernels.Apart";
+  "MojoProof.Kernels.Foot" -> "MojoProof.Sem.Precond";
+  "MojoProof.Kernels.Foot" -> "MojoProof.Sym.KernelCmd";
+  "MojoProof.Kernels.FootRun" -> "MojoProof.Kernels.Foot";
   "MojoProof.Kernels.Formats" -> "MojoProof.Kernels.Vadd";
   "MojoProof.Kernels.Formats" -> "MojoProof.Kernels.Vmul";
   "MojoProof.Kernels.Formats" -> "MojoProof.Kernels.Vsub";
@@ -829,6 +841,7 @@ digraph modules {
   "MojoProof.Sym.OblSeg" -> "MojoProof.Sym.SchedWait";
   "MojoProof.Sym.Ops" -> "MojoProof.Sym.Vals";
   "MojoProof.Sym.Path" -> "MojoProof.Sym.Block";
+  "MojoProof.Sym.PathTree" -> "MojoProof.Sym.Path";
   "MojoProof.Sym.Payload" -> "MojoProof.Sem.SkelExec";
   "MojoProof.Sym.Payload" -> "MojoProof.Sym.Path";
   "MojoProof.Sym.PhaseExt" -> "MojoProof.Sym.SegTrace";
@@ -873,6 +886,8 @@ digraph modules {
   "MojoProof.Sym.StartShared" -> "MojoProof.Sym.Start";
   "MojoProof.Sym.Term" -> "MojoProof.Sem.SigDef";
   "MojoProof.Sym.Term" -> "MojoProof.Sym.ArgsOnly";
+  "MojoProof.Sym.TraceRun" -> "MojoProof.Sem.Slots";
+  "MojoProof.Sym.TraceRun" -> "MojoProof.Sym.TraceStep";
   "MojoProof.Sym.TraceStep" -> "MojoProof.Sym.Rel";
   "MojoProof.Sym.Vals" -> "MojoProof.Sym.Obl";
   "MojoProof.Sym.WaitAt" -> "MojoProof.Sym.WaitVia";
@@ -973,6 +988,11 @@ digraph modules {
   "MojoProofTest.FloatTree" -> "MojoProofTest.FloatRel";
   "MojoProofTest.FloatWelford" -> "MojoProof.Float.Welford";
   "MojoProofTest.FloatWelford" -> "MojoProofTest.FloatStats";
+  "MojoProofTest.Foot" -> "MojoProof.Kernels.Foot";
+  "MojoProofTest.Foot" -> "MojoProof.Sym.PathTree";
+  "MojoProofTest.Foot" -> "MojoProofTest.Kernel";
+  "MojoProofTest.FootRun" -> "MojoProof.Kernels.FootRun";
+  "MojoProofTest.FootRun" -> "MojoProofTest.Foot";
   "MojoProofTest.Formats" -> "MojoProof.Kernels.Formats";
   "MojoProofTest.Frame" -> "MojoProof.Sem.Frame";
   "MojoProofTest.Frame" -> "MojoProofTest.Writes";
@@ -1315,6 +1335,8 @@ digraph modules {
   "MojoProofTest.Ops" -> "MojoProof.Kernels.Vadd";
   "MojoProofTest.Ops" -> "MojoProof.Sym.Ops";
   "MojoProofTest.OpsWith" -> "MojoProofTest.KernelContract";
+  "MojoProofTest.PathTree" -> "MojoProof.Sym.PathTree";
+  "MojoProofTest.PathTree" -> "MojoProofTest.Kernel";
   "MojoProofTest.Payload" -> "MojoProof.Kernels.Vadd";
   "MojoProofTest.Payload" -> "MojoProof.Sym.Payload";
   "MojoProofTest.Payload" -> "MojoProofTest.Labels";
@@ -1492,6 +1514,8 @@ digraph modules {
   "MojoProofTest.TileNaive" -> "MojoProofTest.NaiveKernel";
   "MojoProofTest.TileNaive" -> "MojoProofTest.TileGrade";
   "MojoProofTest.Tiles" -> "MojoProof.Sem.Trace";
+  "MojoProofTest.TraceRun" -> "MojoProof.Sym.TraceRun";
+  "MojoProofTest.TraceRun" -> "MojoProofTest.SymLoop";
   "MojoProofTest.Transpose" -> "MojoProof.Sem.Shared";
   "MojoProofTest.Transpose" -> "MojoProof.Sem.Transpose";
   "MojoProofTest.Transpose" -> "MojoProofTest.WarpDot";

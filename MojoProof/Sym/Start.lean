@@ -14,14 +14,19 @@ oracle.
   are made when every `byval` copy can be placed and has no padding, of a type the semantics
   stores (`Func.byvalPlaced`, `Layout.encodes`), every
   `byval(T)` parameter's argument encodes as a `T` (`Layout.encode`) and every other
-  parameter's attributes accept its argument on every memory (`withAttrs`).
+  parameter's attributes accept its argument on every memory (`withAttrs`); `launchArgs_res_at`:
+  the same with the attributes asked to accept only on the memories of a property that every
+  launch allocation keeps and the first memory has, a memory of which it returns.
 * `Grid.start_ok`: the launch starts when the kernel is the module's ptx_kernel definition of
   its name (`Program.entry`) and passes its check (`Func.check`), the launch passes
   `Func.checkLaunch` (as many arguments as parameters, the block within the kernel's launch
   limits), the caller's memory is closed for the arguments (`Mem.Closed`), the globals and
   arguments are as above, the shared memory has addresses (`sharedFits`) and the kernel's `byval`
   copies have nonzero addresses. No premise is about the address
-  choice or the oracle: `Grid.start` checks neither.
+  choice or the oracle: `Grid.start` checks neither. `Grid.start_ok_at`: the same with the
+  attributes asked to accept only on the memories of a property that every launch allocation
+  keeps and the caller's memory has (`Grid.start_ok` is its case at the property every memory
+  has).
 * `foldlM_range'_inv` (MojoProof/Sem/Grid.lean): an invariant indexed by the next number of a
   fold over consecutive numbers that succeeds, a case of `foldlM_idx_inv` (the same file), an
   invariant indexed by the position of a fold over any list that succeeds.
@@ -41,31 +46,38 @@ namespace MojoProof.Sym
 
 open MojoProof.LLVM MojoProof.Sem
 
-/-- **The arguments of a thread are made.** For every layout, memory with `Mem.FreeAbove`, thread
-number, kernel `fn`, argument values `args` and address choice: if every `byval` copy has a
-nonzero address LangRef's rules for allocated objects allow and its type has no padding and is
-one the semantics stores (`Func.byvalPlaced`, for pointers of `w` bits in address space 0), the
-argument of every
-parameter with an attribute
-`byval(T)` encodes as a `T` (`Layout.encode`), and the attributes of every parameter with no
-`byval` accept its argument on every memory (`withAttrs`), then `launchArgs` returns `.ok`, with
-a memory with `Mem.FreeAbove`. -/
-theorem launchArgs_res {l : Layout} {m : Mem} {n : Nat} {fn : Func} {args : List Val}
-    {ch : Nat → Nat} {x : Except Fault (Mem × List Val)}
+/-- **The arguments of a thread are made, at the memories of an invariant.** For every layout,
+memory `m` with `Mem.FreeAbove`, thread number, kernel `fn`, argument values `args`, address
+choice and property `R` of memories that every launch allocation that succeeds keeps
+(`Mem.allocNext`) and that holds at `m`: if every `byval` copy can be placed (`Func.byvalPlaced`),
+the argument of every parameter with an attribute `byval(T)` encodes as a `T` (`Layout.encode`),
+and the attributes of every parameter with no `byval` accept its argument on every memory of `R`
+(`withAttrs`; `launchArgs` evaluates them at the memory its fold has reached, which is of `R`),
+then `launchArgs` returns `.ok`, with a memory with `Mem.FreeAbove` and of `R`.
+`launchArgs_res` is its case at the property that every memory has. -/
+theorem launchArgs_res_at {l : Layout} {m : Mem} {n : Nat} {fn : Func} {args : List Val}
+    {ch : Nat → Nat} {x : Except Fault (Mem × List Val)} {R : Mem → Prop}
+    (hR : ∀ {m m' : Mem} {space size align : Nat} {live readOnly : Bool} {owner : Owner}
+      {addr gaddr : Nat} {init : List MemByte} {d : Nat},
+      m.allocNext l space size align live readOnly owner addr gaddr init = .ok (m', d) →
+        R m → R m')
     (hbv : ∀ p v, (p, v) ∈ fn.params.zip args → ∀ t, Attr.ty "byval" t ∈ p.attrs →
       (l.encode t v).isSome)
     (hpl : ∀ p v, (p, v) ∈ fn.params.zip args → (∀ t, Attr.ty "byval" t ∉ p.attrs) →
-      ∀ m : Mem, ∃ v', withAttrs l m p.ty p.attrs v = .ok v')
-    (h : m.FreeAbove) (hal : fn.byvalPlaced l args = true) (hx : launchArgs l m n fn args ch = x) :
-    ∃ r, x = .ok r ∧ r.1.FreeAbove := by
+      ∀ m : Mem, R m → ∃ v', withAttrs l m p.ty p.attrs v = .ok v')
+    (h : m.FreeAbove) (hm : R m) (hal : fn.byvalPlaced l args = true)
+    (hx : launchArgs l m n fn args ch = x) :
+    ∃ r, x = .ok r ∧ r.1.FreeAbove ∧ R r.1 := by
   unfold launchArgs at hx
   split at hx
   swap
   · contradiction
-  refine foldlM_res (P := fun r => r.1.FreeAbove) (Q := fun pv => pv.1 ∈ fn.params.zip args)
-    (fun b pvi y hq hb hy => ?_) _ _ x (fun a ha => List.fst_mem_of_mem_zipIdx ha) h hx
+  refine foldlM_res (P := fun r => r.1.FreeAbove ∧ R r.1)
+    (Q := fun pv => pv.1 ∈ fn.params.zip args)
+    (fun b pvi y hq hb hy => ?_) _ _ x (fun a ha => List.fst_mem_of_mem_zipIdx ha) ⟨h, hm⟩ hx
   obtain ⟨m1, acc⟩ := b
   obtain ⟨⟨p, v⟩, i⟩ := pvi
+  obtain ⟨hb, hbR⟩ := hb
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at hy
   split at hy
   · rename_i t ht
@@ -84,7 +96,7 @@ theorem launchArgs_res {l : Layout} {m : Mem} {n : Nat} {fn : Func} {args : List
       · rename_i w hw
         obtain ⟨r, hr, hA⟩ := allocNext_res hb hw
         cases hr
-        exact ⟨_, hy.symm, hA⟩
+        exact ⟨_, hy.symm, hA, hR hw hbR⟩
     · rename_i hn
       obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.1 hs
       exact absurd hbs (hn bs)
@@ -92,41 +104,59 @@ theorem launchArgs_res {l : Layout} {m : Mem} {n : Nat} {fn : Func} {args : List
     have hnb : ∀ t, Attr.ty "byval" t ∉ p.attrs := fun t ht => by
       have := List.findSome?_eq_none_iff.1 hn _ ht
       simp at this
-    obtain ⟨v', hv'⟩ := hpl p v hq hnb m1
+    obtain ⟨v', hv'⟩ := hpl p v hq hnb m1 hbR
     split at hy
     · rename_i e he
       rw [hv'] at he
       cases he
-    · exact ⟨_, hy.symm, hb⟩
+    · exact ⟨_, hy.symm, hb, hbR⟩
 
-/-- **The launch starts.** For every program `prog`, kernel `fn`, launch `L`, argument values
-`args`, memory `m`, address choice `ch` and oracle: `Grid.start` returns a grid and contexts
-(`.ok`) if
-* `fn` passes its check against the module (`Func.check`);
-* the launch passes `Func.checkLaunch`: as many arguments as parameters, and the block within
-  the kernel's launch limits;
-* `m` is closed for `args` (`Mem.Closed`);
-* every global of the module is in address space 3 and either has no initializer and is not
-  `constant` or is initialized with `undef` (`shared`);
-* the argument of every `byval(T)` parameter encodes as a `T`, and the attributes of every other
-  parameter accept its argument on every memory (`launchArgs`);
-* every `byval` copy has a nonzero address LangRef's rules for allocated objects allow and its
-  type has no padding and is one the semantics stores (`Func.byvalPlaced`, for pointers of `w`
-  bits in address space 0;
-  `launchArgs`);
-* `fn` is the module's `ptx_kernel` definition of its name (`Program.entry`, so it has a body for
-  `Thread.start`, `Program.entry_body`), by `rfl` at a concrete module;
-* every block of the shared memory has an address (`sharedFits`, checked by `sharedCheck`), by
-  `rfl` at a concrete module. -/
-theorem Grid.start_ok {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
+/-- **The arguments of a thread are made.** For every layout, memory with `Mem.FreeAbove`, thread
+number, kernel `fn`, argument values `args` and address choice: if every `byval` copy has a
+nonzero address LangRef's rules for allocated objects allow and its type has no padding and is
+one the semantics stores (`Func.byvalPlaced`, for pointers of `w` bits in address space 0), the
+argument of every
+parameter with an attribute
+`byval(T)` encodes as a `T` (`Layout.encode`), and the attributes of every parameter with no
+`byval` accept its argument on every memory (`withAttrs`), then `launchArgs` returns `.ok`, with
+a memory with `Mem.FreeAbove`. It is `launchArgs_res_at` at the property every memory has. -/
+theorem launchArgs_res {l : Layout} {m : Mem} {n : Nat} {fn : Func} {args : List Val}
+    {ch : Nat → Nat} {x : Except Fault (Mem × List Val)}
+    (hbv : ∀ p v, (p, v) ∈ fn.params.zip args → ∀ t, Attr.ty "byval" t ∈ p.attrs →
+      (l.encode t v).isSome)
+    (hpl : ∀ p v, (p, v) ∈ fn.params.zip args → (∀ t, Attr.ty "byval" t ∉ p.attrs) →
+      ∀ m : Mem, ∃ v', withAttrs l m p.ty p.attrs v = .ok v')
+    (h : m.FreeAbove) (hal : fn.byvalPlaced l args = true) (hx : launchArgs l m n fn args ch = x) :
+    ∃ r, x = .ok r ∧ r.1.FreeAbove := by
+  obtain ⟨r, hr, hA, -⟩ := launchArgs_res_at (R := fun _ => True) (fun _ _ => trivial) hbv
+    (fun p v hq hn m _ => hpl p v hq hn m) h trivial hal hx
+  exact ⟨r, hr, hA⟩
+
+/-- **The launch starts, with the attributes read at the memories of an invariant.** For every
+program `prog`, kernel `fn`, launch `L`, argument values `args`, memory `m`, address choice `ch`,
+oracle and property `R` of memories that every launch allocation that succeeds keeps
+(`Mem.allocNext`) and that holds at `m`: `Grid.start` returns a grid and contexts (`.ok`) under
+the premises of `Grid.start_ok` with its premise on the attributes asked only at the memories of
+`R`: the attributes of every parameter with no `byval` accept its argument on every memory of `R`
+(the start allocates the shared memory and each thread's copies from `m` by `Mem.allocNext` alone,
+so every memory at which `launchArgs` reads the attributes is of `R`). `Grid.start_ok` is its case
+at the property that every memory has; at `R` the memories that keep `m`'s blocks, the attributes
+are read only where the caller's blocks are (`Sym.Kernel.Foot.Pre.start`). -/
+theorem Grid.start_ok_at {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
+    {R : Mem → Prop}
     (ch : Nat → Nat) (oracle : Nat → Nat → Nat) (hf : fn.check prog.module = .ok ())
     (hk : fn.checkLaunch prog.module L.block args.length = .ok ()) (hC : m.Closed args)
     (hg : ∀ g ∈ prog.module.globals.toList,
       g.addrSpace = 3 ∧ (g.init = none ∧ g.isConst = false ∨ g.init = some .undef))
+    (hR : ∀ {m m' : Mem} {space size align : Nat} {live readOnly : Bool} {owner : Owner}
+      {addr gaddr : Nat} {init : List MemByte} {d : Nat},
+      m.allocNext prog.layout space size align live readOnly owner addr gaddr init =
+        .ok (m', d) → R m → R m')
+    (hm : R m)
     (hbv : ∀ p v, (p, v) ∈ fn.params.zip args → ∀ t, Attr.ty "byval" t ∈ p.attrs →
       (prog.layout.encode t v).isSome)
     (hpl : ∀ p v, (p, v) ∈ fn.params.zip args → (∀ t, Attr.ty "byval" t ∉ p.attrs) →
-      ∀ m : Mem, ∃ v', withAttrs prog.layout m p.ty p.attrs v = .ok v')
+      ∀ m : Mem, R m → ∃ v', withAttrs prog.layout m p.ty p.attrs v = .ok v')
     (hal : fn.byvalPlaced prog.layout args = true)
     (hfn : prog.entry fn.name = some fn := by rfl)
     (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
@@ -146,26 +176,71 @@ theorem Grid.start_ok {prog : Program} {fn : Func} {L : Launch} {args : List Val
     · rename_i v1 h1
       obtain ⟨r1, hr1, hA1⟩ := sharedFold_res hg _ _ hC.above h1
       cases hr1
+      have hR1 : R v1.1 := foldlM_inv (P := fun r => R r.1) (fun b k b' hy hb' => by
+          simp only [pure, Except.pure] at hy
+          split at hy
+          · cases hy
+          · rename_i v hv
+            cases hy
+            exact shared_inv hR hv hb') _ _ h1 hm
       split at hs
       · rename_i e' he
-        obtain ⟨r, hr, -⟩ := foldlM_res (P := fun r => r.1.FreeAbove) (Q := fun _ => True)
+        obtain ⟨r, hr, -⟩ := foldlM_res (P := fun r => r.1.FreeAbove ∧ R r.1)
+          (Q := fun _ => True)
           (fun b k y _ hb' hy => by
             simp only [pure, Except.pure] at hy
             split at hy
             · rename_i e he
-              obtain ⟨r, hr, -⟩ := launchArgs_res hbv hpl hb' hal he
+              obtain ⟨r, hr, -⟩ := launchArgs_res_at hR hbv hpl hb'.1 hb'.2 hal he
               cases hr
             · rename_i v hv
-              obtain ⟨r, hr, hA'⟩ := launchArgs_res hbv hpl hb' hal hv
+              obtain ⟨r, hr, hA', hR'⟩ := launchArgs_res_at hR hbv hpl hb'.1 hb'.2 hal hv
               cases hr
               split at hy
               · rename_i e he
                 unfold Thread.start at he
                 rw [Array.getElem?_eq_getElem hb] at he
                 cases he
-              · exact ⟨_, hy.symm, hA'⟩) _ _ _ (fun _ _ => trivial) hA1 he
+              · exact ⟨_, hy.symm, hA', hR'⟩) _ _ _ (fun _ _ => trivial) ⟨hA1, hR1⟩ he
         cases hr
       · cases hs
+
+/-- **The launch starts.** For every program `prog`, kernel `fn`, launch `L`, argument values
+`args`, memory `m`, address choice `ch` and oracle: `Grid.start` returns a grid and contexts
+(`.ok`) if
+* `fn` passes its check against the module (`Func.check`);
+* the launch passes `Func.checkLaunch`: as many arguments as parameters, and the block within
+  the kernel's launch limits;
+* `m` is closed for `args` (`Mem.Closed`);
+* every global of the module is in address space 3 and either has no initializer and is not
+  `constant` or is initialized with `undef` (`shared`);
+* the argument of every `byval(T)` parameter encodes as a `T`, and the attributes of every other
+  parameter accept its argument on every memory (`launchArgs`);
+* every `byval` copy has a nonzero address LangRef's rules for allocated objects allow and its
+  type has no padding and is one the semantics stores (`Func.byvalPlaced`, for pointers of `w`
+  bits in address space 0;
+  `launchArgs`);
+* `fn` is the module's `ptx_kernel` definition of its name (`Program.entry`, so it has a body for
+  `Thread.start`, `Program.entry_body`), by `rfl` at a concrete module;
+* every block of the shared memory has an address (`sharedFits`, checked by `sharedCheck`), by
+  `rfl` at a concrete module.
+
+It is `Grid.start_ok_at` at the property every memory has. -/
+theorem Grid.start_ok {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
+    (ch : Nat → Nat) (oracle : Nat → Nat → Nat) (hf : fn.check prog.module = .ok ())
+    (hk : fn.checkLaunch prog.module L.block args.length = .ok ()) (hC : m.Closed args)
+    (hg : ∀ g ∈ prog.module.globals.toList,
+      g.addrSpace = 3 ∧ (g.init = none ∧ g.isConst = false ∨ g.init = some .undef))
+    (hbv : ∀ p v, (p, v) ∈ fn.params.zip args → ∀ t, Attr.ty "byval" t ∈ p.attrs →
+      (prog.layout.encode t v).isSome)
+    (hpl : ∀ p v, (p, v) ∈ fn.params.zip args → (∀ t, Attr.ty "byval" t ∉ p.attrs) →
+      ∀ m : Mem, ∃ v', withAttrs prog.layout m p.ty p.attrs v = .ok v')
+    (hal : fn.byvalPlaced prog.layout args = true)
+    (hfn : prog.entry fn.name = some fn := by rfl)
+    (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
+    ∃ g c, Grid.start prog fn L args m ch oracle = .ok (g, c) :=
+  Grid.start_ok_at (R := fun _ => True) ch oracle hf hk hC hg (fun _ _ => trivial) trivial hbv
+    (fun p v hq hn m _ => hpl p v hq hn m) hal hfn hsh
 
 /-- **The start's threads, one by one.** For every program, kernel `fn`, launch, argument values,
 memory, address choice `ch` and oracle whose start gives grid `g`, with `fn` the module's

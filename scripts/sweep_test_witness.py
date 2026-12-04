@@ -177,6 +177,9 @@ def main(ctx: DeviceContext):
 # after VADD's launcher, `k` after LIB's
 VSRC = VADD + '\ndef vector_addition():\n    pass\n' + LAYOUT_IMPORT
 VLINE = str(VSRC.split('\n').index('def vector_addition():') + 1)
+# order.tsv's row of t.mojo, its `own` cell: main launches the test's own vector_addition (a chain
+# from the test's entry, `chain_files`), on a sure edge, its definition's line and offset in VSRC
+OWN_ROW = (f'0\tt.mojo\tvector_addition:{VLINE}:{VSRC.index("def vector_addition():")}\n')
 LSRC = LIB + '\ndef k():\n    pass\n'
 LLINE = str(LSRC.split('\n').index('def k():') + 1)
 
@@ -243,6 +246,11 @@ PINNED_DEFS = {
         (2081, '    def enqueue_copy[T](self, dst: S[m=1, A], src_buf):'),
         (2138, '    def enqueue_memset[T](self, dst, val):'),
         (2164, '    def enqueue_memset[T](self, dst, val):'),
+        (2190, '    def enqueue_cpu_range[F](self, n):'),
+        (2240, '    def enqueue_cpu_function[F](self):'),
+        (2265, '    def compile_function[F, //, f: F](self) -> R:'),
+        (2360, '    def compile_closure[F](self, f) -> R:'),
+        (2393, '    def load_function[F](self, name) -> R:'),
         (2443, '    def enqueue_function[*Ts](self, f, *args: *Ts, grid_dim, block_dim, cluster_dim'
                ' = None, shared_mem_bytes = None, var attributes = [], var constant_memory = [],'
                ' location = None):'),
@@ -268,8 +276,13 @@ PINNED_DEFS = {
                '    ):'),
         (2839, '    def enqueue_function[A, C, H, //, g: def(*a: *A) -> None, *Es](self,'
                ' *encoded_args: *Es, execution_config: C, host_args = (), location = None):'),
-        (3001, 'struct _Other:'),
-        (3002, '    def synchronize(mut self):'),
+        (2963, '    def enqueue_closure[F](self, f, grid_dim, block_dim):'),
+        (3009, '    def enqueue_closure[F](self, f, grid_dim, block_dim, location = None):'),
+        (3148, '    def enqueue_closure[F](self, f, execution_config, location = None):'),
+        (3248, '    def _enqueue_closure_hal[F](self, f, grid_dim, block_dim):'),
+        (3279, '    def enqueue_closure[F](self, f, *args, grid_dim, block_dim):'),
+        (3401, 'struct _Other:'),
+        (3402, '    def synchronize(mut self):'),
     ),
     'DeviceBuffer': (
         (118, 'struct DeviceBuffer[T]:'),
@@ -424,6 +437,15 @@ def pinned_lib(root: pathlib.Path, edit=None) -> dict[str, tuple[str, str]]:
     return pins
 
 
+def pinned_reads(lib: pathlib.Path, pins: dict[str, tuple[str, str]]) -> str:
+    """order.tsv's `# read` lines of the files of `pinned_lib` under the library tree's roots
+    (`lib`, `pins`), as the order step records them (its graph reads `from max.gpu.host import
+    ...` through them): the witness reads each one it opens to bind a pinned name only by
+    order.tsv's record of it."""
+    return ''.join(f'# read\t{rel}\t{d}\t{lib}/{rel}\n' for rel, d in pins.values()
+                   if sweep_graph.in_roots(rel))
+
+
 def fixture_table() -> dict[str, dict[str, tuple[str, ...]]]:
     """The table `W.overloads` derives from `pinned_text`."""
     return {ty: W.overloads(pinned_text(ty), ty, W.PINNED_METHODS[ty], rel)
@@ -448,6 +470,57 @@ def layout_read(*names: str) -> list[str]:
     return (['layout.mojo=-', 'layout/__init__.mojo=-', 'max/kernels/src/layout.mojo=-',
              f'{LAYOUT_FILES[0][1]}={W.sha(LAYOUT_FILES[0][0])}'] +
             [f'{at[n][0]}={at[n][1]}' for n in names])
+
+
+# the library tree's roots, where a module of no file beside its importer is looked for
+ROOTS = ('max/kernels/src', 'max/kernels/src/graph_compiler', 'max/mojo', 'Mojo/stdlib')
+
+
+def closure_read(test_dir: bool = True) -> list[str]:
+    """What a witness's list of the files it read records last, for the import closure of a test
+    of `LAYOUT_IMPORT` and std.math's ceildiv (`import_closure`, read since the test's calls of
+    DeviceContext's methods are calls the graph does not resolve, `Graph.blind_calls`): the names
+    its files import looked for as modules where a `from` import's name reaches one
+    (`Graph.from_files`: layout's TileTensor, row_major and Idx as submodules of the package
+    layout, in its directory; ceildiv of std.math, a module of no file, under each root, in the
+    test's directory too with `test_dir`), absent, then the one file of the closure the chain did
+    not read, coord.mojo (layout/__init__.mojo's `from .coord import Idx`)."""
+    return (probed('layout.TileTensor', 'max/kernels/src') +
+            probed('layout.row_major', 'max/kernels/src') +
+            probed('layout.Idx', 'max/kernels/src') +
+            probed('std.math.ceildiv', *(('',) if test_dir else ()), *ROOTS) +
+            [f'{LAYOUT_FILES[3][1]}={W.sha(LAYOUT_FILES[3][0])}'])
+
+
+def unordered(r: tuple[str, list[str]]) -> tuple[str, list[str]]:
+    """A `witness_row` result with its list of reads sorted: their order follows how the row's
+    file set is built (the test's files, its import closure, then each file the resolver opens),
+    and every reader of the list takes it as a set (`sweep_proofs`)."""
+    return r[0], sorted(r[1])
+
+
+def candidate(fn: str, path: str, line: str, test: str = 't.mojo',
+              why: list[str] | None = None) -> str:
+    """`witness_row`'s reason for a row of the test `test` whose only chains to a launch of `fn`
+    at `path`, line `line` have a may-edge (`may_only`), naming the first may-edge of each chain
+    (`why`, each `<kind> at <path>:<line>`, `sweep_witness.candidate`) or, with none found, the
+    kinds there are."""
+    return ('unresolved: source candidate: every chain of calls order.tsv puts from the entry of '
+            f'{test} to a launch of {fn} at {path}:{line} has a may-edge (a `?` in its `reaches` '
+            'or `own` cell' + (f'; the first of each chain: {"; ".join(why)}' if why else
+                               ': a call or launch under a branch, a loop, a `with` or a `try`, '
+                               'in a short-circuit operand or after a `return`, a call two or '
+                               'more overloads bind, or a `test_` function the runner may not '
+                               'run') + '): no launch read is sure to run')
+
+
+def probed(mod: str, *dirs: str) -> list[str]:
+    """What a witness's list of the files it read records for the module `mod` looked for and
+    absent (`-`) in each directory of `dirs` in turn: its file, then its package's
+    `__init__.mojo` (the import of a pinned module, `from max.gpu.host import ...` or
+    `from std.math import ...`, checked against its pin where no tree holds it)."""
+    p = mod.replace('.', '/')
+    return [f'{d}{"/" if d else ""}{p}{e}=-' for d in dirs for e in ('.mojo', '/__init__.mojo')]
 
 
 def pinned_names(names=LAYOUT) -> dict:
@@ -547,7 +620,7 @@ def part_witness(env: dict) -> dict:
            res(SCOPE.replace('launch(ctx, 32)', 'launch(ctx, 32)\n    launch(ctx, n=32)'), 'k'),
            res(SCOPE.replace('    launch(ctx, 32)', '    pass'), 'k')],
           ['grid 1 1 1; block 32 1 1; buf 4 32',
-           'unresolved: 2 different launches of k in a.mojo and its calls',
+           'unresolved: 2 different launches of k in a.mojo and its calls (the launch at line 8)',
            'grid 1 1 1; block 32 1 1; buf 4 32',
            'unresolved: n (a parameter of launch in a.mojo: the argument of the call that reaches '
            'the launch; no call of launch in a.mojo)'])
@@ -643,7 +716,7 @@ def part_witness(env: dict) -> dict:
           'read do not define); the controls, the pinned DeviceBuffer\'s read methods '
           '(`enqueue_fill`) and the example',
           [res(VADD.replace('  # two blocks', '\n    grid_dim.scale(2)'), 'vector_addition'),
-           res(VADD.replace('  # two blocks', '\n    consume(grid_dim^)'), 'vector_addition'),
+           res(VADD.replace('  # two blocks', '\n    var moved = grid_dim^'), 'vector_addition'),
            res(VADD.replace('  # two blocks', '\n    for grid_dim, j in pairs:\n        pass'),
                'vector_addition'),
            res(VADD.replace('  # two blocks', '\n    with open(f) as grid_dim:\n        pass'),
@@ -822,7 +895,8 @@ def part_witness(env: dict) -> dict:
           res(VADD.replace(STD_MATH, '    ctx.enqueue_function[vector_addition](lhs_tensor, '
                            'rhs_tensor, out_tensor, VECTOR_WIDTH, grid_dim=grid_dim, '
                            'block_dim=2)\n' + STD_MATH), 'vector_addition'),
-          'unresolved: 2 different launches of vector_addition in a.mojo')
+          'unresolved: 2 different launches of vector_addition in a.mojo (the launches at '
+          'lines 15, 23)')
     check('witness: no launch of the function', res(VADD, 'f'),
           'unresolved: no enqueue_function of f in a.mojo')
     check('witness: one tensor passed twice is unresolved (two arguments of one allocation; the '
@@ -890,17 +964,18 @@ def part_witness(env: dict) -> dict:
            '(:2443)`: the step does not follow writes)',
            'grid 1 1 1; block 4 1 1; buf 4 8', 'grid 1 1 1; block 4 1 1; buf 4 8'])
     check('witness: a dtype name bound in scope shadows its builtin spelling (`comptime float64 = '
-          'DType.uint8`: 1 byte, not 8), an imported one and one bound nowhere (no binding the '
-          'step sees: `float64` is no builtin name) are unresolved; the control, the member '
-          'DType.float64',
+          'DType.uint8`: 1 byte, not 8), an imported one (the import named) and one bound nowhere '
+          '(no binding the step sees: `float64` is no builtin name) are unresolved; the control, '
+          'the member DType.float64',
           [res(DTYPE, 'k'), res('from mine import float64\n' + DTYPE.replace(
               'comptime float64 = DType.uint8', ''), 'k'),
            res(DTYPE.replace('comptime float64 = DType.uint8', ''), 'k'),
            res(DTYPE.replace('[float64]', '[DType.float64]'), 'k')],
           ['grid 1 1 1; block 4 1 1; buf 1 4',
-           'unresolved: float64 (bound nowhere in the scopes that reach its use in a.mojo: a '
-           'value of another file)', 'unresolved: float64 (bound nowhere in the scopes that '
-           'reach its use in a.mojo: a value of another file)', 'grid 1 1 1; block 4 1 1; buf 8 4'])
+           'unresolved: float64 (bound at its use in a.mojo by the import `from mine import '
+           'float64` at the top level: a module of which no file is read)', 'unresolved: '
+           'float64 (bound nowhere in the scopes that reach its use in a.mojo: a value of another '
+           'file)', 'grid 1 1 1; block 4 1 1; buf 8 4'])
     alloc = DTYPE.replace('[float64]', '[DType.int16]')
     check('witness: an allocation is `enqueue_create_buffer` only on the pinned DeviceContext (a '
           'user object\'s method of that name, a receiver a parameter of another type); the '
@@ -1334,11 +1409,14 @@ def part_proofs(env: dict) -> dict:
     (pkg / W.OLEAN).mkdir(parents=True)
     (pkg / 'P.lean').write_text('def p := 1\n')
     (pkg / W.OLEAN / 'P.olean').write_bytes(b'p')
-    tcd = env['o'] / 'toolchain'
+    tcd = env['o'] / 'lean-prefix'
     (tcd / 'src' / 'lean').mkdir(parents=True)
     (tcd / 'lib' / 'lean').mkdir(parents=True)
     (tcd / 'src' / 'lean' / 'Init.lean').write_text('prelude\n')
     (tcd / 'lib' / 'lean' / 'Init.olean').write_bytes(b'init')
+    # its `bin/lean` an executable `ldd` reads (`true`'s bytes): the checker `proofs` hashes
+    (tcd / 'bin').mkdir()
+    shutil.copy(shutil.which('true') or '/bin/true', tcd / 'bin' / 'lean')
 
     def tc() -> dict:
         return {'prefix': str(tcd), 'imports': text_imports}
@@ -1366,14 +1444,17 @@ def part_proofs(env: dict) -> dict:
 
     def order(text: str):
         d = W.sha(text)
-        (o / 'order.tsv').write_text(f'rank\tpath\n# read\tt.mojo\t{d}\t{o}/src/t.mojo\n'
-                                     + laid_reads)
+        (o / 'order.tsv').write_text(f'rank\tpath\town\n# read\tt.mojo\t{d}\t{o}/src/t.mojo\n'
+                                     + laid_reads + OWN_ROW)
         return d
     d0 = order(VSRC)
+    lr2 = layout_read('TileTensor', 'row_major')
     w0, rd0 = W.witness_row(o / 'src', o / 'lib', 'max/kernels/src', row, W.order_reads(o))
-    check('witness_row: the source at order.tsv\'s digest is read, and recorded',
-          (w0, rd0), ('grid 2 1 1; block 5 1 1; buf 4 10; buf 4 10; buf 4 10; int 10',
-                      [f't.mojo={d0}'] + layout_read('TileTensor', 'row_major')))
+    check('witness_row: the source at order.tsv\'s digest is read, and recorded (as a set)',
+          unordered((w0, rd0)), unordered((
+              'grid 2 1 1; block 5 1 1; buf 4 10; buf 4 10; buf 4 10; int 10',
+              [f't.mojo={d0}'] + probed('max.gpu.host', '', *ROOTS) + lr2[:-1] +
+              probed('std.math', '', *ROOTS) + lr2[-1:] + closure_read())))
     check('witness_row: a source order.tsv records no digest of (no `# read` line) is refused',
           W.witness_row(o / 'src', o / 'lib', 'max/kernels/src', row, {}),
           ('unresolved: t.mojo: order.tsv records no digest of it (its `# read` lines): order '
@@ -1389,10 +1470,12 @@ def part_proofs(env: dict) -> dict:
     lreads = {'t.mojo': W.sha(ltest), 'max/kernels/src/l.mojo': W.sha(LSRC), **lr_reads}
     check('witness_row: a launch in the library file, its launcher\'s parameters bound by the '
           'test\'s call (the test read first, then the library file with the test as its caller)',
-          W.witness_row(lr, lr / 'lib', 'max/kernels/src', lrow, lreads),
-          ('grid 3 1 1; block 4 1 1; buf 4 12 12; int 12',
-           [f't.mojo={lreads["t.mojo"]}', f'max/kernels/src/l.mojo={W.sha(LSRC)}', 'l.mojo=-',
-            'l/__init__.mojo=-'] + layout_read('TileTensor', 'row_major')))
+          unordered(W.witness_row(lr, lr / 'lib', 'max/kernels/src', lrow, lreads)),
+          unordered(('grid 3 1 1; block 4 1 1; buf 4 12 12; int 12',
+                     [f't.mojo={lreads["t.mojo"]}', f'max/kernels/src/l.mojo={W.sha(LSRC)}'] +
+                     probed('max.gpu.host', *ROOTS) + ['l.mojo=-', 'l/__init__.mojo=-'] +
+                     lr2[:-1] + probed('max.gpu.host', '') + lr2[-1:] +
+                     probed('std.math', *ROOTS) + closure_read(False))))
     wrap = ('from l import launcher\ndef wrap(x: TileTensor, m: Int, ctx: DeviceContext):\n'
             '    launcher(x, m, ctx)\n')
     test2 = TEST.replace('launcher(', 'wrap(').replace(LAUNCHER_IMPORT, 'from w import wrap\n')
@@ -1409,21 +1492,22 @@ def part_proofs(env: dict) -> dict:
     check('witness_row: a launch in a library file whose launcher a third file\'s function calls '
           '(order.tsv\'s wrapper of the row\'s function at its path, `wrappers`: not another '
           'function\'s, not another path\'s, not the path itself), the wrapper\'s parameters '
-          'bound by the test\'s call; the controls, no wrapper file, and one order.tsv records no '
-          'digest of',
-          [via, W.witness_row(lr, lr / 'lib', 'max/kernels/src', wrow, wreads, via),
-           W.witness_row(lr, lr / 'lib', 'max/kernels/src', wrow, wreads),
+          'bound by the test\'s call (reads as sets); the controls, no wrapper file named (the '
+          'test\'s import closure, read since its calls of DeviceContext\'s methods are not '
+          'resolved, holds w.mojo: its call of the launcher is read, the same witness), and one '
+          'order.tsv records no digest of',
+          [via, unordered(W.witness_row(lr, lr / 'lib', 'max/kernels/src', wrow, wreads, via)),
+           unordered(W.witness_row(lr, lr / 'lib', 'max/kernels/src', wrow, wreads)),
            W.witness_row(lr, lr / 'lib', 'max/kernels/src', wrow,
                          {k: v for k, v in wreads.items() if not k.endswith('w.mojo')}, via)],
           [['max/kernels/src/w.mojo'],
-           ('grid 3 1 1; block 4 1 1; buf 4 12 12; int 12',
-            [f't2.mojo={W.sha(test2)}', f'max/kernels/src/w.mojo={W.sha(wrap)}',
-             f'max/kernels/src/l.mojo={W.sha(LSRC)}', 'w.mojo=-', 'w/__init__.mojo=-'] +
-            layout_read('TileTensor', 'row_major')),
-           ('unresolved: no enqueue_function of k in t2.mojo; x (a parameter of launcher in '
-            'max/kernels/src/l.mojo: the argument of the call that reaches the launch; no call of '
-            'launcher in max/kernels/src/l.mojo or t2.mojo)',
-            [f't2.mojo={W.sha(test2)}', f'max/kernels/src/l.mojo={W.sha(LSRC)}']),
+           unordered(wrapped := (
+               'grid 3 1 1; block 4 1 1; buf 4 12 12; int 12',
+               [f't2.mojo={W.sha(test2)}', f'max/kernels/src/w.mojo={W.sha(wrap)}',
+                f'max/kernels/src/l.mojo={W.sha(LSRC)}'] + probed('max.gpu.host', *ROOTS) +
+               ['w.mojo=-', 'w/__init__.mojo=-'] + lr2[:-1] + probed('max.gpu.host', '') +
+               lr2[-1:] + probed('std.math', *ROOTS) + closure_read(False))),
+           unordered(wrapped),
            ('unresolved: max/kernels/src/w.mojo: order.tsv records no digest of it (its `# read` '
             'lines): order again',
             [f't2.mojo={W.sha(test2)}'])])
@@ -1437,6 +1521,11 @@ def part_proofs(env: dict) -> dict:
           '    ctx.enqueue_function[k2](buf, grid_dim=1, block_dim=8)\n')
     k2 = 'def k2(p: UnsafePointer[Float32]):\n    pass\n'
     (lr / 't3.mojo').write_text(direct)
+    # the controls' test imports the agreeing w4's go, not w3's: a file the test imports is of
+    # its import closure, read for its launches since the calls of DeviceContext's methods are
+    # calls the graph does not resolve (`import_closure`)
+    agree = direct.replace('from w3 import go', 'from w4 import go')
+    (lr / 't5.mojo').write_text(agree)
     (lr / 'lib' / 'max' / 'kernels' / 'src' / 'w3.mojo').write_text(w3)
     (lr / 'lib' / 'max' / 'kernels' / 'src' / 'w4.mojo').write_text(w3.replace('=8)', '=4)'))
     (lr / 'lib' / 'max' / 'kernels' / 'src' / 'k2.mojo').write_text(k2)
@@ -1445,20 +1534,22 @@ def part_proofs(env: dict) -> dict:
     dreads = {'t3.mojo': W.sha(direct), 'max/kernels/src/w3.mojo': W.sha(w3),
               'max/kernels/src/w4.mojo': W.sha(w3.replace('=8)', '=4)')),
               'max/kernels/src/k2.mojo': W.sha(k2)}
+    arow, areads = dict(drow, source='t5.mojo'), {**dreads, 't5.mojo': W.sha(agree)}
     check('witness_row: the test\'s direct launch and a wrapper\'s launch of the same kernel at '
-          'another block are unresolved, both named; the control, a wrapper whose launch agrees '
-          '(credited, every file read recorded)',
+          'another block are unresolved, both named; the control, a test of a wrapper whose '
+          'launch agrees (credited, every file read recorded, as a set)',
           [W.witness_row(lr, lr / 'lib', 'max/kernels/src', drow, dreads,
                          ['max/kernels/src/w3.mojo'])[0],
-           W.witness_row(lr, lr / 'lib', 'max/kernels/src', drow, dreads,
-                         ['max/kernels/src/w4.mojo'])],
+           unordered(W.witness_row(lr, lr / 'lib', 'max/kernels/src', arow, areads,
+                                   ['max/kernels/src/w4.mojo']))],
           ['unresolved: the launch of k2 in t3.mojo gives `grid 1 1 1; block 4 1 1; buf 4 8` and '
            'the one in max/kernels/src/w3.mojo gives `grid 1 1 1; block 8 1 1; buf 4 8`: the step '
            'credits one launch only when every file read that launches it agrees',
-           ('grid 1 1 1; block 4 1 1; buf 4 8',
-            [f'{p}={dreads[p]}' for p in ('t3.mojo', 'max/kernels/src/w4.mojo',
-                                          'max/kernels/src/k2.mojo')] +
-            ['k2.mojo=-', 'k2/__init__.mojo=-'])])
+           unordered(('grid 1 1 1; block 4 1 1; buf 4 8',
+                      [f'{p}={areads[p]}' for p in ('t5.mojo', 'max/kernels/src/w4.mojo',
+                                                    'max/kernels/src/k2.mojo')] +
+                      ['k2.mojo=-', 'k2/__init__.mojo=-'] + probed('max.gpu.host', '', *ROOTS) +
+                      probed('w4', '')))])
     src4 = lr / 'lib' / 'max' / 'kernels' / 'src'
     two = ('from max.gpu.host import DeviceContext, DeviceBuffer\n\n'
            'def launch_a(ctx: DeviceContext, buf: DeviceBuffer[DType.float32]):\n'
@@ -1490,8 +1581,8 @@ def part_proofs(env: dict) -> dict:
           f'definitions of k in one file (lines {ka} and {kb}, nested in two launchers), one '
           'launched at 4 and one at 8, each row its own; two top-level definitions of k, the row '
           'one of them (unresolved: an overloaded name); a row with no line; order.tsv\'s entry '
-          'of the definition through a may-edge `?` or of no universe definition `:-` '
-          '(unresolved); the control, the entry through must-edges at the line',
+          'of the definition through a may-edge `?` (a source candidate) or of no universe '
+          'definition `:-` (unresolved); the control, the entry through must-edges at the line',
           [wr(trow), wr(dict(trow, line=kb)),
            wr(dict(trow, path='max/kernels/src/ov.mojo', source='max/kernels/src/ov.mojo',
                    line='2')),
@@ -1505,19 +1596,17 @@ def part_proofs(env: dict) -> dict:
            'overloaded name denotes',
            'unresolved: the kept row names no definition of k (its path and line): the step '
            'reads the launches of the definition at the row\'s line',
-           f'unresolved: order.tsv\'s entry k@max/kernels/src/two.mojo:{ka}?<max/kernels/src/'
-           f'two.mojo:launch_a may reach the definition of k at max/kernels/src/two.mojo:{ka} '
-           '(through a may-edge): the step does not read which it reaches',
+           candidate('k', 'max/kernels/src/two.mojo', ka, 't4.mojo'),
            'unresolved: order.tsv\'s entry k@max/kernels/src/two.mojo:-<max/kernels/src/'
            f'two.mojo:launch_a may reach the definition of k at max/kernels/src/two.mojo:{ka} (a '
            'definition that is no universe definition): the step does not read which it reaches',
            'grid 1 1 1; block 4 1 1; buf 4 8'])
     check('witness_row: the definition\'s file missing, the test launching the kernel '
-          '(unresolved, named); the control, the file there',
+          '(unresolved, named); the control, the file there (the test of w4, agreeing)',
           [W.witness_row(lr, lr / 'lib', 'max/kernels/src',
                          dict(drow, path='max/kernels/src/gone.mojo'),
                          {**dreads, 'max/kernels/src/gone.mojo': W.sha(k2)}),
-           W.witness_row(lr, lr / 'lib', 'max/kernels/src', drow, dreads)[0]],
+           W.witness_row(lr, lr / 'lib', 'max/kernels/src', arow, areads)[0]],
           [('unresolved: max/kernels/src/gone.mojo: no file', [f't3.mojo={dreads["t3.mojo"]}']),
            'grid 1 1 1; block 4 1 1; buf 4 8'])
     (o / 'witness.tsv').write_text(f'file\tsha256\tkernel\twitness\na.ll\ts1\tk1\t{w0}\n')
@@ -1533,17 +1622,29 @@ def part_proofs(env: dict) -> dict:
             '\t'.join(r) for r in rows) + '\n')
     rdr, ol = W.reader(root), W.oleans(root, o / 'theorems' / f'{d}.lean', tc())
     proved = ['a.ll', 's1', 'k1', 'r1', rdr, f't.mojo;vector_addition;t.mojo;{VLINE}',
-              f't.mojo={d0}', '-',
-              W.sha(w0), cl, ol, 'proved', '', d, '3.0', '100', '90']
+              f't.mojo={d0}', '-', f't.mojo={d0}',
+              W.sha(w0), cl, ol, 'proved', '', d, '3.0', '100', '90', ck := W.checker(root, tc())]
     fail = ['b.ll', 's2', 'k2', 'r1', rdr, f't.mojo;vector_addition;t.mojo;{VLINE}', '-', '-',
-            '-', '-', '-',
-            'automation failure', 'the witness: unresolved: n', '-', '-', '-', '-']
+            '-', '-', '-', '-',
+            'automation failure', 'the witness: unresolved: n', '-', '-', '-', '-', '-']
     write(proved, fail)
     pr = W.proofs(o, root, tc())
-    check('proofs: the control, a proved row with its theorem file, sources, witness and import '
-          'closure as checked; a failure',
+    check('proofs: the control, a proved row with its theorem file, sources, witness, import '
+          'closure and checker as checked; a failure',
           pr, {('s1', 'k1', 'r1'): ('proved', ''),
                ('s2', 'k2', 'r1'): ('automation failure', 'the witness: unresolved: n')})
+    # the checker's `lean` binary changed since the check (a byte appended), then put back
+    lean = tcd / 'bin' / 'lean'
+    b0 = lean.read_bytes()
+    lean.write_bytes(b0 + b'x')
+    got = [W.proofs(o, root, tc())[('s1', 'k1', 'r1')], ck1 := W.checker(root, tc())]
+    lean.write_bytes(b0)
+    got.append(W.proofs(o, root, tc())[('s1', 'k1', 'r1')])
+    check('proofs: the checker\'s `lean` binary changed since the check: check again, both digests '
+          'named; the control, its bytes put back: proved',
+          got, [('automation failure', 'the witness: check again (the checker (the `lean` binary '
+                 f'and the libraries it loads) is at digest {ck1[:16]} now, the row was checked '
+                 f'by {ck[:16]})'), ck1, ('proved', '')])
     mode = 'the mode applies (x): coversEntry holds' + W.NO_LAUNCH
     att = [{'sha256': 's1', 'kernel': 'k1', 'revision': 'r1', 'outcome': 'automation failure',
             'reason': mode},
@@ -1594,8 +1695,8 @@ def part_proofs(env: dict) -> dict:
     # the kept row of the digest and kernel now reads another source, u.mojo at block 32 (the
     # IR digest unchanged): the theorem checked at t.mojo's launch is not credited to it
     (o / 'src' / 'u.mojo').write_text(host)
-    (o / 'order.tsv').write_text(f'rank\tpath\n# read\tt.mojo\t{d0}\t{o}/src/t.mojo\n'
-                                 f'# read\tu.mojo\t{d1}\t{o}/src/u.mojo\n' + laid_reads)
+    (o / 'order.tsv').write_text(f'rank\tpath\town\n# read\tt.mojo\t{d0}\t{o}/src/t.mojo\n'
+                                 f'# read\tu.mojo\t{d1}\t{o}/src/u.mojo\n' + laid_reads + OWN_ROW)
     keep('u.mojo')
     check('proofs: the kept row of the digest and kernel now reads another source (u.mojo, block '
           '32, the IR digest unchanged), every file the witness read unchanged: check again',
@@ -1709,8 +1810,8 @@ def part_proofs(env: dict) -> dict:
              f'# read\tw1.mojo\t{W.sha("# w1" + chr(10))}\t-\n'
              f'# read\tw2.mojo\t{W.sha("# w2" + chr(10))}\t-\n'
              f'0\tt.mojo\tvector_addition@t.mojo:{VLINE}<{{}}.mojo:wrap\n')
-    write(proved[:6] + [f'{proved[6]},w1.mojo={W.sha("# w1" + chr(10))}', 'w1.mojo'] +
-          proved[8:], fail)
+    write(proved[:6] + [f'{proved[6]},w1.mojo={W.sha("# w1" + chr(10))}', 'w1.mojo',
+                        f'{proved[8]},w1.mojo={W.sha("# w1" + chr(10))}'] + proved[9:], fail)
     for w in ('w1', 'w2'):
         (o / 'order.tsv').write_text(reach.format(w))
         got.append(W.proofs(o, root, tc())[('s1', 'k1', 'r1')])
@@ -1812,6 +1913,7 @@ def part_run(env: dict) -> dict:
 
     plib = env['o'] / 'plib'
     pins, plaid = pinned_lib(plib), layout_lib(plib)
+    plaid += pinned_reads(plib, pins)
 
     def run(wrap: str, deps=None, lib=plib, pin=pins):
         out = io.StringIO()
@@ -1843,8 +1945,8 @@ def part_run(env: dict) -> dict:
            [1, 'witness: order.tsv is of format 5, not 6 (format 6 records the revision of the '
             f'code that wrote its graph, no earlier one does): {sweep_graph.RUN_ORDER}; nothing '
             'checked', False]])
-    (st / 'order.tsv').write_text(f'rank\tpath\n{sweep_graph.order_line("0" * 40)}\n'
-                                 f'# read\tt.mojo\t{W.sha(VSRC)}\t-\n' + plaid)
+    (st / 'order.tsv').write_text(f'rank\tpath\town\n{sweep_graph.order_line("0" * 40)}\n'
+                                 f'# read\tt.mojo\t{W.sha(VSRC)}\t-\n' + plaid + OWN_ROW)
     seen = []
 
     def refuse(*a):
@@ -2002,10 +2104,11 @@ def part_run(env: dict) -> dict:
     e, out, rows = run(wrapper('ok'), lambda *a: None)
     th = st / 'theorems' / f'{d}.lean'
     check('cmd_witness: the control, the closure built: proved, the row with the reader, the kept '
-          'row and the .olean digest',
-          [b, e, [(r['outcome'], r['reader'], r['kept'], r['olean']) for r in rows]],
+          'row, the .olean digest and the checker\'s (the `lean` that ran the check and its '
+          'libraries: `checker` now)',
+          [b, e, [(r['outcome'], r['reader'], r['kept'], r['olean'], r['checker']) for r in rows]],
           [0, 0, [('proved', W.reader(lk), f't.mojo;vector_addition;t.mojo;{VLINE}',
-                   W.oleans(lk, th))]])
+                   W.oleans(lk, th), W.checker(lk, {}))]])
     # the launcher's caller in a third file: order.tsv's cell as the order step writes it, the
     # chain through w.wrap naming l.mojo, which holds the launcher (on the chain, read)
     s2 = env['o'] / 'run2'
@@ -2023,15 +2126,17 @@ def part_run(env: dict) -> dict:
                                  'a.ll\tt2.mojo\tk\tk1\ts1\tsm_90\tmax/kernels/src/l.mojo\t'
                                  f'{LLINE}\n')
     (s2 / 'attempts.tsv').write_text((st / 'attempts.tsv').read_text())
+    p2 = pinned_lib(s2 / 'lib')
     (s2 / 'order.tsv').write_text(
         f'rank\tpath\treaches\n{sweep_graph.order_line("0" * 40)}\n'
         f'# read\tt2.mojo\t{W.sha(test2)}\t-\n# read\tmax/kernels/src/l.mojo\t{W.sha(LSRC)}\t-\n'
         f'# read\tmax/kernels/src/w.mojo\t{W.sha(wrap)}\t-\n' + layout_lib(s2 / 'lib') +
+        pinned_reads(s2 / 'lib', p2) +
         f'0\tt2.mojo\tk@max/kernels/src/l.mojo:{LLINE}<max/kernels/src/w.mojo:wrap:2>max/kernels/'
         'src/l.mojo\n')
     with contextlib.redirect_stdout(io.StringIO()):
         W.cmd_witness(s2, s2 / 'src', s2 / 'lib', 'max/kernels/src', 'r1', lk, 60,
-                      wrapper('ok2', to=s2), None, lambda *a: None, pinned_lib(s2 / 'lib'))
+                      wrapper('ok2', to=s2), None, lambda *a: None, p2)
     check('cmd_witness: the launcher\'s caller in a third file, read through the order row\'s '
           'wrapper (order.tsv\'s `reaches`, `wrappers`), the wrapper recorded (`via`)',
           [[r['witness'] for r in W.rows_of((s2 / 'witness.tsv').read_text())],
@@ -2198,9 +2303,9 @@ def part_run(env: dict) -> dict:
     check('witness_entry: the step run in a new process from a read-only snapshot of its code: the '
           'reader edited by a hook between the entry and the snapshot, the run prints the '
           'snapshot\'s revision, that of the edited bytes, and runs their code; the control; the '
-          'snapshot\'s files (the reader, the compile evidence\'s check, the call graph\'s and '
-          'the crediting rules\' modules, their imports, the generator, the pins), read-only, its '
-          'revision kept when the repository\'s moves',
+          'snapshot\'s files (the reader, the compile evidence\'s check, the call graph\'s, '
+          'the crediting rules\' and the order step\'s modules, their imports, the generator, '
+          'the pins), read-only, its revision kept when the repository\'s moves',
           [got, r0 != r1],
           [[[1, [f'witness: the reader at {r0}, run from a read-only snapshot of its files', stop,
                  '']],
@@ -2210,7 +2315,8 @@ def part_run(env: dict) -> dict:
             [['lake-manifest.json', 'lean-toolchain', 'scripts/SafeSweep.lean',
               'scripts/SweepImports.lean', 'scripts/cited.py', 'scripts/kernel_universe.py',
               'scripts/sweep_closure.py', 'scripts/sweep_credit.py', 'scripts/sweep_deps.py',
-              'scripts/sweep_files.py', 'scripts/sweep_graph.py', 'scripts/sweep_proofs.py',
+              'scripts/sweep_files.py', 'scripts/sweep_flow.py', 'scripts/sweep_graph.py',
+              'scripts/sweep_order.py', 'scripts/sweep_proc.py', 'scripts/sweep_proofs.py',
               'scripts/sweep_run.py', 'scripts/sweep_scope.py', 'scripts/sweep_witness.py'],
              ['0o444', '0o555'], True, True]], True])
     # a start-up that imports a module of the reader's name from elsewhere: a virtual environment

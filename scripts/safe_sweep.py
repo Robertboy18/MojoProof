@@ -49,10 +49,13 @@ names a step writes through (`compile.tsv.new`, `order.tsv.new`, `kept.tsv.new`,
       path, `:-` when it is none of them (another
       function of the name there, never evidence of a universe definition), `?` when every chain to
       it has a call that two or more overloads bind, a may-edge: `reached`, `reach_entries`; `own`
-      the universe names of the file's own functions it launches, `Graph.own_launches`; its third
+      the file's own functions of universe names it launches, `name:line:offset[?]`, the line and
+      offset of the definition (`-:-` for a name the file defines twice or more) and `?` when no
+      chain to it is of sure edges only, `Graph.own_launches`; its third
       line the format line, `order_line`, with universe.tsv's commit and the revision of the
-      order step's code that wrote the graph, `producer` (sweep_graph.py, sweep_credit.py and the
-      modules of scripts/ they import): `keep`, `table` and `witness` refuse an order.tsv with
+      order step's code that wrote the graph, `producer` (sweep_order.py, which decides the rows,
+      sweep_graph.py, sweep_credit.py and the modules of scripts/ they import): `keep`, `table`
+      and `witness` refuse an order.tsv with
       none, of another format (every earlier one, which records no such revision), of another
       producer revision or of another universe.tsv, saying what to run, `format_refused`,
       `order_refused`; written nothing when universe.tsv names no commit), through a
@@ -310,7 +313,8 @@ names a step writes through (`compile.tsv.new`, `order.tsv.new`, `kept.tsv.new`,
       exits 1 unless `universe_fn`, `ambiguous`, `module_defs`, `name_templates` (a name a function
       gives its kernels; a placeholder's string literals read whole, a placeholder giving no text),
       `keep_credit` (a tie with the file's own function credited only on a must-edge, never when
-      the file launches its own function of the name too), `def_line`, `order_refused`,
+      the file launches its own function of the name too), `def_line`, `order_refused`, `producer`
+      (over sweep_order.py's decisions),
       `Graph.own_launches`,
       `arch_of`, `retry_arch`, `amd_only`, `launch_sites`, `file_defs`, `bound_names`, `def_scopes`,
       `order` (its launches by name, `file_launches`), `universe_rows` (two definitions of one name
@@ -423,11 +427,12 @@ import sweep_witness  # noqa: E402  (the witness step, its theorems and proofs.t
 from sweep_files import *  # noqa: E402,F403  (the state's files)
 from sweep_proc import *  # noqa: E402,F403  (a compile's target, command, process and log)
 from sweep_deps import *  # noqa: E402,F403  (a compile's record and its checks)
+# the order step's decisions (`DIRS`, `order_table`), which its code revision covers
+from sweep_order import *  # noqa: E402,F403  (the order step's rows)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 UNIVERSE = ROOT / 'roadmap' / 'kernels' / 'universe.tsv'
 SWEEP = ROOT / 'roadmap' / 'kernels' / 'sweep.tsv'
-DIRS = ['max/kernels/test/gpu', 'max/examples']
 MIN_AVAIL_GB = 400
 MAX_BUSY = 75.0
 OWN_EXIT = {'124': 'the compile timed out (exit 124, mojoc.sh\'s 900 s timeout)',
@@ -604,59 +609,35 @@ def cmd_versions(state: pathlib.Path) -> int:
 
 @one_writer('order', make=True)
 def cmd_order(src: pathlib.Path, state: pathlib.Path, lib: pathlib.Path | None = None) -> int:
-    """Writes <state>/order.tsv (`order`, the `reaches` column from the call graph `Graph(src,
-    lib)`) after moving the output directories of the earlier layout to their sources' keys with
-    the ranks of the order.tsv it replaces (`migrate`; when that cannot be done, it writes nothing
-    and returns 1), through a temporary file renamed onto it, and prints the graph's size (its
-    unresolved calls by each kind, `UNRESOLVED`). Its format line records universe.tsv's commit
-    and the order step's code revision (`order_line`, `producer`: keep, table and the witness step
-    refuse an order.tsv of another, `format_refused`). After its rows it writes each distinct
-    chain of the `reaches` entries once, a `# chain` line (`order_cells`, `CHAIN_LINE`), then one
-    `# read` line (`READ_LINE`) per file it read, each with the SHA-256 of
-    the bytes it read (`read_source`; a blob digest per file, not one per tree) and the file's
-    absolute name: the test files under `DIRS`, every file the call graph read or looked for
-    (`Graph.read`, `-` for one it found absent) and every module file of the universe (`keep`
-    reads them: the templates and definitions), each from the tree the graph reads it from
-    (`Graph.root`), in path order; a file whose bytes two reads found different (changed while
-    order ran) writes nothing and returns 1. `keep` and `table` refuse the order.tsv when one of
-    those files is not at its digest now (`sources_changed`)."""
+    """Writes <state>/order.tsv, the lines `order_table(src, lib, UNIVERSE, arch_of)` gives
+    (sweep_order.py: the test files under its `DIRS`, the rows in `order`'s order, the `reaches`
+    column from the call graph `Graph(src, lib)`, each distinct chain once in a `# chain` line,
+    `order_cells`, `CHAIN_LINE`, then one `# read` line, `READ_LINE`, per file it read, with the
+    SHA-256 of the bytes it read and the file's absolute name: the test files, every file the
+    call graph read or looked for, `-` for one it found absent, and every module file of the
+    universe, which `keep` reads), after moving the output directories of the earlier layout to
+    their sources' keys with the ranks of the order.tsv it replaces (`migrate`; when that cannot
+    be done, it writes nothing and returns 1), through a temporary file renamed onto it, and prints
+    the graph's size (its unresolved calls by each kind, `UNRESOLVED`). Its format line records
+    universe.tsv's commit and the order step's code revision (`order_line`, `producer`, whose
+    files hold every decision of the rows: keep, table and the witness step refuse an order.tsv of
+    another, `format_refused`); this function only reads the arguments, writes the lines and
+    prints the counts. Writes nothing and returns 1 for a state whose `out` is a link, a
+    universe.tsv that names no commit, or a file whose bytes two reads found different (changed
+    while order ran). `keep` and `table` refuse the order.tsv when one of the files read is not
+    at its digest now (`sources_changed`)."""
     if linked_out(state):
         print(f'order: {linked_out(state)}; order.tsv not written')
         return 1
-    files, read = {}, {}
-    for d in DIRS:
-        for p in sorted((src / d).rglob('*.mojo')):
-            files[k := str(p.relative_to(src))], digest = read_source(p)
-            read[k] = (p, digest)
-    utext = UNIVERSE.read_text()
-    if (commit := universe_commit(utext)) is None:
-        print(f'order: {UNIVERSE} names no commit on its first line; order.tsv not written')
+    made = order_table(src, lib, UNIVERSE, arch_of)
+    if isinstance(made, str):
+        print(f'order: {made}; order.tsv not written')
         return 1
-    rows = universe_rows(utext)
-    names, fns = sorted({n for _, n, _ in rows}), set(universe_keys(rows))
-    lines = {k: set(v) for k, v in def_lines(rows).items()}
-    g = Graph(src, lib)
-    reach, chains = order_cells({p: reached(g, p, fns, lines) for p in files})
-    for p in sorted({p for p, _ in fns}):
-        if p not in g.read:
-            g.read[p] = (g.root(p) / p, file_digest(g.root(p) / p))
-    if (two := sorted(p for p, (_, d) in g.read.items() if p in read and read[p][1] != d)):
-        print(f'order: {two[0]} read at two digests (changed while order ran); order.tsv not '
-              'written')
-        return 1
-    read.update(g.read)
     state.mkdir(parents=True, exist_ok=True)
-    out = ['rank\tpath\tbytes\tarch\tlaunches\treaches\town',
-           f'# reaches: the call graph over {src} and the library {LIB} of {lib or src}',
-           order_line(commit)]
-    for i, (p, n, hits, via) in enumerate(order(files, names, reach)):
-        own = sorted(g.own_launches(p) & set(names))
-        out.append(f'{i}\t{p}\t{n}\t{arch_of(p) or "-"}\t{",".join(hits) or "-"}\t'
-                   f'{",".join(via) or "-"}\t{",".join(own) or "-"}')
-    reads = [f'{READ_LINE}{p}\t{d}\t{os.path.abspath(f)}' for p, (f, d) in sorted(read.items())]
-    if publish(state, '\n'.join(out + chains + reads) + '\n') is None:
+    if publish(state, '\n'.join(made.rows + made.chains + made.reads) + '\n') is None:
         return 1
-    cols = [l.split('\t') for l in out[3:]]
+    g, files, read, chains, reads = made.graph, made.files, made.read, made.chains, made.reads
+    cols = [l.split('\t') for l in made.rows[3:]]
     loaded = [f for f, t in g.texts.items() if t is not None]
     print(f'{len(files)} files, {sum(c[4] != "-" for c in cols)} launch a universe function by '
           f'name, {sum(c[5] != "-" for c in cols)} reach one in the call graph '
@@ -1067,10 +1048,8 @@ def cmd_keep(src_root: pathlib.Path, state: pathlib.Path, dest: pathlib.Path,
         return 1
     otext = ot.read_text()
 
-    def here(p: str, f: pathlib.Path) -> pathlib.Path | None:
-        base = lib if lib and p.startswith(LIB + '/') else src_root
-        return base / p if base else None
-    if (why := sources_changed(otext, here) or compiles_changed(state, src_root, otext)):
+    if (why := sources_changed(otext, order_where(src_root, lib)) or
+            compiles_changed(state, src_root, otext)):
         print(f'keep: {why}; nothing kept')
         return 1
     urows = universe_rows(utext)
@@ -1086,7 +1065,9 @@ def cmd_keep(src_root: pathlib.Path, state: pathlib.Path, dest: pathlib.Path,
     # (source, name) -> the paths of its reaches of a function of the name that is no universe
     # definition (`NO_DEF`): a reach of the path still, never of a universe definition's line
     off = collections.defaultdict(set)
-    own_of = {r['path']: set(r.get('own', '-').split(',')) - {'-'} for r in order_rows}
+    # the names of the test's own kernels a chain launches, through a may-edge too (`own_entries`:
+    # a reason to withhold credit, never a positive one)
+    own_of = {r['path']: {e[0] for e in own_entries(r.get('own', '-'))} for r in order_rows}
     for r in order_rows:
         for n, p, line, must, _ in reach_entries(r.get('reaches', '-')):
             reach[r['path'], n].add(p)
@@ -1649,8 +1630,7 @@ def cmd_table(src: pathlib.Path, state: pathlib.Path, files: pathlib.Path, commi
         print(f'table: {why}; {SWEEP} not written')
         return 1
     otext = ot.read_text()
-    if (why := sources_changed(otext, lambda p, f: f if p.startswith(LIB + '/') else src / p)
-            or deps_changed(state, src, otext)):
+    if (why := sources_changed(otext, order_where(src)) or deps_changed(state, src, otext)):
         print(f'table: {why}; {SWEEP} not written')
         return 1
     if (why := pair_refused(state) or kept_refused(state, u)):

@@ -346,6 +346,10 @@ MojoProof.Sym.Kernel.walks_covers
 MojoProof.Sem.Kernel.admitsWalk
 MojoProof.Sem.Kernel.safe_of_walks
 MojoProof.Sym.Kernel.walkFail
+MojoProof.Sym.RetWith.of_tree
+MojoProof.Sym.WalkWith.guard
+MojoProof.Sym.launchArgs_res
+MojoProof.Sym.Kernel.condDef_eval
 # block checker (Sym/Block, Sym/Term, Sym/Loop, Sym/PtrMem)
 MojoProof.Sym.Block.sound
 MojoProof.Sym.Block.sound_pathWith_ptrs

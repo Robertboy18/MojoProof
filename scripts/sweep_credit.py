@@ -566,11 +566,12 @@ def named_top(kernel: str, names: dict | None) -> tuple[int, set[tuple[str, str]
 def module_defs(src_root: pathlib.Path | None, lib: pathlib.Path | None,
                 paths: set[str], read=local_defs) -> dict:
     """The names each module at `paths` (the universe's source paths) defines (`local_defs` of
-    its file; or `read` of it, `name_templates`): a path under `LIB` read from `lib` when given,
-    else every path from `src_root`; a path with no file there has no entry."""
+    its file; or `read` of it, `name_templates`): a path under a root of `LIB_ROOTS` read from
+    `lib` when given (`tree_of`), else every path from `src_root`; a path with no file there has
+    no entry."""
     out = {}
     for p in sorted(paths):
-        base = lib if lib and p.startswith(LIB + '/') else src_root
+        base = tree_of(p, src_root, lib)
         if base and (base / p).is_file():
             out[p] = read((base / p).read_text(errors='replace'))
     return out

@@ -264,9 +264,20 @@ structure Valuation where
   /-- The `fmul contract` operands at the block entry. -/
   prods : Nat → Option (Val × Val)
 
-/-- The statement at position `pc` of block `lbl` of the valuation's function. -/
+/-- The statement at position `pc` of block `lbl` of `fn`: the first block of `fn` with label
+`lbl`, then its statement at `pc`; `none` when `fn` has no such block or the block has fewer than
+`pc + 1` statements. -/
+def _root_.MojoProof.LLVM.Func.stmtAt (fn : Func) (lbl pc : Nat) : Option Stmt :=
+  (fn.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?)
+
+/-- The statement at position `pc` of block `lbl` of the valuation's function
+(`Func.stmtAt`). -/
 def Valuation.stmt (V : Valuation) (lbl pc : Nat) : Option Stmt :=
-  (V.fn.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?)
+  V.fn.stmtAt lbl pc
+
+-- `Valuation.stmt` is `Func.stmtAt` of the valuation's function, by definition.
+example (V : Valuation) (lbl pc : Nat) :
+    V.stmt lbl pc = (V.fn.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) := rfl
 
 /-- A scope of the valuation's context, entry memory and entry registers with every oracle number
 0: the scope `SNode.callAt` evaluates its constant arguments and its intrinsic in, which read only
@@ -759,7 +770,10 @@ theorem SVal.eval_append {V : Valuation} {vs : List (Except Fault Val)} {x : SVa
 inductive Cond where
   /-- `x` evaluates without a fault. -/
   | ok (x : SVal)
-  /-- `x` evaluates to a word (a branch condition). -/
+  /-- `x` evaluates to a word of some width (`Val.bits w b` for some `w` and `b`), not
+  necessarily of width 1 (LLVM's `i1`): the obligation the block checker adds for the condition
+  of a conditional branch or of a `phi` exit, whose destination reads the word's bit 0
+  (`Exit.target`, `Exit.dest`). -/
   | bool (x : SVal)
   /-- The effects `es` run without a fault. -/
   | mem (es : List SEff)

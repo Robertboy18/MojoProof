@@ -981,13 +981,34 @@ not at `NaiveThread.oN`'s `k0 + 54 + 18 j` and `k0 + 55 + 18 j`.
 
 ## The clause inside `mat` (plan)
 
-**The syntax.** `mat loop acc := ACC bytes := BYTES` (with `by TAC` for the obligations, default
-`mojo_obl`), after `mat`'s other forms: `ACC : Mat.Thread … → Nat → Val`, the accumulator's value
+**The syntax.** `mat loop pre := PRE acc := ACC bytes := BYTES` (with `by TAC` for the
+obligations, default `mojo_obl`), after `mat`'s other forms: `PRE`, the premise `pre` on the thread
+and its parameters (below); `ACC : Mat.Thread … → Nat → Val`, the accumulator's value
 at the head of round `j` of the thread `θ`; `BYTES : Mat.Thread … → Nat → Option (List MemByte)`,
 the bytes the thread `k` stores in its cell, which replace `Mat.Thread`'s free bytes `bs`. Both
 are closed terms over `θ`, so they can name its launch, sizes, tensors and oracle family, which a
 closed `pre`, `inv` or `post` over a valuation cannot (reason 1 above); the bytes are fixed by
 the clause, not a binder (reason 2).
+
+**The strides and the element type come in as premises.** `Mat.Thread` is generic in the strides
+`sA`, `sB`, `sC`, the element type (`α`, `t`, `enc`) and the tensors, while a compiled kernel's
+addresses use its constants: the naive matmul's load of round `j` is at `row * 768 + j`, which is
+`x`'s element `(row, j)` only when `sA = 768`. So the goals over `θ` are false at other strides,
+and each of `n.init`, `n.round` and `n.exit` takes `pre θ` as a hypothesis. `pre` reaches the
+kernel theorem only through a goal of its own, `n.pre` (below): `Mat.Pre`
+(MojoProof/Sem/Precond.lean:483) leaves the strides free and the hypothesis `mat … inv`
+generates is over every `Mat.Thread` with no premise (MojoProof/Sym/KernelCmd.lean:1666), so a
+`pre` used as a bare hypothesis would make the three goals vacuous at `PRE := False` and the
+kernel theorem a claim at strides the addresses do not have. For naive `pre θ`
+states `sA = 768`, `sB = 768`, `sC = 50257` (`entryF_corpus` in
+MojoProofTest/NaiveFamRun.lean), the element type (`α` the binary32 model, `t = .fp .float`,
+`enc = Val.ofFloat .float`), `K ≤ 768` and the `i32` ranges of the sizes and offsets. The
+equations are on the type's parameters, so the tactic substitutes them first and the goals are
+at the fixed strides, the form at which `mojo_obl` closes a round's and the exit's premises
+("What the tactic must still do" above). The clause does not read the strides from `ACC`'s type:
+that would hold only for the kernels whose `ACC` happens to fix them, a special case of one IR's
+constants. A `PRE` that leaves out a stride the addresses use leaves `n.round` or `n.exit` open,
+refused as an open obligation (below).
 
 **For which programs.** A kernel that `mat` with no terms accepts (its paths and its one chain
 derived and checked), whose chain is one loop with no nested loop (as `mat … inv` requires,
@@ -999,7 +1020,8 @@ compiles is one; the gemv and gevm kernels are not (block 0 or 3 outside the fra
 
 **What it proves.** With `I θ j W` the generated invariant (the counter register is `j`, the
 accumulator register is `ACC θ j`, and the accumulator carries no `fmul contract` operands),
-together with what `mat … inv` already proves at every head (`Mat.Head`, `n.kept`):
+together with what `mat … inv` already proves at every head (`Mat.Head`, `n.kept`), each
+obligation with the hypothesis `pre θ`:
 
 - `n.init`: at every `θ`, `I θ 0` at the loop head after the chain's path in;
 - `n.round`: at every `θ`, round `j < max K 0` and head `W` of round `j` where `Mat.Head` and
@@ -1009,9 +1031,25 @@ together with what `mat … inv` already proves at every head (`Mat.Head`, `n.ke
   `fmul` of pair `j`, `floatBin_dotStep`);
 - `n.exit`: at the head of round `max K 0` with `I θ (max K 0)`, the path out to `ret` with `Elem`
   after `k + 1` threads at `BYTES` and `Elem.Only` (`RetWith`);
-- `n.loop`: `LoopIterWith … (I θ)` at every `θ`, from the three (`naiveRun.sound_inv`'s premise
-  `H`), and `n.sound_loop`, `n.sound_inv` at `I` with `H := n.loop`: the kernel theorem with no
-  premise on the threads' runs, `Kernel.Sound` for every launch and memory of `Mat.Pre`.
+- `n.pre`: the implication from the caller's precondition to `pre`, `∀ θ, Mat.Pre … θ → pre θ`
+  (`Mat.Pre` at `θ`'s layout, alignment, memory, blocks, sizes and tensors, with the strides and
+  the element type specialized to those the IR fixes: for naive 768, 768 and 50257 and binary32,
+  `t = .fp .float`, `enc = Val.ofFloat .float`; `K ≤ 768` and the `i32` ranges are `Mat.Pre`'s
+  `le` and `lt` there), its own goal, closed by the clause's tactic or refused;
+- `n.loop`: `LoopIterWith … (I θ)` at every `θ` of `pre`, from the three
+  (`naiveRun.sound_inv`'s premise `H` there), and `n.sound_loop`, `n.sound_inv` at `I` with
+  `H := fun θ hθ => n.loop θ (n.pre θ hθ)`, so `n.loop` is used only through `n.pre`: the
+  kernel theorem with no premise on the threads' runs, `Kernel.Sound` for every launch and
+  memory of `Mat.Pre` at the strides and the element type the IR fixes (for naive, binary32 and
+  the strides 768, 768 and 50257 of the older compile's `NaiveKernel.correct`,
+  MojoProofTest/NaiveFamRun.lean).
+- `pre` is satisfiable, by an instance in the clause's test: for naive's newer compile
+  (`naiveNew`, MojoProofTest/Nightly.lean), `preW`'s launch, arguments and sizes
+  (`launch2 1 1 2 3`, `Mat.args NaiveSpec.z 1 2 3 1 1 4`, `m = n = 1`, `K = 4`,
+  MojoProofTest/NaiveWalk.lean) at the strides 768, 768 and 50257, on `memW` rebuilt by
+  `Mat.mem` at the newer compile's layout (`memW` is at the older compile's, `lN`), its
+  `Mat.Pre` by `Mat.pre_mem` as `preW`'s, and one thread `θ` of that launch with `pre θ` by
+  evaluation; so `n.pre`'s premise has a model and the three goals are not vacuous.
 
 Each obligation is stated over `θ` and its facts, proved by the tactic and checked by the kernel;
 the clause evaluates no launch. For naive's newer compile, `naiveRun.sound_loop` and its
@@ -1025,12 +1063,14 @@ generated one or deleted with an `example` of its statement (listed when done).
 **What it refuses** (each message names the command and the block, and the command adds
 nothing): a chain that is not one loop, or a nested loop; a header whose unkept `phi`s are not a
 counter and one accumulator; a counter that does not run `max K 0` rounds; an obligation the
-tactic leaves open (the message names `n.init`, `n.round` or `n.exit` and the goal, as the loop
-clause's `n.step` does); an `ACC` that is not the accumulator's value (at `n.init` when `ACC θ 0`
-is not the path in's value, at `n.round` when `ACC θ (j + 1)` is not the round's step of `ACC θ
-j`), named as the accumulator term; `BYTES` that the exit does not store, named as the bytes term.
-The twins: a tactic that leaves `n.round` open (the goal pinned) and an accumulator term off by
-one round (refused, named).
+tactic leaves open (the message names `n.pre`, `n.init`, `n.round` or `n.exit` and the goal, as
+the loop clause's `n.step` does: a `PRE` that `Mat.Pre` at the IR's strides and element type
+does not imply, as `PRE := False` or a stride or element type other than the IR's, leaves
+`n.pre` open); an `ACC` that is not the accumulator's value (at `n.init` when `ACC θ 0` is not
+the path in's value, at `n.round` when `ACC θ (j + 1)` is not the round's step of `ACC θ j`),
+named as the accumulator term; `BYTES` that the exit does not store, named as the bytes term.
+The twins: a tactic that leaves `n.round` open (the goal pinned), an accumulator term off by one
+round (refused, named), and `PRE := False` (refused at `n.pre`).
 
 ## Order of the work
 
@@ -1043,9 +1083,16 @@ one round (refused, named).
 4. The clause in `elabMat`, and naive as its instance with the twins of the loop clause's tests
    (a tactic that leaves an obligation, a wrong header). Done of it: the paths and the chain
    derived from the program ("The paths and the chain from the program" above, with the twins of
-   the derivation's refusals), and the measurement of `mojo_obl` at the newer loop (above). Left,
-   in order: (a) the syntax and the refusals of the chain's and the header's shape; (b) the
-   invariant `I` and `n.init`, `n.round`, `n.exit` as goals over `θ`, closed by the tactic; (c)
-   `n.loop` and `n.sound_loop`; (d) naive's newer compile as the first instance (the accumulator
-   at the newer oracle numbers above), then the older compile, with NaiveIn's theorems as its
-   corollaries; (e) the twins.
+   the derivation's refusals), the measurement of `mojo_obl` at the newer loop (above), and the
+   strides' design (premises in `pre θ`, above). Left, in order: (a) the syntax and the refusals
+   of the chain's and the header's shape; (b) the invariant `I` and `n.init`, `n.round`, `n.exit`
+   as goals over `θ` with the hypothesis `pre θ`, and `n.pre` from `Mat.Pre` at the IR's
+   strides, closed by the tactic; (c) `n.loop` and `n.sound_loop`, through `n.pre`; (d) the
+   newer round's own `oN`, `latchAt` and `round_inv`: its round has 17 steps with the body and
+   the latch in one block, the oracle at `k0 + 53 + 17 j` and
+   `k0 + 54 + 17 j`, while NaiveThread's are the older 18-step round's (`k0 + 54 + 18 j` and
+   `k0 + 55 + 18 j`) and NaiveFamRun's `round_inF` and `exit_inF` are built on them, so they are
+   not reused by a renaming; (e) naive's newer compile as the first instance (`ACC` the `dotLoop`
+   at those oracle numbers, `pre`'s satisfying thread at one launch by evaluation), then the
+   older compile, with NaiveIn's theorems as its corollaries;
+   (f) the twins.

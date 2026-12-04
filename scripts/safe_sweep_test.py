@@ -4,25 +4,29 @@ scripts/safe_sweep.py --self-test` (the gate's command) runs it, as does `python
 scripts/safe_sweep_test.py`. The checks are in the modules beside this one, by step:
 sweep_test_keep.py (keep's crediting rules, keep and corpus), sweep_test_compile.py (compile),
 sweep_test_order.py (order and the call graph), sweep_test_table.py (table and attempt) and
-sweep_test_witness.py and sweep_test_bind.py (the witness step) and sweep_test_deps.py (a
-compile's record), each a few parts (functions of a dict `env`: the self-test's `check`, `result`
-and `S`, and the values earlier parts return); `self_test` runs the parts in the order of `BEFORE`, `INSIDE` (in one temporary
-directory, `env['o']`) and `AFTER`."""
+sweep_test_witness.py, sweep_test_bind.py, sweep_test_layout.py and sweep_test_edges.py (the
+witness step) and
+sweep_test_deps.py (a compile's record), each a few parts (functions of a dict `env`: the
+self-test's `check`, `result` and `S`, and the values earlier parts return); `self_test` runs the
+parts in the order of `BEFORE`, `INSIDE` (in one temporary directory, `env['o']`) and `AFTER`."""
 import sys
 
 from safe_sweep import *  # noqa: F403  (the steps, their constants and the modules they import)
 import sweep_test_bind
 import sweep_test_compile
 import sweep_test_deps
+import sweep_test_edges
 import sweep_test_keep
+import sweep_test_layout
 import sweep_test_order
+import sweep_test_scope
 import sweep_test_table
 import sweep_test_witness
 
 # the number of checks `self_test` runs (each call of its `check`, a check in a loop once per
 # round) at the tree that last added one: a run of fewer fails, so a check removed or skipped
 # is seen; a change that adds checks raises it to the new count
-FLOOR = 390
+FLOOR = 441
 
 # the parts, in the order their checks run: before the temporary directory, in it, after it
 BEFORE = (sweep_test_keep.part_names, sweep_test_compile.part_targets,
@@ -37,7 +41,17 @@ INSIDE = (sweep_test_compile.part_child, sweep_test_keep.part_step, sweep_test_k
           sweep_test_witness.part_check, sweep_test_witness.part_proofs,
           sweep_test_witness.part_run, sweep_test_bind.part_cached,
           sweep_test_bind.part_wrappers, sweep_test_bind.part_bindings,
-          sweep_test_bind.part_closure)
+          sweep_test_bind.part_closure, sweep_test_layout.part_layout,
+          sweep_test_order.part_producer,
+          sweep_test_bind.part_nearest, sweep_test_bind.part_forms,
+          sweep_test_bind.part_roots, sweep_test_bind.part_entry,
+          sweep_test_bind.part_imports, sweep_test_scope.part_views,
+          sweep_test_scope.part_scopes, sweep_test_scope.part_callers,
+          sweep_test_scope.part_own, sweep_test_scope.part_boundary,
+          sweep_test_scope.part_sure, sweep_test_scope.part_handle,
+          sweep_test_scope.part_star, sweep_test_edges.part_invoked,
+          sweep_test_edges.part_sites, sweep_test_edges.part_submodule,
+          sweep_test_edges.part_noreturn, sweep_test_edges.part_target)
 AFTER = (sweep_test_table.part_picks,)
 
 

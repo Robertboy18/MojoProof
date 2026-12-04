@@ -12,7 +12,7 @@ copied by reflink into a new directory, made read-only, hashed there, the reposi
 packages' compared with Lake's record of their build (`recorded`), `lean` run with `LEAN_PATH`
 set to it, every file of it hashed again after the check (`again`), the directory removed
 after the check; the `lean` binary and the shared libraries it loads hashed before the check
-and after it, `lean_bins`)."""
+and after it, `lean_bins`; their digest, the checker's identity, `tools_digest`, `checker`)."""
 import fcntl
 import hashlib
 import json
@@ -184,11 +184,24 @@ def holder(root: pathlib.Path, top: str, lp: tuple) -> tuple[pathlib.Path, bool]
     return at[0], not pkg
 
 
+# the layout `owner` reads a build directory's package from: Lake puts a package's built modules
+# under its `leanLibDir`, its `buildDir` then `lib/lean` (Lake/Config/Package.lean:364), and its
+# `buildDir` is the package's directory joined with the configured one (:228, `.lake/build` by
+# default); one configured outside the package's directory (`../shared-build/P`, a shared build
+# tree) is not mapped to its package: its modules are refused, never credited
+LAYOUT = ('the reader takes a package\'s build directory to be under the package\'s own '
+          'directory, as Lake\'s default `buildDir` (.lake/build) is; one configured outside it '
+          'is not mapped to its package')
+
+
 def owner(root: pathlib.Path, d: pathlib.Path, lp: tuple) -> pathlib.Path | None:
     """The package whose directory holds the directory `d` (resolved) at the workspace `root`
     (`lake_path`'s `lp`): the deepest directory of a package lake-manifest.json lists that `d` is
     under, else the repository's (`root`, resolved) when `d` is under it outside the manifest's
-    `packagesDir`; None for one under neither (no package Lake's manifest gives holds it)."""
+    `packagesDir`; None for one under neither (no package Lake's manifest gives holds it). A build
+    directory is taken to be its package's by this rule alone (`LAYOUT`): a package whose
+    configured `buildDir` is outside its own directory has its build directory read as another
+    package's or none, and `built` and `lean_dirs` refuse its modules, naming the rule."""
     _, _, listed, pk, _ = lp
     r = root.resolve()
     under = [x for x in listed if d.is_relative_to(x)]
@@ -472,7 +485,7 @@ def lean_dirs(root: pathlib.Path, run: dict) -> list[tuple[tuple[pathlib.Path, .
                     ds.append(((sysroot / 'src' / 'lean', sysroot / 'src' / 'lean' / 'lake'), b))
                 elif (o := owner(root, b, lp)) is None:
                     raise Unbuilt(f'the directory {b} of Lake\'s search path at {root} is in no '
-                                  'package lake-manifest.json lists')
+                                  f'package lake-manifest.json lists ({LAYOUT})')
                 else:
                     ds.append(((at_root(o),), at_root(b)))
                     lake.append(at_root(b))
@@ -619,8 +632,10 @@ def built(root: pathlib.Path, theorem: pathlib.Path, run: dict) -> dict[str, pat
     reads for it are one package's), or both the toolchain's. Read again at each call (no cache
     across calls or rows); `run['mods']` collects the modules' names (a count). `Unbuilt` for a
     module no directory or more than one holds, whose `.olean` is missing, that Lean cannot read,
-    or whose source is another package's than its build directory (or none Lake gives), or for a
-    header `Headers` refuses."""
+    or whose source is another package's than its build directory (or none Lake gives: `owner`
+    reads a build directory's package from where it is, `LAYOUT`, so a package whose `buildDir`
+    is configured outside its directory is refused, the rule named), or for a header `Headers`
+    refuses."""
     places = lean_dirs(root, run)
     lp = lake_path(root)
     with Headers.at(lp) as hp:
@@ -656,7 +671,7 @@ def built(root: pathlib.Path, theorem: pathlib.Path, run: dict) -> dict[str, pat
             if (so := None if h is None else owner(root, h[0], lp)) != of[at[0]]:
                 raise Unbuilt(f'the module {m}: its built module is {who(of[at[0]])}\'s '
                               f'({place(root, at[0] / rel)}.olean), its source {who(so)}\'s: not '
-                              'one package\'s')
+                              f'one package\'s ({LAYOUT})')
         out[m] = o
     run.setdefault('mods', set()).update(out)
     return out
@@ -711,6 +726,25 @@ def lean_bins(run: dict) -> tuple[str, ...]:
     out = tuple(f'{f}\t{file_sha(f, {})}' for f in dict.fromkeys(files))
     run.setdefault('tools', set()).update(out)
     return out
+
+
+def tools_digest(lines) -> str:
+    """The checker's identity proofs.tsv's `checker` records: the SHA-256 of the lines of
+    `lean_bins` (`lines`: the `lean` binary and each library the loader maps for it, each with the
+    SHA-256 of its bytes), each ending in a line break."""
+    return hashlib.sha256(''.join(f'{x}\n' for x in lines).encode()).hexdigest()
+
+
+def checker(root: pathlib.Path, run: dict) -> str:
+    """The checker's identity now (`tools_digest` of `lean_bins`: the `lean` of `run['prefix']`,
+    as a check runs it; with no prefix in `run`, `lean_dirs` at `root` sets the toolchain's), once
+    per run (`run['checker']`: a replay of proofs.tsv hashes the binary and its libraries once).
+    `Unbuilt` as `lean_dirs` and `lean_bins`."""
+    if 'checker' not in run:
+        if 'prefix' not in run:
+            lean_dirs(root, run)
+        run['checker'] = tools_digest(lean_bins(run))
+    return run['checker']
 
 
 def loader_files(root: pathlib.Path, theorem: pathlib.Path,
@@ -883,8 +917,9 @@ def recorded(root: pathlib.Path, at: pathlib.Path, shas: dict[str, str], run: di
     is not read). `Unbuilt` unless the trace names the file's hash, or names none and the loader
     does not read the file, and the `.hash` file, when there, says the same (Lake reads it, not
     the bytes, when it decides a build is up to date): one that is there but that Lake's parser
-    refuses, or that cannot be read (`!`, SweepImports.lean's `cachedHash`), is refused, not
-    taken as missing. With `unbuilt` (each trace's
+    refuses, or that cannot be read (`!`, SweepImports.lean's `cachedHash`), is refused wherever
+    it is, beside a file the loader does not read and Lake has no record of too, not taken as
+    missing. With `unbuilt` (each trace's
     inputs those of the sources now) that makes each such file the one Lake wrote at the build of
     the sources, up to Lake's hash (64 bits, not a cryptographic one: it tells a stale file or
     another build's, not one made to collide). The toolchain's modules have no record (docs/
@@ -906,10 +941,12 @@ def recorded(root: pathlib.Path, at: pathlib.Path, shas: dict[str, str], run: di
     unread = 0
     for f in sorted(ours):
         h, t, c, r = got.get(f, ('-', '-', '-', '1'))
-        if t == '-' and r == '0':
+        if t == '-' and r == '0' and c[:1] != '!':
             unread += 1
-            continue  # no record, and the loader does not read it
-        why = ('Lake has no record of it (no `.trace`, or no such output in it)' if t == '-'
+            continue  # no record, the loader does not read it, no `.hash` file Lake refuses
+        why = (f'its `.hash` file is not one Lake reads: {c[1:].strip()}' if c[:1] == '!' and
+               t == '-' and r == '0'
+               else 'Lake has no record of it (no `.trace`, or no such output in it)' if t == '-'
                else 'Lake\'s record of it cannot be read' if t == '!'
                else f'its hash {h}, the one recorded {t}' if t != h
                else f'its `.hash` file is not one Lake reads: {c[1:].strip()}' if c[:1] == '!'

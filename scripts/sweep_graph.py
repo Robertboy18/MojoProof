@@ -16,10 +16,12 @@ import bisect
 import collections
 import hashlib
 import io
+import itertools
 import pathlib
 import posixpath
 import re
 import sys
+import typing
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import kernel_universe  # noqa: E402  (read only: its launch scanner)
@@ -32,21 +34,113 @@ def local_defs(text: str) -> set[str]:
     return {m.group(1) for line in lines if (m := kernel_universe.DEF.match(line))}
 
 
+# the pinned DeviceContext's methods that run a function (device_context.mojo at
+# `PINNED_SRC`'s digest, modular 483e1348; each overload's `def` line, checked against the pinned
+# file by `pinned_table`): `enqueue_function` of a kernel in its brackets (:2703, :2839) or of a
+# compiled handle (:2443 a `DeviceExternalFunction`, :2544 a `DeviceFunction`, :2644 after an
+# execution configuration), `enqueue_closure` and its HAL form, and the CPU ones; and the methods
+# that make a handle `enqueue_function` launches (`compile_function` :2265 of the kernel in its
+# brackets, `compile_closure` :2360, `load_function` :2393). Every call of a launching method in a
+# file read is read (`launches`): the kernel by its brackets, or by the `compile_function` whose
+# result the handle is, else the row ends, the call named
+LAUNCHING = {'enqueue_function': (2443, 2544, 2644, 2703, 2839),
+             'enqueue_closure': (2963, 3009, 3148, 3279), '_enqueue_closure_hal': (3248,),
+             'enqueue_cpu_range': (2190,), 'enqueue_cpu_function': (2240,)}
+COMPILING = {'compile_function': (2265,), 'compile_closure': (2360,), 'load_function': (2393,)}
+# a use of a launching method's name (an `enqueue_function` of any suffix among them, as the
+# step has read the bracketed form)
+LAUNCH = re.compile(r'(?<![\w])(enqueue_function\w*|enqueue_closure\w*|_enqueue_closure_hal|'
+                    r'enqueue_cpu_function|enqueue_cpu_range)(?!\w)')
+# a handle `enqueue_function` launches: `<receiver>.compile_function[<kernel>, ...](...)`
+COMPILED = re.compile(r'([A-Za-z_]\w*)\s*\.\s*compile_function\s*\[', re.S)
+# a launch's brackets, of the kernel's name (`enqueue_function[<kernel>`); the call of a handle
+# compiled at it (`enqueue_function(<context>.compile_function[<kernel>, ...](), ...)`); a handle
+# named first (`enqueue_function(<handle>, ...)`); a binding of a handle `h` to a compiled kernel
+# (`h = <context>.compile_function[<kernel>`, `var h: T = ...`)
+BRACKET = re.compile(r'\s*\[\s*([A-Za-z_][\w.]*)')
+COMPILED_AT = re.compile(r'\s*\(\s*[A-Za-z_]\w*\s*\.\s*compile_function\s*\[\s*([A-Za-z_][\w.]*)')
+HANDLE = re.compile(r'\s*\(\s*([A-Za-z_]\w*)\s*[,)]')
+HANDLE_BOUND = (r'(?<![\w.]){}\s*(?::[^=\n]*)?=(?!=)\s*[A-Za-z_]\w*\s*\.\s*compile_function\s*\[\s*'
+                r'([A-Za-z_][\w.]*)')
+
+
 def launch_sites(code: str) -> list[tuple[int, str]]:
     """The launches in `code` (`kernel_universe.mojo_code`'s text, comments and strings blanked):
-    the offset of each `enqueue_function[` form and the name it launches as written (dotted),
-    `kernel_universe.LAUNCH` over the whole text, so the name may be on a later line than the
-    bracket, except a definition of a method named `enqueue_function` (`def` or `fn` before it on
-    its line): `kernel_universe.launches`'s rule, and the one scanner of the call graph's
-    launches (`body_launches`, a function's body) and of `order`'s (`file_launches`)."""
+    the offset of each use of a launching method's name (`LAUNCH`, the pinned DeviceContext's
+    `LAUNCHING`, the one list the reader's `sweep_scope.launches` reads) and the name it launches
+    as written (dotted), over the whole text, so the name may be on a later line than the
+    method's: an `enqueue_function` of the kernel in its brackets (`BRACKET`), of a handle
+    compiled in its first argument (`COMPILED_AT`), or of a handle named first whose last
+    binding before the call in `code` is a `compile_function` of the kernel (`HANDLE_BOUND`,
+    the graph's reading of `sweep_scope.handle_kernel`, which the witness step checks); any
+    other use (a closure's or the CPU's method, a handle of no such binding) launches no named
+    kernel; a definition of a method of such a name (`def` or `fn` before it on its line) is
+    none. The one scanner of the call graph's launches (`body_launches`, a function's body) and
+    of `order`'s (`file_launches`)."""
     out = []
-    for m in kernel_universe.LAUNCH.finditer(code):
-        if not re.search(r'\b(?:def|fn)\s+$', code[code.rfind('\n', 0, m.start()) + 1:m.start()]):
-            out.append((m.start(), m.group(1)))
+    for m in LAUNCH.finditer(code):
+        if re.search(r'\b(?:def|fn)\s+$', code[code.rfind('\n', 0, m.start()) + 1:m.start()]):
+            continue
+        if not m.group(1).startswith('enqueue_function'):
+            continue
+        if (b := BRACKET.match(code, m.end()) or COMPILED_AT.match(code, m.end())):
+            out.append((m.start(), b.group(1)))
+        elif (h := HANDLE.match(code, m.end())):
+            bound = list(re.finditer(HANDLE_BOUND.format(re.escape(h.group(1))), code[:m.start()]))
+            if bound:
+                out.append((m.start(), bound[-1].group(1)))
     return out
 
 
 LIB = 'max/kernels/src'
+# the directory the pinned library's Mojo modules are relative to, a package root of the library
+# tree (`Graph.roots`): the module `max.gpu` is `max/mojo/max/gpu/__init__.mojo`
+MAX_ROOT = 'max/mojo'
+# the directory the standard library's modules are relative to (the module `std.math` is
+# `Mojo/stdlib/std/math/__init__.mojo`), a package root of the library tree
+STD_ROOT = 'Mojo/stdlib'
+# the prefixes of the library tree (`--lib`): the kernels' library, its graph compiler's, the
+# pinned library's package root and the standard library's. A source path under one of them is
+# read from the library tree, any other from the source tree, by every step that reads one, to
+# find it or to find it absent
+# (`in_roots`, `tree_of`, `order_where`: the order step's graph, keep's and the table's checks of
+# order.tsv's `# read` lines, the witness step's reads, the replay of a cached row); order.tsv's
+# format line records them (`order_line`) and a step refuses one that records others
+# (`format_refused`)
+# the pinned test runner's discovery (Mojo/stdlib/std/testing/suite.mojo at modular 483e1348):
+# `TestSuite.discover_tests[__functions_in_module()]()` (:504) registers, of the module's
+# functions, each whose name starts with `test_` (:492) and whose type is `_Test.fn_type`,
+# `def() thin raises` (:406, :493), and raises for a `test_` function of another type (:495-499),
+# so that no test runs; a `test_` function the runner registers runs when `main` runs the suite
+DISCOVERY = re.compile(r'\bTestSuite\s*\.\s*discover_tests\s*\[\s*__functions_in_module\s*\(\s*\)'
+                       r'\s*\]')
+CONFORMING = re.compile(r'(?:def|fn)\s+test_\w*\s*\(\s*\)\s*raises\s*:')
+# a statement that runs the discovery's suite at once, of no argument (`Graph.entry_sets`): the
+# suite a temporary, so no statement can `skip[f]` a test of it or filter it before `run()` (:682)
+RUN_SUITE = re.compile(r'TestSuite\s*\.\s*discover_tests\s*\[\s*__functions_in_module\s*\(\s*\)'
+                       r'\s*\]\s*\(\s*\)\s*\.\s*run\s*\(\s*\)')
+LIB_ROOTS = (LIB, LIB + '/graph_compiler', MAX_ROOT, STD_ROOT)
+# the format line's words that record `LIB_ROOTS`
+ROOTS_WORDS = 'the library tree\'s roots ' + ', '.join(LIB_ROOTS)
+
+
+def in_roots(p: str) -> bool:
+    """Whether source path `p` is under a root of the library tree (`LIB_ROOTS`)."""
+    return p.startswith(tuple(r + '/' for r in LIB_ROOTS))
+
+
+def tree_of(p: str, src, lib):
+    """The tree a step reads source path `p` from: the library tree `lib` for a path under one
+    of `LIB_ROOTS` when there is one, else the source tree `src`."""
+    return lib if lib is not None and in_roots(p) else src
+
+
+def order_where(src: pathlib.Path, lib: pathlib.Path | None = None):
+    """Where a step checks the file of an order.tsv `# read` line (`sources_changed`'s `where`,
+    path and the file order read -> the file now): a path under one of `LIB_ROOTS` in the library
+    tree `lib`, or, with none given, the file order read there (the library order read); any other
+    in the source tree `src`."""
+    return lambda p, f: ((lib / p if lib is not None else f) if in_roots(p) else src / p)
 TYPE = re.compile(r'^\s*(?:@[A-Za-z_][\w.]*(?:\[[^\]]*\]|\([^)]*\))?\s*)*(?:struct|trait)\s+'
                   r'([A-Za-z_]\w*)')
 TICKED = re.compile(r"`[^`\n]*`")
@@ -55,60 +149,32 @@ WHOLE = re.compile(r'^\s*import\s+([\w.]+)(?:\s+as\s+(\w+))?', re.M)
 CALL = re.compile(r'(?<![\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)[^\S\n]*[\[(]')
 UNRESOLVED = ['method', 'outside', 'overloaded', 'local', 'alias', 'twice', 'branch', 'struct',
               'module', 'other']
-# a branch suite's header (`SUITE_KINDS`, `comptime` or `@parameter` before it): `if`, `elif`,
-# `else`, `for`, `while`, `with`, `try`, `except`, `finally`, `match`, `case` and `guard`, not a
-# name of that spelling assigned or read as a value (`match = 1`, `case.x`)
-SUITE = re.compile(r'[ \t]*(?:(?:comptime|@parameter)[ \t]+)?(?:if|elif|else|for|while|with|try|'
-                   r'except|finally|match|case|guard)\b(?![ \t]*(?:=(?!=)|\.))')
-
-# the keywords a compound statement's header starts with, after a `comptime` or `@parameter` or
-# neither (the pinned library's forms: `if`, `elif`, `else`, `for`, `while`, `with`, `try`,
-# `except`, `finally`, `def`, `fn`, `struct`, `trait`, `__extension`, `match`, `case`, `guard
-# ... else:`, `comptime if`, `comptime for`, `comptime match`, `comptime guard ... else:`,
-# `@parameter if`, `@parameter for`): a statement may follow its colon on its logical line
-# (`if c: ref r = n`, `comptime if c: ref r = n`)
-COMPOUND = ('if', 'elif', 'else', 'for', 'while', 'with', 'try', 'except', 'finally', 'def', 'fn',
-            'struct', 'trait', '__extension', 'match', 'case', 'guard')
-HEADER = re.compile(r'[ \t]*(?:(?:comptime|@parameter)[ \t]+)?([A-Za-z_]\w*)')
+# which statements of a body run: the logical view, the sure spans, a body that never returns,
+# the decided `comptime if` and the pinned functions read by their meaning (sweep_flow.py)
+from sweep_flow import (  # noqa: E402,F401
+    COMPOUND, CONDITIONAL, CONTINUED, FOREVER, HEADER, LEAVE_LOOP, LEAVES, PINNED_CALLS, RAISE,
+    RETURN, SUITE, TARGET_IF, halts, logical, may_kind, statement_view, statements, sure_spans)
 
 
-def statement_view(t: str, opened: list[int]) -> str:
-    """The code `t` (`opened`: the bracket depth at each offset) as its logical statements, each
-    starting a line of its own, every offset kept: a line break inside brackets is a space (a
-    header or a statement across lines is one line: `if (a and\n b): n += 4`), a `;` outside
-    brackets is a line break, and so is the colon of a compound statement's header (`HEADER`,
-    `COMPOUND`) that another statement follows on its logical line (`if c: ref r = n`,
-    `comptime if c: ref r = n`). Every line-anchored pattern of the witness reader's `Src` reads
-    this view (`BIND`, `TUPLE`, `ASSIGN`, `FOR`, `DEF`, `LOOP`, `WRITE`, `FOR_ALL`, `REF_BIND`,
-    `CASE`, `WITH`, `MOJO_IMPORT`, the definitions `Src.pins` reads and the statements of
-    `Src.statements`), so `var unused = 0; ref r = n` and `if c: ref r = n` are references to
-    `n`, and so do the graph's import patterns (`FROM`, `WHOLE`: `Graph.imports_of`), so
-    `var unused = 0; from b import k` imports `k`."""
-    v = ['\n' if c == ';' and opened[i] <= 0 else ' ' if c == '\n' and opened[i] > 0 else c
-         for i, c in enumerate(t)]
-    j = 0
-    while j < len(v):
-        k = next((i for i in range(j, len(v)) if v[i] == '\n'), len(v))
-        w = HEADER.match(''.join(v[j:k]))
-        c = next((i for i in range(j + w.end(), k) if v[i] == ':' and opened[i] <= 0 and
-                  v[i + 1:i + 2] != ['=']), None) if w and w.group(1) in COMPOUND else None
-        if c is not None and ''.join(v[c + 1:k]).strip():
-            v[c] = '\n'
-            k = c
-        j = k + 1
-    return ''.join(v)
+def sig_colon(lines: list[str], i: int) -> tuple[int, int]:
+    """The line and column of the colon that ends the signature (or a type's header) at line `i`
+    of `mojo_code`'s lines: the first `:` from line `i` on outside every bracket opened from
+    there (not `:=`), so a one-line body after it (`def f(n: Int) raises: g(n)`, pinned syntax)
+    is the body, not a header the next line ending in `:` closes; (the file's last line, its
+    length) when there is none."""
+    depth = 0
+    for j in range(i, len(lines)):
+        for c, ch in enumerate(lines[j]):
+            depth += (ch in '([{') - (ch in ')]}')
+            if ch == ':' and depth <= 0 and lines[j][c + 1:c + 2] != '=':
+                return j, c
+    return len(lines) - 1, len(lines[-1]) if lines else 0
 
 
 def sig_end(lines: list[str], i: int) -> int:
     """The last line of the signature of the `def` or `fn` at line `i` of `mojo_code`'s lines: the
-    first line from `i` on where the brackets opened from `i` on are closed and that ends in `:`
-    (the file's last line when none does)."""
-    depth = 0
-    for j in range(i, len(lines)):
-        depth += sum(lines[j].count(c) for c in '([{') - sum(lines[j].count(c) for c in ')]}')
-        if depth <= 0 and lines[j].rstrip().endswith(':'):
-            return j
-    return len(lines) - 1
+    line of the colon that ends it (`sig_colon`)."""
+    return sig_colon(lines, i)[0]
 
 
 def line_depths(text: str) -> list[int]:
@@ -128,12 +194,13 @@ def line_indents(text: str) -> list[int | None]:
     """The indent of each line of `text` (in `mojo_code`'s lines) that can open or close a scope,
     None for the others: a blank line, and a line that begins inside brackets opened on an
     earlier line (`line_depths` above 0: a signature's `) raises:`, a struct header's
-    `](Trait):`, an argument list's or a multiline expression's closing `)`), which continues
-    that line, whatever its indent. The one scope rule of `file_defs` and `def_scopes`
-    (`scope_end`)."""
+    `](Trait):`, an argument list's or a multiline expression's closing `)`), and a line after
+    one that ends in a backslash (`CONTINUED`), which continue that line, whatever their indent.
+    The one scope rule of `file_defs` and `def_scopes` (`scope_end`)."""
     lines = kernel_universe.mojo_code(text).split('\n')
-    return [len(l) - len(l.lstrip()) if l.strip() and d == 0 else None
-            for l, d in zip(lines, line_depths(text))]
+    return [len(l) - len(l.lstrip()) if l.strip() and d == 0 and not (
+        j and CONTINUED.search(lines[j - 1] + '\n')) else None
+        for j, (l, d) in enumerate(zip(lines, line_depths(text)))]
 
 
 def scope_end(ind: list[int | None], i: int, start: int, stop: int) -> int:
@@ -147,11 +214,12 @@ def file_defs(text: str) -> list[tuple[str, int, int, int]]:
     """The functions a Mojo file defines, as nodes of the call graph: (name, the `def` line, the
     signature's last line (`sig_end`), end line) (0-based, end exclusive) for each `def` or `fn`
     at the top level (`f`) or directly in a `struct` or `trait` (`S.f`, `TYPE`), its body being
-    the rest of the signature's last line after its last `:` and the lines after it indented deeper
-    than the `def` (the lines of a function nested in it among them: a nested function is no node of
-    this list but the graph's `<function>/<name>`, its body its own, `Graph.out`), in `mojo_code`'s
-    lines; a name defined twice at one place (an overload) is listed twice. A line that continues an
-    earlier one (`line_indents`) opens no scope and closes none (`scope_end`)."""
+    the rest of the signature's last line after its colon (`sig_colon`) and the lines after it
+    indented deeper than the `def` (the lines of a function nested in it among them: a nested
+    function is no node of this list but the graph's `<function>/<name>`, its body its own,
+    `Graph.out`), in `mojo_code`'s lines; a name defined twice at one place (an overload) is
+    listed twice. A line that continues an earlier one (`line_indents`) opens no scope and closes
+    none (`scope_end`)."""
     lines = kernel_universe.mojo_code(text).split('\n')
     ind = line_indents(text)
     out, scope = [], []          # scope: (indent, struct name or None for a function)
@@ -303,12 +371,13 @@ DECLARED = re.compile(r'^[ \t]*(?:comptime|alias|var)[ \t]+'
                       r'([A-Za-z_]\w*(?:[ \t]*,[ \t]*[A-Za-z_]\w*)*)[ \t]*(?:\[|:|=(?!=))', re.M)
 
 
-def declared(code: list[str]) -> dict[str, list[int]]:
+def declared(code: list[str], offsets: bool = False) -> dict[str, list[int]]:
     """Each name a `comptime`, `alias` or `var` statement of a file's `mojo_code` lines `code`
     declares (`DECLARED` over its logical statements, `statement_view`: after a `;`, after a
     compound header's colon, across bracketed lines), whatever its value (a name, a call, an
     expression, `(k)`, none), with the lines (0-based) of the statements that declare it, in
-    order."""
+    order; with `offsets`, the offset in the file's code of each declared name instead (the
+    scope tests' position: a declaration after a one-line `def`'s colon is in its body)."""
     text = '\n'.join(code)
     opened, depth, starts = [], 0, [0]
     for i, c in enumerate(text):
@@ -318,7 +387,7 @@ def declared(code: list[str]) -> dict[str, list[int]]:
             starts.append(i + 1)
     out: dict[str, list[int]] = {}
     for m in DECLARED.finditer(statement_view(text, opened)):
-        l = bisect.bisect_right(starts, m.start(1)) - 1
+        l = m.start(1) if offsets else bisect.bisect_right(starts, m.start(1)) - 1
         for n in m.group(1).split(','):
             if l not in out.setdefault(n.strip(), []):
                 out[n.strip()].append(l)
@@ -398,17 +467,51 @@ def flat(x: str) -> str:
     return ''.join(out)
 
 
+SPACES = re.compile(r'[ \t]*')
+
+
+def closing(text: str, at: int) -> int:
+    """The offset after the bracket that closes the one opened at offset `at` of `text` (the
+    brackets of its kind counted, so `(n])` closes at its `)`), or -1 when none does."""
+    o, depth = text[at], 0
+    c = ')]}'['([{'.index(o)]
+    for i in range(at, len(text)):
+        depth += (text[i] == o) - (text[i] == c)
+        if depth == 0:
+            return i + 1
+    return -1
+
+
+def invocation(view: str, at: int) -> tuple[int | None, int | None, int]:
+    """The invocation of the callee whose name ends at offset `at` of a logical view `view`
+    (`statement_view`, `logical`: a logical statement a line), the one rule every scan of the
+    calls of a name follows (`Graph.out`'s edges, `call_args`, `Src.called`, `Src.sites`,
+    `Src.calls`): its optional compile-time parameters `[...]`, then its argument list `(...)`,
+    each after spaces or tabs only, never across a line break of the view (the end of a
+    logical statement: `comptime cb = f` then `(1).g()` on the next line is no call of `f`).
+    Returns (the `[`'s offset or None, the `(`'s offset or None, the offset after the last
+    bracket read, or -1 when it does not close); a `(` of None is a name not invoked, a value
+    (`comptime saved = f[1]`, an argument, a parameter binding): an escaped function value,
+    which calls `f` only where some call through it does, a call the reader does not
+    follow."""
+    j, sq = SPACES.match(view, at).end(), None
+    if view.startswith('[', j):
+        if (e := closing(view, j)) < 0:
+            return j, None, -1
+        sq, j = j, SPACES.match(view, e).end()
+    if not view.startswith('(', j):
+        return sq, None, j
+    return sq, j, closing(view, j)
+
+
 def call_args(text: str, at: int) -> tuple[int, frozenset[str]] | None:
     """The arguments of the call whose name a `[` or `(` at offset `at` of `text` (`mojo_code`'s
     text) follows: (the count of the positional arguments, the names of the keyword arguments,
-    `name=`) of its `(...)`, the one after the name or after the `[...]` of its parameters; None
-    when no `(` follows the `[...]` (spaces between), a bracket is not closed, or an argument is
-    unpacked (`*x`, `**x`: their count is not read)."""
-    if text.startswith('[', at):
-        if (e := bracket_items(text, at)) is None:
-            return None
-        at = e[1] + len(text[e[1]:]) - len(text[e[1]:].lstrip(' \t'))
-    if not text.startswith('(', at) or (e := bracket_items(text, at)) is None:
+    `name=`) of its `(...)`, the one after the name or after the `[...]` of its parameters
+    (`invocation`); None when no `(` follows the `[...]` (spaces between), a bracket is not
+    closed, or an argument is unpacked (`*x`, `**x`: their count is not read)."""
+    _, at, end = invocation(text, at)
+    if at is None or end < 0 or (e := bracket_items(text, at)) is None:
         return None
     pos, kw = 0, set()
     for x in e[0]:
@@ -702,31 +805,34 @@ def fn_parts(code: list[str], ind: list[int | None], nodes: list[tuple[str, int,
     its `file_defs`, `types` its `file_types`): the scopes of the function at `d`, each with the
     names it binds (`scope_names`), the scopes of the file, (first line, end) of its functions
     and of the functions nested in the one at `d` (`def_scopes`), the body's text (the rest of
-    the signature's last line after its last `:`, then the lines to the scope's end, every line
-    of a function nested in it, its `def` line to its end, blank: a nested function's body is its
-    own node's, `Graph.out`), the offsets of the body's line breaks and the file's types."""
+    the signature's last line after its colon (`sig_colon`), then the lines to the scope's end,
+    every line of a function nested in it, its `def` line to its end, blanked to spaces: a nested
+    function's body is its own node's, `Graph.out`; every offset of the body is the file's code
+    offset of the signature's last line's start plus it), the offsets of the body's line breaks
+    and the file's types."""
     nested, names = scope_names(code, d, i, k, ind)
     scopes = {(x, z) for _, x, _, z in nodes} | {(x, z) for x, _, z in nested[1:]}
     a, b, c = own or (d, i, k)
     inner = [(x, z) for x, _, z in nested if a < x < c]
-    cut = code[b].rfind(':') + 1
+    cut = sig_colon(code, a)[1] + 1 if sig_end(code, a) == b else code[b].rfind(':') + 1
     body = '\n'.join([' ' * cut + code[b][cut:]] + [
-        '' if any(x <= l < z for x, z in inner) else code[l] for l in range(b + 1, c)])
+        ' ' * len(code[l]) if any(x <= l < z for x, z in inner) else code[l]
+        for l in range(b + 1, c)])
     return (list(zip(nested, names)), scopes, body, [m.start() for m in re.finditer('\n', body)],
             types)
 
 
 def body_launches(code: list[str], parts: tuple, i: int,
-                  why: collections.Counter | None = None) -> list[tuple[int, str, str | None]]:
+                  why: collections.Counter | None = None) -> list[tuple[int, str, str | None, int]]:
     """The launches in a function's body (`parts`: `fn_parts` of the function, or of the nested
     function, whose signature ends on line `i` of `code`): the line of each `launch_sites`
-    bracket, the name as written, and the name it launches (`launch_target`, its `why`; None: not
-    followed)."""
+    bracket, the name as written, the name it launches (`launch_target`, its `why`; None: not
+    followed) and the bracket's offset in the body (`fn_parts`: from the start of line `i`)."""
     binding, scopes, body, breaks, types = parts
     out = []
     for off, t in launch_sites(body):
         at = i + bisect.bisect_left(breaks, off)
-        out.append((at, t, launch_target(code, scopes, binding, at, t, types, why)))
+        out.append((at, t, launch_target(code, scopes, binding, at, t, types, why), off))
     return out
 
 
@@ -742,7 +848,7 @@ def file_launches(text: str) -> list[tuple[int, str, str | None]]:
     types = file_types(code, ind)
     out, inside = [], set()
     for _, d, i, k in nodes:
-        out += sorted((x for s in def_scopes(code, d, i, k, ind) for x in body_launches(
+        out += sorted((x[:3] for s in def_scopes(code, d, i, k, ind) for x in body_launches(
             code, fn_parts(code, ind, nodes, types, d, i, k, s), s[1])), key=lambda x: x[0])
         inside.update(range(d, k))
     whole = '\n'.join(code)
@@ -760,10 +866,12 @@ class Graph:
     `a/b.mojo` or `a/b/__init__.mojo` in the importing file's own directory, else in a package
     root (`roots`: path prefix -> the tree holding it; `max/kernels/src` and
     `max/kernels/src/graph_compiler`, whose packages, such as `builtin_kernels`, are installed by
-    their own names, of `lib` when given, else of `src`), and `.a` (`..a`) is relative to the
-    importing file's package (its parent). Each node's edges are the calls in its body (`CALL`: a
-    name or dotted name followed by `[` or `(` on its line, outside comments and strings, the
-    signature's lines excluded; `S[...].f` followed by `[` or `(`, `MEMBER_CALL`, read as `S.f`)
+    their own names, and `MAX_ROOT`, the pinned library's (`max.gpu`), each of `lib` when given,
+    else of `src`: a `*` import of a module whose file the tree holds is decided by its text,
+    `may_bind`), and `.a` (`..a`) is relative to the importing file's package (its parent). Each
+    node's edges are the calls in its body (`CALL`: a name or dotted name followed by `[` or `(`
+    on its line, outside comments and strings, the signature's lines excluded; `S[...].f` followed
+    by `[` or `(`, `MEMBER_CALL`, read as `S.f`)
     and its launches
     (`body_launches`: `launch_sites` over the whole body, so a launched name on a later line than
     its `enqueue_function[` is found; the name's first component through its nearest binding:
@@ -819,20 +927,23 @@ class Graph:
     shadows an imported or top-level function), `alias` (`member`'s: a top-level alias the graph
     does not read to one name), `twice` (a name two imports of one scope bind to different
     targets), `branch` (a name an import in a branch suite binds, read outside that suite after
-    it: a binding that may or may not have happened, `binds`), `struct` (a struct of the graph called: its constructor, which the graph does not
-    follow), `module` (a module of the graph called as a function) and `other` (no definition: a
-    builtin, a type of no file of the graph). An import binds its names in the scope
-    that holds it (the top level, the innermost function whose body holds its line, or the
-    innermost branch suite that does, `held`) and the scopes nested in it, an inner scope's
-    shadowing an outer one's and a top-level definition (`binds`, `inner`), and a name's nearest
-    binding of any kind is the one read (`import_level`, `level_of`): an outer alias of a name an
-    import nearer the use binds is not followed; a call or a launch is resolved at its line. It reads a file when an import
-    first reaches it."""
+    it: a binding that may or may not have happened, `binds`), `struct` (a struct of the graph
+    called: its constructor, which the graph does not follow), `module` (a module of the graph
+    called as a function) and `other` (no definition: a builtin, a type of no file of the
+    graph). An import binds its names in the scope that holds it (the top level, the innermost
+    function whose body holds its offset, or the innermost branch suite that does, `held`: every
+    scope by code offsets, from just after its header's colon to its end, so a one-line `def` or
+    suite is a scope of its own) and the scopes nested in it, an inner scope's shadowing an
+    outer one's and a top-level definition (`binds`, `inner`), and a name's nearest binding of
+    any kind is the one read (`import_level`): an outer alias of a name an import nearer the use
+    binds is not followed; a call or a launch is resolved at its offset. It reads a file when an
+    import first reaches it."""
 
     def __init__(self, src: pathlib.Path, lib: pathlib.Path | None = None,
                  files: dict[str, str] | None = None):
         self.src, self.files = src, files
-        self.roots = {LIB: lib or src, LIB + '/graph_compiler': lib or src}
+        self.lib = lib
+        self.roots = {r: lib or src for r in LIB_ROOTS}
         self.texts: dict[str, str | None] = {}
         # path -> (the file read from disk, the SHA-256 of its bytes or `-` for no file there)
         self.read: dict[str, tuple[pathlib.Path, str]] = {}
@@ -841,41 +952,64 @@ class Graph:
         self.types: dict[str, list[tuple[str, int, int, int]]] = {}
         # (path, the innermost function scope of a line or None) -> its imports (`binds`)
         self.bound: dict[tuple[str, tuple[int, int] | None], tuple[dict, dict, list]] = {}
-        # path -> (the `def` line, the end) of each function, nested ones included (`fn_scopes`)
-        self.scopes: dict[str, list[tuple[int, int]]] = {}
-        # path -> (the header line, the end) of each branch suite (`suite_scopes`)
-        self.suites: dict[str, list[tuple[int, int]]] = {}
+        # path -> (the start, the body's start, the end) of each function, nested ones included
+        # (`fn_scopes`), each branch suite (`suite_scopes`) and each type (`type_scopes`), as
+        # offsets of the file's code (`at`: the code offset of each line's start)
+        self.scopes: dict[str, list[tuple[int, int, int]]] = {}
+        self.suites: dict[str, list[tuple[int, int, int]]] = {}
+        self.tscopes: dict[str, list[tuple[int, int, int]]] = {}
+        self.at: dict[str, list[int]] = {}
         # path -> each import: the scopes holding it, outermost first, None (the top level) the
         # first (`held`), the local name and ('from', module, name), ('whole', module) or
         # ('star', module)
         self.imported: dict[str, list[tuple[tuple, str, tuple]]] = {}
-        # (path, the innermost scope of a line or None) -> the names the imports of `binds` bind
-        # in a scope but the top level or by a branch suite's import (`inner`), and the start
-        # line of the innermost scope holding the line whose imports bind each name (-1: the top
-        # level, `import_level`)
+        # (path, the innermost scope of an offset or None) -> the names the imports of `binds`
+        # bind in a scope but the top level or by a branch suite's import (`inner`), and the
+        # start offset of the innermost scope holding the offset whose imports bind each name
+        # (-1: the top level, `import_level`)
         self.shadows: dict[tuple, set[str]] = {}
         self.levels: dict[tuple, dict[str, int]] = {}
-        # (path, the innermost scope of a line or None) -> the module of each `*` import of
-        # `binds` with the start line of the scope it binds in (-1: the top level; a branch
+        # (path, the innermost scope of an offset or None) -> the module of each `*` import of
+        # `binds` with the start offset of the scope it binds in (-1: the top level; a branch
         # suite's at the scope holding the suite), for `star_beside`
         self.stars: dict[tuple, list[tuple[str, int]]] = {}
         self.nodes: dict[str, list[tuple[str, int, int, int]]] = {}
         self.edges: dict[tuple[str, str], tuple[set, set]] = {}
         self.unresolved: collections.Counter = collections.Counter()
+        # node -> the kinds of the calls (and launched names) in its body it does not resolve
+        # (`out`), for `blind_calls`
+        self.blind: dict[tuple[str, str], collections.Counter] = {}
         self.unfollowed: collections.Counter = collections.Counter()
         self.resolved = 0
         self.alike = 0
-        # node -> the nodes its body calls only by a call two or more overloads bind (`choose`'s
-        # `fns`: may-edges, the call possibly of another of them), never by a call of one
-        self.may: dict[tuple[str, str], set[tuple[str, str]]] = {}
+        # node -> each call and launch of its body, in its order (`out`): (its code offset in the
+        # body, `call` or `launch`, the nodes it binds, whether it is in a statement sure to run,
+        # `sure_spans`, by a call one definition binds, whether the callee is invoked); a call of
+        # two or more overloads (`choose`'s `fns`), a nested function named as a value (`BARE`)
+        # and every edge of a node of two or more definitions are not sure: may-edges (`must`)
+        self.events: dict[tuple[str, str], list[tuple[int, str, frozenset, bool, bool]]] = {}
+        # node -> each call of its body the graph does not resolve: (its code offset in the body,
+        # the kind, `UNRESOLVED`, the callee's name, whether it is in a statement sure to run)
+        self.blind_at: dict[tuple[str, str], list[tuple[int, str, str, bool]]] = {}
+        # node of one definition -> (its body, the body's logical view, the body's code offset in
+        # the file): the statements `halts` and `cut` read
+        self.bodies: dict[tuple[str, str], tuple[str, str, int]] = {}
+        # node -> whether it never returns (`noreturn`), and its must-edges (`must`)
+        self._noreturn: dict[tuple[str, str], bool] = {}
+        self._must: dict[tuple[str, str], tuple[set, set]] = {}
+        # node -> its statements sure to run (`sure_spans`): (code offset, text) of each
+        self.sure_at: dict[tuple[str, str], list[tuple[int, str]]] = {}
+        # test file -> (`sure_entries`, `entries`)
+        self._entry_sets: dict[str, tuple[list[str], list[str]]] = {}
         # path -> the names a `comptime`, `alias` or `var` statement of the file binds, one after
         # a `;` included (`line_aliases`), and every name a statement of the file declares
         # whatever its value (`declared`): a call whose first component is none of them reads no
         # alias
         self.aliased: dict[str, set[str]] = {}
         # path -> each name a `comptime`, `alias` or `var` statement declares -> its lines
-        # (`declared`)
+        # (`declared`), and the code offsets of the names (`decl_at`)
         self.declared: dict[str, dict[str, list[int]]] = {}
+        self.decl_at: dict[str, dict[str, list[int]]] = {}
         # node -> its wrapper label (`wrapper`)
         self._wrappers: dict[tuple[str, str], str] = {}
         # the (path, name) pairs of the top-level aliases `member` is following (`top_aliases`):
@@ -883,9 +1017,9 @@ class Graph:
         self.following: set[tuple[str, str]] = set()
 
     def root(self, path: str) -> pathlib.Path:
-        """The tree the graph reads the file at `path` from: the one its prefix names (`roots`),
-        else `src`."""
-        return next((t for r, t in self.roots.items() if path.startswith(r + '/')), self.src)
+        """The tree the graph reads the file at `path` from (`tree_of`: the library tree for a
+        path under a root of `LIB_ROOTS`, else `src`)."""
+        return tree_of(path, self.src, self.lib)
 
     def text(self, path: str) -> str | None:
         """The text of the file at `path`, read once: from `files` when given (the self-test's
@@ -904,6 +1038,9 @@ class Graph:
                 self.ind[path] = line_indents(self.texts[path])
                 self.types[path] = file_types(self.code[path], self.ind[path])
                 self.declared[path] = declared(self.code[path])
+                self.decl_at[path] = declared(self.code[path], True)
+                self.at[path] = list(itertools.accumulate(
+                    [0] + [len(l) + 1 for l in self.code[path][:-1]]))
                 self.aliased[path] = {a[0] for l in range(len(self.code[path]))
                                       for a in line_aliases(self.code[path], l)} | \
                     set(self.declared[path])
@@ -928,47 +1065,88 @@ class Graph:
                     return p
         return None
 
-    def fn_scopes(self, path: str) -> list[tuple[int, int]]:
-        """(the `def` line, the end) of each function of the file at `path`, nested ones and
-        methods included (a `def` or `fn` line at any depth, its body as `file_defs` reads it:
+    def from_files(self, mod: str, orig: str, at: str) -> tuple[str | None, str | None]:
+        """What the name `orig` of `from mod import orig` in the file at `at` reaches, the one
+        rule the resolver (`member`, `origin`) and the import closure (`import_closure`) read:
+        (the file of the module `mod`, `module`: a module's file or a package's `__init__.mojo`;
+        the file of its submodule `orig` when it has one: of a package, its directory's
+        `orig.mojo` or `orig/__init__.mojo`, and of a module of no file, `module` of
+        `mod.orig`, else None). The resolver reads the name in the module's file first and the
+        submodule when the file does not define it; the closure reads both."""
+        f = self.module(mod, at)
+        if f is None:
+            return None, self.module(mod + ('' if mod.endswith('.') else '.') + orig, at)
+        if posixpath.basename(f) == '__init__.mojo':
+            d = posixpath.dirname(f)
+            for p in (posixpath.join(d, orig + '.mojo'), posixpath.join(d, orig, '__init__.mojo')):
+                if self.text(p) is not None:
+                    return f, p
+        return f, None
+
+    def span(self, path: str, i: int, end: int) -> tuple[int, int, int]:
+        """The scope of the header at line `i` of the file at `path` whose body ends at line `end`
+        (exclusive), as code offsets: (the start of line `i`, just after the header's colon,
+        `sig_colon`, the start of line `end` or the code's end): a statement after the colon on
+        line `i` is in the body, the header before it is not."""
+        code, at = self.code[path], self.at[path]
+        j, c = sig_colon(code, i)
+        return at[i], at[j] + c + 1, at[end] if end < len(code) else at[-1] + len(code[-1])
+
+    def fn_scopes(self, path: str) -> list[tuple[int, int, int]]:
+        """The scope (`span`) of each function of the file at `path`, nested ones and methods
+        included (a `def` or `fn` line at any depth, its body as `file_defs` reads it:
         `sig_end`, `scope_end`), computed once."""
         if path not in self.scopes:
             self.text(path)
             code, ind = self.code.get(path, []), self.ind.get(path, [])
-            self.scopes[path] = [(i, scope_end(ind, i, sig_end(code, i) + 1, len(code)))
-                                 for i, line in enumerate(code)
-                                 if ind[i] is not None and kernel_universe.DEF.match(line)]
+            self.scopes[path] = [
+                self.span(path, i, scope_end(ind, i, sig_end(code, i) + 1, len(code)))
+                for i, line in enumerate(code)
+                if ind[i] is not None and kernel_universe.DEF.match(line)]
         return self.scopes[path]
 
-    def suite_scopes(self, path: str) -> list[tuple[int, int]]:
-        """(the header line, the end) of each branch suite of the file at `path` (a line `SUITE`
-        matches at any depth, its body the lines after it indented deeper, those inside brackets
-        it opens included, `scope_end`; a statement after the header's colon on its line is the
-        body of a suite of that line alone), computed once."""
+    def suite_scopes(self, path: str) -> list[tuple[int, int, int]]:
+        """The scope (`span`) of each branch suite of the file at `path` (a line `SUITE` matches
+        at any depth, its body the rest of its line after the header's colon and the lines after
+        it indented deeper, those inside brackets it opens included, `scope_end`), computed
+        once."""
         if path not in self.suites:
             self.text(path)
             code, ind = self.code.get(path, []), self.ind.get(path, [])
-            self.suites[path] = [(i, scope_end(ind, i, i + 1, len(code)))
+            self.suites[path] = [self.span(path, i, scope_end(ind, i, i + 1, len(code)))
                                  for i, line in enumerate(code)
                                  if ind[i] is not None and SUITE.match(line)]
         return self.suites[path]
 
-    def held(self, path: str, at: int | None, statement: bool = False) -> list[tuple[int, int]]:
-        """The scopes of the file at `path` that hold line `at`, outermost first: the function
-        scopes (`fn_scopes`) whose body holds it, and the branch suites (`suite_scopes`) whose
-        body holds it (with `statement`, for an import's line, also a suite whose header is line
-        `at`: `if c: from b import k` imports in the suite); none for None (the top level)."""
+    def type_scopes(self, path: str) -> list[tuple[int, int, int]]:
+        """The scope (`span`) of each type of the file at `path` (`file_types`, in its order)."""
+        if path not in self.tscopes:
+            self.text(path)
+            self.tscopes[path] = [self.span(path, i, e) for _, i, _, e in self.types.get(path, [])]
+        return self.tscopes[path]
+
+    def held(self, path: str, at: int | None) -> list[tuple[int, int, int]]:
+        """The scopes of the file at `path` whose body holds the code offset `at`, outermost
+        first: the function scopes (`fn_scopes`) and the branch suites (`suite_scopes`), each
+        from just after its header's colon to its end, so the body of a one-line `def` or suite
+        (`def f(): from b import k`, `if c: from b import k`) is its scope; none for None (the
+        top level)."""
         if at is None:
             return []
-        return sorted([x for x in self.fn_scopes(path) if x[0] < at < x[1]] +
-                      [x for x in self.suite_scopes(path)
-                       if (x[0] <= at if statement else x[0] < at) and at < x[1]],
-                      key=lambda x: (x[0], -x[1]))
+        return sorted([x for x in self.fn_scopes(path) + self.suite_scopes(path)
+                       if x[1] <= at < x[2]], key=lambda x: (x[0], -x[2]))
 
-    def holding(self, path: str, at: int | None) -> list[tuple[int, int]]:
-        """The function scopes of the file at `path` (`fn_scopes`) whose body holds line `at`,
-        outermost first; none for None (the top level)."""
-        return [] if at is None else [x for x in self.fn_scopes(path) if x[0] < at < x[1]]
+    def moved(self, path: str, line: int, off: int, to: int) -> int:
+        """The code offset an alias chain's name is resolved at (`alias_chain`'s line `to`, from
+        a use at line `line`, offset `off`): `off` when the chain followed no alias (`to` is
+        `line`), else the position of the statement at line `to` (`pos`)."""
+        return off if to == line else self.pos(path, to)
+
+    def pos(self, path: str, line: int) -> int:
+        """The code offset of the first character of line `line` of the file at `path` that is
+        not blank: the position of a statement that starts the line."""
+        t = self.code[path][line]
+        return self.at[path][line] + len(t) - len(t.lstrip())
 
     def imports_of(self, path: str) -> list[tuple[tuple, str, tuple]]:
         """The import statements of the file at `path` (its logical statements, `statement_view`:
@@ -989,7 +1167,7 @@ class Graph:
             view, out = statement_view(code, opened), []
 
             def scope(m: re.Match) -> tuple:
-                return (None, *self.held(path, code.count('\n', 0, m.start(1)), True))
+                return (None, *self.held(path, m.start(1)))
             for m in FROM.finditer(view):
                 for w in re.sub(r'[()]', ' ', m.group(2)).split(','):
                     ws = w.split()
@@ -1004,8 +1182,9 @@ class Graph:
         return self.imported[path]
 
     def binds(self, path: str, at: int | None = None) -> tuple[dict, dict, list]:
-        """The imports that bind names at line `at` of the file at `path` (None: at its top
-        level, as a module's attributes), as Mojo's scopes read them (`imports_of`): a name is
+        """The imports that bind names at the code offset `at` of the file at `path` (None: at
+        its top level, as a module's attributes), as Mojo's scopes read them (`imports_of`, each
+        import's scopes by its offset, `held`): a name is
         bound by the imports of the innermost scope holding `at` that imports it (`held`: a
         function's or a branch suite's; a nested function's own, not its enclosing one's, nor a
         sibling's), else of the next enclosing one, else of the top level: local name -> (module,
@@ -1090,8 +1269,9 @@ class Graph:
         return None
 
     def star_beside(self, path: str, name: str, at: int | None = None) -> str | None:
-        """Why the import that binds the name `name` (the first name of a dotted one) at line `at`
-        of the file at `path` (`binds`: a `from` import or an `import`) is one of two bindings of
+        """Why the import that binds the name `name` (the first name of a dotted one) at the code
+        offset `at` of the file at `path` (`binds`: a `from` import or an `import`) is one of two
+        bindings of
         it, naming both, or None: a `*` import of a scope holding `at` no outer than that
         import's (`stars`: the same scope, or one inside it) whose module may bind it
         (`may_bind`). The step reads no rule of Mojo's that ranks an explicit import above a `*`
@@ -1113,26 +1293,21 @@ class Graph:
         return None
 
     def inner(self, path: str, at: int | None) -> set[str]:
-        """The names an import binds in a scope holding line `at` of the file at `path` but the
-        top level (`binds`: a function's, a branch suite's), and those a branch suite's import
-        binds there for a use outside it (`branch`, the top level's suites' too): each shadows
-        the file's top-level definition or alias of it there."""
+        """The names an import binds in a scope holding the code offset `at` of the file at
+        `path` but the top level (`binds`: a function's, a branch suite's), and those a branch
+        suite's import binds there for a use outside it (`branch`, the top level's suites' too):
+        each shadows the file's top-level definition or alias of it there."""
         self.binds(path, at)
         return self.shadows[(path, ([None] + self.held(path, at))[-1])]
 
     def import_level(self, path: str, name: str, at: int | None) -> int | None:
-        """The start line (0-based) of the innermost scope holding line `at` of the file at
-        `path` whose imports bind `name` there (`binds`; -1: the top level's), None when no
-        import binds it: a binding of another kind (`level_of`) in a deeper scope is nearer the
-        use, one in a shallower scope is hidden by the import."""
+        """The start offset (`span`: its header line's) of the innermost scope holding the code
+        offset `at` of the file at `path` whose imports bind `name` there (`binds`; -1: the top
+        level's), None when no import binds it: a binding of another kind in a deeper scope is
+        nearer the use (`Graph.out` compares the start of the line of `nearest`'s scope), one in
+        a shallower scope is hidden by the import."""
         self.binds(path, at)
         return self.levels[(path, ([None] + self.held(path, at))[-1])].get(name)
-
-    def level_of(self, path: str, line: int) -> int:
-        """The start line of the innermost scope of the file at `path` (a function's, a branch
-        suite's, `held`) that holds line `line`, -1 for the top level: the scope a declaration
-        on that line binds in, compared with `import_level`."""
-        return ([(-1, 0)] + self.held(path, line))[-1][0]
 
     def choose(self, path: str, q: str, call: tuple[str, int] | None,
                implicit: bool = False) -> tuple[str, object]:
@@ -1174,21 +1349,6 @@ class Graph:
         return [l for l in range(len(code)) if not any(x <= l < z for x, z in inside)
                 and (l in decl or alias_named(code, l, name))]
 
-    def declared_at(self, path: str, name: str, at: int) -> int | None:
-        """The first line (0-based) of a statement of the file at `path` that declares `name`
-        (`declared`, whatever its value) where a use at line `at` sees it: at the top level
-        (outside its types) or in a function whose body holds `at`, in a scope no shallower than
-        the innermost one whose import binds the name at `at` (`level_of`, `import_level`: an
-        import nearer the use hides it); else None."""
-        self.text(path)
-        scopes = [(d, k) for _, d, _, k in self.nodes.get(path, [])]
-        imp = self.import_level(path, name, at)
-        return next((l for l in self.declared.get(path, {}).get(name, ())
-                     if not any(x <= l < z and not x <= at < z for x, z in scopes)
-                     and not any(i < l < e and not i < at < e
-                                 for _, i, _, e in self.types.get(path, []))
-                     and (imp is None or self.level_of(path, l) >= imp)), None)
-
     def member(self, path: str | None, name: str, seen=None,
                call: tuple[str, int] | None = None, at: int | None = None) -> tuple[str, object]:
         """What `name` is in the file at `path`: ('fn', node) (an overload by `call`'s arguments,
@@ -1202,7 +1362,7 @@ class Graph:
         to another value (a call, an expression, `(k)`, a parametric alias) or none (`var k: T`:
         a name bound with an unread value, `declared`), or met again while it is followed (a
         cycle): `alias`, an unresolved kind (the step does not read which definition,
-        if any, the name is). The imports read are those that bind names at line `at` (`binds`;
+        if any, the name is). The imports read are those that bind names at offset `at` (`binds`;
         None, the top level: a module's attributes, as every file an import reaches is read): one
         in a function scope holding `at` shadows the file's top-level definition or alias of the
         name (`inner`), and two of the name in one scope of different targets are `twice`, an
@@ -1238,16 +1398,11 @@ class Graph:
                 return self.resolve(path, '', v, call=call)
             finally:
                 self.following.discard((path, name))
-        if name in names:
-            mod, orig = names[name]
-            f = self.module(mod, path)
-            sub = mod + ('' if mod.endswith('.') else '.') + orig
-            if f is None:
-                f = self.module(sub, path)
-                return ('module', f) if f else ('outside', None)
-            got = self.member(f, orig, seen, call)
-            if got[0] in ('outside', 'other') and (f := self.module(sub, path)):
-                return 'module', f
+        if name in names:       # the module's name, else its submodule's (`from_files`)
+            f = self.module(names[name][0], path)
+            got = ('outside', None) if f is None else self.member(f, names[name][1], seen, call)
+            if got[0] in ('outside', 'other') and (sub := self.from_files(*names[name], path)[1]):
+                return 'module', sub
             return got
         if name in mods:
             f = self.module(mods[name], path)
@@ -1262,7 +1417,7 @@ class Graph:
     def origin(self, path: str | None, name: str, seen=None,
                at: int | None = None) -> tuple[str, str] | str:
         """The file and the name of the definition (a function, its overloads, a struct, a
-        `comptime`, `alias` or `var`) `name` at line `at` of the file at `path` is (None: its top
+        `comptime`, `alias` or `var`) `name` at offset `at` of the file at `path` is (None: its top
         level), followed through the imports and re-exports as `member` follows them (the imports
         that bind names there, `binds`, one in a function scope holding `at` shadowing a
         definition of the file, `inner`), without choosing an overload; for a name a file imports
@@ -1288,12 +1443,11 @@ class Graph:
             return 'branch'
         if (name in names or name in mods) and self.star_beside(path, name, at):
             return 'twice'
-        if name in names:
-            mod, orig = names[name]
-            if (f := self.module(mod, path)) is None:
-                return 'module' if self.module(mod + ('' if mod.endswith('.') else '.') + orig,
-                                               path) else (path, name)
-            return self.origin(f, orig, seen)
+        if name in names:       # the module's name, else its submodule's (`from_files`)
+            f = self.module(names[name][0], path)
+            got = (path, name) if f is None else self.origin(f, names[name][1], seen)
+            return 'module' if (f is None or got in ('outside', 'other')) and \
+                self.from_files(*names[name], path)[1] else got
         if name in mods:
             return 'module' if self.module(mods[name], path) else 'outside'
         for mod in star:
@@ -1304,7 +1458,7 @@ class Graph:
     def resolve(self, path: str, scope: str, dotted: str, bound: set[str] | frozenset = frozenset(),
                 call: tuple[str, int] | None = None, at: int | None = None) -> tuple[str, object]:
         """The node a name or dotted name used in function `scope` of the file at `path`, at its
-        line `at` (the imports that bind names there, `binds`; None: the top level's only), which
+        offset `at` (the imports that bind names there, `binds`; None: the top level's only), which
         binds the names `bound`, refers to: ('fn', (path, name)) (an overload by the arguments of
         the call `call`, `choose`), ('fns', [(path, name), ...]) for each of two or more overloads
         that bind them, or an unresolved kind (the class docstring's rule: `local` for a bound
@@ -1361,7 +1515,13 @@ class Graph:
         a parameter, as `unswitch(c, f)` or `ctx.execution_time(f, n)`) in a body that does not
         launch that node, so a nested function's calls and launches are reached only through a
         call, a launch or a mention of it. A node `<name>#<k>` is the `k`-th definition (from 0)
-        of `name` only (`choose`), a node `<name>` with two or more definitions all of them."""
+        of `name` only (`choose`), a node `<name>` with two or more definitions all of them. An
+        edge is a must-edge only from a call or launch in a statement sure to run each time the
+        body runs (`sure_spans`) of a node of one definition, by a call one definition binds,
+        the callee invoked (`invocation`: its argument list after it, so a name only specialized
+        or passed, `comptime saved = f[1]`, an escaped value, is a may-edge to what it names);
+        every other is a may-edge (`may`, `may_launch`), which `walk` never puts on a chain of
+        must-edges."""
         if node in self.edges:
             return self.edges[node]
         path, name = node
@@ -1370,9 +1530,10 @@ class Graph:
         self.text(path)
         code = self.code.get(path, [])
         calls, launched = set(), set()
-        maybe, sure = set(), set()
+        ev = self.events.setdefault(node, [])
         self.edges[node] = (calls, launched)
-        for nth, (q, d, i, k) in enumerate(n for n in self.nodes.get(path, []) if n[0] == top):
+        defs = [n for n in self.nodes.get(path, []) if n[0] == top]
+        for nth, (q, d, i, k) in enumerate(defs):
             if which and nth != int(which):
                 continue
             parts = fn_parts(code, self.ind[path], self.nodes[path], self.types[path], d, i, k)
@@ -1395,21 +1556,60 @@ class Graph:
             # function's own bindings, and the file's top-level alias at -1): an import nearer
             # the launch is read, never an outer alias or binding (`launch_target`'s); an import
             # in the scope of another binding of the name it read is two bindings, not followed
-            for la, w, t in body_launches(code, parts, own[1], self.unfollowed):
-                first = w.partition('.')[0]
-                imp, near = self.import_level(path, first, la), nearest(binding, la, first)
-                if imp is not None and imp > (-1 if near is None else near):
-                    if (r := self.resolve(path, top, w, at=la))[0] == 'fn':
-                        launched.add(r[1])
-                elif imp is not None and imp == (-1 if near is None else near) and (
-                        near is not None or t != w):
+            # each position read by code offset (`fn_parts`: the body's offset `o` is the file's
+            # `base + o`), the scopes' by `span`; `nearest`'s scope compared by its line's start
+            base, at0 = self.at[path][own[1]], self.at[path]
+            # the statements sure to run each time the body runs (`sure_spans`; none of a node of
+            # two or more definitions, of which the step does not read which runs): an edge of
+            # a call or launch in one is a must-edge, every other a may-edge (`may`, `may_launch`)
+            view, one = logical(body), bool(which) or len(defs) == 1
+
+            def decided(o: int, s: str) -> bool | None:
+                # a `comptime if` on the pinned target predicate (`TARGET_IF`), the name
+                # resolved where it is read to the pinned definition (`pinned`): the compile
+                # decides it (True in every compile of the sweep, `PINNED_CALLS`), so the `if`
+                # suite is compiled for `has_accelerator()` and the `else` one for its `not`
+                if not (x := TARGET_IF.match(s)):
+                    return None
+                o2 = o + x.start(2)
+                names = bound_at[own[1] + bisect.bisect_left(breaks, o2) - d]
+                r = self.resolve(path, top, x.group(2), names, (view, view.index('(', o2)),
+                                 base + o2) if x.group(2) not in names else (None, None)
+                return x.group(1) is None if r[0] == 'fn' and self.pinned(r[1]) else None
+            spans = sure_spans(body, view, decided) if one else []
+            starts = [a for a, _ in spans]
+            if one:
+                self.bodies[node] = (body, view, base)
+            if not chain:
+                self.sure_at.setdefault(node, []).extend((base + a, view[a:b]) for a, b in spans)
+
+            def at_sure(o: int) -> bool:
+                x = bisect.bisect_right(starts, o) - 1
+                return x >= 0 and o < spans[x][1]
+            for la, w, t, lo in body_launches(code, parts, own[1], self.unfollowed):
+                first, got = w.partition('.')[0], None
+                imp, near = self.import_level(path, first, base + lo), nearest(binding, la, first)
+                near = -1 if near is None else at0[near]
+                if imp is not None and imp > near:
+                    if (r := self.resolve(path, top, w, at=base + lo))[0] == 'fn':
+                        got = r[1]
+                elif imp is not None and imp == near and (near != -1 or t != w):
                     self.unresolved['alias'] += 1
+                    self.blind.setdefault(node, collections.Counter())['alias'] += 1
                 elif t is not None and t.startswith('/'):
-                    launched.add((path, head + t))
-                elif t is not None and (r := self.resolve(path, top, t, at=alias_chain(
-                        code, parts[1], binding, la, w, parts[4])[1]))[0] == 'fn':
-                    launched.add(r[1])
-            for m in CALL.finditer(body):
+                    got = (path, head + t)
+                elif t is not None and (r := self.resolve(path, top, t, at=self.moved(
+                        path, la, base + lo, alias_chain(code, parts[1], binding, la, w,
+                                                         parts[4])[1])))[0] == 'fn':
+                    got = r[1]
+                if got is not None:
+                    launched.add(got)
+                    ev.append((lo, 'launch', frozenset({got}), at_sure(lo), True))
+            # the calls, each callee paired with its argument list in the body's logical view
+            # (`logical`: a call across lines inside brackets or a backslash continuation is one)
+            # a name with no argument list after it (`invocation`: `comptime saved = f[1]`, an
+            # escaped function value) is no call: an edge to what it names is a may-edge
+            for m in CALL.finditer(view):
                 if m.group(1) in KEYWORDS or 'enqueue_function' in m.group(1):
                     continue
                 at = own[1] + bisect.bisect_left(breaks, m.start())
@@ -1418,10 +1618,13 @@ class Graph:
                         and (t := nested(code, binding, x, m.group(1))) is not None:
                     self.resolved += 1
                     calls.add((path, head + t))
+                    inv = invocation(view, m.end() - 1)[1] is not None
+                    ev.append((m.start(), 'call', frozenset({(path, head + t)}),
+                               inv and at_sure(m.start()), inv))
                     continue
                 q, b = m.group(1), m.end() - 1
-                if body[b] == '[' and (e := bracket_items(body, b)) and (
-                        x := MEMBER_CALL.match(body, e[1])):      # `S[...].f(`: `S.f`
+                if view[b] == '[' and (e := bracket_items(view, b)) and (
+                        x := MEMBER_CALL.match(view, e[1])):      # `S[...].f(`: `S.f`
                     q, b = q + '.' + x.group(1), x.end() - 1
                 # a first component no scope binds, read through the file's alias of it where
                 # the alias binds it, as a launch's is (`alias_chain`): `comptime T = S[...]`,
@@ -1430,24 +1633,29 @@ class Graph:
                 # it there (`import_level`: an import in a scope holding the call is nearer than
                 # the top-level alias, and one at the top level beside it is two bindings,
                 # `member`'s `alias`)
-                first, line = q.partition('.')[0], at
+                first, line = q.partition('.')[0], base + m.start()
                 if first not in bound and first not in ('self', 'Self') and first in \
                         self.aliased.get(path, ()) and \
-                        self.import_level(path, first, at) is None and (t := alias_chain(
+                        self.import_level(path, first, line) is None and (t := alias_chain(
                             code, parts[1], binding, at, q, self.types[path]))[0] not in (None, q):
-                    q, bound, line = t[0], frozenset(), t[1]
-                kind, what = self.resolve(path, top, q, bound, (body, b), line)
+                    q, bound, line = t[0], frozenset(), self.moved(path, at, line, t[1])
+                kind, what = self.resolve(path, top, q, bound, (view, b), line)
+                inv = invocation(view, b)[1] is not None
                 if kind == 'fn':
                     self.resolved += 1
                     calls.add(what)
-                    sure.add(what)
+                    ev.append((m.start(), 'call', frozenset({what}), inv and at_sure(m.start()),
+                               inv))
                 elif kind == 'fns':        # two or more overloads bind the arguments: each
                     self.resolved += 1
                     self.alike += 1
                     calls.update(what)
-                    maybe.update(what)
+                    ev.append((m.start(), 'call', frozenset(what), False, inv))
                 else:
                     self.unresolved[kind] += 1
+                    self.blind.setdefault(node, collections.Counter())[kind] += 1
+                    self.blind_at.setdefault(node, []).append((m.start(), kind, q,
+                                                               at_sure(m.start())))
             # a nested function named where it is not called (passed as a value or a parameter):
             # an edge to its node too, as for a call of it (a launched one, by its launch, is not)
             inner = {m.group(1) for (x, _, _), _ in binding[1:]
@@ -1461,9 +1669,172 @@ class Graph:
                         t := nested(code, binding, x, m.group(0))) is not None \
                         and (path, head + t) not in launched:
                     calls.add((path, head + t))
-        if maybe - sure:
-            self.may[node] = maybe - sure
+                    ev.append((m.start(), 'call', frozenset({(path, head + t)}), False, False))
         return calls, launched
+
+    def pinned(self, node: tuple[str, str]) -> bool:
+        """Whether `node` is a definition of a pinned function of `PINNED_CALLS` (its name, an
+        overload's `#<k>` dropped, in the pinned file, the file read at the pinned digest: the
+        digest of the bytes read, `read`, else of the text, a self-test's tree)."""
+        name = re.sub(r'#[0-9]+$', '', node[1])
+        if name not in PINNED_CALLS or PINNED_CALLS[name][0] != node[0] or \
+                (text := self.text(node[0])) is None:
+            return False
+        got = self.read[node[0]][1] if node[0] in self.read else \
+            hashlib.sha256(text.encode()).hexdigest()
+        return got == PINNED_CALLS[name][1]
+
+    def aborts(self, node: tuple[str, str]) -> bool:
+        """Whether `node` is a definition of the pinned `abort` (`pinned`, `PINNED_CALLS`)."""
+        return re.sub(r'#[0-9]+$', '', node[1]) == 'abort' and self.pinned(node)
+
+    def never(self, node: tuple[str, str]) -> bool:
+        """Whether a call of `node` never returns: the pinned `abort` (`aborts`), or a function
+        whose body never returns (`noreturn`)."""
+        return self.aborts(node) or self.noreturn(node)
+
+    def stops(self, node: tuple[str, str]) -> list[int]:
+        """The code offsets in `node`'s body of its calls that never return, in order: a callee
+        invoked whose every node binding the call (one, or each overload of `fns`) never returns
+        (`never`)."""
+        self.out(node)
+        return [o for o, kind, ts, _, inv in self.events.get(node, [])
+                if kind == 'call' and inv and ts and all(self.never(t) for t in ts)]
+
+    def noreturn(self, node: tuple[str, str]) -> bool:
+        """Whether `node`'s body never returns, computed once for the nodes its calls reach
+        (every edge, `out`), together: the greatest fixed point of `halts` over them (each assumed
+        never to return, then each whose body has a path that returns, `halts` with the offsets of
+        its calls of the nodes still assumed so, or of the pinned `abort`, `stops`, read as
+        returning, until none changes), so a recursion with no path out never returns; a node of
+        no body read (none or two or more definitions, `bodies`) returns."""
+        if node in self._noreturn:
+            return self._noreturn[node]
+        part, todo = set(), [node]
+        while todo:
+            if (n := todo.pop()) in part or n in self._noreturn:
+                continue
+            part.add(n)
+            todo.extend(self.out(n)[0])
+        nr = {n for n in part if n in self.bodies}
+
+        def stops(n):
+            return {o for o, kind, ts, _, inv in self.events.get(n, []) if kind == 'call' and inv
+                    and ts and all(self.aborts(t) or (t in nr if t in part else self.never(t))
+                                   for t in ts)}
+        changed = True
+        while changed:
+            changed = False
+            for n in sorted(nr):
+                if not halts(*self.bodies[n][:2], stops(n)):
+                    nr.discard(n)
+                    changed = True
+        for n in part:
+            self._noreturn[n] = n in nr
+        return self._noreturn[node]
+
+    def cut(self, node: tuple[str, str]) -> tuple[int, int] | None:
+        """Where `node`'s sure span ends at a call that never returns (`stops`, the first by
+        offset): (the code offset in the body of the logical statement that holds it, the call's
+        own), or None for none: a call that never returns ends the span as a `raise` does, the
+        call itself sure to run, every other call and launch of that statement and after it not
+        (`must`)."""
+        if not (got := self.stops(node)) or node not in self.bodies:
+            return None
+        view = self.bodies[node][1]
+        return view.rfind('\n', 0, got[0]) + 1, got[0]
+
+    def must(self, node: tuple[str, str]) -> tuple[set, set]:
+        """`node`'s must-edges, computed once: (the nodes its body calls on one, the nodes it
+        launches on one), the calls and launches in a statement sure to run each time the body
+        runs (`out`'s `events`: by a call one definition binds, the callee invoked) before the
+        statement of its first call that never returns (`cut`; that call included); every other
+        edge of `out` is a may-edge, which `walk` never puts on a chain of must-edges."""
+        if node in self._must:
+            return self._must[node]
+        self.out(node)
+        c = self.cut(node)
+        calls, launched = set(), set()
+        for o, kind, ts, sure, _ in self.events.get(node, []):
+            if sure and (c is None or o < c[0] or o == c[1]):
+                (calls if kind == 'call' else launched).update(ts)
+        self._must[node] = (calls, launched)
+        return calls, launched
+
+    def may_why(self, node: tuple[str, str], o: int, kind: str, ts: frozenset, inv: bool) -> str:
+        """Why the edge of `node`'s call or launch at the body offset `o` (`out`'s `events`) is
+        a may-edge (`must`), in the words a source candidate's refusal names it with: a name with
+        no argument list after it (an escaped value), a call two or more overloads bind, a call in
+        a function of two or more definitions (the step does not read which runs), a statement in
+        no sure span (`may_kind`: under a compound statement, in its header, after a `return`, a
+        `raise` or a `while`, in a short-circuit operand), or after a call that never returns
+        (`cut`)."""
+        if not inv:
+            return 'a function named with no call of it (an escaped value)'
+        if kind == 'call' and len(ts) > 1:
+            return 'a call two or more overloads bind'
+        if node not in self.bodies:
+            return 'in a function of two or more definitions'
+        if (c := self.cut(node)) is not None and o >= c[0] and o != c[1]:
+            got = [ts for x, k, ts, _, _ in self.events.get(node, []) if x == c[1] and k == 'call']
+            names = sorted({re.sub(r'#[0-9]+', '', t[1]) for t in (got[0] if got else ())})
+            return f'after a call of {", ".join(names) or "a function"}, which never returns'
+        return may_kind(*self.bodies[node][:2], o) or 'in no statement sure to run'
+
+    def may_edges(self, test: str, hit: typing.Callable[[tuple[str, str]], bool],
+                  files: set[str] | None = None) -> list[tuple[str, str, int]]:
+        """The first may-edge of each chain of calls from an entry of the test file at `test`
+        (`entries`) to a launch of a node `hit` accepts, the chains through the functions of the
+        files `files` only (when given: order.tsv's files of the chains, `reach_chains`): (why,
+        path, line from 1) of each, sorted: a call or launch on a chain whose caller a chain of
+        must-edges from a sure entry reaches (`sure_entries`, `must`) while the edge is no
+        must-edge (`may_why`), and an entry on a chain that is not sure (`a test_ function the
+        runner may not run`, `entry_sets`). Read for a source candidate's refusal, which names
+        them; [] when none is found."""
+        ent, sure = self.entries(test), set(self.sure_entries(test))
+        start = [(test, q) for q in ent]
+        seen, back, todo, launching = set(start), collections.defaultdict(set), list(start), set()
+        while todo:
+            n = todo.pop()
+            if files is not None and n[0] not in files:
+                continue
+            calls, launched = self.out(n)
+            if any(hit(x) for x in launched):
+                launching.add(n)
+            for c in sorted(calls):
+                back[c].add(n)
+                if c not in seen:
+                    seen.add(c)
+                    todo.append(c)
+        on, todo = set(launching), list(launching)
+        while todo:
+            for x in back[todo.pop()]:
+                if x not in on:
+                    on.add(x)
+                    todo.append(x)
+        must, todo = {(test, q) for q in sure} & on, [(test, q) for q in sure if (test, q) in on]
+        while todo:
+            for c in self.must(todo.pop())[0]:
+                if c in on and c not in must:
+                    must.add(c)
+                    todo.append(c)
+
+        def line(path: str, at: int) -> int:
+            return bisect.bisect_right(self.at[path], at)
+        out = {(f'{q}, a `test_` function the runner may not run', test,
+                min(self.node_lines((test, q)) or {0})) for q in ent
+               if q not in sure and (test, q) in on}
+        for n in sorted(must):
+            mc, ml = self.must(n)
+            base = self.bodies[n][2] if n in self.bodies else None
+            for o, kind, ts, _, inv in self.events.get(n, []):
+                if kind == 'call' and any(x in on and x not in must for x in ts) and \
+                        not ts <= mc or kind == 'launch' and any(hit(x) for x in ts) and \
+                        not ts <= ml:
+                    out.add((self.may_why(n, o, kind, ts, inv), n[0],
+                             line(n[0], base + o) if base is not None else
+                             min(self.node_lines(n) or {0})))
+        return sorted(out, key=lambda x: (x[1], x[2], x[0]))
 
     def node_lines(self, node: tuple[str, str]) -> set[int]:
         """The lines (from 1) of the `def` lines of the definitions a node names, those `out`
@@ -1498,11 +1869,116 @@ class Graph:
         listed (`own_launches` lists those)."""
         return sorted((t, w) for t, ws in self.walk(test)[0].items() for w in ws)
 
-    def own_launches(self, test: str) -> set[str]:
-        """The names (the last component of a node's name, after its last `.` or `/`) of the
-        functions of the test file at `test` that some function of it launches through a chain of
-        calls (`reaches`' chains): the file's own kernels, which `reaches` does not list."""
-        return {re.split(r'[./]', re.sub(r'#[0-9]+', '', q))[-1] for _, q in self.walk(test)[1]}
+    def entries(self, test: str) -> list[str]:
+        """The functions of the test file at `test` that Mojo may run, sorted: its top-level
+        `main` (a `def` or `fn` at the file's top level, not a type's), and, when a `main`'s body
+        names the pinned test runner's discovery (`DISCOVERY`), each top-level function the
+        runner's rule selects (`test_` names, each `def() raises` with no parameter: `CONFORMING`;
+        one of another signature makes the discovery raise, so none is selected); [] when there is
+        no `main` (a file the reader finds no entry of: its rows are a `source candidate`). The
+        call graph's chains start at these (`walk`), not at every function of the file; those
+        sure to run are `sure_entries`'."""
+        return self.entry_sets(test)[1]
+
+    def sure_entries(self, test: str) -> list[str]:
+        """The entries of the test file at `test` (`entries`) that run each time it runs: `main`,
+        and the `test_` functions the discovery selects only when `main` runs the suite on a
+        must-edge (`entry_sets`); the chains of must-edges start at these only (`walk`)."""
+        return self.entry_sets(test)[0]
+
+    def entry_sets(self, test: str) -> tuple[list[str], list[str]]:
+        """(`sure_entries`, `entries`) of the test file at `test`, computed once. The selected
+        `test_` functions are sure entries only when a statement of `main`'s body sure to run
+        (`sure_spans`, a `main` of one definition) is `RUN_SUITE`, the pinned runner's discovery of
+        the module's functions with no argument then its `run()` with no argument (no
+        `cli_args`, no `skip_all`, and a suite that no statement can `skip[f]` or filter before
+        it runs, Mojo/stdlib/std/testing/suite.mojo at modular 483e1348: `discover_tests` :504,
+        `skip` :549, `run` :682, the filters :562), and its `TestSuite` is the pinned one
+        (`sweep_scope.pin_check` of `PINNED_SUITE`: the import that binds it at that statement
+        is `from std.testing import TestSuite`, and the file it reaches is the pinned suite.mojo
+        at its digest); otherwise they are may-entries (a suite of a `skip`, a `skip_all`, a
+        filter, a run under a branch or never). The runner runs each one it registers in turn,
+        a raising one caught (`generate_report` :631, its loop :656 and `try` :663-665), when the
+        test runs with no command-line argument (the filters `--only` and `--skip` it parses from
+        `argv()`, :484, :566-586)."""
+        if test in self._entry_sets:
+            return self._entry_sets[test]
+        self.text(test)
+        code, ind = self.code.get(test, []), self.ind.get(test, [])
+        top = [(q, d, j, k) for q, d, j, k in self.nodes.get(test, [])
+               if '.' not in q and d < len(ind) and ind[d] == 0]
+        mains = [n for n in top if n[0] == 'main']
+        if not mains:
+            self._entry_sets[test] = ([], [])
+            return [], []
+        out, tests = {'main'}, set()
+        if any(DISCOVERY.search('\n'.join(code[d:k])) for _, d, _, k in mains):
+            found = [n for n in top if n[0].startswith('test_')]
+            if all(CONFORMING.fullmatch(' '.join(code[d:j + 1]).split(':', 1)[0].strip() + ':')
+                   for _, d, j, _ in found):
+                tests = {q for q, *_ in found}
+        runs = [o for o, s in self.sure_stmts(test, 'main') if RUN_SUITE.fullmatch(s.strip())]
+        sure = out | tests if tests and len(mains) == 1 and any(
+            self.suite_pinned(test, o) for o in runs) else out
+        self._entry_sets[test] = (sorted(sure), sorted(out | tests))
+        return self._entry_sets[test]
+
+    def sure_stmts(self, test: str, name: str) -> list[tuple[int, str]]:
+        """The statements sure to run each time the top-level function `name` of the file at
+        `test` runs (`Graph.out`'s `sure_spans` of its body), each (its code offset in the file,
+        its text in the logical view): none for a name of no definition or two or more."""
+        self.out((test, name))
+        c = self.cut((test, name))
+        return [(o, s) for o, s in self.sure_at.get((test, name), [])
+                if c is None or o < self.bodies[test, name][2] + c[0]]
+
+    def suite_pinned(self, test: str, at: int) -> bool:
+        """Whether `TestSuite` at the code offset `at` of the file at `test` is the pinned test
+        runner's (`sweep_scope.pin_check`, the one check of every pinned name, of `PINNED_SUITE`
+        over this graph's files, the import `from std.testing import TestSuite`)."""
+        from sweep_scope import Env, PINNED_SUITE, Src, pin_check  # (sweep_scope imports this)
+        s = Src(self.text(test) or '', test)
+        s.graph = self
+        return pin_check(Env(s, at, {}), 'TestSuite', ('std.testing',),
+                         PINNED_SUITE['TestSuite'], toolchain=False) is None
+
+    def blind_calls(self, test: str) -> collections.Counter:
+        """The kinds of the calls the graph does not resolve (`out`: a callee no file read
+        defines, a method, a local, ...) in the bodies of the functions on the chains of calls from
+        the entry of the test file at `test` (`entries`, every edge, may-edges too), counted: empty
+        when every call on every chain from the entry is resolved, so no chain reaches a function
+        the graph does not see (the witness step reads the launches of the test's import closure
+        unless it is empty, `import_closure`). No entry: every function of the file, as no entry
+        bounds what runs."""
+        self.text(test)
+        start = [(test, q) for q in self.entries(test)] or \
+            [(test, q) for q, *_ in self.nodes.get(test, [])]
+        out, seen, todo = collections.Counter(), set(start), list(start)
+        while todo:
+            n = todo.pop()
+            calls, _ = self.out(n)
+            out.update(self.blind.get(n, {}))
+            for c in sorted(calls - seen):
+                seen.add(c)
+                todo.append(c)
+        return out
+
+    def own_launches(self, test: str) -> list[str]:
+        """order.tsv's `own` entries of the test file at `test` (`own_entries` reads them back):
+        for each function of it that some function of it launches through a chain of calls from
+        its entry (`walk`: the file's own kernels, which `reaches` does not list), sorted,
+        `name:line:offset`: the last component of the node's name (after its last `.` or `/`),
+        the line (from 1) and the code offset of its `def` (`node_lines`, `pos`: the
+        definition's identity in the test) when the node is one definition, `-:-` when it is
+        two or more (the step does not read which one runs), then `?` when no chain of
+        must-edges launches it (`walk`: a may-edge, a call two or more overloads bind, on every
+        chain to it)."""
+        out = set()
+        for (p, q), must in self.walk(test)[1].items():
+            n, ls = re.split(r'[./]', re.sub(r'#[0-9]+', '', q))[-1], self.node_lines((p, q))
+            at = f'{min(ls)}:{self.pos(p, min(ls) - 1)}' if len(ls) == 1 else '-:-'
+            out.add(f'{n}:{at}{"" if must else "?"}')
+        return sorted(out)
 
     def wrapper(self, node: tuple[str, str]) -> str:
         """The wrapper label of `node`, a function of another file than the test's that a test
@@ -1515,42 +1991,46 @@ class Graph:
         return self._wrappers[node]
 
     def walk(self, test: str) -> tuple[dict[tuple[str, str], dict[str, bool]],
-                                       set[tuple[str, str]],
+                                       dict[tuple[str, str], bool],
                                        dict[tuple, dict[tuple[str, str], bool]]]:
         """The launches of the chains of calls from the functions of the test file at `test`:
         the nodes of other files launched, each with every wrapper it is reached through (the
         first function of another file on a chain, `wrapper`, or `-` when the chain stays in the
         test file) and, for each, whether a chain through that wrapper of must-edges only reaches
         it (each wrapper its own path evidence: a chain through another wrapper never makes it
-        must; `reaches`); the test file's own nodes launched (`own_launches`); and, for each node
+        must; `reaches`); the test file's own nodes launched, each with whether a chain of
+        must-edges only launches it (`own_launches`); and, for each node
         launched and each wrapper but `-`, every function of another file than the test's on a
         chain through that wrapper to a function that launches the node (the wrapper itself
         included: a function nested in the launch's chain launches it too, so the witness step
         reads each one's file), each with whether a chain of must-edges only holds it. The states
-        walked are (node, wrapper) pairs, first over must-edges only, then over every edge; the
-        functions on the chains are the states of that wrapper from which a state of it that
-        launches the node is reached, read back over the edges walked."""
-        self.text(test)
-        start = [(test, q) for q, *_ in self.nodes.get(test, [])]
+        walked are (node, wrapper) pairs, first over must-edges only (`Graph.out`: no may-edge
+        and no may-launch) from the entries sure to run (`sure_entries`), then over every edge
+        from every entry (`entries`); the functions on the chains are the states of that wrapper
+        from which a state of it that launches the node is reached, read back over the edges
+        walked."""
+        start = {True: [(test, q) for q in self.sure_entries(test)],
+                 False: [(test, q) for q in self.entries(test)]}
         found: dict[tuple[str, str], dict[str, bool]] = {}
-        own: set[tuple[str, str]] = set()
+        own: dict[tuple[str, str], bool] = {}
         via: dict[tuple, dict[tuple[str, str], bool]] = {}
         for sure in (True, False):
-            todo = collections.deque((n, '-') for n in start)
+            todo = collections.deque((n, '-') for n in start[sure])
             seen = set(todo)
             back = collections.defaultdict(set)     # a state -> the states that call it
             at = collections.defaultdict(set)       # (node, wrapper) -> the states launching it
             while todo:
                 n, w = todo.popleft()
                 calls, launched = self.out(n)
-                own |= {t for t in launched if t[0] == test} if not sure else set()
-                for t in sorted(launched):
+                for t in sorted(self.must(n)[1] if sure else launched):
+                    if t[0] == test:
+                        own[t] = own.get(t, False) or sure
                     if t[0] != test:
                         ws = found.setdefault(t, {})
                         ws[w] = ws.get(w, False) or sure
                         if w != '-':
                             at[t, w].add((n, w))
-                for c in sorted(calls - self.may.get(n, set()) if sure else calls):
+                for c in sorted(self.must(n)[0] if sure else calls):
                     cw = w if w != '-' or c[0] == test else self.wrapper(c)
                     back[c, cw].add((n, w))
                     if (c, cw) not in seen:
@@ -1574,6 +2054,52 @@ KEYWORDS = {'def', 'fn', 'if', 'elif', 'while', 'for', 'return', 'struct', 'trai
             'or', 'not', 'in', 'is', 'raise', 'var', 'comptime', 'alias', 'assert', 'else', 'del',
             'yield', 'lambda', 'except', 'try', 'import', 'from', 'as', 'ref', 'owned', 'out',
             'mut', 'read', 'inout', 'borrowed', 'deinit', 'pass', 'break', 'continue'}
+
+
+def import_closure(g: Graph, test: str, gaps: list[str] | None = None) -> list[str]:
+    """The files of the import closure of the test file at `test`, the test first: each module
+    an import statement of a file of it names (`Graph.imports_of`, any scope: a `from` import, an
+    `import`, a `*` import), resolved as the graph resolves it (`Graph.module`; a `from`
+    import's name, `Graph.from_files`: its module's file and its submodule's, `from pkg import
+    extra` reaching pkg/__init__.mojo and pkg/extra.mojo), transitively,
+    under every root (`LIB_ROOTS`: the pinned library's and the standard library's modules
+    included), stopping only at a file of the pin list (`sweep_scope.pinned_files`: its path and
+    the SHA-256 of its text both the pinned ones), which is read but whose imports are not
+    followed (its launching methods are the pinned DeviceContext's, which the reader reads by
+    their pinned meaning); a file of a pinned path with other bytes is followed as any other. A
+    module of no file adds nothing, and, unless its path under a root is a pinned one (a pinned
+    module, whose meaning the reader reads from the pinned file, `load_pinned`), is appended to
+    `gaps` (when given), `<module> (imported by <file>)`: the closure is then incomplete, and
+    the witness step gives a row that reads it no credit (`witness_row`). The order step reads
+    it for each test file, so order.tsv records its files and probes (`# read`); the witness step
+    reads its launches when a call on a chain from the test's entry is not resolved
+    (`Graph.blind_calls`, `witness_row`)."""
+    from sweep_scope import pinned_files  # the one pin list (sweep_scope imports this module)
+    pins, out, todo = pinned_files(), [], [test]
+    while todo:
+        p = todo.pop()
+        if p in out or (t := g.text(p)) is None:
+            continue
+        out.append(p)
+        if p != test and pins.get(p) == hashlib.sha256(t.encode()).hexdigest():
+            continue
+        for _, _, imp in g.imports_of(p):
+            # a `from` import's name reaches its module's file and the submodule of that name
+            # when there is one (`from_files`: `from pkg import extra`, pkg/extra.mojo), but a
+            # pinned module's (its path under a root a pinned one), which the reader reads by its
+            # pinned meaning
+            rest = imp[1].replace('.', '/')
+            pinned = any(f'{r}/{rest}{e}' in pins for r in LIB_ROOTS
+                         for e in ('.mojo', '/__init__.mojo'))
+            q, sub = g.from_files(imp[1], imp[2], p) if imp[0] == 'from' and not pinned else \
+                (g.module(imp[1], p), None)
+            todo.extend(x for x in (q, sub) if x is not None and x not in out)
+            if q is None and sub is None:
+                if pinned:
+                    continue
+                if gaps is not None and f'{imp[1]} (imported by {p})' not in gaps:
+                    gaps.append(f'{imp[1]} (imported by {p})')
+    return out
 
 
 def reached(g: Graph, test: str, fns: set[tuple[str, str]],
@@ -1614,6 +2140,62 @@ def reached(g: Graph, test: str, fns: set[tuple[str, str]],
 # `reach_entries`' line of an entry `:-`: the node's definition is no universe definition at its
 # path
 NO_DEF = 0
+
+
+def own_entries(own: str) -> list[tuple[str, int | None, int | None, bool]]:
+    """order.tsv's `own` cell read back (`Graph.own_launches`' entries): (name, the line of its
+    definition, the code offset of its `def`, whether a chain of must-edges launches it) of each
+    entry, the line and offset None for `-:-` (two or more definitions); an entry of a bare name
+    (an order.tsv of an earlier step) is read as (name, None, None, False): no identity, no
+    edge kind; [] for `-`."""
+    out = []
+    for e in (own or '-').split(','):
+        if e in ('', '-'):
+            continue
+        n, *at = e.rstrip('?').split(':')
+        line, off = (int(at[0]), int(at[1])) if len(at) == 2 and all(
+            x.isdigit() for x in at) else (None, None)
+        out.append((n, line, off, line is not None and not e.endswith('?')))
+    return out
+
+
+def own_sure(own: str, fn: str, line: str) -> int | None:
+    """The code offset of the `def` of the test's own `fn` at line `line` when order.tsv's `own`
+    cell (`own`, `own_entries`) has it launched through must-edges with that identity, else
+    None (an entry of `fn` through a may-edge, of two or more definitions, of a bare name, or
+    of another line gives no chain)."""
+    return next((o for n, l, o, must in own_entries(own)
+                 if n == fn and must and str(l) == str(line)), None)
+
+
+def chain_files(reaches: str, own: str, test: str, fn: str, path: str, line: str) -> set[str]:
+    """The files whose launch of the definition of `fn` at `path`, line `line` order.tsv puts on a
+    chain of calls from the entry of the test file `test` (`Graph.entries`, `walk`): the test when
+    its `reaches` cell (`reaches`, `reach_chains`) has the definition launched from the test's own
+    functions through must-edges (wrapper `-`), or the definition is the test's own and its `own`
+    cell (`own`) has that definition (its line) launched through must-edges (`own_sure`); each
+    wrapper's file and the other files on the chains through it, of an entry at the line through
+    must-edges. Empty: no chain from the entry reaches a launch of it, and no launch read is its
+    witness."""
+    out = {test} if path == test and own_sure(own, fn, line) is not None else set()
+    for n, p, at, must, w, on in reach_chains(reaches):
+        if n == fn and p == path and str(at) == str(line) and must:
+            out |= {test} if w == '-' else {w.split(':', 1)[0], *(f.split(':', 1)[0] for f in on)}
+    return out
+
+
+def may_only(reaches: str, own: str, test: str, fn: str, path: str, line: str) -> bool:
+    """Whether order.tsv's `reaches` and `own` cells of the test file `test` put a launch of the
+    definition of `fn` at `path`, line `line` on chains from the test's entry only through a
+    may-edge: no chain of must-edges (`chain_files` empty) and an entry of it with `?` (a `reaches`
+    entry of the name, path and line, or an `own` entry of the name and line when the definition
+    is the test's): a `source candidate` (`witness_row`)."""
+    if chain_files(reaches, own, test, fn, path, line):
+        return False
+    return (path == test and any(n == fn and not must and str(at) == str(line)
+                                 for n, at, _, must in own_entries(own))) or \
+        any(n == fn and p == path and str(at) == str(line) and not must
+            for n, p, at, must, _, _ in reach_chains(reaches))
 
 
 def reach_chains(col: str) -> list[tuple[str, str, int | None, bool, str, list[str]]]:
@@ -1667,20 +2249,24 @@ RUN_ORDER = ('run order again at this tree (`python3 scripts/safe_sweep.py order
 # (`sweep_proofs.manifest`)
 PY_IMPORT = re.compile(r'^[ \t]*(?:from|import)[ \t]+(\w+)', re.M)
 # the repository this module runs from (a snapshot's root when the witness step runs from one),
-# and the modules the producer's traversal starts from: this one (the graph, `reached`, `order`,
-# `order_cells`, `order_line`) and the reading of universe.tsv the graph's nodes and definition
-# lines are taken from (sweep_credit.py: `universe_rows`, `universe_keys`, `def_lines`)
+# and the modules the producer's traversal starts from: the order step's decisions (sweep_order.py:
+# the test files listed, `DIRS`, and the rows, cells and files read, `order_table`), this module
+# (the graph, `reached`, `order`, `order_cells`, `order_line`) and the reading of universe.tsv the
+# graph's nodes and definition lines are taken from (sweep_credit.py: `universe_rows`,
+# `universe_keys`, `def_lines`), and each row's compile target, its `arch` column (sweep_proc.py:
+# `ARCH_RULES`, `arch_of`); the witness step's snapshot holds them (`sweep_proofs.manifest`)
 CODE = pathlib.Path(__file__).resolve().parent.parent
-PRODUCER = ('scripts/sweep_graph.py', 'scripts/sweep_credit.py')
+PRODUCER = ('scripts/sweep_order.py', 'scripts/sweep_graph.py', 'scripts/sweep_credit.py',
+            'scripts/sweep_proc.py')
 
 
 def producer_files(root: pathlib.Path = CODE) -> dict[str, bytes]:
-    """The files of the code that writes order.tsv's graph and cells under `root`, path -> bytes:
-    `PRODUCER` (sweep_graph.py and sweep_credit.py) and the repository Python modules they import,
-    transitively (`PY_IMPORT`: `import m`, `from m import`, the file `scripts/m.py` when it is
-    there: kernel_universe.py, the launch scanner, and cited.py, which it imports), each file's
-    bytes read once and its imports read from those bytes (`sweep_proofs.manifest`'s traversal,
-    from these two modules)."""
+    """The files of the code that decides order.tsv's rows under `root`, path -> bytes:
+    `PRODUCER` (sweep_order.py, sweep_graph.py, sweep_credit.py and sweep_proc.py) and the
+    repository Python modules they import, transitively (`PY_IMPORT`: `import m`, `from m
+    import`, the file `scripts/m.py` when it is there: kernel_universe.py, the launch scanner,
+    and cited.py, which it imports), each file's bytes read once and its imports read from those
+    bytes (`sweep_proofs.manifest`'s traversal, from these four modules)."""
     todo, seen = list(PRODUCER), {}
     while todo:
         f = todo.pop()
@@ -1693,13 +2279,16 @@ def producer_files(root: pathlib.Path = CODE) -> dict[str, bytes]:
 
 def producer(root: pathlib.Path = CODE) -> str:
     """The order step's code revision, which order.tsv's format line records (16 hex digits): the
-    SHA-256 of the lines `path<TAB>sha256(bytes)<LF>` of `producer_files(root)` (sweep_graph.py,
-    sweep_credit.py and every module of scripts/ they import, transitively, read from `root`'s
-    bytes: of the snapshot when the witness step runs from one), sorted by path, its first 16 hex
-    digits: the reader revision's construction (`sweep_proofs.reader`,
+    SHA-256 of the lines `path<TAB>sha256(bytes)<LF>` of `producer_files(root)` (sweep_order.py,
+    sweep_graph.py, sweep_credit.py, sweep_proc.py and every module of scripts/ they import,
+    transitively, read
+    from `root`'s bytes: of the snapshot when the witness step runs from one), sorted by path, its
+    first 16 hex digits: the reader revision's construction (`sweep_proofs.reader`,
     `sweep_closure.digest_files`) over these files, without the pins (lean-toolchain and
-    lake-manifest.json: the graph reads no Lean file). safe_sweep.py's `cmd_order`, which joins
-    the cells these modules compute into rows, is not among them."""
+    lake-manifest.json: the graph reads no Lean file). safe_sweep.py's `cmd_order`, which is not
+    among them, decides nothing of a row: it passes `order_table` its arguments (the trees,
+    universe.tsv's path and the compile target's function, sweep_proc.py's `arch_of`, among them,
+    whose rules write the `arch` column), writes the lines it returns and prints their counts."""
     return hashlib.sha256(''.join(f'{f}\t{hashlib.sha256(b).hexdigest()}\n'
                                   for f, b in sorted(producer_files(root).items()))
                           .encode()).hexdigest()[:16]
@@ -1717,7 +2306,7 @@ def order_line(commit: str, rev: str | None = None) -> str:
             'definition at its path `:-`, `own` names the '
             'universe names the file launches a function of its own of, and each `# read` line '
             'names a file order read (path, the SHA-256 of its bytes or - for no file, the file); '
-            f'universe.tsv at modular/modular@{commit}; the order step\'s code at '
+            f'{ROOTS_WORDS}; universe.tsv at modular/modular@{commit}; the order step\'s code at '
             f'{rev or producer()}.')
 
 
@@ -1740,6 +2329,16 @@ def chain_lines(text: str) -> dict[str, str]:
     between them."""
     return dict(l[len(CHAIN_LINE):].split('\t', 1) for l in text.split('\n')
                 if l.startswith(CHAIN_LINE) and l.count('\t') == 2)
+
+
+def own_cells(text: str) -> dict[str, str]:
+    """order.tsv's `own` cells (its text) by the row's path (`-` for a row with none): the test
+    file's own functions a chain from its entry launches, each with its definition's line and
+    offset and its edge kind (`Graph.own_launches`; `own_entries` reads a cell back)."""
+    ls = [l for l in text.split('\n') if l and not l.startswith('#')]
+    head = ls[0].split('\t') if ls else []
+    return {(r := dict(zip(head, l.split('\t')))).get('path', '-'): r.get('own', '-')
+            for l in ls[1:]}
 
 
 def reach_cells(text: str) -> dict[str, str]:
@@ -1804,7 +2403,8 @@ def format_refused(text: str) -> str | None:
     three lines (`FORMAT_LINE`); a format other than `ORDER_FORMAT` (by design: no earlier format
     records the code that wrote its graph, so an order.tsv of an older resolver, one that missed a
     wrapper whose launch the reader then never reads, cannot be told from a current one, and every
-    state of an earlier format is ordered again); a format line `ORDER_LINE` does not read; a
+    state of an earlier format is ordered again); a format line `ORDER_LINE` does not read; one
+    that records other library roots than `LIB_ROOTS` (`ROOTS_WORDS`); a
     producer revision other than the running code's (`producer`: a graph another resolver wrote);
     or an entry's chain `>#k` that no `# chain` line gives (a file cut short). Each says what to
     run (`RUN_ORDER`)."""
@@ -1819,6 +2419,9 @@ def format_refused(text: str) -> str | None:
     m = next((m for l in lines if (m := ORDER_LINE.match(l))), None)
     if m is None:
         return f'order.tsv\'s format line is not format {ORDER_FORMAT}\'s: {RUN_ORDER}'
+    if f'; {ROOTS_WORDS}; ' not in m.group(0):
+        return (f'order.tsv\'s format line records library roots other than the running code\'s '
+                f'({", ".join(LIB_ROOTS)}): {RUN_ORDER}')
     if m.group(3) != (now := producer()):
         return (f'order.tsv\'s graph was written by the order step\'s code at {m.group(3)}, the '
                 f'running code is at {now}: {RUN_ORDER}')

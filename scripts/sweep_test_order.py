@@ -1,8 +1,9 @@
 """The self-test's checks of the order step and the call graph (scripts/safe_sweep_test.py's
 `self_test` runs them, in its order, with the other modules'): `launch_sites`, `file_defs`,
 `bound_names`, `file_launches` and `order`; the graph's reach (`Graph`, `reached`, `def_scopes`,
-`reach_entries`, `parse_reached`, `kept_path`); and the order's keyed output layout (`publish`,
-`migrated`), `linked_out` and `compile_cmd`."""
+`reach_entries`, `parse_reached`, `kept_path`); the order's keyed output layout (`publish`,
+`migrated`), `linked_out` and `compile_cmd`; and the order step's code revision over the rows'
+decisions (`producer`, sweep_order.py)."""
 from safe_sweep import *  # noqa: F403  (the steps, their constants and the modules they import)
 
 
@@ -314,8 +315,9 @@ def part_graph(env: dict) -> dict:
           ([(w6, 'sibling/a/k_deep')],
            [f'k_deep@{w6}<{w6}:sibling:7']))
     # a nested function named where it is not called, passed as a value (`ctx.execution_time(f,
-    # n)`) or as an argument (`unswitch(c, f)`), is reached as through a call of it; the control,
-    # a nested function never named, is not (`unmentioned/mid/k_none`)
+    # n)`) or as an argument (`unswitch(c, f)`), is reached as through a call of it, by a may-edge
+    # (`?`: the callee may not call it); the control, a nested function never named, is not
+    # (`unmentioned/mid/k_none`)
     w7 = kl + 'wrap7.mojo'
     tree[w7] = (
         'def by_value(ctx: DeviceContext):\n    def run_func(ctx: DeviceContext):\n'
@@ -331,12 +333,12 @@ def part_graph(env: dict) -> dict:
         '    by_value(1)\n    by_param(1)\n    unmentioned(1)\n')
     g = Graph(pathlib.Path('/nonexistent'), files=tree)
     check('reached: a nested function named where it is not called (a value, an argument), as '
-          'through a call of it; the control, one never named',
+          'through a call of it, a may-edge; the control, one never named',
           (sorted(n for n, _ in g.reaches('max/kernels/test/gpu/b/t30.mojo')),
            reached(g, 'max/kernels/test/gpu/b/t30.mojo',
                    {(w7, 'k_val'), (w7, 'k_par'), (w7, 'k_none')})),
           ([(w7, 'by_param/dispatch/k_par'), (w7, 'by_value/run_func/k_val')],
-           [f'k_par@{w7}<{w7}:by_param:8', f'k_val@{w7}<{w7}:by_value:1']))
+           [f'k_par@{w7}?<{w7}:by_param:8', f'k_val@{w7}?<{w7}:by_value:1']))
     # an overload chosen by the call's arguments (`Graph.choose`): by count (u1: `run#0`, k_one),
     # after a parameter list, a trailing comma (u2: `run#1`, k_two), a required keyword-only
     # argument (u3: `run#2`, k_three), a keyword that names one overload's argument only, its
@@ -535,7 +537,8 @@ def part_graph(env: dict) -> dict:
     # a binding in a type's body is a member, read only through its type (`launch_target`,
     # `file_types`), by the call graph and order alike: a free function's launch of the imported
     # `kernel` after a struct (t23) or a trait (t24) with a member `kernel` of k_member; the
-    # controls: a module-level alias K of k_member above a struct with a member K of k_other
+    # controls (each test's entry its `main`, which calls the method where the launch is in one):
+    # a module-level alias K of k_member above a struct with a member K of k_other
     # (t25: k_member), `Self.kernel` in the struct's method (t26: the member's k_member),
     # `Other.kernel` in a free function (t27: k_member); a bare `kernel` in the struct's method
     # (t28: not followed, neither the member nor the import)
@@ -544,7 +547,7 @@ def part_graph(env: dict) -> dict:
     mfns = {(km, n) for n in ('kernel', 'k_member', 'k_other')}
     other = ('{k} Other:\n    comptime {m} = {v}\n\n'
              '    def run(self, ctx: DeviceContext):\n        {b}\n\n'
-             'def free(ctx: DeviceContext):\n    {f}\n')
+             'def main(ctx: DeviceContext):\n    {f}\n')
     launch = 'ctx.enqueue_function[{0}, {0}]()'.format
     typed = {'t23': other.format(k='struct', m='kernel', v='k_member', b='pass',
                                  f=launch('kernel')),
@@ -552,11 +555,11 @@ def part_graph(env: dict) -> dict:
              't25': 'comptime K = k_member\n\n' + other.format(
                  k='struct', m='K', v='k_other', b='pass', f=launch('K')),
              't26': other.format(k='struct', m='kernel', v='k_member', b=launch('Self.kernel'),
-                                 f='pass'),
+                                 f='Other.run(Other(), ctx)'),
              't27': other.format(k='struct', m='kernel', v='k_member', b='pass',
                                  f=launch('Other.kernel')),
              't28': other.format(k='struct', m='kernel', v='k_member', b=launch('kernel'),
-                                 f='pass')}
+                                 f='Other.run(Other(), ctx)')}
     for t, body in typed.items():
         tree[f'{tb}{t}.mojo'] = 'from linalg.members import kernel, k_member, k_other\n\n' + body
     g = Graph(pathlib.Path('/nonexistent'), files=tree)
@@ -650,10 +653,10 @@ def part_graph(env: dict) -> dict:
             for r in (seen['t1'], set(), {ka, kb})]
            + [kept_path(two, gt['max/kernels/test/gpu/c/t2.mojo'], seen['t2'])]),
           [(None, CONFLICT), (ka, ''), (ka, ''), (kb, '')])
-    # the file's own kernels (order.tsv's `own`, `Graph.own_launches`): o1.mojo launches its own
-    # `gate` and, through go, the library's (`reached` lists that one only); o2.mojo launches
-    # its struct's `S.gate`; the controls: o3.mojo defines a `gate` it does not launch, and
-    # o4.mojo launches the library's only
+    # the file's own kernels (order.tsv's `own`, `Graph.own_launches`: each with its definition's
+    # line and offset): o1.mojo launches its own `gate` and, through go, the library's (`reached`
+    # lists that one only); o2.mojo launches its struct's `S.gate`; the controls: o3.mojo
+    # defines a `gate` it does not launch, and o4.mojo launches the library's only
     kg, kgw, oi = kl + 'g.mojo', kl + 'gw.mojo', 'from linalg.gw import go\n\n'
     go = 'def main():\n    go(1)\n'
     go_own = 'def main():\n    ctx.enqueue_function[gate, gate]()\n    go(1)\n'
@@ -670,8 +673,8 @@ def part_graph(env: dict) -> dict:
           'the controls: one defined only, the library\'s only',
           [(go_g.own_launches(f'{tg}o{i}.mojo'), reached(go_g, f'{tg}o{i}.mojo', {(kg, 'gate')}))
            for i in range(1, 5)],
-          [({'gate'}, [f'gate@{kg}<{kgw}:go:3']), ({'gate'}, []), (set(), [f'gate@{kg}<{kgw}:go:3']),
-           (set(), [f'gate@{kg}<{kgw}:go:3'])])
+          [(['gate:3:26'], [f'gate@{kg}<{kgw}:go:3']), (['gate:4:40'], []),
+           ([], [f'gate@{kg}<{kgw}:go:3']), ([], [f'gate@{kg}<{kgw}:go:3'])])
     # order.tsv's format line (`order_line`, `order_refused`) read back with the universe.tsv at
     # its commit and the running code's producer revision; refused, each saying what to run: no
     # file, an order.tsv written before the line, format 5 (no producer revision recorded), a
@@ -819,4 +822,65 @@ def part_states(env: dict) -> dict:
                                      '48-55'),
           ['taskset', '-c', '48-55', '/usr/bin/time', '-v', 'm.sh', '/s/out/3',
            '/e/max/kernels/test/gpu/a/t2.mojo', 'sm_80', '-I', '/e/max/kernels/test/gpu/a'])
+    return {}
+
+
+def part_producer(env: dict) -> dict:
+    """The order step's code revision (`producer`) covers the rows' decisions (sweep_order.py),
+    in copies of the producer's files and safe_sweep.py: a test directory dropped from `DIRS`, or
+    each file's `reaches` entries reordered, moves it, and an order.tsv the code before either
+    change wrote is refused by the code after it (`format_refused`, as the witness step's process
+    takes it), and an edit of a compile target's rule (`ARCH_RULES`) moves it; the controls: a
+    message of safe_sweep.py's `cmd_order` changed moves nothing, an
+    unchanged copy is at the running revision and its order.tsv accepted; the witness step's
+    snapshot holds the producer's files (`sweep_witness.manifest`), at the running revision."""
+    check, o = env['check'], env['o'] / 'producer'
+    files = {**producer_files(CODE), **{f: (CODE / f).read_bytes() for f in (
+        'scripts/sweep_order.py', 'scripts/safe_sweep.py', 'scripts/sweep_proc.py')}}
+
+    def copy(name: str, path: str | None = None, old: str = '', new: str = '') -> tuple:
+        root = o / name
+        for f, b in files.items():
+            (root / f).parent.mkdir(parents=True, exist_ok=True)
+            (root / f).write_bytes(b)
+        if path is None:
+            return root, 0
+        t = (root / path).read_text()
+        (root / path).write_text(t.replace(old, new))
+        return root, t.count(old)
+    base, _ = copy('base')
+    changed = [copy('dirs', 'scripts/sweep_order.py',
+                    "DIRS = ['max/kernels/test/gpu', 'max/examples']",
+                    "DIRS = ['max/kernels/test/gpu']"),
+               copy('reach', 'scripts/sweep_order.py',
+                    'order_cells({p: reached(g, p, fns, lines) for p in files})',
+                    'order_cells({p: reached(g, p, fns, lines)[::-1] for p in files})'),
+               copy('message', 'scripts/safe_sweep.py', "; order.tsv not written')",
+                    "; nothing written')"),
+               copy('arch', 'scripts/sweep_proc.py', "rtx5090', re.I), 'sm_100a')",
+                    "rtx5090|h200', re.I), 'sm_100a')")]
+    check('producer: a directory dropped from DIRS, the reaches reordered, a rule of the compile '
+          'target (sweep_proc.py\'s ARCH_RULES, the arch column): moved; a message of cmd_order: '
+          'not moved; an unchanged copy at the running revision',
+          [[n for _, n in changed], [producer(r) != producer() for r, _ in changed],
+           producer(base) == producer()],
+          [[1, 1, 2, 1], [True, True, False, True], True])
+    u = 'a' * 40
+
+    def text(rev: str) -> str:
+        return f'rank\tpath\n# reaches: x\n{order_line(u, rev)}\n0\ta.mojo\n'
+    old = [producer(r) for r, _ in changed[:2]]
+    check('format_refused: the order.tsv of the code before the change, at the code after it '
+          '(the dropped directory, the reordered reaches): refused; the control, the unchanged '
+          'copy\'s: accepted',
+          [format_refused(text(r)) for r in old] + [format_refused(text(producer(base)))],
+          [f'order.tsv\'s graph was written by the order step\'s code at {r}, the running code '
+           f'is at {producer()}: {RUN_ORDER}' for r in old] + [None])
+    snap = o / 'snap'
+    snap.mkdir()
+    held = sweep_witness.manifest(CODE, snap)
+    check('manifest: the witness step\'s snapshot holds the producer\'s files, at the running '
+          'revision',
+          [sorted(set(producer_files(CODE)) - set(held)), producer(snap) == producer()],
+          [[], True])
     return {}

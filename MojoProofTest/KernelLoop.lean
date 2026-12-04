@@ -85,7 +85,7 @@ def cntKP : Program := .ofFunc cntK
 and position. -/
 theorem stmt_blocks {W : Valuation} (hfn : W.fn.blocks = cnt.blocks) (l pc : Nat) :
     W.stmt l pc = ({ W with fn := cnt } : Valuation).stmt l pc := by
-  simp only [Valuation.stmt, hfn]
+  simp only [Valuation.stmt, Func.stmtAt, hfn]
 
 /-- The body's node values at every valuation of a function with `cnt`'s blocks in a context
 whose program has `cntP`'s layout, with `%i = i` (`i < 2 ^ 60`) and `%p` at offset 0 of block `b`

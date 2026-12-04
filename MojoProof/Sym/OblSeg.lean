@@ -161,7 +161,7 @@ theorem RunsVia.of_wait {c : Ctx} {lbl : Nat} {rest : List Frame} {S : SegSummar
   refine ⟨_, _, _, _, _, ⟨_, _, _, _, rfl, hS, hst⟩, hP _ me xs hat hm has, ?_⟩
   have hr : ((fe.fn.blocks.find? (·.label == fe.label)).bind fun b =>
       b.stmts[fe.pc]?.bind (·.res)) = resReg fn lbl (p + S.len) := by
-    rw [hfe, hle, hpc, hfn, hp, resReg]
+    rw [hfe, hle, hpc, hfn, hp, resReg, Func.stmtAt]
     cases fn.blocks.find? (·.label == lbl) <;> rfl
   have e : Thread.resume ⟨fe :: rest, t.k + S.len⟩ d.1 =
       ⟨{ fe.set (resReg fn lbl (p + S.len)) d.1 none with pc := fe.pc + 1 } :: rest,

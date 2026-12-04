@@ -55,7 +55,7 @@ tensors are built from the list of their cells: built by `Tensor.Rep.ofFn`, a te
 The sweep's sixteenth round ([proofs/safe.md](proofs/safe.md), roadmap/kernels/sweep.tsv) has 13,405
 rows. 13,188 are the kept files' rows (of 256 function names, 113 library paths and 272 definitions
 (path, function name, line)), each an attempt at checker revision `cd9e838899b24af1` (tree 451077e,
-not this tree's `fe7ecf4435f80a40`, which differs in docstrings, in the target check, which the
+not this tree's `3d13f52fde003b75`, which differs in docstrings, in the target check, which the
 attempt does not run, in the release of the aligned barrier and `mma` (the participants' decisions,
 then also at the cycles that contain the site, then at every round of cutting them, and refused in a
 cycle with several entries, then of the reachable blocks, then with the callers' call numbers), in
@@ -65,9 +65,10 @@ start, `Kernel.apartBelow`, its statement of every two blocks `Kernel.apartBelow
 scripts/SafeSweep.lean's witness theorems, in the generated theorem's text (the digest pin after its
 import, and the origin comment), and in `mojo_kernel`'s `mat` clause with no terms (it derives the
 paths and the chain) and that derivation's two refusals (a block with no exit among the exits given,
-a branch to a label no block has; no clause the attempt runs changes); this tree's revision also
-digests the
-packages' module sources, which round 16's did not): 7,634 importer refusals, 5,554 automation
+a branch to a label no block has; no clause the attempt runs changes), and in the statement lookup
+in one place (`Func.stmtAt`) and the start at a relation of memories (`Sym.Grid.start_ok_at`), no
+definition computing another value; this tree's revision also digests the packages' module
+sources, which round 16's did not): 7,634 importer refusals, 5,554 automation
 failures, 0 proved, 0 counterexamples. 13,153 of them are round 15's files, each with round 15's
 outcome and reason (228 now credited to `mha.mojo`'s `_bmm0_bs` or `_bmm1_bs`, whose `@__name`
 templates read more of their kernels' names than `mha` does); 35 are new (33 automation failures, 2
@@ -82,17 +83,18 @@ evaluates no walk and chooses no launch, arguments, memory or fuel, so none of t
 checker (the segment checker at the calls): no theorem of the mode is automated for collective
 calls, so none of them is proved either. In 96 the loop-free mode applies (`coversEntry` holds); the
 witness step reads each one's launch from its test and checks the generated theorem at it (checker
-revision `fe7ecf4435f80a40`, witness reader `925ef91025f3d4f7`): 1 is proved at its example's
+revision `3d13f52fde003b75`, witness reader `8b4e9d7030358440`): 1 is proved at its example's
 geometry and sizes with zero-filled memory (vector_addition of max/examples/gpu-functions, 2 blocks
 of 5 threads, three buffers of 10 zeros,
 `safe_vector_addition_vector_addition6A6A_793e5fe36a195e73`; the example fills its inputs with 1.25
-and 2.5, so the theorem is about neither those values nor every input), 1 is not checked (4 blocks
-of 256 threads: 1024 threads, above the measured scale of 128; a check at 1024 threads did not end
-in 900 s), and the launch of the other 94 is unresolved (of the 64 conv rows, read up to 5 calls
-deep and through `range`, 20 at a binding in a cycle, 18 at a view of a scratch buffer whose bytes
-the step does not read, 18 at an expression the step does not evaluate and 8 at a buffer passed to
-a function the files read do not define; 30 at a launch that passes
-`attributes=`). The other 217 rows have no kept file: 24 not compiled, 193 that no test launches
+and 2.5, so the theorem is about neither those values nor every input), and the launch of the other
+95 is unresolved: in 89 every chain of calls from the test's entry to the launch has a may-edge (a
+call that need not run each time its caller runs), which gives no credit (in 87 of them a call in a
+`with DeviceContext() as ctx:` suite); gpu-intro's vector_addition, launched in the compiled suite
+of a `comptime if not has_accelerator()`, has its witness, 4 blocks of 256 threads, and is not
+checked: 1,024 threads are above the measured scale of 128; and 5 have no chain of calls from the
+test's entry to a launch. The other 217 rows
+have no kept file: 24 not compiled, 193 that no test launches
 (round 15: 26 and 193; the tree's universe.tsv has 478 kernels at modular/modular@483e1348, the
 commit the sweep compiles). 2 supplied theorems (`MojoProofTest.SweepSafe.bitonicT.apart`,
 `bitonicF.apart`, at one
@@ -789,7 +791,11 @@ declaration may be `cold`, and `noreturn` only on `llvm.trap`.
   Tests (MojoProofTest/AlignedRelease.lean): a cycle entered a second time only from an unreachable
   block released for the barrier at 32 and 48 threads and `mma` at 32 and 64 threads, refused with
   that block made reachable. Not proved: that two threads with equal decisions at the conditions
-  are at the same iteration of each cycle with one entry (stated in the plan, tested).
+  are at the same iteration of each cycle with one entry (stated in the plan, tested). For a frame's
+  trace, every program: along a run of one frame with no call and no return, the frame's trace is
+  the decisions of the edges of the blocks it took, newest first, before the trace it started with
+  (`MojoProof.Sym.steps_trace`, MojoProof/Sym/TraceRun.lean; tested on a counting loop at two trip
+  counts, MojoProofTest/TraceRun.lean); through a call and its return it is not proved.
 - **A start through one barrier, and butterfly rounds**, every program and launch: a launch whose
   threads run in turn to a barrier, then every block's barrier fires (each block's own number,
   below 16, `Grid.fire_barriers`), and then, resumed, in turn to their ends, with no race and the
@@ -908,7 +914,18 @@ declaration may be `cold`, and `noreturn` only on `llvm.trap`.
   accepts, or runs a sequence of loops the checker accepts (each loop with an invariant indexed by
   the round and a trip count) to `ret`; every final memory of the invariant must have a trace with
   no race that keeps the `!invariant.load` promises and an observation that meets the spec
-  (`Kernel.sound_of_chains`; `Kernel.sound_of_paths` is the loop-free case). The `mojo_kernel`
+  (`Kernel.sound_of_chains`; `Kernel.sound_of_paths` is the loop-free case). The tree check gives
+  the half of the loop-free premise that the entry check does not: for every flag, list of paths
+  that `MojoProof.Sym.pathTree` accepts (the paths cover the tree of its blocks' exits from the
+  first block: every branch reaches a returning block along a listed path, and extra paths are not
+  refused, so for a returning block `R` the list `[[R], [R, R]]` passes; a `Bool` the kernel
+  evaluates; MojoProof/Sym/PathTree.lean) and valuation at which every path of the
+  list meets `PathGuard` (each block's conditions at its entry valuation, for every block a run
+  reaches along the path), some path of the list is a `WalkWith` whose last block returns
+  (`MojoProof.Sym.pathTree_sound`), and, with that block's effects succeeding into `Q`, a `RetWith`
+  to `Q` (`MojoProof.Sym.RetWith.of_tree`). Tests (MojoProofTest/PathTree.lean): vector_addition's
+  derived paths accepted, each list with one branch left out refused while `coversEntry` accepts it,
+  and a path to `ret` at two threads of one start. The `mojo_kernel`
   command applies it to one named kernel at a time. It takes plain pointer parameters (a
   `pointers` clause) and loops in sequence, one `loop` clause per loop, keyed by the loop header's
   position, with the user's precondition, invariant, trip count and postcondition. It refuses a

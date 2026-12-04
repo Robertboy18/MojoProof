@@ -116,7 +116,7 @@ theorem SNode.eval_loadAfter_elem {V : Valuation} {vs : List (Except Fault Val)}
     {xs : List α} {q r : Ptr} {M₀ : Mem} {rr : Sem.Block × Nat}
     (hF : V.fn = F) (hP : V.ctx.prog = P) (hc : P.layout.Codec t enc) (hn : xs.length = n)
     (hk : k < n)
-    (hl : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) =
+    (hl : F.stmtAt lbl pc =
       some ⟨d, .load vol t (.mk (.ptr a) o) al, md⟩)
     (hs : (F.blocks.find? (·.label == lbl')).bind (·.stmts[pc']?) =
       some ⟨d', .store vol' (.mk (.arr n t) w) (.mk (.ptr a) o') al', md'⟩)
@@ -155,7 +155,7 @@ every value `w` that `insertE` gives at its operands' values. -/
 theorem SNode.eval_insEltAt_at {V : Valuation} {vs : List (Except Fault Val)} {F : Func}
     {lbl pc : Nat} {a e i : SVal} {dst : Option Nat} {t : Ty} {x : Value} {y z : TValue}
     {md : List (String × Nat)} {va ve vi : Val} (hF : V.fn = F)
-    (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) =
+    (hs : F.stmtAt lbl pc =
       some ⟨dst, .insertelement (.mk t x) y z, md⟩)
     (ha : a.eval V vs = .ok va) (he : e.eval V vs = .ok ve) (hi : i.eval V vs = .ok vi) {w : Val}
     (hw : insertE t va ve vi = .ok w) : (SNode.insEltAt lbl pc a e i).eval V vs = .ok w := by
@@ -169,7 +169,7 @@ context, thread and memory) and node list: the node of operand `i` of a statemen
 operand is `undef` of type `t`, evaluates to `undef` filled at `t`. -/
 theorem SNode.eval_constAt_undef {V : Valuation} {vs : List (Except Fault Val)} {F : Func}
     {lbl pc i : Nat} {st : Stmt} {t : Ty} (hF : V.fn = F)
-    (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) = some st)
+    (hs : F.stmtAt lbl pc = some st)
     (ho : st.inst.operands[i]? = some (.mk t .undef)) :
     (SNode.constAt lbl pc i).eval V vs = .ok (fill .undef t) := by
   simp only [SNode.eval, SNode.evalMore, Valuation.stmt_of_fn hF hs, ho]

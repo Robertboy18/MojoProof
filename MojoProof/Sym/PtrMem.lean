@@ -84,7 +84,7 @@ theorem Ptrs.loadsOk {lab : Labels} {pay : Nat → Prop} {c : Ctx} {t : Thread} 
     hQ.1 j l pc p hn
   have h := hM _ _ hS f rest b st rfl (by rw [hfn, hl]; exact hb) (by rw [hpc]; exact hst)
   have hr : resReg V.fn l pc = st.res := by
-    unfold resReg
+    unfold resReg Func.stmtAt
     rw [hb]
     show (b.stmts[pc]?).bind (·.res) = _
     rw [hst]

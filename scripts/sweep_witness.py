@@ -107,53 +107,55 @@ docstring), the file ending in a completion record: an `#eval` that prints `witn
 the environment and depends on no axiom beyond `propext`, `Classical.choice` and `Quot.sound`. First
 the step asks `deps(state, src, order text)` (safe_sweep.py passes `sweep_deps.deps_changed`, as
 keep and the table do) whether the state's compile evidence stands: if not, or with no order.tsv,
-nothing is checked or written. It checks each theorem file against a read-only snapshot of what
-the check reads (sweep_closure.py's `snapshot_check`): every module its check loads (the
-repository's, the packages' under .lake/packages and the toolchain's), the compiled closure read
-with Lean from each module's .olean (`built`, SweepImports.lean's `readModuleData`), each with the
-files Lean's loader may read for it (`LOADER_FILES`: `.olean`, `.olean.server`, `.olean.private`,
-`.ir.sig`, `.ir`), copied by reflink into a new directory under the state, made read-only and
-hashed there; the check is the toolchain's `lean` run directly with `LEAN_PATH` set to the
-snapshot (`check`, through the `--wrap` command: on the box, tools/mbuild.sh, its log named by the
-theorem's digest and a fresh nonce, refused if that path exists, so no log of an earlier check is
-read), at most `--limit` seconds a file, and the snapshot is removed after it; a row whose launch
-has more threads than `--max-threads` is not checked (`not checked`, with the count). A module
-whose .olean is missing, or modules the theorem imports that are not the build of their sources
-now (`unbuilt`: `lake build --no-build`, which exits nonzero when a module would be rebuilt),
-refuse the row unchecked; an import closure or a loader file of the tree that differs after the
-check from the snapshot's (changed, appeared or gone: each hashed from its bytes, no digest reused
-while its stat stays, `file_sha`) is not credited. A run whose witness reader changed while it ran
-is refused (`same_reader`) and writes no proofs.tsv, and so is one whose process holds a module
-of the reader loaded from elsewhere than the snapshot (`foreign`). It writes
-`<state>/proofs.tsv` (`PROOF_COLS`: `file, sha256, kernel, revision, reader, kept, reads, via,
-witness, closure, olean, outcome, reason, theorem, seconds, rss_kb, peak_kb`; `reader` the witness
-reader's revision (`reader`), `kept` the kept row's source, function, path and definition line,
-`via` the wrappers order.tsv's `reaches` cell selected (`via_of`), `witness` the digest of the
-witness's text, `closure` the digest of the repository modules the theorem imports and the pins,
-`olean` the digest of the loader's files of every module its check loads (`oleans`), `peak_kb` the
-check's memory scope's `memory.peak`): `proved` only when the wrapper exits 0, the check exits 0
-with no error line and its output holds the completion record of that theorem's digest (the
-generated file also pins `#print axioms` by `#guard_msgs`, so an error, another axiom or `sorry`
-fails it); else `automation failure` with the reason (`outcome`): the witness unresolved (its reason
-whole, as witness.tsv holds it: `reason_of`), the admission false at the witness with
-`Kernel.firstFail`'s obligation (the `mojo_safe` error's text), the check over the time limit or
-ended by a signal with no error (the memory cap's out-of-memory kill or a stop; each with the
-launch's sizes and the seconds), the wrapper's failure, no completion record, or another error of
-the check. `table` reads proofs.tsv
-(`proofs`): a row is `proved` only at its revision and only while the witness reader is the one
-that read it, kept.tsv's row of its digest and kernel names the source, function, path and line
-read (the source and the definition's file among the files read), order.tsv's `reaches` cell of
-the source selects the wrappers read (each among the files read), its theorem file's bytes hash to
-the recorded digest, each source file it was read from still has the digest order.tsv records
-(and each it read as no file, a module candidate, is still no file where it would be, `located`),
-witness.tsv still holds the witness checked, and the theorem's import closure and its loader files
-are unchanged and there
-(`moved`: else `check again`, with what moved); a row of the earlier columns is not read.
-proofs.tsv's side of the step (the wrappers a row is read through, the check's outcome, the
-reader's files and revision, the replay of a cached row) is sweep_proofs.py, whose names this
-module imports; the reading of a source file, its bindings by the scope rule, the call search's
-launches and the pinned library's tables (`Src`, `Env`, `one`, `denotes`, `kernel_at`,
-`launches`, `shadowed`, `std_name`, `pinned_table`) are sweep_scope.py, whose names it imports too.
+nothing is checked or written. It checks each theorem file against a read-only snapshot of what the
+check reads (sweep_closure.py's `snapshot_check`): every module its check loads (the repository's,
+the packages' under .lake/packages and the toolchain's), the compiled closure read with Lean from
+each module's .olean (`built`, SweepImports.lean's `readModuleData`), each with the files Lean's
+loader may read for it (`LOADER_FILES`: `.olean`, `.olean.server`, `.olean.private`, `.ir.sig`,
+`.ir`), copied by reflink into a new directory under the state, made read-only and hashed there; the
+check is the toolchain's `lean` run directly with `LEAN_PATH` set to the snapshot (`check`, through
+the `--wrap` command: on the box, tools/mbuild.sh, its log named by the theorem's digest and a fresh
+nonce, refused if that path exists, so no log of an earlier check is read), at most `--limit`
+seconds a file, and the snapshot is removed after it; a row whose launch has more threads than
+`--max-threads` is not checked (`not checked`, with the count). A module whose .olean is missing, or
+modules the theorem imports that are not the build of their sources now (`unbuilt`: `lake build
+--no-build`, which exits nonzero when a module would be rebuilt), refuse the row unchecked; an
+import closure or a loader file of the tree that differs after the check from the snapshot's
+(changed, appeared or gone: each hashed from its bytes, no digest reused while its stat stays,
+`file_sha`) is not credited. A run whose witness reader changed while it ran is refused
+(`same_reader`) and writes no proofs.tsv, and so is one whose process holds a module of the reader
+loaded from elsewhere than the snapshot (`foreign`). It writes `<state>/proofs.tsv` (`PROOF_COLS`:
+`file, sha256, kernel, revision, reader, kept, reads, via, selected, witness, closure, olean,
+outcome, reason, theorem, seconds, rss_kb, peak_kb, checker`; `reader` the witness reader's
+revision (`reader`), `kept` the kept row's source, function, path and definition line, `via` the
+wrappers order.tsv's `reaches` cell selected (`via_of`), `selected` the files on the row's chains
+that cell selects, each with its digest (`selected_cell`), `witness` the digest of the witness's
+text, `closure` the digest of the repository modules the theorem imports and the pins, `olean` the
+digest of the loader's files of every module its check loads (`oleans`), `peak_kb` the check's
+memory scope's `memory.peak`, `checker` the digest of the `lean` binary that ran the check and the
+libraries it loads, each with its digest, hashed before the check and again after it (`lean_bins`,
+`tools_digest`; a replay compares it with the checker now, `moved`)): `proved` only when the
+wrapper exits 0, the check exits 0 with no error line and its output holds the completion record
+of that theorem's digest (the generated file also pins `#print axioms` by `#guard_msgs`, so an
+error, another axiom or `sorry` fails it); else `automation failure` with the reason
+(`outcome`): the witness unresolved (its reason whole, as witness.tsv holds it: `reason_of`), the
+admission false at the witness with `Kernel.firstFail`'s obligation (the
+`mojo_safe` error's text), the check over the time limit or ended by a signal with no error (the
+memory cap's out-of-memory kill or a stop; each with the launch's sizes and the seconds), the
+wrapper's failure, no completion record, or another error of the check. `table` reads proofs.tsv
+(`proofs`): a row is `proved` only at its revision and only while the witness reader is the one that
+read it, kept.tsv's row of its digest and kernel names the source, function, path and line read (the
+source and the definition's file among the files read), order.tsv's `reaches` cell of the source
+selects the wrappers read (each among the files read), its theorem file's bytes hash to the recorded
+digest, each source file it was read from still has the digest order.tsv records (and each it read
+as no file, a module candidate, is still no file where it would be, `located`), witness.tsv still
+holds the witness checked, and the theorem's import closure and its loader files are unchanged and
+there (`moved`: else `check again`, with what moved); a row of the earlier columns is not read.
+proofs.tsv's side of the step (the wrappers a row is read through, the check's outcome, the reader's
+files and revision, the replay of a cached row) is sweep_proofs.py, whose names this module imports;
+the reading of a source file, its bindings by the scope rule, the call search's launches and the
+pinned library's tables (`Src`, `Env`, `one`, `denotes`, `kernel_at`, `launches`, `shadowed`,
+`std_name`, `pinned_table`) are sweep_scope.py, whose names it imports too.
 """
 
 import hashlib
@@ -167,19 +169,23 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 # order.tsv's `reaches` column read back
 from sweep_graph import (  # noqa: E402,F401
-    COMPOUND, HEADER, LIB, NO_DEF, ORDER_FORMAT, ORDER_LINE, Graph, format_refused, producer,
-    reach_cells, reach_entries, read_entries, statement_view)
+    COMPOUND, HEADER, LIB, MAX_ROOT, NO_DEF, ORDER_FORMAT, ORDER_LINE, Graph, chain_files,
+    format_refused, import_closure, may_only, own_cells, own_entries, own_sure, tree_of, producer,
+    reach_cells, reach_chains, reach_entries, read_entries, statement_view)
 # the check and what it reads: the closures, the loader's files, the snapshot
 from sweep_closure import (  # noqa: E402,F401
-    LOADER_FILES, OLEAN, PACKAGES, PEAK, PINS, Unbuilt, built, check, closure, digest_files,
+    LOADER_FILES, OLEAN, PACKAGES, PEAK, PINS, Unbuilt, built, check, checker, closure,
+    digest_files,
     file_sha, header, imports, lean_dirs, oleans, peak_of, place, rss_time, snapshot_check,
-    unbuilt)
+    tools_digest, unbuilt)
 # proofs.tsv and the reader's revision: the wrappers a row is read through, the check's outcome,
 # the manifest, the replay of a cached row and the rows written (sweep_proofs.py)
 from sweep_proofs import (  # noqa: E402,F401
-    applied, CHECK_OK, kept_key, located, manifest, MODE, moved, NO_LAUNCH, order_reads,
+    applied, CHECK_OK, kept_key, located, manifest, MODE, moved, NO_LAUNCH,
+    order_reads,
     outcome, PROOF_COLS, proofs, PY_IMPORT, READ_AT, reader, READER_FILES, READER_LEAN, reason_of,
-    RECORD, record, RECORD_AT, rows_of, same_reader, selected, sha, threads, via_of, wrappers,
+    RECORD, record, RECORD_AT, rows_of, same_reader, selected, selected_cell, sha, threads,
+    via_of, wrappers,
     foreign)
 # a source file read as code, its statements, declarations and bindings, the scope rule's
 # binding lookup, the launches of a kernel and the pinned library's tables (sweep_scope.py)
@@ -187,9 +193,9 @@ from sweep_scope import (  # noqa: E402,F401
     BUILTIN, DEPTH, Env, NeedCall, PATHS, PINNED, PINNED_DIM, PINNED_DTYPE, PINNED_FROM,
     CAST, PINNED_METHODS, PINNED_NAMES, PINNED_SRC, PINNED_STD, RANGE, STD_PRELUDE, STD_READ, Src,
     UNRESOLVED, Unpinned, Unresolved, WIDTH, balanced, bind, bound, builtin_widths, by_name, code,
-    dim_pinned, graph_of, imports_name, launches, load_pinned, module_of, one, overloads,
-    pinned_table, pinned_why, shadowed, split_top, star_or_alias, std_name, std_names, use_pinned,
-    visible)
+    dim_pinned, graph_of, imports_name, launches, load_pinned, module_of, nearest_binding, one,
+    overloads, pinned_table, pinned_why, shadowed, split_top, star_or_alias, std_name, std_names,
+    use_pinned, visible)
 
 
 TOKEN = re.compile(r'\s*(?:(\d[\d_]*)|(' + re.escape(CAST) + r'?[A-Za-z_][\w.]*)|(//|[-+*(),]))')
@@ -515,7 +521,8 @@ def buffer(x: str, env: Env, seen: tuple = ()) -> tuple[int, int, list[int], tup
                              f'one is in {want[0]}, at definition digest {want[1][:16]}; '
                              f'{env.src.where} defines it {len(got)} times' +
                              (f', at {", ".join(g[:16] for g in got)})' if got else ')'))
-        if bound(env, m.group(1)) or [f['off'] for f in visible(env.src, env.at, m.group(1))] != [
+        b = nearest_binding(env.src, env.at, m.group(1))
+        if bound(env, m.group(1)) or b.kind != 'def' or [f['off'] for f in b.what] != [
                 f['off'] for f in env.src.fns if f['name'] == m.group(1)]:
             raise Unresolved(f'`{x}` ({m.group(1)} at its use in {env.src.where} is not the '
                              'file\'s pinned definition: a binding, an import or a nested '
@@ -614,7 +621,7 @@ def launch_witness(s: Src, at: int, args: str, ctx: dict, fn: str) -> str:
     if not r or s.type_of(r.group(1), at) != 'DeviceContext':
         raise Unresolved(f'the launch of {fn} at {s.where}:{s.line(at) + 1} is a call of '
                          f'{r.group(1) + "." if r else ""}enqueue_function whose receiver is not '
-                         'the pinned DeviceContext')
+                         'the pinned DeviceContext' + (s.unpinned(r.group(1), at) if r else ''))
     grid = block = None
     out, allocs = [], {}
     parts = split_top(args)
@@ -657,8 +664,7 @@ def launch_witness(s: Src, at: int, args: str, ctx: dict, fn: str) -> str:
 
 
 def witness_of(text: str, fn: str, where: str, callers: tuple = (),
-               defn: tuple[str, int] | None = None, graph: Graph | None = None,
-               on: set[str] | None = None) -> str:
+               defn: tuple[str, int] | None = None, graph: Graph | None = None) -> str:
     """The witness of the launch of `fn` in `text` (file `where`), as witness.tsv writes it: each
     launch of `fn` (`launches`; with `defn`, a path and a line, each launch of the definition of
     `fn` there, `denotes`) evaluated at each path of calls that binds the parameters it
@@ -666,15 +672,25 @@ def witness_of(text: str, fn: str, where: str, callers: tuple = (),
     a text and its file, each use of its name resolved at its own site, `Src.sites`, a use no
     one definition binds unresolved, at most `DEPTH` calls and `PATHS` paths; its calls of
     itself no path, each parameter they do not pass on by its own name unresolved where it is
-    read, `by_name`; `graph` the resolver `denotes` binds launched names with; with `on`, the
-    files on the chains the test reaches the launch through, a call in a file not among them is
-    on no path the test runs, so it is no path: `witness_row`); one witness when every path gives
-    the same, else unresolved (the reason of the first path that fails, or how many launches
-    differ)."""
+    read, `by_name`; `graph` the resolver `denotes` binds launched names with; a call in any of
+    these files is a path, on a chain of calls from the test or not, since a call the step does
+    not follow may reach it: `witness_row`); one witness when every path gives the same, else
+    unresolved (the reason of the first path that fails, or how many launches differ and the
+    lines of the launches read)."""
     s = Src(text, where)
     srcs = [s] + [Src(t, w) for t, w in callers]
     for c in srcs:
         c.peers, c.graph = srcs, graph
+    return witness_in(s, fn, defn, graph)
+
+
+def witness_in(s: Src, fn: str, defn: tuple[str, int] | None = None,
+               graph: Graph | None = None) -> str:
+    """`witness_of` of the file of `s` with its peers (`Src.peers`, `s` among them: one list
+    for every file of a row, `witness_row`) as the files a call of a launching function is read
+    from, `s` first."""
+    srcs = [s] + [c for c in s.peers if c is not s]
+    where = s.where
     ls = launches(s, fn, defn, graph)
     if not ls:
         raise Unresolved(f'no enqueue_function of {fn} in {where}')
@@ -685,14 +701,12 @@ def witness_of(text: str, fn: str, where: str, callers: tuple = (),
         if paths > PATHS:
             raise Unresolved(f'more than {PATHS} paths of calls to the launch of {fn} in {where}')
         try:
-            got.append(launch_witness(s, at, args, ctx, fn))
+            got.append((launch_witness(s, at, args, ctx, fn), s.line(at) + 1))
         except NeedCall as e:
             f, sites = e.fn, []
             scan = [x for x in srcs if x.where == e.key[0]] + \
                 [x for x in srcs if x.where != e.key[0]]
             for c in scan:
-                if on is not None and c.where not in on:
-                    continue
                 found, bad = c.sites(f, e.key)
                 if bad:
                     raise Unresolved(str(e)[:-1] + f'; at {bad})')
@@ -705,19 +719,29 @@ def witness_of(text: str, fn: str, where: str, callers: tuple = (),
                                                  f'; more than {DEPTH} calls from the launch)'))
             todo += [(at, args, {**ctx, e.key: {**bind(f, ca, a, c, off), '!': other}})
                      for c, (off, ca, a) in sites]
-    if len(set(got)) > 1:
-        raise Unresolved(f'{len(set(got))} different launches of {fn} in {where}' +
-                         (' and its calls' if paths > len(ls) else ''))
-    return got[0]
+    if len({w for w, _ in got}) > 1:
+        at = sorted({n for _, n in got})
+        raise Unresolved(f'{len({w for w, _ in got})} different launches of {fn} in {where}' +
+                         (' and its calls' if paths > len(ls) else '') +
+                         f' (the launch{"es" if len(at) > 1 else ""} at line'
+                         f'{"s" if len(at) > 1 else ""} {", ".join(map(str, at))})')
+    return got[0][0]
+
+
+def in_lib(lib: pathlib.Path | None, lib_prefix: str, p: str) -> bool:
+    """Whether the witness reads source file `p` from the library tree `lib`: a path under a
+    root of `LIB_ROOTS` (`tree_of`, the one rule of every step; `lib_prefix`, the kernels'
+    library, is the first), when `lib` is given."""
+    return lib is not None and tree_of(p, None, lib) is lib
 
 
 def source(src: pathlib.Path, lib: pathlib.Path | None, lib_prefix: str, p: str,
            reads: dict[str, str]) -> str:
-    """The text of source file `p` (under `lib` for a library path, else under `src`), only when
-    its bytes are the ones order.tsv's `# read` line for `p` records (`reads`: path -> SHA-256):
-    else `Unresolved`, before anything is read from it (a file order did not read, or one that
-    changed since, would give a launch no order or keep record is about)."""
-    f = (lib if lib is not None and p.startswith(lib_prefix + '/') else src) / p
+    """The text of source file `p` (under `lib` for a library path, `in_lib`, else under `src`),
+    only when its bytes are the ones order.tsv's `# read` line for `p` records (`reads`: path ->
+    SHA-256): else `Unresolved`, before anything is read from it (a file order did not read, or
+    one that changed since, would give a launch no order or keep record is about)."""
+    f = (lib if in_lib(lib, lib_prefix, p) else src) / p
     if not f.is_file():
         raise Unresolved(f'{p}: no file')
     b = f.read_bytes()
@@ -749,7 +773,7 @@ class Checked:
             if self.reads.get(p, '-') != '-':
                 self.texts[p] = source(src, lib, pre, p, self.reads)
                 self.read.append(f'{p}={self.reads[p]}')
-            elif ((lib if lib is not None and p.startswith(pre + '/') else src) / p).is_file():
+            elif ((lib if in_lib(lib, pre, p) else src) / p).is_file():
                 raise Unresolved(f'{p}: a module file binding a launched name reads, of which '
                                  f'order.tsv records {"no file" if p in self.reads else "no read"}'
                                  ': order again')
@@ -760,38 +784,96 @@ class Checked:
 
 
 
+# the most may-edges a source candidate's refusal names (`candidate`), then how many more
+MAY_NAMED = 4
+
+
+def candidate(src: pathlib.Path, lib: pathlib.Path | None, lib_prefix: str,
+              reads: dict[str, str], read: list[str], reaches: str, test: str, fn: str,
+              path: str, line: str, graphs: dict | None = None) -> str:
+    """The refusal of a source candidate (`may_only`: every chain order.tsv puts from the entry
+    of `test` to a launch of the definition of `fn` at `path`, line `line` has a may-edge),
+    naming the first may-edge of each chain, its kind and its site (`Graph.may_edges` over the
+    files order.tsv's `reaches` cell puts on the chains, `reach_chains`, and the test's, each read
+    through order.tsv's records, `Checked`, recorded in `read`; at most `MAY_NAMED`): an escaped
+    value, overloads, a statement under a compound one (`if`, `for`, `while`, `with`, `try`,
+    ...), a short-circuit operand, after a `return`, a `raise` or a call that never returns, or a
+    `test_` function the runner may not run. A file of them that fails its check, or no may-edge
+    found, leaves the kinds unnamed. With `graphs` (the witness step's, one per run), the rows of
+    one test share its graph, built once: each row's `read` then holds every file the graph read
+    so far, a superset of its own (a graph a failed check left is not kept)."""
+    files = {test}
+    for n, p, at, must, w, on in reach_chains(reaches):
+        if n == fn and p == path and str(at) == str(line) and not must and w != '-':
+            files |= {w.split(':', 1)[0], *(f.split(':', 1)[0] for f in on)}
+    g, seen = (graphs or {}).get(test) or (None, [])
+    if g is None:
+        g = Graph(src, lib, files=Checked(src, lib, lib_prefix, reads, {}, seen))
+
+    def hit(x: tuple[str, str]) -> bool:
+        return x[0] == path and re.split(r'[./]', re.sub(r'#[0-9]+', '', x[1]))[-1] == fn and \
+            int(line) in g.node_lines(x)
+    try:
+        got = g.may_edges(test, hit, files)
+    except Unresolved:
+        got, g = [], None
+    if graphs is not None:
+        graphs[test] = g, seen
+    read.extend(x for x in seen if x not in read)
+    named = '; '.join(f'{why} at {p}:{at}' for why, p, at in got[:MAY_NAMED]) + (
+        f'; and {len(got) - MAY_NAMED} more' if len(got) > MAY_NAMED else '')
+    return (f'source candidate: every chain of calls order.tsv puts from the entry of {test} to '
+            f'a launch of {fn} at {path}:{line} has a may-edge (a `?` in its `reaches` or `own` '
+            'cell' + (f'; the first of each chain: {named}' if got else
+                      ': a call or launch under a branch, a loop, a `with` or a `try`, in a '
+                      'short-circuit operand or after a `return`, a call two or more overloads '
+                      'bind, or a `test_` function the runner may not run') +
+            '): no launch read is sure to run')
+
+
 def witness_row(src: pathlib.Path, lib: pathlib.Path | None, lib_prefix: str, row: dict,
-                reads: dict[str, str], via: list[str] = (), reaches: str | None = None
-                ) -> tuple[str, list[str]]:
+                reads: dict[str, str], via: list[str] = (), reaches: str | None = None,
+                own: str = '-', graphs: dict | None = None) -> tuple[str, list[str]]:
     """The witness of kept row `row`, or `unresolved: <reason>`, with `path=sha256` of each source
     file it read: its test, the files `via` (`wrappers`: the files of the library functions the
     test reaches the launcher through) and its function's definition's file are each read (checked
     against order.tsv's records `reads` first, `source`; a file that fails it leaves the row
-    unresolved, not read without it; so does a file that does not exist), then the launches of
-    the definition at the row's `path` and `line` in each of them (`witness_of` with the
-    definition, `denotes`; the other files read as the files a call of the launching function is
-    read from): the witness only when at least one of them launches it and every one that does
-    gives the same witness (one geometry and one argument binding), else unresolved with the
-    first reason or both witnesses. A row with no path or line of its definition is unresolved;
+    unresolved, not read without it; so does a file that does not exist), with the test's import
+    closure when a call on a chain from it is not resolved (`import_closure`: every module but a
+    pinned file followed; a module of no file in it leaves the row unresolved, named, since what
+    it imports is not read) and each file the resolver opens to
+    bind a name: the file set, complete before any launch is evaluated (a pass that opens a file
+    the set did not have is made again over the larger set). Then the launches of the definition
+    at the row's `path` and `line` in each file of the set (`witness_in` with the definition,
+    `denotes`; every file of the set, in one list, as the files a call of the launching function
+    is read from): the witness only when at least one of them launches it and every one that
+    does gives the same witness (one geometry and one argument binding, over every call of the
+    launcher in every file of the set), else unresolved with the first reason or both
+    witnesses. A row with no path or line of its definition is unresolved;
     so is one whose order.tsv `reaches` cell (`reaches`, when given) may reach its definition
-    through an entry the step does not resolve (`selected`). With that cell, the paths are the
-    ones the test reaches the launch through, as far as it records them: a launch in a file read
-    that is neither the test nor a file on the chains `selected` gives for the definition (each
-    wrapper's file and every other file holding a function on a chain through it), and a call
-    from such a file of a launching function (`witness_of`'s `on`), is on no chain of calls from
-    the test (order's call graph, `Graph.walk`), so it gives no witness and ends no row; a
-    function of a file on the chains that the test does not call is still read (the cell names
-    the files on a chain, not the functions)."""
+    through an entry the step does not resolve (`selected`). Every launch of the definition in
+    each file read counts, and every call of a launching function in them, whether or not a chain
+    of calls from the test (order's call graph, `Graph.walk`) holds it: a call the graph does not
+    follow (a function passed as a value, a callee no file read defines) may reach any of them,
+    so none is taken to be on no path; each file the resolver opens to bind a name is read so too.
+    With the row's `reaches` cell (and its `own`, order.tsv's cells of the test), a row is
+    resolved only on a positive chain: the test has an entry (`Graph.entries`; none: `source
+    candidate`), order.tsv puts a launch of the definition on a chain of must-edges from it
+    (`chain_files`: none, unresolved; a chain only through a may-edge, `may_only`: a `source
+    candidate`, as no launch on it is sure to run), and a launch read is in one of the files it
+    names (else unresolved: a launch only in a file no chain from the entry reaches, or only
+    chains of may-edges reach, is no witness)."""
     why, read, texts = [], [], []
     test, path = row.get('source', '-'), row.get('path', '-')
     fn, line = row.get('function', '-'), str(row.get('line', '-'))
     if path in ('', '-') or not line.isdigit():
         return UNRESOLVED + (f'the kept row names no definition of {fn} (its path and line): the '
                              'step reads the launches of the definition at the row\'s line'), read
+    if reaches is not None and may_only(reaches, own, test, fn, path, line):
+        return UNRESOLVED + candidate(src, lib, lib_prefix, reads, read, reaches, test, fn, path,
+                                      line, graphs), read
     if reaches is not None and (w := selected(reaches, fn, path, line)[1]):
         return UNRESOLVED + w, read
-    on = None if reaches is None else {test} | {
-        w.split(':', 1)[0] for w in selected(reaches, fn, path, line)[0]}
     for p in [test] + [q for q in via if q not in (test, path)] + [path]:
         if not p or p == '-' or p in [w for _, w in texts]:
             continue
@@ -802,26 +884,92 @@ def witness_row(src: pathlib.Path, lib: pathlib.Path | None, lib_prefix: str, ro
             return UNRESOLVED + '; '.join(why), read
         read.append(f'{p}={reads[p]}')
         texts.append((text, p))
-    got, g = [], Graph(src, lib, files=Checked(src, lib, lib_prefix, reads,
-                                               {p: text for text, p in texts}, read))
-    for text, p in texts:
-        if on is not None and p not in on:
-            continue
-        try:
-            got.append((p, witness_of(text, fn, p, tuple(x for x in texts if x[1] != p),
-                                      (path, int(line)), g, on)))
-        except Unresolved as e:
-            if str(e).startswith('no enqueue_function') and (p in via and p not in (test, path)):
-                continue
-            why.append(str(e))
-            if not str(e).startswith('no enqueue_function'):
-                return UNRESOLVED + '; '.join(why), read
+    files = Checked(src, lib, lib_prefix, reads, {p: text for text, p in texts}, read)
+    got, g = [], Graph(src, lib, files=files)
+    chain = None
+    if reaches is not None:
+        if not (ent := g.entries(test)):
+            return UNRESOLVED + (f'source candidate: {test} has no entry the reader finds (a '
+                                 'top-level `main`): no launch in it or another file is run from '
+                                 'it'), read
+        two = [e for e in own_entries(own) if e[0] == fn and e[1] is None] \
+            if path == test else []
+        if two and own_sure(own, fn, line) is None:
+            return UNRESOLVED + (f'the test\'s own {fn} at {test}:{line} is one of two or more '
+                                 'definitions the step does not choose between (order.tsv\'s '
+                                 f'`own` cell: {own}): no chain from the entry is read to run '
+                                 'it'), read
+        if path == test and (o := own_sure(own, fn, line)) is not None and not (
+                re.match(rf'(?:\w+\s+)*?(?:def|fn)\s+{re.escape(fn)}\b', (t := texts[0][0])[o:]) and
+                t.count('\n', 0, o) + 1 == int(line)):
+            return UNRESOLVED + (f'order.tsv\'s `own` cell puts the definition of {fn} at '
+                                 f'{test}:{line} at the offset {o}, where the test has no `def` of '
+                                 'it: order again'), read
+        if not (chain := chain_files(reaches, own, test, fn, path, line)):
+            return UNRESOLVED + (f'no chain of calls from the entry of {test} ({", ".join(ent)}) '
+                                 f'reaches a launch of {fn} at {path}:{line} (order.tsv\'s '
+                                 '`reaches` and `own` cells): no launch read is its witness'), read
+    # the test's import closure (`import_closure`) when a call on a chain from its entry is one
+    # the graph does not resolve (`Graph.blind_calls`): such a call may reach a launcher in any
+    # file of it, so each joins the files whose launches and calls are read below; when every
+    # call on every chain is resolved, a launcher no chain reaches is not run
+    try:
+        gaps = []
+        closure = set(import_closure(g, test, gaps)) if (blind := g.blind_calls(test)) else set()
+    except Unresolved as e:
+        return UNRESOLVED + f'{e} (the import closure of {test}, read for its launches)', read
+    # the file set first, then one pass over it with one list: every file read (the test, `via`,
+    # the definition's, the closure's) and each file the resolver opens to bind a name
+    # (`Checked.get`: a module of an import, a re-export); each file's launches are evaluated
+    # with every file of the set as the files a call of the launching function is read from
+    # (`witness_in`, the one `Src.peers` list), so a call of the launcher in a callback or a
+    # re-export file is a path of every launch; when an evaluation opens a file the set did
+    # not have, the pass is made again over the larger set, until a pass opens none (a pinned
+    # library file is read by its pinned meaning, `launches`)
+    first = {p for _, p in texts}
+    while True:
+        known, got, miss = len(files.texts), [], []
+        srcs = [Src(t, p) for p, t in list(files.texts.items()) if t is not None]
+        for c in srcs:
+            c.peers, c.graph = srcs, g
+        for c in srcs:
+            p = c.where
+            try:
+                got.append((p, witness_in(c, fn, (path, int(line)), g)))
+            except Unresolved as e:
+                if str(e).startswith('no enqueue_function'):
+                    if p in first and (p not in via or p in (test, path)):
+                        miss.append(str(e))
+                    continue
+                if p in first:
+                    return UNRESOLVED + '; '.join(miss + [str(e)]), read
+                return UNRESOLVED + f'{e} (in {p}, ' + (
+                    f'a file of the import closure of {test}, read since a call on a chain '
+                    'from its entry is not resolved: ' + ', '.join(
+                        f'{k} {n}' for k, n in sorted(blind.items())) + ')'
+                    if p in closure else 'a module file the step read to bind a name)'), read
+        if len(files.texts) == known:
+            break
+    why += miss
     if not got:
         return UNRESOLVED + ('; '.join(why) or 'no source file'), read
+    if chain is not None and not any(p in chain for p, _ in got):
+        at = ', '.join(sorted({p for p, _ in got}))
+        return UNRESOLVED + (f'the launches of {fn} read are in {at}, none of the files order.tsv '
+                             f'puts a launch of it on a chain from the entry of {test} in '
+                             f'({", ".join(sorted(chain))})'), read
     if (d := next(((p, w) for p, w in got if w != got[0][1]), None)):
         return UNRESOLVED + (f'the launch of {row["function"]} in {got[0][0]} gives `{got[0][1]}` '
                              f'and the one in {d[0]} gives `{d[1]}`: the step credits one launch '
                              'only when every file read that launches it agrees'), read
+    # a module of no file in the closure (`import_closure`'s `gaps`) takes the credit away: what
+    # it imports may launch the kernel otherwise; a row refused for another reason keeps it
+    if gaps:
+        return UNRESOLVED + (f'the import closure of {test} (read for its launches: a call on a '
+                             'chain from its entry the graph does not resolve) imports '
+                             f'{len(gaps)} module(s) of no file under the trees\' roots, '
+                             f'{", ".join(gaps[:3])}{", ..." if len(gaps) > 3 else ""}: the step '
+                             'cannot read what they import, so the closure is incomplete'), read
     return got[0][1], read
 
 
@@ -875,21 +1023,23 @@ def cmd_witness(state: pathlib.Path, src: pathlib.Path, lib: pathlib.Path | None
         return 1
     kept = {(r['sha256'], r['kernel']): r for r in rows_of((state / 'kept.tsv').read_text())}
     reads = order_reads(state)
-    reach = reach_cells(otext)
+    reach, owns = reach_cells(otext), own_cells(otext)
     todo = []
     for a in rows_of((state / 'attempts.tsv').read_text()):
         if a.get('revision') == rev and a.get('reason', '').startswith(MODE) and \
                 (a['sha256'], a['kernel']) in kept:
             todo.append(kept[(a['sha256'], a['kernel'])])
-    wit, read, via = {}, {}, {}
+    wit, read, via, sel, graphs = {}, {}, {}, {}, {}
     lines = ['file\tsha256\tkernel\twitness']
     for r in todo:
         v = via_of(reach, r)
         w, rd = witness_row(src, lib, lib_prefix, r, reads, v.split(',') if v != '-' else [],
-                            reach.get(r.get('source', '-'), '-'))
+                            reach.get(r.get('source', '-'), '-'),
+                            owns.get(r.get('source', '-'), '-'), graphs)
         w = ' '.join(w.split())
         key = (r['sha256'], r['kernel'])
         wit[key], read[key], via[key] = w, rd, v
+        sel[key] = selected_cell(reach, r, reads)
         lines.append('\t'.join([r['file'], r['sha256'], r['kernel'], w]))
     if (why := same_reader(code, rdr, loaded)):
         print(f'witness: {why}; nothing written')
@@ -933,10 +1083,12 @@ def cmd_witness(state: pathlib.Path, src: pathlib.Path, lib: pathlib.Path | None
         kr = kept.get(key)
         out.append('\t'.join([t['file'], t['sha256'], t['kernel'], rev, rdr,
                               kept_key(kr) if kr else '-', rd, via.get(key, '-'),
+                              sel.get(key, '-'),
                               sha(sizes) if sizes != '-' else '-', cl, ol, o,
                               ' '.join(why.split()),
                               t['theorem'] if t['theorem'] != '-' else '-', res['secs'],
-                              res['rss'], res['peak']]))
+                              res['rss'], res['peak'],
+                              tools_digest(res['lean']) if 'lean' in res else '-']))
         at = f', {res["log"]}' if 'log' in res else ''
         print(f'witness: {t["file"]}: {o}{": " + why[:200] if why else ""} ({res["secs"]} s, '
               f'{res["rss"]} kB RSS, scope peak {res["peak"]} kB{at})', flush=True)
@@ -961,10 +1113,26 @@ def cmd_witness(state: pathlib.Path, src: pathlib.Path, lib: pathlib.Path | None
               f"{s['unread']} with no record that the loader does not read")
     if run.get('tools'):
         print('witness: the checks\' lean and its libraries: ' + '; '.join(sorted(run['tools'])))
-    by = {}
-    for l in out[1:]:
-        o = l.split('\t')[PROOF_COLS.index('outcome')]
-        by[o] = by.get(o, 0) + 1
-    print(f'witness: {len(todo)} rows of the mode at revision {rev}: ' +
-          ', '.join(f'{o} {n}' for o, n in sorted(by.items())))
+    print(summary(out, len(todo), rev))
     return 0
+
+
+# the start of proofs.tsv's reason of a row `candidate` refuses (`reason_of`)
+CANDIDATE = f'the witness: {UNRESOLVED}source candidate:'
+
+
+def summary(out: list[str], n: int, rev: str) -> str:
+    """The witness step's last line: its `n` rows of the mode at the checker revision `rev`, then
+    the count of each outcome of proofs.tsv's lines `out` (its header first), sorted, the
+    automation failures that are source candidates (`candidate`'s refusals, `CANDIDATE`) counted
+    apart after theirs."""
+    by, cand = {}, 0
+    for l in out[1:]:
+        c = l.split('\t')
+        o = c[PROOF_COLS.index('outcome')]
+        by[o] = by.get(o, 0) + 1
+        cand += o == 'automation failure' and c[PROOF_COLS.index('reason')].startswith(CANDIDATE)
+    return (f'witness: {n} rows of the mode at revision {rev}: ' +
+            ', '.join(f'{o} {k}' + (f' (source candidate {cand})'
+                                    if o == 'automation failure' and cand else '')
+                      for o, k in sorted(by.items())))

@@ -917,19 +917,19 @@ theorem LnHead.roundT_out {B n tid i y g b x : Nat}
       ln.fn_0.b_45.label b483).intoWith true ln.fn_0.b_46.label b484).intoWith true
       ln.fn_0.b_47.label b495).stmt 501 0 =
       some ⟨some 503, .load false (.fp .float) (.mk (.ptr 0) (.loc 493)) (some 4), []⟩ :=
-    Valuation.stmt_of_fn hF4 (by rw [fnB_496]; rfl)
+    Valuation.stmt_of_fn hF4 (by rw [Func.stmtAt, fnB_496]; rfl)
   have s1 : ((((W.intoWith true (lnTB B).h (lnTB B).H).intoWith true
       ln.fn_0.b_45.label b483).intoWith true ln.fn_0.b_46.label b484).intoWith true
       ln.fn_0.b_47.label b495).stmt 501 1 =
       some ⟨some 504, .load false (.fp .float) (.mk (.ptr 0) (.loc 492)) (some 4),
         [("invariant.load", 1)]⟩ :=
-    Valuation.stmt_of_fn hF4 (by rw [fnB_496]; rfl)
+    Valuation.stmt_of_fn hF4 (by rw [Func.stmtAt, fnB_496]; rfl)
   have s2 : ((((W.intoWith true (lnTB B).h (lnTB B).H).intoWith true
       ln.fn_0.b_45.label b483).intoWith true ln.fn_0.b_46.label b484).intoWith true
       ln.fn_0.b_47.label b495).stmt 501 2 =
       some ⟨some 505, .load false (.fp .float) (.mk (.ptr 0) (.loc 491)) (some 4),
         [("invariant.load", 1)]⟩ :=
-    Valuation.stmt_of_fn hF4 (by rw [fnB_496]; rfl)
+    Valuation.stmt_of_fn hF4 (by rw [Func.stmtAt, fnB_496]; rfl)
   have h4 : ln.prog.layout.stored (.fp .float) = 4 := by rfl
   simp only [List.mapM_cons, List.mapM_nil, SEff.access, s0, s1, s2, SVal.eval_reg p491',
     SVal.eval_reg p492', SVal.eval_reg p493', hC4, hP, h4, bind, Except.bind, Val.addr?, pure,

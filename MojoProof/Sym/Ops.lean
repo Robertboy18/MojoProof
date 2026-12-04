@@ -121,7 +121,7 @@ is steps from `k` to `K` (`Elem.apply_store`). -/
 theorem Elem.steps_store {k K lbl pc : Nat} {v p : SVal} {es : List SEff} {F : Func}
     {P : Program} {r : Option Nat} {vol : Bool} {t : Ty} {tv : Value} {a : Nat} {pv : Value}
     {al : Option Nat} {md : List (String × Nat)} {x : Val} (hF : V.fn = F) (hP : V.ctx.prog = P)
-    (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) =
+    (hs : F.stmtAt lbl pc =
       some ⟨r, .store vol ⟨t, tv⟩ ⟨.ptr a, pv⟩ al, md⟩)
     (hw : V.ctx.who.thread = k) (hx : v.eval V vs = .ok x)
     (hp : p.eval V vs = .ok (.ptr ⟨out, cell k⟩)) (he : P.layout.encode t x = bs k)

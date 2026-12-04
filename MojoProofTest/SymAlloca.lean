@@ -182,7 +182,7 @@ theorem alloc_used {n : Nat} (hn : n ∈ [1, 2, 3]) {V : Valuation} (vs : List (
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hn
     rcases hn with rfl | rfl | rfl <;> exact ⟨_, rfl⟩
   have hs : V.stmt 0 0 = some (allocStmt 0) := by
-    rw [Valuation.stmt, hf]
+    rw [Valuation.stmt, hf, Func.stmtAt]
     simp [allocK, List.range_succ_eq_map]
   rw [he, List.range_succ_eq_map] at hme
   simp only [SEff.run, List.map_cons, List.foldlM_cons, SEff.apply, hs, allocStmt,

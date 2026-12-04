@@ -1,11 +1,11 @@
 """proofs.tsv's side of the sweep's witness step (scripts/sweep_witness.py, which imports every
 name of this module, its docstring the design): the wrappers order.tsv's `reaches` cell selects
-for a row (`selected`, `wrappers`, `via_of`), the check's record and outcome (`record`,
-`outcome`), the reader's files, revision and modules (`READER_FILES`, `manifest`, `reader`,
-`foreign`, `same_reader`), proofs.tsv's
-rows (`PROOF_COLS`, `rows_of`, `order_reads`, `kept_key`), the replay of a cached row (`moved`,
-`located`, `proofs`) and the attempts the theorems apply to (`applied`); order.tsv's format
-is checked by the graph's `format_refused`, which the witness step calls."""
+for a row (`selected`, `wrappers`, `via_of`) and the files on its chains (`launch_set`,
+`selected_cell`), the check's record and outcome (`record`, `outcome`), the reader's files,
+revision and modules (`READER_FILES`, `manifest`, `reader`, `foreign`, `same_reader`),
+proofs.tsv's rows (`PROOF_COLS`, `rows_of`, `order_reads`, `kept_key`), the replay of a cached
+row (`moved`, `located`, `proofs`) and the attempts the theorems apply to (`applied`);
+order.tsv's format is checked by the graph's `format_refused`, which the witness step calls."""
 import hashlib
 import pathlib
 import re
@@ -13,9 +13,10 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from sweep_graph import (  # noqa: E402
-    LIB, NO_DEF, PY_IMPORT, reach_cells, reach_chains, read_entries)
+    LIB, NO_DEF, PRODUCER, PY_IMPORT, chain_files, file_digest, in_roots, own_cells, reach_cells,
+    reach_chains, read_entries)
 from sweep_closure import (  # noqa: E402
-    PINS, Unbuilt, closure, digest_files, oleans)
+    PINS, Unbuilt, checker, closure, digest_files, oleans)
 
 CHECK_OK = 'proved'
 
@@ -120,7 +121,8 @@ def outcome(code: int | None, out: str, limit: float, sizes: str, secs: str, wra
 # its arguments), the reader (sweep_witness.py, with its reading of a source file by the scope
 # rule, sweep_scope.py), the compile evidence's check (sweep_deps.py, with sweep_files.py) and the
 # modules of the call graph and the crediting rules beside them, proofs.tsv's side of the reader
-# (sweep_proofs.py), and the theorems' generator
+# (sweep_proofs.py), and the theorems' generator; with the order step's code (`PRODUCER`), whose
+# revision the step checks order.tsv's against in its process (`format_refused`)
 READER_FILES = ('scripts/sweep_run.py', 'scripts/sweep_witness.py', 'scripts/sweep_scope.py',
                 'scripts/sweep_deps.py', 'scripts/sweep_files.py', 'scripts/sweep_graph.py',
                 'scripts/sweep_credit.py', 'scripts/sweep_proofs.py')
@@ -128,12 +130,14 @@ READER_LEAN = ('scripts/SafeSweep.lean', 'scripts/SweepImports.lean')
 
 
 def manifest(root: pathlib.Path, to: pathlib.Path | None = None) -> list[str]:
-    """The files of the witness reader under `root`, sorted: `READER_FILES`, the repository
-    Python modules they import, transitively (`PY_IMPORT`: `import m`, `from m import`, the file
-    `scripts/m.py` when it is there), `READER_LEAN` and the pins (`PINS`), each file's bytes read
-    once and its imports read from those bytes; with `to`, each file's bytes written under `to`
-    at its path (the snapshot safe_sweep.py runs the step from)."""
-    todo, seen = [*PINS, *READER_LEAN, *READER_FILES], set()
+    """The files of the witness reader under `root`, sorted: `READER_FILES` and the order step's
+    code (`PRODUCER`: sweep_order.py, whose revision `format_refused` takes in the step's process,
+    from these files of the snapshot), the repository Python modules they import, transitively
+    (`PY_IMPORT`: `import m`, `from m import`, the file `scripts/m.py` when it is there),
+    `READER_LEAN` and the pins (`PINS`), each file's bytes read once and its imports read from
+    those bytes; with `to`, each file's bytes written under `to` at its path (the snapshot
+    safe_sweep.py runs the step from)."""
+    todo, seen = [*PINS, *READER_LEAN, *READER_FILES, *PRODUCER], set()
     while todo:
         f = todo.pop()
         if f in seen or not (root / f).is_file():
@@ -163,6 +167,30 @@ def kept_key(row: dict) -> str:
     return ';'.join(row.get(c) or '-' for c in ('source', 'function', 'path', 'line'))
 
 
+def launch_set(reaches: str | None, row: dict) -> list[str] | None:
+    """The files on a kept row's chains, sorted: its test and each file `selected` gives for the
+    definition in order.tsv's `reaches` cell `reaches` of the test (each wrapper's file and every
+    other file holding a function on its chains to a launch: the definition's file only where a
+    chain holds a function of it); None for no cell. The witness reads the launches of every file
+    it reads (`witness_row`), these and the definition's file; the set is what the cell selects,
+    recorded so that a row read under one cell is not replayed under another."""
+    if reaches is None:
+        return None
+    return sorted({row.get('source', '-')} | {
+        w.split(':', 1)[0] for w in selected(reaches, row.get('function', '-'),
+                                             row.get('path', '-'), str(row.get('line', '-')))[0]})
+
+
+def selected_cell(reach: dict[str, str], row: dict, reads: dict[str, str]) -> str:
+    """proofs.tsv's `selected` of a kept row: the files on its chains (`launch_set` of the
+    `reaches` cell of the row's source, `reach`: path -> the cell), each
+    `path=digest` (order.tsv's `# read` record of it, `reads`, `-` for none), comma-separated:
+    the whole set, the definition's file's membership in it included, which the replay of a
+    cached row (`moved`) compares with the set order.tsv selects now."""
+    return ','.join(f'{p}={reads.get(p, "-")}' for p in
+                    launch_set(reach.get(row.get('source', '-'), '-'), row))
+
+
 def via_of(reach: dict[str, str], row: dict) -> str:
     """The wrappers order.tsv's `reaches` cell of a kept row's source selects for its function
     (`wrappers`, `reach`: path -> the cell), comma-separated, `-` for none: the files besides the
@@ -172,8 +200,8 @@ def via_of(reach: dict[str, str], row: dict) -> str:
 
 
 PROOF_COLS = ['file', 'sha256', 'kernel', 'revision', 'reader', 'kept', 'reads', 'via',
-              'witness', 'closure', 'olean', 'outcome', 'reason', 'theorem', 'seconds', 'rss_kb',
-              'peak_kb']
+              'selected', 'witness', 'closure', 'olean', 'outcome', 'reason', 'theorem', 'seconds',
+              'rss_kb', 'peak_kb', 'checker']
 MODE = 'the mode applies'
 NO_LAUNCH = '; no admitted launch, arguments and memory are chosen'
 READ_AT = '# read\t'
@@ -205,37 +233,47 @@ def sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def located(order_text: str, src: pathlib.Path, prefix: str = LIB):
+def located(order_text: str, src: pathlib.Path):
     """Where a step replaying a cached row (`moved`) looks for a source path, as `Checked` and
-    `source` do: a library path (under `prefix`) under the library order read its library files
-    from (the one directory a `# read` line's file holding its path is under, `read_entries` of
-    order.tsv's text `order_text`), any other under `src`; None for a library path when order read
-    no library file or read them from two directories (the step does not know where it is)."""
+    `source` do: a library path (under a root of `LIB_ROOTS`, `in_roots`, the one rule of every
+    step) under the library order read its library files from (the one directory a `# read`
+    line's file holding its path is under, `read_entries` of order.tsv's text `order_text`), any
+    other under `src`; None for a library path when order read no library file or read them from
+    two directories (the step does not know where it is)."""
     libs = {f[:-len(p)] for p, _, f in read_entries(order_text)
-            if p.startswith(prefix + '/') and f.endswith('/' + p)}
+            if in_roots(p) and f.endswith('/' + p)}
     lib = pathlib.Path(next(iter(libs))) if len(libs) == 1 else None
-    return lambda p: ((lib / p if lib is not None else None) if p.startswith(prefix + '/')
-                      else src / p)
+    return lambda p: ((lib / p if lib is not None else None) if in_roots(p) else src / p)
 
 
 def moved(state: pathlib.Path, root: pathlib.Path, row: dict, reads: dict[str, str],
           wit: dict[tuple[str, str], str], kept: dict[tuple[str, str], dict], rdr: str,
-          reach: dict[str, str], run: dict | None = None, where=None) -> str | None:
+          reach: dict[str, str], run: dict | None = None, where=None,
+          own: dict[str, str] | None = None) -> str | None:
     """What a proved proofs.tsv row rests on that is not the state's now, or None: the witness
     reader (`reader` now, `rdr`), the kept row of its digest and kernel (kept.tsv's now, `kept`:
     its source, function, path and line, `kept_key`, the source and the definition's file among
-    the files the witness read), the wrappers order.tsv's `reaches` cell of the source selects now
-    (`via_of`, `reach`: the same files, each among the files read), its theorem file
+    the files the witness read), with `own` (order.tsv's `own` cells, which `proofs` always
+    passes), a chain from the test's entry to a launch of the definition in order.tsv's `reaches`
+    and `own` cells of the source now (`chain_files`: none refuses the row, as a fresh read leaves
+    it unresolved), the wrappers its `reaches` cell selects now
+    (`via_of`, `reach`: the same files, each among the files read), the files on its chains
+    (`selected_cell`: each path, its digest now, the definition's file's membership; the whole
+    set compared), its theorem file
     (`theorems/<digest>.lean`, the digest of its bytes), each source file it was read from
     (`reads`: its `path=sha256` against order.tsv's `# read` record now; one it read as no file,
     `path=-`, replayed as `Checked` read it: order.tsv records no digest of it now and there is
     still no file where it would be, `where(path)`, `located`; with no `where`, or None for the
-    path, it is not replayed: check again), its resolved witness
+    path, it is not replayed: check again; a library file, under a root of `LIB_ROOTS`, it read
+    at a digest still at it where `where` puts it: a library tree whose file changed refuses the
+    row, as `table`'s check of order.tsv's records refuses the step), its resolved witness
     (the digest of witness.tsv's text now for the row's digest and kernel), the theorem's import
     closure (`closure` at `root` now: the sources of the repository's and the listed packages'
     modules it imports and the pins; one it does not read, a module of no listed package or a
-    missing source, named) and its built modules' loader files (`oleans` at `root` now, a missing
-    one named; `run` counts the files hashed), each read for this row."""
+    missing source, named), its built modules' loader files (`oleans` at `root` now, a missing
+    one named; `run` counts the files hashed), each read for this row, and the checker that ran
+    the check (`checker` at `root` now, once per run: the `lean` binary and the libraries it loads
+    with their digests, against the row's `checker`)."""
     if row['reader'] != rdr:
         return f'the witness reader is at {rdr}, the row was read by {row["reader"]}'
     k = kept.get((row['sha256'], row['kernel']))
@@ -261,6 +299,11 @@ def moved(state: pathlib.Path, root: pathlib.Path, row: dict, reads: dict[str, s
         return f'the witness read no file of the kept row\'s source {k["source"]}'
     if k.get('path', '-') not in files:
         return f'the witness read no file of the kept row\'s definition {k.get("path", "-")}'
+    if own is not None and not chain_files(cell, own.get(k.get('source', '-'), '-'),
+                                           k.get('source', '-'), k.get('function', '-'),
+                                           k.get('path', '-'), k.get('line', '-')):
+        return (f'order.tsv\'s `reaches` and `own` cells of {k.get("source", "-")} now put no '
+                'launch of the row\'s definition on a chain from the test\'s entry')
     for r in row['reads'].split(','):
         p, _, d = r.partition('=')
         if d == '-':
@@ -273,6 +316,13 @@ def moved(state: pathlib.Path, root: pathlib.Path, row: dict, reads: dict[str, s
                 return f'{p}: the witness read no file there, and there is one now'
         elif reads.get(p) != d:
             return f'{p}: order.tsv records {reads.get(p, "no digest")}, the witness read {d}'
+        elif in_roots(p) and (at := where(p) if where is not None else None) is not None and \
+                (now := file_digest(at)) != d:
+            return f'{p}: its bytes at {at} are at digest {now}, the witness read {d}'
+    if (sel := selected_cell(reach, k, reads)) != row['selected']:
+        return (f'order.tsv selects the files {sel} for the launches of the row now (the `reaches` '
+                f'cell of {k["source"]} and the `# read` records), the witness read those of '
+                f'{row["selected"]}')
     w = wit.get((row['sha256'], row['kernel']))
     if w is None or sha(w) != row['witness']:
         return 'witness.tsv\'s witness of the row is not the one checked'
@@ -289,6 +339,13 @@ def moved(state: pathlib.Path, root: pathlib.Path, row: dict, reads: dict[str, s
     if ol != row['olean']:
         return ('a built module the theorem imports changed (the digest of the files the loader '
                 'reads for them)')
+    try:
+        ck = checker(root, {} if run is None else run)
+    except Unbuilt as e:
+        return f'the checker\'s `lean` and the libraries it loads are not read now ({e})'
+    if ck != row['checker']:
+        return (f'the checker (the `lean` binary and the libraries it loads) is at digest '
+                f'{ck[:16]} now, the row was checked by {row["checker"][:16]}')
     return None
 
 
@@ -308,6 +365,7 @@ def proofs(state: pathlib.Path, root: pathlib.Path, run: dict | None = None,
     reads, out, rdr = order_reads(state), {}, reader(root)
     of = state / 'order.tsv'
     reach = reach_cells(of.read_text()) if of.is_file() else {}
+    owns = own_cells(of.read_text()) if of.is_file() else {}
     run = {} if run is None else run
     where = located(of.read_text() if of.is_file() else '', src) if src is not None else None
     for row in rows_of(f.read_text()) if f.is_file() else []:
@@ -315,7 +373,7 @@ def proofs(state: pathlib.Path, root: pathlib.Path, run: dict | None = None,
             continue
         o, why = row['outcome'], row['reason']
         if o == CHECK_OK and (m := moved(state, root, row, reads, wit, kept, rdr, reach, run,
-                                         where)):
+                                         where, owns)):
             o, why = 'automation failure', f'the witness: check again ({m})'
         out[(row['sha256'], row['kernel'], row['revision'])] = (o, why)
     return out

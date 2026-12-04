@@ -581,7 +581,7 @@ theorem SNode.eval_laneid {V : Valuation} (vs : List (Except Fault Val)) {lbl pc
 
 /-- The statement at `(lbl, pc)` of a valuation whose function is `fn` is `fn`'s. -/
 theorem Valuation.stmt_of_fn {V : Valuation} {fn : Func} {lbl pc : Nat} {st : Stmt}
-    (hF : V.fn = fn) (h : (fn.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) = some st) :
+    (hF : V.fn = fn) (h : fn.stmtAt lbl pc = some st) :
     V.stmt lbl pc = some st := by
   rw [Valuation.stmt, hF]
   exact h
@@ -988,7 +988,7 @@ theorem SEff.apply_store_ex {V : Valuation} {vs : List (Except Fault Val)} {m : 
     {P : Program} {F : Func} {lbl pc : Nat} {v p : SVal} {dst : Option Nat} {vol : Bool} {t : Ty}
     {pv : Value} {a : Nat} {pv' : Value} {al : Option Nat} {md : List (String × Nat)} {x : Val}
     {q : Ptr} (hF : V.fn = F) (hP : V.ctx.prog = P)
-    (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) =
+    (hs : F.stmtAt lbl pc =
       some ⟨dst, .store vol (.mk t pv) (.mk (.ptr a) pv') al, md⟩)
     (hv : v.eval V vs = .ok x) (hp : p.eval V vs = .ok (.ptr q))
     (h : ∃ M', m.store P.layout V.ctx.who a t x q (some (P.layout.alignOf al t)) = .ok M') :
@@ -1006,7 +1006,7 @@ theorem SEff.run_store_eq {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
     {F : Func} {lbl pc : Nat} {v p : SVal} {dst : Option Nat} {vol : Bool} {t : Ty} {pv : Value}
     {a : Nat} {pv' : Value} {al : Option Nat} {md : List (String × Nat)} {x : Val} {q : Ptr}
     (hF : V.fn = F) (hP : V.ctx.prog = P)
-    (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) =
+    (hs : F.stmtAt lbl pc =
       some ⟨dst, .store vol (.mk t pv) (.mk (.ptr a) pv') al, md⟩)
     (hv : v.eval V vs = .ok x) (hp : p.eval V vs = .ok (.ptr q)) :
     SEff.run V vs [.store lbl pc v p] =
@@ -1026,7 +1026,7 @@ theorem SEff.run_store_one {V : Valuation} {vs : List (Except Fault Val)} {P : P
     {F : Func} {lbl pc : Nat} {v p : SVal} {dst : Option Nat} {vol : Bool} {t : Ty} {pv : Value}
     {a : Nat} {pv' : Value} {al : Option Nat} {md : List (String × Nat)} {x : Val} {q : Ptr}
     {M : Mem} (hF : V.fn = F) (hP : V.ctx.prog = P)
-    (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) =
+    (hs : F.stmtAt lbl pc =
       some ⟨dst, .store vol (.mk t pv) (.mk (.ptr a) pv') al, md⟩)
     (hv : v.eval V vs = .ok x) (hp : p.eval V vs = .ok (.ptr q))
     (h : SEff.run V vs [.store lbl pc v p] = .ok M) :
@@ -1063,7 +1063,7 @@ theorem SNode.eval_loadAfter_store_codec {V : Valuation} {vs : List (Except Faul
     {t : Ty} {o o' w : Value} {al al' : Option Nat} {md md' : List (String × Nat)}
     {p x y : SVal} {es : List SEff} {α : Type} {enc : α → Val} {u : α}
     (hF : V.fn = F) (hP : V.ctx.prog = P) (hc : P.layout.Codec t enc)
-    (hl : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) =
+    (hl : F.stmtAt lbl pc =
       some ⟨d, .load vol t (.mk (.ptr a) o) al, md⟩)
     (hs : (F.blocks.find? (·.label == lbl')).bind (·.stmts[pc']?) =
       some ⟨d', .store vol' (.mk t w) (.mk (.ptr a) o') al', md'⟩)
@@ -1089,7 +1089,7 @@ theorem SNode.eval_loadAfter_apart_at {V : Valuation} {vs : List (Except Fault V
     {t t' : Ty} {o o' w : Value} {al al' : Option Nat} {md md' : List (String × Nat)}
     {p x y : SVal} {es : List SEff} {v : Val} {b b' : Nat} {i i' : Int}
     (hF : V.fn = F) (hP : V.ctx.prog = P)
-    (hl : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) =
+    (hl : F.stmtAt lbl pc =
       some ⟨d, .load vol t (.mk (.ptr a) o) al, md⟩)
     (hs : (F.blocks.find? (·.label == lbl')).bind (·.stmts[pc']?) =
       some ⟨d', .store vol' (.mk t' w) (.mk (.ptr a') o') al', md'⟩)
@@ -1111,7 +1111,7 @@ theorem SNode.eval_load_at {V : Valuation} {vs : List (Except Fault Val)} {P : P
     {F : Func} {lbl pc : Nat} {p : SVal} {dst : Option Nat} {vol : Bool} {t : Ty} {a : Nat}
     {pv : Value} {al : Option Nat} {md : List (String × Nat)} {q : Ptr} {v : Val}
     (hF : V.fn = F) (hP : V.ctx.prog = P)
-    (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) =
+    (hs : F.stmtAt lbl pc =
       some ⟨dst, .load vol t (.mk (.ptr a) pv) al, md⟩)
     (hp : p.eval V vs = .ok (.ptr q))
     (hl : V.mem.load P.layout V.ctx.who a t q (some (P.layout.alignOf al t)) = .ok v)
@@ -1124,7 +1124,7 @@ theorem SNode.eval_load_at {V : Valuation} {vs : List (Except Fault Val)} {P : P
 theorem SEff.apply_load_at {V : Valuation} {vs : List (Except Fault Val)} {m : Mem} {F : Func}
     {lbl pc : Nat} {p : SVal} {dst : Option Nat} {vol : Bool} {t : Ty} {a : Nat} {pv : Value}
     {al : Option Nat} {md : List (String × Nat)} {q : Ptr} (hF : V.fn = F)
-    (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) =
+    (hs : F.stmtAt lbl pc =
       some ⟨dst, .load vol t (.mk (.ptr a) pv) al, md⟩)
     (hp : p.eval V vs = .ok (.ptr q)) :
     (SEff.load lbl pc p).apply V vs m = .ok (m.log (.access ⟨V.ctx.who, q,
@@ -1137,7 +1137,7 @@ theorem SNode.eval_gep_at {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
     {F : Func} {lbl pc : Nat} {base idx : SVal} {dst : Option Nat} {fl : GepFlags} {src : Ty}
     {a : Nat} {pv : Value} {ix : TValue} {md : List (String × Nat)} {i b : Val}
     (hF : V.fn = F) (hP : V.ctx.prog = P)
-    (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) =
+    (hs : F.stmtAt lbl pc =
       some ⟨dst, .gep fl src (.mk (.ptr a) pv) [ix], md⟩)
     (hi : idx.eval V vs = .ok i) (hb : base.eval V vs = .ok b) {r : Except Fault Val}
     (h : MojoProof.Sem.gep P.layout V.mem fl src a [i] b = r) :
@@ -1152,7 +1152,7 @@ position `pc` of block `lbl` of `F` whose operand `i` (`Inst.operands`) is the g
 `p` (`SNode.eval_globalAt`), for every node values `vs`. -/
 theorem SNode.eval_globalAt_at {V : Valuation} {vs : List (Except Fault Val)} {F : Func}
     {lbl pc i : Nat} {st : Stmt} {t : Ty} {g : String} {p : Ptr} (hF : V.fn = F)
-    (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) = some st)
+    (hs : F.stmtAt lbl pc = some st)
     (ho : st.inst.operands[i]? = some (.mk t (.glob g))) (hg : V.ctx.globals g = some p) :
     (SNode.globalAt lbl pc i).eval V vs = .ok (.ptr p) :=
   SNode.eval_globalAt (Valuation.stmt_of_fn hF hs) ho hg
@@ -1166,7 +1166,7 @@ theorem SNode.eval_bitcast_at {V : Valuation} {vs : List (Except Fault Val)} {P 
     {F : Func} {lbl pc n : Nat} {a : SVal} {dst : Option Nat} {s t : Ty} {y : Value}
     {md : List (String × Nat)} {w : Nat} {u : BitVec w} (hF : V.fn = F) (hP : V.ctx.prog = P)
     (ha : a.eval V vs = .ok (.bits w u))
-    (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) =
+    (hs : F.stmtAt lbl pc =
       some ⟨dst, .cast .bitcast (.mk s y) t, md⟩)
     (hsw : P.layout.scalarBits s = w) (ht : t.scalar = true) (htw : P.layout.scalarBits t = w) :
     (SNode.castAt lbl pc n a).eval V vs = .ok (.bits w u) := by
@@ -1179,7 +1179,7 @@ theorem SNode.eval_sreg_at {V : Valuation} {vs : List (Except Fault Val)} {lbl p
     {P : Program} {F : Func} {E : Env} {dst : Option Nat} {fm : FastMath} {ty : Ty}
     {md : List (String × Nat)} {g : String} {fn : Func} {r : SReg} {d : Dim} (hF : V.fn = F)
     (hP : V.ctx.prog = P)
-    (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) =
+    (hs : F.stmtAt lbl pc =
       some ⟨dst, .call fm ty (.fn g) [], md⟩)
     (hf : P.module.funcs.find? (·.name == g) = some fn)
     (hl : P.intrinsics.lookup g = some (.sreg r d)) (hr : fn.ret = .int 32)
@@ -1194,7 +1194,7 @@ environment `E` (`SNode.eval_laneid`). -/
 theorem SNode.eval_laneid_at {V : Valuation} {vs : List (Except Fault Val)} {lbl pc : Nat}
     {P : Program} {F : Func} {E : Env} {dst : Option Nat} {fm : FastMath} {ty : Ty}
     {md : List (String × Nat)} {g : String} {fn : Func} (hF : V.fn = F) (hP : V.ctx.prog = P)
-    (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) =
+    (hs : F.stmtAt lbl pc =
       some ⟨dst, .call fm ty (.fn g) [], md⟩)
     (hf : P.module.funcs.find? (·.name == g) = some fn)
     (hl : P.intrinsics.lookup g = some .laneid) (hr : fn.ret = .int 32)
