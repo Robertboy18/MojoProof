@@ -166,8 +166,8 @@ theorem checks (k : Nat) (hk : k = 4 ∨ k = 8) :
       ((∀ a, Event.access a ∈ m'.trace →
           a.who.thread < volume (L k).grid * volume (L k).block ∧
             a.who.cta = a.who.thread / volume (L k).block) → Trace.Shaped m'.trace.reverse →
-        GPUProof.racy sig (m'.trace.map (Event.toCore (L k))).reverse = false) ∧
-        GPUProof.kept sig (m'.trace.map (Event.toCore (L k))).reverse = true := by
+        MojoProof.Core.racy sig (m'.trace.map (Event.toCore (L k))).reverse = false) ∧
+        MojoProof.Core.kept sig (m'.trace.map (Event.toCore (L k))).reverse = true := by
   rw [size k hk]
   intro m' hm
   subst hm
@@ -179,8 +179,8 @@ example (k : Nat) (hk : k = 4 ∨ k = 8) :
       ((∀ a, Event.access a ∈ m'.trace →
           a.who.thread < volume (L k).grid * volume (L k).block ∧
             a.who.cta = a.who.thread / volume (L k).block) → Trace.Shaped m'.trace.reverse →
-        GPUProof.racy sig (m'.trace.map (Event.toCore (L k))).reverse = false) ∧
-        GPUProof.kept sig (m'.trace.map (Event.toCore (L k))).reverse = true :=
+        MojoProof.Core.racy sig (m'.trace.map (Event.toCore (L k))).reverse = false) ∧
+        MojoProof.Core.kept sig (m'.trace.map (Event.toCore (L k))).reverse = true :=
   fun m' hm => checks k hk m' (by rw [hm, size k hk, mem_end k hk])
 
 /-- The warp of first thread 0 is the block's `k` threads, at 4 and at 8 threads. -/

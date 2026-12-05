@@ -204,8 +204,8 @@ def memCheck (pay : Nat → Bool) (g : Grid) (c : Nat → Ctx) : Bool :=
 `!invariant.load` (the core's `racy` and `kept` at `sig`) and whose blocks pass `outV`. -/
 def runCheck (g : Grid) (c : Nat → Ctx) : Bool :=
   match g.run .one c 64 1 with
-  | .ok z => !GPUProof.racy sig (z.mem.trace.map (Event.toCore .one)).reverse &&
-    GPUProof.kept sig (z.mem.trace.map (Event.toCore .one)).reverse && outV z.mem.blocks
+  | .ok z => !MojoProof.Core.racy sig (z.mem.trace.map (Event.toCore .one)).reverse &&
+    MojoProof.Core.kept sig (z.mem.trace.map (Event.toCore .one)).reverse && outV z.mem.blocks
   | .error _ => false
 
 /-- The memory check with blocks 1 to 3 payload passes at the start, by kernel evaluation. -/
@@ -222,8 +222,8 @@ returned (`runCheck_ok`, `Grid.run_reach`, `Grid.run_done`), that is not bad and
 theorem vaddOk : ∃ g c z, Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 .one
       (Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) mem5 ch₀ ω₀ = .ok (g, c) ∧
     labV.MemOk (payV · = true) .one c g ∧ ReflTransGen (Grid.Step .one c) g z ∧
-    GPUProof.Done sig (z, Launch.one, c) ∧
-    ¬ GPUProof.Bad sig (z, Launch.one, c) ∧ outV z.mem.blocks = true := by
+    MojoProof.Core.Done sig (z, Launch.one, c) ∧
+    ¬ MojoProof.Core.Bad sig (z, Launch.one, c) ∧ outV z.mem.blocks = true := by
   obtain ⟨g, c, hs, he⟩ := atStart_ok memCheck_ok
   obtain ⟨g', c', hs', hr⟩ := atStart_ok runCheck_ok
   rw [hs] at hs'
@@ -233,7 +233,7 @@ theorem vaddOk : ∃ g c z, Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 .one
   next z hz =>
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at hr
     obtain ⟨⟨hrc, hk⟩, ho⟩ := hr
-    have hd : GPUProof.Done sig (z, Launch.one, c) := Grid.run_done hz
+    have hd : MojoProof.Core.Done sig (z, Launch.one, c) := Grid.run_done hz
     have hsz := (Grid.start_reach_size hs (Grid.run_reach hz)).le
     refine ⟨g, c, z, hs, memOk_of_every he, Grid.run_reach hz, hd, ?_, ho⟩
     rintro (hf | hr | hk' | hr)

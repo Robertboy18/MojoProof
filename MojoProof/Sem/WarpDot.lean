@@ -48,7 +48,7 @@ Proved:
   `bfly_vecMat` (with `vecMat_cell_real`), its real vector-matrix entry.
 * `bfly_stride_error`, `groupDot_error`, `groupDot_matVec`, `groupDot_vecMat`: in every IEEE
   format, for every flag and oracle family (each iteration fused or not), a finite result is
-  within the error of `GPUProof.laneGrade (.ieee fmt) W d L n` at the real values of the words
+  within the error of `MojoProof.Core.laneGrade (.ieee fmt) W d L n` at the real values of the words
   with the grades `⟨0, 0⟩`, `((1 + u) ^ (L + d) - 1) T + W (1 + u) ^ d (2 + u) η
   ((1 + u) ^ L - 1) / u`, of the exact sum, with `T` the sum of the absolute products, `L` a bound
   on the lists' lengths, `d` the number of rounds, `u` FloatLib's unit roundoff and `η` its
@@ -322,7 +322,7 @@ def warpDot (c : Bool) (o : Nat → Nat → Nat × Nat) (ps : List (Model fmt ×
     Model fmt :=
   groupDot 5 c o ps
 
-/-- **The roundoff of a butterfly over strided loops is `GPUProof.laneGrade`'s**: in every IEEE
+/-- **The roundoff of a butterfly over strided loops is `MojoProof.Core.laneGrade`'s**: in every IEEE
 format, for every flag `c`, oracle family `o` (each iteration of each loop fused or not, as `o`
 chooses), words `w k`, `v k` for `k < n`, offsets `ms`, lane `l` and width `W` whose lanes are lane
 `l`'s leaves once (`bfly_stride`), and every `L` at least the length of each list `stride W j` of
@@ -342,7 +342,7 @@ theorem bfly_stride_error (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat
     |(bflyRounds (fun x y => Model.add x y) ms (fun j => dotLoop c (o j)
         (Model.zero fmt false) (stride W j (List.ofFn fun k => (w k, v k)))) l).toReal -
         ∑ k, (w k).toReal * (v k).toReal| ≤
-      (GPUProof.laneGrade (.ieee fmt) W ms.length L n (fun k => (w k).toReal)
+      (MojoProof.Core.laneGrade (.ieee fmt) W ms.length L n (fun k => (w k).toReal)
         (fun k => (v k).toReal) (fun _ => ⟨0, 0⟩) (fun _ => ⟨0, 0⟩)).err := by
   have hW : 0 < W := by
     have := hp.length_eq
@@ -358,7 +358,7 @@ theorem bfly_stride_error (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat
     (fun _ => by simp) (by rwa [treeDot, eval_bflyTree])
   rwa [depth_bflyTree, treeDot, eval_bflyTree] at e
 
-/-- **The roundoff of a lane group's dot product is `GPUProof.laneGrade`'s**: in every IEEE
+/-- **The roundoff of a lane group's dot product is `MojoProof.Core.laneGrade`'s**: in every IEEE
 format, for every `k` (a group of `2 ^ k` lanes), flag `c`, oracle family `o` (each iteration
 fused or not) and words `w i`, `v i` for `i < n`, if `groupDot k c o` of the pairs `(w i, v i)` is
 finite, it is within the error of `laneGrade (.ieee fmt) (2 ^ k) k ⌈n / 2 ^ k⌉ n` at the real
@@ -368,7 +368,7 @@ theorem groupDot_error (hfmt : fmt.isIEEE = true) (k : Nat) (c : Bool)
     (o : Nat → Nat → Nat × Nat) (w v : Fin n → Model fmt)
     (h : (groupDot k c o (List.ofFn fun i => (w i, v i))).isFinite = true) :
     |(groupDot k c o (List.ofFn fun i => (w i, v i))).toReal - ∑ i, (w i).toReal * (v i).toReal| ≤
-      (GPUProof.laneGrade (.ieee fmt) (2 ^ k) k ((n + (2 ^ k - 1)) / 2 ^ k) n
+      (MojoProof.Core.laneGrade (.ieee fmt) (2 ^ k) k ((n + (2 ^ k - 1)) / 2 ^ k) n
         (fun i => (w i).toReal) (fun i => (v i).toReal) (fun _ => ⟨0, 0⟩)
         (fun _ => ⟨0, 0⟩)).err := by
   have e := bfly_stride_error hfmt c o w v (leaves_offsets k 0 (Nat.two_pow_pos k))
@@ -376,7 +376,7 @@ theorem groupDot_error (hfmt : fmt.isIEEE = true) (k : Nat) (c : Bool)
       (by rw [List.length_ofFn, Nat.add_sub_assoc Nat.one_le_two_pow])) h
   rwa [show (bflyOffsets k).length = k by simp [bflyOffsets]] at e
 
-/-- **The roundoff of the warp's dot product is `GPUProof.laneGrade`'s**: in every IEEE format, for
+/-- **The roundoff of the warp's dot product is `MojoProof.Core.laneGrade`'s**: in every IEEE format, for
 every flag `c`, oracle family `o` (each iteration fused or not) and words `w i`, `v i` for `i < n`,
 if `warpDot c o` of the pairs `(w i, v i)` is finite, it is within the error of
 `laneGrade (.ieee fmt) 32 5 ⌈n / 32⌉ n` at the real values with the grades `⟨0, 0⟩` of
@@ -385,7 +385,7 @@ NaN. -/
 theorem warpDot_error (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat → Nat × Nat)
     (w v : Fin n → Model fmt) (h : (warpDot c o (List.ofFn fun i => (w i, v i))).isFinite = true) :
     |(warpDot c o (List.ofFn fun i => (w i, v i))).toReal - ∑ i, (w i).toReal * (v i).toReal| ≤
-      (GPUProof.laneGrade (.ieee fmt) 32 5 ((n + 31) / 32) n (fun i => (w i).toReal)
+      (MojoProof.Core.laneGrade (.ieee fmt) 32 5 ((n + 31) / 32) n (fun i => (w i).toReal)
         (fun i => (v i).toReal) (fun _ => ⟨0, 0⟩) (fun _ => ⟨0, 0⟩)).err :=
   groupDot_error hfmt 5 c o w v h
 
@@ -402,7 +402,7 @@ theorem groupDot_matVec (hfmt : fmt.isIEEE = true) (k : Nat) (c : Bool)
     |(groupDot k c o (matVecPairs A v i)).toReal -
         (Tensor.contract (Tensor.map Model.toReal A) (Tensor.map Model.toReal v) _ _ [m]
           .matVec).getScalar i| ≤
-      (GPUProof.laneGrade (.ieee fmt) (2 ^ k) k ((n + (2 ^ k - 1)) / 2 ^ k) n
+      (MojoProof.Core.laneGrade (.ieee fmt) (2 ^ k) k ((n + (2 ^ k - 1)) / 2 ^ k) n
         (fun j => (Tensor.get2 A i j).toReal) (fun j => (v.getScalar j).toReal) (fun _ => ⟨0, 0⟩)
         (fun _ => ⟨0, 0⟩)).err := by
   rw [← matVec_cell_real, matVecPairs, List.map_ofFn, List.sum_ofFn]
@@ -420,7 +420,7 @@ theorem warpDot_matVec (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat �
     |(warpDot c o (matVecPairs A v i)).toReal -
         (Tensor.contract (Tensor.map Model.toReal A) (Tensor.map Model.toReal v) _ _ [m]
           .matVec).getScalar i| ≤
-      (GPUProof.laneGrade (.ieee fmt) 32 5 ((n + 31) / 32) n (fun j => (Tensor.get2 A i j).toReal)
+      (MojoProof.Core.laneGrade (.ieee fmt) 32 5 ((n + 31) / 32) n (fun j => (Tensor.get2 A i j).toReal)
         (fun j => (v.getScalar j).toReal) (fun _ => ⟨0, 0⟩) (fun _ => ⟨0, 0⟩)).err :=
   groupDot_matVec hfmt 5 c o A v i h
 
@@ -437,7 +437,7 @@ theorem groupDot_vecMat (hfmt : fmt.isIEEE = true) (k : Nat) (c : Bool)
     |(groupDot k c o (vecMatPairs v A j)).toReal -
         (Tensor.contract (Tensor.map Model.toReal v) (Tensor.map Model.toReal A) _ _ [n]
           .vecMat).getScalar j| ≤
-      (GPUProof.laneGrade (.ieee fmt) (2 ^ k) k ((m + (2 ^ k - 1)) / 2 ^ k) m
+      (MojoProof.Core.laneGrade (.ieee fmt) (2 ^ k) k ((m + (2 ^ k - 1)) / 2 ^ k) m
         (fun i => (v.getScalar i).toReal) (fun i => (Tensor.get2 A i j).toReal) (fun _ => ⟨0, 0⟩)
         (fun _ => ⟨0, 0⟩)).err := by
   rw [← vecMat_cell_real, vecMatPairs, List.map_ofFn, List.sum_ofFn]
@@ -456,7 +456,7 @@ theorem warpDot_vecMat (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat �
     |(warpDot c o (vecMatPairs v A j)).toReal -
         (Tensor.contract (Tensor.map Model.toReal v) (Tensor.map Model.toReal A) _ _ [n]
           .vecMat).getScalar j| ≤
-      (GPUProof.laneGrade (.ieee fmt) 32 5 ((m + 31) / 32) m (fun i => (v.getScalar i).toReal)
+      (MojoProof.Core.laneGrade (.ieee fmt) 32 5 ((m + 31) / 32) m (fun i => (v.getScalar i).toReal)
         (fun i => (Tensor.get2 A i j).toReal) (fun _ => ⟨0, 0⟩) (fun _ => ⟨0, 0⟩)).err :=
   groupDot_vecMat hfmt 5 c o v A j h
 

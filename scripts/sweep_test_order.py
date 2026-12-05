@@ -4,6 +4,7 @@
 `reach_entries`, `parse_reached`, `kept_path`); the order's keyed output layout (`publish`,
 `migrated`), `linked_out` and `compile_cmd`; and the order step's code revision over the rows'
 decisions (`producer`, sweep_order.py)."""
+import sweep_graph
 from safe_sweep import *  # noqa: F403  (the steps, their constants and the modules they import)
 
 
@@ -17,6 +18,41 @@ def part_launches(env: dict) -> dict:
         code = kernel_universe.mojo_code(text)
         sites.append([(code.count('\n', 0, o) + 1, n) for o, n in launch_sites(code)] == found)
     check('launch_sites: kernel_universe.LAUNCH_CASES', sites, [True] * len(sites))
+    # an invocation only (`invocation` on the logical view): no launch of a value, of a `(` on
+    # the next statement's line or of brackets that do not close; a handle by its last binding
+    # (`last_binding`: an assignment, a tuple's target, a `with`'s `as`, a `for` target before
+    # its `in`); the controls, a call across lines inside brackets, a keyword argument `h=` and a
+    # name after a `for`'s `in` (`for x in h:`, `range(h)`) no binding
+    cases = {'saved = ctx.enqueue_function[k]\n': [],
+             'saved = ctx.enqueue_function[k]\n(buf, grid_dim=2)\n': [],
+             'ctx.enqueue_function[k\n': [],
+             'h = ctx.compile_function[k]()\nh = other\nctx.enqueue_function(h, x)\n': [],
+             'var h = ctx.compile_function[k]()\na, h = t\nctx.enqueue_function(h, x)\n': [],
+             'var h = ctx.compile_function[k]()\nwith g() as h:\n    ctx.enqueue_function(h)\n': [],
+             'var h = ctx.compile_function[k]()\nfor h in hs:\n    ctx.enqueue_function(h)\n': [],
+             'var h = ctx.compile_function[k]()\nfor i, h in hs:\n    ctx.enqueue_function(h)\n':
+                 [],
+             'f(ctx.enqueue_function\n[k](x))\n': [(1, 'k')],
+             'h = o\nvar h: F = ctx.compile_function[k]()\nctx.enqueue_function(h, x)\n':
+                 [(3, 'k')],
+             'var h = ctx.compile_function[k]()\nf(h=1)\nctx.enqueue_function(h, x)\n': [(3, 'k')],
+             'var h = ctx.compile_function[k]()\nfor x in h:\n    ctx.enqueue_function(h)\n':
+                 [(3, 'k')],
+             'var h = ctx.compile_function[k]()\nfor i in range(h):\n    ctx.enqueue_function(h)\n':
+                 [(3, 'k')]}
+    check('launch_sites: an invocation only, a handle by its last binding; the controls',
+          [[(c.count('\n', 0, o) + 1, n) for o, n in launch_sites(c)] for c in cases],
+          list(cases.values()))
+    # the mutant: a `for` loop's target anywhere on its line (the name after `in` a binding)
+    target = sweep_graph.FOR_TARGET
+    try:
+        sweep_graph.FOR_TARGET = r'(?m)^[ \t]*for[ \t]+(?:[^\n]*?[^\w.])?(?P<h>{n})\b'
+        mutant = [[(c.count('\n', 0, o) + 1, n) for o, n in launch_sites(c)]
+                  for c in list(cases)[-2:]]
+    finally:
+        sweep_graph.FOR_TARGET = target
+    check('launch_sites: the mutant reading a for line\'s every name as its target: the handle '
+          'after `in` launches no kernel', mutant, [[], []])
     sig = ('def f[T: AnyType, //, n: Int = 4](mut self, x: T, *args: Int, ref [o] y: Int, '
            'owned z: Int) -> Int:\n')
     body = ('    var a, b = g(1), 2\n    comptime C = 3\n    for i, j in zip(p, q):\n'
@@ -163,13 +199,16 @@ def part_graph(env: dict) -> dict:
     ufns = {(kl + 'kern.mojo', 'k_' + w) for w in ('one', 'two', 'three', 'four', 'five')}
     g = Graph(pathlib.Path('/nonexistent'), files=tree)
     # (a launch reached only through a call two or more overloads bind is marked `?`: the call
-    # may be of the other one, a may-edge, `Graph.walk`)
+    # may be of the other one, a may-edge, `Graph.walk`; and so is each after `t1`'s
+    # `DeviceContext()`, imported from `gpu.host`, no pinned module: a call of unknown completion,
+    # `sweep_complete.completion`; the cycle's launch after `pong(n - 1)` too, a recursion not
+    # shown to return)
     check('reached: one deep, two deep, a cycle; two overloads that bind the call, each, `?`; not '
           'its own', reached(g, 'max/kernels/test/gpu/a/t1.mojo', ufns),
           [f'k_four@{kl}kern.mojo?<{kl}wrap.mojo:over:20',
-           f'k_one@{kl}kern.mojo<{kl}wrap.mojo:run_one:4',
-           f'k_three@{kl}kern.mojo<{kl}wrap.mojo:ping:12',
-           f'k_two@{kl}kern.mojo<{kl}wrap.mojo:run_two:7>{kl}deep.mojo'])
+           f'k_one@{kl}kern.mojo?<{kl}wrap.mojo:run_one:4',
+           f'k_three@{kl}kern.mojo?<{kl}wrap.mojo:ping:12',
+           f'k_two@{kl}kern.mojo?<{kl}wrap.mojo:run_two:7>{kl}deep.mojo'])
     check('reached: a module beside the test', reached(g, 'max/kernels/test/gpu/a/t2.mojo', ufns),
           [f'k_one@{kl}kern.mojo<max/kernels/test/gpu/a/helper.mojo:go:3>{kl}wrap.mojo'])
     check('graph: unresolved calls by kind; the calls followed to two or more overloads',
@@ -229,7 +268,8 @@ def part_graph(env: dict) -> dict:
     # the controls: an alias in the nested function holding the launch (t10), one in the
     # enclosing function of the nested function holding the launch (t11), and both in a function
     # whose signature's last line is at its `def`'s indent, its nested functions in its body
-    # (t13, as in test_wmma.mojo)
+    # (t13, as in test_wmma.mojo; its `helper2(1)` after `helper`'s launch on a `ctx` of no
+    # pinned type, a call of unknown completion: a may-edge, `?`)
     tree[kl + 'wrap4.mojo'] = (
         'from linalg.kern import k_one, k_two, k_three, k_four, k_five\n\n'
         'comptime KF = k_four\n\ndef other():\n    comptime KF = k_five\n    pass\n\n'
@@ -256,7 +296,7 @@ def part_graph(env: dict) -> dict:
                            for t in ('t9', 't10', 't11', 't12', 't13')],
           [[f'{k}@{kl}kern.mojo<{kl}wrap4.mojo:{f}:{n}'] for k, f, n in
            zip(('k_one', 'k_two', 'k_three', 'k_four'), fours, (9, 16, 23, 29))]
-          + [[f'k_one@{kl}kern.mojo<-', f'k_two@{kl}kern.mojo<-']])
+          + [[f'k_one@{kl}kern.mojo<-', f'k_two@{kl}kern.mojo?<-']])
     check('file_defs: a signature\'s last line at its def\'s indent',
           file_defs(tree['max/kernels/test/gpu/b/t13.mojo']),
           [('run_outer', 2, 4, 14), ('main', 14, 14, 17)])
@@ -264,7 +304,9 @@ def part_graph(env: dict) -> dict:
     # the node `<function>/<name>`: a launch of it by name, through a local alias, and from a
     # function nested one deeper (the kernel nested in that one); the controls, a parameter of
     # that name, two nested functions of one name, and a parameter of the name of a function
-    # nested one deeper than the launch's scope, are not followed
+    # nested one deeper than the launch's scope, are not followed (each call of `main` after
+    # `by_name(1)`, whose launch is on a `ctx` of no pinned type, of unknown completion, is a
+    # may-edge: `?`)
     w5 = kl + 'wrap5.mojo'
     tree[w5] = (
         'def by_name(ctx: DeviceContext):\n    def k_nest():\n        pass\n'
@@ -292,9 +334,9 @@ def part_graph(env: dict) -> dict:
            g.out((w5, 'deeper/mid')), reached(g, 'max/kernels/test/gpu/b/t20.mojo', nfns)),
           (['/k_nest', '/k_nest2', '/mid/k_deep', None, None, None], ({(w5, 'deeper/mid')}, set()),
            (set(), {(w5, 'deeper/mid/k_deep')}),
-           sorted(f'{k}@{w5}<{w5}:{f}' for k, f in
-                  (('k_deep', 'deeper:12'), ('k_nest', 'by_name:1'),
-                   ('k_nest2', 'by_alias:6')))))
+           sorted(f'{k}@{w5}{q}<{w5}:{f}' for k, q, f in
+                  (('k_deep', '?', 'deeper:12'), ('k_nest', '', 'by_name:1'),
+                   ('k_nest2', '?', 'by_alias:6')))))
     # a nested function's body is its own node's, reached only through a call or a launch of it:
     # the launch in `mid` of `deeper` with no call of `mid` is not reached (`deeper/mid/k_deep`);
     # the control, a nested function called from its sibling, is (`sibling/a/k_deep`)
@@ -342,9 +384,11 @@ def part_graph(env: dict) -> dict:
     # an overload chosen by the call's arguments (`Graph.choose`): by count (u1: `run#0`, k_one),
     # after a parameter list, a trailing comma (u2: `run#1`, k_two), a required keyword-only
     # argument (u3: `run#2`, k_three), a keyword that names one overload's argument only, its
-    # other argument's default (u4: `pick#1`, k_five), a method call `self.go` without its
-    # `self` (u5: `S.go#0`, k_one); two that fit (u6: `pick(1)`), each followed (k_four and
-    # k_five); the controls: none that fits (u7), an unpacked argument (u8), neither followed
+    # other argument's default (u4: `pick#1`, k_five, a may-edge: its argument `f(1, 2)`, a call
+    # the graph does not resolve, of unknown completion, runs first), a method call `self.go`
+    # without its `self` (u5: `S.go#0`, k_one); two that fit (u6: `pick(1)`), each followed
+    # (k_four and k_five); the controls: none that fits (u7), an unpacked argument (u8), neither
+    # followed
     tu = 'max/kernels/test/gpu/b/'
     w7 = kl + 'over.mojo'
     tree[w7] = (
@@ -369,7 +413,7 @@ def part_graph(env: dict) -> dict:
           'keyword-only argument, a keyword, `self.go`; two that fit, each, `?`; not none, not '
           'an unpacked argument', [reached(g, f'{tu}{t}.mojo', ufns) for t in calls7],
           [[f'k_one@{kl}kern.mojo<{w7}:run:3'], [f'k_two@{kl}kern.mojo<{w7}:run:6'],
-           [f'k_three@{kl}kern.mojo<{w7}:run:12'], [f'k_five@{kl}kern.mojo<{w7}:pick:18'],
+           [f'k_three@{kl}kern.mojo<{w7}:run:12'], [f'k_five@{kl}kern.mojo?<{w7}:pick:18'],
            [f'k_one@{kl}kern.mojo<{w7}:S.start:28'],
            [f'k_five@{kl}kern.mojo?<{w7}:pick:18', f'k_four@{kl}kern.mojo?<{w7}:pick:15'], [], []])
     # a keyword that `**kwargs` absorbs binds no named argument: `f(x=v)` of `def f(x, /,
@@ -415,9 +459,9 @@ def part_graph(env: dict) -> dict:
         '    scale: Float32,\n    ctx: C,\n    n: Optional[Int] = None,\n'
         '    valid_length: Optional[T] = None,\n) raises:\n    dispatch(ctx)\n\n'
         'def dispatch(ctx: C):\n    ctx.enqueue_function[k_three, k_three]()\n')
-    att = {'u16': 'attend[sink=True](o, q, k, v, Mask(), scale, ctx, n)',
-           'u17': 'attend(o, q, k, v, Mask(), lens, scale, ctx, q_max=4)',
-           'u18': 'attend(o, q, k, v, Mask(), scale, ctx, n, valid_length=lens)'}
+    att = {'u16': 'attend[sink=True](o, q, k, v, mask, scale, ctx, n)',
+           'u17': 'attend(o, q, k, v, mask, lens, scale, ctx, q_max=4)',
+           'u18': 'attend(o, q, k, v, mask, scale, ctx, n, valid_length=lens)'}
     for t, c in att.items():
         tree[f'{tu}{t}.mojo'] = f'from linalg.attend import attend\n\ndef main():\n    {c}\n'
     g = Graph(pathlib.Path('/nonexistent'), files=tree)
@@ -506,7 +550,7 @@ def part_graph(env: dict) -> dict:
           'dedented closing bracket in a nested function; the control',
           [reached(g, f'max/kernels/test/gpu/b/{t}.mojo', ufns)
            for t in ('t14', 't15', 't16', 't17')],
-          [[], [], [f'k_three@{kl}kern.mojo<{kl}wrap5.mojo:dedent:16'],
+          [[], [], [f'k_three@{kl}kern.mojo?<{kl}wrap5.mojo:dedent:16'],
            [f'k_one@{kl}kern.mojo<{kl}wrap5.mojo:enclosing_other:26']])
     # one reading of a launched name for the call graph and order's launches by name
     # (`launch_target`), in a test file: an outer alias K of k_one and a nested function binding K
@@ -537,8 +581,9 @@ def part_graph(env: dict) -> dict:
     # a binding in a type's body is a member, read only through its type (`launch_target`,
     # `file_types`), by the call graph and order alike: a free function's launch of the imported
     # `kernel` after a struct (t23) or a trait (t24) with a member `kernel` of k_member; the
-    # controls (each test's entry its `main`, which calls the method where the launch is in one):
-    # a module-level alias K of k_member above a struct with a member K of k_other
+    # controls (each test's entry its `main`, which calls the method where the launch is in one
+    # on its parameter `o`, not on `Other()`, a constructor of unknown completion that would run
+    # before the method's call): a module-level alias K of k_member above a struct with a member K of k_other
     # (t25: k_member), `Self.kernel` in the struct's method (t26: the member's k_member),
     # `Other.kernel` in a free function (t27: k_member); a bare `kernel` in the struct's method
     # (t28: not followed, neither the member nor the import)
@@ -547,7 +592,7 @@ def part_graph(env: dict) -> dict:
     mfns = {(km, n) for n in ('kernel', 'k_member', 'k_other')}
     other = ('{k} Other:\n    comptime {m} = {v}\n\n'
              '    def run(self, ctx: DeviceContext):\n        {b}\n\n'
-             'def main(ctx: DeviceContext):\n    {f}\n')
+             'def main(ctx: DeviceContext, o: Other):\n    {f}\n')
     launch = 'ctx.enqueue_function[{0}, {0}]()'.format
     typed = {'t23': other.format(k='struct', m='kernel', v='k_member', b='pass',
                                  f=launch('kernel')),
@@ -555,11 +600,11 @@ def part_graph(env: dict) -> dict:
              't25': 'comptime K = k_member\n\n' + other.format(
                  k='struct', m='K', v='k_other', b='pass', f=launch('K')),
              't26': other.format(k='struct', m='kernel', v='k_member', b=launch('Self.kernel'),
-                                 f='Other.run(Other(), ctx)'),
+                                 f='Other.run(o, ctx)'),
              't27': other.format(k='struct', m='kernel', v='k_member', b='pass',
                                  f=launch('Other.kernel')),
              't28': other.format(k='struct', m='kernel', v='k_member', b=launch('kernel'),
-                                 f='Other.run(Other(), ctx)')}
+                                 f='Other.run(o, ctx)')}
     for t, body in typed.items():
         tree[f'{tb}{t}.mojo'] = 'from linalg.members import kernel, k_member, k_other\n\n' + body
     g = Graph(pathlib.Path('/nonexistent'), files=tree)
@@ -608,7 +653,9 @@ def part_graph(env: dict) -> dict:
     # `run`s, methods of `A` (line 2) and of `B` (line 6); t1 reaches `B.run` through a wrapper,
     # t2 both (an entry each), t3 `A.run` through a call two overloads bind (`?`); the controls:
     # no lines given (no `:<line>`); lines the universe lists that are not `A.run`'s: `:-` for
-    # it (a function of the name that is no universe definition, never one of the universe's)
+    # it (a function of the name that is no universe definition, never one of the universe's);
+    # `go_both`'s second launch, after its first on a `ctx` of no pinned type (a call of unknown
+    # completion), through a may-edge (`?`)
     gm = {km: 'struct A:\n    fn run(x: Int):\n        pass\n\nstruct B:\n    fn run(x: Int):\n'
               '        pass\n',
           kw: ('from linalg.m import A, B\n\ndef go_b(ctx: DeviceContext):\n'
@@ -625,10 +672,11 @@ def part_graph(env: dict) -> dict:
           'the controls: no lines, another line',
           [[reached(gl, f'{tg}{t}.mojo', {(km, 'run')}, ls) for t in ('t1', 't2', 't3')]
            for ls in ({(km, 'run'): {2, 6}}, None, {(km, 'run'): {6, 9}})],
-          [[[f'run@{km}:6<{kw}:go_b:3'], [f'run@{km}:2<{kw}:go_both:6', f'run@{km}:6<{kw}:go_both:6'],
+          [[[f'run@{km}:6<{kw}:go_b:3'], [f'run@{km}:2<{kw}:go_both:6', f'run@{km}:6?<{kw}:go_both:6'],
             [f'run@{km}:2?<{kw}:over:10']],
-           [[f'run@{km}<{kw}:go_b:3'], [f'run@{km}<{kw}:go_both:6'], [f'run@{km}?<{kw}:over:10']],
-           [[f'run@{km}:6<{kw}:go_b:3'], [f'run@{km}:-<{kw}:go_both:6', f'run@{km}:6<{kw}:go_both:6'],
+           [[f'run@{km}<{kw}:go_b:3'], [f'run@{km}<{kw}:go_both:6', f'run@{km}?<{kw}:go_both:6'],
+            [f'run@{km}?<{kw}:over:10']],
+           [[f'run@{km}:6<{kw}:go_b:3'], [f'run@{km}:-<{kw}:go_both:6', f'run@{km}:6?<{kw}:go_both:6'],
             [f'run@{km}:-?<{kw}:over:10']]])
     # the imports' one path against the reaches (`kept_path`): a test with an unused `import a`
     # that calls a wrapper launching `b.run`, both modules defining `run`, is credited to
@@ -656,7 +704,8 @@ def part_graph(env: dict) -> dict:
     # the file's own kernels (order.tsv's `own`, `Graph.own_launches`: each with its definition's
     # line and offset): o1.mojo launches its own `gate` and, through go, the library's (`reached`
     # lists that one only); o2.mojo launches its struct's `S.gate`; the controls: o3.mojo
-    # defines a `gate` it does not launch, and o4.mojo launches the library's only
+    # defines a `gate` it does not launch, and o4.mojo launches the library's only (o1's `go(1)`
+    # after its launch on a `ctx` it binds to no pinned type, of unknown completion: `?`)
     kg, kgw, oi = kl + 'g.mojo', kl + 'gw.mojo', 'from linalg.gw import go\n\n'
     go = 'def main():\n    go(1)\n'
     go_own = 'def main():\n    ctx.enqueue_function[gate, gate]()\n    go(1)\n'
@@ -673,7 +722,7 @@ def part_graph(env: dict) -> dict:
           'the controls: one defined only, the library\'s only',
           [(go_g.own_launches(f'{tg}o{i}.mojo'), reached(go_g, f'{tg}o{i}.mojo', {(kg, 'gate')}))
            for i in range(1, 5)],
-          [(['gate:3:26'], [f'gate@{kg}<{kgw}:go:3']), (['gate:4:40'], []),
+          [(['gate:3:26'], [f'gate@{kg}?<{kgw}:go:3']), (['gate:4:40'], []),
            ([], [f'gate@{kg}<{kgw}:go:3']), ([], [f'gate@{kg}<{kgw}:go:3'])])
     # order.tsv's format line (`order_line`, `order_refused`) read back with the universe.tsv at
     # its commit and the running code's producer revision; refused, each saying what to run: no

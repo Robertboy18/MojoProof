@@ -14,9 +14,9 @@ undefined, and adding them faults), zero address choices and the zero oracle, by
   from `sig.start` end with every thread returned, and their trace is the reversed trace of the
   grid's evaluator (`Grid.run`) on the same start, as core events, with 6 accesses per thread
   (three reads of its `byval` copies, the two frozen loads, the store);
-* the core's `racy` at `sig` (`GPUProof.racy sig`) agrees with MojoProof's race check by phases
+* the core's `racy` at `sig` (`MojoProof.Core.racy sig`) agrees with MojoProof's race check by phases
   (`fast`, MojoProof/Sem/Race.lean) on the final trace (no race), and the core's `kept` at `sig`
-  (`GPUProof.kept sig`) keeps every frozen read of it;
+  (`MojoProof.Core.kept sig`) keeps every frozen read of it;
 * a mutant of the final trace, with a write by thread 3 to the bytes of thread 0's store in front,
   races for `fast`, and the core's `racy` at `sig` refuses it too.
 
@@ -84,9 +84,9 @@ def check (L : Launch) : Except Fault Bool := do
     | none => g.mem.trace
   return s.1.threads.size == 4 && s.1.threads.all (· matches .done) &&
     tr == (g.mem.trace.map (Event.toCore L)).reverse && tr.length == 24 &&
-    GPUProof.racy sig tr == fast s.1.mem.trace && !fast s.1.mem.trace &&
-    GPUProof.kept sig tr &&
-    store.isSome && fast mutant && GPUProof.racy sig (mutant.map (Event.toCore L)).reverse
+    MojoProof.Core.racy sig tr == fast s.1.mem.trace && !fast s.1.mem.trace &&
+    MojoProof.Core.kept sig tr &&
+    store.isSome && fast mutant && MojoProof.Core.racy sig (mutant.map (Event.toCore L)).reverse
 
 #guard (check (launch2 2 1 2 1)).toOption == some true
 #guard (check (launch2 1 1 4 1)).toOption == some true
@@ -102,7 +102,7 @@ trace in which thread `j` of launch `L` updates the `len` bytes at offset `off` 
 operation `op` after thread `i` does, with no barrier between them. -/
 def rmwRacy (L : Launch) (i j : Nat) (op : RmwOp) (off : Int) (len : Nat) : Bool × Bool :=
   let tr := rmwPair L j op off len ++ rmwPair L i op off len
-  (fast tr, GPUProof.racy sig (tr.map (Event.toCore L)).reverse)
+  (fast tr, MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse)
 
 #guard rmwRacy (launch2 2 1 2 1) 0 1 .xchg 0 4 == (true, true)
 #guard rmwRacy (launch2 2 1 2 1) 0 1 .add 0 4 == (false, false)

@@ -344,8 +344,9 @@ def progress_svg(site, fig_id: str) -> str:
                    f'stroke-width="1.5"/></g>')
     # the shared day axis
     base = b_top + b_h
+    stride, last = max(1, -(-len(days) // 10)), len(days) - 1   # at most about ten labels, the last day always
     for i, d in enumerate(days):
-        if i % max(1, len(days) // 11) == 0 or i == len(days) - 1:
+        if i == last or (i % stride == 0 and last - i >= stride):
             out.append(f'<text class="tick" x="{left + i * step}" y="{base + 18}" text-anchor="middle" '
                        f'fill="{MUTED}" font-size="11">'
                        f'{d.strftime("%b")} {d.day}</text>')
@@ -356,7 +357,7 @@ def progress_svg(site, fig_id: str) -> str:
                f'<line class="tline lib" x1="{left + 160}" x2="{left + 182}" y1="{ly}" y2="{ly}" stroke="{MOJO}" '
                f'stroke-width="2.2" stroke-dasharray="5 3"/>'
                f'<text class="legend" x="{left + 188}" y="{ly + 4}" fill="{MUTED}" font-size="12">'
-               'in the library (GPUProof/, MojoProof/)</text>')
+               'in the library (MojoProof/)</text>')
     H = ly + 12
     return (f'<svg class="fig progress" viewBox="0 0 {W} {H}" role="img" aria-labelledby="{fig_id}-title">'
             f'<title id="{fig_id}-title">Progress over time</title>' + ''.join(out) + '</svg>')
@@ -403,7 +404,7 @@ def coverage_page(site) -> str:
                        for a in areas)
     return f'''<p class="crumbs"><a href="../index.html">Roadmap</a> / <a href="index.html">Kernels</a></p>
 <h1>How much of Modular's GPU code is proved</h1>
-<p class="lede">Of the {s["n"]} GPU kernel functions that Modular's open-source code launches, {s["proved"]}
+<p class="lede">Of the {s["n"]} GPU kernel functions that Modular's open-source code launches by name, {s["proved"]}
 {"has" if s["proved"] == 1 else "have"} a proved specialization today, {s["roadmap"]} more are on the roadmap, and
 {s["none"]} are not started.</p>
 <p>A proved specialization is a kernel theorem (<code>Kernel.Sound</code>) about one compiled program of the

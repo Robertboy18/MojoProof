@@ -14,20 +14,20 @@ The data are a state type `γ`, a projection `π : γ → Grid`, relations `rc` 
 - `proj`: `rc x x'` gives `Grid.Step L c (π x) (π x')`;
 - `lift`: `Grid.Step L c (π x) g'` gives `x'` with `rc x x'` and `π x' = g'`;
 - `hF`, `hT`, `hK`: if `π x` faults, its trace is `racy`, or the core's `kept` at `sig` of its
-  trace's core events (`GPUProof.kept sig (((π x).mem.trace.map (Event.toCore L)).reverse)`) is
+  trace's core events (`MojoProof.Core.kept sig (((π x).mem.trace.map (Event.toCore L)).reverse)`) is
   false, then `Bad x`;
-- `hfin`: if `GPUProof.Done sig (π x, L, c)` (every thread of the launch has returned), `π x` has no
+- `hfin`: if `MojoProof.Core.Done sig (π x, L, c)` (every thread of the launch has returned), `π x` has no
   `Grid.Step`;
-- `hD`: `e x x'` and `GPUProof.Done sig (π x, L, c)` give `GPUProof.Done sig (π x', L, c)`;
+- `hD`: `e x x'` and `MojoProof.Core.Done sig (π x, L, c)` give `MojoProof.Core.Done sig (π x', L, c)`;
 - `hO`: `e x x'` gives `obs (π x).mem = obs (π x').mem`;
-- `run : Path rc n x₀ z`, `hz : GPUProof.Done sig (π z, L, c)`, `hb : ¬ Bad z`, `hy : obs (π z).mem = some y`, `hR : R y`.
+- `run : Path rc n x₀ z`, `hz : MojoProof.Core.Done sig (π z, L, c)`, `hb : ¬ Bad z`, `hy : obs (π z).mem = some y`, `hR : R y`.
 
 Conclusion: `Grid.Sound L c (π x₀) obs R`, all seven fields (`safe`, `raceFree`, `kept`, `progress`,
 `terminates`, `determinate`, `post`).
 
 ## Proof
 
-The one-run argument is `GPUProof.Clean.of_lift`'s (`GPUProof/Sound.lean`, docs/proofs/theorem0.md),
+The one-run argument is `MojoProof.Core.Clean.of_lift`'s (`MojoProof/Core/Sound.lean`, docs/proofs/theorem0.md),
 for every machine; this theorem is its case at `sig` along `x ↦ (π x, L, c)`, with the observation
 `fun s => obs s.1.mem` of the grid's whole memory. A step at `sig` from `(g, L, c)` is a grid step
 with `(L, c)` kept (`sig_step_iff`), so `proj`, `lift` and `hfin` give the core's projection, lift
@@ -57,12 +57,12 @@ reachable done grid observes `obs (π z).mem = some y`, and `R y`.
 
 ## Dependencies
 
-- `Confluent`, `Path`, `Confluent.one_run` (`GPUProof/OneRun.lean`); `GPUProof.Clean.of_lift`
-  (`GPUProof/Sound.lean`);
+- `Confluent`, `Path`, `Confluent.one_run` (`MojoProof/Core/OneRun.lean`); `MojoProof.Core.Clean.of_lift`
+  (`MojoProof/Core/Sound.lean`);
 - `Grid.Step`, `Grid.faults_iff`, `Grid.Sound`, `racy` (`MojoProof/Sem/Grid.lean`,
   `MojoProof/Sem/Spec.lean`); `sig_step_iff`, `sig_reach_iff` and `Grid.Sound.of_clean`
-  (`MojoProof/Sem/Spec.lean`); `GPUProof.Faults` and `GPUProof.Done` (`GPUProof/Run.lean`) and
-  `GPUProof.kept` (`GPUProof/Race.lean`) at `sig`;
+  (`MojoProof/Sem/Spec.lean`); `MojoProof.Core.Faults` and `MojoProof.Core.Done` (`MojoProof/Core/Run.lean`) and
+  `MojoProof.Core.kept` (`MojoProof/Core/Race.lean`) at `sig`;
 - `Relation.ReflTransGen` (Mathlib).
 
 ## Instances in the tree

@@ -159,8 +159,8 @@ theorem Trace.Same.clash {tr tr' : List Event} (h : Trace.Same tr tr') :
 /-- **L12, `kept`.** Traces that are the same both keep the promise of `!invariant.load` (the
 core's `kept` at `sig`, for every launch) or both break it: they have the same accesses. -/
 theorem Trace.Same.kept {L : Launch} {tr tr' : List Event} (h : Trace.Same tr tr') :
-    GPUProof.kept sig (tr.map (Event.toCore L)).reverse =
-      GPUProof.kept sig (tr'.map (Event.toCore L)).reverse := by
+    MojoProof.Core.kept sig (tr.map (Event.toCore L)).reverse =
+      MojoProof.Core.kept sig (tr'.map (Event.toCore L)).reverse := by
   have mem {tr tr' : List Event} (h : (phases tr).1.Perm (phases tr').1) {a : Access}
       (ha : Event.access a ∈ tr) : Event.access a ∈ tr' :=
     have ⟨n, hn⟩ := phases_mem ha
@@ -678,10 +678,10 @@ theorem Grid.Same.step {L : Launch} {c : Nat → Ctx} {g₁ g₂ g₁' : Grid} (
       (h.map (F := (·.fire L c n)) (Grid.fire_retrace L c g₁ · n)).2.2 _ hs
     exact ⟨g₂', ⟨n, .inr h₂⟩, h'⟩
 
-/-- The faults part (`GPUProof.Faults` at `sig`) of `bad_eqv` (T2): for every launch and context
+/-- The faults part (`MojoProof.Core.Faults` at `sig`) of `bad_eqv` (T2): for every launch and context
 map, grids that are the same both fault or both do not. -/
 theorem Grid.Same.faults {L : Launch} {c : Nat → Ctx} {g₁ g₂ : Grid} (h : g₁.Same g₂) :
-    GPUProof.Faults sig (g₁, L, c) ↔ GPUProof.Faults sig (g₂, L, c) := by
+    MojoProof.Core.Faults sig (g₁, L, c) ↔ MojoProof.Core.Faults sig (g₂, L, c) := by
   have ha : ∀ n e, g₁.advance c n = .error e ↔ g₂.advance c n = .error e := fun n =>
     (h.map (F := (·.advance c n)) (Grid.advance_retrace c g₁ · n)).1
   have hf : ∀ n e, g₁.fire L c n = .error e ↔ g₂.fire L c n = .error e := fun n =>

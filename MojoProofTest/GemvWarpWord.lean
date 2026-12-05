@@ -168,8 +168,8 @@ theorem word_sums (w : Lanes) {bA bV : Nat} (h : w.Pre bA bV) :
 gemv_kernel, for every warp `w` under `Lanes.Pre`, width `bits` and input words `I` that hold the
 warp's matrix `w.A` and vector `w.v`): the words `MojoProofTest.GemvLoopBfly.rowWords` at the
 lanes' loop and round oracle numbers (`lo`, `lob`) meet the rule of
-`MojoProof.Tile.bflyDeliver_holds` at `k = 5` (`GPUProof.Spec.matVec` at
-`GPUProof.laneVecGrade (2 ^ 5) 5`), and their row `r` is lane 0's `total` of its sum and its
+`MojoProof.Tile.bflyDeliver_holds` at `k = 5` (`MojoProof.Core.Spec.matVec` at
+`MojoProof.Core.laneVecGrade (2 ^ 5) 5`), and their row `r` is lane 0's `total` of its sum and its
 partners' offers, the word `Lanes.warp` has the warp store. Proof: `stored_holds`, with the
 deliveries `w.acc j (2 ^ (4 - j))` its partners' values after the first `j` rounds by
 `offered_acc`, `partner_sums`, `offered_eq` and `offered_congr`. -/
@@ -177,8 +177,8 @@ theorem warp_holds (w : Lanes) {bA bV : Nat} (h : w.Pre bA bV) (bits : Nat)
     (I : (MojoProof.Tile.matVecEnc FloatTy.float.fmt bits (w.M, w.K)).inp.Words)
     (hA : ∀ i j, I (.inl (i, j)) = TorchLean.Tensor.get2 w.A i j)
     (hv : ∀ j, I (.inr j) = w.v.getScalar j) :
-    (GPUProof.Spec.matVec (GPUProof.laneVecGrade (2 ^ 5) 5 fun n => (n + 2 ^ 5 - 1) / 2 ^ 5)
-        (GPUProof.laneVecGrade_mono _ _ _)).rule.Holds (w.M, w.K)
+    (MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade (2 ^ 5) 5 fun n => (n + 2 ^ 5 - 1) / 2 ^ 5)
+        (MojoProof.Core.laneVecGrade_mono _ _ _)).rule.Holds (w.M, w.K)
         (MojoProof.Tile.matVecEnc FloatTy.float.fmt bits (w.M, w.K)) I
         (rowWords (lo w) (lob w) I) ∧
       rowWords (lo w) (lob w) I w.r = total (w.c w.k) (w.n 0) (w.x 0) (w.acc 0 16) (w.acc 1 8)
@@ -244,8 +244,8 @@ theorem warp_row (w : Lanes) {bA bV : Nat} (h : w.Pre bA bV) (bits : Nat)
     (I : (MojoProof.Tile.matVecEnc FloatTy.float.fmt bits (w.M, w.K)).inp.Words)
     (hA : ∀ i j, I (.inl (i, j)) = TorchLean.Tensor.get2 w.A i j)
     (hv : ∀ j, I (.inr j) = w.v.getScalar j) :
-    (GPUProof.Spec.matVec (GPUProof.laneVecGrade (2 ^ 5) 5 fun n => (n + 2 ^ 5 - 1) / 2 ^ 5)
-        (GPUProof.laneVecGrade_mono _ _ _)).rule.Holds (w.M, w.K)
+    (MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade (2 ^ 5) 5 fun n => (n + 2 ^ 5 - 1) / 2 ^ 5)
+        (MojoProof.Core.laneVecGrade_mono _ _ _)).rule.Holds (w.M, w.K)
         (MojoProof.Tile.matVecEnc FloatTy.float.fmt bits (w.M, w.K)) I
         (rowWords (lo w) (lob w) I) ∧
       ∃ Es, WarpRun w.L w.c w.k w.t w.m Es (w.mem7 32) ∧
@@ -354,7 +354,7 @@ block's `x` size 32 divides and whose warps' rows cover the matrix's rows
 `M`, any `%4` and `K`, caller's memory `m` with no block from `next` on, address choice
 and oracle whose start gives `(g, c)`: if `M`, `K` and `M K` are in range and `m` has
 the writable output buffer and the read-only matrix and vector buffers, which fit, the last two
-holding `A` and `v`, then the start's grid steps (`Grid.Step`) to a done grid (`GPUProof.Done`
+holding `A` and `v`, then the start's grid steps (`Grid.Step`) to a done grid (`MojoProof.Core.Done`
 at `sig`) where, for every row `i < M`, the output word at row `i` loads as a word that is row
 `i`'s `MojoProof.Sem.warpDot true` at the loop oracle numbers of the warp from thread `32 i` up
 to NaNs (`NaNEq`). By `Lanes.grid_done` and `rows_of_loads`. -/
@@ -377,7 +377,7 @@ theorem grid_rows {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
       (rowMajor gemv.prog.layout (.fp .float) 0) A)
     (hV : m.Holds gemv.prog.layout bV (.fp .float) (Val.ofFloat .float)
       (rowMajor gemv.prog.layout (.fp .float) 0) v) :
-    ∃ z, (∃ i, GPUProof.Path (Grid.Step L c) i g z) ∧ GPUProof.Done sig (z, L, c) ∧
+    ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step L c) i g z) ∧ MojoProof.Core.Done sig (z, L, c) ∧
       ∀ i : Fin M, ∃ x, z.mem.load gemv.prog.layout (c (32 * i.val)).who 0 (.fp .float)
           ⟨p0, ((i.val * 4 : Nat) : Int)⟩ (some 4) = .ok (Val.ofFloat .float x) ∧
         NaNEq x (warpDot true (lo (Lanes.ofStart L g c (32 * i.val) M K p0 A v i) i)
@@ -408,7 +408,7 @@ example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
       (rowMajor gemv.prog.layout (.fp .float) 0) A)
     (hV : m.Holds gemv.prog.layout bV (.fp .float) (Val.ofFloat .float)
       (rowMajor gemv.prog.layout (.fp .float) 0) v) :
-    ∃ z, (∃ i, GPUProof.Path (Grid.Step L c) i g z) ∧ GPUProof.Done sig (z, L, c) ∧
+    ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step L c) i g z) ∧ MojoProof.Core.Done sig (z, L, c) ∧
       ∀ i : Fin M, ∃ x, z.mem.load gemv.prog.layout (c (32 * i.val)).who 0 (.fp .float)
           ⟨p0, ((i.val * 4 : Nat) : Int)⟩ (some 4) = .ok (Val.ofFloat .float x) ∧
         NaNEq x (warpDot true (lo (Lanes.ofStart L g c (32 * i.val) M K p0 A v i) i)
@@ -432,8 +432,8 @@ example {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
     (hs : Grid.start gemv.prog gemv.fn_0 (launch2 1 1 64 1) [.ptr ⟨3, 0⟩, .ptr ⟨1, 0⟩,
       .ptr ⟨2, 0⟩, .bits 32 (BitVec.ofNat 32 2), x4, .bits 32 (BitVec.ofNat 32 4)] n3 ch oracle =
         .ok (g, c)) :
-    ∃ z, (∃ i, GPUProof.Path (Grid.Step (launch2 1 1 64 1) c) i g z) ∧
-      GPUProof.Done sig (z, launch2 1 1 64 1, c) ∧
+    ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step (launch2 1 1 64 1) c) i g z) ∧
+      MojoProof.Core.Done sig (z, launch2 1 1 64 1, c) ∧
       ∀ i : Fin 2, ∃ x, z.mem.load gemv.prog.layout (c (32 * i.val)).who 0 (.fp .float)
           ⟨3, ((i.val * 4 : Nat) : Int)⟩ (some 4) = .ok (Val.ofFloat .float x) ∧
         NaNEq x (warpDot true
@@ -453,8 +453,8 @@ example {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
     (hs : Grid.start gemv.prog gemv.fn_0 (launch2 1 1 64 1) [.ptr ⟨3, 0⟩, .ptr ⟨1, 0⟩,
       .ptr ⟨2, 0⟩, .bits 32 (BitVec.ofNat 32 1), x4, .bits 32 (BitVec.ofNat 32 4)]
         GemvThread.m3 ch oracle = .ok (g, c)) :
-    ∃ z, (∃ i, GPUProof.Path (Grid.Step (launch2 1 1 64 1) c) i g z) ∧
-      GPUProof.Done sig (z, launch2 1 1 64 1, c) ∧
+    ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step (launch2 1 1 64 1) c) i g z) ∧
+      MojoProof.Core.Done sig (z, launch2 1 1 64 1, c) ∧
       ∀ i : Fin 1, ∃ x, z.mem.load gemv.prog.layout (c (32 * i.val)).who 0 (.fp .float)
           ⟨3, ((i.val * 4 : Nat) : Int)⟩ (some 4) = .ok (Val.ofFloat .float x) ∧
         NaNEq x (warpDot true (lo (Lanes.ofStart (launch2 1 1 64 1) g c (32 * i.val) 1 4 3

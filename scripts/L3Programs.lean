@@ -22,7 +22,7 @@ soundness of a corpus file's kernel.
 A theorem is about the soundness terms its conclusion is (`soundTerms`): after its binders are
 opened (`∀` and `→`, without unfolding a definition), the conclusion must be an application of
 `MojoProof.Sem.Kernel.Sound` to all its arguments, of `MojoProof.Sem.Kernel.Safe` to all its
-arguments, or of `GPUProof.Kernel.Sound` to all its arguments at the machine `MojoProof.Sem.sig`
+arguments, or of `MojoProof.Core.Kernel.Sound` to all its arguments at the machine `MojoProof.Sem.sig`
 (its program a pair `(prog, fn)`), or a conjunction of conclusions; each such application whose
 program (`prog`) has no bound variable is one, with its function (`fn`). A mention in a premise,
 under a negation, inside another connective or another definition, or of `Kernel.Obs` (an
@@ -122,7 +122,7 @@ observation at a new memory keeps it after `whnfD`, applied to every subterm in 
 so `fun _ => some 0` behind a name is refused). So the statement holds at closed values of its
 binders, the launch has a block and a thread (`L.Valid`), some complete run is observed there and
 its observation meets `Q`. It witnesses the theorems `h` applies (`chain`): `h`'s head theorem,
-then through a **certified conversion** (`conversionOf?`: by its shape, one `GPUProof.Kernel.Sound`
+then through a **certified conversion** (`conversionOf?`: by its shape, one `MojoProof.Core.Kernel.Sound`
 premise and a `Kernel.Sound` conclusion with the same program, function, launch, arguments, memory,
 admission and relation; its premise's observation and its conclusion's corresponding as in
 `MojoProof.Sem.Kernel.Sound.of_sig`, whose statement unifies with the conversion's; and it is
@@ -364,7 +364,7 @@ def isTrueRel (r : Expr) : Meta.MetaM Bool := do
 /-- The parts of soundness term `c`: `MojoProof.Sem.Kernel.Sound` applied to its nine arguments
 (the program the second, the function the third, the relation the ninth),
 `MojoProof.Sem.Kernel.Safe` applied to its eight (the program, the function, and `none`: its
-relation is `True`), or `GPUProof.Kernel.Sound` applied to its nine at machine
+relation is `True`), or `MojoProof.Core.Kernel.Sound` applied to its nine at machine
 `MojoProof.Sem.sig` (the components of its program, the third argument, by `pairParts?`, and the
 ninth); `none` for any other term. -/
 def soundParts? (c : Expr) : Meta.MetaM (Option (Expr × Expr × Option Expr)) := do
@@ -372,7 +372,7 @@ def soundParts? (c : Expr) : Meta.MetaM (Option (Expr × Expr × Option Expr)) :
     return some (c.getArg! 1, c.getArg! 2, some (c.getArg! 8))
   if c.isAppOfArity `MojoProof.Sem.Kernel.Safe 8 then
     return some (c.getArg! 1, c.getArg! 2, none)
-  if c.isAppOfArity `GPUProof.Kernel.Sound 9 && (c.getArg! 0).isConstOf `MojoProof.Sem.sig &&
+  if c.isAppOfArity `MojoProof.Core.Kernel.Sound 9 && (c.getArg! 0).isConstOf `MojoProof.Sem.sig &&
       !(c.getArg! 2).hasLooseBVars then
     if let some (p, f) ← pairParts? (c.getArg! 2) then return some (p, f, some (c.getArg! 8))
   return none
@@ -1131,7 +1131,7 @@ def soundKind (p : Expr) (pj : Option Proj) (o r : Option Expr) :
 
 /-- The soundness terms type `t` concludes: after the binders of `t` (opened without unfolding),
 its conclusion must be a soundness term (`soundParts?`: `MojoProof.Sem.Kernel.Sound`,
-`MojoProof.Sem.Kernel.Safe`, or `GPUProof.Kernel.Sound` at `MojoProof.Sem.sig`), which counts
+`MojoProof.Sem.Kernel.Safe`, or `MojoProof.Core.Kernel.Sound` at `MojoProof.Sem.sig`), which counts
 when its program has no free variable, or a conjunction, whose two sides count; anything else
 concludes nothing. Each term has the kind of its observation and relation (`soundKind`:
 `correct`, `summary`, `safe` or `unclassified`; the launch, the arguments and the observation the
@@ -1247,7 +1247,7 @@ partial def obsApp? (env : Environment) (e : Expr) (fuel : Nat := 4) : Option Ex
 /-- The position of the soundness premise of a **conversion** of type `ty`, or `none` when `ty`
 is no conversion. A conversion, by shape and not by name: after its binders (opened without
 unfolding), its conclusion is `MojoProof.Sem.Kernel.Sound` applied to its nine arguments, and
-exactly one binder's type is a soundness term (`soundParts?`), which is `GPUProof.Kernel.Sound`
+exactly one binder's type is a soundness term (`soundParts?`), which is `MojoProof.Core.Kernel.Sound`
 at `MojoProof.Sem.sig` whose program is the pair of the conclusion's program and function
 (`pairParts?`), whose launch, arguments, memory and relation are the conclusion's (`isDefEq` at
 reducible transparency), and whose admission `adm` is the conclusion's uncurried (the
@@ -1270,7 +1270,7 @@ def conversionArg? (ty : Expr) : Meta.MetaM (Option Nat) :=
       let t := (← instantiateMVars (← Meta.inferType xs[i]!)).consumeMData
       if (← soundParts? t).isNone then continue
       if found.isSome then return none
-      unless t.isAppOfArity `GPUProof.Kernel.Sound 9 &&
+      unless t.isAppOfArity `MojoProof.Core.Kernel.Sound 9 &&
           (t.getArg! 0).isConstOf `MojoProof.Sem.sig do
         return none
       let some (p, f) ← pairParts? (t.getArg! 2) | return none
@@ -2164,7 +2164,7 @@ def vmulFile : String :=
 conversion `conv` (a theorem `conversionArg?` accepts, found by shape) and `{vaddFile}` by
 `vaddFile`. It holds `Outer.p.prog` (imported), `Outer.Inner.p.prog` shadowing it, `Outer.q.prog` a
 mutant with its digest, theorems about them (`outer`, `both` a conjunction, `inner`, `mutant`,
-`premise` a premise only, `negated`, `gpu` in `GPUProof`'s form, `conj_k` a conjunction at two
+`premise` a premise only, `negated`, `gpu` in `MojoProof.Core`'s form, `conj_k` a conjunction at two
 programs and `nospec_k` at the relation `noSpec`), a term elaborator `wform%` that states the
 witness form of a soundness proof, the witnesses in that form (`obs_w`, `have_w`, `have_k_w`,
 `named_w` through `old_w`, `gemv_w` through `conv`, `wrap_w` through the wrapper `wrap`, `proj_w`
@@ -2205,7 +2205,7 @@ def manifestDigest (path : String) : IO String := do
 
 /-- The conversions of `env` (`conversionOf?`), sorted by name: its theorems whose statement's
 conclusion, after its binders, is `MojoProof.Sem.Kernel.Sound` and one of whose binders' types is
-`GPUProof.Kernel.Sound` (read syntactically first), checked by shape, by `of_sig`'s
+`MojoProof.Core.Kernel.Sound` (read syntactically first), checked by shape, by `of_sig`'s
 correspondence and by their proof's use of the premise. -/
 def conversions (env : Environment) : IO (Array Name) := do
   let mut out := #[]
@@ -2215,7 +2215,7 @@ def conversions (env : Environment) : IO (Array Name) := do
     let rec binders : Expr → List Expr
       | .forallE _ d b _ => d :: binders b
       | _ => []
-    unless (binders t.type).any (·.isAppOf `GPUProof.Kernel.Sound) do continue
+    unless (binders t.type).any (·.isAppOf `MojoProof.Core.Kernel.Sound) do continue
     if (← runMeta env (conversionOf? t (t.levelParams.map Level.param))).isSome then
       out := out.push n
   return out.qsort (·.lt ·)

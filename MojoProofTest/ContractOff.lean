@@ -38,7 +38,7 @@ memory, one address choice and one oracle family (docs/proofs/contract-off.md).
 namespace MojoProofTest.ContractOff
 
 open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym
-open GPUProof
+open MojoProof.Core
 open MojoProofTest.ScheduleOwned (obs1)
 
 -- `Array.any` recurses by well-founded recursion, so `rfl` cannot evaluate a step without this.
@@ -116,19 +116,19 @@ theorem outK_bytesIn : outK.1.BytesIn outK.1.Known :=
 /-- A test of one example: in the grid the run of `fmaK.contractOff` reaches, its thread has
 returned, the grid is not bad, and block 1 holds the bytes of `+0`. -/
 theorem doneQ_good :
-    GPUProof.Done sig
+    MojoProof.Core.Done sig
       (doneAt (startAt fmaQ fmaK.contractOff), Launch.one, (startAt fmaQ fmaK.contractOff).2) ∧
-    ¬ GPUProof.Bad sig
+    ¬ MojoProof.Core.Bad sig
       (doneAt (startAt fmaQ fmaK.contractOff), Launch.one, (startAt fmaQ fmaK.contractOff).2) ∧
     obs1 (doneAt (startAt fmaQ fmaK.contractOff)).mem = some (leBytes 4 0) := by
-  have hd : GPUProof.Done sig
+  have hd : MojoProof.Core.Done sig
       (doneAt (startAt fmaQ fmaK.contractOff), Launch.one, (startAt fmaQ fmaK.contractOff).2) :=
     Grid.done_of_all rfl
   refine ⟨hd, fun hb => ?_, rfl⟩
   rw [Grid.Done.bad_iff (by decide) hd,
-    show GPUProof.racy sig ((doneAt (startAt fmaQ fmaK.contractOff)).mem.trace.map
+    show MojoProof.Core.racy sig ((doneAt (startAt fmaQ fmaK.contractOff)).mem.trace.map
       (Event.toCore Launch.one)).reverse = false by decide +kernel,
-    show GPUProof.kept sig ((doneAt (startAt fmaQ fmaK.contractOff)).mem.trace.map
+    show MojoProof.Core.kept sig ((doneAt (startAt fmaQ fmaK.contractOff)).mem.trace.map
       (Event.toCore Launch.one)).reverse = true by decide +kernel] at hb
   simp at hb
 

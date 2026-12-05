@@ -192,12 +192,12 @@ theorem gemv_globals : ∀ g ∈ gemv.prog.module.globals.toList,
 
 /-- **The rows a launch writes**: gemv_kernel, for every valid launch `L` whose block's `x` size
 32 divides and every thread `n`: thread `n`'s row (`row`) is below `L.block .x / 32 * L.grid .x`
-(`gemv_lt`, MojoProofTest/GPUProof/MixedRadix.lean). A warp with row `M` or more takes `%42`'s
+(`gemv_lt`, MojoProofTest/Core/MixedRadix.lean). A warp with row `M` or more takes `%42`'s
 branch to `%43` and `ret` after `%6`'s two `idx` shuffles, storing nothing but its slots. -/
 theorem row_lt {L : Launch} (hL : L.Valid) (hx : 32 ∣ L.block .x) (n : Nat) :
     row (L.env n) < L.block .x / 32 * L.grid .x := by
   simp only [row, Launch.env, coord]
-  exact MojoProofTest.GPUProof.MixedRadix.gemv_lt hx (Nat.mod_lt _ (hL.block_pos .x))
+  exact MojoProofTest.Core.MixedRadix.gemv_lt hx (Nat.mod_lt _ (hL.block_pos .x))
     (Nat.mod_lt _ (hL.grid_pos .x))
 
 /-- **One-dimensional rows**: gemv_kernel, for every valid launch `L` whose blocks and grid are
@@ -1688,7 +1688,7 @@ example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
 /-- **The grid from its start to a done grid**: gemv_kernel, for every valid launch under
 `grid_run`'s premises (one-dimensional, the block's `x` size a multiple of 32, the buffers on a
 caller's memory with no block from `next` on): the start's grid steps (`Grid.Step`) to a done
-grid (`GPUProof.Done` at `sig`) whose memory has each warp's row word, for the warps whose row
+grid (`MojoProof.Core.Done` at `sig`) whose memory has each warp's row word, for the warps whose row
 `r : Fin M` is below `M`, as its lane 0's `word 0` (`grid_run`, then `CanonRun.start_done`). -/
 theorem grid_done {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
@@ -1708,7 +1708,7 @@ theorem grid_done {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
       (rowMajor gemv.prog.layout (.fp .float) 0) A)
     (hV : m.Holds gemv.prog.layout bV (.fp .float) (Val.ofFloat .float)
       (rowMajor gemv.prog.layout (.fp .float) 0) v) :
-    ∃ z, (∃ i, GPUProof.Path (Grid.Step L c) i g z) ∧ GPUProof.Done sig (z, L, c) ∧
+    ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step L c) i g z) ∧ MojoProof.Core.Done sig (z, L, c) ∧
       ∀ k ∈ warps L g.threads.size, ∀ r : Fin M, r.val = row (L.env k) →
         z.mem.load gemv.prog.layout (c k).who 0 (.fp .float) ⟨p0, ((r.val * 4 : Nat) : Int)⟩
           (some 4) = .ok (Val.ofFloat .float ((ofStart L g c k M K p0 A v r).word 0)) := by
@@ -1737,7 +1737,7 @@ example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
       (rowMajor gemv.prog.layout (.fp .float) 0) A)
     (hV : m.Holds gemv.prog.layout bV (.fp .float) (Val.ofFloat .float)
       (rowMajor gemv.prog.layout (.fp .float) 0) v) :
-    ∃ z, (∃ i, GPUProof.Path (Grid.Step L c) i g z) ∧ GPUProof.Done sig (z, L, c) ∧
+    ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step L c) i g z) ∧ MojoProof.Core.Done sig (z, L, c) ∧
       ∀ k ∈ warps L g.threads.size, ∀ r : Fin M, r.val = row (L.env k) →
         z.mem.load gemv.prog.layout (c k).who 0 (.fp .float) ⟨p0, ((r.val * 4 : Nat) : Int)⟩
           (some 4) = .ok (Val.ofFloat .float ((ofStart L g c k M K p0 A v r).word 0)) :=
@@ -1816,8 +1816,8 @@ theorem w0_done {ch : Nat → Nat} {oracle : Nat → Nat → Nat}
     (hs : Grid.start gemv.prog gemv.fn_0 (launch2 1 1 32 1) [.ptr ⟨3, 0⟩, .ptr ⟨1, 0⟩,
       .ptr ⟨2, 0⟩, .bits 32 (BitVec.ofNat 32 1), x4, .bits 32 (BitVec.ofNat 32 4)] m3 ch oracle =
         .ok (g, c)) :
-    ∃ z, (∃ i, GPUProof.Path (Grid.Step (launch2 1 1 32 1) c) i g z) ∧
-      GPUProof.Done sig (z, launch2 1 1 32 1, c) ∧
+    ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step (launch2 1 1 32 1) c) i g z) ∧
+      MojoProof.Core.Done sig (z, launch2 1 1 32 1, c) ∧
       z.mem.load gemv.prog.layout (c 0).who 0 (.fp .float) ⟨3, 0⟩ (some 4) =
         .ok (Val.ofFloat .float ((ofStart (launch2 1 1 32 1) g c 0 1 4 3 A3 v3 0).word 0)) := by
   obtain ⟨z, hp, hd, hl⟩ := grid_done hs rfl (launch2_valid (by decide)) (by decide) rfl rfl rfl
@@ -1833,8 +1833,8 @@ example {ch : Nat → Nat} (_hch : ∀ q, ch q < 2 ^ 60) {oracle : Nat → Nat �
     (hs : Grid.start gemv.prog gemv.fn_0 (launch2 1 1 32 1) [.ptr ⟨3, 0⟩, .ptr ⟨1, 0⟩,
       .ptr ⟨2, 0⟩, .bits 32 (BitVec.ofNat 32 1), x4, .bits 32 (BitVec.ofNat 32 4)] m3 ch oracle =
         .ok (g, c)) :
-    ∃ z, (∃ i, GPUProof.Path (Grid.Step (launch2 1 1 32 1) c) i g z) ∧
-      GPUProof.Done sig (z, launch2 1 1 32 1, c) ∧
+    ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step (launch2 1 1 32 1) c) i g z) ∧
+      MojoProof.Core.Done sig (z, launch2 1 1 32 1, c) ∧
       z.mem.load gemv.prog.layout (c 0).who 0 (.fp .float) ⟨3, 0⟩ (some 4) =
         .ok (Val.ofFloat .float ((ofStart (launch2 1 1 32 1) g c 0 1 4 3 A3 v3 0).word 0)) :=
   w0_done hs
@@ -2040,8 +2040,8 @@ theorem w64_done {ch : Nat → Nat} {oracle : Nat → Nat → Nat}
     (hs : Grid.start gemv.prog gemv.fn_0 (launch2 1 1 64 1) [.ptr ⟨3, 0⟩, .ptr ⟨1, 0⟩,
       .ptr ⟨2, 0⟩, .bits 32 (BitVec.ofNat 32 2), x4, .bits 32 (BitVec.ofNat 32 4)] n3 ch oracle =
         .ok (g, c)) :
-    ∃ z, (∃ i, GPUProof.Path (Grid.Step (launch2 1 1 64 1) c) i g z) ∧
-      GPUProof.Done sig (z, launch2 1 1 64 1, c) ∧
+    ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step (launch2 1 1 64 1) c) i g z) ∧
+      MojoProof.Core.Done sig (z, launch2 1 1 64 1, c) ∧
       z.mem.load gemv.prog.layout (c 0).who 0 (.fp .float) ⟨3, 0⟩ (some 4) =
         .ok (Val.ofFloat .float ((ofStart (launch2 1 1 64 1) g c 0 2 4 3 A24 v3 0).word 0)) ∧
       z.mem.load gemv.prog.layout (c 32).who 0 (.fp .float) ⟨3, 4⟩ (some 4) =
@@ -2061,8 +2061,8 @@ example {ch : Nat → Nat} (_hch : ∀ q, ch q < 2 ^ 60) {oracle : Nat → Nat �
     (hs : Grid.start gemv.prog gemv.fn_0 (launch2 1 1 64 1) [.ptr ⟨3, 0⟩, .ptr ⟨1, 0⟩,
       .ptr ⟨2, 0⟩, .bits 32 (BitVec.ofNat 32 2), x4, .bits 32 (BitVec.ofNat 32 4)] n3 ch oracle =
         .ok (g, c)) :
-    ∃ z, (∃ i, GPUProof.Path (Grid.Step (launch2 1 1 64 1) c) i g z) ∧
-      GPUProof.Done sig (z, launch2 1 1 64 1, c) ∧
+    ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step (launch2 1 1 64 1) c) i g z) ∧
+      MojoProof.Core.Done sig (z, launch2 1 1 64 1, c) ∧
       z.mem.load gemv.prog.layout (c 0).who 0 (.fp .float) ⟨3, 0⟩ (some 4) =
         .ok (Val.ofFloat .float ((ofStart (launch2 1 1 64 1) g c 0 2 4 3 A24 v3 0).word 0)) ∧
       z.mem.load gemv.prog.layout (c 32).who 0 (.fp .float) ⟨3, 4⟩ (some 4) =
@@ -2080,8 +2080,8 @@ theorem w64_out_done {ch : Nat → Nat} {oracle : Nat → Nat → Nat}
       .ptr ⟨2, 0⟩, .bits 32 (BitVec.ofNat 32 1), x4, .bits 32 (BitVec.ofNat 32 4)] m3 ch oracle =
         .ok (g, c)) :
     row ((launch2 1 1 64 1).env 32) = 1 ∧
-    ∃ z, (∃ i, GPUProof.Path (Grid.Step (launch2 1 1 64 1) c) i g z) ∧
-      GPUProof.Done sig (z, launch2 1 1 64 1, c) ∧
+    ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step (launch2 1 1 64 1) c) i g z) ∧
+      MojoProof.Core.Done sig (z, launch2 1 1 64 1, c) ∧
       z.mem.load gemv.prog.layout (c 0).who 0 (.fp .float) ⟨3, 0⟩ (some 4) =
         .ok (Val.ofFloat .float ((ofStart (launch2 1 1 64 1) g c 0 1 4 3 A3 v3 0).word 0)) := by
   obtain ⟨z, hp, hd, hl⟩ := grid_done hs rfl (launch2_valid (by decide)) (by decide) rfl rfl rfl
@@ -2099,8 +2099,8 @@ example {ch : Nat → Nat} (_hch : ∀ q, ch q < 2 ^ 60) {oracle : Nat → Nat �
       .ptr ⟨2, 0⟩, .bits 32 (BitVec.ofNat 32 1), x4, .bits 32 (BitVec.ofNat 32 4)] m3 ch oracle =
         .ok (g, c)) :
     row ((launch2 1 1 64 1).env 32) = 1 ∧
-    ∃ z, (∃ i, GPUProof.Path (Grid.Step (launch2 1 1 64 1) c) i g z) ∧
-      GPUProof.Done sig (z, launch2 1 1 64 1, c) ∧
+    ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step (launch2 1 1 64 1) c) i g z) ∧
+      MojoProof.Core.Done sig (z, launch2 1 1 64 1, c) ∧
       z.mem.load gemv.prog.layout (c 0).who 0 (.fp .float) ⟨3, 0⟩ (some 4) =
         .ok (Val.ofFloat .float ((ofStart (launch2 1 1 64 1) g c 0 1 4 3 A3 v3 0).word 0)) :=
   w64_out_done hs

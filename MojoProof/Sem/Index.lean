@@ -1,6 +1,6 @@
 import MojoProof.Sem.Spec
 import MojoProof.Sem.Buffer
-import GPUProof.MixedRadix
+import MojoProof.Core.MixedRadix
 
 /-!
 # The global thread index
@@ -18,8 +18,8 @@ has the informal argument. Proved here:
   (`intBin_add_ofNat`, `intBin_mul_ofNat`): neither `nuw` nor `nsw` makes them poison. So `trunc`
   to `w'` and then `sext` back of the word of `k` with `2 k < 2 ^ w'` is the word of `k`
   (`intCast_trunc_sext`; the vector kernel's `%22`, `%23` with `w' = 32`). The facts of a word of
-  `k` with `2 k < 2 ^ w` are the core's `GPUProof.WordFit` (GPUProof/MixedRadix.lean, through
-  `GPUProof.WordFit.two_mul_lt_iff`): the signed value (`BitVec.toInt_ofNat_of_lt`), `sext`
+  `k` with `2 k < 2 ^ w` are the core's `MojoProof.Core.WordFit` (MojoProof/Core/MixedRadix.lean, through
+  `MojoProof.Core.WordFit.two_mul_lt_iff`): the signed value (`BitVec.toInt_ofNat_of_lt`), `sext`
   (`intCast_sext_ofNat`) and the two overflow tests of `add` (`intBin_add_ofNat`) are its fields
   `toInt`, `signExtend` and `add`. `trunc` and `zext` of a word of `k < 2 ^ w` and `mul` are
   proved here.
@@ -39,7 +39,7 @@ On 2-D launches, with `Launch.index L n d` for `ctaid d * ntid d + tid d` of thr
 - `coord_linear`, `coord_inj`, for every box: a number below the box's volume is its coordinates'
   linear combination, so it is determined by its three coordinates; `coord_onto`: every point of
   the box is the coordinates of its linear combination, which is below the volume (the core's
-  `GPUProof.MixedRadix.lt_prod` at the three digits).
+  `MojoProof.Core.MixedRadix.lt_prod` at the three digits).
 - `Launch.env_inj`, for every launch: a thread below the thread count is determined by its six
   special registers (`ctaid` and `tid` in `x`, `y`, `z`).
 - `Launch.thread_inj`, for every valid launch: threads below the thread count with equal i64 index
@@ -69,15 +69,15 @@ namespace MojoProof.Sem
 open LLVM
 
 /-- The word of `k` has `k` as its signed value when `2 k < 2 ^ w` (its sign bit is clear), for
-every width: the field `toInt` of the core's `GPUProof.WordFit`. -/
+every width: the field `toInt` of the core's `MojoProof.Core.WordFit`. -/
 theorem _root_.BitVec.toInt_ofNat_of_lt {w k : Nat} (hk : 2 * k < 2 ^ w) :
     (BitVec.ofNat w k).toInt = k :=
-  (GPUProof.WordFit.of_lt (GPUProof.WordFit.two_mul_lt_iff.1 hk)).toInt
+  (MojoProof.Core.WordFit.of_lt (MojoProof.Core.WordFit.two_mul_lt_iff.1 hk)).toInt
 
 /-- The natural number `k` with `2 k < 2 ^ w` is in the signed range of `w` bits, for every
-width: `k < 2 ^ (w - 1)` (`GPUProof.WordFit.two_mul_lt_iff`). -/
+width: `k < 2 ^ (w - 1)` (`MojoProof.Core.WordFit.two_mul_lt_iff`). -/
 theorem outS_of_lt {w k : Nat} (hk : 2 * k < 2 ^ w) : outS w k = false := by
-  have hI : (k : Int) < 2 ^ (w - 1) := by exact_mod_cast GPUProof.WordFit.two_mul_lt_iff.1 hk
+  have hI : (k : Int) < 2 ^ (w - 1) := by exact_mod_cast MojoProof.Core.WordFit.two_mul_lt_iff.1 hk
   have hP : (0 : Int) ≤ 2 ^ (w - 1) := by exact_mod_cast Nat.zero_le (2 ^ (w - 1))
   simp only [outS, Bool.not_eq_false', decide_eq_true_eq]
   constructor <;> omega
@@ -93,10 +93,10 @@ theorem intCast_ofNat {op : CastOp} (hop : op = .trunc ∨ op = .zext) {w k : Na
   rcases hop with rfl | rfl <;> simp only [intCast, e] <;> rfl
 
 /-- `sext` to `w'` bits of the word of `k` with `2 k < 2 ^ w` gives the word of `k`, for every
-pair of widths: the sign bit is clear (the field `signExtend` of the core's `GPUProof.WordFit`). -/
+pair of widths: the sign bit is clear (the field `signExtend` of the core's `MojoProof.Core.WordFit`). -/
 theorem intCast_sext_ofNat {w k : Nat} (w' : Nat) (hk : 2 * k < 2 ^ w) :
     intCast .sext w' (.bits w (BitVec.ofNat w k)) = .ok (.bits w' (BitVec.ofNat w' k)) := by
-  simp only [intCast, (GPUProof.WordFit.of_lt (GPUProof.WordFit.two_mul_lt_iff.1 hk)).signExtend w']
+  simp only [intCast, (MojoProof.Core.WordFit.of_lt (MojoProof.Core.WordFit.two_mul_lt_iff.1 hk)).signExtend w']
   rfl
 
 /-- **`trunc`, then `sext` back, is the identity on small words.** For widths `w' ≤ w` and `k`
@@ -111,11 +111,11 @@ theorem intCast_trunc_sext {w w' k : Nat} (hw : w' ≤ w) (hk : 2 * k < 2 ^ w') 
 
 /-- `add` of the words of `a` and `b` with `2 (a + b) < 2 ^ w` is the word of `a + b`, for every
 width and all flags: neither `nuw` nor `nsw` makes it poison (the field `add` of the core's
-`GPUProof.WordFit`: no unsigned and no signed overflow). -/
+`MojoProof.Core.WordFit`: no unsigned and no signed overflow). -/
 theorem intBin_add_ofNat {w a b : Nat} (fl : IntFlags) (h : 2 * (a + b) < 2 ^ w) :
     intBin w .add fl (.bits w (BitVec.ofNat w a)) (.bits w (BitVec.ofNat w b)) =
       .ok (.bits w (BitVec.ofNat w (a + b))) := by
-  obtain ⟨hu, hs, e⟩ := (GPUProof.WordFit.of_lt (GPUProof.WordFit.two_mul_lt_iff.1 h)).add a b rfl
+  obtain ⟨hu, hs, e⟩ := (MojoProof.Core.WordFit.of_lt (MojoProof.Core.WordFit.two_mul_lt_iff.1 h)).add a b rfl
   have h2 : outS w ((BitVec.ofNat w a).toInt + (BitVec.ofNat w b).toInt) = false := by
     simp only [BitVec.saddOverflow, Bool.or_eq_false_iff, decide_eq_false_iff_not] at hs
     simp only [outS, Bool.not_eq_false', decide_eq_true_eq]
@@ -249,7 +249,7 @@ theorem coord_inj {d : Dim → Nat} {a b : Nat} (ha : a < volume d) (hb : b < vo
 
 /-- **Every point of a box is a number's coordinates** (the converse of `coord_linear`). For every
 box `d` and point `p` with `p k < d k` in each dimension: `p x + d x * (p y + d y * p z)` is below
-`volume d` (`GPUProof.MixedRadix.lt_prod`, the digits `p k` with radices `d k`) and has
+`volume d` (`MojoProof.Core.MixedRadix.lt_prod`, the digits `p k` with radices `d k`) and has
 coordinates `p`. -/
 theorem coord_onto {d p : Dim → Nat} (hp : ∀ k, p k < d k) :
     p .x + d .x * (p .y + d .y * p .z) < volume d ∧
@@ -259,12 +259,12 @@ theorem coord_onto {d p : Dim → Nat} (hp : ∀ k, p k < d k) :
   have q : (p .x + d .x * (p .y + d .y * p .z)) / d .x = p .y + d .y * p .z := by
     rw [Nat.add_mul_div_left _ _ hx, Nat.div_eq_of_lt (hp .x), Nat.zero_add]
   refine ⟨?_, fun k => ?_⟩
-  · have := GPUProof.MixedRadix.lt_prod
+  · have := MojoProof.Core.MixedRadix.lt_prod
       (σ := fun v => [p .x, p .y, p .z, d .x, d .y, d .z].getD v 0)
       (x := ⟨[(.var 0, .var 3), (.var 1, .var 4), (.var 2, .var 5)]⟩) fun c hc => by
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
         rcases hc with rfl | rfl | rfl <;> exact hp _
-    simpa [GPUProof.MixedRadix.val, GPUProof.MixedRadix.radixProd, GPUProof.SizeExpr.eval, volume,
+    simpa [MojoProof.Core.MixedRadix.val, MojoProof.Core.MixedRadix.radixProd, MojoProof.Core.SizeExpr.eval, volume,
       Nat.mul_assoc] using this
   · cases k with
     | x => simp only [coord]; rw [Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt (hp .x)]

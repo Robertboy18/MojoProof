@@ -31,18 +31,15 @@ require mathlib from git
 input_dir corpus where
   path := "tests/corpus"
 
-/-- The core: definitions and theorems for every machine, with no front end. Its modules import
-only `GPUProof.*`, `Mathlib.*` and `FloatLib.*` (checked by MojoProofTest/GPUProof/Imports.lean).
--/
-@[default_target]
-lean_lib GPUProof where
-  globs := #[.submodules `GPUProof]
-
-/-- The library: the LLVM AST, parser, printer and quotation, the semantics, the certificate
-checkers and the block checker, and the spec importers from front ends (`MojoProof.Import`). -/
+/-- The library: the core (`MojoProof.Core`: definitions and theorems for every machine, with no
+front end; its modules import only `MojoProof.Core.*`, `Mathlib.*` and `FloatLib.*`, checked by
+MojoProofTest/Core/Imports.lean), the LLVM AST, parser, printer and quotation, the semantics, the
+certificate checkers and the block checker, and the spec importers from front ends
+(`MojoProof.Import`). -/
 @[default_target]
 lean_lib MojoProof where
   globs := #[
+    .submodules `MojoProof.Core,
     .submodules `MojoProof.LLVM,
     .submodules `MojoProof.Sem,
     .submodules `MojoProof.Util,

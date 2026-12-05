@@ -1,4 +1,4 @@
-import GPUProof.Transfer
+import MojoProof.Core.Transfer
 import MojoProof.Sem.Determinism
 
 /-!
@@ -18,7 +18,7 @@ For every program, kernel, launch, arguments, address choice, oracle and discipl
   the memory whose owner admits it, follows the discipline or is to a block its thread owns, and,
   with `!invariant.load`, is to an untiled block that no thread owns. `Trace.Shaped.writes`: in a
   shaped trace (`Trace.Shaped`, as every reachable grid's is, `Grid.start_reach_shaped` in
-  MojoProof/Sem/Bad.lean) an access that writes for the core (`GPUProof.Kind.writes`) has a
+  MojoProof/Sem/Bad.lean) an access that writes for the core (`MojoProof.Core.Kind.writes`) has a
   write at its pointer.
 - `Grid.owned_clean` (conclusion 2's trace part): under `hH`, `hI` and `hX`, no reachable grid has
   a racy trace or breaks the promise of `!invariant.load`. Its trace lemma,
@@ -28,10 +28,10 @@ For every program, kernel, launch, arguments, address choice, oracle and discipl
   race.
 - `Grid.owned_race` (conclusion 2's race part): a reachable grid with a race enabled faults.
 - `Grid.owned_bad`: so a reachable grid that is bad faults; with the converse (every grid),
-  on reachable grids the core's `Bad` at `sig` is the core's `GPUProof.Faults` at `sig`.
+  on reachable grids the core's `Bad` at `sig` is the core's `MojoProof.Core.Faults` at `sig`.
 - `Grid.confluent_owned` (T2′, conclusion 1), on a caller's memory every pointer byte of whose
   blocks names a number below `next` or with a block: the steps between grids reachable from the
-  start's are confluent up to `Grid.Same` with the faults (`GPUProof.Faults` at `sig`)
+  start's are confluent up to `Grid.Same` with the faults (`MojoProof.Core.Faults` at `sig`)
   persistent. It is `Grid.confluent` with `Confluent.transfer` along the identity (two bad sets
   with the same members).
 
@@ -42,7 +42,7 @@ For every program, kernel, launch, arguments, address choice, oracle and discipl
   `racy_kept_of_local` (every launch and trace with the premises of `racy_iff`): under the
   premises of `racy_eq_false_of_local`, with no access with `!invariant.load` to a block that a
   write of the trace touches, the trace is not racy and keeps the promise of `!invariant.load`
-  (the core's `GPUProof.kept` at `sig`). It asks the discipline
+  (the core's `MojoProof.Core.kept` at `sig`). It asks the discipline
   of the done grid's trace only, not of every reachable grid (`hH`, `hI`).
 
 The instance (two threads, each storing to its own `alloca`) and the twin (one thread, an
@@ -53,7 +53,7 @@ MojoProofTest/ScheduleOwned.lean, one kernel each.
 namespace MojoProof.Sem
 
 open MojoProof.LLVM Relation
-open GPUProof
+open MojoProof.Core
 
 /-- **Ownership with thread-local blocks gives race freedom** (the core's `racy` at `sig`, for
 every launch and trace whose accesses are by threads of the launch in their blocks of threads and
@@ -70,8 +70,8 @@ theorem racy_eq_false_of_local {ι : Type} {T : Nat → Option (Tiling ι)} {own
     (hX : ∀ a e, Event.access a ∈ tr → Event.access e ∈ tr → a.ptr.block = e.ptr.block →
       T a.ptr.block ≠ none → own a.who.thread = own e.who.thread →
         a.who.thread = e.who.thread) :
-    GPUProof.racy sig (tr.map (Event.toCore L)).reverse = false := by
-  cases h : GPUProof.racy sig (tr.map (Event.toCore L)).reverse
+    MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = false := by
+  cases h : MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse
   · rfl
   obtain ⟨x, hx, y, hy, hc⟩ := (racy_iff hU hs).1 h
   simp only [clash, Bool.and_eq_true, bne_iff_ne, ne_eq, Bool.or_eq_true, beq_iff_eq] at hc
@@ -122,8 +122,8 @@ theorem racy_kept_of_local {L : Launch} {ι : Type} {T : Nat → Option (Tiling 
         a.who.thread = e.who.thread)
     (hI : ∀ a e, Event.access a ∈ tr → Event.access e ∈ tr → a.invariant = true →
       e.write = true → a.ptr.block ≠ e.ptr.block) :
-    GPUProof.racy sig (tr.map (Event.toCore L)).reverse = false ∧
-      GPUProof.kept sig (tr.map (Event.toCore L)).reverse = true :=
+    MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = false ∧
+      MojoProof.Core.kept sig (tr.map (Event.toCore L)).reverse = true :=
   ⟨racy_eq_false_of_local hU hs hO hL hX,
     kept_of_split (W := fun b => ∃ e, Event.access e ∈ tr ∧ e.write = true ∧ e.ptr.block = b)
       (fun a ha hi ⟨e, he, hw, hb⟩ => hI a e ha he hi hw hb.symm)
@@ -215,8 +215,8 @@ theorem Grid.owned_clean (h : Grid.start prog fn L args m ch oracle = .ok (g₀,
       a.invariant = true → T a.ptr.block = none ∧ ¬ g.mem.Owned n a.ptr.block)
     (hX : ∀ n k, n < g₀.threads.size → k < g₀.threads.size → own n = own k → n = k)
     {g : Grid} (hr : ReflTransGen (Grid.Step L c) g₀ g) :
-    GPUProof.racy sig (g.mem.trace.map (Event.toCore L)).reverse = false ∧
-      GPUProof.kept sig (g.mem.trace.map (Event.toCore L)).reverse = true := by
+    MojoProof.Core.racy sig (g.mem.trace.map (Event.toCore L)).reverse = false ∧
+      MojoProof.Core.kept sig (g.mem.trace.map (Event.toCore L)).reverse = true := by
   have hA := (Grid.owned_reach h hH hI hr).2
   have hf := Grid.start_reach_fits h hr
   have hsh := hf.2
@@ -256,8 +256,8 @@ theorem Grid.owned_race (h : Grid.start prog fn L args m ch oracle = .ok (g₀, 
     (hI : ∀ g, ReflTransGen (Grid.Step L c) g₀ g → ∀ n a, .access a ∈ g.pending c n →
       a.invariant = true → T a.ptr.block = none ∧ ¬ g.mem.Owned n a.ptr.block)
     (hX : ∀ n k, n < g₀.threads.size → k < g₀.threads.size → own n = own k → n = k)
-    {g : Grid} (hr : ReflTransGen (Grid.Step L c) g₀ g) (hE : GPUProof.RaceEnabled sig (g, L, c)) :
-    GPUProof.Faults sig (g, L, c) := by
+    {g : Grid} (hr : ReflTransGen (Grid.Step L c) g₀ g) (hE : MojoProof.Core.RaceEnabled sig (g, L, c)) :
+    MojoProof.Core.Faults sig (g, L, c) := by
   rcases Grid.raceEnabled_iff.1 hE with ⟨n, t, ht, hR⟩ | ⟨-, -, -, hR⟩
   swap
   · exact nomatch (Grid.owned_clean h hH hI hX hr).1.symm.trans hR
@@ -268,7 +268,7 @@ theorem Grid.owned_race (h : Grid.start prog fn L args m ch oracle = .ok (g₀, 
     have hc := (Grid.owned_clean h hH hI hX (hr.tail ⟨n, .inl hA⟩)).1
     obtain ⟨-, _, m', -, rfl, htr, -⟩ := Grid.advance_set hA
     have hp : g.pending c n = t.pending (c n) g.mem := by simp only [Grid.pending, ht]
-    change GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false at hc
+    change MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false at hc
     rw [htr, hp, hR] at hc
     cases hc
 
@@ -280,8 +280,8 @@ theorem Grid.owned_bad (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c
     (hI : ∀ g, ReflTransGen (Grid.Step L c) g₀ g → ∀ n a, .access a ∈ g.pending c n →
       a.invariant = true → T a.ptr.block = none ∧ ¬ g.mem.Owned n a.ptr.block)
     (hX : ∀ n k, n < g₀.threads.size → k < g₀.threads.size → own n = own k → n = k)
-    {g : Grid} (hr : ReflTransGen (Grid.Step L c) g₀ g) (hb : GPUProof.Bad sig (g, L, c)) :
-    GPUProof.Faults sig (g, L, c) := by
+    {g : Grid} (hr : ReflTransGen (Grid.Step L c) g₀ g) (hb : MojoProof.Core.Bad sig (g, L, c)) :
+    MojoProof.Core.Faults sig (g, L, c) := by
   obtain ⟨hR, hK⟩ := Grid.owned_clean h hH hI hX hr
   rcases hb with hf | hb | hb | hb
   · exact hf
@@ -292,7 +292,7 @@ theorem Grid.owned_bad (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c
 /-- **T2′.** For every program, kernel, launch, arguments, address choice and oracle, on a
 caller's memory every pointer byte of whose blocks names a number below `next` or with a block,
 and every discipline `(T, own)` that meets `hH`, `hI` and `hX`: the steps between grids reachable
-from the start's are confluent up to `Grid.Same`, with the faults (`GPUProof.Faults` at `sig`)
+from the start's are confluent up to `Grid.Same`, with the faults (`MojoProof.Core.Faults` at `sig`)
 persistent. -/
 theorem Grid.confluent_owned (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c))
     (hm : m.BytesIn m.Known)
@@ -302,7 +302,7 @@ theorem Grid.confluent_owned (h : Grid.start prog fn L args m ch oracle = .ok (g
       a.invariant = true → T a.ptr.block = none ∧ ¬ g.mem.Owned n a.ptr.block)
     (hX : ∀ n k, n < g₀.threads.size → k < g₀.threads.size → own n = own k → n = k) :
     Confluent (fun x y : {g // ReflTransGen (Grid.Step L c) g₀ g} => Grid.Step L c x.1 y.1)
-      (fun x y => x.1.Same y.1) (fun x => GPUProof.Faults sig (x.1, L, c)) :=
+      (fun x y => x.1.Same y.1) (fun x => MojoProof.Core.Faults sig (x.1, L, c)) :=
   (Grid.confluent h hm).transfer Function.surjective_id (fun _ _ => .rfl) (fun _ _ => .rfl)
     fun x => ⟨Or.inl, Grid.owned_bad h hH hI hX x.2⟩
 
@@ -318,7 +318,7 @@ observation is `y` with `R y`, makes the start's grid sound (`Grid.Sound`). By `
 theorem Grid.owned_sound (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c))
     (hm : m.BytesIn m.Known) {β : Type} {obs : Mem → Option β} {R : β → Prop}
     (hB : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
-    {n : Nat} {z : Grid} (run : Path (Grid.Step L c) n g₀ z) (hz : GPUProof.Done sig (z, L, c))
+    {n : Nat} {z : Grid} (run : Path (Grid.Step L c) n g₀ z) (hz : MojoProof.Core.Done sig (z, L, c))
     {loc : Nat → Nat → Prop}
     (hO : ∀ a, Event.access a ∈ z.mem.trace → (∀ w, ¬ loc a.ptr.block w) → Owned T own a)
     (hL : ∀ a w, Event.access a ∈ z.mem.trace → loc a.ptr.block w → a.who.thread = w)

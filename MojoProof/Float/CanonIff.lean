@@ -621,7 +621,7 @@ theorem eval_add_eq_iff (hfmt : fmt.isIEEE = true) {t t' : ReductionTree ι}
   · rw [h1, h2] at e
     exact not_nanEq_eps_zero hfmt e
   · rw [h1, h2] at e
-    exact not_nanEq_eps_zero hfmt ((GPUProof.UpToNaN.equivalence _).symm e)
+    exact not_nanEq_eps_zero hfmt ((MojoProof.Core.UpToNaN.equivalence _).symm e)
 
 end Sep
 

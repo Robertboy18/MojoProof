@@ -700,7 +700,7 @@ def file_sha(f: pathlib.Path, run: dict) -> str:
 LDD = re.compile(r'\s*(?:(\S+) => )?(\S+)(?: \(0x[0-9a-f]+\))?\s*')
 
 
-def lean_bins(run: dict) -> tuple[str, ...]:
+def lean_bins(run: dict, cwd: pathlib.Path | None = None) -> tuple[str, ...]:
     """The `lean` binary a snapshot's check runs (`run['prefix']`'s `bin/lean`, as `check` runs
     it) and each shared library the dynamic loader maps for it as it starts (`ldd` of the binary:
     the dynamic loader's own list, each library found as the binary's start finds it; the vDSO,
@@ -708,10 +708,19 @@ def lean_bins(run: dict) -> tuple[str, ...]:
     call (`file_sha`): the lines `path<TAB>sha256`, the binary's first, then the libraries' in
     `ldd`'s order. A library `lean` opens later (`dlopen`: a `--load-dynlib` plugin, which the
     check's command passes none of) is not among them. `run['tools']` adds the lines (each
-    distinct one of a run). `Unbuilt` when `ldd` fails, cannot find a library, or gives a line it
-    does not read, or a file cannot be read."""
+    distinct one of a run). `ldd` runs in the directory a check runs in (`cwd`, the project
+    root: `check`'s) with the environment it runs with (this process's), so the loader reads one
+    search path for both; a search path that depends on the directory a process runs in (an
+    entry of `LD_LIBRARY_PATH` that is empty or not absolute) is refused (`Unbuilt`), as is
+    `ldd` failing, not finding a library, or giving a line it does not read, or a file that
+    cannot be read."""
     b = pathlib.Path(run.get('prefix', '')) / 'bin' / 'lean'
-    p = subprocess.run(['timeout', '60', 'ldd', str(b)], capture_output=True, text=True)
+    if (lp := os.environ.get('LD_LIBRARY_PATH')) and \
+            (rel := [x for x in lp.split(':') if not x.startswith('/')]):
+        raise Unbuilt(f'the libraries of {b}: LD_LIBRARY_PATH holds {rel[0]!r}, a path the '
+                      'loader reads from the directory a process runs in: the libraries a check '
+                      'loads would depend on it; not checked')
+    p = subprocess.run(['timeout', '60', 'ldd', str(b)], cwd=cwd, capture_output=True, text=True)
     if p.returncode != 0:
         raise Unbuilt(f'the libraries of {b}: `ldd` exited {p.returncode}: '
                       f'{" ".join((p.stderr + p.stdout).split())[:300]}')
@@ -743,7 +752,7 @@ def checker(root: pathlib.Path, run: dict) -> str:
     if 'checker' not in run:
         if 'prefix' not in run:
             lean_dirs(root, run)
-        run['checker'] = tools_digest(lean_bins(run))
+        run['checker'] = tools_digest(lean_bins(run, root))
     return run['checker']
 
 
@@ -914,12 +923,14 @@ def recorded(root: pathlib.Path, at: pathlib.Path, shas: dict[str, str], run: di
     its module's `.trace` names among its `outputs`, the one of its `.hash` file, and whether
     Lean's loader reads the file as it imports the module (`reads` there: an `.olean.server` or
     `.olean.private` beside a non-`module`'s `.olean`, or an `.ir` with no `.ir.sig` beside it,
-    is not read). `Unbuilt` unless the trace names the file's hash, or names none and the loader
-    does not read the file, and the `.hash` file, when there, says the same (Lake reads it, not
-    the bytes, when it decides a build is up to date): one that is there but that Lake's parser
-    refuses, or that cannot be read (`!`, SweepImports.lean's `cachedHash`), is refused wherever
-    it is, beside a file the loader does not read and Lake has no record of too, not taken as
-    missing. With `unbuilt` (each trace's
+    is not read). `Unbuilt` unless the trace names the file's hash and the `.hash` file, when
+    there, says the same (Lake reads it, not the bytes, when it decides a build is up to date),
+    or the trace names none and the loader does not read the file: such a file is skipped, its
+    `.hash` file read only for whether Lake's parser takes it (one that parses is not compared
+    with anything, as no record and no load of the file's bytes is there to compare it with).
+    A `.hash` file that is there but that Lake's parser refuses, or that cannot be read (`!`,
+    SweepImports.lean's `cachedHash`), is refused wherever it is, beside a file the loader does
+    not read and Lake has no record of too, not taken as missing. With `unbuilt` (each trace's
     inputs those of the sources now) that makes each such file the one Lake wrote at the build of
     the sources, up to Lake's hash (64 bits, not a cryptographic one: it tells a stale file or
     another build's, not one made to collide). The toolchain's modules have no record (docs/
@@ -1021,7 +1032,7 @@ def snapshot_check(root: pathlib.Path, theorem: pathlib.Path, digest: str, limit
         if hashlib.sha256(b).hexdigest() != digest:
             return {'refused': 'the witness: the theorem file is not of its digest: not checked, '
                                'not credited'}, cl, ol
-        tools = lean_bins(run)
+        tools = lean_bins(run, root)
         res = dict(check(at / 'theorem.lean', limit, wrap, tag, root, lp, run), bytes=b,
                    lean=tools)
         if 'refused' in res:
@@ -1037,7 +1048,7 @@ def snapshot_check(root: pathlib.Path, theorem: pathlib.Path, digest: str, limit
             return {'refused': f'the witness: the snapshot\'s file {f} changed during the check '
                                '(hashed again after it): not credited'}, cl, ol
         try:
-            after = lean_bins(run)
+            after = lean_bins(run, root)
         except Unbuilt:
             after = None
         if after != tools:

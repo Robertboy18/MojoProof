@@ -40,7 +40,7 @@ twin) and `vadd21_memNext_twin` (`Ptrs.loadsOk`).
 namespace MojoProof.Sym
 
 open MojoProof.LLVM MojoProof.Sem
-open GPUProof
+open MojoProof.Core
 
 /-- A stored operand `w` that the term `x`, payload at the roles of table `ns`, describes with
 table `ns` and register entries `regs` (`StoreVal`) mentions a payload register, when every

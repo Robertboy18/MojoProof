@@ -1,23 +1,23 @@
-# The core: what every machine has (`GPUProof`)
+# The core: what every machine has (`MojoProof.Core`)
 
-Lean: `GPUProof/Sig.lean`, `GPUProof/Race.lean`, `GPUProof/Run.lean`, the one-run theorem in
-`GPUProof/OneRun.lean` (`one-run.md`), `Confluent.transfer` in `GPUProof/Transfer.lean`
-(`theorem0.md`), `Levels` with `HB.laminar_iff` in `GPUProof/Laminar.lean`, and the use maps with
-`racy_eq_false_of_uses` in `GPUProof/Uses.lean` (both `laminar.md`), Theorem 0 with `Sound`,
-`Kernel.Sound` and `OneRun` in `GPUProof/Sound.lean` (`theorem0.md`), and `racy` by chunks in the
-kernel (`racy_by_chunks`, `trace_literal%`) in `GPUProof/Chunks.lean` ("`racy` in the kernel"
-below). Tests: `MojoProofTest/GPUProof/Toy.lean`, `MojoProofTest/GPUProof/Race.lean`,
-`MojoProofTest/GPUProof/Clean.lean`, `MojoProofTest/GPUProof/Laminar.lean`,
-`MojoProofTest/GPUProof/Uses.lean`, `MojoProofTest/GPUProof/Chunks.lean`,
+Lean: `MojoProof/Core/Sig.lean`, `MojoProof/Core/Race.lean`, `MojoProof/Core/Run.lean`, the one-run theorem in
+`MojoProof/Core/OneRun.lean` (`one-run.md`), `Confluent.transfer` in `MojoProof/Core/Transfer.lean`
+(`theorem0.md`), `Levels` with `HB.laminar_iff` in `MojoProof/Core/Laminar.lean`, and the use maps with
+`racy_eq_false_of_uses` in `MojoProof/Core/Uses.lean` (both `laminar.md`), Theorem 0 with `Sound`,
+`Kernel.Sound` and `OneRun` in `MojoProof/Core/Sound.lean` (`theorem0.md`), and `racy` by chunks in the
+kernel (`racy_by_chunks`, `trace_literal%`) in `MojoProof/Core/Chunks.lean` ("`racy` in the kernel"
+below). Tests: `MojoProofTest/Core/Toy.lean`, `MojoProofTest/Core/Race.lean`,
+`MojoProofTest/Core/Clean.lean`, `MojoProofTest/Core/Laminar.lean`,
+`MojoProofTest/Core/Uses.lean`, `MojoProofTest/Core/Chunks.lean`,
 `MojoProofTest/RacySig.lean` and `MojoProofTest/RacySigRun.lean` (through `sig`), and
-`MojoProofTest/GPUProof/Imports.lean`, which checks that the core imports only `GPUProof.*`,
-`Mathlib.*` and `FloatLib`. The core's spec layer, `GPUProof/Spec/Basic.lean` and
-`GPUProof/Spec/Linear.lean`, has its own document (`spec.md`).
+`MojoProofTest/Core/Imports.lean`, which checks that the core imports only `MojoProof.Core.*`,
+`Mathlib.*` and `FloatLib`. The core's spec layer, `MojoProof/Core/Spec/Basic.lean` and
+`MojoProof/Core/Spec/Linear.lean`, has its own document (`spec.md`).
 
 **Scope.** Every machine, that is every `S : Sig`: the definitions read only the fields of `S`. No
 definition of the nine modules above fixes a machine constant (a warp width, a barrier count, a
 memory space, a proxy); the only numerals in them count the steps of a `Path`, and in
-`GPUProof/Chunks.lean` the positions of a trace and the universe levels and bound variable of the
+`MojoProof/Core/Chunks.lean` the positions of a trace and the universe levels and bound variable of the
 terms it writes. The tests are about one test machine (`toy`, below), except
 `MojoProofTest/RacySig.lean` and `MojoProofTest/RacySigRun.lean`, about one program
 (`vector_addition`) at one launch through `sig`. MojoProof's grid machine keeps its own definitions
@@ -25,7 +25,7 @@ terms it writes. The tests are about one test machine (`toy`, below), except
 below are statements in this document only, except `Levels` and `OneRun`, which are Lean, and the law on `place`, which is the Lean proposition `PlaceInj`
 with their first instances (`laminar.md`, `theorem0.md`, departure 9).
 
-## The signature (`GPUProof/Sig.lean`)
+## The signature (`MojoProof/Core/Sig.lean`)
 
 * `Status T C`: a thread is running (`run t`), waiting at a collective call (`wait t call`, with
   the thread as it was before the call), or returned (`done`).
@@ -59,7 +59,7 @@ with their first instances (`laminar.md`, `theorem0.md`, departure 9).
   their intervals of offsets meet. `Sig.share S a b L L'`: `Access.meets` when `S.placeInj` is a
   proof, and otherwise whether a byte of `L` is one of `L'`.
 
-## The race check (`GPUProof/Race.lean`)
+## The race check (`MojoProof/Core/Race.lean`)
 
 Positions are indices into a trace, oldest first.
 
@@ -101,31 +101,30 @@ Positions are indices into a trace, oldest first.
   positions. `racy_scan`: the pass finds a race exactly when two of its positions hold a pair that
   `racePair` checks. Then `racy_iff : racy S tr = true ↔ Racy S tr`.
 * `kept S tr`: no access of `tr` that writes shares a byte with a frozen read of `tr`, before or
-  after it, by any agent, ordered or not. It walks `tr` once and collects the bytes of the accesses
-  that write and the bytes of the frozen ones (`keptFrom S W F tr`, with the bytes `W` and `F` of
-  the events before), sorts each list by the machine's numbering of bytes (`S.key`) with a merge
-  sort that is structural in its arguments, so that the kernel evaluates it (`keySort`: rounds of
-  `keyPairs`, each merging the lists two by two with `keyMerge`), and walks the two sorted lists
-  once (`disjointSorted`): each byte written is compared only with the frozen bytes of its number.
-  `Kept S tr` says the same as a proposition, for all accesses `w` and `a` in `tr` (list membership,
-  so at any positions), and `kept_iff : kept S tr = true ↔ Kept S tr` holds for every numbering
-  (`keptFrom_iff`, `disjointSorted_iff`, `mem_keySort`, `pairwise_keySort`): equality of bytes still
-  decides each match, and the numbering only says which bytes are compared. The walk of `tr` comes
-  first so that unifying `kept S tr` with `kept S tr'` stops at `tr` when the trace is not known, as
-  with the body before. `sig` numbers byte `(b, i)` by `Nat.pair b` of `i`'s number (`2·n` for `i =
-  n`, `2·n + 1` for `i = -(n+1)`), so different bytes have different numbers
-  (`MojoProof.Sem.sig_key_inj`); `toy` keeps the default `0`, so its `kept` compares every byte
-  written with every frozen byte. The cost is in "`kept`'s cost" below.
+  after it, by any agent, ordered or not. Its check (`keptFrom S W F tr`, with the bytes `W` and
+  `F` of the events before) makes one entry for `W`, one for `F`, and one for each access of `tr`
+  that writes and each frozen access, each with its bytes and the least and the largest of their
+  numbers (`S.key`); it tests each entry written against each frozen entry, comparing the bytes only
+  when the two ranges of numbers meet. It sorts nothing and carries no list from one event to the
+  next. `Kept S tr` says the same as a proposition, for all accesses `w` and `a` in `tr` (list
+  membership, so at any positions), and `kept_iff : kept S tr = true ↔ Kept S tr` holds for every
+  numbering (by `keptFrom_iff`: a shared byte has its number in both ranges, so the range test loses
+  no shared byte): equality of bytes still decides each match, and the numbering only says which
+  pairs of accesses have their bytes compared. `sig` numbers byte `(b, i)` by `Nat.pair b` of `i`'s
+  number (`2·n` for `i = n`, `2·n + 1` for `i = -(n+1)`), so different bytes have different numbers
+  (`MojoProof.Sem.sig_key_inj`), but a block's bytes are not numbered in one run, so the ranges of
+  two accesses to different blocks can meet; `toy` keeps the default `0`, so its `kept` compares the
+  bytes of every pair of a written and a frozen entry. The cost is in "`kept`'s cost" below.
 
 One agent's accesses through one proxy are ordered by its program order, so a race needs two
 agents, or one agent and two proxies.
 
-## Runs (`GPUProof/Run.lean`)
+## Runs (`MojoProof/Core/Run.lean`)
 
 * `Step S s s'`: an agent's step `S.advance s a = .ok (some s')`, or a completed collective call
   `S.fire s t = .ok (some s')`. `Reach S`: Mathlib's `Relation.ReflTransGen` of `Step S`. The
   paths of a relation (`Path`), normal states (`Normal`) and the one-run theorem
-  (`Confluent.one_run`) are in `GPUProof/OneRun.lean`.
+  (`Confluent.one_run`) are in `MojoProof/Core/OneRun.lean`.
 * `GoodStart S s₀`: `s₀` is the start of a launch on a caller's memory that `S.Closed` accepts
   with the arguments.
   `Live S s₀ s`: `GoodStart S s₀` and `Reach S s₀ s`.
@@ -195,12 +194,12 @@ agents, or one agent and two proxies.
    observation of the states), `Sound.of_lift` (its case at an observation of the bytes),
    `Sound.of_one_run` (the case of `Sound.of_lift` at the states reachable from a good start) and
    `Done.bad_iff` (with a premise that every running thread is one of the launch's, which the
-   design's statement lacks and `OneRun` does not give) are in `GPUProof/Sound.lean`.
+   design's statement lacks and `OneRun` does not give) are in `MojoProof/Core/Sound.lean`.
 9. **The law on `place` is one proposition, `PlaceInj`, and a machine gives it through a field,
    `Sig.placeInj`.** The design says that `racy` decides the overlap of two accesses by their
    intervals under `Place.disjoint`. `racy` is one definition for every machine, with `racy_iff`
    for every machine, so it takes no instance. The design's class `Place` (`inj`, `disjoint`) is
-   in Lean the one proposition `GPUProof.PlaceInj place`
+   in Lean the one proposition `MojoProof.Core.PlaceInj place`
    (`place b i = place b' j → b = b' ∧ i = j`, which gives both fields at once), defined before
    `Sig` so that the field can name it: `placeInj : Option (PLift (PlaceInj place))`, `none` by
    default. There is no class: its text would be the law a second time. `Sig.share` decides once,
@@ -209,7 +208,7 @@ agents, or one agent and two proxies.
    the proof of `PlaceInj` as its premise. Since the proof comes with the choice, a machine cannot
    take the interval test without the law. `toy` and `sig` prove the law once each, as
    `placeInj`, by `Prod.mk.inj`; a machine whose buffers alias leaves `none`
-   (`MojoProofTest.GPUProof.Race.aliased`).
+   (`MojoProofTest.Core.Race.aliased`).
 
 ## `racy` in the kernel
 
@@ -220,7 +219,7 @@ of every pair that `racy` was before the clock pass, the clock pass checking eve
 bytes, as `racy` does now on a machine without `placeInj`; `toy` gives it now, and the cost with
 it is in "The law on `place`" below. Each trace is written out as a list; a `#guard` checks that
 the ring's and the hand-over's lists are their runs' traces (`final (ring true n) n` and
-`MojoProofTest.GPUProof.Laminar.run true true k nw`). The kernel's time is its check of the proof
+`MojoProofTest.Core.Laminar.run true true k nw`). The kernel's time is its check of the proof
 alone; memory is the process's peak, under a limit of 24 GB.
 
 | trace | events | kernel, every pair | memory | kernel, clocks | memory | kernel, fewer pairs | memory |
@@ -281,16 +280,16 @@ of pairs still grows with the square of the accesses: one block of `tiled_matmul
 37,888 accesses (`MojoProofTest/Eval.lean`). A visit of only the pairs that share a byte, sorted
 by `Sig.key`, is measured below and not taken ("Visiting the pairs sorted by `Sig.key`").
 
-**By chunks.** GPUProof/Chunks.lean proves `racy S tr = false` on a trace too long for one proof.
-`GPUProof.scan_add` (GPUProof/Race.lean) splits the pass, for every machine: the pass over `K + m` positions is `m` more
-steps (`GPUProof.Scan.step`) from the pass over `K`. The tactic `racy_by_chunks m` runs the pass in
-the evaluator and writes out its state after every `m` positions (`GPUProof.quoteChunks`, through
+**By chunks.** MojoProof/Core/Chunks.lean proves `racy S tr = false` on a trace too long for one proof.
+`MojoProof.Core.scan_add` (MojoProof/Core/Race.lean) splits the pass, for every machine: the pass over `K + m` positions is `m` more
+steps (`MojoProof.Core.Scan.step`) from the pass over `K`. The tactic `racy_by_chunks m` runs the pass in
+the evaluator and writes out its state after every `m` positions (`MojoProof.Core.quoteChunks`, through
 `Lean.ToExpr` instances for the machine's types). Each chunk is a lemma of its own, `List.foldl
 (Scan.step tr) s (List.range' K m) = t`, which the kernel checks by `decide` on the equality of
-states (`DecidableEq (GPUProof.Scan S)`); `GPUProof.scan_chunk` chains the chunks and
-`GPUProof.racy_eq_false_of_scan` reads `racy` off the last state. The evaluator only proposes the
+states (`DecidableEq (MojoProof.Core.Scan S)`); `MojoProof.Core.scan_chunk` chains the chunks and
+`MojoProof.Core.racy_eq_false_of_scan` reads `racy` off the last state. The evaluator only proposes the
 states; the kernel checks each one. When the pass finds a race, the tactic fails and names the chunk
-(`#guard_msgs` in MojoProofTest/GPUProof/Chunks.lean). `trace_literal% t` writes out the trace `t`,
+(`#guard_msgs` in MojoProofTest/Core/Chunks.lean). `trace_literal% t` writes out the trace `t`,
 as the evaluator computes it, as a list literal. A theorem about a definition made with it is about
 the literal trace: the trace the evaluator produced, whose equality with the run is checked by the
 evaluator (a `#guard` beside the definition), not by the kernel. For `vector_addition`'s launch
@@ -309,7 +308,7 @@ its check of each chunk's lemma:
 | `vector_addition`'s launch through `sig`, written out, comparing intervals, one proof (`decide +kernel`) | 684 | — | 1 | — | 64 s | 1 min 14 s | 9.1 GB |
 | `vector_addition`'s launch through `sig`, the start and the run evaluated by the kernel (`trSig_run`, `decide +kernel`) | 684 | — | — | — | — | 91 to 92 s in `lake build` | 15.6 GB |
 
-The two ring rows are MojoProofTest/GPUProof/Chunks.lean (`ring11_racy_chunks` and
+The two ring rows are MojoProofTest/Core/Chunks.lean (`ring11_racy_chunks` and
 `ring37_racy_chunks`). The third row, the launch by chunks comparing bytes, is
 MojoProofTest/RacySig.lean's `MojoProofTest.RacySig.vadd_sig_racy` before `sig` gave `placeInj`
 ("The second measurement" below), which took 4 min 43 s to 5 min 47 s in `lake build` (two
@@ -451,8 +450,8 @@ and `racy` then compares one buffer and four numbers per pair (`Sig.share`) in p
 `ℓ·ℓ` bytes: at the launch, 62,850 checks of intervals in place of 1.6 million byte comparisons. A
 machine without it keeps the byte test, and `racy_iff` is unchanged for every machine
 (`Sig.share_iff`). Both machines place byte `i` of buffer `b` at `(b, i)`
-(`MojoProofTest.GPUProof.Toy.toy` and `MojoProof.Sem.sig`) and give the proof by `Prod.mk.inj`.
-`MojoProofTest.GPUProof.Race.aliased`, `toy` with every buffer placed at buffer `0`'s bytes and no
+(`MojoProofTest.Core.Toy.toy` and `MojoProof.Sem.sig`) and give the proof by `Prod.mk.inj`.
+`MojoProofTest.Core.Race.aliased`, `toy` with every buffer placed at buffer `0`'s bytes and no
 `placeInj`, races on two writes of different buffers, which `Access.meets` would pass, at 3 and 7
 bytes (`aliased_Racy`, by `decide +kernel`).
 
@@ -478,24 +477,26 @@ process under a limit of 24 GB:
   most of each test's time is in computing its trace, which the change does not touch: the
   literal traces of the item above take 3 to 8 ms.
 
-**`kept`'s cost.** `GPUProof.kept` walks the trace's list once, looking at each event once (where
-`racy`'s walk searches the accesses before each access, departure 2), and collects the bytes of the
-accesses that write and the bytes of the frozen ones (`GPUProof.keptFrom`), sorts the two lists by
-the machine's numbering of bytes (`GPUProof.keySort` at `S.key`), and walks the two sorted lists
-once (`GPUProof.disjointSorted`). On a trace of `A` accesses, `W` of which write and `Z` are frozen,
-with at most `ℓ` bytes per access, the two lists have `B ≤ (W + Z)·ℓ` bytes: the sort makes about
-`B·log₂ B` comparisons of numbers, and the walk compares each byte written with the frozen bytes of
-its number only. When the numbering gives different bytes different numbers, as
-`MojoProof.Sem.sig`'s does, a frozen byte of that number is that byte, so the walk compares no two
-bytes when no write meets a frozen byte; at the default numbering, which gives every byte `0`
-(`MojoProofTest.GPUProof.Toy.toy`'s), it compares each byte written with all the frozen bytes,
-`W·ℓ·Z·ℓ` comparisons. The body before collected the frozen bytes once, without repeated lists
+**`kept`'s cost.** `MojoProof.Core.kept` makes one entry for each access of the trace that writes and
+each frozen one, with its bytes and the range of their numbers (`MojoProof.Core.keptFrom`), and tests
+each entry written against each frozen entry. On a trace of `A` accesses, `W` of which write and `Z`
+are frozen, with at most `ℓ` bytes per access, that is `(W + 1)·(Z + 1)` tests of two ranges, and
+for each pair whose ranges meet at most `ℓ·ℓ` comparisons of bytes. It sorts nothing and carries no
+list along the trace, so the kernel evaluates it without a recursion as deep as the trace: at
+vector_addition's launch of 320 threads (`launch2 16 1 20 1`) the kernel's decision of the admission
+passes (435 s of type checking, 13:56 and 44.3 GB for the file), where the sorted byte entries had
+stopped it with "(kernel) deep recursion detected". At `MojoProof.Sem.sig`'s numbering ranges of
+different blocks can meet (a block's bytes are not numbered in one run), so pairs are compared that
+share no byte; at the default numbering, which gives every byte `0`
+(`MojoProofTest.Core.Toy.toy`'s), every pair is compared, `W·ℓ·Z·ℓ` comparisons. The body before
+sorted the bytes written and the frozen bytes by number (`MojoProof.Core.keySort`), about `B·log₂ B`
+comparisons for `B ≤ (W + Z)·ℓ` bytes, and walked the two sorted lists once. The body before that collected the frozen bytes once, without repeated lists
 (`List.eraseDups`), and searched them from their start for each byte written: with `Z'` distinct
 lists of `D` bytes together, at most `Z·Z'` comparisons of lists and `W·ℓ·D` of bytes, all of them
-when no write meets a frozen byte. The body before that checked each write against every access of
+when no write meets a frozen byte. Earlier still, the body checked each write against every access of
 the trace and built the bytes of both at each frozen one: `W·A` pairs. Bytes are `S.Loc`, with
-decidable equality and the numbering `S.key` (`GPUProof.Sig.key`, a field with a default, so that no
-machine has to give one); `GPUProof.kept_iff` holds for every numbering.
+decidable equality and the numbering `S.key` (`MojoProof.Core.Sig.key`, a field with a default, so that no
+machine has to give one); `MojoProof.Core.kept_iff` holds for every numbering.
 
 The evaluator tests (`lake test`, after `lake build mojoproof_test`, under a limit of 16 GB) check
 `kept` through `sig` on every run with `race` (`MojoProofTest.runF32`, `MojoProofTest.runText`).
@@ -508,7 +509,7 @@ compared each write with each frozen load as intervals of one block's offsets
 bytes. The second body's cost was in `tiled_matmul`'s 4,096-thread launch
 (`MojoProofTest.matmulTests`): of 10 stacks of the test process sampled 30 s apart, all were in
 `MojoProofTest.runF32` at that launch, 6 in `List.elem` through `sig`'s equality of bytes, in
-`GPUProof.kept`, and 4 in the run itself (`MojoProof.Sem.Grid.run`). By the kernel's shape, each
+`MojoProof.Core.kept`, and 4 in the run itself (`MojoProof.Sem.Grid.run`). By the kernel's shape, each
 thread writes 9 floats (8 to the tiles in shared memory, 1 to the output) and makes 8 frozen
 loads (`!invariant.load` of the two inputs), so `W·ℓ` = 147,456 bytes written and `Z·ℓ` = 131,072
 frozen bytes (`Z` = 32,768, `Z'` = 8,192, `D` = 32,768). The first body checked 36,864 writes
@@ -519,7 +520,7 @@ of lists, and this one sorts `B` = 278,528 bytes, about 5 million comparisons of
 frozen byte.
 
 In the kernel (`decide +kernel`), at the tests' sizes, the sort costs more than it saves: the
-core's tests on `MojoProofTest.GPUProof.Toy.toy` at 3 and 7 bytes take 4 to 10 ms each in place
+core's tests on `MojoProofTest.Core.Toy.toy` at 3 and 7 bytes take 4 to 10 ms each in place
 of 3 to 5 ms, and the tests on traces of `MojoProof.Sem.sig` in MojoProofTest/Determinism.lean,
 ContractOff.lean, ScheduleOwned.lean and SkelStep.lean take under 1 ms to 65 ms in place of
 under 1 ms to 62 ms (each check timed alone, with asynchronous elaboration off). At the launch of
@@ -648,9 +649,9 @@ than on `runMeta` at every size.
 ## The laws (statements only)
 
 These are the design's laws, over a machine `S` with `{s₀ s s' : S.State}`. `Levels` is Lean
-(`GPUProof/Laminar.lean`, with the same six fields), and so is `OneRun` (`GPUProof/Sound.lean`,
+(`MojoProof/Core/Laminar.lean`, with the same six fields), and so is `OneRun` (`MojoProof/Core/Sound.lean`,
 with the same five fields; its first instance is `OneRun sig`). `Place` is the proposition
-`PlaceInj` (`GPUProof/Sig.lean`, its two fields in one statement; `toy` and `sig` prove it,
+`PlaceInj` (`MojoProof/Core/Sig.lean`, its two fields in one statement; `toy` and `sig` prove it,
 departure 9). The others are not Lean yet,
 and most of them name predicates that are not defined yet (`SameStatus`, `slotAt`, `NoConflict`,
 `FireMembers`, `FreshOwn`, `KeepsCaller`, `FreshCells`, `AgentsOf`, `CallsAt`, `Delivers`,
@@ -723,7 +724,7 @@ structure Rendezvous (S : Sig) (k : S.CollKind) where
         S.status s' j = .run (S.resume (WaitThread S s j) (result (S.operandsOf ∘ c) (S.bytes s) j))
 ```
 
-* `OneRun`: what the one-run theorem needs (`Confluent` is `GPUProof.Confluent`, in Lean).
+* `OneRun`: what the one-run theorem needs (`Confluent` is `MojoProof.Core.Confluent`, in Lean).
 * `Local`: a step logs exactly its pending events, reads only what `reads` names, and a running
   agent never stalls.
 * `Start`: a checked launch starts for every choice, with its threads running, no jobs and an
@@ -764,7 +765,7 @@ class Choices (S : Sig) : Prop where
 ```
 
 * `Place`: the bytes of one buffer are distinct and two buffers share none, so overlap is decided
-  by intervals (`GPUProof.Access.meets_iff`). In Lean it is the proposition `GPUProof.PlaceInj`
+  by intervals (`MojoProof.Core.Access.meets_iff`). In Lean it is the proposition `MojoProof.Core.PlaceInj`
   (departure 9).
 * `Atomic`: updates by a commuting operation right-commute, and the exemption covers only
   unused-result updates of one interval by one commuting operation through one proxy. The race
@@ -779,7 +780,7 @@ class Choices (S : Sig) : Prop where
 
 The design also names `Summarizer`, `Device` and `Weak`, with no fields yet.
 
-## The test machine (`MojoProofTest/GPUProof/Toy.lean`)
+## The test machine (`MojoProofTest/Core/Toy.lean`)
 
 **Scope.** One test machine (`toy`), which names no front end: threads over a byte memory
 (`Nat → Option (List UInt8)`), each running a list of instructions (`Ins`): a read or a write of an
@@ -835,8 +836,8 @@ reachable (`runFor_reach`). Each `#guard` is evaluated when its module is built.
   `(n, c) = (3, 2)` and `(7, 5)`, and check that the mutant with one byte too few faults.
 * Levels (`Laminar.lean`): a byte handed from lane to lane at a warp's barrier and then to
   another warp at the launch's barrier, at two warps of 2 lanes and three warps of 5, with `hb`
-  checked against `GPUProof.HB.laminar_iff` at every pair, and a release-acquire hand-over that
+  checked against `MojoProof.Core.HB.laminar_iff` at every pair, and a release-acquire hand-over that
   is not laminar (`laminar.md`).
 * Use maps (`Uses.lean`): the same hand-over race free through
-  `GPUProof.racy_eq_false_of_uses`, with uses separated at every size, and a mutant for each
+  `MojoProof.Core.racy_eq_false_of_uses`, with uses separated at every size, and a mutant for each
   premise and for each proxy clause (`laminar.md`).

@@ -1,11 +1,11 @@
-import GPUProof.Laminar
-import GPUProof.Run
+import MojoProof.Core.Laminar
+import MojoProof.Core.Run
 import MojoProof.Sem.Embed
 
 /-!
 # MojoProof's signature
 
-The lemmas of `sig`, MojoProof's machine as a machine of the core (`GPUProof.Sig`), with every
+The lemmas of `sig`, MojoProof's machine as a machine of the core (`MojoProof.Core.Sig`), with every
 field filled by MojoProof's own definitions. MojoProof/Sem/SigDef.lean defines `sig` and its
 parts, below MojoProof/Sem/Spec.lean; docs/proofs/sig.md has the table of fields and where each
 one comes from.
@@ -81,7 +81,7 @@ collective call in front, is by a thread of the grid whose block of threads is i
 (`Grid.ByThreads`). -/
 theorem sig_cta {P : Program × Func} {L : Launch} {args : List Val} {m : Mem}
     {ω : (Nat → Nat) × (Nat → Nat → Nat)} {s₀ s : sig.State} (h : sig.start P L args m ω = .ok s₀)
-    (hr : GPUProof.Reach sig s₀ s) (n : Nat) :
+    (hr : MojoProof.Core.Reach sig s₀ s) (n : Nat) :
     s.2.1 = L ∧ (s.1.retrace (s.1.pending s.2.2 n ++ s.1.mem.trace)).ByThreads L ∧
       (s.1.retrace (s.1.fired L n ++ s.1.mem.trace)).ByThreads L := by
   cases hs : Grid.start P.1 P.2 L args m ω.1 ω.2 with

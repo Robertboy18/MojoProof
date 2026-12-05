@@ -1,5 +1,5 @@
-import GPUProof.Spec.Import
-import GPUProof.Spec.Linear
+import MojoProof.Core.Spec.Import
+import MojoProof.Core.Spec.Linear
 import MojoProof.Import.Command
 import MojoProof.Sem.Matmul
 import TorchLean.NN.FDeriv.TensorVectorization
@@ -8,13 +8,13 @@ import TorchLean.Tensor.LinearAlgebra.Real
 /-!
 # The TorchLean importer for the matrix-vector and vector-matrix products
 
-`GPUProof.Importer`'s instance for TorchLean at the matrix-vector and vector-matrix products
+`MojoProof.Core.Importer`'s instance for TorchLean at the matrix-vector and vector-matrix products
 (`torchLean`). Its operations (`TorchOp`) are TorchLean's tensor contractions `.matVec` and
 `.vecMat`, each at the sizes `(m, n)`; their meaning (`TorchOp.denote`) is
 `TorchLean.Tensor.contract` at the reals, on an `m × n` matrix and a vector of length `n`
 (`.matVec`, output of length `m`) or on a vector of length `m` and an `m × n` matrix (`.vecMat`,
-output of length `n`). `translate` proposes `GPUProof.Spec.matVec` for `.matVec` and
-`GPUProof.Spec.vecMat` for `.vecMat`, each at a grade the importer takes (`TorchOp.translate`).
+output of length `n`). `translate` proposes `MojoProof.Core.Spec.matVec` for `.matVec` and
+`MojoProof.Core.Spec.vecMat` for `.vecMat`, each at a grade the importer takes (`TorchOp.translate`).
 
 The tensors are read through TorchLean's flattening `Tensor.toVecₗᵢ`, a linear isometry onto
 Euclidean space, at the row-major index of each coordinate (`entry`), which is the tensor's value
@@ -125,27 +125,27 @@ theorem vecMat_eq {m n : ℕ} (x : Tensor ℝ [m]) (A : Tensor ℝ [m, n]) (j : 
   simp only [Matrix.vecMul, dotProduct, Matrix.of_apply, entry_eq, Tensor.get2_eq_apply,
     Tensor.getScalar_eq_apply]
 
-variable (g : GPUProof.RealGrades (fun σ : ℕ × ℕ => Fin σ.1 × Fin σ.2 ⊕ Fin σ.2) fun σ => Fin σ.1)
+variable (g : MojoProof.Core.RealGrades (fun σ : ℕ × ℕ => Fin σ.1 × Fin σ.2 ⊕ Fin σ.2) fun σ => Fin σ.1)
   (mono : ∀ σ E A, Monotone (g σ E A))
-  (gv : GPUProof.RealGrades (fun σ : ℕ × ℕ => Fin σ.1 ⊕ Fin σ.1 × Fin σ.2) fun σ => Fin σ.2)
+  (gv : MojoProof.Core.RealGrades (fun σ : ℕ × ℕ => Fin σ.1 ⊕ Fin σ.1 × Fin σ.2) fun σ => Fin σ.2)
   (monov : ∀ σ E A, Monotone (gv σ E A))
 
 /-- **The TorchLean importer for the matrix-vector and vector-matrix products**, for every grade
-`g` of `GPUProof.Spec.matVec` and `gv` of `GPUProof.Spec.vecMat`: the operations `TorchOp` at the
-sizes `(m, n)`, TorchLean's contractions as their meaning, `GPUProof.Spec.matVec g` proposed for
-`.matVec` and `GPUProof.Spec.vecMat gv` for `.vecMat`, the tensors read through `toVecₗᵢ`
+`g` of `MojoProof.Core.Spec.matVec` and `gv` of `MojoProof.Core.Spec.vecMat`: the operations `TorchOp` at the
+sizes `(m, n)`, TorchLean's contractions as their meaning, `MojoProof.Core.Spec.matVec g` proposed for
+`.matVec` and `MojoProof.Core.Spec.vecMat gv` for `.vecMat`, the tensors read through `toVecₗᵢ`
 (`readIn`, `readOut`), and `eq` at every size by `matVec_eq` and `vecMat_eq`. -/
 import_spec torchLean g mono gv monov : TorchOp (σ : ℕ × ℕ) where
   /-- `TorchLean.Tensor.contract A x _ _ [m] .matVec`. -/
   | matVec (A : Tensor ℝ [σ.1, σ.2]) (x : Tensor ℝ [σ.2]) → (y : Tensor ℝ [σ.1]) :=
       Tensor.contract A x _ _ [σ.1] .matVec
-    ↦ GPUProof.Spec.matVec g mono
+    ↦ MojoProof.Core.Spec.matVec g mono
     from Sum.elim (fun ik => entry A (ik.1, ik.2, ())) fun k => entry x (k, ())
     at fun i => entry y (i, ())
   /-- `TorchLean.Tensor.contract x A _ _ [n] .vecMat`. -/
   | vecMat (x : Tensor ℝ [σ.1]) (A : Tensor ℝ [σ.1, σ.2]) → (y : Tensor ℝ [σ.2]) :=
       Tensor.contract x A _ _ [σ.2] .vecMat
-    ↦ GPUProof.Spec.vecMat gv monov
+    ↦ MojoProof.Core.Spec.vecMat gv monov
     from Sum.elim (fun i => entry x (i, ())) fun ij => entry A (ij.1, ij.2, ())
     at fun j => entry y (j, ())
 
@@ -154,7 +154,7 @@ import_spec torchLean g mono gv monov : TorchOp (σ : ℕ × ℕ) where
 `x.getScalar k`, the reading of `MojoProof.Sem.matVecPairs`. By `readIn_matVec`, `entry_get2`
 and `entry_getScalar`. -/
 theorem readIn_get2 (σ : ℕ × ℕ) (A : Tensor ℝ [σ.1, σ.2]) (x : Tensor ℝ [σ.2]) :
-    readIn g mono gv monov .matVec (GPUProof.Spec.matVec g mono) rfl σ (A, x) =
+    readIn g mono gv monov .matVec (MojoProof.Core.Spec.matVec g mono) rfl σ (A, x) =
       Sum.elim (fun ik => Tensor.get2 A ik.1 ik.2) fun k => x.getScalar k := by
   rw [readIn_matVec]
   funext c
@@ -165,7 +165,7 @@ theorem readIn_get2 (σ : ℕ × ℕ) (A : Tensor ℝ [σ.1, σ.2]) (x : Tensor 
 grades, size `σ`, real vector `x` and matrix `A`: input `inl i` is `x.getScalar i` and
 `inr (i, j)` is `Tensor.get2 A i j`. By `readIn_vecMat`, `entry_getScalar` and `entry_get2`. -/
 theorem readIn_vecMat_get2 (σ : ℕ × ℕ) (x : Tensor ℝ [σ.1]) (A : Tensor ℝ [σ.1, σ.2]) :
-    readIn g mono gv monov .vecMat (GPUProof.Spec.vecMat gv monov) rfl σ (x, A) =
+    readIn g mono gv monov .vecMat (MojoProof.Core.Spec.vecMat gv monov) rfl σ (x, A) =
       Sum.elim (fun i => x.getScalar i) fun ij => Tensor.get2 A ij.1 ij.2 := by
   rw [readIn_vecMat]
   funext c
@@ -175,7 +175,7 @@ theorem readIn_vecMat_get2 (σ : ℕ × ℕ) (x : Tensor ℝ [σ.1]) (A : Tensor
 /-- **`readOut` at `.matVec` is TorchLean's `getScalar` reading**, for every grade, size `σ` and
 real vector `y`: output `i` is `y.getScalar i`. By `readOut_matVec` and `entry_getScalar`. -/
 theorem readOut_getScalar (σ : ℕ × ℕ) (y : Tensor ℝ [σ.1]) :
-    readOut g mono gv monov .matVec (GPUProof.Spec.matVec g mono) rfl σ y =
+    readOut g mono gv monov .matVec (MojoProof.Core.Spec.matVec g mono) rfl σ y =
       fun i => y.getScalar i := by
   rw [readOut_matVec]
   funext i
@@ -189,7 +189,7 @@ input `inl (i, k)` to the real value of `Tensor.get2 A i k` and `inr k` to that 
 `readIn_matVec`, `entry_map_get2` and `entry_map_getScalar`. -/
 theorem readIn_map {fmt : FloatFormat} (σ : ℕ × ℕ) (A : Tensor (Model fmt) [σ.1, σ.2])
     (v : Tensor (Model fmt) [σ.2]) :
-    readIn g mono gv monov .matVec (GPUProof.Spec.matVec g mono) rfl σ
+    readIn g mono gv monov .matVec (MojoProof.Core.Spec.matVec g mono) rfl σ
         (Tensor.map Model.toReal A, Tensor.map Model.toReal v) =
       Sum.elim (fun ik => (Tensor.get2 A ik.1 ik.2).toReal) fun k => (v.getScalar k).toReal := by
   rw [readIn_matVec]
@@ -205,7 +205,7 @@ by `Model.toReal` is, at `i`, the sum of the products of the real values of
 `MojoProof.Sem.matVec_cell_real`. -/
 theorem readOut_map {fmt : FloatFormat} (σ : ℕ × ℕ) (A : Tensor (Model fmt) [σ.1, σ.2])
     (v : Tensor (Model fmt) [σ.2]) (i : Fin σ.1) :
-    readOut g mono gv monov .matVec (GPUProof.Spec.matVec g mono) rfl σ
+    readOut g mono gv monov .matVec (MojoProof.Core.Spec.matVec g mono) rfl σ
         (TorchOp.denote .matVec σ (Tensor.map Model.toReal A, Tensor.map Model.toReal v)) i =
       ((MojoProof.Sem.matVecPairs A v i).map fun ab => ab.1.toReal * ab.2.toReal).sum := by
   rw [readOut_matVec]

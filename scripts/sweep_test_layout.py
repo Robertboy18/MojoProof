@@ -4,7 +4,7 @@ configured outside its own directory, in a shared build tree under the workspace
 rule named, and the same package with Lake's default `buildDir` mapped to it. Parts as
 safe_sweep_test.py's docstring says."""
 import sweep_closure
-import sweep_test_bind as B
+import sweep_test_closure as B
 import sweep_witness as W
 
 

@@ -201,7 +201,7 @@ and tree `t`: `(canon t).eval Model.add v` and `t.eval Model.add v` are equal or
 `eval_canon` at `NaNEq`, with `add_comm_nanEq` and `NaNEq.op` at `fadd`. -/
 theorem eval_canon_nanEq {fmt : FloatFormat} (v : ι → Model fmt) (t : ReductionTree ι) :
     NaNEq ((canon t).eval (fun x y => Model.add x y) v) (t.eval (fun x y => Model.add x y) v) :=
-  eval_canon (GPUProof.UpToNaN.equivalence _) add_comm_nanEq (NaNEq.op (op := .fadd) rfl) v t
+  eval_canon (MojoProof.Core.UpToNaN.equivalence _) add_comm_nanEq (NaNEq.op (op := .fadd) rfl) v t
 
 /-- **Trees with the same `canon` have the same IEEE sums up to NaN payloads**, for every format,
 leaf type with a linear order and trees `t`, `t'` with `canon t = canon t'`, at every values `v`:
@@ -211,7 +211,7 @@ is not proved. -/
 theorem eval_nanEq_of_canon {fmt : FloatFormat} {t t' : ReductionTree ι}
     (h : canon t = canon t') (v : ι → Model fmt) :
     NaNEq (t.eval (fun x y => Model.add x y) v) (t'.eval (fun x y => Model.add x y) v) :=
-  (GPUProof.UpToNaN.equivalence _).trans ((GPUProof.UpToNaN.equivalence _).symm
+  (MojoProof.Core.UpToNaN.equivalence _).trans ((MojoProof.Core.UpToNaN.equivalence _).symm
     (eval_canon_nanEq v t)) (h ▸ eval_canon_nanEq v t')
 
 end MojoProof.Float

@@ -6,6 +6,9 @@
 adding it to the corpus, importing it, writing its specification and running `mojo_kernel`.
 `docs/kernel.md` and `docs/tactics.md` are the reference for the command and the tactics.
 `AGENTS.md` has the same steps and the rules below as a checklist for automated agents.
+`docs/help-wanted.md` lists nine small Modular kernels of the corpus to start from: what is proved
+of each today, what blocks the rest, the TorchLean specification each needs, and the command that
+checks it locally.
 
 ## Building and checking
 
@@ -16,7 +19,7 @@ the corpus, and graphviz 2.44.0 (`dot`) only to regenerate or check the dependen
 
 ```
 lake exe cache get        # prebuilt Mathlib files
-lake build                # the default targets: GPUProof, MojoProof and MojoProofKernels
+lake build                # the default targets: MojoProof (the core included), MojoProofKernels
 lake build MojoProofTest  # every test module
 lake test                 # the test runner mojoproof_test
 lake env lean --run scripts/Audit.lean
@@ -33,8 +36,8 @@ What each one checks:
   `tests/corpus/MANIFEST.tsv` row, it parses, `parse (print m) = m`, and the importer accepts it or
   refuses it with exactly the reason `tests/corpus/REFUSALS.tsv` lists.
   It also runs the evaluator on `vector_addition` and `tiled_matmul` against FloatLib's arithmetic.
-- `scripts/Audit.lean` imports every module of `GPUProof/`, `MojoProof/` and `MojoProofTest/` and
-  checks the environment; the library it counts is `GPUProof/` with `MojoProof/`. Every declaration
+- `scripts/Audit.lean` imports every module of `MojoProof/` and `MojoProofTest/` and checks the
+  environment; the library it counts is `MojoProof/`, the core's `MojoProof/Core/` included. Every declaration
   (theorems and definitions, private ones included) must depend on no axiom beyond `propext`,
   `Classical.choice` and `Quot.sound`. A `sorry` shows as `sorryAx` and a `native_decide` as an
   auxiliary axiom. It also prints these counts:
@@ -56,7 +59,7 @@ What each one checks:
   With `--deps <file>` it also writes the facts that `scripts/deps.py` turns into
   `docs/DEPENDENCIES.md` and `docs/deps/`.
 - `scripts/cited.py`: every name in backticks whose last component is snake_case (`addr_twin`,
-  `Mem.load_skel`), in a module docstring of `GPUProof/`, `MojoProof/` or `MojoProofTest/`, must be
+  `Mem.load_skel`), in a module docstring of `MojoProof/` or `MojoProofTest/`, must be
   a declaration that resolves from the citing file. A library lemma of the same last name does not
   count, and neither does a field name standing in for a qualified name. In the body of every
   roadmap card (`roadmap/**/cards/*.md`), every backticked span that begins with a fully qualified
@@ -73,8 +76,8 @@ What each one checks:
   name, arch, PTX version), and no `.ll` file under `tests/corpus/` is missing from the manifest.
   A row whose source lacks the Apache-LLVM line is flagged `UNLICENSED`, and a row whose `lib` is
   not a comma-separated list of `.mojo` paths (or `-`) is flagged `BADLIB`.
-- `python3 scripts/near_dups.py . --lib GPUProof --lib MojoProof --list 5`: the theorems of
-  `GPUProof/` and `MojoProof/` whose text is identical once widths and types are replaced (`width
+- `python3 scripts/near_dups.py . --lib MojoProof --list 5`: the theorems of
+  `MojoProof/` whose text is identical once widths and types are replaced (`width
   families`), and the clusters of theorems of 15 or more lines that share at least 70% of their
   5-token shingles (`near-duplicate clusters`), with the five largest clusters listed.
 
@@ -157,7 +160,7 @@ python3 scripts/deps.py check /tmp/facts.json
 
 - The build, the tests, the audit (with every count within its limit), `cited.py` and
   `corpus.py check` pass. There is no `sorry`, `admit`, `native_decide`, `axiom`,
-  `implemented_by` or `extern` in `GPUProof/` or `MojoProof/`.
+  `implemented_by` or `extern` in `MojoProof/`.
 - Prove each family of statements once. A variant is a one-line corollary or is not added. Generate
   instances with commands or tactics instead of copying proofs.
 - Every abstraction and every premise of a headline theorem has a concrete instance, and a premise
@@ -195,7 +198,7 @@ request, and rebuilds and publishes it from main when the pull request is merged
 
 ## Where things live
 
-- `GPUProof/`: the core, definitions for every machine with no front end (it imports only
+- `MojoProof/Core/`: the core, definitions for every machine with no front end (it imports only
   Mathlib and FloatLib): the signature `Sig`, runs, races, `Clean` and the one-run theorem.
 - `MojoProof/LLVM/`: the LLVM IR AST, lexer, parser, printer, intrinsic table, the importer's checks,
   and the `mojo_import` and `mojo_corpus` commands.

@@ -44,7 +44,7 @@ theorem embed (L : Launch) (hL : L = launch2 2 1 2 1 ∨ L = launch2 1 1 4 1) (c
     ∃ g₀ c, Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L argsV memV ch oracle = .ok (g₀, c) ∧
       Grid.OneRun L c g₀ ∧ ∀ g, ReflTransGen (Grid.Step L c) g₀ g →
         g.threads.size = 4 ∧
-        (GPUProof.Done sig (g, L, c) ↔ ∀ n ∈ List.range 4, g.threads[n]? = some .done) ∧
+        (MojoProof.Core.Done sig (g, L, c) ↔ ∀ n ∈ List.range 4, g.threads[n]? = some .done) ∧
         ∀ n, (g.retrace (g.pending c n ++ g.mem.trace)).ByThreads L ∧
           (g.retrace (g.fired L n ++ g.mem.trace)).ByThreads L := by
   -- The start's grid and contexts stay opaque; only `rfl` evaluates the start.
@@ -113,7 +113,7 @@ def runOk (blocks threads : Nat) : Except String Bool := do
   return N == blocks * threads && g.threads.size == N && g'.threads.size == N &&
     (List.range N).all (fun n => byThreads N threads (g.pending c n ++ g.mem.trace)) &&
     g'.threads.all (· matches .done) && byThreads N threads g'.mem.trace &&
-    !GPUProof.racy sig (g'.mem.trace.map (Event.toCore L)).reverse &&
+    !MojoProof.Core.racy sig (g'.mem.trace.map (Event.toCore L)).reverse &&
     (accs.filter (·.write)).length == N &&
     (accs.filter (!·.write)).length == N &&
     (g'.mem.trace.filter (· matches .barrier _)).length == blocks

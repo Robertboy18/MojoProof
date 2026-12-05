@@ -29,7 +29,7 @@ Each result covers the grid named, not all programs.
 namespace MojoProofTest.SymSched
 
 open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProofTest.Sym MojoProofTest.SymRun
-open GPUProof
+open MojoProof.Core
 open FloatLib.Floats.Formats.BinaryInterchange
 
 /-- The context of thread number `i` of `Confluence.two` (one block of two threads,
@@ -53,7 +53,7 @@ def sums2 (m : Mem) : Bool := (List.range 2).all fun i =>
 run in turn, each alone to its `ret` (`Seq.done` with `Block.sound_retWith`): the grid steps to a
 done grid, whose output cells 0 and 1 hold the sums of the inputs' cells 0 and 1. -/
 theorem vadd2_grid : ∃ z, (∃ k, Path (Grid.Step Confluence.two ctx2) k grid2 z) ∧
-    GPUProof.Done sig (z, Confluence.two, ctx2) ∧
+    MojoProof.Core.Done sig (z, Confluence.two, ctx2) ∧
     sums2 z.mem = true := by
   have e₀ (V : Valuation) : V.intoWith false Kernels.vadd.fn_0.b_0.label Kernels.vadd.b0 =
       V.after Kernels.vadd.b0 := rfl
@@ -120,7 +120,7 @@ theorem vadd2_grid : ∃ z, (∃ k, Path (Grid.Step Confluence.two ctx2) k grid2
 /-- **The twin**: with thread 0 alone, the grid `Seq.grid` reaches from `grid2` (thread 0 done,
 thread 1 unchanged) is not done, whatever its memory. -/
 theorem vadd2_grid_twin (m : Mem) :
-    ¬ GPUProof.Done sig
+    ¬ MojoProof.Core.Done sig
       (⟨[0].foldl (fun ts n => ts.set! n .done) grid2.threads, m⟩, Confluence.two, ctx2) := by
   intro h
   have hs : ([0].foldl (fun ts n => ts.set! n .done) grid2.threads).size ≤

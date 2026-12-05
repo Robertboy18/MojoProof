@@ -19,7 +19,7 @@ The scope is that one launch at those inputs and oracle; no other launch, input 
 
 namespace MojoProofTest.RacySig
 
-open GPUProof MojoProof MojoProof.Sem MojoProofTest
+open MojoProof.Core MojoProof MojoProof.Sem MojoProofTest
 
 -- `Array.any` recurses by well-founded recursion, so the kernel cannot evaluate a step without
 -- this.
@@ -36,7 +36,7 @@ theorem trSig_run :
 
 /-- One program (vector_addition) at one launch through `sig`: the run's trace (`vaddTrace`, at
 `launch2 4 1 32 1` on `input 1` and `input 2` at 100 floats and the zero oracle) succeeds, and
-through `MojoProof.Sem.Event.toCore`, oldest first, it has no data race (`GPUProof.racy` is
+through `MojoProof.Sem.Event.toCore`, oldest first, it has no data race (`MojoProof.Core.racy` is
 false): `trSig_run` and `vadd_sig_racy`. -/
 theorem vadd_run_racy : ∃ t, vaddTrace = .ok t ∧
     racy sig (t.map (Event.toCore (launch2 4 1 32 1))).reverse = false := by

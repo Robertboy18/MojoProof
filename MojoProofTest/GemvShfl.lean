@@ -1,6 +1,6 @@
 import MojoProof.Sym.ShflDeliver
 import MojoProofTest.GemvWarp
-import MojoProofTest.GPUProof.MixedRadix
+import MojoProofTest.Core.MixedRadix
 
 /-!
 # gemv_kernel's shuffles at symbolic values
@@ -15,7 +15,7 @@ tests/corpus/gemv/gemv_f32_gemv_kernel_float32_float32_float32_False_b79a852b.nv
   MojoProofTest/GemvWarp.lean), gemv_kernel, for every launch whose block size 32 divides, warp,
   offered values that are words at the source lane `src i j`, layout and memory.
 * `row_lane`: a lane's row `(ctaid.x * ntid.x + tid.x) / 32` is its warp's lane 0's when 32
-  divides the block's `x` size (`gemv_warp`, MojoProofTest/GPUProof/MixedRadix.lean).
+  divides the block's `x` size (`gemv_warp`, MojoProofTest/Core/MixedRadix.lean).
   `idx_row`: `%24` and `%25` deliver lane 0's halves of the row word, the premises `hd₁`, `hd₂`
   of `MojoProofTest.GemvThread.run` at `r` lane 0's row, which is the lane's own.
 * Tests, by evaluation: `deliver7`'s value is what `r`, the delivery `ok78` checks, computes at a
@@ -77,7 +77,7 @@ def row (e : Env) : Nat := (e.sreg .ctaid .x * e.sreg .ntid .x + e.sreg .tid .x)
 /-- **A lane's row is its warp's lane 0's.** For every valid launch `L` whose block's `x` size 32
 divides, warp's first thread `k` and lane `j` of its warp: thread `k + j`'s row is thread `k`'s.
 The two are in one block (`warp_lane`), and their `tid.x` are in one group of 32, so
-`gemv_warp` (MojoProofTest/GPUProof/MixedRadix.lean) equates their rows. -/
+`gemv_warp` (MojoProofTest/Core/MixedRadix.lean) equates their rows. -/
 theorem row_lane {L : Launch} (hL : L.Valid) (hx : 32 ∣ L.block .x) {k j : Nat}
     (hk : k % volume L.block % 32 = 0) (hj : j ∈ warpLanes L k) :
     row (L.env (k + j)) = row (L.env k) := by
@@ -88,7 +88,7 @@ theorem row_lane {L : Launch} (hL : L.Valid) (hx : 32 ∣ L.block .x) {k j : Nat
   have hbx := hL.block_pos .x
   have hgx := hL.grid_pos .x
   simp only [row, Launch.env, coord, h1, h2]
-  refine (MojoProofTest.GPUProof.MixedRadix.gemv_warp hx (Nat.mod_lt _ hbx) (Nat.mod_lt _ hbx)
+  refine (MojoProofTest.Core.MixedRadix.gemv_warp hx (Nat.mod_lt _ hbx) (Nat.mod_lt _ hbx)
     (Nat.mod_lt _ hgx) (Nat.mod_lt _ hgx)).2 ⟨?_, rfl⟩
   obtain ⟨b, hb⟩ := hx
   rw [hb, Nat.mod_mul_right_div_self, Nat.mod_mul_right_div_self]

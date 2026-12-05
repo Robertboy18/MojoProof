@@ -117,8 +117,8 @@ theorem fits_of {L : Launch} {c : Nat → Ctx} {g : Grid}
 on `stores 0`, after thread 0's store to bytes 0 to 3 of block 1, the trace is not racy, but
 thread 1's pending store to those bytes races with it. -/
 theorem race_enabled : ∃ gn, (stores 0).advance ctxOf 0 = .ok (some gn) ∧
-    GPUProof.racy sig (gn.mem.trace.map (Event.toCore (launch2 1 1 2 1))).reverse = false ∧
-    GPUProof.RaceEnabled sig (gn, launch2 1 1 2 1, ctxOf) :=
+    MojoProof.Core.racy sig (gn.mem.trace.map (Event.toCore (launch2 1 1 2 1))).reverse = false ∧
+    MojoProof.Core.RaceEnabled sig (gn, launch2 1 1 2 1, ctxOf) :=
   ⟨_, rfl, by decide +kernel, Grid.raceEnabled_iff.2 (.inl ⟨1, _, rfl, by decide +kernel⟩)⟩
 
 /-- Thread 0 at a store to bytes 0 to 3 of block 1 after the write `e` and then the write `e'`. -/
@@ -130,9 +130,9 @@ bytes 4 to 7 by thread 1 and one of bytes 0 to 3 by thread 2 in either order, th
 the same and have the premises of `racy_iff` (`fits_of`), neither trace is racy, and thread 0's
 store races in the first, so both are bad. -/
 theorem same_bad : (racer (ev 1 4) (ev 2 0)).Same (racer (ev 2 0) (ev 1 4)) ∧
-    GPUProof.racy sig ((racer (ev 2 0) (ev 1 4)).mem.trace.map
+    MojoProof.Core.racy sig ((racer (ev 2 0) (ev 1 4)).mem.trace.map
       (Event.toCore (launch2 1 1 3 1))).reverse = false ∧
-    GPUProof.Bad sig (racer (ev 2 0) (ev 1 4), launch2 1 1 3 1, ctxOf) :=
+    MojoProof.Core.Bad sig (racer (ev 2 0) (ev 1 4), launch2 1 1 3 1, ctxOf) :=
   have h : (racer (ev 1 4) (ev 2 0)).Same (racer (ev 2 0) (ev 1 4)) :=
     ⟨rfl, rfl, rfl, Trace.Same.swap₁ (by decide) []⟩
   ⟨h, by decide +kernel, h.bad (fits_of (by decide +kernel)
@@ -163,12 +163,12 @@ call: at the launch `launch2 2 1 1 1` (blocks of one thread) in the contexts `ct
 thread `n` in block of threads `n`, that is `n / 1`, and are not the start's, thread 1's store
 races on `fires`; the grids before and after the barrier of thread 0 have the premises of
 `racy_iff` (`fits_of`), and after it the race is still enabled. -/
-theorem fire_race : GPUProof.RaceEnabled sig (fires, launch2 2 1 1 1, ctxB) ∧ ∃ gf,
+theorem fire_race : MojoProof.Core.RaceEnabled sig (fires, launch2 2 1 1 1, ctxB) ∧ ∃ gf,
     fires.fire (launch2 2 1 1 1) ctxB 0 = .ok (some gf) ∧
-    (GPUProof.racy sig (gf.mem.trace.map (Event.toCore (launch2 2 1 1 1))).reverse = true ∨
-      GPUProof.RaceEnabled sig (gf, launch2 2 1 1 1, ctxB)) ∧
-    GPUProof.RaceEnabled sig (gf, launch2 2 1 1 1, ctxB) := by
-  have he : GPUProof.RaceEnabled sig (fires, launch2 2 1 1 1, ctxB) :=
+    (MojoProof.Core.racy sig (gf.mem.trace.map (Event.toCore (launch2 2 1 1 1))).reverse = true ∨
+      MojoProof.Core.RaceEnabled sig (gf, launch2 2 1 1 1, ctxB)) ∧
+    MojoProof.Core.RaceEnabled sig (gf, launch2 2 1 1 1, ctxB) := by
+  have he : MojoProof.Core.RaceEnabled sig (fires, launch2 2 1 1 1, ctxB) :=
     Grid.raceEnabled_iff.2 (.inl ⟨1, _, rfl, by decide +kernel⟩)
   with_unfolding_all refine ⟨he, _, rfl,
     Grid.Step.raceEnabled_of_ctx (fires_closed fun _ _ => rfl)
@@ -184,9 +184,9 @@ below its number of threads, the trace with that thread's pending accesses in fr
 and the trace is not racy: checks `decide +kernel` evaluates. -/
 theorem notEnabled_of {L : Launch} {c : Nat → Ctx} {g : Grid}
     (h : (List.range g.threads.size).all (fun n =>
-      !GPUProof.racy sig ((g.pending c n ++ g.mem.trace).map (Event.toCore L)).reverse) = true)
-    (ht : GPUProof.racy sig (g.mem.trace.map (Event.toCore L)).reverse = false) :
-    ¬ GPUProof.RaceEnabled sig (g, L, c) := by
+      !MojoProof.Core.racy sig ((g.pending c n ++ g.mem.trace).map (Event.toCore L)).reverse) = true)
+    (ht : MojoProof.Core.racy sig (g.mem.trace.map (Event.toCore L)).reverse = false) :
+    ¬ MojoProof.Core.RaceEnabled sig (g, L, c) := by
   intro he
   rcases Grid.raceEnabled_iff.1 he with ⟨n, t, ht', hr⟩ | ⟨-, -, -, hr⟩
   · have := List.all_eq_true.1 h n (List.mem_range.2 (Array.getElem?_eq_some_iff.1 ht').1)
@@ -210,12 +210,12 @@ of two threads, in the contexts `ctx3`, which put thread 2 in block of threads 0
 threads 0 and 1 completes and logs a barrier of block of threads 0, thread 2's, and the grid after
 has the premises of `racy_iff`, a trace that is not racy and no race enabled (`notEnabled_of`). -/
 theorem fire_race_twin : fires3.Closed ctx3 ∧ fires3.Fits (launch2 1 1 2 1) ctx3 ∧
-    GPUProof.RaceEnabled sig (fires3, launch2 1 1 2 1, ctx3) ∧
+    MojoProof.Core.RaceEnabled sig (fires3, launch2 1 1 2 1, ctx3) ∧
     .barrier (ctx3 2).who.cta ∈ fires3.fired (launch2 1 1 2 1) 0 ∧
     (ctx3 2).who.cta ≠ 2 / volume (launch2 1 1 2 1).block ∧
     ∃ gf, fires3.fire (launch2 1 1 2 1) ctx3 0 = .ok (some gf) ∧ gf.Fits (launch2 1 1 2 1) ctx3 ∧
-      GPUProof.racy sig (gf.mem.trace.map (Event.toCore (launch2 1 1 2 1))).reverse = false ∧
-      ¬ GPUProof.RaceEnabled sig (gf, launch2 1 1 2 1, ctx3) :=
+      MojoProof.Core.racy sig (gf.mem.trace.map (Event.toCore (launch2 1 1 2 1))).reverse = false ∧
+      ¬ MojoProof.Core.RaceEnabled sig (gf, launch2 1 1 2 1, ctx3) :=
   ⟨closed_of (fun _ _ => rfl) (fun _ _ _ => nofun) fun n s hs => by
       rcases n with _ | _ | _ | n <;> simp at hs <;> subst hs
       · exact atBarrier_namesIn
@@ -272,9 +272,9 @@ which overlaps it, succeeds; the grid after it has the premises of `racy_iff` (`
 race enabled. -/
 theorem fault_race : ∃ x g', (faulter 6 4).advance ctxOf 0 = .error x ∧
     (faulter 6 4).advance ctxOf 1 = .ok (some g') ∧
-    (GPUProof.Faults sig (g', launch2 1 1 2 1, ctxOf) ∨
-      GPUProof.RaceEnabled sig (g', launch2 1 1 2 1, ctxOf)) ∧
-      GPUProof.RaceEnabled sig (g', launch2 1 1 2 1, ctxOf) := by
+    (MojoProof.Core.Faults sig (g', launch2 1 1 2 1, ctxOf) ∨
+      MojoProof.Core.RaceEnabled sig (g', launch2 1 1 2 1, ctxOf)) ∧
+      MojoProof.Core.RaceEnabled sig (g', launch2 1 1 2 1, ctxOf) := by
   refine ⟨_, _, rfl, rfl, ?_, Grid.raceEnabled_iff.2 (.inl ⟨0, _, rfl, by decide +kernel⟩)⟩
   exact Grid.Step.advance_fault (n := 0) (faulter_closed 6 4 fun _ _ => rfl) (faulter_owns 6 4)
     (fun _ hk => Ne.symm hk) (fits_of (by decide +kernel)
@@ -286,7 +286,7 @@ bad, as thread 0 faults; `ctxOf` has one layout, no collective call completes, a
 before and after thread 1's step have the premises of `racy_iff` (`fits_of`), so after the step
 the grid is bad. -/
 theorem fault_bad : ∃ g', (faulter 8 0).advance ctxOf 1 = .ok (some g') ∧
-    GPUProof.Bad sig (g', launch2 1 1 2 1, ctxOf) := by
+    MojoProof.Core.Bad sig (g', launch2 1 1 2 1, ctxOf) := by
   refine ⟨_, rfl, ?_⟩
   exact Grid.Step.bad (faulter_closed 8 0 fun _ _ => rfl) (faulter_owns 8 0) (fun _ _ h => h)
     (fun _ k _ _ _ hf => by rw [faulter_fire] at hf; cases hf)
@@ -349,12 +349,12 @@ theorem fire_fault_twin : ptrsU.Closed ctxL ∧ ptrsU.Owns ctxL ∧
     (∀ n, ptrsU.pending ctxL n = []) ∧
     (∃ e, ptrsU.fire (launch2 1 1 2 1) ctxL 1 = .error e) ∧
     ∃ gn, ptrsU.fire (launch2 1 1 2 1) ctxL 0 = .ok (some gn) ∧
-      ¬ GPUProof.Bad sig (gn, launch2 1 1 2 1, ctxL) := by
+      ¬ MojoProof.Core.Bad sig (gn, launch2 1 1 2 1, ctxL) := by
   obtain ⟨gn, hn, h0, h1, hr, hk, hf0, hf1, hp0, hp1, hsz⟩ : ∃ gn,
       ptrsU.fire (launch2 1 1 2 1) ctxL 0 = .ok (some gn) ∧
       (∃ o, gn.advance ctxL 0 = .ok o) ∧ (∃ o, gn.advance ctxL 1 = .ok o) ∧
-      GPUProof.racy sig (gn.mem.trace.map (Event.toCore (launch2 1 1 2 1))).reverse = false ∧
-        GPUProof.kept sig (gn.mem.trace.map (Event.toCore (launch2 1 1 2 1))).reverse = true ∧
+      MojoProof.Core.racy sig (gn.mem.trace.map (Event.toCore (launch2 1 1 2 1))).reverse = false ∧
+        MojoProof.Core.kept sig (gn.mem.trace.map (Event.toCore (launch2 1 1 2 1))).reverse = true ∧
       gn.fire (launch2 1 1 2 1) ctxL 0 = .ok none ∧ gn.fire (launch2 1 1 2 1) ctxL 1 = .ok none ∧
       gn.pending ctxL 0 = [] ∧ gn.pending ctxL 1 = [] ∧ gn.threads.size = 2 := by
     refine ⟨_, rfl, ?_⟩
@@ -473,7 +473,7 @@ theorem rmw_fault :
         a.len == a'.len) = true) ∧
     (∃ e, maxes.advance ctxOf 0 = .error e) ∧
     ∃ g', maxes.advance ctxOf 1 = .ok (some g') ∧ (∃ e, g'.advance ctxOf 0 = .error e) ∧
-      GPUProof.Bad sig (g', launch2 1 1 2 1, ctxOf) := by
+      MojoProof.Core.Bad sig (g', launch2 1 1 2 1, ctxOf) := by
   have hq : ∀ s : Scope, s.regs 0 = some (.ptr ⟨1, 0⟩) →
       evalV s (.int 32) .poison = .ok .poison := fun _ _ => by
     simp [evalV, fill, pure, Except.pure]
@@ -560,12 +560,12 @@ theorem startP_eq : startP = .ok (runP.1, cP) := rfl
 to 3 of block 1; after thread 0's store, reachable from the start, the trace is not racy but
 thread 1's store races, and after thread 1's store the trace is racy. -/
 theorem start_bad : ∃ g, runP.1.advance cP 0 = .ok (some g) ∧
-    GPUProof.racy sig (g.mem.trace.map (Event.toCore two)).reverse = false ∧
-    GPUProof.RaceEnabled sig (g, two, cP) ∧ ∃ g', g.advance cP 1 = .ok (some g') ∧
-      GPUProof.racy sig (g'.mem.trace.map (Event.toCore two)).reverse = true ∧
-      (GPUProof.racy sig (g'.mem.trace.map (Event.toCore two)).reverse = true ∨
-        GPUProof.kept sig (g'.mem.trace.map (Event.toCore two)).reverse = false ∨
-        GPUProof.RaceEnabled sig (g', two, cP)) := by
+    MojoProof.Core.racy sig (g.mem.trace.map (Event.toCore two)).reverse = false ∧
+    MojoProof.Core.RaceEnabled sig (g, two, cP) ∧ ∃ g', g.advance cP 1 = .ok (some g') ∧
+      MojoProof.Core.racy sig (g'.mem.trace.map (Event.toCore two)).reverse = true ∧
+      (MojoProof.Core.racy sig (g'.mem.trace.map (Event.toCore two)).reverse = true ∨
+        MojoProof.Core.kept sig (g'.mem.trace.map (Event.toCore two)).reverse = false ∨
+        MojoProof.Core.RaceEnabled sig (g', two, cP)) := by
   refine ⟨_, rfl, ?_⟩
   refine ⟨by decide +kernel, Grid.raceEnabled_iff.2 (.inl ⟨1, _, rfl, by decide +kernel⟩), _, rfl,
     ?_⟩
@@ -613,7 +613,7 @@ def gF : Grid :=
 to bytes 4 to 7 of a block of 4 bytes, faults, and thread 1's `alloca` succeeds; after it thread
 0's store still faults, and the grid is bad. -/
 theorem start_fault : ∃ x g', gF.advance cF 0 = .error x ∧ gF.advance cF 1 = .ok (some g') ∧
-    (∃ y, g'.advance cF 0 = .error y) ∧ GPUProof.Bad sig (g', two, cF) := by
+    (∃ y, g'.advance cF 0 = .error y) ∧ MojoProof.Core.Bad sig (g', two, cF) := by
   refine ⟨_, _, rfl, rfl, ?_⟩
   refine ⟨⟨_, rfl⟩, ?_⟩
   exact Grid.start_reach_bad startF_eq (Closed.mem_bytesIn _) (.single ⟨0, .inl rfl⟩) ⟨1, .inl rfl⟩
@@ -646,14 +646,14 @@ theorem closed_twin : ¬ dangle.Closed ctxOf ∧ dangle.Owns ctxOf ∧
     (∀ n k, n ≠ k → (ctxOf n).who.thread ≠ (ctxOf k).who.thread) ∧
     (∀ k gf, dangle.fire (launch2 1 1 2 1) ctxOf k ≠ .ok (some gf)) ∧
     (∀ n p, (ctxOf n).prog.layout = (ctxOf p).prog.layout) ∧
-    GPUProof.Bad sig (dangle, launch2 1 1 2 1, ctxOf) ∧
+    MojoProof.Core.Bad sig (dangle, launch2 1 1 2 1, ctxOf) ∧
     ∃ g', dangle.advance ctxOf 1 = .ok (some g') ∧
-      ¬ GPUProof.Bad sig (g', launch2 1 1 2 1, ctxOf) := by
+      ¬ MojoProof.Core.Bad sig (g', launch2 1 1 2 1, ctxOf) := by
   obtain ⟨g', h1, h0', h1', hr, hk, hf0, hf1, hp0, hp1, hsz⟩ : ∃ g',
       dangle.advance ctxOf 1 = .ok (some g') ∧
       (∃ o, g'.advance ctxOf 0 = .ok o) ∧ (∃ o, g'.advance ctxOf 1 = .ok o) ∧
-      GPUProof.racy sig (g'.mem.trace.map (Event.toCore (launch2 1 1 2 1))).reverse = false ∧
-        GPUProof.kept sig (g'.mem.trace.map (Event.toCore (launch2 1 1 2 1))).reverse = true ∧
+      MojoProof.Core.racy sig (g'.mem.trace.map (Event.toCore (launch2 1 1 2 1))).reverse = false ∧
+        MojoProof.Core.kept sig (g'.mem.trace.map (Event.toCore (launch2 1 1 2 1))).reverse = true ∧
       g'.fire (launch2 1 1 2 1) ctxOf 0 = .ok none ∧
       g'.fire (launch2 1 1 2 1) ctxOf 1 = .ok none ∧
       g'.pending ctxOf 0 = [] ∧ g'.pending ctxOf 1 = [] ∧ g'.threads.size = 2 := by

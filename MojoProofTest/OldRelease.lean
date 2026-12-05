@@ -13,7 +13,7 @@ faults (`fire_warp_two`); the warp in the cycle with one entry is released, by `
 namespace MojoProofTest.OldRelease
 
 open MojoProof.LLVM MojoProof.Sem MojoProof.Sym
-open GPUProof FloatLib.Floats.Formats.BinaryInterchange
+open MojoProof.Core FloatLib.Floats.Formats.BinaryInterchange
 open MojoProofTest.TensorCoreGrid (mmaF16)
 
 /-- `pass2`'s graph (AlignedRelease.lean): `entry: if c then h else b`, `h: br b`,

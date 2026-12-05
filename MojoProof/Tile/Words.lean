@@ -18,8 +18,8 @@ memory, by three definitions shared by every such kernel:
 
 `WarpWords.loads` gives `Loads` at every property that NaN-equal words meet. At
 `P = MojoProof.Sem.matVecPairs A v` (rows of gemv_kernel) the words meet
-`GPUProof.Spec.matVec`'s rule (`MojoProof.Tile.warpDot_matVec_holds`); at
-`P = MojoProof.Sem.vecMatPairs A B` (columns of gevm_kernel) they meet `GPUProof.Spec.vecMat`'s
+`MojoProof.Core.Spec.matVec`'s rule (`MojoProof.Tile.warpDot_matVec_holds`); at
+`P = MojoProof.Sem.vecMatPairs A B` (columns of gevm_kernel) they meet `MojoProof.Core.Spec.vecMat`'s
 (`MojoProof.Tile.warpDot_vecMat_holds`). Which run stores the words is a premise of every use; this
 module proves nothing about a run. docs/proofs/tile.md says which kernel uses each.
 

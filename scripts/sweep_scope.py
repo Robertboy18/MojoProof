@@ -33,6 +33,8 @@ from sweep_graph import (  # noqa: E402
     statement_view)
 # a file's SHA-256, the pinned files' digests compared with it
 from sweep_proofs import sha  # noqa: E402
+# an integer literal, as the implicit calls' reading reads one, and an `Int` expression
+from sweep_implicit import INT_LITERAL, int_kind, tokens  # noqa: E402
 
 
 # element widths in bytes, by Mojo dtype
@@ -72,7 +74,9 @@ def code(text: str) -> str:
     """`text` with each `#` comment and the contents of each string literal blanked to spaces
     (`"…"`, `'…'`, `\"\"\"…\"\"\"`, `'''…'''`, a prefix such as `t` left as it is; the quotes and
     the line breaks kept, so every offset and line stays where it was): nothing inside a string or
-    a comment is read as code (a launch spelled in a docstring is no launch)."""
+    a comment is read as code (a launch spelled in a docstring is no launch). A backquoted name
+    on one line (an MLIR one, ``__mlir_attr.`#lit.struct<...>` ``) is blanked the same way, so a
+    `#` or a bracket inside it is neither a comment nor a bracket."""
     out, i, n = [], 0, len(text)
     while i < n:
         c = text[i]
@@ -92,6 +96,9 @@ def code(text: str) -> str:
                 out.append(q)
                 j += len(q)
             i = j
+        elif c == '`' and (j := text.find('`', i + 1)) > 0 and '\n' not in text[i:j]:
+            out.append('`' + ' ' * (j - i - 1) + '`')
+            i = j + 1
         else:
             out.append(c)
             i += 1
@@ -109,6 +116,15 @@ def balanced(text: str, i: int, open_: str, close: str) -> int:
             if depth == 0:
                 return j + 1
     return -1
+
+
+def one_call(text: str, i: int) -> bool:
+    """Whether `text` from the `[` at `text[i]` is the rest of one call and nothing after it: the
+    square brackets balanced (`balanced`), then `(` and its arguments balanced, then only white
+    space, as in `r.m[T](n)` and not `r.m[T](n)[0]`, `r.m[T](n).f()` or `r.m[T](n)(2)`."""
+    j = balanced(text, i, '[', ']')
+    a = re.match(r'\s*\(', text[j:]) if j > 0 else None
+    return a is not None and balanced(text, j + a.end() - 1, '(', ')') == len(text.rstrip())
 
 
 def split_top(text: str) -> list[str]:
@@ -186,6 +202,9 @@ MUTATING = ('mut', 'inout', 'owned', 'var', 'deinit', 'ref')
 # argument whose convention the step does not read, a write)
 WRITE = re.compile(r'^[ \t]*([A-Za-z_]\w*)((?:[ \t]*\.[ \t]*\w+|\[[^\]\n]*\])*)[ \t]*'
                    r'(<<|>>|\*\*|//|[-+*/%&|^@])?=(?!=)', re.M)
+# a `for` statement over a call of `range` with one target (`Src.type_of`)
+FOR_RANGE = re.compile(r'[ \t]*(?:comptime[ \t]+|@parameter[ \t]+)?for[ \t]+([A-Za-z_]\w*)[ \t]+in'
+                       r'[ \t]+range[ \t]*\(')
 FOR_ALL = re.compile(r'^[ \t]*(?:comptime[ \t]+|@parameter[ \t]+)?for[ \t]+(.+?)[ \t]+in\b',
                      re.M)
 AS = re.compile(r'\bas[ \t]+\(?[ \t]*([A-Za-z_]\w*(?:[ \t]*,[ \t]*[A-Za-z_]\w*)*)')
@@ -223,16 +242,26 @@ PINNED_FROM = {
 # the library directory Mojo's module names are relative to (a file `max/mojo/a/b.mojo` is the
 # module `a.b`)
 MOJO_ROOT = MAX_ROOT + '/'
-# the files of the pinned library that define the two types, by their path in the library (`--lib`)
-# and the SHA-256 of their bytes: the conventions of their methods are read from them at each run
-# (`pinned_table`), never copied
+# the files of the pinned library that define the three types, by their path in the library
+# (`--lib`) and the SHA-256 of their bytes: the conventions of their methods are read from them at
+# each run (`pinned_table`), never copied. Both modules of `PINNED_FROM` re-export each type from
+# its file's module (`reexports`); HostBuffer is the type the pinned DeviceContext's
+# `enqueue_create_host_buffer` returns (`CREATES`)
 DISPATCH = 'max/mojo/max/_driver/max_license/device_context_dispatch/'
 PINNED_SRC = {
     'DeviceContext': (DISPATCH + 'device_context.mojo',
                       '33f64f79d18d3ccce388d70f93c9a4cf731c3fbeadc2b5ad85ab9434f21b78f4'),
     'DeviceBuffer': (DISPATCH + 'device_buffer.mojo',
                      '3a21cd43912457d915693c1cfbf1f90ef3bedd5438483441b262387fe82a4829'),
+    'HostBuffer': (DISPATCH + 'host_buffer.mojo',
+                   'a193748dd464b7f7a856d53cdf07bb9a3ca3d85466173624138d7e1faaaa9ca2'),
 }
+# the pinned DeviceContext's methods that create a value of a pinned type, and that type (read by
+# hand at the pinned digest: `enqueue_create_buffer` declared `-> DeviceBuffer[dtype]` at
+# device_context.mojo:1581-1583, `enqueue_create_host_buffer` `-> HostBuffer[dtype]` at
+# :1633-1635, each one overload): `Src.type_of` reads `var x = r.<method>[...](...)` of a pinned
+# DeviceContext `r` as that type
+CREATES = {'enqueue_create_buffer': 'DeviceBuffer', 'enqueue_create_host_buffer': 'HostBuffer'}
 # the pinned library's `Dim` (modular 483e1348), the type of a launch's `grid_dim` and
 # `block_dim`: the file that defines it (`struct Dim` at :19, whose constructors take one, two or
 # three `Indexer` values, :34, :47 and :62, or a tuple of one to three, :80, :94 and :113, the
@@ -266,18 +295,32 @@ PINNED_DTYPE = {
 # from std.math (`STD_IMPORTED`: std/math/__init__.mojo binds it by `from .math import (...)` at
 # :34, ceildiv :56, from std/math/math.mojo, whose two top-level definitions at :104 and :123
 # return `numerator.__ceildiv__(denominator)`, the ceiling of the quotient the reader computes);
-# and `range`, a call that only reads its arguments (`READ_CALLS`, never a value the reader
-# evaluates), which the prelude binds by `from std.builtin.range import range` at :93 and
+# `seed` and `rand`, which it does not bind either, through an import from std.random
+# (std/random/__init__.mojo binds both by `from .random import (...)` at :27, rand :28, seed :35,
+# from std/random/random.mojo, whose top-level definitions of seed at :39 and :53 and of rand at
+# :208 and :238 take no parameter but by read and none `raises`: pinned calls for how a call
+# completes, never values the geometry reading evaluates, no `READ_CALLS`); and `range`, a call
+# that only reads its arguments (`READ_CALLS`, never a value the reader evaluates), which the
+# prelude binds by `from std.builtin.range import range` at :93 and
 # std/builtin/range.mojo defines by its six top-level overloads, `(end: T)` :461, `(start: T,
 # end: T)` :498, `(start: T, end: T, step: T)` :535 and the same three of `Scalar[dtype]` at :612,
 # :651 and :692, each run-time parameter by read (`STD_DEFINED`: the pinned module that defines
-# each name at the top level, each overload's parameters by read); the std.math files and
-# range.mojo by their path in the library (`--lib`) and the SHA-256 of their bytes, read at each
-# run (`std_names`)
-STD_PRELUDE = {**{n: 'std.simd' for n in RANGE}, 'print': 'std.io.io',
+# each name at the top level, each overload's parameters by read); the std.math and std.random
+# files and range.mojo by their path in the library (`--lib`) and the SHA-256 of their bytes,
+# read at each run (`std_names`)
+# the floating-point casts the prelude binds by the same `from std.simd import (...)` (BFloat16
+# :99, Float16 :107, Float32 :108, Float64 :109): pinned calls for how a call completes
+# (`sweep_complete.pinned_call`), never values the geometry reading evaluates (no `RANGE`); each
+# `Scalar[DType.<float>]` in the pinned simd.mojo (:218, :220, :222, :224; `PINNED_INT`'s digest),
+# so a call's result is a value of the pinned SIMD, whose operators `sweep_implicit.forms` reads
+# on it (`FLOAT_KINDS`)
+FLOATS = ('BFloat16', 'Float16', 'Float32', 'Float64')
+STD_PRELUDE = {**{n: 'std.simd' for n in (*RANGE, *FLOATS)}, 'print': 'std.io.io',
                'range': 'std.builtin.range'}
-STD_IMPORTED = {'ceildiv': ('std.math', '.math')}
-STD_DEFINED = {'ceildiv': 'std.math.math', 'range': 'std.builtin.range'}
+STD_IMPORTED = {'ceildiv': ('std.math', '.math'), 'seed': ('std.random', '.random'),
+                'rand': ('std.random', '.random')}
+STD_DEFINED = {'ceildiv': 'std.math.math', 'range': 'std.builtin.range',
+               'seed': 'std.random.random', 'rand': 'std.random.random'}
 PINNED_STD = {
     'std.math': ('Mojo/stdlib/std/math/__init__.mojo',
                  '7d3d00fa3391850ac252d819a24795a0c7ea60eab281af03920aee5cf7efb418'),
@@ -285,6 +328,10 @@ PINNED_STD = {
                       '1fd6d3df50b7fb50217923d9ba23a2e9fee08ab01513488bbee74264ac067c61'),
     'std.builtin.range': ('Mojo/stdlib/std/builtin/range.mojo',
                           '722a28fe396d9e62741d9047c2be9056b5227c62fbe17a64bfad0199c8cd9563'),
+    'std.random': ('Mojo/stdlib/std/random/__init__.mojo',
+                   'a1513459a3b5cf3b43a6dc21145bc3e69530f8cc06602ec80ba85f9cee4d4b22'),
+    'std.random.random': ('Mojo/stdlib/std/random/random.mojo',
+                          '9101b2712c15fc78f4fdc38a2d287bfcc17a9cc9b48cf5f18aec93e284b5236b'),
 }
 # the pinned test runner (Mojo/stdlib/std/testing/suite.mojo at modular 483e1348, `TestSuite`
 # :411), whose discovery and run the call graph reads as running each selected `test_` function
@@ -303,18 +350,63 @@ STD: dict[str, str] = {}
 PINNED_AT: dict[str, str] = {}
 # `STD` as `std_names` derives it from the pinned files (a fixture's, `use_pinned`)
 STD_READ = {**{n: '' for n in STD_PRELUDE}, **{n: m for n, (m, _) in STD_IMPORTED.items()}}
-# the methods the step reads a call of on a receiver of either type (a method of neither list, or a
+# the methods the step reads a call of on a receiver of each type (a method of no list, or a
 # receiver of another type, is a call whose conventions the step does not know): DeviceContext's
 # allocations, copies, fills, launches and `synchronize`; DeviceBuffer's length, view, pointer,
 # context, copies, fill and map, and the two that consume the buffer (`take_ptr`, `take_handle`:
-# their `var` and `deinit` `self` make a call a write, named)
+# their `var` and `deinit` `self` make a call a write, named); HostBuffer's element read and
+# write (`x[i]`, `x[i] = v`), length, pointer and span (host_buffer.mojo:211, :229, :245, :265,
+# :281 at the pinned digest)
 PINNED_METHODS = {
     'DeviceContext': ('enqueue_create_buffer', 'enqueue_create_host_buffer', 'enqueue_copy',
                       'enqueue_memset', 'enqueue_function', 'synchronize'),
     'DeviceBuffer': ('__len__', 'create_sub_buffer', 'unsafe_ptr', 'context', 'take_ptr',
                      'enqueue_copy_to', 'enqueue_copy_from', 'enqueue_fill', 'take_handle',
                      'map_to_host'),
+    'HostBuffer': ('__getitem__', '__setitem__', '__len__', 'unsafe_ptr', 'as_span'),
 }
+# the pinned standard library's `Int` (modular 483e1348), the type of an `Int`-typed binding, an
+# integer literal's declaration and a `for` target over the pinned `range` (`Src.type_of`): the
+# files that tie it to its methods, by their path in the library (`--lib`) and the SHA-256 of
+# their bytes, read at each run (`int_table`). The prelude binds `Int` by its `from std.simd
+# import (...)` (:110, `std_names`); simd.mojo defines `comptime Int = Scalar[DType.int]` at :110,
+# `comptime Scalar = SIMD[...]` of length 1 at :105 and `struct SIMD` at :548, whose operators the
+# table reads (`INT_METHODS`); int_literal.mojo declares `@__nonmaterializable(Int)` on `struct
+# IntLiteral` at :18-19, so an integer literal a run-time declaration binds is an `Int`
+PINNED_INT = {
+    'std.simd': ('Mojo/stdlib/std/simd.mojo',
+                 '406149e6209e3926b66b5213c21dbaca27734cddb8fa66660634730b073970c9'),
+    'std.builtin.int_literal': ('Mojo/stdlib/std/builtin/int_literal.mojo',
+                                '77b42d48b6b53ec94e4a10de484e3fb56cfaba183a3159842e800efb269c8962'),
+}
+# the methods of the pinned SIMD the step reads an implicit call of on an `Int` receiver
+# (`sweep_implicit.forms`: an operator, a comparison, a truth value), each taking `rhs: Self`
+# where it has an operand: `__add__` :1229, `__sub__` :1245, `__mul__` :1261, `__truediv__` :1277,
+# `__floordiv__` :1293, `__mod__` :1321, `__neg__` :1475, `__and__` :1485, `__xor__` :1507,
+# `__or__` :1529, `__lshift__` :1551, `__rshift__` :1569, `__eq__` :1608, `__ne__` :1623,
+# `__gt__` :1636, `__ge__` :1652, `__lt__` :1668, `__le__` :1684, the reflected ones of
+# `INT_REFLECTED` (:1978-2143), `__bool__` :2199
+INT_METHODS = ('__add__', '__sub__', '__mul__', '__truediv__', '__floordiv__', '__mod__',
+               '__neg__', '__and__', '__xor__', '__or__', '__lshift__', '__rshift__', '__eq__',
+               '__ne__', '__gt__', '__ge__', '__lt__', '__le__', '__radd__', '__rsub__',
+               '__rmul__', '__rfloordiv__', '__rmod__', '__rand__', '__rxor__', '__ror__',
+               '__rlshift__', '__rrshift__', '__bool__')
+# the methods of `INT_METHODS` whose every definition in the pinned SIMD declares its result
+# `-> Self` (`int_table` refuses the file otherwise; :1229, :1245, :1261, :1293, :1321, :1475,
+# :1485, :1507, :1529, :1551, :1569), so an operation of an `Int` value under one is an `Int`
+# (`sweep_implicit.int_kind`: the result type of an `Int` expression)
+INT_SELF = ('__add__', '__sub__', '__mul__', '__floordiv__', '__mod__', '__neg__', '__and__',
+            '__xor__', '__or__', '__lshift__', '__rshift__')
+# the reflected methods of `INT_SELF`'s binary operators, each one definition in the pinned SIMD
+# taking `Self` (by its line), every definition's result `-> Self` (`int_table` refuses the file
+# otherwise):
+# `__radd__` :1978, `__rsub__` :1991, `__rmul__` :2004, `__rfloordiv__` :2017, `__rmod__` :2047,
+# `__rand__` :2073, `__rxor__` :2091, `__ror__` :2109, `__rlshift__` :2127, `__rrshift__` :2143.
+# The form an integer literal on the left of an `Int` value takes (`2 * x`: `IntLiteral.__mul__`
+# takes only an `IntLiteral`, int_literal.mojo :183, so the call is `x.__rmul__(2)`, the literal
+# materialized as `Int`; `sweep_implicit.forms`), an `Int`
+INT_REFLECTED = ('__radd__', '__rsub__', '__rmul__', '__rfloordiv__', '__rmod__', '__rand__',
+                 '__rxor__', '__ror__', '__rlshift__', '__rrshift__')
 # the table the reader uses (`pinned_param`, `Src.type_of`): for each type of `PINNED_SRC`, each
 # method of `PINNED_METHODS`, its overloads as their definitions write their parameters, each
 # `<line> <parameter> ...` (`overloads`): `self` first, a convention other than read before the
@@ -334,10 +426,11 @@ class Unpinned(Exception):
 def overloads(text: str, struct: str, methods: tuple[str, ...], where: str
               ) -> dict[str, tuple[str, ...]]:
     """Each method of `methods` that the source `text` (at `where`) defines in its one top-level
-    `struct <struct>`, as `PINNED` writes it: its overloads in the file's order, each the line of
-    its `def` and its run-time parameters (an `out` one, a result, dropped; `/` dropped; after a
-    lone `*` or a variadic one, keyword only). Raises `Unpinned` when the struct is not defined
-    once, a method is not defined in it, a definition of one is not at the struct's member
+    `struct <struct>` (its header's brackets across lines included), as `PINNED` writes it: its
+    overloads in the file's order, each the line of its `def` and its run-time parameters (an
+    `out` one, a result, dropped; `/` dropped; after a lone `*` or a variadic one, keyword only).
+    Raises `Unpinned` when the struct is not defined once or its header's brackets do not close,
+    a method is not defined in it, a definition of one is not at the struct's member
     indentation (a nested function or a branch the step does not tell from a method), its brackets
     do not close, its first parameter is not `self`, or a parameter is not `[convention] [*|**]name
     [: type] [= default]`."""
@@ -346,7 +439,12 @@ def overloads(text: str, struct: str, methods: tuple[str, ...], where: str
     heads = list(re.finditer(r'^struct[ \t]+' + re.escape(struct) + r'\b', t, re.M))
     if len(heads) != 1:
         raise Unpinned(f'{where} defines struct {struct} {len(heads)} times at the top level')
-    lo = s.line(heads[0].start())
+    h = heads[0].end()
+    for o, c in (('[', ']'), ('(', ')')):
+        h += len(t[h:]) - len(t[h:].lstrip(' \t'))
+        if t[h:h + 1] == o and (h := balanced(t, h, o, c)) < 0:
+            raise Unpinned(f'{where}: the header of struct {struct} does not close')
+    lo = s.line(h)
     hi = lo + 1
     while hi < len(s.ind) and (s.ind[hi] is None or s.ind[hi] > 0):
         hi += 1
@@ -513,7 +611,8 @@ def pinned_table(lib: pathlib.Path | None, pins: dict[str, tuple[str, str]] | No
         raise Unpinned('no library (--lib) to read the pinned DeviceContext and DeviceBuffer from')
     pins = {**PINNED_SRC, **PINNED_FROM, **PINNED_DIM} if pins is None else {
         **PINNED_FROM, **PINNED_DIM, **{k: v for k, v in pins.items()
-                                        if k not in PINNED_DTYPE and k not in PINNED_STD}}
+                                        if k not in PINNED_DTYPE and k not in PINNED_STD and
+                                        k not in PINNED_INT}}
     out = {}
     texts = {ty: pinned_file(lib, rel, digest, f'the pinned {ty}' if ty in PINNED_METHODS or
                              ty in PINNED_DIM else f'the pinned module {ty}')
@@ -531,11 +630,12 @@ def std_names(lib: pathlib.Path | None, pins: dict[str, tuple[str, str]] | None 
     """`STD` derived from the pinned files under `lib` (`pins`' entries of the prelude's and of
     `PINNED_STD`'s keys, else `PINNED_DTYPE`'s prelude and `PINNED_STD`'s: path and digest;
     `pinned_file`): the prelude binds each name of `STD_PRELUDE` by one `from <its module>
-    import` listing it and no other way (`reexports`) and has no `*` import; std.math's
-    __init__.mojo binds each name of `STD_IMPORTED` by one `from <its module> import` (`.math`)
-    and no other way and has no `*` import; and the module of `STD_DEFINED` of each name
-    (math.mojo, range.mojo) defines it at the top level, each such definition's run-time
-    parameters by read (`std_reads`), and has no import of it and no `*` import. Raises
+    import` listing it and no other way (`reexports`) and has no `*` import; the package of
+    `STD_IMPORTED` of each name (std.math's, std.random's __init__.mojo) binds it by one `from
+    <its module> import` (`.math`, `.random`) and no other way and has no `*` import; and the
+    module of `STD_DEFINED` of each name (math.mojo, range.mojo, random.mojo) defines it at the
+    top level, each such definition's run-time parameters by read (`std_reads`), and has no
+    import of it and no `*` import. Raises
     `Unpinned` with no library, a file missing, of another digest or not UTF-8, or a binding or
     definition not found or not as written."""
     if lib is None:
@@ -545,8 +645,12 @@ def std_names(lib: pathlib.Path | None, pins: dict[str, tuple[str, str]] | None 
     texts = {k: code(pinned_file(lib, rel, digest, f'the pinned module {k}'))
              for k, (rel, digest) in pins.items()}
     reexports(texts['std.prelude'], pins['std.prelude'][0], STD_PRELUDE)
-    reexports(texts['std.math'], pins['std.math'][0], {n: m for n, (_, m) in STD_IMPORTED.items()})
-    for k, names in (('std.prelude', list(STD_PRELUDE)), ('std.math', list(STD_IMPORTED)),
+    packages = {p: {n: m for n, (q, m) in STD_IMPORTED.items() if q == p}
+                for p, _ in STD_IMPORTED.values()}
+    for p, mods in packages.items():
+        reexports(texts[p], pins[p][0], mods)
+    for k, names in (('std.prelude', list(STD_PRELUDE)),
+                     *((p, list(mods)) for p, mods in packages.items()),
                      *((d, [n for n in STD_DEFINED if STD_DEFINED[n] == d])
                        for d in dict.fromkeys(STD_DEFINED.values()))):
         if (m := re.search(r'^[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t(]*\*', texts[k], re.M)):
@@ -561,6 +665,48 @@ def std_names(lib: pathlib.Path | None, pins: dict[str, tuple[str, str]] | None 
                            'pinned module\'s definition of it)')
         std_reads(t, mm, n)
     return dict(STD_READ)
+
+
+def int_table(lib: pathlib.Path | None, pins: dict[str, tuple[str, str]] | None = None
+              ) -> dict[str, dict[str, tuple[str, ...]]]:
+    """The reader's table of `Int` (`PINNED['Int']`): the methods `INT_METHODS` of the pinned
+    `struct SIMD` (`overloads`), derived from the files of `PINNED_INT` under `lib` (`pins`' entries
+    of its keys, else its own: path and digest; `pinned_file`), which tie `Int` to them: simd.mojo
+    defines `Int` once at the top level, by `comptime Int = Scalar[DType.int]`, and `Scalar` once,
+    by `comptime Scalar = SIMD[_, length=<the length 1>]`; int_literal.mojo declares
+    `@__nonmaterializable(Int)` on its one top-level `struct IntLiteral`; each definition of a
+    method of `INT_SELF` or `INT_REFLECTED` is one line ending `-> Self:`. (The prelude's binding of
+    `Int` from std.simd is `std_names`' check.) Raises `Unpinned` with no library, a file missing,
+    of another digest or not UTF-8, a definition not found or not as written, or a method not read
+    whole."""
+    if lib is None:
+        raise Unpinned('no library (--lib) to read the pinned Int from')
+    pins = {**PINNED_INT, **{k: v for k, v in (pins or {}).items() if k in PINNED_INT}}
+    raw = {k: pinned_file(lib, rel, digest, f'the pinned module {k}')
+           for k, (rel, digest) in pins.items()}
+    simd, lit = pins['std.simd'][0], pins['std.builtin.int_literal'][0]
+    for name, form in (('Int', r'Scalar\[DType\.int\][ \t]*$'),
+                       ('Scalar', r'SIMD\[\s*_\s*,\s*length\s*=\s*__mlir_attr\[`#lit\.struct<'
+                                  r'\{_mlir_value = 1\}> : `\s*,\s*SIMDLength\s*\]\s*\]')):
+        tops = list(re.finditer(r'^(?:comptime|alias|var|struct|trait|def|fn)[ \t]+' + name +
+                                r'\b', code(raw['std.simd']), re.M))
+        if len(tops) != 1 or not re.match(r'comptime[ \t]+' + name + r'[ \t]*=[ \t]*' + form,
+                                          raw['std.simd'][tops[0].start():], re.M):
+            raise Unpinned(f'{simd} does not define {name} once, as the reader read it at the '
+                           'pinned file (the pinned Int\'s link to SIMD)')
+    if len(re.findall(r'^@__nonmaterializable\(Int\)[ \t]*\nstruct[ \t]+IntLiteral\b',
+                      code(raw['std.builtin.int_literal']), re.M)) != 1:
+        raise Unpinned(f'{lit} does not declare struct IntLiteral once, nonmaterializable as Int '
+                       '(an integer literal\'s declaration of type Int)')
+    table = overloads(raw['std.simd'], 'SIMD', INT_METHODS, simd)
+    lines = code(raw['std.simd']).split('\n')
+    for m in INT_SELF + INT_REFLECTED:
+        for o in table.get(m, ()):
+            ln = int(o.split(' ', 1)[0])
+            if not re.search(r'\)[ \t]*->[ \t]*Self[ \t]*:[ \t]*$', lines[ln - 1]):
+                raise Unpinned(f'{simd}:{ln}: SIMD.{m} does not declare `-> Self` on its line '
+                               '(an Int operation\'s result type)')
+    return {'Int': table}
 
 
 def std_reads(t: str, where: str, name: str) -> None:
@@ -602,13 +748,16 @@ def use_pinned(table: dict[str, dict[str, tuple[str, ...]]],
 
 def load_pinned(lib: pathlib.Path | None, pins: dict[str, tuple[str, str]] | None = None) -> None:
     """`PINNED`, `BUILTIN` and `STD` emptied, then derived from the pinned files under `lib`
-    (`pinned_table`, `builtin_widths`, `std_names`; raises `Unpinned`, leaving them empty), and
-    `PINNED_AT` the files and digests read."""
+    (`pinned_table` and `int_table`, `builtin_widths`, `std_names`; raises `Unpinned`, leaving
+    them empty), and `PINNED_AT` the files and digests read."""
     use_pinned({}, {}, {})
     PINNED_AT.clear()
-    use_pinned(pinned_table(lib, pins), builtin_widths(lib, pins), std_names(lib, pins))
+    table = pinned_table(lib, pins)
+    widths, std = builtin_widths(lib, pins), std_names(lib, pins)
+    use_pinned({**table, **int_table(lib, pins)}, widths, std)
     PINNED_AT.update({rel: d for rel, d in {**PINNED_SRC, **PINNED_FROM, **PINNED_DIM,
-                                            **PINNED_DTYPE, **PINNED_STD, **(pins or {})}.values()})
+                                            **PINNED_DTYPE, **PINNED_STD, **PINNED_INT,
+                                            **(pins or {})}.values()})
 
 
 # the names the layout and tensor reading recognizes, each read only where it is the pinned
@@ -631,8 +780,9 @@ PINNED_NAMES = {
 # exception to the conventions `PINNED` derives (the step reads no method's body; read by hand
 # at the pinned digest): DeviceBuffer's `unsafe_ptr` (device_buffer.mojo:439, `ref[origin] self`,
 # whose body returns the handle's device pointer and writes nothing of the buffer's handle, its
-# allocation and size)
-REF_READS = {('DeviceBuffer', 'unsafe_ptr', 'self')}
+# allocation and size), and HostBuffer's `as_span` (host_buffer.mojo:281, `ref[origin] self`,
+# whose body builds a span of the buffer's pointer and length and writes nothing of the buffer)
+REF_READS = {('DeviceBuffer', 'unsafe_ptr', 'self'), ('HostBuffer', 'as_span', 'self')}
 # the calls the read files do not define that take every argument by read (a mutable binding
 # passed to another such call is a write of unknown effect): the integer casts (`RANGE`),
 # `ceildiv`, `print` and `range` (Mojo's standard library: `read` arguments, `std_names` reading
@@ -800,6 +950,14 @@ def params(parts: list[str], infer: bool
                         m.group(1) or '', m.group(2)))
             pos = pos and not m.group(2)
     return out
+
+
+def lit_decl(b) -> bool:
+    """Whether the binding `b` (`nearest_binding`) is a `comptime` or `alias` declaration of an
+    integer literal (`INT_LITERAL`) with no type written: an `IntLiteral` (`Src.type_of`'s `range`
+    argument, sweep_complete.py's `operand_kinds`' `lit`)."""
+    return b.kind == 'decl' and b.what[4] in ('comptime', 'alias') and not b.what[3] and \
+        bool(INT_LITERAL.fullmatch((b.what[2] or '').strip()))
 
 
 class Src:
@@ -1099,18 +1257,56 @@ class Src:
 
     def type_of(self, name: str, at: int, seen: tuple = ()) -> str | None:
         """The pinned type (`PINNED`, a name this file `pins`) of the nearest binding of `name` at
-        offset `at` (`nearest_binding`), or None: a declaration (`var x: T`, `var x = T(...)`, a
-        DeviceBuffer `var x = r.enqueue_create_buffer[...](...)` of a pinned DeviceContext `r`),
-        a parameter of an enclosing function declared `T` or `T[...]`, or a `with T(...) as x:`;
-        any other binding (two or more in one scope, an assignment, an import) has none."""
+        offset `at` (`nearest_binding`), or None: a declaration (`var x: T`, `var x = T(...)`,
+        `var x = r.<m>[...](...)` of a method `m` of `CREATES` on a pinned DeviceContext `r`,
+        that one call the whole initializer: its brackets balanced and nothing after them), a
+        parameter of an enclosing function declared `T` or `T[...]`, or a `with T(...) as x:`, `T`
+        a type of `PINNED_SRC`; `Int` (where the table holds it, `int_table`) for a declaration
+        or a parameter, compile-time or run-time, declared `Int` where `Int` is the pinned
+        standard library's (`std_name`), a declaration `var x = <e>` of an `Int` expression `e`
+        (`sweep_implicit.int_kind`: integer literals, names of type `Int` and names bound by
+        `comptime` or `alias` to an integer literal under the operators SIMD declares `-> Self`,
+        no call but one of the pinned `ceildiv` (`std_name`) of two such, math.mojo :104's `-> T`,
+        `T` an `Int` where an argument is one, an `IntLiteral` promoted before overload
+        resolution, :120, and of two literals :123's `IntLiteral`, int_literal.mojo :583; of
+        literals alone an `IntLiteral`, which the `var` materializes as `Int`), and
+        a `comptime` or `alias` one of such an `e` with a name of type `Int` in it (its names read
+        where the declaration is, so never the declaration itself), and the one target of a `for
+        x in range(...):` over the pinned `range` each of whose arguments is such an `e`, of
+        `Int` values or of literals alone (an `IntLiteral`, an `Indexer` at int_literal.mojo :24,
+        as the overloads' `T` is; range.mojo's overloads at :461, :498 and :535 iterate `Int`
+        values, `_ZeroStartingRange.__next__` at :61 and the others'), its names read where the
+        `for` is; any other binding (two or more in one scope, another assignment, an
+        import, another target) has none."""
         b = nearest_binding(self, at, name)
-        if b.kind not in ('decl', 'with', 'param') or (name, at) in seen:
+        if b.kind not in ('decl', 'with', 'param', 'assign', 'target') or (name, at) in seen:
             return None
+        seen = seen + ((name, at),)
+
+        def kind(e: str, off: int) -> str | None:
+            # the kind of the `Int` expression `e` read at `off` (`int_kind`): its names' by
+            # their bindings there, its calls those of the pinned `ceildiv` of two arguments
+            return int_kind(tokens(e, 0, len(e)), lambda t: 'lit' if lit_decl(nearest_binding(
+                self, off, t.text)) else 'int' if self.type_of(t.text, off, seen) == 'Int' else
+                None, lambda t, k: t.text == 'ceildiv' and k == 2 and
+                std_name(Env(self, off, {}), 'ceildiv') is None)
 
         def named(ty: str, off: int) -> str | None:
+            if ty.strip() == 'Int':
+                return 'Int' if 'Int' in PINNED and std_name(Env(self, off, {}), 'Int') is None \
+                    else None
             b = re.match(r'([A-Za-z_]\w*)\s*(?:\[.*\])?$', ty.strip(), re.S)
-            return b.group(1) if b and b.group(1) in PINNED and self.pins(b.group(1), off) \
-                else None
+            return b.group(1) if b and b.group(1) in PINNED_SRC and b.group(1) in PINNED and \
+                self.pins(b.group(1), off) else None
+        if b.kind in ('assign', 'target'):
+            m = FOR_RANGE.match(self.ts, b.off)
+            if not m or m.group(1) != name or 'Int' not in PINNED or \
+                    std_name(Env(self, b.off, {}), 'range') is not None or \
+                    (e := balanced(self.ts, m.end() - 1, '(', ')')) < 0 or \
+                    not re.match(r'[ \t]*:', self.ts[e:]):
+                return None
+            args = split_top(self.ts[m.end():e - 1])
+            return 'Int' if args and all(kind(a, b.off) for a in args) else None
         if b.kind == 'with':
             return named(b.what[2], b.off)
         if b.kind == 'param':
@@ -1121,12 +1317,19 @@ class Src:
             return None
         if ty:
             return named(ty, off)
-        if (c := re.match(r'([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*\(.*\)$', e, re.S)):
-            return named(c.group(1), off)
-        if (c := re.match(r'([A-Za-z_]\w*)\s*\.\s*enqueue_create_buffer\s*\[', e)) and \
-                self.type_of(c.group(1), off, seen + ((name, at),)) == 'DeviceContext':
-            return 'DeviceBuffer'
-        return None
+        if (c := re.match(r'([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*\(.*\)$', e, re.S)) and \
+                (ty := named(c.group(1), off)):
+            return ty
+        if (c := re.match(r'([A-Za-z_]\w*)\s*\.\s*(\w+)\s*\[', e)) and c.group(2) in CREATES and \
+                one_call(e, c.end() - 1) and self.type_of(c.group(1), off, seen) == 'DeviceContext':
+            return CREATES[c.group(2)]
+        if kw not in ('var', 'comptime', 'alias') or 'Int' not in PINNED:
+            return None
+        ints = self.__dict__.setdefault('_ints', {})
+        if (b.off, name) not in ints:     # a cycle's cut may read None: never a wrong `Int`
+            ints[b.off, name] = kind(e, off)
+        k = ints[b.off, name]
+        return 'Int' if k == 'int' or k == 'lit' and kw == 'var' else None
 
     def unpinned(self, name: str, at: int) -> str:
         """Why the nearest binding of `name` at offset `at` (`nearest_binding`) is of no pinned
@@ -1142,7 +1345,7 @@ class Src:
         elif b.kind == 'decl' and b.what[4] != 'tuple':
             off, ty = b.what[1], b.what[3] or b.what[2]
         m = re.match(r'\s*([A-Za-z_]\w*)', ty or '')
-        why = m and m.group(1) in PINNED and pin_check(Env(self, off, {}), m.group(1),
+        why = m and m.group(1) in PINNED_SRC and pin_check(Env(self, off, {}), m.group(1),
                                                        PINNED_FROM, PINNED_SRC[m.group(1)])
         return f' ({why})' if why and why.startswith('the import in ') else ''
 
@@ -2013,18 +2216,20 @@ def launches(s: Src, fn: str, defn: tuple[str, int] | None = None,
         name, where = m.group(1), f'{s.where}:{s.line(m.start()) + 1}'
         if re.search(r'\b(?:def|fn)\s+$', t[s.starts[s.line(m.start())]:m.start()]):
             continue
-        b = m.end() + len(t[m.end():]) - len(t[m.end():].lstrip())
-        if name.startswith('enqueue_function') and t[b:b + 1] == '[':
+        # its brackets and argument list as every scan reads an invocation (`invocation` on the
+        # file's logical view: after spaces or tabs only, never past the statement's end)
+        b, p, _ = invocation(s.ts, m.end())
+        if name.startswith('enqueue_function') and b is not None:
             e = balanced(t, b, '[', ']')
             k = split_top(t[b + 1:e - 1]) if e > 0 else []
-            p = e + len(t[e:]) - len(t[e:].lstrip()) if e > 0 else len(t)
-            q = balanced(t, p, '(', ')') if t[p:p + 1] == '(' else -1
+            q = balanced(t, p, '(', ')') if p is not None and e > 0 else -1
             if not k or q < 0:
                 raise Unresolved(f'the use of {name} at {where} is no launch the step reads (its '
-                                 'kernel bracket or its argument list does not close)')
+                                 'kernel bracket or its argument list does not close, or no '
+                                 'argument list follows it in its statement)')
             kern, koff, args = k[0], m.start(), ' '.join(t[p + 1:q - 1].split())
-        elif name.startswith('enqueue_function') and t[b:b + 1] == '(' and \
-                (q := balanced(t, b, '(', ')')) > 0 and (a := split_top(t[b + 1:q - 1])) and \
+        elif name.startswith('enqueue_function') and p is not None and \
+                (q := balanced(t, p, '(', ')')) > 0 and (a := split_top(t[p + 1:q - 1])) and \
                 not re.match(r'^[A-Za-z_]\w*\s*=(?!=)', a[0]):
             kern, koff = handle_kernel(s, m.start(), a[0], where)
             args = ', '.join(' '.join(x.split()) for x in a[1:])
@@ -2055,10 +2260,12 @@ def launches(s: Src, fn: str, defn: tuple[str, int] | None = None,
 
 def pinned_files() -> dict[str, str]:
     """The pinned library's files the reader reads by their pinned meaning, path -> SHA-256
-    (`PINNED_SRC`, `PINNED_FROM`, `PINNED_DIM`, `PINNED_NAMES`, `PINNED_DTYPE`, `PINNED_STD`),
-    each digest the one the table was read at where it was (`PINNED_AT`, `pin_check`'s)."""
+    (`PINNED_SRC`, `PINNED_FROM`, `PINNED_DIM`, `PINNED_NAMES`, `PINNED_DTYPE`, `PINNED_STD`,
+    `PINNED_INT`), each digest the one the table was read at where it was (`PINNED_AT`,
+    `pin_check`'s)."""
     return {rel: PINNED_AT.get(rel, d) for pins in (PINNED_SRC, PINNED_FROM, PINNED_DIM,
-                                                    PINNED_NAMES, PINNED_DTYPE, PINNED_STD)
+                                                    PINNED_NAMES, PINNED_DTYPE, PINNED_STD,
+                                                    PINNED_INT)
             for rel, d in pins.values()}
 
 
@@ -2113,8 +2320,8 @@ def std_name(at: Env, name: str) -> str | None:
     module, an `as` alias), or that module a file of the trees read (`pin_check`): the pinned
     module (`std_names`) is what that import reaches."""
     if name not in STD:
-        return (f'the pinned standard library\'s {name} is not read: no pinned prelude, std.math '
-                'and range.mojo read')
+        return (f'the pinned standard library\'s {name} is not read: no pinned prelude, std.math, '
+                'std.random and range.mojo read')
     s = at.src
     if not STD[name]:
         return shadowed(at, name)
@@ -2158,7 +2365,9 @@ def pin_check(at: Env, name: str, mods, pin: tuple[str, str], toolchain: bool = 
     resolver of the files read, `Src.graph`) is not the pinned file `pin` (its path) at the
     digest the table was read at (`PINNED_AT`, else `pin`'s; the digest order.tsv records, the
     witness step's `Checked`, else that of the text read): a local file that shadows the module
-    (`Graph.module` looks in the importing file's directory first), or another file, is named.
+    (`Graph.module` looks in the importing file's directory first), or another file, is named,
+    and so is the name when that file defines none of it and no import in it reaches one
+    (`Graph.origin`'s `other`).
     With `toolchain`, an import whose module has no file in the trees read is the toolchain's
     (the pinned file read from the library at its digest by `pinned_table` or `std_names`; in a
     run with a library the trees hold the pinned modules of `PINNED_FROM`, so it is one only
@@ -2187,6 +2396,10 @@ def pin_check(at: Env, name: str, mods, pin: tuple[str, str], toolchain: bool = 
     want = PINNED_AT.get(pin[0], pin[1])
     if o == (pin[0], name) and d == want:
         return None
+    if o == 'other' and got and f:      # the file reached, and the name it does not give
+        return (f'the import in {s.where} binds {name}, which neither the file it reaches nor '
+                f'an import in that file defines (from {got[0]}, the file {f}), not the pinned '
+                f'{pin[0]} at {want[:16]}')
     return (f'the import in {s.where} binds {":".join(o) if isinstance(o, tuple) else o}'
             f'{" at digest " + d[:16] if d else ""}'
             f'{" (from " + got[0] + (", the file " + f if f else "") + ")" if got else ""}, not '
@@ -2226,16 +2439,17 @@ def graph_of(s: Src) -> Graph:
 def stars_at(s: Src, at: int | None = None) -> tuple:
     """The `*` import statements of the file of `s` (any `from m import *`, one after a `;`
     included), each as `MOJO_IMPORT`'s match; with `at`, a use's code offset, only those of the
-    scopes that hold it: none in a function's or a type's body (`Graph.fn_scopes`,
-    `Graph.type_scopes`, the resolver's, `graph_of`) that does not hold `at`, so a sibling
-    function's is not one (a branch suite's is, as `Graph.binds` reads one outside it)."""
+    scopes that hold it: none in a function's or a type's body (`Graph.walls`, the scopes the
+    resolver's named imports are read by too, `Graph.held`, `graph_of`) that does not hold `at`,
+    so a sibling function's or type's is not one (a branch suite's is, as `Graph.binds` reads
+    one outside it)."""
     if (ms := getattr(s, 'star_imports', None)) is None:
         ms = s.star_imports = tuple(m for m in MOJO_IMPORT.finditer(s.ts)
                                     if re.search(r'\bimport\s+\(?\s*\*', s.ts[m.start():m.end()]))
     if at is None or not ms:
         return ms
     g = graph_of(s)
-    out = [x for x in g.fn_scopes(s.where) + g.type_scopes(s.where) if not x[1] <= at < x[2]]
+    out = [x for x in g.walls(s.where) if not x[1] <= at < x[2]]
     return tuple(m for m in ms if not any(x[1] <= m.start() < x[2] for x in out))
 
 

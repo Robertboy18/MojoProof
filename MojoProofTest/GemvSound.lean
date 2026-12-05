@@ -13,7 +13,7 @@ of `Ev`, and such a trace has no race and keeps the promise of `!invariant.load`
 words' values (the section in `MojoProofTest.GemvDet`), gemv_kernel is sound at `sig` for the
 rows' values at each oracle family (`GemvDet.kernel_det`, through Theorem 0 at `sig`,
 `kernel_sound_sig` in MojoProof/Sym/SigKernel.lean), so it is sound against
-`GPUProof.Spec.matVec` (`kernel_sound`), and the start's grid is sound (`Grid.Sound`,
+`MojoProof.Core.Spec.matVec` (`kernel_sound`), and the start's grid is sound (`Grid.Sound`,
 `grid_sound`).
 
 * `Ev`: a lane's events, as gemv_kernel's IR has them (tests/corpus/gemv/, the `.ll` of
@@ -37,7 +37,7 @@ rows' values at each oracle family (`GemvDet.kernel_det`, through Theorem 0 at `
   `alloca` slots and reads the matrix and the vector only (`Lanes.mem2_ext`);
 * `rowsObs`, `RowsDot`, `RowsRule`, `starts`: the output rows (loaded by the `who` the start
   gives thread `32 i`), `grid_rows`' relation of them (each row its `warpDot` up to NaNs), the
-  rule of `GPUProof.Spec.matVec (GPUProof.laneVecGrade 32 5 _)`, which rows that load as their
+  rule of `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade 32 5 _)`, which rows that load as their
   `warpDot`s up to NaNs meet (`MojoProof.Tile.warpDot_matVec_holds`), and the launch's start on
   a memory closed for its arguments (`Grid.start_of_check`);
 * in `namespace MojoProofTest.GemvDet`, the rows' values: `loopNums`, `shflStep`, `roundNum`,
@@ -108,8 +108,8 @@ def writer (N p0 : Nat) (_ : Nat) (b : Nat) (i : Int) : Option Nat :=
 
 /-- **No race among gemv_kernel's lanes' events**, for every launch `L`, number `N`, blocks
 `p0`, `bA` and `bV` below `N` with `bA` and `bV` not `p0`, row count `M` and trace `tr` with the
-premises of `GPUProof.racy_iff`: if every event of `tr` is one of `Ev`, `tr` has no data race
-(`GPUProof.racy` at `sig`). `racy_eq_false_of_writers` at `writer`, each thread its own tile: a
+premises of `MojoProof.Core.racy_iff`: if every event of `tr` is one of `Ev`, `tr` has no data race
+(`MojoProof.Core.racy` at `sig`). `racy_eq_false_of_writers` at `writer`, each thread its own tile: a
 slot's bytes are its owner's, row `i`'s bytes of `p0` are thread `32 i`'s, and the matrix and the
 vector are only read. -/
 theorem racy_ev {L : Launch} {N p0 bA bV M : Nat} {tr : List Event} (hp : p0 < N)
@@ -117,7 +117,7 @@ theorem racy_ev {L : Launch} {N p0 bA bV M : Nat} {tr : List Event} (hp : p0 < N
     (he : ∀ e ∈ tr, Ev N p0 bA bV M e)
     (hU : ∀ a, Event.access a ∈ tr → a.who.thread < volume L.grid * volume L.block ∧
       a.who.cta = a.who.thread / volume L.block) (hs : Trace.Shaped tr.reverse) :
-    GPUProof.racy sig (tr.map (Event.toCore L)).reverse = false := by
+    MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = false := by
   refine racy_eq_false_of_writers (W := writer N p0) (own := fun _ n => n) hU hs ?_
     (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ _ h => h)
   intro x hx i h1 h2
@@ -143,12 +143,12 @@ theorem racy_ev {L : Launch} {N p0 bA bV M : Nat} {tr : List Event} (hp : p0 < N
 
 /-- **gemv_kernel's lanes' events keep the promise of `!invariant.load`**, for every launch, number
 `N`, blocks `bA` and `bV` below `N` and not `p0`, row count `M` and trace `tr`: if every event of
-`tr` is one of `Ev`, `tr` keeps it (`GPUProof.kept` at `sig`). `kept_of_split` at the blocks `p0`
+`tr` is one of `Ev`, `tr` keeps it (`MojoProof.Core.kept` at `sig`). `kept_of_split` at the blocks `p0`
 and those from `N` on: the `!invariant.load`s are reads of `bA` and `bV`, and the accesses that
 write are at `p0` and the slots. -/
 theorem kept_ev {L : Launch} {N p0 bA bV M : Nat} {tr : List Event} (hA : bA < N) (hV : bV < N)
     (hA0 : bA ≠ p0) (hV0 : bV ≠ p0) (he : ∀ e ∈ tr, Ev N p0 bA bV M e) :
-    GPUProof.kept sig (tr.map (Event.toCore L)).reverse = true := by
+    MojoProof.Core.kept sig (tr.map (Event.toCore L)).reverse = true := by
   refine kept_of_split (W := fun b => b = p0 ∨ N ≤ b) (fun a ha hi => ?_) (fun a ha hw => ?_)
   · obtain ⟨a', ha', -, hc⟩ := he _ ha
     have e := Event.access.inj ha'
@@ -165,7 +165,7 @@ theorem kept_ev {L : Launch} {N p0 bA bV M : Nat} {tr : List Event} (hA : bA < N
     rcases hc with ⟨h, -, -⟩ | ⟨hw', -⟩ | ⟨hptr, -⟩
     · exact .inr h
     · cases hi : a.invariant <;>
-        simp [Access.kind, hat, hw', hi, GPUProof.Kind.writes] at hw
+        simp [Access.kind, hat, hw', hi, MojoProof.Core.Kind.writes] at hw
     · exact .inl (by rw [hptr])
 
 /-- For every warp of gemv_kernel, the lanes' `alloca`s keep the trace (`Mem.alloc_trace`). -/
@@ -287,15 +287,15 @@ def RowsDot (L : Launch) (g : Grid) (c : Nat → Ctx) (M K p0 : Nat)
 
 /-- The matrix-vector rule's relation of the output rows, for every sizes `M`, `K`, width `bits`
 and input words `I`: the rows load as binary32 words `W i` (`Val.ofFloat`) that meet the rule of
-`GPUProof.Spec.matVec (GPUProof.laneVecGrade 32 5 fun n => ⌈n / 32⌉)` at size `(M, K)`, encoding
-`MojoProof.Tile.matVecEnc FloatTy.float.fmt bits` and inputs `I` (`GPUProof.FloatRule.Holds`):
+`MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉)` at size `(M, K)`, encoding
+`MojoProof.Tile.matVecEnc FloatTy.float.fmt bits` and inputs `I` (`MojoProof.Core.FloatRule.Holds`):
 `MojoProof.Tile.Loads` at that rule. It names no oracle. -/
 def RowsRule {M : Nat} (K bits : Nat)
     (I : (MojoProof.Tile.matVecEnc FloatTy.float.fmt bits (M, K)).inp.Words)
     (f : Fin M → Except Fault Val) : Prop :=
   MojoProof.Tile.Loads .float
-    ((GPUProof.Spec.matVec (GPUProof.laneVecGrade (2 ^ 5) 5 fun n => (n + 2 ^ 5 - 1) / 2 ^ 5)
-        (GPUProof.laneVecGrade_mono _ _ _)).rule.Holds (M, K)
+    ((MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade (2 ^ 5) 5 fun n => (n + 2 ^ 5 - 1) / 2 ^ 5)
+        (MojoProof.Core.laneVecGrade_mono _ _ _)).rule.Holds (M, K)
         (MojoProof.Tile.matVecEnc FloatTy.float.fmt bits (M, K)) I) f
 
 -- `rows_holds`' statement at f6df072, from `MojoProof.Tile.warpDot_matVec_holds` (its proof): rows
@@ -399,7 +399,7 @@ theorem rowsEq_words {t : FloatTy} {oracle : Nat → Nat → Nat} {M K : Nat}
 /-- **Rows that are the rows' values meet the matrix-vector rule** (test of gemv_kernel's rows,
 for every IEEE float type `t`, width `bits`, oracle family, sizes, matrix `A` and vector `v` of
 `t`'s words, input words `I` that hold them and loads `f` that are the rows' values): `f` loads
-as words that meet the rule of `GPUProof.Spec.matVec` at `GPUProof.laneVecGrade (2 ^ 5) 5`, the
+as words that meet the rule of `MojoProof.Core.Spec.matVec` at `MojoProof.Core.laneVecGrade (2 ^ 5) 5`, the
 error bound of the strided loops and the butterfly: `MojoProof.Tile.warpDot_matVec_holds` grades
 the words `rowsEq_words` gives. -/
 theorem rowsEq_holds {t : FloatTy} (ht : t.fmt.isIEEE = true) (bits : Nat)
@@ -410,8 +410,8 @@ theorem rowsEq_holds {t : FloatTy} (ht : t.fmt.isIEEE = true) (bits : Nat)
     (hv : ∀ j, I (.inr j) = v.getScalar j) {f : Fin M → Except Fault Val}
     (h : RowsEq t oracle K A v f) :
     MojoProof.Tile.Loads t
-      ((GPUProof.Spec.matVec (GPUProof.laneVecGrade (2 ^ 5) 5 fun n => (n + 2 ^ 5 - 1) / 2 ^ 5)
-        (GPUProof.laneVecGrade_mono _ _ _)).rule.Holds (M, K)
+      ((MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade (2 ^ 5) 5 fun n => (n + 2 ^ 5 - 1) / 2 ^ 5)
+        (MojoProof.Core.laneVecGrade_mono _ _ _)).rule.Holds (M, K)
         (MojoProof.Tile.matVecEnc t.fmt bits (M, K)) I) f :=
   (rowsEq_words h).loads fun _ hW =>
     MojoProof.Tile.warpDot_matVec_holds (σ := (M, K)) ht bits true _ A v hA hv hW
@@ -595,8 +595,8 @@ launch `L` whose blocks and grid are one-dimensional (`y` and `z` sizes 1), whos
 argument values `p0`, `bA`, `bV` (pointers at offset 0), `M`, any `%4` and `K`, caller's memory
 `m` with no block from `next` on, address choice and oracle family `oracle` whose start gives
 `(g, c)`, with `grid_rows`' bounds and buffers: the grid's warps have a canonical run (`CanonRun`)
-to a memory whose trace has no data race (`GPUProof.racy` at `sig`, under `GPUProof.racy_iff`'s
-premises) and keeps the promise of `!invariant.load` (`GPUProof.kept`), and whose output rows
+to a memory whose trace has no data race (`MojoProof.Core.racy` at `sig`, under `MojoProof.Core.racy_iff`'s
+premises) and keeps the promise of `!invariant.load` (`MojoProof.Core.kept`), and whose output rows
 (`rowsObs`) are the rows' values at `oracle` (`RowsEq`). By `Lanes.grid_run_inv` with the
 invariant "`next` is `g`'s and the trace since the start is of `Ev`" (`lanes_ext` by
 `lanes_events`; `out_ext` by `out_events`), `racy_ev`, `kept_ev` and `rows_eq_of_loads` at the
@@ -623,8 +623,8 @@ theorem grid_det_end {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     ∃ Es m', CanonRun L c (Grid.thread g) (warps L g.threads.size) g.mem Es m' ∧
       ((∀ a, Event.access a ∈ m'.trace → a.who.thread < volume L.grid * volume L.block ∧
         a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
-        GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
-      GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
+        MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
+      MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
       ∃ f, rowsObs L M p0 m' = some f ∧ RowsEq .float oracle K A v f := by
   have hv : volume L.block = L.block .x := by simp only [volume, hby, hbz, Nat.mul_one]
   have h32 : 32 ∣ volume L.block := hv ▸ hx
@@ -676,12 +676,12 @@ theorem grid_det_end {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
 every valid launch `L` whose blocks and grid are one-dimensional, whose block's `x` size 32
 divides and whose warps' rows cover the matrix's rows, and every caller's memory closed for the
 arguments with `kernel_sound`'s buffers and holds, gemv_kernel is sound at `sig`
-(`GPUProof.Kernel.Sound`) at every address choice and the oracle family `oracle` (the admission
+(`MojoProof.Core.Kernel.Sound`) at every address choice and the oracle family `oracle` (the admission
 `ω.2 = oracle`), for the output rows (`rowsObs`) and the relation `RowsEq .float oracle K A v`:
 each output row `i` loads as `rowVal oracle A v i`. At each choice the launch starts (`starts`),
 `grid_det_end` gives the run, `CanonRun.start_done` its done grid, not bad by `Grid.not_bad`, and
 Theorem 0 at `sig` the soundness (an instance of `kernel_sound_sig`, MojoProof/Sym/SigKernel.lean,
-by `GPUProof.Sound.of_one_run`). -/
+by `MojoProof.Core.Sound.of_one_run`). -/
 theorem kernel_det {L : Launch} {m : Mem} {M K p0 bA bV : Nat} {x4 : BitVec 32}
     (hC : m.Closed [.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩, .ptr ⟨bV, 0⟩, .bits 32 (BitVec.ofNat 32 M),
       .bits 32 x4, .bits 32 (BitVec.ofNat 32 K)])
@@ -698,7 +698,7 @@ theorem kernel_det {L : Launch} {m : Mem} {M K p0 bA bV : Nat} {x4 : BitVec 32}
       (rowMajor gemv.prog.layout (.fp .float) 0) A)
     (hV : m.Holds gemv.prog.layout bV (.fp .float) (Val.ofFloat .float)
       (rowMajor gemv.prog.layout (.fp .float) 0) v) (oracle : Nat → Nat → Nat) :
-    GPUProof.Kernel.Sound sig (gemv.prog, gemv.fn_0) L [.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩,
+    MojoProof.Core.Kernel.Sound sig (gemv.prog, gemv.fn_0) L [.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩,
       .ptr ⟨bV, 0⟩, .bits 32 (BitVec.ofNat 32 M), .bits 32 x4, .bits 32 (BitVec.ofNat 32 K)] m
       (fun ω => ω.2 = oracle) (fun b => rowsObs L M p0 { blocks := b })
       (RowsEq .float oracle K A v) := by
@@ -708,7 +708,7 @@ theorem kernel_det {L : Launch} {m : Mem} {M K p0 bA bV : Nat} {x4 : BitVec 32}
   obtain ⟨_, _, hc, hr, hk, f, hy, hR⟩ := grid_det_end hs rfl hL hx hby hbz hgy hgz hM hK hMK hMx
     hC.above hb0 hf0 hbA hbV hfA hfV hA hV
   obtain ⟨z, ⟨_, hp⟩, hd, rfl⟩ := CanonRun.start_done hs hL.volume_pos hc
-  have hreach := GPUProof.Path.exists_iff.1 ⟨_, hp⟩
+  have hreach := MojoProof.Core.Path.exists_iff.1 ⟨_, hp⟩
   have hfits := Grid.start_reach_fits hs hreach
   exact ⟨z, hreach, hd, Grid.not_bad hs hreach hd (hr hfits.trace hfits.2) hk, f, hy, hω ▸ hR⟩
 
@@ -747,8 +747,8 @@ example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     ∃ Es m', CanonRun L c (Grid.thread g) (warps L g.threads.size) g.mem Es m' ∧
       ((∀ a, Event.access a ∈ m'.trace → a.who.thread < volume L.grid * volume L.block ∧
         a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
-        GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
-      GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
+        MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
+      MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
       ∃ f, rowsObs L M p0 m' = some f ∧ RowsDot L g c M K p0 A v f := by
   obtain ⟨Es, m', hc, hr, hk, f, hy, hR⟩ := grid_det_end hs ha hL hx hby hbz hgy hgz hM hK hMK
     hMx hm hb0 hf0 hbA hbV hfA hfV hA hV
@@ -817,9 +817,9 @@ whose blocks and grid are one-dimensional (`y` and `z` sizes 1), whose block's `
 and whose warps' rows cover the matrix's rows (`M ≤ L.block .x / 32 · L.grid .x`), argument values
 `p0`, `bA`, `bV` (pointers at offset 0), `M`, a word `%4` and `K`, caller's memory `m` closed for
 them (`Mem.Closed`) with `grid_rows`' bounds and buffers holding `A` and `v`, width `bits` and input
-words `I` that hold `A` and `v`: the kernel is sound at `sig` (`GPUProof.Kernel.Sound`) at every
+words `I` that hold `A` and `v`: the kernel is sound at `sig` (`MojoProof.Core.Kernel.Sound`) at every
 address choice and oracle family (the admission `True`), for the output rows (`rowsObs`) and the
-rule of `GPUProof.Spec.matVec (GPUProof.laneVecGrade 32 5 fun n => ⌈n / 32⌉)` (`RowsRule`). A
+rule of `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉)` (`RowsRule`). A
 corollary of `GemvDet.kernel_det`: at each choice `ω`, `kernel_det` at its oracle family `ω.2`
 gives the run, whose rows are the rows' values (`RowsEq`), so they meet `RowsRule`
 (`GemvDet.rowsEq_rule`). -/
@@ -842,7 +842,7 @@ theorem kernel_sound {L : Launch} {m : Mem} {M K p0 bA bV : Nat} {x4 : BitVec 32
     (bits : Nat) (I : (MojoProof.Tile.matVecEnc FloatTy.float.fmt bits (M, K)).inp.Words)
     (hIA : ∀ i j, I (.inl (i, j)) = TorchLean.Tensor.get2 A i j)
     (hIv : ∀ j, I (.inr j) = v.getScalar j) :
-    GPUProof.Kernel.Sound sig (gemv.prog, gemv.fn_0) L [.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩,
+    MojoProof.Core.Kernel.Sound sig (gemv.prog, gemv.fn_0) L [.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩,
       .ptr ⟨bV, 0⟩, .bits 32 (BitVec.ofNat 32 M), .bits 32 x4, .bits 32 (BitVec.ofNat 32 K)] m
       (fun _ => True) (fun b => rowsObs L M p0 { blocks := b })
       (RowsRule K bits I) := fun ω _ => by
@@ -872,7 +872,7 @@ example {L : Launch} {m : Mem} {M K p0 bA bV : Nat} {x4 : BitVec 32}
     (bits : Nat) (I : (MojoProof.Tile.matVecEnc FloatTy.float.fmt bits (M, K)).inp.Words)
     (hIA : ∀ i j, I (.inl (i, j)) = TorchLean.Tensor.get2 A i j)
     (hIv : ∀ j, I (.inr j) = v.getScalar j) :
-    GPUProof.Kernel.Sound sig (gemv.prog, gemv.fn_0) L [.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩,
+    MojoProof.Core.Kernel.Sound sig (gemv.prog, gemv.fn_0) L [.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩,
       .ptr ⟨bV, 0⟩, .bits 32 (BitVec.ofNat 32 M), .bits 32 x4, .bits 32 (BitVec.ofNat 32 K)] m
       (fun ω => ∀ q, ω.1 q < 2 ^ 60) (fun b => rowsObs L M p0 { blocks := b })
       (RowsRule K bits I) :=
@@ -917,7 +917,7 @@ The memory premises by `GemvWarpRun.n3_caller` (`GemvThread.mem_caller`), the la
 `launch2_valid`, `decide` on numerals and `rfl`, `hIA` and `hIv` by `rfl`; no run is evaluated.
 -/
 theorem sound64 :
-    GPUProof.Kernel.Sound sig (gemv.prog, gemv.fn_0) (launch2 1 1 64 1) [.ptr ⟨3, 0⟩,
+    MojoProof.Core.Kernel.Sound sig (gemv.prog, gemv.fn_0) (launch2 1 1 64 1) [.ptr ⟨3, 0⟩,
       .ptr ⟨1, 0⟩, .ptr ⟨2, 0⟩, .bits 32 (BitVec.ofNat 32 2), .bits 32 0,
       .bits 32 (BitVec.ofNat 32 4)] n3 (fun _ => True)
       (fun b => rowsObs (launch2 1 1 64 1) 2 3 { blocks := b })
@@ -930,7 +930,7 @@ theorem sound64 :
 -- `sound64`'s statement at f709d3c, from it: at the admission "address choice below `2 ^ 60`",
 -- where it now has `True`.
 example :
-    GPUProof.Kernel.Sound sig (gemv.prog, gemv.fn_0) (launch2 1 1 64 1) [.ptr ⟨3, 0⟩,
+    MojoProof.Core.Kernel.Sound sig (gemv.prog, gemv.fn_0) (launch2 1 1 64 1) [.ptr ⟨3, 0⟩,
       .ptr ⟨1, 0⟩, .ptr ⟨2, 0⟩, .bits 32 (BitVec.ofNat 32 2), .bits 32 0,
       .bits 32 (BitVec.ofNat 32 4)] n3 (fun ω => ∀ q, ω.1 q < 2 ^ 60)
       (fun b => rowsObs (launch2 1 1 64 1) 2 3 { blocks := b })
@@ -941,14 +941,14 @@ example :
 32 × 2 threads, `launch2 1 1 32 2`, the output at block 3): threads 0 and 32, the first threads of
 its two warps, both have row 0 (`row`: gemv IR lines 13-21 read only `.x` registers), and lane 0's
 stores at row 0 (IR line 136: 4 bytes at offset `4 · row` of the output) by the two of them make a
-racy trace (`GPUProof.racy` at `sig`, by evaluation), while thread 32's store at row 1 (offset 4),
+racy trace (`MojoProof.Core.racy` at `sig`, by evaluation), while thread 32's store at row 1 (offset 4),
 its row at one block of 64 threads, would not. No theorem states that a run of gemv_kernel at this
 launch reaches both stores; `kernel_sound`'s `y = z = 1` premises exclude the launch. -/
 theorem row_race : row ((launch2 1 1 32 2).env 0) = 0 ∧ row ((launch2 1 1 32 2).env 32) = 0 ∧
-    GPUProof.racy sig ([Event.access ⟨⟨32, 0⟩, ⟨3, 0⟩, 4, true, none, false⟩,
+    MojoProof.Core.racy sig ([Event.access ⟨⟨32, 0⟩, ⟨3, 0⟩, 4, true, none, false⟩,
       .access ⟨⟨0, 0⟩, ⟨3, 0⟩, 4, true, none, false⟩].map
         (Event.toCore (launch2 1 1 32 2))).reverse = true ∧
-    GPUProof.racy sig ([Event.access ⟨⟨32, 0⟩, ⟨3, 4⟩, 4, true, none, false⟩,
+    MojoProof.Core.racy sig ([Event.access ⟨⟨32, 0⟩, ⟨3, 4⟩, 4, true, none, false⟩,
       .access ⟨⟨0, 0⟩, ⟨3, 0⟩, 4, true, none, false⟩].map
         (Event.toCore (launch2 1 1 32 2))).reverse = false := by
   decide +kernel

@@ -1,4 +1,4 @@
-import GPUProof.Sound
+import MojoProof.Core.Sound
 import MojoProof.Sem.RaceSig
 import MojoProof.Sem.Buffer
 
@@ -6,7 +6,7 @@ import MojoProof.Sem.Buffer
 # Traces and grids through the one-run theorem
 
 Proved for every launch and trace, with a race the core's `racy` at `sig` and the promise of
-`!invariant.load` the core's `GPUProof.kept` at `sig`, both of the trace's core events, oldest
+`!invariant.load` the core's `MojoProof.Core.kept` at `sig`, both of the trace's core events, oldest
 first; the theorems about races are for every trace whose accesses are by threads of the launch
 in their blocks of threads and that is shaped (the premises of `racy_iff`,
 MojoProof/Sem/RaceSig.lean):
@@ -14,7 +14,7 @@ MojoProof/Sem/RaceSig.lean):
 * a trace that breaks the promise of `!invariant.load` stays broken when an event is added
   (`kept_cons`; a racy trace stays racy, `racy_cons`, and the kinds and overlap lemmas below are
   in MojoProof/Sem/RaceSig.lean); the core's `kept` at `sig` is a property of
-  the set of events: no access that writes for the core (`GPUProof.Kind.writes`: a write or an
+  the set of events: no access that writes for the core (`MojoProof.Core.Kind.writes`: a write or an
   `atomicrmw`'s read, `Access.kind_writes`) overlaps a frozen read (an `!invariant.load` that
   neither writes nor is atomic, `Access.kind_frozen`) of the trace (`kept_sig_iff`, `kept_perm`;
   overlap is a common byte, `Access.overlaps_iff_bytes`); loads with `!invariant.load` outside a
@@ -51,10 +51,10 @@ Proved for every program, launch and observation:
 
 * `Grid.sound_of_one_run`: all seven fields of `Grid.Sound` from one run of a step relation on
   any state type that projects onto `Grid.Step` and lifts its steps, when that relation is
-  `Confluent` (GPUProof/OneRun.lean) up to an equivalence that preserves the core's `Done` at
+  `Confluent` (MojoProof/Core/OneRun.lean) up to an equivalence that preserves the core's `Done` at
   `sig` and the observation, with faults, racy traces and broken `!invariant.load` promises bad,
   done grids without a step, and the run ends in a state whose grid is done, is not bad and has
-  an observation that satisfies `R`. It is the core's one-run theorem `GPUProof.Clean.of_lift`
+  an observation that satisfies `R`. It is the core's one-run theorem `MojoProof.Core.Clean.of_lift`
   at `sig`, observing the grid's memory, along `x ↦ (π x, L, c)` (`sig_step_iff`), carried back
   to the grid by `Grid.Sound.of_clean`.
   The confluence is a hypothesis; no kernel's is proved here. The proof is in
@@ -79,7 +79,7 @@ Instances on the real `Grid.Step`:
 namespace MojoProof.Sem
 
 open LLVM Relation
-open GPUProof
+open MojoProof.Core
 
 section Trace
 
@@ -88,11 +88,11 @@ first): the core's `kept` of its core events, oldest first, holds exactly when n
 that writes for the core (`Kind.writes`: a write or an `atomicrmw`'s read) overlaps a frozen read
 of `tr` (`Access.kind_frozen`: a load with `!invariant.load`), before or after it. -/
 theorem kept_sig_iff {L : Launch} {tr : List Event} :
-    GPUProof.kept sig (tr.map (Event.toCore L)).reverse = true ↔
+    MojoProof.Core.kept sig (tr.map (Event.toCore L)).reverse = true ↔
       ∀ w a, Event.access w ∈ tr → Event.access a ∈ tr → w.kind.writes = true →
         a.kind = .frozen → a.overlaps w = false := by
-  rw [GPUProof.kept_iff]
-  simp only [GPUProof.Kept, List.mem_reverse, List.mem_map]
+  rw [MojoProof.Core.kept_iff]
+  simp only [MojoProof.Core.Kept, List.mem_reverse, List.mem_map]
   constructor
   · intro h w a hw ha hww haf
     rw [Bool.eq_false_iff]
@@ -107,12 +107,12 @@ theorem kept_sig_iff {L : Launch} {tr : List Event} :
 /-- A trace that breaks the promise of `!invariant.load` (the core's `kept` at `sig`) breaks it
 when an event is added, for every launch, event and trace. -/
 theorem kept_cons {L : Launch} (e : Event) {tr : List Event}
-    (h : GPUProof.kept sig (tr.map (Event.toCore L)).reverse = false) :
-    GPUProof.kept sig ((e :: tr).map (Event.toCore L)).reverse = false := by
-  cases hk : GPUProof.kept sig ((e :: tr).map (Event.toCore L)).reverse with
+    (h : MojoProof.Core.kept sig (tr.map (Event.toCore L)).reverse = false) :
+    MojoProof.Core.kept sig ((e :: tr).map (Event.toCore L)).reverse = false := by
+  cases hk : MojoProof.Core.kept sig ((e :: tr).map (Event.toCore L)).reverse with
   | false => rfl
   | true =>
-    have : GPUProof.kept sig (tr.map (Event.toCore L)).reverse = true :=
+    have : MojoProof.Core.kept sig (tr.map (Event.toCore L)).reverse = true :=
       kept_sig_iff.2 fun w a hw ha hww haf =>
         kept_sig_iff.1 hk w a (List.mem_cons_of_mem _ hw) (List.mem_cons_of_mem _ ha) hww haf
     rw [this] at h
@@ -121,8 +121,8 @@ theorem kept_cons {L : Launch} (e : Event) {tr : List Event}
 /-- The core's `kept` at `sig` does not depend on the order of the trace, for every launch and
 pair of traces. -/
 theorem kept_perm {L : Launch} {tr tr' : List Event} (h : tr.Perm tr') :
-    GPUProof.kept sig (tr.map (Event.toCore L)).reverse =
-      GPUProof.kept sig (tr'.map (Event.toCore L)).reverse := by
+    MojoProof.Core.kept sig (tr.map (Event.toCore L)).reverse =
+      MojoProof.Core.kept sig (tr'.map (Event.toCore L)).reverse := by
   rw [Bool.eq_iff_iff, kept_sig_iff, kept_sig_iff]
   constructor
   · intro k w a hw ha hww haf
@@ -136,7 +136,7 @@ promise (the core's `kept` at `sig`), for every launch, set of blocks and trace.
 theorem kept_of_split {L : Launch} {W : Nat → Prop} {tr : List Event}
     (hi : ∀ a, Event.access a ∈ tr → a.invariant = true → ¬ W a.ptr.block)
     (hw : ∀ e, Event.access e ∈ tr → e.kind.writes = true → W e.ptr.block) :
-    GPUProof.kept sig (tr.map (Event.toCore L)).reverse = true :=
+    MojoProof.Core.kept sig (tr.map (Event.toCore L)).reverse = true :=
   kept_sig_iff.2 fun e a he ha hwe haf => by
     have hb : a.ptr.block ≠ e.ptr.block := fun hb =>
       hi a ha ((Access.kind_frozen a).1 haf).2.2 (hb ▸ hw e he hwe)
@@ -263,8 +263,8 @@ theorem racy_eq_false_of_writers {ι : Type} {W : Nat → Nat → Int → Option
     (hX : ∀ x ∈ (phases tr).1, ∀ y ∈ (phases tr).1, x.1.ptr.block = y.1.ptr.block →
       (∃ i, W x.2 x.1.ptr.block i ≠ none) → (x.1.who.cta ≠ y.1.who.cta ∨ x.2 = y.2) →
       own x.2 x.1.who.thread = own y.2 y.1.who.thread → x.1.who.thread = y.1.who.thread) :
-    GPUProof.racy sig (tr.map (Event.toCore L)).reverse = false := by
-  cases h : GPUProof.racy sig (tr.map (Event.toCore L)).reverse
+    MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = false := by
+  cases h : MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse
   · rfl
   obtain ⟨x, hx, y, hy, hc⟩ := (racy_iff hU hs).1 h
   simp only [clash, Bool.and_eq_true, bne_iff_ne, ne_eq, Bool.or_eq_true, beq_iff_eq] at hc
@@ -303,7 +303,7 @@ theorem racy_eq_false_of_phased {ι : Type} {T : Nat → Nat → Option (Tiling 
     (hX : ∀ x ∈ (phases tr).1, ∀ y ∈ (phases tr).1, x.1.ptr.block = y.1.ptr.block →
       T x.2 x.1.ptr.block ≠ none → (x.1.who.cta ≠ y.1.who.cta ∨ x.2 = y.2) →
       own x.2 x.1.who.thread = own y.2 y.1.who.thread → x.1.who.thread = y.1.who.thread) :
-    GPUProof.racy sig (tr.map (Event.toCore L)).reverse = false :=
+    MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = false :=
   racy_eq_false_of_writers (W := fun p b i => (T p b).bind (·.at i)) (own := own) hU hs
     (fun x hx _ h1 h2 => (hO x hx).at h1 h2)
     (fun x hx y hy hc hb => by simp only [hG x hx y hy hc hb])
@@ -322,7 +322,7 @@ theorem racy_eq_false_of_owned {ι : Type} {T : Nat → Option (Tiling ι)} {own
       (∀ a e, Event.access a ∈ tr → Event.access e ∈ tr → a.ptr.block = e.ptr.block →
         T a.ptr.block ≠ none → own a.who.thread = own e.who.thread →
           a.who.thread = e.who.thread) →
-            GPUProof.racy sig (tr.map (Event.toCore L)).reverse = false := fun h hi =>
+            MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = false := fun h hi =>
   racy_eq_false_of_phased (T := fun _ => T) (own := fun _ => own) hU hs
     (fun _ hx => h _ (mem_phases hx))
     (fun _ _ _ _ _ _ => rfl) fun _ hx _ hy hb hT _ ho =>
@@ -343,10 +343,10 @@ theorem racy_kept_of_cells {L : Launch} {tr : List Event} {out w : Nat} {cell : 
     (hi : ∀ a, Event.access a ∈ tr → a.invariant = true → a.ptr.block ≠ out) :
     ((∀ a, Event.access a ∈ tr → a.who.thread < volume L.grid * volume L.block ∧
         a.who.cta = a.who.thread / volume L.block) → Trace.Shaped tr.reverse →
-      GPUProof.racy sig (tr.map (Event.toCore L)).reverse = false) ∧
-      GPUProof.kept sig (tr.map (Event.toCore L)).reverse = true := by
+      MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = false) ∧
+      MojoProof.Core.kept sig (tr.map (Event.toCore L)).reverse = true := by
   refine ⟨fun hU hs => ?_, kept_of_split (W := (· = out)) hi fun e he hw => ?_⟩
-  · cases h : GPUProof.racy sig (tr.map (Event.toCore L)).reverse
+  · cases h : MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse
     · rfl
     obtain ⟨x, hx, y, hy, hc'⟩ := (racy_iff hU hs).1 h
     simp only [clash, Bool.and_eq_true, bne_iff_ne, ne_eq, Bool.or_eq_true, beq_iff_eq] at hc'
@@ -380,8 +380,8 @@ theorem racy_kept_pointwise {L : Launch} {out n w : Nat} {tr : List Event}
         a.ptr.off = ((a.who.thread * w : Nat) : Int) ∧ a.len = w)) :
     ((∀ a, Event.access a ∈ tr → a.who.thread < volume L.grid * volume L.block ∧
         a.who.cta = a.who.thread / volume L.block) → Trace.Shaped tr.reverse →
-      GPUProof.racy sig (tr.map (Event.toCore L)).reverse = false) ∧
-      GPUProof.kept sig (tr.map (Event.toCore L)).reverse = true :=
+      MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = false) ∧
+      MojoProof.Core.kept sig (tr.map (Event.toCore L)).reverse = true :=
   racy_kept_of_cells (out := out) (cell := (· * w))
     (by simpa using apart_stride 0 (le_refl w))
     (fun a ha hb => by
@@ -420,7 +420,7 @@ theorem Grid.step_one {t : Thread} {M M' : Mem} (h : step (c 0) t M = .ok (.done
 
 /-- A done grid with at most the launch's number of threads does not fault. -/
 theorem done_not_faults {g : Grid} (hs : g.threads.size ≤ volume L.grid * volume L.block)
-    (h : GPUProof.Done sig (g, L, c)) : ¬ GPUProof.Faults sig (g, L, c) := by
+    (h : MojoProof.Core.Done sig (g, L, c)) : ¬ MojoProof.Core.Faults sig (g, L, c) := by
   intro hf
   obtain ⟨n, e, hf⟩ := Grid.faults_iff.1 hf
   rcases Grid.Done.get hs h n with hn | hn <;>
@@ -432,25 +432,25 @@ ghost state) that projects onto `Grid.Step` and lifts every grid step. If `rc` i
 `e` with `Bad` persistent; faults, racy traces and traces that break `!invariant.load` are bad;
 a state whose grid is done (the core's `Done` at `sig`) has no step; and `e` preserves `Done` and
 the observation; then one run of `rc` from `x₀` to a state whose grid is done, is not bad and
-observes `y` with `R y` makes the grid of `x₀` sound. It is `GPUProof.Clean.of_lift` at `sig`
+observes `y` with `R y` makes the grid of `x₀` sound. It is `MojoProof.Core.Clean.of_lift` at `sig`
 along `x ↦ (π x, L, c)`, whose steps are `rc`'s by `sig_step_iff`, for the observation
 `obs` of the grid's memory, carried back to the grid by `Grid.Sound.of_clean`. -/
 theorem Grid.sound_of_one_run {γ : Type*} {π : γ → Grid} {rc e : γ → γ → Prop} {Bad : γ → Prop}
     (hc : Confluent rc e Bad)
     (proj : ∀ {x x'}, rc x x' → Grid.Step L c (π x) (π x'))
     (lift : ∀ {x g'}, Grid.Step L c (π x) g' → ∃ x', rc x x' ∧ π x' = g')
-    (hF : ∀ x, GPUProof.Faults sig (π x, L, c) → Bad x)
-    (hT : ∀ x, GPUProof.racy sig ((π x).mem.trace.map (Event.toCore L)).reverse = true →
+    (hF : ∀ x, MojoProof.Core.Faults sig (π x, L, c) → Bad x)
+    (hT : ∀ x, MojoProof.Core.racy sig ((π x).mem.trace.map (Event.toCore L)).reverse = true →
       Bad x)
-    (hK : ∀ x, GPUProof.kept sig ((π x).mem.trace.map (Event.toCore L)).reverse = false → Bad x)
-    (hfin : ∀ {x g'}, GPUProof.Done sig (π x, L, c) → ¬ Grid.Step L c (π x) g')
-    (hD : ∀ {x x'}, e x x' → GPUProof.Done sig (π x, L, c) → GPUProof.Done sig (π x', L, c))
+    (hK : ∀ x, MojoProof.Core.kept sig ((π x).mem.trace.map (Event.toCore L)).reverse = false → Bad x)
+    (hfin : ∀ {x g'}, MojoProof.Core.Done sig (π x, L, c) → ¬ Grid.Step L c (π x) g')
+    (hD : ∀ {x x'}, e x x' → MojoProof.Core.Done sig (π x, L, c) → MojoProof.Core.Done sig (π x', L, c))
     {β : Type} {obs : Mem → Option β} {R : β → Prop}
     (hO : ∀ {x x'}, e x x' → obs (π x).mem = obs (π x').mem)
-    {n : Nat} {x₀ z : γ} (run : Path rc n x₀ z) (hz : GPUProof.Done sig (π z, L, c))
+    {n : Nat} {x₀ z : γ} (run : Path rc n x₀ z) (hz : MojoProof.Core.Done sig (π z, L, c))
     (hb : ¬ Bad z) {y : β} (hy : obs (π z).mem = some y) (hR : R y) :
     Grid.Sound L c (π x₀) obs R := by
-  obtain ⟨hC, h⟩ := GPUProof.Clean.of_lift (S := sig) (π := fun x => (π x, L, c))
+  obtain ⟨hC, h⟩ := MojoProof.Core.Clean.of_lift (S := sig) (π := fun x => (π x, L, c))
     (obs := fun s => obs s.1.mem) hc (fun hr => sig_step_iff.2 ⟨_, rfl, proj hr⟩)
     (fun hs => by
       obtain ⟨g', rfl, hg⟩ := sig_step_iff.1 hs
@@ -459,7 +459,7 @@ theorem Grid.sound_of_one_run {γ : Type*} {π : γ → Grid} {rc e : γ → γ 
     hF hT hK (fun hd hs => by
       obtain ⟨_, -, hg⟩ := sig_step_iff.1 hs
       exact hfin hd hg) hD hO run hz hb
-  have final : ∀ g, ReflTransGen (Grid.Step L c) (π x₀) g → GPUProof.Done sig (g, L, c) →
+  have final : ∀ g, ReflTransGen (Grid.Step L c) (π x₀) g → MojoProof.Core.Done sig (g, L, c) →
       obs g.mem = some y := fun g hg hd => (h (g, L, c) (sig_reach_iff.2 ⟨g, rfl, hg⟩) hd).trans hy
   exact Grid.Sound.of_clean hC
     (fun g g' hg hg' hd hd' => (final g hg hd).trans (final g' hg' hd').symm)
@@ -634,8 +634,8 @@ theorem Grid.sound_commuting (hN : N ≤ volume L.grid * volume L.block) (hM : P
     (hT : ∀ n, n < N → ∀ m, P m → (f n m).trace = m.trace)
     {β : Type} {obs : Mem → Option β} {R : β → Prop} {y : β}
     (hy : obs ((List.range N).foldr f M) = some y) (hR : R y)
-    (hM' : GPUProof.racy sig (M.trace.map (Event.toCore L)).reverse = false)
-    (kM : GPUProof.kept sig (M.trace.map (Event.toCore L)).reverse = true) :
+    (hM' : MojoProof.Core.racy sig (M.trace.map (Event.toCore L)).reverse = false)
+    (kM : MojoProof.Core.kept sig (M.trace.map (Event.toCore L)).reverse = true) :
     Grid.Sound L c (retGrid N ts M fun _ => false) obs R := by
   have hr : ∀ k ∈ List.range N, k < N := fun k hk => List.mem_range.1 hk
   have hPD := retMem_P (f := f) hP hM hr
@@ -702,7 +702,7 @@ theorem Grid.sound_commuting (hN : N ≤ volume L.grid * volume L.block) (hM : P
       · cases hs
     · rw [retGrid_fire] at hs
       cases hs
-  have nf : ∀ D, ¬ GPUProof.Faults sig (π D, L, c) := by
+  have nf : ∀ D, ¬ MojoProof.Core.Faults sig (π D, L, c) := by
     intro D hf
     obtain ⟨n, e, hf | hf⟩ := Grid.faults_iff.1 hf
     · simp only [π, adv] at hf
@@ -733,7 +733,7 @@ theorem Grid.sound_commuting (hN : N ≤ volume L.grid * volume L.block) (hM : P
       simp
     rw [← e0]
     exact path N 0 (Nat.zero_add N)
-  have hd : GPUProof.Done sig (π fun i => decide (i < N), L, c) := by
+  have hd : MojoProof.Core.Done sig (π fun i => decide (i < N), L, c) := by
     refine Grid.done_of_all ?_
     rw [Array.all_eq_true]
     intro i hi
@@ -756,8 +756,8 @@ memories equal to `M`). -/
 theorem Grid.sound_returning (hN : N ≤ volume L.grid * volume L.block)
     (h : ∀ n, n < N → step (c n) (ts n) M = .ok (.done M))
     {β : Type} {obs : Mem → Option β} {R : β → Prop} {y : β} (hy : obs M = some y) (hR : R y)
-    (hM : GPUProof.racy sig (M.trace.map (Event.toCore L)).reverse = false)
-    (kM : GPUProof.kept sig (M.trace.map (Event.toCore L)).reverse = true) :
+    (hM : MojoProof.Core.racy sig (M.trace.map (Event.toCore L)).reverse = false)
+    (kM : MojoProof.Core.kept sig (M.trace.map (Event.toCore L)).reverse = true) :
     Grid.Sound L c (retGrid N ts M fun _ => false) obs R :=
   Grid.sound_commuting (f := fun _ m => m) (P := (· = M)) hN rfl (fun _ _ _ hm => hm)
     (fun n hn _ hm => hm ▸ h n hn) (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ => rfl)
@@ -858,9 +858,9 @@ theorem Kernel.sound_ret_launch (L : Launch) {m : Mem} (hm : m.Closed []) :
   rw [eq_retGrid (ts := fun _ => retThread) hsz hall]
   exact Grid.sound_returning le_rfl (fun n _ => step_retThread (c n) g.mem) rfl trivial
     (Bool.eq_false_iff.2 fun hr => by
-      obtain ⟨_, _, _, _, _, hi, -⟩ := (GPUProof.racy_iff sig).1 hr
+      obtain ⟨_, _, _, _, _, hi, -⟩ := (MojoProof.Core.racy_iff sig).1 hr
       simp [htr] at hi)
-    ((GPUProof.kept_iff sig).2 fun _ _ hw => by simp [htr] at hw)
+    ((MojoProof.Core.kept_iff sig).2 fun _ _ hw => by simp [htr] at hw)
 
 end Grid
 

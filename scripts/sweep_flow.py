@@ -77,10 +77,48 @@ LEAVES = re.compile(r'[ \t]*(?:(?:comptime|@parameter)[ \t]+)?(?:return|raise|wh
 # `or`), a conditional expression or a comprehension (`if`, `else`, `for`), a function value
 # (`lambda`)
 CONDITIONAL = re.compile(r'\b(?:and|or|if|else|for|lambda)\b')
+# the tokens `chained` reads: a string (its contents not read), a shift or an arrow (no
+# comparison), a comparison (`==` `!=` `<` `>` `<=` `>=`, `in`, `not in`, `is`, `is not`), a
+# bracket, and a token that ends an expression's run of operands (`,` `;` `:` `=`, a word
+# operator or keyword that no comparison's operand holds)
+CHAIN_TOKEN = re.compile(r'(?P<str>"[^"\n]*"|\'[^\'\n]*\'|`[^`\n]*`)|(?P<skip><<=|>>=|<<|>>|->|'
+                         r'[-+*/%&|^@]=)|(?P<cmp><=|>=|==|!=|<|>|\bnot[ \t]+in\b|'
+                         r'\bis[ \t]+not\b|\bin\b|\bis\b)|(?P<open>[(\[{])|(?P<close>[)\]}])|'
+                         r'(?P<cut>[,;:=]|\b(?:and|or|not|if|else|for|lambda|return|yield)\b)')
 
 
-def sure_spans(body: str, view: str,
-               decided: typing.Callable[[int, str], bool | None] | None = None
+def chained(s: str) -> bool:
+    """Whether the statement `s` (a logical view's line, `logical`) holds a comparison chain:
+    two comparisons in one run of operands, at one bracket depth with no `,`, `;`, `:`, `=` or
+    word operator between them (`a < b < c`, `0 < n <= m`). Mojo reads `a < b < c` as
+    `(a < b) and (b < c)`, its middle operand run once (Mojo/docs/site/manual/operators.mdx :160
+    at modular 483e1348), so the comparisons after the first, and their operands, run only when
+    the ones before them hold: a short-circuit operand, as an `and`'s is (`CONDITIONAL`)."""
+    runs = [0]
+    for m in CHAIN_TOKEN.finditer(s):
+        k = m.lastgroup
+        if k == 'open':
+            runs.append(0)
+        elif k == 'close':
+            if len(runs) > 1:
+                runs.pop()
+        elif k == 'cut':
+            runs[-1] = 0
+        elif k == 'cmp':
+            runs[-1] += 1
+            if runs[-1] > 1:
+                return True
+    return False
+
+
+def conditional(s: str) -> bool:
+    """Whether part of the statement `s` runs only sometimes: a word of `CONDITIONAL` in it, or a
+    comparison chain (`chained`)."""
+    return bool(CONDITIONAL.search(s)) or chained(s)
+
+
+def sure_spans(body: str, view: str, decided: dict[int, bool] | None = None,
+               entered: typing.Callable[[str], object] | None = None
                ) -> list[tuple[int, int]]:
     """The extents (start and end offsets) of the statements of a function's body `body` (its
     logical view `view`, `logical`: a statement a line, and a one-line suite's statement after its
@@ -89,24 +127,31 @@ def sure_spans(body: str, view: str,
     of such a line, its indent the first statement's: not after a compound header's colon, so
     `if c: g()` is a suite's), not a compound statement's header (`SUITE`, `HEADER` of
     `COMPOUND`: `if`, `for`, `while`, `with`, `try`, ..., `comptime` or `@parameter` before it),
-    without a word that makes part of it conditional (`CONDITIONAL`: a short-circuit operand, a
-    conditional expression, a comprehension, a `lambda`), and before every statement, at any
-    depth, that may leave the body or not end (`LEAVES`: `return`, `raise`, `while`; a `return`
-    itself runs). A call or launch outside these is a may-edge (`Graph.out`): it may not run.
-    With `decided` (the code offset of a line and its text -> whether it is a `comptime if` the
-    compile decides and which branch it compiles, True the `if` suite and False the `else` one,
-    or None: `Graph.decided`), the statements of a decided `comptime if`'s compiled suite (its
-    lines on lines of their own, at its first statement's indent, by these rules again, a
-    decided `comptime if` in it included) run when the header does: the header at a level of
-    statements that run (control reaches it on a sure span) and the suite the `if`'s, or the
-    `else` that ends the chain (an `elif` before it: no suite of the chain), never a one-line
-    suite after the header's colon."""
+    without a part that runs only sometimes (`conditional`: a short-circuit operand, a conditional
+    expression, a comprehension, a `lambda`, a chained comparison), and before every statement, at
+    any depth, that may leave the body or not end (`LEAVES`: `return`, `raise`, `while`; a `return`
+    itself runs). A call or launch outside these is a may-edge (`Graph.out`): it may not run. With
+    `decided` (the body offset of each `comptime if` the compile decides -> which branch it
+    compiles, True the `if` suite and False the `else` one: `Graph.decides`), the statements of a
+    suite such an `if` does not compile (`dropped`) are not read at all, so a `return`, `raise` or
+    `while` there ends no span, and the statements of its compiled suite (its lines on lines of
+    their own, at its first statement's indent, by these rules again, a decided `comptime if` in it
+    included) run when the header does: the header at a level of statements that run (control
+    reaches it on a sure span) and the suite the `if`'s, or the `else` that ends the chain (an
+    `elif` before it: no suite of the chain), never a one-line suite after the header's colon. With
+    `entered` (a `with` header's text -> its one context manager's call, or None:
+    `sweep_complete.entered`), the suite of a `with` of one call runs when the header does, by the
+    same rules (its header at a level of statements that run, a suite on lines of its own): the
+    `with` runs its manager's call and that value's `__enter__`, each a call of the body that may
+    not return (`sweep_complete.items`, kind `enter`), which `Graph.cut` reads like any other, so
+    the suite's edges are must-edges only when both return."""
     out, levels, top, j, pend = [], [], False, 0, None
+    gone = dropped(body, view, decided)
     while j <= len(view):
         k = view.find('\n', j)
         k = len(view) if k < 0 else k
         s = view[j:k]
-        if s.strip():
+        if s.strip() and not any(a <= j < b for a, b in gone):
             sep = body[j - 1] if j else '\n'
             ind = len(s) - len(s.lstrip())
             h = HEADER.match(s)
@@ -126,11 +171,14 @@ def sure_spans(body: str, view: str,
                 top = ind == levels[-1]
             elif sep != ';':
                 top = False
-            if top and decided is not None and word == 'if' and sep == '\n' and \
-                    (v := decided(j, s)) is not None:
+            if top and decided and word == 'if' and sep == '\n' and \
+                    (v := decided.get(j)) is not None:
                 pend = (ind, 'if' if v else 'else', 'if')
+            elif top and entered is not None and word == 'with' and sep == '\n' and \
+                    entered(s) is not None:
+                pend = (ind, 'with', 'with')
             elif top and not SUITE.match(s) and not (h and word in COMPOUND) and \
-                    not CONDITIONAL.search(s):
+                    not conditional(s):
                 out.append((j, k))
             if LEAVES.match(s):
                 break
@@ -147,6 +195,8 @@ RETURN = re.compile(r'[ \t]*return\b(?![ \t]*(?:=(?!=)|\.))')
 FOREVER = re.compile(r'[ \t]*while[ \t]+(?:True|\([ \t]*True[ \t]*\))[ \t]*:?[ \t]*$')
 # a statement that leaves a loop's suite: `break`, `return`
 LEAVE_LOOP = re.compile(r'\b(?:break|return)\b')
+# a statement after which the rest of its loop's suite is not run: `break`, `continue`
+SKIP_REST = re.compile(r'[ \t]*(?:break|continue)\b(?![ \t]*(?:=(?!=)|\.))')
 # a `comptime if` (or `@parameter if`) on the pinned target predicate, alone on its header's
 # line, its suite on the lines after it: `comptime if has_accelerator():`, `comptime if not
 # has_accelerator():` (group 1 the `not`, group 2 the name)
@@ -160,7 +210,7 @@ TARGET_IF = re.compile(r'[ \t]*(?:comptime|@parameter)[ \t]+if[ \t]+(not[ \t]+)?
 # accelerator's name, :997-1009), True in every compile of the sweep, which names a target
 # accelerator (tools/mojoc.sh passes `--target-accelerator <arch>`, the kept file's target, its
 # kept.tsv `arch`), so a `comptime if` on it compiles the same suite for every kept file
-# (`Graph.decided`)
+# (`Graph.decides`)
 PINNED_CALLS = {
     'abort': ('Mojo/stdlib/std/os/os.mojo',
               '8bf90357ba63d0d0f4cafd97458ac173086eddfd9d9cefb03b486646a248ba35'),
@@ -188,26 +238,73 @@ def statements(body: str, view: str) -> list[tuple[int, int, float]]:
     return out
 
 
-def halts(body: str, view: str, stops: set[int]) -> bool:
-    """Whether every path through the top level of a function's body `body` (its logical view
-    `view`, `statements`) ends at a statement that never completes, so the body never returns:
-    a `raise` (`RAISE`), a `while True` whose suite has no `break` or `return` (`FOREVER`,
-    `LEAVE_LOOP`), a statement with a call that never returns (its offset in `stops`: the
-    pinned `abort`, a function that halts, `Graph.never`) and no word that makes part of it
-    conditional (`CONDITIONAL`), or an `if` (`comptime` or `@parameter` before it allowed) with
-    an `else` each of whose suites halts; before a `return`. Every other compound statement
-    (`for`, `with`, `try`, `match`, ...) may complete, and the body after it is read on."""
-    st = statements(body, view)
+def dropped(body: str, view: str, decided: dict[int, bool] | None) -> list[tuple[int, int]]:
+    """The extents (from its first statement's start to its last's end) of each suite a decided
+    `comptime if` does not compile (`decided`: the body offset of each such header, on a line of
+    its own, -> True when its `if` suite is compiled, False when its `else` one is,
+    `Graph.decides`), in order: for True, every clause after the `if` suite (each `elif` and the
+    `else`, its header and its suite, a one-line suite after its colon among them); for False,
+    the `if` suite (an `elif` after it, and the `else` after that, may be compiled: read as any
+    `if`'s). No statement of these is compiled, so none runs: the one reading of a decided
+    `comptime if` that `sure_spans`, `halts` and `sweep_complete`'s `items` and `simple` share."""
+    if not decided:
+        return []
+    st, out = statements(body, view), []
+
+    def past(y: int, d: float) -> int:
+        while y < len(st) and st[y][2] > d:
+            y += 1
+        return y
+    for x, (a, _, d) in enumerate(st):
+        if (v := decided.get(a)) is None:
+            continue
+        y = past(x + 1, d)
+        if v is False:
+            if y > x + 1:
+                out.append((st[x + 1][0], st[y - 1][1]))
+            continue
+        z = y
+        while z < len(st) and st[z][2] == d and (h := HEADER.match(view[st[z][0]:st[z][1]])) \
+                and h.group(1) in ('elif', 'else'):
+            z = past(z + 1, d)
+        if z > y:
+            out.append((st[y][0], st[z - 1][1]))
+    return out
+
+
+def halts(body: str, view: str, stops: set[int], decided: dict[int, bool] | None = None) -> bool:
+    """Whether every path through a function's body `body` (its own lines, a nested function's
+    not among them, `fn_parts`; its logical view `view`, `statements`) ends at a statement that
+    never completes, so the body never returns: a `raise` (`RAISE`), a `while True` whose suite
+    has no `break` or `return` (`FOREVER`, `LEAVE_LOOP`), a statement with a call that never
+    returns (its offset in `stops`: the pinned `abort`, a function that halts, `Graph.never`)
+    and no part that runs only sometimes (`conditional`), a `return` of such a statement
+    among them (`return stop()`: the call never returns, so the `return` is not reached), or an
+    `if` (`comptime` or `@parameter` before it allowed) with an `else` each of whose suites
+    halts; and no path
+    reaches a `return`, at any depth of the body's suites, every branch of an `if` and every
+    suite of another compound statement (`for`, `with`, `try`, `except`, `match`, ...) taken as
+    a path. Every compound statement but such an `if` and `while True` may complete, and the
+    body after it is read on; a suite's statements after a `break` or `continue` (`SKIP_REST`)
+    are not on its path. With `decided` (`Graph.decides`), a suite a decided `comptime if` does
+    not compile is on no path (`dropped`), and its compiled suite is always taken: the `if` halts
+    when that suite does."""
+    gone = dropped(body, view, decided)
+    st = [x for x in statements(body, view) if not any(a <= x[0] < b for a, b in gone)]
+    decided = decided or {}
 
     def end(i: int, d: float) -> int:
         while i < len(st) and st[i][2] >= d:
             i += 1
         return i
 
-    def suite(i: int, d: float) -> tuple[bool, int]:
-        return block(i, st[i][2]) if i < len(st) and st[i][2] > d else (False, i)
+    def suite(i: int, d: float) -> tuple[str | None, int]:
+        return block(i, st[i][2]) if i < len(st) and st[i][2] > d else (None, i)
 
-    def block(i: int, d: float) -> tuple[bool, int]:
+    def block(i: int, d: float) -> tuple[str | None, int]:
+        """The statements from `i` at depth `d`: `'return'` if a path through them reaches a
+        `return`, else `'halt'` if every path ends at a statement that never completes, else
+        None (a path may complete); and the index after them."""
         while i < len(st) and st[i][2] >= d:
             a, b, sd = st[i]
             s = view[a:b]
@@ -215,36 +312,49 @@ def halts(body: str, view: str, stops: set[int]) -> bool:
             word = h.group(1) if h else None
             if sd > d:
                 i += 1
-            elif RETURN.match(s):
-                return False, end(i, d)
+            elif RETURN.match(s):     # `return stop()`: the call never returns, nor the body
+                halt = any(a <= o < b for o in stops) and not conditional(s)
+                return 'halt' if halt else 'return', end(i, d)
             elif RAISE.match(s):
-                return True, end(i, d)
+                return 'halt', end(i, d)
+            elif SKIP_REST.match(s):
+                return None, end(i, d)
             elif FOREVER.match(s):
+                if suite(i + 1, d)[0] == 'return':
+                    return 'return', end(i, d)
                 if not any(LEAVE_LOOP.search(view[x:y])
                            for x, y, _ in st[i + 1:end(i + 1, d + .1)]):
-                    return True, end(i, d)
+                    return 'halt', end(i, d)
                 i = end(i + 1, d + .1)
-            elif word == 'if':
-                (every, i), other = suite(i + 1, d), False
+            elif word == 'if':          # a decided one: its compiled suite always taken
+                v = decided.get(a)
+                (got, i), other = suite(i + 1, d), v is True
+                outs = [got] if v is not False else []
                 while i < len(st) and st[i][2] == d and \
                         (w := HEADER.match(view[st[i][0]:st[i][1]])) and \
                         w.group(1) in ('elif', 'else'):
                     other = w.group(1) == 'else'
                     got, i = suite(i + 1, d)
-                    every = every and got
-                if every and other:
-                    return True, end(i, d)
+                    outs.append(got)
+                if 'return' in outs:
+                    return 'return', end(i, d)
+                if other and outs and all(o == 'halt' for o in outs):
+                    return 'halt', end(i, d)
             elif word in COMPOUND or SUITE.match(s):
+                if suite(i + 1, d)[0] == 'return':
+                    return 'return', end(i, d)
                 i = end(i + 1, d + .1)
-            elif any(a <= o < b for o in stops) and not CONDITIONAL.search(s):
-                return True, end(i, d)
+            elif any(a <= o < b for o in stops) and not conditional(s):
+                return 'halt', end(i, d)
             else:
                 i += 1
-        return False, i
-    return block(0, st[0][2])[0] if st else False
+        return None, i
+    return block(0, st[0][2])[0] == 'halt' if st else False
 
 
-def may_kind(body: str, view: str, o: int) -> str:
+def may_kind(body: str, view: str, o: int,
+             entered: typing.Callable[[str], object] | None = None,
+             decided: dict[int, bool] | None = None) -> str:
     """Why the call or launch at offset `o` of a function's body `body` (its logical view `view`,
     `statements`) is in no statement sure to run (`sure_spans`), in the words a source
     candidate's refusal names it with: under the suite of the innermost compound statement
@@ -252,7 +362,14 @@ def may_kind(body: str, view: str, o: int) -> str:
     `comptime` or `@parameter` before it kept), in a compound statement's header (``in the header
     of `while` ``), after a statement that may leave the body or a loop that may not end (``after
     `return` ``, `raise`, `while`: `LEAVES`), or in a statement part of which runs only sometimes
-    (a short-circuit operand, a conditional expression: `CONDITIONAL`); '' when none holds."""
+    (a short-circuit operand, a conditional expression, a chained comparison: `conditional`); ''
+    when none holds. A `with` of one call (`entered`, `sure_spans`') holds no suite on lines of its
+    own apart from its own level, so the compound statement named is the one outside it; its
+    one-line suite after the header's colon (`with E: g()`, never opened) is under it. So is the
+    compiled suite of a decided `comptime if` (`decided`: its header's offset -> True for the `if`
+    suite, False for the `else` one that directly follows it, `Graph.decides`): a call in it is
+    named by its own kind (in a short-circuit operand, after a `return`) or by the statement outside
+    the `comptime if`, not by the suite that is compiled."""
     st = statements(body, view)
     at = [i for i, (a, _, _) in enumerate(st) if a <= o]
     if not at:
@@ -263,11 +380,24 @@ def may_kind(body: str, view: str, o: int) -> str:
     def word(a: int, b: int) -> tuple[str | None, str]:
         h = HEADER.match(view[a:b])
         return (h.group(1), ' '.join(view[a:a + h.end()].split())) if h else (None, '')
-    for a, b, d in reversed(st[:i]):
+    decided = decided or {}
+
+    def compiled(x: int, w: str | None) -> bool:
+        # the statement `x` is the header of a decided `comptime if`'s compiled suite: the `if`
+        # itself (True), or an `else` whose statement before it at its depth is the `if` (False)
+        if w == 'if':
+            return decided.get(st[x][0]) is True
+        y = next((y for y in range(x - 1, -1, -1) if st[y][2] <= st[x][2]), None)
+        return w == 'else' and y is not None and st[y][2] == st[x][2] and \
+            word(*st[y][:2])[0] == 'if' and decided.get(st[y][0]) is False
+    for x in range(i - 1, -1, -1):
+        a, b, d = st[x]
         if d < need:
             w, full = word(a, b)
-            if w in COMPOUND and w not in ('def', 'fn', 'struct', 'trait', '__extension') or \
-                    SUITE.match(view[a:b]):
+            if (w in COMPOUND and w not in ('def', 'fn', 'struct', 'trait', '__extension') or
+                    SUITE.match(view[a:b])) and not (
+                        need - d >= 1 and (w == 'with' and entered is not None and
+                                           entered(view[a:b]) is not None or compiled(x, w))):
                 return f'under `{full}`'
             need = d
     w, full = word(*st[i][:2])
@@ -277,6 +407,6 @@ def may_kind(body: str, view: str, o: int) -> str:
     for a, b, _ in st[:i]:
         if LEAVES.match(view[a:b]):
             return f'after `{word(a, b)[1]}`'
-    if CONDITIONAL.search(view[st[i][0]:st[i][1]]):
+    if conditional(view[st[i][0]:st[i][1]]):
         return 'in a short-circuit operand or a conditional expression'
     return ''

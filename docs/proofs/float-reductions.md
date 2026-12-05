@@ -247,7 +247,7 @@ the product, where statements 17 and 25 take one `Model.div e_j s`. With `r = te
 
 ### Commutativity and trees up to swapped children (MojoProof/Float/Canon.lean)
 
-`NaNEq x y` is `MojoProof.Sem.NaNEq`, `GPUProof.UpToNaN Model.isNaN`: the words are equal, or
+`NaNEq x y` is `MojoProof.Sem.NaNEq`, `MojoProof.Core.UpToNaN Model.isNaN`: the words are equal, or
 both are NaNs. These statements hold in every format FloatLib's `Model` has, IEEE or not, and for
 every leaf type with a linear order and every tree.
 
@@ -565,7 +565,7 @@ words, by evaluation: statement 37's `NaNEq` is not equality.
 30. Induction on `t`: at a node whose children `canon` swaps, `f` maps the related forms to
     related results and commutes up to `R`, and `R` is transitive.
 31. Statement 30 at `t` and at `t'`, with the symmetry and transitivity of `NaNEq`
-    (`GPUProof.UpToNaN.equivalence`).
+    (`MojoProof.Core.UpToNaN.equivalence`).
 32. `←` is statement 31. For `→`, the witness: with `f` fraction bits and `ε = 2^-f`
     (`Model.roundDyadic fmt ⟨false, 1, -f⟩`), `+0` is an identity on `+0`, `ε`, `2` and `-2` on
     both sides; `ε + 2 = 2 + ε = 2`, as `2 + 2^-f` lies halfway between `2` and the next word

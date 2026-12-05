@@ -11,7 +11,7 @@ grid reachable from `g` meets `P` (`every_sound`, with `mem_succs`: every step's
 thread would log to follow the discipline `(T, own)` or be to a block the thread owns, and one with
 `!invariant.load` to be to an untiled block it does not own, and gives `hH` and `hI` for that
 discipline (`discB_sound`, `disc_hyps`); `noFaultB` asks no step or fire to fault and gives
-that the grid does not fault (`GPUProof.Faults` at `sig`, `noFaultB_sound`).
+that the grid does not fault (`MojoProof.Core.Faults` at `sig`, `noFaultB_sound`).
 
 The instance with no tiled block, one kernel on one launch: `start2` of
 MojoProofTest/Confluence.lean, two threads each at `%0 = alloca i32`, `store i32 7, ptr %0`,
@@ -67,7 +67,7 @@ the promise is broken (`elem_twin_inv`).
 namespace MojoProofTest.ScheduleOwned
 
 open MojoProof.Sem MojoProof.LLVM MojoProofTest.Confluence MojoProofTest.Determinism Relation
-open GPUProof (Path Path.exists_iff Confluent)
+open MojoProof.Core (Path Path.exists_iff Confluent)
 
 -- `Array.any` recurses by well-founded recursion, so `rfl` cannot evaluate a step without this.
 unseal Array.anyM.loop
@@ -200,7 +200,7 @@ def noFaultB (L : Launch) (c : Nat → Ctx) (g : Grid) : Bool :=
 
 /-- What `noFaultB` says, for every launch, contexts and grid: the grid does not fault. -/
 theorem noFaultB_sound {L : Launch} {c : Nat → Ctx} {g : Grid} (h : noFaultB L c g = true) :
-    ¬ GPUProof.Faults sig (g, L, c) := by
+    ¬ MojoProof.Core.Faults sig (g, L, c) := by
   intro hf
   obtain ⟨n, e, he⟩ := Grid.faults_iff.1 hf
   by_cases hn : n < g.threads.size
@@ -222,7 +222,7 @@ are confluent with the faults as the bad set. -/
 theorem confluent_owned2 :
     Confluent (fun x y : {g // ReflTransGen (Grid.Step two c2) run2.1 g} =>
       Grid.Step two c2 x.1 y.1) (fun x y => x.1.Same y.1)
-      (fun x => GPUProof.Faults sig (x.1, two, c2)) :=
+      (fun x => MojoProof.Core.Faults sig (x.1, two, c2)) :=
   have hD := disc_hyps fun _ hr => every_sound hr local2
   Grid.confluent_owned start2_eq (fun _ _ _ _ _ h => by cases h) hD.1 hD.2 fun _ _ _ _ h => h
 
@@ -230,9 +230,9 @@ theorem confluent_owned2 :
 `start2`'s the trace is not racy and keeps the promise of `!invariant.load`, and the grid is bad
 exactly when it faults. -/
 theorem clean2 : ∀ g, ReflTransGen (Grid.Step two c2) run2.1 g →
-    GPUProof.racy sig (g.mem.trace.map (Event.toCore two)).reverse = false ∧
-      GPUProof.kept sig (g.mem.trace.map (Event.toCore two)).reverse = true ∧
-      (GPUProof.Bad sig (g, two, c2) ↔ GPUProof.Faults sig (g, two, c2)) :=
+    MojoProof.Core.racy sig (g.mem.trace.map (Event.toCore two)).reverse = false ∧
+      MojoProof.Core.kept sig (g.mem.trace.map (Event.toCore two)).reverse = true ∧
+      (MojoProof.Core.Bad sig (g, two, c2) ↔ MojoProof.Core.Faults sig (g, two, c2)) :=
   fun _ hr =>
     have hD := disc_hyps fun _ hr => every_sound hr local2
     ⟨(Grid.owned_clean start2_eq hD.1 hD.2 (fun _ _ _ _ h => h) hr).1,
@@ -298,11 +298,11 @@ and keeps the promise of `!invariant.load`, and does not fault. -/
 theorem confluent_cells :
     Confluent (fun x y : {g // ReflTransGen (Grid.Step two (cellRun (.int 16)).2)
         (cellRun (.int 16)).1 g} => Grid.Step two (cellRun (.int 16)).2 x.1 y.1)
-      (fun x y => x.1.Same y.1) (fun x => GPUProof.Faults sig (x.1, two, (cellRun (.int 16)).2)) ∧
+      (fun x y => x.1.Same y.1) (fun x => MojoProof.Core.Faults sig (x.1, two, (cellRun (.int 16)).2)) ∧
     ∀ g, ReflTransGen (Grid.Step two (cellRun (.int 16)).2) (cellRun (.int 16)).1 g →
-      GPUProof.racy sig (g.mem.trace.map (Event.toCore two)).reverse = false ∧
-        GPUProof.kept sig (g.mem.trace.map (Event.toCore two)).reverse = true ∧
-        ¬ GPUProof.Faults sig (g, two, (cellRun (.int 16)).2) :=
+      MojoProof.Core.racy sig (g.mem.trace.map (Event.toCore two)).reverse = false ∧
+        MojoProof.Core.kept sig (g.mem.trace.map (Event.toCore two)).reverse = true ∧
+        ¬ MojoProof.Core.Faults sig (g, two, (cellRun (.int 16)).2) :=
   have hs : cellStart (.int 16) = .ok ((cellRun (.int 16)).1, (cellRun (.int 16)).2) := rfl
   have hD := disc_hyps fun _ hr => by
     have := every_sound hr cells16
@@ -329,7 +329,7 @@ stores of two bytes overlap. `overlap` is reachable from the start and its trace
 every discipline whose tile map is injective on the two threads, `hH` and `hI` fail. -/
 theorem cells_twin :
     ReflTransGen (Grid.Step two (cellRun (.int 8)).2) (cellRun (.int 8)).1 overlap ∧
-    GPUProof.racy sig (overlap.mem.trace.map (Event.toCore two)).reverse = true ∧
+    MojoProof.Core.racy sig (overlap.mem.trace.map (Event.toCore two)).reverse = true ∧
     ∀ {ι : Type} (T : Nat → Option (Tiling ι)) (own : Nat → ι),
       (∀ n k, n < 2 → k < 2 → own n = own k → n = k) →
       ¬ ((∀ g, ReflTransGen (Grid.Step two (cellRun (.int 8)).2) (cellRun (.int 8)).1 g →
@@ -340,7 +340,7 @@ theorem cells_twin :
             a.invariant = true → T a.ptr.block = none ∧ ¬ g.mem.Owned n a.ptr.block) := by
   have hr : ReflTransGen (Grid.Step two (cellRun (.int 8)).2) (cellRun (.int 8)).1 overlap :=
     Path.exists_iff.1 ⟨_, path_advs _ [0, 0, 0, 1, 1, 1] (by decide +kernel) (.nil _)⟩
-  have hk : GPUProof.racy sig (overlap.mem.trace.map (Event.toCore two)).reverse = true :=
+  have hk : MojoProof.Core.racy sig (overlap.mem.trace.map (Event.toCore two)).reverse = true :=
     by decide +kernel
   refine ⟨hr, hk, fun T own hX ⟨hH, hI⟩ => ?_⟩
   have e : (cellRun (.int 8)).1.threads.size = 2 := rfl
@@ -423,9 +423,9 @@ grid is bad; no discipline `(T, own)` with thread-local blocks `loc` meets the p
 `Grid.owned_sound` on its trace, and the start's grid is sound for no observation. -/
 theorem cells_sound_twin :
     ReflTransGen (Grid.Step two (cellRun (.int 8)).2) (cellRun (.int 8)).1 (cellDone (.int 8)) ∧
-    GPUProof.Done sig (cellDone (.int 8), two, (cellRun (.int 8)).2) ∧
-    GPUProof.racy sig ((cellDone (.int 8)).mem.trace.map (Event.toCore two)).reverse = true ∧
-    GPUProof.Bad sig (cellDone (.int 8), two, (cellRun (.int 8)).2) ∧
+    MojoProof.Core.Done sig (cellDone (.int 8), two, (cellRun (.int 8)).2) ∧
+    MojoProof.Core.racy sig ((cellDone (.int 8)).mem.trace.map (Event.toCore two)).reverse = true ∧
+    MojoProof.Core.Bad sig (cellDone (.int 8), two, (cellRun (.int 8)).2) ∧
     (∀ {ι : Type} (T : Nat → Option (Tiling ι)) (own : Nat → ι) (loc : Nat → Nat → Prop),
       let tr := (cellDone (.int 8)).mem.trace
       ¬ ((∀ a, Event.access a ∈ tr → (∀ w, ¬ loc a.ptr.block w) → Owned T own a) ∧
@@ -440,9 +440,9 @@ theorem cells_sound_twin :
   have hr : ReflTransGen (Grid.Step two (cellRun (.int 8)).2) (cellRun (.int 8)).1
       (cellDone (.int 8)) :=
     Path.exists_iff.1 ⟨_, path_advs _ [0, 0, 0, 0, 1, 1, 1, 1] (by decide +kernel) (.nil _)⟩
-  have hd : GPUProof.Done sig (cellDone (.int 8), two, (cellRun (.int 8)).2) :=
+  have hd : MojoProof.Core.Done sig (cellDone (.int 8), two, (cellRun (.int 8)).2) :=
     Grid.done_of_all (by decide +kernel)
-  have hk : GPUProof.racy sig ((cellDone (.int 8)).mem.trace.map (Event.toCore two)).reverse =
+  have hk : MojoProof.Core.racy sig ((cellDone (.int 8)).mem.trace.map (Event.toCore two)).reverse =
       true := by decide +kernel
   have hf := Grid.start_reach_fits
     (show cellStart (.int 8) = .ok ((cellRun (.int 8)).1, (cellRun (.int 8)).2) from rfl) hr
@@ -542,7 +542,7 @@ def doneI : Grid := advs cI gL [0, 0]
 /-- No grid reachable from `gL` faults or has a racy trace; the runs end within 2 steps. -/
 theorem safeL :
     every .one cI (fun g => noFaultB .one cI g &&
-      !GPUProof.racy sig (g.mem.trace.map (Event.toCore .one)).reverse) 2 gL = true := by
+      !MojoProof.Core.racy sig (g.mem.trace.map (Event.toCore .one)).reverse) 2 gL = true := by
   decide +kernel
 
 /-- **The twin** (`Grid.Kept` does not follow from `Grid.Safe` and `Grid.RaceFree`): no grid
@@ -552,13 +552,13 @@ has returned and the store has written the bytes of the `!invariant.load`, so th
 promise; that grid is bad and does not fault, so `Grid.owned_bad`'s conclusion fails there, and no
 discipline meets `hH` and `hI` on `startI`'s launch. -/
 theorem inv_twin : ReflTransGen (Grid.Step .one cI) runI.1 doneI ∧
-    GPUProof.Done sig (doneI, Launch.one, cI) ∧
+    MojoProof.Core.Done sig (doneI, Launch.one, cI) ∧
     (∀ g, ReflTransGen (Grid.Step .one cI) runI.1 g →
-      ¬ GPUProof.Faults sig (g, Launch.one, cI) ∧
-        GPUProof.racy sig (g.mem.trace.map (Event.toCore Launch.one)).reverse = false) ∧
-    GPUProof.kept sig (doneI.mem.trace.map (Event.toCore Launch.one)).reverse = false ∧
-    GPUProof.Bad sig (doneI, Launch.one, cI) ∧
-    ¬ GPUProof.Faults sig (doneI, Launch.one, cI) ∧
+      ¬ MojoProof.Core.Faults sig (g, Launch.one, cI) ∧
+        MojoProof.Core.racy sig (g.mem.trace.map (Event.toCore Launch.one)).reverse = false) ∧
+    MojoProof.Core.kept sig (doneI.mem.trace.map (Event.toCore Launch.one)).reverse = false ∧
+    MojoProof.Core.Bad sig (doneI, Launch.one, cI) ∧
+    ¬ MojoProof.Core.Faults sig (doneI, Launch.one, cI) ∧
     ∀ {ι : Type} (T : Nat → Option (Tiling ι)) (own : Nat → ι),
       ¬ ((∀ g, ReflTransGen (Grid.Step .one cI) runI.1 g → ∀ n a, .access a ∈ g.pending cI n →
           Owned T own a ∨ g.mem.Owned n a.ptr.block) ∧
@@ -572,8 +572,8 @@ theorem inv_twin : ReflTransGen (Grid.Step .one cI) runI.1 doneI ∧
       List.all_cons, List.all_nil, stepsI.2, show g1.fire .one cI 0 = .ok none from rfl,
       Bool.and_true]
   have hS : ∀ g, ReflTransGen (Grid.Step .one cI) runI.1 g →
-      ¬ GPUProof.Faults sig (g, Launch.one, cI) ∧
-        GPUProof.racy sig (g.mem.trace.map (Event.toCore Launch.one)).reverse = false :=
+      ¬ MojoProof.Core.Faults sig (g, Launch.one, cI) ∧
+        MojoProof.Core.racy sig (g.mem.trace.map (Event.toCore Launch.one)).reverse = false :=
       fun _ hg => by
     rcases reachI hg with rfl | rfl | hg
     · exact ⟨noFaultB_sound (by decide +kernel), by decide +kernel⟩
@@ -581,7 +581,7 @@ theorem inv_twin : ReflTransGen (Grid.Step .one cI) runI.1 doneI ∧
     · have := every_sound hg safeL
       simp only [Bool.and_eq_true, Bool.not_eq_true'] at this
       exact ⟨noFaultB_sound this.1, this.2⟩
-  have hk : GPUProof.kept sig (doneI.mem.trace.map (Event.toCore Launch.one)).reverse = false := by
+  have hk : MojoProof.Core.kept sig (doneI.mem.trace.map (Event.toCore Launch.one)).reverse = false := by
     decide +kernel
   refine ⟨hr, Grid.done_of_all rfl, hS, hk, .inr (.inr (.inl hk)), (hS _ hr).1,
     fun T own hD => ?_⟩
@@ -628,8 +628,8 @@ not racy (it has the premises of `racy_iff`, `elem_fits`) and keeps the promise 
 `!invariant.load`. The cells start at 8, not at `4 n`, so `racy_kept_pointwise` does not
 apply. -/
 theorem elem_clean :
-    GPUProof.racy sig ((elemTr (4 * · + 8)).map (Event.toCore two)).reverse = false ∧
-      GPUProof.kept sig ((elemTr (4 * · + 8)).map (Event.toCore two)).reverse = true :=
+    MojoProof.Core.racy sig ((elemTr (4 * · + 8)).map (Event.toCore two)).reverse = false ∧
+      MojoProof.Core.kept sig ((elemTr (4 * · + 8)).map (Event.toCore two)).reverse = true :=
   have h := racy_kept_of_cells (L := two) (out := 1) (w := 4) (cell := (4 * · + 8))
     (fun i j h => by beta_reduce; omega)
     (fun a ha => by rcases mem_elemTr ha with rfl | rfl | rfl | rfl <;> decide)
@@ -644,7 +644,7 @@ def elemCells (b : Nat) : Option (Tiling (Fin 2)) := if b = 1 then some (.stride
 `racy_iff` (`elem_fits`), every access follows `(elemCells, tileOf)` (`ownedB`, by evaluation),
 and threads with one tile are one thread, so the trace is not racy, as `elem_clean` says. -/
 theorem elem_owned :
-    GPUProof.racy sig ((elemTr (4 * · + 8)).map (Event.toCore two)).reverse = false :=
+    MojoProof.Core.racy sig ((elemTr (4 * · + 8)).map (Event.toCore two)).reverse = false :=
   racy_eq_false_of_owned (T := elemCells) (own := tileOf) elem_fits.1 elem_fits.2
     (fun a ha => ownedB_sound (by
       rcases mem_elemTr ha with rfl | rfl | rfl | rfl <;> decide +kernel))
@@ -656,13 +656,13 @@ theorem elem_owned :
 /-- **Twin of the cell premise**: at `two`, with both stores at offset 8, thread 1's store is
 outside its cell, and the trace is racy. -/
 theorem elem_twin_cell :
-    GPUProof.racy sig ((elemTr fun _ => 8).map (Event.toCore two)).reverse = true := by
+    MojoProof.Core.racy sig ((elemTr fun _ => 8).map (Event.toCore two)).reverse = true := by
   decide +kernel
 
 /-- **Twin of the `!invariant.load` premise**: after a further `!invariant.load` of the output's
 bytes 8 to 11, which thread 0 stores, the trace breaks the promise of `!invariant.load`. -/
 theorem elem_twin_inv :
-    GPUProof.kept sig ((.access ⟨⟨0, 0⟩, ⟨1, 8⟩, 4, false, none, true⟩ :: elemTr (4 * · + 8)).map
+    MojoProof.Core.kept sig ((.access ⟨⟨0, 0⟩, ⟨1, 8⟩, 4, false, none, true⟩ :: elemTr (4 * · + 8)).map
       (Event.toCore Launch.one)).reverse = false := by
   decide +kernel
 

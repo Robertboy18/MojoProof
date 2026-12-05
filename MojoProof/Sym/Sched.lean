@@ -1,6 +1,6 @@
 import MojoProof.Sym.Block
 import MojoProof.Sem.Spec
-import GPUProof.OneRun
+import MojoProof.Core.OneRun
 import MojoProof.Sem.Determinism
 
 /-!
@@ -51,7 +51,7 @@ uses it with runs to a wait.
 namespace MojoProof.Sym
 
 open MojoProof.LLVM MojoProof.Sem
-open GPUProof
+open MojoProof.Core
 
 /-- An array whose entry `n` is `a` is unchanged by setting entry `n` to `a`. -/
 theorem Array.set!_of_getElem? {α : Type} {xs : Array α} {n : Nat} {a : α} (h : xs[n]? = some a) :
@@ -280,7 +280,7 @@ theorem Seq.grid {L : Launch} {c : Nat → Ctx} {t : Nat → Thread} {ns : List 
 when every index of the array is one of `ns`, leaves a done grid (the core's `Done` at `sig`). -/
 theorem Grid.done_foldl {L : Launch} {c : Nat → Ctx} {ns : List Nat} {ts : Array Status} (m : Mem)
     (hall : ∀ j < ts.size, j ∈ ns) :
-    GPUProof.Done sig (⟨ns.foldl (fun ts n => ts.set! n .done) ts, m⟩, L, c) := by
+    MojoProof.Core.Done sig (⟨ns.foldl (fun ts n => ts.set! n .done) ts, m⟩, L, c) := by
   refine Grid.done_of_all ?_
   simp only [Array.all_eq_true]
   intro j hj
@@ -304,7 +304,7 @@ theorem Seq.done {L : Launch} {c : Nat → Ctx} {t : Nat → Thread} {ns : List 
     {Es : List (List Event)} (h : Seq c t ns m Es m') {g : Grid} (hd : ns.Nodup)
     (hg : ∀ n ∈ ns, g.threads[n]? = some (.run (t n))) (hm : g.mem = m)
     (hall : ∀ j < g.threads.size, j ∈ ns) :
-    ∃ z, (∃ k, Path (Grid.Step L c) k g z) ∧ GPUProof.Done sig (z, L, c) ∧ z.mem = m' ∧
+    ∃ z, (∃ k, Path (Grid.Step L c) k g z) ∧ MojoProof.Core.Done sig (z, L, c) ∧ z.mem = m' ∧
       z.mem.trace = Es.reverse.flatten ++ m.trace :=
   ⟨_, Seq.grid h hd hg hm, Grid.done_foldl m' hall, rfl, h.trace⟩
 
@@ -324,7 +324,7 @@ theorem Seq.start_sound {prog : Program} {fn : Func} {L : Launch} {args : List V
     {t : Nat → Thread} {ns : List Nat} {Es : List (List Event)} {m' : Mem}
     (hs : Seq c t ns g₀.mem Es m') (hd : ns.Nodup)
     (hg : ∀ n ∈ ns, g₀.threads[n]? = some (.run (t n))) (hall : ∀ j < g₀.threads.size, j ∈ ns)
-    (hb : ¬ GPUProof.Bad sig (⟨ns.foldl (fun ts n => ts.set! n .done) g₀.threads, m'⟩, L, c))
+    (hb : ¬ MojoProof.Core.Bad sig (⟨ns.foldl (fun ts n => ts.set! n .done) g₀.threads, m'⟩, L, c))
     {y : β} (hy : obs m' = some y) (hR : R y) : Grid.Sound L c g₀ obs R :=
   have ⟨_, hp⟩ := Seq.grid (L := L) hs hd hg rfl
   Grid.start_sound h hm hO hp (Grid.done_foldl m' hall) hb hy hR
@@ -364,7 +364,7 @@ contexts `c`, on a caller's memory `m` meeting `Mem.BytesIn`, every observation 
 only the blocks and every family `P` of memory predicates indexed by the number of threads done:
 if `g₀`'s memory is of `P 0`, each thread `k < N` of `g₀` (`Grid.thread`), from every memory of
 `P k`, runs to its end leaving a memory of `P (k + 1)`, and every memory `m'` of `P N` has a trace
-that keeps the promise of `!invariant.load` (the core's `GPUProof.kept` at `sig`), that has no
+that keeps the promise of `!invariant.load` (the core's `MojoProof.Core.kept` at `sig`), that has no
 data race (the core's `racy` at `sig`) when it has the premises of `racy_iff`, and has
 `obs m' = some y` with `R y`, then `g₀` is sound (`Grid.Sound`): `Seq.of_inv`,
 `Grid.start_threads` (every thread of `g₀` runs), `Grid.Done.bad_iff` (the done grid the threads
@@ -382,12 +382,12 @@ theorem Seq.start_sound_inv {prog : Program} {fn : Func} {L : Launch} {args : Li
     (hb : ∀ m', P g₀.threads.size m' →
       ((∀ a, Sem.Event.access a ∈ m'.trace → a.who.thread < volume L.grid * volume L.block ∧
           a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
-        GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
-      GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true)
+        MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
+      MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true)
     (hy : ∀ m', P g₀.threads.size m' → ∃ y, obs m' = some y ∧ R y) : Grid.Sound L c g₀ obs R := by
   obtain ⟨Es, m', hs, hP⟩ := Seq.of_inv hk h0
   obtain ⟨y, hy, hR⟩ := hy m' hP
-  have hd : GPUProof.Done sig
+  have hd : MojoProof.Core.Done sig
       (⟨(List.range g₀.threads.size).foldl (fun ts n => ts.set! n .done) g₀.threads, m'⟩, L, c) :=
     Grid.done_foldl m' fun j hj => List.mem_range.2 hj
   have hg : ∀ n ∈ List.range g₀.threads.size, g₀.threads[n]? = some (.run (Grid.thread g₀ n)) :=

@@ -170,7 +170,7 @@ theorem racy_tpose {L : Launch} {tr : List Event}
         (x.2 = 0 → x.1.ptr.off = ((tpose n (x.1.who.thread % (n * n)) * w : Nat) : Int) ∧
           x.1.len = w) ∧ (x.2 ≠ 0 → x.1.write = false))
     (hG : ∀ x ∈ (phases tr).1, ofSh x.1.ptr.block = none → Owned G id x.1) :
-    GPUProof.racy sig (tr.map (Event.toCore L)).reverse = false := by
+    MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = false := by
   refine racy_eq_false_of_phased (own := fun _ => id) hU hs
     (T := fun p b => match ofSh b with
       | some β => if p = 0 then some (Tiling.tpose n w β hn) else none

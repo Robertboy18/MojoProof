@@ -94,7 +94,7 @@ programs the terms `mojo_import` added (`MojoProof.Kernels`).
   core's `racy` agree.
 * 5 small kernels for the promises of TRUST T12: a write to the bytes of an `!invariant.load`,
   before or after it, breaks it (`Grid.Kept`); after it, the run has no fault and no race, so the
-  core's `GPUProof.kept` is a separate obligation from safety and race freedom; a `norecurse`
+  core's `MojoProof.Core.kept` is a separate obligation from safety and race freedom; a `norecurse`
   function that calls itself is undefined behavior;
   `willreturn` on a defined function is unsupported; a null argument for a `nonnull noundef`
   parameter is poison, so undefined behavior. Every run of a small kernel and of
@@ -329,7 +329,7 @@ def gridF32 (prog : Program) (L : Launch) (oracle : Nat → Nat → Nat)
 `gridF32`'s (the start `startF32`): each input buffer is the block `Mem.holds_alloc` proves holds
 its tensor (`tensorBytes`, row-major). Returns the output buffer's values; with `race`, a data
 race in the run's trace (`fast`, which finds every race the core's `racy` finds) or a write to
-the bytes of an `!invariant.load` (`GPUProof.kept`) is a failure. With `tiles := some r`, the
+the bytes of an `!invariant.load` (`MojoProof.Core.kept`) is a failure. With `tiles := some r`, the
 final output block must meet the premises of `Block.holds_of_tiles` row-major from 0, with `f i`
 the float decoded at tile `i`, and each `f i` must be `r i` (`isF32`): a tile `i` that fails is
 reported as `tile i`. -/
@@ -340,7 +340,7 @@ def runF32 (prog : Program) (L : Launch) (oracle : Nat → Nat → Nat)
   let l := prog.layout
   let (g, c) ← gridF32 prog L oracle ins out extra
   if race && fast g.mem.trace then throw "data race"
-  if race && !GPUProof.kept sig (g.mem.trace.map (Event.toCore L)).reverse then
+  if race && !MojoProof.Core.kept sig (g.mem.trace.map (Event.toCore L)).reverse then
     throw "invariant load written"
   if let some r := tiles then
     let some blk := g.mem.blocks c | throw "no output block"
@@ -484,7 +484,7 @@ def startText (src : String) (threads : Nat) (args : Val → List Val) (blocks :
 `pre` changes the grid after the start. Returns the buffer's first `n` values of type `ty`. With
 `rev` the threads first run in reverse order, each until it waits or returns. A data race in the
 run's trace (the core's `racy` at `sig`), a disagreement of `fast` with it, or a write to the
-bytes of an `!invariant.load` (the core's `GPUProof.kept` at `sig`) is a failure. -/
+bytes of an `!invariant.load` (the core's `MojoProof.Core.kept` at `sig`) is a failure. -/
 def runText (src : String) (threads : Nat) (args : Val → List Val) (n : Nat := 0)
     (blocks := 1) (addr := 0x100) (ty : Ty := .int 32) (rev := false)
     (ch : Nat → Nat := fun _ => 0) (oracle : Nat → Nat → Nat := fun _ _ => 0)
@@ -495,10 +495,10 @@ def runText (src : String) (threads : Nat) (args : Val → List Val) (n : Nat :=
   let g ← if rev then (g.runAll ctx 1000 (List.range g.threads.size).reverse).mapError err
     else pure g
   let g ← (g.run L ctx 1000 10).mapError err
-  let r := GPUProof.racy sig (g.mem.trace.map (Event.toCore L)).reverse
+  let r := MojoProof.Core.racy sig (g.mem.trace.map (Event.toCore L)).reverse
   if r != fast g.mem.trace then throw "fast and racy disagree"
   if r then throw "data race"
-  if !GPUProof.kept sig (g.mem.trace.map (Event.toCore L)).reverse then
+  if !MojoProof.Core.kept sig (g.mem.trace.map (Event.toCore L)).reverse then
     throw "invariant load written"
   match g.mem.load l default 1 (.arr n ty) ⟨c, 0⟩ (some 4) with
   | .ok (.agg vs) => return vs

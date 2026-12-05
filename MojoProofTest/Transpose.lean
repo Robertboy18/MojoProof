@@ -33,7 +33,7 @@ the barrier.
 namespace MojoProofTest.Transpose
 
 open MojoProof.Sem FloatLib.Floats.Formats.BinaryInterchange
-open GPUProof (Path)
+open MojoProof.Core (Path)
 open MojoProofTest.WarpDot (wd40 vals40)
 
 /-- The launch of grid (2, 1, 1) and block (1024, 1, 1) is valid. -/
@@ -90,7 +90,7 @@ theorem phases_tr4 : (phases tr4).1 =
 shared array, every access is by a thread of block of threads 0, the writes of phase 0 are each
 thread's transposed byte and the accesses of phase 1 are reads, so `tr4` has the premises of
 `racy_iff` at `launch2 1 1 4 1` (`Trace.fits_of_check`) and no race. -/
-theorem racy4 : GPUProof.racy sig (tr4.map (Event.toCore (launch2 1 1 4 1))).reverse = false := by
+theorem racy4 : MojoProof.Core.racy sig (tr4.map (Event.toCore (launch2 1 1 4 1))).reverse = false := by
   obtain ⟨hU, hs⟩ := Trace.fits_of_check (L := launch2 1 1 4 1) (tr := tr4) (by decide +kernel)
   refine racy_tpose hU hs (n := 2) (w := 1) (by decide)
     (ofSh := fun b => if b = 0 then some 0 else none)
@@ -118,7 +118,7 @@ theorem sound_tpose {prog : MojoProof.LLVM.Program} {fn : MojoProof.LLVM.Func} {
     (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c)) (hm : m.BytesIn m.Known)
     {β : Type} {obs : Mem → Option β} {R : β → Prop}
     (hB : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
-    {k : Nat} {z : Grid} (run : Path (Grid.Step L c) k g₀ z) (hz : GPUProof.Done sig (z, L, c))
+    {k : Nat} {z : Grid} (run : Path (Grid.Step L c) k g₀ z) (hz : MojoProof.Core.Done sig (z, L, c))
     {G : Nat → Option (Tiling Nat)}
     (hS : ∀ x ∈ (phases z.mem.trace).1, ∀ b, z.mem.ctaOf x.1.ptr.block = some b →
       (x.2 = 0 → x.1.ptr.off = ((tpose 32 (x.1.who.thread % volume L.block) * w : Nat) : Int) ∧
@@ -150,7 +150,7 @@ theorem sound1024 {prog : MojoProof.LLVM.Program} {fn : MojoProof.LLVM.Func} {L 
     (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c)) (hm : m.BytesIn m.Known)
     {β : Type} {obs : Mem → Option β} {R : β → Prop}
     (hB : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
-    {k : Nat} {z : Grid} (run : Path (Grid.Step L c) k g₀ z) (hz : GPUProof.Done sig (z, L, c))
+    {k : Nat} {z : Grid} (run : Path (Grid.Step L c) k g₀ z) (hz : MojoProof.Core.Done sig (z, L, c))
     {G : Nat → Option (Tiling Nat)}
     (hS : ∀ x ∈ (phases z.mem.trace).1, ∀ b, z.mem.ctaOf x.1.ptr.block = some b →
       (x.2 = 0 → x.1.ptr.off = ((tpose 32 (x.1.who.thread % 1024) * 4 : Nat) : Int) ∧
@@ -171,7 +171,7 @@ theorem sound256 {prog : MojoProof.LLVM.Program} {fn : MojoProof.LLVM.Func}
     (hm : m.BytesIn m.Known) {β : Type} {obs : Mem → Option β} {R : β → Prop}
     (hB : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
     {k : Nat} {z : Grid} (run : Path (Grid.Step (launch2 2 1 256 1) c) k g₀ z)
-    (hz : GPUProof.Done sig (z, launch2 2 1 256 1, c))
+    (hz : MojoProof.Core.Done sig (z, launch2 2 1 256 1, c))
     {G : Nat → Option (Tiling Nat)}
     (hS : ∀ x ∈ (phases z.mem.trace).1, ∀ b, z.mem.ctaOf x.1.ptr.block = some b →
       (x.2 = 0 → x.1.ptr.off = ((tpose 32 (x.1.who.thread % 256) * 2 : Nat) : Int) ∧

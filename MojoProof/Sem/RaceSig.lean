@@ -14,7 +14,7 @@ oldest first (`Event.toCore`); MojoProof has no `racy` of its own.
   as a common byte (`Access.overlaps_iff_bytes`) and the core's conflict at `sig`
   (`conflict_sig`);
 * the levels of `sig` (`Levels sig`, `Launch.groupNum_nest`);
-* the core's `racy` at `sig` by positions (`racy_sig_iff`), through `GPUProof.HB.laminar_iff`;
+* the core's `racy` at `sig` by positions (`racy_sig_iff`), through `MojoProof.Core.HB.laminar_iff`;
 * races by phases (`phases`, `clash`) are races by positions (`Access.races_iff_rev`,
   `clash_access`, `clash_barrier`, `clash_append`, `pos_iff_phases`), so the core's `racy` at
   `sig` holds exactly when two accesses of `phases` clash (`racy_sig_rev`, and `racy_iff`, L9 of
@@ -186,7 +186,7 @@ theorem Access.overlaps_iff_bytes {a e : Access} :
 /-- **The core's conflict at `sig`**, for every pair of accesses: they overlap, one of them
 writes or is an `atomicrmw`'s, and they are not both by `atomicrmw`s of one commuting operation
 (`RmwOp.commutes`) on the same bytes (the exemption of MojoProof's `Access.conflict`). -/
-theorem conflict_sig (a e : Access) : GPUProof.Access.conflict sig a.toCore e.toCore =
+theorem conflict_sig (a e : Access) : MojoProof.Core.Access.conflict sig a.toCore e.toCore =
     (a.overlaps e && (a.kind.writes || e.kind.writes) &&
       !(a.atomic.any RmwOp.commutes && a.atomic == e.atomic && a.ptr == e.ptr &&
         a.len == e.len)) := by
@@ -241,7 +241,7 @@ theorem Launch.groupNum_nest (L : Launch) {l l' : Fin 4} {t u : Nat} (hl : l ≤
 its number (`Launch.groupNum`), whose members are the threads of the launch with that number
 (`Launch.members`); the numbers nest (`Launch.groupNum_nest`); level 3's one instance is every
 thread of the launch and level 0's are single threads. -/
-instance sig_levels : GPUProof.Levels sig where
+instance sig_levels : MojoProof.Core.Levels sig where
   mem_members {L g u} := by
     obtain ⟨l, i⟩ := g
     show u ∈ Launch.members L (l, i) ↔ u ∈ List.range _ ∧ (l, L.groupNum l u) = (l, i)
@@ -267,17 +267,17 @@ instance sig_levels : GPUProof.Levels sig where
 first) whose accesses are by threads of `L` in their blocks of threads: `racy` of `U`'s core
 events holds exactly when positions `p < q` of `U` hold accesses `a` and `b` that conflict at
 `sig`, by different threads, that no barrier orders: in different blocks of threads, or with no
-barrier of their block strictly between them. By `GPUProof.HB.laminar_iff` (`Levels sig`): the core
+barrier of their block strictly between them. By `MojoProof.Core.HB.laminar_iff` (`Levels sig`): the core
 orders two accesses by a rendezvous between them that holds both threads, and a barrier's
 rendezvous holds exactly the threads of its block. -/
 theorem racy_sig_iff {L : Launch} {U : List Event}
     (hU : ∀ a, Event.access a ∈ U → a.who.thread < volume L.grid * volume L.block ∧
       a.who.cta = a.who.thread / volume L.block) :
-    GPUProof.racy sig (U.map (Event.toCore L)) = true ↔
+    MojoProof.Core.racy sig (U.map (Event.toCore L)) = true ↔
       ∃ (p q : Nat) (a b : Access), p < q ∧ U[p]? = some (.access a) ∧ U[q]? = some (.access b) ∧
-        GPUProof.Access.conflict sig a.toCore b.toCore = true ∧ a.who.thread ≠ b.who.thread ∧
+        MojoProof.Core.Access.conflict sig a.toCore b.toCore = true ∧ a.who.thread ≠ b.who.thread ∧
         ¬ (a.who.cta = b.who.cta ∧ ∃ k, p < k ∧ k < q ∧ U[k]? = some (.barrier b.who.cta)) := by
-  have hl : GPUProof.Laminar sig L (U.map (Event.toCore L)) := by
+  have hl : MojoProof.Core.Laminar sig L (U.map (Event.toCore L)) := by
     intro e he
     obtain ⟨x, -, rfl⟩ := List.mem_map.1 he
     cases x with
@@ -324,7 +324,7 @@ theorem racy_sig_iff {L : Launch} {U : List Event}
     obtain ⟨x, -, e⟩ := h
     cases x <;> cases e
   have hmem : ∀ {a : Access} {o : Nat}, Event.access a ∈ U →
-      ((GPUProof.Agent.thread a.who.thread : sig.Agent) ∈
+      ((MojoProof.Core.Agent.thread a.who.thread : sig.Agent) ∈
         ((L.members (2, o)).map .thread : List sig.Agent) ↔ a.who.cta = o) := by
     intro a o ha
     obtain ⟨hn, hc⟩ := hU a ha
@@ -343,14 +343,14 @@ theorem racy_sig_iff {L : Launch} {U : List Event}
       exact ⟨a.who.thread, List.mem_filter.2 ⟨List.mem_range.2 hn, decide_eq_true h2⟩, rfl⟩
   have hhb : ∀ {p q : Nat} {a b : Access}, p < q → U[p]? = some (.access a) →
       U[q]? = some (.access b) →
-      (GPUProof.HB sig (U.map (Event.toCore L)) p q ↔ a.who.thread = b.who.thread ∨
+      (MojoProof.Core.HB sig (U.map (Event.toCore L)) p q ↔ a.who.thread = b.who.thread ∨
         a.who.cta = b.who.cta ∧ ∃ k, p < k ∧ k < q ∧ U[k]? = some (.barrier b.who.cta)) := by
     intro p q a b hpq hp hq
     have ha := List.mem_of_getElem? hp
     have hb := List.mem_of_getElem? hq
     have hp' := hacc2 hp
     have hq' := hacc2 hq
-    rw [GPUProof.HB.laminar_iff hl]
+    rw [MojoProof.Core.HB.laminar_iff hl]
     constructor
     · rintro ⟨-, e, e', he, he', h⟩
       rw [hp'] at he
@@ -360,7 +360,7 @@ theorem racy_sig_iff {L : Launch} {U : List Event}
       rcases h with ⟨x, hx, hx'⟩ | ⟨k, o, ms, hpk, hkq, hk, ⟨x, hx, hxm⟩, y, hy, hym⟩
       · have h1 : x = a.toCore.who := List.mem_singleton.1 hx
         have h2 : x = b.toCore.who := List.mem_singleton.1 hx'
-        exact .inl (GPUProof.Agent.thread.inj (h1.symm.trans h2))
+        exact .inl (MojoProof.Core.Agent.thread.inj (h1.symm.trans h2))
       · have h1 : x = a.toCore.who := List.mem_singleton.1 hx
         have h2 : y = b.toCore.who := List.mem_singleton.1 hy
         subst h1 h2
@@ -370,24 +370,24 @@ theorem racy_sig_iff {L : Launch} {U : List Event}
         exact .inr ⟨h3.trans h4.symm, k, hpk, hkq, by rw [h4]; exact hk'⟩
     · rintro (h | ⟨hc, k, hpk, hkq, hk⟩)
       · refine ⟨hpq, _, _, hp', hq', .inl ⟨a.toCore.who, List.mem_singleton_self _, ?_⟩⟩
-        show (GPUProof.Agent.thread a.who.thread : sig.Agent) ∈
-          [(GPUProof.Agent.thread b.who.thread : sig.Agent)]
+        show (MojoProof.Core.Agent.thread a.who.thread : sig.Agent) ∈
+          [(MojoProof.Core.Agent.thread b.who.thread : sig.Agent)]
         rw [h]
         exact List.mem_singleton_self _
       · exact ⟨hpq, _, _, hp', hq', .inr ⟨k, b.who.cta, _, hpk, hkq, hsync2 hk,
           ⟨a.toCore.who, List.mem_singleton_self _, (hmem ha).2 hc⟩,
           b.toCore.who, List.mem_singleton_self _, (hmem hb).2 rfl⟩⟩
-  rw [GPUProof.racy_iff]
+  rw [MojoProof.Core.racy_iff]
   constructor
   · rintro ⟨p, q, A, B, hpq, hp, hq, hc, ho⟩
     obtain ⟨a, hpa, rfl⟩ := hacc1 hp
     obtain ⟨b, hqb, rfl⟩ := hacc1 hq
-    have hn : ¬ GPUProof.HB sig (U.map (Event.toCore L)) p q := fun h => ho (Or.inl ⟨rfl, h⟩)
+    have hn : ¬ MojoProof.Core.HB sig (U.map (Event.toCore L)) p q := fun h => ho (Or.inl ⟨rfl, h⟩)
     rw [hhb hpq hpa hqb] at hn
     exact ⟨p, q, a, b, hpq, hpa, hqb, hc, fun h => hn (.inl h), fun h => hn (.inr h)⟩
   · rintro ⟨p, q, a, b, hpq, hp, hq, hc, ht, hn⟩
     refine ⟨p, q, a.toCore, b.toCore, hpq, hacc2 hp, hacc2 hq, hc, fun ho => ?_⟩
-    unfold GPUProof.Ordered at ho
+    unfold MojoProof.Core.Ordered at ho
     rcases ho with ⟨-, h⟩ | ⟨k, w, hk, -⟩
     · rcases (hhb hpq hp hq).1 h with h | h
       · exact ht h
@@ -589,7 +589,7 @@ race with that `atomicrmw`'s write, logged next to it. -/
 theorem racy_sig_rev {L : Launch} {tr : List Event}
     (hU : ∀ a, Event.access a ∈ tr → a.who.thread < volume L.grid * volume L.block ∧
       a.who.cta = a.who.thread / volume L.block) (hs : Trace.Shaped tr.reverse) :
-    GPUProof.racy sig (tr.map (Event.toCore L)).reverse = true ↔
+    MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = true ↔
     ∃ (p q : Nat) (e a : Access), p < q ∧ tr.reverse[p]? = some (.access e) ∧
       tr.reverse[q]? = some (.access a) ∧
       e.who.thread ≠ a.who.thread ∧ a.conflict e = true ∧
@@ -661,7 +661,7 @@ core events, oldest first, holds exactly when two accesses of `phases tr` clash.
 theorem racy_iff {L : Launch} {tr : List Event}
     (hU : ∀ a, Event.access a ∈ tr → a.who.thread < volume L.grid * volume L.block ∧
       a.who.cta = a.who.thread / volume L.block) (hs : Trace.Shaped tr.reverse) :
-    GPUProof.racy sig (tr.map (Event.toCore L)).reverse = true ↔
+    MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = true ↔
       ∃ x ∈ (phases tr).1, ∃ y ∈ (phases tr).1, clash x y = true :=
   (racy_sig_rev hU hs).trans pos_iff_phases
 
@@ -696,8 +696,8 @@ whose accesses are by threads of the launch in their blocks of threads and that 
 theorem fast_sound {L : Launch} {tr : List Event}
     (hU : ∀ a, Event.access a ∈ tr → a.who.thread < volume L.grid * volume L.block ∧
       a.who.cta = a.who.thread / volume L.block) (hs : Trace.Shaped tr.reverse)
-    (h : fast tr = false) : GPUProof.racy sig (tr.map (Event.toCore L)).reverse = false := by
-  cases hr : GPUProof.racy sig (tr.map (Event.toCore L)).reverse
+    (h : fast tr = false) : MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = false := by
+  cases hr : MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse
   · rfl
   obtain ⟨x, hx, y, hy, hc⟩ := (racy_iff hU hs).1 hr
   have found : ∀ x ∈ (phases tr).1, ∀ y ∈ (phases tr).1, clash x y = true → x.1.write = true →
@@ -719,42 +719,42 @@ theorem fast_sound {L : Launch} {tr : List Event}
 
 /-- **Happens-before in a prefix**, for every machine, pair of traces `A` and `B` (oldest first)
 and positions `i` and `j < A.length`: `HB` of `A ++ B` from `i` to `j` is `HB` of `A`. An edge
-goes forward and reads only the events at its two ends (`GPUProof.edge`). -/
-theorem hb_append_iff {S : GPUProof.Sig} {A B : List S.Event} {i j : Nat} (hj : j < A.length) :
-    GPUProof.HB S (A ++ B) i j ↔ GPUProof.HB S A i j := by
+goes forward and reads only the events at its two ends (`MojoProof.Core.edge`). -/
+theorem hb_append_iff {S : MojoProof.Core.Sig} {A B : List S.Event} {i j : Nat} (hj : j < A.length) :
+    MojoProof.Core.HB S (A ++ B) i j ↔ MojoProof.Core.HB S A i j := by
   have he : ∀ {x y : Nat}, y < A.length →
-      (GPUProof.edge S (A ++ B) x y = true ↔ GPUProof.edge S A x y = true) := by
+      (MojoProof.Core.edge S (A ++ B) x y = true ↔ MojoProof.Core.edge S A x y = true) := by
     intro x y hy
-    unfold GPUProof.edge
+    unfold MojoProof.Core.edge
     by_cases hx : x < y
     · rw [List.getElem?_append_left (lt_trans hx hy), List.getElem?_append_left hy]
     · simp [hx]
-  unfold GPUProof.HB
+  unfold MojoProof.Core.HB
   constructor
   · intro h
     induction h with
     | single h => exact .single ((he hj).1 h)
-    | tail _ h ih => exact .tail (ih (lt_trans (GPUProof.edge_lt S h).1 hj)) ((he hj).1 h)
+    | tail _ h ih => exact .tail (ih (lt_trans (MojoProof.Core.edge_lt S h).1 hj)) ((he hj).1 h)
   · intro h
     induction h with
     | single h => exact .single ((he hj).2 h)
-    | tail _ h ih => exact .tail (ih (lt_trans (GPUProof.edge_lt S h).1 hj)) ((he hj).2 h)
+    | tail _ h ih => exact .tail (ih (lt_trans (MojoProof.Core.edge_lt S h).1 hj)) ((he hj).2 h)
 
 /-- **A racy trace stays racy when events are added after it**, for every machine and pair of
 traces `A` and `B` (oldest first): positions of `A` that `A` does not order are not ordered in
 `A ++ B` either (`hb_append_iff`). -/
-theorem racy_of_append {S : GPUProof.Sig} {A B : List S.Event}
-    (h : GPUProof.racy S A = true) : GPUProof.racy S (A ++ B) = true := by
-  rw [GPUProof.racy_iff] at h ⊢
-  unfold GPUProof.Racy at h ⊢
+theorem racy_of_append {S : MojoProof.Core.Sig} {A B : List S.Event}
+    (h : MojoProof.Core.racy S A = true) : MojoProof.Core.racy S (A ++ B) = true := by
+  rw [MojoProof.Core.racy_iff] at h ⊢
+  unfold MojoProof.Core.Racy at h ⊢
   obtain ⟨i, j, a, b, hij, hi, hj, hc, ho⟩ := h
   have hjl := (List.getElem?_eq_some_iff.1 hj).1
   refine ⟨i, j, a, b, hij, getElem?_append_of_some hi, getElem?_append_of_some hj, hc,
     fun ho' => ho ?_⟩
-  unfold GPUProof.Ordered at ho' ⊢
+  unfold MojoProof.Core.Ordered at ho' ⊢
   rcases ho' with ⟨hp, hh⟩ | ⟨k, w, hk, h1, h2⟩
   · exact .inl ⟨hp, (hb_append_iff hjl).1 hh⟩
-  · have hkl : k < A.length := lt_trans (GPUProof.HB.lt S h2).1 hjl
+  · have hkl : k < A.length := lt_trans (MojoProof.Core.HB.lt S h2).1 hjl
     exact .inr ⟨k, w, by rwa [List.getElem?_append_left hkl] at hk, (hb_append_iff hkl).1 h1,
       (hb_append_iff hjl).1 h2⟩
 
@@ -762,11 +762,11 @@ theorem racy_of_append {S : GPUProof.Sig} {A B : List S.Event}
 and `B` (oldest first) where `B` has no access: a race of `A ++ B` is between two positions of
 `A`, which `A ++ B` orders exactly when `A` does (`hb_append_iff`); the converse is
 `racy_of_append`. -/
-theorem racy_append_eq {S : GPUProof.Sig} {A B : List S.Event} (hB : ∀ a, .access a ∉ B) :
-    GPUProof.racy S (A ++ B) = GPUProof.racy S A := by
+theorem racy_append_eq {S : MojoProof.Core.Sig} {A B : List S.Event} (hB : ∀ a, .access a ∉ B) :
+    MojoProof.Core.racy S (A ++ B) = MojoProof.Core.racy S A := by
   refine Bool.eq_iff_iff.2 ⟨fun h => ?_, racy_of_append⟩
-  rw [GPUProof.racy_iff] at h ⊢
-  unfold GPUProof.Racy at h ⊢
+  rw [MojoProof.Core.racy_iff] at h ⊢
+  unfold MojoProof.Core.Racy at h ⊢
   obtain ⟨i, j, a, b, hij, hi, hj, hc, ho⟩ := h
   have hjl : j < A.length := by
     refine Nat.lt_of_not_le fun hn => hB b ?_
@@ -775,10 +775,10 @@ theorem racy_append_eq {S : GPUProof.Sig} {A B : List S.Event} (hB : ∀ a, .acc
   rw [List.getElem?_append_left (lt_trans hij hjl)] at hi
   rw [List.getElem?_append_left hjl] at hj
   refine ⟨i, j, a, b, hij, hi, hj, hc, fun ho' => ho ?_⟩
-  unfold GPUProof.Ordered at ho' ⊢
+  unfold MojoProof.Core.Ordered at ho' ⊢
   rcases ho' with ⟨hp, hh⟩ | ⟨k, w, hk, h1, h2⟩
   · exact .inl ⟨hp, (hb_append_iff hjl).2 hh⟩
-  · have hkl : k < A.length := lt_trans (GPUProof.HB.lt S h2).1 hjl
+  · have hkl : k < A.length := lt_trans (MojoProof.Core.HB.lt S h2).1 hjl
     exact .inr ⟨k, w, getElem?_append_of_some hk, (hb_append_iff hkl).2 h1,
       (hb_append_iff hjl).2 h2⟩
 
@@ -786,24 +786,24 @@ theorem racy_append_eq {S : GPUProof.Sig} {A B : List S.Event} (hB : ∀ a, .acc
 trace `tr` and events `E`: the core's `racy` of `tr`'s core events, oldest first, gives it of
 `E ++ tr`'s. -/
 theorem racy_append {L : Launch} {tr : List Event}
-    (h : GPUProof.racy sig (tr.map (Event.toCore L)).reverse = true) (E : List Event) :
-    GPUProof.racy sig ((E ++ tr).map (Event.toCore L)).reverse = true := by
+    (h : MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = true) (E : List Event) :
+    MojoProof.Core.racy sig ((E ++ tr).map (Event.toCore L)).reverse = true := by
   rw [List.map_append, List.reverse_append]
   exact racy_of_append h
 
 /-- A racy trace stays racy when an event is added, at `sig`, for every launch, event and
 trace. -/
 theorem racy_cons (e : Event) {L : Launch} {tr : List Event}
-    (h : GPUProof.racy sig (tr.map (Event.toCore L)).reverse = true) :
-    GPUProof.racy sig ((e :: tr).map (Event.toCore L)).reverse = true :=
+    (h : MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = true) :
+    MojoProof.Core.racy sig ((e :: tr).map (Event.toCore L)).reverse = true :=
   racy_append h [e]
 
 /-- **Barriers in front keep `racy`**, at `sig`, for every launch, trace `tr` and events `E` with
 no access (newest first): the core's `racy` of `E ++ tr`'s core events, oldest first, is that of
 `tr`'s (`racy_append_eq`). -/
 theorem racy_barriers {L : Launch} {tr E : List Event} (hE : ∀ a, .access a ∉ E) :
-    GPUProof.racy sig ((E ++ tr).map (Event.toCore L)).reverse =
-      GPUProof.racy sig (tr.map (Event.toCore L)).reverse := by
+    MojoProof.Core.racy sig ((E ++ tr).map (Event.toCore L)).reverse =
+      MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse := by
   rw [List.map_append, List.reverse_append]
   refine racy_append_eq fun a ha => ?_
   obtain ⟨e, he, h⟩ := List.mem_map.1 (List.mem_reverse.1 ha)

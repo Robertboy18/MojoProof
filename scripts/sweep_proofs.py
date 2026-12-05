@@ -384,7 +384,9 @@ def applied(attempts: list[dict], pr: dict) -> list[dict]:
     kernel, revision) has one gets its outcome, and its reason is the attempt's with `no
     admitted launch, arguments and memory are chosen` replaced by the witness step's reason (a
     proved row's: the theorem checked at the test's geometry and sizes, with zero-filled memory,
-    not the test's data)."""
+    not the test's data, then its condition, the pinned calls that must return normally for the
+    test to reach its enqueue call with those arguments, then the claim of that call: the test
+    makes the enqueue request, its submission and completion not observed)."""
     out = []
     for a in attempts:
         k = (a.get('sha256'), a.get('kernel'), a.get('revision'))
@@ -393,9 +395,10 @@ def applied(attempts: list[dict], pr: dict) -> list[dict]:
             continue
         o, why = pr[k]
         base = a.get('reason', '').removesuffix(NO_LAUNCH)
+        done = ('the witness\'s theorem checked by Lean at the test\'s geometry and sizes, '
+                'zero-filled memory (proofs.tsv, theorems/)')
         out.append(dict(a, outcome=o, reason=f'{base}; ' + (
-            why or 'the witness\'s theorem checked by Lean at the test\'s geometry and sizes, '
-            'zero-filled memory (proofs.tsv, theorems/)')))
+            (f'{done}; {why}' if why else done) if o == CHECK_OK else why or done)))
     return out
 
 

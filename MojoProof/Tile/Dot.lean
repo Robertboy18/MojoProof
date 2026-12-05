@@ -17,8 +17,8 @@ loop, and proves what its cells hold against TorchLean's `Tensor.matmul`. It def
 * `mats A B`: the state whose buffers 0 and 1 hold the matrices `A` and `B`;
 * `Meets`: a word meets the product at a cell: the `NaNEq` of TorchLean's product when the
   contraction is off, `dotBound` of the real product when the format is IEEE and the word is
-  finite, and, when the format is IEEE, `GPUProof.Approx` at `GPUProof.dotGrade` of every exact
-  entries and grades at which the cell's inputs are `GPUProof.Approx`;
+  finite, and, when the format is IEEE, `MojoProof.Core.Approx` at `MojoProof.Core.dotGrade` of every exact
+  entries and grades at which the cell's inputs are `MojoProof.Core.Approx`;
 * `byRows m p`: the placement of thread `t < m p` at row `t / p` and column `t % p`;
 * `pairOracle o`: the tile oracle of a kernel whose thread `t` asks for `o t j` at term `j`.
 
@@ -209,9 +209,9 @@ sequence `o`, the word `v` meets the product when:
 * if the format is IEEE and `v` is finite, `|v - (A Bᵀ)_(r, col)|` over the reals on those
   columns is at most `dotBound fmt K` of the sum of the `K` absolute products;
 * if the format is IEEE, for every exact entries `a`, `x` and grades `ga`, `gx` of length `K`
-  such that entry `k` of row `r` of `A` is `GPUProof.Approx` at `ga k` of `a k` and entry `k` of
-  row `col` of `B` at `gx k` of `x k`, `v` is `GPUProof.Approx` at
-  `GPUProof.dotGrade (.ieee fmt) K a x ga gx` of `Σₖ aₖ xₖ`. -/
+  such that entry `k` of row `r` of `A` is `MojoProof.Core.Approx` at `ga k` of `a k` and entry `k` of
+  row `col` of `B` at `gx k` of `x k`, `v` is `MojoProof.Core.Approx` at
+  `MojoProof.Core.dotGrade (.ieee fmt) K a x ga gx` of `Σₖ aₖ xₖ`. -/
 def Meets {fmt : FloatFormat} {m p sA sB K : Nat} (A : Tensor (Model fmt) [m, sA])
     (B : Tensor (Model fmt) [p, sB]) (hA : K ≤ sA) (hB : K ≤ sB) (r : Fin m) (col : Fin p)
     (c : Bool) (o : Nat → Nat × Nat) (v : Model fmt) : Prop :=
@@ -225,12 +225,12 @@ def Meets {fmt : FloatFormat} {m p sA sB K : Nat} (A : Tensor (Model fmt) [m, sA
       dotBound fmt K ((List.ofFn fun k : Fin K =>
         (Tensor.get2 A r (Fin.castLE hA k), Tensor.get2 B col (Fin.castLE hB k))).map
           fun ab => |ab.1.toReal * ab.2.toReal|).sum) ∧
-  (fmt.isIEEE = true → ∀ (a x : Fin K → ℝ) (ga gx : Fin K → GPUProof.Grade),
-    (∀ k, GPUProof.Approx .real (ga k) (.ieee fmt) (Tensor.get2 A r (Fin.castLE hA k)).toReal?
+  (fmt.isIEEE = true → ∀ (a x : Fin K → ℝ) (ga gx : Fin K → MojoProof.Core.Grade),
+    (∀ k, MojoProof.Core.Approx .real (ga k) (.ieee fmt) (Tensor.get2 A r (Fin.castLE hA k)).toReal?
       (a k)) →
-    (∀ k, GPUProof.Approx .real (gx k) (.ieee fmt) (Tensor.get2 B col (Fin.castLE hB k)).toReal?
+    (∀ k, MojoProof.Core.Approx .real (gx k) (.ieee fmt) (Tensor.get2 B col (Fin.castLE hB k)).toReal?
       (x k)) →
-    GPUProof.Approx .real (GPUProof.dotGrade (.ieee fmt) K a x ga gx) (.ieee fmt) v.toReal?
+    MojoProof.Core.Approx .real (MojoProof.Core.dotGrade (.ieee fmt) K a x ga gx) (.ieee fmt) v.toReal?
       (∑ k, a k * x k))
 
 /-- **The dot loop meets the product.** For every format, sizes with `K ≤ sA` and `K ≤ sB`,

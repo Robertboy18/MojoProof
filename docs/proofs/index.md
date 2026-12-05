@@ -59,8 +59,8 @@ Write `t`, `c`, `k` for `tid d`, `ctaid d`, `ntid d` of thread `n` (`(L.env n).s
    `a + b ≥ 2^w` fails, and the `nsw` test asks whether the signed sum `a + b` lies outside
    `[-2^(w-1), 2^(w-1))`, which `2(a + b) < 2^w` excludes (`outS_of_lt`). `mul` is the same with
    the product; its `toInt`s need `2a, 2b < 2^w`. The facts at `2x < 2^w` are the core's
-   `GPUProof.WordFit` (GPUProof/MixedRadix.lean, [mixed-radix.md](mixed-radix.md)), proved once
-   at `x < 2^(w-1)` (`GPUProof.WordFit.of_lt`, with `GPUProof.WordFit.two_mul_lt_iff` for the
+   `MojoProof.Core.WordFit` (MojoProof/Core/MixedRadix.lean, [mixed-radix.md](mixed-radix.md)), proved once
+   at `x < 2^(w-1)` (`MojoProof.Core.WordFit.of_lt`, with `MojoProof.Core.WordFit.two_mul_lt_iff` for the
    premise): `BitVec.toInt_ofNat_of_lt` is its field `toInt`, `intCast_sext_ofNat` its field
    `signExtend`, and the two tests of `intBin_add_ofNat` its field `add` (no unsigned and no
    signed overflow); `outS_of_lt` is `x < 2^(w-1)`. `trunc` and `zext` (at `x < 2^w`, which
@@ -150,7 +150,7 @@ needs: two in-bounds threads with one cell are one thread. Write `Launch.index L
 9. `apart_stride b` (`w ≤ w`) at the two cell numbers, which differ by 8.
 10. With `Y = p y + d y * p z`: `a = p x + d x Y` is the mixed-radix value of the digits `p x`,
     `p y`, `p z` with radices `d x`, `d y`, `d z`, so `a < d x d y d z` is the core's
-    `GPUProof.MixedRadix.lt_prod` at those three digits. `a mod d x = p x` (as `p x < d x`),
+    `MojoProof.Core.MixedRadix.lt_prod` at those three digits. `a mod d x = p x` (as `p x < d x`),
     `a / d x = Y` and `Y mod d y = p y`, and `a / (d x d y) = Y / d y = p z` with
     `p z mod d z = p z`.
 11. Every side is positive, as `r d < L.grid d * L.block d`. Take the block point

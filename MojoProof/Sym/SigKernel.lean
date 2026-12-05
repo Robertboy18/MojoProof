@@ -20,8 +20,8 @@ steps of a kernel's theorem that are the same for every kernel:
   arguments; at a concrete kernel `startCheck` is closed by `kernel_rfl` for every argument value
   whose definedness reduces;
 - **the assembly** (`kernel_sound_sig`): a start at each admitted choice and one run from it to a
-  done grid that is not bad and whose observation meets the rule give `GPUProof.Kernel.Sound sig`,
-  by Theorem 0 at `sig` (`sound_sig`, `GPUProof.Sound.of_one_run`);
+  done grid that is not bad and whose observation meets the rule give `MojoProof.Core.Kernel.Sound sig`,
+  by Theorem 0 at `sig` (`sound_sig`, `MojoProof.Core.Sound.of_one_run`);
 - **back to the grid** (`Grid.Sound.of_sig`, `Kernel.Sound.of_sig`): a state sound at `sig` is a
   sound grid, and a kernel sound at `sig` is sound (`Kernel.Sound`, MojoProof/Sem/Spec.lean) at
   the admission of the pair of an address choice and an oracle, for an observation that reads only
@@ -50,7 +50,7 @@ MojoProofTest/GemvObs.lean, whose observations of gemv_kernel's and gevm_kernel'
 namespace MojoProof.Sem
 
 open LLVM Relation
-open GPUProof (Path)
+open MojoProof.Core (Path)
 
 /-! ### The start -/
 
@@ -129,7 +129,7 @@ end MojoProof.Sym
 namespace MojoProof.Sem
 
 open LLVM Relation
-open GPUProof (Path)
+open MojoProof.Core (Path)
 
 /-! ### Theorem 0 at `sig` -/
 
@@ -137,28 +137,28 @@ open GPUProof (Path)
 memory every pointer byte of whose blocks names a number below `next` or with a block, address
 choice, oracle and observation that reads only the blocks: one run of `n` steps from the start's
 grid to a grid `z` in which every thread has returned, that is not bad and whose observation is
-`y` with `R y`, makes the start's state `(g₀, L, c)` sound at `sig` (`GPUProof.Sound`) for the
+`y` with `R y`, makes the start's state `(g₀, L, c)` sound at `sig` (`MojoProof.Core.Sound`) for the
 observation of its blocks. -/
 theorem sound_sig {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g₀ : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c)) (hm : m.BytesIn m.Known)
     {β : Type} {obs : Mem → Option β} {R : β → Prop}
     (hO : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
-    {n : Nat} {z : Grid} (run : Path (Grid.Step L c) n g₀ z) (hz : GPUProof.Done sig (z, L, c))
-    (hb : ¬ GPUProof.Bad sig (z, L, c))
+    {n : Nat} {z : Grid} (run : Path (Grid.Step L c) n g₀ z) (hz : MojoProof.Core.Done sig (z, L, c))
+    (hb : ¬ MojoProof.Core.Bad sig (z, L, c))
     {y : β} (hy : obs z.mem = some y) (hR : R y) :
-    GPUProof.Sound sig (g₀, L, c) (fun b => obs { blocks := b }) R := by
+    MojoProof.Core.Sound sig (g₀, L, c) (fun b => obs { blocks := b }) R := by
   have hs : sig.start (prog, fn) L args m (ch, oracle) = .ok (g₀, L, c) := by
     show (Grid.start prog fn L args m ch oracle).map _ = _
     rw [h]
     rfl
   have lift : ∀ {k a b}, Path (Grid.Step L c) k a b →
-      Path (GPUProof.Step sig) k (a, L, c) (b, L, c) := by
+      Path (MojoProof.Core.Step sig) k (a, L, c) (b, L, c) := by
     intro k a b hp
     induction hp with
     | nil => exact .nil _
     | cons hs' _ ih => exact .cons (sig_step_iff.2 ⟨_, rfl, hs'⟩) ih
-  exact GPUProof.Sound.of_one_run hs hm (lift run) hz hb ((sig_obs hO (z, L, c)).symm.trans hy)
+  exact MojoProof.Core.Sound.of_one_run hs hm (lift run) hz hb ((sig_obs hO (z, L, c)).symm.trans hy)
     hR
 
 /-- **A kernel is sound at `sig` from one run at each admitted choice**, for every program,
@@ -166,16 +166,16 @@ kernel, launch, arguments, memory every pointer byte of whose blocks names a num
 or with a block, admission, observation that reads only the blocks and rule: if the launch starts
 at each admitted address choice and oracle, and from each such start one run reaches a grid in
 which every thread has returned, that is not bad and whose observation meets the rule, the kernel
-is sound at `sig` (`GPUProof.Kernel.Sound`). `sound_sig` at each start. -/
+is sound at `sig` (`MojoProof.Core.Kernel.Sound`). `sound_sig` at each start. -/
 theorem kernel_sound_sig {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     (hm : m.BytesIn m.Known) {adm : (Nat → Nat) × (Nat → Nat → Nat) → Prop} {β : Type}
     {obs : Mem → Option β} {R : β → Prop}
     (hO : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
     (hs : ∀ ω, adm ω → ∃ g₀ c, Grid.start prog fn L args m ω.1 ω.2 = .ok (g₀, c))
     (hr : ∀ ω g₀ c, adm ω → Grid.start prog fn L args m ω.1 ω.2 = .ok (g₀, c) →
-      ∃ z, ReflTransGen (Grid.Step L c) g₀ z ∧ GPUProof.Done sig (z, L, c) ∧
-        ¬ GPUProof.Bad sig (z, L, c) ∧ ∃ y, obs z.mem = some y ∧ R y) :
-    GPUProof.Kernel.Sound sig (prog, fn) L args m adm (fun b => obs { blocks := b }) R := by
+      ∃ z, ReflTransGen (Grid.Step L c) g₀ z ∧ MojoProof.Core.Done sig (z, L, c) ∧
+        ¬ MojoProof.Core.Bad sig (z, L, c) ∧ ∃ y, obs z.mem = some y ∧ R y) :
+    MojoProof.Core.Kernel.Sound sig (prog, fn) L args m adm (fun b => obs { blocks := b }) R := by
   intro ω hω
   obtain ⟨g₀, c, h⟩ := hs ω hω
   obtain ⟨z, hz, hd, hb, y, hy, hR⟩ := hr ω g₀ c hω h
@@ -189,14 +189,14 @@ theorem kernel_sound_sig {prog : Program} {fn : Func} {L : Launch} {args : List 
 
 /-- **A state sound at `sig` is a sound grid**, for every launch, contexts, grid, observation that
 reads only the blocks and relation: if the state `(g₀, L, c)` is sound at `sig`
-(`GPUProof.Sound`) for the observation of its blocks, the grid `g₀` is sound (`Grid.Sound`): its
+(`MojoProof.Core.Sound`) for the observation of its blocks, the grid `g₀` is sound (`Grid.Sound`): its
 five run fields by `Grid.Sound.of_clean` (the reachable states by `sig_reach_iff`), its
 observations by `sig_obs`, the core's `Option.Rel Eq` of two observations their equality. -/
 theorem Grid.Sound.of_sig {L : Launch} {g₀ : Grid} {c : Nat → Ctx} {β : Type}
     {obs : Mem → Option β} {R : β → Prop} (hO : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
-    (hS : GPUProof.Sound sig (g₀, L, c) (fun b => obs { blocks := b }) R) :
+    (hS : MojoProof.Core.Sound sig (g₀, L, c) (fun b => obs { blocks := b }) R) :
     Grid.Sound L c g₀ obs R := by
-  have up : ∀ {g}, ReflTransGen (Grid.Step L c) g₀ g → GPUProof.Reach sig (g₀, L, c) (g, L, c) :=
+  have up : ∀ {g}, ReflTransGen (Grid.Step L c) g₀ g → MojoProof.Core.Reach sig (g₀, L, c) (g, L, c) :=
     fun hg => sig_reach_iff.2 ⟨_, rfl, hg⟩
   have orel : ∀ {a b : Option β}, Option.Rel Eq a b → a = b := by
     intro a b h
@@ -211,7 +211,7 @@ theorem Grid.Sound.of_sig {L : Launch} {g₀ : Grid} {c : Nat → Ctx} {β : Typ
 
 /-- **A kernel sound at `sig` is sound**, for every program, kernel, launch, arguments, memory,
 admission `adm` of pairs of an address choice and an oracle family, observation `obs` that reads
-only the blocks and relation `R`: if the kernel is sound at `sig` (`GPUProof.Kernel.Sound`) for
+only the blocks and relation `R`: if the kernel is sound at `sig` (`MojoProof.Core.Kernel.Sound`) for
 `adm` and the observation `obs` of the blocks, it is sound (`Kernel.Sound`) for the admission of
 the pair `(ch, oracle)` by `adm`, `obs` and `R`. At each admitted pair the start at `sig` is the
 grid's start with the launch and contexts (`sig.start`), and its state's soundness is the grid's
@@ -220,7 +220,7 @@ the premise are the conclusion's. -/
 theorem Kernel.Sound.of_sig {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     {adm : (Nat → Nat) × (Nat → Nat → Nat) → Prop} {β : Type} {obs : Mem → Option β}
     {R : β → Prop} (hO : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
-    (h : GPUProof.Kernel.Sound sig (prog, fn) L args m adm (fun b => obs { blocks := b }) R) :
+    (h : MojoProof.Core.Kernel.Sound sig (prog, fn) L args m adm (fun b => obs { blocks := b }) R) :
     Kernel.Sound prog fn L args m (fun ch oracle => adm (ch, oracle)) obs R := by
   intro ch oracle ha
   obtain ⟨s₀, hs, hS⟩ := h (ch, oracle) ha
@@ -245,10 +245,10 @@ launch, arguments, memory, address choice, oracle and grid `z` reachable from th
 theorem Grid.not_bad {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g₀ : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c)) {z : Grid}
-    (hz : ReflTransGen (Grid.Step L c) g₀ z) (hd : GPUProof.Done sig (z, L, c))
-    (hr : GPUProof.racy sig (z.mem.trace.map (Event.toCore L)).reverse = false)
-    (hk : GPUProof.kept sig (z.mem.trace.map (Event.toCore L)).reverse = true) :
-    ¬ GPUProof.Bad sig (z, L, c) := fun hb => by
+    (hz : ReflTransGen (Grid.Step L c) g₀ z) (hd : MojoProof.Core.Done sig (z, L, c))
+    (hr : MojoProof.Core.racy sig (z.mem.trace.map (Event.toCore L)).reverse = false)
+    (hk : MojoProof.Core.kept sig (z.mem.trace.map (Event.toCore L)).reverse = true) :
+    ¬ MojoProof.Core.Bad sig (z, L, c) := fun hb => by
   rw [Grid.Done.bad_iff (Grid.start_reach_size h hz).le hd, hr, hk] at hb
   simp at hb
 
@@ -262,7 +262,7 @@ theorem Grid.start_kept {prog : Program} {fn : Func} {L : Launch} {args : List V
     (hz : ReflTransGen (Grid.Step L c) g₀ z)
     (hI : ∀ a e, Event.access a ∈ z.mem.trace → Event.access e ∈ z.mem.trace →
       a.invariant = true → e.write = true → a.ptr.block ≠ e.ptr.block) :
-    GPUProof.kept sig (z.mem.trace.map (Event.toCore L)).reverse = true :=
+    MojoProof.Core.kept sig (z.mem.trace.map (Event.toCore L)).reverse = true :=
   have hsh := (Grid.start_reach_shaped h hz 0).1
   kept_of_split (W := fun b => ∃ e, Event.access e ∈ z.mem.trace ∧ e.write = true ∧ e.ptr.block = b)
     (fun a ha hi ⟨e, he, hw, hb⟩ => hI a e ha he hi hw hb.symm)
@@ -279,7 +279,7 @@ write touches. `racy_cells`, `Grid.start_kept` and `Grid.not_bad`. -/
 theorem Grid.not_bad_cells {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g₀ : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c)) {z : Grid}
-    (hz : ReflTransGen (Grid.Step L c) g₀ z) (hd : GPUProof.Done sig (z, L, c))
+    (hz : ReflTransGen (Grid.Step L c) g₀ z) (hd : MojoProof.Core.Done sig (z, L, c))
     {w : Nat} {cell : Nat → Nat} (hv : 0 < volume L.block)
     (hc : ∀ i < volume L.block, ∀ j < volume L.block, cell i = cell j → i = j)
     {G : Nat → Option (Tiling Nat)}
@@ -290,7 +290,7 @@ theorem Grid.not_bad_cells {prog : Program} {fn : Func} {L : Launch} {args : Lis
     (hG : ∀ x ∈ (phases z.mem.trace).1, z.mem.ctaOf x.1.ptr.block = none → Owned G id x.1)
     (hI : ∀ a e, Event.access a ∈ z.mem.trace → Event.access e ∈ z.mem.trace →
       a.invariant = true → e.write = true → a.ptr.block ≠ e.ptr.block) :
-    ¬ GPUProof.Bad sig (z, L, c) :=
+    ¬ MojoProof.Core.Bad sig (z, L, c) :=
   have hf := Grid.start_reach_fits h hz
   Grid.not_bad h hz hd (racy_cells hf.trace hf.2 hv hc (ofSh := z.mem.ctaOf)
     (fun x hx b e => by

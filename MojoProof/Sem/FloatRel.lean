@@ -4,7 +4,7 @@ import FloatLib.Floats.Formats.BinaryInterchange.Arithmetic.Proof
 import FloatLib.Floats.Formats.BinaryInterchange.Arithmetic.SignedSemantics.Core
 import FloatLib.Floats.Formats.BinaryInterchange.Dyadic.Classification
 import FloatLib.Floats.Formats.BinaryInterchange.Spec.Division
-import GPUProof.NaN
+import MojoProof.Core.NaN
 
 /-!
 # Relations between two runs' float results, one operation at a time (T5's rows)
@@ -13,8 +13,8 @@ The relations on float results that are proved, each for one operation on scalar
 words, not for terms (docs/proofs/payload.md, section "T5's rows, one operation at a time").
 
 Definitions, for every FloatLib format: `FinEq` (equal words, or neither finite:
-`GPUProof.UpToNaN` at the words that are not finite), `NaNEq` (equal words, or both NaNs:
-`GPUProof.UpToNaN` at FloatLib's `Model.isNaN`), the estimate `Est` with
+`MojoProof.Core.UpToNaN` at the words that are not finite), `NaNEq` (equal words, or both NaNs:
+`MojoProof.Core.UpToNaN` at FloatLib's `Model.isNaN`), the estimate `Est` with
 its validity flag and `Est.Holds` (if valid, the word is finite and within the bound of the
 value), `Est.contract` (the estimate of a contracted `fadd` / `fsub`: the exact value of
 `contract_error`, its bound, valid when the operands are finite and no choice's exact result
@@ -27,10 +27,10 @@ values related by `S`) on operand lists related by `R` and oracle numbers couple
 
 Proved, for all operands:
 * `FinEq.deliver`: `deliver` keeps `FinEq` for every two oracle numbers (with `not_finite_deliver`,
-  and `NaNEq.deliver` through `GPUProof.UpToNaN.mono`, a NaN being not finite);
+  and `NaNEq.deliver` through `MojoProof.Core.UpToNaN.mono`, a NaN being not finite);
   `FinEq.op`: so does every binary operation whose finite results have finite operands, which
   FloatLib's `add`, `sub` and `mul` are on every float type of the semantics (`fbin_finite`, with
-  `isIEEE_fmt`); it is the case of `GPUProof.UpToNaN.map₂` at the words that are not finite.
+  `isIEEE_fmt`); it is the case of `MojoProof.Core.UpToNaN.map₂` at the words that are not finite.
 * `floatBin_ofFloat`: on two floats of type `t`, with no recorded factor and flags without `nnan`,
   `ninf`, `nsz`, `reassoc`, `arcp`, `afn`, `floatBin` is FloatLib's operation through `deliver`, for
   every operator but `frem` and every oracle number (with `contract_none`: a contraction with no
@@ -99,13 +99,13 @@ open FloatLib.Floats.Formats.BinaryInterchange LLVM
 variable {fmt : FloatFormat}
 
 /-- Equal words, or neither finite (each a NaN or an infinity), in every format: the core's
-equality up to NaN payloads (`GPUProof.UpToNaN`) at the words that are not finite, so an
+equality up to NaN payloads (`MojoProof.Core.UpToNaN`) at the words that are not finite, so an
 infinity is treated as a NaN is. -/
-def FinEq (x y : Model fmt) : Prop := GPUProof.UpToNaN (fun w : Model fmt => !w.isFinite) x y
+def FinEq (x y : Model fmt) : Prop := MojoProof.Core.UpToNaN (fun w : Model fmt => !w.isFinite) x y
 
 /-- Equal words, or both NaNs, in every format: the core's equality up to NaN payloads
-(`GPUProof.UpToNaN`) at FloatLib's `Model.isNaN`. -/
-def NaNEq (x y : Model fmt) : Prop := GPUProof.UpToNaN Model.isNaN x y
+(`MojoProof.Core.UpToNaN`) at FloatLib's `Model.isNaN`. -/
+def NaNEq (x y : Model fmt) : Prop := MojoProof.Core.UpToNaN Model.isNaN x y
 
 /-- An estimate of a float: a real value, an error bound, and whether the estimate applies (the
 flag carries the range hypothesis: no exact result exceeds the largest finite magnitude). -/
@@ -170,18 +170,18 @@ finite is delivered as one that is not finite (`not_finite_deliver`). -/
 theorem FinEq.deliver {r r' : Model fmt} (h : FinEq r r') (n n' : Nat) :
     FinEq (deliver r n) (deliver r' n') := by
   rcases h with rfl | ⟨h1, h2⟩
-  · exact GPUProof.UpToNaN.mono (fun x hx => by simp [Model.isFinite_eq_false_of_isNaN hx])
+  · exact MojoProof.Core.UpToNaN.mono (fun x hx => by simp [Model.isFinite_eq_false_of_isNaN hx])
       (NaNEq.deliver (.inl rfl) n n')
   · exact .inr ⟨by simp [not_finite_deliver (by simpa using h1) n],
       by simp [not_finite_deliver (by simpa using h2) n']⟩
 
 /-- Every binary operation whose finite results have finite operands keeps `FinEq`: on equal
 operands the results are equal, and an operand that is not finite on both sides makes both
-results not finite (`GPUProof.UpToNaN.map₂` at the words that are not finite). -/
+results not finite (`MojoProof.Core.UpToNaN.map₂` at the words that are not finite). -/
 theorem FinEq.op {f : Model fmt → Model fmt → Model fmt}
     (hf : ∀ x y, (f x y).isFinite = true → x.isFinite = true ∧ y.isFinite = true)
     {x x' y y' : Model fmt} (hx : FinEq x x') (hy : FinEq y y') : FinEq (f x y) (f x' y') :=
-  GPUProof.UpToNaN.map₂ (f := f) (fun a b h => by
+  MojoProof.Core.UpToNaN.map₂ (f := f) (fun a b h => by
     simp only [Bool.not_eq_true'] at h ⊢
     exact Bool.eq_false_iff.2 fun e => by
       obtain ⟨ha, hb⟩ := hf a b e
@@ -370,10 +370,10 @@ theorem fbin_some {op : FBinOp} (hop : op ≠ .frem) : ∃ f, fbin (fmt := fmt) 
 
 /-- Every operator with an IEEE operation `f` keeps `NaNEq`: on equal operands the results are
 equal, and an operand that is a NaN on both sides makes both results NaNs (`fbin_isNaN`, through
-`GPUProof.UpToNaN.map₂`). -/
+`MojoProof.Core.UpToNaN.map₂`). -/
 theorem NaNEq.op {op : FBinOp} {f : Model fmt → Model fmt → Model fmt} (hf : fbin op = some f)
     {x x' y y' : Model fmt} (hx : NaNEq x x') (hy : NaNEq y y') : NaNEq (f x y) (f x' y') :=
-  GPUProof.UpToNaN.map₂ (f := f) (fun _ _ h => fbin_isNaN hf h) hx hy
+  MojoProof.Core.UpToNaN.map₂ (f := f) (fun _ _ h => fbin_isNaN hf h) hx hy
 
 /-- **NaN equivalence under free oracles** (T5's NaN row as a `Respects` statement): for every
 float type `t`, `fadd`, `fsub`, `fmul` and `fdiv` with no recorded factor and flags without `nnan`

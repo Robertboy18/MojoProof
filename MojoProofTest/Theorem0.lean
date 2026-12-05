@@ -7,7 +7,7 @@ import MojoProofTest.Determinism
 For every program, kernel, launch, arguments, memory every pointer byte of whose blocks names a
 number below `next` or with a block (`m.BytesIn m.Known`, the good start of `sig`), address
 choice and oracle: `Grid.start_sound`'s statement, with its binders, premises and conclusion,
-follows from Theorem 0 (`GPUProof.Sound.of_one_run`) at `sig` with the instance `OneRun sig`
+follows from Theorem 0 (`MojoProof.Core.Sound.of_one_run`) at `sig` with the instance `OneRun sig`
 (`sound_sig`, MojoProof/Sym/SigKernel.lean, with `sig_step_iff` and `sig_obs`), carried back to
 the grid field by field (`Grid.Sound.of_sig`, in the same module): the faults, the races, the
 frozen reads, progress and termination by `Grid.Sound.of_clean` (the reachable states by
@@ -27,7 +27,7 @@ choice and oracle 0.
 namespace MojoProofTest.Theorem0
 
 open MojoProof.Sem MojoProof.LLVM MojoProof Relation
-open GPUProof (Path)
+open MojoProof.Core (Path)
 open MojoProofTest.Determinism (advs oks path_advs)
 
 /-- `Grid.start_sound`'s statement (at `m.BytesIn m.Known`, `sig.Closed`), from Theorem 0 at
@@ -39,8 +39,8 @@ example {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c)) (hm : m.BytesIn m.Known)
     {β : Type} {obs : Mem → Option β} {R : β → Prop}
     (hO : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
-    {n : Nat} {z : Grid} (run : Path (Grid.Step L c) n g₀ z) (hz : GPUProof.Done sig (z, L, c))
-    (hb : ¬ GPUProof.Bad sig (z, L, c))
+    {n : Nat} {z : Grid} (run : Path (Grid.Step L c) n g₀ z) (hz : MojoProof.Core.Done sig (z, L, c))
+    (hb : ¬ MojoProof.Core.Bad sig (z, L, c))
     {y : β} (hy : obs z.mem = some y) (hR : R y) : Grid.Sound L c g₀ obs R :=
   Grid.Sound.of_sig hO (sound_sig h hm hO run hz hb hy hR)
 
@@ -98,8 +98,8 @@ def Applies (L : Launch) (m : Mem) : Prop :=
       .ok (startRet L m) ∧
     Path (Grid.Step L (startRet L m).2) (volume L.grid * volume L.block) (startRet L m).1
       (doneRet L m) ∧
-    GPUProof.Done sig (doneRet L m, L, (startRet L m).2) ∧
-    ¬ GPUProof.Bad sig (doneRet L m, L, (startRet L m).2) ∧
+    MojoProof.Core.Done sig (doneRet L m, L, (startRet L m).2) ∧
+    ¬ MojoProof.Core.Bad sig (doneRet L m, L, (startRet L m).2) ∧
     Grid.Sound L (startRet L m).2 (startRet L m).1 (fun _ => some ()) (fun _ => True)
 
 /-- `Applies L m` from evaluations, for every launch `L` and memory `m` that is `sig.Closed` and
@@ -113,13 +113,13 @@ theorem applies {L : Launch} {m : Mem} (hm : m.BytesIn m.Known) (hn : ¬ m.Close
     (hk : oks (startRet L m).2 (startRet L m).1 (List.range (volume L.grid * volume L.block)) =
       true)
     (ha : (doneRet L m).threads.all (· matches .done) = true)
-    (hr : GPUProof.racy sig ((doneRet L m).mem.trace.map (Event.toCore L)).reverse = false)
-    (hp : GPUProof.kept sig ((doneRet L m).mem.trace.map (Event.toCore L)).reverse = true) :
+    (hr : MojoProof.Core.racy sig ((doneRet L m).mem.trace.map (Event.toCore L)).reverse = false)
+    (hp : MojoProof.Core.kept sig ((doneRet L m).mem.trace.map (Event.toCore L)).reverse = true) :
     Applies L m := by
-  have hd : GPUProof.Done sig (doneRet L m, L, (startRet L m).2) := Grid.done_of_all ha
+  have hd : MojoProof.Core.Done sig (doneRet L m, L, (startRet L m).2) := Grid.done_of_all ha
   have run := path_advs (L := L) (k := 0) (z := doneRet L m) _ _ hk (.nil _)
   rw [List.length_range, Nat.zero_add] at run
-  have hb : ¬ GPUProof.Bad sig (doneRet L m, L, (startRet L m).2) := fun hb => by
+  have hb : ¬ MojoProof.Core.Bad sig (doneRet L m, L, (startRet L m).2) := fun hb => by
     rw [Grid.Done.bad_iff (Grid.start_reach_size h (Path.exists_iff.1 ⟨_, run⟩)).le hd, hr,
       hp] at hb
     simp at hb

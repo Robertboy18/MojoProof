@@ -8,7 +8,7 @@
 
 [programs]
 # The programs and entries of the outer, shadowed, mutant and void programs: the shadowing
-# program bound through the inner declaration to the vmul file, the conjunction and the GPUProof
+# program bound through the inner declaration to the vmul file, the conjunction and the MojoProof.Core
 # form to the vadd file; the mutant (whose digest is vadd's) bound to no file; the premise and the
 # negation about no program; the function that only returns bound to no file with the vadd
 # program.
@@ -161,7 +161,7 @@ L3Test.Outer.two_k	L3Test.Outer.inj_w	apart	L3Test.Outer.p.prog	L3Test.Outer.voi
 [message]
 # The closing message, printed when every check passes (its lines joined by spaces).
 self-test: the shadowing program is bound through the inner declaration to the vmul file, the
-conjunction and the GPUProof form to the vadd file; the mutant keeps the vadd digest and is bound to
+conjunction and the MojoProof.Core form to the vadd file; the mutant keeps the vadd digest and is bound to
 no file, and the function that only returns is bound to no file with the vadd program; the premise
 and the negation are about no program; in the witness form, correct23's observation (directly,
 through a have, or through have_k, an instance) witnesses vadd.correct, and gemv's through the

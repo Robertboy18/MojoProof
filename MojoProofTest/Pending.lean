@@ -160,7 +160,7 @@ theorem bisim (L : Launch) (c : Nat → Ctx)
 
 /-- For every launch and context, the `load` grid with either trace faults (`Grid.Same.faults`). -/
 theorem faults (L : Launch) (c : Nat → Ctx) :
-    GPUProof.Faults sig (grid1 #[loadNull] [w 2 4, w 1 0], L, c) :=
+    MojoProof.Core.Faults sig (grid1 #[loadNull] [w 2 4, w 1 0], L, c) :=
   (same #[loadNull]).faults.1 (Grid.faults_iff.2 ⟨0, _, .inl rfl⟩)
 
 /-- The twin: the grid with the memory of `bisim`'s first grid whose one thread has returned is

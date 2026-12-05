@@ -5,7 +5,7 @@ import Lean
 
 `modulesIn dir` lists the module names of the Lean files under `dir`, a directory relative to the
 working directory, so that a script run from the repository's root can import every module of a
-library. scripts/Audit.lean and scripts/L3Programs.lean use it (under `GPUProof/`, `MojoProof/`
+library. scripts/Audit.lean and scripts/L3Programs.lean use it (under `MojoProof/Core/`, `MojoProof/`
 and `MojoProofTest/`); it is listed in scripts/targets.txt, since no declaration uses it.
 
 This module is executable code with no theorems.

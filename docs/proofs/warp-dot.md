@@ -38,7 +38,7 @@ round goes through `deliver`, which changes only a NaN result (`nanEq_deliver`);
 without it. Write `u` for FloatLib's
 unit roundoff `Model.unitRoundoffAt fmt`, `η` for its underflow allowance
 `Model.underflowErrorAt fmt`, and `E(W, d, L)` for the error of
-`GPUProof.laneGrade (.ieee fmt) W d L n a x ga gx` at the real values `a k`, `x k` of the words and
+`MojoProof.Core.laneGrade (.ieee fmt) W d L n a x ga gx` at the real values `a k`, `x k` of the words and
 the grades `⟨0, 0⟩` (spec.md), which is
 
 ```
@@ -46,7 +46,7 @@ E(W, d, L) = ((1 + u) ^ (L + d) - 1) T + W (1 + u) ^ d (2 + u) η ((1 + u) ^ L -
 ```
 
 with `T = Σₖ |aₖ xₖ|`. The bound of statements 5 and 6 is this one, `laneGrade`'s, the same as
-the graded `GPUProof.Approx` statements of MojoProof/Tile/MatVec.lean (`stride_approx`,
+the graded `MojoProof.Core.Approx` statements of MojoProof/Tile/MatVec.lean (`stride_approx`,
 `bfly_approx`, `groupDot_approx`).
 
 1. `sum_stride`: in every commutative monoid, for every `w > 0`, map `g` and list `xs`,
@@ -115,7 +115,7 @@ the graded `GPUProof.Approx` statements of MojoProof/Tile/MatVec.lean (`stride_a
     the whole list (statement 2's `length_stride_le` and `List.take_of_length_le`).
 
 With `K` pairs the bound's exponent is `⌈K / 32⌉ + 5`, against `K` for the sequential loop
-(`GPUProof.dotGrade`, `laneGrade` at one lane and depth `0`), and its underflow term has
+(`MojoProof.Core.dotGrade`, `laneGrade` at one lane and depth `0`), and its underflow term has
 `32 (1 + u) ^ 5` loops of `⌈K / 32⌉` iterations.
 
 ## Proofs
@@ -198,8 +198,8 @@ times `(1, 1)`, the pairs of entry 0 of the product of the vector `[2 ^ 24, 1, �
   warp's word in `gemv_kernel`'s order is the exact `2 ^ 24 + 2`, and in the blocked order
   (lane `l` folds the pairs at `2 l` and `2 l + 1`) it is `2 ^ 24`.
 - `holds40`: at size `1 × 40`, input words `in40` whose row pairs are `wd40`, lane 0's word after
-  the semantics' five rounds meets the rule of `GPUProof.Spec.matVec` at
-  `GPUProof.laneVecGrade 32 5`, for every flag and oracle (`MojoProof.Tile.bflyDeliver_holds`,
+  the semantics' five rounds meets the rule of `MojoProof.Core.Spec.matVec` at
+  `MojoProof.Core.laneVecGrade 32 5`, for every flag and oracle (`MojoProof.Tile.bflyDeliver_holds`,
   spec.md).
 
 ## The transposition through shared memory (`tpose`, `tpose_lt`, `tpose_tpose`, `tpose_bijOn`, `Launch.tpose_env`, `Tiling.tpose`, `racy_tpose`, `warpDot_tpose`)

@@ -1,24 +1,24 @@
 import MojoProof.Tile.Mat
 import MojoProof.Sem.WarpDot
-import GPUProof.Spec.DecEq
+import MojoProof.Core.Spec.DecEq
 
 /-!
 # Dot loops per row meet the matrix-vector spec
 
-`GPUProof.Spec.matVec GPUProof.matVecGrade` is the core's spec of `Matrix.mulVec` at sizes
-`(m, n)`, graded at output `i` by `GPUProof.dotGrade` of row `i` and the vector where the grades
-of those inputs are at most their formats' `GPUProof.NumFormat.safeMax` (`GPUProof.laneGradeIn`).
+`MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade` is the core's spec of `Matrix.mulVec` at sizes
+`(m, n)`, graded at output `i` by `MojoProof.Core.dotGrade` of row `i` and the vector where the grades
+of those inputs are at most their formats' `MojoProof.Core.NumFormat.safeMax` (`MojoProof.Core.laneGradeIn`).
 A matrix product whose second matrix has one row is a matrix-vector product, so the kernels of
 `mojo_kernel`'s `mat` clause meet that spec when `B` has one row.
-`GPUProof.Spec.vecMat GPUProof.vecMatGrade`, of `Matrix.vecMul`, is graded the same way at output
-`j` by the vector and column `j` (`GPUProof.vecMatLaneGrade`). This module defines:
+`MojoProof.Core.Spec.vecMat MojoProof.Core.vecMatGrade`, of `Matrix.vecMul`, is graded the same way at output
+`j` by the vector and column `j` (`MojoProof.Core.vecMatLaneGrade`). This module defines:
 
 * `MatVecEncs σ`, `matVecEnc fmt bits`: the encodings of the spec's entries, at every grade, and
   its uniform encoding with every real stored in the binary interchange format `fmt`
-  (`GPUProof.Encodings.uniform` at `GPUProof.ScalarEnc.std fmt bits`, by definition), whose
-  words at every position have decidable equality (`GPUProof.Encodings.decEqUniformInp`,
-  `GPUProof.Encodings.decEqUniformOut`, from GPUProof/Spec/DecEq.lean, imported here);
-* `vecMatEnc fmt bits`: the same uniform encoding of `GPUProof.Spec.vecMat`'s entries, inputs
+  (`MojoProof.Core.Encodings.uniform` at `MojoProof.Core.ScalarEnc.std fmt bits`, by definition), whose
+  words at every position have decidable equality (`MojoProof.Core.Encodings.decEqUniformInp`,
+  `MojoProof.Core.Encodings.decEqUniformOut`, from MojoProof/Core/Spec/DecEq.lean, imported here);
+* `vecMatEnc fmt bits`: the same uniform encoding of `MojoProof.Core.Spec.vecMat`'s entries, inputs
   the vector then the matrix, outputs the columns;
 * `rowTrees fmt bits W t c`: the behaviors whose output `i`, at that encoding, is `W` lanes, each
   a `dotLoop c` from `+0` at some oracle sequence over the pairs of row `i` and the vector strided
@@ -34,13 +34,13 @@ A matrix product whose second matrix has one row is a matrix-vector product, so 
 It proves:
 
 * `holds_of`: for every IEEE format, width, lane count, depth, lane length and size, output words
-  that are `GPUProof.Approx` at `GPUProof.laneGrade` of every exact row and vector at which their
-  inputs are `GPUProof.Approx` meet the rule of `GPUProof.Spec.matVec GPUProof.laneVecGrade`
-  (`GPUProof.FloatRule.Holds`); that is the rule unfolded but for the grade's guard on the input
-  grades' magnitudes (`GPUProof.laneGradeIn`), which claims at most what `GPUProof.laneGrade`
-  claims (`GPUProof.Approx.onlyIf_of`), and at one lane and depth 0 it is the rule of
-  `GPUProof.Spec.matVec GPUProof.matVecGrade`, by definition;
-* `vecMat_holds_of`: the same for `GPUProof.Spec.vecMat GPUProof.vecMatLaneGrade` at
+  that are `MojoProof.Core.Approx` at `MojoProof.Core.laneGrade` of every exact row and vector at which their
+  inputs are `MojoProof.Core.Approx` meet the rule of `MojoProof.Core.Spec.matVec MojoProof.Core.laneVecGrade`
+  (`MojoProof.Core.FloatRule.Holds`); that is the rule unfolded but for the grade's guard on the input
+  grades' magnitudes (`MojoProof.Core.laneGradeIn`), which claims at most what `MojoProof.Core.laneGrade`
+  claims (`MojoProof.Core.Approx.onlyIf_of`), and at one lane and depth 0 it is the rule of
+  `MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade`, by definition;
+* `vecMat_holds_of`: the same for `MojoProof.Core.Spec.vecMat MojoProof.Core.vecMatLaneGrade` at
   `vecMatEnc`, at output `j` the vector and column `j`;
 * `meets_holds`: for every IEEE format, width, sizes, matrices, flag, oracle sequences and words
   that meet the product at the cells `(i, 0)` (`Meets`), the words meet the spec's rule at
@@ -50,27 +50,27 @@ It proves:
   floats of `Bk`'s output block at the rows' cells `i * sC * w` (`Elem.word`) are words that meet
   the spec's rule at `matIn A B hA hB` (by `mat_refines` and `meets_holds`);
 * `kernelRows_meetsAt`, `kernelRows_nonempty`: for every kernel and setups that fit,
-  `kernelRows` meets the spec at `matVecEnc` (`GPUProof.MeetsAt`, by `mat_holds`), and a fitting
+  `kernelRows` meets the spec at `matVecEnc` (`MojoProof.Core.MeetsAt`, by `mat_holds`), and a fitting
   setup gives behaviors (by `Kernel.Sound.exists_obs`);
 * `stride_approx`: for every IEEE format, flag, oracle sequences, lane count `W`, length `n`, tree
   whose leaves are the lanes, each once, and input grades, the loops of the lanes over the pairs
-  strided by `W` (`stride`), added along the tree, are `GPUProof.Approx` at
-  `GPUProof.laneGrade` at the tree's depth and lane length `⌈n / W⌉`
+  strided by `W` (`stride`), added along the tree, are `MojoProof.Core.Approx` at
+  `MojoProof.Core.laneGrade` at the tree's depth and lane length `⌈n / W⌉`
   (`MojoProof.Sem.treeDot_approx`);
 * `bfly_approx`, `groupDot_nanEq_approx`, `groupDot_approx`: for every IEEE format, number of
   rounds `k`, flag, oracle sequences, length and input grades, every lane of the butterfly over
   `2 ^ k` strided loops, and so `groupDot k` (`warpDot` at `k = 5`) and every word NaN-equal to
-  it, is `GPUProof.Approx` at `GPUProof.laneGrade` at `2 ^ k` lanes and depth `k`: each lane adds
+  it, is `MojoProof.Core.Approx` at `MojoProof.Core.laneGrade` at `2 ^ k` lanes and depth `k`: each lane adds
   along its own tree `bflyTree (bflyOffsets k) l`, over all the lanes in an order that differs by
   lane;
 * `rowTrees_meetsAt`: for every IEEE format, width, lane count, tree whose leaves are the lanes,
   each once, and flag, `rowTrees` meets
-  `GPUProof.Spec.matVec (GPUProof.laneVecGrade W t.depth fun n => ⌈n / W⌉)` at `matVecEnc`
-  (`GPUProof.MeetsAt`; by `holds_of` and `stride_approx`);
+  `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade W t.depth fun n => ⌈n / W⌉)` at `matVecEnc`
+  (`MojoProof.Core.MeetsAt`; by `holds_of` and `stride_approx`);
 * `groupDot_rows_holds`: for every IEEE format, width, `k`, flag, size, oracle sequences, input
   words and output words, output words each `groupDot k` of its row and the vector or both NaNs
   meet the rule of
-  `GPUProof.Spec.matVec (GPUProof.laneVecGrade (2 ^ k) k fun n => ⌈n / 2 ^ k⌉)` at `matVecEnc`
+  `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade (2 ^ k) k fun n => ⌈n / 2 ^ k⌉)` at `matVecEnc`
   (by `holds_of` and `groupDot_nanEq_approx`); its cases:
   * `groupDot_holds`: the words `groupDot k` per row themselves (also a behavior of
     `rowTrees_meetsAt` at lane 0's butterfly tree);
@@ -82,7 +82,7 @@ It proves:
 * `groupDot_cols_holds`, `warpDot_vecMat_holds`: the column forms, for every IEEE format, width,
   `k`, flag, size, oracle sequences, input words and output words: output words each `groupDot k`
   of the vector and its column or both NaNs meet the rule of
-  `GPUProof.Spec.vecMat (GPUProof.vecMatLaneGrade (2 ^ k) k fun m => ⌈m / 2 ^ k⌉)` at
+  `MojoProof.Core.Spec.vecMat (MojoProof.Core.vecMatLaneGrade (2 ^ k) k fun m => ⌈m / 2 ^ k⌉)` at
   `vecMatEnc` (by `vecMat_holds_of` and `groupDot_nanEq_approx`); at `k = 5`, inputs read from a
   vector and a matrix and `warpDot` of `vecMatPairs`, the spec side of gevm_kernel's output. The
   column rule is not the row rule at the transposed matrix by a definitional unfolding (the
@@ -99,12 +99,12 @@ It proves:
 * `stride_one`, `rowLoops_dotLoop`: one lane's strided list is the whole list, so for every
   format, width, flag, size, oracle sequences and input words, a `dotLoop` from `+0` per row is a
   behavior of `rowLoops`;
-* `meetsAt_grade`: behaviors that meet `GPUProof.Spec.matVec` at one grade meet it at an equal
+* `meetsAt_grade`: behaviors that meet `MojoProof.Core.Spec.matVec` at one grade meet it at an equal
   one;
 * `rowLoops_meetsAt`: for every IEEE format, width and flag, `rowLoops` meets
-  `GPUProof.Spec.matVec GPUProof.matVecGrade` at `matVecEnc` (`GPUProof.MeetsAt`), the case of
+  `MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade` at `matVecEnc` (`MojoProof.Core.MeetsAt`), the case of
   `rowTrees_meetsAt` at one lane, by `meetsAt_grade`: the grade of `rowTrees_meetsAt` at one lane
-  and the tree `.leaf 0`, with lane length `⌈n / 1⌉`, is `GPUProof.matVecGrade`, with lane length
+  and the tree `.leaf 0`, with lane length `⌈n / 1⌉`, is `MojoProof.Core.matVecGrade`, with lane length
   `n`; the two differ by definition and are equal by `n + 1 - 1 = n` and `n / 1 = n`.
 
 Nothing here is in the trusted base.
@@ -116,79 +116,79 @@ open MojoProof.Sem MojoProof.Sym FloatLib.Floats.Formats FloatLib.Floats.Formats
   TorchLean
 
 /-- The encodings of the entries of a matrix-vector product at size `(m, n)`, all of them real:
-inputs `(Fin m × Fin n) ⊕ Fin n`, outputs `Fin m`, as in `GPUProof.Spec.matVec` at every grade. -/
+inputs `(Fin m × Fin n) ⊕ Fin n`, outputs `Fin m`, as in `MojoProof.Core.Spec.matVec` at every grade. -/
 abbrev MatVecEncs (σ : ℕ × ℕ) : Type 1 :=
-  GPUProof.Encodings (fun σ : ℕ × ℕ => Fin σ.1 × Fin σ.2 ⊕ Fin σ.2) (fun σ => Fin σ.1)
+  MojoProof.Core.Encodings (fun σ : ℕ × ℕ => Fin σ.1 × Fin σ.2 ⊕ Fin σ.2) (fun σ => Fin σ.1)
     (fun _ _ => .real) (fun _ _ => .real) σ
 
 /-- The uniform encoding of a matrix-vector product at every size, for every binary interchange
 format `fmt` and integer width `bits`: every entry stored as a word of `fmt`, by definition
-`GPUProof.Encodings.uniform` at `GPUProof.ScalarEnc.std fmt bits` of
-`GPUProof.Spec.matVec GPUProof.matVecGrade`. Its entries' types do not depend on the grade, so it
-is the uniform encoding of `GPUProof.Spec.matVec` at every grade, by unfolding (instances:
+`MojoProof.Core.Encodings.uniform` at `MojoProof.Core.ScalarEnc.std fmt bits` of
+`MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade`. Its entries' types do not depend on the grade, so it
+is the uniform encoding of `MojoProof.Core.Spec.matVec` at every grade, by unfolding (instances:
 `MojoProofTest.TileMatVec.enc_grades`). -/
 noncomputable abbrev matVecEnc (fmt : FloatFormat) (bits : Nat) (σ : ℕ × ℕ) : MatVecEncs σ :=
-  GPUProof.Encodings.uniform (GPUProof.Spec.matVec GPUProof.matVecGrade GPUProof.matVecGrade_mono)
-    (GPUProof.ScalarEnc.std fmt bits) σ
+  MojoProof.Core.Encodings.uniform (MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade MojoProof.Core.matVecGrade_mono)
+    (MojoProof.Core.ScalarEnc.std fmt bits) σ
 
 /-- The uniform encoding of a vector-matrix product at every size, for every binary interchange
 format `fmt` and integer width `bits`: inputs `Fin m ⊕ Fin m × Fin n` (the vector, then the
 matrix), outputs `Fin n`, every entry stored as a word of `fmt`, by definition
-`GPUProof.Encodings.uniform` at `GPUProof.ScalarEnc.std fmt bits` of
-`GPUProof.Spec.vecMat GPUProof.vecMatGrade`. As for `matVecEnc`, its entries' types do not depend
-on the grade, so it is the uniform encoding of `GPUProof.Spec.vecMat` at every grade, by unfolding
-(instances: `MojoProofTest.TileLanes.cols_3x5`, at `GPUProof.vecMatLaneGrade 4 2`). -/
+`MojoProof.Core.Encodings.uniform` at `MojoProof.Core.ScalarEnc.std fmt bits` of
+`MojoProof.Core.Spec.vecMat MojoProof.Core.vecMatGrade`. As for `matVecEnc`, its entries' types do not depend
+on the grade, so it is the uniform encoding of `MojoProof.Core.Spec.vecMat` at every grade, by unfolding
+(instances: `MojoProofTest.TileLanes.cols_3x5`, at `MojoProof.Core.vecMatLaneGrade 4 2`). -/
 noncomputable abbrev vecMatEnc (fmt : FloatFormat) (bits : Nat) (σ : ℕ × ℕ) :
-    GPUProof.Encodings (fun σ : ℕ × ℕ => Fin σ.1 ⊕ Fin σ.1 × Fin σ.2) (fun σ => Fin σ.2)
+    MojoProof.Core.Encodings (fun σ : ℕ × ℕ => Fin σ.1 ⊕ Fin σ.1 × Fin σ.2) (fun σ => Fin σ.2)
       (fun _ _ => .real) (fun _ _ => .real) σ :=
-  GPUProof.Encodings.uniform (GPUProof.Spec.vecMat GPUProof.vecMatGrade GPUProof.vecMatGrade_mono)
-    (GPUProof.ScalarEnc.std fmt bits) σ
+  MojoProof.Core.Encodings.uniform (MojoProof.Core.Spec.vecMat MojoProof.Core.vecMatGrade MojoProof.Core.vecMatGrade_mono)
+    (MojoProof.Core.ScalarEnc.std fmt bits) σ
 
 /-- **The spec's rule unfolded.** For every IEEE format `fmt`, width `bits`, lane count `W`,
 depth `d`, lane length `L`, size `(m, n)`, input words `I` and output words `O` at
 `matVecEnc fmt bits`: if for every output `i`, exact row `a` and vector `x` and grades `ga`, `gx`
-at which the words of row `i` and of the vector are `GPUProof.Approx`, `O i` is `GPUProof.Approx`
-at `GPUProof.laneGrade (.ieee fmt) W d (L n) n a x ga gx` of `Σₖ aₖ xₖ`, then `O` meets
-`GPUProof.Spec.matVec (GPUProof.laneVecGrade W d L)`'s rule at `I`: the rule's grade is that
+at which the words of row `i` and of the vector are `MojoProof.Core.Approx`, `O i` is `MojoProof.Core.Approx`
+at `MojoProof.Core.laneGrade (.ieee fmt) W d (L n) n a x ga gx` of `Σₖ aₖ xₖ`, then `O` meets
+`MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade W d L)`'s rule at `I`: the rule's grade is that
 `laneGrade` where the input grades of row `i` and the vector are at most `fmt`'s largest finite
-value (`GPUProof.laneGradeIn`), and it claims at most what `laneGrade` claims
-(`GPUProof.Approx.onlyIf_of`). At `W = 1`, `d = 0`, `L = id` that is
-`GPUProof.Spec.matVec GPUProof.matVecGrade` and `GPUProof.dotGrade`, by definition. -/
+value (`MojoProof.Core.laneGradeIn`), and it claims at most what `laneGrade` claims
+(`MojoProof.Core.Approx.onlyIf_of`). At `W = 1`, `d = 0`, `L = id` that is
+`MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade` and `MojoProof.Core.dotGrade`, by definition. -/
 theorem holds_of {fmt : FloatFormat} (bits W d : Nat) (L : ℕ → ℕ) {σ : ℕ × ℕ}
     {I : (matVecEnc fmt bits σ).inp.Words} {O : (matVecEnc fmt bits σ).out.Words}
-    (h : ∀ (i : Fin σ.1) (a x : Fin σ.2 → ℝ) (ga gx : Fin σ.2 → GPUProof.Grade),
-      (∀ k, GPUProof.Approx .real (ga k) (.ieee fmt) (Model.toReal? (I (.inl (i, k)))) (a k)) →
-      (∀ k, GPUProof.Approx .real (gx k) (.ieee fmt) (Model.toReal? (I (.inr k))) (x k)) →
-      GPUProof.Approx .real (GPUProof.laneGrade (.ieee fmt) W d (L σ.2) σ.2 a x ga gx) (.ieee fmt)
+    (h : ∀ (i : Fin σ.1) (a x : Fin σ.2 → ℝ) (ga gx : Fin σ.2 → MojoProof.Core.Grade),
+      (∀ k, MojoProof.Core.Approx .real (ga k) (.ieee fmt) (Model.toReal? (I (.inl (i, k)))) (a k)) →
+      (∀ k, MojoProof.Core.Approx .real (gx k) (.ieee fmt) (Model.toReal? (I (.inr k))) (x k)) →
+      MojoProof.Core.Approx .real (MojoProof.Core.laneGrade (.ieee fmt) W d (L σ.2) σ.2 a x ga gx) (.ieee fmt)
         (Model.toReal? (O i)) (∑ k, a k * x k)) :
-    (GPUProof.Spec.matVec (GPUProof.laneVecGrade W d L)
-      (GPUProof.laneVecGrade_mono W d L)).rule.Holds σ (matVecEnc fmt bits σ) I O :=
-  fun _ _ _ hA o => GPUProof.Approx.onlyIf_of _
+    (MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade W d L)
+      (MojoProof.Core.laneVecGrade_mono W d L)).rule.Holds σ (matVecEnc fmt bits σ) I O :=
+  fun _ _ _ hA o => MojoProof.Core.Approx.onlyIf_of _
     (h o _ _ _ _ (fun k => hA (.inl (o, k))) fun k => hA (.inr k))
 
 /-- **The vector-matrix spec's rule unfolded.** For every format `fmt`, width `bits`, lane count
 `W`, depth `d`, lane length `L`, size `(m, n)`, input words `I` and output words `O` at
 `vecMatEnc fmt bits`: if for every output `j`, exact vector `a` and column `x` and grades `ga`,
-`gx` at which the words of the vector and of column `j` are `GPUProof.Approx`, `O j` is
-`GPUProof.Approx` at `GPUProof.laneGrade (.ieee fmt) W d (L m) m a x ga gx` of `Σᵢ aᵢ xᵢ`, then
-`O` meets `GPUProof.Spec.vecMat (GPUProof.vecMatLaneGrade W d L)`'s rule at `I`: the rule's grade
+`gx` at which the words of the vector and of column `j` are `MojoProof.Core.Approx`, `O j` is
+`MojoProof.Core.Approx` at `MojoProof.Core.laneGrade (.ieee fmt) W d (L m) m a x ga gx` of `Σᵢ aᵢ xᵢ`, then
+`O` meets `MojoProof.Core.Spec.vecMat (MojoProof.Core.vecMatLaneGrade W d L)`'s rule at `I`: the rule's grade
 is that `laneGrade` where the input grades of the vector and column `j` are at most `fmt`'s
-largest finite value (`GPUProof.laneGradeIn`), and it claims at most what `laneGrade` claims
-(`GPUProof.Approx.onlyIf_of`), as in `holds_of`. At `W = 1`, `d = 0`, `L = id` that is
-`GPUProof.Spec.vecMat GPUProof.vecMatGrade`, by definition. -/
+largest finite value (`MojoProof.Core.laneGradeIn`), and it claims at most what `laneGrade` claims
+(`MojoProof.Core.Approx.onlyIf_of`), as in `holds_of`. At `W = 1`, `d = 0`, `L = id` that is
+`MojoProof.Core.Spec.vecMat MojoProof.Core.vecMatGrade`, by definition. -/
 theorem vecMat_holds_of {fmt : FloatFormat} (bits W d : Nat) (L : ℕ → ℕ) {σ : ℕ × ℕ}
     {I : (vecMatEnc fmt bits σ).inp.Words} {O : (vecMatEnc fmt bits σ).out.Words}
-    (h : ∀ (j : Fin σ.2) (a x : Fin σ.1 → ℝ) (ga gx : Fin σ.1 → GPUProof.Grade),
-      (∀ i, GPUProof.Approx .real (ga i) (.ieee fmt) (Model.toReal? (I (.inl i))) (a i)) →
-      (∀ i, GPUProof.Approx .real (gx i) (.ieee fmt) (Model.toReal? (I (.inr (i, j)))) (x i)) →
-      GPUProof.Approx .real (GPUProof.laneGrade (.ieee fmt) W d (L σ.1) σ.1 a x ga gx) (.ieee fmt)
+    (h : ∀ (j : Fin σ.2) (a x : Fin σ.1 → ℝ) (ga gx : Fin σ.1 → MojoProof.Core.Grade),
+      (∀ i, MojoProof.Core.Approx .real (ga i) (.ieee fmt) (Model.toReal? (I (.inl i))) (a i)) →
+      (∀ i, MojoProof.Core.Approx .real (gx i) (.ieee fmt) (Model.toReal? (I (.inr (i, j)))) (x i)) →
+      MojoProof.Core.Approx .real (MojoProof.Core.laneGrade (.ieee fmt) W d (L σ.1) σ.1 a x ga gx) (.ieee fmt)
         (Model.toReal? (O j)) (∑ i, a i * x i)) :
-    (GPUProof.Spec.vecMat (GPUProof.vecMatLaneGrade W d L)
-      (GPUProof.vecMatLaneGrade_mono W d L)).rule.Holds σ (vecMatEnc fmt bits σ) I O :=
-  fun _ _ _ hA o => GPUProof.Approx.onlyIf_of _
+    (MojoProof.Core.Spec.vecMat (MojoProof.Core.vecMatLaneGrade W d L)
+      (MojoProof.Core.vecMatLaneGrade_mono W d L)).rule.Holds σ (vecMatEnc fmt bits σ) I O :=
+  fun _ _ _ hA o => MojoProof.Core.Approx.onlyIf_of _
     (h o _ _ _ _ (fun i => hA (.inl i)) fun i => hA (.inr (i, o)))
 
-/-- The input words of `GPUProof.Spec.matVec` at size `(m, K)` read from matrices `A` (`m × sA`)
+/-- The input words of `MojoProof.Core.Spec.matVec` at size `(m, K)` read from matrices `A` (`m × sA`)
 and `B` (`1 × sB`), for every format and `K ≤ sA`, `K ≤ sB`: entry `(i, k)` of `A` at input
 `(i, k)` and entry `(0, k)` of `B` at input `k`, `k < K`. -/
 def matIn {fmt : FloatFormat} {m sA sB K : Nat} (A : Tensor (Model fmt) [m, sA])
@@ -200,7 +200,7 @@ def matIn {fmt : FloatFormat} {m sA sB K : Nat} (A : Tensor (Model fmt) [m, sA])
 /-- **Words that meet the product with one column meet the matrix-vector spec.** For every IEEE
 format `fmt`, width `bits`, sizes with `K ≤ sA` and `K ≤ sB`, matrices `A` (`m × sA`) and `B`
 (`1 × sB`), flag `c`, oracle sequences `o i` and words `v i` that meet the product at the cells
-`(i, 0)` (`Meets`), the words `v` meet `GPUProof.Spec.matVec GPUProof.matVecGrade`'s rule at size
+`(i, 0)` (`Meets`), the words `v` meet `MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade`'s rule at size
 `(m, K)` and encoding `matVecEnc fmt bits` from the inputs `matIn A B hA hB` (`holds_of`, and
 `Meets`' graded clause at each output). The words need not come from a kernel; `mat_holds` gives
 words of a kernel's observed memory that meet the product. -/
@@ -208,7 +208,7 @@ theorem meets_holds {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (bits : Nat)
     {m sA sB K : Nat} {A : Tensor (Model fmt) [m, sA]} {B : Tensor (Model fmt) [1, sB]}
     {hA : K ≤ sA} {hB : K ≤ sB} {c : Bool} {o : Fin m → Nat → Nat × Nat} {v : Fin m → Model fmt}
     (h : ∀ i, Meets A B hA hB i 0 c (o i) (v i)) :
-    (GPUProof.Spec.matVec GPUProof.matVecGrade GPUProof.matVecGrade_mono).rule.Holds (m, K)
+    (MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade MojoProof.Core.matVecGrade_mono).rule.Holds (m, K)
       (matVecEnc fmt bits (m, K)) (matIn A B hA hB) v :=
   holds_of bits 1 0 id fun i a x ga gx ha hx => (h i).2.2 hfmt a x ga gx ha hx
 
@@ -225,7 +225,7 @@ observation `Bk` of a complete run (`hO`), there are words `W' i` such that
   `fun r => r * sC * w`), is `W' i`, for every row `i < m`: from `h`, `ha` and `hO` through
   `Kernel.Sound.obs` and `mat_word` (with `hb`, `hw` and `hsC`), at the thread of row `i` and
   column 0 that the window gives (`hX`, `hY`);
-* `W'` meets `GPUProof.Spec.matVec GPUProof.matVecGrade`'s rule at size `(m, K)` and encoding
+* `W'` meets `MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade`'s rule at size `(m, K)` and encoding
   `matVecEnc ft.fmt bits` from `matIn A B hA hB`: from `Meets`' graded clause at each of those
   words (`meets_holds`).
 
@@ -250,7 +250,7 @@ theorem mat_holds {prog : LLVM.Program} {fn : LLVM.Func} {L : Launch} {m : Nat} 
     (hO : Kernel.Obs prog fn L args mem (fun m => some m.blocks) ch ω Bk) :
     ∃ W' : Fin m → Model ft.fmt,
       (∀ i : Fin m, Elem.word l ft out (fun r => r * sC * w) Bk i = some (W' i)) ∧
-      (GPUProof.Spec.matVec GPUProof.matVecGrade GPUProof.matVecGrade_mono).rule.Holds (m, K)
+      (MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade MojoProof.Core.matVecGrade_mono).rule.Holds (m, K)
         (matVecEnc ft.fmt bits (m, K)) (matIn A B hA hB) W' := by
   obtain ⟨_, _, h2⟩ := mat_refines hL hz hw hsC h hb ha hO
   have hc : ∀ i : Fin m, ∃ v, Elem.word l ft out (fun r => r * sC * w) Bk i = some v ∧
@@ -318,10 +318,10 @@ noncomputable def kernelRows (prog : LLVM.Program) (fn : LLVM.Func) (l : Layout)
       ∀ i : Fin σ.1, Elem.word l ft s.out (fun r => r * s.sC * w) Bk i =
         some ((h ▸ W' : (matVecEnc ft.fmt bits σ).out.Words) i)}
 
-/-- **A kernel meets the matrix-vector spec at its observed memory** (`GPUProof.MeetsAt`). For
+/-- **A kernel meets the matrix-vector spec at its observed memory** (`MojoProof.Core.MeetsAt`). For
 every program, kernel, layout `l`, float type `ft` stored in `w` bytes, width `bits` and setups
 `S` that all fit (`MatSetup.Fits`, at every size and input words), the behaviors
-`kernelRows prog fn l ft w bits S` meet `GPUProof.Spec.matVec GPUProof.matVecGrade` at the
+`kernelRows prog fn l ft w bits S` meet `MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade` at the
 encoding `matVecEnc ft.fmt bits`: the observed output words of every admitted run meet the rule
 at their inputs (`mat_holds` at each run). It is vacuous at a size where `S` gives no setup;
 `kernelRows_nonempty` gives behaviors (instances: `MojoProofTest.TileNaive.naive_meetsAt`, the
@@ -331,7 +331,7 @@ theorem kernelRows_meetsAt {prog : LLVM.Program} {fn : LLVM.Func} {l : Layout}
     {ft : LLVM.FloatTy} {w : Nat} (hw : l.stored (.fp ft) = w) (bits : Nat)
     {S : ∀ σ : ℕ × ℕ, (Fin σ.1 × Fin σ.2 ⊕ Fin σ.2 → Model ft.fmt) → Set MatSetup}
     (hS : ∀ m K W, ∀ s ∈ S (m, K) W, s.Fits prog fn l ft w m K W) :
-    GPUProof.MeetsAt (GPUProof.Spec.matVec GPUProof.matVecGrade GPUProof.matVecGrade_mono)
+    MojoProof.Core.MeetsAt (MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade MojoProof.Core.matVecGrade_mono)
       (kernelRows prog fn l ft w bits S) (matVecEnc ft.fmt bits) := by
   rintro ⟨m, K⟩ W W' ⟨_, s, hs, ch, ω, Bk, ha, hO, hW⟩
   obtain ⟨hL, hz, hX, hY, hsC, hb, c, o, sA, sB, hA, hB, A, B, rfl, h⟩ := hS m K W s hs
@@ -358,22 +358,22 @@ theorem kernelRows_nonempty {prog : LLVM.Program} {fn : LLVM.Func} {l : Layout}
 
 /-! ## Dot products over lanes -/
 
-/-- **A strided dot product added along a tree meets `GPUProof.laneGrade`**: for every IEEE
+/-- **A strided dot product added along a tree meets `MojoProof.Core.laneGrade`**: for every IEEE
 format `fmt`, flag `c`, oracle sequences `o j` (each iteration fused or not), lane count `W`,
 length `n`, tree `t` whose leaves are the lanes `0, …, W - 1`, each once, and input grades `ga`,
-`gx`: when each word `w k`, `v k` is `GPUProof.Approx` at `ga k`, `gx k` of the exact `a k`,
+`gx`: when each word `w k`, `v k` is `MojoProof.Core.Approx` at `ga k`, `gx k` of the exact `a k`,
 `x k`, the word of `MojoProof.Sem.treeDot` over the lanes' lists `stride W j` of the pairs
 `(w k, v k)` (lane `j` has the pairs with `k ≡ j` modulo `W`, at most `⌈n / W⌉`) is
-`GPUProof.Approx` at `GPUProof.laneGrade (.ieee fmt) W t.depth ⌈n / W⌉ n a x ga gx` of
+`MojoProof.Core.Approx` at `MojoProof.Core.laneGrade (.ieee fmt) W t.depth ⌈n / W⌉ n a x ga gx` of
 `Σₖ aₖ xₖ` (`MojoProof.Sem.treeDot_approx`, `sum_stride`, `length_stride_le`). -/
 theorem stride_approx {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (c : Bool)
     (o : Nat → Nat → Nat × Nat) {W n : Nat} (t : FloatLib.Numerics.ReductionTree Nat)
     (ht : t.leaves.Perm (List.range W)) (w v : Fin n → Model fmt) (a x : Fin n → ℝ)
-    (ga gx : Fin n → GPUProof.Grade)
-    (hw : ∀ k, GPUProof.Approx .real (ga k) (.ieee fmt) (w k).toReal? (a k))
-    (hv : ∀ k, GPUProof.Approx .real (gx k) (.ieee fmt) (v k).toReal? (x k)) :
-    GPUProof.Approx .real
-      (GPUProof.laneGrade (.ieee fmt) W t.depth ((n + W - 1) / W) n a x ga gx) (.ieee fmt)
+    (ga gx : Fin n → MojoProof.Core.Grade)
+    (hw : ∀ k, MojoProof.Core.Approx .real (ga k) (.ieee fmt) (w k).toReal? (a k))
+    (hv : ∀ k, MojoProof.Core.Approx .real (gx k) (.ieee fmt) (v k).toReal? (x k)) :
+    MojoProof.Core.Approx .real
+      (MojoProof.Core.laneGrade (.ieee fmt) W t.depth ((n + W - 1) / W) n a x ga gx) (.ieee fmt)
       (treeDot t c o fun j => stride W j (List.ofFn fun k => (w k, v k))).toReal?
       (∑ k, a k * x k) := by
   have hW : 0 < W := by
@@ -386,22 +386,22 @@ theorem stride_approx {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (c : Bool)
       Multiset.sum_coe, sum_stride hW, List.map_ofFn, List.sum_ofFn]
     rfl
 
-/-- **Every lane of a butterfly meets `GPUProof.laneGrade`**: for every IEEE format `fmt`, number
+/-- **Every lane of a butterfly meets `MojoProof.Core.laneGrade`**: for every IEEE format `fmt`, number
 of rounds `k`, flag `c`, oracle sequences `o j`, length `n`, lane `l < 2 ^ k` and input grades,
-when each word `w k`, `v k` is `GPUProof.Approx` at its grade of the exact entry, lane `l`'s word
+when each word `w k`, `v k` is `MojoProof.Core.Approx` at its grade of the exact entry, lane `l`'s word
 after the `k` butterfly rounds of FloatLib's `Model.add` at `bflyOffsets k` from lane `j`'s loop
-over `stride (2 ^ k) j` of the pairs is `GPUProof.Approx` at
-`GPUProof.laneGrade (.ieee fmt) (2 ^ k) k ⌈n / 2 ^ k⌉ n` of `Σᵢ aᵢ xᵢ`. Lane `l`'s word is
+over `stride (2 ^ k) j` of the pairs is `MojoProof.Core.Approx` at
+`MojoProof.Core.laneGrade (.ieee fmt) (2 ^ k) k ⌈n / 2 ^ k⌉ n` of `Σᵢ aᵢ xᵢ`. Lane `l`'s word is
 `MojoProof.Sem.treeDot` along its own tree `bflyTree (bflyOffsets k) l` (`eval_bflyTree`), whose
 leaves are all the lanes (`leaves_offsets`) in an order that differs by lane, and whose depth is
 `k` (`depth_bflyTree`): `stride_approx` at that tree. -/
 theorem bfly_approx {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (k : Nat) (c : Bool)
     (o : Nat → Nat → Nat × Nat) {n l : Nat} (hl : l < 2 ^ k) (w v : Fin n → Model fmt)
-    (a x : Fin n → ℝ) (ga gx : Fin n → GPUProof.Grade)
-    (hw : ∀ i, GPUProof.Approx .real (ga i) (.ieee fmt) (w i).toReal? (a i))
-    (hv : ∀ i, GPUProof.Approx .real (gx i) (.ieee fmt) (v i).toReal? (x i)) :
-    GPUProof.Approx .real
-      (GPUProof.laneGrade (.ieee fmt) (2 ^ k) k ((n + 2 ^ k - 1) / 2 ^ k) n a x ga gx) (.ieee fmt)
+    (a x : Fin n → ℝ) (ga gx : Fin n → MojoProof.Core.Grade)
+    (hw : ∀ i, MojoProof.Core.Approx .real (ga i) (.ieee fmt) (w i).toReal? (a i))
+    (hv : ∀ i, MojoProof.Core.Approx .real (gx i) (.ieee fmt) (v i).toReal? (x i)) :
+    MojoProof.Core.Approx .real
+      (MojoProof.Core.laneGrade (.ieee fmt) (2 ^ k) k ((n + 2 ^ k - 1) / 2 ^ k) n a x ga gx) (.ieee fmt)
       (bflyRounds (fun x y => Model.add x y) (bflyOffsets k) (fun j => dotLoop c (o j)
         (Model.zero fmt false) (stride (2 ^ k) j (List.ofFn fun i => (w i, v i)))) l).toReal?
       (∑ i, a i * x i) := by
@@ -410,42 +410,42 @@ theorem bfly_approx {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (k : Nat) (c 
   rwa [depth_bflyTree, show (bflyOffsets k).length = k by simp [bflyOffsets], treeDot,
     eval_bflyTree] at h
 
-/-- **A word NaN-equal to a lane group's dot product meets `GPUProof.laneGrade`**: for every IEEE
+/-- **A word NaN-equal to a lane group's dot product meets `MojoProof.Core.laneGrade`**: for every IEEE
 format `fmt`, number of rounds `k`, flag `c`, oracle sequences, length `n`, input grades and word
-`y`, when each word `w i`, `v i` is `GPUProof.Approx` at its grade of the exact entry and `y` is
+`y`, when each word `w i`, `v i` is `MojoProof.Core.Approx` at its grade of the exact entry and `y` is
 `groupDot k c o` of the pairs (lane 0 of the butterfly; `warpDot` at `k = 5`) or both are NaNs
-(`NaNEq`), `y` is `GPUProof.Approx` at
-`GPUProof.laneGrade (.ieee fmt) (2 ^ k) k ⌈n / 2 ^ k⌉ n` of `Σᵢ aᵢ xᵢ`: the two words decode alike
-(`GPUProof.ScalarEnc.decode_eq`), and `bfly_approx` at lane 0 grades the group's word. -/
+(`NaNEq`), `y` is `MojoProof.Core.Approx` at
+`MojoProof.Core.laneGrade (.ieee fmt) (2 ^ k) k ⌈n / 2 ^ k⌉ n` of `Σᵢ aᵢ xᵢ`: the two words decode alike
+(`MojoProof.Core.ScalarEnc.decode_eq`), and `bfly_approx` at lane 0 grades the group's word. -/
 theorem groupDot_nanEq_approx {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (k : Nat)
     (c : Bool) (o : Nat → Nat → Nat × Nat) {n : Nat} (w v : Fin n → Model fmt) (a x : Fin n → ℝ)
-    (ga gx : Fin n → GPUProof.Grade)
-    (hw : ∀ i, GPUProof.Approx .real (ga i) (.ieee fmt) (w i).toReal? (a i))
-    (hv : ∀ i, GPUProof.Approx .real (gx i) (.ieee fmt) (v i).toReal? (x i)) {y : Model fmt}
+    (ga gx : Fin n → MojoProof.Core.Grade)
+    (hw : ∀ i, MojoProof.Core.Approx .real (ga i) (.ieee fmt) (w i).toReal? (a i))
+    (hv : ∀ i, MojoProof.Core.Approx .real (gx i) (.ieee fmt) (v i).toReal? (x i)) {y : Model fmt}
     (hy : NaNEq y (groupDot k c o (List.ofFn fun i => (w i, v i)))) :
-    GPUProof.Approx .real
-      (GPUProof.laneGrade (.ieee fmt) (2 ^ k) k ((n + 2 ^ k - 1) / 2 ^ k) n a x ga gx) (.ieee fmt)
+    MojoProof.Core.Approx .real
+      (MojoProof.Core.laneGrade (.ieee fmt) (2 ^ k) k ((n + 2 ^ k - 1) / 2 ^ k) n a x ga gx) (.ieee fmt)
       y.toReal? (∑ i, a i * x i) := by
   have e : y.toReal? = (groupDot k c o (List.ofFn fun i => (w i, v i))).toReal? :=
-    GPUProof.ScalarEnc.decode_eq (e := GPUProof.ScalarEnc.ieee fmt) hy
+    MojoProof.Core.ScalarEnc.decode_eq (e := MojoProof.Core.ScalarEnc.ieee fmt) hy
   rw [e]
   exact bfly_approx hfmt k c o (Nat.two_pow_pos k) w v a x ga gx hw hv
 
-/-- **A lane group's dot product meets `GPUProof.laneGrade`**: for every IEEE format `fmt`,
+/-- **A lane group's dot product meets `MojoProof.Core.laneGrade`**: for every IEEE format `fmt`,
 number of rounds `k`, flag `c`, oracle sequences, length `n` and input grades, when each word
-`w i`, `v i` is `GPUProof.Approx` at its grade of the exact entry, `groupDot k c o` of the pairs
+`w i`, `v i` is `MojoProof.Core.Approx` at its grade of the exact entry, `groupDot k c o` of the pairs
 (lane 0 of the butterfly; `warpDot` at `k = 5`, the gemv kernel's reduction) is
-`GPUProof.Approx` at `GPUProof.laneGrade (.ieee fmt) (2 ^ k) k ⌈n / 2 ^ k⌉ n` of `Σᵢ aᵢ xᵢ`:
+`MojoProof.Core.Approx` at `MojoProof.Core.laneGrade (.ieee fmt) (2 ^ k) k ⌈n / 2 ^ k⌉ n` of `Σᵢ aᵢ xᵢ`:
 `groupDot_nanEq_approx` at the word itself (`NaNEq` is reflexive). -/
 theorem groupDot_approx {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (k : Nat) (c : Bool)
     (o : Nat → Nat → Nat × Nat) {n : Nat} (w v : Fin n → Model fmt) (a x : Fin n → ℝ)
-    (ga gx : Fin n → GPUProof.Grade)
-    (hw : ∀ i, GPUProof.Approx .real (ga i) (.ieee fmt) (w i).toReal? (a i))
-    (hv : ∀ i, GPUProof.Approx .real (gx i) (.ieee fmt) (v i).toReal? (x i)) :
-    GPUProof.Approx .real
-      (GPUProof.laneGrade (.ieee fmt) (2 ^ k) k ((n + 2 ^ k - 1) / 2 ^ k) n a x ga gx) (.ieee fmt)
+    (ga gx : Fin n → MojoProof.Core.Grade)
+    (hw : ∀ i, MojoProof.Core.Approx .real (ga i) (.ieee fmt) (w i).toReal? (a i))
+    (hv : ∀ i, MojoProof.Core.Approx .real (gx i) (.ieee fmt) (v i).toReal? (x i)) :
+    MojoProof.Core.Approx .real
+      (MojoProof.Core.laneGrade (.ieee fmt) (2 ^ k) k ((n + 2 ^ k - 1) / 2 ^ k) n a x ga gx) (.ieee fmt)
       (groupDot k c o (List.ofFn fun i => (w i, v i))).toReal? (∑ i, a i * x i) :=
-  groupDot_nanEq_approx hfmt k c o w v a x ga gx hw hv ((GPUProof.UpToNaN.equivalence _).refl _)
+  groupDot_nanEq_approx hfmt k c o w v a x ga gx hw hv ((MojoProof.Core.UpToNaN.equivalence _).refl _)
 
 /-- **The behaviors of strided lanes added along a tree, per row**, for every binary interchange
 format `fmt`, width `bits`, lane count `W`, tree `t` of lane numbers, flag `c` and size `(m, n)`:
@@ -464,8 +464,8 @@ noncomputable def rowTrees (fmt : FloatFormat) (bits W : Nat)
 /-- **Strided lanes added along a tree per row meet the matrix-vector spec graded by lanes.** For
 every IEEE format `fmt`, width `bits`, lane count `W`, tree `t` whose leaves are the lanes
 `0, …, W - 1`, each once, and flag `c`, the behaviors `rowTrees fmt bits W t c` meet
-`GPUProof.Spec.matVec (GPUProof.laneVecGrade W t.depth fun n => ⌈n / W⌉)` at the encoding
-`matVecEnc fmt bits` (`GPUProof.MeetsAt`), at every size, input words, oracle sequences and input
+`MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade W t.depth fun n => ⌈n / W⌉)` at the encoding
+`matVecEnc fmt bits` (`MojoProof.Core.MeetsAt`), at every size, input words, oracle sequences and input
 grades (`holds_of`, `stride_approx`). Every lane of a butterfly adds along such a tree
 (`bfly_approx`), so `groupDot k` per row is a behavior at lane 0's tree (`groupDot_holds`;
 instances:
@@ -473,9 +473,9 @@ instances:
 `MojoProofTest.TileLanes.rows_3x10`, `groupDot 2` at size 3 × 10). -/
 theorem rowTrees_meetsAt {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (bits : Nat) {W : Nat}
     {t : FloatLib.Numerics.ReductionTree Nat} (ht : t.leaves.Perm (List.range W)) (c : Bool) :
-    GPUProof.MeetsAt
-      (GPUProof.Spec.matVec (GPUProof.laneVecGrade W t.depth fun n => (n + W - 1) / W)
-        (GPUProof.laneVecGrade_mono _ _ _))
+    MojoProof.Core.MeetsAt
+      (MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade W t.depth fun n => (n + W - 1) / W)
+        (MojoProof.Core.laneVecGrade_mono _ _ _))
       (rowTrees fmt bits W t c) (matVecEnc fmt bits) := by
   rintro σ I O ⟨_, o, hO⟩
   refine holds_of bits W t.depth _ fun i a x ga gx ha hx => ?_
@@ -490,7 +490,7 @@ IEEE format `fmt`, width `bits`, number of rounds `k`, flag `c`, size `(m, n)`, 
 `o i` of each row, input words `I` at `matVecEnc fmt bits` and output words `O` of which each
 `O i` is `groupDot k c (o i)` over the pairs `(I (i, j), I j)` of row `i` and the vector or both
 are NaNs (`NaNEq`), `O` meets the rule of
-`GPUProof.Spec.matVec (GPUProof.laneVecGrade (2 ^ k) k fun n => ⌈n / 2 ^ k⌉)`:
+`MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade (2 ^ k) k fun n => ⌈n / 2 ^ k⌉)`:
 `groupDot_nanEq_approx` at each row (`holds_of`). The row form of `groupDot_cols_holds`;
 `groupDot_holds`, `bflyDeliver_holds` and `warpDot_matVec_holds` are its cases. -/
 theorem groupDot_rows_holds {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (bits k : Nat)
@@ -498,8 +498,8 @@ theorem groupDot_rows_holds {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (bits
     (I : (matVecEnc fmt bits σ).inp.Words) {O : (matVecEnc fmt bits σ).out.Words}
     (hO : ∀ i, NaNEq (O i)
       (groupDot k c (o i) (List.ofFn fun j => (I (.inl (i, j)), I (.inr j))))) :
-    (GPUProof.Spec.matVec (GPUProof.laneVecGrade (2 ^ k) k fun n => (n + 2 ^ k - 1) / 2 ^ k)
-        (GPUProof.laneVecGrade_mono _ _ _)).rule.Holds σ (matVecEnc fmt bits σ) I O :=
+    (MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade (2 ^ k) k fun n => (n + 2 ^ k - 1) / 2 ^ k)
+        (MojoProof.Core.laneVecGrade_mono _ _ _)).rule.Holds σ (matVecEnc fmt bits σ) I O :=
   holds_of bits (2 ^ k) k _ fun i a x ga gx ha hx =>
     groupDot_nanEq_approx hfmt k c (o i) _ _ a x ga gx ha hx (hO i)
 
@@ -507,16 +507,16 @@ theorem groupDot_rows_holds {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (bits
 width `bits`, number of rounds `k`, flag `c`, size `(m, n)`, oracle sequences `o i` of each row
 and input words `I` at `matVecEnc fmt bits`, the words `groupDot k c (o i)` over the pairs
 `(I (i, j), I j)` of row `i` and the vector meet the rule of
-`GPUProof.Spec.matVec (GPUProof.laneVecGrade (2 ^ k) k fun n => ⌈n / 2 ^ k⌉)`:
+`MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade (2 ^ k) k fun n => ⌈n / 2 ^ k⌉)`:
 `groupDot_rows_holds` at the words themselves (`NaNEq` is reflexive). They are also a behavior
 of `rowTrees` at lane 0's butterfly tree `bflyTree (bflyOffsets k) 0` (`eval_bflyTree`), whose
 leaves are the lanes (`leaves_offsets k 0`) and whose depth is `k` (`depth_bflyTree`). -/
 theorem groupDot_holds {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (bits k : Nat) (c : Bool)
     {σ : ℕ × ℕ} (o : Fin σ.1 → Nat → Nat → Nat × Nat) (I : (matVecEnc fmt bits σ).inp.Words) :
-    (GPUProof.Spec.matVec (GPUProof.laneVecGrade (2 ^ k) k fun n => (n + 2 ^ k - 1) / 2 ^ k)
-        (GPUProof.laneVecGrade_mono _ _ _)).rule.Holds σ (matVecEnc fmt bits σ) I
+    (MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade (2 ^ k) k fun n => (n + 2 ^ k - 1) / 2 ^ k)
+        (MojoProof.Core.laneVecGrade_mono _ _ _)).rule.Holds σ (matVecEnc fmt bits σ) I
       fun i => groupDot k c (o i) (List.ofFn fun j => (I (.inl (i, j)), I (.inr j))) :=
-  groupDot_rows_holds hfmt bits k c o I fun _ => (GPUProof.UpToNaN.equivalence _).refl _
+  groupDot_rows_holds hfmt bits k c o I fun _ => (MojoProof.Core.UpToNaN.equivalence _).refl _
 
 /-- **The semantics' butterfly per row meets the matrix-vector spec's rule**: for every IEEE
 format `fmt`, width `bits`, number of rounds `k`, flag `c`, size `(m, n)`, oracle sequences
@@ -525,7 +525,7 @@ lane `l`, and input words `I` at `matVecEnc fmt bits`, the words of lane 0 after
 the semantics' `fadd`, `deliver (Model.add x y) (ob i r l)` (`bflyRoundsAt`), from lane `l`'s
 `dotLoop c (o i l)` from `+0` over `stride (2 ^ k) l` of the pairs `(I (i, j), I j)` of row `i`
 and the vector, meet the rule of
-`GPUProof.Spec.matVec (GPUProof.laneVecGrade (2 ^ k) k fun n => ⌈n / 2 ^ k⌉)`. Each word is
+`MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade (2 ^ k) k fun n => ⌈n / 2 ^ k⌉)`. Each word is
 `groupDot k c (o i)` of the row's pairs or both are NaNs (`bflyDeliver_nanEq`), so
 `groupDot_rows_holds` gives the rule. This
 is the spec side of a kernel whose lane `l` of row `i` folds the pairs at `2 ^ k j + l`
@@ -534,8 +534,8 @@ run of the kernel stores that word is not proved here. -/
 theorem bflyDeliver_holds {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (bits k : Nat)
     (c : Bool) {σ : ℕ × ℕ} (o : Fin σ.1 → Nat → Nat → Nat × Nat) (ob : Fin σ.1 → Nat → Nat → Nat)
     (I : (matVecEnc fmt bits σ).inp.Words) :
-    (GPUProof.Spec.matVec (GPUProof.laneVecGrade (2 ^ k) k fun n => (n + 2 ^ k - 1) / 2 ^ k)
-        (GPUProof.laneVecGrade_mono _ _ _)).rule.Holds σ (matVecEnc fmt bits σ) I
+    (MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade (2 ^ k) k fun n => (n + 2 ^ k - 1) / 2 ^ k)
+        (MojoProof.Core.laneVecGrade_mono _ _ _)).rule.Holds σ (matVecEnc fmt bits σ) I
       fun i => bflyRoundsAt (fun r l x y => deliver (Model.add x y) (ob i r l)) (bflyOffsets k)
         (fun l => dotLoop c (o i l) (Model.zero fmt false)
           (stride (2 ^ k) l (List.ofFn fun j => (I (.inl (i, j)), I (.inr j))))) 0 :=
@@ -546,7 +546,7 @@ width `bits`, number of rounds `k`, flag `c`, size `(m, n)`, oracle sequences `o
 column, input words `I` at `vecMatEnc fmt bits` and output words `O` of which each `O j` is
 `groupDot k c (o j)` over the pairs `(I i, I (i, j))` of the vector and column `j` or both are
 NaNs (`NaNEq`), `O` meets the rule of
-`GPUProof.Spec.vecMat (GPUProof.vecMatLaneGrade (2 ^ k) k fun m => ⌈m / 2 ^ k⌉)`:
+`MojoProof.Core.Spec.vecMat (MojoProof.Core.vecMatLaneGrade (2 ^ k) k fun m => ⌈m / 2 ^ k⌉)`:
 `groupDot_nanEq_approx` at each column (`vecMat_holds_of`). The column form of
 `groupDot_rows_holds`. -/
 theorem groupDot_cols_holds {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (bits k : Nat)
@@ -554,8 +554,8 @@ theorem groupDot_cols_holds {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (bits
     (I : (vecMatEnc fmt bits σ).inp.Words) {O : (vecMatEnc fmt bits σ).out.Words}
     (hO : ∀ j, NaNEq (O j)
       (groupDot k c (o j) (List.ofFn fun i => (I (.inl i), I (.inr (i, j)))))) :
-    (GPUProof.Spec.vecMat (GPUProof.vecMatLaneGrade (2 ^ k) k fun m => (m + 2 ^ k - 1) / 2 ^ k)
-        (GPUProof.vecMatLaneGrade_mono _ _ _)).rule.Holds σ (vecMatEnc fmt bits σ) I O :=
+    (MojoProof.Core.Spec.vecMat (MojoProof.Core.vecMatLaneGrade (2 ^ k) k fun m => (m + 2 ^ k - 1) / 2 ^ k)
+        (MojoProof.Core.vecMatLaneGrade_mono _ _ _)).rule.Holds σ (vecMatEnc fmt bits σ) I O :=
   vecMat_holds_of bits (2 ^ k) k _ fun j a x ga gx ha hx =>
     groupDot_nanEq_approx hfmt k c (o j) _ _ a x ga gx ha hx (hO j)
 
@@ -564,7 +564,7 @@ theorem groupDot_cols_holds {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (bits
 `fmt`'s floats, input words `I` at `vecMatEnc fmt bits` that are `v`'s and `A`'s entries (`hIv`,
 `hIA`), and output words `O` of which each `O j` is `warpDot c (o j) (vecMatPairs v A j)` or both
 are NaNs (`NaNEq`), `O` meets the rule of
-`GPUProof.Spec.vecMat (GPUProof.vecMatLaneGrade 32 5 fun m => ⌈m / 32⌉)`. It is
+`MojoProof.Core.Spec.vecMat (MojoProof.Core.vecMatLaneGrade 32 5 fun m => ⌈m / 32⌉)`. It is
 `groupDot_cols_holds` at `k = 5`: `vecMatPairs v A j` is the list of the pairs of `I` at column
 `j` (by `hIv`, `hIA`), and `warpDot` is `groupDot 5` by definition. These are the words that
 `MojoProof.Sem.warpDot_vecMat` bounds, the spec side of gevm_kernel's output (warp `w`'s lane 0
@@ -576,8 +576,8 @@ theorem warpDot_vecMat_holds {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (bit
     {I : (vecMatEnc fmt bits σ).inp.Words} (hIv : ∀ i, I (.inl i) = v.getScalar i)
     (hIA : ∀ i j, I (.inr (i, j)) = Tensor.get2 A i j) {O : (vecMatEnc fmt bits σ).out.Words}
     (hO : ∀ j, NaNEq (O j) (warpDot c (o j) (vecMatPairs v A j))) :
-    (GPUProof.Spec.vecMat (GPUProof.vecMatLaneGrade (2 ^ 5) 5 fun m => (m + 2 ^ 5 - 1) / 2 ^ 5)
-        (GPUProof.vecMatLaneGrade_mono _ _ _)).rule.Holds σ (vecMatEnc fmt bits σ) I O :=
+    (MojoProof.Core.Spec.vecMat (MojoProof.Core.vecMatLaneGrade (2 ^ 5) 5 fun m => (m + 2 ^ 5 - 1) / 2 ^ 5)
+        (MojoProof.Core.vecMatLaneGrade_mono _ _ _)).rule.Holds σ (vecMatEnc fmt bits σ) I O :=
   groupDot_cols_holds hfmt bits 5 c o I fun j => by
     have e : vecMatPairs v A j = List.ofFn fun i => (I (.inl i), I (.inr (i, j))) := by
       simp only [vecMatPairs, hIv, hIA]
@@ -589,7 +589,7 @@ width `bits`, flag `c`, size `(m, n)`, oracle sequences `o i`, matrix `A` and ve
 `fmt`'s floats, input words `I` at `matVecEnc fmt bits` that are `A`'s and `v`'s entries (`hIA`,
 `hIv`), and output words `O` of which each `O i` is `warpDot c (o i) (matVecPairs A v i)` or both
 are NaNs (`NaNEq`), `O` meets the rule of
-`GPUProof.Spec.matVec (GPUProof.laneVecGrade 32 5 fun n => ⌈n / 32⌉)`. It is
+`MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉)`. It is
 `groupDot_rows_holds` at `k = 5`: `matVecPairs A v i` is the list of the pairs of `I` at row `i`
 (by `hIA`, `hIv`), and `warpDot` is `groupDot 5` by definition; the twin of
 `warpDot_vecMat_holds`. These are the words of gemv_kernel's rows
@@ -600,8 +600,8 @@ theorem warpDot_matVec_holds {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (bit
     {I : (matVecEnc fmt bits σ).inp.Words} (hIA : ∀ i j, I (.inl (i, j)) = Tensor.get2 A i j)
     (hIv : ∀ j, I (.inr j) = v.getScalar j) {O : (matVecEnc fmt bits σ).out.Words}
     (hO : ∀ i, NaNEq (O i) (warpDot c (o i) (matVecPairs A v i))) :
-    (GPUProof.Spec.matVec (GPUProof.laneVecGrade (2 ^ 5) 5 fun n => (n + 2 ^ 5 - 1) / 2 ^ 5)
-        (GPUProof.laneVecGrade_mono _ _ _)).rule.Holds σ (matVecEnc fmt bits σ) I O :=
+    (MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade (2 ^ 5) 5 fun n => (n + 2 ^ 5 - 1) / 2 ^ 5)
+        (MojoProof.Core.laneVecGrade_mono _ _ _)).rule.Holds σ (matVecEnc fmt bits σ) I O :=
   groupDot_rows_holds hfmt bits 5 c o I fun i => by
     have e : matVecPairs A v i = List.ofFn fun j => (I (.inl (i, j)), I (.inr j)) := by
       simp only [matVecPairs, hIA, hIv]
@@ -676,29 +676,29 @@ theorem rowLoops_dotLoop (fmt : FloatFormat) (bits : Nat) (c : Bool) {σ : ℕ �
   ⟨rfl, fun i _ => o i, fun _ => (congrArg _ (stride_one _)).symm⟩
 
 /-- **Equal grades, one spec**: for every two equal grades `g = g'` of the matrix-vector spec,
-behaviors `k` and encodings `E`, if `k` meets `GPUProof.Spec.matVec g` at `E`
-(`GPUProof.MeetsAt`), it meets `GPUProof.Spec.matVec g'` at `E`. A rewrite of the grade inside
-`GPUProof.MeetsAt` is not type correct, since the spec's monotonicity proof and the behaviors'
+behaviors `k` and encodings `E`, if `k` meets `MojoProof.Core.Spec.matVec g` at `E`
+(`MojoProof.Core.MeetsAt`), it meets `MojoProof.Core.Spec.matVec g'` at `E`. A rewrite of the grade inside
+`MojoProof.Core.MeetsAt` is not type correct, since the spec's monotonicity proof and the behaviors'
 type depend on it; this lemma substitutes it instead. -/
 theorem meetsAt_grade
-    {g g' : GPUProof.RealGrades (fun σ : ℕ × ℕ => Fin σ.1 × Fin σ.2 ⊕ Fin σ.2) fun σ => Fin σ.1}
+    {g g' : MojoProof.Core.RealGrades (fun σ : ℕ × ℕ => Fin σ.1 × Fin σ.2 ⊕ Fin σ.2) fun σ => Fin σ.1}
     (h : g = g') {hg : ∀ σ E A, Monotone (g σ E A)} {hg' : ∀ σ E A, Monotone (g' σ E A)}
     {k : (σ : ℕ × ℕ) → (E : MatVecEncs σ) → E.inp.Words → Set E.out.Words}
-    {E : (σ : ℕ × ℕ) → MatVecEncs σ} (hk : GPUProof.MeetsAt (GPUProof.Spec.matVec g hg) k E) :
-    GPUProof.MeetsAt (GPUProof.Spec.matVec g' hg') k E := by
+    {E : (σ : ℕ × ℕ) → MatVecEncs σ} (hk : MojoProof.Core.MeetsAt (MojoProof.Core.Spec.matVec g hg) k E) :
+    MojoProof.Core.MeetsAt (MojoProof.Core.Spec.matVec g' hg') k E := by
   subst h
   exact hk
 
 /-- **A dot loop per row meets the matrix-vector spec.** For every IEEE format `fmt`, width
 `bits` and flag `c`, the behaviors `rowLoops fmt bits c` meet
-`GPUProof.Spec.matVec GPUProof.matVecGrade` at the encoding `matVecEnc fmt bits`
-(`GPUProof.MeetsAt`), at every size, input words, oracle sequences and input grades: the case of
+`MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade` at the encoding `matVecEnc fmt bits`
+(`MojoProof.Core.MeetsAt`), at every size, input words, oracle sequences and input grades: the case of
 `rowTrees_meetsAt` at one lane and the tree `.leaf 0`, through `meetsAt_grade`. Its grade there,
-`GPUProof.laneVecGrade` at one lane, the depth of `.leaf 0` and lane length `⌈n / 1⌉`, that is
-`(n + 1 - 1) / 1`, is `GPUProof.matVecGrade`, the one at depth 0 and lane length `n`: the two
+`MojoProof.Core.laneVecGrade` at one lane, the depth of `.leaf 0` and lane length `⌈n / 1⌉`, that is
+`(n + 1 - 1) / 1`, is `MojoProof.Core.matVecGrade`, the one at depth 0 and lane length `n`: the two
 differ by definition and are equal by `n + 1 - 1 = n` and `n / 1 = n`. -/
 theorem rowLoops_meetsAt {fmt : FloatFormat} (hfmt : fmt.isIEEE = true) (bits : Nat) (c : Bool) :
-    GPUProof.MeetsAt (GPUProof.Spec.matVec GPUProof.matVecGrade GPUProof.matVecGrade_mono)
+    MojoProof.Core.MeetsAt (MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade MojoProof.Core.matVecGrade_mono)
       (rowLoops fmt bits c) (matVecEnc fmt bits) :=
   meetsAt_grade (by simp only [Nat.add_sub_cancel, Nat.div_one]; rfl)
     (rowTrees_meetsAt hfmt bits (List.Perm.refl _) c)

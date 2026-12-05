@@ -4,7 +4,7 @@ import Std.Data.HashMap
 /-!
 # A fast race check
 
-The core's `racy` at `sig` (GPUProof/Race.lean) checks each access of a trace against the
+The core's `racy` at `sig` (MojoProof/Core/Race.lean) checks each access of a trace against the
 accesses before it, and the trace of the full `tiled_matmul` launch has about 600,000 accesses.
 `fast` checks races with a hash map of the bytes touched:
 
@@ -28,7 +28,7 @@ Proved, for every trace:
 From these MojoProof/Sem/RaceSig.lean proves, for every launch and trace with the premises of its
 `racy_iff`, that the core's `racy` at `sig` holds exactly when two accesses of `phases` clash
 (`racy_iff`, L9 of docs/proofs/schedule.md), and `fast_sound`: `fast tr = false` gives
-`GPUProof.racy sig (tr.map (Event.toCore L)).reverse = false`. The converse is not proved: `fast`
+`MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = false`. The converse is not proved: `fast`
 could report a race the core's `racy` does not; the tests compare the two on traces short enough
 for the core's `racy`.
 

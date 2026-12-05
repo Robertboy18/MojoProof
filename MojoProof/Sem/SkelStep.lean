@@ -147,7 +147,7 @@ MojoProofTest/PayloadRun.lean (`six_inst`, `sum_inst`).
 namespace MojoProof.Sem
 
 open LLVM
-open GPUProof
+open MojoProof.Core
 
 /-- Results of one step in two runs, related under labelling `lab` and payload blocks `pay` for a
 thread whose next statement's result is payload when `p` (`Thread.payRes`): `next` with threads
@@ -1455,7 +1455,7 @@ theorem Grid.Agree.imp {S S' : Grid → Grid → Prop} {a b : Except Fault (Opti
 and contexts: related statuses have one constructor. -/
 theorem Grid.SkelRel.done {lab : Labels} {pay : Nat → Prop} {L : Launch} {c₁ c₂ : Nat → Ctx}
     {g₁ g₂ : Grid} (h : g₁.SkelRel lab pay g₂) :
-    GPUProof.Done sig (g₁, L, c₁) ↔ GPUProof.Done sig (g₂, L, c₂) := by
+    MojoProof.Core.Done sig (g₁, L, c₁) ↔ MojoProof.Core.Done sig (g₂, L, c₂) := by
   rw [Grid.done_iff, Grid.done_iff]
   refine forall_congr' fun n => imp_congr_right fun _ => ?_
   have ht := h.threads n
@@ -1541,10 +1541,10 @@ theorem Grid.skel_run {lab : Labels} {pay : Nat → Prop} {prog : Program} {fn :
     (hm : m₁.SkelEq pay m₂) (hk : m₁.BytesIn m₁.Known) (hL : Labels.Ok prog lab = true)
     (hM : lab.MemOk pay L c₁ g₁)
     {k : Nat} {z₁ : Grid} (run : Path (Grid.Step L c₁) k g₁ z₁)
-    (hz : GPUProof.Done sig (z₁, L, c₁)) (hb : ¬ GPUProof.Bad sig (z₁, L, c₁)) :
+    (hz : MojoProof.Core.Done sig (z₁, L, c₁)) (hb : ¬ MojoProof.Core.Bad sig (z₁, L, c₁)) :
     ∃ g₂ c₂ z₂, Grid.start prog fn L args m₂ ch o₂ = .ok (g₂, c₂) ∧
-      Path (Grid.Step L c₂) k g₂ z₂ ∧ GPUProof.Done sig (z₂, L, c₂) ∧
-      ¬ GPUProof.Bad sig (z₂, L, c₂) ∧ z₁.SkelRel lab pay z₂ ∧
+      Path (Grid.Step L c₂) k g₂ z₂ ∧ MojoProof.Core.Done sig (z₂, L, c₂) ∧
+      ¬ MojoProof.Core.Bad sig (z₂, L, c₂) ∧ z₁.SkelRel lab pay z₂ ∧
       ∀ {β : Type} {obs : Mem → Option β} {R : β → Prop},
         (∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m') →
         ∀ {y : β}, obs z₂.mem = some y → R y → Grid.Sound L c₂ g₂ obs R := by
@@ -1568,7 +1568,7 @@ theorem Grid.Sound.of_blocks {L : Launch} {c : Nat → Ctx} {g : Grid} {β : Typ
     {obs : Mem → Option β} {R : β → Prop}
     (h : Grid.Sound L c g (fun m => some m.blocks) (fun _ => True))
     (hO : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m') {z : Grid}
-    (hz : Relation.ReflTransGen (Grid.Step L c) g z) (hd : GPUProof.Done sig (z, L, c)) {y : β}
+    (hz : Relation.ReflTransGen (Grid.Step L c) g z) (hd : MojoProof.Core.Done sig (z, L, c)) {y : β}
     (hy : obs z.mem = some y) (hR : R y) : Grid.Sound L c g obs R where
   safe := h.safe
   raceFree := h.raceFree
@@ -1598,7 +1598,7 @@ theorem Grid.skel_six {lab : Labels} {pay : Nat → Prop} {prog : Program} {fn :
     (hk : m₁.BytesIn m₁.Known) (hL : Labels.Ok prog lab = true)
     (hM : lab.MemOk pay L c₁ g₁)
     {z₁ : Grid} (run : Relation.ReflTransGen (Grid.Step L c₁) g₁ z₁)
-    (hz : GPUProof.Done sig (z₁, L, c₁)) (hb : ¬ GPUProof.Bad sig (z₁, L, c₁)) {m₂ : Mem}
+    (hz : MojoProof.Core.Done sig (z₁, L, c₁)) (hb : ¬ MojoProof.Core.Bad sig (z₁, L, c₁)) {m₂ : Mem}
     (hm : m₁.SkelEq pay m₂) (o₂ : Nat → Nat → Nat) :
     ∃ g₂ c₂, Grid.start prog fn L args m₂ ch o₂ = .ok (g₂, c₂) ∧
       Grid.Sound L c₂ g₂ (fun m => some m.blocks) (fun _ => True) := by
@@ -1626,7 +1626,7 @@ theorem Kernel.skel_sound {lab : Labels} {pay : Nat → Prop} {prog : Program} {
     {A : (Nat → Nat) → Prop}
     (H : ∀ ch, A ch → ∃ o₁ g₁ c₁ z₁, Grid.start prog fn L args m₁ ch o₁ = .ok (g₁, c₁) ∧
       lab.MemOk pay L c₁ g₁ ∧ Relation.ReflTransGen (Grid.Step L c₁) g₁ z₁ ∧
-      GPUProof.Done sig (z₁, L, c₁) ∧ ¬ GPUProof.Bad sig (z₁, L, c₁))
+      MojoProof.Core.Done sig (z₁, L, c₁) ∧ ¬ MojoProof.Core.Bad sig (z₁, L, c₁))
     {m₂ : Mem} (hm : m₁.SkelEq pay m₂) :
     Kernel.Sound prog fn L args m₂ (fun ch _ => A ch) (fun m => some m.blocks)
       (fun _ => True) := by
@@ -1646,7 +1646,7 @@ theorem Kernel.Sound.of_blocks {prog : Program} {fn : Func} {L : Launch} {args :
     (h : Kernel.Sound prog fn L args m adm (fun m => some m.blocks) (fun _ => True))
     (hO : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
     (hR : ∀ ch o g c, adm ch o → Grid.start prog fn L args m ch o = .ok (g, c) →
-      ∃ z, Relation.ReflTransGen (Grid.Step L c) g z ∧ GPUProof.Done sig (z, L, c) ∧
+      ∃ z, Relation.ReflTransGen (Grid.Step L c) g z ∧ MojoProof.Core.Done sig (z, L, c) ∧
         ∃ y, obs z.mem = some y ∧ R y) :
     Kernel.Sound prog fn L args m adm obs R := by
   intro ch o ha

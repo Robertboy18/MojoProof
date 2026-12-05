@@ -1,4 +1,4 @@
-import GPUProof.Spec.Basic
+import MojoProof.Core.Spec.Basic
 import Mathlib.Data.Fintype.Sum
 
 /-!
@@ -20,7 +20,7 @@ namespace MojoProofTest.ImportFacts
 /-- One test spec (`diffInt`): at every size `n`, `2 * n` integer inputs (`a i` at `inl i` and
 `b i` at `inr i`) and `n` integer outputs, the difference `a i - b i` at `i`, meant where
 `b i ≤ a i` at every `i`, with the `exact` rule. -/
-def diffInt : GPUProof.Spec ℕ where
+def diffInt : MojoProof.Core.Spec ℕ where
   In n := Fin n ⊕ Fin n
   Out := Fin
   dIn _ _ := .int

@@ -39,7 +39,7 @@ in turn, with their barriers, are the next level up (`PhaseRun`, MojoProof/Sym/C
 namespace MojoProof.Sym
 
 open MojoProof.LLVM MojoProof.Sem
-open GPUProof
+open MojoProof.Core
 
 /-- The threads of the warp whose first thread is `k`, in launch `L`: thread `k + j` for each
 lane `j` of `warpLanes L k`. -/

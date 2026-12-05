@@ -36,7 +36,7 @@ file's `warpTiles` and `out_cell`, without `gevm_sound`.
 namespace MojoProofTest.GevmTrace
 
 open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProofTest.SymLane
-open GPUProof (Path)
+open MojoProof.Core (Path)
 open MojoProofTest.OblGevm MojoProofTest.SegEvents
 open FloatLib.Floats.Formats.BinaryInterchange
 
@@ -169,7 +169,7 @@ theorem gevm_sound {prog : Program} {fn : Func} {L : Launch} {args : List Val} {
     (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c)) (hm : m.BytesIn m.Known)
     (hL : L.Valid) (hx : L.block .x = 1024) {β : Type} {obs : Mem → Option β} {R : β → Prop}
     (hB : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
-    {k : Nat} {z : Grid} (run : Path (Grid.Step L c) k g₀ z) (hz : GPUProof.Done sig (z, L, c))
+    {k : Nat} {z : Grid} (run : Path (Grid.Step L c) k g₀ z) (hz : MojoProof.Core.Done sig (z, L, c))
     (bo N : Nat)
     (hbo : z.mem.ctaOf bo = none) {m₀ m₁ : Mem} (h0 : m₀.trace = [])
     (hb : Ext (fun e => ∃ k, Before L z.mem bo k e) m₀ m₁)

@@ -988,7 +988,7 @@ theorem Grid.advance_contractOff {P Q : Program} {ω : Nat → Nat → Nat} {c c
 /-- Grid `g` mapped by `Grid.contractOff` is done (the core's `Done` at `sig`) exactly when `g`
 is, for every launch and contexts. -/
 theorem Grid.done_contractOff {L : Launch} {c c' : Nat → Ctx} (g : Grid) :
-    GPUProof.Done sig (g.contractOff, L, c) ↔ GPUProof.Done sig (g, L, c') := by
+    MojoProof.Core.Done sig (g.contractOff, L, c) ↔ MojoProof.Core.Done sig (g, L, c') := by
   rw [Grid.done_iff, Grid.done_iff]
   refine forall_congr' fun n => imp_congr_right fun _ => ?_
   simp only [Grid.contractOff, Array.getElem?_map]
@@ -1274,7 +1274,7 @@ mapped by `Grid.contractOff` under `c'` (the core's `RaceEnabled` at `sig`) exac
 and the same collective call completes (`Grid.fire_contractOff`), in front of one trace. -/
 theorem Grid.raceEnabled_contractOff {L : Launch} {P Q : Program} {ω : Nat → Nat → Nat}
     {c c' : Nat → Ctx} (h : CtxOff P Q ω c c') (g : Grid) :
-    GPUProof.RaceEnabled sig (g.contractOff, L, c') ↔ GPUProof.RaceEnabled sig (g, L, c) := by
+    MojoProof.Core.RaceEnabled sig (g.contractOff, L, c') ↔ MojoProof.Core.RaceEnabled sig (g, L, c) := by
   have hp : ∀ n (t : Thread), t.contractOff.pending (c' n) g.mem = t.pending (c n) g.mem :=
     fun n t => by
       rw [h.ctx n]
@@ -1293,7 +1293,7 @@ theorem Grid.raceEnabled_contractOff {L : Launch} {P Q : Program} {ω : Nat → 
   · rintro ⟨n, t, ht, hr⟩
     refine ⟨n, t.contractOff, ?_, ?_⟩
     · simp only [Grid.contractOff, Array.getElem?_map, ht, Option.map_some, Status.contractOff]
-    show GPUProof.racy sig ((t.contractOff.pending (c' n) g.mem ++ g.mem.trace).map
+    show MojoProof.Core.racy sig ((t.contractOff.pending (c' n) g.mem ++ g.mem.trace).map
       (Event.toCore L)).reverse = true
     rw [hp]
     exact hr

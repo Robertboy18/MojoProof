@@ -124,7 +124,7 @@ returns at once, and payload in the caller's memory only.
 namespace MojoProofTest.SkelStep
 
 open MojoProof MojoProof.Sem MojoProof.LLVM MojoProofTest.Pending MojoProofTest.Labels
-open GPUProof (Path Path.exists_iff)
+open MojoProof.Core (Path Path.exists_iff)
 open MojoProofTest.SkelExec
 open MojoProofTest.Skeleton (memX blkX skel_pay)
 
@@ -863,22 +863,22 @@ in one step, to `doneX x ch o`, in which every thread has returned, which is not
 block 1 holds `x` at byte 0, and every run of one step from `runX x ch o`'s grid ends there. -/
 theorem runX_run (x : BitVec 8) (ch : Nat → Nat) (o : Nat → Nat → Nat) :
     Path (Grid.Step .one (runX x ch o).2) 1 (runX x ch o).1 (doneX x ch o) ∧
-      GPUProof.Done sig (doneX x ch o, Launch.one, (runX x ch o).2) ∧
-      ¬ GPUProof.Bad sig (doneX x ch o, Launch.one, (runX x ch o).2) ∧
+      MojoProof.Core.Done sig (doneX x ch o, Launch.one, (runX x ch o).2) ∧
+      ¬ MojoProof.Core.Bad sig (doneX x ch o, Launch.one, (runX x ch o).2) ∧
       obsX (doneX x ch o).mem = some (.byte x) ∧
       ∀ z, Path (Grid.Step .one (runX x ch o).2) 1 (runX x ch o).1 z → z = doneX x ch o := by
-  have hd : GPUProof.Done sig (doneX x ch o, Launch.one, (runX x ch o).2) := Grid.done_of_all rfl
+  have hd : MojoProof.Core.Done sig (doneX x ch o, Launch.one, (runX x ch o).2) := Grid.done_of_all rfl
   have hs : (doneX x ch o).threads.size ≤ volume Launch.one.grid * volume Launch.one.block :=
     Nat.le_of_eq rfl
   refine ⟨Determinism.path_advs _ [0] rfl (.nil _), hd, ?_, rfl, fun z p => ?_⟩
   · have ht : (doneX x ch o).mem.trace = [] := rfl
     rintro (hf | hr | hk | hr)
     · exact done_not_faults hs hd hf
-    · change GPUProof.racy sig ((doneX x ch o).mem.trace.map (Event.toCore Launch.one)).reverse =
+    · change MojoProof.Core.racy sig ((doneX x ch o).mem.trace.map (Event.toCore Launch.one)).reverse =
         true at hr
       rw [ht] at hr
       exact absurd hr (by decide +kernel)
-    · change GPUProof.kept sig ((doneX x ch o).mem.trace.map (Event.toCore Launch.one)).reverse =
+    · change MojoProof.Core.kept sig ((doneX x ch o).mem.trace.map (Event.toCore Launch.one)).reverse =
         false at hk
       rw [ht] at hk
       exact absurd hk (by decide +kernel)
@@ -1023,10 +1023,10 @@ example {lab : Labels} {pay : Nat → Prop} {prog : Program} {fn : Func}
     (hm : m₁.SkelEq pay m₂) (hk : m₁.BytesIn m₁.Known) (hL : Labels.Ok prog lab = true)
     (_hfn : prog.module.funcs.find? (·.name == fn.name) = some fn) (hM : lab.MemOk pay L c₁ g₁)
     {k : Nat} {z₁ : Grid} (run : Path (Grid.Step L c₁) k g₁ z₁)
-    (hz : GPUProof.Done sig (z₁, L, c₁)) (hb : ¬ GPUProof.Bad sig (z₁, L, c₁)) :
+    (hz : MojoProof.Core.Done sig (z₁, L, c₁)) (hb : ¬ MojoProof.Core.Bad sig (z₁, L, c₁)) :
     ∃ g₂ c₂ z₂, Grid.start prog fn L args m₂ ch o₂ = .ok (g₂, c₂) ∧
-      Path (Grid.Step L c₂) k g₂ z₂ ∧ GPUProof.Done sig (z₂, L, c₂) ∧
-      ¬ GPUProof.Bad sig (z₂, L, c₂) ∧ z₁.SkelRel lab pay z₂ ∧
+      Path (Grid.Step L c₂) k g₂ z₂ ∧ MojoProof.Core.Done sig (z₂, L, c₂) ∧
+      ¬ MojoProof.Core.Bad sig (z₂, L, c₂) ∧ z₁.SkelRel lab pay z₂ ∧
       ∀ {β : Type} {obs : Mem → Option β} {R : β → Prop},
         (∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m') →
         ∀ {y : β}, obs z₂.mem = some y → R y → Grid.Sound L c₂ g₂ obs R :=
@@ -1039,7 +1039,7 @@ example {lab : Labels} {pay : Nat → Prop} {prog : Program} {fn : Func}
     (hk : m₁.BytesIn m₁.Known) (hL : Labels.Ok prog lab = true)
     (_hfn : prog.module.funcs.find? (·.name == fn.name) = some fn) (hM : lab.MemOk pay L c₁ g₁)
     {z₁ : Grid} (run : Relation.ReflTransGen (Grid.Step L c₁) g₁ z₁)
-    (hz : GPUProof.Done sig (z₁, L, c₁)) (hb : ¬ GPUProof.Bad sig (z₁, L, c₁)) {m₂ : Mem}
+    (hz : MojoProof.Core.Done sig (z₁, L, c₁)) (hb : ¬ MojoProof.Core.Bad sig (z₁, L, c₁)) {m₂ : Mem}
     (hm : m₁.SkelEq pay m₂) (o₂ : Nat → Nat → Nat) :
     ∃ g₂ c₂, Grid.start prog fn L args m₂ ch o₂ = .ok (g₂, c₂) ∧
       Grid.Sound L c₂ g₂ (fun m => some m.blocks) (fun _ => True) :=
@@ -1052,7 +1052,7 @@ example {lab : Labels} {pay : Nat → Prop} {prog : Program} {fn : Func}
     (_hfn : prog.module.funcs.find? (·.name == fn.name) = some fn) {A : (Nat → Nat) → Prop}
     (H : ∀ ch, A ch → ∃ o₁ g₁ c₁ z₁, Grid.start prog fn L args m₁ ch o₁ = .ok (g₁, c₁) ∧
       lab.MemOk pay L c₁ g₁ ∧ Relation.ReflTransGen (Grid.Step L c₁) g₁ z₁ ∧
-      GPUProof.Done sig (z₁, L, c₁) ∧ ¬ GPUProof.Bad sig (z₁, L, c₁))
+      MojoProof.Core.Done sig (z₁, L, c₁) ∧ ¬ MojoProof.Core.Bad sig (z₁, L, c₁))
     {m₂ : Mem} (hm : m₁.SkelEq pay m₂) :
     Kernel.Sound prog fn L args m₂ (fun ch _ => A ch) (fun m => some m.blocks)
       (fun _ => True) :=

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """cited.py: every name a module docstring or a roadmap card cites is declared where it can mean it.
 
-A module docstring (`/-! ... -/`) in GPUProof/, MojoProof/ or MojoProofTest/ that cites in backticks a name
+A module docstring (`/-! ... -/`) in MojoProof/ or MojoProofTest/ that cites in backticks a name
 whose last component is snake_case (`addr_twin`, `Mem.load_skel`) must name a declaration `N.name`
 where `N` is a namespace the name can resolve in from the citing file: a namespace the file
 declares or opens, one that a file the docstring names (by path, `MojoProofTest/Skeleton.lean`, or
@@ -60,7 +60,7 @@ read, by the same scan, at the first such name), so a docstring can cite Mathlib
 
 The body of every roadmap card (`roadmap/**/cards/*.md`, after the front matter between its
 first two `---` lines) is checked too, against the same declarations: every backticked span that
-begins with a fully qualified name (`GPUProof.`, `MojoProof.` or `MojoProofTest.` and one or more components,
+begins with a fully qualified name (`MojoProof.` or `MojoProofTest.` and one or more components,
 `MojoProofTest.NaiveOff.correct`, or the head of a term, `MojoProof.Sem.deliver r n`) must begin
 with a declaration (a structure field or a name a command above generates included) or a module
 of the library or its tests (`MojoProofTest.NaiveStart`). Short names in card bodies are not
@@ -70,7 +70,7 @@ Prints each failed self-check, each missing name and the count; exits 1 if any c
 any name is missing.
 
 With `--deleted REV` it checks instead the names that the commit `REV` declares (by the same
-scan of its `GPUProof/`, `MojoProof/` and `MojoProofTest/` files, read with `git show`) and the
+scan of its `MojoProof/` and `MojoProofTest/` files, read with `git show`) and the
 working tree no longer declares. Every suffix of such a name, of one or more components
 (`warpBound`, `Sem.warpBound`, `MojoProof.Sem.warpBound`), that is no suffix of a declaration of
 ours, of a package or of the toolchain's library and no field name must not begin a backticked
@@ -606,7 +606,7 @@ def heads_check() -> int:
     known = HEADS | BRACKET_HEADS | NAME_HEADS | TERM_HEADS | TERM_NAME_HEADS
     tc = toolchain()
     roots = [tc, pathlib.Path('.lake/packages')] + [pathlib.Path(d) for d in
-                                                     ('GPUProof', 'MojoProof', 'MojoProofTest')]
+                                                     ('MojoProof', 'MojoProofTest')]
     decl = re.compile(r'^(?!\s*--)[^"\n]*"([^"\s]+?)\[?\s*"[^\n]*(?:\n[^\n]*)?'
                       r'interpolatedStr(?:\(term\)| termParser)', re.M)
     seen, bad = set(), 0
@@ -657,8 +657,8 @@ def git(*args: str) -> str:
 
 
 def rev_decls(rev: str) -> set[str]:
-    """The full names that the Lean files of `GPUProof/`, `MojoProof/` and `MojoProofTest/` at the
-    commit `rev` declare (`scan`)."""
+    """The full names that the Lean files of `MojoProof/` and `MojoProofTest/` (and `GPUProof/`, the
+    core's directory before it moved to `MojoProof/Core/`) at the commit `rev` declare (`scan`)."""
     decls: set[str] = set()
     for f in git('ls-tree', '-r', '--name-only', rev, '--', 'GPUProof', 'MojoProof',
                  'MojoProofTest').split():
@@ -685,7 +685,7 @@ def deleted(rev: str, decls: set[str], fields: set[str]) -> int:
                 gone.setdefault(s, n)
     skip = {'docs/found-bugs.md', 'docs/UPSTREAM.md'}
     texts = [f for f in git('ls-files', '--', '*.md').split() if f not in skip]
-    texts += [str(p) for d in ('GPUProof', 'MojoProof', 'MojoProofTest')
+    texts += [str(p) for d in ('MojoProof', 'MojoProofTest')
               for p in sorted(pathlib.Path(d).rglob('*.lean'))]
     found = 0
     for f in texts:
@@ -711,7 +711,7 @@ def main() -> int:
     if failed := selfcheck():
         print(f'cited.py self-checks failed: {failed}')
         return 1
-    files = [p for d in ('GPUProof', 'MojoProof', 'MojoProofTest') for p in sorted(pathlib.Path(d).rglob('*.lean'))]
+    files = [p for d in ('MojoProof', 'MojoProofTest') for p in sorted(pathlib.Path(d).rglob('*.lean'))]
     texts = {p: p.read_text() for p in files}
     info = {p: scan(t) for p, t in texts.items()}
     decls = set().union(*(i[0] for i in info.values()))

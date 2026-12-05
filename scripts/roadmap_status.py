@@ -13,7 +13,7 @@ card and checks, reporting every problem it finds:
   string; upstream is empty or an issue number (`#123` or a URL ending in one);
 * a ref `repo:<path>:<line>` names a file of this repository, and its line contains the quote;
 * every name in lean is a declaration (`lean: not stated yet` names none). The declaration
-  index is scripts/cited.py's `scan` over GPUProof/, MojoProof/ and MojoProofTest/, which lists
+  index is scripts/cited.py's `scan` over MojoProof/ and MojoProofTest/, which lists
   the theorems each command `mojo_kernel n := ...` adds by its clauses (`n.covers`, `n.sound`,
   `n.correct`, ...; below, `generated`), plus the blocks `n.b<i>`, plus, for a name whose first
   component is another package's root (`FloatLib`, `TorchLean`), `scan` over that package's
@@ -53,7 +53,7 @@ card and checks, reporting every problem it finds:
   function, entry`, the program, function and entry those of the run the witness observes): a
   closed theorem `L.Valid ∧ ∃ y, Kernel.Obs … L … y ∧ Q y`, proved by
   `Kernel.Sound.exists_obs` at a proof that applies it (directly, through a certified conversion
-  from `GPUProof.Kernel.Sound`, or as an instance), so that its premises hold together at a
+  from `MojoProof.Core.Kernel.Sound`, or as an instance), so that its premises hold together at a
   launch with a thread and some complete run observes an output its relation constrains, and
   the run's blocks pass the address check (the table's `check` column `apart`, `Kernel.Apart`
   in MojoProof/Kernels/Apart.lean: the blocks of each address space share no byte, lie within
@@ -339,7 +339,7 @@ def level_scope(scopes: dict[str, list[str]]) -> str:
 
 
 class Index:
-    """The declaration index: GPUProof/, MojoProof/ and MojoProofTest/, and other packages on
+    """The declaration index: MojoProof/ and MojoProofTest/, and other packages on
     demand."""
 
     def __init__(self):
@@ -348,7 +348,7 @@ class Index:
         self.kernels: set[str] = set()     # their kernels' full names, for `n.b<i>`
         self.statements: dict[str, str] = {}   # theorem name: its statement with premises
         self.templates: dict[str, str] = {}    # generated suffix: the command's statement text
-        for d in ('GPUProof', 'MojoProof', 'MojoProofTest'):
+        for d in ('MojoProof', 'MojoProofTest'):
             for p in sorted((ROOT / d).rglob('*.lean')):
                 self.add_file(p.read_text())
         cmd = (ROOT / 'MojoProof' / 'Sym' / 'KernelCmd.lean').read_text()
@@ -433,7 +433,7 @@ class Index:
         if BLOCK.fullmatch(last) and head in self.kernels:
             return True
         root = name.split('.')[0]
-        if root in ('GPUProof', 'MojoProof', 'MojoProofTest'):
+        if root in ('MojoProof', 'MojoProofTest'):
             return False
         pkg = self.package(root)
         return pkg is not None and name in pkg
@@ -510,7 +510,7 @@ def evidence_table(text: str | None = None) -> Evidence:
     """The table of the kernel cards' L3 and L4 names scripts/L3Programs.lean writes
     (roadmap/llvm-ir/evidence.tsv, or `text`): for each name, its kind (`theorem`, `definition`,
     `other`, or `-` for no declaration) and one row per program its type mentions (in a
-    `Kernel.Sound`, `Kernel.Safe`, `GPUProof.Kernel.Sound` or `Kernel.Obs` anywhere in it):
+    `Kernel.Sound`, `Kernel.Safe`, `MojoProof.Core.Kernel.Sound` or `Kernel.Obs` anywhere in it):
     (program, file, sha256, entry) as in `programs`, and the level tokens the statement states
     about the observed runs of that program and function only (L3Programs' level rule:
     `L3:eq`, `L3:naneq` or `L3:fineq` for an output of the run equal, NaN-equal or finitely equal

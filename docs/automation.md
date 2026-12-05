@@ -852,7 +852,7 @@ What stays per kernel is what the premises ask: the memory invariant and its fra
 (gemv's `Pre.frame`, `warp_frame`, `row_eq`), the lane lemmas (gevm's `GevmWarp1.resume`, 26
 proof lines) and their symbolic premises, and the end's
 checks (`racy_ev`, `kept_ev`, `rows_of_loads`; gevm's `grid_bad`). Both kernels' theorems are
-at `sig` (`GPUProof.Kernel.Sound`, by `kernel_sound_sig`); for them the run part applies,
+at `sig` (`MojoProof.Core.Kernel.Sound`, by `kernel_sound_sig`); for them the run part applies,
 `Kernel.run_of_phases` (KernelWarps.lean:550, by `PhaseRun.start_done`, CanonBar.lean:524, in
 place of `PhaseRun.start_sound`): it gives `kernel_sound_sig`'s run and done conjuncts, and the
 kernel gives not bad and the observation from the end memory's predicate.

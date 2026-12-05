@@ -15,7 +15,7 @@
 <polygon fill="none" stroke="black" points="152.5,-398 13.5,-398 13.5,-345 152.5,-345 152.5,-398"/>
 <text text-anchor="middle" x="83" y="-382.8" font-family="Helvetica" font-size="14.00">MojoProof</text>
 <text text-anchor="middle" x="83" y="-367.8" font-family="Helvetica" font-size="14.00">this repository</text>
-<text text-anchor="middle" x="83" y="-352.8" font-family="Helvetica" font-size="14.00">409 modules loaded</text>
+<text text-anchor="middle" x="83" y="-352.8" font-family="Helvetica" font-size="14.00">421 modules loaded</text>
 </g>
 <!-- mathlib -->
 <g id="node2" class="node">
@@ -23,7 +23,7 @@
 <polygon fill="none" stroke="black" points="732.5,-426 580.5,-426 580.5,-373 732.5,-373 732.5,-426"/>
 <text text-anchor="middle" x="656.5" y="-410.8" font-family="Helvetica" font-size="14.00">mathlib</text>
 <text text-anchor="middle" x="656.5" y="-395.8" font-family="Helvetica" font-size="14.00">fc4f59e577fe (v4.36.0)</text>
-<text text-anchor="middle" x="656.5" y="-380.8" font-family="Helvetica" font-size="14.00">2740 modules loaded</text>
+<text text-anchor="middle" x="656.5" y="-380.8" font-family="Helvetica" font-size="14.00">2741 modules loaded</text>
 </g>
 <!-- MojoProof&#45;&gt;mathlib -->
 <g id="edge4" class="edge">

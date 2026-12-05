@@ -248,12 +248,12 @@ theorem prefixes (k : Nat) (hk : k = 4 ∨ k = 8) :
 
 /-- **SymColl's kernel runs to a done grid by `Kernel.run_of_phases`**, at one block of 4 and of
 8 threads (`SymChain.L k`), no arguments, on the empty memory, at the address choice and oracle 0:
-the start's grid `g0 k` steps (`Grid.Step`) to a done grid (`GPUProof.Done` at `sig`) whose memory
+the start's grid `g0 k` steps (`Grid.Step`) to a done grid (`MojoProof.Core.Done` at `sig`) whose memory
 is the one past the barrier, `(ph k 1).2` (`P k 1 0 0`), with no end checks. The phases by
 `phases`. -/
 theorem run (k : Nat) (hk : k = 4 ∨ k = 8) :
     ∃ z, Relation.ReflTransGen (Grid.Step (L k) (c k)) (g0 k) z ∧
-      GPUProof.Done sig (z, L k, c k) ∧ z.mem = (ph k 1).2 := by
+      MojoProof.Core.Done sig (z, L k, c k) ∧ z.mem = (ph k 1).2 := by
   have hg : volume (L k).grid = 1 := by rcases hk with rfl | rfl <;> rfl
   have ⟨hW, hL, hE, hB⟩ := phases k hk
   obtain ⟨z, hz, hd, hP⟩ := Kernel.run_of_phases (start_eq k hk)

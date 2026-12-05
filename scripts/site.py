@@ -84,7 +84,30 @@ BIG = 500_000
 # The order of docs/*.md on the Docs page; other files follow by name.
 DOC_ORDER = ['docs/proved.md', 'docs/found-bugs.md', 'docs/TRUST.md', 'docs/kernel.md', 'docs/tactics.md', 'docs/automation.md',
              'docs/DEPENDENCIES.md']
-NAV = [('home', 'Home', 'index.html'), ('roadmap', 'Roadmap', 'roadmap/index.html'),
+# The Docs page's cards: (heading, intro, [(source, one line on what it holds)]). A doc that is in no group
+# gets a card under "More", so none is left out.
+DOC_GROUPS = [
+    ('Start here', '', [
+        ('docs/new-kernel.md', 'From a Mojo kernel to its theorem, step by step.'),
+        ('docs/help-wanted.md', 'Small Modular kernels that are ready to try, each with the command to run.'),
+        ('roadmap/README.md', 'What the roadmap cards and their levels mean.'),
+        ('docs/layout.md', 'Where everything is in the repository.'),
+    ]),
+    ('What is proved, and what is trusted', '', [
+        ('docs/proved.md', 'The results, each with its scope and its Lean declaration.'),
+        ('docs/TRUST.md', 'What the proofs rely on that Lean does not check, each item with its reason.'),
+        ('docs/found-bugs.md', 'The Mojo and MAX bugs we found along the way, with their issues.'),
+        ('docs/related-work.md', 'Other work on proving GPU kernels, and how MojoProof differs.'),
+    ]),
+    ('How it works', '', [
+        ('docs/kernel.md', 'mojo_kernel, the command that proves a kernel theorem from a spec.'),
+        ('docs/automation.md', "The block checker: how a compiled kernel's steps are proved by evaluation."),
+        ('docs/tactics.md', 'The commands and tactics, and what each one proves.'),
+        ('docs/DEPENDENCIES.md', 'The packages and modules MojoProof builds on, as tables.'),
+    ]),
+]
+NAV = [('home', 'Home', 'index.html'), ('progress', 'Progress', 'progress.html'),
+       ('roadmap', 'Roadmap', 'roadmap/index.html'),
        ('guide', 'Guide', 'guide/index.html'), ('docs', 'Docs', 'docs/index.html')]
 WRITTEN = ('.html', '.css', '.svg')   # the kinds of file the site writes, and may remove
 
@@ -92,7 +115,7 @@ FENCE = re.compile(r'^( *)(`{3,}|~{3,})[ \t]*([\w+-]*)[^`]*$')
 MARKER = re.compile(r'^([-*+]|\d{1,9}[.)])( +|$)')
 CODE_PATH = re.compile(r'^([\w.\-/]+?)(?::(\d+)(?:-(\d+))?)?$')
 TEXT_PATH = re.compile(
-    r'(?<![\w/.\-])((?:(?:GPUProof|MojoProof|MojoProofTest|scripts|tests|docs|roadmap)/'
+    r'(?<![\w/.\-])((?:(?:MojoProof|MojoProofTest|scripts|tests|docs|roadmap)/'
     r'[\w./\-]*[\w/])'
     r'|(?:README|CONTRIBUTING|AGENTS)\.md)(?::(\d+)(?:-(\d+))?)?')
 EXTENSIONS = ('.md', '.lean', '.py', '.tsv', '.txt', '.mojo', '.ll', '.yaml', '.dot', '.svg',
@@ -347,32 +370,9 @@ class SiteExt(Extension):
 
 def read_status() -> list[dict]:
     """roadmap/status.yaml, as scripts/roadmap_status.py writes it: the areas, each with its
-    cards."""
-    def value(v: str):
-        v = v.strip()
-        if v.startswith('"'):
-            return re.sub(r'\\(.)', r'\1', v[1:-1])
-        if v.startswith('['):
-            return [x.strip() for x in v[1:-1].split(',') if x.strip()]
-        if v.startswith('{'):   # counts, or quoted texts that may hold commas
-            return {k: value(x) for k, x in
-                    re.findall(r'(\w+):\s*("(?:[^"\\]|\\.)*"|[^,}]+)', v[1:-1])}
-        return int(v) if v.isdigit() else v
-
-    areas: list[dict] = []
-    for line in (ROOT / 'roadmap' / 'status.yaml').read_text().split('\n'):
-        m = re.match(r'^( *)(- )?([a-z_]+):(.*)$', line)
-        if not m or m.group(3) == 'areas':
-            continue
-        ind, dash, key, v = len(m.group(1)), m.group(2), m.group(3), m.group(4)
-        if ind == 2 and dash:
-            areas.append({'cards': []})
-        elif ind == 6 and dash:
-            areas[-1]['cards'].append({})
-        if key == 'cards' and ind == 4:
-            continue
-        (areas[-1] if ind < 6 else areas[-1]['cards'][-1])[key] = value(v)
-    return areas
+    cards (scripts/roadmap_history.py's parser, which also reads the file's past versions)."""
+    import roadmap_history
+    return roadmap_history.parse_status((ROOT / 'roadmap' / 'status.yaml').read_text())
 
 
 class Site:
@@ -385,6 +385,7 @@ class Site:
                 d = posixpath.dirname(d)
         self.dirs.discard('')
         self.areas = read_status()
+        self.root, self.blob, self.tree, self.repo, self.forum = ROOT, BLOB, TREE, REPO, FORUM
         self.pages: dict[str, tuple[str, str, str, str]] = {}   # page: title, section, body, source
         self.md_page: dict[str, str] = {
             'README.md': 'index.html', 'CONTRIBUTING.md': 'guide/contributing.html',
@@ -402,7 +403,7 @@ class Site:
                 self.md_page[f'roadmap/{a["id"]}/cards/{c["id"]}.md'] = \
                     f'roadmap/{a["id"]}/{c["id"]}.html'
         outs = list(self.md_page.values()) + ['roadmap/index.html', 'guide/index.html',
-                                              'docs/index.html', 'docs/graphs.html',
+                                              'docs/index.html', 'docs/graphs.html', 'progress.html',
                                               'roadmap/kernels/coverage.html']
         dup = sorted({o for o in outs if outs.count(o) > 1})
         if dup:
@@ -463,6 +464,7 @@ class Site:
 
     def build(self):
         self.home()
+        self.progress()
         self.roadmap()
         self.guide()
         self.docs()
@@ -472,6 +474,11 @@ class Site:
         import site_home
         self.root, self.blob, self.tree, self.repo, self.forum = ROOT, BLOB, TREE, REPO, FORUM
         self.add('index.html', 'MojoProof', 'home', site_home.home_body(self), 'scripts/site_home.py')
+
+    def progress(self):
+        """How far each of Modular's kernel functions has come: scripts/site_progress.py."""
+        import site_progress
+        self.add('progress.html', 'Progress', 'progress', site_progress.page(self), 'scripts/site_progress.py')
 
     def roadmap(self):
         page = 'roadmap/index.html'
@@ -511,17 +518,40 @@ class Site:
                      'No card cites a record of a GPU run yet. Kernel L1 and construct L2 need '
                      'one, so for now no kernel card is past L0 and no construct card is past '
                      'L1; each card lists the evidence it already has above its level.')
+        import site_roadmap
+        n_cards = len(cards)
+        n_done = sum(1 for a, c in cards.values() if c.get('next') == 'top level')
         body = f'''<h1>Roadmap</h1>
-<p>This is what MojoProof means to prove, one card per item, and how far each item has come so
-far. The levels are computed from the code by
-<a href="{BLOB}scripts/roadmap_status.py"><code>scripts/roadmap_status.py</code></a>, not written
-by hand, so nothing on this page is a promise : )</p>
-<p>Want to help? Pick a card whose level can go up, and <a href="../guide/index.html">How to
-contribute</a> says the rest. <a href="format.html">How the roadmap works</a> explains the cards
-and the levels, and <a href="../docs/graphs.html#figure-4">Figure 4</a> draws every card with its
-dependencies.</p>
-<h2 id="summary">Summary</h2>
-<p>Cards per area, by level.</p>
+<p class="lede">Everything MojoProof sets out to prove, one card per item, and where each one stands.</p>
+<p>A card is <strong>done</strong> when it reaches the top of its ladder: for a kernel, outputs with an
+IEEE error bound or exact bits (L4); for a construct, being used by a proved kernel (L3). Today
+{n_done} of the {n_cards} cards are done. The levels are computed from the code each time this site is built
+(<a href="{BLOB}scripts/roadmap_status.py"><code>scripts/roadmap_status.py</code></a>), so nothing here is a
+promise : )</p>
+<figure id="figure-1" class="rm-figure">
+{site_roadmap.graph_figure(self, '', 'rmday')}
+<figcaption><span class="fig">Figure 1.</span> Every roadmap card, green when done and red when not, on the
+day picked above the panels; Play steps through the days. (a) The cards linked by a dependency, in columns by
+the length of their chain of dependencies, with every kernel card in the last column and an arrow from each card
+to the cards that need it. (b) The cards with no dependencies either way, most of them single LLVM IR instructions. Hover a
+card for its title, its level and what its next level needs, and click it to open the card.</figcaption>
+</figure>
+<figure id="figure-2">
+{site_roadmap.history_svg(self, 'rmhist')}
+<figcaption><span class="fig">Figure 2.</span> Done (green) and not done (red) cards at the end of each day
+(UTC), from the history of <code>roadmap/status.yaml</code>; the number is the done count. The drop on Nov 28
+came from a stricter address check: the naive matmul's witness had two buffers sharing bytes, so its card and
+three construct cards lost their levels. A witness that passes the check has existed since Nov 29, but the card
+doesn't cite it yet, so it still shows L1.</figcaption>
+</figure>
+<p>Want to help? Pick a red card whose dependencies are green, and <a href="../guide/index.html">How to
+contribute</a> says the rest. <a href="format.html">How the roadmap works</a> explains the cards and the
+levels.</p>
+<h2 id="summary">Each area, by level</h2>
+<p>L0 is a written card. For a kernel, L1 is a GPU run that agrees with the model, L2 safety at every valid launch
+of the shape its theorem states, L3 the right outputs and L4 an IEEE bound or exact bits. For a construct, L1 is modelled in Lean, L2 tested on
+a GPU and L3 used by a proved kernel. <a href="#the-levels">The levels</a> below give the evidence each one
+needs.</p>
 <div class="table-wrap"><table><thead><tr><th>Area</th><th class="num">Cards</th>{levels}</tr></thead>
 <tbody>{"".join(rows)}</tbody></table></div>
 <p>{esc(runs_line)}</p>
@@ -561,7 +591,7 @@ every level below it.</p>
         if a['id'] == 'kernels':
             import site_coverage
             s = site_coverage.summary(self)
-            table = (f'<p>These cards are a start: Modular\'s open-source code launches {s["n"]} GPU kernel functions, '
+            table = (f'<p>These cards are a start: Modular\'s open-source code launches {s["n"]} GPU kernel functions by name, '
                      f'and {s["proved"]} of them have a proved specialization. <a href="coverage.html">How much of '
                      'Modular\'s GPU code is proved</a> lists every one with its status.</p>\n') + table
         self.add_md(src, 'roadmap', before='<p class="crumbs"><a href="../index.html">Roadmap</a>'
@@ -710,32 +740,75 @@ request, and the site updates itself when it's merged.</li>
         proofs = sorted((f for f in self.md_page if f.startswith('docs/proofs/')),
                         key=lambda f: (not f.endswith('/README.md'), f))
         for f in docs:
+            if f == 'docs/proved.md':
+                self.proved_page(f)
+                continue
             self.add_md(f, 'docs', before='<p class="crumbs"><a href="index.html">Docs</a></p>')
         for f in proofs:
             self.add_md(f, 'docs', before='<p class="crumbs"><a href="../index.html">Docs</a> / '
                         '<a href="overview.html">Proofs</a></p>')
 
-        def item(f):
-            return (f'<li><a href="{rel("docs/index.html", self.md_page[f])}">'
-                    f'{inline(self.title_of(f))}</a></li>')
+        def words(f):
+            return len((ROOT / f).read_text().split())
+
+        def card(f, blurb):
+            return (f'<a class="doc-card" href="{rel("docs/index.html", self.md_page[f])}">'
+                    f'<span class="t">{inline(self.title_of(f))}</span><span class="b">{esc(blurb)}</span>'
+                    f'<span class="m">{words(f):,} words</span></a>')
+
+        placed = {f for _, _, items in DOC_GROUPS for f, _ in items}
+        groups = [(h, intro, [(f, b) for f, b in items if f in self.md_page]) for h, intro, items in DOC_GROUPS]
+        rest = [f for f in docs if f not in placed]
+        if rest:
+            groups.append(('More', '', [(f, '') for f in rest]))
+        sections = ''.join(f'<h2 id="{slug(h)}">{esc(h)}</h2>' + (f'<p>{intro}</p>' if intro else '') +
+                           '<div class="doc-cards">' + ''.join(card(f, b) for f, b in items) + '</div>'
+                           for h, intro, items in groups if items)
+
+        def proof_link(f):
+            title = re.sub(r'\s*\(`[^)]*\)\s*$', '', self.title_of(f)) if not f.endswith('README.md') else 'Overview'
+            return (f'<li><a href="{rel("docs/index.html", self.md_page[f])}">{inline(title)}</a>'
+                    f'<span class="m">{words(f):,}</span></li>')
 
         figs = ''.join(f'<li><a href="graphs.html#figure-{k}">Figure {k}</a>: {esc(t)}</li>'
                        for k, (f, t, _) in enumerate(FIGURES, 1) if f in self.assets)
         body = f'''<h1>Docs</h1>
-<p>The project's documents, rendered from the repository. If something here is unclear, that's
+<p class="lede">What is proved, how it works, and how to add a kernel.</p>
+<p>New here? <a href="../progress.html">Progress</a> shows where every kernel stands, and the
+<a href="../roadmap/index.html">roadmap</a> what is left. If something in these documents is unclear, that's
 a bug in the docs, and I'd be glad to hear about it.</p>
-<h2 id="start-here">Start here</h2>
-<ul>{item("docs/new-kernel.md")}{item("roadmap/README.md")}</ul>
-<h2 id="reference">Reference</h2>
-<ul>{"".join(item(f) for f in docs)}</ul>
+{sections}
 <h2 id="proofs">Proofs written out</h2>
-<p>Each document gives the informal proof of one family of theorems, with its premises and scope.
-The Lean statement is the reference.</p>
-<ul>{"".join(item(f) for f in proofs)}</ul>
+<p>The informal proof of each family of theorems, with its premises and scope; the Lean statement is the
+reference. The number is the document's length in words.</p>
+<ul class="proof-list">{"".join(proof_link(f) for f in proofs)}</ul>
 <h2 id="graphs">Graphs</h2>
 <ul>{figs}</ul>'''
         self.add('docs/index.html', 'Docs', 'docs', body, 'scripts/site.py')
         self.graphs()
+
+    def proved_page(self, f: str):
+        """docs/proved.md, under a summary of the results; the full text folds open."""
+        import site_home
+        import site_progress
+        page = self.md_page[f]
+        ks = site_progress.kernels(self)
+        c = site_progress.counts(ks)
+        text = (ROOT / f).read_text()
+        lines = text.split('\n')
+        if lines and lines[0].startswith('# '):
+            text = '\n'.join(lines[1:])
+        top = f'''<p class="crumbs"><a href="index.html">Docs</a></p>
+<h1>What is proved</h1>
+<p class="lede">The results in short, each with its Lean declaration. Every statement, with all of its premises,
+is folded below.</p>
+<div class="results">{site_home.results_html(self)}</div>
+<p>Of the {len(ks)} GPU kernel functions that Modular's open-source code launches by name,
+{site_progress.summary_sentence(c)} <a href="../progress.html">Progress</a> shows every one of them and what stops the
+rest, and the <a href="trust.html">trusted base</a> says what the proofs rely on.</p>
+<details class="full"><summary>Every statement in full ({len((ROOT / f).read_text().split()):,} words)</summary>
+'''
+        self.add(page, 'What is proved', 'docs', top + self.render(text, f, page) + '</details>', f)
 
     def graphs(self):
         page = 'docs/graphs.html'
@@ -884,6 +957,17 @@ figcaption { font-size: .92rem; color: var(--muted); margin-top: .6rem; line-hei
 figcaption .fig { font-weight: 600; color: var(--fg); }
 .big { padding: 1rem; border: 1px dashed var(--rule); border-radius: 4px; margin: 0; }
 section.next { margin-top: 2.5rem; }
+.doc-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .8rem; margin: 1rem 0 1.6rem; }
+.doc-card { display: flex; flex-direction: column; gap: .25rem; padding: .85rem 1rem; border: 1px solid var(--rule); border-radius: 8px; text-decoration: none; color: var(--fg); transition: border-color .15s; }
+.doc-card:hover { border-color: var(--link); }
+.doc-card .t { font-weight: 600; color: var(--link); line-height: 1.3; }
+.doc-card .b { font-size: .93rem; line-height: 1.45; }
+.doc-card .m, .proof-list .m { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: .74rem; color: var(--muted); }
+.proof-list { columns: 2 18rem; column-gap: 2rem; padding-left: 1.1rem; }
+.proof-list li { break-inside: avoid; }
+.proof-list .m { margin-left: .4rem; }
+details.full { margin: 2.2rem 0 0; border-top: 1px solid var(--rule); padding-top: .7rem; }
+details.full > summary { cursor: pointer; font-weight: 600; font-size: 1.15rem; color: var(--link); }
 footer.site { border-top: 1px solid var(--rule); padding-top: 1.1rem; padding-bottom: 2.5rem; color: var(--muted); font-size: .88rem; }
 @media (max-width: 40rem) {
   body { font-size: 1rem; }
@@ -903,7 +987,8 @@ def css() -> str:
     return ('/* MojoProof site: written by scripts/site.py. Code colours from Pygments. */\n' +
             light + '\n@media (prefers-color-scheme: dark) {\n' + dark + '\n}\n' +
             STYLE.lstrip('\n') + __import__('site_home').CSS.lstrip('\n') +
-            __import__('site_coverage').CSS.lstrip('\n'))
+            __import__('site_coverage').CSS.lstrip('\n') + __import__('site_progress').CSS.lstrip('\n') +
+            __import__('site_roadmap').css(ROOT, read_status()).lstrip('\n'))
 
 
 # The check.

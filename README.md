@@ -1,7 +1,17 @@
 # MojoProof
 
-Machine-checked proofs for compiled Mojo, in Lean. The roadmap, the guide and the docs are on the
-website: **<https://robertboy18.github.io/MojoProof/>**
+MojoProof is my attempt to prove, in Lean, that the GPU kernels Mojo actually compiles do what they should, for every
+input and every launch size, with floating point modelled bit for bit. It reads the LLVM IR that `mojo build` writes for
+each kernel, so the proofs are about the code that runs, not a hand-written copy of it.
+
+Where things stand: three of Modular's kernels have kernel theorems (vector addition, the naive matmul and GEMV). The
+elementwise kernels' Float32 code, retyped to each float format, is proved at every format, and for addition the retyped
+code is what Mojo itself compiles at f16 and bf16. For every program, one complete run of a launch with no fault, no
+race and no broken `!invariant.load` promise, from a memory whose pointers name only its own blocks, shows that every
+thread schedule ends with the same memory blocks (the traces may differ), at a fixed address and float choice. Along the
+way I've filed 37 issues on Mojo and MAX, and the first fix is already merged. Most of Modular's kernels are still ahead
+of us, and help is very welcome: you don't need to know Lean to try one, a coding agent and
+[CONTRIBUTING.md](CONTRIBUTING.md) are enough to start :)
 
 ## Why Mojo
 
@@ -106,7 +116,10 @@ To prove your own kernel, follow [docs/new-kernel.md](docs/new-kernel.md), or ha
 
 The bugs we've found and filed in Mojo and MAX are listed in [docs/found-bugs.md](docs/found-bugs.md).
 
-Contributions are welcome! Pick a card on the [roadmap](roadmap/STATUS.md) whose level can go up;
+Contributions are welcome! [docs/help-wanted.md](docs/help-wanted.md) lists nine small Modular
+kernels you or your coding agent can try now, each with its compiled file, what blocks it, the
+specification it needs and the command that checks it. Or pick a card on the
+[roadmap](roadmap/STATUS.md) whose level can go up;
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to build, test and check a change. The website is
 rebuilt from main on every merge. More: [the repository's layout](docs/layout.md) and
 [related work](docs/related-work.md).

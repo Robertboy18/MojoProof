@@ -479,8 +479,8 @@ theorem endK (m' : Mem) (h : invK (volume Launch.one.grid * volume Launch.one.bl
     ((∀ a, Event.access a ∈ m'.trace →
         a.who.thread < volume Launch.one.grid * volume Launch.one.block ∧
           a.who.cta = a.who.thread / volume Launch.one.block) → Trace.Shaped m'.trace.reverse →
-      GPUProof.racy sig (m'.trace.map (Event.toCore Launch.one)).reverse = false) ∧
-      GPUProof.kept sig (m'.trace.map (Event.toCore Launch.one)).reverse = true ∧
+      MojoProof.Core.racy sig (m'.trace.map (Event.toCore Launch.one)).reverse = false) ∧
+      MojoProof.Core.kept sig (m'.trace.map (Event.toCore Launch.one)).reverse = true ∧
       ∃ y, some m'.blocks = some y ∧
       cells3 y = true := by
   obtain ⟨V, hw, hn, hb, hT, hc, htr⟩ := (h : invK (0 + 1) m')

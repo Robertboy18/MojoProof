@@ -1,6 +1,7 @@
-"""The website's home page: what MojoProof is, Figure 1 (how it works), what is proved, Figures 2 and 3 (how much
-of Modular's GPU code is proved, and the progress over time, from scripts/site_coverage.py), Figure 4 (the roadmap as
-a map) and how to take part. Called by scripts/site.py; everything shown is read from the repository when the site is
+"""The website's home page: what MojoProof is, Figure 1 (how it works), what is proved, Figures 2 and 3 (how far
+Modular's GPU kernels have come, from scripts/site_progress.py, and the progress over time, from
+scripts/site_coverage.py), Figure 4 (the roadmap's done cards by day, from scripts/site_roadmap.py) and how to take
+part. Called by scripts/site.py; everything shown is read from the repository when the site is
 built, so the page never says more than the code does.
 
 The figures are inline SVG, coloured by the site's stylesheet (so they follow light and dark mode). Their only
@@ -11,9 +12,6 @@ who ask for reduced motion.
 import re
 from html import escape
 
-LEVELS = ['L0', 'L1', 'L2', 'L3', 'L4']
-# The level colours on the light surface (one blue ramp, light to dark); the stylesheet swaps in the dark-mode steps.
-LIGHT = ['#86b6ef', '#5598e7', '#2a78d6', '#1c5cab', '#104281']
 
 
 def esc(s) -> str:
@@ -26,7 +24,7 @@ def decl_url(site, path: str, name: str) -> str:
     short = name.split('.')[-1]
     for i, line in enumerate(text.split('\n'), 1):
         if re.match(rf'^\s*(?:@\[[^\]]*\]\s*)?(?:private |protected |noncomputable )*'
-                    rf'(?:theorem|lemma|def|abbrev|structure|inductive)\s+(?:\S+\.)?{re.escape(short)}\b',
+                    rf'(?:theorem|lemma|def|abbrev|structure|inductive)\s+(?:\S+\.)?{re.escape(short)}(?![\w.\'])',
                     line) and (name in line or short in line):
             return f'{site.blob}{path}#L{i}'
     for i, line in enumerate(text.split('\n'), 1):
@@ -112,67 +110,19 @@ def pipeline_svg(site) -> str:
     return ''.join(out)
 
 
-# Figure 2: the roadmap as a map, one band per area, one square per card coloured by its level.
-def roadmap_svg(site) -> str:
-    per_row, cell, gap = 28, 17, 5
-    pitch = cell + gap
-    label_w = 196
-    top = 14
-    rows_out, y = [], top
-    for a in site.areas:
-        cards = a['cards']
-        nrows = max(1, -(-len(cards) // per_row))
-        band_h = nrows * pitch
-        area_href = f'roadmap/{a["id"]}/index.html'
-        rows_out.append(f'<a href="{area_href}" class="band-label"><text x="{label_w - 14}" '
-                        f'y="{y + 13}" text-anchor="end" fill="#1f2023" font-size="13.5">{esc(a["title"] if len(a["title"]) < 28 else short_title(a))}</text></a>')
-        for i, c in enumerate(cards):
-            r, col = divmod(i, per_row)
-            cx, cy = label_w + col * pitch, y + r * pitch
-            lvl = c.get('level', 'L0')
-            above = bool(c.get('evidence_present'))
-            tip = f'{c["title"]} ({lvl}' + (', with evidence above its level' if above else '') + ')'
-            rows_out.append(
-                f'<a href="roadmap/{a["id"]}/{c["id"]}.html" class="card-sq"><title>{esc(tip)}</title>'
-                f'<rect class="lv{lvl[1]}" x="{cx}" y="{cy}" width="{cell}" height="{cell}" rx="4" fill="{LIGHT[int(lvl[1])]}"/>' +
-                (f'<circle class="above" cx="{cx + cell / 2}" cy="{cy + cell / 2}" r="2.6" fill="#ffffff"/>'
-                 if above else '') +
-                '</a>')
-        y += band_h + 10
-    # legend
-    ly = y + 8
-    legend = []
-    lx = label_w
-    for i, lv in enumerate(LEVELS):
-        legend.append(f'<rect class="lv{i}" x="{lx}" y="{ly}" width="{cell}" height="{cell}" rx="4" '
-                      f'fill="{LIGHT[i]}"/>'
-                      f'<text class="legend" x="{lx + cell + 6}" y="{ly + 13}" fill="#5d5f66" '
-                      f'font-size="12.5">{lv}</text>')
-        lx += 66
-    legend.append(f'<rect class="lv0" x="{lx + 14}" y="{ly}" width="{cell}" height="{cell}" rx="4" '
-                  f'fill="{LIGHT[0]}"/>'
-                  f'<circle class="above" cx="{lx + 14 + cell / 2}" cy="{ly + cell / 2}" r="2.6" fill="#ffffff"/>'
-                  f'<text class="legend" x="{lx + 14 + cell + 6}" y="{ly + 13}" fill="#5d5f66" '
-                  f'font-size="12.5">evidence above its level</text>')
-    H = ly + cell + 10
-    W = label_w + per_row * pitch
-    return (f'<svg class="fig roadmap-map" viewBox="0 0 {W} {H}" role="img" aria-labelledby="fig2-title">'
-            f'<title id="fig2-title">The roadmap, one square per card</title>' + ''.join(rows_out) +
-            ''.join(legend) + '</svg>')
-
-
-def short_title(a) -> str:
-    return {'std-math': 'std.math functions', 'llvm-ir': 'LLVM IR constructs'}.get(a['id'], a['title'][:26])
-
-
 def stats(site) -> list[tuple[int, str, str]]:
     ll = [f for f in site.files if f.startswith('tests/corpus/') and f.endswith('.ll')]
     lean = [f for f in site.files if f.startswith('MojoProof/') and f.endswith('.lean')]
     cards = sum(len(a['cards']) for a in site.areas)
-    kernels = [c for a in site.areas if a['id'] == 'kernels' for c in a['cards']]
-    # a kernel theorem is L2 evidence: count it whether the card has reached L2 or holds it above its level
-    proved = [c for c in kernels if int(str(c.get('level', 'L0'))[1:] or 0) >= 2
-              or any(lv in c.get('evidence_present', []) for lv in ('L2', 'L3', 'L4'))]
+
+    def rows(rel):
+        t = [ln.split('\t') for ln in (site.root / rel).read_text().split('\n') if ln and not ln.startswith('#')]
+        return [dict(zip(t[0], r)) for r in t[1:]]
+    # a kernel theorem: a `correct` theorem with a witness that passes the address check, one per compiled kernel
+    apart = {(w['theorem'], w['program'], w['entry']) for w in rows('roadmap/llvm-ir/witnesses.tsv')
+             if w['check'] == 'apart'}
+    proved = {(k['program'], k['entry']) for k in rows('roadmap/llvm-ir/kinds.tsv')
+              if k['kind'] == 'correct' and (k['theorem'], k['program'], k['entry']) in apart}
     found = site.root / 'docs' / 'found-bugs.md'
     filed = len(re.findall(r'^\| \[#\d+\]\(https://github\.com/modular/modular/issues/\d+\)', found.read_text(), re.M)) \
         if found.is_file() else 0
@@ -182,7 +132,7 @@ def stats(site) -> list[tuple[int, str, str]]:
              'roadmap/kernels/coverage.html'),
             (len(ll), 'compiled kernels in the corpus', f'{site.tree}tests/corpus'),
             (len(lean), 'Lean modules in the library', f'{site.tree}MojoProof'),
-            (len(proved), 'kernels with a kernel theorem', 'roadmap/kernels/index.html'),
+            (len(proved), 'compiled kernels with a kernel theorem', 'docs/proved.html'),
             (cards, 'roadmap cards', 'roadmap/index.html')] + \
            ([(filed, 'Mojo and MAX bugs filed', 'docs/found-bugs.html')] if filed else [])
 
@@ -197,12 +147,14 @@ def readme_section(site, heading: str) -> str:
 RESULTS = [  # (title, scope, sentence, [(decl, path)])
     ('Schedule independence', 'every program',
      'From a memory whose pointers name only its own blocks, one run of a launch to its end with no fault, no '
-     'data race and no broken invariant-load promise shows that every thread schedule of that launch is safe, race '
-     'free, terminates and gives the same result.',
+     'data race and no broken invariant-load promise, at one address choice and one oracle, shows that at that '
+     'choice and oracle every thread schedule of that launch is safe, race free, terminates and ends with the same '
+     'memory blocks (the blocks, not the order of the accesses; a fused and an unfused round are different oracles).',
      [('Grid.confluent', 'MojoProof/Sem/Determinism.lean'), ('Grid.start_sound', 'MojoProof/Sem/Determinism.lean')]),
     ('A sound symbolic checker', 'every program',
-     'A block, a path or a path to the kernel\'s return that the checker accepts runs as its summary says, '
-     'whenever the path\'s conditions hold at its entry.',
+     'A block that the checker accepts runs as its summary says, for one thread, whenever the block\'s '
+     'conditions hold at its entry: it reaches its end with the summary\'s registers, on the memory the summary\'s '
+     'effects make.',
      [('Block.sound', 'MojoProof/Sym/Block.lean')]),
     ('Elementwise kernels', 'a family',
      'A kernel with two input buffers, an output buffer and a count meets the kernel theorem when each thread '
@@ -215,32 +167,46 @@ RESULTS = [  # (title, scope, sentence, [(decl, path)])
      [('vadd', 'MojoProof/Kernels/Vadd.lean'), ('vmul', 'MojoProof/Kernels/Vmul.lean'),
       ('vsub', 'MojoProof/Kernels/Vsub.lean')]),
     ('A kernel with a loop', 'one kernel',
-     'Modular\'s naive matrix product meets the kernel theorem for every valid launch, size and input that meets '
-     'the matmul precondition: each output cell inside the matrix holds the row-by-column dot loop. Its threads\' '
-     'runs are proved by hand from the library\'s lemmas, not yet generated by mojo_kernel.',
-     [('NaiveKernel.correct', 'MojoProofTest/NaiveKernel.lean')]),
+     'Modular\'s naive matrix product meets the kernel theorem for every valid launch with one z layer, size and '
+     'input that meets the matmul precondition: each output cell inside the matrix and inside the launch\'s '
+     'window of threads holds the row-by-column dot loop, so every cell does when the window covers the matrix; '
+     'a smaller launch leaves the other cells as they were. mojo_kernel generates each thread\'s run from an '
+     'invariant of the loop; the invariant and its premises are proved by hand.',
+     [('NaiveKernel.correct', 'MojoProofTest/NaiveKernel.lean'), ('NaiveKernel.read_cover', 'MojoProofTest/NaiveKernel.lean'),
+      ('NaiveKernel.keep11', 'MojoProofTest/NaiveKernel.lean')]),
 ]
 
 
-def home_body(site) -> str:
-    st = ''.join(f'<a class="stat" href="{esc(h)}"><span class="n">{n}</span><span class="what">{esc(w)}</span></a>'
-                 for n, w, h in stats(site))
+def results_html(site) -> str:
+    """The headline results as cards, each with its scope and links to its Lean declarations."""
     results = []
     for title, scope, sentence, decls in RESULTS:
         links = ', '.join(f'<a href="{esc(decl_url(site, p, d))}"><code>{esc(d + (".correct" if "/Kernels/" in p else ""))}</code></a>'
                           for d, p in decls if (site.root / p).is_file())
         results.append(f'<div class="result"><h3>{esc(title)} <span class="scope">{esc(scope)}</span></h3>'
                        f'<p>{esc(sentence)}</p><p class="decls">{links}</p></div>')
+    return ''.join(results)
+
+
+def home_body(site) -> str:
+    st = ''.join(f'<a class="stat" href="{esc(h)}"><span class="n">{n}</span><span class="what">{esc(w)}</span></a>'
+                 for n, w, h in stats(site))
     why_mojo = readme_section(site, 'Why Mojo')
     why_ver = readme_section(site, 'Why verification')
     import site_coverage
-    cov = site_coverage.summary(site)
+    import site_progress
+    import site_roadmap
+    ks = site_progress.kernels(site)
+    pc = site_progress.counts(ks)
+    rm_total = sum(len(a['cards']) for a in site.areas)
+    rm_done = sum(1 for a in site.areas for c in a['cards'] if c.get('next') == 'top level')
     return f'''
 <section class="hero">
 <h1>MojoProof</h1>
 <p class="tagline">Machine-checked proofs for compiled Mojo GPU kernels, in Lean.</p>
 <p class="byline">Robert Joseph George · Caltech</p>
 <p class="buttons"><a class="button primary" href="{site.repo}">Code on GitHub</a>
+<a class="button" href="progress.html">Progress</a>
 <a class="button" href="roadmap/index.html">Roadmap</a>
 <a class="button" href="guide/index.html">How to contribute</a></p>
 </section>
@@ -266,40 +232,40 @@ need to change, and every theorem says how far it reaches: every program, a fami
 </div>
 
 <h2 id="what-is-proved">What is proved today</h2>
-<div class="results">{''.join(results)}</div>
+<div class="results">{results_html(site)}</div>
 <p class="note">Each result links to its Lean declaration. Every statement, with all its premises, is in
 <a href="docs/proved.html">What is proved</a>, and what the proofs trust is in the
 <a href="docs/trust.html">trusted base</a>.</p>
 
 <h2 id="how-much-is-proved">How much is proved</h2>
-<p>Modular's open-source code launches {cov["n"]} GPU kernel functions. {cov["proved"]} of them have a proved
-specialization (a kernel theorem about one compiled program of the function, from the source at the revision its card
-names), {cov["roadmap"]} more are on the roadmap, and {cov["none"]} are not started, so most of the work is ahead: the
-tensor-core matmuls, attention, normalization, collectives and quantization.
-<a href="roadmap/kernels/coverage.html">The coverage page</a> lists every kernel with its status.</p>
+<p>Modular's open-source code launches {len(ks)} GPU kernel functions by name. {site_progress.summary_sentence(pc)}
+Most of the rest stop at something general, one piece of work for many kernels at once. <a href="progress.html">Progress</a> shows every kernel and what stops it.</p>
 <figure class="map">
-{site_coverage.coverage_svg(site, "", "fig2")}
-<figcaption><span class="fig">Figure 2.</span> Modular's GPU kernels, one square per kernel function, grouped by area.
-Filled squares have a proved specialization (the darkest, L4, also an IEEE error bound or exact bits), outlined ones are on
-the roadmap, and grey ones are not started. Hover a square for its function and file, and click it to open its card
-or its source.</figcaption>
+{site_progress.bar_svg(ks, "fig2")}
+{site_progress.legend()}
+<figcaption><span class="fig">Figure 2.</span> These functions by the furthest stage any compiled
+form of each one reaches. <a href="progress.html#whats-left">What's left</a> breaks the rest down by what stops
+them.</figcaption>
 </figure>
 <figure class="map">
 {site_coverage.progress_svg(site, "fig3")}
-<figcaption><span class="fig">Figure 3.</span> Progress over time: (a) Modular's kernels with a proved specialization, by
+<figcaption><span class="fig">Figure 3.</span> Progress over time: (a) Modular's kernels with a kernel theorem, by
 day; (b) the <code>theorem</code> and <code>lemma</code> declarations in the source at the last commit of each day, in
-the library and in the kernel and test programs (the theorems that commands generate are not counted). The
-last day is the tree this site was built from. Hover a point for its numbers.</figcaption>
+the library and in the kernel and test programs (the theorems that commands generate are not counted). Hover a
+point for its numbers. Each day is counted by the rules of its own tables, and they got stricter on Nov 29: since
+then a theorem counts only with a witness the Lean kernel checked at a run that passes the address check, so the
+step from 4 to 3 that day is not a lost proof.</figcaption>
 </figure>
 
 <h2 id="roadmap">The roadmap</h2>
+<p>The roadmap has a card for each thing MojoProof sets out to prove. {rm_done} of its {rm_total} cards are done
+today. <a href="roadmap/index.html">The roadmap page</a> draws all of them as a dependency graph, green when done
+and red when not, for any day since it started.</p>
 <figure class="map">
-{roadmap_svg(site)}
-<figcaption><span class="fig">Figure 4.</span> The roadmap, one square per card, grouped by area and coloured by
-its level, from L0, a written card, to L4; the <a href="roadmap/index.html">roadmap page</a> says what each
-level needs, for a kernel and for a construct. A dot marks a card that already has evidence for a level above its own, for example a kernel theorem
-waiting for its recorded GPU run. Levels are computed from the code when the site is built. Hover a square for
-its title and click it to open the card.</figcaption>
+{site_roadmap.history_svg(site, "fig4")}
+<figcaption><span class="fig">Figure 4.</span> Done (green) and not done (red) roadmap cards at the end of each
+day (UTC); the number is the done count. A card is done at the top of its ladder: an IEEE bound or exact bits for a
+kernel, use by a proved kernel for a construct.</figcaption>
 </figure>
 
 <h2 id="get-involved">Get involved</h2>
@@ -343,8 +309,8 @@ svg.fig { width: 100%; height: auto; display: block; font-family: system-ui, -ap
 .pipeline .pulse { fill: var(--mojo); }
 @media (prefers-reduced-motion: reduce) { .pipeline .pulse { display: none; } }
 .abstract { font-size: 1.12rem; }
-.stats { display: flex; flex-wrap: wrap; gap: .8rem; margin: 1.6rem 0; }
-.stat { flex: 1 1 8.5rem; min-width: 8.5rem; display: flex; flex-direction: column; padding: .8rem 1rem; border: 1px solid var(--rule); border-radius: 8px; text-decoration: none; color: var(--fg); transition: border-color .15s; }
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: .8rem; margin: 1.6rem 0; }
+.stat { min-width: 0; display: flex; flex-direction: column; padding: .8rem 1rem; border: 1px solid var(--rule); border-radius: 8px; text-decoration: none; color: var(--fg); transition: border-color .15s; }
 .stat:hover { border-color: var(--link); }
 .stat .n { font-size: 1.9rem; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .stat .what { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: .85rem; color: var(--muted); line-height: 1.35; margin-top: .2rem; }
@@ -355,18 +321,9 @@ svg.fig { width: 100%; height: auto; display: block; font-family: system-ui, -ap
 .result p { margin: .45rem 0; }
 .scope { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--lean, #2a78d6); border: 1px solid var(--lean, #2a78d6); border-radius: 999px; padding: .05rem .5rem; margin-left: .35rem; vertical-align: .15em; white-space: nowrap; }
 .decls { font-size: .9rem; }
-.roadmap-map .band-label text { font-size: 13.5px; fill: var(--fg); }
-.roadmap-map .band-label:hover text { fill: var(--link); }
-.roadmap-map .legend { font-size: 12.5px; fill: var(--muted); }
-.roadmap-map .card-sq rect { stroke: var(--bg); stroke-width: 1.5; transition: stroke .1s; }
-.roadmap-map .card-sq:hover rect { stroke: var(--fg); stroke-width: 2; }
-.roadmap-map .above { fill: var(--bg); }
-.lv0 { fill: var(--lv0); } .lv1 { fill: var(--lv1); } .lv2 { fill: var(--lv2); } .lv3 { fill: var(--lv3); } .lv4 { fill: var(--lv4); }
-:root { --mojo: #eb6834; --mojo-fill: #fdf0ea; --lean: #2a78d6; --lean-fill: #edf4fc; --good: #0ca30c;
-  --lv0: #86b6ef; --lv1: #5598e7; --lv2: #2a78d6; --lv3: #1c5cab; --lv4: #104281; }
+:root { --mojo: #eb6834; --mojo-fill: #fdf0ea; --lean: #2a78d6; --lean-fill: #edf4fc; --good: #0ca30c; }
 @media (prefers-color-scheme: dark) {
-  :root { --mojo: #d95926; --mojo-fill: #2a1d17; --lean: #3987e5; --lean-fill: #17222f; --good: #0ca30c;
-    --lv0: #184f95; --lv1: #256abf; --lv2: #3987e5; --lv3: #6da7ec; --lv4: #9ec5f4; }
+  :root { --mojo: #d95926; --mojo-fill: #2a1d17; --lean: #3987e5; --lean-fill: #17222f; --good: #0ca30c; }
 }
 @media (max-width: 40rem) {
   section.hero h1 { font-size: 2.1rem; }

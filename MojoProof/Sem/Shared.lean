@@ -84,7 +84,7 @@ loads and store).
 namespace MojoProof.Sem
 
 open LLVM Relation
-open GPUProof
+open MojoProof.Core
 
 /-- The block of threads whose shared memory block `b` of `m` is: `β` when the block's owner is
 `.cta β` (the blocks `shared` makes), `none` for every other block and for a number with no
@@ -115,7 +115,7 @@ theorem racy_shared {L : Launch} {tr : List Event} {B : Nat} {ofSh : Nat → Opt
           wr x.2 x.1.ptr.block i = some (x.1.who.thread % B) ∨
             (x.1.write = false ∧ wr x.2 x.1.ptr.block i = none))
     (hG : ∀ x ∈ (phases tr).1, ofSh x.1.ptr.block = none → Owned G id x.1) :
-    GPUProof.racy sig (tr.map (Event.toCore L)).reverse = false := by
+    MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = false := by
   refine racy_eq_false_of_writers (own := fun _ => id)
     (W := fun p b i => match ofSh b with
       | some β => (wr p b i).map (β * B + ·)
@@ -179,7 +179,7 @@ theorem racy_cells {L : Launch} {tr : List Event}
           x.1.ptr.off + x.1.len ≤ ((cell (x.1.who.thread % B) * w + w : Nat) : Int)) ∧
         (x.2 ≠ 0 → x.1.write = false))
     (hG : ∀ x ∈ (phases tr).1, ofSh x.1.ptr.block = none → Owned G id x.1) :
-    GPUProof.racy sig (tr.map (Event.toCore L)).reverse = false :=
+    MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = false :=
   racy_shared hU hs (B := B) (ofSh := ofSh) (G := G)
     (wr := fun p _ i => if p = 0 then (List.range B).find? (cell · == i.toNat / w) else none)
     (fun x hx β e => by
@@ -223,7 +223,7 @@ theorem racy_halving {L : Launch} {tr : List Event}
         x.1.ptr.off + x.1.len ≤ ((c * w + w : Nat) : Int) ∧
         (c = x.1.who.thread % B ∧ c < s x.2 ∨ x.1.write = false ∧ s x.2 ≤ c))
     (hG : ∀ x ∈ (phases tr).1, ofSh x.1.ptr.block = none → Owned G id x.1) :
-    GPUProof.racy sig (tr.map (Event.toCore L)).reverse = false :=
+    MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = false :=
   racy_shared hU hs (B := B) (ofSh := ofSh) (G := G)
     (wr := fun p _ i => if i.toNat / w < s p then some (i.toNat / w) else none)
     (fun x hx β e => by
@@ -304,9 +304,9 @@ theorem racy_dropBlocks {L : Launch} {A : Nat → Bool} {tr : List Event}
     (hA : ∀ x ∈ (phases tr).1, ∀ y ∈ (phases tr).1, A x.1.ptr.block = true →
       x.1.ptr.block = y.1.ptr.block → x.1.atomic.any RmwOp.commutes = true ∧
         x.1.atomic = y.1.atomic ∧ x.1.ptr = y.1.ptr ∧ x.1.len = y.1.len)
-    (h : GPUProof.racy sig ((dropBlocks A tr).map (Event.toCore L)).reverse = false) :
-    GPUProof.racy sig (tr.map (Event.toCore L)).reverse = false := by
-  cases hr : GPUProof.racy sig (tr.map (Event.toCore L)).reverse with
+    (h : MojoProof.Core.racy sig ((dropBlocks A tr).map (Event.toCore L)).reverse = false) :
+    MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = false := by
+  cases hr : MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse with
   | false => rfl
   | true =>
     obtain ⟨x, hx, y, hy, hc⟩ := (racy_iff hU hs).1 hr
@@ -323,7 +323,7 @@ theorem racy_dropBlocks {L : Launch} {A : Nat → Bool} {tr : List Event}
       simp at hcf
     | false =>
       have ey : A y.1.ptr.block = false := hb ▸ ex
-      have hd : GPUProof.racy sig ((dropBlocks A tr).map (Event.toCore L)).reverse = true :=
+      have hd : MojoProof.Core.racy sig ((dropBlocks A tr).map (Event.toCore L)).reverse = true :=
         (racy_iff (fun a ha => hU a (mem_dropBlocks ha)) hs.dropBlocks).2 ⟨x, by
         rw [phases_dropBlocks]
         simpa [ex] using hx, y, by
@@ -529,8 +529,8 @@ with `Grid.Done.bad_iff`, `kept_of_split` and `Trace.Shaped.writes` (`Grid.start
 theorem Grid.start_sound_of_racy (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c))
     (hm : m.BytesIn m.Known) {β : Type} {obs : Mem → Option β} {R : β → Prop}
     (hB : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
-    {k : Nat} {z : Grid} (run : Path (Grid.Step L c) k g₀ z) (hz : GPUProof.Done sig (z, L, c))
-    (hr : GPUProof.racy sig (z.mem.trace.map (Event.toCore L)).reverse = false)
+    {k : Nat} {z : Grid} (run : Path (Grid.Step L c) k g₀ z) (hz : MojoProof.Core.Done sig (z, L, c))
+    (hr : MojoProof.Core.racy sig (z.mem.trace.map (Event.toCore L)).reverse = false)
     (hI : ∀ a e, Event.access a ∈ z.mem.trace → Event.access e ∈ z.mem.trace →
       a.invariant = true → e.write = true → a.ptr.block ≠ e.ptr.block)
     {y : β} (hy : obs z.mem = some y) (hR : R y) : Grid.Sound L c g₀ obs R :=
@@ -567,7 +567,7 @@ block `Grid.start_reach_cta` gives. gevm_kernel's cell map is `tpose 32` on ever
 theorem Grid.sound_cells (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c))
     (hm : m.BytesIn m.Known) {β : Type} {obs : Mem → Option β} {R : β → Prop}
     (hB : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
-    {k : Nat} {z : Grid} (run : Path (Grid.Step L c) k g₀ z) (hz : GPUProof.Done sig (z, L, c))
+    {k : Nat} {z : Grid} (run : Path (Grid.Step L c) k g₀ z) (hz : MojoProof.Core.Done sig (z, L, c))
     {w : Nat} {cell : Nat → Nat} (hv : 0 < volume L.block)
     (hc : ∀ i < volume L.block, ∀ j < volume L.block, cell i = cell j → i = j)
     {G : Nat → Option (Tiling Nat)}
@@ -612,7 +612,7 @@ and whose observation is `y` with `R y`, makes the start's grid sound (`Grid.Sou
 theorem Grid.sound_rounds (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c))
     (hm : m.BytesIn m.Known) {β : Type} {obs : Mem → Option β} {R : β → Prop}
     (hB : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
-    {k : Nat} {z : Grid} (run : Path (Grid.Step L c) k g₀ z) (hz : GPUProof.Done sig (z, L, c))
+    {k : Nat} {z : Grid} (run : Path (Grid.Step L c) k g₀ z) (hz : MojoProof.Core.Done sig (z, L, c))
     {w : Nat} {cell : Nat → Nat} (hv : 0 < volume L.block)
     (hc : ∀ i < volume L.block, ∀ j < volume L.block, cell i = cell j → i = j)
     {G : Nat → Option (Tiling Nat)} {Es : List (List Event)}
@@ -644,7 +644,7 @@ block `Grid.start_reach_cta` gives. With `A` selecting no block it is the halvin
 theorem Grid.sound_halving (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c))
     (hm : m.BytesIn m.Known) {β : Type} {obs : Mem → Option β} {R : β → Prop}
     (hB : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
-    {k : Nat} {z : Grid} (run : Path (Grid.Step L c) k g₀ z) (hz : GPUProof.Done sig (z, L, c))
+    {k : Nat} {z : Grid} (run : Path (Grid.Step L c) k g₀ z) (hz : MojoProof.Core.Done sig (z, L, c))
     {w : Nat} {s : Nat → Nat} {A : Nat → Bool} {G : Nat → Option (Tiling Nat)}
     (hA : ∀ x ∈ (phases z.mem.trace).1, ∀ y ∈ (phases z.mem.trace).1, A x.1.ptr.block = true →
       x.1.ptr.block = y.1.ptr.block → x.1.atomic.isSome = true ∧ x.1.atomic = y.1.atomic ∧

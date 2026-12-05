@@ -49,10 +49,16 @@ Sources at 483e1348 and the number of files kept from each (all in 483e1348/):
     max/kernels/test/gpu/memory/test_ldmatrix_fp8.mojo                         1
     max/kernels/test/gpu/nn/attention/test_mha_sm100_crossp_last_block.mojo    1
     max/kernels/test/gpu/nn/test_argsort.mojo                                  2
-    max/kernels/test/gpu/nn/test_conv_gpu.mojo                                 13
+    max/kernels/test/gpu/nn/test_conv2d_im2col_graph_capture.mojo              1
+    max/kernels/test/gpu/nn/test_conv2d_sm100_column.mojo                      1
+    max/kernels/test/gpu/nn/test_conv_gpu.mojo                                 14
     max/kernels/test/gpu/nn/test_conv_grouped.mojo                             1
+    max/kernels/test/gpu/nn/test_cumsum_gpu.mojo                               2
+    max/kernels/test/gpu/nn/test_indexer_candidates.mojo                       1
     max/kernels/test/gpu/nn/test_mha_fallback_pdl_wait.mojo                    3
     max/kernels/test/gpu/nn/test_mha_splitk_reduce.mojo                        1
+    max/kernels/test/gpu/nn/test_mla_prefill_plan_chunk_overflow.mojo          1
+    max/kernels/test/gpu/nn/test_repeat_interleave_gpu.mojo                    1
     max/kernels/test/gpu/quantization/test_multistage_gemm_q.mojo              2
     max/kernels/test/gpu/quantization/test_repack_q4_0.mojo                    1
 

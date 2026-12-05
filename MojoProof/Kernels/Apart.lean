@@ -1,3 +1,4 @@
+import MojoProof.Core.RaceKey
 import MojoProof.Kernels.Safe
 import MojoProof.Sym.Exec
 import MojoProof.Sym.LaneFrame
@@ -61,7 +62,7 @@ blocks' fields for these properties.
   with no block from `n` on it gives `Kernel.Apart`. Two blocks are not apart only when
   their ranges of one kind share a byte (`Block.range`: own, generic, and a window's or a
   generic address's; `Block.range_of_apart`) or they are of one window space with two bases; so
-  each kind's ranges, sorted by start (`GPUProof.keySort`), are compared each with the next ones
+  each kind's ranges, sorted by start (`MojoProof.Core.keySort`), are compared each with the next ones
   that start before its end (`sweepAll`, `sweepAll_sound`, `sweepAll_complete`), the blocks of
   each pair so found by `Block.apart` both ways (`Block.pairOk`), and each window space's blocks
   with its first block. With `n` blocks the sort makes about `n·log n` comparisons of numbers;
@@ -101,8 +102,11 @@ blocks' fields for these properties.
   complete run at that choice and oracle is observed with blocks that are `Kernel.Apart`
   (`Sym.Kernel.sound_eval`), and one exists. Every block a run makes is in its final memory, dead
   ones included (no step removes a block or changes its addresses), so the test of all blocks of
-  that memory covers every two blocks that are ever live at once. `Kernel.apartWhy` is the
-  admission's first failure as text.
+  that memory covers every two blocks that are ever live at once. The admission's race test is
+  `MojoProof.Core.racyByKey`, which compares only the accesses whose ranges of byte numbers
+  (`MojoProof.Core.Sig.key`) meet and equals `MojoProof.Core.racy` on every trace (`MojoProof.Core.racyByKey_eq`,
+  which `Kernel.sound_apart` rewrites by). `Kernel.apartWhy` is the admission's first failure as
+  text.
 
 Not proved here: that some choice passes the test at every launch, nor the test for a kernel
 with an `alloca` or a loop (the spec-free mode has neither), nor that `Kernel.unpair` is
@@ -252,18 +256,6 @@ theorem Kernel.Apart.not_of_apart {w : Nat → Nat} {bs : Nat → Option Block} 
     (h : a.apart b = false) : ¬ Kernel.Apart w bs :=
   fun hA => by simp [hA.2 i j a b hij hi hj] at h
 
-/-- Two different elements of a list come in one order or the other (a sublist `[x, y]` or
-`[y, x]`), for every list. -/
-theorem sublist_pair {α : Type} {x y : α} (hxy : x ≠ y) :
-    ∀ {l : List α}, x ∈ l → y ∈ l → List.Sublist [x, y] l ∨ List.Sublist [y, x] l
-  | [], hx, _ => by simp at hx
-  | z :: zs, hx, hy => by
-    rcases List.mem_cons.1 hx with rfl | hx' <;> rcases List.mem_cons.1 hy with rfl | hy'
-    · exact absurd rfl hxy
-    · exact .inl (List.cons_sublist_cons.2 (List.singleton_sublist.2 hy'))
-    · exact .inr (List.cons_sublist_cons.2 (List.singleton_sublist.2 hx'))
-    · exact (sublist_pair hxy hx' hy').imp (·.cons z) (·.cons z)
-
 section sweep
 
 variable {α : Type} (r : α → Nat × Nat)
@@ -289,7 +281,7 @@ theorem sweepAll_sound (t : α → α → Bool) :
     · exact sweepAll_sound t h.2 ht.2 x y hs hr
     · obtain ⟨rfl, rfl⟩ := List.cons_eq_cons.1 hq
       have hy' := List.singleton_sublist.1 hy
-      refine ht.1 y ((GPUProof.mem_takeWhile_key (fun e => (r e).1) ?_ h.2).2 hy')
+      refine ht.1 y ((MojoProof.Core.mem_takeWhile_key (fun e => (r e).1) ?_ h.2).2 hy')
       have := h.1 y hy'
       simp only [rangesApart, Bool.or_eq_false_iff, beq_eq_false_iff_ne, decide_eq_false_iff_not]
         at hr
@@ -377,7 +369,7 @@ def Block.pairOk (x y : Nat × Block) : Bool := x.1 == y.1 || (x.2.apart y.2 && 
 /-- **The address check, by sorting**, of the blocks of `bs` numbered below `n`, for pointer widths
 `w`: each block fits (`Block.fits`); in each window space, each block and the space's first block
 pass `Block.pairOk`; and for each kind of range (`Block.range`), the blocks' ranges of that kind,
-each with its block, sorted by start (`GPUProof.keySort`), each range and the next ones that start
+each with its block, sorted by start (`MojoProof.Core.keySort`), each range and the next ones that start
 before its end (`sweepAll`) pass the test of their blocks (`Block.pairOk`). It is `Apart`'s test
 on the blocks numbered below `n` (`Kernel.apartBelow_iff`). -/
 def Kernel.apartBelow (w : Nat → Nat) (n : Nat) (bs : Nat → Option Block) : Bool :=
@@ -388,7 +380,7 @@ def Kernel.apartBelow (w : Nat → Nat) (n : Nat) (bs : Nat → Option Block) : 
       | some f => B.all fun x => x.2.space != s || Block.pairOk x f) &&
     [0, 1, 2].all fun k =>
       sweepAll (fun e : (Nat × Nat) × (Nat × Block) => e.1) (fun e e' => Block.pairOk e.2 e'.2)
-        (GPUProof.keySort (fun e => e.1.1) (B.map fun x => (x.2.range k, x)))
+        (MojoProof.Core.keySort (fun e => e.1.1) (B.map fun x => (x.2.range k, x)))
 
 /-- **The address check by sorting is `Apart`'s test of every two blocks below `n`**: each fits,
 and every two at different numbers are apart, for every widths, bound and blocks. -/
@@ -397,11 +389,11 @@ theorem Kernel.apartBelow_iff {w : Nat → Nat} {n : Nat} {bs : Nat → Option B
       (∀ i a, i < n → bs i = some a → a.fits w = true) ∧
         ∀ i j a b, i < n → j < n → i ≠ j → bs i = some a → bs j = some b → a.apart b = true := by
   have hE : ∀ {k : Nat} {p : Nat × Nat} {i : Nat} {a : Block}, (p, (i, a)) ∈
-      GPUProof.keySort (fun e : (Nat × Nat) × (Nat × Block) => e.1.1)
+      MojoProof.Core.keySort (fun e : (Nat × Nat) × (Nat × Block) => e.1.1)
         ((Kernel.blocksBelow n bs).map fun x => (x.2.range k, x)) ↔
         p = a.range k ∧ i < n ∧ bs i = some a := by
     intro k p i a
-    simp only [GPUProof.mem_keySort, List.mem_map, Prod.mk.injEq]
+    simp only [MojoProof.Core.mem_keySort, List.mem_map, Prod.mk.injEq]
     constructor
     · rintro ⟨⟨i', a'⟩, hx, rfl, rfl, rfl⟩
       exact ⟨rfl, Kernel.mem_blocksBelow.1 hx⟩
@@ -423,15 +415,15 @@ theorem Kernel.apartBelow_iff {w : Nat → Nat} {n : Nat} {bs : Nat → Option B
         have hx := (hE (k := k)).2 ⟨rfl, hi, ha⟩
         have hy := (hE (k := k)).2 ⟨rfl, hj, hb⟩
         have hne : (a.range k, (i, a)) ≠ (b.range k, (j, b)) := fun h => hij (congrArg (·.2.1) h)
-        rcases sublist_pair hne hx hy with h | h
+        rcases MojoProof.Core.sublist_pair hne hx hy with h | h
         · have := hpair _ _ hij
             (sweepAll_sound (fun e : (Nat × Nat) × (Nat × Block) => e.1) _
-              (GPUProof.pairwise_keySort _ _) hs _ _ h hr)
+              (MojoProof.Core.pairwise_keySort _ _) hs _ _ h hr)
           simp [this.1] at hab
         · rw [rangesApart_comm] at hr
           have := hpair _ _ (Ne.symm hij)
             (sweepAll_sound (fun e : (Nat × Nat) × (Nat × Block) => e.1) _
-              (GPUProof.pairwise_keySort _ _) hs _ _ h hr)
+              (MojoProof.Core.pairwise_keySort _ _) hs _ _ h hr)
           simp [this.2] at hab
       · have hs3 : a.space ∈ [3, 4, 5] := by
           simp only [windowSpace, Bool.or_eq_true, beq_iff_eq] at hws
@@ -743,18 +735,21 @@ open MojoProof.LLVM
 (`Program.sharedGlobals`), no summary of `paths` has an `alloca`'s effect (`Sym.noAlloca`), the
 start at choice `ch` and oracle `ω` succeeds with grid `g` and contexts `c`, every thread has a
 path that `Ret.check contract` accepts (`Sym.Kernel.check contract`), the trace of the memory the
-threads leave in turn (`Sym.Kernel.mems contract`) has no data race and keeps the promise of
-`!invariant.load`, and that memory's blocks below the start memory's `next` pass `apartBelow` at
-the program's pointer widths (`Kernel.Apart`'s checks); false when the start faults. -/
+threads leave in turn (`Sym.Kernel.mems contract`) has no data race (`MojoProof.Core.racy`, decided by
+access and range of keys: `MojoProof.Core.racyByKey`, equal to it on every trace,
+`MojoProof.Core.racyByKey_eq`) and keeps the promise of `!invariant.load`, and that memory's blocks
+below the start memory's `next` pass `apartBelow` at the program's pointer widths
+(`Kernel.Apart`'s checks); false when the start faults. -/
 def Kernel.admitsApart (contract : Bool) (prog : Program) (fn : Func) (L : Launch)
     (args : List Val) (m : Mem)
     (paths : List (List (Nat × List MojoProof.Sym.Cond × MojoProof.Sym.Summary)))
     (ch : Nat → Nat) (ω : Nat → Nat → Nat) : Bool :=
   prog.sharedGlobals && MojoProof.Sym.noAlloca paths && match Grid.start prog fn L args m ch ω with
   | .ok (g, c) => MojoProof.Sym.Kernel.check contract g c paths &&
-      !GPUProof.racy sig ((MojoProof.Sym.Kernel.mems contract g c paths g.threads.size).trace.map
-        (Event.toCore L)).reverse &&
-      GPUProof.kept sig ((MojoProof.Sym.Kernel.mems contract g c paths g.threads.size).trace.map
+      !MojoProof.Core.racyByKey sig
+        ((MojoProof.Sym.Kernel.mems contract g c paths g.threads.size).trace.map
+          (Event.toCore L)).reverse &&
+      MojoProof.Core.kept sig ((MojoProof.Sym.Kernel.mems contract g c paths g.threads.size).trace.map
         (Event.toCore L)).reverse &&
       Kernel.apartBelow (fun a => (prog.layout.ptr a).1) g.mem.next
         (MojoProof.Sym.Kernel.mems contract g c paths g.threads.size).blocks
@@ -788,6 +783,7 @@ theorem Kernel.sound_apart {contract : Bool} {prog : Program} {fn : Func}
   · rename_i g c hs
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at ha
     obtain ⟨⟨⟨hk, hr⟩, hp⟩, hA⟩ := ha
+    rw [MojoProof.Core.racyByKey_eq] at hr
     have hfree :=
       MojoProof.Sym.Grid.start_free hs (MojoProof.LLVM.Program.sharedGlobals_spec hg) hf
     exact MojoProof.Sym.Kernel.sound_eval hc hm hs (fun _ _ h => congrArg some h) hk

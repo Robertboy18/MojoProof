@@ -149,8 +149,8 @@ theorem start4 :
 /-- **`Grid.run_ub` on the short buffer**: the evaluator's run of `mem4`'s start grid ends in
 undefined behavior, so the start grid reaches a grid with a faulting step or a deadlock. -/
 theorem short_reach : ∃ g', Relation.ReflTransGen (Grid.Step L23 run4.2) run4.1 g' ∧
-    (GPUProof.Faults sig (g', L23, run4.2) ∨
-      ¬ GPUProof.Done sig (g', L23, run4.2) ∧ ∀ g'', ¬ Grid.Step L23 run4.2 g' g'') := by
+    (MojoProof.Core.Faults sig (g', L23, run4.2) ∨
+      ¬ MojoProof.Core.Done sig (g', L23, run4.2) ∧ ∀ g'', ¬ Grid.Step L23 run4.2 g' g'') := by
   have h : (match run4.1.run L23 run4.2 100 3 with
       | .error (.ub _) => true
       | _ => false) = true := by

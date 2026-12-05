@@ -177,7 +177,7 @@ of `4 n` bytes that fit, and `x`, `g` and `b` holding `X`, `G` and `Bt` (row-maj
 `run_fromB`, `runB` and `entry_edgeB` at 128.
 
 `lnStores_eq` gives `lnStores B n tid` as the floats `B j + tid < n`, in order
-(MojoProofTest/GPUProof/ViewStride.lean). With `ln_guard_stores`, these are thread `tid`'s
+(MojoProofTest/Core/ViewStride.lean). With `ln_guard_stores`, these are thread `tid`'s
 guarded tile when `n ≤ tid + B X`. The run thus writes exactly the bytes of the view's tile, in
 that order, and nothing else. `lnStores_nodup`: at every block size `B ≥ 1` no float repeats (at
 `B = 0` one does, the `example` after it), so `LnOut.read` applies to the run's floats.

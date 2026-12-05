@@ -132,7 +132,7 @@ def generate(facts, out):
             if i not in ours:
                 ext.setdefault(p, set()).add(i)
     w("## Modules\n")
-    w("Every module of `GPUProof/`, `MojoProof/` and `MojoProofTest/` with its direct imports; external")
+    w("Every module of `MojoProof/` and `MojoProofTest/` with its direct imports; external")
     w("imports are grouped by package. Every module also imports `Init`, Lean's prelude, which is not")
     w("listed.\n")
     w("| Module | Lines | Imports of ours | External imports |")
@@ -149,7 +149,7 @@ def generate(facts, out):
         w(f"| {m['name']} | {lines} | {mine} | {other} |")
     w("")
     dot = ["digraph modules {", "  rankdir=LR;", '  node [shape=box, fontname="Helvetica"];']
-    for lib in ("GPUProof", "MojoProof", "MojoProofTest"):
+    for lib in ("MojoProof", "MojoProofTest"):
         dot.append(f"  subgraph {q('cluster_' + lib)} {{ label={q(lib)};")
         for m in mods:
             if m["name"].split(".")[0] == lib:
@@ -172,7 +172,7 @@ def generate(facts, out):
     w("The claims are the theorems among the audit targets (`scripts/targets.txt`). Each claim is")
     w("walked by `closure` (scripts/Audit.lean): the constants its statement and proof mention,")
     w("then those of every declaration of ours they reach (type and body), stopping at the first")
-    w("external constant. Ours: the declarations of `GPUProof/` and `MojoProof/` reached,")
+    w("external constant. Ours: the declarations of `MojoProof/` reached,")
     w("auto-generated ones (matchers, equation lemmas, constructors, projections) not listed.")
     w("External: the external constants reached, by package. Axioms: every axiom reached through the")
     w("whole environment. TRUST: the ids of docs/TRUST.md whose anchor in `scripts/trust.tsv` the walk")

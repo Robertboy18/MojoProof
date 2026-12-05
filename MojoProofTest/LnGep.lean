@@ -1,4 +1,4 @@
-import MojoProofTest.GPUProof.ViewWords
+import MojoProofTest.Core.ViewWords
 
 /-!
 # Layer norm's `getelementptr` on a row of `n` floats, inside and past the row
@@ -6,7 +6,7 @@ import MojoProofTest.GPUProof.ViewWords
 Layer norm (tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs128_847b1b53.nvptx.ll, the
 kernel of block size `B = 128`) computes at :699 the float index `B j + tid` of step `j` and at
 :700-703 four `getelementptr inbounds float` by it, before the guard `icmp slt` with `n` (:708)
-branches (:709) to the store (:722) or past it. `ln_gep` (MojoProofTest/GPUProof/ViewWords.lean)
+branches (:709) to the store (:722) or past it. `ln_gep` (MojoProofTest/Core/ViewWords.lean)
 gives the pointer at a buffer of `4 B X` bytes. On a row of `n` floats in a buffer of `4 n`
 bytes, the threads whose float `B j + tid` is past the row compute a `getelementptr` out of the
 buffer. What the semantics gives there (`gepPtr`, MojoProof/Sem/Eval.lean:243-313, the rule at
@@ -31,10 +31,10 @@ These are facts about words, not run theorems.
 
 namespace MojoProofTest.LnGep
 
-open _root_.GPUProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym
-open MojoProofTest.GPUProof.MixedRadix (asg)
-open MojoProofTest.GPUProof.ViewStride (lnView)
-open MojoProofTest.GPUProof.ViewWords (ln_offAt oneBuf oneBuf_in)
+open _root_.MojoProof.Core MojoProof.LLVM MojoProof.Sem MojoProof.Sym
+open MojoProofTest.Core.MixedRadix (asg)
+open MojoProofTest.Core.ViewStride (lnView)
+open MojoProofTest.Core.ViewWords (ln_offAt oneBuf oneBuf_in)
 
 /-- **A `getelementptr inbounds` past its block is poison.** For every layout `l`, memory `M`,
 flags `fl` with `inbounds`, element type `src`, block `c` of `M` (`M.blocks c = some blk`),

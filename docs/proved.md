@@ -48,6 +48,31 @@ witness at one valid launch whose run's blocks pass the address check
 (MojoProofTest/NaiveWalk.lean `naiveW.obs`: one block of 2 × 3 threads, `K = 4`, two `1 × 768`
 binary32 rows, at `Kernel.SepChoice`); `naive_sep` (MojoProofTest/NaiveWalkSep.lean) adds that
 check to the naive matmul's theorem `NaiveKernel.correct` at that launch.
+vector_addition (tests/corpus/vadd) is also proved safe from its footprint, with no admission
+decided: MojoProof/Kernels/VaddFoot.lean `vadd_safe_tree` gives `Kernel.Safe` for the observation
+of the blocks at every launch of its footprint's launch test `vaddF.launch` (one-dimensional,
+`Launch.valid` and the kernel's launch check), every arguments and memory of the footprint's
+caller's side `vaddF.Pre`, and every address choice and oracle. It is the library's
+`Kernel.Foot.safe_of_step` (MojoProof/Kernels/FootInv.lean: for every footprint, flag, program,
+kernel, launch, layout, arguments and memory of `F.Pre`, admission, indices injective at the
+written buffers, widths and list of paths that the entry check, the tree check and `noAlloca`
+accept, from the start and the kernel's per-thread step `Kernel.Foot.Step`; it is
+`Kernel.safe_of_tree`, MojoProof/Kernels/FootSafe.lean, at the invariant over the threads
+`Kernel.Foot.H_of_step`: the memory keeps the start's blocks at the threads still to run,
+`Kernel.Foot.Keeps`, and the trace has the footprint's accesses of the threads that have run,
+`Kernel.Foot.Accs`) at vector_addition's step `vadd_foot_step`. `vadd_safe_tree` is the library's
+`Kernel.safe_of_foot` (MojoProof/Kernels/FootStep.lean), proved for every footprint that
+`Kernel.footOf` accepts, every launch of its launch test and every arguments and memory of `F.Pre`,
+from the entry and tree checks, `noAlloca`, the kernel's own check (`Func.check`) and its globals'
+(each in shared memory, uninitialized or undef), that the launch's dynamic shared memory fits beside
+them (`sharedFits`, by `rfl` at a concrete launch), and one premise left to the caller: the guards of
+its paths (`PathGuard` at each thread's entry valuation, that each block's values are defined and
+its effects run). Its step `Kernel.Foot.step_of_foot` takes each effect's place from
+`Kernel.footOf`'s offsets (`Kernel.Foot.effAt_path` and `Kernel.Foot.Accs.of_foot`,
+MojoProof/Kernels/FootAt.lean) and the last block's run from the entry check. At vector_addition the
+guards, `vadd_guard`, are proved by hand for its two paths. It covers one kernel at every launch of
+that test: the theorem over every footprint is proved but for the guards, and `Kernel.footOf`
+accepts only kernels that index each buffer by the global thread index.
 MojoProofTest/NaiveWalk2.lean `naiveW2.obs` is the same witness with all six threads in bounds, on a
 `2 × 768` and a `3 × 768` matrix (`m = 2`, `n = 3`, `K = 4`), at the default heartbeat limit. Its
 tensors are built from the list of their cells: built by `Tensor.Rep.ofFn`, a tensor's buffer is one
@@ -55,20 +80,8 @@ tensors are built from the list of their cells: built by `Tensor.Rep.ofFn`, a te
 The sweep's sixteenth round ([proofs/safe.md](proofs/safe.md), roadmap/kernels/sweep.tsv) has 13,405
 rows. 13,188 are the kept files' rows (of 256 function names, 113 library paths and 272 definitions
 (path, function name, line)), each an attempt at checker revision `cd9e838899b24af1` (tree 451077e,
-not this tree's `3d13f52fde003b75`, which differs in docstrings, in the target check, which the
-attempt does not run, in the release of the aligned barrier and `mma` (the participants' decisions,
-then also at the cycles that contain the site, then at every round of cutting them, and refused in a
-cycle with several entries, then of the reachable blocks, then with the callers' call numbers), in
-the race check's pass, in a branch on `undef`, in the address check's decision (the blocks sorted by
-start, `Kernel.apartBelow`, its statement of every two blocks `Kernel.apartBelow_iff`), in
-`mojo_safe … at`'s `safe_at` (from its `apart`, the admission decided once), in
-scripts/SafeSweep.lean's witness theorems, in the generated theorem's text (the digest pin after its
-import, and the origin comment), and in `mojo_kernel`'s `mat` clause with no terms (it derives the
-paths and the chain) and that derivation's two refusals (a block with no exit among the exits given,
-a branch to a label no block has; no clause the attempt runs changes), and in the statement lookup
-in one place (`Func.stmtAt`) and the start at a relation of memories (`Sym.Grid.start_ok_at`), no
-definition computing another value; this tree's revision also digests the packages' module
-sources, which round 16's did not): 7,634 importer refusals, 5,554 automation
+not this tree's `622906670fc5690b`; [proofs/safe.md](proofs/safe.md)'s "Round 16 of the sweep"
+lists what differs between them): 7,634 importer refusals, 5,554 automation
 failures, 0 proved, 0 counterexamples. 13,153 of them are round 15's files, each with round 15's
 outcome and reason (228 now credited to `mha.mojo`'s `_bmm0_bs` or `_bmm1_bs`, whose `@__name`
 templates read more of their kernels' names than `mha` does); 35 are new (33 automation failures, 2
@@ -82,17 +95,41 @@ evaluates no walk and chooses no launch, arguments, memory or fuel, so none of t
 436 more have collective calls (432 with a loop), and every block passes the per-thread block
 checker (the segment checker at the calls): no theorem of the mode is automated for collective
 calls, so none of them is proved either. In 96 the loop-free mode applies (`coversEntry` holds); the
-witness step reads each one's launch from its test and checks the generated theorem at it (checker
-revision `3d13f52fde003b75`, witness reader `8b4e9d7030358440`): 1 is proved at its example's
+witness step tries to read each one's launch from its test and checks the generated theorem only
+where it reads one (checker
+revision `3001327741b45a74` at 35bab5b0, which differs from this tree's `622906670fc5690b` only
+in two docstrings, witness reader `1442d0121b95b907`, `--max-threads` 320): 1 is proved at its example's
 geometry and sizes with zero-filled memory (vector_addition of max/examples/gpu-functions, 2 blocks
 of 5 threads, three buffers of 10 zeros,
 `safe_vector_addition_vector_addition6A6A_793e5fe36a195e73`; the example fills its inputs with 1.25
-and 2.5, so the theorem is about neither those values nor every input), and the launch of the other
-95 is unresolved: in 89 every chain of calls from the test's entry to the launch has a may-edge (a
-call that need not run each time its caller runs), which gives no credit (in 87 of them a call in a
-`with DeviceContext() as ctx:` suite); gpu-intro's vector_addition, launched in the compiled suite
-of a `comptime if not has_accelerator()`, has its witness, 4 blocks of 256 threads, and is not
-checked: 1,024 threads are above the measured scale of 128; and 5 have no chain of calls from the
+and 2.5, so the theorem is about neither those values nor every input), where the test reaches its enqueue call
+(`ctx.enqueue_function` at vector_addition.mojo:51) with these arguments if the example's 11 pinned
+calls before it return normally (DeviceContext, three ctx.enqueue_create_buffer, two enqueue_fill,
+three TileTensor, ceildiv and Int32, witness.tsv's `# condition` line); the witness observes neither
+the kernel's submission nor its completion, and the enqueue call can raise after submitting it (its
+overload, device_context.mojo:2703 at modular 483e1348, is declared `raises` at :2726 and documents
+its raising at :2772; the CUDA context submits at
+MLRT/lib/Driver/DeviceContext/CUDA/CUDADeviceContext.cpp:1709 and in its synchronous mode then
+checks the stream at :1711, which can fail; witness.tsv's `# launch` line); of the other 95, one
+reaches its launch, which is not checked (gpu-intro's vector_addition, below), and the launch of
+94 is unresolved: in 89 every chain of calls from the test's entry to the launch has a
+may-edge (a call that need not run each time its caller runs), which gives no credit (the
+first stops of the 90 such rows at the earlier reader `f56364a55f86b713`: in 55 a written call of unknown completion, 29 of them of the pinned library the
+reader's tables do not hold, 22 a test's own checking helper and 4 a test's own function whose body
+holds an implicit call of unknown completion; in 33 an implicit call on a value of no pinned type,
+an `Int`'s operator (`__mul__`, `__add__`, `__sub__`) or a host buffer's store `buf[i] = x`
+(`__setitem__`); in 2 a call under a `for`; the reader since then also reads `HostBuffer`'s accessors, `Int`'s operators on `Int` operands
+and integer literals, `comptime` and `alias` literals and std.random's `seed` and `rand` (53 rows'
+first stops moved, none to a launch it reads), then the comparisons by precedence, the bindings
+and compile-time parameters of `Int` expressions, `for` targets over their range, the pinned
+`ceildiv`, an integer literal on an `Int`'s left and a pinned float cast's operators (28 more
+moved, one to its launch, below), then six fixes that moved no row's first stop);
+gpu-intro's vector_addition, launched in the compiled suite of a `comptime if not
+has_accelerator()`, now reaches its launch (`ctx.enqueue_function` at its :96) on a chain of
+calls with no may-edge, if the pinned calls at 21 call sites before it return normally (a site
+in a loop runs once each iteration), `Float64(i).__mul__` at :68 among them. Its launch has 1,024 threads (4 blocks of 256), above the measured scale of 320
+(`--max-threads`; the check at 640 threads needs more than 48 GB), so its theorem is written but
+not checked. The other 5 of the 94 have no chain of calls from the
 test's entry to a launch. The other 217 rows
 have no kept file: 24 not compiled, 193 that no test launches
 (round 15: 26 and 193; the tree's universe.tsv has 478 kernels at modular/modular@483e1348, the
@@ -322,14 +359,17 @@ every other operand: null, `poison`, another space's block, a kernel parameter's
 outcome of its own that the replay reports as an abort (`Replay.Found.abort`). An intrinsic
 declaration may be `cold`, and `noreturn` only on `llvm.trap`.
 
-- **The core** (`GPUProof/`), for every machine: a signature `Sig`, trace events, a race check
+- **The core** (`MojoProof/Core/`), for every machine: a signature `Sig`, trace events, a race check
   `racy`, one pass that gives each position the set of the positions that happen before it and
   checks each access against the earlier writes and, when it writes, the earlier others, which
-  decides `Racy` (`racy_iff`), happens-before `HB` decided by `hb` (`hb_iff`), `Ordered` decided by
-  `ordered` (`ordered_iff`), the runs and `Clean`; one test machine with `Clean` of a family of its
-  programs at every size (MojoProofTest/GPUProof/Clean.lean `own_clean`). Theorem 0
-  (`Sound.of_one_run`): for every machine with `OneRun`, one run from a good start to a done state
-  that is not bad makes the start sound; `Clean.of_lift`, for every machine and every observation of
+  decides `Racy` (`racy_iff`), and `racyByKey`, which the admission evaluates: the same pass
+  checking only the accesses whose ranges of byte numbers meet, sorted, equal to `racy`
+  (`racyByKey_eq`, MojoProof/Core/RaceKey.lean), happens-before `HB` decided by `hb` (`hb_iff`),
+  `Ordered` decided by `ordered` (`ordered_iff`), the runs and `Clean`; one test machine with
+  `Clean` of a family of its programs at every size (MojoProofTest/Core/Clean.lean
+  `own_clean`). Theorem 0 (`Sound.of_one_run`): for every machine with `OneRun`, one run from a
+  good start to a done state that is not bad makes the start sound; `Clean.of_lift`, for every
+  machine and every observation of
   the states: one run along a projection whose steps lift, to a done state outside a bad set that is
   persistent and confluent (up to an equivalence that keeps `Done` and the observation), makes the
   first state's image clean (`Clean`) and gives every done state reachable from it the observation
@@ -382,37 +422,37 @@ declaration may be `cold`, and `noreturn` only on `llvm.trap`.
   bound below it (`dotBound_le_dotGrade`) and the loop's own bound as its error (`dotGrade_ieee`:
   `MojoProof.Sem.dotLoopBound`, with `(1 + u) ^ n - 1` on the sum, `dotLoop_error_zero`). Two specs
   compose along a wiring of the second's inputs to the first's outputs and extra inputs
-  (`GPUProof.Wiring`): for every two graded rules, wiring and encodings of the first spec's words,
+  (`MojoProof.Core.Wiring`): for every two graded rules, wiring and encodings of the first spec's words,
   the extra inputs and the outputs, behaviors that meet each meet the composite at the grade
-  `Wiring.grade`, at the encodings built from those (`GPUProof.MeetsAt.comp`); for every two
+  `Wiring.grade`, at the encodings built from those (`MojoProof.Core.MeetsAt.comp`); for every two
   `exact` rules the same with the `exact` rule, given that the intermediate is representable
-  where the composite's rule makes a claim (`GPUProof.MeetsAt.comp_exact`, `Wiring.MidRep`;
-  without it the composition fails, `MojoProofTest.GPUProof.SpecComp.sumNeg_refused`). With the
+  where the composite's rule makes a claim (`MojoProof.Core.MeetsAt.comp_exact`, `Wiring.MidRep`;
+  without it the composition fails, `MojoProofTest.Core.SpecComp.sumNeg_refused`). With the
   intermediate's encoding chosen at each composite encoding as data of the behavior
   (`Wiring.behavMid`), behaviors that meet their parts at every encoding meet the composite at
-  every encoding (`GPUProof.Meets.comp`, `GPUProof.Meets.comp_exact`). An `exact` rule then a
+  every encoding (`MojoProof.Core.Meets.comp`, `MojoProof.Core.Meets.comp_exact`). An `exact` rule then a
   graded one compose at a graded rule that claims only where the first inputs decode exactly
   (`Wiring.gradeEx`), given the first outputs' representability there
-  (`GPUProof.MeetsAt.comp_exact_graded`, `GPUProof.Meets.comp_exact_graded`, `Wiring.FstRep`).
+  (`MojoProof.Core.MeetsAt.comp_exact_graded`, `MojoProof.Core.Meets.comp_exact_graded`, `Wiring.FstRep`).
   Without that representability the composition fails
-  (`MojoProofTest.GPUProof.SpecComp.sumNegG_refused`). Both use
-  `GPUProof.MeetsAt.comp_graded_of_dec` (a first stage whose outputs decode to the first spec's
+  (`MojoProofTest.Core.SpecComp.sumNegG_refused`). Both use
+  `MojoProof.Core.MeetsAt.comp_graded_of_dec` (a first stage whose outputs decode to the first spec's
   function where the first inputs decode exactly, then a graded rule), as does a `bitwise` rule then
-  a graded one (`GPUProof.MeetsAt.comp_bitwise_graded`). A `bitwise` rule and an `exact` one compose
-  in either order (`GPUProof.MeetsAt.comp_bitwise_exact`; `GPUProof.MeetsAt.comp_exact_bitwise`
+  a graded one (`MojoProof.Core.MeetsAt.comp_bitwise_graded`). A `bitwise` rule and an `exact` one compose
+  in either order (`MojoProof.Core.MeetsAt.comp_bitwise_exact`; `MojoProof.Core.MeetsAt.comp_exact_bitwise`
   given `Wiring.MidRep`, without which it fails, `negZ_refused`). Two `bitwise` rules compose at the
   composed word function `Wiring.bitW` when the second word function respects NaN payloads
-  (`GPUProof.MeetsAt.comp_bitwise`), and without that the composition is false (`nanIdSq_refused`,
+  (`MojoProof.Core.MeetsAt.comp_bitwise`), and without that the composition is false (`nanIdSq_refused`,
   `nanIdSq_noresp`). A graded rule then an `exact` one composes through a modulus of continuity of the
-  second spec's function (`GPUProof.Spec.Modulus`: within the first grades, the function moves
+  second spec's function (`MojoProof.Core.Spec.Modulus`: within the first grades, the function moves
   within the modulus's grade, stays in the domain and has output words), which turns its `exact`
-  rule into the graded rule `GPUProof.Spec.modGrade` (`GPUProof.MeetsAt.graded_of_exact`); the
+  rule into the graded rule `MojoProof.Core.Spec.modGrade` (`MojoProof.Core.MeetsAt.graded_of_exact`); the
   composite then meets `Wiring.grade` at the two grades, for every pair of specs, wiring and
-  encodings (`GPUProof.MeetsAt.comp_graded_exact`, GPUProof/Spec/CompGraded.lean), and for
+  encodings (`MojoProof.Core.MeetsAt.comp_graded_exact`, MojoProof/Core/Spec/CompGraded.lean), and for
   behaviors that meet the two specs at every encoding, at every composite encoding at which the
-  modulus is one (`GPUProof.Meets.comp_graded_exact`); an output encoding with no word of the
+  modulus is one (`MojoProof.Core.Meets.comp_graded_exact`); an output encoding with no word of the
   second function's value has no modulus, so the composite is not claimed there. Test
-  MojoProofTest/GPUProof/SpecCompGraded.lean, `Spec.matVec` then an exact sum: every premise but
+  MojoProofTest/Core/SpecCompGraded.lean, `Spec.matVec` then an exact sum: every premise but
   the two behaviors' `MeetsAt` is proved at every size, and every premise but their `Meets` at
   every composite input encoding (`mvSum_meetsAll`); at the behaviors `ruleK` and input words
   `1`, at every size with `n ≤ 127`, the composite has an output, the word `m n`
@@ -424,20 +464,20 @@ declaration may be `cold`, and `noreturn` only on `llvm.trap`.
   grades (`rawGrade`) is met by no words at `(1, 1)` (`wide_refused`). It needs no bound of an
   input's magnitude by an output's:
   that condition is what one NaN-keeping kernel needs to meet one graded rule
-  (`MojoProofTest.GPUProof.SpecComp.nan_needs_mag`, `forget_refused`). Instance: `D = A·x + e` from
+  (`MojoProofTest.Core.SpecComp.nan_needs_mag`, `forget_refused`). Instance: `D = A·x + e` from
   `Spec.matVec` and an addition with `e` as the extra input, both meets as hypotheses (`dax_meets`).
-  Concrete specs' outputs are finite by instance search (`GPUProof.Spec.matVec.fintypeOut` and the
-  like, `Wiring.spec.fintypeOut`). A spec written as `GPUProof.Spec.ofReal` or an `abbrev` of one
-  has finite outputs by instance search (`GPUProof.Spec.ofReal.fintypeOut`). The TorchLean importer
+  Concrete specs' outputs are finite by instance search (`MojoProof.Core.Spec.matVec.fintypeOut` and the
+  like, `Wiring.spec.fintypeOut`). A spec written as `MojoProof.Core.Spec.ofReal` or an `abbrev` of one
+  has finite outputs by instance search (`MojoProof.Core.Spec.ofReal.fintypeOut`). The TorchLean importer
   for the matrix-vector and vector-matrix products (`MojoProof.Import.torchLean`, a
-  `GPUProof.Importer`, docs/proofs/import.md), declared by the `import_spec` command
+  `MojoProof.Core.Importer`, docs/proofs/import.md), declared by the `import_spec` command
   (`MojoProof/Import/Command.lean`; an importer from its operations, its `eq` closed at each
   operation by a theorem of the file found by its type, the arguments' types compared at default
   transparency (a bridge at `Fin n` closes a goal at `Sp.Out n`, one at `Fin (0 + n)` does not;
   MojoProofTest/ImportDom.lean), refused with the open goal otherwise; tests
   in MojoProofTest/ImportSpec.lean at sizes 2 and 5): at every shape, TorchLean's `Tensor.contract …
   .matVec` and `Tensor.contract … .vecMat` at the reals, read through `toVecₗᵢ`, are
-  `GPUProof.Spec.matVec`'s and `GPUProof.Spec.vecMat`'s functions at the tensors read the same
+  `MojoProof.Core.Spec.matVec`'s and `MojoProof.Core.Spec.vecMat`'s functions at the tensors read the same
   way (`MojoProof.Import.matVec_eq`, `MojoProof.Import.vecMat_eq`). In every format, the
   importer reads the real values of a matrix and a vector of words as
   `MojoProof.Sem.matVecPairs` reads the words, and its output at row `i` is the exact sum over
@@ -445,9 +485,9 @@ declaration may be `cold`, and `noreturn` only on `llvm.trap`.
   2 × 3 and 3 × 5 for each product and at 2 × 2 for `.vecMat`, with a transposed reading of each
   as a mutant. For every importer, source and spec with a graded rule, words that meet the rule
   are within the grade of the importer's denotation at every reading of the inputs
-  (`GPUProof.Importer.Graded`, `graded_of_holds`); `torchRows_of_rule` and `torchCols_of_rule`
+  (`MojoProof.Core.Importer.Graded`, `graded_of_holds`); `torchRows_of_rule` and `torchCols_of_rule`
   are its cases. For every binary interchange format, flag, oracle sequences,
-  lane count, length, tree over the lanes and input grade, lanes' dot loops added along the tree are `GPUProof.Approx` at
+  lane count, length, tree over the lanes and input grade, lanes' dot loops added along the tree are `MojoProof.Core.Approx` at
   `laneGrade` (`MojoProof.Sem.treeDot_approx`), and so is the dot loop at `dotGrade`
   (`dotLoop_approx`, its one-leaf case, with its error part `dotLoop_error_graded` and its
   finiteness `isFinite_dotLoop`) and every lane of a butterfly over `2 ^ k` strided loops at
@@ -457,7 +497,7 @@ declaration may be `cold`, and `noreturn` only on `llvm.trap`.
   block at the rows' cells meet the rule (`MojoProof.Tile.mat_holds`; instance: the naive matmul
   family, `MojoProofTest.TileNaive.naive_holds`, its two words computed at one launch in
   `naive_words`). Its behaviors, the observed output words of the setups it runs on, meet the
-  spec through `GPUProof.MeetsAt` when every setup fits (`MojoProof.Tile.kernelRows_meetsAt`; the
+  spec through `MojoProof.Core.MeetsAt` when every setup fits (`MojoProof.Tile.kernelRows_meetsAt`; the
   naive family at every row stride, `MojoProofTest.TileNaive.naive_meetsAt`, with a behavior at
   every size within its bounds and every input words, `naive_rows`). Strided lanes added along a
   tree per row meet `Spec.matVec (laneVecGrade W depth ⌈n / W⌉)` through `MeetsAt` for every IEEE
@@ -473,7 +513,7 @@ declaration may be `cold`, and `noreturn` only on `llvm.trap`.
   its cases. The words a warp stores per output, their relation to `warpDot` and a rule's words
   are shared forms (`MojoProof/Tile/Words.lean`: `warpObs`, `WarpWords`, `Loads`), and gemv's
   `rowsObs`, `RowsDot`, `RowsRule` and `TorchRows` are their cases. gemv_kernel's
-  `GPUProof.Kernel.Sound` against
+  `MojoProof.Core.Kernel.Sound` against
   `Spec.matVec (laneVecGrade 32 5 ⌈n / 32⌉)` (the matrix-vector spec, at `k = 5`) is proved for
   one IR file, the gemv_kernel specialization
   tests/corpus/gemv/gemv_f32_gemv_kernel_float32_float32_float32_False_b79a852b.nvptx.ll, at every
@@ -489,7 +529,7 @@ declaration may be `cold`, and `noreturn` only on `llvm.trap`.
   `Spec.vecMat (vecMatLaneGrade 32 5 ⌈m / 32⌉)`, `cols_holds` from `WarpWords` at `vecMatPairs`,
   and `TorchCols` with `torchCols_of_rule`), tested in binary32 at 3 × 2 and 40 × 3, with a word
   one ulp off (not in `WarpWords`) and a load that is not a binary32 word (not in `ColsRule`) as
-  mutants (`off_ulp`, `refused`). gevm_kernel's `GPUProof.Kernel.Sound` against `Spec.vecMat` is
+  mutants (`off_ulp`, `refused`). gevm_kernel's `MojoProof.Core.Kernel.Sound` against `Spec.vecMat` is
   proved for the one IR file
   (tests/corpus/gemv/gemv_f32_gevm_kernel_float32_float32_float32_1024_1308aaae.nvptx.ll), at
   every valid launch with 1024 threads per block in `x`, a one-dimensional grid and
@@ -519,44 +559,44 @@ declaration may be `cold`, and `noreturn` only on `llvm.trap`.
   other law classes are not in Lean yet. For every type, step relation, equivalence and bad set, a confluent system
   needs one run (`Confluent.one_run`), and confluence moves along a surjection that maps the steps,
   the equivalence and the bad set (`Confluent.transfer`; `Grid.confluent_owned` uses it along the
-  identity). Mixed-radix indices at symbolic sizes (`GPUProof/MixedRadix.lean`,
+  identity). Mixed-radix indices at symbolic sizes (`MojoProof/Core/MixedRadix.lean`,
   [docs/proofs/mixed-radix.md](proofs/mixed-radix.md)): for every size assignment, radix list and
-  width, an index in range is below its radix product (`GPUProof.MixedRadix.lt_prod`), two in
+  width, an index in range is below its radix product (`MojoProof.Core.MixedRadix.lt_prod`), two in
   range, each at its own size assignment, whose radices have the same values there, are equal
-  exactly when their digits are (`GPUProof.MixedRadix.eq_iff_digits`); the value splits at a digit
-  by Horner's rule (`GPUProof.MixedRadix.val_append`); and one in range whose radix product is below
-  `2 ^ (w - 1)` fits `w` bits (`GPUProof.MixedRadix.fits`; `GPUProof.WordFit`: the unsigned and
+  exactly when their digits are (`MojoProof.Core.MixedRadix.eq_iff_digits`); the value splits at a digit
+  by Horner's rule (`MojoProof.Core.MixedRadix.val_append`); and one in range whose radix product is below
+  `2 ^ (w - 1)` fits `w` bits (`MojoProof.Core.MixedRadix.fits`; `MojoProof.Core.WordFit`: the unsigned and
   signed value, sign extension, and adds of two parts without unsigned or signed overflow; the
   word lemmas of MojoProof/Sem/Index.lean are its corollaries). Tests: gemv's write index and the
   naive matrix product's offsets at symbolic sizes, two threads' warp keys at their two
   assignments (`warp_two`) and a key split after its warp digit (`warp_split`)
-  (MojoProofTest/GPUProof/MixedRadix.lean). Footprints at symbolic sizes (`GPUProof/View.lean`,
+  (MojoProofTest/Core/MixedRadix.lean). Footprints at symbolic sizes (`MojoProof/Core/View.lean`,
   the same document): for every machine whose placement is injective, the tiles of a view's
   instances that own one lie in the view's bytes and are pairwise disjoint at every size
-  assignment and launch where the view is well formed (`GPUProof.View.tiling`); at a key stride
+  assignment and launch where the view is well formed (`MojoProof.Core.View.tiling`); at a key stride
   `d` beside the layout, the tiles are a tiling wherever every layout offset modulo the radix
-  product times `d` is below `d` (`GPUProof.View.tilingAt`, with `View.tiling` its case at the
+  product times `d` is below `d` (`MojoProof.Core.View.tilingAt`, with `View.tiling` its case at the
   cosize; test: layer norm's rank-1 block kernel, thread `t` owning the floats `t + B j`,
-  MojoProofTest/GPUProof/ViewStride.lean, with a mutant at another block size's stride); at a key
+  MojoProofTest/Core/ViewStride.lean, with a mutant at another block size's stride); at a key
   stride the tiles are a tiling exactly when the layout is separated, no two offsets differing by
-  `m d` with `0 < m` below the radix product (`GPUProof.View.tiling_separated` for every machine
-  with an injective placement, and `GPUProof.View.separated_of_disjoint` where every key value is
+  `m d` with `0 < m` below the radix product (`MojoProof.Core.View.tiling_separated` for every machine
+  with an injective placement, and `MojoProof.Core.View.separated_of_disjoint` where every key value is
   an owner's; `tilingAt` is its interleaved case; test: layer norm's view with fewer threads than
   columns, `ln_cols_not_interleaved`); for every
   machine, the owners' tiles cover the bytes of the first `B` key values when every offset below
   the layout's cosize is a coordinate's and every key value below `B` is an owner's
-  (`GPUProof.View.cover`), and at every positive `B` these premises are the least for a well
-  formed view and an injective placement (`GPUProof.View.cover_iff`); at a key stride `d` the
+  (`MojoProof.Core.View.cover`), and at every positive `B` these premises are the least for a well
+  formed view and an injective placement (`MojoProof.Core.View.cover_iff`); at a key stride `d` the
   owners' tiles cover `Q` periods of the first `P` key values when every offset `r + P d q` is a
-  coordinate's and every key value below `P` an owner's (`GPUProof.View.coverAt`; test: layer
+  coordinate's and every key value below `P` an owner's (`MojoProof.Core.View.coverAt`; test: layer
   norm's view at every block size, `ln_cover`, and a mutant at block size 64's stride whose byte
   768 is in no tile, `ln_stride64_uncovered`), and these
   premises are the least where every offset modulo `P d` is below `d` and `Q = 1` or the radix
-  product is at most `P` (`GPUProof.View.cover_iffAt`; without those two, `ln_cover_period` and
+  product is at most `P` (`MojoProof.Core.View.cover_iffAt`; without those two, `ln_cover_period` and
   `ln_cover_short` cover); coarsened at a level, an instance's tile holds
   the tiles inside it when the owners inside agree on the outer digits
-  (`GPUProof.View.tile_subset_coarsen`), and is their union when they also realize every inner
-  key value (`GPUProof.View.coarsen_tile`); at a key stride, `GPUProof.View.coarsenAt` with
+  (`MojoProof.Core.View.tile_subset_coarsen`), and is their union when they also realize every inner
+  key value (`MojoProof.Core.View.coarsen_tile`); at a key stride, `MojoProof.Core.View.coarsenAt` with
   `tile_subset_coarsenAt` and `coarsenAt_tile`, the coarse key stride `R d`, and `coarsen` and
   its lemmas are the case at the cosize. Tests at a key stride other than the cosize, on a
   grid-stride view with a two-digit key: `gs_coarsen` (the union at stride 4 and coarse stride 8)
@@ -568,18 +608,18 @@ declaration may be `cold`, and `noreturn` only on `llvm.trap`.
   coverage (gemv's with at least `m` warps, the naive matmul's at every valid launch), gemv coarsened at the block level with its partly
   owned last block, and mutants for an overlap, a key out of range, more warps than rows, a
   column count other than the corpus kernel's row stride, a radix that reads a bound variable
-  and a radix past a block's warps (MojoProofTest/GPUProof/View.lean); a well formed view's
+  and a radix past a block's warps (MojoProofTest/Core/View.lean); a well formed view's
   tiles at that machine as MojoProof's `Tiling` of byte intervals over its owners and an empty
   interval, with an index for every thread, under which a thread that owns no tile accesses no
-  byte of the view's buffer (MojoProofTest/GPUProof/ViewTiling.lean). The tiles are
+  byte of the view's buffer (MojoProofTest/Core/ViewTiling.lean). The tiles are
   natural-number models of offsets. For every machine, an owner's key value fits `w` bits when
-  the key's radix product is below `2 ^ (w - 1)` (`GPUProof.View.key_fits`, the word premise).
+  the key's radix product is below `2 ^ (w - 1)` (`MojoProof.Core.View.key_fits`, the word premise).
   Under it at `w = 32`, the naive matmul's index words (every row stride `N`, `m · N < 2 ^ 31`)
   and gemv's row word (`m < 2 ^ 31`) are the views' key values, the guards are false exactly
   when the thread or warp owns its tile, and the `getelementptr` is the tile's first byte; at
   the two launches where the premise fails, the kernels skip an owned store or store outside the
-  tile (MojoProofTest/GPUProof/ViewWords.lean). A guarded tile is a tile's bytes whose offsets lie
-  below a bound (`GPUProof.View.guardAt`, `guardsAt`; inside the tile, `guardAt_subset`; the
+  tile (MojoProofTest/Core/ViewWords.lean). A guarded tile is a tile's bytes whose offsets lie
+  below a bound (`MojoProof.Core.View.guardAt`, `guardsAt`; inside the tile, `guardAt_subset`; the
   whole tile when every offset is below it, `tile_subset_guardAt`; covering what the tiles cover
   below the bound, `cover_guardAt`; and `Tiling.mono`, so guarded tiles of a tiling tile). Layer
   norm's rank-1 block kernel is covered at a row of `n` floats for every `n` and block size `B`
@@ -724,7 +764,7 @@ declaration may be `cold`, and `noreturn` only on `llvm.trap`.
   semantics' `deliver` rounds at the run's oracle (`run4_deliver`), and a mutant row
   `[+∞, -∞, 0, 0]` at which the two forms differ; the 16-thread mutant, whose first `bfly`
   delivers `poison` (`poison16`); refusals (`refused`, `twins`). The launches' blocks are sized
-  from their words (`memAB`, `memAB_size`). The values of gemv_kernel's `%6` loads, for every program (MojoProof/Sym/OblPieces.lean): a load of element `k` of an array stored whole (`Mem.load_store_elem`, as `Mem.load_store` for the whole value), its `loadAfter` node (`SNode.eval_loadAfter_elem`), a slot through later changes of other blocks (`Mem.load_store_codec_of_block`), and the `insertelement` and `undef` nodes; tests at gemv_kernel's statements 29 to 37 (MojoProofTest/GemvEntry.lean). gemv_kernel's entry block at a free thread (one program): for every valid launch, thread, context and memory whose three fresh block numbers have no block, a frame at pc 0 of `%6` with `%0`, `%1`, `%2` pointers, `%3 = M` and `%5 = K`, and `%6`'s two `shfl.sync.idx` deliveries as premises, the thread runs to statement 41, where `%10` and `%11` are `M` and `K` sign-extended and `%35` is the vector of the two delivered words, with the three `alloca` blocks written and their lifetimes ended, the frame's `alloca` list those three in front of the start's, the step count 41 more, and every other block as in the second delivery's memory, whose trace it extends by the thread's accesses of the three blocks only; the two waits are stated with each call's position, arguments (the full mask, the row word's halves, source lane 0, clamp 31) and memory (MojoProofTest/GemvEntryRun.lean `entry`, continued at the meeting point of `GemvLoop.run` below). gemv_kernel's thread at every `K` (one program, float32 `b79a852b`): for every valid launch, thread, context and memory with `M, K < 2 ^ 31`, `M K < 2 ^ 61`, row `r < M` and the matrix and vector in buffers, a thread from statement 41 of `%6` runs through `%44`, the loop's `⌈K / 32⌉` rounds (lane `l` through `%70` for `(K + 31 - l) / 32` of them, then through `%75`) and `%59` to position 1 of `%78`, on a memory whose trace extends the start's by reads of the matrix's and the vector's blocks only, where `%79` is the `dotLoop` with contraction of the lane's strided pairs of row `r` (MojoProofTest/GemvLoop.lean `run`; the rounds by mojo_obl, MojoProofTest/OblGemv.lean `roundA`, `roundB`); from there, with the five shuffles' deliveries as premises, it runs to `ret`, lane 0 storing the sum through `%37` (MojoProofTest/GemvLoopTail.lean `thread`, and `to_ret` from statement 41). Lane 0's stored word is its value after the semantics' five `deliver` rounds over `%78`'s offsets, when lane 0's oracle numbers are its `fadd`s' and each delivered value is the partner's after the rounds before, so at the run it is row `r` of words that meet `bflyDeliver_holds`'s rule (MojoProofTest/GemvLoopBfly.lean `total_eq`, `stored_holds`; `stored_holds`'s premises decided at a `1 × 32` matrix, `premises32`). gemv_kernel's thread from its start to its `ret` (one program, float32 `b79a852b`): for every valid launch with `M, K < 2 ^ 31` and `M K < 2 ^ 61`, thread, context and memory, a thread whose only frame is at pc 0 of `%6` with no `alloca` blocks and the arguments `Grid.start_arg` gives, whose three fresh block numbers have no block, with a row `r < M` and the first two deliveries the halves of `r` on a memory where the three blocks are the thread's slots, the output block is a writable buffer and the input blocks are read-only buffers holding the matrix and vector, runs through its seven shuffles (each wait's position, call, argument values and memory as `Piece.Wait.via` states them, `entry`'s two and `%78`'s five) to its end, where lane 0 has stored `total` of its strided `dotLoop` at element `r` of the output, the three slots are dead and the output block is live, and at the wait at `%78`'s first shuffle the trace extends the second delivery's memory's by the thread's accesses of its three slots and reads of the matrix's and the vector's blocks only (MojoProofTest/GemvThread.lean `run`, `live_out`; `run_out` and `waits_range` give the final memory and the waits in `WarpRun.of_waits`'s form). When each of `%78`'s deliveries is the partner lane's offered value (`MojoProofTest.GemvLoopBfly.offered`, the argument of the partner's shuffle), every lane's `total` is its value after the five butterfly rounds (`total_chain`, through `MojoProof.Tile.bflyRoundsAt_chain`, for every round function, offsets and set of lanes closed under partners). Every premise holds at lane 3 of one block of 32 threads, `M = 1`, `K = 4`, row 0, with `Grid.fire`'s two deliveries on the memory with every lane's slots (`lane3_inv`); the memory at `%78`'s first shuffle is `waitAt c [d₁, d₂] t m`, the memory at the thread's wait after the two deliveries (`MojoProof.Sym.waitAt`, for every program). A shuffle delivers its source lane's offered word, for every program whose shuffle declarations' result attributes keep words and every source lane of the warp (MojoProof/Sym/ShflDeliver.lean `Program.shfl_deliver`, with its `bfly` and `idx` cases in a full warp); gemv_kernel's seven shuffles meet it (MojoProofTest/GemvShfl.lean `keeps`, `deliver7`), and `%24` and `%25` deliver lane 0's halves of the row word (`idx_row`). Another thread's `alloca`s, slot stores and slot deaths keep a thread's slots and the buffers, for every memory (MojoProof/Sym/Slot.lean `Mem.SameOff`, `Mem.FreshOf`; MojoProof/Sym/LaneFrame.lean `Mem.SameOff.chain`). gemv_kernel's warp at every `K` (one program, float32 `b79a852b`): for every valid launch whose block size 32 divides, warp's first thread, contexts at the lanes' special registers with distinct threads, threads at gemv's start, `M, K < 2 ^ 31` with `M K < 2 ^ 61`, row `r` lane 0's row, and memory with no block at the warp's own `alloca` numbers and with the writable output buffer and the read-only matrix and vector buffers, which fit, the last two holding the matrix and vector, the warp's 32 lanes run (`WarpRun`) through their seven shuffles, each delivering its source lane's offer, and the word at row `r` of the output then loads as lane 0's `total` of its strided `dotLoop` and the sums its partners 16, 8, 4, 2 and 1 offer (MojoProofTest/GemvWarpRun.lean `Lanes.warp`); its premises hold at one block of 32 threads, `M = 1`, `K = 4`, row 0 (`w0_pre`). In every such warp each delivery is the partner's offered value (MojoProofTest/GemvWarpWord.lean `partner_offered`), so the stored word is lane 0's value after the five butterfly rounds from the lanes' sums (`word_rounds`, `warp_word`), row `r` of words that meet `bflyDeliver_holds`'s rule (`warp_row`), and row `r`'s `warpDot` up to NaN payloads (`word_warpDot_nanEq`, with its instance at `w0`), equal to it where no round's sum is a NaN (`warp_dot`, whose premise is stated, not derived from the inputs). After the warp the memory keeps `next`, its blocks outside the output and the warp's `alloca` numbers, the output buffer and every output load outside row `r`'s word (`warp_frame`), so a later warp of the launch whose threads are none of the warp's keeps its premises (`Lanes.Pre.later`) and row `r`'s word (`later_row`). A warp's premises hold on `Grid.start`'s memory for every valid launch whose block size 32 divides and every warp whose row is below `M`, from a caller's memory with no block from `next` on (`Lanes.Pre.of_start`). For every program whose globals are shared and uninitialized, the start's memory has no block from `next` on (`MojoProof.Sym.Grid.start_free`), and the contexts' address oracles are the start's address choice (`Grid.start_addr`, MojoProof/Sym/LaneFrame.lean). A property that every step keeps holds at a run's wait and at its end, and a run's end memory is determined (`RunsVia.waitAt_keeps`, `RunsVia.waitAt_next`, `Runs.det`, `RunsVia.endAt`, MojoProof/Sym/WaitAt.lean). gemv_kernel's warp whose row is `M` or more (one program): for every valid launch whose block size 32 divides, 32 lanes at gemv's start with distinct threads, lane 0's row `M` or more, `M, K < 2 ^ 31`, and memory with no block at the warp's `alloca` numbers and with the writable output buffer, each lane runs from its start through `%6`'s two `idx` shuffles and `%42`'s branch to `%43` to its `ret`, its trace after the second delivery extended by its accesses of its three `alloca` blocks only (`MojoProofTest.GemvOut.run`), the warp runs (`WarpRun`, `Out.warp`), and the memory after it keeps `next` and every block outside the lanes' `alloca` numbers (`Out.warp_frame`). gemv_kernel's grid (one program): for every valid launch with `y` and `z` sizes 1 whose block's `x` size 32 divides, with the arguments, bounds and buffers above, the grid's warps from the start form one canonical run (`CanonRun`, `Lanes.grid_run`, by `CanonRun.of_inv`) to a done grid where each warp whose row is below `M` has its row word load (`Lanes.grid_done`). When `M` is at most the launch's row count `L.block .x / 32 · L.grid .x`, every output row of the done grid is its row's `warpDot` up to NaNs (`grid_rows`, MojoProofTest/GemvWarpWord.lean). Instances from the start: one block of 32 threads, `M = 1` (`w0_done`); of 64, `M = 2` (`w64_done`); and of 64, `M = 1`, whose second warp takes the branch to `ret` (`w64_out_done`). gemv_kernel's grid's events (one program): in every warp of such a launch, lane `j`'s events after its second delivery are accesses of its own three `alloca` blocks and reads of the matrix's and the vector's blocks (`Lanes.mem2_ext`; a warp whose row is `M` or more, `Out.memE_ext`, accesses of its slots only), the `alloca`s and the butterfly shuffles log nothing, and the last phase logs lane 0's store at its row only, so along the grid's canonical run every event since the start is one of `Ev`: an access of a lane's own slot, a read of the matrix or the vector, or lane 0's store at its row (MojoProofTest/GemvSound.lean `lanes_events`, `out_events`, through `Lanes.grid_run_inv`, `grid_run` with an invariant). Every trace of `Ev` events has no race at `sig` (`GPUProof.racy` is `false`: each slot is its thread's, `Mem.fresh` numbering a thread's `alloca`s by its thread; row `i`'s cell is only thread `32 i`'s; the matrix and vector are only read; `racy_ev`, through `GPUProof.racy_iff`) and keeps the `!invariant.load` promise (`GPUProof.kept`; `kept_ev`: no event writes the matrix or the vector). gemv_kernel's grid is sound (one program): for every valid launch with `y` and `z` sizes 1 whose block's `x` size 32 divides and with `M ≤ L.block .x / 32 · L.grid .x`, every address choice, `M, K < 2 ^ 31` with `M K < 2 ^ 61`, and caller's memory with no block from `next` on whose known bytes are in its blocks (`m.BytesIn m.Known`), with the writable output buffer and the read-only matrix and vector buffers, which fit, the last two holding `A` and `v`: `Grid.Sound` from the start for the output rows read at `p0` (`rowsObs`) and the relation that each row loads as its row's `warpDot` up to NaNs at its warp's loop oracle numbers (`RowsDot`) (`grid_sound`, by `CanonRun.start_sound`, with the run, its race and promise facts and its rows' values, `GemvDet.grid_det_end`); its premises hold at one block of 32 threads, `M = 1`, `K = 4`, the start proved (the example after `starts`). gemv_kernel's kernel theorem (one program, hand-proved, not by `mojo_kernel`): at those launches and buffers, for a caller's memory closed for the six arguments (`Mem.Closed`), every width `bits` and input words `I` holding `A` and `v`, `GPUProof.Kernel.Sound` at `sig` for the admission `True` (every address choice and oracle family), the output rows and the rule of `GPUProof.Spec.matVec (GPUProof.laneVecGrade 32 5 fun n => ⌈n / 32⌉)` at `MojoProof.Tile.matVecEnc` (`RowsRule`; `kernel_sound`, a corollary of `GemvDet.kernel_det` (each choice's rows' values meet the rule by `GemvDet.rowsEq_rule`); each row graded at every oracle numbers, `MojoProof.Tile.warpDot_matVec_holds`), and the same for the rows within that grade of TorchLean's contraction `.matVec` of every real matrix and vector the input words approximate, read through `MojoProof.Import.torchLean` (`TorchRows`; `gemv_torchLean`, MojoProofTest/GemvTorch.lean). Every premise of both holds at one block of 64 threads, `M = 2`, `K = 4`, width 32 (`sound64`, `torch64`): the caller's memory with the output at block 3 and the matrix and vector at blocks 1 and 2 is closed and meets the buffer, fit and holding premises at every `M, K < 2 ^ 31` with `M K < 2 ^ 61`, matrix and vector (`GemvThread.mem_caller`, MojoProofTest/GemvThread.lean). Not proved: launches with a `y` or `z` size above 1. A thread's row reads only its `x` coordinates, so two warps can share a row: at block (32, 2, 1) and grid (1, 1, 1) the warps from threads 0 and 32 both have row 0, and two stores by those threads at row 0's cell race at `sig` (`GPUProof.racy` is `true`), while thread 32's store at row 1's cell would not (`row_race`, by evaluation of the two stores' events); no theorem states that a run reaches both stores. gemv_kernel's output rows (one program, float32 `b79a852b`, hand-proved): under `kernel_sound`'s premises without the input words, at every address choice, for each oracle family, output row `i` loads as the binary32 value of the kernel's rounded sum (`rowVal`: each lane's strided loop from `+0`, then the five butterfly rounds; `RowsEq`), and `kernel_sound`'s bound follows (`rowsEq_rule`; for every IEEE format, `rowsEq_holds`) (`kernel_det`, MojoProofTest/GemvSound.lean). `GemvDet.kernel_cells` (MojoProofTest/GemvDet.lean, by `Kernel.reobs`, for every program, and `Tile.warpObs_cells`) states the rows in the blocks and is `correct` in the tables with the witness `GemvDet.cellsSep` (check `apart`): at `launch2 1 1 64 1`, `sepMem`, `Kernel.SepChoice` and the oracle family 0, some complete run's blocks hold the rows and pass `Kernel.Apart` (`GemvDet.apartSep`, from `GemvDet.sepSlots`, the instance of `MojoProof.Sem.Grid.start_reach_keys`, for every kernel whose `alloca`s come first, and the decided `sepCheck`).
+  from their words (`memAB`, `memAB_size`). The values of gemv_kernel's `%6` loads, for every program (MojoProof/Sym/OblPieces.lean): a load of element `k` of an array stored whole (`Mem.load_store_elem`, as `Mem.load_store` for the whole value), its `loadAfter` node (`SNode.eval_loadAfter_elem`), a slot through later changes of other blocks (`Mem.load_store_codec_of_block`), and the `insertelement` and `undef` nodes; tests at gemv_kernel's statements 29 to 37 (MojoProofTest/GemvEntry.lean). gemv_kernel's entry block at a free thread (one program): for every valid launch, thread, context and memory whose three fresh block numbers have no block, a frame at pc 0 of `%6` with `%0`, `%1`, `%2` pointers, `%3 = M` and `%5 = K`, and `%6`'s two `shfl.sync.idx` deliveries as premises, the thread runs to statement 41, where `%10` and `%11` are `M` and `K` sign-extended and `%35` is the vector of the two delivered words, with the three `alloca` blocks written and their lifetimes ended, the frame's `alloca` list those three in front of the start's, the step count 41 more, and every other block as in the second delivery's memory, whose trace it extends by the thread's accesses of the three blocks only; the two waits are stated with each call's position, arguments (the full mask, the row word's halves, source lane 0, clamp 31) and memory (MojoProofTest/GemvEntryRun.lean `entry`, continued at the meeting point of `GemvLoop.run` below). gemv_kernel's thread at every `K` (one program, float32 `b79a852b`): for every valid launch, thread, context and memory with `M, K < 2 ^ 31`, `M K < 2 ^ 61`, row `r < M` and the matrix and vector in buffers, a thread from statement 41 of `%6` runs through `%44`, the loop's `⌈K / 32⌉` rounds (lane `l` through `%70` for `(K + 31 - l) / 32` of them, then through `%75`) and `%59` to position 1 of `%78`, on a memory whose trace extends the start's by reads of the matrix's and the vector's blocks only, where `%79` is the `dotLoop` with contraction of the lane's strided pairs of row `r` (MojoProofTest/GemvLoop.lean `run`; the rounds by mojo_obl, MojoProofTest/OblGemv.lean `roundA`, `roundB`); from there, with the five shuffles' deliveries as premises, it runs to `ret`, lane 0 storing the sum through `%37` (MojoProofTest/GemvLoopTail.lean `thread`, and `to_ret` from statement 41). Lane 0's stored word is its value after the semantics' five `deliver` rounds over `%78`'s offsets, when lane 0's oracle numbers are its `fadd`s' and each delivered value is the partner's after the rounds before, so at the run it is row `r` of words that meet `bflyDeliver_holds`'s rule (MojoProofTest/GemvLoopBfly.lean `total_eq`, `stored_holds`; `stored_holds`'s premises decided at a `1 × 32` matrix, `premises32`). gemv_kernel's thread from its start to its `ret` (one program, float32 `b79a852b`): for every valid launch with `M, K < 2 ^ 31` and `M K < 2 ^ 61`, thread, context and memory, a thread whose only frame is at pc 0 of `%6` with no `alloca` blocks and the arguments `Grid.start_arg` gives, whose three fresh block numbers have no block, with a row `r < M` and the first two deliveries the halves of `r` on a memory where the three blocks are the thread's slots, the output block is a writable buffer and the input blocks are read-only buffers holding the matrix and vector, runs through its seven shuffles (each wait's position, call, argument values and memory as `Piece.Wait.via` states them, `entry`'s two and `%78`'s five) to its end, where lane 0 has stored `total` of its strided `dotLoop` at element `r` of the output, the three slots are dead and the output block is live, and at the wait at `%78`'s first shuffle the trace extends the second delivery's memory's by the thread's accesses of its three slots and reads of the matrix's and the vector's blocks only (MojoProofTest/GemvThread.lean `run`, `live_out`; `run_out` and `waits_range` give the final memory and the waits in `WarpRun.of_waits`'s form). When each of `%78`'s deliveries is the partner lane's offered value (`MojoProofTest.GemvLoopBfly.offered`, the argument of the partner's shuffle), every lane's `total` is its value after the five butterfly rounds (`total_chain`, through `MojoProof.Tile.bflyRoundsAt_chain`, for every round function, offsets and set of lanes closed under partners). Every premise holds at lane 3 of one block of 32 threads, `M = 1`, `K = 4`, row 0, with `Grid.fire`'s two deliveries on the memory with every lane's slots (`lane3_inv`); the memory at `%78`'s first shuffle is `waitAt c [d₁, d₂] t m`, the memory at the thread's wait after the two deliveries (`MojoProof.Sym.waitAt`, for every program). A shuffle delivers its source lane's offered word, for every program whose shuffle declarations' result attributes keep words and every source lane of the warp (MojoProof/Sym/ShflDeliver.lean `Program.shfl_deliver`, with its `bfly` and `idx` cases in a full warp); gemv_kernel's seven shuffles meet it (MojoProofTest/GemvShfl.lean `keeps`, `deliver7`), and `%24` and `%25` deliver lane 0's halves of the row word (`idx_row`). Another thread's `alloca`s, slot stores and slot deaths keep a thread's slots and the buffers, for every memory (MojoProof/Sym/Slot.lean `Mem.SameOff`, `Mem.FreshOf`; MojoProof/Sym/LaneFrame.lean `Mem.SameOff.chain`). gemv_kernel's warp at every `K` (one program, float32 `b79a852b`): for every valid launch whose block size 32 divides, warp's first thread, contexts at the lanes' special registers with distinct threads, threads at gemv's start, `M, K < 2 ^ 31` with `M K < 2 ^ 61`, row `r` lane 0's row, and memory with no block at the warp's own `alloca` numbers and with the writable output buffer and the read-only matrix and vector buffers, which fit, the last two holding the matrix and vector, the warp's 32 lanes run (`WarpRun`) through their seven shuffles, each delivering its source lane's offer, and the word at row `r` of the output then loads as lane 0's `total` of its strided `dotLoop` and the sums its partners 16, 8, 4, 2 and 1 offer (MojoProofTest/GemvWarpRun.lean `Lanes.warp`); its premises hold at one block of 32 threads, `M = 1`, `K = 4`, row 0 (`w0_pre`). In every such warp each delivery is the partner's offered value (MojoProofTest/GemvWarpWord.lean `partner_offered`), so the stored word is lane 0's value after the five butterfly rounds from the lanes' sums (`word_rounds`, `warp_word`), row `r` of words that meet `bflyDeliver_holds`'s rule (`warp_row`), and row `r`'s `warpDot` up to NaN payloads (`word_warpDot_nanEq`, with its instance at `w0`), equal to it where no round's sum is a NaN (`warp_dot`, whose premise is stated, not derived from the inputs). After the warp the memory keeps `next`, its blocks outside the output and the warp's `alloca` numbers, the output buffer and every output load outside row `r`'s word (`warp_frame`), so a later warp of the launch whose threads are none of the warp's keeps its premises (`Lanes.Pre.later`) and row `r`'s word (`later_row`). A warp's premises hold on `Grid.start`'s memory for every valid launch whose block size 32 divides and every warp whose row is below `M`, from a caller's memory with no block from `next` on (`Lanes.Pre.of_start`). For every program whose globals are shared and uninitialized, the start's memory has no block from `next` on (`MojoProof.Sym.Grid.start_free`), and the contexts' address oracles are the start's address choice (`Grid.start_addr`, MojoProof/Sym/LaneFrame.lean). A property that every step keeps holds at a run's wait and at its end, and a run's end memory is determined (`RunsVia.waitAt_keeps`, `RunsVia.waitAt_next`, `Runs.det`, `RunsVia.endAt`, MojoProof/Sym/WaitAt.lean). gemv_kernel's warp whose row is `M` or more (one program): for every valid launch whose block size 32 divides, 32 lanes at gemv's start with distinct threads, lane 0's row `M` or more, `M, K < 2 ^ 31`, and memory with no block at the warp's `alloca` numbers and with the writable output buffer, each lane runs from its start through `%6`'s two `idx` shuffles and `%42`'s branch to `%43` to its `ret`, its trace after the second delivery extended by its accesses of its three `alloca` blocks only (`MojoProofTest.GemvOut.run`), the warp runs (`WarpRun`, `Out.warp`), and the memory after it keeps `next` and every block outside the lanes' `alloca` numbers (`Out.warp_frame`). gemv_kernel's grid (one program): for every valid launch with `y` and `z` sizes 1 whose block's `x` size 32 divides, with the arguments, bounds and buffers above, the grid's warps from the start form one canonical run (`CanonRun`, `Lanes.grid_run`, by `CanonRun.of_inv`) to a done grid where each warp whose row is below `M` has its row word load (`Lanes.grid_done`). When `M` is at most the launch's row count `L.block .x / 32 · L.grid .x`, every output row of the done grid is its row's `warpDot` up to NaNs (`grid_rows`, MojoProofTest/GemvWarpWord.lean). Instances from the start: one block of 32 threads, `M = 1` (`w0_done`); of 64, `M = 2` (`w64_done`); and of 64, `M = 1`, whose second warp takes the branch to `ret` (`w64_out_done`). gemv_kernel's grid's events (one program): in every warp of such a launch, lane `j`'s events after its second delivery are accesses of its own three `alloca` blocks and reads of the matrix's and the vector's blocks (`Lanes.mem2_ext`; a warp whose row is `M` or more, `Out.memE_ext`, accesses of its slots only), the `alloca`s and the butterfly shuffles log nothing, and the last phase logs lane 0's store at its row only, so along the grid's canonical run every event since the start is one of `Ev`: an access of a lane's own slot, a read of the matrix or the vector, or lane 0's store at its row (MojoProofTest/GemvSound.lean `lanes_events`, `out_events`, through `Lanes.grid_run_inv`, `grid_run` with an invariant). Every trace of `Ev` events has no race at `sig` (`MojoProof.Core.racy` is `false`: each slot is its thread's, `Mem.fresh` numbering a thread's `alloca`s by its thread; row `i`'s cell is only thread `32 i`'s; the matrix and vector are only read; `racy_ev`, through `MojoProof.Core.racy_iff`) and keeps the `!invariant.load` promise (`MojoProof.Core.kept`; `kept_ev`: no event writes the matrix or the vector). gemv_kernel's grid is sound (one program): for every valid launch with `y` and `z` sizes 1 whose block's `x` size 32 divides and with `M ≤ L.block .x / 32 · L.grid .x`, every address choice, `M, K < 2 ^ 31` with `M K < 2 ^ 61`, and caller's memory with no block from `next` on whose known bytes are in its blocks (`m.BytesIn m.Known`), with the writable output buffer and the read-only matrix and vector buffers, which fit, the last two holding `A` and `v`: `Grid.Sound` from the start for the output rows read at `p0` (`rowsObs`) and the relation that each row loads as its row's `warpDot` up to NaNs at its warp's loop oracle numbers (`RowsDot`) (`grid_sound`, by `CanonRun.start_sound`, with the run, its race and promise facts and its rows' values, `GemvDet.grid_det_end`); its premises hold at one block of 32 threads, `M = 1`, `K = 4`, the start proved (the example after `starts`). gemv_kernel's kernel theorem (one program, hand-proved, not by `mojo_kernel`): at those launches and buffers, for a caller's memory closed for the six arguments (`Mem.Closed`), every width `bits` and input words `I` holding `A` and `v`, `MojoProof.Core.Kernel.Sound` at `sig` for the admission `True` (every address choice and oracle family), the output rows and the rule of `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉)` at `MojoProof.Tile.matVecEnc` (`RowsRule`; `kernel_sound`, a corollary of `GemvDet.kernel_det` (each choice's rows' values meet the rule by `GemvDet.rowsEq_rule`); each row graded at every oracle numbers, `MojoProof.Tile.warpDot_matVec_holds`), and the same for the rows within that grade of TorchLean's contraction `.matVec` of every real matrix and vector the input words approximate, read through `MojoProof.Import.torchLean` (`TorchRows`; `gemv_torchLean`, MojoProofTest/GemvTorch.lean). Every premise of both holds at one block of 64 threads, `M = 2`, `K = 4`, width 32 (`sound64`, `torch64`): the caller's memory with the output at block 3 and the matrix and vector at blocks 1 and 2 is closed and meets the buffer, fit and holding premises at every `M, K < 2 ^ 31` with `M K < 2 ^ 61`, matrix and vector (`GemvThread.mem_caller`, MojoProofTest/GemvThread.lean). Not proved: launches with a `y` or `z` size above 1. A thread's row reads only its `x` coordinates, so two warps can share a row: at block (32, 2, 1) and grid (1, 1, 1) the warps from threads 0 and 32 both have row 0, and two stores by those threads at row 0's cell race at `sig` (`MojoProof.Core.racy` is `true`), while thread 32's store at row 1's cell would not (`row_race`, by evaluation of the two stores' events); no theorem states that a run reaches both stores. gemv_kernel's output rows (one program, float32 `b79a852b`, hand-proved): under `kernel_sound`'s premises without the input words, at every address choice, for each oracle family, output row `i` loads as the binary32 value of the kernel's rounded sum (`rowVal`: each lane's strided loop from `+0`, then the five butterfly rounds; `RowsEq`), and `kernel_sound`'s bound follows (`rowsEq_rule`; for every IEEE format, `rowsEq_holds`) (`kernel_det`, MojoProofTest/GemvSound.lean). `GemvDet.kernel_cells` (MojoProofTest/GemvDet.lean, by `Kernel.reobs`, for every program, and `Tile.warpObs_cells`) states the rows in the blocks and is `correct` in the tables with the witness `GemvDet.cellsSep` (check `apart`): at `launch2 1 1 64 1`, `sepMem`, `Kernel.SepChoice` and the oracle family 0, some complete run's blocks hold the rows and pass `Kernel.Apart` (`GemvDet.apartSep`, from `GemvDet.sepSlots`, the instance of `MojoProof.Sem.Grid.start_reach_keys`, for every kernel whose `alloca`s come first, and the decided `sepCheck`).
 - **Segments that end at a collective**, every program: the statements of a block up to a
   barrier or warp-shuffle call that the checker accepts (`summarizeTo`) run, from a valuation
   meeting the segment's obligations, to the call's `.wait` on its arguments' values
@@ -1089,7 +1129,7 @@ declaration may be `cold`, and `noreturn` only on `llvm.trap`.
   each folded by `dotLoop` from `+0`, then five butterfly rounds of `Model.add` at lane 0
   (`warpDot`). Over the reals the rounds of the exact strided sums are TorchLean's matrix-vector
   and vector-matrix entries (`bfly_matVec`, `bfly_vecMat`); a finite result is within the error
-  of `GPUProof.laneGrade (.ieee fmt) 32 5 ⌈K / 32⌉ K` at the words' real values and the grades
+  of `MojoProof.Core.laneGrade (.ieee fmt) 32 5 ⌈K / 32⌉ K` at the words' real values and the grades
   `⟨0, 0⟩` of them (`warpDot_matVec`, `warpDot_vecMat`, from `warpDot_error`, which is
   `MojoProof.Sem.treeDot_error` at the butterfly's tree); with the contraction off it is FloatLib's `Model.reduceAlong` along the
   butterfly tree of the 32 in-order dot products, the same word or both NaNs (`warpDot_nanEq`,
@@ -1101,8 +1141,8 @@ declaration may be `cold`, and `noreturn` only on `llvm.trap`.
   or at an oracle number for every round and lane, are `Model.add`'s up to NaNs (`bflyRounds_nanEq`,
   `bflyDeliver_nanEq`), so a finite lane value is within the butterfly's bound
   (`bflyDeliver_error`). Every lane of the butterfly over `2 ^ k` strided loops is the lanes'
-  loops added along its own tree of depth `k` over all the lanes, so it is `GPUProof.Approx` at
-  `GPUProof.laneGrade` with exponent `⌈K / 2 ^ k⌉ + k` on the sum, finite when the grade's
+  loops added along its own tree of depth `k` over all the lanes, so it is `MojoProof.Core.Approx` at
+  `MojoProof.Core.laneGrade` with exponent `⌈K / 2 ^ k⌉ + k` on the sum, finite when the grade's
   magnitude is at most the largest finite value (`MojoProof.Tile.bfly_approx`, `groupDot_approx`,
   from `MojoProof.Sem.treeDot_approx`). For gevm_kernel's transposition through
   shared memory: the accesses that give thread `(w, l)` cell `32 l + w` before the barrier and
@@ -1275,7 +1315,7 @@ declaration may be `cold`, and `noreturn` only on `llvm.trap`.
   placement with no two threads at one cell and tile oracle, the run of `dot c K` ends without
   a fault and each placed cell holds a word that is TorchLean's `Tensor.matmul` of the first
   `K` columns up to NaN when no step fuses, and within `dotBound` of the real product when the
-  format is IEEE and the word finite, and `GPUProof.Approx` at `GPUProof.dotGrade` of the row and
+  format is IEEE and the word finite, and `MojoProof.Core.Approx` at `MojoProof.Core.dotGrade` of the row and
   column for every input grades at which the inputs are `Approx` (`dot_run`, `dot_meets`,
   `Meets`). For every kernel sound
   for `Elem.Out` with `matBytes` at the cells of `Kernel.sound_mat`'s conclusion, on every
@@ -1283,9 +1323,9 @@ declaration may be `cold`, and `noreturn` only on `llvm.trap`.
   a thread whose output word is the tile run's cell and meets the product (`mat_refines`); the
   naive matmul's row-stride family at every row stride and every `K ≤ min sA sB` (`naive_tile`,
   from `NaiveFam.sound`). When the second matrix has one row, the floats of the observed output
-  block at the rows' cells meet `GPUProof.Spec.matVec GPUProof.matVecGrade`'s rule (`mat_holds`;
+  block at the rows' cells meet `MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade`'s rule (`mat_holds`;
   `naive_holds`), and the kernel's behaviors at setups that fit meet the spec through
-  `GPUProof.MeetsAt` (`kernelRows_meetsAt`; `naive_meetsAt`, with a behavior at every size within
+  `MojoProof.Core.MeetsAt` (`kernelRows_meetsAt`; `naive_meetsAt`, with a behavior at every size within
   the family's bounds, `naive_rows`). Not proved: the loop's oracle steps from the kernel's paths
   (they come from the kernel's spec), phases, shared memory and collectives.
 - **Tensor-core fragments and `mma`**, every layout family: the A, B and C/D fragments of

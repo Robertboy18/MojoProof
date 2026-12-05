@@ -1,4 +1,4 @@
-import MojoProof.Kernels.Foot
+import MojoProof.Kernels.FootEval
 
 /-!
 # A footprint's facts along a run of a path
@@ -6,7 +6,8 @@ import MojoProof.Kernels.Foot
 The facts the theorem over a launch family (docs/proofs/safe.md, "The theorem over a launch
 family (plan)") chains along a thread's run of one of its kernel's paths, on top of the
 footprint and the caller's side of it (`Kernel.footOf`, `Kernel.Foot.Pre`,
-MojoProof/Kernels/Foot.lean). No module of the witness check imports it.
+MojoProof/Kernels/Foot.lean) and its operands' values along a path
+(MojoProof/Kernels/FootEval.lean). No module of the witness check imports it.
 
 * `Sym.Kernel.footOf_bound`: every scalar of a footprint has a bound at most its sign bit, by its
   paths' accesses (`Sym.Kernel.pathAccs_bound`, `Sym.Kernel.effAcc_bound`,
@@ -22,9 +23,12 @@ MojoProof/Kernels/Foot.lean). No module of the witness check imports it.
   path takes next (`Exit.dest`): the condition the exit takes as true there has bit 0 set
   (`Sym.Kernel.taken_dest`), so is the `i1` true (`Sym.Kernel.guardCount_true`,
   `Sym.Kernel.icmpV_true`).
-* `Sym.Kernel.pathAccs_guard`: a path's access is bounded by a guard of the conditions the path
-  takes (`Kernel.taken`), the premise `ht` of `Sym.Kernel.Foot.Pre.taken_lt`
-  (`Sym.Kernel.effAcc_guard` at each block).
+* `Sym.Kernel.pathAccs_guard`: at a given split of a path, `ps₀` before block `l` with summary
+  `S`, and effect `j` of `S` whose access is `a`, `a` is one of the path's accesses, and it is
+  through a `getelementptr` whose index's key is bounded by a guard of the conditions the path
+  takes before `l` (`Sym.Kernel.guardsTo`, `Kernel.taken`) at a block before `l`'s: the guard of
+  that occurrence, whatever other effects of the path have an equal access (the premise `ht` of
+  `Sym.Kernel.Foot.Pre.taken_lt`; `Sym.Kernel.effAcc_guard`, `Sym.Kernel.guardsTo_mem`).
 * `Sym.WalkWith.dest_lastWith` and `Sym.WalkWith.taken_at`: on a walk (`WalkWith`, the path
   `pathTree_sound` gives), each block's exit at its entry valuation (`Valuation.lastWith`) goes
   to the next block's label; at the split of a path that `Sym.Kernel.pathAccs_guard` gives, the
@@ -32,10 +36,17 @@ MojoProof/Kernels/Foot.lean). No module of the witness check imports it.
 * `Sym.Thread.start_fn` and `Sym.Kernel.start_frame_fn`: each thread of a start has one frame,
   of the kernel, at its first statement: the premise `hfn` of `Sym.Kernel.Foot.Pre.taken_lt` at
   a thread's entry valuation.
+* `Sym.Kernel.copyLoad_start`: a load `Sym.Kernel.copyLoad` accepts, through a copy's register
+  at a thread's entry valuation on every memory with the start's blocks that the thread owns (on
+  the start's memory, and after every run of the other threads), evaluates to the argument when the
+  argument encodes at the copy's type to bytes that decode back to it, which `Kernel.Foot.Pre`
+  gives at every `byval` parameter (`Sym.Kernel.Foot.Pre.copy_round`; `Sym.Grid.start_arg`,
+  `Mem.load_byval`).
 
 The run's valuations along a path as the `lastWith` ones of its start frame (that a thread's
-steps from its start are a walk's), the guard of the path a run takes (`PathGuard`), and the
-theorem from `Kernel.Foot.Pre` to `Kernel.Safe` are not here.
+steps from its start are a walk's, and so that a copy is unchanged up to its load), the guard
+of the path a run takes (`PathGuard`), and the theorem from `Kernel.Foot.Pre` to `Kernel.Safe`
+are not here.
 -/
 
 namespace MojoProof.Sym
@@ -349,29 +360,31 @@ theorem Kernel.Foot.Pre.taken_lt {P : Program} {fn : Func}
     (Kernel.guardCount_true hx₁ hg hc hl) hs hr
 
 /-- **What an access of a footprint is made of**: for every access that `Kernel.accOf` reads
-as buffer `e` and scalar `s`, the access has an alignment `a` in space 0 or 1; its pointer is the
+as buffer `e` and scalar `s`, the access has an alignment `a` in space 0 or 1, whose pointers
+are 64 bits wide; its pointer is the
 `getelementptr` node of statement `gpc` of block `glbl` (`Kernel.nodeOf`), a `getelementptr` of a
 `src` element on a pointer of the access's space, whose size is the access type's store size, a
 multiple of `a`; its base is a buffer's parameter, `e`'s (`Kernel.bufParam`); its index has key
 `k` and truncation width `tw` (`Kernel.indexKey`); a guard of `gs` bounds key `k` by `s`'s
 parameter at `s`'s width (`Kernel.guardCount`); and `e`'s extent is that parameter's value times
 the store size, at space `sp`, alignment `a`, written for a store, with `s`'s bound
-`Kernel.countBound` at `tw`. The premises of `Kernel.Foot.Pre.gep_node` and
-`Kernel.Foot.Pre.taken_lt` at the access, but for the index's and the base's values. -/
+`Kernel.countBound` at `tw` and the access's `!invariant.load` flag `inv`. The premises of
+`Kernel.Foot.Pre.gep_node` and `Kernel.Foot.Pre.taken_lt` at the access, but for the index's and
+the base's values. -/
 theorem Kernel.accOf_some {P : Program} {fn : Func} {fuel : Nat} {ctx : List Summary}
     {gs : List (List Summary × SVal)} {st inv : Bool} {t : Ty} {sp : Nat} {al : Option Nat}
     {p : SVal} {e : Kernel.FootBuf} {s : Kernel.FootScalar}
     (h : Kernel.accOf P fn fuel ctx gs st inv t sp al p = some (e, s)) :
     ∃ a ctx₁ glbl gpc base idx res fl src pv ix md k tw,
-      al = some a ∧ (sp = 0 ∨ sp = 1) ∧
+      al = some a ∧ (sp = 0 ∨ sp = 1) ∧ (P.layout.ptr sp).1 = 64 ∧
       Kernel.nodeOf fuel ctx p = some (ctx₁, .gep glbl gpc base idx) ∧
       fn.stmtAt glbl gpc = some ⟨res, .gep fl src (.mk (.ptr sp) pv) ix, md⟩ ∧
       0 < P.layout.stored t ∧ P.layout.size src = P.layout.stored t ∧
-      P.layout.stored t % a = 0 ∧ Kernel.bufParam fn fuel ctx₁ base = some e.param ∧
+      P.layout.stored t % a = 0 ∧ Kernel.bufParam P.layout fn fuel ctx₁ base = some e.param ∧
       Kernel.indexKey P fn fuel ctx₁ idx = some (k, tw) ∧
       gs.findSome? (Kernel.guardCount fn fuel k) = some (s.param, s.width) ∧
       e.extent = .mul (.word s.param) (.const (P.layout.stored t)) ∧ e.space = sp ∧
-      e.align = a ∧ e.writes = st ∧ s.bound = Kernel.countBound s.width tw := by
+      e.align = a ∧ e.writes = st ∧ s.bound = Kernel.countBound s.width tw ∧ e.inv = inv := by
   unfold Kernel.accOf at h
   simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.guard_eq_some'] at h
   obtain ⟨a, ha, -, hsp, nd, hnd, hm⟩ := h
@@ -381,29 +394,39 @@ theorem Kernel.accOf_some {P : Program} {fn : Func} {fuel : Nat} {ctx : List Sum
       simp only [Option.bind_eq_some_iff, Option.guard_eq_some', Option.some.injEq,
         Prod.mk.injEq] at hm
       obtain ⟨-, rfl, -, h0, -, -, -, hsz, -, hal, i, hi, x, hx, y, hy, rfl, rfl⟩ := hm
-      refine ⟨a, nd.1, glbl, gpc, base, idx, res, fl, src, pv, ix, md, x.1, x.2, ha, hsp, ?_, hst,
-        h0, hsz, hal, hi, by rw [hx], hy, rfl, rfl, rfl, rfl, rfl⟩
+      refine ⟨a, nd.1, glbl, gpc, base, idx, res, fl, src, pv, ix, md, x.1, x.2, ha, hsp.1, hsp.2,
+        ?_, hst, h0, hsz, hal, hi, by rw [hx], hy, rfl, rfl, rfl, rfl, rfl, rfl⟩
       rw [hnd, ← hg]
     · cases hm
   · cases hm
 
-/-- **An effect's access is bounded by a guard of its context**: for every effect whose access
-`Kernel.effAcc` reads as a buffer's (`some (some (e, s))`), some guard `g` of `gs` bounds some
-key by `s`'s parameter at `s`'s width (`Kernel.guardCount`): the access is `Kernel.accOf`'s, whose
-guard is the first of `gs` that `Kernel.guardCount` reads at the index's key
-(`Kernel.accOf_some`); a copy's load has no access. -/
+/-- **An effect's access, its pointer's index's key and a guard of its context bounding it**:
+for every effect `x` whose access `Kernel.effAcc` reads as a buffer's (`some (some (e, s))`),
+`x` is a `load` or a `store` of statement `pc` of block `lbl` through a pointer `p`, `p` is a
+`getelementptr` node (of statement `gpc` of block `glbl`, in the context `ctx₁`,
+`Kernel.nodeOf`) whose index has key `k` (`Kernel.indexKey`, with truncation width `tw`), and a
+guard `g` of `gs` bounds the key `k` by `s`'s parameter at `s`'s width (`Kernel.guardCount`): the
+access is `Kernel.accOf`'s at `p`, whose guard is the first of `gs` that `Kernel.guardCount`
+reads at the index's key (`Kernel.accOf_some`); a copy's load has no access. -/
 theorem Kernel.effAcc_guard {P : Program} {fn : Func} {fuel : Nat} {ctx : List Summary}
     {gs : List (List Summary × SVal)} {x : SEff} {e : Kernel.FootBuf} {s : Kernel.FootScalar}
     (h : Kernel.effAcc P fn fuel ctx gs x = some (some (e, s))) :
-    ∃ g ∈ gs, ∃ k, Kernel.guardCount fn fuel k g = some (s.param, s.width) := by
+    ∃ lbl pc p, (x = .load lbl pc p ∨ ∃ v, x = .store lbl pc v p) ∧
+      ∃ ctx₁ glbl gpc base idx k tw,
+        Kernel.nodeOf fuel ctx p = some (ctx₁, .gep glbl gpc base idx) ∧
+        Kernel.indexKey P fn fuel ctx₁ idx = some (k, tw) ∧
+        ∃ g ∈ gs, Kernel.guardCount fn fuel k g = some (s.param, s.width) := by
   have hacc : ∀ {st inv t sp al p},
       Kernel.accOf P fn fuel ctx gs st inv t sp al p = some (e, s) →
-      ∃ g ∈ gs, ∃ k, Kernel.guardCount fn fuel k g = some (s.param, s.width) := by
+      ∃ ctx₁ glbl gpc base idx k tw,
+        Kernel.nodeOf fuel ctx p = some (ctx₁, .gep glbl gpc base idx) ∧
+        Kernel.indexKey P fn fuel ctx₁ idx = some (k, tw) ∧
+        ∃ g ∈ gs, Kernel.guardCount fn fuel k g = some (s.param, s.width) := by
     intro st inv t sp al p ha
-    obtain ⟨_, -, -, -, -, -, -, -, -, -, -, -, k, -, -, -, -, -, -, -, -, -, -, hg, -⟩ :=
-      Kernel.accOf_some ha
+    obtain ⟨_, ctx₁, glbl, gpc, base, idx, -, -, -, -, -, -, k, tw, -, -, -, hn, -, -, -, -, -,
+      hk, hg, -⟩ := Kernel.accOf_some ha
     obtain ⟨g, hg1, hg2⟩ := List.exists_of_findSome?_eq_some hg
-    exact ⟨g, hg1, k, hg2⟩
+    exact ⟨ctx₁, glbl, gpc, base, idx, k, tw, hn, hk, g, hg1, hg2⟩
   unfold Kernel.effAcc at h
   split at h
   · split at h
@@ -415,66 +438,238 @@ theorem Kernel.effAcc_guard {P : Program} {fn : Func} {fuel : Nat} {ctx : List S
     · split at h
       · obtain ⟨a, ha, he⟩ := Option.map_eq_some_iff.1 h
         cases he
-        exact hacc ha
+        exact ⟨_, _, _, .inl rfl, hacc ha⟩
       · cases h
   · split at h
     · obtain ⟨a, ha, he⟩ := Option.map_eq_some_iff.1 h
       cases he
-      exact hacc ha
+      exact ⟨_, _, _, .inr ⟨_, rfl⟩, hacc ha⟩
     · cases h
   · cases h
 
-/-- **A path's accesses are bounded by guards it takes**: for every program, kernel, fuel,
-summaries `pre` before (the latest first), guards `gs` and path `ps` whose accesses `accs`
-`Kernel.pathAccs` reads, each access's scalar is a guard's count (`Kernel.guardCount` at some
-key gives its parameter and width), the guard being one of `gs` or the condition some block `x`
-of the path takes to the block `y` after it (`Kernel.taken`), in the context of `x` and the
-blocks before it, the latest first, then `pre`. So at `Kernel.footOf`'s start (`pre` and `gs`
-empty) every access's guard is a condition its path takes, the premise `ht` of
-`Kernel.Foot.Pre.taken_lt` at the block `x`, with `Kernel.effAcc_guard` at each block's effects.
--/
-theorem Kernel.pathAccs_guard {P : Program} {fn : Func} {fuel : Nat} :
+-- `Kernel.effAcc_guard` before gave only a guard of `gs` and some key; it follows.
+example {P : Program} {fn : Func} {fuel : Nat} {ctx : List Summary}
+    {gs : List (List Summary × SVal)} {x : SEff} {e : Kernel.FootBuf} {s : Kernel.FootScalar}
+    (h : Kernel.effAcc P fn fuel ctx gs x = some (some (e, s))) :
+    ∃ g ∈ gs, ∃ k, Kernel.guardCount fn fuel k g = some (s.param, s.width) := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, k, -, -, -, g, hg, hk⟩ := Kernel.effAcc_guard h
+  exact ⟨g, hg, k, hk⟩
+
+/-- **Each element of a `mapM` in `Option` has its result at its position**: for every function
+`f` to `Option`, list `l` and list `bs` that `l.mapM f` gives, and element `x` at position `j` of
+`l`, `f x` is some `b`, the element at position `j` of `bs`. -/
+theorem Kernel.getElem?_of_mapM {α β : Type} {f : α → Option β} {l : List α} {bs : List β}
+    (h : l.mapM f = some bs) {j : Nat} {x : α} (hj : l[j]? = some x) :
+    ∃ b, f x = some b ∧ bs[j]? = some b := by
+  have h2 := List.mapM_eq_some_iff_forall₂.1 h
+  clear h
+  induction h2 generalizing j with
+  | nil => simp at hj
+  | cons hab _ ih =>
+    cases j with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hj
+      subst hj
+      exact ⟨_, hab, rfl⟩
+    | succ j =>
+      simp only [List.getElem?_cons_succ] at hj ⊢
+      exact ih hj
+
+/-- **The guards before a block are conditions its path takes**, for every summaries `pre`
+before the path, conditions `gs` taken before it, blocks `ps₀` before the block `(l, ds, S)`:
+every guard of `Kernel.guardsTo pre gs l ps₀` is one of `gs` or the condition `c` some block `y`
+of `ps₀` takes to the block `z` after it in `ps₀ ++ [(l, ds, S)]` (`Kernel.taken`), in the
+context of `y` and the blocks before it, the latest first, then `pre`: the premise `ht` of
+`Kernel.Foot.Pre.taken_lt` at the block `y`. -/
+theorem Kernel.guardsTo_mem {l : Nat} {ds : List Cond} {S : Summary} :
+    ∀ {pre : List Summary} {gs : List (List Summary × SVal)}
+      {ps₀ : List (Nat × List Cond × Summary)}, ∀ g ∈ Kernel.guardsTo pre gs l ps₀,
+      g ∈ gs ∨ ∃ ps₁ y z ps₂ c, ps₀ ++ [(l, ds, S)] = ps₁ ++ y :: z :: ps₂ ∧
+        Kernel.taken y.2.2.exit (some z.1) = some c ∧
+        g = (y.2.2 :: ((ps₁.map (·.2.2)).reverse ++ pre), c) := by
+  intro pre gs ps₀
+  induction ps₀ generalizing pre gs with
+  | nil => exact fun g hg => .inl hg
+  | cons b ps₀ ih =>
+    obtain ⟨l₀, ds₀, S₀⟩ := b
+    intro g hg
+    rcases ih g hg with hg | ⟨ps₁, y, z, ps₂, c, he, ht, rfl⟩
+    · rcases List.mem_append.1 hg with hg | hg
+      · exact .inl hg
+      · right
+        cases ps₀ with
+        | nil =>
+          simp only [List.head?_nil, Option.map_none, Option.getD_none, Option.mem_toList,
+            Option.map_eq_some_iff] at hg
+          obtain ⟨c, hc', rfl⟩ := hg
+          exact ⟨[], (l₀, ds₀, S₀), (l, ds, S), [], c, rfl, hc', by simp⟩
+        | cons z ps₂ =>
+          simp only [List.head?_cons, Option.map_some, Option.getD_some, Option.mem_toList,
+            Option.map_eq_some_iff] at hg
+          obtain ⟨c, hc', rfl⟩ := hg
+          exact ⟨[], (l₀, ds₀, S₀), z, ps₂ ++ [(l, ds, S)], c, by simp, hc', by simp⟩
+    · right
+      exact ⟨(l₀, ds₀, S₀) :: ps₁, y, z, ps₂, c, by rw [List.cons_append, he]; rfl, ht, by simp⟩
+
+/-- **A path's access at the site it is read at, bounded by a guard taken before it**: for every
+program, kernel, fuel, summaries `pre` before (the latest first), guards `gs` and path `ps` whose
+accesses `accs` `Kernel.pathAccs` reads, every split `ps = ps₀ ++ (l, ds, S) :: rest` of the path
+at a block and effect `x` at position `j` of `S`'s effects whose access `Kernel.effAcc` reads as
+`a` in the context of `S` and the blocks of `ps₀`, the latest first, then `pre`, under the guards
+taken before the block (`Kernel.guardsTo`): `a` is one of `accs`, every one of those guards is
+one of `gs` or a condition a block of `ps₀` takes to the block after it (`Kernel.guardsTo_mem`),
+and `x` is a `load` or `store` through a `getelementptr` node whose index has a key `k` that one
+of those guards bounds by `a`'s scalar's parameter at its width (`Kernel.effAcc_guard`). The
+guard and the key are those of that effect, at that block of the path: two effects with equal
+accesses may have different guards (MojoProofTest/FootRun.lean, `guard_two`). So at
+`Kernel.footOf`'s start (`pre` and `gs` empty) the guard of every access is a condition its path
+takes at a block before the access's, the premise `ht` of `Kernel.Foot.Pre.taken_lt` at that
+block, at the key of the access's index. -/
+theorem Kernel.pathAccs_guard {P : Program} {fn : Func} {fuel : Nat} {pre : List Summary}
+    {gs : List (List Summary × SVal)} {ps : List (Nat × List Cond × Summary)}
+    {accs : List (Kernel.FootBuf × Kernel.FootScalar)}
+    (h : Kernel.pathAccs P fn fuel pre gs ps = some accs)
+    {ps₀ : List (Nat × List Cond × Summary)} {l : Nat} {ds : List Cond} {S : Summary}
+    {rest : List (Nat × List Cond × Summary)} (hps : ps = ps₀ ++ (l, ds, S) :: rest)
+    {j : Nat} {x : SEff} (hj : S.effs[j]? = some x) {a : Kernel.FootBuf × Kernel.FootScalar}
+    (hx : Kernel.effAcc P fn fuel (S :: ((ps₀.map (·.2.2)).reverse ++ pre))
+      (Kernel.guardsTo pre gs l ps₀) x = some (some a)) :
+    a ∈ accs ∧
+    (∀ g ∈ Kernel.guardsTo pre gs l ps₀, g ∈ gs ∨ ∃ ps₁ y z ps₂ c,
+      ps₀ ++ [(l, ds, S)] = ps₁ ++ y :: z :: ps₂ ∧
+      Kernel.taken y.2.2.exit (some z.1) = some c ∧
+      g = (y.2.2 :: ((ps₁.map (·.2.2)).reverse ++ pre), c)) ∧
+    ∃ lbl pc p, (x = .load lbl pc p ∨ ∃ v, x = .store lbl pc v p) ∧
+    ∃ ctx₁ glbl gpc base idx k tw,
+      Kernel.nodeOf fuel (S :: ((ps₀.map (·.2.2)).reverse ++ pre)) p =
+        some (ctx₁, .gep glbl gpc base idx) ∧
+      Kernel.indexKey P fn fuel ctx₁ idx = some (k, tw) ∧
+      ∃ g ∈ Kernel.guardsTo pre gs l ps₀,
+        Kernel.guardCount fn fuel k g = some (a.2.param, a.2.width) := by
+  refine ⟨?_, Kernel.guardsTo_mem, Kernel.effAcc_guard hx⟩
+  subst hps
+  induction ps₀ generalizing pre gs accs with
+  | nil =>
+    rw [List.nil_append, Kernel.pathAccs] at h
+    split_ifs at h
+    obtain ⟨here, hh, h⟩ := Option.bind_eq_some_iff.1 h
+    obtain ⟨more, -, h⟩ := Option.bind_eq_some_iff.1 h
+    cases h
+    obtain ⟨o, ho, hjo⟩ := Kernel.getElem?_of_mapM hh hj
+    simp only [List.map_nil, List.reverse_nil, List.nil_append, Kernel.guardsTo] at hx
+    rw [hx, Option.some.injEq] at ho
+    subst ho
+    exact List.mem_append_left _ (List.mem_filterMap.2 ⟨_, List.mem_of_getElem? hjo, rfl⟩)
+  | cons b ps₀ ih =>
+    obtain ⟨l₀, ds₀, S₀⟩ := b
+    rw [List.cons_append, Kernel.pathAccs] at h
+    split_ifs at h
+    obtain ⟨here, -, h⟩ := Option.bind_eq_some_iff.1 h
+    obtain ⟨more, hm, h⟩ := Option.bind_eq_some_iff.1 h
+    cases h
+    have e : (ps₀ ++ (l, ds, S) :: rest).head?.map (·.1) =
+        some ((ps₀.head?.map (·.1)).getD l) := by
+      cases ps₀ <;> rfl
+    rw [e] at hm
+    refine List.mem_append_right _ (ih ?_ hm)
+    simpa only [Kernel.guardsTo, List.map_cons, List.reverse_cons, List.append_assoc,
+      List.singleton_append] using hx
+
+-- `Kernel.pathAccs_guard` at fea1c6ff (`H` below) gave, for each member `a` of `accs`, some site
+-- of the path whose access is `a` and the guard there: for two sites with equal accesses, one
+-- site for both. The form before it (the statement of this example) gave the guard and some key
+-- with a split of the path at the guard's block. Neither follows from the statement above, which
+-- goes from a given site to the member and its guard: both are proved here by the fea1c6ff
+-- induction over the path, the older form from `H`. Nothing else uses them.
+example {P : Program} {fn : Func} {fuel : Nat} :
     ∀ {pre : List Summary} {gs : List (List Summary × SVal)}
       {ps : List (Nat × List Cond × Summary)} {accs : List (Kernel.FootBuf × Kernel.FootScalar)},
       Kernel.pathAccs P fn fuel pre gs ps = some accs →
       ∀ a ∈ accs, ∃ g k, Kernel.guardCount fn fuel k g = some (a.2.param, a.2.width) ∧
         (g ∈ gs ∨ ∃ ps₁ x y ps₂ c, ps = ps₁ ++ x :: y :: ps₂ ∧
           Kernel.taken x.2.2.exit (some y.1) = some c ∧
-          g = (x.2.2 :: ((ps₁.map (·.2.2)).reverse ++ pre), c))
-  | _, _, [], _, h => by
-    rw [Kernel.pathAccs] at h
-    cases h
-    simp
-  | pre, gs, (l, ds, S) :: rest, accs, h => by
-    rw [Kernel.pathAccs] at h
-    split_ifs at h with hc
-    · obtain ⟨here, hh, h⟩ := Option.bind_eq_some_iff.1 h
+          g = (x.2.2 :: ((ps₁.map (·.2.2)).reverse ++ pre), c)) := by
+  have H : ∀ {pre : List Summary} {gs : List (List Summary × SVal)}
+        {ps : List (Nat × List Cond × Summary)} {accs : List (Kernel.FootBuf × Kernel.FootScalar)},
+        Kernel.pathAccs P fn fuel pre gs ps = some accs →
+        ∀ a ∈ accs, ∃ ps₀ l ds S rest, ps = ps₀ ++ (l, ds, S) :: rest ∧
+          ∃ (j : Nat) (x : SEff) (gs₀ : List (List Summary × SVal)), S.effs[j]? = some x ∧
+          Kernel.effAcc P fn fuel (S :: ((ps₀.map (·.2.2)).reverse ++ pre)) gs₀ x =
+            some (some a) ∧
+          (∀ g ∈ gs₀, g ∈ gs ∨ ∃ ps₁ y z ps₂ c, ps₀ ++ [(l, ds, S)] = ps₁ ++ y :: z :: ps₂ ∧
+            Kernel.taken y.2.2.exit (some z.1) = some c ∧
+            g = (y.2.2 :: ((ps₁.map (·.2.2)).reverse ++ pre), c)) ∧
+          ∃ lbl pc p, (x = .load lbl pc p ∨ ∃ v, x = .store lbl pc v p) ∧
+          ∃ ctx₁ glbl gpc base idx k tw,
+            Kernel.nodeOf fuel (S :: ((ps₀.map (·.2.2)).reverse ++ pre)) p =
+              some (ctx₁, .gep glbl gpc base idx) ∧
+            Kernel.indexKey P fn fuel ctx₁ idx = some (k, tw) ∧
+            ∃ g ∈ gs₀, Kernel.guardCount fn fuel k g = some (a.2.param, a.2.width) := by
+    suffices H : ∀ {pre : List Summary} {gs : List (List Summary × SVal)}
+        {ps : List (Nat × List Cond × Summary)} {accs : List (Kernel.FootBuf × Kernel.FootScalar)},
+        Kernel.pathAccs P fn fuel pre gs ps = some accs →
+        ∀ a ∈ accs, ∃ ps₀ l ds S rest, ps = ps₀ ++ (l, ds, S) :: rest ∧
+          ∃ (j : Nat) (x : SEff) (gs₀ : List (List Summary × SVal)), S.effs[j]? = some x ∧
+          Kernel.effAcc P fn fuel (S :: ((ps₀.map (·.2.2)).reverse ++ pre)) gs₀ x =
+            some (some a) ∧
+          (∀ g ∈ gs₀, g ∈ gs ∨ ∃ ps₁ y z ps₂ c, ps₀ ++ [(l, ds, S)] = ps₁ ++ y :: z :: ps₂ ∧
+            Kernel.taken y.2.2.exit (some z.1) = some c ∧
+            g = (y.2.2 :: ((ps₁.map (·.2.2)).reverse ++ pre), c)) by
+      intro pre gs ps accs h a ha
+      obtain ⟨ps₀, l, ds, S, rest, hps, j, x, gs₀, hj, hx, hg⟩ := H h a ha
+      exact ⟨ps₀, l, ds, S, rest, hps, j, x, gs₀, hj, hx, hg, Kernel.effAcc_guard hx⟩
+    intro pre gs ps
+    induction ps generalizing pre gs with
+    | nil =>
+      intro accs h
+      rw [Kernel.pathAccs] at h
+      cases h
+      simp
+    | cons b rest ih =>
+      obtain ⟨l, ds, S⟩ := b
+      intro accs h
+      rw [Kernel.pathAccs] at h
+      split_ifs at h with hc
+      obtain ⟨here, hh, h⟩ := Option.bind_eq_some_iff.1 h
       obtain ⟨more, hm, h⟩ := Option.bind_eq_some_iff.1 h
       cases h
       intro a ha
       rcases List.mem_append.1 ha with ha | ha
       · rw [List.mem_filterMap] at ha
         obtain ⟨o, ho, rfl⟩ := ha
-        obtain ⟨x, -, hx⟩ := Kernel.mem_of_mapM hh _ ho
-        obtain ⟨g, hg, k, hk⟩ := Kernel.effAcc_guard hx
-        exact ⟨g, k, hk, .inl hg⟩
-      · obtain ⟨g, k, hk, hg⟩ := Kernel.pathAccs_guard hm a ha
-        refine ⟨g, k, hk, ?_⟩
-        rcases hg with hg | ⟨ps₁, x, y, ps₂, c, hps, hx, rfl⟩
+        obtain ⟨x, hxm, hx⟩ := Kernel.mem_of_mapM hh _ ho
+        obtain ⟨j, hj⟩ := List.mem_iff_getElem?.1 hxm
+        exact ⟨[], l, ds, S, rest, rfl, j, x, gs, hj, by simpa using hx, fun g hg => .inl hg⟩
+      · obtain ⟨ps₀, l', ds', S', rest', hps, j, x, gs₀, hj, hx, hg⟩ := ih hm a ha
+        refine ⟨(l, ds, S) :: ps₀, l', ds', S', rest', by rw [hps]; rfl, j, x, gs₀, hj,
+          by simpa using hx, fun g hg' => ?_⟩
+        rcases hg g hg' with hg | ⟨ps₁, y, z, ps₂, c, he, ht, rfl⟩
         · rcases List.mem_append.1 hg with hg | hg
           · exact .inl hg
           · right
-            cases rest with
+            subst hps
+            cases ps₀ with
             | nil =>
-              have hn : Kernel.taken S.exit none = none := by cases S.exit <;> rfl
-              simp [hn] at hg
-            | cons y ps₂ =>
-              simp only [List.head?_cons, Option.map_some, Option.mem_toList,
+              simp only [List.nil_append, List.head?_cons, Option.map_some, Option.mem_toList,
                 Option.map_eq_some_iff] at hg
               obtain ⟨c, hc', rfl⟩ := hg
-              exact ⟨[], (l, ds, S), y, ps₂, c, rfl, hc', by simp⟩
+              exact ⟨[], (l, ds, S), (l', ds', S'), [], c, rfl, hc', by simp⟩
+            | cons z ps₂ =>
+              simp only [List.cons_append, List.head?_cons, Option.map_some, Option.mem_toList,
+                Option.map_eq_some_iff] at hg
+              obtain ⟨c, hc', rfl⟩ := hg
+              exact ⟨[], (l, ds, S), z, ps₂ ++ [(l', ds', S')], c, by simp, hc', by simp⟩
         · right
-          refine ⟨(l, ds, S) :: ps₁, x, y, ps₂, c, by rw [hps]; rfl, hx, by simp⟩
+          exact ⟨(l, ds, S) :: ps₁, y, z, ps₂, c, by rw [List.cons_append, he]; rfl, ht, by simp⟩
+  intro pre gs ps accs h a ha
+  obtain ⟨ps₀, l, ds, S, rest, hps, -, -, gs₀, -, -, hgs, -, -, -, -, -, -, -, -, -, k, -, -, -,
+    g, hg, hk⟩ := H h a ha
+  refine ⟨g, k, hk, ?_⟩
+  rcases hgs g hg with h | ⟨ps₁, y, z, ps₂, c, he, ht, rfl⟩
+  · exact .inl h
+  · refine .inr ⟨ps₁, y, z, ps₂ ++ rest, c, ?_, ht, rfl⟩
+    rw [hps, ← List.singleton_append, ← List.append_assoc, he]
+    simp
 
 /-- **A walk goes on to each next block**: for every flag `c`, valuation `V`, path
 `(l, ds, S) :: (ps₁ ++ y :: ps₂)` that is a `WalkWith c` from `V`, the exit of the last block of
@@ -496,12 +691,12 @@ theorem WalkWith.dest_lastWith {c : Bool} {y : Nat × List Cond × Summary}
 
 /-- **The block a path's guard is taken at, on a walk**: for every flag `c`, valuation `V`, path
 `(l, ds, S) :: ps` that is a `WalkWith c` from `V` and split `ps₁ ++ x :: y :: ps₂` of it (the
-form `Sym.Kernel.pathAccs_guard` gives for a guard the path takes), some prefix `qs` of `ps`
-ends at `x`: the last block of `(l, ds, S) :: qs` (`Valuation.lastWith c`) has `x`'s summary,
-its blocks' summaries, the latest first, are `x`'s and then those of `ps₁`, and its exit at its
-entry valuation goes to `y`'s label (`Sym.WalkWith.dest_lastWith`). These are the premises
-`h₁`, `ht` (from `Kernel.taken` at `x`'s exit), `hd` and the guard's context in `hg` of
-`Sym.Kernel.Foot.Pre.taken_lt`. -/
+form `Sym.Kernel.pathAccs_guard` gives for a guard the path takes, with the blocks after the
+access's appended to `ps₂`), some prefix `qs` of `ps` ends at `x`: the last block of
+`(l, ds, S) :: qs` (`Valuation.lastWith c`) has `x`'s summary, its blocks' summaries, the latest
+first, are `x`'s and then those of `ps₁`, and its exit at its entry valuation goes to `y`'s label
+(`Sym.WalkWith.dest_lastWith`). These are the premises `h₁`, `ht` (from `Kernel.taken` at `x`'s
+exit), `hd` and the guard's context in `hg` of `Sym.Kernel.Foot.Pre.taken_lt`. -/
 theorem WalkWith.taken_at {c : Bool} {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
     {ps ps₁ ps₂ : List (Nat × List Cond × Summary)} {x y : Nat × List Cond × Summary}
     (hw : WalkWith c V ((l, ds, S) :: ps)) (hs : (l, ds, S) :: ps = ps₁ ++ x :: y :: ps₂) :
@@ -553,5 +748,102 @@ theorem Kernel.start_frame_fn {prog : Program} {fn : Func} {L : Launch} {args : 
     Kernel.start_args_at (R := fun _ => True) (fun _ _ => trivial) trivial h hfn k hk
   obtain ⟨f, hf, hfn', hpc⟩ := Thread.start_fn ht
   exact ⟨t, f, hg, hf, hfn', hpc⟩
+
+/-- **`F.Pre` gives each copy's round trip**, for every footprint `F`, kernel `fn`, layout,
+arguments and memory of `F.Pre`, and position `i` whose parameter `q` is `byval(T)`
+(`Param.byval?`) with argument `v`: `v` encodes as a `T` to bytes that decode back to `v`
+(`F.Pre`'s `byval` at `q`, `Kernel.byval_some`). -/
+theorem Kernel.Foot.Pre.copy_round {F : Kernel.Foot} {fn : Func} {l : Layout} {args : List Val}
+    {m : Mem} (hP : F.Pre fn l args m) {i : Nat} {q : Param} {t : Ty} {v : Val}
+    (hq : fn.params[i]? = some q) (ht : q.byval? = some t) (hv : args[i]? = some v) :
+    ∃ bs, l.encode t v = some bs ∧ l.decode t bs = some v :=
+  hP.byval q v (List.mem_iff_getElem?.2 ⟨i, List.getElem?_zip_eq_some.2 ⟨hq, hv⟩⟩) t
+    (Kernel.byval_some ht)
+
+/-- **A copy's load at a thread's entry valuation reads the argument**, for every program,
+kernel `fn` that is the program's entry of its name, launch, argument values `args`, memory,
+address choice and oracle whose `Grid.start` gives `(g, c)`, thread `k` of `g` with frame `f`,
+position `i` whose parameter `q` names register `r` (no earlier parameter naming `r`), statement
+`pc` of block `lbl` of `fn` that loads a `t` through a pointer of space `sp` with alignment `al`
+and metadata `md` that `Kernel.copyLoad` accepts at `q`, argument `v` at position `i` that encodes
+as a `t` to bytes that decode back to `v` (what `F.Pre` gives, `Kernel.Foot.Pre.copy_round`), and
+alignment `al` (`Layout.alignOf`) dividing `2 ^ w` (`w` the width of an address-space-0 pointer),
+and memory `M` that has each block of the start's memory that thread `k` owns (its copies among
+them; after every run of the other threads, `Grid.start_others_keep`): at every step count `n` and
+node values `vs`, the load of that statement through register `r` (`SNode.load`) at thread `k`'s
+entry valuation on `M` evaluates to `v` (`Kernel.copyLoad_whole`, `Grid.start_arg`,
+`Mem.load_byval`). That the thread's own steps before the load leave the copy unchanged is not
+here. -/
+theorem Kernel.copyLoad_start {prog : Program} {fn : Func} {L : Launch} {args : List Val}
+    {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
+    (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    {f : Frame} (hf : (Grid.thread g k).frames = [f]) {i : Nat} {q : Param} {r : Nat}
+    (hp : fn.params[i]? = some q) (hr : q.name = some r)
+    (hu : (fn.params.take i).all (·.name != some r) = true) {lbl pc : Nat} {d : Option Nat}
+    {vol : Bool} {t : Ty} {sp : Nat} {o : Value} {al : Option Nat} {md : List (String × Nat)}
+    (hs : fn.stmtAt lbl pc = some ⟨d, .load vol t ⟨.ptr sp, o⟩ al, md⟩)
+    (hl : Kernel.copyLoad prog.layout q t sp al md = true) {v : Val} (hv : args[i]? = some v)
+    (hrt : ∃ bs, prog.layout.encode t v = some bs ∧ prog.layout.decode t bs = some v)
+    (hal : prog.layout.alignOf al t ∣ 2 ^ (prog.layout.ptr 0).1) {M : Mem}
+    (hM : ∀ b x, g.mem.blocks b = some x → x.owner = .thread k → M.blocks b = some x)
+    (n : Nat) (vs : List (Except Fault Val)) (hfn : prog.entry fn.name = some fn := by rfl) :
+    (SNode.load lbl pc (.reg r)).eval (Valuation.entry (c k) n M f) vs = .ok v := by
+  obtain ⟨ht, rfl, hmd, a, rfl, ha⟩ := Kernel.copyLoad_whole hl
+  have hda : prog.layout.alignOf (some a) t ∣ prog.layout.align t := by
+    match a with
+    | 0 => exact Nat.dvd_refl _
+    | a + 1 => exact Nat.dvd_of_mod_eq_zero ha
+  obtain ⟨w, hreg, hA⟩ := Grid.start_arg h hk hf hp hv hr hu hfn
+  obtain ⟨b, bs, rfl, hb0, hpl, he, hb⟩ := hA.1 t ht
+  obtain ⟨bs', he', hd⟩ := hrt
+  rw [he, Option.some.injEq] at he'
+  subst he'
+  have hld : M.load prog.layout (c k).who 0 t ⟨b, 0⟩
+      (some (prog.layout.alignOf (some a) t)) = .ok v :=
+    Mem.load_byval (hM _ _ hb rfl) hb0 hpl he hd (by rw [(Grid.start_ctx h k).2.1]) hda hal
+  obtain ⟨t', f', h1, h2, h3, -⟩ := Kernel.start_frame_fn h hfn k hk
+  have hff : f' = f := by
+    simp only [Grid.thread, h1] at hf
+    rw [h2] at hf
+    exact (List.cons.inj hf).1
+  subst hff
+  obtain ⟨hP, -, -, -⟩ := Grid.start_ctx h k
+  simp only [SNode.eval, Valuation.stmt, Valuation.entry, h3, hs, SVal.eval, hreg, hP, hmd]
+  simp [bind, Except.bind, pure, Except.pure, Val.addr?, hld]
+
+-- The 8c7a9212 form, on the start's memory itself: it has its own blocks.
+example {prog : Program} {fn : Func} {L : Launch} {args : List Val}
+    {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
+    (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    {f : Frame} (hf : (Grid.thread g k).frames = [f]) {i : Nat} {q : Param} {r : Nat}
+    (hp : fn.params[i]? = some q) (hr : q.name = some r)
+    (hu : (fn.params.take i).all (·.name != some r) = true) {lbl pc : Nat} {d : Option Nat}
+    {vol : Bool} {t : Ty} {sp : Nat} {o : Value} {al : Option Nat} {md : List (String × Nat)}
+    (hs : fn.stmtAt lbl pc = some ⟨d, .load vol t ⟨.ptr sp, o⟩ al, md⟩)
+    (hl : Kernel.copyLoad prog.layout q t sp al md = true) {v : Val} (hv : args[i]? = some v)
+    (hrt : ∃ bs, prog.layout.encode t v = some bs ∧ prog.layout.decode t bs = some v)
+    (hal : prog.layout.alignOf al t ∣ 2 ^ (prog.layout.ptr 0).1)
+    (n : Nat) (vs : List (Except Fault Val)) (hfn : prog.entry fn.name = some fn := by rfl) :
+    (SNode.load lbl pc (.reg r)).eval (Valuation.entry (c k) n g.mem f) vs = .ok v :=
+  Kernel.copyLoad_start h hk hf hp hr hu hs hl hv hrt hal (fun _ _ e _ => e) n vs hfn
+
+-- The fea1c6ff form, at a codec `enc` of `t` with argument `enc x`: the codec's round trip
+-- (`Layout.Codec.round`) is the round trip `Kernel.copyLoad_start` asks.
+example {prog : Program} {fn : Func} {L : Launch} {args : List Val}
+    {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
+    (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    {f : Frame} (hf : (Grid.thread g k).frames = [f]) {i : Nat} {q : Param} {r : Nat}
+    (hp : fn.params[i]? = some q) (hr : q.name = some r)
+    (hu : (fn.params.take i).all (·.name != some r) = true) {lbl pc : Nat} {d : Option Nat}
+    {vol : Bool} {t : Ty} {sp : Nat} {o : Value} {al : Option Nat} {md : List (String × Nat)}
+    (hs : fn.stmtAt lbl pc = some ⟨d, .load vol t ⟨.ptr sp, o⟩ al, md⟩)
+    (hl : Kernel.copyLoad prog.layout q t sp al md = true)
+    {α : Type} {enc : α → Val} (hc : prog.layout.Codec t enc) {x : α}
+    (hv : args[i]? = some (enc x)) (hal : prog.layout.alignOf al t ∣ 2 ^ (prog.layout.ptr 0).1)
+    (n : Nat) (vs : List (Except Fault Val)) (hfn : prog.entry fn.name = some fn := by rfl) :
+    (SNode.load lbl pc (.reg r)).eval (Valuation.entry (c k) n g.mem f) vs = .ok (enc x) := by
+  obtain ⟨bs, he, -, hd⟩ := hc.round x
+  exact Kernel.copyLoad_start h hk hf hp hr hu hs hl hv ⟨bs, he, hd⟩ hal (fun _ _ e _ => e) n vs
+    hfn
 
 end MojoProof.Sym

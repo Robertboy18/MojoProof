@@ -551,8 +551,8 @@ Except.ok (g, c) → ∃ P, P 0 g.mem ∧ (∀ k < g.threads.size, ∀ (m' : Mem
 (Mem.Dead true m' (P (k + 1))) ps) ∨ ∃ C ∈ [], RetLsWith false (Mem.Dead true m' (P (k + 1)))
 C.loops (Valuation.entry (c k) 0 m' f) C.l C.ds C.S C.E) ∧ ∀ (m' : Mem), P g.threads.size m' → ((∀
 (a : Access), Event.access a ∈ m'.trace → a.who.thread < volume L.grid * volume L.block ∧ a.who.cta
-= a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse → GPUProof.racy sig (List.map
-(Event.toCore L) m'.trace).reverse = false) ∧ GPUProof.kept sig (List.map (Event.toCore L)
+= a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse → Core.racy sig (List.map
+(Event.toCore L) m'.trace).reverse = false) ∧ Core.kept sig (List.map (Event.toCore L)
 m'.trace).reverse = true ∧ ∃ y, obs m' = some y ∧ R y) → Kernel.Sound pathP pathK L args m adm obs
 R
 -/

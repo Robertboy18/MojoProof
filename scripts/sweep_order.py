@@ -42,6 +42,25 @@ class Ordered(typing.NamedTuple):
     graph: Graph
 
 
+def pinned_tables(lib: pathlib.Path) -> bool:
+    """The witness reader's pinned tables (`sweep_scope.load_pinned`) derived from the pinned files
+    under `lib`, as the witness step derives them, so a pinned call the graph does not resolve
+    (`DeviceContext()`, `ctx.enqueue_create_buffer(...)`, a cast) is read as the pinned library's
+    (completion 3); when they are missing or of another digest (`Unpinned`, a self-test's tree),
+    the tables as they were (a fixture's, or none: every such call of unknown completion, its
+    later edges may-edges). Whether they were derived."""
+    from sweep_scope import BUILTIN, PINNED, PINNED_AT, STD, Unpinned, load_pinned, use_pinned
+    was = (dict(PINNED), dict(BUILTIN), dict(STD), dict(PINNED_AT))
+    try:
+        load_pinned(lib)
+        return True
+    except Unpinned:
+        use_pinned(*was[:3])
+        PINNED_AT.clear()
+        PINNED_AT.update(was[3])
+        return False
+
+
 def order_table(src: pathlib.Path, lib: pathlib.Path | None, universe: pathlib.Path,
                 arch: typing.Callable[[str], str | None]) -> Ordered | str:
     """order.tsv for the export `src` and the library tree `lib` (`src` when None) against the
@@ -54,7 +73,11 @@ def order_table(src: pathlib.Path, lib: pathlib.Path | None, universe: pathlib.P
     offset and its edge kind); and a `# read` line per file read (its path, the
     SHA-256 of the bytes read or `-` for no file, its absolute name), in path order. Returns why
     nothing is to be written instead: universe.tsv names no commit, or a file was read at two
-    digests (changed while the step ran)."""
+    digests (changed while the step ran). With `lib`, the reader's pinned tables are first derived
+    from its pinned files (`pinned_tables`), so the graph's sure spans read the pinned calls as the
+    witness step does (`sweep_complete.completion`)."""
+    if lib is not None:
+        pinned_tables(lib)
     files, read = {}, {}
     for d in DIRS:
         for p in sorted((src / d).rglob('*.mojo')):

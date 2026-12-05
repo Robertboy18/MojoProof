@@ -110,7 +110,7 @@ shaped, the premises of `racy_iff`: `clash_of_race`. -/
 theorem racy_of_race {L : Launch} {tr : List Event} {p : Access × Access}
     (hU : ∀ a, Event.access a ∈ tr → a.who.thread < volume L.grid * volume L.block ∧
       a.who.cta = a.who.thread / volume L.block) (hs : Trace.Shaped tr.reverse)
-    (h : race? tr = some p) : GPUProof.racy sig (tr.map (Event.toCore L)).reverse = true :=
+    (h : race? tr = some p) : MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = true :=
   (racy_iff hU hs).2 (clash_of_race h)
 
 /-- A broken promise of `!invariant.load` in trace `tr` (the core's `kept` at `sig`): a load with
@@ -125,7 +125,7 @@ def broken? (tr : List Event) : Option (Access × Access) :=
 /-- A broken promise `broken?` finds makes the core's `kept` at `sig` false, for every launch and
 trace. -/
 theorem kept_of_broken {L : Launch} {tr : List Event} {p : Access × Access}
-    (h : broken? tr = some p) : GPUProof.kept sig (tr.map (Event.toCore L)).reverse = false := by
+    (h : broken? tr = some p) : MojoProof.Core.kept sig (tr.map (Event.toCore L)).reverse = false := by
   obtain ⟨x, hx, hf⟩ := List.exists_of_findSome?_eq_some h
   cases x with
   | barrier _ => cases hf
@@ -291,7 +291,7 @@ that has not returned, and has no step. -/
 def Stop.Holds (L : Launch) (c : Nat → Ctx) (g₀ : Grid) : Stop → Prop
   | .fault g n b e => ReflTransGen (Grid.Step L c) g₀ g ∧
       (if b then g.fire L c n else g.advance c n) = .error e
-  | .deadlock g => ReflTransGen (Grid.Step L c) g₀ g ∧ ¬ GPUProof.Done sig (g, L, c) ∧
+  | .deadlock g => ReflTransGen (Grid.Step L c) g₀ g ∧ ¬ MojoProof.Core.Done sig (g, L, c) ∧
       ∀ g', ¬ Grid.Step L c g g'
   | .out _ => True
 
@@ -504,7 +504,7 @@ theorem run_stop {fuel : Nat} : ∀ {phases : Nat} {g : Grid} {s : Stop},
 
 /-- The final grid of a replay is reachable from the start, and every thread has returned. -/
 theorem run_ok {fuel phases : Nat} {g g' : Grid} (h : run L c fuel phases g = .ok g') :
-    ReflTransGen (Grid.Step L c) g g' ∧ GPUProof.Done sig (g', L, c) :=
+    ReflTransGen (Grid.Step L c) g g' ∧ MojoProof.Core.Done sig (g', L, c) :=
   have h' := ok_of_eq run_eq h
   ⟨Grid.run_reach h', Grid.run_done h'⟩
 
@@ -633,7 +633,7 @@ theorem Grid.run_ub {L : Launch} {c : Nat → Ctx} {fuel phases : Nat} {g : Grid
     (hsz : g.threads.size ≤ volume L.grid * volume L.block)
     (h : g.run L c fuel phases = .error (.ub msg)) :
     ∃ g', ReflTransGen (Grid.Step L c) g g' ∧
-      (GPUProof.Faults sig (g', L, c) ∨ ¬ GPUProof.Done sig (g', L, c) ∧
+      (MojoProof.Core.Faults sig (g', L, c) ∨ ¬ MojoProof.Core.Done sig (g', L, c) ∧
         ∀ g'', ¬ Grid.Step L c g' g'') := by
   have he := Replay.run_eq (L := L) (c := c) (fuel := fuel) (phases := phases) (g := g)
   rw [h] at he

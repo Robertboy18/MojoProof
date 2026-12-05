@@ -8,12 +8,12 @@ grid `g₀`. The skeleton choices (every address,
 `ch` of `Grid.start`) and the payload choices (the float oracle) are fixed in `c`; `Grid.Step L c`
 is one step of any schedule.
 
-* The faults are the core's `GPUProof.Faults` at `sig` (`Grid.faults_iff`): some thread's step,
+* The faults are the core's `MojoProof.Core.Faults` at `sig` (`Grid.faults_iff`): some thread's step,
   or the completion of the collective call some thread waits at, is undefined behavior, an abort
   (`Fault.abort`, `llvm.trap`) or unsupported. `Grid.Safe`: no grid reachable from `g₀` faults;
   it covers both `Grid.advance` and `Grid.fire`, so a barrier with a returned participant or with
   participants at different barriers is a fault.
-* A grid is done when every thread of the launch has returned: the core's `GPUProof.Done` at
+* A grid is done when every thread of the launch has returned: the core's `MojoProof.Core.Done` at
   `sig` (`Grid.done_iff`: each thread number below `volume L.grid * volume L.block` is absent
   from the grid or has returned).
 * `Grid.Progress`: every reachable grid that is not done has a step (no deadlock). It is
@@ -37,7 +37,7 @@ is one step of any schedule.
   independently advancing blocks are races. This happens-before is contained in LLVM's and
   PTX's, so race freedom here implies theirs.
 * `Grid.Kept`: every reachable grid's trace keeps the promise of `!invariant.load` (the core's
-  `GPUProof.kept` at `sig` of its core events): no write and no `atomicrmw` touches the bytes such
+  `MojoProof.Core.kept` at `sig` of its core events): no write and no `atomicrmw` touches the bytes such
   a load reads (TRUST T12; the other promises of T12 are checked by the semantics or refused).
 * `Grid.Sound g₀ obs R`: the six above other than the faults (`Safe`, `Progress`,
   `Terminates`, `Determinate`, `RaceFree`, `Kept`), and every final grid's observation is
@@ -87,7 +87,7 @@ the bytes of an `!invariant.load` breaks its promise and a write next to them do
 (`Grid.not_safe_unreachable`); the launch of one thread is valid (`Launch.valid_one`), and so is
 the launch `launch2 x y bx by'` of `x` × `y` blocks of `bx` × `by'` threads when its sides fit
 the limits (`launch2_valid`). The core's steps and reachable states at `sig` are the grid's
-(`sig_step_iff`, `sig_reach_iff`), and a grid whose start is clean at `sig` (`GPUProof.Clean`)
+(`sig_step_iff`, `sig_reach_iff`), and a grid whose start is clean at `sig` (`MojoProof.Core.Clean`)
 and whose done grids agree is sound (`Grid.Sound.of_clean`). Sound grids and kernels
 (`Grid.sound_of_one_run`, `Grid.sound_returning`, `Kernel.sound_ret_launch`) are in
 MojoProof/Sem/Trace.lean, through the one-run theorem.
@@ -166,7 +166,7 @@ theorem trace_examples :
     let B := launch2 1 1 2 1
     let G := launch2 2 1 1 1
     let r (L : Launch) (tr : List Event) : Bool :=
-      GPUProof.racy sig (tr.map (Event.toCore L)).reverse
+      MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse
     r B [w 1 0, w 0 0] = true ∧ r G [w 1 1, .barrier 1, .barrier 0, w 0 0] = true ∧
       r B [w 1 0, .barrier 0, w 0 0] = false ∧
       r B [w 1 0 (some .add), w 0 0 (some .add)] = false ∧
@@ -174,16 +174,16 @@ theorem trace_examples :
       r B [w 1 0 (some .xchg), w 0 0 (some .xchg)] = true ∧
       r B [.access ⟨⟨1, 0⟩, ⟨1, 0⟩, 2, true, some .add, false⟩, w 0 0 (some .add)] = true ∧
       r B [.access ⟨⟨1, 0⟩, ⟨1, 1⟩, 0, true, none, false⟩, w 0 0] = false ∧
-      GPUProof.kept sig ([inv, w 0 0].map (Event.toCore Launch.one)).reverse = false ∧
-      GPUProof.kept sig ([inv, .access ⟨⟨0, 0⟩, ⟨1, 4⟩, 4, true, none, false⟩].map
+      MojoProof.Core.kept sig ([inv, w 0 0].map (Event.toCore Launch.one)).reverse = false ∧
+      MojoProof.Core.kept sig ([inv, .access ⟨⟨0, 0⟩, ⟨1, 4⟩, 4, true, none, false⟩].map
         (Event.toCore Launch.one)).reverse := by
   decide
 
-/-- The core's faults at `sig` (`GPUProof.Faults`), for every grid, launch and contexts: some
+/-- The core's faults at `sig` (`MojoProof.Core.Faults`), for every grid, launch and contexts: some
 thread's step, or the completion of the collective call some thread waits at, is undefined
 behavior, an abort or unsupported (any `Fault`). -/
 theorem Grid.faults_iff {g : Grid} {L : Launch} {c : Nat → Ctx} :
-    GPUProof.Faults sig (g, L, c) ↔ ∃ n e, g.advance c n = .error e ∨ g.fire L c n = .error e := by
+    MojoProof.Core.Faults sig (g, L, c) ↔ ∃ n e, g.advance c n = .error e ∨ g.fire L c n = .error e := by
   have hm : ∀ {γ δ : Type} {x : Except Fault γ} {f : γ → δ} {e : Fault},
       x.map f = .error e ↔ x = .error e := by
     intro γ δ x f e
@@ -213,7 +213,7 @@ contexts and thread. -/
 /-- A step at `sig` from `(g, L, c)` is a grid step with `(L, c)` kept, for every grid, launch,
 contexts and state. -/
 theorem sig_step_iff {g : Grid} {L : Launch} {c : Nat → Ctx} {s : sig.State} :
-    GPUProof.Step sig (g, L, c) s ↔ ∃ g', s = (g', L, c) ∧ Grid.Step L c g g' := by
+    MojoProof.Core.Step sig (g, L, c) s ↔ ∃ g', s = (g', L, c) ∧ Grid.Step L c g g' := by
   constructor
   · rintro (⟨a, h⟩ | ⟨n, h⟩)
     · rcases a with n | j
@@ -240,7 +240,7 @@ theorem sig_step_iff {g : Grid} {L : Launch} {c : Nat → Ctx} {s : sig.State} :
 and state: `s` is reachable from `(g₀, L, c)` exactly when it is `(g, L, c)` for a grid `g`
 reachable from `g₀` by `Grid.Step L c`. -/
 theorem sig_reach_iff {g₀ : Grid} {L : Launch} {c : Nat → Ctx} {s : sig.State} :
-    GPUProof.Reach sig (g₀, L, c) s ↔ ∃ g, s = (g, L, c) ∧ ReflTransGen (Grid.Step L c) g₀ g := by
+    MojoProof.Core.Reach sig (g₀, L, c) s ↔ ∃ g, s = (g, L, c) ∧ ReflTransGen (Grid.Step L c) g₀ g := by
   constructor
   · intro h
     induction h with
@@ -260,12 +260,12 @@ variable (L : Launch) (c : Nat → Ctx)
 
 /-- No grid reachable from `g₀` faults. -/
 def Safe (g₀ : Grid) : Prop :=
-  ∀ g, ReflTransGen (Step L c) g₀ g → ¬ GPUProof.Faults sig (g, L, c)
+  ∀ g, ReflTransGen (Step L c) g₀ g → ¬ MojoProof.Core.Faults sig (g, L, c)
 
 /-- No deadlock: every grid reachable from `g₀` in which some thread of the launch has not
 returned (the core's `Done` at `sig`) has a step. -/
 def Progress (g₀ : Grid) : Prop :=
-  ∀ g, ReflTransGen (Step L c) g₀ g → ¬ GPUProof.Done sig (g, L, c) → ∃ g', Step L c g g'
+  ∀ g, ReflTransGen (Step L c) g₀ g → ¬ MojoProof.Core.Done sig (g, L, c) → ∃ g', Step L c g g'
 
 /-- Every execution from `g₀` is finite, for steps of any threads in any order. -/
 def Terminates (g₀ : Grid) : Prop := Acc (fun g' g => Step L c g g') g₀
@@ -274,17 +274,17 @@ def Terminates (g₀ : Grid) : Prop := Acc (fun g' g => Step L c g g') g₀
 `Done` at `sig`) agree on `obs`. -/
 def Determinate {β : Type} (obs : Mem → Option β) (g₀ : Grid) : Prop :=
   ∀ g g', ReflTransGen (Step L c) g₀ g → ReflTransGen (Step L c) g₀ g' →
-    GPUProof.Done sig (g, L, c) → GPUProof.Done sig (g', L, c) → obs g.mem = obs g'.mem
+    MojoProof.Core.Done sig (g, L, c) → MojoProof.Core.Done sig (g', L, c) → obs g.mem = obs g'.mem
 
 /-- No grid reachable from `g₀` has a data race in its trace (the core's `racy` at `sig`). -/
 def RaceFree (g₀ : Grid) : Prop :=
   ∀ g, ReflTransGen (Step L c) g₀ g →
-    GPUProof.racy sig (g.mem.trace.map (Event.toCore L)).reverse = false
+    MojoProof.Core.racy sig (g.mem.trace.map (Event.toCore L)).reverse = false
 
 /-- Every grid reachable from `g₀` keeps the promise of `!invariant.load` in its trace: the
-core's `GPUProof.kept` at `sig` of its core events, oldest first. -/
+core's `MojoProof.Core.kept` at `sig` of its core events, oldest first. -/
 def Kept (g₀ : Grid) : Prop :=
-  ∀ g, ReflTransGen (Step L c) g₀ g → GPUProof.kept sig (g.mem.trace.map (Event.toCore L)).reverse
+  ∀ g, ReflTransGen (Step L c) g₀ g → MojoProof.Core.kept sig (g.mem.trace.map (Event.toCore L)).reverse
 
 /-- The grid `g₀` is safe, race free, keeps the promise of `!invariant.load`, makes progress,
 terminates and is determinate for `obs`, and every reachable grid in which every thread has
@@ -306,24 +306,24 @@ structure Sound {β : Type} (g₀ : Grid) (obs : Mem → Option β) (R : β → 
   determinate : Determinate L c obs g₀
   /-- Every reachable grid in which every thread of the launch has returned has an observation,
   and it satisfies `R`. -/
-  post : ∀ g, ReflTransGen (Step L c) g₀ g → GPUProof.Done sig (g, L, c) →
+  post : ∀ g, ReflTransGen (Step L c) g₀ g → MojoProof.Core.Done sig (g, L, c) →
     ∃ y, obs g.mem = some y ∧ R y
 
 variable {L c}
 
 /-- **A clean state at `sig` is a sound grid once its done grids observe alike**, for every
 launch, contexts, grid, observation of the memory and relation: if the state `(g₀, L, c)` is
-clean at `sig` (`GPUProof.Clean`), the grid `g₀` is sound (`Grid.Sound`) for `obs` and `R` when
+clean at `sig` (`MojoProof.Core.Clean`), the grid `g₀` is sound (`Grid.Sound`) for `obs` and `R` when
 its reachable done grids agree on `obs` and each observes a value that meets `R`. Each grid that
 `g₀` reaches is a state that `(g₀, L, c)` reaches (`sig_reach_iff`), so it does not fault, race
 or break a frozen read; a step at `sig` is a grid step (`sig_step_iff`), so a grid that is not
 done steps and every run of grids is finite. -/
 theorem Sound.of_clean {g₀ : Grid} {β : Type} {obs : Mem → Option β} {R : β → Prop}
-    (h : GPUProof.Clean sig (g₀, L, c)) (hdet : Determinate L c obs g₀)
-    (post : ∀ g, ReflTransGen (Step L c) g₀ g → GPUProof.Done sig (g, L, c) →
+    (h : MojoProof.Core.Clean sig (g₀, L, c)) (hdet : Determinate L c obs g₀)
+    (post : ∀ g, ReflTransGen (Step L c) g₀ g → MojoProof.Core.Done sig (g, L, c) →
       ∃ y, obs g.mem = some y ∧ R y) :
     Sound L c g₀ obs R := by
-  have up : ∀ {g}, ReflTransGen (Step L c) g₀ g → GPUProof.Reach sig (g₀, L, c) (g, L, c) :=
+  have up : ∀ {g}, ReflTransGen (Step L c) g₀ g → MojoProof.Core.Reach sig (g₀, L, c) (g, L, c) :=
     fun hg => sig_reach_iff.2 ⟨_, rfl, hg⟩
   refine ⟨fun g hg => h.safe (g, L, c) (up hg), fun g hg => h.raceFree (g, L, c) (up hg),
     fun g hg => h.kept (g, L, c) (up hg), fun g hg hnd => ?_, ?_, hdet, post⟩
@@ -331,13 +331,13 @@ theorem Sound.of_clean {g₀ : Grid} {β : Type} {obs : Mem → Option β} {R : 
     obtain ⟨g', -, hs'⟩ := sig_step_iff.1 hs'
     exact ⟨g', hs'⟩
   · exact Subrelation.accessible (q := fun g' g => Step L c g g')
-      (r := InvImage (fun s' s => GPUProof.Step sig s s') fun g => (g, L, c))
+      (r := InvImage (fun s' s => MojoProof.Core.Step sig s s') fun g => (g, L, c))
       (fun hs => sig_step_iff.2 ⟨_, rfl, hs⟩) (InvImage.accessible _ h.terminates)
 
 /-- **The core's `Done` at a grid**, for every launch, contexts and grid: every thread of the
 launch has returned exactly when each thread number below `volume L.grid * volume L.block` is
 absent from the grid or has returned (`sigStatus` is `.done` there), as `sig` has no jobs. -/
-theorem done_iff {g : Grid} : GPUProof.Done sig (g, L, c) ↔
+theorem done_iff {g : Grid} : MojoProof.Core.Done sig (g, L, c) ↔
     ∀ n < volume L.grid * volume L.block, g.threads[n]? = none ∨ g.threads[n]? = some .done := by
   have e : ∀ n, sigStatus g n = .done ↔ g.threads[n]? = none ∨ g.threads[n]? = some .done := by
     intro n
@@ -349,7 +349,7 @@ theorem done_iff {g : Grid} : GPUProof.Done sig (g, L, c) ↔
 /-- A grid all of whose threads have returned is done, for every launch and contexts: a thread
 number of the launch beyond the grid's threads is absent. -/
 theorem done_of_all {g : Grid} (h : g.threads.all (· matches .done) = true) :
-    GPUProof.Done sig (g, L, c) := by
+    MojoProof.Core.Done sig (g, L, c) := by
   rw [Array.all_eq_true] at h
   refine done_iff.2 fun n _ => ?_
   by_cases hn : n < g.threads.size
@@ -364,7 +364,7 @@ theorem done_of_all {g : Grid} (h : g.threads.all (· matches .done) = true) :
 /-- In a done grid with at most the launch's number of threads, thread `n` is absent or has
 returned, for every `n`. -/
 theorem Done.get {g : Grid} (hs : g.threads.size ≤ volume L.grid * volume L.block)
-    (h : GPUProof.Done sig (g, L, c)) (n : Nat) :
+    (h : MojoProof.Core.Done sig (g, L, c)) (n : Nat) :
     g.threads[n]? = none ∨ g.threads[n]? = some .done := by
   by_cases hn : n < volume L.grid * volume L.block
   · exact done_iff.1 h n hn
@@ -374,7 +374,7 @@ theorem Done.get {g : Grid} (hs : g.threads.size ≤ volume L.grid * volume L.bl
 /-- All threads of a done grid with at most the launch's number of threads have returned (the
 converse of `Grid.done_of_all`). -/
 theorem Done.all {g : Grid} (hs : g.threads.size ≤ volume L.grid * volume L.block)
-    (h : GPUProof.Done sig (g, L, c)) : g.threads.all (· matches .done) = true := by
+    (h : MojoProof.Core.Done sig (g, L, c)) : g.threads.all (· matches .done) = true := by
   rw [Array.all_eq_true]
   intro i hi
   have := Done.get hs h i
@@ -386,7 +386,7 @@ theorem Done.all {g : Grid} (hs : g.threads.size ≤ volume L.grid * volume L.bl
 
 /-- A done grid with at most the launch's number of threads has no step. -/
 theorem Done.final {g g' : Grid} (hs : g.threads.size ≤ volume L.grid * volume L.block)
-    (h : GPUProof.Done sig (g, L, c)) : ¬ Step L c g g' := by
+    (h : MojoProof.Core.Done sig (g, L, c)) : ¬ Step L c g g' := by
   rintro ⟨n, h'⟩
   rcases Done.get hs h n with hn | hn <;> simp [advance, fire, hn, pure, Except.pure] at h'
 
@@ -401,7 +401,7 @@ theorem advance_run {g : Grid} {n : Nat} {t : Thread}
 /-- Under safety, progress needs only the grids in which no thread runs: there, the collective
 call some thread waits at completes. -/
 theorem progress_of_fire {g₀ : Grid} (hs : Safe L c g₀)
-    (h : ∀ g, ReflTransGen (Step L c) g₀ g → ¬ GPUProof.Done sig (g, L, c) →
+    (h : ∀ g, ReflTransGen (Step L c) g₀ g → ¬ MojoProof.Core.Done sig (g, L, c) →
       (∀ (n : Nat) (t : Thread), g.threads[n]? ≠ some (Status.run t)) →
       ∃ n g', g.fire L c n = .ok (some g')) : Progress L c g₀ := by
   intro g hr hd
@@ -417,7 +417,7 @@ theorem progress_of_fire {g₀ : Grid} (hs : Safe L c g₀)
 
 /-- The grid the evaluator returns is done: all its threads have returned (`Grid.done_of_all`). -/
 theorem run_done {fuel : Nat} :
-    ∀ {phases : Nat} {g g' : Grid}, g.run L c fuel phases = .ok g' → GPUProof.Done sig (g', L, c)
+    ∀ {phases : Nat} {g g' : Grid}, g.run L c fuel phases = .ok g' → MojoProof.Core.Done sig (g', L, c)
   | 0, g, g', h => by simp [run] at h
   | phases + 1, g, g', h => by
     simp only [run] at h
@@ -441,10 +441,10 @@ variable {β : Type} {obs : Mem → Option β} {R : β → Prop} {g₀ : Grid}
 /-- A sound grid has a final grid, and all its final grids observe one value, which satisfies
 `R`. -/
 theorem Sound.result (h : Sound L c g₀ obs R) :
-    ∃ y, R y ∧ (∃ g, ReflTransGen (Step L c) g₀ g ∧ GPUProof.Done sig (g, L, c)) ∧
-      ∀ g, ReflTransGen (Step L c) g₀ g → GPUProof.Done sig (g, L, c) → obs g.mem = some y := by
+    ∃ y, R y ∧ (∃ g, ReflTransGen (Step L c) g₀ g ∧ MojoProof.Core.Done sig (g, L, c)) ∧
+      ∀ g, ReflTransGen (Step L c) g₀ g → MojoProof.Core.Done sig (g, L, c) → obs g.mem = some y := by
   suffices ∀ g, Acc (fun g' g => Step L c g g') g → ReflTransGen (Step L c) g₀ g →
-      ∃ g', ReflTransGen (Step L c) g₀ g' ∧ GPUProof.Done sig (g', L, c) by
+      ∃ g', ReflTransGen (Step L c) g₀ g' ∧ MojoProof.Core.Done sig (g', L, c) by
     obtain ⟨g, hr, hd⟩ := this g₀ h.terminates .refl
     obtain ⟨y, hy, hR⟩ := h.post g hr hd
     exact ⟨y, hR, ⟨g, hr, hd⟩, fun g' hr' hd' => (h.determinate g' g hr' hr hd' hd).trans hy⟩
@@ -452,7 +452,7 @@ theorem Sound.result (h : Sound L c g₀ obs R) :
   induction hg with
   | intro g _ ih =>
     intro hr
-    by_cases hd : GPUProof.Done sig (g, L, c)
+    by_cases hd : MojoProof.Core.Done sig (g, L, c)
     · exact ⟨g, hr, hd⟩
     · obtain ⟨g', hs⟩ := h.progress g hr hd
       exact ih g' hs (hr.tail hs)
@@ -488,7 +488,7 @@ theorem Kernel.Sound.exists_obs {β : Type} {prog : Program} {fn : Func} {L : La
     {obs : Mem → Option β} {R : β → Prop} (h : Kernel.Sound prog fn L args m adm obs R)
     {ch : Nat → Nat} {ω : Nat → Nat → Nat} (ha : adm ch ω) :
     ∃ y, (∃ g c g', Grid.start prog fn L args m ch ω = .ok (g, c) ∧
-      Relation.ReflTransGen (Grid.Step L c) g g' ∧ GPUProof.Done sig (g', L, c) ∧
+      Relation.ReflTransGen (Grid.Step L c) g g' ∧ MojoProof.Core.Done sig (g', L, c) ∧
         obs g'.mem = some y) ∧ R y := by
   obtain ⟨g, c, hs, hS⟩ := h ch ω ha
   obtain ⟨y, hR, ⟨g', hr, hd⟩, hy⟩ := hS.result

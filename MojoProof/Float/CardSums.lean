@@ -45,13 +45,13 @@ abbrev FullTree (n : ℕ) : Type := {t : ReductionTree (Fin n) // t.leaves.Perm 
 
 /-- Agreeing up to NaN payloads on every input, for every format and `n`: the equivalence on
 `FullTree n` relating two trees whose IEEE sums are `NaNEq` at every input of `fmt` (an
-equivalence because `NaNEq` is one, `GPUProof.UpToNaN.equivalence`). -/
+equivalence because `NaNEq` is one, `MojoProof.Core.UpToNaN.equivalence`). -/
 def sumSetoid (fmt : FloatFormat) (n : ℕ) : Setoid (FullTree n) where
   r t t' := ∀ v : Fin n → Model fmt,
     NaNEq (t.1.eval (fun x y => Model.add x y) v) (t'.1.eval (fun x y => Model.add x y) v)
-  iseqv := ⟨fun _ _ => (GPUProof.UpToNaN.equivalence _).refl _,
-    fun h v => (GPUProof.UpToNaN.equivalence _).symm (h v),
-    fun h h' v => (GPUProof.UpToNaN.equivalence _).trans (h v) (h' v)⟩
+  iseqv := ⟨fun _ _ => (MojoProof.Core.UpToNaN.equivalence _).refl _,
+    fun h v => (MojoProof.Core.UpToNaN.equivalence _).symm (h v),
+    fun h h' v => (MojoProof.Core.UpToNaN.equivalence _).trans (h v) (h' v)⟩
 
 /-- The functions of `n` inputs that an IEEE sum computes, for every format and `n`: the trees of
 `FullTree n` up to agreeing up to NaN payloads on every input of `fmt` (`sumSetoid`). -/

@@ -64,7 +64,7 @@ on `launch2 2 1 4 1`, without the second barrier, is racy (thread 0 reads cell 1
 namespace MojoProofTest.Shared
 
 open MojoProof.LLVM MojoProof.Sem Relation
-open GPUProof (Path.exists_iff)
+open MojoProof.Core (Path.exists_iff)
 open MojoProofTest.Transpose (acc4)
 open MojoProofTest.Confluence (kern kprog two)
 open MojoProofTest.ScheduleOwned (tidName tidDecl obs1)
@@ -102,7 +102,7 @@ theorem phases_tr : (phases tr).1 =
 `w = 1` and the strides `s`: `tr` has the premises of `racy_iff` (`Trace.fits_of_check`) and no
 race. -/
 theorem racy_eq_false_tr :
-    GPUProof.racy sig (tr.map (Event.toCore (launch2 2 1 4 1))).reverse = false := by
+    MojoProof.Core.racy sig (tr.map (Event.toCore (launch2 2 1 4 1))).reverse = false := by
   obtain ⟨hU, hs⟩ := Trace.fits_of_check (L := launch2 2 1 4 1) (tr := tr) (by decide +kernel)
   refine racy_halving hU hs (B := 4) (w := 1) (s := s) (ofSh := fun _ => some 0)
     (G := fun _ => none)
@@ -116,7 +116,7 @@ theorem racy_eq_false_tr :
 
 /-- The twin without the barriers is racy. -/
 example :
-    GPUProof.racy sig ((p2 ++ p1 ++ p0).map (Event.toCore (launch2 2 1 4 1))).reverse = true := by
+    MojoProof.Core.racy sig ((p2 ++ p1 ++ p0).map (Event.toCore (launch2 2 1 4 1))).reverse = true := by
   decide +kernel
 
 /-- The trace, newest first: thread `k < 4` writes byte `3 - k` of block 0, a barrier of block
@@ -130,7 +130,7 @@ def trR : List Event :=
 `launch2 2 1 4 1`, `B = 4`, `w = 1` and the cell map `3 - ·`, injective on `[0, 4)`: `trR` has the
 premises of `racy_iff` (`Trace.fits_of_check`) and no race. -/
 theorem racy_trR :
-    GPUProof.racy sig (trR.map (Event.toCore (launch2 2 1 4 1))).reverse = false := by
+    MojoProof.Core.racy sig (trR.map (Event.toCore (launch2 2 1 4 1))).reverse = false := by
   obtain ⟨hU, hs⟩ := Trace.fits_of_check (L := launch2 2 1 4 1) (tr := trR) (by decide +kernel)
   refine racy_cells hU hs (B := 4) (w := 1) (by decide) (cell := (3 - ·))
     (fun i hi j hj e => by omega)
@@ -145,7 +145,7 @@ theorem racy_trR :
   rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
 
 /-- The twin of the injectivity premise: threads 0 and 1 writing one cell in one phase race. -/
-example : GPUProof.racy sig ([.access (acc4 1 0 true), .access (acc4 0 0 true)].map
+example : MojoProof.Core.racy sig ([.access (acc4 1 0 true), .access (acc4 0 0 true)].map
     (Event.toCore (launch2 2 1 4 1))).reverse = true := by
   decide +kernel
 
@@ -161,7 +161,7 @@ def trA : List Event := .access (add1 4 1) :: .access (add1 0 0) :: tr
 (`Trace.fits_of_check`), its two accesses of block 1 are atomics of one operation at one pointer
 with one length, and the trace without them is `tr`, which has no race. -/
 theorem racy_trA :
-    GPUProof.racy sig (trA.map (Event.toCore (launch2 2 1 4 1))).reverse = false := by
+    MojoProof.Core.racy sig (trA.map (Event.toCore (launch2 2 1 4 1))).reverse = false := by
   obtain ⟨hU, hs⟩ := Trace.fits_of_check (L := launch2 2 1 4 1) (tr := trA) (by decide +kernel)
   have h0 : ∀ a, Event.access a ∈ tr → a.ptr.block = 0 := fun a h => by
     have := List.all_eq_true.1 (by decide : tr.all (fun e => match e with
@@ -184,7 +184,7 @@ theorem racy_trA :
     exact racy_eq_false_tr
 
 /-- The twin: with thread 4's update a plain store, the trace is racy. -/
-example : GPUProof.racy sig ((.access { add1 4 1 with atomic := none } :: .access (add1 0 0) ::
+example : MojoProof.Core.racy sig ((.access { add1 4 1 with atomic := none } :: .access (add1 0 0) ::
     tr).map (Event.toCore (launch2 2 1 4 1))).reverse = true := by
   decide +kernel
 
@@ -340,17 +340,17 @@ every thread has returned, but thread 1 reads cell 0 in the phase in which threa
 the trace is racy, the grid is bad and the start's grid is sound for no observation. -/
 theorem sh_twin :
     ReflTransGen (Grid.Step two (shRun two 2 false).2) (shRun two 2 false).1 shTwin ∧
-    GPUProof.Done sig (shTwin, two, (shRun two 2 false).2) ∧
-    GPUProof.racy sig (shTwin.mem.trace.map (Event.toCore two)).reverse = true ∧
-    GPUProof.Bad sig (shTwin, two, (shRun two 2 false).2) ∧
+    MojoProof.Core.Done sig (shTwin, two, (shRun two 2 false).2) ∧
+    MojoProof.Core.racy sig (shTwin.mem.trace.map (Event.toCore two)).reverse = true ∧
+    MojoProof.Core.Bad sig (shTwin, two, (shRun two 2 false).2) ∧
     ∀ {β : Type} (obs : Mem → Option β) (R : β → Prop),
       ¬ Grid.Sound two (shRun two 2 false).2 (shRun two 2 false).1 obs R := by
   have hr : ReflTransGen (Grid.Step two (shRun two 2 false).2) (shRun two 2 false).1 shTwin :=
     Path.exists_iff.1 ⟨_, path_advs _ [0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0]
       (by decide +kernel) (.nil _)⟩
-  have hd : GPUProof.Done sig (shTwin, two, (shRun two 2 false).2) :=
+  have hd : MojoProof.Core.Done sig (shTwin, two, (shRun two 2 false).2) :=
     Grid.done_of_all (by decide +kernel)
-  have hk : GPUProof.racy sig (shTwin.mem.trace.map (Event.toCore two)).reverse = true := by
+  have hk : MojoProof.Core.racy sig (shTwin.mem.trace.map (Event.toCore two)).reverse = true := by
     decide +kernel
   refine ⟨hr, hd, hk, (Grid.Done.bad_iff (by decide +kernel) hd).2 (.inl hk), fun _ _ hs => ?_⟩
   have := hs.raceFree _ hr
@@ -548,21 +548,21 @@ sound for no observation. -/
 theorem red_twin :
     ReflTransGen (Grid.Step (launch2 2 1 4 1) (redRun (launch2 2 1 4 1) 2 false).2)
         (redRun (launch2 2 1 4 1) 2 false).1 (redEnd (launch2 2 1 4 1) 2 false) ∧
-      GPUProof.Done sig
+      MojoProof.Core.Done sig
         (redEnd (launch2 2 1 4 1) 2 false, launch2 2 1 4 1, (redRun (launch2 2 1 4 1) 2 false).2) ∧
-      GPUProof.racy sig ((redEnd (launch2 2 1 4 1) 2 false).mem.trace.map
+      MojoProof.Core.racy sig ((redEnd (launch2 2 1 4 1) 2 false).mem.trace.map
         (Event.toCore (launch2 2 1 4 1))).reverse = true ∧
-      GPUProof.Bad sig
+      MojoProof.Core.Bad sig
         (redEnd (launch2 2 1 4 1) 2 false, launch2 2 1 4 1, (redRun (launch2 2 1 4 1) 2 false).2) ∧
       ∀ {β : Type} (obs : Mem → Option β) (R : β → Prop),
         ¬ Grid.Sound (launch2 2 1 4 1) (redRun (launch2 2 1 4 1) 2 false).2
           (redRun (launch2 2 1 4 1) 2 false).1 obs R := by
   have hr := Grid.run_reach (redRun_ok (launch2 2 1 4 1) 2 false (by decide +kernel))
-  have hd : GPUProof.Done sig
+  have hd : MojoProof.Core.Done sig
       (redEnd (launch2 2 1 4 1) 2 false, launch2 2 1 4 1, (redRun (launch2 2 1 4 1) 2 false).2) :=
     Grid.done_of_all (by decide +kernel)
   have hf := Grid.start_reach_fits (redRun_start (launch2 2 1 4 1) 2 false (by decide +kernel)) hr
-  have hk : GPUProof.racy sig ((redEnd (launch2 2 1 4 1) 2 false).mem.trace.map
+  have hk : MojoProof.Core.racy sig ((redEnd (launch2 2 1 4 1) 2 false).mem.trace.map
       (Event.toCore (launch2 2 1 4 1))).reverse = true := by
     rw [racy_iff hf.trace hf.2, (phasesF_eq _).1]
     decide +kernel

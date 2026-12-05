@@ -48,7 +48,7 @@ whose step faults.
 namespace MojoProof.Sem
 
 open MojoProof.LLVM Relation TorchLean
-open GPUProof
+open MojoProof.Core
 
 /-- **Schedule independence (T2 in docs/proofs/schedule.md).** For every program, kernel, launch,
 arguments, address choice and oracle, on a caller's memory every pointer byte of whose blocks names
@@ -58,7 +58,7 @@ theorem Grid.confluent {prog : Program} {fn : Func} {L : Launch} {args : List Va
     {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g₀ : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c)) (hm : m.BytesIn m.Known) :
     Confluent (fun x y : {g // ReflTransGen (Grid.Step L c) g₀ g} => Grid.Step L c x.1 y.1)
-      (fun x y => x.1.Same y.1) (fun x => GPUProof.Bad sig (x.1, L, c)) where
+      (fun x y => x.1.Same y.1) (fun x => MojoProof.Core.Bad sig (x.1, L, c)) where
   refl x := .refl x.1
   symm := Grid.Same.symm
   trans := Grid.Same.trans
@@ -117,8 +117,8 @@ theorem Grid.start_sound {prog : Program} {fn : Func} {L : Launch} {args : List 
     (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c)) (hm : m.BytesIn m.Known)
     {β : Type} {obs : Mem → Option β} {R : β → Prop}
     (hO : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
-    {n : Nat} {z : Grid} (run : Path (Grid.Step L c) n g₀ z) (hz : GPUProof.Done sig (z, L, c))
-    (hb : ¬ GPUProof.Bad sig (z, L, c)) {y : β} (hy : obs z.mem = some y) (hR : R y) :
+    {n : Nat} {z : Grid} (run : Path (Grid.Step L c) n g₀ z) (hz : MojoProof.Core.Done sig (z, L, c))
+    (hb : ¬ MojoProof.Core.Bad sig (z, L, c)) {y : β} (hy : obs z.mem = some y) (hR : R y) :
     Grid.Sound L c g₀ obs R := by
   obtain ⟨_, hp⟩ := run.lift .refl
   exact Grid.sound_of_one_run (π := Subtype.val) (Grid.confluent h hm) (fun hs => hs)
@@ -136,9 +136,9 @@ schedule), so is every reachable grid without a step. -/
 theorem Grid.start_refute {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g₀ : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c)) (hm : m.BytesIn m.Known)
-    {b z : Grid} (hb : ReflTransGen (Grid.Step L c) g₀ b) (hB : GPUProof.Bad sig (b, L, c))
+    {b z : Grid} (hb : ReflTransGen (Grid.Step L c) g₀ b) (hB : MojoProof.Core.Bad sig (b, L, c))
     (hz : ReflTransGen (Grid.Step L c) g₀ z) (hn : ∀ g, ¬ Grid.Step L c z g) :
-    GPUProof.Bad sig (z, L, c) := by
+    MojoProof.Core.Bad sig (z, L, c) := by
   obtain ⟨_, hb⟩ := Path.exists_iff.2 hb
   obtain ⟨_, hz⟩ := Path.exists_iff.2 hz
   obtain ⟨_, hb⟩ := hb.lift .refl
@@ -150,8 +150,8 @@ theorem Grid.start_refute {prog : Program} {fn : Func} {L : Launch} {args : List
 `RaceEnabled` at `sig`), for every launch and contexts: no thread runs and no collective call
 completes. -/
 theorem Grid.Done.not_raceEnabled {L : Launch} {c : Nat → Ctx} {g : Grid}
-    (hs : g.threads.size ≤ volume L.grid * volume L.block) (h : GPUProof.Done sig (g, L, c)) :
-    ¬ GPUProof.RaceEnabled sig (g, L, c) := by
+    (hs : g.threads.size ≤ volume L.grid * volume L.block) (h : MojoProof.Core.Done sig (g, L, c)) :
+    ¬ MojoProof.Core.RaceEnabled sig (g, L, c) := by
   intro he
   rcases Grid.raceEnabled_iff.1 he with ⟨n, t, ht, -⟩ | ⟨n, g', hf, -⟩
   · rcases Grid.Done.get hs h n with hn | hn <;> simp [hn] at ht
@@ -162,10 +162,10 @@ most the launch's number of threads: the grid is bad exactly when its trace is r
 promise of `!invariant.load`, since it neither faults (`done_not_faults`) nor has a race enabled
 (`Grid.Done.not_raceEnabled`). -/
 theorem Grid.Done.bad_iff {L : Launch} {c : Nat → Ctx} {g : Grid}
-    (hs : g.threads.size ≤ volume L.grid * volume L.block) (h : GPUProof.Done sig (g, L, c)) :
-    GPUProof.Bad sig (g, L, c) ↔
-      GPUProof.racy sig (g.mem.trace.map (Event.toCore L)).reverse = true ∨
-      GPUProof.kept sig (g.mem.trace.map (Event.toCore L)).reverse = false :=
+    (hs : g.threads.size ≤ volume L.grid * volume L.block) (h : MojoProof.Core.Done sig (g, L, c)) :
+    MojoProof.Core.Bad sig (g, L, c) ↔
+      MojoProof.Core.racy sig (g.mem.trace.map (Event.toCore L)).reverse = true ∨
+      MojoProof.Core.kept sig (g.mem.trace.map (Event.toCore L)).reverse = false :=
   ⟨fun hb => (hb.resolve_left (done_not_faults hs h)).imp_right
       fun hb => hb.resolve_right (Grid.Done.not_raceEnabled hs h),
     fun hb => .inr (hb.imp_right .inl)⟩

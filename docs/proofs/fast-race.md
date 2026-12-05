@@ -5,7 +5,7 @@ Lean: `MojoProof/Sem/Race.lean` (`fast`, `clash`), `MojoProof/Sem/RaceSig.lean` 
 
 **Scope.** Every launch `L` and every trace `tr` by threads of `L` in their blocks of threads that is
 shaped (`Trace.Shaped tr.reverse`), `racy_iff`'s premises. `racy tr` below is the core's `racy` at
-`sig` of `tr`'s core events, oldest first (`GPUProof.racy sig ((tr.map (Event.toCore L)).reverse)`);
+`sig` of `tr`'s core events, oldest first (`MojoProof.Core.racy sig ((tr.map (Event.toCore L)).reverse)`);
 MojoProof has no `racy` of its own. Only `fast tr = false → racy tr = false` is proved. The converse
 (`fast` reports only real races) is not; the tests compare the two on every trace that is short
 enough for `racy`.
@@ -61,6 +61,6 @@ hypothesis.
 ## Dependencies
 
 - `Access.races`, `Access.conflict`, `Access.overlaps` (`MojoProof/Sem/Spec.lean`);
-- `GPUProof.racy` at `sig`, by positions (`racy_sig_rev`, `pos_iff_phases`,
+- `MojoProof.Core.racy` at `sig`, by positions (`racy_sig_rev`, `pos_iff_phases`,
   `MojoProof/Sem/RaceSig.lean`);
 - `Std.HashMap` and its lemma `getD_insert`.

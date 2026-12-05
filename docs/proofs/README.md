@@ -13,13 +13,13 @@ invariants (W1 to W5); these numbers are the documents' own, not the items of `d
    equivalence and a set of bad states (`Confluent`), one run to a normal state that is not bad shows
    that every run from the start is finite, that no reachable state is bad, that every normal
    reachable state is equivalent to that one, and that every reachable state reaches a state
-   equivalent to it in at most as many steps as the run (`GPUProof/OneRun.lean`).
+   equivalent to it in at most as many steps as the run (`MojoProof/Core/OneRun.lean`).
 2. `adapter.md`: `Grid.sound_of_one_run`, the seven fields of `Grid.Sound` from one run, for every
    program: for a step relation on states that projects onto `Grid.Step` and lifts every grid step,
    confluent up to an equivalence that keeps `Done` and the observation, with persistent bad states
    that include faults, racy traces and broken `!invariant.load` promises, one run to a done state
    that is not bad and whose observation meets `R` makes the start's grid sound. It is the core's
-   `GPUProof.Clean.of_lift` at `sig`, carried back by `Grid.Sound.of_clean`. Its instances:
+   `MojoProof.Core.Clean.of_lift` at `sig`, carried back by `Grid.Sound.of_clean`. Its instances:
    `Grid.sound_commuting` (`N` threads that each return in one step, changing the memory by maps
    that commute and keep the trace; at 2 and 3 threads that end their allocas: `MojoProofTest/Close.lean`,
    `sound_dead`) and its case `Grid.sound_returning` (no change of the memory),
@@ -105,8 +105,8 @@ invariants (W1 to W5); these numbers are the documents' own, not the items of `d
    number, width and flags (`Launch.index_ops`, `Launch.index_oneDim`, `Launch.index_inj`, and the
    word lemmas `intCast_ofNat`, `intCast_sext_ofNat`, `intCast_trunc_sext`, `intBin_add_ofNat`,
    `intBin_mul_ofNat`; the word lemmas at `2 k < 2 ^ w` are corollaries of the core's
-   `GPUProof.WordFit` (`GPUProof.WordFit.of_lt` through `GPUProof.WordFit.two_mul_lt_iff`), and
-   `coord_onto`'s bound is `GPUProof.MixedRadix.lt_prod` ([mixed-radix.md](mixed-radix.md));
+   `MojoProof.Core.WordFit` (`MojoProof.Core.WordFit.of_lt` through `MojoProof.Core.WordFit.two_mul_lt_iff`), and
+   `coord_onto`'s bound is `MojoProof.Core.MixedRadix.lt_prod` ([mixed-radix.md](mixed-radix.md));
    `MojoProof/Sem/Index.lean`; instances `index24`, `eval24`, `inj24`,
    `roundtrip24`, twins `twin22`, `roundtrip_twin` in `MojoProofTest/Index.lean`).
 9. `precond.md`: the precondition of a binary elementwise kernel over `LayoutTensor`s with a static
@@ -307,7 +307,7 @@ pointer facts' definitions) unless another file is named.
       `MojoProofTest/GevmWarp1.lean`), the shared arrays from the start (`Grid.start_shared`,
       `MojoProof/Sym/StartShared.lean`) and every access of the trace with its phase (`Acc`,
       `PhaseInv`, `MojoProof/Sym/PhaseExt.lean`);
-    - gevm_kernel's `GPUProof.Kernel.Sound` against `Spec.vecMat` and TorchLean's `.vecMat`
+    - gevm_kernel's `MojoProof.Core.Kernel.Sound` against `Spec.vecMat` and TorchLean's `.vecMat`
       (`kernel_sound`, `gevm_torchLean`, with `sound1024` and `torch1024` at one block,
       `N = K = 32`, `MojoProofTest/GevmSound.lean`);
     - gemv_kernel's warps from `Grid.start` at `K = 0`, `K = 4` and `K = 3`
@@ -375,10 +375,10 @@ pointer facts' definitions) unless another file is named.
       `GemvLoopTail.to_ret`, `GemvThread.run` and `GemvOut.run` (`Lanes.mem2_ext`,
       `Out.memE_ext`), so every event of the grid's canonical run is one of `Ev` (`lanes_events`,
       `out_events`, `Lanes.grid_run_inv`); no race among `Ev` events (`racy_ev`, through
-      `GPUProof.racy_iff`) and the `!invariant.load` promise kept (`kept_ev`); `Grid.Sound` for
+      `MojoProof.Core.racy_iff`) and the `!invariant.load` promise kept (`kept_ev`); `Grid.Sound` for
       the output rows (`grid_sound`, by `CanonRun.start_sound`; `GemvDet.grid_det_end`), its
       premises at one block of 32 threads, `M = 1`, `K = 4`, the start proved;
-      `GPUProof.Kernel.Sound` against `GPUProof.Spec.matVec` through Theorem 0 (`kernel_sound`,
+      `MojoProof.Core.Kernel.Sound` against `MojoProof.Core.Spec.matVec` through Theorem 0 (`kernel_sound`,
       a corollary of `GemvDet.kernel_det`; `GemvDet.kernel_cells`, the rows in the blocks,
       `correct` in the tables with the witness `GemvDet.cellsSep` and its address check) and
       against
@@ -458,9 +458,9 @@ pointer facts' definitions) unless another file is named.
     every oracle, a finite result is within `dotBound` of the exact sum, for every IEEE format
     (`dotLoop_error`); from `+0` within `dotLoopBound`, one power of `1 + u` fewer on the sum
     (`dotLoop_error_zero`), finite when the sum and its bound stay below the largest finite value
-    (`isFinite_dotLoop`), and `GPUProof.Approx` at `GPUProof.dotGrade` for every format, length
+    (`isFinite_dotLoop`), and `MojoProof.Core.Approx` at `MojoProof.Core.dotGrade` for every format, length
     and input grade (`dotLoop_approx`; tests in `MojoProofTest/DotGrade.lean`); lanes' dot loops
-    added along a tree are `GPUProof.Approx` at `GPUProof.laneGrade` (`lanes_error`,
+    added along a tree are `MojoProof.Core.Approx` at `MojoProof.Core.laneGrade` (`lanes_error`,
     `treeDot_error`, `treeDot_approx`, statements 15-16), with `dotLoop_approx` the one-leaf case,
     and the strided lanes, every lane of the butterfly and `groupDot` are its cases, with the
     strided lanes along a tree per row meeting `Spec.matVec` at `laneVecGrade` through `MeetsAt`
@@ -502,7 +502,7 @@ pointer facts' definitions) unless another file is named.
     `warpDot`, the butterfly over the 32 strided loops `dotLoop`, for every format, length, flag
     and oracle: the exact strided sums give TorchLean's real matrix-vector and vector-matrix entries
     (`bfly_matVec`, `bfly_vecMat`); a finite result is within the error of
-    `GPUProof.laneGrade (.ieee fmt) 32 5 ⌈K / 32⌉ K` at grades `⟨0, 0⟩` of the exact sum, as
+    `MojoProof.Core.laneGrade (.ieee fmt) 32 5 ⌈K / 32⌉ K` at grades `⟨0, 0⟩` of the exact sum, as
     `treeDot_error` at the butterfly's tree (`warpDot_error`, `warpDot_matVec`, `warpDot_vecMat`);
     with the contraction off
     it is FloatLib's reduction along lane 0's tree of the in-order dot products, up to NaNs
@@ -652,12 +652,12 @@ pointer facts' definitions) unless another file is named.
     `composeDiv`: the composite adds A's offsets of B's mode terms (`Lay.compose_sum`), is A
     after B when those terms do not carry (`noCarry`, `Lay.compose_call`), and is A after B at
     every coordinate when B's term lists are `carryFree` against A's extents, a premise on the
-    two layouts alone (`Lay.compose_all`; `GPUProof/Layout/`).
+    two layouts alone (`Lay.compose_all`; `MojoProof/Core/Layout/`).
     Counterexamples by `decide` show the laws fail without their premises: composition with one
     mode and with two modes that carry, blocked product, idx2crd, zipped divide, upcast, the
     swizzle, (2, 2):(1, 1), whose extents are powers of two but which is not linear over F2,
     and the two-level swizzle with overlapping inner bits, past an extent, and with a zero
-    shift, where its inner map is not one-to-one (`MojoProofTest/GPUProof/LayoutLaws.lean`). Two tests,
+    shift, where its inner map is not one-to-one (`MojoProofTest/Core/LayoutLaws.lean`). Two tests,
     not proofs, check the model: against the compiler's folded values on 43 static cases
     (`MojoProofTest/LayoutConformance.lean`, `tests/layout/record.txt`), and against a CPU run
     on 9 layouts with runtime leaves, which agrees on 8 and differs past the size 0 of the
@@ -684,13 +684,13 @@ pointer facts' definitions) unless another file is named.
     `Elem.Out` with `matBytes`, the shape of `Kernel.sound_mat`'s conclusion, refines it in every
     observation of a complete run (`mat_refines`); the naive matmul's row-stride family through
     `NaiveFam.sound` (`naive_tile`, `MojoProofTest/TileNaive.lean`). Each cell's word is also
-    `GPUProof.Approx` at `GPUProof.dotGrade` (`Meets`' graded clause). With one column, these
-    kernels' observed output words meet `GPUProof.Spec.matVec GPUProof.matVecGrade`'s rule
+    `MojoProof.Core.Approx` at `MojoProof.Core.dotGrade` (`Meets`' graded clause). With one column, these
+    kernels' observed output words meet `MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade`'s rule
     (`MojoProof/Tile/MatVec.lean` `mat_holds`; `naive_holds`, `naive_words`), and their behaviors
-    at setups that fit meet the spec through `GPUProof.MeetsAt` (`MatSetup`, `kernelRows`,
+    at setups that fit meet the spec through `MojoProof.Core.MeetsAt` (`MatSetup`, `kernelRows`,
     `kernelRows_meetsAt`, `kernelRows_nonempty`; `naive_meetsAt`, and `naive_rows` at every size
     within the family's bounds with `naive_rows_3x4` and `naive_rows_5x7` its instances); strided
-    lanes along a tree per row meet the spec at `GPUProof.laneVecGrade` through `MeetsAt`
+    lanes along a tree per row meet the spec at `MojoProof.Core.laneVecGrade` through `MeetsAt`
     (`rowTrees`, `rowTrees_meetsAt`; `rows_2x7`, `rows_3x10`), and gemv's lane-group word meets
     the rule as its case at lane 0's butterfly tree (`groupDot_holds`); words NaN-equal to
     `groupDot` per row meet it (`groupDot_rows_holds`), with the warp's `warpDot` per row its case
@@ -698,24 +698,24 @@ pointer facts' definitions) unless another file is named.
     words as shared forms (`MojoProof/Tile/Words.lean`: `warpObs`, `WarpWords`, `Loads`), with
     gemv's rows and gevm's columns their cases (`MojoProofTest/GevmSpec.lean`: `colsObs`,
     `ColsRule`, `cols_holds`, `TorchCols`; tests `cols_3x2`, `cols_40x3`, mutants `off_ulp`,
-    `refused`). For `GPUProof.Spec.vecMat`:
+    `refused`). For `MojoProof.Core.Spec.vecMat`:
     the encoding `vecMatEnc`, `vecMat_holds_of`, and `groupDot` per column and the warp's `warpDot`
-    per column meeting the rule at `GPUProof.vecMatLaneGrade` (`groupDot_cols_holds`,
+    per column meeting the rule at `MojoProof.Core.vecMatLaneGrade` (`groupDot_cols_holds`,
     `warpDot_vecMat_holds`; `cols_3x5`, `cols_40x2`, the mutant `col_mutant`). Phases, shared memory
     and
     collectives are not covered.
 
 ## 11. The core
 
-31. `core.md`: the definitions over every machine (`GPUProof/`): the signature `Sig`, the trace
+31. `core.md`: the definitions over every machine (`MojoProof/Core/`): the signature `Sig`, the trace
     events and the race check `racy` with `racy_iff`, `HB` with `hb_iff`, `Ordered` with
     `ordered_iff`, `kept` with `kept_iff`, the runs (`Step`, `Reach`, `Faults`, `Done`, `Bad`) and
     `Clean`; one test machine with `Clean` of a family of its programs at every size
-    (`MojoProofTest/GPUProof/`); `racy`, `hb` and `ordered` read one pass with a clock per position
+    (`MojoProofTest/Core/`); `racy`, `hb` and `ordered` read one pass with a clock per position
     (`scan`, `testBit_clock`), which checks each access only against the earlier writes and, when it
     writes, the earlier other accesses (`Scan.writes`, `Scan.reads`), and `racy` is checked by
     `decide +kernel`, measured on the toy's traces, and by chunks the kernel checks
-    (`racy_by_chunks`, from `scan_add`; `GPUProof/Chunks.lean`) on the toy's ring at two sizes.
+    (`racy_by_chunks`, from `scan_add`; `MojoProof/Core/Chunks.lean`) on the toy's ring at two sizes.
     On a machine that proves its placement injective (`Sig.placeInj`, a proof of the law
     `PlaceInj`), `racy` decides whether two accesses share a byte by their buffers and intervals of
     offsets (`Sig.share`, `Sig.share_iff`, `Access.meets_iff`). The trace of the launch of
@@ -723,7 +723,7 @@ pointer facts' definitions) unless another file is named.
     its frozen reads by `decide +kernel`, in one proof each (`MojoProofTest/RacySig.lean`:
     `vadd_sig_racy`, `vadd_sig_kept`; `MojoProofTest/RacySigRun.lean`: `trSig_run`,
     `vadd_run_racy`). The law classes other than `Levels` and `OneRun` are statements only
-    (`laminar.md`, `theorem0.md`), and Theorem 0 (`Sound.of_one_run`, `GPUProof/Sound.lean`), the
+    (`laminar.md`, `theorem0.md`), and Theorem 0 (`Sound.of_one_run`, `MojoProof/Core/Sound.lean`), the
     case of `Sound.of_lift` at the states reachable from a good start, is proved for every machine
     with `OneRun`; `Sound.of_lift` is the case at the bytes of `Clean.of_lift`, the one-run argument
     for every observation of the states.
@@ -732,10 +732,10 @@ pointer facts' definitions) unless another file is named.
     rendezvous between that holds an agent of each (`HB.laminar_iff`); for every machine, a
     separated use map that admits every access at its phase decides race freedom
     (`racy_eq_false_of_uses`); the toy machine has `Levels` at every launch and laminar runs.
-33. `spec.md`: the spec layer (`GPUProof/Spec/`): entry types, formats, grades, `Approx` with
+33. `spec.md`: the spec layer (`MojoProof/Core/Spec/`): entry types, formats, grades, `Approx` with
     its form on one FloatLib word and the range lemma `Approx.finite_of_le`, encodings with their
     word positions, the NaN words at each and their laws (words equal up to NaN payloads at every
-    position, `GPUProof.UpToNaN` of `GPUProof/NaN.lean`, decode alike; a NaN leaves some entry with
+    position, `MojoProof.Core.UpToNaN` of `MojoProof/Core/NaN.lean`, decode alike; a NaN leaves some entry with
     no value), the float rules `bitwise` (at inputs in the domain it asks for its word function's
     words, `FloatRule.Holds.bitwise_eq`, which decode as its word function's,
     `FloatRule.Holds.bitwise`), `exact` and `graded`, `Spec`, `Meets` and its uniform case, the
@@ -747,11 +747,11 @@ pointer facts' definitions) unless another file is named.
     `MeetsAt.comp_bitwise` (with `Wiring.bitW`) for the `bitwise` pairs, and `Meets.comp`,
     `Meets.comp_exact`, `Meets.comp_exact_graded` at every encoding, and `MeetsAt.comp_graded_exact`
     for a graded rule then an `exact` one through a modulus of continuity (`Spec.Modulus`,
-    `Spec.modGrade`, `MeetsAt.graded_of_exact`, `GPUProof/Spec/CompGraded.lean`) and
+    `Spec.modGrade`, `MeetsAt.graded_of_exact`, `MojoProof/Core/Spec/CompGraded.lean`) and
     `Meets.comp_graded_exact` at every composite encoding with a modulus,
-    `GPUProof/Spec/Comp.lean`, step 13), decidable equality
+    `MojoProof/Core/Spec/Comp.lean`, step 13), decidable equality
     of the words at each position and of whole words of the entrywise and uniform encodings
-    (`GPUProof/Spec/DecEq.lean`, step 8), and the specs `matVec`, `vecMat` and the sums, for every
+    (`MojoProof/Core/Spec/DecEq.lean`, step 8), and the specs `matVec`, `vecMat` and the sums, for every
     size, with finite outputs by instance search (`Spec.ofReal.fintypeOut`); the grades
     `laneGrade` (lanes added along a tree), `dotGrade` its case by definition, `laneGradeIn`
     (`laneGrade` where every input grade it reads is at most its format's largest value),
@@ -767,33 +767,33 @@ pointer facts' definitions) unless another file is named.
     `MeetsAt` (step 9); the magnitude condition as one NaN-keeping kernel's (`nan_needs_mag`); tests at the
     overflow edge of binary32, at bfloat16 and at the sign of zero; the TorchLean importer
     (`import.md`).
-34. `import.md`: spec importers (`GPUProof/Spec/Import.lean`, `GPUProof.Importer`, for every
+34. `import.md`: spec importers (`MojoProof/Core/Spec/Import.lean`, `MojoProof.Core.Importer`, for every
     front end: the source's operations, sizes, tensors, meaning at the reals, proposed specs,
     readings and the equation `eq` on the spec's domain); the TorchLean instance for the
     matrix-vector and vector-matrix products (`MojoProof/Import/TorchLean.lean`,
     `MojoProof.Import.torchLean`, with `matVec_eq` and `vecMat_eq` at every shape, and its
     reading as `matVecPairs`' in every format, `readIn_map`, `readOut_map`, a graded rule's words
-    as within its grade of the importer's denotation, `GPUProof.Importer.Graded`,
+    as within its grade of the importer's denotation, `MojoProof.Core.Importer.Graded`,
     `graded_of_holds`), tested at 2 × 3,
     3 × 5 and 2 × 2 with a transposed-reading mutant for each; the `import_spec` command
     that declares it (`MojoProof/Import/Command.lean`, with `import_fact`), tested in
     `MojoProofTest/ImportSpec.lean` at sizes 2 and 5 with the open goal and a mutant pinned, and at
     a spec with a domain in `MojoProofTest/ImportDom.lean` (a bridge at `Fin n` accepted for
     `Sp.Out n`, one at `Fin (0 + n)` refused).
-35. `mixed-radix.md`: mixed-radix indices at symbolic sizes (`GPUProof/MixedRadix.lean`):
-    `SizeExpr`, `MixedRadix` with `val`, `InRange` and `radixProd`, and `GPUProof.WordFit`;
+35. `mixed-radix.md`: mixed-radix indices at symbolic sizes (`MojoProof/Core/MixedRadix.lean`):
+    `SizeExpr`, `MixedRadix` with `val`, `InRange` and `radixProd`, and `MojoProof.Core.WordFit`;
     `lt_prod` and `fits` for every size assignment, radix list and width, `eq_iff_digits` at two
     size assignments whose radices have the same values, and `val_append` (Horner's rule split at
     a digit); gemv's write index and the naive matmul's offsets at symbolic sizes, two threads'
     warp keys at two assignments (`warp_two`) and a split key (`warp_split`) as tests
-    (`MojoProofTest/GPUProof/MixedRadix.lean`), by evaluation at two launches and two matrices,
+    (`MojoProofTest/Core/MixedRadix.lean`), by evaluation at two launches and two matrices,
     with a mutant per rule (`mutant_assign` for the radices' premise); footprints at symbolic
-    sizes in `GPUProof/View.lean` (proved): `View` with the instances that own a tile, `View.WF`
+    sizes in `MojoProof/Core/View.lean` (proved): `View` with the instances that own a tile, `View.WF`
     over the owners at one size assignment and launch, `View.tiling` (the owners' tiles lie in
     the view's bytes and are pairwise disjoint, for every machine whose placement is injective),
     `View.tilingAt` (the same at a key stride `d` beside the layout where the view interleaves,
     `View.Interleaved`; `View.tiling` is its case at the cosize, tested on layer norm's rank-1
-    block kernel in `MojoProofTest/GPUProof/ViewStride.lean`), `View.tiling_separated` and
+    block kernel in `MojoProofTest/Core/ViewStride.lean`), `View.tiling_separated` and
     `View.separated_of_disjoint` (at a key stride the tiles are disjoint exactly when the layout
     is `View.Separated`, where every key value is an owner's),
     `View.cover` and `View.cover_iff` (the owners' tiles cover the bytes of the first `B` key
@@ -803,7 +803,7 @@ pointer facts' definitions) unless another file is named.
     and `View.coarsen_tile` (it is their union, under `hn` and `ho`), and `View.coarsenAt` with
     `tile_subset_coarsenAt` and `coarsenAt_tile` (`coarsen` its case at the cosize) (tests at a key
     stride other than the cosize: `gs_coarsen` and the mutant `gs_gap`,
-    MojoProofTest/GPUProof/ViewStride.lean), guarded tiles (`View.guardAt`, `guardsAt`,
+    MojoProofTest/Core/ViewStride.lean), guarded tiles (`View.guardAt`, `guardsAt`,
     `guardAt_subset`, `tile_subset_guardAt`, `cover_guardAt`, `Tiling.mono`) with layer norm at
     every row length (`ln_guard_*`, `lnStores_eq` for every block size, row length, thread and
     count, tests at `n = 300` and `n = 170`, mutant `ln_unguarded_300`); layer norm's loop run at
@@ -817,16 +817,16 @@ pointer facts' definitions) unless another file is named.
     level with its partly owned last block, and mutants (an overlap at grid (1,2,1), the
     assignment 0, a thread past the matrix, more warps than rows, a column count other than
     50257, a radix that reads a bound variable, a radix past a block's warps)
-    (`MojoProofTest/GPUProof/View.lean`); a well formed view's tiles at `sig` as MojoProof's
+    (`MojoProofTest/Core/View.lean`); a well formed view's tiles at `sig` as MojoProof's
     `Tiling` of byte intervals over its owners and an empty interval, with an index for every
     thread, a thread that owns no tile accessing no byte of the view's buffer under `Owned`
-    (`MojoProofTest/GPUProof/ViewTiling.lean`); the word premise `View.key_fits` and, under it at
+    (`MojoProofTest/Core/ViewTiling.lean`); the word premise `View.key_fits` and, under it at
     32-bit words, the kernels' index words, guards and `getelementptr`s against the views' keys
     and tiles, with mutants at the two launches where it fails, and layer norm's loop words at
     64-bit words against its view's offsets and guarded tile at every thread and step
     (`ln_words`, `ln_gep`, `ln_second`, mutant `ln_wrap`)
-    (`MojoProofTest/GPUProof/ViewWords.lean`); the layout algebra is in the core
-    (`GPUProof/Layout/`).
+    (`MojoProofTest/Core/ViewWords.lean`); the layout algebra is in the core
+    (`MojoProof/Core/Layout/`).
 
 ## 12. Theorem 0 at the grid
 
@@ -837,7 +837,7 @@ pointer facts' definitions) unless another file is named.
     blocks (`Grid.start_reach_pending`), observations of the blocks (`Mem.obs_blocks`) and the
     core's `RaceEnabled` at `sig` in the grid's terms (`Grid.raceEnabled_iff`,
     `Access.overlaps_iff_bytes`); the core's `Confluent.transfer`, for every surjection that maps
-    the steps, the equivalence and the bad set (`GPUProof/Transfer.lean`). MojoProof's signature
+    the steps, the equivalence and the bad set (`MojoProof/Core/Transfer.lean`). MojoProof's signature
     `sig` (`MojoProof/Sem/SigDef.lean`, its lemmas in `MojoProof/Sem/Sig.lean`), the transport
     lemmas `sig_step_iff`, `sig_reach_iff` (`MojoProof/Sem/Spec.lean`), `sig_cta` and `sig_obs`, the
     core's `racy` at `sig` by positions and by phases on shaped traces by the launch's threads
@@ -861,7 +861,7 @@ pointer facts' definitions) unless another file is named.
     `Grid.faults_iff`), step 2 (`Grid.Done` deleted; `Grid.done_iff`), step 3 (`racy` deleted;
     `racy_iff` reads the core's `racy` at `sig`), step 4 (`kept` deleted; `kept_sig_iff`) and step 5
     (`Grid.Bad` and `Grid.RaceEnabled` deleted; `Grid.raceEnabled_iff`) are done, and the one-run
-    argument is written once (`Clean.of_lift`, `GPUProof/Sound.lean`), with `Sound.of_lift` and
+    argument is written once (`Clean.of_lift`, `MojoProof/Core/Sound.lean`), with `Sound.of_lift` and
     `Grid.sound_of_one_run` its cases and `Grid.sound_one` deleted.
 38. `canon.md`: the canonical run at one level and at the phase level, for every program, launch
     and contexts: warps in

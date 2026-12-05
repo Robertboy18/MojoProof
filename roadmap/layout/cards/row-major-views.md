@@ -4,9 +4,9 @@ title: `TileTensor.as_span`, `reshape` and `coalesce` need row-major contiguous 
 kind: construct
 ref: modular/modular@bbc13a71:max/kernels/src/layout/tile_tensor.mojo:2087
 quote: "TileTensor.as_span requires row-major (contiguous) strides"
-lean: GPUProof.Layout.rowMajor, GPUProof.Layout.rowMajor_call_lt, GPUProof.Layout.rowMajor_onto, GPUProof.Layout.rowMajor_inj
+lean: MojoProof.Core.Layout.rowMajor, MojoProof.Core.Layout.rowMajor_call_lt, MojoProof.Core.Layout.rowMajor_onto, MojoProof.Core.Layout.rowMajor_inj
 corpus: none
-tests: MojoProofTest.GPUProof.LayoutLaws, MojoProofTest.LayoutConformance
+tests: MojoProofTest.Core.LayoutLaws, MojoProofTest.LayoutConformance
 upstream:
 level: L1
 ---

@@ -1138,7 +1138,7 @@ a one-dimensional grid, from arguments `[.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩, .pt
 `K · N < 2 ^ 29`, inputs `A : [K]` and `B : [K, N]`, `m` with `Bufs`' buffers `p0`, `bA` and
 `bB` (holding `A` and `B`), and every address choice (the start places each shared array's block
 below `2 ^ 32` and at a nonzero generic address, `place_placed`): `g₀` steps (`Grid.Step`) to a
-done grid (`GPUProof.Done` at `sig`) whose memory has `ColsDot`, and shared arrays `sb g` of the
+done grid (`MojoProof.Core.Done` at `sig`) whose memory has `ColsDot`, and shared arrays `sb g` of the
 blocks of threads `g` (`g₀.mem.ctaOf (sb g) = g`) such that every access of the done grid's trace
 with its phase is one of `Acc` (`PhaseInv` from the start's empty trace, `Grid.start_trace`).
 `Lane` from the start: the contexts' program, registers and threads by `Grid.start_ctx`, the entry
@@ -1168,7 +1168,7 @@ theorem grid {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
       (rowMajor gevm.prog.layout (.fp .float) 0) A)
     (hB : m.Holds gevm.prog.layout bB (.fp .float) (Val.ofFloat .float)
       (rowMajor gevm.prog.layout (.fp .float) 0) B) :
-    ∃ z, (∃ i, GPUProof.Path (Grid.Step L c) i g₀ z) ∧ GPUProof.Done sig (z, L, c) ∧
+    ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step L c) i g₀ z) ∧ MojoProof.Core.Done sig (z, L, c) ∧
       ColsDot L N p0 (fun j l => oG (c (1024 * (j.val / 32) + (32 * l + j.val % 32)))
         (Grid.thread g₀ (1024 * (j.val / 32) + (32 * l + j.val % 32))).k) A B z.mem ∧
       ∃ sb : Nat → Nat, (∀ g < L.grid .x, g₀.mem.ctaOf (sb g) = some g) ∧
@@ -1270,7 +1270,7 @@ theorem grid {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
   rw [hvg] at hP
   simp only [Pre, Nat.lt_irrefl, ↓reduceIte] at hP
   obtain ⟨-, -, -, hPI, hcols⟩ := hP
-  refine ⟨z, GPUProof.Path.exists_iff.2 hz, hd, ⟨_, rfl, fun j => hcols j (by omega)⟩, sb,
+  refine ⟨z, MojoProof.Core.Path.exists_iff.2 hz, hd, ⟨_, rfl, fun j => hcols j (by omega)⟩, sb,
     fun g hg => ?_, hPI.phases⟩
   unfold Mem.ctaOf
   rw [hS g (by rw [hvg]; exact hg)]

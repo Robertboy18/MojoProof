@@ -1,5 +1,5 @@
 import MojoProofTest.LnRound
-import MojoProofTest.GPUProof.ViewStride
+import MojoProofTest.Core.ViewStride
 import MojoProof.Sym.SegTrace
 import MojoProof.Float.Norm
 
@@ -71,7 +71,7 @@ The theorems:
   `cov_X`, `cov_E`).
 * `run_fromB` (the hand-proved run lemma, by induction on the fuel) and `runB`: from the header at
   index 0, the thread reaches `%534` with `LnTrace` and `LnOut` at `lnStores B n tid`
-  (MojoProofTest/GPUProof/ViewStride.lean); `run_exitB` is the last step.
+  (MojoProofTest/Core/ViewStride.lean); `run_exitB` is the last step.
 * `pre`, `entry_edgeB`, `run_entryB`: the edge from `%453`'s branch (:675) into the header, whose
   `phi`s (:678-680) set `%470`, `%471` and `%472` to 0, and the run from that branch.
 * `run_exit`, `run_from`, `run`, `entry_edge`, `run_entry`: the instances at 128, in the bs128
@@ -90,7 +90,7 @@ open FloatLib.Floats.Formats.BinaryInterchange
 
 namespace MojoProofTest.LnRun
 
-open MojoProofTest.GPUProof.ViewStride (lnLoop lnStores)
+open MojoProofTest.Core.ViewStride (lnLoop lnStores)
 
 /-- A block with the 4-byte float writes of `ks` and `bss` made in order: the bytes `bss[j]` at
 byte `4 ks[j]`, for every list of float indices, byte lists and block (the shorter list's length
@@ -317,7 +317,7 @@ theorem lnVal_cases (x g bt mu rs : Model FloatTy.float.fmt) (d₀ d₁ d₂ o :
     · exact .inl (deliver_of_isNaN_eq_false hr k)
     · exact .inr ⟨isNaN_deliver hr k, hr⟩
   have tr : ∀ {a b c : Model FloatTy.float.fmt}, NaNEq a b → NaNEq b c → NaNEq a c :=
-    fun h1 h2 => (GPUProof.UpToNaN.equivalence _).trans h1 h2
+    fun h1 h2 => (MojoProof.Core.UpToNaN.equivalence _).trans h1 h2
   refine ⟨tr (hd _ _) (NaNEq.op (op := .fmul) rfl (hd _ _) (.inl rfl)), ?_⟩
   by_cases ho : o % 3 = 1
   · refine .inl ⟨ho, ?_⟩

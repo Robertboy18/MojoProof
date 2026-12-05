@@ -1,10 +1,10 @@
 import Lean
-import GPUProof.Spec.Import
+import MojoProof.Core.Spec.Import
 
 /-!
 # `import_spec`: an importer generated from its operations
 
-`import_spec` declares a `GPUProof.Importer` from a list of operations, each given by its input
+`import_spec` declares a `MojoProof.Core.Importer` from a list of operations, each given by its input
 tensors, its output tensor, its meaning, the spec it is proposed as and the readings of its
 tensors as the spec's entries:
 
@@ -276,19 +276,19 @@ dropped and one warning gives them. -/
   let trDoc := docOf s!"The spec proposed for each operation of `{src.getId}`, for every value of \
     the parameters: {list fun i => s!"{code names[i]!}, `{flatText specs[i]!}`"}."
   elabCommand (← `($trDoc:docComment noncomputable def $trId :
-      ($eId : $src) → Option (GPUProof.Spec $sz)
+      ($eId : $src) → Option (MojoProof.Core.Spec $sz)
     $[| $cs => some $specs]*))
   let rinDoc := docOf s!"The input tensors of each operation of `{src.getId}` read as the \
     proposed spec's inputs, for every value of the parameters, {sizeText} and input tensors: \
     {list fun i => s!"{code names[i]!} at `{tupleText i}`, `{flatText readIns[i]!}`"}."
   elabCommand (← `($rinDoc:docComment noncomputable def $rdIn :
-      GPUProof.Importer.ReadIn $src (fun _ => $sz) $sinId ($trId $ps*)
+      MojoProof.Core.Importer.ReadIn $src (fun _ => $sz) $sinId ($trId $ps*)
     $[| $cs, _, rfl, $σs, $tuples => $readIns]*))
   let routDoc := docOf s!"The output tensor of each operation of `{src.getId}` read as the \
     proposed spec's outputs, for every value of the parameters, {sizeText} and output tensor: \
     {list fun i => s!"{code names[i]!} at `{outNames[i]!.getId}`, `{flatText readOuts[i]!}`"}."
   elabCommand (← `($routDoc:docComment noncomputable def $rdOut :
-      GPUProof.Importer.ReadOut $src (fun _ => $sz) $soutId ($trId $ps*)
+      MojoProof.Core.Importer.ReadOut $src (fun _ => $sz) $soutId ($trId $ps*)
     $[| $cs, _, rfl, $σs, $outNames => $readOuts]*))
   for i in [:names.size] do
     let c := names[i]!
@@ -317,7 +317,7 @@ dropped and one warning gives them. -/
         funext o
         dsimp only [$lin:ident, $lout:ident, $denId:ident]
         all_goals $fact:tactic))
-  let impCmd ← `($doc:docComment noncomputable def $imp : GPUProof.Importer where
+  let impCmd ← `($doc:docComment noncomputable def $imp : MojoProof.Core.Importer where
     Src := $src
     Sz _ := $sz
     SIn := $sinId

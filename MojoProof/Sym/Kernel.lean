@@ -344,7 +344,7 @@ predicates indexed by the number of threads done with `P 0 g.mem`, such that eac
 a memory `me` of `Mem.Dead alloca m' (P (k + 1))` (with the flag, `P (k + 1)` of `me` with the
 blocks it adds to `m'`, the thread's `alloca` blocks, dead; without it, `P (k + 1) me`), and
 every memory of `P N` (`N` threads) has a trace that keeps the promise of `!invariant.load` (the
-core's `GPUProof.kept` at `sig`), that has no data race (the core's `racy` at `sig`) when it has
+core's `MojoProof.Core.kept` at `sig`), that has no data race (the core's `racy` at `sig`) when it has
 the premises of `racy_iff`, and an observation `y` with `R y`, then the kernel is sound
 (`Kernel.Sound`). With `alloca` the blocks may have `alloca`s; with `contract`, `fmul contract`
 and `fadd contract` (each thread's fused operands in its valuation's record). At
@@ -370,8 +370,8 @@ theorem Kernel.sound_of_chainsAt {alloca contract : Bool} {prog : Program} {fn :
         (∀ m', P g.threads.size m' →
           ((∀ a, Event.access a ∈ m'.trace → a.who.thread < volume L.grid * volume L.block ∧
               a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
-            GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
-          GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
+            MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
+          MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
           ∃ y, obs m' = some y ∧ R y))
     (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Sound prog fn L args m adm obs R := by
@@ -423,8 +423,8 @@ example {contract : Bool} {prog : Program} {fn : Func} {L : Launch}
         (∀ m', P g.threads.size m' →
           ((∀ a, Event.access a ∈ m'.trace → a.who.thread < volume L.grid * volume L.block ∧
               a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
-            GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
-          GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
+            MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
+          MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
           ∃ y, obs m' = some y ∧ R y))
     (hfn : prog.entry fn.name = some fn) :
     Kernel.Sound prog fn L args m adm obs R :=
@@ -444,7 +444,7 @@ succeeds on every admitted choice and oracle, and for each such start, with grid
 valuation on `m'`, or runs some sequence `C` of `chains` from that valuation through its loops to
 `ret` with a memory of `P (k + 1)` (`RetLs`: for each loop an invariant indexed by the round and a
 trip count), and every memory of `P N` (`N` threads) has a trace that keeps the promise of
-`!invariant.load` (the core's `GPUProof.kept` at `sig`), that has no data race (the core's `racy`
+`!invariant.load` (the core's `MojoProof.Core.kept` at `sig`), that has no data race (the core's `racy`
 at `sig`) when it has the premises of `racy_iff`, and an observation `y` with `R y`, then the
 kernel is sound (`Kernel.Sound`). `Kernel.sound_of_chainsAt` with the flags `alloca` and
 `contract` off. -/
@@ -464,8 +464,8 @@ theorem Kernel.sound_of_chains {prog : Program} {fn : Func} {L : Launch} {args :
         (∀ m', P g.threads.size m' →
           ((∀ a, Event.access a ∈ m'.trace → a.who.thread < volume L.grid * volume L.block ∧
               a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
-            GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
-          GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
+            MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
+          MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
           ∃ y, obs m' = some y ∧ R y))
     (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Sound prog fn L args m adm obs R :=
@@ -527,8 +527,8 @@ theorem Kernel.sound_entryWith {contract : Bool} {prog : Program} {fn : Func} {L
     (hend : ∀ m₀ m', I m₀ (volume L.grid * volume L.block) m' →
       ((∀ a, Event.access a ∈ m'.trace → a.who.thread < volume L.grid * volume L.block ∧
           a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
-        GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
-      GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
+        MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
+      MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
         ∃ y, obs m' = some y ∧ R y)
     (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Sound prog fn L args m adm obs R :=
@@ -581,8 +581,8 @@ theorem Kernel.sound_entry {prog : Program} {fn : Func} {L : Launch} {args : Lis
     (hend : ∀ m', I (volume L.grid * volume L.block) m' →
       ((∀ a, Event.access a ∈ m'.trace → a.who.thread < volume L.grid * volume L.block ∧
           a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
-        GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
-      GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
+        MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
+      MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
         ∃ y, obs m' = some y ∧ R y)
     (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Sound prog fn L args m adm obs R :=
@@ -609,8 +609,8 @@ theorem Kernel.sound_of_paths {contract : Bool} {prog : Program} {fn : Func} {L 
         (∀ m', P g.threads.size m' →
           ((∀ a, Event.access a ∈ m'.trace → a.who.thread < volume L.grid * volume L.block ∧
               a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
-            GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
-          GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
+            MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
+          MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
           ∃ y, obs m' = some y ∧ R y))
     (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Sound prog fn L args m adm obs R :=
@@ -633,8 +633,8 @@ example {prog : Program} {fn : Func} {L : Launch} {args : List Val}
         (∀ m', P g.threads.size m' →
           ((∀ a, Event.access a ∈ m'.trace → a.who.thread < volume L.grid * volume L.block ∧
               a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
-            GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
-          GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
+            MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
+          MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
           ∃ y, obs m' = some y ∧ R y))
     (hfn : prog.entry fn.name = some fn) :
     Kernel.Sound prog fn L args m adm obs R :=
@@ -755,9 +755,9 @@ theorem Kernel.sound_eval {contract : Bool} {prog : Program} {fn : Func} {L : La
     (hs : Grid.start prog fn L args m ch ω = .ok (g, c))
     (hO : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
     (hr : Kernel.check contract g c paths = true)
-    (hf : GPUProof.racy sig ((Kernel.mems contract g c paths g.threads.size).trace.map
+    (hf : MojoProof.Core.racy sig ((Kernel.mems contract g c paths g.threads.size).trace.map
         (Event.toCore L)).reverse = false ∧
-      GPUProof.kept sig ((Kernel.mems contract g c paths g.threads.size).trace.map
+      MojoProof.Core.kept sig ((Kernel.mems contract g c paths g.threads.size).trace.map
         (Event.toCore L)).reverse = true)
     (hR : ∃ y, obs (Kernel.mems contract g c paths g.threads.size) = some y ∧ R y)
     (hfn : prog.entry fn.name = some fn := by rfl) :
@@ -793,9 +793,9 @@ example {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     (hs : Grid.start prog fn L args m ch ω = .ok (g, c))
     (hO : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
     (hr : Kernel.check false g c paths = true)
-    (hf : GPUProof.racy sig ((Kernel.mems false g c paths g.threads.size).trace.map
+    (hf : MojoProof.Core.racy sig ((Kernel.mems false g c paths g.threads.size).trace.map
         (Event.toCore L)).reverse = false ∧
-      GPUProof.kept sig ((Kernel.mems false g c paths g.threads.size).trace.map
+      MojoProof.Core.kept sig ((Kernel.mems false g c paths g.threads.size).trace.map
         (Event.toCore L)).reverse = true)
     (hR : ∃ y, obs (Kernel.mems false g c paths g.threads.size) = some y ∧ R y)
     (hfn : prog.entry fn.name = some fn) :
@@ -1088,8 +1088,8 @@ theorem Elem.safe_on {L : Launch} {m₀ : Mem} {out w : Nat} {cell : Nat → Nat
     (hS : Elem.Only out S m) :
     ((∀ a, Event.access a ∈ m.trace → a.who.thread < volume L.grid * volume L.block ∧
         a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m.trace.reverse →
-      GPUProof.racy sig (m.trace.map (Event.toCore L)).reverse = false) ∧
-      GPUProof.kept sig (m.trace.map (Event.toCore L)).reverse = true := by
+      MojoProof.Core.racy sig (m.trace.map (Event.toCore L)).reverse = false) ∧
+      MojoProof.Core.kept sig (m.trace.map (Event.toCore L)).reverse = true := by
   classical
   obtain ⟨ts, hts, hS'⟩ : ∃ ts : List Nat,
       (∀ a, Event.access a ∈ m.trace → a.ptr.block = out → a.who.thread ∈ ts) ∧ ∀ i ∈ ts, S i :=
@@ -1139,8 +1139,8 @@ theorem Elem.safe {L : Launch} {m₀ : Mem} {out w : Nat} {cell : Nat → Nat}
     (h : Elem m₀ out w cell bs k m) :
     ((∀ a, Event.access a ∈ m.trace → a.who.thread < volume L.grid * volume L.block ∧
         a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m.trace.reverse →
-      GPUProof.racy sig (m.trace.map (Event.toCore L)).reverse = false) ∧
-      GPUProof.kept sig (m.trace.map (Event.toCore L)).reverse = true :=
+      MojoProof.Core.racy sig (m.trace.map (Event.toCore L)).reverse = false) ∧
+      MojoProof.Core.kept sig (m.trace.map (Event.toCore L)).reverse = true :=
   Elem.safe_on (S := fun _ => True) (hap.comp Subtype.val_injective) h fun _ _ _ => trivial
 
 /-- **The kernel theorem of an elementwise kernel with loops and cells apart where it stores, with
@@ -1795,7 +1795,7 @@ has returned (the core's `Done` at `sig`), whose memory `obs` maps to `y`. -/
 def Kernel.Obs {β : Type} (prog : Program) (fn : Func) (L : Launch) (args : List Val) (m : Mem)
     (obs : Mem → Option β) (ch : Nat → Nat) (ω : Nat → Nat → Nat) (y : β) : Prop :=
   ∃ g c g', Grid.start prog fn L args m ch ω = .ok (g, c) ∧
-    Relation.ReflTransGen (Grid.Step L c) g g' ∧ GPUProof.Done sig (g', L, c) ∧ obs g'.mem = some y
+    Relation.ReflTransGen (Grid.Step L c) g g' ∧ MojoProof.Core.Done sig (g', L, c) ∧ obs g'.mem = some y
 
 /-- `Kernel.Sound`'s relation holds of every observation of a complete run (`Kernel.Obs`) at an
 admitted address choice and oracle. -/
@@ -1963,7 +1963,7 @@ theorem Kernel.map2_finEq {prog : Program} {fn : Func} {L : Launch} {args : List
 choice and oracle. -/
 theorem _root_.MojoProof.Sem.FinEq.eq_of_isFinite {fmt : FloatFormat} {v v' : Model fmt}
     (h : FinEq v v') (hf : v.isFinite = true) : v' = v :=
-  (GPUProof.UpToNaN.eq h (by simp [hf])).symm
+  (MojoProof.Core.UpToNaN.eq h (by simp [hf])).symm
 
 end Map2
 

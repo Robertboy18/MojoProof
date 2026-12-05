@@ -6,7 +6,7 @@ transport lemmas and `Levels sig`) and `MojoProof/Sym/SigOneRun.lean` (the insta
 `OneRun sig`). Tests: `MojoProofTest/Sig.lean` and `MojoProofTest/Theorem0.lean` (the
 gate example).
 
-**Scope.** `sig` is one machine of the core (`GPUProof.Sig`, docs/proofs/core.md). Its lemmas
+**Scope.** `sig` is one machine of the core (`MojoProof.Core.Sig`, docs/proofs/core.md). Its lemmas
 hold for every program, kernel, launch, arguments, memory, address choice and oracle; the tests
 are one program (vadd) at two launches, pairs of `atomicrmw` updates at two launches,
 `Grid.start_sound`'s statement for every program (`theorem0.md`), and `ret void` at two memories
@@ -115,13 +115,13 @@ thing the field names, or the nearest one; the rows below say where it falls sho
 `Access.conflict` and `sigExempt` exempt two updates by one operation on the same bytes only when
 the operation commutes (`RmwOp.commutes`, the field `commutes`). Two `xchg`s of the same bytes by
 two threads with no barrier between them conflict and race, for MojoProof's `racy` and for
-`GPUProof.racy sig`; with `add` they race for neither (MojoProofTest/Sig.lean, `rmwRacy`). Where a
+`MojoProof.Core.racy sig`; with `add` they race for neither (MojoProofTest/Sig.lean, `rmwRacy`). Where a
 proof needs the operations of a run's atomics to commute, it uses `Grid.start_reach_commutes`: in
 every grid reachable from the start's, for every program, kernel, launch, arguments, address
 choice and oracle, on a caller's memory with `m.BytesIn m.Known`, every `atomicrmw`'s operation in
 the trace commutes, because an update by `rmw` succeeds only for one (`rmw_commutes`).
 
-`Closed` and `ArgsOk`: in Lean, `Closed` enters only the good start (`GPUProof.GoodStart`) and
+`Closed` and `ArgsOk`: in Lean, `Closed` enters only the good start (`MojoProof.Core.GoodStart`) and
 Theorem 0's premise, and no theorem uses `ArgsOk`. `Closed` is `Grid.confluent`'s premise, which
 every proof at `sig` needs and which memories that are not closed (`Mem.Closed`) meet
 (`MojoProofTest/Theorem0.lean`, `applies_one`: `next = 2`, no block 0 and a block 5). `ArgsOk` is
@@ -220,10 +220,10 @@ Step 0 moved these 23 definitions into a new module, `MojoProof/Sem/SigDef.lean`
 reaches (`Event.toCore`, `sigStatus`, `sigAgree` and the others) and the 4 `DecidableEq`
 instances of `Sig.lean`. Their theorems stay where they were, and no statement changed. Step 0
 changes no file of the core and removes no equivalence. No step below changes a file of
-the core other than `GPUProof/Sound.lean`, which gained `Sound.of_lift` and then
+the core other than `MojoProof/Core/Sound.lean`, which gained `Sound.of_lift` and then
 `Clean.of_lift` (below). Each step after it removes one:
 
-1. `Grid.Faults` becomes `GPUProof.Faults sig (g, L, c)` (done: `Grid.Faults` and
+1. `Grid.Faults` becomes `MojoProof.Core.Faults sig (g, L, c)` (done: `Grid.Faults` and
    `sig_faults_iff` are deleted). `sig_faults_iff` held at every grid, launch and contexts, with
    no premise; `Grid.faults_iff` (`Spec.lean`) is its statement with the grid's side written out,
    `∃ n e, g.advance c n = .error e ∨ g.fire L c n = .error e`, which names no second
@@ -231,7 +231,7 @@ the core other than `GPUProof/Sound.lean`, which gained `Sound.of_lift` and then
    `sig.advance` and `sig.fire` are `Grid.advance` and `Grid.fire` under `Except.map`.
    `Grid.Safe`, and with it `Grid.Sound`, now reads the core's faults. The plan counted 25 lines
    in 10 modules and 12 in 4 test modules (16 in 6).
-2. `Grid.Done` becomes `GPUProof.Done sig (g, L, c)` (done: `Grid.Done` and `sig_done_iff` are
+2. `Grid.Done` becomes `MojoProof.Core.Done sig (g, L, c)` (done: `Grid.Done` and `sig_done_iff` are
    deleted). The core's `Done` reads threads `0` to `N - 1` of the launch, and MojoProof's read
    every thread of the grid. `Grid.done_iff` (`Spec.lean`) is the core's `Done` at `sig` with the
    grid's side written out, `∀ n < volume L.grid * volume L.block, g.threads[n]? = none ∨
@@ -260,7 +260,7 @@ the core other than `GPUProof/Sound.lean`, which gained `Sound.of_lift` and then
    threads of the launch in their blocks and in which every `atomicrmw`'s read is followed at once
    by its write (`Trace.Shaped`); the trace of every reachable grid is like that
    (`Grid.start_reach_byThreads`, `Grid.start_reach_shaped`), other traces need not be.
-   - Each use is `GPUProof.racy sig ((tr.map (Event.toCore L)).reverse)`, with a launch, and
+   - Each use is `MojoProof.Core.racy sig ((tr.map (Event.toCore L)).reverse)`, with a launch, and
      `Grid.RaceFree`, with it `Grid.Sound`, reads the core's `racy`.
    - The new module `MojoProof/Sem/RaceSig.lean`, between `Race.lean` and `Trace.lean`, holds what
      the statements about races need: `Trace.Shaped` and its lemmas (from `ScheduleOwned.lean`),
@@ -326,13 +326,13 @@ the core other than `GPUProof/Sound.lean`, which gained `Sound.of_lift` and then
    The plan counted 165 lines in 18 modules and 161 in 28 test modules (93 in 7). The English
    word and the core's `racy` in docstrings are left: 61 lines in 16 modules and 62 in 15 test
    modules, besides `RaceSig.lean`.
-4. `kept` becomes `GPUProof.kept sig ((tr.map (Event.toCore L)).reverse)` (done: `kept` and
+4. `kept` becomes `MojoProof.Core.kept sig ((tr.map (Event.toCore L)).reverse)` (done: `kept` and
    `kept_sig` are deleted; it came before step 3, being smaller and needing one premise where
    `racy` needs two). The core's `kept` reads no order and no block of threads, so at `sig` it
    holds of a trace's core events at every launch, with no premise: `kept_sig_iff`
-   (`Trace.lean`) states it as no access that writes for the core (`GPUProof.Kind.writes`: a
+   (`Trace.lean`) states it as no access that writes for the core (`MojoProof.Core.Kind.writes`: a
    write or an `atomicrmw`'s read, `Access.kind_writes`) overlapping a frozen read
-   (`GPUProof.Kind.frozen`: an `!invariant.load` that neither writes nor is atomic,
+   (`MojoProof.Core.Kind.frozen`: an `!invariant.load` that neither writes nor is atomic,
    `Access.kind_frozen`) of the trace. `kept_cons`, `kept_perm`, `kept_of_split`, `kept_append`
    (`Bad.lean`), `Trace.Same.kept` (`Schedule.lean`) and `kept_of_broken` (`Replay.lean`, whose
    `broken?` now pairs a frozen read with an access that writes for the core) hold at every
@@ -361,11 +361,11 @@ the core other than `GPUProof/Sound.lean`, which gained `Sound.of_lift` and then
    adds the completions of collective calls to `RaceEnabled`; the two were equal at every grid
    (`bad_embed`), since a barrier in front of a trace keeps `racy` (`racy_barriers`).
    `Grid.Bad`, `Grid.RaceEnabled`, `bad_embed` and `Grid.bad_iff_pending` are deleted, and each
-   use is `GPUProof.Bad sig (g, L, c)` or `GPUProof.RaceEnabled sig (g, L, c)`.
+   use is `MojoProof.Core.Bad sig (g, L, c)` or `MojoProof.Core.RaceEnabled sig (g, L, c)`.
    `Grid.raceEnabled_iff` (`Bad.lean`, new) reads the core's `RaceEnabled` at `sig` in the
    grid's terms: a running thread whose pending events in front of the trace race, or a fire
    that completes at a racy trace. `Grid.start_sound`'s `hz` and `hb` are
-   `GPUProof.Done sig (z, L, c)` and `¬ GPUProof.Bad sig (z, L, c)`, which say the same at its
+   `MojoProof.Core.Done sig (z, L, c)` and `¬ MojoProof.Core.Bad sig (z, L, c)`, which say the same at its
    run's last grid. The plan counted 39 lines in 8 modules and 40 in 12 test modules (22 in 3).
    - A bad grid says the same as before at every grid. A race enabled says more: it adds the
      fire case. Where it is a premise (`Grid.Same.raceEnabled`, `Grid.Step.raceEnabled`,
@@ -380,7 +380,7 @@ the core other than `GPUProof/Sound.lean`, which gained `Sound.of_lift` and then
      `(g, L, c)` without them (`sig_advance_logs`, `sig_fire_logs`).
 
 **`Grid.sound_of_one_run` and its two callers.** The one-run argument is written once, in
-`GPUProof/Sound.lean`: `Clean.of_lift` makes `π x₀` clean and gives every reachable done state
+`MojoProof/Core/Sound.lean`: `Clean.of_lift` makes `π x₀` clean and gives every reachable done state
 the observation of `π z`, for every observation of the states. `Sound.of_lift` is its case at
 `obs ∘ S.bytes`, and `Grid.sound_of_one_run` (`Trace.lean`) its case at `sig` along
 `x ↦ (π x, L, c)` with the observation `fun s => obs s.1.mem` of the grid's whole memory:
@@ -415,7 +415,7 @@ theorem Clean.of_lift {γ : Type*} {π : γ → S.State} {rc e : γ → γ → P
     (hc : Confluent rc e B) (proj : ∀ {x x'}, rc x x' → Step S (π x) (π x'))
     (lift : ∀ {x s'}, Step S (π x) s' → ∃ x', rc x x' ∧ π x' = s')
     (hF : ∀ x, Faults S (π x) → B x) (hT : ∀ x, racy S (S.trace (π x)) = true → B x)
-    (hK : ∀ x, GPUProof.kept S (S.trace (π x)) = false → B x)
+    (hK : ∀ x, MojoProof.Core.kept S (S.trace (π x)) = false → B x)
     (hfin : ∀ {x s'}, Done S (π x) → ¬ Step S (π x) s')
     (hD : ∀ {x x'}, e x x' → Done S (π x) → Done S (π x'))
     {α : Type*} {obs : S.State → α} (hO : ∀ {x x'}, e x x' → obs (π x) = obs (π x'))

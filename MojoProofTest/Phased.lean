@@ -48,7 +48,7 @@ theorem phases_tr : (phases tr).1 =
     [(acc 1 0 2 false, 1), (acc 0 0 2 false, 1), (acc 1 1 1 true, 0), (acc 0 0 1 true, 0)] := by
   decide +kernel
 
-example : GPUProof.racy sig (tr.map (Event.toCore (launch2 1 1 2 1))).reverse = false := by
+example : MojoProof.Core.racy sig (tr.map (Event.toCore (launch2 1 1 2 1))).reverse = false := by
   obtain ⟨hU, hs⟩ := Trace.fits_of_check (L := launch2 1 1 2 1) (tr := tr) (by decide +kernel)
   refine racy_eq_false_of_phased (T := T) (own := fun _ => id) hU hs (fun x hx => ?_)
     (fun x hx y hy hne => ?_) fun _ _ _ _ _ _ _ ho => ho
@@ -84,7 +84,7 @@ theorem not_owned {ι : Type} {T : Nat → Option (Tiling ι)} {own : Nat → ι
 
 /-- The twin without the barrier is racy. -/
 example :
-    GPUProof.racy sig ((reads ++ writes).map (Event.toCore (launch2 1 1 2 1))).reverse = true := by
+    MojoProof.Core.racy sig ((reads ++ writes).map (Event.toCore (launch2 1 1 2 1))).reverse = true := by
   decide +kernel
 
 end MojoProofTest.Phased

@@ -485,7 +485,7 @@ def Kernel.Prefixes (prog : Program) (fn : Func) (L : Launch) (c : Nat → Ctx) 
 every program `prog`, kernel `fn`, launch `L` with blocks of `volume L.block > 0` threads,
 arguments, memory, address choice and oracle whose start (`Grid.start`) gives grid `g` and
 contexts `c`, barrier counts `J`, thread predicates `T` and memory predicates `P` with
-`Kernel.Prefixes`, `g` steps (`Grid.Step`) to a done grid `z` (`GPUProof.Done` at `sig`) whose
+`Kernel.Prefixes`, `g` steps (`Grid.Step`) to a done grid `z` (`MojoProof.Core.Done` at `sig`) whose
 memory is of `P (volume L.grid) 0 0`. No end checks (`EndChecks`) are assumed. The first two
 conjuncts are those of the run premise of `kernel_sound_sig` (MojoProof/Sym/SigKernel.lean); its
 other two, that `z` is not bad and the observation, are not concluded here: a kernel derives them
@@ -499,7 +499,7 @@ theorem Kernel.run_of_prefixes {prog : Program} {fn : Func} {L : Launch} {args :
     (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) (hb : 0 < volume L.block)
     {J : Nat → Nat} {T : Nat → Nat → Nat → Thread → Prop} {P : Nat → Nat → Nat → Mem → Prop}
     (H : Kernel.Prefixes prog fn L c g J T P) :
-    ∃ z, Relation.ReflTransGen (Grid.Step L c) g z ∧ GPUProof.Done sig (z, L, c) ∧
+    ∃ z, Relation.ReflTransGen (Grid.Step L c) g z ∧ MojoProof.Core.Done sig (z, L, c) ∧
       P (volume L.grid) 0 0 z.mem := by
   obtain ⟨hT, hP0, hW, hL, hE, hB⟩ := H
   have hc : ∀ k j, (c (k + j)).prog = prog := fun _ _ => (Grid.start_ctx h _).1
@@ -558,7 +558,7 @@ theorem Kernel.run_of_prefixes {prog : Program} {fn : Func} {L : Launch} {args :
       exact ⟨Es, m', hr, hm'⟩) hP0
   rw [List.length_range] at hm'
   obtain ⟨z, hp, hd, rfl⟩ := PhaseRun.start_done h hb hr
-  exact ⟨z, GPUProof.Path.exists_iff.1 hp, hd, hm'⟩
+  exact ⟨z, MojoProof.Core.Path.exists_iff.1 hp, hd, hm'⟩
 
 
 /-- **A start's run through each block's phases between its barriers to a done grid.** For every
@@ -570,7 +570,7 @@ premises on the phases (every start's thread of phase 0 of its block and `P 0 0 
 phase `i < J b` each warp's `WarpSegsBar` to a barrier whose word is below 16, its lanes resumed
 there of `T b (i + 1)`, and the block's `.barrier` logged on the memory after its last warp gives
 `P b (i + 1) 0`; in phase `J b` each warp's `WarpSegs`, and the memory after the block's last warp
-is of `P (b + 1) 0 0`), then `g` steps (`Grid.Step`) to a done grid `z` (`GPUProof.Done` at `sig`)
+is of `P (b + 1) 0 0`), then `g` steps (`Grid.Step`) to a done grid `z` (`MojoProof.Core.Done` at `sig`)
 whose memory is of `P (volume L.grid) 0 0`. No end checks (`EndChecks`) are assumed. The first two
 conjuncts are those of the run premise of `kernel_sound_sig` (MojoProof/Sym/SigKernel.lean); its
 other two, that `z` is not bad and the observation, are not concluded here: a kernel derives them
@@ -596,7 +596,7 @@ theorem Kernel.run_of_phases {prog : Program} {fn : Func} {L : Launch} {args : L
         T b (J b) ((blockWarps L b)[w] + j) (t ((blockWarps L b)[w] + j))) →
       P b (J b) w m₀ → WarpSegs prog fn L c (blockWarps L b)[w] t m₀ (P b (J b) (w + 1)))
     (hB : ∀ b < volume L.grid, ∀ m₁, P b (J b) (blockWarps L b).length m₁ → P (b + 1) 0 0 m₁) :
-    ∃ z, Relation.ReflTransGen (Grid.Step L c) g z ∧ GPUProof.Done sig (z, L, c) ∧
+    ∃ z, Relation.ReflTransGen (Grid.Step L c) g z ∧ MojoProof.Core.Done sig (z, L, c) ∧
       P (volume L.grid) 0 0 z.mem :=
   Kernel.run_of_prefixes h hb ⟨hT, hP0, fun b hb' i hi => by
     obtain ⟨bar, hbar, l, p, D, hw⟩ := hW b hb' i hi
@@ -627,7 +627,7 @@ theorem Kernel.sound_of_prefixes {prog : Program} {fn : Func} {L : Launch} {args
   obtain ⟨g, c, h⟩ := hs ch oracle ha
   obtain ⟨J, T, P, hK, he⟩ := H ch oracle g c ha h
   obtain ⟨z, hz, hd, hP⟩ := Kernel.run_of_prefixes h hb hK
-  obtain ⟨_, hp⟩ := GPUProof.Path.exists_iff.2 hz
+  obtain ⟨_, hp⟩ := MojoProof.Core.Path.exists_iff.2 hz
   obtain ⟨hr, hk, y, hy, hR⟩ := he z.mem hP
   exact ⟨g, c, h, Grid.start_done_sound h hm hO hp hd hr hk hy hR⟩
 

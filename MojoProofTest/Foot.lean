@@ -1,18 +1,17 @@
-import MojoProof.Kernels.Foot
+import MojoProof.Kernels.FootEval
+import MojoProof.Kernels.VaddFoot
 import MojoProofTest.Kernel
 import MojoProof.Sym.PathTree
 
 /-!
 # vector_addition's footprint, computed from its paths, and the caller's side of it at two launches
 
-Instances of `Kernel.footOf`, `Kernel.Foot` and `Kernel.Foot.Pre` (MojoProof/Kernels/Foot.lean) at
-`vector_addition` (`Kernels.vadd`, MojoProof/Kernels/Vadd.lean):
+Instances of `Kernel.footOf`, `Kernel.Foot` and `Kernel.Foot.Pre` (MojoProof/Kernels/Foot.lean), and
+of the operands' values along a path (MojoProof/Kernels/FootEval.lean), at
+`vector_addition` (`Kernels.vadd`, MojoProof/Kernels/Vadd.lean). Its footprint `vaddF`
+(`vaddF_of`, `vaddF_eq`), the blocks `vaddS4`, `vaddD4` and `vaddB21`, `vadd_path2_phi`,
+`vadd_index21_eval` and `vadd_copy_round` are in MojoProof/Kernels/VaddFoot.lean; here:
 
-* `vaddF`: its footprint, computed by `Kernel.footOf` from its two paths `Kernels.vadd.paths`
-  (`vaddF_of`); `vaddF_eq`: its value, by evaluation: the inputs (parameters 0 and 1) read and
-  the output (parameter 2) written, each of extent `4 n` bytes at alignment 4 for the count `n`
-  (parameter 3, a 32-bit word below `2 ^ 31`), through generic pointers, on valid launches
-  whose grid and block have side 1 in `y` and `z`.
 * `launch_wide` and `launch_long`: a block of `2 ^ 31 + 1` threads in `x`, and a grid of
   `2 ^ 32 + 1` blocks in `x`, are one-dimensional and pass the kernel's launch check, and
   `vaddF.launch` refuses them (`Launch.valid`); `ntid_wide`: on the first the `sext` of `ntid.x`
@@ -82,7 +81,8 @@ Instances of `Kernel.footOf`, `Kernel.Foot` and `Kernel.Foot.Pre` (MojoProof/Ker
   bytes, past the copy), `[2 x i64]` and `i64` (another type than the copy's); `qPI_whole`:
   `Kernel.copyLoad_whole` at the load it accepts; `vadd_copy_decode`:
   vector_addition's copy loads are at their parameters' `byval` type, and its three struct
-  arguments at count 5 encode at it and decode back.
+  arguments at count 5 encode at it and decode back; `vadd_copy_round`: `Kernel.copyLoad_round`
+  at its three copy loads, their struct encoded and decoded back at every pointer.
 * `footOf_i1`: `Kernel.footOf` refuses the paths with the body's first load an `i1` load
   (`Kernel.dataTy`: data bytes may decode to `poison` at `i1`), with or without `!noundef`;
   `vaddF_load23`: `Kernel.dataTy_load` at `vaddF_pre23`, each float of the first input at count 5
@@ -112,35 +112,7 @@ Each covers this one kernel at the launches, arguments and memories named.
 
 namespace MojoProofTest.Foot
 
-open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProofTest.Kernel
-
-/-- **vector_addition's footprint**, computed by `Kernel.footOf` from its paths
-`Kernels.vadd.paths` (`vaddF_of`; the empty footprint if it gave none). -/
-def vaddF : Kernel.Foot :=
-  (Kernel.footOf Kernels.vadd.prog Kernels.vadd.fn_0 Kernels.vadd.paths).getD
-    ⟨[], [], fun _ => false⟩
-
-/-- **`Kernel.footOf` accepts vector_addition's paths**, and `vaddF` is what it gives. -/
-theorem vaddF_of : Kernel.footOf Kernels.vadd.prog Kernels.vadd.fn_0 Kernels.vadd.paths =
-    some vaddF := rfl
-
-/-- **The computed footprint's value**: `a` (parameter 0) and `b` (parameter 1) read and `out`
-(parameter 2) written, each of extent the count (parameter 3) times 4 bytes, at alignment 4; the
-count a 32-bit word below `2 ^ 31`; every access through a generic pointer (address space 0); the
-inputs loaded with `!invariant.load` and the output not; the one-dimensional launch shape and
-`Launch.valid` (the kernel has no launch limit, so its launch check passes on every block). By
-evaluation. -/
-theorem vaddF_eq : vaddF.bufs = [⟨0, .mul (.word 3) (.const 4), 4, true, false, 0, true⟩,
-      ⟨1, .mul (.word 3) (.const 4), 4, true, false, 0, true⟩,
-      ⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false⟩] ∧
-    vaddF.scalars = [⟨3, 32, 2 ^ 31⟩] ∧ vaddF.launch = fun L => Kernel.oneD L && L.valid := by
-  refine ⟨by decide +kernel, by decide +kernel, funext fun L => ?_⟩
-  have hk : Kernels.vadd.fn_0.checkLaunch Kernels.vadd.prog.module L.block 4 = .ok () := rfl
-  show (Kernel.oneD L && L.valid &&
-      (Kernels.vadd.fn_0.checkLaunch Kernels.vadd.prog.module L.block 4).toBool) =
-    (Kernel.oneD L && L.valid)
-  rw [hk]
-  exact Bool.and_true _
+open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProof.Kernels MojoProofTest.Kernel
 
 -- `vaddF_eq`'s buffers before, with no address space: the first five fields of each.
 example : vaddF.bufs.map (fun e => (e.param, e.extent, e.align, e.reads, e.writes)) =
@@ -207,13 +179,14 @@ the count `n`. -/
 def vaddArgs (n : Nat) : List Val := Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 n)
 
 /-- **vector_addition's arguments meet its parameters**, at every count `n`: as many arguments
-as parameters, each `byval` struct argument encodes as its type, the count's attributes
-(`noundef`) give it back on every memory, and every copy can be placed (`Func.byvalPlaced`): the
-fields `arity`, `byval`, `attrs` and `placed` of `Kernel.Foot.Pre`. -/
+as parameters, each `byval` struct argument encodes as its type to bytes that decode back to it,
+the count's attributes (`noundef`) give it back on every memory, and every copy can be placed
+(`Func.byvalPlaced`): the fields `arity`, `byval`, `attrs` and `placed` of `Kernel.Foot.Pre`. -/
 theorem vaddF_abi (n : Nat) :
     (vaddArgs n).length = Kernels.vadd.fn_0.params.length ∧
     (∀ p v, (p, v) ∈ Kernels.vadd.fn_0.params.zip (vaddArgs n) → ∀ t,
-      Attr.ty "byval" t ∈ p.attrs → (Kernels.vadd.prog.layout.encode t v).isSome) ∧
+      Attr.ty "byval" t ∈ p.attrs → ∃ bs, Kernels.vadd.prog.layout.encode t v = some bs ∧
+        Kernels.vadd.prog.layout.decode t bs = some v) ∧
     (∀ p v, (p, v) ∈ Kernels.vadd.fn_0.params.zip (vaddArgs n) →
       (∀ t, Attr.ty "byval" t ∉ p.attrs) →
       ∀ m : Mem, withAttrs Kernels.vadd.prog.layout m p.ty p.attrs v = .ok v) ∧
@@ -228,7 +201,12 @@ theorem vaddF_abi (n : Nat) :
     | rfl
     | simp at hnb
     | (simp at ht; done)
-    | (simp at ht; subst ht; rfl)
+    | (simp at ht; subst ht; exact Option.bind_eq_some_iff.1 (by decide +kernel))
+
+-- `vaddF_abi`'s second conjunct before, that each `byval` argument encodes: it follows.
+example (n : Nat) : ∀ p v, (p, v) ∈ Kernels.vadd.fn_0.params.zip (vaddArgs n) → ∀ t,
+    Attr.ty "byval" t ∈ p.attrs → (Kernels.vadd.prog.layout.encode t v).isSome :=
+  fun p v hq t ht => by obtain ⟨bs, he, -⟩ := (vaddF_abi n).2.1 p v hq t ht; simp [he]
 
 -- `vaddF_abi`'s third conjunct before, some value on every memory: it follows.
 example (n : Nat) : ∀ p v, (p, v) ∈ Kernels.vadd.fn_0.params.zip (vaddArgs n) →
@@ -616,10 +594,6 @@ theorem sub_index :
     intBin 64 .sub {} (.bits 64 (BitVec.ofNat 64 0)) (.bits 64 (BitVec.ofNat 64 1)) =
       .ok (.bits 64 (BitVec.ofNat 64 (2 ^ 64 - 1))) := rfl
 
-/-- vector_addition's summary of its entry block (block 4), the first block of each of its
-paths. -/
-def vaddS4 : Summary := Kernels.vadd.paths.head!.head!.2.2
-
 /-- **vector_addition's special registers evaluate to their words**: in its entry block, the
 nodes of the calls of `tid.x`, `ctaid.x` and `ntid.x` (nodes 7, 9 and 11, statements 7, 9 and 11
 of block 4) pass `Kernel.isSreg`, their declarations' `noundef range(i32 0, 1024)`,
@@ -690,14 +664,6 @@ theorem tid256_ub : vaddF.launch (launch2 1 1 512 1) = true ∧
   rw [vaddF_eq.2.2]
   constructor <;> decide +kernel
 
-/-- The first two blocks of vector_addition's first path (`Kernels.vadd.paths`): the entry
-block 4's label and conditions, and the block 21 its access block. -/
-def vaddD4 : List Cond := Kernels.vadd.paths.head!.head!.2.1
-
-/-- Block 21 of vector_addition's first path, its label, conditions and summary: the block of
-its loads and its store, whose index reads register 19 (`trunc` of it, node 0). -/
-def vaddB21 : Nat × List Cond × Summary := Kernels.vadd.paths.head![1]!
-
 /-- **vector_addition's index register along its path**: `Kernel.resolve_lastWith` at the first
 two blocks of its first path. For every valuation `V` at the entry block's entry, register 19,
 which block 21's index reads, has at block 21's entry valuation (`Valuation.lastWith false`)
@@ -729,12 +695,6 @@ theorem vadd_index_reg (V : Valuation) :
   subst hq
   exact he
 
-/-- **No `phi` exit on vector_addition's first two blocks of its first path**, the blocks before
-its last: `Kernel.footOf_phi` at `vaddF_of`, the footprint `Kernel.footOf` gives for the paths. -/
-theorem vadd_path2_phi :
-    ∀ b ∈ [(4, vaddD4, vaddS4), vaddB21], ∀ x d e, b.2.2.exit ≠ .phi x d e :=
-  Kernel.footOf_phi vaddF_of (List.head!_mem_self (by decide +kernel))
-
 /-- **vector_addition's index register is the thread's number**: `Kernel.isGidx_eval` at the
 first two blocks of its first path. Register 19, which block 21's index reads, passes
 `Kernel.isGidx` there (`Kernel.resolve` follows it to node 14 of the entry block, the global
@@ -760,28 +720,6 @@ example : ((SVal.reg 19).eval ((vaddV 4).lastWith false 4 vaddS4 [vaddB21]).1
     some (.bits 64 (BitVec.ofNat 64 4)) := by
   rw [vadd_index_reg]
   rfl
-
-/-- **vector_addition's index is the thread's number**: `Kernel.indexKey_eval` at the first two
-blocks of its first path. Node 1 of block 21, the index of its loads and its store, the sign
-extension to i64 of the truncation to i32 of register 19, is read by `Kernel.indexKey` with
-truncation width 32; so at every launch of `vaddF`'s launch test, thread number `n` below its
-thread count and below `2 ^ 31`, and valuation `V` of the program, the kernel and thread `n`'s
-environment, its value at block 21's entry valuation, when it has one, is the i64 word of `n`.
--/
-theorem vadd_index21_eval {L : Launch} {n : Nat} (hL : vaddF.launch L = true)
-    (hn : n < volume L.grid * volume L.block) (h31 : n < 2 ^ 31) {V : Valuation}
-    (hP : V.ctx.prog = Kernels.vadd.prog) (hF : V.fn = Kernels.vadd.fn_0)
-    (hE : V.ctx.env = L.env n) {w : Val}
-    (hw : (SVal.node 1).eval (V.lastWith false 4 vaddS4 [vaddB21]).1
-        (vals (V.lastWith false 4 vaddS4 [vaddB21]).1
-          (V.lastWith false 4 vaddS4 [vaddB21]).2.2.nodes) = .ok w) :
-    w = .bits 64 (BitVec.ofNat 64 n) := by
-  have hk : (Kernel.indexKey Kernels.vadd.prog Kernels.vadd.fn_0 2
-      (((4, vaddD4, vaddS4) :: [vaddB21]).map (·.2.2)).reverse (.node 1)).map (·.2) =
-        some (some 32) := by decide +kernel
-  obtain ⟨⟨k, tw⟩, hkey, htw⟩ := Option.map_eq_some_iff.1 hk
-  exact Kernel.indexKey_eval (fuel := 2) (ds := vaddD4) vaddF_of hL hn vadd_path2_phi hkey
-    (fun t ht => by cases htw; cases ht; exact h31) hP hF hE hw
 
 -- `vadd_index21_eval`'s value premise has an instance: at thread 4 of `L23` (`vaddV 4`), node 1
 -- of block 21 has a value at its entry valuation, the word 4. By evaluation.
@@ -993,6 +931,11 @@ theorem vadd_copy_decode :
       decide (((Kernels.vadd.prog.layout.encode Kernels.vadd.argTy a).bind
         (Kernels.vadd.prog.layout.decode Kernels.vadd.argTy)) = some a)) = [true, true, true] := by
   decide +kernel
+
+-- vector_addition's struct arguments at count 5 are of that form, at blocks 1, 2 and 3.
+example : (vaddArgs 5).take 3 =
+    [.agg [.ptr ⟨1, 0⟩, Kernels.vadd.argTail], .agg [.ptr ⟨2, 0⟩, Kernels.vadd.argTail],
+      .agg [.ptr ⟨3, 0⟩, Kernels.vadd.argTail]] := by decide +kernel
 
 /-- vector_addition with its body's first access an `i1` load at align 1 through a
 `getelementptr` of `i1`, with `!noundef` when `nu` (a mutant). -/

@@ -70,7 +70,7 @@ namespace MojoProofTest.LnRunTest
 open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProofTest.SymSeg
 open MojoProofTest.LnRun
 open FloatLib.Floats.Formats.BinaryInterchange
-open MojoProofTest.GPUProof.ViewStride (lnStores lnStores_nodup)
+open MojoProofTest.Core.ViewStride (lnStores lnStores_nodup)
 open scoped BigOperators
 
 /-- `m` with one more block: a global, live, read-only block of `n` binary32 words holding `T`

@@ -51,7 +51,7 @@ The values a schedule delivers are the semantics' (`Grid.fire`); which lanes rea
 namespace MojoProof.Sym
 
 open MojoProof.LLVM MojoProof.Sem
-open GPUProof
+open MojoProof.Core
 
 /-- A run of thread `t` in context `c` to a collective call, from memory `m`: steps that continue
 it, to thread `u` on memory `m'`, then a step that waits at a call of the collective intrinsic `i`
@@ -445,8 +445,8 @@ theorem Grid.fire_shfl {L : Launch} {c : Nat → Ctx} {g : Grid} {n : Nat} {mode
 /-- **A start that reaches a done grid, sound.** For every program, kernel `fn`, launch `L`,
 arguments, address choice and oracle whose start (`Grid.start`) gives grid `g₀` and contexts `c`,
 on a caller's memory `m` meeting `Mem.BytesIn`, and every observation `obs` that reads only the
-blocks: if `g₀` steps (`Grid.Step`) to a done grid `z` (`GPUProof.Done` at `sig`) whose memory's
-trace keeps the promise of `!invariant.load` (the core's `GPUProof.kept` at `sig`), has no data
+blocks: if `g₀` steps (`Grid.Step`) to a done grid `z` (`MojoProof.Core.Done` at `sig`) whose memory's
+trace keeps the promise of `!invariant.load` (the core's `MojoProof.Core.kept` at `sig`), has no data
 race (the core's `racy` at `sig`) when it has the premises of `racy_iff`, and has
 `obs z.mem = some y` with `R y`, then `g₀` is sound (`Grid.Sound`): `Grid.Done.bad_iff` (with
 `Grid.start_reach_size`), `Grid.start_reach_fits` (the done grid, reachable, has the premises of
@@ -456,11 +456,11 @@ theorem Grid.start_done_sound {prog : Program} {fn : Func} {L : Launch} {args : 
     (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c)) (hm : m.BytesIn m.Known)
     {β : Type} {obs : Mem → Option β} {R : β → Prop}
     (hO : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m') {i : Nat} {z : Grid}
-    (hp : Path (Grid.Step L c) i g₀ z) (hd : GPUProof.Done sig (z, L, c))
+    (hp : Path (Grid.Step L c) i g₀ z) (hd : MojoProof.Core.Done sig (z, L, c))
     (hr : ((∀ a, Sem.Event.access a ∈ z.mem.trace → a.who.thread < volume L.grid * volume L.block ∧
         a.who.cta = a.who.thread / volume L.block) → Trace.Shaped z.mem.trace.reverse →
-      GPUProof.racy sig (z.mem.trace.map (Event.toCore L)).reverse = false))
-    (hk : GPUProof.kept sig (z.mem.trace.map (Event.toCore L)).reverse = true)
+      MojoProof.Core.racy sig (z.mem.trace.map (Event.toCore L)).reverse = false))
+    (hk : MojoProof.Core.kept sig (z.mem.trace.map (Event.toCore L)).reverse = true)
     {y : β} (hy : obs z.mem = some y) (hR : R y) : Grid.Sound L c g₀ obs R := by
   have hf := Grid.start_reach_fits h (Path.exists_iff.1 ⟨_, hp⟩)
   exact Grid.start_sound h hm hO hp hd (fun hb => ((Grid.Done.bad_iff
@@ -480,7 +480,7 @@ is at the instruction the first thread of its block is at, with its decisions
 the threads resumed with no value
 (`Thread.resume`) then run in turn to their ends (`Seq`) from `m₁` with the `volume L.grid`
 blocks' `.barrier`s logged, to `m'`; and
-`m'`'s trace keeps the promise of `!invariant.load` (the core's `GPUProof.kept` at `sig`), has
+`m'`'s trace keeps the promise of `!invariant.load` (the core's `MojoProof.Core.kept` at `sig`), has
 no data race (the core's `racy` at `sig`) when it has the premises of `racy_iff`, and has
 `obs m' = some y` with `R y`: then `g₀` is sound (`Grid.Sound`). The threads' runs to the
 barrier are grid steps (`Seq.ToWait.grid`), the `volume L.grid` blocks' barriers fire in turn
@@ -506,8 +506,8 @@ theorem Seq.start_sound_bar {prog : Program} {fn : Func} {L : Launch} {args : Li
       ((List.range (volume L.grid)).foldl (fun m b => m.log (.barrier b)) m₁) Es₂ m')
     (hr : ((∀ a, Sem.Event.access a ∈ m'.trace → a.who.thread < volume L.grid * volume L.block ∧
         a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
-      GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false))
-    (hk : GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true)
+      MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false))
+    (hk : MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true)
     {y : β} (hy : obs m' = some y) (hR : R y) : Grid.Sound L c g₀ obs R := by
   have hN := Grid.start_size h
   obtain ⟨_, hp₁⟩ := hw.grid (L := L) (g := g₀) List.nodup_range

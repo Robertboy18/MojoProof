@@ -27,7 +27,7 @@ that name no start hold for every launch, contexts and grid.
 
 namespace MojoProof.Sem
 
-open MojoProof.LLVM Relation GPUProof
+open MojoProof.LLVM Relation MojoProof.Core
 
 /-- **An observation that reads only the blocks is a function of them** (for the core's
 observation of the bytes), for every type `β` and observation `obs` of memories:
@@ -49,18 +49,18 @@ structure Grid.OneRun (L : Launch) (c : Nat → Ctx) (g₀ : Grid) : Prop where
   mk ::
   /-- Schedule independence up to bad grids (the core's `OneRun.confluent`). -/
   confluent : Confluent (fun x y : {g // ReflTransGen (Grid.Step L c) g₀ g} =>
-    Grid.Step L c x.1 y.1) (fun x y => x.1.Same y.1) (fun x => GPUProof.Bad sig (x.1, L, c))
+    Grid.Step L c x.1 y.1) (fun x y => x.1.Same y.1) (fun x => MojoProof.Core.Bad sig (x.1, L, c))
   /-- A grid the same as a done grid (the core's `Done` at `sig`) is done too. -/
-  same_done : ∀ {g g' : Grid}, g.Same g' → GPUProof.Done sig (g, L, c) →
-    GPUProof.Done sig (g', L, c)
+  same_done : ∀ {g g' : Grid}, g.Same g' → MojoProof.Core.Done sig (g, L, c) →
+    MojoProof.Core.Done sig (g', L, c)
   /-- Grids that are the same have the same blocks. -/
   same_bytes : ∀ {g g' : Grid}, g.Same g' → g.mem.blocks = g'.mem.blocks
   /-- A done grid reachable from `g₀` has no step. -/
-  done_final : ∀ {g g' : Grid}, ReflTransGen (Grid.Step L c) g₀ g → GPUProof.Done sig (g, L, c) →
+  done_final : ∀ {g g' : Grid}, ReflTransGen (Grid.Step L c) g₀ g → MojoProof.Core.Done sig (g, L, c) →
     ¬ Grid.Step L c g g'
   /-- A done grid reachable from `g₀` does not fault. -/
-  done_safe : ∀ {g : Grid}, ReflTransGen (Grid.Step L c) g₀ g → GPUProof.Done sig (g, L, c) →
-    ¬ GPUProof.Faults sig (g, L, c)
+  done_safe : ∀ {g : Grid}, ReflTransGen (Grid.Step L c) g₀ g → MojoProof.Core.Done sig (g, L, c) →
+    ¬ MojoProof.Core.Faults sig (g, L, c)
 
 /-- **`OneRun` from the start**, for every program, kernel, launch, arguments, address choice and
 oracle, on a caller's memory every pointer byte of whose blocks names a number below `next` or

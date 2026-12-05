@@ -1,4 +1,4 @@
-import GPUProof.Sound
+import MojoProof.Core.Sound
 import MojoProof.Sem.Sig
 import MojoProof.Sem.ScheduleOwned
 import MojoProof.Sym.SchedWait
@@ -26,7 +26,7 @@ reachable from the start's, whose number of threads is the launch's, for every p
 launch, arguments, memory, address choice and oracle. -/
 theorem sig_reach_start {P : Program × Func} {L : Launch} {args : List Val} {m : Mem}
     {ω : (Nat → Nat) × (Nat → Nat → Nat)} {s₀ s : sig.State}
-    (h : sig.start P L args m ω = .ok s₀) (hr : GPUProof.Reach sig s₀ s) :
+    (h : sig.start P L args m ω = .ok s₀) (hr : MojoProof.Core.Reach sig s₀ s) :
     ∃ g₀ g c, Grid.start P.1 P.2 L args m ω.1 ω.2 = .ok (g₀, c) ∧ s₀ = (g₀, L, c) ∧
       s = (g, L, c) ∧ ReflTransGen (Grid.Step L c) g₀ g ∧
       g.threads.size = volume L.grid * volume L.block := by
@@ -48,7 +48,7 @@ with `Bad` persistent, from `Grid.start_oneRun` (whose premise is `sig.Closed`) 
 `Confluent.transfer` along `g ↦ (g, L, c)` (onto by `sig_reach_iff`, steps by `sig_step_iff`,
 the same bad sets); `sig.Same` keeps the threads and the blocks; a reachable done state
 neither steps nor faults (`Grid.OneRun.done_final`, `Grid.OneRun.done_safe`). -/
-instance sig_oneRun : GPUProof.OneRun sig where
+instance sig_oneRun : MojoProof.Core.OneRun sig where
   confluent {s₀} hg := by
     obtain ⟨P, L, args, m, ω, h, hm⟩ := hg
     cases hs : Grid.start P.1 P.2 L args m ω.1 ω.2 with
@@ -57,15 +57,15 @@ instance sig_oneRun : GPUProof.OneRun sig where
       obtain ⟨g₀, c⟩ := r
       simp only [sig, hs, Except.map, Except.ok.injEq] at h
       subst h
-      refine GPUProof.Confluent.transfer
+      refine MojoProof.Core.Confluent.transfer
         (f := fun x : {g // ReflTransGen (Grid.Step L c) g₀ g} =>
-          (⟨(x.1, L, c), sig_reach_iff.2 ⟨x.1, rfl, x.2⟩⟩ : {s // GPUProof.Reach sig (g₀, L, c) s}))
+          (⟨(x.1, L, c), sig_reach_iff.2 ⟨x.1, rfl, x.2⟩⟩ : {s // MojoProof.Core.Reach sig (g₀, L, c) s}))
         ?_ ?_ ?_ ?_ (Grid.start_oneRun hs hm).confluent
       · rintro ⟨s, hs'⟩
         obtain ⟨g, rfl, hg⟩ := sig_reach_iff.1 hs'
         exact ⟨⟨g, hg⟩, rfl⟩
       · intro a b
-        show GPUProof.Step sig (a.1, L, c) (b.1, L, c) ↔ Grid.Step L c a.1 b.1
+        show MojoProof.Core.Step sig (a.1, L, c) (b.1, L, c) ↔ Grid.Step L c a.1 b.1
         rw [sig_step_iff]
         constructor
         · rintro ⟨g', e, hs'⟩

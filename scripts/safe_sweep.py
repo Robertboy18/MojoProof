@@ -273,7 +273,7 @@ names a step writes through (`compile.tsv.new`, `order.tsv.new`, `kept.tsv.new`,
       pinned DeviceContext's and DeviceBuffer's methods are read from them) and the two modules that
       re-export them, max/mojo/max/gpu/host/__init__.mojo and device_context.mojo, at theirs (else
       refused, nothing checked): for each kept row whose attempt at the current revision stops at
-      `the mode applies`, the launch its test performs, read from the source (<src-root>, a library
+      `the mode applies`, the enqueue call its test reaches, read from the source (<src-root>, a library
       path from <tree>; each file only when its bytes are the ones <state>/order.tsv's `# read`
       lines record), into <state>/witness.tsv, the value it cannot evaluate named (`unresolved: …`);
       the theorems of the resolved ones (`lake env lean --run scripts/SafeSweep.lean --theorems`,

@@ -88,7 +88,7 @@ with the same closed launch `L` in both conjuncts, read by its syntax (no `abbre
 around the statement), no premise, and only binders whose types have an `Inhabited` instance in
 the empty context (the address choice and the oracle family do). The observation must depend on
 its argument. `w` credits the theorems its soundness proof applies: `T`, and through a
-conversion (one `GPUProof.Kernel.Sound` premise at the same program, function, launch,
+conversion (one `MojoProof.Core.Kernel.Sound` premise at the same program, function, launch,
 arguments, memory, admission and relation, the observations corresponding as in
 `Kernel.Sound.of_sig`, the premise used by the proof) or an instance (a proof that is another
 theorem applied) the theorems below it; a case split, `match`, `if` or bridge ends the chain.
@@ -152,8 +152,8 @@ alone, with no specification and no hand-written proof line (MojoProof/Kernels/S
   memory the threads before it left (`Kernel.mems`), has a path of `paths` that `Ret.check`
   accepts (`MojoProof.Sym.Kernel.check`: the obligations of every block of the path, the exits
   between them, `ret`, and the last block's effects); and the trace of the memory the threads
-  leave has no data race (the core's `GPUProof.racy` at `MojoProof.Sem.sig` is false) and keeps
-  the promise of `!invariant.load` (`GPUProof.kept`). The first part is the conjunction of the
+  leave has no data race (the core's `MojoProof.Core.racy` at `MojoProof.Sem.sig` is false) and keeps
+  the promise of `!invariant.load` (`MojoProof.Core.kept`). The first part is the conjunction of the
   block summaries' obligations over the threads, each at its own entry valuation; race freedom
   adds a condition on pairs of threads that no per-thread obligation states: no two threads'
   accesses to one cell, one a write, in the trace of that serial run. It is not a symbolic
@@ -189,8 +189,8 @@ alone, with no specification and no hand-written proof line (MojoProof/Kernels/S
   %<name>: obligation <i> of <n> (<what it says>) does not hold: <fault>`, the first thread none
   of whose paths is a `Ret` and the first block and obligation on its paths that fails (or `its
   effects fault`, or `none of the kernel's paths is the one the thread follows`); `race
-  freedom: the trace of the threads, run in turn, has a data race (GPUProof.racy)`; or the
-  broken `!invariant.load` promise (`GPUProof.kept`). When the admission holds and the check
+  freedom: the trace of the threads, run in turn, has a data race (MojoProof.Core.racy)`; or the
+  broken `!invariant.load` promise (`MojoProof.Core.kept`). When the admission holds and the check
   does not, it fails with `mojo_safe: the addresses at the choice <ch> fail the address check at
   <L>: <why> (<fn>)`, the first block that does not fit (past its space's end, larger than the
   largest signed index, of a space the check does not know, or holding the generic address 0) or
@@ -626,9 +626,12 @@ closed form in the launch and the arguments as `Map2.Pre` and `Mat.Pre`
 `Kernel.Safe.of_sound` and the symbolic run, with the per-launch `mojo_safe … at` kept as its
 test.
 
-**The first statement** (a plan: `Kernel.safe_of_foot` is not defined; `Kernel.footOf`,
-`Kernel.Foot` and `Kernel.Foot.Pre`, MojoProof/Kernels/Foot.lean, their facts along a run of a
-path, MojoProof/Kernels/FootRun.lean, and the tree check `pathTree`, below, are), for a kernel
+**The first statement** (a plan: `Kernel.safe_of_foot` is proved, MojoProof/Kernels/FootStep.lean,
+at the contract off, every admission and no `alloca`s (`noAlloca`), with one premise more than
+below: `hG`, each thread's `PathGuard` along each path at its entry valuation on each memory of
+`Kernel.Foot.Keeps`, which its caller proves; `Kernel.footOf`, `Kernel.Foot` and
+`Kernel.Foot.Pre`, MojoProof/Kernels/Foot.lean, their facts along a run of a path,
+MojoProof/Kernels/FootRun.lean, and the tree check `pathTree`, below, are defined), for a kernel
 without loops, at its derived paths:
 
 ```lean
@@ -659,7 +662,7 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
   closed : m.Closed args
   arity : args.length = fn.params.length
   byval : ∀ p v, (p, v) ∈ fn.params.zip args → ∀ t, Attr.ty "byval" t ∈ p.attrs →
-    (l.encode t v).isSome
+    ∃ bs, l.encode t v = some bs ∧ l.decode t bs = some v
   attrs : ∀ p v, (p, v) ∈ fn.params.zip args → (∀ t, Attr.ty "byval" t ∉ p.attrs) →
     ∀ m' : Mem, m.KeepsBlocks m' → withAttrs l m' p.ty p.attrs v = .ok v
   placed : fn.byvalPlaced l args = true
@@ -686,9 +689,9 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
   vector_addition's instance maps field to field; and an instance of `F.Pre` exhibits a closed
   memory by construction. The field is fixed by the structure, not computed: `footOf` computes
   `F.bufs`, `F.scalars` and `F.launch`, and cannot leave `closed` out, nor the four fields of
-  the arguments' fit (`arity`, `byval`, `attrs`, `placed`: below, at `hs`). Its instances
-  (MojoProofTest/Foot.lean): vector_addition's footprint `vaddF`, computed by `footOf` from its
-  two paths (`vaddF_of`; its value by evaluation, `vaddF_eq`), with a full satisfying launch,
+  the arguments' fit (`arity`, `byval`, `attrs`, `placed`: below, at `hs`). Its instances:
+  vector_addition's footprint `vaddF`, computed by `footOf` from its two paths (`vaddF_of`; its
+  value by evaluation, `vaddF_eq`; MojoProof/Kernels/VaddFoot.lean), with a full satisfying launch,
   arguments and memory at each of two launches (2 blocks of 3 threads, count 5; 1 block of 4
   threads, count 4), every field proved by evaluation (`vaddF_pre23`, `vaddF_pre14`, the four
   fields of the fit at every count by `vaddF_abi`); a memory whose output is 4 bytes short fails
@@ -736,8 +739,10 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
   aligned beyond the type or carries `!noundef` (an aligned
   load with `!noundef` of a copy with a `poison` field is undefined behavior,
   MojoProof/Sem/Thread.lean:1216; of the two load metadata the semantics supports, :1053, it is
-  the one that makes a value undefined behavior; `F.Pre`'s `byval` asks the encoding to exist,
-  not to be defined;
+  the one that makes a value undefined behavior; `F.Pre`'s `byval` asks the encoding to exist
+  and decode back to the argument, not the argument to be defined (a `poison` field of a type with
+bytes does both; one of a type with no bytes does not, its bytes decoding to the type's empty
+value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pre` at no memory);
   `Kernel.copyLoad`; such a load is at offset 0 of the copy, the parameter itself), when two
   accesses of one buffer have different extents, alignments or spaces, when a buffer a path
   loads with `!invariant.load` is written (`Kernel.FootBuf.inv`, `Kernel.footOf_inv`: LangRef
@@ -765,9 +770,14 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
   whose two targets return, which `pathTree` accepts (`footOf_flag`); vector_addition's inputs
   are loaded with `!invariant.load` and not written (`vaddF_inv`), its three copies are loaded
   at their own type, at which its struct arguments encode and decode back (`vadd_copy_decode`,
-  by evaluation: the round trip of `Layout.encode` and `Layout.decode` is not proved for every
-  type), its inputs' floats at the first launch below decode to defined values
-  (`vaddF_load23`, `Kernel.dataTy_load` at `F.Pre`'s `data`), and its entry condition, the
+  by evaluation; at every pointer, `vadd_copy_round`: `Kernel.copyLoad_round`, the round trip of
+  `Layout.encode` and `Layout.decode` at every codec of a copy's type, with
+  `Layout.Codec.ptrArg`), its output store's base is the first field of the output's copy load
+  (`vadd_store_base`, `Kernel.bufParam_some`), which at each thread's entry valuation at the
+  start at `L23` gives the output's argument, a pointer to block 3 (`vaddW_copy`,
+  `Kernel.copyLoad_start` with `vaddF_pre23`'s round trip), its inputs' floats at the first launch below
+  decode to defined values (`vaddF_load23`, `Kernel.dataTy_load` at `F.Pre`'s `data`), and its
+  entry condition, the
   `icmp slt` of the global index and the count's `sext`, is read as defined for its scalar and
   not without it (`vadd_cond_def`, `vaddF_conds`). `Param.pointer`
   (MojoProof/Sym/KernelCmd.lean:218) keeps its behavior: it accepts a pointer parameter of
@@ -813,9 +823,30 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
   at each thread `k`, memory `m'` of the invariant `P k` and frame `f` the start gives, at
   `V := Valuation.entry (c k) 0 m' f`: `hG`, `∀ p ∈ paths, PathGuard contract V p`, and `hE`,
   the effects of the last block of each path that is a `WalkWith` from `V` and returns succeed
-  with a memory of `P (k + 1)`. Neither is proved at `F.Pre` (route steps 1 and 2); at
-  vector_addition `hG` holds at two threads of one start by evaluation (`vadd_walk22`), not at
-  every launch of `F.launch`.
+  with a memory of `P (k + 1)`. Neither is proved at `F.Pre` (route steps 1 and 2). At
+  vector_addition `hG` holds at two threads of one start by evaluation (`vadd_walk22`), and at
+  every launch of `vaddF.launch`, start and thread on every memory that keeps the start's blocks
+  for `vaddF` at the thread (`Kernel.Foot.Keeps` at `(· = k)`, MojoProof/Kernels/FootInv.lean:
+  the thread's own blocks of the start, and the caller's block of each buffer but for its bytes,
+  its own bytes where the buffer is not written; the start's memory among them,
+  `Kernel.Foot.Keeps.refl`; `vadd_guard`; the path `[4, 22, 31]`'s on every memory with the
+  thread's own blocks, `vadd_guard22`), so that `RetWith.of_tree` gives the thread a path to
+  `ret` there (`vadd_ret`). The invariant is over every footprint (`Kernel.Foot.H_of_step`):
+  `P k M` is that `M` keeps the start's blocks at the threads from `k` on (`Kernel.Foot.Keeps` at
+  `(k ≤ ·)`, which the runs of the other threads keep, `Kernel.Foot.Keeps.path`, a store passing
+  its check only at a block its thread may write) and that its trace has the footprint's
+  accesses at `k` (`Kernel.Foot.Accs`: reads of blocks no written buffer names and each earlier
+  thread's access of its element of a written buffer); it holds of the start's memory at 0 and
+  after each thread from the kernel's step (`Kernel.Foot.Step`: the guards, the run of each
+  path's last block and the accesses it adds), so that `hG` and `hE` hold at every thread of
+  every start. The step is proved for every footprint at the guards
+  (`Kernel.Foot.step_of_foot`, MojoProof/Kernels/FootStep.lean): the last block's effects of a
+  walk run, since the entry check puts their run among the block's conditions
+  (`Sym.WalkWith.run_last`), and the accesses are `Kernel.Foot.Accs.of_foot`'s
+  (`Kernel.Foot.Accs.path` at the places `Kernel.Foot.effAt_path` gives,
+  MojoProof/Kernels/FootAt.lean). At vector_addition the step is `vadd_foot_step`
+  (MojoProof/Kernels/VaddFoot.lean), at every launch of `vaddF.launch`: `step_of_foot` at
+  `vaddF_of` and the guards `vadd_guard`, by hand for its two paths.
 - `F.launch L`: the launch shape the offsets assume, the launch's validity and the kernel's
   launch check, a test of `L` (`Kernel.launchOf`: `Launch.valid`, so `L.Valid` is no premise
   beside it, `Kernel.Foot.launch_valid`; `Func.checkLaunch` with as many arguments as
@@ -915,7 +946,9 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
    bytes, and a trace of only those threads' accesses at their offsets; each thread's path from
    `RetWith.of_tree` at `ht` (in the sources).
 2. Each path's `PathGuard` at each thread's entry valuation: the path's obligations (in bounds,
-   live, writable, aligned) at the blocks the run reaches along it, from `F.Pre` and the index
+   live, writable, aligned; and each node's evaluation and each condition's definedness, which
+   `Kernel.footOf_obls` gives as read by `Kernel.oblOk`) at the blocks the run reaches along
+   it, from `F.Pre` and the index
    bounds (`Launch.index_lt`), at every launch of `F.launch`, and the last block's effects for
    `RetWith.of_tree`'s second premise. This is the symbolic run: `footOf`'s bound needs a
    soundness lemma over the summary terms (the bound holds of a term's value at every valuation
@@ -975,10 +1008,20 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
    `vadd_gep_node` and, from the guard, `vaddF_guard_gep`). An access `footOf` reads is such a
    `getelementptr` on a buffer's parameter at an index that a guard of its context bounds by the
    count of the buffer's extent (`Kernel.accOf_some`; at vector_addition's output store,
-   `vadd_store_guard`), that guard being a condition a block of the path takes to the block
-   after it, in the context of that block and those before it (`Kernel.pathAccs_guard`, the
-   premise `ht` of `Kernel.Foot.Pre.taken_lt`; at vector_addition's output store,
-   `vadd_path_guard`). On a walk (`WalkWith`, the path `pathTree_sound` gives) the block of
+   `vadd_store_guard`). Along a path (`Kernel.pathAccs_guard`): at a given split of the path
+   `ps₀ ++ (l, ds, S) :: rest` and effect `j` of `S` whose access `Kernel.effAcc` reads as `a`, in
+   the context of `S` and the blocks of `ps₀` under the guards `Kernel.guardsTo` gives there,
+   `a` is one of the path's accesses, through a `getelementptr` whose index has a key `k`, and a
+   guard of those bounds `k` by the count; every guard of them is a condition a block of `ps₀`
+   takes to the block after it in `ps₀ ++ [(l, ds, S)]`, in the context of that block and those
+   before it (the premise `ht` of `Kernel.Foot.Pre.taken_lt`). The guard is that occurrence's: two
+   effects of a path with equal accesses may have different guards (`guard_two`,
+   each load's guard its own), and fea1c6ff's form, from an access's membership in the path's
+   accesses, could give the other's; nothing else uses that form, which does not follow from
+   the new one (the converse direction), and it is proved as an example after it by its own
+   induction over the path, with the form before it. At
+   vector_addition's split before block 21 (`vadd_path_guard`): each of block 21's two loads and
+   its store, its guard the entry block's condition `%15`, taken to block 21. On a walk (`WalkWith`, the path `pathTree_sound` gives) the block of
    such a split goes on to the next one at its `lastWith` valuation, the premises `h₁`, `ht`
    and `hd` of `Kernel.Foot.Pre.taken_lt` (`WalkWith.dest_lastWith`, `WalkWith.taken_at`), and
    a start's frame runs the kernel (`Kernel.start_frame_fn`), its premise `hfn` at a thread's
@@ -986,17 +1029,37 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
    path's first two blocks from its entry valuation has its number below the count's argument
    (`vaddW_walk_lt`, the count's register from the start's frame), and thread 4's does
    (`vaddW_taken_lt`).
-   Left of the step: the base's value (the buffer's pointer through `Kernel.bufParam`, the
-   copy's load of a buffer parameter), that a thread's steps from its start are a walk's (the
-   run's valuations along a path its `lastWith` ones), and from there `PathGuard` of each path.
+   A copy's load that `Kernel.copyLoad` accepts evaluates to the argument at a thread's entry
+   valuation on the start's memory when the argument encodes at the copy's type to bytes that
+   decode back to it, which `F.Pre`'s `byval` asks (`Kernel.copyLoad_start`,
+   `Kernel.Foot.Pre.copy_round`; at vector_addition, the output's copy at every thread of `L23`
+   from `vaddF_pre23`, `vaddW_copy`).
+   The base's value at a run, over every footprint (`Kernel.Foot.Pre.base_at`,
+   MojoProof/Kernels/FootAt.lean): the buffer's pointer through `Kernel.bufParam`, a pointer
+   parameter's register holding its argument, or the first element of a copy whose load
+   `Kernel.copyLoad` accepts in the path's first block, on a memory that keeps the thread's
+   copy (`Kernel.Foot.Keeps`). The ret run of each path's last block, for every footprint, is
+   `Sym.WalkWith.run_last` (MojoProof/Kernels/FootStep.lean). Left of the step: `PathGuard` of
+   each path at a thread's entry valuation on a memory of `Kernel.Foot.Keeps`, over every
+   footprint (each obligation's word and condition at the walk's valuations, the loads and
+   stores by `Kernel.Foot.Pre.load_at` and `store_at`, `Kernel.floatV`'s value lemma).
    It is not a `decide` at one launch, nor a tactic run for each kernel, as `mojo_kernel`'s
    `map2` clause proves `n.ret` for vector_addition.
 3. Race freedom from the writes: every access `footOf` accepts is at the global index, the
    thread's number at every launch of `F.launch` (`Kernel.Foot.index_word`), so two distinct
    threads' writes are at offsets that differ by at least the width (`apart_stride`,
-   MojoProof/Sem/Buffer.lean, as in `Kernel.sound_map2With`'s proof); left: the trace's form of
-   it, and reads of blocks no path writes (the `!invariant.load` promise likewise: its loads are
-   of buffers no path writes, `Kernel.footOf_inv`, left is the trace's form of it).
+   MojoProof/Sem/Buffer.lean, as in `Kernel.sound_map2With`'s proof). The trace's form of it is
+   `Kernel.Foot.Accs` (race-free by `Kernel.Foot.Accs.racy_kept`), which a thread's run of a path
+   keeps where each of the path's effects is at the footprint's place (`Kernel.Foot.Accs.path` at
+   `Kernel.Foot.EffAt`, over every footprint; MojoProof/Kernels/FootInv.lean). The effects
+   `footOf` accepts are at those places on every walk to `ret` (`Kernel.Foot.effAt_path`,
+   MojoProof/Kernels/FootAt.lean): a load of a `byval` copy at a block its thread owns, which
+   no buffer's argument names; a buffer's access at the thread's element of the buffer
+   (`Kernel.Foot.Pre.gep_node` at the index `Kernel.indexKey_eval` gives, below the count of the
+   guard the path takes); a load of a buffer no path writes at a block no written buffer names
+   (`F.Pre`'s field `apart`), and no `!invariant.load` on a load of a written buffer
+   (`Kernel.footOf_inv`). So a run keeps `Kernel.Foot.Accs` at the next thread
+   (`Kernel.Foot.Accs.of_foot`).
 4. `Kernel.Safe.of_sound`.
 
 **The order of the pieces**, each with its concrete instance in the change that adds it:
@@ -1018,16 +1081,86 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
    launch of
    `F.launch`, `Kernel.Foot.launch_valid`, `Kernel.Foot.index_word` and `Kernel.Foot.index_in`,
    the special registers' nodes' values, `Kernel.isSreg_eval`, each access's width
-   `Layout.stored`, a buffer's loads at data types (`Kernel.dataTy`, `Kernel.dataTy_load`), a
-   copy's loads whole at its type (`Kernel.copyLoad_whole`), no `!invariant.load` buffer written
-   (`Kernel.footOf_inv`), every branch on a defined condition (`Kernel.footOf_conds`,
-   `Kernel.condDef_eval`), the registers' values along
+   `Layout.stored`, a buffer's loads and stores at data types (`Kernel.dataTy`,
+   `Kernel.dataTy_load`), a copy's loads whole at its type (`Kernel.copyLoad_whole`), no
+   `!invariant.load` buffer written (`Kernel.footOf_inv`), every branch on a condition
+   `Kernel.condDef` reads (an `i1` constant, or an `icmp` of two words of its width), which is
+   an `i1` word when it has a value (`Kernel.footOf_conds`, `Kernel.condDef_eval`; that it has
+   one is left), every obligation of every block of every path, the block checker's own
+   (`Summary.obls`, checked whatever the path's conditions are; `footOf_udiv_bare`) and its
+   entry's conditions (read from the summaries, not computed from the nodes: a hand-built summary
+   that omits a node's obligation is not refused for it, `footOf_hand_udiv`, so the refusal of a
+   faulting node holds for the block checker's summaries, which record one with each node
+   `SState.def` adds), one `Kernel.oblOk` reads as holding (a node that reads only earlier nodes,
+   through every operand its evaluation reads, `SNode.opnds` with `SNode.eval_congr`, and
+   evaluates without a fault when its operands do: an integer operation, `icmp` or cast of
+   words `Kernel.wordW` reads as defined, whose operands have no flag, with no division by a word that may be 0 and no shift by a register,
+   or a float operation at its type other than `frem` with no flag but `contract`; a defined
+   condition; the block's effects) and every store of a value `Kernel.defV` reads as defined
+   (`Kernel.footOf_obls`). Of those, proved: an operand `Kernel.wordW` reads at width `w` is a
+   word of width `w` when it has a value, at a valuation of a launch `F.launch` accepts whose
+   registers of the integer scalars' parameters hold words of their widths
+   (`Kernel.wordW_eval`); an integer operation `Kernel.binOk` accepts, an `icmp` and a `trunc`,
+   `zext` or `sext` of two words of the node's width have a value, the `icmp` an `i1` word
+   (`Kernel.total_eval`, `Kernel.binOk_intBin`; instances at vector_addition's count,
+   `vadd_count_word` and `udiv4_eval`). The induction's step is proved at every kind
+   `Kernel.stepKind` takes (integer operations, `icmp`s, casts, special registers' calls, float
+   literals and constants): such a node of a path's last block that `Kernel.total` accepts has a
+   value when its operands have values (`Kernel.total_step`; instance `vadd_trunc_step`, block 21's `trunc` of the index; at a float
+   literal and at an `undef` constant of other programs, `ln_flit_step` (layernorm's block 73) and
+   `gemv_const_step` (gemv_kernel's block 6), MojoProofTest/FootObl.lean), and in an ordered block a node's entry is its value on the whole
+   table, at every node kind (`Kernel.vals_ordered`). The induction over the ordered nodes is
+   proved for those kinds: every node of a list `J` of them, each of whose operands is a node of
+   `J` or has a value, has its value in the block's node values (`Kernel.total_vals`, by strong
+   induction on the node's number, over the operands `Kernel.totalOps` reads, a sublist of
+   `SNode.opnds`). Instance `vadd_vals`, at every launch `vaddF.launch` accepts: the entry block's
+   nodes 6 to 15 (the count's `sext`, the three special registers and their casts, the global
+   index and the branch's `icmp slt`) and block 21's nodes 0 and 1 (the index register's `trunc`
+   and `sext`; the register holds the entry block's node 14 there, `Kernel.resolve_lastWith`).
+   The other nodes of the two blocks stop it: the entry block's nodes 0 to 5, the loads of the
+   arguments' copies and their `extractvalue`s, and block 21's `getelementptr`s (nodes 2, 4 and 7,
+   whose value needs the base pointer's address, `Mem.addr`), loads (3 and 5, the accesses) and
+   `fadd` (6, of the loads). Proved since, outside the induction: an `extractvalue` at index 0
+   of a struct load has a value when the load has one (`SNode.extract_load`, by
+   `Mem.load_struct`), a load's effect applies when its node has a value and a run of such loads
+   succeeds (`SEff.apply_of_load`, `SEff.run_loads`); with `Kernel.copyLoad_start`, at every
+   start of every launch `vaddF.launch` accepts and every arguments and memory of `vaddF.Pre`,
+   every node of the entry block has its value at each thread's entry valuation on the start's
+   memory, and on the memory after every run of the other threads (`vadd_entry_kept`: such a run
+   keeps each block the thread owns, its copies among them, `Grid.start_others_keep`), and each
+   of the 18 conditions of the paths' first block holds (`vadd_entry_holds`,
+   MojoProof/Kernels/VaddFoot.lean: the first block's part of `PathGuard` and `WalkWith` there; one
+   program, every launch). At each such start, a thread `k` whose entry block exits to block 21
+   has `k` below the count's argument (`vadd_count21`, `Kernel.Foot.Pre.taken_lt` at the
+   branch's `icmp slt`), block 21's index node is the i64 word of `k` (`vadd_index21`), its base
+   registers hold the buffers' pointers at offset 0 (`vadd_bases21`, the copies' first fields,
+   `Kernel.Foot.Pre.copyBase_start`), its entry memory has the caller's shape at each buffer's
+   block (`vadd_shape21`, `Kernel.Foot.Pre.start_shape` and `Kernel.lastWith_sameShape`), and so
+   its three `getelementptr`s are the pointers `4 k` bytes into the buffers' blocks
+   (`vadd_gep21`, `Kernel.Foot.Pre.gep_node`; MojoProof/Kernels/FootVals.lean,
+   MojoProof/Kernels/VaddFoot.lean), at block 21's entry valuation along `[4, 21]` from the
+   thread's entry valuation on every memory of `Kernel.Foot.Keeps` at `(· = k)` (the start's
+   memory among them, `Kernel.Foot.Keeps.refl`). There, block 21's loads (nodes 3 and 5) are
+   32-bit words (`vadd_loads21`: `Kernel.Foot.Pre.load_at` at a memory with the caller's
+   block, which `Kernel.Foot.Keeps` has for a
+   buffer no path writes and a block of loads only keeps, `vadd_blocks21` and
+   `Valuation.after_loads_blocks`, and `Kernel.load_fp_bits`),
+   its `fadd` (node 6) is one (`vadd_fadd21`, `SNode.eval_fbin_bits`, the float operation's step
+   of `Kernel.floatV`), its effects run (`vadd_run21`, the store by `Kernel.Foot.Pre.store_at`),
+   and so `RetWith.of_tree`'s premise `hE` holds at the path `[4, 21, 31]` for every predicate
+   that holds of the memory block 21's run gives (`vadd_ret21`); with `vadd_guard`, every path's
+   `PathGuard`, so a path to `ret` (`vadd_ret`). Left: `Kernel.floatV`'s value lemma over its
+   depth, and that each obligation holds at a run's valuations (done of it: a thread's entry
+   memory after the other threads' runs is a `Kernel.Foot.Keeps`, by `Kernel.Foot.Keeps.path`
+   along each path, and its own blocks are kept over the grid, `Grid.start_others_keep`), and
+   `WalkWith` from the thread's own steps
+   (`Grid.advance`); the registers' values along
    a path, `Kernel.chaseReg_lastWith` and `Kernel.resolve_lastWith`, the index's value
    along a path, `Kernel.isGidx_eval` and `Kernel.indexKey_eval`, each scalar's argument in its
    registers at the start (`Kernel.launchArgs_kept`, `Kernel.start_args_at`,
    `Kernel.Foot.Pre.scalar_regs`; a count whose parameter has `byval` refused), and the guard
    and the `getelementptr`'s address of route step 2 (MojoProof/Kernels/Foot.lean,
-   MojoProof/Kernels/FootRun.lean);
+   MojoProof/Kernels/FootEval.lean, MojoProof/Kernels/FootRun.lean);
    vector_addition's `F` computed by it (`vaddF_of`, its value `vaddF_eq` by evaluation), the
    mutants it refuses or bounds (`footOf_mutant`, `footOf_i8`, `footOf_copy128`,
    `footOf_align8`, `footOf_sub`, `footOf_tid256`, `footOf_noundef`, `footOf_space3`,
@@ -1038,12 +1171,16 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
    `vadd_index21_eval`), the count's register at the start (`vaddF_regs`, `vaddF_scalar_regs`)
    and a count with `byval` refused (`footOf_byval_count`), and a full satisfying launch,
    arguments and memory of the computed `F`, every field proved at two unrelated launches by
-   evaluation, with the start at both and the four refusals above (MojoProofTest/Foot.lean,
-   MojoProofTest/FootRun.lean). Left: the soundness lemma of its bounds over the summaries'
+   evaluation, with the start at both and the four refusals above
+   (MojoProof/Kernels/VaddFoot.lean, MojoProofTest/Foot.lean, MojoProofTest/FootRun.lean).
+   Left: the soundness lemma of its bounds over the summaries'
    terms (route step 2; the two facts named there are proved on values, and the index's value
    along a path, the guard, the address and the access's guard as a condition its path takes,
-   with its block's exit on a walk, `WalkWith.taken_at`, but not the base's value or that a
-   thread's steps from its start are a walk's), and the trace's form of the race
+   with its block's exit on a walk, `WalkWith.taken_at`, and the base's node, the first field of
+   a copy's load, `Kernel.bufParam_some`, whose load gives the argument at a thread's entry
+   valuation on every memory with the thread's own blocks of the start, `Kernel.copyLoad_start`,
+   and the base's value at a run, `Kernel.Foot.Pre.base_at`; not that a thread's steps from its
+   start are a walk's), and the trace's form of the race
    check (route step 3). The start's lemma is proved: the register `launchArgs` installs for a
    parameter that is not `byval` is its argument itself at every memory that keeps the caller's
    blocks (`Kernel.launchArgs_kept`; `LaunchArg`, MojoProof/Sym/Start.lean:354, says only that
@@ -1056,12 +1193,39 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
    load of a buffer that a path also writes may read bytes a store of the thread put there,
    which `F.Pre`'s `data` does not cover (`Kernel.dataTy_load` gives a defined value on the
    caller's data bytes only; a store of a pointer, of `undef` or of `poison` there and a later
-   load of its cell give a value `Layout.decode` refuses, or one that is not defined), so the
-   invariant of route step 1 is to carry that the cells a thread wrote hold the encoding of a
-   defined value of a data type, or `footOf` is to refuse a load of a cell its path may have
-   written (open); and the round trip of `Layout.encode` and `Layout.decode` at a copy's type,
-   which `Kernel.copyLoad_whole` leaves (at vector_addition's copies by evaluation,
-   `vadd_copy_decode`).
+   load of its cell would give a value `Layout.decode` refuses, or one that is not defined), so
+   `footOf` refuses a store at a type that is no data type (a pointer, `<8 x i1>`) and a store of
+   a value `Kernel.defV` does not read as defined (`undef`, `poison`; MojoProofTest/FootObl.lean),
+   and the invariant of route step 1 is to carry that the cells a thread wrote hold the encoding
+   of a defined value of a data type (a store of a word at an integer or float type keeps every
+   block's data bytes, `Mem.store_dataBytes` with `Kernel.encode_word_data`, at vector_addition's
+   `store float`, `vadd_store_data`; left: that its value is a word at a run, for a float
+   `Kernel.floatV`'s value lemma; at vector_addition's block 21 on the start's memory it is,
+   `vadd_fadd21`). The load of an element of a buffer of the footprint, read, written or both,
+   gives a defined value at every memory with the caller's block but for its bytes whose bytes
+   over the buffer's extent are data (`Kernel.Foot.Pre.load_data`,
+   MojoProof/Kernels/FootVals.lean; at vector_addition's output after a store of a float word into
+   it, `vadd_store_load_out`, MojoProofTest/FootVals.lean), so that invariant is `Mem.DataBytes`
+   over each written buffer's extent, which `Kernel.Foot.Keeps` does not carry yet.
+   A copy's load at a run reads the start's encoding of the argument, so that the base
+   `Kernel.bufParam` reads (the first field of that load, `Kernel.bufParam_some`) holds the
+   argument's pointer (`Kernel.Foot.Pre.base_at`, MojoProof/Kernels/FootAt.lean): the round trip of
+   `Layout.encode` and `Layout.decode` at the copy's type is proved at every codec of it
+   (`Kernel.copyLoad_round`; at vector_addition's three copies at every pointer, with
+   `Layout.Codec.ptrArg`, `vadd_copy_round`), and `F.Pre`'s `byval` asks it of every `byval`
+   argument (`Kernel.Foot.Pre.copy_round`). At fea1c6ff `byval` asked only that the argument
+   encode, which a struct with a `poison` tail does at vector_addition's copy type, though it is in
+   no codec's image and its bytes decode to another value (`poison_not_pre`: such
+   arguments meet no `vaddF.Pre` now). The domain is narrowed: the general fix, that decoding an
+   encoded argument at a type whose first field is a pointer keeps that pointer, so that every
+   argument that encodes would do, is not proved (it needs `Layout.decode` to give a value on
+   every encoding, through every type). The load gives the argument at a thread's entry
+   valuation on every memory with the thread's own blocks of the start (`Kernel.copyLoad_start`,
+   from that round trip, `Grid.start_arg` and `Mem.load_byval`; `vaddW_copy`, from
+   `vaddF_pre23`), and the `extractvalue` of its first field the buffer's pointer there
+   (`Kernel.Foot.Pre.copyBase_start`); `Kernel.bufParam` takes a copy's load in the path's first
+   block only, which reads the thread's entry memory, and `Kernel.Foot.Keeps` keeps the thread's
+   copies in it.
    `Kernel.taken`'s `phi` case is unreachable
    from `footOf`, which refuses those exits first, and stays until the register lemmas have
    theirs.
@@ -1074,8 +1238,16 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
    `WalkWith.next_eq` (MojoProof/Sym/PathTree.lean; at vector_addition, `vadd_other0`). The
    composition itself, `Kernel.Safe` from the two checks, the start and an invariant along which
    every path meets `PathGuard` and the path a thread walks leaves the next invariant, with the
-   final trace race-free, type-checks but is not in the sources: that premise has no instance
-   at `F.Pre` until route steps 2 and 3 are proved.
+   final trace race-free, is `Kernel.safe_of_tree` (MojoProof/Kernels/FootSafe.lean), and over
+   every footprint, from the kernel's step alone, `Kernel.Foot.safe_of_step`
+   (MojoProof/Kernels/FootInv.lean: the invariant `Kernel.Foot.H_of_step`'s, its final traces
+   race-free and keeping their promises by `Kernel.Foot.Accs.racy_kept` where the written
+   buffers' indices are injective). Its one instance is vector_addition at every launch of
+   `vaddF.launch` and every arguments and memory of `vaddF.Pre` (MojoProof/Kernels/VaddFoot.lean,
+   `vadd_safe_tree`, `Kernel.safe_of_foot` at the guards `vadd_guard`). `Kernel.safe_of_foot`
+   (MojoProof/Kernels/FootStep.lean) is `safe_of_step` at the start `Kernel.Foot.Pre.start` and
+   the step `Kernel.Foot.step_of_foot`, for every footprint, from `F.Pre`, the footprint's
+   summaries and the guards `hG`; `hG` has no proof from them until route step 2 is proved.
 
 **What it would reach**, measured by a probe of each kernel, not tracked (the kernel's first
 block outside the fragment at the `alloca` flag off and on, then `kernelLoops` at the headers of
@@ -1154,7 +1326,7 @@ block outside the fragment at the `alloca` flag off and on, then `kernelLoops` a
 
 roadmap/llvm-ir/kinds.tsv: the header `theorem\tprogram\tentry\tkind\twitness`, then one row per
 soundness term of each theorem of roadmap/llvm-ir/programs.tsv (`MojoProof.Sem.Kernel.Sound`,
-`Kernel.Safe`, or `GPUProof.Kernel.Sound` at `MojoProof.Sem.sig`; each conjunct of a conjunction
+`Kernel.Safe`, or `MojoProof.Core.Kernel.Sound` at `MojoProof.Sem.sig`; each conjunct of a conjunction
 its own row), at the term's program and entry as programs.tsv writes them (the entry `-` for a
 term bound to no file), sorted. Each test reads the term up to unfolding at one transparency, the
 default one (through definitions and abbreviations). The theorem's premises (a launch's
@@ -1363,33 +1535,104 @@ spec-free theorem at each.
    `name@path:line`, the line of the definition reached, or `name@path:-` when the function reached
    is no universe definition at that path (another function of the name there), followed by `?` when
    no chain to it is of must-edges (calls and launches sure to run each time their caller runs; a
-   may-edge is one under an `if`, `for`, `while`, `with` or `try` suite, in a short-circuit operand,
-   after a `return` or `raise`, a call two or more overloads bind, or a `test_` function the pinned
-   runner may not run; an edge is an invocation, the name followed by its `[...]` parameters and its
-   `(...)` arguments within one logical statement, one rule every scan of calls reads, and a name
-   not invoked, a function value that escapes, is a may-edge; a sure edge is reached when every
-   earlier call of its body returns: a call of the pinned `abort`, or of a function each path of
-   whose body ends at a `raise`, a `while True` with no `break` or `return`, or such a call (the
-   greatest fixed point over the functions its calls reach, so a recursion with no way out never
-   returns), ends its caller's sure span, the call itself sure, and a call the step does not resolve
-   is assumed to return; the compiled suite of a `comptime if` on the pinned `has_accelerator` is
+   may-edge is one under an `if`, `for`, `while`, `with` (but a `with` of one call, as below) or
+   `try` suite, in a short-circuit operand, after a `return` or `raise` (a `raise` statement's own
+   calls, its error's construction among them, are calls of the body before it), a call two or more
+   overloads bind, or a `test_` function the pinned runner may not run; a `test_` function the
+   pinned runner discovers is reached through main's sure chain to the runner's statement
+   (`TestSuite.discover_tests[__functions_in_module()]().run()`, one pinned call of the row's
+   condition, `TestSuite.discover_tests().run`), and the condition names the tests the runner
+   runs before it, in `__functions_in_module()`'s order (declaration order: suite.mojo :486-499
+   and the loop :656 at modular 483e1348), as a fourth kind of item, "these earlier tests
+   terminate: test_a at f.mojo:L, ...", every other selected test when that order is not
+   determined (the loop catches an earlier test's raising, :665, not its running forever); an
+   edge is an invocation,
+   the name followed by its `[...]` parameters and its `(...)` arguments within one logical
+   statement, one rule every scan of calls reads, and a name not invoked, a function value that
+   escapes, is a may-edge; a sure edge is reached when every earlier call of its body, in evaluation
+   order (the calls in a call's arguments, left to right and innermost first, before the call
+   itself, each keyed by the offset after its argument list), returns normally; each call has one of
+   four completions (scripts/sweep_complete.py's `completion`, the one rule the graph's sure spans,
+   `halts` and the witness reader read): it returns when it resolves to one body with no `raise` and
+   no `while` on any path whose every call returns or is pinned (a least fixed point, so a recursion
+   is not read as returning); it never returns when it is the pinned `abort` or a function each path
+   of whose body ends at a `raise`, a `while True` with no `break` or `return`, or such a call (the
+   greatest fixed point over the functions its calls reach), which ends its caller's sure span, the
+   call itself sure; it is pinned when it is the pinned library's (a function of a pinned file at
+   its digest, a constructor or method of the pinned `DeviceContext`, `DeviceBuffer` or `HostBuffer`
+   (host_buffer.mojo of the dispatch directory: element read and write, length, pointer and span),
+   `Dim`, `TileTensor`, `row_major`, `Idx`, the standard library's casts, `print`, `range`,
+   `ceildiv` and std.random's `seed` and `rand`, each by the pin check at its digest), and the span
+   goes on under the condition that it returns normally, which the row's credit names; any other
+   call is of unknown completion (one that raises under an `if`, the reader deciding no branch of a
+   callee; a call the step does not resolve; a method of a value of no pinned type; a call of a
+   call's result), and the edges after it are may-edges; a statement's implicit calls are calls of
+   its body too, each after the calls of its operands (scripts/sweep_implicit.py's `forms`: a
+   subscript, `__getitem__` or `__setitem__`; a binary, comparison, membership or unary operator; an
+   augmented assignment; the truth of an `if`, `elif` or `while` condition and of an operand of
+   `not`, `and`, `or` or a conditional expression; a `for` loop's iteration; a list, dict or set
+   literal): one returns when every operand is constant (a literal, a `comptime` or `alias` name, a
+   compile-time parameter, a type's or a function's name), and so does a `for` over the pinned
+   `range`; one whose receiver is a value of the pinned `DeviceContext`, `DeviceBuffer` or
+   `HostBuffer`; or an `Int`: a binding or a parameter, compile-time or run-time, declared `Int`; a
+   run-time binding of an integer literal or of an `Int` expression; a `comptime` or `alias` name of
+   an integer literal, or of an `Int` expression with an `Int` name in it; a `for` target over the
+   pinned `range` each of whose arguments is an `Int` expression. The `Int` is the pinned
+   `Scalar[DType.int]` of std/simd.mojo, whose operators it reads, an integer literal being an `Int`
+   by int_literal.mojo's `@__nonmaterializable(Int)`. An `Int` expression is a group of such `Int`
+   values, at least one, and integer literals under operators each of whose methods simd.mojo
+   declares `-> Self` (`+`, `-`, `*`, `//`, `%`, the shifts and the bit operators), with no call but
+   the pinned `ceildiv` of two of them (std/math/math.mojo :104, an `Int` where an argument is one):
+   `(h + 2 - 3)`, `ceildiv(h + s, 4)`. An integer literal on the left of an `Int` value is that
+   value's reflected method: `2 * x` is `x.__rmul__(2)` (simd.mojo :2004), as `IntLiteral.__mul__`
+   takes only an `IntLiteral` (int_literal.mojo :183). The receiver may also be a value of a pinned
+   float cast (`BFloat16`, `Float16`, `Float32` or `Float64` of the prelude, each a `Scalar` of the
+   pinned SIMD, simd.mojo :218-224) whose other operand is such a value or a literal, which SIMD's
+   implicit constructors from `FloatLiteral` and `IntLiteral` (simd.mojo :1103-1104 and :944-945,
+   neither `raises`) make of the cast's type; an `Int` is not one. The other operands must be pinned
+   values or integer constants (an integer literal, a `comptime` or `alias` name of one, or a group
+   of them by `+`, `-`, `*`, `//`, `%`, the shifts and the bit operators); a float constant is not
+   one, so `h * F` with `comptime F = 1.5` is of unknown completion. Such a call is pinned
+   (`ctx.__eq__`, `hb[i] = v`, `h * w`, `(h + 2 - 3) // s`, `x + 1 < 2`, `Float64(i) * 0.5`, each
+   named in the row's condition). A binary operator's left operand is the longest run before it of
+   operands under operators that bind tighter, or equally tight and left associative, by Mojo's
+   precedence (its manual's table, Mojo/docs/site/manual/operators.mdx :409-430 at modular 483e1348;
+   scripts/sweep_implicit.py's `PREC`). So `cout * 9 * cin` is `(cout * 9) * cin`, named
+   `(cout * 9).__mul__`, and `x + 1 < 2` is `(x + 1) < 2`, named `(x + 1).__lt__`. `**` groups from
+   the right. The comparisons (`<`, `<=`, `>`, `>=`, `==`, `!=`, with `in` and `is` at their level)
+   chain, `a < b <= c` being the two comparisons `a < b` and `b <= c`. A comparison's result is no
+   `Int`, and an integer literal on a comparison's left (`2 < h`) is of unknown completion. Any
+   other call is of unknown completion (`d[k]` of a `Dict` raises on a missing key, dict.mojo :891
+   at modular 483e1348). The reader reads no type for a binding of an expression under `/`, a
+   `comptime` expression of literals alone (an `IntLiteral`) as an `Int`'s operand, the result of a
+   float operation (`(Float64(i) * 0.5) * 2`), or a float cast times an `Int`; a destructor, a copy
+   or a move, an implicit conversion, a `with` statement's
+   `__exit__`, unpacking and an attribute's accessor are not scanned (T3); a `with` statement of one
+   call runs its suite at the `with`'s level, its manager's call and that value's `__enter__` each a
+   call of the body (the pinned `DeviceContext`'s `__enter__`, device_context.mojo :968 and :989 at
+   modular 483e1348, returns `self^` and raises nothing, a pinned call), and a one-line `with` suite
+   stays under the `with`; the compiled suite of a `comptime if` on the pinned `has_accelerator` is
    sure where its header is, read only when the name resolves where it is read to the pinned
    definition at its file's digest (True in every compile of the sweep, each of which names a target
    accelerator: tools/mojoc.sh passes `--target-accelerator`); a name of `from m import n` reaches
-   the module's definition of it, else the submodule `n.mojo` or `n/__init__.mojo` of a package `m`,
-   by one rule the resolver and the import closure read; a source candidate's refusal names the
-   first four may-edges of its chains, each with its kind and its file and line, and counts the
-   rest); keep reads a reach as evidence only through must-edges, and a reach `:-` never as a reach
-   of a universe definition. The `own` column records each launch of a function of
-   the file's own as `name:line:offset`, `name:-:-` for a name the file defines twice or more,
-   followed by `?` when no chain to it is of must-edges.
-   order.tsv's third line is its format line (format 6, with the commit of the universe.tsv the step
-   read and the order step's code revision, `producer`: the SHA-256 of the lines `path<TAB>sha256`
-   over sweep_order.py (the step's decisions: the directories it lists, the rows' order and cells),
-   sweep_graph.py, sweep_credit.py and the scripts modules they import, the first 16 hex
-   digits); keep, the table and the witness step refuse an order.tsv without it, of another format,
-   of another universe.tsv or of another producer revision, saying to run order again. Each
-   distinct chain is written once, as a `# chain` line, and an entry names it by number.
+   the module's definition of it, else the submodule `n.mojo` or `n/__init__.mojo` of a package `m`
+   only when `m`'s `__init__.mojo` is sure not to bind `n` (no file of `m` read, or no definition,
+   type, alias or import of `n` there, every star import of it of a module of a file read), else the
+   binding is unresolved, by one rule the resolver and the import closure read; a source candidate's
+   refusal names the first four may-edge sites of its chains, each with its kind and its file and
+   line (each occurrence classified as must or may before the sites are counted), and counts the
+   rest by kind, and a may-edge in the compiled suite of a decided `comptime if` is named by its own
+   kind or by the statement outside it); keep reads a reach as evidence only through must-edges, and
+   a reach `:-` never as a reach of a universe definition. The `own` column records each launch of a
+   function of the file's own as `name:line:offset`, `name:-:-` for a name the file defines twice or
+   more, followed by `?` when no chain to it is of must-edges. order.tsv's third line is its format
+   line (format 6, with the commit of the universe.tsv the step read and the order step's code
+   revision, `producer`: the SHA-256 of the lines `path<TAB>sha256` over sweep_order.py (the step's
+   decisions: the directories it lists, the rows' order and cells), sweep_graph.py, sweep_credit.py
+   and the scripts modules they import, the first 16 hex digits); keep, the table and the witness
+   step refuse an order.tsv without it, of another format, of another universe.tsv or of another
+   producer revision, saying to run order again. Each distinct chain is written once, as a `# chain`
+   line, and an entry names it by number.
 2. **Compile** (`safe_sweep.py compile`): one file at a time with tools/mojoc.sh (the per-kernel
    `.nvptx.ll` files of the corpus's form) and `-I` the test's directory, into a directory named by
    the test's path, one generation per commit (so a new order moves no output), until the round's
@@ -1629,10 +1872,11 @@ spec-free theorem at each.
 5. **Witness** (`safe_sweep.py witness <src> <state> --lib <lib> --limit <s> --max-threads <n>
    --wrap <cmd>`, scripts/sweep_witness.py; the theorems by `lake env lean --run
    scripts/SafeSweep.lean --theorems <state> <files>`): for each row of `the mode applies` the
-   witness is the launch its test performs: the grid and block of the `enqueue_function` (or of
+   witness is the enqueue call its test reaches, with its arguments: the grid and block of the
+   `enqueue_function` (or of
    another launching method of the pinned `DeviceContext`, each listed with its line in
-   device_context.mojo, a compiled handle's `enqueue_function(f, …)` read through the
-   `compile_function[k, …]` that made it; a method of a launching name, or a `compile_*`, the list
+   device_context.mojo, a compiled handle's `enqueue_function(f, …)` read through the `compile_function[k, …]` of its last binding before the call; a launching
+   method's name is a launch only where its statement invokes it; a method of a launching name, or a `compile_*`, the list
    does not hold is refused) that
    launches the kernel, in the test or in the library file that defines it, its buffers (element
    type and count) and its integers, evaluated at the test's own values; the source is read with
@@ -1655,7 +1899,8 @@ spec-free theorem at each.
    definition at the kept row's path and line (the function defined there; a launch's kernel name
    bound to a definition through the launching file's own definitions, imports and re-exports, over
    the files order.tsv read, each import in its own scope (the innermost enclosing function's
-   imports, then each enclosing function's, then the module's: a binding of a name in a scope
+   or type's imports, then each enclosing function's or type's, then the module's, one set of scopes
+   for named and `*` imports, a type's import binding in its methods too: a binding of a name in a scope
    (`import other as a`, `var a = 0`) hides there each outer import of it and of a path through it,
    so `a.b.k` resolves through the inner `a` or is unresolved; a sibling function's import binds
    nothing at the launch; two or more imports of the name in one scope of different targets leave
@@ -1706,26 +1951,30 @@ spec-free theorem at each.
    launches the kernel, the row is credited only when every one gives the same launch; a call in a
    file the step does not read is unseen; integers carry their types, and a cast or fixed-width
    operation out of its type's range is unresolved, not wrapped; `ceildiv`, the integer casts
-   (`Int`, `UInt`, `Int8` to `Int64`, `UInt8` to `UInt64`), `print` and `range` are the pinned
-   standard library's only where the binding the scope rule resolves at the use leads to the pinned
-   file: for the casts, `print` and `range`, the prelude's (Mojo/stdlib/std/prelude/__init__.mojo),
-   so no binding, import, definition or parameter of the name reaches the use and no `*` import may
-   bind it; for `ceildiv`, the import that binds it at the use is `from std.math import ceildiv`
-   (std/math/__init__.mojo and math.mojo); `range` only reads its arguments, each of the six
-   overloads of std/builtin/range.mojo taking them by read; each file at its pinned SHA-256 under
-   `--lib`, read at each run (else the step is refused), and any other binding of these names
-   unresolved, named; a tuple declaration is unresolved; an argument of a parameter declared an
-   integer type is cast as the declaration's binding of that type's name resolves it; a prelude
-   name or DType imported only in a sibling function is the builtin at a use outside it;
-   `grid_dim=Dim(...)` and `block_dim=Dim(...)` are read as dimensions only where the import that
-   binds Dim at the use is the pinned max.gpu.host's (max/mojo/max/gpu/host/_legacy/dim.mojo
-   e904e012…), else unresolved, naming Dim; every name read by its pinned meaning (these, the
-   pinned types, `DeviceContext` and its methods) goes through one check: the binding at the use
-   reaches the pinned file at its path and SHA-256, else the row is unresolved, the file reached
-   named;
-   every scope is a span of character offsets (a function's body from its signature's colon to its
-   end, a one-line suite to the end of its statement, a block and a loop by their extents), so a
-   use is in a scope by its offset, not its line;
+   (`Int`, `UInt`, `Int8` to `Int64`, `UInt8` to `UInt64`), `print`, `range` and std.random's `seed`
+   and `rand` are the pinned standard library's only where the binding the scope rule resolves at
+   the use leads to the pinned file: for the casts, `print` and `range`, the prelude's
+   (Mojo/stdlib/std/prelude/__init__.mojo), so no binding, import, definition or parameter of the
+   name reaches the use and no `*` import may bind it; for `ceildiv`, the import that binds it at
+   the use is `from std.math import ceildiv` (std/math/__init__.mojo and math.mojo); for `seed` and
+   `rand`, `from std.random import seed` or `rand`, no `as` (std/random/__init__.mojo, whose one
+   re-export line binds each from .random, and random.mojo, its top-level definitions and their read
+   conventions); `Int`'s methods the pinned std/simd.mojo's (`Int` defined once as
+   `Scalar[DType.int]`, `Scalar` once of length 1, each of the eleven operators an `Int` expression
+   is read under declared `-> Self` on its line) with std/builtin/int_literal.mojo; `range` only
+   reads its arguments, each of the six overloads of std/builtin/range.mojo taking them by read;
+   each file at its pinned SHA-256 under `--lib`, read at each run (else the step is refused), and
+   any other binding of these names unresolved, named; a tuple declaration is unresolved; an
+   argument of a parameter declared an integer type is cast as the declaration's binding of that
+   type's name resolves it; a prelude name or DType imported only in a sibling function is the
+   builtin at a use outside it; `grid_dim=Dim(...)` and `block_dim=Dim(...)` are read as dimensions
+   only where the import that binds Dim at the use is the pinned max.gpu.host's
+   (max/mojo/max/gpu/host/_legacy/dim.mojo e904e012…), else unresolved, naming Dim; every name read
+   by its pinned meaning (these, the pinned types, `DeviceContext` and its methods) goes through one
+   check: the binding at the use reaches the pinned file at its path and SHA-256, else the row is
+   unresolved, the file reached named; every scope is a span of character offsets (a function's body
+   from its signature's colon to its end, a one-line suite to the end of its statement, a block and
+   a loop by their extents), so a use is in a scope by its offset, not its line;
    the source is read as logical statements: a line break inside brackets joins a statement or
    header across lines, each statement after a `;` outside brackets is read as a statement of its
    own, and a write after a compound header's colon (`if c: ref r = n`, one after `comptime` or
@@ -1808,8 +2057,24 @@ spec-free theorem at each.
    failure` with the reason (unresolved; a witness that does not fit the parameters; the admission
    false at the witness, with `Kernel.firstFail`'s obligation; over the time limit, with the sizes
    and the seconds; ended by the memory cap); above `--max-threads` threads, `not checked`, with the
-   measured scale. Each row records the checker's identity too (`checker`: the SHA-256 of the lines
-   `path<TAB>sha256` of the check's `lean` binary and of each shared library `ldd` lists for it); a
+   measured scale.
+   Each credited row's witness.tsv line is followed by a `# condition` line (`# condition`, sha256,
+   kernel, text): "the test reaches this enqueue call with these arguments if these pinned calls
+   return normally", then the pinned calls on the chain to its enqueue call, each by name, file and
+   line, or "the test reaches this enqueue call with these arguments on a chain that passes no pinned
+   call (an empty condition)"; and by a `# launch` line (`# launch`, sha256, kernel, text): the
+   enqueue call (callee, file and line) and the line of its overload in device_context.mojo at modular
+   483e1348 with the lines of its declared `raises` and its documented raising (:2703, :2726, :2772
+   for `enqueue_function[f](...)`; :2544, :2557, :2592 for a compiled handle's
+   `enqueue_function(f, ...)`), then "the test makes this enqueue request at this grid and block; the
+   witness observes neither the kernel's submission nor its completion, and the call can raise after
+   submitting it". A proved row's reason in proofs.tsv carries both texts, and the
+   summary counts the proved rows under pinned calls, those of an empty condition, and those whose
+   launch line names their enqueue call. Each row
+   records the checker's identity too (`checker`: the SHA-256 of the lines
+   `path<TAB>sha256` of the check's `lean` binary and of each shared library `ldd` lists for it; `ldd` runs in the
+   directory the check runs in, with its environment, and the step refuses when `LD_LIBRARY_PATH`
+   holds an empty or non-absolute entry); a
    stored `proved` row is kept at a replay only when the running checker's identity is the row's,
    else it is checked again, both digests named. A `proved` row is `Kernel.Safe` (and
    `Kernel.Sound` for `Kernel.Apart`) at that
@@ -1904,57 +2169,42 @@ spec-free theorem at each.
    snapshot, so the reader's revision and the theorems' generator are those of the bytes it runs;
    the revision is taken before the step reads a source and again before witness.tsv and proofs.tsv
    are written; a difference refuses the run (`the reader changed during the run`), with nothing
-   written, or with witness.tsv and theorems.tsv put back and proofs.tsv not written. At ed788103
-   (checker revision `3d13f52fde003b75`, witness reader `d7e71468e6b3ca8c`, order.tsv ordered again
-   there at format 6 by the order step `6e292f59add59131` with the witness's library tree, which
-   holds the whole of max/mojo and Mojo/stdlib/std at 483e1348, each test's chains from its entry
-   (521 of the 1,003 test files reach a universe function, 65 launch one by name and 21 launch a
-   function of their own; 517, 57 and 21 at 3758541e's order step `57b4963500c6cbad`), with the
-   compile records of the 21 test files behind the 96 as reproduced at b6be015, each kernel's IR the
-   same bytes, and verified by this tree's compile step when the witness step started; the attempt
-   again first, at the checker's revision, and every one of the 96 rows still ends at `the mode
-   applies`): of the 96 rows, 1 is proved (vector_addition of max/examples/gpu-functions, at its
-   example's geometry and sizes, 2 blocks of 5 threads, with zero-filled memory,
-   `safe_vector_addition_vector_addition6A6A_793e5fe36a195e73` in MojoProofTest/SweepWitness.lean;
-   10.18 s, scope peak 861,156 kB; the 24,468 files Lean's loader reads for the 4,968 modules it
-   loads copied into a read-only snapshot, 4,216,797,880 bytes in 34.05 s (12,348 by reflink, the
-   others copied), and hashed there, and of them the 12,348 of the repository's and the packages'
-   modules, the ones Lake built, compared with Lake's record of their build (the 12,120 of the
-   toolchain's modules, which Lake did not build and has no record of, and the 0 files with no
-   record that the loader does not read, not compared); after the check the tree's files hashed and
-   the snapshot's again, 48,936 files hashed in 25.69 s at the snapshot's making and in the tree,
-   the snapshot's second hash not counted; the check's `lean` and the 10 libraries `ldd` gives for
-   it hashed before and after the check), and 95 are unresolved: 90 are source candidates, every
-   chain of calls order.tsv puts from the test's entry to the launch having a may-edge (64 to
-   `_fcrs_to_krsc`, 10 to `_transpose_filter_to_nk`, 9 to `_transpose_qrscf_to_nk`, 2 each to
-   `bitonic_global_step` and `_remap`, 1 each to `_cumsum_row_chain_clear_kernel` and
-   `set_buffer_lengths_to_zero`, and gpu-intro's vector_addition, launched in the `else` suite of a
-   `comptime if not has_accelerator()` (max/examples/gpu-intro/vector_addition.mojo:50), a branch
-   the compile decides and the rule reads as a may-edge), and 5 have no chain of calls from the
-   test's entry to a launch: test_repeat_interleave_gpu.mojo registers its tests by
-   `suite.test[f]()`, which the step does not read as an entry. At 3758541e (checker revision
-   `fe7ecf4435f80a40`, witness reader `644903c41c959822`, which credited a may-edge as it did a
-   must-edge) the 90 were 89 rows refused at their launch's arguments (64 on the path to
-   `_fcrs_to_krsc`'s launcher through conv_gpu's call of itself,
-   max/kernels/src/nn/conv/conv.mojo:5602: 20 at `filter`, bound in a cycle, 18 at the scratch view
-   of a bitcast uint8 buffer, conv.mojo:4451-4460, 18 at an expression the step does not evaluate
-   and 8 at a buffer passed to a function the files read do not define; and 25 at a launch that
-   passes `attributes=pdl_launch_attributes(PDLLevel.ON)`) and gpu-intro's row, not checked: 4
-   blocks of 256, 1024 threads, above the measured scale of 128 (a check of it at 1024 threads did
-   not end in 900 s, and one of the proved row's kernel at 6 blocks of 256 not in 1800 s).
-   At b84b98c6 (the same checker revision, witness reader `8b4e9d7030358440`, which is also this
-   tree's, order.tsv ordered again there by the order step `cc9a21dbe21e6ce2` with the same library
-   tree and compile records; the order step 7:08, the witness step 14:06): the same row is proved
-   (15.20 s, scope peak 872,676 kB; the snapshot 24,468 files, 4,216,797,880 bytes in 40.60 s), 89
-   rows are source candidates, each refusal naming its chains' first may-edges (347 named: 336 in a
-   `with DeviceContext() as ctx:` suite, in 87 of the 89 rows, 9 under a `comptime if not
-   ctx.target.is_apple_gpu():`, max/kernels/test/gpu/nn/test_conv_gpu_naive_epilogue.mojo:348, and 2
-   under a `for`, max/kernels/test/gpu/nn/test_indexer_candidates.mojo:170; 638 more counted, their
-   kinds not named), the 5 rows of test_repeat_interleave_gpu.mojo have no chain, as before, and
-   gpu-intro's vector_addition, whose launch in the `else` suite of `comptime if not
-   has_accelerator()` is now sure, has its witness, 4 blocks of 256 threads, and is not checked:
-   1,024 threads, above the measured scale of 128, where the check's cost grows about as the square
-   of the thread count.
+   written, or with witness.tsv and theorems.tsv put back and proofs.tsv not written. Every run on the 96
+   from ed788103 on proved the same one row: vector_addition of max/examples/gpu-functions at its
+   example's geometry and sizes (2 blocks of 5 threads) with zero-filled memory,
+   `safe_vector_addition_vector_addition6A6A_793e5fe36a195e73` in MojoProofTest/SweepWitness.lean.
+   The runs before 5f89b04b (at 3758541e, ed788103, b84b98c6, 18ffe476, 2493d62d and 715d7bf9),
+   with their revisions, times, snapshots and the moves of the rows' first stops, are in this
+   file's history (`git log -p docs/proofs/safe.md`).
+   At 5f89b04b (checker revision `ad0dcceecab2da77`, as at 715d7bf9; witness reader `f9606bcd1d9c3ade`;
+   the order step's code `8ff50fd2265f3bfe`; the order step 9:40.48, the
+   witness step 12:38.90), no row gained or lost a credit. The same row is proved, with the same
+   record, `# condition` and `# launch` lines byte for byte. 89 rows are source candidates and 5
+   have no chain. gpu-intro's vector_addition reaches its launch on a sure chain but is not checked:
+   its 1,024 threads are above the measured scale of 128 (`--max-threads`). 28 rows' first stops
+   moved, one of them to that launch. The reader now reads the comparisons by precedence, the
+   bindings and compile-time parameters of `Int` expressions, `for` targets over their range, the
+   pinned `ceildiv`, an integer literal on an `Int`'s left and a pinned float cast's operators. The
+   moves:
+   - 14 of test_conv_sm100_flux.mojo, from `r.__mul__` :85 to `Coord` :121;
+   - 6 of test_conv2d_sm100_column.mojo, from `(batch * h * w).__mul__` :255 to `_fill` :266;
+   - 4 of test_conv2d_sm100_k1x5.mojo, from `(batch * h).__mul__` :167 to `Conv2dProblemShape` :169;
+   - 2 of test_conv2d_sm100_patch.mojo, from `batch.__mul__` :231 to `List` :247;
+   - test_mla_prefill_plan_chunk_overflow.mojo's, from `batch_size.__mul__` :70 to :72;
+   - gpu-intro's, from `Float64(i).__mul__` :68 to its launch.
+   At 35bab5b0 (checker revision `3001327741b45a74`, which moved with `kept` by access ranges; this
+   tree's `622906670fc5690b` differs from it only in two docstrings; witness reader
+   `1442d0121b95b907`; the order step's code `8fc0ab69d74bbee1`; `--max-threads` 320; the order
+   step 8:57.57, the witness step 11:17.23), no row gained or lost a credit. witness.tsv is byte for
+   byte the run at 5f89b04b's, and proofs.tsv differs from it only in the revision, the reader and
+   the proved row's theorem digest: the same row is proved, no row's first stop moved, 89 rows are
+   source candidates and 5 have no chain. The reader now reads a chained comparison's operands
+   after its first comparison as conditional, a comparison's right operand to its precedence, a
+   float cast's dtype (an operator between two float dtypes is refused), `()` as no `Int`, the
+   `HostBuffer` rule only when the allocator call is the whole initializer, and a `for` loop's
+   targets only before its `in`. gpu-intro's vector_addition reaches its launch on a sure chain and
+   is not checked: its 1,024 threads are above the measured scale of 320 (the check at 640 threads
+   needs more than 48 GB).
 6. **Table** (`safe_sweep.py table … [--files <dir>]`): roadmap/kernels/sweep.tsv, one row per
    (universe definition: function, source path and line; test file, specialization, sha256) with its
    outcome and reason (columns `function, path, line, file, …`; the header counts the rows and the
@@ -3277,12 +3527,17 @@ roadmap/kernels/sweep.tsv has 13,405 rows:
 The first gaps are round 15's, with the 35 new rows: a call of a `grid_controls` function 1,340
 (1,313 in round 15), inline assembly 1,512 (1,510), a branch to a block with `phi`s 1,300 (1,297)
 and a loop where the walk mode applies 627 (624); every other count is round 15's. The round's rows
-are at tree 451077e's checker, not this tree's (revision `3d13f52fde003b75`): the trees between them
-change, in the files the revision digests, docstrings, the target check, which the attempt does not
+are at tree 451077e's checker, not this tree's (revision `622906670fc5690b`): the trees between them
+change, in the files the revision digests, docstrings, the modules' paths and namespaces (GPUProof/
+to MojoProof/Core), `kept` by access ranges (`MojoProof.Core.keptFrom`; `MojoProof.Core.kept_iff`,
+its statement unchanged, says it is the same Boolean), `Kernel.firstFail`'s memories in one fold
+(its message the old body's by reading the code, not by a theorem), the target check, which the
+attempt does not
 run, the release of the aligned barrier and `mma` (the participants' decisions, then also at the
 cycles that contain the site, then at every round of cutting them, and refused in a cycle with
 several entries, then of the blocks the entry block reaches, then with the callers' call numbers),
-the race check's pass, a branch on `undef`, the address check's decision (the blocks sorted by
+the race check's pass and the admission's race check by access and range of keys
+(`MojoProof.Core.racyByKey`, equal to `racy` by `MojoProof.Core.racyByKey_eq`), a branch on `undef`, the address check's decision (the blocks sorted by
 start, `Kernel.apartBelow`, its statement of every two blocks `Kernel.apartBelow_iff`), `mojo_safe …
 at`'s `safe_at` (from its `apart`, the admission decided once), scripts/SafeSweep.lean's witness
 theorems and their text (the digest pin after the import, and the origin comment), and
@@ -4247,8 +4502,9 @@ kernel theorems, a build of most of the library.
 ## The admission's cost in the threads (plan)
 
 No theorem of this section exists; it is the plan for launches above the witness step's measured
-scale (step 5 of the sweep: gpu-intro's `vector_addition` at 1,024 threads is `not checked`, and the
-proved row's kernel at 6 blocks of 256 threads did not end in 1,800 s).
+scale (the proved row's kernel at 6 blocks of 256 threads did not end in 1,800 s; gpu-intro's
+`vector_addition`, 1,024 threads, reaches its launch on a sure chain at reader `1442d0121b95b907`
+and is `not checked` above the measured scale of 320 threads).
 
 **The parts, measured.** At the proved row's kernel (the kept file
 `vector_addition_vector_addition_vector_addition6A6A_793e5fe36a195e73`), at `launch2 B 1 T 1` for `B
@@ -4263,13 +4519,13 @@ the parts of the trace and of the blocks, and `Kernel.mems` at every thread in `
 | | 2 × 5 (10 threads) | 4 × 10 (40) | 8 × 20 (160) |
 |---|---|---|---|
 | accesses (writes), their bytes | 60 (10), 360 | 240 (40), 1,440 | 960 (160), 5,760 |
-| pairs `GPUProof.racy` checks | 545 | 8,780 | 140,720 |
+| pairs `MojoProof.Core.racy` checks | 545 | 8,780 | 140,720 |
 | blocks below the start memory's `next` | 35 | 127 | 491 |
 | `Grid.start` | 1.06 s | 1.19 s | 6.08 s |
 | `Kernel.mems` (its trace not empty) | 2.98 s | 8.8 s | deep recursion |
 | `Kernel.check` | 3.68 s | 14.0 s | 85.0 s |
-| `!GPUProof.racy` of the trace | 2.9 s | 13.3 s | 227 s, with `Kernel.check` |
-| `GPUProof.kept` of the trace | 3.6 s | 11.1 s | 116 s, with `Kernel.check` |
+| `!MojoProof.Core.racy` of the trace | 2.9 s | 13.3 s | 227 s, with `Kernel.check` |
+| `MojoProof.Core.kept` of the trace | 3.6 s | 11.1 s | 116 s, with `Kernel.check` |
 | `Kernel.apartBelow` | 3.3 s | 12.8 s | 193 s, with `Kernel.check` |
 | `Kernel.admitsApart` | 5.4 s | 26.4 s | 293 s |
 | the file: wall time, peak | 37.8 s, 3.8 GB | 110.0 s, 5.9 GB | 505 s, 24.9 GB; 642 s, 18.9 GB |
@@ -4297,8 +4553,8 @@ computes. From 40 to 160 threads (four times the threads; the exponent `e` of a 
 |---|---|---|---|---|
 | `Grid.start` itself | 1.19 s | 6.08 s | ×5.11 | 1.18 |
 | `Kernel.check` | 12.8 s | 78.9 s | ×6.16 | 1.31 |
-| `!GPUProof.racy` of the trace (a difference) | 4.5 s | 142 s | ×31.6 | 2.49 |
-| `GPUProof.kept` of the trace (a difference) | 2.3 s | 31 s | ×13.5 | 1.88 |
+| `!MojoProof.Core.racy` of the trace (a difference) | 4.5 s | 142 s | ×31.6 | 2.49 |
+| `MojoProof.Core.kept` of the trace (a difference) | 2.3 s | 31 s | ×13.5 | 1.88 |
 | `Kernel.apartBelow` (a difference) | 4.0 s | 108 s | ×27.0 | 2.38 |
 | `Kernel.admitsApart` | 25.2 s | 286.9 s | ×11.4 | 1.75 |
 
@@ -4319,8 +4575,8 @@ the part (`&&`), less `Kernel.check`.
 another, whose lengths grow with the threads (at `vector_addition`, 6 accesses and 3 `byval` copies
 a thread):
 
-1. `GPUProof.racy`: the pass (`GPUProof.Scan.push`) checks each access against every write before it
-   and, when it writes, against every access before it (`GPUProof.Scan.races`): 545, 8,780 and
+1. `MojoProof.Core.racy`, until item 2 of the plan: the pass (`MojoProof.Core.Scan.push`) checks each access
+   against every write before it and, when it writes, against every access before it (`MojoProof.Core.Scan.races`): 545, 8,780 and
    140,720 checks of a pair at 10, 40 and 160 threads, 12,975,360 at 1,536, though no byte is
    accessed twice at any of the four (360, 1,440, 5,760 and 55,296 bytes, all distinct). A check
    also costs more as the trace grows: its order test reads a bit of the later access's clock, a
@@ -4333,8 +4589,8 @@ a thread):
    the old one (MojoProof/Sem/Value.lean:528 and :378), so a lookup of a block passes every store
    before it: `Kernel.mems` and `Kernel.check` read thread `k`'s inputs through the stores of the
    threads before it.
-4. The clocks of `GPUProof.scan`: `GPUProof.Scan.cur` is a list of the agents' clocks, read
-   (`GPUProof.clockOf`) and joined (`GPUProof.addClock`) by a walk of the list at each event, one
+4. The clocks of `MojoProof.Core.scan`: `MojoProof.Core.Scan.cur` is a list of the agents' clocks, read
+   (`MojoProof.Core.clockOf`) and joined (`MojoProof.Core.addClock`) by a walk of the list at each event, one
    agent a thread here.
 
 And `mojo_safe … at` decided the admission twice, until item 1 of the plan: `n.safe_at` decided
@@ -4363,31 +4619,49 @@ command decides the new Boolean and rewrites by the equation.
    the second near the table's `Kernel.admitsApart` (286.9 s). From 40 to 160 threads, after the
    change, ×11.6 (exponent 1.77); at that exponent 1,536 threads would take about 15,000 s, a
    figure of one fixture whose parts grow at different rates (above), not a measurement.
-2. *The race check by bytes* (GPUProof/Race.lean): a new Boolean `racyByKey S tr`, one pass that
-   gives each position its clock as `GPUProof.scan` does and checks no pair, keeping each access
-   with its position, clock and bytes, and the trace's fences with theirs; then the bytes, each with
-   its access, sorted by `GPUProof.Sig.key` (`GPUProof.keySort`, as `GPUProof.kept` does), and only
-   the accesses of one byte compared: two entries of one byte, at positions `i < j`, one of them
-   writing, unordered by the `GPUProof.Scan.races` test at `j`'s clock against the trace's fences,
-   and not exempt. The theorem `racyByKey S tr = GPUProof.racy S tr`, for every machine and trace,
-   through `GPUProof.racy_iff`: two accesses that share a byte `l` (`GPUProof.Sig.share_iff`;
-   `GPUProof.Access.meets_iff` on a machine with `GPUProof.Sig.placeInj`) both have entries at `l`,
-   and a fence of the trace counted against `j`'s clock is one before `j` (a clock holds only its
-   own position and those before it in happens-before, `GPUProof.Scan.Inv`), so the trace's fences
-   give the test that `s.fences` at `j` gives. With `B` bytes it makes about `B·log B` comparisons
-   of numbers and compares the accesses of each byte; at `sig` the key gives different bytes
-   different numbers (`MojoProof.Sem.sig_key_inj`), and at `vector_addition` every byte is accessed
-   once at the four launches above, so no pair is compared. On a machine with
-   `GPUProof.Sig.placeInj` the entries can be the accesses, sorted by buffer and offset, each
-   compared with the next ones of its buffer that start before its end (`GPUProof.Access.meets`),
-   with fewer entries than bytes. *Tried, not kept.* `racyByKey`, with its equality proved for
-   every machine and trace (in a module of its own), decided in `Kernel.admitsApart` in place of
-   `GPUProof.racy`: at 160 threads the kernel's decision of the admission stops with "(kernel) deep
-   recursion detected" (the list of the bytes' entries has 5,760 elements, and the kernel's
-   evaluation of a structural recursion on a list nests a level for each element; the trace's 960
-   events pass), and at 40 threads one check of the file of `mojo_safe … at` took 35.14 s, against
-   34.94 s with `GPUProof.racy`. So the entries have to be fewer than the bytes: one an access, with
-   its range of keys, as above.
+2. *The race check by access and range of keys* (MojoProof/Core/RaceKey.lean). *Done*:
+   `MojoProof.Core.racyByKey S tr` walks the trace once as `MojoProof.Core.scan` does, keeping each access
+   with its position, bytes and clock (`MojoProof.Core.Scan.accesses`; its state advances by
+   `MojoProof.Core.Scan.push`, whose `racy` field tests the new access against the earlier ones, so an
+   eager evaluation of this walk does that pair work too, though the result reads only the clocks
+   and the accesses); gives each
+   access one entry with the least and the largest `MojoProof.Core.Sig.key` of its bytes
+   (`MojoProof.Core.keyRange`); sorts the entries by the least (`MojoProof.Core.keySort`); and checks each
+   entry against the next ones whose least is at most its largest (`MojoProof.Core.rangeAny`) by
+   `MojoProof.Core.Scan.pairRaces`: one of the two writing, and the `MojoProof.Core.Scan.races` test of the
+   earlier at the later's clock against the fences of the pass over the whole trace, which it
+   computes once. `MojoProof.Core.racyByKey_eq : racyByKey S tr = racy S tr`, for every machine and
+   trace (through `MojoProof.Core.racyByKey_iff` and `MojoProof.Core.racy_scan`: two accesses that share a
+   byte both have its number in their ranges, `MojoProof.Core.keyRange_le`, so the walk meets them,
+   `MojoProof.Core.rangeAny_iff`; a fence in a clock is one before it, so the whole trace's fences give
+   the test the state at the later access gives, `MojoProof.Core.Scan.Inv.any_fences`).
+   `Kernel.admitsApart` and `Kernel.firstFail` decide it in place of `MojoProof.Core.racy`
+   (`Kernel.sound_apart` rewrites by the equality; the statements read as before). With `A`
+   accesses its last walk sorts `A` entries and tests only the pairs whose ranges meet. Ranges
+   meet at `vector_addition`'s launches although no byte is accessed twice: `MojoProof.Sem.sig`'s
+   key of byte `i ≥ 0` of block `b` is `Nat.pair b (2 * i)` (MojoProof/Sem/SigDef.lean:534), which
+   does not number each block's bytes in one run, so thread 0's four-byte load of block 1 (the
+   first buffer) has keys 2, 5, 17 and 37, range [2, 37], and its four-byte store to block 3 has
+   12, 14, 19 and 39, range [12, 39]; the walk tests that pair, finds no shared byte and so no
+   race. The two walks before it, the collection (`MojoProof.Core.Scan.accesses`) and the pass for
+   the fences (`MojoProof.Core.Scan.ticks`), advance only the clocks and the fences
+   (`MojoProof.Core.Scan.tick`) and test no pair. Measured before it entered the tree, that walk
+   leaves the kernel's decision as it was: 159 s of type checking at 160 threads with and without
+   it, since the kernel reduces the walk lazily and never forces `MojoProof.Core.Scan.push`'s `racy`
+   field. It makes the interpreter's race check 2.5 to 2.7 times faster (`MojoProof.Core.Scan.accesses`
+   248 ms to 101 ms at 160 threads and 976 ms to 399 ms at 320; `MojoProof.Core.racyByKey` 472 ms to
+   185 ms and 1,862 ms to 688 ms), under 2 s of an interpretation of 47 to 60 s at 160 threads. What
+   still grows about ×4 for ×2 threads with it is the clocks' list (below). The part of the
+   admission that recurses at 320 threads is item 4's. The entries are the
+   accesses, not the bytes: the byte entries (5,760 at 160 threads) had stopped the kernel's
+   decision with "(kernel) deep recursion detected". One check of the file of `mojo_safe … at`,
+   as in item 1, both builds measured on 2026-12-04, each file alone: at 40 threads 34.97 s
+   (53.48 s before, a cold start), at 160 threads 222.87 s (265.73 s), at peaks of 5.6 GB and
+   17.3 GB (5.7 GB and 21.0 GB); the kernel's type checking of the command 20.3 s and 152 s
+   (28.3 s and 195 s); the race part's own, each part a `decide +kernel` theorem in one file,
+   5.3 s and 43.4 s (7.8 s and 98.4 s). The interpreter's checks (`Kernel.firstFail`,
+   `Kernel.apartWhy`) are about the same: 2.75 s and 0.42 s at 40 threads, 47.1 s and 12.1 s at
+   160.
 3. *The address check by sorting* (MojoProof/Kernels/Apart.lean): `Kernel.apartBelow` asks
    `Block.fits` of each block and `Block.apart` of each two. `Block.apart a b` is false only when
    two of their ranges share a byte, of these kinds: their own ranges (`addr`, `size`) when they are
@@ -4410,10 +4684,34 @@ command decides the new Boolean and rewrites by the equation.
    and 21.0 GB; on item 1's basis 23.1 s and 203.2 s, ×8.79 from 40 to 160 threads (exponent 1.57).
    At that exponent 640 threads would take about 1,800 s and 1,536 threads about 7,000 s, figures of
    one fixture, not measurements (640 threads were not run, for that figure is above 900 s).
-4. *Then measure again*, at 160 and 1,536 threads, before items 3 and 4 of the list above: the
-   memory is the semantics' (`Mem`, below every theorem of the library), and the clocks' list has no
-   number of an agent to sort by (a field of `Sig` like `key`, numbering the agents, would give one,
-   with the check the same for every numbering).
+4. *Then measure again*, at 160 and 1,536 threads, before items 3 and 4 of the list above. At
+   320 threads (`launch2 16 1 20 1`, after item 2) the kernel's decision of the command stops with
+   "(kernel) deep recursion detected" after 373 s of type checking (731.1 s, 39.4 GB), while
+   `Kernel.check` and `Kernel.check && !MojoProof.Core.racyByKey` each pass in one file (181 s and 392 s):
+   the part that recurses is `MojoProof.Core.kept`, the test of the frozen bytes. Decided at 320 threads,
+   each part in one file (2026-12-05, four 320-thread jobs on the box at once):
+   - `Kernel.check` passes (203 s of type checking);
+   - `Kernel.check && MojoProof.Core.kept` stops with "(kernel) deep recursion detected" (284 s);
+   - `Kernel.check && Kernel.apartBelow` passes (359 s);
+   - the admission stops (451 s; 21:51.55, 39.0 GB).
+
+   *Done*: `MojoProof.Core.kept` takes accesses, not bytes: one entry for each access that writes and
+   each frozen access, with the range of its bytes' numbers, each entry written tested against each
+   frozen entry and the bytes compared only where the two ranges meet (`MojoProof.Core.keptFrom`; no
+   sort). `Kernel.firstFail` carries the memory from thread to thread in one fold. Measured on
+   2026-12-05, vector_addition at zero memory, each file alone (16 GB at 40 threads, 48 GB above):
+   at 320 threads (`launch2 16 1 20 1`) the kernel's decision of the admission passes (435 s of type
+   checking; 13:56.06, 44.3 GB); at 640 (`launch2 32 1 20 1`) the file does not fit in 48 GB (killed
+   after 22:51); at 1,024 (`launch2 4 1 256 1`) it did not leave the elaborator in 28 minutes. The
+   interpreter's `Kernel.firstFail` takes 211 ms at 40 threads and 3.63 s at 320 (250 s before the
+   fold); `Kernel.apartWhy`, 397 ms and 134.9 s, is now the interpreter's largest part: it computes
+   `Kernel.mems … g.threads.size` before `apartFail` (not profiled). `Kernel.check` still computes each
+   thread's memory by `Kernel.mems … k`, a recursion from thread 0, once for each thread; one fold in
+   its place was faster in the kernel (7.55 s against 12.3 s at 40 threads, 49.6 s against 66.3 s at
+   160) and needs a lemma that the fold's memory at thread `k` is `Kernel.mems … k`. Then: the memory
+   is the semantics' (`Mem`, below every theorem of the library), and the clocks' list has no number
+   of an agent to sort by (a field of `Sig` like `key`, numbering the agents, would give one, with the
+   check the same for every numbering).
 
 The other way, a theorem for every launch of a family by the threads' footprints (thread `n`'s
 accesses as a function of `n`) and not by evaluation, is the universal theorem's plan (the address
@@ -4432,6 +4730,10 @@ the checks above evaluate at one launch.
   `Kernel.SepChoice`, `Launch.valid`, `Launch.Valid.of_valid`, `Kernel.admitsApart`,
   `Kernel.sound_apart`, `Kernel.obs_apart`, `Kernel.apart_of_obs`, `Kernel.apartWhy`,
   `Kernel.apartBelow_iff`, `Block.range_of_apart`, `sweepAll_sound`, `sweepAll_complete`.
+- MojoProof/Core/RaceKey.lean: `MojoProof.Core.racyByKey`, `MojoProof.Core.racyByKey_iff`,
+  `MojoProof.Core.racyByKey_eq`, `MojoProof.Core.rangeAny`, `MojoProof.Core.rangeAny_iff`, `MojoProof.Core.keyRange`,
+  `MojoProof.Core.Scan.accesses`, `MojoProof.Core.Scan.pairRaces`, `MojoProof.Core.sublist_pair`; its test
+  MojoProofTest/Core/RaceKey.lean.
 - MojoProofTest/SafeVadd.lean: `vadd_safe`, `vadd_safe23`, `vadd_safe_obs23` (in the witness
   form, no witness: no check).
 - MojoProofTest/SweepSafe.lean: the spec-free mode's tests and their refused twins.

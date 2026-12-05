@@ -51,7 +51,7 @@ by block, what the checker needs and the order of the work.
 evaluator's dot loop (tested in MojoProofTest.Matmul); it is about the loop, not about this
 kernel. `MojoProof.Sem.warpDot` is the kernels' order, the butterfly over the 32 strided loops;
 for every IEEE format (`fmt.isIEEE = true`), length and oracle its finite results are within
-the error of `GPUProof.laneGrade (.ieee fmt) 32 5 ⌈n / 32⌉ n` (grades `⟨0, 0⟩`) of TorchLean's real entries (`MojoProof.Sem.warpDot_matVec`, `MojoProof.Sem.warpDot_vecMat`), and with the
+the error of `MojoProof.Core.laneGrade (.ieee fmt) 32 5 ⌈n / 32⌉ n` (grades `⟨0, 0⟩`) of TorchLean's real entries (`MojoProof.Sem.warpDot_matVec`, `MojoProof.Sem.warpDot_vecMat`), and with the
 contraction off it is FloatLib's reduction along the butterfly tree up to NaNs
 (`MojoProof.Sem.warpDot_eq`) (docs/proofs/warp-dot.md). So with the contraction off a kernel's
 word is not the sequential fold's: at 40 binary32 pairs the two differ (MojoProofTest/WarpDot.lean
@@ -73,14 +73,14 @@ its start to its `ret` with the other lanes' deliveries as premises (MojoProofTe
 one-dimensional launch the warps from `Grid.start` form one canonical run to a done grid
 (MojoProofTest/GemvWarpRun.lean: `grid_run`, `grid_done`). At those launches whose block's `x`
 size 32 divides and whose warps' rows cover the matrix's rows, the grid is sound
-(MojoProofTest/GemvSound.lean: `grid_sound`), and gemv_kernel's `GPUProof.Kernel.Sound` holds
-against `GPUProof.Spec.matVec (GPUProof.laneVecGrade 32 5 fun n => ⌈n / 32⌉)` through Theorem 0
+(MojoProofTest/GemvSound.lean: `grid_sound`), and gemv_kernel's `MojoProof.Core.Kernel.Sound` holds
+against `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉)` through Theorem 0
 (`kernel_sound`) and against TorchLean's contraction `.matVec` (MojoProofTest/GemvTorch.lean:
 `gemv_torchLean`), for this one program, hand-proved in tests, not by `mojo_kernel`. Launches
 with a `y` or `z` size above 1 are not proved: two warps can share a row there, and two stores
 of their lanes 0 at it race (`row_race`, the two stores' events, not a run) (docs/proofs/gemv.md
-items 6 and 7). At gevm's launches above, gevm_kernel's `GPUProof.Kernel.Sound` holds against
-`GPUProof.Spec.vecMat (GPUProof.vecMatLaneGrade 32 5 fun m => ⌈m / 32⌉)`, for the admission that
+items 6 and 7). At gevm's launches above, gevm_kernel's `MojoProof.Core.Kernel.Sound` holds against
+`MojoProof.Core.Spec.vecMat (MojoProof.Core.vecMatLaneGrade 32 5 fun m => ⌈m / 32⌉)`, for the admission that
 each block of threads' shared array lies below `2 ^ 32` (MojoProofTest/GevmSound.lean:
 `kernel_sound`), and against TorchLean's real vector-matrix product (`gevm_torchLean`), for this
 one program, hand-proved in tests, not by `mojo_kernel`; its premises hold at one block of 1024

@@ -690,17 +690,17 @@ Every result here is for every program, launch and contexts.
   of the distinct threads `ns` runs its thread on memory `m`, this is a run of grid steps to the
   grid with threads `ns` done, the others unchanged, and memory `m'`. `Seq.trace`:
   `m'.trace = Es.reverse.flatten ++ m.trace`. `Seq.done`: when `ns` names every thread, the grid
-  reached is done (the core's `GPUProof.Done` at `sig`, `Grid.done_foldl`).
+  reached is done (the core's `MojoProof.Core.Done` at `sig`, `Grid.done_foldl`).
 - **Soundness from a schedule.** `Seq.start_sound` holds for every program, kernel, launch,
   arguments, address choice and oracle. Start from the grid `Grid.start` gives. If threads that
   name every thread run in turn to a done grid that is not bad and observes `y` with `R y`, the
   start's grid is sound (`Grid.Sound`, by `Grid.start_sound`). That the done grid is not bad
-  (`¬ GPUProof.Bad sig (z, L, c)`, the core's `Bad` at `sig`) is the caller's premise.
+  (`¬ MojoProof.Core.Bad sig (z, L, c)`, the core's `Bad` at `sig`) is the caller's premise.
 - **Soundness from an invariant.** `Seq.start_sound_inv` (with `Seq.of_inv`) is the same for an
   invariant `P k` of the memory after `k` threads. Suppose the start's memory is of `P 0`, and
   each thread `k` (`Grid.thread`), from every memory of `P k`, runs to its end leaving one of
   `P (k + 1)`. Suppose also that every memory of `P N` has a trace with no data race (`racy`)
-  that keeps the promise of `!invariant.load` (the core's `GPUProof.kept` at `sig`), and an
+  that keeps the promise of `!invariant.load` (the core's `MojoProof.Core.kept` at `sig`), and an
   observation meeting `R`. Then the start's grid is sound. The done grid the threads leave is not
   bad, by `Grid.Done.bad_iff`: a done grid is bad only by its trace
   (MojoProof/Sem/Determinism.lean).
@@ -1012,7 +1012,7 @@ Tests in MojoProofTest/Kernel.lean. Each covers the launch and memory it names.
     `Map2.Pre`, `pre4_5`). The run faults (`run_len`).
   - (b) `twin_alias`: the output at the first input's block, which `Map2.Pre` refuses
     (`pre_alias`), on `mem5w` (that block writable). The run ends done with no race and the
-    core's `GPUProof.kept` at `sig` false (`run_alias`).
+    core's `MojoProof.Core.kept` at `sig` false (`run_alias`).
   - (c) `twin_tid`: `fnTid` (statement 14 of the entry block adds 0 for `ctaid.x * ntid.x`,
     built from `Kernels.vadd.fn_0`'s AST). The run ends done with a race and its two accesses
     (`run_tid`).

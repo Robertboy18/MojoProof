@@ -22,7 +22,7 @@ One kernel, launch and address choice; every input word and oracle for `kernel_s
 namespace MojoProofTest.SkelKernel
 
 open MojoProof MojoProof.Sem MojoProof.LLVM MojoProofTest.PayloadRun
-open GPUProof
+open MojoProof.Core
 open MojoProofTest.SkelStep (labB)
 open MojoProofTest.ScheduleOwned (every_sound)
 

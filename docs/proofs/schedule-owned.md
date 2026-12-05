@@ -3,7 +3,7 @@
 Lean: conclusions 1 and 2 proved, for every program, kernel, launch, arguments, address choice,
 oracle and discipline, in MojoProof/Sem/ScheduleOwned.lean (`Grid.confluent_owned`,
 `Grid.owned_clean`, `Grid.owned_race`, `Grid.owned_bad`), by the route of section "Route in Lean"
-below: T2 (`Grid.confluent`, schedule.md) with its bad set replaced by the faults (`GPUProof.Faults`
+below: T2 (`Grid.confluent`, schedule.md) with its bad set replaced by the faults (`MojoProof.Core.Faults`
 at `sig`)
 (`Confluent.transfer` along the identity), which conclusion 2 allows. Conclusion 3 is proved in a
 stronger form, for every program, kernel, launch, arguments, address choice, oracle and discipline
@@ -98,12 +98,12 @@ that needs no atomic commutation.
 
 **Conclusions.**
 
-1. `Confluent rc (fun x y => Grid.Same x.1 y.1) (fun x => GPUProof.Faults sig (x.1, L, c))`.
+1. `Confluent rc (fun x y => Grid.Same x.1 y.1) (fun x => MojoProof.Core.Faults sig (x.1, L, c))`.
 2. For every reachable `g`: `racy g.mem.trace = false` and
-   `GPUProof.kept sig ((g.mem.trace.map (Event.toCore L)).reverse) = true`; and if a race is
+   `MojoProof.Core.kept sig ((g.mem.trace.map (Event.toCore L)).reverse) = true`; and if a race is
    enabled in `g` (the core's `RaceEnabled` at `sig`), `g` faults (the racing thread's step is a
    fault; a fire that completes at a reachable grid adds no race, since the trace is not racy).
-   So on reachable grids the core's `Bad` at `sig` is `GPUProof.Faults` at `sig`: no reachable
+   So on reachable grids the core's `Bad` at `sig` is `MojoProof.Core.Faults` at `sig`: no reachable
    grid has a racy trace or a broken promise of `!invariant.load`. An enabled race is not excluded, only one whose step succeeds: `Stmt.pending`
    lists an access before the step checks it, so a thread's pending access may conflict with
    another's and still be one the memory refuses.
@@ -765,7 +765,7 @@ g.mem.trace) = true` and `n`'s step succeeds, the grid after is reachable and it
 **Statement** (`Grid.owned_sound`, MojoProof/Sem/ScheduleOwned.lean). For every program, kernel,
 launch, arguments, address choice, oracle and discipline `(T, own)`, given `hs`, T2's `hm`, an
 observation `obs` with `obs m = obs m'` whenever `m.blocks = m'.blocks`, a run
-`Path (Grid.Step L c) n g₀ z` with `GPUProof.Done sig (z, L, c)`, a predicate `loc b w` ("block `b` is local to thread
+`Path (Grid.Step L c) n g₀ z` with `MojoProof.Core.Done sig (z, L, c)`, a predicate `loc b w` ("block `b` is local to thread
 `w`"), and `obs z.mem = some y` with `R y`, if the trace `tr := z.mem.trace` meets
 
 - `hO`: every access of `tr` to a block local to no thread follows the discipline (`Owned T own a`);
@@ -824,10 +824,10 @@ block `out`, width `w` and cell map `cell : Nat → Nat` with `Apart cell w`, th
 
 then, at every launch `L`, `tr` has no race when it is by threads of `L` in their blocks of
 threads and shaped (the core's `racy` at `sig`, `racy_iff`'s premises), and the core's `kept` at
-`sig` keeps the trace's core events (`GPUProof.kept sig ((tr.map (Event.toCore L)).reverse) =
+`sig` keeps the trace's core events (`MojoProof.Core.kept sig ((tr.map (Event.toCore L)).reverse) =
 true`). This is the premise `(hU → Trace.Shaped m'.trace.reverse →
-GPUProof.racy sig ((m'.trace.map (Event.toCore L)).reverse) = false) ∧
-GPUProof.kept sig ((m'.trace.map (Event.toCore L)).reverse) = true` of a sequential run's
+MojoProof.Core.racy sig ((m'.trace.map (Event.toCore L)).reverse) = false) ∧
+MojoProof.Core.kept sig ((m'.trace.map (Event.toCore L)).reverse) = true` of a sequential run's
 soundness, for a kernel in which each thread writes
 only its own cells of one output block and reads blocks that nobody writes. It covers cells at
 any offsets `w` bytes apart (a row-major tensor from any base offset) and accesses inside a cell
@@ -862,17 +862,17 @@ the same trace follows the tiling `elemCells` (block 1 in two cells of 4 bytes f
 ## Route in Lean
 
 T2 (`Grid.confluent`) gives `Confluent rc Same Bad` on `γ` from the start alone, with the core's
-`Bad` at `sig`. A general lemma of the core, `Confluent.transfer` (GPUProof/Transfer.lean), moves
+`Bad` at `sig`. A general lemma of the core, `Confluent.transfer` (MojoProof/Core/Transfer.lean), moves
 confluence along a surjection that maps the steps, the equivalence and the bad set; along the
 identity it replaces the bad set of a confluent system by one with the same members. Conclusion 2
-makes the core's `Bad` and the faults (`GPUProof.Faults` at `sig`) agree on `γ` (`Grid.owned_bad`),
+makes the core's `Bad` and the faults (`MojoProof.Core.Faults` at `sig`) agree on `γ` (`Grid.owned_bad`),
 so conclusion 1 is `Grid.confluent` with `Confluent.transfer` along the identity
 (`Grid.confluent_owned`). This route needs `hm : m.BytesIn m.Known` (T2's hypothesis) and none of
 the lemmas of the sections above that T2 does not already use.
 
 ## Dependencies
 
-- `Confluent`, `Confluent.one_run` (GPUProof/OneRun.lean);
+- `Confluent`, `Confluent.one_run` (MojoProof/Core/OneRun.lean);
 - `Grid.start`, `Mem.checkClosed`, `Mem.allocNext`, `Grid.start_blocks`, `Val.bounds`, `Grid.Step`,
   `Grid.advance`, `Grid.fire`, `step`, `Mem.check`, `Mem.fresh` (MojoProof/Sem/Grid.lean, Thread.lean,
   Value.lean); `Mem.Known` (MojoProof/Sem/SigDef.lean); `Grid.Closed`, `Thread.AtCall`,
@@ -886,8 +886,8 @@ the lemmas of the sections above that T2 does not already use.
 - `Grid.faults_iff`, `Grid.done_iff` (MojoProof/Sem/Spec.lean); `Trace.Shaped`, `racy_iff`
   (MojoProof/Sem/RaceSig.lean); `Grid.start_reach_size`, `Grid.start_reach_shaped`,
   `Grid.start_reach_fits` (MojoProof/Sem/Bad.lean); `Trace.Shaped.writes`
-  (MojoProof/Sem/ScheduleOwned.lean); `GPUProof.Faults` and `GPUProof.Done` (GPUProof/Run.lean)
-  and `GPUProof.racy` and `GPUProof.kept` (GPUProof/Race.lean) at `sig`;
+  (MojoProof/Sem/ScheduleOwned.lean); `MojoProof.Core.Faults` and `MojoProof.Core.Done` (MojoProof/Core/Run.lean)
+  and `MojoProof.Core.racy` and `MojoProof.Core.kept` (MojoProof/Core/Race.lean) at `sig`;
 - `List.Perm`, `Relation.ReflTransGen` (Lean core, Mathlib).
 
 ## Instances and twins

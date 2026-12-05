@@ -4,13 +4,13 @@ import MojoProof.Util.Modules
 /-!
 # The audit step of the gate
 
-`lake env lean --run scripts/Audit.lean` imports every module under `GPUProof/`, `MojoProof/` and
-`MojoProofTest/` and checks the environment, not the text. The library is the core's modules
-(`GPUProof/`) and `MojoProof/`'s: every check below that counts the library's declarations
+`lake env lean --run scripts/Audit.lean` imports every module under `MojoProof/` and
+`MojoProofTest/` and checks the environment, not the text. The library is `MojoProof/`'s modules,
+the core's (`MojoProof/Core/`) included: every check below that counts the library's declarations
 (axioms, `DUPDEF`, `DUPTHM`, `unused`, `equivalences`, `instances`) counts the core's with them,
-and the tests' declarations are compared with both.
+and the tests' declarations are compared with them.
 
-* axioms: every declaration of `GPUProof.*`, `MojoProof.*` and `MojoProofTest.*` modules
+* axioms: every declaration of `MojoProof.*` and `MojoProofTest.*` modules
   (theorems and definitions, private ones included) depends on no axiom other than `propext`,
   `Classical.choice` and `Quot.sound`
   (`sorry` shows up as `sorryAx`, `native_decide` as an auxiliary axiom `*._native.native_decide.*`);
@@ -571,8 +571,8 @@ def docKind (env : Environment) (n : Name) : ConstantInfo → String
 unsafe def main (args : List String) : IO UInt32 := do
   initSearchPath (← findSysroot)
   enableInitializersExecution
-  -- the library: the core's modules, then `MojoProof/`'s
-  let lib := (← modulesIn "GPUProof") ++ (← modulesIn "MojoProof")
+  -- the library: `MojoProof/`'s modules, the core's (`MojoProof/Core/`) included
+  let lib ← modulesIn "MojoProof"
   let tests ← modulesIn "MojoProofTest"
   let env ← importModules ((lib ++ tests).map ({ module := · })) {} (trustLevel := 1024)
     (loadExts := true)

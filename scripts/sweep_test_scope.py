@@ -11,6 +11,7 @@ scopes that hold its use (`stars_at`). Parts as safe_sweep_test.py's docstring s
 import pathlib
 import tempfile
 
+import sweep_flow
 import sweep_graph
 import sweep_proofs as P
 import sweep_scope
@@ -250,16 +251,26 @@ def part_sure(env: dict) -> dict:
     """A chain credits a row only through edges sure to run (`sure_spans`, `Graph.out`,
     `Graph.entry_sets`, `may_only`), for the row of a.mojo's `k` and the test t.mojo whose `main`
     compiles k at its top level: the launcher `launch` (k at grid 3) called only under `if
-    False` (and its one-line form), under `for _ in range(0)`, after a `return`, under a `with`
-    or a `try`, in a short-circuit operand, under `while False` or after a `raise`: a source
-    candidate, never grid 3, its refusal naming the may-edge's kind and line (`may_kind`,
-    `Graph.may_edges`, `sweep_witness.candidate`); the controls,
-    the call at `main`'s top level, and after an `if` and a `with` suite: grid 3. A `test_k`
+    False` (and its one-line form), under `for _ in range(0)`, after a `return`, in the one-line
+    suite of a `with` (never opened) or under a `try`, in a short-circuit operand, under `while
+    False`, after a `raise` (whose statement's call `Error("no")`, a constructor of no pinned
+    type, is of unknown completion, the first may-edge named) or in a comparison chain's operand
+    after its first comparison (`2 < 1 < launch(ctx, 3)`, `(2 < 1) and (1 < launch(ctx, 3))`,
+    `sweep_flow.chained`): a source candidate, never grid 3,
+    its refusal naming the first may-edge's kind and line (`may_kind`, `Graph.may_edges`,
+    `sweep_witness.candidate`); the
+    controls, the call at `main`'s top level, after an `if` and a `with` suite, and in the suite
+    of `with DeviceContext() as c2:` (a with of one pinned call, `sweep_complete.entered`): grid
+    3. A `test_k`
     calling it, of a file whose `main` runs the pinned runner's discovery
     (`TestSuite.discover_tests[__functions_in_module()]().run()`, the suite pinned for the
     check): grid 3; the same discovery then `suite.skip[test_k]()` and `suite^.run()`, never
     run, `run(skip_all=True)`, run under an `if`, or a `TestSuite` of another digest: a source
-    candidate, naming test_k, a `test_` function the runner may not run."""
+    candidate, naming test_k, a `test_` function the runner may not run. The mutant: no chain
+    read (`chained` false): the chain's launch grid 3. Then `chained` on statements by hand: two
+    comparisons in one run of operands (`!=` twice, `in` twice, `is not` then `is`, `>=` then
+    `>`), and none (a group compared, a call's arguments, a shift, an arrow, a string's text, a
+    comprehension's `in`, two statements of one line)."""
     check = env['check']
     launch = ('\ndef launch(ctx: DeviceContext, n: Int) raises:\n'
               '    var buf = ctx.enqueue_create_buffer[DType.float32](8)\n'
@@ -270,13 +281,15 @@ def part_sure(env: dict) -> dict:
     bodies = {'if False': '    if False:\n    ' + go,
               'one-line if': '    if False: launch(ctx, 3)\n',
               'range 0': '    for _ in range(0):\n    ' + go, 'after return': '    return\n' + go,
-              'with': '    with DeviceContext() as c2:\n        launch(c2, 3)\n',
+              'with': '    with DeviceContext() as c2: launch(c2, 3)\n',
               'try': '    try:\n    ' + go + '    except:\n        pass\n',
               'and': '    var c = False and launch(ctx, 3)\n',
               'while': '    while False:\n    ' + go, 'after raise': '    raise Error("no")\n' + go,
+              'chain': '    var ok = 2 < 1 < launch(ctx, 3)\n',
               'top': go,
               'after if': '    if False:\n        pass\n' + go,
-              'after with': '    with DeviceContext() as c2:\n        pass\n' + go}
+              'after with': '    with DeviceContext() as c2:\n        pass\n' + go,
+              'in with': '    with DeviceContext() as c2:\n        launch(c2, 3)\n'}
     disc = 'TestSuite.discover_tests[__functions_in_module()]()'
     suites = {'suite': f'    {disc}.run()\n',
               'skip': f'    var suite = {disc}\n    suite.skip[test_k]()\n    suite^.run()\n',
@@ -306,16 +319,20 @@ def part_sure(env: dict) -> dict:
         return ['k@a.mojo:1?<-', '-', T.candidate('k', 'a.mojo', '1', why=list(why))]
     ok = 'grid 3 1 1; block 4 1 1; buf 4 8'
     kinds = ['under `if` at t.mojo:12', 'under `if` at t.mojo:11', 'under `for` at t.mojo:12',
-             'after `return` at t.mojo:12', 'under `with` at t.mojo:12',
+             'after `return` at t.mojo:12', 'under `with` at t.mojo:11',
              'under `try` at t.mojo:12',
              'in a short-circuit operand or a conditional expression at t.mojo:11',
-             'under `while` at t.mojo:12', 'after `raise` at t.mojo:12']
+             'under `while` at t.mojo:12', 'a call of unknown completion (Error) at t.mojo:11',
+             'in a short-circuit operand or a conditional expression at t.mojo:11']
     check('sure: the launcher called only under if False (two forms), for _ in range(0), after a '
-          'return, under a with or a try, in a short-circuit operand, under a while, after a '
-          'raise: a source candidate, each naming its may-edge\'s kind and line; the controls, '
-          'at main\'s top level and after an if and a with suite: grid 3',
+          'return, in a with\'s one-line suite or under a try, in a short-circuit operand, under a '
+          'while, after a raise (its statement\'s call Error first, of unknown completion), in '
+          'a comparison chain after its first comparison: a '
+          'source candidate, each naming its first may-edge\'s kind and line; '
+          'the controls, at main\'s top level, after an if and a with suite, and in the suite of '
+          'a with of the pinned DeviceContext(): grid 3',
           [got[n] for n in bodies],
-          [may(w) for w in kinds] + [['k@a.mojo:1<-', '-', ok]] * 3)
+          [may(w) for w in kinds] + [['k@a.mojo:1<-', '-', ok]] * 4)
     check('sure: a test_ function the pinned runner\'s discovery runs: grid 3; the discovery then '
           'skip[test_k], never run, run(skip_all=True), run under an if, a TestSuite of another '
           'digest: a source candidate',
@@ -323,6 +340,25 @@ def part_sure(env: dict) -> dict:
           [[['main', 'test_k'], 'k@a.mojo:1<-', '-', ok]] +
           [[['main', 'test_k'], *may('test_k, a `test_` function the runner may not run at '
                                      't.mojo:9')]] * 5)
+    was = sweep_flow.chained
+    sweep_flow.chained = lambda s: False
+    W.use_pinned(T.fixture_table())
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            got = B.entry_row(pathlib.Path(d) / 'chain', {
+                'a.mojo': K, 't.mojo': HD + launch + main + bodies['chain']})[1:]
+    finally:
+        sweep_flow.chained = was
+    check('sure: the mutant: no comparison chain read: the chain\'s launch grid 3', got,
+          ['k@a.mojo:1<-', '-', ok])
+    check('sure: chained on statements by hand: two comparisons in one run; none in a group '
+          'compared, a call\'s arguments, a shift, an arrow, a string, a comprehension, two '
+          'statements',
+          [sweep_flow.chained(s) for s in (
+              'x = a != b != c', 'y = a in b in c', 'y = a is not b is c', 'x = a >= b >> c > d',
+              'x = (a < b) < c', 'f(a < b, c < d)', 'x = a << b < c', 'x <<= 1 < 2',
+              'def f() -> Bool: return a < b', 's = "a < b < c"', 'x = [i < j for i in r]',
+              'x = a < b; y = c < d')], [True] * 4 + [False] * 8)
     return {}
 
 
@@ -378,6 +414,35 @@ def part_handle(env: dict) -> dict:
           [['-', '-', 'unresolved: no chain of calls from the entry of t.mojo (main) reaches a '
             'launch of k at a.mojo:1 (order.tsv\'s `reaches` and `own` cells): no launch read '
             'is its witness', gone], ['k@a.mojo:1<-', '-', ok, None]])
+    # a launching method's name read as every scan reads an invocation (`invocation` on the
+    # logical view): a value `saved = ctx.enqueue_function[k]` launches nothing, nor does it
+    # with a `(...)` on the next statement's line (read before as its argument list: a launch at
+    # grid 2); a handle bound again after its `compile_function` launches no kernel read (its
+    # last binding, `last_binding`); the control, the brackets and the arguments across lines
+    # inside them
+    none = ['-', '-', 'unresolved: no chain of calls from the entry of t.mojo (main) reaches a '
+            'launch of k at a.mojo:1 (order.tsv\'s `reaches` and `own` cells): no launch read '
+            'is its witness']
+    inv = {'value': main + '    saved = ctx.enqueue_function[k]\n',
+           'next line': main + '    saved = ctx.enqueue_function[k]\n'
+                               '    (buf, grid_dim=2, block_dim=4)\n',
+           'bound again': main + '    var f = ctx.compile_function[k, k]()\n    f = make(ctx)\n'
+                                 '    ctx.enqueue_function(f, buf, grid_dim=2, block_dim=4)\n',
+           'across lines': main + '    ctx.enqueue_function[\n        k\n    ](\n'
+                                  '        buf, grid_dim=2, block_dim=4)\n'}
+    got = [B.entry_row(o / ('inv-' + n.replace(' ', '-')), {'a.mojo': K, 't.mojo': t})[1:]
+           for n, t in inv.items()]
+    try:
+        sweep_scope.launches(sweep_scope.Src(inv['next line'], 't.mojo'), 'k')
+        said = None
+    except sweep_scope.Unresolved as e:
+        said = str(e)
+    check('handle: a launch only where its method is invoked in its statement, a handle by its '
+          'last binding (the call graph and the witness reader); the controls',
+          got + [said], [none] * 3 + [['k@a.mojo:1<-', '-', ok]] + [
+              'the use of enqueue_function at t.mojo:7 is no launch the step reads (its kernel '
+              'bracket or its argument list does not close, or no argument list follows it in '
+              'its statement)'])
     return {}
 
 
@@ -386,7 +451,11 @@ def part_star(env: dict) -> dict:
     `file_binds`, `stars_at`): a sibling function's `from lin.m import *`, lin.m defining a `Dim`,
     leaves the use of the imported `Dim` in main the pinned one; the same import in main's own
     body, or at the top level, may bind it there (the file's line named); the control, the
-    sibling's import of a module of no `Dim`: none."""
+    sibling's import of a module of no `Dim`: none. One set of enclosing scopes for both readers
+    (`Graph.walls`): a type's `from b import k` and `from c import *` bind nothing at main (the
+    named import's `k` and the `*` import's `go` read as no binding there, as `stars_at` reads
+    the `*` import), and bind both in the type's method; the control, a top-level import: bound
+    at both."""
     check, kl = env['check'], B.KL
 
     def why(t: str, m: str = 'struct Dim:\n    pass\n') -> str | None:
@@ -404,4 +473,19 @@ def part_star(env: dict) -> dict:
            why(sib, 'def other():\n    pass\n')],
           [None, f'{kl}t.mojo:4 has a `*` import, which may bind Dim',
            f'{kl}t.mojo:2 has a `*` import, which may bind Dim', None])
+    t = ('from d import top\n\nstruct S:\n    from b import k\n    from c import *\n\n'
+         '    def f(self):\n        k()\n        go()\n        top()\n\ndef main():\n    k()\n'
+         '    go()\n    top()\n')
+    s = sweep_scope.Src(t, 't.mojo')
+    s.graph = g = sweep_graph.Graph(pathlib.Path('/nonexistent'), files={
+        't.mojo': t, 'b.mojo': 'def k():\n    pass\n', 'c.mojo': 'def go():\n    pass\n',
+        'd.mojo': 'def top():\n    pass\n'})
+    got = []
+    for at in (t.index('        k()') + 8, t.rindex('    k()') + 4):
+        got.append(([g.member('t.mojo', n, at=at) for n in ('k', 'go', 'top')],
+                    [x.group().strip() for x in sweep_scope.stars_at(s, at)]))
+    fn = [('fn', ('b.mojo', 'k')), ('fn', ('c.mojo', 'go')), ('fn', ('d.mojo', 'top'))]
+    check('walls: a type\'s named and `*` imports bind nothing at main, by both readers, and '
+          'bind in its method; the control, a top-level import bound at both', got,
+          [(fn, ['from c import *']), ([('other', None), ('other', None), fn[2]], [])])
     return {}

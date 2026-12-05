@@ -113,13 +113,13 @@ theorem CanonRun.done (hs : 0 < volume L.block) {g : Grid}
     (hN : g.threads.size % volume L.block = 0)
     (h : CanonRun L c t (warps L g.threads.size) g.mem Es m')
     (hg : ∀ n < g.threads.size, g.threads[n]? = some (.run (t n))) :
-    ∃ z, (∃ i, Path (Grid.Step L c) i g z) ∧ GPUProof.Done sig (z, L, c) ∧ z.mem = m' ∧
+    ∃ z, (∃ i, Path (Grid.Step L c) i g z) ∧ MojoProof.Core.Done sig (z, L, c) ∧ z.mem = m' ∧
       z.mem.trace = Es.reverse.flatten ++ g.mem.trace
 
 theorem CanonRun.start_done (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c))
     (hs : 0 < volume L.block)
     (hc : CanonRun L c (Grid.thread g₀) (warps L g₀.threads.size) g₀.mem Es m') :
-    ∃ z, (∃ i, Path (Grid.Step L c) i g₀ z) ∧ GPUProof.Done sig (z, L, c) ∧ z.mem = m'
+    ∃ z, (∃ i, Path (Grid.Step L c) i g₀ z) ∧ MojoProof.Core.Done sig (z, L, c) ∧ z.mem = m'
 
 theorem CanonRun.start_sound (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c))
     (hm : m.BytesIn m.Known) (hO : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
@@ -127,8 +127,8 @@ theorem CanonRun.start_sound (h : Grid.start prog fn L args m ch oracle = .ok (g
     (hc : CanonRun L c (Grid.thread g₀) (warps L g₀.threads.size) g₀.mem Es m')
     (hr : ((∀ a, Sem.Event.access a ∈ m'.trace → a.who.thread < volume L.grid * volume L.block ∧
         a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
-      GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false))
-    (hk : GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true)
+      MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false))
+    (hk : MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true)
     (hy : obs m' = some y) (hR : R y) : Grid.Sound L c g₀ obs R
 ```
 
@@ -334,7 +334,7 @@ warps' threads into the block's. The run to a done grid and soundness:
 theorem PhaseRun.done (hs : 0 < volume L.block) (hN : g.threads.size = B * volume L.block)
     (h : PhaseRun L c t (List.range B) g.mem Es m')
     (hg : ∀ n < g.threads.size, g.threads[n]? = some (.run (t n))) :
-    ∃ z, (∃ i, Path (Grid.Step L c) i g z) ∧ GPUProof.Done sig (z, L, c) ∧ z.mem = m' ∧
+    ∃ z, (∃ i, Path (Grid.Step L c) i g z) ∧ MojoProof.Core.Done sig (z, L, c) ∧ z.mem = m' ∧
       z.mem.trace = Es.reverse.flatten ++ g.mem.trace
 
 theorem PhaseRun.start_sound (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c))
@@ -346,12 +346,12 @@ theorem PhaseRun.start_sound (h : Grid.start prog fn L args m ch oracle = .ok (g
 def EndChecks (L : Launch) (obs : Mem → Option β) (R : β → Prop) (m' : Mem) : Prop :=
   ((∀ a, Sem.Event.access a ∈ m'.trace → a.who.thread < volume L.grid * volume L.block ∧
       a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
-    GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
-  GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧ ∃ y, obs m' = some y ∧ R y
+    MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
+  MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧ ∃ y, obs m' = some y ∧ R y
 ```
 
 `EndChecks` is `CanonRun.start_sound`'s four premises past the run (`hr`, `hk`, `hy`, `hR`) in
-one: `racy` under `GPUProof.racy_iff`'s premises, which `Grid.start_done_sound` supplies, `kept`,
+one: `racy` under `MojoProof.Core.racy_iff`'s premises, which `Grid.start_done_sound` supplies, `kept`,
 and the observation; `CanonRun.start_sound` passes `⟨hr, hk, y, hy, hR⟩`. `PhaseRun.start_done`
 is the done grid alone.
 

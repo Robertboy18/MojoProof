@@ -24,7 +24,7 @@ The cards are generated, not written by hand. The inputs are:
   roadmap/llvm-ir/programs.tsv, the table scripts/L3Programs.lean writes from the built
   environment (`roadmap_status.programs`): for each L2 theorem the kernel cards name and each
   theorem of MojoProof/ and MojoProofTest/ that concludes `Kernel.Sound` (MojoProof's, or
-  GPUProof's at a MojoProof program) of a program bound to a corpus file, the programs of the
+  the core's at a MojoProof program) of a program bound to a corpus file, the programs of the
   `Kernel.Sound` applications of its conclusion (after its binders; not of a premise, not under a
   negation), each bound to a corpus file by its term: it unfolds to the program constant
   `mojo_import` added for that file, which passed the import's checks. This script reads the

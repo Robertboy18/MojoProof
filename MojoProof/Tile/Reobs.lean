@@ -6,7 +6,7 @@ import MojoProof.Sym.SigKernel
 `MojoProof.Sem.Kernel.reobs`: for every program, kernel, launch, arguments, memory every pointer
 byte of whose blocks names a number below `next` or with a block, admission, observations `obs`
 and `obs'` that read only the blocks and relations `R` and `R'`, a kernel sound at `sig`
-(`GPUProof.Kernel.Sound`) for `obs` and `R` is sound at `sig` for `obs'` and `R'` when every
+(`MojoProof.Core.Kernel.Sound`) for `obs` and `R` is sound at `sig` for `obs'` and `R'` when every
 memory whose observation by `obs` meets `R` has an observation by `obs'` that meets `R'`. The
 premise gives, at each admitted choice, a done grid that is not bad and whose `obs` meets `R`; one
 such run is enough at `sig` (`kernel_sound_sig`), so `obs'`'s determinacy comes from the semantics
@@ -31,9 +31,9 @@ theorem Kernel.reobs {prog : Program} {fn : Func} {L : Launch} {args : List Val}
     {obs : Mem → Option β} {obs' : Mem → Option γ} {R : β → Prop} {R' : γ → Prop}
     (hO : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
     (hO' : ∀ m m' : Mem, m.blocks = m'.blocks → obs' m = obs' m')
-    (h : GPUProof.Kernel.Sound sig (prog, fn) L args m adm (fun b => obs { blocks := b }) R)
+    (h : MojoProof.Core.Kernel.Sound sig (prog, fn) L args m adm (fun b => obs { blocks := b }) R)
     (hf : ∀ m y, obs m = some y → R y → ∃ y', obs' m = some y' ∧ R' y') :
-    GPUProof.Kernel.Sound sig (prog, fn) L args m adm (fun b => obs' { blocks := b }) R' := by
+    MojoProof.Core.Kernel.Sound sig (prog, fn) L args m adm (fun b => obs' { blocks := b }) R' := by
   have h' := Kernel.Sound.of_sig hO h
   refine kernel_sound_sig hm hO' (fun ω hω => ?_) fun ω g₀ c hω hs => ?_
   · obtain ⟨g, c, hs, -⟩ := h' ω.1 ω.2 hω

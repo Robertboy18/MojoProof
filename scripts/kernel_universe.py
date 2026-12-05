@@ -496,7 +496,7 @@ def area(path: str) -> str:
 
 
 THEOREM = re.compile(r'^\s*(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable|nonrec)\s+)*(?:theorem|lemma)\s+(?!\$)')
-LIBRARY = ['GPUProof', 'MojoProof']
+LIBRARY = ['MojoProof', 'GPUProof']   # GPUProof/: the library's core until 72aade2a moved it to MojoProof/Core
 TESTS = ['MojoProofTest']
 
 
@@ -656,9 +656,9 @@ def history() -> int:
             h, d = line.split()
             days[d] = h   # the last commit of the day
     rows = ['# Theorems at the last commit of each day (scripts/kernel_universe.py history): the `theorem` and `lemma`',
-            '# declarations in the source of GPUProof/ and MojoProof/ (the library) and of MojoProofTest/ (kernels and test',
-            '# programs), outside comments, strings and quoted templates (`count_theorems`); the theorems commands generate',
-            '# are not counted.',
+            '# declarations in the source of MojoProof/ (the library, with GPUProof/ before 2026-12-05) and of',
+            '# MojoProofTest/ (kernels and test programs), outside comments, strings and quoted templates',
+            '# (`count_theorems`); the theorems commands generate are not counted.',
             'date\tlibrary\ttests']
     cache: dict[str, int] = {}
     for d, h in sorted(days.items()):

@@ -1,6 +1,6 @@
 # The repository
 
-- `GPUProof/`: the core, definitions for every machine with no front end, importing only Mathlib
+- `MojoProof/Core/`: the core, definitions for every machine with no front end, importing only Mathlib
   and FloatLib: the one-run theorem (`OneRun.lean`), the signature (`Sig.lean`), races and
   happens-before (`Race.lean`), runs and `Clean` (`Run.lean`), and confluence along a surjection
   (`Transfer.lean`).

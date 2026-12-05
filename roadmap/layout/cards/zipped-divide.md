@@ -4,9 +4,9 @@ title: `zipped_divide` splits a layout into tile and number-of-tiles modes
 kind: construct
 ref: modular/modular@bbc13a71:max/kernels/src/layout/layout.mojo:1414
 quote: "component has shape = original_shape / tile with scaled strides."
-lean: GPUProof.Layout.Lay.zippedDivide, GPUProof.Layout.Lay.zippedDivide_call, GPUProof.Layout.Lay.zippedDivide_size
+lean: MojoProof.Core.Layout.Lay.zippedDivide, MojoProof.Core.Layout.Lay.zippedDivide_call, MojoProof.Core.Layout.Lay.zippedDivide_size
 corpus: none
-tests: MojoProofTest.GPUProof.LayoutLaws, MojoProofTest.LayoutConformance
+tests: MojoProofTest.Core.LayoutLaws, MojoProofTest.LayoutConformance
 upstream:
 depends: crd2idx
 level: L1

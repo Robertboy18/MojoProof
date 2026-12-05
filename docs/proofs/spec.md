@@ -1,10 +1,10 @@
 # The spec layer: specifications are mathematics
 
-Lean: GPUProof/Spec/Basic.lean (steps 1 to 8 below), GPUProof/Spec/Linear.lean (steps 9 to 11),
-GPUProof/Spec/Import.lean with MojoProof/Import/TorchLean.lean (step 12, in `import.md`) and
-GPUProof/Spec/Comp.lean (step 13), with the equality up to NaN payloads in GPUProof/NaN.lean,
-tested in MojoProofTest/GPUProof/Spec.lean, MojoProofTest/ImportTorchLean.lean and
-MojoProofTest/GPUProof/SpecComp.lean. Still plan: the tests marked "plan" below; the kernels that
+Lean: MojoProof/Core/Spec/Basic.lean (steps 1 to 8 below), MojoProof/Core/Spec/Linear.lean (steps 9 to 11),
+MojoProof/Core/Spec/Import.lean with MojoProof/Import/TorchLean.lean (step 12, in `import.md`) and
+MojoProof/Core/Spec/Comp.lean (step 13), with the equality up to NaN payloads in MojoProof/Core/NaN.lean,
+tested in MojoProofTest/Core/Spec.lean, MojoProofTest/ImportTorchLean.lean and
+MojoProofTest/Core/SpecComp.lean. Still plan: the tests marked "plan" below; the kernels that
 meet `Spec.matVec matVecGrade` are in MojoProof/Tile/MatVec.lean (step 9).
 This document fixes the definitions of the core's spec layer, the order in which they enter Lean,
 the first instance of each, and which FloatLib, TorchLean and Mathlib definitions each one reuses.
@@ -14,18 +14,18 @@ encodings, formats and grades, so the first unit that builds with an instance is
 
 **Scope.** Every definition below is stated for every size type `Sz` and every spec `Sp : Spec Sz`;
 nothing fixes a machine, a format or a size. The instances are about one spec at a time
-(`GPUProof.Spec.matVec`, `GPUProof.Spec.vecMat`, `GPUProof.Spec.sumReal`,
-`GPUProof.Spec.sumInt`), at every size and grade, and one encoding family (FloatLib's binary
+(`MojoProof.Core.Spec.matVec`, `MojoProof.Core.Spec.vecMat`, `MojoProof.Core.Spec.sumReal`,
+`MojoProof.Core.Spec.sumInt`), at every size and grade, and one encoding family (FloatLib's binary
 interchange formats, entry by entry). The composition (step 13) is stated for every two specs,
 wiring, behaviors and encodings of its parts; its instances are test wirings of two specs each.
 The importer is about two TorchLean operations (`Tensor.contract … .matVec` and
 `Tensor.contract … .vecMat`), at every shape.
 
-**Where it lives.** The spec layer is core: modules `GPUProof.Spec.*`, importing only `Mathlib.*`,
-`FloatLib.*` and `GPUProof.*`, as `MojoProofTest/GPUProof/Imports.lean` requires of every core
-module. The TorchLean importer imports TorchLean, so it cannot be a module of `lean_lib GPUProof`:
+**Where it lives.** The spec layer is core: modules `MojoProof.Core.Spec.*`, importing only `Mathlib.*`,
+`FloatLib.*` and `MojoProof.Core.*`, as `MojoProofTest/Core/Imports.lean` requires of every core
+module. The TorchLean importer imports TorchLean, so it cannot be a module of the core:
 that test refuses any `TorchLean.*` module in the core's import closure. The importer's structure
-`GPUProof.Importer` names no front end and is core (`GPUProof.Spec.Import`); its TorchLean
+`MojoProof.Core.Importer` names no front end and is core (`MojoProof.Core.Spec.Import`); its TorchLean
 instance is in `lean_lib MojoProof` (`MojoProof.Import.TorchLean`, departure 9).
 
 ## What is reused
@@ -41,7 +41,7 @@ instance is in `lean_lib MojoProof` (`MojoProof.Import.TorchLean`, departure 9).
   `MojoProof.Sem.Est` become instances of it, not copies.
 * `ScalarEnc.ieee`: FloatLib's `Model.toReal?` as its decoder (`none` at a NaN and an infinity)
   and `Model.isNaN` as its NaN words, with FloatLib's `Model.toDyadic?_eq_none_of_isNaN` for the
-  law that a NaN decodes to `none`. Its `nanEq` is `GPUProof.UpToNaN Model.isNaN`, and so is
+  law that a NaN decodes to `none`. Its `nanEq` is `MojoProof.Core.UpToNaN Model.isNaN`, and so is
   MojoProof's `MojoProof.Sem.NaNEq` (MojoProof/Sem/FloatRel.lean), by definition.
 * `Spec.matVec` and `Spec.vecMat`: Mathlib's `Matrix.mulVec`, `Matrix.vecMul` and `Matrix.of`.
 * `Spec.sumReal` and `Spec.sumInt`: Mathlib's `Finset.sum` over `Finset.univ`.
@@ -58,15 +58,15 @@ FloatLib also has generic format classes (`EncodedFormat` with `Code` and `Scala
 FloatLib releases its format sum `NumFormat` through its intake, `ScalarEnc.ofSystem` reads any
 `NumericalSystem` whose scalars are reals, and the phase 0 `NumFormat` below is replaced by
 FloatLib's in one change. Nothing of FloatLib is copied: FloatLib v4.1.0 has no `safeMax`, no
-grade, no NaN equivalence on `Model` (`GPUProof.UpToNaN` is new) and no format sum, so those are
+grade, no NaN equivalence on `Model` (`MojoProof.Core.UpToNaN` is new) and no format sum, so those are
 new here.
 
 ## The definitions, in the order they enter Lean
 
-Each step builds with its instance before the next starts. Module `GPUProof.Spec.Basic` holds
-steps 1 to 8 (with `UpToNaN` of step 6 in `GPUProof.NaN`, which imports nothing),
-`GPUProof.Spec.Linear` steps 9 to 11, and `GPUProof.Spec.Import` with `MojoProof.Import.TorchLean`
-step 12. All names below are in the namespace `GPUProof`, apart from step 12's instance.
+Each step builds with its instance before the next starts. Module `MojoProof.Core.Spec.Basic` holds
+steps 1 to 8 (with `UpToNaN` of step 6 in `MojoProof.Core.NaN`, which imports nothing),
+`MojoProof.Core.Spec.Linear` steps 9 to 11, and `MojoProof.Core.Spec.Import` with `MojoProof.Import.TorchLean`
+step 12. All names below are in the namespace `MojoProof.Core`, apart from step 12's instance.
 
 1. **`DType`** (`real | int | bool`), **`DType.Val`** (`ℝ`, `ℤ`, `Bool`) and **`Ents ι d`**
    `:= (i : ι) → (d i).Val`. Instance: the entries of `Spec.matVec` at `(m, n)`, all `real`.
@@ -91,7 +91,7 @@ step 12. All names below are in the namespace `GPUProof`, apart from step 12's i
 6. **`ScalarEnc d`**, one entry's storage: `Word`, `decode : Word → Option d.Val`,
    `isNaN : Word → Bool` (its NaN words), `fmt : NumFormat`, and the law `decode_isNaN` (a NaN
    decodes to `none`). Its equality up to NaN payloads is defined, not a field:
-   **`ScalarEnc.nanEq e`** `:= UpToNaN e.isNaN`, where **`UpToNaN nan x y`** (GPUProof/NaN.lean)
+   **`ScalarEnc.nanEq e`** `:= UpToNaN e.isNaN`, where **`UpToNaN nan x y`** (MojoProof/Core/NaN.lean)
    is `x = y ∨ (nan x = true ∧ nan y = true)`, an equivalence (`UpToNaN.equivalence`), and
    related words decode alike (`ScalarEnc.decode_eq`). **`Encoding ι d`**, one side of a spec at
    one size: its word positions `Pos`, the words `Word p` at each position,
@@ -139,11 +139,11 @@ step 12. All names below are in the namespace `GPUProof`, apart from step 12's i
    `copy_meets_binary32`, `copy_meets_bfloat16`). The words at a position of
    `Encoding.ofScalars e` and at an input or output position of `Encodings.uniform Sp u σ` have
    decidable equality whenever the scalar words do, for every index type, spec, size and storage
-   (GPUProof/Spec/DecEq.lean: `Encoding.decEqOfScalars`, `Encodings.decEqUniformInp`,
+   (MojoProof/Core/Spec/DecEq.lean: `Encoding.decEqOfScalars`, `Encodings.decEqUniformInp`,
    `Encodings.decEqUniformOut`, and instances for the words of `ScalarEnc.ieee`, `ScalarEnc.int`,
    `ScalarEnc.bool` and `ScalarEnc.std`), so `decide` decides an equation between two such words.
    Instance search compares a word at a position with, say, a `BitVec 32` at implicit
-   transparency, so the encodings above and the specs of GPUProof/Spec/Linear.lean are
+   transparency, so the encodings above and the specs of MojoProof/Core/Spec/Linear.lean are
    `[implicit_reducible]`. The positions of `Encoding.ofScalars e` are finite at every finite
    index type, the input positions of `Encodings.uniform Sp u σ` at every spec (its inputs are
    finite), and its output positions wherever the spec's outputs are
@@ -153,9 +153,9 @@ step 12. All names below are in the namespace `GPUProof`, apart from step 12's i
    wherever its output type does, for every grade and size (`Spec.ofReal.fintypeOut`). Instance
    search does not unfold a `def` such as `Spec.matVec` to `Spec.ofReal` (its index of
    instances unfolds only reducible definitions), so each spec past `Spec.ofReal` in
-   GPUProof/Spec/Linear.lean has its own instance (`Spec.matVec.fintypeOut`,
+   MojoProof/Core/Spec/Linear.lean has its own instance (`Spec.matVec.fintypeOut`,
    `Spec.vecMat.fintypeOut`, `Spec.sumReal.fintypeOut`, `Spec.sumInt.fintypeOut`); a composite
-   has it wherever its second spec does (`Wiring.spec.fintypeOut`, GPUProof/Spec/Comp.lean). An
+   has it wherever its second spec does (`Wiring.spec.fintypeOut`, MojoProof/Core/Spec/Comp.lean). An
    earlier probe of the instance at `Spec.ofReal` failed only because its monotonicity proof, a
    `fun … => le_rfl`, had an unfolded type that the instance's premise did not meet. Tests:
    `prefixSums_outPos_card`, the output positions of an `abbrev` of `Spec.ofReal` (the prefix
@@ -165,7 +165,7 @@ step 12. All names below are in the namespace `GPUProof`, apart from step 12's i
    outputs and for the whole input words at size 3; `sumInt_outWords`, for the whole output words
    at size 2; `outPos_card`, the output positions of `Spec.matVec` and `Spec.vecMat` at `(2, 3)`
    and of `Spec.sumReal` at `4`, for every grade and storage; and `copySum_outWords`
-   (MojoProofTest/GPUProof/SpecComp.lean), the whole output words of a composite into
+   (MojoProofTest/Core/SpecComp.lean), the whole output words of a composite into
    `Spec.sumInt` at size 2.
 9. **`Spec.matVec g mono`**, at sizes `(m, n) : ℕ × ℕ`: inputs `(Fin m × Fin n) ⊕ Fin n`,
    outputs `Fin m`, every entry `real`, `Dom` everything (only `+` and `·`, so no junk value of
@@ -174,7 +174,7 @@ step 12. All names below are in the namespace `GPUProof`, apart from step 12's i
    **`Spec.ofReal In Out f g mono`** is the spec of a real function `f`, every entry `real`, meant
    everywhere, with rule `graded g`, for grade functions `g : RealGrades In Out`. The test
    `matVec_f`: the function is `∑ k : Fin n, A i k * x k`, by `rfl`.
-   **`laneGrade fmt W d L n a x ga gx`** (GPUProof/Spec/Linear.lean), the grade of a dot product
+   **`laneGrade fmt W d L n a x ga gx`** (MojoProof/Core/Spec/Linear.lean), the grade of a dot product
    of length `n` rounded to `fmt`, split over `W` lanes of at most `L` terms each whose sums are
    added along a tree of depth `d`: error `((1 + u) ^ (L + d) − 1) S + W (1 + u) ^ d (2 + u) η
    ((1 + u) ^ L − 1) / u + P`, with `S = Σₖ (|aₖ| + eₐₖ)(|xₖ| + eₓₖ)` and the propagated error
@@ -205,7 +205,7 @@ step 12. All names below are in the namespace `GPUProof`, apart from step 12's i
    the contracted loop `MojoProof.Sem.dotLoop` from `+0` is `Approx` at `dotGrade` of the exact
    dot product, for every IEEE format, length, input grade, `contract` flag and oracle, when each
    input word is `Approx` at its grade of its exact entry (finite and within the grade's error when
-   the grade's magnitude bound is at most the largest finite value, `GPUProof.Approx.model`);
+   the grade's magnitude bound is at most the largest finite value, `MojoProof.Core.Approx.model`);
    `MojoProof.Sem.dotGrade_ieee`
    shows that `dotGrade`'s error is the loop's own bound `MojoProof.Sem.dotLoopBound` at the
    first sum (with `γₙ`, since the loop's first addition, to `+0`, is exact) plus the second sum
@@ -304,7 +304,7 @@ step 12. All names below are in the namespace `GPUProof`, apart from step 12's i
      lane `l`, and input words, lane 0's word after the `k` rounds of
      `deliver (Model.add x y) (ob i r l)` from the lanes' loops meets the rule: it is
      `groupDot k`'s word or both are NaNs (`MojoProof.Sem.bflyDeliver_nanEq`), so the two decode
-     alike (`GPUProof.ScalarEnc.decode_eq`). Its statement:
+     alike (`MojoProof.Core.ScalarEnc.decode_eq`). Its statement:
 
      ```lean
      theorem MojoProof.Tile.bflyDeliver_holds (hfmt : fmt.isIEEE = true) (bits k : Nat)
@@ -384,7 +384,7 @@ step 12. All names below are in the namespace `GPUProof`, apart from step 12's i
    `Spec.vecMat` is stated for words (MojoProof/Tile/MatVec.lean), at the uniform encoding
    `MojoProof.Tile.vecMatEnc fmt bits` (inputs the vector, then the matrix):
    * `MojoProof.Tile.vecMat_holds_of`, `holds_of` at the vector and column `j`: for every
-     format, width, `W`, `d`, `L` and size, output words that are `GPUProof.Approx` at
+     format, width, `W`, `d`, `L` and size, output words that are `MojoProof.Core.Approx` at
      `laneGrade` of every exact vector and column at which the input words are `Approx` meet
      the rule of `Spec.vecMat (vecMatLaneGrade W d L)`;
    * `MojoProof.Tile.groupDot_cols_holds`: for every IEEE format, width, `k`, flag, size,
@@ -422,8 +422,8 @@ step 12. All names below are in the namespace `GPUProof`, apart from step 12's i
     `sumReal_f`). Instance: `Spec.sumInt` at `int 32` entries, where the `exact` rule's
     representability premise is what excludes a wrapped sum (below), checked at two inputs whose
     sum is `2³¹` (test `sumInt_wraps`).
-12. **The TorchLean importer for `matVec` and `vecMat`** (`GPUProof.Spec.Import`,
-    `MojoProof.Import.TorchLean`, in `import.md`): `GPUProof.Importer` with the design's fields
+12. **The TorchLean importer for `matVec` and `vecMat`** (`MojoProof.Core.Spec.Import`,
+    `MojoProof.Import.TorchLean`, in `import.md`): `MojoProof.Core.Importer` with the design's fields
     `Src`, `Sz`, `SIn`, `SOut`, `denote`, `translate`, `readIn`, `readOut` and `eq`, and its first
     instance `MojoProof.Import.torchLean g mono gv monov`:
     * `Src` has TorchLean's contractions `.matVec` and `.vecMat`, `Sz` the sizes `(m, n)`;
@@ -457,7 +457,7 @@ step 12. All names below are in the namespace `GPUProof`, apart from step 12's i
     and `cell_spec`, the exact sum over `matVecPairs` as `Spec.matVec`'s function at the words'
     real values in every format.
 
-13. **Composition** (`GPUProof.Spec.Comp`, importing `GPUProof.Spec.Basic` and Mathlib only), for
+13. **Composition** (`MojoProof.Core.Spec.Comp`, importing `MojoProof.Core.Spec.Basic` and Mathlib only), for
     every two specs `S₁`, `S₂` over one size type:
     * **`Wiring S₁ S₂`**: at every size `σ`, extra inputs `Extra σ` with their types `dEx σ`, a
       bijection `wire σ : S₂.In σ ≃ S₁.Out σ ⊕ Extra σ`, and the law `types` that each input of
@@ -564,7 +564,7 @@ step 12. All names below are in the namespace `GPUProof`, apart from step 12's i
       then `W'` meets the composite's `exact` rule. `Wiring.holds_comp_exact` is its case with
       `hV` from `S₁`'s `exact` rule and the representability premise; the two pairs below with a
       `bitwise` rule and an `exact` one are the others.
-    * **A graded rule then an `exact` one, through a modulus** (GPUProof/Spec/CompGraded.lean).
+    * **A graded rule then an `exact` one, through a modulus** (MojoProof/Core/Spec/CompGraded.lean).
       `S₁`'s graded outputs give `S₂` inputs `Y` within grades of the exact intermediate
       `Wiring.mid σ Z`, where `S₂`'s `exact` rule claims `S₂.f σ Y` and the composite's claim is
       about `S₂.f σ (Wiring.mid σ Z)`. The derivation is stated once, for `S₂` alone, and the
@@ -601,7 +601,7 @@ step 12. All names below are in the namespace `GPUProof`, apart from step 12's i
         refutes it, so the composite is not claimed there (its grade has no such condition). The
         proof is `Meets.comp`'s step (`Wiring.holds_comp`) at the wiring with the derived rule,
         with `Spec.Modulus.holds` at the one encoding of `S₂` it reads.
-      * The test (MojoProofTest/GPUProof/SpecCompGraded.lean): `Spec.matVec` at `matVecGrade`
+      * The test (MojoProofTest/Core/SpecCompGraded.lean): `Spec.matVec` at `matVecGrade`
         wired into the sum of `m` reals with the `exact` rule (`sumEx`), its modulus the sum of
         the input grades' errors (`sumMod`, from `|∑ Y - ∑ A| ≤ ∑ |Y i - A i|`), with 8-bit
         fixed-point words for the product and `8 + m`-bit words for the sum. Every premise but
@@ -671,15 +671,15 @@ step 12. All names below are in the namespace `GPUProof`, apart from step 12's i
         `squash 1 = 0` up to NaN payloads (`nanIdSq_refused`, `nanIdSq_noresp`). `DecodesAs`
         asks this of no word function.
 
-    Instances (MojoProofTest/GPUProof/SpecComp.lean): two copies at binary32 with no extra input
+    Instances (MojoProofTest/Core/SpecComp.lean): two copies at binary32 with no extra input
     (`chain_meets`), and the design's `D = A·x + e`, `Spec.matVec matVecGrade` wired into an
     entrywise sum with `e` as the extra input (`dax_meets`, `dax_f`, `dax_dom`, `dax_grade`). For
     `MeetsAt.comp_exact`: `n` 32-bit integers copied (`copyInt`, rule `exact`) into
-    `GPUProof.Spec.sumInt`, where the intermediate is the input words themselves, so `Wiring.MidRep`
+    `MojoProof.Core.Spec.sumInt`, where the intermediate is the input words themselves, so `Wiring.MidRep`
     holds at every size and storage of the integers (`copySum_rep`, `copySum_meets`), with the sums
     `6` of the words `1, 2, 3` at size 3 and `-7` of seven words `-1` at size 7 (the two examples of
     `copySum_meets` after it, each an output of the composition, by `FloatRule.Holds.exact_of` and
-    `Wiring.mem_behav`, and every output's value); and the mutant `GPUProof.Spec.sumInt` into a
+    `Wiring.mem_behav`, and every output's value); and the mutant `MojoProof.Core.Spec.sumInt` into a
     negation (`negInt`, rule `exact`) at size 2 and inputs `2 ^ 30`, where the sum `2 ^ 31` has no
     32-bit word while its negation `-2 ^ 31` has one: the behaviors that allow every output their
     rule allows (`ruleK`) meet both parts, and their composition does not meet the composite
@@ -697,13 +697,13 @@ step 12. All names below are in the namespace `GPUProof`, apart from step 12's i
     `copyNegG_meetsAll`); at exact input grades the composite's grade is `⟨0, 0⟩`
     (`copyNegG_grade`), and with 32-bit integers at size 3 the words `1, 2, 3` give the output words
     `-1, -2, -3`, and every output decodes to `-1, -2, -3` (the example after `copyNegG_grade`). The
-    mutant: `GPUProof.Spec.sumInt` into the graded negation (`sumNegG`) at size 2 and inputs `2 ^
+    mutant: `MojoProof.Core.Spec.sumInt` into the graded negation (`sumNegG`) at size 2 and inputs `2 ^
     30`, where `ruleK`'s composition does not meet the composite at its encodings or at every
     encoding (`sumNegG_refused`, `sumNegG_refusedAll`, through `sumInt_none`, `negG_zero` and
     `sumNegG_fails`), so `Wiring.FstRep` fails there (`sumNegG_norep`) and is needed. For the pairs
     with a `bitwise` rule, at every size and storage of the integers: `n` integers copied by
     `copyBit u` (`bitwise` at `copyInt`'s uniform encodings, the identity word function) into
-    `GPUProof.Spec.sumInt` (`bitSum_meets`) and `copyInt` into `copyW u` (`bitwise` at the wired
+    `MojoProof.Core.Spec.sumInt` (`bitSum_meets`) and `copyInt` into `copyW u` (`bitwise` at the wired
     encodings `wiredEncs u`, the word function that reads the wired position), with `Wiring.MidRep`
     by the input words themselves (`copyCp_rep`, `copyCp_meets`), and `copyBit u` into `copyW u`
     (`bitCp_meets`, `copyW u`'s word function keeping NaN payloads' equality since it reads one
@@ -729,7 +729,7 @@ format.
 
 ## Tests, one per definition and one per premise
 
-The tests are in the namespace `MojoProofTest.GPUProof.Spec`.
+The tests are in the namespace `MojoProofTest.Core.Spec`.
 
 * `nan_approx`, in every binary interchange format with IEEE encoding, through `Approx.model`:
   with a grade of magnitude `0` the canonical NaN meets `Approx` at no real, and with a magnitude
@@ -772,7 +772,7 @@ The tests are in the namespace `MojoProofTest.GPUProof.Spec`.
   has no `eq` at either operation; `translate_vecMat`: `translate` proposes `Spec.vecMat` at
   `.vecMat`; `cell_spec`: `eq` read through `readOut_map` and `readIn_map` (`import.md`).
 
-The composition's tests are in the namespace `MojoProofTest.GPUProof.SpecComp`, on copy specs
+The composition's tests are in the namespace `MojoProofTest.Core.SpecComp`, on copy specs
 with a graded rule (`copyG I g`) and the behaviors that output words decoding as the input words
 do (`sameK`).
 
@@ -808,7 +808,7 @@ do (`sameK`).
    some output word, the integer counterpart of `Approx`'s `safeMax` premise.
 5. **`Spec.matVec` takes its grade.** Kernels with one mathematics have different proved bounds:
    gemv's `MojoProof.Sem.warpDot_matVec` has the error of
-   `GPUProof.laneGrade (.ieee fmt) 32 5 ⌈n / 32⌉ n` at the grades `⟨0, 0⟩`, a sequential loop
+   `MojoProof.Core.laneGrade (.ieee fmt) 32 5 ⌈n / 32⌉ n` at the grades `⟨0, 0⟩`, a sequential loop
    has `γₙ T`, and at `n = 1` the first is above the second. A spec with one fixed grade either
    refuses gemv or is weaker than its proof. `Spec.matVec g mono` shares `Dom` and `f` for every `g`
    (test `matVec_f`), and a kernel's headline names its grade.
@@ -817,9 +817,9 @@ do (`sameK`).
 7. **`NumFormat` has a phase 0 form in the core.** FloatLib's format sum is an intake item and not
    released; the core's three cases are replaced by it in one change.
 8. **The NaN equivalence is defined once, in a core module that imports nothing.**
-   `GPUProof.UpToNaN nan` (GPUProof/NaN.lean) is equality up to the NaN words `nan`, for every word
-   type, with its equivalence proved once (`GPUProof.UpToNaN.equivalence`). The encodings'
-   `GPUProof.ScalarEnc.nanEq` and `GPUProof.Encoding.nanEq` are `UpToNaN` at their NaN words, and
+   `MojoProof.Core.UpToNaN nan` (MojoProof/Core/NaN.lean) is equality up to the NaN words `nan`, for every word
+   type, with its equivalence proved once (`MojoProof.Core.UpToNaN.equivalence`). The encodings'
+   `MojoProof.Core.ScalarEnc.nanEq` and `MojoProof.Core.Encoding.nanEq` are `UpToNaN` at their NaN words, and
    MojoProof's `MojoProof.Sem.NaNEq` is `UpToNaN Model.isNaN` at FloatLib's words, and its
    `MojoProof.Sem.FinEq` is `UpToNaN` at the words that are not finite, each with its name, type
    and every lemma's statement unchanged; so `ScalarEnc.ieee`'s relation and MojoProof's are one
@@ -827,8 +827,8 @@ do (`sameK`).
    its own, so that a change to the spec layer does not rebuild MojoProof. FloatLib's intake (with
    `Model.add_comm_nanEq`) is its later home.
 9. **The importer's structure is core and its TorchLean instance is in `MojoProof`.**
-   `MojoProofTest/GPUProof/Imports.lean` refuses TorchLean in the core's closure.
-   `GPUProof.Importer` imports only `GPUProof.Spec.Basic`, so it is core; the instance
+   `MojoProofTest/Core/Imports.lean` refuses TorchLean in the core's closure.
+   `MojoProof.Core.Importer` imports only `MojoProof.Core.Spec.Basic`, so it is core; the instance
    `MojoProof.Import.torchLean` is in `lean_lib MojoProof`, which already imports TorchLean, so
    the planned library `GPUProofImport` and its imports test are not needed (`import.md`,
    departure 1).
@@ -857,14 +857,14 @@ do (`sameK`).
     words decode alike, and it relates `+0` and `-0`, so the bitwise identity would accept `-0`
     (`0x80000000`) for `+0` (`0x00000000`), a word with another sign that is no NaN. So no
     encoding carries a relation. A scalar encoding names its NaN words, with the law that a NaN
-    decodes to `none` (`GPUProof.ScalarEnc.decode_isNaN`). An encoding of a whole side names its
+    decodes to `none` (`MojoProof.Core.ScalarEnc.decode_isNaN`). An encoding of a whole side names its
     word positions, since its words need not be one word per entry (block scales share bits), and
     the NaN words at each position, with two laws that tie them to the decoder: words equal up to
-    NaN payloads at every position decode alike (`GPUProof.Encoding.decode_eq`), and a NaN at a
+    NaN payloads at every position decode alike (`MojoProof.Core.Encoding.decode_eq`), and a NaN at a
     position leaves some entry with no value, whatever the other positions hold
-    (`GPUProof.Encoding.decode_isNaN`). The relation is defined once, `GPUProof.UpToNaN` at each
-    position (`GPUProof.ScalarEnc.nanEq`, `GPUProof.Encoding.nanEq`), and its equivalence is a
-    theorem (`GPUProof.UpToNaN.equivalence`, `GPUProof.Encoding.nanEq_equiv`). Both laws, and not
+    (`MojoProof.Core.Encoding.decode_isNaN`). The relation is defined once, `MojoProof.Core.UpToNaN` at each
+    position (`MojoProof.Core.ScalarEnc.nanEq`, `MojoProof.Core.Encoding.nanEq`), and its equivalence is a
+    theorem (`MojoProof.Core.UpToNaN.equivalence`, `MojoProof.Core.Encoding.nanEq_equiv`). Both laws, and not
     the second alone, because the decoder reads all positions at once: with the second alone, a
     decoder could read another entry's value from a NaN's payload, which a `bitwise` rule lets
     change.
@@ -873,17 +873,17 @@ do (`sameK`).
     decode to `0`, so by the second law neither is a NaN, and `UpToNaN` relates them only if they
     are equal (test `zero_sign`). In general, at inputs that decode into the domain every output
     of the word function has a value, so none of its words is a NaN and the rule asks for those
-    words themselves (`GPUProof.FloatRule.Holds.bitwise_eq`): payloads are free only where an
+    words themselves (`MojoProof.Core.FloatRule.Holds.bitwise_eq`): payloads are free only where an
     output of the word function has no value. The Boolean encoding cannot be built either: NaN
     words that relate every two words relate a word decoding to `true` and one decoding to
     `false`, which `decode_eq` refuses (test `bool_total_refused`); and at
-    `GPUProof.ScalarEnc.bool`, which has no NaN, the bitwise identity refuses `false` from `true`
+    `MojoProof.Core.ScalarEnc.bool`, which has no NaN, the bitwise identity refuses `false` from `true`
     (test `boolId_refuses`). With the laws the outputs of a bitwise rule decode as its word
-    function's (`GPUProof.FloatRule.Holds.bitwise`).
+    function's (`MojoProof.Core.FloatRule.Holds.bitwise`).
 
     What the laws do not exclude. An encoding may call NaN any word that leaves an entry with no
     value: an infinity, or a word out of range. A bitwise rule then accepts any such word in place
-    of another, `+∞` for a NaN or `-∞` for `+∞`; `GPUProof.ScalarEnc.ieee` takes FloatLib's
+    of another, `+∞` for a NaN or `-∞` for `+∞`; `MojoProof.Core.ScalarEnc.ieee` takes FloatLib's
     `Model.isNaN`, so not at FloatLib's formats. The second law asks for some entry with no value,
     not for the entry that the word stores: an encoding with an entry that never has a value
     (padding stored as an entry, say) may call NaN any words that its decoder reads alike, `+0`
@@ -928,6 +928,6 @@ every encoding with the intermediate's encoding as data of the behavior (step 13
 `MeetsAt.comp_bitwise` the pairs with a `bitwise` rule, at encodings built from parts only.
 `MeetsAt.comp_graded_exact` composes a graded rule then an `exact` one at encodings built from
 parts, given a modulus of continuity of the second spec's function (`Spec.Modulus`,
-GPUProof/Spec/CompGraded.lean, step 13), and `Meets.comp_graded_exact` at every composite
+MojoProof/Core/Spec/CompGraded.lean, step 13), and `Meets.comp_graded_exact` at every composite
 encoding at which there is one.
 `MixedRadix` follows the spec layer.

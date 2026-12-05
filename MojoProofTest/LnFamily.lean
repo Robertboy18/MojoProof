@@ -50,7 +50,7 @@ launch.
 open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProofTest.SymSeg
 open MojoProofTest.LnRound MojoProofTest.LnRun
 open FloatLib.Floats.Formats.BinaryInterchange
-open MojoProofTest.GPUProof.ViewStride (lnStores)
+open MojoProofTest.Core.ViewStride (lnStores)
 
 namespace MojoProofTest.LnFamily
 

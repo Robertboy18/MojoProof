@@ -1,6 +1,6 @@
 # Spec importers: TorchLean's matrix-vector and vector-matrix products
 
-Lean: `GPUProof/Spec/Import.lean` (the structure `GPUProof.Importer`, core) and
+Lean: `MojoProof/Core/Spec/Import.lean` (the structure `MojoProof.Core.Importer`, core) and
 `MojoProof/Import/TorchLean.lean` (its TorchLean instance `MojoProof.Import.torchLean`, the
 equalities `MojoProof.Import.matVec_eq` and `MojoProof.Import.vecMat_eq`, and the agreement of
 its reading with `MojoProof.Sem.matVecPairs`'), whose operations, readings and importer one
@@ -9,13 +9,13 @@ tactic `MojoProof.Import.import_fact`). Tests: `MojoProofTest/ImportTorchLean.le
 command, `MojoProofTest/ImportSpec.lean` and `MojoProofTest/ImportDom.lean` (with its bridges in
 `MojoProofTest/ImportFacts.lean`). This is step 12 of `spec.md`.
 
-**Scope.** `GPUProof.Importer` is stated for every front end: every type of operations, sizes per
+**Scope.** `MojoProof.Core.Importer` is stated for every front end: every type of operations, sizes per
 operation, input and output tensors at every size, meaning and proposed specs;
-`GPUProof.Importer.Graded` and `GPUProof.Importer.graded_of_holds` for every importer,
+`MojoProof.Core.Importer.Graded` and `MojoProof.Core.Importer.graded_of_holds` for every importer,
 operation, graded spec, size and words. `MojoProof.Import.matVec_eq` and
 `MojoProof.Import.vecMat_eq` hold for every shape `m`, `n`, real matrix, real vector and output
 index. `MojoProof.Import.torchLean` is one importer, for every
-grade of `GPUProof.Spec.matVec` and every grade of `GPUProof.Spec.vecMat`, at two operations
+grade of `MojoProof.Core.Spec.matVec` and every grade of `MojoProof.Core.Spec.vecMat`, at two operations
 (TorchLean's `.matVec` and `.vecMat` contractions) and every size; it proposes a spec for both,
 and its `eq` holds at both and every size. The agreement lemmas (`readIn_map`, `readOut_map`)
 hold in every format and at every size. The tests evaluate both sides of `eq` at 2 × 3 and
@@ -29,7 +29,7 @@ another module and a refused one.
 
 ## Definitions
 
-* `GPUProof.Importer` (GPUProof/Spec/Import.lean:51), nine fields:
+* `MojoProof.Core.Importer` (MojoProof/Core/Spec/Import.lean:51), nine fields:
   * `Src`, the source's operations, and `Sz e`, the sizes of operation `e`;
   * `SIn e σ` and `SOut e σ`, its input and output tensors at size `σ`;
   * `denote e σ : SIn e σ → SOut e σ`, the source's own meaning at the reals;
@@ -38,7 +38,7 @@ another module and a refused one.
     operation `e`, spec `Sp` with `translate e = some Sp` and size `σ`, a map from the tensors to
     `Sp`'s input or output entries;
   * `eq`: on `Sp`'s domain, `readOut e Sp h σ (denote e σ x) = Sp.f σ (readIn e Sp h σ x)`.
-* `GPUProof.Importer.Graded Imp e h g σ E I W` (GPUProof/Spec/Import.lean:80), for every
+* `MojoProof.Core.Importer.Graded Imp e h g σ E I W` (MojoProof/Core/Spec/Import.lean:80), for every
   importer, operation `e`, proposed spec `Sp` (`h : translate e = some Sp`), grade `g` of the
   graded shape, size, encodings `E`, input words `I` and output words `W`: at every input tensors
   `x` of the source and input grades `G` within which each input word approximates entry `i` of
@@ -54,8 +54,8 @@ another module and a refused one.
     length `m` and the matrix (`.vecMat`); `TorchOp.SOut` the result.
   * `TorchOp.denote`: `TorchLean.Tensor.contract A x _ _ [m] .matVec` and
     `Tensor.contract x A _ _ [n] .vecMat`, TorchLean's definitions at `α := ℝ`.
-  * `TorchOp.translate g mono gv monov`: `some (GPUProof.Spec.matVec g mono)` at `.matVec`,
-    `some (GPUProof.Spec.vecMat gv monov)` at `.vecMat`.
+  * `TorchOp.translate g mono gv monov`: `some (MojoProof.Core.Spec.matVec g mono)` at `.matVec`,
+    `some (MojoProof.Core.Spec.vecMat gv monov)` at `.vecMat`.
   * `readIn`: at `.matVec`, input `inl (i, k)` is `entry A (i, k, ())` and input `inr k` is
     `entry x (k, ())`; at `.vecMat`, input `inl i` is `entry x (i, ())` and input `inr (i, j)` is
     `entry A (i, j, ())`. `readOut`: output `i` is `entry y (i, ())` at both. Their unfoldings
@@ -100,18 +100,18 @@ another module and a refused one.
   `v : Tensor (Model fmt) [σ.2]` and row `i : Fin σ.1`:
 
   ```lean
-  readIn g mono gv monov .matVec (GPUProof.Spec.matVec g mono) rfl σ
+  readIn g mono gv monov .matVec (MojoProof.Core.Spec.matVec g mono) rfl σ
       (Tensor.map Model.toReal A, Tensor.map Model.toReal v) =
     Sum.elim (fun ik => (Tensor.get2 A ik.1 ik.2).toReal) fun k => (v.getScalar k).toReal
 
-  readOut g mono gv monov .matVec (GPUProof.Spec.matVec g mono) rfl σ
+  readOut g mono gv monov .matVec (MojoProof.Core.Spec.matVec g mono) rfl σ
       (TorchOp.denote .matVec σ (Tensor.map Model.toReal A, Tensor.map Model.toReal v)) i =
     ((MojoProof.Sem.matVecPairs A v i).map fun ab => ab.1.toReal * ab.2.toReal).sum
   ```
 
-* `MojoProof.Import.torchLean g mono gv monov` (the command at :138), a `GPUProof.Importer` whose
+* `MojoProof.Import.torchLean g mono gv monov` (the command at :138), a `MojoProof.Core.Importer` whose
   `eq` is `matVec_eq` at `.matVec` and `vecMat_eq` at `.vecMat`.
-* `GPUProof.Importer.graded_of_holds` (GPUProof/Spec/Import.lean:94), for every importer,
+* `MojoProof.Core.Importer.graded_of_holds` (MojoProof/Core/Spec/Import.lean:94), for every importer,
   operation, proposed spec whose rule is `.graded g mono` (`hr`) and whose domain is everything
   (`hD`), size, encodings and words: `Sp.rule.Holds σ E I W` gives `Graded Imp e h g σ E I W`.
   `eq` at `x` rewrites the reading of the source's meaning to `Sp.f` at `readIn`'s entries, where
@@ -162,13 +162,13 @@ The tensors are built with TorchLean's `Tensor.Rep.ofFn`. Both sides are rewritt
   `46 52 58 64 70`.
 * `vecMat22`: `.vecMat` at 2 × 2, vector `1 0` and the matrix of `mutant_transposed`: both sides
   are `1 2`. The matrix-vector product at the same tensors is `1 3` (`mutant_transposed`), so a
-  `translate` proposing `GPUProof.Spec.matVec` for `.vecMat` would have no `eq`.
-* `mutant_vecMat_transposed`, at the same tensors: `GPUProof.Spec.vecMat`'s function at the
+  `translate` proposing `MojoProof.Core.Spec.matVec` for `.vecMat` would have no `eq`.
+* `mutant_vecMat_transposed`, at the same tensors: `MojoProof.Core.Spec.vecMat`'s function at the
   reading of the matrix transposed (`inr (i, j)` from entry `(j, i)`) is `1 3`, not TorchLean's
   `1 2`, so a transposed `readIn` at `.vecMat` has no `eq`.
-* `translate_vecMat`: `translate .vecMat` is `some (GPUProof.Spec.vecMat gv monov)` (by `rfl`).
+* `translate_vecMat`: `translate .vecMat` is `some (MojoProof.Core.Spec.vecMat gv monov)` (by `rfl`).
 * `cell_spec`, in every format and at every size: the exact sum of the products of the real
-  values of `MojoProof.Sem.matVecPairs A v i` is `GPUProof.Spec.matVec`'s function at row `i`
+  values of `MojoProof.Sem.matVecPairs A v i` is `MojoProof.Core.Spec.matVec`'s function at row `i`
   of the words' real values read by `get2` and `getScalar`. It is `eq` at the maps of `A` and `v`
   by `Model.toReal`, read through `readOut_map` and `readIn_map`: the form a statement relating
   the gemv kernel's words to the imported spec takes.
@@ -181,22 +181,22 @@ stated so, each as `MojoProof.Tile.Loads` (MojoProof/Tile/Words.lean: the output
 binary32 words that meet a property) at `Graded` of `torchLean`:
 
 * `MojoProofTest.GemvTorch.TorchRows`, gemv_kernel's rows at `.matVec` and the grade
-  `GPUProof.laneVecGrade 32 5 fun n => ⌈n / 32⌉`, with `torchRows_of_rule` (the rows of
+  `MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉`, with `torchRows_of_rule` (the rows of
   `MojoProofTest.GemvSound.RowsRule` meet it) and `gemv_torchLean` (gemv_kernel's
-  `GPUProof.Kernel.Sound` for it). Before `Graded`, `TorchRows` quantified over the real matrix
+  `MojoProof.Core.Kernel.Sound` for it). Before `Graded`, `TorchRows` quantified over the real matrix
   `A'` and vector `x'` one after the other; `Graded` quantifies over the pair `(A', x')`, the
   source's input. The two are equivalent by `Prod.forall`, not by definition, and no statement
   takes the old form.
 * `MojoProofTest.GevmSpec.TorchCols`, gevm_kernel's columns at `.vecMat` and the grade
-  `GPUProof.vecMatLaneGrade 32 5 fun m => ⌈m / 32⌉`, with `torchCols_of_rule` (the columns of
+  `MojoProof.Core.vecMatLaneGrade 32 5 fun m => ⌈m / 32⌉`, with `torchCols_of_rule` (the columns of
   `MojoProofTest.GevmSpec.ColsRule` meet it) and the test `torch_3x2` (binary32, width 32, at
   3 × 2). gevm_kernel's run is not proved, so it has no `Kernel.Sound` for `TorchCols`.
 
 ## Where the Lean form departs from the design
 
 1. **The structure is core and the instance is in `MojoProof`.** `spec.md` planned a library of
-   its own (`GPUProofImport`). `GPUProof.Importer` names no front end and imports only
-   `GPUProof.Spec.Basic`, so it is a core module (`MojoProofTest/GPUProof/Imports.lean` lists it,
+   its own (`GPUProofImport`). `MojoProof.Core.Importer` names no front end and imports only
+   `MojoProof.Core.Spec.Basic`, so it is a core module (`MojoProofTest/Core/Imports.lean` lists it,
    and TorchLean stays out of the core's closure). The TorchLean instance is in `lean_lib
    MojoProof` (`MojoProof/Import/`), which already imports TorchLean, so no new library and no
    new imports test are needed.
@@ -205,8 +205,8 @@ binary32 words that meet a property) at `Graded` of `torchLean`:
 3. **`readIn` and `readOut` take the proof `translate e = some Sp`.** The entries' index and
    entry types are `Sp`'s (`Sp.In σ`, `Sp.dIn σ`), so the reading exists only for a proposed
    spec.
-4. **The importer takes the grades.** `GPUProof.Spec.matVec g mono` and
-   `GPUProof.Spec.vecMat gv monov` take their grades (`spec.md`, departure 5), so
+4. **The importer takes the grades.** `MojoProof.Core.Spec.matVec g mono` and
+   `MojoProof.Core.Spec.vecMat gv monov` take their grades (`spec.md`, departure 5), so
    `torchLean g mono gv monov` proposes each at a grade its user names, the kernel's proved
    bound. The two grades are separate parameters, since the specs' index types differ
    (`Fin m × Fin n ⊕ Fin n` against `Fin m ⊕ Fin m × Fin n`); a statement about one operation
@@ -229,8 +229,8 @@ binary32 words that meet a property) at `Graded` of `torchLean`:
 8. **No operation is refused.** Both operations of `TorchOp` propose a spec, so every operation
    is in the fragment and no test checks a refusal. An operation outside the fragment would be a
    further constructor with `translate` at `none`, and a test that `translate` refuses it.
-9. **`Dom` is everything.** The domains of `GPUProof.Spec.matVec` and `GPUProof.Spec.vecMat` are
-   `True` (both are `GPUProof.Spec.ofReal`), so `eq`'s domain premise is not used at this
+9. **`Dom` is everything.** The domains of `MojoProof.Core.Spec.matVec` and `MojoProof.Core.Spec.vecMat` are
+   `True` (both are `MojoProof.Core.Spec.ofReal`), so `eq`'s domain premise is not used at this
    instance. `MojoProofTest/ImportDom.lean` tests the command at a spec whose domain is not
    everything.
 
@@ -244,7 +244,7 @@ import_spec torchLean g mono gv monov : TorchOp (σ : ℕ × ℕ) where
   /-- `TorchLean.Tensor.contract A x _ _ [m] .matVec`. -/
   | matVec (A : Tensor ℝ [σ.1, σ.2]) (x : Tensor ℝ [σ.2]) → (y : Tensor ℝ [σ.1]) :=
       Tensor.contract A x _ _ [σ.1] .matVec
-    ↦ GPUProof.Spec.matVec g mono
+    ↦ MojoProof.Core.Spec.matVec g mono
     from Sum.elim (fun ik => entry A (ik.1, ik.2, ())) fun k => entry x (k, ())
     at fun i => entry y (i, ())
   | vecMat …
@@ -261,7 +261,7 @@ declares, each with a docstring quoting the given terms:
 * the abbreviations `SIn` (the product of the input types) and `SOut` (the output type);
 * `denote` (the meaning at the tuple of inputs) and `translate` (`some` of the spec at each
   operation), in the type's namespace;
-* `readIn` and `readOut`, of types `GPUProof.Importer.ReadIn` and `GPUProof.Importer.ReadOut`, at
+* `readIn` and `readOut`, of types `MojoProof.Core.Importer.ReadIn` and `MojoProof.Core.Importer.ReadOut`, at
   each operation and the proof `rfl`, with the unfoldings `readIn_op` and `readOut_op` by `rfl`;
 * the importer, whose `eq` is a generated script: at each operation it introduces the spec, the
   proof `h`, the size, the inputs as the tuple and the hypothesis that their reading is in the
@@ -326,12 +326,12 @@ namespace holds one importer.
 
 ## Tests (`MojoProofTest/ImportSpec.lean`)
 
-One operation, the sum of a real vector, is proposed as `GPUProof.Spec.sumReal g` with the
+One operation, the sum of a real vector, is proposed as `MojoProof.Core.Spec.sumReal g` with the
 vector read backwards (input `i` is entry `Fin.rev i`), so its `eq` needs a theorem, for every
 grade `g`.
 
 * `Open`: the command before any theorem closes `eq`. It warns with the open goal
-  `∑ i, v i = (GPUProof.Spec.sumReal g mono).f n (fun i => v (Fin.rev i)) o` and
+  `∑ i, v i = (MojoProof.Core.Spec.sumReal g mono).f n (fun i => v (Fin.rev i)) o` and
   `Open.sumImp` is unknown (both pinned by `#guard_msgs`); the readings are declared, and
   `readIn2` reads input `0` of the vector `1 2` as `2`.
 * `sum_rev`: the sum does not depend on the order (Mathlib's `Fintype.sum_equiv` at
@@ -371,7 +371,7 @@ local restatement of the bridges.
 `MojoProof.Import.TorchLean` imports `TorchLean.NN.FDeriv.TensorVectorization` (for `toVecₗᵢ`
 and `toVec_apply`) and `TorchLean.Tensor.LinearAlgebra.Real` (for
 `getScalar_contract_matVec_eq_mulVec`). Loading these two alone takes 7.4 s and 3.8 GB, loading
-`GPUProof.Spec.Linear` alone 6.6 s and 3.0 GB, and both together 8.6 s and 3.9 GB, most of it
+`MojoProof.Core.Spec.Linear` alone 6.6 s and 3.0 GB, and both together 8.6 s and 3.9 GB, most of it
 Mathlib's shared modules. Building the module takes 3.4 s.
 
 It also imports `MojoProof.Sem.Matmul` (for `matVecPairs` and `matVec_cell_real`, used by
@@ -379,7 +379,7 @@ It also imports `MojoProof.Sem.Matmul` (for `matVecPairs` and `matVec_cell_real`
 in 7.00 s and 3,853,164 KB, and one importing `MojoProof.Sem.Matmul` as well in 6.98 s and
 3,910,676 KB: no time and 57 MB (logs/s57b-r2base.log, logs/s57b-r2mm.log).
 
-`MojoProof.Import.Command` imports only `Lean` and `GPUProof.Spec.Import` and builds in 4.5 s;
+`MojoProof.Import.Command` imports only `Lean` and `MojoProof.Core.Spec.Import` and builds in 4.5 s;
 `MojoProof.Import.TorchLean` with the command builds in 3.5 s, as before, and the command's tests
 in 2.7 s. With the premises from the context and `using`, rebuilding the command and everything
 that imports it took 26 s of wall time and 3.99 GB at most, with the modules built side by side:

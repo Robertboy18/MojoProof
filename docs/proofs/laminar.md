@@ -1,8 +1,8 @@
 # Laminar levels, happens-before and use maps
 
-Lean: `GPUProof/Laminar.lean` and `GPUProof/Uses.lean`. Tests: the instance `Levels toy` and
-`reach_laminar` in `MojoProofTest/GPUProof/Toy.lean`, `MojoProofTest/GPUProof/Laminar.lean` and
-`MojoProofTest/GPUProof/Uses.lean`. The use maps are the section
+Lean: `MojoProof/Core/Laminar.lean` and `MojoProof/Core/Uses.lean`. Tests: the instance `Levels toy` and
+`reach_laminar` in `MojoProofTest/Core/Toy.lean`, `MojoProofTest/Core/Laminar.lean` and
+`MojoProofTest/Core/Uses.lean`. The use maps are the section
 [Use maps decide race freedom](#use-maps-decide-race-freedom).
 
 **Scope.** `Levels` and `Laminar` are stated for every machine `S : Sig`; `Laminar.agents` holds
@@ -54,7 +54,7 @@ agents has a `sync` between them") mean here:
   `g`, so `g` contains an agent of each. For an event with several agents (a rendezvous) one of
   its agents suffices: by `Laminar.nested` the rest of them then lie in `g`, or `g` in them.
 * **the same agent**: the events share an agent, at any two positions (program order relates any
-  two events of one agent, `GPUProof.edge`).
+  two events of one agent, `MojoProof.Core.edge`).
 * **jobs**: a job is in no instance, since an instance's members are threads, and a laminar
   trace has no rendezvous of a job. So an event of a job is ordered only with a later event that
   has that job among its agents: its own accesses and fences.
@@ -72,7 +72,7 @@ member of `g'`.
 agent of each event gives the edges `i → k` and `k → j`, so `HB` by `Relation.TransGen.tail`.
 
 **Left to right.** On a laminar trace an edge is a shared agent: the release-acquire case of
-`GPUProof.edge` needs a `rel` at its first position, and a laminar trace has none. The invariant,
+`MojoProof.Core.edge` needs a `rel` at its first position, and a laminar trace has none. The invariant,
 by induction on the `TransGen` path from `i` to `m`, is: `i < m`, the events at `i` and `m` have
 agents, and some position `k` with `i ≤ k ≤ m` holds an event whose agents include all the agents
 of the event at `i` and all those of the event at `m`.
@@ -140,13 +140,13 @@ the launch's barrier as before, and `Nat.pair k i + 1` for instance `i` of level
 **Changed test text**, all with the old meaning (the launch's barrier is `⊤`'s, and a launch with
 no widths has the levels `⊥` and `⊤` only):
 
-* `MojoProofTest/GPUProof/Toy.lean`, `ring`: `.bar` became `.bar ⊤`.
-* `MojoProofTest/GPUProof/Clean.lean`: `own_goodStart`'s launch `n` became `(n, [])`; `weight` and
+* `MojoProofTest/Core/Toy.lean`, `ring`: `.bar` became `.bar ⊤`.
+* `MojoProofTest/Core/Clean.lean`: `own_goodStart`'s launch `n` became `(n, [])`; `weight` and
   `work_lt` take `Status (List Ins) Lvl`; `step_own`'s proof no longer rewrites the barrier case.
-* `MojoProofTest/GPUProof/Imports.lean`: the pinned module list gains `GPUProof.Laminar`, and its
+* `MojoProofTest/Core/Imports.lean`: the pinned module list gains `MojoProof.Core.Laminar`, and its
   `#guard_msgs` compares whitespace laxly so the list may wrap.
 
-## Tests (`MojoProofTest/GPUProof/Laminar.lean`)
+## Tests (`MojoProofTest/Core/Laminar.lean`)
 
 `handover warp top w` runs on `nw` warps of `w` lanes (widths `[w]`): lane `t` of warp `0` waits
 at `t` warp barriers, writes `t` to byte `0` of buffer `0` and waits at the other `w - 1 - t`;
@@ -199,11 +199,11 @@ theorem racy_eq_false_of_uses {L : S.Launch} {tr : List S.Event}
 
 ### Proof
 
-From `GPUProof.racy_iff`, a race is a pair of positions `i < j` holding accesses `x` and `y` that
+From `MojoProof.Core.racy_iff`, a race is a pair of positions `i < j` holding accesses `x` and `y` that
 conflict and are not `Ordered`. Conflict gives a byte `l` of both. Both pairs `(x, phase at i)`
 and `(y, phase at j)` are in `phases`, so `h` gives the admissions, and `phase_mono` gives the
 pointwise `phase at i ≤ phase at j`. `hU` then gives one proxy, so it suffices to show
-`GPUProof.HB` from `i` to `j` (the first case of `Ordered`):
+`MojoProof.Core.HB` from `i` to `j` (the first case of `Ordered`):
 
 * one agent: one `edge` from `i` to `j`;
 * instance `g` with `π g < π' g`: `phase_lt` gives a position `k` with `i ≤ k < j` and
@@ -218,10 +218,10 @@ pointwise `phase at i ≤ phase at j`. `hU` then gives one proxy, so it suffices
 1. **Each `Use` names a proxy, and `Use.Separated` asks conflicting admitted accesses to go
    through one.** The design's `Use` has no proxy, and its separation speaks of agents only. On
    the core's `Racy`, two accesses through two proxies are ordered only through a fence
-   (`GPUProof.Ordered`'s second case), which no use map sees. Without the proxy in `Admits`,
+   (`MojoProof.Core.Ordered`'s second case), which no use map sees. Without the proxy in `Admits`,
    `writer (thread t)` admits thread `t`'s write through proxy `false` and its read back through
    proxy `true`, with no fence between them, and the trace races
-   (`MojoProofTest.GPUProof.Toy.crossProxy false`; the test `crossProxy_not_admitted` checks
+   (`MojoProofTest.Core.Toy.crossProxy false`; the test `crossProxy_not_admitted` checks
    that, with the proxy, the read is not admitted). Without the proxy clause in `Separated`, the
    uses `writer (thread 0) false` before the launch's barrier and `readers (⊤, 0) true` after it
    are separated by the launch's phase, every access of the trace write, barrier, read is
@@ -273,16 +273,16 @@ each already. Only `racy_eq_false_of_writers` moves:
 
 ```lean
 theorem racy_eq_false_of_writers ... (hU ...) (hs ...) (hW ...) (hG ...) (hX ...) :
-    GPUProof.racy sig (tr.map (Event.toCore L)).reverse = false :=
-  GPUProof.racy_eq_false_of_uses (writersUse tr W own)
+    MojoProof.Core.racy sig (tr.map (Event.toCore L)).reverse = false :=
+  MojoProof.Core.racy_eq_false_of_uses (writersUse tr W own)
     (writersUse_separated tr W own) (writersUse_admits hU hs hW hG hX)
 ```
 
-The route, and what it needs besides `GPUProof.racy_eq_false_of_uses`:
+The route, and what it needs besides `MojoProof.Core.racy_eq_false_of_uses`:
 
 1. **`racy_sig_iff`** (MojoProof/Sem/RaceSig.lean): the core's `racy` at `sig` of a trace `tr`
    whose accesses' `who` agree with the launch `L` (`hU`), as two conflicting accesses of two
-   threads that no barrier of their block orders (by `GPUProof.HB.laminar_iff`), with `toCore`
+   threads that no barrier of their block orders (by `MojoProof.Core.HB.laminar_iff`), with `toCore`
    the embedding of MojoProof's trace into `sig`'s (newest-first to oldest-first, a barrier of
    block `k` to the rendezvous of `k`'s threads). With `racy_iff`, on shaped traces (`hs`), it is
    MojoProof's `clash` over `phases`. The three corollaries take `hU` and `hs`, which
@@ -299,7 +299,7 @@ The route, and what it needs besides `GPUProof.racy_eq_false_of_uses`:
    use (one `writer`, or `readers` with no writes) and different ones are told apart by `c`,
    which contains every agent its uses admit.
 4. **`writersUse_admits`**, from `hW`, `hG` and `hX`, with the phase correspondence: at `sig`,
-   `GPUProof.phase` of block `c`'s instance at an access's position is MojoProof's barrier count
+   `MojoProof.Core.phase` of block `c`'s instance at an access's position is MojoProof's barrier count
    of `c` there. `hW` says the access is its byte's owner's or a read of an unowned byte; `hX`
    makes the owner's thread unique among the accesses at one phase of one block; `hG` with `hW`
    and `hX` makes a byte touched by two blocks unowned, so every access to it is a read.
@@ -308,14 +308,14 @@ This is not the one-line corollary the design names: the use map is built from t
 steps 2 to 4 are new MojoProof lemmas. It needs `sig`, `racy_iff` and the phase
 correspondence first.
 
-### Tests (`MojoProofTest/GPUProof/Uses.lean`)
+### Tests (`MojoProofTest/Core/Uses.lean`)
 
 `handoverUse k`: while the launch's phase is `0`, the byte is lane `min p (k - 1)`'s, through
 proxy `false`, where `p` is warp `0`'s phase; afterwards it is `readers (⊤, 0) false`.
 
 * `handover_separated`: the uses are separated for every `k ≥ 1` lanes and `nw ≥ 1` warps.
 * `handover_race_free`: at two warps of 2 lanes and three warps of 5, the hand-over's run is race
-  free through `GPUProof.racy_eq_false_of_uses`, with the admissions by `decide +kernel`; a
+  free through `MojoProof.Core.racy_eq_false_of_uses`, with the admissions by `decide +kernel`; a
   `#guard` evaluates `racy` to `false` on both.
 * The mutants, one per premise and design choice:
   * no laminar premise: `withRelAcq` (the run with a release and an acquire appended) is not

@@ -47,7 +47,7 @@ number of phases, and each warp its own number of shuffles in each phase.
 namespace MojoProof.Sym
 
 open MojoProof.LLVM MojoProof.Sem
-open GPUProof
+open MojoProof.Core
 
 /-- The threads of block of threads `b` in launch `L`: thread `b * volume L.block + j` for each
 `j < volume L.block`, in order (the threads `Grid.fire_barrier` resumes). -/
@@ -504,7 +504,7 @@ theorem PhaseRun.done {L : Launch} {c : Nat → Ctx} {t : Nat → Thread} {g : G
     {m' : Mem} {Es : List (List Event)} (hs : 0 < volume L.block)
     (hN : g.threads.size = B * volume L.block) (h : PhaseRun L c t (List.range B) g.mem Es m')
     (hg : ∀ n < g.threads.size, g.threads[n]? = some (.run (t n))) :
-    ∃ z, (∃ i, Path (Grid.Step L c) i g z) ∧ GPUProof.Done sig (z, L, c) ∧ z.mem = m' ∧
+    ∃ z, (∃ i, Path (Grid.Step L c) i g z) ∧ MojoProof.Core.Done sig (z, L, c) ∧ z.mem = m' ∧
       z.mem.trace = Es.reverse.flatten ++ g.mem.trace := by
   refine ⟨_, h.grid hs List.nodup_range (fun n hn => hg n ?_) rfl,
     Grid.done_foldl _ fun j hj => ?_, rfl, h.trace⟩
@@ -519,27 +519,27 @@ kernel `fn`, launch `L` with blocks of `volume L.block > 0` threads, arguments, 
 choice and oracle whose start (`Grid.start`) gives grid `g₀` and contexts `c`: if the threads of
 `g₀` (`Grid.thread`) on `g₀`'s memory have a canonical run at the phase level (`PhaseRun`) over
 every block (`List.range (volume L.grid)`) to `m'`, then `g₀` steps (`Grid.Step`) to a done grid
-(`GPUProof.Done` at `sig`) with memory `m'`: `PhaseRun.done` with `Grid.start_threads` and
+(`MojoProof.Core.Done` at `sig`) with memory `m'`: `PhaseRun.done` with `Grid.start_threads` and
 `Grid.start_size`. -/
 theorem PhaseRun.start_done {prog : Program} {fn : Func} {L : Launch} {args : List Val}
     {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g₀ : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c)) (hs : 0 < volume L.block)
     {Es : List (List Event)} {m' : Mem}
     (hc : PhaseRun L c (Grid.thread g₀) (List.range (volume L.grid)) g₀.mem Es m') :
-    ∃ z, (∃ i, Path (Grid.Step L c) i g₀ z) ∧ GPUProof.Done sig (z, L, c) ∧ z.mem = m' :=
+    ∃ z, (∃ i, Path (Grid.Step L c) i g₀ z) ∧ MojoProof.Core.Done sig (z, L, c) ∧ z.mem = m' :=
   let ⟨z, hp, hd, hm, _⟩ := PhaseRun.done hs (Grid.start_size h) hc (Grid.start_threads h)
   ⟨z, hp, hd, hm⟩
 
 /-- The checks on the last memory `m'` of a run of launch `L` that make its start sound, for every
 observation `obs` and relation `R`: `m'`'s trace has no data race (the core's `racy` at `sig`)
 when it has the premises of `racy_iff`, it keeps the promise of `!invariant.load` (the core's
-`GPUProof.kept` at `sig`), and `obs m'` is some `y` with `R y` (`CanonRun.start_sound`'s
+`MojoProof.Core.kept` at `sig`), and `obs m'` is some `y` with `R y` (`CanonRun.start_sound`'s
 premises past the run, which it passes as these). -/
 def EndChecks {β : Type} (L : Launch) (obs : Mem → Option β) (R : β → Prop) (m' : Mem) : Prop :=
   ((∀ a, Sem.Event.access a ∈ m'.trace → a.who.thread < volume L.grid * volume L.block ∧
       a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
-    GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
-  GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧ ∃ y, obs m' = some y ∧ R y
+    MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
+  MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧ ∃ y, obs m' = some y ∧ R y
 
 /-- **A start with a canonical run at the phase level, sound.** For every program, kernel `fn`,
 launch `L` with blocks of `volume L.block > 0` threads, arguments, address choice and oracle
@@ -781,7 +781,7 @@ theorem CanonRun.done {L : Launch} {c : Nat → Ctx} {t : Nat → Thread} {g : G
     (hN : g.threads.size % volume L.block = 0)
     (h : CanonRun L c t (warps L g.threads.size) g.mem Es m')
     (hg : ∀ n < g.threads.size, g.threads[n]? = some (.run (t n))) :
-    ∃ z, (∃ i, Path (Grid.Step L c) i g z) ∧ GPUProof.Done sig (z, L, c) ∧ z.mem = m' ∧
+    ∃ z, (∃ i, Path (Grid.Step L c) i g z) ∧ MojoProof.Core.Done sig (z, L, c) ∧ z.mem = m' ∧
       z.mem.trace = Es.reverse.flatten ++ g.mem.trace := by
   have hB := (Nat.div_mul_cancel (Nat.dvd_of_mod_eq_zero hN)).symm
   rw [hB] at h
@@ -791,14 +791,14 @@ theorem CanonRun.done {L : Launch} {c : Nat → Ctx} {t : Nat → Thread} {g : G
 `L` with blocks of `volume L.block > 0` threads, arguments, memory, address choice and oracle whose
 start (`Grid.start`) gives grid `g₀` and contexts `c`: if the threads of `g₀` (`Grid.thread`) on
 `g₀`'s memory have a canonical run (`CanonRun`) over every warp (`warps`) to `m'`, then `g₀` steps
-(`Grid.Step`) to a done grid (`GPUProof.Done` at `sig`) with memory `m'`: `PhaseRun.start_done`
+(`Grid.Step`) to a done grid (`MojoProof.Core.Done` at `sig`) with memory `m'`: `PhaseRun.start_done`
 at the run of one phase per block (`PhaseRun.of_canon`, `Grid.start_size`). -/
 theorem CanonRun.start_done {prog : Program} {fn : Func} {L : Launch} {args : List Val}
     {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g₀ : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c)) (hs : 0 < volume L.block)
     {Es : List (List Event)} {m' : Mem}
     (hc : CanonRun L c (Grid.thread g₀) (warps L g₀.threads.size) g₀.mem Es m') :
-    ∃ z, (∃ i, Path (Grid.Step L c) i g₀ z) ∧ GPUProof.Done sig (z, L, c) ∧ z.mem = m' :=
+    ∃ z, (∃ i, Path (Grid.Step L c) i g₀ z) ∧ MojoProof.Core.Done sig (z, L, c) ∧ z.mem = m' :=
   PhaseRun.start_done h hs (PhaseRun.of_canon (Grid.start_size h ▸ hc))
 
 /-- **A start with a canonical run, sound.** For every program, kernel `fn`, launch `L` with
@@ -806,7 +806,7 @@ blocks of `volume L.block > 0` threads, arguments, address choice and oracle who
 (`Grid.start`) gives grid `g₀` and contexts `c`, on a caller's memory `m` meeting `Mem.BytesIn`,
 and every observation `obs` that reads only the blocks: if the threads of `g₀` (`Grid.thread`)
 on `g₀`'s memory have a canonical run (`CanonRun`) over every warp (`warps`) to `m'`, and `m'`'s
-trace keeps the promise of `!invariant.load` (the core's `GPUProof.kept` at `sig`), has no data
+trace keeps the promise of `!invariant.load` (the core's `MojoProof.Core.kept` at `sig`), has no data
 race (the core's `racy` at `sig`) when it has the premises of `racy_iff`, and has
 `obs m' = some y` with `R y`, then `g₀` is sound (`Grid.Sound`): `PhaseRun.start_sound` at the
 run of one phase per block (`PhaseRun.of_canon`, `Grid.start_size`), with those checks as
@@ -820,8 +820,8 @@ theorem CanonRun.start_sound {prog : Program} {fn : Func} {L : Launch} {args : L
     (hc : CanonRun L c (Grid.thread g₀) (warps L g₀.threads.size) g₀.mem Es m')
     (hr : ((∀ a, Sem.Event.access a ∈ m'.trace → a.who.thread < volume L.grid * volume L.block ∧
         a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
-      GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false))
-    (hk : GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true)
+      MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false))
+    (hk : MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true)
     {y : β} (hy : obs m' = some y) (hR : R y) : Grid.Sound L c g₀ obs R :=
   PhaseRun.start_sound h hm hO hs (PhaseRun.of_canon (Grid.start_size h ▸ hc)) ⟨hr, hk, y, hy, hR⟩
 

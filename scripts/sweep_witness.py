@@ -1,6 +1,7 @@
 """The sweep's witness step (`scripts/safe_sweep.py witness`): for each attempted kept row whose
-spec-free mode applies (SafeSweep.lean's step 4, reason `the mode applies`), the launch its test
-performs, read from the Mojo source, then the theorem of that launch, checked by Lean.
+spec-free mode applies (SafeSweep.lean's step 4, reason `the mode applies`), the enqueue call its
+test reaches, read from the Mojo source, then the theorem of the launch that call makes when it
+returns normally, checked by Lean.
 
 **Where the witness is read: a new step, after the attempt.** The witness is the launch of the
 `enqueue_function` call whose kernel is the row's function (`enqueue_function[f]`, or a
@@ -99,7 +100,16 @@ a witness is needed only for the rows whose mode applies, which only the attempt
 
 The witness is written to `<state>/witness.tsv` (`file, sha256, kernel, witness`), its text `grid X
 Y Z; block X Y Z; buf W N [D]; int V; ...` or `unresolved: <reason>`; the `path=sha256` of each
-source file it was read from goes to proofs.tsv's `reads`. `lake env lean --run
+source file it was read from goes to proofs.tsv's `reads`. After each row with a witness, a `#
+condition` line (`# condition, sha256, kernel, text`, a line every reader of the table skips)
+gives the row's condition (sweep_complete.py's `condition`: the pinned calls on the chain to the
+enqueue call, which must return normally for the test to reach that call with its arguments, or
+the empty condition said so), and a `# launch` line (`# launch, sha256, kernel, text`,
+`launch_text`) names the enqueue call (callee, file:line) and the line of the overload it resolves
+to that declares it raises (`OVERLOAD`: the compilation or the launch may fail), with the claim
+that the test makes the enqueue request at the witness's grid and block, the kernel's submission
+and completion not observed (the call can raise after submitting it);
+the reason in proofs.tsv of a row proved ends with both. `lake env lean --run
 scripts/SafeSweep.lean --theorems <state> <files>` then builds each row's arguments from the IR's
 parameter types and writes its theorem (`<state>/theorems/`, by digest; `SafeSweep.lean`'s
 docstring), the file ending in a completion record: an `#eval` that prints `witness check complete:
@@ -172,6 +182,10 @@ from sweep_graph import (  # noqa: E402,F401
     COMPOUND, HEADER, LIB, MAX_ROOT, NO_DEF, ORDER_FORMAT, ORDER_LINE, Graph, chain_files,
     format_refused, import_closure, may_only, own_cells, own_entries, own_sure, tree_of, producer,
     reach_cells, reach_chains, reach_entries, read_entries, statement_view)
+# the row's condition: the pinned calls the chain to its enqueue call passes, and the claim of
+# that call (sweep_complete.py)
+from sweep_complete import (  # noqa: E402,F401
+    COND, EARLIER, EMPTY, LAUNCHED, condition, condition_text, launch_calls, launch_text)
 # the check and what it reads: the closures, the loader's files, the snapshot
 from sweep_closure import (  # noqa: E402,F401
     LOADER_FILES, OLEAN, PACKAGES, PEAK, PINS, Unbuilt, built, check, checker, closure,
@@ -190,12 +204,13 @@ from sweep_proofs import (  # noqa: E402,F401
 # a source file read as code, its statements, declarations and bindings, the scope rule's
 # binding lookup, the launches of a kernel and the pinned library's tables (sweep_scope.py)
 from sweep_scope import (  # noqa: E402,F401
-    BUILTIN, DEPTH, Env, NeedCall, PATHS, PINNED, PINNED_DIM, PINNED_DTYPE, PINNED_FROM,
-    CAST, PINNED_METHODS, PINNED_NAMES, PINNED_SRC, PINNED_STD, RANGE, STD_PRELUDE, STD_READ, Src,
-    UNRESOLVED, Unpinned, Unresolved, WIDTH, balanced, bind, bound, builtin_widths, by_name, code,
-    dim_pinned, graph_of, imports_name, launches, load_pinned, module_of, nearest_binding, one,
-    overloads, pinned_table, pinned_why, shadowed, split_top, star_or_alias, std_name, std_names,
-    use_pinned, visible)
+    BUILTIN, CREATES, DEPTH, Env, INT_METHODS, INT_REFLECTED, INT_SELF, NeedCall, PATHS, PINNED,
+    PINNED_DIM, PINNED_DTYPE, PINNED_FROM, CAST, PINNED_INT, PINNED_METHODS, PINNED_NAMES,
+    PINNED_SRC, PINNED_STD, RANGE,
+    STD_PRELUDE, STD_READ, Src, UNRESOLVED, Unpinned, Unresolved, WIDTH, balanced, bind, bound,
+    builtin_widths, by_name, code, dim_pinned, graph_of, imports_name, int_table, launches,
+    load_pinned, module_of, nearest_binding, one, overloads, pinned_table, pinned_why, shadowed,
+    split_top, star_or_alias, std_name, std_names, use_pinned, visible)
 
 
 TOKEN = re.compile(r'\s*(?:(\d[\d_]*)|(' + re.escape(CAST) + r'?[A-Za-z_][\w.]*)|(//|[-+*(),]))')
@@ -784,8 +799,24 @@ class Checked:
 
 
 
-# the most may-edges a source candidate's refusal names (`candidate`), then how many more
+# the most may-edges a source candidate's refusal names (`candidate`), then how many more, by
+# kind (`more_kinds`)
 MAY_NAMED = 4
+
+
+def more_kinds(rest: list[tuple[str, str, int]]) -> str:
+    """The kinds of the may-edges `rest` a source candidate's refusal does not name (`candidate`,
+    after `MAY_NAMED`), each with its count, most first: a kind is the edge's words without the
+    names they give (`a call of unknown completion (f)` is `a call of unknown completion`, `after
+    a call of f, which never returns` is `after a call that never returns`)."""
+    def kind(why: str) -> str:
+        why = re.sub(r'^after a call of .*, which never returns$',
+                     'after a call that never returns', why)
+        return re.sub(r' \(.*\)$', '', why)
+    n: dict[str, int] = {}
+    for why, _, _ in rest:
+        n[kind(why)] = n.get(kind(why), 0) + 1
+    return ', '.join(f'{c} {k}' for k, c in sorted(n.items(), key=lambda x: (-x[1], x[0])))
 
 
 def candidate(src: pathlib.Path, lib: pathlib.Path | None, lib_prefix: str,
@@ -795,7 +826,8 @@ def candidate(src: pathlib.Path, lib: pathlib.Path | None, lib_prefix: str,
     of `test` to a launch of the definition of `fn` at `path`, line `line` has a may-edge),
     naming the first may-edge of each chain, its kind and its site (`Graph.may_edges` over the
     files order.tsv's `reaches` cell puts on the chains, `reach_chains`, and the test's, each read
-    through order.tsv's records, `Checked`, recorded in `read`; at most `MAY_NAMED`): an escaped
+    through order.tsv's records, `Checked`, recorded in `read`; at most `MAY_NAMED`, the rest
+    counted by kind, `more_kinds`): an escaped
     value, overloads, a statement under a compound one (`if`, `for`, `while`, `with`, `try`,
     ...), a short-circuit operand, after a `return`, a `raise` or a call that never returns, or a
     `test_` function the runner may not run. A file of them that fails its check, or no may-edge
@@ -821,7 +853,8 @@ def candidate(src: pathlib.Path, lib: pathlib.Path | None, lib_prefix: str,
         graphs[test] = g, seen
     read.extend(x for x in seen if x not in read)
     named = '; '.join(f'{why} at {p}:{at}' for why, p, at in got[:MAY_NAMED]) + (
-        f'; and {len(got) - MAY_NAMED} more' if len(got) > MAY_NAMED else '')
+        f'; and {len(got) - MAY_NAMED} more: {more_kinds(got[MAY_NAMED:])}'
+        if len(got) > MAY_NAMED else '')
     return (f'source candidate: every chain of calls order.tsv puts from the entry of {test} to '
             f'a launch of {fn} at {path}:{line} has a may-edge (a `?` in its `reaches` or `own` '
             'cell' + (f'; the first of each chain: {named}' if got else
@@ -833,7 +866,8 @@ def candidate(src: pathlib.Path, lib: pathlib.Path | None, lib_prefix: str,
 
 def witness_row(src: pathlib.Path, lib: pathlib.Path | None, lib_prefix: str, row: dict,
                 reads: dict[str, str], via: list[str] = (), reaches: str | None = None,
-                own: str = '-', graphs: dict | None = None) -> tuple[str, list[str]]:
+                own: str = '-', graphs: dict | None = None, cond: list | None = None,
+                launch: list | None = None) -> tuple[str, list[str]]:
     """The witness of kept row `row`, or `unresolved: <reason>`, with `path=sha256` of each source
     file it read: its test, the files `via` (`wrappers`: the files of the library functions the
     test reaches the launcher through) and its function's definition's file are each read (checked
@@ -862,7 +896,13 @@ def witness_row(src: pathlib.Path, lib: pathlib.Path | None, lib_prefix: str, ro
     (`chain_files`: none, unresolved; a chain only through a may-edge, `may_only`: a `source
     candidate`, as no launch on it is sure to run), and a launch read is in one of the files it
     names (else unresolved: a launch only in a file no chain from the entry reaches, or only
-    chains of may-edges reach, is no witness)."""
+    chains of may-edges reach, is no witness). With `cond` (a list), a row with a witness and a
+    `reaches` cell gets its condition in it (`condition`: the pinned calls on the chains of
+    must-edges to the enqueue call, each (callee, path, line), which must return normally for the
+    test to reach that call with its arguments; [] for none), and one whose condition the graph
+    cannot read is unresolved. With `launch` (a list) too, the enqueue calls on those chains
+    (`launch_calls`: callee, path, line, form), each of which must itself return normally for the
+    kernel to be launched (`launch_text`)."""
     why, read, texts = [], [], []
     test, path = row.get('source', '-'), row.get('path', '-')
     fn, line = row.get('function', '-'), str(row.get('line', '-'))
@@ -970,6 +1010,17 @@ def witness_row(src: pathlib.Path, lib: pathlib.Path | None, lib_prefix: str, ro
                              f'{len(gaps)} module(s) of no file under the trees\' roots, '
                              f'{", ".join(gaps[:3])}{", ..." if len(gaps) > 3 else ""}: the step '
                              'cannot read what they import, so the closure is incomplete'), read
+    if cond is not None and reaches is not None:
+        def hit(x: tuple[str, str]) -> bool:
+            return x[0] == path and int(line) in g.node_lines(x) and \
+                re.split(r'[./]', re.sub(r'#[0-9]+', '', x[1]))[-1] == fn
+        try:
+            cond[:] = condition(g, test, hit)
+            if launch is not None:
+                launch[:] = launch_calls(g, test, hit)
+        except Unresolved as e:
+            return UNRESOLVED + (f'the condition of the launch (the pinned calls on its chain '
+                                 f'from the entry of {test}) is not read: {e}'), read
     return got[0][1], read
 
 
@@ -1029,18 +1080,24 @@ def cmd_witness(state: pathlib.Path, src: pathlib.Path, lib: pathlib.Path | None
         if a.get('revision') == rev and a.get('reason', '').startswith(MODE) and \
                 (a['sha256'], a['kernel']) in kept:
             todo.append(kept[(a['sha256'], a['kernel'])])
-    wit, read, via, sel, graphs = {}, {}, {}, {}, {}
+    wit, read, via, sel, graphs, conds, lnch = {}, {}, {}, {}, {}, {}, {}
     lines = ['file\tsha256\tkernel\twitness']
     for r in todo:
-        v = via_of(reach, r)
+        v, cond, launch = via_of(reach, r), [], []
         w, rd = witness_row(src, lib, lib_prefix, r, reads, v.split(',') if v != '-' else [],
                             reach.get(r.get('source', '-'), '-'),
-                            owns.get(r.get('source', '-'), '-'), graphs)
+                            owns.get(r.get('source', '-'), '-'), graphs, cond, launch)
         w = ' '.join(w.split())
         key = (r['sha256'], r['kernel'])
         wit[key], read[key], via[key] = w, rd, v
         sel[key] = selected_cell(reach, r, reads)
         lines.append('\t'.join([r['file'], r['sha256'], r['kernel'], w]))
+        if not w.startswith(UNRESOLVED):      # the row's condition, a `#` line after it
+            conds[key] = condition_text(cond)
+            lines.append('\t'.join(['# condition', r['sha256'], r['kernel'], conds[key]]))
+            if (lt := launch_text(launch)):    # the claim of its enqueue call, a `#` line
+                lnch[key] = lt
+                lines.append('\t'.join(['# launch', r['sha256'], r['kernel'], lt]))
     if (why := same_reader(code, rdr, loaded)):
         print(f'witness: {why}; nothing written')
         return 1
@@ -1081,6 +1138,8 @@ def cmd_witness(state: pathlib.Path, src: pathlib.Path, lib: pathlib.Path | None
                 o, why = outcome(res['code'], res['text'], limit, sizes, res['secs'],
                                  res['wrapper'], record(res['bytes']))
         kr = kept.get(key)
+        if key in conds and o == CHECK_OK:   # the condition the credit rests on, in its reason
+            why = '; '.join(x for x in (why, conds[key], lnch.get(key)) if x)
         out.append('\t'.join([t['file'], t['sha256'], t['kernel'], rev, rdr,
                               kept_key(kr) if kr else '-', rd, via.get(key, '-'),
                               sel.get(key, '-'),
@@ -1125,14 +1184,25 @@ def summary(out: list[str], n: int, rev: str) -> str:
     """The witness step's last line: its `n` rows of the mode at the checker revision `rev`, then
     the count of each outcome of proofs.tsv's lines `out` (its header first), sorted, the
     automation failures that are source candidates (`candidate`'s refusals, `CANDIDATE`) counted
-    apart after theirs."""
-    by, cand = {}, 0
+    apart after theirs, then the proved rows by the condition their reason gives
+    (`condition_text`): under pinned calls, and of none (an empty condition), and those whose
+    launch is under its enqueue call's normal return (`launch_text`), and those reached only if
+    the tests the runner runs before theirs terminate (`EARLIER`), when any are."""
+    by, cand, cond, empty, lnch, term = {}, 0, 0, 0, 0, 0
     for l in out[1:]:
         c = l.split('\t')
-        o = c[PROOF_COLS.index('outcome')]
+        o, why = c[PROOF_COLS.index('outcome')], c[PROOF_COLS.index('reason')]
         by[o] = by.get(o, 0) + 1
-        cand += o == 'automation failure' and c[PROOF_COLS.index('reason')].startswith(CANDIDATE)
+        cand += o == 'automation failure' and why.startswith(CANDIDATE)
+        cond += COND in why
+        empty += EMPTY in why
+        lnch += LAUNCHED in why
+        term += EARLIER in why
     return (f'witness: {n} rows of the mode at revision {rev}: ' +
             ', '.join(f'{o} {k}' + (f' (source candidate {cand})'
                                     if o == 'automation failure' and cand else '')
-                      for o, k in sorted(by.items())))
+                      for o, k in sorted(by.items())) +
+            (f'; conditions: {cond} proved rows reach their enqueue call under pinned calls, '
+             f'{empty} with an empty condition; {lnch} name their enqueue request, its submission '
+             'not observed' + (f'; {term} reach it only if the tests run before theirs '
+                                   'terminate' if term else '') if cond or empty else ''))

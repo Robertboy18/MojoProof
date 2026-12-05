@@ -21,14 +21,14 @@ Statements about these launches and grids.
 namespace MojoProofTest.Lockstep
 
 open MojoProof.Sem MojoProofTest.Confluence MojoProofTest.Bad MojoProofTest.Determinism
-open GPUProof
+open MojoProof.Core
 
 -- `Array.any` recurses by well-founded recursion, so `rfl` cannot evaluate a step without this.
 unseal Array.anyM.loop
 
 /-- The instance of `Grid.payload_run`, with `Grid.Lockstep.eq`. -/
-theorem eq_run : ∃ z, Path (Grid.Step two c2) 6 run2.1 z ∧ GPUProof.Done sig (z, two, c2) ∧
-    ¬ GPUProof.Bad sig (z, two, c2) ∧ done2 = z ∧
+theorem eq_run : ∃ z, Path (Grid.Step two c2) 6 run2.1 z ∧ MojoProof.Core.Done sig (z, two, c2) ∧
+    ¬ MojoProof.Core.Bad sig (z, two, c2) ∧ done2 = z ∧
     Grid.Sound two c2 run2.1 obs2 (· = leBytes 4 7) := by
   obtain ⟨z, p, hz, hb, e, hs⟩ := Grid.payload_run start2_eq (fun _ _ _ _ _ h => by cases h)
     (Grid.Lockstep.eq two c2) rfl run2_path done2_good.1 done2_good.2.1
@@ -39,7 +39,7 @@ theorem eq_run : ∃ z, Path (Grid.Step two c2) 6 run2.1 z ∧ GPUProof.Done sig
 /-- In a done grid (the core's `Done` at `sig`) with at most the launch's number of threads, no
 thread steps and no collective call completes. -/
 theorem done_none {L : Launch} {c : Nat → Ctx} {g : Grid}
-    (hs : g.threads.size ≤ volume L.grid * volume L.block) (h : GPUProof.Done sig (g, L, c))
+    (hs : g.threads.size ≤ volume L.grid * volume L.block) (h : MojoProof.Core.Done sig (g, L, c))
     (n : Nat) : g.advance c n = .ok none ∧ g.fire L c n = .ok none := by
   rcases Grid.Done.get hs h n with hn | hn <;> simp [Grid.advance, Grid.fire, hn, pure, Except.pure]
 
@@ -50,14 +50,14 @@ theorem lockstep_twin :
     let S : Grid → Grid → Prop := fun x y => x = doneP ∧ y = done2
     (∀ {g₁ g₂}, S g₁ g₂ → ∀ n, Grid.Agree S (g₁.advance cP n) (g₂.advance c2 n)) ∧
     (∀ {g₁ g₂}, S g₁ g₂ → ∀ n, Grid.Agree S (g₁.fire two cP n) (g₂.fire two c2 n)) ∧
-    (∀ {g₁ g₂}, S g₁ g₂ → (GPUProof.Done sig (g₁, two, cP) ↔ GPUProof.Done sig (g₂, two, c2))) ∧
+    (∀ {g₁ g₂}, S g₁ g₂ → (MojoProof.Core.Done sig (g₁, two, cP) ↔ MojoProof.Core.Done sig (g₂, two, c2))) ∧
     (∀ {g₁ g₂}, S g₁ g₂ →
-      (GPUProof.RaceEnabled sig (g₁, two, cP) ↔ GPUProof.RaceEnabled sig (g₂, two, c2))) ∧
-    S doneP done2 ∧ doneP.mem.trace ≠ done2.mem.trace ∧ GPUProof.Bad sig (doneP, two, cP) ∧
-      ¬ GPUProof.Bad sig (done2, two, c2) := by
+      (MojoProof.Core.RaceEnabled sig (g₁, two, cP) ↔ MojoProof.Core.RaceEnabled sig (g₂, two, c2))) ∧
+    S doneP done2 ∧ doneP.mem.trace ≠ done2.mem.trace ∧ MojoProof.Core.Bad sig (doneP, two, cP) ∧
+      ¬ MojoProof.Core.Bad sig (done2, two, c2) := by
   intro S
-  have hP : GPUProof.Done sig (doneP, two, cP) := racy_twin.2.1
-  have h2 : GPUProof.Done sig (done2, two, c2) := done2_good.1
+  have hP : MojoProof.Core.Done sig (doneP, two, cP) := racy_twin.2.1
+  have h2 : MojoProof.Core.Done sig (done2, two, c2) := done2_good.1
   have hsP : doneP.threads.size ≤ volume two.grid * volume two.block := by decide
   have hs2 : done2.threads.size ≤ volume two.grid * volume two.block := by decide
   refine ⟨?_, ?_, ?_, ?_, ⟨rfl, rfl⟩, fun h => ?_, racy_twin.2.2.2.1, done2_good.2.1⟩
@@ -71,11 +71,11 @@ theorem lockstep_twin :
     exact iff_of_true hP h2
   · rintro _ _ ⟨rfl, rfl⟩
     exact iff_of_false (Grid.Done.not_raceEnabled hsP hP) (Grid.Done.not_raceEnabled hs2 h2)
-  · have : GPUProof.racy sig (doneP.mem.trace.map (Event.toCore two)).reverse =
-        GPUProof.racy sig (done2.mem.trace.map (Event.toCore two)).reverse := by rw [h]
-    rw [show GPUProof.racy sig (doneP.mem.trace.map (Event.toCore two)).reverse = true by
+  · have : MojoProof.Core.racy sig (doneP.mem.trace.map (Event.toCore two)).reverse =
+        MojoProof.Core.racy sig (done2.mem.trace.map (Event.toCore two)).reverse := by rw [h]
+    rw [show MojoProof.Core.racy sig (doneP.mem.trace.map (Event.toCore two)).reverse = true by
         decide +kernel,
-      show GPUProof.racy sig (done2.mem.trace.map (Event.toCore two)).reverse = false by
+      show MojoProof.Core.racy sig (done2.mem.trace.map (Event.toCore two)).reverse = false by
         decide +kernel] at this
     cases this
 

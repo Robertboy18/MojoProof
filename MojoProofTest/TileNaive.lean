@@ -19,14 +19,14 @@ through the library's `mat_refines` (MojoProof/Tile/Mat.lean) and `mat_holds`
   at the tile oracle of the kernel's oracle numbers (`pairOracle` of `NaiveSpec.o`) ends without a
   fault, and every cell `(r, c)` in bounds and in the launch's window holds at cell `Nat.pair r c`
   of buffer 2 the float at its thread's output cell (`Elem.word`), a word that meets TorchLean's
-  product of the first `K` columns (`Meets`, with its graded clause: `GPUProof.Approx` at
-  `GPUProof.dotGrade` of every exact entries and grades at which the cell's inputs are
-  `GPUProof.Approx`);
+  product of the first `K` columns (`Meets`, with its graded clause: `MojoProof.Core.Approx` at
+  `MojoProof.Core.dotGrade` of every exact entries and grades at which the cell's inputs are
+  `MojoProof.Core.Approx`);
 * `naive_holds`: the family with one column (`n = 1`, `B` of one row) meets the matrix-vector
   spec: for every row stride, oracle family, launch valid with `z` sides 1 whose window covers
   the `m` rows and column 0, width, sizes below `2 ^ 31`, blocks, tensors and memory of
   `Mat.Pre`, in every observation `Bk` of a complete run, the floats of `Bk`'s output block at
-  the rows' cells `i * sC * 4` meet `GPUProof.Spec.matVec GPUProof.matVecGrade`'s rule at
+  the rows' cells `i * sC * 4` meet `MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade`'s rule at
   `matIn A B` (`mat_holds` at `NaiveFam.sound`);
 * `naive_pre`: `Mat.pre_mem` at every size within the family's bounds (`1 ≤ sC`, `K ≤ sA`,
   `K ≤ sB`, and `m * sC`, `m * sA`, `sB` below `2 ^ 31`), for every tensors, at the memory
@@ -38,7 +38,7 @@ through the library's `mat_refines` (MojoProof/Tile/Mat.lean) and `mat_holds`
 * `naiveSetups`, `naive_fits`, `naive_meetsAt`: the family's setups with one column (every
   launch, memory and tensors of `Mat.Pre`, the oracle family admitted alone), which fit
   (`NaiveFam.sound`), so its behaviors `kernelRows` meet the matrix-vector spec through
-  `GPUProof.MeetsAt` (`kernelRows_meetsAt`), at every row stride and width;
+  `MojoProof.Core.MeetsAt` (`kernelRows_meetsAt`), at every row stride and width;
 * `tensA`, `tensB`, `matIn_tens`, `naive_rows`: at every row stride, width, size `(m, K)` within
   the family's bounds and input words `W`, the tensors of `W` (`+0` past `K`) at the launch of
   `max m 1` blocks of one thread and the memory of `naive_pre` are a setup in `naiveSetups`, so
@@ -114,7 +114,7 @@ window covers the `m` rows and column 0, width `bits`, sizes `m` and `K` below `
 tensors `A` (`m × sA`) and `B` (`1 × sB`) and memory of `Mat.Pre` at `n = 1`, and every
 observation `Bk` of a complete run of `NaiveFam.prog sA sB sC` under `ω` (`Kernel.Obs`): the
 floats of `Bk`'s output block `bC` at the rows' cells `i * sC * 4` (`Elem.word`) are words `W' i`
-that meet `GPUProof.Spec.matVec GPUProof.matVecGrade`'s rule at size `(m, K)` and encoding
+that meet `MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade`'s rule at size `(m, K)` and encoding
 `matVecEnc` of binary32 from `matIn A B` (`mat_holds`, whose kernel premise is `NaiveFam.sound`
 through `bytes_eq`). A test of `mat_holds` on the naive family, not a kernel theorem. -/
 theorem naive_holds {sA sB sC : Nat} {ω : Nat → Nat → Nat} {L : Launch} (hL : L.Valid)
@@ -129,7 +129,7 @@ theorem naive_holds {sA sB sC : Nat} {ω : Nat → Nat → Nat} {L : Launch} (hL
     ∃ W' : Fin m → Model FloatTy.float.fmt,
       (∀ i : Fin m, Elem.word naive.prog.layout .float bC (fun r => r * sC * 4) Bk i =
         some (W' i)) ∧
-      (GPUProof.Spec.matVec GPUProof.matVecGrade GPUProof.matVecGrade_mono).rule.Holds (m, K)
+      (MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade MojoProof.Core.matVecGrade_mono).rule.Holds (m, K)
         (matVecEnc FloatTy.float.fmt bits (m, K)) (matIn A B h.le.2.1 h.le.2.2) W' :=
   mat_holds (l := naive.prog.layout) (ft := .float) (w := 4) hL hz hX hY (by decide) bits h.le.1
     (by
@@ -190,7 +190,7 @@ theorem naive_words {ch : Nat → Nat} {Bk : Nat → Option Sem.Block}
     ∃ W' : Fin 2 → Model FloatTy.float.fmt,
       (∀ i : Fin 2, Elem.word naive.prog.layout .float 1 (fun r => r * 1 * 4) Bk i =
         some (W' i)) ∧
-      (GPUProof.Spec.matVec GPUProof.matVecGrade GPUProof.matVecGrade_mono).rule.Holds (2, 3)
+      (MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade MojoProof.Core.matVecGrade_mono).rule.Holds (2, 3)
         (matVecEnc FloatTy.float.fmt 32 (2, 3)) (matIn (gen 2 3) (gen 1 3) le_rfl le_rfl) W' ∧
       (W' 0).toNatBits = 0x40c00000 ∧ (W' 1).toNatBits = 0xbf800000 := by
   obtain ⟨W', hW', hH⟩ := naive_holds NaiveOut.validZ ⟨rfl, rfl⟩ (by decide) (by decide) 32 preV
@@ -268,14 +268,14 @@ theorem naive_fits (sA sB sC : Nat) : ∀ m K W, ∀ s ∈ naiveSetups sA sB sC 
   rw [← bytes_eq ω L h.le.2.1 h.le.2.2 A B]
   exact NaiveFam.sound hL hz h ⟨hm, by decide, hK⟩
 
-/-- **The naive kernel with one column meets the matrix-vector spec through `GPUProof.MeetsAt`**,
+/-- **The naive kernel with one column meets the matrix-vector spec through `MojoProof.Core.MeetsAt`**,
 for every row stride `sA`, `sB`, `sC` and width `bits`: the behaviors `kernelRows` of
 `NaiveFam.prog sA sB sC` at its setups `naiveSetups` meet
-`GPUProof.Spec.matVec GPUProof.matVecGrade` at the encoding `matVecEnc` of binary32
+`MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade` at the encoding `matVecEnc` of binary32
 (`kernelRows_meetsAt` at `naive_fits`). A test of `kernelRows_meetsAt` on the naive family, not
 a kernel theorem. -/
 theorem naive_meetsAt (sA sB sC bits : Nat) :
-    GPUProof.MeetsAt (GPUProof.Spec.matVec GPUProof.matVecGrade GPUProof.matVecGrade_mono)
+    MojoProof.Core.MeetsAt (MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade MojoProof.Core.matVecGrade_mono)
       (kernelRows (NaiveFam.prog sA sB sC) (NaiveFam.fn sA sB sC) naive.prog.layout .float 4 bits
         (naiveSetups sA sB sC)) (matVecEnc FloatTy.float.fmt bits) :=
   kernelRows_meetsAt (by decide) bits (naive_fits sA sB sC)
@@ -316,7 +316,7 @@ theorem naive_rows {sA sB sC m K : Nat} (bits : Nat) (hle : 1 ≤ sC ∧ K ≤ s
     (W : Fin m × Fin K ⊕ Fin K → Model FloatTy.float.fmt) :
     ∃ W', W' ∈ kernelRows (NaiveFam.prog sA sB sC) (NaiveFam.fn sA sB sC) naive.prog.layout .float
         4 bits (naiveSetups sA sB sC) (m, K) (matVecEnc FloatTy.float.fmt bits (m, K)) W ∧
-      (GPUProof.Spec.matVec GPUProof.matVecGrade GPUProof.matVecGrade_mono).rule.Holds (m, K)
+      (MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade MojoProof.Core.matVecGrade_mono).rule.Holds (m, K)
         (matVecEnc FloatTy.float.fmt bits (m, K)) W W' := by
   have hm : m ≤ m * sC := Nat.le_mul_of_pos_right m hle.1
   have h := naive_pre hle hlt (tensA sA W) (tensB sB W)
@@ -341,7 +341,7 @@ theorem naive_rows_3x4 (A : Tensor (Model FloatTy.float.fmt) [3, 5])
     ∃ W', W' ∈ kernelRows (NaiveFam.prog 5 6 2) (NaiveFam.fn 5 6 2) naive.prog.layout .float 4 32
         (naiveSetups 5 6 2) (3, 4) (matVecEnc FloatTy.float.fmt 32 (3, 4))
         (matIn A B (by decide) (by decide)) ∧
-      (GPUProof.Spec.matVec GPUProof.matVecGrade GPUProof.matVecGrade_mono).rule.Holds (3, 4)
+      (MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade MojoProof.Core.matVecGrade_mono).rule.Holds (3, 4)
         (matVecEnc FloatTy.float.fmt 32 (3, 4)) (matIn A B (by decide) (by decide)) W' :=
   naive_rows 32 (by decide) (by decide) _
 
@@ -353,7 +353,7 @@ theorem naive_rows_5x7 (A : Tensor (Model FloatTy.float.fmt) [5, 7])
     ∃ W', W' ∈ kernelRows (NaiveFam.prog 7 7 1) (NaiveFam.fn 7 7 1) naive.prog.layout .float 4 32
         (naiveSetups 7 7 1) (5, 7) (matVecEnc FloatTy.float.fmt 32 (5, 7))
         (matIn A B le_rfl le_rfl) ∧
-      (GPUProof.Spec.matVec GPUProof.matVecGrade GPUProof.matVecGrade_mono).rule.Holds (5, 7)
+      (MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade MojoProof.Core.matVecGrade_mono).rule.Holds (5, 7)
         (matVecEnc FloatTy.float.fmt 32 (5, 7)) (matIn A B le_rfl le_rfl) W' :=
   naive_rows 32 (by decide) (by decide) _
 
@@ -407,22 +407,22 @@ example (A : Tensor (Model FloatTy.float.fmt) [1, 768])
 
 /-- The graded clause of `naive_tile` at the corpus program at the launch `L12` and memory
 `mem12 A B` at `K = 768`: for every `A`, `B`, oracle family, column `c < 2`, exact entries `a`,
-`x` and grades `ga`, `gx` at which row 0 of `A` and row `c` of `B` are `GPUProof.Approx`, the word
-at cell `(0, c)` is `GPUProof.Approx` at `GPUProof.dotGrade` of `Σₖ aₖ xₖ` (`Meets`' third
+`x` and grades `ga`, `gx` at which row 0 of `A` and row `c` of `B` are `MojoProof.Core.Approx`, the word
+at cell `(0, c)` is `MojoProof.Core.Approx` at `MojoProof.Core.dotGrade` of `Σₖ aₖ xₖ` (`Meets`' third
 clause). -/
 example (A : Tensor (Model FloatTy.float.fmt) [1, 768])
     (B : Tensor (Model FloatTy.float.fmt) [2, 768]) (ω : Nat → Nat → Nat) {ch : Nat → Nat}
     {Bk : Nat → Option Sem.Block}
     (hB : Kernel.Obs naive.prog naive.fn_0 L12 (Mat.args z 1 2 3 1 2 768) (mem12 A B)
       (fun m => some m.blocks) ch ω Bk) (c : Nat) (hc : c < 2) (a x : Fin 768 → ℝ)
-    (ga gx : Fin 768 → GPUProof.Grade)
-    (ha : ∀ k, GPUProof.Approx .real (ga k) (.ieee FloatTy.float.fmt)
+    (ga gx : Fin 768 → MojoProof.Core.Grade)
+    (ha : ∀ k, MojoProof.Core.Approx .real (ga k) (.ieee FloatTy.float.fmt)
       (Tensor.get2 A 0 k).toReal? (a k))
-    (hx : ∀ k, GPUProof.Approx .real (gx k) (.ieee FloatTy.float.fmt)
+    (hx : ∀ k, MojoProof.Core.Approx .real (gx k) (.ieee FloatTy.float.fmt)
       (Tensor.get2 B ⟨c, hc⟩ k).toReal? (x k)) :
     ∃ st, runAll (pairOracle fun t => o (ω t)) (dot true 768 (place L12 1 2)) 4 (mats A B) =
         .ok st ∧ ∃ v, st.cells 2 (Nat.pair 0 c) = some v ∧
-      GPUProof.Approx .real (GPUProof.dotGrade (.ieee FloatTy.float.fmt) 768 a x ga gx)
+      MojoProof.Core.Approx .real (MojoProof.Core.dotGrade (.ieee FloatTy.float.fmt) 768 a x ga gx)
         (.ieee FloatTy.float.fmt) v.toReal? (∑ k, a k * x k) := by
   obtain ⟨st, hr, h⟩ := naive_tile NaiveOut.validZ ⟨rfl, rfl⟩ (pre12 A B le_rfl) (by decide) hB
   obtain ⟨_, _, _, _, v, hv, _, hm⟩ := h 0 c (by decide) hc (by decide) (hc.trans_le (by decide))

@@ -1,5 +1,5 @@
 import MojoProof.Sem.FloatRel
-import GPUProof.Spec.Linear
+import MojoProof.Core.Spec.Linear
 import MojoProof.Float.Tree
 import FloatLib.Floats.Formats.BinaryInterchange.Reduction.Schedule.Runtime
 import FloatLib.Floats.Formats.BinaryInterchange.Conversion.Cast.Proof
@@ -51,16 +51,16 @@ Proved:
 * `treeDot_approx`: for every IEEE format, flag, oracle sequence, lane count `W`, lane length
   `L`, length `n`, tree over the lanes and input grade, the word `treeDot t c o ls` (a loop from
   `+0` per lane over at most `L` of the pairs, the lanes' words added by `Model.add` along the
-  tree `t` whose leaves are `0, …, W - 1`, each once) over words that are `GPUProof.Approx` at
-  their grades of exact entries is `GPUProof.Approx` at `GPUProof.laneGrade (.ieee fmt) W
+  tree `t` whose leaves are `0, …, W - 1`, each once) over words that are `MojoProof.Core.Approx` at
+  their grades of exact entries is `MojoProof.Core.Approx` at `MojoProof.Core.laneGrade (.ieee fmt) W
   t.depth L n` of the exact dot product; `treeDot_error` is the error half, from
   `Float.sum_error` (the tree's sum of the lanes), `lanes_error` (the lanes' loops) and
-  `GPUProof.sum_mul_sub_le` (the inputs' error). Every order of the lanes' sum is covered, so
+  `MojoProof.Core.sum_mul_sub_le` (the inputs' error). Every order of the lanes' sum is covered, so
   each lane of a butterfly is an instance (MojoProof/Tile/MatVec.lean).
 * `dotLoop_approx`: for every IEEE format, flag, oracle sequence, length and input grade, the word
-  of `dotLoop` from `+0` over words that are `GPUProof.Approx` at their grades of exact entries
-  is `GPUProof.Approx` at `GPUProof.dotGrade` of the exact dot product: `treeDot_approx` at one
-  lane, the tree of one leaf, as `GPUProof.dotGrade` is `GPUProof.laneGrade` at one lane and depth
+  of `dotLoop` from `+0` over words that are `MojoProof.Core.Approx` at their grades of exact entries
+  is `MojoProof.Core.Approx` at `MojoProof.Core.dotGrade` of the exact dot product: `treeDot_approx` at one
+  lane, the tree of one leaf, as `MojoProof.Core.dotGrade` is `MojoProof.Core.laneGrade` at one lane and depth
   `0`. `dotGrade_ieee` shows that grade's error is `dotLoopBound` at its sum plus its cross sum,
   and `dotLoop_error_graded` (`treeDot_error`'s case) is the error half.
 * `floatBin_dotStep`: for every float type and flags without `nnan`, `ninf`, `nsz`, `reassoc`,
@@ -75,7 +75,7 @@ With the lemmas they use: `NaNEq.symm`, `NaNEq.trans`, `NaNEq.eq_isNaN`, `nanEq_
 of the factors that keeps each non-NaN word, so MojoProof/Sem/Matmul.lean uses it for TorchLean's
 fold), `dotLoop_error_step`, `dotLoop_error_of`, `dotLoopBound_le_dotBound`, `dotLoopBound_succ`,
 `dotLoopBound_mono`, `dotStep_finite`, `isFinite_dotLoop_of` and `sum_abs_mul_le_graded`;
-`dotBound_le_dotGrade` compares `dotBound` after `K` iterations with `GPUProof.dotGrade` at
+`dotBound_le_dotGrade` compares `dotBound` after `K` iterations with `MojoProof.Core.dotGrade` at
 length `K + 1`.
 -/
 
@@ -119,11 +119,11 @@ noncomputable def dotLoopBound (fmt : FloatFormat) (K : Nat) (T : ℝ) : ℝ :=
 
 /-- `NaNEq` is symmetric, in every format. -/
 theorem NaNEq.symm {x y : Model fmt} (h : NaNEq x y) : NaNEq y x :=
-  (GPUProof.UpToNaN.equivalence _).symm h
+  (MojoProof.Core.UpToNaN.equivalence _).symm h
 
 /-- `NaNEq` is transitive, in every format: a word related to a NaN is a NaN. -/
 theorem NaNEq.trans {x y z : Model fmt} (h₁ : NaNEq x y) (h₂ : NaNEq y z) : NaNEq x z :=
-  (GPUProof.UpToNaN.equivalence _).trans h₁ h₂
+  (MojoProof.Core.UpToNaN.equivalence _).trans h₁ h₂
 
 /-- The two halves of `NaNEq x y`, in every format: when `y` is not a NaN, `x` is `y`; and `x` is
 a NaN exactly when `y` is. -/
@@ -750,32 +750,32 @@ theorem dotLoop_neverFuse (o : Nat → Nat × Nat) (acc : Model fmt)
     rw [h]
     exact ih (fun j => o (j + 1)) _
 
-/-- **`GPUProof.dotGrade` is the loop's bound**: for every binary interchange format `fmt`, length
+/-- **`MojoProof.Core.dotGrade` is the loop's bound**: for every binary interchange format `fmt`, length
 `n`, exact entries `a`, `x` and grades `ga`, `gx`, `dotGrade (.ieee fmt) n a x ga gx` has error
 `dotLoopBound fmt n S + P` and magnitude the larger of `S + (dotLoopBound fmt n S + P)` and
 `⨆ₖ max (ga k).mag (gx k).mag`, with `S = Σₖ (|aₖ| + eₐₖ)(|xₖ| + eₓₖ)`,
-`P = Σₖ (|aₖ| eₓₖ + |xₖ| eₐₖ + eₐₖ eₓₖ)` and `e = GPUProof.Grade.pos`: `GPUProof.laneGrade` at one
+`P = Σₖ (|aₖ| eₓₖ + |xₖ| eₐₖ + eₐₖ eₓₖ)` and `e = MojoProof.Core.Grade.pos`: `MojoProof.Core.laneGrade` at one
 lane of `n` terms and depth `0`. -/
 theorem dotGrade_ieee (fmt : FloatFormat) (n : Nat) (a x : Fin n → ℝ)
-    (ga gx : Fin n → GPUProof.Grade) :
-    GPUProof.dotGrade (.ieee fmt) n a x ga gx =
+    (ga gx : Fin n → MojoProof.Core.Grade) :
+    MojoProof.Core.dotGrade (.ieee fmt) n a x ga gx =
       ⟨dotLoopBound fmt n (∑ k, (|a k| + (ga k).pos) * (|x k| + (gx k).pos)) +
           ∑ k, (|a k| * (gx k).pos + |x k| * (ga k).pos + (ga k).pos * (gx k).pos),
         max (∑ k, (|a k| + (ga k).pos) * (|x k| + (gx k).pos) +
           (dotLoopBound fmt n (∑ k, (|a k| + (ga k).pos) * (|x k| + (gx k).pos)) +
             ∑ k, (|a k| * (gx k).pos + |x k| * (ga k).pos + (ga k).pos * (gx k).pos)))
           (⨆ k, max (ga k).mag (gx k).mag)⟩ := by
-  simp only [GPUProof.dotGrade, GPUProof.laneGrade, GPUProof.NumFormat.roundoff,
-    GPUProof.NumFormat.underflow, Nat.cast_one, pow_zero, add_zero, one_mul, dotLoopBound]
+  simp only [MojoProof.Core.dotGrade, MojoProof.Core.laneGrade, MojoProof.Core.NumFormat.roundoff,
+    MojoProof.Core.NumFormat.underflow, Nat.cast_one, pow_zero, add_zero, one_mul, dotLoopBound]
 
-/-- `dotBound` is at most the error of `GPUProof.dotGrade`, for every binary interchange format
+/-- `dotBound` is at most the error of `MojoProof.Core.dotGrade`, for every binary interchange format
 `fmt`, every number of iterations `K` and exact entries `a`, `x` of length `K + 1` whose grades
 carry no error: at `T = Σₖ |aₖ| |xₖ|`, `dotBound fmt K T ≤ (dotGrade (.ieee fmt) (K + 1) a x ga
 gx).err`. -/
 theorem dotBound_le_dotGrade (fmt : FloatFormat) (K : Nat) (a x : Fin (K + 1) → ℝ)
-    {ga gx : Fin (K + 1) → GPUProof.Grade} (ha : ∀ k, (ga k).err ≤ 0) (hx : ∀ k, (gx k).err ≤ 0) :
+    {ga gx : Fin (K + 1) → MojoProof.Core.Grade} (ha : ∀ k, (ga k).err ≤ 0) (hx : ∀ k, (gx k).err ≤ 0) :
     dotBound fmt K (∑ k, |a k| * |x k|) ≤
-      (GPUProof.dotGrade (.ieee fmt) (K + 1) a x ga gx).err := by
+      (MojoProof.Core.dotGrade (.ieee fmt) (K + 1) a x ga gx).err := by
   have pa : ∀ k, (ga k).pos = 0 := fun k => max_eq_right (ha k)
   have px : ∀ k, (gx k).pos = 0 := fun k => max_eq_right (hx k)
   have hu := Model.unitRoundoffAt_pos fmt
@@ -786,12 +786,12 @@ theorem dotBound_le_dotGrade (fmt : FloatFormat) (K : Nat) (a x : Fin (K + 1) �
   simp only [pa, px, add_zero, mul_zero, Finset.sum_const_zero, dotBound, dotLoopBound]
   gcongr
 
-/-- The words' absolute products are at most `GPUProof.dotGrade`'s sum, for every format, length
+/-- The words' absolute products are at most `MojoProof.Core.dotGrade`'s sum, for every format, length
 and input grade: when each word `w k`, `v k` is within `(ga k).err`, `(gx k).err` of the exact
 `a k`, `x k`, `Σₖ |wₖ vₖ| ≤ Σₖ (|aₖ| + eₐₖ)(|xₖ| + eₓₖ)` (real values of the words), with
-`e = GPUProof.Grade.pos`. -/
+`e = MojoProof.Core.Grade.pos`. -/
 theorem sum_abs_mul_le_graded {n : Nat} (w v : Fin n → Model fmt) (a x : Fin n → ℝ)
-    (ga gx : Fin n → GPUProof.Grade) (hw : ∀ k, |(w k).toReal - a k| ≤ (ga k).err)
+    (ga gx : Fin n → MojoProof.Core.Grade) (hw : ∀ k, |(w k).toReal - a k| ≤ (ga k).err)
     (hv : ∀ k, |(v k).toReal - x k| ≤ (gx k).err) :
     ∑ k, |(w k).toReal * (v k).toReal| ≤ ∑ k, (|a k| + (ga k).pos) * (|x k| + (gx k).pos) := by
   refine Finset.sum_le_sum fun k _ => ?_
@@ -871,25 +871,25 @@ theorem lanes_error (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat → N
     rw [Finset.sum_add_distrib, hB] at hV
     linarith
 
-/-- **Loops per lane added along a tree are within `GPUProof.laneGrade`**: for every IEEE format,
+/-- **Loops per lane added along a tree are within `MojoProof.Core.laneGrade`**: for every IEEE format,
 flag `c`, oracle sequences `o j`, lane count `W`, lane length `L`, length `n`, tree `t` whose
 leaves are the lanes `0, …, W - 1`, each once, lists `ls j` of at most `L` factor pairs that
 together are the pairs `(w k, v k)`, `k < n` (`hs`: every sum over the lanes' pairs is the sum
 over `k`), and input grades: when each word `w k`, `v k` is within `(ga k).err`, `(gx k).err` of
 the exact `a k`, `x k`, a finite `treeDot t c o ls` is within the error of
 `laneGrade (.ieee fmt) W t.depth L n a x ga gx` of `Σₖ aₖ xₖ` (`Float.sum_error`, `lanes_error`,
-`sum_abs_mul_le_graded`, `GPUProof.sum_mul_sub_le`). -/
+`sum_abs_mul_le_graded`, `MojoProof.Core.sum_mul_sub_le`). -/
 theorem treeDot_error (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat → Nat × Nat)
     {W L n : Nat} (t : Numerics.ReductionTree Nat) (ht : t.leaves.Perm (List.range W))
     (ls : Nat → List (Model fmt × Model fmt)) (hL : ∀ j < W, (ls j).length ≤ L)
     (w v : Fin n → Model fmt)
     (hs : ∀ g : Model fmt × Model fmt → ℝ,
       ∑ j ∈ Finset.range W, ((ls j).map g).sum = ∑ k, g (w k, v k))
-    (a x : Fin n → ℝ) (ga gx : Fin n → GPUProof.Grade)
+    (a x : Fin n → ℝ) (ga gx : Fin n → MojoProof.Core.Grade)
     (hw : ∀ k, |(w k).toReal - a k| ≤ (ga k).err) (hv : ∀ k, |(v k).toReal - x k| ≤ (gx k).err)
     (h : (treeDot t c o ls).isFinite = true) :
     |(treeDot t c o ls).toReal - ∑ k, a k * x k| ≤
-      (GPUProof.laneGrade (.ieee fmt) W t.depth L n a x ga gx).err := by
+      (MojoProof.Core.laneGrade (.ieee fmt) W t.depth L n a x ga gx).err := by
   have hr : ∀ f : Nat → ℝ, ((List.range W).map f).sum = ∑ j ∈ Finset.range W, f j := fun f => by
     rw [Finset.sum_eq_multiset_sum, Finset.range_val, Multiset.range, Multiset.map_coe,
       Multiset.sum_coe]
@@ -904,7 +904,7 @@ theorem treeDot_error (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat →
   rw [hsP, hsQ] at e1
   rw [hsQ] at e2
   have hT := sum_abs_mul_le_graded w v a x ga gx hw hv
-  have hD := GPUProof.sum_mul_sub_le (fun k => (w k).toReal) (fun k => (v k).toReal) a x ga gx hw hv
+  have hD := MojoProof.Core.sum_mul_sub_le (fun k => (w k).toReal) (fun k => (v k).toReal) a x ga gx hw hv
   have hu := Model.unitRoundoffAt_pos fmt
   have hq1 : 1 ≤ (1 + Model.unitRoundoffAt fmt) ^ t.depth := one_le_pow₀ (by linarith)
   have hqL : 1 ≤ (1 + Model.unitRoundoffAt fmt) ^ L := one_le_pow₀ (by linarith)
@@ -915,7 +915,7 @@ theorem treeDot_error (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat →
     by nlinarith
   have m1 := mul_le_mul_of_nonneg_left e2 (sub_nonneg.2 hq1)
   have m2 := mul_le_mul_of_nonneg_left hT hγ
-  simp only [GPUProof.laneGrade, GPUProof.NumFormat.roundoff, GPUProof.NumFormat.underflow]
+  simp only [MojoProof.Core.laneGrade, MojoProof.Core.NumFormat.roundoff, MojoProof.Core.NumFormat.underflow]
   rw [hp]
   unfold treeDot
   linarith [abs_sub_le (t.eval (fun x y => Model.add x y)
@@ -925,14 +925,14 @@ theorem treeDot_error (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat →
     abs_sub_le (∑ j ∈ Finset.range W, (dotLoop c (o j) (Model.zero fmt false) (ls j)).toReal)
       (∑ k, (w k).toReal * (v k).toReal) (∑ k, a k * x k)]
 
-/-- **Loops per lane added along a tree meet `GPUProof.laneGrade`**: for every IEEE format, flag
+/-- **Loops per lane added along a tree meet `MojoProof.Core.laneGrade`**: for every IEEE format, flag
 `c`, oracle sequences `o j` (each iteration fused or not), lane count `W`, lane length `L`,
 length `n`, tree `t` whose leaves are the lanes `0, …, W - 1`, each once, lists `ls j` of at most
 `L` factor pairs that together are the pairs `(w k, v k)` (`hs`), and input grades `ga`, `gx`:
-when each word `w k`, `v k` is `GPUProof.Approx` at `ga k`, `gx k` of the exact `a k`, `x k`,
-`treeDot t c o ls` is `GPUProof.Approx` at `laneGrade (.ieee fmt) W t.depth L n a x ga gx` of
+when each word `w k`, `v k` is `MojoProof.Core.Approx` at `ga k`, `gx k` of the exact `a k`, `x k`,
+`treeDot t c o ls` is `MojoProof.Core.Approx` at `laneGrade (.ieee fmt) W t.depth L n a x ga gx` of
 `Σₖ aₖ xₖ`. When the grade's magnitude is at most the largest finite value, so is each input
-grade's (`GPUProof.laneGrade_mag`): each word is finite and within its grade's error, so each
+grade's (`MojoProof.Core.laneGrade_mag`): each word is finite and within its grade's error, so each
 lane's pairs are finite (by `hs` at the count of pairs with a word that is not finite), each
 lane's loop is finite (`isFinite_dotLoop`), the tree's sum is finite (`Float.isFinite_eval`), and
 it is within the grade's error (`treeDot_error`). -/
@@ -942,19 +942,19 @@ theorem treeDot_approx (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat �
     (w v : Fin n → Model fmt)
     (hs : ∀ g : Model fmt × Model fmt → ℝ,
       ∑ j ∈ Finset.range W, ((ls j).map g).sum = ∑ k, g (w k, v k))
-    (a x : Fin n → ℝ) (ga gx : Fin n → GPUProof.Grade)
-    (hw₀ : ∀ k, GPUProof.Approx .real (ga k) (.ieee fmt) (w k).toReal? (a k))
-    (hv₀ : ∀ k, GPUProof.Approx .real (gx k) (.ieee fmt) (v k).toReal? (x k)) :
-    GPUProof.Approx .real (GPUProof.laneGrade (.ieee fmt) W t.depth L n a x ga gx) (.ieee fmt)
+    (a x : Fin n → ℝ) (ga gx : Fin n → MojoProof.Core.Grade)
+    (hw₀ : ∀ k, MojoProof.Core.Approx .real (ga k) (.ieee fmt) (w k).toReal? (a k))
+    (hv₀ : ∀ k, MojoProof.Core.Approx .real (gx k) (.ieee fmt) (v k).toReal? (x k)) :
+    MojoProof.Core.Approx .real (MojoProof.Core.laneGrade (.ieee fmt) W t.depth L n a x ga gx) (.ieee fmt)
       (treeDot t c o ls).toReal? (∑ k, a k * x k) := by
-  rw [GPUProof.Approx.model]
+  rw [MojoProof.Core.Approx.model]
   intro hmag
   have hw : ∀ k, (w k).isFinite = true ∧ |(w k).toReal - a k| ≤ (ga k).err := fun k =>
-    (GPUProof.Approx.model _ _ _).1 (hw₀ k)
-      ((GPUProof.laneGrade_mag _ _ _ _ _ a x ga gx k).1.trans hmag)
+    (MojoProof.Core.Approx.model _ _ _).1 (hw₀ k)
+      ((MojoProof.Core.laneGrade_mag _ _ _ _ _ a x ga gx k).1.trans hmag)
   have hv : ∀ k, (v k).isFinite = true ∧ |(v k).toReal - x k| ≤ (gx k).err := fun k =>
-    (GPUProof.Approx.model _ _ _).1 (hv₀ k)
-      ((GPUProof.laneGrade_mag _ _ _ _ _ a x ga gx k).2.trans hmag)
+    (MojoProof.Core.Approx.model _ _ _).1 (hv₀ k)
+      ((MojoProof.Core.laneGrade_mag _ _ _ _ _ a x ga gx k).2.trans hmag)
   have hp : ∀ j < W, ∀ ab ∈ ls j, ab.1.isFinite = true ∧ ab.2.isFinite = true := by
     intro j hj ab hab
     let g : Model fmt × Model fmt → ℝ := fun ab =>
@@ -997,7 +997,7 @@ theorem treeDot_approx (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat �
     (Finset.sum_nonneg fun k _ => abs_nonneg _).trans hT
   have hγ : 0 ≤ (1 + Model.unitRoundoffAt fmt) ^ L * (1 + Model.unitRoundoffAt fmt) ^ t.depth - 1 :=
     by nlinarith
-  simp only [GPUProof.laneGrade, GPUProof.NumFormat.roundoff, GPUProof.NumFormat.underflow,
+  simp only [MojoProof.Core.laneGrade, MojoProof.Core.NumFormat.roundoff, MojoProof.Core.NumFormat.underflow,
     pow_add] at hmag
   have hm := (le_max_left _ _).trans hmag
   have hlane : ∀ j < W, (dotLoop c (o j) (Model.zero fmt false) (ls j)).isFinite = true := by
@@ -1033,32 +1033,32 @@ theorem treeDot_approx (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat �
   exact ⟨hf, treeDot_error hfmt c o t ht ls hL w v hs a x ga gx (fun k => (hw k).2)
     (fun k => (hv k).2) hf⟩
 
-/-- **The loop at inputs with error is within `GPUProof.dotGrade`**: for every binary interchange
+/-- **The loop at inputs with error is within `MojoProof.Core.dotGrade`**: for every binary interchange
 format, flag, oracle and length `n`, when each word `w k`, `v k` is within `(ga k).err`,
 `(gx k).err` of the exact `a k`, `x k`, a finite loop from `+0` over the pairs is within the error
 of `dotGrade (.ieee fmt) n a x ga gx` of `Σₖ aₖ xₖ`, that is `dotLoopBound fmt n S + P` with
 `S = Σₖ (|aₖ| + eₐₖ)(|xₖ| + eₓₖ)`, `P = Σₖ (|aₖ| eₓₖ + |xₖ| eₐₖ + eₐₖ eₓₖ)` and
-`e = GPUProof.Grade.pos` (`dotGrade_ieee`): `treeDot_error` at one lane, the tree of one leaf. -/
+`e = MojoProof.Core.Grade.pos` (`dotGrade_ieee`): `treeDot_error` at one lane, the tree of one leaf. -/
 theorem dotLoop_error_graded (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat × Nat) {n : Nat}
-    (w v : Fin n → Model fmt) (a x : Fin n → ℝ) (ga gx : Fin n → GPUProof.Grade)
+    (w v : Fin n → Model fmt) (a x : Fin n → ℝ) (ga gx : Fin n → MojoProof.Core.Grade)
     (hw : ∀ k, |(w k).toReal - a k| ≤ (ga k).err) (hv : ∀ k, |(v k).toReal - x k| ≤ (gx k).err)
     (h : (dotLoop c o (Model.zero fmt false) (List.ofFn fun k => (w k, v k))).isFinite = true) :
     |(dotLoop c o (Model.zero fmt false) (List.ofFn fun k => (w k, v k))).toReal -
-        ∑ k, a k * x k| ≤ (GPUProof.dotGrade (.ieee fmt) n a x ga gx).err :=
+        ∑ k, a k * x k| ≤ (MojoProof.Core.dotGrade (.ieee fmt) n a x ga gx).err :=
   treeDot_error (W := 1) (L := n) hfmt c (fun _ => o) (.leaf 0) (.refl _)
     (fun _ => List.ofFn fun k => (w k, v k)) (fun _ _ => (List.length_ofFn ..).le) w v
     (fun _ => by simp [List.map_ofFn, List.sum_ofFn, Function.comp_def]) a x ga gx hw hv h
 
-/-- **dotLoop's word meets `GPUProof.dotGrade`**: for every binary interchange format, flag `c`,
+/-- **dotLoop's word meets `MojoProof.Core.dotGrade`**: for every binary interchange format, flag `c`,
 oracle sequence `o` (each iteration fused or not), length `n` and input grades `ga`, `gx`, when
-each word `w k`, `v k` is `GPUProof.Approx` at `ga k`, `gx k` of the exact `a k`, `x k`, the word
-of `dotLoop` from `+0` over the pairs is `GPUProof.Approx` at `dotGrade (.ieee fmt) n a x ga gx`
+each word `w k`, `v k` is `MojoProof.Core.Approx` at `ga k`, `gx k` of the exact `a k`, `x k`, the word
+of `dotLoop` from `+0` over the pairs is `MojoProof.Core.Approx` at `dotGrade (.ieee fmt) n a x ga gx`
 of `Σₖ aₖ xₖ`: `treeDot_approx` at one lane, the tree of one leaf. -/
 theorem dotLoop_approx (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat × Nat) {n : Nat}
-    (w v : Fin n → Model fmt) (a x : Fin n → ℝ) (ga gx : Fin n → GPUProof.Grade)
-    (hw₀ : ∀ k, GPUProof.Approx .real (ga k) (.ieee fmt) (w k).toReal? (a k))
-    (hv₀ : ∀ k, GPUProof.Approx .real (gx k) (.ieee fmt) (v k).toReal? (x k)) :
-    GPUProof.Approx .real (GPUProof.dotGrade (.ieee fmt) n a x ga gx) (.ieee fmt)
+    (w v : Fin n → Model fmt) (a x : Fin n → ℝ) (ga gx : Fin n → MojoProof.Core.Grade)
+    (hw₀ : ∀ k, MojoProof.Core.Approx .real (ga k) (.ieee fmt) (w k).toReal? (a k))
+    (hv₀ : ∀ k, MojoProof.Core.Approx .real (gx k) (.ieee fmt) (v k).toReal? (x k)) :
+    MojoProof.Core.Approx .real (MojoProof.Core.dotGrade (.ieee fmt) n a x ga gx) (.ieee fmt)
       (dotLoop c o (Model.zero fmt false) (List.ofFn fun k => (w k, v k))).toReal?
       (∑ k, a k * x k) :=
   treeDot_approx (W := 1) (L := n) hfmt c (fun _ => o) (.leaf 0) (.refl _)

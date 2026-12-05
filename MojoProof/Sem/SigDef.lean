@@ -1,12 +1,12 @@
-import GPUProof.Laminar
-import GPUProof.Run
+import MojoProof.Core.Laminar
+import MojoProof.Core.Run
 import MojoProof.Sem.Grid
 import Std.Data.HashMap
 
 /-!
 # The definitions of MojoProof's signature
 
-`sig`, MojoProof's machine as a machine of the core (`GPUProof.Sig`), and every definition of
+`sig`, MojoProof's machine as a machine of the core (`MojoProof.Core.Sig`), and every definition of
 MojoProof that it reaches above MojoProof/Sem/Grid.lean, so that the modules from
 MojoProof/Sem/Spec.lean up can state a theorem with the core's predicates at `sig`.
 MojoProof/Sem/Sig.lean has `sig`'s simp and transport lemmas, and docs/proofs/sig.md the table of
@@ -359,7 +359,7 @@ def Mem.run (m : Mem) (ops : List Mem.Op) : Mem := ops.foldl Mem.apply m
 /-- The core's kind of access `a`: an update by the operation of an `atomicrmw`'s access, its
 read and its write alike (`Stmt.pending` logs both); a write; a frozen read for a load with
 `!invariant.load`; a read otherwise. -/
-def Access.kind (a : Access) : GPUProof.Kind RmwOp :=
+def Access.kind (a : Access) : MojoProof.Core.Kind RmwOp :=
   match a.atomic with
   | some op => .rmw op
   | none => if a.write then .write else if a.invariant then .frozen else .read
@@ -441,7 +441,7 @@ def sigCombine (op : RmwOp) (old arg : List MemByte) : Option (List MemByte) :=
 commuting `atomicrmw` operation (`RmwOp.commutes`, the signature's `commutes`) on the same bytes
 (buffer, offset and length). Two updates by an operation that does not commute (`xchg`, `nand`,
 `sub`, a float operation) are not exempt. -/
-def sigExempt (a b : GPUProof.Access (GPUProof.Agent Nat Empty) Nat RmwOp Unit) : Bool :=
+def sigExempt (a b : MojoProof.Core.Access (MojoProof.Core.Agent Nat Empty) Nat RmwOp Unit) : Bool :=
   match a.kind, b.kind with
   | .rmw op, .rmw op' =>
     op.commutes && op == op' && a.buf == b.buf && a.off == b.off && a.len == b.len
@@ -456,21 +456,21 @@ def collLevel : Intrinsic → Fin 4
 
 /-- Access `a` of a run as a core access: the access of its thread to its block from its
 offset, of its length and kind (`Access.kind`), through the one proxy. -/
-def Access.toCore (a : Access) : GPUProof.Access (GPUProof.Agent Nat Empty) Nat RmwOp Unit :=
+def Access.toCore (a : Access) : MojoProof.Core.Access (MojoProof.Core.Agent Nat Empty) Nat RmwOp Unit :=
   ⟨.thread a.who.thread, a.ptr.block, a.ptr.off, a.len, a.kind, ()⟩
 
 /-- Event `e` of a run of launch `L` as a core event: an access is its core access
 (`Access.toCore`); a barrier of block of threads `b` is the rendezvous of the threads of block
 `b` at object `b`. -/
 def Event.toCore (L : Launch) :
-    Event → GPUProof.Event (GPUProof.Agent Nat Empty) Nat RmwOp Unit Nat
+    Event → MojoProof.Core.Event (MojoProof.Core.Agent Nat Empty) Nat RmwOp Unit Nat
   | .access a => .access a.toCore
   | .barrier b => .sync b ((L.members (2, b)).map .thread)
 
 /-- The status of thread `n` of grid `g` as the core's status: its run or wait, with the
 intrinsic, arguments and declaration of its call; returned for a thread that has returned and
 for a number with no thread. -/
-def sigStatus (g : Grid) (n : Nat) : GPUProof.Status Thread (Intrinsic × List Val × Func) :=
+def sigStatus (g : Grid) (n : Nat) : MojoProof.Core.Status Thread (Intrinsic × List Val × Func) :=
   match g.threads[n]? with
   | some (.run t) => .run t
   | some (.wait t i args fn) => .wait t (i, args, fn)
@@ -517,7 +517,7 @@ blocks names a number below `next` or with a block (`Mem.BytesIn` at `Mem.Known`
 (`Mem.checkClosed`). MojoProof has no launch boundary, so the caller's memory after a launch
 (`endLaunch`) is the nearest one: the final blocks that every thread may access, the final `next`
 and the caller's trace, without the blocks of a block of threads or of one thread. -/
-@[reducible] def sig : GPUProof.Sig where
+@[reducible] def sig : MojoProof.Core.Sig where
   Launch := Launch
   Tid := Nat
   Job := Empty
@@ -601,9 +601,9 @@ and the caller's trace, without the blocks of a block of threads or of one threa
              next := s.1.mem.next }
 
 /-- `sig`'s `key` gives different bytes different numbers, for every two bytes: `Nat.pair` is
-injective, and so is the offset's number (`2·n` for `n`, `2·n+1` for `-(n+1)`). `GPUProof.kept_iff`
-holds for every numbering; this one makes `kept` at `sig` compare a byte written only with the
-frozen bytes equal to it (docs/proofs/core.md, "`kept`'s cost"). -/
+injective, and so is the offset's number (`2·n` for `n`, `2·n+1` for `-(n+1)`). `MojoProof.Core.kept_iff`
+holds for every numbering; at this one the ranges of two accesses to different blocks can meet,
+since a block's bytes are not numbered in one run (docs/proofs/core.md, "`kept`'s cost"). -/
 theorem sig_key_inj {l l' : sig.Loc} (h : sig.key l = sig.key l') : l = l' := by
   obtain ⟨b, i⟩ := l
   obtain ⟨b', i'⟩ := l'

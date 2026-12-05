@@ -100,7 +100,12 @@ def part_submodule(env: dict) -> dict:
     pkg/__init__.mojo called (grid 1) and passed as a value at grid 3 (unresolved, as before).
     The resolver's half: main calling `extra.run(ctx, 2)` (run launching k at grid `n`): the
     `reaches` cell's chain through the submodule's run (module and package), as through
-    pkg/__init__.mojo's `go(ctx, 2)` (grid 2), never no chain."""
+    pkg/__init__.mojo's `go(ctx, 2)` (grid 2), never no chain. The submodule only where the
+    package's file is sure not to bind the name (`Graph.absent`): `from pkg import tools`, its
+    pkg/__init__.mojo importing `tools` from a module of no file, declaring a struct `tools` with
+    no method, or `*`-importing a module of no file: not the submodule pkg/tools.mojo (outside,
+    the struct, other), `tools.run` not its run; the controls, pkg/__init__.mojo binding no
+    `tools`, or `*`-importing a module of a file that binds none: the submodule."""
     check = env['check']
     dc = 'from max.gpu.host import DeviceContext\n'
     run = (dc + 'from a import k\n\ndef {}(ctx: DeviceContext) raises:\n' + BUF +
@@ -148,6 +153,25 @@ def part_submodule(env: dict) -> dict:
           'control go(ctx, 2) of pkg/__init__.mojo: the chain through each one\'s launcher',
           got, [f'k@{lib}:1<pkg/extra.mojo:run:4', f'k@{lib}:1<pkg/extra/__init__.mojo:run:4',
                 f'k@{lib}:1<pkg/__init__.mojo:go:4'])
+    inits = ('from dep import tools\n', 'struct tools:\n    pass\n', 'from dep import *\n',
+             'comptime x = 1\n', 'from .other import *\n')
+    got = []
+    for i in inits:
+        g = sweep_graph.Graph(pathlib.Path('/nonexistent'), files={
+            'd/t.mojo': 'from pkg import tools\n\ndef main():\n    tools.run()\n',
+            'd/pkg/__init__.mojo': i, 'd/pkg/tools.mojo': 'def run():\n    pass\n',
+            'd/pkg/other.mojo': 'def go():\n    pass\n'})
+        got.append((g.member('d/t.mojo', 'tools'), g.origin('d/t.mojo', 'tools'),
+                    g.resolve('d/t.mojo', 'main', 'tools.run')))
+    init, sub = ('d/pkg/__init__.mojo', 'tools'), ('module', 'd/pkg/tools.mojo')
+    check('submodule: from pkg import tools, pkg/__init__.mojo importing tools from a module of '
+          'no file, declaring a struct tools with no method, *-importing a module of no file: '
+          'not the submodule; the controls, binding none, *-importing a file binding none: the '
+          'submodule', got,
+          [(('outside', None), init, ('outside', None)), (('struct', init), init, ('method', None)),
+           (('other', None), 'other', ('method', None)),
+           (sub, 'module', ('fn', ('d/pkg/tools.mojo', 'run'))),
+           (sub, 'module', ('fn', ('d/pkg/tools.mojo', 'run')))])
     return {}
 
 
@@ -187,15 +211,20 @@ def pinned_entries(cases: dict[str, str], more: dict[str, dict[str, str]] | None
 def part_noreturn(env: dict) -> dict:
     """A call that never returns ends its caller's sure span (`halts`, `Graph.noreturn`,
     `Graph.cut`, `Graph.must`): main calling `fail()`, whose body always raises, then launching
-    k at grid 1: a source candidate; `fail(1)` raising only under an `if`: 1 (a call that may
-    return keeps the span); the pinned `abort()` called by `fail()`: a candidate, and the same
-    `abort` at another digest (its body `pass`, so it returns): 1; a `while True` with no
-    `break`: a candidate, with one: 1; a `raise` in both branches of an `if`/`else`: a
-    candidate; `f()` calling itself only: a candidate (the greatest fixed point); `fail()` then
-    the gpu-intro shape: a candidate. Each refusal names its first may-edge and its kind (`after
-    a call of fail, which never returns`, `Graph.may_edges`); two rows of one test refused so
-    give the same refusals and reads with the witness step's shared graph as without, and the
-    step's summary counts them apart as source candidates (`summary`)."""
+    k at grid 1: a source candidate; `fail(1)` raising only under an `if`: a candidate (a call
+    of unknown completion, `sweep_complete.completion`: the reader decides no branch of the
+    callee); the pinned `abort()` called by `fail()`: a candidate, and the same `abort` at
+    another digest (its body `pass`, so it returns): 1; a `while True` with no `break`: a
+    candidate, with one: a candidate too (a body with a `while` is not shown to return); a
+    `raise` in both branches of an `if`/`else`: a candidate; `f()` calling itself only: a
+    candidate (the greatest fixed point); `fail()` then the gpu-intro shape: a candidate;
+    `fail(1)` with a `return` under an `if`, in a `while True` or in a `for`, then a `raise`: a
+    candidate each (a path returns, so the body does not halt, but it may raise: of unknown
+    completion); with its `return` only in a nested `def`, or after a `break`: a candidate (it
+    never returns). Each refusal names its first may-edge and its kind (`after a call of fail,
+    which never returns`, `a call of unknown completion (fail)`, `Graph.may_edges`); two rows of
+    one test refused so give the same refusals and reads with the witness step's shared graph as
+    without, and the step's summary counts them apart as source candidates (`summary`)."""
     check = env['check']
     main = '\ndef main() raises:\n    var ctx = DeviceContext()\n' + BUF + '    {}\n' + GO
     fail = '\ndef fail() raises:\n    {}\n'
@@ -220,16 +249,43 @@ def part_noreturn(env: dict) -> dict:
                             fail.format('raise Error("no")') + INTRO.format('    fail()\n', '')},
         {'abort unpinned': {'Mojo/stdlib/std/os/os.mojo': OS + '# another digest\n'}})
     check('noreturn: fail() always raising, then the launch: a source candidate; fail(1) raising '
-          'under an if: 1; the pinned abort(): a candidate, at another digest: 1; while True '
-          'without and with a break: a candidate, 1; a raise in both branches: a candidate; f() '
-          'calling itself: a candidate; fail() before the gpu-intro shape: a candidate',
+          'under an if: a candidate, of unknown completion; the pinned abort(): a candidate, at '
+          'another digest: 1; while True without and with a break: a candidate each; a raise in '
+          'both branches: a candidate; f() calling itself: a candidate; fail() before the '
+          'gpu-intro shape: a candidate',
           list(got.values()),
-          [may('after a call of fail, which never returns at t.mojo:11'), sure,
+          [may('after a call of fail, which never returns at t.mojo:11'),
+           may('a call of unknown completion (fail) at t.mojo:11'),
            may('after a call of fail, which never returns at t.mojo:12'), sure,
-           may('after a call of spin, which never returns at t.mojo:12'), sure,
+           may('after a call of spin, which never returns at t.mojo:12'),
+           may('a call of unknown completion (spin) at t.mojo:11'),
            may('after a call of fail, which never returns at t.mojo:14'),
            may('after a call of f, which never returns at t.mojo:11'),
            may('after a call of fail, which never returns at t.mojo:15')])
+    # a `return` below the body's top level, then a `raise`: a path of the body returns, so it
+    # does not halt, but it may raise, so the launch after its call is a may-edge (a call of
+    # unknown completion); a nested definition's `return` and one after a `break` are on no path
+    # of the body (it never returns)
+    ret = '\ndef fail(n: Int) raises:\n    {}\n    raise Error("no")\n'
+    got = pinned_entries({
+        'return under if': HD + ret.format('if n > 0:\n        return') + main.format('fail(1)'),
+        'return in while True': HD + ret.format('while True:\n        if n > 0:\n'
+                                                '            return') + main.format('fail(1)'),
+        'return in for': HD + ret.format('for i in range(n):\n        return') +
+                         main.format('fail(1)'),
+        'return in a nested def': HD + ret.format('def g():\n        return') +
+                                  main.format('fail(1)'),
+        'return after a break': HD + ret.format('for i in range(n):\n        break\n'
+                                                '        return') + main.format('fail(1)')})
+    check('noreturn: a return under an if, in a while True and in a for, then a raise: a '
+          'candidate each, of unknown completion; a return only in a nested def, or after a '
+          'break: a candidate, after a call that never returns',
+          list(got.values()),
+          [may('a call of unknown completion (fail) at t.mojo:12'),
+           may('a call of unknown completion (fail) at t.mojo:13'),
+           may('a call of unknown completion (fail) at t.mojo:12'),
+           may('after a call of fail, which never returns at t.mojo:13'),
+           may('after a call of fail, which never returns at t.mojo:14')])
     # two rows of one test, k and k2 each launched after fail(): their refusals with the witness
     # step's shared graph (`candidate`'s `graphs`) as without, one graph built, the same reads
     tree = {'a.mojo': K + 'def k2(x: UnsafePointer[Float32]):\n    pass\n',
@@ -274,7 +330,15 @@ def part_target(env: dict) -> dict:
     has_accelerator()` imported from std.sys: 1; the same with `comptime if has_accelerator()`
     and the launch in the `if` suite: 1; the predicate a local `has_accelerator`, or the pinned
     file at another digest: a source candidate; the `comptime if` under an `if` (control not
-    on a sure span): a candidate; an `elif` before the `else`: a candidate."""
+    on a sure span): a candidate, named under that `if`; an `elif` before the `else`: a
+    candidate; in the compiled `else` suite, the launch in a short-circuit operand or after a
+    `return`: a candidate, the may-edge named by its kind (`may_kind`'s `decided`,
+    `Graph.decides`), not ``under `else` ``. A suite the `comptime if` does not compile is read by
+    no scan (`sweep_flow.dropped`): a `return` in the gpu-intro shape's dropped `if` suite
+    (`sure_spans`' `LEAVES`): 1; a call of unknown completion there, `fail(1)` (`items`, the cut):
+    1; `stop()`, whose body's compiled `else` suite calls the pinned `abort()` and whose dropped
+    `if` suite is `pass` (`halts`), then the launch: a candidate, after a call that never
+    returns."""
     check = env['check']
     imp = HD + 'from std.sys import has_accelerator\n'
     got = pinned_entries({
@@ -286,17 +350,38 @@ def part_target(env: dict) -> dict:
         'local': HD + '\ndef has_accelerator() -> Bool:\n    return True\n' +
                  INTRO.format('', ''),
         'digest': imp + INTRO.format('', ''),
-        'under if': imp + INTRO.format('    var n = 1\n    if n > 0:\n', '    '),
+        'under if': imp + INTRO.format('    comptime n = 1\n    if n > 0:\n', '    '),
         'elif': imp + INTRO.format('', '').replace('    else:\n', '    elif True:\n'
-                                                   '        pass\n    else:\n')},
+                                                   '        pass\n    else:\n'),
+        'operand': imp + INTRO.format('', '').replace('        ctx.enqueue_function',
+                                                      '        _ = True and ctx.enqueue_function'),
+        'return': imp + INTRO.format('', '').replace(
+            '        ctx.enqueue_function', '        return\n        ctx.enqueue_function'),
+        'dropped return': imp + INTRO.format('', '').replace('print("none")', 'return'),
+        'dropped fail': imp + '\ndef fail(n: Int) raises:\n    if n > 0:\n'
+                        '        raise Error("no")\n' +
+                        INTRO.format('', '').replace('print("none")', 'fail(1)'),
+        'dropped halts': imp + 'from std.os import abort\n\ndef stop():\n'
+                         '    comptime if not has_accelerator():\n        pass\n    else:\n'
+                         '        abort()\n\ndef main() raises:\n    stop()\n'
+                         '    var ctx = DeviceContext()\n' + BUF + GO},
         {'digest': {'Mojo/stdlib/std/sys/info.mojo': INFO + '# another digest\n'}})
     sure = ['k@a.mojo:1<-', '-', OK]
 
-    def may(at: int) -> list[str]:
-        return ['k@a.mojo:1?<-', '-', T.candidate('k', 'a.mojo', '1',
-                                                  why=[f'under `else` at t.mojo:{at}'])]
+    def may(at: int, kind: str = 'under `else`') -> list[str]:
+        return ['k@a.mojo:1?<-', '-',
+                T.candidate('k', 'a.mojo', '1', why=[f'{kind} at t.mojo:{at}'])]
+    # the may-edge of a decided suite's own statement is named by its kind or by the statement
+    # outside the `comptime if` (`may_kind`'s `decided`), never `under else`, the compiled suite
     check('target: the gpu-intro shape: 1; comptime if has_accelerator() with the launch in its '
           'if suite: 1; a local has_accelerator, the pinned file at another digest, the comptime '
-          'if under an if, an elif before the else: a source candidate',
-          list(got.values()), [sure, sure, may(13), may(11), may(13), may(13)])
+          'if under an if (named under the if), an elif before the else; in the compiled else '
+          'suite, the launch in a short-circuit operand or after a return (named by its kind): a '
+          'source candidate; a return or a call of unknown completion in the dropped if suite: '
+          '1 each; stop() halting in its compiled else suite: a candidate',
+          list(got.values()),
+          [sure, sure, may(13), may(11), may(13, 'under `if`'), may(13),
+           may(11, 'in a short-circuit operand or a conditional expression'),
+           may(12, 'after `return`')] + [sure] * 2 + [
+           may(16, 'after a call of stop, which never returns')])
     return {}

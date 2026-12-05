@@ -101,7 +101,7 @@ NaN), a test of one example: trees with the same leaves but different `canon` ne
 theorem assoc_ne :
     ¬ NaNEq (l3.eval (fun x y => Model.add x y) abc) (r3.eval (fun x y => Model.add x y) abc) := by
   rw [assoc_vals.1, assoc_vals.2]
-  unfold NaNEq GPUProof.UpToNaN
+  unfold NaNEq MojoProof.Core.UpToNaN
   decide +kernel
 
 end MojoProofTest.FloatCanon

@@ -1,6 +1,6 @@
 # Mixed-radix indices at symbolic sizes
 
-Lean: `GPUProof/MixedRadix.lean`. Tests: `MojoProofTest/GPUProof/MixedRadix.lean`.
+Lean: `MojoProof/Core/MixedRadix.lean`. Tests: `MojoProofTest/Core/MixedRadix.lean`.
 
 **Scope.** `MixedRadix.lt_prod`, `MixedRadix.eq_iff_digits`, `MixedRadix.val_append` and
 `MixedRadix.fits` hold for every size assignment (every two, for `eq_iff_digits`), radix list and
@@ -75,11 +75,11 @@ module.
 * FloatLib has digits in base `2 ^ w` (`FloatLib.Numerics.Packed.ofDigits_lt`, the lanes of a
   packed row), again one base. TorchLean names no theorem on row-major or strided index bounds or
   injectivity.
-* The layout algebra's colexicographic digits (`GPUProof.Layout.colex`, with
-  `GPUProof.Layout.colex_length`, `colex_append` and `colex_mod` in GPUProof/Layout/Crd.lean)
+* The layout algebra's colexicographic digits (`MojoProof.Core.Layout.colex`, with
+  `MojoProof.Core.Layout.colex_length`, `colex_append` and `colex_mod` in MojoProof/Core/Layout/Crd.lean)
   go the other way, from a value to its digits; its offset lemmas recover the digits of a
-  strided offset (`GPUProof.Layout.digits_of_nested`) or bound it by the cosize
-  (`GPUProof.Layout.sum_colex_le`), at extents that are numbers. None is `lt_prod` or
+  strided offset (`MojoProof.Core.Layout.digits_of_nested`) or bound it by the cosize
+  (`MojoProof.Core.Layout.sum_colex_le`), at extents that are numbers. None is `lt_prod` or
   `eq_iff_digits`, so nothing there becomes a corollary.
 * MojoProof/Sem/Index.lean is the use (it imports this module; the core cannot import it). Its
   word lemmas at `2 k < 2 ^ w` are corollaries of `WordFit.of_lt` through `two_mul_lt_iff`: the
@@ -103,7 +103,7 @@ module.
   non-wrapping add is the absence of both overflows.
 * The size variables are numbered (`Sizes := Nat → Nat`) rather than named.
 
-## Tests (`MojoProofTest/GPUProof/MixedRadix.lean`)
+## Tests (`MojoProofTest/Core/MixedRadix.lean`)
 
 For every size and thread:
 
@@ -148,7 +148,7 @@ The mutants, decided, one per rule:
 
 ## Footprints at symbolic sizes: `View.tiling` and `View.coarsen_tile`
 
-**Status.** Proved. GPUProof/View.lean, a core module, defines `Sig.Inst`, `View` (with the
+**Status.** Proved. MojoProof/Core/View.lean, a core module, defines `Sig.Inst`, `View` (with the
 instances that own a tile, `owns`), `View.Owner`, `View.WF`, `View.off`, `View.tile`, `Tiling`,
 `View.bytes`, `View.tiles`, `View.inner`, `View.outer`, `View.Inside` and `View.coarsen` as below,
 for every machine, and proves the six statements below, `View.tiling`, `View.cover`,
@@ -162,26 +162,26 @@ lemmas the proofs name (`off_lt`, `coarsen_size`, `coarsen_congruent`, `coarsen_
 footprints"), and `View.coverAt`, `View.cover_iffAt`, `View.tile_subset_coarsenAt` and
 `View.coarsenAt_tile`, of which `cover`, `cover_iff`, `tile_subset_coarsen` and `coarsen_tile`
 are the cases at the cosize (below, "Coverage and coarsening at a key stride"). Under a bound
-on the offset it defines `View.guardAt` and `View.guardsAt` and proves `GPUProof.Tiling.mono`,
+on the offset it defines `View.guardAt` and `View.guardsAt` and proves `MojoProof.Core.Tiling.mono`,
 `View.guardAt_subset`, `View.tile_subset_guardAt` and `View.cover_guardAt` (below, "Guarded
 tiles"). It imports Mathlib's `Disjoint` on sets, `Pairwise`,
-the notation for `⋃` and `ring`. Its test, MojoProofTest/GPUProof/View.lean, has the two views at
+the notation for `⋃` and `ring`. Its test, MojoProofTest/Core/View.lean, has the two views at
 MojoProof's machine, with the tile of each instance, their tilings and coverage at two launches
 each, a view whose tiles overlap, gemv's warps past its rows, whose bytes no tile covers, gemv
 coarsened at the block level with its partly owned last block, and the refused coarsening (below,
-"Instances and tests"); MojoProofTest/GPUProof/ViewTiling.lean gives a well formed view's tiles at
-that machine as MojoProof's `Tiling` of byte intervals, MojoProofTest/GPUProof/ViewWords.lean
+"Instances and tests"); MojoProofTest/Core/ViewTiling.lean gives a well formed view's tiles at
+that machine as MojoProof's `Tiling` of byte intervals, MojoProofTest/Core/ViewWords.lean
 relates the two views' offsets, and layer norm's at its key stride, to the kernels' 32- and 64-bit
-words, and MojoProofTest/GPUProof/ViewStride.lean has layer norm's interleaved view at a key
+words, and MojoProofTest/Core/ViewStride.lean has layer norm's interleaved view at a key
 stride, at every row length under the guard. A view's
 offsets and tiles are natural numbers, a model of the addresses a kernel computes in words that
 wrap; the tile theorems are about that model, and the theorems that relate it to the words name
 the word premise (`View.key_fits`). That a run of a kernel stores at the address of its tile is
 not proved here.
 `View.lay` and `WF`'s `congruent` and `pos` read `Lay`, `congruentL` and `leavesL`, which the
-core has since the layout algebra's move (below); a core module imports only `GPUProof.*`,
-Mathlib and FloatLib (MojoProofTest/GPUProof/Imports.lean). The code opens `GPUProof.Layout` and
-`GPUProof.Layout.Tup` and takes `variable {S : Sig}`.
+core has since the layout algebra's move (below); a core module imports only `MojoProof.Core.*`,
+Mathlib and FloatLib (MojoProofTest/Core/Imports.lean). The code opens `MojoProof.Core.Layout` and
+`MojoProof.Core.Layout.Tup` and takes `variable {S : Sig}`.
 
 ### Definitions
 
@@ -442,8 +442,8 @@ Two changes to this module that they need are made (**Status.** Proved, with the
 
 ### Instances and tests
 
-MojoProofTest/GPUProof/View.lean has the two views at MojoProof's machine `MojoProof.Sem.sig`,
-over GPUProof/View.lean's definitions. An instance of level `l` there is
+MojoProofTest/Core/View.lean has the two views at MojoProof's machine `MojoProof.Sem.sig`,
+over MojoProof/Core/View.lean's definitions. An instance of level `l` there is
 `(l, Launch.groupNum L l t)` for a thread `t` below the thread count, so `Inst` costs one
 `List.mem_range` (`inst_sig`); `sig`'s `place b i` is byte `i` of buffer `b`. Both views have
 the layout of one 4-byte float, `elem 4` with `elem w = Lay.flat [(w, 1)]` (size and cosize `w`,
@@ -552,7 +552,7 @@ the store at :84); below, "gemv's IR" and "the naive matmul's IR" are these two 
   whose key's one radix is the variable 1, which its binding sets to 2 while the assignment has
   1, so `range` and `key_inj` hold and `radices` fails, and its tiles are not a tiling, thread
   1's tile (byte 4 on) being past its bytes (bytes 0 to 3).
-* The tiles as MojoProof's tilings of byte intervals (MojoProofTest/GPUProof/ViewTiling.lean):
+* The tiles as MojoProof's tilings of byte intervals (MojoProofTest/Core/ViewTiling.lean):
   `MojoProof.Sem.Tiling` (MojoProof/Sem/Trace.lean:146), the tiling that `Owned` takes, is a
   family of intervals inside an extent, pairwise disjoint. At `sig`, a view well formed at `σ`
   and `L` gives one over its owners with `none` added (`toTiling`): owner `g`'s interval
@@ -575,7 +575,7 @@ the store at :84); below, "gemv's IR" and "the naive matmul's IR" are these two 
   thread 400 at grid (4,1,1), block (128,1,1) and `m = 8`, row 12 of 8 rows). Under `Owned` at
   `toTiling` and `own`, such a thread's accesses to the view's buffer have length 0
   (`owned_len`), so they overlap no access.
-* The offsets as the kernels' words (MojoProofTest/GPUProof/ViewWords.lean), through the
+* The offsets as the kernels' words (MojoProofTest/Core/ViewWords.lean), through the
   semantics' `intCast`, `intBin`, `icmpV` and `gep` and the lemmas of MojoProof/Sem/Index.lean
   and MojoProof/Sym/OblLemmas.lean. The word premise is `View.key_fits`'s, the key's radix
   product below `2 ^ 31`, at the kernels' 32-bit words: `m · N < 2 ^ 31` at the naive matmul;
@@ -613,7 +613,7 @@ the store at :84); below, "gemv's IR" and "the naive matmul's IR" are these two 
 
 ### Interleaved footprints: `View.tilingAt`
 
-**Status.** Proved: GPUProof/View.lean, with the test MojoProofTest/GPUProof/ViewStride.lean. A
+**Status.** Proved: MojoProof/Core/View.lean, with the test MojoProofTest/Core/ViewStride.lean. A
 view's tile lies in the bytes `[key · cosize, (key + 1) · cosize)`, so a footprint that
 interleaves with other owners' is not one view tile. A target kernel has one: MAX's
 layer norm, at its block kernel of rank 1 and block size 128,
@@ -661,7 +661,7 @@ theorem View.tilingAt (v : View S) (d : Sizes → Nat) (hp : PlaceInj S.place) {
     Tiling (v.tilesAt d σ L) (v.bytesAt d σ)
 ```
 
-Tests, MojoProofTest/GPUProof/ViewStride.lean: layer norm's view at MojoProof's `sig` for the
+Tests, MojoProofTest/Core/ViewStride.lean: layer norm's view at MojoProof's `sig` for the
 kernel of block size `B` (`lnView`), well formed and interleaved at every admissible assignment
 and launch (`ln_wf`, `ln_interleaved`; `lnAdm B`, a 1-D launch of `B` threads a block, `X ≥ 1`),
 its tile (`ln_tile`: thread `t` of block 0 owns the floats `t + B j`, `j < X`), its tiling
@@ -674,8 +674,8 @@ threads is past `n` and the guard (:708) skips it, is in "Guarded tiles" below.
 
 ### Coverage and coarsening at a key stride
 
-**Status.** Proved: GPUProof/View.lean, with the tests MojoProofTest/GPUProof/ViewStride.lean
-and, through the cases at the cosize, MojoProofTest/GPUProof/View.lean. `View.cover`,
+**Status.** Proved: MojoProof/Core/View.lean, with the tests MojoProofTest/Core/ViewStride.lean
+and, through the cases at the cosize, MojoProofTest/Core/View.lean. `View.cover`,
 `View.cover_iff` and the coarsening lemmas were stated at `d = cosize` only.
 
 The plan. At a key stride `d` the owners' bytes come in periods of `P · d` bytes, `P` the key
@@ -764,7 +764,7 @@ the stride `R_in · cosize` (`coarsen_cosize` where `R_in` is positive; at `R_in
 layout has no coordinate and both are empty). `off_coarsen` is deleted: `off_coarsenAt` replaces
 its two uses, in View.lean.
 
-Tests, MojoProofTest/GPUProof/ViewStride.lean: `ln_cover`, layer norm's tiles at `d = 4` cover
+Tests, MojoProofTest/Core/ViewStride.lean: `ln_cover`, layer norm's tiles at `d = 4` cover
 the `B X` floats of `y` at every admissible assignment and launch with a block (`coverAt` at
 `P = B`, `Q = X`), with `example`s at block size 128 (one block, `X = 1`) and 256 (two blocks,
 `X = 3`); the mutant `ln_stride64_uncovered`, the view of block size 64 at 128 threads and
@@ -772,7 +772,7 @@ the `B X` floats of `y` at every admissible assignment and launch with a block (
 counterexamples above, `ln_cover_period` (`P = 256`, `Q = 1`: covered, key value 128 no owner's,
 `hd` false) and `ln_cover_short` (`P = 64`, `Q = 2`: covered, `hd` true, offset 256 no
 coordinate's, `hPQ` false). The cases at the cosize keep their uses in
-MojoProofTest/GPUProof/View.lean (`cover` in `gemv_cover` and `naive_cover`,
+MojoProofTest/Core/View.lean (`cover` in `gemv_cover` and `naive_cover`,
 `tile_subset_coarsen` and `coarsen_tile` in `gemv_coarsen`, `coarsen_size`, `coarsen_call` and
 `coarsen_cosize` in `gemv_partial` and `gemv_coarsen_radix`), unchanged. The layer norm view's
 key has one digit, so its own coarsening test is at a grid-stride loop's view, `gsView y T own`:
@@ -787,8 +787,8 @@ and byte 12 of `y`, float 3, is in the coarse tile and in no owner's tile.
 
 ### Guarded tiles: a row of `n` floats at every `n`
 
-**Status.** Proved: GPUProof/View.lean ("Guarded tiles"), with the tests in
-MojoProofTest/GPUProof/ViewStride.lean ("A row of `n` floats: the guard"). At `n = B X` every
+**Status.** Proved: MojoProof/Core/View.lean ("Guarded tiles"), with the tests in
+MojoProofTest/Core/ViewStride.lean ("A row of `n` floats: the guard"). At `n = B X` every
 float of a thread's tile is below `n`. Otherwise, at `X = ⌈n / B⌉`, the last float `t + B (X - 1)`
 of a thread `t` with `t + B (X - 1) ≥ n` is in its tile, and the kernel's guard `%485 < n` (:708)
 skips its store (:709), so the unguarded tile holds bytes the kernel does not write
@@ -803,7 +803,7 @@ the two views' tiles are disjoint, which the core has no law for. The bound on t
 kernel's own test (the float's index below `n` is its first byte below `4 n`), it is one
 definition for every view, and its laws are short:
 
-* `GPUProof.Tiling.mono`: sets inside the sets of a tiling tile its domain;
+* `MojoProof.Core.Tiling.mono`: sets inside the sets of a tiling tile its domain;
 * `View.guardAt_subset`: a guarded tile lies in its tile, so guarded tiles of a tiling are a
   tiling (`Tiling.mono`);
 * `View.tile_subset_guardAt`: where every offset is below the bound, the tile lies in the guarded
@@ -840,7 +840,7 @@ at the IR's block size 128, [layernorm.md](layernorm.md)).
 
 ### Layer norm's loop words at every thread and step
 
-**Status.** Proved: MojoProofTest/GPUProof/ViewWords.lean ("Layer norm: the loop's words at every
+**Status.** Proved: MojoProofTest/Core/ViewWords.lean ("Layer norm: the loop's words at every
 thread and step"). It is not a run theorem. The address words of the IR's loop body (:699-722)
 are related to `View.offAt` at the key stride 4 and the guarded tile's bound for every block size
 `B`, row length `n`, thread `t` and step `j < X`, by the semantics' operations at symbolic words:
@@ -901,7 +901,7 @@ its bound `lnErr`). The mean `%460` and the inverse deviation `%464` are given r
 
 ### Separated footprints: a condition both necessary and sufficient
 
-**Status.** Proved: GPUProof/View.lean, with the tests MojoProofTest/GPUProof/ViewStride.lean.
+**Status.** Proved: MojoProof/Core/View.lean, with the tests MojoProofTest/Core/ViewStride.lean.
 `View.Interleaved` is sufficient for `View.tilingAt`'s disjointness but not necessary: `R = 2`
 threads owning two of the three float columns of a row-major matrix, at `d = 4`, own the bytes
 `4 j + 12 i + b` (`j < 2`, `i < 2` rows, `b < 4`), and their tiles are disjoint, while the
@@ -941,7 +941,7 @@ statement and is now `tiling_separated` at `separated_of_interleaved`, one line,
 disjointness argument is written once. The two are stated apart, not as one `iff`, as the sides
 would be two definitions of the library (`Tiling` and `Separated`).
 
-Tests, MojoProofTest/GPUProof/ViewStride.lean: `ln_separated`, the view `lnView y C` of stride `C`
+Tests, MojoProofTest/Core/ViewStride.lean: `ln_separated`, the view `lnView y C` of stride `C`
 floats at the kernel of block size `B ≤ C` (thread `t` owns column `t` of a row-major matrix of
 `C` float columns) is separated at `d = 4` at every admissible assignment and launch;
 `ln_tiling_cols`, its tiles are a tiling (`tiling_separated`); `ln_cols_not_interleaved`, the
@@ -954,21 +954,21 @@ to `ln_stride64`'s non-tiling.
 ### The layout algebra's move into the core
 
 **Status.** Done. The laws the views reindex by (`rowMajor_inj` and `Lay.compose_call` in
-GPUProof/Layout/Laws.lean, `Swizzle.call_call` in GPUProof/Layout/Swizzle.lean, `placement_call`
-in GPUProof/Layout/Bits.lean, `Swizzle.twoLevel_call` in GPUProof/Layout/TwoLevel.lean) are
+MojoProof/Core/Layout/Laws.lean, `Swizzle.call_call` in MojoProof/Core/Layout/Swizzle.lean, `placement_call`
+in MojoProof/Core/Layout/Bits.lean, `Swizzle.twoLevel_call` in MojoProof/Core/Layout/TwoLevel.lean) are
 mathematics about layouts, so they are in the core. The move had no aliases and no import-only
 files:
 
 * Lean: Basic.lean (no import), Algebra.lean, Crd.lean, Laws.lean, Bits.lean, Swizzle.lean and
-  TwoLevel.lean (which import only each other) are GPUProof/Layout/*.lean, in namespace
-  `GPUProof.Layout`. No library module outside the directory imported them, so no other library
+  TwoLevel.lean (which import only each other) are MojoProof/Core/Layout/*.lean, in namespace
+  `MojoProof.Core.Layout`. No library module outside the directory imported them, so no other library
   module changed.
-* The core's import test, MojoProofTest/GPUProof/Imports.lean, imports the seven modules and
+* The core's import test, MojoProofTest/Core/Imports.lean, imports the seven modules and
   checks that they reach neither `MojoProof` nor `TorchLean`; its pinned list of core modules
   has them.
-* lakefile.lean's glob `.submodules `MojoProof.Layout` is deleted; `lean_lib GPUProof`'s glob
-  covers the moved modules.
-* Tests: the laws' instances are MojoProofTest/GPUProof/LayoutLaws.lean (namespace
+* lakefile.lean's glob `.submodules `MojoProof.Layout` is deleted; `lean_lib MojoProof`'s glob
+  `.submodules `MojoProof.Core` covers the moved modules.
+* Tests: the laws' instances are MojoProofTest/Core/LayoutLaws.lean (namespace
   `MojoProofTest.LayoutLaws` kept). MojoProofTest/LayoutConformance.lean and
   MojoProofTest/LayoutRuntime.lean stay: they test the claim that the model is Mojo's library.
   They were regenerated from the recorded IR and dump by their generators, tests/layout/extract.py

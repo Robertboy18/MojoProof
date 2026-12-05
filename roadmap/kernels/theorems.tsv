@@ -1,7 +1,7 @@
 # Theorems at the last commit of each day (scripts/kernel_universe.py history): the `theorem` and `lemma`
-# declarations in the source of GPUProof/ and MojoProof/ (the library) and of MojoProofTest/ (kernels and test
-# programs), outside comments, strings and quoted templates (`count_theorems`); the theorems commands generate
-# are not counted.
+# declarations in the source of MojoProof/ (the library, with GPUProof/ before 2026-12-05) and of
+# MojoProofTest/ (kernels and test programs), outside comments, strings and quoted templates
+# (`count_theorems`); the theorems commands generate are not counted.
 date	library	tests
 2026-11-17	9	0
 2026-11-18	337	74
@@ -20,4 +20,5 @@ date	library	tests
 2026-12-01	2556	2246
 2026-12-02	2618	2259
 2026-12-03	2671	2320
-2026-12-04	2715	2351
+2026-12-04	2764	2420
+2026-12-05	2845	2379

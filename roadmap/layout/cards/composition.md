@@ -4,9 +4,9 @@ title: `composition(a, b)` maps a coordinate through `b`, then `a`
 kind: construct
 ref: modular/modular@bbc13a71:max/kernels/src/layout/layout.mojo:1662
 quote: "`B`'s image lies in `A`'s domain."
-lean: GPUProof.Layout.Lay.compose, GPUProof.Layout.composeLeaf, GPUProof.Layout.composeStep, GPUProof.Layout.composeDiv, GPUProof.Layout.composeLeaf_prod_dot, GPUProof.Layout.composeLeaf_flatMap, GPUProof.Layout.Lay.compose_modes, GPUProof.Layout.Lay.compose_sum, GPUProof.Layout.noCarry, GPUProof.Layout.noCarry_one, GPUProof.Layout.dotColex_sum, GPUProof.Layout.Lay.compose_call, GPUProof.Layout.carryFree, GPUProof.Layout.carryFree_pick, GPUProof.Layout.Lay.compose_all
+lean: MojoProof.Core.Layout.Lay.compose, MojoProof.Core.Layout.composeLeaf, MojoProof.Core.Layout.composeStep, MojoProof.Core.Layout.composeDiv, MojoProof.Core.Layout.composeLeaf_prod_dot, MojoProof.Core.Layout.composeLeaf_flatMap, MojoProof.Core.Layout.Lay.compose_modes, MojoProof.Core.Layout.Lay.compose_sum, MojoProof.Core.Layout.noCarry, MojoProof.Core.Layout.noCarry_one, MojoProof.Core.Layout.dotColex_sum, MojoProof.Core.Layout.Lay.compose_call, MojoProof.Core.Layout.carryFree, MojoProof.Core.Layout.carryFree_pick, MojoProof.Core.Layout.Lay.compose_all
 corpus: none
-tests: MojoProofTest.GPUProof.LayoutLaws, MojoProofTest.LayoutConformance
+tests: MojoProofTest.Core.LayoutLaws, MojoProofTest.LayoutConformance
 upstream: https://github.com/modular/modular/issues/7738
 depends: crd2idx
 level: L1

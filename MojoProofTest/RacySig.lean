@@ -1,4 +1,4 @@
-import GPUProof.Chunks
+import MojoProof.Core.Chunks
 import MojoProofTest.Eval
 import MojoProof.Sem.SigDef
 
@@ -14,10 +14,10 @@ oracle), whose trace has 684 accesses and no barrier.
 * `trSig`: that trace through `sig` (`MojoProof.Sem.Event.toCore`), oldest first, written out by
   `trace_literal%`, with a `#guard` that it is the run's (the evaluator's check; the kernel's is
   in MojoProofTest/RacySigRun.lean).
-* `vadd_sig_racy`: `GPUProof.racy sig trSig = false` by `decide +kernel`, in one proof: `sig`
-  proves its placement injective (`GPUProof.Sig.placeInj`), so the pass decides whether two
-  accesses share a byte by their buffers and offsets (`GPUProof.Sig.share`).
-* `vadd_sig_kept`: `GPUProof.kept sig trSig = true` by `decide +kernel`, in one proof: no access
+* `vadd_sig_racy`: `MojoProof.Core.racy sig trSig = false` by `decide +kernel`, in one proof: `sig`
+  proves its placement injective (`MojoProof.Core.Sig.placeInj`), so the pass decides whether two
+  accesses share a byte by their buffers and offsets (`MojoProof.Core.Sig.share`).
+* `vadd_sig_kept`: `MojoProof.Core.kept sig trSig = true` by `decide +kernel`, in one proof: no access
   of the trace writes a byte that a frozen load (`!invariant.load`) of it reads.
 
 Both theorems are about the literal trace: the trace the evaluator produced. Its equality with the
@@ -27,7 +27,7 @@ run is checked by the evaluator here and by the kernel in MojoProofTest/RacySigR
 
 namespace MojoProofTest.RacySig
 
-open Lean GPUProof MojoProof MojoProof.LLVM MojoProof.Sem MojoProofTest
+open Lean MojoProof.Core MojoProof MojoProof.LLVM MojoProof.Sem MojoProofTest
 
 /-- `sig`'s threads as terms: numerals. -/
 instance : ToExpr sig.Tid := inferInstanceAs (ToExpr Nat)
@@ -71,7 +71,7 @@ theorem vadd_sig_racy : racy sig trSig = false := by
   decide +kernel
 
 /-- One program (vector_addition) at one launch through `sig`: the literal trace `trSig` keeps its
-frozen reads (no access writes a byte of a frozen load, `GPUProof.Kept` by `GPUProof.kept_iff`),
+frozen reads (no access writes a byte of a frozen load, `MojoProof.Core.Kept` by `MojoProof.Core.kept_iff`),
 by `decide +kernel` (684 positions, 200 frozen loads, in one proof). -/
 theorem vadd_sig_kept : kept sig trSig = true := by
   decide +kernel

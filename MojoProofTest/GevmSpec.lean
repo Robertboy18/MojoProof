@@ -20,20 +20,20 @@ shares with gemv_kernel's rows (MojoProofTest/GemvSound.lean):
 * `layout_eq`: the two programs' layouts are the same (by `rfl`);
 * `colsObs`: the output columns, `MojoProof.Tile.warpObs` at gevm's layout and binary32;
 * `ColsRule`: the columns load as binary32 words that meet the rule of
-  `GPUProof.Spec.vecMat (GPUProof.vecMatLaneGrade 32 5 fun m => ⌈m / 32⌉)` at
+  `MojoProof.Core.Spec.vecMat (MojoProof.Core.vecMatLaneGrade 32 5 fun m => ⌈m / 32⌉)` at
   `MojoProof.Tile.vecMatEnc` (`MojoProof.Tile.Loads`);
 * `cols_holds`: columns that load as words NaN-equal to their `warpDot`s of `vecMatPairs`
   (`MojoProof.Tile.WarpWords`, the relation of a gevm run's columns) meet `ColsRule`, at every
   oracle (`MojoProof.Tile.warpDot_vecMat_holds`);
 * `TorchCols`, `torchCols_of_rule`: the same words against TorchLean's contraction `.vecMat`
-  through `MojoProof.Import.torchLean` (`GPUProof.Importer.Graded`, as gemv's `TorchRows`);
+  through `MojoProof.Import.torchLean` (`MojoProof.Core.Importer.Graded`, as gemv's `TorchRows`);
 * tests: `cols_3x2`, `cols_40x3` (the relation by evaluation of concrete words, then the rule,
   at sizes 3 × 2 and 40 × 3 in binary32), `torch_3x2`, and the mutants `off_ulp` (a word one ulp
   off a column's `warpDot` is not in the relation) and `refused` (a load that is not a binary32
   `Val.ofFloat` is refused by the rule).
 
 That a run of gevm_kernel stores words in the relation is not proved here: it is the premise of
-`cols_holds`, and gevm's `GPUProof.Kernel.Sound` needs that run (docs/proofs/gemv.md (d)).
+`cols_holds`, and gevm's `MojoProof.Core.Kernel.Sound` needs that run (docs/proofs/gemv.md (d)).
 -/
 
 namespace MojoProofTest.GevmSpec
@@ -58,16 +58,16 @@ def colsObs (L : Launch) (N p0 : Nat) (m : Mem) : Option (Fin N → Except Fault
 
 /-- The vector-matrix rule's relation of the output columns, for every sizes `K`, `N`, width
 `bits` and input words `I`: the columns load as binary32 words `W j` (`Val.ofFloat`) that meet the
-rule of `GPUProof.Spec.vecMat (GPUProof.vecMatLaneGrade 32 5 fun m => ⌈m / 32⌉)` at size `(K, N)`,
+rule of `MojoProof.Core.Spec.vecMat (MojoProof.Core.vecMatLaneGrade 32 5 fun m => ⌈m / 32⌉)` at size `(K, N)`,
 encoding `MojoProof.Tile.vecMatEnc FloatTy.float.fmt bits` and inputs `I`:
 `MojoProof.Tile.Loads` at that rule, as gemv's `MojoProofTest.GemvSound.RowsRule` at
-`GPUProof.Spec.matVec`. It names no oracle. -/
+`MojoProof.Core.Spec.matVec`. It names no oracle. -/
 def ColsRule {N : Nat} (K bits : Nat)
     (I : (MojoProof.Tile.vecMatEnc FloatTy.float.fmt bits (K, N)).inp.Words)
     (f : Fin N → Except Fault Val) : Prop :=
   MojoProof.Tile.Loads .float
-    ((GPUProof.Spec.vecMat (GPUProof.vecMatLaneGrade (2 ^ 5) 5 fun m => (m + 2 ^ 5 - 1) / 2 ^ 5)
-        (GPUProof.vecMatLaneGrade_mono _ _ _)).rule.Holds (K, N)
+    ((MojoProof.Core.Spec.vecMat (MojoProof.Core.vecMatLaneGrade (2 ^ 5) 5 fun m => (m + 2 ^ 5 - 1) / 2 ^ 5)
+        (MojoProof.Core.vecMatLaneGrade_mono _ _ _)).rule.Holds (K, N)
         (MojoProof.Tile.vecMatEnc FloatTy.float.fmt bits (K, N)) I) f
 
 /-- **Columns that load as their `warpDot`s up to NaNs meet the vector-matrix rule** (test of
@@ -88,36 +88,36 @@ theorem cols_holds (bits : Nat) {K N : Nat} {A : TorchLean.Tensor (Model FloatTy
   h.loads fun _ hW => MojoProof.Tile.warpDot_vecMat_holds (σ := (K, N)) rfl bits true o A B hA hB hW
 
 /-- The columns against TorchLean's contraction, for every sizes `K`, `N`, width `bits`, grade `g`
-of `GPUProof.Spec.matVec` (the importer's other operation) and input words `I`: the columns load
+of `MojoProof.Core.Spec.matVec` (the importer's other operation) and input words `I`: the columns load
 as binary32 words `W j` such that, for every real vector and matrix `(A', B')` (length `K` and
 `K × N`) and grades `G` within which each input word approximates the importer's reading of
 `(A', B')` (`readIn` at `.vecMat`), each `W j` is within the grade of
-`GPUProof.vecMatLaneGrade 32 5 fun m => ⌈m / 32⌉` of entry `j` of TorchLean's contraction
+`MojoProof.Core.vecMatLaneGrade 32 5 fun m => ⌈m / 32⌉` of entry `j` of TorchLean's contraction
 `.vecMat` of `A'` and `B'`, read by the importer: `MojoProof.Tile.Loads` at
-`GPUProof.Importer.Graded` of `torchLean` at `.vecMat`, as gemv's
+`MojoProof.Core.Importer.Graded` of `torchLean` at `.vecMat`, as gemv's
 `MojoProofTest.GemvTorch.TorchRows` at `.matVec`. -/
 def TorchCols {N : Nat} (K bits : Nat)
-    (g : GPUProof.RealGrades (fun σ : ℕ × ℕ => Fin σ.1 × Fin σ.2 ⊕ Fin σ.2) fun σ => Fin σ.1)
+    (g : MojoProof.Core.RealGrades (fun σ : ℕ × ℕ => Fin σ.1 × Fin σ.2 ⊕ Fin σ.2) fun σ => Fin σ.1)
     (mono : ∀ σ E A, Monotone (g σ E A))
     (I : (MojoProof.Tile.vecMatEnc FloatTy.float.fmt bits (K, N)).inp.Words)
     (f : Fin N → Except Fault Val) : Prop :=
   MojoProof.Tile.Loads .float
-    ((torchLean g mono (GPUProof.vecMatLaneGrade (2 ^ 5) 5 fun m => (m + 2 ^ 5 - 1) / 2 ^ 5)
-      (GPUProof.vecMatLaneGrade_mono _ _ _)).Graded .vecMat rfl
-      (GPUProof.vecMatLaneGrade (2 ^ 5) 5 fun m => (m + 2 ^ 5 - 1) / 2 ^ 5) (K, N)
+    ((torchLean g mono (MojoProof.Core.vecMatLaneGrade (2 ^ 5) 5 fun m => (m + 2 ^ 5 - 1) / 2 ^ 5)
+      (MojoProof.Core.vecMatLaneGrade_mono _ _ _)).Graded .vecMat rfl
+      (MojoProof.Core.vecMatLaneGrade (2 ^ 5) 5 fun m => (m + 2 ^ 5 - 1) / 2 ^ 5) (K, N)
       (MojoProof.Tile.vecMatEnc FloatTy.float.fmt bits (K, N)) I) f
 
 /-- **Columns that meet the spec's rule meet `TorchCols`** (test of gevm_kernel's relation, for
 every sizes, width `bits`, grade `g`, input words `I` and columns `f`): `ColsRule`'s graded rule
-gives `GPUProof.Importer.Graded` at `torchLean`'s `.vecMat` (`GPUProof.Importer.graded_of_holds`,
+gives `MojoProof.Core.Importer.Graded` at `torchLean`'s `.vecMat` (`MojoProof.Core.Importer.graded_of_holds`,
 by `torchLean`'s `eq`, `MojoProof.Import.vecMat_eq`; the spec's domain is everything), at the
 same words. -/
 theorem torchCols_of_rule {K N bits : Nat}
-    (g : GPUProof.RealGrades (fun σ : ℕ × ℕ => Fin σ.1 × Fin σ.2 ⊕ Fin σ.2) fun σ => Fin σ.1)
+    (g : MojoProof.Core.RealGrades (fun σ : ℕ × ℕ => Fin σ.1 × Fin σ.2 ⊕ Fin σ.2) fun σ => Fin σ.1)
     (mono : ∀ σ E A, Monotone (g σ E A))
     {I : (MojoProof.Tile.vecMatEnc FloatTy.float.fmt bits (K, N)).inp.Words}
     {f : Fin N → Except Fault Val} (h : ColsRule K bits I f) : TorchCols K bits g mono I f :=
-  h.imp fun _ => And.imp_right (GPUProof.Importer.graded_of_holds _ _ rfl rfl fun _ _ => trivial)
+  h.imp fun _ => And.imp_right (MojoProof.Core.Importer.graded_of_holds _ _ rfl rfl fun _ _ => trivial)
 
 /-- The relation is the column words' text: `MojoProof.Tile.WarpWords` at `vecMatPairs A B` is,
 by `Iff.rfl`, "each column `j` loads as `Val.ofFloat .float x` with `x` NaN-equal to
@@ -173,9 +173,9 @@ theorem cols_3x2 : ColsRule 3 32 (colWords 32 (cyc 3 0) (gen 3 2)) f3x2 :=
   cols_holds 32 (fun _ => rfl) (fun _ _ => rfl) words_3x2
 
 /-- **The TorchLean form at size 3 × 2** (test of `torchCols_of_rule`, binary32, width 32, grade
-`GPUProof.matVecGrade` of the importer's `.matVec`): the loads `f3x2` meet `TorchCols`. -/
+`MojoProof.Core.matVecGrade` of the importer's `.matVec`): the loads `f3x2` meet `TorchCols`. -/
 theorem torch_3x2 :
-    TorchCols 3 32 GPUProof.matVecGrade GPUProof.matVecGrade_mono
+    TorchCols 3 32 MojoProof.Core.matVecGrade MojoProof.Core.matVecGrade_mono
       (colWords 32 (cyc 3 0) (gen 3 2)) f3x2 :=
   torchCols_of_rule _ _ cols_3x2
 

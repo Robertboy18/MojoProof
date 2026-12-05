@@ -8,7 +8,7 @@ against TorchLean's matrix products, section "The thread's loads and accumulator
 thread's loads and float operations give against the loop, and section "The loop against
 `dotGrade`" the loop's word against the spec layer's grade of a dot product, and section "Lanes
 added along a tree" loops per lane whose words are added along a tree, as a warp's butterfly adds
-them, against that grade's family `GPUProof.laneGrade`.
+them, against that grade's family `MojoProof.Core.laneGrade`.
 
 ## What the loop computes
 
@@ -382,26 +382,26 @@ finite value:
     `Model.isFinite_add_of_abs_toReal_add_le_posMaxFinite` and
     `Model.isFinite_fma_of_abs_toReal_fma_le_posMaxFinite` give finite words.
 14. The grade (`dotGrade_ieee`, `dotLoop_error_graded`, `dotLoop_approx`). By definition
-    (`dotGrade_ieee`: `GPUProof.laneGrade` at one lane of `n` terms and depth `0`, unfolded by
-    `simp`), `GPUProof.dotGrade (.ieee fmt) n a x ga gx` has error
+    (`dotGrade_ieee`: `MojoProof.Core.laneGrade` at one lane of `n` terms and depth `0`, unfolded by
+    `simp`), `MojoProof.Core.dotGrade (.ieee fmt) n a x ga gx` has error
     `dotLoopBound fmt n S + P` and magnitude the larger of `S + (dotLoopBound fmt n S + P)` and
     `⨆ₖ max (ga k).mag (gx k).mag`, with `S = Σₖ (|aₖ| + eₐₖ)(|xₖ| + eₓₖ)`,
-    `P = Σₖ (|aₖ| eₓₖ + |xₖ| eₐₖ + eₐₖ eₓₖ)` and `e = GPUProof.Grade.pos`: its
+    `P = Σₖ (|aₖ| eₓₖ + |xₖ| eₐₖ + eₐₖ eₓₖ)` and `e = MojoProof.Core.Grade.pos`: its
     `γₙ = (1 + u) ^ n - 1` is statement 12's, and its magnitude is at least each input grade's
-    (`GPUProof.laneGrade_mag`, at one lane). The second term is needed: `GPUProof.Approx` at a grade whose
+    (`MojoProof.Core.laneGrade_mag`, at one lane). The second term is needed: `MojoProof.Core.Approx` at a grade whose
     magnitude is above `M` allows any word, a NaN included, and a NaN input makes the loop's word
     a NaN, so a grade of magnitude `S + e ≤ M` over such an input is met by no loop that
     propagates NaNs. For every IEEE format, `c`, oracle sequence, length `n`, exact
     entries `a`, `x`, grades `ga`, `gx` and words `w`, `v` with each `w k`, `v k`
-    `GPUProof.Approx` at `ga k`, `gx k` of `a k`, `x k`, the loop's word over the pairs
+    `MojoProof.Core.Approx` at `ga k`, `gx k` of `a k`, `x k`, the loop's word over the pairs
     `List.ofFn fun k => (w k, v k)` is
-    `GPUProof.Approx .real (dotGrade (.ieee fmt) n a x ga gx) (.ieee fmt)` of `Σₖ aₖ xₖ`
+    `MojoProof.Core.Approx .real (dotGrade (.ieee fmt) n a x ga gx) (.ieee fmt)` of `Σₖ aₖ xₖ`
     (`dotLoop_approx`): when the grade's magnitude is at most `M`, so is each input grade's, so
     each word is finite and within its grade's error; then the loop's word is finite (statement
     13, since `Σₖ |wₖ vₖ| ≤ S`, `sum_abs_mul_le_graded`) and within the grade's error of
     `Σₖ aₖ xₖ` (`dotLoop_error_graded`: statement 12 at the words, `dotLoopBound` grows with `T`
     (`dotLoopBound_mono`), and `|Σₖ wₖ vₖ - Σₖ aₖ xₖ| ≤ P` term by term,
-    `GPUProof.sum_mul_sub_le`).
+    `MojoProof.Core.sum_mul_sub_le`).
     Both are proved once, for lanes: `dotLoop_error_graded` and `dotLoop_approx` are
     `treeDot_error` and `treeDot_approx` (statement 16) at one lane, the tree `.leaf 0` and the
     list `List.ofFn fun k => (w k, v k)`, one term each.
@@ -418,7 +418,7 @@ at length 1, on the subnormal `3 · 2 ^ -149` and `1 / 2` with exact grades; `ap
 2, on the words of `11184811 / 2 ^ 25` (nearest to `1 / 3`) and `1` against `3` and `-1`, of the
 exact `1 / 3`, `1`, `3`, `-1`, with the error `2 ^ -25` on the first entry (`third_near`); both
 for every flag and oracle sequence. Their premises are the words' finiteness and errors, through
-`GPUProof.Approx.model`. `sum_rounded` and `sum_within` are statement 12's example above, on
+`MojoProof.Core.Approx.model`. `sum_rounded` and `sum_within` are statement 12's example above, on
 binary32 from `+0`, unfused: the loop over the products `1`, `2 ^ -24`, `2 ^ -24` gives `1`, an
 error of `2 ^ -23` within `dotLoopBound .binary32 3`; `noSum_fails` is the recurrence without the
 rounding of the accumulated sum, below `2 ^ -23` there.
@@ -428,13 +428,13 @@ The mutant (`mutant_one`): the grade one unit in the last place tighter fails. O
 `2 ^ -149` and `2 · 2 ^ -149` and rounds to the even `2 · 2 ^ -149` (computed by the kernel), an
 error of `η = 2 ^ -150` (`sub_err`). The grade with `dotGrade`'s magnitude and its error less
 `2 ^ -149`, the spacing of the subnormals and so one unit in the last place of the result, has
-error `4 u η < η`, and `GPUProof.Approx` at it is false. So the allowance `(2 + u) η` cannot lose
+error `4 u η < η`, and `MojoProof.Core.Approx` at it is false. So the allowance `(2 + u) η` cannot lose
 `2 ^ -149` at length 1.
 
 ## Lanes added along a tree
 
-Lean: MojoProof/Sem/Dot.lean (`treeDot` to `treeDot_approx`), GPUProof/Spec/Linear.lean
-(`GPUProof.laneGrade`, `GPUProof.sum_mul_sub_le`), MojoProof/Float/Tree.lean
+Lean: MojoProof/Sem/Dot.lean (`treeDot` to `treeDot_approx`), MojoProof/Core/Spec/Linear.lean
+(`MojoProof.Core.laneGrade`, `MojoProof.Core.sum_mul_sub_le`), MojoProof/Float/Tree.lean
 (`MojoProof.Float.sum_error`, `MojoProof.Float.isFinite_eval`) and MojoProof/Tile/MatVec.lean
 (section "Dot products over lanes"). Instances and the mutant: MojoProofTest/TileLanes.lean.
 
@@ -448,19 +448,19 @@ add the lanes' words (`groupDot`, `warpDot`). The plan:
   `Model.ReductionTree.abs_toReal_eval_sub_sum_le_depth` bounds such a sum, when every
   intermediate is finite, by `((1 + u) ^ depth - 1)` times the sum of the leaves' absolute
   values.
-* The grade, one family: `GPUProof.laneGrade fmt W d L n a x ga gx`, of a dot product of length
+* The grade, one family: `MojoProof.Core.laneGrade fmt W d L n a x ga gx`, of a dot product of length
   `n` over `W` lanes of at most `L` pairs each whose words are added along a tree of depth `d`.
   With `S` and `P` as in statement 14, its error is
   `((1 + u) ^ (L + d) - 1) S + W (1 + u) ^ d C ((1 + u) ^ L - 1) / u + P`, `C = (2 + u) η`, and
   its magnitude the larger of `S` plus the error and every input grade's magnitude
-  (`GPUProof.laneGrade_mag`). It grows with the input grades (`GPUProof.laneGrade_mono`), so
-  `GPUProof.laneVecGrade W d L` (`L n` pairs per lane at length `n`) is a grade of
-  `GPUProof.Spec.matVec` (`GPUProof.laneVecGrade_mono`): `laneGrade` of row `i` and the vector
+  (`MojoProof.Core.laneGrade_mag`). It grows with the input grades (`MojoProof.Core.laneGrade_mono`), so
+  `MojoProof.Core.laneVecGrade W d L` (`L n` pairs per lane at length `n`) is a grade of
+  `MojoProof.Core.Spec.matVec` (`MojoProof.Core.laneVecGrade_mono`): `laneGrade` of row `i` and the vector
   where every input grade it reads has magnitude at most its input format's `safeMax`, and
-  elsewhere a grade that claims nothing (`GPUProof.laneGradeIn`, through `GPUProof.Grade.onlyIf`).
-  `GPUProof.vecMatLaneGrade W d L` is the same of the vector and column `j` for
-  `GPUProof.Spec.vecMat`. `GPUProof.dotGrade fmt n` is `laneGrade fmt 1 0 n n`,
-  `GPUProof.matVecGrade` is `laneVecGrade 1 0 id` and `GPUProof.vecMatGrade` is
+  elsewhere a grade that claims nothing (`MojoProof.Core.laneGradeIn`, through `MojoProof.Core.Grade.onlyIf`).
+  `MojoProof.Core.vecMatLaneGrade W d L` is the same of the vector and column `j` for
+  `MojoProof.Core.Spec.vecMat`. `MojoProof.Core.dotGrade fmt n` is `laneGrade fmt 1 0 n n`,
+  `MojoProof.Core.matVecGrade` is `laneVecGrade 1 0 id` and `MojoProof.Core.vecMatGrade` is
   `vecMatLaneGrade 1 0 id`, all by definition; there is no second grade and no equivalence
   between two.
 * The theorem (statement 16) for every IEEE format, flag, oracle sequences, lane count `W`, lane
@@ -478,7 +478,7 @@ add the lanes' words (`groupDot`, `warpDot`). The plan:
 FloatLib's Reduction/Schedule/ bounds a reduction along a tree with every intermediate finite
 (`ReductionTree.FiniteEval`) and a final conversion; Reduction/Dot/ is the dot product with an
 exact accumulator, rounded once. Neither derives finiteness from a bound on the terms, which
-`GPUProof.Approx`'s premise gives, so MojoProof/Float/Tree.lean proves it
+`MojoProof.Core.Approx`'s premise gives, so MojoProof/Float/Tree.lean proves it
 (`MojoProof.Float.isFinite_eval`).
 
 15. Loops per lane (`lanes_error`). For every IEEE format, flag `c`, oracle sequences `o j`,
@@ -489,15 +489,15 @@ exact accumulator, rounded once. Neither derives finiteness from a bound on the 
     statement 12 per lane, with `dotLoopBound_mono` from the lane's length to `L`.
 16. The lanes against the grade (`treeDot_error`, `treeDot_approx`). For the quantifiers above,
     with `hs` saying that every sum over the lanes' pairs is the sum over the pairs
-    `(w k, v k)`, `k < n`, and each `w k`, `v k` `GPUProof.Approx` at `ga k`, `gx k` of `a k`,
-    `x k`: `treeDot t c o ls` is `GPUProof.Approx` at `laneGrade (.ieee fmt) W t.depth L n` of
+    `(w k, v k)`, `k < n`, and each `w k`, `v k` `MojoProof.Core.Approx` at `ga k`, `gx k` of `a k`,
+    `x k`: `treeDot t c o ls` is `MojoProof.Core.Approx` at `laneGrade (.ieee fmt) W t.depth L n` of
     `Σₖ aₖ xₖ`. When the grade's magnitude is at most `M`, each input word is finite and within
-    its grade's error (`GPUProof.laneGrade_mag`); every pair in a lane is then finite (`hs` at the
+    its grade's error (`MojoProof.Core.laneGrade_mag`); every pair in a lane is then finite (`hs` at the
     count of pairs with a word that is not finite); each lane's loop is finite (statement 13); the
     tree's sum is finite (`MojoProof.Float.isFinite_eval`, since
     `(1 + u) ^ d ((1 + u) ^ L T + W C ((1 + u) ^ L - 1) / u) ≤ S +` the error); and it is within
     the error (`treeDot_error`: `MojoProof.Float.sum_error` for the tree, statement 15 for the
-    lanes, `sum_abs_mul_le_graded` and `GPUProof.sum_mul_sub_le` for the inputs, and
+    lanes, `sum_abs_mul_le_graded` and `MojoProof.Core.sum_mul_sub_le` for the inputs, and
     `(1 + u) ^ (L + d) = (1 + u) ^ L (1 + u) ^ d`).
 
 Its cases (MojoProof/Tile/MatVec.lean): `MojoProof.Tile.stride_approx`, the lanes' lists
@@ -506,11 +506,11 @@ over the lanes; `MojoProof.Tile.bfly_approx`, every lane `l < 2 ^ k` of the butt
 `W = 2 ^ k` and depth `k`; `MojoProof.Tile.groupDot_approx`, lane 0, that is `groupDot k` and so
 `warpDot` at `k = 5`; `MojoProof.Tile.rowTrees_meetsAt`, the behaviors `rowTrees` (the strided
 lanes along a tree per row, at some oracle sequences) meeting
-`GPUProof.Spec.matVec (GPUProof.laneVecGrade W t.depth fun n => ⌈n / W⌉)` at `matVecEnc`
-(`GPUProof.MeetsAt`) through `stride_approx` and `MojoProof.Tile.holds_of`, which takes `W`, `d`
-and `L` (at `1`, `0`, `id` it is the rule of `GPUProof.Spec.matVec GPUProof.matVecGrade`); and
+`MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade W t.depth fun n => ⌈n / W⌉)` at `matVecEnc`
+(`MojoProof.Core.MeetsAt`) through `stride_approx` and `MojoProof.Tile.holds_of`, which takes `W`, `d`
+and `L` (at `1`, `0`, `id` it is the rule of `MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade`); and
 `MojoProof.Tile.groupDot_holds`, `groupDot k` per row meeting the rule of
-`GPUProof.Spec.matVec (GPUProof.laneVecGrade (2 ^ k) k fun n => ⌈n / 2 ^ k⌉)`, its case at lane
+`MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade (2 ^ k) k fun n => ⌈n / 2 ^ k⌉)`, its case at lane
 0's butterfly tree. WarpDot's `groupDot_error` bounds the same word by
 the same error, with the exponent `⌈n / 2 ^ k⌉ + k` on the sum: it is `treeDot_error` at the
 butterfly's tree and the grades `⟨0, 0⟩` (warp-dot.md, statement 6).
@@ -528,7 +528,7 @@ are `1 / 2`, `2 ^ -26`, `2 ^ -25`, `2 ^ -26`, one per lane, `groupDot 2` unfused
 lane 0 adds `1 / 2 + 2 ^ -25`, a tie that rounds to the even `1 / 2`, and `2 ^ -26 + 2 ^ -26`
 exactly, then `1 / 2 + 2 ^ -25` again (`depth_vals`). Its error `2 ^ -24` is within the grade at
 depth 2 (`depth_holds`) and above the error `u S + 4 C` of the grade at depth 0, with
-`S = 1 / 2 + 2 ^ -24`, so `GPUProof.Approx` at that grade is false.
+`S = 1 / 2 + 2 ^ -24`, so `MojoProof.Core.Approx` at that grade is false.
 
 ## Scope
 
@@ -552,7 +552,7 @@ depth 2 (`depth_holds`) and above the error `u S + 4 C` of the grade at depth 0,
   not say which choices the oracle makes, and assumes the result is finite; overflow of an
   intermediate makes the result infinite or a NaN, and then nothing is claimed.
 * Statement 14 holds for every IEEE format, flag, oracle sequence, length and input grade. Its
-  premises (the words `GPUProof.Approx` at their grades of the exact entries) are the caller's.
+  premises (the words `MojoProof.Core.Approx` at their grades of the exact entries) are the caller's.
   The tile layer's `MojoProof.Tile.Meets` carries it as its graded clause, so every kernel of
   `mojo_kernel`'s `mat` clause has it at each cell (`MojoProof.Tile.mat_refines`,
   docs/proofs/spec.md); the naive kernel's cells are read with statement 11's `dotBound` forms.
@@ -560,4 +560,4 @@ depth 2 (`depth_holds`) and above the error `u S + 4 C` of the grade at depth 0,
   length, length, tree over the lanes and input grade. They are about the words `treeDot`,
   `groupDot` and the butterfly's lanes, not about a program: that the gemv kernel stores
   `warpDot` of its row's pairs is a plan (docs/proofs/gemv.md, item 7), so no kernel is shown to
-  meet `GPUProof.laneVecGrade`.
+  meet `MojoProof.Core.laneVecGrade`.

@@ -550,8 +550,8 @@ theorem memOk23 : ∃ g c, Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L23
 not racy and keeps `!invariant.load` (the core's `racy` and `kept` at `sig`). -/
 def runCheck23 (g : Grid) (c : Nat → Ctx) : Bool :=
   match g.run L23 c 64 1 with
-  | .ok z => !GPUProof.racy sig (z.mem.trace.map (Event.toCore L23)).reverse &&
-    GPUProof.kept sig (z.mem.trace.map (Event.toCore L23)).reverse
+  | .ok z => !MojoProof.Core.racy sig (z.mem.trace.map (Event.toCore L23)).reverse &&
+    MojoProof.Core.kept sig (z.mem.trace.map (Event.toCore L23)).reverse
   | .error _ => false
 
 /-- The run check passes at the start at `L23`, by kernel evaluation. -/
@@ -564,8 +564,8 @@ blocks 1 to 3 payload (`memOk23`), and it reaches a grid in which every thread h
 theorem vadd23Ok : ∃ g c z, Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L23
       (Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) mem5 ch₀ ω₀ = .ok (g, c) ∧
     labV.MemOk (payV · = true) L23 c g ∧ ReflTransGen (Grid.Step L23 c) g z ∧
-    GPUProof.Done sig (z, L23, c) ∧
-    ¬ GPUProof.Bad sig (z, L23, c) := by
+    MojoProof.Core.Done sig (z, L23, c) ∧
+    ¬ MojoProof.Core.Bad sig (z, L23, c) := by
   obtain ⟨g, c, hs, hM⟩ := memOk23
   obtain ⟨g', c', hs', hr⟩ := atStart23_ok runCheck23_ok
   rw [hs] at hs'
@@ -575,7 +575,7 @@ theorem vadd23Ok : ∃ g c z, Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L23
   next z hz =>
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at hr
     obtain ⟨hrc, hk⟩ := hr
-    have hd : GPUProof.Done sig (z, L23, c) := Grid.run_done hz
+    have hd : MojoProof.Core.Done sig (z, L23, c) := Grid.run_done hz
     have hsz := (Grid.start_reach_size hs (Grid.run_reach hz)).le
     refine ⟨g, c, z, hs, hM, Grid.run_reach hz, hd, ?_⟩
     rintro (hf | hr | hk' | hr)

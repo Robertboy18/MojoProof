@@ -517,8 +517,8 @@ theorem one78 {w : Warp} {N : Nat} (hs : (start w.x).toBool = true) (hk : w.k = 
     (hm : w.ms = (g0 w.x).mem) (hB : 0 < volume (L w.x).block)
     (hW : warps (L w.x) (g0 w.x).threads.size = [0]) (hN : w.N = N)
     (hc : ∀ j < N, ok78 w j = true) (hm' : ∀ j < N, memsOf (ws w j) = mems78 w j) :
-    ∃ z, (∃ i, GPUProof.Path (Grid.Step (L w.x) (c w.x)) i (g0 w.x) z) ∧
-      GPUProof.Done sig (z, L w.x, c w.x) ∧ z.mem = m7 w w.N := by
+    ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step (L w.x) (c w.x)) i (g0 w.x) z) ∧
+      MojoProof.Core.Done sig (z, L w.x, c w.x) ∧ z.mem = m7 w w.N := by
   obtain ⟨Es, h⟩ := warp78 hs hN hc hm'
   rw [hk, hm] at h
   have hc : CanonRun (L w.x) (c w.x) (Grid.thread (g0 w.x)) (warps (L w.x) (g0 w.x).threads.size)
@@ -561,8 +561,8 @@ def w32 : Warp := ⟨x32, 0, offer [] 0, (g0 x32).mem⟩
 start steps (`Grid.Step`) to a done grid whose output cell 0 holds `0.0`. Warp 0 by `warp78`
 (the kernel decides each lane's premises, `ok78`, and evaluates its memories, `mems78`), the run of
 the one warp by `CanonRun.start_done`. The loop at `%54` is at 0 rounds (`%11 = 0`). -/
-theorem run32 : ∃ z, (∃ i, GPUProof.Path (Grid.Step (L x32) (c x32)) i (g0 x32) z) ∧
-    GPUProof.Done sig (z, L x32, c x32) ∧ cell z.mem 3 0 = some zero := by
+theorem run32 : ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step (L x32) (c x32)) i (g0 x32) z) ∧
+    MojoProof.Core.Done sig (z, L x32, c x32) ∧ cell z.mem 3 0 = some zero := by
   obtain ⟨z, hp, hd, hm⟩ := one78 (w := w32) (N := 32) (by decide +kernel) rfl rfl
     (by decide +kernel) (by decide +kernel) (by decide +kernel)
     (of_decide_eq_true (by kernel_rfl_late)) fun j hj => by interval_cases j <;> kernel_rfl_late
@@ -584,8 +584,8 @@ start steps to a done grid whose output cell 0 holds `0.0`. Warp 0 (row 0) runs 
 shuffles (`warp78`), warp 32 (row 1, threads 32 to 63 of the block, lanes 0 to 31) through
 `%6`'s two and `%43` (`warp43`); the two in turn are the canonical run
 (`CanonRun.start_done`). The loop at `%54` is at 0 rounds (`%11 = 0`). -/
-theorem run64 : ∃ z, (∃ i, GPUProof.Path (Grid.Step (L x64) (c x64)) i (g0 x64) z) ∧
-    GPUProof.Done sig (z, L x64, c x64) ∧ cell z.mem 3 0 = some zero := by
+theorem run64 : ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step (L x64) (c x64)) i (g0 x64) z) ∧
+    MojoProof.Core.Done sig (z, L x64, c x64) ∧ cell z.mem 3 0 = some zero := by
   have hs : (start x64).toBool = true := by decide +kernel
   obtain ⟨E1, h1⟩ := warp78 (w := wa) (N := 32) hs (by decide +kernel)
     (of_decide_eq_true (by kernel_rfl_late)) fun j hj => by interval_cases j <;> kernel_rfl_late
@@ -618,8 +618,8 @@ start steps to a done grid whose output cell 0 holds the word of `warpDot` of ro
 (`2`, `orders`), not that of the left-to-right loop `dotLoop` (`1`). Warp 0 by `warp78` and `one78`:
 lanes 0 to 3 run one round of the loop through `%70`, lanes 4 to 31 one round through `%75`
 (`arm`, `rounds`), and the five shuffles add the lanes' sums. -/
-theorem run4 : ∃ z, (∃ i, GPUProof.Path (Grid.Step (L x4) (c x4)) i (g0 x4) z) ∧
-    GPUProof.Done sig (z, L x4, c x4) ∧
+theorem run4 : ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step (L x4) (c x4)) i (g0 x4) z) ∧
+    MojoProof.Core.Done sig (z, L x4, c x4) ∧
     cell z.mem 3 0 = some (word (warpDot true (fun _ _ => (0, 0)) (pairs x4 0))) ∧
     cell z.mem 3 0 ≠ some (word (dotLoop true (fun _ => (0, 0)) (Model.zero _ false) (pairs x4 0)))
     := by
@@ -640,8 +640,8 @@ def w3 : Warp := ⟨x3, 0, offer (pairs x3 0) 0, (g0 x3).mem⟩
 start steps to a done grid whose output cell 0 holds the word of `warpDot` of row 0's pairs
 (`1`, `orders`), not that of `dotLoop` (`0`). Lanes 0 to 2 run one round through `%70`, lanes 3 to
 31 one through `%75`; warp 0 by `warp78` and `one78`. -/
-theorem run3 : ∃ z, (∃ i, GPUProof.Path (Grid.Step (L x3) (c x3)) i (g0 x3) z) ∧
-    GPUProof.Done sig (z, L x3, c x3) ∧
+theorem run3 : ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step (L x3) (c x3)) i (g0 x3) z) ∧
+    MojoProof.Core.Done sig (z, L x3, c x3) ∧
     cell z.mem 3 0 = some (word (warpDot true (fun _ _ => (0, 0)) (pairs x3 0))) ∧
     cell z.mem 3 0 ≠ some (word (dotLoop true (fun _ => (0, 0)) (Model.zero _ false) (pairs x3 0)))
     := by
@@ -668,8 +668,8 @@ lane (`bflyRoundsAt`; the run's oracle numbers are 0) from lane `l`'s `dotLoop` 
 (MojoProof/Tile/MatVec.lean) reads at `k = 5`, `c = true`, `o i l = fun _ => (0, 0)` and
 `ob i r l = 0`. `run4`'s cell through `bflyRoundsAt_deliver`, whose premise (no lane below 32
 holds a NaN after any round of `Model.add`) the kernel decides at the row. -/
-theorem run4_deliver : ∃ z, (∃ i, GPUProof.Path (Grid.Step (L x4) (c x4)) i (g0 x4) z) ∧
-    GPUProof.Done sig (z, L x4, c x4) ∧
+theorem run4_deliver : ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step (L x4) (c x4)) i (g0 x4) z) ∧
+    MojoProof.Core.Done sig (z, L x4, c x4) ∧
     cell z.mem 3 0 = some (word (bflyRoundsAt (fun _ _ x y => deliver (Model.add x y) 0)
       (bflyOffsets 5) (fun l => dotLoop true (fun _ => (0, 0)) (Model.zero _ false)
         (stride (2 ^ 5) l (pairs x4 0))) 0)) := by
@@ -731,8 +731,8 @@ with `WarpShfl` at each of the seven), but the first `bfly`'s offset 16 reads la
 warp: every lane is delivered `poison` there, and the start steps to a done grid whose output
 cell 0 holds `poison`. -/
 theorem poison16 : (∀ j < 16, r w16 2 j = some .poison) ∧
-    ∃ z, (∃ i, GPUProof.Path (Grid.Step (L x16) (c x16)) i (g0 x16) z) ∧
-      GPUProof.Done sig (z, L x16, c x16) ∧
+    ∃ z, (∃ i, MojoProof.Core.Path (Grid.Step (L x16) (c x16)) i (g0 x16) z) ∧
+      MojoProof.Core.Done sig (z, L x16, c x16) ∧
       cell z.mem 3 0 = some [.poison, .poison, .poison, .poison] := by
   refine ⟨fun j hj => by interval_cases j <;> kernel_rfl, ?_⟩
   obtain ⟨z, hp, hd, hm⟩ := one78 (w := w16) (N := 16) (by decide +kernel) rfl rfl

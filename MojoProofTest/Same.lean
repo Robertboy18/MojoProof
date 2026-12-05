@@ -40,8 +40,8 @@ theorem after (L : Launch) (E : List Event) :
         clash x y = true) ↔
       ∃ x ∈ (phases (E ++ [w 1 4, w 0 0])).1, ∃ y ∈ (phases (E ++ [w 1 4, w 0 0])).1,
         clash x y = true) ∧
-      GPUProof.kept sig ((E ++ [w 0 0, w 1 4]).map (Event.toCore L)).reverse =
-        GPUProof.kept sig ((E ++ [w 1 4, w 0 0]).map (Event.toCore L)).reverse :=
+      MojoProof.Core.kept sig ((E ++ [w 0 0, w 1 4]).map (Event.toCore L)).reverse =
+        MojoProof.Core.kept sig ((E ++ [w 1 4, w 0 0]).map (Event.toCore L)).reverse :=
   ⟨(swap.append E).clash, (swap.append E).kept⟩
 
 /-- Inserting events (`racy_insert`): thread 1's write clashes with thread 0's by phases, and
@@ -58,9 +58,9 @@ the trace is not racy (the core's `racy` at `sig`, at `launch2 1 1 2 1`), with t
 past thread 1's write it is, so the two traces are not the same. -/
 theorem twin :
     (w 1 0).indep (.barrier 0) = false ∧
-      GPUProof.racy sig
+      MojoProof.Core.racy sig
           ([w 1 0, .barrier 0, w 0 0].map (Event.toCore (launch2 1 1 2 1))).reverse = false ∧
-      GPUProof.racy sig
+      MojoProof.Core.racy sig
           ([.barrier 0, w 1 0, w 0 0].map (Event.toCore (launch2 1 1 2 1))).reverse = true ∧
       ¬ Trace.Same [w 1 0, .barrier 0, w 0 0] [.barrier 0, w 1 0, w 0 0] :=
   ⟨rfl, by decide +kernel, by decide +kernel, fun h => absurd h.clash (by decide +kernel)⟩

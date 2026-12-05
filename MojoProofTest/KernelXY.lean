@@ -97,7 +97,7 @@ after the one thread of the launch. The premise on the bytes beyond the bound ho
 `mem5`'s blocks are owned by no thread and fit below it (`mem5_blocks`). -/
 theorem out_run : ∃ g c z, Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 .one
       (Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) mem5 ch₀ ω₀ = .ok (g, c) ∧
-    Relation.ReflTransGen (Grid.Step .one c) g z ∧ GPUProof.Done sig (z, Launch.one, c) ∧
+    Relation.ReflTransGen (Grid.Step .one c) g z ∧ MojoProof.Core.Done sig (z, Launch.one, c) ∧
     Elem.Out mem5 3 (fun i => 4 * i) (Kernels.vadd.bytes ω₀ x5 y5 5) 1 z.mem.blocks := by
   obtain ⟨g, c, z, hs, -, hr, hd, -, ho⟩ := vaddOk
   simp only [outV, Bool.and_eq_true] at ho

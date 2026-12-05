@@ -30,8 +30,8 @@ It proves:
   and every cell `(r, col)` in bounds and in the launch's window is computed by a thread whose
   output cell holds the word at cell `Nat.pair r col` of buffer 2, a word that meets TorchLean's
   product (`Meets`: up to NaN payloads with the contraction off, within `dotBound` when finite,
-  and `GPUProof.Approx` at `GPUProof.dotGrade` of every exact entries and grades at which its
-  row and column are `GPUProof.Approx`). It covers every kernel with such a theorem.
+  and `MojoProof.Core.Approx` at `MojoProof.Core.dotGrade` of every exact entries and grades at which its
+  row and column are `MojoProof.Core.Approx`). It covers every kernel with such a theorem.
 
 Nothing here is in the trusted base.
 -/
@@ -134,8 +134,8 @@ state `st`, and every cell `(r, col)` with `r < m`, `col < p` and in the launch'
 computed by a thread `k` of row `r` and column `col` whose output cell holds (`Elem.word`) the
 word `v` at cell `Nat.pair r col` of buffer 2 of `st`, and `v` meets TorchLean's product of the
 first `K` columns of `A` and the transpose of the first `K` columns of `B` at `(r, col)` under
-the oracle numbers `o k` (`Meets`, with its graded clause: `GPUProof.Approx` at
-`GPUProof.dotGrade`; `dot_run`, `mat_word`, `meets_dotLoop`). It covers every kernel with such a
+the oracle numbers `o k` (`Meets`, with its graded clause: `MojoProof.Core.Approx` at
+`MojoProof.Core.dotGrade`; `dot_run`, `mat_word`, `meets_dotLoop`). It covers every kernel with such a
 theorem. -/
 theorem mat_refines {prog : LLVM.Program} {fn : LLVM.Func} {L : Launch} (hL : L.Valid)
     (hz : L.grid .z = 1 ∧ L.block .z = 1) {args : List Val} {mem : Mem}

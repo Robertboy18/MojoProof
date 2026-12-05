@@ -226,7 +226,7 @@ example : ¬ Kernel.Admits false Kernels.vadd.prog Kernels.vadd.fn_0 (launch2 2 
 
 /--
 error: mojo_safe: the admission does not hold at (launch2 2 1 2 1): race freedom: the trace of
-the threads, run in turn, has a data race (GPUProof.racy) (Kernels.vadd.fn_0)
+the threads, run in turn, has a data race (MojoProof.Core.racy) (Kernels.vadd.fn_0)
 -/
 #guard_msgs (whitespace := lax) in
 mojo_safe vaddRace := Kernels.vadd.prog Kernels.vadd.fn_0

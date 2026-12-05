@@ -18,8 +18,8 @@ proof line (docs/proofs/safe.md, "The spec-free mode").
   left, has a path of `paths` that `MojoProof.Sym.Ret.check` accepts
   (`MojoProof.Sym.Kernel.check`: the obligations of every block of the path, the exits between
   them, `ret`, and the last block's effects); and the trace of the memory the threads leave in
-  turn has no data race (the core's `GPUProof.racy` at `MojoProof.Sem.sig`) and keeps the promise
-  of `!invariant.load` (`GPUProof.kept`). The first part is the conjunction of the block
+  turn has no data race (the core's `MojoProof.Core.racy` at `MojoProof.Sem.sig`) and keeps the promise
+  of `!invariant.load` (`MojoProof.Core.kept`). The first part is the conjunction of the block
   summaries' obligations over the threads; race freedom adds the condition on pairs of threads.
 * `Kernel.safe_of_admits`: for every flag `contract`, program, kernel and list of paths that
   `coversEntryWith contract` accepts, and every launch, arguments and memory whose pointer bytes
@@ -91,17 +91,17 @@ open MojoProof.LLVM
 `contract`): `Grid.start` at choice `ch` and oracle `ω` succeeds with grid `g` and contexts `c`,
 every thread has a path of `paths` that `Ret.check contract` accepts from the memory the threads
 before it left (`MojoProof.Sym.Kernel.check contract`), and the memory the threads leave in turn
-(`MojoProof.Sym.Kernel.mems contract`) has a trace with no data race (`GPUProof.racy` at
-`MojoProof.Sem.sig` is false) that keeps the promise of `!invariant.load` (`GPUProof.kept`);
+(`MojoProof.Sym.Kernel.mems contract`) has a trace with no data race (`MojoProof.Core.racy` at
+`MojoProof.Sem.sig` is false) that keeps the promise of `!invariant.load` (`MojoProof.Core.kept`);
 false when the start faults. -/
 def Kernel.admits (contract : Bool) (prog : Program) (fn : Func) (L : Launch) (args : List Val)
     (m : Mem) (paths : List (List (Nat × List MojoProof.Sym.Cond × MojoProof.Sym.Summary)))
     (ch : Nat → Nat) (ω : Nat → Nat → Nat) : Bool :=
   match Grid.start prog fn L args m ch ω with
   | .ok (g, c) => MojoProof.Sym.Kernel.check contract g c paths &&
-      !GPUProof.racy sig ((MojoProof.Sym.Kernel.mems contract g c paths g.threads.size).trace.map
+      !MojoProof.Core.racy sig ((MojoProof.Sym.Kernel.mems contract g c paths g.threads.size).trace.map
         (Event.toCore L)).reverse &&
-      GPUProof.kept sig ((MojoProof.Sym.Kernel.mems contract g c paths g.threads.size).trace.map
+      MojoProof.Core.kept sig ((MojoProof.Sym.Kernel.mems contract g c paths g.threads.size).trace.map
         (Event.toCore L)).reverse
   | .error _ => false
 
@@ -256,36 +256,42 @@ def Ret.why (contract : Bool) (fn : Func) (V : Valuation) :
 or `none` when it holds: the start's fault; else the first thread with one frame none of whose
 paths of `paths` is a `RetWith contract` from its entry valuation on the memory the threads
 before it left (`Ret.check contract`), with the block and obligation that `Ret.why contract`
-names on the first path that names one; else the data race of the trace, or its broken
-`!invariant.load` promise. -/
+names on the first path that names one; else the data race of the trace (by access and
+range of keys, `MojoProof.Core.racyByKey`, which is `MojoProof.Core.racy` on every trace,
+`MojoProof.Core.racyByKey_eq`), or its broken `!invariant.load` promise. One walk of the threads
+in turn (`List.foldl`) carries the memory from each thread to the next, as `Kernel.mems` gives it
+(the first path that `Ret.check contract` accepts, `Ret.out contract`), and stops at the first
+thread none of whose paths it accepts: each thread's memory is computed once. -/
 def Kernel.firstFail (contract : Bool) (prog : Program) (fn : Func) (L : Launch)
     (args : List Val) (m : Mem) (paths : List (List (Nat × List Cond × Summary)))
     (ch : Nat → Nat) (ω : Nat → Nat → Nat) : Option String :=
   match Grid.start prog fn L args m ch ω with
   | .error e => some s!"the start faults: {faultText e}"
   | .ok (g, c) =>
-    let bad := (List.range g.threads.size).findSome? fun k =>
-      match (Grid.thread g k).frames with
-      | [f] =>
-        let V := Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f
-        if paths.any (Ret.check contract V) then none else
-        some <| s!"thread {k}: " ++
-          match (paths.map (Ret.why contract fn V)).findSome?
-              (fun | .error e => some e | _ => none) with
-          | some e => e
-          | none => "none of the kernel's paths is the one the thread follows"
-      | _ => none
-    match bad with
-    | some e => some e
-    | none =>
-      let tr := ((Kernel.mems contract g c paths g.threads.size).trace.map
-        (Event.toCore L)).reverse
-      if GPUProof.racy sig tr then
+    let walk := (List.range g.threads.size).foldl (init := (g.mem, (none : Option String)))
+      fun acc k => match acc with
+      | (_, some _) => acc
+      | (mem, none) => match (Grid.thread g k).frames with
+        | [f] =>
+          let V := Valuation.entry (c k) 0 mem f
+          match paths.find? (Ret.check contract V) with
+          | some p => (Ret.out contract V mem p, none)
+          | none => (mem, some <| s!"thread {k}: " ++
+            match (paths.map (Ret.why contract fn V)).findSome?
+                (fun | .error e => some e | _ => none) with
+            | some e => e
+            | none => "none of the kernel's paths is the one the thread follows")
+        | _ => (mem, none)
+    match walk with
+    | (_, some e) => some e
+    | (mem, none) =>
+      let tr := (mem.trace.map (Event.toCore L)).reverse
+      if MojoProof.Core.racyByKey sig tr then
         some "race freedom: the trace of the threads, run in turn, has a data race \
-          (GPUProof.racy)"
-      else if !GPUProof.kept sig tr then
+          (MojoProof.Core.racy)"
+      else if !MojoProof.Core.kept sig tr then
         some "the trace of the threads, run in turn, breaks the promise of an !invariant.load \
-          (GPUProof.kept)"
+          (MojoProof.Core.kept)"
       else none
 
 /-- The first thread with one frame of the start at `ch` and `ω` whose walk through the table

@@ -63,7 +63,7 @@ of 2 threads (`launch2 2 1 2 1`) with element count 3, its inputs `inA`, `inB` a
   `mem4`, whose output has 4 floats, meets every field of `Map2.Pre` at count 5 but the output's
   length, and the run faults (`access out of bounds`); (b) `pre_alias`, `run_alias`,
   `twin_alias`: an output at the first input's block is refused by `Map2.Pre` (`ne`), and on
-  `mem5w` (that block writable) the run ends with no race and `GPUProof.kept` false, with the broken
+  `mem5w` (that block writable) the run ends with no race and `MojoProof.Core.kept` false, with the broken
   promise `broken?` names; (c) `run_tid`, `twin_tid`: `fnTid` (index `tid.x` alone, an edit of
   one instruction of `Kernels.vadd.prog`'s kernel, in `progTid`) on 2 blocks has a race, with the
   two accesses `race?` names; (d) `rows2`, `twin_2d`: four valid launches, each with two rows in one
@@ -185,7 +185,7 @@ memory with no thread done (every access owned), but its trace has a data race (
 at `sig` on `launch2 2 1 2 1`). -/
 theorem elem_twin : ¬ Apart (fun i => 4 * (i % 2)) 4 ∧
     Elem {} 3 4 (fun i => 4 * (i % 2)) (fun _ => none) 0 { trace := [w 0, w 2] } ∧
-    GPUProof.racy sig ([w 0, w 2].map (Event.toCore (launch2 2 1 2 1))).reverse = true := by
+    MojoProof.Core.racy sig ([w 0, w 2].map (Event.toCore (launch2 2 1 2 1))).reverse = true := by
   refine ⟨fun h => absurd (h 0 2 (by decide)) (by decide), ⟨rfl, fun _ _ => rfl, ?_⟩,
     by decide +kernel⟩
   intro a ha
@@ -199,8 +199,8 @@ def cell (i : Nat) : Nat := 4 * i
 meets `Elem` from itself with no thread done, for every bytes, so its trace, empty and so with the
 premises of `racy_iff`, has no data race and keeps the promise of `!invariant.load`. -/
 theorem elem22 (bs : Nat → Option (List MemByte)) : Elem g22.mem 3 4 cell bs 0 g22.mem ∧
-    GPUProof.racy sig (g22.mem.trace.map (Event.toCore (launch2 2 1 2 1))).reverse = false ∧
-      GPUProof.kept sig (g22.mem.trace.map (Event.toCore (launch2 2 1 2 1))).reverse = true :=
+    MojoProof.Core.racy sig (g22.mem.trace.map (Event.toCore (launch2 2 1 2 1))).reverse = false ∧
+      MojoProof.Core.kept sig (g22.mem.trace.map (Event.toCore (launch2 2 1 2 1))).reverse = true :=
   have h := Elem.zero (out := 3) (w := 4) (cell := cell) (bs := bs) (Grid.start_trace start22)
   have hs := Elem.safe (L := launch2 2 1 2 1) (fun i j hij => by simp only [cell]; omega) h
   ⟨h, hs.1 (fun a ha => by rw [Grid.start_trace start22] at ha; cases ha)
@@ -218,7 +218,7 @@ def mem1 : Mem :=
 `mem1` meets `Elem` from `mem0` after one thread, so its trace, one write of thread 0 of
 `launch2 2 1 2 1` and so with the premises of `racy_iff`, has no data race. -/
 theorem elem1 : Elem mem0 3 4 cell bs1 1 mem1 ∧
-    GPUProof.racy sig (mem1.trace.map (Event.toCore (launch2 2 1 2 1))).reverse = false :=
+    MojoProof.Core.racy sig (mem1.trace.map (Event.toCore (launch2 2 1 2 1))).reverse = false :=
   have h := Elem.succ (Elem.zero (m₀ := mem0) (out := 3) (w := 4) (cell := cell) (bs := bs1) rfl)
     (m' := mem1) (by simp [mem1, bs1, cell]) (fun b hb => by simp [mem1, hb])
     (fun a ha => .inr (by
@@ -384,7 +384,7 @@ floats `sums5` (`Elem.word`); and `correct23` gives `Elem.Out` itself for this f
 (`Grid.Sound.run`). -/
 theorem g2_vadd : ∃ g c g', Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L23
       (Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) mem5 ch₀ ω₀ = .ok (g, c) ∧
-    g.run L23 c 64 1 = .ok g' ∧ GPUProof.Done sig (g', L23, c) ∧
+    g.run L23 c 64 1 = .ok g' ∧ MojoProof.Core.Done sig (g', L23, c) ∧
     Elem.outBelow mem5 3 (fun i => 4 * i) (Kernels.vadd.bytes ω₀ x5 y5 5) 6 4 24
       g'.mem.blocks = true ∧
     (List.range 5).map (Elem.word Kernels.vadd.prog.layout .float 3 (fun i => 4 * i)
@@ -558,15 +558,15 @@ threads 1 writes 4 bytes at offset 16 of block 1. On `mem5`, whose block 1 is re
 faults instead. -/
 theorem run_alias : ∃ g c g', Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L23
       (Kernels.vadd.args 1 2 1 (BitVec.ofNat 32 5)) mem5w ch₀ ω₀ = .ok (g, c) ∧
-    g.run L23 c 64 1 = .ok g' ∧ GPUProof.Done sig (g', L23, c) ∧
-    GPUProof.racy sig (g'.mem.trace.map (Event.toCore L23)).reverse = false ∧
-    GPUProof.kept sig (g'.mem.trace.map (Event.toCore L23)).reverse = false ∧
+    g.run L23 c 64 1 = .ok g' ∧ MojoProof.Core.Done sig (g', L23, c) ∧
+    MojoProof.Core.racy sig (g'.mem.trace.map (Event.toCore L23)).reverse = false ∧
+    MojoProof.Core.kept sig (g'.mem.trace.map (Event.toCore L23)).reverse = false ∧
     broken? g'.mem.trace = some
       (⟨⟨4, 1⟩, ⟨1, 16⟩, 4, false, none, true⟩, ⟨⟨4, 1⟩, ⟨1, 16⟩, 4, true, none, false⟩) := by
   obtain ⟨g, c, g', hs, hr, hp⟩ := evalRun_ok Kernels.vadd.prog Kernels.vadd.fn_0 L23
     (Kernels.vadd.args 1 2 1 (BitVec.ofNat 32 5)) mem5w (p := fun g' =>
     g'.threads.all (· matches .done) &&
-    !GPUProof.racy sig (g'.mem.trace.map (Event.toCore L23)).reverse &&
+    !MojoProof.Core.racy sig (g'.mem.trace.map (Event.toCore L23)).reverse &&
     decide (broken? g'.mem.trace = some
       (⟨⟨4, 1⟩, ⟨1, 16⟩, 4, false, none, true⟩, ⟨⟨4, 1⟩, ⟨1, 16⟩, 4, true, none, false⟩)))
     (by decide +kernel)
@@ -604,14 +604,14 @@ of threads 1 writes 4 bytes at offset 8 of block 3, and earlier thread 2 of bloc
 writes 4 bytes at offset 8 of block 3. -/
 theorem run_tid : ∃ g c g', Grid.start progTid fnTid L23
       (Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) mem5 ch₀ ω₀ = .ok (g, c) ∧
-    g.run L23 c 64 1 = .ok g' ∧ GPUProof.Done sig (g', L23, c) ∧
-    GPUProof.racy sig (g'.mem.trace.map (Event.toCore L23)).reverse = true ∧
+    g.run L23 c 64 1 = .ok g' ∧ MojoProof.Core.Done sig (g', L23, c) ∧
+    MojoProof.Core.racy sig (g'.mem.trace.map (Event.toCore L23)).reverse = true ∧
     race? g'.mem.trace = some
       (⟨⟨5, 1⟩, ⟨3, 8⟩, 4, true, none, false⟩, ⟨⟨2, 0⟩, ⟨3, 8⟩, 4, true, none, false⟩) := by
   obtain ⟨g, c, g', hs, hr, hp⟩ := evalRun_ok progTid fnTid L23
     (Kernels.vadd.args 1 2 3 (BitVec.ofNat 32 5)) mem5 (p := fun g' =>
     g'.threads.all (· matches .done) &&
-    GPUProof.racy sig (g'.mem.trace.map (Event.toCore L23)).reverse &&
+    MojoProof.Core.racy sig (g'.mem.trace.map (Event.toCore L23)).reverse &&
     decide (race? g'.mem.trace = some
       (⟨⟨5, 1⟩, ⟨3, 8⟩, 4, true, none, false⟩, ⟨⟨2, 0⟩, ⟨3, 8⟩, 4, true, none, false⟩)))
     (by decide +kernel)

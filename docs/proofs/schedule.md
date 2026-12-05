@@ -63,7 +63,7 @@ property of one run, which T2 transfers to all runs.
 
 ## Changes it needs first
 
-- **S1 (`Confluent`, GPUProof/OneRun.lean).** `diamond` gains the alternative `Bad b ∧ Bad c`:
+- **S1 (`Confluent`, MojoProof/Core/OneRun.lean).** `diamond` gains the alternative `Bad b ∧ Bad c`:
 
       diamond : ∀ {a b c}, r a b → r a c →
         e b c ∨ (Bad b ∧ Bad c) ∨ ∃ d d', r b d ∧ r c d' ∧ (e d d' ∨ (Bad d ∧ Bad d'))
@@ -101,12 +101,12 @@ property of one run, which T2 transfers to all runs.
   and `Trace.Same g.mem.trace g'.mem.trace`. It replaces schedule-owned.md's `List.Perm` (which `Trace.Same`
   implies for the accesses), so T2 and T2′ share it. (Proved as stated, with `Grid.Same.refl`, `symm`,
   `trans`; instance and twin MojoProofTest/Same.lean `grids`, `grid_twin`.)
-- A race is enabled in `g`, `GPUProof.RaceEnabled sig (g, L, c)`, when some thread `n` runs,
+- A race is enabled in `g`, `MojoProof.Core.RaceEnabled sig (g, L, c)`, when some thread `n` runs,
   `g.threads[n]? = some (.run t)`, and `racy (Thread.pending (c n) t g.mem ++ g.mem.trace) = true`,
   or some fire of `n` completes and `racy g.mem.trace = true` (`Grid.raceEnabled_iff`,
   MojoProof/Sem/Bad.lean; instance MojoProofTest/Bad.lean `race_enabled`).
-- `g` is bad, `GPUProof.Bad sig (g, L, c)`, when `GPUProof.Faults sig (g, L, c)`,
-  `racy g.mem.trace = true`, `GPUProof.kept sig ((g.mem.trace.map (Event.toCore L)).reverse) =
+- `g` is bad, `MojoProof.Core.Bad sig (g, L, c)`, when `MojoProof.Core.Faults sig (g, L, c)`,
+  `racy g.mem.trace = true`, `MojoProof.Core.kept sig ((g.mem.trace.map (Event.toCore L)).reverse) =
   false` or a race is enabled in `g`: the core's `Bad` at `sig`, with its faults and `kept`
   (`Grid.faults_iff`, `kept_sig_iff`).
 
@@ -118,7 +118,7 @@ property of one run, which T2 transfers to all runs.
 **Conclusions.**
 
 1. `Grid.confluent hs : Confluent rc (fun x y => Grid.Same x.1 y.1)
-   (fun x => GPUProof.Bad sig (x.1, L, c))`.
+   (fun x => MojoProof.Core.Bad sig (x.1, L, c))`.
    (Proved, with the caller's hypothesis `hm : m.BytesIn m.Known`; instance `confluent2`.)
 2. Through `Confluent.one_run` and `Grid.sound_of_one_run`: if one run from `g₀` reaches a done grid `z`
    with a race-free trace that keeps `!invariant.load` (a done grid does not fault, `done_not_faults`, and
@@ -126,7 +126,7 @@ property of one run, which T2 transfers to all runs.
    `Grid.Sound L c g₀ obs R` for every `obs` that reads only
    `Mem.blocks`, with `R` the property of `obs z.mem`. This is a statement about every schedule from one
    run; whether the run exists is a fact about one kernel and one input. (Lean: `Grid.start_sound`,
-   taking the run as a `Path` with `¬ GPUProof.Bad sig (z, L, c)`; instances `sound2` and
+   taking the run as a `Path` with `¬ MojoProof.Core.Bad sig (z, L, c)`; instances `sound2` and
    `final2` on `start2`, two
    threads' `alloca` and store; twins `racy_twin`, a done grid with a racy trace, so sound for no
    observation, and `trace_twin`, an observation of the trace's newest event, for which two
@@ -139,7 +139,7 @@ property of one run, which T2 transfers to all runs.
    trace, a broken promise or an enabled race (schedule-owned.md, conclusion 2, applied to the trace with
    the pending accesses in front), so on the states `γ` `Bad` is `Faults`, and `Confluent` with
    `Bad := Faults` follows by a general lemma: `Confluent r e B` and `∀ a, B a ↔ B' a` give
-   `Confluent r e B'`. (Lean: `Confluent.transfer` along the identity, GPUProof/Transfer.lean;
+   `Confluent r e B'`. (Lean: `Confluent.transfer` along the identity, MojoProof/Core/Transfer.lean;
    `Grid.owned_bad`, `Grid.confluent_owned`, in MojoProof/Sem/ScheduleOwned.lean; `hX` there is `own` injective on the start grid's thread
    numbers, and the caller's memory meets T2's `Mem.BytesIn Mem.Known`.)
 
@@ -454,15 +454,15 @@ returns, for every program, and are checked on `vadd` on a launch of 2 blocks of
 
 ## Dependencies
 
-- `Confluent`, `Confluent.one_run` (GPUProof/OneRun.lean), with S1;
+- `Confluent`, `Confluent.one_run` (MojoProof/Core/OneRun.lean), with S1;
 - `Grid.start`, `Mem.checkClosed`, `Mem.allocNext`, `Grid.Step`, `Grid.advance`, `Grid.fire`, `step`,
   `exec` (with S2), `rmw`, `Stmt.checkAtomic`, `Mem.check`, `Mem.fresh`, `Layout.Codec.int`
   (MojoProof/Sem/Grid.lean, Thread.lean, Value.lean, Buffer.lean);
 - `phases` (MojoProof/Sem/SigDef.lean); `clash` (MojoProof/Sem/Race.lean); `racy_iff`,
   `racy_cons` (MojoProof/Sem/RaceSig.lean); `Access.conflict`, `Grid.faults_iff`, `Grid.done_iff`
   (MojoProof/Sem/Spec.lean); `kept_cons`, `kept_sig_iff`, `done_not_faults`,
-  `Grid.sound_of_one_run` (MojoProof/Sem/Trace.lean); `GPUProof.racy` and `GPUProof.kept`
-  (GPUProof/Race.lean) at `sig`;
+  `Grid.sound_of_one_run` (MojoProof/Sem/Trace.lean); `MojoProof.Core.racy` and `MojoProof.Core.kept`
+  (MojoProof/Core/Race.lean) at `sig`;
 - schedule-owned.md: `Thread.pending`, L1a, L1b, L2, L3, W2, W5, `Grid.Closed`, C1, C2;
 - `BitVec` commutativity and associativity of `+`, `&&&`, `|||`, `^^^`, and of `max`/`min` in both orders
   (Lean core, Mathlib).

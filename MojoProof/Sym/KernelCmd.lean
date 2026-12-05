@@ -868,8 +868,8 @@ def elabSoundLoop (n ns : Name) (Pstx fnstx : Lean.Term) (fnText : String) (fn :
   let hendT ← `(∀ m', I (volume L.grid * volume L.block) m' →
     ((∀ a, Event.access a ∈ m'.trace → a.who.thread < volume L.grid * volume L.block ∧
         a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
-      GPUProof.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
-    GPUProof.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧ ∃ y, obs m' = some y ∧ R y)
+      MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
+    MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧ ∃ y, obs m' = some y ∧ R y)
   if contract then
     let run ← `((H ch oracle ha k hk V hp hw he ho hf $regArgs* hI).elim fun h1 h2 =>
       Or.inr ($loopC V h1 h2))

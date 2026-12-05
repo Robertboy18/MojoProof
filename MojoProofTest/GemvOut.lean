@@ -85,9 +85,9 @@ theorem out_ret (L : Launch) (hL : L.Valid) (k : Nat) (c : Ctx) (hcp : c.prog = 
     (hb0 : m.Buffer p0 (M * 4) 4 true) :
     Runs c t m (f.allocas.foldl (fun m b => m.setLive b false) m) := by
   have h10 : f.regs 10 = some (.bits 64 (BitVec.ofNat 64 M)) := by
-    rw [hr10, (GPUProof.WordFit.of_lt (w := 32) hM).signExtend 64]
+    rw [hr10, (MojoProof.Core.WordFit.of_lt (w := 32) hM).signExtend 64]
   have h11 : f.regs 11 = some (.bits 64 (BitVec.ofNat 64 K)) := by
-    rw [hr11, (GPUProof.WordFit.of_lt (w := 32) hK).signExtend 64]
+    rw [hr11, (MojoProof.Core.WordFit.of_lt (w := 32) hK).signExtend 64]
   have hR : RetWith true (Valuation.entry c t.k m f) (· = m) outPs :=
     RetWith.of_first ⟨out_shape.1, out_shape.2.1, out_shape.2.2.1⟩
       (out_path L hL k c hcp hce t.k m f hf M K r p0 hM hr hr' hr0 h10 h11 hr35 hb0)

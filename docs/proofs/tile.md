@@ -86,8 +86,8 @@ already checks the compiled code (`MojoProof/Sym/`), and there is to be one sema
   word and entry `(r, col)` of `Tensor.matmul` of the first `K` columns of `A` and the transpose
   of the first `K` columns of `B` are the same word or both NaNs, and when the format is IEEE
   and the word is finite, it is within `dotBound` of the real product, and when the format is
-  IEEE it is `GPUProof.Approx` at `GPUProof.dotGrade` of every exact row and column and grades at
-  which the cell's inputs are `GPUProof.Approx` (`meets_dotLoop`, from `matmul_cols_nanEq`,
+  IEEE it is `MojoProof.Core.Approx` at `MojoProof.Core.dotGrade` of every exact row and column and grades at
+  which the cell's inputs are `MojoProof.Core.Approx` (`meets_dotLoop`, from `matmul_cols_nanEq`,
   `matmul_cols_error` and `MojoProof.Sem.dotLoop_approx`).
 * `mat_refines` (`MojoProof/Tile/Mat.lean`): for every kernel that is sound (`Kernel.Sound`) for
   `Elem.Out` at the cells `(row * sC + column) * w` with the bytes `matBytes` (the encoding of
@@ -110,7 +110,7 @@ already checks the compiled code (`MojoProof/Sym/`), and there is to be one sema
 * `meets_holds`, `mat_holds` (`MojoProof/Tile/MatVec.lean`): a matrix product whose second
   matrix has one row is a matrix-vector product. For every IEEE format and width, words that meet
   the product at the cells `(i, 0)` meet the rule of
-  `GPUProof.Spec.matVec GPUProof.matVecGrade` at the uniform encoding `matVecEnc` and the inputs
+  `MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade` at the uniform encoding `matVecEnc` and the inputs
   read from the matrices (`matIn`); and so does every kernel of
   `mojo_kernel`'s `mat` clause whose second matrix has one row, at its observed memory: in every
   observation `Bk` of a complete run, the floats of `Bk`'s output block at the rows' cells
@@ -125,8 +125,8 @@ already checks the compiled code (`MojoProof/Sym/`), and there is to be one sema
   arguments, caller memory, admission, output block and row stride) whose matrices' inputs are
   the input words (`matIn`), `kernelRows` is the set of the floats of the output block at the
   rows' cells in the observations of admitted complete runs; when every setup has `mat_holds`'
-  premises (`MatSetup.Fits`) it meets `GPUProof.Spec.matVec GPUProof.matVecGrade` at `matVecEnc`
-  (`GPUProof.MeetsAt`), and a fitting setup with an admitted choice and oracle gives a behavior
+  premises (`MatSetup.Fits`) it meets `MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade` at `matVecEnc`
+  (`MojoProof.Core.MeetsAt`), and a fitting setup with an admitted choice and oracle gives a behavior
   (`Kernel.Sound.exists_obs`). The design is in docs/proofs/spec.md, step 9. Its instance is
   `naive_meetsAt` (`MojoProofTest/TileNaive.lean`): the naive family's setups `naiveSetups` at
   every row stride fit (`naive_fits`).
@@ -134,10 +134,10 @@ already checks the compiled code (`MojoProof/Sym/`), and there is to be one sema
   (`MojoProof/Tile/MatVec.lean`): for every IEEE format, flag and oracle sequences, loops over
   the pairs strided by the lane count and added along any tree over the lanes, every lane of a
   butterfly over `2 ^ k` such loops, and so `MojoProof.Sem.groupDot k` and every word NaN-equal
-  to it (`groupDot_nanEq_approx`, through the encoding's `decode_eq`), are `GPUProof.Approx` at
-  `GPUProof.laneGrade` at the tree's depth (`k` for the butterfly) and `⌈n / W⌉` pairs per lane;
+  to it (`groupDot_nanEq_approx`, through the encoding's `decode_eq`), are `MojoProof.Core.Approx` at
+  `MojoProof.Core.laneGrade` at the tree's depth (`k` for the butterfly) and `⌈n / W⌉` pairs per lane;
   `groupDot k` per row meets the rule of
-  `GPUProof.Spec.matVec (GPUProof.laneVecGrade (2 ^ k) k fun n => ⌈n / 2 ^ k⌉)`, the case of
+  `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade (2 ^ k) k fun n => ⌈n / 2 ^ k⌉)`, the case of
   `rowTrees_meetsAt` below at lane 0's butterfly tree. They are about words, not about a kernel's
   run (docs/proofs/dot.md, statements 15-16).
 * `bflyDeliver_holds`, `bflyRoundsAt_take_succ`, `bflyRoundsAt_chain`
@@ -145,7 +145,7 @@ already checks the compiled code (`MojoProof/Sym/`), and there is to be one sema
   format, width, `k`, flag, oracle sequences and oracle numbers per round and lane, lane 0's
   word after the semantics' rounds `bflyRoundsAt (fun r l x y => deliver (Model.add x y)
   (ob i r l)) (bflyOffsets k)` over the lanes' strided loops meets the rule of
-  `GPUProof.Spec.matVec (GPUProof.laneVecGrade (2 ^ k) k fun n => ⌈n / 2 ^ k⌉)`, since it is
+  `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade (2 ^ k) k fun n => ⌈n / 2 ^ k⌉)`, since it is
   `groupDot k`'s word or both are NaNs (`MojoProof.Sem.bflyDeliver_nanEq`); and for every
   carrier and combination the value after the first `r + 1` rounds is round `r`'s combination
   of the lane's and its partner's values after the first `r`. For every type, round function,
@@ -162,24 +162,24 @@ already checks the compiled code (`MojoProof/Sym/`), and there is to be one sema
 * `vecMatEnc`, `vecMat_holds_of`, `groupDot_cols_holds`, `warpDot_vecMat_holds`
   (`MojoProof/Tile/MatVec.lean`): the same for the vector-matrix product, by column. For every
   binary interchange format and width, `vecMatEnc fmt bits` is the uniform encoding of
-  `GPUProof.Spec.vecMat`, inputs the vector then the matrix; output words that are
-  `GPUProof.Approx` at `GPUProof.laneGrade` of every exact vector and column `j` at which the
+  `MojoProof.Core.Spec.vecMat`, inputs the vector then the matrix; output words that are
+  `MojoProof.Core.Approx` at `MojoProof.Core.laneGrade` of every exact vector and column `j` at which the
   input words are `Approx` meet the rule of
-  `GPUProof.Spec.vecMat (GPUProof.vecMatLaneGrade W d L)` (`vecMat_holds_of`, through
-  `GPUProof.Approx.onlyIf_of`); for every IEEE format, `k`, flag, size, oracle sequences and
+  `MojoProof.Core.Spec.vecMat (MojoProof.Core.vecMatLaneGrade W d L)` (`vecMat_holds_of`, through
+  `MojoProof.Core.Approx.onlyIf_of`); for every IEEE format, `k`, flag, size, oracle sequences and
   input words, output words each `groupDot k` of the vector and column `j` or both NaNs meet the
   rule at `2 ^ k` lanes, depth `k` and lane length `⌈m / 2 ^ k⌉` (`groupDot_cols_holds`, by
   `groupDot_approx`); and at `k = 5`, on inputs read from a vector `v` and a matrix `A`, so do
   the words `warpDot c (o j) (vecMatPairs v A j)` that `MojoProof.Sem.warpDot_vecMat` bounds
   (`warpDot_vecMat_holds`). Tests (MojoProofTest/TileLanes.lean): `cols_3x5` (binary32, 4 lanes,
   size 3 × 5), `cols_40x2` (binary64, the warp, size 40 × 2, every vector and matrix) and the
-  mutant `col_mutant` (`GPUProof.vecMatGrade` with `2⁻¹⁴⁹` less error, not met at size 1 × 1).
+  mutant `col_mutant` (`MojoProof.Core.vecMatGrade` with `2⁻¹⁴⁹` less error, not met at size 1 × 1).
   They are about words; that gevm_kernel stores them is not proved.
 * `groupDot_rows_holds`, `warpDot_matVec_holds` (`MojoProof/Tile/MatVec.lean`): the row forms of
   `groupDot_cols_holds` and `warpDot_vecMat_holds`. For every IEEE format, width, `k`, flag,
   size, oracle sequences, input words and output words, output words each `groupDot k` of its
   row and the vector or both NaNs meet the rule of
-  `GPUProof.Spec.matVec (GPUProof.laneVecGrade (2 ^ k) k fun n => ⌈n / 2 ^ k⌉)` at `matVecEnc`
+  `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade (2 ^ k) k fun n => ⌈n / 2 ^ k⌉)` at `matVecEnc`
   (by `holds_of` and `groupDot_nanEq_approx`); `groupDot_holds` (the words themselves) and
   `bflyDeliver_holds` (the semantics' rounds) are its cases, and so is `warpDot_matVec_holds`: at
   `k = 5`, on inputs read from a matrix `A` and a vector `v`, words NaN-equal to
@@ -202,10 +202,10 @@ already checks the compiled code (`MojoProof/Sym/`), and there is to be one sema
   Which kernel uses each:
   * gemv_kernel's rows: the observation `rowsObs` is `warpObs` at gemv's layout, the relation
     `RowsDot` is `WarpWords` at `matVecPairs A v`, the rule `RowsRule` is `Loads` at
-    `GPUProof.Spec.matVec`'s rule, met through `warpDot_matVec_holds` (`GemvDet.rowsEq_holds` grades the runs' rows);
+    `MojoProof.Core.Spec.matVec`'s rule, met through `warpDot_matVec_holds` (`GemvDet.rowsEq_holds` grades the runs' rows);
   * gevm_kernel's columns: the observation `colsObs` is `warpObs` at gevm's layout, the relation
     is `WarpWords` at `vecMatPairs A B`, the rule `ColsRule` is `Loads` at
-    `GPUProof.Spec.vecMat`'s rule, met by `cols_holds` through `warpDot_vecMat_holds`.
+    `MojoProof.Core.Spec.vecMat`'s rule, met by `cols_holds` through `warpDot_vecMat_holds`.
 
   gemv's are in `MojoProofTest/GemvSound.lean` (`rowsObs`, `RowsDot`, `RowsRule`)
   and `MojoProofTest/GemvTorch.lean` (`TorchRows`, `torchRows_of_rule`); gevm's in
@@ -215,7 +215,7 @@ already checks the compiled code (`MojoProof/Sym/`), and there is to be one sema
   (`kernel_sound` takes `RowsDot` from the run's theorem); for gevm, that a run stores words in
   the relation is the premise of `cols_holds`, and gevm's run is not proved.
 * Why the column rule is proved by its own `vecMat_holds_of` and not from the row rule at the
-  transposed matrix. `GPUProof.Spec.vecMat` at size `(K, N)` is not `GPUProof.Spec.matVec` at
+  transposed matrix. `MojoProof.Core.Spec.vecMat` at size `(K, N)` is not `MojoProof.Core.Spec.matVec` at
   `(N, K)` with the matrix transposed, by unfolding: the input positions differ
   (`Fin K ⊕ Fin K × Fin N` against `Fin N × Fin K ⊕ Fin K`, the vector first), each output's
   exact value is `vecMul` (`∑ i, x i * A i j`) against `mulVec` (`∑ j, A i j * x j`), equal only
@@ -232,16 +232,16 @@ already checks the compiled code (`MojoProof/Sym/`), and there is to be one sema
   strided lanes added along a tree per row. For every IEEE format, width, lane count `W`, tree
   `t` whose leaves are the lanes, each once, and flag, the behaviors whose output `i` is
   `MojoProof.Sem.treeDot t` over the lanes' loops on the pairs of row `i` strided by `W` meet
-  `GPUProof.Spec.matVec (GPUProof.laneVecGrade W t.depth fun n => ⌈n / W⌉)` at `matVecEnc`
-  (`GPUProof.MeetsAt`, by `stride_approx`); `groupDot k` per row is a behavior at lane 0's
+  `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade W t.depth fun n => ⌈n / W⌉)` at `matVecEnc`
+  (`MojoProof.Core.MeetsAt`, by `stride_approx`); `groupDot k` per row is a behavior at lane 0's
   butterfly tree. `rowLoops` is `rowTrees` at one lane and the tree `.leaf 0`: output `i` is a
   `dotLoop` from `+0` over row `i` and the vector, by `treeDot`'s definition at a leaf and
   `stride_one` (the one lane's strided list is the whole list); `rowLoops_dotLoop` states the
   direction the tests use, that every such loop per row is a behavior. `rowLoops_meetsAt`, that it
-  meets `GPUProof.Spec.matVec GPUProof.matVecGrade` at `matVecEnc`, is `rowTrees_meetsAt` there. The
+  meets `MojoProof.Core.Spec.matVec MojoProof.Core.matVecGrade` at `matVecEnc`, is `rowTrees_meetsAt` there. The
   two grades differ by definition, lane length `⌈n / 1⌉` against `n`, and are equal at every `n`
   (by `n + 1 - 1 = n` and `n / 1 = n`, in the proof); the equation enters through
-  `meetsAt_grade`, since a rewrite of the grade inside `GPUProof.MeetsAt` is not type correct.
+  `meetsAt_grade`, since a rewrite of the grade inside `MojoProof.Core.MeetsAt` is not type correct.
 
 ## 4. Trust
 
@@ -308,4 +308,4 @@ relation (`off_ulp`), and loads of a 64-bit word are refused by the rule (`refus
   used yet.
 * The vector-matrix kernel gevm_kernel has its spec side (`cols_holds`, `TorchCols`) in the
   forms gemv_kernel's rows use; its run, that it stores words in the relation `WarpWords` at
-  `vecMatPairs`, and so its `GPUProof.Kernel.Sound`, are not proved here.
+  `vecMatPairs`, and so its `MojoProof.Core.Kernel.Sound`, are not proved here.

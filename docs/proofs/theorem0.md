@@ -1,6 +1,6 @@
 # Theorem 0 at MojoProof's grid (`Sound.of_one_run` at `sig`)
 
-Lean: Theorem 0 in `GPUProof/Sound.lean` (the core); MojoProof's signature `sig` in
+Lean: Theorem 0 in `MojoProof/Core/Sound.lean` (the core); MojoProof's signature `sig` in
 `MojoProof/Sem/SigDef.lean` and the transport lemmas in `MojoProof/Sem/Sig.lean` (docs/proofs/sig.md
 has its fields); the instance `OneRun sig` in `MojoProof/Sym/SigOneRun.lean`;
 MojoProof's side in `MojoProof/Sem/Embed.lean`, on top of `Grid.confluent` and `Grid.start_sound`
@@ -10,7 +10,7 @@ and the gate example, `MojoProofTest/Theorem0.lean`.
 
 **Scope.** Theorem 0 is for every machine. MojoProof's lemmas are for every program, kernel,
 launch, arguments, memory, address choice and oracle, and every grid reachable from the grid
-`Grid.start` gives. The core (`GPUProof`) defines `Sig`, `Bad`, `racy`, `kept` and `HB` for every
+`Grid.start` gives. The core (`MojoProof.Core`) defines `Sig`, `Bad`, `racy`, `kept` and `HB` for every
 machine (docs/proofs/core.md), proves `Confluent.transfer` and `HB.laminar_iff`, and now Theorem
 0 (`Sound.of_one_run`). At `sig` it gives `Grid.start_sound`'s statement, with its binders,
 premises and conclusion (the gate example below).
@@ -18,7 +18,7 @@ premises and conclusion (the gate example below).
 ## Theorem 0 at the core
 
 For every machine `S` with `OneRun S`: one run from a start `s₀` to a done state that is not bad,
-whose observation of the bytes meets `R`, makes the start sound (`GPUProof/Sound.lean`).
+whose observation of the bytes meets `R`, makes the start sound (`MojoProof/Core/Sound.lean`).
 
 ```lean
 theorem Sound.of_one_run [OneRun S] (h : S.start P L args m ω = .ok s₀) (hm : S.Closed m args)
@@ -94,12 +94,12 @@ Core: for types `α`, `β`, relations `r`, `e` and a set `B` on `α`, relations 
 `OneRun.confluent` over `{s // Reach sig (g₀, L, c) s}`. The map is `g ↦ (g, L, c)`, which is
 onto by `sig_reach_iff`; an equivalence of types is a surjection too.
 
-MojoProof needs nothing. The statement is about `Confluent` alone (`GPUProof/OneRun.lean`).
+MojoProof needs nothing. The statement is about `Confluent` alone (`MojoProof/Core/OneRun.lean`).
 Proof: each of the seven fields at `β` is the field at `α` at preimages under `f`; for `bisim`
 and `diamond`, the field at `α` gives states whose images are the states needed at `β`. A new
-core module needs its import in the core's imports test (`MojoProofTest/GPUProof/Imports.lean`,
-"every `.lean` file under `GPUProof/` is a module of this test's environment"), and that test's
-pinned list of core modules. Status: proved (GPUProof/Transfer.lean), for every pair of types,
+core module needs its import in the core's imports test (`MojoProofTest/Core/Imports.lean`,
+"every `.lean` file under `MojoProof/Core/` is a module of this test's environment"), and that test's
+pinned list of core modules. Status: proved (MojoProof/Core/Transfer.lean), for every pair of types,
 relations and sets and every such surjection; its instance in this tree is the identity, for two
 bad sets with the same members (`Grid.confluent_owned`, MojoProof/Sem/ScheduleOwned.lean).
 
@@ -151,8 +151,8 @@ Core: the core's `Bad` is `Faults ∨ racy trace ∨ kept trace = false ∨ Race
 `RaceEnabled` is a running thread whose pending events make `trace ++ pending` racy, or a fire
 that completes and whose events make `trace ++ firePending` racy.
 
-MojoProof: a grid `g` at launch `L` and contexts `c` is bad when `GPUProof.Bad sig (g, L, c)`,
-and a race is enabled in it when `GPUProof.RaceEnabled sig (g, L, c)`; MojoProof has no bad set
+MojoProof: a grid `g` at launch `L` and contexts `c` is bad when `MojoProof.Core.Bad sig (g, L, c)`,
+and a race is enabled in it when `MojoProof.Core.RaceEnabled sig (g, L, c)`; MojoProof has no bad set
 of its own, so no lemma carries one to the other. What reads the core's predicates at a grid:
 
 - `Grid.raceEnabled_iff` (`MojoProof/Sem/Bad.lean`): the core's `RaceEnabled` at `sig` in the
@@ -199,10 +199,10 @@ the core's good start gives it as it is.
 | Core field | MojoProof | From |
 |---|---|---|
 | `confluent` | `Confluent` over `{g // ReflTransGen (Grid.Step L c) g₀ g}`, up to `Grid.Same`, with the core's `Bad` at `sig` | `Grid.confluent` |
-| `same_done` | `g.Same g' → GPUProof.Done sig (g, L, c) → GPUProof.Done sig (g', L, c)` | `Grid.Same`'s equal threads, `Grid.done_iff` |
+| `same_done` | `g.Same g' → MojoProof.Core.Done sig (g, L, c) → MojoProof.Core.Done sig (g', L, c)` | `Grid.Same`'s equal threads, `Grid.done_iff` |
 | `same_bytes` | `g.Same g' → g.mem.blocks = g'.mem.blocks` | `Grid.Same`'s equal blocks |
-| `done_final` | `ReflTransGen (Grid.Step L c) g₀ g → GPUProof.Done sig (g, L, c) → ¬ Grid.Step L c g g'` | `Done.final`, `Grid.start_reach_size` |
-| `done_safe` | `ReflTransGen (Grid.Step L c) g₀ g → GPUProof.Done sig (g, L, c) → ¬ GPUProof.Faults sig (g, L, c)` | `done_not_faults`, `Grid.start_reach_size` |
+| `done_final` | `ReflTransGen (Grid.Step L c) g₀ g → MojoProof.Core.Done sig (g, L, c) → ¬ Grid.Step L c g g'` | `Done.final`, `Grid.start_reach_size` |
+| `done_safe` | `ReflTransGen (Grid.Step L c) g₀ g → MojoProof.Core.Done sig (g, L, c) → ¬ MojoProof.Core.Faults sig (g, L, c)` | `done_not_faults`, `Grid.start_reach_size` |
 
 The instance `sig_oneRun : OneRun sig` (`MojoProof/Sym/SigOneRun.lean`) is `Grid.start_oneRun` at
 the start's grid, with the good start's `Closed` for its premise, carried to `sig` by

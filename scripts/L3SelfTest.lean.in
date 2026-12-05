@@ -173,7 +173,7 @@ theorem empty_sound {L : Launch} {c : Nat → Ctx} {g : Grid} (h0 : g.threads = 
     induction h with
     | refl => rfl
     | tail _ hs ih => subst ih; exact absurd hs (nost _)
-  have done : GPUProof.Done sig (g, L, c) := Grid.done_iff.2 fun n _ => .inl (by simp [h0])
+  have done : MojoProof.Core.Done sig (g, L, c) := Grid.done_iff.2 fun n _ => .inl (by simp [h0])
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro g' hr hf
     rw [reach g' hr] at hf
@@ -285,7 +285,7 @@ conclusion for another observation `obs`, proved from the independent premise `k
 theorem wrap {β : Type} {prog : Program} {fn : Func} {L : Launch} {args : List Val}
     {m : Mem} {adm : (Nat → Nat) × (Nat → Nat → Nat) → Prop}
     {o1} {obs : Mem → Option β} {R : β → Prop}
-    (_h : GPUProof.Kernel.Sound sig (prog, fn) L args m adm o1 R)
+    (_h : MojoProof.Core.Kernel.Sound sig (prog, fn) L args m adm o1 R)
     (k : Snd prog fn L args m (fun ch ω => adm (ch, ω)) obs R) :
     MojoProof.Sem.Kernel.Sound prog fn L args m (fun ch ω => adm (ch, ω)) obs R := k
 /-- `GemvSound.sound64` under another name. -/
@@ -314,7 +314,7 @@ independent premise `k` and the soundness premise `h`, so it mentions `h` withou
 theorem projConv {β : Type} {prog : Program} {fn : Func} {L : Launch} {args : List Val}
     {m : Mem} {adm : (Nat → Nat) × (Nat → Nat → Nat) → Prop} {obs : Mem → Option β}
     {R : β → Prop}
-    (h : GPUProof.Kernel.Sound sig (prog, fn) L args m adm (fun b => obs { blocks := b }) R)
+    (h : MojoProof.Core.Kernel.Sound sig (prog, fn) L args m adm (fun b => obs { blocks := b }) R)
     (k : Snd prog fn L args m (fun ch ω => adm (ch, ω)) obs R) :
     MojoProof.Sem.Kernel.Sound prog fn L args m (fun ch ω => adm (ch, ω)) obs R :=
   (⟨k, h⟩ : _ ∧ _).1
@@ -732,9 +732,9 @@ def ref_sub : F32 :=
 /-- The difference with the inputs swapped: `y5 - x5`. -/
 def ref_subyx : F32 :=
   (MojoProofTest.Kernel.y5 - MojoProofTest.Kernel.x5) (⟨0, by decide⟩, PUnit.unit)
-/-- A statement about the outer program in `GPUProof`'s form. -/
+/-- A statement about the outer program in `MojoProof.Core`'s form. -/
 theorem gpu (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
-    GPUProof.Kernel.Sound MojoProof.Sem.sig (p.prog, MojoProof.Kernels.vadd.fn_0) L [] m
+    MojoProof.Core.Kernel.Sound MojoProof.Sem.sig (p.prog, MojoProof.Kernels.vadd.fn_0) L [] m
       (fun _ => False) (fun _ => (none : Option Unit)) (fun _ => True) := fun _ h => h.elim
 /-- A premise about the outer program and a conclusion about none. -/
 theorem premise (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem)

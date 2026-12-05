@@ -120,7 +120,7 @@ and deliveries `z j`, with `s l` the lane sum of `MojoProofTest.GemvLoop.run`'s 
 `dotLoop true (o r l)` from `+0` over `stride 32 l (matVecPairs A v r)`: if `ob r j 0` is
 `total`'s oracle number of round `j < 5` and `z j` is lane 0's partner's value after the first `j`
 rounds over `s` (as in `total_eq`), then the words `rowWords o ob I` meet the rule of
-`GPUProof.Spec.matVec (GPUProof.laneVecGrade 32 5 fun n => ⌈n / 32⌉)` (`bflyDeliver_holds` at
+`MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉)` (`bflyDeliver_holds` at
 `k = 5`) and their row `r` is `total c k0 (s 0) (z 0) … (z 4)`, the word lane 0 stores in
 `MojoProofTest.GemvLoopTail.to_ret` at `o r 0 = oG c t.k`, `k0` lane 0's step at `%78` and
 `z₁ … z₅ = z 0 … z 4` (by `total_eq` and `MojoProofTest.GemvLoop.pairs_eq`). What stays a
@@ -140,8 +140,8 @@ theorem stored_holds (bits : Nat) {M K : Nat}
     (hz : ∀ j < 5, z j = bflyRoundsAt (fun j l x y => deliver (Model.add x y) (ob ⟨r, hr⟩ j l))
       ((bflyOffsets 5).take j) (fun l => dotLoop true (o ⟨r, hr⟩ l) (Model.zero _ false)
         (stride 32 l (matVecPairs A v ⟨r, hr⟩))) (2 ^ (4 - j))) :
-    (GPUProof.Spec.matVec (GPUProof.laneVecGrade (2 ^ 5) 5 fun n => (n + 2 ^ 5 - 1) / 2 ^ 5)
-        (GPUProof.laneVecGrade_mono _ _ _)).rule.Holds (M, K)
+    (MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade (2 ^ 5) 5 fun n => (n + 2 ^ 5 - 1) / 2 ^ 5)
+        (MojoProof.Core.laneVecGrade_mono _ _ _)).rule.Holds (M, K)
         (MojoProof.Tile.matVecEnc FloatTy.float.fmt bits (M, K)) I (rowWords o ob I) ∧
       rowWords o ob I ⟨r, hr⟩ = total c k0 (dotLoop true (o ⟨r, hr⟩ 0) (Model.zero _ false)
         (stride 32 0 (matVecPairs A v ⟨r, hr⟩))) (z 0) (z 1) (z 2) (z 3) (z 4) := by
@@ -302,7 +302,7 @@ values after the rounds before over the lanes' loops of row 0 (lane `l` folds it
 `(vS l, 1)`, so its sum is `vS l`); and row 0 of `rowWords oZ ob32 I32` is `2 ^ 24 + 2`, exact.
 `stored_holds` then gives the rule and `total`'s value (the `example` after it). By
 `decide +kernel`; the equations between `I32`'s words, typed as `matVecEnc`'s input words, and the
-tensors' entries are decided through `GPUProof.Encodings.decEqUniformInp`. -/
+tensors' entries are decided through `MojoProof.Core.Encodings.decEqUniformInp`. -/
 theorem premises32 :
     (∀ i j, I32 (.inl (i, j)) = TorchLean.Tensor.get2 A32 i j) ∧
       (∀ j, I32 (.inr j) = v32.getScalar j) ∧

@@ -121,10 +121,10 @@ one trace, and have a race enabled together. -/
 structure Grid.Lockstep (L : Launch) (c c' : Nat → Ctx) (S : Grid → Grid → Prop) : Prop where
   advance : ∀ {g₁ g₂}, S g₁ g₂ → ∀ n, Grid.Agree S (g₁.advance c n) (g₂.advance c' n)
   fire : ∀ {g₁ g₂}, S g₁ g₂ → ∀ n, Grid.Agree S (g₁.fire L c n) (g₂.fire L c' n)
-  done : ∀ {g₁ g₂}, S g₁ g₂ → (GPUProof.Done sig (g₁, L, c) ↔ GPUProof.Done sig (g₂, L, c'))
+  done : ∀ {g₁ g₂}, S g₁ g₂ → (MojoProof.Core.Done sig (g₁, L, c) ↔ MojoProof.Core.Done sig (g₂, L, c'))
   trace : ∀ {g₁ g₂}, S g₁ g₂ → g₁.mem.trace = g₂.mem.trace
   race : ∀ {g₁ g₂}, S g₁ g₂ →
-    (GPUProof.RaceEnabled sig (g₁, L, c) ↔ GPUProof.RaceEnabled sig (g₂, L, c'))
+    (MojoProof.Core.RaceEnabled sig (g₁, L, c) ↔ MojoProof.Core.RaceEnabled sig (g₂, L, c'))
 ```
 
 `S` is any relation. To use invariants (W1 to W5, `Labels.MemOk`), put them into `S`, for
@@ -141,14 +141,14 @@ grids with `S g₁ g₂`:
   same thread number and the same kind of step.
 - `Grid.Lockstep.path`: `Path (Grid.Step L c) k g₁ z₁ → ∃ z₂, Path (Grid.Step L c') k g₂ z₂ ∧
   S z₁ z₂`. The converse comes from `symm`.
-- `Grid.Lockstep.bad`: `GPUProof.Bad sig (g₁, L, c) ↔ GPUProof.Bad sig (g₂, L, c')`.
+- `Grid.Lockstep.bad`: `MojoProof.Core.Bad sig (g₁, L, c) ↔ MojoProof.Core.Bad sig (g₂, L, c')`.
 - `Grid.Lockstep.sound`: for every observation `obs` with `hO : ∀ x y, S x y →
-  GPUProof.Done sig (x, L, c) → obs x.mem = obs y.mem` and every `R`: `Grid.Sound L c g₁ obs R → Grid.Sound L c' g₂ obs R`.
+  MojoProof.Core.Done sig (x, L, c) → obs x.mem = obs y.mem` and every `R`: `Grid.Sound L c g₁ obs R → Grid.Sound L c' g₂ obs R`.
 - `Grid.payload_run` (the corollary T3 is used through): suppose `Grid.start prog fn L args m'
   ch ω' = .ok (g₂, c')` with `m'.BytesIn m'.Known`, and suppose `Path (Grid.Step L c) k g₁ z₁`
-  with `GPUProof.Done sig (z₁, L, c)` and `¬ GPUProof.Bad sig (z₁, L, c)`. Then there is a
-  `z₂` with `Path (Grid.Step L c') k g₂ z₂`, `GPUProof.Done sig (z₂, L, c')`,
-  `¬ GPUProof.Bad sig (z₂, L, c')` and `S z₁ z₂`. And for every `obs` that reads only the
+  with `MojoProof.Core.Done sig (z₁, L, c)` and `¬ MojoProof.Core.Bad sig (z₁, L, c)`. Then there is a
+  `z₂` with `Path (Grid.Step L c') k g₂ z₂`, `MojoProof.Core.Done sig (z₂, L, c')`,
+  `¬ MojoProof.Core.Bad sig (z₂, L, c')` and `S z₁ z₂`. And for every `obs` that reads only the
   blocks, every `R` and `y`, if `obs z₂.mem = some y` and `R y`, then `Grid.Sound L c' g₂ obs R` (by
   `Grid.start_sound`).
 
@@ -1162,9 +1162,9 @@ These are the rows that are proved, for one operation each (on scalars or on wor
 terms: `SVal.eval_respects` is not stated here.
 
 **Definitions.**
-- `FinEq x y` on `Model fmt`: `x = y`, or neither is finite (`GPUProof.UpToNaN` at the words
-  that are not finite, GPUProof/NaN.lean).
-- `NaNEq x y`: `x = y`, or both are NaNs (`GPUProof.UpToNaN Model.isNaN`, GPUProof/NaN.lean).
+- `FinEq x y` on `Model fmt`: `x = y`, or neither is finite (`MojoProof.Core.UpToNaN` at the words
+  that are not finite, MojoProof/Core/NaN.lean).
+- `NaNEq x y`: `x = y`, or both are NaNs (`MojoProof.Core.UpToNaN Model.isNaN`, MojoProof/Core/NaN.lean).
 - `Est` with fields `value : ℝ`, `bound : ℝ`, `valid : Bool`, and `e.Holds w`:
   `e.valid = true → w.isFinite = true ∧ |w.toReal - e.value| ≤ e.bound` (the flag carries the
   range hypothesis).
@@ -1191,13 +1191,13 @@ with `nnan = false` and `ninf = false`:
 Proof.
 1. `FinEq.deliver`: if `FinEq r r'` then `FinEq (deliver r n) (deliver r' n')` for every `n`, `n'`.
    If `r = r'`, the deliveries are `NaNEq` (`NaNEq.deliver`), and a NaN is not finite
-   (`Model.isFinite_eq_false_of_isNaN`, through `GPUProof.UpToNaN.mono`); if neither is finite,
+   (`Model.isFinite_eq_false_of_isNaN`, through `MojoProof.Core.UpToNaN.mono`); if neither is finite,
    neither delivery is (`not_finite_deliver`).
 2. `FinEq.op`: for `f` whose finite results have finite operands, `FinEq x x'` and `FinEq y y'` give
    `FinEq (f x y) (f x' y')`. If both pairs are equal, the results are. Otherwise one of `x, x'`
    (say) is not finite on both sides, so neither result is finite. FloatLib gives the premise for
    `add`, `sub` and `mul` on IEEE formats (`Model.isFinite_of_isFinite_add`, `_sub`, `_mul`), and every
-   `FloatTy.fmt` is IEEE (`isIEEE_fmt`, by cases). It is the case of `GPUProof.UpToNaN.map₂` at the
+   `FloatTy.fmt` is IEEE (`isIEEE_fmt`, by cases). It is the case of `MojoProof.Core.UpToNaN.map₂` at the
    words that are not finite.
 3. `floatBin_ofFloat`: on two float scalars of type `t`, with flags that pass `FastMath.check` and
    have no `nnan` or `ninf`, and no factors, `floatBin` is `.ok (.ofFloat t (deliver (f a b) (n / 3)))`
@@ -1462,7 +1462,7 @@ to `vector_addition` on `L23`); and the reference run, done and not bad.
 ## Dependencies
 
 - In the tree:
-  - `Grid.Step`, `GPUProof.Bad` at `sig`, `Grid.Sound`, `Path`, `Path.exists_iff`;
+  - `Grid.Step`, `MojoProof.Core.Bad` at `sig`, `Grid.Sound`, `Path`, `Path.exists_iff`;
   - `Grid.start_sound` (T2's conclusion 2);
   - `exec`, `step`, `enter`, `Grid.advance`, `Grid.fire`;
   - `Mem.load`, `Mem.store`, `Mem.check`, `Mem.fresh`, `castV`, `Layout.decode`,

@@ -4,9 +4,9 @@ import MojoProof.Sem.Confluence
 # T2's bad grids: `bad_eqv` and `bad_step` at the core's `Bad` at `sig`
 
 The bad grids of T2 (docs/proofs/schedule.md, "Definitions the proof adds") are the core's
-`GPUProof.Bad` at `sig`: a grid is bad if it faults, its trace has a data race or breaks the
+`MojoProof.Core.Bad` at `sig`: a grid is bad if it faults, its trace has a data race or breaks the
 promise of `!invariant.load` (the core's `racy` and `kept` at `sig`), or a race is enabled (the
-core's `GPUProof.RaceEnabled` at `sig`). Proved here:
+core's `MojoProof.Core.RaceEnabled` at `sig`). Proved here:
 
 - `Grid.raceEnabled_iff`: the core's enabled race at `sig`, at the grid: the trace with some
   running thread's pending accesses in front is racy, or some collective call completes and the
@@ -42,7 +42,7 @@ core's `GPUProof.RaceEnabled` at `sig`). Proved here:
   each running thread `n` in block of threads `n / volume L.block`, as the start's do, with no
   premise on barriers or blocks of threads: under `Grid.Fits` a running thread's racing accesses
   are by threads below `volume L.grid * volume L.block`, so the blocks of threads are not empty.
-- `Grid.Step.bad_trace`: `bad_step` for the three parts of `GPUProof.Bad` other than faults,
+- `Grid.Step.bad_trace`: `bad_step` for the three parts of `MojoProof.Core.Bad` other than faults,
   under the premises of `Grid.Step.raceEnabled`; `Grid.start_reach_bad_trace`: the same for a
   step from every grid reachable from the start's, for every program, kernel, launch, arguments,
   address choice and oracle, on a caller's memory whose pointer bytes name known numbers
@@ -93,27 +93,27 @@ namespace MojoProof.Sem
 
 open MojoProof.LLVM Relation
 
-/-- **The core's enabled race at `sig`, at the grid** (`GPUProof.RaceEnabled sig`), for every
+/-- **The core's enabled race at `sig`, at the grid** (`MojoProof.Core.RaceEnabled sig`), for every
 launch, contexts and grid: some running thread `n` has pending accesses that make the trace racy
 (the core's `racy` at `sig` of the core events at launch `L`, oldest first) when put in front of
 it, as its step would log them there; or some collective call completes and the trace is racy (the
 barrier it logs in front keeps `racy`, `racy_barriers`). -/
 theorem Grid.raceEnabled_iff {L : Launch} {c : Nat → Ctx} {g : Grid} :
-    GPUProof.RaceEnabled sig (g, L, c) ↔
+    MojoProof.Core.RaceEnabled sig (g, L, c) ↔
       (∃ (n : Nat) (t : Thread), g.threads[n]? = some (.run t) ∧
-        GPUProof.racy sig ((t.pending (c n) g.mem ++ g.mem.trace).map (Event.toCore L)).reverse =
+        MojoProof.Core.racy sig ((t.pending (c n) g.mem ++ g.mem.trace).map (Event.toCore L)).reverse =
           true) ∨
       ∃ (n : Nat) (g' : Grid), g.fire L c n = .ok (some g') ∧
-        GPUProof.racy sig (g.mem.trace.map (Event.toCore L)).reverse = true := by
+        MojoProof.Core.racy sig (g.mem.trace.map (Event.toCore L)).reverse = true := by
   have hr : ∀ E : List Event,
-      GPUProof.racy sig (sig.trace (g, L, c) ++ (E.map (Event.toCore L)).reverse) =
-        GPUProof.racy sig ((E ++ g.mem.trace).map (Event.toCore L)).reverse := fun E => by
-    show GPUProof.racy sig ((g.mem.trace.map (Event.toCore L)).reverse ++ _) = _
+      MojoProof.Core.racy sig (sig.trace (g, L, c) ++ (E.map (Event.toCore L)).reverse) =
+        MojoProof.Core.racy sig ((E ++ g.mem.trace).map (Event.toCore L)).reverse := fun E => by
+    show MojoProof.Core.racy sig ((g.mem.trace.map (Event.toCore L)).reverse ++ _) = _
     rw [← List.reverse_append, ← List.map_append]
-  have hf : ∀ n, GPUProof.racy sig ((g.fired L n ++ g.mem.trace).map (Event.toCore L)).reverse =
-      GPUProof.racy sig (g.mem.trace.map (Event.toCore L)).reverse := fun n =>
+  have hf : ∀ n, MojoProof.Core.racy sig ((g.fired L n ++ g.mem.trace).map (Event.toCore L)).reverse =
+      MojoProof.Core.racy sig (g.mem.trace.map (Event.toCore L)).reverse := fun n =>
     racy_barriers fun _ ha => nomatch Grid.mem_fired ha
-  unfold GPUProof.RaceEnabled
+  unfold MojoProof.Core.RaceEnabled
   refine or_congr ⟨?_, ?_⟩ ⟨?_, ?_⟩
   · rintro ⟨n | j, hn, hra⟩
     · obtain ⟨u, hu⟩ := hn
@@ -343,7 +343,7 @@ the premises of `racy_iff` (`Grid.Fits`): the trace with running thread `n`'s pe
 front is racy exactly when two accesses of its `phases` clash. -/
 theorem Grid.Fits.racy_iff {L : Launch} {c : Nat → Ctx} {g : Grid} (h : g.Fits L c) {n : Nat}
     {t : Thread} (ht : g.threads[n]? = some (.run t)) :
-    GPUProof.racy sig ((t.pending (c n) g.mem ++ g.mem.trace).map (Event.toCore L)).reverse =
+    MojoProof.Core.racy sig ((t.pending (c n) g.mem ++ g.mem.trace).map (Event.toCore L)).reverse =
         true ↔
       ∃ x ∈ (phases (t.pending (c n) g.mem ++ g.mem.trace)).1,
         ∃ y ∈ (phases (t.pending (c n) g.mem ++ g.mem.trace)).1, clash x y = true := by
@@ -363,7 +363,7 @@ theorem Grid.Fits.trace {L : Launch} {c : Nat → Ctx} {g : Grid} (h : g.Fits L 
 /-- **`racy_iff` at a grid's trace**, for every launch, contexts and grid with the premises of
 `racy_iff` (`Grid.Fits`): the trace is racy exactly when two accesses of its `phases` clash. -/
 theorem Grid.Fits.racy_iff_trace {L : Launch} {c : Nat → Ctx} {g : Grid} (h : g.Fits L c) :
-    GPUProof.racy sig (g.mem.trace.map (Event.toCore L)).reverse = true ↔
+    MojoProof.Core.racy sig (g.mem.trace.map (Event.toCore L)).reverse = true ↔
       ∃ x ∈ (phases g.mem.trace).1, ∃ y ∈ (phases g.mem.trace).1, clash x y = true :=
   MojoProof.Sem.racy_iff h.trace h.2
 
@@ -390,8 +390,8 @@ clash by phases there too (L12, `Trace.Same.clash`); or the same collective call
 (`Grid.fire_retrace`) and the trace that is the same is racy. The premises are needed at both
 grids: `Trace.Same` does not keep `Trace.Shaped`. -/
 theorem Grid.Same.raceEnabled {L : Launch} {c : Nat → Ctx} {g₁ g₂ : Grid} (h : g₁.Same g₂)
-    (hf₁ : g₁.Fits L c) (hf₂ : g₂.Fits L c) (he : GPUProof.RaceEnabled sig (g₁, L, c)) :
-    GPUProof.RaceEnabled sig (g₂, L, c) := by
+    (hf₁ : g₁.Fits L c) (hf₂ : g₂.Fits L c) (he : MojoProof.Core.RaceEnabled sig (g₁, L, c)) :
+    MojoProof.Core.RaceEnabled sig (g₂, L, c) := by
   rcases Grid.raceEnabled_iff.1 he with ⟨n, t, ht, hr⟩ | ⟨n, g₁', hg, hr⟩
   · have ht₂ : g₂.threads[n]? = some (.run t) := h.1 ▸ ht
     refine Grid.raceEnabled_iff.2 (.inl ⟨n, t, ht₂, ?_⟩)
@@ -410,8 +410,8 @@ a bad grid is bad, if both grids have the premises of `racy_iff` (`Grid.Fits`): 
 `Grid.Same.faults`, the trace by L12 (`Trace.Same.clash`, `Trace.Same.kept`), an enabled race by
 `Grid.Same.raceEnabled`. -/
 theorem Grid.Same.bad {L : Launch} {c : Nat → Ctx} {g₁ g₂ : Grid} (h : g₁.Same g₂)
-    (hf₁ : g₁.Fits L c) (hf₂ : g₂.Fits L c) (hb : GPUProof.Bad sig (g₁, L, c)) :
-    GPUProof.Bad sig (g₂, L, c) :=
+    (hf₁ : g₁.Fits L c) (hf₂ : g₂.Fits L c) (hb : MojoProof.Core.Bad sig (g₁, L, c)) :
+    MojoProof.Core.Bad sig (g₂, L, c) :=
   hb.imp h.faults.1 <|
     Or.imp (fun hr => hf₂.racy_iff_trace.2 (h.2.2.2.clash.1 (hf₁.racy_iff_trace.1 hr))) <|
     Or.imp (fun hk => h.2.2.2.kept.symm.trans hk) (h.raceEnabled hf₁ hf₂)
@@ -430,8 +430,8 @@ theorem Grid.Step.trace {L : Launch} {c : Nat → Ctx} {g g' : Grid} (h : Grid.S
 /-- A trace that breaks the promise of `!invariant.load` (the core's `kept` at `sig`) breaks it
 with events in front, for every launch and pair of traces. -/
 theorem kept_append {L : Launch} {tr : List Event}
-    (h : GPUProof.kept sig (tr.map (Event.toCore L)).reverse = false) :
-    ∀ E : List Event, GPUProof.kept sig ((E ++ tr).map (Event.toCore L)).reverse = false
+    (h : MojoProof.Core.kept sig (tr.map (Event.toCore L)).reverse = false) :
+    ∀ E : List Event, MojoProof.Core.kept sig ((E ++ tr).map (Event.toCore L)).reverse = false
   | [] => h
   | e :: E => kept_cons e (kept_append h E)
 
@@ -450,9 +450,9 @@ theorem Grid.Step.raceEnabled {L : Launch} {c : Nat → Ctx} {g g' : Grid} (hg :
     (hw : ∀ n k t gf, g.threads[n]? = some (.run t) → g.fire L c k = .ok (some gf) →
       .barrier (c n).who.cta ∉ g.fired L k)
     (hf : g.Fits L c) (hf' : g'.Fits L c) (hs : Grid.Step L c g g')
-    (he : GPUProof.RaceEnabled sig (g, L, c)) :
-    GPUProof.racy sig (g'.mem.trace.map (Event.toCore L)).reverse = true ∨
-      GPUProof.RaceEnabled sig (g', L, c) := by
+    (he : MojoProof.Core.RaceEnabled sig (g, L, c)) :
+    MojoProof.Core.racy sig (g'.mem.trace.map (Event.toCore L)).reverse = true ∨
+      MojoProof.Core.RaceEnabled sig (g', L, c) := by
   rcases Grid.raceEnabled_iff.1 he with ⟨n, t, ht, hr⟩ | ⟨-, -, -, hr⟩
   swap
   · obtain ⟨E, hE⟩ := hs.trace
@@ -506,9 +506,9 @@ accesses make the trace racy, so there is an access by a thread below
 theorem Grid.Step.raceEnabled_of_ctx {L : Launch} {c : Nat → Ctx} {g g' : Grid} (hg : g.Closed c)
     (hc : ∀ n t, g.threads[n]? = some (.run t) → (c n).who.cta = n / volume L.block)
     (hf : g.Fits L c) (hf' : g'.Fits L c) (hs : Grid.Step L c g g')
-    (he : GPUProof.RaceEnabled sig (g, L, c)) :
-    GPUProof.racy sig (g'.mem.trace.map (Event.toCore L)).reverse = true ∨
-      GPUProof.RaceEnabled sig (g', L, c) := by
+    (he : MojoProof.Core.RaceEnabled sig (g, L, c)) :
+    MojoProof.Core.racy sig (g'.mem.trace.map (Event.toCore L)).reverse = true ∨
+      MojoProof.Core.RaceEnabled sig (g', L, c) := by
   rcases Grid.raceEnabled_iff.1 he with ⟨n, t, ht, hr⟩ | ⟨-, -, -, hr⟩
   swap
   · obtain ⟨E, hE⟩ := hs.trace
@@ -530,12 +530,12 @@ theorem Grid.Step.bad_trace {L : Launch} {c : Nat → Ctx} {g g' : Grid} (hg : g
     (hw : ∀ n k t gf, g.threads[n]? = some (.run t) → g.fire L c k = .ok (some gf) →
       .barrier (c n).who.cta ∉ g.fired L k)
     (hf : g.Fits L c) (hf' : g'.Fits L c) (hs : Grid.Step L c g g')
-    (hb : GPUProof.racy sig (g.mem.trace.map (Event.toCore L)).reverse = true ∨
-      GPUProof.kept sig (g.mem.trace.map (Event.toCore L)).reverse = false ∨
-        GPUProof.RaceEnabled sig (g, L, c)) :
-    GPUProof.racy sig (g'.mem.trace.map (Event.toCore L)).reverse = true ∨
-      GPUProof.kept sig (g'.mem.trace.map (Event.toCore L)).reverse = false ∨
-      GPUProof.RaceEnabled sig (g', L, c) := by
+    (hb : MojoProof.Core.racy sig (g.mem.trace.map (Event.toCore L)).reverse = true ∨
+      MojoProof.Core.kept sig (g.mem.trace.map (Event.toCore L)).reverse = false ∨
+        MojoProof.Core.RaceEnabled sig (g, L, c)) :
+    MojoProof.Core.racy sig (g'.mem.trace.map (Event.toCore L)).reverse = true ∨
+      MojoProof.Core.kept sig (g'.mem.trace.map (Event.toCore L)).reverse = false ∨
+      MojoProof.Core.RaceEnabled sig (g', L, c) := by
   obtain ⟨E, hE⟩ := hs.trace
   rcases hb with hb | hb | hb
   · exact .inl (by rw [hE]; exact racy_append hb E)
@@ -552,12 +552,12 @@ theorem Grid.start_reach_bad_trace {prog : Program} {fn : Func} {L : Launch} {ar
     {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g₀ g g' : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c)) (hm : m.BytesIn m.Known)
     (hr : Relation.ReflTransGen (Grid.Step L c) g₀ g) (hs : Grid.Step L c g g')
-    (hb : GPUProof.racy sig (g.mem.trace.map (Event.toCore L)).reverse = true ∨
-      GPUProof.kept sig (g.mem.trace.map (Event.toCore L)).reverse = false ∨
-        GPUProof.RaceEnabled sig (g, L, c)) :
-    GPUProof.racy sig (g'.mem.trace.map (Event.toCore L)).reverse = true ∨
-      GPUProof.kept sig (g'.mem.trace.map (Event.toCore L)).reverse = false ∨
-      GPUProof.RaceEnabled sig (g', L, c) :=
+    (hb : MojoProof.Core.racy sig (g.mem.trace.map (Event.toCore L)).reverse = true ∨
+      MojoProof.Core.kept sig (g.mem.trace.map (Event.toCore L)).reverse = false ∨
+        MojoProof.Core.RaceEnabled sig (g, L, c)) :
+    MojoProof.Core.racy sig (g'.mem.trace.map (Event.toCore L)).reverse = true ∨
+      MojoProof.Core.kept sig (g'.mem.trace.map (Event.toCore L)).reverse = false ∨
+      MojoProof.Core.RaceEnabled sig (g', L, c) :=
   hs.bad_trace (Grid.start_reach_closed h hm hr)
     (fun _ _ _ _ hn hf => Grid.start_reach_fired h hr hn hf) (Grid.start_reach_fits h hr)
     (Grid.start_reach_fits h (hr.tail hs)) hb
@@ -606,7 +606,7 @@ theorem Grid.advance_raceEnabled {L : Launch} {c : Nat → Ctx} {g g' : Grid} {n
     {t : Thread} (hg : g.Closed c) (hf : g'.Fits L c) (hw : (c n).who.thread ≠ (c k).who.thread)
     (ht : g.threads[n]? = some (.run t)) (hk : g.advance c k = .ok (some g'))
     {a a' : Access} (ha : .access a ∈ g.pending c n) (ha' : .access a' ∈ g.pending c k)
-    (hc : a.conflict a' = true) : GPUProof.RaceEnabled sig (g', L, c) := by
+    (hc : a.conflict a' = true) : MojoProof.Core.RaceEnabled sig (g', L, c) := by
   have hkn : k ≠ n := by
     rintro rfl
     exact hw rfl
@@ -739,7 +739,7 @@ faults (`Grid.advance_fault`); after a collective call it faults too
 theorem Grid.Step.advance_fault {L : Launch} {c : Nat → Ctx} {g g' : Grid} {n : Nat} {x : Fault}
     (hg : g.Closed c) (ho : g.Owns c) (hw : ∀ k, k ≠ n → (c n).who.thread ≠ (c k).who.thread)
     (hf : g'.Fits L c) (hs : Grid.Step L c g g') (he : g.advance c n = .error x) :
-    GPUProof.Faults sig (g', L, c) ∨ GPUProof.RaceEnabled sig (g', L, c) := by
+    MojoProof.Core.Faults sig (g', L, c) ∨ MojoProof.Core.RaceEnabled sig (g', L, c) := by
   obtain ⟨k, hk | hk⟩ := hs
   · have hkn : k ≠ n := by
       rintro rfl
@@ -1301,8 +1301,8 @@ theorem Grid.Step.bad {L : Launch} {c : Nat → Ctx} {g g' : Grid} (hg : g.Close
     (hw : ∀ n k t gf, g.threads[n]? = some (.run t) → g.fire L c k = .ok (some gf) →
       .barrier (c n).who.cta ∉ g.fired L k)
     (hl : ∀ n p, (c n).prog.layout = (c p).prog.layout) (hf : g.Fits L c) (hf' : g'.Fits L c)
-    (hs : Grid.Step L c g g') (hb : GPUProof.Bad sig (g, L, c)) :
-    GPUProof.Bad sig (g', L, c) := by
+    (hs : Grid.Step L c g g') (hb : MojoProof.Core.Bad sig (g, L, c)) :
+    MojoProof.Core.Bad sig (g', L, c) := by
   rcases hb.imp_left Grid.faults_iff.1 with ⟨n, e, he | he⟩ | hb
   · exact (hs.advance_fault hg ho (fun k hk => hd n k (Ne.symm hk)) hf' he).elim .inl
       fun h => .inr (.inr (.inr h))
@@ -1325,7 +1325,7 @@ theorem Grid.start_reach_bad {prog : Program} {fn : Func} {L : Launch} {args : L
     {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g₀ g g' : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g₀, c)) (hm : m.BytesIn m.Known)
     (hr : Relation.ReflTransGen (Grid.Step L c) g₀ g) (hs : Grid.Step L c g g')
-    (hb : GPUProof.Bad sig (g, L, c)) : GPUProof.Bad sig (g', L, c) :=
+    (hb : MojoProof.Core.Bad sig (g, L, c)) : MojoProof.Core.Bad sig (g', L, c) :=
   hs.bad (Grid.start_reach_closed h hm hr) (Grid.reach_owns hr (Grid.start_owns h c))
     (fun n k hnk => by rw [(Grid.start_ctx h n).2.1, (Grid.start_ctx h k).2.1]; exact hnk)
     (fun _ _ _ _ hn hf => Grid.start_reach_fired h hr hn hf)

@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 import sweep_graph
+import sweep_complete
 import sweep_witness as W
 
 # the import of the pinned standard library's `ceildiv` (`W.std_name`), after a fixture's code:
@@ -215,6 +216,10 @@ def main(ctx: DeviceContext):
 '''
 
 
+# the lines of the methods of `W.INT_METHODS` in the pinned simd.mojo, in its order
+INT_LINES = (1229, 1245, 1261, 1277, 1293, 1321, 1475, 1485, 1507, 1529, 1551, 1569, 1608, 1623,
+             1636, 1652, 1668, 1684, 1978, 1991, 2004, 2017, 2047, 2073, 2091, 2109, 2127, 2143,
+             2199)
 # a synthetic stand-in for the pinned library's two structs, written by hand in the grammar the
 # reader reads (`W.overloads`), not copied from the pinned files: each method the step reads, at the
 # line of its `def` there, with the facts the table records as those definitions give them (its
@@ -305,6 +310,35 @@ PINNED_DEFS = {
         (901, 'struct _Other:'),
         (902, '    def take_ptr(self):'),
     ),
+    'HostBuffer': (
+        (73, 'struct HostBuffer[T](\n    A,\n):'),
+        (211, '    def __getitem__(self, idx) -> R:'),
+        (229, '    def __setitem__(self, idx, val):'),
+        (245, '    def __len__(self) -> R:'),
+        (265, '    def unsafe_ptr(self) -> R:'),
+        (281, '    def as_span[o](ref[o] self) -> R:'),
+        (520, 'struct _Other:'),
+        (521, '    def as_span(self):'),
+    ),
+    # the files of `W.PINNED_INT` (`W.int_table`): `Scalar` across lines with its MLIR attribute in
+    # backquotes (a `#` inside), `Int`, and `struct SIMD` with its header across lines, each method
+    # of `W.INT_METHODS` at its line, then another struct's; `IntLiteral` under its decorator
+    'std.simd': (
+        (105, 'comptime Scalar = SIMD[\n    _, length=__mlir_attr[`#lit.struct<{_mlir_value = 1}>'
+              ' : `, SIMDLength]\n]'),
+        (110, 'comptime Int = Scalar[DType.int]'),
+        (548, 'struct SIMD[T, L](\n    A,\n    B,\n):'),
+        *((ln, f'    def {m}(self{", rhs" if m not in ("__neg__", "__bool__") else ""}) -> '
+               f'{"Self" if m in W.INT_SELF + W.INT_REFLECTED else "R"}:')
+          for ln, m in zip(INT_LINES, W.INT_METHODS)),
+        (4400, 'struct _Other:'),
+        (4401, '    def __add__(mut self, rhs):'),
+    ),
+    'std.builtin.int_literal': (
+        (18, '@__nonmaterializable(Int)'),
+        (19, 'struct IntLiteral[v: `!pop.int_literal`](\n    A,\n):'),
+        (22, '    def __add__(self, rhs) -> R:'),
+    ),
 }
 
 # the reader's table at the pinned files (`W.PINNED`), as the step read them by hand before it
@@ -330,6 +364,12 @@ TABLE = {
             '2839 self *encoded_args execution_config= host_args= location='),
         'synchronize': ('995 self',),
     },
+    'HostBuffer': {
+        '__getitem__': ('211 self idx',), '__setitem__': ('229 self idx val',),
+        '__len__': ('245 self',), 'unsafe_ptr': ('265 self',), 'as_span': ('281 ref self',),
+    },
+    'Int': {m: (f'{ln} self{" rhs" if m not in ("__neg__", "__bool__") else ""}',)
+            for ln, m in zip(INT_LINES, W.INT_METHODS)},
     'DeviceBuffer': {
         '__len__': ('370 self',),
         'create_sub_buffer': ('391 self offset size',),
@@ -360,11 +400,10 @@ def reexport_text(mod: str) -> str:
     the pinned ones: an import of another name, then each type imported from its file's module by
     a parenthesized list across lines (after `@__doc_inline` in the second module), then a
     function."""
-    ctx, buf = (W.module_of(W.PINNED_SRC[ty][0]) for ty in ('DeviceContext', 'DeviceBuffer'))
     deco = '@__doc_inline\n' if mod.endswith('device_context') else ''
-    return (f'from .info import default_accelerator\n\n{deco}from {ctx} import (\n'
-            f'    DeviceContext,\n)\n\n{deco}from {buf} import (\n    DeviceBuffer,\n)\n\n\n'
-            'def other():\n    pass\n')
+    return 'from .info import default_accelerator\n\n' + ''.join(
+        f'{deco}from {W.module_of(W.PINNED_SRC[ty][0])} import (\n    {ty},\n)\n\n'
+        for ty in ('DeviceContext', 'DeviceBuffer', 'HostBuffer')) + '\ndef other():\n    pass\n'
 
 
 # the attribute of each member of `W.WIDTH` in the pinned dtype.mojo (`dtype_text`)
@@ -382,8 +421,8 @@ def dtype_text(key: str) -> str:
         return ('# the prelude\nfrom std.builtin.dtype import DType\n'
                 'from std.builtin.int import Indexer, Intable\nfrom std.io.io import input, print\n'
                 'from std.builtin.range import range\n'
-                'from std.simd import (\n    SIMD,\n' + ''.join(f'    {n},\n' for n in W.RANGE) +
-                ')\n')
+                'from std.simd import (\n    SIMD,\n' +
+                ''.join(f'    {n},\n' for n, m in W.STD_PRELUDE.items() if m == 'std.simd') + ')\n')
     return ('struct DType(\n    Equatable,\n):\n    var _mlir_value: Int\n\n' + ''.join(
         f'    comptime {n} = DType(\n        mlir_value=__mlir_attr.`#kgen.dtype.constant<{c}> : '
         '!kgen.dtype`\n    )\n' for n, c in {**DTYPE_CONSTANT, 'uint4': 'ui4'}.items()) +
@@ -393,9 +432,18 @@ def dtype_text(key: str) -> str:
 def std_text(key: str) -> str:
     """A stand-in of the pinned file of `W.PINNED_STD`'s `key`, in the pinned one's form:
     std.math's __init__.mojo (imports of other names, then `ceildiv` in a parenthesized list
-    from `.math`), math.mojo (an import, then the two top-level definitions of ceildiv), or
+    from `.math`), math.mojo (an import, then the two top-level definitions of ceildiv),
     range.mojo (imports, then two top-level definitions of range, the second's header across
-    lines)."""
+    lines), std.random's __init__.mojo (`rand` and `seed` in a list from `.random`) or
+    random.mojo (an import in its docstring, then the definitions of seed and of rand)."""
+    if key == 'std.random':
+        return ('from .random import (\n    rand,\n    randint,\n    seed,\n)\n'
+                'from .philox import Random\n')
+    if key == 'std.random.random':
+        return ('"""from std.random import seed"""\nfrom std.time import perf_counter_ns\n\n\n'
+                'def seed():\n    seed(perf_counter_ns())\n\n\ndef seed(a: Int):\n    pass\n'
+                '\n\ndef rand[\n    dtype: DType\n](span: MutSpan[Scalar[dtype], _], /, *, min: '
+                'Float64 = 0.0):\n    pass\n')
     if key == 'std.math':
         return ('from std.utils.numerics import inf, nan\n\nfrom .constants import e, pi\n\n'
                 'from .math import (\n    align_down,\n    ceildiv,\n    floor,\n)\n')
@@ -419,16 +467,17 @@ DIM_TEXT = 'struct Dim:\n    pass\n'
 
 
 def pinned_lib(root: pathlib.Path, edit=None) -> dict[str, tuple[str, str]]:
-    """The two files of `pinned_text` under library `root` at `W.PINNED_SRC`'s paths, the two
-    modules of `reexport_text` at `W.PINNED_FROM`'s, `DIM_TEXT` at `W.PINNED_DIM`'s, the two of
-    `dtype_text` at `W.PINNED_DTYPE`'s and the two of `std_text` at `W.PINNED_STD`'s
+    """The files of `pinned_text` under library `root` at `W.PINNED_SRC`'s and `W.PINNED_INT`'s
+    paths, the two modules of `reexport_text` at `W.PINNED_FROM`'s, `DIM_TEXT` at `W.PINNED_DIM`'s,
+    the two of `dtype_text` at `W.PINNED_DTYPE`'s and the two of `std_text` at `W.PINNED_STD`'s
     (`edit(key, text)` changing one first), and their pins: each type's and module's path and the
     SHA-256 of its file."""
     pins = {}
-    for ty, (rel, _) in {**W.PINNED_SRC, **W.PINNED_FROM, **W.PINNED_DIM, **W.PINNED_DTYPE,
-                         **W.PINNED_STD}.items():
+    for ty, (rel, _) in {**W.PINNED_SRC, **W.PINNED_INT, **W.PINNED_FROM, **W.PINNED_DIM,
+                         **W.PINNED_DTYPE, **W.PINNED_STD}.items():
         b = (edit or (lambda _, x: x))(
-            ty, pinned_text(ty) if ty in W.PINNED_SRC else DIM_TEXT if ty in W.PINNED_DIM else
+            ty, pinned_text(ty) if ty in W.PINNED_SRC or ty in W.PINNED_INT else
+            DIM_TEXT if ty in W.PINNED_DIM else
             dtype_text(ty) if ty in W.PINNED_DTYPE else std_text(ty) if ty in W.PINNED_STD else
             reexport_text(ty)).encode()
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -447,9 +496,12 @@ def pinned_reads(lib: pathlib.Path, pins: dict[str, tuple[str, str]]) -> str:
 
 
 def fixture_table() -> dict[str, dict[str, tuple[str, ...]]]:
-    """The table `W.overloads` derives from `pinned_text`."""
-    return {ty: W.overloads(pinned_text(ty), ty, W.PINNED_METHODS[ty], rel)
-            for ty, (rel, _) in W.PINNED_SRC.items()}
+    """The table `W.overloads` derives from `pinned_text`: each type of `W.PINNED_SRC`'s, and
+    `Int`'s from the stand-in of the pinned SIMD (`W.int_table`)."""
+    return {**{ty: W.overloads(pinned_text(ty), ty, W.PINNED_METHODS[ty], rel)
+               for ty, (rel, _) in W.PINNED_SRC.items()},
+            'Int': W.overloads(pinned_text('std.simd'), 'SIMD', W.INT_METHODS,
+                               W.PINNED_INT['std.simd'][0])}
 
 
 def layout_lib(lib: pathlib.Path) -> str:
@@ -569,11 +621,12 @@ def part_witness(env: dict) -> dict:
             return 'derived'
         except W.Unpinned as e:
             return 'refused: ' + str(e)
-    check('pinned: the table derived from the two structs (`overloads`, of the stand-in) is '
-          'the one the step read by hand at the pinned files, another struct\'s methods after '
-          'them not theirs; the pins are whole SHA-256 digests',
+    check('pinned: the table derived from the three structs and SIMD\'s methods of Int '
+          '(`overloads`, of the stand-ins) is the one the step read by hand at the pinned files, '
+          'another struct\'s methods after them not theirs; the pins are whole SHA-256 digests',
           [fixture_table(), [(len(d), d[:16]) for _, d in W.PINNED_SRC.values()]],
-          [TABLE, [(64, '33f64f79d18d3ccc'), (64, '3a21cd43912457d9')]])
+          [TABLE, [(64, '33f64f79d18d3ccc'), (64, '3a21cd43912457d9'),
+                   (64, 'a193748dd464b7f7')]])
     sync = '    def synchronize(self):\n        pass\n'
     check('pinned: a definition the step does not read whole is refused (a parameter not '
           '`[convention] [*]name[: type]`, a first parameter not `self`, a definition of a read '
@@ -728,8 +781,8 @@ def part_witness(env: dict) -> dict:
            res(VADD.replace('(VECTOR_WIDTH)\n    var lhs_tensor', '(VECTOR_WIDTH)\n    '
                             'lhs_buffer.take_ptr()\n    var lhs_tensor'), 'vector_addition')],
           ['unresolved: grid_dim (written after the binding that reaches its use, at a.mojo:15: a '
-           'call of its method scale (a receiver of no pinned type): the step does not follow '
-           'writes)',
+           'call of its method scale (no method of the pinned Int the step reads): the step does '
+           'not follow writes)',
            'unresolved: grid_dim (written after the binding that reaches its use, at a.mojo:15: a '
            'transfer (`grid_dim^`): the step does not follow writes)',
            'unresolved: grid_dim (written after the binding that reaches its use, at a.mojo:15: a '
@@ -1199,7 +1252,8 @@ def part_witness(env: dict) -> dict:
 
     def of(key, f):
         return lambda k, x: f(x) if k == key else x
-    pre, ini, mm, rg = W.PINNED_DTYPE['std.prelude'][0], *(W.PINNED_STD[k][0] for k in W.PINNED_STD)
+    pre, ini, mm, rg = W.PINNED_DTYPE['std.prelude'][0], *(
+        W.PINNED_STD[k][0] for k in ('std.math', 'std.math.math', 'std.builtin.range'))
     nl = dtype_text('std.prelude').count('\n') + 1
     check('pinned: the standard library\'s names derived from the prelude and std.math '
           '(`std_names`): the stand-ins against the step\'s pins, a prelude whose std.simd import '
@@ -1988,7 +2042,8 @@ def part_run(env: dict) -> dict:
 
     def table(lib, pin):
         try:
-            return ['derived', W.pinned_table(lib, pin) == fixture_table()]
+            return ['derived', {**W.pinned_table(lib, pin), **W.int_table(lib, pin)} ==
+                    fixture_table()]
         except W.Unpinned as e:
             return ['refused', str(e).replace(str(lib) + '/', '')]
 
@@ -2016,7 +2071,7 @@ def part_run(env: dict) -> dict:
             'DeviceContext` (line 3; the pinned module\'s link to the pinned type)'],
            ['refused', f'{crel} does not re-export DeviceContext by one `from {ctxmod} import '
             'DeviceContext` (line 4; the pinned module\'s link to the pinned type)'],
-           ['refused', f'{hrel}:14 binds DeviceBuffer again (the pinned module\'s link to the '
+           ['refused', f'{hrel}:18 binds DeviceBuffer again (the pinned module\'s link to the '
             'pinned type)'],
            ['refused', f'{crel} is missing (the pinned module max.gpu.host.device_context)'],
            ['derived', True]])
@@ -2109,6 +2164,18 @@ def part_run(env: dict) -> dict:
           [b, e, [(r['outcome'], r['reader'], r['kept'], r['olean'], r['checker']) for r in rows]],
           [0, 0, [('proved', W.reader(lk), f't.mojo;vector_addition;t.mojo;{VLINE}',
                    W.oleans(lk, th), W.checker(lk, {}))]])
+    marks = [l.split('\t') for l in (st / 'witness.tsv').read_text().split('\n')
+             if l.startswith('#')]
+    go = f't.mojo:{VSRC.split(chr(10)).index("    ctx.enqueue_function[vector_addition](") + 1}'
+    claim = (f'ctx.enqueue_function at {go}, the overload at {sweep_complete.DEVICE_CONTEXT}:'
+             '2703 at modular 483e1348 (declared raises at :2726, its raising documented at '
+             ':2772): ' + sweep_complete.LAUNCHED)
+    check('cmd_witness: the control\'s `# condition` line, then its `# launch` line (the enqueue '
+          'call and the line of its overload that declares it raises: the request alone, its '
+          'submission not observed); the proved row\'s reason: both',
+          [[m[0] for m in marks], marks[1][3] if len(marks) > 1 else None,
+           rows[0]['reason']],
+          [['# condition', '# launch'], claim, f'{marks[0][3]}; {claim}' if marks else None])
     # the launcher's caller in a third file: order.tsv's cell as the order step writes it, the
     # chain through w.wrap naming l.mojo, which holds the launcher (on the chain, read)
     s2 = env['o'] / 'run2'
@@ -2314,8 +2381,10 @@ def part_run(env: dict) -> dict:
                  '']],
             [['lake-manifest.json', 'lean-toolchain', 'scripts/SafeSweep.lean',
               'scripts/SweepImports.lean', 'scripts/cited.py', 'scripts/kernel_universe.py',
-              'scripts/sweep_closure.py', 'scripts/sweep_credit.py', 'scripts/sweep_deps.py',
-              'scripts/sweep_files.py', 'scripts/sweep_flow.py', 'scripts/sweep_graph.py',
+              'scripts/sweep_cells.py', 'scripts/sweep_closure.py', 'scripts/sweep_complete.py',
+              'scripts/sweep_credit.py',
+              'scripts/sweep_deps.py', 'scripts/sweep_entries.py', 'scripts/sweep_files.py',
+              'scripts/sweep_flow.py', 'scripts/sweep_graph.py', 'scripts/sweep_implicit.py',
               'scripts/sweep_order.py', 'scripts/sweep_proc.py', 'scripts/sweep_proofs.py',
               'scripts/sweep_run.py', 'scripts/sweep_scope.py', 'scripts/sweep_witness.py'],
              ['0o444', '0o555'], True, True]], True])

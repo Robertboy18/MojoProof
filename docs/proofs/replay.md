@@ -36,7 +36,7 @@ For every launch `L`, contexts `c`, grid `g`, fuel, phases, observation `obs` an
   for a grid with at most the launch's number of threads every grid reachable from which has the
   premises of `racy_iff` (`Grid.Fits`; `Grid.start_reach_fits` at a start's grid).
 - `Grid.run_ub`: `g.run L c fuel phases = .error (.ub msg)` gives a reachable grid that faults
-  (the core's `GPUProof.Faults` at `sig`), or one that is not done and has no step.
+  (the core's `MojoProof.Core.Faults` at `sig`), or one that is not done and has no step.
 
 For every program, kernel, launch, arguments, memory, choice, oracle, fuel, phases and `adm` with
 `adm ch oracle`:
