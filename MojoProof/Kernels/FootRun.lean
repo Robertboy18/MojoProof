@@ -29,10 +29,12 @@ MojoProof/Kernels/Foot.lean) and its operands' values along a path
   takes before `l` (`Sym.Kernel.guardsTo`, `Kernel.taken`) at a block before `l`'s: the guard of
   that occurrence, whatever other effects of the path have an equal access (the premise `ht` of
   `Sym.Kernel.Foot.Pre.taken_lt`; `Sym.Kernel.effAcc_guard`, `Sym.Kernel.guardsTo_mem`).
-* `Sym.WalkWith.dest_lastWith` and `Sym.WalkWith.taken_at`: on a walk (`WalkWith`, the path
-  `pathTree_sound` gives), each block's exit at its entry valuation (`Valuation.lastWith`) goes
-  to the next block's label; at the split of a path that `Sym.Kernel.pathAccs_guard` gives, the
-  premises `h₁`, `ht` and `hd` of `Sym.Kernel.Foot.Pre.taken_lt` and its guard's context.
+* `Sym.WalkWith.dest_lastWith`, `Sym.WalkWith.dests` and `Sym.WalkWith.taken_at`: on a walk
+  (`WalkWith`, the path `pathTree_sound` gives), each block's exit at its entry valuation
+  (`Valuation.lastWith`) goes to the next block's label; at the split of a path that
+  `Sym.Kernel.pathAccs_guard` gives, the premises `h₁`, `ht` and `hd` of
+  `Sym.Kernel.Foot.Pre.taken_lt` and its guard's context, from those exits only
+  (`Sym.Valuation.taken_at_dests`).
 * `Sym.Thread.start_fn` and `Sym.Kernel.start_frame_fn`: each thread of a start has one frame,
   of the kernel, at its first statement: the premise `hfn` of `Sym.Kernel.Foot.Pre.taken_lt` at
   a thread's entry valuation.
@@ -362,16 +364,49 @@ theorem Kernel.Foot.Pre.taken_lt {P : Program} {fn : Func}
 /-- **What an access of a footprint is made of**: for every access that `Kernel.accOf` reads
 as buffer `e` and scalar `s`, the access has an alignment `a` in space 0 or 1, whose pointers
 are 64 bits wide; its pointer is the
-`getelementptr` node of statement `gpc` of block `glbl` (`Kernel.nodeOf`), a `getelementptr` of a
-`src` element on a pointer of the access's space, whose size is the access type's store size, a
-multiple of `a`; its base is a buffer's parameter, `e`'s (`Kernel.bufParam`); its index has key
-`k` and truncation width `tw` (`Kernel.indexKey`); a guard of `gs` bounds key `k` by `s`'s
-parameter at `s`'s width (`Kernel.guardCount`); and `e`'s extent is that parameter's value times
-the store size, at space `sp`, alignment `a`, written for a store, with `s`'s bound
-`Kernel.countBound` at `tw` and the access's `!invariant.load` flag `inv`. The premises of
+`getelementptr` node of statement `gpc` of block `glbl` (`Kernel.nodeOf`), a one-index
+`getelementptr` of a `src` element on a pointer of the access's space, whose size is the access
+type's store size, a multiple of `a`; its base is a buffer's parameter, `e`'s
+(`Kernel.bufParam`); its index has key `k` and truncation width `tw` (`Kernel.indexKey`); a guard
+of `gs` bounds key `k` by `s`'s parameter at `s`'s width (`Kernel.guardCount`); and `e`'s extent
+is that parameter's value times the store size, at space `sp`, alignment `a`, written for a store
+and read for a load, with `s`'s bound `Kernel.countBound` at `tw` and the access's
+`!invariant.load` flag `inv`; the access type is a data type (`Kernel.dataTy`). The premises of
 `Kernel.Foot.Pre.gep_node` and `Kernel.Foot.Pre.taken_lt` at the access, but for the index's and
 the base's values. -/
 theorem Kernel.accOf_some {P : Program} {fn : Func} {fuel : Nat} {ctx : List Summary}
+    {gs : List (List Summary × SVal)} {st inv : Bool} {t : Ty} {sp : Nat} {al : Option Nat}
+    {p : SVal} {e : Kernel.FootBuf} {s : Kernel.FootScalar}
+    (h : Kernel.accOf P fn fuel ctx gs st inv t sp al p = some (e, s)) :
+    ∃ a ctx₁ glbl gpc base idx res fl src pv ix md k tw,
+      al = some a ∧ (sp = 0 ∨ sp = 1) ∧ (P.layout.ptr sp).1 = 64 ∧
+      Kernel.nodeOf fuel ctx p = some (ctx₁, .gep glbl gpc base idx) ∧
+      fn.stmtAt glbl gpc = some ⟨res, .gep fl src (.mk (.ptr sp) pv) [ix], md⟩ ∧
+      0 < P.layout.stored t ∧ P.layout.size src = P.layout.stored t ∧
+      P.layout.stored t % a = 0 ∧ Kernel.bufParam P.layout fn fuel ctx₁ base = some e.param ∧
+      Kernel.indexKey P fn fuel ctx₁ idx = some (k, tw) ∧
+      gs.findSome? (Kernel.guardCount fn fuel k) = some (s.param, s.width) ∧
+      e.extent = .mul (.word s.param) (.const (P.layout.stored t)) ∧ e.space = sp ∧
+      e.align = a ∧ e.writes = st ∧ s.bound = Kernel.countBound s.width tw ∧ e.inv = inv ∧
+      Kernel.dataTy t = true ∧ e.reads = !st := by
+  unfold Kernel.accOf at h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.guard_eq_some'] at h
+  obtain ⟨a, ha, -, hsp, nd, hnd, hm⟩ := h
+  split at hm
+  · split at hm
+    · rename_i _ glbl gpc base idx hg _ res fl src gsp pv ix md hst
+      simp only [Option.bind_eq_some_iff, Option.guard_eq_some', Option.some.injEq,
+        Prod.mk.injEq] at hm
+      obtain ⟨-, rfl, -, h0, -, hdt, -, hsz, -, hal, i, hi, x, hx, y, hy, rfl, rfl⟩ := hm
+      refine ⟨a, nd.1, glbl, gpc, base, idx, res, fl, src, pv, ix, md, x.1, x.2, ha, hsp.1, hsp.2,
+        ?_, hst, h0, hsz, hal, hi, by rw [hx], hy, rfl, rfl, rfl, rfl, rfl, rfl, hdt, rfl⟩
+      rw [hnd, ← hg]
+    · cases hm
+  · cases hm
+
+-- `Kernel.accOf_some`'s 22ea6873 form: a `getelementptr` of any index list, without the access
+-- type's `Kernel.dataTy` and the buffer's read flag.
+example {P : Program} {fn : Func} {fuel : Nat} {ctx : List Summary}
     {gs : List (List Summary × SVal)} {st inv : Bool} {t : Ty} {sp : Nat} {al : Option Nat}
     {p : SVal} {e : Kernel.FootBuf} {s : Kernel.FootScalar}
     (h : Kernel.accOf P fn fuel ctx gs st inv t sp al p = some (e, s)) :
@@ -385,20 +420,10 @@ theorem Kernel.accOf_some {P : Program} {fn : Func} {fuel : Nat} {ctx : List Sum
       gs.findSome? (Kernel.guardCount fn fuel k) = some (s.param, s.width) ∧
       e.extent = .mul (.word s.param) (.const (P.layout.stored t)) ∧ e.space = sp ∧
       e.align = a ∧ e.writes = st ∧ s.bound = Kernel.countBound s.width tw ∧ e.inv = inv := by
-  unfold Kernel.accOf at h
-  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.guard_eq_some'] at h
-  obtain ⟨a, ha, -, hsp, nd, hnd, hm⟩ := h
-  split at hm
-  · split at hm
-    · rename_i _ glbl gpc base idx hg _ res fl src gsp pv ix md hst
-      simp only [Option.bind_eq_some_iff, Option.guard_eq_some', Option.some.injEq,
-        Prod.mk.injEq] at hm
-      obtain ⟨-, rfl, -, h0, -, -, -, hsz, -, hal, i, hi, x, hx, y, hy, rfl, rfl⟩ := hm
-      refine ⟨a, nd.1, glbl, gpc, base, idx, res, fl, src, pv, ix, md, x.1, x.2, ha, hsp.1, hsp.2,
-        ?_, hst, h0, hsz, hal, hi, by rw [hx], hy, rfl, rfl, rfl, rfl, rfl, rfl⟩
-      rw [hnd, ← hg]
-    · cases hm
-  · cases hm
+  obtain ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, k, tw, h1, h2, h3, h4, h5,
+    h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, -⟩ := Kernel.accOf_some h
+  exact ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, [ix], md, k, tw, h1, h2, h3, h4, h5,
+    h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17⟩
 
 /-- **An effect's access, its pointer's index's key and a guard of its context bounding it**:
 for every effect `x` whose access `Kernel.effAcc` reads as a buffer's (`some (some (e, s))`),
@@ -689,17 +714,35 @@ theorem WalkWith.dest_lastWith {c : Bool} {y : Nat × List Cond × Summary}
     WalkWith.dest_lastWith (V := V.intoWith c l S) (l := l') (ds := ds') (S := S') (ps₁ := ps₁)
       h.2.2
 
-/-- **The block a path's guard is taken at, on a walk**: for every flag `c`, valuation `V`, path
-`(l, ds, S) :: ps` that is a `WalkWith c` from `V` and split `ps₁ ++ x :: y :: ps₂` of it (the
+/-- **A walk's exits go to the next block**: for every flag `c`, valuation `V` and path
+`(l, ds, S) :: ps` that is a `WalkWith c` from `V`, for each block `y` of `ps` after a prefix
+`qs` (`qs ++ [y] <+: ps`), the exit of the last block of `(l, ds, S) :: qs` at its entry
+valuation (`Valuation.lastWith c`) goes to `y`'s label (`Sym.WalkWith.dest_lastWith`): the
+premise `hd` of `Sym.Valuation.taken_at_dests`, which asks none of the blocks' conditions. -/
+theorem WalkWith.dests {c : Bool} {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
+    {ps : List (Nat × List Cond × Summary)} (hw : WalkWith c V ((l, ds, S) :: ps)) :
+    ∀ qs y, qs ++ [y] <+: ps → (V.lastWith c l S qs).2.2.exit.dest (V.lastWith c l S qs).1
+      (vals (V.lastWith c l S qs).1 (V.lastWith c l S qs).2.2.nodes) = some y.1 := by
+  rintro qs y ⟨t, rfl⟩
+  rw [List.append_assoc, List.singleton_append] at hw
+  exact WalkWith.dest_lastWith hw
+
+/-- **The block a path's guard is taken at, from the path's exits**: for every flag `c`,
+valuation `V`, path `(l, ds, S) :: ps` whose exits go to the next block (for each block `y` of
+`ps` after a prefix `qs`, the exit of the last block of `(l, ds, S) :: qs` at its entry
+valuation, `Valuation.lastWith c`, goes to `y`'s label; a walk's, `Sym.WalkWith.dests`, or a
+walk's to a block whose conditions are not known yet) and split `ps₁ ++ x :: y :: ps₂` of it (the
 form `Sym.Kernel.pathAccs_guard` gives for a guard the path takes, with the blocks after the
 access's appended to `ps₂`), some prefix `qs` of `ps` ends at `x`: the last block of
-`(l, ds, S) :: qs` (`Valuation.lastWith c`) has `x`'s summary, its blocks' summaries, the latest
-first, are `x`'s and then those of `ps₁`, and its exit at its entry valuation goes to `y`'s label
-(`Sym.WalkWith.dest_lastWith`). These are the premises `h₁`, `ht` (from `Kernel.taken` at `x`'s
-exit), `hd` and the guard's context in `hg` of `Sym.Kernel.Foot.Pre.taken_lt`. -/
-theorem WalkWith.taken_at {c : Bool} {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
-    {ps ps₁ ps₂ : List (Nat × List Cond × Summary)} {x y : Nat × List Cond × Summary}
-    (hw : WalkWith c V ((l, ds, S) :: ps)) (hs : (l, ds, S) :: ps = ps₁ ++ x :: y :: ps₂) :
+`(l, ds, S) :: qs` has `x`'s summary, its blocks' summaries, the latest first, are `x`'s and then
+those of `ps₁`, and its exit at its entry valuation goes to `y`'s label. These are the premises
+`h₁`, `ht` (from `Kernel.taken` at `x`'s exit), `hd` and the guard's context in `hg` of
+`Sym.Kernel.Foot.Pre.taken_lt`. -/
+theorem Valuation.taken_at_dests {c : Bool} {V : Valuation} {l : Nat} {ds : List Cond}
+    {S : Summary} {ps ps₁ ps₂ : List (Nat × List Cond × Summary)} {x y : Nat × List Cond × Summary}
+    (hd : ∀ qs y, qs ++ [y] <+: ps → (V.lastWith c l S qs).2.2.exit.dest (V.lastWith c l S qs).1
+      (vals (V.lastWith c l S qs).1 (V.lastWith c l S qs).2.2.nodes) = some y.1)
+    (hs : (l, ds, S) :: ps = ps₁ ++ x :: y :: ps₂) :
     ∃ qs, qs <+: ps ∧ (V.lastWith c l S qs).2.2 = x.2.2 ∧
       (((l, ds, S) :: qs).map (·.2.2)).reverse = x.2.2 :: (ps₁.map (·.2.2)).reverse ∧
       (V.lastWith c l S qs).2.2.exit.dest (V.lastWith c l S qs).1
@@ -711,15 +754,27 @@ theorem WalkWith.taken_at {c : Bool} {V : Valuation} {l : Nat} {ds : List Cond} 
     obtain ⟨hx, rfl⟩ := hs
     simp only [Prod.mk.injEq] at hx
     obtain ⟨rfl, rfl, rfl⟩ := hx
-    exact ⟨[], List.nil_prefix, rfl, rfl, WalkWith.dest_lastWith (ps₁ := []) hw⟩
+    exact ⟨[], List.nil_prefix, rfl, rfl, hd [] y ⟨ps₂, by simp⟩⟩
   | cons a r =>
     simp only [List.cons_append, List.cons.injEq] at hs
     obtain ⟨rfl, rfl⟩ := hs
-    have e : (r ++ [(lx, dx, Sx)]) ++ y :: ps₂ = r ++ (lx, dx, Sx) :: y :: ps₂ := by simp
-    rw [← e] at hw
-    refine ⟨r ++ [(lx, dx, Sx)], ⟨y :: ps₂, e⟩, ?_, by simp, WalkWith.dest_lastWith hw⟩
+    refine ⟨r ++ [(lx, dx, Sx)], ⟨y :: ps₂, by simp⟩, ?_, by simp, hd _ y ⟨ps₂, by simp⟩⟩
     rw [Valuation.lastWith_append]
     rfl
+
+/-- **The block a path's guard is taken at, on a walk**: for every flag `c`, valuation `V`, path
+`(l, ds, S) :: ps` that is a `WalkWith c` from `V` and split `ps₁ ++ x :: y :: ps₂` of it, some
+prefix `qs` of `ps` ends at `x`, its blocks' summaries `x`'s and then those of `ps₁`, and its
+exit goes to `y`'s label: `Sym.Valuation.taken_at_dests` at the walk's exits
+(`Sym.WalkWith.dests`). -/
+theorem WalkWith.taken_at {c : Bool} {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
+    {ps ps₁ ps₂ : List (Nat × List Cond × Summary)} {x y : Nat × List Cond × Summary}
+    (hw : WalkWith c V ((l, ds, S) :: ps)) (hs : (l, ds, S) :: ps = ps₁ ++ x :: y :: ps₂) :
+    ∃ qs, qs <+: ps ∧ (V.lastWith c l S qs).2.2 = x.2.2 ∧
+      (((l, ds, S) :: qs).map (·.2.2)).reverse = x.2.2 :: (ps₁.map (·.2.2)).reverse ∧
+      (V.lastWith c l S qs).2.2.exit.dest (V.lastWith c l S qs).1
+        (vals (V.lastWith c l S qs).1 (V.lastWith c l S qs).2.2.nodes) = some y.1 :=
+  Valuation.taken_at_dests (WalkWith.dests hw) hs
 
 /-- **A thread starts in its kernel**: for every kernel `fn`, values `ws` and thread `t` that
 `Thread.start` gives, `t` has one frame `f`, of `fn`, at statement 0. -/

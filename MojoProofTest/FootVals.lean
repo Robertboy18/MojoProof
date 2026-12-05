@@ -9,12 +9,13 @@ The lemmas at vector_addition (`Kernels.vadd`, its footprint `vaddF`) of block 2
 run at every launch of `vaddF`'s launch test, arguments and memory of `vaddF.Pre`, start, thread
 and step count, on a memory that keeps the start's blocks for `vaddF` at the thread
 (`Kernel.Foot.Keeps` at `(· = k)`, MojoProof/Kernels/FootInv.lean), are in
-MojoProof/Kernels/VaddFoot.lean (`vadd_shape21`, `vadd_bases21`, `vadd_count21`,
-`vadd_index21`, `vadd_gep21`, `vadd_blocks21`, `vadd_loads21`, `vadd_fadd21`, `vadd_run21`,
-`vadd_ret21`, `vadd_guard22` and `vadd_guard`), its step (`vadd_foot_step`,
+MojoProof/Kernels/VaddFoot.lean (`vadd_ptr21`, `vadd_blocks21`, `vadd_loads21`, `vadd_fadd21`,
+`vadd_run21`, `vadd_ret21` and `vadd_guard`), its step (`vadd_foot_step`,
 `Kernel.Foot.step_of_foot` at `vadd_guard`, MojoProof/Kernels/FootStep.lean, for every
 footprint) and `vadd_safe_tree` (`Kernel.safe_of_foot` at `vadd_guard`). Here:
 
+* first, examples: the earlier statements of the eight deleted lemmas that `vadd_ptr21` and
+  `Kernel.Foot.ElemAt.load_at` replaced (each named in its comment), from what remains;
 * `vadd_store_out`: the store into the output buffer succeeds on every memory with the caller's
   block but for its bytes (`Kernel.Foot.Pre.store_at`), so after other threads' stores;
   `vadd_load_out`: a load of it gives a defined value on such a memory whose bytes over its extent
@@ -46,71 +47,333 @@ namespace MojoProofTest.FootVals
 open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProof.Kernels MojoProofTest.Kernel
   MojoProofTest.Foot MojoProofTest.FootObl
 
--- The 6e041630 form, on the start's memory.
+-- The 6e041630 form of `vadd_count21`, deleted when `vadd_ptr21` took block 21's pointers, on the
+-- start's memory: the bound from `vadd_ptr21`, the count below `2 ^ 31` from `vaddF.Pre`.
+example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
+    {ω : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx} (hL : vaddF.launch L = true)
+    (hP : vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout args m)
+    (h : Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L args m ch ω = .ok (g, c))
+    {k : Nat} (hk : k < g.threads.size) {f : Frame} (hf : (Grid.thread g k).frames = [f])
+    (n : Nat) (hd : vaddS4.exit.dest (Valuation.entry (c k) n g.mem f)
+      (vals (Valuation.entry (c k) n g.mem f) vaddS4.nodes) = some 21) :
+    k < Kernel.wordArg args 3 ∧ Kernel.wordArg args 3 < 2 ^ 31 := by
+  obtain ⟨_, -, _, -, -, hlt, -⟩ :=
+    vadd_ptr21 hL hP h hk hf Kernel.Foot.Keeps.refl n hd (7, true) (by simp)
+  have hs : (⟨3, 32, 2 ^ 31⟩ : Kernel.FootScalar) ∈ vaddF.scalars := by
+    rw [vaddF_eq.2.1]
+    exact List.mem_singleton_self _
+  obtain ⟨v, hv, hvb⟩ := hP.scalars _ hs
+  refine ⟨hlt, ?_⟩
+  simp only [Kernel.wordArg, hv]
+  exact hvb
+
+-- `vadd_ptr21` on the start's memory (`Kernel.Foot.Keeps.refl`), at every start.
+example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
+    {ω : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx} (hL : vaddF.launch L = true)
+    (hP : vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout args m)
+    (h : Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L args m ch ω = .ok (g, c))
+    {k : Nat} (hk : k < g.threads.size) {f : Frame} (hf : (Grid.thread g k).frames = [f])
+    (n : Nat) (hd : vaddS4.exit.dest (Valuation.entry (c k) n g.mem f)
+      (vals (Valuation.entry (c k) n g.mem f) vaddS4.nodes) = some 21) :
+    ∀ x ∈ [(2, false), (4, false), (7, true)], ∃ e ∈ vaddF.bufs, ∃ cb,
+      (if x.2 then e.writes else e.reads) = true ∧
+      Kernel.argBlock Kernels.vadd.fn_0 args e.param = some cb ∧ k < Kernel.wordArg args 3 ∧
+      (SVal.node x.1).eval ((Valuation.entry (c k) n g.mem f).lastWith false 4 vaddS4 [vaddB21]).1
+        (vals ((Valuation.entry (c k) n g.mem f).lastWith false 4 vaddS4 [vaddB21]).1
+          ((Valuation.entry (c k) n g.mem f).lastWith false 4 vaddS4 [vaddB21]).2.2.nodes) =
+        .ok (.ptr ⟨cb, ((k * 4 : Nat) : Int)⟩) :=
+  vadd_ptr21 hL hP h hk hf Kernel.Foot.Keeps.refl n hd
+
+-- The 413cd32d form of `vadd_shape21`, deleted when `vadd_ptr21` took block 21's pointers
+-- (`Kernel.Foot.acc_ptr` reads the shape), from `Kernel.Foot.Pre.start_shape` and
+-- `Kernel.lastWith_sameShape`.
 example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     {ω : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (hP : vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout args m)
     (h : Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L args m ch ω = .ok (g, c))
-    (k : Nat) (f : Frame) (n : Nat) :
+    (k : Nat) (f : Frame) {M : Mem}
+    (hM : Kernel.Foot.Keeps vaddF Kernels.vadd.fn_0 args g.mem (· = k) M) (n : Nat) :
     ∀ e ∈ vaddF.bufs, ∃ cb, Kernel.argBlock Kernels.vadd.fn_0 args e.param = some cb ∧
       m.SameShape (· = cb)
-        ((Valuation.entry (c k) n g.mem f).lastWith false 4 vaddS4 [vaddB21]).1.mem :=
-  vadd_shape21 hP h k f Kernel.Foot.Keeps.refl n
+        ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).1.mem := by
+  intro e he
+  obtain ⟨cb, hc, ⟨x, hx, -⟩, -⟩ := hP.bufs e he
+  obtain ⟨bs, hMb, -⟩ := hM.2 e he cb hc x (Grid.start_blocks h hx)
+  have hs : m.SameShape (· = cb) (Valuation.entry (c k) n M f).mem := by
+    rintro b rfl
+    rw [Kernel.Foot.Pre.start_shape hP he hc h b rfl, Grid.start_blocks h hx]
+    show _ = (M.blocks b).map Block.shape
+    rw [hMb]
+    rfl
+  exact ⟨cb, hc, Kernel.lastWith_sameShape (V := Valuation.entry (c k) n M f) hs false 4 vaddS4
+    [vaddB21] (by decide +kernel) (by decide +kernel)⟩
 
--- The 6e041630 form, on the start's memory.
+-- The 413cd32d form of `vadd_bases21`, deleted with it, from `Kernel.Foot.Pre.base_val`.
 example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     {ω : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (hP : vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout args m)
     (h : Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L args m ch ω = .ok (g, c))
     {k : Nat} (hk : k < g.threads.size) {f : Frame} (hf : (Grid.thread g k).frames = [f])
+    {M : Mem} (hM : ∀ b x, g.mem.blocks b = some x → x.owner = .thread k → M.blocks b = some x)
     (n : Nat) : ∀ i ∈ [0, 1, 2], ∃ cb, Kernel.argBlock Kernels.vadd.fn_0 args (2 - i) = some cb ∧
       (SVal.reg (6 + 2 * i)).eval
-        ((Valuation.entry (c k) n g.mem f).lastWith false 4 vaddS4 [vaddB21]).1
-        (vals ((Valuation.entry (c k) n g.mem f).lastWith false 4 vaddS4 [vaddB21]).1
-          ((Valuation.entry (c k) n g.mem f).lastWith false 4 vaddS4 [vaddB21]).2.2.nodes) =
-        .ok (.ptr ⟨cb, 0⟩) :=
-  vadd_bases21 hP h hk hf (fun _ _ e _ => e) n
+        ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).1
+          ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).2.2.nodes) =
+        .ok (.ptr ⟨cb, 0⟩) := by
+  intro i hi
+  have key : ∀ i ∈ [0, 1, 2], Kernel.bufParam Kernels.vadd.prog.layout Kernels.vadd.fn_0 2
+      (((4, vaddD4, vaddS4) :: [vaddB21]).map (·.2.2)).reverse (.reg (6 + 2 * i)) =
+        some (2 - i) ∧ ∃ e ∈ vaddF.bufs, e.param = 2 - i := by
+    decide +kernel
+  obtain ⟨hb, e, he, hep⟩ := key i hi
+  obtain ⟨cb, hcb, -⟩ := hP.bufs e he
+  rw [hep] at hcb
+  exact ⟨cb, hcb, Kernel.Foot.Pre.base_val hP h hk hf hM n vadd_path2_phi (by decide +kernel) hb
+    hcb⟩
 
--- The 6e041630 form, on the start's memory.
+-- The 413cd32d form of `vadd_count21`, at every memory `M` (`vadd_ptr21` asks
+-- `Kernel.Foot.Keeps`), from `Kernel.Foot.Pre.taken_lt`.
 example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     {ω : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx} (hL : vaddF.launch L = true)
     (hP : vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout args m)
     (h : Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L args m ch ω = .ok (g, c))
     {k : Nat} (hk : k < g.threads.size) {f : Frame} (hf : (Grid.thread g k).frames = [f])
-    (n : Nat) (hd : vaddS4.exit.dest (Valuation.entry (c k) n g.mem f)
-      (vals (Valuation.entry (c k) n g.mem f) vaddS4.nodes) = some 21) :
-    k < Kernel.wordArg args 3 ∧ Kernel.wordArg args 3 < 2 ^ 31 :=
-  vadd_count21 hL hP h hk hf n hd
+    {M : Mem} (n : Nat) (hd : vaddS4.exit.dest (Valuation.entry (c k) n M f)
+      (vals (Valuation.entry (c k) n M f) vaddS4.nodes) = some 21) :
+    k < Kernel.wordArg args 3 ∧ Kernel.wordArg args 3 < 2 ^ 31 := by
+  obtain ⟨hn, hPr, hfn, hE, hr, -⟩ := vadd_start_thread hP h hk hf n
+  have hx1 : ∀ b ∈ [(4, vaddD4, vaddS4)], ∀ x d e, b.2.2.exit ≠ .phi x d e := fun b hb =>
+    vadd_path2_phi b (by rw [List.mem_singleton.1 hb]; exact List.mem_cons_self)
+  have hs : (⟨3, 32, 2 ^ 31⟩ : Kernel.FootScalar) ∈ vaddF.scalars := by
+    rw [vaddF_eq.2.1]
+    exact List.mem_singleton_self _
+  have hkg : ((Kernel.keyOf 2 (([(4, vaddD4, vaddS4)].map (·.2.2)).reverse) (.node 14)).bind
+      fun kk => Kernel.guardCount Kernels.vadd.fn_0 2 kk
+        (([(4, vaddD4, vaddS4)].map (·.2.2)).reverse, .node 15)) = some (3, 32) := by
+    decide +kernel
+  obtain ⟨kk, hky, hg⟩ := Option.bind_eq_some_iff.1 hkg
+  have hlt := Kernel.Foot.Pre.taken_lt (fuel := 2) (l := 4) (ds := vaddD4) (S := vaddS4)
+    (ps := []) (ps₁ := []) (ps₂ := []) (V := Valuation.entry (c k) n M f) (l' := 21)
+    vaddF_of hL hP hn hx1 (List.prefix_refl _) (List.prefix_refl _) hPr hfn hE
+    (by decide +kernel) hky hg
+    (show Kernel.taken vaddS4.exit (some 21) = some (.node 15) by decide +kernel) hd hs hr
+  refine ⟨hlt, ?_⟩
+  obtain ⟨v, hv, hvb⟩ := hP.scalars _ hs
+  simp only [Kernel.wordArg, hv]
+  exact hvb
 
--- The 6e041630 form, on the start's memory.
+-- The 413cd32d form of `vadd_index21`, at every memory `M`: the bound as in `vadd_count21`'s form
+-- above (`Kernel.Foot.Pre.taken_lt`), the value from `Kernel.indexKey_val`.
 example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     {ω : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx} (hL : vaddF.launch L = true)
     (hP : vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout args m)
     (h : Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L args m ch ω = .ok (g, c))
     {k : Nat} (hk : k < g.threads.size) {f : Frame} (hf : (Grid.thread g k).frames = [f])
-    (n : Nat) (hd : vaddS4.exit.dest (Valuation.entry (c k) n g.mem f)
-      (vals (Valuation.entry (c k) n g.mem f) vaddS4.nodes) = some 21) :
-    (SVal.node 1).eval ((Valuation.entry (c k) n g.mem f).lastWith false 4 vaddS4 [vaddB21]).1
-        (vals ((Valuation.entry (c k) n g.mem f).lastWith false 4 vaddS4 [vaddB21]).1
-          ((Valuation.entry (c k) n g.mem f).lastWith false 4 vaddS4 [vaddB21]).2.2.nodes) =
-        .ok (.bits 64 (BitVec.ofNat 64 k)) ∧ k < 2 ^ 31 :=
-  vadd_index21 hL hP h hk hf n hd
+    {M : Mem} (n : Nat) (hd : vaddS4.exit.dest (Valuation.entry (c k) n M f)
+      (vals (Valuation.entry (c k) n M f) vaddS4.nodes) = some 21) :
+    (SVal.node 1).eval ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).1
+          ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).2.2.nodes) =
+        .ok (.bits 64 (BitVec.ofNat 64 k)) ∧ k < 2 ^ 31 := by
+  obtain ⟨hn, hPr, hfn, hE, hr, -⟩ := vadd_start_thread hP h hk hf n
+  have hx1 : ∀ b ∈ [(4, vaddD4, vaddS4)], ∀ x d e, b.2.2.exit ≠ .phi x d e := fun b hb =>
+    vadd_path2_phi b (by rw [List.mem_singleton.1 hb]; exact List.mem_cons_self)
+  have hs : (⟨3, 32, 2 ^ 31⟩ : Kernel.FootScalar) ∈ vaddF.scalars := by
+    rw [vaddF_eq.2.1]
+    exact List.mem_singleton_self _
+  have hkg : ((Kernel.keyOf 2 (([(4, vaddD4, vaddS4)].map (·.2.2)).reverse) (.node 14)).bind
+      fun kk => Kernel.guardCount Kernels.vadd.fn_0 2 kk
+        (([(4, vaddD4, vaddS4)].map (·.2.2)).reverse, .node 15)) = some (3, 32) := by
+    decide +kernel
+  obtain ⟨kk, hky, hg⟩ := Option.bind_eq_some_iff.1 hkg
+  have hlt := Kernel.Foot.Pre.taken_lt (fuel := 2) (l := 4) (ds := vaddD4) (S := vaddS4)
+    (ps := []) (ps₁ := []) (ps₂ := []) (V := Valuation.entry (c k) n M f) (l' := 21)
+    vaddF_of hL hP hn hx1 (List.prefix_refl _) (List.prefix_refl _) hPr hfn hE
+    (by decide +kernel) hky hg
+    (show Kernel.taken vaddS4.exit (some 21) = some (.node 15) by decide +kernel) hd hs hr
+  obtain ⟨v, hv, hvb⟩ := hP.scalars _ hs
+  have h31 : Kernel.wordArg args 3 < 2 ^ 31 := by
+    simp only [Kernel.wordArg, hv]
+    exact hvb
+  have hk31 : k < 2 ^ 31 := lt_trans hlt h31
+  have hkey : (Kernel.indexKey Kernels.vadd.prog Kernels.vadd.fn_0 2
+      (((4, vaddD4, vaddS4) :: [vaddB21]).map (·.2.2)).reverse (.node 1)).map (·.2) =
+        some (some 32) := by decide +kernel
+  obtain ⟨⟨kk', tw⟩, hkey, htw⟩ := Option.map_eq_some_iff.1 hkey
+  obtain ⟨b, hb, hb'⟩ := Kernel.indexKey_val (V := Valuation.entry (c k) n M f) (ds := vaddD4)
+    vaddF_of hL hn vadd_path2_phi (by decide +kernel) hkey hPr hfn hE
+  rw [hb, hb' (fun t ht => by cases htw; cases ht; exact hk31)]
+  exact ⟨rfl, hk31⟩
 
--- The 6e041630 form, on the start's memory.
+-- The 413cd32d form of `vadd_gep_at`, deleted with `vadd_gep21`, from
+-- `Kernel.Foot.Pre.gep_node`.
+example {args : List Val} {m : Mem} {V : Valuation}
+    (hP : vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout args m)
+    {e : Kernel.FootBuf} (he : e ∈ vaddF.bufs) {cb : Nat}
+    (hcb : Kernel.argBlock Kernels.vadd.fn_0 args e.param = some cb)
+    (hPr : V.ctx.prog = Kernels.vadd.prog) (hfn : V.fn = Kernels.vadd.fn_0)
+    {vs : List (Except Fault Val)} {pc : Nat} {base idx : SVal} {dst : Option Nat}
+    {fl : GepFlags} {pv : Value} {ix : TValue} {md : List (String × Nat)}
+    (hst : Kernels.vadd.fn_0.stmtAt 21 pc =
+      some ⟨dst, .gep fl (.fp .float) (.mk (.ptr 0) pv) [ix], md⟩)
+    {k : Nat} (hk : k < Kernel.wordArg args 3) (h31 : k < 2 ^ 31)
+    (hi : idx.eval V vs = .ok (.bits 64 (BitVec.ofNat 64 k)))
+    (hb : base.eval V vs = .ok (.ptr ⟨cb, 0⟩)) (hM : m.SameShape (· = cb) V.mem) :
+    (SNode.gep 21 pc base idx).eval V vs = .ok (.ptr ⟨cb, ((k * 4 : Nat) : Int)⟩) := by
+  have hx : e.extent = .mul (.word 3) (.const 4) ∧ e.space = 0 := by
+    have he' := he
+    rw [vaddF_eq.1] at he'
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at he'
+    rcases he' with rfl | rfl | rfl <;> exact ⟨rfl, rfl⟩
+  have hst' : Kernels.vadd.fn_0.stmtAt 21 pc =
+      some ⟨dst, .gep fl (.fp .float) (.mk (.ptr e.space) pv) [ix], md⟩ := by
+    rw [hx.2]
+    exact hst
+  have hsz : Kernels.vadd.prog.layout.size (.fp .float) = 4 := by decide +kernel
+  have hg := Kernel.Foot.Pre.gep_node (P := Kernels.vadd.prog) (src := .fp .float) (q := 3) hP
+    he (by rw [hsz]; exact hx.1) (by rw [hsz]; decide) (.inl hx.2)
+    (by rw [hx.2]; decide +kernel) hk (by omega) hfn hPr hst' hi hcb hb hM
+  rw [hsz] at hg
+  exact hg
+
+-- The 413cd32d form of `vadd_gep21`, deleted when `vadd_ptr21` took block 21's pointers: the
+-- bound from `vadd_ptr21`, the index from `Kernel.indexKey_val`, the base from
+-- `Kernel.Foot.Pre.base_val`, the shape from `Kernel.lastWith_sameShape`, the node from
+-- `Kernel.Foot.Pre.gep_node`.
 example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     {ω : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx} (hL : vaddF.launch L = true)
     (hP : vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout args m)
     (h : Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L args m ch ω = .ok (g, c))
     {k : Nat} (hk : k < g.threads.size) {f : Frame} (hf : (Grid.thread g k).frames = [f])
-    (n : Nat) (hd : vaddS4.exit.dest (Valuation.entry (c k) n g.mem f)
-      (vals (Valuation.entry (c k) n g.mem f) vaddS4.nodes) = some 21) :
+    {M : Mem} (hM : Kernel.Foot.Keeps vaddF Kernels.vadd.fn_0 args g.mem (· = k) M) (n : Nat)
+    (hd : vaddS4.exit.dest (Valuation.entry (c k) n M f)
+      (vals (Valuation.entry (c k) n M f) vaddS4.nodes) = some 21) :
     ∀ x ∈ [(7, 0), (4, 1), (2, 2)], ∃ cb,
       Kernel.argBlock Kernels.vadd.fn_0 args (2 - x.2) = some cb ∧
       vaddB21.2.2.nodes[x.1]? = some (.gep 21 x.1 (.reg (6 + 2 * x.2)) (.node 1)) ∧
-      (vals ((Valuation.entry (c k) n g.mem f).lastWith false 4 vaddS4 [vaddB21]).1
-        ((Valuation.entry (c k) n g.mem f).lastWith false 4 vaddS4 [vaddB21]).2.2.nodes)[x.1]? =
-        some (.ok (.ptr ⟨cb, ((k * 4 : Nat) : Int)⟩)) :=
-  vadd_gep21 hL hP h hk hf Kernel.Foot.Keeps.refl n hd
+      (vals ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).1
+        ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).2.2.nodes)[x.1]? =
+        some (.ok (.ptr ⟨cb, ((k * 4 : Nat) : Int)⟩)) := by
+  intro x hx
+  obtain ⟨hn, hPr, hfn, hE, -⟩ := vadd_start_thread hP h hk hf n
+  obtain ⟨k1, k2, -⟩ :=
+    Valuation.lastWith_k false (Valuation.entry (c k) n M f) 4 vaddS4 [vaddB21]
+  obtain ⟨_, -, _, -, -, hlt, -⟩ := vadd_ptr21 hL hP h hk hf hM n hd (7, true) (by simp)
+  have hs : (⟨3, 32, 2 ^ 31⟩ : Kernel.FootScalar) ∈ vaddF.scalars := by
+    rw [vaddF_eq.2.1]
+    exact List.mem_singleton_self _
+  obtain ⟨v, hv, hvb⟩ := hP.scalars _ hs
+  have h31 : Kernel.wordArg args 3 < 2 ^ 31 := by
+    simp only [Kernel.wordArg, hv]
+    exact hvb
+  have hk31 : k < 2 ^ 31 := lt_trans hlt h31
+  have hkey : (Kernel.indexKey Kernels.vadd.prog Kernels.vadd.fn_0 2
+      (((4, vaddD4, vaddS4) :: [vaddB21]).map (·.2.2)).reverse (.node 1)).map (·.2) =
+        some (some 32) := by decide +kernel
+  obtain ⟨⟨kk, tw⟩, hkey, htw⟩ := Option.map_eq_some_iff.1 hkey
+  obtain ⟨b, hi, hb'⟩ := Kernel.indexKey_val (V := Valuation.entry (c k) n M f) (ds := vaddD4)
+    vaddF_of hL hn vadd_path2_phi (by decide +kernel) hkey hPr hfn hE
+  rw [hb' (fun t ht => by cases htw; cases ht; exact hk31)] at hi
+  have key : ∀ x ∈ [(7, 0), (4, 1), (2, 2)],
+      vaddB21.2.2.nodes[x.1]? = some (.gep 21 x.1 (.reg (6 + 2 * x.2)) (.node 1)) ∧
+      x.2 ∈ [0, 1, 2] ∧ ∃ e ∈ vaddF.bufs, e.param = 2 - x.2 := by
+    decide +kernel
+  obtain ⟨hnd, hi3, e, he, hep⟩ := key x hx
+  have hbp : ∀ i ∈ [0, 1, 2], Kernel.bufParam Kernels.vadd.prog.layout Kernels.vadd.fn_0 2
+      (((4, vaddD4, vaddS4) :: [vaddB21]).map (·.2.2)).reverse (.reg (6 + 2 * i)) =
+        some (2 - i) := by
+    decide +kernel
+  obtain ⟨cb, hcb, ⟨y, hy, -⟩, -⟩ := hP.bufs e he
+  have hcb' : Kernel.argBlock Kernels.vadd.fn_0 args (2 - x.2) = some cb := by
+    rw [← hep]
+    exact hcb
+  have hbase := Kernel.Foot.Pre.base_val hP h hk hf (hM.1 k rfl) n vadd_path2_phi
+    (by decide +kernel) (hbp x.2 hi3) hcb'
+  obtain ⟨bs, hMb, -⟩ := hM.2 e he cb hcb y (Grid.start_blocks h hy)
+  have hs0 : m.SameShape (· = cb) (Valuation.entry (c k) n M f).mem := by
+    rintro b rfl
+    rw [Kernel.Foot.Pre.start_shape hP he hcb h b rfl, Grid.start_blocks h hy]
+    show _ = (M.blocks b).map Block.shape
+    rw [hMb]
+    rfl
+  have hMs := Kernel.lastWith_sameShape (V := Valuation.entry (c k) n M f) hs0 false 4 vaddS4
+    [vaddB21] (by decide +kernel) (by decide +kernel)
+  obtain ⟨dst, fl, pv, ix, md, hst⟩ : ∃ dst fl pv ix md, Kernels.vadd.fn_0.stmtAt 21 x.1 =
+      some ⟨dst, .gep fl (.fp .float) (.mk (.ptr 0) pv) [ix], md⟩ := by
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+    rcases hx with rfl | rfl | rfl <;> exact ⟨_, _, _, _, _, rfl⟩
+  have hx' : e.extent = .mul (.word 3) (.const 4) ∧ e.space = 0 := by
+    have he' := he
+    rw [vaddF_eq.1] at he'
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at he'
+    rcases he' with rfl | rfl | rfl <;> exact ⟨rfl, rfl⟩
+  have hst' : Kernels.vadd.fn_0.stmtAt 21 x.1 =
+      some ⟨dst, .gep fl (.fp .float) (.mk (.ptr e.space) pv) [ix], md⟩ := by
+    rw [hx'.2]
+    exact hst
+  have hsz : Kernels.vadd.prog.layout.size (.fp .float) = 4 := by decide +kernel
+  have hg := Kernel.Foot.Pre.gep_node (P := Kernels.vadd.prog) (src := .fp .float) (q := 3) hP
+    he (by rw [hsz]; exact hx'.1) (by rw [hsz]; decide) (.inl hx'.2)
+    (by rw [hx'.2]; decide +kernel) hlt (by omega) (by rw [k2]; exact hfn)
+    (by rw [k1]; exact hPr) hst' hi hcb hbase hMs
+  rw [hsz] at hg
+  have hord : Kernel.ordered vaddB21.2.2 = true := by decide +kernel
+  have hv := Kernel.vals_ordered
+    (V := ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).1)
+    (S := ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).2.2) hord hnd
+  rw [hg] at hv
+  exact ⟨cb, hcb', hnd, hv⟩
+
+-- The 413cd32d form of `vadd_load_at`, deleted when `Kernel.Foot.ElemAt.load_at` took block
+-- 21's loads, from `Kernel.Foot.Pre.load_data` at the element size 4 and `F.Pre`'s field `data`.
+example {args : List Val} {m : Mem} {V : Valuation}
+    (hP : vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout args m)
+    {e : Kernel.FootBuf} (he : e ∈ vaddF.bufs) (hr : e.reads = true) {cb : Nat}
+    (hcb : Kernel.argBlock Kernels.vadd.fn_0 args e.param = some cb)
+    (hPr : V.ctx.prog = Kernels.vadd.prog) (hfn : V.fn = Kernels.vadd.fn_0)
+    (hM : V.mem.blocks cb = m.blocks cb) {vs : List (Except Fault Val)} {pc : Nat} {p : SVal}
+    {dst : Option Nat} {vol : Bool} {pv : Value} {md : List (String × Nat)}
+    (hst : Kernels.vadd.fn_0.stmtAt 21 pc =
+      some ⟨dst, .load vol (.fp .float) (.mk (.ptr 0) pv) (some 4), md⟩)
+    {k : Nat} (hk : k < Kernel.wordArg args 3)
+    (hp : p.eval V vs = .ok (.ptr ⟨cb, ((k * 4 : Nat) : Int)⟩)) :
+    ∃ b : BitVec 32, (SNode.load 21 pc p).eval V vs = .ok (.bits 32 b) := by
+  have hx : e.extent = .mul (.word 3) (.const 4) ∧ e.space = 0 ∧ e.align = 4 := by
+    have he' := he
+    rw [vaddF_eq.1] at he'
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at he'
+    rcases he' with rfl | rfl | rfl <;> exact ⟨rfl, rfl, rfl⟩
+  have hal : Kernels.vadd.prog.layout.alignOf (some 4) (.fp .float) = 4 := by decide +kernel
+  obtain ⟨c₃, hc₃, blk, hb, hdat⟩ := hP.data e he hr
+  rw [hcb] at hc₃
+  cases hc₃
+  rw [hx.1] at hdat
+  obtain ⟨v, hl, hd⟩ := Kernel.Foot.Pre.load_data (t := .fp .float) (q := 3) (A := 4) hP he hx.1
+    (by decide) (by decide +kernel) (by decide) (.inl hx.2.1) (by rw [hx.2.2]) (Nat.dvd_refl 4)
+    hk hcb (fun x hx' => ⟨x.bytes, by rw [hM, hx']⟩) ⟨blk, by rw [hM]; exact hb, hdat⟩ V.ctx.who
+  rw [hx.2.1] at hl
+  obtain ⟨b, rfl⟩ := Kernel.load_fp_bits hl hd
+  exact ⟨b, SNode.eval_load_at hfn hPr hst hp (by rw [hal]; exact hl) (by simp [Val.defined])⟩
+
+-- The 413cd32d form of `Kernel.Foot.Pre.load_at` (MojoProof/Kernels/FootVals.lean), deleted when
+-- `Kernel.Foot.ElemAt.load_at` took its place, from `Kernel.Foot.Pre.load_data` at the element
+-- size `l.size t` and `F.Pre`'s field `data`.
+example {F : Kernel.Foot} {fn : Func} {l : Layout} {args : List Val}
+    {m : Mem} (h : F.Pre fn l args m) {e : Kernel.FootBuf} (he : e ∈ F.bufs)
+    (hr : e.reads = true) {q : Nat} {t : Ty} (hx : e.extent = .mul (.word q) (.const (l.size t)))
+    (ht : Kernel.dataTy t = true) (hs : 0 < l.size t) (hsp : e.space = 0 ∨ e.space = 1)
+    {A : Nat} (hA : A ∣ e.align) (hAs : A ∣ l.size t) {n : Nat}
+    (hn : n < Kernel.wordArg args q) {c : Nat} (hc : Kernel.argBlock fn args e.param = some c)
+    {M : Mem} (hM : M.blocks c = m.blocks c) (w : Who) :
+    ∃ v, M.load l w e.space t ⟨c, ((n * l.size t : Nat) : Int)⟩ (some A) = .ok v ∧
+      v.defined = true := by
+  obtain ⟨c₃, hc₃, blk, hb, hdat⟩ := h.data e he hr
+  rw [hc] at hc₃
+  cases hc₃
+  rw [hx] at hdat
+  exact Kernel.Foot.Pre.load_data h he hx ht (l.stored_le_size t) hs hsp hA hAs hn hc
+    (fun x hx' => ⟨x.bytes, by rw [hM, hx']⟩) ⟨blk, by rw [hM]; exact hb, hdat⟩ w
 
 -- The 6e041630 form, on the start's memory and at the caller's buffers' blocks.
 example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
@@ -177,11 +440,10 @@ theorem vadd_store_out {args : List Val} {m : Mem}
     rw [vaddF_eq.1] at he'
     simp only [List.mem_cons, List.not_mem_nil, or_false] at he'
     rcases he' with rfl | rfl | rfl <;> exact ⟨rfl, rfl, rfl⟩
-  have hsz : Kernels.vadd.prog.layout.size (.fp .float) = 4 := by decide +kernel
-  have hs := Kernel.Foot.Pre.store_at (t := .fp .float) (q := 3) (A := 4) hP he hw
-    (by rw [hsz]; exact hx.1) (by rw [hsz]; decide) (.inl hx.2.1) (by rw [hx.2.2]) (by rw [hsz])
+  have hs := Kernel.Foot.Pre.store_at (t := .fp .float) (q := 3) (A := 4) hP he hw hx.1
+    (by decide +kernel) (by decide) (.inl hx.2.1) (by rw [hx.2.2]) (Nat.dvd_refl 4)
     hi (by rw [hep]; exact hcb) hM who (v := .bits 32 r) (by simp only [Layout.encode]; simp; rfl)
-  rw [hsz, hx.2.1] at hs
+  rw [hx.2.1] at hs
   exact hs
 
 /-- **A load of vector_addition's output buffer on data bytes**: at every arguments and memory
@@ -190,7 +452,7 @@ theorem vadd_store_out {args : List Val} {m : Mem}
 after stores of defined floats into it), element `i < Kernel.wordArg args 3` and thread `who`,
 the load of a `float` by `who` through the generic space at byte `4 i` of `cb` with alignment 4
 gives a defined value: `Kernel.Foot.Pre.load_data` at the output buffer of `vaddF`, which is
-written and not read, so `Kernel.Foot.Pre.load_at` does not apply to it. A test of the lemma at
+written and not read, so `Kernel.Foot.ElemAt.load_at` does not apply to it. A test of the lemma at
 one footprint, every launch. -/
 theorem vadd_load_out {args : List Val} {m : Mem}
     (hP : vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout args m) {cb : Nat}
@@ -207,11 +469,10 @@ theorem vadd_load_out {args : List Val} {m : Mem}
     rw [vaddF_eq.1] at he'
     simp only [List.mem_cons, List.not_mem_nil, or_false] at he'
     rcases he' with rfl | rfl | rfl <;> exact ⟨rfl, rfl, rfl⟩
-  have hsz : Kernels.vadd.prog.layout.size (.fp .float) = 4 := by decide +kernel
-  have hl := Kernel.Foot.Pre.load_data (t := .fp .float) (q := 3) (A := 4) hP he
-    (by rw [hsz]; exact hx.1) (by decide) (by rw [hsz]; decide) (.inl hx.2.1) (by rw [hx.2.2])
-    (by rw [hsz]) hi (by rw [hep]; exact hcb) hM (by rw [hsz]; exact hD) who
-  rw [hsz, hx.2.1] at hl
+  have hl := Kernel.Foot.Pre.load_data (t := .fp .float) (q := 3) (A := 4) hP he hx.1
+    (by decide) (by decide +kernel) (by decide) (.inl hx.2.1) (by rw [hx.2.2]) (Nat.dvd_refl 4)
+    hi (by rw [hep]; exact hcb) hM hD who
+  rw [hx.2.1] at hl
   exact hl
 
 /-- **A load of vector_addition's output buffer after a store into it**: at every arguments and
@@ -545,50 +806,6 @@ example (ch : Nat → Nat) (oracle : Nat → Nat → Nat) :
 example : Kernel.Safe Kernels.vadd.prog Kernels.vadd.fn_0 L23 (vaddArgs 5) mem5 (fun _ _ => True)
     (fun m => some m.blocks) :=
   vadd_safe_tree vaddF_pre23.2.1 vaddF_pre23.2.2
-
--- `vadd_shape21`'s 03c090ba form over the deleted `VaddMem args g k M`, its body inlined, from
--- `vadd_shape21` at `Kernel.Foot.Keeps` at `(· = k)`.
-example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
-    {ω : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
-    (hP : vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout args m)
-    (h : Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L args m ch ω = .ok (g, c))
-    (k : Nat) (f : Frame) {M : Mem}
-    (hM : (∀ b x, g.mem.blocks b = some x → x.owner = .thread k → M.blocks b = some x) ∧
-      ∀ e ∈ vaddF.bufs, ∀ cb, Kernel.argBlock Kernels.vadd.fn_0 args e.param = some cb →
-        ∀ x, g.mem.blocks cb = some x → ∃ bs, M.blocks cb = some { x with bytes := bs } ∧
-          (e.writes = false → bs = x.bytes))
-    (n : Nat) :
-    ∀ e ∈ vaddF.bufs, ∃ cb, Kernel.argBlock Kernels.vadd.fn_0 args e.param = some cb ∧
-      m.SameShape (· = cb)
-        ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).1.mem := by
-  have hK : Kernel.Foot.Keeps vaddF Kernels.vadd.fn_0 args g.mem (· = k) M :=
-    ⟨fun j (hj : j = k) => by subst hj; exact hM.1, hM.2⟩
-  exact vadd_shape21 hP h k f hK n
-
--- `vadd_gep21`'s 03c090ba form over the deleted `VaddMem args g k M`, its body inlined, from
--- `vadd_gep21` at `Kernel.Foot.Keeps` at `(· = k)`.
-example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
-    {ω : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx} (hL : vaddF.launch L = true)
-    (hP : vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout args m)
-    (h : Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L args m ch ω = .ok (g, c))
-    {k : Nat} (hk : k < g.threads.size) {f : Frame} (hf : (Grid.thread g k).frames = [f])
-    {M : Mem}
-    (hM : (∀ b x, g.mem.blocks b = some x → x.owner = .thread k → M.blocks b = some x) ∧
-      ∀ e ∈ vaddF.bufs, ∀ cb, Kernel.argBlock Kernels.vadd.fn_0 args e.param = some cb →
-        ∀ x, g.mem.blocks cb = some x → ∃ bs, M.blocks cb = some { x with bytes := bs } ∧
-          (e.writes = false → bs = x.bytes))
-    (n : Nat)
-    (hd : vaddS4.exit.dest (Valuation.entry (c k) n M f)
-      (vals (Valuation.entry (c k) n M f) vaddS4.nodes) = some 21) :
-    ∀ x ∈ [(7, 0), (4, 1), (2, 2)], ∃ cb,
-      Kernel.argBlock Kernels.vadd.fn_0 args (2 - x.2) = some cb ∧
-      vaddB21.2.2.nodes[x.1]? = some (.gep 21 x.1 (.reg (6 + 2 * x.2)) (.node 1)) ∧
-      (vals ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).1
-        ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).2.2.nodes)[x.1]? =
-        some (.ok (.ptr ⟨cb, ((k * 4 : Nat) : Int)⟩)) := by
-  have hK : Kernel.Foot.Keeps vaddF Kernels.vadd.fn_0 args g.mem (· = k) M :=
-    ⟨fun j (hj : j = k) => by subst hj; exact hM.1, hM.2⟩
-  exact vadd_gep21 hL hP h hk hf hK n hd
 
 -- `vadd_loads21`'s 03c090ba form over the deleted `VaddMem args g k M`, its body inlined, from
 -- `vadd_loads21` at `Kernel.Foot.Keeps` at `(· = k)`.

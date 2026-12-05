@@ -949,7 +949,7 @@ def Kernel.accOf (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary)
   guard ((sp = 0 ∨ sp = 1) ∧ (P.layout.ptr sp).1 = 64)
   let (ctx₁, nd) ← Kernel.nodeOf fuel ctx p
   let .gep glbl gpc base idx := nd | none
-  let some ⟨_, .gep _ src (.mk (.ptr gsp) _) _, _⟩ := fn.stmtAt glbl gpc | none
+  let some ⟨_, .gep _ src (.mk (.ptr gsp) _) [_], _⟩ := fn.stmtAt glbl gpc | none
   guard (gsp = sp)
   let size := P.layout.stored t
   guard (0 < size)
@@ -1369,11 +1369,11 @@ def Kernel.total (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ctx : L
 
 /-- **Whether an obligation of a block is one the footprint reads as holding**, for the
 parameters `sc` of the footprint's scalars, of the block heading `ctx` with effects `effs`: an
-operand's evaluation (`Cond.ok x`) when `x` is an integer constant, `null`, a defined word
-(`Kernel.wordW`, at depth 8) or a node that evaluates without a fault (`Kernel.total`); a
-branch's condition (`Cond.bool x`) that `Kernel.condDef` reads as defined; and the run of the
-block's effects (`Cond.mem es`, `es` the block's effects, whose accesses `Kernel.pathAccs`
-reads). -/
+operand's evaluation to some value (`Cond.ok x`, which `undef` and `poison` meet) when `x` is an
+integer constant, `null`, a word `Kernel.wordW` reads (at depth 8) or a node that evaluates
+without a fault (`Kernel.total`); a branch's condition (`Cond.bool x`, a word) that
+`Kernel.condDef` reads as an `i1` word; and the run of the block's effects succeeding
+(`Cond.mem es`, `es` the block's effects, whose accesses `Kernel.pathAccs` reads). -/
 def Kernel.oblOk (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ctx : List Summary)
     (effs : List SEff) : Cond → Bool
   | .ok x => (x matches .int _ _) || (x matches .null) ||
@@ -1564,7 +1564,8 @@ kernel `fn`, list of paths and footprint `F` that `Kernel.footOf P fn paths` giv
 of the list passes `Kernel.pathObls` (each block's nodes read only nodes before them, through
 every operand their evaluation reads, and each obligation of each block, its summary's own
 (`Summary.obls`) and its entry's conditions in the path, is an operand that evaluates without
-a fault, a defined condition or the run of the block's effects: `Kernel.oblOk`) and
+a fault (to some value, `undef` and `poison` among them), a condition `Kernel.condDef` reads as
+an `i1` word or the run of the block's effects: `Kernel.oblOk`) and
 `Kernel.pathStores` (each store's value is defined: `Kernel.defV`) at its fuel and the
 parameters of `F`'s scalars. -/
 theorem Kernel.footOf_obls {P : Program} {fn : Func}
@@ -1632,8 +1633,10 @@ paths, footprint `F` that `Kernel.footOf P fn paths` gives, launch `L` of its la
 choice `ch` and oracle, `Grid.start` returns a grid and contexts (`.ok`) if `fn` passes its check
 against the module (`Func.check`), every global of the module is in address space 3 and either
 has no initializer and is not `constant` or is initialized with `undef`, `fn` is the module's
-`ptx_kernel` definition of its name (`Program.entry`) and every block of the shared memory has
-an address (`sharedFits`), the last two by `rfl` at a concrete module. It is
+`ptx_kernel` definition of its name (`Program.entry`, `hfn`) and each block of the shared memory
+is individually placeable (`sharedFits`, `hsh`: the dynamic block and each `undef` global's
+block, each tested on its own, not together, and no device capacity; the launch test does not
+read `L.dynShared`), the last two by `rfl` at a concrete module and launch. It is
 `Sym.Grid.start_ok_at` at the memories that keep `m`'s blocks (`Mem.KeepsBlocks`), its launch
 check from `F.launch L` (`Kernel.footOf_launch`) and its argument premises from the fields of
 `Kernel.Foot.Pre`. -/

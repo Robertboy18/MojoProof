@@ -35,11 +35,11 @@ The LLVM IR the 127 corpus files use: every opcode the importer reads that some 
 - [inst-lshr](cards/inst-lshr.md): The `lshr` instruction
 - [inst-mul](cards/inst-mul.md): The `mul` instruction (tested against the GPU, used by a proved kernel)
 - [inst-or](cards/inst-or.md): The `or` instruction
-- [inst-phi](cards/inst-phi.md): The `phi` instruction (tested against the GPU)
+- [inst-phi](cards/inst-phi.md): The `phi` instruction (tested against the GPU, used by a proved kernel)
 - [inst-ptrtoint](cards/inst-ptrtoint.md): The `ptrtoint` instruction
 - [term-ret](cards/term-ret.md): The `ret` terminator (tested against the GPU, used by a proved kernel)
 - [inst-sdiv](cards/inst-sdiv.md): The `sdiv` instruction
-- [inst-select](cards/inst-select.md): The `select` instruction (tested against the GPU)
+- [inst-select](cards/inst-select.md): The `select` instruction (tested against the GPU, used by a proved kernel)
 - [inst-sext](cards/inst-sext.md): The `sext` instruction (tested against the GPU, used by a proved kernel)
 - [inst-shl](cards/inst-shl.md): The `shl` instruction
 - [inst-shufflevector](cards/inst-shufflevector.md): The `shufflevector` instruction
@@ -58,7 +58,7 @@ The LLVM IR the 127 corpus files use: every opcode the importer reads that some 
 - [intrinsic-laneid](cards/intrinsic-laneid.md): The intrinsic family `Intrinsic.laneid`
 - [intrinsic-barrier](cards/intrinsic-barrier.md): The intrinsic family `Intrinsic.barrier`
 - [intrinsic-shfl](cards/intrinsic-shfl.md): The intrinsic family `Intrinsic.shfl`
-- [intrinsic-minmax](cards/intrinsic-minmax.md): The intrinsic family `Intrinsic.minmax` (tested against the GPU)
+- [intrinsic-minmax](cards/intrinsic-minmax.md): The intrinsic family `Intrinsic.minmax` (tested against the GPU, used by a proved kernel)
 - [intrinsic-fminmax](cards/intrinsic-fminmax.md): The intrinsic family `Intrinsic.fminmax`
 - [intrinsic-rsqrtapprox](cards/intrinsic-rsqrtapprox.md): The intrinsic family `Intrinsic.rsqrtApprox`
 - [intrinsic-lifetime](cards/intrinsic-lifetime.md): The intrinsic family `Intrinsic.lifetime`
@@ -94,12 +94,11 @@ The corpus (tests/corpus/MANIFEST.tsv) and the importer's tables; the reading of
 
 ## Coverage in MojoProof
 
-56 of the 58 opcode and family cards are L1: the importer reads the construct, `MojoProof.Sem.exec`, `MojoProof.Sem.step` or `MojoProof.Sem.intrinsic` gives it a meaning, and the grid evaluator runs a kernel of it to the end (MojoProofTest/Modelled.lean); the card repeats the block checker's rules and refusals for its constructors. The `intrinsic-ldmatrix` and `intrinsic-mma` cards are L0, parsed but not modelled: the semantics stops a run at the construct. The accepted inline asm cards `asm-cp-async-cg-shared-global-3` and `asm-cp-async-cg-shared-global-4` are L0: the importer accepts the call, and `MojoProof.Sem.exec` stops a run at it. The refused constructs are L0. 20 of the L1 cards are L2: a record of a GPU run that agrees with the evaluator ran a corpus kernel whose IR uses the construct (tests/gpu/naive/record.txt, tests/gpu/vadd/record.txt, tests/gpu/vmul/record.txt, tests/gpu/vsub/record.txt; a conformance test, not a proof). 17 of the L2 cards are L3: a kernel card with L2 evidence, each L2 theorem of which has a witness whose run passes the address check (witnesses.tsv, check `apart`), a proved kernel, has a `Kernel.Sound` theorem about a program whose IR uses the construct. The proved kernels, their L2 theorems and the corpus files of the programs those are about (the program of the elaborated conclusion and the corpus file of the imported program it unfolds to, programs.tsv, which scripts/L3Programs.lean writes; the other files a kernel card cites do not count): vadd: `MojoProof.Kernels.vadd.correct` (tests/corpus/vadd/vadd_vector_addition_vector_addition6A6A_793e5fe36a195e73.nvptx.ll); vmul: `MojoProof.Kernels.vmul.correct` (tests/corpus/vmul/vector_multiply_vector_multiply_vector_multiply6A6A_227fc544da3deaff.nvptx.ll); vsub: `MojoProof.Kernels.vsub.correct` (tests/corpus/vsub/vector_subtraction_vector_subtraction_vector_subtr6A6A_a0b4d9d2b6e652e1.nvptx.ll). L3 here means used by a proved kernel, not that the construct has a theorem of its own: a kernel's theorem covers the forms of the construct in the IR of its program, at the launches and on the memories its premises admit, and no other form.
+56 of the 58 opcode and family cards are L1: the importer reads the construct, `MojoProof.Sem.exec`, `MojoProof.Sem.step` or `MojoProof.Sem.intrinsic` gives it a meaning, and the grid evaluator runs a kernel of it to the end (MojoProofTest/Modelled.lean); the card repeats the block checker's rules and refusals for its constructors. The `intrinsic-ldmatrix` and `intrinsic-mma` cards are L0, parsed but not modelled: the semantics stops a run at the construct. The accepted inline asm cards `asm-cp-async-cg-shared-global-3` and `asm-cp-async-cg-shared-global-4` are L0: the importer accepts the call, and `MojoProof.Sem.exec` stops a run at it. The refused constructs are L0. 20 of the L1 cards are L2: a record of a GPU run that agrees with the evaluator ran a corpus kernel whose IR uses the construct (tests/gpu/naive/record.txt, tests/gpu/vadd/record.txt, tests/gpu/vmul/record.txt, tests/gpu/vsub/record.txt; a conformance test, not a proof). 20 of the L2 cards are L3: a kernel card with L2 evidence, each L2 theorem of which has a witness whose run passes the address check (witnesses.tsv, check `apart`), a proved kernel, has a `Kernel.Sound` theorem about a program whose IR uses the construct. The proved kernels, their L2 theorems and the corpus files of the programs those are about (the program of the elaborated conclusion and the corpus file of the imported program it unfolds to, programs.tsv, which scripts/L3Programs.lean writes; the other files a kernel card cites do not count): naive-matmul: `MojoProofTest.NaiveKernel.correct` (tests/corpus/mgemm/g_matmul_kernel_naive_float32_float32_float32_True_16_16826c8c.nvptx.ll); vadd: `MojoProof.Kernels.vadd.correct` (tests/corpus/vadd/vadd_vector_addition_vector_addition6A6A_793e5fe36a195e73.nvptx.ll); vmul: `MojoProof.Kernels.vmul.correct` (tests/corpus/vmul/vector_multiply_vector_multiply_vector_multiply6A6A_227fc544da3deaff.nvptx.ll); vsub: `MojoProof.Kernels.vsub.correct` (tests/corpus/vsub/vector_subtraction_vector_subtraction_vector_subtr6A6A_a0b4d9d2b6e652e1.nvptx.ll). L3 here means used by a proved kernel, not that the construct has a theorem of its own: a kernel's theorem covers the forms of the construct in the IR of its program, at the launches and on the memories its premises admit, and no other form.
 
 ## Next steps
 
 - A recorded GPU run of a kernel that uses the construct, for L2 of the L1 cards that are not L2.
-- A proved kernel (a kernel card with L2 evidence) with a theorem about a program whose IR uses the construct, for L3 of the L2 cards that are not L3.
 - A semantics of the constructs parsed but not modelled (`intrinsic-ldmatrix`, `intrinsic-mma`), for L1.
 - A model of the refused inline asm (`cvt` to and from e4m3), so the refused files import, and a semantics of the accepted `cp.async.cg` copies, for L1 of their cards.
 - The block checker's refusals listed in each card, which bound what a proved kernel can use today.

@@ -1464,7 +1464,7 @@ date	card	level	done
 2026-12-05	kernels/layernorm	L0	0
 2026-12-05	kernels/layout-mma	L0	0
 2026-12-05	kernels/multistage-gemm	L0	0
-2026-12-05	kernels/naive-matmul	L1	0
+2026-12-05	kernels/naive-matmul	L2	0
 2026-12-05	kernels/reduction	L0	0
 2026-12-05	kernels/rms-norm	L0	0
 2026-12-05	kernels/softmax	L0	0
@@ -1514,10 +1514,10 @@ date	card	level	done
 2026-12-05	llvm-ir/inst-lshr	L1	0
 2026-12-05	llvm-ir/inst-mul	L3	1
 2026-12-05	llvm-ir/inst-or	L1	0
-2026-12-05	llvm-ir/inst-phi	L2	0
+2026-12-05	llvm-ir/inst-phi	L3	1
 2026-12-05	llvm-ir/inst-ptrtoint	L1	0
 2026-12-05	llvm-ir/inst-sdiv	L1	0
-2026-12-05	llvm-ir/inst-select	L2	0
+2026-12-05	llvm-ir/inst-select	L3	1
 2026-12-05	llvm-ir/inst-sext	L3	1
 2026-12-05	llvm-ir/inst-shl	L1	0
 2026-12-05	llvm-ir/inst-shufflevector	L1	0
@@ -1539,7 +1539,7 @@ date	card	level	done
 2026-12-05	llvm-ir/intrinsic-laneid	L1	0
 2026-12-05	llvm-ir/intrinsic-ldmatrix	L0	0
 2026-12-05	llvm-ir/intrinsic-lifetime	L1	0
-2026-12-05	llvm-ir/intrinsic-minmax	L2	0
+2026-12-05	llvm-ir/intrinsic-minmax	L3	1
 2026-12-05	llvm-ir/intrinsic-mma	L0	0
 2026-12-05	llvm-ir/intrinsic-reduceand	L1	0
 2026-12-05	llvm-ir/intrinsic-rsqrtapprox	L1	0

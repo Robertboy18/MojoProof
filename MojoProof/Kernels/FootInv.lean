@@ -425,8 +425,8 @@ type stores that length. An `alloca`'s or a lifetime marker's effect never meets
 statement is not the effect's kind or the pointer has no address, it holds and says nothing: such
 an effect faults in `SEff.apply` and logs no access. The places of the accesses
 `Kernel.Foot.Accs` allows. A store at `Kernel.Foot.Pre.store_at`'s pointer
-`⟨c, n * size t⟩` of `e`'s block `c` is at its place where `n` is `ix e t` and `wd e` is `t`'s
-size and stored size; a load at `Kernel.Foot.Pre.load_at`'s pointer of a buffer `F` does not
+`⟨c, n * z⟩` of `e`'s block `c` is at its place where `n` is `ix e t` and `wd e` is `z`,
+`t`'s stored size; a load at `Kernel.Foot.Pre.load_data`'s pointer of a buffer `F` does not
 write is at its place where no written buffer names its block (`Kernel.Foot.Pre`'s field `apart`).
 It is a condition on each effect at its own label, statement and pointer operand, so two loads
 with the same footprint fields are two conditions, not one occurrence standing for both. It says

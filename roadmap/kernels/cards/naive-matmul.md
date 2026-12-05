@@ -9,8 +9,8 @@ corpus: tests/corpus/mgemm/g_matmul_kernel_naive_*, tests/corpus/mgemm_nocontrac
 tests: MojoProofTest.Matmul, MojoProofTest.SymNaive, MojoProofTest.SymContract, MojoProofTest.SymPhi, MojoProofTest.NaiveThread, MojoProofTest.NaiveStart, MojoProofTest.NaiveKernel, MojoProofTest.NaiveOff, MojoProofTest.ContractOff, MojoProofTest.Gpu, MojoProofTest.Family, MojoProofTest.NaiveFamRun
 upstream:
 depends: launch, contract, binary-op-rounding
-level: L1
-evidence: L1: tests/gpu/naive/record.txt
+level: L2
+evidence: L1: tests/gpu/naive/record.txt; L2: MojoProofTest.NaiveKernel.correct
 ---
 
 # The naive matmul
@@ -86,8 +86,9 @@ address choice and oracle that start has a complete run whose blocks meet `Elem.
 those of a run that exists (`MojoProofTest.NaiveStart.cells12`). That start's memory gives
 the blocks of `A` and `B` bytes in common, so no run of it passes the address check
 (`MojoProof.Sem.Kernel.Apart`), and `obs12` and `obsOff12` have check `-` in
-roadmap/llvm-ir/witnesses.tsv: the theorems below are about the model, and the card has no L2,
-L3 or L4 credit until a witness of `correct` observes a run whose blocks pass the check.
+roadmap/llvm-ir/witnesses.tsv. The witness of `correct` with the check is
+`MojoProofTest.NaiveWalkSep.naive_sep` (check `apart`): one block of 2 × 3 threads, `K = 4`, a
+memory whose blocks are apart, the separating address choice and oracle 0; it gives the card L2.
 `MojoProofTest.NaiveKernel.read_cover` reads every cell of `C` off when the
 window covers `m × n` (`m ≤ grid.x * block.x`, `n ≤ grid.y * block.y`); a cell outside the window
 keeps the caller's bytes: `MojoProofTest.NaiveKernel.keep11`, a launch of one thread with
@@ -166,13 +167,12 @@ that the evaluator's runs of the two imports agree.
 build. For the build with contraction, the L3 equality is proved only at a thread whose oracle
 fuses no round; at a fused round only L4's bound holds. The start of a launch of `At`'s sizes
 evaluates in the kernel with its check of the caller's memory in place
-(`MojoProofTest.NaiveStart.start12`); `correct` is applied at that start for `K = 768` only
-(`MojoProofTest.NaiveKernel.sound12`), and at no other launch or memory.
+(`MojoProofTest.NaiveStart.start12`); `correct`, for every valid launch of `z` side 1 and memory of
+`Mat.Pre`, is applied there at `K = 768` (`MojoProofTest.NaiveKernel.sound12`) and, with the address
+check, at one 2 × 3 block and `K = 4` (`naive_sep`); no theorem says every such memory passes the check.
 
-**Open.** A witness of `MojoProofTest.NaiveKernel.correct` and `MojoProofTest.NaiveOff.correct` with
-the address check, for L2 to L4: a memory whose blocks are apart, and the run's blocks for a
-`decide` of `MojoProof.Sem.Kernel.apartBelow` (the kernel loops, so
-`MojoProof.Sem.Kernel.apart_of_obs` does not apply). The other specializations; generating or
+**Open.** A witness of `MojoProofTest.NaiveOff.correct` with the address check, as `naive_sep`
+is of `MojoProofTest.NaiveKernel.correct`. The other specializations; generating or
 discharging the invariant's three facts (at the loop head, at each round and at the exit), which are
 proved by hand. The `mat … inv` clause generates the run of an in-bounds thread from them
 (`MojoProofTest.NaiveSound.naive.runInv`), with the facts `MojoProof.Sym.Mat.Head` and the registers

@@ -541,8 +541,7 @@ card for its title, its level and what its next level needs, and click it to ope
 <figcaption><span class="fig">Figure 2.</span> Done (green) and not done (red) cards at the end of each day
 (UTC), from the history of <code>roadmap/status.yaml</code>; the number is the done count. The drop on Nov 28
 came from a stricter address check: the naive matmul's witness had two buffers sharing bytes, so its card and
-three construct cards lost their levels. A witness that passes the check has existed since Nov 29, but the card
-doesn't cite it yet, so it still shows L1.</figcaption>
+three construct cards lost their levels.</figcaption>
 </figure>
 <p>Want to help? Pick a red card whose dependencies are green, and <a href="../guide/index.html">How to
 contribute</a> says the rest. <a href="format.html">How the roadmap works</a> explains the cards and the

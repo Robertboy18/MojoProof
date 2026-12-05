@@ -9,8 +9,8 @@ import MojoProof.Sym.PathTree
 Instances of `Kernel.footOf`, `Kernel.Foot` and `Kernel.Foot.Pre` (MojoProof/Kernels/Foot.lean), and
 of the operands' values along a path (MojoProof/Kernels/FootEval.lean), at
 `vector_addition` (`Kernels.vadd`, MojoProof/Kernels/Vadd.lean). Its footprint `vaddF`
-(`vaddF_of`, `vaddF_eq`), the blocks `vaddS4`, `vaddD4` and `vaddB21`, `vadd_path2_phi`,
-`vadd_index21_eval` and `vadd_copy_round` are in MojoProof/Kernels/VaddFoot.lean; here:
+(`vaddF_of`, `vaddF_eq`), the blocks `vaddS4`, `vaddD4` and `vaddB21`, `vadd_path2_phi` and
+`vadd_copy_round` are in MojoProof/Kernels/VaddFoot.lean; here:
 
 * `launch_wide` and `launch_long`: a block of `2 ^ 31 + 1` threads in `x`, and a grid of
   `2 ^ 32 + 1` blocks in `x`, are one-dimensional and pass the kernel's launch check, and
@@ -720,6 +720,28 @@ example : ((SVal.reg 19).eval ((vaddV 4).lastWith false 4 vaddS4 [vaddB21]).1
     some (.bits 64 (BitVec.ofNat 64 4)) := by
   rw [vadd_index_reg]
   rfl
+
+/-- **vector_addition's index is the thread's number**: `Kernel.indexKey_eval` at the first two
+blocks of its first path. Node 1 of block 21, the index of its loads and its store, the sign
+extension to i64 of the truncation to i32 of register 19, is read by `Kernel.indexKey` with
+truncation width 32; so at every launch of `vaddF`'s launch test, thread number `n` below its
+thread count and below `2 ^ 31`, and valuation `V` of the program, the kernel and thread `n`'s
+environment, its value at block 21's entry valuation, when it has one, is the i64 word of `n`.
+-/
+theorem vadd_index21_eval {L : Launch} {n : Nat} (hL : vaddF.launch L = true)
+    (hn : n < volume L.grid * volume L.block) (h31 : n < 2 ^ 31) {V : Valuation}
+    (hP : V.ctx.prog = Kernels.vadd.prog) (hF : V.fn = Kernels.vadd.fn_0)
+    (hE : V.ctx.env = L.env n) {w : Val}
+    (hw : (SVal.node 1).eval (V.lastWith false 4 vaddS4 [vaddB21]).1
+        (vals (V.lastWith false 4 vaddS4 [vaddB21]).1
+          (V.lastWith false 4 vaddS4 [vaddB21]).2.2.nodes) = .ok w) :
+    w = .bits 64 (BitVec.ofNat 64 n) := by
+  have hk : (Kernel.indexKey Kernels.vadd.prog Kernels.vadd.fn_0 2
+      (((4, vaddD4, vaddS4) :: [vaddB21]).map (·.2.2)).reverse (.node 1)).map (·.2) =
+        some (some 32) := by decide +kernel
+  obtain ⟨⟨k, tw⟩, hkey, htw⟩ := Option.map_eq_some_iff.1 hk
+  exact Kernel.indexKey_eval (fuel := 2) (ds := vaddD4) vaddF_of hL hn vadd_path2_phi hkey
+    (fun t ht => by cases htw; cases ht; exact h31) hP hF hE hw
 
 -- `vadd_index21_eval`'s value premise has an instance: at thread 4 of `L23` (`vaddV 4`), node 1
 -- of block 21 has a value at its entry valuation, the word 4. By evaluation.

@@ -14,9 +14,12 @@ imports it.
   among its conditions.
 * `Sym.WalkWith.run_last`: on a walk of such a path, the last block's effects run.
 * `Sym.Kernel.Foot.step_of_foot`: the step, at every footprint `footOf` gives, from the guards
-  of its paths (`PathGuard`), the one premise left to its caller.
+  of its paths (`PathGuard`: the recorded conditions hold in the blocks a run reaches), the one
+  premise left to its caller.
 * `Sym.Kernel.safe_of_foot`: `Kernel.Safe` at every launch of the footprint's launch test and
-  every arguments and memory of `Kernel.Foot.Pre`, from the guards.
+  every arguments and memory of `Kernel.Foot.Pre`, from the guards and the module's premises
+  (the kernel's check, the globals' kinds, `hfn`, and `hsh`: each block of the shared memory
+  individually placeable, `sharedFits`).
 -/
 
 namespace MojoProof.Sym
@@ -110,7 +113,10 @@ accepts (`coversEntryWith`, contract off) without `alloca`'s (`noAlloca`), footp
 `Kernel.footOf P fn paths` gives, launch `L` of `F`'s launch test, arguments and memory of
 `F.Pre`, start `(g, c)` and widths `wd` that agree with `Kernel.FootBuf.width` on `F`'s buffers,
 if every thread `k` of `g` with frame `f` meets `PathGuard` along each path at its entry
-valuation on each memory that keeps `g`'s blocks for `F` at `k` (`hG`), the paths step at `F`
+valuation on each memory that keeps `g`'s blocks for `F` at `k` (`hG`: each block's recorded
+conditions hold at its entry valuation in the blocks a run reaches along the path, each
+`Cond.ok` operand evaluating to some value, `undef` and `poison` among them, each `Cond.bool`
+condition to a word, and each `Cond.mem` run of effects succeeding), the paths step at `F`
 (`Kernel.Foot.Step`, index the thread's number): the last block's effects of a walk run, since
 the entry check puts their run among the block's conditions (`WalkWith.run_last`), and they add
 `F`'s accesses (`Kernel.Foot.Accs.of_foot`). The premise left to the caller is `hG`, the guards;
@@ -135,18 +141,24 @@ theorem Kernel.Foot.step_of_foot {P : Program} {fn : Func}
 
 /-- **A kernel safe at every launch of its footprint's launch test, from its paths' guards**
 (`Kernel.Safe`), for every footprint: for every program `prog`, kernel `fn` that is its entry of
-its name and passes its check, module globals of the start's kinds (space 3, no initializer or
-`undef`), list of paths that the entry check (`coversEntryWith`, contract off) and the tree
-check (`pathTree`) accept without `alloca`'s (`noAlloca`), footprint `F` that
-`Kernel.footOf prog fn paths` gives, launch `L` of `F`'s launch test, arguments and memory of
-`F.Pre` and admission `adm`, for the observation of the blocks, if at every start each thread
-meets `PathGuard` along each path at its entry valuation on each memory that keeps the start's
-blocks for `F` at it (`hG`), at every admitted address choice and oracle the launch starts and
-its grid does not fault, race, break an `!invariant.load` promise or deadlock, terminates, and
-observes one value of the blocks for every schedule: `Kernel.Foot.safe_of_step` at the start
-`Kernel.Foot.Pre.start`, the thread's number as each buffer's index (injective) and the step
-`Kernel.Foot.step_of_foot` at width `Kernel.FootBuf.width`. The premise left to the caller is
-`hG`, the guards; the ones that carry the weight are `hF`, `hc`, `ht` and `hP`. -/
+its name (`hfn`) and passes its check (`hf`), module globals of the start's kinds (space 3, no
+initializer or `undef`; `hg`), list of paths that the entry check (`coversEntryWith`, contract
+off) and the tree check (`pathTree`) accept without `alloca`'s (`noAlloca`), footprint `F` that
+`Kernel.footOf prog fn paths` gives, launch `L` of `F`'s launch test at which each block of the
+shared memory is individually placeable (`hsh`, `sharedFits`: the dynamic block and each `undef`
+global's block, each tested on its own, not together, and no device capacity; `Grid.start`
+refuses a launch at which one is not, and the launch test does not read `L.dynShared`),
+arguments and memory of `F.Pre` and admission `adm`, for the observation of the blocks, if at
+every start each thread meets `PathGuard` along each path at its entry valuation on each memory
+that keeps the start's blocks for `F` at it (`hG`: the recorded conditions hold in the blocks a
+run reaches, as in `Kernel.Foot.step_of_foot`), at every admitted address choice and oracle the
+launch starts and its grid does not fault, race, break an `!invariant.load` promise or deadlock,
+terminates, and observes one value of the blocks for every schedule: `Kernel.Foot.safe_of_step`
+at the start `Kernel.Foot.Pre.start`, the thread's number as each buffer's index (injective) and
+the step `Kernel.Foot.step_of_foot` at width `Kernel.FootBuf.width`. `hfn` and `hsh` are
+auto-params (`rfl` at a concrete module and launch). Of the premises on the runs, `hG`, the
+guards, is left to the caller; `hf`, `hg`, `hfn` and `hsh` are tests of the module and the
+launch; the ones that carry the weight are `hF`, `hc`, `ht` and `hP`. -/
 theorem Kernel.safe_of_foot {F : Kernel.Foot} {prog : Program} {fn : Func} {L : Launch}
     {args : List Val} {m : Mem} {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop}
     {paths : List (List (Nat × List Cond × Summary))}

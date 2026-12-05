@@ -21,8 +21,8 @@ vector_multiply.
 - [vsub](cards/vsub.md): the tutorial's vector subtraction, `TorchLean.Tensor.sub`; as vadd,
   for its one kernel, from one `mojo_kernel` command.
 - [naive-matmul](cards/naive-matmul.md): matmul_kernel_naive, `TorchLean.Tensor.matmul`; 13
-  specializations and 10 built without contraction; its blocks are checked, every thread runs
-  to `ret` at one launch and, from premises, at every launch; no kernel theorem.
+  specializations and 10 built without contraction; the kernel theorem for one, at every valid
+  launch of `z` side 1.
 - [gemv](cards/gemv.md): gemv_kernel, `TorchLean.Tensor.matVecLoop`; no corpus file.
 - [reduction](cards/reduction.md): sum_kernel, `TorchLean.Tensor.sum`; one corpus file.
 - [layernorm](cards/layernorm.md): layer_norm_gpu, `TorchLean.Tensor.layerNorm`; 34

@@ -669,8 +669,8 @@ thread its statement names:
 | `Kernel.sound_of_prefixes`, `Kernel.sound_of_phases`, `Kernel.sound_of_warps` | KernelWarps.lean:587, :629, :677 | the kernel theorem from each block's phases between its barriers (`Kernel.Prefixes`, or `WarpSegsBar`), or with no barrier |
 
 The command uses none of these: it calls `summarizeAt` (MojoProof/Sym/Checker.lean:721)
-on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:303) on paths of whole blocks, and
-`Kernel.sound_of_chainsAt` (Kernel.lean:355), whose threads run in turn, one after another
+on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:304) on paths of whole blocks, and
+`Kernel.sound_of_chainsAt` (Kernel.lean:356), whose threads run in turn, one after another
 (`Seq.start_sound_inv`, MojoProof/Sym/Sched.lean:374), with no collective between them.
 
 **The kernel theorem.** It is in two parts, warps first and then blocks with barriers.
@@ -802,7 +802,7 @@ on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:303) on paths of who
    and through it `Kernel.sound_of_chainsAt`, the case with no collective, where each warp's
    `WarpSegs` at no shuffle is its lanes' runs (`RunsVia.of_runs`). The second reduction is not
    proved: Kernel.lean is not changed here. Its statement is `Kernel.sound_of_chainsAt`'s
-   (Kernel.lean:355) unchanged, and its proof plan:
+   (Kernel.lean:356) unchanged, and its proof plan:
 
    1. Kernel.lean cannot import KernelWarps.lean: KernelWarps reaches Kernel.lean through
       WarpWaits, WaitAt, WaitVia, SegTrace and OblLemmas. So `Kernel.sound_of_chainsAt` (name
@@ -810,7 +810,7 @@ on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:303) on paths of who
       imports it, and KernelCmd.lean, its one user in the library, imports that module (it is
       not in KernelWarps' imports, so there is no cycle); the tests that name it import it too.
    2. The per-thread part of the present proof (from `Grid.start_thread` to `Runs.of_chainsAt`,
-      Kernel.lean:383-403) becomes a lemma: for every thread `k < g.threads.size` and memory `m'`
+      Kernel.lean:384-404) becomes a lemma: for every thread `k < g.threads.size` and memory `m'`
       of `P k`, `∃ me, Runs (c k) (Grid.thread g k) m' me ∧ P (k + 1) me`.
    3. The statement has no premise `0 < volume L.block`, which `Kernel.sound_of_warps` takes: at
       `volume L.block = 0` the grid has no thread (`Grid.start_size`) and the present proof

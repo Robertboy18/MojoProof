@@ -261,7 +261,8 @@ range of keys, `MojoProof.Core.racyByKey`, which is `MojoProof.Core.racy` on eve
 `MojoProof.Core.racyByKey_eq`), or its broken `!invariant.load` promise. One walk of the threads
 in turn (`List.foldl`) carries the memory from each thread to the next, as `Kernel.mems` gives it
 (the first path that `Ret.check contract` accepts, `Ret.out contract`), and stops at the first
-thread none of whose paths it accepts: each thread's memory is computed once. -/
+thread none of whose paths it accepts: each thread takes its turn once, from the memory the walk
+carries. -/
 def Kernel.firstFail (contract : Bool) (prog : Program) (fn : Func) (L : Launch)
     (args : List Val) (m : Mem) (paths : List (List (Nat × List Cond × Summary)))
     (ch : Nat → Nat) (ω : Nat → Nat → Nat) : Option String :=

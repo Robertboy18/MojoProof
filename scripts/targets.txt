@@ -663,3 +663,5 @@ MojoProof.Sym.Kernel.apartWhy
 MojoProof.Sem.Kernel.Apart.not_of_fits
 MojoProof.Sem.Kernel.Apart.not_of_apart
 MojoProof.Sem.Kernel.Apart.insert
+MojoProof.Sym.Kernel.turn
+MojoProof.Sym.Kernel.turns

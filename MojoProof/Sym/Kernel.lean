@@ -64,9 +64,11 @@ address choice and oracle.
   `Kernel.sound_entry` is its `false` case with `I` not depending on `m₀`.
 * `Ret.check`, `Ret.out`, `Ret.of_check`: a Boolean test of `RetWith contract` and the memory
   the path leaves, with the theorem that a path it accepts is a `RetWith contract` to that memory.
-  `Ret.pick`: the first path of a list that `Ret.check` accepts. `Kernel.mems`, `Kernel.check`:
-  the memories threads leave in turn, each along its picked path, and the test that every
-  thread's picked path is accepted. `Kernel.sound_eval`: the kernel theorem at one address choice
+  `Ret.pick`: the first path of a list that `Ret.check` accepts. `Kernel.turn`, `Kernel.turns`,
+  `Kernel.mems`, `Kernel.check`: one thread's turn, the fold of the turns over the threads
+  carrying the memory and the verdict, the memories threads leave in turn, each along its picked
+  path, and the fold's verdict after the last thread, the test that every thread's picked path is
+  accepted. `Kernel.sound_eval`: the kernel theorem at one address choice
   and oracle from `Kernel.check` and the final memory's trace and observation
   (`Kernel.sound_of_paths`), so that at a concrete launch, memory, choice and oracle the kernel
   decides every premise but the start's equation, the pointer bytes and the observation's. Each
@@ -712,28 +714,46 @@ def Ret.pick (contract : Bool) (V : Valuation) (paths : List (List (Nat × List 
     List (Nat × List Cond × Summary) :=
   (paths.find? (Ret.check contract V)).getD []
 
+/-- One thread's turn, for every flag `contract`, grid `g`, contexts `c`, paths, memory and
+verdict `acc` and thread `k`: thread `k` with one frame `f` runs from `acc.1` along the path
+`Ret.pick contract` gives from its entry valuation, leaving `Ret.out contract`'s memory and `acc.2`
+with `Ret.check contract` of that path; a thread without exactly one frame leaves `acc` as it is. -/
+def Kernel.turn (contract : Bool) (g : Grid) (c : Nat → Ctx)
+    (paths : List (List (Nat × List Cond × Summary))) (acc : Mem × Bool) (k : Nat) : Mem × Bool :=
+  match (Grid.thread g k).frames with
+  | [f] =>
+    let V := Valuation.entry (c k) 0 acc.1 f
+    let p := Ret.pick contract V paths
+    (Ret.out contract V acc.1 p, acc.2 && Ret.check contract V p)
+  | _ => acc
+
+/-- The memory threads `0` to `k - 1` of grid `g` leave when they take their turns
+(`Kernel.turn`) in order from `g.mem`, with whether each of them with one frame has its picked
+path accepted, for every flag `contract`, grid, contexts `c`, paths and `k`: one fold over the
+threads carrying the memory and the verdict, so that evaluated each thread takes its turn once,
+from the memory the threads before it leave. -/
+def Kernel.turns (contract : Bool) (g : Grid) (c : Nat → Ctx)
+    (paths : List (List (Nat × List Cond × Summary))) : Nat → Mem × Bool
+  | 0 => (g.mem, true)
+  | k + 1 => Kernel.turn contract g c paths (Kernel.turns contract g c paths k) k
+
 /-- The memory threads `0` to `k - 1` of grid `g` leave when they run in turn from `g.mem`, with
 or without `fmul contract`, each with one frame `f` along the path `Ret.pick contract` gives from
 its entry valuation (`Ret.out contract`); a thread without exactly one frame leaves the memory
-unchanged. -/
+unchanged. It is the memory of `Kernel.turns` at `k`. -/
 def Kernel.mems (contract : Bool) (g : Grid) (c : Nat → Ctx)
-    (paths : List (List (Nat × List Cond × Summary))) : Nat → Mem
-  | 0 => g.mem
-  | k + 1 => match (Grid.thread g k).frames with
-    | [f] => Ret.out contract (Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f)
-        (Kernel.mems contract g c paths k)
-        (Ret.pick contract (Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f) paths)
-    | _ => Kernel.mems contract g c paths k
+    (paths : List (List (Nat × List Cond × Summary))) : Nat → Mem :=
+  fun k => (Kernel.turns contract g c paths k).1
 
 /-- Whether every thread of grid `g` with one frame, from the memory `Kernel.mems contract` gives
 for the threads before it, has a path of `paths` that `Ret.check contract` accepts, with or
-without `fmul contract`. The kernel evaluates it on a concrete grid. -/
+without `fmul contract`: the verdict of `Kernel.turns` after the last thread, which a thread
+whose picked path is refused makes false for every later thread (`Kernel.turn`'s `acc.2 && …`).
+Evaluated, it is one pass of `Kernel.turns` over the threads, each thread taking its turn
+once. -/
 def Kernel.check (contract : Bool) (g : Grid) (c : Nat → Ctx)
     (paths : List (List (Nat × List Cond × Summary))) : Bool :=
-  (List.range g.threads.size).all fun k => match (Grid.thread g k).frames with
-    | [f] => Ret.check contract (Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f)
-        (Ret.pick contract (Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f) paths)
-    | _ => true
+  (Kernel.turns contract g c paths g.threads.size).2
 
 /-- **Kernel soundness at one address choice and oracle, by evaluation, with or without
 `fmul contract`.** For every flag `contract`, program `prog`, kernel `fn`, launch `L`, arguments,
@@ -769,19 +789,37 @@ theorem Kernel.sound_eval {contract : Bool} {prog : Program} {fn : Func} {L : La
   refine ⟨fun k m' => m' = Kernel.mems contract g c paths k, rfl, fun k hk m' f hm' hf' => ?_,
     fun m' hm' => by subst hm'; exact ⟨fun _ _ => hf.1, hf.2, hR⟩⟩
   subst hm'
-  have hk' := List.all_eq_true.1 hr k (List.mem_range.2 hk)
-  simp only [hf'] at hk'
+  have mono : ∀ j i, i ≤ j → (Kernel.turns contract g c paths j).2 = true →
+      (Kernel.turns contract g c paths i).2 = true := by
+    intro j
+    induction j with
+    | zero => intro i hi _; rw [Nat.le_zero.1 hi]; rfl
+    | succ j ih =>
+      intro i hi h
+      rcases Nat.lt_or_eq_of_le hi with hi | rfl
+      · refine ih i (Nat.le_of_lt_succ hi) ?_
+        simp only [Kernel.turns, Kernel.turn] at h
+        split at h
+        · simp only [Bool.and_eq_true] at h
+          exact h.1
+        · exact h
+      · exact h
+  have hk' := mono g.threads.size (k + 1) hk hr
+  simp only [Kernel.turns, Kernel.turn, hf', Bool.and_eq_true] at hk'
   have e : Kernel.mems contract g c paths (k + 1) = Ret.out contract (Valuation.entry (c k) 0
       (Kernel.mems contract g c paths k) f) (Kernel.mems contract g c paths k)
       (Ret.pick contract (Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f) paths) := by
-    simp only [Kernel.mems, hf']
+    simp only [Kernel.mems, Kernel.turns, Kernel.turn, hf']
+  have hk2 : Ret.check contract (Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f)
+      (Ret.pick contract (Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f) paths) =
+      true := hk'.2
   simp only [e]
   refine ⟨Ret.pick contract (Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f) paths,
-    ?_, Ret.of_check hk'⟩
-  unfold Ret.pick at hk' ⊢
+    ?_, Ret.of_check hk2⟩
+  unfold Ret.pick at hk2 ⊢
   cases h : paths.find?
       (Ret.check contract (Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f)) with
-  | none => simp [h, Ret.check] at hk'
+  | none => simp [h, Ret.check] at hk2
   | some ps => exact List.mem_of_find?_eq_some h
 
 -- `Kernel.sound_eval` at f709d3c, without the flag (`coversEntry`): the theorem's statement at

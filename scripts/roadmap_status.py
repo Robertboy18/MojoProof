@@ -176,8 +176,10 @@ NEXT = {
     ('kernel', 'L1'): 'L1 needs a recorded GPU run (a conformance test, not a proof)',
     ('kernel', 'L2'): 'L2 needs a Kernel.Sound theorem with a witness that passes the address '
                       'check',
-    ('kernel', 'L3'): 'L3 needs a theorem against TorchLean',
-    ('kernel', 'L4'): 'L4 needs an IEEE bound or bit-exact theorem',
+    ('kernel', 'L3'): 'L3 needs a theorem against TorchLean that roadmap/llvm-ir/evidence.tsv '
+                      'credits at L3',
+    ('kernel', 'L4'): 'L4 needs an IEEE bound or bit-exact theorem that '
+                      'roadmap/llvm-ir/evidence.tsv credits at L4',
     ('construct', 'L1'): 'L1 needs a Lean model',
     ('construct', 'L2'): 'L2 needs a recorded GPU run (a conformance test, not a proof)',
     ('construct', 'L3'): 'L3 needs a proved kernel that uses it',

@@ -16,18 +16,12 @@ itself. No module of the witness check imports it.
 * `Sym.Kernel.lastWith_sameShape`: along a path whose summaries have no `alloca`'s effects, a
   shape the first block's entry memory has is the last block's entry memory's too
   (`Sym.Valuation.lastWith_shape`).
-* `Sym.Kernel.argBlock_agg`: a buffer argument whose block `Kernel.argBlock` reads is a struct
-  whose first element is the pointer to that block at offset 0.
-* `Sym.Kernel.Foot.Pre.copyBase_start`: at a thread's entry valuation on every memory with the
-  thread's own blocks of the start, the `extractvalue` at index 0 of a buffer argument's copy, as
-  `Sym.Kernel.copyLoad_start` loads it, is the pointer to the buffer's block at offset 0.
 * `Sym.SEff.apply_load_log`: a `load` effect logs one read of its pointer by its thread.
 * `Sym.SEff.apply_load_blocks`, `Sym.SEff.foldlM_loads_blocks`, `Sym.Valuation.after_loads_blocks`:
   a block whose effects are all loads keeps the memory's blocks.
-* `Sym.Kernel.Foot.Pre.load_data`, `Sym.Kernel.Foot.Pre.load_at`, `Sym.Kernel.Foot.Pre.store_at`:
-  at a memory with the caller's block but for its bytes, whose bytes over the buffer's extent are
-  data, the load of an element of a buffer gives a defined value (the second: at a memory with the
-  caller's block, of a read buffer), and the store of an encodable value into a written buffer
+* `Sym.Kernel.Foot.Pre.load_data`, `Sym.Kernel.Foot.Pre.store_at`: at a memory with the caller's
+  block but for its bytes, whose bytes over the buffer's extent are data, the load of an element
+  of a buffer gives a defined value, and the store of an encodable value into a written buffer
   succeeds.
 * `Sym.Kernel.load_fp_bits`, `Sym.Kernel.floatBin_bits`, `Sym.SNode.eval_fbin_bits`: a defined float
   load is a word, and a float operation `Kernel.floatV` accepts on two words is a word.
@@ -73,12 +67,10 @@ theorem Kernel.lastWith_sameShape {T : Nat → Prop} {m : Mem} {V : Valuation}
     m.SameShape T (V.lastWith contract l S ps).1.mem :=
   fun b hb => (hV b hb).trans ((Valuation.lastWith_shape contract V l S ps hS hps).1 b trivial)
 
-/-- **A buffer argument's first element is its block's pointer**, for every kernel `fn`,
-arguments `args`, position `i` and block `c` with `Kernel.argBlock fn args i = some c`: if
-argument `i` is a struct with first element `x`, then `x` is the pointer to `c` at offset 0
-(`Kernel.argBlock_some`: the argument is that pointer, which is no struct, or a struct whose
-first element it is). -/
-theorem Kernel.argBlock_agg {fn : Func} {args : List Val} {i c : Nat}
+-- `Kernel.argBlock_agg` and `Kernel.Foot.Pre.copyBase_start` (a73a8c94, this file), deleted in
+-- 7551f2cd when nothing used them (`Kernel.Foot.Pre.base_val` gives a buffer's base at every block
+-- of a path): their old statements, from `Kernel.argBlock_some` and `Kernel.copyLoad_start`.
+example {fn : Func} {args : List Val} {i c : Nat}
     (h : Kernel.argBlock fn args i = some c) {x : Val} {xs : List Val}
     (hv : args[i]? = some (.agg (x :: xs))) : x = .ptr ⟨c, 0⟩ := by
   obtain ⟨⟨b, o⟩, rfl, h0, hp | ⟨vs, hp⟩⟩ := Kernel.argBlock_some h
@@ -90,24 +82,7 @@ theorem Kernel.argBlock_agg {fn : Func} {args : List Val} {i c : Nat}
     subst h0
     rfl
 
-/-- **The base of a buffer's copy at a thread's start**: for every program, kernel `fn` that is
-the program's entry of its name, launch, argument values `args`, memory, address choice and
-oracle whose `Grid.start` gives `(g, c)`, thread `k` of `g` with frame `f`, position `i` whose
-parameter `q` names register `r` (no earlier parameter naming `r`), statement `pc` of block
-`lbl` of `fn` that loads a struct with a first field through a pointer of space `sp` with
-alignment `al` and metadata `md` that `Kernel.copyLoad` accepts at `q`, argument `v` at position
-`i` whose round trip holds and alignment dividing `2 ^ w` (the premises of
-`Kernel.copyLoad_start`), block `b` that `Kernel.argBlock` reads from argument `i`, memory `M`
-with each block of the start's memory that thread `k` owns (its copies of the arguments; the
-start's memory among them), step count `n`, node values `vs` and operand `a` that has the value
-`v` there: at thread `k`'s entry valuation on `M`, the `extractvalue` at index 0 of `a`
-(`SNode.extract`) is the pointer to `b` at offset 0. The load of the copy evaluates to `v` on `M`
-(`Kernel.copyLoad_start`, at `hM`), so `v` is a struct with a first field (`SNode.extract_load`),
-the pointer `Kernel.argBlock_agg` gives. It is the premise on the base of
-`Kernel.Foot.Pre.gep_node` at a `getelementptr` on the field the kernel extracts from a buffer
-argument's copy, as Mojo passes a `LayoutTensor`. That the thread's steps before the load keep
-its copies (`hM` at the load's memory) is not here. -/
-theorem Kernel.Foot.Pre.copyBase_start {prog : Program} {fn : Func} {L : Launch}
+example {prog : Program} {fn : Func} {L : Launch}
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
     {c : Nat → Ctx} (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) {k : Nat}
     (hk : k < g.threads.size) {f : Frame} (hf : (Grid.thread g k).frames = [f]) {i : Nat}
@@ -135,7 +110,14 @@ theorem Kernel.Foot.Pre.copyBase_start {prog : Program} {fn : Func} {L : Launch}
   subst hff
   obtain ⟨x, xs, rfl, hx⟩ :=
     SNode.extract_load (Valuation.stmt_of_fn (V := Valuation.entry (c k) n M f') h3 hs) hld ha
-  rw [hx, Kernel.argBlock_agg hb hv]
+  obtain ⟨⟨b', o'⟩, rfl, h0, hq | ⟨ws, hq⟩⟩ := Kernel.argBlock_some hb
+  · rw [hv] at hq
+    cases hq
+  · rw [hv] at hq
+    cases hq
+    simp only at h0
+    subst h0
+    rw [hx]
 
 /-- **A `load` effect logs one read**: for every valuation `V`, node values, memories `m` and `m'`,
 label, statement and pointer operand `p`, if the `load` effect gives `m'` from `m` (`SEff.apply`),
@@ -198,12 +180,13 @@ theorem Valuation.after_loads_blocks {V : Valuation} {S : Summary}
 
 /-- **The load of an element of a buffer whose bytes are data gives a defined value**: for every
 footprint `F`, kernel `fn`, layout `l`, arguments `args` and memory `m` of `F.Pre`, buffer `e` of
-`F` (read, written or both), whose extent is the word argument `q` times the size of a data type
-`t` (`Kernel.dataTy`) of positive size, in the generic space 0 or space 1, alignment `A` dividing
-the buffer's and `t`'s size, element `n` below the word argument `q` (`Kernel.wordArg`), block `c`
+`F` (read, written or both), whose extent is the word argument `q` times a positive element size
+`z` at least the stored size of a data type `t` (`Layout.stored`, `Kernel.dataTy`; `z` is `t`'s
+size or stored size), in the generic space 0 or space 1, alignment `A` dividing the buffer's and
+`z`, element `n` below the word argument `q` (`Kernel.wordArg`), block `c`
 that `e`'s argument names (`Kernel.argBlock`), memory `M` whose block `c` is `m`'s but for its
 bytes (`hM`) and whose bytes over the buffer's extent are data (`hD`, `Mem.DataBytes`), and thread
-`w`: the load of `t` by `w` through space `e.space` at the pointer `n · size t` bytes into `c` with
+`w`: the load of `t` by `w` through space `e.space` at the pointer `n · z` bytes into `c` with
 alignment `A` gives a defined value (`Val.defined`). `F.Pre`'s fields `bufs` (a buffer of `m`,
 `Mem.Buffer`, owned by every thread) and `nowrap` (its addresses fit its space, `Mem.FitsIn`) at
 `e` for the block's shape, which `hM` keeps; `Mem.check_ok` for the access, `Kernel.dataTy_load`
@@ -213,13 +196,13 @@ thread's own and the earlier threads' (each of a defined value of a data type,
 `Kernel.pathStores`), which `F.Pre`'s field `data` gives at `m` only, and for a read buffer. -/
 theorem Kernel.Foot.Pre.load_data {F : Kernel.Foot} {fn : Func} {l : Layout} {args : List Val}
     {m : Mem} (h : F.Pre fn l args m) {e : Kernel.FootBuf} (he : e ∈ F.bufs) {q : Nat} {t : Ty}
-    (hx : e.extent = .mul (.word q) (.const (l.size t))) (ht : Kernel.dataTy t = true)
-    (hs : 0 < l.size t) (hsp : e.space = 0 ∨ e.space = 1) {A : Nat} (hA : A ∣ e.align)
-    (hAs : A ∣ l.size t) {n : Nat} (hn : n < Kernel.wordArg args q) {c : Nat}
+    {z : Nat} (hx : e.extent = .mul (.word q) (.const z)) (ht : Kernel.dataTy t = true)
+    (hz : l.stored t ≤ z) (hs : 0 < z) (hsp : e.space = 0 ∨ e.space = 1) {A : Nat}
+    (hA : A ∣ e.align) (hAs : A ∣ z) {n : Nat} (hn : n < Kernel.wordArg args q) {c : Nat}
     (hc : Kernel.argBlock fn args e.param = some c) {M : Mem}
     (hM : ∀ x, m.blocks c = some x → ∃ bs, M.blocks c = some { x with bytes := bs })
-    (hD : M.DataBytes c (Kernel.wordArg args q * l.size t)) (w : Who) :
-    ∃ v, M.load l w e.space t ⟨c, ((n * l.size t : Nat) : Int)⟩ (some A) = .ok v ∧
+    (hD : M.DataBytes c (Kernel.wordArg args q * z)) (w : Who) :
+    ∃ v, M.load l w e.space t ⟨c, ((n * z : Nat) : Int)⟩ (some A) = .ok v ∧
       v.defined = true := by
   obtain ⟨c₁, hc₁, hB, -⟩ := h.bufs e he
   obtain ⟨c₂, hc₂, -, blk, hb, hfit⟩ := h.nowrap e he
@@ -233,79 +216,64 @@ theorem Kernel.Foot.Pre.load_data {F : Kernel.Foot} {fn : Func} {l : Layout} {ar
   rw [hb] at hb'
   cases hb'
   obtain ⟨bs, hMc⟩ := hM blk hb
-  have hin : n * l.size t + l.size t ≤ Kernel.wordArg args q * l.size t := by
-    have := Nat.mul_le_mul_right (l.size t) hn
+  have hin : n * z + z ≤ Kernel.wordArg args q * z := by
+    have := Nat.mul_le_mul_right z hn
     rwa [Nat.succ_mul] at this
-  have hst := l.stored_le_size t
-  obtain ⟨g, hg, -, hga, hgz⟩ := addr_buffer (l := l) (a := e.space) (o := n * l.size t) hB'
+  obtain ⟨g, hg, -, hga, hgz⟩ := addr_buffer (l := l) (a := e.space) (o := n * z) hB'
     hsp ⟨blk, hb, by rw [hsp1] at hfit; exact hfit⟩ (by omega)
-  have hMa : M.addr l e.space ⟨c, ((n * l.size t : Nat) : Int)⟩ =
-      m.addr l e.space ⟨c, ((n * l.size t : Nat) : Int)⟩ := by
+  have hMa : M.addr l e.space ⟨c, ((n * z : Nat) : Int)⟩ =
+      m.addr l e.space ⟨c, ((n * z : Nat) : Int)⟩ := by
     simp only [Mem.addr, Mem.block, hMc, hb]
   have hck := Mem.check_ok (m := M) (l := l) (w := w) (a := e.space) (n := l.stored t)
-    (al := some A) (p := ⟨c, ((n * l.size t : Nat) : Int)⟩) (blk := { blk with bytes := bs })
+    (al := some A) (p := ⟨c, ((n * z : Nat) : Int)⟩) (blk := { blk with bytes := bs })
     hMc hl (by show blk.owner.admits w = true; rw [ho]; rfl) (Int.natCast_nonneg _)
     (by simp only; omega) (hMa.trans hg) (hgz.imp id fun h => by omega)
     (fun k hk => by
       cases hk
       exact Nat.mod_eq_zero_of_dvd
         (Nat.dvd_add (Nat.dvd_trans hA hga) (Nat.dvd_mul_left_of_dvd hAs n)))
-  obtain ⟨blk₂, v, hb₂, hdec, hdef⟩ := Kernel.dataTy_load l ht (m := M) (o := n * l.size t) hD
+  obtain ⟨blk₂, v, hb₂, hdec, hdef⟩ := Kernel.dataTy_load l ht (m := M) (o := n * z) hD
     (by omega)
   rw [hMc] at hb₂
   cases hb₂
   refine ⟨v, Mem.load_of_check hck ?_, hdef⟩
   simpa only [Int.toNat_natCast] using hdec
 
-/-- **The load of an element of a read buffer gives a defined value**: for every footprint `F`,
-kernel `fn`, layout `l`, arguments `args` and memory `m` of `F.Pre`, buffer `e` of `F` that is
-read, whose extent is the word argument `q` times the size of a data type `t` (`Kernel.dataTy`)
-of positive size, in the generic space 0 or space 1, alignment `A` dividing the buffer's and
-`t`'s size, element `n` below the word argument `q` (`Kernel.wordArg`), block `c` that `e`'s
-argument names (`Kernel.argBlock`), memory `M` whose block `c` is `m`'s and thread `w`: the load of
-`t` by `w` through space `e.space` at the pointer `n · size t` bytes into `c` with alignment `A`
-gives a defined value (`Val.defined`). `Kernel.Foot.Pre.load_data` at `M`, whose block `c` is
-`m`'s, so its bytes are data by `F.Pre`'s field `data` (`Mem.DataBytes`) at `e`. `M` is any memory
-with `m`'s block `c`, so a thread's memory on the start's memory after loads only
-(`Valuation.after_loads_blocks`); not a memory after a store into `c`, whose bytes the store
-changes: there `load_data` asks the bytes over the extent to be data. -/
-theorem Kernel.Foot.Pre.load_at {F : Kernel.Foot} {fn : Func} {l : Layout} {args : List Val}
-    {m : Mem} (h : F.Pre fn l args m) {e : Kernel.FootBuf} (he : e ∈ F.bufs)
-    (hr : e.reads = true) {q : Nat} {t : Ty} (hx : e.extent = .mul (.word q) (.const (l.size t)))
-    (ht : Kernel.dataTy t = true) (hs : 0 < l.size t) (hsp : e.space = 0 ∨ e.space = 1)
-    {A : Nat} (hA : A ∣ e.align) (hAs : A ∣ l.size t) {n : Nat}
-    (hn : n < Kernel.wordArg args q) {c : Nat} (hc : Kernel.argBlock fn args e.param = some c)
-    {M : Mem} (hM : M.blocks c = m.blocks c) (w : Who) :
+-- The a72daeea form, at the element size `l.size t`.
+example {F : Kernel.Foot} {fn : Func} {l : Layout} {args : List Val}
+    {m : Mem} (h : F.Pre fn l args m) {e : Kernel.FootBuf} (he : e ∈ F.bufs) {q : Nat} {t : Ty}
+    (hx : e.extent = .mul (.word q) (.const (l.size t))) (ht : Kernel.dataTy t = true)
+    (hs : 0 < l.size t) (hsp : e.space = 0 ∨ e.space = 1) {A : Nat} (hA : A ∣ e.align)
+    (hAs : A ∣ l.size t) {n : Nat} (hn : n < Kernel.wordArg args q) {c : Nat}
+    (hc : Kernel.argBlock fn args e.param = some c) {M : Mem}
+    (hM : ∀ x, m.blocks c = some x → ∃ bs, M.blocks c = some { x with bytes := bs })
+    (hD : M.DataBytes c (Kernel.wordArg args q * l.size t)) (w : Who) :
     ∃ v, M.load l w e.space t ⟨c, ((n * l.size t : Nat) : Int)⟩ (some A) = .ok v ∧
-      v.defined = true := by
-  obtain ⟨c₃, hc₃, blk, hb, hdat⟩ := h.data e he hr
-  rw [hc] at hc₃
-  cases hc₃
-  rw [hx] at hdat
-  exact Kernel.Foot.Pre.load_data h he hx ht hs hsp hA hAs hn hc
-    (fun x hx' => ⟨x.bytes, by rw [hM, hx']⟩) ⟨blk, by rw [hM]; exact hb, hdat⟩ w
+      v.defined = true :=
+  Kernel.Foot.Pre.load_data h he hx ht (l.stored_le_size t) hs hsp hA hAs hn hc hM hD w
 
 /-- **The store of an element into a written buffer succeeds**: for every footprint `F`, kernel
 `fn`, layout `l`, arguments `args` and memory `m` of `F.Pre`, buffer `e` of `F` that is written,
-whose extent is the word argument `q` times the positive size of `t`, in the generic space 0 or
-space 1, alignment `A` dividing the buffer's and `t`'s size, element `n` below the word argument
-`q` (`Kernel.wordArg`), block `c` that `e`'s argument names (`Kernel.argBlock`), memory `M` whose
+whose extent is the word argument `q` times a positive element size `z` at least the stored size
+of `t` (`Layout.stored`; `z` is `t`'s size or stored size), in the generic space 0 or space 1,
+alignment `A` dividing the buffer's and `z`, element `n` below the word argument `q`
+(`Kernel.wordArg`), block `c` that `e`'s argument names (`Kernel.argBlock`), memory `M` whose
 block `c` is `m`'s but for its bytes, thread `who` and value `v` the layout encodes at `t`: the
-store of `v` by `who` through space `e.space` at the pointer `n · size t` bytes into `c` with
+store of `v` by `who` through space `e.space` at the pointer `n · z` bytes into `c` with
 alignment `A` succeeds. `F.Pre`'s fields `bufs` (a writable buffer of `m`, `Mem.Buffer`) and
-`nowrap` at `e`, then `store_buffer`, which reads only the block's shape, liveness, owner and
-writability. `M` is any memory with `m`'s block `c` up to its bytes: a memory after loads only,
-and one after other stores into `c` that keep its other fields. -/
+`nowrap` at `e` for the block's shape, liveness, owner and writability, which `hM` keeps; then
+`Mem.check_ok` for the access and `Mem.write_of_check`. `M` is any memory with `m`'s block `c` up
+to its bytes: a memory after loads only, and one after other stores into `c`. -/
 theorem Kernel.Foot.Pre.store_at {F : Kernel.Foot} {fn : Func} {l : Layout} {args : List Val}
     {m : Mem} (h : F.Pre fn l args m) {e : Kernel.FootBuf} (he : e ∈ F.bufs)
-    (hw : e.writes = true) {q : Nat} {t : Ty}
-    (hx : e.extent = .mul (.word q) (.const (l.size t))) (hs : 0 < l.size t)
-    (hsp : e.space = 0 ∨ e.space = 1) {A : Nat} (hA : A ∣ e.align) (hAs : A ∣ l.size t)
+    (hw : e.writes = true) {q : Nat} {t : Ty} {z : Nat}
+    (hx : e.extent = .mul (.word q) (.const z)) (hz : l.stored t ≤ z) (hs : 0 < z)
+    (hsp : e.space = 0 ∨ e.space = 1) {A : Nat} (hA : A ∣ e.align) (hAs : A ∣ z)
     {n : Nat} (hn : n < Kernel.wordArg args q) {c : Nat}
     (hc : Kernel.argBlock fn args e.param = some c) {M : Mem}
     (hM : ∀ x, m.blocks c = some x → ∃ bs, M.blocks c = some { x with bytes := bs })
     (who : Who) {v : Val} (hv : (l.encode t v).isSome = true) :
-    ∃ M', M.store l who e.space t v ⟨c, ((n * l.size t : Nat) : Int)⟩ (some A) = .ok M' := by
+    ∃ M', M.store l who e.space t v ⟨c, ((n * z : Nat) : Int)⟩ (some A) = .ok M' := by
   obtain ⟨c₁, hc₁, hB, -⟩ := h.bufs e he
   obtain ⟨c₂, hc₂, -, blk, hb, hfit⟩ := h.nowrap e he
   rw [hc] at hc₁ hc₂
@@ -314,15 +282,44 @@ theorem Kernel.Foot.Pre.store_at {F : Kernel.Foot} {fn : Func} {l : Layout} {arg
   rw [hx] at hB hfit
   rw [hw] at hB
   simp only [Kernel.Extent.eval] at hB hfit
-  obtain ⟨blk', hb', hrest⟩ := hB.bufferIn
+  have hB' := hB.bufferIn
+  obtain ⟨blk', hb', hsp1, hl, ho, hro, hsz, -⟩ := hB
   rw [hb] at hb'
   cases hb'
   obtain ⟨bs, hMc⟩ := hM blk hb
-  have hin : n * l.size t + l.size t ≤ Kernel.wordArg args q * l.size t := by
-    have := Nat.mul_le_mul_right (l.size t) hn
+  have hin : n * z + z ≤ Kernel.wordArg args q * z := by
+    have := Nat.mul_le_mul_right z hn
     rwa [Nat.succ_mul] at this
-  exact store_buffer (M := M) (m := M) rfl ⟨_, hMc, hrest⟩ hsp
-    ⟨_, hMc, by rw [hrest.1] at hfit; exact hfit⟩ rfl hA hAs hv (by omega) hin
+  obtain ⟨g, hg, -, hga, hgz⟩ := addr_buffer (l := l) (a := e.space) (o := n * z) hB'
+    hsp ⟨blk, hb, by rw [hsp1] at hfit; exact hfit⟩ (by omega)
+  have hMa : M.addr l e.space ⟨c, ((n * z : Nat) : Int)⟩ =
+      m.addr l e.space ⟨c, ((n * z : Nat) : Int)⟩ := by
+    simp only [Mem.addr, Mem.block, hMc, hb]
+  obtain ⟨vb, hvb⟩ := Option.isSome_iff_exists.1 hv
+  have hlen := Layout.encode_length l t v vb hvb
+  have hck := Mem.check_ok (m := M) (l := l) (w := who) (a := e.space) (n := vb.length)
+    (al := some A) (p := ⟨c, ((n * z : Nat) : Int)⟩) (blk := { blk with bytes := bs })
+    hMc hl (by show blk.owner.admits who = true; rw [ho]; rfl) (Int.natCast_nonneg _)
+    (by simp only; omega) (hMa.trans hg) (hgz.imp id fun h => by omega)
+    (fun k hk => by
+      cases hk
+      exact Nat.mod_eq_zero_of_dvd
+        (Nat.dvd_add (Nat.dvd_trans hA hga) (Nat.dvd_mul_left_of_dvd hAs n)))
+  have hwr := Mem.write_of_check hck (by show blk.readOnly = false; rw [hro]; rfl)
+  exact ⟨_, by simp only [Mem.store, hvb, hwr]; rfl⟩
+
+-- The 6e041630 form, at the element size `l.size t`.
+example {F : Kernel.Foot} {fn : Func} {l : Layout} {args : List Val}
+    {m : Mem} (h : F.Pre fn l args m) {e : Kernel.FootBuf} (he : e ∈ F.bufs)
+    (hw : e.writes = true) {q : Nat} {t : Ty}
+    (hx : e.extent = .mul (.word q) (.const (l.size t))) (hs : 0 < l.size t)
+    (hsp : e.space = 0 ∨ e.space = 1) {A : Nat} (hA : A ∣ e.align) (hAs : A ∣ l.size t)
+    {n : Nat} (hn : n < Kernel.wordArg args q) {c : Nat}
+    (hc : Kernel.argBlock fn args e.param = some c) {M : Mem}
+    (hM : ∀ x, m.blocks c = some x → ∃ bs, M.blocks c = some { x with bytes := bs })
+    (who : Who) {v : Val} (hv : (l.encode t v).isSome = true) :
+    ∃ M', M.store l who e.space t v ⟨c, ((n * l.size t : Nat) : Int)⟩ (some A) = .ok M' :=
+  Kernel.Foot.Pre.store_at h he hw hx (l.stored_le_size t) hs hsp hA hAs hn hc hM who hv
 
 -- The 8c7a9212 form, on a memory whose block `c` is `m`'s itself.
 example {F : Kernel.Foot} {fn : Func} {l : Layout} {args : List Val}
@@ -334,7 +331,8 @@ example {F : Kernel.Foot} {fn : Func} {l : Layout} {args : List Val}
     (hc : Kernel.argBlock fn args e.param = some c) {M : Mem} (hM : M.blocks c = m.blocks c)
     (who : Who) {v : Val} (hv : (l.encode t v).isSome = true) :
     ∃ M', M.store l who e.space t v ⟨c, ((n * l.size t : Nat) : Int)⟩ (some A) = .ok M' :=
-  Kernel.Foot.Pre.store_at h he hw hx hs hsp hA hAs hn hc (fun _ hx => ⟨_, hM.trans hx⟩) who hv
+  Kernel.Foot.Pre.store_at h he hw hx (l.stored_le_size t) hs hsp hA hAs hn hc
+    (fun _ hx => ⟨_, hM.trans hx⟩) who hv
 
 /-- **A defined float load is a word of the float's width**: for every layout, memory, thread,
 address space, float type `ft`, pointer and alignment, a load of `ft` that gives a defined value
@@ -357,7 +355,7 @@ other than `frem`, fast-math flags `fm` with none of `nnan`, `ninf`, `nsz`, `arc
 width, operand products and oracle value, `floatBin` gives a word of `t`'s width: the flags'
 check passes (`FastMath.check`), no result is `poison` (`FastMath.poisons`), and the operation's
 model value encodes to bits (`Val.ofFloat`). It is `Kernel.floatV`'s case of a float operation,
-one step of its value lemma; the lemma over `floatV`'s depth is not here. -/
+one step of its value lemma `Kernel.floatV_val` (MojoProof/Kernels/FootHold.lean). -/
 theorem Kernel.floatBin_bits {t : FloatTy} {op : FBinOp} {fm : FastMath} (hop : op ≠ .frem)
     (hfm : (fm.nnan || fm.ninf || fm.nsz || fm.arcp || fm.reassoc || fm.afn) = false)
     (a b : BitVec t.fmt.bitWidth) (px py : Option (Val × Val)) (n : Nat) :

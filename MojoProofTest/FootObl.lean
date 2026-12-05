@@ -51,12 +51,11 @@ no footprint.
   of a word (the data bytes kept).
 * `vadd_trunc_step`: `Kernel.total_step` at node 0 of vector_addition's block 21, the `trunc` of
   the index register (a value when the register has one); `vadd_vals` (with the next two in
-  MojoProof/Kernels/VaddFoot.lean): `Kernel.total_vals` at the entry block's nodes 6 to 15 (the
+  MojoProof/Kernels/VaddFoot.lean): `Kernel.total_node` at the entry block's nodes 6 to 15 (the
   count's `sext`, the special registers, the global index and the branch's `icmp`) and block
-  21's nodes 0 and 1 (the index register's `trunc` and `sext`, the register holding the entry
-  block's node 14 by `Kernel.resolve_lastWith`): each has its value in its block's node values,
-  at every launch of `vaddF`'s launch test. Block 21's `getelementptr`s, loads and `fadd` and
-  the entry block's loads and `extractvalue`s are not `Kernel.stepKind`'s.
+  21's nodes 0 and 1 (the index register's `trunc` and `sext`): each has its value in its block's
+  node values, at every launch of `vaddF`'s launch test. Block 21's `getelementptr`s, loads and
+  `fadd` and the entry block's loads and `extractvalue`s are not `Kernel.stepKind`'s.
 * `vadd_start_thread`: at every start of vector_addition, each thread's number is below the
   thread count, its entry valuation has the program, the kernel and the thread's environment,
   and the count's register holds its argument (`Kernel.Foot.Pre.scalar_regs`).
@@ -65,7 +64,7 @@ no footprint.
   start's blocks that the thread owns, every node of the entry
   block has its value (the copies' loads by `Kernel.copyLoad_start`, their `extractvalue`s by
   `SNode.extract_load`) and every condition of the paths' first block holds (the run of its
-  loads by `SEff.run_loads`, the branch's `i1` word by `Kernel.condDef_eval`).
+  loads by `SEff.run_loads`, the branch's `i1` word by `Kernel.condDef_val`).
 * `ln_flit_step`, `gemv_const_step`: `Kernel.total_step` at a float literal and at a constant
   of other programs, for every launch the kernel's launch test accepts, every thread of it and
   every valuation of the kernel at that thread's environment, with the footprint of no paths:

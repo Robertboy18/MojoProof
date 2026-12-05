@@ -64,13 +64,15 @@ accept, from the start and the kernel's per-thread step `Kernel.Foot.Step`; it i
 `Kernel.safe_of_foot` (MojoProof/Kernels/FootStep.lean), proved for every footprint that
 `Kernel.footOf` accepts, every launch of its launch test and every arguments and memory of `F.Pre`,
 from the entry and tree checks, `noAlloca`, the kernel's own check (`Func.check`) and its globals'
-(each in shared memory, uninitialized or undef), that the launch's dynamic shared memory fits beside
-them (`sharedFits`, by `rfl` at a concrete launch), and one premise left to the caller: the guards of
-its paths (`PathGuard` at each thread's entry valuation, that each block's values are defined and
-its effects run). Its step `Kernel.Foot.step_of_foot` takes each effect's place from
+(each in shared memory, uninitialized or undef), that the launch's dynamic shared memory and each
+`undef` global is placeable on its own (`sharedFits`, by `rfl` at a concrete launch; not that they fit together,
+nor any device's capacity), and one premise left to the caller: the guards of its paths (`PathGuard` at
+each thread's entry valuation: in the blocks a run reaches, each recorded value evaluates, `undef` or
+`poison` allowed, each branch condition to a word, and the effects run). Its step `Kernel.Foot.step_of_foot` takes each effect's place from
 `Kernel.footOf`'s offsets (`Kernel.Foot.effAt_path` and `Kernel.Foot.Accs.of_foot`,
 MojoProof/Kernels/FootAt.lean) and the last block's run from the entry check. At vector_addition the
-guards, `vadd_guard`, are proved by hand for its two paths. It covers one kernel at every launch of
+guards, `vadd_guard`, are assembled by hand for its two paths, from pointers, loads and effects' runs
+proved for every footprint (MojoProof/Kernels/FootPtr.lean). It covers one kernel at every launch of
 that test: the theorem over every footprint is proved but for the guards, and `Kernel.footOf`
 accepts only kernels that index each buffer by the global thread index.
 MojoProofTest/NaiveWalk2.lean `naiveW2.obs` is the same witness with all six threads in bounds, on a
@@ -80,7 +82,7 @@ tensors are built from the list of their cells: built by `Tensor.Rep.ofFn`, a te
 The sweep's sixteenth round ([proofs/safe.md](proofs/safe.md), roadmap/kernels/sweep.tsv) has 13,405
 rows. 13,188 are the kept files' rows (of 256 function names, 113 library paths and 272 definitions
 (path, function name, line)), each an attempt at checker revision `cd9e838899b24af1` (tree 451077e,
-not this tree's `622906670fc5690b`; [proofs/safe.md](proofs/safe.md)'s "Round 16 of the sweep"
+not this tree's `735af64b0fe28dd2`; [proofs/safe.md](proofs/safe.md)'s "Round 16 of the sweep"
 lists what differs between them): 7,634 importer refusals, 5,554 automation
 failures, 0 proved, 0 counterexamples. 13,153 of them are round 15's files, each with round 15's
 outcome and reason (228 now credited to `mha.mojo`'s `_bmm0_bs` or `_bmm1_bs`, whose `@__name`
@@ -97,8 +99,7 @@ checker (the segment checker at the calls): no theorem of the mode is automated 
 calls, so none of them is proved either. In 96 the loop-free mode applies (`coversEntry` holds); the
 witness step tries to read each one's launch from its test and checks the generated theorem only
 where it reads one (checker
-revision `3001327741b45a74` at 35bab5b0, which differs from this tree's `622906670fc5690b` only
-in two docstrings, witness reader `1442d0121b95b907`, `--max-threads` 320): 1 is proved at its example's
+revision `735af64b0fe28dd2` at 4dcc853c, this tree's, witness reader `3d53048b0fb7ae57`, `--max-threads` 320): 1 is proved at its example's
 geometry and sizes with zero-filled memory (vector_addition of max/examples/gpu-functions, 2 blocks
 of 5 threads, three buffers of 10 zeros,
 `safe_vector_addition_vector_addition6A6A_793e5fe36a195e73`; the example fills its inputs with 1.25
@@ -128,8 +129,8 @@ gpu-intro's vector_addition, launched in the compiled suite of a `comptime if no
 has_accelerator()`, now reaches its launch (`ctx.enqueue_function` at its :96) on a chain of
 calls with no may-edge, if the pinned calls at 21 call sites before it return normally (a site
 in a loop runs once each iteration), `Float64(i).__mul__` at :68 among them. Its launch has 1,024 threads (4 blocks of 256), above the measured scale of 320
-(`--max-threads`; the check at 640 threads needs more than 48 GB), so its theorem is written but
-not checked. The other 5 of the 94 have no chain of calls from the
+(`--max-threads`), so its theorem is written but
+not checked, at a cost not measured. The other 5 of the 94 have no chain of calls from the
 test's entry to a launch. The other 217 rows
 have no kept file: 24 not compiled, 193 that no test launches
 (round 15: 26 and 193; the tree's universe.tsv has 478 kernels at modular/modular@483e1348, the

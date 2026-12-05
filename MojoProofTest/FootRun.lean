@@ -46,6 +46,8 @@ Instances of MojoProof/Kernels/FootRun.lean and of `Kernel.Foot.Pre.scalar_regs`
   output's argument, a pointer to block 3.
 * `poison_not_pre`: the reviewer's case, a struct argument with a `poison` tail, which encodes but
   does not decode back, meets no `vaddF.Pre` (`Kernel.Foot.Pre.copy_round`).
+* `vaddF_effAt21`: `Kernel.Foot.effAt_reach` at `vaddF_of`, at every start: when the entry block
+  exits to block 21, block 21's effects are at `vaddF`'s places, with no walk to `ret` asked.
 -/
 
 namespace MojoProofTest.FootRun
@@ -481,5 +483,36 @@ theorem poison_not_pre :
       (Kernels.vadd.prog.layout.decode Kernels.vadd.argTy) = some (.agg [.ptr ⟨1, 0⟩, .poison]) :=
     Option.bind_eq_some_iff.2 ⟨bs, he, hd⟩
   exact absurd h (by decide +kernel)
+
+/-- **`Kernel.Foot.effAt_reach` at vector_addition, at every start**: at every launch of
+`vaddF`'s launch test, arguments and memory of `vaddF.Pre`, start `(g, c)`, thread `k` of `g` with
+frame `f`, memory `M` of `Kernel.Foot.Keeps` at `(· = k)` and step count `n` whose entry block
+exits to block 21 (at thread `k`'s entry valuation on `M`), each effect of block 21 (the inputs'
+loads and the output's store) at its entry valuation along `[4, 21]` is at `vaddF`'s place
+(`Kernel.Foot.EffAt`). The prefix `[4, 21]` of the first path, its blocks without `phi` exits
+(`vadd_path2_phi`), the one exit before block 21 the entry block's. -/
+theorem vaddF_effAt21 {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
+    {ω : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx} (hL : vaddF.launch L = true)
+    (hP : vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout args m)
+    (h : Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L args m ch ω = .ok (g, c))
+    {k : Nat} (hk : k < g.threads.size) {f : Frame} (hf : (Grid.thread g k).frames = [f])
+    {M : Mem} (hM : Kernel.Foot.Keeps vaddF Kernels.vadd.fn_0 args g.mem (· = k) M) (n : Nat)
+    (hd : vaddS4.exit.dest (Valuation.entry (c k) n M f)
+      (vals (Valuation.entry (c k) n M f) vaddS4.nodes) = some 21) :
+    ∀ x ∈ ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).2.2.effs,
+      Kernel.Foot.EffAt vaddF Kernels.vadd.fn_0 args (fun _ => id) Kernel.FootBuf.width
+        ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).1
+          ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).2.2.nodes) x := by
+  have hp : (4, vaddD4, vaddS4) :: [vaddB21, Kernels.vadd.paths.head![2]!] ∈
+      Kernels.vadd.paths := by decide +kernel
+  refine Kernel.Foot.effAt_reach vaddF_of hL (by decide +kernel) hP h hk hf hM n hp
+    (List.prefix_append [vaddB21] [_]) vadd_path2_phi ?_
+  rintro qs y ⟨t, ht⟩
+  rcases qs with _ | ⟨a, qs⟩
+  · simp only [List.nil_append, List.singleton_append, List.cons.injEq] at ht
+    obtain ⟨rfl, -⟩ := ht
+    exact hd.trans (by decide +kernel)
+  · simp at ht
 
 end MojoProofTest.FootRun

@@ -56,7 +56,7 @@ yet, it says so.
   is still a launch chosen by hand: it shows that the check passes there, but it does not count.
   Each entry says where the witness step stops on the kernel's test today. These are the source
   reader's limits (scripts/sweep_*.py), not the kernel's. They are from its last run, at checker
-  revision `3001327741b45a74` and reader revision `1442d0121b95b907`, and the reader's next rules
+  revision `735af64b0fe28dd2` and reader revision `3d53048b0fb7ae57`, and the reader's next rules
   may move them.
 
 ## How to run one

@@ -376,7 +376,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
        `fresh` numbers, not `next`.
 
      So the route takes lane `j`'s start frame and context as the facts that `Grid.start_thread`
-     and `Grid.start_arg` (MojoProof/Sym/Kernel.lean:163, :189) and `Grid.start_ctx`
+     and `Grid.start_arg` (MojoProof/Sym/Kernel.lean:164, :190) and `Grid.start_ctx`
      (MojoProof/Sem/Grid.lean:942) give at every thread, as premises on a free frame in place of
      the term `f0 x j`, as MojoProofTest/OblGevmThread.lean's `thread` does for `gevm_kernel`. On a
      free frame and memory no lane is evaluated: the memory is a variable with the facts the
@@ -868,8 +868,8 @@ and the segments take them, item 6) and the schedule through the reductions' col
      (`g₀.mem.ctaOf (sb β) = some β`) such that every access of its trace with its phase is one of
      `Acc` (`Inv`'s `PhaseInv` at the grid's end, from the start's empty trace): `Lane` by
      `Grid.start_ctx` (MojoProof/Sem/Grid.lean:942, the contexts' program, registers and `who`),
-     `Grid.start_thread` (MojoProof/Sym/Kernel.lean:163, the entry frames) and `Grid.start_scalar`
-     (:285, the registers, each parameter `noundef`), as gemv's `start_lanes` does; the buffers on
+     `Grid.start_thread` (MojoProof/Sym/Kernel.lean:164, the entry frames) and `Grid.start_scalar`
+     (:286, the registers, each parameter `noundef`), as gemv's `start_lanes` does; the buffers on
      `g₀.mem` by `Grid.start_blocks` (Grid.lean:896); the shared arrays by `Grid.start_shared`
      (MojoProof/Sym/StartShared.lean:128, for every program and launch: each context of block `β`
      has an internal shared global's table entry at offset 0 of a block `q β`, `g₀.mem` has at `q β`

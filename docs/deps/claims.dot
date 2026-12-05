@@ -1047,7 +1047,9 @@ digraph claims {
   "claims65" -> "module MojoProof.Kernels.Foot";
   "claims65" -> "module MojoProof.Kernels.FootAt";
   "claims65" -> "module MojoProof.Kernels.FootEval";
+  "claims65" -> "module MojoProof.Kernels.FootHold";
   "claims65" -> "module MojoProof.Kernels.FootInv";
+  "claims65" -> "module MojoProof.Kernels.FootPtr";
   "claims65" -> "module MojoProof.Kernels.FootRun";
   "claims65" -> "module MojoProof.Kernels.FootSafe";
   "claims65" -> "module MojoProof.Kernels.FootStep";
@@ -10898,7 +10900,9 @@ digraph claims {
   "module MojoProof.Kernels.Foot" [shape=ellipse, label="Kernels.Foot"];
   "module MojoProof.Kernels.FootAt" [shape=ellipse, label="Kernels.FootAt"];
   "module MojoProof.Kernels.FootEval" [shape=ellipse, label="Kernels.FootEval"];
+  "module MojoProof.Kernels.FootHold" [shape=ellipse, label="Kernels.FootHold"];
   "module MojoProof.Kernels.FootInv" [shape=ellipse, label="Kernels.FootInv"];
+  "module MojoProof.Kernels.FootPtr" [shape=ellipse, label="Kernels.FootPtr"];
   "module MojoProof.Kernels.FootRun" [shape=ellipse, label="Kernels.FootRun"];
   "module MojoProof.Kernels.FootSafe" [shape=ellipse, label="Kernels.FootSafe"];
   "module MojoProof.Kernels.FootStep" [shape=ellipse, label="Kernels.FootStep"];

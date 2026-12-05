@@ -32,6 +32,8 @@ run from the first block.
   for one thread.
 * `WalkWith.next_eq` and `PathGuard.of_walk_ne`: two walks from one valuation leave the first
   block for one label, and a walk gives `PathGuard` of every path that parts from it there.
+* `PathGuard.of_walk`: `PathGuard` of a path from its blocks' conditions, each at its entry
+  valuation after a walk to the block before it that exits to it.
 
 No block of a path that the check accepts needs to be entered once only: the list is finite, so
 a run that follows it ends at a `ret`, and the tree of a loop's exits has no finite list (the
@@ -122,6 +124,28 @@ theorem PathGuard.head {contract : Bool} {V : Valuation} {l : Nat} {ds : List Co
   cases q with
   | nil => exact h
   | cons b q => obtain ⟨_, _, _⟩ := b; exact h.1
+
+/-- **The guard of a path, block by block**, for every flag, valuation `V`, first block
+`(l, ds, S)` and rest `ps` of a path: if the first block's conditions hold at `V`, and, for each
+block `ps[i]`, its conditions hold at its entry valuation (`Valuation.lastWith contract` along
+`ps.take (i + 1)`) whenever the path up to the block before it is a `WalkWith contract` from `V`
+whose last block exits to `ps[i]`'s label, the path meets `PathGuard contract` from `V`. By
+induction on `ps`: each block's conditions are asked for only at a run that reaches it along the
+path, with the earlier blocks' conditions holding. -/
+theorem PathGuard.of_walk {contract : Bool} :
+    ∀ {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
+      {ps : List (Nat × List Cond × Summary)}, (∀ d ∈ ds, d.Holds V (vals V S.nodes)) →
+      (∀ i (hi : i < ps.length), WalkWith contract V ((l, ds, S) :: ps.take i) →
+        (V.lastWith contract l S (ps.take i)).2.2.exit.dest
+            (V.lastWith contract l S (ps.take i)).1 (vals (V.lastWith contract l S (ps.take i)).1
+              (V.lastWith contract l S (ps.take i)).2.2.nodes) = some ps[i].1 →
+          ∀ d ∈ ps[i].2.1, d.Holds (V.lastWith contract l S (ps.take (i + 1))).1
+            (vals (V.lastWith contract l S (ps.take (i + 1))).1 ps[i].2.2.nodes)) →
+      PathGuard contract V ((l, ds, S) :: ps)
+  | _, _, _, _, [], h0, _ => h0
+  | _, _, _, _, (_, _, _) :: _, h0, hs => ⟨h0, fun hd =>
+      PathGuard.of_walk (hs 0 (Nat.zero_lt_succ _) h0 hd) fun i hi hw hd' =>
+        hs (i + 1) (Nat.succ_lt_succ hi) ⟨h0, hd, hw⟩ hd'⟩
 
 /-- A path `q` of `pathsAt d ps` is a path of `ps` after its first block, for every label,
 list and path, and its first block has label `d`. -/

@@ -13,6 +13,9 @@ tooltip gives the level and status the history records from each day either chan
 and each day's count is of the cards that day's history records, those deleted since among them.
 """
 import datetime
+import os
+import re
+import subprocess
 from html import escape
 
 import roadmap_history
@@ -31,17 +34,34 @@ def timeline(root, areas):
     """The days the figure can show, every current card's state on each (0 not there yet, 1 not done, 2 done) and
     the history: for each day, every card it records with its level and done.
 
-    The days are those of roadmap/history.tsv, plus a last one, "now", when the tree's status.yaml differs from the
-    history's last day (a commit after the history was written)."""
+    The days are those of roadmap/history.tsv and every day after its last one up to the tree's own commit date (so
+    the figure gains a day each day the site is built, whether or not a card changed): such a day carries the
+    history's last state, and the tree's status.yaml is the state on the last day."""
     hist = roadmap_history.read(root / 'roadmap' / 'history.tsv')
     days = sorted(hist)
     now = {f'{a["id"]}/{c["id"]}': (str(c.get('level', 'L0')), int(roadmap_history.done(c)))
            for a in areas for c in a['cards']}
-    if not days or hist[days[-1]] != now:
-        days.append('now')
-        hist['now'] = now
+    head = head_date(root)
+    if not days:
+        days, hist = [head], {head: now}
+    d = datetime.date.fromisoformat(days[-1])
+    while d.isoformat() < head:
+        d += datetime.timedelta(days=1)
+        hist[d.isoformat()] = hist[days[-1]]
+        days.append(d.isoformat())
+    hist[days[-1]] = now
     state = {k: [0 if k not in hist[d] else 2 if hist[d][k][1] else 1 for d in days] for k in now}
     return days, state, hist
+
+
+def head_date(root) -> str:
+    """The commit date (UTC) of the tree the site is built from, which a shallow checkout has too."""
+    r = subprocess.run(['git', '-C', str(root), 'log', '-1', '--format=%cd', '--date=format-local:%Y-%m-%d'],
+                       capture_output=True, text=True, env={**os.environ, 'TZ': 'UTC'})
+    out = r.stdout.strip()
+    if r.returncode or not re.fullmatch(r'\d{4}-\d\d-\d\d', out):
+        raise SystemExit(f'site_roadmap: no commit date for {root}: {r.stderr.strip()}')
+    return out
 
 
 def day_counts(days, hist) -> tuple[list[int], list[int]]:
@@ -50,8 +70,6 @@ def day_counts(days, hist) -> tuple[list[int], list[int]]:
 
 
 def day_label(d: str) -> str:
-    if d == 'now':
-        return 'Now'
     t = datetime.date.fromisoformat(d)
     return f'{t.strftime("%b")} {t.day}'
 

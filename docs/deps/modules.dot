@@ -48,7 +48,9 @@ digraph modules {
     "MojoProof.Kernels.Foot";
     "MojoProof.Kernels.FootAt";
     "MojoProof.Kernels.FootEval";
+    "MojoProof.Kernels.FootHold";
     "MojoProof.Kernels.FootInv";
+    "MojoProof.Kernels.FootPtr";
     "MojoProof.Kernels.FootRun";
     "MojoProof.Kernels.FootSafe";
     "MojoProof.Kernels.FootStep";
@@ -246,6 +248,7 @@ digraph modules {
     "MojoProofTest.FloatTree";
     "MojoProofTest.FloatWelford";
     "MojoProofTest.Foot";
+    "MojoProofTest.FootGuard";
     "MojoProofTest.FootObl";
     "MojoProofTest.FootRun";
     "MojoProofTest.FootVals";
@@ -607,8 +610,10 @@ digraph modules {
   "MojoProof.Kernels.Foot" -> "MojoProof.Sym.KernelCmd";
   "MojoProof.Kernels.FootAt" -> "MojoProof.Kernels.FootInv";
   "MojoProof.Kernels.FootEval" -> "MojoProof.Kernels.Foot";
+  "MojoProof.Kernels.FootHold" -> "MojoProof.Kernels.FootAt";
   "MojoProof.Kernels.FootInv" -> "MojoProof.Kernels.FootSafe";
   "MojoProof.Kernels.FootInv" -> "MojoProof.Kernels.FootVals";
+  "MojoProof.Kernels.FootPtr" -> "MojoProof.Kernels.FootHold";
   "MojoProof.Kernels.FootRun" -> "MojoProof.Kernels.FootEval";
   "MojoProof.Kernels.FootSafe" -> "MojoProof.Kernels.Foot";
   "MojoProof.Kernels.FootSafe" -> "MojoProof.Kernels.Safe";
@@ -629,6 +634,7 @@ digraph modules {
   "MojoProof.Kernels.Vadd" -> "MojoProof.Sym.KernelCmd";
   "MojoProof.Kernels.Vadd" -> "MojoProof.Sym.Ops";
   "MojoProof.Kernels.VaddFoot" -> "MojoProof.Kernels.FootInv";
+  "MojoProof.Kernels.VaddFoot" -> "MojoProof.Kernels.FootPtr";
   "MojoProof.Kernels.VaddFoot" -> "MojoProof.Kernels.FootStep";
   "MojoProof.Kernels.VaddFoot" -> "MojoProof.Kernels.Vadd";
   "MojoProof.Kernels.Vmul" -> "MojoProof.Kernels";
@@ -1096,6 +1102,9 @@ digraph modules {
   "MojoProofTest.Foot" -> "MojoProof.Kernels.VaddFoot";
   "MojoProofTest.Foot" -> "MojoProof.Sym.PathTree";
   "MojoProofTest.Foot" -> "MojoProofTest.Kernel";
+  "MojoProofTest.FootGuard" -> "MojoProof.Kernels.Foot";
+  "MojoProofTest.FootGuard" -> "MojoProof.Kernels.Vadd";
+  "MojoProofTest.FootGuard" -> "MojoProof.Sym.PathTree";
   "MojoProofTest.FootObl" -> "MojoProof.Kernels.FootRun";
   "MojoProofTest.FootObl" -> "MojoProofTest.Foot";
   "MojoProofTest.FootObl" -> "MojoProofTest.SymSeg";

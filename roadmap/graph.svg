@@ -343,7 +343,7 @@
 <g id="node21" class="node">
 <title>kernels/naive&#45;matmul</title>
 <polygon fill="none" stroke="black" points="221.49,-438.88 128.49,-438.88 128.49,-402.88 221.49,-402.88 221.49,-438.88"/>
-<text text-anchor="middle" x="174.99" y="-418.38" font-family="Times-Roman" font-size="10.00">naive&#45;matmul L1</text>
+<text text-anchor="middle" x="174.99" y="-418.38" font-family="Times-Roman" font-size="10.00">naive&#45;matmul L2</text>
 </g>
 <!-- kernels/naive&#45;matmul&#45;&gt;floats/binary&#45;op&#45;rounding -->
 <g id="edge30" class="edge">
@@ -865,7 +865,7 @@
 <g id="node71" class="node">
 <title>llvm&#45;ir/inst&#45;phi</title>
 <polygon fill="none" stroke="black" points="504.49,-3731.88 440.49,-3731.88 440.49,-3695.88 504.49,-3695.88 504.49,-3731.88"/>
-<text text-anchor="middle" x="472.49" y="-3711.38" font-family="Times-Roman" font-size="10.00">inst&#45;phi L2</text>
+<text text-anchor="middle" x="472.49" y="-3711.38" font-family="Times-Roman" font-size="10.00">inst&#45;phi L3</text>
 </g>
 <!-- llvm&#45;ir/inst&#45;ptrtoint -->
 <g id="node72" class="node">
@@ -883,7 +883,7 @@
 <g id="node74" class="node">
 <title>llvm&#45;ir/inst&#45;select</title>
 <polygon fill="none" stroke="black" points="510.99,-3569.88 433.99,-3569.88 433.99,-3533.88 510.99,-3533.88 510.99,-3569.88"/>
-<text text-anchor="middle" x="472.49" y="-3549.38" font-family="Times-Roman" font-size="10.00">inst&#45;select L2</text>
+<text text-anchor="middle" x="472.49" y="-3549.38" font-family="Times-Roman" font-size="10.00">inst&#45;select L3</text>
 </g>
 <!-- llvm&#45;ir/inst&#45;sext -->
 <g id="node75" class="node">
@@ -1015,7 +1015,7 @@
 <g id="node96" class="node">
 <title>llvm&#45;ir/intrinsic&#45;minmax</title>
 <polygon fill="none" stroke="black" points="525.49,-2705.88 419.49,-2705.88 419.49,-2669.88 525.49,-2669.88 525.49,-2705.88"/>
-<text text-anchor="middle" x="472.49" y="-2685.38" font-family="Times-Roman" font-size="10.00">intrinsic&#45;minmax L2</text>
+<text text-anchor="middle" x="472.49" y="-2685.38" font-family="Times-Roman" font-size="10.00">intrinsic&#45;minmax L3</text>
 </g>
 <!-- llvm&#45;ir/intrinsic&#45;mma -->
 <g id="node97" class="node">

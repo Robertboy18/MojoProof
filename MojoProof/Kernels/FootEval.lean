@@ -793,7 +793,8 @@ integer operation, an `icmp`, a cast, a call (`Kernel.total` accepts one of a sp
 `Kernel.isSreg`), a float literal and a constant (`SNode.constAt`). The other kinds that
 `Kernel.total` accepts are not: a `getelementptr`, a `load` and an `extractvalue` of a `load`
 read memory (their faults are the accesses', which the block's `.mem` obligation holds), and a
-float operation's value lemma (`Kernel.floatV`) is not proved. -/
+float operation's value is `Kernel.floatV_val`'s (MojoProof/Kernels/FootHold.lean), on its
+loads' words. -/
 def Kernel.stepKind : SNode → Bool
   | .bin .. | .icmp .. | .cast .. | .call .. | .flit .. | .constAt .. => true
   | _ => false

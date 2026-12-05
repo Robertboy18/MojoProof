@@ -696,15 +696,15 @@ theorem Kernel.mems_shape {contract : Bool} {g : Grid} {c : Nat → Ctx}
   | 0 => fun _ _ => rfl
   | k + 1 => by
     have ih := Kernel.mems_shape (contract := contract) (g := g) (c := c) hn k
-    simp only [Kernel.mems]
+    simp only [Kernel.mems, Kernel.turns, Kernel.turn]
     split
     · rename_i f _
       refine Mem.SameShape.trans' ih
-        (Ret.out_shape (V := Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f) rfl
+        (Ret.out_shape (V := Valuation.entry (c k) 0 (Kernel.turns contract g c paths k).1 f) rfl
           fun x hx => ?_)
       unfold Ret.pick at hx
-      cases hp : paths.find?
-          (Ret.check contract (Valuation.entry (c k) 0 (Kernel.mems contract g c paths k) f)) with
+      cases hp : paths.find? (Ret.check contract
+          (Valuation.entry (c k) 0 (Kernel.turns contract g c paths k).1 f)) with
       | none => simp [hp] at hx
       | some ps =>
         simp only [hp, Option.getD_some] at hx
@@ -943,7 +943,9 @@ address check (`Kernel.apartFail` below the start memory's `next`), with the che
 block's end, its size above the largest signed index, its space or window base, its bytes at the
 generic address 0, an overlap one thread can access, two window bases of one space, or a window's
 range over another window's or over a block of the generic or global space or its address. With
-or without `fmul contract` (the flag `contract`, `Kernel.mems contract`). -/
+or without `fmul contract` (the flag `contract`, `Kernel.mems contract`). It tests that memory
+tabulated (`Mem.compact`) by sorting (`Kernel.apartBelow`), the admission's test, and names the
+failure by `Kernel.apartFail` only when that test fails. -/
 def Kernel.apartWhy (contract : Bool) (prog : Program) (fn : Func) (L : Launch)
     (args : List Val) (m : Mem)
     (paths : List (List (Nat × List Cond × Summary))) (ch : Nat → Nat) (ω : Nat → Nat → Nat) :
@@ -953,8 +955,10 @@ def Kernel.apartWhy (contract : Bool) (prog : Program) (fn : Func) (L : Launch)
   else if !noAlloca paths then some "a path's summary has an alloca's effect (noAlloca)"
   else match Grid.start prog fn L args m ch ω with
     | .error _ => some "the start faults"
-    | .ok (g, c) => MojoProof.Sem.Kernel.apartFail (fun a => (prog.layout.ptr a).1) g.mem.next
-        (Kernel.mems contract g c paths g.threads.size).blocks
+    | .ok (g, c) =>
+      let bs := (Kernel.mems contract g c paths g.threads.size).compact.blocks
+      if MojoProof.Sem.Kernel.apartBelow (fun a => (prog.layout.ptr a).1) g.mem.next bs then none
+      else MojoProof.Sem.Kernel.apartFail (fun a => (prog.layout.ptr a).1) g.mem.next bs
 
 /-- **The puts of an elementwise kernel keep a block's key**, for every cells, bytes, number of
 threads and block: `Elem.put` changes bytes only (`Block.put`). -/
