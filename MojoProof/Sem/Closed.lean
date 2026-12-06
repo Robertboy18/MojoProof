@@ -609,6 +609,8 @@ theorem Grid.start_run {prog : Program} {fn : Func} {L : Launch} {args : List Va
   · cases h
   split at h
   · cases h
+  split at h
+  · cases h
   rename_i v2 h2
   cases h
   refine foldlM_mem_inv (P := fun r : Mem × Array Status =>
@@ -834,6 +836,8 @@ theorem Grid.start_closed {prog : Program} {fn : Func} {L : Launch} {args : List
   · cases h
   rename_i u hu
   obtain ⟨hpos, hargs⟩ := Mem.checkClosed_ok hu
+  split at h
+  · cases h
   split at h
   · cases h
   split at h

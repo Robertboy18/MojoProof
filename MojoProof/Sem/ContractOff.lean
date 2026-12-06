@@ -1395,6 +1395,7 @@ theorem Grid.start_contractOff {P Q : Program} (hQ : Q.module = P.module.contrac
   refine Except.Rel.bind_eq _ fun _ _ => ?_
   refine Except.Rel.bind_eq _ fun _ _ => ?_
   refine Except.Rel.bind_eq _ fun _ _ => ?_
+  refine Except.Rel.bind_eq _ fun _ _ => ?_
   refine Except.Rel.bind (R := Eq) (.refl (fun _ => rfl) _) fun x y hxy => ?_
   subst hxy
   obtain ⟨a, tabs⟩ := x

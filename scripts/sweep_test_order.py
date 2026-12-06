@@ -21,8 +21,9 @@ def part_launches(env: dict) -> dict:
     # an invocation only (`invocation` on the logical view): no launch of a value, of a `(` on
     # the next statement's line or of brackets that do not close; a handle by its last binding
     # (`last_binding`: an assignment, a tuple's target, a `with`'s `as`, a `for` target before
-    # its `in`); the controls, a call across lines inside brackets, a keyword argument `h=` and a
-    # name after a `for`'s `in` (`for x in h:`, `range(h)`) no binding
+    # its `in`, of a `comptime for` and an `@parameter for` too); the controls, a call across
+    # lines inside brackets, a keyword argument `h=` and a name after a `for`'s `in` (`for x in
+    # h:`, `range(h)`) no binding
     cases = {'saved = ctx.enqueue_function[k]\n': [],
              'saved = ctx.enqueue_function[k]\n(buf, grid_dim=2)\n': [],
              'ctx.enqueue_function[k\n': [],
@@ -32,6 +33,10 @@ def part_launches(env: dict) -> dict:
              'var h = ctx.compile_function[k]()\nfor h in hs:\n    ctx.enqueue_function(h)\n': [],
              'var h = ctx.compile_function[k]()\nfor i, h in hs:\n    ctx.enqueue_function(h)\n':
                  [],
+             'var h = ctx.compile_function[k]()\ncomptime for h in hs:\n'
+             '    ctx.enqueue_function(h)\n': [],
+             'var h = ctx.compile_function[k]()\n@parameter for h in hs:\n'
+             '    ctx.enqueue_function(h)\n': [],
              'f(ctx.enqueue_function\n[k](x))\n': [(1, 'k')],
              'h = o\nvar h: F = ctx.compile_function[k]()\nctx.enqueue_function(h, x)\n':
                  [(3, 'k')],

@@ -4,7 +4,10 @@ as a written call is (`sweep_complete.completion`). The forms (`forms`), in a st
 at the test's run:
 
 - a subscript `x[i]` (`__getitem__`), a subscript assigned or updated, `x[i] = v`, `x[i] += v`
-  (`__setitem__`), its receiver a value (a type's or a function's parameter list, `List[Int]`,
+  (`__setitem__`, after the right side: keyed after the statement's end, so after the right side's
+  calls and the update's method; its value an operand, an update's result a value of no type read;
+  an update reads the cell first, `__getitem__`, keyed before the update's method), its receiver a
+  value (a type's or a function's parameter list, `List[Int]`,
   `ctx.enqueue_create_buffer[DType.float32](n)`, is none);
 - a binary operator (`+` `-` `*` `/` `//` `%` `**` `<<` `>>` `&` `|` `^` `@`), a comparison (`==`
   `!=` `<` `>` `<=` `>=`, `is`, `is not`), a membership test (`in`, `not in`: the right operand's
@@ -12,10 +15,12 @@ at the test's run:
   operand of `not`, of `and` and of `or`, the condition of an `if`, `elif` or `while` header and of
   a conditional expression);
 - an augmented assignment (`x += v`, each `op=`: `__iadd__` and the others);
-- a `for` loop's iteration over its iterable (`__iter__`, then the iterator's `__next__`), but
-  over the pinned `range` (`sweep_complete.pinned_call` of `range` where it is written: the
-  standard library's range, std/builtin/range.mojo at modular 483e1348, iterates an integer
-  range, read as returning);
+- a `for` loop's iteration over its iterable (`__iter__`, then the iterator's `__next__`, two
+  forms at the iterable's end, `xs.__iter__` and `xs.__iter__().__next__`, the second returning
+  where the first does by constant operands, else of unknown completion: the iterator's type is
+  not read), but over the pinned `range` (`sweep_complete.pinned_call` of `range` where it is
+  written: the standard library's range, std/builtin/range.mojo at modular 483e1348, iterates an
+  integer range, both read as returning);
 - a list, dict or set literal (`[a, b]`, `{k: v}`: the collection's construction).
 
 Each form's completion (`forms`' verdict): it returns when every operand is constant (a number, a
@@ -24,15 +29,17 @@ the name of a type, a function or a module, and groups and subscripts of these w
 pinned when its receiver (the left operand, the right one of `in`, a unary operator's, a
 subscript's, an iterable's) is a value whose type `Src.type_of` reads as a pinned type at its digest
 (`DeviceContext`, `DeviceBuffer`, `HostBuffer`: the pinned file defines the method, else the form
-does not compile), in a file with no `__extension`, and every other operand is pinned or constant;
-or when its receiver is a value of the pinned `Int` (`Src.type_of`: an `Int`-typed binding, an `Int`
-expression's declaration, a `for` target over the pinned `range`; `int` at the run, `cint` for a
-compile-time parameter or a `comptime` or `alias` name of type `Int`, a constant), its method one
-the table reads from the pinned SIMD (`sweep_scope.INT_METHODS`: the operators, comparisons and
-truth value), and every other operand an `Int` value, run-time or compile-time, or an integer
-literal (`lit`: a constant of another type could resolve the form to its own reflected method,
-`__radd__`); a pinned type's receiver takes these operands too; an integer literal on the left of a
-run-time `Int` (`2 * x`) is pinned as the `Int`'s reflected method (`sweep_scope.INT_REFLECTED`:
+does not compile), in a file with no `__extension`, and every other operand is pinned or constant
+(a setter's value a pinned float cast's result too, `float`: `HostBuffer.__setitem__` takes a
+`Scalar[dtype]`, host_buffer.mojo :229 at modular 483e1348); or when its receiver is a value of
+the pinned `Int` (`Src.type_of`: an `Int`-typed binding, an `Int` expression's declaration, a `for`
+target over the pinned `range`; `int` at the run, `cint` for a compile-time parameter or a
+`comptime` or `alias` name of type `Int`, a constant), its method one the table reads from the
+pinned SIMD (`sweep_scope.INT_METHODS`: the operators, comparisons and truth value), and every
+other operand an `Int` value, run-time or compile-time, or an integer literal (`lit`: a constant of
+another type could resolve the form to its own reflected method, `__radd__`); a pinned type's
+receiver takes these operands too; an integer literal on the left of a run-time `Int` (`2 * x`)
+is pinned as the `Int`'s reflected method (`sweep_scope.INT_REFLECTED`:
 `IntLiteral`'s operators take only an `IntLiteral`, int_literal.mojo :183, so the call is
 `x.__rmul__(2)`), its label `x.__rmul__`; a value of a pinned float cast (`float`: one call
 `Float64(i)` of a name of `sweep_scope.FLOATS`, the prelude's, in a file with no `__extension`, a
@@ -340,7 +347,8 @@ def forms(view: str, a: int, b: int, kind_of, pinned_name) -> list[tuple[int, in
     a float cast of `sweep_scope.FLOATS`). An operand that is one integer literal is `lit`, one
     floating-point literal `flit`, each a constant; one call of a pinned float cast (`Float64(i)`)
     is `float`, a value of the pinned SIMD (a constructor's result is of its type, whichever
-    overload the call takes). A decorator's statement (`@...`) has none."""
+    overload the call takes); one of operators and brackets alone (`()`, the empty tuple) is
+    `value`, never a literal. A decorator's statement (`@...`) has none."""
     from sweep_scope import FLOATS, INT_METHODS, INT_REFLECTED
     ts = tokens(view, a, b)
     if not ts or ts[0].text == '@':
@@ -366,6 +374,8 @@ def forms(view: str, a: int, b: int, kind_of, pinned_name) -> list[tuple[int, in
                 'value' if ts[i].text in WORDS else const(kind_of(ts[i]))
         if (k := int_kind(ts[i:j], kind_of)) in ('int', 'cint'):
             return k
+        if all(t.kind == 'op' for t in ts[i:j]):
+            return 'value'               # no operand: `()`, the empty tuple, no literal
         lit = all(t.text in LIT_OPS if t.kind == 'op' else t.kind == 'num' and
                   INT_LITERAL.fullmatch(t.text) or t.kind == 'name' and kind_of(t) == 'lit'
                   for t in ts[i:j])
@@ -415,7 +425,8 @@ def forms(view: str, a: int, b: int, kind_of, pinned_name) -> list[tuple[int, in
     def verdict(recv: str, others: list[str], method: str = '') -> str:
         if recv in CONST and all(o in CONST for o in others):
             return RETURNS
-        if recv == 'pinned' and all(o in CONST + ('pinned', 'int') for o in others):
+        if recv == 'pinned' and all(o in CONST + ('pinned', 'int') or
+                                    o == 'float' and method == '__setitem__' for o in others):
             return PINNED
         if recv in ('int', 'cint') and method in INT_METHODS and \
                 all(o in INT_KINDS for o in others):
@@ -464,10 +475,18 @@ def forms(view: str, a: int, b: int, kind_of, pinned_name) -> list[tuple[int, in
                 continue                 # a method's compile-time parameters (`S[1].f[N=2](x)`)
             else:
                 recv = 'const' if prev.kind == 'str' else 'value'
-            setting = follow == '=' or follow in AUGMENTED
-            add(s0, min(y + 1, n), t.a,
-                text(s0, x) + ('.__setitem__' if setting else '.__getitem__'),
-                verdict(recv, [inner]))
+            if follow == '=' or follow in AUGMENTED:
+                if follow in AUGMENTED:  # an update reads the cell first: its getter
+                    add(s0, min(y + 1, n), t.a, text(s0, x) + '.__getitem__',
+                        verdict(recv, [inner]))
+                # the setter, after the right side's calls and an update's method (keyed after
+                # the statement's end); its value the right side, an update's result a value
+                k = ts[n - 1].b + 1
+                out.append((k, k - 2, text(s0, x) + '.__setitem__',
+                            verdict(recv, [inner, operand(y + 2, n) if follow == '=' else
+                                           'value'], '__setitem__')))
+            else:
+                add(s0, min(y + 1, n), t.a, text(s0, x) + '.__getitem__', verdict(recv, [inner]))
         elif t.text in ('[', '{') and not ends_operand(prev):
             if st.encl[x] >= 0 and ts[st.encl[x]].text == '[' and \
                     ends_operand(ts[st.encl[x] - 1] if st.encl[x] else None):
@@ -483,10 +502,13 @@ def forms(view: str, a: int, b: int, kind_of, pinned_name) -> list[tuple[int, in
         elif x == loop_in:
             if nxt is not None and nxt.text == 'range' and pinned_name(nxt) and \
                     x + 2 < colon and ts[x + 2].text == '(' and st.close[x + 2] == colon - 1:
-                add(x + 1, colon, nxt.a, 'range(...).__iter__', RETURNS)
+                for m in ('__iter__', '__iter__().__next__'):
+                    add(x + 1, colon, nxt.a, 'range(...).' + m, RETURNS)
             else:
-                add(x + 1, colon, t.a, text(x + 1, colon) + '.__iter__',
-                    verdict(operand(x + 1, colon), []))
+                v = verdict(operand(x + 1, colon), [])
+                add(x + 1, colon, t.a, text(x + 1, colon) + '.__iter__', v)
+                add(x + 1, colon, t.a, text(x + 1, colon) + '.__iter__().__next__',
+                    RETURNS if v == RETURNS else UNKNOWN)
         elif t.text in ('and', 'or'):
             for i, j in ((st.bool_left(x), x), (x + 1, st.bool_right(x))):
                 if st.single(i, j):

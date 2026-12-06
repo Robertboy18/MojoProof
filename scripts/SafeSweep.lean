@@ -86,10 +86,13 @@ writes each witness's theorem (`theoremsAll`, `theoremOf`), generated, not writt
 importer's own parse of the file gives the kernel's parameter types, from which `argsText`
 builds the arguments (a buffer at a `byval` struct of a pointer and `i64`s is the pointer to its
 block and its layout's runtime dimensions; at a pointer, the pointer; an integer at an `iN`, that
-integer), and the memory is `Witness.mem` of the buffers, `w`-byte zero cells, with its premises
+integer), and the memory is `Witness.mem` of the buffers, `w`-byte zero cells, the buffers the
+kernel only reads read-only when `Kernel.footOf` gives a footprint (`readOnly`), with its premises
 `Witness.mem_bytesIn` and `Witness.mem_free` (MojoProof/Kernels/Witness.lean, for every list of
-buffers); the theorem is `mojo_safe <name> := P fn at (launch2 …) args mem Kernel.SepChoice
-(fun _ _ => 0) …`, whose admission `mojo_safe` decides by `decide +kernel`, with `#print axioms`
+buffers and flags); the theorem is `mojo_safe <name> := P fn at (launch2 …) args mem
+Kernel.SepChoice (fun _ _ => 0) …`, whose footprint route (`Kernel.footRoute` passes: the
+footprint's family at that launch, no thread run) or else admission `mojo_safe` decides by
+`decide +kernel`, with `#print axioms`
 pinned to `propext`, `Classical.choice` and `Quot.sound`, after an `example` that pins the
 imported program's digest to the kept file's (`rfl`), and a comment that says where the launch
 came from (`Origin`). The witness step checks each written
@@ -129,10 +132,11 @@ digest (`staleCase`: when a kept file's bytes have another digest than kept.tsv 
 refuses with an error naming the file and writes nothing) and a file that changes after its first
 read (`raceCase`: the step reads it once and attempts the bytes it hashed), the generated
 theorems (`witnessCase`: the bitonic step at MojoProofTest/SweepSafe.lean's launch, supplied by
-hand, and `vector_addition` at its example's own launch, each text one that
-MojoProofTest/SweepWitness.lean holds, so the build checks it; an unresolved witness; one argument
-too many; a buffer at an integer parameter; a third dimension; the digest pin after a file's
-`mojo_import`), and exits 1 on a difference. With `--text <root> <path> <kernel> <witness>
+hand, and `vector_addition` of gpu-functions and of gpu-intro, each at its example's own launch,
+each text one that MojoProofTest/SweepWitness.lean holds, so the build checks it; an unresolved
+witness; one argument too many; a buffer at an integer parameter; a third dimension; the digest
+pin after a file's `mojo_import`), the read-only flags of those three texts (`routeCase`), and
+exits 1 on a difference. With `--text <root> <path> <kernel> <witness>
 <test|hand> [<alias>]` it prints one theorem's text (`theoremOf`, the launch's origin `test` or
 `hand`, the file imported from `<root>/<path>` or, with `<alias>`, an earlier import of it): the
 text MojoProofTest/SweepWitness.lean holds.
@@ -171,26 +175,36 @@ def opcode (t : String) : String :=
     | _ => t
   (w.splitOn " ").headD w
 
-/-- Step 4, the spec-free mode at kernel `fn` of program `P`: the outcome and reason (the module
-docstring). -/
-def mode (P : Program) (fn : Func) : String × String := Id.run do
-  if let .error e := clausesFor fn.params then
-    return ("automation failure", oneLine s!"the mode: {e}")
+/-- The paths of kernel `fn` of program `P` as step 4 builds them: each block's summary at both
+flags off (`summarizeAt`), and each of the kernel's segments (`kernelSegs`) that ends at a
+return, as a list of (label, obligations, summary); else step 4's outcome and reason (a block
+outside the fragment, a loop). -/
+def pathsOf (P : Program) (fn : Func) :
+    Except (String × String) (List (List (Nat × List Cond × Summary))) := do
   let mut sums : Array Summary := #[]
   for b in fn.blocks do
     match summarizeAt false P fn b.label (phiCount fn b.label) (fun σ tm => σ.exitAt fn b.label tm)
         false with
     | some S => sums := sums.push S
-    | none => return ("automation failure", s!"the mode: block \
+    | none => throw ("automation failure", s!"the mode: block \
         %{fn.names[b.label]?.getD (toString b.label)} needs fmul contract or alloca (the mode is \
         at both flags off)")
   let idx (l : Nat) : Nat := (fn.blocks.findIdx? (·.label == l)).getD fn.blocks.size
   let succ (i : Nat) : List Nat := ((sums.getD i default).exit.succs).map idx
   let lbl (i : Nat) : Nat := (fn.blocks.getD i default).label
   let some es := (kernelSegs succ (fun _ => false) (fn.blocks.size + 1) [] 0).toOption
-    | return ("automation failure", "the mode: a loop (no invariant)")
-  let paths := (es.filterMap fun (p, e) => if e.isNone then some p else none).map fun p =>
+    | throw ("automation failure", "the mode: a loop (no invariant)")
+  return (es.filterMap fun (p, e) => if e.isNone then some p else none).map fun p =>
     p.map fun i => (lbl i, (sums.getD i default).obls, sums.getD i default)
+
+/-- Step 4, the spec-free mode at kernel `fn` of program `P`: the outcome and reason (the module
+docstring). -/
+def mode (P : Program) (fn : Func) : String × String := Id.run do
+  if let .error e := clausesFor fn.params then
+    return ("automation failure", oneLine s!"the mode: {e}")
+  let ps := pathsOf P fn
+  if let .error r := ps then return r
+  let paths := ps.toOption.getD []
   if !coversEntry P fn paths then
     return ("automation failure", s!"the mode: the path checker does not accept the \
       {paths.length} paths (coversEntry is false)")
@@ -680,18 +694,35 @@ def Origin.text : Origin → String
   | .test => "the test's geometry and sizes, read by the witness step"
   | .hand => "a launch supplied by hand (reduced), not the test's"
 
+/-- The read-only flags of a witness's buffers (`Witness.mem`'s `ro`) at kernel `fn` of program
+`P` and the witness's arguments `xs`: when `Kernel.footOf` gives a footprint at the paths of step
+4 (`pathsOf`), the flag of each buffer, in order, is whether the footprint has a buffer at its
+parameter that the kernel does not write; no flags (`[]`, every block writable) when it gives
+none, or when no flag is `true`. The command's footprint route (MojoProof/Kernels/SafeCmd.lean)
+asks a buffer the kernel only reads to be a read-only block. -/
+def readOnly (P : Program) (fn : Func) (xs : List ((Nat × Nat × List Nat) ⊕ Nat)) : List Bool :=
+  match (pathsOf P fn).toOption.bind (Kernel.footOf P fn) with
+  | some F =>
+    let ro := xs.zipIdx.filterMap fun
+      | (.inl _, i) => some (F.bufs.any fun e => e.param == i && !e.writes)
+      | (.inr _, _) => Option.none
+    if ro.any id then ro else []
+  | none => []
+
 /-- The theorem of kernel `k` of the file of bytes `bytes` (digest `sha`, imported by
 `mojo_import` from `path` under the directory `root`) at witness text `wit`, whose launch came
 from `origin`: its name (`safe_<kernel>`) and its text, the `mojo_import` of the file (as
 `ir_<the digest's first 12>`), an `example` that pins the imported program's digest to `sha`
 (`rfl`: a check of the file after its IR and its manifest row were both replaced fails there),
-and `mojo_safe <name> := P fn at (launch2 gx gy bx by) args (Witness.mem P.layout bufs)
+and `mojo_safe <name> := P fn at (launch2 gx gy bx by) args (Witness.mem P.layout bufs ro)
 Kernel.SepChoice (fun _ _ => 0) (Witness.mem_bytesIn _ _) (Witness.mem_free _ _)`, the
 arguments from the kernel's parameter types (`argsText`), each buffer a block of `n` zero cells
-of `w` bytes, after a `/-! … -/` comment that says the launch's origin (`Origin.text`) and the
-zero-filled memory, then `#print axioms` of its `safe_at` pinned by `#guard_msgs` to `propext`,
-`Classical.choice` and `Quot.sound`; else the reason it has none (the witness unresolved, the
-importer's refusal, a parameter the witness does not match, a launch with a third dimension).
+of `w` bytes, read-only by its flag in `ro` (`readOnly`; no `ro` when it gives none), after a
+`/-! … -/` comment that says the launch's origin (`Origin.text`), the zero-filled memory and,
+with flags, that the buffers the kernel only reads are read-only, then `#print axioms` of its
+`safe_at` pinned by `#guard_msgs` to `propext`, `Classical.choice` and `Quot.sound`; else the
+reason it has none (the witness unresolved, the importer's refusal, a parameter the witness does
+not match, a launch with a third dimension).
 With `some a` for `imported`, the file is the one an earlier `mojo_import … as a` imported (a
 module that imports one file twice defines its blocks or its module twice): no `mojo_import`,
 `P` is `a.prog`, and the `example` pins `a.prog.sha256`. -/
@@ -702,7 +733,7 @@ def theoremOf (bytes : ByteArray) (sha k root path wit : String) (origin : Origi
   let m ← match parse bytes with
     | .ok m => pure m
     | .error e => throw (oneLine s!"importer refusal: {e}")
-  let _ ← match m.check sha with
+  let P ← match m.check sha with
     | .ok P => pure P
     | .error e => throw (oneLine s!"importer refusal: {e}")
   let some i := m.funcs.findIdx? (·.name == k) | throw s!"no function {k} in the file"
@@ -715,6 +746,9 @@ def theoremOf (bytes : ByteArray) (sha k root path wit : String) (origin : Origi
   let bufs := w.args.filterMap fun a => match a with
     | .inl (c, n, _) => some s!"({c}, List.replicate {n} 0)"
     | .inr _ => Option.none
+  let ro := readOnly P fn w.args
+  let roT := if ro.isEmpty then "" else s!"\n      [{", ".intercalate (ro.map toString)}]"
+  let roD := if ro.isEmpty then "" else ",\nthe buffers the kernel only reads read-only"
   let name := s!"safe_{ident k}"
   let a := imported.getD s!"ir_{sha.take 12}"
   let argT := ",\n     ".intercalate args
@@ -725,10 +759,10 @@ def theoremOf (bytes : ByteArray) (sha k root path wit : String) (origin : Origi
     | none => s!"set_option mojo_import.root \"{root}\" in\nmojo_import \"{path}\" as {a}\n\n{pin}"
   let doc := s!"/-! `{name}.safe_at`:\nthe IR's kernel `@{k}`\n\
     safe at {origin.text}\n(`launch2 {gx} {gy} {bx} {by'}`, its buffer sizes and integer \
-    arguments), zero-filled memory\n(`Witness.mem`: every cell 0), not the test's data. -/\n\n"
+    arguments), zero-filled memory\n(`Witness.mem`: every cell 0{roD}), not the test's data. -/\n\n"
   return (name, s!"{head}{doc}mojo_safe {name} :=\n    {a}.prog {a}.fn_{i}\n  \
     at (launch2 {gx} {gy} {bx} {by'})\n    \
-    [{argT}]\n    (Witness.mem {a}.prog.layout\n      [{bufT}])\n    \
+    [{argT}]\n    (Witness.mem {a}.prog.layout\n      [{bufT}]{roT})\n    \
     Kernel.SepChoice (fun _ _ => 0) (Witness.mem_bytesIn _ _) (Witness.mem_free _ _)\n\n\
     /-- info: '{name}.safe_at' depends on axioms:\n[propext, Classical.choice, Quot.sound] -/\n\
     #guard_msgs (whitespace := lax) in\n#print axioms {name}.safe_at\n")
@@ -758,7 +792,9 @@ def completionCase : List String :=
   if completion "n" "d" == want then [] else
     [s!"self-test: completion: {completion "n" "d"}, not {want}"]
 
-/-- The header of a theorem file `--theorems` writes. -/
+/-- The header of a theorem file `--theorems` writes: MojoProof/Kernels/SafeCmd.lean (which
+imports MojoProof/Kernels/FootDec.lean, the footprint's route) and MojoProof/Kernels/Witness.lean
+(the memory and its two premises). -/
 def theoremHeader : String :=
   "import MojoProof.Kernels.SafeCmd\nimport MojoProof.Kernels.Witness\n\n\
     open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym\n\n"
@@ -813,7 +849,10 @@ blocks of 4 threads, 8 cells of 8 bytes, `n = 8`, `j = 1`, `k = 2`; SweepSafe.le
 imports the file), a proved theorem; `vector_addition` of max/examples/gpu-functions at that
 example's own launch, as the witness step reads it (2 blocks of 5 threads, three buffers of 10
 `float32` cells, `size = 10`; its bytes are tests/corpus/vadd's, which MojoProof/Kernels.lean
-imports as `Kernels.vadd`), a proved theorem; an unresolved witness; a witness with one argument
+imports as `Kernels.vadd`), a proved theorem; `vector_addition` of max/examples/gpu-intro at
+that example's own launch (4 blocks of 256 threads, three buffers of 1000 `float32` cells, no
+count; MojoProof/Kernels/VaddIntro.lean imports the file as `Kernels.vaddIntro`), a proved theorem
+on the footprint's route; an unresolved witness; a witness with one argument
 more than the kernel's parameters; a buffer at an integer parameter; a launch with a third
 dimension. -/
 def witCases : List (String × String × String × Origin × Option String × Option String) :=
@@ -825,6 +864,10 @@ def witCases : List (String × String × String × Origin × Option String × Op
     "vector_addition_vector_addition6A6A_793e5fe36a195e73",
     "grid 2 1 1; block 5 1 1; buf 4 10; buf 4 10; buf 4 10; int 10", .test,
     some "MojoProof.Kernels.vadd", none),
+   ("483e1348/vector_addition_vector_addition_vector_addition6A6A_4343bce2f2bfb847.nvptx.ll",
+    "vector_addition_vector_addition6A6A_4343bce2f2bfb847",
+    "grid 4 1 1; block 256 1 1; buf 4 1000; buf 4 1000; buf 4 1000", .test,
+    some "MojoProof.Kernels.vaddIntro", none),
    (witPath, k, "unresolved: n (bound nowhere in max/kernels/src/nn/argsort.mojo)", .test, none,
     some "the witness: unresolved: n (bound nowhere"),
    (witPath, k, "grid 2 1 1; block 4 1 1; buf 8 8 8; buf 8 8 8; int 8; int 1; int 2; int 3",
@@ -867,6 +910,28 @@ def witnessCase : IO (List String) := do
   | .error e => bad := bad ++ [s!"self-test: witness {w}, its file imported: {e}"]
   return bad
 
+/-- The footprint route's case of the self-test: the read-only flags (`readOnly`) in the text of
+the three proved cases of `witCases`: each `vector_addition`'s (gpu-functions' and gpu-intro's),
+`[true, true, false]` after its buffers (its inputs, which it only reads, read-only and its output
+writable, so `mojo_safe` takes the footprint's route), and the bitonic step's none (each of its
+buffers is read and written). -/
+def routeCase : IO (List String) := do
+  let mut bad := []
+  for (p, k, w, o, imp, _) in witCases.take 3 do
+    let b ← IO.FS.readBinFile ("tests/sweep" / p)
+    let want := if k.startsWith "vector_addition" then some "[true, true, false])" else none
+    match theoremOf b (SHA256.hex b) k "tests/sweep" p w o imp with
+    | .ok (_, t) =>
+      let flagged := (t.splitOn "]\n      [true").length > 1 ||
+        (t.splitOn "]\n      [false").length > 1
+      let ok : Bool := match want with
+        | some f => decide ((t.splitOn s!"]\n      {f}\n").length > 1)
+        | none => !flagged
+      unless ok do
+        bad := bad ++ [s!"self-test: route {k}: the flags in its text are not {want}:\n{t}"]
+    | .error e => bad := bad ++ [s!"self-test: route {k}: {e}"]
+  return bad
+
 /-- Run the attempt at every file of `<state>/kept.tsv` whose bytes' digest has no row of
 `<state>/attempts.tsv` at the revision (`attemptAll`), optionally one shard `<i>/<k>` of them;
 or the self-test; or `--theorems`; or `--text` (the module docstring). -/
@@ -888,7 +953,7 @@ def run (args : List String) : IO UInt32 := do
           IO.println s!"self-test: {p}: {o'}: {r'}, not {o}: {r}…"; bad := bad + 1
       | .error e => IO.println s!"self-test: {p}: {e}, not {o}: {r}…"; bad := bad + 1
     for e in (← entryCase) ++ (← staleCase) ++ (← staleShardCase) ++ (← raceCase) ++ walkCase ++
-        (← witnessCase) ++ completionCase do
+        (← witnessCase) ++ (← routeCase) ++ completionCase do
       IO.println e; bad := bad + 1
     IO.println s!"self-test: {bad} differences"
     return if bad == 0 then 0 else 1

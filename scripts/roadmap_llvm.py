@@ -30,8 +30,8 @@ The cards are generated, not written by hand. The inputs are:
   `mojo_import` added for that file, which passed the import's checks. This script reads the
   rows of the cards' L2 theorems and of the modules MojoProof.Kernels.* only. A program that
   only records a corpus file's digest (a mutant that keeps it with another module) is bound to no
-  file. The file must be a manifest row of tests/corpus with the digest the constant records, and
-  have it (`corpus_file`). The gate checks the table against the build
+  file. The file must be a manifest row of tests/corpus or tests/sweep with the digest the
+  constant records, and have it (`corpus_file`). The gate checks the table against the build
   (`lake env lean --run scripts/L3Programs.lean --check`); this script only reads it.
 
 It writes one card per opcode the corpus uses, one per intrinsic family the corpus calls, one
@@ -107,6 +107,7 @@ import gpu_record  # noqa: E402  (the check of a GPU run record: `problem`)
 AREA = ROOT / 'roadmap' / 'llvm-ir'
 KERNEL_CARDS = ROOT / 'roadmap' / 'kernels' / 'cards'
 CORPUS = ROOT / 'tests' / 'corpus'
+KEPT = (CORPUS, ROOT / 'tests' / 'sweep')   # the directories `mojo_import` reads kept files from
 GPU = ROOT / 'tests' / 'gpu'
 LANGREF = 'LLVM LangRef 24.0.0git'
 PTX = 'PTX ISA 9.5'
@@ -499,14 +500,15 @@ def manifest(root: pathlib.Path) -> dict[str, str]:
 
 
 def corpus_file(path: str, sha: str, who: str) -> str:
-    """The corpus file `path` (tests/corpus/<row>) of a program that records digest `sha`: it
-    must be a manifest row of tests/corpus with that sha256, and the file must have it. Anything
-    else is an error here."""
-    m = manifest(CORPUS)
-    row = path.removeprefix('tests/corpus/')
-    assert path.startswith('tests/corpus/') and '..' not in path and m.get(row) == sha, \
-        f'{who}: its file {path} with sha256 {sha} is no manifest row of tests/corpus'
-    f = CORPUS / row
+    """The kept file `path` (tests/corpus/<row> or tests/sweep/<row>, `KEPT`) of a program that
+    records digest `sha`: it must be a manifest row of its directory with that sha256, and the
+    file must have it. Anything else is an error here."""
+    d = next((d for d in KEPT if path.startswith(f'tests/{d.name}/')), None)
+    row = path.removeprefix(f'tests/{d.name}/') if d else path
+    assert d and '..' not in path and manifest(d).get(row) == sha, \
+        f'{who}: its file {path} with sha256 {sha} is no manifest row of tests/corpus or ' \
+        'tests/sweep'
+    f = d / row
     assert f.is_file() and hashlib.sha256(f.read_bytes()).hexdigest() == sha, \
         f'{who}: {path} does not have the sha256 of its manifest row'
     return path

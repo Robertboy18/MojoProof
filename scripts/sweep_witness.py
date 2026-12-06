@@ -100,7 +100,7 @@ a witness is needed only for the rows whose mode applies, which only the attempt
 
 The witness is written to `<state>/witness.tsv` (`file, sha256, kernel, witness`), its text `grid X
 Y Z; block X Y Z; buf W N [D]; int V; ...` or `unresolved: <reason>`; the `path=sha256` of each
-source file it was read from goes to proofs.tsv's `reads`. After each row with a witness, a `#
+source file it was read from goes to proofs.tsv's `reads`, sorted. After each row with a witness, a `#
 condition` line (`# condition, sha256, kernel, text`, a line every reader of the table skips)
 gives the row's condition (sweep_complete.py's `condition`: the pinned calls on the chain to the
 enqueue call, which must return normally for the test to reach that call with its arguments, or
@@ -1035,7 +1035,7 @@ def cmd_witness(state: pathlib.Path, src: pathlib.Path, lib: pathlib.Path | None
     checked against the state's order.tsv), the theorems (`lake env lean --run
     <code>/scripts/SafeSweep.lean --theorems <state> <state>/kept` at `root`, through `wrap` as log
     `theorems`), each theorem file checked (`check`, at most `limit` seconds; a launch of more than
-    `max_threads` threads not checked: `not checked: N threads, above the measured scale`) and
+    `max_threads` threads not checked: `not checked: N threads, above the cutoff`) and
     proofs.tsv written (module docstring). Prints the outcomes' counts and how many modules and
     distinct files of theirs were hashed, how many times, in how long. First, the state's
     order.tsv, read once: none, or one `format_refused` refuses (another format, or a graph another
@@ -1118,14 +1118,14 @@ def cmd_witness(state: pathlib.Path, src: pathlib.Path, lib: pathlib.Path | None
     for t in rows_of(tt.read_text()):
         key = (t['sha256'], t['kernel'])
         sizes = wit.get(key, '-')
-        rd = ','.join(read.get(key, [])) or '-'
+        rd = ','.join(sorted(read.get(key, []))) or '-'  # sorted: two runs' rows compare as text
         cl, ol, res = '-', '-', {'secs': '-', 'rss': '-', 'peak': '-'}
         n = threads(sizes)
         if t['theorem'] == '-':
             o, why = 'automation failure', reason_of(t['reason'], sizes)
         elif max_threads is not None and n is not None and n > max_threads:
             o, why = 'automation failure', (f'the witness ({sizes}): not checked: {n} threads, '
-                                            f'above the measured scale ({max_threads} threads, '
+                                            f'above the cutoff ({max_threads} threads, '
                                             '--max-threads)')
         else:
             res, cl, ol = snapshot_check(

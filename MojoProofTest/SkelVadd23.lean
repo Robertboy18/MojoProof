@@ -375,6 +375,8 @@ theorem start_above {prog : Program} {fn : Func} {L : Launch} {args : List Val} 
   · cases h
   split at h
   · cases h
+  split at h
+  · cases h
   rename_i v1 h1
   have hm1 := foldlM_inv (P := fun r => r.1.FreeAbove) (fun r k r' hs hr => by
     simp only [pure, Except.pure] at hs

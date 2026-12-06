@@ -121,6 +121,14 @@ CTOR = re.compile(r'^\s*\|\s*([A-Za-z_][A-Za-z0-9_\'!?]*)')
 KERNEL = re.compile(r'^mojo_kernel\s+([^\s:]+)\s+:=')
 SAFE = re.compile(r'^mojo_safe\s+([^\s:]+)\s+:=')
 SAFEAT = re.compile(r'(?:^|\s)at\s')
+# What `mojo_safe n := P fn at …` may add besides `n.safe` (MojoProof/Kernels/SafeCmd.lean):
+# `n.safe_at`, and `n.foot`, `n.foot_eq` and `n.fam` on the footprint's route or `n.apart` and
+# `n.obs` on the admission's. Which route a command takes is decided by evaluation, so a text scan
+# declares both: a citation of the other route's name is not caught here (the build is).
+AT_NAMES = ('safe_at', 'obs', 'apart', 'foot', 'foot_eq', 'fam')
+# `mojo_foot n := P fn` adds the family `n`, `n.foot` and `n.foot_eq` (MojoProof/Kernels/
+# FootCmd.lean); its `covers` theorem may be an earlier command's, so none is declared
+FOOT = re.compile(r'^mojo_foot\s+([^\s:]+)\s+:=')
 LOOP = re.compile(r'^\s+loop\s+(\d+)\s*:=')
 MAT = re.compile(r'(?:^|\s)mat\s')
 INV = re.compile(r'\sinv\s*$')
@@ -178,12 +186,15 @@ def scan(text: str) -> tuple[set[str], set[str], set[str], set[str]]:
         if safe and line[:1].strip():
             safe = None
         if safe and SAFEAT.match(line.lstrip()):
-            decls.update((f'{safe}.safe_at', f'{safe}.obs'))
+            decls.update(f'{safe}.{x}' for x in AT_NAMES)
         if (m := SAFE.match(line)) and not GUARD.match(prev.strip()):
             safe = f'{cur}.{m.group(1)}' if cur else m.group(1)
             decls.update((safe, f'{safe}.safe'))
             if SAFEAT.search(line.split(':=', 1)[1]):
-                decls.update((f'{safe}.safe_at', f'{safe}.obs'))
+                decls.update(f'{safe}.{x}' for x in AT_NAMES)
+        if (m := FOOT.match(line)) and not GUARD.match(prev.strip()):
+            full = f'{cur}.{m.group(1)}' if cur else m.group(1)
+            decls.update((full, f'{full}.foot', f'{full}.foot_eq'))
         if impspec and line[:1].strip():
             impspec = None
         if impspec and (m := IMPOP.match(line)):
@@ -342,13 +353,18 @@ CHECKS = [
     ('#guard_msgs (whitespace := lax) in\nmojo_family G := prog\n', set(), {'G.prog', 'G.fn'}),
     ('mojo_kernel k := vadd\n', {'k', 'k.covers', 'k.sound_of', 'k.starts', 'k.sound'}, set()),
     # `mojo_safe n := P fn` declares `n.safe`, and with `at …` (on its line or the next) also
-    # `n.safe_at` and `n.obs`; its `mojo_kernel` declarations may be an earlier command's
+    # both routes' names (`AT_NAMES`); its `mojo_kernel` declarations may be an earlier command's
     # (MojoProof/Kernels/SafeCmd.lean), so none is declared
-    ('mojo_safe s := p f\n', {'s', 's.safe'}, {'s.safe_at', 's.obs', 's.covers'}),
-    ('mojo_safe t := p f\n  at L a m c w h\n', {'t.safe', 't.safe_at', 't.obs'}, set()),
-    ('mojo_safe t1 := p f at L a m c w h\n', {'t1.safe', 't1.safe_at', 't1.obs'}, set()),
+    ('mojo_safe s := p f\n', {'s', 's.safe'}, {'s.safe_at', 's.obs', 's.fam', 's.covers'}),
+    ('mojo_safe t := p f\n  at L a m c w h\n',
+     {'t.safe', 't.safe_at', 't.obs', 't.apart', 't.foot', 't.foot_eq', 't.fam'}, set()),
+    ('mojo_safe t1 := p f at L a m c w h\n', {'t1.safe', 't1.safe_at', 't1.obs', 't1.fam'},
+     set()),
     ('mojo_safe s2 := p f\ntheorem x : True := at\n', {'s2.safe'}, {'s2.safe_at'}),
-    ('#guard_msgs in\nmojo_safe u := p f\n  at L a m c w h\n', set(), {'u', 'u.safe', 'u.safe_at'}),
+    ('#guard_msgs in\nmojo_safe u := p f\n  at L a m c w h\n', set(),
+     {'u', 'u.safe', 'u.safe_at', 'u.fam'}),
+    ('mojo_foot g := p f\n', {'g', 'g.foot', 'g.foot_eq'}, {'g.fam', 'g.covers', 'g.safe'}),
+    ('#guard_msgs in\nmojo_foot g1 := p f\n', set(), {'g1', 'g1.foot'}),
     ('#guard_msgs (drop info) in\nmojo_kernel r := vadd\n', {'r'}, {'r.covers', 'r.sound_of'}),
     ('#guard_msgs in\nmojo_kernel q := vadd\n', {'q'}, {'q.covers', 'q.sound_of'}),
     # a kernel's theorems by its clauses (the names in the audit's dump at MojoProofTest/

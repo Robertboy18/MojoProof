@@ -37,11 +37,12 @@ REACH_UNCOMPILED = re.compile(r'the files that reach it were not compiled \((\d+
 
 
 def amd_apple_reach(r) -> bool:
-    """A row where none of the files that reach it were compiled, and each listed file is an AMD or Apple test by
-    its path (the sweep compiles for NVIDIA GPUs only)."""
+    """A row where none of the files that reach it were compiled, and each of those files is an AMD or Apple test by
+    its path (the sweep compiles for NVIDIA GPUs only). The sweep lists at most three of them and ends a longer list
+    with "; ...": then the others are not known, and the row is not one of these (it stays "not compiled")."""
     m = REACH_UNCOMPILED.fullmatch(r.w) if r.o == 'no test launches it' else None
-    return bool(m) and m[1] == m[2] and all(
-        arch_of(e.split(' through ')[0]) is None for e in m[3].removesuffix('; ...').split('; '))
+    return bool(m) and m[1] == m[2] and not m[3].endswith('; ...') and all(
+        arch_of(e.split(' through ')[0]) is None for e in m[3].split('; '))
 
 
 # (key, stage, what stops it, what removes it, test on the row r: r.o its outcome, r.w its reason, r.safe whether
@@ -149,11 +150,14 @@ def blocker(r) -> str:
 
 
 def safe_digests(site) -> set[str]:
-    """The sha256 of every compiled file that a `safe` theorem of roadmap/llvm-ir/kinds.tsv is about."""
+    """The sha256 of every compiled file that a `safe` theorem of roadmap/llvm-ir/kinds.tsv is about: a kinds row and a
+    roadmap/llvm-ir/programs.tsv row joined on theorem, program and entry, since one theorem can have a kind at each of
+    its programs and entries (scripts/L3Programs.lean, `kindRows`)."""
+    key = ('theorem', 'program', 'entry')
     kh, krows, _ = _tsv(site, 'roadmap/llvm-ir/kinds.tsv')
     ph, prows, _ = _tsv(site, 'roadmap/llvm-ir/programs.tsv')
-    safe = {dict(zip(kh, r))['theorem'] for r in krows if dict(zip(kh, r))['kind'] == 'safe'}
-    return {dict(zip(ph, r))['sha256'] for r in prows if dict(zip(ph, r))['theorem'] in safe}
+    safe = {tuple(d[k] for k in key) for d in (dict(zip(kh, r)) for r in krows) if d['kind'] == 'safe'}
+    return {d['sha256'] for d in (dict(zip(ph, r)) for r in prows) if tuple(d[k] for k in key) in safe}
 
 
 def kernels(site) -> dict:

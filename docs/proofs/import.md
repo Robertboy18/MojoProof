@@ -382,11 +382,11 @@ in 7.00 s and 3,853,164 KB, and one importing `MojoProof.Sem.Matmul` as well in 
 `MojoProof.Import.Command` imports only `Lean` and `MojoProof.Core.Spec.Import` and builds in 4.5 s;
 `MojoProof.Import.TorchLean` with the command builds in 3.5 s, as before, and the command's tests
 in 2.7 s. With the premises from the context and `using`, rebuilding the command and everything
-that imports it took 26 s of wall time and 3.99 GB at most, with the modules built side by side:
+that imports it took 26 s of wall time and 3.99 GiB at most, with the modules built side by side:
 the command 9.5 s, `MojoProof.Import.TorchLean` 6.7 s, the tests 2.9 s (`ImportSpec`), 4.4 s
 (`ImportTorchLean`), 6.5 s (`ImportFacts`) and 2.9 s (`ImportDom`). `torchLean`'s bridges have
 no premises, so its `eq` cases search no hypothesis. With the arguments' types compared at default
-transparency, the same rebuild with `MojoProofTest.GemvTorch` took 23.5 s and 4.03 GB at most: the
+transparency, the same rebuild with `MojoProofTest.GemvTorch` took 23.5 s and 4.03 GiB at most: the
 command 5.2 s, `MojoProof.Import.TorchLean` 7.1 s, the tests 2.9 s (`ImportSpec`), 6.0 s
 (`ImportTorchLean`), 2.8 s (`ImportFacts`) and 2.9 s (`ImportDom`), and `GemvTorch` 4.7 s.
 

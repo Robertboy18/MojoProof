@@ -2,6 +2,7 @@ import MojoProof.Kernels
 import MojoProof.Kernels.SafeCmd
 import MojoProof.Kernels.Witness
 import MojoProofTest.SymPhi
+import MojoProof.Kernels.CumsumFoot
 
 /-!
 # The kernels of docs/help-wanted.md
@@ -27,10 +28,11 @@ is checked with the tests. What is proved:
   at one thread is at that launch's geometry, with a buffer holding 7, not the test's data.
 
 The page's blocks import only MojoProof.Kernels.SafeCmd and MojoProof.Kernels.Witness. This
-module also imports MojoProof.Kernels and MojoProofTest.SymPhi and sets `mojo_kernel.share`, so
-that a function or block summary these files have in common with MojoProof.Kernels' `vadd` and
-`matmul` or MojoProofTest.SymPhi's `naive` is that earlier definition, not a second one (the
-audit's `DUPDEF_tests`); the theorems are the same. `#guard_msgs` pins each theorem's axioms.
+module also imports MojoProof.Kernels, MojoProof.Kernels.CumsumFoot (whose program ChainClear
+names) and MojoProofTest.SymPhi and sets `mojo_kernel.share`, so that a function or block summary
+these files have in common with MojoProof.Kernels' `vadd` and `matmul` or MojoProofTest.SymPhi's
+`naive` is that earlier definition, not a second one (the audit's `DUPDEF_tests`); the theorems
+are the same. `#guard_msgs` pins each theorem's axioms.
 None of these theorems is at a test's launch read by the witness step, so none is credited by
 the sweep (docs/proofs/safe.md).
 -/
@@ -72,14 +74,11 @@ end MojoProofTest.HelpWanted.SetZero
 `u64` 0 at cell `i` for `i < count_arg`. -/
 namespace MojoProofTest.HelpWanted.ChainClear
 
-set_option mojo_import.root "tests/sweep" in
-mojo_import "483e1348/test_cumsum_gpu_cumsum_row_chain_clear_f8baf2a1.nvptx.ll" as ir
-
 -- two blocks of 5 threads, ten 8-byte cells (each 1) in block 1, count 10
-mojo_safe k := ir.prog ir.fn_0
+mojo_safe k := Kernels.cumsumClear.prog Kernels.cumsumClear.fn_0
   at (launch2 2 1 5 1) [.agg [Witness.ptr 1, .agg [.agg [Witness.int 64 10], .agg [.agg []]]],
     Witness.int 32 10]
-    (Witness.mem ir.prog.layout [(8, List.replicate 10 1)])
+    (Witness.mem Kernels.cumsumClear.prog.layout [(8, List.replicate 10 1)])
     Kernel.SepChoice (fun _ _ => 0) (Witness.mem_bytesIn _ _) (Witness.mem_free _ _)
 
 /-- info: 'MojoProofTest.HelpWanted.ChainClear.k.safe_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/

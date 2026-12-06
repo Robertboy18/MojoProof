@@ -711,12 +711,13 @@ def lean_bins(run: dict, cwd: pathlib.Path | None = None) -> tuple[str, ...]:
     distinct one of a run). `ldd` runs in the directory a check runs in (`cwd`, the project
     root: `check`'s) with the environment it runs with (this process's), so the loader reads one
     search path for both; a search path that depends on the directory a process runs in (an
-    entry of `LD_LIBRARY_PATH` that is empty or not absolute) is refused (`Unbuilt`), as is
+    entry of `LD_LIBRARY_PATH` that is empty or not absolute, its entries split at `:` and at
+    `;` as the loader splits them) is refused (`Unbuilt`), as is
     `ldd` failing, not finding a library, or giving a line it does not read, or a file that
     cannot be read."""
     b = pathlib.Path(run.get('prefix', '')) / 'bin' / 'lean'
     if (lp := os.environ.get('LD_LIBRARY_PATH')) and \
-            (rel := [x for x in lp.split(':') if not x.startswith('/')]):
+            (rel := [x for x in re.split('[:;]', lp) if not x.startswith('/')]):
         raise Unbuilt(f'the libraries of {b}: LD_LIBRARY_PATH holds {rel[0]!r}, a path the '
                       'loader reads from the directory a process runs in: the libraries a check '
                       'loads would depend on it; not checked')

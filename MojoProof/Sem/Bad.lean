@@ -229,6 +229,8 @@ theorem Grid.start_size {prog : Program} {fn : Func} {L : Launch} {args : List V
   · cases h
   split at h
   · cases h
+  split at h
+  · cases h
   rename_i v2 h2
   cases h
   have := foldlM_idx_inv (P := fun i (r : Mem × Array Status) => r.2.size = i) _
@@ -260,6 +262,8 @@ theorem Grid.start_trace {prog : Program} {fn : Func} {L : Launch} {args : List 
   simp only [bind, Except.bind] at h
   split at h
   rotate_left
+  · cases h
+  split at h
   · cases h
   split at h
   · cases h

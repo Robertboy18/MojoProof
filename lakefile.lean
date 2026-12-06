@@ -27,9 +27,16 @@ require TorchLean from git
 require mathlib from git
   "https://github.com/leanprover-community/mathlib4" @ "v4.36.0"
 
-/-- The corpus: an input of the modules that import from it, which a changed file rebuilds. -/
+/-- The corpus: an input of the modules that import from it, built before them; as with `sweep`,
+a changed file does not make a built module stale. -/
 input_dir corpus where
   path := "tests/corpus"
+
+/-- The sweep's kept files and their manifest, which the modules that import from them or read
+them need: Lake builds it before them, but a changed file does not make a built module stale
+(Lake awaits a library's `needs` and leaves their traces out of its modules' traces). -/
+input_dir sweep where
+  path := "tests/sweep"
 
 /-- The library: the core (`MojoProof.Core`: definitions and theorems for every machine, with no
 front end; its modules import only `MojoProof.Core.*`, `Mathlib.*` and `FloatLib.*`, checked by
@@ -53,7 +60,7 @@ lean_lib MojoProof where
 @[default_target]
 lean_lib MojoProofKernels where
   globs := #[.andSubmodules `MojoProof.Kernels]
-  needs := #[corpus]
+  needs := #[corpus, sweep]
 
 /-- A changed file and the manifest row of the file before the change: the digest refusal's
 test input. -/
@@ -63,7 +70,7 @@ input_dir stale where
 /-- The test runner and the tests it runs. -/
 lean_lib MojoProofTest where
   globs := #[.submodules `MojoProofTest]
-  needs := #[corpus, stale]
+  needs := #[corpus, sweep, stale]
 
 /-- The test runner (`lake test`): SHA-256 vectors, refusals, and the corpus round trip. -/
 lean_exe mojoproof_test where

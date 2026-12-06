@@ -159,7 +159,8 @@ theorem Grid.start_ok_at {prog : Program} {fn : Func} {L : Launch} {args : List 
       ∀ m : Mem, R m → ∃ v', withAttrs prog.layout m p.ty p.attrs v = .ok v')
     (hal : fn.byvalPlaced prog.layout args = true)
     (hfn : prog.entry fn.name = some fn := by rfl)
-    (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
+    (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl)
+    (hty : fn.checkArgs prog.layout m args = .ok () := by rfl) :
     ∃ g c, Grid.start prog fn L args m ch oracle = .ok (g, c) := by
   have hb := (Program.entry_body hfn).2
   cases hs : Grid.start prog fn L args m ch oracle with
@@ -167,8 +168,8 @@ theorem Grid.start_ok_at {prog : Program} {fn : Func} {L : Launch} {args : List 
   | error e =>
     exfalso
     unfold Grid.start at hs
-    simp only [bind, Except.bind, hfn, hf, hk, Mem.checkClosed_of_closed hC, sharedCheck_ok hsh]
-      at hs
+    simp only [bind, Except.bind, hfn, hf, hk, Mem.checkClosed_of_closed hC, hty,
+      sharedCheck_ok hsh] at hs
     split at hs
     · rename_i e' he
       obtain ⟨r, hr, -⟩ := sharedFold_res hg _ _ hC.above he
@@ -223,7 +224,11 @@ theorem Grid.start_ok_at {prog : Program} {fn : Func} {L : Launch} {args : List 
 * `fn` is the module's `ptx_kernel` definition of its name (`Program.entry`, so it has a body for
   `Thread.start`, `Program.entry_body`), by `rfl` at a concrete module;
 * every block of the shared memory has an address (`sharedFits`, checked by `sharedCheck`), by
-  `rfl` at a concrete module.
+  `rfl` at a concrete module;
+* the arguments pass the start's argument check (`Func.checkArgs`: each a value of its
+  parameter's type, or of `T` for `byval(T)`, naming no block of another address space at that
+  type), by `rfl` at a concrete module whose pointer parameters are generic (`ptr`, which
+  reads no block) and arguments given by their constructors.
 
 It is `Grid.start_ok_at` at the property every memory has. -/
 theorem Grid.start_ok {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
@@ -237,10 +242,11 @@ theorem Grid.start_ok {prog : Program} {fn : Func} {L : Launch} {args : List Val
       ∀ m : Mem, ∃ v', withAttrs prog.layout m p.ty p.attrs v = .ok v')
     (hal : fn.byvalPlaced prog.layout args = true)
     (hfn : prog.entry fn.name = some fn := by rfl)
-    (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
+    (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl)
+    (hty : fn.checkArgs prog.layout m args = .ok () := by rfl) :
     ∃ g c, Grid.start prog fn L args m ch oracle = .ok (g, c) :=
   Grid.start_ok_at (R := fun _ => True) ch oracle hf hk hC hg (fun _ _ => trivial) trivial hbv
-    (fun p v hq hn m _ => hpl p v hq hn m) hal hfn hsh
+    (fun p v hq hn m _ => hpl p v hq hn m) hal hfn hsh hty
 
 /-- **The start's threads, one by one.** For every program, kernel `fn`, launch, argument values,
 memory, address choice `ch` and oracle whose start gives grid `g`, with `fn` the module's
@@ -271,6 +277,8 @@ theorem Grid.start_args {prog : Program} {fn : Func} {L : Launch} {args : List V
   split at h
   · cases h
   rename_i u hu
+  split at h
+  · cases h
   split at h
   · cases h
   split at h

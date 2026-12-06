@@ -24,10 +24,14 @@ by 32 (indices in x, y, z order, x fastest). A thread's special registers come f
   on a memory with `next = 0`, a block 0, or a pointer (of the arguments, or in a byte of a block
   below `next`) to a number from `next` on is unsupported. The check reads no block from `next`
   on, so that the start's grid is closed takes the caller's hypothesis on those blocks' pointer
-  bytes (`Grid.start_closed`). No block of the caller's memory is deleted or replaced: the
-  launch's blocks take the numbers from `next` on, and one whose number has a block is unsupported
-  (`Mem.allocNext`). So a pointer of the launch never comes to point into a block an `alloca`
-  makes, and every block of the caller's memory is, unchanged, a block of the start memory.
+  bytes (`Grid.start_closed`). The arguments are checked next (`Func.checkArgs`): an argument
+  that is not a value of its parameter's type (of `T` for a `byval(T)` parameter), or that names,
+  at a pointer of a non-generic address space at any depth of that type, a block of the memory
+  of another space, is unsupported, the fault naming the argument. No block of the caller's
+  memory is deleted or replaced: the launch's blocks take the numbers from `next` on, and one
+  whose number has a block is unsupported (`Mem.allocNext`). So a pointer of the launch never
+  comes to point into a block an `alloca` makes, and every block of the caller's memory is,
+  unchanged, a block of the start memory.
 * `Grid.Step` is one step of any schedule: a running thread takes a step (`Grid.advance`), or a
   collective call completes for all its participants (`Grid.fire`).
 * `barrier.cta.sync.aligned.all` completes when every thread of the block waits at the same
@@ -570,6 +574,145 @@ theorem _root_.MojoProof.LLVM.Func.checkLaunch_maxntid {md : Module} {fn : Func}
   simp [Func.checkLaunch, Func.ntidLimit, annotDims, hn, ha, hv, hr, hd, hb, bind, Except.bind,
     pure, Except.pure]
 
+mutual
+  /-- Value `v` of type `t` names no block of an address space other than the one its type names,
+  `sp b` being block `b`'s address space (`none` if there is no block `b`): a pointer of type
+  `ptr addrspace(a)` with `a` not 0 is null, names no block, or names a block of space `a`; every
+  pointer of type `ptr` (space 0, the generic space, whose addresses reach every space's: PTX ISA
+  9.5, section 6.4.1.1, Generic Addressing, "The state spaces .const, Kernel Function Parameters
+  (.param), .local and .shared are modeled as windows within the generic address space") passes;
+  a vector, an array or a struct passes when each element passes at its element or field type
+  (`spaceOkAll`, `spaceOkFields`); every other pair passes. LangRef ("Pointer Type"): "Pointer
+  types may have an optional address space attribute defining the numbered address space where
+  the pointed-to object resides." -/
+  def spaceOk (sp : Nat → Option Nat) : Ty → Val → Bool
+    | .ptr a, .ptr p => a == 0 || p.block == 0 || (sp p.block).all (· == a)
+    | .vec _ t, .vec xs => spaceOkAll sp t xs
+    | .arr _ t, .agg xs => spaceOkAll sp t xs
+    | .struct fs, .agg xs => spaceOkFields sp fs xs
+    | _, _ => true
+
+  /-- Every value of `xs` passes `spaceOk` at type `t`. -/
+  def spaceOkAll (sp : Nat → Option Nat) (t : Ty) : List Val → Bool
+    | [] => true
+    | x :: xs => spaceOk sp t x && spaceOkAll sp t xs
+
+  /-- The values `xs` pass `spaceOk` at the types `ts`, paired in order (values or types past the
+  shorter list pass). -/
+  def spaceOkFields (sp : Nat → Option Nat) : List Ty → List Val → Bool
+    | t :: ts, x :: xs => spaceOk sp t x && spaceOkFields sp ts xs
+    | _, _ => true
+end
+
+/-- The type parameter `p` takes its argument at: `T` of its first `byval(T)` attribute (the
+type `launchArgs` copies the argument at), else the parameter's type. -/
+def _root_.MojoProof.LLVM.Param.passTy (p : Param) : Ty :=
+  (p.attrs.findSome? fun | .ty "byval" t => some t | _ => none).getD p.ty
+
+mutual
+  /-- Value `v` is a value of type `t`: `poison` and `undef` are values of every type but `void`,
+  `label` and `metadata`; a word of `w` bits is a value of `i<w>` and of a floating-point type of
+  `w` bits; every pointer is a value of every pointer type (the address space is `spaceOk`'s); a
+  vector of `n` values of the scalar type `t` (`Ty.scalar`) is a value of `<n x t>`, `<8 x i1>`
+  included, which `Layout.encode` does not store; an aggregate of `n` values of `t` is a value of
+  `[n x t]` (no values at `[0 x t]`, whatever `t`); an aggregate of values of the field types, in
+  order and as many, is a value of the struct; nothing else is (`tyOkAll`, `tyOkFields`). -/
+  def tyOk : Ty → Val → Bool
+    | .void, _ | .label, _ | .metadata, _ => false
+    | _, .poison | _, .undef => true
+    | .int w, .bits w' _ => w' == w
+    | .fp f, .bits w _ => w == f.fmt.bitWidth
+    | .ptr _, .ptr _ => true
+    | .vec n t, .vec xs => xs.length == n && t.scalar && tyOkAll t xs
+    | .arr n t, .agg xs => xs.length == n && tyOkAll t xs
+    | .struct fs, .agg xs => tyOkFields fs xs
+    | _, _ => false
+
+  /-- Every value of `xs` passes `tyOk` at type `t`. -/
+  def tyOkAll (t : Ty) : List Val → Bool
+    | [] => true
+    | x :: xs => tyOk t x && tyOkAll t xs
+
+  /-- The values `xs` pass `tyOk` at the types `ts`, paired in order, and there are as many. -/
+  def tyOkFields : List Ty → List Val → Bool
+    | [], [] => true
+    | t :: ts, x :: xs => tyOk t x && tyOkFields ts xs
+    | _, _ => false
+end
+
+/-- Argument `v` suits parameter `p` in memory `m` at layout `l`. A parameter with a `byval(T)`
+attribute (the first one: `Param.passTy`) takes it when the parameter's type is `ptr`, the
+generic space (the launch makes the copy there: `launchArgs`; a `byval` pointer of another space,
+`ptr addrspace(3) byval(i32)`, is this library's restriction, refused whatever the argument), and
+`Layout.encode` stores `v` at `T` (so a vector of elements narrower than a byte is refused there,
+and the empty aggregate passes at every array of no elements, `[0 x T]`, whatever `T`). Any other
+parameter takes a value of its type (`tyOk`, which needs no bytes: `<8 x i1>` passes). Both then
+need `v` to name no block of another address space at that type (`spaceOk`, each block's space
+read from `m`): a pointer argument of a non-generic space naming no block, or the null block,
+passes, and one naming a block of another space is refused. -/
+def argOk (l : Layout) (m : Mem) (p : Param) (v : Val) : Bool :=
+  (if p.attrs.any (· matches .ty "byval" _) then (p.ty matches .ptr 0) && (l.encode p.passTy v).isSome
+    else tyOk p.ty v) && spaceOk (fun b => (m.blocks b).map (·.space)) p.passTy v
+
+/-- **The argument check** of kernel `fn` on argument values `args` in the caller's memory `m` at
+layout `l`: each argument paired with a parameter (in order, by `List.zip`) suits it (`argOk`:
+for a `byval(T)` parameter of type `ptr`, a value `Layout.encode` stores at `T`, and for any
+other parameter a value of its type; in both cases naming no block of another address space at
+that type, inside aggregates and vectors too); the first that does not is unsupported, with a
+message that names its position, the kernel and the type, or the `byval` parameter's space.
+`Grid.start` checks it before any allocation. -/
+def _root_.MojoProof.LLVM.Func.checkArgs (l : Layout) (m : Mem) (fn : Func) (args : List Val) :
+    Except Fault Unit :=
+  match (fn.params.zip args).zipIdx.find? (fun ((p, v), _) => !argOk l m p v) with
+  | some ((p, v), i) =>
+    throw (.unsupported <| if p.attrs.any (· matches .ty "byval" _) && !(p.ty matches .ptr 0) then
+      s!"parameter {i} (from 0) of @{fn.name} is a byval pointer of type {Printer.ty p.ty}, not \
+        ptr: this library's restriction (the launch makes the copy in the generic space)"
+      else if (if p.attrs.any (· matches .ty "byval" _) then (l.encode p.passTy v).isSome
+        else tyOk p.ty v) then
+      s!"argument {i} (from 0) of @{fn.name} names a block of another address space than its \
+        type {Printer.ty p.passTy}"
+      else s!"argument {i} (from 0) of @{fn.name} is not a value of its type {Printer.ty p.passTy}")
+  | none => pure ()
+
+/-- **What the argument check gives**: for every layout, memory, kernel `fn` and argument values
+`args`, if `Func.checkArgs` passes, every parameter and argument paired by `List.zip` pass
+`argOk`. -/
+theorem _root_.MojoProof.LLVM.Func.checkArgs_ok {l : Layout} {m : Mem} {fn : Func}
+    {args : List Val} {u : Unit} (h : fn.checkArgs l m args = .ok u) :
+    ∀ p v, (p, v) ∈ fn.params.zip args → argOk l m p v = true := by
+  intro p v hpv
+  unfold Func.checkArgs at h
+  split at h
+  · cases h
+  · rename_i hn
+    obtain ⟨i, hlt, hi⟩ := List.mem_iff_getElem.1 hpv
+    have := List.find?_eq_none.1 hn ((p, v), i)
+      (List.mem_zipIdx_iff_getElem?.2 ((List.getElem?_eq_getElem hlt).trans (congrArg some hi)))
+    simpa using this
+
+/-- **The argument check passes from `argOk`**: for every layout, memory, kernel `fn` and
+argument values `args`, if every parameter and argument paired by `List.zip` pass `argOk`,
+`Func.checkArgs` passes. -/
+theorem _root_.MojoProof.LLVM.Func.checkArgs_of {l : Layout} {m : Mem} {fn : Func}
+    {args : List Val} (h : ∀ p v, (p, v) ∈ fn.params.zip args → argOk l m p v = true) :
+    fn.checkArgs l m args = .ok () := by
+  unfold Func.checkArgs
+  rw [List.find?_eq_none.2 fun e he => by
+    simpa using h _ _ (List.fst_mem_of_mem_zipIdx he)]
+  rfl
+
+/-- **The argument check reads only the blocks' spaces**: for every layout, kernel, argument
+values and two memories whose blocks have the same address spaces at every number (both no
+block, or blocks of one space), `Func.checkArgs` gives one result on both. -/
+theorem _root_.MojoProof.LLVM.Func.checkArgs_eq {l : Layout} {m₁ m₂ : Mem} {fn : Func}
+    (h : ∀ b, (m₁.blocks b).map (·.space) = (m₂.blocks b).map (·.space)) (args : List Val) :
+    fn.checkArgs l m₁ args = fn.checkArgs l m₂ args := by
+  have : (fun b => (m₁.blocks b).map (·.space)) = fun b => (m₂.blocks b).map (·.space) :=
+    funext h
+  unfold Func.checkArgs argOk
+  rw [this]
+
 /-- The kernel named `fn.name` of `prog` launched with `L` on argument values `args` and memory
 `m`: the grid with every thread at the start of the module's `ptx_kernel` definition of that name
 (`Program.entry`; unsupported if there is none, so neither a helper nor a body that is not the
@@ -579,7 +722,9 @@ address comes from the skeleton choices `ch`: block of threads `b`'s shared memo
 `alloca`s `ch (Nat.pair 1 (Nat.pair n j))` (`Ctx.addr`). Thread `n` gets the payload choices
 `oracle n`. The kernel (`Func.check`), the launch (`Func.checkLaunch`: as many arguments as
 parameters, and the block within the kernel's launch limits) and then the caller's memory
-(`Mem.checkClosed`, unsupported if a pointer names a block from `next` on) and the shared
+(`Mem.checkClosed`, unsupported if a pointer names a block from `next` on), the arguments
+(`Func.checkArgs`: each a value of its parameter's type, or of `T` for `byval(T)` on a parameter
+of type `ptr`, naming no block of another address space at that type; unsupported otherwise) and the shared
 memory's addresses (`sharedCheck`) are checked before any allocation; the
 memory is changed by nothing but the launch's allocations, each at a
 number with no block (`Mem.allocNext`): the start keeps every block of `m`
@@ -594,6 +739,7 @@ def Grid.start (prog : Program) (fn : Func) (L : Launch) (args : List Val) (m : 
   fn.check prog.module
   fn.checkLaunch prog.module L.block args.length
   m.checkClosed args
+  fn.checkArgs l m args
   sharedCheck l prog.module.globals.toList L.dynShared
   let (m, tabs) ← (List.range (volume L.grid)).foldlM (init := (m, [])) fun (m, acc) b => do
     let (m, tab) ← shared l prog.module.globals.toList L.dynShared b
@@ -921,6 +1067,8 @@ theorem Grid.start_blocks {prog : Program} {fn : Func} {L : Launch} {args : List
   · cases h
   split at h
   · cases h
+  split at h
+  · cases h
   rename_i v1 h1
   have hm1 := foldlM_inv (P := fun r => r.1.blocks b = some x) (fun r k r' hs hr => by
     simp only [pure, Except.pure] at hs
@@ -957,6 +1105,8 @@ theorem Grid.start_ctx {prog : Program} {fn : Func} {L : Launch} {args : List Va
   simp only [bind, Except.bind] at h
   split at h
   rotate_left
+  · cases h
+  split at h
   · cases h
   split at h
   · cases h

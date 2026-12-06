@@ -997,7 +997,7 @@ addresses use its constants: the naive matmul's load of round `j` is at `row * 7
 and each of `n.init`, `n.round` and `n.exit` takes `pre θ` as a hypothesis. `pre` reaches the
 kernel theorem only through a goal of its own, `n.pre` (below): `Mat.Pre`
 (MojoProof/Sem/Precond.lean:483) leaves the strides free and the hypothesis `mat … inv`
-generates is over every `Mat.Thread` with no premise (MojoProof/Sym/KernelCmd.lean:1666), so a
+generates is over every `Mat.Thread` with no premise (MojoProof/Sym/KernelCmd.lean:1689), so a
 `pre` used as a bare hypothesis would make the three goals vacuous at `PRE := False` and the
 kernel theorem a claim at strides the addresses do not have. For naive `pre θ`
 states `sA = 768`, `sB = 768`, `sC = 50257` (`entryF_corpus` in

@@ -1143,6 +1143,8 @@ theorem Grid.start_reach_byThreads {prog : Program} {fn : Func} {L : Launch} {ar
     · cases h
     split at h
     · cases h
+    split at h
+    · cases h
     cases h
     exact fun _ ha => nomatch ha
   | tail _ hs ih => exact hs.byThreads (fun n => (Grid.start_ctx h n).2.1) ih

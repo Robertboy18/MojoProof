@@ -66,7 +66,10 @@ def part_complete(env: dict) -> dict:
     line and the line of the overload it resolves to that declares it raises (the kernel in its
     brackets: device_context.mojo :2703, `raises` :2726, documented :2772; a handle
     `compile_function` gives: :2544, :2557, :2592), the request alone, its submission and
-    completion not observed; the summary's count of each (`summary`)."""
+    completion not observed; an enqueue, a call of unknown completion and the same enqueue
+    after it: the first alone claimed, under the pinned calls before it (each site and the
+    condition's last edge read by `Graph.must_at`, as `Graph.must` reads them); the summary's
+    count of each (`summary`)."""
     check = env['check']
     stop = ('\ndef stop() raises -> Int:\n    raise Error("no")\n'
             '\ndef f() raises -> Int:\n    return stop()\n')
@@ -122,6 +125,16 @@ def part_complete(env: dict) -> dict:
            'the test makes this enqueue request at this grid and block; the witness observes neither '
            'the kernel\'s submission nor its completion, and the call can raise after submitting '
            'it', ''])
+    # an enqueue, a call of unknown completion (`fail(0)`), the same enqueue after it: the second
+    # is no must-edge (`Graph.must_at`), so neither its claim nor the first's return is read
+    twice: list = []
+    _, tc = condition_of({'a.mojo': E.K, 't.mojo': E.HD + failn + MAIN.format(
+        E.GO.strip() + '\n    fail(0)')}, twice)
+    check('complete: an enqueue, a call of unknown completion, the same enqueue after it: the '
+          'first alone is claimed, under the pinned calls before it',
+          [twice, tc], [[('ctx.enqueue_function', 't.mojo', 11, '[')],
+                        [('DeviceContext', 't.mojo', 9),
+                         ('ctx.enqueue_create_buffer', 't.mojo', 10)]])
     cols = W.PROOF_COLS
 
     def line(o: str, why: str) -> str:
@@ -258,12 +271,19 @@ def part_implicit(env: dict) -> dict:
     unknown completion; a value's `n + 1` and `if n > 0:` (`n` bound to a float literal),
     `xs[0] = 2`, `for x in xs:` and `not b` (a `List`, a `Bool`: no pinned type), and an `Int`'s
     `n += 1` (`__iadd__`, no method of `INT_METHODS`), each a candidate naming the form
-    (`n.__add__`, `n.__gt__`, `xs.__setitem__`, `n.__iadd__`, `xs.__iter__`, `b.__bool__`); the
+    (`n.__add__`, `n.__gt__`, `xs.__setitem__`, `n.__iadd__`, `xs.__iter__`, `b.__bool__`); a
+    subscript by a run-time index of an imported `var` (`table[i]`, m.mojo re-exporting n.mojo's,
+    by name and by `from n import *`), of an imported `comptime` name (`tab[i]`) and of a name
+    of a module of no file (`from q import tab`), each a candidate naming its `__getitem__`; the
     controls, 1 each: `for i in range(n):` (the pinned `range`), literal operands (`1 + 2 * 3`),
     a `comptime` name's (`N * 2 + N`), a pinned type's operator (`ctx == ctx`, DeviceContext's
-    `__eq__`, device_context.mojo :1523), the row's condition naming that one; the forms read as
-    no call: a type's parameter list (`List[Int]`), a method's (`S[1].f[N=2](x)`), a transfer
-    (`x^`); the order of a form after the call its operand ends with (`f(x) + g()`: `g` first)."""
+    `__eq__`, device_context.mojo :1523), an imported struct's parameter list (`var s: S[1]`), the
+    row's condition naming the pinned operator; the forms read as no call: a type's parameter list
+    (`List[Int]`), a method's (`S[1].f[N=2](x)`), a transfer (`x^`); the order of a form after
+    the call its operand ends with (`f(x) + g()`: `g` first); a setter keyed after its statement's
+    end, its value an operand (a pinned buffer's `hb[0] = Float32(x)` and `hb[0] = 1.5` pinned,
+    `hb[0] = g(x)` and `hb[0] += 1` not, the update's getter first); a `for` loop's two forms,
+    `__iter__` then `__next__`."""
     check = env['check']
     defs = {'launch word': '\ndef before_enqueue_function() raises:\n    raise Error("no")\n',
             'dict': '\ndef get(d: Dict[Int, Int], k: Int) raises -> Int:\n    return d[k]\n'}
@@ -288,13 +308,35 @@ def part_implicit(env: dict) -> dict:
              'range': ('var n = 3\n    for i in range(n):\n        pass', None, None),
              'literal': ('_ = 1 + 2 * 3', None, None),
              'comptime': ('comptime N = 4\n    _ = N * 2 + N', None, None),
-             'pinned': ('_ = ctx == ctx', None, None)}
+             'pinned': ('_ = ctx == ctx', None, None),
+             'imported var': ('var i = 0\n    _ = table[i]', '_ = table',
+                              'a call of unknown completion (table.__getitem__)'),
+             'imported comptime': ('var i = 0\n    _ = tab[i]', '_ = tab',
+                                   'a call of unknown completion (tab.__getitem__)'),
+             'star re-export': ('var i = 0\n    _ = table[i]', '_ = table',
+                                'a call of unknown completion (table.__getitem__)'),
+             'unread module': ('var i = 0\n    _ = tab[i]', '_ = tab',
+                               'a call of unknown completion (tab.__getitem__)'),
+             'imported type': ('var s: S[1]', None, None)}
+    defs.update({'imported var': 'from m import table\n',
+                 'star re-export': 'from m import table\n',
+                 'imported comptime': 'from m import tab\n',
+                 'imported type': 'from m import S\n',
+                 'unread module': 'from q import tab\n'})
+    more = {'imported var': {'m.mojo': 'from n import table\n',
+                             'n.mojo': 'var table = List[Int]()\n'},
+            'star re-export': {'m.mojo': 'from n import *\n',
+                               'n.mojo': 'var table = List[Int]()\n'},
+            'imported comptime': {'m.mojo': 'comptime tab = (1, 2)\n'},
+            'imported type': {'m.mojo': 'struct S[n: Int]:\n    pass\n'}}
     tree = {c: E.HD + defs.get(c, '') + MAIN.format(s) for c, (s, _, _) in cases.items()}
     check('implicit: a function named before_enqueue_function that never returns, a Dict\'s '
-          'd[k] in a callee, a value\'s n + 1, if n > 0, xs[0] = 2, n += 1, for x in xs, not b: '
-          'each a candidate naming it; the controls, the pinned range, literal operands, a '
-          'comptime name\'s, a pinned type\'s ==: 1 each',
-          list(E.pinned_entries(tree).values()),
+          'd[k] in a callee, a value\'s n + 1, if n > 0, xs[0] = 2, n += 1, for x in xs, not b, '
+          'an imported var\'s table[i] (through a re-export, named and by *), an imported '
+          'comptime name\'s tab[i], an unread module\'s tab[i]: each a candidate naming it; the '
+          'controls, the pinned range, literal operands, a comptime name\'s, a pinned type\'s ==, '
+          'an imported type\'s var s: S[1]: 1 each',
+          list(E.pinned_entries(tree, more).values()),
           [may(f'{why} at t.mojo:{line_in(tree[c], "    " + at)}') if at else SURE
            for c, (_, at, why) in cases.items()])
     w, cond = condition_of({'a.mojo': E.K, 't.mojo': tree['pinned']})
@@ -315,6 +357,22 @@ def part_implicit(env: dict) -> dict:
                                             lambda t: True))[0][:2]],
           [[[], [], [], [('f(x).__add__', sweep_implicit.UNKNOWN)],
             [('xs.__getitem__', sweep_implicit.UNKNOWN)]], (14, 13)])
+    kinds.update({'hb': 'pinned', 'Float32': 'type'})
+    sets = ('xs[0] = f(x)', 'hb[0] = Float32(x)', 'hb[0] = g(x)', 'hb[0] += 1', 'hb[0] = 1.5')
+    got = [[(k, lab, v) for k, _, lab, v in sweep_implicit.forms(s, 0, len(s), lambda t: kinds.get(
+        t.text, 'value'), lambda t: True)] for s in sets + ('for x in xs:', 'for i in range(3):')]
+    u, p, r = sweep_implicit.UNKNOWN, sweep_implicit.PINNED, sweep_implicit.RETURNS
+    check('implicit: a setter keyed after its statement\'s end (after the right side\'s calls), '
+          'its value an operand: a pinned buffer\'s of a float cast and of a literal pinned, of a '
+          'call\'s result and of an update unknown, an update\'s getter first; a for loop\'s '
+          '__iter__ then __next__, both '
+          'returning over the pinned range',
+          got, [[(13, 'xs.__setitem__', u)], [(19, 'hb.__setitem__', p)],
+                [(13, 'hb.__setitem__', u)], [(5, 'hb.__getitem__', p), (10, 'hb[0].__iadd__', u),
+                 (11, 'hb.__setitem__', u)],
+                [(12, 'hb.__setitem__', p)],
+                [(11, 'xs.__iter__', u), (11, 'xs.__iter__().__next__', u)],
+                [(17, 'range(...).__iter__', r), (17, 'range(...).__iter__().__next__', r)]])
     return {}
 
 
@@ -324,12 +382,14 @@ def part_runner(env: dict) -> dict:
     `k`, launched at grid 1 by t.mojo's `test_k`, `main` running the suite
     (`TestSuite.discover_tests[__functions_in_module()]().run()`) after the pinned
     `DeviceContext()`: its condition names `test_k`'s pinned calls, `main`'s `DeviceContext` and
-    the runner (`TestSuite.discover_tests().run`), then the tests declared before `test_k`, which
-    the runner runs first (suite.mojo :656 at modular 483e1348, a raise caught at :663-665 but
-    not a test that never ends): `test_a`, whose body never ends, named, `test_z` declared after
-    it not; the controls: `test_k` declared first (no earlier test named); two definitions of
-    `test_a` (the order not read): every other selected test named, `test_z` among them; the
-    summary's count of the rows reached only if earlier tests terminate (`summary`)."""
+    the discovery (`TestSuite.discover_tests`, not the run's return, which follows the test),
+    then `test_k`'s selection (the runner's command-line filters skip it not, suite.mojo :651,
+    :657), then the tests declared before `test_k`, which the runner runs first (suite.mojo :656
+    at modular 483e1348, a raise caught at :663-665 but not a test that never ends): `test_a`,
+    whose body never ends, named, `test_z` declared after it not; the controls: `test_k`
+    declared first (no earlier test named); two definitions of `test_a` (the order not read):
+    every other selected test named, `test_z` among them; the summary's count of the rows
+    reached only if earlier tests terminate (`summary`)."""
     check = env['check']
     tk = '\ndef test_k() raises:\n    var ctx = DeviceContext()\n' + E.BUF + E.GO
     ta = '\ndef test_a() raises:\n    while True:\n        pass\n'
@@ -348,18 +408,22 @@ def part_runner(env: dict) -> dict:
         sweep_scope.PINNED_SUITE['TestSuite'] = was
 
     def want(t: str, earlier: list[str]) -> str:
-        at = {s: line_in(t, s) for s in ('var ctx', 'var buf', 'var c0', 'TestSuite.discover')}
+        at = {s: line_in(t, s) for s in ('var ctx', 'var buf', 'var c0', 'TestSuite.discover',
+                                         'def test_k')}
         return (f'the test reaches this enqueue call with these arguments if these pinned calls '
                 f'return normally: DeviceContext at t.mojo:{at["var ctx"]}, '
                 f'ctx.enqueue_create_buffer at t.mojo:{at["var buf"]}, DeviceContext at '
-                f't.mojo:{at["var c0"]}, TestSuite.discover_tests().run at '
-                f't.mojo:{at["TestSuite.discover"]}' +
+                f't.mojo:{at["var c0"]}, TestSuite.discover_tests at '
+                f't.mojo:{at["TestSuite.discover"]}; the runner runs these tests, its '
+                f'command-line filters (suite.mojo :651, :657 at modular 483e1348) skipping '
+                f'none: test_k at t.mojo:{at["def test_k"]}' +
                 ('; these earlier tests terminate: ' + ', '.join(earlier) if earlier else ''))
     two = cases['two']
     a2 = two.index('def test_a', two.index('def test_k'))
-    check('runner: a discovered test\'s condition: main\'s pinned call and the runner, then the '
-          'earlier tests (test_a, never ending, named; test_z after it not); the controls: test_k '
-          'first, none named; two definitions of test_a: every other selected test named',
+    check('runner: a discovered test\'s condition: main\'s pinned call and the discovery, the '
+          'test\'s selection, then the earlier tests (test_a, never ending, named; test_z after '
+          'it not); the controls: test_k first, none named; two definitions of test_a: every '
+          'other selected test named',
           [[w, sweep_complete.condition_text(c)] for w, c in got],
           [[E.OK, want(cases['earlier'],
                        [f'test_a at t.mojo:{line_in(cases["earlier"], "def test_a")}'])],

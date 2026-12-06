@@ -158,7 +158,8 @@ The fragment the checker accepts:
   constant; the importer already refuses, in every block, a call whose argument at an immediate
   position is not a constant, the positions being those of the recognizer's table,
   `Intrinsic.imm`, whatever the declaration spells, and those the declaration marks `immarg`, and
-  it refuses `immarg` on a call's argument and on a defined function's parameter, so on an
+  it refuses `immarg` on a call's argument, on a defined function's parameter, on a
+  result and in an attribute group, so on an
   imported program this condition never fails) and whose
   attributes
   `Func.check` accepts, with no fast-math flags and no call-site attributes, each argument an
@@ -665,7 +666,7 @@ thread its statement names:
 | `BlockBar.of_waits`, `CanonWait.of_merge`, `BlockRun.of_inv`, `PhaseRun.of_inv` | MojoProof/Sym/CanonBar.lean:146, :632, :671, :702 | a block's barrier from its threads' waits, the warps to their waits, a block's phases, the blocks in turn |
 | `CanonRun.start_sound`, `PhaseRun.start_sound` | CanonBar.lean:814, :552 | Theorem 0 at a canonical run, or at a run at the phase level, with `EndChecks` (:538) |
 | `WarpSegs.run`, `WarpSegsTo.wait`, `WarpSegsBar.wait` | MojoProof/Sym/KernelWarps.lean:113, :284, :409 | one warp's run to its end (`WarpRun`), or to a barrier (`WarpWait`), from its premises in the checker's form (`WarpSegs`, :89; `WarpSegsTo`, :245, its lanes' runs stopping at the barrier; `WarpSegsBar`, :159, its lanes' runs to their ends, cut by `WarpSegsBar.to`, :311) |
-| `Kernel.run_of_prefixes`, `Kernel.run_of_phases` | KernelWarps.lean:467, :550 | a start's run through each block's phases (`Kernel.Prefixes`, :435; or each phase to a barrier a `WarpSegsBar`) to a done grid whose memory is of the last memory predicate, with no end checks: the run and done conjuncts of `kernel_sound_sig`'s run premise (MojoProof/Sym/SigKernel.lean:170) |
+| `Kernel.run_of_prefixes`, `Kernel.run_of_phases` | KernelWarps.lean:467, :550 | a start's run through each block's phases (`Kernel.Prefixes`, :435; or each phase to a barrier a `WarpSegsBar`) to a done grid whose memory is of the last memory predicate, with no end checks: the run and done conjuncts of `kernel_sound_sig`'s run premise (MojoProof/Sym/SigKernel.lean:174) |
 | `Kernel.sound_of_prefixes`, `Kernel.sound_of_phases`, `Kernel.sound_of_warps` | KernelWarps.lean:587, :629, :677 | the kernel theorem from each block's phases between its barriers (`Kernel.Prefixes`, or `WarpSegsBar`), or with no barrier |
 
 The command uses none of these: it calls `summarizeAt` (MojoProof/Sym/Checker.lean:721)

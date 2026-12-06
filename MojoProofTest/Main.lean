@@ -118,6 +118,26 @@ def kernelText (ps b : String) : String :=
 -- or an alignment LangRef allows (`2 ^ 32`, the largest; 0 on a global, the ABI alignment), are
 -- accepted.
 #guard importBytes (kernelText "ptr byval([0 x i8]) %0" "").toUTF8 matches .ok _
+-- The neighbours of the refused `byval` parameters (an `i32` marked byval, a pointer marked byval
+-- twice): a pointer marked byval once, with a scalar's or a struct's type, is accepted.
+#guard importBytes (kernelText "ptr byval(i32) %0" "").toUTF8 matches .ok _
+#guard importBytes (kernelText "ptr byval({ ptr, i64 }) %0" "").toUTF8 matches .ok _
+-- The neighbours of the refused attributes on a value of another type (the `refusals` list): a
+-- `range` of the parameter's integer type, of a vector of integers' element type, wrapping or
+-- the empty `0, 0`, on an `i32` result and at a call's `i32` argument; `immarg` on a parameter of
+-- an intrinsic's declaration; `elementtype` on a pointer argument of an intrinsic's call.
+#guard [kernelText "i32 range(i32 0, 2) %0" "", kernelText "<2 x i32> range(i32 0, 2) %0" "",
+  kernelText "i32 range(i32 -1, 1) %0" "", kernelText "i8 range(i8 0, 0) %0" "",
+  kernelText "i8 range(i8 -128, 255) %0" "",
+  "define range(i32 0, 2) i32 @f() {\n  ret i32 0\n}\n",
+  "define void @h(i32 %0) {\n  ret void\n}\n" ++
+    "define ptx_kernel void @k(i32 %0, ptr %1) {\n  call void @h(i32 range(i32 0, 2) 0)\n" ++
+    "  ret void\n}\n",
+  "declare <2 x i32> @llvm.vector.extract.v2i32.v4i32(<4 x i32>, i64 immarg)\n",
+  "declare void @llvm.lifetime.start.p0(ptr)\n" ++
+    "define ptx_kernel void @k() {\n  %a = alloca i32, align 4\n" ++
+    "  call void @llvm.lifetime.start.p0(ptr elementtype(i32) %a)\n  ret void\n}\n"].all
+  fun t => importBytes t.toUTF8 matches .ok _
 #guard importBytes (kernelText "ptr %0" "  %p = alloca [0 x i8], align 1\n").toUTF8 matches .ok _
 #guard importBytes (kernelText "ptr %0" "  store i8 1, ptr %0, align 4294967296\n").toUTF8 matches
   .ok _
@@ -224,6 +244,25 @@ def ext48 (attr : Bool) : String :=
 
 /-- The defined function `@h(i32 %0)`, which returns. -/
 def hDef : String := "define void @h(i32 %0) {\n  ret void\n}\n"
+
+/-- The definition `@g(ptr byval(i32) %0)`, whose one parameter is marked `byval(i32)`. -/
+def gDef : String := "define void @g(ptr byval(i32) %0) {\n  ret void\n}\n"
+
+/-- The definition `@p(ptr %0)`, a function whose one parameter is an unmarked pointer. -/
+def pDef : String := "define void @p(ptr %0) {\n  ret void\n}\n"
+
+-- The accepted neighbours of the import refusals of `byval` at a call, on a result and in an
+-- attribute group (the `refusals` list): a pointer argument marked `byval(i32)` once, at a call
+-- of `@g`, whose parameter is marked so too; the unmarked call `@h(i32 0)`; the unmarked pointer
+-- argument of `@p`, whose parameter is unmarked; a result marked `noundef`; a group holding the
+-- function attribute `nounwind`, named by a kernel.
+#guard importBytes (typedText gDef "  call void @g(ptr byval(i32) %1)\n").toUTF8 matches .ok _
+#guard importBytes (typedText hDef "  call void @h(i32 0)\n").toUTF8 matches .ok _
+#guard importBytes (typedText pDef "  call void @p(ptr %1)\n").toUTF8 matches .ok _
+#guard importBytes "define noundef i32 @f() {\n  ret i32 0\n}\n".toUTF8 matches .ok _
+#guard importBytes
+  "attributes #0 = { nounwind }\ndefine ptx_kernel void @k() #0 {\n  ret void\n}\n".toUTF8
+  matches .ok _
 
 /-- The declaration of the intrinsic `llvm.nvvm.read.ptx.sreg.tid.x`. -/
 def tidX : String := "declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n"
@@ -936,6 +975,30 @@ def refusals : List (String × String) :=
    (kernelText "ptr sret({ i32, void }) %0" "",
     "parameter of type { i32, void }, which has no size, in '@k'"),
    (kernelText "void %0" "", "parameter of type void, which has no size, in '@k'"),
+   (kernelText "i32 byval(i32) %0" "",
+    "parameter 0 (from 0) of '@k' is of type i32 and marked byval"),
+   (kernelText "ptr byval(float) byval({ ptr, i64 }) %0" "",
+    "parameter 0 (from 0) of '@k' is marked byval 2 times"),
+   (typedText hDef "  call void @h(i32 byval(i32) 0)\n",
+    "argument 0 (from 0) of the call in '@k' (block '%2', statement 0) is of type i32 and marked \
+      byval"),
+   ("define byval(i32) i32 @f() {\n  ret i32 0\n}\n",
+    "the result of '@f' is marked byval"),
+   ("declare byval(i32) i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n",
+    "the result of '@llvm.nvvm.read.ptx.sreg.tid.x' is marked byval"),
+   (typedText gDef "  call void @g(ptr byval(i64) %1)\n",
+    "argument 0 (from 0) of the call in '@k' (block '%2', statement 0) is marked byval(i64), and \
+      the callee's parameter 0 is not marked so"),
+   (typedText pDef "  call void @p(ptr byval(i32) %1)\n",
+    "argument 0 (from 0) of the call in '@k' (block '%2', statement 0) is marked byval(i32), and \
+      the callee's parameter 0 is not marked so"),
+   (typedText gDef "  call void @g(ptr byval(i32) byval(i32) %1)\n",
+    "argument 0 (from 0) of the call in '@k' (block '%2', statement 0) is marked byval 2 times"),
+   (typedText gDef "  call void @g(ptr %1)\n",
+    "argument 0 (from 0) of the call in '@k' (block '%2', statement 0) is not marked byval, and \
+      the callee's parameter 0 is marked byval(i32)"),
+   ("attributes #0 = { byval(i32) }\ndefine ptx_kernel void @k() #0 {\n  ret void\n}\n",
+    "the attribute group #0 holds byval(i32), a parameter attribute"),
    (kernelText "ptr %0" "  %p = alloca [0 x void], align 1\n",
     "alloca of type [0 x void], which has no size, in '@k'"),
    (kernelText "ptr %0" "  %p = alloca { i32, void }, align 4\n",
@@ -959,7 +1022,44 @@ def refusals : List (String × String) :=
    (kernelText "ptr align 3 %0" "",
     "alignment 3 of an align attribute is not a power of two at most 2^32"),
    ("@g = internal addrspace(3) global i8 undef, align 3\n" ++ kernelText "ptr %0" "",
-    "alignment 3 of global @g is not a power of two at most 2^32")]
+    "alignment 3 of global @g is not a power of two at most 2^32"),
+   (kernelText "ptr addrspace(3) byval(i32) %0" "",
+    "unsupported: parameter 0 (from 0) of '@k' is of type ptr addrspace(3) and marked byval: \
+      this library's restriction"),
+   (kernelText "float range(i32 0, 2) %0" "",
+    "parameter 0 (from 0) of '@k' is marked range(i32 0, 2) on a value of type float, where \
+      LangRef (\"Parameter Attributes\", range) says \"This attribute may only be applied"),
+   (kernelText "i32 range(i64 0, 2) %0" "",
+    "parameter 0 (from 0) of '@k' is marked range(i64 0, 2) on a value of type i32, where \
+      LangRef (\"Parameter Attributes\", range) says \"The type must match"),
+   (kernelText "<2 x float> range(i32 0, 2) %0" "",
+    "parameter 0 (from 0) of '@k' is marked range(i32 0, 2) on a value of type <2 x float>"),
+   (kernelText "i32 range(i32 1, 1) %0" "",
+    "parameter 0 (from 0) of '@k' is marked range(i32 1, 1), whose bounds are equal and not 0, 0"),
+   (kernelText "i8 range(i8 0, 300) %0" "",
+    "parameter 0 (from 0) of '@k' is marked range(i8 0, 300), a bound of which is no i8 \
+      constant"),
+   ("define range(i32 0, 2) float @f() {\n  ret float 0.0\n}\n",
+    "the result of '@f' is marked range(i32 0, 2) on a value of type float"),
+   (typedText hDef "  call void @h(i32 range(i64 0, 2) 0)\n",
+    "argument 0 (from 0) of the call in '@k' (block '%2', statement 0) is marked range(i64 0, 2) \
+      on a value of type i32"),
+   ("attributes #0 = { immarg }\ndefine ptx_kernel void @k() #0 {\n  ret void\n}\n",
+    "the attribute group #0 holds immarg, a parameter attribute"),
+   ("attributes #0 = { range(i32 0, 2) }\ndefine ptx_kernel void @k() #0 {\n  ret void\n}\n",
+    "the attribute group #0 holds range(i32 0, 2), a parameter attribute"),
+   ("declare immarg i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n",
+    "the result of '@llvm.nvvm.read.ptx.sreg.tid.x' is marked immarg"),
+   (kernelText "ptr elementtype(i32) %0" "",
+    "parameter 0 (from 0) of '@k' is marked elementtype, where LangRef"),
+   ("define elementtype(i32) ptr @f() {\n  ret ptr null\n}\n",
+    "the result of '@f' is marked elementtype"),
+   (typedText pDef "  call void @p(ptr elementtype(i32) %1)\n",
+    "argument 0 (from 0) of the call in '@k' (block '%2', statement 0) is of type ptr and marked \
+      elementtype"),
+   (typedText hDef "  call void @h(i32 elementtype(i32) 0)\n",
+    "argument 0 (from 0) of the call in '@k' (block '%2', statement 0) is of type i32 and marked \
+      elementtype")]
 
 /-- The tab-separated rows of a file without its header. -/
 def rows (path : System.FilePath) : IO (List (List String)) := do

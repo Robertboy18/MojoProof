@@ -119,11 +119,12 @@ def balanced(text: str, i: int, open_: str, close: str) -> int:
 
 
 def one_call(text: str, i: int) -> bool:
-    """Whether `text` from the `[` at `text[i]` is the rest of one call and nothing after it: the
-    square brackets balanced (`balanced`), then `(` and its arguments balanced, then only white
-    space, as in `r.m[T](n)` and not `r.m[T](n)[0]`, `r.m[T](n).f()` or `r.m[T](n)(2)`."""
-    j = balanced(text, i, '[', ']')
-    a = re.match(r'\s*\(', text[j:]) if j > 0 else None
+    """Whether `text` from the `[` or the `(` at `text[i]` is the rest of one call and nothing
+    after it: the square brackets balanced (`balanced`) when there are any, then `(` and its
+    arguments balanced, then only white space, as in `r.m[T](n)` and `T(n)`, and not
+    `r.m[T](n)[0]`, `r.m[T](n).f()`, `r.m[T](n)(2)` or `T(i) < T(j)`."""
+    j = balanced(text, i, '[', ']') if text[i:i + 1] == '[' else i
+    a = re.match(r'\s*\(', text[j:]) if j >= 0 else None
     return a is not None and balanced(text, j + a.end() - 1, '(', ')') == len(text.rstrip())
 
 
@@ -1257,9 +1258,10 @@ class Src:
 
     def type_of(self, name: str, at: int, seen: tuple = ()) -> str | None:
         """The pinned type (`PINNED`, a name this file `pins`) of the nearest binding of `name` at
-        offset `at` (`nearest_binding`), or None: a declaration (`var x: T`, `var x = T(...)`,
-        `var x = r.<m>[...](...)` of a method `m` of `CREATES` on a pinned DeviceContext `r`,
-        that one call the whole initializer: its brackets balanced and nothing after them), a
+        offset `at` (`nearest_binding`), or None: a declaration (`var x: T`, `var x = T(...)` or
+        `T[...](...)`, `var x = r.<m>[...](...)` of a method `m` of `CREATES` on a pinned
+        DeviceContext `r`, each call the whole initializer, `one_call`: its brackets balanced and
+        nothing after them, so not `T(i) < T(j)`), a
         parameter of an enclosing function declared `T` or `T[...]`, or a `with T(...) as x:`, `T`
         a type of `PINNED_SRC`; `Int` (where the table holds it, `int_table`) for a declaration
         or a parameter, compile-time or run-time, declared `Int` where `Int` is the pinned
@@ -1317,7 +1319,7 @@ class Src:
             return None
         if ty:
             return named(ty, off)
-        if (c := re.match(r'([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*\(.*\)$', e, re.S)) and \
+        if (c := re.match(r'([A-Za-z_]\w*)\s*[\[(]', e)) and one_call(e, c.end() - 1) and \
                 (ty := named(c.group(1), off)):
             return ty
         if (c := re.match(r'([A-Za-z_]\w*)\s*\.\s*(\w+)\s*\[', e)) and c.group(2) in CREATES and \

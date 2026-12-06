@@ -52,7 +52,8 @@ def entry_sets(g, test: str) -> tuple[list[str], list[str]]:
     filter, a run under a branch or never). The runner runs each one it registers in turn,
     a raising one caught (`generate_report` :631, its loop :656 and `try` :663-665), when the
     test runs with no command-line argument (the filters `--only` and `--skip` it parses from
-    `argv()`, :484, :566-586)."""
+    `argv()`, :484, :566-586): a row's condition names that selection of its test
+    (`sweep_complete.SELECTED`)."""
     if test in g._entry_sets:
         return g._entry_sets[test]
     g.text(test)

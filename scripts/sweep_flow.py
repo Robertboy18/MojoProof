@@ -87,13 +87,15 @@ CHAIN_TOKEN = re.compile(r'(?P<str>"[^"\n]*"|\'[^\'\n]*\'|`[^`\n]*`)|(?P<skip><<
                          r'(?P<cut>[,;:=]|\b(?:and|or|not|if|else|for|lambda|return|yield)\b)')
 
 
-def chained(s: str) -> bool:
-    """Whether the statement `s` (a logical view's line, `logical`) holds a comparison chain:
-    two comparisons in one run of operands, at one bracket depth with no `,`, `;`, `:`, `=` or
-    word operator between them (`a < b < c`, `0 < n <= m`). Mojo reads `a < b < c` as
-    `(a < b) and (b < c)`, its middle operand run once (Mojo/docs/site/manual/operators.mdx :160
-    at modular 483e1348), so the comparisons after the first, and their operands, run only when
-    the ones before them hold: a short-circuit operand, as an `and`'s is (`CONDITIONAL`)."""
+def chained(s: str) -> int | None:
+    """The offset in the statement `s` (a logical view's line, `logical`) of the second
+    comparison of its first comparison chain, or None for no chain: two comparisons in one run
+    of operands, at one bracket depth with no `,`, `;`, `:`, `=` or word operator between them
+    (`a < b < c`, `0 < n <= m`). Mojo reads `a < b < c` as `(a < b) and (b < c)`, its middle
+    operand run once (Mojo/docs/site/manual/operators.mdx :160 at modular 483e1348), so the
+    comparisons after the first, and their operands, run only when the ones before them hold: a
+    short-circuit operand, as an `and`'s is (`CONDITIONAL`); what is before the second
+    comparison (`a < b`, and the start of the statement) runs whenever the statement does."""
     runs = [0]
     for m in CHAIN_TOKEN.finditer(s):
         k = m.lastgroup
@@ -107,14 +109,14 @@ def chained(s: str) -> bool:
         elif k == 'cmp':
             runs[-1] += 1
             if runs[-1] > 1:
-                return True
-    return False
+                return m.start()
+    return None
 
 
 def conditional(s: str) -> bool:
     """Whether part of the statement `s` runs only sometimes: a word of `CONDITIONAL` in it, or a
     comparison chain (`chained`)."""
-    return bool(CONDITIONAL.search(s)) or chained(s)
+    return bool(CONDITIONAL.search(s)) or chained(s) is not None
 
 
 def sure_spans(body: str, view: str, decided: dict[int, bool] | None = None,
@@ -128,7 +130,9 @@ def sure_spans(body: str, view: str, decided: dict[int, bool] | None = None,
     `if c: g()` is a suite's), not a compound statement's header (`SUITE`, `HEADER` of
     `COMPOUND`: `if`, `for`, `while`, `with`, `try`, ..., `comptime` or `@parameter` before it),
     without a part that runs only sometimes (`conditional`: a short-circuit operand, a conditional
-    expression, a comprehension, a `lambda`, a chained comparison), and before every statement, at
+    expression, a comprehension, a `lambda`; of a statement with a chained comparison and none of
+    these, its part before the chain's second comparison, `chained`: `first() < middle()` of
+    `first() < middle() < last()`), and before every statement, at
     any depth, that may leave the body or not end (`LEAVES`: `return`, `raise`, `while`; a `return`
     itself runs). A call or launch outside these is a may-edge (`Graph.out`): it may not run. With
     `decided` (the body offset of each `comptime if` the compile decides -> which branch it
@@ -178,8 +182,9 @@ def sure_spans(body: str, view: str, decided: dict[int, bool] | None = None,
                     entered(s) is not None:
                 pend = (ind, 'with', 'with')
             elif top and not SUITE.match(s) and not (h and word in COMPOUND) and \
-                    not conditional(s):
-                out.append((j, k))
+                    not CONDITIONAL.search(s):
+                c = chained(s)
+                out.append((j, k if c is None else j + c))
             if LEAVES.match(s):
                 break
         j = k + 1

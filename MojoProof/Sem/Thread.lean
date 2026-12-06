@@ -215,21 +215,34 @@ def Mem.setLive (m : Mem) (b : Nat) (live : Bool) : Mem :=
 call) or return value, in memory `m` (LangRef, "Parameter Attributes"): an integer outside a
 `range` is poison (element by element in a vector), and so is a pointer whose address in its space
 is zero with `nonnull` or not a multiple of `n` with `align n` (element by element in a vector
-of pointers); a value that is not `defined` with `noundef` is undefined behavior. A `range` of
-another width or on a non-integer, an empty `range` other than `0, 0`, and `nonnull` or `align`
-on a non-pointer are unsupported (the LLVM verifier refuses them). -/
+of pointers); a value that is not `defined` with `noundef` is undefined behavior. Unsupported
+(the LLVM verifier refuses them), whatever the value, `poison` and `undef` included: a `range`
+whose type is not `t`, an integer, nor the element type of `t`, a vector of integers (such as a
+`range` on a `float` parameter: LangRef, "range", "an integer or vector of integers ... the same
+type"), an empty `range` other than `0, 0`, and `nonnull` or `align` on a type that is neither a
+pointer nor a vector of pointers; and a `range` on a word of another width than its type, or on a
+value that is neither a word, `poison` nor `undef`. -/
 def withAttrs (l : Layout) (m : Mem) (t : Ty) (attrs : List Attr) (v : Val) :
     Except Fault Val := do
   let lane (t : Ty) (v : Val) : Except Fault Val := attrs.foldlM (init := v) fun v a =>
     match a, t, v with
-    | _, _, .poison | _, _, .undef => pure v
-    | .range (.int w) lo hi, _, .bits w' b =>
-      if w ≠ w' then throw (.unsupported "range attribute of another width")
+    | .range (.int w) lo hi, .int w₀, .bits w' b =>
+      if w ≠ w' ∨ w₀ ≠ w then throw (.unsupported "range attribute of another width than its value")
       else if lo = hi ∧ lo ≠ 0 then throw (.unsupported "empty range other than 0, 0")
       else pure (if (b.toNat - lo) % (2 ^ w : Int) < (hi - lo) % (2 ^ w : Int) then v else .poison)
+    | .range (.int w) lo hi, .int w₀, .poison | .range (.int w) lo hi, .int w₀, .undef
+    | .range (.int w) lo hi, .vec _ (.int w₀), .poison
+    | .range (.int w) lo hi, .vec _ (.int w₀), .undef =>
+      if w₀ ≠ w then throw (.unsupported "range attribute of another width than its value")
+      else if lo = hi ∧ lo ≠ 0 then throw (.unsupported "empty range other than 0, 0")
+      else pure v
     | .range .., _, _ => throw (.unsupported "range attribute on a non-integer")
     | .flag "nonnull", .ptr s, .ptr p => do pure (if (← m.addr l s p) = 0 then .poison else v)
     | .int "align" n, .ptr s, .ptr p => do pure (if (← m.addr l s p) % n = 0 then v else .poison)
+    | .flag "nonnull", .ptr _, .poison | .flag "nonnull", .ptr _, .undef
+    | .flag "nonnull", .vec _ (.ptr _), .poison | .flag "nonnull", .vec _ (.ptr _), .undef
+    | .int "align" _, .ptr _, .poison | .int "align" _, .ptr _, .undef
+    | .int "align" _, .vec _ (.ptr _), .poison | .int "align" _, .vec _ (.ptr _), .undef => pure v
     | .flag "nonnull", _, _ | .int "align" _, _, _ =>
       throw (.unsupported "nonnull or align on a non-pointer")
     | _, _, _ => pure v

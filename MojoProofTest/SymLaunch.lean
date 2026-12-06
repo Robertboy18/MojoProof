@@ -14,10 +14,11 @@ memory closed for the arguments, address choice and oracle, `Grid.start` returns
 
 The twin of the premise on `byval` arguments: with the size in place of the first buffer (`argsB`),
 `memV` is closed for the arguments, but on `launch2 2 1 2 1` the start faults for every address
-choice and oracle, since the size does not encode as the buffer's type (`byval_twin`). With the size
-left out (`argsV.take 3`, three values for four parameters), `vadd` on `launch2 2 1 2 1` on `memV`
-is refused (`short_refused`): the start compares the number of arguments with the number of
-parameters (`Func.checkLaunch`, MojoProof/Sem/Grid.lean).
+choice and oracle, since the size does not encode as the buffer's type (`byval_twin`, the
+argument check's fault). With the size left out (`argsV.take 3`, three values for four
+parameters), `vadd` on `launch2 2 1 2 1` on `memV` is refused (`short_refused`): the start
+compares the number of arguments with the number of parameters (`Func.checkLaunch`,
+MojoProof/Sem/Grid.lean).
 -/
 
 namespace MojoProofTest.SymLaunch
@@ -66,11 +67,13 @@ def argsB : List Val := [.bits 32 (BitVec.ofNat 32 4), buf 2, buf 3, .bits 32 (B
 
 /-- **The twin of the premise on `byval` arguments.** `memV` is closed for `argsB`, but `vadd` on
 `launch2 2 1 2 1` on `argsB` faults, for every address choice and oracle: the size does not encode
-as the first parameter's `byval` type. -/
+as the first parameter's `byval` type, which the start's argument check (`Func.checkArgs`) finds,
+naming the argument and the type. -/
 theorem byval_twin (ch : Nat → Nat) (oracle : Nat → Nat → Nat) :
     memV.Closed argsB ∧
       Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 (launch2 2 1 2 1) argsB memV ch oracle =
-        .error (.unsupported "byval argument not of its type") :=
+        .error (.unsupported s!"argument 0 (from 0) of @{Kernels.vadd.fn_0.name} is not a value \
+          of its type {Printer.ty Kernels.vadd.fn_0.params[0]!.passTy}") :=
   ⟨{ memV_closed with vals := by decide }, rfl⟩
 
 /-- **The twin of the premise on the number of arguments.** `vadd` has four parameters,

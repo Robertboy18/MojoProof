@@ -481,7 +481,7 @@ this one program, launch, argument list and memory, every address choice and the
 theorem kernelK : Kernel.Sound kfP kf L23 (kfK.args (BitVec.ofNat 32 3) outF.2) outF.1
     (fun _ o => o = ω₁) (fun m => some m.blocks)
     (Elem.Out outF.1 outF.2 cell bsF (volume L23.grid * volume L23.block)) :=
-  kfK.sound_loop _ _ outF_closed outF_bytesIn (fun _ _ h => congrArg some h) memF memF_zero
+  kfK.sound_loop _ _ outF_closed rfl outF_bytesIn (fun _ _ h => congrArg some h) memF memF_zero
     (fun _ _ ho k hk V hP hW hE hω hf h0 h1 hM =>
       ⟨⟨k, hk, hP, hW, hE, hω.trans (congrFun (ho : _ = ω₁) k), hf, h0, h1, hM⟩, fun me h => by
         obtain ⟨m₀, hb, hM', hO⟩ := h
@@ -626,7 +626,7 @@ environment. -/
 example : Kernel.Sound kfP kf L23 (kfK.args (BitVec.ofNat 32 3) outF.2) outF.1
     (fun _ o => o = ω₁) (fun m => some m.blocks)
     (Elem.Out outF.1 outF.2 cell bsF (volume L23.grid * volume L23.block)) := by
-  refine kfK.sound_loop _ _ outF_closed outF_bytesIn (fun _ _ h => congrArg some h) memF memF_zero
-    ?_ memF_end
+  refine kfK.sound_loop _ _ outF_closed rfl outF_bytesIn (fun _ _ h => congrArg some h) memF
+    memF_zero ?_ memF_end
 
 end MojoProofTest.KernelContract

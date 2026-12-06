@@ -1,4 +1,5 @@
 import MojoProof.Kernels.SafeCmd
+import MojoProof.Kernels.Witness
 import MojoProofTest.Kernel
 import MojoProofTest.SymNaive
 import MojoProofTest.SymSelect
@@ -16,11 +17,12 @@ import MojoProofTest.SymSelect
   `bitonicT.obs`, `bitonicF.obs`); at the constant
   choice 0 the kernels are safe too (`bitonicT_safe_zero`, `bitonicF_safe_zero`), but the
   command refuses that choice and names the overlapping pair (a buffer and a `byval` copy);
-* `vector_addition` (`Kernels.vadd`, whose `covers` the command reuses), at the launch, memory
-  and oracle of `MojoProofTest.Kernel.kernel22` at the separating choice (`vaddS`); at
-  `kernel22`'s choice 0 the mode's safety (`vadd_safe_zero`) is `Kernel.Safe.of_sound kernel22`
-  (the cross-check, `rfl`), and the command refuses it (two `byval` copies of thread 0 at one
-  address);
+* `vector_addition` (`Kernels.vadd`, whose `covers` the command reuses), at the launch and
+  oracle of `MojoProofTest.Kernel.kernel22` and its memory with the inputs writable (`mem0w`, so
+  the command runs the admission, not the footprint's route) at the separating choice (`vaddS`);
+  at `kernel22`'s choice 0 the mode's safety (`vadd_safe_zero`) is `Kernel.Safe.of_sound
+  kernel22` (the cross-check, `rfl`), and the command refuses it at `mem0w` (two `byval` copies
+  of thread 0 at one address);
 * the twins: the bitonic step with its value buffer shorter than the count (a load out of
   bounds) and `vector_addition` with its output one cell after its first input (a data race),
   each refused with the first obligation left named, and its admission false;
@@ -185,8 +187,17 @@ theorem mem0_free : mem0.FreeAbove :=
   Mem.alloc_freeAbove (Mem.alloc_freeAbove (Mem.alloc_freeAbove Mem.empty_freeAbove
     _ _ _ _ _ _ _ _ _) _ _ _ _ _ _ _ _ _) _ _ _ _ _ _ _ _ _
 
+/-- `mem0`'s blocks with the inputs writable (`Witness.mem`: the inputs' words at addresses 16
+and 32, the output's four words, zero, at 48): the command's footprint route asks a buffer the
+kernel only reads to be a read-only block (`Mem.Buffer`), so at this memory the command runs the
+admission and adds `n.apart` and `n.obs` (`mem0` itself is on the route,
+MojoProofTest/SafeRoute.lean). -/
+def mem0w : Mem :=
+  Witness.mem Kernels.vadd.prog.layout [(4, inA), (4, inB), (4, List.replicate 4 0)]
+
 mojo_safe vaddS := Kernels.vadd.prog Kernels.vadd.fn_0
-  at (launch2 2 1 2 1) args3 mem0 Kernel.SepChoice ω₀ mem0_bytesIn mem0_free
+  at (launch2 2 1 2 1) args3 mem0w Kernel.SepChoice ω₀ (Witness.mem_bytesIn _ _)
+    (Witness.mem_free _ _)
 
 unseal Array.anyM.loop in
 /-- **`vector_addition` is safe at `kernel22`'s choice 0** in the spec-free mode
@@ -208,7 +219,7 @@ at 8, generic 8) overlap, and one thread can access both (Kernels.vadd.fn_0)
 -/
 #guard_msgs (whitespace := lax) in
 mojo_safe vaddZero := Kernels.vadd.prog Kernels.vadd.fn_0
-  at (launch2 2 1 2 1) args3 mem0 ch₀ ω₀ mem0_bytesIn mem0_free
+  at (launch2 2 1 2 1) args3 mem0w ch₀ ω₀ (Witness.mem_bytesIn _ _) (Witness.mem_free _ _)
 
 /-- `vector_addition`'s arguments with the output one cell (4 bytes) after the first input's
 start, in block 1, and the count 3. -/

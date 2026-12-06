@@ -98,13 +98,17 @@ open LLVM Sem
 memory closed for them (`Mem.Closed`), address choice and oracle, if `startCheck` passes and the
 launch passes the kernel's launch check (`Func.checkLaunch`: one argument per parameter, and the
 block within the kernel's `nvvm.maxntid` or `nvvm.reqntid`), `Grid.start` returns a grid and
-contexts, with `fn` the module's `ptx_kernel` definition of its name (`Program.entry`) and its
-shared memory placed (`sharedFits`), both by `rfl` at a concrete module. `Grid.start_ok`. -/
+contexts, with `fn` the module's `ptx_kernel` definition of its name (`Program.entry`), its
+shared memory placed (`sharedFits`), both by `rfl` at a concrete module, and the arguments
+passing the start's argument check (`Func.checkArgs`: each a value of its parameter's type naming
+no block of another address space at it), by `rfl` at a concrete module whose pointer parameters
+are generic and arguments given by their constructors. `Grid.start_ok`. -/
 theorem Grid.start_of_check {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     (ch : Nat → Nat) (oracle : Nat → Nat → Nat) (hC : m.Closed args)
     (hl : fn.checkLaunch prog.module L.block args.length = .ok ())
     (hk : startCheck prog fn args = true) (hfn : prog.entry fn.name = some fn := by rfl)
-    (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
+    (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl)
+    (hty : fn.checkArgs prog.layout m args = .ok () := by rfl) :
     ∃ g c, Grid.start prog fn L args m ch oracle = .ok (g, c) := by
   simp only [startCheck, Bool.and_eq_true] at hk
   obtain ⟨⟨hf, hg⟩, hp⟩ := hk
@@ -120,7 +124,7 @@ theorem Grid.start_of_check {prog : Program} {fn : Func} {L : Launch} {args : Li
       ((Bool.and_eq_true _ _).mp (List.all_eq_true.1 (hp' p v h).1 a ha)).1) (hp' p v h).2.2
       (hp' p v h).2.1⟩)
     (Func.byvalPlaced_of_none fun p v h t ht =>
-      absurd (List.all_eq_true.1 (hp' p v h).1 _ ht) (by simp [keepsBits])) hfn hsh
+      absurd (List.all_eq_true.1 (hp' p v h).1 _ ht) (by simp [keepsBits])) hfn hsh hty
   revert hf
   cases fn.check prog.module <;> simp [Except.toBool]
 

@@ -1189,16 +1189,28 @@ def runMeta {α : Type} (env : Environment) (x : Meta.MetaM α) : IO α := do
   let (a, _) ← (x.run' {} {}).toIO ctx { env }
   return a
 
-/-- The table's text for the theorems `names`, header first, rows sorted. -/
+/-- `n`, or the one declaration `n` is an alias of (`addAlias`, as `mojo_safe` names an earlier
+theorem of a statement it would add, or `export`) when `n` is no constant of `env`. -/
+def resolveAlias (env : Environment) (n : Name) : Name :=
+  if env.contains n then n else match (getAliasState env).find? n with
+    | some [c] => c
+    | _ => n
+
+/-- `names` with each alias replaced by its declaration (`resolveAlias`), without repetition. -/
+def resolveAll (env : Environment) (names : Array Name) : Array Name :=
+  names.foldl (fun o n => let c := resolveAlias env n; if o.contains c then o else o.push c) #[]
+
+/-- The table's text for the theorems `names`, each alias read as its declaration and one row set
+for each declaration (`resolveAll`), header first, rows sorted. -/
 def table (env : Environment) (names : Array Name) : IO String := do
-  let rows := (← runMeta env (names.flatMapM (rowsOf env))).qsort (· < ·)
+  let rows := (← runMeta env ((resolveAll env names).flatMapM (rowsOf env))).qsort (· < ·)
   return header ++ String.join (rows.toList.map (· ++ "\n"))
 
-/-- The theorems of the table: the cards' L2 names, then every theorem of the modules `mods` that
-concludes soundness (`soundTerms`) of a program bound to a corpus file with its function
-(`boundSound`). -/
+/-- The theorems of the table: the cards' L2 names, each alias read as its declaration
+(`resolveAll`), then every theorem of the modules `mods` that concludes soundness (`soundTerms`)
+of a program bound to a corpus file with its function (`boundSound`). -/
 def theorems (env : Environment) (mods : NameSet) : IO (Array Name) := do
-  let mut out : Array Name := (← cardNames).map String.toName
+  let mut out : Array Name := resolveAll env ((← cardNames).map String.toName)
   let files := MojoProof.LLVM.progFiles.getState env
   for i in [0:env.header.moduleNames.size] do
     if mods.contains env.header.moduleNames[i]! then
@@ -2251,6 +2263,12 @@ unsafe def runSelfTest : IO UInt32 := do
   if got != want || kept != some vadd then
     IO.eprintln s!"self-test failed: expected\n{want}and the mutant's digest {vadd}, not {kept}"
     return 1
+  -- An alias (`L3Test.Alias.outer`, an `export` of `outer`) is read as its declaration, once.
+  let al := `L3Test.Alias.outer
+  let alT ← table env #[al, o `outer]
+  if resolveAlias env al != o `outer || alT != (← table env #[o `outer]) then
+    IO.eprintln s!"self-test failed: the alias {al} is not read as {o `outer}:\n{alT}"
+    return 1
   -- The witness rule on the main module's candidates only; the witness, kinds and evidence
   -- checks all run, and any failing fails the test.
   let mut ok := true
@@ -2529,7 +2547,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   let set := mods.foldl NameSet.insert {}
   let names ← theorems env set
   let vs ← verdicts env set
-  let evNames := (← cardNamesAt ["L3", "L4"]).map String.toName
+  let evNames := resolveAll env ((← cardNamesAt ["L3", "L4"]).map String.toName)
   let texts := [← table env names, witnessTable (names ++ evNames) vs,
     ← evidenceTable env evNames vs, ← kindsTable env vs names]
   if args == ["--check"] then

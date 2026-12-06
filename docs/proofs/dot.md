@@ -558,6 +558,6 @@ depth 2 (`depth_holds`) and above the error `u S + 4 C` of the grade at depth 0,
   docs/proofs/spec.md); the naive kernel's cells are read with statement 11's `dotBound` forms.
 * Statements 15 and 16 hold for every IEEE format, flag, oracle sequence, lane count, lane
   length, length, tree over the lanes and input grade. They are about the words `treeDot`,
-  `groupDot` and the butterfly's lanes, not about a program: that the gemv kernel stores
-  `warpDot` of its row's pairs is a plan (docs/proofs/gemv.md, item 7), so no kernel is shown to
-  meet `MojoProof.Core.laneVecGrade`.
+  `groupDot` and the butterfly's lanes, not about a program. gemv_kernel's kernel theorem
+  (`MojoProofTest.GemvSound.kernel_sound`, docs/proofs/gemv.md, item 7) is the one program shown
+  to meet `MojoProof.Core.laneVecGrade`: its rows are `warpDot` of their pairs up to NaNs.

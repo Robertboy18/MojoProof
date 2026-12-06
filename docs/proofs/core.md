@@ -220,7 +220,7 @@ bytes, as `racy` does now on a machine without `placeInj`; `toy` gives it now, a
 it is in "The law on `place`" below. Each trace is written out as a list; a `#guard` checks that
 the ring's and the hand-over's lists are their runs' traces (`final (ring true n) n` and
 `MojoProofTest.Core.Laminar.run true true k nw`). The kernel's time is its check of the proof
-alone; memory is the process's peak, under a limit of 24 GB.
+alone; memory is the process's peak, under a limit of 24 GiB.
 
 | trace | events | kernel, every pair | memory | kernel, clocks | memory | kernel, fewer pairs | memory |
 |---|---|---|---|---|---|---|---|
@@ -272,7 +272,7 @@ at the launch). The kernel gains less than the evaluator. The pairs it skips wer
 the clock pass, which first tested whether one of the two accesses writes, and the byte comparisons,
 which dominate in `vector_addition`'s shape, where nothing orders two threads' accesses, are the
 same. The kernel's time still grows with about the square of the events (5 times from 96 to 192
-events, 3.7 times from 192 to 384), and the launch is still out of memory at 24 GB in one proof. So
+events, 3.7 times from 192 to 384), and the launch is still out of memory at 24 GiB in one proof. So
 `decide +kernel` on `racy`, comparing bytes, fits the tests' traces, of up to a few hundred events,
 and not one launch of a corpus kernel in one proof. Comparing intervals (`placeInj`), it fits
 `vector_addition`'s launch through `sig` in one proof ("The law on `place`" below), and the number
@@ -296,7 +296,7 @@ evaluator (a `#guard` beside the definition), not by the kernel. For `vector_add
 through `sig` the kernel checks it too: `MojoProofTest.RacySig.trSig_run` (`decide +kernel`,
 MojoProofTest/RacySigRun.lean) evaluates the start and the run in one proof.
 
-Measured with `set_option profiler true`, one process under a limit of 24 GB; the kernel's time is
+Measured with `set_option profiler true`, one process under a limit of 24 GiB; the kernel's time is
 its check of each chunk's lemma:
 
 | trace | events | positions per chunk | chunks | kernel, each chunk | kernel, all chunks | process | memory |
@@ -361,13 +361,13 @@ accesses that do not write and are skipped, and 63,350 are visited. Of those, 62
 ordered and none shares a byte. Comparing bytes, the byte comparisons are the same as in the
 clock pass, 1,615,200, and the placements fall from 655,200 to 4,272, one for each byte of each
 access; by chunks (above), the kernel checked those pairs in 266 to 283 s, in 12 chunks of 57
-positions, where one proof of the launch was out of memory at 24 GB. Comparing intervals, since
+positions, where one proof of the launch was out of memory at 24 GiB. Comparing intervals, since
 `sig` gives `placeInj`, the 62,850 pairs are 62,850 checks of intervals (`Access.meets`) and no
 two bytes are compared: 77 s by the same chunks, and 64 s and 9.1 GB in one proof.
 
 **Checking the bytes first, measured and not taken.** `Scan.races` checks the order before the
 bytes. Two variants, each a copy of `Scan.races`, `Scan.step` and `scan` in a scratch file outside
-the library, checked by `decide +kernel` beside the body above, one process under 24 GB, kernel
+the library, checked by `decide +kernel` beside the body above, one process under 24 GiB, kernel
 time from `set_option profiler true`:
 
 | check | body above | bytes first (`Sig.share`, then order, then exemption) | buffers first under `placeInj`, then the body above |
@@ -402,7 +402,7 @@ the default, which `toy` and `aliased` keep, gives every byte `0`. So the varian
 Two accesses that share a byte are compared once for each byte they share, and no others are.
 At the launch, each of the 4,272 bytes is a byte of one access only, so no pair is compared.
 
-The measurement was made in one process under 24 GB, the sorted visit first at the launch, with
+The measurement was made in one process under 24 GiB, the sorted visit first at the launch, with
 the small tests twice each. Kernel time is the time of `addDecl` of the `decide` proof term (as
 SymBench's `#ktime`); peak memory is the process's `VmHWM`:
 
@@ -456,11 +456,11 @@ machine without it keeps the byte test, and `racy_iff` is unchanged for every ma
 bytes (`aliased_Racy`, by `decide +kernel`).
 
 Measured with `set_option profiler true`, each check alone with asynchronous elaboration off, one
-process under a limit of 24 GB:
+process under a limit of 24 GiB:
 
 * `vector_addition`'s launch through `sig` (the table of "By chunks" above): 266 s of kernel time
   by chunks before, 77 s by the same chunks after, and 64 s in one proof (9.1 GB), where one
-  proof comparing bytes was out of memory at 24 GB. `MojoProofTest.RacySig.vadd_sig_racy` is now
+  proof comparing bytes was out of memory at 24 GiB. `MojoProofTest.RacySig.vadd_sig_racy` is now
   that one proof.
 * The traces of the tests written out, on two copies of each machine that differ only in
   `placeInj` (`some` and `none`), in one process: the ring at 8 threads 81 ms comparing intervals
@@ -498,7 +498,7 @@ the trace and built the bytes of both at each frozen one: `W·A` pairs. Bytes ar
 decidable equality and the numbering `S.key` (`MojoProof.Core.Sig.key`, a field with a default, so that no
 machine has to give one); `MojoProof.Core.kept_iff` holds for every numbering.
 
-The evaluator tests (`lake test`, after `lake build mojoproof_test`, under a limit of 16 GB) check
+The evaluator tests (`lake test`, after `lake build mojoproof_test`, under a limit of 16 GiB) check
 `kept` through `sig` on every run with `race` (`MojoProofTest.runF32`, `MojoProofTest.runText`).
 They took 43 min 52.60 s with the first of those bodies, 5 min 44.96 s with the second
 (peak 1.89 GB; 5 min 37.12 s and 5 min 39.61 s in later runs), 2 min 43.11 s with this one
@@ -540,7 +540,7 @@ MojoProof/Sem/SigDef.lean):
    `MojoProof.Sem.Grid.run` on the launch of `MojoProofTest.vaddTests`, reversed), 684 events,
    oldest first, written out by `trace_literal%`, with a `#guard` that it is the run's and a `#guard
    !racy sig trSig` (the evaluator). Comparing bytes, one proof by `decide +kernel` was out of
-   memory at 24 GB, after 2 min 21 s, as on the toy machine, and `racy_by_chunks 57` proved it in
+   memory at 24 GiB, after 2 min 21 s, as on the toy machine, and `racy_by_chunks 57` proved it in
    12 chunks and 266 to 283 s of kernel time with a peak of 8.4 to 8.5 GB ("By chunks" above).
    Comparing intervals (`placeInj`, "The law on `place`" above),
    `MojoProofTest.RacySig.vadd_sig_racy` proves it in one proof by `decide +kernel`, in 64 s of
@@ -613,7 +613,7 @@ both refuse (`#guard`s, the evaluator's).
 **Step 3, the measurement.** Each check timed in one to three rounds, in a file of its own outside
 the build that imports MojoProofTest/MetaRun.lean and copies SymBench's `#ktime` (the time of
 `addDecl` on the proof `decide +kernel` builds, with `Elab.async` off), through `lake env lean`
-under a 16 GB limit, on 8 cores of a machine whose other cores ran other builds. The valuation is
+under a 16 GiB limit, on 8 cores of a machine whose other cores ran other builds. The valuation is
 the one of the test MojoProofTest/MetaRun.lean, at `%21`'s entry: thread 5 of `vector_addition`,
 from the start `MojoProofTest.startF32` makes, run by the evaluator to the block.
 

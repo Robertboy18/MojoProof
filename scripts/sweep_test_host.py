@@ -129,7 +129,10 @@ def part_host(env: dict) -> dict:
     `sweep_scope.one_call`): no `HostBuffer`, its store a candidate; the mutant reading the call
     to its `[` only: proved; and `one_call` on calls by hand: one call (white space after it, a
     space before its arguments) true; an index, a method, a sum or a second call after it, no
-    arguments, an unclosed call false."""
+    arguments, an unclosed call false. Then `Src.type_of` of a declaration by a constructor's call
+    (`var b = Int(i)`, also with a space before its arguments): `Int`; of a comparison or a sum
+    after it (`Int(i) < Int(j)`, `Int(i) + 1`), a second call after it, an unclosed call: none;
+    the mutant reading the constructor to its `(` only (`one_call` true): each `Int`."""
     check = env['check']
     check('host: a host buffer\'s store at a for target over range(8) and range(N) (N a '
           'comptime 8), as_span, unsafe_ptr; Int products and differences with a comptime '
@@ -342,4 +345,25 @@ def part_host(env: dict) -> dict:
           'aside); not an index, a method, a sum or a second call after it, no arguments, an '
           'unclosed call', [sweep_scope.one_call(t, t.index('[')) for t in calls],
           [True] * 3 + [False] * 6)
+    inits = ['Int(i)', 'Int (i)  ', 'Int(i) < Int(j)', 'Int(i) + 1', 'Int(i)(2)', 'Int(i']
+
+    def typed() -> list:
+        out = []
+        for x in inits:
+            t = f'def f(i: Int, j: Int):\n    var b = {x}\n    _ = b\n'
+            out.append(sweep_scope.Src(t, 't.mojo').type_of('b', t.index('_ = b')))
+        return out
+    was = dict(sweep_scope.PINNED), dict(sweep_scope.BUILTIN), dict(sweep_scope.STD)
+    try:
+        W.use_pinned(T.fixture_table())
+        got = [typed()]
+        sweep_scope.one_call = lambda text, i: True
+        got.append(typed())
+    finally:
+        sweep_scope.one_call = one
+        W.use_pinned(*was)
+    check('host: type_of: a constructor\'s call the whole initializer (Int(i), Int (i)): Int; a '
+          'comparison or a sum after it, a second call, an unclosed call: none; the mutant '
+          'reading the constructor to its ( only: each Int', got,
+          [['Int', 'Int', None, None, None, None], ['Int'] * 6])
     return {}

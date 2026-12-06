@@ -97,8 +97,9 @@ summaries `pre`, guards `gs`, path `ps` that `Kernel.pathAccs` accepts and split
 the split's context and the guards taken before it (`Kernel.guardsTo`). -/
 theorem Kernel.pathAccs_effAcc {P : Program} {fn : Func} {fuel : Nat} {l : Nat} {ds : List Cond}
     {S : Summary} {rest : List (Nat × List Cond × Summary)} :
-    ∀ {pre : List Summary} {gs : List (List Summary × SVal)}
-      {ps₀ : List (Nat × List Cond × Summary)} {accs : List (Kernel.FootBuf × Kernel.FootScalar)},
+    ∀ {pre : List Summary} {gs : List (List Summary × SVal × Bool)}
+      {ps₀ : List (Nat × List Cond × Summary)}
+        {accs : List (Kernel.FootBuf × Option Kernel.FootScalar)},
       Kernel.pathAccs P fn fuel pre gs (ps₀ ++ (l, ds, S) :: rest) = some accs →
       ∀ x ∈ S.effs, ∃ o, Kernel.effAcc P fn fuel (S :: ((ps₀.map (·.2.2)).reverse ++ pre))
         (Kernel.guardsTo pre gs l ps₀) x = some o
@@ -127,7 +128,7 @@ theorem Kernel.pathAccs_effAcc {P : Program} {fn : Func} {fuel : Nat} {l : Nat} 
 load through an operand that resolves to a register `r` of the path's start naming a parameter
 `q` (`Kernel.paramOf`), at a plain load statement that `Kernel.copyLoad` accepts for `q`. -/
 theorem Kernel.effAcc_none {P : Program} {fn : Func} {fuel : Nat} {ctx : List Summary}
-    {gs : List (List Summary × SVal)} {x : SEff}
+    {gs : List (List Summary × SVal × Bool)} {x : SEff}
     (h : Kernel.effAcc P fn fuel ctx gs x = some none) :
     ∃ lbl pc p r i q d t sp o al md, x = .load lbl pc p ∧
       Kernel.resolve fuel ctx p = some (.inl r) ∧ Kernel.paramOf fn r = some i ∧
@@ -163,8 +164,8 @@ theorem Kernel.effAcc_none {P : Program} {fn : Func} {fuel : Nat} {ctx : List Su
 statement's `!invariant.load` flag, or a store at a plain store statement whose access it gives
 as a write. -/
 theorem Kernel.effAcc_acc {P : Program} {fn : Func} {fuel : Nat} {ctx : List Summary}
-    {gs : List (List Summary × SVal)} {x : SEff} {e : Kernel.FootBuf} {s : Kernel.FootScalar}
-    (h : Kernel.effAcc P fn fuel ctx gs x = some (some (e, s))) :
+    {gs : List (List Summary × SVal × Bool)} {x : SEff} {e : Kernel.FootBuf}
+    {s : Option Kernel.FootScalar} (h : Kernel.effAcc P fn fuel ctx gs x = some (some (e, s))) :
     (∃ lbl pc p d t sp o al md, x = .load lbl pc p ∧
       fn.stmtAt lbl pc = some ⟨d, .load false t (.mk (.ptr sp) o) al, md⟩ ∧
       Kernel.accOf P fn fuel ctx gs false (md.any (·.1 == "invariant.load")) t sp al p =
@@ -416,9 +417,10 @@ theorem Kernel.footOf_phi_ret {P : Program} {fn : Func}
 
 /-- **The key of an index**: for every program `P`, kernel `fn`, fuel, valuation `V`, path
 `(l, ds, S) :: ps` without `phi`s, operand `v` with key `k` (`Kernel.indexKey`, at the path's
-context) and value at the path's last block: a global index `y` (`Kernel.isGidx`) of a prefix's
-context has key `k` (`Kernel.keyOf`): `v` itself, or the operand of the `trunc` under its `sext`
-(`Kernel.nodeOf_lastWith`). The premises `hy` and `hky` of `Kernel.Foot.Pre.taken_lt`. -/
+context) and value at the path's last block: a global index `y` in 64 or in 32 bits
+(`Kernel.isGidxAny`) of a prefix's context has key `k` (`Kernel.keyOf`): `v` itself, the operand
+of the `trunc` under its `sext`, or the operand of its `zext` (`Kernel.nodeOf_lastWith`). The
+premises `hy` and `hky` of `Kernel.Foot.Pre.taken_lt`. -/
 theorem Kernel.indexKey_gidx {P : Program} {fn : Func} {fuel : Nat} {V : Valuation} {l : Nat}
     {ds : List Cond} {S : Summary} {ps : List (Nat × List Cond × Summary)}
     (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e) {v : SVal}
@@ -427,7 +429,7 @@ theorem Kernel.indexKey_gidx {P : Program} {fn : Func} {fuel : Nat} {V : Valuati
     {w : Val} (hw : v.eval (V.lastWith false l S ps).1
       (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes) = .ok w) :
     ∃ ps₂ y, ps₂ <+: ps ∧
-      Kernel.isGidx P fn fuel (((l, ds, S) :: ps₂).map (·.2.2)).reverse y = true ∧
+      Kernel.isGidxAny P fn fuel (((l, ds, S) :: ps₂).map (·.2.2)).reverse y = true ∧
       Kernel.keyOf fuel (((l, ds, S) :: ps₂).map (·.2.2)).reverse y = some k := by
   have hxq : ∀ {qs : List (Nat × List Cond × Summary)}, qs <+: ps →
       ∀ b ∈ (l, ds, S) :: qs, ∀ x d e, b.2.2.exit ≠ .phi x d e := fun hq b hb =>
@@ -438,7 +440,7 @@ theorem Kernel.indexKey_gidx {P : Program} {fn : Func} {fuel : Nat} {V : Valuati
   have self : (if Kernel.isGidx P fn fuel (((l, ds, S) :: ps).map (·.2.2)).reverse v then
       (Kernel.keyOf fuel (((l, ds, S) :: ps).map (·.2.2)).reverse v).map (·, none) else none) =
         some (k, tw) → ∃ ps₂ y, ps₂ <+: ps ∧
-      Kernel.isGidx P fn fuel (((l, ds, S) :: ps₂).map (·.2.2)).reverse y = true ∧
+      Kernel.isGidxAny P fn fuel (((l, ds, S) :: ps₂).map (·.2.2)).reverse y = true ∧
       Kernel.keyOf fuel (((l, ds, S) :: ps₂).map (·.2.2)).reverse y = some k := by
     intro h
     split at h
@@ -446,7 +448,7 @@ theorem Kernel.indexKey_gidx {P : Program} {fn : Func} {fuel : Nat} {V : Valuati
       obtain ⟨k', hk', hk⟩ := Option.map_eq_some_iff.1 h
       simp only [Prod.mk.injEq] at hk
       obtain ⟨rfl, -⟩ := hk
-      exact ⟨ps, v, List.prefix_refl _, hg, hk'⟩
+      exact ⟨ps, v, List.prefix_refl _, Bool.or_eq_true_iff.2 (.inl hg), hk'⟩
     next => cases h
   unfold Kernel.indexKey at h
   dsimp only at h
@@ -464,8 +466,18 @@ theorem Kernel.indexKey_gidx {P : Program} {fn : Func} {fuel : Nat} {V : Valuati
         subst hc₁
         obtain ⟨q₂, -, hq₂, hc₂, -⟩ := Kernel.nodeOf_lastWith (hxq hq₁) h2 hay
         subst hc₂
-        exact ⟨q₂, x, hq₂.trans hq₁, hg, hk'⟩
+        exact ⟨q₂, x, hq₂.trans hq₁, Bool.or_eq_true_iff.2 (.inl hg), hk'⟩
       next => cases h
+    next => exact self h
+  next ctx₁ a h1 =>
+    split at h
+    next hg =>
+      obtain ⟨k', hk', hk⟩ := Option.map_eq_some_iff.1 h
+      simp only [Prod.mk.injEq] at hk
+      obtain ⟨rfl, -⟩ := hk
+      obtain ⟨q₁, j₁, hq₁, hc₁, -⟩ := Kernel.nodeOf_lastWith hx h1 hw
+      subst hc₁
+      exact ⟨q₁, a, hq₁, Bool.or_eq_true_iff.2 (.inr hg), hk'⟩
     next => exact self h
   next => exact self h
 
@@ -521,7 +533,7 @@ theorem Kernel.addBuf_covers {b : Kernel.FootBuf} :
 list of accesses whose fold by `Kernel.addBuf` from buffers `bs` gives `bs'`, each buffer of `bs`
 and each access of the list has a buffer of `bs'` that covers it (`Kernel.FootBuf.Covers`). -/
 theorem Kernel.addBuf_fold :
-    ∀ {xs : List (Kernel.FootBuf × Kernel.FootScalar)} {bs bs' : List Kernel.FootBuf},
+    ∀ {xs : List (Kernel.FootBuf × Option Kernel.FootScalar)} {bs bs' : List Kernel.FootBuf},
       xs.foldlM (fun bs a => Kernel.addBuf a.1 bs) bs = some bs' →
       (∀ x ∈ bs, ∃ e ∈ bs', x.Covers e) ∧ ∀ a ∈ xs, ∃ e ∈ bs', a.1.Covers e
   | [], bs, bs', h => by
@@ -626,20 +638,19 @@ path `(l, ds, S) :: q` of the list and prefix `qb` of `q` whose blocks, with `(l
 without `phi`s and whose exits go to the next block from thread `k`'s entry valuation on `M`
 (contract off; a walk's, `WalkWith.dests`, with the last block's conditions not asked): each
 effect of the last block of `(l, ds, S) :: qb` (`Valuation.lastWith`) is at `F`'s place there
-(`Kernel.Foot.EffAt`, index the thread's number, width `Kernel.FootBuf.width`). The effects
-`footOf` reads
-(`Kernel.pathAccs_effAcc`): a load of a `byval` copy is through a pointer to a block thread `k`
-owns (`Grid.start_arg`), which no buffer's argument names (`Kernel.Foot.Pre.start_bufs`); an
-access of a buffer (`Kernel.accOf`) is through a `getelementptr` of the buffer's base
-(`Kernel.Foot.Pre.base_at`) at the thread's index (`Kernel.indexKey_eval`), below the count of
-the guard the path takes (`Kernel.guardsTo_mem`, `Valuation.taken_at_dests`,
-`Kernel.Foot.Pre.taken_lt`), so `k` elements of its type's stored size into the buffer's block
-(`Kernel.Foot.Pre.gep_node`, its 64-bit pointers below `2 ^ 63` by `F.Pre`'s field `nowrap`), at
-a buffer of `F` that covers it (`Kernel.addBuf_fold`). A load of a buffer `F` does not write
-names a block no written buffer names (`F.Pre`'s field `apart`); a load of a written buffer has
-no `!invariant.load` (`Kernel.footOf_inv`). The premises that carry the weight are `hF` (the
-offsets), `hP`, `hM` and `hd`. It reads the places only, not the values loaded or stored, and no
-obligation of the summaries, so it holds at a block whose conditions `PathGuard` asks. -/
+(`Kernel.Foot.EffAt`, index the thread's cell `Kernel.cellOf`, width `Kernel.FootBuf.width`).
+The effects `footOf` reads (`Kernel.pathAccs_effAcc`): a load of a `byval` copy is through a pointer
+to a block thread `k` owns (`Grid.start_arg`), which no buffer's argument names
+(`Kernel.Foot.Pre.start_bufs`); an access of a buffer (`Kernel.accOf`) is through a `getelementptr`
+of the buffer's base (`Kernel.Foot.Pre.base_at`) at the thread's index (`Kernel.indexKey_eval`),
+below the count of the guard the path takes (`Kernel.guardsTo_mem`, `Valuation.taken_at_dests`,
+`Kernel.Foot.Pre.taken_lt`), so thread `k`'s cell times its type's stored size into the buffer's
+block (`Kernel.Foot.Pre.gep_node`, its 64-bit pointers below `2 ^ 63` by `F.Pre`'s field `nowrap`),
+at a buffer of `F` that covers it (`Kernel.addBuf_fold`). A load of a buffer `F` does not write
+names a block no written buffer names (`F.Pre`'s field `apart`); a load of a written buffer has no
+`!invariant.load` (`Kernel.footOf_inv`). The premises that carry the weight are `hF` (the offsets),
+`hP`, `hM` and `hd`. It reads the places only, not the values loaded or stored, and no obligation of
+the summaries, so it holds at a block whose conditions `PathGuard` asks. -/
 theorem Kernel.Foot.effAt_reach {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
@@ -658,7 +669,7 @@ theorem Kernel.Foot.effAt_reach {P : Program} {fn : Func}
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
     (hfn : P.entry fn.name = some fn := by rfl) :
     ∀ x ∈ ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs,
-      Kernel.Foot.EffAt F fn args (fun _ => id) Kernel.FootBuf.width
+      Kernel.Foot.EffAt F fn args (fun _ => Kernel.cellOf fn L) Kernel.FootBuf.width
         ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
           ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) x := by
@@ -711,7 +722,7 @@ theorem Kernel.Foot.effAt_reach {P : Program} {fn : Func}
   obtain ⟨hkb, hfnb, -⟩ := Valuation.lastWith_k false (Valuation.entry (c k) n M f) l S qb
   have hfnb' : ((Valuation.entry (c k) n M f).lastWith false l S qb).1.fn = fn := hfnb.trans hfnV
   -- the place of an access `footOf` reads
-  have place : ∀ {e₀ : Kernel.FootBuf} {s : Kernel.FootScalar} {st inv : Bool} {t : Ty}
+  have place : ∀ {e₀ : Kernel.FootBuf} {s : Option Kernel.FootScalar} {st inv : Bool} {t : Ty}
       {sp : Nat} {al : Option Nat} {p : SVal},
       Kernel.effAcc P fn fuel (Sb :: ((ps₀.map (·.2.2)).reverse ++ []))
         (Kernel.guardsTo [] [] lb ps₀) x = some (some (e₀, s)) →
@@ -722,18 +733,19 @@ theorem Kernel.Foot.effAt_reach {P : Program} {fn : Func}
           ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok y →
       y.addr? = .ok q₀ →
       ∃ e ∈ F.bufs, e₀.Covers e ∧ Kernel.argBlock fn args e.param = some q₀.block ∧
-        q₀.off = ((k * e.width : Nat) : Int) ∧ P.layout.stored t = e.width ∧
+        q₀.off = ((Kernel.cellOf fn L k * e.width : Nat) : Int) ∧ P.layout.stored t = e.width ∧
         e₀.writes = st ∧ e₀.inv = inv := by
     intro e₀ s st inv t sp al p hacc ha y q₀ hpy hq₀
     have hmem : (e₀, s) ∈ accs.flatten :=
       List.mem_flatten.2 ⟨ap, hapm, (Kernel.pathAccs_guard hap' rfl hjx hacc).1⟩
-    have hsF : s ∈ F.scalars := by
-      rw [h3, List.mem_eraseDups, List.mem_map]
+    have hsF : ∀ s', s = some s' → s' ∈ F.scalars := by
+      rintro s' rfl
+      rw [h3, List.mem_eraseDups, List.mem_filterMap]
       exact ⟨_, hmem, rfl⟩
     obtain ⟨e, heF, hce⟩ := hcov _ hmem
     have ⟨hcp, hcx, _, hcs, _, _, _⟩ := hce
-    obtain ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, kk, tw, -, hsp, h64, hnd,
-      hst, hpos, hsz, -, hbp, hik, hfs, hext, hesp, -, hwr, hbd, hiv, -⟩ := Kernel.accOf_some ha
+    obtain ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, kk, tw, cnt, -, hsp, h64,
+      hnd, hst, hpos, hsz, -, hbp, hik, hfs, hext, hesp, -, hwr, hiv, -⟩ := Kernel.accOf_some ha
     rw [hctx] at hnd
     obtain ⟨qs₁, j₁, hq₁, hc₁, hv₁⟩ := Kernel.nodeOf_lastWith hx hnd hpy
     subst hc₁
@@ -744,7 +756,7 @@ theorem Kernel.Foot.effAt_reach {P : Program} {fn : Func}
     have hst₁ := Valuation.stmt_of_fn (hfn₁.trans hfnV) hst
     rw [hst₁] at hst'
     cases hst'
-    -- the guard's bound on the thread's number
+    -- the guard's bound on the thread's cell
     obtain ⟨ps₂, yg, hp₂, hyg, hky⟩ := Kernel.indexKey_gidx (hxq hq₁) hik hxi
     obtain ⟨gd, hgd, hgc⟩ := List.exists_of_findSome?_eq_some hfs
     rcases Kernel.guardsTo_mem (ds := dsb) (S := Sb) gd hgd with hgd |
@@ -752,15 +764,10 @@ theorem Kernel.Foot.effAt_reach {P : Program} {fn : Func}
     · cases hgd
     obtain ⟨qs, hqs, hyy, hcq, hdest⟩ := Valuation.taken_at_dests hd (hsplit.trans hs₁)
     rw [List.append_nil, ← hcq] at hgc
-    have hlt := Kernel.Foot.Pre.taken_lt (q := s.param) (w := s.width) (b := s.bound) hF hL hP
-      hkn hx hqs (hp₂.trans hq₁) hPr hfnV hE hyg hky hgc (by rw [hyy]; exact hty) hdest hsF
-      hrs
-    obtain ⟨v, hv, hvb⟩ := hP.scalars s hsF
-    have hwa : Kernel.wordArg args s.param = v.toNat := by simp only [Kernel.wordArg, hv]
-    have hlt' : k < v.toNat := hwa ▸ hlt
-    rw [hbd] at hvb
-    have htw : ∀ t, tw = some t → k < 2 ^ (t - 1) := fun t ht =>
-      lt_of_lt_of_le hlt' ((Kernel.countBound_lt hvb).2 t ht)
+    obtain ⟨hlt, hct⟩ := Kernel.Foot.Pre.bound_lt hF hL hP hkn hx hqs (hp₂.trans hq₁) hPr hfnV
+      hE hyg hky hgc (by rw [hyy]; exact hty) hdest hsF hrs
+    have htw : ∀ t, tw = some t → Kernel.cellOf fn L k < 2 ^ (t - 1) := fun t ht =>
+      lt_of_lt_of_le hlt (hct t ht)
     have hxi' := Kernel.indexKey_eval hF hL hkn (hxq hq₁) hik htw hPr hfnV hE hxi
     subst hxi'
     -- the buffer's block, its extent below `2 ^ 63`, its base and its shape
@@ -770,11 +777,11 @@ theorem Kernel.Foot.effAt_reach {P : Program} {fn : Func}
     subst hcb'
     have hw64 : (P.layout.ptr e.space).1 = 64 := by rw [hcs, hesp]; exact h64
     have hpos' : 0 < P.layout.size src := hsz ▸ hpos
-    have hex : e.extent = .mul (.word s.param) (.const (P.layout.size src)) := by
+    have hex : e.extent = .mul cnt (.const (P.layout.size src)) := by
       rw [hcx, hext, hsz]
     rw [hex, hw64] at hnw
     simp only [Kernel.Extent.eval] at hnw
-    have h63 : k < 2 ^ 63 :=
+    have h63 : Kernel.cellOf fn L k < 2 ^ 63 :=
       lt_trans (lt_of_lt_of_le hlt (Nat.le_mul_of_pos_right _ hpos')) hnw
     have hcb₀ : Kernel.argBlock fn args e₀.param = some cb := by rw [← hcp]; exact hcb
     have hbase := Kernel.Foot.Pre.base_at hP h hk hf (hM.1 k rfl) n (hxq hq₁) hbp hcb₀ hxb'
@@ -793,7 +800,8 @@ theorem Kernel.Foot.effAt_reach {P : Program} {fn : Func}
       (by rw [hcs, hesp]; exact hst) hxi hcb hxb' hsh₁
     rw [hg] at hgep
     cases hgep
-    have hq0 : (Except.ok ⟨cb, ((k * P.layout.size src : Nat) : Int)⟩ : Except Fault Ptr) =
+    have hq0 : (Except.ok ⟨cb, ((Kernel.cellOf fn L k * P.layout.size src : Nat) : Int)⟩ :
+        Except Fault Ptr) =
         .ok q₀ := hq₀
     cases hq0
     have hwd : e.width = P.layout.stored t := by
@@ -852,6 +860,36 @@ theorem Kernel.Foot.effAt_reach {P : Program} {fn : Func}
       exact ⟨e, heF, hce.2.2.2.2.1 hwr, hcb, by rw [hkb, hwho]; exact hoff,
         by rw [hkb, hPr]; exact hwd⟩
 
+-- `Kernel.Foot.effAt_reach`'s 7059b5af form at a kernel without a literal stride
+-- (`Kernel.fnStride fn = none`), where a thread's cell is its number (`Kernel.cellOf_none`). With a
+-- literal stride the old form is false: MojoProofTest/FootFcrs.lean gives thread 128 the cell 256
+-- at a stride of 256 and blocks of 128.
+example {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
+    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
+    {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : noAlloca paths = true) (hP : F.Pre fn P.layout args m)
+    (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    {f : Frame} (hf : (Grid.thread g k).frames = [f]) {M : Mem}
+    (hM : Kernel.Foot.Keeps F fn args g.mem (· = k) M) (n : Nat) {l : Nat} {ds : List Cond}
+    {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
+    {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
+    (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hd : ∀ qs y, qs ++ [y] <+: qb →
+      ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.exit.dest
+        ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+          ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
+    (hfn : P.entry fn.name = some fn := by rfl)
+    (hst : Kernel.fnStride fn = none) :
+    ∀ x ∈ ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs,
+      Kernel.Foot.EffAt F fn args (fun _ => id) Kernel.FootBuf.width
+        ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+          ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) x := by
+  have h' := Kernel.Foot.effAt_reach hF hL hn hP h hk hf hM n hp hqb hx hd hfn
+  rwa [Kernel.cellOf_none L hst] at h'
+
 /-- **Every effect of a path of `footOf`'s is at its place**, for every footprint: under
 `Kernel.Foot.effAt_reach`'s premises but the prefix, at a path `(l, ds, S) :: q` of the list
 that thread `k`'s entry valuation on `M` walks (`WalkWith`, contract off) to a last block that
@@ -871,7 +909,7 @@ theorem Kernel.Foot.effAt_path {P : Program} {fn : Func}
     (hr : ((Valuation.entry (c k) n M f).lastWith false l S q).2.2.exit = .ret)
     (hfn : P.entry fn.name = some fn := by rfl) :
     ∀ b ∈ (Valuation.entry (c k) n M f).blocksWith false l S q, ∀ x ∈ b.2.2.effs,
-      Kernel.Foot.EffAt F fn args (fun _ => id) Kernel.FootBuf.width b.1
+      Kernel.Foot.EffAt F fn args (fun _ => Kernel.cellOf fn L) Kernel.FootBuf.width b.1
         (vals b.1 b.2.2.nodes) x := by
   intro b hb x hxb
   obtain ⟨qb, hqb, rfl⟩ := Valuation.mem_blocksWith hb
@@ -882,13 +920,65 @@ theorem Kernel.Foot.effAt_path {P : Program} {fn : Func}
         hb'))
     (fun qs y hq => WalkWith.dests hw qs y (hq.trans ⟨rest, hrest⟩)) hfn x hxb
 
+-- `Kernel.Foot.effAt_path`'s 7059b5af form at a kernel without a literal stride
+-- (`Kernel.fnStride fn = none`), where a thread's cell is its number (`Kernel.cellOf_none`). With a
+-- literal stride the old form is false: MojoProofTest/FootFcrs.lean gives thread 128 the cell 256
+-- at a stride of 256 and blocks of 128.
+example {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
+    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
+    {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : noAlloca paths = true) (hP : F.Pre fn P.layout args m)
+    (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    {f : Frame} (hf : (Grid.thread g k).frames = [f]) {M : Mem}
+    (hM : Kernel.Foot.Keeps F fn args g.mem (· = k) M) (n : Nat) {l : Nat} {ds : List Cond}
+    {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
+    (hw : WalkWith false (Valuation.entry (c k) n M f) ((l, ds, S) :: q))
+    (hr : ((Valuation.entry (c k) n M f).lastWith false l S q).2.2.exit = .ret)
+    (hfn : P.entry fn.name = some fn := by rfl)
+    (hst : Kernel.fnStride fn = none) :
+    ∀ b ∈ (Valuation.entry (c k) n M f).blocksWith false l S q, ∀ x ∈ b.2.2.effs,
+      Kernel.Foot.EffAt F fn args (fun _ => id) Kernel.FootBuf.width b.1
+        (vals b.1 b.2.2.nodes) x := by
+  have h' := Kernel.Foot.effAt_path hF hL hn hP h hk hf hM n hp hw hr hfn
+  rwa [Kernel.cellOf_none L hst] at h'
+
 /-- **A path's run keeps `Kernel.Foot.Accs` at the next thread**, for every footprint: under
 `Kernel.Foot.effAt_path`'s premises, for widths `wd` that agree with `Kernel.FootBuf.width` on
 `F`'s buffers, if `M`'s trace has `F`'s accesses at `k` (`Kernel.Foot.Accs`, index the thread's
-number), the trace of every memory `me` the last block's effects give has them at `k + 1`
-(`Kernel.Foot.Accs.path`: each effect of the walk is at its place, `Kernel.Foot.effAt_path`, and
-thread `k` is below `k + 1`). -/
+cell `Kernel.cellOf`), the trace of every memory `me` the last block's effects give has them at
+`k + 1` (`Kernel.Foot.Accs.path`: each effect of the walk is at its place, `Kernel.Foot.effAt_path`,
+and thread `k` is below `k + 1`). -/
 theorem Kernel.Foot.Accs.of_foot {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
+    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
+    {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : noAlloca paths = true) (hP : F.Pre fn P.layout args m)
+    (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    {f : Frame} (hf : (Grid.thread g k).frames = [f]) {M : Mem}
+    (hM : Kernel.Foot.Keeps F fn args g.mem (· = k) M) (n : Nat) {l : Nat} {ds : List Cond}
+    {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
+    (hw : WalkWith false (Valuation.entry (c k) n M f) ((l, ds, S) :: q))
+    (hr : ((Valuation.entry (c k) n M f).lastWith false l S q).2.2.exit = .ret)
+    {wd : Kernel.FootBuf → Nat} (hwd : ∀ e ∈ F.bufs, Kernel.FootBuf.width e = wd e)
+    (hT : Kernel.Foot.Accs F fn args (fun _ => Kernel.cellOf fn L) wd k M.trace) {me : Mem}
+    (hrun : SEff.run ((Valuation.entry (c k) n M f).lastWith false l S q).1
+      (vals ((Valuation.entry (c k) n M f).lastWith false l S q).1
+        ((Valuation.entry (c k) n M f).lastWith false l S q).2.2.nodes)
+      ((Valuation.entry (c k) n M f).lastWith false l S q).2.2.effs = .ok me)
+    (hfn : P.entry fn.name = some fn := by rfl) :
+    Kernel.Foot.Accs F fn args (fun _ => Kernel.cellOf fn L) wd (k + 1) me.trace := by
+  obtain ⟨-, -, -, -, hwho, -⟩ := Kernel.start_entry h hk hf M n hfn
+  exact Kernel.Foot.Accs.path (by rw [hwho]; exact Nat.lt_succ_self k)
+    (fun b hb x hx => Kernel.Foot.EffAt.wd_congr hwd
+      (Kernel.Foot.effAt_path hF hL hn hP h hk hf hM n hp hw hr hfn b hb x hx))
+    (hT.mono (Nat.le_succ k)) hrun
+
+-- `Kernel.Foot.Accs.of_foot`'s 7059b5af form at a kernel without a literal stride
+-- (`Kernel.fnStride fn = none`), where a thread's cell is its number (`Kernel.cellOf_none`). With a
+-- literal stride the old form is false: MojoProofTest/FootFcrs.lean gives thread 128 the cell 256
+-- at a stride of 256 and blocks of 128.
+example {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
     {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
@@ -905,12 +995,10 @@ theorem Kernel.Foot.Accs.of_foot {P : Program} {fn : Func}
       (vals ((Valuation.entry (c k) n M f).lastWith false l S q).1
         ((Valuation.entry (c k) n M f).lastWith false l S q).2.2.nodes)
       ((Valuation.entry (c k) n M f).lastWith false l S q).2.2.effs = .ok me)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by rfl)
+    (hst : Kernel.fnStride fn = none) :
     Kernel.Foot.Accs F fn args (fun _ => id) wd (k + 1) me.trace := by
-  obtain ⟨-, -, -, -, hwho, -⟩ := Kernel.start_entry h hk hf M n hfn
-  exact Kernel.Foot.Accs.path (by rw [hwho]; exact Nat.lt_succ_self k)
-    (fun b hb x hx => Kernel.Foot.EffAt.wd_congr hwd
-      (Kernel.Foot.effAt_path hF hL hn hP h hk hf hM n hp hw hr hfn b hb x hx))
-    (hT.mono (Nat.le_succ k)) hrun
+  rw [← Kernel.cellOf_none L hst] at hT ⊢
+  exact Kernel.Foot.Accs.of_foot hF hL hn hP h hk hf hM n hp hw hr hwd hT hrun hfn
 
 end MojoProof.Sym

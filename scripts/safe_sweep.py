@@ -281,7 +281,7 @@ names a step writes through (`compile.tsv.new`, `order.tsv.new`, `kept.tsv.new`,
       `lake env lean` through <command> (its `{n}` the theorem's digest and a nonce, a new log path
       per check; its last word the log the wrapper writes; tools/mbuild.sh on the box) at most <s>
       seconds (default 600), a launch of more than <n> threads not checked (`not checked: N threads,
-      above the measured scale`); <state>/proofs.tsv, which `table` applies (`proved` only by a
+      above the cutoff`); <state>/proofs.tsv, which `table` applies (`proved` only by a
       checked theorem whose check printed its completion record, while the witness reader, the kept
       row, its file, its sources, its witness, its import closure and the files Lean's loader reads
       for the closure's modules are the ones it was checked at, the modules built from their sources

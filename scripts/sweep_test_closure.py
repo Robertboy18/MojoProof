@@ -348,9 +348,9 @@ def tools(env: dict, cl: pathlib.Path, th: pathlib.Path, dth: str, snaps: pathli
     checked; a byte appended to the copy during the check (a wrapper that writes it, then runs the
     check): refused, named; the link to libleanshared.so removed: `lean_bins` refuses the line
     `ldd` gives for it. One loader environment (`lean_bins` in the check's directory): an
-    `LD_LIBRARY_PATH` entry relative to the directory a process runs in (`lib`, or an empty one)
-    refused, named, as the checker's identity (`checker`); the control, an absolute entry: the
-    lines of the run without it."""
+    `LD_LIBRARY_PATH` entry relative to the directory a process runs in (`lib`, an empty one, or
+    `.` after a `;`, which the loader also splits at) refused, named, as the checker's identity
+    (`checker`); the control, an absolute entry: the lines of the run without it."""
     check, run = env['check'], {}
     res = sweep_closure.snapshot_check(cl, th, dth, 120, None, 'l0', snaps, run)[0]
     real = pathlib.Path(run['prefix']) / 'bin' / 'lean'
@@ -396,7 +396,7 @@ def tools(env: dict, cl: pathlib.Path, th: pathlib.Path, dth: str, snaps: pathli
                 "'libleanshared.so => not found'"])
     tc, was, got = {'prefix': str(real.parent.parent)}, os.environ.get('LD_LIBRARY_PATH'), []
     try:
-        for lp in ('lib', '/nonexistent/lib::/nonexistent/b', str(env['o'])):
+        for lp in ('lib', '/nonexistent/lib::/nonexistent/b', '/nonexistent/lib;.', str(env['o'])):
             os.environ['LD_LIBRARY_PATH'] = lp
             got.append(env['result'](sweep_closure.lean_bins, dict(tc), cl))
         os.environ['LD_LIBRARY_PATH'] = 'lib'
@@ -410,9 +410,9 @@ def tools(env: dict, cl: pathlib.Path, th: pathlib.Path, dth: str, snaps: pathli
            'loader reads from the directory a process runs in: the libraries a check loads would '
            'depend on it; not checked')
     check('lean_bins: an LD_LIBRARY_PATH entry relative to the directory a process runs in '
-          '(lib, an empty one): refused, named, as the checker\'s identity; the control, an '
-          'absolute entry: the lines of the run without it', got,
-          [bad.format('lib'), bad.format(''), lines, bad.format('lib')])
+          '(lib, an empty one, . after a ;): refused, named, as the checker\'s identity; the '
+          'control, an absolute entry: the lines of the run without it', got,
+          [bad.format('lib'), bad.format(''), bad.format('.'), lines, bad.format('lib')])
 
 
 def prefixes(env: dict) -> None:

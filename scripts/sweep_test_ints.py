@@ -367,10 +367,12 @@ def part_operands(env: dict) -> dict:
     1` proved; `Float32(h) * Float64(h)` a candidate naming `Float32(h).__mul__`, `Float64(h) *
     Float64(h)` proved; `var t = ()` then `t + 1` a candidate naming `t.__add__`, `var t = (4)`
     then `t + 1` proved. Then `forms` on statements by hand: the right operand's run by
-    precedence (`a + b * c`, `a - b + c`, `a ** b ** c`, `x not in a + b`, `1 < 2 * h`). The
-    mutants: the right operand one operand (the old rule, `right_end`): `1 < 2 * h` proved (as `1
-    < 2`); every cast one dtype: `Float32(h) * Float64(h)` proved; a nonempty group of no
-    operand an integer literal (the old rule): `var t = ()` then `t + 1` proved."""
+    precedence (`a + b * c`, `a - b + c`, `a ** b ** c`, `x not in a + b`, `1 < 2 * h`), and an
+    operand of brackets alone (`()`, the empty tuple) a value, not a literal: `() * h` and `() +
+    ()` unknown, `(2) * h` the `Int`'s reflected method. The mutants: the right operand one
+    operand (the old rule, `right_end`): `1 < 2 * h` proved (as `1 < 2`); every cast one dtype:
+    `Float32(h) * Float64(h)` proved; a nonempty group of no operand an integer literal (the old
+    rule): `var t = ()` then `t + 1` proved."""
     check = env['check']
     check('ints: 1 < 2 * h, Float32(h) * Float64(h), var t = () then t + 1: a candidate naming '
           'the form; h < h + 1, Float64(h) * Float64(h), var t = (4) then t + 1: proved',
@@ -386,6 +388,11 @@ def part_operands(env: dict) -> dict:
           [[('a.__add__', p), ('b.__mul__', p)], [('a.__sub__', p), ('(a - b).__add__', p)],
            [('a.__pow__', u), ('b.__pow__', u)], [('(a + b).__contains__', u), ('a.__add__', p)],
            [('1.__lt__', u), ('h.__rmul__', p)]])
+    got = [[(lab, v) for _, _, lab, v in sweep_implicit.forms(s, 0, len(s), lambda t: kinds.get(
+        t.text, 'value'), lambda t: True)] for s in ('_ = () * h', '_ = () + ()', '_ = (2) * h')]
+    check('ints: forms\' operand of brackets alone (the empty tuple) a value: () * h and () + () '
+          'unknown; (2) * h the Int\'s reflected method', got,
+          [[('().__mul__', u)], [('().__add__', u)], [('h.__rmul__', p)]])
     regress = {n: OPERANDS[n] for n in ('product', 'dtypes', 'tuple')}
     right, dtypes, kind = sweep_implicit.Statement.right_of, sweep_implicit.FLOAT_DTYPES, \
         sweep_scope.int_kind

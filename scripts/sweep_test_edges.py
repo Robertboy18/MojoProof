@@ -105,7 +105,9 @@ def part_submodule(env: dict) -> dict:
     pkg/__init__.mojo importing `tools` from a module of no file, declaring a struct `tools` with
     no method, or `*`-importing a module of no file: not the submodule pkg/tools.mojo (outside,
     the struct, other), `tools.run` not its run; the controls, pkg/__init__.mojo binding no
-    `tools`, or `*`-importing a module of a file that binds none: the submodule."""
+    `tools`, or `*`-importing a module of a file that binds none: the submodule; `*`-importing a
+    file that `*`-imports a module of no file (a bridge, `Graph.stars_read`): not the submodule
+    (other)."""
     check = env['check']
     dc = 'from max.gpu.host import DeviceContext\n'
     run = (dc + 'from a import k\n\ndef {}(ctx: DeviceContext) raises:\n' + BUF +
@@ -154,24 +156,26 @@ def part_submodule(env: dict) -> dict:
           got, [f'k@{lib}:1<pkg/extra.mojo:run:4', f'k@{lib}:1<pkg/extra/__init__.mojo:run:4',
                 f'k@{lib}:1<pkg/__init__.mojo:go:4'])
     inits = ('from dep import tools\n', 'struct tools:\n    pass\n', 'from dep import *\n',
-             'comptime x = 1\n', 'from .other import *\n')
+             'comptime x = 1\n', 'from .other import *\n', 'from .bridge import *\n')
     got = []
     for i in inits:
         g = sweep_graph.Graph(pathlib.Path('/nonexistent'), files={
             'd/t.mojo': 'from pkg import tools\n\ndef main():\n    tools.run()\n',
             'd/pkg/__init__.mojo': i, 'd/pkg/tools.mojo': 'def run():\n    pass\n',
-            'd/pkg/other.mojo': 'def go():\n    pass\n'})
+            'd/pkg/other.mojo': 'def go():\n    pass\n',
+            'd/pkg/bridge.mojo': 'from dep import *\n'})
         got.append((g.member('d/t.mojo', 'tools'), g.origin('d/t.mojo', 'tools'),
                     g.resolve('d/t.mojo', 'main', 'tools.run')))
     init, sub = ('d/pkg/__init__.mojo', 'tools'), ('module', 'd/pkg/tools.mojo')
     check('submodule: from pkg import tools, pkg/__init__.mojo importing tools from a module of '
           'no file, declaring a struct tools with no method, *-importing a module of no file: '
           'not the submodule; the controls, binding none, *-importing a file binding none: the '
-          'submodule', got,
+          'submodule; *-importing a file *-importing a module of no file: not the submodule', got,
           [(('outside', None), init, ('outside', None)), (('struct', init), init, ('method', None)),
            (('other', None), 'other', ('method', None)),
            (sub, 'module', ('fn', ('d/pkg/tools.mojo', 'run'))),
-           (sub, 'module', ('fn', ('d/pkg/tools.mojo', 'run')))])
+           (sub, 'module', ('fn', ('d/pkg/tools.mojo', 'run'))),
+           (('other', None), 'other', ('method', None))])
     return {}
 
 

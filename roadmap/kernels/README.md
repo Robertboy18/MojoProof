@@ -22,15 +22,19 @@ vector_multiply.
   for its one kernel, from one `mojo_kernel` command.
 - [naive-matmul](cards/naive-matmul.md): matmul_kernel_naive, `TorchLean.Tensor.matmul`; 13
   specializations and 10 built without contraction; the kernel theorem for one, at every valid
-  launch of `z` side 1.
-- [gemv](cards/gemv.md): gemv_kernel, `TorchLean.Tensor.matVecLoop`; no corpus file.
+  launch of `z` side 1 and every input of the matmul precondition (`Mat.Pre`: binary32,
+  alignment 4, row strides 768, 768 and 50257).
+- [gemv](cards/gemv.md): gemv_kernel, `TorchLean.Tensor.matVecLoop`; three specializations
+  (`gemv_kernel`, and `gevm_kernel` at tile sizes 1,024 and 512) in five corpus files from two
+  compiler builds, imported; a kernel theorem for the first two at one file each.
 - [reduction](cards/reduction.md): sum_kernel, `TorchLean.Tensor.sum`; one corpus file.
 - [layernorm](cards/layernorm.md): layer_norm_gpu, `TorchLean.Tensor.layerNorm`; 34
   specializations.
 - [rms-norm](cards/rms-norm.md): rms_norm_gpu, `TorchLean.Tensor.rmsNorm`; no corpus file.
 - [softmax](cards/softmax.md): softmax_kernel, `TorchLean.Tensor.softmax`; no corpus file.
 - [multistage-gemm](cards/multistage-gemm.md): multistage_gemm, `TorchLean.Tensor.matmul`; 24
-  specializations, all refused by the importer.
+  specializations; 22 import and the 2 float8 ones are refused (tests/corpus/REFUSALS.tsv); a run
+  of one faults at its asynchronous copies.
 - [split-k-reduce](cards/split-k-reduce.md): the split-k GEMM's reduction,
   `TorchLean.Tensor.sum`; 12 specializations.
 - [tiled-matmul](cards/tiled-matmul.md): tiled_matmul_kernel, `TorchLean.Tensor.matmul`; one

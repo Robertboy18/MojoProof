@@ -177,11 +177,12 @@ def operand_kinds(g, path: str, base: int):
     other of these or a struct; `int` for any other value whose type `Src.type_of` reads as the
     pinned `Int`, and
     `pinned` for one it reads as another pinned type, each in a file with no `__extension`;
-    `value` for any other value, two bindings among them; `type` for
-    a definition's, a type's, an import's or no binding, a name the file does not bind as a
-    value), and whether the name written at a token is the pinned library's (`pinned_call`: a
-    `range`; a float cast of `FLOATS` only in a file with no `__extension`, which could add a
-    method to the pinned SIMD its value's operators are read from)."""
+    `value` for any other value, two bindings among them; an imported name's kind where its
+    module binds it, `imported`; `type` for a definition's, a type's or no binding, a name the
+    file does not bind as a value), and whether the name written at a token is the pinned
+    library's (`pinned_call`: a `range`; a float cast of `FLOATS` only in a file with no
+    `__extension`, which could add a method to the pinned SIMD its value's operators are read
+    from)."""
     from sweep_scope import FLOATS, PINNED, VALUE_KINDS, lit_decl, nearest_binding
     s = src_of(g, path)
     ext = '__extension' in (g.text(path) or '')
@@ -197,13 +198,45 @@ def operand_kinds(g, path: str, base: int):
             b.kind == 'decl' and b.what[4] in ('comptime', 'alias') or \
             b.kind == 'param' and any(p is b.what[1] for p in b.what[0]['cparams']) else \
             ('value' if ext else 'int' if (ty := s.type_of(t.text, base + t.a)) == 'Int' else
-             'pinned' if ty in PINNED else 'value') if b.kind in VALUE_KINDS else 'type'
+             'pinned' if ty in PINNED else 'value') if b.kind in VALUE_KINDS else \
+            imported(g, path, b.what[1], b.what[2]) if b.kind == 'import' and \
+            b.what[0] == 'from' else imported(g, path, b.what[0], t.text) if \
+            b.kind == 'star' else 'type'
         seen[key] = k
         return k
 
     def pinned_name(t) -> bool:
         return not (ext and t.text in FLOATS) and pinned_call(g, path, base + t.a, t.text)
     return kind_of, pinned_name
+
+
+def imported(g, path: str, mod: str, name: str, seen: frozenset = frozenset()) -> str:
+    """The kind (`operand_kinds`) of `name` imported from the module `mod` by the file at `path`:
+    `value` where that module's file binds it at its top level by a `var` (`Graph.top_aliases`:
+    a run-time value, so its subscript is `__getitem__`), `const` where by a `comptime` or
+    `alias` only (a compile-time value: its subscript with a run-time value in its brackets is
+    an index at the run, not a parameter list), each followed through that file's own `from`
+    import of the name (a re-export) and, where that file imports no such name, through its `*`
+    imports (`from a import *`: `value` where one of their modules gives `value`, else `const`
+    where one gives `const`); `value` where the module has no file the graph reads (its kind not
+    read: its subscript a call that may fail); `type` for any other (a definition, a type, a
+    module, an import of two targets: its subscript a parameter list)."""
+    f = g.module(mod, path)
+    if f is None or g.text(f) is None:
+        return 'value'
+    if (f, name) in seen:
+        return 'type'
+    if (tops := g.top_aliases(f, name)):
+        words = {m.group(1) for l in tops for m in re.finditer(
+            r'(?:^|;)\s*(comptime|alias|var)\s+' + re.escape(name) + r'\b', g.code[f][l])}
+        return 'value' if 'var' in words or not words else 'const'
+    names = g.binds(f)[0]
+    if isinstance(names.get(name), tuple):
+        return imported(g, f, *names[name], seen | {(f, name)})
+    if name not in names:
+        kinds = {imported(g, f, m, name, seen | {(f, name)}) for m in g.binds(f)[2]}
+        return 'value' if 'value' in kinds else 'const' if 'const' in kinds else 'type'
+    return 'type'
 
 
 def line_of(g, node: tuple[str, str], o: int) -> int:
@@ -421,21 +454,24 @@ def chain_nodes(g, test: str, hit) -> set:
 def condition(g, test: str, hit) -> list[tuple]:
     """The row's condition: the pinned calls (callee, path, line) on the chains of must-edges
     from the sure entries of the test file at `test` to a launch of a node `hit` accepts
-    (`chain_nodes`), each call before the chain's edge out of its body (`items`, `completion`: a
-    pinned call, and the pinned calls inside a function that returns), sorted; [] when the chains
-    pass none (an empty condition). The enqueue call itself is no item of it (`launch_calls`):
-    the condition is that of the test reaching that call with its arguments. A chain that starts
-    at a `test_` function the pinned runner discovered (a sure entry other than `main`) is
-    reached through `main`: its condition holds `main`'s pinned calls before the runner's
-    statement and the runner's own (`runner_path`), then, after the pinned calls, the earlier
-    tests (name, path, line, `TERMINATES`): those the runner runs before it, in the order of
-    `sweep_entries.test_order`, each of which must end for the runner to reach it (every other
-    selected test when that order is not read)."""
+    (`chain_nodes`), each call before the chain's last edge out of its body (`items`,
+    `completion`: a pinned call, and the pinned calls inside a function that returns; that edge
+    a must-edge, `Graph.must_at`, so never after a call not shown to return), sorted; [] when
+    the chains pass none (an empty condition). The enqueue call itself is no item of it
+    (`launch_calls`): the condition is that of the test reaching that call with its arguments.
+    A chain that starts at a `test_` function the pinned runner discovered (a sure entry other
+    than `main`) is reached through `main`: its condition holds `main`'s pinned calls before the
+    runner's statement and the discovery's (`runner_path`), then, after the pinned calls, the
+    test's selection (name, path, line, `SELECTED`: the runner's command-line filters skip it
+    not) and the earlier tests (name, path, line, `TERMINATES`): those the runner runs before
+    it, in the order of `sweep_entries.test_order`, each of which must end for the runner to
+    reach it (every other selected test when that order is not read)."""
     on, out, tests = chain_nodes(g, test, hit), set(), set()
     for n in on:
         if n not in g.bodies:
             continue
-        last = max([before(g, n, o) for o, kind, ts, sure, _ in g.events.get(n, []) if sure and
+        last = max([before(g, n, o) for o, kind, ts, sure, _ in g.events.get(n, [])
+                    if g.must_at(n, o, sure) and
                     (kind == 'call' and ts & on or kind == 'launch' and any(hit(x) for x in ts))]
                    or [0])
         for it in items(g, n) or []:
@@ -454,6 +490,7 @@ def condition(g, test: str, hit) -> list[tuple]:
         order, known = sweep_entries.test_order(g, test)
         for q in found:
             first = min((l for n, l in order if n == q), default=0)
+            tests.add((q, test, min(g.node_lines((test, q)) or {0}), SELECTED))
             tests |= {(n, test, l, TERMINATES) for n, l in order
                       if n != q and (not known or l < first)}
     return sorted(out, key=lambda x: (x[1], x[2], x[0])) + sorted(tests, key=lambda x: x[2])
@@ -464,10 +501,14 @@ def runner_path(g, test: str) -> frozenset | None:
     runner reaching a test it discovered (`condition`): the pinned calls of `main`'s items before
     its first runner's statement on a sure span (`sweep_entries.runner`, `sure_stmts`), each
     returning (a call before it of another completion leaves no runner sure: None), and the
-    runner's own (`TestSuite.discover_tests().run`, pinned: suite.mojo at modular 483e1348 runs
-    each registered test in turn, :656, a test that raises caught, :663-665, so a later test runs
-    after it; the `except` catches a raise, not a test that never ends nor one that aborts the
-    process, the earlier tests' item of the condition, `TERMINATES`); None for none."""
+    discovery's (`DISCOVERS`, pinned, which registers the tests before any runs: suite.mojo at
+    modular 483e1348 :504), not the run's return, which comes after the test ran (`run` raises at
+    :698 when a test failed; the statement's item `completion` reads, the whole run returning,
+    is the condition of a call after it, not of a test it runs); the run reaches a test when its
+    command-line filters skip it not (:651, :657, the selection item of the condition,
+    `SELECTED`) and the tests before it end: it runs each registered test in turn, :656, a test
+    that raises caught, :663-665; the `except` catches a raise, not a test that never ends nor
+    one that aborts the process (the earlier tests' item, `TERMINATES`); None for none."""
     m = (test, 'main')
     its = items(g, m)
     if not its:
@@ -478,7 +519,7 @@ def runner_path(g, test: str) -> frozenset | None:
     for it in its:
         k, c = completion(g, m, it)
         if it[2] == 'suite' and k == RETURNS and base + it[1] in sure:
-            return frozenset(out | c)
+            return frozenset(out | {(DISCOVERS, p, l) for _, p, l in c})
         if k != RETURNS:
             return None
         out |= c
@@ -501,18 +542,18 @@ DEVICE_CONTEXT = 'max/mojo/max/_driver/max_license/device_context_dispatch/devic
 
 def launch_calls(g, test: str, hit) -> list[tuple[str, str, int, str]]:
     """The enqueue calls of a node `hit` accepts on the chains of must-edges from the sure entries
-    of the test file at `test` (`chain_nodes`), each on a sure span of its body (`Graph.events`'
-    `sure`; every one when none is): (the callee as written, `ctx.enqueue_function`, `items`'
-    `label`; the path; the line; the form, `[` for the kernel in its brackets, `(` for a handle,
-    the key of `OVERLOAD`), sorted."""
+    of the test file at `test` (`chain_nodes`), each a must-edge of its body (`Graph.must_at`: in
+    a statement sure to run, before the body's first call not shown to return, or that call, so
+    not an enqueue after a call of unknown completion; a node with none reports none): (the
+    callee as written, `ctx.enqueue_function`, `items`' `label`; the path; the line; the form,
+    `[` for the kernel in its brackets, `(` for a handle, the key of `OVERLOAD`), sorted."""
     out = set()
     for n in chain_nodes(g, test, hit):
         if n not in g.bodies:
             continue
         view = g.bodies[n][1]
-        ev = [(o, sure) for o, kind, ts, sure, _ in g.events.get(n, [])
-              if kind == 'launch' and any(hit(x) for x in ts)]
-        ats = {o for o, sure in ev if sure} or {o for o, _ in ev}
+        ats = {o for o, kind, ts, sure, _ in g.events.get(n, [])
+               if kind == 'launch' and any(hit(x) for x in ts) and g.must_at(n, o, sure)}
         for it in items(g, n) or []:
             if it[2] == 'launch' and it[1] in ats:
                 e = it[1] + len(WORD_RE.match(view, it[1]).group())
@@ -535,14 +576,25 @@ LAUNCHED = 'the test makes this enqueue request at this grid and block; the witn
 # runner to reach it
 TERMINATES = 'terminates'
 EARLIER = '; these earlier tests terminate: '
+# the fifth: the discovered test that reaches the launch, which the runner's command-line filters
+# must not skip (`--only`, `--skip`, parsed from `argv()`: suite.mojo :484, :651, :657 at modular
+# 483e1348); and the pinned call of the runner's statement whose return the test's run follows
+# (the discovery, :504; the run itself returns only after every test ran)
+SELECTED = 'selected'
+SELECTS = '; the runner runs these tests, its command-line filters (suite.mojo :651, :657 at ' \
+    'modular 483e1348) skipping none: '
+DISCOVERS = 'TestSuite.discover_tests'
 
 
 def condition_text(cond: list[tuple]) -> str:
     """The row's condition in words (witness.tsv's `# condition` line, proofs.tsv's reason): its
-    pinned calls, then the earlier tests that must terminate (`TERMINATES`, `EARLIER`)."""
+    pinned calls, then the discovered tests the runner must select (`SELECTED`, `SELECTS`), then
+    the earlier tests that must terminate (`TERMINATES`, `EARLIER`)."""
     calls = [c for c in cond if len(c) == 3]
-    tests = [c for c in cond if len(c) == 4]
+    ran = [c for c in cond if len(c) == 4 and c[3] == SELECTED]
+    tests = [c for c in cond if len(c) == 4 and c[3] == TERMINATES]
     return (COND + ', '.join(f'{n} at {p}:{l}' for n, p, l in calls) if calls else EMPTY) + \
+        (SELECTS + ', '.join(f'{n} at {p}:{l}' for n, p, l, _ in ran) if ran else '') + \
         (EARLIER + ', '.join(f'{n} at {p}:{l}' for n, p, l, _ in tests) if tests else '')
 
 

@@ -1,0 +1,196 @@
+import MojoProof.Kernels.FootIdxEval
+import MojoProofTest.FootFcrs
+
+/-!
+# The read-only index bound on three kernels of the sweep
+
+`Kernel.idxUb` (MojoProof/Kernels/FootIdx.lean) at the index of each `getelementptr` an access
+goes through, along each path of a kernel, with the guards `Kernel.pathAccs` reads its accesses
+under (`Kernel.taken`, at the path's fuel `p.length + 1`, depth 64), on the sweep's IR files of
+commit 483e1348 (`pathIdx`, `textIdx`; the paths are `textPaths`', MojoProofTest/FootGuard.lean).
+Each check is by evaluation, of the one kernel or edit it names.
+
+* `convText`, conv3d_transpose_qrscf_to_nk (bfloat16): thread `i = ctaid.x * ntid.x + tid.x`
+  (64 bits) checks `icmp sge i64 i, 221184` and, when the check is false, reads the source at an
+  index of `i` made by `udiv` and `urem` by the literals 576 and 192, `trunc` to 32 bits, `mul` by
+  73728 and 384, `add` and `sext`, and writes the destination at `i`. Both indexes are at most
+  221183 (`convBnd`): the read's is the plain intervals' sum `2 * 73728 + 191 * 384 + 383`, with
+  no obligation, and the guard's bound comes before the global index's own.
+* `MojoProofTest.FootFcrs.fcrsText`, _fcrs_to_krsc at width 1 (float32), with the scalars
+  channels `c` (`%2`), taps `rs` (`%3`) and vectors `n` (`%4`): thread `i = ctaid.x * 256 + tid.x`
+  (32 bits) checks `icmp uge i32 i, n` and reads the source at the Euclid form
+  `(i / d) * d + ((i % d) % c) * rs + (i % d) / c` for `d = c * rs`, each divisor kept nonzero by
+  `select (x == 0) 1 x` and each quotient and remainder set to 0 by a `select` when its divisor
+  is 0, then `zext` to 64 bits. Its bound `fcrsLoad` is a term of the three scalars, at most
+  `((n - 1) / d) * d + d - 1` (`⌈n / d⌉ * d - 1`) at every `1 ≤ c, rs ≤ 6` and `1 ≤ n ≤ 80`, and
+  equal to it there, with its obligations (the products below `2 ^ 32`) holding: at `c = 3`,
+  `rs = 9`, `n = 108`, 107. The source (cudnn_filter.mojo's fcrs_to_krsc) launches it with `n`
+  the filter's element count and `c * rs` the product of its last three extents, so `d` divides
+  `n` at every launch it makes and the bound is `n - 1` (checked at `n = k * c * rs`). The write
+  at `zext i` is at most `n - 1`.
+
+Edits that the rules refuse, the read's bound `none` (the write's kept):
+* a `udiv` by the product `c * rs` itself, not kept nonzero (a divisor that may be 0);
+* conv's `mul i32 %33, 384` by `2 ^ 25` (a product of literals at or above `2 ^ 32`: it wraps);
+* the remainder written `i - (i / d) * d` with the quotient the `udiv` itself, at `d` and at `c`
+  (`Kernel.remBnd` reads the quotient as `zext` of a `select` giving 0 for a divisor 0).
+
+The remainder by another divisor, `i % c` for `i % d`, is not refused: `urem` by a nonzero `c` is
+below `c` whatever the dividend, and the bound is the smaller `((n - 1) / d) * d + (c - 1) * rs`
+(99 at `c = 3`, `rs = 9`, `n = 108`).
+
+`filterText`, conv2d_transpose_filter_to_nk (bfloat16), with the scalars `%2` to `%6`: thread
+`i` (64 bits) checks `icmp sge i64 i, sext %5 * sext %6`, then writes each remainder of its index
+as `x - (x / d) * d` in 64 bits (`Kernel.remBnd`'s form: the quotient `zext` of
+`select (d == 0) 0 (udiv (trunc x) (select (d == 0) 1 d))`, a 32-bit `udiv`), three times, by
+`%6`, `%3 * %4` and `%4`, checks the first remainder against `%2 * %3 * %4` (signed) and reads
+the source at `q₁ * 20480 + q₂ * 4096 + x₂ * 64 + q` (32 bits) of the quotients `q`, `q₁`, `q₂`
+and the last remainder `x₂`. Its read's bound, a
+term of the five scalars with obligations, is the maximum of the read's index over the threads
+(`filterIndex`, in `Nat` arithmetic: no operation wraps at these arguments) at each of 36
+argument lists (`%2` from 1 to 4, `%3` from 2 to 4, `%4` from 3 to 5); its writes, at the global
+index under the first check taken as false, are at most `%5 * %6 - 1`. Refused, the read's bound
+`none`: the first product by `sext %5` (not the divisor `%6` the `select`s test), and the first
+`sub` from `%30` (not the `udiv`'s dividend).
+-/
+
+namespace MojoProofTest.FootIdx
+
+open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProofTest.FootGuard
+  MojoProofTest.FootFcrs
+
+/-- conv3d_transpose_qrscf_to_nk's IR (bfloat16), of the sweep's commit 483e1348. -/
+def convText : String := include_str "../tests/sweep/483e1348/\
+  test_conv_gpu_conv3d_transpose_qrscf_to_nk_bfloat16_4a6ca6ec.nvptx.ll"
+
+/-- The bound `Kernel.idxUb` gives an access of effect `e` of the block heading `ctx`, under the
+guards `gs`, at depth `d`: whether it is a store, and the bound of the index of the
+`getelementptr` its pointer is (`Kernel.nodeOf`); `none` for every other effect and pointer. -/
+def effIdx (P : Program) (fn : Func) (fuel d : Nat) (ctx : List Summary)
+    (gs : List (List Summary × SVal × Bool)) (e : SEff) : Option (Bool × Option Kernel.IdxBnd) :=
+  let idx (st : Bool) (p : SVal) := match Kernel.nodeOf fuel ctx p with
+    | some (ctx₁, .gep _ _ _ i) => some (st, Kernel.idxUb P fn fuel gs d ctx₁ i)
+    | _ => none
+  match e with
+  | .load _ _ p => idx false p
+  | .store _ _ _ p => idx true p
+  | _ => none
+
+/-- The bounds of a path's accesses (`effIdx`), for the summaries `pre` before it and the guards
+`gs` taken before it, each block's under the guards before it as `Kernel.pathAccs` takes them. -/
+def pathIdx (P : Program) (fn : Func) (fuel d : Nat) :
+    List Summary → List (List Summary × SVal × Bool) → List (Nat × List Cond × Summary) →
+      List (Bool × Option Kernel.IdxBnd)
+  | _, _, [] => []
+  | pre, gs, (_, _, S) :: rest =>
+    S.effs.filterMap (effIdx P fn fuel d (S :: pre) gs) ++
+      pathIdx P fn fuel d (S :: pre)
+        (gs ++ ((Kernel.taken S.exit (rest.head?.map (·.1))).map fun c => (S :: pre, c)).toList)
+        rest
+
+/-- The bounds of a text's accesses through a `getelementptr`, along each of its paths in
+order (`textPaths`, `pathIdx` at fuel `p.length + 1` and depth 64). -/
+def textIdx (text : String) : Option (List (Bool × Option Kernel.IdxBnd)) :=
+  (textPaths text).map fun (P, fn, ps) => ps.flatMap fun p => pathIdx P fn (p.length + 1) 64 [] [] p
+
+/-- conv's bound: at most 221183, at 64 bits, with no obligation. -/
+def convBnd : Kernel.IdxBnd := ⟨.const 221183, 64, false, []⟩
+
+-- conv: the read (through the `sext` index) and the write (at the global index), both at most
+-- 221183.
+#guard textIdx convText == some [(false, some convBnd), (true, some convBnd)]
+
+-- conv's product by `2 ^ 25`: the read refused, the write kept.
+#guard textIdx (convText.replace "%34 = mul i32 %33, 384" "%34 = mul i32 %33, 33554432") ==
+  some [(false, none), (true, some convBnd)]
+
+/-- The read's bound of a text (its first read's), `none` if it has none. -/
+def readOf (text : String) : Option Kernel.IdxBnd :=
+  (textIdx text).bind fun bs => (bs.find? (·.1 == false)).bind (·.2)
+
+/-- Whether a text's first read through a `getelementptr` has its bound refused. -/
+def readRefused (text : String) : Bool :=
+  (textIdx text).any fun bs => (bs.find? (·.1 == false)).any (·.2.isNone)
+
+/-- The filter transpose's read bound. -/
+def fcrsLoad : Option Kernel.IdxBnd := readOf fcrsText
+
+/-- The kernel's arguments at channels `c`, taps `rs` and vectors `n` (the buffers' structs,
+which the bound does not read, as `poison`). -/
+def fcrsArgs (c rs n : Nat) : List Val :=
+  [.poison, .poison, .bits 32 (BitVec.ofNat 32 c), .bits 32 (BitVec.ofNat 32 rs),
+    .bits 32 (BitVec.ofNat 32 n)]
+
+/-- A bound's value at the arguments, when its obligations hold there. -/
+def valAt (B : Option Kernel.IdxBnd) (args : List Val) : Option Nat := do
+  let B ← B
+  guard (B.obl.all fun o => decide (o.1.eval args < 2 ^ o.2))
+  some (B.hi.eval args)
+
+-- The read: at 64 bits, not exact, with obligations; 107 at `c = 3`, `rs = 9`, `n = 108`.
+#guard fcrsLoad.any fun B => B.width == 64 && !B.exact && !B.obl.isEmpty
+#guard valAt fcrsLoad (fcrsArgs 3 9 108) == some 107
+
+-- The Euclid form's bound `((n - 1) / d) * d + d - 1` at every `1 ≤ c, rs ≤ 6`, `1 ≤ n ≤ 80`.
+#guard (List.range 6).all fun c => (List.range 6).all fun rs => (List.range 80).all fun n =>
+  let d := (c + 1) * (rs + 1)
+  valAt fcrsLoad (fcrsArgs (c + 1) (rs + 1) (n + 1)) == some ((n / d) * d + d - 1)
+
+-- At the launcher's arguments, `n` a multiple of `c * rs`: `n - 1`.
+#guard (List.range 6).all fun c => (List.range 6).all fun rs => (List.range 5).all fun k =>
+  let n := (k + 1) * (c + 1) * (rs + 1)
+  valAt fcrsLoad (fcrsArgs (c + 1) (rs + 1) n) == some (n - 1)
+
+-- The write at `zext i`: at most `n - 1`.
+#guard (textIdx fcrsText).any fun bs =>
+  bs.drop 1 == [(true, some ⟨.sub (.word 4) (.const 1), 64, false, []⟩)]
+
+-- A divisor that may be 0: refused.
+#guard readRefused (fcrsText.replace "%28 = udiv i32 %22, %18" "%28 = udiv i32 %22, %10")
+
+-- The remainder by another divisor: the smaller bound.
+#guard valAt (readOf (fcrsText.replace "%30 = urem i32 %22, %18" "%30 = urem i32 %22, %14"))
+  (fcrsArgs 3 9 108) == some 99
+
+-- The remainder as `i - (i / d) * d`, at `d` and at `c`: refused.
+#guard ["%18", "%14"].all fun e =>
+  readRefused (fcrsText.replace "%30 = urem i32 %22, %18"
+    s!"%sx = mul i32 %28, {e}\n  %30 = sub i32 %22, %sx")
+
+/-- conv2d_transpose_filter_to_nk's IR (bfloat16), of the sweep's commit 483e1348. -/
+def filterText : String := include_str "../tests/sweep/483e1348/\
+  test_conv2d_im2col_graph_capture_conv2d_transpose_filter_to_nk_bfloat16_False_32fd60cf.nvptx.ll"
+
+-- Each access bounded, each write at most `%5 * %6 - 1`.
+#guard (textIdx filterText).any fun bs =>
+  bs.any (·.1 == false) && bs.all fun (st, B) =>
+    if st then B.any (·.hi == .sub (.mul (.word 5) (.word 6)) (.const 1)) else B.isSome
+
+/-- The filter kernel's arguments at the scalars `%2` to `%6` (the buffers' structs as
+`poison`). -/
+def filterArgs (s₂ s₃ s₄ s₅ s₆ : Nat) : List Val :=
+  [.poison, .poison] ++ [s₂, s₃, s₄, s₅, s₆].map fun n => .bits 32 (BitVec.ofNat 32 n)
+
+/-- The filter kernel's read index at thread `i` and the scalars `%2` to `%6`, in `Nat`
+arithmetic (`none` when the thread does not read): the quotient by `%6` and the remainders by
+`%6`, `%3 * %4` and `%4`, each quotient 0 for a divisor 0. -/
+def filterIndex (s₂ s₃ s₄ s₅ s₆ i : Nat) : Option Nat :=
+  let quot (x d : Nat) := if d = 0 then 0 else x / d
+  if i ≥ s₅ * s₆ then none else
+  let x := i - quot i s₆ * s₆
+  if x ≥ s₂ * s₃ * s₄ then none else
+  let x₁ := x - quot x (s₃ * s₄) * (s₃ * s₄)
+  some (quot x (s₃ * s₄) * 20480 + quot x₁ s₄ * 4096 + (x₁ - quot x₁ s₄ * s₄) * 64 + quot i s₆)
+
+-- The read's bound: the maximum of its index over the threads, at 36 argument lists.
+#guard (List.range 4).all fun a => (List.range 3).all fun b => (List.range 3).all fun c =>
+  let (s₂, s₃, s₄, s₅) := (a + 1, b + 2, c + 3, a + 5)
+  let s₆ := 7 * s₂ * s₃ * s₄ / 2
+  let mx := ((List.range (s₅ * s₆)).filterMap (filterIndex s₂ s₃ s₄ s₅ s₆)).foldl max 0
+  valAt (readOf filterText) (filterArgs s₂ s₃ s₄ s₅ s₆) == some mx
+
+-- The first product by `sext %5`, or the first `sub` from `%30`: the read refused.
+#guard readRefused (filterText.replace "%47 = mul i64 %45, %35" "%47 = mul i64 %45, %34")
+#guard readRefused (filterText.replace "%48 = sub i64 %31, %47" "%48 = sub i64 %30, %47")
+
+end MojoProofTest.FootIdx

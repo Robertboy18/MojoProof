@@ -259,18 +259,20 @@ def part_sure(env: dict) -> dict:
     `sweep_flow.chained`): a source candidate, never grid 3,
     its refusal naming the first may-edge's kind and line (`may_kind`, `Graph.may_edges`,
     `sweep_witness.candidate`); the
-    controls, the call at `main`'s top level, after an `if` and a `with` suite, and in the suite
-    of `with DeviceContext() as c2:` (a with of one pinned call, `sweep_complete.entered`): grid
-    3. A `test_k`
+    controls, the call at `main`'s top level, after an `if` and a `with` suite, in the suite
+    of `with DeviceContext() as c2:` (a with of one pinned call, `sweep_complete.entered`), and
+    before a chain's second comparison (`launch(ctx, 3) < 1 < 2`, `2 < launch(ctx, 3) < 1`: the
+    part of the statement that always runs, `chained`'s offset): grid 3. A `test_k`
     calling it, of a file whose `main` runs the pinned runner's discovery
     (`TestSuite.discover_tests[__functions_in_module()]().run()`, the suite pinned for the
     check): grid 3; the same discovery then `suite.skip[test_k]()` and `suite^.run()`, never
     run, `run(skip_all=True)`, run under an `if`, or a `TestSuite` of another digest: a source
     candidate, naming test_k, a `test_` function the runner may not run. The mutant: no chain
-    read (`chained` false): the chain's launch grid 3. Then `chained` on statements by hand: two
+    read (`chained` None): the chain's launch grid 3. Then `chained` on statements by hand: two
     comparisons in one run of operands (`!=` twice, `in` twice, `is not` then `is`, `>=` then
-    `>`), and none (a group compared, a call's arguments, a shift, an arrow, a string's text, a
-    comprehension's `in`, two statements of one line)."""
+    `>`), each at its second comparison's offset, and none (a group compared, a call's
+    arguments, a shift, an arrow, a string's text, a comprehension's `in`, two statements of one
+    line)."""
     check = env['check']
     launch = ('\ndef launch(ctx: DeviceContext, n: Int) raises:\n'
               '    var buf = ctx.enqueue_create_buffer[DType.float32](8)\n'
@@ -289,7 +291,9 @@ def part_sure(env: dict) -> dict:
               'top': go,
               'after if': '    if False:\n        pass\n' + go,
               'after with': '    with DeviceContext() as c2:\n        pass\n' + go,
-              'in with': '    with DeviceContext() as c2:\n        launch(c2, 3)\n'}
+              'in with': '    with DeviceContext() as c2:\n        launch(c2, 3)\n',
+              'chain first': '    var ok = launch(ctx, 3) < 1 < 2\n',
+              'chain middle': '    var ok = 2 < launch(ctx, 3) < 1\n'}
     disc = 'TestSuite.discover_tests[__functions_in_module()]()'
     suites = {'suite': f'    {disc}.run()\n',
               'skip': f'    var suite = {disc}\n    suite.skip[test_k]()\n    suite^.run()\n',
@@ -329,10 +333,10 @@ def part_sure(env: dict) -> dict:
           'while, after a raise (its statement\'s call Error first, of unknown completion), in '
           'a comparison chain after its first comparison: a '
           'source candidate, each naming its first may-edge\'s kind and line; '
-          'the controls, at main\'s top level, after an if and a with suite, and in the suite of '
-          'a with of the pinned DeviceContext(): grid 3',
+          'the controls, at main\'s top level, after an if and a with suite, in the suite of '
+          'a with of the pinned DeviceContext(), before a chain\'s second comparison: grid 3',
           [got[n] for n in bodies],
-          [may(w) for w in kinds] + [['k@a.mojo:1<-', '-', ok]] * 4)
+          [may(w) for w in kinds] + [['k@a.mojo:1<-', '-', ok]] * 6)
     check('sure: a test_ function the pinned runner\'s discovery runs: grid 3; the discovery then '
           'skip[test_k], never run, run(skip_all=True), run under an if, a TestSuite of another '
           'digest: a source candidate',
@@ -341,7 +345,7 @@ def part_sure(env: dict) -> dict:
           [[['main', 'test_k'], *may('test_k, a `test_` function the runner may not run at '
                                      't.mojo:9')]] * 5)
     was = sweep_flow.chained
-    sweep_flow.chained = lambda s: False
+    sweep_flow.chained = lambda s: None
     W.use_pinned(T.fixture_table())
     try:
         with tempfile.TemporaryDirectory() as d:
@@ -351,14 +355,14 @@ def part_sure(env: dict) -> dict:
         sweep_flow.chained = was
     check('sure: the mutant: no comparison chain read: the chain\'s launch grid 3', got,
           ['k@a.mojo:1<-', '-', ok])
-    check('sure: chained on statements by hand: two comparisons in one run; none in a group '
-          'compared, a call\'s arguments, a shift, an arrow, a string, a comprehension, two '
-          'statements',
+    check('sure: chained on statements by hand: two comparisons in one run, at the second\'s '
+          'offset; none in a group compared, a call\'s arguments, a shift, an arrow, a string, a '
+          'comprehension, two statements',
           [sweep_flow.chained(s) for s in (
               'x = a != b != c', 'y = a in b in c', 'y = a is not b is c', 'x = a >= b >> c > d',
               'x = (a < b) < c', 'f(a < b, c < d)', 'x = a << b < c', 'x <<= 1 < 2',
               'def f() -> Bool: return a < b', 's = "a < b < c"', 'x = [i < j for i in r]',
-              'x = a < b; y = c < d')], [True] * 4 + [False] * 8)
+              'x = a < b; y = c < d')], [11, 11, 15, 16] + [None] * 8)
     return {}
 
 

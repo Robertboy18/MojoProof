@@ -54,6 +54,7 @@ theorem vadd.startsOf {P : Program} {F : Func} (hf : F.check P.module = .ok ())
   refine Sym.Grid.start_ok ch oracle hf hk hC (fun g hg' => by rw [hg] at hg'; cases hg')
     (fun p v hpv t ht => ?_) (fun p v hpv hnb m' => ?_)
     (by unfold Func.byvalPlaced; rw [hp, hl]; rfl) hfn (by rw [hl, hg]; rfl)
+    (by unfold Func.checkArgs; rw [hp, hl]; rfl)
   all_goals
     rw [hl]
     rw [hp] at hpv

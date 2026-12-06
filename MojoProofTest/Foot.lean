@@ -231,7 +231,7 @@ theorem vaddF_pre23 : L23.Valid ∧ vaddF.launch L23 = true ∧
     vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout (vaddArgs 5) mem5 := by
   obtain ⟨ha, hb, hc, hd⟩ := vaddF_abi 5
   refine ⟨valid23, by rw [vaddF_eq.2.2]; rfl, pre5.closed, ha, hb,
-    fun p v hq hn m' _ => hc p v hq hn m', hd, ?_, by decide +kernel, ?_, ?_, ?_⟩
+    fun p v hq hn m' _ => hc p v hq hn m', hd, ?_, by decide +kernel, ?_, ?_, ?_, rfl⟩
   · rw [vaddF_eq.1]
     simp only [List.mem_cons, List.not_mem_nil, or_false]
     rintro e (rfl | rfl | rfl)
@@ -265,7 +265,7 @@ theorem vaddF_pre14 : (launch2 1 1 4 1).Valid ∧ vaddF.launch (launch2 1 1 4 1)
     vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout (vaddArgs 4) mem4 := by
   obtain ⟨ha, hb, hc, hd⟩ := vaddF_abi 4
   refine ⟨launch2_valid (by decide), by rw [vaddF_eq.2.2]; rfl, pre4.closed, ha, hb,
-    fun p v hq hn m' _ => hc p v hq hn m', hd, ?_, by decide +kernel, ?_, ?_, ?_⟩
+    fun p v hq hn m' _ => hc p v hq hn m', hd, ?_, by decide +kernel, ?_, ?_, ?_, rfl⟩
   · rw [vaddF_eq.1]
     simp only [List.mem_cons, List.not_mem_nil, or_false]
     rintro e (rfl | rfl | rfl)
@@ -710,8 +710,9 @@ theorem vadd_index_eval {L : Launch} {n : Nat} (hL : vaddF.launch L = true)
         (vals (V.lastWith false 4 vaddS4 [vaddB21]).1
           (V.lastWith false 4 vaddS4 [vaddB21]).2.2.nodes) = .ok w) :
     w = .bits 64 (BitVec.ofNat 64 n) := by
-  exact Kernel.isGidx_eval (fuel := 2) (ds := vaddD4) vaddF_of hL hn vadd_path2_phi
+  have := Kernel.isGidx_eval (fuel := 2) (ds := vaddD4) vaddF_of hL hn vadd_path2_phi
     (by decide +kernel) hP hF hE hw
+  rwa [Kernels.vadd_cell, id_eq] at this
 
 -- `vadd_index_eval`'s value premise has an instance: at thread 4 of `L23` (`vaddV 4`), register
 -- 19 has a value at block 21's entry valuation, node 14's (`vadd_index_reg`), the word 4.
@@ -740,8 +741,9 @@ theorem vadd_index21_eval {L : Launch} {n : Nat} (hL : vaddF.launch L = true)
       (((4, vaddD4, vaddS4) :: [vaddB21]).map (·.2.2)).reverse (.node 1)).map (·.2) =
         some (some 32) := by decide +kernel
   obtain ⟨⟨k, tw⟩, hkey, htw⟩ := Option.map_eq_some_iff.1 hk
-  exact Kernel.indexKey_eval (fuel := 2) (ds := vaddD4) vaddF_of hL hn vadd_path2_phi hkey
-    (fun t ht => by cases htw; cases ht; exact h31) hP hF hE hw
+  have := Kernel.indexKey_eval (fuel := 2) (ds := vaddD4) vaddF_of hL hn vadd_path2_phi hkey
+    (fun t ht => by cases htw; cases ht; rw [Kernels.vadd_cell, id_eq]; exact h31) hP hF hE hw
+  rwa [Kernels.vadd_cell, id_eq] at this
 
 -- `vadd_index21_eval`'s value premise has an instance: at thread 4 of `L23` (`vaddV 4`), node 1
 -- of block 21 has a value at its entry valuation, the word 4. By evaluation.
@@ -1130,10 +1132,12 @@ theorem vadd_guard_lt {L : Launch} {n : Nat} (hL : vaddF.launch L = true)
     (hb : cv.toNat < 2 ^ 31)
     (hc : (SVal.node 15).eval V (vals V vaddS4.nodes) = .ok (.bits 1 1)) :
     n < cv.toNat := by
+  suffices h : Kernel.cellOf Kernels.vadd.fn_0 L n < cv.toNat by
+    rwa [Kernels.vadd_cell, id_eq] at h
   have hk : Kernel.keyOf 2 (((4, vaddD4, vaddS4) :: [vaddB21]).map (·.2.2)).reverse (.reg 19) =
       some (.inr (1, .node 14)) := by decide +kernel
   have hg : Kernel.guardCount Kernels.vadd.fn_0 2 (.inr (1, .node 14))
-      ((((4, vaddD4, vaddS4) :: []).map (·.2.2)).reverse, .node 15) = some (3, 32) := by
+      ((((4, vaddD4, vaddS4) :: []).map (·.2.2)).reverse, .node 15, true) = some (3, 32) := by
     decide +kernel
   refine Kernel.guardCount_lt (fuel := 2) (ds := vaddD4) (ps := [vaddB21]) (ps₁ := [])
     (ps₂ := [vaddB21]) vaddF_of hL hn vadd_path2_phi List.nil_prefix (List.prefix_refl _) hP hF hE
@@ -1199,7 +1203,7 @@ block 3. -/
 theorem vadd_gep_node : (SNode.gep 21 7 (.reg 99) (.int 64 4)).eval vaddVp [] =
     .ok (.ptr ⟨3, 16⟩) :=
   Kernel.Foot.Pre.gep_node (e := ⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false⟩)
-    (src := .fp .float) (q := 3) (lbl := 21) (pc := 7)
+    (src := .fp .float) (cnt := .word 3) (lbl := 21) (pc := 7)
     vaddF_pre23.2.2 (by rw [vaddF_eq.1]; simp) rfl (by decide +kernel) (.inl rfl)
     (by decide +kernel) (n := 4) (by decide) (by decide) rfl rfl rfl rfl rfl rfl
     (fun _ _ => rfl)

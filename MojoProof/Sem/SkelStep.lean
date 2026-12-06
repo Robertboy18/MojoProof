@@ -60,7 +60,8 @@ module's, and of the common program.
 The start (`Grid.start_skel`): on caller memories related by `Mem.SkelEq`, the starts of one launch
 under two oracles both fault, or give grids related by `Grid.SkelRel` and contexts that differ only
 in their oracles. The start reads the caller's memory only in `Mem.checkClosed`, which reads which
-blocks exist, their sizes and pointer bytes (`Mem.checkClosed_skel`), allocates at `next`
+blocks exist, their sizes and pointer bytes (`Mem.checkClosed_skel`), and in `Func.checkArgs`,
+which reads their address spaces (`Func.checkArgs_skel`), allocates at `next`
 (`Mem.allocNext_skel`, in `shared_skel` and `launchArgs_skel`) and reads the shape in `withAttrs`.
 
 T3b (`Grid.skel_lockstep`): for a start whose program passes `Labels.Ok` and every grid reachable
@@ -1304,6 +1305,21 @@ theorem Mem.checkClosed_skel {pay : Nat → Prop} {m₁ m₂ : Mem} (h : m₁.Sk
   unfold Mem.checkClosed
   rw [h.next, (h.blocks 0).isSome, hn]
 
+/-- For every set of payload blocks, layout, kernel and argument values, related memories pass
+`Func.checkArgs` alike: it reads only the blocks' address spaces, which are equal. -/
+theorem _root_.MojoProof.LLVM.Func.checkArgs_skel {pay : Nat → Prop} {m₁ m₂ : Mem}
+    (h : m₁.SkelEq pay m₂) (l : Layout) (fn : Func) (args : List Val) :
+    fn.checkArgs l m₁ args = fn.checkArgs l m₂ args :=
+  Func.checkArgs_eq (fun b => by
+    have hc := h.blocks b
+    generalize m₁.blocks b = o₁ at hc ⊢
+    generalize m₂.blocks b = o₂ at hc ⊢
+    cases hc with
+    | none => rfl
+    | @some B₁ B₂ hB =>
+      have hs := congrArg Block.space hB.shape
+      exact congrArg some hs) args
+
 /-- For every set of payload blocks, `shared` on related memories gives one fault, or related
 memories and one table of the shared globals' pointers. -/
 theorem shared_skel {pay : Nat → Prop} {m₁ m₂ : Mem} (h : m₁.SkelEq pay m₂) (l : Layout)
@@ -1386,7 +1402,8 @@ theorem Mem.SkelEq.bytesIn {pay : Nat → Prop} {m₁ m₂ : Mem} (h : m₁.Skel
 arguments, address choice and two oracles, the starts on two caller memories related by
 `Mem.SkelEq` give one fault, or grids related by `Grid.SkelRel` and contexts that differ only in
 their oracles. The start reads the caller's memory only in `Mem.checkClosed` (`next`, which blocks
-exist, their sizes and pointer bytes) and through `withAttrs` (the shape), and allocates at
+exist, their sizes and pointer bytes), in `Func.checkArgs` (the blocks' address spaces) and
+through `withAttrs` (the shape), and allocates at
 `next`; its threads read no memory. -/
 theorem Grid.start_skel {lab : Labels} {pay : Nat → Prop} {m₁ m₂ : Mem} (h : m₁.SkelEq pay m₂)
     (prog : Program) (fn : Func) (L : Launch) (args : List Val) (ch : Nat → Nat)
@@ -1403,6 +1420,8 @@ theorem Grid.start_skel {lab : Labels} {pay : Nat → Prop} {m₁ m₂ : Mem} (h
   refine Except.Rel.bind_eq _ fun _ _ => ?_
   refine Except.Rel.bind_eq _ fun _ _ => ?_
   rw [Mem.checkClosed_skel h]
+  refine Except.Rel.bind_eq _ fun _ _ => ?_
+  rw [Func.checkArgs_skel h]
   refine Except.Rel.bind_eq _ fun _ _ => ?_
   refine Except.Rel.bind_eq _ fun _ _ => ?_
   refine Except.Rel.bind (R := fun r₁ r₂ : Mem × List (List (String × Ptr)) =>

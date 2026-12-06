@@ -761,3 +761,6 @@ theorem inner (L : MojoProof.Sem.Launch) (m : MojoProof.Sem.Mem) :
       (fun _ => (none : Option Unit)) (fun _ => True) := fun _ _ h => h.elim
 end Inner
 end L3Test.Outer
+namespace L3Test.Alias
+export L3Test.Outer (outer)
+end L3Test.Alias

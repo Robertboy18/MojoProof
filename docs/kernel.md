@@ -745,6 +745,10 @@ memory, address choice and oracle. Its premises are ones a caller checks:
   or as `!nvvm.annotations` entries (`maxntidx` to `reqntidz`; `kernel` admitted, other keys
   unsupported);
 - the memory is `Mem.Closed` for the arguments;
+- the start's argument check `Func.checkArgs` passes (`hty`, by `rfl`): each `byval(T)` parameter is a
+  `ptr` (the generic space) whose argument `Layout.encode` stores at `T`, every other argument is a
+  value of its parameter's type (`tyOk`, so an `<8 x i1>` register argument passes), and no
+  argument names a block of another address space at its type (`argOk`);
 - every global is in address space 3, and either external and not `constant`, or `undef`;
 - every `byval(T)` argument encodes as a `T`;
 - every other parameter's attributes accept its argument on every memory;

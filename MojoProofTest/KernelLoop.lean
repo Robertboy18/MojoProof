@@ -508,7 +508,7 @@ the thread, whose end's check is `endK`. It covers this one program, launch, mem
 choice and oracle. -/
 theorem kernelK : Kernel.Sound cntKP cntK .one (loopK.args (BitVec.ofNat 64 3) outC.2) outC.1
     (fun ch o => ch = ch₀ ∧ o = ω₀) (fun m => some m.blocks) (fun B => cells3 B = true) := by
-  refine loopK.sound_loop _ _ outC_closed outC_bytesIn (fun _ _ h => congrArg some h) invK
+  refine loopK.sound_loop _ _ outC_closed rfl outC_bytesIn (fun _ _ h => congrArg some h) invK
     (fun _ => And.intro) (fun k hk V hp hw _ hf h7 h8 hI => ?_) endK
   obtain rfl : k = 0 := Nat.lt_one_iff.1 hk
   obtain ⟨hB, hT⟩ := hI
@@ -537,7 +537,7 @@ thread of `Launch.one`, every valuation with the start's facts and a memory of `
 enters the environment. -/
 example : Kernel.Sound cntKP cntK .one (loopK.args (BitVec.ofNat 64 3) outC.2) outC.1
     (fun ch o => ch = ch₀ ∧ o = ω₀) (fun m => some m.blocks) (fun B => cells3 B = true) := by
-  refine loopK.sound_loop _ _ outC_closed outC_bytesIn (fun _ _ h => congrArg some h) invK
+  refine loopK.sound_loop _ _ outC_closed rfl outC_bytesIn (fun _ _ h => congrArg some h) invK
     (fun _ => And.intro) ?_ endK
 
 /-- **The twin of the trip count**: the premises of a fourth round fail from the third iterate of

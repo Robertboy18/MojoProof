@@ -134,6 +134,8 @@ theorem Grid.start_free {prog : Program} {fn : Func} {L : Launch} {args : List V
   · cases h
   split at h
   · cases h
+  split at h
+  · cases h
   rename_i v1 h1
   obtain ⟨r1, hr1, hA1⟩ := sharedFold_res hg _ _ hm h1
   cases hr1
@@ -165,6 +167,8 @@ theorem Grid.start_addr {prog : Program} {fn : Func} {L : Launch} {args : List V
   simp only [bind, Except.bind] at h
   split at h
   rotate_left
+  · cases h
+  split at h
   · cases h
   split at h
   · cases h

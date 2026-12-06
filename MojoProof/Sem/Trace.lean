@@ -808,7 +808,8 @@ theorem start_ret (L : Launch) {m : Mem} (hm : m.Closed []) (ch : Nat → Nat)
       .ok () := rfl
   have hsc : sharedCheck (Program.ofFunc retFn).layout
       (Program.ofFunc retFn).module.globals.toList L.dynShared = .ok () := sharedCheck_ok rfl
-  rw [Mem.checkClosed_of_closed hm, hkl, hsc]
+  have hty : Func.checkArgs (Program.ofFunc retFn).layout m retFn [] = .ok () := rfl
+  rw [Mem.checkClosed_of_closed hm, hty, hkl, hsc]
   simp only [bind, Except.bind]
   have hck : Func.check (Program.ofFunc retFn).module retFn = Except.ok () := rfl
   have hg : (Program.ofFunc retFn).module.globals.toList = [] := rfl

@@ -110,27 +110,56 @@ def clockOf {κ : Type} [DecidableEq κ] : List (κ × Nat) → κ → Nat
   | [], _ => 0
   | (k', c) :: l, k => if k' = k then c else clockOf l k
 
+/-- The list `l` of keys and clocks with clock `c` joined into the first clock listed for key `k`,
+the list unchanged when none is, for every key type with decidable equality: the keys before
+`k`'s are kept as they are, the rest of the list after it is not walked. -/
+def joinClock {κ : Type} [DecidableEq κ] : List (κ × Nat) → κ → Nat → List (κ × Nat)
+  | [], _, _ => []
+  | (k', c') :: l, k, c => if k' = k then (k', c' ||| c) :: l else (k', c') :: joinClock l k c
+
+/-- A key with no clock listed has clock `0`, for every key type with decidable equality. -/
+theorem clockOf_eq_zero {κ : Type} [DecidableEq κ] :
+    ∀ (l : List (κ × Nat)) (k : κ), (l.any fun p => decide (p.1 = k)) = false → clockOf l k = 0
+  | [], _, _ => rfl
+  | (k', c') :: l, k, h => by
+    simp only [List.any_cons, Bool.or_eq_false_iff, decide_eq_false_iff_not] at h
+    simp only [clockOf, h.1, ite_false]
+    exact clockOf_eq_zero l k h.2
+
+/-- Joining clock `c` into the first clock listed for key `k` (`joinClock`) changes the clock of
+`k` alone, and only when one is listed, for every key type with decidable equality. -/
+theorem clockOf_joinClock {κ : Type} [DecidableEq κ] (k x : κ) (c : Nat) :
+    ∀ l : List (κ × Nat), clockOf (joinClock l k c) x =
+      if k = x ∧ (l.any fun p => decide (p.1 = k)) = true then clockOf l x ||| c else clockOf l x
+  | [] => by simp [joinClock, clockOf]
+  | (k', c') :: l => by
+    by_cases h1 : k' = k
+    · subst h1
+      by_cases h2 : k' = x <;> simp [joinClock, clockOf, h2]
+    · by_cases h2 : k' = x
+      · subst h2
+        simp [joinClock, clockOf, h1, Ne.symm h1]
+      · simp only [joinClock, clockOf, h1, h2, ite_false, clockOf_joinClock k x c l, List.any_cons,
+          decide_false, Bool.false_or]
+
 /-- The list `l` of keys and clocks with clock `c` joined into the clock of key `k`, for every key
-type with decidable equality. -/
-def addClock {κ : Type} [DecidableEq κ] : List (κ × Nat) → κ → Nat → List (κ × Nat)
-  | [], k, c => [(k, c)]
-  | (k', c') :: l, k, c => if k' = k then (k', c' ||| c) :: l else (k', c') :: addClock l k c
+type with decidable equality: into the first clock listed for `k` (`joinClock`) when there is one,
+else `k` with clock `c` in front of the list, which is then not copied. -/
+def addClock {κ : Type} [DecidableEq κ] (l : List (κ × Nat)) (k : κ) (c : Nat) :
+    List (κ × Nat) :=
+  if l.any fun p => decide (p.1 = k) then joinClock l k c else (k, c) :: l
 
 /-- Joining clock `c` into the clock of key `k` changes the clock of `k` alone, for every key
 type with decidable equality. -/
 theorem clockOf_addClock {κ : Type} [DecidableEq κ] (l : List (κ × Nat)) (k x : κ) (c : Nat) :
     clockOf (addClock l k c) x = if k = x then clockOf l x ||| c else clockOf l x := by
-  induction l with
-  | nil => by_cases h : k = x <;> simp [addClock, clockOf, h]
-  | cons p l ih =>
-    obtain ⟨k', c'⟩ := p
-    by_cases h1 : k' = k
-    · subst h1
-      by_cases h2 : k' = x <;> simp [addClock, clockOf, h2]
-    · by_cases h2 : k' = x
-      · subst h2
-        simp [addClock, clockOf, h1, Ne.symm h1]
-      · simp [addClock, clockOf, h1, h2, ih]
+  unfold addClock
+  cases ha : l.any fun p => decide (p.1 = k)
+  · by_cases h : k = x
+    · subst h
+      simp [clockOf, clockOf_eq_zero l k ha]
+    · simp [clockOf, h]
+  · simp only [ite_true, clockOf_joinClock, ha, and_true]
 
 /-- Joining clock `c` into the clocks of the keys of list `ks`, one after the other: the clock of
 key `x` gains the positions of `c` exactly when `x` is one of the keys, for every key type with
@@ -770,12 +799,13 @@ theorem le_of_mem_dropWhile {c : Nat} {d : α} :
 /-- The merge of two lists by key, after the reversed list `acc`, for every key and lists: each
 element `x` of `xs` comes after the elements of `ys` with smaller keys that are left
 (`List.takeWhile`), and the merge goes on with the rest of `ys` (`List.dropWhile`). It is
-structural in `xs` and tail-recursive. -/
+structural in `xs`, and each step of `xs` gives its elements of the merge at once, in front of the
+merge of the rest (not a tail call), so the merge's first elements are there after one step. -/
 def keyMerge : List α → List α → List α → List α
   | acc, [], ys => acc.reverseAux ys
   | acc, x :: xs, ys =>
-    keyMerge (x :: (ys.takeWhile fun y => key y < key x).reverseAux acc) xs
-      (ys.dropWhile fun y => key y < key x)
+    acc.reverseAux ((ys.takeWhile fun y => key y < key x) ++
+      x :: keyMerge [] xs (ys.dropWhile fun y => key y < key x))
 
 /-- The merge by key holds the elements of `acc`, `xs` and `ys`, for every key and lists. -/
 theorem mem_keyMerge {z : α} : ∀ (acc xs ys : List α),
@@ -785,8 +815,9 @@ theorem mem_keyMerge {z : α} : ∀ (acc xs ys : List α),
     have h : z ∈ ys ↔ z ∈ ys.takeWhile (fun y => key y < key x) ∨
         z ∈ ys.dropWhile (fun y => key y < key x) := by
       rw [← List.mem_append, List.takeWhile_append_dropWhile]
-    rw [keyMerge, mem_keyMerge, h]
-    simp only [List.reverseAux_eq, List.mem_cons, List.mem_append, List.mem_reverse]
+    rw [keyMerge, List.reverseAux_eq, List.mem_append, List.mem_append, List.mem_cons,
+      mem_keyMerge, h, List.mem_reverse]
+    simp only [List.not_mem_nil, false_or, List.mem_cons]
     simp only [or_assoc, or_left_comm, or_comm]
 
 /-- The merge by key of two sorted lists after a sorted `acc` whose keys are at most theirs is
@@ -810,31 +841,30 @@ theorem pairwise_keyMerge : ∀ (acc xs ys : List α),
       fun t ht => (List.takeWhile_prefix _).subset ht
     have hDys : ∀ d ∈ ys.dropWhile (fun y => key y < key x), d ∈ ys :=
       fun d hd => (List.dropWhile_suffix _).subset hd
-    have hrev : (x :: (ys.takeWhile fun y => key y < key x).reverseAux acc).reverse =
-        (acc.reverse ++ ys.takeWhile fun y => key y < key x) ++ [x] := by simp
-    rw [keyMerge]
-    refine pairwise_keyMerge _ xs _ ?_ ?_ hx.2 hD
-    · rw [hrev]
-      refine List.pairwise_append.2 ⟨List.pairwise_append.2 ⟨hacc, hT, fun a ha t ht =>
-        hle a (List.mem_reverse.1 ha) t (.inr (hTys t ht))⟩, List.pairwise_singleton _ _, ?_⟩
-      intro b hb y hy'
-      rw [List.mem_singleton] at hy'
-      subst hy'
-      rcases List.mem_append.1 hb with hb | hb
-      · exact hle b (List.mem_reverse.1 hb) _ (.inl (by simp))
-      · exact Nat.le_of_lt (lt_of_mem_takeWhile key hb)
+    have hM : ∀ b ∈ keyMerge key [] xs (ys.dropWhile fun y => key y < key x),
+        b ∈ xs ∨ b ∈ ys.dropWhile (fun y => key y < key x) := fun b hb => by
+      simpa using (mem_keyMerge key [] xs _).1 hb
+    have hxM : ∀ b ∈ keyMerge key [] xs (ys.dropWhile fun y => key y < key x), key x ≤ key b :=
+      fun b hb => (hM b hb).elim (hx.1 b) (le_of_mem_dropWhile key hy)
+    rw [keyMerge, List.reverseAux_eq]
+    refine List.pairwise_append.2 ⟨hacc, List.pairwise_append.2 ⟨hT,
+      List.pairwise_cons.2 ⟨hxM, pairwise_keyMerge [] xs _ (by simp) (by simp) hx.2 hD⟩, ?_⟩, ?_⟩
+    · intro t ht b hb
+      have htx := lt_of_mem_takeWhile key ht
+      rcases List.mem_cons.1 hb with rfl | hb
+      · exact Nat.le_of_lt htx
+      · rcases hM b hb with hb | hb
+        · exact Nat.le_of_lt (Nat.lt_of_lt_of_le htx (hx.1 b hb))
+        · exact hTD t ht b hb
     · intro a ha b hb
-      simp only [List.reverseAux_eq, List.mem_cons, List.mem_append, List.mem_reverse] at ha
-      rcases ha with rfl | ha | ha
-      · rcases hb with hb | hb
-        · exact hx.1 b hb
-        · exact le_of_mem_dropWhile key hy hb
-      · rcases hb with hb | hb
-        · exact Nat.le_of_lt (Nat.lt_of_lt_of_le (lt_of_mem_takeWhile key ha) (hx.1 b hb))
-        · exact hTD a ha b hb
-      · rcases hb with hb | hb
-        · exact hle a ha b (.inl (List.mem_cons_of_mem _ hb))
-        · exact hle a ha b (.inr (hDys b hb))
+      have ha := List.mem_reverse.1 ha
+      rcases List.mem_append.1 hb with hb | hb
+      · exact hle a ha b (.inr (hTys b hb))
+      · rcases List.mem_cons.1 hb with rfl | hb
+        · exact hle a ha _ (.inl (List.mem_cons_self ..))
+        · rcases hM b hb with hb | hb
+          · exact hle a ha b (.inl (List.mem_cons_of_mem _ hb))
+          · exact hle a ha b (.inr (hDys b hb))
 
 /-- One round of the merge sort by key, for every key and lists of lists: the lists of `ls`
 merged two by two (`keyMerge`), onto `acc`. -/

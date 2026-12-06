@@ -33,6 +33,11 @@ differs from a passing one only where the rule looks, which the check refuses.
 * `MojoProof.Core.kept_iff` both ways: `Kept` from `kept` on the write of the next byte, at 3 and 7
   bytes (`kept_next_Kept`); `kept` from a proof of `Kept` on it, at every size (`kept_next`);
   and not `Kept` on the write of the last byte, which `kept` refuses (`not_Kept_last`).
+* The sort and the clocks the check's walk uses: `keySort` of 4,096 numbers in decreasing order
+  gives `0` first, by the kernel (a merge whose elements come only after its whole loop recursed
+  too deep there), and a short sort by evaluation; `keyMerge` puts the first list's element
+  before the second's at equal keys; `addClock` joins a listed agent's clock in place and puts a
+  new agent in front.
 -/
 
 open MojoProof.Core MojoProofTest.Core.Toy
@@ -212,5 +217,15 @@ theorem not_Kept_last : ¬ Kept toy [acc 0 0 0 3 .frozen false, w 1 (3 - 1 : Nat
     ¬ Kept toy [acc 0 0 0 7 .frozen false, w 1 (7 - 1 : Nat) 1] :=
   ⟨fun h => absurd ((kept_iff toy).2 h) (by decide +kernel),
     fun h => absurd ((kept_iff toy).2 h) (by decide +kernel)⟩
+
+-- the sort by key: the head of 4,096 numbers in decreasing order, by the kernel, and a short sort
+example : (keySort id (List.range 4096).reverse).head? = some 0 := by decide +kernel
+#guard keySort id [3, 1, 2, 1, 0] = [0, 1, 1, 2, 3]
+-- the merge: at equal keys the first list's element comes first
+#guard keyMerge (fun p : Nat × Nat => p.1) [] [(1, 0), (3, 0)] [(1, 1), (2, 1), (4, 1)] =
+  [(1, 0), (1, 1), (2, 1), (3, 0), (4, 1)]
+-- the clocks: a listed agent's clock joined in place, a new agent in front
+#guard addClock [(1, 1), (2, 2)] 2 4 = [(1, 1), (2, 6)]
+#guard addClock [(1, 1)] 2 4 = [(2, 4), (1, 1)]
 
 end MojoProofTest.Core.Race

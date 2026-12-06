@@ -538,7 +538,7 @@ theorem withAttrs_ofNat {l : Layout} {m : Mem} {w k lo hi : Nat} {attrs : List A
           rw [hb, Int.emod_eq_of_lt (by omega) (by omega), Int.emod_eq_of_lt (by omega) (by omega)]
           omega
         dsimp only
-        rw [ite_eq_right (fun e : w ≠ w => e rfl), ite_eq_right hne, ite_eq_left hlt]
+        rw [ite_eq_right (fun e : w ≠ w ∨ w ≠ w => e.elim (· rfl) (· rfl)), ite_eq_right hne, ite_eq_left hlt]
         rfl
       all_goals cases hA
     all_goals cases hA

@@ -18,16 +18,16 @@ yet, it says so.
 
 - `mojo_safe k := ir.prog ir.fn_0` proves `k.safe`: for every launch, arguments and memory whose
   pointer bytes name known blocks, `Kernel.Safe` holds **where the admission `Kernel.Admits`
-  holds** (`Kernel.admitsWalk` at a fuel for a kernel with a loop). The admission is decided only
-  at a given launch: `k.safe` is a theorem over every launch, conditional on a check that is run
-  one launch at a time, and it does not say which launches pass.
+  holds** (`Kernel.admitsWalk` at a fuel for a kernel with a loop). The admission is decided one
+  launch at a time: `k.safe` does not say which launches pass.
 - With an `at L args m Kernel.SepChoice (fun _ _ => 0) …` clause it also decides the admission
   by evaluation at that one launch `L`, arguments `args` and memory `m`, at the separating address
-  choice and the oracle 0, and proves `k.safe_at` there. The launches below are chosen by hand to
-  be small: each covers that one launch, not the launch the kernel's test makes, and not the
-  test's data. Change the grid, the block, the integers or the cells and run it again; a launch
-  where the check fails is refused with the obligation that fails (set_buffer_lengths_to_zero's
-  entry shows one).
+  choice and the oracle 0, and proves `k.safe_at` there. On the footprint's route (where
+  `Kernel.footRoute` passes: cumsum's entry) it evaluates the footprint's launch test and
+  `Kernel.Foot.pre?` instead, and `k.safe_at` is the family `k.fam`'s instance. The launches
+  below are small ones chosen by hand: each covers that one launch, not its test's launch or data.
+  Change the grid, the block, the integers or the cells and run it again; a launch where the check
+  fails is refused with the obligation that fails (set_buffer_lengths_to_zero's entry shows one).
 - docs/tactics.md (`mojo_safe`) is the command's reference and docs/proofs/safe.md says what is
   proved and what is not.
 
@@ -37,8 +37,9 @@ yet, it says so.
   every cell of its output tensor at every active element (below the count and inside the
   launch), a soundness term of kind `correct`, and has a witness: a theorem the Lean kernel
   checked that applies it at one launch, arguments, memory and choice with the address check
-  ([proved.md](proved.md) on roadmap/llvm-ir/kinds.tsv). The theorem can come
-  from `mojo_kernel` or be proved by hand (GEMV's `GemvDet.kernel_cells` is hand-written).
+  ([proofs/safe.md](proofs/safe.md), "The sweep's counts", on roadmap/llvm-ir/kinds.tsv). The
+  theorem can come from `mojo_kernel` or be proved by hand (GEMV's `GemvDet.kernel_cells` is
+  hand-written).
   docs/new-kernel.md has the steps. `mojo_kernel` generates the whole proof only for binary
   elementwise kernels (`map2`), and none of the nine has that shape. The library's
   `Kernel.sound_mapNWith` (MojoProof/Sym/Kernel.lean) gives the kernel theorem from a per-thread
@@ -56,7 +57,7 @@ yet, it says so.
   is still a launch chosen by hand: it shows that the check passes there, but it does not count.
   Each entry says where the witness step stops on the kernel's test today. These are the source
   reader's limits (scripts/sweep_*.py), not the kernel's. They are from its last run, at checker
-  revision `735af64b0fe28dd2` and reader revision `3d53048b0fb7ae57`, and the reader's next rules
+  revision `2a84196d56804f74` and reader revision `305e3946923b601f`, and the reader's next rules
   may move them.
 
 ## How to run one
@@ -87,9 +88,10 @@ Each block ends with `#print axioms`. When the check passes, `lean` prints
 `'k.safe_at' depends on axioms: [propext, Classical.choice, Quot.sound]` (or `'k.safe' …`), Lean's
 three standard axioms, and exits 0. A failing admission prints
 `mojo_safe: the admission does not hold at …` with the first obligation left, and exits 1. Each
-block took 10 to 21 s and at most 4.3 GB of memory on our machine. To check every block on this
+block took 10 to 21 s and at most 4.3 GiB of memory on our machine. To check every block on this
 page at once, with its expected output pinned by `#guard_msgs`, run
-`lake build MojoProofTest.HelpWanted MojoProofTest.SweepSafe`.
+`lake build MojoProofTest.HelpWanted MojoProofTest.SweepSafe` (cumsum's `mojo_safe` runs there on
+the library's import of the same file, `Kernels.cumsumClear`, not on a second one).
 
 In the blocks, `Witness.ptr b` is a pointer to offset 0 of block `b`, `Witness.int w v` an
 integer of `w` bits, and `Witness.mem ir.prog.layout [(width, cells), …]` the memory whose
@@ -100,7 +102,7 @@ integer of `w` bits, and `Witness.mem ir.prog.layout [(width, cells), …]` the 
 | # | Kernel (max/kernels/src/…) | What it does | Proved today | Specification (TorchLean) |
 |---|---|---|---|---|
 | 1 | `set_buffer_lengths_to_zero` (nn/attention/gpu/mla.mojo:6017) | stores 0 in one cell | `safe`, `safe_at` | `zeros` |
-| 2 | `_cumsum_row_chain_clear_kernel` (nn/cumsum.mojo:608) | zeroes cell `i` for each launched x-index `i < count` | `safe`, `safe_at` | `zeros` |
+| 2 | `_cumsum_row_chain_clear_kernel` (nn/cumsum.mojo:608) | zeroes cell `i` for each launched x-index `i < count` | `safe`, `safe_at`, the family `Kernels.cumsumClear_safe` | `zeros` |
 | 3 | `_transpose_qrscf_to_nk` (nn/conv/gpu/im2col_matmul_3d.mojo:178) | a 3-D conv filter's transpose | `safe` | `permute`, `reshape` |
 | 4 | `_fcrs_to_krsc` (nn/conv/gpu/nvidia/cudnn_filter.mojo:41) | a conv filter's transpose | `safe`, `safe_at` | `permute` |
 | 5 | `_remap` (nn/indexer_candidates.mojo:227) | remaps column indices to local tokens | `safe`, `safe_at` | `gather`, `select` |
@@ -161,9 +163,10 @@ admission does not hold (`race freedom: the trace of the threads, run in turn, h
   cell 1 is unchanged).
 - **Proof path:** a buffer struct, then an `i32`, so `Kernel.sound_mapNWith` fits it; its
   per-thread premise is yours to prove.
-- **At its test's launch:** the witness step stops at the constructor `IndexList[1](13)`
-  (max/kernels/test/gpu/nn/test_cumsum_gpu.mojo:120), of a type the reader has not pinned, and at
-  the test's own `_check_shapes` (:167), a call of unknown completion.
+- **At its test's launch:** `Kernels.cumsumClear_safe` (MojoProof/Kernels/CumsumFoot.lean) covers
+  it (MojoProofTest/CumsumFoot.lean's `safe3`). The witness step stops at `IndexList[1](13)`
+  (max/kernels/test/gpu/nn/test_cumsum_gpu.mojo:120) and `_check_shapes` (:167), so the sweep
+  credits no row.
 
 ```lean
 set_option mojo_import.root "tests/sweep" in

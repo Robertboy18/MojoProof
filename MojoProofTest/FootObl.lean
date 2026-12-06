@@ -1,4 +1,5 @@
 import MojoProofTest.Foot
+import MojoProofTest.VaddBlocks
 import MojoProof.Kernels.FootRun
 import MojoProofTest.SymSeg
 
@@ -51,7 +52,7 @@ no footprint.
   of a word (the data bytes kept).
 * `vadd_trunc_step`: `Kernel.total_step` at node 0 of vector_addition's block 21, the `trunc` of
   the index register (a value when the register has one); `vadd_vals` (with the next two in
-  MojoProof/Kernels/VaddFoot.lean): `Kernel.total_node` at the entry block's nodes 6 to 15 (the
+  MojoProofTest/VaddBlocks.lean): `Kernel.total_node` at the entry block's nodes 6 to 15 (the
   count's `sext`, the special registers, the global index and the branch's `icmp`) and block
   21's nodes 0 and 1 (the index register's `trunc` and `sext`): each has its value in its block's
   node values, at every launch of `vaddF`'s launch test. Block 21's `getelementptr`s, loads and
@@ -70,7 +71,11 @@ no footprint.
   every valuation of the kernel at that thread's environment, with the footprint of no paths:
   node 0 of layernorm's block `%73` after its `phi`s (`lnS73`, the literal `1.0`) and node 0 of
   gemv_kernel's block `%6` from its `insertelement` (`gemvS6`, the `undef` operand) each
-  evaluates to a value (`.ok`). Each covers that one node of that one program.
+  evaluates to a value (`.ok`). Each covers that one node of that one program; the first at
+  `lnFn`, layernorm's kernel with no `byval` attribute, since `Kernel.footOf` refuses
+  layernorm's own kernel, whose `byval` type has padding (`ln_no_foot`). `ln_flit_val` states
+  the same of layernorm's own kernel, by evaluation (a float literal's value does not depend on
+  the valuation), not by `Kernel.total_step`.
 
 The mutants of vector_addition's function are built from the kernel of `Kernels.vadd.prog`; their
 paths are vector_addition's (`Kernels.vadd.paths`) with the summary of the block they change
@@ -81,6 +86,7 @@ it gives its paths back).
 namespace MojoProofTest.FootObl
 
 open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProof.Kernels MojoProofTest.Kernel
+  MojoProofTest.VaddBlocks
   MojoProofTest.Foot
 
 /-- The LLVM text of a kernel `@k` with no parameter whose one block is `%1 = udiv i32 1, 0`
@@ -131,7 +137,7 @@ has no conditions (`ds = []`) is refused by `Kernel.pathObls` and so by `Kernel.
 summary's obligation that its `udiv` of 1 by 0 evaluates (`Summary.obls`, no effects) is
 checked although no condition of the path names it. By evaluation. -/
 theorem footOf_udiv_bare :
-    udivS.effs = [] ∧ Kernel.pathObls udivP udivK 2 [] [] [(0, [], udivS)] = false ∧
+    udivS.effs = [] ∧ Kernel.pathObls udivP udivK 2 [] [] [] [(0, [], udivS)] = false ∧
     Kernel.footOf udivP udivK [[(0, [], udivS)]] = none := by
   decide +kernel
 
@@ -261,14 +267,17 @@ def fnI1Store : Func :=
 
 /-- **No store at a type that is no data type**: `<8 x i1>` is stored in one byte and is no data
 type (an `i1` element; `Kernel.dataTy`), `zeroinitializer` of it is a value `Layout.zero`
-gives (`Kernel.zeroTy`), every store of the mutant's paths stores a defined value
-(`Kernel.pathStores`, for the count), and `Kernel.footOf` refuses them. By evaluation. -/
+gives (`Kernel.zeroTy`) that the layout does not store (`Layout.encodes`), so no store of the
+mutant's paths through block 21 stores a value `Kernel.defV` reads as defined at its type
+(`Kernel.pathStores`, `Kernel.zeroAt`, for the count), and `Kernel.footOf` refuses them. By
+evaluation. -/
 theorem footOf_i1_store :
     Kernels.vadd.prog.layout.stored (.vec 8 (.int 1)) = 1 ∧
     Kernel.dataTy (.vec 8 (.int 1)) = false ∧
     Kernel.zeroTy (.vec 8 (.int 1)) = true ∧
+    Kernels.vadd.prog.layout.encodes (.vec 8 (.int 1)) = false ∧
     (vaddPathsAt fnI1Store 21).all (fun p =>
-      Kernel.pathStores Kernels.vadd.prog fnI1Store (p.length + 1) [3] [] p) = true ∧
+      Kernel.pathStores Kernels.vadd.prog fnI1Store (p.length + 1) [3] [] p) = false ∧
     Kernel.footOf Kernels.vadd.prog fnI1Store (vaddPathsAt fnI1Store 21) = none := by
   decide +kernel
 
@@ -299,8 +308,8 @@ theorem footOf_poison_store :
     ((fnStore ⟨.int 32, .poison⟩).stmtAt 21 8).map
       (·.inst matches .store _ ⟨.int 32, .poison⟩ _ _) = some true ∧
     (vaddPathsAt (fnStore ⟨.int 32, .poison⟩) 21).all (fun p =>
-      Kernel.pathObls Kernels.vadd.prog (fnStore ⟨.int 32, .poison⟩) (p.length + 1) [3] [] p) =
-      true ∧
+      Kernel.pathObls Kernels.vadd.prog (fnStore ⟨.int 32, .poison⟩) (p.length + 1) [3] [0, 1, 2]
+        [] p) = true ∧
     (vaddPathsAt (fnStore ⟨.int 32, .poison⟩) 21).all (fun p =>
       Kernel.pathStores Kernels.vadd.prog (fnStore ⟨.int 32, .poison⟩) (p.length + 1) [3] [] p) =
       false ∧
@@ -311,7 +320,8 @@ theorem footOf_poison_store :
     ((vaddPathsAt fnPoisonLd 21).head?.bind (·[1]?)).map (fun (x : Nat × List Cond × Summary) =>
       x.2.2.nodes[9]? matches some (SNode.loadAfter 21 9 (.node 7) _)) = some true ∧
     (vaddPathsAt fnPoisonLd 21).map (fun p =>
-      Kernel.pathObls Kernels.vadd.prog fnPoisonLd (p.length + 1) [3] [] p) = [false, true] ∧
+      Kernel.pathObls Kernels.vadd.prog fnPoisonLd (p.length + 1) [3] [0, 1, 2] [] p) =
+      [false, true] ∧
     (vaddPathsAt fnPoisonLd 21).all (fun p =>
       Kernel.pathStores Kernels.vadd.prog fnPoisonLd (p.length + 1) [3] [] p) = false ∧
     Kernel.footOf Kernels.vadd.prog fnPoisonLd (vaddPathsAt fnPoisonLd 21) = none := by
@@ -327,13 +337,14 @@ theorem footOf_scalar_store :
 
 /-- **`Kernel.footOf_obls` at vector_addition**: every path passes `Kernel.pathObls` (each node
 evaluates, each condition is defined, the effects run) and `Kernel.pathStores` (its store of
-`%28`, the `fadd contract` of two loaded floats, is of a float) for the count. -/
+`%28`, the `fadd contract` of two loaded floats, is of a float) for the count, and, for
+`Kernel.pathObls`, the three buffers' parameters. -/
 theorem vaddF_obls : ∀ p ∈ Kernels.vadd.paths,
-    Kernel.pathObls Kernels.vadd.prog Kernels.vadd.fn_0 (p.length + 1) [3] [] p = true ∧
+    Kernel.pathObls Kernels.vadd.prog Kernels.vadd.fn_0 (p.length + 1) [3] [0, 1, 2] [] p = true ∧
     Kernel.pathStores Kernels.vadd.prog Kernels.vadd.fn_0 (p.length + 1) [3] [] p = true :=
   fun _ hp => by
     have h := Kernel.footOf_obls vaddF_of hp
-    rw [vaddF_eq.2.1] at h
+    rw [vaddF_eq.2.1, vaddF_eq.1] at h
     exact h
 
 /-- **`Kernel.wordW_eval` at vector_addition's count**: `Kernel.wordW` reads register 3 (the
@@ -469,31 +480,70 @@ def gemvS6 : Summary :=
   (summarizeAt true SymLane.gemv.prog SymLane.gemv.fn_0 6 33
     fun σ tm => σ.exitAt SymLane.gemv.fn_0 6 tm).get!
 
-/-- **`Kernel.total_step` at a float literal of a real program**: for every launch `L` of
-layernorm's kernel that its launch test (`Kernel.launchOf`) accepts, every thread number `n`
-below the thread count and every valuation `V` of the program, the kernel and thread `n`'s
-environment, node 0 of `lnS73` is the literal `1.0` and has its value at `V` and the block's node
-values. The footprint is that of no paths (`Kernel.footOf` gives `⟨[], [], Kernel.launchOf …⟩`
-at `[]`, and none at the path of `lnS73`'s block alone), the path is that block alone, and the
-node's operands (`Kernel.totalOps`) are none. It covers this one node of this one program. -/
+/-- layernorm's kernel (`MojoProofTest.SymSeg.ln`) with no `byval` attribute: its `byval` type,
+whose `float` field is followed by four padding bytes, is not `Layout.dense`, so
+`Kernel.footOf` refuses the kernel itself at every list of paths. -/
+def lnFn : Func :=
+  { SymSeg.ln.fn_0 with
+    params := SymSeg.ln.fn_0.params.map fun p =>
+      { p with attrs := p.attrs.filter fun | .ty "byval" _ => false | _ => true } }
+
+/-- `Kernel.footOf` refuses layernorm's kernel at no paths (its `byval` type is not
+`Layout.dense`). By evaluation. -/
+theorem ln_no_foot : (Kernel.footOf SymSeg.ln.prog SymSeg.ln.fn_0 []).isNone = true := by
+  decide +kernel
+
+/-- **`Kernel.total_step` at a float literal of a real program's block**: for every launch `L`
+of `lnFn` (layernorm's kernel with no `byval` attribute, whose blocks are layernorm's) that its
+launch test (`Kernel.launchOf`) accepts, every thread number `n` below the thread count and every
+valuation `V` of the program, `lnFn` and thread `n`'s environment, node 0 of `lnS73` is the
+literal `1.0` and has its value at `V` and the block's node values. The footprint is that of no
+paths (`Kernel.footOf` gives `⟨[], [], Kernel.launchOf …⟩` at `[]`), the path is that block
+alone, and the node's operands (`Kernel.totalOps`) are none. It covers this one node of this one
+block, at `lnFn`, not at layernorm's kernel (`ln_no_foot`). -/
 theorem ln_flit_step {L : Launch} {n : Nat}
-    (hL : Kernel.launchOf SymSeg.ln.prog SymSeg.ln.fn_0 L = true)
+    (hL : Kernel.launchOf SymSeg.ln.prog lnFn L = true)
     (hn : n < volume L.grid * volume L.block) {V : Valuation} (hP : V.ctx.prog = SymSeg.ln.prog)
-    (hfn : V.fn = SymSeg.ln.fn_0) (hE : V.ctx.env = L.env n) :
+    (hfn : V.fn = lnFn) (hE : V.ctx.env = L.env n) :
     lnS73.nodes[0]? = some (.flit .float (.dec false "1" "000000" 0)) ∧
     ∃ v, (SNode.flit .float (.dec false "1" "000000" 0)).eval V (vals V lnS73.nodes) = .ok v := by
   have hj : lnS73.nodes[0]? = some (.flit .float (.dec false "1" "000000" 0)) := by
     decide +kernel
   have hx : (match lnS73.exit with | .phi .. => true | _ => false) = false := by decide +kernel
+  have hF : Kernel.footOf SymSeg.ln.prog lnFn [] =
+      some ⟨[], [], Kernel.launchOf SymSeg.ln.prog lnFn⟩ := by
+    have h : (!lnFn.params.all Kernel.byvalOne || !lnFn.byvalPlaced SymSeg.ln.prog.layout
+        (lnFn.params.map fun _ => .undef)) = false := by decide +kernel
+    unfold Kernel.footOf
+    rw [h]
+    rfl
   refine ⟨hj, Kernel.total_step (paths := [])
-    (F := ⟨[], [], Kernel.launchOf SymSeg.ln.prog SymSeg.ln.fn_0⟩) (fuel := 2) (sc := [])
-    (l := 73) (ds := []) (S := lnS73) (ps := []) rfl hL hn (fun _ _ _ _ h => by simp at h) hP hfn
+    (F := ⟨[], [], Kernel.launchOf SymSeg.ln.prog lnFn⟩) (fuel := 2) (sc := [])
+    (l := 73) (ds := []) (S := lnS73) (ps := []) hF hL hn (fun _ _ _ _ h => by simp at h) hP hfn
     hE ?_ hj rfl (by decide +kernel) (by simp [Kernel.totalOps])⟩
   intro b hb x d e h
   obtain rfl := List.mem_singleton.1 hb
   dsimp only at h
   rw [h] at hx
   simp at hx
+
+/-- `ln_flit_step`'s statement at layernorm's kernel itself (`SymSeg.ln.fn_0`): for every launch
+`L` of it that `Kernel.launchOf` accepts, every thread number `n` below the thread count and every
+valuation `V` of the program, the kernel and thread `n`'s environment, node 0 of `lnS73` is the
+literal `1.0` and has its value at `V` and the block's node values. Not by `Kernel.total_step`
+(`Kernel.footOf` refuses this kernel, `ln_no_foot`): a float literal's value
+(`MojoProof.Sem.floatLit`) does not depend on `V`, so the premises are not used. By evaluation. -/
+theorem ln_flit_val {L : Launch} {n : Nat}
+    (_hL : Kernel.launchOf SymSeg.ln.prog SymSeg.ln.fn_0 L = true)
+    (_hn : n < volume L.grid * volume L.block) {V : Valuation} (_hP : V.ctx.prog = SymSeg.ln.prog)
+    (_hfn : V.fn = SymSeg.ln.fn_0) (_hE : V.ctx.env = L.env n) :
+    lnS73.nodes[0]? = some (.flit .float (.dec false "1" "000000" 0)) ∧
+    ∃ v, (SNode.flit .float (.dec false "1" "000000" 0)).eval V (vals V lnS73.nodes) = .ok v := by
+  refine ⟨by decide +kernel, ?_⟩
+  have h : (floatLit .float (.dec false "1" "000000" 0)).toBool = true := by decide +kernel
+  show ∃ v, floatLit .float (.dec false "1" "000000" 0) = .ok v
+  revert h
+  cases floatLit .float (.dec false "1" "000000" 0) <;> simp [Except.toBool]
 
 /-- **`Kernel.total_step` at a constant of a real program**: for every launch `L` of
 gemv_kernel that its launch test (`Kernel.launchOf`) accepts, every thread number `n` below the

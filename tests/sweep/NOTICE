@@ -24,6 +24,7 @@ kernels import comes from the same commit: the Mojo standard library and the MAX
 Sources at 483e1348 and the number of files kept from each (all in 483e1348/):
 
     max/examples/gpu-functions/vector_addition.mojo                            1
+    max/examples/gpu-intro/vector_addition.mojo                                1
     max/kernels/test/gpu/basics/test_wmma.mojo                                 1
     max/kernels/test/gpu/examples/test_double_buffer_gemm.mojo                 1
     max/kernels/test/gpu/fuzz/repro_decode_hang.mojo                           3

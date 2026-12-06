@@ -163,8 +163,8 @@ programs the terms `mojo_import` added (`MojoProof.Kernels`).
   128-byte copy (above the index width's largest signed value) is unsupported and a 127-byte one
   is at its choice 3; a `byval` copy of `{i8, i32}` (with padding) is unsupported, one of
   `{i32, i32}` gives its byte 1; a `byval` copy of a type with padding bits (`i1`, `{i8, i1}`,
-  `[2 x i1]`, `<3 x i1>`) is unsupported with the type named, one of `<8 x i1>` or `<2 x i4>`
-  (packed, no padding, but not stored by the semantics) with its own message, its twins `i8`,
+  `[2 x i1]`) is unsupported with the type named, one of `<3 x i1>`, `<8 x i1>` or `<2 x i4>`
+  (vectors the semantics does not store) by the start's argument check, its twins `i8`,
   `{i8, i8}`, `[2 x i8]` and `<2 x i8>` give their byte 0x81, `half` its low byte, and a copied
   pointer stores through it; an annotation value of type `i64` is unsupported;
   `"target-cpu"` is admitted and `"denormal-fp-math"` unsupported; a kernel runs on as many
@@ -1314,11 +1314,12 @@ is above 127, the largest signed 8-bit index: LangRef, "Allocated Objects"), and
 LangRef's byte copy would keep) is unsupported (`Layout.dense`, TRUST T11), and its twin
 `{i32, i32}` gives its byte 1. A `byval` copy of a type with padding bits, an integer whose
 width is not a multiple of 8 alone or inside a struct or array (`i1` of true, `{i8, i1}`,
-`[2 x i1]`), or a vector whose bits are not (`<3 x i1>`), is unsupported with the type named
-(`Layout.dense`, `byvalRefusal`): the caller's byte 0x81 has no `i1` value (it reads as poison),
-so a copy of the value would not be the caller's byte. A copy of `<8 x i1>` or `<2 x i4>`, whose
-packed elements fill their byte, is unsupported with its own message: the semantics stores no
-vector of elements narrower than a byte (`Layout.encodes`). Their twins `i8` of 0x81, `{i8, i8}`,
+`[2 x i1]`), is unsupported with the type named (`Layout.dense`, `byvalRefusal`): the caller's
+byte 0x81 has no `i1` value (it reads as poison), so a copy of the value would not be the
+caller's byte. A copy of `<3 x i1>`, `<8 x i1>` or `<2 x i4>` (bits that fill their byte or not)
+is unsupported by the start's argument check (`Func.checkArgs`), with the argument and its type
+named: the semantics stores no vector of elements narrower than a byte (`Layout.encodes`), so
+the argument is not a value of its type. Their twins `i8` of 0x81, `{i8, i8}`,
 `[2 x i8]` and `<2 x i8>` give byte 0 0x81, `half` gives its low byte, and a copy of a pointer
 stores through it. At the default layout, for `i8`, `i16`, `half`, `bfloat`, `float`, `double`,
 `ptr` (the bytes of one pointer), `<2 x i8>`, `[2 x i16]` and `{i8, i8, i16}`, the bytes read at the
@@ -1457,13 +1458,13 @@ def launchTests : IO (Array String) := do
     checkWords "byval([2 x i8])" [0x81]
       (runText (byte0 "[2 x i8]") 1 (fun b => [b, .agg [.bits 8 0x81, .bits 8 0]]) 1
         (ty := .int 8)) ++
-    checkFault "byval(<8 x i1>)" "byval copy of <8 x i1>, a type whose values the semantics"
+    checkFault "byval(<8 x i1>)" "argument 1 (from 0) of @k is not a value of its type <8 x i1>"
       (runText (byte0 "<8 x i1>") 1 (fun b => [b, .vec (List.replicate 8 (.bits 1 1))]) 1
         (ty := .int 8)) ++
-    checkFault "byval(<2 x i4>)" "byval copy of <2 x i4>, a type whose values the semantics"
+    checkFault "byval(<2 x i4>)" "argument 1 (from 0) of @k is not a value of its type <2 x i4>"
       (runText (byte0 "<2 x i4>") 1 (fun b => [b, .vec [.bits 4 1, .bits 4 8]]) 1
         (ty := .int 8)) ++
-    checkFault "byval(<3 x i1>)" "byval copy of <3 x i1>, a type with padding"
+    checkFault "byval(<3 x i1>)" "argument 1 (from 0) of @k is not a value of its type <3 x i1>"
       (runText (byte0 "<3 x i1>") 1 (fun b => [b, .vec (List.replicate 3 (.bits 1 1))]) 1
         (ty := .int 8)) ++
     checkWords "byval(<2 x i8>)" [0x81]

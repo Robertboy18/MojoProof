@@ -100,10 +100,11 @@ def launch_sites(code: str) -> list[tuple[int, str]]:
     return out
 
 
-# a `for` loop's target `{n}` (`last_binding`): the name before the line's first `in` (a name
-# after it, `for x in h:`, is read, not bound)
-FOR_TARGET = (r'(?m)^[ \t]*for[ \t]+(?:(?:(?!\bin\b)[^\n])*?[^\w.])?(?P<h>{n})\b'
-              r'(?=(?:(?!\bin\b)[^\n])*\bin\b)')
+# a `for` loop's target `{n}` (`last_binding`), of a `comptime for` or an `@parameter for` too
+# (as sweep_scope.py's `FOR_ALL` reads them): the name before the line's first `in` (a name after
+# it, `for x in h:`, is read, not bound)
+FOR_TARGET = (r'(?m)^[ \t]*(?:comptime[ \t]+|@parameter[ \t]+)?for[ \t]+'
+              r'(?:(?:(?!\bin\b)[^\n])*?[^\w.])?(?P<h>{n})\b(?=(?:(?!\bin\b)[^\n])*\bin\b)')
 
 
 def last_binding(code: str, h: str, before: int) -> int | None:
@@ -1471,12 +1472,23 @@ class Graph:
         from it, so the import reaches `m`'s submodule of the name (`from_files`), the one rule
         `member` and `origin` read: `f` None (`m` is no file the graph reads), or `kind`, the
         lookup's answer, `other` (no definition, type, alias or import of it there) with every
-        `*` import of `f` of a module of a file the graph reads; an import of it there that the
-        graph does not follow (`outside`), a `*` import of a module of no file (which may bind
-        it), two imports of it or an alias it does not read is a binding not resolved, not an
-        absence: the name is not the submodule."""
-        return f is None or kind == 'other' and all(
-            self.module(m, f) is not None for m in self.binds(f, None)[2])
+        `*` import of `f` of a module of a file the graph reads, and every `*` import of those
+        files, transitively (`stars_read`: `member` reads a lookup of no file through a `*` import
+        as `other` too); an import of it there that the graph does not follow (`outside`), a `*`
+        import of a module of no file, of `f` or of a file a chain of `*` imports from `f`
+        reaches (which may bind it), two imports of it or an alias it does not read is a binding
+        not resolved, not an absence: the name is not the submodule."""
+        return f is None or kind == 'other' and self.stars_read(f)
+
+    def stars_read(self, f: str, seen: frozenset = frozenset()) -> bool:
+        """Whether every `*` import of the file `f` is of a module of a file the graph reads, and
+        so of each such file in turn (a file met again on the chain read once)."""
+        seen = seen | {f}
+        for m in self.binds(f, None)[2]:
+            g = self.module(m, f)
+            if g is None or g not in seen and not self.stars_read(g, seen):
+                return False
+        return True
 
     def origin(self, path: str | None, name: str, seen=None,
                at: int | None = None) -> tuple[str, str] | str:

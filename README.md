@@ -80,7 +80,7 @@ Each line says how far it reaches. Every statement, with all its premises, is in
 
 Install Lean's toolchain manager [elan](https://github.com/leanprover/elan), then get and build
 MojoProof. `lake exe cache get` downloads Mathlib's prebuilt files; `lake build` then takes about
-11 minutes on 8 cores and under 5 GB of memory.
+11 minutes on 8 cores and under 5 GiB of memory.
 
 ```sh
 curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh
