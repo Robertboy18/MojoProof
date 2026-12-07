@@ -379,9 +379,9 @@ The left-out premises are `run_entryB`'s, at `ln256.prog.layout`. Two routes:
   its program only through the layout. With it, the runs at `lnFam.fn B` in `ln.prog` transport
   to `ln256.fn_0` in `ln256.prog`. That layer is MojoProof/Sym/.
 
-What a step reads, and where the files differ. `step` (MojoProof/Sem/Thread.lean:1598) reads the
-current block (:1602), the program's layout (:1113, :1178), its intrinsics (:1053, :1248, :1259) and its
-module, for callees by name and their attribute groups (:1246, :1260, :1267, :1610-1611).
+What a step reads, and where the files differ. `step` (MojoProof/Sem/Thread.lean:1703) reads the
+current block (:1637), the program's layout (:1142, :1207), its intrinsics (:1082, :1284, :1295) and its
+module, for callees by name and their attribute groups (:1282, :1296, :1303, :1645-1646).
 Evaluated, `lnFam.fn 256` and `ln256.fn_0` (likewise at 64 and 1024) differ in 5 of their 60
 blocks, at labels 1, 73, 97, 451 and 455. The loop's blocks (labels 471, 473, 486, 487, 488, 499,
 500, 501 and 510) and the exit's target 38 are equal, and the entry edge's block 455

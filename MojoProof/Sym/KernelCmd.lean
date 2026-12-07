@@ -1787,6 +1787,16 @@ def elabArgs (n ns : Name) (Pstx fnstx : Lean.Term) (fnText : String) (P : Progr
         ($Pstx).layout m $fnstx ($argsId $xs*) = .ok ()))]
     else pure #[]
   let startOk ← if needTy then `(Sym.Grid.start_ok (hty := hty)) else `(Sym.Grid.start_ok)
+  -- a scalar whose `noundef` and `range` attributes refuse a word at the start (`withAttrs`: a
+  -- word outside the range is `poison`, and `noundef` refuses `poison`): `n.starts` is the start
+  -- at every word of each scalar, so it is refused, naming the scalar and its attributes
+  for (x, i, isBuf) in byIdx do
+    let ats := (fn.params.getD i default).attrs
+    if !isBuf && ats.any (· matches .flag "noundef") && ats.any (· matches .range ..) then
+      throwError "mojo_kernel: scalar {x} (parameter a{i}) is marked \
+        {LLVM.Printer.attrs (ats.filter fun a => a matches .flag "noundef" | .range ..)}, so the \
+        start refuses its words outside the range (a word outside it is poison, which noundef \
+        refuses), where {n}.starts is the start at every word of each scalar ({fnText})"
   elabCommand (← unsealIn (← `(command|
     theorem $startsId (L : Launch) $binders* {m : Mem} (hC : m.Closed ($argsId $xs*)) $htyB*
         (ch : Nat → Nat) (oracle : Nat → Nat → Nat) :
@@ -1965,8 +1975,11 @@ def elabMap2 (stx : Syntax) (n ns : Name) (Pstx fnstx : Lean.Term) (fnText : Str
     ({soundText} at `{n}.covers`, `{n}.starts` and `{n}.ret`)."
 
 /-- Elaborates `mojo_kernel` without the `mat` clause; `unsafe` because it evaluates the program
-and the summaries. -/
-unsafe def elabMojoKernel : CommandElab := fun stx => do
+and the summaries. At `args := false` it stops after the kernel theorem from the paths
+(`n.sound_of`, step 4) and adds none of step 5 on (`n.args`, `n.starts`, `n.sound`, the loop
+clauses' theorem on `n.args` and the `map2` theorems): `coversFor`'s use, which needs `n.covers`
+only. -/
+unsafe def elabMojoKernel (stx : Syntax) (args : Bool := true) : CommandElabM Unit := do
   let n := stx[1].getId
   let ns ← getCurrNamespace
   let base := ns ++ n
@@ -2170,6 +2183,7 @@ unsafe def elabMojoKernel : CommandElab := fun stx => do
     observation meeting the predicate. It covers this \
     one kernel; every premise is the caller's."
   -- 5. the arguments from the clauses, the start on them, and the kernel theorem from `Mem.Closed`
+  unless args do return
   let some fnC := fnC? | return
   unless P.module.globals.isEmpty do return
   -- a launch limit makes `Func.checkLaunch` read the block, which `n.starts` takes for every launch
@@ -2191,8 +2205,15 @@ unsafe def elabMojoKernel : CommandElab := fun stx => do
   elabMap2 stx n ns Pstx fnstx fnText P scalars rd wr T sp z t argsN pathsN contract
 
 /-- Elaborates `mojo_kernel`: with the `mat` clause by `elabMat`, otherwise by `elabMojoKernel`;
-`unsafe` because both evaluate the program. -/
-@[command_elab mojoKernel] unsafe def elabMojoKernelCmd : CommandElab := fun stx =>
-  if stx[13].isNone then elabMojoKernel stx else elabMat stx
+`unsafe` because both evaluate the program. A refusal (an error either throws) restores the
+environment from before the command, so no declaration the run added before it (the summaries,
+`n.args`, `n.b0`, ...) stays; the messages logged before it stay. -/
+@[command_elab mojoKernel] unsafe def elabMojoKernelCmd : CommandElab := fun stx => do
+  let env ← getEnv
+  try
+    if stx[13].isNone then elabMojoKernel stx else elabMat stx
+  catch e =>
+    setEnv env
+    throw e
 
 end MojoProof.Sym

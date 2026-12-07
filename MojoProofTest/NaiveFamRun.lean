@@ -554,7 +554,7 @@ theorem startsF (sA sB sC : Nat) (L : Launch) (bC bA bB m n K : Nat) {mem : Mem}
     (oracle : Nat → Nat → Nat) :
     ∃ g c, Sem.Grid.start (prog sA sB sC) (fn sA sB sC) L (Mat.args NaiveSpec.z bC bA bB m n K)
       mem ch oracle = .ok (g, c) := by
-  refine Sym.Grid.start_ok ch oracle rfl rfl hC
+  refine Sym.Grid.start_ok ch oracle (by kernel_rfl) rfl hC
     (fun g hg => by rw [show (prog sA sB sC).module.globals.toList = [] from rfl] at hg; cases hg)
     (fun p v hpv t ht => ?_) (fun p v hpv hnb m' => ?_) (by kernel_rfl)
   all_goals

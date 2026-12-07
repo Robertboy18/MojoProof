@@ -245,7 +245,8 @@ theorem clean2 : ∀ g, ReflTransGen (Grid.Step two c2) run2.1 g →
 def tidName : String := "llvm.nvvm.read.ptx.sreg.tid.x"
 
 /-- `declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()`. -/
-def tidDecl : Func := { kern with name := tidName, ret := .int 32, names := #[], blocks := #[] }
+def tidDecl : Func :=
+  { kern with name := tidName, cconv := none, ret := .int 32, names := #[], blocks := #[] }
 
 /-- The kernel `@k(ptr addrspace(1) %0)` on cells of type `e`:
 `%1 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()`,

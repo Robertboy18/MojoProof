@@ -1,0 +1,189 @@
+import MojoProofTest.FootFams
+
+/-!
+# `mojo_foot`'s witness and entry check at synthetic kernels
+
+Synthetic programs for `mojo_foot` (MojoProof/Kernels/FootCmd.lean), written here, not imported,
+each kernel checked against the parser:
+
+* `rangeK` (`rangeText`): a kernel of one block, `add i32 1, 1` then `ret void`, with one unused
+  `i32 noundef range(i32 0, 2)` parameter (the unused `add` makes the block's summary, which
+  `mojo_kernel` adds, unlike a lone `ret void`'s), with no launch limit and no global, and no
+  earlier `covers` theorem, so `mojo_foot rangeFam` runs `mojo_kernel` for it (`coversFor`).
+  `mojo_kernel n := rangeP rangeK` alone is refused at its step 5: `n.starts` is the start at
+  every word of the scalar, and `noundef range(i32 0, 2)` refuses the word 2. `coversFor` stops
+  `mojo_kernel` before that step, so `rangeFam`, its footprint and its witness at the word 0 are
+  added, with `n.covers` and `n.sound_of` at `n := rangeFam` and none of `n.args`, `n.starts` and
+  `n.sound`.
+* `ptrK` (`ptrText`): `ret void` with an unused `i32` parameter and an unused
+  `ptr addrspace(1) nonnull align 32` one. `mojo_foot ptrFam`'s witness gives the pointer a
+  read-only global block of its own, block 1, of one zero byte at address 32 (`ptrFam.wit`, its
+  statement pinned). The pointer to block 0 (the witness before) fails `Kernel.attrsOk`
+  (`ptr_zero`), and so does a pointer to that block at address 16 (`ptr_16`).
+* `F32`: `posFam.foot` (MojoProofTest/FootFams.lean, vector_addition's footprint with a `range`
+  count) with each buffer's alignment 32, a footprint built here, not one `Kernel.footOf` gives
+  for vector_addition's `float` accesses. `footWitness` gives its buffers the slot count 2, so
+  addresses 32, 64 and 96, where `Kernel.Foot.Pre` holds (`f32_pre`); at 16, 32 and 48 (each
+  buffer at the first 16-byte aligned address after the one before it) `pre?` fails
+  (`f32_old`).
+* `fnHuge` (`fnRange 268435456 268435457`): vector_addition's kernel with its count's one word
+  `2 ^ 28`, so its three buffers ask for `2 ^ 30` bytes each at the witness; `mojo_foot hugeFam`
+  refuses, naming the witness's limit of `2 ^ 20` bytes, before it builds any byte.
+
+Statements about these kernels, launches and memories.
+-/
+
+namespace MojoProofTest.FootWit
+
+open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProof.Kernels MojoProofTest.PreDec
+open MojoProofTest.FootFams
+
+/-! ### A `range` scalar: `coversFor` without `mojo_kernel`'s step 5 -/
+
+/-- The LLVM text of a kernel `@k` with one `i32 noundef range(i32 0, 2)` parameter and the one
+block `%2 = add i32 1, 1` then `ret void`. -/
+def rangeText : String :=
+  "define ptx_kernel void @k(i32 noundef range(i32 0, 2) %0) {\n  %2 = add i32 1, 1\n  \
+    ret void\n}\n"
+
+/-- `retK` (MojoProofTest/PreDec.lean) with its parameter given `noundef range(i32 0, 2)` and the
+`add` before its `ret void`: the function the parser gives for `rangeText` (the `#guard` below
+checks it). -/
+def rangeK : Func :=
+  { retK with
+    params := [⟨.int 32, [.flag "noundef", .range (.int 32) 0 2], some 0⟩]
+    names := #["0", "1", "2"]
+    blocks := #[⟨1, #[{ res := some 2, inst := .bin .add default (.int 32) (.int 1) (.int 1) }],
+      .ret none⟩] }
+
+/-- The one-function program of `rangeK`, `retP`'s otherwise. -/
+def rangeP : Program := { retP with module := { retP.module with funcs := #[rangeK] } }
+
+#guard match parse rangeText.toUTF8 >>= (·.check "") with
+  | .ok p => p.diff rangeP == []
+  | .error _ => false
+
+mojo_foot rangeFam := rangeP rangeK
+
+/-- `rangeFam`'s witness: one thread, the word 0 (the least of `range(i32 0, 2)`), no buffer. -/
+example : Kernel.Foot.launch rangeFam.foot (launch2 1 1 1 1) = true ∧
+    Kernel.Foot.Pre rangeFam.foot rangeK rangeP.layout [Witness.int 32 0]
+      (Witness.mem rangeP.layout []) :=
+  rangeFam.wit
+
+-- `coversFor` added `mojo_kernel`'s declarations up to the kernel theorem from the paths, and
+-- none of its step 5
+open Lean in
+run_cmd do
+  let env ← getEnv
+  let ns ← getCurrNamespace
+  for c in [`rangeFam.covers, `rangeFam.sound_of] do
+    unless env.contains (ns ++ c) do throwError "{c} is missing"
+  for c in [`rangeFam.args, `rangeFam.starts, `rangeFam.sound] do
+    if env.contains (ns ++ c) then throwError "{c} is present"
+
+/-! ### An unused plain pointer -/
+
+/-- The LLVM text of a kernel `@k` with an unused `i32` parameter, an unused
+`ptr addrspace(1) nonnull align 32` parameter and the one block `ret void`. -/
+def ptrText : String :=
+  "define ptx_kernel void @k(i32 %0, ptr addrspace(1) nonnull align 32 %1) {\n  ret void\n}\n"
+
+/-- The function the parser gives for `ptrText` (the `#guard` below checks it). -/
+def ptrK : Func :=
+  { retK with
+    params := [⟨.int 32, [], some 0⟩, ⟨.ptr 1, [.flag "nonnull", .int "align" 32], some 1⟩]
+    names := #["0", "1", "2"]
+    blocks := #[⟨2, #[], .ret none⟩] }
+
+/-- The one-function program of `ptrK`, `retP`'s otherwise. -/
+def ptrP : Program := { retP with module := { retP.module with funcs := #[ptrK] } }
+
+#guard match parse ptrText.toUTF8 >>= (·.check "") with
+  | .ok p => p.diff ptrP == []
+  | .error _ => false
+
+/-- `ptrK`'s one path: its block with the block checker's summary and its obligations. -/
+def ptrPaths : List (List (Nat × List Cond × Summary)) :=
+  let s := (summarizeAt false ptrP ptrK 2 0 fun σ tm => σ.exitAt ptrK 2 tm).getD default
+  [[(2, s.obls, s)]]
+
+/-- The entry check of `ptrK`'s path. By `decide +kernel`. -/
+theorem ptr.covers : coversEntry ptrP ptrK ptrPaths = true := by decide +kernel
+
+mojo_foot ptrFam := ptrP ptrK
+
+/-- `ptrFam`'s witness: one thread, the word 0, and the pointer to block 1, a read-only block of
+one zero byte at slot 2, address 32 (`ptrFam.foot` has no buffer). -/
+example : Kernel.Foot.launch ptrFam.foot (launch2 1 1 1 1) = true ∧
+    Kernel.Foot.Pre ptrFam.foot ptrK ptrP.layout [Witness.int 32 0, Witness.ptr 1]
+      (Witness.mem ptrP.layout [(1, List.replicate 1 0)] [true] [2]) :=
+  ptrFam.wit
+
+/-- The pointer to block 0 on the empty memory fails `Kernel.attrsOk`: it names no block of the
+memory. By evaluation. -/
+theorem ptr_zero :
+    Kernel.attrsOk ptrP.layout ptrK [Witness.int 32 0, Witness.ptr 0]
+      (Witness.mem ptrP.layout []) = false := by decide +kernel
+
+/-- The pointer to block 1 at address 16 fails `Kernel.attrsOk`: `align 32` makes it `poison`.
+By evaluation. -/
+theorem ptr_16 :
+    Kernel.attrsOk ptrP.layout ptrK [Witness.int 32 0, Witness.ptr 1]
+      (Witness.mem ptrP.layout [(1, [0])] [true]) = false := by decide +kernel
+
+/-! ### Buffers at alignment 32 -/
+
+/-- `posFam.foot` with each buffer's alignment 32. -/
+def F32 : Kernel.Foot :=
+  { posFam.foot with bufs := posFam.foot.bufs.map ({ · with align := 32 }) }
+
+/-- The arguments of `posFam`'s witness: the three buffers' structs at blocks 1, 2 and 3, and the
+count 1. -/
+def posArgs : List Val :=
+  [.agg [Witness.ptr 1, .agg [.agg [.agg []], .agg [.agg []]]],
+   .agg [Witness.ptr 2, .agg [.agg [.agg []], .agg [.agg []]]],
+   .agg [Witness.ptr 3, .agg [.agg [.agg []], .agg [.agg []]]], Witness.int 32 1]
+
+-- `footWitness` at `F32`: `posArgs`, three buffers of 4 zero bytes, the inputs read-only, each
+-- buffer at slot count 2; and `pre?` passes there
+#guard match footWitness F32 (vaddReq fnPos).layout fnPos with
+  | .ok (args, bufs, ro, al) =>
+      args == posArgs && bufs == List.replicate 3 (1, [0, 0, 0, 0]) && ro == [true, true, false] &&
+      al == [2, 2, 2] &&
+      (preWhy F32 fnPos (vaddReq fnPos).layout args
+        (Witness.mem (vaddReq fnPos).layout bufs ro al)).isNone
+  | .error _ => false
+
+/-- **`F32`'s caller's side holds at its witness**: the buffers at addresses 32, 64 and 96. By
+`Kernel.Foot.pre?_sound` and evaluation. -/
+theorem f32_pre : Kernel.Foot.Pre F32 fnPos (vaddReq fnPos).layout posArgs
+    (Witness.mem (vaddReq fnPos).layout (List.replicate 3 (1, List.replicate 4 0))
+      [true, true, false] [2, 2, 2]) :=
+  Kernel.Foot.pre?_sound (Witness.mem_free _ _) (by decide +kernel)
+
+/-- At addresses 16, 32 and 48 (no slot counts), `F32`'s `pre?` fails. By evaluation. -/
+theorem f32_old : F32.pre? fnPos (vaddReq fnPos).layout posArgs
+    (Witness.mem (vaddReq fnPos).layout (List.replicate 3 (1, List.replicate 4 0))
+      [true, true, false]) = false := by decide +kernel
+
+/-! ### A huge least count -/
+
+/-- vector_addition's kernel with its count given `range(i32 268435456, 268435457)`: its one
+admitted word is `2 ^ 28`. -/
+def fnHuge : Func := fnRange 268435456 268435457
+
+/-- The entry check of vector_addition's paths at `fnHuge` in `vaddReq fnHuge`. By
+`decide +kernel`. -/
+theorem huge.covers : coversEntry (vaddReq fnHuge) fnHuge Kernels.vadd.paths = true := by
+  decide +kernel
+
+/--
+error: mojo_foot: no witness of the footprint of fnHuge: its blocks at the witness's arguments
+hold 3221225472 bytes ([1073741824, 1073741824, 1073741824]), more than the witness's limit of 2 ^
+20 bytes, checked before any byte is built
+-/
+#guard_msgs (whitespace := lax) in
+mojo_foot hugeFam := (vaddReq fnHuge) fnHuge
+
+end MojoProofTest.FootWit

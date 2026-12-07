@@ -195,8 +195,9 @@ def mmaRun (call : String × String × String) (odd : Option (String × String �
 #guard checkFault "odd" "lanes of a warp at different collectives"
   (mmaRun f16Call (some bf16k8Call)) == #[]
 
--- the mutant: the intrinsic declared with a `nonnull` return, which no aggregate meets
-#guard checkFault "nonnull" "nonnull or align on a non-pointer"
+-- the mutant: the intrinsic declared with a `nonnull` return, an attribute of pointers, at an
+-- aggregate result: refused by the importer (`Attr.ptrBad`)
+#guard checkFault "nonnull" "is marked nonnull on a value of type"
   (mmaRun f16Call (ret := "nonnull ")) == #[]
 
 -- one cell, two policies: the measured one gives 1 (`0x3F800000`) in every word, the

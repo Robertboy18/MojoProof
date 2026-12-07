@@ -37,7 +37,9 @@ flags of `Witness.mem` (MojoProof/Kernels/Witness.lean):
 * `vaddF_pre23`'s statement (MojoProofTest/Foot.lean, proved field by field there) by
   `pre?_sound` and evaluation, as an `example`.
 * The old statements of `Witness.mem`, `Witness.mem_bytesIn` and `Witness.mem_free` (one list of
-  buffers, every block writable) as `example`s at the default flags.
+  buffers, every block writable, each at the first 16-byte aligned address after the one before
+  it) as `example`s at the default flags and slot counts, and `Witness.allocAll`'s old step at no
+  slot counts.
 
 Each covers this one kernel at the launches, arguments and memories named.
 -/
@@ -101,31 +103,41 @@ example : L23.Valid ∧ vaddF.launch L23 = true ∧
     vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout (vaddArgs 5) mem5 :=
   ⟨valid23, by decide +kernel, Kernel.Foot.pre?_sound pre5.closed.above (by decide +kernel)⟩
 
-/-- `Witness.mem`'s old definition: at the default flags it is `allocAll` from the empty memory
-at address 16 with no flags. -/
+/-- `Witness.mem`'s old definition: at the default flags and slot counts it is `allocAll` from
+the empty memory at address 16 with no flags and no slot counts. -/
 example (l : Layout) (bs : List (Nat × List Nat)) :
-    Witness.mem l bs = Witness.allocAll l {} 1 bs [] := rfl
+    Witness.mem l bs = Witness.allocAll l {} 1 bs [] [] := rfl
 
-/-- `Witness.mem_bytesIn`'s old statement, at the default flags. -/
+/-- `Witness.allocAll`'s old step, at no slot counts: the buffer at the slot `a` itself, the next
+one from the first slot after it. -/
+example (l : Layout) (m : Mem) (a w : Nat) (xs : List Nat) (bs : List (Nat × List Nat))
+    (ro : List Bool) :
+    Witness.allocAll l m a ((w, xs) :: bs) ro [] =
+      Witness.allocAll l (m.alloc l 1 (w * xs.length) 16 true (ro.headD false) .all a a
+        (xs.flatMap (leBytes w))).1 (a + (w * xs.length + 15) / 16) bs ro.tail [] := by
+  simp [Witness.allocAll, Layout.roundUp]
+
+/-- `Witness.mem_bytesIn`'s old statement, at the default flags and slot counts. -/
 example (l : Layout) (bs : List (Nat × List Nat)) :
     (Witness.mem l bs).BytesIn (Witness.mem l bs).Known :=
   Witness.mem_bytesIn l bs
 
-/-- `Witness.mem_free`'s old statement, at the default flags. -/
+/-- `Witness.mem_free`'s old statement, at the default flags and slot counts. -/
 example (l : Layout) (bs : List (Nat × List Nat)) : (Witness.mem l bs).FreeAbove :=
   Witness.mem_free l bs
 
-/-- `Witness.allocAll_bytesIn`'s old statement, at no flags (`allocAll` takes them last). -/
+/-- `Witness.allocAll_bytesIn`'s old statement, at no flags and no slot counts (`allocAll`
+takes them last). -/
 example {l : Layout} {S : Nat → Prop} :
     ∀ {m : Mem} (a : Nat) (bs : List (Nat × List Nat)), m.BytesIn S →
-      (Witness.allocAll l m a bs []).BytesIn S :=
-  fun a bs => Witness.allocAll_bytesIn a bs []
+      (Witness.allocAll l m a bs [] []).BytesIn S :=
+  fun a bs => Witness.allocAll_bytesIn a bs [] []
 
-/-- `Witness.allocAll_free`'s old statement, at no flags. -/
+/-- `Witness.allocAll_free`'s old statement, at no flags and no slot counts. -/
 example {l : Layout} :
     ∀ {m : Mem} (a : Nat) (bs : List (Nat × List Nat)), m.FreeAbove →
-      (Witness.allocAll l m a bs []).FreeAbove :=
-  fun a bs => Witness.allocAll_free a bs []
+      (Witness.allocAll l m a bs [] []).FreeAbove :=
+  fun a bs => Witness.allocAll_free a bs [] []
 
 /-- The LLVM text of a kernel `@k` with one unused `i32` parameter and the one block `ret void`. -/
 def retText : String := "define ptx_kernel void @k(i32 %0) {\n  ret void\n}\n"
@@ -305,13 +317,15 @@ def frK : Func := { retK with params := [⟨.fp .float, [.range (.int 32) 0 2], 
 /-- `retK` with its one parameter an `i32 range(i32 0, 2)`. -/
 def irK : Func := { retK with params := [⟨.int 32, [.range (.int 32) 0 2], some 0⟩] }
 
-/-- **The start's argument types and `byval` spaces** (`Func.checkArgs`, `withAttrs`), each
-refusal with an accepted neighbour, at one thread and the empty memory: the `byval` pointer of
-the shared space is refused whatever the payload, the generic one starts at the 32-bit word 0;
-the `<8 x i1>` parameter starts at eight 1-bit words and is refused at seven, and at eight 8-bit
-words; the `float range(i32 0, 2)` parameter is refused at a float's 32-bit word and at `poison`,
-and the `i32 range(i32 0, 2)` one starts at the word 1 and at the word 5 (poison, with no
-`noundef`). By evaluation; the `#guard`s below check the faults. -/
+/-- **The start's argument types and `byval` spaces** (`Func.check`, `Func.checkArgs`,
+`withAttrs`), each refusal with an accepted neighbour, at one thread and the empty memory: the
+`byval` pointer of the shared space is refused whatever the payload (by `Func.check`'s
+`Param.byvalBad`, before any argument is read), the generic one starts at the 32-bit word 0; the
+`<8 x i1>` parameter starts at eight 1-bit words and is refused at seven, and at
+eight 8-bit words; the `float range(i32 0, 2)` parameter is refused (by `Func.check`, before any
+argument is read) at a float's 32-bit word and at `poison`, and the `i32 range(i32 0, 2)` one
+starts at the word 1 and at the word 5 (poison, with no `noundef`). By evaluation; the `#guard`s
+below check the faults. -/
 theorem arg_types :
     (startOf bvShK [Witness.int 32 0]).toBool = false ∧
     (startOf bvK [Witness.int 32 0]).toBool = true ∧
@@ -324,9 +338,9 @@ theorem arg_types :
     (startOf irK [Witness.int 32 5]).toBool = true := by decide +kernel
 
 #guard match startOf bvShK [Witness.int 32 0] with
-  | .error (.unsupported s) => s == "parameter 0 (from 0) of @k is a byval pointer of type \
-      ptr addrspace(3), not ptr: this library's restriction (the launch makes the copy in the \
-      generic space)"
+  | .error (.unsupported s) => s == "a parameter of @k is of type ptr addrspace(3) and marked \
+      byval: this library's restriction, the launch and the semantics make the hidden copy in \
+      the generic space, of type ptr"
   | _ => false
 
 #guard match startOf v8K [.vec (List.replicate 7 (Witness.int 1 1))] with
@@ -335,7 +349,9 @@ theorem arg_types :
   | _ => false
 
 #guard [startOf frK [Witness.int 32 0], startOf frK [.poison]].all fun
-  | .error (.unsupported s) => s == "range attribute on a non-integer"
+  | .error (.unsupported s) => s == "range(i32 0, 2) on a value of type float, where LangRef \
+      (\"Parameter Attributes\", range) says \"This attribute may only be applied to parameters \
+      or return values with integer or vector of integer types\""
   | _ => false
 
 end MojoProofTest.PreDec

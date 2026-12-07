@@ -31,7 +31,7 @@ Instances of MojoProof/Kernels/FootRun.lean and of `Kernel.Foot.Pre.scalar_regs`
   to block 21.
 * `guard_two`: `Kernel.pathAccs_guard` at two loads of equal accesses under different guards
   (`guardS2`, `guardGs`; the reviewer's case): at each, the theorem's guard is that load's own.
-* `vadd_store_base`: `Kernel.bufParam_some` at that store's base, register 6: the first field of
+* `vadd_store_base`: `Kernel.bufBase_some` at that store's base, register 6: the first field of
   the copy load of the output's parameter, statement 0 of the entry block.
 * `run23`, `start23`, `fr23` and `vaddW`: the start at `L23`, `ch₀` and `ω₀` by evaluation, and
   each thread's entry valuation there.
@@ -126,7 +126,7 @@ theorem vaddF_guard_gep (fl : GepFlags) :
     gep Kernels.vadd.prog.layout mem5 fl (.fp .float) 0 [.bits 64 (BitVec.ofNat 64 4)]
       (.ptr ⟨3, 0⟩) = .ok (.ptr ⟨3, 16⟩) := by
   obtain ⟨c, hc, hg⟩ := Kernel.Foot.Pre.gep_eq (src := .fp .float) (cnt := .word 3)
-    (e := ⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false⟩) vaddF_pre23.2.2
+    (e := ⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false, none⟩) vaddF_pre23.2.2
     (by rw [vaddF_eq.1]; simp) rfl (by decide +kernel) (.inl rfl) (by decide +kernel)
     vaddF_guard_lt (by decide) fl
   have h3 : Kernel.argBlock Kernels.vadd.fn_0 (vaddArgs 5) 2 = some 3 := rfl
@@ -177,7 +177,8 @@ first path's fuel 4: the output buffer (parameter 2, extent the count times 4, w
 count (parameter 3, 32 bits, below `2 ^ 31`), by evaluation. -/
 theorem vadd_store_acc : Kernel.accOf Kernels.vadd.prog Kernels.vadd.fn_0 4 [vaddB21.2.2, vaddS4]
     [([vaddS4], .node 15, true)] true false (.fp .float) 0 (some 4) (.node 7) =
-      some (⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false⟩, some ⟨3, 32, 2 ^ 31⟩) := by
+      some (⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false, none⟩,
+        some ⟨3, 32, 2 ^ 31⟩) := by
   decide +kernel
 
 /-- **`Kernel.accOf_some` at vector_addition's store**: the guard of the output's index is the
@@ -188,8 +189,8 @@ theorem vadd_store_guard :
       (Kernel.guardCount Kernels.vadd.fn_0 4 k) = some (3, 32)) ∧
     Kernel.Extent.mul (.word 3) (.const 4) =
       .mul (.word 3) (.const (Kernels.vadd.prog.layout.stored (.fp .float))) := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, k, _, _, -, -, -, -, -, -, -, -, -, -, hg, hx, -⟩ :=
-    Kernel.accOf_some vadd_store_acc
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -,
+    ⟨k, _, -, hg, -⟩ | ⟨_, -, -, -, -, ⟨⟩, -⟩, hx, -⟩ := Kernel.accOf_some vadd_store_acc
   obtain ⟨hc, rfl, -⟩ := Kernel.findSome?_guardBound hg
   exact ⟨⟨k, hc⟩, hx⟩
 
@@ -206,13 +207,14 @@ theorem vaddAccs_of :
 
 /-- The output's store is one of the first path's accesses (`vadd_store_acc`'s), by evaluation. -/
 theorem vadd_store_mem :
-    (⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false⟩, some ⟨3, 32, 2 ^ 31⟩) ∈ vaddAccs := by
+    (⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false, none⟩, some ⟨3, 32, 2 ^ 31⟩) ∈
+      vaddAccs := by
   decide +kernel
 
 /-- The first input's access, read, with the count as its scalar: `vaddAccs`' first, and the
 access of each of `guardS2`'s loads. -/
 def guardAcc : Kernel.FootBuf × Option Kernel.FootScalar :=
-  (⟨0, .mul (.word 3) (.const 4), 4, true, false, 0, true⟩, some ⟨3, 32, 2 ^ 31⟩)
+  (⟨0, .mul (.word 3) (.const 4), 4, true, false, 0, true, none⟩, some ⟨3, 32, 2 ^ 31⟩)
 
 /-- **`Kernel.pathAccs_guard` at vector_addition's two loads and its store**: at the first path's
 split before block 21 (the entry block before it, block 31 after it), each effect `j` of block
@@ -241,8 +243,9 @@ theorem vadd_path_guard : ∀ j < 3, ∃ x a, vaddB21.2.2.effs[j]? = some x ∧ 
       (vaddAccs.getD j guardAcc).2 = some ⟨3, 32, 2 ^ 31⟩ := by decide +kernel
   intro j hj
   obtain ⟨hx, ha, he, hs⟩ := key j hj
-  obtain ⟨-, -, lbl, pc, p, hlp, ctx₁, glbl, gpc, base, idx, k, tw, hn, hk, g, hgm, cnt, hgc⟩ :=
+  obtain ⟨-, -, lbl, pc, p, hlp, ctx₁, glbl, gpc, base, idx, hn, hor⟩ :=
     Kernel.pathAccs_guard vaddAccs_of hps hx (a := vaddAccs.getD j guardAcc) (by rw [hg]; exact he)
+  obtain ⟨k, tw, hk, g, hgm, cnt, hgc⟩ := hor.resolve_right fun h => nomatch h.1.symm.trans hs
   rw [hg, List.mem_singleton] at hgm
   subst hgm
   rw [hs] at hgc
@@ -252,7 +255,7 @@ theorem vadd_path_guard : ∀ j < 3, ∃ x a, vaddB21.2.2.effs[j]? = some x ∧ 
 -- `vadd_path_guard` before, at the store (some effect, some guards, all `%15`): it follows.
 example : ∃ (j : Nat) (x : SEff), vaddB21.2.2.effs[j]? = some x ∧ ∃ gs₀,
     Kernel.effAcc Kernels.vadd.prog Kernels.vadd.fn_0 4 [vaddB21.2.2, vaddS4] gs₀ x =
-      some (some (⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false⟩,
+      some (some (⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false, none⟩,
         some ⟨3, 32, 2 ^ 31⟩)) ∧
     (∀ g ∈ gs₀, g = ([vaddS4], .node 15, true)) ∧
     ∃ lbl pc p, (x = .load lbl pc p ∨ ∃ v, x = .store lbl pc v p) ∧
@@ -262,7 +265,7 @@ example : ∃ (j : Nat) (x : SEff), vaddB21.2.2.effs[j]? = some x ∧ ∃ gs₀,
       Kernel.guardCount Kernels.vadd.fn_0 4 k ([vaddS4], .node 15, true) = some (3, 32) := by
   obtain ⟨x, a, hx, ha, he, -, h⟩ := vadd_path_guard 2 (by decide)
   obtain rfl : a =
-      (⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false⟩, some ⟨3, 32, 2 ^ 31⟩) :=
+      (⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false, none⟩, some ⟨3, 32, 2 ^ 31⟩) :=
     Option.some.inj (ha.symm.trans (by decide +kernel))
   exact ⟨2, x, hx, _, he, fun g hg => List.mem_singleton.1 hg, h⟩
 
@@ -327,8 +330,9 @@ theorem guard_two :
         | _ => none) = some (decide (guardGs[j]? = some g)) := by decide +kernel
   refine ⟨hp, fun j hj => ?_⟩
   obtain ⟨hx, he, hl, hg⟩ := key j hj
-  obtain ⟨-, -, lbl, pc, p, hlp, ctx₁, glbl, gpc, base, idx, k, tw, hn, hk, g, hgm, cnt, hgc⟩ :=
+  obtain ⟨-, -, lbl, pc, p, hlp, ctx₁, glbl, gpc, base, idx, hn, hor⟩ :=
     Kernel.pathAccs_guard hp (ps₀ := []) (l := 21) (ds := []) (S := guardS2) (rest := []) rfl hx he
+  obtain ⟨k, tw, hk, g, hgm, cnt, hgc⟩ := hor.resolve_right fun h => by simp [guardAcc] at h
   have hlp' : guardS2.effs[j]! = .load lbl pc p := by
     rcases hlp with h | ⟨v, h⟩
     · exact h
@@ -348,13 +352,13 @@ theorem guard_two :
   exact ⟨_, hx, lbl, pc, p, hlp', ctx₁, glbl, gpc, base, idx, k, tw, hn', hk, g, hgj, hgc',
     fun g' hg' hc => Option.some.inj ((hj g' hg' hc).symm.trans hgj)⟩
 
-/-- **`Kernel.bufParam_some` at the output's store**: the store's pointer (node 7 of block 21) is
-a `getelementptr` on register 6, which `Kernel.bufParam` takes, in the context of the first
-path's first two blocks, to parameter 2 (the output); by `Kernel.bufParam_some` register 6 is the
+/-- **`Kernel.bufBase_some` at the output's store**: the store's pointer (node 7 of block 21) is
+a `getelementptr` on register 6, which `Kernel.bufBase` takes, in the context of the first
+path's first two blocks, to parameter 2 (the output); by `Kernel.bufBase_some` register 6 is the
 node `extractvalue … 0` of a node `load` through parameter 2's register, a buffer parameter, and
 that load is statement 0 of the entry block, the copy load of `vadd_copy_round` at `i = 0`. -/
 theorem vadd_store_base : vaddB21.2.2.nodes[7]? = some (.gep 21 7 (.reg 6) (.node 1)) ∧
-    Kernel.bufParam Kernels.vadd.prog.layout Kernels.vadd.fn_0 4 [vaddB21.2.2, vaddS4] (.reg 6) =
+    Kernel.bufBase Kernels.vadd.prog.layout Kernels.vadd.fn_0 4 [vaddB21.2.2, vaddS4] (.reg 6) =
       some 2 ∧
     ∃ ctx₁ a ctx₂ lbl pc p r,
       Kernel.nodeOf 4 [vaddB21.2.2, vaddS4] (.reg 6) = some (ctx₁, .extract [0] a) ∧
@@ -363,11 +367,11 @@ theorem vadd_store_base : vaddB21.2.2.nodes[7]? = some (.gep 21 7 (.reg 6) (.nod
       Kernels.vadd.fn_0.params[2]?.any Param.buffer = true ∧
       Kernels.vadd.fn_0.stmtAt lbl pc = some ⟨some 5,
         .load false Kernels.vadd.argTy (.mk (.ptr 0) (.loc 2)) (some 8), []⟩ := by
-  have hb : Kernel.bufParam Kernels.vadd.prog.layout Kernels.vadd.fn_0 4 [vaddB21.2.2, vaddS4]
+  have hb : Kernel.bufBase Kernels.vadd.prog.layout Kernels.vadd.fn_0 4 [vaddB21.2.2, vaddS4]
       (.reg 6) = some 2 := by
     decide +kernel
   refine ⟨by decide +kernel, hb, ?_⟩
-  rcases Kernel.bufParam_some hb with ⟨r, -, -, hq⟩ | ⟨ctx₁, a, ctx₂, lbl, pc, p, r, hn, hl, h⟩
+  rcases Kernel.bufBase_some hb with ⟨r, -, -, hq⟩ | ⟨ctx₁, a, ctx₂, lbl, pc, p, r, hn, hl, h⟩
   · exact absurd hq (by decide +kernel)
   · have hn' : Kernel.nodeOf 4 [vaddB21.2.2, vaddS4] (.reg 6) =
         some ([vaddS4], .extract [0] (.node 0)) := by decide +kernel
@@ -521,13 +525,13 @@ theorem vaddF_effAt21 {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat
     (hd : vaddS4.exit.dest (Valuation.entry (c k) n M f)
       (vals (Valuation.entry (c k) n M f) vaddS4.nodes) = some 21) :
     ∀ x ∈ ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).2.2.effs,
-      Kernel.Foot.EffAt vaddF Kernels.vadd.fn_0 args (fun _ => id) Kernel.FootBuf.width
+      Kernel.Foot.EffAt vaddF Kernels.vadd.fn_0 args (fun _ t j => j = t) Kernel.FootBuf.width
         ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).1
         (vals ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).1
           ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).2.2.nodes) x := by
   have hp : (4, vaddD4, vaddS4) :: [vaddB21, Kernels.vadd.paths.head![2]!] ∈
       Kernels.vadd.paths := by decide +kernel
-  rw [← Kernels.vadd_cell L]
+  rw [← Kernels.vadd_cells L]
   refine Kernel.Foot.effAt_reach vaddF_of hL (by decide +kernel) hP h hk hf hM n hp
     (List.prefix_append [vaddB21] [_]) vadd_path2_phi ?_
   rintro qs y ⟨t, ht⟩

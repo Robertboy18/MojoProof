@@ -1,59 +1,43 @@
-import MojoProof.Sem.Precond
-import MojoProof.Sym.KernelCmd
-import MojoProof.Kernels.Apart
+import MojoProof.Kernels.FootPre
 
 /-!
-# A kernel's footprint, computed from its paths, and the caller's side of it
+# A kernel's footprint, computed from its paths
 
-The data that the theorem over a launch family (docs/proofs/safe.md, "The theorem over a launch
-family (plan)") reads off a kernel's paths, and the precondition it puts on a launch's
-arguments and memory:
+The checker that reads a footprint (`Kernel.Foot`, MojoProof/Kernels/FootPre.lean, with the
+terms of the arguments, `Kernel.Extent`, and the caller's side of a footprint,
+`Kernel.Foot.Pre`) off a kernel's paths for the theorem over a launch family (docs/proofs/safe.md,
+"The theorem over a launch family (plan)"), and the start at a footprint's caller:
 
-* `Kernel.argBlock fn args i`: the block that argument `i` names, a pointer at offset 0 for a
-  pointer parameter (`Param.pointer`) or a struct whose first element is one for a buffer
-  parameter (`Param.buffer`, as Mojo passes a `LayoutTensor`), with `Kernel.argBlock_some`, the
-  value it reads; and `Kernel.wordArg args i`: the unsigned value of a word argument `i`.
-* `Mem.DataBytes m c size`: block `c` of `m` exists and its first `size` bytes are bytes of
-  data, neither `undef` nor `poison` nor a pointer's.
-* `Kernel.intCast_sext_trunc`: a sign extension of a truncation is the identity on a word below
-  the sign bit, one fact of the soundness of `footOf`'s bounds.
-* `Kernel.Extent`: the terms of a buffer's extent in bytes (a constant, a word argument's value,
-  a product), with their value at the arguments, `Kernel.Extent.eval`.
-* `Kernel.FootBuf`, `Kernel.FootScalar` and `Kernel.Foot`: a footprint, its buffers (the
-  parameter, the extent term, the alignment, whether a path reads or writes it, the address
-  space of its accesses, whether a path loads it with `!invariant.load`), its scalars (the
-  parameter, the width and a bound) and the launch shape its offsets assume (a test of the
-  launch).
-* `Mem.KeepsBlocks m m'`: every block of `m` is a block of `m'`, kept by every launch allocation
-  (`Mem.KeepsBlocks.allocNext`) and transitive (`Mem.KeepsBlocks.trans`);
-  `Mem.FitsIn l m c a size`: block `c`'s address in space `a`
-  plus `size` does not wrap.
-* `Kernel.Foot.Pre F fn l args m`: the caller's side of footprint `F` of kernel `fn` at
-  arguments and memory: the memory is closed for the arguments (field `closed`, `Mem.Closed`),
-  the arguments meet the kernel's parameters as `Sym.Grid.start_ok_at` asks (one a parameter,
-  each `byval(T)` one a `T` whose encoding decodes back to it, the attributes of each other one
-  giving the argument itself on every memory that keeps the caller's blocks, every copy placed:
-  `Func.byvalPlaced`), each
-  buffer's argument names a live global buffer of the extent's value (`Mem.Buffer`, read-only
-  unless a path writes it) whose bytes do not wrap (`Mem.Fits`), the buffers are distinct
-  blocks, each scalar is a word of its width below its bound, the extent of each buffer a path
-  reads is data (`Mem.DataBytes`), and each extent is below the sign bit of its space's
-  pointers at addresses there that do not wrap (`nowrap`, `Mem.FitsIn`).
 * `Sym.Kernel.countBound w tw`: a count's bound at its width `w` and its index's truncation
   width `tw`, below `2 ^ (w - 1)` and at most `2 ^ (t - 1)` (`Sym.Kernel.countBound_lt`).
+* `Sym.Kernel.idxUb`: an upper bound on an integer operand of a block of a path
+  (`Sym.Kernel.IdxBnd`: a term of the arguments, the word's width, whether the value is the
+  term's, and the obligations, each a term below a power of 2, under which it holds), read from
+  the guards the path takes and the operand's nodes by rules for every program
+  (`Sym.Kernel.idxNode`, `Sym.Kernel.idxStep`, `Sym.Kernel.idxGuard`; the rules and their theorem,
+  `Sym.Kernel.idxUb_holds`, are in MojoProof/Kernels/FootIdxEval.lean).
 * `Sym.Kernel.footOf P fn paths`: the footprint of a kernel's loop-free paths, computed from
   their summaries (the pattern it accepts is in its docstring); `none` for every path it does
-  not read, for a kernel with a parameter marked `byval` twice or a non-pointer marked
-  `byval` (`Sym.Kernel.byvalOne`), and for one with a `byval` type `Func.byvalPlaced` refuses
-  (a copy that cannot be placed, a type with padding, `Layout.dense`, or one the semantics does
-  not store, `Layout.encodes`), and for a literal count whose extent in bytes is at or above
-  `2 ^ 63`. It reads an access's index only as the one-dimensional global index
+  not read, for a kernel with a parameter marked `byval` twice or a non-pointer or a pointer of
+  another space than 0 marked `byval` (`Sym.Kernel.byvalOne`), for one with a literal stride at
+  or above `2 ^ 31` (`Sym.Kernel.fnStride`), and for one with a `byval` type `Func.byvalPlaced`
+  refuses (a copy that cannot be placed, a type with padding, `Layout.dense`, or one the
+  semantics does not store, `Layout.encodes`), and for a buffer whose extent names no argument
+  and is at or above the bound `Kernel.Foot.Pre`'s field `nowrap` asks of it, `2 ^ 63` bytes in
+  a space of 64-bit pointers (`Kernel.Extent.fits`, on both routes of an access; an extent that
+  names an argument is not checked, and may be at or above the bound at every arguments). It
+  reads a store's index only as the one-dimensional global index
   `block_idx.x * S + thread_idx.x`, at the stride `S` the kernel's literal stride
-  (`Sym.Kernel.fnStride`) or else `block_dim.x`, in 64 bits (`Sym.Kernel.isGidx`) or computed in
-  32 bits and zero-extended (`Sym.Kernel.isGidx32`), or the sign extension of the 64-bit index's
-  truncation; each special register a call whose declaration's return attributes keep every
-  word of a valid launch (`Sym.Kernel.isSreg`); at every valid launch such a call's node
-  evaluates to the thread's register word (`Sym.Kernel.isSreg_eval`). Its launch test is
+  (`Sym.Kernel.fnStride`) or else `block_dim.x`, in 64 bits (`Sym.Kernel.isGidx`) or computed
+  in 32 bits and zero-extended (`Sym.Kernel.isGidx32`), or the sign extension of the 64-bit
+  index's truncation; a load's index as that or as a 64-bit word (`Sym.Kernel.wordW`) with an upper
+  bound `Sym.Kernel.idxUb` reads under the path's guards, the buffer's extent then
+  `Sym.Kernel.idxCnt` of the bound (the bound plus one when its obligations hold, else `2 ^ 64`,
+  which `nowrap` refuses), and a buffer so read is written by no path (`Sym.Kernel.guardExt`;
+  `Sym.Kernel.footOf_writes`, MojoProof/Kernels/FootIdx.lean); each special register a call
+  whose declaration's return attributes keep every word of a valid launch (`Sym.Kernel.isSreg`);
+  at every valid launch such a call's node evaluates to the thread's register word
+  (`Sym.Kernel.isSreg_eval`, MojoProof/Kernels/FootIdx.lean). Its launch test is
   `Sym.Kernel.launchOf P fn`, the index test (`Sym.Kernel.idxTest`), the one-dimensional shape,
   `Launch.valid` and the kernel's launch check (`Sym.Kernel.footOf_launch`);
   `Sym.Kernel.Foot.launch_valid` and `Sym.Kernel.Foot.launch_stride` read it back. No block
@@ -64,10 +48,13 @@ arguments and memory:
   `Sym.Kernel.dataTy_load`); each load of a copy is whole, at the copy's type
   (`Sym.Kernel.copyLoad_whole`), at which every codec's encoding decodes back
   (`Sym.Kernel.copyLoad_round`); each buffer's base is the first field of a load through its
-  copy, or the pointer parameter itself (`Sym.Kernel.bufParam_some`); no buffer a path loads
+  copy, or the pointer parameter itself (`Sym.Kernel.bufBase_some`), or an `addrspacecast` of
+  one (`Sym.Kernel.bufParam_cast`); no buffer a path loads
   with `!invariant.load` is written (`Sym.Kernel.footOf_inv`); every branch of every path is on
   a condition `Sym.Kernel.condDef` reads as defined (`Sym.Kernel.pathConds`,
-  `Sym.Kernel.footOf_conds`: an `icmp` of two defined words of its width); every obligation of every
+  `Sym.Kernel.footOf_conds`: an `icmp` of two defined words of its width, the `xor` or `and` of
+  two defined words one, or a `select` of such comparisons and `i1` constants); every obligation of
+  every
   block of every path, those its summary records (`Summary.obls`) and the conditions of its
   entry in the path, is one `Sym.Kernel.oblOk` reads as holding (`Sym.Kernel.pathObls`: each
   node reads only nodes before it, through every operand its evaluation reads,
@@ -75,8 +62,10 @@ arguments and memory:
   fault, `Sym.Kernel.total`: an integer operation, `icmp` or cast of defined words,
   `Sym.Kernel.wordW`, whose operands have no flag, with no division by a word that may be 0 and
   no shift by a register; a float operation at its type other than `frem` with no flag but
-  `contract`; or `Sym.Kernel.gepOk`: a one-index `getelementptr` in space 0 or 1 on a
-  footprint buffer's base at a defined word, in any block, whether an access uses it or not; the
+  `contract`; a `select` whose condition `Sym.Kernel.condAtom` reads and whose arms are defined
+  words or ones it reads; or `Sym.Kernel.gepOk`: a one-index `getelementptr` in space 0 or 1 on a
+  footprint buffer's base at a defined word, in any block, whether an access uses it or not, or
+  the base itself (`Sym.Kernel.bufParam`, an `addrspacecast` of the pointer among them); the
   obligations are read from the summaries, not computed from the nodes, so a
   hand-built summary that omits one is not refused for it, `footOf_hand_udiv`, while the block
   checker records one with each node `Sym.SState.def` adds), whatever the path's conditions are,
@@ -84,7 +73,17 @@ arguments and memory:
   its type (`Sym.Kernel.pathStores`, `Sym.Kernel.defV`; in FootEval.lean, `Sem.Mem.store_dataBytes`:
   a store of a word at an integer or float type keeps the data bytes) (`Sym.Kernel.footOf_obls`);
   each scalar is a parameter with no `byval` (`Sym.Kernel.footOf_scalar`). `Sym.Kernel.footOf_some`
-  gives each part of what it computed.
+  gives each part of what it computed. `Sym.Kernel.dataTy_decode`, `Sym.Kernel.dataTy_load`,
+  `Sym.Kernel.copyLoad_whole`, `Sym.Kernel.copyLoad_round`, `Sym.Kernel.footOf_inv`,
+  `Sym.Kernel.footOf_conds`, `Sym.Kernel.footOf_obls`, the bitwise parameters' scalars' bound and
+  type (`Sym.Kernel.bitScalars_bound`, `Sym.Kernel.bitScalars_ty`) and their lemmas are in
+  MojoProof/Kernels/FootOf.lean.
+* `Sym.Kernel.xorIdx`, `Sym.Kernel.andParts`, `Sym.Kernel.idxGt`, `Sym.Kernel.xorAbove`,
+  `Sym.Kernel.guardParts` and `Sym.Kernel.xorCnt`: the readers of an access at a thread's
+  partner, an index the global index xor a word parameter `q`, under a guard or conjunct
+  `i < i ^ q` and a guard that bounds it by a count. `footOf` does not take them yet (no buffer
+  `Sym.Kernel.accOf` gives has a partner); their lemmas (`Sym.Kernel.xorCnt_eval` and those it
+  is made of) are in MojoProof/Kernels/FootXor.lean.
 * `Sym.Kernel.chaseReg_lastWith` and `Sym.Kernel.resolve_lastWith`: along a path whose blocks
   exit without `phi`s, at the entry valuation of its last block (`Valuation.lastWith false`), a
   register holds the path's start's value or the value of the entry `Kernel.chaseReg` finds,
@@ -95,8 +94,9 @@ arguments and memory:
   `Kernel.Foot.Pre`, given the module's premises of `Sym.Grid.start_ok_at`, at the memories that
   keep the caller's blocks.
 * `Sym.Kernel.launchArgs_kept`, `Sym.Kernel.start_args_at`, `Sym.Kernel.Foot.Pre.scalar_regs`
-  and `Sym.Kernel.Foot.Pre.regs`: the start installs the argument of a parameter with no `byval`
-  whose attributes give it back on every memory that keeps the caller's blocks
+  and `Sym.Kernel.Foot.Pre.regs` (MojoProof/Kernels/FootIdx.lean): the start installs the
+  argument of a parameter with no `byval` whose attributes give it back on every memory that keeps
+  the caller's blocks
   (`Sym.Kernel.byval_none`), each thread's arguments are made from a memory of every invariant of
   the launch's allocations, so at a footprint's caller every register naming a scalar's
   parameter holds the scalar's argument, a word below its bound, in each thread's start frame:
@@ -104,7 +104,11 @@ arguments and memory:
   and on the count's of `Sym.Kernel.guardCount_lt`.
 * The launch's facts (`Sym.Kernel.Foot.launch_valid`, `Sym.Kernel.Foot.cell_word`) and the
   global index's word below a count (`Sym.Kernel.Foot.index_word`, `Sym.Kernel.Foot.index_in`,
-  `Sym.Kernel.Foot.index_nowrap`) are in MojoProof/Kernels/FootLaunch.lean.
+  `Sym.Kernel.Foot.index_nowrap`) are in MojoProof/Kernels/FootLaunch.lean; the special registers'
+  nodes, the cells and the guards' comparisons (`Sym.Kernel.isSreg_eval`,
+  `Sym.Kernel.cellOf_none`, `Sym.Kernel.cellOf_injective`, `Sym.Kernel.ltPol_slt`,
+  `Sym.Kernel.ultPol_ult`, `Sym.Kernel.cmp_lt`, `Sym.Kernel.cmp_lt_mul`,
+  `Sym.Kernel.guardBound_some`) in MojoProof/Kernels/FootIdx.lean.
 
 The operands these definitions read evaluated along a path (`Sym.Kernel.nodeOf_lastWith`,
 `Sym.Kernel.isGidx_eval`, `Sym.Kernel.indexKey_eval`, `Sym.Kernel.defd_eval`,
@@ -119,254 +123,6 @@ MojoProofTest/Foot.lean; kernels whose
 obligations or stores `footOf` refuses (a division by 0 or by a count that may be 0, a store of
 `poison` or at a type that is no data type), and ones it accepts, are in MojoProofTest/FootObl.lean.
 -/
-
-namespace MojoProof.Sem
-
-open MojoProof.LLVM
-
-/-- **The block an argument names**, for every kernel `fn`, list of arguments and position `i`:
-the block of argument `i` when parameter `i` of `fn` is a pointer parameter (`Param.pointer`)
-and the argument a pointer at offset 0, or parameter `i` is a buffer parameter (`Param.buffer`,
-`byval` of a struct whose first field is a pointer) and the argument a struct (`.agg`) whose
-first element is a pointer at offset 0, as Mojo passes a `LayoutTensor` (`Map2.args`); `none`
-for any other parameter or value and past either list's end. -/
-def Kernel.argBlock (fn : Func) (args : List Val) (i : Nat) : Option Nat :=
-  match fn.params[i]?, args[i]? with
-  | some q, some (.ptr p) => if q.pointer = true ∧ p.off = 0 then some p.block else none
-  | some q, some (.agg (.ptr p :: _)) => if q.buffer = true ∧ p.off = 0 then some p.block else none
-  | _, _ => none
-
-/-- **The value an argument's block is read from**, for every kernel `fn`, list of arguments,
-position `i` and block `c` with `Kernel.argBlock fn args i = some c`: argument `i` is a pointer
-`p`, or a struct whose first element is `p`, with `p` at offset 0 of block `c`. -/
-theorem Kernel.argBlock_some {fn : Func} {args : List Val} {i c : Nat}
-    (h : Kernel.argBlock fn args i = some c) :
-    ∃ p : Ptr, p.block = c ∧ p.off = 0 ∧
-      (args[i]? = some (.ptr p) ∨ ∃ vs, args[i]? = some (.agg (.ptr p :: vs))) := by
-  unfold Kernel.argBlock at h
-  split at h
-  · rename_i p _ ha
-    split at h
-    · exact ⟨p, Option.some.inj h, ‹_ ∧ _›.2, .inl ha⟩
-    · cases h
-  · rename_i p vs _ ha
-    split at h
-    · exact ⟨p, Option.some.inj h, ‹_ ∧ _›.2, .inr ⟨vs, ha⟩⟩
-    · cases h
-  · cases h
-
-/-- **The unsigned value of a word argument**, for every list of arguments and position `i`:
-the number argument `i`'s bits hold when it is a word (`.bits`), and 0 for any other value and
-past the list's end. -/
-def Kernel.wordArg (args : List Val) (i : Nat) : Nat :=
-  match args[i]? with
-  | some (.bits _ b) => b.toNat
-  | _ => 0
-
-/-- **The first `size` bytes of a block are data**, for every memory `m`, block number `c` and
-size: block `c` of `m` exists and each of its bytes below `size` is a byte of data (`.byte`),
-not `undef` (an operation on `undef` stops a run as unsupported), `poison` or a byte of a stored
-pointer. -/
-def Mem.DataBytes (m : Mem) (c size : Nat) : Prop :=
-  ∃ blk, m.blocks c = some blk ∧ ∀ i < size, (match blk.bytes i with
-    | .byte _ => true
-    | _ => false) = true
-
-/-- **A sign extension of a truncation is the identity below the sign bit**, for every widths
-`w`, `v` and word `b` of width `v` whose value is below `2 ^ (w - 1)`: `trunc` to `w` bits, then
-`sext` back to `v` bits (`intCast`), give `b`. The fact by which `Sym.Kernel.footOf` reads a
-`sext (trunc x)` index as `x`, at `0 ≤ x < n < 2 ^ (w - 1)` for the count `n` of its guard. -/
-theorem Kernel.intCast_sext_trunc {v w : Nat} {b : BitVec v} (hb : b.toNat < 2 ^ (w - 1)) :
-    (intCast .trunc w (.bits v b) >>= intCast .sext v) = pure (.bits v b) := by
-  have h1 : b.toNat < 2 ^ w := lt_of_lt_of_le hb (Nat.pow_le_pow_right (by omega) (by omega))
-  have hs : (b.setWidth w).toNat = b.toNat := by
-    rw [BitVec.toNat_setWidth, Nat.mod_eq_of_lt h1]
-  have hm : (b.setWidth w).msb = false := by
-    rw [BitVec.msb_eq_decide, hs]; exact decide_eq_false (by omega)
-  have he : (b.setWidth w).signExtend v = b := by
-    rw [BitVec.signExtend_eq_setWidth_of_msb_false hm]
-    apply BitVec.eq_of_toNat_eq
-    rw [BitVec.toNat_setWidth, hs, Nat.mod_eq_of_lt b.isLt]
-  show (Except.ok (Val.bits v ((b.setWidth w).signExtend v)) : Except Fault Val) = _
-  rw [he]; rfl
-
-/-- **A buffer's extent in bytes, as a term** of the arguments: a constant, the unsigned value
-of a word argument (`Kernel.wordArg`), or a product. -/
-inductive Kernel.Extent where
-  /-- The constant `n`. -/
-  | const (n : Nat)
-  /-- The unsigned value of word argument `i`. -/
-  | word (i : Nat)
-  /-- The product of two extents. -/
-  | mul (a b : Kernel.Extent)
-  deriving DecidableEq, Repr
-
-/-- **The value of an extent term** at the arguments `args`, for every term: a constant's
-number, `Kernel.wordArg args i` for `word i`, and the product of the values for `mul`. -/
-def Kernel.Extent.eval (args : List Val) : Kernel.Extent → Nat
-  | .const n => n
-  | .word i => Kernel.wordArg args i
-  | .mul a b => a.eval args * b.eval args
-
-/-- **A buffer of a footprint**: the parameter whose argument names its block
-(`Kernel.argBlock`), its extent in bytes as a term of the arguments (`Kernel.Extent`: the bound
-of the offsets of its accesses plus their width), the alignment of its accesses, whether a path
-of the kernel reads it and whether one writes it, the address space of the pointers of its
-accesses, and whether a path loads it with `!invariant.load` (LangRef: the memory location such
-a load reads is not modified while it is dereferenceable, so a buffer that is also written is
-refused, `Sym.Kernel.footOf_inv`). -/
-structure Kernel.FootBuf where
-  /-- Builds a buffer of a footprint from its seven fields. -/
-  mk ::
-  /-- The parameter whose argument names the buffer's block. -/
-  param : Nat
-  /-- The extent in bytes, a term of the arguments. -/
-  extent : Kernel.Extent
-  /-- The alignment of the buffer's accesses. -/
-  align : Nat
-  /-- Whether a path reads the buffer. -/
-  reads : Bool
-  /-- Whether a path writes the buffer. -/
-  writes : Bool
-  /-- The address space of the pointers of the buffer's accesses. -/
-  space : Nat
-  /-- Whether a path loads the buffer with `!invariant.load`. -/
-  inv : Bool
-  deriving DecidableEq, Repr
-
-/-- **A scalar of a footprint**: the parameter, its width in bits, and the bound below which
-the arithmetic of the kernel's offsets assumes its value (as `Map2.Pre`'s `n < 2 ^ 31`). -/
-structure Kernel.FootScalar where
-  /-- Builds a scalar of a footprint from its three fields. -/
-  mk ::
-  /-- The parameter. -/
-  param : Nat
-  /-- The width in bits. -/
-  width : Nat
-  /-- The value's bound. -/
-  bound : Nat
-  deriving DecidableEq, Repr
-
-/-- **A kernel's footprint**: the buffers its paths access, the scalars its offsets read, and
-the launch shape its offsets assume, a test of the launch (for an index of `x` registers only,
-side 1 in `y` and `z` for the grid and the block). -/
-structure Kernel.Foot where
-  /-- Builds a footprint from its three fields. -/
-  mk ::
-  /-- The buffers. -/
-  bufs : List Kernel.FootBuf
-  /-- The scalars. -/
-  scalars : List Kernel.FootScalar
-  /-- The launch shape the offsets assume. -/
-  launch : Launch → Bool
-
-/-- **The one-dimensional launch shape**: the grid and the block have side 1 in `y` and `z`. -/
-def Kernel.oneD (L : Launch) : Bool :=
-  L.grid .y == 1 && L.grid .z == 1 && L.block .y == 1 && L.block .z == 1
-
-/-- **A memory keeps another's blocks**: for every memories `m` and `m'`, every block of `m` is,
-unchanged, a block of `m'`. Every launch allocation that succeeds keeps it
-(`Mem.KeepsBlocks.allocNext`), so every memory at which `Grid.start` reads a parameter's
-attributes keeps the caller's blocks (`Sym.Grid.start_ok_at`). -/
-def Mem.KeepsBlocks (m m' : Mem) : Prop := ∀ c x, m.blocks c = some x → m'.blocks c = some x
-
-/-- Every memory keeps its own blocks. -/
-theorem Mem.KeepsBlocks.refl (m : Mem) : m.KeepsBlocks m := fun _ _ h => h
-
-/-- A launch allocation that succeeds keeps the blocks a memory keeps (`Mem.allocNext_blocks`). -/
-theorem Mem.KeepsBlocks.allocNext {l : Layout} {m m₁ m₂ : Mem} {space size align : Nat}
-    {live readOnly : Bool} {owner : Owner} {addr gaddr : Nat} {init : List MemByte} {d : Nat}
-    (h : m₁.allocNext l space size align live readOnly owner addr gaddr init = .ok (m₂, d))
-    (hk : m.KeepsBlocks m₁) : m.KeepsBlocks m₂ :=
-  fun _ _ hx => Mem.allocNext_blocks h (hk _ _ hx)
-
-/-- **A memory keeps the blocks a memory it keeps keeps**: for every memories `m`, `m₁`, `m₂`, if
-`m₁` keeps `m`'s blocks and `m₂` keeps `m₁`'s, `m₂` keeps `m`'s. -/
-theorem Mem.KeepsBlocks.trans {m m₁ m₂ : Mem} (h₁ : m.KeepsBlocks m₁) (h₂ : m₁.KeepsBlocks m₂) :
-    m.KeepsBlocks m₂ :=
-  fun c x hx => h₂ c x (h₁ c x hx)
-
-/-- **A block's addresses in an address space do not wrap**, for every layout, memory `m`, block
-number `c`, space `a` and size: block `c` of `m` exists and its address in space `a`, the base
-`Mem.addr` takes (its own address in its own space, its generic one in another), plus `size` is
-at most `2 ^ w`, for pointers of `w` bits in space `a`. -/
-def Mem.FitsIn (l : Layout) (m : Mem) (c a size : Nat) : Prop :=
-  ∃ blk, m.blocks c = some blk ∧
-    (if a = blk.space then blk.addr else blk.gaddr) + size ≤ 2 ^ (l.ptr a).1
-
-/-- **The caller's side of a footprint**, for every footprint `F`, kernel `fn`, layout `l`,
-arguments and memory `m`: `m` is closed for the arguments (`closed`, which no field per buffer
-gives: `Mem.Closed` also says that no block has number 0 or a number from `next` on); the
-arguments meet `fn`'s parameters as `Sym.Grid.start_ok_at` asks: as many arguments as parameters
-(`arity`), the argument of every `byval(T)` parameter encodes as a `T` to bytes that decode back
-to it (`byval`: the start's copy, which the kernel's load of it reads back), the attributes
-of every other parameter give its argument itself on every memory that keeps `m`'s blocks
-(`attrs`, `withAttrs`, `Mem.KeepsBlocks`: the memories at which the start reads them), and every
-`byval` copy can be placed (`placed`, `Func.byvalPlaced`); each buffer's
-argument names a block that is a live global buffer of its extent's value at its alignment,
-read-only unless a path writes it (`Mem.Buffer`), whose first extent bytes have generic
-addresses that do not wrap (`Mem.Fits`); the buffers' blocks are distinct; each scalar is a word
-of its width below its bound; the extent of each buffer a path reads is data
-(`Mem.DataBytes`); and each buffer's extent is below the sign bit of the pointers of its
-accesses' space, at addresses in that space that do not wrap (`nowrap`, `Mem.FitsIn`: the
-checks of a `getelementptr inbounds` or `nusw` on its offsets, `Kernel.Foot.index_nowrap`); and
-the arguments pass the start's argument check (`typed`, `Func.checkArgs`: each a value of its
-parameter's type, or of `T` for `byval(T)`, naming no block of another address space at that
-type, which the other fields do not give: an `i8` word for an `i32` parameter meets them). It
-says nothing of the data's values. -/
-structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : List Val) (m : Mem) :
-    Prop where
-  /-- Builds the caller's side of a footprint from its eleven fields. -/
-  mk ::
-  /-- `m` is closed for the arguments. -/
-  closed : m.Closed args
-  /-- As many arguments as parameters. -/
-  arity : args.length = fn.params.length
-  /-- The argument of every `byval(T)` parameter encodes as a `T` to bytes that decode back to
-  it: a premise that narrows the arguments (one whose `poison` tail encodes but decodes to
-  another value meets it at no memory), not a consequence of the encoding; every codec's image
-  meets it (`Sym.Kernel.copyLoad_round`). At a parameter marked `byval` twice it asks this at both
-  types, which no argument meets at a `float` and a struct; `Sym.Kernel.footOf` refuses such a
-  parameter (`Sym.Kernel.byvalOne`). -/
-  byval : ∀ p v, (p, v) ∈ fn.params.zip args → ∀ t, Attr.ty "byval" t ∈ p.attrs →
-    ∃ bs, l.encode t v = some bs ∧ l.decode t bs = some v
-  /-- The attributes of every other parameter give its argument itself on every memory that keeps
-  `m`'s blocks. -/
-  attrs : ∀ p v, (p, v) ∈ fn.params.zip args → (∀ t, Attr.ty "byval" t ∉ p.attrs) →
-    ∀ m' : Mem, m.KeepsBlocks m' → withAttrs l m' p.ty p.attrs v = .ok v
-  /-- Every `byval` copy can be placed. -/
-  placed : fn.byvalPlaced l args = true
-  /-- Each buffer's argument names a live global buffer of its extent whose bytes do not wrap. -/
-  bufs : ∀ e ∈ F.bufs, ∃ c, Kernel.argBlock fn args e.param = some c ∧
-    m.Buffer c (e.extent.eval args) e.align e.writes ∧ m.Fits l c (e.extent.eval args)
-  /-- The buffers' blocks are distinct. -/
-  apart : (F.bufs.map fun e => Kernel.argBlock fn args e.param).Nodup
-  /-- Each scalar is a word of its width below its bound. -/
-  scalars : ∀ s ∈ F.scalars, ∃ v : BitVec s.width, args[s.param]? = some (.bits s.width v) ∧
-    v.toNat < s.bound
-  /-- The extent of each buffer a path reads is data. -/
-  data : ∀ e ∈ F.bufs, e.reads = true → ∃ c, Kernel.argBlock fn args e.param = some c ∧
-    m.DataBytes c (e.extent.eval args)
-  /-- Each buffer's extent is below the sign bit of its space's pointers, at addresses there that
-  do not wrap. -/
-  nowrap : ∀ e ∈ F.bufs, ∃ c, Kernel.argBlock fn args e.param = some c ∧
-    e.extent.eval args < 2 ^ ((l.ptr e.space).1 - 1) ∧ m.FitsIn l c e.space (e.extent.eval args)
-  /-- The arguments pass the start's argument check (`Func.checkArgs`): each is a value of its
-  parameter's type, or of `T` for a `byval(T)` parameter, naming no block of another address
-  space at that type. -/
-  typed : fn.checkArgs l m args = .ok ()
-
--- `Kernel.Foot.Pre`'s field `byval` at fea1c6ff, that each `byval(T)` argument encodes as a `T`:
--- it follows. The constructor `mk` at fea1c6ff, from that field, does not hold of the structure
--- now: an argument with a `poison` tail meets it and not `Pre` (MojoProofTest/FootRun.lean
--- `poison_not_pre`).
-example {F : Kernel.Foot} {fn : Func} {l : Layout} {args : List Val} {m : Mem}
-    (h : F.Pre fn l args m) : ∀ p v, (p, v) ∈ fn.params.zip args → ∀ t,
-      Attr.ty "byval" t ∈ p.attrs → (l.encode t v).isSome := fun p v hq t ht => by
-  obtain ⟨bs, he, -⟩ := h.byval p v hq t ht
-  simp [he]
-
-end MojoProof.Sem
 
 namespace MojoProof.Sym
 
@@ -611,8 +367,9 @@ first field is a pointer, as Mojo passes a `LayoutTensor`) in the path's first b
 summary: the load reads the thread's entry memory, where the start left the copy), a load
 `Kernel.copyLoad` accepts at an alignment that divides the generic pointers' range (so it reads
 the start's encoding of the argument, `Kernel.copyLoad_start`), or `v` is the pointer parameter
-`i` itself (`Param.pointer`); `none` otherwise. Both are what `Kernel.argBlock` reads. -/
-def Kernel.bufParam (l : Layout) (fn : Func) (fuel : Nat) (ctx : List Summary) (v : SVal) :
+`i` itself (`Param.pointer`); `none` otherwise. Both are what `Kernel.argBlock` reads.
+`Kernel.bufParam` reads it through an `addrspacecast`. -/
+def Kernel.bufBase (l : Layout) (fn : Func) (fuel : Nat) (ctx : List Summary) (v : SVal) :
     Option Nat :=
   match Kernel.resolve fuel ctx v with
   | some (.inl r) => (Kernel.paramOf fn r).filter (fun i => fn.params[i]?.any Param.pointer)
@@ -629,15 +386,15 @@ def Kernel.bufParam (l : Layout) (fn : Func) (fuel : Nat) (ctx : List Summary) (
     | _ => none
   | none => none
 
-/-- **What `Kernel.bufParam` reads**, for every layout `l`, function, fuel, context and operand
+/-- **What `Kernel.bufBase` reads**, for every layout `l`, function, fuel, context and operand
 `v` it takes to parameter `i`: either `v` resolves to the register `r` of the pointer parameter
 `i` (`Kernel.paramOf`, `Param.pointer`), or `v` is the node `extractvalue … 0` of the node
 `load lbl pc p` of the block heading `ctx₂`, one summary (the path's first block), `p` resolving
 there to the register `r` of the buffer parameter `i` (`Param.buffer`), and the load's statement
 is a load that `Kernel.copyLoad` accepts for parameter `i` at an alignment that divides
 `2 ^ (l.ptr 0).1`. -/
-theorem Kernel.bufParam_some {l : Layout} {fn : Func} {fuel : Nat} {ctx : List Summary}
-    {v : SVal} {i : Nat} (h : Kernel.bufParam l fn fuel ctx v = some i) :
+theorem Kernel.bufBase_some {l : Layout} {fn : Func} {fuel : Nat} {ctx : List Summary}
+    {v : SVal} {i : Nat} (h : Kernel.bufBase l fn fuel ctx v = some i) :
     (∃ r, Kernel.resolve fuel ctx v = some (.inl r) ∧ Kernel.paramOf fn r = some i ∧
       fn.params[i]?.any Param.pointer = true) ∨
     ∃ ctx₁ a ctx₂ lbl pc p r, Kernel.nodeOf fuel ctx v = some (ctx₁, .extract [0] a) ∧
@@ -647,7 +404,7 @@ theorem Kernel.bufParam_some {l : Layout} {fn : Func} {fuel : Nat} {ctx : List S
       ∃ q d vol t sp o al md, fn.params[i]? = some q ∧
         fn.stmtAt lbl pc = some ⟨d, .load vol t ⟨.ptr sp, o⟩ al, md⟩ ∧
         Kernel.copyLoad l q t sp al md = true ∧ 2 ^ (l.ptr 0).1 % l.alignOf al t = 0 := by
-  unfold Kernel.bufParam at h
+  unfold Kernel.bufBase at h
   split at h
   · rename_i r hr
     rw [Option.filter_eq_some_iff] at h
@@ -672,6 +429,62 @@ theorem Kernel.bufParam_some {l : Layout} {fn : Func} {fuel : Nat} {ctx : List S
     · cases h
   · cases h
 
+/-- Whether statement `pc` of block `lbl` of `fn` is an `addrspacecast` to `ptr` or
+`ptr addrspace(1)`: the generic space and the global space, the spaces in which a buffer's block,
+of space 1 (`Mem.Buffer`), keeps its pointer (`castV`, `Mem.castSpace`: a cast to another space
+gives `poison` or is unsupported; one of a pointer to block 0 faults). -/
+def Kernel.spaceCast (fn : Func) (lbl pc : Nat) : Bool :=
+  match fn.stmtAt lbl pc with
+  | some ⟨_, .cast .addrspacecast _ (.ptr 0), _⟩ | some ⟨_, .cast .addrspacecast _ (.ptr 1), _⟩ =>
+    true
+  | _ => false
+
+/-- **The parameter whose argument names a buffer, through an `addrspacecast`**, for layout `l`
+and a base operand `v` of the block heading `ctx`: when `v` is the node of an `addrspacecast`
+(`SNode.castAt` at a statement `Kernel.spaceCast` reads) of `a` in the block heading `ctx₁`,
+`Kernel.bufBase`'s parameter of `a` there; otherwise `Kernel.bufBase`'s of `v`. Mojo's global
+loads read through such a cast of a `LayoutTensor`'s pointer to space 1. -/
+def Kernel.bufParam (l : Layout) (fn : Func) (fuel : Nat) (ctx : List Summary) (v : SVal) :
+    Option Nat :=
+  match Kernel.nodeOf fuel ctx v with
+  | some (ctx₁, .castAt lbl pc _ a) =>
+    if Kernel.spaceCast fn lbl pc then Kernel.bufBase l fn fuel ctx₁ a else none
+  | _ => Kernel.bufBase l fn fuel ctx v
+
+/-- **What `Kernel.bufParam` reads**, for every layout, function, fuel, context and operand `v`
+it takes to parameter `i`: `Kernel.bufBase` takes `v` to `i`, or `v` is the node of an
+`addrspacecast` to `ptr` or `ptr addrspace(1)` at statement `pc` of block `lbl` of an operand `a`
+of the block heading `ctx₁` that `Kernel.bufBase` takes to `i`. -/
+theorem Kernel.bufParam_cast {l : Layout} {fn : Func} {fuel : Nat} {ctx : List Summary}
+    {v : SVal} {i : Nat} (h : Kernel.bufParam l fn fuel ctx v = some i) :
+    Kernel.bufBase l fn fuel ctx v = some i ∨
+    ∃ ctx₁ lbl pc n a d x t md, Kernel.nodeOf fuel ctx v = some (ctx₁, .castAt lbl pc n a) ∧
+      fn.stmtAt lbl pc = some ⟨d, .cast .addrspacecast x t, md⟩ ∧ (t = .ptr 0 ∨ t = .ptr 1) ∧
+      Kernel.bufBase l fn fuel ctx₁ a = some i := by
+  unfold Kernel.bufParam at h
+  split at h
+  · rename_i ctx₁ lbl pc n a hn
+    split_ifs at h with hs
+    unfold Kernel.spaceCast at hs
+    split at hs
+    · rename_i d x md hst
+      exact .inr ⟨ctx₁, lbl, pc, n, a, d, x, _, md, hn, hst, .inl rfl, h⟩
+    · rename_i d x md hst
+      exact .inr ⟨ctx₁, lbl, pc, n, a, d, x, _, md, hn, hst, .inr rfl, h⟩
+    · cases hs
+  · exact .inl h
+
+/-- `Kernel.bufParam_cast`'s form before the cast's destination was read: the cast is some
+`addrspacecast`. -/
+example {l : Layout} {fn : Func} {fuel : Nat} {ctx : List Summary} {v : SVal} {i : Nat}
+    (h : Kernel.bufParam l fn fuel ctx v = some i) :
+    Kernel.bufBase l fn fuel ctx v = some i ∨
+    ∃ ctx₁ lbl pc n a d x t md, Kernel.nodeOf fuel ctx v = some (ctx₁, .castAt lbl pc n a) ∧
+      fn.stmtAt lbl pc = some ⟨d, .cast .addrspacecast x t, md⟩ ∧
+      Kernel.bufBase l fn fuel ctx₁ a = some i :=
+  (Kernel.bufParam_cast h).imp id fun ⟨ctx₁, lbl, pc, n, a, d, x, t, md, hn, hs, _, hb⟩ =>
+    ⟨ctx₁, lbl, pc, n, a, d, x, t, md, hn, hs, hb⟩
+
 -- The deleted `Kernel.stmtAt fn lbl pc` had this body: it is `fn.stmtAt lbl pc`.
 example (fn : Func) (lbl pc : Nat) :
     fn.stmtAt lbl pc = (fn.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) := rfl
@@ -694,35 +507,6 @@ def Kernel.isSreg (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) (v
       | _, _ => false
     | _ => false
   | _ => false
-
-/-- **A special register's node evaluates to the register's word**, for every program `P`,
-kernel `fn`, fuel, path context `ctx`, operand `v` and register `r` that `Kernel.isSreg`
-accepts: the operand's node is a call `SNode.call lbl pc`, and at every valid launch `L`,
-thread number `n`, valuation whose program is `P`, function `fn` and environment `L.env n`, and
-node values `vs`, the node evaluates to the `i32` word of register `r` at `x` of thread `n`: the
-declaration's return attributes keep it (`SNode.eval_sreg_at`, `Launch.sreg_bound`). -/
-theorem Kernel.isSreg_eval {P : Program} {fn : Func} {fuel : Nat} {ctx : List Summary}
-    {v : SVal} {r : SReg} (h : Kernel.isSreg P fn fuel ctx v r = true) :
-    ∃ c lbl pc, Kernel.nodeOf fuel ctx v = some (c, .call lbl pc) ∧
-      ∀ {L : Launch} {n : Nat} {V : Valuation} (vs : List (Except Fault Val)), L.Valid →
-        V.ctx.prog = P → V.fn = fn → V.ctx.env = L.env n →
-        (SNode.call lbl pc).eval V vs = .ok (.bits 32 (BitVec.ofNat 32 ((L.env n).sreg r .x))) := by
-  unfold Kernel.isSreg at h
-  split at h
-  · rename_i c lbl pc hn
-    refine ⟨c, lbl, pc, hn, fun {L n V} vs hL hP hF hE => ?_⟩
-    split at h
-    · rename_i g _ hs
-      split at h
-      · rename_i r' d hl hf
-        simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
-        obtain ⟨⟨hrr, hr⟩, hA⟩ := h
-        rw [hrr] at hl
-        exact SNode.eval_sreg_at hF hP hs hf hl hr hA (by cases r <;> decide) hE
-          (Launch.sreg_bound hL n r .x)
-      · exact absurd h Bool.false_ne_true
-    · exact absurd h Bool.false_ne_true
-  · exact absurd h Bool.false_ne_true
 
 /-- **Whether a statement's result is `ctaid.x`**: some statement of `fn` with result `a` calls
 `llvm.nvvm.read.ptx.sreg.ctaid.x` with no arguments. -/
@@ -759,44 +543,6 @@ launch `L`, `n / block.x * C + n % block.x`, at the kernel's literal stride `C`
 (`Kernel.cellOf_injective`), which the launch test asks (`Kernel.idxTest`). -/
 def Kernel.cellOf (fn : Func) (L : Launch) (n : Nat) : Nat :=
   n / L.block .x * (Kernel.fnStride fn).getD (L.block .x) + n % L.block .x
-
-/-- **A kernel without a literal stride has each thread's number as its cell**, for every kernel
-`fn` with `Kernel.fnStride fn = none` and launch `L`: `Kernel.cellOf fn L` is the identity
-(`Nat.div_add_mod'`). -/
-theorem Kernel.cellOf_none {fn : Func} (L : Launch) (h : Kernel.fnStride fn = none) :
-    Kernel.cellOf fn L = id := by
-  funext n
-  simp only [Kernel.cellOf, h, Option.getD_none, id]
-  exact Nat.div_add_mod' n _
-
-/-- **Distinct threads have distinct cells**, for every kernel `fn` and launch `L` whose block's
-side `block.x` is at most the kernel's literal stride `C` if it has one (`h`): the race-freedom
-argument of a literal stride. Thread `n`'s cell `n / block.x * C + n % block.x` has remainder
-`n % block.x` and quotient `n / block.x` by `C`, as `n % block.x < block.x ≤ C`, and the two give
-`n` back (`Nat.div_add_mod`); at a block side 0 the cell is `n`; without a literal stride it is
-`n` (`Kernel.cellOf_none`). -/
-theorem Kernel.cellOf_injective {fn : Func} {L : Launch}
-    (h : ∀ C, Kernel.fnStride fn = some C → L.block .x ≤ C) :
-    Function.Injective (Kernel.cellOf fn L) := by
-  cases hs : Kernel.fnStride fn with
-  | none => rw [Kernel.cellOf_none L hs]; exact Function.injective_id
-  | some C =>
-    intro a b hab
-    simp only [Kernel.cellOf, hs, Option.getD_some] at hab
-    rcases Nat.eq_zero_or_pos (L.block .x) with hB | hB
-    · simpa only [hB, Nat.div_zero, Nat.mod_zero, Nat.zero_mul, Nat.zero_add] using hab
-    have hBC := h C hs
-    have hm : ∀ x, (x / L.block .x * C + x % L.block .x) % C = x % L.block .x ∧
-        (x / L.block .x * C + x % L.block .x) / C = x / L.block .x := fun x => by
-      have hx : x % L.block .x < C := lt_of_lt_of_le (Nat.mod_lt _ hB) hBC
-      rw [Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hx,
-        Nat.add_mul_div_right _ _ (by omega), Nat.div_eq_of_lt hx, Nat.zero_add]
-      exact ⟨rfl, rfl⟩
-    have h1 := congrArg (· % C) hab
-    have h2 := congrArg (· / C) hab
-    simp only [(hm a).1, (hm b).1] at h1
-    simp only [(hm a).2, (hm b).2] at h2
-    rw [← Nat.div_add_mod a (L.block .x), ← Nat.div_add_mod b (L.block .x), h1, h2]
 
 /-- **Whether an operand is the kernel's literal stride at a width**: the kernel has a literal
 stride `C` (`Kernel.fnStride`) and `s` is the constant `C` at width `w`. -/
@@ -896,96 +642,26 @@ def Kernel.indexKey (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) 
     if Kernel.isGidx32 P fn fuel ctx₁ a then (Kernel.keyOf fuel ctx₁ a).map (·, none) else self
   | _ => self
 
-/-- **Whether a comparison taken at a value says its first operand is below its second, signed**:
-`icmp slt` taken as true, or `icmp sge` taken as false. -/
-def Kernel.ltPol : ICmp → Bool → Bool
-  | .slt, true | .sge, false => true
-  | _, _ => false
+/-- **How a comparison taken at a value says its first operand is below its second**: `some
+false` (unsigned) for `icmp ult` taken as true and `icmp uge` as false, `some true` (signed) for
+`icmp slt` as true and `icmp sge` as false, `none` otherwise. The one reading of a guard as
+`x < b`, of `Kernel.guardCount`'s counts and literal bounds (`Kernel.ltPol`, `Kernel.ultPol`) and
+of `Kernel.idxUb`'s guard rule (`Kernel.idxGuard`). -/
+def Kernel.idxLt : ICmp → Bool → Option Bool
+  | .ult, true | .uge, false => some false
+  | .slt, true | .sge, false => some true
+  | _, _ => none
 
-/-- **A comparison `Kernel.ltPol` reads holds signed**, for every predicate `p`, value `pol` and
-words `a`, `b` of a width `w`: if `Kernel.ltPol p pol` and `icmp p a b` is `pol`, then `a` is
-below `b` signed. -/
-theorem Kernel.ltPol_slt {p : ICmp} {pol : Bool} {w : Nat} {a b : BitVec w}
-    (hp : Kernel.ltPol p pol = true) (h : p.holds a b = pol) : a.slt b = true := by
-  cases p <;> cases pol <;> simp only [Kernel.ltPol, Bool.false_eq_true] at hp
-  · simp only [ICmp.holds] at h
-    rw [← Bool.not_eq_true, BitVec.sle_iff_toInt_le] at h
-    rw [BitVec.slt_iff_toInt_lt]
-    omega
-  · exact h
+/-- **Whether a comparison taken at a value says its first operand is below its second, signed**:
+`Kernel.idxLt` reads it signed (`icmp slt` taken as true, or `icmp sge` taken as false). -/
+def Kernel.ltPol (p : ICmp) (pol : Bool) : Bool :=
+  Kernel.idxLt p pol == some true
 
 /-- **Whether a comparison taken at a value says its first operand is below its second,
-unsigned**: `icmp ult` taken as true, or `icmp uge` taken as false. -/
-def Kernel.ultPol : ICmp → Bool → Bool
-  | .ult, true | .uge, false => true
-  | _, _ => false
-
-/-- **A comparison `Kernel.ultPol` reads holds unsigned**, for every predicate `p`, value `pol`
-and words `a`, `b` of a width `w`: if `Kernel.ultPol p pol` and `icmp p a b` is `pol`, then `a`
-is below `b` unsigned. -/
-theorem Kernel.ultPol_ult {p : ICmp} {pol : Bool} {w : Nat} {a b : BitVec w}
-    (hp : Kernel.ultPol p pol = true) (h : p.holds a b = pol) : a.ult b = true := by
-  cases p <;> cases pol <;> simp only [Kernel.ultPol, Bool.false_eq_true] at hp
-  · simp only [ICmp.holds] at h
-    rw [← Bool.not_eq_true, BitVec.ule_iff_toNat_le] at h
-    rw [BitVec.ult_iff_toNat_lt]
-    omega
-  · exact h
-
-/-- **A comparison with the word of a number below the sign bit, read signed or unsigned**: for
-every predicate `p` and value `pol` that `Kernel.ltPol` or `Kernel.ultPol` reads as below, width
-`W`, number `m` below `2 ^ (W - 1)`, word `b` of `W` bits and number `c` at least `b`'s unsigned
-value: if `icmp p` of `m`'s word and `b` is `pol`, then `m` is below `c`. Read signed, `m`'s word
-is `m` and `b`'s signed value is at most its unsigned one; read unsigned, `m`'s word is `m`. -/
-theorem Kernel.cmp_lt {p : ICmp} {pol : Bool} {W m c : Nat} {b : BitVec W}
-    (hp : Kernel.ltPol p pol = true ∨ Kernel.ultPol p pol = true) (hm : m < 2 ^ (W - 1))
-    (hb : b.toNat ≤ c) (h : p.holds (BitVec.ofNat W m) b = pol) : m < c := by
-  have h2 : 2 * m < 2 ^ W := by
-    cases W with
-    | zero => simp only [Nat.zero_sub, pow_zero, Nat.lt_one_iff] at hm; subst hm; simp
-    | succ W => rw [Nat.add_sub_cancel] at hm; rw [Nat.pow_succ]; omega
-  have ha : (BitVec.ofNat W m).toNat = m := by
-    rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
-  rcases hp with hp | hp
-  · have hs := Kernel.ltPol_slt hp h
-    rw [BitVec.slt_iff_toInt_lt] at hs
-    have h1 : (BitVec.ofNat W m).toInt = m := by
-      rw [BitVec.toInt_eq_toNat_cond, ha]
-      simp only [h2, ↓reduceIte]
-    have h3 : b.toInt ≤ b.toNat := by
-      rw [BitVec.toInt_eq_toNat_cond]
-      split <;> omega
-    omega
-  · have hu := Kernel.ultPol_ult hp h
-    rw [BitVec.ult_iff_toNat_lt, ha] at hu
-    omega
-
-/-- **A comparison with a product of two counts, read signed or unsigned**: for every predicate
-`p` and value `pol` that `Kernel.ltPol` or `Kernel.ultPol` reads as below, width `W`, number `m`
-below `2 ^ (W - 1)`, numbers `a < A` and `b < B` with `A * B ≤ 2 ^ (W - 1)` and flags `fl`: the
-`mul` of `a`'s and `b`'s words of `W` bits is the word of `a * b` (it does not wrap, and no flag
-makes it poison), and if `icmp p` of `m`'s word and that word is `pol`, then `m` is below
-`a * b`. With bounds the scalars of a footprint give its factors (`Kernel.FootScalar.bound`, as
-`2 ^ 31` for words of 32 bits extended to 64), a count that is a product of word parameters
-bounds an index; applied twice, at `A * B` for `A`, it bounds an index by a product of three. -/
-theorem Kernel.cmp_lt_mul {p : ICmp} {pol : Bool} {W m a b A B : Nat} (fl : IntFlags)
-    (hp : Kernel.ltPol p pol = true ∨ Kernel.ultPol p pol = true) (hm : m < 2 ^ (W - 1))
-    (ha : a < A) (hb : b < B) (hAB : A * B ≤ 2 ^ (W - 1)) :
-    intBin W .mul fl (.bits W (BitVec.ofNat W a)) (.bits W (BitVec.ofNat W b)) =
-        .ok (.bits W (BitVec.ofNat W (a * b))) ∧
-      (p.holds (BitVec.ofNat W m) (BitVec.ofNat W (a * b)) = pol → m < a * b) := by
-  have two : ∀ x, x < 2 ^ (W - 1) → 2 * x < 2 ^ W := fun x hx => by
-    cases W with
-    | zero => simp only [Nat.zero_sub, pow_zero, Nat.lt_one_iff] at hx; subst hx; simp
-    | succ W => rw [Nat.add_sub_cancel] at hx; rw [Nat.pow_succ]; omega
-  have hA : A ≤ A * B := Nat.le_mul_of_pos_right A (by omega)
-  have hB : B ≤ A * B := Nat.le_mul_of_pos_left B (by omega)
-  have hab : a * b < A * B :=
-    Nat.lt_of_le_of_lt (Nat.mul_le_mul_left a hb.le) (Nat.mul_lt_mul_of_pos_right ha (by omega))
-  refine ⟨intBin_mul_ofNat fl (two a (by omega)) (two b (by omega)) (two (a * b) (by omega)),
-    fun h => Kernel.cmp_lt hp hm ?_ h⟩
-  rw [BitVec.toNat_ofNat]
-  exact Nat.mod_le _ _
+unsigned**: `Kernel.idxLt` reads it unsigned (`icmp ult` taken as true, or `icmp uge` taken as
+false). -/
+def Kernel.ultPol (p : ICmp) (pol : Bool) : Bool :=
+  Kernel.idxLt p pol == some false
 
 /-- **The word parameter an operand is**: for an operand `v` of the block heading `ctx`, the
 parameter `q` and its width `w` when `v` resolves to a register no block of the path sets
@@ -1091,29 +767,6 @@ def Kernel.guardBound (fn : Func) (fuel : Nat) (tw : Option Nat) (k : Nat ⊕ (N
   | some (q, w) => some (.word q, some ⟨q, w, Kernel.countBound w tw⟩)
   | none => (Kernel.guardConst fuel tw k g).map fun c => (.const c, none)
 
-/-- **A guard's count is a word parameter's or a literal's**, for every kernel `fn`, fuel,
-truncation width `tw`, key `k` and condition `g` whose count `Kernel.guardBound` reads as `cnt`
-with scalar `s`: either `Kernel.guardCount` reads the word parameter `q` of width `w`, `cnt` is
-`.word q` and `s` is the scalar `q` of width `w` below `Kernel.countBound w tw`; or
-`Kernel.guardCount` reads none, `Kernel.guardConst` reads the literal `c`, `cnt` is `.const c`
-and there is no scalar. -/
-theorem Kernel.guardBound_some {fn : Func} {fuel : Nat} {tw : Option Nat}
-    {k : Nat ⊕ (Nat × SVal)} {g : List Summary × SVal × Bool} {cnt : Kernel.Extent}
-    {s : Option Kernel.FootScalar} (h : Kernel.guardBound fn fuel tw k g = some (cnt, s)) :
-    (∃ q w, Kernel.guardCount fn fuel k g = some (q, w) ∧ cnt = .word q ∧
-      s = some ⟨q, w, Kernel.countBound w tw⟩) ∨
-    (Kernel.guardCount fn fuel k g = none ∧ ∃ c, Kernel.guardConst fuel tw k g = some c ∧
-      cnt = .const c ∧ s = none) := by
-  unfold Kernel.guardBound at h
-  split at h
-  · rename_i q w hq
-    cases h
-    exact .inl ⟨q, w, hq, rfl, rfl⟩
-  · rename_i hq
-    obtain ⟨c, hc, he⟩ := Option.map_eq_some_iff.1 h
-    cases he
-    exact .inr ⟨hq, c, hc, rfl, rfl⟩
-
 /-- **An element type whose data bytes decode to a defined value**: an integer of a width that is
 a multiple of 8 (so every number its bytes hold fits it: no padding bit, which `Layout.scalarOf`
 makes `poison`) or a float. -/
@@ -1130,126 +783,385 @@ def Kernel.dataTy : Ty → Bool
   | .vec _ t => Kernel.dataElt t
   | t => Kernel.dataElt t
 
-/-- **Data bytes hold a number of their width**, for every list of bytes of data: `ofLeBytes`
-gives a number below `2 ^ (8 * n)`, `n` the list's length. -/
-theorem Kernel.ofLeBytes_data : ∀ {bs : List MemByte}, (∀ b ∈ bs, ∃ x, b = .byte x) →
-    ∃ n, ofLeBytes bs = some n ∧ n < 2 ^ (8 * bs.length)
-  | [], _ => ⟨0, rfl, by simp⟩
-  | b :: bs, h => by
-    obtain ⟨x, rfl⟩ := h b List.mem_cons_self
-    obtain ⟨n, hn, hlt⟩ := Kernel.ofLeBytes_data (bs := bs) fun b hb =>
-      h b (List.mem_cons_of_mem _ hb)
-    refine ⟨x.toNat + 256 * n, by simp only [ofLeBytes, hn, Option.map_some], ?_⟩
-    have hx : x.toNat < 256 := x.isLt
-    have h2 : 256 * (n + 1) ≤ 256 * 2 ^ (8 * bs.length) := Nat.mul_le_mul_left _ hlt
-    rw [List.length_cons, Nat.mul_succ, Nat.pow_add]
-    generalize 2 ^ (8 * bs.length) = P at h2 ⊢
-    have : (2 : Nat) ^ 8 = 256 := rfl
-    rw [this]
-    omega
+/-- **A bound on an operand**: its term `hi`, the width of the operand's word, whether the value
+is the term's exactly (`exact`), and the obligations, each a term and a width `w`, that the term
+is below `2 ^ w` at the arguments, under which the bound holds (`Kernel.IdxBnd.Ok`). -/
+structure Kernel.IdxBnd where
+  /-- The bound of term `hi`, width `width`, exactness `exact` and obligations `obl`. -/
+  mk ::
+  /-- The term the unsigned value is at most. -/
+  hi : Kernel.Extent
+  /-- The width of the operand's word. -/
+  width : Nat
+  /-- Whether the unsigned value is the term's. -/
+  exact : Bool
+  /-- The obligations: each term below 2 to the power of its width. -/
+  obl : List (Kernel.Extent × Nat)
+  deriving DecidableEq, Repr
 
-/-- **Data bytes are a word of a width they fit**, for every width `w` and list of bytes of data
-with `8 * n ≤ w`, `n` its length: `Layout.scalarOf w` gives a word of `w` bits (no `poison`, no
-`undef`, the number below `2 ^ w`). -/
-theorem Kernel.scalarOf_data {w : Nat} {bs : List MemByte} (h : ∀ b ∈ bs, ∃ x, b = .byte x)
-    (hw : 8 * bs.length ≤ w) : ∃ b, Layout.scalarOf w bs = some (.bits w b) := by
-  have hp : MemByte.poison ∉ bs := fun hm => by obtain ⟨x, hx⟩ := h _ hm; cases hx
-  have hu : MemByte.undef ∉ bs := fun hm => by obtain ⟨x, hx⟩ := h _ hm; cases hx
-  obtain ⟨n, hn, hlt⟩ := Kernel.ofLeBytes_data h
-  have hw' : n < 2 ^ w := lt_of_lt_of_le hlt (Nat.pow_le_pow_right (by decide) hw)
-  exact ⟨BitVec.ofNat w n, by simp [Layout.scalarOf, hp, hu, hn, hw']⟩
+/-- **What a bound says of a value**, at the arguments `args`: when the value is a word, it has
+the bound's width, its unsigned value is at most the term's value, and is that value when the
+bound is exact. Of a value that is not a word (`poison`, a vector) it says nothing. -/
+def Kernel.IdxBnd.Holds (B : Kernel.IdxBnd) (args : List Val) (u : Val) : Prop :=
+  ∀ w (b : BitVec w), u = .bits w b →
+    w = B.width ∧ b.toNat ≤ B.hi.eval args ∧ (B.exact = true → b.toNat = B.hi.eval args)
 
-/-- **Data bytes decode to a defined element**, for every layout, element type `t` of
-`Kernel.dataElt` and list of bytes of data at most `t`'s width (`Layout.stored`): `Layout.decode`
-gives a defined value (`Val.defined`). -/
-theorem Kernel.dataElt_decode (l : Layout) {t : Ty} (ht : Kernel.dataElt t = true)
-    {bs : List MemByte} (h : ∀ b ∈ bs, ∃ x, b = .byte x) (hn : bs.length ≤ l.stored t) :
-    ∃ v, l.decode t bs = some v ∧ v.defined = true := by
-  cases t with
-  | int w =>
-    simp only [Kernel.dataElt, beq_iff_eq] at ht
-    simp only [Layout.stored, Layout.storeSize, Layout.scalarBits] at hn
-    obtain ⟨b, hb⟩ := Kernel.scalarOf_data (w := w) h (by omega)
-    exact ⟨_, hb, rfl⟩
-  | fp f =>
-    have := f.bitWidth_mod
-    simp only [Layout.stored, Layout.storeSize, Layout.scalarBits] at hn
-    obtain ⟨b, hb⟩ := Kernel.scalarOf_data (w := f.fmt.bitWidth) h (by omega)
-    exact ⟨_, hb, rfl⟩
-  | _ => simp [Kernel.dataElt] at ht
+/-- **A bound's obligations hold** at the arguments `args`: each term is below 2 to the power of
+its width there. -/
+def Kernel.IdxBnd.Ok (B : Kernel.IdxBnd) (args : List Val) : Prop :=
+  ∀ o ∈ B.obl, o.1.eval args < 2 ^ o.2
 
-/-- **Elements that each decode to a defined value decode together to defined values**, for every
-decoder `dec`, element width `k` and bytes `bs` on whose every slice of `k` bytes (`Layout.slice`)
-`dec` gives a defined value: `Layout.decodeAll` gives `n` values, all defined, at every stride
-and offset. -/
-theorem Kernel.decodeAll_defined {dec : List MemByte → Option Val} {k : Nat} {bs : List MemByte}
-    (hd : ∀ o, ∃ v, dec (Layout.slice bs o k) = some v ∧ v.defined = true) :
-    ∀ n stride o, ∃ vs, Layout.decodeAll dec k n stride o bs = some vs ∧
-      Val.allDefined vs = true
-  | 0, _, _ => ⟨[], rfl, rfl⟩
-  | n + 1, stride, o => by
-    obtain ⟨x, hx, hxd⟩ := hd o
-    obtain ⟨vs, hvs, hvd⟩ := Kernel.decodeAll_defined hd n stride (o + stride)
-    refine ⟨x :: vs, by simp [Layout.decodeAll, hx, hvs], ?_⟩
-    simp [Val.allDefined, hxd, hvd]
+/-- **The obligation that a term is below `2 ^ w`**: decided when the term is closed (no
+obligation when it holds, `none` when it does not: a `mul` or `add` of literals that wraps is
+refused), else the obligation itself. -/
+def Kernel.oblig (t : Kernel.Extent) (w : Nat) : Option (List (Kernel.Extent × Nat)) :=
+  if t.closed then (if t.eval [] < 2 ^ w then some [] else none) else some [(t, w)]
 
-/-- **Data bytes decode to a defined value of a data type**, for every layout, type `t` of
-`Kernel.dataTy` and list of bytes of data at most `t`'s width (`Layout.stored`, what `Mem.load`
-reads): `Layout.decode` gives a defined value (`Val.defined`), an element by
-`Kernel.dataElt_decode` and a vector's elements, each from a slice of the bytes, by
-`Kernel.decodeAll_defined`. So a load of such a type from a buffer's data bytes is no undefined
-behavior under `!noundef` and no `poison`. -/
-theorem Kernel.dataTy_decode (l : Layout) {t : Ty} (ht : Kernel.dataTy t = true)
-    {bs : List MemByte} (h : ∀ b ∈ bs, ∃ x, b = .byte x) (hn : bs.length ≤ l.stored t) :
-    ∃ v, l.decode t bs = some v ∧ v.defined = true := by
-  cases t with
-  | vec n e =>
-    simp only [Kernel.dataTy] at ht
-    have hs : e.scalar = true ∧ l.scalarBits e % 8 = 0 := by
-      cases e with
-      | int w => simpa [Kernel.dataElt, Ty.scalar, Layout.scalarBits] using ht
-      | fp f => exact ⟨rfl, f.bitWidth_mod⟩
-      | _ => simp [Kernel.dataElt] at ht
-    have hd : ∀ o, ∃ v, l.decode e (Layout.slice bs o (l.stored e)) = some v ∧
-        v.defined = true := fun o =>
-      Kernel.dataElt_decode l ht (fun b hb => h b (List.mem_of_mem_drop
-        (List.mem_of_mem_take hb))) (List.length_take_le _ _)
-    obtain ⟨vs, hvs, hvd⟩ := Kernel.decodeAll_defined hd n (l.scalarBits e / 8) 0
-    refine ⟨.vec vs, ?_, by simpa [Val.defined] using hvd⟩
-    simp only [Layout.decode, hs, and_self, ↓reduceIte, hvs, Option.map_some]
-  | int w => exact Kernel.dataElt_decode (t := .int w) l ht h hn
-  | fp f => exact Kernel.dataElt_decode (t := .fp f) l ht h hn
-  | _ => simp [Kernel.dataTy, Kernel.dataElt] at ht
+/-- **A bound with its term less 1 and its obligations**: the bound `x < b` gives on `x`, from
+`b`'s bound `B`, at `B`'s width (`x` and `b` are words of one width, `icmpV`), never exact. -/
+def Kernel.IdxBnd.pred (B : Kernel.IdxBnd) (os : List (Kernel.Extent × Nat)) : Kernel.IdxBnd :=
+  ⟨(Kernel.Extent.sub B.hi (.const 1)).norm, B.width, false, os ++ B.obl⟩
 
-/-- **A data extent's bytes are data**, for every block whose bytes below `size` are data (the
-block of `Mem.DataBytes`) and every `n` bytes from offset `o` with `o + n ≤ size`: each byte that
-`Block.read` gives is a byte of data. -/
-theorem Kernel.read_data {blk : Sem.Block} {size o n : Nat}
-    (h : ∀ i < size, (match blk.bytes i with
-      | MemByte.byte _ => true
-      | _ => false) = true)
-    (hn : o + n ≤ size) : ∀ b ∈ blk.read o n, ∃ x, b = MemByte.byte x := by
-  intro b hb
-  simp only [Sem.Block.read, List.mem_map, List.mem_range] at hb
-  obtain ⟨i, hi, rfl⟩ := hb
-  have := h (o + i) (by omega)
-  revert this
-  generalize blk.bytes (o + i) = x
-  cases x <;> simp
+/-- **The bound of a sum or product of width `w`**, from the operands' bounds `A` and `B` and
+the term `t` of their bounds: `t`, with the obligation that `t` is below `2 ^ w` (no wrap), exact
+when both are. -/
+def Kernel.IdxBnd.arith (w : Nat) (A B : Kernel.IdxBnd) (t : Kernel.Extent) :
+    Option Kernel.IdxBnd :=
+  (Kernel.oblig t.norm w).map fun os => ⟨t.norm, w, A.exact && B.exact, A.obl ++ B.obl ++ os⟩
 
-/-- **A load of a data type inside a buffer's data extent is a defined value**, for every
-layout, type `t` of `Kernel.dataTy`, memory `m`, block `c` whose first `size` bytes are data
-(`Mem.DataBytes`) and offset `o` with `o + l.stored t ≤ size`: the `l.stored t` bytes from `o`
-(what `Mem.load` reads, `Block.read`) decode to a defined value (`Kernel.read_data`,
-`Kernel.dataTy_decode`). -/
-theorem Kernel.dataTy_load (l : Layout) {t : Ty} (ht : Kernel.dataTy t = true) {m : Mem}
-    {c size o : Nat} (hd : m.DataBytes c size) (hn : o + l.stored t ≤ size) :
-    ∃ blk v, m.blocks c = some blk ∧ l.decode t (blk.read o (l.stored t)) = some v ∧
-      v.defined = true := by
-  obtain ⟨blk, hb, hdat⟩ := hd
-  obtain ⟨v, hv, hvd⟩ := Kernel.dataTy_decode l ht (Kernel.read_data hdat hn)
-    (by simp [Sem.Block.read])
-  exact ⟨blk, v, hb, hv, hvd⟩
+/-- **The bound of a cast to `w` bits** keeping the value, from the operand's bound `A` and the
+obligations `os` of the cast: `A`'s term, exact when `A` is, with the obligation that the term is
+below `2 ^ w` (the value fits the width) then. -/
+def Kernel.IdxBnd.cast (w : Nat) (A : Kernel.IdxBnd) (os : List (Kernel.Extent × Nat)) :
+    Option Kernel.IdxBnd :=
+  if A.exact then (Kernel.oblig A.hi w).map fun os' => ⟨A.hi, w, true, A.obl ++ os ++ os'⟩
+  else some ⟨A.hi, w, false, A.obl ++ os⟩
+
+/-- **The range of a call's value**, for a kernel `fn` of program `P` and the call node of the
+statement at `(lbl, pc)`: when that statement calls `@g` with no argument and `P` declares `g`
+returning `i<w>` with a return attribute `range(i<w> lo, hi)`, `0 ≤ lo < hi ≤ 2 ^ w`, the bound
+`hi - 1` at width `w` (`withAttrs` makes the value poison outside the range). -/
+def Kernel.callBnd (P : Program) (fn : Func) (lbl pc : Nat) : Option Kernel.IdxBnd :=
+  match fn.stmtAt lbl pc with
+  | some ⟨_, .call _ _ (.fn g) [], _⟩ =>
+    match P.module.funcs.find? (·.name == g) with
+    | some fn' => match fn'.ret with
+      | .int w =>
+        match fn'.retAttrs.findSome? fun
+          | .range (.int w') lo hi => if w' = w then some (lo, hi) else none
+          | _ => none with
+        | some (lo, hi) =>
+          if 0 ≤ lo ∧ lo < hi ∧ hi ≤ 2 ^ w then some ⟨.const (hi.toNat - 1), w, false, []⟩
+          else none
+        | none => none
+      | _ => none
+    | none => none
+  | _ => none
+
+/-- **The remainder rule at `sub x, m`** of the block heading `ctx`, for every fuel and bound
+`rec` of the operands: when `m` is `mul (zext (select (icmp eq t, 0), 0, udiv (trunc x'), d)), e`
+(`Kernel.nodeOf` at each operand), `x'` of `x`'s key (`Kernel.keyOf`), `e` and `t` exactly one
+term `E`, and `d` exactly `E` or `Kernel.Extent.ite0 E 1 E` (`d`'s value is `E`'s when `E` is not
+0): `ite0 E X (E - 1)` at `x`'s bound's width, for `x`'s bound `X` (`x - (x / E) * E` is
+`x % E`, and `x` when `E` is 0), with the obligation that `X` is below `2 ^ v` for the `udiv`'s
+width `v`; `none` otherwise. -/
+def Kernel.remBnd (fuel : Nat) (rec : List Summary → SVal → Option Kernel.IdxBnd)
+    (ctx : List Summary) (x m : SVal) : Option Kernel.IdxBnd := do
+  let (cb, .bin .mul _ _ q e) ← Kernel.nodeOf fuel ctx m | none
+  let (cq, .cast .zext _ q₁) ← Kernel.nodeOf fuel cb q | none
+  let (cs, .select _ c (.int _ 0) q₂) ← Kernel.nodeOf fuel cq q₁ | none
+  let (cc, .icmp .eq _ t (.int _ 0)) ← Kernel.nodeOf fuel cs c | none
+  let (cu, .bin .udiv _ v y d) ← Kernel.nodeOf fuel cs q₂ | none
+  let (cy, .cast .trunc _ x') ← Kernel.nodeOf fuel cu y | none
+  let k ← Kernel.keyOf fuel ctx x
+  guard (Kernel.keyOf fuel cy x' = some k)
+  let X ← rec ctx x
+  let E ← rec cb e
+  let T ← rec cc t
+  let D ← rec cu d
+  let os ← Kernel.oblig X.hi v
+  if E.exact ∧ T.exact ∧ D.exact ∧ T.hi = E.hi ∧
+      (D.hi = E.hi ∨ D.hi = (Kernel.Extent.ite0 E.hi (.const 1) E.hi).norm) then
+    some ⟨(Kernel.Extent.ite0 E.hi X.hi (.sub E.hi (.const 1))).norm, X.width, false,
+      X.obl ++ E.obl ++ T.obl ++ D.obl ++ os⟩
+  else none
+
+/-- **The rules at a node** of the block heading `ctx`, for every program `P`, kernel `fn`, fuel
+and bound `rec` of the operands (of the blocks of the path): `add`, `mul`, `udiv`, `urem`,
+`sub` (the remainder rule, `Kernel.remBnd`), `trunc`, `zext`, `sext`, `select` on
+`icmp eq x, 0` and a call with a `range`, as the module's docstring says; `none` for every other
+node. -/
+def Kernel.idxNode (P : Program) (fn : Func) (fuel : Nat)
+    (rec : List Summary → SVal → Option Kernel.IdxBnd) (ctx : List Summary) :
+    SNode → Option Kernel.IdxBnd
+  | .bin .add _ w a b => do
+    let A ← rec ctx a
+    let B ← rec ctx b
+    Kernel.IdxBnd.arith w A B (.add A.hi B.hi)
+  | .bin .mul _ w a b => do
+    let A ← rec ctx a
+    let B ← rec ctx b
+    Kernel.IdxBnd.arith w A B (.mul A.hi B.hi)
+  | .bin .udiv _ w a b => do
+    let A ← rec ctx a
+    let B ← rec ctx b
+    if B.exact ∧ B.hi.pos then
+      some ⟨(Kernel.Extent.div A.hi B.hi).norm, w, A.exact, A.obl ++ B.obl⟩
+    else none
+  | .bin .urem _ w _ b => do
+    let B ← rec ctx b
+    if B.exact ∧ B.hi.pos then some ⟨(Kernel.Extent.sub B.hi (.const 1)).norm, w, false, B.obl⟩
+    else none
+  | .bin .sub _ _ a b => Kernel.remBnd fuel rec ctx a b
+  | .cast .trunc w a | .cast .zext w a => do
+    Kernel.IdxBnd.cast w (← rec ctx a) []
+  | .cast .sext w a => do
+    let A ← rec ctx a
+    let os ← Kernel.oblig A.hi (A.width - 1)
+    Kernel.IdxBnd.cast w A os
+  | .select _ c a b => do
+    let (ctx₁, .icmp .eq _ x (.int _ 0)) ← Kernel.nodeOf fuel ctx c | none
+    let X ← rec ctx₁ x
+    let A ← rec ctx a
+    let B ← rec ctx b
+    if X.exact ∧ A.width = B.width then
+      some ⟨(Kernel.Extent.ite0 X.hi A.hi B.hi).norm, A.width, A.exact && B.exact,
+        X.obl ++ A.obl ++ B.obl⟩
+    else none
+  | .call lbl pc => Kernel.callBnd P fn lbl pc
+  | _ => none
+
+/-- **The rules at an operand** of the block heading `ctx`: a literal, a register of the path's
+start naming an integer parameter, and a node's rules (`Kernel.idxNode`, at the node
+`Kernel.nodeOf` reads); `none` otherwise. -/
+def Kernel.idxStep (P : Program) (fn : Func) (fuel : Nat)
+    (rec : List Summary → SVal → Option Kernel.IdxBnd) (ctx : List Summary) (v : SVal) :
+    Option Kernel.IdxBnd :=
+  match Kernel.resolve fuel ctx v with
+  | some (.inl r) => (Kernel.paramOf fn r).bind fun q => match fn.params[q]? with
+    | some ⟨.int w, _, _⟩ => some ⟨.word q, w, true, []⟩
+    | _ => none
+  | some (.inr (_, .int w i)) => some ⟨.const (BitVec.ofInt w i).toNat, w, true, []⟩
+  | _ => (Kernel.nodeOf fuel ctx v).bind fun n => Kernel.idxNode P fn fuel rec n.1 n.2
+
+/-- **The guard rule at an operand** of the block heading `ctx`, for the guards `gs` and the
+operand's own bound `own` (`Kernel.idxStep`'s): the first guard whose condition is
+`icmp p x b` with `x` of the operand's key (`Kernel.keyOf`) and `p` taken at a value that
+`Kernel.idxLt` reads as `x < b`: `b`'s bound less 1 (`Kernel.IdxBnd.pred`), for a signed
+comparison with the obligation that `own`'s term is below the sign bit (and `own`'s). -/
+def Kernel.idxGuard (fuel : Nat) (gs : List (List Summary × SVal × Bool))
+    (rec : List Summary → SVal → Option Kernel.IdxBnd) (ctx : List Summary) (v : SVal)
+    (own : Option Kernel.IdxBnd) : Option Kernel.IdxBnd := do
+  let k ← Kernel.keyOf fuel ctx v
+  gs.findSome? fun g => match Kernel.nodeOf fuel g.1 g.2.1 with
+    | some (ctx₁, .icmp p _ x b) =>
+      if Kernel.keyOf fuel ctx₁ x = some k then
+        match Kernel.idxLt p g.2.2 with
+        | some false => (rec ctx₁ b).map (·.pred [])
+        | some true => do
+          let O ← own
+          let B ← rec ctx₁ b
+          let os ← Kernel.oblig O.hi (B.width - 1)
+          some (B.pred (O.obl ++ os))
+        | none => none
+      else none
+    | _ => none
+
+/-- **An upper bound on an operand along a path**, for every program `P`, kernel `fn`, fuel,
+guards `gs` and depth: the guard rule's (`Kernel.idxGuard`) or else the operand's own
+(`Kernel.idxStep`), each operand below read at one depth less; `none` at depth 0. The bound's
+theorem is `Kernel.idxUb_holds` (MojoProof/Kernels/FootIdxEval.lean). -/
+def Kernel.idxUb (P : Program) (fn : Func) (fuel : Nat) (gs : List (List Summary × SVal × Bool)) :
+    Nat → List Summary → SVal → Option Kernel.IdxBnd
+  | 0, _, _ => none
+  | d + 1, ctx, v =>
+    let own := Kernel.idxStep P fn fuel (Kernel.idxUb P fn fuel gs d) ctx v
+    (Kernel.idxGuard fuel gs (Kernel.idxUb P fn fuel gs d) ctx v own).or own
+
+/-- **Whether an integer operation on words of width `w` with divisor or shift amount `b` gives
+a word**: a division or remainder (`udiv`, `urem`, `sdiv`, `srem`) only by an integer constant
+whose `w`-bit word is not 0 (`intBits` faults on a zero divisor), and for the signed ones also not
+all ones (`intBits` faults on the smallest word divided by -1); a shift (`shl`, `lshr`, `ashr`)
+only by an integer constant whose `w`-bit word is below `w` (`intBits` gives `poison` for a shift
+by `w` or more, flags or none); every other operation (`add`, `sub`, `mul`, `and`, `or`, `xor`)
+on any operand. -/
+def Kernel.binOk (op : BinOp) (w : Nat) (b : SVal) : Bool :=
+  match op, b with
+  | .udiv, .int _ c | .urem, .int _ c => decide (BitVec.ofInt w c ≠ 0)
+  | .sdiv, .int _ c | .srem, .int _ c =>
+    decide (BitVec.ofInt w c ≠ 0) && decide (BitVec.ofInt w c ≠ BitVec.allOnes w)
+  | .shl, .int _ c | .lshr, .int _ c | .ashr, .int _ c => decide ((BitVec.ofInt w c).toNat < w)
+  | .udiv, _ | .urem, _ | .sdiv, _ | .srem, _ | .shl, _ | .lshr, _ | .ashr, _ => false
+  | _, _ => true
+
+/-- **The width of a defined word**, for the parameters `sc` of the footprint's scalars, at
+depth `d`, of an operand `v` of the block heading `ctx`: `some w` when `v` is an integer constant
+of width `w`, or (at a positive depth) the one-dimensional global index (`Kernel.isGidx`, width
+64; computed in 32 bits, `Kernel.isGidx32`, with or without flags, width 32), the call of a special
+register `tid.x`, `ntid.x` or `ctaid.x` (`Kernel.isSreg`, width 32), a
+register no block of the path sets that is an integer parameter of width `w` in `sc` (a footprint
+scalar, a word of its width by `Kernel.Foot.Pre`'s field `scalars`), a `trunc`, `zext` or `sext`
+to `w` bits of a defined word at the depth below, an integer operation with no flag at width
+`w` on two defined words of width `w` at the depth below that `Kernel.binOk` accepts, (width
+1) an `icmp` at width `w'` of two defined words of width `w'` at the depth below, or a `select`
+whose condition is a defined word of width 1 and whose two arms are defined words of width `w` at
+the depth below (`selectV` picks an arm by the condition's bit 0); `none`
+otherwise: an operand that may be `poison` or `undef` (a parameter that is no scalar, a loaded
+value, an operation with flags, a shift by a register) has none. -/
+def Kernel.wordW (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) :
+    Nat → List Summary → SVal → Option Nat
+  | 0, _, v => match v with
+    | .int w _ => some w
+    | _ => none
+  | d + 1, ctx, v => match v with
+    | .int w _ => some w
+    | _ =>
+      if Kernel.isGidx P fn fuel ctx v then some 64
+      else if Kernel.isGidx32 P fn fuel ctx v then some 32
+      else if Kernel.isSreg P fn fuel ctx v .tid || Kernel.isSreg P fn fuel ctx v .ntid ||
+        Kernel.isSreg P fn fuel ctx v .ctaid then some 32
+      else match Kernel.resolve fuel ctx v with
+        | some (.inl r) => match Kernel.paramOf fn r with
+          | some q => if sc.contains q then
+              (match fn.params[q]? with
+                | some ⟨.int w, _, _⟩ => some w
+                | _ => none)
+            else none
+          | none => none
+        | _ => match Kernel.nodeOf fuel ctx v with
+          | some (ctx₁, .cast op w a) =>
+            if op = .trunc ∨ op = .zext ∨ op = .sext then
+              (Kernel.wordW P fn fuel sc d ctx₁ a).map fun _ => w
+            else none
+          | some (ctx₁, .bin op fl w a b) =>
+            if fl.nuw = false ∧ fl.nsw = false ∧ fl.exact = false ∧ fl.disjoint = false ∧
+                Kernel.wordW P fn fuel sc d ctx₁ a = some w ∧
+                Kernel.wordW P fn fuel sc d ctx₁ b = some w ∧ Kernel.binOk op w b = true then
+              some w
+            else none
+          | some (ctx₁, .icmp _ w a b) =>
+            if Kernel.wordW P fn fuel sc d ctx₁ a = some w ∧
+                Kernel.wordW P fn fuel sc d ctx₁ b = some w then
+              some 1
+            else none
+          | some (ctx₁, .select _ c a b) =>
+            match Kernel.wordW P fn fuel sc d ctx₁ a with
+            | some w =>
+              if Kernel.wordW P fn fuel sc d ctx₁ c = some 1 ∧
+                  Kernel.wordW P fn fuel sc d ctx₁ b = some w then
+                some w
+              else none
+            | none => none
+          | _ => none
+
+/-- **The count of a read at a bounded index**, from the index's bound `B` (`Kernel.idxUb`): `B`'s
+term plus 1 when each of `B`'s obligations holds (its term divided by 2 to the power of its width
+is 0), else `2 ^ 64`, an extent `Kernel.Foot.Pre`'s field `nowrap` refuses at every positive size
+(`Kernel.idxCnt_eval`): the caller's side of a footprint asks the obligations through the extent. -/
+def Kernel.idxCnt (B : Kernel.IdxBnd) : Kernel.Extent :=
+  B.obl.foldr (fun o e => .ite0 (.div o.1 (.const (2 ^ o.2))) e (.const (2 ^ 64)))
+    (.add B.hi (.const 1))
+
+/-- **Whether an extent is a count times a literal size**, the count a word parameter's or a
+literal: the extents `Kernel.accOf` gives at a guard, the only ones `Kernel.footOf` lets a written
+buffer have (`Kernel.footOf_writes`); `Kernel.idxCnt`'s count is neither. -/
+def Kernel.guardExt : Kernel.Extent → Bool
+  | .mul (.word _) (.const _) | .mul (.const _) (.const _) => true
+  | _ => false
+
+/-- **The count and scalar of an index a guard bounds**, at the access's space `sp` and element
+size `size`, of an index `idx` of the block heading `ctx`: the first guard of `gs` that
+`Kernel.guardBound` reads at the index's key (`Kernel.indexKey`), when the count times the size
+passes `Kernel.Extent.fits` in the space (a word parameter's count always does; a literal's only
+when its extent in bytes is below the sign bit of the space's pointers), the check `Kernel.footOf`
+asks of every buffer's extent. -/
+def Kernel.guardCnt (P : Program) (fn : Func) (fuel : Nat) (gs : List (List Summary × SVal × Bool))
+    (sp size : Nat) (ctx : List Summary) (idx : SVal) :
+    Option (Kernel.Extent × Option Kernel.FootScalar) := do
+  let (k, tw) ← Kernel.indexKey P fn fuel ctx idx
+  let (cnt, s) ← gs.findSome? (Kernel.guardBound fn fuel tw k)
+  guard ((Kernel.Extent.mul cnt (.const size)).fits P.layout sp = true)
+  some (cnt, s)
+
+/-- **The xor index's reading**: an operand `v` in context `ctx` that `Kernel.nodeOf` gives as the
+node `xor i64 a b` with `a` the global index (`Kernel.isGidx`) and `b` a word parameter
+(`Kernel.countParam` at 64 bits) of width at most 64 gives that parameter and its width; anything
+else `none`. -/
+def Kernel.xorIdx (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) (v : SVal) :
+    Option (Nat × Nat) :=
+  match Kernel.nodeOf fuel ctx v with
+  | some (c₁, .bin .xor _ 64 a b) =>
+    if Kernel.isGidx P fn fuel c₁ a then
+      (Kernel.countParam fn fuel 64 c₁ b).filter fun qw => decide (qw.2 ≤ 64)
+    else none
+  | _ => none
+
+/-- **A guard's conjuncts**: a guard `g` (context, condition, value taken) taken true whose
+condition `Kernel.nodeOf` gives as `select c, a, false` (the `i1` literal 0 as its false arm)
+splits into `a` taken true and, when `Kernel.nodeOf` gives `c` as an `icmp`, `c` taken true, each
+in the context of the `select`; any other guard gives none. -/
+def Kernel.andParts (fuel : Nat) (g : List Summary × SVal × Bool) :
+    List (List Summary × SVal × Bool) :=
+  if g.2.2 then
+    match Kernel.nodeOf fuel g.1 g.2.1 with
+    | some (ctx₁, .select _ c a (.int 1 0)) =>
+      (match Kernel.nodeOf fuel ctx₁ c with
+        | some (_, .icmp ..) => [(ctx₁, c, true)]
+        | _ => []) ++ [(ctx₁, a, true)]
+    | _ => []
+  else []
+
+/-- **How a comparison taken at a value says its first operand is above its second**: `some
+false` (unsigned) for `icmp ugt` taken as true and `icmp ule` as false, `some true` (signed) for
+`icmp sgt` as true and `icmp sle` as false, `none` otherwise; `Kernel.idxLt` with the operands
+the other way round. -/
+def Kernel.idxGt : ICmp → Bool → Option Bool
+  | .ugt, true | .ule, false => some false
+  | .sgt, true | .sle, false => some true
+  | _, _ => none
+
+/-- **The partner-above guard's reading**: for a guard `g` (context, condition, value taken) whose
+condition `Kernel.nodeOf` gives as a 64-bit `icmp p x y`, the word parameter `q` and its width `w`
+when `p` and the value say `x` is below `y` (`Kernel.idxLt`, signed or unsigned), `x` is the global
+index (`Kernel.isGidx`) and `Kernel.xorIdx` reads `y` as the global index xor `q`, or when they say
+`x` is above `y` (`Kernel.idxGt`), `Kernel.xorIdx` reads `x` so and `y` is the global index: the
+guard `i < i ^ q` of a step that pairs a cell with its partner; `none` otherwise. -/
+def Kernel.xorAbove (P : Program) (fn : Func) (fuel : Nat) (g : List Summary × SVal × Bool) :
+    Option (Nat × Nat) :=
+  match Kernel.nodeOf fuel g.1 g.2.1 with
+  | some (ctx₁, .icmp p 64 x y) =>
+    if ((Kernel.idxLt p g.2.2).isSome && Kernel.isGidx P fn fuel ctx₁ x) = true then
+      Kernel.xorIdx P fn fuel ctx₁ y
+    else if ((Kernel.idxGt p g.2.2).isSome && Kernel.isGidx P fn fuel ctx₁ y) = true then
+      Kernel.xorIdx P fn fuel ctx₁ x
+    else none
+  | _ => none
+
+/-- **A path's guards and their conjuncts**: each guard of `gs` (context, condition, value taken)
+followed by the parts `Kernel.andParts` splits it into, in order. -/
+def Kernel.guardParts (fuel : Nat) (gs : List (List Summary × SVal × Bool)) :
+    List (List Summary × SVal × Bool) :=
+  gs.flatMap fun g => g :: Kernel.andParts fuel g
+
+/-- **The partner, count and scalar of an index at a partner**, at the access's space `sp` and
+element size `size`, of an index `idx` of the block heading `ctx` under the guards `gs` the path
+takes before it: when `Kernel.xorIdx` reads `idx` as the global index xor the word parameter `q`
+of width `w`, a guard of `gs` or a conjunct of one (`Kernel.guardParts`) is `i < i ^ q`
+(`Kernel.xorAbove`), and the first of them that `Kernel.guardBound` reads at `idx`'s key
+(`Kernel.keyOf`, no truncation) bounds it by a count whose extent, the count times the size,
+passes `Kernel.Extent.fits` in the space: `q`, the count and its scalar; `none` otherwise. The
+reading of an access at a thread's partner cell, a buffer's partner `q` and its extent the count
+times the size, that `Kernel.accOf` does not take yet. -/
+def Kernel.xorCnt (P : Program) (fn : Func) (fuel : Nat) (gs : List (List Summary × SVal × Bool))
+    (sp size : Nat) (ctx : List Summary) (idx : SVal) :
+    Option (Nat × Kernel.Extent × Option Kernel.FootScalar) := do
+  let (q, w) ← Kernel.xorIdx P fn fuel ctx idx
+  let k ← Kernel.keyOf fuel ctx idx
+  guard (((Kernel.guardParts fuel gs).any fun g => Kernel.xorAbove P fn fuel g == some (q, w)) =
+    true)
+  let (cnt, s) ← (Kernel.guardParts fuel gs).findSome? (Kernel.guardBound fn fuel none k)
+  guard ((Kernel.Extent.mul cnt (.const size)).fits P.layout sp = true)
+  some (q, cnt, s)
 
 /-- **An access's buffer, extent and scalar**, for the `load` (`st = false`) or `store` (`st =
 true`) at position `pc` of block `lbl` of `fn`, of type `t` at alignment `al`, through the operand
@@ -1273,11 +1185,17 @@ value times the size and the scalar `q` of width `w` below `Kernel.countBound w 
 `c` (`x < c` signed or unsigned at every width `w` of the literal, `Kernel.guardConst`) with `0 ≤ c`
 and `c < Kernel.countBound w tw`, the buffer with extent `c` times the size, which must be below the
 sign bit of the space's pointers (`2 ^ 63`, the bound `Kernel.Foot.Pre`'s field `nowrap` asks of
-every extent: a literal extent at or above it is refused, at every element size), and no scalar; for
+every extent, `Kernel.Extent.fits`: at or above it the guard bounds no index), and no scalar; for
 `tw` the width of the index's truncation (`none` when it has none), at alignment `a` in space `sp`,
 loaded with `!invariant.load` when `inv`: below that bound the guard's count compared signed or
 unsigned is its unsigned value, and the truncation and its sign extension give each index below the
-count back (`Kernel.intCast_sext_trunc`, `Kernel.countBound_lt`); `none` otherwise. -/
+count back (`Kernel.intCast_sext_trunc`, `Kernel.countBound_lt`). A load whose index no guard
+bounds so (`Kernel.guardCnt` gives `none`) is read at a bounded index: when the index is a defined
+word of 64 bits read with no parameter (`Kernel.wordW` at no scalar) that `Kernel.idxUb` bounds by
+`B` along `gs`, the buffer is read with extent `Kernel.idxCnt B` times the size (`B`'s term plus
+1, under `B`'s obligations) and no scalar; a buffer read at two such indices takes their extent
+only when the two are equal (`Kernel.addBuf`). `none` otherwise. The buffer has no partner
+(`Kernel.FootBuf`'s field `xor` is `none`). -/
 def Kernel.accOf (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary)
     (gs : List (List Summary × SVal × Bool)) (st inv : Bool) (t : Ty) (sp : Nat) (al : Option Nat)
     (p : SVal) : Option (Kernel.FootBuf × Option Kernel.FootScalar) := do
@@ -1293,84 +1211,13 @@ def Kernel.accOf (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary)
   guard (P.layout.size src = size)
   guard (size % a = 0)
   let i ← Kernel.bufParam P.layout fn fuel ctx₁ base
-  let (k, tw) ← Kernel.indexKey P fn fuel ctx₁ idx
-  let (cnt, s) ← gs.findSome? (Kernel.guardBound fn fuel tw k)
-  guard ((match cnt with
-    | .const c => decide (c * size < 2 ^ ((P.layout.ptr sp).1 - 1))
-    | _ => true) = true)
-  some (⟨i, .mul cnt (.const size), a, !st, st, sp, inv⟩, s)
-
-/-- **A load a copy check accepts reads the whole copy at its type**, for every layout, parameter
-`q`, type `t`, space, alignment and metadata that `Kernel.copyLoad` accepts: `q`'s `byval` type
-is `t`, the space is 0, the load has no `!noundef`, and its alignment divides `t`'s. The bytes it
-reads are the start's encoding of the argument at `t` (`launchArgs`, `Layout.encode`); that they
-decode back is the round trip of `Layout.encode` and `Layout.decode`, `Kernel.copyLoad_round` at
-every codec of `t`, which `Kernel.Foot.Pre`'s field `byval` asks of the argument. -/
-theorem Kernel.copyLoad_whole {l : Layout} {q : Param} {t : Ty} {sp : Nat} {al : Option Nat}
-    {md : List (String × Nat)} (h : Kernel.copyLoad l q t sp al md = true) :
-    q.byval? = some t ∧ sp = 0 ∧ md.any (·.1 == "noundef") = false ∧
-      ∃ a, al = some a ∧ l.align t % a = 0 := by
-  unfold Kernel.copyLoad at h
-  revert h
-  cases q.byval? with
-  | none => simp
-  | some T =>
-    cases al with
-    | none => simp
-    | some a =>
-      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.not_eq_true']
-      rintro ⟨⟨⟨h1, h2⟩, -⟩, ⟨rfl, h3⟩, -⟩
-      exact ⟨rfl, h1, h2, a, rfl, h3⟩
-
-/-- **A load a copy check accepts is of a struct**, for every layout, parameter `q`, type `t`,
-space, alignment and metadata that `Kernel.copyLoad` accepts: `t` is a struct type. -/
-theorem Kernel.copyLoad_struct {l : Layout} {q : Param} {t : Ty} {sp : Nat} {al : Option Nat}
-    {md : List (String × Nat)} (h : Kernel.copyLoad l q t sp al md = true) :
-    ∃ fs, t = .struct fs := by
-  unfold Kernel.copyLoad at h
-  revert h
-  cases q.byval? with
-  | none => simp
-  | some T =>
-    cases al with
-    | none => simp
-    | some a =>
-      simp only [Bool.and_eq_true, decide_eq_true_eq]
-      rintro ⟨-, ⟨rfl, -⟩, hT⟩
-      cases t <;> simp_all
-
--- `Kernel.copyLoad` before compared `t`'s store size with `T`'s allocation size; every load it
--- accepts now it accepted then: no type's store size is above its allocation size.
-example (l : Layout) (q : Param) (t : Ty) (sp : Nat) (al : Option Nat)
-    (md : List (String × Nat)) (h : Kernel.copyLoad l q t sp al md = true) :
-    (sp == 0 && !md.any (·.1 == "noundef") && q.buffer && match q.byval?, al with
-      | some T, some a => decide (l.storeSize t ≤ l.size T) && l.align T % a == 0
-      | _, _ => false) = true := by
-  obtain ⟨hb, hsp, hmd, a, hal, ha⟩ := Kernel.copyLoad_whole h
-  have hq : q.buffer = true := by
-    unfold Kernel.copyLoad at h
-    simp only [Bool.and_eq_true] at h
-    exact h.1.2
-  have hs : l.storeSize t ≤ l.size t := by
-    have := l.stored_le_size t
-    cases t <;> first | exact this | simp [Layout.storeSize, Layout.scalarBits]
-  subst hsp hal
-  simp only [hb, hmd, hq, ha, decide_eq_true hs, beq_self_eq_true, Bool.not_false, Bool.and_self]
-
-/-- **A load a copy check accepts decodes the start's encoding back**, for every layout,
-parameter `q`, type `t`, space, alignment and metadata that `Kernel.copyLoad` accepts, every
-codec `enc` of `t` (`Layout.Codec`) and every `a`: `q`'s `byval` type is `t`, and `enc a`
-encodes at `t` (`Layout.encode`, the start's copy) to `l.stored t` bytes, the bytes the load
-reads, that decode at `t` back to `enc a` (`Layout.decode`, the load). `Layout.Codec.ptrArg` is
-such a codec at every structure of a pointer and a zero-size, defined tail (Mojo's
-`LayoutTensor` with a static layout). That a run's load reads those bytes (the copy's block
-unchanged from the start to the load) is not proved here. -/
-theorem Kernel.copyLoad_round {l : Layout} {q : Param} {t : Ty} {sp : Nat} {al : Option Nat}
-    {md : List (String × Nat)} (h : Kernel.copyLoad l q t sp al md = true) {α : Type}
-    {enc : α → Val} (hc : l.Codec t enc) (a : α) :
-    q.byval? = some t ∧ ∃ bs, l.encode t (enc a) = some bs ∧ bs.length = l.stored t ∧
-      l.decode t bs = some (enc a) :=
-  ⟨(Kernel.copyLoad_whole h).1, hc.round a⟩
+  match Kernel.guardCnt P fn fuel gs sp size ctx₁ idx with
+  | some (cnt, s) => some (⟨i, .mul cnt (.const size), a, !st, st, sp, inv, none⟩, s)
+  | none => do
+    guard (st = false)
+    guard (Kernel.wordW P fn fuel [] 64 ctx₁ idx = some 64)
+    let B ← Kernel.idxUb P fn fuel gs 64 ctx₁ idx
+    some (⟨i, .mul (Kernel.idxCnt B) (.const size), a, true, false, sp, inv, none⟩, none)
 
 /-- **An effect's access**, for effect `e` of the block heading `ctx` with the conditions `gs`
 taken before it: `some none` for a non-volatile `load` through a buffer parameter's copy inside
@@ -1467,75 +1314,17 @@ theorem Kernel.pathAccs_phi {P : Program} {fn : Func} {fuel : Nat} :
           obtain ⟨_, hm, -⟩ := Option.bind_eq_some_iff.1 h
           exact Kernel.pathAccs_phi hm b hb x d e hx
 
-/-- **Whether an integer operation on words of width `w` with divisor or shift amount `b` gives
-a word**: a division or remainder (`udiv`, `urem`, `sdiv`, `srem`) only by an integer constant
-whose `w`-bit word is not 0 (`intBits` faults on a zero divisor), and for the signed ones also not
-all ones (`intBits` faults on the smallest word divided by -1); a shift (`shl`, `lshr`, `ashr`)
-only by an integer constant whose `w`-bit word is below `w` (`intBits` gives `poison` for a shift
-by `w` or more, flags or none); every other operation (`add`, `sub`, `mul`, `and`, `or`, `xor`)
-on any operand. -/
-def Kernel.binOk (op : BinOp) (w : Nat) (b : SVal) : Bool :=
-  match op, b with
-  | .udiv, .int _ c | .urem, .int _ c => decide (BitVec.ofInt w c ≠ 0)
-  | .sdiv, .int _ c | .srem, .int _ c =>
-    decide (BitVec.ofInt w c ≠ 0) && decide (BitVec.ofInt w c ≠ BitVec.allOnes w)
-  | .shl, .int _ c | .lshr, .int _ c | .ashr, .int _ c => decide ((BitVec.ofInt w c).toNat < w)
-  | .udiv, _ | .urem, _ | .sdiv, _ | .srem, _ | .shl, _ | .lshr, _ | .ashr, _ => false
-  | _, _ => true
-
-/-- **The width of a defined word**, for the parameters `sc` of the footprint's scalars, at
-depth `d`, of an operand `v` of the block heading `ctx`: `some w` when `v` is an integer constant
-of width `w`, or (at a positive depth) the one-dimensional global index (`Kernel.isGidx`, width
-64; computed in 32 bits, `Kernel.isGidx32`, with or without flags, width 32), the call of a special
-register `tid.x`, `ntid.x` or `ctaid.x` (`Kernel.isSreg`, width 32), a
-register no block of the path sets that is an integer parameter of width `w` in `sc` (a footprint
-scalar, a word of its width by `Kernel.Foot.Pre`'s field `scalars`), a `trunc`, `zext` or `sext`
-to `w` bits of a defined word at the depth below, or an integer operation with no flag at width
-`w` on two defined words of width `w` at the depth below that `Kernel.binOk` accepts; `none`
-otherwise: an operand that may be `poison` or `undef` (a parameter that is no scalar, a loaded
-value, an operation with flags, a shift by a register) has none. -/
-def Kernel.wordW (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) :
-    Nat → List Summary → SVal → Option Nat
-  | 0, _, v => match v with
-    | .int w _ => some w
-    | _ => none
-  | d + 1, ctx, v => match v with
-    | .int w _ => some w
-    | _ =>
-      if Kernel.isGidx P fn fuel ctx v then some 64
-      else if Kernel.isGidx32 P fn fuel ctx v then some 32
-      else if Kernel.isSreg P fn fuel ctx v .tid || Kernel.isSreg P fn fuel ctx v .ntid ||
-        Kernel.isSreg P fn fuel ctx v .ctaid then some 32
-      else match Kernel.resolve fuel ctx v with
-        | some (.inl r) => match Kernel.paramOf fn r with
-          | some q => if sc.contains q then
-              (match fn.params[q]? with
-                | some ⟨.int w, _, _⟩ => some w
-                | _ => none)
-            else none
-          | none => none
-        | _ => match Kernel.nodeOf fuel ctx v with
-          | some (ctx₁, .cast op w a) =>
-            if op = .trunc ∨ op = .zext ∨ op = .sext then
-              (Kernel.wordW P fn fuel sc d ctx₁ a).map fun _ => w
-            else none
-          | some (ctx₁, .bin op fl w a b) =>
-            if fl.nuw = false ∧ fl.nsw = false ∧ fl.exact = false ∧ fl.disjoint = false ∧
-                Kernel.wordW P fn fuel sc d ctx₁ a = some w ∧
-                Kernel.wordW P fn fuel sc d ctx₁ b = some w ∧ Kernel.binOk op w b = true then
-              some w
-            else none
-          | _ => none
-
 /-- **Whether an operand is a defined word**, for the summaries `sc` of the footprint's scalars'
 parameters, at depth `d`, of the block heading `ctx`: an integer constant, or (at a positive
 depth) the one-dimensional global index, in 64 or in 32 bits (`Kernel.isGidxAny`), a register no
 block of the path sets
 that is a parameter of `sc` (a footprint scalar, a word of its width by `Kernel.Foot.Pre`'s
-field `scalars`), or an integer cast of a defined word at the depth below. On a valuation whose
-such parameters' registers hold words, each has a word as its value when it has one
-(`Kernel.defd_eval`): an operand that may be `poison` or `undef` (a parameter that is no scalar,
-a loaded value, an operation with flags) is not one. -/
+field `scalars`), an integer cast of a defined word at the depth below, the `xor` or `and`
+of two defined words at the depth below (on words of one width a word, never `poison`: neither
+has flags), or an `icmp` of two defined words at the depth below (on words of one width an `i1`
+word). On a valuation whose such parameters' registers hold words, each has a word as its value
+when it has one (`Kernel.defd_eval`): an operand that may be `poison` or `undef` (a parameter that
+is no scalar, a loaded value, an operation with flags, a shift) is not one. -/
 def Kernel.defd (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) :
     Nat → List Summary → SVal → Bool
   | 0, _, v => (v matches .int _ _)
@@ -1545,16 +1334,22 @@ def Kernel.defd (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) :
       | _ => false) ||
     (match Kernel.nodeOf fuel ctx v with
       | some (ctx₁, .cast _ _ a) => Kernel.defd P fn fuel sc d ctx₁ a
+      | some (ctx₁, .bin op _ _ a b) => (op matches .xor | .and) &&
+        Kernel.defd P fn fuel sc d ctx₁ a && Kernel.defd P fn fuel sc d ctx₁ b
+      | some (ctx₁, .icmp _ _ a b) =>
+        Kernel.defd P fn fuel sc d ctx₁ a && Kernel.defd P fn fuel sc d ctx₁ b
       | _ => false)
 
-/-- **Whether a branch's condition is defined**, for the parameters `sc` of the footprint's
-scalars, of the block heading `ctx`: the constant `i1` (an unconditional branch written as a
-condition), or an integer `icmp` at width `w` of two defined words of width `w`
-(`Kernel.wordW`, at depth 8; `icmpV` faults on operands of other widths than each other), whose
-value when it has one is an `i1` word (`Kernel.condDef_eval`; that it has one, under the
-footprint's premises, is `Kernel.condDef_val`): a branch on it is neither on `poison` nor on
-`undef` (undefined behavior, LangRef's `br`) nor on a value that is not an `i1`. -/
-def Kernel.condDef (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ctx : List Summary)
+/-- **Whether an `i1` operand is a defined comparison or constant**, for the parameters `sc` of
+the footprint's scalars, of the block heading `ctx`: the constant `i1`, an integer `icmp` at
+width `w` of two defined words of width `w` (`Kernel.wordW`, at depth 8; `icmpV` faults on
+operands of other widths than each other), or the `xor i1` of two defined words (`Kernel.defd`,
+at depth 8, which reads comparisons and their `xor`s) that `Kernel.wordW` reads at width 1 (as
+bitonic_global_step's `%39 = xor i1 %38, true` of `%38 = xor i1 %37, %23`; `intBin` faults on
+operands of another width than the node's), whose value when it has one is an `i1` word
+(`Kernel.condAtom_eval`; that it has one, under the footprint's premises, is
+`Kernel.condAtom_val`). The parts of a condition `Kernel.condDef` reads. -/
+def Kernel.condAtom (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ctx : List Summary)
     (c : SVal) : Bool :=
   (match c with
     | .int w _ => w == 1
@@ -1563,6 +1358,26 @@ def Kernel.condDef (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ctx :
   | some (ctx₁, .icmp _ w a b) =>
     Kernel.defd P fn fuel sc 8 ctx₁ a && Kernel.defd P fn fuel sc 8 ctx₁ b &&
       Kernel.wordW P fn fuel sc 8 ctx₁ a == some w && Kernel.wordW P fn fuel sc 8 ctx₁ b == some w
+  | some (ctx₁, .bin op _ w a b) => (op matches .xor) && w == 1 &&
+    Kernel.defd P fn fuel sc 8 ctx₁ a && Kernel.defd P fn fuel sc 8 ctx₁ b &&
+      Kernel.wordW P fn fuel sc 8 ctx c == some 1
+  | _ => false
+
+/-- **Whether a branch's condition is defined**, for the parameters `sc` of the footprint's
+scalars, of the block heading `ctx`: one `Kernel.condAtom` reads (the constant `i1`, an
+unconditional branch written as a condition, an `icmp` of two defined words of its width, or the
+`xor i1` of two defined words of width 1), or
+a `select` whose condition and two arms it reads (`select c, a, false` is the conjunction of `c`
+and `a`), whose value when it has one is an `i1` word (`Kernel.condDef_eval`; that it has one,
+under the footprint's premises, is `Kernel.condDef_val`): a branch on it is neither on `poison`
+nor on `undef` (undefined behavior, LangRef's `br`) nor on a value that is not an `i1`. -/
+def Kernel.condDef (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ctx : List Summary)
+    (c : SVal) : Bool :=
+  Kernel.condAtom P fn fuel sc ctx c ||
+  match Kernel.nodeOf fuel ctx c with
+  | some (ctx₁, .select _ x a b) =>
+    Kernel.condAtom P fn fuel sc ctx₁ x && Kernel.condAtom P fn fuel sc ctx₁ a &&
+      Kernel.condAtom P fn fuel sc ctx₁ b
   | _ => false
 
 /-- **Whether every branch of a path is on a condition `Kernel.condDef` accepts**, for the
@@ -1718,8 +1533,11 @@ bounds each access's offset), of a struct only through a copy in the path's firs
 (`Kernel.copyAt`; `Kernel.Foot.ElemAt.load_ro` gives a buffer's element, `Kernel.copyLoad_start`
 a copy's); an `extractvalue` at index 0 of such a copy's `load` of a struct with a first field;
 a float operation that `Kernel.floatV` reads, at depth
-8; a float constant that `floatLit` gives; or a constant of its operand's type (`Kernel.constAt`).
-Every other node, and an operand that is no node, is refused. -/
+8; a float constant that `floatLit` gives; a constant of its operand's type (`Kernel.constAt`);
+or a `select` whose condition `Kernel.condAtom` reads (an `i1` word, so `selectV` picks an arm:
+no fault on `undef`, no `poison`) and each of whose arms is a defined word (`Kernel.wordW`, at
+depth 8) or one `Kernel.condAtom` reads. Every other node, and an operand that is no node, is
+refused. -/
 def Kernel.total (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ctx : List Summary)
     (x : SVal) : Bool :=
   match Kernel.nodeOf fuel ctx x with
@@ -1750,6 +1568,9 @@ def Kernel.total (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ctx : L
     Kernel.floatV fn fuel 8 ctx ft x
   | some (_, .flit ft lit) => (floatLit ft lit matches .ok _)
   | some (_, .constAt lbl pc i) => Kernel.constAt fn lbl pc i
+  | some (c, .select _ cnd a b) => Kernel.condAtom P fn fuel sc c cnd &&
+    ((Kernel.wordW P fn fuel sc 8 c a).isSome || Kernel.condAtom P fn fuel sc c a) &&
+    ((Kernel.wordW P fn fuel sc 8 c b).isSome || Kernel.condAtom P fn fuel sc c b)
   | _ => false
 
 /-- **Whether statement `pc` of block `lbl` is a one-index `getelementptr` in space 0 or 1**, for
@@ -1767,28 +1588,30 @@ footprint's scalars and `bs` of its buffers, of the operand `x` of the block hea
 a defined word (`Kernel.wordW`, at depth 8), in any block of the path, whether an effect has it
 as its pointer or not. A global buffer is a block of space 1, at which such a `getelementptr`
 has an address and so a value (a pointer, or poison when an `inbounds` or no-wrap check fails),
-not a fault, at every index (`gep_buffer_ok`). Every other node, and an operand that is no node,
-is refused. -/
+not a fault, at every index (`gep_buffer_ok`). Every other operand is accepted when it is the
+base itself, one `Kernel.bufParam` reads as a parameter of `bs` (the pointer to the buffer's
+block, an `addrspacecast` of it among them: no block is number 0), and refused otherwise. -/
 def Kernel.gepOk (P : Program) (fn : Func) (fuel : Nat) (sc bs : List Nat) (ctx : List Summary)
     (x : SVal) : Bool :=
   match Kernel.nodeOf fuel ctx x with
   | some (c, .gep lbl pc base idx) => Kernel.gepSpace fn lbl pc &&
     (Kernel.bufParam P.layout fn fuel c base).any bs.contains &&
     (Kernel.wordW P fn fuel sc 8 c idx).isSome
-  | _ => false
+  | _ => (Kernel.bufParam P.layout fn fuel ctx x).any bs.contains
 
 /-- **Whether an obligation of a block is one the footprint reads as holding**, for the
 parameters `sc` of the footprint's scalars and `bs` of its buffers, of the block heading `ctx`
 with effects `effs`: an operand's evaluation to some value (`Cond.ok x`, which `undef` and
-`poison` meet) when `x` is an integer constant, `null`, a word `Kernel.wordW` reads (at depth 8),
-a node that evaluates without a fault (`Kernel.total`) or a `getelementptr` on a buffer's base
-at a word (`Kernel.gepOk`); a branch's condition (`Cond.bool x`, a word) that `Kernel.condDef`
-reads as an `i1` word; and the run of the block's effects succeeding (`Cond.mem es`, `es` the
-block's effects, whose accesses `Kernel.pathAccs` reads). -/
+`poison` meet) when `x` is an integer constant, `null`, a word `Kernel.wordW` reads (at depth 64,
+the depth `Kernel.accOf` reads a load's index at), a node that evaluates without a fault
+(`Kernel.total`) or a `getelementptr` on a buffer's base at a word (`Kernel.gepOk`); a branch's
+condition (`Cond.bool x`, a word) that `Kernel.condDef` reads as an `i1` word; and the run of the
+block's effects succeeding (`Cond.mem es`, `es` the block's effects, whose accesses
+`Kernel.pathAccs` reads). -/
 def Kernel.oblOk (P : Program) (fn : Func) (fuel : Nat) (sc bs : List Nat) (ctx : List Summary)
     (effs : List SEff) : Cond → Bool
   | .ok x => (x matches .int _ _) || (x matches .null) ||
-    (Kernel.wordW P fn fuel sc 8 ctx x).isSome || Kernel.total P fn fuel sc ctx x ||
+    (Kernel.wordW P fn fuel sc 64 ctx x).isSome || Kernel.total P fn fuel sc ctx x ||
     Kernel.gepOk P fn fuel sc bs ctx x
   | .bool x => Kernel.condDef P fn fuel sc ctx x
   | .mem es => es == effs
@@ -1840,30 +1663,33 @@ def Kernel.pathStores (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) :
     Kernel.pathStores P fn fuel sc (S :: pre) rest
 
 /-- **A buffer added to a footprint's buffers**: a buffer of a new parameter goes last; one of a
-parameter already there must have its extent, alignment and space, and the reads, writes and
-`!invariant.load` marks are joined; `none` if they differ. -/
+parameter already there must have its extent, alignment, space and partner, and the reads,
+writes and `!invariant.load` marks are joined; `none` if they differ. -/
 def Kernel.addBuf (b : Kernel.FootBuf) : List Kernel.FootBuf → Option (List Kernel.FootBuf)
   | [] => some [b]
   | e :: es =>
     if e.param = b.param then
-      if e.extent = b.extent ∧ e.align = b.align ∧ e.space = b.space then
+      if e.extent = b.extent ∧ e.align = b.align ∧ e.space = b.space ∧ e.xor = b.xor then
         some (⟨e.param, e.extent, e.align, e.reads || b.reads, e.writes || b.writes, e.space,
-          e.inv || b.inv⟩ :: es)
+          e.inv || b.inv, e.xor⟩ :: es)
       else none
     else (Kernel.addBuf b es).map (e :: ·)
 
 /-- **A parameter's `byval` attributes are well placed**, for every parameter `p`: at most one
-attribute of `p` is `byval(T)`, and a parameter with one is of a pointer type (LangRef, "Parameter
-Attributes", `byval`: "This attribute is only valid on LLVM pointer arguments"). `Kernel.footOf`
-refuses a kernel with a parameter that fails it, before it reads the paths: at a parameter marked
-`byval` twice, `Kernel.Foot.Pre`'s field `byval` asks the one argument to decode back at both
-types, which no argument does when one is `float` and the other a struct
-(MojoProofTest/FootGuard.lean, `qF_no_pre`); at a non-pointer marked `byval`, the start installs
-a pointer to the copy in the parameter's register. -/
+attribute of `p` is `byval(T)`, and a parameter with one is a pointer of the generic space
+(LangRef, "Parameter Attributes", `byval`: "This attribute is only valid on LLVM pointer
+arguments"; the start makes the copy in the generic space). It holds exactly when
+`Param.byvalBad p` is `none`: the start's function check (`Func.check`, which `Grid.start` runs
+before it reads any argument) refuses a parameter marked `byval` that is no pointer, a `byval`
+pointer of another space than 0, and a parameter marked `byval` more than once, so at a kernel
+with a parameter that fails it no launch starts. `Kernel.footOf` refuses such a kernel before it
+reads the paths; at a parameter marked `byval` twice, `Kernel.Foot.Pre`'s field `byval` would
+also ask the one argument to decode back at both types, which no argument does when one is
+`float` and the other a struct (MojoProofTest/FootGuard.lean, `qF_no_pre`). -/
 def Kernel.byvalOne (p : Param) : Bool :=
   match p.attrs.filter (· matches .ty "byval" _) with
   | [] => true
-  | [_] => (p.ty matches .ptr _)
+  | [_] => (p.ty matches .ptr 0)
   | _ => false
 
 /-- **A footprint's launch test**, for every program `P` and kernel `fn`: the launch passes the
@@ -1878,9 +1704,51 @@ def Kernel.launchOf (P : Program) (fn : Func) (L : Launch) : Bool :=
   Kernel.idxTest fn L && Kernel.oneD L && L.valid &&
     (fn.checkLaunch P.module L.block fn.params.length).toBool
 
+/-- **The word parameter an operand of a bitwise node reads**, of the block heading `ctx`: the
+parameter and its width (`Kernel.paramWord`) that the operand `v` is, or that the operand of the
+integer cast `v` is; `none` otherwise. -/
+def Kernel.bitOpnd (fn : Func) (fuel : Nat) (ctx : List Summary) (v : SVal) :
+    Option (Nat × Nat) :=
+  match Kernel.paramWord fn fuel ctx v with
+  | some qw => some qw
+  | none => match Kernel.nodeOf fuel ctx v with
+    | some (ctx₁, .cast _ _ a) => Kernel.paramWord fn fuel ctx₁ a
+    | _ => none
+
+/-- **The operands of a bitwise node**: of a `xor` or an `and`, its two operands; of any other
+node, none. On two words of one width each gives a word, never `poison`: neither has flags
+(`intBits`). -/
+def Kernel.bitArgs : SNode → List SVal
+  | .bin .xor _ _ a b => [a, b]
+  | .bin .and _ _ a b => [a, b]
+  | _ => []
+
+/-- **The word parameters a path's bitwise nodes read**, for the summaries `pre` of the blocks
+before (the latest first): of each block, the parameters of each `xor` or `and` node's operands
+(`Kernel.bitArgs`, `Kernel.bitOpnd`), in the block's context, and their widths. -/
+def Kernel.bitParamsAt (fn : Func) (fuel : Nat) :
+    List Summary → List (Nat × List Cond × Summary) → List (Nat × Nat)
+  | _, [] => []
+  | pre, (_, _, S) :: rest =>
+    S.nodes.flatMap (fun nd => (Kernel.bitArgs nd).filterMap (Kernel.bitOpnd fn fuel (S :: pre))) ++
+      Kernel.bitParamsAt fn fuel (S :: pre) rest
+
+/-- **The scalars of a footprint's bitwise parameters**, for the scalars `s₀` its accesses give:
+each word parameter `q` of width `w` that a `xor` or `and` node of a path reads
+(`Kernel.bitParamsAt`) and that is no scalar of `s₀`, as the scalar `q` of width `w` with bound
+`2 ^ (w - 1)` (its argument a word below its sign bit, `Kernel.Foot.Pre`'s field `scalars`),
+without repeats. `Kernel.wordW` and `Kernel.defd` read the register of a scalar as a word, so
+that the `ok` obligation of such a node holds and a branch on a comparison of it is defined. -/
+def Kernel.bitScalars (fn : Func) (paths : List (List (Nat × List Cond × Summary)))
+    (s₀ : List Kernel.FootScalar) : List Kernel.FootScalar :=
+  ((paths.flatMap fun p => Kernel.bitParamsAt fn (p.length + 1) [] p).eraseDups.filter
+    fun qw => !s₀.any (·.param == qw.1)).map fun qw => ⟨qw.1, qw.2, 2 ^ (qw.2 - 1)⟩
+
 /-- **The footprint of a kernel's loop-free paths**, computed from their summaries, for every
 program `P`, function `fn` and list of paths: every parameter of `fn` has at most one `byval`
-attribute, and only a pointer has one (`Kernel.byvalOne`), and the type of every first `byval`
+attribute, and only a pointer of the generic space has one (`Kernel.byvalOne`), a literal
+stride (`Kernel.fnStride`) is below `2 ^ 31` (at or above it no launch passes the index test,
+`Kernel.idxTest`), and the type of every first `byval`
 attribute passes `Func.byvalPlaced` (its copy can be placed, it has no padding, `Layout.dense`,
 and the semantics stores its values, `Layout.encodes`; a test of the types alone, at any
 arguments: both checked before the paths are read); no
@@ -1888,7 +1756,8 @@ block of a path but the last exits with `phi`s,
 and every `load` and `store` of every path's blocks is, through a 64-bit pointer of address
 space 0 or 1, the one-index `getelementptr` on a buffer's pointer (a pointer parameter,
 `Param.pointer`, or the first element of a buffer parameter's struct, `Param.buffer`, loaded
-whole from its copy in the path's first block, `Kernel.bufParam`) at an index, the
+whole from its copy in the path's first block, or an `addrspacecast` of either,
+`Kernel.bufParam`) at an index, the
 one-dimensional global index at the stride `ntid.x` or at the kernel's literal stride
 (`Kernel.fnStride`), the sign extension of its truncation or the `zext` of that index computed
 in 32 bits (`Kernel.indexKey`), that a
@@ -1903,8 +1772,9 @@ there (`Kernel.copyLoad`); the buffers are the parameters accessed, in order of 
 each read if a path loads it and written if one stores it, with extent the count (the word
 parameter's value or the literal) times the element's size, in the space of its accesses; the
 scalars are the word counts, each below `Kernel.countBound w tw` at its width `w`, `tw` the
-width of its index's truncation (a literal is no scalar); the launch
-test is `Kernel.launchOf P fn` (`Kernel.idxTest`: at most `C` threads a block and
+width of its index's truncation (a literal is no scalar), then each word parameter of width `w`
+that a `xor` or `and` node reads and that is no count, below `2 ^ (w - 1)` (`Kernel.bitScalars`);
+the launch test is `Kernel.launchOf P fn` (`Kernel.idxTest`: at most `C` threads a block and
 `grid.x * C < 2 ^ 31` for a kernel with a literal stride `C`, otherwise at most `2 ^ 31` threads
 for a kernel that computes the global index in 32 bits; the one-dimensional shape,
 `Kernel.oneD`, `Launch.valid` and `fn`'s launch check). No buffer a path loads with
@@ -1913,19 +1783,26 @@ condition `Kernel.condDef` accepts (`Kernel.pathConds`, `Kernel.footOf_conds`), 
 of every block, each its summary records (`Summary.obls`) whatever the path's conditions are and
 each of the conditions of its entry in the path, is one it reads as holding (`Kernel.pathObls`,
 at the parameters of the scalars and of the buffers) and every store stores a defined value
-(`Kernel.pathStores`, `Kernel.footOf_obls`). `none` for a parameter marked `byval` twice or a
-non-pointer marked `byval`, any other effect, a `phi` exit before a path's last block, an access at
-another index, in another space or none of whose guards reads (among them a literal below 0, at
-least `2 ^ (w - 1)` or above `2 ^ (t - 1)` for a truncation to `t` bits), an access of width 0, an
-access of a type that is no data type (`Kernel.dataTy`), a load of a copy at another type than its
-own, misaligned in it or with `!noundef`, an access whose alignment does not divide its element's
-size, two accesses of one buffer at different extents, alignments or spaces, a buffer loaded with
-`!invariant.load` and written, a count whose parameter has `byval` (the start would install a
-pointer to a copy in its register, not the word), a branch on a condition that may not be defined, a
-node that reads a later node, an obligation the summary records or the path's entry lists that
-`Kernel.oblOk` does not read as holding (among them a node's evaluation that may fault: a division
-by a word that may be 0, an operation on a value that may be `poison` or `undef`), or a store of a
-value that may be `poison` or `undef`.
+(`Kernel.pathStores`, `Kernel.footOf_obls`); each buffer's extent, a bounded read's
+(`Kernel.idxCnt`) among them, names an argument or is below the bound `Kernel.Foot.Pre`'s field
+`nowrap` asks of it in its space (`Kernel.Extent.fits`, `Kernel.footOf_fits`), a check of the
+extents that name no argument only (`Kernel.footOf_closed`): an extent that names an argument is
+not compared with the bound, and may be at or above it at every arguments, so that no caller meets
+the footprint (MojoProofTest/FootFits.lean, `addOver`). `none` for a
+parameter marked `byval` twice or a non-pointer or a pointer of another space than 0 marked `byval`,
+a literal stride at or above `2 ^ 31`, a buffer whose extent names no argument and is at or above
+that bound (at it no arguments and memory meet `nowrap`), any other effect, a `phi` exit before a
+path's last block, an access at another index, in another space or none of whose guards reads (among
+them a literal below 0, at least `2 ^ (w - 1)` or above `2 ^ (t - 1)` for a truncation to `t` bits),
+an access of width 0, an access of a type that is no data type (`Kernel.dataTy`), a load of a copy
+at another type than its own, misaligned in it or with `!noundef`, an access whose alignment does
+not divide its element's size, two accesses of one buffer at different extents, alignments or
+spaces, a buffer loaded with `!invariant.load` and written, a scalar whose parameter has `byval` (a
+word, which the start refuses so marked, `Param.byvalBad`), a branch on a condition that
+may not be defined, a node that reads a later node, an obligation the summary records or the path's
+entry lists that `Kernel.oblOk` does not read as holding (among them a node's evaluation that may
+fault: a division by a word that may be 0, an operation on a value that may be `poison` or `undef`),
+or a store of a value that may be `poison` or `undef`.
 A node that may fault is refused only through an obligation its summary records
 (`Summary.obls`) or its path's entry lists: `footOf` reads the summaries it is given and
 computes no obligation from the nodes, so a summary that omits the obligation is not refused
@@ -1934,7 +1811,8 @@ with no obligations is accepted). The block checker's summaries (`summarizeAt`) 
 each node `SState.def` adds, the obligation that it evaluates. -/
 def Kernel.footOf (P : Program) (fn : Func) (paths : List (List (Nat × List Cond × Summary))) :
     Option Kernel.Foot :=
-  if !fn.params.all Kernel.byvalOne || !fn.byvalPlaced P.layout (fn.params.map fun _ => .undef)
+  if !fn.params.all Kernel.byvalOne || !fn.byvalPlaced P.layout (fn.params.map fun _ => .undef) ||
+      !(Kernel.fnStride fn).all (fun C => decide (C < 2 ^ 31))
   then none else
   match paths.mapM fun p => Kernel.pathAccs P fn (p.length + 1) [] [] p with
   | none => none
@@ -1942,7 +1820,10 @@ def Kernel.footOf (P : Program) (fn : Func) (paths : List (List (Nat × List Con
     match accs.flatten.foldlM (fun bs a => Kernel.addBuf a.1 bs) [] with
     | none => none
     | some bufs =>
-      let scalars := (accs.flatten.filterMap (·.2)).eraseDups
+      if !(bufs.all fun e => !e.writes || Kernel.guardExt e.extent) ||
+          !(bufs.all fun e => e.extent.fits P.layout e.space) then none else
+      let s₀ := (accs.flatten.filterMap (·.2)).eraseDups
+      let scalars := s₀ ++ Kernel.bitScalars fn paths s₀
       if (bufs.all fun e => !(e.inv && e.writes)) &&
           (scalars.all fun s => fn.params[s.param]?.any (·.byval?.isNone)) &&
           (paths.all fun p => Kernel.pathConds P fn (p.length + 1) (scalars.map (·.param)) [] p) &&
@@ -1955,7 +1836,8 @@ def Kernel.footOf (P : Program) (fn : Func) (paths : List (List (Nat × List Con
 /-- **What a footprint is made of**, for every program `P`, kernel `fn`, list of paths and
 footprint `F` that `Kernel.footOf P fn paths` gives: the paths' accesses `accs`
 (`Kernel.pathAccs`), whose buffers joined (`Kernel.addBuf`) are `F`'s buffers and whose scalars
-without repeats are `F`'s; `F`'s launch test is `Kernel.launchOf P fn`; no buffer of `F` is
+without repeats, then the scalars of the paths' bitwise parameters (`Kernel.bitScalars`), are
+`F`'s; `F`'s launch test is `Kernel.launchOf P fn`; no buffer of `F` is
 both loaded with `!invariant.load` and written; and every branch of every path is on a defined
 condition (`Kernel.pathConds`) for the parameters of `F`'s scalars, each a parameter with no
 `byval` attribute. -/
@@ -1964,7 +1846,9 @@ theorem Kernel.footOf_some {P : Program} {fn : Func}
     (hF : Kernel.footOf P fn paths = some F) :
     ∃ accs, (paths.mapM fun p => Kernel.pathAccs P fn (p.length + 1) [] [] p) = some accs ∧
       accs.flatten.foldlM (fun bs a => Kernel.addBuf a.1 bs) [] = some F.bufs ∧
-      F.scalars = (accs.flatten.filterMap (·.2)).eraseDups ∧ F.launch = Kernel.launchOf P fn ∧
+      F.scalars = (accs.flatten.filterMap (·.2)).eraseDups ++
+        Kernel.bitScalars fn paths (accs.flatten.filterMap (·.2)).eraseDups ∧
+      F.launch = Kernel.launchOf P fn ∧
       (F.bufs.all fun e => !(e.inv && e.writes)) = true ∧
       (paths.all fun p =>
         Kernel.pathConds P fn (p.length + 1) (F.scalars.map (·.param)) [] p) = true ∧
@@ -1978,70 +1862,14 @@ theorem Kernel.footOf_some {P : Program} {fn : Func}
     split at hF
     · cases hF
     · rename_i bufs h2
+      split at hF
+      · cases hF
       dsimp only at hF
       split at hF
       · rename_i hg
         cases hF
         simp only [Bool.and_eq_true] at hg
         exact ⟨accs, h1, h2, rfl, rfl, hg.1.1.1, hg.1.2, hg.1.1.2⟩
-      · cases hF
-
-/-- **No buffer loaded with `!invariant.load` is written**, for every program `P`, kernel `fn`,
-list of paths and footprint `F` that `Kernel.footOf P fn paths` gives: every buffer of `F` that
-a path loads with `!invariant.load` (`Kernel.FootBuf.inv`) no path writes. LangRef makes such a
-load's location unmodified while it is dereferenceable; a run that stores to it is outside
-that promise, so the footprint refuses the kernel. -/
-theorem Kernel.footOf_inv {P : Program} {fn : Func}
-    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot}
-    (hF : Kernel.footOf P fn paths = some F) : ∀ e ∈ F.bufs, e.inv = true → e.writes = false := by
-  obtain ⟨-, -, -, -, -, hi, -, -⟩ := Kernel.footOf_some hF
-  intro e he hinv
-  have := List.all_eq_true.1 hi e he
-  simp only [hinv, Bool.true_and, Bool.not_eq_true'] at this
-  exact this
-
-/-- **Every branch of a footprint's paths is on a condition `Kernel.condDef` accepts**, for every
-program `P`, kernel `fn`, list of paths and footprint `F` that `Kernel.footOf P fn paths` gives:
-each path `p` of the list passes `Kernel.pathConds` at its fuel and the parameters of `F`'s scalars.
--/
-theorem Kernel.footOf_conds {P : Program} {fn : Func}
-    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot}
-    (hF : Kernel.footOf P fn paths = some F) {p : List (Nat × List Cond × Summary)}
-    (hp : p ∈ paths) :
-    Kernel.pathConds P fn (p.length + 1) (F.scalars.map (·.param)) [] p = true := by
-  obtain ⟨-, -, -, -, -, -, hc, -⟩ := Kernel.footOf_some hF
-  exact List.all_eq_true.1 hc p hp
-
-/-- **Every obligation and every store of a footprint's paths is read**, for every program `P`,
-kernel `fn`, list of paths and footprint `F` that `Kernel.footOf P fn paths` gives: each path `p`
-of the list passes `Kernel.pathObls` (each block's nodes read only nodes before them, through
-every operand their evaluation reads, and each obligation of each block, its summary's own
-(`Summary.obls`) and its entry's conditions in the path, is an operand that evaluates without
-a fault (to some value, `undef` and `poison` among them), a condition `Kernel.condDef` reads as
-an `i1` word or the run of the block's effects: `Kernel.oblOk`) and
-`Kernel.pathStores` (each store's value is defined: `Kernel.defV`) at its fuel, the
-parameters of `F`'s scalars and, for `Kernel.pathObls`, those of `F`'s buffers. -/
-theorem Kernel.footOf_obls {P : Program} {fn : Func}
-    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot}
-    (hF : Kernel.footOf P fn paths = some F) {p : List (Nat × List Cond × Summary)}
-    (hp : p ∈ paths) :
-    Kernel.pathObls P fn (p.length + 1) (F.scalars.map (·.param)) (F.bufs.map (·.param)) [] p =
-        true ∧
-      Kernel.pathStores P fn (p.length + 1) (F.scalars.map (·.param)) [] p = true := by
-  unfold Kernel.footOf at hF
-  split at hF
-  · cases hF
-  split at hF
-  · cases hF
-  · split at hF
-    · cases hF
-    · dsimp only at hF
-      split at hF
-      · rename_i hg
-        cases hF
-        simp only [Bool.and_eq_true] at hg
-        have := List.all_eq_true.1 hg.2 p hp
-        simpa only [Bool.and_eq_true] using this
       · cases hF
 
 /-- **A footprint's scalars are parameters with no `byval`**, for every program `P`, kernel `fn`,
@@ -2339,27 +2167,5 @@ theorem Kernel.Foot.Pre.scalar_regs {P : Program} {fn : Func}
   have hw := Kernel.launchArgs_kept hl hp hv hn fun m' hm' =>
     hP.attrs p _ hmem (Kernel.byval_none hn) m' (hk₁.trans hm')
   exact ⟨v, hv, hvb, hr s.param p _ r hp hpn htake hw⟩
-
-/-- **The start installs each scalar's word in its register**: `Kernel.Foot.Pre.scalar_regs`
-without the argument: every thread of `g` runs with one frame `f`, and every register `r` that
-names the parameter of a scalar of `F` holds a word in `f`. It is the premise on the registers
-of `Kernel.defd_eval` and `Kernel.condDef_eval` at the start's frame, for the parameters of
-`F`'s scalars. -/
-theorem Kernel.Foot.Pre.regs {P : Program} {fn : Func}
-    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
-    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
-    {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hP : F.Pre fn P.layout args m)
-    (h : Grid.start P fn L args m ch oracle = .ok (g, c))
-    (hfn : P.entry fn.name = some fn := by rfl) :
-    ∀ k < g.threads.size, ∃ t f, g.threads[k]? = some (.run t) ∧ t.frames = [f] ∧
-      ∀ r q, Kernel.paramOf fn r = some q → (F.scalars.map (·.param)).contains q = true →
-        ∃ w b, f.regs r = some (.bits w b) := by
-  intro k hk
-  obtain ⟨t, f, h1, h2, h3⟩ := Kernel.Foot.Pre.scalar_regs hF hP h hfn k hk
-  refine ⟨t, f, h1, h2, fun r q hq hc => ?_⟩
-  obtain ⟨s, hs, rfl⟩ : ∃ s ∈ F.scalars, s.param = q := by
-    simpa using hc
-  obtain ⟨v, -, -, hv⟩ := h3 s hs r hq
-  exact ⟨s.width, v, hv⟩
 
 end MojoProof.Sym

@@ -750,6 +750,25 @@ not in `allowed`, or `none` when all are: `mojo_kills` refuses a theorem for whi
 def foreignAxiom (allowed : List Name) (c : Name) : CoreM (Option Name) :=
   return (← collectAxioms c).find? (!allowed.contains ·)
 
+open Lean in
+/-- **The check of what a command's theorems rest on.** Refuses, as an error of the command
+`cmd` (the message's prefix), the term `e`, shown as `what`, when a constant it names depends on
+axioms beyond `killAxioms` (`propext`, `Classical.choice` and `Quot.sound`): `foreignAxiom` at
+each constant `e` names, so through `collectAxioms` every constant its type and value name,
+transitively. The placeholder of a missing proof, `sorryAx`, and a constant proved with one are
+refused. The message names the first other one, and the constant when `e` is not that constant;
+`post` ends it. `e` is a term the caller gave the command for a theorem it adds, or an earlier
+theorem it reuses by its type instead of proving, as `mkConst c` (`mojo_safe`, `mojo_foot`). The
+two commands run it on each declaration's statement and value as elaborated for the declaration,
+once, before they add it (`Sym.addAudited`), so that what it checks is what they add. -/
+def refuseForeign (cmd : String) (what : MessageData) (e : Expr) (post : MessageData := .nil) :
+    CoreM Unit := do
+  for c in e.getUsedConstants do
+    if let some ax ← foreignAxiom killAxioms c then
+      let via : MessageData := if e.isConstOf c then "" else m!" (through {c})"
+      throwError "{cmd}: {what} depends on {ax}{via}, beyond the axioms propext, \
+        Classical.choice and Quot.sound{post}"
+
 open Lean Elab Command Meta in
 /-- `mojo_kills ks : mutant on I R := [k₁ => t₁, ...]` defines `ks : Kills P ms (some I)` with
 `ks.rel = R` and `ks.ks = [k₁, ...]`, the certified kills to pass as `run`'s or `classify`'s

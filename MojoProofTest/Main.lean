@@ -10,8 +10,11 @@ import MojoProofTest.SymStatic
 1. SHA-256 against the FIPS 180-4 example vectors.
 2. Refusals: inputs outside the subset are refused with the construct named (and the neighbours
    of a refused branch to the entry block, of a refused `phi` in the entry block, of a refused
-   `store void`, of the refused parameters, `alloca` and `getelementptr` of types with no size and
-   of the refused alignments, without the refused construct, are accepted: `#guard`s). At build
+   `store void`, of the refused parameters, `alloca` and `getelementptr` of types with no size, of
+   the refused alignments, and of the refused kernel result, `byref`, `sret`, `memory` and
+   `captures` payloads and pairs of function attributes, of the refused operand classes (`add nsw
+   float`, `fadd contract i32`, `icmp eq float`, `fcmp oeq i32`) and of the `label` result and
+   parameter, without the refused construct, are accepted: `#guard`s). At build
    time (`#guard_msgs`): a type with no size written inside a constant operand is refused, the
    constant `getelementptr ([0 x void], ptr null, i64 0)` as a `store`'s value (`unsizedGep`) and
    inside each other constant form and place (`constForms`), each accepted with `[0 x i8]`.
@@ -114,6 +117,11 @@ def storeText (t v : String) : String :=
 def kernelText (ps b : String) : String :=
   s!"define ptx_kernel void @k({ps}) \{\n{b}  ret void\n}\n"
 
+/-- A kernel `define ptx_kernel void @k() #0 { ret void }` whose attribute group `#0` holds the
+attributes `g`. -/
+def groupText (g : String) : String :=
+  s!"attributes #0 = \{ {g} }\ndefine ptx_kernel void @k() #0 \{\n  ret void\n}\n"
+
 -- The neighbours of the refused types with no size and alignments, with a sized type (`[0 x i8]`)
 -- or an alignment LangRef allows (`2 ^ 32`, the largest; 0 on a global, the ABI alignment), are
 -- accepted.
@@ -122,6 +130,24 @@ def kernelText (ps b : String) : String :=
 -- twice): a pointer marked byval once, with a scalar's or a struct's type, is accepted.
 #guard importBytes (kernelText "ptr byval(i32) %0" "").toUTF8 matches .ok _
 #guard importBytes (kernelText "ptr byval({ ptr, i64 }) %0" "").toUTF8 matches .ok _
+-- The neighbours of the refused operand classes (the `refusals` list): `add nsw i32`, `fadd
+-- contract float`, `fadd <2 x float>`, `icmp eq ptr`, `fcmp oeq float`; and of the `label`
+-- result: an `i32` result.
+#guard [kernelText "i32 %0" "  %r = add nsw i32 %0, %0\n",
+  kernelText "float %0" "  %r = fadd contract float %0, %0\n",
+  kernelText "<2 x float> %0" "  %r = fadd <2 x float> %0, %0\n",
+  kernelText "ptr %0" "  %r = icmp eq ptr %0, %0\n",
+  kernelText "float %0" "  %r = fcmp oeq float %0, %0\n",
+  "define i32 @f() {\n  ret i32 0\n}\n"].all fun s => importBytes s.toUTF8 matches .ok _
+-- The neighbours of the refused operand classes at fixed positions (the `refusals` list): a
+-- `load`'s and a `store`'s address of type `ptr`, an `alloca`'s count of type `i32`,
+-- `atomicrmw add` of an `i32` and `atomicrmw fadd` of a `float` on a `ptr`.
+#guard [kernelText "ptr %0" "  %r = load i32, ptr %0, align 4\n",
+  kernelText "ptr %0" "  store i32 7, ptr %0, align 4\n",
+  kernelText "i32 %0" "  %r = alloca i8, i32 %0, align 1\n",
+  kernelText "ptr %0, i32 %1" "  %r = atomicrmw add ptr %0, i32 %1 monotonic, align 4\n",
+  kernelText "ptr %0, float %1" "  %r = atomicrmw fadd ptr %0, float %1 monotonic, align 4\n"].all
+  fun s => importBytes s.toUTF8 matches .ok _
 -- The neighbours of the refused attributes on a value of another type (the `refusals` list): a
 -- `range` of the parameter's integer type, of a vector of integers' element type, wrapping or
 -- the empty `0, 0`, on an `i32` result and at a call's `i32` argument; `immarg` on a parameter of
@@ -138,7 +164,29 @@ def kernelText (ps b : String) : String :=
     "define ptx_kernel void @k() {\n  %a = alloca i32, align 4\n" ++
     "  call void @llvm.lifetime.start.p0(ptr elementtype(i32) %a)\n  ret void\n}\n"].all
   fun t => importBytes t.toUTF8 matches .ok _
+-- The neighbours of the refused attributes of pointers on a value of another type (the
+-- `refusals` list): each on a pointer parameter, `align` on a vector of pointers, `noalias` on a
+-- pointer result and `nonnull` at a call's pointer argument.
+#guard [kernelText ("ptr nonnull align 4 dereferenceable(8) noalias captures(none) readonly %0, " ++
+    "ptr dereferenceable_or_null(8) nocapture writeonly %1, ptr readnone %2") "",
+  kernelText "<2 x ptr> align 8 %0" "",
+  "define noalias ptr @f() {\n  ret ptr null\n}\n",
+  "define void @p(ptr %0) {\n  ret void\n}\n" ++
+    "define ptx_kernel void @k(i32 %0, ptr %1) {\n  call void @p(ptr nonnull %1)\n" ++
+    "  ret void\n}\n"].all
+  fun t => importBytes t.toUTF8 matches .ok _
 #guard importBytes (kernelText "ptr %0" "  %p = alloca [0 x i8], align 1\n").toUTF8 matches .ok _
+-- The neighbours of the refused kernel result, `byref`, `sret`, payloads and pairs (the
+-- `refusals` list): `byref(i32)` on a `ptr` parameter, `sret(i32)` on one of a `void` function,
+-- `memory(argmem: read)`, `memory(read, argmem: readwrite)`, `captures(none)`, `captures(ret:
+-- address, provenance)` and `noinline` alone.
+#guard ["define void @h(ptr byref(i32) %0) {\n  ret void\n}\n",
+  "define void @h(ptr sret(i32) %0) {\n  ret void\n}\n",
+  groupText "memory(argmem: read)",
+  groupText "memory(read, argmem: readwrite)",
+  kernelText "ptr captures(none) %0, ptr captures(ret: address, provenance) %1" "",
+  groupText "noinline"].all
+  fun t => importBytes t.toUTF8 matches .ok _
 #guard importBytes (kernelText "ptr %0" "  store i8 1, ptr %0, align 4294967296\n").toUTF8 matches
   .ok _
 #guard importBytes ("@g = internal addrspace(3) global i8 undef, align 0\n" ++
@@ -251,6 +299,9 @@ def gDef : String := "define void @g(ptr byval(i32) %0) {\n  ret void\n}\n"
 /-- The definition `@p(ptr %0)`, a function whose one parameter is an unmarked pointer. -/
 def pDef : String := "define void @p(ptr %0) {\n  ret void\n}\n"
 
+/-- The definition `@q(ptr byref(i32) %0)`, whose one parameter is marked `byref(i32)`. -/
+def qDef : String := "define void @q(ptr byref(i32) %0) {\n  ret void\n}\n"
+
 -- The accepted neighbours of the import refusals of `byval` at a call, on a result and in an
 -- attribute group (the `refusals` list): a pointer argument marked `byval(i32)` once, at a call
 -- of `@g`, whose parameter is marked so too; the unmarked call `@h(i32 0)`; the unmarked pointer
@@ -259,7 +310,40 @@ def pDef : String := "define void @p(ptr %0) {\n  ret void\n}\n"
 #guard importBytes (typedText gDef "  call void @g(ptr byval(i32) %1)\n").toUTF8 matches .ok _
 #guard importBytes (typedText hDef "  call void @h(i32 0)\n").toUTF8 matches .ok _
 #guard importBytes (typedText pDef "  call void @p(ptr %1)\n").toUTF8 matches .ok _
+-- The accepted neighbours of the call boundary's and the signature's refusals: `byref(i32)` and
+-- `zeroext` on both sides; `nonnull`, an optimization attribute, at the call only; `returned` on
+-- the `i32` parameter of an `i32` function and on the `ptr` one of a `ptr` function, and a call
+-- of the first; the default before a location in `memory`.
+#guard [typedText qDef "  call void @q(ptr byref(i32) %1)\n",
+  typedText "define void @z(i8 zeroext %0) {\n  ret void\n}\n" "  call void @z(i8 zeroext 0)\n",
+  typedText pDef "  call void @p(ptr nonnull %1)\n",
+  typedText "define i32 @h(i32 returned %0) {\n  ret i32 %0\n}\n"
+    "  %r = call i32 @h(i32 returned %0)\n",
+  "define ptr @h(ptr returned %0) {\n  ret ptr %0\n}\n",
+  groupText "memory(write, argmem: read)"].all
+  fun t => importBytes t.toUTF8 matches .ok _
 #guard importBytes "define noundef i32 @f() {\n  ret i32 0\n}\n".toUTF8 matches .ok _
+-- The accepted neighbours of the refused kinds of value, signatures, integer flags and fast-math
+-- flags (the `refusals` list): a result marked `zeroext`, an `i8` parameter marked `signext`; a
+-- declaration's parameter marked `immarg`, and `immarg` with `range`; `or disjoint`,
+-- `sdiv exact`, `add nuw nsw`, `shl nsw`, `getelementptr inbounds nuw`; `call fast` of a `float`
+-- function.
+#guard ["define zeroext i8 @h() {\n  ret i8 0\n}\n", kernelText "i8 signext %0" "",
+  "declare void @llvm.nvvm.cp.async.wait.group(i32 immarg)\n",
+  "declare void @llvm.nvvm.cp.async.wait.group(i32 immarg range(i32 0, 8))\n",
+  kernelText "i32 %0" "  %r = or disjoint i32 %0, 1\n",
+  kernelText "i32 %0" "  %r = sdiv exact i32 %0, 1\n",
+  kernelText "i32 %0" "  %r = add nuw nsw i32 %0, 1\n",
+  kernelText "i32 %0" "  %r = shl nsw i32 %0, 1\n",
+  kernelText "ptr %0" "  %r = getelementptr inbounds nuw i8, ptr %0, i64 1\n",
+  "define float @g(float %0) {\n  ret float %0\n}\n" ++
+    kernelText "ptr %0" "  %x = call fast float @g(float 1.0)\n"].all
+  fun t => importBytes t.toUTF8 matches .ok _
+-- The neighbours of the refused placements (the `refusals` list: `noundef` in a group, `sret` on
+-- a result): `noundef` and `sret(i32)` on a kernel's parameter; and of the refused width
+-- `i8388609`: a parameter of type `i8388608`, the widest LangRef allows.
+#guard [kernelText "i32 noundef %0" "", kernelText "ptr sret(i32) %0" "",
+  kernelText "i8388608 %0" ""].all fun t => importBytes t.toUTF8 matches .ok _
 #guard importBytes
   "attributes #0 = { nounwind }\ndefine ptx_kernel void @k() #0 {\n  ret void\n}\n".toUTF8
   matches .ok _
@@ -860,9 +944,8 @@ info: ["not well formed: argument 0 (from 0) of the call of '@llvm.ctlz.i32' in 
   to be an immediate value. This must be a trivial immediate integer or floating-point constant.
   Undef or constant expressions are not valid.\")",
   "not well formed: argument 0 (from 0) of the call in '@k' (block '%dead', statement 0) is
-  written with immarg at the call site, where LangRef (\"Parameter Attributes\", immarg) says
-  \"This is only valid on intrinsic declarations and cannot be applied to a call site or arbitrary
-  function\"",
+  marked immarg, an attribute LangRef (\"Parameter Attributes\", \"Function Attributes\") allows
+  only on a parameter, not on a call's argument",
   "ok"]
 -/
 #guard_msgs (whitespace := lax) in
@@ -870,12 +953,19 @@ info: ["not well formed: argument 0 (from 0) of the call of '@llvm.ctlz.i32' in 
   ctlzDead "i32 immarg 1, i1 false" "i32, i1 immarg",
   ctlzDead "i32 3, i1 false" "i32 immarg, i1 immarg"].map importMsg
 
+-- The candidates of `i32 @llvm.ctlz.i32(i32, i1)` that take a constant and bear its name give
+-- the flag, position 1, read through the four members of `Intrinsic.candidates_imm`
+-- (`Intrinsic.immMembers`, the list `Func.immPos` reads)
+example : (((Intrinsic.candidates "llvm.ctlz.i32" (.int 32) [.int 32, .int 1]).filter
+    (!·.imm.isEmpty)).filter (·.name == some "llvm.ctlz.i32")).flatMap Intrinsic.imm = [1] := by
+  rw [Intrinsic.candidates_imm]; rfl
+
 -- `immarg` on a parameter of a defined function is refused at import, with LangRef's rule quoted
 -- (valid on intrinsic declarations only); on a declared intrinsic's parameter it is accepted (the
 -- third text above)
 #guard (importMsg "define ptx_kernel void @k(ptr addrspace(1) %0) {\n  ret void\n}\n\
     define void @h(i32 %y, i32 immarg %x) {\n  ret void\n}\n").startsWith "not well formed: \
-    parameter 1 (from 0) of the defined function '@h' is marked immarg, where LangRef"
+    '@h' has its parameter at position 1 (from 0) marked immarg, where LangRef"
 
 /-- A `splat` of the `float` literal `1.` followed by 1,000 zeros (the value 1.0, a decimal
 literal whose decoding, `Sem.floatLit`, costs time with its digits) and the vector of `n` written
@@ -987,18 +1077,64 @@ def refusals : List (String × String) :=
    ("declare byval(i32) i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n",
     "the result of '@llvm.nvvm.read.ptx.sreg.tid.x' is marked byval"),
    (typedText gDef "  call void @g(ptr byval(i64) %1)\n",
-    "argument 0 (from 0) of the call in '@k' (block '%2', statement 0) is marked byval(i64), and \
-      the callee's parameter 0 is not marked so"),
+    "the call in '@k' (block '%2', statement 0) has its argument 0 (from 0) with the ABI \
+      attributes byval(i64), and parameter 0 of '@g' with byval(i32)"),
    (typedText pDef "  call void @p(ptr byval(i32) %1)\n",
-    "argument 0 (from 0) of the call in '@k' (block '%2', statement 0) is marked byval(i32), and \
-      the callee's parameter 0 is not marked so"),
+    "the call in '@k' (block '%2', statement 0) has its argument 0 (from 0) with the ABI \
+      attributes byval(i32), and parameter 0 of '@p' with none"),
    (typedText gDef "  call void @g(ptr byval(i32) byval(i32) %1)\n",
     "argument 0 (from 0) of the call in '@k' (block '%2', statement 0) is marked byval 2 times"),
    (typedText gDef "  call void @g(ptr %1)\n",
-    "argument 0 (from 0) of the call in '@k' (block '%2', statement 0) is not marked byval, and \
-      the callee's parameter 0 is marked byval(i32)"),
+    "the call in '@k' (block '%2', statement 0) has its argument 0 (from 0) with the ABI \
+      attributes none, and parameter 0 of '@g' with byval(i32)"),
+   -- The call boundary (`Func.callBad`): an `sret` argument at a call of result `i32`; `byref`
+   -- at the call only and at the callee only; `zeroext` at the callee only; an ABI attribute on
+   -- the callee's result, which no call the parser reads can match.
+   (typedText "define i32 @h(ptr %0) {\n  ret i32 0\n}\n" "  %r = call i32 @h(ptr sret(i32) %1)\n",
+    "the call in '@k' (block '%2', statement 0) has its argument at position 0 (from 0) marked \
+      sret with a result of type i32"),
+   (typedText pDef "  call void @p(ptr byref(i32) %1)\n",
+    "the call in '@k' (block '%2', statement 0) has its argument 0 (from 0) with the ABI \
+      attributes byref(i32), and parameter 0 of '@p' with none"),
+   (typedText qDef "  call void @q(ptr %1)\n",
+    "the call in '@k' (block '%2', statement 0) has its argument 0 (from 0) with the ABI \
+      attributes none, and parameter 0 of '@q' with byref(i32)"),
+   (typedText "define void @z(i8 zeroext %0) {\n  ret void\n}\n" "  call void @z(i8 0)\n",
+    "the call in '@k' (block '%2', statement 0) has its argument 0 (from 0) with the ABI \
+      attributes none, and parameter 0 of '@z' with zeroext"),
+   (typedText "define zeroext i8 @z() {\n  ret i8 0\n}\n" "  %r = call i8 @z()\n",
+    "the call in '@k' (block '%2', statement 0) calls '@z', whose result has the ABI attributes \
+      zeroext"),
+   -- The whole signature (`Attr.sigBad`): two `sret` parameters; `byval` with `sret` on one;
+   -- `returned` with a `void` result; two `returned`; `returned` at `i64` with an `i32` result.
+   ("define void @h(ptr sret(i32) %0, ptr sret(i32) %1) {\n  ret void\n}\n",
+    "'@h' has its parameter at position 1 (from 0) marked sret after position 0"),
+   ("define void @h(ptr byval(i32) sret(i32) %0) {\n  ret void\n}\n",
+    "'@h' has its parameter at position 0 (from 0) marked byval(i32) sret(i32), where this \
+      library admits at most one of byval, byref, sret, inreg on one parameter"),
+   ("define void @h(i32 returned %0) {\n  ret void\n}\n",
+    "'@h' has its parameter at position 0 (from 0) marked returned with a result of type void"),
+   ("define i32 @h(i32 returned %0, i32 returned %1) {\n  ret i32 %0\n}\n",
+    "'@h' has its parameter at position 1 (from 0) marked returned after position 0"),
+   ("define i32 @h(i64 returned %0) {\n  ret i32 0\n}\n",
+    "'@h' has its parameter at position 0 (from 0) marked returned with a result of type i32"),
+   -- Calling conventions (`Func.convBad`): an intrinsic declared `ptx_kernel` and called; a call
+   -- written `ptx_kernel` (the parser's refusal); a call of a `ptx_kernel` definition.
+   ("declare ptx_kernel i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n" ++
+      kernelText "ptr %0" "  %t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n",
+    "the declaration of '@llvm.nvvm.read.ptx.sreg.tid.x' has the calling convention ptx_kernel"),
+   (typedText hDef "  call ptx_kernel void @h(i32 0)\n",
+    "unsupported calling convention 'ptx_kernel' at a call"),
+   ("define ptx_kernel void @j() {\n  ret void\n}\n" ++ kernelText "ptr %0" "  call void @j()\n",
+    "calls '@j', which has the calling convention ptx_kernel"),
+   -- Payloads (`Attr.memoryOk`, `Attr.capturesOk`): the default after a location; `ret:` twice.
+   (groupText "memory(argmem: read, write)", "memory(argmem: read, write), where LangRef"),
+   (kernelText "ptr captures(ret: address, ret: provenance) %0" "",
+    "captures(ret: address, ret: provenance), where LangRef"),
    ("attributes #0 = { byval(i32) }\ndefine ptx_kernel void @k() #0 {\n  ret void\n}\n",
-    "the attribute group #0 holds byval(i32), a parameter attribute"),
+    "the attribute group #0 holds byval(i32), an attribute LangRef (\"Parameter Attributes\", \
+      \"Function Attributes\") allows only on a parameter or a call's argument, not on a \
+      function"),
    (kernelText "ptr %0" "  %p = alloca [0 x void], align 1\n",
     "alloca of type [0 x void], which has no size, in '@k'"),
    (kernelText "ptr %0" "  %p = alloca { i32, void }, align 4\n",
@@ -1035,23 +1171,45 @@ def refusals : List (String × String) :=
    (kernelText "<2 x float> range(i32 0, 2) %0" "",
     "parameter 0 (from 0) of '@k' is marked range(i32 0, 2) on a value of type <2 x float>"),
    (kernelText "i32 range(i32 1, 1) %0" "",
-    "parameter 0 (from 0) of '@k' is marked range(i32 1, 1), whose bounds are equal and not 0, 0"),
+    "parameter 0 (from 0) of '@k' is marked range(i32 1, 1), whose bounds are not two i32 \
+      constants that differ as words of width 32 or are both 0"),
+   (kernelText "i8 range(i8 -128, 128) %0" "",
+    "parameter 0 (from 0) of '@k' is marked range(i8 -128, 128), whose bounds are not two i8 \
+      constants that differ as words of width 8 or are both 0"),
+   (kernelText "i8 range(i8 -129, 1) %0" "",
+    "parameter 0 (from 0) of '@k' is marked range(i8 -129, 1), whose bounds are not two i8 \
+      constants"),
    (kernelText "i8 range(i8 0, 300) %0" "",
-    "parameter 0 (from 0) of '@k' is marked range(i8 0, 300), a bound of which is no i8 \
-      constant"),
+    "parameter 0 (from 0) of '@k' is marked range(i8 0, 300), whose bounds are not two i8 \
+      constants"),
    ("define range(i32 0, 2) float @f() {\n  ret float 0.0\n}\n",
     "the result of '@f' is marked range(i32 0, 2) on a value of type float"),
    (typedText hDef "  call void @h(i32 range(i64 0, 2) 0)\n",
     "argument 0 (from 0) of the call in '@k' (block '%2', statement 0) is marked range(i64 0, 2) \
       on a value of type i32"),
    ("attributes #0 = { immarg }\ndefine ptx_kernel void @k() #0 {\n  ret void\n}\n",
-    "the attribute group #0 holds immarg, a parameter attribute"),
+    "the attribute group #0 holds immarg, an attribute LangRef (\"Parameter Attributes\", \
+      \"Function Attributes\") allows only on a parameter, not on a function"),
+   ("attributes #0 = { noundef }\ndefine ptx_kernel void @k() #0 {\n  ret void\n}\n",
+    "the attribute group #0 holds noundef, an attribute LangRef (\"Parameter Attributes\", \
+      \"Function Attributes\") allows only on a parameter, a function's result or a call's \
+      argument, not on a function"),
+   ("define sret(i32) ptr @f() {\n  ret ptr null\n}\n",
+    "the result of '@f' is marked sret(i32), an attribute LangRef (\"Parameter Attributes\", \
+      \"Function Attributes\") allows only on a parameter or a call's argument, not on a \
+      function's result"),
+   ("define ptx_kernel nonnull void @k() {\n  ret void\n}\n",
+    "the result of '@k' is marked nonnull on a value of type void, an attribute of pointers"),
+   (kernelText "i8388609 %0" "",
+    "invalid type 'i8388609': its width 8388609 is above 2^23"),
    ("attributes #0 = { range(i32 0, 2) }\ndefine ptx_kernel void @k() #0 {\n  ret void\n}\n",
-    "the attribute group #0 holds range(i32 0, 2), a parameter attribute"),
+    "the attribute group #0 holds range(i32 0, 2), an attribute LangRef"),
    ("declare immarg i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n",
     "the result of '@llvm.nvvm.read.ptx.sreg.tid.x' is marked immarg"),
    (kernelText "ptr elementtype(i32) %0" "",
-    "parameter 0 (from 0) of '@k' is marked elementtype, where LangRef"),
+    "parameter 0 (from 0) of '@k' is marked elementtype(i32), an attribute LangRef (\"Parameter \
+      Attributes\", \"Function Attributes\") allows only on a call's argument, not on a \
+      parameter"),
    ("define elementtype(i32) ptr @f() {\n  ret ptr null\n}\n",
     "the result of '@f' is marked elementtype"),
    (typedText pDef "  call void @p(ptr elementtype(i32) %1)\n",
@@ -1059,7 +1217,143 @@ def refusals : List (String × String) :=
       elementtype"),
    (typedText hDef "  call void @h(i32 elementtype(i32) 0)\n",
     "argument 0 (from 0) of the call in '@k' (block '%2', statement 0) is of type i32 and marked \
-      elementtype")]
+      elementtype"),
+   (kernelText "i32 nonnull %0" "",
+    "parameter 0 (from 0) of '@k' is marked nonnull on a value of type i32, an attribute of \
+      pointers"),
+   (kernelText "i32 align 4 %0" "",
+    "parameter 0 (from 0) of '@k' is marked align 4 on a value of type i32"),
+   (kernelText "i64 dereferenceable(8) %0" "",
+    "parameter 0 (from 0) of '@k' is marked dereferenceable(8) on a value of type i64"),
+   (kernelText "i64 dereferenceable_or_null(8) %0" "",
+    "parameter 0 (from 0) of '@k' is marked dereferenceable_or_null(8) on a value of type i64"),
+   (kernelText "float noalias %0" "",
+    "parameter 0 (from 0) of '@k' is marked noalias on a value of type float"),
+   (kernelText "<2 x i32> captures(none) %0" "",
+    "parameter 0 (from 0) of '@k' is marked captures(none) on a value of type <2 x i32>"),
+   (kernelText "i32 nocapture %0" "",
+    "parameter 0 (from 0) of '@k' is marked nocapture on a value of type i32"),
+   (kernelText "i32 readonly %0" "",
+    "parameter 0 (from 0) of '@k' is marked readonly on a value of type i32"),
+   ("define nonnull i32 @f() {\n  ret i32 0\n}\n",
+    "the result of '@f' is marked nonnull on a value of type i32"),
+   (typedText hDef "  call void @h(i32 noalias 0)\n",
+    "argument 0 (from 0) of the call in '@k' (block '%2', statement 0) is marked noalias on a \
+      value of type i32"),
+   -- a kernel returning a value; `byref` and `sret` on a value that is not `ptr`; `sret` on a
+   -- parameter of a function returning `i32`
+   ("define ptx_kernel i32 @k() {\n  ret i32 1\n}\n",
+    "the definition of '@k', a ptx_kernel whose result is of type i32, not void"),
+   (kernelText "i32 byref(i32) %0" "",
+    "parameter 0 (from 0) of '@k' is marked byref(i32) on a value of type i32, an attribute of \
+      one pointer"),
+   (kernelText "<2 x ptr> byref(i32) %0" "",
+    "parameter 0 (from 0) of '@k' is marked byref(i32) on a value of type <2 x ptr>, an \
+      attribute of one pointer"),
+   (kernelText "i32 sret(i32) %0" "",
+    "parameter 0 (from 0) of '@k' is marked sret(i32) on a value of type i32, an attribute of \
+      one pointer"),
+   ("define i32 @h(ptr sret(i32) %0) {\n  ret i32 0\n}\n",
+    "'@h' has its parameter at position 0 (from 0) marked sret with a result of type i32"),
+   -- payloads: `memory` and `captures` items LangRef does not list, `memory()` and a location
+   -- given twice; pairs of function attributes LangRef forbids together
+   (groupText "memory(bogus)",
+    "the attribute group #0 holds memory(bogus), where LangRef"),
+   (groupText "memory()",
+    "the attribute group #0 holds memory(), where LangRef"),
+   (groupText "memory(argmem: read, argmem: write)",
+    "the attribute group #0 holds memory(argmem: read, argmem: write), where LangRef"),
+   (kernelText "ptr captures(bogus) %0" "",
+    "parameter 0 (from 0) of '@k' is marked captures(bogus), where LangRef"),
+   (groupText "noinline alwaysinline",
+    "the attribute group #0 holds noinline together with alwaysinline"),
+   (groupText "minsize optnone",
+    "the attribute group #0 holds minsize together with optnone"),
+   (groupText "optsize optnone",
+    "the attribute group #0 holds optsize together with optnone"),
+   -- The kind of value (`Attr.tyBad`): `zeroext` on a `float` parameter, `noundef` on a `void`
+   -- result; `nofree` on an `i32` parameter (`Attr.ptrBad`). The signature on a result
+   -- (`Attr.sigBad`): `zeroext` with `signext`. `immarg` with another attribute than `range` on
+   -- a declaration's parameter (`Attr.sigBad`).
+   (kernelText "float zeroext %0" "",
+    "parameter 0 (from 0) of '@k' is marked zeroext on a value of type float, an attribute of \
+      integers"),
+   ("define noundef void @h() {\n  ret void\n}\n",
+    "the result of '@h' is marked noundef on a value of type void, which has no value"),
+   (kernelText "i32 nofree %0" "",
+    "parameter 0 (from 0) of '@k' is marked nofree on a value of type i32, an attribute of \
+      pointers"),
+   ("define zeroext signext i8 @h() {\n  ret i8 0\n}\n",
+    "'@h' has its result marked zeroext signext, where this library admits at most one of \
+      zeroext, signext on one result"),
+   ("declare void @llvm.nvvm.cp.async.wait.group(i32 immarg zeroext)\n",
+    "'@llvm.nvvm.cp.async.wait.group' has its parameter at position 0 (from 0) marked immarg \
+      zeroext, where this library admits immarg with no other attribute but range"),
+   -- Integer flags an operator's syntax does not admit (`BinOp.flagsBad`): `disjoint` on `xor`,
+   -- `nuw` on `and`, `nsw` on `udiv`, `exact` on `add`; flags the parser reads on no cast, no
+   -- `icmp` and no `phi`.
+   (kernelText "i32 %0" "  %r = xor disjoint i32 %0, 1\n",
+    "xor with the flags disjoint, where LangRef's syntax of xor admits no flag"),
+   (kernelText "i32 %0" "  %r = and nuw i32 %0, 1\n",
+    "and with the flags nuw, where LangRef's syntax of and admits no flag"),
+   (kernelText "i32 %0" "  %r = udiv nsw i32 %0, 1\n",
+    "udiv with the flags nsw, where LangRef's syntax of udiv admits exact"),
+   (kernelText "i32 %0" "  %r = add exact i32 %0, 1\n",
+    "add with the flags exact, where LangRef's syntax of add admits nuw and nsw"),
+   (kernelText "i32 %0" "  %r = trunc nuw i32 %0 to i8\n", "unsupported type 'nuw'"),
+   (kernelText "i32 %0" "  %r = zext nneg i32 %0 to i64\n", "unsupported type 'nneg'"),
+   (kernelText "i32 %0" "  %r = icmp samesign ult i32 %0, 1\n",
+    "unsupported icmp predicate 'samesign'"),
+   (kernelText "i1 %0" "  br label %3\n3:\n  %4 = phi fast float [ 1.0, %2 ]\n",
+    "unsupported type 'fast'"),
+   -- Fast-math flags on a call whose result is no floating-point type (`FastMath.resultBad`).
+   (tidX ++ kernelText "ptr %0" "  %x = call nnan i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n",
+    "call with the fast-math flags nnan on a non-floating-point result, where LangRef \
+      (\"'call' Instruction\") says \"Fast-math flags are only valid for calls that return \
+      supported floating-point types\""),
+   -- An operand type outside its opcode's class (`Inst.classBad`, LangRef's Arguments of each
+   -- instruction): an integer operation on `float`, a floating-point one on `i32`, `icmp` of
+   -- `float`, `fcmp` of `i32`.
+   (kernelText "float %0" "  %r = add nsw float %0, %0\n",
+    "integer operation on operands that are no integer or vector of integers, where LangRef"),
+   (kernelText "i32 %0" "  %r = fadd contract i32 %0, %0\n",
+    "floating-point operation on operands that are no floating-point type or vector of one"),
+   (kernelText "float %0" "  %r = icmp eq float %0, %0\n",
+    "icmp of operands that are no integer, pointer or vector of either, where LangRef"),
+   (kernelText "i32 %0" "  %r = fcmp oeq i32 %0, %0\n",
+    "fcmp of operands that are no floating-point type or vector of one, where LangRef"),
+   -- An operand at a position LangRef fixes, of another class (`Inst.operandBad`): a `load`'s and
+   -- a `store`'s address of type `i32`, an `alloca`'s count of type `float`, an `atomicrmw` on an
+   -- `i32` address, `atomicrmw add` of a `float` and `atomicrmw fadd` of an `i32`.
+   (kernelText "i32 %0" "  %r = load i32, i32 %0, align 4\n",
+    "load from an address that is no pointer, where LangRef's syntax of load reads"),
+   (kernelText "i32 %0" "  store i32 7, i32 %0, align 4\n",
+    "store to an address that is no pointer, where LangRef's syntax of store reads"),
+   (kernelText "float %0" "  %r = alloca i8, float %0, align 1\n",
+    "alloca with a count that is no integer, where LangRef"),
+   (kernelText "i32 %0" "  %r = atomicrmw add i32 %0, i32 %0 monotonic, align 4\n",
+    "atomicrmw on an address that is no pointer, where LangRef"),
+   (kernelText "ptr %0, float %1" "  %r = atomicrmw add ptr %0, float %1 monotonic, align 4\n",
+    "atomicrmw of an operand whose type its operation does not take, where LangRef"),
+   (kernelText "ptr %0, i32 %1" "  %r = atomicrmw fadd ptr %0, i32 %1 monotonic, align 4\n",
+    "atomicrmw of an operand whose type its operation does not take, where LangRef"),
+   -- A result or a parameter of type `label` (`Attr.sigBad`; LangRef, "Function Type").
+   ("define noundef label @bad() {\n  unreachable\n}\n",
+    "'@bad' has its result of type label, which is not void and has no size"),
+   ("define label @bad() {\n  unreachable\n}\n",
+    "'@bad' has its result of type label, which is not void and has no size"),
+   ("define void @bad(label %0) {\n  ret void\n}\n",
+    "of type label, which has no size"),
+   -- A register at `ctlz`'s flag, its declaration written without `immarg` (`Func.immAt`).
+   (kernelText "i32 %x, i1 %f" "  %a = call i32 @llvm.ctlz.i32(i32 %x, i1 %f)\n" ++
+      "declare i32 @llvm.ctlz.i32(i32, i1)\n",
+    "is %f at type i1, not a constant, where the intrinsic takes a constant whatever its \
+      declaration says"),
+   -- An inline-asm operand with an ABI attribute (`AsmCall.checkCall`: no attribute at all).
+   (kernelText "i32 %0, ptr addrspace(1) %1" "  call void asm sideeffect \
+      \"cp.async.cg.shared.global [$0], [$1], $2;\", \"r,l,n\"(i32 inreg %0, \
+      ptr addrspace(1) %1, i32 16)\n",
+    "\"r,l,n\" in '@k': an argument with attributes")]
 
 /-- The tab-separated rows of a file without its header. -/
 def rows (path : System.FilePath) : IO (List (List String)) := do

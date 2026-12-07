@@ -70,18 +70,12 @@ the blocks at every launch of its footprint's launch test `vaddF.launch` (one-di
 `Launch.valid` and the kernel's launch check), every arguments and memory of the footprint's
 caller's side `vaddF.Pre`, and every address choice and oracle.
 
-It is the library's `Kernel.Foot.safe_of_step` (MojoProof/Kernels/FootInv.lean: for every footprint,
-flag, program, kernel, launch, layout, arguments and memory of `F.Pre`, admission, indices injective
-at the written buffers, widths and list of paths that the entry check, the tree check and `noAlloca`
-accept, from the start and the kernel's per-thread step `Kernel.Foot.Step`; it is
-`Kernel.safe_of_tree`, MojoProof/Kernels/FootSafe.lean, at the invariant over the threads
-`Kernel.Foot.H_of_step`: the memory keeps the start's blocks at the threads still to run,
-`Kernel.Foot.Keeps`, and the trace has the footprint's accesses of the threads that have run,
-`Kernel.Foot.Accs`) at vector_addition's step `vadd_foot_step`. `vadd_safe_tree` is the library's
-`Kernel.safe_of_foot_ro` (MojoProof/Kernels/FootGuard.lean), `Kernel.safe_of_foot`
-(MojoProof/Kernels/FootStep.lean) with its guards' premise proved, for every footprint that
-`Kernel.footOf` accepts with no `alloca`, no buffer both read and written and no path whose last
-block exits by a `phi`, every launch of its launch test and every arguments and memory of `F.Pre`.
+`vadd_safe_tree` is the library's `Kernel.safe_of_foot_ro` (MojoProof/Kernels/FootGuard.lean) at
+vector_addition's footprint. That theorem holds for every footprint that `Kernel.footOf` accepts
+with no `alloca` and no path whose last block exits by a `phi` (its buffers read, written or both),
+every launch of its launch test and every arguments and memory of `F.Pre`. Its route, through
+`Kernel.Foot.safe_of_step` (MojoProof/Kernels/FootInv.lean) and the invariant over the threads
+`Kernel.Foot.H_of_step`, is in proofs/safe.md, "The theorem over a launch family (plan)".
 
 Its premises are the entry and tree checks, `noAlloca`, the kernel's own check (`Func.check`) and
 its globals' (each in shared memory, and either `external` and not constant or initialized with
@@ -94,29 +88,32 @@ device's capacity).
 entry valuation: in the blocks a run reaches, each recorded value evaluates, `undef` or `poison`
 allowed, each branch condition to a word, and the effects run); `Kernel.Foot.guard_of_foot`
 (MojoProof/Kernels/FootGuard.lean) proves them from each block's conditions
-(`Kernel.Foot.block_holds`) when no buffer of the footprint is both read and written and no
-path's last block exits by a `phi`. Its step `Kernel.Foot.step_of_foot` takes each effect's place
-from `Kernel.footOf`'s offsets (`Kernel.Foot.effAt_path` and `Kernel.Foot.Accs.of_foot`,
-MojoProof/Kernels/FootAt.lean) and the last block's run from the entry check. At vector_addition
-no premise is proved by hand: each check is by evaluation.
+(`Kernel.Foot.block_holds`) when no path's last block exits by a `phi`. At vector_addition no
+premise is proved by hand: each check is by evaluation.
 
-The guards' loads rest on `Kernel.Foot.ElemAt.load_ro`: a memory that keeps the start's blocks
-(`Kernel.Foot.Keeps`) holds data in a buffer that is only read. For a buffer both read and written,
-whose bytes `Keeps` lets a store replace with poison, that is not proved. `vadd_safe_tree` covers
-one program (IR 793e5fe3) at every launch of its test. `Kernel.footOf` checks each parameter's
-`byval` (`Kernel.byvalOne`, its type dense) and each literal extent (below 2^63), then only the
-paths it is given: each buffer access on them indexes its buffer by the global thread index, each
+The guards' loads rest on `Kernel.Foot.load_val` and `Kernel.Foot.Keeps.read_data`: a memory that
+keeps the start's blocks (`Kernel.Foot.Keeps`) holds data in every buffer the footprint reads,
+written or not, since each block's effects keep data bytes (`Kernel.Foot.KeepsData`).
+MojoProofTest/FootInPlace.lean proves a kernel whose one buffer is read and written by `mojo_foot`.
+`vadd_safe_tree` covers one program (IR 793e5fe3) at every launch of its test.
+
+`Kernel.footOf` checks each parameter's `byval` (`Kernel.byvalOne`, its type dense) and each extent
+naming no argument (below 2^63 bytes, `Kernel.Extent.fits`; one naming an argument is not compared
+with it), then only the paths it is given: each store, and each buffer load a guard bounds, indexes
+its buffer by the global thread index, another buffer load is read at a proved bound (below), each
 other load reads offset zero of the thread's own `byval` copy, and the entry check
-(`coversEntryWith`) and the tree check (`pathTree`) tie the paths to the kernel. It accepts 11 of
-the 268 IR files of tests/corpus and tests/sweep, all elementwise at the global index, bounded by a
-count parameter or a literal. It also reads the global index at a literal stride
-(`Kernel.fnStride`, each thread's cell `Kernel.cellOf`) and computed in 32 bits
-(`Kernel.isGidx32`), and unsigned guards (`Kernel.ultPol`); no file of the 268 is accepted by
-these alone. A bound on a read-only buffer's index that is not the global index,
-`Kernel.idxUb`, is proved for every program (`Kernel.idxUb_holds`; proofs/safe.md, "The index
-bound of read-only buffers"); `Kernel.footOf` does not read it yet.
-Its family is one line: `mojo_foot` also proves its premises at a launch, arguments and memory it
-finds (`n.wit`), or refuses.
+(`coversEntryWith`) and the tree check (`pathTree`) tie the paths to the kernel.
+
+It accepts 12 of the 268 IR files of tests/corpus and tests/sweep: 11 elementwise at the global
+index, bounded by a count parameter or a literal, and 4a6ca6ec (conv3d_transpose_qrscf_to_nk), whose
+read index is not the global index. It also reads the global index at a literal stride
+(`Kernel.fnStride`, each thread's cell `Kernel.cellOf`) and computed in 32 bits (`Kernel.isGidx32`),
+and unsigned guards (`Kernel.ultPol`); no file of the 268 is accepted by these alone.
+
+A load whose index no guard bounds is read at a bound on its index, `Kernel.idxUb`, proved for every
+program (`Kernel.idxUb_holds`; proofs/safe.md, "The index bound of read-only buffers"): the buffer's
+extent is the bound plus one times the access size (`Kernel.idxCnt`), and such a buffer is never
+written (`Kernel.footOf_writes`). 4a6ca6ec's family is `Kernels.qrscfNk_safe` (below).
 
 gpu-intro's vector_addition (max/examples/gpu-intro/vector_addition.mojo, IR 4343bce2) is
 `Kernel.Safe` at every launch of its footprint's launch test and arguments and memory of
@@ -127,11 +124,14 @@ arguments and memory; its footprint's bound is the literal 1000
 (227fc544, a0b4d9d2: `Kernels.vmul_safe`, `Kernels.vsub_safe`, MojoProof/Kernels/FootFams.lean) and
 its f16 and bf16 vadd (b15c0625, de5bc266: MojoProofTest/FootFams.lean), none a Modular function.
 
-cumsum's mask-clearing kernel (max/kernels/src/nn/cumsum.mojo:608, IR f8baf2a1) is `Kernel.Safe`
-at every launch of its footprint's launch test and arguments and memory of its `Kernel.Foot.Pre`
-(`Kernels.cumsumClear_safe`,
-MojoProof/Kernels/CumsumFoot.lean:42, by `mojo_foot`); MojoProofTest/CumsumFoot.lean meets its
-premises at its test's launch, one block of 128 threads (`safe3`, zero masks). One program.
+cumsum's mask-clearing kernel (max/kernels/src/nn/cumsum.mojo:608, IR f8baf2a1) and conv3d's QRSCF
+filter transpose (max/kernels/src/nn/conv/gpu/im2col_matmul_3d.mojo:178, IR 4a6ca6ec) are each
+`Kernel.Safe` at every launch of its footprint's launch test and arguments and memory of its
+`Kernel.Foot.Pre` (`Kernels.cumsumClear_safe`, MojoProof/Kernels/CumsumFoot.lean:42, and
+`Kernels.qrscfNk_safe`, MojoProof/Kernels/QrscfFoot.lean:48, by `mojo_foot`);
+MojoProofTest/CumsumFoot.lean and QrscfFoot.lean meet the premises at the tests' launches, one block
+of 128 threads (`safe3`, zero masks) and 864 blocks of 256 (`qSafe`, zero-filled blocks, not the
+test's data). One program each.
 
 ## The sweep of Modular's GPU tests
 
@@ -150,21 +150,24 @@ Of the 13,188, the loop-free mode applies (`coversEntry` holds) in 96.
 The witness step tries to read each one's launch from its test and checks the generated theorem only
 where it reads one (checker revision `e6afdecc7a033874`, at 0f9061c3 on 12-05, witness
 reader `273487be59bcaec4`, `--max-threads` 1024): 2 are proved at their examples' geometry and sizes
-with zero-filled memory, the inputs read-only. One is vector_addition of max/examples/gpu-functions
-(2 blocks of 5 threads, three buffers of 10 zeros,
-`safe_vector_addition_vector_addition6A6A_793e5fe36a195e73`; the example fills its inputs with 1.25
-and 2.5, so the theorem is about neither those values nor every input), where the test reaches its
-enqueue call (`ctx.enqueue_function` at vector_addition.mojo:51) with these arguments if the
-example's 11 pinned calls before it return normally (DeviceContext, three ctx.enqueue_create_buffer,
-two enqueue_fill, three TileTensor, ceildiv and Int32, witness.tsv's `# condition` line).
+with zero-filled memory, the inputs read-only.
+
+One is vector_addition of max/examples/gpu-functions (2 blocks of 5 threads, three buffers of 10
+zeros, `safe_vector_addition_vector_addition6A6A_793e5fe36a195e73`; the example fills its inputs
+with 1.25 and 2.5, so the theorem is about neither those values nor every input), where the test
+reaches its enqueue call (`ctx.enqueue_function` at vector_addition.mojo:51) with these arguments if
+the example's 11 pinned calls before it return normally (DeviceContext, three
+ctx.enqueue_create_buffer, two enqueue_fill, three TileTensor, ceildiv and Int32, witness.tsv's
+`# condition` line).
 
 The other is gpu-intro's vector_addition (IR 4343bce2, 4 blocks of 256 threads, three buffers of
 1,000 zeros, `safe_vector_addition_vector_addition6A6A_4343bce2f2bfb847`), launched in the compiled
 suite of a `comptime if not has_accelerator()`, where the test reaches its launch
 (`ctx.enqueue_function` at its :96) on a chain of calls with no may-edge, if the pinned calls at 21
 call sites before it return normally (a site in a loop runs once each iteration),
-`Float64(i).__mul__` at :68 among them. Both are on the footprint's route (no thread run): 8.31 s,
-3.49 GB and 18.04 s, 4.23 GB.
+`Float64(i).__mul__` at :68 among them. Both are on the footprint's data route (no thread run, no
+byte of the memory read): 9.99 s, 3.90 GiB and 10.24 s, 3.90 GiB (`lake env lean` of the command
+alone, imports included).
 
 The coverage history counts only the `correct` rows with a witness: 3 kernel functions
 (vector_addition, gemv_kernel and the naive matmul, at `ElemSep.vadd_sep`, `GemvDet.cellsSep` and
@@ -347,12 +350,14 @@ ties the output's bytes to the input words (`Elem.Out` of `matBytes`), `K` at mo
 strides and an output block, at every valid launch with z sides 1, at least as many x threads as
 rows and a y thread: in every observation of an admitted complete run, the floats of the output
 block at the rows' cells (row `i`'s at byte `i * sC * w`, `1 ≤ sC`, `w` the float's stored size)
-meet the rule (`MojoProof.Tile.mat_holds`; instance: the naive matmul family under `Mat.Pre` and
-sizes below `2 ^ 31`, `MojoProofTest.TileNaive.naive_holds`, its two words computed at one launch
-in `naive_words`). Its behaviors, the observed output words of the setups it runs on, meet the spec
-through `MojoProof.Core.MeetsAt` when every setup fits (`MojoProof.Tile.kernelRows_meetsAt`; the
-naive family at every row stride, `MojoProofTest.TileNaive.naive_meetsAt`, with a behavior at every
-size within its bounds and every input words, `naive_rows`).
+meet the rule (`MojoProof.Tile.mat_holds`).
+
+Its instance is the naive matmul family under `Mat.Pre` and sizes below `2 ^ 31`
+(`MojoProofTest.TileNaive.naive_holds`, its two words computed at one launch in `naive_words`). Such
+a kernel's behaviors, the observed output words of the setups it runs on, meet the spec through
+`MojoProof.Core.MeetsAt` when every setup fits (`MojoProof.Tile.kernelRows_meetsAt`; the naive
+family at every row stride, `MojoProofTest.TileNaive.naive_meetsAt`, with a behavior at every size
+within its bounds and every input words, `naive_rows`).
 
 Strided lanes added along a tree per row meet `Spec.matVec (laneVecGrade W depth ⌈n / W⌉)` through
 `MeetsAt` for every IEEE format, lane count and tree (`MojoProof.Tile.rowTrees_meetsAt`), and gemv's
@@ -594,8 +599,8 @@ products it records (`Block.soundC`, and along a path `Block.sound_pathC`; a pro
 through a `select` is outside the fragment, above). And with the checker's `alloca` flag on, a block
 with `alloca`s runs as its summary says, each `alloca` a fresh block (`SNode.fresh`) put in front of
 the frame's `alloca` blocks (`Block.soundAt`, `Block.sound_alloca`). After an `alloca`,
-`getelementptr`, `icmp` and `ptrtoint` are read on the memory the block's effects make
-(`SNode.gepAfter`, `gepNAfter`, `icmpAfter`, `castAfter`, evaluated by `SEff.run`).
+`getelementptr`, `icmp`, `ptrtoint` and `addrspacecast` are read on the memory the block's effects
+make (`SNode.gepAfter`, `gepNAfter`, `icmpAfter`, `castAfter`, evaluated by `SEff.run`).
 
 With the flag, a lifetime marker on an `alloca` is the effect `SEff.live`, the semantics' rule
 (`Mem.setLive`), so an access outside the lifetime is a fault of the summary's obligations
@@ -1043,13 +1048,14 @@ For every `K` up to the input strides (`K ≤ 768` at the GEMM test's), a finite
 `dotBound` of the real product at every oracle (`MojoProofTest.NaiveFam.matmul_error`;
 `MojoProofTest.NaiveKernel.matmul_error`), and at a thread whose oracle fuses no round the cell is
 TorchLean's `Tensor.matmul`, the same word or both NaNs (`MojoProofTest.NaiveFam.matmul_nanEq`;
-`MojoProofTest.NaiveKernel.matmul_nanEq`). For the same kernels compiled with contraction off, the
-cell is `Tensor.matmul`'s up to NaNs at every oracle (`MojoProofTest.NaiveOff.matmul_nanEqF`;
-`MojoProofTest.NaiveOff.matmul_nanEq` at the GEMM test's). The contraction-off build under an
-oracle family observes exactly what the original observes under that family's never-fusing rows
-(`neverFuse`; `Kernel.Obs.contractOff_iff`, for programs with no `fpext` or `fptrunc` and no
-`maxnum`, `minnum` or `rsqrt.approx` intrinsic, the build's module the original's `contractOff`, its
-layout and intrinsics the original's).
+`MojoProofTest.NaiveKernel.matmul_nanEq`).
+
+For the same kernels compiled with contraction off, the cell is `Tensor.matmul`'s up to NaNs at
+every oracle (`MojoProofTest.NaiveOff.matmul_nanEqF`; `MojoProofTest.NaiveOff.matmul_nanEq` at the
+GEMM test's). The contraction-off build under an oracle family observes exactly what the original
+observes under that family's never-fusing rows (`neverFuse`; `Kernel.Obs.contractOff_iff`, for
+programs with no `fpext` or `fptrunc` and no `maxnum`, `minnum` or `rsqrt.approx` intrinsic, the
+build's module the original's `contractOff`, its layout and intrinsics the original's).
 
 At an oracle that fuses the two can differ: a kernel of one `fmul contract` and one `fadd contract`
 observes a word under fusion that its contraction-off build never observes
@@ -1389,14 +1395,16 @@ accumulation contract (trusted, T14; docs/proofs/tensor-core.md).
 
 The grid runs a warp's `mma` under the launch's accumulation policy (`Launch.acc`, an `MmaAcc`;
 `gridAcc` by default, `seqAcc` the round-to-nearest sequential one, with contracts `gridAcc_ok` and
-`seqAcc_ok`): for every launch, grid and warp that lies whole in its block and whose 32 lanes wait
-at one `mma` at one instruction, with the same decisions at their conditions (`Thread.decisions`)
-and in no cycle with several entries (`Thread.irreducibleAt`), of a shape `Mma.table` lists with
-bf16 or f16 inputs and an f32 accumulator, on finite words, with no range, nonnull or align on the
-waiting functions' returns, `fire` returns a grid with the same memory and other threads, each lane
-resumed with its D registers, which hold the policy's value of the tiles its A, B and C registers
-encode (`Grid.fire_mma`). On the lanes' registers, `mma` and `ldmatrix` give the fragments' tiles
-(`mmaWarp_spec`, `ldmWarp_spec`).
+`seqAcc_ok`).
+
+`Grid.fire_mma`: for every launch, grid and warp that lies whole in its block and whose 32 lanes
+wait at one `mma` at one instruction, with the same decisions at their conditions
+(`Thread.decisions`) and in no cycle with several entries (`Thread.irreducibleAt`), of a shape
+`Mma.table` lists with bf16 or f16 inputs and an f32 accumulator, on finite words, with no range,
+nonnull or align on the waiting functions' returns, `fire` returns a grid with the same memory and
+other threads, each lane resumed with its D registers, which hold the policy's value of the tiles
+its A, B and C registers encode. On the lanes' registers, `mma` and `ldmatrix` give the fragments'
+tiles (`mmaWarp_spec`, `ldmWarp_spec`).
 
 Tests: MojoProofTest/TensorCoreGrid.lean (one program at two shapes, and refusals at m16n8k24 bf16
 and m16n8k32 f16) and TensorCoreWarp.lean. One A100 agrees with the `mma.m16n8k16` bf16 and

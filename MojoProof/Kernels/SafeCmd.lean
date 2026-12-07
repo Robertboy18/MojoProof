@@ -1,6 +1,7 @@
 import MojoProof.Kernels.Apart
 import MojoProof.Kernels.FootCmd
 import MojoProof.Kernels.Safe
+import MojoProof.LLVM.Mutate
 import MojoProof.Sym.KernelCmd
 import MojoProof.Sym.Walk
 
@@ -37,7 +38,8 @@ proof line (docs/proofs/safe.md, "The spec-free mode").
 * `MojoProof.Sym.Kernel.firstFail`: the first obligation of the admission that does not hold, as
   text; `MojoProof.Sym.Kernel.walkFail`: the first thread whose walk gives no path.
 * `mojo_safe n := P fn`: derives `fn`'s parameter clauses (`clausesFor`), runs `mojo_kernel` with
-  them (the summaries, the paths, `n.covers`; `coversFor`, MojoProof/Kernels/FootCmd.lean), unless
+  them up to `n.sound_of` (the summaries, the paths, `n.covers`, no `n.args`, `n.starts` or
+  `n.sound`; `coversFor`, MojoProof/Kernels/FootCmd.lean), unless
   an earlier `covers` theorem of the same program and kernel exists, which it then uses; and adds
   `n.safe`, `Kernel.safe_of_admits` at that theorem (or uses an earlier theorem of that
   statement). `mojo_safe n := P fn contract`
@@ -74,17 +76,29 @@ proof line (docs/proofs/safe.md, "The spec-free mode").
 * The footprint's route: `mojo_safe n := P fn at L args m ch ω hm hf` without `walk` and `contract`,
   when `MojoProof.Sym.Kernel.footRoute` passes at that launch, arguments and memory (evaluated:
   `Kernel.footOf` accepts the paths, the program's tests `Kernel.progOk`, the footprint's launch
-  test, the test of its caller's side `Kernel.Foot.pre?`, and `sharedFits`). It elaborates `hm`
-  against its type (`m.BytesIn m.Known`; an error there, or a hole left, as `_`, refuses the
-  command), which the route's theorems do not use. After `n.safe` it adds, by `mojo_foot`'s code
+  test, the test of its caller's side `Kernel.Foot.pre?`, and `sharedFits`; on the data route
+  below, when the memory's `next` is positive and its block 0 absent, `Kernel.Foot.pre?` as the
+  right side of `Kernel.Foot.pre?_of_data`, which reads no byte of the memory and is equal to it
+  at every memory of `Mem.DataBelow`). `hm` (whose type,
+  `m.BytesIn m.Known`, the route's theorems do not use) and `hf` are checked as the next item
+  says. After `n.safe` it adds, by `mojo_foot`'s code
   (`elabFam`, MojoProof/Kernels/FootCmd.lean), `n.foot` (the footprint), its equation n.foot_eq
   (`Kernel.footOf` at the paths is `some n.foot`, its `isSome` by `decide +kernel`), `n.fam`
   (`Kernel.Safe` at every launch that `n.foot`'s launch test accepts (`hL`), every arguments and
   memory of its `Kernel.Foot.Pre` (`hP`) and every admission, by `Kernel.safe_of_foot_ok`,
   `Kernel.progOk` by `decide +kernel`; with a premise `hsh`, the shared memory's placement at the
   launch, unless `sharedFits` holds by `rfl` at every launch), and
-  `n.safe_at` (the statement above) as `n.fam`'s instance: the launch test and `Kernel.Foot.pre?` by
-  one `decide +kernel`, the caller's side by `Kernel.Foot.pre?_sound` at `hf`. An earlier theorem
+  `n.safe_at` (the statement above) as `n.fam`'s instance, the caller's side by
+  `Kernel.Foot.pre?_sound` at `hf`, `Kernel.Foot.pre?` by one of two routes. The data route, when
+  the caller gives `data hd` (`hd : m.DataBelow`, every block holding data bytes at exactly the
+  positions below its size, checked as `hm` is) or `m` elaborates to an application of
+  `Witness.mem` (`Witness.mem_data`, `Witness.mem_pos`, `Witness.mem_zero`): the launch test by
+  `decide +kernel`, then `Kernel.Foot.pre?_of_data` (with `hd`, `next` positive and no block 0
+  each by `decide +kernel`) and the remainder, which reads no byte of the memory, by
+  `decide +kernel`, so neither the evaluation nor the kernel's check reads a byte of the
+  memory (their cost grows with the blocks' sizes, far less than the scan's). Else the scan: the
+  launch test and `Kernel.Foot.pre?` by one `decide +kernel`, which reads every byte below each
+  block's size (`Mem.checkClosed`) and each read extent (`Mem.dataBytes?`). An earlier theorem
   `Kernel.footOf P fn paths = some c` (the least name) is reused: `n.foot` and its equation are then
   aliases of `c` and that theorem, and likewise `n.fam` of an earlier theorem of its statement; if
   the environment has `n.foot`, its equation n.foot_eq or `n.fam`, as a declaration or an alias,
@@ -92,6 +106,25 @@ proof line (docs/proofs/safe.md, "The spec-free mode").
   cost does not grow with the threads; `n.apart` and `n.obs` (at `Kernel.Apart`, which this route
   does not prove) are not added (`Kernel.Sound.exists_obs` at `n.safe_at` gives a run). When
   `Kernel.footRoute` fails, the admission as above, its errors and messages unchanged.
+* What the theorems rest on (`Mutate.refuseForeign`): every term of the caller's in a theorem the
+  command adds, and every earlier theorem it reuses by its type instead of proving, is refused
+  when a constant it names depends, through `Lean.collectAxioms` (every constant its type and
+  value name, transitively), on axioms beyond `propext`, `Classical.choice` and `Quot.sound`, the
+  message naming the first other one (`sorryAx` for a constant proved with a placeholder). The
+  terms: `P` and `fn`; with `at`, on either route, `hm`, `hf` and with `data` `hd`, each
+  elaborated against its type (`m.BytesIn m.Known`, `m.FreeAbove` and `m.DataBelow`; an error
+  there refuses the command, and so do a hole left in `hm` or `hd`, as `_`, and a placeholder for
+  a missing proof in either, `Expr.hasSorry`), and
+  the statement `n.safe_at` is to have, which holds the launch, the arguments, the memory, the
+  choice and the oracle; all after the admission's and the addresses' tests. The earlier
+  theorems: `n.table`'s and `n.safe`'s, and those `coversFor` and `elabFam` reuse (their
+  docstrings in MojoProof/Kernels/FootCmd.lean). Those checks name the slot that fails; then each
+  theorem the command adds (`n.table`, `n.safe`, `n.safe_at`, `n.apart`, `n.obs`, and on the
+  footprint's route those of `elabFam`) is elaborated once, the caller's terms in it, and added
+  only after its statement and its proof pass the same check (`addAudited`): the proof it adds is
+  the one it checked, so a term of the caller's that elaborates otherwise where it is spliced (a
+  tactic reading the local context, as `n.safe_at`'s `have` on the route, or the environment,
+  where `n.safe` and `n.fam` then are) is refused when what it elaborates to there is.
 * `mojo_safe n := P fn walk F` (and with `contract`, and with `at …`): no `mojo_kernel` and no
   `n.covers`. It summarizes every block from after its `phi`s (`n.b<i>`, the table `n.sums`; a
   block outside the fragment is refused with its name), adds `n.table`
@@ -337,10 +370,12 @@ open Lean Elab Command Meta
 
 /-- `mojo_safe n := P fn`, `mojo_safe n := P fn contract` (`fmul contract` in the fragment),
 either with `walk F` (the paths by walking the blocks' summaries, at most `F` blocks), and any of
-these with `at L args m ch ω hm hf`: the spec-free mode (the module docstring). -/
+these with `at L args m ch ω hm hf`, optionally followed by `data hd` (`hd : m.DataBelow`, for the
+footprint's data route): the spec-free mode (the module docstring). -/
 syntax (name := mojoSafe) "mojo_safe " ident " := " term:max term:max (&" contract")?
   (&" walk " num)?
-  (&" at " term:max term:max term:max term:max term:max term:max term:max)? : command
+  (&" at " term:max term:max term:max term:max term:max term:max term:max
+    (&" data " term:max)?)? : command
 
 /-- Elaborates `mojo_safe`; `unsafe` because it evaluates the function and the admission's
 first failure. -/
@@ -363,6 +398,9 @@ first failure. -/
     let fne ← instantiateMVars fne
     pure (← evalExpr Program (mkConst ``Program) Pe, ← evalExpr Func (mkConst ``Func) fne, Pe,
       fne)
+  -- the program and the function, terms of the caller's in each theorem: on no other axioms
+  for (t, e) in [(Pstx, Pe), (fnstx, fne)] do
+    liftCoreM <| Mutate.refuseForeign "mojo_safe" m!"{t.raw.prettyPrint}" e
   -- 1. the parameter clauses, from the function (not with `walk`, which runs no `mojo_kernel`)
   let cls ← if walkF.isSome then pure "" else match clausesFor fn.params with
     | .ok c => pure c
@@ -405,11 +443,14 @@ first failure. -/
           | .str _ "table", .thmInfo t => if t.type == tableT then some c else none
           | _, _ => none
       match earlier with
-      | some c => pure (c, some sumsN)
+      | some c => do
+        liftCoreM <| Mutate.refuseForeign "mojo_safe" m!"the earlier theorem {c}" (mkConst c)
+          m!", which it would reuse ({fnText})"
+        pure (c, some sumsN)
       | none => do
-        let tableId := mkIdent (n ++ `table)
-        elabCommand (← `(command| theorem $tableId : $(mkCIdent ``coversTable) $cq $Pstx $fnstx
-          $(mkCIdent sumsN) = true := by decide +kernel))
+        addAudited "mojo_safe" stx (base ++ `table)
+          (← `($(mkCIdent ``coversTable) $cq $Pstx $fnstx $(mkCIdent sumsN) = true))
+          (← `(by decide +kernel)) m!" ({fnText})"
         addDocStringCore (base ++ `table) s!"The block checker accepts each summary of \
           `{short sumsN}` at its block of `{fnText}` from after the block's `phi`s \
           (`coversTable {contract}`{if contract then ", with `fmul contract`" else ""}, \
@@ -439,13 +480,36 @@ first failure. -/
       (← instantiateMVars e)
   let evalWhy (f : Name) : CommandElabM (Option String) :=
     evalStr do `($(mkCIdent f) $cq $Pstx $fnstx $L $args $m $(← paths) $ch $ω)
-  -- 3a. with `at`, without `walk` and `contract`: the footprint's route when `Kernel.footRoute`
-  -- passes at the launch, arguments and memory (evaluated); the admission's tests are then not run
-  let onRoute ← if a.isNone || sumsN?.isSome || contract then pure false else liftTermElabM do
-    let e ← Term.elabTermEnsuringType (← `($(mkCIdent ``Kernel.footRoute) $Pstx $fnstx
-      $(← paths) $L $args $m)) (mkConst ``Bool)
+  -- the data route's memory: the caller gives `data hd`, or `m` elaborates to an application of
+  -- `Witness.mem`
+  let wit ← if a.isNone || !a[8].isNone then pure false else liftTermElabM do
+    let e ← Term.elabTermEnsuringType m (mkConst ``MojoProof.Sem.Mem)
     Term.synthesizeSyntheticMVarsNoPostponing
-    evalExpr Bool (mkConst ``Bool) (← instantiateMVars e)
+    pure ((← instantiateMVars e).consumeMData.isAppOf ``MojoProof.Sem.Witness.mem)
+  let evalB (t : TermElabM Lean.Term) (edit : Expr → MetaM Expr := pure) : CommandElabM Bool :=
+    liftTermElabM do
+      let e ← Term.elabTermEnsuringType (← t) (mkConst ``Bool)
+      Term.synthesizeSyntheticMVarsNoPostponing
+      evalExpr Bool (mkConst ``Bool) (← edit (← instantiateMVars e))
+  -- on the data route, when `next` is positive and block 0 absent, each `Kernel.Foot.pre?` of
+  -- `Kernel.footRoute`'s body as the right side of `Kernel.Foot.pre?_of_data`, which reads no byte
+  -- of the memory and equals it at a memory of `Mem.DataBelow` (`hd`, or `Witness.mem_data`)
+  let onData ← if a.isNone || (a[8].isNone && !wit) then pure false else
+    evalB `(decide (0 < ($m).next) && (($m).blocks 0).isNone)
+  -- the right side under the theorem's eight binders (`F`, `fn`, `l`, `args`, `m`, `h`, `hp`,
+  -- `h0`; it names none of the last three)
+  let rhs := (List.range 8).foldl (fun e _ => e.bindingBody!)
+    (← liftCoreM do pure (← getConstInfo ``Kernel.Foot.pre?_of_data).type) |>.appArg!
+  let toData (e : Expr) : MetaM Expr := do
+    let e ← deltaExpand e (· == ``Kernel.footRoute)
+    pure <| e.replace fun x => if x.isAppOfArity ``Kernel.Foot.pre? 5 then
+      some (rhs.instantiateRev (x.getAppArgs ++ #[x, x, x])) else none
+  -- 3a. with `at`, without `walk` and `contract`: the footprint's route when `Kernel.footRoute`
+  -- passes at the launch, arguments and memory (evaluated, on the data route as above); the
+  -- admission's tests are then not run
+  let onRoute ← if a.isNone || sumsN?.isSome || contract then pure false else
+    evalB (do `($(mkCIdent ``Kernel.footRoute) $Pstx $fnstx $(← paths) $L $args $m))
+      (if onData then toData else pure)
   let walkWhy ← match a.isNone, sumsN? with
     | false, some sumsN =>
       evalStr `($(mkCIdent ``Kernel.walkFail) $cq $Pstx $fnstx $L $args $m $(mkCIdent sumsN)
@@ -460,20 +524,40 @@ first failure. -/
   if let some why := apart then
     throwError "mojo_safe: the addresses at the choice {ch.raw.prettyPrint} fail the address \
       check at {Ltext}: {why} ({fnText})"
-  -- 3b. on the route, `hm` elaborated against its type, `m`'s pointer bytes known
-  -- (`Mem.BytesIn`), an error refusing the command (`Term.withoutErrToSorry`), and so do a hole
-  -- and an elaborated placeholder (`Expr.hasSorry`): the route's theorems do not use it
-  if onRoute then liftTermElabM <| Term.withoutErrToSorry do
-    let ty ← Term.elabType (← `(($m).BytesIn ($m).Known))
-    let e ← Term.elabTermEnsuringType hm ty
+  -- 3b. with `at`, on either route: `hm` and `hf` elaborated against their types (`hm`'s, the
+  -- memory's pointer bytes known, `Mem.BytesIn`, which the route's theorems do not use), an error
+  -- refusing the command (`Term.withoutErrToSorry`), and so do a hole, an elaborated placeholder
+  -- (`Expr.hasSorry`) in `hm`, and in each of `hm`, `hf` and the statement `n.safe_at` is to
+  -- have (the launch, the arguments, the memory, the choice and the oracle) a constant on other
+  -- axioms than `propext`, `Classical.choice` and `Quot.sound` (`Mutate.refuseForeign`); these
+  -- name the slot, and each theorem added below is checked again as it is added (`addAudited`),
+  -- since a term elaborated here may elaborate otherwise where it is spliced
+  unless a.isNone do liftTermElabM <| Term.withoutErrToSorry do
+    let chk (t ty : Lean.Term) (what : String) : TermElabM Unit := do
+      let e ← Term.elabTermEnsuringType t (← Term.elabType ty)
+      Term.synthesizeSyntheticMVarsNoPostponing
+      let e ← instantiateMVars e
+      if e.hasExprMVar then
+        throwError "mojo_safe: {t.raw.prettyPrint} leaves a hole of {what}, no proof ({fnText})"
+      if e.hasSorry then
+        throwError "mojo_safe: {t.raw.prettyPrint} holds a placeholder for a missing proof of \
+          {what}, no proof ({fnText})"
+      Mutate.refuseForeign "mojo_safe" m!"{t.raw.prettyPrint}" e
+        m!": no proof of {what} ({fnText})"
+    chk hm (← `(($m).BytesIn ($m).Known)) "the memory's pointer bytes (Mem.BytesIn)"
+    unless a[8].isNone do
+      chk ⟨a[8][1]⟩ (← `(($m).DataBelow))
+        "the memory's data bytes below its blocks' sizes (Mem.DataBelow)"
+    let tyf ← Term.elabType (← `(($m).FreeAbove))
+    let ef ← instantiateMVars (← Term.elabTermEnsuringType hf tyf)
     Term.synthesizeSyntheticMVarsNoPostponing
-    let e ← instantiateMVars e
-    if e.hasExprMVar then
-      throwError "mojo_safe: {hm.raw.prettyPrint} leaves a hole of the memory's pointer bytes \
-        (Mem.BytesIn), no proof ({fnText})"
-    if e.hasSorry then
-      throwError "mojo_safe: {hm.raw.prettyPrint} holds a placeholder for a missing proof of the \
-        memory's pointer bytes (Mem.BytesIn), no proof ({fnText})"
+    Mutate.refuseForeign "mojo_safe" m!"{hf.raw.prettyPrint}" (← instantiateMVars ef)
+      m!": no proof that the memory is free above its blocks (Mem.FreeAbove) ({fnText})"
+    let st ← Term.elabType (← `($(mkCIdent ``Kernel.Safe) $Pstx $fnstx $L $args $m
+      (fun ch' ω' => ch' = $ch ∧ ω' = $ω) (fun m => some m.blocks)))
+    Term.synthesizeSyntheticMVarsNoPostponing
+    Mutate.refuseForeign "mojo_safe" m!"the launch, arguments, memory, choice or oracle"
+      (← instantiateMVars st) m!" ({fnText})"
   -- 4. `n.safe`: an earlier theorem of the same statement, or one added
   let (safeE, safeT) ← liftTermElabM do
     let e ← Term.elabTerm (← if sumsN?.isSome then
@@ -486,9 +570,13 @@ first failure. -/
     if acc.isSome then acc else match c, ci with
       | .str _ "safe", .thmInfo t => if t.type == safeT then some c else none
       | _, _ => none
+  if let some c := safeN then
+    liftCoreM <| Mutate.refuseForeign "mojo_safe" m!"the earlier theorem {c}" (mkConst c)
+      m!", which it would reuse ({fnText})"
   let fmd := if contract then ", with `fmul contract` in the checker's fragment" else ""
   if safeN.isNone then
     let name := base ++ `safe
+    liftCoreM <| Mutate.refuseForeign "mojo_safe" m!"the proof of {name}" safeE m!" ({fnText})"
     liftCoreM <| addDecl (.thmDecl { name, levelParams := [], type := safeT, value := safeE })
     addDocStringCore (base ++ `safe) <| match sumsN? with
       | some sumsN => s!"**`{fnText}` is safe** (`Kernel.Safe`) for every launch, arguments \
@@ -504,41 +592,70 @@ first failure. -/
         from the function (`mojo_safe {n}`). It covers this one kernel."
   -- 5. with `at`: the kernel safe at the launch, and the witness
   if a.isNone then return
-  let atId := mkIdent (n ++ `safe_at)
   if onRoute then
     -- the footprint's route: `n.foot`, its `footOf` equation, the family `n.fam` and its instance
     let pathsT ← pathsOf "mojo_safe" coversN
     let (footN, _, famN, shFree) ←
       elabFam s!"mojo_safe {n} … at" n (n ++ `fam) Pstx fnstx fnText coversN pathsT
-    let inst ← `($(mkCIdent famN) (($(mkCIdent ``Bool.and_eq_true) _ _).mp h).1
-      ($(mkCIdent ``Kernel.Foot.pre?_sound) $hf (($(mkCIdent ``Bool.and_eq_true) _ _).mp h).2))
-    let inst ← if shFree then pure inst else `($inst rfl)
-    elabCommand (← unsealCmd (← `(command|
-      theorem $atId : $(mkCIdent ``Kernel.Safe) $Pstx $fnstx $L $args $m
-          (fun ch' ω' => ch' = $ch ∧ ω' = $ω) (fun m => some m.blocks) :=
-        have h : ($(mkCIdent ``Kernel.Foot.launch) $(mkCIdent footN) $L &&
-            $(mkCIdent ``Kernel.Foot.pre?) $(mkCIdent footN) $fnstx ($Pstx).layout $args $m) =
-            true := (by decide +kernel)
-        $inst)))
+    -- the caller's side: by its data route when the memory holds data bytes below its blocks'
+    -- sizes, by the caller's `hd` (`data hd`) or at a `Witness.mem` application by
+    -- `Witness.mem_data`; else by the scan, `Kernel.Foot.pre?` whole
+    let data? : Option (Lean.Term × Lean.Term × Lean.Term) ← if !a[8].isNone then
+        pure (some (⟨a[8][1]⟩, ← `((by decide +kernel)),
+          ← `($(mkCIdent ``Option.eq_none_of_isNone) (by decide +kernel))))
+      else if wit then
+        pure (some (← `($(mkCIdent ``MojoProof.Sem.Witness.mem_data) _ _),
+          ← `($(mkCIdent ``MojoProof.Sem.Witness.mem_pos) _ _),
+          ← `($(mkCIdent ``MojoProof.Sem.Witness.mem_zero) _ _)))
+      else pure none
+    let launchT ← `($(mkCIdent ``Kernel.Foot.launch) $(mkCIdent footN) $L)
+    let preT ← `($(mkCIdent ``Kernel.Foot.pre?) $(mkCIdent footN) $fnstx ($Pstx).layout $args $m)
+    let instOf (hl hp : Lean.Term) : CommandElabM Lean.Term := do
+      let i ← `($(mkCIdent famN) $hl ($(mkCIdent ``Kernel.Foot.pre?_sound) $hf $hp))
+      if shFree then pure i else `($i rfl)
+    let value ← match data? with
+      | none => do
+        let inst ← instOf (← `((($(mkCIdent ``Bool.and_eq_true) _ _).mp h).1))
+          (← `((($(mkCIdent ``Bool.and_eq_true) _ _).mp h).2))
+        `(have h : ($launchT && $preT) = true := (by decide +kernel)
+          $inst)
+      | some (hdT, hpT, h0T) => do
+        let inst ← instOf (← `(hl)) (← `(hp))
+        `(have hl : $launchT = true := (by decide +kernel)
+          have hp : $preT = true := ($(mkCIdent ``Kernel.Foot.pre?_of_data) $(mkCIdent footN)
+            $fnstx ($Pstx).layout $args (m := $m) $hdT $hpT $h0T).trans (by decide +kernel)
+          $inst)
+    addAudited "mojo_safe" stx (base ++ `safe_at)
+      (← `($(mkCIdent ``Kernel.Safe) $Pstx $fnstx $L $args $m
+          (fun ch' ω' => ch' = $ch ∧ ω' = $ω) (fun m => some m.blocks)))
+      value m!" ({fnText})"
     let shTxt := if shFree then "" else ", and `hsh` by `rfl`"
+    let hdTxt := if a[8].isNone then "`Witness.mem_data`, `Witness.mem_pos` and \
+        `Witness.mem_zero`: the memory is a `Witness.mem`"
+      else s!"`{a[8][1].prettyPrint}`, with the memory's `next` positive and its block 0 absent \
+        evaluated by the kernel"
+    let preTxt := if data?.isNone then "its launch test and the caller's side's test \
+        (`Kernel.Foot.pre?`) evaluated by the kernel, reading every byte below each block's size \
+        and each read extent"
+      else s!"its launch test evaluated by the kernel, and the caller's side's test \
+        (`Kernel.Foot.pre?`) by `Kernel.Foot.pre?_of_data` at the memory's data bytes ({hdTxt}), \
+        its remainder, which reads no byte of the memory, evaluated by the kernel"
     addDocStringCore (base ++ `safe_at) s!"**`{fnText}` is safe at one launch**: at the launch \
       `{Ltext}`, the arguments `{args.raw.prettyPrint}` and the memory `{m.raw.prettyPrint}`, at \
       the one address choice `{ch.raw.prettyPrint}` and oracle `{ω.raw.prettyPrint}`: \
-      `{short famN}` (`{n}.fam`) at that launch, its launch test and the caller's side's test \
-      (`Kernel.Foot.pre?`) evaluated by the kernel, the caller's side by \
+      `{short famN}` (`{n}.fam`) at that launch, {preTxt}, the caller's side by \
       `Kernel.Foot.pre?_sound` and the memory's `Mem.FreeAbove` (`hf`){shTxt}. An instance of a \
       family: no thread is run."
     return
-  let apartId := mkIdent (n ++ `apart)
   let hc : Lean.Term ← if sumsN?.isSome then
       `($(mkCIdent ``Kernel.walks_covers) $(mkCIdent coversN) $Fq $L $args $m $ch $ω)
     else pure (mkCIdent coversN)
-  elabCommand (← unsealCmd (← `(command|
-    theorem $apartId : $(mkCIdent ``MojoProof.Sem.Kernel.Sound) $Pstx $fnstx $L $args $m
+  addAudited "mojo_safe" stx (base ++ `apart)
+    (← `($(mkCIdent ``MojoProof.Sem.Kernel.Sound) $Pstx $fnstx $L $args $m
         (fun ch' ω' => ch' = $ch ∧ ω' = $ω) (fun m => some m.blocks)
-        ($(mkCIdent ``MojoProof.Sem.Kernel.Apart) (fun a => (($Pstx).layout.ptr a).1)) :=
-      $(mkCIdent ``MojoProof.Sem.Kernel.sound_apart) (hfn := rfl) $hc $hm $hf
-        (by decide +kernel))))
+        ($(mkCIdent ``MojoProof.Sem.Kernel.Apart) (fun a => (($Pstx).layout.ptr a).1))))
+    (← `($(mkCIdent ``MojoProof.Sem.Kernel.sound_apart) (hfn := rfl) $hc $hm $hf
+        (by decide +kernel))) m!" ({fnText})"
   let atWhat := if sumsN?.isSome then
       s!"the walks of the threads (`Kernel.walks_covers` at `{coversN}`)" else s!"`{coversN}`"
   addDocStringCore (base ++ `apart) s!"**`{fnText}` is safe at one launch with addresses that \
@@ -549,22 +666,22 @@ first failure. -/
     (`Kernel.sound_apart` at {atWhat}, the admission with the test decided by \
     `decide +kernel`). A test of one launch, one choice and one oracle: it names no footprint \
     and no family."
-  elabCommand (← `(command|
-    theorem $atId : $(mkCIdent ``Kernel.Safe) $Pstx $fnstx $L $args $m
-        (fun ch' ω' => ch' = $ch ∧ ω' = $ω) (fun m => some m.blocks) :=
-      $(mkCIdent ``Kernel.Safe.of_sound) $(mkCIdent (base ++ `apart))))
+  addAudited "mojo_safe" stx (base ++ `safe_at)
+    (← `($(mkCIdent ``Kernel.Safe) $Pstx $fnstx $L $args $m
+        (fun ch' ω' => ch' = $ch ∧ ω' = $ω) (fun m => some m.blocks)))
+    (← `($(mkCIdent ``Kernel.Safe.of_sound) $(mkCIdent (base ++ `apart)))) m!" ({fnText})"
   addDocStringCore (base ++ `safe_at) s!"**`{fnText}` is safe at one launch**: at the launch \
     `{Ltext}`, the arguments `{args.raw.prettyPrint}` and the memory `{m.raw.prettyPrint}`, at \
     the one address choice `{ch.raw.prettyPrint}` and oracle `{ω.raw.prettyPrint}` \
     (`Kernel.Safe.of_sound` at `{n}.apart`, whose admission the kernel decides). A test of one \
     launch."
-  let obsId := mkIdent (n ++ `obs)
-  elabCommand (← `(command|
-    theorem $obsId : Launch.Valid $L ∧ ∃ y, $(mkCIdent ``Kernel.Obs) $Pstx $fnstx $L $args $m
+  addAudited "mojo_safe" stx (base ++ `obs)
+    (← `(Launch.Valid $L ∧ ∃ y, $(mkCIdent ``Kernel.Obs) $Pstx $fnstx $L $args $m
         (fun m => some m.blocks) $ch $ω y ∧
-        $(mkCIdent ``MojoProof.Sem.Kernel.Apart) (fun a => (($Pstx).layout.ptr a).1) y :=
-      ⟨$(mkCIdent ``Launch.Valid.of_valid) (by decide),
+        $(mkCIdent ``MojoProof.Sem.Kernel.Apart) (fun a => (($Pstx).layout.ptr a).1) y))
+    (← `(⟨$(mkCIdent ``Launch.Valid.of_valid) (by decide),
         $(mkCIdent ``Kernel.Sound.exists_obs) $(mkCIdent (base ++ `apart)) ⟨rfl, rfl⟩⟩))
+    m!" ({fnText})"
   addDocStringCore (base ++ `obs) s!"**The witness of `{n}.apart`**: the launch `{Ltext}` is \
     valid (`Launch.Valid.of_valid`), and some complete run of `{fnText}` on it at the choice \
     `{ch.raw.prettyPrint}` and oracle `{ω.raw.prettyPrint}` is observed with blocks whose \

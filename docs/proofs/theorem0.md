@@ -267,7 +267,7 @@ address choice, oracle and observation that reads only the blocks. It proves it 
 `Sound.of_one_run` at `sig` with the instance `OneRun sig` (`sound_sig`,
 MojoProof/Sym/SigKernel.lean:146, in the library because gemv's and gevm's theorems use it
 through `kernel_sound_sig`), and carries the core's `Sound` back to `Grid.Sound`
-(`Grid.Sound.of_sig`, SigKernel.lean:195, in the library because `Kernel.Sound.of_sig`, which
+(`Grid.Sound.of_sig`, SigKernel.lean:199, in the library because `Kernel.Sound.of_sig`, which
 MojoProofTest/GemvObs.lean's observations of gemv's and gevm's theorems use, goes through it). It
 uses no `Grid.start_sound`, `Grid.sound_of_one_run` or `Grid.confluent`; `OneRun sig` reaches
 `Grid.confluent` only through `Grid.start_oneRun`. Without their docstrings the example takes 9

@@ -60,7 +60,8 @@ make (SNode.icmpAfter)); refused (on a non-integer type): SState.stmt takes icmp
 only
 Inst.fcmp: refused: SState.stmt has no case for it
 Inst.cast: Sym.exec_cast (the casts castV evaluates (castOk): not fptoui, fptosi or inttoptr;
-ptrtoint after an alloca on the memory the effects before it make (SNode.castAfter)); refused
+ptrtoint and addrspacecast after an alloca on the memory the effects before it make
+(SNode.castAfter)); refused
 (fptoui, fptosi, inttoptr or an ill-typed cast): SState.stmt takes the casts castOk admits
 (castOk_iff: those castV evaluates)
 Inst.select: Sym.exec_select (at every first-class type, at the first operand's type); refused

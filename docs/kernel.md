@@ -489,9 +489,14 @@ parentheses, which the table leaves out.
 | `mat: inv: n.runInv does not elaborate: the edge into the loop is not discharged by mojo_obl at the thread's 2-D index facts, or Mat.Head at the loop head is not proved by mojo_inv (fn): ⊢ …` | the chain's path into the loop has a condition `mojo_obl` does not prove at a thread in bounds, so `Hin` would need it as a further premise; or `Mat.Head` is not proved at the loop head. After the colon, in this row and the one above, the first error of the failed attempt from its first goal on, without the goal's hypotheses |
 | `mat: inv: n.kept does not elaborate: the function at the loop head is not proved by mojo_inv, or a register the loop keeps (LoopSeg.kept, numbers rs) has no value there by obl_have (fn): …` | `obl_have` computes no value, closed or `Classical.choose`, for a register of `LoopSeg.kept` at the loop head from the clause's facts, or mojo_inv does not prove the function there. After the colon, the first error of the failed attempt from its first goal on, without the goal's hypotheses |
 
-Two errors come from proofs, not checks. A scalar whose attributes do not accept its value by
-evaluation is an error at `n.starts`. If `mojo_ret` does not prove a thread's path, for instance
-because `bytes` is not what the kernel stores, the error is at `n.ret`.
+Two errors come from proofs, not checks. A scalar marked `noundef` and `range` is refused before
+`n.starts`, the start at every word of each scalar, which the start refuses at a word outside the
+range: the message names the scalar, its parameter and the two attributes. A scalar whose other
+attributes do not accept its value by evaluation is an error at `n.starts`, whose message names a
+hypothesis of the generated proof (such as ``Unknown identifier `ht✝` ``), not the scalar;
+`mojo_foot` and `mojo_safe` run `mojo_kernel` only up to `n.sound_of` (`coversFor`), so they reach
+neither. If `mojo_ret` does not prove a thread's path, for instance because `bytes` is not what the
+kernel stores, the error is at `n.ret`.
 
 Without `map2`, a kernel that is not a constant or a program with globals is not refused, but the
 command stops after `n.sound_of`.
@@ -738,8 +743,18 @@ before it. Tests in MojoProofTest/SymCall.lean:
 
 `Sym.Grid.start_ok` gives `Grid.start`'s `.ok` for every program, kernel, launch, arguments,
 memory, address choice and oracle. Its premises are ones a caller checks:
-- `Func.check` passes, which asks among its checks that the module define a function of the
-  kernel's name with a body (`Module.defines`; the names are compared, not the bodies);
+- `Func.check` passes, which asks among its checks that every function, return and parameter
+  attribute be one the importer accepts at its place and type (`Attr.placeBad`, `Attr.valueBad` with
+  `Attr.tyBad`, `Attr.rangeOk`, `Attr.fnBad`, `Attr.payloadBad`, `Attr.sigBad` with the result's
+  attributes and types (no parameter, and no result but `void`, of no size or holding a vector of
+  no elements, `Ty.noLanes`), `Func.entryBad`, `Func.convBad` on a declaration, and
+  `Param.byvalBad`: `byval(T)` only on a `ptr`, `T` of a size), that each operand be of the class
+  its position takes (`Inst.classBad`, `Inst.operandBad`, `Term.classBad`) and one naming a
+  parameter be of its type (`Func.paramUseBad`), that each `load`, `store`
+  and `alloca` type have a size and each cast's types meet its rule (`Func.stmtTyBad`), that every
+  direct call name a function the module defines or declares and match it (`Func.callsBad`:
+  `Func.callTypeBad`, `Func.immAt` at the positions `Func.immPos`, then `Func.callBad`), and that
+  the module define a function of the kernel's name with a body (`Module.defines`, by name);
 - the launch passes `Func.checkLaunch`: as many arguments as parameters, and the block within the
   kernel's `nvvm.maxntid` or of its `nvvm.reqntid` shape, if it has one, as a string attribute
   or as `!nvvm.annotations` entries (`maxntidx` to `reqntidz`; `kernel` admitted, other keys

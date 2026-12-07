@@ -1,5 +1,5 @@
 import MojoProof.Kernels.Vadd
-import MojoProof.Kernels.Foot
+import MojoProof.Kernels.FootOf
 import MojoProof.Sym.PathTree
 
 /-!
@@ -46,9 +46,10 @@ A copy of another type than a struct:
 
 Parameters whose `byval` attributes `Kernel.footOf` refuses (`Kernel.byvalOne`), on `retText`, a
 one-block `ret void` kernel whose one parameter is replaced in Lean (the importer refuses both):
-* `qF` (marked `byval` twice) and `qI` (an `i32` marked `byval`): `Kernel.footOf` refuses both at
-  the block checker's one path, and `footOfOld`, its body without the check (a mutant), accepts
-  both, with no buffer and no scalar; the pointer marked `byval` once is accepted by both.
+* `qF` (marked `byval` twice), `qI` (an `i32` marked `byval`) and `qS` (a pointer of space 1
+  marked `byval` once): `Kernel.footOf` refuses the three at the block checker's one path, and
+  `footOfOld`, its body without the check (a mutant), accepts them, with no buffer and no scalar;
+  the pointer of the generic space marked `byval` once is accepted by both.
 * `qF_no_pre`: at every kernel whose parameters are `[qF]`, no footprint's `Kernel.Foot.Pre`
   holds, at any layout, arguments and memory: the mutant's footprint has no caller.
 
@@ -251,6 +252,11 @@ def retText : String :=
 /-- An `i32` parameter marked `byval(i32)`: `byval` on a non-pointer. -/
 def qI : Param := ⟨.int 32, [.ty "byval" (.int 32)], some 0⟩
 
+/-- A pointer of address space 1 marked `byval({ptr, i64})` once: `byval` on a pointer of another
+space than the generic one, which the start's argument check (`argOk`) refuses at every argument.
+-/
+def qS : Param := ⟨.ptr 1, [.flag "noundef", .ty "byval" (.struct [.ptr 0, .int 64])], some 0⟩
+
 /-- `Kernel.footOf` without its check of the parameters' `byval` attributes (`Kernel.byvalOne`):
 its body before that check (a mutant). -/
 def footOfOld (P : Program) (fn : Func) (paths : List (List (Nat × List Cond × Summary))) :
@@ -261,7 +267,10 @@ def footOfOld (P : Program) (fn : Func) (paths : List (List (Nat × List Cond ×
     match accs.flatten.foldlM (fun bs a => Kernel.addBuf a.1 bs) [] with
     | none => none
     | some bufs =>
-      let scalars := (accs.flatten.filterMap (·.2)).eraseDups
+      if !(bufs.all fun e => !e.writes || Kernel.guardExt e.extent) ||
+          !(bufs.all fun e => e.extent.fits P.layout e.space) then none else
+      let s₀ := (accs.flatten.filterMap (·.2)).eraseDups
+      let scalars := s₀ ++ Kernel.bitScalars fn paths s₀
       if (bufs.all fun e => !(e.inv && e.writes)) &&
           (scalars.all fun s => fn.params[s.param]?.any (·.byval?.isNone)) &&
           (paths.all fun p => Kernel.pathConds P fn (p.length + 1) (scalars.map (·.param)) [] p) &&
@@ -271,16 +280,18 @@ def footOfOld (P : Program) (fn : Func) (paths : List (List (Nat × List Cond ×
         some ⟨bufs, scalars, Kernel.launchOf P fn⟩
       else none
 
--- The mutant is `Kernel.footOf` without the check: the check, then the mutant's body.
+-- The mutant is `Kernel.footOf` without the checks: the checks, then the mutant's body.
 example (P : Program) (fn : Func) (paths : List (List (Nat × List Cond × Summary))) :
     Kernel.footOf P fn paths =
-      if !fn.params.all Kernel.byvalOne || !fn.byvalPlaced P.layout (fn.params.map fun _ => .undef)
+      if !fn.params.all Kernel.byvalOne ||
+          !fn.byvalPlaced P.layout (fn.params.map fun _ => .undef) ||
+          !(Kernel.fnStride fn).all (fun C => decide (C < 2 ^ 31))
       then none else footOfOld P fn paths := rfl
 
--- A parameter marked `byval` twice (`qF`) or an `i32` marked `byval` (`qI`), on the one-block
--- `ret void` kernel with the block checker's one path: `Kernel.footOf` refuses both, and the
--- mutant accepts both (with no buffer and no scalar); the pointer marked `byval` once is
--- accepted by both.
+-- A parameter marked `byval` twice (`qF`), an `i32` marked `byval` (`qI`) or a pointer of space 1
+-- marked `byval` once (`qS`), on the one-block `ret void` kernel with the block checker's one
+-- path: `Kernel.footOf` refuses the three, and the mutant accepts them (with no buffer and no
+-- scalar); the pointer of the generic space marked `byval` once is accepted by both.
 #guard match textPaths retText with
   | some (P, fn, ps) => ps.length == 1 && fn.params.length == 1 &&
     (Kernel.footOf P fn ps).isSome && (footOfOld P fn ps).isSome &&
@@ -288,6 +299,8 @@ example (P : Program) (fn : Func) (paths : List (List (Nat × List Cond × Summa
     (footOfOld P { fn with params := [qF] } ps).any (fun F => F.bufs.isEmpty && F.scalars.isEmpty)
       && (Kernel.footOf P { fn with params := [qI] } ps).isNone &&
     (footOfOld P { fn with params := [qI] } ps).any (fun F => F.bufs.isEmpty && F.scalars.isEmpty)
+      && (Kernel.footOf P { fn with params := [qS] } ps).isNone &&
+    (footOfOld P { fn with params := [qS] } ps).any (fun F => F.bufs.isEmpty && F.scalars.isEmpty)
   | none => false
 
 /-- **No caller meets a footprint at a parameter marked `byval(float)` and `byval({ptr, i64})`**:

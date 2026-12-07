@@ -209,7 +209,7 @@ theorem lane (k : Nat) (hk : k = 4 ∨ k = 8) : ∀ j < k, RunsVia (c k (0 + j))
     ToWait.of_runTo (fuel := 4) ?_, ⟨?_, rfl, rfl, rfl⟩, stop k (ph k 2).1 (ph k 2).2 j, _, _,
     SymColl.shflDecl, (ph k 1).2, ToWait.of_runTo (fuel := 4) ?_, ⟨?_, rfl, rfl, rfl⟩, (ph k 1).2,
     Runs.of_runTo (fuel := 4) (u := stop k (ph k 3).1 (ph k 3).2 j) (m₁ := (ph k 1).2) ?_, rfl⟩ <;>
-    rcases hk with rfl | rfl <;> interval_cases j <;> kernel_rfl
+    rcases hk with rfl | rfl <;> interval_cases j <;> kernel_rfl_late
 
 /-- **Past the barrier the lanes wait at `stat k 1` and `stat k 2`, on the memory past the
 barrier**, at 4 and at 8 threads: for `i = 1, 2`, thread `n < k` runs from `(ph k i).1 n` on

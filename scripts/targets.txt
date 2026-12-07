@@ -358,6 +358,7 @@ MojoProof.Kernels.vmul_safe.wit
 MojoProof.Kernels.vsub_safe.wit
 MojoProof.Kernels.vaddIntro_safe.wit
 MojoProof.Kernels.cumsumClear_safe.wit
+MojoProof.Kernels.qrscfNk_safe.wit
 # block checker (Sym/Block, Sym/Term, Sym/Loop, Sym/PtrMem)
 MojoProof.Sym.Block.sound
 MojoProof.Sym.Block.sound_pathWith_ptrs
@@ -466,6 +467,7 @@ MojoProof.LLVM.Ty.sameEachAs
 MojoProof.LLVM.Ty.sameFieldsAs
 MojoProof.LLVM.Printer.labelName
 MojoProof.Sym.argsOnlyVal_trap
+MojoProof.LLVM.Intrinsic.candidates_imm
 # layout laws (MojoProof/Core/Layout/)
 MojoProof.Core.Layout.Lay.compose
 MojoProof.Core.Layout.Lay.call_add
@@ -676,8 +678,19 @@ MojoProof.Sym.Kernel.footRoute
 MojoProof.Sym.mojoFoot
 MojoProof.Kernels.cumsumClear_safe.sound_of
 MojoProof.Sym.Kernel.Foot.le_cell
+MojoProof.Kernels.qrscfNk_safe.sound_of
+MojoProof.Sym.Kernel.footOf_closed
+MojoProof.Sym.Kernel.xorGuard_lt
+MojoProof.Sym.Kernel.xor_apart
+MojoProof.Sym.Kernel.andParts_eval
+MojoProof.Sym.Kernel.Foot.ElemAt.load_ro
+MojoProof.Sym.Kernel.Foot.Keeps.of_ro
+MojoProof.Sym.Kernel.andParts_bits
+MojoProof.Sym.Kernel.xorAbove_lt
+MojoProof.Sym.Kernel.xorCnt_some
+MojoProof.Sym.Kernel.xorCnt_above
+MojoProof.Sym.Kernel.xorCnt_lt
+MojoProof.Sym.Kernel.xorCnt_eval
 # gpu-intro vector_addition safety (MojoProof/Kernels/VaddIntro)
 MojoProof.Kernels.vaddIntro_safe
 MojoProof.Kernels.vaddIntro.sound
-# the index bound of read-only buffers (MojoProof/Kernels/FootIdx, FootIdxEval): its theorem, for Kernel.accOf's reads; the bound evaluated on three kernels in MojoProofTest/FootIdx
-MojoProof.Sym.Kernel.idxUb_holds

@@ -3,6 +3,7 @@ import MojoProof.Kernels.SafeCmd
 import MojoProof.Kernels.Witness
 import MojoProofTest.SymPhi
 import MojoProof.Kernels.CumsumFoot
+import MojoProof.Kernels.QrscfFoot
 
 /-!
 # The kernels of docs/help-wanted.md
@@ -28,13 +29,13 @@ is checked with the tests. What is proved:
   at one thread is at that launch's geometry, with a buffer holding 7, not the test's data.
 
 The page's blocks import only MojoProof.Kernels.SafeCmd and MojoProof.Kernels.Witness. This
-module also imports MojoProof.Kernels, MojoProof.Kernels.CumsumFoot (whose program ChainClear
-names) and MojoProofTest.SymPhi and sets `mojo_kernel.share`, so that a function or block summary
-these files have in common with MojoProof.Kernels' `vadd` and `matmul` or MojoProofTest.SymPhi's
-`naive` is that earlier definition, not a second one (the audit's `DUPDEF_tests`); the theorems
-are the same. `#guard_msgs` pins each theorem's axioms.
-None of these theorems is at a test's launch read by the witness step, so none is credited by
-the sweep (docs/proofs/safe.md).
+module also imports MojoProof.Kernels, MojoProof.Kernels.CumsumFoot and
+MojoProof.Kernels.QrscfFoot (whose programs ChainClear and Qrscf name) and MojoProofTest.SymPhi,
+and sets `mojo_kernel.share`, so that a function or block summary these files have in common with
+MojoProof.Kernels' `vadd` and `matmul` or MojoProofTest.SymPhi's `naive` is that earlier
+definition, not a second one (the audit's `DUPDEF_tests`); the theorems are the same.
+`#guard_msgs` pins each theorem's axioms. None of these theorems is at a test's launch read by
+the witness step, so none is credited by the sweep (docs/proofs/safe.md).
 -/
 
 open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym
@@ -92,10 +93,7 @@ filter of 221,184 `bfloat16` cells: thread `t < 221184` copies one filter cell t
 destination. -/
 namespace MojoProofTest.HelpWanted.Qrscf
 
-set_option mojo_import.root "tests/sweep" in
-mojo_import "483e1348/test_conv_gpu_conv3d_transpose_qrscf_to_nk_bfloat16_4a6ca6ec.nvptx.ll" as ir
-
-mojo_safe k := ir.prog ir.fn_0
+mojo_safe k := Kernels.qrscfNk.prog Kernels.qrscfNk.fn_0
 
 /-- info: 'MojoProofTest.HelpWanted.Qrscf.k.safe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

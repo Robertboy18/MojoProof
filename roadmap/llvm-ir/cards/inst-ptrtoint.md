@@ -14,7 +14,7 @@ level: L1
 
 ## Rule
 
-LangRef's section on `ptrtoint` (the quote is the first sentence of its overview). The importer reads `ptrtoint` as `Inst.cast` with `CastOp.ptrtoint` (`Parser.inst`); the semantics gives it a meaning in `MojoProof.Sem.exec`. MojoProofTest/Modelled.lean runs a kernel of it (its row `ptrtoint`), and the run returns. The block checker (MojoProof/Sym/Rules.lean): `Sym.exec_cast` (the casts castV evaluates (castOk): not fptoui, fptosi or inttoptr; ptrtoint after an alloca on the memory the effects before it make (SNode.castAfter)); refused (fptoui, fptosi, inttoptr or an ill-typed cast): SState.stmt takes the casts castOk admits (castOk_iff: those castV evaluates).
+LangRef's section on `ptrtoint` (the quote is the first sentence of its overview). The importer reads `ptrtoint` as `Inst.cast` with `CastOp.ptrtoint` (`Parser.inst`); the semantics gives it a meaning in `MojoProof.Sem.exec`. MojoProofTest/Modelled.lean runs a kernel of it (its row `ptrtoint`), and the run returns. The block checker (MojoProof/Sym/Rules.lean): `Sym.exec_cast` (the casts castV evaluates (castOk): not fptoui, fptosi or inttoptr; ptrtoint and addrspacecast after an alloca on the memory the effects before it make (SNode.castAfter)); refused (fptoui, fptosi, inttoptr or an ill-typed cast): SState.stmt takes the casts castOk admits (castOk_iff: those castV evaluates).
 
 ## Corpus
 

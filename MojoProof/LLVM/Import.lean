@@ -36,12 +36,15 @@ restriction for other callees, `callTypeBad`), every `insertvalue` at the member
 every `insertelement`, `extractelement` and `shufflevector` at its operand rules, and every `ret`
 with a value at its function's result type (`Func.typeBad`); every global's initializer is of the
 global's written type, its globals declared and at their address spaces (`Value.typeBad`); no
-`select` or `llvm.vector.extract` call and no `ret` of any function, called or not, is one
-`Inst.staticBad` or `Term.retBad` refuses (`Func.staticBadAt`); and the data layout is one the
+statement and no terminator of any function, called or not, is one `Inst.staticBad`,
+`Term.classBad` or `Term.retBad` refuses (`Func.staticBadAt`: each operand's class, a `select`,
+an `llvm.vector.extract` call, a `switch`'s type and a `ret`); and the data layout is one the
 semantics implements (`MojoProof.Sem.Layout.parse`). The result is a `Program`: the module, its
 digest, its data layout, the recognized intrinsic of every declaration, and the kernel entry points.
 
-This module is executable code with no theorems.
+This module is executable code with one theorem: `Intrinsic.candidates_imm`, that the members of
+`Intrinsic.candidates` with a constant position are those of `Intrinsic.immMembers`, the list
+`Func.immPos` reads.
 -/
 
 namespace MojoProof.LLVM
@@ -76,39 +79,315 @@ mutual
     | t :: ts => t.noSize || Ty.anyNoSize ts
 end
 
+mutual
+  /-- Type `t` is a vector of no elements, `<0 x T>`, or an array, vector or struct holding one
+  (LangRef, "Vector Type": "The number of elements is a constant integer value larger than 0";
+  "Vectors of size zero are not allowed"). The parser reads no such type; `Attr.sigBad` refuses
+  it as a result, parameter or argument type, at import, at the start and at a call. -/
+  def Ty.noLanes : Ty → Bool
+    | .vec n t => n == 0 || t.noLanes
+    | .arr _ t => t.noLanes
+    | .struct fs => Ty.anyNoLanes fs
+    | .int _ | .fp _ | .ptr _ | .void | .label | .metadata => false
+
+  /-- One of the types `ts` holds a vector of no elements (`Ty.noLanes`). -/
+  def Ty.anyNoLanes : List Ty → Bool
+    | [] => false
+    | t :: ts => t.noLanes || Ty.anyNoLanes ts
+end
+
 /-- The type of a type attribute (`byval(T)`, `sret(T)`, `elementtype(T)`, ...) or of a `range`. -/
 def Attr.sizedTy? : Attr → Option Ty
   | .ty _ t | .range t _ _ => some t
   | _ => none
 
+/-- `range(i<w> lo, hi)` is one LangRef admits at width `w` ("Parameter Attributes", range):
+both `lo` and `hi` are constants of type `i<w>` ("Both a and b are constants"), signed or
+unsigned (`-2 ^ (w - 1) ≤ x < 2 ^ w`, as an integer constant may be written, "Integer
+constants"), and they are different words of width `w` unless both are `0` ("The empty range is
+represented using 0,0. Otherwise, a and b are not allowed to be equal"; the equality is of the
+typed values, so `i8 -128` and `i8 128` are equal). The importer's `Attr.rangeBad` and the
+semantics' `withAttrs` decide a `range` by this one test. -/
+def Attr.rangeOk (w : Nat) (lo hi : Int) : Bool :=
+  let fits (x : Int) : Bool := -(2 ^ (w - 1) : Int) ≤ x && x < 2 ^ w
+  fits lo && fits hi && (lo % 2 ^ w != hi % 2 ^ w || lo == 0 && hi == 0)
+
 /-- Why attribute `a` cannot be on a parameter, a return value or a call's argument of type `t`,
 if it is a `range` LangRef ("Parameter Attributes", range) refuses there: one whose type is not
 `t`, an integer, nor the element type of `t`, a vector of integers ("The type must match the
 scalar type of the parameter or return value"; "This attribute may only be applied to parameters
-or return values with integer or vector of integer types"), one with a bound that is no constant
-of its type, signed or unsigned ("Both a and b are constants"), or one whose bounds are equal and
-not `0, 0` ("The empty range is represented using 0,0. Otherwise, a and b are not allowed to be
-equal"). `none` for every other attribute. -/
+or return values with integer or vector of integer types"), or one whose bounds `Attr.rangeOk`
+refuses at its width (a bound that is no constant of its type, or bounds that are one word and not
+`0, 0`). `none` for every other attribute. -/
 def Attr.rangeBad (t : Ty) : Attr → Option String
   | .range rt lo hi =>
-    let fits (w : Nat) (x : Int) : Bool := -(2 ^ (w - 1) : Int) ≤ x && x < 2 ^ w
     let r := s!"range({Printer.ty rt} {lo}, {hi})"
     match rt, t with
     | .int w, .int w' | .int w, .vec _ (.int w') =>
       if w ≠ w' then some s!"{r} on a value of type {Printer.ty t}, where LangRef \
         (\"Parameter Attributes\", range) says \"The type must match the scalar type of the \
         parameter or return value\""
-      else if !(fits w lo && fits w hi) then some s!"{r}, a bound of which is no \
-        {Printer.ty rt} constant, where LangRef (\"Parameter Attributes\", range) says \"Both a \
-        and b are constants\""
-      else if lo = hi ∧ lo ≠ 0 then some s!"{r}, whose bounds are equal and not 0, 0, where \
-        LangRef (\"Parameter Attributes\", range) says \"The empty range is represented using \
-        0,0. Otherwise, a and b are not allowed to be equal\""
+      else if !Attr.rangeOk w lo hi then some s!"{r}, whose bounds are not two {Printer.ty rt} \
+        constants that differ as words of width {w} or are both 0, where LangRef (\"Parameter \
+        Attributes\", range) says \"Both a and b are constants\" and \"The empty range is \
+        represented using 0,0. Otherwise, a and b are not allowed to be equal\""
       else none
     | _, _ => some s!"{r} on a value of type {Printer.ty t}, where LangRef (\"Parameter \
       Attributes\", range) says \"This attribute may only be applied to parameters or return \
       values with integer or vector of integer types\""
   | _ => none
+
+/-- The reason LangRef ("Parameter Attributes") refuses attribute `a` on a parameter, result or
+call argument of type `t`, if `a` is an attribute of pointers and `t` is neither `ptr` nor a vector
+of `ptr`: `align n` ("This indicates that the pointer value or vector of pointers has the
+specified alignment"), `nonnull`, `dereferenceable(n)` and `dereferenceable_or_null(n)` ("This
+attribute may only be applied to pointer-typed parameters"), `noalias` ("memory locations
+accessed via pointer values based on the argument or return value"), `captures(...)` and its
+older spelling `nocapture` ("the ways in which the callee may capture the pointer"), `readnone`,
+`readonly` and `writeonly` ("that pointer argument", "this pointer argument"), `nofree` on a
+parameter or an argument ("callee does not free the pointer argument"). `byref(<ty>)` and
+`sret(<ty>)` are refused at every type but `ptr`, a vector of `ptr` included: of `byref`, "This
+implies the pointer is dereferenceable up to the storage size of the type" and "The pointer may
+have any address space"; of `sret`, "This indicates that the pointer parameter specifies the
+address of a structure that is the return value of the function in the source program". `none`
+for every other attribute, and for every other attribute at `ptr` or a vector of `ptr`. -/
+def Attr.ptrBad (t : Ty) (a : Attr) : Option String :=
+  if a matches .ty "byref" _ | .ty "sret" _ then
+    if t matches .ptr _ then none else
+      some s!"{Printer.attrs [a]} on a value of type {Printer.ty t}, an attribute of one \
+        pointer (LangRef, \"Parameter Attributes\": of byref, \"the pointer is dereferenceable \
+        up to the storage size of the type\"; of sret, \"the pointer parameter specifies the \
+        address of a structure\")"
+  else if t matches .ptr _ | .vec _ (.ptr _) then none else
+  match a with
+  | .int "align" _ | .flag "nonnull" | .int "dereferenceable" _
+  | .int "dereferenceable_or_null" _ | .flag "noalias" | .args "captures" _ | .flag "nocapture"
+  | .flag "readnone" | .flag "readonly" | .flag "writeonly" | .flag "nofree" =>
+    some s!"{Printer.attrs [a]} on a value of type {Printer.ty t}, an attribute of pointers \
+      (LangRef, \"Parameter Attributes\")"
+  | _ => none
+
+/-- Why attribute `a` cannot be on a parameter, a result or a call's argument of type `t` by the
+kind of value it is for, beyond `Attr.rangeBad` and `Attr.ptrBad`: `zeroext` or `signext` on a
+value that is no integer (LangRef, "Parameter Attributes": "If an integer argument to a function
+is not marked signext/zeroext/noext, the kind of extension used is target-specific"; this
+library's reading, LLVM's verifier's: "Attribute 'zeroext' applied to incompatible type!", an
+integer scalar only, a vector of integers refused too), and `noundef` on a `void` result, which
+has no value (LangRef, noundef: "If the value representation contains any undefined or poison
+bits"; the verifier's reading, the same message). `none` for every other attribute: of those
+`Attr.places` reads, `inreg` and the string attributes are for values of every type, `immarg`'s
+constant is the call's check (`Value.immargOk`), `returned`'s type is `Attr.sigBad`'s rule, and
+`elementtype`'s pointer the importer's call check. -/
+def Attr.tyBad (t : Ty) (a : Attr) : Option String :=
+  match a, t with
+  | .flag "zeroext", .int _ | .flag "signext", .int _ => none
+  | .flag "zeroext", _ | .flag "signext", _ =>
+    some s!"{Printer.attrs [a]} on a value of type {Printer.ty t}, an attribute of integers \
+      (this library's reading, LLVM's verifier's: \"Attribute '{Printer.attrs [a]}' applied \
+      to incompatible type!\")"
+  | .flag "noundef", .void =>
+    some s!"noundef on a value of type void, which has no value (LangRef, \"Parameter \
+      Attributes\", noundef: \"If the value representation contains any undefined or poison \
+      bits\")"
+  | _, _ => none
+
+/-- The places an attribute is written at: in the attribute group a function names (a function
+attribute, LangRef "Function Attributes"), on a parameter of a function's declaration or
+definition, on a function's result, or on an argument at a call site (parameter attributes,
+"Parameter Attributes": "The return type and each parameter of a function type may have a set of
+parameter attributes associated with them"; "Parameter attributes can be placed both on function
+declarations/definitions, and at call-sites"). -/
+inductive AttrPlace
+  /-- A function attribute, in the attribute group the function names. -/
+  | fn
+  /-- On a parameter of a function's declaration or definition. -/
+  | param
+  /-- On a function's result. -/
+  | ret
+  /-- On an argument at a call site. -/
+  | arg
+  deriving DecidableEq, Repr
+
+/-- The places of `AttrPlace` that LangRef ("Parameter Attributes", "Function Attributes") allows
+attribute `a` at, one row per attribute the parser reads (`attr?`), each with LangRef's sentence
+in a comment; a row that is this library's restriction or reading says so. An attribute the
+parser does not read has no row (the parser refuses it). -/
+def Attr.places : Attr → List AttrPlace
+  -- "the parameter or return value should be zero-extended" (`zeroext`), "sign-extended"
+  -- (`signext`); "this parameter or return value should be treated in a special
+  -- target-dependent fashion" (`inreg`)
+  | .flag "zeroext" | .flag "signext" | .flag "inreg" => [.param, .ret, .arg]
+  -- `noundef`: "This attribute applies to parameters and return values"; `nonnull`: "the
+  -- parameter or return pointer is not null"; `noalias`: "based on the argument or return value"
+  | .flag "noundef" | .flag "nonnull" | .flag "noalias" => [.param, .ret, .arg]
+  -- `dereferenceable(<n>)`: "the parameter or return pointer is dereferenceable";
+  -- `dereferenceable_or_null(<n>)`: "the parameter or return value isn't both non-null and
+  -- non-dereferenceable"
+  | .int "dereferenceable" _ | .int "dereferenceable_or_null" _ => [.param, .ret, .arg]
+  -- `align <n>`: "If the pointer value does not have the specified alignment, poison value is
+  -- returned or passed instead"
+  | .int "align" _ => [.param, .ret, .arg]
+  -- `range(<ty> <a>, <b>)`: "the possible range of the parameter or return value"
+  | .range .. => [.param, .ret, .arg]
+  -- `readnone`, `readonly`, `writeonly`: "that pointer argument", "this pointer argument" (as
+  -- function attributes this LangRef has `memory(...)` instead)
+  | .flag "readnone" | .flag "readonly" | .flag "writeonly" => [.param, .arg]
+  -- `byval(<ty>)`, `byref(<ty>)`: "This is not a valid attribute for return values"; `sret(<ty>)`:
+  -- "A return value may not be sret"; `returned`: "This is not a valid attribute for return
+  -- values"; `captures(...)`: "This is not a valid attribute for return values"
+  | .ty "byval" _ | .ty "byref" _ | .ty "sret" _ | .flag "returned" | .args "captures" _ =>
+    [.param, .arg]
+  -- `nocapture`, the older spelling of `captures(none)`, which this LangRef does not list: this
+  -- library reads it at `captures`' places
+  | .flag "nocapture" => [.param, .arg]
+  -- `nofree`: on a parameter, "This is not a valid attribute for return values"; "This function
+  -- attribute indicates that the function does not free any memory"
+  | .flag "nofree" => [.fn, .param, .arg]
+  -- `immarg`: "This is only valid on intrinsic declarations and cannot be applied to a call site
+  -- or arbitrary function"
+  | .flag "immarg" => [.param]
+  -- `elementtype(<ty>)`: "The attribute may only be applied to pointer typed arguments or return
+  -- values of intrinsic calls. It cannot be applied to non-intrinsic calls, and cannot be applied
+  -- to parameters on function declarations" (the parser reads no call's return attribute)
+  | .ty "elementtype" _ => [.arg]
+  -- the function attributes ("Function Attributes"), each "This attribute indicates that this
+  -- function ..." or "This function attribute indicates ..."
+  | .flag "convergent" | .flag "norecurse" | .flag "noinline" | .flag "alwaysinline"
+  | .flag "nocallback" | .flag "nocreateundeforpoison" | .flag "nosync" | .flag "nounwind"
+  | .flag "speculatable" | .flag "willreturn" | .flag "mustprogress" | .flag "noreturn"
+  | .flag "cold" | .flag "hot" | .flag "optnone" | .flag "minsize" | .flag "optsize"
+  | .args "memory" _ => [.fn]
+  -- strings: "Function attributes are simple keywords or strings"; "Parameter attributes are
+  -- either simple keywords or strings that follow the specified type"
+  | .str .. => [.fn, .param, .ret, .arg]
+  | _ => []
+
+/-- The name of place `p`, for a reason. -/
+def AttrPlace.name : AttrPlace → String
+  | .fn => "a function" | .param => "a parameter" | .ret => "a function's result"
+  | .arg => "a call's argument"
+
+/-- Why attribute `a` cannot be at place `p`, if `Attr.places` does not list `p` for it: the
+reason names the attribute, the place and the places LangRef allows it at (or says the parser
+does not read it, for an attribute of no row). `none` at every place the table lists. -/
+def Attr.placeBad (p : AttrPlace) (a : Attr) : Option String :=
+  if a.places.contains p then none
+  else match (a.places.map (·.name)).reverse with
+    | [] => some s!"{Printer.attr a}, an attribute the parser does not read, on {p.name}"
+    | n :: ns =>
+      let ps := if ns.isEmpty then n else s!"{", ".intercalate ns.reverse} or {n}"
+      some s!"{Printer.attr a}, an attribute LangRef (\"Parameter Attributes\", \"Function \
+        Attributes\") allows only on {ps}, not on {p.name}"
+
+/-- The items of `memory(...)` are ones LangRef lists ("Function Attributes", `memory(...)`: "It
+allows specifying the possible access kinds (none, read, write, or readwrite) for the possible
+memory location kinds (argmem, inaccessiblemem, errnomem, target_mem0, target_mem1, as well as a
+default)"; "The default access kind (specified without a location prefix)"): each item an access
+kind alone, the default, or a location kind and an access kind, as `argmem: read`; at least one
+item; the default only first; and the default and each location kind at most once. The last two
+are this library's restriction to the form of LangRef's examples, which LLVM's parser accepts
+(LangRef says no "must" of them; its examples, such as `memory(read, argmem: readwrite)`, give the
+default first and each kind once), so `memory(argmem: read, write)` and `memory(argmem: read,
+argmem: write)` are refused. -/
+def Attr.memoryOk (xs : List (List String)) : Bool :=
+  let kinds := ["none", "read", "write", "readwrite"]
+  let locs := ["argmem", "inaccessiblemem", "errnomem", "target_mem0", "target_mem1"]
+  let heads := xs.map fun | [_] => "" | x => x.headD ""
+  !xs.isEmpty && heads.eraseDups.length == heads.length && (xs.drop 1).all (·.length != 1) &&
+    xs.all fun
+      | [k] => kinds.contains k
+      | [l, k] => locs.contains l && kinds.contains k
+      | _ => false
+
+/-- The items of `captures(...)` are ones LangRef lists ("Parameter Attributes", `captures(...)`:
+"The arguments of captures are a list of captured pointer components, which may be none, or a
+combination of: address, address_is_null, provenance, read_provenance"; "Currently only the return
+value (ret) and other (default) locations are supported", as in `captures(ret: address,
+provenance)` and `captures(address_is_null, ret: address, provenance)`, where the components after
+`ret:` are the return value's): `none` alone, or at least one item, each a component, or `ret` and
+a component, with `ret` at most once. The last is this library's restriction to the form of
+LangRef's examples, which LLVM's parser accepts (LangRef says no "must" of it), so
+`captures(ret: address, ret: provenance)` is refused. -/
+def Attr.capturesOk (xs : List (List String)) : Bool :=
+  let comps := ["address", "address_is_null", "provenance", "read_provenance"]
+  xs == [["none"]] || !xs.isEmpty && (xs.filter (·.headD "" == "ret")).length ≤ 1 && xs.all fun
+    | [c] | ["ret", c] => comps.contains c
+    | _ => false
+
+/-- Why the payload of attribute `a` is not one this library admits, at every place: an `align n`
+whose `n` is no power of two at most `2 ^ 32` (`Attr.alignOk`, the parser's test), a `memory(...)`
+whose items `Attr.memoryOk` refuses, or a `captures(...)` whose items `Attr.capturesOk` refuses.
+`none` for every other attribute. -/
+def Attr.payloadBad : Attr → Option String
+  | .int "align" n => if Attr.alignOk n then none else
+    some s!"align {n}, an alignment that is not a power of two at most 2 ^ 32 (this library's \
+      reading of \"Parameter Attributes\", align, as of the alignments of load, store and \
+      alloca, \"The maximum possible alignment is 1 << 32\")"
+  | a@(.args "memory" xs) => if Attr.memoryOk xs then none else
+    some s!"{Printer.attr a}, where LangRef (\"Function Attributes\", memory) allows \"the \
+      possible access kinds (none, read, write, or readwrite) for the possible memory location \
+      kinds (argmem, inaccessiblemem, errnomem, target_mem0, target_mem1, as well as a \
+      default)\", at least one item, the default first, and the default and each location at most \
+      once (this library's restriction)"
+  | a@(.args "captures" xs) => if Attr.capturesOk xs then none else
+    some s!"{Printer.attr a}, where LangRef (\"Parameter Attributes\", captures) allows \"a list \
+      of captured pointer components, which may be none, or a combination of: address, \
+      address_is_null, provenance, read_provenance\", each alone or after one ret: (this \
+      library's restriction)"
+  | _ => none
+
+/-- Why attribute `a` cannot be at place `p` (a parameter, a result or a call's argument) on a
+value of type `t`: the first of `Attr.placeBad` (the place), `Attr.payloadBad` (an alignment, a
+`memory` or a `captures` payload), `Attr.rangeBad` (a `range`'s type and bounds),
+`Attr.ptrBad` (an attribute of pointers on a value that is no pointer, `void` included, and
+`byref` or `sret` on one that is not `ptr`) and `Attr.tyBad` (`zeroext` or `signext` on a value
+that is no integer, `noundef` on `void`). The importer refuses every such attribute, and so does
+the start (`Func.check`), by this one definition. -/
+def Attr.valueBad (p : AttrPlace) (t : Ty) (a : Attr) : Option String :=
+  (a.placeBad p).orElse fun _ => a.payloadBad.orElse fun _ =>
+    (Attr.rangeBad t a).orElse fun _ => (Attr.ptrBad t a).orElse fun _ => Attr.tyBad t a
+
+/-- Why attribute `a` cannot be a function attribute: the first of `Attr.placeBad` at a function
+and `Attr.payloadBad` (a `memory(...)` payload). The importer refuses every such attribute of an
+attribute group, and so does the start (`Func.check`) of a function's, by this one definition. -/
+def Attr.fnBad (a : Attr) : Option String :=
+  (a.placeBad .fn).orElse fun _ => a.payloadBad
+
+/-- Why the function attributes `as` of one function cannot be together: a pair of them LangRef
+forbids together ("Function Attributes"), the reason naming the pair and LangRef's sentence:
+`noinline` and `alwaysinline` (of `noinline`, "This attribute may not be used together with the
+alwaysinline attribute"), `minsize` and `optnone` (of `minsize`, "This attribute is incompatible
+with the optdebug and optnone attributes"; of `optnone`, "This attribute is incompatible with the
+minsize, optsize, and optdebug attributes"), and `optsize` and `optnone` (of `optsize`, "This
+attribute is incompatible with the optdebug and optnone attributes"). These are the pairs among
+the attributes the parser reads: the other such sentences of the section name attributes it does
+not read (`optdebug`; `allockind`'s kinds, "mutually exclusive"). The importer refuses a function
+whose attributes hold such a pair; the start (`Func.check`) does not run this check, as it refuses
+`alwaysinline` and `optnone`, one of which each pair holds, on every function. -/
+def Attr.pairBad (as : List Attr) : Option String :=
+  [("noinline", "alwaysinline", "noinline: \"This attribute may not be used together with the \
+      alwaysinline attribute\""),
+    ("minsize", "optnone", "minsize: \"This attribute is incompatible with the optdebug and \
+      optnone attributes\""),
+    ("optsize", "optnone", "optsize: \"This attribute is incompatible with the optdebug and \
+      optnone attributes\"")].findSome? fun (x, y, why) =>
+    if as.contains (.flag x) && as.contains (.flag y) then
+      some s!"{x} together with {y}, where LangRef (\"Function Attributes\", {why})"
+    else none
+
+/-- Why `f`, if a kernel entry, cannot be one: it has the `ptx_kernel` calling convention and a
+result type other than `void`. A kernel is a PTX `.entry` (PTX ISA 9.5, section 11.3.1, whose
+syntax is `.entry kernel-name ( param-list ) kernel-body`: "Defines a kernel entry point name,
+parameters, and body for the kernel function", input parameters only), and only a `.func`
+(section 11.3.2, `.func (ret-param) fname (param-list) function-body`: "Defines a function,
+including input and return parameters") has a return parameter. The importer refuses such a
+definition, and so does the start (`Func.check`) of a defined function, by this one definition. -/
+def Func.entryBad (f : Func) : Option String :=
+  if !(f.ret matches .void) && f.cconv == some "ptx_kernel" then
+    some s!"'@{f.name}', a ptx_kernel whose result is of type {Printer.ty f.ret}, not void, where \
+      a kernel is a PTX .entry, which has no return parameter (PTX ISA 9.5, sections 11.3.1 and \
+      11.3.2: only a .func has one)"
+  else none
 
 mutual
   /-- The types written inside operand `v`, at every depth: each element's type of a vector, array
@@ -274,6 +553,231 @@ def castWhy (op : CastOp) (s t : Ty) : Option String :=
   else some s!"{Printer.castOp op} of an operand written at type {Printer.ty s} to type \
     {Printer.ty t}, which LangRef does not allow"
 
+/-- The first statement of function `fn`, in block order, reachable or not, whose written types
+alone are outside LangRef: a `load`, `store` or `alloca` of a type with no size (`Inst.accessTy`,
+`Ty.noSize`; LangRef, "'load' Instruction": the type "must be a first class type of known size",
+"'store' Instruction": "Only values of first class types of known size ... can be stored",
+"'alloca' Instruction": the type "may be any sized type"), or a cast `castWhy` refuses (a `zext`
+to a type no wider, an `fptoui` of an integer, ...: the cast instruction's Arguments), the reason
+naming the instruction. The importer refuses both, with their place (`Module.check`, `Func.typeBad`
+by `castWhy`); the start of every function the semantics runs (`Func.check`) refuses them by this,
+so a hand-built function the semantics runs has neither. -/
+def Func.stmtTyBad (fn : Func) : Option String :=
+  fn.blocks.toList.findSome? (·.stmts.toList.findSome? fun s =>
+    (match s.inst.accessTy with
+      | some (n, t) => if t.noSize then some s!"{n} of type {Printer.ty t}, which has no size"
+        else none
+      | none => none).orElse fun _ => match s.inst with
+      | .cast op (.mk t _) t' => castWhy op t t'
+      | _ => none)
+
+/-- Why an operand of function `fn` that names one of its parameters is written at a type that
+is not the parameter's (`Ty.same`), the first in block order, statements before the terminator,
+or `none`. A local's type is its definition's: the importer's typing reads every local so
+(`Func.typeBad`, which refuses such an operand at import, with its place), and the semantics
+reads a register's value whatever type its operand is written at, so the start of every function
+(`Func.check`) refuses such a function by this, for a `Program` built otherwise (a `float`
+parameter read by `add i32`). The locals a statement defines are the importer's typing's alone:
+this reads no data layout, which an `alloca`'s result type needs. -/
+def Func.paramUseBad (fn : Func) : Option String :=
+  let bad (v : TValue) : Option String := match v with
+    | .mk t (.loc r) => (fn.params.zipIdx.find? fun (p, _) => p.name == some r).bind fun (p, j) =>
+        if t.same p.ty then none
+        else some s!"an operand %{fn.names.getD r ""} written at type {Printer.ty t}, where \
+          parameter {j} (from 0), which defines it, is of type {Printer.ty p.ty}"
+    | _ => none
+  fn.blocks.toList.findSome? fun b =>
+    (b.stmts.toList.findSome? fun s => s.inst.operands.findSome? bad).orElse fun _ =>
+      b.term.operands.findSome? bad
+
+/-- The attributes among `as`, the attributes of one parameter, argument or result, that this
+library reads as ABI attributes, in their order: `zeroext`, `signext`, `inreg`, `byval(T)`,
+`byref(T)` and `sret(T)`, and `align n` when `byval` or `byref` is among `as`. These are the ones a
+call compares both ways with its callee's parameter (`Func.callBad`). The set is this library's
+fragment, its choice among the attributes `Attr.places` reads, not a rule LangRef states as such:
+LangRef ("Parameter Attributes") names "ABI attributes that affect how values are passed to/from
+functions, like zeroext, inreg, byval, or sret" by example only, and says "Optimization
+attributes do not have to match between call-site and function"; of the attributes read here,
+`signext` is `zeroext`'s twin ("should be sign-extended to the extent required by the target's
+ABI"), `byref` "is intended for representing ABI constraints", and `align` with `byval` gives "the
+alignment of the stack slot to form" (with `byref`, "similar to byval"). Every other attribute
+`Attr.places` reads is outside the fragment, so a call and its callee may differ in it: `nonnull`,
+`noalias`, `dereferenceable`, `dereferenceable_or_null`, `align` without `byval` or `byref`,
+`range`, `readnone`, `readonly`, `writeonly`, `captures`, `nocapture`, `nofree`, `returned` ("a
+hint to the optimizer and code generator"), `immarg` (on a declaration's parameter only) and the
+string attributes; and, by this library's choice, `noundef`, of which LangRef says "If memory
+sanitizer is enabled, noundef becomes an ABI attribute" (a mode this library does not model), and
+`elementtype`, which "may only be applied to pointer typed arguments or return values of intrinsic
+calls" and "cannot be applied to parameters on function declarations", so it has no parameter to
+match. -/
+def Attr.abi (as : List Attr) : List Attr :=
+  let copy := as.any (· matches .ty "byval" _ | .ty "byref" _)
+  as.filter fun
+    | .flag "zeroext" | .flag "signext" | .flag "inreg" | .ty "byval" _ | .ty "byref" _
+    | .ty "sret" _ => true
+    | .int "align" _ => copy
+    | _ => false
+
+/-- Why a function (`decl`: a declaration) or a call of result type `ret` cannot have the result
+attributes `rs` and parameters or arguments of the types and attributes `ps` together, the reason
+a phrase after the function or the call ("its `w` at position `j` (from 0) ...", `w` the word
+for one of `ps`, "parameter" or "argument", or "its result ..."), the first of:
+* `ret` is not `void` and has no size (`Ty.noSize`: `label`, `metadata`, or a vector, array or
+  struct holding one), where LangRef ("Function Type") says "The return type of a function type
+  is a void type or first class type — except for label and metadata types";
+* one of a type with no size (`Ty.noSize`): `void`, which LangRef ("'call' Instruction") rules
+  out ("All arguments must be of first class type"), or `label`, `metadata` or an aggregate
+  holding one of the three (this library's restriction: no parameter of these has a value it
+  reads);
+* `ret`, then one of `ps`, a type holding a vector of no elements (`Ty.noLanes`; LangRef,
+  "Vector Type": "Vectors of size zero are not allowed");
+* one marked `immarg` when `decl` is not set, on a defined function's parameter or at a call
+  site (LangRef, "Parameter Attributes", immarg: "This is only valid on intrinsic declarations
+  and cannot be applied to a call site or arbitrary function");
+* one marked `immarg` with another attribute than `range` (this library's reading, LLVM's
+  verifier's: "Attribute 'immarg' is incompatible with other attributes except the 'range'
+  attribute"; LangRef's immarg entry states no such rule);
+* one marked `sret` when `ret` is not `void` (LangRef, "Parameter Attributes", `sret(<ty>)`: "A
+  function that accepts an sret argument must return void");
+* a second one marked `sret`, or one marked `sret` past the first two positions (this library's
+  reading, which LLVM's verifier enforces: "Cannot have multiple 'sret' parameters!", "Attribute
+  'sret' is not on first or second parameter!"; the `sret` entry states neither);
+* one marked with two of `byval`, `byref`, `sret` and `inreg` (LangRef, `inalloca`, calls
+  "inreg, nest, sret, or byval" "attributes that affect argument storage"; LLVM's verifier:
+  "Attributes 'byval', 'inalloca', 'preallocated', 'inreg', 'nest', 'byref', and 'sret' are
+  incompatible!"), two of `zeroext` and `signext`, two of `readnone`, `readonly` and `writeonly`,
+  or both `sret` and `returned` (this library's reading, the verifier's: "Attributes 'zeroext and
+  signext' are incompatible!", "Attributes 'readnone and readonly' are incompatible!", "Attributes
+  'sret and returned' are incompatible!"; the section's other sentences of the kind, of `inalloca`,
+  `nest`, `swiftself`, `swiftasync`, `swifterror` ("only one") and `writable` ("cannot be combined
+  with readnone"), name attributes the parser does not read);
+* a result marked with two of one of those groups (the same rules: of the attributes a result
+  may have, `zeroext` and `signext`);
+* a second one marked `returned` (LangRef, `returned`: "can only be applied to one parameter");
+* one marked `returned` whose type and `ret` are not valid operands of `bitcast` (LangRef,
+  `returned`: "The parameter and the function return type must be valid operands for the bitcast
+  instruction", read by `castWhy .bitcast`, the cast's own rule: `void` never, pointers of one
+  address space, or types of one size in bits that are no pointers or aggregates).
+The importer refuses such a function and such a call, and so do the start (`Func.check`) of every
+function and the interpreter's call (`Func.callBad`), by this one definition. -/
+def Attr.sigBad (decl : Bool) (w : String) (ret : Ty) (rs : List Attr)
+    (ps : List (Ty × List Attr)) : Option String :=
+  let key : Attr → String := fun | .flag k | .ty k _ => k | _ => ""
+  let pos (j : Nat) : String := s!"its {w} at position {j} (from 0)"
+  let marked (k : String) := (ps.zipIdx.filter fun ((_, as), _) => as.any (key · == k)).map (·.2)
+  let srets := marked "sret"
+  let rets := marked "returned"
+  let groups := [["byval", "byref", "sret", "inreg"], ["zeroext", "signext"],
+    ["readnone", "readonly", "writeonly"], ["sret", "returned"]]
+  let groupBad (as : List Attr) : Option (List Attr × List String) := groups.findSome? fun g =>
+    let xs := as.filter (g.contains <| key ·)
+    if xs.length < 2 then none else some (xs, g)
+  (if ret.noSize && !(ret matches .void) then
+    some s!"its result of type {Printer.ty ret}, which is not void and has no size, where LangRef \
+      (\"Function Type\") says \"The return type of a function type is a void type or first \
+      class type — except for label and metadata types\" (and \"Array Type\", \"Vector Type\", \
+      \"Structure Type\": an element or a field has a size)"
+  else none)
+  |>.orElse fun _ => (ps.zipIdx.findSome? fun ((t, _), j) => if t.noSize then
+    some s!"{pos j} of type {Printer.ty t}, which has no size, where LangRef (\"'call' \
+      Instruction\") says \"All arguments must be of first class type\" (void is none; a label \
+      or metadata one, or an aggregate holding one, this library's restriction)"
+    else none)
+  |>.orElse fun _ => (((if ret.noLanes then some "its result" else none).orElse fun _ =>
+      (ps.zipIdx.find? (·.1.1.noLanes)).map (pos ·.2)).map fun w => s!"{w} of a type holding a \
+    vector of no elements, where LangRef (\"Vector Type\") says \"Vectors of size zero are not \
+    allowed\"")
+  |>.orElse fun _ => (if decl then none else (marked "immarg").head?.map fun j =>
+    s!"{pos j} marked immarg, where LangRef (\"Parameter Attributes\", immarg) says \"This is \
+      only valid on intrinsic declarations and cannot be applied to a call site or arbitrary \
+      function\"")
+  |>.orElse fun _ => (ps.zipIdx.findSome? fun ((_, as), j) =>
+    if as.any (key · == "immarg") && as.any (fun a => !(key a == "immarg" || a matches .range ..))
+    then some s!"{pos j} marked {Printer.attrs as}, where this library admits immarg with no \
+      other attribute but range (its reading, LLVM's verifier's: \"Attribute 'immarg' is \
+      incompatible with other attributes except the 'range' attribute\")"
+    else none)
+  |>.orElse fun _ => (if ret matches .void then none else srets.head?.map fun j =>
+    s!"{pos j} marked sret with a result of type {Printer.ty ret}, where LangRef \
+      (\"Parameter Attributes\", sret) says \"A function that accepts an sret argument must \
+      return void\"")
+  |>.orElse fun _ => ((srets.drop 1).head?.map fun j =>
+    s!"{pos j} marked sret after position {srets.headD 0}, where this library admits one sret \
+      parameter (its reading, LLVM's verifier's: \"Cannot have multiple 'sret' parameters!\")")
+  |>.orElse fun _ => ((srets.find? (1 < ·)).map fun j =>
+    s!"{pos j} marked sret, past the first two, where this library admits sret on the first or \
+      the second parameter only (its reading, LLVM's verifier's: \"Attribute 'sret' is not on \
+      first or second parameter!\")")
+  |>.orElse fun _ => (ps.zipIdx.findSome? fun ((_, as), j) => (groupBad as).map fun (xs, g) =>
+    s!"{pos j} marked {Printer.attrs xs}, where this library admits at most one of \
+      {", ".intercalate g} on one parameter (its reading, LLVM's verifier's: \"Attributes ... \
+      are incompatible!\"; LangRef, \"Parameter Attributes\", inalloca, calls \"inreg, nest, \
+      sret, or byval\" \"attributes that affect argument storage\")")
+  |>.orElse fun _ => ((groupBad rs).map fun (xs, g) =>
+    s!"its result marked {Printer.attrs xs}, where this library admits at most one of \
+      {", ".intercalate g} on one result (its reading, LLVM's verifier's: \"Attributes \
+      'zeroext and signext' are incompatible!\")")
+  |>.orElse fun _ => ((rets.drop 1).head?.map fun j =>
+    s!"{pos j} marked returned after position {rets.headD 0}, where LangRef \
+      (\"Parameter Attributes\", returned) says it \"can only be applied to one parameter\"")
+  |>.orElse fun _ => (rets.head?.bind fun j =>
+    ((ps[j]?).bind fun (t, _) => castWhy .bitcast t ret).map fun e =>
+    s!"{pos j} marked returned with a result of type {Printer.ty ret} ({e}), where LangRef \
+      (\"Parameter Attributes\", returned) says \"The parameter and the function return type \
+      must be valid operands for the bitcast instruction\"")
+
+/-- Why function `f` cannot be called by a call this library reads, or be declared as an intrinsic:
+its calling convention is not the default one, C (none written, or `ccc`), the reason a phrase after
+the function's name, naming the convention. The parser reads no call's own convention (it refuses
+one), so every call is of the default (LangRef, "'call' Instruction": "If none is specified, the
+call defaults to using C calling conventions"), and "The calling convention of the call must match
+the calling convention of the target function, or else the behavior is undefined"; a `ptx_kernel` is
+a PTX `.entry`, a kernel entry point (PTX ISA 9.5, section 11.3.1), not a `.func` a call returns
+from (section 11.3.2). The importer refuses an intrinsic declaration and a call of a function of the
+module with such a convention, and so do the start (`Func.check`) of a declaration and the
+interpreter's call (`Func.callBad`), by this one definition. -/
+def Func.convBad (f : Func) : Option String :=
+  match f.cconv with
+  | none | some "ccc" => none
+  | some c => some s!"has the calling convention {c}, where every call this library reads is of \
+      the default one, ccc, and LangRef (\"'call' Instruction\") says \"The calling \
+      convention of the call must match the calling convention of the target function, or else \
+      the behavior is undefined\""
+
+/-- Why a direct call of `g` with result type `ret` and the arguments `args` (each a typed operand
+with its call-site attributes) does not match `g`, the reason a phrase after "the call": `g`'s
+calling convention is not the call's, the default (`Func.convBad`); the arguments with the result
+type are ones `Attr.sigBad` refuses (the signature rules, at the call site: a call-site `sret`
+needs a `void` call); an argument's ABI attributes (`Attr.abi`) are not those of `g`'s parameter
+at its position, compared both ways, so an attribute on one side only and one typed attribute at
+two types are refused (LangRef, "Parameter Attributes": "ABI attributes must be specified both at
+the function declaration/definition and call-site, otherwise the behavior may be undefined"); or
+`g`'s result has an ABI attribute, which no call this library reads has (the parser reads no
+call's result attributes, of which LangRef, "'call' Instruction", says "Only 'zeroext',
+'signext', 'noext', and 'inreg' attributes are valid here"). The importer refuses such a call of
+every function of the module, defined or declared, and so does the interpreter's call (`exec`),
+by this one definition. -/
+def Func.callBad (g : Func) (ret : Ty) (args : List (TValue × List Attr)) : Option String :=
+  let txt (xs : List Attr) := if xs.isEmpty then "none" else Printer.attrs xs
+  (g.convBad.map fun e => s!"calls '@{g.name}', which {e}")
+  |>.orElse fun _ => ((Attr.sigBad false "argument" ret [] (args.map fun (⟨t, _⟩, as) =>
+    (t, as))).map fun e => s!"has {e}")
+  |>.orElse fun _ => (args.zipIdx.findSome? fun ((_, as), j) =>
+    let a := Attr.abi as
+    let b := Attr.abi (((g.params[j]?).map (·.attrs)).getD [])
+    if a.all b.contains && b.all a.contains then none else
+    some s!"has its argument {j} (from 0) with the ABI attributes {txt a}, and parameter {j} of \
+      '@{g.name}' with {txt b}, where LangRef (\"Parameter Attributes\") says \"ABI attributes \
+      must be specified both at the function declaration/definition and call-site, otherwise \
+      the behavior may be undefined\"")
+  |>.orElse fun _ =>
+    let b := Attr.abi g.retAttrs
+    if b.isEmpty then none else
+    some s!"calls '@{g.name}', whose result has the ABI attributes {Printer.attrs b}, which no \
+      call this library reads has (the parser reads no call's result attributes), where LangRef \
+      (\"Parameter Attributes\") says \"ABI attributes must be specified both at the function \
+      declaration/definition and call-site, otherwise the behavior may be undefined\""
+
 /-- The type of the result of instruction `i`, read from its written types and the data layout
 `l` (LangRef, each instruction's "Syntax" and "Semantics"): the type an arithmetic instruction, a
 `phi` or a `load` names; the operand's type for `fneg`, `select` (its first arm), `insertvalue`,
@@ -422,31 +926,152 @@ mutual
     | e :: es => (e.typeBad rt gs ns).orElse fun _ => TValue.anyTypeBad rt gs ns es
 end
 
+/-- Why a call of function `d` with result type `ret` and arguments `args` is not at `d`'s
+signature: a result type not `Ty.same` as `d`'s, another number of arguments than its parameters,
+or an argument written at another type than its parameter's (`callTypeBad`'s rule, for the
+function a call reaches). The importer refuses such a call (`callTypeBad`) and so does the start
+of the calling function (`Func.callsBad`), by this one definition. -/
+def Func.callTypeBad (d : Func) (ret : Ty) (args : List (TValue × List Attr)) : Option String :=
+  if !ret.same d.ret then
+    some s!"a call of @{Printer.name d.name} whose result is written at type {Printer.ty ret}, \
+      declared {Printer.ty d.ret}"
+  else if args.length != d.params.length then
+    some s!"a call of @{Printer.name d.name} with {nounCount args.length "argument"}, declared \
+      with {nounCount d.params.length "parameter"}"
+  else (args.zip d.params).zipIdx.findSome? fun (((tv, _), p), j) => match tv with
+    | .mk t _ => if t.same p.ty then none
+      else some s!"argument {j} of a call of @{Printer.name d.name} written at type \
+        {Printer.ty t}, declared {Printer.ty p.ty}"
+
 /-- Why a call of `@g` with result type `ret` and arguments `args` is not at the signature of
-`m`'s first function named `g` (the one a call reaches): a result type not `Ty.same` as the
-function's, another number of arguments than its parameters, or an argument written at another
-type than its parameter's. `none` when `m` has no function of that name (`Module.check` refuses
-that call) or the call is at the signature. For an intrinsic this is LangRef's rule ("'call'
-Instruction", Semantics: "If the callee refers to an intrinsic function, the signature of the
-call must match the signature of the callee."); for any other callee it is this library's
-restriction, since LangRef makes such a mismatch target-specific ("Otherwise, if the signature
-of the call does not match the signature of the called function, the behavior is
+`m`'s first function named `g` (the one a call reaches), `Func.callTypeBad` of that function: a
+result type not `Ty.same` as the function's, another number of arguments than its parameters, or
+an argument written at another type than its parameter's. `none` when `m` has no function of that
+name (`Module.check` refuses that call) or the call is at the signature. For an intrinsic this is
+LangRef's rule ("'call' Instruction", Semantics: "If the callee refers to an intrinsic function,
+the signature of the call must match the signature of the callee."); for any other callee it is
+this library's restriction, since LangRef makes such a mismatch target-specific ("Otherwise, if
+the signature of the call does not match the signature of the called function, the behavior is
 target-specific"), not ill-formed. -/
 def callTypeBad (m : Module) (ret : Ty) (g : String) (args : List (TValue × List Attr)) :
     Option String :=
   match m.funcs.toList.find? (·.name == g) with
   | none => none
-  | some d =>
-    if !ret.same d.ret then
-      some s!"a call of @{Printer.name g} whose result is written at type {Printer.ty ret}, \
-        declared {Printer.ty d.ret}"
-    else if args.length != d.params.length then
-      some s!"a call of @{Printer.name g} with {nounCount args.length "argument"}, declared \
-        with {nounCount d.params.length "parameter"}"
-    else (args.zip d.params).zipIdx.findSome? fun (((tv, _), p), j) => match tv with
-      | .mk t _ => if t.same p.ty then none
-        else some s!"argument {j} of a call of @{Printer.name g} written at type {Printer.ty t}, \
-          declared {Printer.ty p.ty}"
+  | some d => d.callTypeBad ret args
+
+/-- The family members that take a constant at some position, at the result type `ret` and the
+parameter types `params` of a declaration: `cp.async.wait.group`, `vector.extract` at `ret` and
+the first of `params`, and `ctlz` and `cttz` at `ret` (`Intrinsic.candidates_imm`: the members
+of `Intrinsic.candidates` with an `Intrinsic.imm` position, in order). `Func.immPos` reads them. -/
+def Intrinsic.immMembers (ret : Ty) (params : List Ty) : List Intrinsic :=
+  [.cpAsyncWait, .extract ret (params.headD .void)] ++
+    [true, false].map (Intrinsic.countZeros · ret)
+
+/-- The members a declaration `ret @name(params)` could be (`Intrinsic.candidates`) that take a
+constant at some position (`Intrinsic.imm` not empty) are `Intrinsic.immMembers ret params`, in
+order: for every name and signature. -/
+theorem Intrinsic.candidates_imm (name : String) (ret : Ty) (params : List Ty) :
+    (Intrinsic.candidates name ret params).filter (!·.imm.isEmpty) =
+      Intrinsic.immMembers ret params := by
+  unfold Intrinsic.candidates Intrinsic.immMembers
+  cases Mma.ofName? name <;> rfl
+
+/-- Whether family member `i` is the one function `d` declares: `i`'s LLVM name is `d`'s and
+its signature is `d`'s result and parameter types (`Ty.same`, which the kernel evaluates), as
+`Intrinsic.ofDecl` requires of the member it finds. `Func.check` refuses a declaration read as a
+member it does not declare (a `Program` built otherwise than by the importer). -/
+def Func.declares (d : Func) (i : Intrinsic) : Bool :=
+  i.name == some d.name && match i.sig with
+    | some (r, ps) => r.same d.ret && Ty.sameAll ps (d.params.map (·.ty))
+    | none => false
+
+/-- The argument positions (from 0) at which a call of function `d` must pass a constant: those
+`Intrinsic.imm` gives the first family member of `d`'s name among the members that take a
+constant somewhere at the result type `d` declares or at one of its parameter types
+(`Intrinsic.immMembers`, the list of `Intrinsic.candidates_imm`), whatever `d`'s attributes (the
+second argument of `llvm.ctlz` and `llvm.cttz`: LangRef, "'llvm.ctlz.*' Intrinsic", Arguments:
+"The second argument is a constant flag"; the index of `llvm.vector.extract`; the operand of
+`cp.async.wait.group`), then the other positions of the parameters `d` marks `immarg` (LangRef,
+"Parameter Attributes", immarg: "This indicates the parameter is required to be an immediate
+value"), in parameter order. A declaration `i64 @llvm.ctlz.i32(i32, i1)`, whose result is not
+the type its name mangles, has its name's flag position all the same, by the member at its
+parameter's type. The importer (`Module.check`), the start of the calling function
+(`Func.callsBad`, in `Func.check`) and the interpreter's call (`Func.callPreBad`, in `exec`,
+before it dispatches to the callee) read the positions here. The lists are those of
+`Intrinsic.immMembers` rather than the filter of all the candidates: the same members, and an
+evaluation, `whnf` included, that compares names and parses none. -/
+def Func.immPos (d : Func) : List Nat :=
+  let ps := d.params.map (·.ty)
+  let is := (((d.ret :: ps).flatMap fun t => Intrinsic.immMembers t ps).find? fun i =>
+    i.name == some d.name).toList.flatMap Intrinsic.imm
+  is ++ (d.params.zipIdx.filter fun (p, j) =>
+    p.attrs.contains (.flag "immarg") && !is.contains j).map (·.2)
+
+/-- The first position of `Func.immPos d` at which a call of `d` on the arguments `args` passes
+an operand `Value.immargOk` refuses at its written type (a register, `undef`, `poison` or a
+constant expression; a scalar integer or floating-point constant, or `zeroinitializer` at such a
+type, is accepted), or `none`. A position past the arguments is not this check's (the call's
+argument count is `Func.callTypeBad`'s). When `Value.immargOk` accepts every argument it is `none`
+without `Func.immPos` (the same result, and an evaluation, `whnf` included, that never recognizes
+the callee). -/
+def Func.immAt (d : Func) (args : List (TValue × List Attr)) : Option Nat :=
+  if args.all fun (⟨t, a⟩, _) => a.immargOk t then none else
+  d.immPos.find? fun j => match args[j]? with
+    | some (⟨t, a⟩, _) => !a.immargOk t
+    | none => false
+
+/-- Why a call of function `d` with fast-math flags `fm`, written result type `ret` and arguments
+`args` is refused by its written form alone, the reason a phrase: flags on a result that is
+no floating-point type (`FastMath.resultBad`, with LangRef's sentence, "'call' Instruction":
+"Fast-math flags are only valid for calls that return supported floating-point types"); written
+types that are not `d`'s signature (`Func.callTypeBad`); an operand that is no constant at a
+position of `Func.immPos d` (`Func.immAt`); or arguments whose attributes `d` refuses
+(`Func.callBad`: the calling convention, the ABI attributes compared both ways, the signature
+rules at a call site). The importer refuses such a call by the same four definitions
+(`Inst.staticBad`, `callTypeBad`, the immediate check and `callBad` of `Module.check`), the start
+of the calling function by them too (`Func.staticBad` and `Func.callsBad`, in `Func.check`), and
+the interpreter's call (`exec`) by this one, once it finds `d`: before it evaluates the arguments,
+before any other check of the call and before it dispatches to the callee, a declaration or a
+defined function. -/
+def Func.callPreBad (d : Func) (fm : FastMath) (ret : Ty) (args : List (TValue × List Attr)) :
+    Option String :=
+  ((fm.resultBad "call" ret).map fun r => s!"{r}, where LangRef (\"'call' Instruction\") says \
+    \"Fast-math flags are only valid for calls that return supported floating-point types\"")
+  |>.orElse fun _ => (d.callTypeBad ret args)
+  |>.orElse fun _ => ((d.immAt args).map fun j => s!"a call of @{Printer.name d.name} whose \
+    argument {j} (from 0) is not a constant, where @{Printer.name d.name} takes one there \
+    (Func.immPos: the intrinsic's Arguments in LangRef, or the declaration's immarg)")
+  |>.orElse fun _ => (d.callBad ret args).map (s!"a call that {·}")
+
+/-- Why parameter `p` of a function breaks a rule of `byval`, the class of the reason (`"not well
+formed"` or `"unsupported"`) with a phrase after "parameter j (from 0) of '@f'", or `none`:
+marked `byval` and not of a pointer type (not well formed: LangRef, "Parameter Attributes",
+byval: "This attribute is only valid on LLVM pointer arguments"); marked `byval` and a pointer of
+another address space than 0 (unsupported, this library's restriction: the launch and the
+semantics make the hidden copy in the generic space, of type `ptr`); marked `byval` more than once
+(unsupported); marked `byval(T)` with a type `T` of no size (not well formed: "The type’s
+allocation size must be known at compile time"; `Ty.noSize`). The importer (`Module.check`) and
+the start of every function (`Func.check`) refuse such a parameter by this one definition (the
+importer's size check of each parameter type attribute, `Ty.noSize`, refuses the last first). -/
+def Param.byvalBad (p : Param) : Option (String × String) :=
+  let n := (p.attrs.filter (· matches .ty "byval" _)).length
+  if n == 0 then none
+  else if !(p.ty matches .ptr _) then
+    some ("not well formed", s!"is of type {Printer.ty p.ty} and marked byval, where LangRef \
+      (\"Parameter Attributes\", byval) says \"This attribute is only valid on LLVM pointer \
+      arguments\"")
+  else if !(p.ty matches .ptr 0) then
+    some ("unsupported", s!"is of type {Printer.ty p.ty} and marked byval: this library's \
+      restriction, the launch and the semantics make the hidden copy in the generic space, of \
+      type ptr")
+  else if 1 < n then some ("unsupported", s!"is marked byval {n} times")
+  else match p.attrs.findSome? fun | .ty "byval" t => some t | _ => none with
+    | some t => if t.noSize then
+        some ("not well formed", s!"is marked byval({Printer.ty t}), a type with no size, where \
+          LangRef (\"Parameter Attributes\", byval) says \"The type’s allocation size must be \
+          known at compile time\"")
+      else none
+    | none => none
 
 /-- Why statement `s` (with the data layout `l`) defines a local LangRef does not allow, or
 `none`: a result name on an instruction that has no result (a `store`, or a call of result type
@@ -949,7 +1574,7 @@ def Func.typeBad (m : Module) (l : Sem.Layout) (fn : Func) : Option String :=
         (v.typeBad rt gs ns).map fun e => s!"{at_ s!"statement {i}, operand {j}"}: {e}").orElse
         fun _ => match s.inst with
           | .call _ ret (.fn g) args =>
-            (callTypeBad m ret g args).map fun e => s!"{at_ s!"statement {i}"}: {e}"
+            (LLVM.callTypeBad m ret g args).map fun e => s!"{at_ s!"statement {i}"}: {e}"
           | .insertvalue (.mk t _) (.mk te _) idx => match t.atIndices idx with
             | some fe => if fe.same te then none
               else some s!"{at_ s!"statement {i}"}: insertvalue of a value written at type \
@@ -988,15 +1613,16 @@ def Func.typeBad (m : Module) (l : Sem.Layout) (fn : Func) : Option String :=
     | _ => none)
 
 /-- The first reason, in block order, that `Inst.staticBad` gives a statement of function `fn`
-or `Term.retBad` gives a terminator at the function's result type (the reason `Func.staticBad`
-gives), with the function, the block and the statement's number in it (from 0) or the
-terminator; `none` if no statement and no terminator gives one. -/
+or `Term.classBad` or `Term.retBad` (at the function's result type) gives a terminator (the reason
+`Func.staticBad` gives), with the function, the block and the statement's number in it (from 0)
+or the terminator; `none` if no statement and no terminator gives one. -/
 def Func.staticBadAt (fn : Func) : Option String :=
   fn.blocks.toList.findSome? fun b =>
     let at_ := fun (w : String) => s!"in '@{fn.name}' (block '%{fn.names.getD b.label ""}', {w})"
     (b.stmts.toList.zipIdx.findSome? fun (s, i) =>
       s.inst.staticBad.map fun r => s!"unsupported: {r} {at_ s!"statement {i}"}").orElse fun _ =>
-    (b.term.retBad fn.ret).map fun r => s!"unsupported: {r} {at_ "terminator"}"
+    (b.term.classBad.orElse fun _ => b.term.retBad fn.ret).map fun r =>
+      s!"unsupported: {r} {at_ "terminator"}"
 
 /-- Check closure of a parsed module and build the program: no function with blocks and no global
 variable is named in the namespace `llvm.` (LangRef, "Intrinsic Functions": "This prefix is
@@ -1008,7 +1634,9 @@ meaning; one check, the first such name in the order of the definitions and then
 reason names the function or the global), so a call to an intrinsic's name runs the intrinsic;
 every called function is
 defined or a recognized intrinsic, every inline assembly call is of a form `AsmCall.ofText?`
-recognizes and passes `AsmCall.checkCall`, no terminator (`br`, conditional `br`, `switch`) has its
+recognizes and passes `AsmCall.checkCall` (no fast-math flags, no argument with an attribute, ABI
+or other: an inline-asm operand has no parameter to match, and the form's operands), no
+terminator (`br`, conditional `br`, `switch`) has its
 function's entry block, the first block, as a target (LLVM's verifier: the entry block has no
 predecessors), no entry block has a `phi` (LangRef, "Functions": "The first basic block in a
 function is special in two ways: it is immediately executed on entrance to the function, and it is
@@ -1030,58 +1658,76 @@ function: no parameter marked `byval` is of another type than a pointer (LangRef
 Attributes", `byval`: "This attribute is only valid on LLVM pointer arguments"), none of another
 pointer type than `ptr`, the generic space (this library's restriction: the launch makes the hidden
 copy there), and none is marked `byval` twice (outside the subset), the reason naming the parameter
-and the function; no parameter and no result has a `range` `Attr.rangeBad` refuses (an integer
-type that is not the value's or its elements', a value that is no integer nor vector of integers,
-a bound that is no constant of its type, or equal bounds other than `0, 0`: LangRef, "Parameter
-Attributes", `range`) or an `elementtype` (the same section: "The attribute may only be applied to
-pointer typed arguments or return values of intrinsic calls. It cannot be applied to non-intrinsic
-calls, and cannot be applied to parameters on function declarations"); and its result is marked
-neither `byval` (LangRef, the same section: "This is not a valid attribute for return values") nor
-`immarg` (the same section: "This indicates the parameter is required to be an immediate
-value"); after the
-checks above of it: every branch and `switch` destination is a block, every
-`switch`'s condition is of an integer type, no `switch` has two cases of one value at its width,
-and every `phi` comes before its block's first
-other statement and has one pair per edge into its block, with one value per predecessor
-(`Func.cfgBad`); every local an operand names is defined, by a parameter or a statement, and
-dominating (`Func.dominance`; a use in a block the entry does not reach is not checked), no `store`
-or `void` call has a result name, and every other statement's written types give its result a type
-(`Func.defBad`, whose reason names the function, block, statement or terminator and the local or
-instruction); every operand is of the type it is written at, a global declared and at its address
-space, every call at its callee's signature, every `insertvalue` at the member its indices reach,
-every `insertelement`, `extractelement` and `shufflevector` at its operand rules (a
-`shufflevector`'s mask a constant in range, `maskWhy`), every cast at a cast LangRef admits
-(`castWhy`), and every `ret` with a value at the function's result type (`Func.typeBad`, whose
-reason names the function, block, statement or terminator, operand and both types); every call of a
-recognized intrinsic passes a constant (`Value.immargOk` at its written type) at each position the
-intrinsic takes an immediate (`Intrinsic.imm`), whatever its declaration's attributes, and at each
-position its declaration marks `immarg` (LangRef, "Parameter Attributes": "This indicates the
-parameter is required to be an immediate value"), in every block, reachable or not (the reason
-names the position, the intrinsic, the function, block and statement, the operand, and which rule
-makes the position immediate); no call, of any callee, has an argument written with `immarg` at
-the call site, and no defined function has a parameter marked `immarg` (LangRef, "Parameter
-Attributes", `immarg`: "This is only valid on intrinsic declarations and cannot be applied to a
-call site or arbitrary function"; a declaration that is no recognized intrinsic is refused before,
-whatever its attributes); no call argument has a `range` `Attr.rangeBad` refuses at its type, or
-an `elementtype` unless it is a pointer and the callee a recognized intrinsic (LangRef, "Parameter
-Attributes", `range` and `elementtype`); no call argument marked `byval` is of a type other than
-a pointer (LangRef, "Parameter Attributes", `byval`: "only valid on LLVM pointer arguments"), and
-each one so marked is marked once and its callee is a function of the module whose parameter at that
-position carries the same single `byval` attribute (this library's restriction: an inline-asm
-callee, a second `byval`, or a `byval` the callee's parameter does not repeat is refused as
-unsupported), and no unmarked call argument is passed to a callee's parameter marked `byval`
-(LangRef, "Parameter Attributes": "ABI attributes must be specified both at the function
-declaration/definition and call-site, otherwise the behavior may be undefined"); no attribute
-group holds a `byval`, `byref`, `sret`, `elementtype`, `range` or `immarg` attribute (parameter
-attributes, where a group gives the function attributes, LangRef "Function Attributes", of the
-functions that name it); and no statement is one `Inst.staticBad` refuses and no `ret` one `Term.retBad` refuses
-(`Func.staticBadAt`, whose reason names the function, block and statement or terminator): the
-static check of `select`,
-`llvm.vector.extract` and `ret`, on every function, called or not (`Func.check` repeats it at a
-launch and at each call, for a `Program` built otherwise). Last, for each global after its size
-checks: its initializer is of its written type at every depth, each global or function it names
-declared and at its address space, no intrinsic named as a value, and each cast constant one
-`castWhy` admits (`Value.typeBad` with `Module.spaces`; the reason names the global). -/
+and the function; no parameter and no result has an attribute `Attr.valueBad` refuses at its
+place and type: one the placement table `Attr.places` does not allow there (LangRef, "Parameter
+Attributes", "Function Attributes": a function attribute on a value, `elementtype` on a
+parameter, `byval`, `byref`, `sret`, `returned`, `captures`, `readonly` or `immarg` on a result,
+...), a payload `Attr.payloadBad` refuses (an `align` that is no power of two at most `2 ^ 32`, a
+`captures(...)` of other items than LangRef's components), a `range` `Attr.rangeBad` refuses (an
+integer type that is not the value's or its elements', a value that is no integer nor vector of
+integers, or bounds `Attr.rangeOk` refuses: a bound that is no constant of its type, or bounds that
+are one word of the type's width other than `0, 0`: LangRef, "Parameter Attributes", `range`), or an
+attribute of pointers at a type that is neither `ptr` nor a vector of `ptr`, `void` included
+(`Attr.ptrBad`: `align`, `nonnull`, `dereferenceable`, `dereferenceable_or_null`, `noalias`,
+`captures`, `nocapture`, `readnone`, `readonly`, `writeonly`; and `byref` or `sret` at a type that
+is not `ptr`), or `zeroext` or `signext` at a type that is no integer, or `noundef` on a `void`
+result (`Attr.tyBad`); no function has a signature `Attr.sigBad` refuses, its parameters with its
+result type and result attributes (a defined function's parameter marked `immarg`, which LangRef
+admits on intrinsic declarations only, an `immarg` parameter with another attribute than `range`,
+an `sret` parameter of a function whose result is not `void`, two `sret` parameters or one past the
+second position, two of `byval`, `byref`, `sret` and `inreg` on one parameter and the other pairs
+LLVM's verifier refuses, on a parameter or on the result, two `returned` parameters, or a `returned`
+one whose type and the result type are not valid `bitcast` operands; a declaration that is no
+recognized intrinsic is refused before, whatever its attributes); no intrinsic declaration has a
+calling convention other than the
+default (`Func.convBad`: every call the parser reads is of the default); no definition with the
+`ptx_kernel` calling convention has a result other than `void` (`Func.entryBad`: a kernel is a PTX
+`.entry`, which has no return parameter); after the checks above of it: every branch and `switch`
+destination is a block, every `switch`'s condition is
+of an integer type, no `switch` has two cases of one value at
+its width, and every `phi` comes before its block's first other statement and has one pair per edge
+into its block, with one value per predecessor (`Func.cfgBad`); every local an operand names is
+defined, by a parameter or a statement, and dominating (`Func.dominance`; a use in a block the entry
+does not reach is not checked), no `store` or `void` call has a result name, and every other
+statement's written types give its result a type (`Func.defBad`, whose reason names the function,
+block, statement or terminator and the local or instruction); every operand is of the type it is
+written at, a global declared and at its address space, every call at its callee's signature, every
+`insertvalue` at the member its indices reach, every `insertelement`, `extractelement` and
+`shufflevector` at its operand rules (a `shufflevector`'s mask a constant in range, `maskWhy`),
+every cast at a cast LangRef admits (`castWhy`), and every `ret` with a value at the function's
+result type (`Func.typeBad`, whose reason names the function, block, statement or terminator,
+operand and both types); every call of a recognized intrinsic passes a constant (`Value.immargOk` at
+its written type) at each position the intrinsic takes an immediate (`Intrinsic.imm`), whatever its
+declaration's attributes, and at each position its declaration marks `immarg` (LangRef, "Parameter
+Attributes": "This indicates the parameter is required to be an immediate value"), in every block,
+reachable or not (the reason names the position, the intrinsic, the function, block and statement,
+the operand, and which rule makes the position immediate); no call argument has an attribute
+`Attr.valueBad` refuses at a call's argument and its type (`immarg` among them, by `Attr.places`),
+or an `elementtype` unless it is a pointer and the callee a recognized intrinsic (LangRef,
+"Parameter Attributes", `elementtype`); no call argument marked `byval` is of a type other than a
+pointer (LangRef, "Parameter Attributes", `byval`: "only valid on LLVM pointer arguments"), and each
+one so marked is marked once (a second `byval` is refused as unsupported); every call of a
+function of the module, defined or declared,
+matches it (`Func.callBad`: the callee of the default calling convention, the arguments with the
+call's result type ones `Attr.sigBad` accepts at a call site, no `immarg` among them, each
+argument's ABI attributes those of the
+callee's parameter at its position, both ways, and no ABI attribute on the callee's result; LangRef,
+"Parameter Attributes": "ABI attributes must be specified both at the function
+declaration/definition and call-site, otherwise the behavior may be undefined"); no attribute group
+holds an attribute `Attr.fnBad` refuses (`Attr.placeBad`, one `Attr.places` does not allow on a
+function: a group gives the function attributes, LangRef "Function Attributes", of the functions
+that name it, so `noundef`, `byval` or `range` in one is refused; or `Attr.payloadBad`, a
+`memory(...)` of other items than LangRef's locations and access kinds) or a pair of attributes
+LangRef forbids together (`Attr.pairBad`: `noinline` with `alwaysinline`, `optnone` with `minsize`
+or `optsize`; a group is the whole set of function attributes of a function that names it, the
+parser reading no other); and no statement is one `Inst.staticBad` refuses and no terminator one
+`Term.classBad` or `Term.retBad` refuses (`Func.staticBadAt`, whose reason names the function,
+block and statement or terminator): the static check of each operand's class, `select`,
+`llvm.vector.extract`, `switch` and `ret`, on every function, called or not (`Func.check` repeats
+it at a launch and at each call, for a `Program` built otherwise). Last, for each global after
+its size checks: its initializer is of its written type at every depth, each global or function
+it names declared and at its address space, no intrinsic named as a value, and each cast constant
+one `castWhy` admits (`Value.typeBad` with `Module.spaces`; the reason names the global). -/
 def Module.check (m : Module) (sha : String) : Except String Program := do
   let layout ← Sem.Layout.parse (m.datalayout.getD "")
   let defs := m.funcs.toList.filter (fun f => !f.blocks.isEmpty) |>.map (·.name)
@@ -1095,30 +1741,24 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
       LangRef reserves for LLVM's own variables (\"Intrinsic Global Variables\": all globals that \
       start with 'llvm.' are reserved for use by LLVM); this library gives none of them a meaning"
   | none => pure ()
-  -- a group's attributes are the function attributes of the functions that name it: a parameter
-  -- attribute with a type (`byval`, `byref`, `sret`, `elementtype`), a `range` or `immarg` in one
-  -- is refused
+  -- a group's attributes are the function attributes of the functions that name it: one that
+  -- `Attr.places` does not allow on a function is refused
   for (k, as) in m.attrGroups do
-    if let some a := as.find? fun a => a matches .ty _ _ | .range .. | .flag "immarg" then
-      throw s!"unsupported: the attribute group #{k} holds {Printer.attrs [a]}, a parameter \
-        attribute (LangRef, \"Parameter Attributes\"), where this library reads a group as \
-        attributes of the functions that name it (\"Function Attributes\": \"Function attributes \
-        are set to communicate additional information about a function\")"
-  -- each intrinsic declaration with its member and the positions the declaration marks `immarg`
-  -- that the recognizer's table (`Intrinsic.imm`) does not list, read while the declaration is in
-  -- hand: the call's immediate positions are the union of the two
-  let imms ← m.funcs.toList.filter (·.blocks.isEmpty) |>.mapM fun f =>
+    if let some e := as.findSome? Attr.fnBad then
+      throw s!"not well formed: the attribute group #{k} holds {e}, where this library reads a \
+        group as attributes of the functions that name it (\"Function Attributes\": \"Function \
+        attributes are set to communicate additional information about a function\")"
+    if let some e := Attr.pairBad as then
+      throw s!"not well formed: the attribute group #{k} holds {e}, and a group is the whole set \
+        of function attributes of each function that names it"
+  -- each intrinsic declaration with its member (a call's immediate positions are
+  -- `Func.immPos` of its callee: the member's `Intrinsic.imm` and the declaration's `immarg`)
+  let imms ← m.funcs.toList.filter (·.blocks.isEmpty) |>.mapM fun f => do
+    if let some e := f.convBad then throw s!"unsupported: the declaration of '@{f.name}' {e}"
     match Intrinsic.ofDecl f.name f.ret (f.params.map (·.ty)) with
-    | some i => pure (f.name, i, (f.params.zipIdx.filter fun (p, j) =>
-        p.attrs.contains (.flag "immarg") && !i.imm.contains j).map (·.2))
+    | some i => pure (f.name, i)
     | none => throw s!"unsupported intrinsic '@{f.name}' (declared, not defined)"
   for f in m.funcs do
-    if !f.blocks.isEmpty then
-      if let some j := f.params.findIdx? (·.attrs.contains (.flag "immarg")) then
-        throw s!"not well formed: parameter {j} (from 0) of the defined function '@{f.name}' is \
-          marked immarg, where LangRef (\"Parameter Attributes\", immarg) says \"This is only \
-          valid on intrinsic declarations and cannot be applied to a call site or arbitrary \
-          function\""
     for c in f.callees do
       match c with
       | .fn n =>
@@ -1161,54 +1801,26 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
         if t.noSize then
           throw s!"parameter of type {Printer.ty t}, which has no size, in '@{f.name}'"
     for (p, j) in f.params.zipIdx do
-      let byvals := p.attrs.filter (· matches .ty "byval" _)
-      if !byvals.isEmpty && !(p.ty matches .ptr _) then
-        throw s!"not well formed: parameter {j} (from 0) of '@{f.name}' is of type \
-          {Printer.ty p.ty} and marked byval, where LangRef (\"Parameter Attributes\", byval) \
-          says \"This attribute is only valid on LLVM pointer arguments\""
-      if !byvals.isEmpty && !(p.ty matches .ptr 0) then
-        throw s!"unsupported: parameter {j} (from 0) of '@{f.name}' is of type \
-          {Printer.ty p.ty} and marked byval: this library's restriction, the launch and the \
-          semantics make the hidden copy in the generic space, of type ptr"
-      if byvals.length > 1 then
-        throw s!"unsupported: parameter {j} (from 0) of '@{f.name}' is marked byval \
-          {byvals.length} times"
-      if let some e := p.attrs.findSome? (Attr.rangeBad p.ty) then
+      if let some (k, e) := p.byvalBad then
+        throw s!"{k}: parameter {j} (from 0) of '@{f.name}' {e}"
+      if let some e := p.attrs.findSome? (Attr.valueBad .param p.ty) then
         throw s!"not well formed: parameter {j} (from 0) of '@{f.name}' is marked {e}"
-      if p.attrs.any (· matches .ty "elementtype" _) then
-        throw s!"not well formed: parameter {j} (from 0) of '@{f.name}' is marked elementtype, \
-          where LangRef (\"Parameter Attributes\", elementtype) says \"The attribute may only be \
-          applied to pointer typed arguments or return values of intrinsic calls. It cannot be \
-          applied to non-intrinsic calls, and cannot be applied to parameters on function \
-          declarations\""
-    if f.retAttrs.any (· matches .ty "byval" _) then
-      throw s!"not well formed: the result of '@{f.name}' is marked byval, where LangRef \
-        (\"Parameter Attributes\", byval) says \"This is not a valid attribute for return values\""
-    if let some e := f.retAttrs.findSome? (Attr.rangeBad f.ret) then
+    if let some e := f.retAttrs.findSome? (Attr.valueBad .ret f.ret) then
       throw s!"not well formed: the result of '@{f.name}' is marked {e}"
-    if f.retAttrs.contains (.flag "immarg") then
-      throw s!"not well formed: the result of '@{f.name}' is marked immarg, a parameter's \
-        attribute, where LangRef (\"Parameter Attributes\", immarg) says \"This indicates the \
-        parameter is required to be an immediate value\""
-    if f.retAttrs.any (· matches .ty "elementtype" _) then
-      throw s!"not well formed: the result of '@{f.name}' is marked elementtype, where LangRef \
-        (\"Parameter Attributes\", elementtype) says \"The attribute may only be applied to \
-        pointer typed arguments or return values of intrinsic calls\", which a function's \
-        result is not"
+    if let some e := Attr.sigBad f.blocks.isEmpty "parameter" f.ret f.retAttrs
+        (f.params.map fun p => (p.ty, p.attrs)) then
+      throw s!"not well formed: '@{f.name}' has {e}"
+    if !f.blocks.isEmpty then
+      if let some e := f.entryBad then throw s!"not well formed: the definition of {e}"
     if let some e := f.defBad layout then throw e
     if let some e := f.typeBad m layout then throw e
     for b in f.blocks do
       let mut k := 0
       for s in b.stmts do
-        if let .call _ _ c args := s.inst then
+        if let .call _ r c args := s.inst then
           let loc := s!"in '@{f.name}' (block '%{f.names.getD b.label ""}', statement {k})"
-          if let some j := args.findIdx? (·.2.contains (.flag "immarg")) then
-            throw s!"not well formed: argument {j} (from 0) of the call {loc} is written with \
-              immarg at the call site, where LangRef (\"Parameter Attributes\", immarg) says \
-              \"This is only valid on intrinsic declarations and cannot be applied to a call \
-              site or arbitrary function\""
           for ((⟨t, _⟩, as), j) in args.zipIdx do
-            if let some e := as.findSome? (Attr.rangeBad t) then
+            if let some e := as.findSome? (Attr.valueBad .arg t) then
               throw s!"not well formed: argument {j} (from 0) of the call {loc} is marked {e}"
             if as.any (· matches .ty "elementtype" _) then
               let intr := match c with | .fn n => imms.any (·.1 == n) | _ => false
@@ -1224,37 +1836,26 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
                 throw s!"not well formed: argument {j} (from 0) of the call {loc} is of type \
                   {Printer.ty t} and marked byval, where LangRef (\"Parameter Attributes\", \
                   byval) says \"This attribute is only valid on LLVM pointer arguments\""
-              let fbv := match c with
-                | .fn n => ((m.funcs.toList.find? (·.name == n)).bind (·.params[j]?)).map
-                    (·.attrs.filter (· matches .ty "byval" _))
-                | _ => none
               if bv.length > 1 then
                 throw s!"unsupported: argument {j} (from 0) of the call {loc} is marked byval \
                   {bv.length} times"
-              unless fbv == some bv do
-                throw s!"unsupported: argument {j} (from 0) of the call {loc} is marked \
-                  {Printer.attrs bv}, and the callee's parameter {j} is not marked so"
-            if bv.isEmpty then
-              if let .fn n := c then
-                if let some p := (m.funcs.toList.find? (·.name == n)).bind (·.params[j]?) then
-                  let pb := p.attrs.filter (· matches .ty "byval" _)
-                  unless pb.isEmpty do
-                    throw s!"unsupported: argument {j} (from 0) of the call {loc} is not marked \
-                      byval, and the callee's parameter {j} is marked {Printer.attrs pb}, where \
-                      LangRef (\"Parameter Attributes\") says \"ABI attributes must be specified \
-                      both at the function declaration/definition and call-site, otherwise the \
-                      behavior may be undefined\""
           if let .fn n := c then
-            if let some (i, ds) := imms.lookup n then
-              for j in i.imm ++ ds do
+            if let some g := m.funcs.toList.find? (·.name == n) then
+              if let some e := g.callBad r args then
+                throw s!"not well formed: the call {loc} {e}"
+          -- the immediate positions of the callee (`Func.immPos`), the first with an operand that
+          -- is no constant (`Func.immAt`), the interpreter's and the start's check too
+          if let .fn n := c then
+            if let some g := m.funcs.toList.find? (·.name == n) then
+              if let some j := g.immAt args then
                 if let some (⟨t, a⟩, _) := args[j]? then
-                  unless a.immargOk t do
                     throw <| s!"not well formed: argument {j} (from 0) of the call of '@{n}' \
                       {loc} is {Printer.value f.names a} at type {Printer.ty t}, not a \
                       constant, " ++
-                      if i.imm.contains j then "where the intrinsic takes a constant whatever \
-                        its declaration says (LangRef's Arguments of the intrinsic, or the PTX \
-                        ISA's for cp.async.wait.group; a constant integer, not undef or poison)"
+                      if (imms.lookup n).any (·.imm.contains j) then "where the intrinsic \
+                        takes a constant whatever its declaration says (LangRef's Arguments of \
+                        the intrinsic, or the PTX ISA's for cp.async.wait.group; a constant \
+                        integer, not undef or poison)"
                       else "where the declaration marks the parameter immarg (LangRef, \
                         \"Parameter Attributes\": \"This indicates the parameter is required \
                         to be an immediate value. This must be a trivial immediate integer or \
@@ -1270,8 +1871,7 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
     if let some e := g.init.bind fun v => v.typeBad (fun _ => none) m.spaces #[] g.ty then
       throw s!"type mismatch in the initializer of global '@{g.name}': {e}"
   let kernels := m.funcs.toList.filter (·.cconv == some "ptx_kernel") |>.map (·.name)
-  let intrinsics := imms.map fun (n, i, _) => (n, i)
-  return { module := m, sha256 := sha, layout, intrinsics, kernels }
+  return { module := m, sha256 := sha, layout, intrinsics := imms, kernels }
 
 /-- The `ptx_kernel` definition of `prog`'s module named `name`: the module's first function of
 that name (the one a call to `@name` reaches), if it has the `ptx_kernel` calling convention and a

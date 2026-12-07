@@ -388,7 +388,8 @@ theorem exec_fbin {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {op fm
 
 /-- **`exec` of a call of an intrinsic with no arguments**: for every context, scope, step count
 and frame, a statement whose metadata `checkMd` accepts that calls, with no arguments and no
-fast-math flags, a declaration that `P.intrinsics` names `i`, has no blocks and whose attributes
+fast-math flags, a declaration that `P.intrinsics` names `i`, has no blocks, whose check before a
+call (`Func.callPreBad`: the call's written types its signature) passes and whose attributes
 `Func.check` accepts, where `intrinsic` gives the value `v` on the same memory, `v` is defined
 (`ownUndef` is false) and the return attributes keep `v` as `w`, sets its register to `w` and moves
 to the next statement, on the same memory. -/
@@ -396,62 +397,67 @@ theorem exec_nullary {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {fm
     (hmd : st.checkMd = .ok ()) (hi : st.inst = .call fm ty (.fn g) [])
     (hfn : c.prog.module.funcs.find? (·.name == g) = some fn)
     (hg : c.prog.intrinsics.lookup g = some i) (hfm : (fm == {}) = true)
-    (hd : fn.blocks.isEmpty = true) (hc : fn.check c.prog.module (some i) = .ok ())
+    (hd : fn.blocks.isEmpty = true) (hp : fn.callPreBad fm ty [] = none)
+    (hc : fn.check c.prog.module (some i) = .ok ())
     (hv : intrinsic c s fm i [] = .ok (some (some v, s.mem))) (hu : ownUndef c s i [] = false)
     (hw : withAttrs c.prog.layout s.mem fn.ret fn.retAttrs v = .ok w) :
     exec c s k f st = .ok (.next { f.set st.res (some w) none with pc := f.pc + 1 } s.mem) := by
-  simp only [exec, hmd, hi, hfn, hg, hfm, hd, hc, hv, hw, hu, List.mapM_nil,
+  simp only [exec, hmd, hi, hfn, hg, hfm, hd, hp, hc, hv, hw, hu, List.mapM_nil,
     List.zip_nil_right, List.all_nil, Bool.true_or, Bool.not_true, Bool.and_false,
     Option.mapM_some, Functor.map, Except.map, bind, Except.bind, pure, Except.pure,
     Bool.false_eq_true, ↓reduceIte]
 
 /-- `exec` of a call of a special register: a declaration that `P.intrinsics` names `sreg r d`,
-with no arguments and no fast-math flags, whose attributes `Func.check` accepts
-(`exec_nullary`). -/
+with no arguments and no fast-math flags, whose check before a call (`Func.callPreBad`) passes
+and whose attributes `Func.check` accepts (`exec_nullary`). -/
 theorem exec_sreg {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {fm ty g fn r d w}
     (hmd : st.checkMd = .ok ()) (hi : st.inst = .call fm ty (.fn g) [])
     (hfn : c.prog.module.funcs.find? (·.name == g) = some fn)
     (hg : c.prog.intrinsics.lookup g = some (.sreg r d)) (hfm : (fm == {}) = true)
-    (hd : fn.blocks.isEmpty = true) (hc : fn.check c.prog.module (some (.sreg r d)) = .ok ())
+    (hd : fn.blocks.isEmpty = true) (hp : fn.callPreBad fm ty [] = none)
+    (hc : fn.check c.prog.module (some (.sreg r d)) = .ok ())
     (hw : withAttrs c.prog.layout s.mem fn.ret fn.retAttrs
       (.bits 32 (BitVec.ofNat 32 (c.env.sreg r d))) = .ok w) :
     exec c s k f st = .ok (.next { f.set st.res (some w) none with pc := f.pc + 1 } s.mem) :=
-  exec_nullary hmd hi hfn hg hfm hd hc rfl rfl hw
+  exec_nullary hmd hi hfn hg hfm hd hp hc rfl rfl hw
 
 /-- `exec` of a call of the lane number: for every context, scope, step count and frame, a
 statement whose metadata `checkMd` accepts that calls, with no arguments and no fast-math flags,
-a declaration that `P.intrinsics` names `laneid`, whose attributes `Func.check` accepts and whose
-return attributes keep the context's `%laneid` as `w`, sets its register to `w` and moves to the
-next statement, on the same memory (`exec_nullary`). -/
+a declaration that `P.intrinsics` names `laneid`, whose check before a call (`Func.callPreBad`)
+passes, whose attributes `Func.check` accepts and whose return attributes keep the context's
+`%laneid` as `w`, sets its register to `w` and moves to the next statement, on the same memory
+(`exec_nullary`). -/
 theorem exec_laneid {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {fm ty g fn w}
     (hmd : st.checkMd = .ok ()) (hi : st.inst = .call fm ty (.fn g) [])
     (hfn : c.prog.module.funcs.find? (·.name == g) = some fn)
     (hg : c.prog.intrinsics.lookup g = some .laneid) (hfm : (fm == {}) = true)
-    (hd : fn.blocks.isEmpty = true) (hc : fn.check c.prog.module (some .laneid) = .ok ())
+    (hd : fn.blocks.isEmpty = true) (hp : fn.callPreBad fm ty [] = none)
+    (hc : fn.check c.prog.module (some .laneid) = .ok ())
     (hw : withAttrs c.prog.layout s.mem fn.ret fn.retAttrs
       (.bits 32 (BitVec.ofNat 32 c.env.laneid)) = .ok w) :
     exec c s k f st = .ok (.next { f.set st.res (some w) none with pc := f.pc + 1 } s.mem) :=
-  exec_nullary hmd hi hfn hg hfm hd hc rfl rfl hw
+  exec_nullary hmd hi hfn hg hfm hd hp hc rfl rfl hw
 
 /-- `exec` of a call of grid dependency control: for every context, scope, step count and frame,
 a statement whose metadata `checkMd` accepts that calls, with no arguments and no fast-math
-flags, a declaration that `P.intrinsics` names `griddepWait` or `griddepLaunch`, has no blocks
-and whose attributes `Func.check` accepts, moves to the next statement on the same memory and
-writes no register: `Frame.set` with no value keeps the frame, a binding the result's register
-already has included (`intrinsic`'s case does nothing: a launch is an isolated grid, TRUST T19). -/
+flags, a declaration that `P.intrinsics` names `griddepWait` or `griddepLaunch`, has no blocks,
+whose check before a call (`Func.callPreBad`) passes and whose attributes `Func.check` accepts,
+moves to the next statement on the same memory and writes no register: `Frame.set` with no value
+keeps the frame, a binding the result's register already has included (`intrinsic`'s case does
+nothing: a launch is an isolated grid, TRUST T19). -/
 theorem exec_griddep {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {fm ty g fn i}
     (hmd : st.checkMd = .ok ()) (hi : st.inst = .call fm ty (.fn g) [])
     (hfn : c.prog.module.funcs.find? (·.name == g) = some fn)
     (hg : c.prog.intrinsics.lookup g = some i) (hgd : i = .griddepWait ∨ i = .griddepLaunch)
     (hfm : (fm == {}) = true) (hd : fn.blocks.isEmpty = true)
-    (hc : fn.check c.prog.module (some i) = .ok ()) :
+    (hp : fn.callPreBad fm ty [] = none) (hc : fn.check c.prog.module (some i) = .ok ()) :
     exec c s k f st = .ok (.next { f.set st.res none none with pc := f.pc + 1 } s.mem) := by
   obtain rfl : fm = {} := beq_iff_eq.1 hfm
   have hm : intrinsic c s {} i [] = .ok (some (none, s.mem)) := by
     rcases hgd with rfl | rfl <;> rfl
   have hu : ownUndef c s i [] = false := by
     simp only [ownUndef, hm]
-  simp only [exec, hmd, hi, hfn, hg, hfm, hd, hc, hm, hu, List.mapM_nil,
+  simp only [exec, hmd, hi, hfn, hg, hfm, hd, hp, hc, hm, hu, List.mapM_nil,
     List.zip_nil_right, List.all_nil, Bool.true_or, Bool.not_true, Bool.and_false,
     Option.mapM_none, bind, Except.bind, pure, Except.pure, Bool.false_eq_true, ↓reduceIte]
 
@@ -524,9 +530,10 @@ theorem lanes2_intMinMax {signed max : Bool} {x y r : Val}
 /-- `exec` of a call of an integer maximum or minimum: for every context, scope, step count and
 frame, a statement whose metadata `checkMd` accepts and that calls a declaration that
 `c.prog.intrinsics` names `minmax sg mx t`, with two parameters, no fast-math flags and no
-parameter, return or call-site attributes, whose attributes `Func.check` accepts, on two operands
-that evaluate and on which `intMinMax sg mx` gives `r`, sets its register to `r` and moves to the
-next statement, on the same memory. -/
+parameter, return or call-site attributes, whose check before a call (`Func.callPreBad`) passes
+and whose attributes `Func.check` accepts, on two operands that evaluate and on which
+`intMinMax sg mx` gives `r`, sets its register to `r` and moves to the next statement, on the
+same memory. -/
 theorem exec_minmax {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
     {fm ty g ta a tb b fn sg mx t x y r} (hmd : st.checkMd = .ok ())
     (hi : st.inst = .call fm ty (.fn g) [(.mk ta a, []), (.mk tb b, [])])
@@ -534,6 +541,7 @@ theorem exec_minmax {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
     (hg : c.prog.intrinsics.lookup g = some (.minmax sg mx t)) (hfm : (fm == {}) = true)
     (hd : fn.blocks.isEmpty = true) (hra : fn.retAttrs = []) (hl : fn.params.length = 2)
     (hpa : fn.params.all (·.attrs.isEmpty) = true)
+    (hpb : fn.callPreBad fm ty [(.mk ta a, []), (.mk tb b, [])] = none)
     (hc : fn.check c.prog.module (some (.minmax sg mx t)) = .ok ())
     (ha : evalV s ta a = .ok x) (hb : evalV s tb b = .ok y) (hr : intMinMax sg mx x y = .ok r) :
     exec c s k f st = .ok (.next { f.set st.res (some r) none with pc := f.pc + 1 } s.mem) := by
@@ -547,7 +555,7 @@ theorem exec_minmax {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
     simp only [ownUndef, intrinsic, hlr, ← intMinMax_defined hr, bind, Except.bind, pure,
       Except.pure]
   cases hxy : (x.defined && y.defined) <;>
-  simp [exec, hmd, hi, hfn, hg, hfm, hd, hc, hpq, hp, hq, hra, ha, hb, hu, hxy, hlr, evalTV,
+  simp [exec, hmd, hi, hfn, hg, hfm, hd, hpb, hc, hpq, hp, hq, hra, ha, hb, hu, hxy, hlr, evalTV,
     withAttrs_nil, intrinsic, bind, Except.bind, pure, Except.pure]
 
 /-- For every layout and memory, the arguments `exec` passes to a declaration, with as many
@@ -614,9 +622,9 @@ theorem withAttrs_args (l : Layout) (m : Mem) {t : Ty} (ht : (t matches .vec ..)
 whose metadata `checkMd` accepts that calls, with no fast-math flags and no call-site
 attributes, a declaration that `c.prog.intrinsics` names `lifetime start`, has no blocks, has as
 many parameters as arguments, each of a type that is not a vector and with attributes that are
-all `Attr.args`, and whose attributes `Func.check` accepts, on an argument with value `x` at
-which `intrinsic` gives no value and memory `m'`, sets no register and moves to the next
-statement, on `m'`. -/
+all `Attr.args`, whose check before a call (`Func.callPreBad`) passes and whose attributes
+`Func.check` accepts, on an argument with value `x` at which `intrinsic` gives no value and
+memory `m'`, sets no register and moves to the next statement, on `m'`. -/
 theorem exec_lifetime {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
     {fm ty g args fn start x m'} (hmd : st.checkMd = .ok ())
     (hi : st.inst = .call fm ty (.fn g) args)
@@ -625,7 +633,7 @@ theorem exec_lifetime {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
     (hd : fn.blocks.isEmpty = true) (hl : fn.params.length = args.length)
     (hpa : fn.params.all
       (fun p => p.attrs.all (· matches .args ..) && !(p.ty matches .vec ..)) = true)
-    (has : args.all (·.2.isEmpty) = true)
+    (has : args.all (·.2.isEmpty) = true) (hp : fn.callPreBad fm ty args = none)
     (hc : fn.check c.prog.module (some (.lifetime start)) = .ok ())
     (hv : args.mapM (fun a => evalTV s a.1) = .ok [x])
     (hm : intrinsic c s {} (.lifetime start) [x] = .ok (some (none, m'))) :
@@ -643,18 +651,9 @@ theorem exec_lifetime {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
       exact withAttrs_args _ _ hp.2 hp.1 v) has hl hv
   have hu : ownUndef c s (.lifetime start) [x] = false := by
     simp only [ownUndef, hm]
-  simp only [exec, hmd, hi, hfn, hg, hfm, hd, hc, hv, hm, hna, hwa, hu, Bool.true_or,
+  simp only [exec, hmd, hi, hfn, hg, hfm, hd, hp, hc, hv, hm, hna, hwa, hu, Bool.true_or,
     Bool.not_true, Bool.and_false, Option.mapM_none, bind, Except.bind, pure, Except.pure,
     Bool.false_eq_true, ↓reduceIte]
-  -- no parameter is `immarg`
-  split
-  · rfl
-  · rename_i h
-    refine absurd (List.all_eq_true.2 fun x hx => ?_) h
-    obtain ⟨p, ⟨t, a⟩, as⟩ := x
-    have hp := List.all_eq_true.1 hpa p (List.of_mem_zip hx).1
-    simp only [Bool.and_eq_true] at hp
-    simp [contains_flag_of_args "immarg" hp.1]
 
 
 /-- An attribute equal (`==`) to the flag `immarg` is the flag `immarg`. -/
@@ -716,10 +715,12 @@ gives no value, so that the premise `hr` holds for no call of it): for every con
 step count and frame, a statement whose metadata `checkMd` accepts that calls, with no fast-math
 flags and no call-site attributes, a declaration that `c.prog.intrinsics` names `i`, with no
 blocks, no return attributes, as many parameters as arguments, each with no attribute but
-`immarg`, at each `immarg` parameter an argument `Value.immargOk` accepts at its written type (a
-scalar integer or floating-point constant), and attributes `Func.check` accepts, on arguments
-with values `ws` on which `argsOnlyVal` gives `v`, without the `nocreateundeforpoison` fault,
-sets its register to `v` and moves to the next statement, on the same memory. -/
+`immarg`, whose check before a call passes (`Func.callPreBad`: the call's written types its
+signature, and at each position where it takes a constant, `Func.immAt`, an argument
+`Value.immargOk` accepts at its written type, a scalar integer or floating-point constant), and
+attributes `Func.check` accepts, on arguments with values `ws` on which `argsOnlyVal` gives `v`,
+without the `nocreateundeforpoison` fault, sets its register to `v` and moves to the next
+statement, on the same memory. -/
 theorem exec_argsOnly {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
     {fm ty g args fn i ws v} (hmd : st.checkMd = .ok ())
     (hi : st.inst = .call fm ty (.fn g) args)
@@ -728,9 +729,7 @@ theorem exec_argsOnly {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
     (hfm : (fm == {}) = true) (hd : fn.blocks.isEmpty = true) (hra : fn.retAttrs = [])
     (hl : fn.params.length = args.length)
     (hpa : fn.params.all (·.attrs.all (· == .flag "immarg")) = true)
-    (has : args.all (·.2.isEmpty) = true)
-    (him : ((fn.params.zip args).all fun (p, (⟨t, a⟩, _)) =>
-      !p.attrs.contains (.flag "immarg") || a.immargOk t) = true)
+    (has : args.all (·.2.isEmpty) = true) (hp : fn.callPreBad fm ty args = none)
     (hc : fn.check c.prog.module (some i) = .ok ())
     (hv : args.mapM (fun a => evalTV s a.1) = .ok ws) (hr : argsOnlyVal c s i ws = .ok v)
     (hu : ((fn.attrs c.prog.module).contains (.flag "nocreateundeforpoison") &&
@@ -747,74 +746,16 @@ theorem exec_argsOnly {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
   have hm := intrinsic_argsOnly ho c c s s {} ws
   rw [hr] at hm
   have hou := ownUndef_argsOnly ho hr
-  simp only [exec, hmd, hi, hfn, hg, hfm, hd, hc, hv, hm, hna, hwa, hou, hra, hu,
+  simp only [exec, hmd, hi, hfn, hg, hfm, hd, hp, hc, hv, hm, hna, hwa, hou, hra, hu,
     Except.map, withAttrs_nil, Option.mapM_some, Bool.true_or, Bool.not_true, bind, Except.bind,
     pure, Except.pure, Bool.false_eq_true, ↓reduceIte, Functor.map]
-  exact ite_eq_left him
 
--- `exec_argsOnly` as 068e9b3 stated it, before `immarg` arguments were read through
--- `Value.intConst`: an integer or float literal at each `immarg` parameter. An argument that
--- evaluates (`hv`) is a literal of its written type's kind (`evalV` faults on an integer at a
--- non-integer type and on a float at a non-float type), so `Value.immargOk` accepts it there.
-example {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
-    {fm ty g args fn i ws v} (hmd : st.checkMd = .ok ())
-    (hi : st.inst = .call fm ty (.fn g) args)
-    (hfn : c.prog.module.funcs.find? (·.name == g) = some fn)
-    (hg : c.prog.intrinsics.lookup g = some i) (ho : i.argsOnly = true)
-    (hfm : (fm == {}) = true) (hd : fn.blocks.isEmpty = true) (hra : fn.retAttrs = [])
-    (hl : fn.params.length = args.length)
-    (hpa : fn.params.all (·.attrs.all (· == .flag "immarg")) = true)
-    (has : args.all (·.2.isEmpty) = true)
-    (him : ((fn.params.zip args).all fun (p, (⟨_, a⟩, _)) =>
-      !p.attrs.contains (.flag "immarg") || a matches .int _ | .float _) = true)
-    (hc : fn.check c.prog.module (some i) = .ok ())
-    (hv : args.mapM (fun a => evalTV s a.1) = .ok ws) (hr : argsOnlyVal c s i ws = .ok v)
-    (hu : ((fn.attrs c.prog.module).contains (.flag "nocreateundeforpoison") &&
-      ws.all Val.defined && !v.defined) = false) :
-    exec c s k f st = .ok (.next { f.set st.res (some v) none with pc := f.pc + 1 } s.mem) := by
-  exact exec_argsOnly hmd hi hfn hg ho hfm hd hra hl hpa has
-    (List.all_eq_true.2 fun ⟨p, ⟨t, a⟩, as⟩ hx => by
-      have h := List.all_eq_true.1 him _ hx
-      obtain ⟨w, hw, -⟩ := mapM_ok_mem hv (List.of_mem_zip hx).2
-      cases hp : p.attrs.contains (.flag "immarg")
-      · simp [hp]
-      · simp only [hp, Bool.not_true, Bool.false_or] at h ⊢
-        cases a <;> simp at h <;> cases t <;> simp [evalTV, evalV, Value.immargOk] at hw ⊢)
-    hc hv hr hu
-
--- `exec_argsOnly` as 4dcd524 stated it, with the untyped check of `Value.immargOk` then (an
--- integer constant, `zeroinitializer` included, or a float literal, at any type), with the
--- premise `hsc` that every `immarg` argument is written at an integer or floating-point type:
--- without it the old statement is false, since `exec` now faults on `<2 x i1> zeroinitializer`
--- at an `immarg` parameter, which the untyped check accepted.
-example {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
-    {fm ty g args fn i ws v} (hmd : st.checkMd = .ok ())
-    (hi : st.inst = .call fm ty (.fn g) args)
-    (hfn : c.prog.module.funcs.find? (·.name == g) = some fn)
-    (hg : c.prog.intrinsics.lookup g = some i) (ho : i.argsOnly = true)
-    (hfm : (fm == {}) = true) (hd : fn.blocks.isEmpty = true) (hra : fn.retAttrs = [])
-    (hl : fn.params.length = args.length)
-    (hpa : fn.params.all (·.attrs.all (· == .flag "immarg")) = true)
-    (has : args.all (·.2.isEmpty) = true)
-    (him : ((fn.params.zip args).all fun (p, (⟨_, a⟩, _)) =>
-      !p.attrs.contains (.flag "immarg") || (a.intConst.isSome || a matches .float _)) = true)
-    (hsc : ((fn.params.zip args).all fun (p, (⟨t, _⟩, _)) =>
-      !p.attrs.contains (.flag "immarg") || t matches .int _ | .fp _) = true)
-    (hc : fn.check c.prog.module (some i) = .ok ())
-    (hv : args.mapM (fun a => evalTV s a.1) = .ok ws) (hr : argsOnlyVal c s i ws = .ok v)
-    (hu : ((fn.attrs c.prog.module).contains (.flag "nocreateundeforpoison") &&
-      ws.all Val.defined && !v.defined) = false) :
-    exec c s k f st = .ok (.next { f.set st.res (some v) none with pc := f.pc + 1 } s.mem) := by
-  exact exec_argsOnly hmd hi hfn hg ho hfm hd hra hl hpa has
-    (List.all_eq_true.2 fun ⟨p, ⟨t, a⟩, as⟩ hx => by
-      have h := List.all_eq_true.1 him _ hx
-      have ht := List.all_eq_true.1 hsc _ hx
-      obtain ⟨w, hw, -⟩ := mapM_ok_mem hv (List.of_mem_zip hx).2
-      cases hp : p.attrs.contains (.flag "immarg")
-      · simp [hp]
-      · simp only [hp, Bool.not_true, Bool.false_or] at h ht ⊢
-        cases a <;> simp [Value.intConst] at h <;> cases t <;> simp at ht <;>
-          simp [evalTV, evalV, Value.immargOk] at hw ⊢)
-    hc hv hr hu
+-- The earlier statements of `exec_argsOnly`, with a premise on the `immarg` parameters' arguments
+-- in place of `hp`, are false now that `exec` checks a call before it binds its arguments
+-- (`Func.callPreBad`): a call `call i64 @llvm.ctlz.i32(i32 %x, i1 false)` of the declaration
+-- `declare i32 @llvm.ctlz.i32(i32, i1)` meets all their premises (no `immarg` parameter, the flag
+-- a constant) and faults, its written result `i64` not the declared `i32` (`Func.callTypeBad`); so
+-- does `call i32 @llvm.ctlz.i32(i32 %x, i1 %f)`, whose flag is no constant at the intrinsic's
+-- immediate position (`Func.immAt`).
 
 end MojoProof.Sym

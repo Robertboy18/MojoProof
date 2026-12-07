@@ -60,11 +60,17 @@ programs the terms `mojo_import` added (`MojoProof.Kernels`).
 * 2 small kernels for the importer's numbering and vector `getelementptr` (`numberingGepTests`):
   a helper's unnamed `add i32 1, 2` returned as `%0` gives 3; `getelementptr` of a poison base at
   a `<1 x i32>` index, its one lane set to `null`, gives `null`.
+* 2 small kernels for a device function's return attributes (`retAttrTests`): a `void` kernel
+  stores the result 1 of an `i32` helper marked `range(i32 0, 2)`, and faults at one marked
+  `noundef range(i32 0, 1)` (the `poison` of `withAttrs` at a `noundef` result).
 
-* 14 small kernels for attributes, flags and private memory (`runText`): a barrier number 16, a
+* 18 small kernels for attributes, flags and private memory (`runText`): a barrier number 16, a
   `monotonic`
   atomic, `fdiv nsz`, `nnan` on a call to a defined function, a call-site `noundef` poison
-  argument and a `signext` one, a `noundef` kernel parameter given poison, a `!noundef` load of
+  argument and a `range` one, a call of a defined function changed by hand to have a `byref(i32)`
+  parameter or the calling convention ptx_kernel (`Func.callBad`) and a call of an intrinsic
+  whose declaration is changed to have it (`Func.convBad`; the calls unchanged run), a
+  `noundef` kernel parameter given poison, a `!noundef` load of
   undefined bytes, a `!range` load, and a thread reading another thread's live `alloca` each give
   their fault; reading its own `alloca` gives none; a `byval` copy that thread 0 writes is not
   seen by thread 1; `nnan` makes `rsqrt.approx` of -1 poison, and without it the result is a word.
@@ -135,7 +141,8 @@ programs the terms `mojo_import` added (`MojoProof.Kernels`).
   `maxnum(+∞, 1)` declared
   `nocreateundeforpoison` and called with `ninf` stores poison and is not undefined behavior
   (its own result is defined), and without `ninf` stores `+∞`; a `memory` item with an unknown
-  access kind at a location the check does not query is unsupported, and with `none` runs.
+  access kind at a location the check does not query is refused by the importer
+  (`Attr.payloadBad`), and with `none` runs.
 * 6 small kernels and a corpus file for the atomics the semantics admits (`Stmt.checkAtomic`):
   `atomicrmw xchg`, `atomicrmw sub`, `atomicrmw fadd`, an `atomicrmw` on `i24` and an
   `atomicrmw add` whose result is used are unsupported; two threads that run their
@@ -216,6 +223,19 @@ programs the terms `mojo_import` added (`MojoProof.Kernels`).
 * 3 small kernels for the function a launch starts (`startModuleTests`, `Module.defines`): a
   kernel of another module (one at "sm_80" beside an "sm_90" module, one with an `alloca` of
   `2 ^ 31` bytes) is unsupported, and the module's own kernel starts.
+* 6 small kernels for the call's checks before it dispatches (`callPreTests`, `Func.callPreBad`):
+  `llvm.ctlz.i32` declared with no `immarg` gives 28 at 8 and the constant flag; with the flag a
+  register, put in after the import, the start refuses the call and so does the call itself in a
+  frame edited after the start, each naming the position; `call nnan float` of
+  `rsqrt.approx.ftz.f32` gives poison through an edited frame, which refuses `call nnan i32`
+  (flags on a result that is no floating-point type) and `call double` (a result type that is not
+  the declaration's) before the intrinsic runs.
+* 5 small kernels for a declaration checked as its member and the call's checks before it
+  evaluates an argument (`callDeclTests`, `Func.declares`, `Func.callPreBad`): `i64
+  @llvm.ctlz.i32(i32, i1)` called at `i64` is refused at the start with a register flag and by
+  the call with a constant one; `llvm.lifetime.start.p0` declared with `byval(i8)` is refused by
+  a call without it and runs as imported; `call double` of `rsqrt.approx.ftz.f32` on a local with
+  no value is refused for its result type.
 * 6 accesses at and near address 0 (`nullTests`, `Mem.check`, `place`): a load at generic address
   0, and one whose address wraps to 0, is undefined behavior; at generic address 1, and at address
   0 of space 3 through a space-3 pointer, it gives the byte; an `i32` `alloca` at choice 0 is at
@@ -463,16 +483,17 @@ def oracleTests : Array String :=
     else #["maxnum sNaN 1: not both a NaN and 1"]) ++
   (if ct 0 == 0 && ct 1 == 0xa8800000 then #[] else #["contraction: not both +0 and -2^-46"])
 
-/-- Kernel text `src` started on `blocks` blocks of `threads` threads with skeleton choices `ch`
-and payload choices `oracle` (zero by default), on arguments `args b`, where `b` points to a
-buffer of 64 bytes (space 1) at address `16 * addr` in space 1 and in the generic space,
-allocated in memory `m0`, with the accumulation policy `acc` of `mma` (`gridAcc` by default): the
-layout, the launch, the buffer's block, the grid and the contexts. -/
+/-- Kernel text `src`, imported and changed by `edit` (none by default; a program built by hand,
+which the importer would refuse), started on `blocks` blocks of `threads` threads with skeleton
+choices `ch` and payload choices `oracle` (zero by default), on arguments `args b`, where `b`
+points to a buffer of 64 bytes (space 1) at address `16 * addr` in space 1 and in the generic
+space, allocated in memory `m0`, with the accumulation policy `acc` of `mma` (`gridAcc` by
+default): the layout, the launch, the buffer's block, the grid and the contexts. -/
 def startText (src : String) (threads : Nat) (args : Val → List Val) (blocks := 1)
     (addr := 0x100) (ch : Nat → Nat := fun _ => 0) (oracle : Nat → Nat → Nat := fun _ _ => 0)
-    (m0 : Mem := {}) (acc : MmaAcc := gridAcc) :
+    (m0 : Mem := {}) (acc : MmaAcc := gridAcc) (edit : Program → Program := id) :
     Except String (Layout × Launch × Nat × Grid × (Nat → Ctx)) := do
-  let prog ← importBytes src.toUTF8
+  let prog := edit (← importBytes src.toUTF8)
   let some fn := prog.module.funcs.find? (some ·.name == prog.kernels.head?)
     | throw "no kernel"
   let (m, c) := m0.alloc prog.layout 1 64 16 true false .all addr addr
@@ -480,17 +501,18 @@ def startText (src : String) (threads : Nat) (args : Val → List Val) (blocks :
   let (g, ctx) ← (Grid.start prog fn L (args (.ptr ⟨c, 0⟩)) m ch oracle).mapError err
   return (prog.layout, L, c, g, ctx)
 
-/-- Run kernel text `src` started as `startText` starts it, with the accumulation policy `acc`;
-`pre` changes the grid after the start. Returns the buffer's first `n` values of type `ty`. With
-`rev` the threads first run in reverse order, each until it waits or returns. A data race in the
-run's trace (the core's `racy` at `sig`), a disagreement of `fast` with it, or a write to the
-bytes of an `!invariant.load` (the core's `MojoProof.Core.kept` at `sig`) is a failure. -/
+/-- Run kernel text `src` started as `startText` starts it, with the accumulation policy `acc`
+and the program's change `edit`; `pre` changes the grid after the start. Returns the buffer's
+first `n` values of type `ty`. With `rev` the threads first run in reverse order, each until it
+waits or returns. A data race in the run's trace (the core's `racy` at `sig`), a disagreement of
+`fast` with it, or a write to the bytes of an `!invariant.load` (the core's
+`MojoProof.Core.kept` at `sig`) is a failure. -/
 def runText (src : String) (threads : Nat) (args : Val → List Val) (n : Nat := 0)
     (blocks := 1) (addr := 0x100) (ty : Ty := .int 32) (rev := false)
     (ch : Nat → Nat := fun _ => 0) (oracle : Nat → Nat → Nat := fun _ _ => 0)
-    (m0 : Mem := {}) (pre : Grid → Grid := id) (acc : MmaAcc := gridAcc) :
-    Except String (List Val) := do
-  let (l, L, c, g, ctx) ← startText src threads args blocks addr ch oracle m0 acc
+    (m0 : Mem := {}) (pre : Grid → Grid := id) (acc : MmaAcc := gridAcc)
+    (edit : Program → Program := id) : Except String (List Val) := do
+  let (l, L, c, g, ctx) ← startText src threads args blocks addr ch oracle m0 acc edit
   let g := pre g
   let g ← if rev then (g.runAll ctx 1000 (List.range g.threads.size).reverse).mapError err
     else pure g
@@ -695,6 +717,27 @@ def numberingGepTests : Array String :=
 #guard_msgs in
 #eval numberingGepTests
 
+/-- Two small kernels for a device function's return attributes: a `void` kernel calls the helper
+`@h`, `define <ra> i32 @h() { ret i32 1 }`, and stores its result. At `range(i32 0, 2)` the word 1
+is stored (the `ret` runs `withAttrs` on the result, which keeps it); at `noundef range(i32 0, 1)`
+the run faults (1 is outside the range, so `withAttrs` gives `poison`, which `noundef` makes
+undefined behavior). A kernel cannot return a value (`Func.entryBad`), so return attributes are
+tested on a function a kernel calls. Returns the failures. -/
+def retAttrTests : Array String :=
+  let src (ra : String) := s!"define {ra} i32 @h() \{\n  ret i32 1\n}\n\
+    define ptx_kernel void @k(ptr %0) \{\n\
+    %2 = call i32 @h()\n\
+    store i32 %2, ptr %0, align 4\n\
+    ret void\n}\n"
+  checkWords "an i32 helper's result in range(i32 0, 2)" [1]
+    (runText (src "range(i32 0, 2)") 1 (fun p => [p]) 1) ++
+  checkFault "an i32 helper's result outside noundef range(i32 0, 1)" "noundef value not defined"
+    (runText (src "noundef range(i32 0, 1)") 1 (fun p => [p]) 1)
+
+/-- info: #[] -/
+#guard_msgs in
+#eval retAttrTests
+
 /-- Small kernels for attributes, flags and private memory, each with the fault or the words it
 must give. -/
 def textTests : Array String :=
@@ -839,9 +882,56 @@ def textTests : Array String :=
       ret void\n\
     }\n\
     define ptx_kernel void @k() {\n\
-      call void @f(i32 signext 1)\n\
+      call void @f(i32 range(i32 0, 2) 1)\n\
       ret void\n\
     }" 1 none) ++
+  -- The call boundary on programs built by hand (`Func.callBad`, `Func.convBad`,
+  -- `Func.callTypeBad`, the importer's definitions, which the caller's start runs by
+  -- `Func.callsBad`): the callee's parameter given `byref(i32)`, which the call's argument lacks;
+  -- the callee given the calling convention ptx_kernel; an intrinsic's declaration given it; the
+  -- call of `tid.x` given one argument, where its declaration has no parameter; the declaration
+  -- given a parameter marked `byval(i32)` and the call an unmarked pointer argument (attributes
+  -- `noundef` alone at the call, none here, used to skip the comparison).
+  (let src := "declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
+    define void @f(ptr %0) {\n\
+      ret void\n\
+    }\n\
+    define ptx_kernel void @k(ptr %0) {\n\
+      %2 = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
+      call void @f(ptr %0)\n\
+      ret void\n\
+    }"
+   let onF (n : String) (e : Func → Func) (P : Program) : Program :=
+     { P with module := { P.module with
+         funcs := P.module.funcs.map fun g => if g.name == n then e g else g } }
+   checkFault "call-site ABI attribute, by hand" "a call that has its argument 0 (from 0) with \
+       the ABI attributes none, and parameter 0 of '@f' with byref(i32)"
+     (runText src 1 (fun b => [b]) (edit := onF "f" fun g =>
+       { g with params := g.params.map ({ · with attrs := [.ty "byref" (.int 32)] }) })) ++
+   checkFault "call of a ptx_kernel definition, by hand" "a call that calls '@f', which has the \
+       calling convention ptx_kernel"
+     (runText src 1 (fun b => [b]) (edit := onF "f" ({ · with cconv := some "ptx_kernel" }))) ++
+   checkFault "intrinsic declared ptx_kernel, by hand" "a call that calls \
+       '@llvm.nvvm.read.ptx.sreg.tid.x', which has the calling convention ptx_kernel"
+     (runText src 1 (fun b => [b]) (edit := onF "llvm.nvvm.read.ptx.sreg.tid.x"
+       ({ · with cconv := some "ptx_kernel" }))) ++
+   (let tid := "llvm.nvvm.read.ptx.sreg.tid.x"
+    let withArg (P : Program) : Program := onF "k" (fun g => { g with
+      blocks := g.blocks.map fun b => { b with stmts := b.stmts.map fun st => match st.inst with
+        | .call fm r (.fn n) [] => if n == tid then
+            { st with inst := .call fm r (.fn n) [(⟨.ptr 0, .loc 0⟩, [])] } else st
+        | _ => st } }) P
+    checkFault "call of tid.x with one argument, by hand" "a call of \
+        @llvm.nvvm.read.ptx.sreg.tid.x with 1 argument, declared with 0 parameters in @k"
+      (runText src 1 (fun b => [b]) (edit := withArg)) ++
+    checkFault "byval declaration called without byval, by hand" "a call that has its argument \
+        0 (from 0) with the ABI attributes none, and parameter 0 of \
+        '@llvm.nvvm.read.ptx.sreg.tid.x' with byval(i32)"
+      (runText src 1 (fun b => [b]) (edit := fun P => onF tid (fun g => { g with
+        params := [{ ty := .ptr 0, attrs := [.ty "byval" (.int 32)], name := Option.none }] })
+          (withArg P)))) ++
+   checkWords "calls of an intrinsic and a defined function, by hand (control)" []
+     (runText src 1 (fun b => [b]))) ++
   checkFault "noundef kernel parameter" "noundef value not defined"
     (runText "define ptx_kernel void @k(i32 noundef %0) {\n\
       ret void\n\
@@ -1272,8 +1362,8 @@ def pendingTests : Array String :=
 `nocreateundeforpoison` and called with `ninf` gives the defined `+∞`, which the call's `ninf`
 makes poison: the buffer holds poison, and the run is not undefined behavior; without `ninf` the
 buffer holds `+∞`. A `memory` item with an unknown access
-kind is unsupported also at a location the check does not query (`inaccessiblemem` on a pure
-intrinsic); its control, with `none` there, runs. -/
+kind is refused by the importer (`Attr.payloadBad`) also at a location the check does not query
+(`inaccessiblemem` on a pure intrinsic); its control, with `none` there, runs. -/
 def callAttrTests : Array String :=
   let lead := "nocallback nofree nosync nounwind speculatable willreturn"
   -- `maxnum(+∞, 1)` with call flags `fm`, declared with attributes `attrs`, stored in the buffer
@@ -1290,7 +1380,7 @@ def callAttrTests : Array String :=
     | r => #[s!"ninf maxnum, nocreateundeforpoison: not poison, \
         {repr (r.map (·.map Val.word?))}"]) ++
   checkWords "maxnum, nocreateundeforpoison (control)" [0x7f800000] (maxnum "" pure) ++
-  checkFault "memory access kind at an unqueried location" "memory access kind bogus"
+  checkFault "memory access kind at an unqueried location" "inaccessiblemem: bogus), where LangRef"
     (maxnum "" (lead ++ " memory(argmem: none, inaccessiblemem: bogus)")) ++
   checkWords "memory item at an unqueried location (control)" [0x7f800000]
     (maxnum "" (lead ++ " memory(argmem: none, inaccessiblemem: none)"))
@@ -2220,6 +2310,144 @@ def sizedTests : Array String :=
 
 #guard sizedTests.isEmpty
 
+/-- Grid `g` with the function of each frame of each running thread edited by `e`: a frame whose
+function no start checked. -/
+def editFrames (e : Func → Func) (g : Grid) : Grid :=
+  { g with threads := g.threads.map fun
+    | .run t => .run { t with frames := t.frames.map fun f => { f with fn := e f.fn } }
+    | s => s }
+
+/-- Function `fn` with each call's result type `ret` (when given) and its argument `j` the local
+`r` at the argument's written type (when `arg` is `some (j, r)`). -/
+def editCall (ret : Option Ty) (arg : Option (Nat × Nat)) (fn : Func) : Func :=
+  { fn with blocks := fn.blocks.map fun b => { b with stmts := b.stmts.map fun s =>
+    match s.inst with
+    | .call fm t c args => { s with inst := .call fm (ret.getD t) c (args.zipIdx.map fun
+        | ((.mk w v, ats), i) => match arg with
+          | some (j, r) => if i == j then (.mk w (.loc r), ats) else (.mk w v, ats)
+          | none => (.mk w v, ats)) }
+    | _ => s } }
+
+/-- Six small kernels for the call's checks before it dispatches (`Func.callPreBad`, in `exec`),
+on programs or frames no importer made. `llvm.ctlz.i32` declared with no `immarg`, its flag the
+constant `false`: the count of leading zeros of 8, 28. The same program with the flag the
+register `%1` (`editCall`): refused by the start (`Func.callsBad`, in `Func.check`) and, in a frame
+edited after the start (`editFrames`), by the call (`Func.immAt`), each named; LangRef
+("'llvm.ctlz.*' Intrinsic", Arguments: "The second argument is a constant flag"). `call nnan
+float` of `rsqrt.approx.ftz.f32` of -1 gives poison through the edited frame too; written `call
+nnan i32` there, the call is refused for flags on a result that is no floating-point type
+(`FastMath.resultBad`), and written `call double`, for a result type that is not the
+declaration's (`Func.callTypeBad`), each before the intrinsic runs. -/
+def callPreTests : Array String :=
+  let none' (b : Val) : List Val := [b, .bits 1 0]
+  let ctlz := "define ptx_kernel void @k(ptr addrspace(1) %0, i1 %1) {\n\
+      %3 = call i32 @llvm.ctlz.i32(i32 8, i1 false)\n\
+      store i32 %3, ptr addrspace(1) %0, align 4\n\
+      ret void\n\
+    }\n\
+    declare i32 @llvm.ctlz.i32(i32, i1)"
+  let flagReg (p : Program) : Program :=
+    { p with module := { p.module with funcs := p.module.funcs.map (editCall none (some (1, 1))) } }
+  let rsqrt := "define ptx_kernel void @k(ptr addrspace(1) %0) #92 {\n\
+      %2 = call nnan float @llvm.nvvm.rsqrt.approx.ftz.f(float -1.0)\n\
+      store float %2, ptr addrspace(1) %0, align 4\n\
+      ret void\n\
+    }\n\
+    declare float @llvm.nvvm.rsqrt.approx.ftz.f(float)\n\
+    attributes #92 = { \"target-cpu\"=\"sm_80\" \"target-features\"=\"+ptx81,+sm_80\" }\n"
+  checkWords "ctlz, constant flag" [28] (runText ctlz 1 none' 1) ++
+  checkFault "ctlz, register flag (start)" "takes one there (Func.immPos) in @k"
+    (runText ctlz 1 none' 1 (edit := flagReg)) ++
+  checkFault "ctlz, register flag (call)" "takes one there (Func.immPos: the intrinsic's"
+    (runText ctlz 1 none' 1 (pre := editFrames (editCall none (some (1, 1))))) ++
+  (match runText rsqrt 1 (fun b => [b]) 1 (pre := editFrames (editCall (some (.fp .float)) none))
+    with
+    | .ok [.poison] => #[]
+    | _ => #["nnan float rsqrt.approx of -1, edited frame: not poison"]) ++
+  checkFault "nnan i32 rsqrt.approx (call)" "nnan on a non-floating-point result, where LangRef"
+    (runText rsqrt 1 (fun b => [b]) 1 (pre := editFrames (editCall (some (.int 32)) none))) ++
+  checkFault "double rsqrt.approx (call)"
+    "whose result is written at type double, declared float"
+    (runText rsqrt 1 (fun b => [b]) 1 (pre := editFrames (editCall (some (.fp .double)) none)))
+
+#guard callPreTests.isEmpty
+
+/-- Function `fn` edited at declaration `@g`: when `fn` is that declaration, its result type
+`ret` (when given) and each parameter's attributes `e` of its own; otherwise each call of `@g`
+with each argument's call-site attributes `a` of its own. -/
+def editDecl (g : String) (ret : Option Ty) (e a : List Attr → List Attr) (fn : Func) : Func :=
+  if fn.blocks.isEmpty then
+    if fn.name == g then
+      { fn with ret := ret.getD fn.ret,
+                params := fn.params.map fun p => { p with attrs := e p.attrs } }
+    else fn
+  else { fn with blocks := fn.blocks.map fun b => { b with stmts := b.stmts.map fun s =>
+    match s.inst with
+    | .call fm t (.fn h) args =>
+      if h == g then { s with inst := .call fm t (.fn h) (args.map fun (tv, xs) => (tv, a xs)) }
+      else s
+    | _ => s } }
+
+/-- Program `p` with each function of its module edited by `e`, its intrinsics kept. -/
+def editFuncs (e : Func → Func) (p : Program) : Program :=
+  { p with module := { p.module with funcs := p.module.funcs.map e } }
+
+/-- Five kernels for a declaration checked as the member its program gives its name
+(`Func.declares`, in `Func.check`) and for the call's checks before it evaluates an argument and
+before either dispatch (`Func.callPreBad`, in `exec`), on programs or frames no importer made.
+`llvm.ctlz.i32` declared `i64 @llvm.ctlz.i32(i32, i1)` (its member kept, `ctlz` on `i32`) and
+called with result `i64`: with the register `%1` as its flag it is refused at the start, the flag
+position read from the member at the parameter's type (`Func.immPos`); with the constant `false`
+it starts and the call refuses the declaration, which does not declare its member, before
+`ctlz` writes 32 bits to a register of type `i64`. `llvm.lifetime.start.p0` with `byval(i8)` on
+its parameter and at the call starts, and a frame whose call drops the call-site `byval` is
+refused by the call, before the intrinsic runs (`Func.callBad`, now in `Func.callPreBad`); the
+program as imported runs. `call double` of `rsqrt.approx.ftz.f32` on a local with no value is
+refused for its result type, not for the local: the check runs before the arguments' evaluation.
+-/
+def callDeclTests : Array String :=
+  let none' (b : Val) : List Val := [b, .bits 1 0]
+  let ctlz := "define ptx_kernel void @k(ptr addrspace(1) %0, i1 %1) {\n\
+      %3 = call i32 @llvm.ctlz.i32(i32 8, i1 false)\n\
+      store i32 %3, ptr addrspace(1) %0, align 4\n\
+      ret void\n\
+    }\n\
+    declare i32 @llvm.ctlz.i32(i32, i1)"
+  let wide (flag : Option (Nat × Nat)) : Program → Program :=
+    editFuncs fun fn => editCall (some (.int 64)) flag
+      (editDecl "llvm.ctlz.i32" (some (.int 64)) id id fn)
+  let life := "define ptx_kernel void @k(ptr addrspace(1) %0) {\n\
+      %2 = alloca i32, align 4\n\
+      call void @llvm.lifetime.start.p0(ptr %2)\n\
+      store i32 5, ptr addrspace(1) %0, align 4\n\
+      ret void\n\
+    }\n\
+    declare void @llvm.lifetime.start.p0(ptr)"
+  let byv (xs : List Attr) : List Attr := xs ++ [.ty "byval" (.int 8)]
+  let rsqrt := "define ptx_kernel void @k(ptr addrspace(1) %0) #92 {\n\
+      %2 = call float @llvm.nvvm.rsqrt.approx.ftz.f(float -1.0)\n\
+      store float %2, ptr addrspace(1) %0, align 4\n\
+      ret void\n\
+    }\n\
+    declare float @llvm.nvvm.rsqrt.approx.ftz.f(float)\n\
+    attributes #92 = { \"target-cpu\"=\"sm_80\" \"target-features\"=\"+ptx81,+sm_80\" }\n"
+  checkFault "i64 ctlz.i32, register flag (start)" "takes one there (Func.immPos) in @k"
+    (runText ctlz 1 none' 1 (edit := wide (some (1, 1)))) ++
+  checkFault "i64 ctlz.i32, constant flag (call)"
+    "declaration @llvm.ctlz.i32 read as an intrinsic whose LLVM name or signature is not its own"
+    (runText ctlz 1 none' 1 (edit := wide none)) ++
+  checkFault "lifetime.start, byval dropped at the call (call)"
+    "with the ABI attributes none, and parameter 0 of '@llvm.lifetime.start.p0' with"
+    (runText life 1 (fun b => [b]) 1 (edit := editFuncs (editDecl "llvm.lifetime.start.p0" none
+      byv byv)) (pre := editFrames (editDecl "llvm.lifetime.start.p0" none id fun _ => []))) ++
+  checkWords "lifetime.start" [5] (runText life 1 (fun b => [b]) 1) ++
+  checkFault "double rsqrt.approx on a local with no value (call)"
+    "whose result is written at type double, declared float"
+    (runText rsqrt 1 (fun b => [b]) 1
+      (pre := editFrames (editCall (some (.fp .double)) (some (0, 99)))))
+
+#guard callDeclTests.isEmpty
+
 /-- The evaluator tests, on the imported programs of `MojoProof.Kernels`; returns the failures. -/
 def evalTests : IO (Array String) := do
   let fails := vaddTests Kernels.vadd.prog ++ matmulTests Kernels.matmul.prog
@@ -2227,14 +2455,14 @@ def evalTests : IO (Array String) := do
   -- function that runs a small kernel is in the list below)
   IO.println "evaluator: vector_addition (2 oracles, written tiles and their twin, 2 faults), \
     tiled_matmul (2 oracles, the full launch and one block race-checked), rsqrt, 3 oracle \
-    counterexamples, 210 small kernels, 2 index steps, 16 index and store checks, 2 corpus \
+    counterexamples, 223 small kernels, 2 index steps, 16 index and store checks, 2 corpus \
     starts, the reduction's atomic and 2 twins, 6 null accesses, 10 index checks, 5 store and \
     alignment checks, 4 placement checks, 5 entry checks, 6 encoding checks"
   return fails ++ rsqrtTests ++ oracleTests ++ selectProdTests ++ aggPathTests ++ callPathTests ++
-    divPathTests ++ numberingGepTests ++ textTests ++ paramAttrTests ++
+    divPathTests ++ numberingGepTests ++ retAttrTests ++ textTests ++ paramAttrTests ++
     intrinsicAttrTests ++ startMemTests ++ callAttrTests ++ pendingTests ++ (← atomicTests) ++
     (← launchTests) ++ accessTests ++ gepStoreTests ++ startModuleTests ++ nullTests ++
     gepZeroTests ++ alignTests ++
-    fitTests ++ entryTests ++ sizedTests
+    fitTests ++ entryTests ++ sizedTests ++ callPreTests ++ callDeclTests
 
 end MojoProofTest

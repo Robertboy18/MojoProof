@@ -14,9 +14,9 @@ import MojoProof.Kernels.VaddIntro
   threads than elements) and 3 blocks of 7 (fewer), and `Kernels.vaddIntro_safe` at each.
 * `pre2000`: a bound above the buffers. `Kernel.footOf` at the edit of the literal 1000 to 2000
   gives the buffers of extent 2000 times 4 bytes (MojoProofTest/FootGuard.lean, `litCheck`), and
-  `vaddIntroF` at those extents (`F2000`) has no caller with `mem1000`'s 4000-byte blocks: a footprint whose
-  extents were 1000 times 4 there (`vaddIntroF`'s, which `mem1000` meets) would admit thread
-  1999, which the guard passes, reading 4 bytes at offset 7996 of a 4000-byte block.
+  `vaddIntroF` at those extents (`F2000`) has no caller with `mem1000`'s 4000-byte blocks: a
+  footprint whose extents were 1000 times 4 there (`vaddIntroF`'s, which `mem1000` meets) would
+  admit thread 1999, which the guard passes, reading 4 bytes at offset 7996 of a 4000-byte block.
 -/
 
 namespace MojoProofTest.VaddIntro
@@ -82,7 +82,7 @@ theorem pre2000 :
     ¬ F2000.Pre Kernels.vaddIntro.fn_0 Kernels.vaddIntro.prog.layout introArgs mem1000 := by
   intro h
   obtain ⟨c, hc, ⟨blk, hb, -, -, -, -, hs, -⟩, -⟩ :=
-    h.bufs ⟨0, .mul (.const 2000) (.const 4), 4, true, false, 0, true⟩ (by decide +kernel)
+    h.bufs ⟨0, .mul (.const 2000) (.const 4), 4, true, false, 0, true, none⟩ (by decide +kernel)
   have h1 : Kernel.argBlock Kernels.vaddIntro.fn_0 introArgs 0 = some 1 := rfl
   rw [h1] at hc
   cases hc

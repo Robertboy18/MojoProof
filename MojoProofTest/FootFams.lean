@@ -138,13 +138,13 @@ theorem byvalNp.covers :
 theorem global.covers : coversEntry vaddGlobal Kernels.vadd.fn_0 Kernels.vadd.paths = true := by
   decide +kernel
 
-/-- error: mojo_foot: Kernel.footOf refuses fnByval2: a parameter is marked byval twice or is no
-pointer marked byval (Kernel.byvalOne) -/
+/-- error: mojo_foot: Kernel.footOf refuses fnByval2: a parameter is marked byval twice, is no
+pointer marked byval, or is a byval pointer of a nonzero address space (Kernel.byvalOne) -/
 #guard_msgs (whitespace := lax) in
 mojo_foot byval2Fam := (vaddWith fnByval2 #[]) fnByval2
 
-/-- error: mojo_foot: Kernel.footOf refuses fnByvalNp: a parameter is marked byval twice or is no
-pointer marked byval (Kernel.byvalOne) -/
+/-- error: mojo_foot: Kernel.footOf refuses fnByvalNp: a parameter is marked byval twice, is no
+pointer marked byval, or is a byval pointer of a nonzero address space (Kernel.byvalOne) -/
 #guard_msgs (whitespace := lax) in
 mojo_foot byvalNpFam := (vaddWith fnByvalNp #[]) fnByvalNp
 

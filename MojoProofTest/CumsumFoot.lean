@@ -22,7 +22,9 @@ the family at one launch, arguments and memory, not kernel theorems: the kernel 
   count `Int32(num_lines) = 3` (lines 1319-1321): `launch2 1 1 128 1`.
 * `mem3`: one writable block of 24 bytes 0 (the 3 masks of 8 bytes), at alignment 8. The bytes
   are zeros, not the test's data: the source creates the masks' buffer on the device without
-  writing it, and the family says nothing of the bytes.
+  writing it, and the family asks nothing of them but that a pointer's byte name a block below
+  `next` (`Kernel.Foot.Pre`'s field `closed`): its one buffer is written, not read, so its field
+  `data` asks nothing of it.
 * `args3`: the masks' `byval` struct at block 1 (its layout fields zero, as `mojo_kernel`'s
   arguments are) and the count 3.
 * `pre3`: the caller's side at them, by `Kernel.Foot.pre?_sound` and the test `pre?` evaluated;

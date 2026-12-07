@@ -775,6 +775,18 @@ theorem lanes_congr {F G : Nat → Val → Except Fault Val} (hFG : ∀ i v, v.N
       hFG i v (Val.allNamesIn_iff.1 hx v (List.fst_mem_of_mem_zipIdx hm))]
   all_goals exact hFG 0 _ hx
 
+/-- Two memories of the same shape on `S` give the same `addrspacecast` of a pointer to a block
+of `S` (`Mem.castSpace` reads the block's space only). -/
+theorem Mem.castSpace_shape {m m' : Mem} (h : m.SameShape S m') {p : Ptr} (hp : S p.block)
+    (d : Nat) : m.castSpace d p = m'.castSpace d p := by
+  have := h _ hp
+  unfold Mem.castSpace Mem.block
+  cases hb : m.blocks p.block <;> cases hb' : m'.blocks p.block <;>
+    simp only [hb, hb', Option.map_none, Option.map_some, reduceCtorEq, Option.some.injEq,
+      Block.shape, Prod.mk.injEq] at this ⊢
+  obtain ⟨h1, -⟩ := this
+  simp only [h1]
+
 /-- Two memories of the same shape on `S` give the same cast of a value that names only numbers
 of `S`. -/
 theorem castV_shape {m m' : Mem} (h : m.SameShape S m') {x : Val} (hx : x.NamesIn S) l op s t
@@ -785,7 +797,7 @@ theorem castV_shape {m m' : Mem} (h : m.SameShape S m') {x : Val} (hx : x.NamesI
     | rfl
     | refine lanes_congr (fun i v hv => ?_) hx
       cases v
-      case ptr p => simp only [Mem.addr_shape h hv]
+      case ptr p => simp only [Mem.addr_shape h hv, Mem.castSpace_shape h hv]
       all_goals rfl
 
 /-- `poison` and `undef` fill a type with no pointer. -/
@@ -886,7 +898,8 @@ theorem castV_namesIn {m : Mem} {x y : Val} (hx : x.NamesIn S) {l op s t ch}
        all_goals cases h
        all_goals first | exact hx | exact ofBitList_namesIn .. | exact ⟨hx, trivial⟩ | exact hx.1)
     | refine lanes_namesIn (fun i v w hw hv => ?_) hx h
-      simp only [intCast, floatCast, intToFloat, bind, Except.bind, pure, Except.pure] at hw
+      simp only [intCast, floatCast, intToFloat, Mem.castSpace, bind, Except.bind, pure,
+        Except.pure] at hw
       repeat' split at hw
       all_goals cases hw
       all_goals trivial

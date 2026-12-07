@@ -9,10 +9,14 @@ reads a special register, for every valuation, and its three instances in block 
 `vector_addition`: the nodes that read the thread, which a proof of the kernel for every thread
 of a launch evaluates on an abstract valuation.
 
-* `range_attrs`: the return attributes `noundef`, `range(i32 lo, hi)` with `lo < hi` and
-  `hi - lo < 2 ^ 32` (`withAttrs`, MojoProof/Sem/Thread.lean) return every 32-bit value in
-  `[lo, hi)` unchanged. Its twins: `range_attrs_wide`, at `hi - lo = 2 ^ 32` a value in
-  `[lo, hi)` is undefined behavior; `range_attrs_out`, a value outside `[lo, hi)` is.
+* `range_attrs`: the return attributes `noundef`, `range(i32 lo, hi)` with `lo < hi`,
+  `hi - lo < 2 ^ 32` and bounds `Attr.rangeOk` accepts (`withAttrs`, MojoProof/Sem/Thread.lean)
+  return every 32-bit value in `[lo, hi)` unchanged. Its twins: `range_attrs_wide`, at
+  `hi - lo = 2 ^ 32 + 2 ^ 31 - 1` a value in `[lo, hi)` is undefined behavior; `range_attrs_big`,
+  at `hi = 2 ^ 32`, which is no `i32` constant, the attributes are refused; `range_attrs_out`, a
+  value outside `[lo, hi)` is undefined behavior. The `example` after `range_attrs` shows its
+  statement without the premise on the bounds (its statement at 75ddda1a) false:
+  `range(i32 -2147483649, 5)` at the word 0.
 * `call_sreg`: for every valuation, a call node whose statement calls, with no arguments, a
   declared function that the intrinsic table maps to special register `r` in dimension `d`, whose
   return type is `i32` and return attributes `noundef`, `range(i32 lo, hi)`, evaluates to that
@@ -32,23 +36,45 @@ namespace MojoProofTest.SymCall
 open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProofTest.Sym
 
 /-- **The range attribute on a value in range.** For every layout and memory, and every `lo < hi`
-with `hi - lo < 2 ^ 32`: the return attributes `noundef`, `range(i32 lo, hi)` return every 32-bit
-value `b` with `lo ≤ b.toNat < hi` unchanged. -/
+with `hi - lo < 2 ^ 32` whose bounds `Attr.rangeOk` accepts at width 32: the return attributes
+`noundef`, `range(i32 lo, hi)` return every 32-bit value `b` with `lo ≤ b.toNat < hi`
+unchanged. -/
 theorem range_attrs (l : Layout) (m : Mem) (lo hi : Int) (b : BitVec 32)
-    (hlh : lo < hi) (hh : hi - lo < 2 ^ 32) (hb : lo ≤ b.toNat ∧ (b.toNat : Int) < hi) :
+    (hlh : lo < hi) (hh : hi - lo < 2 ^ 32) (hok : Attr.rangeOk 32 lo hi = true)
+    (hb : lo ≤ b.toNat ∧ (b.toNat : Int) < hi) :
     withAttrs l m (.int 32) [.flag "noundef", .range (.int 32) lo hi] (.bits 32 b) =
       .ok (.bits 32 b) := by
   have hk : ((b.toNat : Int) - lo) % 4294967296 < (hi - lo) % 4294967296 := by omega
-  have hne : ¬ (lo = hi ∧ lo ≠ 0) := fun e => by omega
-  simp [withAttrs, List.foldlM, hk, hne, Val.defined]
+  simp [withAttrs, List.foldlM, hk, hok, Val.defined]
   rfl
 
-/-- **The twin of `range_attrs`' premise `hi - lo < 2 ^ 32`**: with `range(i32 0, 2 ^ 32)` the
-range test `(b - lo) % 2 ^ 32 < (hi - lo) % 2 ^ 32` fails on the value 5, which is in
-`[0, 2 ^ 32)`, so `noundef` makes it undefined behavior. -/
+-- `range_attrs` without the premise `hok` (its statement at 75ddda1a) is false: `range(i32
+-- -2147483649, 5)` meets its other premises at the word 0 (`-2147483649 < 5`, `5 + 2147483649 <
+-- 2 ^ 32`), and `withAttrs` refuses it, since `-2147483649` is no `i32` constant
+example : ¬ ∀ (l : Layout) (m : Mem) (lo hi : Int) (b : BitVec 32), lo < hi →
+    hi - lo < 2 ^ 32 → lo ≤ b.toNat ∧ (b.toNat : Int) < hi →
+    withAttrs l m (.int 32) [.flag "noundef", .range (.int 32) lo hi] (.bits 32 b) =
+      .ok (.bits 32 b) := by
+  intro h
+  have hw := h {} {} (-2147483649) 5 0 (by norm_num) (by norm_num) (by simp)
+  have hb : (withAttrs {} {} (.int 32) [.flag "noundef", .range (.int 32) (-2147483649) 5]
+      (.bits 32 0)).toBool = false := rfl
+  rw [hw] at hb
+  simp [Except.toBool] at hb
+
+/-- **The twin of `range_attrs`' premise `hi - lo < 2 ^ 32`**: with
+`range(i32 -2147483648, 4294967295)`, two `i32` constants of different words, the range test
+`(b - lo) % 2 ^ 32 < (hi - lo) % 2 ^ 32` fails on the value 5, which is in `[lo, hi)`, so
+`noundef` makes it undefined behavior. -/
 theorem range_attrs_wide (l : Layout) (m : Mem) :
-    withAttrs l m (.int 32) [.flag "noundef", .range (.int 32) 0 (2 ^ 32)] (.bits 32 5) =
-      .error (.ub "noundef value not defined") := rfl
+    withAttrs l m (.int 32) [.flag "noundef", .range (.int 32) (-2147483648) 4294967295]
+      (.bits 32 5) = .error (.ub "noundef value not defined") := rfl
+
+/-- **The twin of `range_attrs`' premise `Attr.rangeOk 32 lo hi`**: `range(i32 0, 2 ^ 32)`, whose
+bound `2 ^ 32` is no `i32` constant, is refused on the value 5. -/
+theorem range_attrs_big (l : Layout) (m : Mem) :
+    (withAttrs l m (.int 32) [.flag "noundef", .range (.int 32) 0 (2 ^ 32)] (.bits 32 5)).toBool =
+      false := rfl
 
 /-- **The twin of `range_attrs`' premise that the value is in range**: with `tid.x`'s attributes
 `range(i32 0, 1024)`, the value 1024 is poison, so `noundef` makes it undefined behavior. -/
@@ -59,20 +85,21 @@ theorem range_attrs_out (l : Layout) (m : Mem) :
 /-- **A special-register call node.** For every valuation `V` and node values `vs`: if the
 statement at position `pc` of block `lbl` calls `g` with no arguments, `g` is declared as `fn`
 with return type `i32` and return attributes `noundef`, `range(i32 lo, hi)` (`lo < hi`,
-`hi - lo < 2 ^ 32`), the intrinsic table maps `g` to special register `r` in dimension `d`, and
-that register's value is below `2 ^ 32` and in `[lo, hi)`, then the node `.call lbl pc` evaluates
-to the register's value as a 32-bit value. -/
+`hi - lo < 2 ^ 32`, bounds `Attr.rangeOk` accepts), the intrinsic table maps `g` to special register
+`r` in dimension `d`, and that register's value is below `2 ^ 32` and in `[lo, hi)`, then the node
+`.call lbl pc` evaluates to the register's value as a 32-bit value. -/
 theorem call_sreg {V : Valuation} (vs : List (Except Fault Val)) {lbl pc : Nat} {dst fm ty md}
     {g : String} {fn : Func} {r d} {lo hi : Int}
     (hs : V.stmt lbl pc = some ⟨dst, .call fm ty (.fn g) [], md⟩)
     (hf : V.ctx.prog.module.funcs.find? (·.name == g) = some fn)
     (hl : V.ctx.prog.intrinsics.lookup g = some (.sreg r d))
     (hr : fn.ret = .int 32) (ha : fn.retAttrs = [.flag "noundef", .range (.int 32) lo hi])
-    (hlh : lo < hi) (hh : hi - lo < 2 ^ 32) (hn : V.ctx.env.sreg r d < 2 ^ 32)
+    (hlh : lo < hi) (hh : hi - lo < 2 ^ 32) (hok : Attr.rangeOk 32 lo hi = true)
+    (hn : V.ctx.env.sreg r d < 2 ^ 32)
     (hb : lo ≤ V.ctx.env.sreg r d ∧ (V.ctx.env.sreg r d : Int) < hi) :
     SNode.eval V vs (.call lbl pc) = .ok (.bits 32 (BitVec.ofNat 32 (V.ctx.env.sreg r d))) := by
   simp only [SNode.eval, hs, hf, hl, hr, ha]
-  exact range_attrs _ _ _ _ _ hlh hh (by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hn]; exact hb)
+  exact range_attrs _ _ _ _ _ hlh hh hok (by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hn]; exact hb)
 
 /-- **The node `(4, 7)` of `vector_addition`** (`tid.x`, `range(i32 0, 1024)`), on every
 valuation of the kernel whose `tid.x` is below 1024. -/
@@ -87,7 +114,7 @@ theorem call47 (V : Valuation) (vs : List (Except Fault Val)) (hf : V.fn = Kerne
         fn.ret = .int 32 ∧ fn.retAttrs = [.flag "noundef", .range (.int 32) 0 1024] :=
     ⟨_, rfl, rfl, rfl⟩
   exact call_sreg vs hs (by rw [hP]; exact hfn) (by rw [hP]; rfl) hr ha (by decide) (by decide)
-    (by omega) (by omega)
+    rfl (by omega) (by omega)
 
 /-- **The node `(4, 9)` of `vector_addition`** (`ctaid.x`, `range(i32 0, 2147483647)`), on
 every valuation of the kernel whose `ctaid.x` is below 2147483647. -/
@@ -104,7 +131,7 @@ theorem call49 (V : Valuation) (vs : List (Except Fault Val)) (hf : V.fn = Kerne
         fn.retAttrs = [.flag "noundef", .range (.int 32) 0 2147483647] :=
     ⟨_, rfl, rfl, rfl⟩
   exact call_sreg vs hs (by rw [hP]; exact hfn) (by rw [hP]; rfl) hr ha (by decide) (by decide)
-    (by omega) (by omega)
+    rfl (by omega) (by omega)
 
 /-- **The node `(4, 11)` of `vector_addition`** (`ntid.x`, `range(i32 1, 1025)`), on every
 valuation of the kernel whose `ntid.x` is in `[1, 1024]`. -/
@@ -121,7 +148,7 @@ theorem call411 (V : Valuation) (vs : List (Except Fault Val)) (hf : V.fn = Kern
         some fn ∧ fn.ret = .int 32 ∧ fn.retAttrs = [.flag "noundef", .range (.int 32) 1 1025] :=
     ⟨_, rfl, rfl, rfl⟩
   exact call_sreg vs hs (by rw [hP]; exact hfn) (by rw [hP]; rfl) hr ha (by decide) (by decide)
-    (by omega) (by omega)
+    rfl (by omega) (by omega)
 
 /-- **`%4`'s call nodes in its table.** On every valuation of `vector_addition` whose `tid.x`
 is below 1024, `ctaid.x` below 2147483647 and `ntid.x` in `[1, 1024]`, entries 7, 9 and 11 of

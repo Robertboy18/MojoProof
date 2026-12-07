@@ -660,7 +660,12 @@ for a `byval(T)` parameter of type `ptr`, a value `Layout.encode` stores at `T`,
 other parameter a value of its type; in both cases naming no block of another address space at
 that type, inside aggregates and vectors too); the first that does not is unsupported, with a
 message that names its position, the kernel and the type, or the `byval` parameter's space.
-`Grid.start` checks it before any allocation. -/
+`Grid.start` checks it before any allocation. The message of the space is for a direct call
+alone: no caller that shows the message reaches it, since `Grid.start` runs `Func.check` first,
+which refuses a `byval` pointer of another space (`Param.byvalBad`), and `Sym.preWhy` checks a
+footprint `Kernel.footOf` gave, which refuses one too (`Kernel.byvalOne`); the other callers
+(`Kernel.Foot.pre?`, `Kernel.Foot.Pre`'s field `typed`, the premises of `Sym.Grid.start_ok` and
+`Sym.Grid.start_ok_at`) read only whether it passes. -/
 def _root_.MojoProof.LLVM.Func.checkArgs (l : Layout) (m : Mem) (fn : Func) (args : List Val) :
     Except Fault Unit :=
   match (fn.params.zip args).zipIdx.find? (fun ((p, v), _) => !argOk l m p v) with

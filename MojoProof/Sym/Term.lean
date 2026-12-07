@@ -209,7 +209,7 @@ inductive SNode where
   `es`. -/
   | icmpAfter (p : ICmp) (w : Nat) (a b : SVal) (es : List SEff)
   /-- The cast at position `pc` of block `lbl` on `a`, as `castAt`, on the memory the effects `es`
-  make from the entry memory: a `ptrtoint` after an `alloca` of the block. -/
+  make from the entry memory: a `ptrtoint` or `addrspacecast` after an `alloca` of the block. -/
   | castAfter (lbl pc n : Nat) (a : SVal) (es : List SEff)
   /-- The `getelementptr` at position `pc` of block `lbl`, as `gep`, on the memory the effects
   `es` make from the entry memory: a `getelementptr` with one index after an `alloca`. -/

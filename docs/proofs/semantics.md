@@ -16,7 +16,10 @@ loading function's or a caller's still on the call stack (`deadLoad`, `Frame.out
 [TRUST.md](../TRUST.md) T7). The address of a pointer to no block is unsupported (`Mem.addr`: its
 `ptrtoint`, its `icmp`, a `nonnull` or `align` attribute given it). A `getelementptr` of such a
 pointer with no flag, or with every index zero, gives its pointer; with `inbounds` and a nonzero
-index it gives poison (`gepPtr`).
+index it gives poison (`gepPtr`). An `addrspacecast` to `ptr` or to its block's space gives the
+pointer, to another space `poison`, and of a generic block's pointer to another space it is
+unsupported (`Mem.castSpace`; LangRef, "'addrspacecast .. to' Instruction"; PTX ISA 9.5 section
+9.7.10.23).
 
 A `getelementptr` whose indices are all zero by their own values (before the conversion to the index
 width) gives its base pointer itself, its offset as it is; an index conversion that loses its value,
@@ -62,13 +65,13 @@ such as an `fdiv` by a constant of exact reciprocal); and a call of `llvm.vector
 `i64` constant index (`Value.intConst`: a number or `zeroinitializer`), a multiple of the result's
 length with the result inside the source.
 
-The importer refuses a module with any other `select` or `llvm.vector.extract` call, or a `ret void`
-in a non-`void` function or a `ret` with a value in a `void` one (`Term.retBad`), in any function,
-called or not, naming the function, block and statement or terminator (`Module.check` by
-`Func.staticBadAt`), and the semantics refuses it at a launch and at each call (`Func.check` by
-`Func.staticBad`: `selectBad`, `extractBad` at every statement, `Term.retBad` at every terminator,
-reachable or not). The parser numbers unnamed values by LLVM's counter and refuses a number below
-it, and an `extractvalue` or `insertvalue` with no index.
+The importer refuses a module with any other `select` or `llvm.vector.extract` call, an operand
+not of the class its position takes, or a `switch` on a non-integer (`Inst.operandBad`,
+`Term.classBad`), or a `ret void` in a non-`void` function or a `ret` with a value in a `void` one
+(`Term.retBad`), in any function, called or not, naming the function, block and statement or
+terminator (`Module.check` by `Func.staticBadAt`), and the semantics at a launch and at each call
+(`Func.check` by `Func.staticBad`, reachable or not). The parser numbers unnamed values by LLVM's
+counter and refuses a number below it, and an `extractvalue` or `insertvalue` with no index.
 
 Before the typing, the importer refuses a function with a local that no parameter or statement
 defines, a use whose definition does not dominate it in a block the entry reaches (a `phi`'s
@@ -93,10 +96,10 @@ The importer refuses a function with blocks named in the namespace `llvm.`, whic
 for intrinsics, and every global variable in it, defined or external, which LangRef reserves for
 LLVM's own variables (`Module.check`); a call that passes anything but a constant at an intrinsic's
 immediate position (the flag of `ctlz` and `cttz`, the index of `vector.extract`, the operand of
-`cp.async.wait.group`: `Intrinsic.imm`, whatever the declaration spells; and each parameter its
+`cp.async.wait.group`: `Intrinsic.immMembers` at the declaration's types; and each parameter its
 declaration marks `immarg`), in every block, a call with an argument written `immarg` at the call
 site, and a defined function with a parameter marked `immarg`, which LangRef allows on intrinsic
-declarations only (`Module.check`); a `switch` whose condition has no integer type (`Func.cfgBad`);
+declarations only (`Module.check`);
 a branch or `switch` to no block, two `switch` cases of one value at the condition's width, a `phi`
 after its block's first other statement (in every block), a `phi` pair of no block or of a block
 that does not branch to it, a predecessor with no pair or with pairs not one per edge, and two pairs

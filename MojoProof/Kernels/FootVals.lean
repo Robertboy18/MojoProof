@@ -6,7 +6,7 @@ import MojoProof.Kernels.FootRun
 The facts that give a block's `getelementptr`s their operands, and its loads, float operations
 and stores their values, at a thread's entry valuation on a start's memory, for the theorem over
 a launch family (docs/proofs/safe.md, "The theorem over a launch family (plan)"):
-`Sym.Kernel.Foot.Pre.gep_node` (MojoProof/Kernels/Foot.lean) asks of a `getelementptr` node a
+`Sym.Kernel.Foot.Pre.gep_node` (MojoProof/Kernels/FootLaunch.lean) asks of a `getelementptr` node a
 base that is a buffer's block at offset 0, an index that is a word below the buffer's count, and
 a memory of the caller's shape at the block; a load or a store at that pointer asks the block
 itself. No module of the witness check imports it.

@@ -1,4 +1,4 @@
-import MojoProof.Kernels.Foot
+import MojoProof.Kernels.FootIdx
 
 /-!
 # A footprint's launch: its shape, each thread's cell and the index's element

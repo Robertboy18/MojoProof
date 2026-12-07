@@ -755,6 +755,56 @@ def Ty.floating : Ty → Bool
   | .struct (f :: fs) => (f matches .fp _ | .vec _ (.fp _)) && fs.all (·.same f)
   | _ => false
 
+/-- Why the fast-math flags `fm` cannot be on a `phi`, `select` or `call` (the word `w`) whose
+result is of type `t`, or `none`: some flag is set and `t` is no floating-point type `Ty.floating`
+accepts (LangRef, "'call' Instruction", Arguments: "Fast-math flags are only valid for calls that
+return supported floating-point types", and so for "phis" and "selects"). The reason names each
+flag (`FastMath.names`). The importer refuses such a call and such a `select` (`Inst.staticBad`,
+`selectBad`), and so do the start of every function the semantics runs (`Func.check`, by
+`Func.staticBad`) and the interpreter's call, by this one definition; the parser reads no flags
+on a `phi`. -/
+def FastMath.resultBad (fm : FastMath) (w : String) (t : Ty) : Option String :=
+  if fm.names.isEmpty || t.floating then none
+  else some s!"{w} with the fast-math flags {" ".intercalate fm.names} on a non-floating-point \
+    result"
+
+/-- The keyword of integer binary operator `b` and the poison-generating flags LangRef's syntax
+admits on it, as the `IntFlags` with each such flag set: `nuw` and `nsw` on `add`, `sub`, `mul`
+and `shl` (LangRef, "'add' Instruction", Syntax: "<result> = add nuw nsw <ty> <op1>, <op2>", and
+so for `sub`, `mul` and `shl`); `exact` on `udiv`, `sdiv`, `lshr` and `ashr` ("<result> = udiv
+exact <ty> <op1>, <op2>", and so for the others); `disjoint` on `or` ("'or' Instruction": "<result>
+= or disjoint <ty> <op1>, <op2>"); none on `urem`, `srem`, `and` and `xor`, whose syntax has no
+flag. -/
+def BinOp.flags : BinOp → String × IntFlags
+  | .add => ("add", { nuw := true, nsw := true })
+  | .sub => ("sub", { nuw := true, nsw := true })
+  | .mul => ("mul", { nuw := true, nsw := true })
+  | .shl => ("shl", { nuw := true, nsw := true })
+  | .udiv => ("udiv", { exact := true })
+  | .sdiv => ("sdiv", { exact := true })
+  | .lshr => ("lshr", { exact := true })
+  | .ashr => ("ashr", { exact := true })
+  | .or => ("or", { disjoint := true })
+  | .urem => ("urem", {})
+  | .srem => ("srem", {})
+  | .and => ("and", {})
+  | .xor => ("xor", {})
+
+/-- The names of the flags `f` sets, in the order `nuw`, `nsw`, `exact`, `disjoint`. -/
+def IntFlags.names (f : IntFlags) : List String :=
+  [(f.nuw, "nuw"), (f.nsw, "nsw"), (f.exact, "exact"), (f.disjoint, "disjoint")].filterMap
+    fun (b, n) => if b then some n else none
+
+/-- Why integer binary operator `b` cannot carry the flags `f`, or `none`: a flag `f` sets that
+`BinOp.flags` does not list for `b` (LangRef, each operator's "Syntax"; the parser reads the four
+flags after every integer operator). The reason names the operator and each refused flag. -/
+def BinOp.flagsBad (b : BinOp) (f : IntFlags) : Option String :=
+  let (k, ok) := b.flags
+  let bad := (f.names.filter fun n => !ok.names.contains n)
+  if bad.isEmpty then none
+  else some s!"{k} with the flags {" ".intercalate bad}, where LangRef's syntax of {k} admits \
+    {if ok.names.isEmpty then "no flag" else " and ".intercalate ok.names}"
+
 /-- Why a `select` with fast-math flags `fm`, condition type `ct` and arms written at types `t`
 and `t'` is outside what this library runs, or `none` if it is inside. LangRef ("'select'
 Instruction", Arguments and Semantics) requires two arms of one first-class type and a condition
@@ -775,13 +825,13 @@ def selectBad (fm : FastMath) (ct t t' : Ty) : Option String :=
       | .vec n (.int 1), .vec n' _ => n == n'
       | _, _ => false) then
     some "select whose condition is not i1, or <n x i1> with arms of n lanes"
-  else
-    let fp := t.floating
-    let bad := if fp then fm.names.filter (· != "contract") else fm.names
-    if bad.isEmpty then none
-    else some s!"select with the fast-math flags {" ".intercalate bad} on a \
-      {if fp then "floating-point" else "non-floating-point"} result: only contract, \
-      on a floating-point result, is admitted"
+  else match fm.resultBad "select" t with
+    | some r => some s!"{r}: only contract, on a floating-point result, is admitted"
+    | none =>
+      let bad := fm.names.filter (· != "contract")
+      if bad.isEmpty then none
+      else some s!"select with the fast-math flags {" ".intercalate bad} on a floating-point \
+        result: only contract, on a floating-point result, is admitted"
 
 /-- Why a call of function `@g` with result type `ret` and arguments `args` is a call of
 `llvm.vector.extract` (a name with the prefix `llvm.vector.extract.`, the intrinsic's names,
@@ -804,12 +854,146 @@ def extractBad (g : String) (ret : Ty) (args : List (TValue × List Attr)) : Opt
       | none => some s!"@{g} at an index that is not an integer constant"
     | _, _ => some s!"@{g} not of a vector at an i64 index"
 
-/-- Why instruction `i` is outside what this library runs by its written types and constants
-alone, or `none`: a `select` by `selectBad` (its flags, condition type and arm types), a call by
-`extractBad`; every other instruction gives `none`. -/
-def Inst.staticBad : Inst → Option String
+/-- Why the written operand type of instruction `i` is not of the class its opcode requires, or
+`none`: an integer binary operator (`add`, `sub`, `mul`, the divisions and remainders, the shifts,
+`and`, `or`, `xor`) of a type that is no integer or vector of integers (LangRef, "'add'
+Instruction" and its siblings, Arguments: "The two arguments to the 'add' instruction must be
+integer or vector of integer values"); a floating-point binary operator (`fadd`, `fsub`, `fmul`,
+`fdiv`, `frem`) or `fneg` of a type that is no floating-point type or vector of one ("'fadd'
+Instruction": "must be floating-point or vector of floating-point values"; "'fneg' Instruction":
+"The argument to the 'fneg' instruction must be a floating-point or vector of floating-point
+values"); an `icmp` of a type that is no integer, pointer, or vector of integers or of pointers
+("'icmp' Instruction": "The remaining two arguments must be integer or pointer or integer vector
+typed"; the vector of pointers is this library's reading, LLVM's verifier's, which admits a
+pointer vector); an `fcmp` of a type that is no floating-point type or vector of one ("'fcmp'
+Instruction": "Each of val1 and val2 arguments must be either a floating-point type or a vector of
+floating-point type"). Every other instruction gives `none` here: a cast's classes are its own
+rule (`castWhy`, MojoProof/LLVM/Import.lean), a `select`'s condition `selectBad`'s. -/
+def Inst.classBad : Inst → Option String
+  | .bin _ _ t _ _ => if t matches .int _ | .vec _ (.int _) then none
+    else some "integer operation on operands that are no integer or vector of integers, where \
+      LangRef (\"'add' Instruction\" and its siblings) says they \"must be integer or vector of \
+      integer values\""
+  | .fbin _ _ t _ _ | .fneg _ (.mk t _) => if t matches .fp _ | .vec _ (.fp _) then none
+    else some "floating-point operation on operands that are no floating-point type or vector \
+      of one, where LangRef (\"'fadd' Instruction\", \"'fneg' Instruction\" and the siblings) \
+      says they \"must be floating-point or vector of floating-point values\""
+  | .icmp _ t _ _ => if t matches .int _ | .ptr _ | .vec _ (.int _) | .vec _ (.ptr _) then none
+    else some "icmp of operands that are no integer, pointer or vector of either, where LangRef \
+      (\"'icmp' Instruction\") says \"The remaining two arguments must be integer or pointer or \
+      integer vector typed\""
+  | .fcmp _ _ t _ _ => if t matches .fp _ | .vec _ (.fp _) then none
+    else some "fcmp of operands that are no floating-point type or vector of one, where LangRef \
+      (\"'fcmp' Instruction\") says \"Each of val1 and val2 arguments must be either a \
+      floating-point type or a vector of floating-point type\""
+  | _ => none
+
+/-- Whether type `t` is of the class LangRef requires of the operand of an `atomicrmw` of
+operation `o` ("'atomicrmw' Instruction", Arguments): an integer or vector of integers for `add`,
+`sub`, `and`, `nand`, `or`, `xor`, `max`, `min`, `umax` and `umin` ("this must be an integer type
+or a fixed vector of integer type"), a floating-point type or vector of one for `fadd`, `fsub`,
+`fmax` and `fmin` ("this must be a floating-point or fixed vector of floating-point type"), and an
+integer, floating-point or pointer type or vector of one for `xchg` ("this must be an integer
+type, a floating-point type, a pointer type, or a fixed vector of any of these types"). -/
+def RmwOp.admits : RmwOp → Ty → Bool
+  | .xchg, t => (t matches .int _ | .fp _ | .ptr _ | .vec _ (.int _) | .vec _ (.fp _)
+      | .vec _ (.ptr _))
+  | .fadd, t | .fsub, t | .fmax, t | .fmin, t => (t matches .fp _ | .vec _ (.fp _))
+  | _, t => t matches .int _ | .vec _ (.int _)
+
+/-- Why an operand of instruction `i` at a position whose class LangRef fixes is written at a type
+of another class, or `none` (LangRef, each instruction's Syntax and Arguments): the address of a
+`load`, a `store` or an `atomicrmw` that is no pointer ("'load' Instruction", Syntax: "load
+[volatile] <ty>, ptr <pointer>"; "'store' Instruction", Syntax: "store [volatile] <ty> <value>,
+ptr <pointer>"; "'atomicrmw' Instruction": "The type of the <pointer> operand must be a pointer
+to the type of <value>"); an `atomicrmw`'s operand of a class its operation does not take
+(`RmwOp.admits`); an `alloca`'s count that is no integer ("'alloca' Instruction": "If
+“NumElements” is specified, it is the number of elements allocated"); a `getelementptr`'s base
+that is no pointer or vector of pointers ("'getelementptr' Instruction": "The second argument is
+always a pointer or a vector of pointers"), or an index that is no integer or vector of integers
+("When indexing into a (optionally packed) structure, only i32 integer constants are allowed
+... When indexing into an array, pointer or vector, integers of any width are allowed"); the
+aggregate of an `extractvalue` or an `insertvalue` that is no struct or array ("The first operand
+of an 'extractvalue' instruction is a value of struct or array type", and of an 'insertvalue'
+the same); the vector of an `extractelement` or an `insertelement` that is no vector, or its
+index that is no integer ("The first operand of an 'extractelement' instruction is a value of
+vector type", "The index may be a variable of any integer type", and of an 'insertelement' the
+same); a `shufflevector`'s first two operands, either no vector ("The first two operands of a
+'shufflevector' instruction are vectors with the same type"); and a `phi` of type `void`,
+`label` or `metadata` ("'phi' Instruction": "Only values of first class type may be used as the
+value arguments to the PHI node", the three types `selectBad` reads as no first-class value).
+A `select`'s condition and arms are `selectBad`'s; every other instruction gives `none` here (a
+call's callee is a name or inline assembly, no typed operand). -/
+def Inst.operandBad : Inst → Option String
+  | .load _ _ (.mk p _) _ => if p matches .ptr _ then none
+    else some "load from an address that is no pointer, where LangRef's syntax of load reads \
+      \"ptr <pointer>\""
+  | .store _ _ (.mk p _) _ => if p matches .ptr _ then none
+    else some "store to an address that is no pointer, where LangRef's syntax of store reads \
+      \"ptr <pointer>\""
+  | .atomicrmw _ o (.mk p _) (.mk t _) _ _ _ => if !(p matches .ptr _) then
+      some "atomicrmw on an address that is no pointer, where LangRef (\"'atomicrmw' \
+        Instruction\") says \"The type of the <pointer> operand must be a pointer\""
+    else if o.admits t then none
+    else some "atomicrmw of an operand whose type its operation does not take, where LangRef \
+      (\"'atomicrmw' Instruction\") gives each operation's types"
+  | .alloca _ (some (.mk t _)) _ => if t matches .int _ then none
+    else some "alloca with a count that is no integer, where LangRef (\"'alloca' Instruction\") \
+      reads it as \"the number of elements allocated\""
+  | .gep _ _ (.mk b _) ix =>
+    if !(b matches .ptr _ | .vec _ (.ptr _)) then
+      some "getelementptr of a base that is no pointer or vector of pointers, where LangRef \
+        (\"'getelementptr' Instruction\") says \"The second argument is always a pointer or a \
+        vector of pointers\""
+    else if ix.all fun | .mk t _ => t matches .int _ | .vec _ (.int _) then none
+    else some "getelementptr with an index that is no integer or vector of integers, where \
+      LangRef (\"'getelementptr' Instruction\") admits integers"
+  | .extractvalue (.mk t _) _ | .insertvalue (.mk t _) _ _ =>
+    if t matches .struct _ | .arr _ _ then none
+    else some "extractvalue or insertvalue of an aggregate that is no struct or array, where \
+      LangRef (\"'extractvalue' Instruction\") says \"The first operand of an 'extractvalue' \
+      instruction is a value of struct or array type\""
+  | .extractelement (.mk t _) (.mk ti _) | .insertelement (.mk t _) _ (.mk ti _) =>
+    if !(t matches .vec _ _) then
+      some "extractelement or insertelement of a value that is no vector, where LangRef \
+        (\"'extractelement' Instruction\") says \"The first operand of an 'extractelement' \
+        instruction is a value of vector type\""
+    else if ti matches .int _ then none
+    else some "extractelement or insertelement at an index that is no integer, where LangRef \
+      (\"'extractelement' Instruction\") says \"The index may be a variable of any integer \
+      type\""
+  | .shufflevector (.mk a _) (.mk b _) _ =>
+    if (a matches .vec _ _) && (b matches .vec _ _) then none
+    else some "shufflevector of an operand that is no vector, where LangRef (\"'shufflevector' \
+      Instruction\") says \"The first two operands of a 'shufflevector' instruction are vectors \
+      with the same type\""
+  | .phi t _ => if t matches .void | .label | .metadata then
+      some "phi of a type that is not first-class, where LangRef (\"'phi' Instruction\") says \
+        \"Only values of first class type may be used as the value arguments to the PHI node\""
+    else none
+  | _ => none
+
+/-- Why instruction `i` is outside what this library runs by its written types, flags and
+constants alone, or `none`: first the class of its operand type by its opcode (`Inst.classBad`),
+then the class of each operand at a position LangRef fixes (`Inst.operandBad`: an address, a
+count, a base, an index, an aggregate, a vector, a `phi`'s type), then an integer binary operator
+by `BinOp.flagsBad` (a flag its syntax has no place for), a `select` by `selectBad` (its flags,
+condition type and arm types), a call by `FastMath.resultBad` (fast-math flags on a result that is
+no floating-point type, with LangRef's sentence) and then a direct one by `extractBad`; every other
+instruction gives `none` (the parser
+reads no flags on a cast, an `icmp` or a `phi`, and the `getelementptr` flags it reads,
+`inbounds`, `nusw` and `nuw`, LangRef admits together: "The getelementptr instruction may have a
+number of attributes that impose additional rules", and "If inbounds is present on a
+getelementptr instruction, the nusw attribute will be automatically set as well"). -/
+def Inst.staticBad (i : Inst) : Option String :=
+  i.classBad.orElse fun _ => i.operandBad.orElse fun _ => match i with
+  | .bin b f _ _ _ => b.flagsBad f
   | .select fm (.mk ct _) (.mk t _) (.mk t' _) => selectBad fm ct t t'
-  | .call _ ret (.fn g) args => extractBad g ret args
+  | .call fm ret c args => ((fm.resultBad "call" ret).map fun r => s!"{r}, where LangRef \
+      (\"'call' Instruction\") says \"Fast-math flags are only valid for calls that return \
+      supported floating-point types\"").orElse fun _ => match c with
+    | .fn g => extractBad g ret args
+    | _ => none
   | _ => none
 
 /-- Why terminator `tm` of a function of result type `r` is a `ret` LangRef does not allow
@@ -826,16 +1010,33 @@ def Term.retBad (r : Ty) : Term → Option String
   | .ret (some _) => if r matches .void then some "ret with a value in a void function" else none
   | _ => none
 
+/-- Why terminator `tm`'s operand is written at a type of a class LangRef does not allow there,
+or `none`: a `switch` on a type that is no integer ("'switch' Instruction", Arguments: "The
+'switch' instruction uses three parameters: an integer comparison value 'value', a default
+'label' destination, and an array of pairs of comparison value constants and 'label's"). The
+parser reads a `br`'s condition at `i1` alone, and a `ret`'s value against the function's result
+type is `Term.retBad`'s and the importer's typing's (`Func.typeBad`); every other terminator
+gives `none`. -/
+def Term.classBad : Term → Option String
+  | .switch t .. => if t matches .int _ then none
+    else some "switch on a value that is no integer, where LangRef (\"'switch' Instruction\") \
+      says it takes \"an integer comparison value\""
+  | _ => none
+
 /-- The first reason a block of function `fn` gives, in block order, reachable or not: in a
 block, the first reason `Inst.staticBad` gives one of its statements, then the reason
-`Term.retBad` gives its terminator at the function's result type; `none` if no block gives one.
-The importer checks this of every function of the module, called or not (`Module.check`, with the
-statement's or terminator's place), and the semantics of every function it runs (`Func.check`,
-at a launch and at each call), so a function it runs has no `select` and no `llvm.vector.extract`
-call that `selectBad` or `extractBad` refuses, and no `ret` that `Term.retBad` refuses. -/
+`Term.classBad` gives its terminator, then the one `Term.retBad` gives it at the function's result
+type; `none` if no block gives one. The importer checks this of every function of the module,
+called or not (`Module.check`, with the statement's or terminator's place), and the semantics of
+every function it runs (`Func.check`, at a launch and at each call), so a function it runs has no
+instruction whose operand type is not of its opcode's class (`Inst.classBad`) or whose operand at
+a position LangRef fixes is of another class (`Inst.operandBad`), no `select` and no
+`llvm.vector.extract` call that `selectBad` or `extractBad` refuses, no `switch` on a type that
+is no integer, and no `ret` that `Term.retBad` refuses. -/
 def Func.staticBad (fn : Func) : Option String :=
   fn.blocks.toList.findSome? fun b =>
-    (b.stmts.toList.findSome? (·.inst.staticBad)).orElse fun _ => b.term.retBad fn.ret
+    (b.stmts.toList.findSome? (·.inst.staticBad)).orElse fun _ =>
+      b.term.classBad.orElse fun _ => b.term.retBad fn.ret
 
 /-- Function `fn` uses local `r`: an operand of one of its instructions or terminators mentions
 it. -/

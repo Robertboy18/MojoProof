@@ -234,6 +234,55 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_targetBad (md : LLVM.Module) (fn 
     Func.contractOff_isEmpty]
   rfl
 
+/-- The flags removed keep why a function's direct calls do not match their callees
+(`Func.callsBad`, read in the module with the flags removed: the callee's signature, ABI
+attributes and calling convention are kept, and so is every call). -/
+theorem _root_.MojoProof.LLVM.Func.contractOff_callsBad (md : LLVM.Module) (fn : Func) :
+    fn.contractOff.callsBad md.contractOff = fn.callsBad md := by
+  have hf : ∀ g, md.contractOff.funcs.find? (·.name == g) =
+      (md.funcs.find? (·.name == g)).map Func.contractOff := fun g => by
+    have hn : ∀ f : Func, f.contractOff.name = f.name := fun f => by cases f; rfl
+    rw [LLVM.Module.contractOff_funcs, Array.find?_map, Function.comp_def]
+    simp only [hn]
+  unfold Func.callsBad
+  simp only [Func.contractOff, LLVM.Block.contractOff, List.toList_toArray, List.findSome?_map,
+    Function.comp_def, Stmt.contractOff]
+  congr 1; funext b; congr 1; funext st
+  cases st.inst with
+  | call fm ret c args =>
+    cases c with
+    | fn g =>
+      simp only [Inst.contractOff, hf]
+      cases md.funcs.find? (·.name == g) with
+      | none => rfl
+      | some d => rfl
+    | _ => rfl
+  | _ => rfl
+
+/-- The flags removed keep a function's statement types (`Func.stmtTyBad`: its accesses and
+casts are kept). -/
+theorem _root_.MojoProof.LLVM.Func.contractOff_stmtTyBad (fn : Func) :
+    fn.contractOff.stmtTyBad = fn.stmtTyBad := by
+  unfold Func.stmtTyBad
+  simp only [Func.contractOff, LLVM.Block.contractOff, List.toList_toArray, List.findSome?_map,
+    Function.comp_def, Stmt.contractOff]
+  congr 1; funext b; congr 1; funext st
+  cases st.inst <;> rfl
+
+/-- The flags removed keep a function's parameter reads (`Func.paramUseBad`: its operands and
+parameters are kept). -/
+theorem _root_.MojoProof.LLVM.Func.contractOff_paramUseBad (fn : Func) :
+    fn.contractOff.paramUseBad = fn.paramUseBad := by
+  simp only [Func.paramUseBad, Func.contractOff, LLVM.Block.contractOff, List.toList_toArray,
+    List.findSome?_map, Function.comp_def, Stmt.contractOff, Inst.contractOff_operands]
+
+/-- The flags removed keep the check of a call of a function before its arguments bind
+(`Func.callPreBad`: it reads the function's name, result and parameters). -/
+@[simp] theorem _root_.MojoProof.LLVM.Func.contractOff_callPreBad (fn : Func) (fm : FastMath)
+    (ret : Ty) (args : List (TValue × List Attr)) :
+    fn.contractOff.callPreBad fm ret args = fn.callPreBad fm ret args := by
+  cases fn; rfl
+
 /-- The flags removed keep a function's check. -/
 theorem _root_.MojoProof.LLVM.Func.contractOff_check (md : LLVM.Module) (fn : Func)
     (i : Option Intrinsic) : fn.contractOff.check md.contractOff i = fn.check md i := by
@@ -243,7 +292,9 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_check (md : LLVM.Module) (fn : Fu
     rfl
   unfold Func.check
   rw [Func.contractOff_isEmpty, Func.contractOff_lifetimeOk, Func.contractOff_gepsOk,
-    Func.contractOff_staticBad, LLVM.Module.contractOff_cpuMixed, Func.contractOff_targetBad, hd]
+    Func.contractOff_staticBad, Func.contractOff_stmtTyBad, Func.contractOff_paramUseBad,
+    LLVM.Module.contractOff_cpuMixed,
+    Func.contractOff_targetBad, hd, Func.contractOff_callsBad]
   rfl
 
 /-- The flags removed keep a statement's metadata check. -/
@@ -338,6 +389,11 @@ proof term. -/
 /-- The flags removed keep a function's return attributes. -/
 @[simp] theorem _root_.MojoProof.LLVM.Func.contractOff_retAttrs (fn : Func) :
     fn.contractOff.retAttrs = fn.retAttrs := by cases fn; rfl
+/-- The flags removed keep what a call of a function refuses (`Func.callBad`, which reads the
+function's name, calling convention, parameters and return attributes). -/
+@[simp] theorem _root_.MojoProof.LLVM.Func.contractOff_callBad (fn : Func) (ret : Ty)
+    (args : List (TValue × List Attr)) :
+    fn.contractOff.callBad ret args = fn.callBad ret args := by cases fn; rfl
 /-- The flags removed keep a function's attributes, read in the module with the flags removed
 (which keeps the attribute groups). -/
 @[simp] theorem _root_.MojoProof.LLVM.Func.contractOff_attrs (md : LLVM.Module) (fn : Func) :
@@ -483,7 +539,8 @@ theorem exec_contractOff_found {c : Ctx} {Q : Program}
     · simp only [exec, bind, Except.bind, pure, Except.pure, hG, hE, hL', Bool.not_true,
         Bool.not_false, Bool.false_eq_true, ↓reduceIte] at h
       simp only [exec, bind, Except.bind, pure, Except.pure, hl, hi, hQ, hF, hE', hE, hL',
-        evalTV_ch, Func.contractOff_params, Bool.not_true, Bool.not_false, Bool.false_eq_true,
+        evalTV_ch, Func.contractOff_params, Func.contractOff_callBad,
+        Func.contractOff_callPreBad, Bool.not_true, Bool.not_false, Bool.false_eq_true,
         ↓reduceIte]
       repeat' split at h
       all_goals cases h
@@ -516,8 +573,8 @@ theorem exec_contractOff_intrinsic {c : Ctx} {Q : Program}
       Bool.false_eq_true, ↓reduceIte] at h
     simp only [exec, bind, Except.bind, pure, Except.pure, hl, hi, hQ, hF, hE', hL, evalTV_ch,
       Func.contractOff_params, Func.contractOff_check, Func.contractOff_attrs,
-      Func.contractOff_ret, Func.contractOff_retAttrs, e1, e2, Bool.not_true, Bool.false_eq_true,
-      ↓reduceIte]
+      Func.contractOff_ret, Func.contractOff_retAttrs, Func.contractOff_callBad,
+      Func.contractOff_callPreBad, e1, e2, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
     repeat' split at h
     all_goals cases h
     all_goals simp only [Except.map, Eff.contractOff, Frame.contractOff_upd, Frame.contractOff_pc,

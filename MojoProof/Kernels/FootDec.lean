@@ -3,7 +3,7 @@ import MojoProof.Kernels.FootGuard
 /-!
 # The caller's side of a footprint, decided
 
-`Kernel.Foot.Pre` (MojoProof/Kernels/Foot.lean, eleven fields) as a test, `Kernel.Foot.pre?`, and
+`Kernel.Foot.Pre` (MojoProof/Kernels/FootPre.lean, eleven fields) as a test, `Kernel.Foot.pre?`, and
 its soundness for every footprint, kernel, layout, arguments and memory with no block from its
 `next` on (`Kernel.Foot.pre?_sound`): `pre?` passing gives `Pre`. Each field is one test with a
 lemma of its own:
@@ -372,12 +372,13 @@ namespace MojoProof.Sym
 open MojoProof.LLVM MojoProof.Sem
 
 /-- `Kernel.safe_of_foot_ro`'s premises on the program as one test, for every program `prog`,
-kernel `fn`, list of paths and footprint `F`: the paths a tree (`pathTree`) with no `alloca`
-(`noAlloca`), no buffer of `F` both read and written, no path whose last block exits by a `phi`,
-the kernel's check (`Func.check`) and the module's globals (`Kernel.globalsOk`). -/
+kernel `fn`, list of paths and footprint: the paths a tree (`pathTree`) with no `alloca`
+(`noAlloca`), no path whose last block exits by a `phi`, the kernel's check (`Func.check`) and
+the module's globals (`Kernel.globalsOk`). It does not read the footprint, whose buffers may be
+read, written or both. -/
 def Kernel.progOk (prog : Program) (fn : Func) (paths : List (List (Nat × List Cond × Summary)))
-    (F : Kernel.Foot) : Bool :=
-  pathTree paths && noAlloca paths && F.bufs.all (fun e => !(e.reads && e.writes)) &&
+    (_F : Kernel.Foot) : Bool :=
+  pathTree paths && noAlloca paths &&
     (paths.all fun p => p.getLast?.all fun b => !(b.2.2.exit matches .phi ..)) &&
     (fn.check prog.module).toBool && Kernel.globalsOk prog.module.globals.toList
 
@@ -400,8 +401,8 @@ theorem Kernel.safe_of_foot_ok {F : Kernel.Foot} {prog : Program} {fn : Func} {L
     Kernel.Safe prog fn L args m adm (fun m => some m.blocks) := by
   unfold Kernel.progOk at hp
   simp only [Bool.and_eq_true] at hp
-  obtain ⟨⟨⟨⟨⟨ht, hn⟩, hro⟩, hr⟩, hf⟩, hg⟩ := hp
-  refine Kernel.safe_of_foot_ro hF hc ht hn hro hr hL hP (isOk_unit hf) (fun g hg' => ?_) hfn hsh
+  obtain ⟨⟨⟨⟨ht, hn⟩, hr⟩, hf⟩, hg⟩ := hp
+  refine Kernel.safe_of_foot_ro hF hc ht hn hr hL hP (isOk_unit hf) (fun g hg' => ?_) hfn hsh
   have h' := List.all_eq_true.1 hg g hg'
   simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, Option.isNone_iff_eq_none,
     Bool.not_eq_true'] at h'

@@ -7,12 +7,10 @@ specification and no proof line it proves that the kernel is safe (no undefined 
 race, one result whatever the schedule) wherever its admission holds, and for seven of them it
 decides the admission at one small launch given here. What is left for each is a proof that the
 kernel computes its specification, and, separately, its check at the launch its own Modular test
-makes. The blocks below are checked on every build of the tests (`MojoProofTest/HelpWanted.lean`
+makes (the tests of 4 and 7 never launch them). The blocks below are checked on every build of the tests (`MojoProofTest/HelpWanted.lean`
 holds them all; the bitonic step's are in `MojoProofTest/SweepSafe.lean`).
 
-None of these kernels is counted as proved yet: neither on the coverage page nor among the sweep's
-proved rows (docs/proved.md). This page lists only what runs today; where a step does not exist
-yet, it says so.
+None of these kernels is on the coverage page or among the sweep's proved rows (docs/proved.md).
 
 ## What runs today, and what it covers
 
@@ -90,8 +88,8 @@ three standard axioms, and exits 0. A failing admission prints
 `mojo_safe: the admission does not hold at …` with the first obligation left, and exits 1. Each
 block took 10 to 21 s and at most 4.3 GiB of memory on our machine. To check every block on this
 page at once, with its expected output pinned by `#guard_msgs`, run
-`lake build MojoProofTest.HelpWanted MojoProofTest.SweepSafe` (cumsum's `mojo_safe` runs there on
-the library's import of the same file, `Kernels.cumsumClear`, not on a second one).
+`lake build MojoProofTest.HelpWanted MojoProofTest.SweepSafe` (cumsum's and qrscf's `mojo_safe` run
+there on the library's imports of the same files, `Kernels.cumsumClear` and `Kernels.qrscfNk`).
 
 In the blocks, `Witness.ptr b` is a pointer to offset 0 of block `b`, `Witness.int w v` an
 integer of `w` bits, and `Witness.mem ir.prog.layout [(width, cells), …]` the memory whose
@@ -103,7 +101,7 @@ integer of `w` bits, and `Witness.mem ir.prog.layout [(width, cells), …]` the 
 |---|---|---|---|---|
 | 1 | `set_buffer_lengths_to_zero` (nn/attention/gpu/mla.mojo:6017) | stores 0 in one cell | `safe`, `safe_at` | `zeros` |
 | 2 | `_cumsum_row_chain_clear_kernel` (nn/cumsum.mojo:608) | zeroes cell `i` for each launched x-index `i < count` | `safe`, `safe_at`, the family `Kernels.cumsumClear_safe` | `zeros` |
-| 3 | `_transpose_qrscf_to_nk` (nn/conv/gpu/im2col_matmul_3d.mojo:178) | a 3-D conv filter's transpose | `safe` | `permute`, `reshape` |
+| 3 | `_transpose_qrscf_to_nk` (nn/conv/gpu/im2col_matmul_3d.mojo:178) | a 3-D conv filter's transpose | `safe`, the family `Kernels.qrscfNk_safe` | `permute`, `reshape` |
 | 4 | `_fcrs_to_krsc` (nn/conv/gpu/nvidia/cudnn_filter.mojo:41) | a conv filter's transpose | `safe`, `safe_at` | `permute` |
 | 5 | `_remap` (nn/indexer_candidates.mojo:227) | remaps column indices to local tokens | `safe`, `safe_at` | `gather`, `select` |
 | 6 | `_repeat_interleave_emit_kernel` (nn/repeat_interleave.mojo:231) | copies by an offset map | `safe`, `safe_at` | `gather` |
@@ -193,12 +191,13 @@ mojo_safe k := ir.prog ir.fn_0
 - **Proof path:** a buffer struct, then a plain pointer (`ptr noundef`), so
   `Kernel.sound_mapNWith` fits it, with the pointer in its suffix; its per-thread premise is yours
   to prove.
-- **No launch is checked here yet.** The filter's shape is static, but a small launch needs
-  little memory: at one block of one thread both offsets are zero, so one aligned source cell and
-  one distinct destination cell cover the data accesses (the compiled file's :18 and :48). That
-  launch has not been run; the test's own launch has 221,184 threads.
-- **At its test's launch:** the witness step stops at the test's own `test_conv3d_gpu`
-  (max/kernels/test/gpu/nn/test_conv_gpu.mojo:1004), a call of unknown completion.
+- **Footprint:** `Kernel.footOf` accepts the compiled file: the source read at the bound 221183
+  of its index (`Kernel.idxUb`; extent `(221183 + 1) * 2` bytes, never written), the destination
+  written at the guard's 221184 cells. Its family is `Kernels.qrscfNk_safe`
+  (MojoProof/Kernels/QrscfFoot.lean).
+- **At its test's launch:** `Kernels.qrscfNk_safe` covers it at 864 blocks of 256 threads
+  (MojoProofTest/QrscfFoot.lean's `qSafe`). The witness step stops at the test's own
+  `test_conv3d_gpu` (max/kernels/test/gpu/nn/test_conv_gpu.mojo:1004), a call of unknown completion.
 
 ```lean
 set_option mojo_import.root "tests/sweep" in
@@ -220,9 +219,11 @@ mojo_safe k := ir.prog ir.fn_0
   fits it, but only at launches where the two structs carry one layout value (its `z`). The test's
   two tensors have different shapes, so the test's launch needs that theorem with a layout value
   per struct.
-- **At its test's launch:** the witness step stops at the test's own `_fill`
-  (max/kernels/test/gpu/nn/test_conv2d_sm100_column.mojo:266, defined at :75), a call of unknown
-  completion, and at the test's own `run_problem` (:465).
+- **At its test's launch:** its test never launches it. The dispatcher
+  (cudnn_filter.mojo:140-204) takes the row kernel `_fcrs_to_krsc_row` whenever one filter row,
+  `channels * taps` cells, fits in 48 KiB of shared memory, and every problem of
+  max/kernels/test/gpu/nn/test_conv2d_sm100_column.mojo (:465-489) has rows of at most 6,912
+  bytes (192 channels, 3 × 3 taps, `float32`). The row kernel is not in the corpus.
 
 ```lean
 set_option mojo_import.root "tests/sweep" in
@@ -321,9 +322,12 @@ mojo_safe k := ir.prog ir.fn_0
   reads source cell 64, not cell 1.
 - **Proof path:** buffer structs of two types, then five `i32`s: no library theorem has this
   parameter shape yet.
-- **At its test's launch:** the witness step stops at the test's own `test_graph_capture`
-  (max/kernels/test/gpu/nn/test_conv2d_im2col_graph_capture.mojo:197), a call of unknown
-  completion, and after a `return` there.
+- **At its test's launch:** its test never launches it. The one call of
+  max/kernels/test/gpu/nn/test_conv2d_im2col_graph_capture.mojo with this filter (:229-231, filter
+  `[1, 5, 64, 64]`) fuses the repack: `fuse_ct` holds at compile time and `fuse_transpose` at run
+  time (`K_pad * S * C` is 320 · 320 < 2^32), so im2col_matmul_2d.mojo:597-638 is skipped and the
+  trailing blocks of `_im2col_nhwc_rows_kernel` repack the filter. The test's other calls fuse the
+  repack too or read the filter in place.
 
 ```lean
 set_option mojo_import.root "tests/sweep" in

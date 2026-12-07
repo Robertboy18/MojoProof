@@ -105,7 +105,7 @@ theorem SState.callAt_sound {V : Valuation} {vs : List (Except Fault Val)} {lbl 
     {f fi : Frame} {σ : SState} {mi : Mem} {st : Stmt} {fm ty g args} {xs : List (Option SVal)}
     {ws : List (Except Fault Val)} (hR : Rel V vs f σ fi mi) (hst : V.stmt lbl fi.pc = some st)
     (hmd : st.checkMd = .ok ()) (hi : st.inst = .call fm ty (.fn g) args)
-    (h : σ.argsOps V.ctx.prog fm g args = some xs)
+    (h : σ.argsOps V.ctx.prog fm ty g args = some xs)
     (hO : ∀ d ∈ (σ.def st.res (.callAt lbl fi.pc xs)).obls, d.Holds V vs)
     (hN : vs = vals V (σ.def st.res (.callAt lbl fi.pc xs)).nodes ++ ws) :
     ∃ fi' mi', exec V.ctx (V.ctx.scope mi fi (V.k + n)) (V.k + n) fi st = .ok (.next fi' mi') ∧
@@ -135,7 +135,7 @@ theorem SState.callAt_sound {V : Valuation} {vs : List (Except Fault Val)} {lbl 
       · simp only [hb, Bool.cond_false, pure, Except.pure, Except.ok.injEq] at hv'
         subst hv'
         exact ⟨_, _, exec_argsOnly hmd hi hfn hg ho hfm hd (List.isEmpty_iff.1 hra)
-          (beq_iff_eq.1 hl) hpa has him (isOk_unit hck) hev
+          (beq_iff_eq.1 hl) hpa has (Option.isNone_iff_eq_none.1 him) (isOk_unit hck) hev
           ((argsOnlyVal_eq ho _ _ _ _ _).trans hu) hb, hR.def st.res hv, rfl, SState.def_ptrs⟩
       · simp only [hb, Bool.cond_true] at hv'
         cases hv'
@@ -252,8 +252,8 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
     · split at h
       · cases h
       · split at h
-        · -- a `ptrtoint` after an `alloca`: on the memory the effects before it make, the
-          -- frame's
+        · -- a `ptrtoint` or `addrspacecast` after an `alloca`: on the memory the effects before
+          -- it make, the frame's
           split at h
           · rename_i hb
             obtain ⟨x, hx, h⟩ := Option.bind_eq_some_iff.1 h
@@ -276,19 +276,21 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
           obtain ⟨hv', hus⟩ := SState.node_ok hN hv
           simp only [SNode.eval, hst'] at hv'
           obtain ⟨u, hu, hv'⟩ := Except.bind_eq_ok.1 hv'
-          -- the cast on the thread's memory is the cast on the entry memory: a `ptrtoint` before an
-          -- `alloca`, on a memory with its shape (`SEff.run_shape`); the others read no memory
+          -- the cast on the thread's memory is the cast on the entry memory: a `ptrtoint` or an
+          -- `addrspacecast` before an `alloca`, on a memory with its shape (`SEff.run_shape`); the
+          -- others read no memory
           have hcm : ∀ ch, castV V.ctx.prog.layout mi op ts u t ch =
               castV V.ctx.prog.layout V.mem op ts u t ch := by
             intro ch
-            by_cases hp : op = .ptrtoint
-            · subst hp
-              have hA : SEff.allocates σ.effs = false := by
-                revert hns; cases SEff.allocates σ.effs <;> simp
+            by_cases hp : op = .ptrtoint ∨ op = .addrspacecast
+            · have hA : SEff.allocates σ.effs = false := by
+                revert hns
+                rcases hp with rfl | rfl <;> cases SEff.allocates σ.effs <;> first | simp | decide
               exact (castV_shape (shape hA) u.namesIn_top ..).symm
             · cases op <;>
               first
-              | exact absurd rfl hp
+              | exact absurd (Or.inl rfl) hp
+              | exact absurd (Or.inr rfl) hp
               | rfl
               | (unfold castV; split <;> first | rfl | contradiction)
           exact ⟨_, _, exec_cast hmd hi (SState.op_eval hR rfl hx (lift hx hus hu))
@@ -924,12 +926,13 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
         · rename_i hc
           cases h
           simp only [Bool.and_eq_true] at hc
-          obtain ⟨⟨hfm, hd⟩, hck⟩ := hc
+          obtain ⟨⟨⟨hfm, hd⟩, hp⟩, hck⟩ := hc
           have hst' := stmt_inst hst hi
           obtain ⟨v, hv⟩ := hO (.ok _) (List.Mem.head _)
           obtain ⟨hv', -⟩ := SState.node_ok hN hv
           simp only [SNode.eval, hst', hfn, hg] at hv'
-          exact ⟨_, _, exec_sreg hmd hi hfn hg hfm hd (isOk_unit hck)
+          exact ⟨_, _, exec_sreg hmd hi hfn hg hfm hd (Option.isNone_iff_eq_none.1 hp)
+            (isOk_unit hck)
             ((withAttrs_shape (SEff.run_shape hR.mem (fun _ => False) fun _ _ h => h)
               (by trivial) ..).symm.trans hv'),
             hR.def st.res hv, rfl, SState.def_ptrs⟩
@@ -940,12 +943,13 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
         · rename_i hc
           cases h
           simp only [Bool.and_eq_true] at hc
-          obtain ⟨⟨hfm, hd⟩, hck⟩ := hc
+          obtain ⟨⟨⟨hfm, hd⟩, hp⟩, hck⟩ := hc
           have hst' := stmt_inst hst hi
           obtain ⟨v, hv⟩ := hO (.ok _) (List.Mem.head _)
           obtain ⟨hv', -⟩ := SState.node_ok hN hv
           simp only [SNode.eval, hst', hfn, hg] at hv'
-          exact ⟨_, _, exec_laneid hmd hi hfn hg hfm hd (isOk_unit hck)
+          exact ⟨_, _, exec_laneid hmd hi hfn hg hfm hd (Option.isNone_iff_eq_none.1 hp)
+            (isOk_unit hck)
             ((withAttrs_shape (SEff.run_shape hR.mem (fun _ => False) fun _ _ h => h)
               (by trivial) ..).symm.trans hv'),
             hR.def st.res hv, rfl, SState.def_ptrs⟩
@@ -957,9 +961,9 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
         · rename_i hc
           cases h
           simp only [Bool.and_eq_true] at hc
-          obtain ⟨⟨hfm, hd⟩, hck⟩ := hc
+          obtain ⟨⟨⟨hfm, hd⟩, hp⟩, hck⟩ := hc
           have hex := exec_griddep (k := V.k + n) (f := fi) (s := V.ctx.scope mi fi (V.k + n))
-            hmd hi hfn hg (.inl rfl) hfm hd (isOk_unit hck)
+            hmd hi hfn hg (.inl rfl) hfm hd (Option.isNone_iff_eq_none.1 hp) (isOk_unit hck)
           have hset : fi.set st.res none none = fi := by cases st.res <;> rfl
           rw [hset, show (V.ctx.scope mi fi (V.k + n)).mem = mi from rfl] at hex
           refine ⟨_, _, hex, hR.frame rfl rfl rfl rfl rfl rfl, rfl, fun j l pc' p' hj hn => ?_,
@@ -974,9 +978,9 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
         · rename_i hc
           cases h
           simp only [Bool.and_eq_true] at hc
-          obtain ⟨⟨hfm, hd⟩, hck⟩ := hc
+          obtain ⟨⟨⟨hfm, hd⟩, hp⟩, hck⟩ := hc
           have hex := exec_griddep (k := V.k + n) (f := fi) (s := V.ctx.scope mi fi (V.k + n))
-            hmd hi hfn hg (.inr rfl) hfm hd (isOk_unit hck)
+            hmd hi hfn hg (.inr rfl) hfm hd (Option.isNone_iff_eq_none.1 hp) (isOk_unit hck)
           have hset : fi.set st.res none none = fi := by cases st.res <;> rfl
           rw [hset, show (V.ctx.scope mi fi (V.k + n)).mem = mi from rfl] at hex
           refine ⟨_, _, hex, hR.frame rfl rfl rfl rfl rfl rfl, rfl, fun j l pc' p' hj hn => ?_,
@@ -1025,14 +1029,15 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
       · rename_i hc
         cases h
         simp only [Bool.and_eq_true] at hc
-        obtain ⟨⟨⟨⟨⟨hfm, hd⟩, hra⟩, hl⟩, hpa⟩, hck⟩ := hc
+        obtain ⟨⟨⟨⟨⟨⟨hfm, hd⟩, hra⟩, hl⟩, hpa⟩, hpb⟩, hck⟩ := hc
         obtain ⟨v, hv⟩ := hO (.ok _) (List.Mem.head _)
         obtain ⟨hv', hus⟩ := SState.node_ok hN hv
         simp only [SNode.eval] at hv'
         obtain ⟨u, hu, hv'⟩ := Except.bind_eq_ok.1 hv'
         obtain ⟨u', hu', hv'⟩ := Except.bind_eq_ok.1 hv'
         exact ⟨_, _, exec_minmax hmd hi hfn hg hfm hd (List.isEmpty_iff.1 hra)
-          (beq_iff_eq.1 hl) hpa (isOk_unit hck) (SState.op_eval hR rfl hx (lift hx hus hu))
+          (beq_iff_eq.1 hl) hpa (Option.isNone_iff_eq_none.1 hpb) (isOk_unit hck)
+          (SState.op_eval hR rfl hx (lift hx hus hu))
           (SState.op_eval hR rfl hy (lift hy hus hu')) hv', hR.def st.res hv, rfl,
           SState.def_ptrs⟩
       · -- the declaration's conditions fail: `SNode.callAt`
@@ -1057,7 +1062,7 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
         dsimp only at hw
         split at hw
         · rename_i start' hdecl
-          obtain ⟨fn, hfn, hg, hfm, hd, hl, hpa, has, hck⟩ := lifeDecl_some hdecl
+          obtain ⟨fn, hfn, hg, hfm, hd, hl, hpa, has, hp, hck⟩ := lifeDecl_some hdecl
           split at hw
           · split at hw
             · rename_i x' hxs
@@ -1110,7 +1115,7 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
                   simp only [List.mapM_cons, List.mapM_nil, hu, bind, Except.bind, pure,
                     Except.pure])
               have hex := exec_lifetime (k := V.k + n) (f := fi) hmd hi hfn hg hfm hd
-                (beq_iff_eq.1 hl) hpa has (isOk_unit hck) hv hr
+                (beq_iff_eq.1 hl) hpa has hp (isOk_unit hck) hv hr
               have hset : fi.set st.res none none = fi := by cases st.res <;> rfl
               rw [hset] at hex
               refine ⟨_, _, hex, hR.store he', rfl,
@@ -1129,7 +1134,7 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
         simp only [SState.lifeNoop, hmd, hi, Except.isOk, Except.toBool, Bool.true_and,
           Bool.and_eq_true, Option.isSome_iff_exists] at hno
         obtain ⟨⟨start, hdecl⟩, hpo⟩ := hno
-        obtain ⟨fn, hfn, hg, hfm, hd, hl, hpa, has, hck⟩ := lifeDecl_some hdecl
+        obtain ⟨fn, hfn, hg, hfm, hd, hl, hpa, has, hp, hck⟩ := lifeDecl_some hdecl
         obtain ⟨as, rfl⟩ := poisonArg_eq hpo
         have hv : [((TValue.mk (.ptr 0) .poison), as)].mapM
             (fun b => evalTV (V.ctx.scope mi fi (V.k + n)) b.1) = .ok [.poison] := by
@@ -1140,7 +1145,7 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
           simp only [intrinsic, Ctx.scope]
           rfl
         have hex := exec_lifetime (k := V.k + n) (f := fi) hmd hi hfn hg hfm hd
-          (beq_iff_eq.1 hl) hpa has (isOk_unit hck) hv hr
+          (beq_iff_eq.1 hl) hpa has hp (isOk_unit hck) hv hr
         have hset : fi.set st.res none none = fi := by cases st.res <;> rfl
         rw [hset] at hex
         refine ⟨_, _, hex, hR.frame rfl rfl rfl rfl rfl rfl, rfl, fun j l pc' p' hj hn => ?_,

@@ -41,6 +41,16 @@ def Tok.show : Tok → String
   | .float _ => "float literal" | .str s => s!"\"{s}\"" | .kw s => s | .punct c => c.toString
   | .eof => "end of file"
 
+/-- `n` is an alignment this library admits: a power of two at most `2 ^ 32`. LangRef states the
+bound of the `load`'s, the `store`'s and the `alloca`'s alignment ("'load' Instruction" and
+"'store' Instruction": "The maximum possible alignment is 1 << 32"; "'alloca' Instruction": "The
+alignment may not be greater than 1 << 32") and that a global's "must be a power of 2" ("Global
+Variables"); of the `align <n>` parameter attribute ("Parameter Attributes") it states neither,
+so there both are this library's reading, the one its other alignments get. The parser's
+alignments (`Parser.alignment`) and the shared check of the attribute, at import and at the start
+(`Attr.payloadBad`), are this one test. -/
+def Attr.alignOk (n : Nat) : Bool := (List.range 33).any (2 ^ · == n)
+
 namespace Parser
 
 /-- Parser state: the tokens, the position, LLVM's counter for unnamed values, and the current
@@ -154,10 +164,10 @@ target", and "Global Variables" says "If not present, or if the alignment is set
 alignment of the global is set by the target to whatever it feels convenient": reading `align 0`
 on a `load`, a `store` or an `alloca` as the omitted case, the type's ABI alignment
 (`Layout.alignOf`), and a global's alignment 0 as that ABI alignment too, is this semantics'
-reading, not LangRef's text. -/
+reading, not LangRef's text. The power of two and the bound are `Attr.alignOk`. -/
 private def alignment (what : String) (zero : Bool := false) : P Nat := do
   let n ← nat
-  unless (zero && n == 0) || (List.range 33).any (2 ^ · == n) do
+  unless (zero && n == 0) || Attr.alignOk n do
     fail s!"alignment {n} of {what} is not a power of two at most 2^32"
   return n
 
@@ -227,7 +237,8 @@ private def floatTy? : String → Option FloatTy
   | "half" => some .half | "bfloat" => some .bfloat | "float" => some .float
   | "double" => some .double | _ => none
 
-/-- `iN` as a width. -/
+/-- `iN` as a width: a positive number after `i`, whatever its size (`ty` refuses one above
+`2 ^ 23`). -/
 private def intTy? (k : String) : Option Nat :=
   if k.startsWith "i" then (k.drop 1).toNat?.filter (· > 0) else none
 
@@ -237,7 +248,10 @@ def startsTy : Tok → Bool
   | .punct c => c == '<' || c == '[' || c == '{'
   | _ => false
 
-/-- Types. Refuses packed structs, scalable vectors, typed pointers and named types. -/
+/-- Types. Refuses packed structs, scalable vectors, typed pointers, named types and integer types
+wider than `2 ^ 23` (LangRef, "Integer Type": "Any bit width from 1 bit to 2^23 (about 8 million)
+can be specified"), so no type the parser builds, a vector's element, a `range`'s type and a
+parameter's included, has a wider width, and no later check computes a power of a wider one. -/
 partial def ty : P Ty := do
   let t ← peek
   match t with
@@ -251,7 +265,11 @@ partial def ty : P Ty := do
     return .ptr 0
   | .kw k =>
     if let some f := floatTy? k then bump; return .fp f
-    if let some w := intTy? k then bump; return .int w
+    if let some w := intTy? k then
+      unless w ≤ 2 ^ 23 do
+        fail s!"invalid type '{k}': its width {w} is above 2^23, where LangRef (\"Integer \
+          Type\") says \"Any bit width from 1 bit to 2^23 (about 8 million) can be specified\""
+      bump; return .int w
     unsupported "type"
   | .punct '<' =>
     bump
@@ -470,6 +488,10 @@ private def callee : P Callee := do
     return .asm se t c
   | _ => unsupported "callee"
 
+/-- Calling conventions: a function header's (`header`), and the keywords refused at a call
+(`inst`: every call this library reads names none, so it is of the default convention, `ccc`). -/
+def cconvKws : List String := ["ptx_kernel", "ptx_device", "ccc", "fastcc"]
+
 private def arg : P (TValue × List Attr) := do
   let t ← ty
   let as ← attrs
@@ -530,6 +552,10 @@ partial def inst (op : String) : P Inst := do
     let a ← tvalue; expectP ','; let b ← tvalue; expectP ','; return .shufflevector a b (← tvalue)
   | "call" =>
     let f ← fastMath
+    if let .kw k := ← peek then
+      if k ∈ cconvKws then
+        fail s!"unsupported calling convention '{k}' at a call (this library reads only calls \
+          that name no convention, of the default one, ccc)"
     let r ← ty; let c ← callee; expectP '('; let as ← sepBy ')' arg; expectP ')'
     return .call f r c as
   | "atomicrmw" =>
@@ -634,9 +660,6 @@ private def label? : P (Option String) := do
 def linkageKws : List String :=
   ["private", "internal", "external", "linkonce_odr", "weak_odr", "available_externally",
    "dso_local", "dso_preemptable", "hidden", "protected", "unnamed_addr", "local_unnamed_addr"]
-
-/-- Calling conventions. -/
-def cconvKws : List String := ["ptx_kernel", "ptx_device", "ccc", "fastcc"]
 
 private partial def kwsIn (ks : List String) : P (List String) := do
   match ← peek with

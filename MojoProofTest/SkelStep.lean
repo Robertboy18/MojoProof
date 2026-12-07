@@ -464,7 +464,8 @@ theorem shflG_atCalls {ats : List Attr} {p : Program} (x : BitVec 32) (m : Mem)
 /-- `declare i32 @llvm.nvvm.shfl.sync.bfly.i32(i32, i32, i32, i32) #0`, attribute group 0 being
 `convergent`: a declaration of the butterfly shuffle that `Func.check` admits. -/
 def bflyFn : Func :=
-  { shflDecl [] with params := List.replicate 4 ⟨.int 32, [], none⟩, group := some 0 }
+  { shflDecl [] with
+    cconv := none, params := List.replicate 4 ⟨.int 32, [], none⟩, group := some 0 }
 
 /-- `%1 = load i8, ptr %0`. -/
 def ldSt : Stmt := { res := some 1, inst := .load false (.int 8) ⟨.ptr 0, .loc 0⟩ none }
@@ -704,10 +705,18 @@ theorem fire_inst (ch : Nat → Nat) (o₁ o₂ : Nat → Nat → Nat) :
   rw [ld0B 1 (.inl rfl), ld0B 2 (.inr rfl)] at h1
   have h3 := lockstep_advs hS [0, 0] h1 (ok0B 1 (.inl rfl) ch o₁) (ok0B 2 (.inr rfl) ch o₂)
   rw [adv0B 1 (.inl rfl), adv0B 2 (.inr rfl)] at h3
-  have h4 := hS.advance h3 1
-  rw [ld1B 1 (.inl rfl), ld1B 2 (.inr rfl)] at h4
-  have h6 := lockstep_advs hS [1, 1] h4 (ok1B 1 (.inl rfl) ch o₁) (ok1B 2 (.inr rfl) ch o₂)
-  rw [adv1B 1 (.inl rfl), adv1B 2 (.inr rfl)] at h6
+  -- Lane 1's load and the two steps after it by `lockstep_advs`: the load's agreement alone,
+  -- `hS.advance h3 1`, has a type that the elaborator's `whnf` reduces by running the steps.
+  have k (x : BitVec 8) (hx : x = 1 ∨ x = 2) (o : Nat → Nat → Nat) :
+      Determinism.oks (runB x ch o).2 (g3B x ch) [1, 1, 1] = true := by
+    rw [Determinism.oks, ld1B x hx ch o]
+    exact ok1B x hx ch o
+  have e (x : BitVec 8) (hx : x = 1 ∨ x = 2) (o : Nat → Nat → Nat) :
+      Determinism.advs (runB x ch o).2 (g3B x ch) [1, 1, 1] = waitB x ch := by
+    rw [Determinism.advs, List.foldl_cons, ← Determinism.advs, Determinism.adv, ld1B x hx ch o]
+    exact adv1B x hx ch o
+  have h6 := lockstep_advs hS [1, 1, 1] h3 (k 1 (.inl rfl) o₁) (k 2 (.inr rfl) o₂)
+  rw [e 1 (.inl rfl) o₁, e 2 (.inr rfl) o₂] at h6
   have hr := reachB 1 (.inl rfl) ch o₁
   have hw := Grid.start_reach_framesOk (startB_eq 1 ch o₁).1 bfly_ok hr
   have ha := Grid.start_reach_atCalls (startB_eq 1 ch o₁).1 hr

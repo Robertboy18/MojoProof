@@ -29,8 +29,8 @@ attribute [mojo_rule Inst.icmp
   "on an integer type; after an alloca, on the memory the effects before it make \
   (SNode.icmpAfter)"] exec_icmp
 attribute [mojo_rule Inst.cast
-  "the casts castV evaluates (castOk): not fptoui, fptosi or inttoptr; ptrtoint after an alloca \
-  on the memory the effects before it make (SNode.castAfter)"]
+  "the casts castV evaluates (castOk): not fptoui, fptosi or inttoptr; ptrtoint and \
+  addrspacecast after an alloca on the memory the effects before it make (SNode.castAfter)"]
   exec_cast
 attribute [mojo_rule Inst.extractvalue] exec_extract
 attribute [mojo_rule Inst.insertvalue

@@ -513,7 +513,8 @@ theorem ln_flit_step {L : Launch} {n : Nat}
   have hF : Kernel.footOf SymSeg.ln.prog lnFn [] =
       some ⟨[], [], Kernel.launchOf SymSeg.ln.prog lnFn⟩ := by
     have h : (!lnFn.params.all Kernel.byvalOne || !lnFn.byvalPlaced SymSeg.ln.prog.layout
-        (lnFn.params.map fun _ => .undef)) = false := by decide +kernel
+        (lnFn.params.map fun _ => .undef) ||
+        !(Kernel.fnStride lnFn).all (fun C => decide (C < 2 ^ 31))) = false := by decide +kernel
     unfold Kernel.footOf
     rw [h]
     rfl

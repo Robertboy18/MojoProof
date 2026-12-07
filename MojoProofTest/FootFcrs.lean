@@ -1,4 +1,5 @@
 import MojoProofTest.FootGuard
+import MojoProof.Kernels.FootIdx
 
 /-!
 # The refusals of the filter transpose (fcrs to krsc)
@@ -50,7 +51,9 @@ Kernels written on the same parameters (`withBody`), each storing 0 at the desti
   not, and `2 ^ 23 - 1` blocks of 256 pass, `2 ^ 23` do not. Refused: the stride a `sext`
   parameter (`stridedP`), the literal 0 (`stridedZ`) or -256 (`stridedM`), the index at 256 in a
   kernel whose first literal stride is 128 (`stridedTwo`), and the global index at `ntid.x` in a
-  kernel with a literal stride (`gidxLit`).
+  kernel with a literal stride (`gidxLit`). At the literal `2 ^ 31 - 1` (`stridedMax`): accepted,
+  one block of one thread passes, two do not; at `2 ^ 31` (`stridedBig`), where no launch passes
+  the index test: refused.
 * at the global index in 32 bits extended by `zext` (`gidx32`, which `Kernel.isGidx32` reads,
   the kernel's form at the stride `ntid.x`) under `icmp ult i32 i, %4` (`ult32`), the guard on
   the 32-bit index and the address at its `zext` (`Kernel.indexKey`): accepted, the same
@@ -152,6 +155,14 @@ def stridedZ : String := strided.replace "%m = mul i64 %bx64, 256" "%m = mul i64
 
 /-- `strided` at the literal stride -256. -/
 def stridedM : String := strided.replace "%m = mul i64 %bx64, 256" "%m = mul i64 %bx64, -256"
+
+/-- `strided` at the literal stride `2 ^ 31`, at which no launch passes the index test. -/
+def stridedBig : String :=
+  strided.replace "%m = mul i64 %bx64, 256" "%m = mul i64 %bx64, 2147483648"
+
+/-- `strided` at the literal stride `2 ^ 31 - 1`. -/
+def stridedMax : String :=
+  strided.replace "%m = mul i64 %bx64, 256" "%m = mul i64 %bx64, 2147483647"
 
 /-- `strided` after a first `mul` of the `zext` of `ctaid.x` by the literal 128. -/
 def stridedTwo : String :=
@@ -330,6 +341,12 @@ def count : Kernel.FootScalar := { param := 4, width := 32, bound := 2 ^ 31 }
 #guard footText (withBody (bases ++ stridedZ ++ slt ++ store0)) == none
 #guard footText (withBody (bases ++ stridedM ++ slt ++ store0)) == none
 #guard footText (withBody (bases ++ stridedTwo ++ slt ++ store0)) == none
+-- At the literal stride `2 ^ 31 - 1`: accepted, one block of one thread passing the launch test;
+-- at `2 ^ 31`, where no launch passes it (`grid.x * C < 2 ^ 31`): refused.
+#guard footText (withBody (bases ++ stridedMax ++ slt ++ store0)) == some ([outBuf], [count])
+#guard launchText (withBody (bases ++ stridedMax ++ slt ++ store0)) (launch2 1 1 1 1) == some true
+#guard launchText (withBody (bases ++ stridedMax ++ slt ++ store0)) (launch2 2 1 1 1) == some false
+#guard footText (withBody (bases ++ stridedBig ++ slt ++ store0)) == none
 #guard footText (withBody (bases ++ gidxLit ++ slt ++ store0)) == none
 #guard footText (withBody (bases ++ gidx ++ slt ++ store0)) == some ([outBuf], [count])
 -- At blocks of 128 threads, which the launch test passes, thread 128 (block 1, thread 0) has the
@@ -367,11 +384,37 @@ def fcrsRead : String :=
 #guard footText (withBody (bases ++ gidx32T ++ ult32 ++ store0)) == none
 #guard footText (withBody (bases ++ gidx32N ++ ult32 ++ store0)) == none
 
--- Copying the source's cell `i`: accepted; its cell `i + 0` or `i / 2`: refused.
+/-- The source's buffer of the kernels written here read at an index of bound term `hi` and
+obligations `obl` (`Kernel.idxCnt`; its count reads neither the bound's width nor exactness). -/
+def inBuf (hi : Kernel.Extent) (obl : List (Kernel.Extent × Nat)) : Kernel.FootBuf :=
+  { outBuf with
+    param := 0, extent := .mul (Kernel.idxCnt ⟨hi, 64, false, obl⟩) (.const 4), reads := true,
+    writes := false, inv := true }
+
+/-- The obligations of the copies at a bounded index: `%4 < 2 ^ 31` and `%4 < 2 ^ 64`. -/
+def countObl : List (Kernel.Extent × Nat) := [(.word 4, 31), (.word 4, 64)]
+
+/-- The copy's statements `j` and its read of the source's cell `x`, the source then read and
+written, not invariant. -/
+def copyIn (j x : String) : String :=
+  ((copyAt j x).replace "float, ptr %ib" "float, ptr %ob").replace ", !invariant.load !1" ""
+
+-- Copying the source's cell `i`: accepted, the source read at the guard's count. Its cell `i + 0`
+-- or `i / 2`, under `slt` or `sge`: accepted, the source read at the index's bound (`%4 - 1 + 0`,
+-- `(%4 - 1) / 2`). A buffer read at `i / 2` and written at `i`: refused; read and written at `i`:
+-- accepted.
 #guard footText (withBody (bases ++ gidx ++ slt ++ copyAt "" "%i")) == some
   ([{ outBuf with param := 0, reads := true, writes := false, inv := true }, outBuf], [count])
-#guard footText (withBody (bases ++ gidx ++ slt ++ copyAt "  %j = add i64 %i, 0\n" "%j")) == none
-#guard footText (withBody (bases ++ gidx ++ slt ++ copyAt "  %j = udiv i64 %i, 2\n" "%j")) == none
+#guard footText (withBody (bases ++ gidx ++ slt ++ copyAt "  %j = add i64 %i, 0\n" "%j")) ==
+  let hi : Kernel.Extent := .add (.sub (.word 4) (.const 1)) (.const 0)
+  some ([inBuf hi (countObl ++ [(hi, 64)]), outBuf], [count])
+#guard footText (withBody (bases ++ gidx ++ slt ++ copyAt "  %j = udiv i64 %i, 2\n" "%j")) ==
+  some ([inBuf (.div (.sub (.word 4) (.const 1)) (.const 2)) countObl, outBuf], [count])
+#guard footText (withBody (bases ++ gidx ++ sge ++ copyAt "  %j = udiv i64 %i, 2\n" "%j")) ==
+  some ([inBuf (.div (.sub (.word 4) (.const 1)) (.const 2)) countObl, outBuf], [count])
+#guard footText (withBody (bases ++ gidx ++ slt ++ copyIn "  %j = udiv i64 %i, 2\n" "%j")) == none
+#guard footText (withBody (bases ++ gidx ++ slt ++ copyIn "" "%i")) ==
+  some ([{ outBuf with reads := true }], [count])
 
 /-- A product of two counts of 32 bits extended to 64 bounds an index: at words `a`, `b` below the
 scalars' bound, `sext` to 64 bits gives their words, their `mul` (any flags) the word of `a * b`,

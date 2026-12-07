@@ -688,6 +688,14 @@ theorem exec_call_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat �
         · rw [hfn', h.1] at h'
           cases h'
         · exact bne_iff_ne.1 (h' x hx)
+    split
+    on_goal 2 => exact .error _
+    rename_i fn hfd'
+    have hfd : c.prog.module.funcs.find? (·.name == g) = some fn := hfd'
+    simp only [hfd] at hok
+    have hfn' : fn.name = g := by simpa using Array.find?_some hfd
+    split
+    · exact .error _
     refine (Except.Rel.mapIdx (R := fun j a b => a = b ∧ args[j]? = some a)
       (S := fun j => Labels.Rel ((args[j]?).any fun a => a.1.mentions (lab.reg f₁.fn.name))
         Val.Skel) ?_ (List.rel_self args)).bind fun vs₁ vs₂ hvs => ?_
@@ -698,12 +706,6 @@ theorem exec_call_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat �
       · rw [hsk2 tv hmt]
         exact .refl (fun x => Labels.Rel.refl Val.Skel.refl _ x) _
       · exact (hpoT tv (hfacts j tv as ha hmt).1).imp fun _ _ h => .of_rel rfl h
-    split
-    on_goal 2 => exact .error _
-    rename_i fn hfd'
-    have hfd : c.prog.module.funcs.find? (·.name == g) = some fn := hfd'
-    simp only [hfd] at hok
-    have hfn' : fn.name = g := by simpa using Array.find?_some hfd
     refine .ite (fun _ => .ite (fun hna => ?_) (fun _ => .error _)) (fun _ => .error _)
     refine (Except.Rel.mapIdx
       (R := fun j a b => ((a.1.1 = b.1.1 ∧ fn.params[j]? = some a.1.1) ∧
@@ -759,7 +761,7 @@ theorem exec_call_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat �
       replace hok : args.all (fun a => !a.1.mentions (lab.reg f₁.fn.name)) = true := by
         revert hok hsp
         cases i <;> first | (intro h _; exact h) | (intro _ h; exact absurd rfl h)
-      refine .bind_eq _ fun _ _ => .ite (fun _ => ?_) (fun _ => .error _)
+      refine .bind_eq _ fun _ _ => ?_
       have hq0 : ∀ j : Nat,
           ((args[j]?).any fun a => a.1.mentions (lab.reg f₁.fn.name)) = false := by
         intro j
@@ -793,7 +795,7 @@ theorem exec_call_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat �
     cases i
     case fminmax max t =>
       intro _
-      refine .bind_eq _ fun _ _ => .ite (fun _ => ?_) (fun _ => .error _)
+      refine .bind_eq _ fun _ _ => ?_
       dsimp only at hok
       cases pr
       · simp at hok
@@ -828,7 +830,7 @@ theorem exec_call_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat �
             .none, hm⟩
     case shfl sh =>
       intro _
-      refine .bind_eq _ fun _ _ => .ite (fun _ => ?_) (fun _ => .error _)
+      refine .bind_eq _ fun _ _ => ?_
       dsimp only at hok
       rw [Bool.and_eq_true] at hok
       refine .ok ⟨rfl, rfl, ?_⟩
@@ -851,7 +853,7 @@ theorem exec_call_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat �
           exact h.1.1
     case rsqrtApprox =>
       intro _
-      refine .bind_eq _ fun _ _ => .ite (fun _ => ?_) (fun _ => .error _)
+      refine .bind_eq _ fun _ _ => ?_
       dsimp only at hok
       cases pr
       · simp at hok

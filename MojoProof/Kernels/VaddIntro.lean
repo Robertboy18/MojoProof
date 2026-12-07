@@ -65,9 +65,9 @@ every access through a generic pointer (address space 0); the inputs loaded with
 `!invariant.load` and the output not; the one-dimensional launch shape and `Launch.valid` (the
 kernel has no launch limit, so its launch check passes on every block). By evaluation. -/
 theorem vaddIntroF_eq :
-    vaddIntroF.bufs = [⟨0, .mul (.const 1000) (.const 4), 4, true, false, 0, true⟩,
-      ⟨1, .mul (.const 1000) (.const 4), 4, true, false, 0, true⟩,
-      ⟨2, .mul (.const 1000) (.const 4), 4, false, true, 0, false⟩] ∧
+    vaddIntroF.bufs = [⟨0, .mul (.const 1000) (.const 4), 4, true, false, 0, true, none⟩,
+      ⟨1, .mul (.const 1000) (.const 4), 4, true, false, 0, true, none⟩,
+      ⟨2, .mul (.const 1000) (.const 4), 4, false, true, 0, false, none⟩] ∧
     vaddIntroF.scalars = [] ∧ vaddIntroF.launch = fun L => Kernel.oneD L && L.valid := by
   refine ⟨by decide +kernel, by decide +kernel, funext fun L => ?_⟩
   have hk : Kernels.vaddIntro.fn_0.checkLaunch Kernels.vaddIntro.prog.module L.block 3 =
@@ -86,10 +86,10 @@ address choice and oracle the launch starts, and its grid does not fault, race, 
 schedule. `mojo_foot`: `Kernel.safe_of_foot_ok` at `vaddIntroF_of` (the command's footprint
 equation `vaddIntro_safe.foot_eq` is its alias, and `vaddIntro_safe.foot` of `vaddIntroF`), the
 entry check (`Kernels.vaddIntro.covers`), and `Kernel.progOk` by evaluation: the tree check, no
-`alloca`s, no buffer both read and written (the inputs are read, the output written), no last
-block exiting by a `phi`, the kernel's check and its module's globals (none); `hfn` by `rfl`,
-and no premise `hsh`: each block of the shared memory is placeable at every launch (`sharedFits`
-by `rfl`: with no globals the one block, the dynamic one, has size 0, `dynSize`). It says nothing
+`alloca`s, no last block exiting by a `phi`, the kernel's check and its module's globals (none);
+`hfn` by `rfl`, and no premise `hsh`: each block of the shared memory is placeable at every
+launch (`sharedFits` by `rfl`: with no globals the one block, the dynamic one, has size 0,
+`dynSize`). It says nothing
 of the output's bytes. One program: the IR 4343bce2 of max/examples/gpu-intro/vector_addition.mojo
 (SHA-256 `6fd12f52…`), every launch of `vaddIntroF.launch`, every memory the other threads may
 leave (`Kernel.Foot.Keeps`), with no premise proved for this kernel by hand. -/

@@ -1409,7 +1409,8 @@ theorem bitcast_skel (l : Layout) (s t : Ty) {x₁ x₂ : Val} (hx : x₁.Skel x
 /-- For every layout, cast and two types, any oracle numbers, and memories related for some set of
 payload blocks, `castV` on related values gives related results: one fault, or values related by
 `Val.Skel` (the cast rows of `Op.total_skel`: `trunc`, `zext`, `sext`, `fpext`, `fptrunc`,
-`sitofp`, `uitofp` and `bitcast`; also `ptrtoint` and `addrspacecast`, by `Mem.addr_shape`). -/
+`sitofp`, `uitofp` and `bitcast`; also `ptrtoint` and `addrspacecast`, by `Mem.addr_shape` and
+`Mem.castSpace_shape`). -/
 theorem castV_skel {pay : Nat → Prop} {m₁ m₂ : Mem} (hm : m₁.SkelEq pay m₂) (l : Layout)
     (op : CastOp) (s t : Ty) {x₁ x₂ : Val} (hx : x₁.Skel x₂) (ch₁ ch₂ : Nat → Nat) :
     Except.Rel Val.Skel (castV l m₁ op s x₁ t ch₁) (castV l m₂ op s x₂ t ch₂) := by
@@ -1426,7 +1427,8 @@ theorem castV_skel {pay : Nat → Prop} {m₁ m₂ : Mem} (hm : m₁.SkelEq pay 
   all_goals try exact .error _
   all_goals try exact .ok rfl
   all_goals obtain rfl := Val.ptr.inj ha
-  all_goals simp only [Mem.addr_shape (hm.sameShape fun _ => True) trivial]
+  all_goals try simp only [Mem.addr_shape (hm.sameShape fun _ => True) trivial,
+    Mem.castSpace_shape (hm.sameShape fun _ => True) trivial]
   all_goals exact Except.Rel.refl Val.Skel.refl _
 
 /-- For every `max` flag (`maxnum` or `minnum`) and type, two contexts and two scopes, and flags

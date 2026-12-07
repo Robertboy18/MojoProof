@@ -390,10 +390,10 @@ theorem sound40 : ∀ ra ∈ ([[], [.flag "noundef"]] : List (List Attr)),
   rcases hra with rfl | rfl
   all_goals
     obtain ⟨_, w0⟩ := shflWarp (B := 40) (k := 0) (N := 32) hC (by decide +kernel)
-      (by decide +kernel) (by decide +kernel) (fun j hj => by interval_cases j <;> kernel_rfl)
-      (fun j hj => by interval_cases j <;> kernel_rfl)
+      (by decide +kernel) (by decide +kernel) (fun j hj => by interval_cases j <;> kernel_rfl_late)
+      (fun j hj => by interval_cases j <;> kernel_rfl_late)
     obtain ⟨_, w32⟩ := skipWarp (B := 40) (k := 32) (N := 8) hC (by decide +kernel)
-      (by decide +kernel) (by decide +kernel) (fun j hj => by interval_cases j <;> kernel_rfl)
+      (by decide +kernel) (by decide +kernel) (fun j hj => by interval_cases j <;> kernel_rfl_late)
     have hc := CanonRun.cons w0 (.cons w32 (.nil _))
     rw [hw] at hc
     exact CanonRun.start_sound (start_eq (by decide +kernel)) (fun _ _ _ _ _ hc => by cases hc)

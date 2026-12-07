@@ -339,8 +339,39 @@ def gep (l : Layout) (m : Mem) (fl : GepFlags) (src : Ty) (a : Nat) (idx : List 
   | .undef => throw (.unsupported "use of undef")
   | _ => throw (.unsupported "vector or non-pointer GEP base")
 
+/-- `addrspacecast` to a pointer of address space `d` of pointer `p` (to a block other than 0) in
+memory `m`: the pointer when `d` is the generic space 0 or `p`'s block is of space `d`; `poison`
+when the block is of another non-generic space or `p` names no block; unsupported when the block
+is of the generic space and `d` is not. LangRef ("'addrspacecast .. to' Instruction", Semantics):
+"Which address space casts are supported depends on the target. Unsupported address space casts
+return poison", and "if the address space conversion produces a dereferenceable result then both
+result and operand refer to the same memory location"; PTX ISA 9.5, section 9.7.10.23 (`cvta`,
+Description): "When converting a generic address into a const, Kernel Function Parameters
+(.param), global, local, or shared address, the resulting address is undefined in cases where the
+generic address does not fall within the address window of the specified state space". A block's
+generic address is in the window of its own space and of no other, so a cast to another space is
+the undefined address, `poison`; a pointer to no block is in no window the semantics has, so
+`poison` too, and an access through the result is undefined behavior as one through `p` is
+(`Mem.check`: "access to no block"). The semantics does not place the generic space's blocks (an
+`alloca` of space 0, a kernel parameter's `byval` copy) in any space's window, so it does not decide
+whether such a block's generic address is in space `d`'s: unsupported, this library's restriction;
+nor does it model an address outside every window, which no pointer of a block has. The source
+space is not read: a pointer's value is its block and offset in every space. -/
+def Mem.castSpace (m : Mem) (d : Nat) (p : Ptr) : Except Fault Val :=
+  if d = 0 then pure (.ptr p)
+  else match m.block p with
+    | some b =>
+      if b.space = d then pure (.ptr p)
+      else if b.space = 0 then throw (.unsupported s!"addrspacecast to space {d} of a pointer to \
+        a block of the generic space, which the semantics places in no space's window")
+      else pure .poison
+    | none => pure .poison
+
 /-- A cast `op` of `x` from type `s` to type `t`; lane `i` of a float cast gets oracle number
-`ch i`. -/
+`ch i`. An `addrspacecast` to a pointer (or vector of pointers) of space `d` takes each pointer
+lane by `Mem.castSpace` (the pointer, `poison`, or unsupported, by its block's space); a lane
+pointer of block 0 (null-based) is unsupported, `poison` gives `poison`, and a cast to another
+type is ill-typed. -/
 def castV (l : Layout) (m : Mem) (op : CastOp) (s : Ty) (x : Val) (t : Ty) (ch : Nat → Nat) :
     Except Fault Val :=
   match op, s.elt, t.elt with
@@ -355,14 +386,52 @@ def castV (l : Layout) (m : Mem) (op : CastOp) (s : Ty) (x : Val) (t : Ty) (ch :
       | .poison => pure .poison
       | .undef => throw (.unsupported "use of undef")
       | _ => throw (.unsupported "ptrtoint of a non-pointer")) x
-  | .addrspacecast, _, _ => lanes (fun _ v => match v with
+  | .addrspacecast, _, .ptr d => lanes (fun _ v => match v with
       | .ptr p =>
         if p.block = 0 then throw (.unsupported "addrspacecast of a null-based pointer")
-        else pure v
+        else m.castSpace d p
       | .poison => pure .poison
       | .undef => throw (.unsupported "use of undef")
       | _ => throw (.unsupported "addrspacecast of a non-pointer")) x
   | _, _, _ => throw (.unsupported "cast (fptoui, fptosi, inttoptr, or ill-typed)")
+
+/-- `Mem.castSpace` keeps pointer `p` when the destination is the generic space or `p`'s block is
+of the destination's space. -/
+theorem Mem.castSpace_eq {m : Mem} {d : Nat} {p : Ptr}
+    (h : d = 0 ∨ (m.block p).map Block.space = some d) : m.castSpace d p = .ok (.ptr p) := by
+  unfold Mem.castSpace
+  by_cases hd : d = 0
+  · rw [if_pos hd]; rfl
+  · rw [if_neg hd]
+    have h' := h.resolve_left hd
+    cases hb : m.block p with
+    | none => rw [hb] at h'; cases h'
+    | some b =>
+      rw [hb] at h'
+      have hs : b.space = d := Option.some.inj h'
+      exact if_pos hs
+
+/-- **`addrspacecast` keeps a pointer in its block's space and to the generic space**: for every
+layout, memory `m`, source type, choices and pointer `p` to a block other than 0, the cast to
+`ptr addrspace(d)` gives `p` when `d` is 0 or `p`'s block in `m` is of space `d`
+(`Mem.castSpace_eq`). -/
+theorem castV_cast_ptr {l : Layout} {m : Mem} {s : Ty} {d : Nat} {p : Ptr} {ch : Nat → Nat}
+    (h0 : p.block ≠ 0) (h : d = 0 ∨ (m.block p).map Block.space = some d) :
+    castV l m .addrspacecast s (.ptr p) (.ptr d) ch = .ok (.ptr p) := by
+  show (if p.block = 0 then (throw (.unsupported "addrspacecast of a null-based pointer") :
+    Except Fault Val) else m.castSpace d p) = _
+  rw [if_neg h0]
+  exact Mem.castSpace_eq h
+
+/-- **`addrspacecast` of a null-based pointer is unsupported**: for every layout, memory, source
+type, space `d`, choices and pointer `p` to block 0, the cast to `ptr addrspace(d)` faults. -/
+theorem castV_cast_null {l : Layout} {m : Mem} {s : Ty} {d : Nat} {p : Ptr} {ch : Nat → Nat}
+    (h0 : p.block = 0) : castV l m .addrspacecast s (.ptr p) (.ptr d) ch =
+      .error (.unsupported "addrspacecast of a null-based pointer") := by
+  show (if p.block = 0 then (throw (.unsupported "addrspacecast of a null-based pointer") :
+    Except Fault Val) else m.castSpace d p) = _
+  rw [if_pos h0]
+  rfl
 
 /-- **`bitcast` of a word to a vector gives its slices, low first**: for every layout `l`, memory
 `m`, oracle numbers `ch`, lane count `n`, lane width `w` and `n * w`-bit word `x`, the `bitcast`

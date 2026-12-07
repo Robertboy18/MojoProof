@@ -4,7 +4,7 @@ import MojoProofTest.FootFcrs
 /-!
 # The read-only index bound on three kernels of the sweep
 
-`Kernel.idxUb` (MojoProof/Kernels/FootIdx.lean) at the index of each `getelementptr` an access
+`Kernel.idxUb` (MojoProof/Kernels/Foot.lean) at the index of each `getelementptr` an access
 goes through, along each path of a kernel, with the guards `Kernel.pathAccs` reads its accesses
 under (`Kernel.taken`, at the path's fuel `p.length + 1`, depth 64), on the sweep's IR files of
 commit 483e1348 (`pathIdx`, `textIdx`; the paths are `textPaths`', MojoProofTest/FootGuard.lean).
@@ -52,6 +52,10 @@ argument lists (`%2` from 1 to 4, `%3` from 2 to 4, `%4` from 3 to 5); its write
 index under the first check taken as false, are at most `%5 * %6 - 1`. Refused, the read's bound
 `none`: the first product by `sext %5` (not the divisor `%6` the `select`s test), and the first
 `sub` from `%30` (not the `udiv`'s dividend).
+
+`nswText`: a read at `zext (add nsw i8 127, 1)`, under the global index's check. The `add` wraps
+signed, so the index is `poison`, not a word; its bound is the exact 128, which bounds no value
+(`Kernel.IdxBnd.Holds` says nothing of an operand that is not a word).
 -/
 
 namespace MojoProofTest.FootIdx
@@ -192,5 +196,13 @@ def filterIndex (s₂ s₃ s₄ s₅ s₆ i : Nat) : Option Nat :=
 -- The first product by `sext %5`, or the first `sub` from `%30`: the read refused.
 #guard readRefused (filterText.replace "%47 = mul i64 %45, %35" "%47 = mul i64 %45, %34")
 #guard readRefused (filterText.replace "%48 = sub i64 %31, %47" "%48 = sub i64 %30, %47")
+
+/-- A read at `zext (add nsw i8 127, 1)` (`poison`: the `add` wraps signed), the global index
+checked against `sext %4`. -/
+def nswText : String :=
+  withBody (bases ++ gidx ++ sge ++
+    copyAt "  %a8 = add nsw i8 127, 1\n  %a = zext i8 %a8 to i64\n" "%a")
+
+#guard readOf nswText == some ⟨.const 128, 64, true, []⟩
 
 end MojoProofTest.FootIdx

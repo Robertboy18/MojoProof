@@ -105,18 +105,19 @@ theorem Coll.intrinsic_none (cl : Coll) (c : Ctx) (s : Scope) (fm : FastMath) (v
 /-- The collective call statement `st` makes from state `σ`, with its argument terms: `st`'s
 metadata passes `checkMd`, and it calls, with no fast-math flags and no call-site attributes, a
 declaration (no blocks) of `P` that `P.intrinsics` names a collective (`Coll.of`), whose
-parameters, as many as the arguments, have no attributes and whose attributes `Func.check`
-accepts; and every argument has an entry (`SState.tvOp`). `none` otherwise. -/
+parameters, as many as the arguments, have no attributes, whose check before a call of the
+statement's result type passes (`Func.callPreBad`) and whose attributes `Func.check` accepts; and
+every argument has an entry (`SState.tvOp`). `none` otherwise. -/
 def SState.waitAt (P : Program) (σ : SState) (st : Stmt) : Option (Coll × List SVal) :=
   if st.checkMd.isOk then
     match st.inst with
-    | .call fm _ (.fn g) args =>
+    | .call fm ty (.fn g) args =>
       match P.module.funcs.find? (·.name == g), P.intrinsics.lookup g with
       | some fn, some i => match Coll.of i with
         | some cl =>
           if (fm == {}) && fn.blocks.isEmpty && fn.params.length == args.length &&
               fn.params.all (·.attrs.isEmpty) && args.all (·.2.isEmpty) &&
-              (fn.check P.module (some i)).isOk then
+              (fn.callPreBad fm ty args).isNone && (fn.check P.module (some i)).isOk then
             match args.mapM fun a => σ.tvOp a.1 with
             | some xs => some (cl, xs)
             | none => none
@@ -217,9 +218,9 @@ theorem mapM_withAttrs_nil {l : Layout} {m : Mem} {s : Scope} {ps : List Param}
 /-- `exec` of a call that waits: for every context, scope, step count and frame, a statement
 whose metadata `checkMd` accepts that calls, with no fast-math flags and no call-site
 attributes, a declaration that `c.prog.intrinsics` names `i`, has no blocks, has as many
-parameters as arguments and none with attributes, and whose attributes `Func.check` accepts, on
-arguments with values `vs` at which `intrinsic` gives no result, is the `.wait` of `i` on `vs`
-and the declaration. -/
+parameters as arguments and none with attributes, whose check before a call (`Func.callPreBad`)
+passes and whose attributes `Func.check` accepts, on arguments with values `vs` at which
+`intrinsic` gives no result, is the `.wait` of `i` on `vs` and the declaration. -/
 theorem exec_call_wait {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
     {fm ty g args fn i vs}
     (hmd : st.checkMd = .ok ()) (hi : st.inst = .call fm ty (.fn g) args)
@@ -227,7 +228,7 @@ theorem exec_call_wait {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
     (hg : c.prog.intrinsics.lookup g = some i) (hfm : (fm == {}) = true)
     (hd : fn.blocks.isEmpty = true) (hl : fn.params.length = args.length)
     (hpa : fn.params.all (·.attrs.isEmpty) = true) (has : args.all (·.2.isEmpty) = true)
-    (hc : fn.check c.prog.module (some i) = .ok ())
+    (hp : fn.callPreBad fm ty args = none) (hc : fn.check c.prog.module (some i) = .ok ())
     (hv : args.mapM (fun a => evalTV s a.1) = .ok vs) (hw : intrinsic c s fm i vs = .ok none) :
     exec c s k f st = .ok (.wait i vs fn) := by
   have hna : args.all (·.2.all (· == .flag "noundef")) = true :=
@@ -236,17 +237,8 @@ theorem exec_call_wait {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
       simp only [List.isEmpty_iff] at h
       simp [h]
   have hwa := mapM_withAttrs_nil (l := c.prog.layout) (m := s.mem) hpa has hl hv
-  simp only [exec, hmd, hi, hfn, hg, hfm, hd, hc, hv, hw, hna, hwa, Bool.true_or, Bool.not_true,
-    bind, Except.bind, pure, Except.pure, Bool.false_eq_true, ↓reduceIte]
-  -- no parameter is `immarg`
-  split
-  · rfl
-  · rename_i h
-    refine absurd (List.all_eq_true.2 fun x hx => ?_) h
-    obtain ⟨p, ⟨t, a⟩, as⟩ := x
-    have hp := List.all_eq_true.1 hpa p (List.of_mem_zip hx).1
-    simp only [List.isEmpty_iff] at hp
-    simp [hp]
+  simp only [exec, hmd, hi, hfn, hg, hfm, hd, hp, hc, hv, hw, hna, hwa, Bool.true_or,
+    Bool.not_true, bind, Except.bind, pure, Except.pure, Bool.false_eq_true, ↓reduceIte]
 
 /-- A step of a frame at a statement whose `exec` waits is that `.wait`. -/
 theorem step_call_wait {c : Ctx} {fi : Frame} {rest : List Frame} {k : Nat} {m : Mem}
@@ -320,13 +312,14 @@ theorem Seg.sound {P : Program} {fn : Func} {lbl p0 p1 : Nat} {alloca : Bool} {S
                       · rename_i xs' hxs
                         cases hw
                         simp only [Bool.and_eq_true] at hcond
-                        obtain ⟨⟨⟨⟨⟨hfm, hd⟩, hlp⟩, hpa⟩, has⟩, hc⟩ := hcond
+                        obtain ⟨⟨⟨⟨⟨⟨hfm, hd⟩, hlp⟩, hpa⟩, has⟩, hpb⟩, hc⟩ := hcond
                         obtain ⟨ws, hws⟩ := SVal.mapM_ok (V := Valuation.entry c k m f)
                           (vs := vals (Valuation.entry c k m f) σ.nodes) fun x hx =>
                           hds (.ok x) (List.mem_append.2 (Or.inl (List.mem_map.2 ⟨x, hx, rfl⟩)))
                         have he := exec_call_wait (s := c.scope me fe (k + (p1 - f.pc)))
                           (k := k + (p1 - f.pc)) (f := fe) (isOk_unit hmd) hi
-                          hfd hg hfm hd (beq_iff_eq.1 hlp) hpa has (isOk_unit hc)
+                          hfd hg hfm hd (beq_iff_eq.1 hlp) hpa has (Option.isNone_iff_eq_none.1 hpb)
+                          (isOk_unit hc)
                           (SState.args_eval hR rfl hxs hws)
                           (by rw [← Coll.of_intr hcl]; exact Coll.intrinsic_none ..)
                         have hb' : fe.fn.blocks.find? (·.label == fe.label) = some b := by
@@ -595,7 +588,7 @@ theorem Seg.life {P : Program} {fn : Func} {lbl p0 p1 : Nat} {alloca : Bool} {σ
               · rename_i fm ty g args hi
                 split at hw
                 · rename_i start' hdecl
-                  obtain ⟨fd, hfd, hg, hfm, hd, hlp, hpa, has, hc⟩ := lifeDecl_some hdecl
+                  obtain ⟨fd, hfd, hg, hfm, hd, hlp, hpa, has, hpb, hc⟩ := lifeDecl_some hdecl
                   split at hw
                   · split at hw
                     · rename_i x'' hxs
@@ -604,7 +597,7 @@ theorem Seg.life {P : Program} {fn : Func} {lbl p0 p1 : Nat} {alloca : Bool} {σ
                       subst start' x''
                       have he := exec_lifetime (s := c.scope me fe (k + (p1 - f.pc)))
                         (k := k + (p1 - f.pc)) (f := fe) (isOk_unit hmd) hi hfd hg hfm hd
-                        (beq_iff_eq.1 hlp) hpa has (isOk_unit hc)
+                        (beq_iff_eq.1 hlp) hpa has hpb (isOk_unit hc)
                         (SState.args_eval hR rfl hxs (by
                           simp only [List.mapM_cons, List.mapM_nil, hxw, bind, Except.bind,
                             pure, Except.pure])) hm

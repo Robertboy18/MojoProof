@@ -537,8 +537,8 @@ and the segments take them, item 6) and the schedule through the reductions' col
        `fresh` numbers, not `next`.
 
      So the route takes lane `j`'s start frame and context as the facts that `Grid.start_thread`
-     and `Grid.start_arg` (MojoProof/Sym/Kernel.lean:164, :190) and `Grid.start_ctx`
-     (MojoProof/Sem/Grid.lean:1099) give at every thread, as premises on a free frame in place of
+     and `Grid.start_arg` (MojoProof/Sym/Kernel.lean:165, :191) and `Grid.start_ctx`
+     (MojoProof/Sem/Grid.lean:1104) give at every thread, as premises on a free frame in place of
      the term `f0 x j`, as MojoProofTest/OblGevmThread.lean's `thread` does for `gevm_kernel`. On a
      free frame and memory no lane is evaluated: the memory is a variable with the facts the
      `alloca`s and the loads read as premises, and each node's value comes from its value lemma
@@ -659,7 +659,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
    `example` at :728 derives that form, the statement of the deleted `grid_end`);
    `grid_sound` (GemvSound.lean:765), with `m.BytesIn m.Known` too:
    `Grid.Sound L c g (rowsObs L M p0) (RowsDot L g c M K p0 A v)`; `rowsObs` reads the `M` rows
-   at `p0` with the `who` that `Grid.start_ctx` (MojoProof/Sem/Grid.lean:1099) gives thread
+   at `p0` with the `who` that `Grid.start_ctx` (MojoProof/Sem/Grid.lean:1104) gives thread
    `32 i`, `⟨32 i, 32 i / volume L.block⟩`, so it names no start's contexts; `RowsDot` is
    `grid_rows`' relation (each row a word that is its row's `warpDot true` up to NaNs). Its
    instance, with the start from `starts` and every premise proved: one block of 32 threads,
@@ -707,10 +707,10 @@ and the segments take them, item 6) and the schedule through the reductions' col
    `Grid.start_of_check`, MojoProof/Sym/SigKernel.lean:106, whose `startCheck` `kernel_rfl`
    evaluates: gemv's check, no globals, every parameter `noundef` with a defined argument),
    `grid_det_end`'s run, its done grid (`CanonRun.start_done`, MojoProof/Sym/CanonBar.lean:796)
-   not bad by `Grid.not_bad` (SigKernel.lean:245, `Grid.Done.bad_iff`,
+   not bad by `Grid.not_bad` (SigKernel.lean:249, `Grid.Done.bad_iff`,
    MojoProof/Sem/Determinism.lean:164) with `grid_det_end`'s race and promise facts, then
    Theorem 0 (`MojoProof.Core.Sound.of_one_run`, MojoProof/Core/Sound.lean:194) at `sig` as
-   `kernel_sound_sig` (SigKernel.lean:170, through `sound_sig`, :142) applies it. The rows'
+   `kernel_sound_sig` (SigKernel.lean:174, through `sound_sig`, :146) applies it. The rows'
    relation is free of the oracle: each row's value is its `warpDot` at its lanes' loop oracle
    numbers up to NaNs (`GemvDet.rowsEq_words`, MojoProofTest/GemvSound.lean:391,
    `MojoProof.Tile.WarpWords` at `matVecPairs`), and `GemvDet.rowsEq_holds` (:405) grades every
@@ -723,22 +723,22 @@ and the segments take them, item 6) and the schedule through the reductions' col
    TorchLean's contraction `.matVec` of every real matrix and vector that the input words
    approximate, read through `MojoProof.Import.torchLean` at that grade (`torchRows_of_rule`, :55,
    by the importer's `eq`).
-   (c) gevm_kernel's grid run, by `Kernel.run_of_prefixes` (MojoProof/Sym/KernelWarps.lean:467;
+   (c) gevm_kernel's grid run, by `Kernel.run_of_prefixes` (MojoProof/Sym/KernelWarps.lean:497;
    docs/proofs/canon.md, "Instances on gevm_kernel") with one barrier per block (`J = 1`): in
    each block of threads `β` its 32 warps each to the barrier at statement 6 of `%59`, IR line 79,
    then the barrier, then its warps each through the five shuffles of `%59`, lines 84-100, to
    `ret`. Proved, on every valid launch `L` with `ntid.x = 1024`, `N < 2 ^ 31`, `K % 32 = 0`,
    `K < 2 ^ 31` and `K N < 2 ^ 29`, for every thread with the entry's premises (`GevmWarp0.Lane`,
-   MojoProofTest/GevmWarp0.lean:74: `gevm`'s program, `L`'s registers, the shared array at offset
+   MojoProofTest/GevmWarp0.lean:75: `gevm`'s program, `L`'s registers, the shared array at offset
    0 of its block's `sb β`, the block's columns below `N`, the entry frame with the pointers and
-   the words of `N` and `K`) and every memory with the buffers (`GevmWarp0.Bufs`, :56: `p0`, `bA`
+   the words of `N` and `K`) and every memory with the buffers (`GevmWarp0.Bufs`, :57: `p0`, `bA`
    and `bB` as in `whole`, holding `A : [K]` and `B : [K, N]`, and `sb β` a writable 4096-byte
    block of shared memory owned by `β`):
-   - each warp of each block to the barrier (`GevmWarp0.warp_to`, :329, by `WarpSegsTo.of_inv` at `J
-     = 0`, each lane by `GevmWarp0.lane_step`, :249, from `GevmWarp0.lane`, :187, and
-     `GevmBar.bar`), as phase 0's premise of `Kernel.Prefixes` (`GevmWarp0.phase0`, :370, by
+   - each warp of each block to the barrier (`GevmWarp0.warp_to`, :330, by `WarpSegsTo.of_inv` at `J
+     = 0`, each lane by `GevmWarp0.lane_step`, :250, from `GevmWarp0.lane`, :188, and
+     `GevmBar.bar`), as phase 0's premise of `Kernel.Prefixes` (`GevmWarp0.phase0`, :371, by
      `WarpSegsTo.mono`); the block's barrier (`GevmWarp1.Inv1.bar`,
-     MojoProofTest/GevmWarp1.lean:728, by `GevmWarp0.shared`, MojoProofTest/GevmWarp0.lean:416), the
+     MojoProofTest/GevmWarp1.lean:728, by `GevmWarp0.shared`, MojoProofTest/GevmWarp0.lean:417), the
      shared array then holding at cell `x` the loop sum of thread `1024 β + tpose 32 x`
      (`SegEvents.gevm_buffer`);
    - each thread from the barrier to its end (`GevmWarp1.resume`, MojoProofTest/GevmWarp1.lean:102),
@@ -746,14 +746,14 @@ and the segments take them, item 6) and the schedule through the reductions' col
      deliveries by `Program.shfl_deliver_bfly`), lane 0's word NaN-equal to column `32 β + w`'s
      `warpDot` (`Warp.acc_nanEq`, :536, by `warpDot_tpose`), as the last phase's premise of
      `Kernel.Prefixes` (`GevmWarp1.phase1`, :681, by `Inv1.step`, :627, and `WarpSegs.mono`,
-     MojoProof/Sym/KernelWarps.lean:128);
+     MojoProof/Sym/KernelWarps.lean:130);
    - each block's end (`GevmWarp1.Inv1.cols`, MojoProofTest/GevmWarp1.lean:760), its 32 columns then
      loading as their `warpDot`s up to NaNs, the other blocks and columns kept;
    - the trace: the loop adds only reads of `bA` and `bB` (`OblGevmRun.loop`,
      MojoProofTest/OblGevmRun.lean:176, an `Ext` conjunct, from each round's two invariant loads),
      so a thread to the barrier adds those reads and its store to its cell (`GevmBar.bar`,
      MojoProofTest/GevmBar.lean:101; `GevmWarp0.lane`), a block's phase 0 events of
-     `GevmWarp0.Ev0` (MojoProofTest/GevmWarp0.lean:108: reads of the inputs, each thread's 4-byte
+     `GevmWarp0.Ev0` (MojoProofTest/GevmWarp0.lean:109: reads of the inputs, each thread's 4-byte
      store at its cell `32 laneid + tid.x / 32` of the block's array) and, after its barrier, events
      of `GevmWarp1.Ev1` (MojoProofTest/GevmWarp1.lean:163: non-invariant reads of the array, lane
      0's 4-byte store at its output cell; `Warp.mout_ext`, :300); `Inv1.cols` concludes both
@@ -785,9 +785,9 @@ and the segments take them, item 6) and the schedule through the reductions' col
      to a done grid whose memory has `ColsDot`, with shared arrays `sb β` of the blocks of threads
      (`g₀.mem.ctaOf (sb β) = some β`) such that every access of its trace with its phase is one of
      `Acc` (`Inv`'s `PhaseInv` at the grid's end, from the start's empty trace): `Lane` by
-     `Grid.start_ctx` (MojoProof/Sem/Grid.lean:1099, the contexts' program, registers and `who`),
-     `Grid.start_thread` (MojoProof/Sym/Kernel.lean:164, the entry frames) and `Grid.start_scalar`
-     (:286, the registers, each parameter `noundef`), as gemv's `start_lanes` does; the buffers on
+     `Grid.start_ctx` (MojoProof/Sem/Grid.lean:1104, the contexts' program, registers and `who`),
+     `Grid.start_thread` (MojoProof/Sym/Kernel.lean:165, the entry frames) and `Grid.start_scalar`
+     (:287, the registers, each parameter `noundef`), as gemv's `start_lanes` does; the buffers on
      `g₀.mem` by `Grid.start_blocks` (Grid.lean:940); the shared arrays by `Grid.start_shared`
      (MojoProof/Sym/StartShared.lean:128, for every program and launch: each context of block `β`
      has an internal shared global's table entry at offset 0 of a block `q β`, `g₀.mem` has at `q β`
@@ -806,8 +806,8 @@ and the segments take them, item 6) and the schedule through the reductions' col
    lane 0's cell by `GevmTrace.out_cell`, :228); the promise is kept because the invariant loads
    read `bA` or `bB`, which no access writes. The owners at the done grid are those at the start:
    `p0`, `bA` and `bB` are the caller's, no block of threads' (`Grid.start_reach_buffer`,
-   SigKernel.lean:318), `sb β` is `β`'s (`Grid.start_reach_ctaOf`, :303), and `bA`, `bB` are not
-   `p0` (`Mem.Buffer.ne`, :329). `GevmTrace.gevm_sound` (GevmTrace.lean:167) takes the
+   SigKernel.lean:322), `sb β` is `β`'s (`Grid.start_reach_ctaOf`, :307), and `bA`, `bB` are not
+   `p0` (`Mem.Buffer.ne`, :333). `GevmTrace.gevm_sound` (GevmTrace.lean:167) takes the
    trace as two rounds of the whole grid (`rounds (volume L.grid) [E₀, E₁]`) and is not used:
    the run's trace extends block by block, and `PhaseInv` counts each access's phase from its
    own block's barriers (`phases`, MojoProof/Sem/SigDef.lean:196) without rounds.
@@ -847,11 +847,11 @@ and the segments take them, item 6) and the schedule through the reductions' col
    instance of
    `kernel_sound_sig` (MojoProof/Sym/SigKernel.lean:174): the start by `GevmSound.starts`
    (MojoProofTest/GevmSound.lean:143,
-   `Grid.start_of_check`, SigKernel.lean:103: gevm's one global an internal shared array with an
+   `Grid.start_of_check`, SigKernel.lean:106: gevm's one global an internal shared array with an
    `undef` initializer, every parameter `noundef`, IR line 9, by `kernel_rfl`; the twin after it,
    a poison argument, fails the check), (c)'s run and done grid by `GevmWarp1.grid`, not bad by
    (c)'s `grid_bad`, the observation `colsObs` at the done grid by `rfl` and the relation by
-   `cols_holds`, then Theorem 0 (`sound_sig`, SigKernel.lean:142). `GevmSound.gevm_torchLean`
+   `cols_holds`, then Theorem 0 (`sound_sig`, SigKernel.lean:146). `GevmSound.gevm_torchLean`
    (MojoProofTest/GevmSound.lean:220) is the same
    for `TorchCols` (`torchCols_of_rule`, for every grade of the importer's `.matVec`). Tests with
    every premise proved and no run evaluated: `sound1024` (:274) and `torch1024` (:292, at
@@ -878,10 +878,10 @@ and the segments take them, item 6) and the schedule through the reductions' col
    inside `grid` changed. The hand composition of the phases (`CanonWait.of_merge`,
    `BlockBar.of_waits`, `CanonRun.of_inv`, `BlockRun`, `PhaseRun.of_inv` and
    `PhaseRun.start_done`) is replaced in `grid` by `Kernel.run_of_prefixes`
-   (MojoProof/Sym/KernelWarps.lean:467), which does that composition once, for every program.
+   (MojoProof/Sym/KernelWarps.lean:497), which does that composition once, for every program.
    The runs it composed stay theorems, which `grid` does not use: `GevmWarp0.warp`
-   (MojoProofTest/GevmWarp0.lean:284, by `WarpWait.of_inv` and `lane_step`) and
-   `GevmWarp0.block` (:450, by `CanonWait.of_merge`, `BlockBar.of_waits` and `shared`) by their
+   (MojoProofTest/GevmWarp0.lean:285, by `WarpWait.of_inv` and `lane_step`) and
+   `GevmWarp0.block` (:451, by `CanonWait.of_merge`, `BlockBar.of_waits` and `shared`) by their
    own proofs, since `WarpSegsTo.wait` gives a warp's `WarpWait` but each lane's status there
    only through its resumed thread, and `AtBar` is a predicate of the status;
    `GevmWarp1.Warp.warp` (MojoProofTest/GevmWarp1.lean:476) by `Warp.segs` and `WarpSegs.run`;
@@ -892,7 +892,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
    `Kernel.Prefixes gevm.prog gevm.fn_0 L c g₀ J T P`, it gives a done grid `z`, reached by
    `Grid.Step`, with `P (volume L.grid) 0 0 z.mem`; `MojoProof.Core.Path.exists_iff` turns the
    reachability into `grid`'s path. `Kernel.sound_of_prefixes`
-   (MojoProof/Sym/KernelWarps.lean:587) is not used, because it
+   (MojoProof/Sym/KernelWarps.lean:617) is not used, because it
    concludes `Kernel.Sound` and the theorem is `MojoProof.Core.Kernel.Sound sig`; its `EndChecks` stay
    replaced by `grid_bad` and `cols_holds`. The instance, at the start's `g₀` and `c` and the
    shared arrays `sb` of `Grid.start_shared`:
@@ -917,11 +917,11 @@ and the segments take them, item 6) and the schedule through the reductions' col
       position, thread predicate, memory predicate and invariant; the lanes' memories are
       `nextWait`'s, so no choice is needed; its concrete instance is `KernelTwoWarp.seg_to`) at
       gevm's lane step `GevmWarp0.lane_step`, then `WarpSegsTo.mono`
-      (MojoProof/Sym/KernelWarps.lean:392).
+      (MojoProof/Sym/KernelWarps.lean:420).
    2. **The warp after the barrier.** `GevmWarp1.phase1`: `WarpSegs` to `P b 1 (w + 1)`. It is
       `GevmWarp1.Warp.segs` (the lanes' waits `shuffles`, the memories `Warp.mem`, offsets
       `2 ^ (4 - i)`, clamp 31, the deliveries by `Program.shfl_deliver_bfly`), then the library
-      lemma `WarpSegs.mono` (MojoProof/Sym/KernelWarps.lean:128, for every program, function,
+      lemma `WarpSegs.mono` (MojoProof/Sym/KernelWarps.lean:130, for every program, function,
       launch, contexts, warp, threads, memory and pair of memory predicates) at the invariant step
       `Inv1.step`.
    3. **The barrier.** `GevmWarp1.Inv1.bar`: `P b 0 32 m₁ → P b 1 0 (m₁.log (.barrier b))`. It

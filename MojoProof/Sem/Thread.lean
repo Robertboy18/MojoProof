@@ -213,29 +213,36 @@ def Mem.setLive (m : Mem) (b : Nat) (live : Bool) : Mem :=
 
 /-- A value `v` of type `t` under the attributes `attrs` of its parameter (with those at the
 call) or return value, in memory `m` (LangRef, "Parameter Attributes"): an integer outside a
-`range` is poison (element by element in a vector), and so is a pointer whose address in its space
+`range` is poison (element by element in a vector), `poison` and `undef` included under the empty
+range `0, 0`, which holds no value (LangRef, `range`: "The empty range is represented using 0,0",
+and "If the value is not in the specified range, it is converted to poison"; `undef` under another
+range stays `undef`), and so is a pointer whose address in its space
 is zero with `nonnull` or not a multiple of `n` with `align n` (element by element in a vector
 of pointers); a value that is not `defined` with `noundef` is undefined behavior. Unsupported
 (the LLVM verifier refuses them), whatever the value, `poison` and `undef` included: a `range`
 whose type is not `t`, an integer, nor the element type of `t`, a vector of integers (such as a
 `range` on a `float` parameter: LangRef, "range", "an integer or vector of integers ... the same
-type"), an empty `range` other than `0, 0`, and `nonnull` or `align` on a type that is neither a
-pointer nor a vector of pointers; and a `range` on a word of another width than its type, or on a
-value that is neither a word, `poison` nor `undef`. -/
+type"), a `range` whose bounds `Attr.rangeOk` refuses at its width (the importer's test: a bound
+that is no constant of its type, or bounds that are one word of its width other than `0, 0`, such
+as `range(i8 -128, 128)`), and `nonnull` or `align` on a type that is neither a pointer nor a
+vector of pointers; and a `range` on a word of another width than its type, or on a value that is
+neither a word, `poison` nor `undef`. -/
 def withAttrs (l : Layout) (m : Mem) (t : Ty) (attrs : List Attr) (v : Val) :
     Except Fault Val := do
   let lane (t : Ty) (v : Val) : Except Fault Val := attrs.foldlM (init := v) fun v a =>
     match a, t, v with
     | .range (.int w) lo hi, .int w₀, .bits w' b =>
       if w ≠ w' ∨ w₀ ≠ w then throw (.unsupported "range attribute of another width than its value")
-      else if lo = hi ∧ lo ≠ 0 then throw (.unsupported "empty range other than 0, 0")
+      else if !Attr.rangeOk w lo hi then throw (.unsupported "range attribute whose bounds \
+        are not two constants of its type that differ as words of its width or are both 0")
       else pure (if (b.toNat - lo) % (2 ^ w : Int) < (hi - lo) % (2 ^ w : Int) then v else .poison)
     | .range (.int w) lo hi, .int w₀, .poison | .range (.int w) lo hi, .int w₀, .undef
     | .range (.int w) lo hi, .vec _ (.int w₀), .poison
     | .range (.int w) lo hi, .vec _ (.int w₀), .undef =>
       if w₀ ≠ w then throw (.unsupported "range attribute of another width than its value")
-      else if lo = hi ∧ lo ≠ 0 then throw (.unsupported "empty range other than 0, 0")
-      else pure v
+      else if !Attr.rangeOk w lo hi then throw (.unsupported "range attribute whose bounds \
+        are not two constants of its type that differ as words of its width or are both 0")
+      else pure (if (hi - lo) % (2 ^ w : Int) = 0 then .poison else v)
     | .range .., _, _ => throw (.unsupported "range attribute on a non-integer")
     | .flag "nonnull", .ptr s, .ptr p => do pure (if (← m.addr l s p) = 0 then .poison else v)
     | .int "align" n, .ptr s, .ptr p => do pure (if (← m.addr l s p) % n = 0 then v else .poison)
@@ -578,6 +585,28 @@ def _root_.MojoProof.LLVM.Func.gatedCall (fn : Func) (bad : Callee → Option (S
     | .call _ _ c _ => bad c
     | _ => none)
 
+/-- Why a direct call among the statements of function `fn`, reachable or not, does not match the
+first function of module `md` of its callee's name (the one the interpreter's call runs): its
+written result and argument types are not that function's signature (`Func.callTypeBad`), it
+passes no constant at a position where that function takes one (`Func.immAt`, of the positions
+`Func.immPos`), or its arguments' attributes are ones that function refuses (`Func.callBad`: the
+ABI attributes compared both ways, the signature rules at a call site), the first such call's
+reason; or `md` has no function of the callee's name (the importer's rule: every called function
+is defined in the module or a declaration of it, `Module.check`). The importer refuses each such
+call by the same definitions (`callTypeBad`, `immAt`, `callBad`, in `Module.check`); the start of
+a function runs this check (`Func.check`) before the function's first statement, so every direct
+call the function writes, reachable or not, names a function of `md` and is of its signature,
+with one argument per parameter and a constant at each immediate position. -/
+def _root_.MojoProof.LLVM.Func.callsBad (md : Module) (fn : Func) : Option String :=
+  fn.blocks.toList.findSome? (·.stmts.toList.findSome? fun st => match st.inst with
+    | .call _ ret (.fn g) args => match md.funcs.find? (·.name == g) with
+      | none => some s!"a call of @{Printer.name g}, which the module neither defines nor declares"
+      | some d => (d.callTypeBad ret args).orElse fun _ => ((d.immAt args).map fun j =>
+          s!"a call of @{Printer.name g} whose argument {j} (from 0) is not a constant, where \
+            @{Printer.name g} takes one there (Func.immPos)").orElse fun _ =>
+          (d.callBad ret args).map (s!"a call that {·}")
+    | _ => none)
+
 /-- The `"target-cpu"` string attribute of function `fn` of module `md`, if it has one. -/
 def _root_.MojoProof.LLVM.Func.cpu (md : Module) (fn : Func) : Option String :=
   (fn.attrs md).findSome? fun | .str "target-cpu" v => some v | _ => none
@@ -770,61 +799,101 @@ def _root_.MojoProof.LLVM.Module.defines (md : Module) (name : String) : Bool :=
   md.funcs.toList.any fun g => g.name == name && !g.blocks.isEmpty
 
 /-- The attributes of function `fn` of module `md` are ones the semantics gives a meaning to;
-`i` is the intrinsic a declaration denotes. Parameter and return attributes `noundef`,
-`nonnull`, `range` and `align` (`withAttrs`) on every function. A defined function may have the
-function attributes `norecurse` (checked at calls), `convergent`, `noinline`, `nounwind` and
-the string attributes of `strAttrs`, and `byval` parameters, with `readonly`, `noundef` and
-`nonnull` only (`launchArgs` puts a `byval` copy at a nonzero address, so `nonnull` and
-`noundef` hold of it). An intrinsic declaration may make the promises its member keeps
-(`Intrinsic.effects`; LangRef, "Function Attributes", "Parameter Attributes"): `nounwind`,
-`nocallback`, `nofree` and the strings of `strAttrs` always (no intrinsic here raises, calls
-back into the module or frees memory); `cold` always (a hint: "This attribute indicates that this
-function is rarely called"); `noreturn` only if every call of it stops the run (`Effects.aborts`:
-`trap`; "This produces undefined behavior at runtime if the function ever does dynamically
-return"); `nosync`, `willreturn` and `nocreateundeforpoison` (checked at calls) only if it
-completes alone; `speculatable` only if it has no effect but its result; `memory(...)` only if it
-allows the member's accesses (all memory, read and written, for one that orders other memory);
-the parameter attributes `captures(none)` (no intrinsic here keeps a pointer), `readonly` unless
-it writes through its argument, and `immarg` (a constant argument, checked at calls). A
-collective the grid layer matches at one instruction (the barrier, `shfl.sync`) must be
-`convergent`.
-Every other attribute (`willreturn` or `noreturn` on a defined function, `writeonly`,
-`dereferenceable(n)`, ...) is a promise the semantics does not check: unsupported. A defined
-function's lifetime markers must take operands LangRef admits (`Func.lifetimeOk`): another
-operand is ill-formed IR, unsupported. A defined function's `getelementptr`s, constant expressions
-included, must index every struct by an `i32` constant below its field count, or a vector of
-`i32` with one such constant in every lane, and index nothing after reaching a type that is no
-array, vector or struct (`Func.gepsOk`, LangRef, "getelementptr", Arguments): another is
-unsupported, so no struct field number is ever truncated or read from a register, and no index
-goes into a scalar or pointer (the vector form is unsupported in a run with a pointer base,
-`Eval.gepSteps`). A function's `select`s and `llvm.vector.extract` calls, reachable or not, must
-be of the written forms LangRef admits
-(`Func.staticBad`: a `select`'s condition `i1` or `<n x i1>` with arms of one first-class type, of
+`i` is the intrinsic a declaration denotes. First, every attribute is one the importer accepts at
+its place and type, by the importer's definitions: each function attribute one `Attr.fnBad`
+accepts (allowed on a function by the placement table `Attr.places`, and a `memory(...)` of
+LangRef's locations and access kinds, `Attr.payloadBad`), and each parameter and return attribute
+one `Attr.valueBad` accepts at the parameter's type or the result's (`void` included, a type that
+is neither an integer nor a pointer): allowed there by the table (no `sret` or `byval` on a
+result, ...), a payload `Attr.payloadBad` accepts (an `align n` with `n` a power of two at most
+`2 ^ 32`, a `captures(...)` of LangRef's components), a `range` whose type is the value's and
+whose bounds `Attr.rangeOk` accepts, and no attribute of pointers on a value that is no pointer or
+vector of pointers (`Attr.ptrBad`: such as `nonnull` on a `void` result or `dereferenceable` on an
+`i32` parameter; `byref` and `sret` only on `ptr`), and no `zeroext` or `signext` on a value that
+is no integer and no `noundef` on a `void` result (`Attr.tyBad`); every function has a signature
+`Attr.sigBad` accepts, its parameters with its result type and result attributes (a result that is
+`void` or has a size, no `label` or `metadata` one, and parameters that have a size; no vector
+of no elements in either, `Ty.noLanes`; `immarg` on a
+declaration's parameter only, with no other attribute but `range`, no `sret` parameter unless its
+result is `void`, at most one `sret`, on the first or second parameter, at most one of `byval`,
+`byref`, `sret` and `inreg` and the other pairs LLVM's verifier refuses on one parameter or on the
+result, at most one `returned`, at a type that is a valid `bitcast` operand with the result's); a
+defined function with the `ptx_kernel` calling convention returns `void` (`Func.entryBad`: a
+kernel is a PTX `.entry`, with no return parameter, PTX ISA 9.5 section 11.3.1), and every direct
+call of a defined function, reachable or not, names a function of `md` and matches the first of
+that name (`Func.callsBad`: its written types that function's signature, `Func.callTypeBad`, a
+constant at each position that function takes one, `Func.immAt`, and its arguments that function's
+ABI attributes and the signature rules at a call site, `Func.callBad`); no statement of a function
+is a `load`, `store` or `alloca` of a type with no size or a cast `castWhy` refuses
+(`Func.stmtTyBad`), no operand naming a parameter is written at another type than the
+parameter's (`Func.paramUseBad`), and no statement is one `Func.staticBad` refuses (its
+operands' type class, its flags, ...); no parameter is marked `byval` unless it is a `ptr` marked
+once, at a type that has a size (`Param.byvalBad`: LangRef, "Parameter Attributes", byval,
+"This attribute is only valid on LLVM pointer arguments", "The type’s allocation size must be
+known at compile time", and this library's generic space); and a declaration has the default
+calling convention (`Func.convBad`: every call is of the default, and LangRef's call must match
+its callee's). These checks read no argument: the start runs them before it reads one. The
+pairs of function attributes LangRef forbids together (`Attr.pairBad`, the importer's check)
+each hold one attribute this check refuses below (`alwaysinline`, `optnone`, `minsize` or
+`optsize`), and a declaration's `sret` parameter is refused below too (an intrinsic's parameter
+attributes). Then
+parameter and return attributes `noundef`, `nonnull`, `range` and `align` (`withAttrs`) on every
+function. A defined function may have the function attributes `norecurse` (checked at calls),
+`convergent`, `noinline`, `nounwind` and the string attributes of `strAttrs`, and `byval`
+parameters, with `readonly`, `noundef` and `nonnull` only (`launchArgs` puts a `byval` copy at a
+nonzero address, so `nonnull` and `noundef` hold of it). A declaration checked as member `i` (the
+member the program's `intrinsics` gives its name, at a call) is unsupported unless it declares `i`
+(`Func.declares`: `i`'s LLVM name and signature are its own, as `Intrinsic.ofDecl` requires, so a
+`Program` built otherwise cannot run `ctlz` on `i32` into a register of type `i64`). An intrinsic
+declaration may make the promises its member keeps (`Intrinsic.effects`; LangRef, "Function
+Attributes", "Parameter Attributes"): `nounwind`, `nocallback`, `nofree` and the strings of
+`strAttrs` always (no intrinsic here raises, calls back into the module or frees memory); `cold`
+always (a hint: "This attribute indicates that this function is rarely called"); `noreturn` only
+if every call of it stops the run (`Effects.aborts`:
+`trap`; "This produces undefined behavior at runtime if the function ever does dynamically return");
+`nosync`, `willreturn` and `nocreateundeforpoison` (checked at calls) only if it completes alone;
+`speculatable` only if it has no effect but its result; `memory(...)` only if it allows the member's
+accesses (all memory, read and written, for one that orders other memory); the parameter attributes
+`captures(none)` (no intrinsic here keeps a pointer), `readonly` unless it writes through its
+argument, and `immarg` (a constant argument, checked at calls). A collective the grid layer matches
+at one instruction (the barrier, `shfl.sync`) must be `convergent`. Every other attribute
+(`willreturn` or `noreturn` on a defined function, `writeonly`, `dereferenceable(n)`, ...) is a
+promise the semantics does not check: unsupported. A defined function's lifetime markers must take
+operands LangRef admits (`Func.lifetimeOk`): another operand is ill-formed IR, unsupported. A
+defined function's `getelementptr`s, constant expressions included, must index every struct by an
+`i32` constant below its field count, or a vector of `i32` with one such constant in every lane, and
+index nothing after reaching a type that is no array, vector or struct (`Func.gepsOk`, LangRef,
+"getelementptr", Arguments): another is unsupported, so no struct field number is ever truncated or
+read from a register, and no index goes into a scalar or pointer (the vector form is unsupported in
+a run with a pointer base, `Eval.gepSteps`). A function's statements and terminators, reachable or
+not, must be of the written forms LangRef admits (`Func.staticBad`: each operand of the class its
+opcode requires, `Inst.classBad`, and at a position LangRef fixes, `Inst.operandBad`, such as a
+`load`'s address a pointer and an `alloca`'s count an integer; a `switch` on an integer,
+`Term.classBad`; a `select`'s condition `i1` or `<n x i1>` with arms of one first-class type, of
 `n` lanes for `<n x i1>`, and no fast-math flag but `contract` on a floating-point result; an
 extract's index an `i64` constant multiple of the result's length with the result inside the
 source), and its `ret`s of the form LangRef admits at its result type (`Term.retBad`: no `ret
 void` in a non-void function, no `ret` with a value in a void one): another is unsupported, with
-the reason `selectBad`, `extractBad` or `Term.retBad` gives, which names each refused flag. A
-defined function of a module whose functions
-give different `"target-cpu"` values is unsupported (`Module.cpuMixed`, this library's
-restriction: PTX allows several `.target` directives, PTX ISA 9.5 section 11.1.2). A defined
-function `fn` is unsupported when a function of `md` holds `"target-cpu"` or `"target-features"`
-twice (`Func.dupKey`), or has a `"target-cpu"` that names no target of PTX's `.target` list (PTX
-ISA 9.5 section 11.1.2), no processor of the pinned NVPTX backend (`nvptxCpus`) or a target below
-`sm_30` (`smTarget`, this library's restrictions), or when it or any function of `md`
-calls an intrinsic or an inline-assembly form whose row (`Intrinsic.minTarget`,
-`AsmCall.minTarget`: from the Target ISA Notes and PTX ISA Notes of its PTX instruction, with this
-library's sm_70 for the barrier and the shuffles and its PTX ISA versions for the barrier and
-`rsqrt.approx.ftz.f32`) the module's target (`Module.cpu`: the one value the defined functions
-which state one give) and its PTX ISA version bound (`Module.ptxBound`) do not meet, an unknown
-target or bound included, or when a `+ptx` feature names no feature of the pinned backend
-(`nvptxPtx`), a negative `-ptx` or
-`-sm_` feature is written, two `+ptxNN` features differ or a `+sm_` feature names another target
-(`Func.targetBad`): such PTX does not assemble, its target or version is not known, or its meaning
-is not the one the semantics gives. A defined function
-whose name no function `md` defines has (`Module.defines`) is unsupported: a launch runs a kernel
-of its module (CUDA Driver API, `cuModuleGetFunction`), and the importer's checks are of the
-module's functions; a function with the name of one of `md`'s and another body passes. -/
+the reason `Func.staticBad` gives, which names each refused flag. A defined function of a module
+whose functions give different `"target-cpu"` values is unsupported (`Module.cpuMixed`, this
+library's restriction: PTX allows several `.target` directives, PTX ISA 9.5 section 11.1.2). A
+defined function `fn` is unsupported when a function of `md` holds `"target-cpu"` or
+`"target-features"` twice (`Func.dupKey`), or has a `"target-cpu"` that names no target of PTX's
+`.target` list (PTX ISA 9.5
+section 11.1.2), no processor of the pinned NVPTX backend (`nvptxCpus`) or a target below `sm_30`
+(`smTarget`, this library's restrictions), or when it or any function of `md` calls an intrinsic or
+an inline-assembly form whose row (`Intrinsic.minTarget`, `AsmCall.minTarget`: from the Target ISA
+Notes and PTX ISA Notes of its PTX instruction, with this library's sm_70 for the barrier and the
+shuffles and its PTX ISA versions for the barrier and `rsqrt.approx.ftz.f32`) the module's target
+(`Module.cpu`: the one value the defined functions which state one give) and its PTX ISA version
+bound (`Module.ptxBound`) do not meet, an unknown target or bound included, or when a `+ptx` feature
+names no feature of the pinned backend (`nvptxPtx`), a negative `-ptx` or `-sm_` feature is written,
+two `+ptxNN` features differ or a `+sm_` feature names another target (`Func.targetBad`): such PTX
+does not assemble, its target or version is not known, or its meaning is not the one the semantics
+gives. A defined function whose name no function `md` defines has (`Module.defines`) is unsupported:
+a launch runs a kernel of its module (CUDA Driver API, `cuModuleGetFunction`), and the importer's
+checks are of the module's functions; a function with the name of one of `md`'s and another body
+passes. -/
 def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intrinsic := none) :
     Except Fault Unit := do
   let decl := fn.blocks.isEmpty
@@ -832,6 +901,10 @@ def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intri
   let broken (a : Attr) : Fault := .unsupported s!"function attribute {a.name} on @{fn.name}, \
     a promise its semantics does not keep"
   if decl && e.isNone then throw (.unsupported s!"declaration @{fn.name} of no intrinsic")
+  if let some i := i then
+    unless fn.declares i do
+      throw (.unsupported s!"declaration @{fn.name} read as an intrinsic whose LLVM name or \
+        signature is not its own (Func.declares)")
   unless fn.lifetimeOk do
     throw (.unsupported
       s!"lifetime marker in @{fn.name} not on a ptr that an alloca defines or poison")
@@ -841,6 +914,10 @@ def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intri
       into a type that is no array, vector or struct")
   if let some r := fn.staticBad then
     throw (.unsupported s!"{r} in @{fn.name}")
+  if let some r := fn.stmtTyBad then
+    throw (.unsupported s!"{r} in @{fn.name}")
+  if let some r := fn.paramUseBad then
+    throw (.unsupported s!"{r} in @{fn.name}")
   if !decl then
     unless md.defines fn.name do
       throw (.unsupported s!"@{fn.name}, which the module does not define")
@@ -849,7 +926,17 @@ def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intri
         target per module)")
     if let some r := fn.targetBad md then
       throw (.unsupported r)
+    if let some r := fn.entryBad then
+      throw (.unsupported r)
+    if let some r := fn.callsBad md then
+      throw (.unsupported s!"{r} in @{fn.name}")
+  if let some r := Attr.sigBad decl "parameter" fn.ret fn.retAttrs
+      (fn.params.map fun p => (p.ty, p.attrs)) then
+    throw (.unsupported s!"@{fn.name} has {r}")
+  if decl then
+    if let some r := fn.convBad then throw (.unsupported s!"declaration @{fn.name} {r}")
   for a in fn.attrs md do
+    if let some r := a.fnBad then throw (.unsupported r)
     match e, a with
     | _, .flag "convergent" | _, .flag "nounwind" => pure ()
     | _, .str k _ => unless strAttrs.contains k do throw (.unsupported s!"function attribute {k}")
@@ -872,10 +959,15 @@ def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intri
   let value (a : Attr) : Bool := a matches .flag "noundef" | .flag "nonnull" | .range ..
     | .int "align" _
   for a in fn.retAttrs do
+    if let some r := Attr.valueBad .ret fn.ret a then throw (.unsupported r)
     unless value a do throw (.unsupported s!"return attribute {a.name}")
   for p in fn.params do
+    if let some (k, r) := p.byvalBad then
+      throw (.unsupported (if k == "unsupported" then s!"a parameter of @{fn.name} {r}"
+        else s!"{k}: a parameter of @{fn.name} {r}"))
     let byval := p.attrs.any (· matches .ty "byval" _)
     for a in p.attrs do
+      if let some r := Attr.valueBad .param p.ty a then throw (.unsupported r)
       unless (if byval then a matches .ty "byval" _ | .flag "readonly" | .flag "noundef"
             | .flag "nonnull"
           else value a || decl && (a matches .args "captures" [["none"]] | .flag "immarg" ||
@@ -1167,11 +1259,22 @@ choices `c.addr (Nat.pair k 0)` (in the alloca space, nonzero when that is space
 function with blocks runs its body and a call of a declaration its intrinsic; the importer refuses
 a function with blocks named in the namespace `llvm.` (`Module.check`; LangRef, "Intrinsic
 Functions": "you cannot define the body of intrinsic functions"), so a call to an intrinsic's name
-never runs a body the module wrote. A call's argument at a parameter with `immarg` must be a
-constant (`Value.immargOk`), else unsupported: the check stays, for programs not made by the
-importer; for an imported program it never fails, since the importer refuses, in every block, a
-non-constant argument at a position that the recognizer makes immediate (`Intrinsic.imm`) or the
-declaration marks `immarg`, and an `immarg` written on a call site (`Module.check`). A `phi` here,
+never runs a body the module wrote. Once it finds its callee, before it evaluates an argument and
+before it reads its callee's kind, a call that `Func.callPreBad` refuses is unsupported, by its
+message: fast-math flags on a result that is no
+floating-point type (`FastMath.resultBad`; LangRef, "'call' Instruction": "Fast-math flags are
+only valid for calls that return supported floating-point types"), written types that are not the
+callee's signature (`Func.callTypeBad`; LangRef, same section: "If the callee refers to an
+intrinsic function, the signature of the call must match the signature of the callee", for other
+callees this library's restriction), or an argument that is no constant (`Value.immargOk`) at a
+position where the callee takes one (`Func.immAt`: the recognizer's `Intrinsic.imm` positions
+whatever the declaration says, and its `immarg` parameters), or arguments whose attributes the
+callee refuses (`Func.callBad`, the importer's definition: a callee of another calling convention,
+a call-site attribute set no signature admits, ABI attributes that differ between the call and
+the callee), for a declaration as for a defined function. The checks stay, for programs not made
+by the importer and frames whose function no start checked; for an imported program they never
+fail, since the importer refuses each such call in every block (`Module.check`), and the start of
+the calling function too (`Func.staticBad`, `Func.callsBad`, in `Func.check`). A `phi` here,
 after the block's first other statement, is unsupported; the importer refuses it in every block
 (`Func.cfgBad`). -/
 def exec (c : Ctx) (s : Scope) (k : Nat) (f : Frame) (st : Stmt) : Except Fault Eff := do
@@ -1241,26 +1344,28 @@ def exec (c : Ctx) (s : Scope) (k : Nat) (f : Frame) (st : Stmt) : Except Fault 
   | .extractelement (.mk t v) i => next (← extractE t (← ev t v) (← evalTV s i))
   | .insertelement (.mk t v) e i => next (← insertE t (← ev t v) (← evalTV s e) (← evalTV s i))
   | .shufflevector (.mk t a) b mk => next (← shuffleV t (← ev t a) (← evalTV s b) (← evalTV s mk))
-  | .call fm _ (.fn g) args => do
-    let vs ← args.mapM fun (tv, _) => evalTV s tv
+  | .call fm ret (.fn g) args => do
     let some fn := c.prog.module.funcs.find? (·.name == g)
       | throw (.unsupported s!"call to unknown function @{g}")
+    match fn.callPreBad fm ret args with
+    | some r => throw (.unsupported r)
+    | none => pure ()
+    let vs ← args.mapM fun (tv, _) => evalTV s tv
     let floatOp := c.prog.intrinsics.lookup g matches some (.fminmax ..) | some .rsqrtApprox
     unless fm == {} || floatOp && fm == { nnan := fm.nnan, ninf := fm.ninf } do
       throw (.unsupported "fast-math flags on a call other than nnan/ninf on a float intrinsic")
     unless args.all (·.2.all (· == .flag "noundef")) do
-      throw (.unsupported "call-site attribute other than noundef")
+      throw (.unsupported (((fn.callBad ret args).map (s!"a call that {·}")).getD
+        "call-site attribute other than noundef"))
     let vs ← ((fn.params.zip vs).zip args).mapM fun ((p, v), (_, as)) =>
       withAttrs l m p.ty (p.attrs ++ as) v
     if !fn.blocks.isEmpty then
-      if fn.params.any (·.attrs.any (· matches .ty "byval" _)) then
-        throw (.unsupported "byval argument of a call")
+      if fn.params.any (·.attrs.any (· matches .ty "byval" _)) || (fn.callBad ret args).isSome then
+        throw (.unsupported (((fn.callBad ret args).map (s!"a call that {·}")).getD
+          "byval argument of a call"))
       return .call fn vs
     let some i := c.prog.intrinsics.lookup g | throw (.unsupported s!"no intrinsic @{g}")
     fn.check c.prog.module i
-    unless (fn.params.zip args).all fun (p, (⟨t, a⟩, _)) =>
-        !p.attrs.contains (.flag "immarg") || a.immargOk t do
-      throw (.unsupported "immarg argument that is not a constant")
     match ← intrinsic c s fm i vs with
     | none => return .wait i vs fn
     | some (v, m') => do

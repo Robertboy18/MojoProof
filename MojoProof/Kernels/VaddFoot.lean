@@ -4,8 +4,8 @@ import MojoProof.Kernels.FootGuard
 /-!
 # vector_addition safe at every launch of its footprint's launch test
 
-`Kernel.safe_of_foot_ro` (MojoProof/Kernels/FootGuard.lean, for every footprint with no `alloca`,
-no buffer both read and written and no path whose last block exits by a `phi`) at
+`Kernel.safe_of_foot_ro` (MojoProof/Kernels/FootGuard.lean, for every footprint with no `alloca`
+and no path whose last block exits by a `phi`) at
 vector_addition (`Kernels.vadd`, MojoProof/Kernels/Vadd.lean). Blocks are named here by the
 importer's labels 4, 21, 22 and 31, which are the text's `%4`, `%21`, `%30` and `%31` (Vadd.lean's
 names), so the two paths are `[4, 21, 31]` and `[4, 22, 31]`:
@@ -22,7 +22,7 @@ names), so the two paths are `[4, 21, 31]` and `[4, 22, 31]`:
   (MojoProof/Kernels/FootStep.lean) at the guards `Kernel.Foot.guard_of_foot` gives.
 * `vadd_safe_tree`: `Kernel.Safe` for the observation of the blocks at every launch of
   `vaddF.launch`, every arguments and memory of `vaddF.Pre` and every admission:
-  `Kernel.safe_of_foot_ro`, its three premises on the paths and the buffers by evaluation.
+  `Kernel.safe_of_foot_ro`, its three premises on the paths by evaluation.
 
 One program, every launch; the safety proof needs no kernel-specific block lemma (the module
 still exports `vadd_path2_phi` and `vadd_path1`, which the tests read, but `vadd_safe_tree` uses
@@ -52,15 +52,24 @@ thread, its index into each buffer, is its number (`Kernel.cellOf_none`). -/
 theorem vadd_cell (L : Launch) : Kernel.cellOf Kernels.vadd.fn_0 L = id :=
   Kernel.cellOf_none L (by decide +kernel)
 
+/-- **vector_addition's one element a thread is the thread's number**: at every launch `L`, the
+indices whose one element of thread `t` is its cell (`Kernel.Foot.effAt_reach`'s) are those whose
+one element is `t` (`vadd_cell`). -/
+theorem vadd_cells (L : Launch) :
+    (fun (_ : Kernel.FootBuf) (t j : Nat) => j = Kernel.cellOf Kernels.vadd.fn_0 L t) =
+      fun _ t j => j = t := by
+  rw [vadd_cell L]
+  rfl
+
 /-- **The computed footprint's value**: `a` (parameter 0) and `b` (parameter 1) read and `out`
 (parameter 2) written, each of extent the count (parameter 3) times 4 bytes, at alignment 4; the
 count a 32-bit word below `2 ^ 31`; every access through a generic pointer (address space 0); the
 inputs loaded with `!invariant.load` and the output not; the one-dimensional launch shape and
 `Launch.valid` (the kernel has no launch limit, so its launch check passes on every block). By
 evaluation. -/
-theorem vaddF_eq : vaddF.bufs = [⟨0, .mul (.word 3) (.const 4), 4, true, false, 0, true⟩,
-      ⟨1, .mul (.word 3) (.const 4), 4, true, false, 0, true⟩,
-      ⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false⟩] ∧
+theorem vaddF_eq : vaddF.bufs = [⟨0, .mul (.word 3) (.const 4), 4, true, false, 0, true, none⟩,
+      ⟨1, .mul (.word 3) (.const 4), 4, true, false, 0, true, none⟩,
+      ⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false, none⟩] ∧
     vaddF.scalars = [⟨3, 32, 2 ^ 31⟩] ∧ vaddF.launch = fun L => Kernel.oneD L && L.valid := by
   refine ⟨by decide +kernel, by decide +kernel, funext fun L => ?_⟩
   have hk : Kernels.vadd.fn_0.checkLaunch Kernels.vadd.prog.module L.block 4 = .ok () := rfl
@@ -126,21 +135,24 @@ theorem vadd_copy_round : ∀ i ∈ [0, 1, 2], ∃ q, Kernels.vadd.fn_0.params[2
 arguments and memory of `vaddF.Pre` and start `(g, c)`, vector_addition's paths step at `vaddF`
 with the thread's number as each buffer's index and width 4: `Kernel.Foot.step_of_foot` at
 `vaddF_of`, the entry check (`Kernels.vadd.covers`) and no `alloca`s (by evaluation), at the
-guards of its two paths, `Kernel.Foot.guard_of_foot` (no buffer both read and written and no
-path whose last block exits by a `phi`, by evaluation; width 4 is `Kernel.FootBuf.width` on
+guards of its two paths, `Kernel.Foot.guard_of_foot` (no path whose last block exits by a
+`phi`, by evaluation; width 4 is `Kernel.FootBuf.width` on
 `vaddF`'s three buffers, by evaluation), whose index, the thread's cell, is the thread's number
 (`vadd_cell`). One program, every launch. -/
 theorem vadd_foot_step {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     {ω : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx} (hL : vaddF.launch L = true)
     (hP : vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout args m)
     (h : Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L args m ch ω = .ok (g, c)) :
-    Kernel.Foot.Step vaddF Kernels.vadd.fn_0 args (fun _ => id) (fun _ => 4) false
+    Kernel.Foot.Step vaddF Kernels.vadd.fn_0 args (fun _ t j => j = t) (fun _ => 4) false
       Kernels.vadd.paths g c := by
-  have := Kernel.Foot.step_of_foot (wd := fun _ => 4) vaddF_of Kernels.vadd.covers
-    (by decide +kernel) hL hP h
-    (fun _ hk _ _ hM hf => Kernel.Foot.guard_of_foot vaddF_of (by decide +kernel)
-      (by decide +kernel) (by decide +kernel) hL hP rfl _ _ _ _ h _ hk _ _ hM hf 0)
-    (by decide +kernel)
+  have : Kernel.Foot.Step vaddF Kernels.vadd.fn_0 args
+      (fun _ t j => j = Kernel.cellOf Kernels.vadd.fn_0 L t) (fun _ => 4) false
+      Kernels.vadd.paths g c :=
+    (Kernel.Foot.step_of_foot (wd := fun _ => 4) vaddF_of Kernels.vadd.covers
+      (by decide +kernel) hL hP h
+      (fun _ hk _ _ hM hf => Kernel.Foot.guard_of_foot vaddF_of (by decide +kernel)
+        (by decide +kernel) hL hP rfl _ _ _ _ h _ hk _ _ hM hf 0)
+      (by decide +kernel)).unpair fun e he => by simp [Kernel.footOf_xor_none vaddF_of e he]
   rwa [vadd_cell L] at this
 
 /-- **vector_addition is safe at every launch of `vaddF`'s launch test** (`Kernel.Safe`), for every
@@ -148,10 +160,9 @@ launch `L` of `vaddF.launch`, arguments and memory of `vaddF.Pre` and admission 
 observation of the blocks: at every admitted address choice and oracle the launch starts, and its
 grid does not fault, race, break an `!invariant.load` promise or deadlock, terminates, and observes
 one value of the blocks for every schedule. `Kernel.safe_of_foot_ro`
-(MojoProof/Kernels/FootGuard.lean, for every footprint with no `alloca`, no buffer both read and
-written and no path whose last block exits by a `phi`) at `vaddF_of`, the entry check
-(`Kernels.vadd.covers`), the tree check, no `alloca`s, no buffer both read and written (the
-inputs are read, the output written) and no last block exiting by a `phi` (by evaluation),
+(MojoProof/Kernels/FootGuard.lean, for every footprint with no `alloca` and no path whose last
+block exits by a `phi`) at `vaddF_of`, the entry check (`Kernels.vadd.covers`), the tree check, no
+`alloca`s and no last block exiting by a `phi` (by evaluation),
 `vaddF.Pre`, the kernel's check and its module's globals (none), `hfn` and `hsh`, each block of
 the shared memory individually placeable (by `rfl` at every launch: with no globals the one
 block, the dynamic one, has size 0, `dynSize`). Its premises are the footprint's only, not
@@ -163,7 +174,7 @@ theorem vadd_safe_tree {L : Launch} {args : List Val} {m : Mem}
     (hP : vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout args m) :
     Kernel.Safe Kernels.vadd.prog Kernels.vadd.fn_0 L args m adm (fun m => some m.blocks) :=
   Kernel.safe_of_foot_ro vaddF_of Kernels.vadd.covers (by decide +kernel) (by decide +kernel)
-    (by decide +kernel) (by decide +kernel) hL hP rfl fun g hg => by
+    (by decide +kernel) hL hP rfl fun g hg => by
       rw [show Kernels.vadd.prog.module.globals.toList = [] from rfl] at hg; cases hg
 
 end MojoProof.Kernels

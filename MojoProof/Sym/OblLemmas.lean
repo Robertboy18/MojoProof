@@ -497,11 +497,13 @@ theorem SNode.eval_load {V : Valuation} {vs : List (Except Fault Val)} {lbl pc :
   rfl
 
 /-- Whether return attribute `a` keeps every word of width `w` in `[lo, hi)`: `noundef`, or a
-`range` of width `w` containing `[lo, hi)` of size below `2 ^ w`. -/
+`range` of width `w` containing `[lo, hi)` of size below `2 ^ w` whose bounds `Attr.rangeOk`
+accepts at width `w` (`withAttrs` refuses other bounds). -/
 def keepsWord (w lo hi : Nat) (a : Attr) : Bool :=
   match a with
   | .flag s => decide (s = "noundef")
-  | .range (.int w') l h => decide (w' = w ∧ l ≤ lo ∧ (hi : Int) ≤ h ∧ h - l < 2 ^ w)
+  | .range (.int w') l h =>
+    decide (w' = w ∧ l ≤ lo ∧ (hi : Int) ≤ h ∧ h - l < 2 ^ w) && Attr.rangeOk w l h
   | _ => false
 
 /-- **Return attributes on a word in range.** For every layout and memory, width `w`, bounds
@@ -527,12 +529,14 @@ theorem withAttrs_ofNat {l : Layout} {m : Mem} {w k lo hi : Nat} {attrs : List A
     case range t lo' hi' =>
       cases t
       case int w' =>
-        obtain ⟨e, h1, h2, h3⟩ := of_decide_eq_true hA
+        simp only [keepsWord, Bool.and_eq_true] at hA
+        obtain ⟨hdec, hok⟩ := hA
+        obtain ⟨e, h1, h2, h3⟩ := of_decide_eq_true hdec
         subst w'
         have hb : (BitVec.ofNat w k).toNat = k := by
           rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hw]
         have hp : (k : Int) < 2 ^ w := by exact_mod_cast hw
-        have hne : ¬ (lo' = hi' ∧ lo' ≠ 0) := fun e => by omega
+        have hne : ¬ ((!Attr.rangeOk w lo' hi') = true) := by rw [hok]; decide
         have hlt : (((BitVec.ofNat w k).toNat : Int) - lo') % (2 ^ w : Int) <
             (hi' - lo') % (2 ^ w : Int) := by
           rw [hb, Int.emod_eq_of_lt (by omega) (by omega), Int.emod_eq_of_lt (by omega) (by omega)]

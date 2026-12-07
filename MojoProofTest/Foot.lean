@@ -6,7 +6,8 @@ import MojoProof.Sym.PathTree
 /-!
 # vector_addition's footprint, computed from its paths, and the caller's side of it at two launches
 
-Instances of `Kernel.footOf`, `Kernel.Foot` and `Kernel.Foot.Pre` (MojoProof/Kernels/Foot.lean), and
+Instances of `Kernel.footOf` (MojoProof/Kernels/Foot.lean), `Kernel.Foot` and `Kernel.Foot.Pre`
+(MojoProof/Kernels/FootPre.lean), and
 of the operands' values along a path (MojoProof/Kernels/FootEval.lean), at
 `vector_addition` (`Kernels.vadd`, MojoProof/Kernels/Vadd.lean). Its footprint `vaddF`
 (`vaddF_of`, `vaddF_eq`), the blocks `vaddS4`, `vaddD4` and `vaddB21`, `vadd_path2_phi` and
@@ -355,7 +356,7 @@ theorem vaddF_pre_bare :
     (∀ m, ¬ vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout argsBare m) ∧
     (Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L23 argsBare mem5 ch₀ ω₀).toBool = false := by
   refine ⟨fun _ h => ?_, by decide +kernel⟩
-  obtain ⟨c, hc, -⟩ := h.bufs ⟨0, .mul (.word 3) (.const 4), 4, true, false, 0, true⟩
+  obtain ⟨c, hc, -⟩ := h.bufs ⟨0, .mul (.word 3) (.const 4), 4, true, false, 0, true, none⟩
     (by rw [vaddF_eq.1]; exact .head _)
   have h0 : Kernel.argBlock Kernels.vadd.fn_0 argsBare 0 = none := by decide +kernel
   rw [h0] at hc
@@ -480,7 +481,7 @@ bytes, not the 20 of five floats. -/
 theorem vaddF_pre_len :
     ¬ vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout (vaddArgs 5) mem4 := fun h => by
   obtain ⟨c, hc, ⟨blk, hb, -, -, -, -, hs, -⟩, -⟩ :=
-    h.bufs ⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false⟩
+    h.bufs ⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false, none⟩
       (by rw [vaddF_eq.1]; exact .tail _ (.tail _ (.head _)))
   have h3 : Kernel.argBlock Kernels.vadd.fn_0 (vaddArgs 5) 2 = some 3 := by decide +kernel
   obtain rfl : c = 3 := Option.some.inj (hc.symm.trans h3)
@@ -888,7 +889,7 @@ theorem vaddF_gep23 {n : Nat} (hn : n < 5) : ∀ e ∈ vaddF.bufs, ∃ c blk,
 /-- A footprint of `vector_addition`'s first input alone, at elements of `2 ^ 33` bytes (a
 mutant of `vaddF`): its extent at the count `2 ^ 31 - 1` is `2 ^ 64 - 2 ^ 33`. -/
 def vaddFbig : Kernel.Foot :=
-  { vaddF with bufs := [⟨0, .mul (.word 3) (.const (2 ^ 33)), 4, true, false, 0, true⟩] }
+  { vaddF with bufs := [⟨0, .mul (.word 3) (.const (2 ^ 33)), 4, true, false, 0, true, none⟩] }
 
 /-- **Bytes that reach `2 ^ 63` are outside the caller's side**: at the count `2 ^ 31 - 1`,
 below the scalar's bound, `vaddFbig`'s extent is not below `2 ^ 63`, the sign bit of a generic
@@ -1014,8 +1015,9 @@ theorem vaddF_load23 {n : Nat} (hn : n < 5) : ∃ c blk v,
     Kernel.argBlock Kernels.vadd.fn_0 (vaddArgs 5) 0 = some c ∧ mem5.blocks c = some blk ∧
     Kernels.vadd.prog.layout.decode (.fp .float) (blk.read (4 * n) 4) = some v ∧
     v.defined = true := by
-  obtain ⟨c, hc, hd⟩ := vaddF_pre23.2.2.data ⟨0, .mul (.word 3) (.const 4), 4, true, false, 0, true⟩
-    (by rw [vaddF_eq.1]; exact .head _) rfl
+  obtain ⟨c, hc, hd⟩ :=
+    vaddF_pre23.2.2.data ⟨0, .mul (.word 3) (.const 4), 4, true, false, 0, true, none⟩
+      (by rw [vaddF_eq.1]; exact .head _) rfl
   change mem5.DataBytes c ((Kernel.Extent.mul (.word 3) (.const 4)).eval (vaddArgs 5)) at hd
   have hx : (Kernel.Extent.mul (.word 3) (.const 4)).eval (vaddArgs 5) = 20 := by decide +kernel
   have h4 : Kernels.vadd.prog.layout.stored (.fp .float) = 4 := by decide +kernel
@@ -1095,11 +1097,12 @@ def fnByvalCount : Func := { Kernels.vadd.fn_0 with
   params := Kernels.vadd.fn_0.params.modify 3 fun p =>
     { p with attrs := p.attrs ++ [.ty "byval" (.int 32)] } }
 
-/-- **No count with `byval`**: the kernel check accepts `fnByvalCount`, whose count parameter has
-`byval(i32)`, and `Kernel.footOf` refuses vector_addition's paths for it (the start would make a
-copy of the count and install a pointer to it in register 3, not the word the guard compares);
-for the kernel itself it accepts them (`vaddF_of`). By evaluation. -/
-theorem footOf_byval_count : (fnByvalCount.check Kernels.vadd.prog.module matches .ok _) ∧
+/-- **No count with `byval`**: the kernel check refuses `fnByvalCount`, whose count parameter has
+`byval(i32)` (`Param.byvalBad`: LangRef allows `byval` on pointers only), and `Kernel.footOf`
+refuses vector_addition's paths for it too (the start would make a copy of the count and install
+a pointer to it in register 3, not the word the guard compares); for the kernel itself it accepts
+them (`vaddF_of`). By evaluation. -/
+theorem footOf_byval_count : (fnByvalCount.check Kernels.vadd.prog.module matches .error _) ∧
     (fnByvalCount.params[3]?.map (·.byval?)) = some (some (.int 32)) ∧
     Kernel.footOf Kernels.vadd.prog fnByvalCount Kernels.vadd.paths = none := by
   decide +kernel
@@ -1202,7 +1205,7 @@ the base `⟨3, 0⟩` (register 99 of `vaddVp`) and the i64 word 4: the pointer 
 block 3. -/
 theorem vadd_gep_node : (SNode.gep 21 7 (.reg 99) (.int 64 4)).eval vaddVp [] =
     .ok (.ptr ⟨3, 16⟩) :=
-  Kernel.Foot.Pre.gep_node (e := ⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false⟩)
+  Kernel.Foot.Pre.gep_node (e := ⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false, none⟩)
     (src := .fp .float) (cnt := .word 3) (lbl := 21) (pc := 7)
     vaddF_pre23.2.2 (by rw [vaddF_eq.1]; simp) rfl (by decide +kernel) (.inl rfl)
     (by decide +kernel) (n := 4) (by decide) (by decide) rfl rfl rfl rfl rfl rfl

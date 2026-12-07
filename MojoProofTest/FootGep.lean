@@ -1,5 +1,6 @@
 import MojoProof.Kernels.CumsumFoot
 import MojoProofTest.FootGuard
+import MojoProofTest.FootHalf
 
 /-!
 # Addresses computed before the bound check (`Kernel.gepOk`)
@@ -37,6 +38,23 @@ pointer of space `a`): at space 3 (the shared space) the obligations' check refu
 (`Kernel.gepSpace`), at space 1 accepts it (`gep_buffer_ok`, which gives the value, is at the
 generic space and the buffer's); `Kernel.footOf` refuses both, space 1 at the store's access
 (`Kernel.pathAccs`), and accepts space 0, the kernel's own.
+
+And a kernel written by hand, not compiled, of tests/foot/half_copy.nvptx.ll's shape
+(MojoProofTest/FootHalf.lean): `cc` (tests/foot/cast_copy.nvptx.ll), thread `i` with `i < %2`
+copying the source's cell `i` read through `%8`, the `addrspacecast` of the source's base to the
+global space (space 1), in the entry block.
+* `Kernel.footOf` accepts it (`mojo_foot`): `Kernel.bufParam` reads `%8` as the source's parameter
+  (`Kernel.bufParam_cast`), at the load's access and at the cast's obligation in the entry block,
+  which `Kernel.gepOk` accepts as a buffer's base (the check at no buffer parameter refuses it).
+* The neighbour: the cast to the shared space (space 3), refused at the load's access
+  (`Kernel.pathAccs`).
+* The mutant: the cast of the `byval` parameter's pointer `%0`, not the base read from it, so the
+  load reads the copy's bytes: refused at the load's access and at the cast's obligation
+  (`Kernel.bufParam` reads no `byval` pointer).
+
+The module imports MojoProofTest/FootHalf.lean and sets `mojo_kernel.share` at `ccFam`, so that
+`cc`'s return block and its summary, equal to half_copy's and vector_addition's, are those
+modules' definitions, not the same values defined again.
 -/
 
 namespace MojoProofTest.FootGep
@@ -139,5 +157,52 @@ theorem gep_space :
   Kernel.pathAccs Kernels.cumsumClear.prog (fnAt 1) (p.length + 1) [] [] p).isNone
 #guard (Kernels.cumsumClear_safe.paths.mapM fun p =>
   Kernel.pathAccs Kernels.cumsumClear.prog (fnAt 0) (p.length + 1) [] [] p).isSome
+
+set_option mojo_import.root "tests/foot" in
+mojo_import "cast_copy.nvptx.ll" as cc
+
+set_option mojo_kernel.share true in
+mojo_foot ccFam := cc.prog cc.fn_0
+
+-- `Kernel.footOf` accepts `cc` (`mojo_foot`): the source read through the cast `%8`, the
+-- destination written through its base.
+#guard ccFam.foot.bufs.map (fun e => (e.param, e.extent, e.reads, e.writes)) ==
+  [(0, .mul (.word 2) (.const 4), true, false), (1, .mul (.word 2) (.const 4), false, true)]
+#guard ccFam.foot.scalars == [{ param := 2, width := 32, bound := 2 ^ 31 }]
+
+/-- The text `cc` is imported from. -/
+def ccText : String := include_str "../tests/foot/cast_copy.nvptx.ll"
+
+/-- The cast of the source's base. -/
+def ccCast : String := "%8 = addrspacecast ptr %5 to ptr addrspace(1)"
+
+#guard (ccText.splitOn ccCast).length == 2
+
+/-- Whether a text imports with paths whose accesses `Kernel.pathAccs` reads, whose obligations
+the check accepts at the scalar's parameter 2 and the buffers' parameters `bs`, and whose
+footprint `Kernel.footOf` gives with `ccFam.foot`'s buffers and scalars. -/
+def ccText? (t : String) (bs : List Nat) : Option (Bool × Bool × Bool) := do
+  let (P, fn, ps) ← textPaths t
+  some ((ps.mapM fun p => Kernel.pathAccs P fn (p.length + 1) [] [] p).isSome,
+    ps.all (fun p => Kernel.pathObls P fn (p.length + 1) [2] bs [] p),
+    (Kernel.footOf P fn ps).map (fun F : Kernel.Foot => (F.bufs, F.scalars)) ==
+      some (ccFam.foot.bufs, ccFam.foot.scalars))
+
+-- The control: the text's paths are `ccFam.paths`, accepted; the cast's obligation is accepted at
+-- the buffers' parameters and refused at none.
+#guard (textPaths ccText).map (·.2.2) == some ccFam.paths
+#guard ccText? ccText [0, 1] == some (true, true, true)
+#guard ccText? ccText [] == some (true, false, true)
+
+-- The neighbour, a cast to the shared space: refused at the load's access and at the cast's
+-- obligation (`Kernel.spaceCast`: a buffer's block, of the global space, has no pointer in the
+-- shared space, `Mem.castSpace`).
+#guard ccText? ((ccText.replace ccCast "%8 = addrspacecast ptr %5 to ptr addrspace(3)").replace
+  "ptr addrspace(1)" "ptr addrspace(3)") [0, 1] == some (false, false, false)
+
+-- The mutant, a cast of the `byval` parameter's pointer: refused at the load's access and at the
+-- cast's obligation.
+#guard ccText? (ccText.replace ccCast "%8 = addrspacecast ptr %0 to ptr addrspace(1)") [0, 1] ==
+  some (false, false, false)
 
 end MojoProofTest.FootGep
