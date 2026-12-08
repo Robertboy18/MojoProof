@@ -270,14 +270,19 @@ def footOfOld (P : Program) (fn : Func) (paths : List (List (Nat × List Cond ×
       if !(bufs.all fun e => !e.writes || Kernel.guardExt e.extent) ||
           !(bufs.all fun e => e.extent.fits P.layout e.space) then none else
       let s₀ := (accs.flatten.filterMap (·.2)).eraseDups
-      let scalars := s₀ ++ Kernel.bitScalars fn paths s₀
-      if (bufs.all fun e => !(e.inv && e.writes)) &&
+      let s₁ := s₀ ++ Kernel.bitScalars fn paths s₀
+      let scalars := s₁ ++ Kernel.prodScalars fn bufs s₁
+      if (bufs.all fun e => e.xor.all fun q => scalars.any (·.param == q)) &&
+          (bufs.all fun e => !(e.inv && e.writes)) &&
           (scalars.all fun s => fn.params[s.param]?.any (·.byval?.isNone)) &&
           (paths.all fun p => Kernel.pathConds P fn (p.length + 1) (scalars.map (·.param)) [] p) &&
           paths.all fun p => Kernel.pathObls P fn (p.length + 1) (scalars.map (·.param))
               (bufs.map (·.param)) [] p &&
             Kernel.pathStores P fn (p.length + 1) (scalars.map (·.param)) [] p then
-        some ⟨bufs, scalars, Kernel.launchOf P fn⟩
+        some ⟨bufs, scalars, fun L =>
+          (!(paths.any (fun p => Kernel.pathBase P.layout fn (p.length + 1) [] p) &&
+              bufs.any fun e => e.writes && Kernel.unitExt e.extent) ||
+            volume L.grid * volume L.block == 1) && Kernel.launchOf P fn L⟩
       else none
 
 -- The mutant is `Kernel.footOf` without the checks: the checks, then the mutant's body.

@@ -233,6 +233,24 @@ structure Kernel.Foot where
   /-- The launch shape the offsets assume. -/
   launch : Launch → Bool
 
+/-- **The parameters a product extent multiplies**: for an extent `Kernel.prodExt qs` of a
+nonempty list of parameters `qs` times a literal (`.mul (.mul (.word q) _) (.const _)`), the
+parameters of its `.word` factors from the first on, while each is one times the rest
+(`Kernel.prodParams` reads its operands so); none for every other extent (a word parameter's or a
+literal's count, `Kernel.idxCnt`). -/
+def Kernel.prodWords : Kernel.Extent → List Nat
+  | .mul (.word q) r => q :: Kernel.prodWords r
+  | _ => []
+
+/-- **A footprint's product factors**: the parameters of each buffer's extent that is a count
+times a literal, of the count (`Kernel.prodWords`), in order: none at a word parameter's or a
+literal's count, so only a count `Kernel.guardCnt` reads at a product guard names one.
+`Kernel.Foot.Pre`'s field `ints` asks a word of each. -/
+def Kernel.Foot.factors (F : Kernel.Foot) : List Nat :=
+  F.bufs.flatMap fun e => match e.extent with
+    | .mul c (.const _) => Kernel.prodWords c
+    | _ => []
+
 /-- **The one-dimensional launch shape**: the grid and the block have side 1 in `y` and `z`. -/
 def Kernel.oneD (L : Launch) : Bool :=
   L.grid .y == 1 && L.grid .z == 1 && L.block .y == 1 && L.block .z == 1
@@ -285,11 +303,13 @@ accesses' space, at addresses in that space that do not wrap (`nowrap`, `Mem.Fit
 checks of a `getelementptr inbounds` or `nusw` on its offsets, `Kernel.Foot.index_nowrap`); and
 the arguments pass the start's argument check (`typed`, `Func.checkArgs`: each a value of its
 parameter's type, or of `T` for `byval(T)`, naming no block of another address space at that
-type, which the other fields do not give: an `i8` word for an `i32` parameter meets them). It
-says nothing of the data's values. -/
+type, which the other fields do not give: an `i8` word for an `i32` parameter meets them); and
+the argument of every product factor (`Kernel.Foot.factors`) that is an integer parameter with no
+`byval` is a word of its width (`ints`: the field `typed` lets `poison` and `undef` pass at every
+type). It says nothing of the data's values. -/
 structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : List Val) (m : Mem) :
     Prop where
-  /-- Builds the caller's side of a footprint from its eleven fields. -/
+  /-- Builds the caller's side of a footprint from its twelve fields. -/
   mk ::
   /-- `m` is closed for the arguments. -/
   closed : m.Closed args
@@ -328,6 +348,14 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
   parameter's type, or of `T` for a `byval(T)` parameter, naming no block of another address
   space at that type. -/
   typed : fn.checkArgs l m args = .ok ()
+  /-- The argument of every product factor that is an integer parameter with no `byval` is a
+  word of its width. -/
+  ints : ∀ q ∈ F.factors, ∀ (p : Param) (w : Nat), fn.params[q]? = some p → p.ty = .int w →
+    p.byval? = none → ∃ v : BitVec w, args[q]? = some (.bits w v)
+
+-- `Kernel.Foot.Pre`'s field `ints` at c0d39af3 asked a word of every integer parameter with no
+-- `byval`, a product factor or not; it does not follow from the field now: at a footprint with no
+-- product factor an `undef` count meets `Pre` (MojoProofTest/FootWit.lean, `fnBare`).
 
 -- `Kernel.Foot.Pre`'s field `byval` at fea1c6ff, that each `byval(T)` argument encodes as a `T`:
 -- it follows. The constructor `mk` at fea1c6ff, from that field, does not hold of the structure

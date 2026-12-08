@@ -40,7 +40,7 @@ theorem Kernel.Foot.launch_valid {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
     (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true) :
     L.Valid ∧ (L.grid .y = 1 ∧ L.grid .z = 1) ∧ (L.block .y = 1 ∧ L.block .z = 1) := by
-  rw [Kernel.footOf_launch hF] at hL
+  replace hL := Kernel.footOf_launch hF hL
   simp only [Kernel.launchOf, Kernel.oneD, Bool.and_eq_true, beq_iff_eq] at hL
   obtain ⟨⟨⟨-, ⟨⟨gy, gz⟩, by1⟩, bz⟩, hv⟩, -⟩ := hL
   exact ⟨Launch.Valid.of_valid hv, ⟨gy, gz⟩, ⟨by1, bz⟩⟩
@@ -53,7 +53,7 @@ theorem Kernel.Foot.launch_stride {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {C : Nat}
     (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
     (hs : Kernel.fnStride fn = some C) : L.block .x ≤ C ∧ L.grid .x * C < 2 ^ 31 := by
-  rw [Kernel.footOf_launch hF] at hL
+  replace hL := Kernel.footOf_launch hF hL
   simp only [Kernel.launchOf, Kernel.idxTest, hs, Bool.and_eq_true, decide_eq_true_eq] at hL
   exact hL.1.1.1
 
@@ -84,8 +84,7 @@ theorem Kernel.Foot.cell_word {P : Program} {fn : Func}
     have hc : Kernel.cellOf fn L n = n := congrFun (Kernel.cellOf_none L hs) n
     simp only [Option.getD_none, hc]
     refine ⟨hi, by omega, by omega, fun h32 => ?_⟩
-    have hL' := hL
-    rw [Kernel.footOf_launch hF] at hL'
+    have hL' := Kernel.footOf_launch hF hL
     simp only [Kernel.launchOf, Kernel.idxTest, hs, h32, Bool.and_eq_true, Bool.not_true,
       Bool.false_or, decide_eq_true_eq] at hL'
     simp only [volume, hg.1, hg.2, hb.1, hb.2, Nat.mul_one] at hn

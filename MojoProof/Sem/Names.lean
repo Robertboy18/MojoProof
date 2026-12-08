@@ -264,11 +264,13 @@ theorem shuffleV_namesIn {t : Ty} {a b k w : Val} (h : shuffleV t a b k = .ok w)
       refine Val.allNamesIn_iff.2 (mapM_mem ‹_› fun q _ w hw => ?_)
       simp only [pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at hw
       split at hw
-      · cases hw
-        refine getD_namesIn (fun x hx => ?_) (fill_namesIn (x := .poison) trivial _) _
-        rcases List.mem_append.1 hx with hx | hx
-        · exact Val.allNamesIn_iff.1 ha x hx
-        · exact Val.allNamesIn_iff.1 hb x hx
+      · split at hw
+        · cases hw
+          refine getD_namesIn (fun x hx => ?_) (fill_namesIn (x := .poison) trivial _) _
+          rcases List.mem_append.1 hx with hx | hx
+          · exact Val.allNamesIn_iff.1 ha x hx
+          · exact Val.allNamesIn_iff.1 hb x hx
+        · cases hw
       all_goals cases hw
       all_goals exact fill_namesIn (x := .poison) trivial _
   · cases h
@@ -373,10 +375,10 @@ theorem scalarOf_namesIn {w : Nat} {bs : List MemByte} {v : Val}
     · obtain ⟨n, -, rfl⟩ := Option.map_eq_some_iff.1 h
       split <;> trivial
 
-/-- A pointer decoded from bytes (`Layout.ptrOf`) names only numbers of `S` if `S` has null's
-number 0 and the block of every pointer byte of the bytes. -/
-theorem ptrOf_namesIn (h0 : S 0) {bs : List MemByte}
-    (hbs : ∀ p j, MemByte.ptr p j ∈ bs → S p.block) {v : Val} (h : Layout.ptrOf bs = some v) :
+/-- A pointer decoded from bytes at any address space (`Layout.ptrOf`) names only numbers of `S`
+if `S` has null's number 0 and the block of every pointer byte of the bytes. -/
+theorem ptrOf_namesIn (h0 : S 0) {a : Nat} {bs : List MemByte}
+    (hbs : ∀ p j, MemByte.ptr p j ∈ bs → S p.block) {v : Val} (h : Layout.ptrOf a bs = some v) :
     v.NamesIn S := by
   unfold Layout.ptrOf at h
   split at h
@@ -388,7 +390,7 @@ theorem ptrOf_namesIn (h0 : S 0) {bs : List MemByte}
     · split at h
       · split at h
         · cases h
-          exact hbs _ 0 List.mem_cons_self
+          exact hbs _ _ List.mem_cons_self
         · cases h
       · split at h
         · cases h

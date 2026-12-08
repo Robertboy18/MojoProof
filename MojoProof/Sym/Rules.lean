@@ -81,8 +81,9 @@ attribute [mojo_rule Term.br Term.condBr "into blocks that start with phis"] SSt
 
 mojo_refuse Inst.icmp "on a non-integer type" :
   "SState.stmt takes icmp on an integer type only"
-mojo_refuse Inst.cast "fptoui, fptosi, inttoptr or an ill-typed cast" :
-  "SState.stmt takes the casts castOk admits (castOk_iff: those castV evaluates)"
+mojo_refuse Inst.cast "fptoui, fptosi, inttoptr or another cast castV does not evaluate" :
+  "SState.stmt takes the casts castOk admits (castOk_iff: those castV evaluates); the importer and \
+  the start refuse a cast at types LangRef does not allow (castWhy)"
 mojo_refuse Inst.gep "other than one index on a global" :
   "SState.stmt takes a gep on a global with one index only"
 mojo_refuse Inst.fbin "fmul contract without coversC, or a non-float element type" :

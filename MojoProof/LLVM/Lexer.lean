@@ -166,19 +166,19 @@ private def labelEnd (s : ByteArray) (i : Nat) : Option Nat :=
 /-- A special float literal at `i` (a `+` or `-`, then a word), as LangRef ("Simple Constants")
 lists them: "`+inf`, `-inf`: Positive or negative infinity. The sign is required." and
 "`+qnan`, `-qnan`: Positive or negative preferred quiet NaN, i.e., the quiet bit is set, and all
-other payload bits are 0. The sign is required." Each is lexed to the `double` bits of that value
-(`0x7FF0000000000000` and `0x7FF8000000000000`, with the sign bit for `-`), the legacy
-hexadecimal form, which `MojoProof.Sem.floatLit` reads at every float type exactly: infinity is
-infinity and the preferred quiet NaN is the preferred quiet NaN in each (`0x7F800000`,
-`0x7FC00000` at `float`). The forms with a payload, "`+nan(0x1)`: qNaN value with a particular
-payload" and "`+snan(0x1)`: sNaN value with a particular payload", whose payload depends on the
+other payload bits are 0. The sign is required." Each is lexed to its own token,
+`FloatLit.special` with its sign and kind, so the parser decides its meaning at the literal's type
+(`FloatLit.fits` admits it at every float type, where a plain `0x` literal is admitted only at
+`float` and `double`) and the printer writes the spelling back. The forms with a payload,
+"`+nan(0x1)`: qNaN value with a particular payload" and "`+snan(0x1)`: sNaN value with a
+particular payload", whose payload depends on the
 type, are refused, as is any other word after the sign. -/
 private def lexSpecial (s : ByteArray) (i : Nat) : Except String (Tok × Nat) := do
-  let sign := if s[i]! == 45 then 2 ^ 63 else 0
+  let neg := s[i]! == 45
   let j := scan s isAlpha (i + 1)
   match ← slice s (i + 1) j with
-  | "inf" => return (.float (.hex "" (sign + 0x7FF0000000000000)), j)
-  | "qnan" => return (.float (.hex "" (sign + 0x7FF8000000000000)), j)
+  | "inf" => return (.float (.special neg false), j)
+  | "qnan" => return (.float (.special neg true), j)
   | "nan" | "snan" => throw "a NaN literal with a payload (its bits depend on the type)"
   | w => throw s!"unexpected '{Char.ofNat s[i]!.toNat}{w}'"
 
@@ -212,6 +212,13 @@ private def lexNumber (s : ByteArray) (i : Nat) : Except String (Tok × Nat) := 
       then (String.singleton (Char.ofNat s[p]!.toNat), p + 1) else ("", p)
     let e := scan s isHex q
     if e == q then throw "empty hexadecimal literal"
+    -- LangRef, "Simple Constants": "float and double use 0x followed by 16 hexadecimal digits",
+    -- "bfloat uses 0xR followed by 4", "half uses 0xH followed by 4", "x86_fp80 uses 0xK
+    -- followed by 20", "ppc_fp128 uses 0xM followed by 32", "fp128 uses 0xL followed by 32"
+    let want := match pfx with | "H" | "R" => 4 | "K" => 20 | "L" | "M" => 32 | _ => 16
+    if e - q != want then
+      throw s!"hexadecimal float literal 0x{pfx} of {e - q} digits, where LangRef (\"Simple \
+        Constants\") gives it {want}"
     return (.float (.hex pfx (hexOf s q e)), e)
   let e := scan s isDigit d
   if e == d then throw "expected digits"

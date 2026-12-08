@@ -62,8 +62,9 @@ Inst.fcmp: refused: SState.stmt has no case for it
 Inst.cast: Sym.exec_cast (the casts castV evaluates (castOk): not fptoui, fptosi or inttoptr;
 ptrtoint and addrspacecast after an alloca on the memory the effects before it make
 (SNode.castAfter)); refused
-(fptoui, fptosi, inttoptr or an ill-typed cast): SState.stmt takes the casts castOk admits
-(castOk_iff: those castV evaluates)
+(fptoui, fptosi, inttoptr or another cast castV does not evaluate): SState.stmt takes the casts
+castOk admits (castOk_iff: those castV evaluates); the importer and the start refuse a cast at
+types LangRef does not allow (castWhy)
 Inst.select: Sym.exec_select (at every first-class type, at the first operand's type); refused
 (flags but contract on a floating-point result, a condition not i1 or <n x i1> with arms of n
 lanes, or arms of different types): SState.stmt refuses the selects selectBad names, which

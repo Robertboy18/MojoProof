@@ -775,9 +775,10 @@ example : ∀ me, SEff.run ((vaddW 4).lastWith false 4 vaddS4
         start23 hsz hf Kernel.Foot.Keeps.refl 0 hp (List.prefix_refl _)
         (Kernel.footOf_phi_ret vaddF_of hp hr) (WalkWith.dests hw))
       Kernel.Foot.Keeps.refl hme,
-    Kernel.Foot.Accs.of_foot vaddF_of vaddF_pre23.2.1 (by decide +kernel) vaddF_pre23.2.2 start23
+    (Kernel.Foot.Accs.of_foot vaddF_of vaddF_pre23.2.1 (by decide +kernel) vaddF_pre23.2.2 start23
       hsz hf Kernel.Foot.Keeps.refl 0 hp hw hr (wd := fun _ => 4) (by decide +kernel)
-      (by rw [Grid.start_trace start23]; exact Kernel.Foot.Accs.nil) hme⟩
+      (by rw [Grid.start_trace start23]; exact Kernel.Foot.Accs.nil) hme).congr
+        fun e he _ t j => Kernel.pairIx_none (by simp [vaddF_xor e he]) t j⟩
 
 -- At the start `run23`, each path thread 5 (which exits the entry block to block 22) walks to
 -- `ret` on the start's memory runs its last block's effects to a memory that keeps the start's
@@ -1086,7 +1087,8 @@ theorem vadd_ok21 {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
       Kernel.total Kernels.vadd.prog Kernels.vadd.fn_0 4 (vaddF.scalars.map (·.param))
         [vaddB21.2.2, vaddS4] x = true := by
   rcases Kernel.Foot.ok_holds (qb := [vaddB21]) vaddF_of hL hP h hk hf M n vadd_path1 ⟨_, rfl⟩
-    vadd_path2_phi (hd := hd) with hv | ht | hg
+    vadd_path2_phi (Kernel.IntLoads.of_free (by decide +kernel) (by decide +kernel)) (hd := hd)
+    with hv | ht | hg
   · exact .inl hv
   · exact .inr ht
   · have e := List.all_eq_true.1 vadd_gep21 _ hd

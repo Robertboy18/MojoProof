@@ -266,8 +266,39 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_stmtTyBad (fn : Func) :
   unfold Func.stmtTyBad
   simp only [Func.contractOff, LLVM.Block.contractOff, List.toList_toArray, List.findSome?_map,
     Function.comp_def, Stmt.contractOff]
-  congr 1; funext b; congr 1; funext st
-  cases st.inst <;> rfl
+  congr 1; funext b; congr 1; congr 1; funext st
+  obtain ⟨r, i, m⟩ := st
+  cases i <;> rfl
+
+/-- The flags removed keep whether a module holds a name LangRef reserves (`Module.reservedBad`:
+its globals and each function's name and whether it has blocks are kept). -/
+theorem _root_.MojoProof.LLVM.Module.contractOff_reservedBad (md : LLVM.Module) :
+    md.contractOff.reservedBad = md.reservedBad := by
+  have h : ∀ fn : Func, fn.contractOff.reservedBad = fn.reservedBad := fun fn => by
+    unfold Func.reservedBad
+    rw [Func.contractOff_isEmpty]
+    cases fn; rfl
+  have hf : md.contractOff.funcs.toList.findSome? Func.reservedBad =
+      md.funcs.toList.findSome? Func.reservedBad := by
+    rw [LLVM.Module.contractOff_funcs, Array.toList_map, List.findSome?_map]
+    simp only [Function.comp_def, h]
+  unfold LLVM.Module.reservedBad
+  rw [hf]
+  rfl
+
+/-- The flags removed keep a function's constants (`Func.constBad`: its operands and local names
+are kept). -/
+theorem _root_.MojoProof.LLVM.Func.contractOff_constBad (fn : Func) :
+    fn.contractOff.constBad = fn.constBad := by
+  simp only [Func.constBad, Func.contractOff, LLVM.Block.contractOff, List.toList_toArray,
+    List.findSome?_map, Function.comp_def, Stmt.contractOff, Inst.contractOff_operands]
+
+/-- The flags removed keep a function's `!invariant.load` and `!noundef` nodes (`Func.loadMdBad`:
+its statements' attachments, its block labels, names and name are kept). -/
+theorem _root_.MojoProof.LLVM.Func.contractOff_loadMdBad (mds : Array (Nat × MD)) (fn : Func) :
+    fn.contractOff.loadMdBad mds = fn.loadMdBad mds := by
+  simp only [Func.loadMdBad, Func.contractOff, LLVM.Block.contractOff, List.toList_toArray,
+    List.findSome?_map, Function.comp_def, Stmt.contractOff]
 
 /-- The flags removed keep a function's parameter reads (`Func.paramUseBad`: its operands and
 parameters are kept). -/
@@ -276,12 +307,97 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_paramUseBad (fn : Func) :
   simp only [Func.paramUseBad, Func.contractOff, LLVM.Block.contractOff, List.toList_toArray,
     List.findSome?_map, Function.comp_def, Stmt.contractOff, Inst.contractOff_operands]
 
+/-- The flags removed keep a function's constants against their types (`Func.constTypeBad`: its
+operands and local names are kept), for every address-space reader `gs`. -/
+theorem _root_.MojoProof.LLVM.Func.contractOff_constTypeBad (gs : String → Option Nat)
+    (fn : Func) : fn.contractOff.constTypeBad gs = fn.constTypeBad gs := by
+  simp only [Func.constTypeBad, Func.contractOff, LLVM.Block.contractOff, List.toList_toArray,
+    List.findSome?_map, Function.comp_def, Stmt.contractOff, Inst.contractOff_operands]
+
+/-- The flags removed keep a function's `atomicrmw` widths (`Func.rmwBad`: every `atomicrmw` is
+kept), for every pointer width `pw`. -/
+theorem _root_.MojoProof.LLVM.Func.contractOff_rmwBad (pw : Nat → Nat) (fn : Func) :
+    fn.contractOff.rmwBad pw = fn.rmwBad pw := by
+  unfold Func.rmwBad
+  simp only [Func.contractOff, LLVM.Block.contractOff, List.toList_toArray, List.findSome?_map,
+    Function.comp_def, Stmt.contractOff]
+  congr 1; funext b; congr 1; funext st
+  cases st.inst <;> rfl
+
+/-- The flags removed keep a module's address spaces of names (`Module.spaces`: its globals and
+its functions' names are kept). -/
+theorem _root_.MojoProof.LLVM.Module.contractOff_spaces (md : LLVM.Module) :
+    md.contractOff.spaces = md.spaces := by
+  funext g
+  have hn : ∀ f : Func, f.contractOff.name = f.name := fun f => by cases f; rfl
+  unfold LLVM.Module.spaces
+  rw [LLVM.Module.contractOff_funcs, Array.any_map]
+  simp only [Function.comp_def, hn]
+  rfl
+
+/-- The flags removed keep a module's declarations' linkage (`Module.declLinkBad`: its globals
+and each function's linkage, name and whether it has blocks are kept). -/
+theorem _root_.MojoProof.LLVM.Module.contractOff_declLinkBad (md : LLVM.Module) :
+    md.contractOff.declLinkBad = md.declLinkBad := by
+  have h : ∀ f : Func, f.contractOff.linkBad = f.linkBad := fun f => by
+    unfold Func.linkBad
+    rw [Func.contractOff_isEmpty]
+    cases f; rfl
+  unfold LLVM.Module.declLinkBad
+  rw [LLVM.Module.contractOff_funcs, Array.toList_map, List.findSome?_map]
+  simp only [Function.comp_def, h]
+  rfl
+
+/-- The flags removed keep whether a module has a global of a type LangRef does not allow
+(`Module.tyBad`: its globals are kept). -/
+theorem _root_.MojoProof.LLVM.Module.contractOff_tyBad (md : LLVM.Module) :
+    md.contractOff.tyBad = md.tyBad := rfl
+
+/-- The flags removed keep whether a module's metadata holds a typed value that is no constant of
+its type (`Module.mdBad`: its metadata nodes and the address spaces of its names are kept). -/
+theorem _root_.MojoProof.LLVM.Module.contractOff_mdBad (md : LLVM.Module) :
+    md.contractOff.mdBad = md.mdBad := by
+  unfold LLVM.Module.mdBad
+  rw [LLVM.Module.contractOff_spaces]
+  rfl
+
+/-- The flags removed keep whether a module declares a function that is no supported intrinsic
+(`Func.declBad`: each function's name, signature, parameter attributes, calling convention and
+whether it has blocks are kept). -/
+theorem _root_.MojoProof.LLVM.Module.contractOff_declBad (md : LLVM.Module) :
+    md.contractOff.funcs.toList.findSome? Func.declBad =
+      md.funcs.toList.findSome? Func.declBad := by
+  have h : ∀ fn : Func, fn.contractOff.declBad = fn.declBad := fun fn => by
+    unfold Func.declBad
+    rw [Func.contractOff_isEmpty]
+    cases fn; rfl
+  rw [LLVM.Module.contractOff_funcs, Array.toList_map, List.findSome?_map]
+  simp only [Function.comp_def, h]
+
 /-- The flags removed keep the check of a call of a function before its arguments bind
 (`Func.callPreBad`: it reads the function's name, result and parameters). -/
 @[simp] theorem _root_.MojoProof.LLVM.Func.contractOff_callPreBad (fn : Func) (fm : FastMath)
     (ret : Ty) (args : List (TValue × List Attr)) :
     fn.contractOff.callPreBad fm ret args = fn.callPreBad fm ret args := by
   cases fn; rfl
+
+/-- The flags removed keep whether an instruction is a `phi`. -/
+theorem _root_.MojoProof.LLVM.Inst.contractOff_isPhi (i : Inst) :
+    i.contractOff.isPhi = i.isPhi := by
+  cases i <;> rfl
+
+/-- The flags removed keep a function's entry-block rules (`Func.entryBlockBad`: its blocks'
+labels, terminators and `phi`s are kept). -/
+theorem _root_.MojoProof.LLVM.Func.contractOff_entryBlockBad (fn : Func) :
+    fn.contractOff.entryBlockBad = fn.entryBlockBad := by
+  have hp : ∀ b : LLVM.Block, (b.contractOff.stmts.toList.any (·.inst.isPhi)) =
+      b.stmts.toList.any (·.inst.isPhi) := fun b => by
+    simp only [LLVM.Block.contractOff, List.toList_toArray, List.any_map, Function.comp_def,
+      Stmt.contractOff, Inst.contractOff_isPhi]
+  unfold Func.entryBlockBad
+  simp only [Func.contractOff, List.toList_toArray, List.head?_map, Option.bind_map,
+    List.find?_map, Option.map_map, Function.comp_def, hp]
+  rfl
 
 /-- The flags removed keep a function's check. -/
 theorem _root_.MojoProof.LLVM.Func.contractOff_check (md : LLVM.Module) (fn : Func)
@@ -291,11 +407,25 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_check (md : LLVM.Module) (fn : Fu
       Function.comp_def, Func.contractOff_isEmpty]
     rfl
   unfold Func.check
-  rw [Func.contractOff_isEmpty, Func.contractOff_lifetimeOk, Func.contractOff_gepsOk,
-    Func.contractOff_staticBad, Func.contractOff_stmtTyBad, Func.contractOff_paramUseBad,
+  rw [Func.contractOff_isEmpty, LLVM.Module.contractOff_reservedBad, Func.contractOff_lifetimeOk,
+    Func.contractOff_gepsOk,
+    Func.contractOff_staticBad, Func.contractOff_stmtTyBad, Func.contractOff_constBad,
+    LLVM.Module.contractOff_spaces, Func.contractOff_constTypeBad,
+    Func.contractOff_rmwBad, Func.contractOff_paramUseBad,
+    LLVM.Module.contractOff_declLinkBad, LLVM.Module.contractOff_tyBad,
+    LLVM.Module.contractOff_mdBad, Func.contractOff_loadMdBad, LLVM.Module.contractOff_declBad,
     LLVM.Module.contractOff_cpuMixed,
-    Func.contractOff_targetBad, hd, Func.contractOff_callsBad]
+    Func.contractOff_targetBad, hd, Func.contractOff_entryBlockBad, Func.contractOff_callsBad]
   rfl
+
+/-- The flags removed, from a function and its module, keep whether a call of the function is a
+call of a float intrinsic (`Func.floatCall`: it reads whether the function has blocks and its
+check, `Func.contractOff_check`). -/
+theorem _root_.MojoProof.LLVM.Func.contractOff_floatCall (fn : Func) (md : LLVM.Module)
+    (r : List (String × Intrinsic)) (g : String) :
+    fn.contractOff.floatCall md.contractOff r g = fn.floatCall md r g := by
+  unfold Func.floatCall
+  simp only [Func.contractOff_isEmpty, Func.contractOff_check]
 
 /-- The flags removed keep a statement's metadata check. -/
 theorem _root_.MojoProof.LLVM.Stmt.contractOff_checkMd (st : Stmt) :
@@ -389,11 +519,6 @@ proof term. -/
 /-- The flags removed keep a function's return attributes. -/
 @[simp] theorem _root_.MojoProof.LLVM.Func.contractOff_retAttrs (fn : Func) :
     fn.contractOff.retAttrs = fn.retAttrs := by cases fn; rfl
-/-- The flags removed keep what a call of a function refuses (`Func.callBad`, which reads the
-function's name, calling convention, parameters and return attributes). -/
-@[simp] theorem _root_.MojoProof.LLVM.Func.contractOff_callBad (fn : Func) (ret : Ty)
-    (args : List (TValue × List Attr)) :
-    fn.contractOff.callBad ret args = fn.callBad ret args := by cases fn; rfl
 /-- The flags removed keep a function's attributes, read in the module with the flags removed
 (which keeps the attribute groups). -/
 @[simp] theorem _root_.MojoProof.LLVM.Func.contractOff_attrs (md : LLVM.Module) (fn : Func) :
@@ -454,12 +579,11 @@ theorem ownUndef_contractOff (c : Ctx) (Q : Program) (o : Nat → Nat) (s : Scop
   rw [intrinsic_contractOff c Q o s ch {} hi]
 
 /-- The flags removed keep the calls of `llvm.lifetime.start`. -/
-theorem lifetimeStarted_contractOff (c : Ctx) {Q : Program} (hi : Q.intrinsics = c.prog.intrinsics)
-    (o : Nat → Nat) (fn : Func) :
-    lifetimeStarted { c with prog := Q, oracle := o } fn.contractOff = lifetimeStarted c fn := by
+theorem lifetimeStarted_contractOff (fn : Func) :
+    lifetimeStarted fn.contractOff = lifetimeStarted fn := by
   funext r
   simp only [lifetimeStarted, Func.contractOff_blocks, Array.any_map, LLVM.Block.contractOff_stmts,
-    Function.comp_def, hi]
+    Function.comp_def]
   congr 1
   funext b
   congr 1
@@ -539,9 +663,9 @@ theorem exec_contractOff_found {c : Ctx} {Q : Program}
     · simp only [exec, bind, Except.bind, pure, Except.pure, hG, hE, hL', Bool.not_true,
         Bool.not_false, Bool.false_eq_true, ↓reduceIte] at h
       simp only [exec, bind, Except.bind, pure, Except.pure, hl, hi, hQ, hF, hE', hE, hL',
-        evalTV_ch, Func.contractOff_params, Func.contractOff_callBad,
-        Func.contractOff_callPreBad, Bool.not_true, Bool.not_false, Bool.false_eq_true,
-        ↓reduceIte]
+        evalTV_ch, Func.contractOff_params, Func.contractOff_callPreBad,
+        Func.contractOff_floatCall, Bool.not_true,
+        Bool.not_false, Bool.false_eq_true, ↓reduceIte]
       repeat' split at h
       all_goals cases h
       all_goals simp only [Except.map, Eff.contractOff, Bool.false_eq_true, ↓reduceIte, *]
@@ -573,8 +697,8 @@ theorem exec_contractOff_intrinsic {c : Ctx} {Q : Program}
       Bool.false_eq_true, ↓reduceIte] at h
     simp only [exec, bind, Except.bind, pure, Except.pure, hl, hi, hQ, hF, hE', hL, evalTV_ch,
       Func.contractOff_params, Func.contractOff_check, Func.contractOff_attrs,
-      Func.contractOff_ret, Func.contractOff_retAttrs, Func.contractOff_callBad,
-      Func.contractOff_callPreBad, e1, e2, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      Func.contractOff_ret, Func.contractOff_retAttrs, Func.contractOff_callPreBad,
+      Func.contractOff_floatCall, e1, e2, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
     repeat' split at h
     all_goals cases h
     all_goals simp only [Except.map, Eff.contractOff, Frame.contractOff_upd, Frame.contractOff_pc,
@@ -643,7 +767,7 @@ theorem exec_contractOff {c : Ctx} {Q : Program} (hQ : Q.module = c.prog.module.
     · simp only [exec, bind, Except.bind, pure, Except.pure, hs, floatBin_neverFuse] at h
       simp only [exec, Stmt.contractOff_checkMd, Stmt.contractOff_inst, Stmt.contractOff_res,
         Stmt.contractOff_md, Inst.contractOff, bind, Except.bind, pure, Except.pure,
-        hl, evalV_ch, evalTV_ch, evalTVs_ch, floatBin_contractOff, lifetimeStarted_contractOff c hi,
+        hl, evalV_ch, evalTV_ch, evalTVs_ch, floatBin_contractOff, lifetimeStarted_contractOff,
         Stmt.checkAtomic_contractOff, Frame.contractOff_fn, Frame.contractOff_regs,
         Frame.contractOff_prodOf, selectProd_none, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
       repeat' split at h

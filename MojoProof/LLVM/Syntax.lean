@@ -58,7 +58,30 @@ def Ty.scalar : Ty → Bool
   | .int _ | .fp _ | .ptr _ => true
   | _ => false
 
-/-- A floating-point literal as written: decimal, or LLVM's hexadecimal form. -/
+mutual
+  /-- Type `t` is a vector type LangRef does not allow, or an array or struct holding one at any
+  depth: a vector of no elements, `<0 x T>`, or a vector whose element type is no integer,
+  floating-point or pointer type (`Ty.scalar`), such as `<1 x [1 x i32]>` or `<1 x <1 x i32>>`
+  (LangRef, "Vector Type": "The number of elements is a constant integer value larger than 0;
+  elementtype may be any integer, floating-point, pointer type, or a sized target extension type
+  that has the CanBeVectorElement property. Vectors of size zero are not allowed"; the parser
+  reads no target extension type). The parser refuses each such vector type as it reads it, by
+  this definition; `Attr.sigBad` refuses one as a result, parameter or argument type and as the
+  type of their type attributes, at import, at the start and at a call. -/
+  def Ty.noLanes : Ty → Bool
+    | .vec n t => n == 0 || !t.scalar
+    | .arr _ t => t.noLanes
+    | .struct fs => Ty.anyNoLanes fs
+    | .int _ | .fp _ | .ptr _ | .void | .label | .metadata => false
+
+  /-- One of the types `ts` is or holds a vector type LangRef does not allow (`Ty.noLanes`). -/
+  def Ty.anyNoLanes : List Ty → Bool
+    | [] => false
+    | t :: ts => t.noLanes || Ty.anyNoLanes ts
+end
+
+/-- A floating-point literal as written: decimal, LLVM's hexadecimal forms, or a named special
+value. -/
 inductive FloatLit
   /-- `[-]int.frac[e[+-]exp]`: the sign, the digits before and after the point, and the exponent
   (0 when none is written). -/
@@ -73,6 +96,12 @@ inductive FloatLit
   written and the bits they give. The parser checks the count against the type (`Parser.litFits`,
   MojoProof/LLVM/Parser.lean). -/
   | bits (digits : Nat) (bits : Nat)
+  /-- `+inf`, `-inf`, `+qnan`, `-qnan` (LangRef, "Simple Constants": "Positive or negative
+  infinity", "Positive or negative preferred quiet NaN, i.e., the quiet bit is set, and all other
+  payload bits are 0. The sign is required."): the sign (`neg` for `-`) and whether it is the
+  quiet NaN (`nan`) or infinity. A value of every float type, kept as written so the printer
+  writes the spelling back. -/
+  | special (neg nan : Bool)
   deriving DecidableEq, Repr, Inhabited, Hashable
 
 /-- Integer arithmetic and bitwise binary operators. -/
@@ -586,6 +615,29 @@ mutual
     | e :: es => e.mentions p || TValue.anyMentions p es
 end
 
+mutual
+  /-- The locals operand `v`, written at type `t`, reads, each with the type it is written at, in
+  order: `v` itself at `t` when it is a local, else those of each element of a vector, array or
+  structure constant, of a `splat`'s element, of a cast constant's operand and of a
+  `getelementptr` constant's base and indices, each at the type it is written at (the locals
+  `Value.mentions` reaches). -/
+  def Value.locs (t : Ty) : Value → List (Ty × Nat)
+    | .loc i => [(t, i)]
+    | .vec es | .arr es | .struct es => TValue.allLocs es
+    | .splat e | .cast _ e _ => e.locs
+    | .gep _ _ b idx => b.locs ++ TValue.allLocs idx
+    | .glob _ | .int _ | .float _ | .null | .undef | .poison | .zero => []
+
+  /-- The locals typed operand `v` reads, each with the type it is written at (`Value.locs`). -/
+  def TValue.locs : TValue → List (Ty × Nat)
+    | .mk t v => v.locs t
+
+  /-- The locals the operands `es` read, each with the type it is written at, in order. -/
+  def TValue.allLocs : List TValue → List (Ty × Nat)
+    | [] => []
+    | e :: es => e.locs ++ TValue.allLocs es
+end
+
 /-- The operands of an instruction, typed: a `phi`'s incoming values, a call's arguments, an
 `alloca`'s count. -/
 def Inst.operands : Inst → List TValue
@@ -901,13 +953,109 @@ def RmwOp.admits : RmwOp → Ty → Bool
   | .fadd, t | .fsub, t | .fmax, t | .fmin, t => (t matches .fp _ | .vec _ (.fp _))
   | _, t => t matches .int _ | .vec _ (.int _)
 
+/-- Whether the bit width of type `t`, the operand type of an `atomicrmw`, is a power of two of at
+least 8 where the type alone fixes it (LangRef, "'atomicrmw' Instruction", Arguments: "For all of
+these operations, the type of <value> must be a type whose bit width is a power of two greater
+than or equal to eight"): an integer by its width, a floating-point type by its format's (16 for
+`half` and `bfloat`, 32 for `float`, 64 for `double`: each passes), a vector of either by its lane
+count times its element's width, a pointer of space `a` by `pw a`, its size in bits at the
+module's data layout, and a vector of `n` of them by `n * pw a` (so `<2 x ptr>` is 128 bits and
+passes at 64-bit pointers, and is 96 bits and refused at `p:48:64`). A type of another class gives
+`true`: `RmwOp.admits` refuses it first. The importer gives `pw` from the layout it parses, the
+`Program`'s; the start reads no layout and gives `pw` as 0, refusing every pointer operand
+(`Func.rmwBad`). -/
+def Ty.rmwWide (pw : Nat → Nat) (t : Ty) : Bool :=
+  let ok := fun (b : Nat) => 8 ≤ b && b &&& (b - 1) == 0
+  match t with
+  | .int w => ok w
+  | .vec n (.int w) => ok (n * w)
+  | .vec n (.fp f) => ok (n * match f with | .half | .bfloat => 16 | .float => 32 | .double => 64)
+  | .ptr a => ok (pw a)
+  | .vec n (.ptr a) => ok (n * pw a)
+  | _ => true
+
+/-- Why an `atomicrmw` of function `fn` has an operand whose bit width is no power of two of at
+least 8 (`Ty.rmwWide`, pointers of space `a` being `pw a` bits), or `none` (LangRef,
+"'atomicrmw' Instruction", Arguments: "the type of <value> must be a type whose bit width is a
+power of two greater than or equal to eight"). The importer (`Module.check`, `pw` the pointer
+sizes of the layout it parses, the one the `Program` carries and execution reads) and the start
+(`Func.check`, `pw` being 0: the start reads no layout, so every pointer or pointer-vector operand
+is refused there, this library's restriction, as execution runs an `atomicrmw` of integers only,
+`Stmt.checkAtomic`) refuse by this one definition. -/
+def Func.rmwBad (pw : Nat → Nat) (fn : Func) : Option String :=
+  fn.blocks.toList.findSome? fun b => b.stmts.toList.findSome? fun s =>
+    match s.inst with
+    | .atomicrmw _ _ _ (.mk t _) _ _ _ => if t.rmwWide pw then none
+      else some "atomicrmw of an operand whose bit width is no power of two of at least 8, \
+        where LangRef (\"'atomicrmw' Instruction\") says \"the type of <value> must be a type \
+        whose bit width is a power of two greater than or equal to eight\" (or of pointers, \
+        where the check reads no layout: the start's)"
+    | _ => none
+
+/-- Whether `t` is a vector type whose element type is `e` (`Ty.same`): what LangRef requires of
+an `insertelement`'s inserted value ("'insertelement' Instruction", Arguments: "The second operand
+must be of the same type as the vector's element type"). -/
+def Ty.eltIs (t e : Ty) : Bool :=
+  match t with
+  | .vec _ e' => e.same e'
+  | _ => false
+
+/-- Whether `t` is a vector type of `i32` elements, the type LangRef gives a `shufflevector`'s mask
+("'shufflevector' Instruction", Arguments: "The third argument is a shuffle mask vector constant
+whose element type is i32"). -/
+def Ty.maskTy (t : Ty) : Bool := t matches .vec _ (.int 32)
+
+/-- Why `mask`, the mask of a `shufflevector` whose two inputs have `n` lanes each, written at a
+vector of `m` lanes, is no mask LangRef admits, or `none` (LangRef, "'shufflevector'
+Instruction", Arguments: "The third argument is a shuffle mask vector constant whose element type
+is i32. The mask vector elements must be constant integers or poison values"; Semantics:
+"Non-negative elements in the mask represent an index into the concatenated pair of input
+vectors", and the legacy `undef` element it still accepts). Admitted: `zeroinitializer`, `poison`
+or `undef`; a vector constant of `m` elements, each `i32 k` with `0 ≤ k` below `2 * n` (the two
+inputs; `k` written as a number or as `zeroinitializer`, `Value.intConst`: LangRef, "Complex
+Constants", makes `zeroinitializer` the zero of its type), `i32 poison` or `i32 undef`; or a
+`splat` of one such element (LangRef, "Complex Constants": `splat (i32 11)` is the vector whose
+elements are all `i32 11`). Each element is read whole: one written at another type than `i32`,
+a register, or a constant expression is refused, whatever it holds. Anything else is refused by
+name: a local (a register or parameter, whose value is not a constant), another constant, a
+vector constant of another number of elements than `m`, or an element out of range. The reason
+names the mask by `pv` and an element by `pe` (the importer's printer with the function's names;
+the start reads only whether there is a reason). -/
+def Value.maskBad (pv : Value → String) (pe : TValue → String) (n m : Nat) (mask : Value) :
+    Option String :=
+  let elt : TValue → Option String
+    | .mk (.int 32) .poison | .mk (.int 32) .undef => none
+    | .mk t v => match t, v.intConst with
+      | .int 32, some k => if 0 ≤ k && k < 2 * n then none
+        else some s!"with the mask element {k}, no lane of the two inputs' {2 * n}"
+      | _, _ => some s!"with the mask element {pe (.mk t v)}, no i32 constant, poison or undef"
+  match mask with
+  | .zero | .poison | .undef => none
+  | .vec es => if es.length != m then
+      some s!"with a mask of {es.length} elements written at a vector of {m} lanes"
+    else es.findSome? elt
+  | .splat e => elt e
+  | .loc _ => some s!"with the mask {pv mask}, a register, no constant"
+  | v => some s!"with the mask {pv v}, no vector of i32 constants, poison or undef"
+
+/-- Whether `mask`, the mask of a `shufflevector` whose first input is written at type `ta`,
+written at type `tm`, is one LangRef admits: `ta` a vector of `n` lanes, `tm` a vector of `m`
+lanes of `i32` (`Ty.maskTy`), and `mask` one `Value.maskBad` admits at `n` and `m` (each element
+an `i32` constant below `2 * n`, `poison` or `undef`, as many as `m`); the importer's rule
+(`maskWhy`, MojoProof/LLVM/Import.lean) is the same `Value.maskBad`. -/
+def Value.constMask (ta tm : Ty) (mask : Value) : Bool :=
+  match ta, tm with
+  | .vec n _, .vec m (.int 32) => (mask.maskBad (fun _ => "") (fun _ => "") n m).isNone
+  | _, _ => false
+
 /-- Why an operand of instruction `i` at a position whose class LangRef fixes is written at a type
 of another class, or `none` (LangRef, each instruction's Syntax and Arguments): the address of a
 `load`, a `store` or an `atomicrmw` that is no pointer ("'load' Instruction", Syntax: "load
 [volatile] <ty>, ptr <pointer>"; "'store' Instruction", Syntax: "store [volatile] <ty> <value>,
 ptr <pointer>"; "'atomicrmw' Instruction": "The type of the <pointer> operand must be a pointer
 to the type of <value>"); an `atomicrmw`'s operand of a class its operation does not take
-(`RmwOp.admits`); an `alloca`'s count that is no integer ("'alloca' Instruction": "If
+(`RmwOp.admits`; its width, at the layout, is `Func.rmwBad`'s); an `alloca`'s
+count that is no integer ("'alloca' Instruction": "If
 “NumElements” is specified, it is the number of elements allocated"); a `getelementptr`'s base
 that is no pointer or vector of pointers ("'getelementptr' Instruction": "The second argument is
 always a pointer or a vector of pointers"), or an index that is no integer or vector of integers
@@ -918,8 +1066,12 @@ of an 'extractvalue' instruction is a value of struct or array type", and of an 
 the same); the vector of an `extractelement` or an `insertelement` that is no vector, or its
 index that is no integer ("The first operand of an 'extractelement' instruction is a value of
 vector type", "The index may be a variable of any integer type", and of an 'insertelement' the
-same); a `shufflevector`'s first two operands, either no vector ("The first two operands of a
-'shufflevector' instruction are vectors with the same type"); and a `phi` of type `void`,
+same), and an `insertelement`'s inserted value not of the vector's element type (`Ty.eltIs`); a
+`shufflevector`'s first two operands, either no vector or the two of different types ("The first
+two operands of a 'shufflevector' instruction are vectors with the same type"), and its mask not
+written at a vector of `i32` or no mask LangRef admits (`Value.constMask`: each element an `i32`
+constant below twice the inputs' lane count, `poison` or `undef`, one per lane); and a `phi` of
+type `void`,
 `label` or `metadata` ("'phi' Instruction": "Only values of first class type may be used as the
 value arguments to the PHI node", the three types `selectBad` reads as no first-class value).
 A `select`'s condition and arms are `selectBad`'s; every other instruction gives `none` here (a
@@ -953,7 +1105,7 @@ def Inst.operandBad : Inst → Option String
     else some "extractvalue or insertvalue of an aggregate that is no struct or array, where \
       LangRef (\"'extractvalue' Instruction\") says \"The first operand of an 'extractvalue' \
       instruction is a value of struct or array type\""
-  | .extractelement (.mk t _) (.mk ti _) | .insertelement (.mk t _) _ (.mk ti _) =>
+  | .extractelement (.mk t _) (.mk ti _) =>
     if !(t matches .vec _ _) then
       some "extractelement or insertelement of a value that is no vector, where LangRef \
         (\"'extractelement' Instruction\") says \"The first operand of an 'extractelement' \
@@ -962,11 +1114,33 @@ def Inst.operandBad : Inst → Option String
     else some "extractelement or insertelement at an index that is no integer, where LangRef \
       (\"'extractelement' Instruction\") says \"The index may be a variable of any integer \
       type\""
-  | .shufflevector (.mk a _) (.mk b _) _ =>
-    if (a matches .vec _ _) && (b matches .vec _ _) then none
-    else some "shufflevector of an operand that is no vector, where LangRef (\"'shufflevector' \
-      Instruction\") says \"The first two operands of a 'shufflevector' instruction are vectors \
-      with the same type\""
+  | .insertelement (.mk t _) (.mk te _) (.mk ti _) =>
+    if !(t matches .vec _ _) then
+      some "extractelement or insertelement of a value that is no vector, where LangRef \
+        (\"'extractelement' Instruction\") says \"The first operand of an 'extractelement' \
+        instruction is a value of vector type\""
+    else if !(ti matches .int _) then
+      some "extractelement or insertelement at an index that is no integer, where LangRef \
+        (\"'extractelement' Instruction\") says \"The index may be a variable of any integer \
+        type\""
+    else if t.eltIs te then none
+    else some "insertelement of a value of another type than the vector's elements, where \
+      LangRef (\"'insertelement' Instruction\") says \"The second operand must be of the same \
+      type as the vector's element type\""
+  | .shufflevector (.mk a _) (.mk b _) (.mk tm mv) =>
+    if !((a matches .vec _ _) && (b matches .vec _ _)) then
+      some "shufflevector of an operand that is no vector, where LangRef (\"'shufflevector' \
+        Instruction\") says \"The first two operands of a 'shufflevector' instruction are \
+        vectors with the same type\""
+    else if !b.same a then
+      some "shufflevector of two vectors of different types, where LangRef (\"'shufflevector' \
+        Instruction\") says \"The first two operands of a 'shufflevector' instruction are \
+        vectors with the same type\""
+    else if mv.constMask a tm then none
+    else some "shufflevector with a mask that is no constant vector of i32 lanes of the two \
+      inputs, poison or undef, one per lane of its type, where LangRef (\"'shufflevector' \
+      Instruction\") says \"The third argument is a shuffle mask vector constant whose element \
+      type is i32\""
   | .phi t _ => if t matches .void | .label | .metadata then
       some "phi of a type that is not first-class, where LangRef (\"'phi' Instruction\") says \
         \"Only values of first class type may be used as the value arguments to the PHI node\""
@@ -975,8 +1149,9 @@ def Inst.operandBad : Inst → Option String
 
 /-- Why instruction `i` is outside what this library runs by its written types, flags and
 constants alone, or `none`: first the class of its operand type by its opcode (`Inst.classBad`),
-then the class of each operand at a position LangRef fixes (`Inst.operandBad`: an address, a
-count, a base, an index, an aggregate, a vector, a `phi`'s type), then an integer binary operator
+then the class of each operand at a position LangRef fixes (`Inst.operandBad`: an address, an
+`atomicrmw`'s operand and its width, a count, a base, an index, an aggregate, a vector, an inserted
+element, a `shufflevector`'s mask, a `phi`'s type), then an integer binary operator
 by `BinOp.flagsBad` (a flag its syntax has no place for), a `select` by `selectBad` (its flags,
 condition type and arm types), a call by `FastMath.resultBad` (fast-math flags on a result that is
 no floating-point type, with LangRef's sentence) and then a direct one by `extractBad`; every other
@@ -1043,5 +1218,97 @@ it. -/
 def Func.uses (fn : Func) (r : Nat) : Bool :=
   fn.blocks.any fun b => b.stmts.any (TValue.anyMentions (· == r) ·.inst.operands) ||
     TValue.anyMentions (· == r) b.term.operands
+
+/-- The natural number that the characters `cs` spell in decimal: `cs` is nonempty and every
+character is one of `0`-`9`; otherwise `none`. LLVM's number syntax has no digit separator, so `_`
+is refused (core's `String.toNat?` skips a `_` between two digits, and would read `i3_2` as
+`i32`). The parser reads an integer type's width (`Parser.ty`) and the layout parser every number
+of a `target datalayout` specification (`Sem.Layout.parse`) by this one reader, and the evaluator
+a decimal float literal's digits (`Sem.floatLit`). Every function it calls is structural, so the
+kernel reduces it; `Sem.digits_toList` proves it equal to `String.toNat?` on every string of the
+characters `0`-`9`. -/
+def _root_.MojoProof.Sem.digits (cs : List Char) : Option Nat :=
+  if cs ≠ [] ∧ cs.all Char.isDigit then some (Nat.ofDigitChars 10 cs 0) else none
+
+/-- Whether `a` is an address space LLVM admits: below 2^24 (LangRef, "Data Layout": "The value
+of <as> must be in the range [1,2^24)", space 0 being the default one; LLVM's
+`LLParser::parseOptionalAddrSpace` refuses an `addrspace(n)` that is no 24-bit integer). The
+parser refuses a pointer type's and a global's `addrspace(n)` by it (`Parser.ty`,
+`Parser.global`), the layout parser a layout's spaces (`Sem.Layout.whyBad`), and the importer and
+the start a hand-built pointer type (`Ty.langBad`) and global (`Module.tyBad`). -/
+def spaceOk (a : Nat) : Bool := a < 16777216
+
+mutual
+  /-- Type `t` is or holds, at any depth (a vector's element, an array's element, a struct's
+  field), a type LangRef does not allow: a vector type `Ty.noLanes` refuses (LangRef, "Vector
+  Type": "Vectors of size zero are not allowed"; the elements are integers, floating-point
+  values or pointers), an integer type of no bits or of more than 2^23 bits (LangRef, "Integer
+  Type": "Any bit width from 1 bit to 2^23 (about 8 million) can be specified"), a pointer
+  type of an address space `spaceOk` refuses, a vector of 2^32 lanes or more or an array of 2^64
+  elements or more (LLVM's `LLParser::parseArrayVectorType`: a vector's count is a 32-bit
+  `unsigned`, "size too large for vector", and an array's a 64-bit one). The parser refuses each
+  such type as it reads it; the importer and the start refuse a statement's written types
+  (`Func.stmtTyBad`), a function's
+  result and parameter types (`Attr.sigBad`) and a global's type (`Module.tyBad`) by this one
+  definition. -/
+  def Ty.langBad : Ty → Bool
+    | .int w => w == 0 || 8388608 < w
+    | .vec n t => n == 0 || 4294967296 ≤ n || !t.scalar || t.langBad
+    | .arr n t => 18446744073709551616 ≤ n || t.langBad
+    | .struct fs => Ty.anyLangBad fs
+    | .ptr a => !spaceOk a
+    | .fp _ | .void | .label | .metadata => false
+
+  /-- One of the types `ts` is or holds a type LangRef does not allow (`Ty.langBad`). -/
+  def Ty.anyLangBad : List Ty → Bool
+    | [] => false
+    | t :: ts => t.langBad || Ty.anyLangBad ts
+end
+
+/-- The `double` bits of the named special `.special neg nan` (`FloatLit.special`): infinity
+`0x7FF0000000000000` or the preferred quiet NaN `0x7FF8000000000000`, with the sign bit for `-`
+(LangRef, "Simple Constants", the legacy hexadecimal form of these `double` values). The
+evaluator reads a special at type `t` as that `double` value converted to `t`, which is exact at
+every float type: infinity is infinity and the preferred quiet NaN is the preferred quiet NaN in
+each (`MojoProof.Sem.floatLit`). -/
+def FloatLit.specialBits (neg nan : Bool) : Nat :=
+  (if neg then 0x8000000000000000 else 0) + if nan then 0x7FF8000000000000 else 0x7FF0000000000000
+
+/-- Float literal `lit` as the evaluator reads it: a named special (`FloatLit.special`) as the
+legacy `0x` literal of its `double` bits (`FloatLit.specialBits`), any other literal as it is. The
+spelling is kept in the syntax, so the printer writes `+inf` back, and the value is read by one
+rule (`MojoProof.Sem.floatLit`). -/
+def FloatLit.lowered : FloatLit → FloatLit
+  | .special neg nan => .hex "" (FloatLit.specialBits neg nan)
+  | lit => lit
+
+/-- Whether float literal `lit` has the form of a value of float type `t` as LangRef's "Simple
+Constants" writes one: a decimal literal at any type; `0xH` digits at `half` and `0xR` digits at
+`bfloat`, of 16 bits ("half uses 0xH followed by 4 hexadecimal digits", "bfloat uses 0xR followed
+by 4 hexadecimal digits"); plain `0x` digits, of 64 bits, at `float` and `double` ("float and
+double use 0x followed by 16 hexadecimal digits representing the equivalent double value bitcast
+to an integer type"), so `half 0x7FF0000000000000` and `bfloat 0xFFF8000000000000` are refused;
+the named specials `+inf`, `-inf`, `+qnan`, `-qnan` (`FloatLit.special`) at every float type,
+where LangRef gives them; `f0x` digits as many as `t`'s width divided by four, giving fewer bits
+than the width ("The number must have exactly as many hexadecimal digits as is necessary for
+the size of the floating-point number"). The prefixes `0xK`, `0xL` and `0xM` name `x86_fp80`,
+`fp128` and
+`ppc_fp128`, types the parser does not read, and fit none; `0xH` and `0xR` at plain `0x` are
+refused too, a `half`'s bits at `float`. This is the form only: whether the value is one of `t`
+(a decimal literal that neither overflows nor underflows at `t`, a `0x` literal exact at `t`:
+"String conversions that underflow to 0 or overflow to infinity are not permitted") is the
+evaluator's reading, `Sem.floatLit`, which the importer and the start read with this one
+definition (`Sem.litOk`, by `Value.typeBad`). The lexer counts the digits of each prefix; the
+parser refuses a literal of another form by this (`Parser.litFits`). -/
+def FloatLit.fits (t : FloatTy) : FloatLit → Bool
+  | .dec .. => true
+  | .hex "H" b => t matches .half && b < 65536
+  | .hex "R" b => t matches .bfloat && b < 65536
+  | .hex "" b => (t matches .float | .double) && b < 18446744073709551616
+  | .hex _ _ => false
+  | .special .. => true
+  | .bits n b =>
+    let w := match t with | .half | .bfloat => 16 | .float => 32 | .double => 64
+    4 * n == w && b < 2 ^ w
 
 end MojoProof.LLVM

@@ -4,6 +4,7 @@ import MojoProof.Kernels.Witness
 import MojoProofTest.SymPhi
 import MojoProof.Kernels.CumsumFoot
 import MojoProof.Kernels.QrscfFoot
+import MojoProof.Kernels.SetBufFoot
 
 /-!
 # The kernels of docs/help-wanted.md
@@ -46,13 +47,10 @@ set_option mojo_kernel.share true
 `i32` 0 at cell 0 of its one-cell buffer. -/
 namespace MojoProofTest.HelpWanted.SetZero
 
-set_option mojo_import.root "tests/sweep" in
-mojo_import "483e1348/test_mla_prefill_plan_chunk_overflow_nn_attention_gpu_mla_set_buf6A6A6A6A6A6A6A6A_ebe44f31e66accaa.nvptx.ll" as ir
-
 -- one block of one thread, the buffer of one cell (holding 7) in block 1
-mojo_safe k := ir.prog ir.fn_0
+mojo_safe k := Kernels.setBuf.prog Kernels.setBuf.fn_0
   at (launch2 1 1 1 1) [.agg [Witness.ptr 1, .agg [.agg [.agg []], .agg [.agg []]]]]
-    (Witness.mem ir.prog.layout [(4, [7])])
+    (Witness.mem Kernels.setBuf.prog.layout [(4, [7])])
     Kernel.SepChoice (fun _ _ => 0) (Witness.mem_bytesIn _ _) (Witness.mem_free _ _)
 
 /-- info: 'MojoProofTest.HelpWanted.SetZero.k.safe_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -61,12 +59,12 @@ mojo_safe k := ir.prog ir.fn_0
 
 /--
 error: mojo_safe: the admission does not hold at (launch2 1 1 2 1): race freedom: the trace of
-the threads, run in turn, has a data race (MojoProof.Core.racy) (ir.fn_0)
+the threads, run in turn, has a data race (MojoProof.Core.racy) (Kernels.setBuf.fn_0)
 -/
 #guard_msgs (whitespace := lax) in
-mojo_safe k2 := ir.prog ir.fn_0
+mojo_safe k2 := Kernels.setBuf.prog Kernels.setBuf.fn_0
   at (launch2 1 1 2 1) [.agg [Witness.ptr 1, .agg [.agg [.agg []], .agg [.agg []]]]]
-    (Witness.mem ir.prog.layout [(4, [7])])
+    (Witness.mem Kernels.setBuf.prog.layout [(4, [7])])
     Kernel.SepChoice (fun _ _ => 0) (Witness.mem_bytesIn _ _) (Witness.mem_free _ _)
 
 end MojoProofTest.HelpWanted.SetZero

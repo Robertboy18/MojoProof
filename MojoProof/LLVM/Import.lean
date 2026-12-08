@@ -79,22 +79,27 @@ mutual
     | t :: ts => t.noSize || Ty.anyNoSize ts
 end
 
-mutual
-  /-- Type `t` is a vector of no elements, `<0 x T>`, or an array, vector or struct holding one
-  (LangRef, "Vector Type": "The number of elements is a constant integer value larger than 0";
-  "Vectors of size zero are not allowed"). The parser reads no such type; `Attr.sigBad` refuses
-  it as a result, parameter or argument type, at import, at the start and at a call. -/
-  def Ty.noLanes : Ty → Bool
-    | .vec n t => n == 0 || t.noLanes
-    | .arr _ t => t.noLanes
-    | .struct fs => Ty.anyNoLanes fs
-    | .int _ | .fp _ | .ptr _ | .void | .label | .metadata => false
-
-  /-- One of the types `ts` holds a vector of no elements (`Ty.noLanes`). -/
-  def Ty.anyNoLanes : List Ty → Bool
-    | [] => false
-    | t :: ts => t.noLanes || Ty.anyNoLanes ts
-end
+/-- Why type `t`, written where LangRef requires a type with a size (a statement's operand,
+result or accessed type, a terminator's operand, a global's type or initializer), is not one, or
+`none`: it has no size (`Ty.noSize`: `void`, `label`, `metadata`, or an aggregate holding one;
+LangRef, "Void Type": it "does not represent any value and has no size"), or it is or holds a
+type LangRef does not allow (`Ty.langBad`: a vector of no elements or of elements no scalar,
+"Vector Type": "Vectors of size zero are not allowed"; an integer type of no bits or of more than
+2^23, "Integer Type"; a pointer type of an address space `spaceOk` refuses, "Data Layout": "The
+value of <as> must be in the range [1,2^24)"); a vector of 2^32 lanes or more or an array of 2^64
+elements or more, LLVM's assembler's limits). The reason is a phrase after the type. The
+importer (`Module.check`) and the start of every function the semantics runs (`Func.check`)
+decide by this one definition, through `Stmt.tyBad`, `Term.tyBad` and `Module.tyBad`; parameters
+are `Attr.sigBad`'s. -/
+def Ty.sizedBad (t : Ty) : Option String :=
+  if t.noSize then some "which has no size"
+  else if t.langBad then some "which is or holds a vector type LangRef (\"Vector Type\") does not \
+    allow (\"Vectors of size zero are not allowed\"; the elements are integers, floating-point \
+    values or pointers), a pointer type of an address space not below 2^24 (\"Data Layout\": \
+    \"The value of <as> must be in the range [1,2^24)\"), \
+    an integer type of no bits or of more than 2^23 (\"Integer Type\"), or a vector of 2^32 \
+    lanes or more or an array of 2^64 elements or more (LLVM's assembler's limits)"
+  else none
 
 /-- The type of a type attribute (`byval(T)`, `sret(T)`, `elementtype(T)`, ...) or of a `range`. -/
 def Attr.sizedTy? : Attr → Option Ty
@@ -553,42 +558,224 @@ def castWhy (op : CastOp) (s t : Ty) : Option String :=
   else some s!"{Printer.castOp op} of an operand written at type {Printer.ty s} to type \
     {Printer.ty t}, which LangRef does not allow"
 
-/-- The first statement of function `fn`, in block order, reachable or not, whose written types
-alone are outside LangRef: a `load`, `store` or `alloca` of a type with no size (`Inst.accessTy`,
-`Ty.noSize`; LangRef, "'load' Instruction": the type "must be a first class type of known size",
-"'store' Instruction": "Only values of first class types of known size ... can be stored",
-"'alloca' Instruction": the type "may be any sized type"), or a cast `castWhy` refuses (a `zext`
-to a type no wider, an `fptoui` of an integer, ...: the cast instruction's Arguments), the reason
-naming the instruction. The importer refuses both, with their place (`Module.check`, `Func.typeBad`
-by `castWhy`); the start of every function the semantics runs (`Func.check`) refuses them by this,
-so a hand-built function the semantics runs has neither. -/
-def Func.stmtTyBad (fn : Func) : Option String :=
-  fn.blocks.toList.findSome? (·.stmts.toList.findSome? fun s =>
-    (match s.inst.accessTy with
-      | some (n, t) => if t.noSize then some s!"{n} of type {Printer.ty t}, which has no size"
-        else none
-      | none => none).orElse fun _ => match s.inst with
-      | .cast op (.mk t _) t' => castWhy op t t'
-      | _ => none)
+/-- Why statement `s`'s written types alone are outside LangRef, or `none`: a `load`, `store` or
+`alloca` of a type with no size (`Inst.accessTy`, `Ty.noSize`; LangRef, "'load' Instruction":
+the type "must be a first class type of known size", "'store' Instruction": "Only values of
+first class types of known size ... can be stored", "'alloca' Instruction": the type "may be any
+sized type"), the reason naming the instruction; then a type of `Inst.sizedTys` that
+`Ty.sizedBad` refuses: one with no size, or one that is or holds a type LangRef does not allow,
+so `%r = add i0 0, 0`. A statement's result type is one of its written types or a vector of a
+written type's lane count (a `shufflevector`'s, its mask's), so this covers it. The importer
+(`Module.check`, with the statement's place) and the start (`Func.stmtTyBad`) refuse a statement
+by this one definition. -/
+def Stmt.tyBad (s : Stmt) : Option String :=
+  (match s.inst.accessTy with
+    | some (n, t) => if t.noSize then some s!"{n} of type {Printer.ty t}, which has no size"
+      else none
+    | none => none).orElse fun _ => s.inst.sizedTys.findSome? fun (t : Ty) =>
+      t.sizedBad.map fun r => s!"operand or result of type {Printer.ty t}, {r}"
 
-/-- Why an operand of function `fn` that names one of its parameters is written at a type that
-is not the parameter's (`Ty.same`), the first in block order, statements before the terminator,
-or `none`. A local's type is its definition's: the importer's typing reads every local so
+/-- Why terminator `t`'s operand types are outside LangRef, or `none`: a type of
+`Term.sizedTys` that `Ty.sizedBad` refuses. The importer (`Module.check`, with the terminator's
+place) and the start (`Func.stmtTyBad`) refuse a terminator by this one definition. -/
+def Term.tyBad (t : Term) : Option String :=
+  t.sizedTys.findSome? fun (ty : Ty) =>
+    ty.sizedBad.map fun r => s!"terminator operand of type {Printer.ty ty}, {r}"
+
+/-- The first statement of function `fn`, in block order, reachable or not, whose written types
+alone are outside LangRef (`Stmt.tyBad`), or which is a cast `castWhy` refuses (a `zext` to a type
+no wider, an `fptoui` of an integer, ...: the cast instruction's Arguments); then a terminator
+whose operand types are (`Term.tyBad`). The parser refuses each type `Ty.langBad` refuses as it
+reads it; the importer refuses the first and the last with their place (`Module.check`, by
+`Stmt.tyBad` and `Term.tyBad`) and casts by `castWhy` (`Func.typeBad`); the start of every
+function the semantics runs (`Func.check`) refuses all three by this, so a hand-built function
+the semantics runs has none of them. -/
+def Func.stmtTyBad (fn : Func) : Option String :=
+  fn.blocks.toList.findSome? fun b => (b.stmts.toList.findSome? fun s =>
+    s.tyBad.orElse fun _ => match s.inst with
+      | .cast op (.mk t _) t' => castWhy op t t'
+      | _ => none).orElse fun _ => b.term.tyBad
+
+mutual
+  /-- Why operand `v`, a member of a constant when `inner` is set (an element of a vector, array or
+  structure constant, a `splat`'s element, a constant expression's operand), is outside LangRef's
+  constants, at every depth, or `none`: a local there (LangRef, "Complex Constants": "Complex
+  constants are a (potentially recursive) combination of simple constants and smaller complex
+  constants"; "Constant Expressions": "Constant expressions are used to allow expressions
+  involving other constants to be used as constants"); a cast constant of an operation that
+  section does not list (`CastOp.const`: `trunc`, `ptrtoint`, `inttoptr`, `bitcast`,
+  `addrspacecast`); or a cast constant `castWhy` refuses between its operand's written type and
+  its target type, the cast instruction's rule (`trunc (i8 1 to i32)`, to a wider type). A local
+  that is the operand itself, inside no constant, passes. The parser refuses a local in a
+  constant and a cast constant of another operation, and `Value.typeBad` a cast constant
+  `castWhy` refuses; the start (`Func.check`, by `Func.constBad`) refuses all three by this. The
+  reason names a local by the function's names `ns`. -/
+  def Value.constWhy (ns : Array String) (inner : Bool) : Value → Option String
+    | .loc r => if inner then
+        some s!"a constant holding the local {Printer.value ns (.loc r)}, where LangRef \
+          (\"Complex Constants\") says \"Complex constants are a (potentially recursive) \
+          combination of simple constants and smaller complex constants\""
+      else none
+    | .vec es | .arr es | .struct es => TValue.allConstWhy ns es
+    | .splat e => e.constWhy ns
+    | .cast op (.mk s w) t => if !op.const then
+        some s!"a {Printer.castOp op} constant, an operation LangRef (\"Constant Expressions\") \
+          lists for no constant expression"
+      else match castWhy op s t with
+        | some e => some s!"a cast constant: {e}"
+        | none => w.constWhy ns true
+    | .gep _ _ b idx => (b.constWhy ns).orElse fun _ => TValue.allConstWhy ns idx
+    | .glob _ | .int _ | .float _ | .null | .undef | .poison | .zero => none
+
+  /-- Why typed operand `v`, a member of a constant, is outside LangRef's constants
+  (`Value.constWhy`), or `none`. -/
+  def TValue.constWhy (ns : Array String) : TValue → Option String
+    | .mk _ v => v.constWhy ns true
+
+  /-- Why one of the typed operands `es`, members of a constant, is outside LangRef's constants
+  (`Value.constWhy`), the first, or `none`. -/
+  def TValue.allConstWhy (ns : Array String) : List TValue → Option String
+    | [] => none
+    | e :: es => (e.constWhy ns).orElse fun _ => TValue.allConstWhy ns es
+end
+
+/-- Why an operand of function `fn`, of a statement or a terminator, the first in block order,
+reachable or not, is or holds a constant outside LangRef's constants (`Value.constWhy` at every
+depth: a local inside a constant, a cast constant of an operation "Constant Expressions" does not
+list, or one `castWhy` refuses), or `none`. The start of every function the semantics runs
+(`Func.check`) refuses such a function by this, so a hand-built function the semantics runs reads
+a register only as an operand itself, and evaluates only cast constants the cast instruction's
+rule admits. -/
+def Func.constBad (fn : Func) : Option String :=
+  let bad := fun (vs : List TValue) => vs.findSome? fun | .mk _ v => v.constWhy fn.names false
+  fn.blocks.toList.findSome? fun b =>
+    (b.stmts.toList.findSome? fun s => bad s.inst.operands).orElse fun _ => bad b.term.operands
+
+/-- Why function `fn` is a definition LangRef forbids by its name, or `none`: a defined function
+(one with blocks) whose name is in the namespace `llvm.` (LangRef, "Intrinsic Functions":
+"Intrinsic function names must all start with an "llvm." prefix. This prefix is reserved in
+LLVM for intrinsic names; thus, function names may not begin with this prefix. Intrinsic
+functions must always be external functions: you cannot define the body of intrinsic
+functions."). A declaration so named passes: it is an intrinsic's. The importer
+(`Module.check`, on every function of the module) and the start of every function the semantics
+runs (`Func.check`) refuse such a definition by this one definition. The name is compared by its
+characters (`List.isPrefixOf`), which the kernel evaluates. -/
+def Func.reservedBad (fn : Func) : Option String :=
+  if !fn.blocks.isEmpty && "llvm.".toList.isPrefixOf fn.name.toList then
+    some s!"not well formed: a definition of '@{fn.name}', a name in the namespace 'llvm.', \
+      which LangRef reserves for intrinsics, whose bodies cannot be defined"
+  else none
+
+/-- Why module `md` holds a name LangRef reserves, or `none`: a defined function in the namespace
+`llvm.` (`Func.reservedBad`), then a global variable in it (LangRef, "Intrinsic Global
+Variables": "This section and all globals that start with "llvm." are reserved for use by
+LLVM"; this library gives none of them a meaning, so `@llvm.used` is refused, not given
+storage). The importer
+(`Module.check`) and the start of every function the semantics runs (`Func.check`) refuse such a
+module by this one definition; names are compared by their characters (`List.isPrefixOf`). -/
+def Module.reservedBad (md : Module) : Option String :=
+  (md.funcs.toList.findSome? Func.reservedBad).orElse fun _ =>
+    (md.globals.toList.find? fun g => "llvm.".toList.isPrefixOf g.name.toList).map fun g =>
+      s!"unsupported: the global variable '@{g.name}', a name in the namespace 'llvm.', which \
+        LangRef reserves for LLVM's own variables (\"Intrinsic Global Variables\": all globals \
+        that start with 'llvm.' are reserved for use by LLVM); this library gives none of them \
+        a meaning"
+
+/-- The linkage types LangRef lists ("Linkage Types") other than `external` and `extern_weak`. -/
+def linkTypes : List String :=
+  ["private", "internal", "available_externally", "linkonce", "weak", "common", "appending",
+   "linkonce_odr", "weak_odr"]
+
+/-- Why global `g` has linkage, preemption or visibility keywords LangRef does not allow
+(`Parser.linkKwsBad false`: one the global grammar does not place before the type or this library
+does not read, two of one kind, out of order, or `internal` or `private` with a visibility other
+than the default), or, if a declaration (no initializer), a linkage type other than `external` or
+`extern_weak` (`linkTypes`), or `none` (`Module.declLinkBad`). -/
+def Global.linkBad (g : Global) : Option String :=
+  ((Parser.linkKwsBad false g.linkage).map fun r => s!"not well formed: the global variable \
+    '@{g.name}' has {r}").orElse fun _ =>
+  if g.init.isSome then none else (g.linkage.find? linkTypes.contains).map
+    fun k => s!"not well formed: the global variable '@{g.name}', declared with no initializer, \
+      has the linkage {k}, where LangRef (\"Linkage Types\") says \"It is illegal for a global \
+      variable or function declaration to have any linkage type other than external or \
+      extern_weak\""
+
+/-- Why function `f` has linkage, preemption or visibility keywords LangRef does not allow
+(`Parser.linkKwsBad true`: one the function grammar does not place before the calling convention,
+such as `unnamed_addr`, or this library does not read, two of one kind, out of order, or
+`internal` or `private` with a visibility other than the default), or, if a declaration (no
+blocks), a linkage type other than `external` or `extern_weak` (`linkTypes`), or `none`
+(`Module.declLinkBad`). -/
+def Func.linkBad (f : Func) : Option String :=
+  ((Parser.linkKwsBad true f.linkage).map fun r => s!"not well formed: the function \
+    '@{f.name}' has {r}").orElse fun _ =>
+  if !f.blocks.isEmpty then none else (f.linkage.find? linkTypes.contains).map
+    fun k => s!"not well formed: the declaration of '@{f.name}' has the linkage {k}, where \
+      LangRef (\"Linkage Types\") says \"It is illegal for a global variable or function \
+      declaration to have any linkage type other than external or extern_weak\""
+
+/-- Why a global variable or function of module `md` has linkage, preemption or visibility
+keywords LangRef does not allow (`Parser.linkKwsBad`: one the grammar does not place there or
+this library does not read, such as `unnamed_addr` before a function's calling convention or the
+linkage `weak`, two of one kind, out of order, or `internal` or `private` with `hidden` or
+`protected`; "Visibility Styles": "A symbol with internal or private linkage must have default
+visibility"), or a declaration of it, a global variable with no
+initializer or a function with no blocks, has a linkage type other than `external` or
+`extern_weak`, the first, globals first, or `none` (LangRef, "Linkage Types": "It is illegal for
+a global variable or function declaration to have any linkage type other than external or
+extern_weak"; `Global.linkBad`, `Func.linkBad`). So `@g = internal addrspace(3) global i32` is
+refused, not read as the dynamic shared block, and so is `@g = internal hidden addrspace(3) global
+i32 undef`. The importer (`Module.check`) and the start of every function the semantics runs
+(`Func.check`) refuse such a module by this one definition. -/
+def Module.declLinkBad (md : Module) : Option String :=
+  (md.globals.toList.findSome? Global.linkBad).orElse fun _ =>
+    md.funcs.toList.findSome? Func.linkBad
+
+/-- Why a global variable of module `md`, the first, is outside LangRef's types, or `none`: its
+address space is one `spaceOk` refuses (LangRef, "Data Layout": "The value of <as> must be in
+the range [1,2^24)"); its type is one `Ty.sizedBad` refuses (it has no size, LangRef "Global
+Variables": "Global variables define regions of memory allocated at compilation time", and a
+`void` one would be given a block of no bytes; or it is or holds a type LangRef does not allow:
+a vector of no elements or of elements no scalar, an integer of no bits or of more than 2^23, a
+pointer of an address space `spaceOk` refuses); or a type written in its initializer is
+(`Value.tys`). So `@g = internal addrspace(3) global <0 x i32> undef` and a hand-built shared
+`void` global are refused, not given a block of no bytes. A function's result and parameter
+types are `Attr.sigBad`'s, a statement's and a terminator's written types `Stmt.tyBad`'s and
+`Term.tyBad`'s, by the same `Ty.sizedBad`; an initializer's value is its type's (`Value.typeBad`,
+at import). The importer (`Module.check`) and the start of every function the semantics runs
+(`Func.check`) refuse such a module by this one definition. -/
+def Module.tyBad (md : Module) : Option String :=
+  md.globals.toList.findSome? fun g =>
+    (if spaceOk g.addrSpace then none else some s!"global '@{g.name}' in address space \
+      {g.addrSpace}, not below 2^24, where LangRef (\"Data Layout\") says \"The value of <as> \
+      must be in the range [1,2^24)\"").orElse fun _ =>
+    (g.ty.sizedBad.map fun r => s!"global '@{g.name}' of type {Printer.ty g.ty}, {r}").orElse
+      fun _ => ((g.init.map Value.tys).getD []).findSome? fun (t : Ty) => t.sizedBad.map fun r =>
+        s!"initializer of global '@{g.name}' holds type {Printer.ty t}, {r}"
+
+/-- Why a local that names one of the parameters of function `fn` is read at a type that is not
+the parameter's (`Ty.same`), the first in block order, statements before the terminator, or
+`none`. Each operand's locals are read at every depth of a constant, each at the type it is
+written at (`TValue.allLocs`: an operand itself, and an element of a vector, array or structure
+constant, a `splat`'s element, a cast constant's operand, a `getelementptr` constant's base or
+index, such as `i32 %0` in the vector constant `<1 x i32> <i32 %0>`). A local's type is its
+definition's: the importer's typing reads every local so, at every depth of a constant too
 (`Func.typeBad`, which refuses such an operand at import, with its place), and the semantics
 reads a register's value whatever type its operand is written at, so the start of every function
 (`Func.check`) refuses such a function by this, for a `Program` built otherwise (a `float`
-parameter read by `add i32`). The locals a statement defines are the importer's typing's alone:
-this reads no data layout, which an `alloca`'s result type needs. -/
+parameter read by `add i32`; one inside a constant, such as an `i32` vector element, the start
+refuses before this, by `Func.constBad`). The locals a statement defines
+are the importer's typing's alone: this reads no data layout, which an `alloca`'s result type
+needs. -/
 def Func.paramUseBad (fn : Func) : Option String :=
-  let bad (v : TValue) : Option String := match v with
-    | .mk t (.loc r) => (fn.params.zipIdx.find? fun (p, _) => p.name == some r).bind fun (p, j) =>
-        if t.same p.ty then none
-        else some s!"an operand %{fn.names.getD r ""} written at type {Printer.ty t}, where \
-          parameter {j} (from 0), which defines it, is of type {Printer.ty p.ty}"
-    | _ => none
+  let bad : Ty × Nat → Option String := fun (t, r) =>
+    (fn.params.zipIdx.find? fun (p, _) => p.name == some r).bind fun (p, j) =>
+      if t.same p.ty then none
+      else some s!"an operand %{fn.names.getD r ""} written at type {Printer.ty t}, where \
+        parameter {j} (from 0), which defines it, is of type {Printer.ty p.ty}"
   fn.blocks.toList.findSome? fun b =>
-    (b.stmts.toList.findSome? fun s => s.inst.operands.findSome? bad).orElse fun _ =>
-      b.term.operands.findSome? bad
+    (b.stmts.toList.findSome? fun s => (TValue.allLocs s.inst.operands).findSome? bad).orElse
+      fun _ => (TValue.allLocs b.term.operands).findSome? bad
 
 /-- The attributes among `as`, the attributes of one parameter, argument or result, that this
 library reads as ABI attributes, in their order: `zeroext`, `signext`, `inreg`, `byval(T)`,
@@ -629,8 +816,16 @@ for one of `ps`, "parameter" or "argument", or "its result ..."), the first of:
   out ("All arguments must be of first class type"), or `label`, `metadata` or an aggregate
   holding one of the three (this library's restriction: no parameter of these has a value it
   reads);
-* `ret`, then one of `ps`, a type holding a vector of no elements (`Ty.noLanes`; LangRef,
-  "Vector Type": "Vectors of size zero are not allowed");
+* `ret`, then one of `ps`, a type that is or holds, at any depth, a vector of no elements or of
+  an element type that is no integer, floating-point or pointer type, or an integer type of no
+  bits or of more than 2^23 (`Ty.langBad`; LangRef, "Vector Type": "elementtype may be any
+  integer, floating-point, pointer type", "Vectors of size zero are not allowed"; "Integer Type":
+  "Any bit width from 1 bit to 2^23 (about 8 million) can be specified"), or a vector of 2^32
+  lanes or more or an array of 2^64 elements or more (LLVM's assembler's limits);
+* the result, then one of `ps`, with a type attribute or a `range` whose type is or holds such a
+  type (`Attr.sizedTy?`, `Ty.langBad`, the same sentences: `ptr byval(<0 x i32>)` and `ptr
+  byval(<1 x [1 x i32]>)`, while `ptr byval([0 x i32])`, `ptr byval(<1 x i32>)` and `ptr
+  byval([1 x <1 x i32>])` pass);
 * one marked `immarg` when `decl` is not set, on a defined function's parameter or at a call
   site (LangRef, "Parameter Attributes", immarg: "This is only valid on intrinsic declarations
   and cannot be applied to a call site or arbitrary function");
@@ -667,6 +862,7 @@ def Attr.sigBad (decl : Bool) (w : String) (ret : Ty) (rs : List Attr)
   let marked (k : String) := (ps.zipIdx.filter fun ((_, as), _) => as.any (key · == k)).map (·.2)
   let srets := marked "sret"
   let rets := marked "returned"
+  let held := fun (as : List Attr) => (as.filterMap Attr.sizedTy?).any Ty.langBad
   let groups := [["byval", "byref", "sret", "inreg"], ["zeroext", "signext"],
     ["readnone", "readonly", "writeonly"], ["sret", "returned"]]
   let groupBad (as : List Attr) : Option (List Attr × List String) := groups.findSome? fun g =>
@@ -683,10 +879,18 @@ def Attr.sigBad (decl : Bool) (w : String) (ret : Ty) (rs : List Attr)
       Instruction\") says \"All arguments must be of first class type\" (void is none; a label \
       or metadata one, or an aggregate holding one, this library's restriction)"
     else none)
-  |>.orElse fun _ => (((if ret.noLanes then some "its result" else none).orElse fun _ =>
-      (ps.zipIdx.find? (·.1.1.noLanes)).map (pos ·.2)).map fun w => s!"{w} of a type holding a \
-    vector of no elements, where LangRef (\"Vector Type\") says \"Vectors of size zero are not \
-    allowed\"")
+  |>.orElse fun _ => (((if ret.langBad then some "its result" else none).orElse fun _ =>
+      (ps.zipIdx.find? (·.1.1.langBad)).map (pos ·.2)).map fun w => s!"{w} of a type holding a \
+    vector of no elements or of elements that are no integers, floats or pointers, where LangRef \
+    (\"Vector Type\") says \"elementtype may be any integer, floating-point, pointer type\" and \
+    \"Vectors of size zero are not allowed\", or an integer type of no bits or of more than 2^23 \
+    (\"Integer Type\"), or a vector of 2^32 lanes or more or an array of 2^64 elements or more \
+    (LLVM's assembler's limits)")
+  |>.orElse fun _ => (((if held rs then some "its result" else none).orElse fun _ =>
+      (ps.zipIdx.find? (held ·.1.2)).map (pos ·.2)).map fun w => s!"{w} with a type attribute \
+    whose type holds a vector of no elements or of elements that are no integers, floats or \
+    pointers, where LangRef (\"Vector Type\") says \"elementtype may be any integer, \
+    floating-point, pointer type\" and \"Vectors of size zero are not allowed\"")
   |>.orElse fun _ => (if decl then none else (marked "immarg").head?.map fun j =>
     s!"{pos j} marked immarg, where LangRef (\"Parameter Attributes\", immarg) says \"This is \
       only valid on intrinsic declarations and cannot be applied to a call site or arbitrary \
@@ -815,7 +1019,10 @@ mutual
   `Func.defBad` refuses first a local no parameter or statement defines, a use its definition does
   not dominate (where the entry reaches it) and a defining statement of no type, so every local
   typed here is defined and dominating, at its definition's type); an integer constant at no integer
-  type; a floating-point literal at no floating-point type; `null` at no pointer type; a global at
+  type; a floating-point literal at no floating-point type, or one that is no value of its
+  floating-point type (`Sem.litOk`: a `0xH` literal at `float`, an `f0x` literal of a `half`'s
+  width at `float`, a `0x` literal not exact at `float`, a decimal one that overflows or
+  underflows at its type); `null` at no pointer type; a global at
   no pointer type, or at `ptr addrspace(k)` when `gs` gives it another address space (a global's
   declared one, 0 for a function: `Module.spaces`), or one `gs` does not know (no global or function
   of the module declares it, or an intrinsic `@llvm.*`, whose address is not a value); a vector,
@@ -840,8 +1047,11 @@ mutual
       | none => none
     | .int k => if t matches .int _ then none
       else some s!"the integer constant {k} written at type {Printer.ty t}"
-    | .float l => if t matches .fp _ then none
-      else some s!"the floating-point constant {Printer.floatLit l} written at type \
+    | .float l => match t with
+      | .fp f => if Sem.litOk f l then none
+        else some s!"the floating-point constant {Printer.floatLit l}, which is no value of type \
+          {Printer.ty t} (Sem.litOk: its form and its value; LangRef, \"Simple Constants\")"
+      | _ => some s!"the floating-point constant {Printer.floatLit l} written at type \
         {Printer.ty t}"
     | .null => if t matches .ptr _ then none
       else some s!"null written at type {Printer.ty t}"
@@ -979,30 +1189,62 @@ theorem Intrinsic.candidates_imm (name : String) (ret : Ty) (params : List Ty) :
 /-- Whether family member `i` is the one function `d` declares: `i`'s LLVM name is `d`'s and
 its signature is `d`'s result and parameter types (`Ty.same`, which the kernel evaluates), as
 `Intrinsic.ofDecl` requires of the member it finds. `Func.check` refuses a declaration read as a
-member it does not declare (a `Program` built otherwise than by the importer). -/
+member it does not declare (a `Program` built otherwise than by the importer). The signature is
+compared first: the kernel compares two types faster than two names. -/
 def Func.declares (d : Func) (i : Intrinsic) : Bool :=
-  i.name == some d.name && match i.sig with
-    | some (r, ps) => r.same d.ret && Ty.sameAll ps (d.params.map (·.ty))
+  match i.sig with
+    | some (r, ps) => r.same d.ret && Ty.sameAll ps (d.params.map (·.ty)) && i.name == some d.name
     | none => false
+
+/-- Why function `f`, a declaration (no blocks), is none this library reads, or `none` (also for
+every definition): a calling convention other than the default (`Func.convBad`); a parameter
+marked `byval`, whose callee reads "a hidden copy of the pointee" (LangRef, "Parameter
+Attributes", byval) while every intrinsic here reads the pointer the caller passes, so `declare
+void @llvm.lifetime.start.p0(ptr byval(i32))` called with `ptr byval(i32) %a` would start a copy,
+no `alloca`; or a name and signature that are no supported intrinsic's (no member of
+`Intrinsic.candidates`, the members `Intrinsic.ofDecl` searches, that `f` declares,
+`Func.declares`: LLVM name and signature exactly the declaration's; LangRef gives each
+intrinsic's signature in its Syntax, such as "declare void @llvm.lifetime.start(ptr
+captures(none) <ptr>)"), so `declare i32 @llvm.lifetime.start.p0(ptr)` and `declare i64
+@llvm.ctlz.i32(i32, i1)` are refused. The importer (`Module.check`) and the
+start of every function the semantics runs (`Func.check`, over every declaration of the module,
+before a call or a lifetime marker is read) refuse by this one definition, which the kernel
+evaluates (`Ty.same`). -/
+def Func.declBad (f : Func) : Option String :=
+  if !f.blocks.isEmpty then none
+  else match f.convBad with
+    | some e => some s!"unsupported: the declaration of '@{f.name}' {e}"
+    | none =>
+      if f.params.any (·.attrs.any (· matches .ty "byval" _)) then
+        some s!"unsupported: the declaration of '@{f.name}' has a parameter marked byval, for \
+          which LangRef (\"Parameter Attributes\", byval) says \"a hidden copy of the pointee is \
+          made between the caller and the callee\", while this library's intrinsics read the \
+          caller's pointer"
+      else if (Intrinsic.candidates f.name f.ret (f.params.map (·.ty))).any f.declares then none
+      else some s!"unsupported intrinsic '@{f.name}' (declared, not defined)"
 
 /-- The argument positions (from 0) at which a call of function `d` must pass a constant: those
 `Intrinsic.imm` gives the first family member of `d`'s name among the members that take a
-constant somewhere at the result type `d` declares or at one of its parameter types
+constant somewhere at the result type `d` declares or at its first parameter's type
 (`Intrinsic.immMembers`, the list of `Intrinsic.candidates_imm`), whatever `d`'s attributes (the
 second argument of `llvm.ctlz` and `llvm.cttz`: LangRef, "'llvm.ctlz.*' Intrinsic", Arguments:
 "The second argument is a constant flag"; the index of `llvm.vector.extract`; the operand of
 `cp.async.wait.group`), then the other positions of the parameters `d` marks `immarg` (LangRef,
 "Parameter Attributes", immarg: "This indicates the parameter is required to be an immediate
 value"), in parameter order. A declaration `i64 @llvm.ctlz.i32(i32, i1)`, whose result is not
-the type its name mangles, has its name's flag position all the same, by the member at its
+the type its name mangles, has its name's flag position all the same, by the member at its first
 parameter's type. The importer (`Module.check`), the start of the calling function
 (`Func.callsBad`, in `Func.check`) and the interpreter's call (`Func.callPreBad`, in `exec`,
 before it dispatches to the callee) read the positions here. The lists are those of
 `Intrinsic.immMembers` rather than the filter of all the candidates: the same members, and an
-evaluation, `whnf` included, that compares names and parses none. -/
+evaluation, `whnf` included, that compares names and parses none. The two types are the only ones
+a member's name there mangles (`cp.async.wait.group` none, `vector.extract` its result and first
+parameter, `ctlz` and `cttz` their result, which is their first parameter's type), so a member at
+another parameter's type is never one `d` declares (`Func.declares`), and the importer refuses a
+declaration that declares none (`Intrinsic.ofDecl`). -/
 def Func.immPos (d : Func) : List Nat :=
   let ps := d.params.map (·.ty)
-  let is := (((d.ret :: ps).flatMap fun t => Intrinsic.immMembers t ps).find? fun i =>
+  let is := (([d.ret, ps.headD .void].flatMap fun t => Intrinsic.immMembers t ps).find? fun i =>
     i.name == some d.name).toList.flatMap Intrinsic.imm
   is ++ (d.params.zipIdx.filter fun (p, j) =>
     p.attrs.contains (.flag "immarg") && !is.contains j).map (·.2)
@@ -1103,6 +1345,29 @@ def Term.dests : Term → List Nat
   | .condBr _ d e => [d, e]
   | .switch _ _ d cs => d :: cs.map (·.2)
   | .ret _ | .unreachable => []
+
+/-- Whether instruction `i` is a `phi`. -/
+def Inst.isPhi : Inst → Bool
+  | .phi _ _ => true
+  | _ => false
+
+/-- Why the entry block of function `fn`, its first block, breaks LangRef's rules of it, or `none`
+(LangRef, "Functions": "The first basic block in a function is special in two ways: it is
+immediately executed on entrance to the function, and it is not allowed to have predecessor basic
+blocks (i.e., there can not be any branches to the entry block of a function). Because the block
+can have no predecessors, it also cannot have any PHI nodes."): the first block, in block order,
+whose terminator has the entry block as a target (`Term.dests`), then a `phi` in the entry block
+(`Inst.isPhi`). The reason names the branching block and the entry block, or the entry block, and
+the function. The importer (`Module.check`) and the start of every function (`Func.check`) refuse
+such a function by this one definition; a function of no blocks gives `none`. -/
+def Func.entryBlockBad (fn : Func) : Option String :=
+  fn.blocks.toList.head?.bind fun e =>
+    ((fn.blocks.toList.find? (·.term.dests.contains e.label)).map fun b =>
+      s!"branch from '%{fn.names.getD b.label ""}' to the entry block \
+        '%{fn.names.getD e.label ""}' in '@{fn.name}'").orElse fun _ =>
+    if e.stmts.toList.any (·.inst.isPhi) then
+      some s!"phi in the entry block '%{fn.names.getD e.label ""}' of '@{fn.name}'"
+    else none
 
 /-- The block of each local name of function `fn`: `some i` for the label of block `i` (its
 position in `fn.blocks`), `none` for a name that labels no block; one array over the names, which
@@ -1498,34 +1763,102 @@ def Module.spaces (m : Module) (g : String) : Option Nat :=
   | some d => some d.addrSpace
   | none => if m.funcs.any (·.name == g) && !g.startsWith "llvm." then some 0 else none
 
-/-- Why `mask`, the mask of a `shufflevector` whose first operand is written at type `ta`, is not
-a mask LangRef admits, or `none` (LangRef, "'shufflevector' Instruction", Arguments: "The third
-argument is a shuffle mask vector constant whose element type is i32. The mask vector elements
-must be constant integers or poison values"; Semantics: "Non-negative elements in the mask
-represent an index into the concatenated pair of input vectors", and the legacy `undef` element
-it still accepts): `zeroinitializer`, `poison` or `undef`, or a vector constant whose elements
-are each `i32 k` with `0 ≤ k` below twice the lane count of `ta` (the two inputs; `k` written as a
-number or as `zeroinitializer`, `Value.intConst`: LangRef, "Complex Constants", makes
-`zeroinitializer` the zero of its type), `i32 poison` or `i32 undef`, or `splat` of one such
-element (LangRef, "Complex Constants": `splat (i32 11)` is the vector whose elements are all
-`i32 11`). Anything else is refused by name: a local (a register or parameter, whose value
-is not a constant), another constant, or an element out of range. The reason names the mask
-(`Printer.value` with the function's names `ns`). -/
-def maskWhy (ns : Array String) (ta : Ty) (mask : Value) : Option String :=
-  let n := match ta with | .vec n _ => n | _ => 0
-  let elt : TValue → Option String
-    | .mk (.int 32) .poison | .mk (.int 32) .undef => none
-    | .mk t v => match t, v.intConst with
-      | .int 32, some k => if 0 ≤ k && k < 2 * n then none
-        else some s!"with the mask element {k}, no lane of the two inputs' {2 * n}"
-      | _, _ => some s!"with the mask element {Printer.tvalue ns (.mk t v)}, no i32 constant, \
-          poison or undef"
-  match mask with
-  | .zero | .poison | .undef => none
-  | .vec es => es.findSome? elt
-  | .splat e => elt e
-  | .loc _ => some s!"with the mask {Printer.value ns mask}, a register, no constant"
-  | v => some s!"with the mask {Printer.value ns v}, no vector of i32 constants, poison or undef"
+/-- Why an operand of function `fn`, of a statement or a terminator, the first in block order,
+reachable or not, holds a constant not of its written type at some depth, or `none`: the
+importer's recursive check of a constant against its type (`Value.typeBad`, with the address
+spaces `gs` of the module's globals, `Module.spaces`), run with no local's type known, so a local
+passes here (`Func.paramUseBad` and `Func.typeBad` read locals). Refused: a vector or array
+constant of another element count or element type than its type's (`<1 x i32> <i32 7, i32 99>`),
+a struct constant of other fields, a `splat` of another element type, a `getelementptr` or cast
+constant of another type or with an operand not of its written type, a constant of another class
+(LangRef, "Complex Constants": "Vector constants must have vector type, and the number and types
+of elements must match those specified by the type"; "Constant Expressions"), and a
+global at another space or no global of the module. The importer refuses these by `Value.typeBad`
+(`Func.typeBad`, with the locals' types); the start (`Func.check`) refuses them by this, with
+`Module.spaces`, so a hand-built function the semantics runs reads each constant at its type. -/
+def Func.constTypeBad (gs : String → Option Nat) (fn : Func) : Option String :=
+  let bad := fun (vs : List TValue) => vs.findSome? fun
+    | .mk t v => v.typeBad (fun _ => none) gs fn.names t
+  fn.blocks.toList.findSome? fun b =>
+    (b.stmts.toList.findSome? fun s => bad s.inst.operands).orElse fun _ => bad b.term.operands
+
+mutual
+  /-- The typed values of metadata operand `d`, at every depth of a node (`!{i32 1, !{i64 2}}`
+  holds `i32 1` and `i64 2`). -/
+  def MD.vals : MD → List TValue
+    | .val v => [v]
+    | .node ops => MD.listVals ops
+    | .ref _ | .str _ => []
+
+  /-- The typed values of metadata operands `ds`, each at every depth (`MD.vals`). -/
+  def MD.listVals : List MD → List TValue
+    | [] => []
+    | d :: ds => d.vals ++ MD.listVals ds
+end
+
+/-- A node number that metadata nodes `ds` define twice, the first whose later definition
+follows, or `none`. -/
+def MD.twiceId : List (Nat × MD) → Option Nat
+  | [] => none
+  | (k, _) :: ds => if ds.any (·.1 == k) then some k else MD.twiceId ds
+
+/-- Why the numbered metadata nodes of module `m` are not well formed, or `none`: a node number
+defined twice (`MD.twiceId`; LLVM's parser refuses a redefinition, as the text parser does by
+`Module.twice`), or, the first at any depth of a node, a typed value that is no constant of its
+written type: a type written in it that `Ty.sizedBad` refuses (`TValue.tys`), a local in it
+(metadata nodes are outside every function), a constant LangRef's constants do not hold
+(`TValue.constWhy`: a cast constant of an operation "Constant Expressions" does not list, such as
+`zext (i8 1 to i16)`), or a value `Value.typeBad` refuses at its type, the constant check of an
+instruction's operand (with the address spaces of `m`'s globals, `Module.spaces`). So
+`!0 = !{i32 null}` and `!0 = !{i32 0xH3C00}` are refused (LangRef, "Simple Constants": "The
+identifier ‘null’ is recognized as a null pointer constant and must be of pointer type";
+"Floating-point constants must have a floating-point type"). The importer (`Module.check`) and the
+start of every function the semantics runs (`Func.check`: the start reads metadata, a kernel's
+`!nvvm.annotations` entries, `Func.annots`, and the nodes of `!invariant.load` and `!noundef`,
+`Func.loadMdBad`) refuse such a module by this one definition. -/
+def Module.mdBad (m : Module) : Option String :=
+  (MD.twiceId m.mds.toList).map (fun k => s!"not well formed: the metadata node !{k} is defined \
+    twice") <|>
+  m.mds.toList.findSome? fun (k, d) => (MD.vals d).findSome? fun (tv : TValue) =>
+    let sized := tv.tys.findSome? fun (u : Ty) =>
+      u.sizedBad.map fun r => s!"a value of type {Printer.ty u}, {r}"
+    let named := if (TValue.allLocs [tv]).isEmpty then none
+      else some "a local name, where a metadata node is outside every function"
+    let typed := match tv with
+      | .mk t v => v.typeBad (fun _ => none) m.spaces #[] t
+    (((sized.orElse fun _ => named).orElse fun _ => tv.constWhy #[]).orElse fun _ => typed).map
+      fun e => s!"not well formed: the metadata node !{k} holds {e}"
+
+/-- Why a statement of function `fn` carries an `!invariant.load` or `!noundef` attachment whose
+node, looked up by its number in the metadata nodes `mds` (the first with that number), is missing
+or not the empty node `!{}`, the first in block order, or `none`. LangRef ("'load' Instruction",
+Arguments): "The optional !invariant.load metadata must reference a single metadata name
+<empty_node> corresponding to a metadata node with no entries", and "The optional !noundef
+metadata must reference a single metadata name <empty_node> corresponding to a node with no
+entries"; LLVM's parser refuses a reference to a node the module does not define. The importer
+(`Module.check`) and the start of every function the semantics runs (`Func.check`) refuse such a
+function by this one definition, so the step applies either promise (`exec`'s `load`, which reads
+the attachment by its name) only where its node is the empty node (`Func.loadMd_empty`). -/
+def Func.loadMdBad (mds : Array (Nat × MD)) (fn : Func) : Option String :=
+  fn.blocks.toList.findSome? fun b => b.stmts.toList.findSome? fun st =>
+    st.md.findSome? fun (k, n) =>
+      if (k == "invariant.load" || k == "noundef") &&
+          !(mds.toList.find? (·.1 == n) matches some (_, .node [])) then
+        some s!"not well formed: a statement of '@{fn.name}' (block \
+          '%{fn.names.getD b.label ""}') carries !{k} !{n}, whose node is missing or not empty, \
+          where LangRef (\"'load' Instruction\") says the !{k} metadata \"must reference a \
+          single metadata name <empty_node>\" of a node with no entries"
+      else none
+
+/-- Why `mask`, the mask of a `shufflevector` whose first operand is written at type `ta`, written
+at type `tm`, is not a mask LangRef admits, or `none`: the start's rule, `Value.maskBad` at the
+lane counts of `ta` and `tm` (0 for a type that is no vector), each element an `i32` constant
+below twice the lane count of `ta`, `i32 poison` or `i32 undef`, one per lane of `tm`. The reason
+names the mask and the element (`Printer.value` and `Printer.tvalue` with the function's names
+`ns`). -/
+def maskWhy (ns : Array String) (ta tm : Ty) (mask : Value) : Option String :=
+  let lanes : Ty → Nat := fun | .vec n _ => n | _ => 0
+  mask.maskBad (Printer.value ns) (Printer.tvalue ns) (lanes ta) (lanes tm)
 
 /-- The first reason, in block order, that an operand of function `fn` of module `m` (data
 layout `l`) is not of the type it is written at, or `none`. Each local's type is its
@@ -1582,7 +1915,7 @@ def Func.typeBad (m : Module) (l : Sem.Layout) (fn : Func) : Option String :=
             | none => some s!"{at_ s!"statement {i}"}: insertvalue at indices \
                 {", ".intercalate (idx.map toString)}, not within the type {Printer.ty t}"
           | .insertelement (.mk t _) (.mk te _) (.mk ti _) => (match t with
-            | .vec _ e => if !te.same e then
+            | .vec _ _ => if !t.eltIs te then
                 some s!"insertelement of a value written at type {Printer.ty te} into a vector \
                   of type {Printer.ty t}"
               else if !(ti matches .int _) then
@@ -1597,10 +1930,11 @@ def Func.typeBad (m : Module) (l : Sem.Layout) (fn : Func) : Option String :=
             if !tb.same ta then
               some s!"{at_ s!"statement {i}"}: shufflevector of a second vector written at type \
                 {Printer.ty tb}, the first written at type {Printer.ty ta}"
-            else if !(tm matches .vec _ (.int 32)) then
+            else if !tm.maskTy then
               some s!"{at_ s!"statement {i}"}: shufflevector with a mask written at type \
                 {Printer.ty tm}, no vector of i32"
-            else (maskWhy ns ta mv).map fun e => s!"{at_ s!"statement {i}"}: shufflevector {e}"
+            else (maskWhy ns ta tm mv).map fun e =>
+              s!"{at_ s!"statement {i}"}: shufflevector {e}"
           | .cast op (.mk ts _) t =>
             (castWhy op ts t).map fun e => s!"{at_ s!"statement {i}"}: {e}"
           | _ => none)).orElse fun _ =>
@@ -1630,10 +1964,10 @@ reserved in LLVM for intrinsic names; thus, function names may not begin with th
 Intrinsic functions must always be external functions: you cannot define the body of intrinsic
 functions"; "Intrinsic Global Variables": "This section and all globals that start with "llvm."
 are reserved for use by LLVM", whose variables, such as `@llvm.used`, this library gives no
-meaning; one check, the first such name in the order of the definitions and then the globals; the
-reason names the function or the global), so a call to an intrinsic's name runs the intrinsic;
-every called function is
-defined or a recognized intrinsic, every inline assembly call is of a form `AsmCall.ofText?`
+meaning; the first such definition by `Func.reservedBad`, the start's rule too, then the first
+such global; the reason names the function or the global), so a call to an intrinsic's name
+runs the intrinsic; every called function is defined or a recognized intrinsic, every inline
+assembly call is of a form `AsmCall.ofText?`
 recognizes and passes `AsmCall.checkCall` (no fast-math flags, no argument with an attribute, ABI
 or other: an inline-asm operand has no parameter to match, and the form's operands), no
 terminator (`br`, conditional `br`, `switch`) has its
@@ -1641,17 +1975,23 @@ function's entry block, the first block, as a target (LLVM's verifier: the entry
 predecessors), no entry block has a `phi` (LangRef, "Functions": "The first basic block in a
 function is special in two ways: it is immediately executed on entrance to the function, and it is
 not allowed to have predecessor basic blocks (i.e., there can not be any branches to the entry block
-of a function). Because the block can have no predecessors, it also cannot have any PHI nodes."),
-and no `load`, `store` or `alloca` is of a type with no size (`Ty.noSize`; LangRef, "store": "Only
-values of first class types of known size ... can be stored", "load": the type "must be a first
-class type of known size", "alloca": the type "may be any sized type"), nor is any type of
-`Inst.sizedTys` or `Term.sizedTys` (which hold the types written inside constant operands,
-`TValue.tys`), a parameter's type or the type of its `byval(T)`-like attribute, a global's type, or
-a type written inside a global's initializer (`Value.tys`) (LangRef, "Array Type": the element type
-is "any type with a size", so `[0 x void]` has none; "Void Type": `void` "has no size"). Metadata
-operands are not checked. Errors name the offending callee, the assembly's template and constraints,
-for a recognized form the check that fails, the branching block and the entry block, the entry block
-with a `phi`, and the instruction, operand or result (a type inside a constant operand is the
+of a function). Because the block can have no predecessors, it also cannot have any PHI nodes.";
+`Func.entryBlockBad`, which the start runs too), no statement carries an `!invariant.load` or
+`!noundef` attachment whose node is missing or not empty (`Func.loadMdBad`, the start's rule too),
+and no statement or terminator has a written
+type `Stmt.tyBad` or `Term.tyBad` refuses (the start's rule, `Func.stmtTyBad`: a `load`, `store`
+or `alloca` of a type with no size, or a type of `Inst.sizedTys` or `Term.sizedTys`, which hold
+the types written inside constant operands, `TValue.tys`, that `Ty.sizedBad` refuses: one with no
+size or one LangRef does not allow, so `%r = add i0 0, 0`), nor is the type of a parameter's
+`byval(T)`-like attribute one with no size (LangRef, "Array Type": the element type is "any
+type with a size", so `[0 x void]` has none; "Void Type": `void` "has no size"); before the
+functions, no global has an address space, a type or a type in its initializer `Module.tyBad`
+refuses, no metadata node number is defined twice, and no numbered metadata node holds a typed
+value that is no constant of its type (`Module.mdBad`, the start's rules too). Errors name the
+offending callee, the assembly's template and constraints, for a recognized form the check that
+fails, the branching block and the entry
+block, the entry block with a `phi`, and the instruction, operand or result (a type inside a
+constant operand is the
 operand's, with its block and statement number), terminator operand (with its block), parameter,
 global or global's initializer and the type with no size, each with its function. Then, for each
 function: no parameter marked `byval` is of another type than a pointer (LangRef, "Parameter
@@ -1680,7 +2020,13 @@ LLVM's verifier refuses, on a parameter or on the result, two `returned` paramet
 one whose type and the result type are not valid `bitcast` operands; a declaration that is no
 recognized intrinsic is refused before, whatever its attributes); no intrinsic declaration has a
 calling convention other than the
-default (`Func.convBad`: every call the parser reads is of the default); no definition with the
+default (`Func.convBad`: every call the parser reads is of the default; both by `Func.declBad`);
+no name LangRef reserves (`Module.reservedBad`), no symbol with linkage keywords LangRef does not
+allow and no declaration of a linkage other than `external` or `extern_weak`
+(`Module.declLinkBad`), and no global of a type LangRef does not allow (`Module.tyBad`), first; no
+`atomicrmw` of a bit width at the layout no power of two of at least 8 (`Func.rmwBad` with the
+pointer sizes of the layout parsed here, the `Program`'s), last; no definition
+with the
 `ptx_kernel` calling convention has a result other than `void` (`Func.entryBad`: a kernel is a PTX
 `.entry`, which has no return parameter); after the checks above of it: every branch and `switch`
 destination is a block, every `switch`'s condition is
@@ -1724,23 +2070,19 @@ parser reading no other); and no statement is one `Inst.staticBad` refuses and n
 `Term.classBad` or `Term.retBad` refuses (`Func.staticBadAt`, whose reason names the function,
 block and statement or terminator): the static check of each operand's class, `select`,
 `llvm.vector.extract`, `switch` and `ret`, on every function, called or not (`Func.check` repeats
-it at a launch and at each call, for a `Program` built otherwise). Last, for each global after
-its size checks: its initializer is of its written type at every depth, each global or function
-it names declared and at its address space, no intrinsic named as a value, and each cast constant
+it at a launch and at each call, for a `Program` built otherwise). Last, for each global: its
+initializer is a constant (`Value.constWhy`: no local, no cast constant of an operation
+"Constant Expressions" does not list, at every depth), of its written type at every depth,
+each global or function it names declared and at its address space, no intrinsic named as a value,
+and each cast constant
 one `castWhy` admits (`Value.typeBad` with `Module.spaces`; the reason names the global). -/
 def Module.check (m : Module) (sha : String) : Except String Program := do
   let layout ← Sem.Layout.parse (m.datalayout.getD "")
   let defs := m.funcs.toList.filter (fun f => !f.blocks.isEmpty) |>.map (·.name)
-  let named := defs.map (·, true) ++ m.globals.toList.map (·.name, false)
-  match named.find? (·.1.startsWith "llvm.") with
-  | some (n, true) =>
-    throw s!"not well formed: a definition of '@{n}', a name in the namespace 'llvm.', which \
-      LangRef reserves for intrinsics, whose bodies cannot be defined"
-  | some (n, false) =>
-    throw s!"unsupported: the global variable '@{n}', a name in the namespace 'llvm.', which \
-      LangRef reserves for LLVM's own variables (\"Intrinsic Global Variables\": all globals that \
-      start with 'llvm.' are reserved for use by LLVM); this library gives none of them a meaning"
-  | none => pure ()
+  if let some e := m.reservedBad then throw e
+  if let some e := m.declLinkBad then throw e
+  if let some e := m.tyBad then throw e
+  if let some e := m.mdBad then throw e
   -- a group's attributes are the function attributes of the functions that name it: one that
   -- `Attr.places` does not allow on a function is refused
   for (k, as) in m.attrGroups do
@@ -1754,7 +2096,7 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
   -- each intrinsic declaration with its member (a call's immediate positions are
   -- `Func.immPos` of its callee: the member's `Intrinsic.imm` and the declaration's `immarg`)
   let imms ← m.funcs.toList.filter (·.blocks.isEmpty) |>.mapM fun f => do
-    if let some e := f.convBad then throw s!"unsupported: the declaration of '@{f.name}' {e}"
+    if let some e := f.declBad then throw e
     match Intrinsic.ofDecl f.name f.ret (f.params.map (·.ty)) with
     | some i => pure (f.name, i)
     | none => throw s!"unsupported intrinsic '@{f.name}' (declared, not defined)"
@@ -1773,31 +2115,19 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
           if let some a := AsmCall.ofText? se t k then
             if let .error e := a.checkCall fm r args then
               throw s!"unsupported inline asm \"{t}\", \"{k}\" in '@{f.name}': {e}"
-    if let some e := f.blocks[0]? then
-      for b in f.blocks do
-        if b.term.dests.contains e.label then
-          throw s!"branch from '%{f.names.getD b.label ""}' to the entry block \
-            '%{f.names.getD e.label ""}' in '@{f.name}'"
-      if e.stmts.any (· matches ⟨_, .phi _ _, _⟩) then
-        throw s!"phi in the entry block '%{f.names.getD e.label ""}' of '@{f.name}'"
+    if let some e := f.entryBlockBad then throw e
+    if let some e := f.loadMdBad m.mds then throw e
     for b in f.blocks do
       let bn := s!"'%{f.names.getD b.label ""}'"
       let mut i := 0
       for s in b.stmts do
-        if let some (n, t) := s.inst.accessTy then
-          if t.noSize then
-            throw s!"{n} of type {Printer.ty t}, which has no size, in '@{f.name}'"
-        for t in s.inst.sizedTys do
-          if t.noSize then
-            throw s!"operand or result of type {Printer.ty t}, which has no size, in '@{f.name}' \
-              (block {bn}, statement {i})"
+        if let some e := s.tyBad then
+          throw s!"{e}, in '@{f.name}' (block {bn}, statement {i})"
         i := i + 1
-      for t in b.term.sizedTys do
-        if t.noSize then
-          throw s!"terminator operand of type {Printer.ty t}, which has no size, in '@{f.name}' \
-            (block {bn})"
+      if let some e := b.term.tyBad then
+        throw s!"{e}, in '@{f.name}' (block {bn})"
     for p in f.params do
-      for t in p.ty :: p.attrs.filterMap Attr.sizedTy? do
+      for t in p.attrs.filterMap Attr.sizedTy? do
         if t.noSize then
           throw s!"parameter of type {Printer.ty t}, which has no size, in '@{f.name}'"
     for (p, j) in f.params.zipIdx do
@@ -1862,12 +2192,13 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
                         floating-point constant. Undef or constant expressions are not valid.\")"
         k := k + 1
     if let some e := f.staticBadAt then throw e
+    if let some e := f.rmwBad fun a => (layout.ptr a).1 then
+      throw s!"unsupported: {e} in '@{f.name}'"
   for g in m.globals do
-    if g.ty.noSize then
-      throw s!"global '@{g.name}' of type {Printer.ty g.ty}, which has no size"
-    for t in (g.init.map Value.tys).getD [] do
-      if t.noSize then
-        throw s!"initializer of global '@{g.name}' holds type {Printer.ty t}, which has no size"
+    -- an initializer is a constant (LangRef, "Global Variables": `<InitializerConstant>`):
+    -- no local and no constant expression of an operation LangRef does not list
+    if let some e := g.init.bind (·.constWhy #[] true) then
+      throw s!"not well formed: the initializer of global '@{g.name}' is or holds {e}"
     if let some e := g.init.bind fun v => v.typeBad (fun _ => none) m.spaces #[] g.ty then
       throw s!"type mismatch in the initializer of global '@{g.name}': {e}"
   let kernels := m.funcs.toList.filter (·.cconv == some "ptx_kernel") |>.map (·.name)

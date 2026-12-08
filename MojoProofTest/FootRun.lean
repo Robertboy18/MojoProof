@@ -190,7 +190,9 @@ theorem vadd_store_guard :
     Kernel.Extent.mul (.word 3) (.const 4) =
       .mul (.word 3) (.const (Kernels.vadd.prog.layout.stored (.fp .float))) := by
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -,
-    ⟨k, _, -, hg, -⟩ | ⟨_, -, -, -, -, ⟨⟩, -⟩, hx, -⟩ := Kernel.accOf_some vadd_store_acc
+    ⟨k, _, -, hg, -⟩ | ⟨_, -, -, -, -, ⟨⟩, -⟩ | ⟨_, _, -, -, -, -, -, ⟨⟩⟩ |
+    ⟨_, _, _, -, -, -, -, ⟨⟩, -⟩, hx, -⟩ :=
+    Kernel.accOf_some vadd_store_acc
   obtain ⟨hc, rfl, -⟩ := Kernel.findSome?_guardBound hg
   exact ⟨⟨k, hc⟩, hx⟩
 
@@ -240,12 +242,15 @@ theorem vadd_path_guard : ∀ j < 3, ∃ x a, vaddB21.2.2.effs[j]? = some x ∧ 
       vaddAccs[j]? = some (vaddAccs.getD j guardAcc) ∧
       Kernel.effAcc Kernels.vadd.prog Kernels.vadd.fn_0 4 [vaddB21.2.2, vaddS4]
         [([vaddS4], .node 15, true)] vaddB21.2.2.effs[j]! = some (some (vaddAccs.getD j guardAcc)) ∧
-      (vaddAccs.getD j guardAcc).2 = some ⟨3, 32, 2 ^ 31⟩ := by decide +kernel
+      (vaddAccs.getD j guardAcc).2 = some ⟨3, 32, 2 ^ 31⟩ ∧
+      (vaddAccs.getD j guardAcc).1.xor = none := by decide +kernel
   intro j hj
-  obtain ⟨hx, ha, he, hs⟩ := key j hj
+  obtain ⟨hx, ha, he, hs, hxn⟩ := key j hj
   obtain ⟨-, -, lbl, pc, p, hlp, ctx₁, glbl, gpc, base, idx, hn, hor⟩ :=
     Kernel.pathAccs_guard vaddAccs_of hps hx (a := vaddAccs.getD j guardAcc) (by rw [hg]; exact he)
-  obtain ⟨k, tw, hk, g, hgm, cnt, hgc⟩ := hor.resolve_right fun h => nomatch h.1.symm.trans hs
+  obtain ⟨k, tw, hk, g, hgm, cnt, hgc⟩ := hor.resolve_right fun h =>
+    h.elim (fun h => nomatch h.1.symm.trans hs) fun h =>
+      h.elim (fun ⟨_, h, _⟩ => nomatch h.symm.trans hxn) fun ⟨_, _, h, _⟩ => nomatch h.symm.trans hs
   rw [hg, List.mem_singleton] at hgm
   subst hgm
   rw [hs] at hgc
@@ -532,8 +537,9 @@ theorem vaddF_effAt21 {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat
   have hp : (4, vaddD4, vaddS4) :: [vaddB21, Kernels.vadd.paths.head![2]!] ∈
       Kernels.vadd.paths := by decide +kernel
   rw [← Kernels.vadd_cells L]
-  refine Kernel.Foot.effAt_reach vaddF_of hL (by decide +kernel) hP h hk hf hM n hp
-    (List.prefix_append [vaddB21] [_]) vadd_path2_phi ?_
+  refine fun x hx => Kernel.Foot.EffAt.unpair (fun e he _ => by simp [vaddF_xor e he])
+    (Kernel.Foot.effAt_reach vaddF_of hL (by decide +kernel) hP h hk hf hM n hp
+      (List.prefix_append [vaddB21] [_]) vadd_path2_phi ?_ (by rfl) x hx)
   rintro qs y ⟨t, ht⟩
   rcases qs with _ | ⟨a, qs⟩
   · simp only [List.nil_append, List.singleton_append, List.cons.injEq] at ht

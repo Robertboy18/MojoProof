@@ -120,11 +120,11 @@ condition to a word, and each `Cond.mem` run of effects succeeding), the paths s
 (`Kernel.Foot.Step`) at the thread's elements `Kernel.pairIx` of its cell (`Kernel.cellOf`) and
 each buffer's partner's argument (`Kernel.wordArg`): the last block's effects of a walk run,
 since the entry check puts their run among the block's conditions (`WalkWith.run_last`), and
-they add `F`'s accesses (`Kernel.Foot.Accs.of_foot`) at the thread's cell, which is its one
-element of each buffer since no buffer of a computed footprint has a partner
-(`Kernel.footOf_xor_none`, `Kernel.pairIx_none`, `Kernel.Foot.Step.congr`). The premise left
-to the caller is `hG`, the guards; the ones that carry the weight of the rest are `hF`, `hc`,
-`hP` and the walk. -/
+they add `F`'s accesses (`Kernel.Foot.Accs.of_foot`): the writes and the reads of a written
+buffer at those elements, the thread's cell of a buffer with no partner, and of a buffer with one
+the cell and the partner cell above it (`Kernel.xorQ_cell`, `Kernel.xorCnt_cell`); a read of a
+block no written buffer names at any offset. The premise left to the caller is `hG`, the guards;
+the ones that carry the weight of the rest are `hF`, `hc`, `hP` and the walk. -/
 theorem Kernel.Foot.step_of_foot {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
@@ -140,10 +140,6 @@ theorem Kernel.Foot.step_of_foot {P : Program} {fn : Func}
     Kernel.Foot.Step F fn args
       (Kernel.pairIx (fun _ => Kernel.cellOf fn L) fun e => e.xor.map (Kernel.wordArg args)) wd
       false paths g c := by
-  refine Kernel.Foot.Step.congr (ix := fun _ t j => j = Kernel.cellOf fn L t)
-    (fun e he t j => (Kernel.pairIx_none (f := fun _ => Kernel.cellOf fn L)
-      (x := fun e => e.xor.map (Kernel.wordArg args))
-      (by simp [Kernel.footOf_xor_none hF e he]) t j).symm) ?_
   intro k hk M f hM hT hf
   refine ⟨hG k hk M f hM hf, fun l ds S q hp hw hr => ?_⟩
   obtain ⟨me, hme⟩ := WalkWith.run_last (coversEntryWith_mem_effs hc _ hp) hw
@@ -152,29 +148,9 @@ theorem Kernel.Foot.step_of_foot {P : Program} {fn : Func}
     me, hme, Kernel.Foot.Accs.of_foot hF hL hn hP h hk hf hM 0 hp hw hr hwd hT hme hfn⟩
 
 -- `Kernel.Foot.step_of_foot`'s 81e79848 form, the thread's cell as its one element of each
--- buffer: no buffer of a computed footprint has a partner (`Kernel.footOf_xor_none`,
--- `Kernel.Foot.Step.unpair`).
-example {P : Program} {fn : Func}
-    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
-    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
-    {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F)
-    (hc : coversEntryWith false P fn paths = true) (hn : noAlloca paths = true)
-    (hL : F.launch L = true) (hP : F.Pre fn P.layout args m)
-    (h : Grid.start P fn L args m ch oracle = .ok (g, c))
-    (hG : ∀ k < g.threads.size, ∀ M f, Kernel.Foot.Keeps F fn args g.mem (· = k) M →
-      (Grid.thread g k).frames = [f] →
-      ∀ p ∈ paths, PathGuard false (Valuation.entry (c k) 0 M f) p)
-    {wd : Kernel.FootBuf → Nat} (hwd : ∀ e ∈ F.bufs, Kernel.FootBuf.width e = wd e)
-    (hfn : P.entry fn.name = some fn := by rfl) :
-    Kernel.Foot.Step F fn args (fun _ t j => j = Kernel.cellOf fn L t) wd false paths g c :=
-  (Kernel.Foot.step_of_foot hF hc hn hL hP h hG hwd hfn).unpair fun e he => by
-    simp [Kernel.footOf_xor_none hF e he]
-
--- `Kernel.Foot.step_of_foot`'s 7059b5af form at a kernel without a literal stride
--- (`Kernel.fnStride fn = none`), where a thread's cell is its number (`Kernel.cellOf_none`), its
--- index `fun _ => id` read as the thread's one element (`j = t`). With a
--- literal stride the old form is false: MojoProofTest/FootFcrs.lean gives thread 128 the cell 256
--- at a stride of 256 and blocks of 128.
+-- written buffer, at a footprint whose written buffers have no partner (`hx0`;
+-- `Kernel.Foot.Step.unpair`). Without `hx0` the old form is false since a store at a partner
+-- cell: MojoProofTest/FootXor.lean's `swap` writes the cell and the partner cell above it.
 example {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
@@ -187,11 +163,33 @@ example {P : Program} {fn : Func}
       ∀ p ∈ paths, PathGuard false (Valuation.entry (c k) 0 M f) p)
     {wd : Kernel.FootBuf → Nat} (hwd : ∀ e ∈ F.bufs, Kernel.FootBuf.width e = wd e)
     (hfn : P.entry fn.name = some fn := by rfl)
-    (hst : Kernel.fnStride fn = none) :
+    (hx0 : ∀ e ∈ F.bufs, e.writes = true → e.xor = none) :
+    Kernel.Foot.Step F fn args (fun _ t j => j = Kernel.cellOf fn L t) wd false paths g c :=
+  (Kernel.Foot.step_of_foot hF hc hn hL hP h hG hwd hfn).unpair fun e he hw => by
+    simp [hx0 e he hw]
+
+-- `Kernel.Foot.step_of_foot`'s 7059b5af form at a kernel without a literal stride
+-- (`Kernel.fnStride fn = none`), where a thread's cell is its number (`Kernel.cellOf_none`), its
+-- index `fun _ => id` read as the thread's one element (`j = t`), at a footprint whose written
+-- buffers have no partner (`hx0`, as above). With a literal stride the old form is false:
+-- MojoProofTest/FootFcrs.lean gives thread 128 the cell 256 at a stride of 256 and blocks of 128.
+example {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
+    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
+    {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F)
+    (hc : coversEntryWith false P fn paths = true) (hn : noAlloca paths = true)
+    (hL : F.launch L = true) (hP : F.Pre fn P.layout args m)
+    (h : Grid.start P fn L args m ch oracle = .ok (g, c))
+    (hG : ∀ k < g.threads.size, ∀ M f, Kernel.Foot.Keeps F fn args g.mem (· = k) M →
+      (Grid.thread g k).frames = [f] →
+      ∀ p ∈ paths, PathGuard false (Valuation.entry (c k) 0 M f) p)
+    {wd : Kernel.FootBuf → Nat} (hwd : ∀ e ∈ F.bufs, Kernel.FootBuf.width e = wd e)
+    (hfn : P.entry fn.name = some fn := by rfl)
+    (hst : Kernel.fnStride fn = none) (hx0 : ∀ e ∈ F.bufs, e.writes = true → e.xor = none) :
     Kernel.Foot.Step F fn args (fun _ t j => j = t) wd false paths g c := by
   have h' : Kernel.Foot.Step F fn args (fun _ t j => j = Kernel.cellOf fn L t) wd false paths g c :=
-    (Kernel.Foot.step_of_foot hF hc hn hL hP h hG hwd hfn).unpair fun e he => by
-      simp [Kernel.footOf_xor_none hF e he]
+    (Kernel.Foot.step_of_foot hF hc hn hL hP h hG hwd hfn).unpair fun e he hw => by
+      simp [hx0 e he hw]
   rwa [Kernel.cellOf_none L hst] at h'
 
 /-- **A kernel safe at every launch of its footprint's launch test, from its paths' guards**
@@ -209,11 +207,11 @@ that keeps the start's blocks for `F` at it (`hG`: the recorded conditions hold 
 run reaches, as in `Kernel.Foot.step_of_foot`), at every admitted address choice and oracle the
 launch starts and its grid does not fault, race, break an `!invariant.load` promise or deadlock,
 terminates, and observes one value of the blocks for every schedule: `Kernel.Foot.safe_of_step`
-at the start `Kernel.Foot.Pre.start`, the thread's elements of each buffer its cell and, at a
-buffer with a partner, the cell's partner (`Kernel.pairIx`, `Kernel.Foot.Excl.of_pair`: the
-cell `Kernel.cellOf` injective by `Kernel.cellOf_injective` since the launch test puts the block
-at most the literal stride, `Kernel.Foot.launch_stride`) and the step
-`Kernel.Foot.step_of_foot` at width `Kernel.FootBuf.width`. `hfn` and `hsh` are
+at the start `Kernel.Foot.Pre.start`, the thread's elements of each written buffer its cell
+and, at a buffer with a partner, the cell's partner (`Kernel.pairIx`,
+`Kernel.Foot.Excl.of_pair`: the cell `Kernel.cellOf` injective by `Kernel.cellOf_injective`
+since the launch test puts the block at most the literal stride, `Kernel.Foot.launch_stride`) and
+the step `Kernel.Foot.step_of_foot` at width `Kernel.FootBuf.width`. `hfn` and `hsh` are
 auto-params (`rfl` at a concrete module and launch). Of the premises on the runs, `hG`, the
 guards, is left to the caller; `hf`, `hg`, `hfn` and `hsh` are tests of the module and the
 launch; the ones that carry the weight are `hF`, `hc`, `ht` and `hP`. -/

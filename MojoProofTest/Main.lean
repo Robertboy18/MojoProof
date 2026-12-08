@@ -744,8 +744,8 @@ info: ["not well formed: getelementptr with an index written at type <1 x float>
 /--
 info: ["type mismatch in '@k' (block '%2', statement 0, operand 0): a cast constant: bitcast of an
   operand written at type i8 to type i32, which LangRef does not allow",
-  "type mismatch in the initializer of global '@p': a cast constant: bitcast of an operand written
-  at type i8 to type i32, which LangRef does not allow", "ok",
+  "not well formed: the initializer of global '@p' is or holds a cast constant: bitcast of an
+  operand written at type i8 to type i32, which LangRef does not allow", "ok",
   "type mismatch in '@k' (block '%2', statement 0): trunc of an operand written at type i32 to
   type i64, which LangRef does not allow",
   "type mismatch in '@k' (block '%2', statement 0): bitcast of an operand written at type i32 to
@@ -1064,7 +1064,8 @@ def refusals : List (String × String) :=
     "parameter of type [0 x void], which has no size, in '@k'"),
    (kernelText "ptr sret({ i32, void }) %0" "",
     "parameter of type { i32, void }, which has no size, in '@k'"),
-   (kernelText "void %0" "", "parameter of type void, which has no size, in '@k'"),
+   (kernelText "void %0" "",
+    "'@k' has its parameter at position 0 (from 0) of type void, which has no size"),
    (kernelText "i32 byval(i32) %0" "",
     "parameter 0 (from 0) of '@k' is of type i32 and marked byval"),
    (kernelText "ptr byval(float) byval({ ptr, i64 }) %0" "",

@@ -933,8 +933,7 @@ theorem exec_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat → Nat
   have hm₂ : ({ c with oracle := o }.scope m₂ f₂ k).mem = m₂ := rfl
   have hS := hm.sameShape fun _ => True
   have hfr : m₂.fresh c.who.thread k = m₁.fresh c.who.thread k := by simp only [Mem.fresh, hm.next]
-  have hlt : lifetimeStarted { c with oracle := o } f₂.fn = lifetimeStarted c f₁.fn := by
-    rw [hfn]; rfl
+  have hlt : lifetimeStarted f₂.fn = lifetimeStarted f₁.fn := by rw [hfn]
   have hbs : ∀ b, (m₂.blocks b).isSome = (m₁.blocks b).isSome := fun b => (hm.blocks b).isSome.symm
   by_cases hc : ∃ fm cc callee args, inst = .call fm cc callee args
   · obtain ⟨fm, cc, callee, args, rfl⟩ := hc

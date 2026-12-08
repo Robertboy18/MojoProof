@@ -216,7 +216,8 @@ theorem vadd_entry_holds {L : Launch} {args : List Val} {m : Mem} {ch : Nat → 
   · obtain ⟨b, hb⟩ := Kernel.Foot.bool_holds vaddF_of hL hP h hk hf M n vadd_path1
       List.nil_prefix
       (fun b hb => vadd_path2_phi b (by rw [List.mem_singleton.1 hb]; exact List.mem_cons_self))
-      (x := .node 15) (hd := by rw [List.getLast_singleton, hD]; exact List.mem_cons_self)
+      (Kernel.IntLoads.of_free (by decide +kernel) rfl) (x := .node 15)
+      (hd := by rw [List.getLast_singleton, hD]; exact List.mem_cons_self)
     simp only [Valuation.lastWith] at hb
     exact ⟨1, b, hb⟩
   · refine SEff.run_loads ?_ _
@@ -365,10 +366,11 @@ theorem vadd_ptr21 {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
   · obtain ⟨d8, v8, p8, p8', md8, hs8⟩ : ∃ dst vol pv pv' md, Kernels.vadd.fn_0.stmtAt 21 8 =
         some ⟨dst, .store vol (.mk (.fp .float) pv) (.mk (.ptr 0) pv') (some 4), md⟩ :=
       ⟨_, _, _, _, _, rfl⟩
-    obtain ⟨_, _, _, _, _, _, _, _, hst, hc⟩ :=
+    obtain ⟨_, _, _, _, _, _, _, _, hst, j', hj', hc⟩ :=
       hE _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self))
     rw [Valuation.stmt_of_fn hF hs8] at hst
     cases hst
+    rw [hj' (by decide +kernel)] at hc
     exact elem hc
 
 /-- **Block 21's loads at every start**: at every launch of `vaddF`'s launch test, arguments and

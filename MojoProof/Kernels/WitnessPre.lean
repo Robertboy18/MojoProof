@@ -107,7 +107,7 @@ theorem Kernel.Foot.pre?_of_data (F : Kernel.Foot) (fn : Func) (l : Layout) (arg
               m.fitsIn? l c e.space (e.extent.eval args)
           | none => false) &&
         decide (F.bufs.map fun e => Kernel.argBlock fn args e.param).Nodup &&
-        F.scalars.all (·.ok? args)) := by
+        F.scalars.all (·.ok? args) && Kernel.intsAt fn args F.factors) := by
   simp only [Kernel.Foot.pre?, Kernel.FootBuf.ok?, Mem.checkClosed_of_data h hp h0,
     Mem.dataBytes?_of_data h]
   rfl

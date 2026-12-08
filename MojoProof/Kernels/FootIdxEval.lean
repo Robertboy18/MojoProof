@@ -36,11 +36,18 @@ The rules, each for every program:
   with the obligation that the sum or product is below `2 ^ w` (no wrap; exact when both are);
 * `udiv` by an operand whose value is exactly a term `d` with `d.pos` is at most the dividend's
   bound divided by `d`, and `urem` by it at most `d - 1`; a divisor that may be 0 is refused;
+  `sdiv` so too, with the obligations that the dividend's bound and `d` are below the sign bit
+  (both operands nonnegative, where `sdiv` is `udiv`);
+* `xor` of width `w` is at most `2 ^ (w - 1) - 1`, with the obligations that both operands'
+  bounds are below the sign bit; `ashr` by exactly `w - 1` is exactly 0, with the obligation
+  that the operand's bound is below the sign bit (the `xor`-`ashr` sign test of a floor division);
 * `trunc` and `zext` keep the bound (exact when the operand is, with the obligation that the
   value fits the width), `sext` too, with the obligation that the operand is below its sign bit;
 * `select (icmp eq x, 0), a, b` with `x` exactly a term `c` is `Kernel.Extent.ite0 c` of the two
   bounds (the form `select (d == 0) 1 d` that keeps a divisor nonzero, and the `select`s giving 0
-  when `d` is 0);
+  when `d` is 0); a `select` on any other node (`Kernel.IdxBnd.join`), of arms of one width, is
+  at most the other arm's bound when one arm's is the literal 0, else the first arm's when the two
+  terms are equal (not exact);
 * `sub x, m` with `m` the product `mul (zext (select (icmp eq t, 0), 0, udiv (trunc x'), d)), e`
   in that operand order (`x - (x / d) * d`, the quotient 0 when the divisor is), `x'` of `x`'s key
   (`Kernel.keyOf`), `e` and `t` exactly one term `E`, and `d` exactly `E` or `ite0 E 1 E`: at most
@@ -63,6 +70,8 @@ The proof's steps:
 * `Sym.Kernel.vec_map_ne`, `Sym.Kernel.lanes_bits`, `Sym.Kernel.lanes2_bits`,
   `Sym.Kernel.intBin_bits`, `Sym.Kernel.res_bits`, `Sym.Kernel.intBits_add`,
   `Sym.Kernel.intBits_sub`, `Sym.Kernel.intBits_mul`, `Sym.Kernel.intBits_udiv`,
+  `Sym.Kernel.intBits_sdiv` (with `Sym.Kernel.msb_false_of_lt`), `Sym.Kernel.intBits_xor_lt`,
+  `Sym.Kernel.intBits_ashr_zero`,
   `Sym.Kernel.intBits_urem`, `Sym.Kernel.intCast_mod`, `Sym.Kernel.icmpV_bits`,
   `Sym.Kernel.selectV_bits` (and `Sym.SNode.eval_select_ok`, MojoProof/Kernels/FootEval.lean):
   an operation of the semantics whose result is a word had words as operands, and its result is
@@ -72,8 +81,9 @@ The proof's steps:
   `Sym.Kernel.callBnd_holds`: a `range(i<w> lo, hi)` return attribute, `0 ≤ lo < hi ≤ 2 ^ w`,
   bounds every word a call returns by `hi`.
 * `Sym.Kernel.arith_holds`, `Sym.Kernel.cast_holds`, `Sym.Kernel.remBnd_holds`,
-  `Sym.Kernel.idxLt_lt`, `Sym.Kernel.two_mul_lt`: the sum and product rules, the cast rules, the
-  remainder rule and the guard rule's reading of a predicate.
+  `Sym.Kernel.idxLt_lt`, `Sym.Kernel.two_mul_lt`, `Sym.Kernel.IdxBnd.join_holds`: the sum and
+  product rules, the cast rules, the remainder rule, the guard rule's reading of a predicate and
+  the `select` rule of any condition.
 * `Sym.Kernel.idxNode_holds`, `Sym.Kernel.idxStep_holds`, `Sym.Kernel.idxGuard_holds`: each
   rule's step, from the bounds of the operands below; `Sym.Kernel.idxUb_holds`, the induction on
   the depth.
@@ -218,6 +228,62 @@ theorem Kernel.intBits_udiv {w : Nat} {fl : IntFlags} {a b : BitVec w} {w' : Nat
   · obtain ⟨rfl, hr⟩ := Kernel.res_bits h
     exact ⟨rfl, by rw [hr, BitVec.toNat_udiv]⟩
 
+/-- **A word below the sign bit has a clear sign bit**, for every width `w` and word `a` of `w`
+bits below `2 ^ (w - 1)`. -/
+theorem Kernel.msb_false_of_lt {w : Nat} {a : BitVec w} (ha : a.toNat < 2 ^ (w - 1)) :
+    a.msb = false := by
+  rw [BitVec.msb_eq_false_iff_two_mul_lt]
+  rcases Nat.eq_zero_or_pos w with rfl | hw
+  · simp only [Nat.zero_sub, Nat.pow_zero] at ha
+    simp only [Nat.pow_zero]
+    omega
+  · have h2 : 2 ^ w = 2 * 2 ^ (w - 1) := by
+      rw [← Nat.pow_succ']
+      congr 1
+      omega
+    omega
+
+/-- **An `sdiv` of operands below the sign bit whose result is a word** is the quotient of its
+operands, rounded down (both nonnegative, `BitVec.sdiv` is `BitVec.udiv`). -/
+theorem Kernel.intBits_sdiv {w : Nat} {fl : IntFlags} {a b : BitVec w} {w' : Nat}
+    {r : BitVec w'} (h : intBits .sdiv fl a b = .ok (.bits w' r)) (ha : a.toNat < 2 ^ (w - 1))
+    (hb : b.toNat < 2 ^ (w - 1)) : w' = w ∧ r.toNat = a.toNat / b.toNat := by
+  unfold intBits at h
+  dsimp only at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · obtain ⟨rfl, hr⟩ := Kernel.res_bits h
+      refine ⟨rfl, ?_⟩
+      rw [hr, BitVec.sdiv, Kernel.msb_false_of_lt ha, Kernel.msb_false_of_lt hb]
+      exact BitVec.toNat_udiv
+
+/-- **An `xor` whose result is a word** of operands below `2 ^ k` is below `2 ^ k`, for every
+`k`. -/
+theorem Kernel.intBits_xor_lt {w k : Nat} {fl : IntFlags} {a b : BitVec w} {w' : Nat}
+    {r : BitVec w'} (h : intBits .xor fl a b = .ok (.bits w' r)) (ha : a.toNat < 2 ^ k)
+    (hb : b.toNat < 2 ^ k) : w' = w ∧ r.toNat < 2 ^ k := by
+  unfold intBits at h
+  dsimp only at h
+  obtain ⟨rfl, hr⟩ := Kernel.res_bits h
+  refine ⟨rfl, ?_⟩
+  rw [hr, BitVec.toNat_xor]
+  exact Nat.xor_lt_two_pow ha hb
+
+/-- **An `ashr` by `w - 1` whose result is a word**, of a word of `w` bits below the sign bit, is
+0. -/
+theorem Kernel.intBits_ashr_zero {w : Nat} {fl : IntFlags} {a b : BitVec w} {w' : Nat}
+    {r : BitVec w'} (h : intBits .ashr fl a b = .ok (.bits w' r)) (ha : a.toNat < 2 ^ (w - 1))
+    (hb : b.toNat = w - 1) : w' = w ∧ r.toNat = 0 := by
+  unfold intBits at h
+  dsimp only at h
+  obtain ⟨rfl, hr⟩ := Kernel.res_bits h
+  refine ⟨rfl, ?_⟩
+  rw [hr, hb, BitVec.sshiftRight_eq_of_msb_false (Kernel.msb_false_of_lt ha),
+    BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
+  exact Nat.div_eq_of_lt ha
+
 /-- **A `urem` whose result is a word** is the remainder of its operands, by a divisor that is not
 0 (a divisor 0 is undefined behavior). -/
 theorem Kernel.intBits_urem {w : Nat} {fl : IntFlags} {a b : BitVec w} {w' : Nat}
@@ -299,6 +365,43 @@ theorem Kernel.icmpV_bits {l : Layout} {m : Mem} {p : ICmp} {t : Ty} {x y : Val}
         · cases h
       · exact Or.inr ⟨_, _, rfl, rfl⟩
       · cases h
+
+/-- **`Kernel.IdxBnd.join`'s bound holds** at the arguments `args` of a value of which one of the
+arms' bounds `A` and `B` holds when its obligations do, when the join's obligations hold. -/
+theorem Kernel.IdxBnd.join_holds {A B C : Kernel.IdxBnd} {args : List Val} {u : Val}
+    (h : A.join B = some C) (hC : C.Ok args)
+    (hu : (A.Ok args → A.Holds args u) ∨ (B.Ok args → B.Holds args u)) : C.Holds args u := by
+  unfold Kernel.IdxBnd.join at h
+  split at h
+  · rename_i hw
+    split at h
+    · rename_i h0
+      cases h
+      simp only [Kernel.IdxBnd.Ok, List.forall_mem_append] at hC
+      intro w r hr
+      rcases hu with hu | hu
+      · obtain ⟨h1, h2, -⟩ := hu hC.1 w r hr
+        have h3 : r.toNat ≤ 0 := by simpa [h0, Kernel.Extent.eval] using h2
+        exact ⟨h1, by omega, fun e => by cases e⟩
+      · obtain ⟨h1, h2, -⟩ := hu hC.2 w r hr
+        exact ⟨h1.trans hw.symm, h2, fun e => by cases e⟩
+    · split at h
+      · rename_i hd
+        cases h
+        simp only [Kernel.IdxBnd.Ok, List.forall_mem_append] at hC
+        intro w r hr
+        rcases hu with hu | hu
+        · obtain ⟨h1, h2, -⟩ := hu hC.1 w r hr
+          exact ⟨h1, h2, fun e => by cases e⟩
+        · obtain ⟨h1, h2, -⟩ := hu hC.2 w r hr
+          refine ⟨h1.trans hw.symm, ?_, fun e => by cases e⟩
+          rcases hd with hd | hd
+          · have h3 : r.toNat ≤ 0 := by simpa [hd, Kernel.Extent.eval] using h2
+            omega
+          · rw [hd]
+            exact h2
+      · cases h
+  · cases h
 
 /-- **A `select` whose result is a word** had a word as its condition, and is the operand that
 bit 0 of the condition picks. -/
@@ -811,6 +914,75 @@ theorem Kernel.idxNode_holds {P : Program} {fn : Func} {fuel : Nat}
     · cases h
   next =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨A, hA, B', hB', oa, hoa, ob, hob, h⟩ := h
+    split at h
+    · rename_i hc
+      cases h
+      have hAo : A.Ok args := fun o ho => hB o (by simp [ho])
+      have hBo : B'.Ok args := fun o ho => hB o (by simp [ho])
+      have hao : ∀ o ∈ oa, o.1.eval args < 2 ^ o.2 := fun o ho => hB o (by simp [ho])
+      have hbo : ∀ o ∈ ob, o.1.eval args < 2 ^ o.2 := fun o ho => hB o (by simp [ho])
+      obtain ⟨x, y, hxe, hye, hl⟩ := SNode.eval_bin_ok he
+      intro w' r hu
+      subst hu
+      obtain ⟨a', b', rfl, rfl, hi⟩ := Kernel.intBin_bits (Kernel.lanes2_bits hl)
+      obtain ⟨-, ha₁, ha₂⟩ := hrec hq hA hAo hxe _ a' rfl
+      obtain ⟨-, hb₁, hb₂⟩ := hrec hq hB' hBo hye _ b' rfl
+      obtain ⟨hw, hr⟩ := Kernel.intBits_sdiv hi (lt_of_le_of_lt ha₁ (Kernel.oblig_lt hoa hao))
+        (lt_of_le_of_lt hb₁ (Kernel.oblig_lt hob hbo))
+      have hbe := hb₂ hc.1
+      refine ⟨hw, ?_, fun he' => ?_⟩
+      · show r.toNat ≤ (Kernel.Extent.div A.hi B'.hi).norm.eval args
+        rw [Kernel.Extent.eval_norm]
+        simp only [Kernel.Extent.eval]
+        rw [hr, ← hbe]
+        exact Nat.div_le_div_right ha₁
+      · show r.toNat = (Kernel.Extent.div A.hi B'.hi).norm.eval args
+        rw [Kernel.Extent.eval_norm]
+        simp only [Kernel.Extent.eval]
+        rw [hr, ← hbe, ha₂ he']
+    · cases h
+  next =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨A, hA, B', hB', oa, hoa, ob, hob, h⟩ := h
+    cases h
+    have hAo : A.Ok args := fun o ho => hB o (by simp [ho])
+    have hBo : B'.Ok args := fun o ho => hB o (by simp [ho])
+    have hao : ∀ o ∈ oa, o.1.eval args < 2 ^ o.2 := fun o ho => hB o (by simp [ho])
+    have hbo : ∀ o ∈ ob, o.1.eval args < 2 ^ o.2 := fun o ho => hB o (by simp [ho])
+    obtain ⟨x, y, hxe, hye, hl⟩ := SNode.eval_bin_ok he
+    intro w' r hu
+    subst hu
+    obtain ⟨a', b', rfl, rfl, hi⟩ := Kernel.intBin_bits (Kernel.lanes2_bits hl)
+    obtain ⟨-, ha₁, -⟩ := hrec hq hA hAo hxe _ a' rfl
+    obtain ⟨-, hb₁, -⟩ := hrec hq hB' hBo hye _ b' rfl
+    obtain ⟨hw, hr⟩ := Kernel.intBits_xor_lt hi (lt_of_le_of_lt ha₁ (Kernel.oblig_lt hoa hao))
+      (lt_of_le_of_lt hb₁ (Kernel.oblig_lt hob hbo))
+    refine ⟨hw, ?_, fun e => by cases e⟩
+    simp only [Kernel.Extent.eval]
+    omega
+  next =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨A, hA, B', hB', oa, hoa, h⟩ := h
+    split at h
+    · rename_i hc
+      cases h
+      have hAo : A.Ok args := fun o ho => hB o (by simp [ho])
+      have hBo : B'.Ok args := fun o ho => hB o (by simp [ho])
+      have hao : ∀ o ∈ oa, o.1.eval args < 2 ^ o.2 := fun o ho => hB o (by simp [ho])
+      obtain ⟨x, y, hxe, hye, hl⟩ := SNode.eval_bin_ok he
+      intro w' r hu
+      subst hu
+      obtain ⟨a', b', rfl, rfl, hi⟩ := Kernel.intBin_bits (Kernel.lanes2_bits hl)
+      obtain ⟨-, ha₁, -⟩ := hrec hq hA hAo hxe _ a' rfl
+      obtain ⟨-, -, hb₂⟩ := hrec hq hB' hBo hye _ b' rfl
+      obtain ⟨hw, hr⟩ := Kernel.intBits_ashr_zero hi
+        (lt_of_le_of_lt ha₁ (Kernel.oblig_lt hoa hao))
+        (by simp only [hb₂ hc.1, hc.2, Kernel.Extent.eval])
+      refine ⟨hw, ?_, fun _ => ?_⟩ <;> simp only [Kernel.Extent.eval] <;> omega
+    · cases h
+  next =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨B', hB', h⟩ := h
     split at h
     · rename_i hc
@@ -898,7 +1070,18 @@ theorem Kernel.idxNode_holds {P : Program} {fn : Func} {fuel : Nat}
             exact ⟨hw.trans hc.2.symm, hb₁, fun he' => hb₂ he'.2⟩
         · cases hzp
       · cases h
-    · cases h
+    · simp only [Option.bind_eq_some_iff] at h
+      obtain ⟨A, hA, B', hB', h⟩ := h
+      obtain ⟨cv, xa, xb, -, hae, hbe, hsel⟩ := SNode.eval_select_ok he
+      intro w' r hu
+      subst hu
+      obtain ⟨n₁, y₁, -, hpick⟩ := Kernel.selectV_bits hsel
+      refine Kernel.IdxBnd.join_holds h hB ?_ w' r rfl
+      split at hpick
+      · subst hpick
+        exact Or.inl fun ho => hrec hq hA ho hae
+      · subst hpick
+        exact Or.inr fun ho => hrec hq hB' ho hbe
   next =>
     obtain ⟨k1, k2, -⟩ := Valuation.lastWith_k false V l S qs
     exact Kernel.callBnd_holds h (by rw [k1]; exact hP) (k2.trans hfn) he args

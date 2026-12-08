@@ -218,7 +218,7 @@ theorem SEff.apply_alloca_at {V : Valuation} {vs : List (Except Fault Val)} {M :
     {z a b : Nat} {lv : Bool} (hF : V.fn = F)
     (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) = some ⟨res, .alloca t x al, md⟩)
     (hc : SEff.count V vs cnt = .ok k) (hl : V.ctx.prog.layout = l) (hz : k * l.size t = z)
-    (ha : l.alignOf al t = a) (hlv : (!(res.any (lifetimeStarted V.ctx V.fn))) = lv)
+    (ha : l.alignOf al t = a) (hlv : (!(res.any (lifetimeStarted V.fn))) = lv)
     (hb : V.mem.fresh V.ctx.who.thread (V.k + n) = b) (hM : M.blocks b = none)
     (hp : l.allocaFits t al k = true) :
     (SEff.alloca lbl pc n cnt).apply V vs M = .ok (M.alloc l l.allocaSpace z a lv false
@@ -580,13 +580,11 @@ theorem entry (c : Ctx) (hcp : c.prog = gemv.prog) (L : Launch) (hL : L.Valid) (
   have hly : (Valuation.entry c t.k m f).ctx.prog.layout = gemv.prog.layout :=
     congrArg Program.layout hcp
   have lt : ∀ r, r = 7 ∨ r = 8 ∨ r = 9 →
-      (!((some r).any (lifetimeStarted (Valuation.entry c t.k m f).ctx
-        (Valuation.entry c t.k m f).fn))) = false := by
+      (!((some r).any (lifetimeStarted (Valuation.entry c t.k m f).fn))) = false := by
     intro r hr
-    show (!(lifetimeStarted c f.fn r)) = false
+    show (!(lifetimeStarted f.fn r)) = false
     rw [hf]
     unfold lifetimeStarted
-    rw [hcp]
     rcases hr with rfl | rfl | rfl <;> decide +kernel
   have hA : SEff.run (Valuation.entry c t.k m f)
       (vals (Valuation.entry c t.k m f) gp_0.toSummary.nodes)

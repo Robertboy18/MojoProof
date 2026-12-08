@@ -137,15 +137,6 @@ the launch's barrier as before, and `Nat.pair k i + 1` for instance `i` of level
 `reach_laminar` shows that every state the machine reaches from `launch P n m ws` keeps `n` and
 `ws` and has a trace that is laminar for the launch `(n, ws)`.
 
-**Changed test text**, all with the old meaning (the launch's barrier is `⊤`'s, and a launch with
-no widths has the levels `⊥` and `⊤` only):
-
-* `MojoProofTest/Core/Toy.lean`, `ring`: `.bar` became `.bar ⊤`.
-* `MojoProofTest/Core/Clean.lean`: `own_goodStart`'s launch `n` became `(n, [])`; `weight` and
-  `work_lt` take `Status (List Ins) Lvl`; `step_own`'s proof no longer rewrites the barrier case.
-* `MojoProofTest/Core/Imports.lean`: the pinned module list gains `MojoProof.Core.Laminar`, and its
-  `#guard_msgs` compares whitespace laxly so the list may wrap.
-
 ## Tests (`MojoProofTest/Core/Laminar.lean`)
 
 `handover warp top w` runs on `nw` warps of `w` lanes (widths `[w]`): lane `t` of warp `0` waits

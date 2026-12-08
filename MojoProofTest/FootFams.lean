@@ -1,7 +1,6 @@
 import MojoProof.Kernels.FootFams
 import MojoProofTest.Formats
 import MojoProofTest.PreDec
-import MojoProofTest.SweepSafe
 
 /-!
 # Footprint families and their callers
@@ -36,8 +35,7 @@ one concrete caller of each family of MojoProof/Kernels/FootFams.lean and of the
   `v16_safe.foot`; next to it, `mojo_foot v16_again` at the same program and kernel adds its four
   names as aliases of `v16_safe`'s (`v16_safe.foot`, `v16_safe.foot_eq`, `v16_safe` and
   `v16_safe.wit`), checked by `getAliases`.
-* The refusals, each under `#guard_msgs`, nothing added: `bitonic_global_step`
-  (MojoProofTest/SweepSafe.lean's `bt`), of whose paths `Kernel.footOf` gives no footprint; and
+* The refusals, each under `#guard_msgs`, nothing added:
   three synthetic programs written here from vector_addition's (`vaddWith`), not corpus files:
   its kernel with the first parameter's `byval` written twice (`fnByval2`) and with that
   parameter a struct, not a pointer, still `byval` (`fnByvalNp`), both refused by
@@ -90,11 +88,6 @@ theorem vb16_at (adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop) :
 Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms v16_safe
-
-/-- error: mojo_foot: Kernel.footOf gives no footprint of the paths
-MojoProofTest.SweepSafe.bitonicT.paths of MojoProofTest.SweepSafe.bt.fn_0 -/
-#guard_msgs (whitespace := lax) in
-mojo_foot bitonicFam := MojoProofTest.SweepSafe.bt.prog MojoProofTest.SweepSafe.bt.fn_0
 
 /-- vector_addition's program (tests/corpus/vadd, `Kernels.vadd`) with its kernel replaced by `f`
 (the entry of the kernel's name, so `Program.entry` gives `f`) and the global `gs` appended to the

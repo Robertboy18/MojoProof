@@ -336,7 +336,7 @@ theorem exec_alloca {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {t :
     exec c s k f st = .ok (.next { f.set st.res (some (.ptr ⟨s.mem.fresh c.who.thread k, 0⟩))
         none with pc := f.pc + 1, allocas := s.mem.fresh c.who.thread k :: f.allocas }
       (s.mem.alloc c.prog.layout c.prog.layout.allocaSpace (n * c.prog.layout.size t)
-        (c.prog.layout.alignOf al t) (!(st.res.any (lifetimeStarted c f.fn))) false
+        (c.prog.layout.alignOf al t) (!(st.res.any (lifetimeStarted f.fn))) false
         (.thread c.who.thread)
         (place (c.prog.layout.ptr c.prog.layout.allocaSpace).1 (c.prog.layout.alignOf al t)
           (n * c.prog.layout.size t) (c.prog.layout.allocaSpace == 0) (c.addr (Nat.pair k 0)))

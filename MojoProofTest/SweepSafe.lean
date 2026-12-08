@@ -1,5 +1,6 @@
 import MojoProof.Kernels.SafeCmd
 import MojoProof.Kernels.Witness
+import MojoProof.Kernels.BitonicFoot
 import MojoProofTest.Kernel
 import MojoProofTest.SymNaive
 import MojoProofTest.SymSelect
@@ -12,11 +13,12 @@ import MojoProofTest.SymSelect
 * the two `bitonic_global_step` kernels of tests/sweep/483e1348/ (`True`, the ascending compare
   `sgt`, and `False`, `slt`), each safe for every launch, arguments and memory of its admission
   (`bitonicT.safe`, `bitonicF.safe`), and at one launch of 2 blocks of 4 threads on 8 cells at
-  the separating choice `Kernel.SepChoice` (`bitonicT.safe_at`, `bitonicF.safe_at`; the blocks
-  of every run there are `Kernel.Apart`, `bitonicT.apart`, `bitonicF.apart`, with the witnesses
-  `bitonicT.obs`, `bitonicF.obs`); at the constant
-  choice 0 the kernels are safe too (`bitonicT_safe_zero`, `bitonicF_safe_zero`), but the
-  command refuses that choice and names the overlapping pair (a buffer and a `byval` copy);
+  the separating choice `Kernel.SepChoice` (`bitonicT.safe_at`, `bitonicF.safe_at`), by the
+  footprint's route (`Kernel.footOf` accepts both kernels' paths: `bitonicT.foot`,
+  `bitonicF.foot`, the families `bitonicT.fam`, `bitonicF.fam`; no `apart` or `obs`); at the
+  constant choice 0 the kernels are safe too (`bitonicZero.safe_at`, `bitonicF_safe_zero`): though
+  that choice's blocks fail the address check (a buffer and a `byval` copy overlap,
+  `Kernel.admitsApart` false), the footprint's route proves `True` there, deciding no admission;
 * `vector_addition` (`Kernels.vadd`, whose `covers` the command reuses), at the launch and
   oracle of `MojoProofTest.Kernel.kernel22` and its memory with the inputs writable (`mem0w`, so
   the command runs the admission, not the footprint's route) at the separating choice (`vaddS`);
@@ -41,7 +43,8 @@ import MojoProofTest.SymSelect
   (MojoProofTest/NaiveWalk.lean evaluates one, reusing `naiveT.table` and `naiveT.safe`).
 
 With `mojo_kernel.share`, a block whose summary an imported definition has is that definition
-(the bitonic blocks' `MojoProofTest.SymNaive.body` and `MojoProof.Kernels.vadd.b3`, `naiveT`'s
+(the bitonic blocks' summaries of MojoProof/Kernels/BitonicFoot.lean's `bitonicF_safe` and
+`bitonicT_safe`, whose programs `bt` and `bf` name, and `MojoProof.Kernels.vadd.b3`, `naiveT`'s
 entry block `MojoProofTest.SymSelect.entry`). They cover these kernels
 at these launches; the `safe` theorems cover every launch, arguments and memory of the admission.
 -/
@@ -51,11 +54,18 @@ namespace MojoProofTest.SweepSafe
 open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProofTest.Kernel MojoProofTest.SymRun
 open MojoProofTest.Start
 
-set_option mojo_import.root "tests/sweep" in
-mojo_import "483e1348/test_argsort_bitonic_global_step_True_06300ccc.nvptx.ll" as bt
+/-- The program of `bitonic_global_step` (`True`), the library's `Kernels.bitonicT.prog`
+(MojoProof/Kernels/BitonicFoot.lean's `mojo_import`), named here, not imported again. -/
+def bt.prog : Program := Kernels.bitonicT.prog
 
-set_option mojo_import.root "tests/sweep" in
-mojo_import "483e1348/test_argsort_bitonic_global_step_False_a4065c82.nvptx.ll" as bf
+/-- Its kernel, the library's `Kernels.bitonicT.fn_0`. -/
+def bt.fn_0 : Func := Kernels.bitonicT.fn_0
+
+/-- The program of `bitonic_global_step` (`False`), the library's `Kernels.bitonicF.prog`. -/
+def bf.prog : Program := Kernels.bitonicF.prog
+
+/-- Its kernel, the library's `Kernels.bitonicF.fn_0`. -/
+def bf.fn_0 : Func := Kernels.bitonicF.fn_0
 
 /-- A buffer struct `{ ptr, { { i64 }, { {} } } }` (the bitonic step's parameters): the pointer to
 offset 0 of block `b`, and the length `n`. -/
@@ -106,11 +116,20 @@ mojo_safe bitonicF := bf.prog bf.fn_0
   at (launch2 2 1 4 1) (argsB 8 8 1 2) memB Kernel.SepChoice ω₀ (memRW_bytesIn _ _ _ _)
     (memRW_free _ _ _ _)
 
+-- At the constant choice 0 the value buffer (block 1, 64 bytes at 16) and thread 0's copy of its
+-- first argument (block 5, 16 bytes at 8) share bytes 16 to 23, so the address check fails (the
+-- test below); the footprint's route decides no admission and proves the kernel safe there
+-- (`bitonicZero.safe_at`, `bitonicZero.fam`; its footprint `bitonicT.foot`'s).
+set_option mojo_kernel.share true in
+mojo_safe bitonicZero := bt.prog bt.fn_0
+  at (launch2 2 1 4 1) (argsB 8 8 1 2) memB ch₀ ω₀ (memRW_bytesIn _ _ _ _) (memRW_free _ _ _ _)
+
 unseal Array.anyM.loop in
 /-- **`bitonic_global_step` (`True`) is safe at the constant choice 0** (`bitonicT.safe` at
 `bitonicT.safe_at`'s launch, arguments and memory, the admission at `ch₀` and `ω₀` by
-`decide +kernel`): a test of one launch at a choice whose addresses fail the address check. -/
-theorem bitonicT_safe_zero : Kernel.Safe bt.prog bt.fn_0 (launch2 2 1 4 1) (argsB 8 8 1 2) memB
+`decide +kernel`): a test of one launch at a choice whose addresses fail the address check; the
+statement of `bitonicZero.safe_at`, here by the admission. -/
+example : Kernel.Safe bt.prog bt.fn_0 (launch2 2 1 4 1) (argsB 8 8 1 2) memB
     (fun ch' ω' => ch' = ch₀ ∧ ω' = ω₀) (fun m => some m.blocks) :=
   Kernel.Safe.narrow (bitonicT.safe _ _ _ (memRW_bytesIn _ _ _ _))
     (fun _ _ ⟨h1, h2⟩ => by subst h1 h2; decide +kernel)
@@ -126,42 +145,30 @@ theorem bitonicF_safe_zero : Kernel.Safe bf.prog bf.fn_0 (launch2 2 1 4 1) (args
 
 /-- **A witness at the constant choice 0** of `bitonic_global_step` (`True`): the launch is
 valid, and some complete run at `ch₀` and `ω₀` is observed (`Kernel.Sound.exists_obs` at
-`bitonicT_safe_zero`); its blocks fail the address check (the twin below). -/
+`bitonicZero.safe_at`); its blocks fail the address check (the test below). -/
 theorem bitonicT_obs_zero : Launch.Valid (launch2 2 1 4 1) ∧ ∃ y, Kernel.Obs bt.prog bt.fn_0
     (launch2 2 1 4 1) (argsB 8 8 1 2) memB (fun m => some m.blocks) ch₀ ω₀ y ∧ True :=
-  ⟨Launch.Valid.of_valid (by decide), Kernel.Sound.exists_obs bitonicT_safe_zero ⟨rfl, rfl⟩⟩
+  ⟨Launch.Valid.of_valid (by decide), Kernel.Sound.exists_obs bitonicZero.safe_at ⟨rfl, rfl⟩⟩
 
 /-- **A witness at the constant choice 0** of `bitonic_global_step` (`False`): the launch is
 valid, and some complete run at `ch₀` and `ω₀` is observed (`Kernel.Sound.exists_obs` at
-`bitonicF_safe_zero`); its blocks fail the address check (the twin below). -/
+`bitonicF_safe_zero`); its blocks fail the address check (as `bitonicT`'s, the test below). -/
 theorem bitonicF_obs_zero : Launch.Valid (launch2 2 1 4 1) ∧ ∃ y, Kernel.Obs bf.prog bf.fn_0
     (launch2 2 1 4 1) (argsB 8 8 1 2) memB (fun m => some m.blocks) ch₀ ω₀ y ∧ True :=
   ⟨Launch.Valid.of_valid (by decide), Kernel.Sound.exists_obs bitonicF_safe_zero ⟨rfl, rfl⟩⟩
 
--- At the constant choice 0 the value buffer (block 1, 64 bytes at 16) and thread 0's copy of its
--- first argument (block 5, 16 bytes at 8) share bytes 16 to 23.
-/--
-error: mojo_safe: the addresses at the choice ch₀ fail the address check at (launch2 2 1 4 1):
-block 1 (space 1, every thread's, 64 bytes at 16, generic 16) and block 5 (space 0, thread 0's, 16
-bytes at 8, generic 8) overlap, and one thread can access both (bt.fn_0)
--/
-#guard_msgs (whitespace := lax) in
-set_option mojo_kernel.share true in
-mojo_safe bitonicZero := bt.prog bt.fn_0
-  at (launch2 2 1 4 1) (argsB 8 8 1 2) memB ch₀ ω₀ (memRW_bytesIn _ _ _ _) (memRW_free _ _ _ _)
-
 unseal Array.anyM.loop in
 -- The test at the constant choice 0 is false.
 example : Kernel.admitsApart false bt.prog bt.fn_0 (launch2 2 1 4 1) (argsB 8 8 1 2) memB
-    bitonicT.paths ch₀ ω₀ = false := by
+    Kernels.bitonicT_safe.paths ch₀ ω₀ = false := by
   decide +kernel
 
 unseal Array.anyM.loop in
-/-- At `bitonicT_safe_zero`'s launch, arguments, memory, choice and oracle, `Kernel.firstFail`
+/-- At `bitonicZero.safe_at`'s launch, arguments, memory, choice and oracle, `Kernel.firstFail`
 names no obligation (a test of one launch). -/
 theorem bitonicT_firstFail :
-    Kernel.firstFail false bt.prog bt.fn_0 (launch2 2 1 4 1) (argsB 8 8 1 2) memB bitonicT.paths
-      ch₀ ω₀ = none := by
+    Kernel.firstFail false bt.prog bt.fn_0 (launch2 2 1 4 1) (argsB 8 8 1 2) memB
+      Kernels.bitonicT_safe.paths ch₀ ω₀ = none := by
   decide +kernel
 
 /-- The twin's memory: eight indices, but four values. -/
@@ -169,7 +176,7 @@ def memShort : Mem := memRW bt.prog.layout 8 (List.range 8) [5, 3, 8, 1]
 
 -- At partner distance 4, thread 0 loads value 4, past the four values.
 example : ¬ Kernel.Admits false bt.prog bt.fn_0 (launch2 2 1 4 1) (argsB 8 8 4 8) memShort
-    bitonicT.paths ch₀ ω₀ := by
+    Kernels.bitonicT_safe.paths ch₀ ω₀ := by
   decide +kernel
 
 /--

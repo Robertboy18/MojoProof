@@ -155,6 +155,21 @@ def posArgs : List Val :=
         (Witness.mem (vaddReq fnPos).layout bufs ro al)).isNone
   | .error _ => false
 
+/-- `fnPos` with no attribute on its count, so that `Kernel.attrsOk` reads no `range` there. -/
+def fnBare : Func := { fnPos with params := fnPos.params.modify 3 ({ · with attrs := [] }) }
+
+-- With no scalar in the footprint and the count `undef`, which `Func.checkArgs` and
+-- `Kernel.attrsOk` let pass, every conjunct passes: the footprint has no product factor
+-- (`Kernel.Foot.factors`), so the field `ints` asks nothing of the count; `Kernel.intsOk`, the test
+-- at every integer parameter, fails there; at the word 1 every conjunct passes
+#guard (preWhy { F32 with scalars := [] } fnBare (vaddReq fnPos).layout (posArgs.set 3 .undef)
+    (Witness.mem (vaddReq fnPos).layout (List.replicate 3 (1, List.replicate 4 0))
+      [true, true, false] [2, 2, 2])).isNone &&
+  !Kernel.intsOk fnBare (posArgs.set 3 .undef)
+#guard (preWhy { F32 with scalars := [] } fnBare (vaddReq fnPos).layout posArgs
+    (Witness.mem (vaddReq fnPos).layout (List.replicate 3 (1, List.replicate 4 0))
+      [true, true, false] [2, 2, 2])).isNone
+
 /-- **`F32`'s caller's side holds at its witness**: the buffers at addresses 32, 64 and 96. By
 `Kernel.Foot.pre?_sound` and evaluation. -/
 theorem f32_pre : Kernel.Foot.Pre F32 fnPos (vaddReq fnPos).layout posArgs

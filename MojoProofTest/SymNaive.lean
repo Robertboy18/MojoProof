@@ -1,5 +1,6 @@
 import MojoProofTest.SymContract
 import MojoProof.Sym.Info
+import MojoProof.Kernels.BitonicFoot
 
 /-!
 # The block checker on every block of the naive matmul kernel
@@ -19,7 +20,8 @@ which computes the thread's row and column and branches on the bounds; `%44` (ou
 * `naive_refusalsC`: the checker with `fmul contract` (`summarizeC`) accepts every block.
 * `skip`, `body`, `skip_body_covers`: the summaries of `%44` and `%50`, the blocks of no
   statement that branch to `%69` and to `%52`; the checker accepts both, and `%69`'s summary is
-  `Kernels.vadd.b3` (`ret void` alone).
+  `Kernels.vadd.b3` (`ret void` alone). `body` is the library's `Kernels.bitonicF_safe.b6`, the
+  same value (`body_summary`).
 
 * `trip1_covers`, `trip1_latch`, `trip1_round`: `%46 → %50`, accepted by the path checker with
   `phi`s, then the latch `%52`, accepted by `coversC` (`Block.sound_pathC`), and its branch back
@@ -79,8 +81,14 @@ theorem naive_refusalsC :
 sym_summary skip := naive.prog naive.fn_0 naive.fn_0.b_1.label 0
 
 /-- `%50`, the block the loop head branches to while the counter is below the bound:
-`br label %52`. -/
-sym_summary body := naive.prog naive.fn_0 naive.fn_0.b_4.label 0
+`br label %52`. Its summary is the library's `Kernels.bitonicF_safe.b6` (a block of argsort's
+bitonic step with no statement and a branch to the same label number,
+MojoProof/Kernels/BitonicFoot.lean), named, not defined again (`body_summary`). -/
+def body : Summary := Kernels.bitonicF_safe.b6
+
+/-- `body` is `%50`'s summary from position 0 (`summarize`, evaluated by the kernel). -/
+theorem body_summary : summarize naive.prog naive.fn_0 naive.fn_0.b_4.label 0 = some body := by
+  decide +kernel
 
 /-- **`%44`, `%50` and `%69`**: `skip` and `body` have no node and branch to `%69` and to the
 latch `%52`, the checker accepts both with their own obligations, and it accepts

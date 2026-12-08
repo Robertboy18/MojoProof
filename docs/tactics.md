@@ -1074,9 +1074,9 @@ is recognized by and five near misses, each check of `AsmCall.checkCall` failing
 `Module.check` on modules of one call (both forms accepted, a near miss refused with its check,
 the two e4m3 conversions refused). It also refuses a terminator (`br`, conditional `br`, `switch`)
 with its function's entry block, the first block, as a target, naming the branching block, the
-entry block and the function, since LLVM's verifier allows the entry block no predecessors (tests
-in `MojoProofTest/Main.lean`: `entryBranch` and a `switch` case refused, and `entryBranchTwin`,
-the same loop with a header block after the entry block, accepted). It refuses an entry block
+entry block and the function, since LLVM's verifier allows the entry block no predecessors
+(`Func.entryBlockBad`, which the start runs too; tests: `entryBranch`, a `switch` case and
+`entryBranchTwin` in `MojoProofTest/Main.lean`). It refuses an entry block
 with a `phi`, naming the block and the function (LangRef, "Functions": the entry block "cannot
 have any PHI nodes"; `entryPhi` refused, `entryPhiTwin`, a `phi` in a loop header after the entry
 block, accepted), and a `load`, `store` or `alloca` of a type with no size (`Ty.noSize`: `void`,

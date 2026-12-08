@@ -1239,7 +1239,13 @@ theorem shuffleV_skel (t : Ty) {a₁ a₂ b₁ b₂ : Val} (ha : a₁.Skel a₂)
   rcases k with _ | _ | _ | _ | _ | _
   all_goals try exact .error _
   all_goals try exact .ok (Val.Skel.refl _)
-  exact .ok (((List.rel_append hx hy).getElem? _).getD (Val.Skel.refl _))
+  rename_i w _
+  show Except.Rel Val.Skel (if w = 32 then _ else _) (if w = 32 then _ else _)
+  by_cases hw : w = 32
+  · rw [ite_eq_left hw, ite_eq_left hw]
+    exact .ok (((List.rel_append hx hy).getElem? _).getD (Val.Skel.refl _))
+  · rw [ite_eq_right hw, ite_eq_right hw]
+    exact .error _
 
 /-- For every list of indices, `extractV` on related values gives related results: one fault, or
 values related by `Val.Skel` (the `extractvalue` row of `Op.total_skel`). -/
@@ -1428,7 +1434,7 @@ theorem castV_skel {pay : Nat → Prop} {m₁ m₂ : Mem} (hm : m₁.SkelEq pay 
   all_goals try exact .ok rfl
   all_goals obtain rfl := Val.ptr.inj ha
   all_goals try simp only [Mem.addr_shape (hm.sameShape fun _ => True) trivial,
-    Mem.castSpace_shape (hm.sameShape fun _ => True) trivial]
+    Mem.castFrom_shape (hm.sameShape fun _ => True) trivial]
   all_goals exact Except.Rel.refl Val.Skel.refl _
 
 /-- For every `max` flag (`maxnum` or `minnum`) and type, two contexts and two scopes, and flags

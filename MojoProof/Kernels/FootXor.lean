@@ -34,31 +34,36 @@ MojoProof/Kernels/FootIdxEval.lean, whose `select` and `icmp` lemmas they use). 
   `Sym.Kernel.xorAbove_lt`: a guard `i < i ^ s` (`icmp slt`, `ult` and their negations with the
   global index first, `sgt`, `ugt` and theirs with the xor first) taken at the value it reads, a
   word whose bit 0 is that value, puts the thread's cell below the cell xor the parameter.
-* `Sym.Kernel.guardParts`, `Sym.Kernel.xorCnt` and `Sym.Kernel.xorCnt_some`: an access's index
-  at the partner `i ^ q`, under a guard or conjunct `i < i ^ q` and one that bounds the index by a
-  count (`Kernel.guardBound`), read as the partner `q`, the count and its scalar, with the
-  premises of the lemmas above at the access.
-* `Sym.Kernel.xorCnt_above` and `Sym.Kernel.xorCnt_lt`: at such an access, under a path's guards
-  in the form `Kernel.guardsTo_hg` gives them, the thread's cell is below its partner, and, when
-  the count is a scalar's word, the partner is below the scalar's value
-  (`Kernel.guardCount_true`, `Kernel.findSome?_guardBound`, MojoProof/Kernels/FootRun.lean).
+* `Sym.Kernel.guardParts`, `Sym.Kernel.xorCnt` and `Sym.Kernel.xorCnt_some` (in
+  MojoProof/Kernels/FootRun.lean): an access's index at the partner `i ^ q`, under a guard or
+  conjunct `i < i ^ q` and one that bounds the index by a count (`Kernel.guardBound`), read as
+  the partner `q`, the count and its scalar, with the premises of the lemmas above at the access.
+* `Sym.Kernel.guardParts_above`, `Sym.Kernel.xorCnt_above` and `Sym.Kernel.xorCnt_lt`: under a
+  path's guards in the form `Kernel.guardsTo_hg` gives them, a guard or conjunct that
+  `Kernel.xorAbove` reads puts the thread's cell below its partner, so at such an access the cell
+  is below its partner and, when the count is a scalar's word, the partner is below the scalar's
+  value (`Kernel.guardCount_true`, `Kernel.findSome?_guardBound`, MojoProof/Kernels/FootRun.lean).
 * `Sym.Kernel.xorCnt_eval`: the two with `Kernel.xorIdx_eval`: at an access `Kernel.xorCnt`
   reads with a scalar count, each value of the index is the word of the thread's partner cell,
   above its cell and below the count.
+* `Sym.Kernel.xorIdx_ty`, `Sym.Kernel.xorAbove_ty` and `Sym.Kernel.xorCnt_cell`: the widths
+  `xorIdx` and `xorAbove` read are the parameter's, so at a footprint's scalars
+  (`Kernel.Foot.Pre`'s field `scalars`) an access at a partner cell is at the thread's cell xor
+  the partner's argument (`Kernel.wordArg`), above the cell and below the count's value.
+* `Sym.Kernel.xorQ_cell`: under the guards' partner (`Kernel.xorQ`, the partner `Kernel.accOf`
+  gives an access at the thread's own cell) the thread's cell is below the cell xor the partner's
+  argument.
 
 These are statements about every program, kernel, path, launch of a footprint's launch test and
-valuation. `Kernel.footOf` (MojoProof/Kernels/Foot.lean) does not use these readers yet: an access
-at `i ^ s` makes two threads' footprints share a cell unless the guard `i < i ^ s` holds. The
-route from a footprint to `Kernel.Safe` (MojoProof/Kernels/FootInv.lean) takes each thread's set of
-elements of a buffer, and `Kernel.Foot.Excl.of_pair` there gives two threads' sets of an index and
-its partner disjoint by `Kernel.xor_apart`. `Kernel.Foot.step_of_foot`
-(MojoProof/Kernels/FootStep.lean) gives the step at those sets, a thread's cell and, at a buffer
-with a partner (`Kernel.FootBuf`'s field `xor`), the cell's partner (`Kernel.pairIx`), and
-`Kernel.safe_of_foot` takes its exclusion from `Kernel.Foot.Excl.of_pair`; but `Kernel.footOf`
-gives no buffer a partner (`Kernel.footOf_xor_none`), and the steps from its accesses to those
-sets (`Kernel.Foot.Accs.of_foot`, with a store's pointer at the thread's own cell) still take one
-index a thread, so adding the readers to `Kernel.footOf` now would make it accept kernels it does
-not prove.
+valuation. `Kernel.accOf` (MojoProof/Kernels/Foot.lean) reads a load or store at `i ^ s` by
+`Kernel.xorCnt` when no guard bounds its index itself: the buffer's partner is `s`'s parameter,
+its extent the count's, and `Kernel.footOf` asks the partner to be a scalar's parameter
+(`Kernel.footOf_xor_scalar`). An access at the thread's own cell under a guard `i < i ^ s` has
+the partner `s` too (`Kernel.xorQ`), so the accesses of one buffer at the cell and at the partner
+join (`Kernel.addBuf`). The race route (MojoProof/Kernels/FootInv.lean) takes, at a buffer with a
+partner, the thread's cell and its partner, the cell below the partner (`Kernel.pairIx`,
+`Kernel.Foot.Excl.of_pair`, `Kernel.xor_apart`): two threads' pairs share no cell; at a buffer
+with none, the cell alone (`Kernel.pairIx_none`).
 -/
 
 namespace MojoProof.Sym
@@ -361,28 +366,48 @@ theorem Kernel.xorAbove_lt {P : Program} {fn : Func}
         cases hu
   next => cases h
 
-/-- **What an index at a partner's reading says**, for every program `P`, kernel `fn`, fuel,
-guards `gs`, space `sp`, size, context and index `idx` that `Kernel.xorCnt` reads with the
-partner `q`, the count `cnt` and the scalar `s`: `Kernel.xorIdx` reads `idx` as the global index
-xor the word parameter `q` of some width `w`, `idx` has a key `k`, some guard or conjunct of `gs`
-(`Kernel.guardParts`) is `i < i ^ q` at that width (`Kernel.xorAbove`), the first that
-`Kernel.guardBound` reads at `k` with no truncation gives `cnt` and `s`, and the extent `cnt`
-times the size passes `Kernel.Extent.fits` in space `sp`: the premises of `Kernel.xorIdx_eval`,
-`Kernel.xorAbove_lt` and `Kernel.xorGuard_lt` at the access. -/
-theorem Kernel.xorCnt_some {P : Program} {fn : Func} {fuel : Nat}
-    {gs : List (List Summary × SVal × Bool)} {sp size : Nat} {ctx : List Summary} {idx : SVal}
-    {q : Nat} {cnt : Kernel.Extent} {s : Option Kernel.FootScalar}
-    (h : Kernel.xorCnt P fn fuel gs sp size ctx idx = some (q, cnt, s)) :
-    ∃ w k, Kernel.xorIdx P fn fuel ctx idx = some (q, w) ∧ Kernel.keyOf fuel ctx idx = some k ∧
-      (∃ g ∈ Kernel.guardParts fuel gs, Kernel.xorAbove P fn fuel g = some (q, w)) ∧
-      (Kernel.guardParts fuel gs).findSome? (Kernel.guardBound fn fuel none k) = some (cnt, s) ∧
-      (Kernel.Extent.mul cnt (.const size)).fits P.layout sp = true := by
-  unfold Kernel.xorCnt at h
-  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.guard_eq_some',
-    Option.some.injEq, Prod.mk.injEq] at h
-  obtain ⟨x, hx, k, hk, -, ha, y, hy, -, hf, rfl, rfl, rfl⟩ := h
-  obtain ⟨g, hg, hga⟩ := List.any_eq_true.1 ha
-  exact ⟨x.2, k, by rw [hx], hk, ⟨g, hg, beq_iff_eq.1 hga⟩, by rw [hy], hf⟩
+/-- **A partner-above guard puts the thread's cell below its partner**, for every program `P`,
+kernel `fn`, list of paths, footprint `F` that `Kernel.footOf P fn paths` gives, launch `L` of its
+launch test, thread `n` of the launch, fuel and valuation `V` of `P`, `fn` and thread `n`'s
+environment, path `(l, ds, S) :: qb` whose blocks exit without `phi`s and guards `gs` as in
+`Kernel.xorCnt_above` (`hg`): for a guard of `gs` or a conjunct of one (`Kernel.guardParts`) that
+`Kernel.xorAbove` reads as `i < i ^ q` at width `w`, when `V`'s registers naming `q` hold a word
+`cs` below its sign bit, the thread's cell is below the cell xor `cs`: the guard is a guard of
+`gs` (`Kernel.xorAbove_lt`) or a conjunct of one (`Kernel.andParts_bits`). -/
+theorem Kernel.guardParts_above {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
+    (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : n < volume L.grid * volume L.block) {fuel : Nat} {V : Valuation} {l : Nat}
+    {ds : List Cond} {S : Summary} {qb : List (Nat × List Cond × Summary)}
+    (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hP : V.ctx.prog = P) (hfn : V.fn = fn) (hE : V.ctx.env = L.env n)
+    {gs : List (List Summary × SVal × Bool)}
+    (hg : ∀ g ∈ gs, ∃ ps₁, ps₁ <+: qb ∧ g.1 = (((l, ds, S) :: ps₁).map (·.2.2)).reverse ∧
+      ∃ w, ∃ c : BitVec w, g.2.1.eval (V.lastWith false l S ps₁).1
+        (vals (V.lastWith false l S ps₁).1 (V.lastWith false l S ps₁).2.2.nodes) =
+          .ok (.bits w c) ∧ c.getLsbD 0 = g.2.2)
+    {g : List Summary × SVal × Bool} (hgm : g ∈ Kernel.guardParts fuel gs) {q w : Nat}
+    (hga : Kernel.xorAbove P fn fuel g = some (q, w)) {cs : BitVec w}
+    (hr : ∀ r, Kernel.paramOf fn r = some q → V.regs r = some (.bits w cs))
+    (hb : cs.toNat < 2 ^ (w - 1)) :
+    Kernel.cellOf fn L n < Kernel.cellOf fn L n ^^^ cs.toNat := by
+  unfold Kernel.guardParts at hgm
+  obtain ⟨g₀, hg₀, hgg⟩ := List.mem_flatMap.1 hgm
+  obtain ⟨ps₁, hps, hc1, w₀, b₀, hv, hl⟩ := hg g₀ hg₀
+  have hx₁ := Kernel.noPhi_prefix hx hps
+  rcases List.mem_cons.1 hgg with rfl | hgp
+  · obtain ⟨g1, g2, g3⟩ := g
+    dsimp only at hc1 hv hl hga
+    subst hc1
+    exact Kernel.xorAbove_lt hF hL hn hx₁ hP hfn hE hga hv hl hr hb
+  · obtain ⟨g1, g2, g3⟩ := g₀
+    dsimp only at hc1 hv hl hgp
+    subst hc1
+    obtain ⟨qs, hqs, hq1, hp3, w₁, c₁, hv₁, hl₁⟩ := Kernel.andParts_bits hx₁ hv hl hgp
+    obtain ⟨h1, h2, h3⟩ := g
+    dsimp only at hq1 hp3 hv₁ hl₁ hga
+    subst hq1 hp3
+    exact Kernel.xorAbove_lt hF hL hn (Kernel.noPhi_prefix hx₁ hqs) hP hfn hE hga hv₁ hl₁ hr hb
 
 /-- **An index at a partner puts the thread's cell below its partner**, for every program `P`,
 kernel `fn`, list of paths, footprint `F` that `Kernel.footOf P fn paths` gives, launch `L` of
@@ -414,24 +439,7 @@ theorem Kernel.xorCnt_above {P : Program} {fn : Func}
       (∀ r, Kernel.paramOf fn r = some q → V.regs r = some (.bits w cs)) →
       cs.toNat < 2 ^ (w - 1) → Kernel.cellOf fn L n < Kernel.cellOf fn L n ^^^ cs.toNat := by
   obtain ⟨w, k, hxi, -, ⟨g, hgm, hga⟩, -, -⟩ := Kernel.xorCnt_some h
-  refine ⟨w, hxi, fun cs hr hb => ?_⟩
-  unfold Kernel.guardParts at hgm
-  obtain ⟨g₀, hg₀, hgg⟩ := List.mem_flatMap.1 hgm
-  obtain ⟨ps₁, hps, hc1, w₀, b₀, hv, hl⟩ := hg g₀ hg₀
-  have hx₁ := Kernel.noPhi_prefix hx hps
-  rcases List.mem_cons.1 hgg with rfl | hgp
-  · obtain ⟨g1, g2, g3⟩ := g
-    dsimp only at hc1 hv hl hga
-    subst hc1
-    exact Kernel.xorAbove_lt hF hL hn hx₁ hP hfn hE hga hv hl hr hb
-  · obtain ⟨g1, g2, g3⟩ := g₀
-    dsimp only at hc1 hv hl hgp
-    subst hc1
-    obtain ⟨qs, hqs, hq1, hp3, w₁, c₁, hv₁, hl₁⟩ := Kernel.andParts_bits hx₁ hv hl hgp
-    obtain ⟨h1, h2, h3⟩ := g
-    dsimp only at hq1 hp3 hv₁ hl₁ hga
-    subst hq1 hp3
-    exact Kernel.xorAbove_lt hF hL hn (Kernel.noPhi_prefix hx₁ hqs) hP hfn hE hga hv₁ hl₁ hr hb
+  exact ⟨w, hxi, fun cs hr hb => Kernel.guardParts_above hF hL hn hx hP hfn hE hg hgm hga hr hb⟩
 
 /-- **An index at a partner with a scalar count is below the scalar**, for every program,
 kernel, list of paths, footprint, launch, thread, fuel, valuation, path and guards `gs` as in
@@ -492,12 +500,49 @@ theorem Kernel.xorCnt_lt {P : Program} {fn : Func}
 launch, thread `n`, fuel, valuation `V`, path and guards `gs` as in `Kernel.xorCnt_above`: if
 `Kernel.xorCnt` reads an index `idx` of the last block of a prefix `(l, ds, S) :: ps₂` with the
 partner `q`, the count `cnt` and a scalar `sc`, then `cnt` is the word of `sc`'s parameter, and
-for some width `w`, when `V`'s registers naming `q` and `sc`'s parameter hold words `cs` and `cv`
-below their sign bits, every value of `idx` at the entry valuation of that block is the 64-bit
-word of the thread's cell xor `cs` (`Kernel.xorIdx_eval`), which is above the cell
-(`Kernel.xorCnt_above`) and below `cv` (`Kernel.xorCnt_lt`): the thread's partner cell, inside
-the count, above its own. -/
+`Kernel.xorIdx` reads `idx` at `q` and some width `w` at which, when `V`'s registers naming `q`
+and `sc`'s parameter hold words `cs` and `cv` below their sign bits, every value of `idx` at the
+entry valuation of that block is the 64-bit word of the thread's cell xor `cs`
+(`Kernel.xorIdx_eval`), which is above the cell (`Kernel.xorCnt_above`) and below `cv`
+(`Kernel.xorCnt_lt`): the thread's partner cell, inside the count, above its own. The width is
+the one `xorIdx` gives, so it is the parameter's (`Kernel.paramWord_ty`) and a caller holds `q`'s
+registers at it. -/
 theorem Kernel.xorCnt_eval {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
+    (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : n < volume L.grid * volume L.block) {fuel : Nat} {V : Valuation} {l : Nat}
+    {ds : List Cond} {S : Summary} {qb ps₂ : List (Nat × List Cond × Summary)}
+    (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e) (h₂ : ps₂ <+: qb)
+    (hP : V.ctx.prog = P) (hfn : V.fn = fn) (hE : V.ctx.env = L.env n)
+    {gs : List (List Summary × SVal × Bool)}
+    (hg : ∀ g ∈ gs, ∃ ps₁, ps₁ <+: qb ∧ g.1 = (((l, ds, S) :: ps₁).map (·.2.2)).reverse ∧
+      ∃ w, ∃ c : BitVec w, g.2.1.eval (V.lastWith false l S ps₁).1
+        (vals (V.lastWith false l S ps₁).1 (V.lastWith false l S ps₁).2.2.nodes) =
+          .ok (.bits w c) ∧ c.getLsbD 0 = g.2.2)
+    {sp size : Nat} {idx : SVal} {q : Nat} {cnt : Kernel.Extent} {sc : Kernel.FootScalar}
+    (h : Kernel.xorCnt P fn fuel gs sp size (((l, ds, S) :: ps₂).map (·.2.2)).reverse idx =
+      some (q, cnt, some sc)) :
+    cnt = .word sc.param ∧ ∃ w,
+      Kernel.xorIdx P fn fuel (((l, ds, S) :: ps₂).map (·.2.2)).reverse idx = some (q, w) ∧
+      ∀ cs : BitVec w, (∀ r, Kernel.paramOf fn r = some q → V.regs r = some (.bits w cs)) →
+      cs.toNat < 2 ^ (w - 1) → ∀ cv : BitVec sc.width,
+      (∀ r, Kernel.paramOf fn r = some sc.param → V.regs r = some (.bits sc.width cv)) →
+      cv.toNat < 2 ^ (sc.width - 1) → ∀ u : Val,
+      idx.eval (V.lastWith false l S ps₂).1
+        (vals (V.lastWith false l S ps₂).1 (V.lastWith false l S ps₂).2.2.nodes) = .ok u →
+      u = .bits 64 (BitVec.ofNat 64 (Kernel.cellOf fn L n ^^^ cs.toNat)) ∧
+        Kernel.cellOf fn L n < Kernel.cellOf fn L n ^^^ cs.toNat ∧
+        Kernel.cellOf fn L n ^^^ cs.toNat < cv.toNat := by
+  obtain ⟨hc, w, hxi, hlt⟩ := Kernel.xorCnt_lt hF hL hn hx h₂ hP hfn hE hg h
+  obtain ⟨w', hxi', hab⟩ := Kernel.xorCnt_above hF hL hn hx hP hfn hE hg h
+  rw [hxi] at hxi'
+  cases hxi'
+  refine ⟨hc, w, hxi, fun cs hr hb cv hr' hb' u hu => ?_⟩
+  exact ⟨(Kernel.xorIdx_eval hF hL hn (Kernel.noPhi_prefix hx h₂) hxi hP hfn hE hr hb hu).2,
+    hab cs hr hb, hlt cs hr hb cv hr' hb'⟩
+
+-- `Kernel.xorCnt_eval`'s 0b79b783 form, the width `w` not tied to the one `Kernel.xorIdx` reads.
+example {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
     (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
     (hn : n < volume L.grid * volume L.block) {fuel : Nat} {V : Valuation} {l : Nat}
@@ -522,12 +567,157 @@ theorem Kernel.xorCnt_eval {P : Program} {fn : Func}
       u = .bits 64 (BitVec.ofNat 64 (Kernel.cellOf fn L n ^^^ cs.toNat)) ∧
         Kernel.cellOf fn L n < Kernel.cellOf fn L n ^^^ cs.toNat ∧
         Kernel.cellOf fn L n ^^^ cs.toNat < cv.toNat := by
-  obtain ⟨hc, w, hxi, hlt⟩ := Kernel.xorCnt_lt hF hL hn hx h₂ hP hfn hE hg h
-  obtain ⟨w', hxi', hab⟩ := Kernel.xorCnt_above hF hL hn hx hP hfn hE hg h
-  rw [hxi] at hxi'
-  cases hxi'
-  refine ⟨hc, w, fun cs hr hb cv hr' hb' u hu => ?_⟩
-  exact ⟨(Kernel.xorIdx_eval hF hL hn (Kernel.noPhi_prefix hx h₂) hxi hP hfn hE hr hb hu).2,
-    hab cs hr hb, hlt cs hr hb cv hr' hb'⟩
+  obtain ⟨hc, w, -, h'⟩ := Kernel.xorCnt_eval hF hL hn hx h₂ hP hfn hE hg h
+  exact ⟨hc, w, h'⟩
+
+/-- **The width `Kernel.xorIdx` reads is the parameter's**: for every program `P`, kernel `fn`,
+fuel, context and operand `v` that `Kernel.xorIdx` reads with the parameter `q` at width `w`,
+`fn`'s parameter `q` is an integer of `w` bits: `Kernel.countParam` reads it so, at the operand
+itself or under its `sext` or `zext` (`Kernel.paramWord_ty`). -/
+theorem Kernel.xorIdx_ty {P : Program} {fn : Func} {fuel : Nat} {ctx : List Summary} {v : SVal}
+    {q w : Nat} (h : Kernel.xorIdx P fn fuel ctx v = some (q, w)) :
+    fn.params[q]?.map (·.ty) = some (.int w) := by
+  unfold Kernel.xorIdx at h
+  split at h
+  · split_ifs at h
+    have hc := (Option.filter_eq_some_iff.1 h).1
+    unfold Kernel.countParam at hc
+    split at hc
+    · split_ifs at hc
+      exact Kernel.paramWord_ty hc
+    · exact Kernel.paramWord_ty (Option.filter_eq_some_iff.1 hc).1
+  · cases h
+
+/-- **The width `Kernel.xorAbove` reads is the parameter's**: for every program `P`, kernel `fn`,
+fuel and guard `g` that `Kernel.xorAbove` reads with the parameter `q` at width `w`, `fn`'s
+parameter `q` is an integer of `w` bits: it is the width `Kernel.xorIdx` reads at one operand of
+the comparison (`Kernel.xorIdx_ty`). -/
+theorem Kernel.xorAbove_ty {P : Program} {fn : Func} {fuel : Nat}
+    {g : List Summary × SVal × Bool} {q w : Nat} (h : Kernel.xorAbove P fn fuel g = some (q, w)) :
+    fn.params[q]?.map (·.ty) = some (.int w) := by
+  unfold Kernel.xorAbove at h
+  split at h
+  · split_ifs at h <;> exact Kernel.xorIdx_ty h
+  · cases h
+
+/-- **An access at a partner cell is at the cell xor the partner's argument, inside the
+count**, for every program, kernel, list of paths, footprint `F`, launch, thread `n`, fuel,
+valuation `V`, path and guards `gs` as in `Kernel.xorCnt_eval`, and arguments `args` each of
+whose scalars of `F` is a word below the scalar's bound that `V`'s registers naming its parameter
+hold (`Kernel.Foot.Pre.scalar_args`): if `Kernel.xorCnt` reads an index `idx` with the partner
+`q` and a scalar `sc` of `F`, `q` is some scalar's parameter of `F` (`Kernel.footOf_xor_scalar`)
+and `idx` has a value `u`, then `u` is the 64-bit word of the thread's cell xor `q`'s argument
+(`Kernel.wordArg`), which is above the cell and below the count's value at `args`. The two words
+are below their sign bits (`Kernel.footOf_bound`) at the widths `Kernel.xorIdx` reads
+(`Kernel.xorIdx_ty`, `Kernel.footOf_scalar_ty`), and the count is `sc`'s word. -/
+theorem Kernel.xorCnt_cell {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
+    (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : n < volume L.grid * volume L.block) {args : List Val} {fuel : Nat} {V : Valuation}
+    {l : Nat} {ds : List Cond} {S : Summary} {qb ps₂ : List (Nat × List Cond × Summary)}
+    (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e) (h₂ : ps₂ <+: qb)
+    (hP : V.ctx.prog = P) (hfn : V.fn = fn) (hE : V.ctx.env = L.env n)
+    (hrs : ∀ s ∈ F.scalars, ∃ v : BitVec s.width, args[s.param]? = some (.bits s.width v) ∧
+      v.toNat < s.bound ∧
+        ∀ r, Kernel.paramOf fn r = some s.param → V.regs r = some (.bits s.width v))
+    {gs : List (List Summary × SVal × Bool)}
+    (hg : ∀ g ∈ gs, ∃ ps₁, ps₁ <+: qb ∧ g.1 = (((l, ds, S) :: ps₁).map (·.2.2)).reverse ∧
+      ∃ w, ∃ c : BitVec w, g.2.1.eval (V.lastWith false l S ps₁).1
+        (vals (V.lastWith false l S ps₁).1 (V.lastWith false l S ps₁).2.2.nodes) =
+          .ok (.bits w c) ∧ c.getLsbD 0 = g.2.2)
+    {sp size : Nat} {idx : SVal} {q : Nat} {cnt : Kernel.Extent} {sc : Kernel.FootScalar}
+    (h : Kernel.xorCnt P fn fuel gs sp size (((l, ds, S) :: ps₂).map (·.2.2)).reverse idx =
+      some (q, cnt, some sc))
+    (hsc : sc ∈ F.scalars) (hq : ∃ s ∈ F.scalars, s.param = q) {u : Val}
+    (hu : idx.eval (V.lastWith false l S ps₂).1
+      (vals (V.lastWith false l S ps₂).1 (V.lastWith false l S ps₂).2.2.nodes) = .ok u) :
+    u = .bits 64 (BitVec.ofNat 64 (Kernel.cellOf fn L n ^^^ Kernel.wordArg args q)) ∧
+      Kernel.cellOf fn L n < Kernel.cellOf fn L n ^^^ Kernel.wordArg args q ∧
+      Kernel.cellOf fn L n ^^^ Kernel.wordArg args q < cnt.eval args := by
+  obtain ⟨hc, w, hxi, hev⟩ := Kernel.xorCnt_eval hF hL hn hx h₂ hP hfn hE hg h
+  obtain ⟨s, hs, rfl⟩ := hq
+  have hw : w = s.width := by
+    have h1 := Kernel.xorIdx_ty hxi
+    rw [Kernel.footOf_scalar_ty hF s hs, Option.some.injEq, Ty.int.injEq] at h1
+    exact h1.symm
+  subst hw
+  obtain ⟨cs, hcs, hcb, hcr⟩ := hrs s hs
+  obtain ⟨cv, hcv, hvb, hvr⟩ := hrs sc hsc
+  obtain ⟨hu', hlo, hhi⟩ := hev cs hcr (lt_of_lt_of_le hcb (Kernel.footOf_bound hF s hs)) cv hvr
+    (lt_of_lt_of_le hvb (Kernel.footOf_bound hF sc hsc)) u hu
+  have hwa : Kernel.wordArg args s.param = cs.toNat := by simp only [Kernel.wordArg, hcs]
+  rw [hwa]
+  refine ⟨hu', hlo, ?_⟩
+  rw [hc]
+  simp only [Kernel.Extent.eval, Kernel.wordArg, hcv]
+  exact hhi
+
+-- `Kernel.xorCnt_cell`'s ac3e8c89 form, the access at some number `ni` above the thread's cell.
+example {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
+    (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : n < volume L.grid * volume L.block) {args : List Val} {fuel : Nat} {V : Valuation}
+    {l : Nat} {ds : List Cond} {S : Summary} {qb ps₂ : List (Nat × List Cond × Summary)}
+    (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e) (h₂ : ps₂ <+: qb)
+    (hP : V.ctx.prog = P) (hfn : V.fn = fn) (hE : V.ctx.env = L.env n)
+    (hrs : ∀ s ∈ F.scalars, ∃ v : BitVec s.width, args[s.param]? = some (.bits s.width v) ∧
+      v.toNat < s.bound ∧
+        ∀ r, Kernel.paramOf fn r = some s.param → V.regs r = some (.bits s.width v))
+    {gs : List (List Summary × SVal × Bool)}
+    (hg : ∀ g ∈ gs, ∃ ps₁, ps₁ <+: qb ∧ g.1 = (((l, ds, S) :: ps₁).map (·.2.2)).reverse ∧
+      ∃ w, ∃ c : BitVec w, g.2.1.eval (V.lastWith false l S ps₁).1
+        (vals (V.lastWith false l S ps₁).1 (V.lastWith false l S ps₁).2.2.nodes) =
+          .ok (.bits w c) ∧ c.getLsbD 0 = g.2.2)
+    {sp size : Nat} {idx : SVal} {q : Nat} {cnt : Kernel.Extent} {sc : Kernel.FootScalar}
+    (h : Kernel.xorCnt P fn fuel gs sp size (((l, ds, S) :: ps₂).map (·.2.2)).reverse idx =
+      some (q, cnt, some sc))
+    (hsc : sc ∈ F.scalars) (hq : ∃ s ∈ F.scalars, s.param = q) {u : Val}
+    (hu : idx.eval (V.lastWith false l S ps₂).1
+      (vals (V.lastWith false l S ps₂).1 (V.lastWith false l S ps₂).2.2.nodes) = .ok u) :
+    ∃ ni, u = .bits 64 (BitVec.ofNat 64 ni) ∧ Kernel.cellOf fn L n < ni ∧
+      ni < cnt.eval args :=
+  ⟨_, Kernel.xorCnt_cell hF hL hn hx h₂ hP hfn hE hrs hg h hsc hq hu⟩
+
+/-- **An access under the guards' partner is at a cell below its partner**, for every program,
+kernel, list of paths, footprint `F`, launch, thread `n`, fuel, valuation `V`, path, guards `gs`
+and arguments `args` as in `Kernel.xorCnt_cell`: if `Kernel.xorQ` reads `gs`'s partner `q` (the
+partner `Kernel.accOf` gives an access at the thread's own cell) and `q` is some scalar's
+parameter of `F` (`Kernel.footOf_xor_scalar`), the thread's cell is below the cell xor `q`'s
+argument (`Kernel.wordArg`): the guard `i < i ^ q` is a guard of `gs` or a conjunct of one
+(`Kernel.guardParts_above`), at the scalar's width (`Kernel.xorAbove_ty`,
+`Kernel.footOf_scalar_ty`), whose argument is below its sign bit (`Kernel.footOf_bound`). -/
+theorem Kernel.xorQ_cell {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
+    (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : n < volume L.grid * volume L.block) {args : List Val} {fuel : Nat} {V : Valuation}
+    {l : Nat} {ds : List Cond} {S : Summary} {qb : List (Nat × List Cond × Summary)}
+    (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hP : V.ctx.prog = P) (hfn : V.fn = fn) (hE : V.ctx.env = L.env n)
+    (hrs : ∀ s ∈ F.scalars, ∃ v : BitVec s.width, args[s.param]? = some (.bits s.width v) ∧
+      v.toNat < s.bound ∧
+        ∀ r, Kernel.paramOf fn r = some s.param → V.regs r = some (.bits s.width v))
+    {gs : List (List Summary × SVal × Bool)}
+    (hg : ∀ g ∈ gs, ∃ ps₁, ps₁ <+: qb ∧ g.1 = (((l, ds, S) :: ps₁).map (·.2.2)).reverse ∧
+      ∃ w, ∃ c : BitVec w, g.2.1.eval (V.lastWith false l S ps₁).1
+        (vals (V.lastWith false l S ps₁).1 (V.lastWith false l S ps₁).2.2.nodes) =
+          .ok (.bits w c) ∧ c.getLsbD 0 = g.2.2)
+    {q : Nat} (h : Kernel.xorQ P fn fuel gs = some q) (hq : ∃ s ∈ F.scalars, s.param = q) :
+    Kernel.cellOf fn L n < Kernel.cellOf fn L n ^^^ Kernel.wordArg args q := by
+  unfold Kernel.xorQ at h
+  obtain ⟨g, hgm, hga⟩ := List.exists_of_findSome?_eq_some h
+  obtain ⟨⟨q', w⟩, hqw, hq'⟩ := Option.map_eq_some_iff.1 hga
+  dsimp only at hq'
+  subst hq'
+  obtain ⟨s, hs, rfl⟩ := hq
+  have hw : w = s.width := by
+    have h1 := Kernel.xorAbove_ty hqw
+    rw [Kernel.footOf_scalar_ty hF s hs, Option.some.injEq, Ty.int.injEq] at h1
+    exact h1.symm
+  subst hw
+  obtain ⟨cs, hcs, hcb, hcr⟩ := hrs s hs
+  have hwa : Kernel.wordArg args s.param = cs.toNat := by simp only [Kernel.wordArg, hcs]
+  rw [hwa]
+  exact Kernel.guardParts_above hF hL hn hx hP hfn hE hg hgm hqw hcr
+    (lt_of_lt_of_le hcb (Kernel.footOf_bound hF s hs))
 
 end MojoProof.Sym

@@ -20,12 +20,11 @@ module has:
   (MojoProof/Sym/Kernel.lean) at `vadd.startsOf`;
 * the tactic `mojo_map2_step`, which proves a `Map2.Step` goal for one kernel at one format by
   mojo_ret (MojoProof/Sym/Ops.lean);
-* `vadd.step_half` and `vadd.step_bfloat`, `vector_addition`'s threads at the two 16-bit
-  formats, and `vadd.family`, its kernel theorem at every `t`: `vadd.sound_retype` with the
-  threads by these two steps and by `mojo_map2_step` at `.float` and `.double`; the same under
-  `vmul` and `vsub`. The 16-bit runs are separate
-  declarations because one declaration's heartbeat budget does not hold two runs of mojo_ret at
-  a 16-bit format.
+* `vadd.step_half`, `vadd.step_bfloat` and `vadd.step_double`, `vector_addition`'s threads at
+  `.half`, `.bfloat` and `.double`, and `vadd.family`, its kernel theorem at every `t`:
+  `vadd.sound_retype` with the threads by these three steps and by `mojo_map2_step` at `.float`;
+  the same under `vmul` and `vsub`. The steps are separate declarations because one
+  declaration's heartbeat budget does not hold two runs of mojo_ret.
 
 The command `mojo_kernel` has no clause for the format, so these are written here. At `.float`
 the family theorems' statements are `vadd.correct`'s, `vmul.correct`'s and `vsub.correct`'s up
@@ -177,6 +176,21 @@ theorem vadd.step_bfloat {L : Launch} (hL : L.Valid) (hg : L.grid .y = 1 ∧ L.g
       (Elem.map2 vadd.prog.layout .bfloat Model.add (fun k => ω k (Nat.pair 23 0) / 3) x y n) := by
   mojo_map2_step
 
+/-- The threads of `vector_addition` at `.double`: `vadd.step_half` at `.double`, alignment that
+8 divides and cells `8 i` (mojo_ret). A step of `vadd.family`, apart from it because one
+declaration's heartbeat budget does not hold its runs of mojo_ret at `.float` and `.double`. -/
+theorem vadd.step_double {L : Launch} (hL : L.Valid) (hg : L.grid .y = 1 ∧ L.grid .z = 1)
+    (hb : L.block .y = 1 ∧ L.block .z = 1) {al : Nat} (hal : 8 ∣ al) {a b out n N : Nat}
+    {x y : Tensor (Model LLVM.FloatTy.double.fmt) [N]} {m : Mem}
+    (hP : Map2.Pre vadd.prog.layout (.fp .double) (Val.ofFloat .double) al vadd.argTail m a b out n
+      x y)
+    (ω : Nat → Nat → Nat) :
+    Map2.Step (vadd.prog.retype .double) (vadd.fn_0.retype vadd.prog.layout .double) L
+      (Paths.retype .double vadd.paths) vadd.argTy 8 vadd.argTail (.fp .double)
+      (Val.ofFloat .double) al a b out n x y ω 8 (fun i => 8 * i)
+      (Elem.map2 vadd.prog.layout .double Model.add (fun k => ω k (Nat.pair 23 0) / 3) x y n) := by
+  mojo_map2_step
+
 /-- **`vector_addition` at every float format.** For every format `t` (`.half`, `.bfloat`,
 `.float`, `.double`), valid launch whose grid and block have side 1 in `y` and `z`, alignment
 that the format's divides, and caller's memory of the precondition `Map2.Pre` at `t`
@@ -185,8 +199,8 @@ MojoProof/Sym/Formats.lean) is sound at every address choice and oracle `ω`: bl
 caller's with the bytes `Elem.map2` of `Model.add` (`deliver (x_i + y_i)` at thread `i`'s `fadd`
 oracle number, for `i < n`; nothing for the others) put at cell `l.size (.fp t) * i` for every
 thread `i`, and every other block of the caller's memory is unchanged. It is `vadd.sound_retype`
-at the kernel, with the threads by `mojo_map2_step` at `.float` and `.double` and by
-`vadd.step_half` and `vadd.step_bfloat` at the 16-bit formats. At `.float` the retyping is
+at the kernel, with the threads by `mojo_map2_step` at `.float` and by `vadd.step_half`,
+`vadd.step_bfloat` and `vadd.step_double` at the other formats. At `.float` the retyping is
 `vadd.prog` itself and the statement is `vadd.correct`'s up to unfolding definitions (derived in
 MojoProofTest/Formats.lean); at `.half` and `.bfloat` the function is the one of
 tests/corpus/vadd16/ and tests/corpus/vaddbf16/ up to the kernel's name. It covers this one
@@ -208,7 +222,8 @@ theorem vadd.family (t : LLVM.FloatTy) {L : Launch} (hL : L.Valid)
   cases t
   · exact vadd.step_half hL hg hb hal hP ω
   · exact vadd.step_bfloat hL hg hb hal hP ω
-  all_goals mojo_map2_step
+  · mojo_map2_step
+  · exact vadd.step_double hL hg hb hal hP ω
 
 /-- The threads of `vector_multiply` at `.half` (`Map2.Step`, MojoProof/Sym/Formats.lean): for
 every launch whose grid and block have side 1 in `y` and `z`, alignment that 2 divides, caller's
@@ -241,6 +256,20 @@ theorem vmul.step_bfloat {L : Launch} (hL : L.Valid) (hg : L.grid .y = 1 ∧ L.g
       (Elem.map2 vmul.prog.layout .bfloat Model.mul (fun k => ω k (Nat.pair 23 0) / 3) x y n) := by
   mojo_map2_step
 
+/-- The threads of `vector_multiply` at `.double`: `vmul.step_half` at `.double`, alignment that
+8 divides and cells `8 i` (mojo_ret), apart from `vmul.family` as `vadd.step_double` is. -/
+theorem vmul.step_double {L : Launch} (hL : L.Valid) (hg : L.grid .y = 1 ∧ L.grid .z = 1)
+    (hb : L.block .y = 1 ∧ L.block .z = 1) {al : Nat} (hal : 8 ∣ al) {a b out n N : Nat}
+    {x y : Tensor (Model LLVM.FloatTy.double.fmt) [N]} {m : Mem}
+    (hP : Map2.Pre vmul.prog.layout (.fp .double) (Val.ofFloat .double) al vadd.argTail m a b out n
+      x y)
+    (ω : Nat → Nat → Nat) :
+    Map2.Step (vmul.prog.retype .double) (vmul.fn_0.retype vmul.prog.layout .double) L
+      (Paths.retype .double vmul.paths) vadd.argTy 8 vadd.argTail (.fp .double)
+      (Val.ofFloat .double) al a b out n x y ω 8 (fun i => 8 * i)
+      (Elem.map2 vmul.prog.layout .double Model.mul (fun k => ω k (Nat.pair 23 0) / 3) x y n) := by
+  mojo_map2_step
+
 /-- **`vector_multiply` at every float format.** For every format `t` (`.half`, `.bfloat`,
 `.float`, `.double`), valid launch whose grid and block have side 1 in `y` and `z`, alignment
 that the format's divides, and caller's memory of the precondition `Map2.Pre` at `t`
@@ -249,8 +278,8 @@ MojoProof/Sym/Formats.lean) is sound at every address choice and oracle `ω`: bl
 caller's with the bytes `Elem.map2` of `Model.mul` (`deliver (x_i * y_i)` at thread `i`'s `fmul`
 oracle number, for `i < n`; nothing for the others) put at cell `l.size (.fp t) * i` for every
 thread `i`, and every other block of the caller's memory is unchanged. It is `vadd.sound_retype`
-at the kernel, with the threads by `mojo_map2_step` at `.float` and `.double` and by
-`vmul.step_half` and `vmul.step_bfloat` at the 16-bit formats. At `.float` the retyping is
+at the kernel, with the threads by `mojo_map2_step` at `.float` and by `vmul.step_half`,
+`vmul.step_bfloat` and `vmul.step_double` at the other formats. At `.float` the retyping is
 `vmul.prog` itself and the statement is `vmul.correct`'s up to unfolding definitions (derived in
 MojoProofTest/Formats.lean); no Mojo compile of the kernel at `.half`, `.bfloat` or `.double`
 is in the corpus. It covers this one kernel at every format, launch and input that meet these
@@ -272,7 +301,8 @@ theorem vmul.family (t : LLVM.FloatTy) {L : Launch} (hL : L.Valid)
   cases t
   · exact vmul.step_half hL hg hb hal hP ω
   · exact vmul.step_bfloat hL hg hb hal hP ω
-  all_goals mojo_map2_step
+  · mojo_map2_step
+  · exact vmul.step_double hL hg hb hal hP ω
 
 /-- The threads of vector_subtraction at `.half` (`Map2.Step`, MojoProof/Sym/Formats.lean): for
 every launch whose grid and block have side 1 in `y` and `z`, alignment that 2 divides, caller's
@@ -305,6 +335,20 @@ theorem vsub.step_bfloat {L : Launch} (hL : L.Valid) (hg : L.grid .y = 1 ∧ L.g
       (Elem.map2 vsub.prog.layout .bfloat Model.sub (fun k => ω k (Nat.pair 23 0) / 3) x y n) := by
   mojo_map2_step
 
+/-- The threads of vector_subtraction at `.double`: `vsub.step_half` at `.double`, alignment that
+8 divides and cells `8 i` (mojo_ret), apart from `vsub.family` as `vadd.step_double` is. -/
+theorem vsub.step_double {L : Launch} (hL : L.Valid) (hg : L.grid .y = 1 ∧ L.grid .z = 1)
+    (hb : L.block .y = 1 ∧ L.block .z = 1) {al : Nat} (hal : 8 ∣ al) {a b out n N : Nat}
+    {x y : Tensor (Model LLVM.FloatTy.double.fmt) [N]} {m : Mem}
+    (hP : Map2.Pre vsub.prog.layout (.fp .double) (Val.ofFloat .double) al vadd.argTail m a b out n
+      x y)
+    (ω : Nat → Nat → Nat) :
+    Map2.Step (vsub.prog.retype .double) (vsub.fn_0.retype vsub.prog.layout .double) L
+      (Paths.retype .double vsub.paths) vadd.argTy 8 vadd.argTail (.fp .double)
+      (Val.ofFloat .double) al a b out n x y ω 8 (fun i => 8 * i)
+      (Elem.map2 vsub.prog.layout .double Model.sub (fun k => ω k (Nat.pair 23 0) / 3) x y n) := by
+  mojo_map2_step
+
 /-- **vector_subtraction at every float format.** For every format `t` (`.half`, `.bfloat`,
 `.float`, `.double`), valid launch whose grid and block have side 1 in `y` and `z`, alignment
 that the format's divides, and caller's memory of the precondition `Map2.Pre` at `t`
@@ -313,8 +357,8 @@ MojoProof/Sym/Formats.lean) is sound at every address choice and oracle `ω`: bl
 caller's with the bytes `Elem.map2` of `Model.sub` (`deliver (x_i - y_i)` at thread `i`'s `fsub`
 oracle number, for `i < n`; nothing for the others) put at cell `l.size (.fp t) * i` for every
 thread `i`, and every other block of the caller's memory is unchanged. It is `vadd.sound_retype`
-at the kernel, with the threads by `mojo_map2_step` at `.float` and `.double` and by
-`vsub.step_half` and `vsub.step_bfloat` at the 16-bit formats. At `.float` the retyping is
+at the kernel, with the threads by `mojo_map2_step` at `.float` and by `vsub.step_half`,
+`vsub.step_bfloat` and `vsub.step_double` at the other formats. At `.float` the retyping is
 `vsub.prog` itself and the statement is `vsub.correct`'s up to unfolding definitions (derived in
 MojoProofTest/Formats.lean); no Mojo compile of the kernel at `.half`, `.bfloat` or `.double`
 is in the corpus. It covers this one kernel at every format, launch and input that meet these
@@ -336,6 +380,7 @@ theorem vsub.family (t : LLVM.FloatTy) {L : Launch} (hL : L.Valid)
   cases t
   · exact vsub.step_half hL hg hb hal hP ω
   · exact vsub.step_bfloat hL hg hb hal hP ω
-  all_goals mojo_map2_step
+  · mojo_map2_step
+  · exact vsub.step_double hL hg hb hal hP ω
 
 end MojoProof.Kernels

@@ -49,12 +49,24 @@ and a `store`'s address of type `i32`, an `alloca`'s count of type `float`, a `g
 base of type `i64` and its index of type `float`, an `extractvalue` and an `insertvalue` of an
 `i32`, an `extractelement` and an `insertelement` of an `i32` and at a `float` index, a
 `shufflevector` of `i32`s, an `atomicrmw` on an `i32` address, `atomicrmw fadd` of an `i32` and a
-`phi` of type `void`; and a `switch` on a `float` (`Term.classBad`). Their neighbours pass.
+`phi` of type `void`; and a `switch` on a `float` (`Term.classBad`). Their neighbours pass (the
+`phi` in a block the entry block branches to, the `switch` to a block that returns).
 
 It refuses a parameter read at another type than its own (`Func.paramUseBad`: `float %0` read by
 `add i32`), a parameter of type `<0 x i32>` (`Attr.sigBad`, `Ty.noLanes`: LangRef, "Vector Type")
 and a `ptr` marked `byval(void)` (`Param.byvalBad`: the payload has no size). Their neighbours
 pass: `add i32` of an `i32` parameter, a `<1 x i32>` parameter and `ptr byval(i32)`.
+
+It refuses a `switch` of the entry block to itself and a `phi` in the entry block
+(`Func.entryBlockBad`: LangRef, "Functions"), whose neighbours, a `switch` to a block that returns
+and a `phi` in a block the entry block branches to, pass; an `atomicrmw add` of an `i1` and of an
+`i24` (`Ty.rmwWide`), whose neighbours of an `i32` and of an `i64` pass; a `shufflevector` with
+the mask `<1 x i8> <i8 1>`, one with a parameter as its mask, one of a `<2 x i32>` and a `<2 x
+float>`, and an `insertelement` of an `i64` into a `<1 x i32>` (`Inst.operandBad`), whose
+neighbours pass; and a parameter as the element of the vector constant `<1 x i32> <i32 %0>`,
+of type `float` or `i32` (`Func.constBad`: a register inside a constant), and `ptr byval(<0 x
+i32>)` (`Attr.sigBad`), whose neighbours, the constant `<1 x i32> <i32 7>` and `ptr byval([0 x
+i32])`, pass.
 -/
 
 namespace MojoProofTest.StartAttrs
@@ -356,11 +368,25 @@ def absentDef : Func := { Func.ofTerm (.ret none) with cconv := none, name := "a
   "unsupported: a parameter of @k is of type ptr addrspace(1) and marked byval"
 #guard checkMsg (kern [⟨.ptr 0, [.ty "byval" (.int 8)], some 0⟩]) == "ok"
 
-/-- The kernel `define ptx_kernel void @k(t %0)` whose one block is `switch t %0` to itself, with
-no case. -/
+/-- The kernel `define ptx_kernel void @k(t %0)` whose entry block is `switch t %0` with no case
+to the block `%next`, which returns. -/
 def kernSw (t : Ty) : Func :=
   { kern [⟨t, [], some 0⟩] with
-    names := #["0", "1", "entry"], blocks := #[⟨2, #[], .switch t (.loc 0) 2 []⟩] }
+    names := #["0", "1", "entry", "next"],
+    blocks := #[⟨2, #[], .switch t (.loc 0) 3 []⟩, ⟨3, #[], .ret none⟩] }
+
+/-- The kernel `define ptx_kernel void @k(i32 %0)` whose one block, the entry block, is `switch
+i32 %0` to itself, with no case. -/
+def kernSwSelf : Func :=
+  { kern [⟨.int 32, [], some 0⟩] with
+    names := #["0", "1", "entry"], blocks := #[⟨2, #[], .switch (.int 32) (.loc 0) 2 []⟩] }
+
+/-- The kernel `define ptx_kernel void @k(i32 %0)` whose entry block branches to the block
+`%next`, which runs `%1 = phi i32 [ %0, %entry ]` and returns. -/
+def kernPhi : Func :=
+  { kern [⟨.int 32, [], some 0⟩] with
+    names := #["0", "1", "entry", "next"],
+    blocks := #[⟨2, #[], .br 3⟩, ⟨3, #[⟨some 1, .phi (.int 32) [(.loc 0, 2)], []⟩], .ret none⟩] }
 
 /-- `i32`. -/
 abbrev i32 : Ty := .int 32
@@ -411,7 +437,8 @@ abbrev i32 : Ty := .int 32
 -- Their neighbours pass: the `load` and `store` above on a `ptr` address, an `alloca` counted by
 -- an `i32`, a `getelementptr` on a `ptr` at an `i64` index, an `extractvalue` of `{ i32, i32 }`,
 -- an `extractelement` of `<2 x i32>` at an `i32` index, `atomicrmw add` of an `i32` and
--- `atomicrmw fadd` of a `float` on a `ptr`, a `phi` of type `i32`, and a `switch` on an `i32`.
+-- `atomicrmw fadd` of a `float` on a `ptr`, a `phi` of type `i32` in a block the entry block
+-- branches to, and a `switch` on an `i32` to a block that returns.
 #guard [kernI (.ptr 0) (.load false i32 (.mk (.ptr 0) (.loc 0)) none),
   { kernI (.ptr 0) (.alloca i32 none none) with
     blocks := #[⟨2, #[⟨none, .store false (.mk i32 (.int 7)) (.mk (.ptr 0) (.loc 0)) none, []⟩],
@@ -424,7 +451,51 @@ abbrev i32 : Ty := .int 32
     .monotonic none),
   kernI (.ptr 0) (.atomicrmw false .fadd (.mk (.ptr 0) (.loc 0)) (.mk f32 .undef) none
     .monotonic none),
-  kernI i32 (.phi i32 [(.loc 0, 2)]), kernSw i32].all (checkMsg · == "ok")
+  kernPhi, kernSw i32].all (checkMsg · == "ok")
+
+-- The entry block's rules (`Func.entryBlockBad`, the importer's definition; LangRef, "Functions":
+-- the entry block "is not allowed to have predecessor basic blocks", and "it also cannot have any
+-- PHI nodes"): a `switch` of the entry block to itself is refused at the start, and so is a `phi`
+-- in the entry block (whose one incoming block is the entry block itself).
+#guard refuses kernSwSelf
+  "unsupported: branch from '%entry' to the entry block '%entry' in '@k'"
+#guard refuses (kernI i32 (.phi i32 [(.loc 0, 2)]))
+  "unsupported: phi in the entry block '%entry' of '@k'"
+
+-- An `atomicrmw` whose operand's bit width is no power of two of at least 8 is refused at the
+-- start (`Ty.rmwWide`: LangRef, "'atomicrmw' Instruction"): `atomicrmw add` of an `i1` and of an
+-- `i24`; of an `i32` and of an `i64` it passes.
+#guard [1, 24].all fun w => refuses (kernI (.ptr 0) (.atomicrmw false .add (.mk (.ptr 0) (.loc 0))
+    (.mk (.int w) (.int 1)) none .monotonic none))
+  "unsupported: atomicrmw of an operand whose bit width is no power of two of at least 8"
+#guard [32, 64].all fun w => checkMsg (kernI (.ptr 0) (.atomicrmw false .add
+    (.mk (.ptr 0) (.loc 0)) (.mk (.int w) (.int 1)) none .monotonic none)) == "ok"
+
+-- The vector operands' types (`Inst.operandBad`, the importer's rules by `Ty.eltIs`, `Ty.same`
+-- and `Ty.maskTy`): a `shufflevector` of `<1 x i32> <i32 7>` and `<1 x i32> <i32 8>` with the
+-- mask `<1 x i8> <i8 1>` is refused at the start, and so are one with the parameter `<1 x i32>
+-- %0` as its mask (no constant), one of a `<2 x i32>` and a `<2 x float>`, and an `insertelement`
+-- of an `i64` into a `<1 x i32>`. Their neighbours pass: the mask `<1 x i32> <i32 1>`, two
+-- `<2 x i32>`s with the mask `zeroinitializer`, and an `insertelement` of an `i32`.
+#guard refuses (kernI i32 (.shufflevector (.mk (.vec 1 i32) (.vec [.mk i32 (.int 7)]))
+    (.mk (.vec 1 i32) (.vec [.mk i32 (.int 8)])) (.mk (.vec 1 (.int 8)) (.vec [.mk (.int 8)
+    (.int 1)]))))
+  "unsupported: shufflevector with a mask that is no constant vector of i32"
+#guard refuses (kernI (.vec 1 i32) (.shufflevector (.mk (.vec 1 i32) (.loc 0))
+    (.mk (.vec 1 i32) (.loc 0)) (.mk (.vec 1 i32) (.loc 0))))
+  "unsupported: shufflevector with a mask that is no constant vector of i32"
+#guard refuses (kernI (.vec 2 i32) (.shufflevector (.mk (.vec 2 i32) (.loc 0))
+    (.mk (.vec 2 f32) .undef) (.mk (.vec 2 i32) .zero)))
+  "unsupported: shufflevector of two vectors of different types"
+#guard refuses (kernI (.vec 1 i32) (.insertelement (.mk (.vec 1 i32) (.loc 0))
+    (.mk (.int 64) (.int 1)) (.mk i32 (.int 0))))
+  "unsupported: insertelement of a value of another type than the vector's elements"
+#guard [kernI i32 (.shufflevector (.mk (.vec 1 i32) (.vec [.mk i32 (.int 7)]))
+    (.mk (.vec 1 i32) (.vec [.mk i32 (.int 8)])) (.mk (.vec 1 i32) (.vec [.mk i32 (.int 1)]))),
+  kernI (.vec 2 i32) (.shufflevector (.mk (.vec 2 i32) (.loc 0)) (.mk (.vec 2 i32) .undef)
+    (.mk (.vec 2 i32) .zero)),
+  kernI (.vec 1 i32) (.insertelement (.mk (.vec 1 i32) (.loc 0)) (.mk i32 (.int 1))
+    (.mk i32 (.int 0)))].all (checkMsg · == "ok")
 
 -- A parameter read at another type than its own is refused at the start (`Func.paramUseBad`):
 -- `float %0` read by `add i32 %0, %0`, whose class check sees `i32`; so are a parameter of type
@@ -439,5 +510,21 @@ abbrev i32 : Ty := .int 32
   "unsupported: not well formed: a parameter of @k is marked byval(void), a type with no size"
 #guard [kernI i32 (.bin .add {} i32 (.loc 0) (.loc 0)), kern [⟨.vec 1 i32, [], some 0⟩],
   kern [⟨.ptr 0, [.ty "byval" i32], some 0⟩]].all (checkMsg · == "ok")
+
+-- A register inside a constant is refused at the start (`Func.constBad`, `Value.constWhy`;
+-- LangRef, "Complex Constants": "Complex constants are a (potentially recursive) combination of
+-- simple constants and smaller complex constants"), whatever its type: `float %0` and `i32 %0` as
+-- the element `i32 %0` of `<1 x i32> <i32 %0>`, the vector of an `extractelement`; a type
+-- attribute's type holding a vector of no elements is refused too (`ptr byval(<0 x i32>)`:
+-- `Attr.sigBad`, `Ty.noLanes`). Their neighbours pass: `<1 x i32> <i32 7>`, and `ptr byval([0 x
+-- i32])` (an array of no elements, which LangRef allows).
+#guard [f32, i32].all fun t => refuses (kernI t (.extractelement
+    (.mk (.vec 1 i32) (.vec [.mk i32 (.loc 0)])) (.mk i32 (.int 0))))
+  "unsupported: a constant holding the local %0, where LangRef (\"Complex Constants\")"
+#guard refuses (kern [⟨.ptr 0, [.ty "byval" (.vec 0 i32)], some 0⟩])
+  "unsupported: @k has its parameter at position 0 (from 0) with a type attribute whose type \
+    holds a vector of no elements"
+#guard [kernI i32 (.extractelement (.mk (.vec 1 i32) (.vec [.mk i32 (.int 7)])) (.mk i32 (.int 0))),
+  kern [⟨.ptr 0, [.ty "byval" (.arr 0 i32)], some 0⟩]].all (checkMsg · == "ok")
 
 end MojoProofTest.StartAttrs

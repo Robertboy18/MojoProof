@@ -674,35 +674,19 @@ on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:305) on paths of who
 1. Built: `Kernel.sound_of_warps` (MojoProof/Sym/KernelWarps.lean:707), for kernels whose
    collectives are shuffles. `WarpSegs` is one warp's premises in the checker's form: its lanes'
    `RunsVia` through their waits (`RunsVia.of_fires`), each lane's `Piece.Wait.shflOk`, the
-   declarations' keeping, the waits' memories and each phase's start, that is,
-   `WarpRun.of_waits`' premises with `WarpRun.shfl_of`'s in place of its shuffle premise:
-
-   ```lean
-   theorem Kernel.sound_of_warps {prog : Program} {fn : Func} {L : Launch} {args : List Val}
-       {m : Mem} {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop} {β : Type}
-       {obs : Mem → Option β} {R : β → Prop} (hm : m.BytesIn m.Known)
-       (hb : 0 < volume L.block)
-       (hs : ∀ ch oracle, adm ch oracle →
-         ∃ g c, Grid.start prog fn L args m ch oracle = .ok (g, c))
-       (hO : ∀ m m' : Mem, m.blocks = m'.blocks → obs m = obs m')
-       (H : ∀ ch oracle g c, adm ch oracle →
-         Grid.start prog fn L args m ch oracle = .ok (g, c) →
-         ∃ P : Nat → Mem → Prop, P 0 g.mem ∧
-           (∀ i (hi : i < (warps L g.threads.size).length), ∀ m₀, P i m₀ →
-             WarpSegs prog fn L c (warps L g.threads.size)[i] (Grid.thread g) m₀
-               (P (i + 1))) ∧
-           ∀ m', P (warps L g.threads.size).length m' → EndChecks L obs R m') :
-       Kernel.Sound prog fn L args m adm obs R
-   ```
-
-   Its proof was `WarpSegs.run` (`WarpRun.of_waits` with `WarpRun.shfl_of`) at each warp, the
-   warps in turn by `CanonRun.of_inv`, then `CanonRun.start_sound`: 8 proof lines, and 7 for
-   `WarpSegs.run`. It is now the case `J b = 0` of `Kernel.sound_of_phases` (below), its
-   statement unchanged: 45 proof lines, of which 20 are the index arithmetic that makes block
-   `b`'s `w`-th warp the grid's `b * nw + w`-th (`nw` the number of a block's warps; the grid's
-   warps are the blocks' in turn, `warps_blocks`, and `Grid.start_size`), and 7 the warp's
-   `WarpSegs` at the grid's index with its lanes' threads the start's. Its memory invariant is
-   indexed by warps where `Kernel.sound_of_chainsAt`'s is indexed by threads.
+   declarations' keeping, the waits' memories and each phase's start, that is, `WarpRun.of_waits`'
+   premises with `WarpRun.shfl_of`'s in place of its shuffle premise. Its statement is
+   `Kernel.sound_of_phases`' (below) with a memory invariant `P` over the grid's warps in place of
+   the phases: `P 0` of the start's memory, each warp's `WarpSegs` from `P i` to `P (i + 1)`, and
+   `EndChecks` at the last, and the premise `0 < volume L.block`. Its proof was `WarpSegs.run`
+   (`WarpRun.of_waits` with `WarpRun.shfl_of`) at each warp, the warps in turn by `CanonRun.of_inv`,
+   then `CanonRun.start_sound`: 8 proof lines, and 7 for `WarpSegs.run`. It is now the case
+   `J b = 0` of `Kernel.sound_of_phases` (below), its statement unchanged: 45 proof lines, of which
+   20 are the index arithmetic that makes block `b`'s `w`-th warp the grid's `b * nw + w`-th (`nw`
+   the number of a block's warps; the grid's warps are the blocks' in turn, `warps_blocks`, and
+   `Grid.start_size`), and 7 the warp's `WarpSegs` at the grid's index with its lanes' threads the
+   start's. Its memory invariant is indexed by warps where `Kernel.sound_of_chainsAt`'s is indexed
+   by threads.
 2. Built: `Kernel.sound_of_phases` (KernelWarps.lean:659), with barriers. `WarpSegsBar … bar l p
    D V Q` (:161) is one warp's phase that ends at a barrier: `WarpSegs`' premises for the phase's
    `J` shuffles out of `N > J` waits, each lane's `J`-th wait the barrier call on the word `bar`

@@ -371,7 +371,7 @@ theorem vadd_count_word :
       (([(4, vaddD4, vaddS4), vaddB21]).map (·.2.2)).reverse (.reg 3) = some 32 := by
     decide +kernel
   exact Kernel.wordW_eval (fuel := 2) (ds := vaddD4) (sc := [3]) vaddF_of hL hn hsc hP hF hE 8
-    vadd_path2_phi hw hx
+    vadd_path2_phi (fun h => absurd h Bool.false_ne_true) hw hx
 
 /-- **`Kernel.total_eval` at a division by 4 and an `icmp` of the count**: at every valuation
 `V` and node values whose register 3 holds an `i32` word `c`, `udiv i32 %3, 4` (with any flags)
@@ -517,6 +517,8 @@ theorem ln_flit_step {L : Launch} {n : Nat}
         !(Kernel.fnStride lnFn).all (fun C => decide (C < 2 ^ 31))) = false := by decide +kernel
     unfold Kernel.footOf
     rw [h]
+    refine (?_ : _ = some ⟨[], [], fun L => true && Kernel.launchOf SymSeg.ln.prog lnFn L⟩).trans
+      (by simp only [Bool.true_and])
     rfl
   refine ⟨hj, Kernel.total_step (paths := [])
     (F := ⟨[], [], Kernel.launchOf SymSeg.ln.prog lnFn⟩) (fuel := 2) (sc := [])

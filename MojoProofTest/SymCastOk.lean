@@ -40,7 +40,7 @@ register numbered 28 (printed `%27` in `vector_addition`). -/
 def castSt (op : CastOp) (s : Ty) (r : Nat) (t : Ty) : Stmt :=
   ⟨some 28, .cast op (.mk s (.loc r)) t, []⟩
 
-/-- **The checker refuses `fptosi`, `fptoui`, `inttoptr` and an ill-typed cast**: in
+/-- **The checker refuses `fptosi`, `fptoui`, `inttoptr` and a cast `castV` does not evaluate**: in
 `vector_addition`'s block `%30` with the single statement `%27 = fptosi float %25 to i32`,
 `fptoui float %25 to i32`, `inttoptr i64 %19 to ptr` or `fpext i64 %19 to float`, the first
 statement refused is statement 0. -/

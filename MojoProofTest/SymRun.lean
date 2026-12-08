@@ -189,7 +189,7 @@ def ctx4 (i : Nat) : Ctx :=
 pointers to the inputs (blocks 1 and 2) and to the output (block 3). -/
 def mem4 : Mem :=
   let arg (m : Mem) (a p : Nat) := (m.alloc Kernels.vadd.prog.layout 1 8 8 true true .all a a
-    ((List.range 8).map (.ptr ⟨p, 0⟩ ·))).1
+    (Layout.ptrBytes 0 8 ⟨p, 0⟩)).1
   arg (arg (arg mem0 10 1) 11 2) 12 3
 
 /-- The frame at the entry block `%4` with element count `%3 = n` and the arguments `%0`, `%1`,

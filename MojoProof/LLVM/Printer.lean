@@ -55,7 +55,8 @@ def hex (w n : Nat) : String :=
   let ds := (Nat.toDigits 16 n).map Char.toUpper
   String.ofList (List.replicate (w - ds.length) '0' ++ ds)
 
-/-- A float literal. Decimal exponents get a sign and at least two digits, as LLVM writes them. -/
+/-- A float literal. Decimal exponents get a sign and at least two digits, as LLVM writes them; a
+named special is written as it was read (`+inf`, `-qnan`). -/
 def floatLit : FloatLit → String
   | .dec neg i f e =>
     let ed := toString e.natAbs
@@ -65,6 +66,7 @@ def floatLit : FloatLit → String
     let w := match p with | "" => 16 | "K" => 20 | "L" | "M" => 32 | _ => 4
     "0x" ++ p ++ hex w bits
   | .bits n b => "f0x" ++ hex n b
+  | .special neg nan => (if neg then "-" else "+") ++ (if nan then "qnan" else "inf")
 
 private def floatTy : FloatTy → String
   | .half => "half" | .bfloat => "bfloat" | .float => "float" | .double => "double"

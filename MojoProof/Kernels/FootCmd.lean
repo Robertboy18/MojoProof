@@ -408,7 +408,9 @@ def preWhy (F : Kernel.Foot) (fn : Func) (l : Layout) (args : List Val) (m : Mem
     test (decide (F.bufs.map fun e => Kernel.argBlock fn args e.param).Nodup)
       "two buffers of the footprint name one block",
     (F.scalars.find? (!·.ok? args)).map fun e =>
-      s!"the scalar of parameter a{e.param} (Kernel.FootScalar.ok?)"].findSome? id
+      s!"the scalar of parameter a{e.param} (Kernel.FootScalar.ok?)",
+    test (Kernel.intsAt fn args F.factors) "a product factor's integer parameter with no byval \
+      has an argument that is no word of its width (Kernel.intsAt)"].findSome? id
 
 /-- Memory `m` with each block's bytes read as the data byte 0 below its size and undefined from
 it on, every other field kept: a memory of data bytes below its blocks' sizes (`Mem.DataBelow`)

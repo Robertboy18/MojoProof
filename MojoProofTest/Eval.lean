@@ -888,10 +888,11 @@ def textTests : Array String :=
   -- The call boundary on programs built by hand (`Func.callBad`, `Func.convBad`,
   -- `Func.callTypeBad`, the importer's definitions, which the caller's start runs by
   -- `Func.callsBad`): the callee's parameter given `byref(i32)`, which the call's argument lacks;
-  -- the callee given the calling convention ptx_kernel; an intrinsic's declaration given it; the
-  -- call of `tid.x` given one argument, where its declaration has no parameter; the declaration
-  -- given a parameter marked `byval(i32)` and the call an unmarked pointer argument (attributes
-  -- `noundef` alone at the call, none here, used to skip the comparison).
+  -- the callee given the calling convention ptx_kernel; an intrinsic's declaration given it
+  -- (refused with every declaration, `Func.declBad`); the call of `tid.x` given one argument,
+  -- where its declaration has no parameter; the declaration given a parameter marked
+  -- `byval(i32)` and the call an unmarked pointer argument, refused with every declaration too:
+  -- a declaration takes no parameter marked `byval`.
   (let src := "declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
     define void @f(ptr %0) {\n\
       ret void\n\
@@ -911,8 +912,8 @@ def textTests : Array String :=
    checkFault "call of a ptx_kernel definition, by hand" "a call that calls '@f', which has the \
        calling convention ptx_kernel"
      (runText src 1 (fun b => [b]) (edit := onF "f" ({ · with cconv := some "ptx_kernel" }))) ++
-   checkFault "intrinsic declared ptx_kernel, by hand" "a call that calls \
-       '@llvm.nvvm.read.ptx.sreg.tid.x', which has the calling convention ptx_kernel"
+   checkFault "intrinsic declared ptx_kernel, by hand" "the declaration of \
+       '@llvm.nvvm.read.ptx.sreg.tid.x' has the calling convention ptx_kernel"
      (runText src 1 (fun b => [b]) (edit := onF "llvm.nvvm.read.ptx.sreg.tid.x"
        ({ · with cconv := some "ptx_kernel" }))) ++
    (let tid := "llvm.nvvm.read.ptx.sreg.tid.x"
@@ -924,9 +925,8 @@ def textTests : Array String :=
     checkFault "call of tid.x with one argument, by hand" "a call of \
         @llvm.nvvm.read.ptx.sreg.tid.x with 1 argument, declared with 0 parameters in @k"
       (runText src 1 (fun b => [b]) (edit := withArg)) ++
-    checkFault "byval declaration called without byval, by hand" "a call that has its argument \
-        0 (from 0) with the ABI attributes none, and parameter 0 of \
-        '@llvm.nvvm.read.ptx.sreg.tid.x' with byval(i32)"
+    checkFault "byval declaration called without byval, by hand" "the declaration of \
+        '@llvm.nvvm.read.ptx.sreg.tid.x' has a parameter marked byval"
       (runText src 1 (fun b => [b]) (edit := fun P => onF tid (fun g => { g with
         params := [{ ty := .ptr 0, attrs := [.ty "byval" (.int 32)], name := Option.none }] })
           (withArg P)))) ++
@@ -1576,7 +1576,7 @@ def launchTests : IO (Array String) := do
         (.fp .half, [.byte 0x81, .byte 0x3c]), (.fp .bfloat, [.byte 0x81, .byte 0x3f]),
         (.fp .float, [.byte 1, .byte 0x80, .byte 0xc0, .byte 0x7f]),
         (.fp .double, (List.range 8).map fun i => .byte (BitVec.ofNat 8 (0x81 + i))),
-        (.ptr 0, (List.range 8).map (.ptr ⟨3, 4⟩ ·)), (.vec 2 (.int 8), [.byte 1, .byte 0x81]),
+        (.ptr 0, Layout.ptrBytes 0 8 ⟨3, 4⟩), (.vec 2 (.int 8), [.byte 1, .byte 0x81]),
         (.arr 2 (.int 16), [.byte 1, .byte 2, .byte 3, .byte 0x81]),
         (.struct [.int 8, .int 8, .int 16], [.byte 0x81, .byte 0, .byte 0xff, .byte 7])] :
           List (Ty × List MemByte)).filter fun (t, bs) => !(l0.dense t &&
@@ -2395,14 +2395,15 @@ def editFuncs (e : Func → Func) (p : Program) : Program :=
 /-- Five kernels for a declaration checked as the member its program gives its name
 (`Func.declares`, in `Func.check`) and for the call's checks before it evaluates an argument and
 before either dispatch (`Func.callPreBad`, in `exec`), on programs or frames no importer made.
-`llvm.ctlz.i32` declared `i64 @llvm.ctlz.i32(i32, i1)` (its member kept, `ctlz` on `i32`) and
-called with result `i64`: with the register `%1` as its flag it is refused at the start, the flag
-position read from the member at the parameter's type (`Func.immPos`); with the constant `false`
-it starts and the call refuses the declaration, which does not declare its member, before
-`ctlz` writes 32 bits to a register of type `i64`. `llvm.lifetime.start.p0` with `byval(i8)` on
-its parameter and at the call starts, and a frame whose call drops the call-site `byval` is
-refused by the call, before the intrinsic runs (`Func.callBad`, now in `Func.callPreBad`); the
-program as imported runs. `call double` of `rsqrt.approx.ftz.f32` on a local with no value is
+`llvm.ctlz.i32` called with the register `%1` as its flag is refused at the start, the flag
+position read from the member at the parameter's type (`Func.immPos`); declared
+`i64 @llvm.ctlz.i32(i32, i1)` (its member kept, `ctlz` on `i32`) and called with result `i64`, it
+is refused at the start, a declaration of no supported intrinsic (`Func.declBad`), before `ctlz`
+could write 32 bits to a register of type `i64`. `llvm.lifetime.start.p0` with `byref(i8)` on
+its parameter and at the call starts (with `byval` the start refuses the declaration,
+`Func.declBad`), and a frame whose call drops the call-site `byref` is refused by the call,
+before the intrinsic runs (`Func.callBad`, now in `Func.callPreBad`); the program as imported
+runs. `call double` of `rsqrt.approx.ftz.f32` on a local with no value is
 refused for its result type, not for the local: the check runs before the arguments' evaluation.
 -/
 def callDeclTests : Array String :=
@@ -2423,7 +2424,7 @@ def callDeclTests : Array String :=
       ret void\n\
     }\n\
     declare void @llvm.lifetime.start.p0(ptr)"
-  let byv (xs : List Attr) : List Attr := xs ++ [.ty "byval" (.int 8)]
+  let byv (xs : List Attr) : List Attr := xs ++ [.ty "byref" (.int 8)]
   let rsqrt := "define ptx_kernel void @k(ptr addrspace(1) %0) #92 {\n\
       %2 = call float @llvm.nvvm.rsqrt.approx.ftz.f(float -1.0)\n\
       store float %2, ptr addrspace(1) %0, align 4\n\
@@ -2431,12 +2432,11 @@ def callDeclTests : Array String :=
     }\n\
     declare float @llvm.nvvm.rsqrt.approx.ftz.f(float)\n\
     attributes #92 = { \"target-cpu\"=\"sm_80\" \"target-features\"=\"+ptx81,+sm_80\" }\n"
-  checkFault "i64 ctlz.i32, register flag (start)" "takes one there (Func.immPos) in @k"
-    (runText ctlz 1 none' 1 (edit := wide (some (1, 1)))) ++
-  checkFault "i64 ctlz.i32, constant flag (call)"
-    "declaration @llvm.ctlz.i32 read as an intrinsic whose LLVM name or signature is not its own"
+  checkFault "ctlz.i32, register flag (start)" "takes one there (Func.immPos) in @k"
+    (runText ctlz 1 none' 1 (edit := editFuncs (editCall none (some (1, 1))))) ++
+  checkFault "i64 ctlz.i32 (start)" "unsupported intrinsic '@llvm.ctlz.i32' (declared, not defined)"
     (runText ctlz 1 none' 1 (edit := wide none)) ++
-  checkFault "lifetime.start, byval dropped at the call (call)"
+  checkFault "lifetime.start, byref dropped at the call (call)"
     "with the ABI attributes none, and parameter 0 of '@llvm.lifetime.start.p0' with"
     (runText life 1 (fun b => [b]) 1 (edit := editFuncs (editDecl "llvm.lifetime.start.p0" none
       byv byv)) (pre := editFrames (editDecl "llvm.lifetime.start.p0" none id fun _ => []))) ++

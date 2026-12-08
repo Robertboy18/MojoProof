@@ -1,4 +1,5 @@
 import MojoProof.Kernels.FootEval
+import MojoProof.Kernels.FootDec
 import MojoProof.Kernels.VaddFoot
 import MojoProofTest.Kernel
 import MojoProof.Sym.PathTree
@@ -232,7 +233,8 @@ theorem vaddF_pre23 : L23.Valid ∧ vaddF.launch L23 = true ∧
     vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout (vaddArgs 5) mem5 := by
   obtain ⟨ha, hb, hc, hd⟩ := vaddF_abi 5
   refine ⟨valid23, by rw [vaddF_eq.2.2]; rfl, pre5.closed, ha, hb,
-    fun p v hq hn m' _ => hc p v hq hn m', hd, ?_, by decide +kernel, ?_, ?_, ?_, rfl⟩
+    fun p v hq hn m' _ => hc p v hq hn m', hd, ?_, by decide +kernel, ?_, ?_, ?_, rfl,
+    Kernel.intsAt_sound (by decide +kernel)⟩
   · rw [vaddF_eq.1]
     simp only [List.mem_cons, List.not_mem_nil, or_false]
     rintro e (rfl | rfl | rfl)
@@ -266,7 +268,8 @@ theorem vaddF_pre14 : (launch2 1 1 4 1).Valid ∧ vaddF.launch (launch2 1 1 4 1)
     vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout (vaddArgs 4) mem4 := by
   obtain ⟨ha, hb, hc, hd⟩ := vaddF_abi 4
   refine ⟨launch2_valid (by decide), by rw [vaddF_eq.2.2]; rfl, pre4.closed, ha, hb,
-    fun p v hq hn m' _ => hc p v hq hn m', hd, ?_, by decide +kernel, ?_, ?_, ?_, rfl⟩
+    fun p v hq hn m' _ => hc p v hq hn m', hd, ?_, by decide +kernel, ?_, ?_, ?_, rfl,
+    Kernel.intsAt_sound (by decide +kernel)⟩
   · rw [vaddF_eq.1]
     simp only [List.mem_cons, List.not_mem_nil, or_false]
     rintro e (rfl | rfl | rfl)

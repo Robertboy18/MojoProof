@@ -355,7 +355,7 @@ def SEff.apply (V : Valuation) (vs : List (Except Fault Val)) (m : Mem) : SEff â
       let l := V.ctx.prog.layout
       if !l.allocaFits t al c then throw (.ub (allocaMsg l t al c))
       pure (m.alloc l l.allocaSpace (c * l.size t) (l.alignOf al t)
-        (!(res.any (lifetimeStarted V.ctx V.fn))) false (.thread V.ctx.who.thread)
+        (!(res.any (lifetimeStarted V.fn))) false (.thread V.ctx.who.thread)
         (place (l.ptr l.allocaSpace).1 (l.alignOf al t) (c * l.size t) (l.allocaSpace == 0)
           (V.ctx.addr (Nat.pair (V.k + n) 0)))
         (place (l.ptr 0).1 (l.alignOf al t) (c * l.size t) true (V.ctx.addr (Nat.pair (V.k + n) 1)))

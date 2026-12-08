@@ -116,6 +116,7 @@ theorem Kernel.Foot.total_holds {P : Program} {fn : Func}
   obtain ⟨hkn, hPr, hfn', hE, hsc, ho⟩ := Kernel.Foot.entry_words hF hP h hk hf M n hp hqb hfn
   have hkd := fun qs y (h' : qs ++ [y] <+: qb) => Kernel.Foot.walk_keepsData hF hL hn hP h hk hf
     hM n hp hqb hx hd hfn qs ((List.prefix_append qs [y]).trans h')
+  have hld := Kernel.Foot.load_ints hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn
   have ht0 := ht
   unfold Kernel.total at ht
   split at ht
@@ -152,8 +153,8 @@ theorem Kernel.Foot.total_holds {P : Program} {fn : Func}
         | store lbl' pc' x' p' =>
           simp only [beq_iff_eq] at hyv
           subst hyv
-          obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hpv⟩ :=
-            hpa
+          obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+            hpv⟩ := hpa
           exact ⟨_, hpv⟩
         | _ => simp at hyv
       exact ⟨w, Except.eq_ok_of_toOption (by rw [he, hw]; rfl)⟩
@@ -212,7 +213,9 @@ theorem Kernel.Foot.total_holds {P : Program} {fn : Func}
     obtain ⟨hx', ho'⟩ := Kernel.prefix_blocks hx ho hq
     simp only [Bool.and_eq_true, Bool.or_eq_true, Option.isSome_iff_exists] at ht
     obtain ⟨⟨hc, ha⟩, hb⟩ := ht
-    obtain ⟨y, hy⟩ := Kernel.condAtom_val hF hL hkn hsc hPr hfn' hE hx' ho' hc
+    have hldq : Kernel.IntLoads fn (Valuation.entry (c k) n M f) l S qs :=
+      fun qs' h' => hld qs' (h'.trans hq)
+    obtain ⟨y, hy⟩ := Kernel.condAtom_val hF hL hkn hsc hPr hfn' hE hx' ho' hldq hc
     have arm : ∀ z : SVal, ((∃ w, Kernel.wordW P fn fuel (F.scalars.map (·.param)) 8
         (((l, ds, S) :: qs).map (·.2.2)).reverse z = some w) ∨
         Kernel.condAtom P fn fuel (F.scalars.map (·.param))
@@ -221,9 +224,10 @@ theorem Kernel.Foot.total_holds {P : Program} {fn : Func}
           (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
             ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = .ok v := by
       rintro z (⟨w, hw⟩ | hz)
-      · obtain ⟨_, hb⟩ := Kernel.wordW_val hF hL hkn hsc hPr hfn' hE 8 hx' ho' hw
+      · obtain ⟨_, hb⟩ := Kernel.wordW_val hF hL hkn hsc hPr hfn' hE 8 hx' ho'
+          (fun h => absurd h Bool.false_ne_true) hw
         exact ⟨_, hb⟩
-      · obtain ⟨_, hb⟩ := Kernel.condAtom_val hF hL hkn hsc hPr hfn' hE hx' ho' hz
+      · obtain ⟨_, hb⟩ := Kernel.condAtom_val hF hL hkn hsc hPr hfn' hE hx' ho' hldq hz
         exact ⟨_, hb⟩
     obtain ⟨va, hva⟩ := arm a ha
     obtain ⟨vb, hvb⟩ := arm b hb
@@ -340,7 +344,8 @@ theorem Kernel.Foot.gep_holds {P : Program} {fn : Func}
     obtain ⟨e', heF, rfl⟩ : ∃ e' ∈ F.bufs, e'.param = i := by simpa using hbs
     -- the index: a word
     obtain ⟨w, hw⟩ := Option.isSome_iff_exists.1 hiw
-    obtain ⟨b, hb⟩ := Kernel.wordW_val hF hL hkn hsc hPr hfn' hE 8 hx' ho' hw
+    obtain ⟨b, hb⟩ := Kernel.wordW_val hF hL hkn hsc hPr hfn' hE 8 hx' ho'
+      (fun h => absurd h Bool.false_ne_true) hw
     -- the `getelementptr` has a value on every memory of the buffer's shape, as the walk's is
     obtain ⟨cb, hcb, hg⟩ := Kernel.Foot.Pre.gep_ok hP heF ha fl src b
     have hbase := Kernel.Foot.Pre.base_val hP h hk hf (hM.1 k rfl) n hx' ho' hbi hcb
@@ -411,6 +416,9 @@ theorem Kernel.Foot.block_holds {P : Program} {fn : Func}
           ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) := by
   intro d hd'
   have hok := Kernel.footOf_obl_at hF hp hqb false (Valuation.entry (c k) n M f) d hd'
+  have hkd := fun qs y (h' : qs ++ [y] <+: qb) => Kernel.Foot.walk_keepsData hF hL hn hP h hk hf
+    hM n hp hqb hx hd hfn qs ((List.prefix_append qs [y]).trans h')
+  have hld := Kernel.Foot.load_ints hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn
   match d, hd', hok with
   | .mem es, _, hok =>
     have he : es = ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs := by
@@ -418,17 +426,16 @@ theorem Kernel.Foot.block_holds {P : Program} {fn : Func}
     subst he
     exact Kernel.Foot.walk_run hF hL hn hP h hk hf hM n hp hqb hx hd
       (fun lbl pc v p hs => (Kernel.Foot.store_vals hF hL hn hP h hk hf hM n hp hqb hx hd
-        (fun qs y h' => Kernel.Foot.walk_keepsData hF hL hn hP h hk hf hM n hp hqb hx hd hfn qs
-          ((List.prefix_append qs [y]).trans h')) hfn lbl pc v p hs).imp
+        hkd hfn lbl pc v p hs).imp
         fun _ ⟨hx', he⟩ => ⟨hx', fun dst vol t pv sp pv' al md hs' =>
           (he dst vol t pv sp pv' al md hs').1⟩) hfn
   | .ok x, hd', _ =>
-    rcases Kernel.Foot.ok_holds hF hL hP h hk hf M n hp hqb hx hfn hd' with hv | ht | hg
+    rcases Kernel.Foot.ok_holds hF hL hP h hk hf M n hp hqb hx hld hfn hd' with hv | ht | hg
     · exact hv
     · exact Kernel.Foot.total_holds hF hL hn hP h hk hf hM n hp hqb hx hd hfn ht
     · exact Kernel.Foot.gep_holds hF hL hn hP h hk hf hM n hp hqb hx hfn hg
   | .bool x, hd', _ =>
-    obtain ⟨b, hb⟩ := Kernel.Foot.bool_holds hF hL hP h hk hf M n hp hqb hx hfn hd'
+    obtain ⟨b, hb⟩ := Kernel.Foot.bool_holds hF hL hP h hk hf M n hp hqb hx hld hfn hd'
     exact ⟨1, b, hb⟩
 
 -- `Kernel.Foot.block_holds`' form with no buffer both read and written (`hro`).

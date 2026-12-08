@@ -501,16 +501,6 @@ theorem exec_agree_call {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {P : List Ev
         obtain ⟨⟨p, v⟩, tv, as⟩ := q
         exact withAttrs_namesIn hw (hvs v (List.of_mem_zip (List.of_mem_zip hq).1).2)
     have ho := fun b (hb : S b) => h.intrinsic hb
-    -- The intrinsic `exec` looks up twice, once to tell a float intrinsic.
-    try
-      have e := (‹List.lookup g c.prog.intrinsics = some (.fminmax _ _)›).symm.trans
-        ‹List.lookup g c.prog.intrinsics = some _›
-      cases e
-    try
-      have e := (‹List.lookup g c.prog.intrinsics = some .rsqrtApprox›).symm.trans
-        ‹List.lookup g c.prog.intrinsics = some _›
-      cases e
-    try simp only [Bool.false_and, Bool.or_false] at ‹(_ || false && _) = true›
     first
       | (have hi := (intrinsic_namesIn ‹intrinsic _ _ _ _ _ = Except.ok (some _)› hvs').1
          have ha := intrinsic_at ‹intrinsic _ _ _ _ _ = Except.ok (some _)›
@@ -518,12 +508,12 @@ theorem exec_agree_call {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {P : List Ev
          refine ⟨_, fun o ho => ha o ho _ _, rfl, ?_⟩
          simp only [exec, bind, Except.bind, pure, Except.pure, mapM_withAttrs_shape h' hvs,
            intrinsic_agree ho hvs', ownUndef_agree ho hvs', Except.map, Option.map_some,
-           Option.mapM_withAttrs_shape (h'.run _) hi, Eff.withMem, Bool.true_or, Bool.false_eq_true,
+           Option.mapM_withAttrs_shape (h'.run _) hi, Eff.withMem, Bool.false_eq_true,
            ↓reduceIte, *])
       | (refine ⟨[], List.forall_mem_nil _, rfl, ?_⟩
          simp only [exec, bind, Except.bind, pure, Except.pure, mapM_withAttrs_shape h' hvs,
            intrinsic_agree ho hvs', Except.map, Option.map_none,
-           Eff.withMem, Bool.true_or, Bool.false_eq_true, ↓reduceIte, *])
+           Eff.withMem, Bool.false_eq_true, ↓reduceIte, *])
 
 set_option maxHeartbeats 400000 in
 /-- **The frame lemma for statements.** For every context, scope `s`, step count `k`, frame,

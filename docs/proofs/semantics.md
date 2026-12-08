@@ -16,10 +16,12 @@ loading function's or a caller's still on the call stack (`deadLoad`, `Frame.out
 [TRUST.md](../TRUST.md) T7). The address of a pointer to no block is unsupported (`Mem.addr`: its
 `ptrtoint`, its `icmp`, a `nonnull` or `align` attribute given it). A `getelementptr` of such a
 pointer with no flag, or with every index zero, gives its pointer; with `inbounds` and a nonzero
-index it gives poison (`gepPtr`). An `addrspacecast` to `ptr` or to its block's space gives the
-pointer, to another space `poison`, and of a generic block's pointer to another space it is
-unsupported (`Mem.castSpace`; LangRef, "'addrspacecast .. to' Instruction"; PTX ISA 9.5 section
-9.7.10.23).
+index it gives poison (`gepPtr`). An `addrspacecast` of `poison` gives `poison`; between two named
+spaces, or from a named space not its block's, it is unsupported (`Mem.castFrom`); else one of a
+pointer at offset 0 or a byte of its block (`Block.within`) gives the pointer to `ptr` or the
+block's space and `poison` to a space whose window is disjoint (`spacesApart`); every other cast,
+block 0's to `ptr` too, is unsupported (`Mem.castSpace`; LangRef, "'addrspacecast .. to'
+Instruction"; PTX ISA 9.5 sections 6.4.1.1 and 9.7.10.23).
 
 A `getelementptr` whose indices are all zero by their own values (before the conversion to the index
 width) gives its base pointer itself, its offset as it is; an index conversion that loses its value,
@@ -89,39 +91,51 @@ member its indices reach, the indices within the aggregate (`Ty.atIndices`), an 
 element at the vector's element type and its index at an integer type, an `extractelement`'s index
 at an integer type, a `shufflevector`'s second vector at the first's type and its mask at a vector
 of `i32`, and a `ret` at the function's result type, each refusal naming the function, block,
-statement or terminator, operand and both types; each global's initializer is typed at the global's
-written type (`Module.check`); an `f0x` literal has exactly its type's number of digits.
+statement or terminator, operand and both types; each global's initializer is a constant with no
+local or refused constant expression, typed at the global's written type (`Module.check`); `true`
+and `false` are only `i1`s (`Parser.valueAt`); a metadata node number is defined once and no node
+holds a refused constant (`Module.mdBad`); `!invariant.load` and `!noundef` name an empty node
+(`Func.loadMdBad`, the start too; `Func.loadMd_empty`); a vector has fewer than 2^32 lanes and an
+array fewer than 2^64 elements (`Ty.langBad`); a float literal is read at its type (`Sem.litOk`, the
+start too; LangRef, "Simple Constants"): a decimal one rounds to nearest, ties to even, and is
+refused only if it overflows to infinity or a nonzero value rounds to zero; a legacy `0x` one (a
+`double`'s bits) is allowed only at `float` and `double` and must convert exactly; the named
+specials (`+inf`, `-qnan`) are kept as written (`FloatLit.special`) at every float type.
 
 The importer refuses a function with blocks named in the namespace `llvm.`, which LangRef reserves
 for intrinsics, and every global variable in it, defined or external, which LangRef reserves for
-LLVM's own variables (`Module.check`); a call that passes anything but a constant at an intrinsic's
-immediate position (the flag of `ctlz` and `cttz`, the index of `vector.extract`, the operand of
-`cp.async.wait.group`: `Intrinsic.immMembers` at the declaration's types; and each parameter its
-declaration marks `immarg`), in every block, a call with an argument written `immarg` at the call
-site, and a defined function with a parameter marked `immarg`, which LangRef allows on intrinsic
-declarations only (`Module.check`);
-a branch or `switch` to no block, two `switch` cases of one value at the condition's width, a `phi`
-after its block's first other statement (in every block), a `phi` pair of no block or of a block
-that does not branch to it, a predecessor with no pair or with pairs not one per edge, and two pairs
-of one predecessor whose values differ at the `phi`'s type (`Ty.sameConst`: integers by value at the
-width, floats by their bits, `null` and `zeroinitializer` as the zero, written lists element by
-element and a uniform constant (`zeroinitializer`, `undef`, `poison`, `splat`) by its one element,
-without expanding any constant, a uniform float element decoded once when it decodes
-(`Ty.normConst`), so in time linear in the written size plus one decoding of each written constant
-(one that does not decode, such as a decimal that overflows its type, is compared as written, and
-each of the `n` comparisons tries to decode it again), and for a uniform integer constant of `n`
-elements also `n` reductions of its element at the element width (`Ty.sameConst`); at a type of no
-elements zero, `undef` and `poison` are three values; `undef`, `poison`, registers and constant
-expressions otherwise as written) (`Func.cfgBad`; the dominance is computed only after it passes); a
-`shufflevector` mask that is not a constant vector or `splat` of `i32` elements below twice the lane
-count, `poison` or `undef`, read by value (`i32 zeroinitializer` is 0) (`maskWhy`); a
-`getelementptr` index of no integer or vector-of-integers type, at a struct step anything but an
-`i32` constant or a vector of one such constant, and any index after the walk reaches a type that is
-no array, vector or struct, in an instruction or a constant expression (`gepTy`, `gepStop`); a cast,
-instruction or constant, that LangRef does not allow between its types, `bitcast` between `ptr` and
-`<1 x ptr>` of one address space being allowed (`castWhy`) and running both ways on every pointer,
-null and `poison` included (`bitcast`, `Val.lane0`); and an intrinsic used as a value
-(`Module.spaces`).
+LLVM's own variables, a declaration of a linkage other than `external` or `extern_weak`, repeated
+or misordered linkage, visibility and function keywords, `internal` or `private` with a visibility but
+`default` (the start too: `Module.reservedBad`, `Module.declLinkBad`, `Parser.linkKwsBad`), and a
+data layout LangRef's "Data Layout" refuses, a pointer size from 2^24 bits included (`Layout.whyBad`,
+the start too), or with an empty specification (`Layout.parse`); an integer width with no entry, `i1`
+included, takes the next larger entry's alignment; a call that passes anything but a constant
+at an intrinsic's immediate position (the flag of `ctlz` and `cttz`, the index of `vector.extract`,
+the operand of `cp.async.wait.group`: `Intrinsic.immMembers` at the declaration's types; and each
+parameter its declaration marks `immarg`), in every block, a call with an argument written `immarg`
+at the call site, and a defined function with a parameter marked `immarg`, which LangRef allows on
+intrinsic declarations only (`Module.check`); a branch or `switch` to no block, two `switch` cases
+of one value at the condition's width, a `phi` after its block's first other statement (in every
+block), a `phi` pair of no block or of a block that does not branch to it, a predecessor with no
+pair or with pairs not one per edge, and two pairs of one predecessor whose values differ at the
+`phi`'s type (`Ty.sameConst`: integers by value at the width, floats by their bits, `null` and
+`zeroinitializer` as the zero, written lists element by element and a uniform constant
+(`zeroinitializer`, `undef`, `poison`, `splat`) by its one element, without expanding any constant,
+a uniform float element decoded once when it decodes (`Ty.normConst`), so in time linear in the
+written size plus one decoding of each written constant (one that does not decode, such as a decimal
+that overflows its type, is compared as written, and each of the `n` comparisons tries to decode it
+again), and for a uniform integer constant of `n` elements also `n` reductions of its element at the
+element width (`Ty.sameConst`); at a type of no elements zero, `undef` and `poison` are three
+values; `undef`, `poison`, registers and constant expressions otherwise as written) (`Func.cfgBad`;
+the dominance is computed only after it passes); a `shufflevector` mask that is not a constant
+vector or `splat` of `i32` elements below twice the lane count, `poison` or `undef`, one per lane
+(`Value.maskBad`); a `getelementptr` index of no integer or vector-of-integers type, at a struct
+step anything but an `i32` constant or a vector of one such constant, and any index after the walk
+reaches a type that is no array, vector or struct, in an instruction or a constant expression
+(`gepTy`, `gepStop`); a cast, instruction or constant, that LangRef does not allow between its
+types, `bitcast` between `ptr` and `<1 x ptr>` of one address space being allowed (`castWhy`) and
+running both ways on every pointer, null and `poison` included (`bitcast`, `Val.lane0`); and an
+intrinsic used as a value (`Module.spaces`).
 
 Unnamed results, parameters and blocks import through `mojo_import`: the printer prints every name,
 and the token check puts in the names the text leaves out (the one normalization, `parseTokens`).

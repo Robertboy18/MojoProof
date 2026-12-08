@@ -203,11 +203,15 @@ some `external` global names it, else 0 (no global of the module is that object)
 def dynSize (gs : List Global) (dyn : Nat) : Nat :=
   if gs.any (·.init.isNone) then dyn else 0
 
-/-- Every block `shared` makes for globals `gs` and `dyn` dynamic bytes in layout `l` has an
-address: the dynamic block (`dynSize`, at `dynAlign`) and the block of each global initialized
-with `undef`, at its size and `Layout.alignOf`, are `placeable` in address space 3 and at a
-nonzero generic address. Else no address LangRef admits holds one of them ("Allocated Objects"). -/
+/-- Layout `l` is one LangRef's "Data Layout" admits (`Layout.whyBad` gives `none`: the predicate
+`Layout.parse` refuses a text by, so every layout the importer builds passes), and every block
+`shared` makes for globals `gs` and `dyn` dynamic bytes in `l` has an address: the dynamic block
+(`dynSize`, at `dynAlign`) and the block of each global initialized with `undef`, at its size and
+`Layout.alignOf`, are `placeable` in address space 3 and at a nonzero generic address. Else the
+sizes are not LangRef's, or no address LangRef admits holds one of the blocks ("Allocated
+Objects"). The start reads a `Program`'s layout first here. -/
 def sharedFits (l : Layout) (gs : List Global) (dyn : Nat) : Bool :=
+  l.whyBad.isNone &&
   (placeable (l.ptr 3).1 (dynAlign l gs) (dynSize gs dyn) false &&
     placeable (l.ptr 0).1 (dynAlign l gs) (dynSize gs dyn) true) &&
   gs.all fun g => match g.init with
@@ -215,12 +219,15 @@ def sharedFits (l : Layout) (gs : List Global) (dyn : Nat) : Bool :=
       placeable (l.ptr 0).1 (l.alignOf g.align g.ty) (l.size g.ty) true
     | _ => true
 
-/-- The launch's check of its shared memory (`sharedFits`): unsupported, the launch refused, if a
-block of it has no address, as a device refuses a launch whose shared memory it cannot hold. -/
+/-- The launch's check of its layout and its shared memory (`sharedFits`): unsupported, the launch
+refused, if the layout is not one LangRef admits (`Layout.whyBad`'s reason), or if a block of the
+shared memory has no address, as a device refuses a launch whose shared memory it cannot hold. -/
 def sharedCheck (l : Layout) (gs : List Global) (dyn : Nat) : Except Fault Unit :=
   if sharedFits l gs dyn then pure ()
-  else throw (.unsupported "shared memory with no address of address space 3 and the generic \
-    space that holds it (LangRef, \"Allocated Objects\")")
+  else match l.whyBad with
+  | some r => throw (.unsupported s!"the program's layout: {r}")
+  | none => throw (.unsupported "shared memory with no address of address space 3 and the \
+    generic space that holds it (LangRef, \"Allocated Objects\")")
 
 /-- The shared memory's check passes when its blocks have addresses (`sharedFits`). -/
 theorem sharedCheck_ok {l : Layout} {gs : List Global} {dyn : Nat}
@@ -649,7 +656,12 @@ and the empty aggregate passes at every array of no elements, `[0 x T]`, whateve
 parameter takes a value of its type (`tyOk`, which needs no bytes: `<8 x i1>` passes). Both then
 need `v` to name no block of another address space at that type (`spaceOk`, each block's space
 read from `m`): a pointer argument of a non-generic space naming no block, or the null block,
-passes, and one naming a block of another space is refused. -/
+passes, and one naming a block of another space is refused. A parameter of a type holding a vector
+of no elements (`<0 x i32>`, which takes the empty vector here, `tyOk`) or an integer type of no
+bits (`i0`), types LangRef does not allow, is not refused here, but no launch reaches it:
+`Grid.start` runs `Func.check`
+first, which refuses the parameter, and one with a type attribute whose type holds such a type
+(`Attr.sigBad`, `Ty.langBad`). -/
 def argOk (l : Layout) (m : Mem) (p : Param) (v : Val) : Bool :=
   (if p.attrs.any (· matches .ty "byval" _) then (p.ty matches .ptr 0) && (l.encode p.passTy v).isSome
     else tyOk p.ty v) && spaceOk (fun b => (m.blocks b).map (·.space)) p.passTy v

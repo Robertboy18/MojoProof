@@ -746,15 +746,20 @@ memory, address choice and oracle. Its premises are ones a caller checks:
 - `Func.check` passes, which asks among its checks that every function, return and parameter
   attribute be one the importer accepts at its place and type (`Attr.placeBad`, `Attr.valueBad` with
   `Attr.tyBad`, `Attr.rangeOk`, `Attr.fnBad`, `Attr.payloadBad`, `Attr.sigBad` with the result's
-  attributes and types (no parameter, and no result but `void`, of no size or holding a vector of
-  no elements, `Ty.noLanes`), `Func.entryBad`, `Func.convBad` on a declaration, and
+  attributes and types (no parameter, and no result but `void`, of no size or holding a type `Ty.langBad` refuses), `Func.entryBad`, `Func.convBad` on a declaration, and
   `Param.byvalBad`: `byval(T)` only on a `ptr`, `T` of a size), that each operand be of the class
   its position takes (`Inst.classBad`, `Inst.operandBad`, `Term.classBad`) and one naming a
-  parameter be of its type (`Func.paramUseBad`), that each `load`, `store`
-  and `alloca` type have a size and each cast's types meet its rule (`Func.stmtTyBad`), that every
-  direct call name a function the module defines or declares and match it (`Func.callsBad`:
-  `Func.callTypeBad`, `Func.immAt` at the positions `Func.immPos`, then `Func.callBad`), and that
-  the module define a function of the kernel's name with a body (`Module.defines`, by name);
+  parameter be of its type (`Func.paramUseBad`) and no constant hold a register or refused cast
+  (`Func.constBad`) or be of another type than its written one (`Func.constTypeBad`), that no
+  definition or global be named in `llvm.` (`Module.reservedBad`), that `atomicrmw` widths (at the start no
+  pointer operand: `Func.check` reads no data layout), declarations (no `byval` parameter),
+  their linkage and the globals' types meet the importer's rules (`Func.rmwBad`, `Func.declBad`,
+  `Module.declLinkBad`, `Module.tyBad`, `Module.mdBad`), that the entry block have no predecessor or `phi` (`Func.entryBlockBad`),
+  that each `load`, `store` and `alloca` type have a size and each cast's types meet its rule, no
+  type LangRef refuses (`Func.stmtTyBad`), that every direct call name a function the module defines
+  or declares and match it (`Func.callsBad`: `Func.callTypeBad`, `Func.immAt` at the positions
+  `Func.immPos`, then `Func.callBad`), and that the module define a function of the kernel's name
+  with a body (`Module.defines`, by name);
 - the launch passes `Func.checkLaunch`: as many arguments as parameters, and the block within the
   kernel's `nvvm.maxntid` or of its `nvvm.reqntid` shape, if it has one, as a string attribute
   or as `!nvvm.annotations` entries (`maxntidx` to `reqntidz`; `kernel` admitted, other keys

@@ -469,8 +469,10 @@ def invStore : Array Stmt :=
 /-- The kernel `@k`: `invStore`, then `ret void`. -/
 def kernI : Func := { kern with blocks := #[⟨0, invStore, .ret none⟩] }
 
-/-- The program of `kernI` alone, with the default data layout. -/
-def progI : Program := { kprog with module := { (default : Module) with funcs := #[kernI] } }
+/-- The program of `kernI` alone, with the default data layout and the empty node `!0 = !{}` its
+`!invariant.load` names. -/
+def progI : Program :=
+  { kprog with module := { (default : Module) with funcs := #[kernI], mds := #[(0, .node [])] } }
 
 /-- The launch of `kernI` on one thread on the empty memory, with address choice and oracle 0. -/
 def startI : Except Fault (Grid × (Nat → Ctx)) :=

@@ -64,25 +64,49 @@ theorem roundUp_zero (a : Nat) : roundUp 0 a = 0 := by
   · rfl
   · rw [Nat.zero_add, Nat.div_eq_of_lt (by omega), Nat.zero_mul]
 
-/-- The bytes `encode` gives a pointer `p`, `.ptr p 0`, ..., `.ptr p (n - 1)`, decode to `p`, for
-every `n > 0`. -/
-theorem ptrOf_range (p : Ptr) {n : Nat} (h : 0 < n) :
-    ptrOf ((List.range n).map (MemByte.ptr p ·)) = some (.ptr p) := by
+/-- The bytes of a pointer stored at a space are as many as asked, for every space `a`, count `n`
+and pointer `p`. -/
+theorem ptrBytes_length (a n : Nat) (p : Ptr) : (ptrBytes a n p).length = n := by
+  simp [ptrBytes]
+
+/-- **The bytes of a stored pointer determine its space and the pointer**, for every two spaces,
+two pointers and count `n > 0`: `ptrBytes a n p = ptrBytes b n q` exactly when `a = b` and
+`p = q` (the first byte's ordinal is `Nat.pair a 0`, and `Nat.pair` is injective). -/
+theorem ptrBytes_inj {a b n : Nat} {p q : Ptr} (h : 0 < n) :
+    ptrBytes a n p = ptrBytes b n q ↔ a = b ∧ p = q := by
+  constructor
+  · intro e
+    obtain ⟨k, rfl⟩ : ∃ k, n = k + 1 := ⟨n - 1, by omega⟩
+    have := congrArg List.head? e
+    simp [ptrBytes, List.range_succ_eq_map] at this
+    exact ⟨this.2, this.1⟩
+  · rintro ⟨rfl, rfl⟩
+    rfl
+
+/-- **A pointer reloads at the space it was stored at, and only there**, for every two address
+spaces `a` and `b`, pointer `p` and count `n > 0`: the bytes `encode` gives `p` stored at space `a`
+(`ptrBytes a n p`) decode at a pointer of space `b` (`ptrOf b`) to `p` when `b = a`, and to no
+value when `b ≠ a` (the load is unsupported, `Mem.load`), so a store and a load never convert a
+pointer between spaces. -/
+theorem ptrOf_ptrBytes (a b : Nat) (p : Ptr) {n : Nat} (h : 0 < n) :
+    ptrOf b (ptrBytes a n p) = if a = b then some (.ptr p) else none := by
   obtain ⟨k, rfl⟩ : ∃ k, n = k + 1 := ⟨n - 1, by omega⟩
-  have e : (List.range (k + 1)).map (MemByte.ptr p ·) =
-      .ptr p 0 :: (List.range k).map (MemByte.ptr p ∘ Nat.succ) := by
-    rw [List.range_succ_eq_map]
-    simp [Function.comp_def]
-  generalize (List.range k).map (MemByte.ptr p ∘ Nat.succ) = T at e
-  have hr : MemByte.ptr p 0 :: T =
-      (List.range (MemByte.ptr p 0 :: T).length).map (MemByte.ptr p ·) := by
-    rw [← e, List.length_map, List.length_range]
-  have hp : (MemByte.ptr p 0 :: T).contains .poison = false := by simp [← e]
-  have hu : (MemByte.ptr p 0 :: T).contains .undef = false := by simp [← e]
-  rw [e]
+  have e : ptrBytes a (k + 1) p =
+      .ptr p (Nat.pair a 0) :: (List.range k).map fun i => MemByte.ptr p (Nat.pair a (i + 1)) := by
+    simp [ptrBytes, List.range_succ_eq_map]
+  have hp : (ptrBytes a (k + 1) p).contains .poison = false := by simp [ptrBytes]
+  have hu : (ptrBytes a (k + 1) p).contains .undef = false := by simp [ptrBytes]
   unfold ptrOf
-  simp only [hp, hu, Bool.false_eq_true, ↓reduceIte]
-  exact ite_eq_left hr
+  rw [hp, hu]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  rw [e]
+  simp only [← e, ptrBytes_length, ptrBytes_inj (Nat.succ_pos k), and_true]
+
+/-- The bytes `encode` gives a pointer `p` at space `a` decode at space `a` to `p`, for every
+`n > 0`: `ptrOf_ptrBytes` at `b = a`. -/
+theorem ptrOf_range (a : Nat) (p : Ptr) {n : Nat} (h : 0 < n) :
+    ptrOf a (ptrBytes a n p) = some (.ptr p) := by
+  rw [ptrOf_ptrBytes a a p h, ite_eq_left_iff.mpr fun e => absurd rfl e]
 
 /-- **Pointers round-trip.** For every layout and address space `a` whose pointers have at least
 one byte, `Val.ptr` is a codec for `.ptr a`. -/
@@ -90,9 +114,9 @@ theorem Codec.ptr (l : Layout) (a : Nat) (h : 0 < l.storeSize (.ptr a)) :
     l.Codec (.ptr a) Val.ptr where
   inj _ _ h := Val.ptr.inj h
   defined _ := rfl
-  round p := ⟨(List.range (l.storeSize (.ptr a))).map (MemByte.ptr p ·), by simp [encode],
-    by simp only [List.length_map, List.length_range]; rfl,
-    by simpa only [decode] using ptrOf_range p h⟩
+  round p := ⟨ptrBytes a (l.storeSize (.ptr a)) p, by simp [encode],
+    by rw [ptrBytes_length]; rfl,
+    by simpa only [decode] using ptrOf_range a p h⟩
 
 /-- **A pointer with a zero-size tail round-trips.** For every layout, address space `a` whose
 pointers have at least one byte, and type `u` of size 0 whose value `z` is defined, encodes to no
@@ -110,19 +134,19 @@ theorem Codec.ptrArg (l : Layout) (a : Nat) {u : Ty} {z : Val} (h : 0 < l.storeS
       have := l.stored_le_size u
       omega
     obtain ⟨R, hR⟩ : ∃ R, l.encode (.struct [.ptr a, u]) (.agg [.ptr p, z]) =
-        some ((List.range (l.storeSize (.ptr a))).map (MemByte.ptr p ·) ++ R) := by
+        some (ptrBytes a (l.storeSize (.ptr a)) p ++ R) := by
       simp only [encode, encodeFields, he, roundUp_zero, Option.bind_eq_bind, Option.pure_def,
         Option.bind_some, Option.map_some, Nat.sub_self, List.replicate_zero, List.nil_append,
         List.append_assoc]
       exact ⟨_, rfl⟩
     refine ⟨_, hR, encode_length l _ _ _ hR, ?_⟩
-    have h1 : slice ((List.range (l.storeSize (.ptr a))).map (MemByte.ptr p ·) ++ R) 0
-        (l.stored (.ptr a)) = (List.range (l.storeSize (.ptr a))).map (MemByte.ptr p ·) := by
+    have h1 : slice (ptrBytes a (l.storeSize (.ptr a)) p ++ R) 0
+        (l.stored (.ptr a)) = ptrBytes a (l.storeSize (.ptr a)) p := by
       simp only [slice, List.drop_zero]
-      exact List.take_left' (by simp only [List.length_map, List.length_range]; rfl)
-    have h2 : ∀ o, slice ((List.range (l.storeSize (.ptr a))).map (MemByte.ptr p ·) ++ R) o
+      exact List.take_left' (by rw [ptrBytes_length]; rfl)
+    have h2 : ∀ o, slice (ptrBytes a (l.storeSize (.ptr a)) p ++ R) o
         (l.stored u) = [] := fun o => by simp [slice, hs]
-    simp only [decode, decodeFields, roundUp_zero, h1, h2, hd, ptrOf_range p h,
+    simp only [decode, decodeFields, roundUp_zero, h1, h2, hd, ptrOf_range a p h,
       Option.bind_eq_bind, Option.pure_def, Option.bind_some, Option.map_some]
 
 end Layout

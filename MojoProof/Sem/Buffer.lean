@@ -229,7 +229,8 @@ theorem encode_length (l : Layout) : ∀ (t : Ty) (v : Val) (bs : List MemByte),
     all_goals simp [encode] at h
   | .int _, v, bs, h | .ptr _, v, bs, h | .void, v, bs, h | .label, v, bs, h
   | .metadata, v, bs, h => by
-    cases v <;> simp [encode, stored, storeSize, scalarBits, leBytes] at h ⊢ <;> simp [← h]
+    cases v <;> simp [encode, stored, storeSize, scalarBits, leBytes] at h ⊢ <;>
+      simp [← h, ptrBytes]
 
 /-- Fields `fs` laid out from offset `off` end at `l.fieldsEnd off fs`. -/
 theorem encodeFields_length (l : Layout) : ∀ (fs : List Ty) (off : Nat) (xs : List Val)

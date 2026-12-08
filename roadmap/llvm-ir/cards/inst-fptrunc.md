@@ -14,7 +14,7 @@ level: L1
 
 ## Rule
 
-LangRef's section on `fptrunc` (the quote is the first sentence of its overview). The importer reads `fptrunc` as `Inst.cast` with `CastOp.fptrunc` (`Parser.inst`); the semantics gives it a meaning in `MojoProof.Sem.exec`, with `MojoProof.Sem.floatCast`. MojoProofTest/Modelled.lean runs a kernel of it (its row `fptrunc`), and the run returns. The block checker (MojoProof/Sym/Rules.lean): `Sym.exec_cast` (the casts castV evaluates (castOk): not fptoui, fptosi or inttoptr; ptrtoint and addrspacecast after an alloca on the memory the effects before it make (SNode.castAfter)); refused (fptoui, fptosi, inttoptr or an ill-typed cast): SState.stmt takes the casts castOk admits (castOk_iff: those castV evaluates).
+LangRef's section on `fptrunc` (the quote is the first sentence of its overview). The importer reads `fptrunc` as `Inst.cast` with `CastOp.fptrunc` (`Parser.inst`); the semantics gives it a meaning in `MojoProof.Sem.exec`, with `MojoProof.Sem.floatCast`. MojoProofTest/Modelled.lean runs a kernel of it (its row `fptrunc`), and the run returns. The block checker (MojoProof/Sym/Rules.lean): `Sym.exec_cast` (the casts castV evaluates (castOk): not fptoui, fptosi or inttoptr; ptrtoint and addrspacecast after an alloca on the memory the effects before it make (SNode.castAfter)); refused (fptoui, fptosi, inttoptr or another cast castV does not evaluate): SState.stmt takes the casts castOk admits (castOk_iff: those castV evaluates); the importer and the start refuse a cast at types LangRef does not allow (castWhy).
 
 ## Corpus
 

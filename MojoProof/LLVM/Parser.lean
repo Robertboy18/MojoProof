@@ -99,21 +99,19 @@ private def fail {α : Type} (msg : String) : P α := do failAt (← get).pos ms
 private def unsupported {α : Type} (what : String) : P α := do
   fail s!"unsupported {what} '{(← peek).show}'"
 
-/-- Value `v` is no `f0x` literal of another size than its float type `t`: such a literal has
-exactly as many hexadecimal digits as the type's size needs (LangRef, "Simple Constants": "The
-number must have exactly as many hexadecimal digits as is necessary for the size of the
-floating-point number"; 4 for `half` and `bfloat`, 8 for `float`, 16 for `double`). Another value
-or type is not checked here. -/
+/-- Value `v` is no float literal that is not a value of its float type `t` (`FloatLit.fits`:
+LangRef, "Simple Constants"; an `f0x` literal has exactly as many hexadecimal digits as the
+type's size needs, 4 for `half` and `bfloat`, 8 for `float`, 16 for `double`; `0xH` is a
+`half`'s, `0xR` a `bfloat`'s, plain `0x` a `float`'s or a `double`'s). Another value or type is
+not checked here. -/
 def litFits : Ty → Value → Bool
-  | .fp t, .float (.bits n _) => n == match t with
-    | .half | .bfloat => 4
-    | .float => 8
-    | .double => 16
+  | .fp t, .float l => l.fits t
   | _, _ => true
 
 /-- Value `v`, refused unless it fits type `t` (`litFits`). -/
 private def fits (t : Ty) (v : Value) : P Value := do
-  unless litFits t v do fail "unsupported f0x float literal with another size than its type"
+  unless litFits t v do fail "unsupported f0x float literal with another size than its type, \
+    or another float literal that is no value of its type (LangRef, \"Simple Constants\")"
   return v
 
 /-- The indices `idx`, refused where `gepStop` stops their walk from source type `src`: at a
@@ -152,6 +150,16 @@ private def nat : P Nat := do
   match ← peek with
   | .int (.ofNat n) => bump; return n
   | _ => fail s!"expected a natural number, found '{(← peek).show}'"
+
+/-- The address space of an `addrspace(n)`, a pointer type's or a global's: a natural number
+`spaceOk` admits (below 2^24, LLVM's `LLParser::parseOptionalAddrSpace`; LangRef, "Data Layout":
+"The value of <as> must be in the range [1,2^24)"), else refused. -/
+private def space : P Nat := do
+  let n ← nat
+  unless spaceOk n do
+    fail s!"address space {n}, not below 2^24, where LangRef (\"Data Layout\") says \"The value \
+      of <as> must be in the range [1,2^24)\""
+  return n
 
 /-- An alignment of `what`: a power of two at most `2 ^ 32`, or 0 if `zero`. Another number is
 refused, naming `what`. LangRef's bounds: "'load' Instruction" and "'store' Instruction": "The
@@ -237,10 +245,11 @@ private def floatTy? : String → Option FloatTy
   | "half" => some .half | "bfloat" => some .bfloat | "float" => some .float
   | "double" => some .double | _ => none
 
-/-- `iN` as a width: a positive number after `i`, whatever its size (`ty` refuses one above
-`2 ^ 23`). -/
+/-- `iN` as a width: a positive number after `i`, its decimal digits only (`Sem.digits`, the
+parser's one decimal reader: `i3_2` is no type, where core's `String.toNat?` would read `32`),
+whatever its size (`ty` refuses one above `2 ^ 23`). -/
 private def intTy? (k : String) : Option Nat :=
-  if k.startsWith "i" then (k.drop 1).toNat?.filter (· > 0) else none
+  if k.startsWith "i" then (Sem.digits (k.toList.drop 1)).filter (· > 0) else none
 
 /-- Whether a token starts a type. -/
 def startsTy : Tok → Bool
@@ -261,7 +270,7 @@ partial def ty : P Ty := do
   | .kw "ptr" =>
     bump
     if ← acceptKw "addrspace" then
-      expectP '('; let n ← nat; expectP ')'; return .ptr n
+      expectP '('; let n ← space; expectP ')'; return .ptr n
     return .ptr 0
   | .kw k =>
     if let some f := floatTy? k then bump; return .fp f
@@ -274,11 +283,20 @@ partial def ty : P Ty := do
   | .punct '<' =>
     bump
     if (← peek) == .punct '{' then fail "unsupported type 'packed struct'"
-    let n ← nat; expectKw "x"; let e ← ty; expectP '>'
-    unless 0 < n && e.scalar do
+    let n ← nat
+    unless n < 4294967296 do
+      fail s!"a vector of {n} lanes, not below 2^32 (LLVM's assembler: \"size too large for \
+        vector\")"
+    expectKw "x"; let e ← ty; expectP '>'
+    if (Ty.vec n e).noLanes then
       fail "unsupported vector type (no elements, or not integers, floats or pointers)"
     return .vec n e
-  | .punct '[' => bump; let n ← nat; expectKw "x"; let e ← ty; expectP ']'; return .arr n e
+  | .punct '[' =>
+    bump; let n ← nat
+    unless n < 18446744073709551616 do
+      fail s!"an array of {n} elements, not below 2^64 (LLVM's assembler reads the count as a \
+        64-bit integer)"
+    expectKw "x"; let e ← ty; expectP ']'; return .arr n e
   | .punct '{' => bump; let fs ← sepBy '}' ty; expectP '}'; return .struct fs
   | _ => unsupported "type"
 
@@ -338,10 +356,22 @@ mutual
       unsupported "value"
     | _ => unsupported "value"
 
+  /-- An operand at type `t`: `value`, refused if it is `true` or `false` and `t` is not `i1`
+  (LangRef, "Simple Constants": "The two strings 'true' and 'false' are both valid constants of
+  the i1 type"), which is checked before `value` reads them as `1` and `0`, and refused unless it
+  fits `t` (`fits`). Every operand whose type is written reads its constant here. -/
+  partial def valueAt (t : Ty) : P Value := do
+    if (← peek) matches .kw "true" | .kw "false" then
+      unless t == .int 1 do
+        fail s!"the constant '{(← peek).show}' at a type other than i1, where LangRef (\"Simple \
+          Constants\") says \"The two strings 'true' and 'false' are both valid constants of the \
+          i1 type\""
+    fits t (← value)
+
   /-- A typed operand `T v`. -/
   partial def tvalue : P TValue := do
     let t ← ty
-    return .mk t (← fits t (← value))
+    return .mk t (← valueAt t)
 end
 
 /-! ## Attributes -/
@@ -495,33 +525,33 @@ def cconvKws : List String := ["ptx_kernel", "ptx_device", "ccc", "fastcc"]
 private def arg : P (TValue × List Attr) := do
   let t ← ty
   let as ← attrs
-  return (.mk t (← fits t (← value)), as)
+  return (.mk t (← valueAt t), as)
 
 /-- A non-terminator instruction, after its opcode keyword `op`. -/
 partial def inst (op : String) : P Inst := do
   if let some b := binOp? op then
-    let f ← intFlags; let t ← ty; let a ← value; expectP ','; return .bin b f t a (← value)
+    let f ← intFlags; let t ← ty; let a ← valueAt t; expectP ','; return .bin b f t a (← valueAt t)
   if let some b := fbinOp? op then
-    let f ← fastMath; let t ← ty; let a ← fits t (← value); expectP ','
-    return .fbin b f t a (← fits t (← value))
+    let f ← fastMath; let t ← ty; let a ← valueAt t; expectP ','
+    return .fbin b f t a (← valueAt t)
   if let some c := castOp? op then
     let a ← tvalue; expectKw "to"; return .cast c a (← ty)
   match op with
   | "fneg" => let f ← fastMath; return .fneg f (← tvalue)
   | "icmp" =>
     let p ← choice icmp? "icmp predicate"
-    let t ← ty; let a ← value; expectP ','; return .icmp p t a (← value)
+    let t ← ty; let a ← valueAt t; expectP ','; return .icmp p t a (← valueAt t)
   | "fcmp" =>
     let f ← fastMath
     let p ← choice fcmp? "fcmp predicate"
-    let t ← ty; let a ← fits t (← value); expectP ','; return .fcmp f p t a (← fits t (← value))
+    let t ← ty; let a ← valueAt t; expectP ','; return .fcmp f p t a (← valueAt t)
   | "select" =>
     let f ← fastMath
     let c ← tvalue; expectP ','; let a ← tvalue; expectP ','; return .select f c a (← tvalue)
   | "phi" =>
     let t ← ty
     let one : P (Value × Nat) := do
-      expectP '['; let v ← fits t (← value); expectP ','; let l ← loc; expectP ']'; pure (v, l)
+      expectP '['; let v ← valueAt t; expectP ','; let l ← loc; expectP ']'; pure (v, l)
     let x ← one
     return .phi t (x :: (← commaMany (· == .punct '[') one))
   | "alloca" =>
@@ -587,9 +617,9 @@ partial def terminator (op : String) : P Term := do
     if (← peek) == .kw "label" then return .br (← label)
     let t ← ty
     unless t == .int 1 do fail "expected i1 condition in br"
-    let c ← value; expectP ','; let a ← label; expectP ','; return .condBr c a (← label)
+    let c ← valueAt t; expectP ','; let a ← label; expectP ','; return .condBr c a (← label)
   | "switch" =>
-    let t ← ty; let v ← value; expectP ','; let d ← label; expectP '['
+    let t ← ty; let v ← valueAt t; expectP ','; let d ← label; expectP '['
     let rec /-- The cases after `acc`, up to the closing `]`. -/
       cases (acc : Array (Int × Nat)) : P (List (Int × Nat)) := do
       if ← acceptP ']' then return acc.toList
@@ -661,6 +691,46 @@ def linkageKws : List String :=
   ["private", "internal", "external", "linkonce_odr", "weak_odr", "available_externally",
    "dso_local", "dso_preemptable", "hidden", "protected", "unnamed_addr", "local_unnamed_addr"]
 
+/-- The kinds of keywords written before a global's type (`fn` false) or a function's calling
+convention (`fn` set), in LangRef's order: "Global Variables", `@<GlobalVarName> = [Linkage]
+[PreemptionSpecifier] [Visibility] [DLLStorageClass] [ThreadLocal]
+[(unnamed_addr|local_unnamed_addr)]`; "Functions", `define [linkage] [PreemptionSpecifier]
+[visibility] [DLLStorageClass] [cconv]`, its `(unnamed_addr|local_unnamed_addr)` written after
+the parameter list (`header`). The kinds are the linkage types `private`, `internal`,
+`external`, `linkonce_odr`, `weak_odr`, `available_externally`, the preemption specifiers
+`dso_local`, `dso_preemptable`, the visibility styles `hidden`, `protected`, and, for a global,
+`unnamed_addr`, `local_unnamed_addr`: the keywords of `linkageKws`, each in one kind. -/
+def linkKinds (fn : Bool) : List (List String) :=
+  [["private", "internal", "external", "linkonce_odr", "weak_odr", "available_externally"],
+    ["dso_local", "dso_preemptable"], ["hidden", "protected"]] ++
+  if fn then [] else [["unnamed_addr", "local_unnamed_addr"]]
+
+/-- Why the keywords `ks` written before a function's (`fn` set) or a global's body, in order, are
+not what LangRef allows, or `none`: one in no kind of `linkKinds fn` (a keyword the grammar does
+not place there, such as `unnamed_addr` before a function's calling convention, or one this
+library does not read, such as the linkage `weak`: this library's restriction), two of one kind,
+or two out of LangRef's order (each optional and written once); or `internal` or `private` with
+`hidden` or `protected` ("Visibility Styles": "A symbol with internal or private linkage must
+have default visibility"). The parser refuses such keywords as it reads them, and the importer
+and the start refuse a module holding them (`Module.declLinkBad`, over every function, defined or
+declared, and every global) by this one definition. -/
+def linkKwsBad (fn : Bool) (ks : List String) : Option String :=
+  let kinds := linkKinds fn
+  let rs := ks.map fun k => kinds.findIdx (·.contains k)
+  let (sec, before) := if fn then ("Functions", "calling convention")
+    else ("Global Variables", "type")
+  if let some k := ks.find? fun k => !kinds.any (·.contains k) then
+    some s!"the keyword {k} among {" ".intercalate ks}, which LangRef's grammar (\"{sec}\") does \
+      not place before the {before}, or which this library does not read"
+  else if !(rs.zip rs.tail).all fun (a, b) => a < b then
+    some s!"the keywords {" ".intercalate ks}, two of one kind or out of order, where LangRef \
+      (\"Global Variables\", \"Functions\") writes [Linkage] [PreemptionSpecifier] [Visibility] \
+      ... [(unnamed_addr|local_unnamed_addr)], each at most once"
+  else if ks.any (["internal", "private"].contains ·) && ks.any (["hidden", "protected"].contains ·)
+  then some s!"the keywords {" ".intercalate ks}, where LangRef (\"Visibility Styles\") says \"A \
+      symbol with internal or private linkage must have default visibility\""
+  else none
+
 private partial def kwsIn (ks : List String) : P (List String) := do
   match ← peek with
   | .kw k => if k ∈ ks then bump; return k :: (← kwsIn ks) else return []
@@ -674,9 +744,19 @@ private def param : P (Ty × List Attr × (String ⊕ Nat)) := do
   | .loc n => bump; return (t, as, .inl n)
   | _ => return (t, as, .inr (← get).pos)
 
-/-- A function header after `define` or `declare`: `linkage cconv retattrs T @f(params) #n`. -/
+/-- A function header after `define` or `declare`, in LangRef's order ("Functions": `define
+[linkage] [PreemptionSpecifier] [visibility] [DLLStorageClass] [cconv] [ret attrs] <ResultType>
+@<FunctionName> ([argument list]) [(unnamed_addr|local_unnamed_addr)] [AddrSpace] [fn Attrs]`):
+`linkage cconv retattrs T @f(params) [unnamed_addr] #n`, the keywords before the calling
+convention by the function grammar (`linkKwsBad true`), so `define unnamed_addr ptx_kernel void
+@k()` is refused. An `unnamed_addr` or `local_unnamed_addr` after the parameters is read and not
+kept: it says that the function's address is not significant ("Functions": "If the unnamed_addr
+attribute is given, the address is known to not be significant and two identical functions can be
+merged"), and the semantics gives a function's name no address (an operand naming a function has
+no block, `evalV`), so no run reads it. -/
 private def header (isDef : Bool) : P Func := do
   let lk ← kwsIn linkageKws
+  if let some r := linkKwsBad true lk then fail s!"not well formed: {r}"
   let cc ← match ← peek with
     | .kw k => if k ∈ cconvKws then do bump; pure (some k) else pure none
     | _ => pure none
@@ -696,6 +776,7 @@ private def header (isDef : Bool) : P Func := do
       | false, .inl n => some <$> intern n
       | false, .inr _ => pure none
     pure { ty := t, attrs := as, name := x }
+  let _ ← acceptKw "unnamed_addr" <||> acceptKw "local_unnamed_addr"
   let g ← match ← peek with
     | .attrRef k => do bump; pure (some k)
     | _ => pure none
@@ -726,13 +807,14 @@ private partial def definition : P Func := do
 /-- A global variable after `@name =`. -/
 private def global (n : String) : P Global := do
   let lk ← kwsIn linkageKws
+  if let some r := linkKwsBad false lk then fail s!"not well formed: {r}"
   let a ← if (← acceptKw "addrspace") then do
-      expectP '('; let a ← nat; expectP ')'; pure a
+      expectP '('; let a ← space; expectP ')'; pure a
     else pure 0
   let c ← if ← acceptKw "constant" then pure true else do expectKw "global"; pure false
   let t ← ty
   let init ← if (← peek) == .punct ',' || (← peek) == .eof || "external" ∈ lk then pure none
-    else some <$> (value >>= fits t)
+    else some <$> valueAt t
   let al ← align? s!"global @{n}"
   return { name := n, linkage := lk, addrSpace := a, isConst := c, ty := t, init, align := al }
 

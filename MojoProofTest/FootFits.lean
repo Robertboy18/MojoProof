@@ -121,8 +121,10 @@ def footOfNoFits (P : Program) (fn : Func) (paths : List (List (Nat × List Cond
     | some bufs =>
       if !(bufs.all fun e => !e.writes || Kernel.guardExt e.extent) then none else
       let s₀ := (accs.flatten.filterMap (·.2)).eraseDups
-      let scalars := s₀ ++ Kernel.bitScalars fn paths s₀
-      if (bufs.all fun e => !(e.inv && e.writes)) &&
+      let s₁ := s₀ ++ Kernel.bitScalars fn paths s₀
+      let scalars := s₁ ++ Kernel.prodScalars fn bufs s₁
+      if (bufs.all fun e => e.xor.all fun q => scalars.any (·.param == q)) &&
+          (bufs.all fun e => !(e.inv && e.writes)) &&
           (scalars.all fun s => fn.params[s.param]?.any (·.byval?.isNone)) &&
           (paths.all fun p => Kernel.pathConds P fn (p.length + 1) (scalars.map (·.param)) [] p) &&
           paths.all fun p => Kernel.pathObls P fn (p.length + 1) (scalars.map (·.param))

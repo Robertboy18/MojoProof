@@ -6,10 +6,12 @@ import MojoProof.Sem.Eval
 # LLVM's special and bit-pattern float literals, and `/* … */` comments
 
 The lexer (MojoProof/LLVM/Lexer.lean) reads LangRef's ("Simple Constants") `+inf`, `-inf`,
-`+qnan` and `-qnan` literals into the legacy hexadecimal form, an `f0x…` literal into its number
+`+qnan` and `-qnan` literals into their own token (`FloatLit.special`, read as the legacy
+hexadecimal form of their `double` value, `FloatLit.lowered`), an `f0x…` literal into its number
 of digits and its bits (`FloatLit.bits`), and drops `/* … */` comments. Each check below is
 evaluated (`#guard`) and covers the literals it names only.
 
+* Each special literal lexes to its sign and kind, and the printer writes its spelling back.
 * `bitsAt`: each special literal at each of `half`, `bfloat`, `float` and `double` has the bits
   LangRef gives it there (infinity, the preferred quiet NaN: quiet bit set, other payload bits 0),
   with its sign; `f0x` literals of 4 digits at `half` and `bfloat`, of 8 at `float` and of 16 at
@@ -44,6 +46,13 @@ def lit1 (src : String) : Option FloatLit :=
 def bitsAt (t : FloatTy) (src : String) : Option Nat :=
   (lit1 src).bind fun l => ((floatLit t l).toOption.bind (·.float? t)).map (·.toNatBits)
 
+#guard lit1 "+inf" == some (.special false false) && lit1 "-qnan" == some (.special true true)
+#guard ["+inf", "-inf", "+qnan", "-qnan"].all fun w => (lit1 w).map Printer.floatLit == some w
+-- The deleted `FloatLit.specials` (MojoProof/LLVM/Syntax.lean at c0d39af3), the `double` bits of
+-- `+inf`, `-inf`, `+qnan` and `-qnan`, is `FloatLit.specialBits` at the four signs and kinds.
+example : [0x7FF0000000000000, 0xFFF0000000000000, 0x7FF8000000000000, 0xFFF8000000000000] =
+    [(false, false), (true, false), (false, true), (true, true)].map
+    fun (n, q) => FloatLit.specialBits n q := by decide
 #guard bitsAt .float "-inf" == some 0xFF800000
 #guard bitsAt .float "+inf" == some 0x7F800000
 #guard bitsAt .float "+qnan" == some 0x7FC00000

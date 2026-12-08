@@ -97,7 +97,9 @@ succeeds exactly when its first part succeeds and the rest succeeds on its value
 for every width, alignment, size and choice: when the lowest nonzero aligned address keeps
 LangRef's rules for allocated objects, every choice's address does (`place_placed`), and every
 aligned address that keeps them is a choice's (`place_onto`); and one about `launchArgs`' blocks,
-for every launch: each is so placed (`launchArgs_placed`).
+for every launch: each is so placed (`launchArgs_placed`); and one about load metadata, for
+every function and metadata nodes the start's `Func.loadMdBad` passes: each `!invariant.load` or
+`!noundef` attachment names the empty node (`Func.loadMd_empty`).
 -/
 
 namespace MojoProof.Sem
@@ -813,26 +815,55 @@ vector of pointers (`Attr.ptrBad`: such as `nonnull` on a `void` result or `dere
 is no integer and no `noundef` on a `void` result (`Attr.tyBad`); every function has a signature
 `Attr.sigBad` accepts, its parameters with its result type and result attributes (a result that is
 `void` or has a size, no `label` or `metadata` one, and parameters that have a size; no vector
-of no elements in either, `Ty.noLanes`; `immarg` on a
+of no elements or of an element type that is no integer, float or pointer, and no integer type of
+no bits or of more than 2^23, at any depth, in either or in a type attribute's type,
+`Ty.langBad`; `immarg` on a
 declaration's parameter only, with no other attribute but `range`, no `sret` parameter unless its
 result is `void`, at most one `sret`, on the first or second parameter, at most one of `byval`,
 `byref`, `sret` and `inreg` and the other pairs LLVM's verifier refuses on one parameter or on the
 result, at most one `returned`, at a type that is a valid `bitcast` operand with the result's); a
 defined function with the `ptx_kernel` calling convention returns `void` (`Func.entryBad`: a
-kernel is a PTX `.entry`, with no return parameter, PTX ISA 9.5 section 11.3.1), and every direct
+kernel is a PTX `.entry`, with no return parameter, PTX ISA 9.5 section 11.3.1), no terminator of
+a defined function has its entry block as a target and its entry block has no `phi`
+(`Func.entryBlockBad`, the importer's rule: LangRef, "Functions", "not allowed to have predecessor
+basic blocks", "it also cannot have any PHI nodes"), and every direct
 call of a defined function, reachable or not, names a function of `md` and matches the first of
 that name (`Func.callsBad`: its written types that function's signature, `Func.callTypeBad`, a
 constant at each position that function takes one, `Func.immAt`, and its arguments that function's
 ABI attributes and the signature rules at a call site, `Func.callBad`); no statement of a function
-is a `load`, `store` or `alloca` of a type with no size or a cast `castWhy` refuses
-(`Func.stmtTyBad`), no operand naming a parameter is written at another type than the
-parameter's (`Func.paramUseBad`), and no statement is one `Func.staticBad` refuses (its
-operands' type class, its flags, ...); no parameter is marked `byval` unless it is a `ptr` marked
-once, at a type that has a size (`Param.byvalBad`: LangRef, "Parameter Attributes", byval,
+is a `load`, `store` or `alloca` of a type with no size or a cast `castWhy` refuses, and no
+statement or terminator has a written type with no size or holding a type LangRef does not allow
+(`Func.stmtTyBad`, by the importer's `Stmt.tyBad` and `Term.tyBad`), no operand of a statement or
+terminator is or holds a constant with a local inside, a cast constant of an operation LangRef
+lists for no constant expression, or one `castWhy` refuses, at any depth (`Func.constBad`), or a
+constant not of its written type at any depth
+(`Func.constTypeBad`, the importer's `Value.typeBad` with `Module.spaces`), no `atomicrmw` has an
+operand of a bit width no power of two of at least 8, or a pointer operand (`Func.rmwBad`, the
+importer's rule, with every pointer 0 bits: this reads no data layout, the start's layout being
+the `Program`'s, and execution runs an `atomicrmw` of integers only), no local naming a parameter
+is read at another type than
+the parameter's (`Func.paramUseBad`), and no statement is one `Func.staticBad` refuses
+(its operands' type class, its flags, ...); no parameter is marked `byval` unless it is a `ptr`
+marked once, at a type that has a size (`Param.byvalBad`: LangRef, "Parameter Attributes", byval,
 "This attribute is only valid on LLVM pointer arguments", "The type’s allocation size must be
 known at compile time", and this library's generic space); and a declaration has the default
 calling convention (`Func.convBad`: every call is of the default, and LangRef's call must match
-its callee's). These checks read no argument: the start runs them before it reads one. The
+its callee's); and, when `fn` is defined, `md` holds no name LangRef reserves
+(`Module.reservedBad`, the importer's rule: a definition named in the namespace `llvm.`, LangRef,
+"Intrinsic Functions", "you cannot define the body of intrinsic functions", or a global variable
+so named, "Intrinsic Global Variables"), no symbol with linkage keywords LangRef does not allow
+and no declaration of a linkage other than `external` or `extern_weak` (`Module.declLinkBad`, the
+importer's rule: LangRef, "Linkage Types", "Visibility Styles"), no global of an address space,
+a type or an initializer's type LangRef does not allow or with no size (`Module.tyBad`, the
+importer's rule: "Data Layout", "Vector Type", "Integer Type", "Void Type"), no metadata node
+number defined twice and no numbered metadata node holding a typed value that is no constant of
+its type (`Module.mdBad`, the importer's rule: the start reads a kernel's `!nvvm.annotations`,
+`Func.annots`), no statement of `fn` with an `!invariant.load` or `!noundef` attachment whose node
+is missing or not empty (`Func.loadMdBad`, the importer's rule: LangRef, "'load' Instruction"; so
+the step applies either promise only at a resolved empty node, `Func.loadMd_empty`), and no
+declaration that is no supported intrinsic by its name and signature or that has a parameter
+marked `byval` (`Func.declBad`, the importer's rule: `Intrinsic.ofDecl`, "Parameter
+Attributes"). These checks read no argument: the start runs them before it reads one. The
 pairs of function attributes LangRef forbids together (`Attr.pairBad`, the importer's check)
 each hold one attribute this check refuses below (`alwaysinline`, `optnone`, `minsize` or
 `optsize`), and a declaration's `sret` parameter is refused below too (an intrinsic's parameter
@@ -916,9 +947,27 @@ def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intri
     throw (.unsupported s!"{r} in @{fn.name}")
   if let some r := fn.stmtTyBad then
     throw (.unsupported s!"{r} in @{fn.name}")
-  if let some r := fn.paramUseBad then
-    throw (.unsupported s!"{r} in @{fn.name}")
   if !decl then
+    if let some r := fn.constBad then
+      throw (.unsupported s!"{r} in @{fn.name}")
+    if let some r := fn.constTypeBad md.spaces then
+      throw (.unsupported s!"{r} in @{fn.name}")
+    if let some r := fn.rmwBad fun _ => 0 then
+      throw (.unsupported s!"{r} in @{fn.name}")
+    if let some r := fn.paramUseBad then
+      throw (.unsupported s!"{r} in @{fn.name}")
+    if let some r := md.reservedBad then
+      throw (.unsupported r)
+    if let some r := md.declLinkBad then
+      throw (.unsupported r)
+    if let some r := md.tyBad then
+      throw (.unsupported r)
+    if let some r := md.mdBad then
+      throw (.unsupported r)
+    if let some r := fn.loadMdBad md.mds then
+      throw (.unsupported r)
+    if let some r := md.funcs.toList.findSome? Func.declBad then
+      throw (.unsupported r)
     unless md.defines fn.name do
       throw (.unsupported s!"@{fn.name}, which the module does not define")
     if md.cpuMixed then
@@ -927,6 +976,8 @@ def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intri
     if let some r := fn.targetBad md then
       throw (.unsupported r)
     if let some r := fn.entryBad then
+      throw (.unsupported r)
+    if let some r := fn.entryBlockBad then
       throw (.unsupported r)
     if let some r := fn.callsBad md then
       throw (.unsupported s!"{r} in @{fn.name}")
@@ -1138,11 +1189,12 @@ def Val.addr? : Val → Except Fault Ptr
   | .undef => throw (.unsupported "use of undef")
   | _ => throw (.unsupported "memory access through a non-pointer")
 
-/-- The function calls `llvm.lifetime.start` on register `r`. -/
-def lifetimeStarted (c : Ctx) (fn : Func) (r : Nat) : Bool :=
+/-- The function calls `llvm.lifetime.start.p0` on register `r`, a call in any block, reachable or
+not: the callee read by its name, as `Func.lifetimeOk` reads it, and not by the program's
+intrinsics (LangRef, "Object Lifetime": an object whose `alloca` such a call names starts dead). -/
+def lifetimeStarted (fn : Func) (r : Nat) : Bool :=
   fn.blocks.any fun b => b.stmts.any fun st => match st.inst with
-    | .call _ _ (.fn g) [(.mk _ (.loc r'), _)] =>
-      r' == r && (c.prog.intrinsics.lookup g matches some (.lifetime true))
+    | .call _ _ (.fn g) [(.mk _ (.loc r'), _)] => r' == r && g == "llvm.lifetime.start.p0"
     | _ => false
 
 /-- The access kind and the metadata attachments of `st` are ones the semantics gives a meaning
@@ -1158,6 +1210,29 @@ def _root_.MojoProof.LLVM.Stmt.checkMd (st : Stmt) : Except Fault Unit := do
     unless st.inst matches .load .. && (k == "invariant.load" || k == "noundef") do
       throw (.unsupported s!"metadata !{k}")
 
+/-- **An `!invariant.load` or `!noundef` attachment of a function the start admits names the empty
+node**, for all metadata nodes `mds`, functions `fn`, blocks `b` of `fn`, statements `st` of `b`
+and attachments `(k, n)` of `st` named `invariant.load` or `noundef`: when `Func.loadMdBad mds fn`
+is `none` (the importer's and the start's rule, `Module.check` and `Func.check`), the first node
+numbered `n` in `mds` is `!{}`. So the step, which reads the attachment by its name (`exec`'s
+`load`), applies the promise only where LangRef's "'load' Instruction" gives it: at "a single
+metadata name <empty_node> corresponding to a metadata node with no entries". -/
+theorem _root_.MojoProof.LLVM.Func.loadMd_empty {mds : Array (Nat × MD)} {fn : Func}
+    (h : fn.loadMdBad mds = none) {b : LLVM.Block} (hb : b ∈ fn.blocks.toList) {st : Stmt}
+    (hs : st ∈ b.stmts.toList) {k : String} {n : Nat} (hk : (k, n) ∈ st.md)
+    (hn : k = "invariant.load" ∨ k = "noundef") :
+    ∃ n', mds.toList.find? (·.1 == n) = some (n', .node []) := by
+  have h3 := List.findSome?_eq_none_iff.1 (List.findSome?_eq_none_iff.1
+    (List.findSome?_eq_none_iff.1 h b hb) st hs) (k, n) hk
+  have hk' : (k == "invariant.load" || k == "noundef") = true := by
+    rcases hn with rfl | rfl <;> rfl
+  simp only [hk', Bool.true_and] at h3
+  revert h3
+  cases mds.toList.find? (·.1 == n) with
+  | none => simp
+  | some p =>
+    obtain ⟨n', _ | _ | _ | _ | ⟨_, _⟩⟩ := p <;> simp
+
 /-- The `atomicrmw`s the semantics admits: of an integer type
 whose width is a power of two of at least 8 (LangRef, `atomicrmw`, Arguments; so the number of bytes
 determines the type), with a commutative and associative operation (`add`, `and`, `or`, `xor`,
@@ -1168,7 +1243,12 @@ operation exactly when `RmwOp.commutes` holds of it).
 Unsupported: float operations (`fadd`, `fsub`, `fmax`, `fmin`; rounding makes the result depend on
 the order), `xchg` and `nand` (two updates do not commute), `sub`, and a used result (the old value
 depends on the order). `sub` commutes too (`(v - x) - y = (v - y) - x`) but is not among the
-admitted operations (`RmwOp.commutes`). Other statements pass. -/
+admitted operations (`RmwOp.commutes`). Other statements pass. The importer (`Module.check`, by
+`Func.rmwBad` at the pointer sizes of the layout it parses) and the start (`Func.check`, by
+`Func.rmwBad` with no layout: it reads none and gives every pointer 0 bits, so it refuses every
+pointer or pointer-vector operand, this library's restriction) refuse every width LangRef refuses
+before this runs; the width test stays here because `exec` runs this on every frame, one built
+without a start included, and `Stmt.checkAtomic_int` reads it. -/
 def _root_.MojoProof.LLVM.Stmt.checkAtomic (fn : Func) (st : Stmt) : Except Fault Unit := do
   let .atomicrmw _ op _ (.mk t _) _ _ _ := st.inst | pure ()
   if op matches .fadd | .fsub | .fmax | .fmin then
@@ -1250,16 +1330,27 @@ theorem selectProd_of_floating {t : Ty} (h : t.floating = false) (c : Val)
     (p q : Option (Val × Val)) : selectProd t c p q = none := by
   simp [selectProd, h]
 
+/-- Whether a call of function `fn`, named `g`, of module `md`, is a call of a float intrinsic,
+as `exec` reads it before it admits a call's fast-math flags: `fn` is a declaration (no blocks),
+and the member the intrinsics `r` give `g` is one `Func.check` accepts for `fn` against `md` (so
+the member `fn` declares, `Func.declares`, among the rest), and is `maxnum`, `minnum` or
+`rsqrt.approx`. -/
+def _root_.MojoProof.LLVM.Func.floatCall (fn : Func) (md : Module) (r : List (String × Intrinsic))
+    (g : String) : Bool :=
+  fn.blocks.isEmpty && (r.lookup g).any fun (i : Intrinsic) =>
+    (fn.check md (some i)).isOk && (i matches .fminmax .. | .rsqrtApprox)
+
 /-- The effect of statement `st` of frame `f` with scope `s` at step `k`; an `alloca` makes block
 number `m.fresh` of the thread and `k` (unsupported if that number is in use, so no block is
 overwritten), of the alignment `Layout.alignOf` gives, at the addresses `place` makes of the
 choices `c.addr (Nat.pair k 0)` (in the alloca space, nonzero when that is space 0) and
 `c.addr (Nat.pair k 1)` (in the generic space, nonzero), so no access through a pointer of space
 0 meets its bytes at address 0 when the lowest nonzero aligned address is `placed`. A call of a
-function with blocks runs its body and a call of a declaration its intrinsic; the importer refuses
-a function with blocks named in the namespace `llvm.` (`Module.check`; LangRef, "Intrinsic
-Functions": "you cannot define the body of intrinsic functions"), so a call to an intrinsic's name
-never runs a body the module wrote. Once it finds its callee, before it evaluates an argument and
+function with blocks runs its body and a call of a declaration its intrinsic; the importer and the
+start of every function (`Module.check`, `Func.check`) refuse a module with a function with blocks
+named in the namespace `llvm.` (`Func.reservedBad`; LangRef, "Intrinsic Functions": "you cannot
+define the body of intrinsic functions"), so a call to an intrinsic's name never runs a body the
+module wrote. Once it finds its callee, before it evaluates an argument and
 before it reads its callee's kind, a call that `Func.callPreBad` refuses is unsupported, by its
 message: fast-math flags on a result that is no
 floating-point type (`FastMath.resultBad`; LangRef, "'call' Instruction": "Fast-math flags are
@@ -1271,12 +1362,21 @@ position where the callee takes one (`Func.immAt`: the recognizer's `Intrinsic.i
 whatever the declaration says, and its `immarg` parameters), or arguments whose attributes the
 callee refuses (`Func.callBad`, the importer's definition: a callee of another calling convention,
 a call-site attribute set no signature admits, ABI attributes that differ between the call and
-the callee), for a declaration as for a defined function. The checks stay, for programs not made
+the callee), for a declaration as for a defined function. These checks stay, for programs not made
 by the importer and frames whose function no start checked; for an imported program they never
 fail, since the importer refuses each such call in every block (`Module.check`), and the start of
-the calling function too (`Func.staticBad`, `Func.callsBad`, in `Func.check`). A `phi` here,
-after the block's first other statement, is unsupported; the importer refuses it in every block
-(`Func.cfgBad`). -/
+the calling function too (`Func.staticBad`, `Func.callsBad`, in `Func.check`). Then a call with a
+fast-math flag is unsupported unless its flags are `nnan` and `ninf` only and its callee a
+declaration whose member in the program's intrinsics is `maxnum`, `minnum` or `rsqrt.approx` and
+one `Func.check` accepts for the declaration (`Func.floatCall`; the dispatch checks it so again
+before it runs the member); the program's intrinsics are not read for a defined callee, and are
+read for a declaration only through that check. A
+call-site attribute other than `noundef` is unsupported, and so is a call of a defined function
+with a `byval` parameter or a fast-math flag. So the program's intrinsics decide neither whether
+a defined function's call runs nor what it does, and at a call with a fast-math flag an entry
+that is not the member its declaration declares raises the fault no entry raises, before an
+argument's attributes are applied. A `phi` here, after the block's first other
+statement, is unsupported; the importer refuses it in every block (`Func.cfgBad`). -/
 def exec (c : Ctx) (s : Scope) (k : Nat) (f : Frame) (st : Stmt) : Except Fault Eff := do
   let l := c.prog.layout
   let m := s.mem
@@ -1311,7 +1411,7 @@ def exec (c : Ctx) (s : Scope) (k : Nat) (f : Frame) (st : Stmt) : Except Fault 
       | some (.mk ct cv) => match ← ev ct cv with
         | .bits _ b => pure b.toNat
         | _ => throw (.unsupported "alloca count that is not a number")
-    let live := !(st.res.any (lifetimeStarted c f.fn))
+    let live := !(st.res.any (lifetimeStarted f.fn))
     let b := m.fresh c.who.thread k
     if (m.blocks b).isSome then throw (.unsupported "alloca number in use")
     if !l.allocaFits t al n then throw (.ub (allocaMsg l t al n))
@@ -1351,18 +1451,18 @@ def exec (c : Ctx) (s : Scope) (k : Nat) (f : Frame) (st : Stmt) : Except Fault 
     | some r => throw (.unsupported r)
     | none => pure ()
     let vs ← args.mapM fun (tv, _) => evalTV s tv
-    let floatOp := c.prog.intrinsics.lookup g matches some (.fminmax ..) | some .rsqrtApprox
-    unless fm == {} || floatOp && fm == { nnan := fm.nnan, ninf := fm.ninf } do
+    unless fm == {} ||
+        fn.floatCall c.prog.module c.prog.intrinsics g &&
+          fm == { nnan := fm.nnan, ninf := fm.ninf } do
       throw (.unsupported "fast-math flags on a call other than nnan/ninf on a float intrinsic")
     unless args.all (·.2.all (· == .flag "noundef")) do
-      throw (.unsupported (((fn.callBad ret args).map (s!"a call that {·}")).getD
-        "call-site attribute other than noundef"))
+      throw (.unsupported "call-site attribute other than noundef")
     let vs ← ((fn.params.zip vs).zip args).mapM fun ((p, v), (_, as)) =>
       withAttrs l m p.ty (p.attrs ++ as) v
     if !fn.blocks.isEmpty then
-      if fn.params.any (·.attrs.any (· matches .ty "byval" _)) || (fn.callBad ret args).isSome then
-        throw (.unsupported (((fn.callBad ret args).map (s!"a call that {·}")).getD
-          "byval argument of a call"))
+      if fn.params.any (·.attrs.any (· matches .ty "byval" _)) || fm != {} then
+        throw (.unsupported "a call of a defined function with a byval parameter or fast-math \
+          flags")
       return .call fn vs
     let some i := c.prog.intrinsics.lookup g | throw (.unsupported s!"no intrinsic @{g}")
     fn.check c.prog.module i

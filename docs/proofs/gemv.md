@@ -298,7 +298,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
    is `exec_cast`. The checker takes a cast only at the operator and types that `castOk` admits,
    and `castOk` is false exactly where `castV` faults with its unsupported-cast message on every
    operand (`castOk_iff`, for every layout, memory and choice), so `fptoui`, `fptosi`, `inttoptr`
-   and an ill-typed cast are refused (`casts_refused`, with `#mojo_info`'s line pinned, and its
+   and an `i64` `fpext` are refused (`casts_refused`, with `#mojo_info`'s line pinned, and its
    twin `sitofp_taken`, MojoProofTest/SymCastOk.lean); no file of tests/corpus/ uses the three.
    `ptrtoint`, which reads the addresses, is taken after a store too, since a store keeps every
    block's address and size (`SEff.run_shape`). Done
@@ -538,7 +538,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
 
      So the route takes lane `j`'s start frame and context as the facts that `Grid.start_thread`
      and `Grid.start_arg` (MojoProof/Sym/Kernel.lean:165, :191) and `Grid.start_ctx`
-     (MojoProof/Sem/Grid.lean:1104) give at every thread, as premises on a free frame in place of
+     (MojoProof/Sem/Grid.lean:1116) give at every thread, as premises on a free frame in place of
      the term `f0 x j`, as MojoProofTest/OblGevmThread.lean's `thread` does for `gevm_kernel`. On a
      free frame and memory no lane is evaluated: the memory is a variable with the facts the
      `alloca`s and the loads read as premises, and each node's value comes from its value lemma
@@ -659,7 +659,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
    `example` at :728 derives that form, the statement of the deleted `grid_end`);
    `grid_sound` (GemvSound.lean:765), with `m.BytesIn m.Known` too:
    `Grid.Sound L c g (rowsObs L M p0) (RowsDot L g c M K p0 A v)`; `rowsObs` reads the `M` rows
-   at `p0` with the `who` that `Grid.start_ctx` (MojoProof/Sem/Grid.lean:1104) gives thread
+   at `p0` with the `who` that `Grid.start_ctx` (MojoProof/Sem/Grid.lean:1116) gives thread
    `32 i`, `⟨32 i, 32 i / volume L.block⟩`, so it names no start's contexts; `RowsDot` is
    `grid_rows`' relation (each row a word that is its row's `warpDot true` up to NaNs). Its
    instance, with the start from `starts` and every premise proved: one block of 32 threads,
@@ -785,10 +785,10 @@ and the segments take them, item 6) and the schedule through the reductions' col
      to a done grid whose memory has `ColsDot`, with shared arrays `sb β` of the blocks of threads
      (`g₀.mem.ctaOf (sb β) = some β`) such that every access of its trace with its phase is one of
      `Acc` (`Inv`'s `PhaseInv` at the grid's end, from the start's empty trace): `Lane` by
-     `Grid.start_ctx` (MojoProof/Sem/Grid.lean:1104, the contexts' program, registers and `who`),
+     `Grid.start_ctx` (MojoProof/Sem/Grid.lean:1116, the contexts' program, registers and `who`),
      `Grid.start_thread` (MojoProof/Sym/Kernel.lean:165, the entry frames) and `Grid.start_scalar`
      (:287, the registers, each parameter `noundef`), as gemv's `start_lanes` does; the buffers on
-     `g₀.mem` by `Grid.start_blocks` (Grid.lean:940); the shared arrays by `Grid.start_shared`
+     `g₀.mem` by `Grid.start_blocks` (Grid.lean:1068); the shared arrays by `Grid.start_shared`
      (MojoProof/Sym/StartShared.lean:128, for every program and launch: each context of block `β`
      has an internal shared global's table entry at offset 0 of a block `q β`, `g₀.mem` has at `q β`
      the block `shared` allocates, `sharedBlock`, :41, and the `q β` are apart), here gevm's one
@@ -831,7 +831,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
    `ch (Nat.pair (β + 2) ·)`, and `shared` places gevm's one shared global, the module's first,
    at choice `2 · 0 + 2` times its alignment 4 modulo `2 ^ 32`, `sharedBlock`). It excludes only
    the choices whose 4096-byte array would cross `2 ^ 32`, where the semantics' addresses wrap
-   (`Mem.addr`, MojoProof/Sem/Value.lean:564, is `(base + off) % 2 ^ w`); a GPU's shared
+   (`Mem.addr`, MojoProof/Sem/Value.lean:583, is `(base + off) % 2 ^ w`); a GPU's shared
    addresses are far below that, so it is the semantics' wrap that it excludes, not a placement
    of the kernel. The run needs the fit: the shared cell's store goes through `mojo_obl`'s
    no-wrap obligation (`blk.addr + size ≤ 2 ^ (l.ptr s).1`, MojoProof/Sym/Obl.lean:45;

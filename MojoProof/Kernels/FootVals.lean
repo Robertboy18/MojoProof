@@ -23,8 +23,9 @@ itself. No module of the witness check imports it.
   block but for its bytes, whose bytes over the buffer's extent are data, the load of an element
   of a buffer gives a defined value, and the store of an encodable value into a written buffer
   succeeds.
-* `Sym.Kernel.load_fp_bits`, `Sym.Kernel.floatBin_bits`, `Sym.SNode.eval_fbin_bits`: a defined float
-  load is a word, and a float operation `Kernel.floatV` accepts on two words is a word.
+* `Sym.Kernel.load_scalar_bits`, `Sym.Kernel.load_fp_bits`, `Sym.Kernel.floatBin_bits`,
+  `Sym.SNode.eval_fbin_bits`: a defined integer or float load is a word, and a float operation
+  `Kernel.floatV` accepts on two words is a word.
 * `Sym.Grid.start_reach_advance_keeps`, `Sym.Grid.start_others_keep`: a step keeps every block
   whose owner excludes its thread, so the other threads' runs keep the blocks a thread owns (its
   copies), bytes included.
@@ -362,20 +363,30 @@ example {F : Kernel.Foot} {fn : Func} {l : Layout} {args : List Val}
   Kernel.Foot.Pre.store_at h he hw hx (l.stored_le_size t) hs hsp hA hAs hn hc
     (fun _ hx => ⟨_, hM.trans hx⟩) who hv
 
-/-- **A defined float load is a word of the float's width**: for every layout, memory, thread,
-address space, float type `ft`, pointer and alignment, a load of `ft` that gives a defined value
-`v` (`Val.defined`) gives the word `.bits ft.fmt.bitWidth b` for some `b`: the load decodes a
-scalar (`Mem.load_inv`, `Layout.scalarOf_scalar`), a word, `poison` or `undef`, and the last two
-are not defined. -/
-theorem Kernel.load_fp_bits {l : Layout} {m : Mem} {w : Who} {a : Nat} {ft : FloatTy} {p : Ptr}
-    {al : Option Nat} {v : Val} (h : m.load l w a (.fp ft) p al = .ok v)
-    (hd : v.defined = true) : ∃ b, v = .bits ft.fmt.bitWidth b := by
+/-- **A defined scalar load is a word of the scalar's width**: for every layout `l`, memory,
+thread, address space, type `t` that `l` decodes as a scalar of `k` bits (`ht`: an integer type
+`.int k`, or a float type of width `k`), pointer and alignment, a load of `t` that gives a defined
+value `v` (`Val.defined`) gives the word `.bits k b` for some `b`: the load decodes a scalar
+(`Mem.load_inv`, `Layout.scalarOf_scalar`), a word, `poison` or `undef`, and the last two are not
+defined. -/
+theorem Kernel.load_scalar_bits {l : Layout} {m : Mem} {w : Who} {a : Nat} {t : Ty} {k : Nat}
+    (ht : ∀ bs, l.decode t bs = Layout.scalarOf k bs) {p : Ptr} {al : Option Nat} {v : Val}
+    (h : m.load l w a t p al = .ok v) (hd : v.defined = true) : ∃ b, v = .bits k b := by
   obtain ⟨blk, -, hdec⟩ := Mem.load_inv h
-  simp only [Layout.decode] at hdec
+  rw [ht] at hdec
   rcases Layout.scalarOf_scalar hdec with ⟨b, rfl⟩ | rfl | rfl
   · exact ⟨b, rfl⟩
   · cases hd
   · cases hd
+
+/-- **A defined float load is a word of the float's width**: for every layout, memory, thread,
+address space, float type `ft`, pointer and alignment, a load of `ft` that gives a defined value
+`v` (`Val.defined`) gives the word `.bits ft.fmt.bitWidth b` for some `b`
+(`Kernel.load_scalar_bits`: `ft` decodes as a scalar of its width). -/
+theorem Kernel.load_fp_bits {l : Layout} {m : Mem} {w : Who} {a : Nat} {ft : FloatTy} {p : Ptr}
+    {al : Option Nat} {v : Val} (h : m.load l w a (.fp ft) p al = .ok v)
+    (hd : v.defined = true) : ∃ b, v = .bits ft.fmt.bitWidth b :=
+  Kernel.load_scalar_bits (fun _ => rfl) h hd
 
 /-- **A float operation on two words gives a word**: for every float type `t`, operation `op`
 other than `frem`, fast-math flags `fm` with none of `nnan`, `ninf`, `nsz`, `arcp`, `reassoc` and

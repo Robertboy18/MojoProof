@@ -18,7 +18,9 @@ as bytes, and loads, stores and allocation.
   comparisons read them. An allocated block's initial bytes are kept as a tree (`ByteTree`):
   a read of one of `n` bytes walks one path of about `log₂ n` nodes, where `List.getD` walks the
   list up to the byte. Compiled code reads the list (`ByteTree.bytesOf_csimp`).
-* A byte holds data, byte `i` of a pointer, `undef` or `poison` (LangRef, "Memory Model").
+* A byte holds data, a byte of a pointer (with the address space it was stored at, so a load at
+  another space reads no pointer: `Layout.ptrBytes`, `Layout.ptrOf`), `undef` or `poison`
+  (LangRef, "Memory Model").
   Values are stored little-endian at their store size (LangRef, "Data Layout"); aggregates
   with their padding (undefined bytes). A load of a scalar with a poison byte is poison, with an
   undefined byte (and no poison one) `undef`, with a nonzero bit beyond its width poison.
@@ -85,7 +87,10 @@ inductive Val
 inductive MemByte
   /-- A byte of data. -/
   | byte (b : BitVec 8)
-  /-- Byte `i` of a stored pointer `p`. -/
+  /-- A byte of a stored pointer `p`, of ordinal `i`: byte `k` of a pointer stored at address
+  space `a` has the ordinal `Nat.pair a k` (`Layout.ptrBytes`), so the bytes keep the space the
+  pointer was stored at, and a load at another space reads no pointer from them
+  (`Layout.ptrOf_ptrBytes`). -/
   | ptr (p : Ptr) (i : Nat)
   /-- An undefined byte. -/
   | undef
@@ -218,6 +223,17 @@ def stored (l : Layout) : Ty → Nat
   | t@(.arr _ _) | t@(.struct _) => l.size t
   | t => l.storeSize t
 
+/-- The `n` bytes of pointer `p` stored at address space `a`: byte `k` is `.ptr p (Nat.pair a k)`,
+whose ordinal gives back both the space and the byte (`Nat.pair` is injective). The space is kept
+because the bytes of a stored pointer are its bits in the space of the type it is stored at, and
+the semantics gives one block an address per space (`Mem.addr`; PTX ISA 9.5, 6.4.1.1 Generic
+Addressing: the shared and local windows of the generic space); reading them at another space is
+a conversion LangRef makes the `addrspacecast` instruction's ("'addrspacecast .. to'
+Instruction", Semantics: "It can be a no-op cast or a complex value modification, depending on
+the target and the address space pair"), which a load does not perform. -/
+def ptrBytes (a n : Nat) (p : Ptr) : List MemByte :=
+  (List.range n).map fun k => .ptr p (Nat.pair a k)
+
 /-- The alignment an `align al` gives a value of type `t`: `al` when it is a nonzero number, else
 the ABI alignment `l.align t`, the one of a missing `align`. LangRef reads a zero alignment of a
 global as none ("If not present, or if the alignment is set to zero, the alignment of the global
@@ -266,7 +282,7 @@ mutual
     | t, .undef => if l.encodes t then some (List.replicate (l.stored t) .undef) else none
     | .int w, .bits w' b => if w' = w then some (leBytes ((w + 7) / 8) b.toNat) else none
     | .fp f, .bits w b => if w = f.fmt.bitWidth then some (leBytes (w / 8) b.toNat) else none
-    | .ptr a, .ptr p => some ((List.range (l.storeSize (.ptr a))).map (.ptr p ·))
+    | .ptr a, .ptr p => some (ptrBytes a (l.storeSize (.ptr a)) p)
     | .vec n t, .vec xs =>
       if xs.length = n ∧ t.scalar ∧ l.scalarBits t % 8 = 0 then l.encodeAll t xs 0 else none
     | .arr n t, .agg xs => if xs.length = n then l.encodeAll t xs (l.size t) else none
@@ -304,14 +320,17 @@ def scalarOf (w : Nat) (bs : List MemByte) : Option Val :=
   else if bs.contains .undef then some .undef
   else (ofLeBytes bs).map fun n => if n < 2 ^ w then .bits w (BitVec.ofNat w n) else .poison
 
-/-- A pointer from its bytes: poison and undefined bytes as for scalars, the bytes of one
-pointer in order, or zero bytes (null); `none` otherwise. -/
-def ptrOf (bs : List MemByte) : Option Val :=
+/-- A pointer of address space `a` from its bytes: poison and undefined bytes as for scalars, the
+bytes of one pointer stored at space `a`, all of them in order (`ptrBytes`), or zero bytes (null);
+`none` otherwise, so the bytes of a pointer stored at another space (`ptrOf_ptrBytes`), part of a
+pointer's bytes, and pointer bytes mixed with data hold no pointer of space `a` (the load is
+unsupported, `Mem.load`: this library's restriction, which models no conversion between the
+spaces' addresses). -/
+def ptrOf (a : Nat) (bs : List MemByte) : Option Val :=
   if bs.contains .poison then some .poison
   else if bs.contains .undef then some .undef
   else match bs with
-    | .ptr p 0 :: _ =>
-      if bs = (List.range bs.length).map (.ptr p ·) then some (.ptr p) else none
+    | .ptr p _ :: _ => if bs = ptrBytes a bs.length p then some (.ptr p) else none
     | _ => if bs.all (· == .byte 0) then some (.ptr ⟨0, 0⟩) else none
 
 /-- The `n` bytes of `bs` from position `o`. -/
@@ -335,7 +354,7 @@ mutual
   def decode (l : Layout) : Ty → List MemByte → Option Val
     | .int w, bs => scalarOf w bs
     | .fp f, bs => scalarOf f.fmt.bitWidth bs
-    | .ptr _, bs => ptrOf bs
+    | .ptr a, bs => ptrOf a bs
     | .vec n t, bs =>
       if t.scalar ∧ l.scalarBits t % 8 = 0 then
         (decodeAll (l.decode t) (l.stored t) n (l.scalarBits t / 8) 0 bs).map .vec

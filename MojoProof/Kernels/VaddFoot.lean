@@ -11,12 +11,12 @@ importer's labels 4, 21, 22 and 31, which are the text's `%4`, `%21`, `%30` and 
 names), so the two paths are `[4, 21, 31]` and `[4, 22, 31]`:
 
 * `vaddF`: its footprint, computed by `Kernel.footOf` from its two paths `Kernels.vadd.paths`
-  (`vaddF_of`); `vaddF_eq`: its value, by evaluation. `vaddS4`, `vaddD4` and `vaddB21`: the
-  entry block's summary and conditions and block 21 of the first path; `vadd_path1`: that path
-  is one of the paths; `vadd_path2_phi`: no `phi` exit before the path's last block
-  (`Kernel.footOf_phi`); `vadd_copy_round`: the copies of the pointer arguments decode back at
-  every pointer (`Kernel.copyLoad_round`). The tests read these (MojoProofTest/Foot.lean,
-  VaddBlocks.lean).
+  (`vaddF_of`); `vaddF_eq`: its value, by evaluation; `vaddF_xor`: no buffer has a partner.
+  `vaddS4`, `vaddD4` and `vaddB21`: the entry block's summary and conditions and block 21 of the
+  first path; `vadd_path1`: that path is one of the paths; `vadd_path2_phi`: no `phi` exit
+  before the path's last block (`Kernel.footOf_phi`); `vadd_copy_round`: the copies of the
+  pointer arguments decode back at every pointer (`Kernel.copyLoad_round`). The tests read these
+  (MojoProofTest/Foot.lean, VaddBlocks.lean).
 * `vadd_foot_step`: `Kernel.Foot.Step` at `vaddF`, at every start of a launch of `vaddF.launch`
   and every arguments and memory of `vaddF.Pre`: `Kernel.Foot.step_of_foot`
   (MojoProof/Kernels/FootStep.lean) at the guards `Kernel.Foot.guard_of_foot` gives.
@@ -53,8 +53,8 @@ theorem vadd_cell (L : Launch) : Kernel.cellOf Kernels.vadd.fn_0 L = id :=
   Kernel.cellOf_none L (by decide +kernel)
 
 /-- **vector_addition's one element a thread is the thread's number**: at every launch `L`, the
-indices whose one element of thread `t` is its cell (`Kernel.Foot.effAt_reach`'s) are those whose
-one element is `t` (`vadd_cell`). -/
+indices whose one element of thread `t` is its cell (`Kernel.pairIx` at a buffer with no
+partner, `Kernel.pairIx_none`) are those whose one element is `t` (`vadd_cell`). -/
 theorem vadd_cells (L : Launch) :
     (fun (_ : Kernel.FootBuf) (t j : Nat) => j = Kernel.cellOf Kernels.vadd.fn_0 L t) =
       fun _ t j => j = t := by
@@ -78,6 +78,12 @@ theorem vaddF_eq : vaddF.bufs = [⟨0, .mul (.word 3) (.const 4), 4, true, false
     (Kernel.oneD L && L.valid)
   rw [hk]
   exact Bool.and_true _
+
+/-- **No buffer of `vaddF` has a partner** (`Kernel.FootBuf`'s field `xor`), from `vaddF_eq`: each
+thread's one element of each buffer is its cell. -/
+theorem vaddF_xor : ∀ e ∈ vaddF.bufs, e.xor = none := by
+  rw [vaddF_eq.1]
+  simp
 
 /-- vector_addition's summary of its entry block (block 4), the first block of each of its
 paths. -/
@@ -152,7 +158,7 @@ theorem vadd_foot_step {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Na
       (by decide +kernel) hL hP h
       (fun _ hk _ _ hM hf => Kernel.Foot.guard_of_foot vaddF_of (by decide +kernel)
         (by decide +kernel) hL hP rfl _ _ _ _ h _ hk _ _ hM hf 0)
-      (by decide +kernel)).unpair fun e he => by simp [Kernel.footOf_xor_none vaddF_of e he]
+      (by decide +kernel)).unpair fun e he _ => by simp [vaddF_xor e he]
   rwa [vadd_cell L] at this
 
 /-- **vector_addition is safe at every launch of `vaddF`'s launch test** (`Kernel.Safe`), for every

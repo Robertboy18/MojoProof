@@ -116,10 +116,6 @@ which is the length of `ps`, `length_pairs`) are three lemmas:
    of `%48` (`NaiveSpec.bytes`): the stored value is `dotLoop` over all of `ps`, at the thread's
    cell.
 
-The thirteen facts at a loop head that the invariant used to carry in one structure are now
-`Mat.Head`'s, which the clause proves at every head, and `naive.kept`'s registers; the structure
-and its round lemma in `MojoProofTest/LoopFacts.lean` are deleted.
-
 ## Instances
 
 `At` asks for buffers of the kernel theorem's size: `bC` of `m * 50257` cells, `bA` and `bB` of

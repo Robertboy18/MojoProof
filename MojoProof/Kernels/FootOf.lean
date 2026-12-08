@@ -15,7 +15,8 @@ obligations and stores that no definition of MojoProof/Kernels/Foot.lean reads:
   the start's encoding back.
 * `Sym.Kernel.bitScalars_bound` and `Sym.Kernel.bitScalars_ty`: a bitwise parameter's scalar is
   bounded by its sign bit and is an integer parameter of its width (with
-  `Sym.Kernel.paramWord_ty`, `Sym.Kernel.bitOpnd_ty` and `Sym.Kernel.bitParamsAt_ty`).
+  `Sym.Kernel.paramWord_ty`, `Sym.Kernel.bitOpnd_ty` and `Sym.Kernel.bitParamsAt_ty`);
+  `Sym.Kernel.prodScalars_bound` and `Sym.Kernel.prodScalars_ty`: so is a product factor's.
 * `Sym.Kernel.footOf_inv`, `Sym.Kernel.footOf_conds` and `Sym.Kernel.footOf_obls`: no buffer a
   path loads with `!invariant.load` is written, every branch of every path is on a condition
   `Sym.Kernel.condDef` accepts, and every obligation and every store of every path is read
@@ -283,6 +284,32 @@ theorem Kernel.bitScalars_ty {fn : Func} {paths : List (List (Nat × List Cond �
   obtain ⟨⟨q, w⟩, ⟨⟨p, -, hp⟩, -⟩, rfl⟩ := hs
   exact Kernel.bitParamsAt_ty hp
 
+/-- **A product factor's scalar is bounded by its sign bit**: every scalar of
+`Kernel.prodScalars` has bound `2 ^ (w - 1)` at its width `w`. -/
+theorem Kernel.prodScalars_bound {fn : Func} {bufs : List Kernel.FootBuf}
+    {s₁ : List Kernel.FootScalar} {s : Kernel.FootScalar}
+    (hs : s ∈ Kernel.prodScalars fn bufs s₁) : s.bound ≤ 2 ^ (s.width - 1) := by
+  simp only [Kernel.prodScalars, List.mem_filterMap] at hs
+  obtain ⟨q, -, hq⟩ := hs
+  split at hq
+  · cases hq
+    exact Nat.le_refl _
+  · cases hq
+
+/-- **A product factor's scalar is an integer parameter of its width**: the parameter of every
+scalar `s` of `Kernel.prodScalars` has type `i<w>` at `s`'s width `w`. -/
+theorem Kernel.prodScalars_ty {fn : Func} {bufs : List Kernel.FootBuf}
+    {s₁ : List Kernel.FootScalar} {s : Kernel.FootScalar}
+    (hs : s ∈ Kernel.prodScalars fn bufs s₁) :
+    fn.params[s.param]?.map (·.ty) = some (.int s.width) := by
+  simp only [Kernel.prodScalars, List.mem_filterMap] at hs
+  obtain ⟨q, -, hq⟩ := hs
+  split at hq
+  · rename_i w hw
+    cases hq
+    exact hw
+  · cases hq
+
 /-- **No buffer loaded with `!invariant.load` is written**, for every program `P`, kernel `fn`,
 list of paths and footprint `F` that `Kernel.footOf P fn paths` gives: every buffer of `F` that
 a path loads with `!invariant.load` (`Kernel.FootBuf.inv`) no path writes. LangRef makes such a
@@ -341,6 +368,36 @@ theorem Kernel.footOf_obls {P : Program} {fn : Func}
         simp only [Bool.and_eq_true] at hg
         have := List.all_eq_true.1 hg.2 p hp
         simpa only [Bool.and_eq_true] using this
+      · cases hF
+
+/-- **A footprint's partners are its scalars' parameters**, for every program `P`, kernel `fn`,
+list of paths and footprint `F` that `Kernel.footOf P fn paths` gives: each buffer of `F` with a
+partner `q` (`Kernel.FootBuf`'s field `xor`, a load at a thread's partner cell, `Kernel.xorCnt`)
+has a scalar of `F` whose parameter is `q`, so the start's `q` argument is a word of the
+scalar's width below its bound (`Kernel.Foot.Pre`'s field `scalars`). -/
+theorem Kernel.footOf_xor_scalar {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot}
+    (hF : Kernel.footOf P fn paths = some F) :
+    ∀ e ∈ F.bufs, ∀ q, e.xor = some q → ∃ s ∈ F.scalars, s.param = q := by
+  unfold Kernel.footOf at hF
+  split at hF
+  · cases hF
+  split at hF
+  · cases hF
+  · split at hF
+    · cases hF
+    · split at hF
+      · cases hF
+      dsimp only at hF
+      split at hF
+      · rename_i hg
+        cases hF
+        simp only [Bool.and_eq_true] at hg
+        intro e he q hq
+        have := List.all_eq_true.1 hg.1.1.1.1 e he
+        simp only [hq, Option.all_some, List.any_eq_true, beq_iff_eq] at this
+        obtain ⟨s, hs, hsq⟩ := this
+        exact ⟨s, hs, hsq⟩
       · cases hF
 
 end MojoProof.Sym

@@ -41,7 +41,8 @@ No module of the witness check imports it.
 * `Sym.Kernel.pairIx`, `Sym.Kernel.Foot.Excl.of_pair`: a thread's elements of a buffer, its index
   `a` or, at a buffer with a partner `s`, `a` and `a ^^^ s` when `a < a ^^^ s`; by an injective
   index they meet `Kernel.Foot.Excl` (`Kernel.xor_apart`), and at no partner they are
-  `Kernel.Foot.Excl.of_injective`'s.
+  `Kernel.Foot.Excl.of_injective`'s; `Sym.Kernel.pairIx_none`, `Sym.Kernel.pairIx_some`: the
+  elements at a buffer without and with a partner.
 * `Sym.Kernel.Foot.Accs.racy_kept`: where each written buffer's element is one thread's and the
   buffers' blocks are distinct, a trace of `Kernel.Foot.Accs` is race-free under the premises of
   `Sem.racy_iff` and keeps the `!invariant.load` promises (`Sem.kept_of_split`).
@@ -49,7 +50,9 @@ No module of the witness check imports it.
   whose statement is one and whose pointer has an address is a load of a block no written buffer
   names, or a load or store of the thread's element of a written buffer, of its element width and
   without `!invariant.load`; an effect whose statement is not one, or whose pointer has no
-  address, meets it and logs no access.
+  address, meets it and logs no access. `Sym.Kernel.Foot.EffAt.congr`,
+  `Sym.Kernel.Foot.EffAt.unpair`: at more elements of each written buffer, and at the index alone
+  where no written buffer has a partner.
 * `Sym.Kernel.Foot.Accs.apply`, `Sym.Kernel.Foot.Accs.foldlM`, `Sym.Kernel.Foot.Accs.after`,
   `Sym.Kernel.Foot.Accs.path`: for every footprint, an effect, a block's effects and a thread's
   run of a path whose effects are at the footprint's places keep `Kernel.Foot.Accs`: the
@@ -57,8 +60,8 @@ No module of the witness check imports it.
 * `Sym.Kernel.Foot.Step`: a footprint's step of one thread at a start, the kernel's own part:
   the guards of its paths, the run of each one's last block and the accesses it adds;
   `Sym.Kernel.Foot.Accs.congr`, `Sym.Kernel.Foot.Step.congr`: both at indices that give each
-  thread the same elements of each buffer, as `Kernel.pairIx` at no partner and the index alone
-  (`Sym.Kernel.pairIx_none`, `Sym.Kernel.Foot.Step.unpair`).
+  thread the same elements of each written buffer, as `Kernel.pairIx` at no partner and the index
+  alone (`Sym.Kernel.pairIx_none`, `Sym.Kernel.Foot.Step.unpair`).
 * `Sym.Kernel.Foot.H_of_step`: from the step, the premise `H` of `Sym.Kernel.safe_of_tree` at the
   invariant `Kernel.Foot.Keeps` at the threads still to run and `Kernel.Foot.Accs` at those run;
   `Sym.Kernel.Foot.safe_of_step`: `Kernel.Safe` from the step, the start and the checks.
@@ -503,6 +506,15 @@ theorem Kernel.pairIx_none {f : Kernel.FootBuf → Nat → Nat} {x : Kernel.Foot
     Kernel.pairIx f x e t j ↔ j = f e t := by
   simp only [Kernel.pairIx, h]
 
+/-- **A buffer with a partner has its thread's index and the index xor the partner as its
+elements, the first below the second**: for every index `f`, partners `x` and buffer `e` with the
+partner `s` (`x e = some s`), thread `t` and element `j`, `Kernel.pairIx f x e t j` holds exactly
+when `f e t < f e t ^^^ s` and `j` is one of the two. -/
+theorem Kernel.pairIx_some {f : Kernel.FootBuf → Nat → Nat} {x : Kernel.FootBuf → Option Nat}
+    {e : Kernel.FootBuf} {s : Nat} (h : x e = some s) (t j : Nat) :
+    Kernel.pairIx f x e t j ↔ f e t < f e t ^^^ s ∧ (j = f e t ∨ j = f e t ^^^ s) := by
+  simp only [Kernel.pairIx, h]
+
 /-- **A thread's index and its partner above it, by an injective index, are
 `Kernel.Foot.Excl`**: for every footprint `F`, index `f e t` of thread `t` in buffer `e`
 injective at each buffer `F` writes, and partners `x`, the elements `Kernel.pairIx f x` meet
@@ -646,6 +658,39 @@ def Kernel.Foot.EffAt (F : Kernel.Foot) (fn : Func) (args : List Val)
           (∃ j, ix e V.ctx.who.thread j ∧ q.off = ((j * wd e : Nat) : Int)) ∧
           V.ctx.prog.layout.stored t = wd e
   | .alloca .. | .live .. => False
+
+/-- **An effect at a footprint's place at fewer elements is at its place at more**: for every
+footprint `F`, kernel `fn`, arguments `args`, indices `ix` and `ix'`, widths `wd`, valuation `V`
+and node values `vs`, if at each written buffer of `F` every element `ix` gives a thread is one
+`ix'` gives it, every effect at `F`'s place at `ix` (`Kernel.Foot.EffAt`) is at its place at
+`ix'`: `EffAt` reads `ix` only at a written buffer's element. -/
+theorem Kernel.Foot.EffAt.congr {F : Kernel.Foot} {fn : Func} {args : List Val}
+    {ix ix' : Kernel.FootBuf → Nat → Nat → Prop} {wd : Kernel.FootBuf → Nat} {V : Valuation}
+    {vs : List (Except Fault Val)}
+    (hix : ∀ e ∈ F.bufs, e.writes = true → ∀ t j, ix e t j → ix' e t j) :
+    ∀ {x : SEff}, Kernel.Foot.EffAt F fn args ix wd V vs x →
+      Kernel.Foot.EffAt F fn args ix' wd V vs x
+  | .load .., h => fun dst vol t a pv al md hs y q hy hq =>
+    (h dst vol t a pv al md hs y q hy hq).imp id fun ⟨e, he, hw, hb, hi, ⟨j, hj, ho⟩, hn⟩ =>
+      ⟨e, he, hw, hb, hi, ⟨j, hix e he hw _ _ hj, ho⟩, hn⟩
+  | .store .., h => fun dst vol t pv a pv' al md hs y q hy hq =>
+    let ⟨e, he, hw, hb, ⟨j, hj, ho⟩, hn⟩ := h dst vol t pv a pv' al md hs y q hy hq
+    ⟨e, he, hw, hb, ⟨j, hix e he hw _ _ hj, ho⟩, hn⟩
+  | .alloca .., h => False.elim h
+  | .live .., h => False.elim h
+
+/-- **An effect at a thread's index and partner, at written buffers with no partner, is at its
+index**: for every footprint `F`, kernel `fn`, arguments `args`, index `f` and partners `x` with
+no partner at a buffer of `F` that `F` writes (`hx`), widths `wd`, valuation `V`, node values `vs`
+and effect `y`, if `y` is at `F`'s place at `Kernel.pairIx f x` (`Kernel.Foot.EffAt`), it is at
+its place at the index `f` alone (`Kernel.Foot.EffAt.congr`, `Kernel.pairIx_none`). -/
+theorem Kernel.Foot.EffAt.unpair {F : Kernel.Foot} {fn : Func} {args : List Val}
+    {f : Kernel.FootBuf → Nat → Nat} {x : Kernel.FootBuf → Option Nat} {wd : Kernel.FootBuf → Nat}
+    {V : Valuation} {vs : List (Except Fault Val)}
+    (hx : ∀ e ∈ F.bufs, e.writes = true → x e = none) {y : SEff}
+    (h : Kernel.Foot.EffAt F fn args (Kernel.pairIx f x) wd V vs y) :
+    Kernel.Foot.EffAt F fn args (fun e t j => j = f e t) wd V vs y :=
+  Kernel.Foot.EffAt.congr (fun e he hw t j => (Kernel.pairIx_none (hx e he hw) t j).1) h
 
 /-- **An effect at a footprint's place keeps `Kernel.Foot.Accs`**: for every footprint `F`,
 kernel `fn`, arguments `args`, indices `ix`, widths `wd`, count `j`, valuation `V` whose thread
@@ -792,48 +837,74 @@ def Kernel.Foot.Step (F : Kernel.Foot) (fn : Func) (args : List Val)
         ((Valuation.entry (c k) 0 M f).lastWith contract l S q).2.2.effs = .ok me ∧
         Kernel.Foot.Accs F fn args ix wd (k + 1) me.trace
 
-/-- **A footprint's accesses at indices that agree on its buffers**: for every footprint `F`,
-kernel `fn`, arguments `args`, indices `ix` and `ix'` that give each thread the same elements of
-each buffer of `F` (`hix`), widths `wd`, count `k` and trace `tr`, if `tr` has `F`'s accesses at
-`ix` (`Kernel.Foot.Accs`), it has them at `ix'`. -/
+/-- **A footprint's accesses at indices that agree on its written buffers**: for every footprint
+`F`, kernel `fn`, arguments `args`, indices `ix` and `ix'` that give each thread the same
+elements of each buffer of `F` that `F` writes (`hix`), widths `wd`, count `k` and trace `tr`, if
+`tr` has `F`'s accesses at `ix` (`Kernel.Foot.Accs`, which reads the indices of written buffers
+only), it has them at `ix'`. -/
 theorem Kernel.Foot.Accs.congr {F : Kernel.Foot} {fn : Func} {args : List Val}
     {ix ix' : Kernel.FootBuf → Nat → Nat → Prop} {wd : Kernel.FootBuf → Nat} {k : Nat}
-    {tr : List Event} (hix : ∀ e ∈ F.bufs, ∀ t j, ix e t j ↔ ix' e t j)
+    {tr : List Event} (hix : ∀ e ∈ F.bufs, e.writes = true → ∀ t j, ix e t j ↔ ix' e t j)
     (h : Kernel.Foot.Accs F fn args ix wd k tr) : Kernel.Foot.Accs F fn args ix' wd k tr := by
   intro a ha
   obtain ⟨hk, h⟩ := h a ha
   exact ⟨hk, h.imp id fun ⟨e, he, hw, hb, hi, ⟨j, hj, ho⟩, hl⟩ =>
-    ⟨e, he, hw, hb, hi, ⟨j, (hix e he _ j).1 hj, ho⟩, hl⟩⟩
+    ⟨e, he, hw, hb, hi, ⟨j, (hix e he hw _ j).1 hj, ho⟩, hl⟩⟩
 
-/-- **A footprint's step at indices that agree on its buffers**: for every footprint `F`, kernel
-`fn`, arguments `args`, indices `ix` and `ix'` that give each thread the same elements of each
-buffer of `F` (`hix`), widths `wd`, flag `contract`, paths, grid `g` and contexts `c`, if the
-paths step at `ix` (`Kernel.Foot.Step`), they step at `ix'` (`Kernel.Foot.Accs.congr` on the
-accesses it is given and on those it adds). -/
+-- `Kernel.Foot.Accs.congr`'s 0b79b783 form, at indices that agree on every buffer.
+example {F : Kernel.Foot} {fn : Func} {args : List Val}
+    {ix ix' : Kernel.FootBuf → Nat → Nat → Prop} {wd : Kernel.FootBuf → Nat} {k : Nat}
+    {tr : List Event} (hix : ∀ e ∈ F.bufs, ∀ t j, ix e t j ↔ ix' e t j)
+    (h : Kernel.Foot.Accs F fn args ix wd k tr) : Kernel.Foot.Accs F fn args ix' wd k tr :=
+  h.congr fun e he _ => hix e he
+
+/-- **A footprint's step at indices that agree on its written buffers**: for every footprint `F`,
+kernel `fn`, arguments `args`, indices `ix` and `ix'` that give each thread the same elements of
+each buffer of `F` that `F` writes (`hix`), widths `wd`, flag `contract`, paths, grid `g` and
+contexts `c`, if the paths step at `ix` (`Kernel.Foot.Step`), they step at `ix'`
+(`Kernel.Foot.Accs.congr` on the accesses it is given and on those it adds). -/
 theorem Kernel.Foot.Step.congr {F : Kernel.Foot} {fn : Func} {args : List Val}
     {ix ix' : Kernel.FootBuf → Nat → Nat → Prop} {wd : Kernel.FootBuf → Nat} {contract : Bool}
     {paths : List (List (Nat × List Cond × Summary))} {g : Grid} {c : Nat → Ctx}
-    (hix : ∀ e ∈ F.bufs, ∀ t j, ix e t j ↔ ix' e t j)
+    (hix : ∀ e ∈ F.bufs, e.writes = true → ∀ t j, ix e t j ↔ ix' e t j)
     (h : Kernel.Foot.Step F fn args ix wd contract paths g c) :
     Kernel.Foot.Step F fn args ix' wd contract paths g c := by
   intro k hk M f hM hA hf
-  obtain ⟨hG, hW⟩ := h k hk M f hM (hA.congr fun e he t j => (hix e he t j).symm) hf
+  obtain ⟨hG, hW⟩ := h k hk M f hM (hA.congr fun e he hw t j => (hix e he hw t j).symm) hf
   refine ⟨hG, fun l ds S q hp hw hr => ?_⟩
   obtain ⟨hK, me, hme, hA'⟩ := hW l ds S q hp hw hr
   exact ⟨hK, me, hme, hA'.congr hix⟩
 
-/-- **A step at a thread's index and partner, at buffers with no partner, is a step at its
-index**: for every footprint `F`, kernel `fn`, arguments `args`, index `f` and partners `x` with
-no partner at a buffer of `F` (`hx`), widths `wd`, flag `contract`, paths, grid `g` and contexts
-`c`, if the paths step at `Kernel.pairIx f x`, they step at the index `f` alone
-(`Kernel.Foot.Step.congr`, `Kernel.pairIx_none`). -/
+-- `Kernel.Foot.Step.congr`'s 0b79b783 form, at indices that agree on every buffer.
+example {F : Kernel.Foot} {fn : Func} {args : List Val}
+    {ix ix' : Kernel.FootBuf → Nat → Nat → Prop} {wd : Kernel.FootBuf → Nat} {contract : Bool}
+    {paths : List (List (Nat × List Cond × Summary))} {g : Grid} {c : Nat → Ctx}
+    (hix : ∀ e ∈ F.bufs, ∀ t j, ix e t j ↔ ix' e t j)
+    (h : Kernel.Foot.Step F fn args ix wd contract paths g c) :
+    Kernel.Foot.Step F fn args ix' wd contract paths g c :=
+  h.congr fun e he _ => hix e he
+
+/-- **A step at a thread's index and partner, at written buffers with no partner, is a step at
+its index**: for every footprint `F`, kernel `fn`, arguments `args`, index `f` and partners `x`
+with no partner at a buffer of `F` that `F` writes (`hx`), widths `wd`, flag `contract`, paths,
+grid `g` and contexts `c`, if the paths step at `Kernel.pairIx f x`, they step at the index `f`
+alone (`Kernel.Foot.Step.congr`, `Kernel.pairIx_none`). -/
 theorem Kernel.Foot.Step.unpair {F : Kernel.Foot} {fn : Func} {args : List Val}
+    {f : Kernel.FootBuf → Nat → Nat} {x : Kernel.FootBuf → Option Nat} {wd : Kernel.FootBuf → Nat}
+    {contract : Bool} {paths : List (List (Nat × List Cond × Summary))} {g : Grid}
+    {c : Nat → Ctx} (hx : ∀ e ∈ F.bufs, e.writes = true → x e = none)
+    (h : Kernel.Foot.Step F fn args (Kernel.pairIx f x) wd contract paths g c) :
+    Kernel.Foot.Step F fn args (fun e t j => j = f e t) wd contract paths g c :=
+  h.congr fun e he hw t j => Kernel.pairIx_none (hx e he hw) t j
+
+-- `Kernel.Foot.Step.unpair`'s 0b79b783 form, with no partner at any buffer.
+example {F : Kernel.Foot} {fn : Func} {args : List Val}
     {f : Kernel.FootBuf → Nat → Nat} {x : Kernel.FootBuf → Option Nat} {wd : Kernel.FootBuf → Nat}
     {contract : Bool} {paths : List (List (Nat × List Cond × Summary))} {g : Grid}
     {c : Nat → Ctx} (hx : ∀ e ∈ F.bufs, x e = none)
     (h : Kernel.Foot.Step F fn args (Kernel.pairIx f x) wd contract paths g c) :
     Kernel.Foot.Step F fn args (fun e t j => j = f e t) wd contract paths g c :=
-  h.congr fun e he t j => Kernel.pairIx_none (hx e he) t j
+  h.unpair fun e he _ => hx e he
 
 /-- **The invariant over a footprint's threads, from its step**: for every footprint `F`, kernel
 `fn`, layout, arguments `args` and memory `m` of `F.Pre`, program, launch `L`, address choice,

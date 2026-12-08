@@ -24,7 +24,7 @@ linear in the block's (one node per float constant and per statement, operands b
 conditions of `ds` (`List.isPrefixOf`: a check by position, linear).
 
 The fragment: `bin`, scalar integer `icmp`, `trunc` / `zext` / `sext`, the other casts that `castV`
-evaluates (`castOk`: not `fptoui`, `fptosi`, `inttoptr` or an ill-typed cast; node `SNode.castAt`,
+evaluates (`castOk`: not `fptoui`, `fptosi` or `inttoptr`; node `SNode.castAt`,
 at the statement's operator and types), `extractvalue`, `insertvalue` (`SNode.insert`),
 `extractelement` and `insertelement` (`SNode.eltAt`, `SNode.insEltAt`; an `insertvalue` or
 `insertelement` into a `zeroinitializer`, `undef` or `poison`, two nodes: `SNode.constAt` for the
@@ -203,9 +203,9 @@ def SNode.fbinOf (op : FBinOp) (fm : FastMath) (ft : FloatTy) (n : Nat) (a b : S
 
 /-- The casts `castV` evaluates, by operator `op`, source type `s` and target type `t` (each a
 vector's element type when a vector): `trunc`, `zext`, `sext` and `bitcast` at every type,
-`addrspacecast` to a pointer type, `fptrunc` and `fpext` from a float type to a float type,
-`sitofp` and `uitofp` to a float type, and `ptrtoint` from a pointer type. Not `fptoui`,
-`fptosi`, `inttoptr`, nor another operator at other types: there `castV` faults with its
+`addrspacecast` from a pointer type to a pointer type, `fptrunc` and `fpext` from a float type
+to a float type, `sitofp` and `uitofp` to a float type, and `ptrtoint` from a pointer type. Not
+`fptoui`, `fptosi`, `inttoptr`, nor another operator at other types: there `castV` faults with its
 unsupported-cast message on every operand, and with that message nowhere else (`castOk_iff`,
 MojoProof/Sym/Exec.lean, for every layout, memory and choice). -/
 def castOk (op : CastOp) (s t : Ty) : Bool :=
@@ -215,7 +215,7 @@ def castOk (op : CastOp) (s t : Ty) : Bool :=
   | .sitofp, _, .fp _ | .uitofp, _, .fp _ => true
   | .bitcast, _, _ => true
   | .ptrtoint, .ptr _, _ => true
-  | .addrspacecast, _, .ptr _ => true
+  | .addrspacecast, .ptr _, .ptr _ => true
   | _, _, _ => false
 
 /-- The entry of typed operand `a` (`SState.op` at its type). -/

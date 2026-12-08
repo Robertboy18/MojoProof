@@ -35,8 +35,9 @@ ones of `MojoProof.Sem.Op` lane by lane; lane `i` gets the oracle number `ch i` 
   `Model.ofRat`), and is refused if the rounding overflows to infinity or a nonzero value
   underflows to zero (`-0.0` is `-0`); a `0x` literal is the bits of a `double` and must convert
   exactly to the operand's type; `0xH` and `0xR` are the bits of a `half` and a `bfloat`. A
-  decimal literal's digits are read by `digits`, a structural parse of the characters `0`-`9`
-  (no `_`) that the kernel reduces, so `decide +kernel` can evaluate a decimal literal.
+  decimal literal's digits are read by `digits` (MojoProof/LLVM/Syntax.lean, the parser's one
+  decimal reader), a structural parse of the characters `0`-`9` (no `_`) that the kernel
+  reduces, so `decide +kernel` can evaluate a decimal literal.
 
 The module defines functions; it proves that `digits` reads every string of the characters
 `0`-`9` as core's `String.toNat?` does (`digits_toList`), so `floatLit`'s decimal case on such
@@ -124,14 +125,6 @@ def floats2 (t : FloatTy) (f : Model t.fmt → Model t.fmt → Val) : Val → Va
     | some a, some b => pure (f a b)
     | _, _ => throw (.unsupported "float operand of the wrong type")
 
-/-- The natural number that the characters `cs` spell in decimal: `cs` is nonempty and every
-character is one of `0`-`9`; otherwise `none`. LLVM's decimal float syntax has no digit
-separator, so `_` is refused (core's `String.toNat?` skips a `_` between two digits). Every
-function it calls is structural, so the kernel reduces it; `digits_toList` proves it equal to
-`String.toNat?` on every string of the characters `0`-`9`. -/
-def digits (cs : List Char) : Option Nat :=
-  if cs ≠ [] ∧ cs.all Char.isDigit then some (Nat.ofDigitChars 10 cs 0) else none
-
 /-- The value of float literal `lit` at float type `t`, as LLVM's assembler reads it (LangRef,
 "Simple Constants"): a decimal literal `[-]i.f[e<exp>]` is the rational `i.f · 10 ^ exp` rounded
 once to `t` (`near`: FloatLib's `Model.ofRat`, nearest with ties to even), and faults if the
@@ -139,9 +132,10 @@ rounding overflows to infinity or a nonzero literal underflows to zero; a `0x` l
 legacy form, sixteen hexadecimal digits) is the bits of a `double` and faults unless it converts
 exactly to `t` (`exactIn`); `0xH` and `0xR` are the bits of a `half` and a `bfloat`; an `f0x`
 literal is the bits of a value of `t` itself, and faults unless its digits are `t`'s width
-divided by four. -/
+divided by four; a named special (`+inf`, `-qnan`) is read as the `0x` literal of its `double`
+bits (`FloatLit.lowered`), exact at every float type. -/
 def floatLit (t : FloatTy) (lit : FloatLit) : Except Fault Val :=
-  match lit with
+  match lit.lowered with
   | .hex "H" b => if t = .half then pure (.bits 16 (BitVec.ofNat 16 b)) else wrong
   | .hex "R" b => if t = .bfloat then pure (.bits 16 (BitVec.ofNat 16 b)) else wrong
   | .hex "" b => exactIn (Model.ofNatBits b)
@@ -152,7 +146,7 @@ def floatLit (t : FloatTy) (lit : FloatLit) : Except Fault Val :=
     match digits (i.toList ++ f.toList) with
     | some d => near neg ((d : Rat) * (10 : Rat) ^ (e - f.length))
     | none => throw (.unsupported "malformed float literal")
-  | .hex _ _ => wrong
+  | _ => wrong
 where
   /-- The fault for a literal of another float type. -/
   wrong : Except Fault Val := throw (.unsupported "float literal of another type")
@@ -171,6 +165,36 @@ where
     if x.isInfinite then throw (.unsupported "decimal float literal overflows its type")
     else if q ≠ 0 ∧ x.isZero then throw (.unsupported "decimal float literal underflows to zero")
     else pure (.ofFloat t (if neg then Model.neg x else x))
+
+/-- Whether float literal `lit` is a value of float type `t` (LangRef, "Simple Constants"): it has
+a form LangRef gives `t` (`FloatLit.fits`), and the evaluator reads a value of `t` from it
+(`floatLit`, through FloatLib's conversions): a decimal literal that neither overflows nor
+underflows at `t` ("String conversions that underflow to 0 or overflow to infinity are not
+permitted"), and a legacy `0x` literal, "the equivalent double value bitcast to an integer type",
+whose `double` value converts to `t` exactly, so `float 0x3FF0000000000001` and `float 1.0e100`
+are refused and `half +inf`, `float 0x3FF0000000000000` and `double 1.0e100` pass. The importer
+and the start refuse a literal at a float type by this one definition (`Value.typeBad`, through
+`Func.typeBad`, `Func.constTypeBad` and `Module.mdBad`), so no literal the semantics runs faults
+when it is evaluated. A decimal literal of value 0, or whose value `q` is in `t`'s normal range,
+`2 ^ (1 - bias) ≤ q < 2 ^ bias` (`FloatFormat.exponentBias`, an IEEE format's largest exponent),
+passes without the rounding: rounding is monotone, so `q` below `2 ^ bias`, itself finite at `t`,
+rounds to a finite value, and `q` at least the smallest normal number rounds to a nonzero one.
+That test is natural-number arithmetic, which `rfl` and `decide` evaluate, where FloatLib's
+rounding of a rational is not; other literals are read by `floatLit`. -/
+def litOk (t : FloatTy) (lit : FloatLit) : Bool :=
+  let b := t.fmt.exponentBias
+  -- a nonzero `d · 10 ^ (-m)` in `[2 ^ (1 - b), 2 ^ b)`
+  let inRange := fun (d m : Nat) => d < 2 ^ b * 10 ^ m && 10 ^ m ≤ d * 2 ^ (b - 1)
+  let normal := match lit with
+    | .dec _ i f e => match digits (i.toList ++ f.toList), e with
+      | some 0, _ => true
+      | some d, .ofNat p =>
+        if f.toList.length ≤ p then d * 10 ^ (p - f.toList.length) < 2 ^ b
+        else inRange d (f.toList.length - p)
+      | some d, .negSucc p => inRange d (f.toList.length + p + 1)
+      | none, _ => false
+    | _ => false
+  lit.fits t && (normal || floatLit t lit matches .ok _)
 
 /-- For every string `s` of the characters `0`-`9`, `digits` of its characters is core's
 `String.toNat? s`: both are `none` on the empty string, and otherwise core reads the digits with
@@ -339,39 +363,77 @@ def gep (l : Layout) (m : Mem) (fl : GepFlags) (src : Ty) (a : Nat) (idx : List 
   | .undef => throw (.unsupported "use of undef")
   | _ => throw (.unsupported "vector or non-pointer GEP base")
 
+/-- Offset `o` is an address of block `b` that the semantics places: offset 0, the block's own
+address (docs/TRUST.md T11 places each block, at its space's address and at a generic one), or an
+offset of one of its bytes, `0 ≤ o < b.size`. One past the end of a nonempty block and every other
+offset are not: the placement fixes no window for them. -/
+def Block.within (b : Block) (o : Int) : Bool := o == 0 || 0 ≤ o && o < b.size
+
+/-- The windows of address spaces `s` and `d` are disjoint: two different spaces among the global
+(1), shared (3), constant (4) and local (5) ones. PTX ISA 9.5, section 6.4.1.1 (Generic
+Addressing): "The state spaces .const, Kernel Function Parameters (.param), .local and .shared are
+modeled as windows within the generic address space", "A generic address maps to global memory
+unless it falls within the window for const, local, or shared memory", and "The Kernel Function
+Parameters (.param) window is contained within the .global window", so the parameter space is
+among none of the four. -/
+def spacesApart (s d : Nat) : Bool := s != d && [1, 3, 4, 5].contains s && [1, 3, 4, 5].contains d
+
 /-- `addrspacecast` to a pointer of address space `d` of pointer `p` (to a block other than 0) in
-memory `m`: the pointer when `d` is the generic space 0 or `p`'s block is of space `d`; `poison`
-when the block is of another non-generic space or `p` names no block; unsupported when the block
-is of the generic space and `d` is not. LangRef ("'addrspacecast .. to' Instruction", Semantics):
-"Which address space casts are supported depends on the target. Unsupported address space casts
-return poison", and "if the address space conversion produces a dereferenceable result then both
-result and operand refer to the same memory location"; PTX ISA 9.5, section 9.7.10.23 (`cvta`,
-Description): "When converting a generic address into a const, Kernel Function Parameters
-(.param), global, local, or shared address, the resulting address is undefined in cases where the
-generic address does not fall within the address window of the specified state space". A block's
-generic address is in the window of its own space and of no other, so a cast to another space is
-the undefined address, `poison`; a pointer to no block is in no window the semantics has, so
-`poison` too, and an access through the result is undefined behavior as one through `p` is
-(`Mem.check`: "access to no block"). The semantics does not place the generic space's blocks (an
-`alloca` of space 0, a kernel parameter's `byval` copy) in any space's window, so it does not decide
-whether such a block's generic address is in space `d`'s: unsupported, this library's restriction;
-nor does it model an address outside every window, which no pointer of a block has. The source
-space is not read: a pointer's value is its block and offset in every space. -/
+memory `m`, when `p` names a block `b` at an offset the semantics places (`Block.within`): the
+pointer when `d` is the generic space 0 or `b`'s space; `poison` when the windows of `b`'s space
+and `d` are disjoint (`spacesApart`); unsupported otherwise (a block of the generic space or of the
+parameter space cast to another space). Unsupported too when `p` is at another offset of its block
+or names no block. LangRef ("'addrspacecast .. to' Instruction", Semantics): "Which address space
+casts are supported depends on the target. Unsupported address space casts return poison", and "if
+the address space conversion produces a dereferenceable result then both result and operand refer
+to the same memory location"; PTX ISA 9.5, section 9.7.10.23 (`cvta`, Description): "When
+converting a generic address into a const, Kernel Function Parameters (.param), global, local, or
+shared address, the resulting address is undefined in cases where the generic address does not
+fall within the address window of the specified state space", and section 6.4.1.1 (Generic
+Addressing) for the windows. A block's placed address is in the window of its own space, so a
+cast to a space whose window is disjoint from it is the undefined address, `poison`. The semantics
+does not place the generic space's blocks (an `alloca` of space 0, a kernel parameter's `byval`
+copy) in any space's window, nor an address at another offset than `Block.within`'s, nor one of no
+block, so it does not decide which window such an address is in: unsupported, this library's
+restriction. The source space is read by `Mem.castFrom`, before this. -/
 def Mem.castSpace (m : Mem) (d : Nat) (p : Ptr) : Except Fault Val :=
-  if d = 0 then pure (.ptr p)
-  else match m.block p with
-    | some b =>
-      if b.space = d then pure (.ptr p)
-      else if b.space = 0 then throw (.unsupported s!"addrspacecast to space {d} of a pointer to \
-        a block of the generic space, which the semantics places in no space's window")
-      else pure .poison
-    | none => pure .poison
+  match m.block p with
+  | some b =>
+    if b.within p.off then
+      if d = 0 ∨ b.space = d then pure (.ptr p)
+      else if spacesApart b.space d then pure .poison
+      else throw (.unsupported s!"addrspacecast to space {d} of a pointer to a block of space \
+        {b.space}, whose window the semantics does not separate from space {d}'s")
+    else throw (.unsupported "addrspacecast of a pointer outside its block, an address the \
+      semantics places in no window")
+  | none => throw (.unsupported "addrspacecast of a pointer to no block")
+
+/-- `addrspacecast` of pointer `p` (to a block other than 0) in memory `m`, written at a pointer
+of address space `a`, to a pointer of address space `d`, decided first on the written pair: a
+source `a` and a destination `d` that are two different named spaces (`a ≠ 0`, `d ≠ 0`, `a ≠ d`) is
+unsupported, this library's restriction: LangRef ("'addrspacecast .. to' Instruction",
+Semantics) says "Which address space casts are supported depends on the target", PTX's `cvta`
+converts between the generic space and one named space only (PTX ISA 9.5, section 9.7.10.23,
+Description: "Convert a const, Kernel Function Parameters (.param), global, local, or shared
+address to a generic address, or vice-versa"), and the NVVM IR specification (section 12.2.2)
+allows no cast between two named spaces; so an unsupported verdict claims nothing a target could
+contradict. Then a named source `a ≠ 0` whose pointer names no block of space `a` (the type's
+space and the block's disagree, so the window the address is in is not established: PTX ISA 9.5,
+section 6.4.1.1, Generic Addressing) is unsupported. Otherwise (`a = 0`, or `d = 0`, or `a = d`)
+the block and offset rules of `Mem.castSpace`. -/
+def Mem.castFrom (m : Mem) (a d : Nat) (p : Ptr) : Except Fault Val :=
+  if a ≠ 0 ∧ d ≠ 0 ∧ a ≠ d then throw (.unsupported s!"addrspacecast from space {a} to space \
+    {d}, two named spaces (this library's restriction)")
+  else if a ≠ 0 ∧ (m.block p).map Block.space ≠ some a then throw (.unsupported s!"addrspacecast \
+    of a pointer written in space {a} that names no block of space {a}")
+  else m.castSpace d p
 
 /-- A cast `op` of `x` from type `s` to type `t`; lane `i` of a float cast gets oracle number
-`ch i`. An `addrspacecast` to a pointer (or vector of pointers) of space `d` takes each pointer
-lane by `Mem.castSpace` (the pointer, `poison`, or unsupported, by its block's space); a lane
-pointer of block 0 (null-based) is unsupported, `poison` gives `poison`, and a cast to another
-type is ill-typed. -/
+`ch i`. An `addrspacecast` from a pointer (or vector of pointers) of space `a` to one of space
+`d` takes each pointer lane by `Mem.castFrom` (unsupported between two named spaces or from a
+named space its block is not of; else `Mem.castSpace`: the pointer, `poison`, or unsupported, by
+its block's space and its offset); a lane pointer of block 0 (null-based) is unsupported, `poison`
+gives `poison`, and a cast from or to a type that is no pointer is ill-typed. -/
 def castV (l : Layout) (m : Mem) (op : CastOp) (s : Ty) (x : Val) (t : Ty) (ch : Nat → Nat) :
     Except Fault Val :=
   match op, s.elt, t.elt with
@@ -386,52 +448,101 @@ def castV (l : Layout) (m : Mem) (op : CastOp) (s : Ty) (x : Val) (t : Ty) (ch :
       | .poison => pure .poison
       | .undef => throw (.unsupported "use of undef")
       | _ => throw (.unsupported "ptrtoint of a non-pointer")) x
-  | .addrspacecast, _, .ptr d => lanes (fun _ v => match v with
+  | .addrspacecast, .ptr a, .ptr d => lanes (fun _ v => match v with
       | .ptr p =>
         if p.block = 0 then throw (.unsupported "addrspacecast of a null-based pointer")
-        else m.castSpace d p
+        else m.castFrom a d p
       | .poison => pure .poison
       | .undef => throw (.unsupported "use of undef")
       | _ => throw (.unsupported "addrspacecast of a non-pointer")) x
   | _, _, _ => throw (.unsupported "cast (fptoui, fptosi, inttoptr, or ill-typed)")
 
-/-- `Mem.castSpace` keeps pointer `p` when the destination is the generic space or `p`'s block is
-of the destination's space. -/
-theorem Mem.castSpace_eq {m : Mem} {d : Nat} {p : Ptr}
-    (h : d = 0 ∨ (m.block p).map Block.space = some d) : m.castSpace d p = .ok (.ptr p) := by
-  unfold Mem.castSpace
-  by_cases hd : d = 0
-  · rw [if_pos hd]; rfl
-  · rw [if_neg hd]
-    have h' := h.resolve_left hd
-    cases hb : m.block p with
-    | none => rw [hb] at h'; cases h'
-    | some b =>
-      rw [hb] at h'
-      have hs : b.space = d := Option.some.inj h'
-      exact if_pos hs
+/-- `Mem.castSpace` keeps pointer `p` to block `b` at an offset `Block.within` places when the
+destination is the generic space or `b`'s space. -/
+theorem Mem.castSpace_eq {m : Mem} {d : Nat} {p : Ptr} {b : Block} (hb : m.block p = some b)
+    (hw : b.within p.off = true) (h : d = 0 ∨ b.space = d) : m.castSpace d p = .ok (.ptr p) := by
+  simp only [Mem.castSpace, hb]
+  rw [if_pos hw, if_pos h]
+  rfl
 
 /-- **`addrspacecast` keeps a pointer in its block's space and to the generic space**: for every
-layout, memory `m`, source type, choices and pointer `p` to a block other than 0, the cast to
-`ptr addrspace(d)` gives `p` when `d` is 0 or `p`'s block in `m` is of space `d`
-(`Mem.castSpace_eq`). -/
-theorem castV_cast_ptr {l : Layout} {m : Mem} {s : Ty} {d : Nat} {p : Ptr} {ch : Nat → Nat}
-    (h0 : p.block ≠ 0) (h : d = 0 ∨ (m.block p).map Block.space = some d) :
+layout, memory `m`, source type `s` whose element type is `ptr addrspace(a)`, choices and pointer
+`p` to a block `b` other than 0, at an offset `Block.within` places (offset 0, or one of `b`'s
+bytes), when `a` is 0 or `b`'s space, the cast to `ptr addrspace(d)` gives `p` when `d` is 0 or
+`b`'s space (`Mem.castFrom`, `Mem.castSpace_eq`). -/
+theorem castV_cast_ptr {l : Layout} {m : Mem} {s : Ty} {a d : Nat} {p : Ptr} {ch : Nat → Nat}
+    {b : Block} (h0 : p.block ≠ 0) (hb : m.block p = some b) (hw : b.within p.off = true)
+    (h : d = 0 ∨ b.space = d) (hsrc : s.elt = .ptr a) (ha : a = 0 ∨ b.space = a) :
     castV l m .addrspacecast s (.ptr p) (.ptr d) ch = .ok (.ptr p) := by
+  unfold castV
+  rw [hsrc]
   show (if p.block = 0 then (throw (.unsupported "addrspacecast of a null-based pointer") :
-    Except Fault Val) else m.castSpace d p) = _
-  rw [if_neg h0]
-  exact Mem.castSpace_eq h
+    Except Fault Val) else m.castFrom a d p) = _
+  rw [ite_eq_right h0]
+  have h1 : ¬(a ≠ 0 ∧ d ≠ 0 ∧ a ≠ d) := by omega
+  have h2 : ¬(a ≠ 0 ∧ (m.block p).map Block.space ≠ some a) := by
+    rw [hb]; rcases ha with ha | ha
+    · exact fun h => h.1 ha
+    · exact fun h => h.2 (congrArg some ha)
+  simp only [Mem.castFrom]
+  rw [ite_eq_right h1, ite_eq_right h2]
+  exact Mem.castSpace_eq hb hw h
+
+/-- **`addrspacecast` keeps a pointer at offset 0 of a block of space `e`**: for every layout,
+memory `m`, source type `s` whose element type is `ptr addrspace(a)`, choices and pointer `p` to
+a block other than 0 at offset 0, whose block in `m` is of space `e`, when `a` is 0 or `e`, the
+cast to `ptr addrspace(d)` gives `p` when `d` is 0 or `e` (`castV_cast_ptr` at offset 0). -/
+theorem castV_cast_base {l : Layout} {m : Mem} {s : Ty} {a d e : Nat} {p : Ptr} {ch : Nat → Nat}
+    (h0 : p.block ≠ 0) (hp : p.off = 0) (hs : (m.block p).map Block.space = some e)
+    (h : d = 0 ∨ e = d) (hsrc : s.elt = .ptr a) (ha : a = 0 ∨ e = a) :
+    castV l m .addrspacecast s (.ptr p) (.ptr d) ch = .ok (.ptr p) := by
+  cases hb : m.block p with
+  | none => rw [hb] at hs; cases hs
+  | some b =>
+    rw [hb] at hs
+    obtain rfl : b.space = e := Option.some.inj hs
+    exact castV_cast_ptr h0 hb (by simp [Block.within, hp]) h hsrc ha
+
+/-- **The source space is read: `castV_cast_ptr`'s form before it was is false.** A pointer to a
+block of the global space (1) at offset 0, written at `ptr addrspace(4)` (the constant space),
+cast to `ptr addrspace(1)`: two different named spaces, unsupported, not the pointer. -/
+example : ∃ (l : Layout) (m : Mem) (s : Ty) (d : Nat) (p : Ptr) (ch : Nat → Nat) (b : Block),
+    p.block ≠ 0 ∧ m.block p = some b ∧ b.within p.off = true ∧ (d = 0 ∨ b.space = d) ∧
+    castV l m .addrspacecast s (.ptr p) (.ptr d) ch ≠ .ok (.ptr p) := by
+  let b : Block := ⟨1, 0, true, false, .all, fun _ => .undef, 0, 0⟩
+  refine ⟨{}, { blocks := fun n => if n = 1 then some b else none }, .ptr 4, 1, ⟨1, 0⟩,
+    fun _ => 0, b, by decide, rfl, rfl, .inr rfl, ?_⟩
+  show (if (1 : Nat) = 0 then (throw (.unsupported "addrspacecast of a null-based pointer") :
+    Except Fault Val) else Mem.castFrom { blocks := fun n => if n = 1 then some b else none } 4 1
+      ⟨1, 0⟩) ≠ _
+  rw [ite_eq_right (by decide)]
+  simp only [Mem.castFrom]
+  rw [ite_eq_left (by decide)]
+  intro h
+  cases h
 
 /-- **`addrspacecast` of a null-based pointer is unsupported**: for every layout, memory, source
-type, space `d`, choices and pointer `p` to block 0, the cast to `ptr addrspace(d)` faults. -/
-theorem castV_cast_null {l : Layout} {m : Mem} {s : Ty} {d : Nat} {p : Ptr} {ch : Nat → Nat}
-    (h0 : p.block = 0) : castV l m .addrspacecast s (.ptr p) (.ptr d) ch =
+type `s` whose element type is a pointer type, space `d`, choices and pointer `p` to block 0, the
+cast to `ptr addrspace(d)` faults. -/
+theorem castV_cast_null {l : Layout} {m : Mem} {s : Ty} {a d : Nat} {p : Ptr} {ch : Nat → Nat}
+    (h0 : p.block = 0) (hsrc : s.elt = .ptr a) : castV l m .addrspacecast s (.ptr p) (.ptr d) ch =
       .error (.unsupported "addrspacecast of a null-based pointer") := by
+  unfold castV
+  rw [hsrc]
   show (if p.block = 0 then (throw (.unsupported "addrspacecast of a null-based pointer") :
-    Except Fault Val) else m.castSpace d p) = _
-  rw [if_pos h0]
+    Except Fault Val) else m.castFrom a d p) = _
+  rw [ite_eq_left h0]
   rfl
+
+/-- **`castV_cast_null`'s form before the source type was read is false**: written at `i64`, a
+type that is no pointer, the cast of a null-based pointer is ill-typed, another fault. -/
+example : castV {} {} .addrspacecast (.int 64) (.ptr ⟨0, 0⟩) (.ptr 1) (fun _ => 0) ≠
+    .error (.unsupported "addrspacecast of a null-based pointer") := by
+  show (throw (.unsupported "cast (fptoui, fptosi, inttoptr, or ill-typed)") : Except Fault Val) ≠ _
+  intro h
+  injection h with h
+  injection h with h
+  exact absurd h (by decide)
 
 /-- **`bitcast` of a word to a vector gives its slices, low first**: for every layout `l`, memory
 `m`, oracle numbers `ch`, lane count `n`, lane width `w` and `n * w`-bit word `x`, the `bitcast`
@@ -602,14 +713,16 @@ def insertE (t : Ty) : Val → Val → Val → Except Fault Val
 
 /-- `shufflevector` of `a` and `b` (of type `t`) with mask `ms`: lane `j` is lane `ms[j]` of
 `a` followed by `b`; a poison or `undef` mask element gives a poison lane (LangRef). The importer
-admits only a constant mask whose elements are each below twice the lane count of `a`, `poison`
-or `undef` (`maskWhy`, after LangRef's "shuffle mask vector constant"), so for an imported
-program every element names a lane; an element past the lanes, of a `Program` built otherwise,
-gives a poison lane here. -/
+and the start accept only a constant mask of `i32` elements, each below twice the lane count of
+`a`, `poison` or `undef` (`Value.maskBad`, after LangRef's "shuffle mask vector constant whose
+element type is i32"), so for an imported program every element names a lane; an element past
+the lanes, of a `Program` built otherwise, gives a poison lane here, and an element of another
+width than 32 is unsupported (no mask LangRef admits). -/
 def shuffleV (t : Ty) : Val → Val → Val → Except Fault Val
   | .vec xs, .vec ys, .vec ms =>
     .vec <$> ms.mapM fun
-      | .bits _ k => pure ((xs ++ ys)[k.toNat]?.getD (fill .poison t.elt))
+      | .bits w k => if w = 32 then pure ((xs ++ ys)[k.toNat]?.getD (fill .poison t.elt))
+        else throw (.unsupported "shufflevector mask element of a width other than 32")
       | .poison | .undef => pure (fill .poison t.elt)
       | _ => throw (.unsupported "shufflevector mask element")
   | _, _, _ => throw (.unsupported "shufflevector of ill-typed operands")

@@ -31,9 +31,9 @@ is the command's theorem for every launch, arguments and memory of the admission
 * `safe_bitonic_global_step_True_06300ccc`: the bitonic step (`True`) of tests/sweep/483e1348/,
   at MojoProofTest/SweepSafe.lean's reduced launch of 2 blocks of 4 threads (two buffers of 8
   cells of 8 bytes, `n = 8`, `j = 1`, `k = 2`), a launch supplied by hand (origin `hand`), not
-  its test's launch; the file is SweepSafe.lean's `bt` (one module imports a file once), its
-  digest pinned by the `example`; it reads and writes each of its buffers: no flags, the
-  admission.
+  its test's launch; the file is SweepSafe.lean's `bt`, MojoProof/Kernels/BitonicFoot.lean's
+  `Kernels.bitonicT`, its digest pinned by the `example`; it reads and writes each of its buffers
+  at the cell and at the partner: by the footprint's route.
 * `safe_vector_addition_vector_addition6A6A_793e5fe36a195e73`: `vector_addition` of
   modular/modular@483e1348's max/examples/gpu-functions/vector_addition.mojo, the kept file
   tests/sweep/483e1348/vector_addition_vector_addition_vector_addition6A6A_793e5fe36a195e73.nvptx.ll,

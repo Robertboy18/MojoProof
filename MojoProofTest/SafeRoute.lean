@@ -94,9 +94,9 @@ equation and family are reused: `n.foot`, its equation and `n.fam` are then alia
   block writable), by the admission (`Kernel.Foot.pre?` fails there): `vaddW.safe_at`,
   `vaddW.apart` and `vaddW.obs`.
 * The fallbacks, by the admission: MojoProofTest/SweepSafe.lean's `vaddS` (on `mem0w`
-  `Kernel.Foot.pre?` fails), `bitonicT` (`Kernel.footOf` gives no footprint: its partner index
-  `i ^ j` is no index `Kernel.pathAccs` reads) and `vaddZero` (refused, `#guard_msgs`) have no
-  footprint's names;
+  `Kernel.Foot.pre?` fails) and `vaddZero` (refused, `#guard_msgs`) have no footprint's names;
+  its `bitonicT` (the footprint's partner `i ^ j`, `Kernel.footOf` accepting its paths) takes the
+  route: `bitonicT.foot` and `bitonicT.fam`, no `bitonicT.apart` or `bitonicT.obs`;
   `vector_addition` at one block of 2 × 2 threads (`launch2 1 1 2 2`; `vaddF.launch` asks a
   one-dimensional launch) runs the admission, which refuses it (the two rows of threads store the
   same cells, `#guard_msgs`).
@@ -561,10 +561,10 @@ run_meta do
       ns ++ `gapVoid.covers, ns ++ `gapVoidF, ns ++ `gapVoidF.foot, ns ++ `gapVoidF.wit,
       ns ++ `voidT, ns ++ `voidT.covers, ns ++ `voidT.paths, ns ++ `voidT.sound_of,
       ns ++ `voidT.foot, ns ++ `vaddN0.safe_at, ns ++ `vaddN0.foot, ns ++ `vaddN0.fam,
-      sw ++ `vaddS.foot, sw ++ `vaddS.fam, sw ++ `bitonicT.foot, sw ++ `bitonicT.fam,
+      sw ++ `vaddS.foot, sw ++ `vaddS.fam, sw ++ `bitonicT.apart, sw ++ `bitonicT.obs,
       sw ++ `vaddZero.foot] do
     if env.contains c || !(getAliases env c false).isEmpty then throwError "unexpected {c}"
-  for c in [`vaddS.apart, `vaddS.obs, `bitonicT.apart, `bitonicT.obs] do
+  for c in [`vaddS.apart, `vaddS.obs, `bitonicT.foot, `bitonicT.fam] do
     unless env.contains (sw ++ c) do throwError "missing {sw ++ c}"
 
 -- a launch of 2 × 2 threads: off the route, the admission's refusal

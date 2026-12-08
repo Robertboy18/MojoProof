@@ -24,7 +24,8 @@ and oracle 0. One proof covers both sizes; the runs are evaluated at each.
   and then lane `n ^^^ 2`'s value, by `WarpShfl.of_waits` from the lanes' waits `SymColl.wt`;
   `checks`: the final trace's race and `!invariant.load` checks.
 * `mem_past`: in phases 1 to 3 the memories after the threads in turn are the memory past the
-  barrier; `mem_end`, its case of the returns. With `mem_end` the `example`s after `checks` and
+  barrier, from its two sizes' kernel checks `mem_past_4` and `mem_past_8`; `mem_end`, its case of
+  the returns. With `mem_end` the `example`s after `checks` and
   `warp` prove the statements at 67bd004 of `checks` and `warp`, on the memory the returns leave
   (and for `warp` from every threads that agree with `(ph k 1).1` on the block).
 * `stops`: past the barrier the lanes' runs to the shuffles reach `stat k 1` and `stat k 2` on
@@ -143,14 +144,30 @@ theorem waits (k : Nat) (hk : k = 4 ∨ k = 8) :
   rcases hk with rfl | rfl <;> interval_cases j <;> interval_cases n <;>
     exact ToWait.of_runTo (fuel := 4) (by kernel_rfl)
 
+/-- `mem_past` at 4 threads: in phases 1 to 3 the memory after the first `n ≤ 4` threads' runs is
+`(ph 4 1).2`, by the kernel. -/
+private theorem mem_past_4 :
+    ∀ j, 1 ≤ j → j ≤ 3 → ∀ n ≤ 4, memAt 4 (ph 4 j).1 (ph 4 j).2 n = (ph 4 1).2 := by
+  intro j h1 h3 n hn
+  interval_cases j <;> interval_cases n <;> kernel_rfl
+
+/-- `mem_past` at 8 threads: in phases 1 to 3 the memory after the first `n ≤ 8` threads' runs is
+`(ph 8 1).2`, by the kernel. -/
+private theorem mem_past_8 :
+    ∀ j, 1 ≤ j → j ≤ 3 → ∀ n ≤ 8, memAt 8 (ph 8 j).1 (ph 8 j).2 n = (ph 8 1).2 := by
+  intro j h1 h3 n hn
+  interval_cases j <;> interval_cases n <;> kernel_rfl
+
 /-- **The memories past the barrier are the one past the barrier**, at 4 and at 8 threads: no
 lane changes the memory after the barrier, so in phases 1 to 3 the memory after the first `n ≤ k`
-threads' runs is `(ph k 1).2`, by the kernel. The bridge from the memories of the statements at
-67bd004 and 01391ef (`memAt`'s, in turn) to the one memory of the lanes' runs (`lane`). -/
+threads' runs is `(ph k 1).2`, by the kernel (`mem_past_4`, `mem_past_8`, one declaration each,
+so that each size's runs are within the default heartbeat limit by a margin). The bridge from the
+memories of the statements at 67bd004 and 01391ef (`memAt`'s, in turn) to the one memory of the
+lanes' runs (`lane`). -/
 theorem mem_past (k : Nat) (hk : k = 4 ∨ k = 8) :
     ∀ j, 1 ≤ j → j ≤ 3 → ∀ n ≤ k, memAt k (ph k j).1 (ph k j).2 n = (ph k 1).2 := by
-  intro j h1 h3 n hn
-  rcases hk with rfl | rfl <;> interval_cases j <;> interval_cases n <;> kernel_rfl
+  rcases hk with rfl | rfl
+  exacts [mem_past_4, mem_past_8]
 
 /-- **The memory the returns leave is the one past the barrier**, at 4 and at 8 threads: the
 memory after the `k` threads' runs of phase 3 from `(ph k 3).1` is `(ph k 1).2` (`mem_past`). The

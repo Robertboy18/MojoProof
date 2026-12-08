@@ -188,6 +188,7 @@ MojoProof.Sem.mem_cycleOf
 MojoProof.Sym.step_term_trace
 MojoProof.LLVM.Func.checkArgs_ok
 MojoProof.LLVM.Func.checkArgs_of
+MojoProof.Sem.litOk_eq
 # kernel theorem (Sym/Sched, Sym/Start, Sym/Kernel, Sym/KernelMat, Sym/KernelIter, Sym/KernelCmd, Kernels/)
 MojoProof.Sym.Grid.start_ok
 MojoProof.Sym.Kernel.sound_of_paths
@@ -358,6 +359,8 @@ MojoProof.Kernels.vmul_safe.wit
 MojoProof.Kernels.vsub_safe.wit
 MojoProof.Kernels.vaddIntro_safe.wit
 MojoProof.Kernels.cumsumClear_safe.wit
+MojoProof.Kernels.bitonicF_safe.wit
+MojoProof.Kernels.bitonicT_safe.wit
 MojoProof.Kernels.qrscfNk_safe.wit
 # block checker (Sym/Block, Sym/Term, Sym/Loop, Sym/PtrMem)
 MojoProof.Sym.Block.sound
@@ -677,6 +680,8 @@ MojoProof.Sym.Kernel.turns
 MojoProof.Sym.Kernel.footRoute
 MojoProof.Sym.mojoFoot
 MojoProof.Kernels.cumsumClear_safe.sound_of
+MojoProof.Kernels.bitonicF_safe.sound_of
+MojoProof.Kernels.bitonicT_safe.sound_of
 MojoProof.Sym.Kernel.Foot.le_cell
 MojoProof.Kernels.qrscfNk_safe.sound_of
 MojoProof.Sym.Kernel.footOf_closed
@@ -691,6 +696,29 @@ MojoProof.Sym.Kernel.xorCnt_some
 MojoProof.Sym.Kernel.xorCnt_above
 MojoProof.Sym.Kernel.xorCnt_lt
 MojoProof.Sym.Kernel.xorCnt_eval
+MojoProof.Sym.Kernel.xorIdx_ty
+MojoProof.Sym.Kernel.xorCnt_cell
+MojoProof.Sym.Kernel.footOf_xor_scalar
+MojoProof.Sym.Kernel.defd_eval_free
+MojoProof.Sym.Kernel.condAtom_eval_free
+MojoProof.Sym.Kernel.condDef_eval_free
+MojoProof.Sym.Kernel.wordW_eval_free
+MojoProof.Sym.Kernel.wordW_val_free
+MojoProof.Sym.Kernel.condAtom_val_free
+MojoProof.Sym.Kernel.condDef_val_free
+MojoProof.Sym.Kernel.Foot.bool_holds_free
+MojoProof.Sym.Kernel.Foot.ok_holds_free
+MojoProof.Kernels.setBuf_safe.sound_of
+MojoProof.Kernels.setBuf_safe.wit
 # gpu-intro vector_addition safety (MojoProof/Kernels/VaddIntro)
 MojoProof.Kernels.vaddIntro_safe
 MojoProof.Kernels.vaddIntro.sound
+# a guard's count that is a product of word parameters (MojoProof/Kernels/FootProd)
+MojoProof.Sym.Kernel.prodParams_val
+MojoProof.Sym.Kernel.guardProd_val_lt
+MojoProof.Sym.Kernel.guardProd_lt
+MojoProof.Sym.Kernel.prodExt_eval
+MojoProof.Sym.Kernel.Foot.Pre.prod_regs
+MojoProof.Sym.Kernel.prodParams_ty
+MojoProof.Sem.Kernel.Foot.pre?_of_factors
+MojoProof.Sem.Kernel.intsOk_sound

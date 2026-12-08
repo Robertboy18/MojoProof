@@ -901,9 +901,8 @@ do (`sameK`).
     `Sum.elim` and the composite's input types are `Sum.elim S₁.dIn dEx`. The extra inputs are
     finite because `S₂`'s inputs are and `wire` is a bijection with `S₁`'s outputs and the extra
     inputs (Mathlib's `Fintype.sumRight`), so `Wiring.spec` derives it.
-16. **`Meets.comp` needs no magnitude condition; one kernel meeting one graded rule does.** This
-    document used to require of `Meets.comp` that a graded rule bound its inputs' magnitudes by
-    its output's. `MeetsAt.comp` has no such premise: at each input of `S₂`, `S₂`'s premise is the
+16. **`Meets.comp` needs no magnitude condition; one kernel meeting one graded rule does.**
+    `MeetsAt.comp` has no magnitude premise: at each input of `S₂`, `S₂`'s premise is the
     implication "magnitude at most `safeMax`, then near", and `S₁`'s conclusion at the output
     wired to that input is the same implication at the grade that `Wiring.grade` passes there, so
     the composite's premise gives `S₂`'s at every input, NaN or not. The condition belongs to a

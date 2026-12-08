@@ -407,16 +407,18 @@ theorem deliver40 : ∀ j < 32, r 40 0 j = some (b (j ^^^ 16)) := by
 
 /-- **The canonical run at block size 70 is sound**: warps 0 and 64 shuffle and warp 32 skips the
 shuffle; the run of the three warps by `CanonRun.of_inv`, as a run at the phase level of one
-block of one phase (`PhaseRun.of_canon`), sound by `PhaseRun.start_sound`. -/
+block of one phase (`PhaseRun.of_canon`), sound by `PhaseRun.start_sound`. The lanes' memories
+are left to the kernel's check of the declaration (`kernel_rfl_late`, as in `sound40`), whose
+caches the 70 equations share; `kernel_rfl` checks each alone, the start's evaluation included. -/
 theorem sound70 : Grid.Sound (L 70) (c [] 70) (g0 [] 70) (fun _ => some ()) fun _ => True := by
   obtain ⟨_, w0⟩ := shflWarp (B := 70) (k := 0) (N := 32) covers.1 (by decide +kernel)
     (by decide +kernel) (by decide +kernel) (fun _ _ => withAttrs_mapM_nil _ _ _ _)
-    (fun j hj => by interval_cases j <;> kernel_rfl)
+    (fun j hj => by interval_cases j <;> kernel_rfl_late)
   obtain ⟨_, w32⟩ := skipWarp (B := 70) (k := 32) (N := 32) covers.1 (by decide +kernel)
-    (by decide +kernel) (by decide +kernel) (fun j hj => by interval_cases j <;> kernel_rfl)
+    (by decide +kernel) (by decide +kernel) (fun j hj => by interval_cases j <;> kernel_rfl_late)
   obtain ⟨_, w64⟩ := shflWarp (B := 70) (k := 64) (N := 6) covers.1 (by decide +kernel)
     (by decide +kernel) (by decide +kernel) (fun _ _ => withAttrs_mapM_nil _ _ _ _)
-    (fun j hj => by interval_cases j <;> kernel_rfl)
+    (fun j hj => by interval_cases j <;> kernel_rfl_late)
   obtain ⟨_, _, hc, rfl⟩ := CanonRun.of_inv (L := L 70) (c := c [] 70)
     (t := Grid.thread (g0 [] 70)) (P := fun _ m => m = (g0 [] 70).mem) (ks := [0, 32, 64])
     (fun i hi m hm => by

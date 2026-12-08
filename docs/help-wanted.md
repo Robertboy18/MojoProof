@@ -99,7 +99,7 @@ integer of `w` bits, and `Witness.mem ir.prog.layout [(width, cells), …]` the 
 
 | # | Kernel (max/kernels/src/…) | What it does | Proved today | Specification (TorchLean) |
 |---|---|---|---|---|
-| 1 | `set_buffer_lengths_to_zero` (nn/attention/gpu/mla.mojo:6017) | stores 0 in one cell | `safe`, `safe_at` | `zeros` |
+| 1 | `set_buffer_lengths_to_zero` (nn/attention/gpu/mla.mojo:6017) | stores 0 in one cell | `safe`, `safe_at`, `Kernels.setBuf_safe` | `zeros` |
 | 2 | `_cumsum_row_chain_clear_kernel` (nn/cumsum.mojo:608) | zeroes cell `i` for each launched x-index `i < count` | `safe`, `safe_at`, the family `Kernels.cumsumClear_safe` | `zeros` |
 | 3 | `_transpose_qrscf_to_nk` (nn/conv/gpu/im2col_matmul_3d.mojo:178) | a 3-D conv filter's transpose | `safe`, the family `Kernels.qrscfNk_safe` | `permute`, `reshape` |
 | 4 | `_fcrs_to_krsc` (nn/conv/gpu/nvidia/cudnn_filter.mojo:41) | a conv filter's transpose | `safe`, `safe_at` | `permute` |
@@ -107,7 +107,7 @@ integer of `w` bits, and `Witness.mem ir.prog.layout [(width, cells), …]` the 
 | 6 | `_repeat_interleave_emit_kernel` (nn/repeat_interleave.mojo:231) | copies by an offset map | `safe`, `safe_at` | `gather` |
 | 7 | `_transpose_filter_to_nk` (nn/conv/gpu/im2col_matmul_2d.mojo:351) | a filter's transpose, zero-padded | `safe`, `safe_at` | `permute`, `pad` |
 | 8 | `_cumsum_serial_kernel` (nn/cumsum.mojo:867) | one line's running sum, in a loop | `safe` (walk mode) | `cumsum` |
-| 9 | `bitonic_global_step` (nn/argsort.mojo:341) | one compare-exchange step of a bitonic sort | `safe`, `safe_at` | none for one step |
+| 9 | `bitonic_global_step` (nn/argsort.mojo:341) | one compare-exchange step of a bitonic sort | `safe`, `safe_at`, `Kernels.bitonicT_safe` | none for one step |
 
 The TorchLean operations are at TorchLean v1.5, the version docs/DEPENDENCIES.md lists:
 `zeros` TorchLean/Tensor/OfFn.lean:37, `permute` TorchLean/Tensor/Movement.lean:405, `pad`
@@ -121,15 +121,12 @@ Movement.lean:654, `gather` Movement.lean:999, `reshape` TorchLean/Tensor/Conver
   its one-cell buffer.
 - **Compiled file:** `tests/sweep/483e1348/test_mla_prefill_plan_chunk_overflow_nn_attention_gpu_mla_set_buf6A6A6A6A6A6A6A6A_ebe44f31e66accaa.nvptx.ll`.
 - **Specification:** `zeros` at shape `[1]`.
-- **Proof path:** its one parameter is a buffer struct, so `Kernel.sound_mapNWith` fits it; its
-  per-thread premise is yours to prove.
+- **Proof path:** `Kernels.setBuf_safe` (docs/proved.md), at one thread.
 - **At its test's launch:** the witness step stops at an implicit call, `batch_size.__mul__`
-  (max/kernels/test/gpu/nn/test_mla_prefill_plan_chunk_overflow.mojo:72,
-  `batch_size * max_pages_per_batch` with `max_pages_per_batch` the result of the test utilities'
-  `lut_max_pages_per_batch`, whose type the reader does not read; `ceildiv`'s at :70 it reads).
-  Separately, the launch is in mla.mojo's `if batch_size == 0:` branch (mla.mojo:6097, the launch
-  at 6099-6104, one thread), and the test's `batch_size` is 2 (test:56), so the test may not
-  launch this kernel at all.
+  (max/kernels/test/gpu/nn/test_mla_prefill_plan_chunk_overflow.mojo:72), whose operand,
+  `lut_max_pages_per_batch`'s result, has a type the reader does not read. The launch is in mla.mojo's
+  `if batch_size == 0:` branch (mla.mojo:6097, one thread at 6099-6104); the test's `batch_size`
+  is 2 (test:56), so it takes mla.mojo:6095's branch instead.
 
 ```lean
 set_option mojo_import.root "tests/sweep" in
@@ -282,9 +279,12 @@ mojo_safe k := ir.prog ir.fn_0
 - **Compiled file:** `tests/sweep/483e1348/test_repeat_interleave_gpu_repeat_interleave_emit_float32_256_038f86d8.nvptx.ll`.
 - **Specification:** `gather` along the repeated axis, with the offset map as its indices.
 - **Proof path:** buffer structs of two types (the offset map's struct differs), then four
-  `i64`s: no library theorem has this parameter shape yet.
+  `i64`s: no library theorem has this parameter shape yet. The footprint reads its guard (the
+  product `outer * out_axis * inner`) and its floor division's quotient; its read index still needs
+  the `sdiv` remainder, a known-false sign test and a bound on the offset map's entries.
 - **At its test's launch:** the witness step finds no chain of calls from the test's `main`
-  (max/kernels/test/gpu/nn/test_repeat_interleave_gpu.mojo) to the launch.
+  (max/kernels/test/gpu/nn/test_repeat_interleave_gpu.mojo:117-158) to the launch, one block of
+  256 threads (repeat_interleave.mojo:420-436).
 
 ```lean
 set_option mojo_import.root "tests/sweep" in
@@ -390,10 +390,14 @@ mojo_safe k := ir.prog ir.fn_0 walk 64
 - **Specification:** no TorchLean operation is one step. `sort` (and argsort) is the result of the
   whole network, so the step's specification would be the compare-exchange itself.
 - **Proof path:** two buffer structs of one type, then three `i32`s, but it stores into both
-  buffers, and `Kernel.sound_mapNWith` has one output block.
+  buffers, and `Kernel.sound_mapNWith` has one output block. Safety is proved from the footprint at
+  every launch of its launch test (`Kernels.bitonicF_safe`, `Kernels.bitonicT_safe`,
+  MojoProof/Kernels/BitonicFoot.lean); the values (a sort step) are open.
 - **At its test's launch:** the witness step stops at the test's own `test_argsort`
   (max/kernels/test/gpu/nn/test_argsort.mojo:135, a chain also under a `for` there) and
-  `test_argsort_multiblock` (:143), calls of unknown completion.
+  `test_argsort_multiblock` (:143), calls of unknown completion; MojoProofTest/BitonicFoot.lean
+  meets the families' premises at its launch of 512 cells (2 blocks of 256, `j = 256`, `k = 512`;
+  the values 0 to 511).
 - **Blocks:** `bitonicT` and `bitonicF` in MojoProofTest/SweepSafe.lean (two blocks of 4 threads
   on 8 cells). Run them with `lake build MojoProofTest.SweepSafe`.
 

@@ -41,21 +41,17 @@ promise, decided by evaluation at each choice (not a formula of the sizes).
 
 The command `mojo_safe` applies it to one kernel; it proves the two `bitonic_global_step` kernels of
 Modular's tests (MojoProofTest/SweepSafe.lean `bitonicT.safe`, `bitonicF.safe`, one kernel each,
-every launch of the admission), each with a witness at one valid launch at the separating choice
-`Kernel.SepChoice` whose run's blocks pass the address check (`Kernel.Apart`,
-MojoProof/Kernels/Apart.lean: the blocks fit their spaces with sizes at most the largest signed
-index, no block of bytes holds the generic address 0, every two blocks one thread can address at
-once are disjoint, and they are consistent with one window per space whose extent covers every
-block's address; `bitonicT.obs` from `bitonicT.apart`, by `Kernel.sound_apart`).
+every launch of the admission; their families are below).
 
 For loops, the mode by walks (`Kernel.safe_of_walks`, MojoProof/Kernels/SafeCmd.lean, and `mojo_safe
 … walk F`) puts one table check of every block's summary (`coversTable`, MojoProof/Sym/Walk.lean) in
 place of the list of paths, and decides each thread's walk of at most `F` blocks at the launch. It
 proves the naive matmul kernel with `fmul contract` (MojoProofTest/SweepSafe.lean `naiveT.safe`, one
-kernel, every launch of its admission), with a witness at one valid launch whose run's blocks pass
-the address check (MojoProofTest/NaiveWalk.lean `naiveW.obs`: one block of 2 × 3 threads, `K = 4`,
-two `1 × 768` binary32 rows, at `Kernel.SepChoice`); `naive_sep` (MojoProofTest/NaiveWalkSep.lean)
-adds that check to the naive matmul's theorem `NaiveKernel.correct` at that launch.
+kernel, every launch of its admission). A witness at one valid launch passes the address check
+(`Kernel.Apart`, MojoProof/Kernels/Apart.lean; docs/TRUST.md T11 lists what it asks):
+MojoProofTest/NaiveWalk.lean `naiveW.obs` from `naiveW.apart`, by `Kernel.sound_apart`, one block of
+2 × 3 threads, `K = 4`, two `1 × 768` binary32 rows, at `Kernel.SepChoice`; `naive_sep`
+(MojoProofTest/NaiveWalkSep.lean) adds that check to `NaiveKernel.correct` at that launch.
 
 MojoProofTest/NaiveWalk2.lean `naiveW2.obs` is the same witness with all six threads in bounds, on a
 `2 × 768` and a `3 × 768` matrix (`m = 2`, `n = 3`, `K = 4`), at the default heartbeat limit. Its
@@ -100,14 +96,16 @@ MojoProofTest/FootInPlace.lean proves a kernel whose one buffer is read and writ
 `Kernel.footOf` checks each parameter's `byval` (`Kernel.byvalOne`, its type dense) and each extent
 naming no argument (below 2^63 bytes, `Kernel.Extent.fits`; one naming an argument is not compared
 with it), then only the paths it is given: each store, and each buffer load a guard bounds, indexes
-its buffer by the global thread index, another buffer load is read at a proved bound (below), each
+its buffer by the global thread index `i`, under the guard `i < i ^ s` its partner `i ^ s` for a
+scalar parameter `s` (`Kernel.pairIx`), or its base (at one thread if a written buffer has one element, `Kernel.footOf_one_written`),
+another buffer load is read at a proved bound (below), each
 other load reads offset zero of the thread's own `byval` copy, and the entry check
 (`coversEntryWith`) and the tree check (`pathTree`) tie the paths to the kernel.
 
-It accepts 12 of the 268 IR files of tests/corpus and tests/sweep: 11 elementwise at the global
-index, bounded by a count parameter or a literal, and 4a6ca6ec (conv3d_transpose_qrscf_to_nk), whose
-read index is not the global index. It also reads the global index at a literal stride
-(`Kernel.fnStride`, each thread's cell `Kernel.cellOf`) and computed in 32 bits (`Kernel.isGidx32`),
+It accepts 15 of the 268 IR files of tests/corpus and tests/sweep: 11 elementwise at the global
+index, bounded by a count parameter or a literal, 4a6ca6ec (conv3d_transpose_qrscf_to_nk), whose
+read index is not the global index, the two bitonic steps, at the cell and its partner, and
+set_buf at one thread. It also reads the global index at a literal stride (`Kernel.fnStride`, each thread's cell `Kernel.cellOf`) and computed in 32 bits (`Kernel.isGidx32`),
 and unsigned guards (`Kernel.ultPol`); no file of the 268 is accepted by these alone.
 
 A load whose index no guard bounds is read at a bound on its index, `Kernel.idxUb`, proved for every
@@ -124,14 +122,27 @@ arguments and memory; its footprint's bound is the literal 1000
 (227fc544, a0b4d9d2: `Kernels.vmul_safe`, `Kernels.vsub_safe`, MojoProof/Kernels/FootFams.lean) and
 its f16 and bf16 vadd (b15c0625, de5bc266: MojoProofTest/FootFams.lean), none a Modular function.
 
-cumsum's mask-clearing kernel (max/kernels/src/nn/cumsum.mojo:608, IR f8baf2a1) and conv3d's QRSCF
-filter transpose (max/kernels/src/nn/conv/gpu/im2col_matmul_3d.mojo:178, IR 4a6ca6ec) are each
+cumsum's mask-clearing kernel (max/kernels/src/nn/cumsum.mojo:608, IR f8baf2a1), conv3d's QRSCF
+filter transpose (max/kernels/src/nn/conv/gpu/im2col_matmul_3d.mojo:178, IR 4a6ca6ec) and
+`set_buffer_lengths_to_zero` (max/kernels/src/nn/attention/gpu/mla.mojo:6017, IR ebe44f31) are each
 `Kernel.Safe` at every launch of its footprint's launch test and arguments and memory of its
-`Kernel.Foot.Pre` (`Kernels.cumsumClear_safe`, MojoProof/Kernels/CumsumFoot.lean:42, and
-`Kernels.qrscfNk_safe`, MojoProof/Kernels/QrscfFoot.lean:48, by `mojo_foot`);
-MojoProofTest/CumsumFoot.lean and QrscfFoot.lean meet the premises at the tests' launches, one block
-of 128 threads (`safe3`, zero masks) and 864 blocks of 256 (`qSafe`, zero-filled blocks, not the
-test's data). One program each.
+`Kernel.Foot.Pre` (`Kernels.cumsumClear_safe`, MojoProof/Kernels/CumsumFoot.lean:42,
+`Kernels.qrscfNk_safe`, MojoProof/Kernels/QrscfFoot.lean:48, and `Kernels.setBuf_safe`,
+MojoProof/Kernels/SetBufFoot.lean:42, by `mojo_foot`); MojoProofTest/CumsumFoot.lean, QrscfFoot.lean
+and SetBufFoot.lean meet the premises at the tests' launches, one block of 128 threads (`safe3`,
+zero masks) and 864 blocks of 256 (`qSafe`, zero-filled blocks, not the test's data), and at
+set_buf's source launch, one thread (`safe1`; its test runs the other branch). One program each.
+
+argsort's `bitonic_global_step` (max/kernels/src/nn/argsort.mojo:341), both compare directions (IR
+a4065c82 and 06300ccc), is `Kernel.Safe` at every launch of its footprint's launch test (at most
+256 threads a block) and arguments and memory of its `Kernel.Foot.Pre` (`Kernels.bitonicF_safe`,
+`Kernels.bitonicT_safe`, MojoProof/Kernels/BitonicFoot.lean, by `mojo_foot`): both buffers read
+and written at the cell and at the partner `i ^ j`, the branch on the two loaded words, and the
+loads after the swap's stores read defined words (`Kernel.storesLoaded`; not necessarily the words
+stored). MojoProofTest/BitonicFoot.lean meets the premises at the test's launch of 512 cells, 2 blocks of
+256, `j = 256`, `k = 512` (`safeT`, `safeF`), and at its three launches of 1024 cells
+(`safeT1024`, `safeF1024`; values 0 to 1023, not the test's data). Safety
+only, not a sort; one program each.
 
 ## The sweep of Modular's GPU tests
 
@@ -140,10 +151,7 @@ rows. 13,188 are the kept files' rows (of 256 function names, 113 library paths 
 (path, function name, line)), each an attempt at checker revision `cd9e838899b24af1` (tree 451077e;
 [proofs/safe.md](proofs/safe.md)'s "Round 16 of the sweep" lists what differs from later
 revisions): 7,634 importer refusals, 5,554 automation failures, 0 proved, 0
-counterexamples. 13,153 of them are round 15's files, each with round 15's outcome and reason (228
-now credited to `mha.mojo`'s `_bmm0_bs` or `_bmm1_bs`, whose `@__name` templates read more of their
-kernels' names than `mha` does); 35 are new (33 automation failures, 2 importer refusals), and none
-of round 15's is gone.
+counterexamples.
 
 Of the 13,188, the loop-free mode applies (`coversEntry` holds) in 96.
 
@@ -156,9 +164,7 @@ One is vector_addition of max/examples/gpu-functions (2 blocks of 5 threads, thr
 zeros, `safe_vector_addition_vector_addition6A6A_793e5fe36a195e73`; the example fills its inputs
 with 1.25 and 2.5, so the theorem is about neither those values nor every input), where the test
 reaches its enqueue call (`ctx.enqueue_function` at vector_addition.mojo:51) with these arguments if
-the example's 11 pinned calls before it return normally (DeviceContext, three
-ctx.enqueue_create_buffer, two enqueue_fill, three TileTensor, ceildiv and Int32, witness.tsv's
-`# condition` line).
+the example's 11 pinned calls before it return normally (witness.tsv's `# condition` line).
 
 The other is gpu-intro's vector_addition (IR 4343bce2, 4 blocks of 256 threads, three buffers of
 1,000 zeros, `safe_vector_addition_vector_addition6A6A_4343bce2f2bfb847`), launched in the compiled
@@ -580,8 +586,8 @@ the interpreter forwards, `selectProd`, and `SNode.select` does not carry).
 It includes the pointer constant `null` as an operand of any statement (`SVal.null`), the
 `llvm.smax`, `smin`, `umax` and `umin` intrinsics (`SNode.minmax` at a scalar integer type,
 `SNode.callAt` otherwise), the lane number (`llvm.nvvm.read.ptx.sreg.laneid`, `exec_laneid`) and the
-casts `castV` evaluates (`castOk`, exactly its cases by `castOk_iff`: not `fptoui`, `fptosi`,
-`inttoptr` or an ill-typed cast; `SNode.castAt`, `exec_cast`), with the value of a same-width scalar
+casts `castV` evaluates (`castOk`, exactly its cases by `castOk_iff`: not `fptoui`, `fptosi`
+or `inttoptr`; `SNode.castAt`, `exec_cast`), with the value of a same-width scalar
 `bitcast` (`SNode.eval_bitcast`).
 
 It includes a `getelementptr`, `load` or `store` on a global (the node `SNode.globalAt` at the

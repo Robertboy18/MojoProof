@@ -29,6 +29,14 @@ Each check is by evaluation, of the one kernel or edit it names.
   `n` at every launch it makes and the bound is `n - 1` (checked at `n = k * c * rs`). The write
   at `zext i` is at most `n - 1`.
 
+The first `udiv` written `sdiv` keeps both bounds (its operands below the sign bit); `sdiv` by
+-576, a word at or above the sign bit, is refused.
+
+The first `udiv` under a `select` on `icmp ult` (`Kernel.IdxBnd.join`) keeps both bounds when the
+other arm is the literal 0 or the `udiv` itself; with the arm 1 the read is refused.
+The `udiv` plus `ashr (xor %12, 576), 63`, exactly 0, keeps both bounds; the `ashr` by 62 and
+`xor %12, -1` are refused.
+
 Edits that the rules refuse, the read's bound `none` (the write's kept):
 * a `udiv` by the product `c * rs` itself, not kept nonzero (a divisor that may be 0);
 * conv's `mul i32 %33, 384` by `2 ^ 25` (a product of literals at or above `2 ^ 32`: it wraps);
@@ -106,6 +114,40 @@ def convBnd : Kernel.IdxBnd := ⟨.const 221183, 64, false, []⟩
 
 -- conv's product by `2 ^ 25`: the read refused, the write kept.
 #guard textIdx (convText.replace "%34 = mul i32 %33, 384" "%34 = mul i32 %33, 33554432") ==
+  some [(false, none), (true, some convBnd)]
+
+-- conv's first `udiv` as `sdiv` (both operands below the sign bit, no obligation left): the same
+-- bounds. By -576 (a divisor at or above the sign bit as a word): the read refused, the write
+-- kept.
+#guard textIdx (convText.replace "%17 = udiv i64 %12, 576" "%17 = sdiv i64 %12, 576") ==
+  some [(false, some convBnd), (true, some convBnd)]
+#guard textIdx (convText.replace "%17 = udiv i64 %12, 576" "%17 = sdiv i64 %12, -576") ==
+  some [(false, none), (true, some convBnd)]
+
+-- conv's first `udiv` under a `select` on `icmp ult i64 %12, 7` (a condition the rules do not
+-- read): with the arm 0, or the `udiv` in both arms, the same bounds; with the arm 1 (neither
+-- the literal 0 nor the other arm's term) the read refused, the write kept.
+#guard textIdx (convText.replace "%17 = udiv i64 %12, 576" ("%q = udiv i64 %12, 576\n  " ++
+  "%t = icmp ult i64 %12, 7\n  %17 = select i1 %t, i64 0, i64 %q")) ==
+  some [(false, some convBnd), (true, some convBnd)]
+#guard textIdx (convText.replace "%17 = udiv i64 %12, 576" ("%q = udiv i64 %12, 576\n  " ++
+  "%t = icmp ult i64 %12, 7\n  %17 = select i1 %t, i64 %q, i64 %q")) ==
+  some [(false, some convBnd), (true, some convBnd)]
+#guard textIdx (convText.replace "%17 = udiv i64 %12, 576" ("%q = udiv i64 %12, 576\n  " ++
+  "%t = icmp ult i64 %12, 7\n  %17 = select i1 %t, i64 1, i64 %q")) ==
+  some [(false, none), (true, some convBnd)]
+
+-- conv's first `udiv` plus `ashr (xor %12, 576), 63` (the `xor` of two words below the sign bit
+-- at most `2 ^ 63 - 1`, so the `ashr` exactly 0): the same bounds. With the `ashr` by 62, or with
+-- `xor %12, -1` (a word at or above the sign bit), the read refused, the write kept.
+#guard textIdx (convText.replace "%17 = udiv i64 %12, 576" ("%q = udiv i64 %12, 576\n  " ++
+  "%x = xor i64 %12, 576\n  %s = ashr i64 %x, 63\n  %17 = add i64 %q, %s")) ==
+  some [(false, some convBnd), (true, some convBnd)]
+#guard textIdx (convText.replace "%17 = udiv i64 %12, 576" ("%q = udiv i64 %12, 576\n  " ++
+  "%x = xor i64 %12, 576\n  %s = ashr i64 %x, 62\n  %17 = add i64 %q, %s")) ==
+  some [(false, none), (true, some convBnd)]
+#guard textIdx (convText.replace "%17 = udiv i64 %12, 576" ("%q = udiv i64 %12, 576\n  " ++
+  "%x = xor i64 %12, -1\n  %s = ashr i64 %x, 63\n  %17 = add i64 %q, %s")) ==
   some [(false, none), (true, some convBnd)]
 
 /-- The read's bound of a text (its first read's), `none` if it has none. -/
