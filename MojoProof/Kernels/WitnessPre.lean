@@ -4,19 +4,22 @@ import MojoProof.Kernels.Witness
 /-!
 # The caller's side at a memory whose blocks hold data bytes
 
-`Kernel.Foot.pre?` reads the bytes of a memory in two of its conjuncts: the start's check of the
-memory (`Mem.checkClosed`, through `Mem.namesBelow`, which reads every byte below the size of
-every block below `next`) and the data check of each read buffer (`Mem.dataBytes?`, every byte
-below the extent). Every other conjunct reads only the blocks' sizes, spaces, flags and addresses.
-At a memory whose every block holds a data byte (`.byte`) at exactly the positions below its size
-(`Mem.DataBelow`), with `next` positive and no block 0, both are tests of numbers:
-`Kernel.Foot.pre?_of_data` gives `pre?` with them so, for every footprint, function, layout,
-arguments and such memory. Every memory `Witness.mem` gives is one (`Witness.mem_data`,
-`Witness.mem_pos`, `Witness.mem_zero`): its blocks' bytes are their cells' little-endian bytes.
+`Kernel.Foot.pre?` reads the bytes of a memory in three of its conjuncts: the start's check of
+the memory (`Mem.checkClosed`, through `Mem.namesBelow`, which reads every byte below the size of
+every block below `next`), the data check of each read buffer (`Mem.dataBytes?`, every byte
+below the extent) and the maps' test (`Kernel.mapsOk`, every byte of each map's block). Every
+other conjunct reads only the blocks' sizes, spaces, flags and addresses. At a memory whose every
+block holds a data byte (`.byte`) at exactly the positions below its size (`Mem.DataBelow`), with
+`next` positive and no block 0, the first two are tests of numbers: `Kernel.Foot.pre?_of_data`
+gives `pre?` with them so, for every footprint, function, layout, arguments and such memory; the
+maps' test stays, and at a footprint with no map it is `true` (`Kernel.mapsOk_nil`). Every
+memory `Witness.mem` gives is one (`Witness.mem_data`, `Witness.mem_pos`, `Witness.mem_zero`): its
+blocks' bytes are their cells' little-endian bytes.
 
-So `decide +kernel` of `pre?` at a witness memory, after this equation, reads no byte of it. It
-still reads each block's size, which `Witness.mem` computes as the cell width times the length of
-the block's list of cells: its cost grows with the number of cells, not with the number of bytes.
+So `decide +kernel` of `pre?` at a witness memory, after this equation, reads no byte of it but
+those of the maps' blocks. It still reads each block's size, which `Witness.mem` computes as the
+cell width times the length of the block's list of cells: its cost grows with the number of
+cells, not with the number of bytes.
 `mojo_foot`'s witness (MojoProof/Kernels/FootCmd.lean) proves its caller's side this way, with
 cells of one byte when its blocks total at most `2 ^ 16` bytes and one cell per block above.
 These are statements about every memory meeting their premises and every memory of
@@ -87,12 +90,13 @@ theorem Mem.checkClosed_of_data {m : Mem} (h : m.DataBelow) (hp : 0 < m.next)
   · rw [decide_eq_true hv]; rfl
   · rw [decide_eq_false hv]; rfl
 
-/-- **The caller's side at a memory of data bytes, reading no byte**: for every footprint `F`,
-function, layout, arguments and memory `m` whose blocks hold data bytes below their sizes
-(`Mem.DataBelow`), with `next` positive and no block 0, `Kernel.Foot.pre?` is its definition with
-the memory's check (`Mem.checkClosed`) replaced by the arguments' pointers' bound
+/-- **The caller's side at a memory of data bytes, reading no byte but the maps' cells**: for
+every footprint `F`, function, layout, arguments and memory `m` whose blocks hold data bytes below
+their sizes (`Mem.DataBelow`), with `next` positive and no block 0, `Kernel.Foot.pre?` is its
+definition with the memory's check (`Mem.checkClosed`) replaced by the arguments' pointers' bound
 (`Mem.checkClosed_of_data`) and each read buffer's data check (`Mem.dataBytes?`) by its block's
-size (`Mem.dataBytes?_of_data`). -/
+size (`Mem.dataBytes?_of_data`); its last conjunct, the maps' test (`Kernel.mapsOk`), reads the
+maps' blocks' bytes, and is `true` at a footprint with no map (`Kernel.mapsOk_nil`). -/
 theorem Kernel.Foot.pre?_of_data (F : Kernel.Foot) (fn : Func) (l : Layout) (args : List Val)
     {m : Mem} (h : m.DataBelow) (hp : 0 < m.next) (h0 : m.blocks 0 = none) :
     F.pre? fn l args m =
@@ -107,10 +111,31 @@ theorem Kernel.Foot.pre?_of_data (F : Kernel.Foot) (fn : Func) (l : Layout) (arg
               m.fitsIn? l c e.space (e.extent.eval args)
           | none => false) &&
         decide (F.bufs.map fun e => Kernel.argBlock fn args e.param).Nodup &&
-        F.scalars.all (·.ok? args) && Kernel.intsAt fn args F.factors) := by
+        F.scalars.all (·.ok? args) && Kernel.intsAt fn args F.factors &&
+        Kernel.mapsOk l fn args m F.maps) := by
   simp only [Kernel.Foot.pre?, Kernel.FootBuf.ok?, Mem.checkClosed_of_data h hp h0,
     Mem.dataBytes?_of_data h]
   rfl
+
+-- `Kernel.Foot.pre?_of_data` at a3d5abb3 (its right side without the maps' test): it holds at a
+-- footprint with no map (`Kernel.mapsOk_nil`), and not at one whose map's block has a cell at or
+-- above the map's extent.
+example (F : Kernel.Foot) (hm : F.maps = []) (fn : Func) (l : Layout) (args : List Val)
+    {m : Mem} (h : m.DataBelow) (hp : 0 < m.next) (h0 : m.blocks 0 = none) :
+    F.pre? fn l args m =
+      (decide (Val.bounds args ≤ m.next) && args.length == fn.params.length &&
+        (fn.checkArgs l m args).toBool && Kernel.byvalOk l fn args && Kernel.attrsOk l fn args m &&
+        fn.byvalPlaced l args &&
+        F.bufs.all (fun e => match Kernel.argBlock fn args e.param with
+          | some c => m.buffer? c (e.extent.eval args) e.align e.writes &&
+              m.fits? l c (e.extent.eval args) &&
+              (!e.reads || (m.blocks c).any fun b => decide (e.extent.eval args ≤ b.size)) &&
+              decide (e.extent.eval args < 2 ^ ((l.ptr e.space).1 - 1)) &&
+              m.fitsIn? l c e.space (e.extent.eval args)
+          | none => false) &&
+        decide (F.bufs.map fun e => Kernel.argBlock fn args e.param).Nodup &&
+        F.scalars.all (·.ok? args) && Kernel.intsAt fn args F.factors) := by
+  rw [Kernel.Foot.pre?_of_data F fn l args h hp h0, hm, Kernel.mapsOk_nil, Bool.and_true]
 
 namespace Witness
 

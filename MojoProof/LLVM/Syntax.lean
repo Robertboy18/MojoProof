@@ -730,6 +730,18 @@ or struct. The semantics' "index into a scalar type" (`Eval.gepSteps`) is theref
 from an imported function. -/
 def gepStructOk (src : Ty) (idx : List TValue) : Bool := (gepStop src idx).isNone
 
+/-- Why the indices `idx` of a `getelementptr` with source type `src` are not ones LangRef admits,
+where `gepStop` stops their walk, or `none`: at a struct, an index that is no `i32` constant below
+its field count (or vector of one such constant); elsewhere, an index into a type that is no
+array, vector or struct. The parser (`Parser.gepIdx`, the instruction and the constant expression)
+and the constant check (`Value.constWhy`: metadata nodes, global initializers and operands, at
+import and at the start) refuse such indices with these reasons. -/
+def gepIdxWhy (src : Ty) (idx : List TValue) : Option String :=
+  (gepStop src idx).map fun
+    | .struct _ => "unsupported getelementptr struct index other than an i32 constant below the \
+      struct's field count (or a vector of one such constant)"
+    | _ => "getelementptr index into a type that is no array, vector or struct"
+
 mutual
   /-- Every constant-expression `getelementptr` inside operand `v` passes `gepStructOk`. -/
   def Value.gepsOk : Value → Bool
@@ -1283,7 +1295,11 @@ def FloatLit.lowered : FloatLit → FloatLit
   | lit => lit
 
 /-- Whether float literal `lit` has the form of a value of float type `t` as LangRef's "Simple
-Constants" writes one: a decimal literal at any type; `0xH` digits at `half` and `0xR` digits at
+Constants" writes one: a decimal literal with at least one digit before the point at any type
+("The decimal point is required, as is one or more leading digits before the decimal point", so
+the structured `FloatLit.dec false "" "5" 0`, which the printer would write as `.5e+00`, is
+refused; a sign is optional, and the lexer reads `+1.0` as `1.0`); `0xH` digits at `half` and
+`0xR` digits at
 `bfloat`, of 16 bits ("half uses 0xH followed by 4 hexadecimal digits", "bfloat uses 0xR followed
 by 4 hexadecimal digits"); plain `0x` digits, of 64 bits, at `float` and `double` ("float and
 double use 0x followed by 16 hexadecimal digits representing the equivalent double value bitcast
@@ -1301,7 +1317,7 @@ evaluator's reading, `Sem.floatLit`, which the importer and the start read with 
 definition (`Sem.litOk`, by `Value.typeBad`). The lexer counts the digits of each prefix; the
 parser refuses a literal of another form by this (`Parser.litFits`). -/
 def FloatLit.fits (t : FloatTy) : FloatLit → Bool
-  | .dec .. => true
+  | .dec _ i _ _ => !i.toList.isEmpty
   | .hex "H" b => t matches .half && b < 65536
   | .hex "R" b => t matches .bfloat && b < 65536
   | .hex "" b => (t matches .float | .double) && b < 18446744073709551616

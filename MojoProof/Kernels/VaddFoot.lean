@@ -1,11 +1,11 @@
 import MojoProof.Kernels.Vadd
-import MojoProof.Kernels.FootGuard
+import MojoProof.Kernels.FootCmd
 
 /-!
 # vector_addition safe at every launch of its footprint's launch test
 
 `Kernel.safe_of_foot_ro` (MojoProof/Kernels/FootGuard.lean, for every footprint with no `alloca`
-and no path whose last block exits by a `phi`) at
+and no path whose last block exits by a `phi`), through `mojo_foot`, at
 vector_addition (`Kernels.vadd`, MojoProof/Kernels/Vadd.lean). Blocks are named here by the
 importer's labels 4, 21, 22 and 31, which are the text's `%4`, `%21`, `%30` and `%31` (Vadd.lean's
 names), so the two paths are `[4, 21, 31]` and `[4, 22, 31]`:
@@ -21,8 +21,9 @@ names), so the two paths are `[4, 21, 31]` and `[4, 22, 31]`:
   and every arguments and memory of `vaddF.Pre`: `Kernel.Foot.step_of_foot`
   (MojoProof/Kernels/FootStep.lean) at the guards `Kernel.Foot.guard_of_foot` gives.
 * `vadd_safe_tree`: `Kernel.Safe` for the observation of the blocks at every launch of
-  `vaddF.launch`, every arguments and memory of `vaddF.Pre` and every admission:
-  `Kernel.safe_of_foot_ro`, its three premises on the paths by evaluation.
+  `vaddF.launch`, every arguments and memory of `vaddF.Pre` and every admission, by `mojo_foot`
+  (MojoProof/Kernels/FootCmd.lean), which reuses `vaddF`, `vaddF_of` and `Kernels.vadd.covers`;
+  its statement before the command is an `example` after it.
 
 One program, every launch; the safety proof needs no kernel-specific block lemma (the module
 still exports `vadd_path2_phi` and `vadd_path1`, which the tests read, but `vadd_safe_tree` uses
@@ -40,7 +41,7 @@ open MojoProof.LLVM MojoProof.Sem MojoProof.Sym
 `Kernels.vadd.paths` (`vaddF_of`; the empty footprint if it gave none). -/
 def vaddF : Kernel.Foot :=
   (Kernel.footOf Kernels.vadd.prog Kernels.vadd.fn_0 Kernels.vadd.paths).getD
-    ⟨[], [], fun _ => false⟩
+    { bufs := [], scalars := [], launch := fun _ => false, maps := [] }
 
 /-- **`Kernel.footOf` accepts vector_addition's paths**, and `vaddF` is what it gives. -/
 theorem vaddF_of : Kernel.footOf Kernels.vadd.prog Kernels.vadd.fn_0 Kernels.vadd.paths =
@@ -165,22 +166,26 @@ theorem vadd_foot_step {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Na
 launch `L` of `vaddF.launch`, arguments and memory of `vaddF.Pre` and admission `adm`, for the
 observation of the blocks: at every admitted address choice and oracle the launch starts, and its
 grid does not fault, race, break an `!invariant.load` promise or deadlock, terminates, and observes
-one value of the blocks for every schedule. `Kernel.safe_of_foot_ro`
-(MojoProof/Kernels/FootGuard.lean, for every footprint with no `alloca` and no path whose last
-block exits by a `phi`) at `vaddF_of`, the entry check (`Kernels.vadd.covers`), the tree check, no
-`alloca`s and no last block exiting by a `phi` (by evaluation),
-`vaddF.Pre`, the kernel's check and its module's globals (none), `hfn` and `hsh`, each block of
-the shared memory individually placeable (by `rfl` at every launch: with no globals the one
-block, the dynamic one, has size 0, `dynSize`). Its premises are the footprint's only, not
+one value of the blocks for every schedule. `mojo_foot` (MojoProof/Kernels/FootCmd.lean):
+`Kernel.safe_of_foot_ok` (MojoProof/Kernels/FootDec.lean, `Kernel.safe_of_foot_ro` with its
+premises on the program decided by `Kernel.progOk`) at `vaddF_of` (the command's footprint
+equation `vadd_safe_tree.foot_eq` is its alias, and `vadd_safe_tree.foot` of `vaddF`), the entry
+check (`Kernels.vadd.covers`), and `Kernel.progOk` by evaluation: the tree check, no `alloca`s, no
+last block exiting by a `phi`, the kernel's check and its module's globals (none); `hfn` by `rfl`,
+and no premise `hsh`: each block of the shared memory is placeable at every launch (`sharedFits`
+by `rfl`: with no globals the one block, the dynamic one, has size 0, `dynSize`). Its witness
+`vadd_safe_tree.wit`: the launch test and `vaddF.Pre` at one thread, so the family is not
+vacuous. Its premises are the footprint's only, not
 `Map2.Pre`'s (the test `MojoProofTest.SafeVadd.vadd_safe`); it says nothing of the output's
 bytes. One program (this IR), every launch of `vaddF.launch`, every memory the other threads may
 leave (`Kernel.Foot.Keeps`), with no premise proved for this kernel by hand. -/
-theorem vadd_safe_tree {L : Launch} {args : List Val} {m : Mem}
+mojo_foot vadd_safe_tree := Kernels.vadd.prog Kernels.vadd.fn_0
+
+/-- `vadd_safe_tree`'s statement before `mojo_foot`, by `vadd_safe_tree`. -/
+example {L : Launch} {args : List Val} {m : Mem}
     {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop} (hL : vaddF.launch L = true)
     (hP : vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout args m) :
     Kernel.Safe Kernels.vadd.prog Kernels.vadd.fn_0 L args m adm (fun m => some m.blocks) :=
-  Kernel.safe_of_foot_ro vaddF_of Kernels.vadd.covers (by decide +kernel) (by decide +kernel)
-    (by decide +kernel) hL hP rfl fun g hg => by
-      rw [show Kernels.vadd.prog.module.globals.toList = [] from rfl] at hg; cases hg
+  vadd_safe_tree hL hP
 
 end MojoProof.Kernels

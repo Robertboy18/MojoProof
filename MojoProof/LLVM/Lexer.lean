@@ -5,9 +5,12 @@ import MojoProof.LLVM.Syntax
 
 Splits textual LLVM IR (as bytes) into tokens, following the lexical rules of LLVM's `LLLexer`:
 local `%name`, global `@name`, metadata `!name`, `!n`, `!"s"`, attribute-group references `#n`,
-integers, decimal and hexadecimal (`0x`, `0xH`, `0xR`, `0xK`, `0xL`, `0xM`) float literals, the
+integers (decimal, and the hexadecimal `u0x…` and `s0x…`, `lexHexInt`), decimal floats (with an
+optional sign, `+1.0` and `-1.0`) and hexadecimal (`0x`, `0xH`, `0xR`, `0xK`, `0xL`, `0xM`) float
+literals, the
 special and bit-pattern float literals `+inf`, `-inf`, `+qnan`, `-qnan` and `f0x…` (`lexSpecial`,
-`lexBits`), strings with `\XX` escapes, keywords and punctuation. Comments are dropped: LangRef
+`lexBits`), strings with `\XX` and `\\` escapes (any other `\` kept as itself, as LLVM's lexer
+keeps it), keywords and punctuation. Comments are dropped: LangRef
 ("Identifiers", its lexical example): "Comments are delimited with a ';' and go until the end of
 line. Alternatively, comments can start with /* and terminate with */." So `;` to the end of the
 line, and `/*` to the next `*/` (anywhere between tokens, such as `/* (inf) */` among a call's
@@ -103,8 +106,10 @@ private def scanBack (s : ByteArray) (p : UInt8 → Bool) : Nat → Nat
 private partial def scan (s : ByteArray) (p : UInt8 → Bool) (i : Nat) : Nat :=
   if h : i < s.size then (if p s[i] then scan s p (i + 1) else i) else i
 
-/-- Decode the body of a string literal starting after the opening quote: `\\` and `\XX` escapes.
-Returns the string and the index after the closing quote. -/
+/-- Decode the body of a string literal starting after the opening quote, as LLVM's lexer does
+(`UnEscapeLexed`, in its order): `\\` is `\`, then `\XX`, two hex digits, is the byte `XX`, and any
+other `\` is kept as the byte `\` (so `"s\zz"` is the string `s\zz`). Returns the string and the
+index after the closing quote. -/
 private partial def lexString (s : ByteArray) (i : Nat) (acc : ByteArray) :
     Except String (String × Nat) :=
   if h : i < s.size then
@@ -117,7 +122,7 @@ private partial def lexString (s : ByteArray) (i : Nat) (acc : ByteArray) :
       if i + 1 < s.size && s[i+1]! == 92 then lexString s (i + 2) (acc.push 92)
       else if i + 2 < s.size && isHex s[i+1]! && isHex s[i+2]! then
         lexString s (i + 3) (acc.push (hexVal s[i+1]! * 16 + hexVal s[i+2]!).toUInt8)
-      else .error "bad escape in string literal"
+      else lexString s (i + 1) (acc.push 92)
     else lexString s (i + 1) (acc.push b)
   else .error "unterminated string literal"
 
@@ -192,6 +197,15 @@ for `double`. The lexer calls it on a word of at least one digit; `f0x` alone is
 private def lexBits (s : ByteArray) (i j : Nat) : Tok × Nat :=
   (.float (.bits (j - (i + 3)) (hexOf s (i + 3) j)), j)
 
+/-- The integer token of the hexadecimal integer `u0x<digits>` (`signed` false) or `s0x<digits>`
+(`signed` true) whose digits give `n`, as LLVM's lexer reads it (LangRef, "Simple Constants":
+"`u0x…` and `s0x…`: Unsigned and signed hexadecimal integers"): the number at the width of its
+active bits (the bits up to its highest set bit), unsigned for `u0x`, and for `s0x` signed, so
+`s0x1`, `s0xF` and `s0x7F` are `-1`, `s0x80` is `-128` and `s0x0` is `0`; the parser then reads the
+integer at the operand's type as it reads a decimal one. -/
+private def lexHexInt (signed : Bool) (n : Nat) : Tok :=
+  .int (if signed && n != 0 then (n : Int) - 2 ^ (Nat.log2 n + 1) else n)
+
 /-- The end of the comment `/* … */` whose `/*` is at `i`, just after its `*/`, and the number of
 line breaks in it; `none` when no `*/` follows. -/
 private partial def commentEnd (s : ByteArray) (i : Nat) (lines : Nat := 0) : Option (Nat × Nat) :=
@@ -200,11 +214,15 @@ private partial def commentEnd (s : ByteArray) (i : Nat) (lines : Nat := 0) : Op
     else commentEnd s (i + 1) (if s[i]! == 10 then lines + 1 else lines)
   else none
 
-/-- Lex a number starting at `i` (an optional `-` then digits, or `0x` hex). -/
+/-- Lex a number starting at `i` (an optional `-` then digits, a `+` then the digits of a decimal
+float, or `0x` hex). LangRef, "Simple Constants": a decimal float's sign is optional; LLVM's lexer
+reads `+` only before a decimal float (`[-+]?[0-9]+[.][0-9]*([eE][-+]?[0-9]+)?`), so `+1` is
+refused. -/
 private def lexNumber (s : ByteArray) (i : Nat) : Except String (Tok × Nat) := do
   let neg := s[i]! == 45
-  let d := if neg then i + 1 else i
-  if !neg && s[d]! == 48 && d + 1 < s.size && s[d+1]! == 120 then
+  let plus := s[i]! == 43
+  let d := if neg || plus then i + 1 else i
+  if !neg && !plus && s[d]! == 48 && d + 1 < s.size && s[d+1]! == 120 then
     -- hexadecimal float: 0x, 0xH, 0xR, 0xK, 0xL, 0xM
     let p := d + 2
     let (pfx, q) :=
@@ -236,8 +254,27 @@ private def lexNumber (s : ByteArray) (i : Nat) : Except String (Tok × Nat) := 
       let ex : Int := natOf s g' h
       return (.float (.dec neg int frac (if eneg then -ex else ex)), h)
     return (.float (.dec neg int frac 0), f)
+  if plus then throw "a '+' before an integer, where LLVM's lexer reads '+' only before a decimal \
+    float"
   let n : Int := natOf s d e
   return (.int (if neg then -n else n), e)
+
+/-- The name of the metadata name whose bytes, after its `!`, are `s[i:j]`, read from `acc` on:
+`\xx`, two hex digits, is the byte `xx` (LangRef, "Named Metadata": "\"\xx\" type escapes are still
+valid, which allows any character to be part of a name"), `\\` is `\`, and any other `\` is kept as
+the byte `\`, as LLVM's lexer keeps it (`UnEscapeLexed`); so `!ro\6ft` is the name `root` and
+`!a\zz` the name `a\zz`. -/
+private partial def mdNameOf (s : ByteArray) (i j : Nat) (acc : ByteArray) : Except String String :=
+  if i < j then
+    if s[i]! == 92 then
+      if i + 1 < j && s[i+1]! == 92 then mdNameOf s (i + 2) j (acc.push 92)
+      else if i + 2 < j && isHex s[i+1]! && isHex s[i+2]! then
+        mdNameOf s (i + 3) j (acc.push (hexVal s[i+1]! * 16 + hexVal s[i+2]!).toUInt8)
+      else mdNameOf s (i + 1) j (acc.push 92)
+    else mdNameOf s (i + 1) j (acc.push s[i]!)
+  else match String.fromUTF8? acc with
+    | some t => .ok t
+    | none => .error "a metadata name that is not valid UTF-8"
 
 /-- The lexer loop. -/
 private partial def go (s : ByteArray) (i line : Nat) (acc : Array Token) :
@@ -265,9 +302,10 @@ private partial def go (s : ByteArray) (i line : Nat) (acc : Array Token) :
       else if i + 1 < s.size && isDigit s[i+1]! then
         let j := scan s isDigit (i + 1)
         push (.mdId (natOf s (i + 1) j)) j
-      else if i + 1 < s.size && isNameChar s[i+1]! then
-        match slice s (i + 1) (scan s isNameChar (i + 1)) with
-        | .ok n => push (.mdName n) (scan s isNameChar (i + 1))
+      else if i + 1 < s.size && (isNameChar s[i+1]! || s[i+1]! == 92) then
+        let j := scan s (fun c => isNameChar c || c == 92) (i + 1)
+        match mdNameOf s (i + 1) j .empty with
+        | .ok n => push (.mdName n) j
         | .error m => err m
       else push (.punct '!') (i + 1)
     else if b == 35 then
@@ -282,7 +320,7 @@ private partial def go (s : ByteArray) (i line : Nat) (acc : Array Token) :
       match slice s i j with
       | .ok k => push (.kw k) j
       | .error m => err m
-    else if isDigit b || (b == 45 && i + 1 < s.size && isDigit s[i+1]!) then
+    else if isDigit b || ((b == 45 || b == 43) && i + 1 < s.size && isDigit s[i+1]!) then
       match lexNumber s i with
       | .ok (t, j) => push t j
       | .error m => err m
@@ -296,6 +334,9 @@ private partial def go (s : ByteArray) (i line : Nat) (acc : Array Token) :
           (List.range (j - (i + 3))).all (fun k => isHex s[i + 3 + k]!) then
         let (t, j) := lexBits s i j
         push t j
+      else if (b == 117 || b == 115) && i + 3 < j && s[i+1]! == 48 && s[i+2]! == 120 &&
+          (List.range (j - (i + 3))).all (fun k => isHex s[i + 3 + k]!) then
+        push (lexHexInt (b == 115) (hexOf s (i + 3) j)) j
       else
       match slice s i j with
       | .ok k => push (.kw k) j

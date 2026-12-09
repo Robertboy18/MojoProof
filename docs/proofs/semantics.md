@@ -93,23 +93,40 @@ at an integer type, a `shufflevector`'s second vector at the first's type and it
 of `i32`, and a `ret` at the function's result type, each refusal naming the function, block,
 statement or terminator, operand and both types; each global's initializer is a constant with no
 local or refused constant expression, typed at the global's written type (`Module.check`); `true`
-and `false` are only `i1`s (`Parser.valueAt`); a metadata node number is defined once and no node
-holds a refused constant (`Module.mdBad`); `!invariant.load` and `!noundef` name an empty node
-(`Func.loadMdBad`, the start too; `Func.loadMd_empty`); a vector has fewer than 2^32 lanes and an
-array fewer than 2^64 elements (`Ty.langBad`); a float literal is read at its type (`Sem.litOk`, the
-start too; LangRef, "Simple Constants"): a decimal one rounds to nearest, ties to even, and is
-refused only if it overflows to infinity or a nonzero value rounds to zero; a legacy `0x` one (a
-`double`'s bits) is allowed only at `float` and `double` and must convert exactly; the named
-specials (`+inf`, `-qnan`) are kept as written (`FloatLit.special`) at every float type.
+and `false` are only `i1`s (`Parser.valueAt`, a `switch` case too, where `zeroinitializer` is 0); a
+metadata node number and a named metadata are each defined once, each numbered definition is a node,
+every reference, from a named metadata, inside a node at any depth or from an attachment, names a
+defined node (a later one or a cycle included), no statement has two attachments of one kind, each
+`!llvm.module.flags` operand is a module flag, not of behavior 3 (Require), of an identifier and
+value `MD.flagRuleWhy` admits (`MD.flagsWhy`), each `!nvvm.annotations` entry is one `MD.annot`
+reads, on a `ptx_kernel` definition of the module (the key `kernel` makes no function a kernel),
+no kernel has both limits or a key twice (`MD.limitsWhy`), no other named metadata has the
+prefix `llvm.` (`MD.namedWhy`), and no node holds a refused constant,
+a `getelementptr` struct index that is no `i32` constant below the struct's field count
+included (`Module.mdBad`, `gepIdxWhy`); a global's initializer is no refused constant and of the
+global's type (`Module.initBad`, in `Module.check` and at the start); only `!invariant.load` and
+`!noundef` are read, on a load (`MD.readKinds`, `Inst.loadMdWhy`: another kind, `!invariant.load` on
+a call and `!noundef` on a `phi` are unsupported) and name an empty node (`Func.loadMdBad`, the
+start too; `Func.loadMd_empty`); a vector has fewer than 2^32 lanes and an array fewer than 2^64
+elements (`Ty.langBad`); a float literal is read at its type (`Sem.litOk`, the start too; LangRef,
+"Simple Constants"): a decimal one, with an optional sign and at least one digit before the point
+(`FloatLit.fits`), rounds to nearest, ties to even, and is refused only if it overflows to infinity
+or a nonzero value rounds to zero; a legacy `0x` one (a `double`'s bits) is allowed only at `float`
+and `double` and must convert exactly; the named specials (`+inf`, `-qnan`) are kept as written
+(`FloatLit.special`) at every float type. An integer may be written `u0x…` or `s0x…`, read at its
+digits' active bits, signed for `s0x` (`i8 s0x7F` is `-1`), then at the operand's type as a decimal
+one.
 
 The importer refuses a function with blocks named in the namespace `llvm.`, which LangRef reserves
 for intrinsics, and every global variable in it, defined or external, which LangRef reserves for
 LLVM's own variables, a declaration of a linkage other than `external` or `extern_weak`, repeated
 or misordered linkage, visibility and function keywords, `internal` or `private` with a visibility but
 `default` (the start too: `Module.reservedBad`, `Module.declLinkBad`, `Parser.linkKwsBad`), and a
-data layout LangRef's "Data Layout" refuses, a pointer size from 2^24 bits included (`Layout.whyBad`,
-the start too), or with an empty specification (`Layout.parse`); an integer width with no entry, `i1`
-included, takes the next larger entry's alignment; a call that passes anything but a constant
+data layout LangRef's "Data Layout" refuses, a pointer size from 2^24 bits included
+(`Layout.whyBad`, the start too), or with an empty specification (`Layout.parse`), in every
+`target datalayout` line, each checked at its line, the last one the module's (`Parser.top`, as
+LLVM 15's `llvm-as`); an integer width with no entry, `i1` included, takes the next larger entry's alignment, else the largest entry's (`i128` takes `i64`'s at
+LangRef's defaults; `Layout.intAlign`); a call that passes anything but a constant
 at an intrinsic's immediate position (the flag of `ctlz` and `cttz`, the index of `vector.extract`,
 the operand of `cp.async.wait.group`: `Intrinsic.immMembers` at the declaration's types; and each
 parameter its declaration marks `immarg`), in every block, a call with an argument written `immarg`
@@ -138,22 +155,26 @@ running both ways on every pointer, null and `poison` included (`bitcast`, `Val.
 intrinsic used as a value (`Module.spaces`).
 
 Unnamed results, parameters and blocks import through `mojo_import`: the printer prints every name,
-and the token check puts in the names the text leaves out (the one normalization, `parseTokens`).
+and the token check puts in the names the text leaves out and the spellings the printer changes
+where the parser reports them (`parseTokens`, `St.spell`), the only two normalizations.
 Numbered names are read by value (`%00` is `%0`; 2^32 or more is refused, as LLVM refuses it); a
 name or label of a minus sign and digits (`%-0`, `-0:`) is the name of those characters, as LLVM's
 lexer reads it (`%-0` and `%"-0"` are one value), never the number of its digits; a colon not
 written right after a name is refused, the message quoting the text written (`-0 :` and `12 :` are
-no labels), and the printer quotes a name exactly when LLVM's lexer needs the quotes.
+no labels), and the printer quotes a name exactly when LLVM's lexer needs the quotes. In a quoted
+string and a metadata name, `\\` is `\`, `\` and two hexadecimal digits is that byte, and any other
+`\` is the byte `\` (LLVM's `UnEscapeLexed`; `lexString`, `mdNameOf`); a metadata name that is not
+UTF-8 (`!\FF`) is refused.
 
 A valueless string parameter attribute (`"nvvm.grid_constant"`) parses and prints back; the
-semantics refuses it in a run. `getelementptr` sign-extends or truncates each array or vector
-index to the index width, and converts a struct field's byte offset, its index selecting the
-field; `nuw` then reads it unsigned there, and a truncation losing its unsigned value or a product
-or running sum past the unsigned range is poison (`gepPtr`). `volatile` accesses, string attributes
-other than those of `strAttrs`, and a launch with another number of arguments than the kernel's
-parameters or a block beyond its `nvvm.maxntid` (the product of its sides) or `nvvm.reqntid` (each
-side), given as string attributes or as `i32` `!nvvm.annotations` entries, are unsupported, and so
-is any other annotation key than `kernel` (`Func.checkLaunch`).
+semantics refuses it in a run. `getelementptr` sign-extends or truncates each array or vector index
+to the index width, and converts a struct field's byte offset, its index selecting the field; `nuw`
+then reads it unsigned there, and a truncation losing its unsigned value or a product or running sum
+past the unsigned range is poison (`gepPtr`). `volatile` accesses, string attributes other than
+those of `strAttrs`, and a launch with another number of arguments than the kernel's parameters or a
+block beyond its `nvvm.maxntid` (the product of its sides) or `nvvm.reqntid` (each side), given as
+string attributes or as `i32` `!nvvm.annotations` entries (`MD.annot`), are unsupported
+(`Func.checkLaunch`).
 `griddepcontrol.wait` and `griddepcontrol.launch_dependents` do nothing: a launch is one grid with
 no prerequisite or dependent grid in flight.
 

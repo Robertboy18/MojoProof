@@ -6,9 +6,10 @@ coding agent, can work on today. Each one's compiled LLVM IR is in the corpus un
 specification and no proof line it proves that the kernel is safe (no undefined behaviour, no data
 race, one result whatever the schedule) wherever its admission holds, and for seven of them it
 decides the admission at one small launch given here. What is left for each is a proof that the
-kernel computes its specification, and, separately, its check at the launch its own Modular test
-makes (the tests of 4 and 7 never launch them). The blocks below are checked on every build of the tests (`MojoProofTest/HelpWanted.lean`
-holds them all; the bitonic step's are in `MojoProofTest/SweepSafe.lean`).
+kernel computes its specification, and, for 5, its check at a launch its own Modular test makes
+(2, 3, 6, 8 and 9 have it; the tests of 1, 4 and 7 never launch them). The blocks below are
+checked on every build of the tests (`MojoProofTest/HelpWanted.lean` holds them all; the bitonic
+step's are in `MojoProofTest/SweepSafe.lean`).
 
 None of these kernels is on the coverage page or among the sweep's proved rows (docs/proved.md).
 
@@ -43,20 +44,17 @@ None of these kernels is on the coverage page or among the sweep's proved rows (
   `Kernel.sound_mapNWith` (MojoProof/Sym/Kernel.lean) gives the kernel theorem from a per-thread
   premise that you prove, for kernels whose parameters are `byval` buffer structs of one type (none
   is fine), passed with one layout value `z` beside their pointers, followed by any parameters that
-  are not `byval`, integers or plain pointers, each with an argument that its attributes take to
-  one fixed value on every memory (its `withAttrs` premise: a pointer's `align` or `nonnull` reads
-  the pointer's address in the memory, so it can keep the pointer in one memory and make it poison
-  in another); the entries say which kernels fit it.
+  are not `byval`, each with an argument that its attributes take to one fixed value on every
+  memory (its `withAttrs` premise); the entries say which kernels fit it.
   For a kernel outside that shape no library theorem has its parameters yet, so the kernel theorem
   would have to be proved first.
 - **Without a specification (the sweep):** a kernel counts only once the sweep's witness step
   reads the launch its Modular test makes and the check passes there (docs/proofs/safe.md,
   section "The sweep", step 5). A block at the test's own sizes that you read off the test by hand
   is still a launch chosen by hand: it shows that the check passes there, but it does not count.
-  Each entry says where the witness step stops on the kernel's test today. These are the source
-  reader's limits (scripts/sweep_*.py), not the kernel's. They are from its last run, at checker
-  revision `2a84196d56804f74` and reader revision `305e3946923b601f`, and the reader's next rules
-  may move them.
+  Each entry says where the witness step stops on its test today: the source reader's
+  limits (scripts/sweep_*.py) at its last run (checker revision `2a84196d56804f74`, reader
+  revision `305e3946923b601f`), not the kernel's.
 
 ## How to run one
 
@@ -88,8 +86,8 @@ three standard axioms, and exits 0. A failing admission prints
 `mojo_safe: the admission does not hold at …` with the first obligation left, and exits 1. Each
 block took 10 to 21 s and at most 4.3 GiB of memory on our machine. To check every block on this
 page at once, with its expected output pinned by `#guard_msgs`, run
-`lake build MojoProofTest.HelpWanted MojoProofTest.SweepSafe` (cumsum's and qrscf's `mojo_safe` run
-there on the library's imports of the same files, `Kernels.cumsumClear` and `Kernels.qrscfNk`).
+`lake build MojoProofTest.HelpWanted MojoProofTest.SweepSafe` (some run there on the library's imports of
+the same files).
 
 In the blocks, `Witness.ptr b` is a pointer to offset 0 of block `b`, `Witness.int w v` an
 integer of `w` bits, and `Witness.mem ir.prog.layout [(width, cells), …]` the memory whose
@@ -102,11 +100,11 @@ integer of `w` bits, and `Witness.mem ir.prog.layout [(width, cells), …]` the 
 | 1 | `set_buffer_lengths_to_zero` (nn/attention/gpu/mla.mojo:6017) | stores 0 in one cell | `safe`, `safe_at`, `Kernels.setBuf_safe` | `zeros` |
 | 2 | `_cumsum_row_chain_clear_kernel` (nn/cumsum.mojo:608) | zeroes cell `i` for each launched x-index `i < count` | `safe`, `safe_at`, the family `Kernels.cumsumClear_safe` | `zeros` |
 | 3 | `_transpose_qrscf_to_nk` (nn/conv/gpu/im2col_matmul_3d.mojo:178) | a 3-D conv filter's transpose | `safe`, the family `Kernels.qrscfNk_safe` | `permute`, `reshape` |
-| 4 | `_fcrs_to_krsc` (nn/conv/gpu/nvidia/cudnn_filter.mojo:41) | a conv filter's transpose | `safe`, `safe_at` | `permute` |
+| 4 | `_fcrs_to_krsc` (nn/conv/gpu/nvidia/cudnn_filter.mojo:41) | a conv filter's transpose | `safe`, `safe_at`, the family `Kernels.fcrs_safe` | `permute` |
 | 5 | `_remap` (nn/indexer_candidates.mojo:227) | remaps column indices to local tokens | `safe`, `safe_at` | `gather`, `select` |
 | 6 | `_repeat_interleave_emit_kernel` (nn/repeat_interleave.mojo:231) | copies by an offset map | `safe`, `safe_at` | `gather` |
 | 7 | `_transpose_filter_to_nk` (nn/conv/gpu/im2col_matmul_2d.mojo:351) | a filter's transpose, zero-padded | `safe`, `safe_at` | `permute`, `pad` |
-| 8 | `_cumsum_serial_kernel` (nn/cumsum.mojo:867) | one line's running sum, in a loop | `safe` (walk mode) | `cumsum` |
+| 8 | `_cumsum_serial_kernel` (nn/cumsum.mojo:867) | one line's running sum, in a loop | `safe` (walk mode), `safe_at` | `cumsum` |
 | 9 | `bitonic_global_step` (nn/argsort.mojo:341) | one compare-exchange step of a bitonic sort | `safe`, `safe_at`, `Kernels.bitonicT_safe` | none for one step |
 
 The TorchLean operations are at TorchLean v1.5, the version docs/DEPENDENCIES.md lists:
@@ -122,11 +120,10 @@ Movement.lean:654, `gather` Movement.lean:999, `reshape` TorchLean/Tensor/Conver
 - **Compiled file:** `tests/sweep/483e1348/test_mla_prefill_plan_chunk_overflow_nn_attention_gpu_mla_set_buf6A6A6A6A6A6A6A6A_ebe44f31e66accaa.nvptx.ll`.
 - **Specification:** `zeros` at shape `[1]`.
 - **Proof path:** `Kernels.setBuf_safe` (docs/proved.md), at one thread.
-- **At its test's launch:** the witness step stops at an implicit call, `batch_size.__mul__`
-  (max/kernels/test/gpu/nn/test_mla_prefill_plan_chunk_overflow.mojo:72), whose operand,
-  `lut_max_pages_per_batch`'s result, has a type the reader does not read. The launch is in mla.mojo's
-  `if batch_size == 0:` branch (mla.mojo:6097, one thread at 6099-6104); the test's `batch_size`
-  is 2 (test:56), so it takes mla.mojo:6095's branch instead.
+- **Its test never launches it:** the launch is in mla.mojo's `if batch_size == 0:` branch
+  (mla.mojo:6097, one thread at 6099-6104), and the test's `batch_size` is 2
+  (max/kernels/test/gpu/nn/test_mla_prefill_plan_chunk_overflow.mojo:56), so it takes
+  mla.mojo:6095's branch.
 
 ```lean
 set_option mojo_import.root "tests/sweep" in
@@ -216,11 +213,12 @@ mojo_safe k := ir.prog ir.fn_0
   fits it, but only at launches where the two structs carry one layout value (its `z`). The test's
   two tensors have different shapes, so the test's launch needs that theorem with a layout value
   per struct.
-- **At its test's launch:** its test never launches it. The dispatcher
+- **At its test's launch:** none of the five tests that compile it launches it. The dispatcher
   (cudnn_filter.mojo:140-204) takes the row kernel `_fcrs_to_krsc_row` whenever one filter row,
   `channels * taps` cells, fits in 48 KiB of shared memory, and every problem of
   max/kernels/test/gpu/nn/test_conv2d_sm100_column.mojo (:465-489) has rows of at most 6,912
-  bytes (192 channels, 3 × 3 taps, `float32`). The row kernel is not in the corpus.
+  bytes (192 channels, 3 × 3 taps, `float32`), of the four others at most 2,352
+  (test_conv2d_sm100_patch.mojo:270). The row kernel is not in the corpus.
 
 ```lean
 set_option mojo_import.root "tests/sweep" in
@@ -253,7 +251,8 @@ mojo_safe k := ir.prog ir.fn_0
   takes all ten as its suffix, with no buffer struct before them; its per-thread premise is yours
   to prove.
 - **At its test's launch:** the witness step stops because the launch is under a `for`
-  (max/kernels/test/gpu/nn/test_indexer_candidates.mojo:170).
+  (max/kernels/test/gpu/nn/test_indexer_candidates.mojo:170); `Kernel.footOf` refuses its
+  row-strided store.
 
 ```lean
 set_option mojo_import.root "tests/sweep" in
@@ -275,16 +274,17 @@ mojo_safe k := ir.prog ir.fn_0
 
 - **Source:** max/kernels/src/nn/repeat_interleave.mojo:231, at `float32` and
   `BLOCK_SIZE = 256`. Thread `t < outer * out_axis * inner` copies to output cell `t` the input
-  cell at the offset map's entry for its axis position.
+  cell of its outer and inner positions whose axis position is the offset map's entry for its own.
 - **Compiled file:** `tests/sweep/483e1348/test_repeat_interleave_gpu_repeat_interleave_emit_float32_256_038f86d8.nvptx.ll`.
 - **Specification:** `gather` along the repeated axis, with the offset map as its indices.
-- **Proof path:** buffer structs of two types (the offset map's struct differs), then four
-  `i64`s: no library theorem has this parameter shape yet. The footprint reads its guard (the
-  product `outer * out_axis * inner`) and its floor division's quotient; its read index still needs
-  the `sdiv` remainder, a known-false sign test and a bound on the offset map's entries.
-- **At its test's launch:** the witness step finds no chain of calls from the test's `main`
-  (max/kernels/test/gpu/nn/test_repeat_interleave_gpu.mojo:117-158) to the launch, one block of
-  256 threads (repeat_interleave.mojo:420-436).
+- **Proof path:** buffer structs of two types (the offset map's struct differs), then four `i64`s:
+  no library theorem has this parameter shape yet. The footprint reads its guard (the product
+  `outer * out_axis * inner`), its floor division's quotient and remainder, its known-false sign
+  test and its global index's `sdiv`s (`Kernel.sremBnd`, `Kernel.idxCond`, `Kernel.binOkAt`);
+  `Kernel.footOf` refuses its read, whose index adds a loaded map entry (`Kernel.wordW` reads no load).
+- **At its test's launch:** `k.safe_at` at `test_repeat_interleave_gpu_tensor_repeats`' launch
+  (max/kernels/test/gpu/nn/test_repeat_interleave_gpu.mojo:117-158), one block of 256 threads,
+  with its data and the map kernel's result in one modeled allocation (MojoProofTest/RepeatEmit.lean).
 
 ```lean
 set_option mojo_import.root "tests/sweep" in
@@ -365,11 +365,9 @@ mojo_safe k := ir.prog ir.fn_0
   argument 1 the second cell is untouched, whatever the launch.
 - **Proof path:** buffer structs of two types, then an `i32`, and a loop: no library theorem has
   this shape yet.
-- **No launch is checked here yet.** An `at` clause after `walk 64`, as in the other entries, is
-  a first task.
-- **At its test's launch:** the witness step reads only loop-free kernels. The sweep's attempt
-  ends at `a loop at block …; the walk mode applies (7 blocks)` (roadmap/kernels/sweep.tsv), so no
-  launch of this kernel is read.
+- **At its test's launch:** `k.safe_at` at the `[13]` launch with the test's geometry and logical
+  zero-input initialization in one modeled allocation, and at that launch with other data (MojoProofTest/CumsumSerial.lean); not the
+  `[9, 4, 5]` and `[37, 63]` launches.
 
 ```lean
 set_option mojo_import.root "tests/sweep" in
@@ -391,13 +389,15 @@ mojo_safe k := ir.prog ir.fn_0 walk 64
   whole network, so the step's specification would be the compare-exchange itself.
 - **Proof path:** two buffer structs of one type, then three `i32`s, but it stores into both
   buffers, and `Kernel.sound_mapNWith` has one output block. Safety is proved from the footprint at
-  every launch of its launch test (`Kernels.bitonicF_safe`, `Kernels.bitonicT_safe`,
+  every launch of at most 256 threads a block whose arguments and memory meet its
+  `Kernel.Foot.Pre` (`Kernels.bitonicF_safe`, `Kernels.bitonicT_safe`,
   MojoProof/Kernels/BitonicFoot.lean); the values (a sort step) are open.
-- **At its test's launch:** the witness step stops at the test's own `test_argsort`
-  (max/kernels/test/gpu/nn/test_argsort.mojo:135, a chain also under a `for` there) and
-  `test_argsort_multiblock` (:143), calls of unknown completion; MojoProofTest/BitonicFoot.lean
-  meets the families' premises at its launch of 512 cells (2 blocks of 256, `j = 256`, `k = 512`;
-  the values 0 to 511).
+- **At some of its test's launches:** MojoProofTest/BitonicFoot.lean meets those premises at the
+  test's launch of 512 cells (2 blocks of 256, `j = 256`, `k = 512`; `safeT`, `safeF`) and its
+  three of 1024 (`safeT1024`, `safeF1024`), not yet at the others (`n = 4096`: 16 blocks of
+  256 at the same `j`, `k`). The sweep's witness stops at `test_argsort`
+  (max/kernels/test/gpu/nn/test_argsort.mojo:135) and `test_argsort_multiblock` (:143), calls of
+  unknown completion.
 - **Blocks:** `bitonicT` and `bitonicF` in MojoProofTest/SweepSafe.lean (two blocks of 4 threads
   on 8 cells). Run them with `lake build MojoProofTest.SweepSafe`.
 

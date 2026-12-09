@@ -5,6 +5,7 @@ import MojoProofTest.SymPhi
 import MojoProof.Kernels.CumsumFoot
 import MojoProof.Kernels.QrscfFoot
 import MojoProof.Kernels.SetBufFoot
+import MojoProof.Kernels.FcrsFoot
 
 /-!
 # The kernels of docs/help-wanted.md
@@ -30,8 +31,8 @@ is checked with the tests. What is proved:
   at one thread is at that launch's geometry, with a buffer holding 7, not the test's data.
 
 The page's blocks import only MojoProof.Kernels.SafeCmd and MojoProof.Kernels.Witness. This
-module also imports MojoProof.Kernels, MojoProof.Kernels.CumsumFoot and
-MojoProof.Kernels.QrscfFoot (whose programs ChainClear and Qrscf name) and MojoProofTest.SymPhi,
+module also imports MojoProof.Kernels, MojoProof.Kernels.CumsumFoot, QrscfFoot, SetBufFoot and
+FcrsFoot (whose programs ChainClear, Qrscf, SetZero and Fcrs name) and MojoProofTest.SymPhi,
 and sets `mojo_kernel.share`, so that a function or block summary these files have in common with
 MojoProof.Kernels' `vadd` and `matmul` or MojoProofTest.SymPhi's `naive` is that earlier
 definition, not a second one (the audit's `DUPDEF_tests`); the theorems are the same.
@@ -104,18 +105,15 @@ thread `t < vectors` copies the source cell `f * channels * taps + c * taps + ta
 where `t = f * channels * taps + tap * channels + c`. -/
 namespace MojoProofTest.HelpWanted.Fcrs
 
-set_option mojo_import.root "tests/sweep" in
-mojo_import "483e1348/test_conv2d_sm100_column_cudnn_filter_fcrs_to_krsc_float32_1_6e66d10b.nvptx.ll" as ir
-
 /-- A rank-4 buffer struct of block `b` (the kernel reads only its pointer). -/
 def buf4 (b : Nat) : Val :=
   .agg [Witness.ptr b, .agg [.agg [Witness.int 64 1, Witness.int 64 2, Witness.int 64 1, Witness.int 64 3],
     .agg [Witness.int 64 6, Witness.int 64 3, Witness.int 64 3, .agg []]]]
 
 -- one block of 6 threads: 6 floats from block 1 to block 2, channels 2, taps 3, vectors 6
-mojo_safe k := ir.prog ir.fn_0
+mojo_safe k := Kernels.fcrs.prog Kernels.fcrs.fn_0
   at (launch2 1 1 6 1) [buf4 1, buf4 2, Witness.int 32 2, Witness.int 32 3, Witness.int 32 6]
-    (Witness.mem ir.prog.layout [(4, List.range 6), (4, List.replicate 6 0)])
+    (Witness.mem Kernels.fcrs.prog.layout [(4, List.range 6), (4, List.replicate 6 0)])
     Kernel.SepChoice (fun _ _ => 0) (Witness.mem_bytesIn _ _) (Witness.mem_free _ _)
 
 /-- info: 'MojoProofTest.HelpWanted.Fcrs.k.safe_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/

@@ -133,7 +133,7 @@ def storeAt : String := "store float %18, ptr %16"
   | some (P, fn, ps) =>
     coversEntryWith false P fn ps &&
       (ps.mapM fun (p : List (Nat × List Cond × Summary)) =>
-        Kernel.pathAccs P fn (p.length + 1) [] [] p).any (fun accs =>
+        Kernel.pathAccs P fn (p.length + 1) [] [] [] p).any (fun accs =>
           (accs.flatten.map fun (x : Kernel.FootBuf × Option Kernel.FootScalar) =>
             x.1.extent).eraseDups.length == 2) &&
       (Kernel.footOf P fn ps).isNone
@@ -146,7 +146,7 @@ def storeAt : String := "store float %18, ptr %16"
   | some (P, fn, ps) =>
     coversEntryWith false P fn ps &&
       (ps.mapM fun (p : List (Nat × List Cond × Summary)) =>
-        Kernel.pathAccs P fn (p.length + 1) [] [] p).isSome &&
+        Kernel.pathAccs P fn (p.length + 1) [] [] [] p).isSome &&
       !(ps.all fun (p : List (Nat × List Cond × Summary)) =>
         Kernel.pathStores P fn (p.length + 1) [1] [] p) &&
       (Kernel.footOf P fn ps).isNone

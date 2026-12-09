@@ -43,10 +43,12 @@ access's index, `parts` the conjuncts `Kernel.andParts` gives of the guards a pa
   thread 1 of `L23` with `%2 = %3 = 5` the select is true, and `Kernel.andParts_eval` gives the
   conjunct `p < %2` true there (`copy_bound_true`); `Kernel.xorCnt_eval` at the read gives the
   width 32 and the cell below its partner cell `1 ^ 5 = 4`, below 5 (`copy_xor_eval`).
-* `blk` (tests/foot/xor_copy_blk.nvptx.ll), the refused neighbour: `copy` with the index the
-  block's first cell xor `%3` (not the global index) and the select's false arm `true`:
-  `Kernel.xorIdx` reads no index, `Kernel.andParts` no part and `Kernel.xorCnt` no access, so
-  `Kernel.pathAccs` refuses the path through the read.
+* `blk` (tests/foot/xor_copy_blk.nvptx.ll), the neighbour: `copy` with the index the block's
+  first cell xor `%3` (not the global index) and the select's false arm `true`:
+  `Kernel.xorIdx` reads no index, `Kernel.andParts` no part and `Kernel.xorCnt` no access; the
+  read is a bounded one, `%3` a `noundef` parameter and so a word (`Kernel.defArgs`), the xor's
+  bound its operands' (`Kernel.xorHi`). `Kernel.footOf` accepts it, the source's extent
+  `2199023253504 + %3 + 1` cells below `%3 < 2 ^ 31`, too large for `mojo_foot`'s witness.
 * `andPartsAny`, `Kernel.andParts` at every false arm (a mutant): it splits `blk`'s select, which
   is true at a false condition and a false true arm (the `example`), so its parts need not hold
   where the guard does.
@@ -55,35 +57,39 @@ access's index, `parts` the conjuncts `Kernel.andParts` gives of the guards a pa
   (`selFam`): `Kernel.total` reads the select (its condition and arms defined comparisons) and
   `Kernel.condDef` the branch on it. At thread 1 of `L23` with `%2 = 5` the select is true
   (`sel_true`), and `Kernel.andParts_eval` gives both its conjuncts true in the entry
-  (`sel_parts_true`), at a kernel `Kernel.footOf` accepts. The refused neighbour: the condition
-  `trunc i to i1`, which `Kernel.condAtom` does not read. The mutant: the condition a comparison of
-  `i + (2 ^ 63 - 1)` with `nsw`, `poison` past thread 0, which `Kernel.defd` does not read.
+  (`sel_parts_true`), at a kernel `Kernel.footOf` accepts. The neighbour: the condition
+  `trunc i to i1`, a word of width 1 that `Kernel.wordWith` reads, accepted. The mutant: the
+  condition a comparison of `i + (2 ^ 63 - 1)` with `nsw`, `poison` past thread 0, which
+  `Kernel.wordWith` does not read.
 * `xb` (tests/foot/xor_branch.nvptx.ll): `dead` with its comparison `(i ^ %2) < %2` a branch's
-  condition, under which the copy is. `mojo_foot` proves it (`xbFam`): `Kernel.defd` reads the
-  `xor` of two defined words. The refused neighbour: the `xor` of `%3` through two casts (`trunc`
-  to `i16`, then `sext`), which `Kernel.bitOpnd` does not read, so `%3` is no footprint scalar.
+  condition, under which the copy is. `mojo_foot` proves it (`xbFam`): `Kernel.wordWith` reads the
+  `xor` of two defined words. The neighbour: the `xor` of `%3` through two casts (`trunc` to
+  `i16`, then `sext`), which `Kernel.bitOpnd` does not read at the `xor`; the `trunc` reads `%3`,
+  so `%3` is a footprint scalar and `Kernel.footOf` accepts it.
   The mutant: a `shl` by `%2` for the `xor`, `poison` when `%2` is 64 or more, which
-  `Kernel.defd` does not read.
+  `Kernel.wordWith` does not read.
 * `xg` (tests/foot/xor_guard.nvptx.ll): `xb` with the `xor` of the global index and `%3`, a
   parameter no access bounds, and the comparison `(i ^ %3) < %2` in the block after the first
   branch. `mojo_foot` proves it (`xgFam`): `Kernel.bitScalars` makes parameter 3 a footprint
   scalar, its argument a word below its sign bit, so its `xor` is defined. `dead`'s `xor` reads
-  parameter 2, already its accesses' scalar, and its footprint has no other. The refused
-  neighbour: an `or` for the `xor`, which `Kernel.defd` does not read. The mutant: the `xor` of
-  `%2 + (2 ^ 63 - 1)` with `nsw`, `poison` at every thread that reaches the branch on its
-  comparison, which `Kernel.defd` does not read.
+  parameter 2, already its accesses' scalar, and its footprint has no other. The neighbour: an
+  `or` for the `xor`, which `Kernel.wordWith` reads, accepted; refused: an `or disjoint`,
+  `poison` where the operands share a set bit, which `Kernel.wordWith` does not read. The mutant:
+  the `xor` of `%2 + (2 ^ 63 - 1)` with `nsw`, `poison` at every thread that reaches the branch on
+  its comparison, which `Kernel.wordWith` does not read.
 * `ag` (tests/foot/and_guard.nvptx.ll): `xg` with the `and` of the global index and `%3` for the
   `xor`, and the comparison `(i & %3) == 0` (bitonic's test of the step's bit). `mojo_foot`
   proves it (`agFam`): `Kernel.bitScalars` makes parameter 3 a footprint scalar and
-  `Kernel.defd` reads the `and` of two defined words. The refused neighbour: an `or` for the
-  `and`. The mutant: `xg`'s, the `and` of `%2 + (2 ^ 63 - 1)` with `nsw`.
+  `Kernel.wordWith` reads the `and` of two defined words. The neighbour: an `or` for the `and`,
+  accepted; refused: an `or disjoint`. The mutant: `xg`'s, the `and` of `%2 + (2 ^ 63 - 1)` with
+  `nsw`.
 * `xc` (tests/foot/xor_cond.nvptx.ll): `ag` with its branch on `(%23 xor %22) xor true`, `%23`
   the comparison `i <u %3` and `%22` `ag`'s `(i & %3) == 0` (bitonic's `%39 = xor i1 %38, true`
   of `%38 = xor i1 %37, %23`, with `%37` a comparison of no loads). `mojo_foot` proves it
-  (`xcFam`): `Kernel.condAtom` reads the `xor i1` of two defined words that `Kernel.wordW` reads
-  at width 1, `Kernel.defd` and `Kernel.wordW` read comparisons. The refused neighbour: an `or i1`
-  for the inner `xor`, which `Kernel.defd` does not read. The mutant: `ag`'s, `%3`'s cast
-  replaced by `%2 + (2 ^ 63 - 1)` with `nsw`, so the condition is `poison`.
+  (`xcFam`): `Kernel.condAtom` reads the `xor i1` of two comparisons of defined words, a word
+  that `Kernel.wordWith` reads at width 1. The neighbour: an `or i1` for the inner `xor`,
+  accepted; refused: an `or disjoint i1`, which `Kernel.wordWith` does not read. The mutant:
+  `ag`'s, `%3`'s cast replaced by `%2 + (2 ^ 63 - 1)` with `nsw`, so the condition is `poison`.
 * `ss` (tests/foot/select_store.nvptx.ll): thread `i` with `i < %1` stores `select (i == 0), %1, 7`
   to the destination's `i32` cell `i`. `mojo_foot` proves it (`ssFam`): `Kernel.wordW` reads the
   `select` of two defined words of width 32 on a defined word of width 1, the stored value
@@ -121,18 +127,16 @@ access's index, `parts` the conjuncts `Kernel.andParts` gives of the guards a pa
   and partner (`Kernel.pairIx`) at bitonic's `j = 256`, and `Kernel.Foot.Excl.of_pair` there.
 
 `Kernel.footOf` reads a load's or a store's index at a partner by `Kernel.xorCnt` (which reads
-`Kernel.xorIdx`, `Kernel.andParts` and `Kernel.xorAbove`) when no guard bounds it. `Kernel.defd`
-reads the
-`xor` or `and` of two defined words and no other binary node, and `Kernel.footOf` makes each
-parameter a `xor` or an `and` reads, itself or through one cast (`Kernel.bitOpnd`), a footprint
-scalar (`Kernel.bitScalars`). So it accepts a branch on a comparison of `i ^ s` or `i & s` for a
-parameter `s` (`xb`, `xg`, `ag`) and refuses one through two casts; `dead`'s comparison is a
-node no branch reads, which its `ok` check (`Kernel.total`) accepts. `Kernel.total` reads a
-`select` whose condition
-`Kernel.condAtom` reads and whose arms are defined words or ones it reads, and `Kernel.condDef` a
-branch on a select of comparisons and `i1` constants; `copy` and `sel` are accepted. One program
-each (this IR), at one thread and one choice of parameters; the readers are evaluated, not
-proved, here.
+`Kernel.xorIdx`, `Kernel.andParts` and `Kernel.xorAbove`) when no guard bounds it. `Kernel.wordWith`
+reads an operation with no flag on two defined words, `Kernel.binOkAt`'s, and `Kernel.footOf` makes
+each parameter a `xor` or an `and` reads, itself or through one cast (`Kernel.bitOpnd`), and each
+one an integer cast reads a footprint scalar (`Kernel.bitScalars`). So it accepts a branch on a
+comparison of `i ^ s` or `i & s` for a parameter `s` (`xb`, `xg`, `ag`), and one through two casts,
+whose first cast reads `s`; `dead`'s comparison is a node no branch reads, which its `ok` check
+(`Kernel.total`) accepts. `Kernel.total` reads a `select` whose condition `Kernel.condAtom` reads
+and whose arms are defined words or ones it reads, and `Kernel.condDef` a branch on a select of
+comparisons and `i1` constants; `copy` and `sel` are accepted. One program each (this IR), at one
+thread and one choice of parameters; the readers are evaluated, not proved, here.
 -/
 
 namespace MojoProofTest.FootXor
@@ -333,7 +337,7 @@ def copyW (ix : String) : String :=
 #guard match MojoProofTest.FootGuard.textPaths (copyW "%16") with
   | some (P, fn, ps) => coversEntryWith false P fn ps &&
     (ps.mapM fun (p : List (Nat × List Cond × Summary)) =>
-      Kernel.pathAccs P fn (p.length + 1) [] [] p).any (fun accs =>
+      Kernel.pathAccs P fn (p.length + 1) [] [] [] p).any (fun accs =>
         (accs.flatten.foldlM (fun bs a => Kernel.addBuf a.1 bs) []).isNone) &&
       (Kernel.footOf P fn ps).isNone
   | none => false
@@ -341,7 +345,7 @@ def copyW (ix : String) : String :=
 #guard match MojoProofTest.FootGuard.textPaths (copyW "%19") with
   | some (P, fn, ps) => coversEntryWith false P fn ps && ps.length == 4 &&
     (ps.filter fun (p : List (Nat × List Cond × Summary)) =>
-      (Kernel.pathAccs P fn (p.length + 1) [] [] p).isNone).length == 2 &&
+      (Kernel.pathAccs P fn (p.length + 1) [] [] [] p).isNone).length == 2 &&
       (Kernel.footOf P fn ps).isNone
   | none => false
 
@@ -465,16 +469,17 @@ theorem copy_xor_eval :
 set_option mojo_import.root "tests/foot" in
 mojo_import "xor_copy_blk.nvptx.ll" as blk
 
-/-- error: mojo_foot: Kernel.footOf gives no footprint of the paths
-MojoProofTest.FootXor.blkFam.paths of blk.fn_0 -/
+/-- error: mojo_foot: no witness of the footprint of blk.fn_0: its blocks at the witness's
+arguments hold 8796093014020 bytes ([8796093014020, 0]), more than the witness's limit of 2 ^ 20
+bytes, checked before any byte is built -/
 #guard_msgs (whitespace := lax) in
 mojo_foot blkFam := blk.prog blk.fn_0
 
--- The reason: `Kernel.pathAccs` refuses the path through the copy at its read, whose index (the
--- block's first cell xor `%3`) no guard bounds (`Kernel.guardCnt`), is no partner
--- (`Kernel.xorCnt`) and is no defined word without parameter 3 a scalar (`Kernel.wordW`).
+-- `Kernel.pathAccs` reads every path: the copy's read, whose index (the block's first cell xor
+-- `%3`) no guard bounds (`Kernel.guardCnt`) and is no partner (`Kernel.xorCnt`), is a bounded
+-- read, the `noundef` parameter 3 a defined word (`Kernel.wordW` at `Kernel.defArgs`).
 #guard blkFam.paths.map (fun p =>
-    (Kernel.pathAccs blk.prog blk.fn_0 (p.length + 1) [] [] p).isSome) == [true, false, true]
+    (Kernel.pathAccs blk.prog blk.fn_0 (p.length + 1) [] [] [] p).isSome) == [true, true, true]
 
 -- The block's first cell xor `%3` is no xor index, and a select whose false arm is `true` no
 -- conjunction.
@@ -559,32 +564,29 @@ def selCond : String := "%18 = icmp sgt i64 %15, 0"
     (Kernel.footOf P fn ps).map (fun F : Kernel.Foot => F.bufs) == some selFam.foot.bufs
   | none => false
 
--- The refused neighbour: the condition `trunc i to i1`, a defined `i1` that is no comparison. The
--- path checker accepts its paths and `Kernel.pathAccs` its accesses; `Kernel.condAtom` reads no
--- `trunc`, so `Kernel.condDef` refuses the select and `Kernel.pathConds` the branch on it, and
--- `footOf` gives no footprint.
+-- The neighbour: the condition `trunc i to i1`, a defined `i1` that is no comparison, a word of
+-- width 1 that `Kernel.wordWith` reads (`Kernel.condAtom`): `Kernel.pathConds` accepts the branch
+-- on the select, and `footOf` gives a footprint.
 #guard match MojoProofTest.FootGuard.textPaths
     (selText.replace selCond "%18 = trunc i64 %15 to i1") with
   | some (P, fn, ps) =>
     coversEntryWith false P fn ps &&
-      (ps.mapM fun (p : List (Nat × List Cond × Summary)) =>
-        Kernel.pathAccs P fn (p.length + 1) [] [] p).isSome &&
-      !(ps.all fun (p : List (Nat × List Cond × Summary)) =>
+      (ps.all fun (p : List (Nat × List Cond × Summary)) =>
         Kernel.pathConds P fn (p.length + 1) [2] [] p) &&
-      (Kernel.footOf P fn ps).isNone
+      (Kernel.footOf P fn ps).isSome
   | none => false
 
 -- The mutant: the condition `i + (2 ^ 63 - 1) > 0` with `nsw`, `poison` at every thread past 0,
--- where the select is `poison` and the branch on it undefined behavior. `Kernel.defd` reads no
--- operation with flags, so `Kernel.condDef` refuses the select and `Kernel.pathConds` the branch,
--- and `footOf` gives no footprint. (A select's arm `undef` or `poison` is outside the block
+-- where the select is `poison` and the branch on it undefined behavior. `Kernel.wordWith` reads
+-- no operation with flags, so `Kernel.condDef` refuses the select and `Kernel.pathConds` the
+-- branch, and `footOf` gives no footprint. (A select's arm `undef` or `poison` is outside the block
 -- checker's fragment.)
 #guard match MojoProofTest.FootGuard.textPaths (selText.replace selCond
     "%p = add nsw i64 %15, 9223372036854775807\n  %18 = icmp sgt i64 %p, 0") with
   | some (P, fn, ps) =>
     coversEntryWith false P fn ps &&
       (ps.mapM fun (p : List (Nat × List Cond × Summary)) =>
-        Kernel.pathAccs P fn (p.length + 1) [] [] p).isSome &&
+        Kernel.pathAccs P fn (p.length + 1) [] [] [] p).isSome &&
       !(ps.all fun (p : List (Nat × List Cond × Summary)) =>
         Kernel.pathConds P fn (p.length + 1) [2] [] p) &&
       (Kernel.footOf P fn ps).isNone
@@ -616,30 +618,31 @@ def xbXor : String := "%18 = xor i64 %16, %17"
     (Kernel.footOf P fn ps).map (fun F : Kernel.Foot => F.bufs) == some xbFam.foot.bufs
   | none => false
 
--- The refused neighbour: the `xor` of `%3`, a parameter no access bounds, through two casts, which
--- `Kernel.bitOpnd` does not read (so no footprint scalar, not known to be a word). The path checker
--- accepts its paths and `Kernel.pathAccs` its accesses; `Kernel.pathConds` refuses the branch on
--- the comparison, and `footOf` gives no footprint.
+-- The neighbour: the `xor` of `%3`, a parameter no access bounds, through two casts, which
+-- `Kernel.bitOpnd` does not read at the `xor`; the `trunc` reads `%3` (`Kernel.castArgs`), so `%3`
+-- is a footprint scalar (`Kernel.bitScalars`). The path checker accepts its paths and
+-- `Kernel.pathAccs` its accesses; `Kernel.pathConds` at the count's parameter alone refuses the
+-- branch on the comparison, and `footOf` gives a footprint with `%3` among its scalars.
 #guard match MojoProofTest.FootGuard.textPaths (xbText.replace xbXor
     "%t = trunc i32 %3 to i16\n  %s = sext i16 %t to i64\n  %18 = xor i64 %16, %s") with
   | some (P, fn, ps) =>
     coversEntryWith false P fn ps &&
       (ps.mapM fun (p : List (Nat × List Cond × Summary)) =>
-        Kernel.pathAccs P fn (p.length + 1) [] [] p).isSome &&
+        Kernel.pathAccs P fn (p.length + 1) [] [] [] p).isSome &&
       !(ps.all fun (p : List (Nat × List Cond × Summary)) =>
         Kernel.pathConds P fn (p.length + 1) [2] [] p) &&
-      (Kernel.footOf P fn ps).isNone
+      ((Kernel.footOf P fn ps).map fun F => F.scalars.any (·.param == 3)) == some true
   | none => false
 
 -- The mutant: `shl` by `%2` for the `xor`, `poison` when `%2` is 64 or more, so the branch on the
--- comparison undefined behavior there. `Kernel.defd` reads no shift, so `Kernel.pathConds` refuses
--- the branch, and `footOf` gives no footprint.
+-- comparison undefined behavior there. `Kernel.wordWith` reads no shift by a parameter
+-- (`Kernel.binOk`), so `Kernel.pathConds` refuses the branch, and `footOf` gives no footprint.
 #guard match MojoProofTest.FootGuard.textPaths
     (xbText.replace xbXor "%18 = shl i64 %16, %17") with
   | some (P, fn, ps) =>
     coversEntryWith false P fn ps &&
       (ps.mapM fun (p : List (Nat × List Cond × Summary)) =>
-        Kernel.pathAccs P fn (p.length + 1) [] [] p).isSome &&
+        Kernel.pathAccs P fn (p.length + 1) [] [] [] p).isSome &&
       !(ps.all fun (p : List (Nat × List Cond × Summary)) =>
         Kernel.pathConds P fn (p.length + 1) [2] [] p) &&
       (Kernel.footOf P fn ps).isNone
@@ -677,15 +680,23 @@ def xgXor : String := "%19 = xor i64 %16, %18"
       some (xgFam.foot.bufs, xgFam.foot.scalars)
   | none => false
 
--- The refused neighbour: an `or` for the `xor`. `Kernel.bitScalars` reads `xor` and `and` nodes
--- only, so `%3` is no footprint scalar, and `Kernel.defd` reads no `or`. The path checker
+-- The neighbour: an `or` for the `xor`, which `Kernel.wordWith` reads: `footOf` gives a
+-- footprint with `%3` among its scalars (`xgCast` reads it, `Kernel.castArgs`).
+#guard match MojoProofTest.FootGuard.textPaths (xgText.replace xgXor "%19 = or i64 %16, %18") with
+  | some (P, fn, ps) =>
+    ((Kernel.footOf P fn ps).map fun F => F.scalars.any (·.param == 3)) == some true
+  | none => false
+
+-- The refused neighbour: an `or disjoint` for the `xor`, `poison` where the operands share a set
+-- bit, which `Kernel.wordWith` does not read (an operation with a flag). The path checker
 -- accepts its paths and `Kernel.pathAccs` its accesses; `Kernel.pathConds` refuses the branch on
 -- the comparison, and `footOf` gives no footprint.
-#guard match MojoProofTest.FootGuard.textPaths (xgText.replace xgXor "%19 = or i64 %16, %18") with
+#guard match MojoProofTest.FootGuard.textPaths
+    (xgText.replace xgXor "%19 = or disjoint i64 %16, %18") with
   | some (P, fn, ps) =>
     coversEntryWith false P fn ps &&
       (ps.mapM fun (p : List (Nat × List Cond × Summary)) =>
-        Kernel.pathAccs P fn (p.length + 1) [] [] p).isSome &&
+        Kernel.pathAccs P fn (p.length + 1) [] [] [] p).isSome &&
       !(ps.all fun (p : List (Nat × List Cond × Summary)) =>
         Kernel.pathConds P fn (p.length + 1) [2] [] p) &&
       (Kernel.footOf P fn ps).isNone
@@ -698,7 +709,7 @@ def xgCast : String := "%18 = sext i32 %3 to i64"
 
 -- The mutant: `%2 + (2 ^ 63 - 1)` with `nsw` for the cast, `poison` at every `%2 > 0`, so the
 -- `xor` of it `poison` and the branch on its comparison undefined behavior at every thread that
--- reaches it (each has `i < %2`). `Kernel.bitScalars` reads no `add` and `Kernel.defd` no
+-- reaches it (each has `i < %2`). `Kernel.bitScalars` reads no `add` and `Kernel.wordWith` no
 -- operation with flags, so `Kernel.pathConds` refuses the branch even with parameter 3 a scalar,
 -- and `footOf` gives no footprint.
 #guard match MojoProofTest.FootGuard.textPaths
@@ -706,7 +717,7 @@ def xgCast : String := "%18 = sext i32 %3 to i64"
   | some (P, fn, ps) =>
     coversEntryWith false P fn ps &&
       (ps.mapM fun (p : List (Nat × List Cond × Summary)) =>
-        Kernel.pathAccs P fn (p.length + 1) [] [] p).isSome &&
+        Kernel.pathAccs P fn (p.length + 1) [] [] [] p).isSome &&
       !(ps.all fun (p : List (Nat × List Cond × Summary)) =>
         Kernel.pathConds P fn (p.length + 1) [2, 3] [] p) &&
       (Kernel.footOf P fn ps).isNone
@@ -741,14 +752,22 @@ def agAnd : String := "%19 = and i64 %16, %18"
       some (agFam.foot.bufs, agFam.foot.scalars)
   | none => false
 
--- The refused neighbour: an `or` for the `and`, which neither `Kernel.bitScalars` nor
--- `Kernel.defd` reads. The path checker accepts its paths and `Kernel.pathAccs` its accesses;
--- `Kernel.pathConds` refuses the branch on the comparison, and `footOf` gives no footprint.
+-- The neighbour: an `or` for the `and`, which `Kernel.wordWith` reads: `footOf` gives a
+-- footprint with `%3` among its scalars.
 #guard match MojoProofTest.FootGuard.textPaths (agText.replace agAnd "%19 = or i64 %16, %18") with
+  | some (P, fn, ps) =>
+    ((Kernel.footOf P fn ps).map fun F => F.scalars.any (·.param == 3)) == some true
+  | none => false
+
+-- The refused neighbour: an `or disjoint` for the `and`, which `Kernel.wordWith` does not read.
+-- The path checker accepts its paths and `Kernel.pathAccs` its accesses; `Kernel.pathConds`
+-- refuses the branch on the comparison, and `footOf` gives no footprint.
+#guard match MojoProofTest.FootGuard.textPaths
+    (agText.replace agAnd "%19 = or disjoint i64 %16, %18") with
   | some (P, fn, ps) =>
     coversEntryWith false P fn ps &&
       (ps.mapM fun (p : List (Nat × List Cond × Summary)) =>
-        Kernel.pathAccs P fn (p.length + 1) [] [] p).isSome &&
+        Kernel.pathAccs P fn (p.length + 1) [] [] [] p).isSome &&
       !(ps.all fun (p : List (Nat × List Cond × Summary)) =>
         Kernel.pathConds P fn (p.length + 1) [2] [] p) &&
       (Kernel.footOf P fn ps).isNone
@@ -756,14 +775,14 @@ def agAnd : String := "%19 = and i64 %16, %18"
 
 -- The mutant: `%2 + (2 ^ 63 - 1)` with `nsw` for the cast, `poison` at every `%2 > 0`, so the
 -- `and` of it `poison` and the branch on its comparison undefined behavior at every thread that
--- reaches it. `Kernel.defd` reads no operation with flags, so `Kernel.pathConds` refuses the
+-- reaches it. `Kernel.wordWith` reads no operation with flags, so `Kernel.pathConds` refuses the
 -- branch even with parameter 3 a scalar, and `footOf` gives no footprint.
 #guard match MojoProofTest.FootGuard.textPaths
     (agText.replace xgCast "%18 = add nsw i64 %17, 9223372036854775807") with
   | some (P, fn, ps) =>
     coversEntryWith false P fn ps &&
       (ps.mapM fun (p : List (Nat × List Cond × Summary)) =>
-        Kernel.pathAccs P fn (p.length + 1) [] [] p).isSome &&
+        Kernel.pathAccs P fn (p.length + 1) [] [] [] p).isSome &&
       !(ps.all fun (p : List (Nat × List Cond × Summary)) =>
         Kernel.pathConds P fn (p.length + 1) [2, 3] [] p) &&
       (Kernel.footOf P fn ps).isNone
@@ -776,8 +795,8 @@ mojo_foot xcFam := xc.prog xc.fn_0
 
 -- `Kernel.footOf` accepts `xc` (`mojo_foot`): `ag`'s buffers and scalars, its branch on
 -- `(%23 xor %22) xor true`, the `xor i1` of two comparisons' `xor i1` and `true`
--- (`Kernel.condAtom`: `Kernel.defd` reads the comparisons and `Kernel.wordW` the `xor`s at width
--- 1), and `Kernel.total` the `xor`s (`Kernel.wordW` reads each comparison at width 1).
+-- (`Kernel.condAtom`: `Kernel.wordWith` reads the `xor`s of comparisons at width 1), and
+-- `Kernel.total` the `xor`s (`Kernel.wordW` reads each comparison at width 1).
 #guard xcFam.foot.bufs.map (fun e => (e.param, e.extent, e.reads, e.writes)) ==
   [(0, .mul (.word 2) (.const 4), true, false), (1, .mul (.word 2) (.const 4), false, true)]
 #guard xcFam.foot.scalars ==
@@ -800,15 +819,21 @@ def xcXor : String := "%24 = xor i1 %23, %22"
       some (xcFam.foot.bufs, xcFam.foot.scalars)
   | none => false
 
--- The refused neighbour: an `or i1` for the comparisons' `xor`. `Kernel.defd` reads the `xor` and
--- the `and` of two defined words and no `or`, so `Kernel.condAtom` does not read the outer `xor`
--- of it: `Kernel.pathConds` refuses the branch, and `footOf` gives no footprint (on words an `or`
--- is a word too: the limit is the reader's, not a fault).
+-- The neighbour: an `or i1` for the comparisons' `xor`, which `Kernel.wordWith` reads at width 1:
+-- `footOf` gives a footprint.
 #guard match MojoProofTest.FootGuard.textPaths (xcText.replace xcXor "%24 = or i1 %23, %22") with
+  | some (P, fn, ps) => (Kernel.footOf P fn ps).isSome
+  | none => false
+
+-- The refused neighbour: an `or disjoint i1` for the comparisons' `xor`, `poison` when both are
+-- true, which `Kernel.wordWith` does not read, so `Kernel.condAtom` does not read the outer `xor`
+-- of it: `Kernel.pathConds` refuses the branch, and `footOf` gives no footprint.
+#guard match MojoProofTest.FootGuard.textPaths
+    (xcText.replace xcXor "%24 = or disjoint i1 %23, %22") with
   | some (P, fn, ps) =>
     coversEntryWith false P fn ps &&
       (ps.mapM fun (p : List (Nat × List Cond × Summary)) =>
-        Kernel.pathAccs P fn (p.length + 1) [] [] p).isSome &&
+        Kernel.pathAccs P fn (p.length + 1) [] [] [] p).isSome &&
       !(ps.all fun (p : List (Nat × List Cond × Summary)) =>
         Kernel.pathConds P fn (p.length + 1) [2, 3] [] p) &&
       (Kernel.footOf P fn ps).isNone
@@ -816,14 +841,14 @@ def xcXor : String := "%24 = xor i1 %23, %22"
 
 -- The mutant: `%2 + (2 ^ 63 - 1)` with `nsw` for `%3`'s cast, `poison` at every `%2 > 0`, so both
 -- comparisons, their `xor` and the branch's condition are `poison` and the branch is undefined
--- behavior at every thread that reaches it. `Kernel.defd` reads no operation with flags, so
+-- behavior at every thread that reaches it. `Kernel.wordWith` reads no operation with flags, so
 -- `Kernel.pathConds` refuses the branch, and `footOf` gives no footprint.
 #guard match MojoProofTest.FootGuard.textPaths
     (xcText.replace xgCast "%18 = add nsw i64 %17, 9223372036854775807") with
   | some (P, fn, ps) =>
     coversEntryWith false P fn ps &&
       (ps.mapM fun (p : List (Nat × List Cond × Summary)) =>
-        Kernel.pathAccs P fn (p.length + 1) [] [] p).isSome &&
+        Kernel.pathAccs P fn (p.length + 1) [] [] [] p).isSome &&
       !(ps.all fun (p : List (Nat × List Cond × Summary)) =>
         Kernel.pathConds P fn (p.length + 1) [2, 3] [] p) &&
       (Kernel.footOf P fn ps).isNone
@@ -851,7 +876,7 @@ def firstRefused (P : Program) (fn : Func) (fuel : Nat) :
       Option (Nat × Nat × Bool)
   | _, _, [] => none
   | pre, gs, (_, _, S) :: rest =>
-    match S.effs.find? (fun e => (Kernel.effAcc P fn fuel (S :: pre) gs e).isNone) with
+    match S.effs.find? (fun e => (Kernel.effAcc P fn fuel [] (S :: pre) gs e).isNone) with
     | some (.load l pc _) => some (l, pc, false)
     | some (.store l pc _ _) => some (l, pc, true)
     | some (.alloca l pc _ _) | some (.live l pc _ _) => some (l, pc, false)
@@ -886,7 +911,7 @@ def xorAt (P : Program) (fn : Func) (fuel l pc : Nat) :
 the merge refuses. -/
 def footParts (P : Program) (fn : Func) (ps : List (List (Nat × List Cond × Summary))) :
     Option (List Kernel.FootBuf × List Nat) := do
-  let accs ← ps.mapM fun p => Kernel.pathAccs P fn (p.length + 1) [] [] p
+  let accs ← ps.mapM fun p => Kernel.pathAccs P fn (p.length + 1) [] [] [] p
   let bufs ← accs.flatten.foldlM (fun bs a => Kernel.addBuf a.1 bs) []
   let s₀ := (accs.flatten.filterMap (·.2)).eraseDups
   let s₁ := s₀ ++ Kernel.bitScalars fn ps s₀
@@ -934,7 +959,7 @@ def bitonicNext (P : Program) (fn : Func) (ps : List (List (Nat × List Cond × 
     fn.params.all Kernel.byvalOne && fn.byvalPlaced P.layout (fn.params.map fun _ => .undef) &&
     (Kernel.fnStride fn).all (fun C => decide (C < 2 ^ 31)) &&
     ps.map (fun p => firstRefused P fn (p.length + 1) [] [] p) == [none, none, none, none] &&
-    ps.all (fun p => (Kernel.pathAccs P fn (p.length + 1) [] [] p).isSome) &&
+    ps.all (fun p => (Kernel.pathAccs P fn (p.length + 1) [] [] [] p).isSome) &&
     (footParts P fn ps).any (fun (bufs, sc) =>
       bufs.map (fun e => (e.param, e.reads, e.writes, e.xor)) ==
           [(1, true, true, some 3), (0, true, true, some 3)] && sc == [2, 4, 3] &&
@@ -1113,7 +1138,7 @@ def cswapParts : List Kernel.FootBuf × List Nat :=
 -- `Kernel.pathAccs` takes every path; the loads and stores at the partner are `Kernel.xorCnt`'s
 -- (parameter 2, the count `%1`).
 #guard cswapFam.paths.all fun p =>
-  (Kernel.pathAccs cswap.prog cswap.fn_0 (p.length + 1) [] [] p).isSome
+  (Kernel.pathAccs cswap.prog cswap.fn_0 (p.length + 1) [] [] [] p).isSome
 #guard cswapParts.1 == cswapFam.foot.bufs
 #guard cswapParts.2 == [1, 2]
 #guard cswapFam.paths.map (fun p => xorCnts cswap.prog cswap.fn_0 (p.length + 1) id [] [] p) ==

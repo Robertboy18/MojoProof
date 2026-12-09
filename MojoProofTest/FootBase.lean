@@ -1,3 +1,4 @@
+import MojoProof.Kernels.CumsumFoot
 import MojoProofTest.FootHalf
 
 /-!
@@ -8,11 +9,11 @@ import MojoProofTest.FootHalf
 the source's `float` at its base (a `load` through the buffer's pointer itself, no index) to the
 destination's cell `i` when `i < %2` (`icmp slt` of `sext %2`). `Kernel.footOf` reads the load as
 an access at the buffer's base (`Kernel.baseAcc`): element 0, extent one `float`, never written.
-Its launch test asks one thread only when some path has an access at a buffer's base and some
-written buffer has an extent of one element (`Kernel.footOf_one_written`; the two tests are apart,
-not of one buffer). Here the one buffer of one element, the source, is never written, so every
-thread may read the source's element 0 and the test passes a launch of many threads. The
-destination's extent is `%2` times 4 bytes, written.
+Its launch test asks one thread only when some path has an access at the base of a written
+buffer whose extent is one element (`Kernel.footOf_one_written`; both tests of one buffer). Here
+the one buffer of one element, the source, is never written, so every thread may read the
+source's element 0 and the test passes a launch of many threads. The destination's extent is `%2`
+times 4 bytes, written.
 
 * `base_safe`: `Kernel.Safe` at every launch of its footprint's launch test, every arguments and
   memory of its caller's side, every admission.
@@ -25,11 +26,21 @@ destination's extent is `%2` times 4 bytes, written.
 * `base_many`: a path has an access at a buffer's base, and the launch test passes 8 threads.
 * `launch_1025`: the launch test refuses a block of 1025 threads (`Kernel.launchOf`).
 * `pre7_empty`: the caller's side fails with a source of no float: the extent is one element.
+* `lit1_many`: tests/foot/base_lit1.nvptx.ll, the same kernel with the guard `i < 1` (a
+  literal): the destination, written, has one element but no access at its base, the source an
+  access at its base but no write, and the launch test passes 8 threads (only thread 0 passes the
+  guard).
+* `dsx_safe`: tests/foot/dead_sext.nvptx.ll, base_lit1 with a dead `sext` of `%2`, a node no
+  effect, condition or store reads. A cast faults on `undef` (`intCast`), and the block runs
+  every node, so `%2` must be a defined word: `Kernel.bitScalars` makes the parameter a cast
+  reads a footprint scalar, at bound `2 ^ 31`, and `mojo_foot` proves the kernel.
 
 One program (this hand-written IR), every launch; the caller is one launch, arguments and memory.
-The module imports MojoProofTest/FootHalf.lean (and so MojoProof.Kernels.Vadd) and sets
-`mojo_kernel.share`, so that the intrinsics' declarations and the guard's exit block are
-vector_addition's, not definitions of the same values again.
+The module imports MojoProofTest/FootHalf.lean (and so MojoProof.Kernels.Vadd) and
+MojoProof.Kernels.CumsumFoot and sets `mojo_kernel.share`, so that the intrinsics' declarations
+and the guard's exit block are vector_addition's, and base_lit1's exit block (label 20, no
+statement, `ret void`) is block 3 of `Kernels.cumsumClear`'s function, not definitions of the same
+values again.
 -/
 
 namespace MojoProofTest.FootBase
@@ -55,13 +66,13 @@ mojo_foot base_safe := bcast.prog bcast.fn_0
 #guard !base_safe.foot.bufs.any fun e => e.writes && Kernel.unitExt e.extent
 
 /-- **A base access with no written buffer of one element asks for no single thread**: a path of
-`base_safe.paths` (the paths of `base_safe.foot_eq`) has an access at a buffer's base
+`base_safe.paths` (the paths of `base_safe.foot_eq`) has an access at the source's base
 (`Kernel.pathBase` at `Kernel.footOf`'s fuel), and the footprint's launch test passes one block of
 8 threads. So the conclusion of `Kernel.footOf_one_written`, one thread, needs its premise of a
 written buffer of one element. -/
 theorem base_many :
     (∃ p ∈ base_safe.paths,
-      Kernel.pathBase bcast.prog.layout bcast.fn_0 (p.length + 1) [] p = true) ∧
+      Kernel.pathBase bcast.prog.layout bcast.fn_0 (p.length + 1) 0 [] p = true) ∧
     base_safe.foot.launch (launch2 1 1 8 1) = true ∧
     volume (launch2 1 1 8 1).grid * volume (launch2 1 1 8 1).block = 8 := by
   decide +kernel
@@ -107,5 +118,48 @@ theorem pre7_empty :
       (Witness.mem bcast.prog.layout [(4, []), (4, List.replicate 7 0)] [true, false]) =
       false := by
   decide +kernel
+
+set_option mojo_import.root "tests/foot" in
+mojo_import "base_lit1.nvptx.ll" as lit1
+
+set_option mojo_kernel.share true in
+mojo_foot lit1_safe := lit1.prog lit1.fn_0
+
+-- The footprint: the source read at its base, the destination written at the literal count 1,
+-- both of one element; the written one is accessed at no base.
+#guard lit1_safe.foot.bufs.map (·.extent) ==
+  [.mul (.const 1) (.const 4), .mul (.const 1) (.const 4)]
+#guard lit1_safe.foot.bufs.map (·.writes) == [false, true]
+
+/-- **A written buffer of one element accessed at no base asks for no single thread**: a path of
+`lit1_safe.paths` has an access at the source's base and none at the destination's (parameter
+1), the destination is written with one element, and the footprint's launch test passes one
+block of 8 threads. A launch test that read the two apart, a base access on one buffer and a
+written buffer of one element on another, would ask one thread here. -/
+theorem lit1_many :
+    (∃ p ∈ lit1_safe.paths,
+      Kernel.pathBase lit1.prog.layout lit1.fn_0 (p.length + 1) 0 [] p = true) ∧
+    (∀ p ∈ lit1_safe.paths,
+      Kernel.pathBase lit1.prog.layout lit1.fn_0 (p.length + 1) 1 [] p = false) ∧
+    lit1_safe.foot.launch (launch2 1 1 8 1) = true := by
+  decide +kernel
+
+-- The base test before it was tied to a buffer: a `load` or `store` whose pointer
+-- `Kernel.bufParam` reads as some buffer's base is one `Kernel.effBase` accepts at some parameter.
+example (l : Layout) (fn : Func) (fuel : Nat) (ctx : List Summary) {x : SEff} {lbl pc : Nat}
+    {v p : SVal} (hx : x = .load lbl pc p ∨ x = .store lbl pc v p) :
+    (∃ i, Kernel.effBase l fn fuel ctx i x = true) ↔
+      (Kernel.bufParam l fn fuel ctx p).isSome = true := by
+  rcases hx with rfl | rfl <;> simp [Kernel.effBase, Option.isSome_iff_exists]
+
+set_option mojo_import.root "tests/foot" in
+mojo_import "dead_sext.nvptx.ll" as dsx
+
+set_option mojo_kernel.share true in
+mojo_foot dsx_safe := dsx.prog dsx.fn_0
+
+-- The dead `sext`'s parameter is a footprint scalar below the sign bit; the buffers are lit1's.
+#guard dsx_safe.foot.scalars == [{ param := 2, width := 32, bound := 2 ^ 31 }]
+#guard dsx_safe.foot.bufs == lit1_safe.foot.bufs
 
 end MojoProofTest.FootBase

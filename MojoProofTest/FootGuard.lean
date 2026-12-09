@@ -116,7 +116,7 @@ def textPaths (text : String) :
 #guard match textPaths (vaddText.replace cut "br label %21") with
   | some (P, fn, ps) =>
     coversEntryWith false P fn ps && noAlloca ps && pathTree ps && ps.length == 1 &&
-      (ps.mapM fun p => Kernel.pathAccs P fn (p.length + 1) [] [] p).isNone &&
+      (ps.mapM fun p => Kernel.pathAccs P fn (p.length + 1) [] [] [] p).isNone &&
       (Kernel.footOf P fn ps).isNone
   | none => false
 
@@ -162,7 +162,8 @@ refuses the path through block `%21`, and `Kernel.footOf` refuses the paths, who
 (`Kernel.pathAccs`) and obligations (`Kernel.pathObls`) pass. By evaluation. -/
 theorem footOf_zero_other :
     Kernel.zeroAt Kernels.vadd.prog fnZ (.fp .float) 21 9 0 = false ∧
-    (zeroPaths.mapM fun p => Kernel.pathAccs Kernels.vadd.prog fnZ (p.length + 1) [] [] p).isSome ∧
+    (zeroPaths.mapM fun p =>
+      Kernel.pathAccs Kernels.vadd.prog fnZ (p.length + 1) [] [] [] p).isSome ∧
     zeroPaths.all (fun p => Kernel.pathObls Kernels.vadd.prog fnZ (p.length + 1) [3] [0, 1, 2] []
       p) ∧
     !zeroPaths.all (fun p => Kernel.pathStores Kernels.vadd.prog fnZ (p.length + 1) [3] [] p) ∧
@@ -257,11 +258,11 @@ space than the generic one, which the start's argument check (`argOk`) refuses a
 -/
 def qS : Param := ⟨.ptr 1, [.flag "noundef", .ty "byval" (.struct [.ptr 0, .int 64])], some 0⟩
 
-/-- `Kernel.footOf` without its check of the parameters' `byval` attributes (`Kernel.byvalOne`):
-its body before that check (a mutant). -/
+/-- `Kernel.footWith` at no map without its check of the parameters' `byval` attributes
+(`Kernel.byvalOne`): its body before that check (a mutant). -/
 def footOfOld (P : Program) (fn : Func) (paths : List (List (Nat × List Cond × Summary))) :
     Option Kernel.Foot :=
-  match paths.mapM fun p => Kernel.pathAccs P fn (p.length + 1) [] [] p with
+  match paths.mapM fun p => Kernel.pathAccs P fn (p.length + 1) [] [] [] p with
   | none => none
   | some accs =>
     match accs.flatten.foldlM (fun bs a => Kernel.addBuf a.1 bs) [] with
@@ -272,22 +273,25 @@ def footOfOld (P : Program) (fn : Func) (paths : List (List (Nat × List Cond ×
       let s₀ := (accs.flatten.filterMap (·.2)).eraseDups
       let s₁ := s₀ ++ Kernel.bitScalars fn paths s₀
       let scalars := s₁ ++ Kernel.prodScalars fn bufs s₁
+      let sc := scalars.map (·.param) ++ Kernel.defArgs fn
       if (bufs.all fun e => e.xor.all fun q => scalars.any (·.param == q)) &&
           (bufs.all fun e => !(e.inv && e.writes)) &&
           (scalars.all fun s => fn.params[s.param]?.any (·.byval?.isNone)) &&
-          (paths.all fun p => Kernel.pathConds P fn (p.length + 1) (scalars.map (·.param)) [] p) &&
-          paths.all fun p => Kernel.pathObls P fn (p.length + 1) (scalars.map (·.param))
-              (bufs.map (·.param)) [] p &&
-            Kernel.pathStores P fn (p.length + 1) (scalars.map (·.param)) [] p then
-        some ⟨bufs, scalars, fun L =>
-          (!(paths.any (fun p => Kernel.pathBase P.layout fn (p.length + 1) [] p) &&
-              bufs.any fun e => e.writes && Kernel.unitExt e.extent) ||
-            volume L.grid * volume L.block == 1) && Kernel.launchOf P fn L⟩
+          (paths.all fun p => Kernel.pathConds P fn (p.length + 1) sc [] p) &&
+          paths.all fun p => Kernel.pathObls P fn (p.length + 1) sc (bufs.map (·.param)) [] p &&
+            Kernel.pathStores P fn (p.length + 1) sc [] p then
+        some { bufs, scalars, maps := [],
+               launch := fun L =>
+                 (!(bufs.any fun e => e.writes && Kernel.unitExt e.extent &&
+                     paths.any fun p => Kernel.pathBase P.layout fn (p.length + 1) e.param [] p) ||
+                   volume L.grid * volume L.block == 1) && Kernel.launchOf P fn L }
       else none
 
--- The mutant is `Kernel.footOf` without the checks: the checks, then the mutant's body.
+-- The mutant is `Kernel.footWith` at no map without the checks: the checks, then the mutant's
+-- body. At the `ret void` kernel below `Kernel.footOf` is `Kernel.footWith` at no map: it has no
+-- load, so `Kernel.mapBufs` is empty and `Kernel.footMaps` is `[[]]`.
 example (P : Program) (fn : Func) (paths : List (List (Nat × List Cond × Summary))) :
-    Kernel.footOf P fn paths =
+    Kernel.footWith P fn [] paths =
       if !fn.params.all Kernel.byvalOne ||
           !fn.byvalPlaced P.layout (fn.params.map fun _ => .undef) ||
           !(Kernel.fnStride fn).all (fun C => decide (C < 2 ^ 31))

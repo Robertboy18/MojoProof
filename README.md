@@ -9,7 +9,7 @@ elementwise kernels' Float32 code, retyped to each float format, is proved at ev
 code is what Mojo itself compiles at f16 and bf16. For every program, one complete run of a launch with no fault, no
 race and no broken `!invariant.load` promise, from a memory whose pointers name only its own blocks, shows that every
 thread schedule ends with the same memory blocks (the traces may differ), at a fixed address and float choice. Along the
-way I've filed 37 issues on Mojo and MAX, and the first fix is already merged. Most of Modular's kernels are still ahead
+way I've filed 38 issues on Mojo and MAX, and the first fix is already merged. Most of Modular's kernels are still ahead
 of us, and help is very welcome: you don't need to know Lean to try one, a coding agent and
 [CONTRIBUTING.md](CONTRIBUTING.md) are enough to start :)
 

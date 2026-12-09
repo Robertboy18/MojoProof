@@ -24,8 +24,8 @@ launch's arguments and memory:
 * `Kernel.FootBuf`, `Kernel.FootScalar` and `Kernel.Foot`: a footprint, its buffers (the
   parameter, the extent term, the alignment, whether a path reads or writes it, the address
   space of its accesses, whether a path loads it with `!invariant.load`), its scalars (the
-  parameter, the width and a bound) and the launch shape its offsets assume (a test of the
-  launch).
+  parameter, the width and a bound), the launch shape its offsets assume (a test of the
+  launch) and its maps (a parameter whose buffer's `i32` entries are below an extent).
 * `Mem.KeepsBlocks m m'`: every block of `m` is a block of `m'`, kept by every launch allocation
   (`Mem.KeepsBlocks.allocNext`) and transitive (`Mem.KeepsBlocks.trans`);
   `Mem.FitsIn l m c a size`: block `c`'s address in space `a`
@@ -39,17 +39,18 @@ launch's arguments and memory:
   buffer's argument names a live global buffer of the extent's value (`Mem.Buffer`, read-only
   unless a path writes it) whose bytes do not wrap (`Mem.Fits`), the buffers are distinct
   blocks, each scalar is a word of its width below its bound, the extent of each buffer a path
-  reads is data (`Mem.DataBytes`), and each extent is below the sign bit of its space's
-  pointers at addresses there that do not wrap (`nowrap`, `Mem.FitsIn`).
+  reads is data (`Mem.DataBytes`), each extent is below the sign bit of its space's
+  pointers at addresses there that do not wrap (`nowrap`, `Mem.FitsIn`), and each `i32` cell of
+  a map's block that holds a word holds one below the map's extent (`maps`).
 * `Kernel.Extent.fits l sp t`: the extent `t` names an argument or is below the bound `nowrap`
   asks of it in space `sp`, the check `Sym.Kernel.footOf` asks of each buffer's extent: a test
   of closed extents only (an extent that names an argument passes it at any value).
 * `Kernel.oneD L`: the one-dimensional launch shape, side 1 in `y` and `z` for the grid and
   the block.
 
-The checker that computes a footprint from a kernel's paths (`Sym.Kernel.footOf`), the readers of
-its operands, the index bound and the start's theorem at a footprint's caller are in
-MojoProof/Kernels/Foot.lean.
+The checker that computes a footprint from a kernel's paths (`Sym.Kernel.footOf`) and the start's
+theorem at a footprint's caller are in MojoProof/Kernels/Foot.lean, the readers of its operands
+and the index bound in MojoProof/Kernels/FootRead.lean.
 -/
 
 namespace MojoProof.Sem
@@ -220,11 +221,13 @@ structure Kernel.FootScalar where
   bound : Nat
   deriving DecidableEq, Repr
 
-/-- **A kernel's footprint**: the buffers its paths access, the scalars its offsets read, and
-the launch shape its offsets assume, a test of the launch (for an index of `x` registers only,
-side 1 in `y` and `z` for the grid and the block). -/
+/-- **A kernel's footprint**: the buffers its paths access, the scalars its offsets read, the
+launch shape its offsets assume, a test of the launch (for an index of `x` registers only, side 1
+in `y` and `z` for the grid and the block), and its maps: pairs `(q, T)` of a parameter `q` whose
+buffer holds `i32` entries and an extent `T` every entry is below (`Kernel.Foot.Pre`'s field
+`maps`), the bound `Sym.Kernel.idxUbMaps` gives an index loaded from that buffer. -/
 structure Kernel.Foot where
-  /-- Builds a footprint from its three fields. -/
+  /-- Builds a footprint from its four fields. -/
   mk ::
   /-- The buffers. -/
   bufs : List Kernel.FootBuf
@@ -232,6 +235,8 @@ structure Kernel.Foot where
   scalars : List Kernel.FootScalar
   /-- The launch shape the offsets assume. -/
   launch : Launch → Bool
+  /-- The maps: a parameter whose buffer's `i32` entries are below an extent, with that extent. -/
+  maps : List (Nat × Kernel.Extent)
 
 /-- **The parameters a product extent multiplies**: for an extent `Kernel.prodExt qs` of a
 nonempty list of parameters `qs` times a literal (`.mul (.mul (.word q) _) (.const _)`), the
@@ -242,14 +247,18 @@ def Kernel.prodWords : Kernel.Extent → List Nat
   | .mul (.word q) r => q :: Kernel.prodWords r
   | _ => []
 
-/-- **A footprint's product factors**: the parameters of each buffer's extent that is a count
-times a literal, of the count (`Kernel.prodWords`), in order: none at a word parameter's or a
-literal's count, so only a count `Kernel.guardCnt` reads at a product guard names one.
-`Kernel.Foot.Pre`'s field `ints` asks a word of each. -/
-def Kernel.Foot.factors (F : Kernel.Foot) : List Nat :=
-  F.bufs.flatMap fun e => match e.extent with
+/-- **The product factors of a list of buffers**: the parameters of each buffer's extent that is
+a count times a literal, of the count (`Kernel.prodWords`), in order: none at a word parameter's
+or a literal's count, so only a count `Kernel.guardCnt` reads at a product guard names one. Read
+by `Kernel.Foot.factors` and `Kernel.prodScalars`. -/
+def Kernel.bufFactors (bufs : List Kernel.FootBuf) : List Nat :=
+  bufs.flatMap fun e => match e.extent with
     | .mul c (.const _) => Kernel.prodWords c
     | _ => []
+
+/-- **A footprint's product factors**: those of its buffers (`Kernel.bufFactors`).
+`Kernel.Foot.Pre`'s field `ints` asks a word of each. -/
+def Kernel.Foot.factors (F : Kernel.Foot) : List Nat := Kernel.bufFactors F.bufs
 
 /-- **The one-dimensional launch shape**: the grid and the block have side 1 in `y` and `z`. -/
 def Kernel.oneD (L : Launch) : Bool :=
@@ -306,10 +315,13 @@ parameter's type, or of `T` for `byval(T)`, naming no block of another address s
 type, which the other fields do not give: an `i8` word for an `i32` parameter meets them); and
 the argument of every product factor (`Kernel.Foot.factors`) that is an integer parameter with no
 `byval` is a word of its width (`ints`: the field `typed` lets `poison` and `undef` pass at every
-type). It says nothing of the data's values. -/
+type); and the argument of each map's parameter (`Kernel.Foot.maps`) names a block each of whose
+`i32` cells (four bytes from a multiple of 4, within the block's size) that holds a word holds one
+below the map's extent (`maps`, which asks nothing at no map). Of the data's values it says only
+that. -/
 structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : List Val) (m : Mem) :
     Prop where
-  /-- Builds the caller's side of a footprint from its twelve fields. -/
+  /-- Builds the caller's side of a footprint from its thirteen fields. -/
   mk ::
   /-- `m` is closed for the arguments. -/
   closed : m.Closed args
@@ -352,6 +364,11 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
   word of its width. -/
   ints : ∀ q ∈ F.factors, ∀ (p : Param) (w : Nat), fn.params[q]? = some p → p.ty = .int w →
     p.byval? = none → ∃ v : BitVec w, args[q]? = some (.bits w v)
+  /-- The argument of each map's parameter names a block each of whose `i32` cells within its
+  size that holds a word holds one below the map's extent. -/
+  maps : ∀ q T, (q, T) ∈ F.maps → ∃ c b, Kernel.argBlock fn args q = some c ∧
+    m.blocks c = some b ∧ ∀ i, 4 * i + 4 ≤ b.size → ∀ w (v : BitVec w),
+      l.decode (.int 32) (b.read (4 * i) 4) = some (.bits w v) → v.toNat < T.eval args
 
 -- `Kernel.Foot.Pre`'s field `ints` at c0d39af3 asked a word of every integer parameter with no
 -- `byval`, a product factor or not; it does not follow from the field now: at a footprint with no

@@ -175,7 +175,7 @@ at statement 8, through node 7 (the `getelementptr` of statement 7), in the cont
 and 4 (the latest first) with the entry block's condition, node 15, taken as true, at the
 first path's fuel 4: the output buffer (parameter 2, extent the count times 4, written) and the
 count (parameter 3, 32 bits, below `2 ^ 31`), by evaluation. -/
-theorem vadd_store_acc : Kernel.accOf Kernels.vadd.prog Kernels.vadd.fn_0 4 [vaddB21.2.2, vaddS4]
+theorem vadd_store_acc : Kernel.accOf Kernels.vadd.prog Kernels.vadd.fn_0 4 [] [vaddB21.2.2, vaddS4]
     [([vaddS4], .node 15, true)] true false (.fp .float) 0 (some 4) (.node 7) =
       some (⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false, none⟩,
         some ⟨3, 32, 2 ^ 31⟩) := by
@@ -199,11 +199,11 @@ theorem vadd_store_guard :
 /-- vector_addition's first path's accesses, through block 21, at its fuel 4, from no block
 before and no guard (`Kernel.footOf`'s start); `vaddAccs_of`. -/
 def vaddAccs : List (Kernel.FootBuf × Option Kernel.FootScalar) :=
-  (Kernel.pathAccs Kernels.vadd.prog Kernels.vadd.fn_0 4 [] [] Kernels.vadd.paths.head!).getD []
+  (Kernel.pathAccs Kernels.vadd.prog Kernels.vadd.fn_0 4 [] [] [] Kernels.vadd.paths.head!).getD []
 
 /-- `Kernel.pathAccs` gives `vaddAccs` at vector_addition's first path, by evaluation. -/
 theorem vaddAccs_of :
-    Kernel.pathAccs Kernels.vadd.prog Kernels.vadd.fn_0 4 [] [] Kernels.vadd.paths.head! =
+    Kernel.pathAccs Kernels.vadd.prog Kernels.vadd.fn_0 4 [] [] [] Kernels.vadd.paths.head! =
       some vaddAccs := by
   decide +kernel
 
@@ -227,7 +227,7 @@ the count as its scalar; it is a `load` or `store` through a `getelementptr` nod
 key `k`, and `%15` bounds `k` by parameter 3 at width 32. The split, the guards and each effect's
 access by evaluation; the guard of each occurrence from the theorem. -/
 theorem vadd_path_guard : ∀ j < 3, ∃ x a, vaddB21.2.2.effs[j]? = some x ∧ vaddAccs[j]? = some a ∧
-    Kernel.effAcc Kernels.vadd.prog Kernels.vadd.fn_0 4 [vaddB21.2.2, vaddS4]
+    Kernel.effAcc Kernels.vadd.prog Kernels.vadd.fn_0 4 [] [vaddB21.2.2, vaddS4]
       [([vaddS4], .node 15, true)] x = some (some a) ∧ a.2 = some ⟨3, 32, 2 ^ 31⟩ ∧
     ∃ lbl pc p, (x = .load lbl pc p ∨ ∃ v, x = .store lbl pc v p) ∧
     ∃ ctx₁ glbl gpc base idx k tw,
@@ -240,7 +240,7 @@ theorem vadd_path_guard : ∀ j < 3, ∃ x a, vaddB21.2.2.effs[j]? = some x ∧ 
     decide +kernel
   have key : ∀ j < 3, vaddB21.2.2.effs[j]? = some vaddB21.2.2.effs[j]! ∧
       vaddAccs[j]? = some (vaddAccs.getD j guardAcc) ∧
-      Kernel.effAcc Kernels.vadd.prog Kernels.vadd.fn_0 4 [vaddB21.2.2, vaddS4]
+      Kernel.effAcc Kernels.vadd.prog Kernels.vadd.fn_0 4 [] [vaddB21.2.2, vaddS4]
         [([vaddS4], .node 15, true)] vaddB21.2.2.effs[j]! = some (some (vaddAccs.getD j guardAcc)) ∧
       (vaddAccs.getD j guardAcc).2 = some ⟨3, 32, 2 ^ 31⟩ ∧
       (vaddAccs.getD j guardAcc).1.xor = none := by decide +kernel
@@ -259,7 +259,7 @@ theorem vadd_path_guard : ∀ j < 3, ∃ x a, vaddB21.2.2.effs[j]? = some x ∧ 
 
 -- `vadd_path_guard` before, at the store (some effect, some guards, all `%15`): it follows.
 example : ∃ (j : Nat) (x : SEff), vaddB21.2.2.effs[j]? = some x ∧ ∃ gs₀,
-    Kernel.effAcc Kernels.vadd.prog Kernels.vadd.fn_0 4 [vaddB21.2.2, vaddS4] gs₀ x =
+    Kernel.effAcc Kernels.vadd.prog Kernels.vadd.fn_0 4 [] [vaddB21.2.2, vaddS4] gs₀ x =
       some (some (⟨2, .mul (.word 3) (.const 4), 4, false, true, 0, false, none⟩,
         some ⟨3, 32, 2 ^ 31⟩)) ∧
     (∀ g ∈ gs₀, g = ([vaddS4], .node 15, true)) ∧
@@ -312,7 +312,7 @@ key `k` a guard bounds by the count, and that guard is guard `j` of `guardGs`, t
 `guardGs` that bounds `k` (`Kernel.guardCount`). The accesses, keys and counts by evaluation; the
 guard from the theorem. -/
 theorem guard_two :
-    Kernel.pathAccs Kernels.vadd.prog Kernels.vadd.fn_0 4 [vaddS4] guardGs [(21, [], guardS2)] =
+    Kernel.pathAccs Kernels.vadd.prog Kernels.vadd.fn_0 4 [] [vaddS4] guardGs [(21, [], guardS2)] =
       some [guardAcc, guardAcc] ∧
     ∀ j < 2, ∃ x, guardS2.effs[j]? = some x ∧ ∃ lbl pc p, x = .load lbl pc p ∧
       ∃ ctx₁ glbl gpc base idx k tw,
@@ -320,10 +320,10 @@ theorem guard_two :
         Kernel.indexKey Kernels.vadd.prog Kernels.vadd.fn_0 4 ctx₁ idx = some (k, tw) ∧
         ∃ g, guardGs[j]? = some g ∧ Kernel.guardCount Kernels.vadd.fn_0 4 k g = some (3, 32) ∧
         ∀ g' ∈ guardGs, Kernel.guardCount Kernels.vadd.fn_0 4 k g' = some (3, 32) → g' = g := by
-  have hp : Kernel.pathAccs Kernels.vadd.prog Kernels.vadd.fn_0 4 [vaddS4] guardGs
+  have hp : Kernel.pathAccs Kernels.vadd.prog Kernels.vadd.fn_0 4 [] [vaddS4] guardGs
       [(21, [], guardS2)] = some [guardAcc, guardAcc] := by decide +kernel
   have key : ∀ j < 2, guardS2.effs[j]? = some guardS2.effs[j]! ∧
-      Kernel.effAcc Kernels.vadd.prog Kernels.vadd.fn_0 4 [guardS2, vaddS4] guardGs
+      Kernel.effAcc Kernels.vadd.prog Kernels.vadd.fn_0 4 [] [guardS2, vaddS4] guardGs
         guardS2.effs[j]! = some (some guardAcc) ∧
       (match guardS2.effs[j]! with | .load .. => true | _ => false) = true ∧
       ∀ g ∈ guardGs, (match guardS2.effs[j]! with

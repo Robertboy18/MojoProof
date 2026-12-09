@@ -942,7 +942,7 @@ def textTests : Array String :=
       ret void\n\
     }\n\
     !0 = !{}" 1 none) ++
-  checkFault "!range load" "metadata !range"
+  checkFault "!range load" "carries !range !0, a metadata kind this library does not read"
     (runText "define ptx_kernel void @k(ptr addrspace(1) %0) {\n\
       %2 = load i32, ptr addrspace(1) %0, align 4, !range !0\n\
       ret void\n\
@@ -1164,7 +1164,8 @@ def paramAttrTests : Array String :=
   checkWords "shared global (control)" [] (shared "internal addrspace(3) global i32 undef") ++
   checkFault "external constant shared global" "external constant shared global"
     (shared "external addrspace(3) constant i32") ++
-  checkFault "phi metadata" "metadata !noundef" (phi ", !noundef !0") ++
+  checkFault "phi metadata" "!noundef !0 on a phi, which LangRef allows"
+    (phi ", !noundef !0") ++
   checkWords "phi (control)" [] (phi "")
 
 /-- Small kernels for intrinsic declarations' attributes, each with the fault or the words it must
@@ -1505,7 +1506,7 @@ def launchTests : IO (Array String) := do
     checkFault "maxntidx 64 annotation at 65" "beyond nvvm.maxntid 64"
       (runText (ann "" "maxntidx" 64) 65 fun b => [b]) ++
     checkWords "kernel annotation" [] (runText (ann "" "kernel" 1) 7 fun b => [b]) ++
-    checkFault "maxnreg annotation" "nvvm.annotations key maxnreg"
+    checkFault "maxnreg annotation" "!nvvm.annotations entry !0 on @k has the key maxnreg"
       (runText (ann "" "maxnreg" 32) 7 fun b => [b]) ++
     checkFault "maxntid attribute and annotation that disagree" "that disagree"
       (runText (ann "\"nvvm.maxntid\"=\"64\"" "maxntidx" 32) 7 fun b => [b]) ++

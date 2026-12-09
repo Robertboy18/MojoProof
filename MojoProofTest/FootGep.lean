@@ -154,9 +154,9 @@ theorem gep_space :
 -- `footOf` refuses `fnAt 1` at its accesses: the store's address is typed in space 1, the
 -- buffer's field in the generic space.
 #guard (Kernels.cumsumClear_safe.paths.mapM fun p =>
-  Kernel.pathAccs Kernels.cumsumClear.prog (fnAt 1) (p.length + 1) [] [] p).isNone
+  Kernel.pathAccs Kernels.cumsumClear.prog (fnAt 1) (p.length + 1) [] [] [] p).isNone
 #guard (Kernels.cumsumClear_safe.paths.mapM fun p =>
-  Kernel.pathAccs Kernels.cumsumClear.prog (fnAt 0) (p.length + 1) [] [] p).isSome
+  Kernel.pathAccs Kernels.cumsumClear.prog (fnAt 0) (p.length + 1) [] [] [] p).isSome
 
 set_option mojo_import.root "tests/foot" in
 mojo_import "cast_copy.nvptx.ll" as cc
@@ -183,7 +183,7 @@ the check accepts at the scalar's parameter 2 and the buffers' parameters `bs`, 
 footprint `Kernel.footOf` gives with `ccFam.foot`'s buffers and scalars. -/
 def ccText? (t : String) (bs : List Nat) : Option (Bool × Bool × Bool) := do
   let (P, fn, ps) ← textPaths t
-  some ((ps.mapM fun p => Kernel.pathAccs P fn (p.length + 1) [] [] p).isSome,
+  some ((ps.mapM fun p => Kernel.pathAccs P fn (p.length + 1) [] [] [] p).isSome,
     ps.all (fun p => Kernel.pathObls P fn (p.length + 1) [2] bs [] p),
     (Kernel.footOf P fn ps).map (fun F : Kernel.Foot => (F.bufs, F.scalars)) ==
       some (ccFam.foot.bufs, ccFam.foot.scalars))

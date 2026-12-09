@@ -15,11 +15,11 @@ and blocks two imports share are defined once is checked by the gate's `DUPDEF` 
 `mojo_import`'s core (`quoteProgram`: the definitions, the evaluation check and the printed-token
 check) runs on text by `#quote_text`, which pins the names the parser gave: an unnamed result after
 a named entry block, used and discarded, and the unnamed parameters and blocks LLVM numbers, are
-imported (the names the parser gives are the one normalization of the token check, `parseTokens`);
+imported (the names the parser gives are a normalization of the token check, `parseTokens`);
 `%00` is `%0`, and so are `@00` and the label `01:` the decimal of their number; a valueless string
-attribute (`"nvvm.grid_constant"`) is imported and printed back. A printed token that differs from
-the text's is still refused: `i1 1`, which prints as `true`, and the spelling `"k"=""` of a
-valueless attribute.
+attribute (`"nvvm.grid_constant"`) is imported and printed back; `i1 1`, which prints as `true`, is
+imported, as the parser reports the spelling (`St.spell`). A printed token that differs from the
+text's is still refused: the spelling `"k"=""` of a valueless attribute.
 -/
 
 namespace MojoProofTest
@@ -91,7 +91,7 @@ info: #["0", "1"]
 #guard_msgs (whitespace := lax) in
 #quote_text "define ptx_kernel void @k(ptr align 64 \"nvvm.grid_constant\" %0) {\n  ret void\n}\n"
 
-/-- error: mojo_import: the printed term of text differs from the file at line 2 -/
+/-- info: #["0"] [] -/
 #guard_msgs in
 #quote_text "define i1 @f() {\n  ret i1 1\n}\n"
 

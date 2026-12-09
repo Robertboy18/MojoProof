@@ -78,8 +78,8 @@ proof line (docs/proofs/safe.md, "The spec-free mode").
   `Kernel.footOf` accepts the paths, the program's tests `Kernel.progOk`, the footprint's launch
   test, the test of its caller's side `Kernel.Foot.pre?`, and `sharedFits`; on the data route
   below, when the memory's `next` is positive and its block 0 absent, `Kernel.Foot.pre?` as the
-  right side of `Kernel.Foot.pre?_of_data`, which reads no byte of the memory and is equal to it
-  at every memory of `Mem.DataBelow`). `hm` (whose type,
+  right side of `Kernel.Foot.pre?_of_data`, which reads no byte of the memory but the maps' cells
+  and is equal to it at every memory of `Mem.DataBelow`). `hm` (whose type,
   `m.BytesIn m.Known`, the route's theorems do not use) and `hf` are checked as the next item
   says. After `n.safe` it adds, by `mojo_foot`'s code
   (`elabFam`, MojoProof/Kernels/FootCmd.lean), `n.foot` (the footprint), its equation n.foot_eq
@@ -94,18 +94,19 @@ proof line (docs/proofs/safe.md, "The spec-free mode").
   positions below its size, checked as `hm` is) or `m` elaborates to an application of
   `Witness.mem` (`Witness.mem_data`, `Witness.mem_pos`, `Witness.mem_zero`): the launch test by
   `decide +kernel`, then `Kernel.Foot.pre?_of_data` (with `hd`, `next` positive and no block 0
-  each by `decide +kernel`) and the remainder, which reads no byte of the memory, by
-  `decide +kernel`, so neither the evaluation nor the kernel's check reads a byte of the
-  memory (their cost grows with the blocks' sizes, far less than the scan's). Else the scan: the
-  launch test and `Kernel.Foot.pre?` by one `decide +kernel`, which reads every byte below each
-  block's size (`Mem.checkClosed`) and each read extent (`Mem.dataBytes?`). An earlier theorem
-  `Kernel.footOf P fn paths = some c` (the least name) is reused: `n.foot` and its equation are then
-  aliases of `c` and that theorem, and likewise `n.fam` of an earlier theorem of its statement; if
-  the environment has `n.foot`, its equation n.foot_eq or `n.fam`, as a declaration or an alias,
-  the command is refused (`freshNames`). No admission is decided and no thread is run, so the
-  cost does not grow with the threads; `n.apart` and `n.obs` (at `Kernel.Apart`, which this route
-  does not prove) are not added (`Kernel.Sound.exists_obs` at `n.safe_at` gives a run). When
-  `Kernel.footRoute` fails, the admission as above, its errors and messages unchanged.
+  each by `decide +kernel`) and the remainder, which reads no byte of the memory but the maps'
+  cells, by `decide +kernel`, so neither the evaluation nor the kernel's check reads a byte of the
+  memory but the maps' cells (their cost grows with the blocks' sizes, far less than the scan's).
+  Else the scan: the launch test and `Kernel.Foot.pre?` by one `decide +kernel`, which reads every
+  byte below each block's size (`Mem.checkClosed`) and each read extent (`Mem.dataBytes?`). An
+  earlier theorem `Kernel.footOf P fn paths = some c` (the least name) is reused: `n.foot` and its
+  equation are then aliases of `c` and that theorem, and likewise `n.fam` of an earlier theorem of
+  its statement; if the environment has `n.foot`, its equation n.foot_eq or `n.fam`, as a
+  declaration or an alias, the command is refused (`freshNames`). No admission is decided and no
+  thread is run, so the cost does not grow with the threads; `n.apart` and `n.obs` (at
+  `Kernel.Apart`, which this route does not prove) are not added (`Kernel.Sound.exists_obs` at
+  `n.safe_at` gives a run). When `Kernel.footRoute` fails, the admission as above, its errors and
+  messages unchanged.
 * What the theorems rest on (`Mutate.refuseForeign`): every term of the caller's in a theorem the
   command adds, and every earlier theorem it reuses by its type instead of proving, is refused
   when a constant it names depends, through `Lean.collectAxioms` (every constant its type and
@@ -493,7 +494,8 @@ first failure. -/
       evalExpr Bool (mkConst ``Bool) (← edit (← instantiateMVars e))
   -- on the data route, when `next` is positive and block 0 absent, each `Kernel.Foot.pre?` of
   -- `Kernel.footRoute`'s body as the right side of `Kernel.Foot.pre?_of_data`, which reads no byte
-  -- of the memory and equals it at a memory of `Mem.DataBelow` (`hd`, or `Witness.mem_data`)
+  -- of the memory but the maps' cells and equals it at a memory of `Mem.DataBelow` (`hd`, or
+  -- `Witness.mem_data`)
   let onData ← if a.isNone || (a[8].isNone && !wit) then pure false else
     evalB `(decide (0 < ($m).next) && (($m).blocks 0).isNone)
   -- the right side under the theorem's eight binders (`F`, `fn`, `l`, `args`, `m`, `h`, `hp`,
@@ -639,7 +641,8 @@ first failure. -/
         and each read extent"
       else s!"its launch test evaluated by the kernel, and the caller's side's test \
         (`Kernel.Foot.pre?`) by `Kernel.Foot.pre?_of_data` at the memory's data bytes ({hdTxt}), \
-        its remainder, which reads no byte of the memory, evaluated by the kernel"
+        its remainder, which reads no byte of the memory but the maps' cells, evaluated by the \
+        kernel"
     addDocStringCore (base ++ `safe_at) s!"**`{fnText}` is safe at one launch**: at the launch \
       `{Ltext}`, the arguments `{args.raw.prettyPrint}` and the memory `{m.raw.prettyPrint}`, at \
       the one address choice `{ch.raw.prettyPrint}` and oracle `{ω.raw.prettyPrint}`: \

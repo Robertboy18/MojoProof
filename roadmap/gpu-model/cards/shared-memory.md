@@ -18,7 +18,8 @@ level: L1
 and, if the launch asks for it, a dynamic block. Its threads share it; other blocks do not see it.
 
 **In Lean.** `MojoProof.Sem.shared` allocates a block of threads' shared globals and dynamic
-block (`Launch.dynShared` bytes); `shared_blocks` and `shared_closed` keep the memory's
+block (`Launch.dynShared` bytes; zero bytes when no `external` shared global names it, `dynSize`,
+but still a block, `Mem.allocNext`); `shared_blocks` and `shared_closed` keep the memory's
 invariants. An `external constant` shared global is refused. The block checker takes a
 `getelementptr`, `load` or `store` on a shared global (a `load` after a `store` too, as
 `SNode.loadAfter`): its pointer is the node `SNode.globalAt`, whose value is the context's

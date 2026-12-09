@@ -1044,25 +1044,29 @@ example (args : List Val) (g : Grid) (k : Nat) (M : Mem)
     · exact absurd hwr (by decide)
     · exact .inr ⟨Option.some.inj (hb.symm.trans ho), hi, hk, hoff, hl⟩
 
+/-- The parameters vector_addition's footprint checks read as words: `vaddF`'s scalars' and the
+`noundef` integer ones (`Kernel.defArgs`), the count `%3` twice. -/
+def vaddSc : List Nat := vaddF.scalars.map (·.param) ++ Kernel.defArgs Kernels.vadd.fn_0
+
 /-- **Block 21's conditions pass the obligation check along `[4, 21]`**: at every valuation `V`
 whose entry block exits to block 21 (`hd`), each condition of vector_addition's block 21 passes
-`Kernel.oblOk` at fuel 4, `vaddF`'s scalars' and buffers' parameters, the summaries of blocks 21
+`Kernel.oblOk` at fuel 4, `vaddSc` and `vaddF`'s buffers' parameters, the summaries of blocks 21
 and 4 and the effects of the summary `V.lastWith` reaches along `[4, 21]`: `Kernel.footOf_obl_at`
 at `vadd_walk21`. One program, every valuation. -/
 theorem vadd_obl21 {V : Valuation} (hd : vaddS4.exit.dest V (vals V vaddS4.nodes) = some 21) :
     ∀ d ∈ vaddB21.2.1, Kernel.oblOk Kernels.vadd.prog Kernels.vadd.fn_0 4
-      (vaddF.scalars.map (·.param)) (vaddF.bufs.map (·.param)) [vaddB21.2.2, vaddS4]
+      vaddSc (vaddF.bufs.map (·.param)) [vaddB21.2.2, vaddS4]
       (V.lastWith false 4 vaddS4 [vaddB21]).2.2.effs d = true :=
   Kernel.footOf_obl_at (qb := [vaddB21]) vaddF_of (vadd_walk21 hd).1 ⟨_, rfl⟩ false V
 
 /-- **At block 21 each `getelementptr` `Kernel.gepOk` accepts `Kernel.total` accepts too**: each
 condition `Cond.ok x` of vector_addition's block 21 that `Kernel.gepOk` accepts at fuel 4,
-`vaddF`'s scalars' and buffers' parameters and the summaries of blocks 21 and 4 is a node
+`vaddSc` and `vaddF`'s buffers' parameters and the summaries of blocks 21 and 4 is a node
 `Kernel.total` accepts there (each is the pointer of an access of block 21). By evaluation. -/
 theorem vadd_gep21 : vaddB21.2.1.all (fun
-    | .ok x => !Kernel.gepOk Kernels.vadd.prog Kernels.vadd.fn_0 4 (vaddF.scalars.map (·.param))
+    | .ok x => !Kernel.gepOk Kernels.vadd.prog Kernels.vadd.fn_0 4 vaddSc
         (vaddF.bufs.map (·.param)) [vaddB21.2.2, vaddS4] x ||
-      Kernel.total Kernels.vadd.prog Kernels.vadd.fn_0 4 (vaddF.scalars.map (·.param))
+      Kernel.total Kernels.vadd.prog Kernels.vadd.fn_0 4 vaddSc
         [vaddB21.2.2, vaddS4] x
     | _ => true) = true := by
   decide +kernel
@@ -1072,7 +1076,7 @@ accepts**: for every launch `L` of `vaddF`'s launch test, arguments `args` and m
 `vaddF.Pre`, start `(g, c)`, thread `k` of `g` with frame `f`, memory `M` and step count `n`, each
 condition `Cond.ok x` of vector_addition's block 21 either evaluates without a fault at block 21's
 entry valuation along `[4, 21]` from thread `k`'s on `M`, or is a node `Kernel.total` accepts at
-fuel 4, `vaddF`'s scalars' parameters and the summaries of blocks 21 and 4:
+fuel 4, `vaddSc` and the summaries of blocks 21 and 4:
 `Kernel.Foot.ok_holds` at `vadd_path1`, whose third case, a node `Kernel.gepOk` accepts,
 `Kernel.total` accepts too at block 21 (`vadd_gep21`). One program, every start. -/
 theorem vadd_ok21 {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
@@ -1084,7 +1088,7 @@ theorem vadd_ok21 {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     (∃ v, x.eval ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).1
       (vals ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).1
         ((Valuation.entry (c k) n M f).lastWith false 4 vaddS4 [vaddB21]).2.2.nodes) = .ok v) ∨
-      Kernel.total Kernels.vadd.prog Kernels.vadd.fn_0 4 (vaddF.scalars.map (·.param))
+      Kernel.total Kernels.vadd.prog Kernels.vadd.fn_0 4 vaddSc
         [vaddB21.2.2, vaddS4] x = true := by
   rcases Kernel.Foot.ok_holds (qb := [vaddB21]) vaddF_of hL hP h hk hf M n vadd_path1 ⟨_, rfl⟩
     vadd_path2_phi (Kernel.IntLoads.of_free (by decide +kernel) (by decide +kernel)) (hd := hd)
@@ -1092,7 +1096,7 @@ theorem vadd_ok21 {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
   · exact .inl hv
   · exact .inr ht
   · have e := List.all_eq_true.1 vadd_gep21 _ hd
-    have hg' : Kernel.gepOk Kernels.vadd.prog Kernels.vadd.fn_0 4 (vaddF.scalars.map (·.param))
+    have hg' : Kernel.gepOk Kernels.vadd.prog Kernels.vadd.fn_0 4 vaddSc
         (vaddF.bufs.map (·.param)) [vaddB21.2.2, vaddS4] x = true := hg
     simp only [hg', Bool.not_true, Bool.false_or] at e
     exact .inr e
@@ -1107,13 +1111,13 @@ example : ({ vaddF with bufs := vaddF.bufs.map fun e => { e with reads := true }
 /-- **Block 21's stores store defined values along `[4, 21]`**: at every valuation `V`, each
 `store` effect of the summary `V.lastWith` reaches along `[4, 21]` is of a `store` statement of
 vector_addition, of some type `t`, and its value is one `Kernel.defV` accepts at `t`, fuel 4,
-`vaddF`'s scalars' parameters and the summaries of blocks 21 and 4: `Kernel.footOf_store_at` at
+`vaddSc` and the summaries of blocks 21 and 4: `Kernel.footOf_store_at` at
 `vadd_path1`. One program, every valuation. -/
 theorem vadd_store21 (V : Valuation) :
     ∀ lbl pc x p, SEff.store lbl pc x p ∈ (V.lastWith false 4 vaddS4 [vaddB21]).2.2.effs →
       ∃ dst vol t pv o al md,
         Kernels.vadd.fn_0.stmtAt lbl pc = some ⟨dst, .store vol (.mk t pv) o al, md⟩ ∧
-          Kernel.defV Kernels.vadd.prog Kernels.vadd.fn_0 4 (vaddF.scalars.map (·.param))
+          Kernel.defV Kernels.vadd.prog Kernels.vadd.fn_0 4 vaddSc
             [vaddB21.2.2, vaddS4] t x = true :=
   Kernel.footOf_store_at (qb := [vaddB21]) vaddF_of vadd_path1 ⟨_, rfl⟩ false V
 

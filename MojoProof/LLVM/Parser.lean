@@ -1,5 +1,7 @@
 import MojoProof.LLVM.Lexer
+import MojoProof.Sem.Layout
 import Std.Data.HashSet
+import Std.Data.TreeSet
 import Std.Data.HashMap
 
 /-!
@@ -18,9 +20,13 @@ number. A number below the counter is refused, as LLVM's parser refuses it ("exp
 numbered '%n' or greater"), so no number is given twice. A number is read by its value (`%00` is
 `%0`, the lexer's `Lexer.numName`). The names the parser gives are recorded with the tokens the
 text leaves out (`St.implicit`): `%n =` before an unnamed result's instruction, `%n` after an
-unnamed parameter's attributes, `n:` before an unlabeled block. `parseTokens` returns the text's
-tokens with those put in, the one normalization of the fidelity check (`printDiff`): the printer
-prints every name, so a printed module has exactly those tokens.
+unnamed parameter's attributes, `n:` before an unlabeled block. The parser records too each token
+it reads that the printer writes in another spelling, with the printer's token (`St.spell`): an
+`i1` operand `1` or `0`, which the printer writes `true` or `false`, and a `switch` case
+`zeroinitializer`, which it writes as the integer 0 (`false` at `i1`). `parseTokens` returns the
+text's tokens with those respelled and the names put in, the two normalizations of the fidelity
+check (`printDiff`), each at a position the parser reports: the printer prints every name and
+those spellings, so a printed module has exactly those tokens.
 Local names are interned: each function's names, in the order the parser meets them, form its
 table `Func.names`, and a local is its index there; a local name outside a function is refused,
 and so is one in an aggregate constant or a constant expression.
@@ -53,8 +59,9 @@ def Attr.alignOk (n : Nat) : Bool := (List.range 33).any (2 ^ · == n)
 
 namespace Parser
 
-/-- Parser state: the tokens, the position, LLVM's counter for unnamed values, and the current
-function's local names (`names`, with the index of each in `index`), if in a function (`inFn`). -/
+/-- Parser state: the tokens, the position, LLVM's counter for unnamed values, the current
+function's local names (`names`, with the index of each in `index`), if in a function (`inFn`), and
+the tokens of the fidelity check's normalizations (`implicit`, `spell`). -/
 structure St where
   /-- The state from its tokens, position, counter and local names. -/
   mk ::
@@ -73,6 +80,10 @@ structure St where
   /-- The names the parser gave to unnamed values and blocks, in order, each as the position of
   the token it is put before and the tokens the text leaves out there (`defineNext`). -/
   implicit : Array (Nat × List Tok) := #[]
+  /-- The tokens the parser read that the printer writes in another spelling, in order, each as
+  its position and the printer's token for it (`spellAs`): fixed tokens, not ones made from the
+  value read, so a value read wrong still prints unlike the text. -/
+  spell : Array (Nat × Tok) := #[]
 
 /-- The parser monad. -/
 abbrev P := StateT St (Except String)
@@ -96,6 +107,10 @@ private def failAt {α : Type} (pos : Nat) (msg : String) : P α := do
 
 private def fail {α : Type} (msg : String) : P α := do failAt (← get).pos msg
 
+/-- Record that the printer writes the next token as `t` (`St.spell`). -/
+private def spellAs (t : Tok) : P Unit :=
+  modify fun s => { s with spell := s.spell.push (s.pos, t) }
+
 private def unsupported {α : Type} (what : String) : P α := do
   fail s!"unsupported {what} '{(← peek).show}'"
 
@@ -117,14 +132,12 @@ private def fits (t : Ty) (v : Value) : P Value := do
 /-- The indices `idx`, refused where `gepStop` stops their walk from source type `src`: at a
 struct whose index is no `i32` constant below its field count, or vector of one such constant, and
 at a type that is no array, vector or struct, which LangRef's "getelementptr" never indexes into.
-The instruction and the constant expression both read their indices here. -/
+The instruction and the constant expression both read their indices here, refused with
+`gepIdxWhy`'s reasons. -/
 private def gepIdx (src : Ty) (idx : List TValue) : P (List TValue) := do
-  match gepStop src idx with
+  match gepIdxWhy src idx with
   | none => return idx
-  | some (.struct _) =>
-    fail "unsupported getelementptr struct index other than an i32 constant below the struct's \
-      field count (or a vector of one such constant)"
-  | some _ => fail "getelementptr index into a type that is no array, vector or struct"
+  | some e => fail e
 
 private def expectP (c : Char) : P Unit := do
   if (← peek) == .punct c then bump else fail s!"expected '{c}', found '{(← peek).show}'"
@@ -359,13 +372,18 @@ mutual
   /-- An operand at type `t`: `value`, refused if it is `true` or `false` and `t` is not `i1`
   (LangRef, "Simple Constants": "The two strings 'true' and 'false' are both valid constants of
   the i1 type"), which is checked before `value` reads them as `1` and `0`, and refused unless it
-  fits `t` (`fits`). Every operand whose type is written reads its constant here. -/
+  fits `t` (`fits`). Every operand whose type is written reads its constant here. An `i1` operand
+  written `1` or `0` is recorded with the printer's token, `true` or `false` (`spellAs`: the
+  printer writes the `i1` constants 1 and 0 so at every operand, `Printer.valueAt`). -/
   partial def valueAt (t : Ty) : P Value := do
     if (← peek) matches .kw "true" | .kw "false" then
       unless t == .int 1 do
         fail s!"the constant '{(← peek).show}' at a type other than i1, where LangRef (\"Simple \
           Constants\") says \"The two strings 'true' and 'false' are both valid constants of the \
           i1 type\""
+    if t == .int 1 then
+      if (← peek) == .int 1 then spellAs (.kw "true")
+      else if (← peek) == .int 0 then spellAs (.kw "false")
     fits t (← value)
 
   /-- A typed operand `T v`. -/
@@ -625,7 +643,13 @@ partial def terminator (op : String) : P Term := do
       if ← acceptP ']' then return acc.toList
       let ct ← ty
       unless ct == t do fail "switch case type differs from the condition type"
-      let c ← int; expectP ','; let l ← label
+      -- the printer writes a case as its integer: `zeroinitializer` as 0, `false` at `i1`
+      if (← peek) == .kw "zeroinitializer" then
+        spellAs (if ct == .int 1 then .kw "false" else .int 0)
+      let c ← match (← valueAt ct).intConst with
+        | some c => pure c
+        | none => fail "unsupported switch case value other than an integer constant"
+      expectP ','; let l ← label
       cases (acc.push (c, l))
     return .switch t v d (← cases #[])
   | "unreachable" => return .unreachable
@@ -826,7 +850,9 @@ partial def md : P MD := do
   | .punct '!' => bump; expectP '{'; let ops ← sepBy '}' md; expectP '}'; return .node ops
   | t => if startsTy t then return .val (← tvalue) else unsupported "metadata"
 
-/-- A whole module. -/
+/-- A whole module. Each `target datalayout` string is checked as it is read (`Sem.Layout.parse`,
+refused at its line), and the last is the module's: LLVM 15's `llvm-as` refuses an invalid
+directive followed by a valid one, and keeps the last of two valid ones. -/
 partial def top : P Module := do
   let rec /-- The rest of the file, read into the module `m` so far. -/
     go (m : Module) : P Module := do
@@ -835,7 +861,13 @@ partial def top : P Module := do
     | .kw "source_filename" => bump; expectP '='; go { m with sourceFilename := some (← str) }
     | .kw "target" =>
       bump
-      if ← acceptKw "datalayout" then expectP '='; go { m with datalayout := some (← str) }
+      if ← acceptKw "datalayout" then
+        expectP '='
+        let p := (← get).pos
+        let l ← str
+        -- every directive is checked as it is read, at its line; the last is the module's
+        if let .error e := Sem.Layout.parse l then failAt p e
+        go { m with datalayout := some l }
       else if ← acceptKw "triple" then expectP '='; go { m with triple := some (← str) }
       else unsupported "target field"
     | .glob n =>
@@ -869,19 +901,24 @@ partial def top : P Module := do
 
 end Parser
 
-/-- An element of `xs` that occurs twice, if any. -/
-private def repeated {α : Type} [BEq α] [Hashable α] (xs : List α) : Option α :=
-  (xs.foldl (init := (({} : Std.HashSet α), (none : Option α))) fun (seen, r) x =>
+/-- The first element of `xs` (in order) equal, by `compare`, to an element before it, or `none`:
+one pass that keeps the set of the elements seen (a `Std.TreeSet`, logarithmic per element). The
+importer's and the start's checks of repeated names use it (`Module.twice`, `Module.mdBad`,
+`Func.loadMdBad`). -/
+def firstDup {α : Type} [Ord α] (xs : List α) : Option α :=
+  (xs.foldl (init := (({} : Std.TreeSet α), (none : Option α))) fun (seen, r) x =>
     (seen.insert x, r <|> if seen.contains x then some x else none)).2
 
-/-- A name `m` defines twice, which LLVM refuses (LangRef, "Identifiers"; the semantics looks
-names up and would take the first): a global or function `@x`, an attribute group `#n`, a
-metadata node `!n` or `!name`, or, in one function, a parameter, block label or result `%x`. -/
+/-- A name `m` defines twice (the semantics looks names up and would take the first): a global
+or function `@x`, an attribute group `#n`, a metadata node `!n`, or, in one function, a parameter,
+block label or result `%x`, which LLVM refuses (LangRef, "Identifiers"); or a named metadata
+`!name`, whose repetition LLVM's parser accepts, appending the operands of the later definitions
+to the first's, and this library refuses (`Module.mdBad` too, for a module built otherwise). -/
 def Module.twice (m : Module) : Option String :=
-  repeated (m.globals.toList.map (s!"@{·.name}") ++ m.funcs.toList.map (s!"@{·.name}") ++
+  firstDup (m.globals.toList.map (s!"@{·.name}") ++ m.funcs.toList.map (s!"@{·.name}") ++
     m.attrGroups.toList.map (s!"#{·.1}") ++ m.mds.toList.map (s!"!{·.1}") ++
     m.namedMD.toList.map (s!"!{·.1}")) <|>
-  m.funcs.findSome? fun f => (repeated (f.params.filterMap (·.name) ++
+  m.funcs.findSome? fun f => (firstDup (f.params.filterMap (·.name) ++
     f.blocks.toList.flatMap fun b => b.label :: b.stmts.toList.filterMap (·.res))).map
       fun i => s!"%{f.names.getD i ""} in @{f.name}"
 
@@ -899,17 +936,25 @@ def splice (toks : Array Token) (ins : Array (Nat × List Tok)) : Array Token :=
     out := out.push t
   return out
 
-/-- Parse a module from its text, with the text's tokens normalized: the tokens of the names the
-parser gives to unnamed parameters, blocks and results put in where LLVM's printer writes them
-(`St.implicit`, `splice`). That is the only change to the tokens: a numbered name is already the
-lexer's token by value (`Lexer.numName`), and a signed one (`%-0`, `-0:`) the lexer refuses.
-Errors name the refused construct and its line. -/
+/-- The tokens `toks` with the token at each position of `sp` replaced by the token given there,
+at its line. -/
+def respell (toks : Array Token) (sp : Array (Nat × Tok)) : Array Token :=
+  sp.foldl (fun ts (i, t) => ts.modify i fun x => { x with tok := t }) toks
+
+/-- Parse a module from its text, with the text's tokens normalized at the positions the parser
+reports: each token the printer writes in another spelling replaced by the printer's token
+(`St.spell`, `respell`: an `i1` operand `1` or `0` by `true` or `false`, a `switch` case
+`zeroinitializer` by `0`, or by `false` at `i1`), then the tokens of the names the parser gives to
+unnamed parameters, blocks and results put in where LLVM's printer writes them (`St.implicit`,
+`splice`). Those are the only changes to the tokens: a numbered name is already the lexer's token by
+value (`Lexer.numName`), and a signed one (`%-0`, `-0:`) the lexer refuses. Errors name the refused
+construct and its line. -/
 def parseTokens (s : ByteArray) : Except String (Module × Array Token) := do
   let toks ← lex s
   let (m, st) ← Parser.top.run { toks }
   if st.pos + 1 != toks.size then throw "trailing tokens"
   if let some n := m.twice then throw s!"'{n}' defined twice"
-  return (m, splice toks st.implicit)
+  return (m, splice (respell toks st.spell) st.implicit)
 
 /-- Parse a module from its text (`parseTokens`). Errors name the refused construct and its
 line. -/

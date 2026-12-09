@@ -95,7 +95,8 @@ of the operands' values along a path (MojoProof/Kernels/FootEval.lean), at
   attributes (its value may be `poison`), whose paths `pathTree` accepts; `vadd_cond_def` and
   `vaddF_conds`: vector_addition's entry condition, an `icmp` of the global index and the
   count's `sext`, is defined for the footprint's scalar (`Kernel.condDef`) and not for no
-  scalar, and `Kernel.footOf_conds` at `vaddF`.
+  scalar, and `Kernel.footOf_conds` at `vaddF` (the scalar's parameter and the `noundef` integer
+  parameters, `Kernel.defArgs`: the count twice).
 * `footOf_byval_count`: `Kernel.footOf` refuses vector_addition's paths for a mutant whose count
   parameter also has `byval(i32)` (the start would install a pointer to a copy in the count's
   register), which the kernel check accepts; `vaddF_regs`: `Kernel.Foot.Pre.regs` at `vaddF`,
@@ -234,7 +235,7 @@ theorem vaddF_pre23 : L23.Valid ∧ vaddF.launch L23 = true ∧
   obtain ⟨ha, hb, hc, hd⟩ := vaddF_abi 5
   refine ⟨valid23, by rw [vaddF_eq.2.2]; rfl, pre5.closed, ha, hb,
     fun p v hq hn m' _ => hc p v hq hn m', hd, ?_, by decide +kernel, ?_, ?_, ?_, rfl,
-    Kernel.intsAt_sound (by decide +kernel)⟩
+    Kernel.intsAt_sound (by decide +kernel), Kernel.mapsOk_sound (by decide +kernel)⟩
   · rw [vaddF_eq.1]
     simp only [List.mem_cons, List.not_mem_nil, or_false]
     rintro e (rfl | rfl | rfl)
@@ -269,7 +270,7 @@ theorem vaddF_pre14 : (launch2 1 1 4 1).Valid ∧ vaddF.launch (launch2 1 1 4 1)
   obtain ⟨ha, hb, hc, hd⟩ := vaddF_abi 4
   refine ⟨launch2_valid (by decide), by rw [vaddF_eq.2.2]; rfl, pre4.closed, ha, hb,
     fun p v hq hn m' _ => hc p v hq hn m', hd, ?_, by decide +kernel, ?_, ?_, ?_, rfl,
-    Kernel.intsAt_sound (by decide +kernel)⟩
+    Kernel.intsAt_sound (by decide +kernel), Kernel.mapsOk_sound (by decide +kernel)⟩
   · rw [vaddF_eq.1]
     simp only [List.mem_cons, List.not_mem_nil, or_false]
     rintro e (rfl | rfl | rfl)
@@ -1086,10 +1087,12 @@ theorem vadd_cond_def : ((Kernels.vadd.paths[0]'(by decide)).head?.map fun (_, _
   decide +kernel
 
 /-- **`Kernel.footOf_conds` at vector_addition**: every branch of its two paths is on a defined
-condition for its scalar, the count (parameter 3). -/
-theorem vaddF_conds : vaddF.scalars.map (·.param) = [3] ∧ ∀ p ∈ Kernels.vadd.paths,
-    Kernel.pathConds Kernels.vadd.prog Kernels.vadd.fn_0 (p.length + 1) [3] [] p = true :=
-  ⟨by rw [vaddF_eq.2.1]; rfl, fun _ hp => by
+condition for its scalar, the count (parameter 3), and its `noundef` integer parameters
+(`Kernel.defArgs`), the count again. -/
+theorem vaddF_conds : vaddF.scalars.map (·.param) = [3] ∧ Kernel.defArgs Kernels.vadd.fn_0 = [3] ∧
+    ∀ p ∈ Kernels.vadd.paths,
+      Kernel.pathConds Kernels.vadd.prog Kernels.vadd.fn_0 (p.length + 1) [3, 3] [] p = true :=
+  ⟨by rw [vaddF_eq.2.1]; rfl, by decide +kernel, fun _ hp => by
     have h := Kernel.footOf_conds vaddF_of hp
     rw [vaddF_eq.2.1] at h
     exact h⟩

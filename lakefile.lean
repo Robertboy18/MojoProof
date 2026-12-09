@@ -28,13 +28,13 @@ require mathlib from git
   "https://github.com/leanprover-community/mathlib4" @ "v4.36.0"
 
 /-- The corpus: an input of the modules that import from it, built before them; as with `sweep`,
-a changed file does not make a built module stale. -/
+a changed or new file makes every module of each library needing it stale. -/
 input_dir corpus where
   path := "tests/corpus"
 
 /-- The sweep's kept files and their manifest, which the modules that import from them or read
-them need: Lake builds it before them, but a changed file does not make a built module stale
-(Lake awaits a library's `needs` and leaves their traces out of its modules' traces). -/
+them need: Lake builds it before them; a changed or new file (not a touch) makes every module of
+each library needing it stale. -/
 input_dir sweep where
   path := "tests/sweep"
 
@@ -67,10 +67,15 @@ test input. -/
 input_dir stale where
   path := "tests/stale"
 
+/-- The footprint tests' IR files, which MojoProofTest imports and reads (`include_str`), as
+`sweep`. -/
+input_dir foot where
+  path := "tests/foot"
+
 /-- The test runner and the tests it runs. -/
 lean_lib MojoProofTest where
   globs := #[.submodules `MojoProofTest]
-  needs := #[corpus, sweep, stale]
+  needs := #[corpus, sweep, stale, foot]
 
 /-- The test runner (`lake test`): SHA-256 vectors, refusals, and the corpus round trip. -/
 lean_exe mojoproof_test where

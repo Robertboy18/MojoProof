@@ -754,7 +754,8 @@ memory, address choice and oracle. Its premises are ones a caller checks:
   definition or global be named in `llvm.` (`Module.reservedBad`), that `atomicrmw` widths (at the start no
   pointer operand: `Func.check` reads no data layout), declarations (no `byval` parameter),
   their linkage and the globals' types meet the importer's rules (`Func.rmwBad`, `Func.declBad`,
-  `Module.declLinkBad`, `Module.tyBad`, `Module.mdBad`), that the entry block have no predecessor or `phi` (`Func.entryBlockBad`),
+  `Module.declLinkBad`, `Module.tyBad`, `Module.mdBad`, `Module.initBad`), that the entry block
+  have no predecessor or `phi` (`Func.entryBlockBad`),
   that each `load`, `store` and `alloca` type have a size and each cast's types meet its rule, no
   type LangRef refuses (`Func.stmtTyBad`), that every direct call name a function the module defines
   or declares and match it (`Func.callsBad`: `Func.callTypeBad`, `Func.immAt` at the positions
@@ -762,8 +763,7 @@ memory, address choice and oracle. Its premises are ones a caller checks:
   with a body (`Module.defines`, by name);
 - the launch passes `Func.checkLaunch`: as many arguments as parameters, and the block within the
   kernel's `nvvm.maxntid` or of its `nvvm.reqntid` shape, if it has one, as a string attribute
-  or as `!nvvm.annotations` entries (`maxntidx` to `reqntidz`; `kernel` admitted, other keys
-  unsupported);
+  or as `!nvvm.annotations` entries (`maxntidx` to `reqntidz`);
 - the memory is `Mem.Closed` for the arguments;
 - the start's argument check `Func.checkArgs` passes (`hty`, by `rfl`): each `byval(T)` parameter is a
   `ptr` (the generic space) whose argument `Layout.encode` stores at `T`, every other argument is a

@@ -113,7 +113,7 @@ def footOfNoFits (P : Program) (fn : Func) (paths : List (List (Nat × List Cond
   if !fn.params.all Kernel.byvalOne || !fn.byvalPlaced P.layout (fn.params.map fun _ => .undef) ||
       !(Kernel.fnStride fn).all (fun C => decide (C < 2 ^ 31))
   then none else
-  match paths.mapM fun p => Kernel.pathAccs P fn (p.length + 1) [] [] p with
+  match paths.mapM fun p => Kernel.pathAccs P fn (p.length + 1) [] [] [] p with
   | none => none
   | some accs =>
     match accs.flatten.foldlM (fun bs a => Kernel.addBuf a.1 bs) [] with
@@ -123,14 +123,14 @@ def footOfNoFits (P : Program) (fn : Func) (paths : List (List (Nat × List Cond
       let s₀ := (accs.flatten.filterMap (·.2)).eraseDups
       let s₁ := s₀ ++ Kernel.bitScalars fn paths s₀
       let scalars := s₁ ++ Kernel.prodScalars fn bufs s₁
+      let sc := scalars.map (·.param) ++ Kernel.defArgs fn
       if (bufs.all fun e => e.xor.all fun q => scalars.any (·.param == q)) &&
           (bufs.all fun e => !(e.inv && e.writes)) &&
           (scalars.all fun s => fn.params[s.param]?.any (·.byval?.isNone)) &&
-          (paths.all fun p => Kernel.pathConds P fn (p.length + 1) (scalars.map (·.param)) [] p) &&
-          paths.all fun p => Kernel.pathObls P fn (p.length + 1) (scalars.map (·.param))
-              (bufs.map (·.param)) [] p &&
-            Kernel.pathStores P fn (p.length + 1) (scalars.map (·.param)) [] p then
-        some ⟨bufs, scalars, Kernel.launchOf P fn⟩
+          (paths.all fun p => Kernel.pathConds P fn (p.length + 1) sc [] p) &&
+          paths.all fun p => Kernel.pathObls P fn (p.length + 1) sc (bufs.map (·.param)) [] p &&
+            Kernel.pathStores P fn (p.length + 1) sc [] p then
+        some { bufs, scalars, launch := Kernel.launchOf P fn, maps := [] }
       else none
 
 -- The mutant accepts `over`, its source's extent `2 ^ 63` bytes, which no caller's side meets;

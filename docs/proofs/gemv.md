@@ -506,9 +506,9 @@ and the segments take them, item 6) and the schedule through the reductions' col
      (10 s); one lane's `Piece.fires` through `%6` and `%78` about 1.5 s, and its `ok78` about 14 s,
      as it evaluates `Bm`, the memory after every lane's `%6`; in one run of the module, `run32`
      51 s, `run64` 1 min 31 s, `run4` 1 min 17 s and `poison16` 24 s (alone, `run4` took 1 min 3 s
-     and 12.2 GB); `lake build` of the module 6 min 5 s and 14.7 GB (3 min 1 s and 13.1 GB without
-     `run4` and `run3`). Two blocks of 64 at `M = 2` (four warps) took 3 min 8 s and 24.1 GB as one
-     declaration, and 7 min 36 s and 15.5 GB with each warp its own declaration (each re-evaluates
+     and 12.2 GB); `lake build` of the module 6 min 5 s and 14.0 GiB (3 min 1 s and 12.5 GiB without
+     `run4` and `run3`). Two blocks of 64 at `M = 2` (four warps) took 3 min 8 s and 23.0 GiB as one
+     declaration, and 7 min 36 s and 14.8 GiB with each warp its own declaration (each re-evaluates
      the memories of the warps before it), so the second launch is one block of 64. The kernel's
      caches are per declaration, so the memory grows with the warps of one declaration. A warp's end
      memory carried as a term, a `def` per warp that the next warp starts from, does not stop the
@@ -538,7 +538,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
 
      So the route takes lane `j`'s start frame and context as the facts that `Grid.start_thread`
      and `Grid.start_arg` (MojoProof/Sym/Kernel.lean:165, :191) and `Grid.start_ctx`
-     (MojoProof/Sem/Grid.lean:1116) give at every thread, as premises on a free frame in place of
+     (MojoProof/Sem/Grid.lean:1096) give at every thread, as premises on a free frame in place of
      the term `f0 x j`, as MojoProofTest/OblGevmThread.lean's `thread` does for `gevm_kernel`. On a
      free frame and memory no lane is evaluated: the memory is a variable with the facts the
      `alloca`s and the loads read as premises, and each node's value comes from its value lemma
@@ -659,7 +659,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
    `example` at :728 derives that form, the statement of the deleted `grid_end`);
    `grid_sound` (GemvSound.lean:765), with `m.BytesIn m.Known` too:
    `Grid.Sound L c g (rowsObs L M p0) (RowsDot L g c M K p0 A v)`; `rowsObs` reads the `M` rows
-   at `p0` with the `who` that `Grid.start_ctx` (MojoProof/Sem/Grid.lean:1116) gives thread
+   at `p0` with the `who` that `Grid.start_ctx` (MojoProof/Sem/Grid.lean:1096) gives thread
    `32 i`, `⟨32 i, 32 i / volume L.block⟩`, so it names no start's contexts; `RowsDot` is
    `grid_rows`' relation (each row a word that is its row's `warpDot true` up to NaNs). Its
    instance, with the start from `starts` and every premise proved: one block of 32 threads,
@@ -675,7 +675,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
    `out_events` (:250), `∀ j < 32, Ext (Ev w.m.next w.p0 bA bV w.M) (w.memE j) (w.memE (j + 1))`
    for a warp whose row is `M` or more (`Out.memE`: lane `j`'s run from `%25` to its `ret`). The
    thread run lemmas carry the trace's extension to their continuations: `GemvEntryRun.entry`
-   (MojoProofTest/GemvEntryRun.lean:488) the slot stores and loads of lines 29-44 as
+   (MojoProofTest/GemvEntryRun.lean:510) the slot stores and loads of lines 29-44 as
    `Ext (SlotEv …)` (`SlotEv`, :393: the thread's accesses of its three slots, none atomic or with
    `!invariant.load`; `ext_store`, :400), `GemvLoop.run` (MojoProofTest/GemvLoop.lean:412) the loads
    of lines 98-99 as `Ext (ReadEv bA bV)` (`ReadEv`, :129; two per round through `%70`, `roundA_inv`
@@ -785,7 +785,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
      to a done grid whose memory has `ColsDot`, with shared arrays `sb β` of the blocks of threads
      (`g₀.mem.ctaOf (sb β) = some β`) such that every access of its trace with its phase is one of
      `Acc` (`Inv`'s `PhaseInv` at the grid's end, from the start's empty trace): `Lane` by
-     `Grid.start_ctx` (MojoProof/Sem/Grid.lean:1116, the contexts' program, registers and `who`),
+     `Grid.start_ctx` (MojoProof/Sem/Grid.lean:1096, the contexts' program, registers and `who`),
      `Grid.start_thread` (MojoProof/Sym/Kernel.lean:165, the entry frames) and `Grid.start_scalar`
      (:287, the registers, each parameter `noundef`), as gemv's `start_lanes` does; the buffers on
      `g₀.mem` by `Grid.start_blocks` (Grid.lean:1068); the shared arrays by `Grid.start_shared`

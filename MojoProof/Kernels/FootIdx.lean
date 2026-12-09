@@ -3,8 +3,9 @@ import MojoProof.Kernels.Foot
 /-!
 # The global index, a thread's cell and a guard's comparison
 
-Theorems of the definitions of MojoProof/Kernels/Foot.lean that read an access's index and the
-guard that bounds it, each for every program, kernel and launch:
+Theorems of the definitions of MojoProof/Kernels/FootRead.lean and MojoProof/Kernels/Foot.lean
+that read an access's index and the guard that bounds it, each for every program, kernel and
+launch:
 
 * `Sym.Kernel.isSreg_eval`: at every valid launch, a call node `Kernel.isSreg` accepts evaluates
   to the thread's word of that special register.
@@ -251,7 +252,8 @@ theorem Kernel.footOf_exts {P : Program} {fn : Func}
     (hF : Kernel.footOf P fn paths = some F) :
     ∀ e ∈ F.bufs, (e.writes = true → Kernel.guardExt e.extent = true) ∧
       e.extent.fits P.layout e.space = true := by
-  unfold Kernel.footOf at hF
+  obtain ⟨maps, hF⟩ : ∃ maps, Kernel.footWith P fn maps paths = some F := ⟨_, Kernel.footOf_with hF⟩
+  unfold Kernel.footWith at hF
   split at hF
   · cases hF
   split at hF
@@ -295,9 +297,7 @@ theorem Kernel.footOf_fits {P : Program} {fn : Func}
 
 /-- **The start installs each scalar's word in its register**: `Kernel.Foot.Pre.scalar_regs`
 without the argument: every thread of `g` runs with one frame `f`, and every register `r` that
-names the parameter of a scalar of `F` holds a word in `f`. It is the premise on the registers
-of `Kernel.defd_eval` and `Kernel.condDef_eval` at the start's frame, for the parameters of
-`F`'s scalars. -/
+names the parameter of a scalar of `F` holds a word in `f`. -/
 theorem Kernel.Foot.Pre.regs {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}

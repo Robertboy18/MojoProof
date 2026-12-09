@@ -78,9 +78,10 @@ theorem Kernel.Foot.copy_val {P : Program} {fn : Func} {F : Kernel.Foot} {L : La
     (Nat.dvd_of_mod_eq_zero hal) hM n vs hfn⟩
 
 /-- **A node `Kernel.total` accepts has a value**, for every footprint, its buffers read,
-written or both: under the premises of `Kernel.Foot.walk_keeps`, at every fuel, each
-operand `x` of the last block of `(l, ds, S) :: qb` that `Kernel.total` accepts (at the
-footprint's scalars' parameters) has a value at that block's entry valuation. By the node's kind
+written or both: under the premises of `Kernel.Foot.acc_ptr`, at every fuel, each
+operand `x` of the last block of `(l, ds, S) :: qb` that `Kernel.total` accepts at a list `sc`
+of parameters each of which is a scalar's of the footprint or a `noundef` integer one
+(`Kernel.defArgs`; `hs`) has a value at that block's entry valuation. By the node's kind
 (`Kernel.nodeOf_val`): an integer operation, `icmp`, cast, special register's call, float
 literal or constant (`Kernel.total_val`); a float operation (`Kernel.floatV_val` on the loads'
 words, `Kernel.Foot.load_words`); a `getelementptr`, through the pointer of the effect of its
@@ -107,13 +108,15 @@ theorem Kernel.Foot.total_holds {P : Program} {fn : Func}
         ((Valuation.entry (c k) n M f).lastWith false l S qs).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hfn : P.entry fn.name = some fn := by rfl) {fuel : Nat} {x : SVal}
-    (ht : Kernel.total P fn fuel (F.scalars.map (·.param)) (((l, ds, S) :: qb).map (·.2.2)).reverse
-      x = true) :
+    (hfn : P.entry fn.name = some fn := by rfl) {fuel : Nat} {x : SVal} {sc : List Nat}
+    (hs : ∀ q, sc.contains q = true →
+      (F.scalars.map (·.param) ++ Kernel.defArgs fn).contains q = true)
+    (ht : Kernel.total P fn fuel sc (((l, ds, S) :: qb).map (·.2.2)).reverse x = true) :
     ∃ v, x.eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1 (vals
         ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok v := by
   obtain ⟨hkn, hPr, hfn', hE, hsc, ho⟩ := Kernel.Foot.entry_words hF hP h hk hf M n hp hqb hfn
+  replace hsc := fun r q' w hq hc => hsc r q' w hq (hs q' hc)
   have hkd := fun qs y (h' : qs ++ [y] <+: qb) => Kernel.Foot.walk_keepsData hF hL hn hP h hk hf
     hM n hp hqb hx hd hfn qs ((List.prefix_append qs [y]).trans h')
   have hld := Kernel.Foot.load_ints hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn
@@ -216,10 +219,9 @@ theorem Kernel.Foot.total_holds {P : Program} {fn : Func}
     have hldq : Kernel.IntLoads fn (Valuation.entry (c k) n M f) l S qs :=
       fun qs' h' => hld qs' (h'.trans hq)
     obtain ⟨y, hy⟩ := Kernel.condAtom_val hF hL hkn hsc hPr hfn' hE hx' ho' hldq hc
-    have arm : ∀ z : SVal, ((∃ w, Kernel.wordW P fn fuel (F.scalars.map (·.param)) 8
+    have arm : ∀ z : SVal, ((∃ w, Kernel.wordW P fn fuel sc 8
         (((l, ds, S) :: qs).map (·.2.2)).reverse z = some w) ∨
-        Kernel.condAtom P fn fuel (F.scalars.map (·.param))
-          (((l, ds, S) :: qs).map (·.2.2)).reverse z = true) →
+        Kernel.condAtom P fn fuel sc (((l, ds, S) :: qs).map (·.2.2)).reverse z = true) →
         ∃ v, z.eval ((Valuation.entry (c k) n M f).lastWith false l S qs).1
           (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
             ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = .ok v := by
@@ -258,7 +260,34 @@ example {P : Program} {fn : Func}
     ∃ v, x.eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1 (vals
         ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok v :=
-  Kernel.Foot.total_holds hF hL hn hP h hk hf hM n hp hqb hx hd hfn ht
+  Kernel.Foot.total_holds hF hL hn hP h hk hf hM n hp hqb hx hd hfn
+    (fun _ h => by rw [List.contains_append, h, Bool.true_or]) ht
+
+-- `Kernel.Foot.total_holds`' statement before its list `sc` (commit 470ba3fc).
+example {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
+    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
+    {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : noAlloca paths = true) (hP : F.Pre fn P.layout args m)
+    (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    {f : Frame} (hf : (Grid.thread g k).frames = [f]) {M : Mem}
+    (hM : Kernel.Foot.Keeps F fn args g.mem (· = k) M) (n : Nat) {l : Nat} {ds : List Cond}
+    {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
+    {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
+    (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hd : ∀ qs y, qs ++ [y] <+: qb →
+      ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.exit.dest
+        ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+          ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
+    (hfn : P.entry fn.name = some fn := by rfl) {fuel : Nat} {x : SVal}
+    (ht : Kernel.total P fn fuel (F.scalars.map (·.param)) (((l, ds, S) :: qb).map (·.2.2)).reverse
+      x = true) :
+    ∃ v, x.eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1 (vals
+        ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+        ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok v :=
+  Kernel.Foot.total_holds hF hL hn hP h hk hf hM n hp hqb hx hd hfn
+    (fun _ h => by rw [List.contains_append, h, Bool.true_or]) ht
 
 /-- **What `Kernel.gepSpace` reads**, for every kernel `fn` and statement `pc` of block `lbl` it
 accepts: the statement is a one-index `getelementptr` whose base operand is a pointer of address
@@ -297,12 +326,13 @@ footprint `F` that `Kernel.footOf P fn paths` gives (`hF`), launch `L` of `F`'s 
 `(g, c)` (`h`), thread `k` of `g` (`hk`) with frame `f` (`hf`), memory `M` of
 `Kernel.Foot.Keeps` at `(· = k)` (`hM`), step count `n`, path `(l, ds, S) :: q` of the list
 (`hp`), prefix `qb` of `q` (`hqb`) whose blocks, with `(l, ds, S)`, exit without `phi`s (`hx`),
-fuel and operand `x` of the last block of `(l, ds, S) :: qb` that `Kernel.gepOk` accepts at the
-footprint's scalars' and buffers' parameters (`ht`): `x` has a value at that block's entry
-valuation from thread `k`'s on `M`. Its node, of a prefix's last block (`Kernel.nodeOf_val`), is
-a one-index `getelementptr` in space 0 or 1 (`Kernel.gepSpace_some`) whose base is a buffer's
-pointer at offset 0 (`Kernel.Foot.Pre.base_val`) and whose index is a word
-(`Kernel.wordW_val`), on a memory of the start's shape at the buffer's block
+fuel and operand `x` of the last block of `(l, ds, S) :: qb` that `Kernel.gepOk` accepts at a
+list `sc` of parameters each of which is a scalar's of the footprint or a `noundef` integer one
+(`Kernel.defArgs`; `hs`) and at the footprint's buffers' parameters (`ht`): `x` has a value at
+that block's entry valuation from thread `k`'s on `M`. Its node, of a prefix's last block
+(`Kernel.nodeOf_val`), is a one-index `getelementptr` in space 0 or 1 (`Kernel.gepSpace_some`)
+whose base is a buffer's pointer at offset 0 (`Kernel.Foot.Pre.base_val`) and whose index is a
+word (`Kernel.wordW_val`), on a memory of the start's shape at the buffer's block
 (`Kernel.Foot.Pre.start_shape`, `Kernel.lastWith_sameShape`): some value
 (`Kernel.Foot.Pre.gep_ok`, `SNode.eval_gep_at`). Any other `x` is a buffer's base, the pointer
 (`Kernel.Foot.Pre.base_val`, its block not number 0 by `Kernel.Foot.Pre.block_ne`). No premise on
@@ -318,13 +348,16 @@ theorem Kernel.Foot.gep_holds {P : Program} {fn : Func}
     {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
     {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
     (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
-    (hfn : P.entry fn.name = some fn := by rfl) {fuel : Nat} {x : SVal}
-    (ht : Kernel.gepOk P fn fuel (F.scalars.map (·.param)) (F.bufs.map (·.param))
+    (hfn : P.entry fn.name = some fn := by rfl) {fuel : Nat} {x : SVal} {sc : List Nat}
+    (hs : ∀ q, sc.contains q = true →
+      (F.scalars.map (·.param) ++ Kernel.defArgs fn).contains q = true)
+    (ht : Kernel.gepOk P fn fuel sc (F.bufs.map (·.param))
       (((l, ds, S) :: qb).map (·.2.2)).reverse x = true) :
     ∃ v, x.eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1 (vals
         ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok v := by
   obtain ⟨hkn, hPr, hfn', hE, hsc, ho⟩ := Kernel.Foot.entry_words hF hP h hk hf M n hp hqb hfn
+  replace hsc := fun r q' w hq hc => hsc r q' w hq (hs q' hc)
   unfold Kernel.gepOk at ht
   split at ht
   · rename_i c' lbl pc base idx hnd
@@ -381,6 +414,27 @@ theorem Kernel.Foot.gep_holds {P : Program} {fn : Func}
       (fun x hx => noAlloca_mem hn hp x (List.mem_cons_of_mem _ (hqb.subset hx)))
       (Kernel.Foot.Keeps.space hP h hM heF hcb) hfn⟩
 
+-- `Kernel.Foot.gep_holds`' statement before its list `sc` (commit 470ba3fc).
+example {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
+    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
+    {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : noAlloca paths = true) (hP : F.Pre fn P.layout args m)
+    (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    {f : Frame} (hf : (Grid.thread g k).frames = [f]) {M : Mem}
+    (hM : Kernel.Foot.Keeps F fn args g.mem (· = k) M) (n : Nat) {l : Nat} {ds : List Cond}
+    {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
+    {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
+    (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hfn : P.entry fn.name = some fn := by rfl) {fuel : Nat} {x : SVal}
+    (ht : Kernel.gepOk P fn fuel (F.scalars.map (·.param)) (F.bufs.map (·.param))
+      (((l, ds, S) :: qb).map (·.2.2)).reverse x = true) :
+    ∃ v, x.eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1 (vals
+        ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+        ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok v :=
+  Kernel.Foot.gep_holds hF hL hn hP h hk hf hM n hp hqb hx hfn
+    (fun _ h => by rw [List.contains_append, h, Bool.true_or]) ht
+
 /-- **Each obligation of a footprint's path's block holds at its entry valuation**, for every
 footprint with no `alloca`, its buffers read, written or both: for every program `P`, kernel
 `fn` that is its entry of its name (`hfn`, an auto-param), list of paths and footprint `F` that
@@ -432,8 +486,8 @@ theorem Kernel.Foot.block_holds {P : Program} {fn : Func}
   | .ok x, hd', _ =>
     rcases Kernel.Foot.ok_holds hF hL hP h hk hf M n hp hqb hx hld hfn hd' with hv | ht | hg
     · exact hv
-    · exact Kernel.Foot.total_holds hF hL hn hP h hk hf hM n hp hqb hx hd hfn ht
-    · exact Kernel.Foot.gep_holds hF hL hn hP h hk hf hM n hp hqb hx hfn hg
+    · exact Kernel.Foot.total_holds hF hL hn hP h hk hf hM n hp hqb hx hd hfn (fun _ h => h) ht
+    · exact Kernel.Foot.gep_holds hF hL hn hP h hk hf hM n hp hqb hx hfn (fun _ h => h) hg
   | .bool x, hd', _ =>
     obtain ⟨b, hb⟩ := Kernel.Foot.bool_holds hF hL hP h hk hf M n hp hqb hx hld hfn hd'
     exact ⟨1, b, hb⟩

@@ -3,7 +3,7 @@ import MojoProof.Kernels.FootEval
 /-!
 # An upper bound on an integer operand along a path, evaluated
 
-The theorem of `Kernel.idxUb` (MojoProof/Kernels/Foot.lean), `Kernel.idxUb_holds`: for every
+The theorem of `Kernel.idxUb` (MojoProof/Kernels/FootRead.lean), `Kernel.idxUb_holds`: for every
 program `P`, kernel `fn`, fuel, guards, depth and path, an operand of a block of the path that
 `Kernel.idxUb` bounds by `B` and that evaluates to a word there (at the entry valuation of that
 block, `Valuation.lastWith false`) has `B`'s width and an unsigned value at most `B`'s term at the
@@ -20,6 +20,12 @@ hypotheses, each a premise of the theorem:
   to a word whose bit 0 is the value the path takes it at (`Kernel.taken_dest`);
 * `B`'s obligations hold at `args` (`Kernel.IdxBnd.Ok`).
 
+`Kernel.idxUb` is `Kernel.idxUbMaps` at no map; `Kernel.idxUb_holds_maps`, the theorem of
+`Kernel.idxUbMaps` at maps `maps` (each a buffer parameter `q` with a term `T`), has one more
+premise, `hmap` (`Kernel.MapLoads`): each `i32` load node of a prefix's last block that the
+block's effects hold, through a `getelementptr` on the base of a map's buffer, gives a word of
+width 32 below `T`'s value at `args` (asked only of the load nodes that occur).
+
 The bound says nothing of an operand whose value is not a word. `add nsw i8 127, 1` is `poison`
 (a signed wrap) and `Kernel.idxUb` gives it the exact bound 128 (MojoProofTest/FootIdx.lean,
 `nswText`): the rules read no flag, and `Kernel.IdxBnd.Holds` holds of every value that is not a
@@ -29,6 +35,10 @@ it is a defined word, `Kernel.wordW`).
 The rules, each for every program:
 * a literal `i<w>` is exactly its unsigned value; a register of the path's start naming an
   integer parameter `q` (`Kernel.paramOf`) is exactly `Kernel.wordArg args q`;
+* a load of an `i32` that its block's effects hold, through a `getelementptr` on the base of the
+  buffer of a map `(q, T)` (`Sym.Kernel.mapBnd`, the first map of `q`), is at most `T - 1`, at
+  width 32 (not exact; the premise `hmap`); a load of another width has no bound by this rule, and
+  at no map this rule bounds no load (a guard still may, `Kernel.idxGuard`);
 * a call of a declaration returning `i<w>` with a `range(i<w> lo, hi)` return attribute,
   `0 ≤ lo < hi ≤ 2 ^ w` (a special register's, MojoProof/Sem/Thread.lean's `withAttrs`), is at
   most `hi - 1`;
@@ -38,9 +48,10 @@ The rules, each for every program:
   bound divided by `d`, and `urem` by it at most `d - 1`; a divisor that may be 0 is refused;
   `sdiv` so too, with the obligations that the dividend's bound and `d` are below the sign bit
   (both operands nonnegative, where `sdiv` is `udiv`);
-* `xor` of width `w` is at most `2 ^ (w - 1) - 1`, with the obligations that both operands'
-  bounds are below the sign bit; `ashr` by exactly `w - 1` is exactly 0, with the obligation
-  that the operand's bound is below the sign bit (the `xor`-`ashr` sign test of a floor division);
+* `xor` is at most `Sym.Kernel.xorHi` of its operands' bounds: their sum, and when both are
+  closed also `2 ^ k - 1` for the least `k ≥ 1` with both below `2 ^ k` (no obligation); `ashr`
+  by exactly `w - 1` is exactly 0, with the obligation that the operand's bound is below the sign
+  bit (the `xor`-`ashr` sign test of a floor division);
 * `trunc` and `zext` keep the bound (exact when the operand is, with the obligation that the
   value fits the width), `sext` too, with the obligation that the operand is below its sign bit;
 * `select (icmp eq x, 0), a, b` with `x` exactly a term `c` is `Kernel.Extent.ite0 c` of the two
@@ -48,11 +59,17 @@ The rules, each for every program:
   when `d` is 0); a `select` on any other node (`Kernel.IdxBnd.join`), of arms of one width, is
   at most the other arm's bound when one arm's is the literal 0, else the first arm's when the two
   terms are equal (not exact);
+* `select c, a, b` on a known-false condition `c` (`Sym.Kernel.idxCond`: `icmp slt x, 0` of an
+  `x` whose bound is below its sign bit, `xor` of two known-false conditions, `and` with one) is
+  `b`'s bound, exact when it is, with the condition's obligations;
 * `sub x, m` with `m` the product `mul (zext (select (icmp eq t, 0), 0, udiv (trunc x'), d)), e`
   in that operand order (`x - (x / d) * d`, the quotient 0 when the divisor is), `x'` of `x`'s key
   (`Kernel.keyOf`), `e` and `t` exactly one term `E`, and `d` exactly `E` or `ite0 E 1 E`: at most
   `ite0 E X (E - 1)` for `x`'s bound `X`, with the obligation that `X` is below `2 ^ v` for the
-  `udiv`'s width `v` (the `trunc` keeps `x`); every other `sub` is refused;
+  `udiv`'s width `v` (the `trunc` keeps `x`); `sub x, mul (sdiv x' d), e` so too
+  (`Sym.Kernel.sremBnd`), with the obligations that `X` and `d`'s term are below the sign bit of
+  the `sdiv`'s width (both operands nonnegative, where `sdiv` is `udiv`); every other `sub` is
+  refused;
 * a guard `x < b` on the operand's key (`Kernel.keyOf`): `icmp ult` taken as true or `icmp uge`
   as false, or signed (`icmp slt` as true, `icmp sge` as false) when the operand's own bound is
   below the sign bit: at most `b`'s bound minus 1. The guard's bound comes before the operand's.
@@ -67,13 +84,15 @@ The proof's steps:
 * `Sym.Kernel.footOf_closed`: a footprint's buffer whose extent is closed is below the bound
   `Kernel.Foot.Pre`'s field `nowrap` asks of it at every arguments (`Sym.Kernel.footOf_fits`);
   an extent that names an argument it does not bound.
-* `Sym.Kernel.vec_map_ne`, `Sym.Kernel.lanes_bits`, `Sym.Kernel.lanes2_bits`,
-  `Sym.Kernel.intBin_bits`, `Sym.Kernel.res_bits`, `Sym.Kernel.intBits_add`,
+* `Sym.Kernel.lanes_bits`, `Sym.Kernel.res_bits`, `Sym.Kernel.intBits_add`,
   `Sym.Kernel.intBits_sub`, `Sym.Kernel.intBits_mul`, `Sym.Kernel.intBits_udiv`,
-  `Sym.Kernel.intBits_sdiv` (with `Sym.Kernel.msb_false_of_lt`), `Sym.Kernel.intBits_xor_lt`,
+  `Sym.Kernel.intBits_sdiv` (with `Sym.Kernel.msb_false_of_lt`), `Sym.Kernel.intBits_xor`
+  (with `Sym.Kernel.xorHi_le` and `Sym.Kernel.xor_le_add`),
   `Sym.Kernel.intBits_ashr_zero`,
   `Sym.Kernel.intBits_urem`, `Sym.Kernel.intCast_mod`, `Sym.Kernel.icmpV_bits`,
-  `Sym.Kernel.selectV_bits` (and `Sym.SNode.eval_select_ok`, MojoProof/Kernels/FootEval.lean):
+  `Sym.SNode.eval_select_ok` (MojoProof/Kernels/FootEval.lean; with `Sym.Kernel.vec_map_ne`,
+  `Sym.Kernel.lanes2_bits`, `Sym.Kernel.intBin_bits` and `Sym.Kernel.selectV_bits`,
+  MojoProof/Kernels/Foot.lean):
   an operation of the semantics whose result is a word had words as operands, and its result is
   the operation's on them (an `icmp` may compare pointers instead); `Sym.Kernel.ofBool_lsb`: bit
   0 of a boolean's `i1` word is the boolean.
@@ -81,12 +100,16 @@ The proof's steps:
   `Sym.Kernel.callBnd_holds`: a `range(i<w> lo, hi)` return attribute, `0 ≤ lo < hi ≤ 2 ^ w`,
   bounds every word a call returns by `hi`.
 * `Sym.Kernel.arith_holds`, `Sym.Kernel.cast_holds`, `Sym.Kernel.remBnd_holds`,
-  `Sym.Kernel.idxLt_lt`, `Sym.Kernel.two_mul_lt`, `Sym.Kernel.IdxBnd.join_holds`: the sum and
-  product rules, the cast rules, the remainder rule, the guard rule's reading of a predicate and
-  the `select` rule of any condition.
-* `Sym.Kernel.idxNode_holds`, `Sym.Kernel.idxStep_holds`, `Sym.Kernel.idxGuard_holds`: each
-  rule's step, from the bounds of the operands below; `Sym.Kernel.idxUb_holds`, the induction on
-  the depth.
+  `Sym.Kernel.sremBnd_holds` (with `Sym.Kernel.sub_mul_div_le`), `Sym.Kernel.idxLt_lt`,
+  `Sym.Kernel.two_mul_lt`, `Sym.Kernel.IdxBnd.join_holds`, `Sym.Kernel.idxCond_false` (with
+  `Sym.Kernel.intBits_and`): the sum and product rules, the cast rules, the remainder rules, the
+  guard rule's reading of a predicate, the `select` rule of any condition and that of a
+  known-false one.
+* `Sym.Kernel.MapLoads` and `Sym.Kernel.mapBnd_holds`: a load of a map's entry
+  (`Sym.Kernel.mapBnd`) is below the map's term when each such load gives a word below it.
+* `Sym.Kernel.idxNode_holds_maps`, `Sym.Kernel.idxStep_holds_maps`, `Sym.Kernel.idxGuard_holds`:
+  each rule's step, from the bounds of the operands below; `Sym.Kernel.idxUb_holds_maps`, the
+  induction on the depth, and `Sym.Kernel.idxUb_holds`, at no map.
 -/
 
 namespace MojoProof.Sym
@@ -148,11 +171,6 @@ theorem Kernel.oblig_lt {t : Kernel.Extent} {w : Nat} {os : List (Kernel.Extent 
   · cases h
     exact ho _ List.mem_cons_self
 
-/-- A vector of lanes is no word. -/
-theorem Kernel.vec_map_ne {m : Except Fault (List Val)} {w : Nat} {r : BitVec w} :
-    (Val.vec <$> m) ≠ .ok (.bits w r) := by
-  cases m <;> simp [Functor.map, Except.map]
-
 /-- **An operation lane by lane whose result is a word** is the operation on the operand itself
 (a vector operand gives a vector). -/
 theorem Kernel.lanes_bits {f : Nat → Val → Except Fault Val} {x : Val} {w : Nat}
@@ -161,35 +179,6 @@ theorem Kernel.lanes_bits {f : Nat → Val → Except Fault Val} {x : Val} {w : 
   split at h
   · exact absurd h Kernel.vec_map_ne
   · exact h
-
-/-- **An operation on pairs of lanes whose result is a word** is the operation on the operands
-themselves (two vector operands give a vector or a fault). -/
-theorem Kernel.lanes2_bits {f : Nat → Val → Val → Except Fault Val} {x y : Val} {w : Nat}
-    {r : BitVec w} (h : lanes2 f x y = .ok (.bits w r)) : f 0 x y = .ok (.bits w r) := by
-  unfold lanes2 at h
-  split at h
-  · split at h
-    · exact absurd h Kernel.vec_map_ne
-    · cases h
-  · exact h
-
-/-- **An integer operation of width `w` whose result is a word** had words of width `w` as its
-operands, and is `intBits` on them. -/
-theorem Kernel.intBin_bits {w : Nat} {op : BinOp} {fl : IntFlags} {x y : Val} {w' : Nat}
-    {r : BitVec w'} (h : intBin w op fl x y = .ok (.bits w' r)) :
-    ∃ a b : BitVec w, x = .bits w a ∧ y = .bits w b ∧ intBits op fl a b = .ok (.bits w' r) := by
-  unfold intBin at h
-  split at h
-  · rename_i w₁ a w₂ b
-    split at h
-    · rename_i hw
-      obtain ⟨rfl, rfl⟩ := hw
-      simp only [BitVec.cast_eq] at h
-      exact ⟨a, b, rfl, rfl, h⟩
-    · cases h
-  all_goals first
-    | cases h
-    | (split at h <;> cases h)
 
 /-- **A result of `intBits` that is a word** is its word `x`: the widths agree and the values
 too. -/
@@ -259,17 +248,48 @@ theorem Kernel.intBits_sdiv {w : Nat} {fl : IntFlags} {a b : BitVec w} {w' : Nat
       rw [hr, BitVec.sdiv, Kernel.msb_false_of_lt ha, Kernel.msb_false_of_lt hb]
       exact BitVec.toNat_udiv
 
-/-- **An `xor` whose result is a word** of operands below `2 ^ k` is below `2 ^ k`, for every
-`k`. -/
-theorem Kernel.intBits_xor_lt {w k : Nat} {fl : IntFlags} {a b : BitVec w} {w' : Nat}
-    {r : BitVec w'} (h : intBits .xor fl a b = .ok (.bits w' r)) (ha : a.toNat < 2 ^ k)
-    (hb : b.toNat < 2 ^ k) : w' = w ∧ r.toNat < 2 ^ k := by
+/-- **An `xor` whose result is a word** is the `xor` of its operands' values. -/
+theorem Kernel.intBits_xor {w : Nat} {fl : IntFlags} {a b : BitVec w} {w' : Nat}
+    {r : BitVec w'} (h : intBits .xor fl a b = .ok (.bits w' r)) :
+    w' = w ∧ r.toNat = a.toNat ^^^ b.toNat := by
   unfold intBits at h
   dsimp only at h
   obtain ⟨rfl, hr⟩ := Kernel.res_bits h
-  refine ⟨rfl, ?_⟩
-  rw [hr, BitVec.toNat_xor]
-  exact Nat.xor_lt_two_pow ha hb
+  exact ⟨rfl, by rw [hr, BitVec.toNat_xor]⟩
+
+/-- **An `and` whose result is a word** is the `and` of its operands' values. -/
+theorem Kernel.intBits_and {w : Nat} {fl : IntFlags} {a b : BitVec w} {w' : Nat}
+    {r : BitVec w'} (h : intBits .and fl a b = .ok (.bits w' r)) :
+    w' = w ∧ r.toNat = a.toNat &&& b.toNat := by
+  unfold intBits at h
+  dsimp only at h
+  obtain ⟨rfl, hr⟩ := Kernel.res_bits h
+  exact ⟨rfl, by rw [hr, BitVec.toNat_and]⟩
+
+/-- **An `xor` of numbers is at most their sum**: each bit of the `xor` is one of the `or`'s,
+and the `or` is at most the sum (`Nat.or_le_add`). -/
+theorem Kernel.xor_le_add (x y : Nat) : x ^^^ y ≤ x + y :=
+  Nat.le_trans (Nat.le_of_testBit fun i h => by
+    simp only [Nat.testBit_xor, Nat.testBit_or] at h ⊢
+    revert h; cases x.testBit i <;> cases y.testBit i <;> decide) Nat.or_le_add
+
+/-- **`Kernel.xorHi` bounds an `xor`**: for every arguments, numbers at most the terms `a` and
+`b` there have their `xor` at most `Kernel.xorHi a b` there. -/
+theorem Kernel.xorHi_le {a b : Kernel.Extent} {args : List Val} {x y : Nat}
+    (hx : x ≤ a.eval args) (hy : y ≤ b.eval args) : x ^^^ y ≤ (Kernel.xorHi a b).eval args := by
+  unfold Kernel.xorHi
+  split
+  · rename_i hc
+    simp only [Bool.and_eq_true] at hc
+    rw [Kernel.Extent.eval_closed hc.1] at hx
+    rw [Kernel.Extent.eval_closed hc.2] at hy
+    simp only [Kernel.Extent.eval]
+    refine Nat.le_min.2 ⟨Nat.le_trans (Kernel.xor_le_add x y) (Nat.add_le_add hx hy), ?_⟩
+    have hm := Nat.lt_log2_self (n := max (a.eval []) (b.eval []))
+    have := Nat.xor_lt_two_pow (Nat.lt_of_le_of_lt (Nat.le_trans hx (Nat.le_max_left _ _)) hm)
+      (Nat.lt_of_le_of_lt (Nat.le_trans hy (Nat.le_max_right _ _)) hm)
+    omega
+  · exact Nat.le_trans (Kernel.xor_le_add x y) (Nat.add_le_add hx hy)
 
 /-- **An `ashr` by `w - 1` whose result is a word**, of a word of `w` bits below the sign bit, is
 0. -/
@@ -402,24 +422,6 @@ theorem Kernel.IdxBnd.join_holds {A B C : Kernel.IdxBnd} {args : List Val} {u : 
             exact h2
       · cases h
   · cases h
-
-/-- **A `select` whose result is a word** had a word as its condition, and is the operand that
-bit 0 of the condition picks. -/
-theorem Kernel.selectV_bits {t : Ty} {c a b : Val} {w : Nat} {r : BitVec w}
-    (h : selectV t c a b = .ok (.bits w r)) :
-    ∃ (n : Nat) (y : BitVec n), c = .bits n y ∧ (if y.getLsbD 0 then a else b) = .bits w r := by
-  unfold selectV at h
-  split at h
-  · split at h
-    · exact absurd h Kernel.vec_map_ne
-    · cases h
-  · unfold selectV.pick at h
-    split at h
-    · exact ⟨_, _, rfl, Except.ok.inj h⟩
-    · have h' : fill .poison t = .bits w r := Except.ok.inj h
-      cases t <;> simp [fill] at h'
-    · cases h
-    · cases h
 
 /-- **Bit 0 of an `i1` word of a boolean** is the boolean. -/
 theorem Kernel.ofBool_lsb {n : Nat} {y : BitVec n} {z : Bool} (h : Val.bits n y = Val.ofBool z) :
@@ -652,8 +654,8 @@ theorem Kernel.idxLt_lt {p : ICmp} {pol s : Bool} {w : Nat} {a b : BitVec w}
     | exact hsg (hs rfl) hp
 
 /-- **The remainder rule holds**, for every fuel, operand bound `rec` sound at every prefix of the
-path `(l, ds, S) :: ps` (`hrec`, as `Kernel.idxNode_holds`'s), valuation and path whose blocks exit
-without `phi`s: a node `sub a, b` of a prefix's last block that `Kernel.remBnd` bounds by `B`,
+path `(l, ds, S) :: ps` (`hrec`, as `Kernel.idxNode_holds_maps`'s), valuation and path whose blocks
+exit without `phi`s: a node `sub a, b` of a prefix's last block that `Kernel.remBnd` bounds by `B`,
 with a value on the values of the nodes before it, satisfies `B` when `B`'s obligations hold.
 Each node of the form gives its value (`Kernel.nodeOf_lastWith`), the `trunc`'s operand has
 `a`'s value (`Kernel.keyOf_lastWith`), the `trunc` keeps it (`a`'s bound below `2 ^ v`) and the
@@ -842,13 +844,312 @@ theorem Kernel.remBnd_holds {fuel : Nat}
     rw [hs, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
     omega
 
-/-- **The rules at a node hold**, for every program `P`, kernel `fn`, fuel, operand bound `rec`
-sound at every prefix of the path `(l, ds, S) :: ps` (`hrec`: a bound `rec` gives at a prefix's
-last block holds of the operand's value there when its obligations do), valuation of `P` and
-`fn`, and path whose blocks exit without `phi`s: a node of a prefix's last block that
-`Kernel.idxNode` bounds by `B`, with a value on the values of the nodes before it, satisfies
-`B` when `B`'s obligations hold. -/
-theorem Kernel.idxNode_holds {P : Program} {fn : Func} {fuel : Nat}
+/-- **A difference `x - q * E` at `w` bits is at most `ite0 E X (E - 1)`**, for every `x < 2 ^ w`
+at most `X` and every `q` that is `x / E` when `E` is not 0: the product, of words at `w` bits, is
+0 when `E` is 0 and at most `x` otherwise (no wrap), so the difference is `x` or `x % E`. -/
+theorem Kernel.sub_mul_div_le {w x q E X : Nat} (hx : x < 2 ^ w) (hX : x ≤ X)
+    (hq : E ≠ 0 → q = x / E) :
+    (2 ^ w - q * E % 2 ^ w + x) % 2 ^ w ≤ if E = 0 then X else E - 1 := by
+  by_cases hz : E = 0
+  · subst hz
+    simp only [Nat.mul_zero, Nat.zero_mod, Nat.sub_zero, ↓reduceIte, Nat.add_mod_left,
+      Nat.mod_eq_of_lt hx]
+    exact hX
+  · simp only [hz, ↓reduceIte]
+    rw [hq hz]
+    have hm : x / E * E ≤ x := Nat.div_mul_le_self x E
+    have hmod : x % E + x / E * E = x := by
+      rw [Nat.mul_comm]
+      exact Nat.mod_add_div x E
+    have hlt := Nat.mod_lt x (Nat.pos_of_ne_zero hz)
+    rw [Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt hm hx)]
+    generalize x / E * E = m at hm hmod
+    have hs : 2 ^ w - m + x = (x - m) + 2 ^ w := by omega
+    rw [hs, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+    omega
+
+/-- **The signed remainder rule holds**, for every fuel, operand bound `rec` sound at every
+prefix of the path `(l, ds, S) :: ps` (`hrec`, as `Kernel.idxNode_holds_maps`'s), valuation and path
+whose blocks exit without `phi`s: a node `sub a, b` of a prefix's last block that
+`Kernel.sremBnd` bounds by `B`, with a value on the values of the nodes before it, satisfies `B`
+when `B`'s obligations hold. The product and the quotient give their values
+(`Kernel.nodeOf_lastWith`), the dividend has `a`'s value (`Kernel.keyOf_lastWith`), both below
+the sign bit, so the quotient is `a / d` (`Kernel.intBits_sdiv`) with `d` the value of `E` when
+it is not 0, and `Kernel.sub_mul_div_le` bounds the difference. -/
+theorem Kernel.sremBnd_holds {fuel : Nat}
+    {rec : List Summary → SVal → Option Kernel.IdxBnd} {V : Valuation} {l : Nat}
+    {ds : List Cond} {S : Summary} {ps : List (Nat × List Cond × Summary)} {args : List Val}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hrec : ∀ {qs : List (Nat × List Cond × Summary)} {v : SVal} {B : Kernel.IdxBnd} {u : Val},
+      qs <+: ps → rec (((l, ds, S) :: qs).map (·.2.2)).reverse v = some B → B.Ok args →
+      v.eval (V.lastWith false l S qs).1
+        (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) = .ok u →
+      B.Holds args u)
+    {qs : List (Nat × List Cond × Summary)} (hq : qs <+: ps) {j : Nat} {fl : IntFlags} {w : Nat}
+    {a b : SVal} {B : Kernel.IdxBnd} {u : Val}
+    (h : Kernel.sremBnd fuel rec (((l, ds, S) :: qs).map (·.2.2)).reverse a b = some B)
+    (hB : B.Ok args)
+    (he : (SNode.bin .sub fl w a b).eval (V.lastWith false l S qs).1
+      (vals (V.lastWith false l S qs).1 ((V.lastWith false l S qs).2.2.nodes.take j)) = .ok u) :
+    B.Holds args u := by
+  have hxq : ∀ {qs : List (Nat × List Cond × Summary)}, qs <+: ps →
+      ∀ b ∈ (l, ds, S) :: qs, ∀ x d e, b.2.2.exit ≠ .phi x d e := fun hq b hb =>
+    hx b (by
+      rcases List.mem_cons.1 hb with h | h
+      · exact h ▸ List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (hq.subset h))
+  unfold Kernel.sremBnd at h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨n₁, hn₁, h⟩ := h
+  split at h
+  swap
+  · cases h
+  rename_i cb fm wm q e
+  simp only [Option.bind_eq_some_iff] at h
+  obtain ⟨n₂, hn₂, h⟩ := h
+  split at h
+  swap
+  · cases h
+  rename_i cu fd v a' dv
+  simp only [Option.bind_eq_some_iff, Option.guard_eq_some'] at h
+  obtain ⟨k, hk, -, hk', A, hA, E, hE, D, hD, os, hos, od, hod, h⟩ := h
+  split at h
+  swap
+  · cases h
+  rename_i hc
+  obtain ⟨hEx, hDx, hDE⟩ := hc
+  cases h
+  simp only [Kernel.IdxBnd.Ok, List.forall_mem_append] at hB
+  obtain ⟨⟨⟨⟨hAo, hEo⟩, hDo⟩, hoo⟩, hdo⟩ := hB
+  have hAv := Kernel.oblig_lt hos hoo
+  have hDv := Kernel.oblig_lt hod hdo
+  obtain ⟨x, yv, hxe, hye, hl⟩ := SNode.eval_bin_ok he
+  intro w' r hu
+  subst hu
+  obtain ⟨av, bv, rfl, rfl, hi⟩ := Kernel.intBin_bits (Kernel.lanes2_bits hl)
+  obtain ⟨hw, hr⟩ := Kernel.intBits_sub hi
+  subst hw
+  obtain ⟨hwA, ha₁, -⟩ := hrec hq hA hAo hxe _ av rfl
+  refine ⟨hwA, ?_, fun h => by cases h⟩
+  -- the product
+  obtain ⟨qs₁, j₁, hq₁, hc₁, hn₁e⟩ := Kernel.nodeOf_lastWith (hxq hq) hn₁ hye
+  subst hc₁
+  have hq₁' := hq₁.trans hq
+  obtain ⟨qv, ev, hqe, hee, hl₁⟩ := SNode.eval_bin_ok hn₁e
+  obtain ⟨qb, eb, rfl, rfl, hi₁⟩ := Kernel.intBin_bits (Kernel.lanes2_bits hl₁)
+  obtain ⟨hw₁, hr₁⟩ := Kernel.intBits_mul hi₁
+  subst hw₁
+  obtain ⟨-, -, heb⟩ := hrec hq₁' hE hEo hee _ eb rfl
+  have heb' := heb hEx
+  -- the quotient
+  obtain ⟨qs₂, j₂, hq₂, hc₂, hn₂e⟩ := Kernel.nodeOf_lastWith (hxq hq₁') hn₂ hqe
+  subst hc₂
+  have hq₂' := hq₂.trans hq₁'
+  obtain ⟨xv, dvv, hxve, hdve, hl₂⟩ := SNode.eval_bin_ok hn₂e
+  obtain ⟨xb, db, rfl, rfl, hi₂⟩ := Kernel.intBin_bits (Kernel.lanes2_bits hl₂)
+  obtain ⟨-, hdb₁, hdb⟩ := hrec hq₂' hD hDo hdve _ db rfl
+  -- the dividend
+  have hkey := Kernel.keyOf_lastWith (V := V) hx hq hq₂' hk hk'
+  rw [hxe, hxve] at hkey
+  have hav := av.isLt
+  have hkey' : Val.bits _ av = Val.bits _ xb := Option.some.inj hkey
+  cases hkey'
+  obtain ⟨-, hr₂⟩ := Kernel.intBits_sdiv hi₂ (Nat.lt_of_le_of_lt ha₁ hAv)
+    (Nat.lt_of_le_of_lt hdb₁ hDv)
+  have hdb' : E.hi.eval args ≠ 0 → db.toNat = E.hi.eval args := fun hz => by
+    rw [hdb hDx]
+    rcases hDE with hDE | hDE
+    · rw [hDE]
+    · rw [hDE, Kernel.Extent.eval_norm]
+      simp only [Kernel.Extent.eval, hz, ↓reduceIte]
+  rw [Kernel.Extent.eval_norm]
+  simp only [Kernel.Extent.eval]
+  rw [hr, hr₁, ← heb']
+  rw [← heb'] at hdb'
+  exact Kernel.sub_mul_div_le hav ha₁ fun hz => by rw [hr₂, hdb' hz]
+
+/-- **A known-false condition is false**, for every fuel, operand bound `rec` sound at every
+prefix of the path `(l, ds, S) :: ps` (`hrec`, as `Kernel.idxNode_holds_maps`'s), valuation and path
+whose blocks exit without `phi`s, and depth: an operand `c` of a prefix's last block for which
+`Kernel.idxCond` gives the obligations `os`, with a value there, has bit 0 of that value 0 at
+every word it is, when the obligations hold. An `icmp slt x, 0` compares words (its second
+operand is one), `x`'s word is below its sign bit, so it is not less than 0; an `xor` of two
+words whose bit 0 is 0 and an `and` with one have bit 0 0 (`Kernel.intBits_xor`,
+`Kernel.intBits_and`); by induction on the depth. -/
+theorem Kernel.idxCond_false {fuel : Nat}
+    {rec : List Summary → SVal → Option Kernel.IdxBnd} {V : Valuation} {l : Nat}
+    {ds : List Cond} {S : Summary} {ps : List (Nat × List Cond × Summary)} {args : List Val}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hrec : ∀ {qs : List (Nat × List Cond × Summary)} {v : SVal} {B : Kernel.IdxBnd} {u : Val},
+      qs <+: ps → rec (((l, ds, S) :: qs).map (·.2.2)).reverse v = some B → B.Ok args →
+      v.eval (V.lastWith false l S qs).1
+        (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) = .ok u →
+      B.Holds args u) :
+    ∀ {d : Nat} {qs : List (Nat × List Cond × Summary)} {c : SVal}
+      {os : List (Kernel.Extent × Nat)} {u : Val}, qs <+: ps →
+      Kernel.idxCond fuel rec d (((l, ds, S) :: qs).map (·.2.2)).reverse c = some os →
+      (∀ o ∈ os, o.1.eval args < 2 ^ o.2) →
+      c.eval (V.lastWith false l S qs).1
+        (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) = .ok u →
+      ∀ (n : Nat) (y : BitVec n), u = .bits n y → y.getLsbD 0 = false
+  | 0, _, _, _, _, _, h, _, _ => by cases h
+  | d + 1, qs, c, os, u, hq, h, ho, he => by
+    have hxq : ∀ {qs : List (Nat × List Cond × Summary)}, qs <+: ps →
+        ∀ b ∈ (l, ds, S) :: qs, ∀ x d e, b.2.2.exit ≠ .phi x d e := fun hq b hb =>
+      hx b (by
+        rcases List.mem_cons.1 hb with h | h
+        · exact h ▸ List.mem_cons_self
+        · exact List.mem_cons_of_mem _ (hq.subset h))
+    simp only [Kernel.idxCond, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨⟨cx, nd⟩, hn, h⟩ := h
+    intro n y hu
+    subst hu
+    split at h
+    · rename_i heq
+      subst heq
+      simp only [Option.bind_eq_some_iff] at h
+      obtain ⟨X, hX, o, hoX, h⟩ := h
+      cases h
+      simp only [List.forall_mem_append] at ho
+      obtain ⟨hXo, hoo⟩ := ho
+      obtain ⟨qs', j', hq', hctx, hnd⟩ := Kernel.nodeOf_lastWith (hxq hq) hn he
+      subst hctx
+      obtain ⟨xv, zv, hxv, hzv, hcmp⟩ := SNode.eval_icmp_ok hnd
+      have hz := (Except.ok.inj hzv).symm
+      subst hz
+      rcases Kernel.icmpV_bits hcmp with ⟨w₂, a₂, b₂, rfl, hzb, hcb⟩ | ⟨_, _, _, hzp⟩
+      · cases hzb
+        obtain ⟨hw, hxa, -⟩ := hrec (hq'.trans hq) hX hXo hxv _ a₂ rfl
+        have hlt := Kernel.oblig_lt hoX hoo
+        rw [← hw] at hlt
+        have hm := Kernel.msb_false_of_lt (Nat.lt_of_le_of_lt hxa hlt)
+        rw [Kernel.ofBool_lsb hcb]
+        simp [ICmp.holds, BitVec.slt, BitVec.toInt_eq_toNat_of_msb hm]
+      · cases hzp
+    · rename_i heq
+      subst heq
+      simp only [Option.bind_eq_some_iff] at h
+      obtain ⟨oa, hoa, ob, hob, h⟩ := h
+      cases h
+      simp only [List.forall_mem_append] at ho
+      obtain ⟨qs', j', hq', hctx, hnd⟩ := Kernel.nodeOf_lastWith (hxq hq) hn he
+      subst hctx
+      obtain ⟨xa, xb, hae, hbe, hl⟩ := SNode.eval_bin_ok hnd
+      obtain ⟨a', b', rfl, rfl, hi⟩ := Kernel.intBin_bits (Kernel.lanes2_bits hl)
+      obtain ⟨-, hr⟩ := Kernel.intBits_xor hi
+      have ha := Kernel.idxCond_false hx hrec (hq'.trans hq) hoa ho.1 hae _ a' rfl
+      have hb := Kernel.idxCond_false hx hrec (hq'.trans hq) hob ho.2 hbe _ b' rfl
+      simp only [BitVec.getLsbD, hr, Nat.testBit_xor] at ha hb ⊢
+      rw [ha, hb]
+      rfl
+    · rename_i heq
+      subst heq
+      obtain ⟨qs', j', hq', hctx, hnd⟩ := Kernel.nodeOf_lastWith (hxq hq) hn he
+      subst hctx
+      obtain ⟨xa, xb, hae, hbe, hl⟩ := SNode.eval_bin_ok hnd
+      obtain ⟨a', b', rfl, rfl, hi⟩ := Kernel.intBin_bits (Kernel.lanes2_bits hl)
+      obtain ⟨-, hr⟩ := Kernel.intBits_and hi
+      rename_i a b
+      cases hc : Kernel.idxCond fuel rec d (((l, ds, S) :: qs').map (·.2.2)).reverse a with
+      | some oa =>
+        rw [hc] at h
+        simp only [Option.orElse] at h
+        cases h
+        have ha := Kernel.idxCond_false hx hrec (hq'.trans hq) hc ho hae _ a' rfl
+        simp only [BitVec.getLsbD, hr, Nat.testBit_and] at ha ⊢
+        rw [ha]
+        rfl
+      | none =>
+        rw [hc] at h
+        simp only [Option.orElse] at h
+        have hb := Kernel.idxCond_false hx hrec (hq'.trans hq) h ho hbe _ b' rfl
+        simp only [BitVec.getLsbD, hr, Nat.testBit_and] at hb ⊢
+        rw [hb]
+        simp
+    · cases h
+
+/-- **The maps' loads give words below their terms**, for every program `P`, kernel `fn`, fuel,
+maps `maps` (`Kernel.mapBnd`), valuation `V`, path `(l, ds, S) :: ps` and arguments `args`: for
+each prefix `qs` of `ps`, map `(q, T)` of `maps` and node `j` of that prefix's last block that is
+a load at statement `pc` of block `lbl` through the node's operand `p`, when the block's effects
+hold the load (`Summary.effs`), `p` is a `getelementptr` on the base of parameter `q`'s buffer
+(`Kernel.gepBuf`) and the statement loads an `i32` (`Kernel.intLoadW`), each word the node
+evaluates to, at the block's entry valuation on the values of the nodes before it
+(`Valuation.lastWith false`, `vals`), has width 32 and is below `T`'s value at `args`. It asks
+this only of the load nodes that occur, at the width of a map's entries. The premise of
+`Kernel.idxStep_holds_maps` and `Kernel.idxUb_holds_maps`; at no map it holds
+(`Kernel.idxUb_holds`). -/
+def Kernel.MapLoads (P : Program) (fn : Func) (fuel : Nat) (maps : List (Nat × Kernel.Extent))
+    (V : Valuation) (l : Nat) (ds : List Cond) (S : Summary)
+    (ps : List (Nat × List Cond × Summary)) (args : List Val) : Prop :=
+  ∀ qs, qs <+: ps → ∀ q T, (q, T) ∈ maps → ∀ (j : Nat) lbl pc p,
+    (V.lastWith false l S qs).2.2.nodes[j]? = some (SNode.load lbl pc p) →
+    SEff.load lbl pc p ∈ (V.lastWith false l S qs).2.2.effs →
+    Kernel.gepBuf P.layout fn fuel (((l, ds, S) :: qs).map (·.2.2)).reverse p = some q →
+    Kernel.intLoadW fn lbl pc = some 32 →
+    ∀ w' (b : BitVec w'), (SNode.load lbl pc p).eval (V.lastWith false l S qs).1
+      (vals (V.lastWith false l S qs).1 ((V.lastWith false l S qs).2.2.nodes.take j)) =
+        .ok (.bits w' b) →
+      w' = 32 ∧ b.toNat < T.eval args
+
+/-- **The map rule holds**, for every program `P`, kernel `fn`, fuel, maps `maps`, block heading
+`ctx`, load node at statement `pc` of block `lbl` through `p` that `Kernel.mapBnd` bounds by `B`,
+arguments `args` and value `u`: when, for each map `(q, T)` of `maps` whose buffer `p` indexes
+(`Kernel.gepBuf`), if the heading's first block holds the load and the statement loads an `i32`
+(`Kernel.intLoadW`), `u`, if a word, has width 32 and is below `T`'s value at `args` (`hm`), `u`
+satisfies `B`. -/
+theorem Kernel.mapBnd_holds {P : Program} {fn : Func} {fuel : Nat}
+    {maps : List (Nat × Kernel.Extent)} {ctx : List Summary} {lbl pc : Nat} {p : SVal}
+    {B : Kernel.IdxBnd} {args : List Val} {u : Val}
+    (h : Kernel.mapBnd P fn fuel maps ctx lbl pc p = some B)
+    (hm : ∀ q T, (q, T) ∈ maps → Kernel.gepBuf P.layout fn fuel ctx p = some q →
+      (ctx.head?.any fun s => s.effs.contains (.load lbl pc p)) = true →
+      Kernel.intLoadW fn lbl pc = some 32 →
+      ∀ w' (b : BitVec w'), u = .bits w' b → w' = 32 ∧ b.toNat < T.eval args) :
+    B.Holds args u := by
+  unfold Kernel.mapBnd at h
+  split at h
+  · rename_i hw
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨q, hq, ⟨q', T⟩, hf, h⟩ := h
+    split at h
+    · rename_i hh
+      cases h
+      have hq' : q' = q := by simpa using List.find?_some hf
+      intro w' b hu
+      obtain ⟨hww, hlt⟩ :=
+        hm q T (by rw [← hq']; exact List.mem_of_find?_eq_some hf) hq hh hw w' b hu
+      refine ⟨hww, ?_, fun h => by cases h⟩
+      show b.toNat ≤ (Kernel.Extent.sub T (.const 1)).norm.eval args
+      rw [Kernel.Extent.eval_norm]
+      simp only [Kernel.Extent.eval]
+      omega
+    · cases h
+  · cases h
+
+-- `Kernel.mapBnd_holds`'s a3d5abb3 form, its premise on the load's value asked at every width
+-- and whether or not its block holds the load.
+example {P : Program} {fn : Func} {fuel : Nat}
+    {maps : List (Nat × Kernel.Extent)} {ctx : List Summary} {lbl pc : Nat} {p : SVal}
+    {B : Kernel.IdxBnd} {args : List Val} {u : Val}
+    (h : Kernel.mapBnd P fn fuel maps ctx lbl pc p = some B)
+    (hm : ∀ q T, (q, T) ∈ maps → ∀ w, Kernel.gepBuf P.layout fn fuel ctx p = some q →
+      Kernel.intLoadW fn lbl pc = some w →
+      ∀ w' (b : BitVec w'), u = .bits w' b → w' = w ∧ b.toNat < T.eval args) :
+    B.Holds args u :=
+  Kernel.mapBnd_holds h fun q T hT hb _ hw w' b hu => hm q T hT 32 hb hw w' b hu
+
+/-- **The rules at a node hold**, for every program `P`, kernel `fn`, fuel, maps `maps`, operand
+bound `rec` sound at every prefix of the path `(l, ds, S) :: ps` (`hrec`: a bound `rec` gives at a
+prefix's last block holds of the operand's value there when its obligations do), valuation of `P`
+and `fn`, and path whose blocks exit without `phi`s: a node of a prefix's last block that
+`Kernel.idxNode` bounds by `B`, with a value `u` on the values of the nodes before it, satisfies
+`B` when `B`'s obligations hold and, if the node is a load that the block holds of an `i32`
+(`Kernel.intLoadW`) through a `getelementptr` on the base of a map `(q, T)`'s buffer
+(`Kernel.gepBuf`), `u`, if a word, has width 32 and is below `T`'s value at `args` (`hmap`, asked
+of this node only; `Kernel.MapLoads` gives it at a node that occurs). -/
+theorem Kernel.idxNode_holds_maps {P : Program} {fn : Func} {fuel : Nat}
+    {maps : List (Nat × Kernel.Extent)}
     {rec : List Summary → SVal → Option Kernel.IdxBnd} {V : Valuation} {l : Nat}
     {ds : List Cond} {S : Summary} {ps : List (Nat × List Cond × Summary)} {args : List Val}
     (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
@@ -860,10 +1161,16 @@ theorem Kernel.idxNode_holds {P : Program} {fn : Func} {fuel : Nat}
       B.Holds args u)
     {qs : List (Nat × List Cond × Summary)} (hq : qs <+: ps) {j : Nat} {nd : SNode}
     {B : Kernel.IdxBnd} {u : Val}
-    (h : Kernel.idxNode P fn fuel rec (((l, ds, S) :: qs).map (·.2.2)).reverse nd = some B)
+    (h : Kernel.idxNode P fn fuel maps rec (((l, ds, S) :: qs).map (·.2.2)).reverse nd = some B)
     (hB : B.Ok args)
     (he : nd.eval (V.lastWith false l S qs).1 (vals (V.lastWith false l S qs).1
-      ((V.lastWith false l S qs).2.2.nodes.take j)) = .ok u) :
+      ((V.lastWith false l S qs).2.2.nodes.take j)) = .ok u)
+    (hmap : ∀ lbl pc p, nd = .load lbl pc p → ∀ q T, (q, T) ∈ maps →
+      Kernel.gepBuf P.layout fn fuel (((l, ds, S) :: qs).map (·.2.2)).reverse p = some q →
+      ((((l, ds, S) :: qs).map (·.2.2)).reverse.head?.any fun s =>
+        s.effs.contains (.load lbl pc p)) = true →
+      Kernel.intLoadW fn lbl pc = some 32 →
+      ∀ w' (b : BitVec w'), u = .bits w' b → w' = 32 ∧ b.toNat < T.eval args) :
     B.Holds args u := by
   have hxq : ∀ {qs : List (Nat × List Cond × Summary)}, qs <+: ps →
       ∀ b ∈ (l, ds, S) :: qs, ∀ x d e, b.2.2.exit ≠ .phi x d e := fun hq b hb =>
@@ -944,23 +1251,18 @@ theorem Kernel.idxNode_holds {P : Program} {fn : Func} {fuel : Nat}
     · cases h
   next =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-    obtain ⟨A, hA, B', hB', oa, hoa, ob, hob, h⟩ := h
+    obtain ⟨A, hA, B', hB', h⟩ := h
     cases h
-    have hAo : A.Ok args := fun o ho => hB o (by simp [ho])
-    have hBo : B'.Ok args := fun o ho => hB o (by simp [ho])
-    have hao : ∀ o ∈ oa, o.1.eval args < 2 ^ o.2 := fun o ho => hB o (by simp [ho])
-    have hbo : ∀ o ∈ ob, o.1.eval args < 2 ^ o.2 := fun o ho => hB o (by simp [ho])
+    simp only [Kernel.IdxBnd.Ok, List.forall_mem_append] at hB
+    obtain ⟨hAo, hBo⟩ := hB
     obtain ⟨x, y, hxe, hye, hl⟩ := SNode.eval_bin_ok he
     intro w' r hu
     subst hu
     obtain ⟨a', b', rfl, rfl, hi⟩ := Kernel.intBin_bits (Kernel.lanes2_bits hl)
     obtain ⟨-, ha₁, -⟩ := hrec hq hA hAo hxe _ a' rfl
     obtain ⟨-, hb₁, -⟩ := hrec hq hB' hBo hye _ b' rfl
-    obtain ⟨hw, hr⟩ := Kernel.intBits_xor_lt hi (lt_of_le_of_lt ha₁ (Kernel.oblig_lt hoa hao))
-      (lt_of_le_of_lt hb₁ (Kernel.oblig_lt hob hbo))
-    refine ⟨hw, ?_, fun e => by cases e⟩
-    simp only [Kernel.Extent.eval]
-    omega
+    obtain ⟨hw, hr⟩ := Kernel.intBits_xor hi
+    exact ⟨hw, hr ▸ Kernel.xorHi_le ha₁ hb₁, fun e => by cases e⟩
   next =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨A, hA, B', hB', oa, hoa, h⟩ := h
@@ -1002,7 +1304,17 @@ theorem Kernel.idxNode_holds {P : Program} {fn : Func} {fuel : Nat}
       have := Nat.mod_lt a'.toNat (Nat.pos_of_ne_zero hb0)
       omega
     · cases h
-  next => exact Kernel.remBnd_holds hx hrec hq h hB he
+  next _ _ a b =>
+    cases hr : Kernel.remBnd fuel rec (((l, ds, S) :: qs).map (·.2.2)).reverse a b with
+    | some B' =>
+      rw [hr] at h
+      simp only [Option.orElse] at h
+      cases h
+      exact Kernel.remBnd_holds hx hrec hq hr hB he
+    | none =>
+      rw [hr] at h
+      simp only [Option.orElse] at h
+      exact Kernel.sremBnd_holds hx hrec hq h hB he
   next =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨A, hA, h⟩ := h
@@ -1070,7 +1382,21 @@ theorem Kernel.idxNode_holds {P : Program} {fn : Func} {fuel : Nat}
             exact ⟨hw.trans hc.2.symm, hb₁, fun he' => hb₂ he'.2⟩
         · cases hzp
       · cases h
-    · simp only [Option.bind_eq_some_iff] at h
+    · split at h
+      · rename_i os hc
+        simp only [Option.map_eq_some_iff] at h
+        obtain ⟨B', hB', rfl⟩ := h
+        simp only [Kernel.IdxBnd.Ok, List.forall_mem_append] at hB
+        obtain ⟨hoo, hBo⟩ := hB
+        obtain ⟨cv, xa, xb, hce, -, hbe, hsel⟩ := SNode.eval_select_ok he
+        intro w' r hu
+        subst hu
+        obtain ⟨n₁, y₁, rfl, hpick⟩ := Kernel.selectV_bits hsel
+        rw [Kernel.idxCond_false hx hrec hq hc hoo hce n₁ y₁ rfl] at hpick
+        simp only [Bool.false_eq_true, ↓reduceIte] at hpick
+        subst hpick
+        exact hrec hq hB' hBo hbe w' r rfl
+      simp only [Option.bind_eq_some_iff] at h
       obtain ⟨A, hA, B', hB', h⟩ := h
       obtain ⟨cv, xa, xb, -, hae, hbe, hsel⟩ := SNode.eval_select_ok he
       intro w' r hu
@@ -1085,15 +1411,77 @@ theorem Kernel.idxNode_holds {P : Program} {fn : Func} {fuel : Nat}
   next =>
     obtain ⟨k1, k2, -⟩ := Valuation.lastWith_k false V l S qs
     exact Kernel.callBnd_holds h (by rw [k1]; exact hP) (k2.trans hfn) he args
+  next =>
+    exact Kernel.mapBnd_holds h fun q T hT hb hh hw w' b hu =>
+      hmap _ _ _ rfl q T hT hb hh hw w' b hu
   next => cases h
 
-/-- **The rules at an operand hold**, for every program `P`, kernel `fn`, fuel, operand bound
-`rec` sound at every prefix of the path (`hrec`, as `Kernel.idxNode_holds`'s), valuation of `P`
-and `fn` whose registers naming an integer parameter `q` of width `w` (`Kernel.paramOf`) that
-hold a word hold the argument `args[q]`, of width `w`, and path whose blocks exit without `phi`s: an
-operand of the path's last block that `Kernel.idxStep` bounds by `B` satisfies `B` when `B`'s
-obligations hold (`Kernel.resolve_lastWith`, `Kernel.nodeOf_lastWith`). -/
-theorem Kernel.idxStep_holds {P : Program} {fn : Func} {fuel : Nat}
+-- `Kernel.idxNode_holds_maps`'s a3d5abb3 form, its premise on the maps' loads asked of every
+-- integer load through a map's base at every width and prefix (the old `Kernel.MapLoads`), not of
+-- this node's load only.
+example {P : Program} {fn : Func} {fuel : Nat}
+    {maps : List (Nat × Kernel.Extent)}
+    {rec : List Summary → SVal → Option Kernel.IdxBnd} {V : Valuation} {l : Nat}
+    {ds : List Cond} {S : Summary} {ps : List (Nat × List Cond × Summary)} {args : List Val}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hP : V.ctx.prog = P) (hfn : V.fn = fn)
+    (hrec : ∀ {qs : List (Nat × List Cond × Summary)} {v : SVal} {B : Kernel.IdxBnd} {u : Val},
+      qs <+: ps → rec (((l, ds, S) :: qs).map (·.2.2)).reverse v = some B → B.Ok args →
+      v.eval (V.lastWith false l S qs).1
+        (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) = .ok u →
+      B.Holds args u)
+    (hmap : ∀ qs, qs <+: ps → ∀ q T, (q, T) ∈ maps → ∀ lbl pc p w,
+      Kernel.gepBuf P.layout fn fuel (((l, ds, S) :: qs).map (·.2.2)).reverse p = some q →
+      Kernel.intLoadW fn lbl pc = some w →
+      ∀ j w' (b : BitVec w'), (SNode.load lbl pc p).eval (V.lastWith false l S qs).1
+        (vals (V.lastWith false l S qs).1 ((V.lastWith false l S qs).2.2.nodes.take j)) =
+          .ok (.bits w' b) →
+        w' = w ∧ b.toNat < T.eval args)
+    {qs : List (Nat × List Cond × Summary)} (hq : qs <+: ps) {j : Nat} {nd : SNode}
+    {B : Kernel.IdxBnd} {u : Val}
+    (h : Kernel.idxNode P fn fuel maps rec (((l, ds, S) :: qs).map (·.2.2)).reverse nd = some B)
+    (hB : B.Ok args)
+    (he : nd.eval (V.lastWith false l S qs).1 (vals (V.lastWith false l S qs).1
+      ((V.lastWith false l S qs).2.2.nodes.take j)) = .ok u) :
+    B.Holds args u :=
+  Kernel.idxNode_holds_maps hx hP hfn hrec hq h hB he fun lbl pc p hl q T hT hb _ hw w' b hu =>
+    hmap qs hq q T hT lbl pc p 32 hb hw j w' b (by subst hl hu; exact he)
+
+/-- **The rules at a node hold, at no map**, for every program `P`, kernel `fn`, fuel, operand
+bound `rec` sound at every prefix of the path `(l, ds, S) :: ps` (`hrec`: a bound `rec` gives at a
+prefix's last block holds of the operand's value there when its obligations do), valuation of `P`
+and `fn`, and path whose blocks exit without `phi`s: a node of a prefix's last block that
+`Kernel.idxNode` bounds by `B` at no map, with a value on the values of the nodes before it,
+satisfies `B` when `B`'s obligations hold (`Kernel.idxNode_holds_maps`, whose premise on the maps'
+loads then holds). -/
+theorem Kernel.idxNode_holds {P : Program} {fn : Func} {fuel : Nat}
+    {rec : List Summary → SVal → Option Kernel.IdxBnd} {V : Valuation} {l : Nat}
+    {ds : List Cond} {S : Summary} {ps : List (Nat × List Cond × Summary)} {args : List Val}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hP : V.ctx.prog = P) (hfn : V.fn = fn)
+    (hrec : ∀ {qs : List (Nat × List Cond × Summary)} {v : SVal} {B : Kernel.IdxBnd} {u : Val},
+      qs <+: ps → rec (((l, ds, S) :: qs).map (·.2.2)).reverse v = some B → B.Ok args →
+      v.eval (V.lastWith false l S qs).1
+        (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) = .ok u →
+      B.Holds args u)
+    {qs : List (Nat × List Cond × Summary)} (hq : qs <+: ps) {j : Nat} {nd : SNode}
+    {B : Kernel.IdxBnd} {u : Val}
+    (h : Kernel.idxNode P fn fuel [] rec (((l, ds, S) :: qs).map (·.2.2)).reverse nd = some B)
+    (hB : B.Ok args)
+    (he : nd.eval (V.lastWith false l S qs).1 (vals (V.lastWith false l S qs).1
+      ((V.lastWith false l S qs).2.2.nodes.take j)) = .ok u) :
+    B.Holds args u :=
+  Kernel.idxNode_holds_maps hx hP hfn hrec hq h hB he fun _ _ _ _ _ _ h => by simp at h
+
+/-- **The rules at an operand hold**, for every program `P`, kernel `fn`, fuel, maps `maps`,
+operand bound `rec` sound at every prefix of the path (`hrec`, as `Kernel.idxNode_holds_maps`'s),
+valuation of `P` and `fn` whose registers naming an integer parameter `q` of width `w`
+(`Kernel.paramOf`) that hold a word hold the argument `args[q]`, of width `w`, and whose maps' held
+`i32` load nodes give words below their terms (`hmap`, `Kernel.MapLoads`), and path whose blocks
+exit without `phi`s: an operand of the path's last block that `Kernel.idxStep` bounds by `B`
+satisfies `B` when `B`'s obligations hold (`Kernel.resolve_lastWith`, `Kernel.nodeOf_at`). -/
+theorem Kernel.idxStep_holds_maps {P : Program} {fn : Func} {fuel : Nat}
+    {maps : List (Nat × Kernel.Extent)}
     {rec : List Summary → SVal → Option Kernel.IdxBnd} {V : Valuation} {l : Nat}
     {ds : List Cond} {S : Summary} {ps : List (Nat × List Cond × Summary)} {args : List Val}
     (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
@@ -1105,8 +1493,9 @@ theorem Kernel.idxStep_holds {P : Program} {fn : Func} {fuel : Nat}
       v.eval (V.lastWith false l S qs).1
         (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) = .ok u →
       B.Holds args u)
+    (hmap : Kernel.MapLoads P fn fuel maps V l ds S ps args)
     {v : SVal} {B : Kernel.IdxBnd} {u : Val}
-    (h : Kernel.idxStep P fn fuel rec (((l, ds, S) :: ps).map (·.2.2)).reverse v = some B)
+    (h : Kernel.idxStep P fn fuel maps rec (((l, ds, S) :: ps).map (·.2.2)).reverse v = some B)
     (hB : B.Ok args)
     (he : v.eval (V.lastWith false l S ps).1
       (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes) = .ok u) :
@@ -1142,12 +1531,80 @@ theorem Kernel.idxStep_holds {P : Program} {fn : Func} {fuel : Nat}
     exact ⟨rfl, le_refl _, fun _ => rfl⟩
   · simp only [Option.bind_eq_some_iff] at h
     obtain ⟨⟨ctx', nd⟩, hn, h⟩ := h
-    obtain ⟨qs, j, hq, hctx, hnd⟩ := Kernel.nodeOf_lastWith hx hn he
+    obtain ⟨qs, j, hq, hctx, hj, hnd⟩ := Kernel.nodeOf_at hx hn he
     subst hctx
-    exact Kernel.idxNode_holds hx hP hfn hrec hq h hB hnd
+    refine Kernel.idxNode_holds_maps hx hP hfn hrec hq h hB hnd
+      fun lbl pc p hl q T hT hb hh hw w' b hu => ?_
+    subst hl hu
+    obtain ⟨pre, hpre⟩ := Valuation.lastWith_ctx false V l ds S qs
+    rw [hpre] at hh
+    simp only [List.head?_cons, Option.any_some] at hh
+    exact hmap qs hq q T hT j lbl pc p hj (by simpa using hh) hb hw w' b hnd
 
--- `Kernel.idxStep_holds`'s 75ddda1a form, its premise on the registers asked of every value a
--- register holds, not only of a word.
+-- `Kernel.idxStep_holds_maps`'s a3d5abb3 form, its premise on the maps' loads asked of every
+-- integer load through a map's base at every width, prefix and node count (the old
+-- `Kernel.MapLoads`), not of the held `i32` load nodes only.
+example {P : Program} {fn : Func} {fuel : Nat}
+    {maps : List (Nat × Kernel.Extent)}
+    {rec : List Summary → SVal → Option Kernel.IdxBnd} {V : Valuation} {l : Nat}
+    {ds : List Cond} {S : Summary} {ps : List (Nat × List Cond × Summary)} {args : List Val}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hP : V.ctx.prog = P) (hfn : V.fn = fn)
+    (hreg : ∀ r q w, Kernel.paramOf fn r = some q → (fn.params[q]?.map (·.ty)) = some (.int w) →
+      ∀ w' (b : BitVec w'), V.regs r = some (.bits w' b) → args[q]? = some (.bits w' b) ∧ w' = w)
+    (hrec : ∀ {qs : List (Nat × List Cond × Summary)} {v : SVal} {B : Kernel.IdxBnd} {u : Val},
+      qs <+: ps → rec (((l, ds, S) :: qs).map (·.2.2)).reverse v = some B → B.Ok args →
+      v.eval (V.lastWith false l S qs).1
+        (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) = .ok u →
+      B.Holds args u)
+    (hmap : ∀ qs, qs <+: ps → ∀ q T, (q, T) ∈ maps → ∀ lbl pc p w,
+      Kernel.gepBuf P.layout fn fuel (((l, ds, S) :: qs).map (·.2.2)).reverse p = some q →
+      Kernel.intLoadW fn lbl pc = some w →
+      ∀ j w' (b : BitVec w'), (SNode.load lbl pc p).eval (V.lastWith false l S qs).1
+        (vals (V.lastWith false l S qs).1 ((V.lastWith false l S qs).2.2.nodes.take j)) =
+          .ok (.bits w' b) →
+        w' = w ∧ b.toNat < T.eval args)
+    {v : SVal} {B : Kernel.IdxBnd} {u : Val}
+    (h : Kernel.idxStep P fn fuel maps rec (((l, ds, S) :: ps).map (·.2.2)).reverse v = some B)
+    (hB : B.Ok args)
+    (he : v.eval (V.lastWith false l S ps).1
+      (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes) = .ok u) :
+    B.Holds args u :=
+  Kernel.idxStep_holds_maps hx hP hfn hreg hrec
+    (fun qs hq q T hT j lbl pc p _ _ hb hw w' b he =>
+      hmap qs hq q T hT lbl pc p 32 hb hw j w' b he)
+    h hB he
+
+/-- **The rules at an operand hold, at no map**, for every program `P`, kernel `fn`, fuel,
+operand bound `rec` sound at every prefix of the path (`hrec`, as `Kernel.idxNode_holds`'s),
+valuation of `P` and `fn` whose registers naming an integer parameter `q` of width `w`
+(`Kernel.paramOf`) that hold a word hold the argument `args[q]`, of width `w`, and path whose
+blocks exit without `phi`s: an operand of the path's last block that `Kernel.idxStep` bounds by `B`
+at no map satisfies `B` when `B`'s obligations hold (`Kernel.idxStep_holds_maps`, whose premise on
+the maps' loads then holds). -/
+theorem Kernel.idxStep_holds {P : Program} {fn : Func} {fuel : Nat}
+    {rec : List Summary → SVal → Option Kernel.IdxBnd} {V : Valuation} {l : Nat}
+    {ds : List Cond} {S : Summary} {ps : List (Nat × List Cond × Summary)} {args : List Val}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hP : V.ctx.prog = P) (hfn : V.fn = fn)
+    (hreg : ∀ r q w, Kernel.paramOf fn r = some q → (fn.params[q]?.map (·.ty)) = some (.int w) →
+      ∀ w' (b : BitVec w'), V.regs r = some (.bits w' b) → args[q]? = some (.bits w' b) ∧ w' = w)
+    (hrec : ∀ {qs : List (Nat × List Cond × Summary)} {v : SVal} {B : Kernel.IdxBnd} {u : Val},
+      qs <+: ps → rec (((l, ds, S) :: qs).map (·.2.2)).reverse v = some B → B.Ok args →
+      v.eval (V.lastWith false l S qs).1
+        (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) = .ok u →
+      B.Holds args u)
+    {v : SVal} {B : Kernel.IdxBnd} {u : Val}
+    (h : Kernel.idxStep P fn fuel [] rec (((l, ds, S) :: ps).map (·.2.2)).reverse v = some B)
+    (hB : B.Ok args)
+    (he : v.eval (V.lastWith false l S ps).1
+      (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes) = .ok u) :
+    B.Holds args u :=
+  Kernel.idxStep_holds_maps hx hP hfn hreg hrec (fun _ _ _ _ h => by simp at h) h hB he
+
+-- `Kernel.idxStep_holds_maps`'s 75ddda1a form, at no map (the form before the maps,
+-- `Kernel.mapBnd`, whose premise on the maps' loads then holds), its premise on the registers asked
+-- of every value a register holds, not only of a word.
 example {P : Program} {fn : Func} {fuel : Nat}
     {rec : List Summary → SVal → Option Kernel.IdxBnd} {V : Valuation} {l : Nat}
     {ds : List Cond} {S : Summary} {ps : List (Nat × List Cond × Summary)} {args : List Val}
@@ -1161,14 +1618,14 @@ example {P : Program} {fn : Func} {fuel : Nat}
         (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) = .ok u →
       B.Holds args u)
     {v : SVal} {B : Kernel.IdxBnd} {u : Val}
-    (h : Kernel.idxStep P fn fuel rec (((l, ds, S) :: ps).map (·.2.2)).reverse v = some B)
+    (h : Kernel.idxStep P fn fuel [] rec (((l, ds, S) :: ps).map (·.2.2)).reverse v = some B)
     (hB : B.Ok args)
     (he : v.eval (V.lastWith false l S ps).1
       (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes) = .ok u) :
     B.Holds args u :=
-  Kernel.idxStep_holds hx hP hfn
-    (fun r q w hq ht w' b hr => let ⟨h1, h2⟩ := hreg r q w hq ht _ hr; ⟨h1, h2 w' b rfl⟩) hrec h
-    hB he
+  Kernel.idxStep_holds_maps hx hP hfn
+    (fun r q w hq ht w' b hr => let ⟨h1, h2⟩ := hreg r q w hq ht _ hr; ⟨h1, h2 w' b rfl⟩) hrec
+    (fun _ _ _ _ h => by simp at h) h hB he
 
 /-- **The guard rule holds**, for every fuel, guards `gs`, operand bound `rec` sound at every
 prefix of the path (`hrec`), valuation and path whose blocks exit without `phi`s, along which each
@@ -1286,6 +1743,94 @@ example {fuel : Nat} {gs : List (List Summary × SVal × Bool)}
     (fun g hgm => let ⟨ps₁, h1, h2, h3⟩ := hg g hgm
       ⟨ps₁, h1, h2, ⟨1, _, h3, Kernel.ofBool_lsb rfl⟩⟩) h₂ hown h hB he
 
+/-- **The bound on an operand along a path holds, at maps** (the theorem of `Kernel.idxUbMaps`),
+for every program `P`, kernel `fn`, fuel, maps `maps`, guards `gs`, depth `d`, valuation `V` of `P`
+and `fn`, arguments `args` and path `(l, ds, S) :: ps` whose blocks exit without `phi`s, when `V`'s
+registers naming an integer parameter `q` of width `w` (`Kernel.paramOf`) that hold a word hold
+`args[q]`, of width `w` (`hreg`), each guard is a condition of the last block of a prefix of the
+path that evaluates there to a word whose bit 0 is the value the path takes it at (`hg`), and each
+held `i32` load node of a prefix's last block through the base of a map `(q, T)`'s buffer gives a
+word below `T`'s value at `args` (`hmap`, `Kernel.MapLoads`): an operand `v` of the last block
+of a prefix `(l, ds, S) :: ps₂` that `Kernel.idxUbMaps` bounds by `B` and that has value `u` at
+that block's entry valuation and node values (`Valuation.lastWith false`, `vals`) satisfies `B`
+at `args` when `B`'s obligations hold there (`Kernel.IdxBnd.Ok`): when `u` is a word, it has
+`B`'s width and an unsigned value at most `B`'s term at `args` (`Kernel.IdxBnd.Holds`). By
+induction on the depth (`Kernel.idxGuard_holds`, `Kernel.idxStep_holds_maps`). On every
+valuation, not only along a run. -/
+theorem Kernel.idxUb_holds_maps {P : Program} {fn : Func} {fuel : Nat}
+    {maps : List (Nat × Kernel.Extent)}
+    {gs : List (List Summary × SVal × Bool)} {V : Valuation} {l : Nat} {ds : List Cond}
+    {S : Summary} {ps : List (Nat × List Cond × Summary)} {args : List Val}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hP : V.ctx.prog = P) (hfn : V.fn = fn)
+    (hreg : ∀ r q w, Kernel.paramOf fn r = some q → (fn.params[q]?.map (·.ty)) = some (.int w) →
+      ∀ w' (b : BitVec w'), V.regs r = some (.bits w' b) → args[q]? = some (.bits w' b) ∧ w' = w)
+    (hg : ∀ g ∈ gs, ∃ ps₁, ps₁ <+: ps ∧ g.1 = (((l, ds, S) :: ps₁).map (·.2.2)).reverse ∧
+      ∃ w, ∃ c : BitVec w, g.2.1.eval (V.lastWith false l S ps₁).1
+        (vals (V.lastWith false l S ps₁).1 (V.lastWith false l S ps₁).2.2.nodes) =
+          .ok (.bits w c) ∧ c.getLsbD 0 = g.2.2)
+    (hmap : Kernel.MapLoads P fn fuel maps V l ds S ps args)
+    (d : Nat) :
+    ∀ {ps₂ : List (Nat × List Cond × Summary)} {v : SVal} {B : Kernel.IdxBnd} {u : Val},
+      ps₂ <+: ps →
+      Kernel.idxUbMaps P fn fuel maps gs d (((l, ds, S) :: ps₂).map (·.2.2)).reverse v = some B →
+      B.Ok args →
+      v.eval (V.lastWith false l S ps₂).1
+        (vals (V.lastWith false l S ps₂).1 (V.lastWith false l S ps₂).2.2.nodes) = .ok u →
+      B.Holds args u := by
+  have hxq : ∀ {qs : List (Nat × List Cond × Summary)}, qs <+: ps →
+      ∀ b ∈ (l, ds, S) :: qs, ∀ x d e, b.2.2.exit ≠ .phi x d e := fun hq b hb =>
+    hx b (by
+      rcases List.mem_cons.1 hb with h | h
+      · exact h ▸ List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (hq.subset h))
+  induction d with
+  | zero => intro ps₂ v B u _ h; cases h
+  | succ d ih =>
+    intro ps₂ v B u h₂ h hB he
+    have hown : ∀ O, Kernel.idxStep P fn fuel maps (Kernel.idxUbMaps P fn fuel maps gs d)
+        (((l, ds, S) :: ps₂).map (·.2.2)).reverse v = some O → O.Ok args → O.Holds args u :=
+      fun O hO hOo => Kernel.idxStep_holds_maps (hxq h₂) hP hfn hreg (fun hq => ih (hq.trans h₂))
+        (fun qs hq => hmap qs (hq.trans h₂)) hO hOo he
+    simp only [Kernel.idxUbMaps] at h
+    rcases Option.or_eq_some_iff.1 h with hgd | ⟨-, hst⟩
+    · exact Kernel.idxGuard_holds hx (fun hq => ih hq) hg h₂ hown hgd hB he
+    · exact hown B hst hB
+
+-- `Kernel.idxUb_holds_maps`'s a3d5abb3 form, its premise on the maps' loads asked of every
+-- integer load through a map's base at every width, prefix and node count (the old
+-- `Kernel.MapLoads`), not of the held `i32` load nodes only.
+example {P : Program} {fn : Func} {fuel : Nat}
+    {maps : List (Nat × Kernel.Extent)}
+    {gs : List (List Summary × SVal × Bool)} {V : Valuation} {l : Nat} {ds : List Cond}
+    {S : Summary} {ps : List (Nat × List Cond × Summary)} {args : List Val}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hP : V.ctx.prog = P) (hfn : V.fn = fn)
+    (hreg : ∀ r q w, Kernel.paramOf fn r = some q → (fn.params[q]?.map (·.ty)) = some (.int w) →
+      ∀ w' (b : BitVec w'), V.regs r = some (.bits w' b) → args[q]? = some (.bits w' b) ∧ w' = w)
+    (hg : ∀ g ∈ gs, ∃ ps₁, ps₁ <+: ps ∧ g.1 = (((l, ds, S) :: ps₁).map (·.2.2)).reverse ∧
+      ∃ w, ∃ c : BitVec w, g.2.1.eval (V.lastWith false l S ps₁).1
+        (vals (V.lastWith false l S ps₁).1 (V.lastWith false l S ps₁).2.2.nodes) =
+          .ok (.bits w c) ∧ c.getLsbD 0 = g.2.2)
+    (hmap : ∀ qs, qs <+: ps → ∀ q T, (q, T) ∈ maps → ∀ lbl pc p w,
+      Kernel.gepBuf P.layout fn fuel (((l, ds, S) :: qs).map (·.2.2)).reverse p = some q →
+      Kernel.intLoadW fn lbl pc = some w →
+      ∀ j w' (b : BitVec w'), (SNode.load lbl pc p).eval (V.lastWith false l S qs).1
+        (vals (V.lastWith false l S qs).1 ((V.lastWith false l S qs).2.2.nodes.take j)) =
+          .ok (.bits w' b) →
+        w' = w ∧ b.toNat < T.eval args)
+    (d : Nat) :
+    ∀ {ps₂ : List (Nat × List Cond × Summary)} {v : SVal} {B : Kernel.IdxBnd} {u : Val},
+      ps₂ <+: ps →
+      Kernel.idxUbMaps P fn fuel maps gs d (((l, ds, S) :: ps₂).map (·.2.2)).reverse v = some B →
+      B.Ok args →
+      v.eval (V.lastWith false l S ps₂).1
+        (vals (V.lastWith false l S ps₂).1 (V.lastWith false l S ps₂).2.2.nodes) = .ok u →
+      B.Holds args u :=
+  Kernel.idxUb_holds_maps hx hP hfn hreg hg
+    (fun qs hq q T hT j lbl pc p _ _ hb hw w' b he =>
+      hmap qs hq q T hT lbl pc p 32 hb hw j w' b he) d
+
 /-- **The bound on an operand along a path holds** (the theorem of `Kernel.idxUb`), for every
 program `P`, kernel `fn`, fuel, guards `gs`, depth `d`, valuation `V` of `P` and `fn`, arguments
 `args` and path `(l, ds, S) :: ps` whose blocks exit without `phi`s, when `V`'s registers naming
@@ -1296,8 +1841,8 @@ block of a prefix
 `(l, ds, S) :: ps₂` that `Kernel.idxUb` bounds by `B` and that has value `u` at that block's entry
 valuation and node values (`Valuation.lastWith false`, `vals`) satisfies `B` at `args` when `B`'s
 obligations hold there (`Kernel.IdxBnd.Ok`): when `u` is a word, it has `B`'s width and an
-unsigned value at most `B`'s term at `args` (`Kernel.IdxBnd.Holds`). By induction on the depth
-(`Kernel.idxGuard_holds`, `Kernel.idxStep_holds`). On every valuation, not only along a run. -/
+unsigned value at most `B`'s term at `args` (`Kernel.IdxBnd.Holds`). `Kernel.idxUb_holds_maps` at
+no map, where its premise on the maps' loads holds. On every valuation, not only along a run. -/
 theorem Kernel.idxUb_holds {P : Program} {fn : Func} {fuel : Nat}
     {gs : List (List Summary × SVal × Bool)} {V : Valuation} {l : Nat} {ds : List Cond}
     {S : Summary} {ps : List (Nat × List Cond × Summary)} {args : List Val}
@@ -1316,25 +1861,8 @@ theorem Kernel.idxUb_holds {P : Program} {fn : Func} {fuel : Nat}
       B.Ok args →
       v.eval (V.lastWith false l S ps₂).1
         (vals (V.lastWith false l S ps₂).1 (V.lastWith false l S ps₂).2.2.nodes) = .ok u →
-      B.Holds args u := by
-  have hxq : ∀ {qs : List (Nat × List Cond × Summary)}, qs <+: ps →
-      ∀ b ∈ (l, ds, S) :: qs, ∀ x d e, b.2.2.exit ≠ .phi x d e := fun hq b hb =>
-    hx b (by
-      rcases List.mem_cons.1 hb with h | h
-      · exact h ▸ List.mem_cons_self
-      · exact List.mem_cons_of_mem _ (hq.subset h))
-  induction d with
-  | zero => intro ps₂ v B u _ h; cases h
-  | succ d ih =>
-    intro ps₂ v B u h₂ h hB he
-    have hown : ∀ O, Kernel.idxStep P fn fuel (Kernel.idxUb P fn fuel gs d)
-        (((l, ds, S) :: ps₂).map (·.2.2)).reverse v = some O → O.Ok args → O.Holds args u :=
-      fun O hO hOo => Kernel.idxStep_holds (hxq h₂) hP hfn hreg (fun hq => ih (hq.trans h₂))
-        hO hOo he
-    simp only [Kernel.idxUb] at h
-    rcases Option.or_eq_some_iff.1 h with hgd | ⟨-, hst⟩
-    · exact Kernel.idxGuard_holds hx (fun hq => ih hq) hg h₂ hown hgd hB he
-    · exact hown B hst hB
+      B.Holds args u :=
+  Kernel.idxUb_holds_maps hx hP hfn hreg hg (fun _ _ _ _ h => by simp at h) d
 
 -- `Kernel.idxUb_holds`'s 75ddda1a form, its premise on the registers asked of every value a
 -- register holds, not only of a word, and each guard's value the boolean itself, not a word whose

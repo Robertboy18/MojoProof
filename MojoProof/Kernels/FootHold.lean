@@ -528,8 +528,9 @@ loads are words, `Kernel.IntLoads`) and operand `v` of its last block that `Kern
 reads at width `w`: `v` has a word of width `w` as its value at the path's last block. A
 constant's, the global index's (`Kernel.isGidx_val`; in 32 bits, `Kernel.isGidx32_val`), a
 special register's (`Kernel.sreg_val`), a parameter's register's
-(`Kernel.resolve_lastWith`), and an integer cast's, an operation's that `Kernel.binOk` accepts or
-an `icmp`'s on such words at the depth below (`Kernel.nodeOf_val`, `Kernel.total_eval`), or a
+(`Kernel.resolve_lastWith`), and an integer cast's, an operation's that `Kernel.binOkAt` accepts
+or an `icmp`'s on such words at the depth below (`Kernel.nodeOf_val`, `Kernel.binOkAt_intBin`,
+`Kernel.total_eval`), or a
 `select`'s on an `i1` word and two such words at the depth below (the arm bit 0 picks), or a held
 integer load's (`Kernel.loadW_val`); the width by `Kernel.wordW_eval`. With a value, unlike
 `Kernel.wordW_eval`. -/
@@ -617,8 +618,9 @@ theorem Kernel.wordW_val {P : Program} {fn : Func}
         obtain ⟨bb, hbb⟩ :=
           ih (Kernel.prefix_blocks hx ho hqs).1 (Kernel.prefix_blocks hx ho hqs).2
             (fun hl qs' h' => hld hl qs' (h'.trans hqs)) hb
-        obtain ⟨u, hu⟩ := (Kernel.total_eval hba hbb).1 op fl hok
-        exact ⟨_, e _ hu⟩
+        obtain ⟨u, hu, -⟩ := Kernel.binOkAt_intBin (fl := fl) hF hL hn hP hfn hE
+          (Kernel.prefix_blocks hx ho hqs).1 hok hba hbb
+        exact ⟨_, e _ (by simp only [SNode.eval, hba, hbb, lanes2]; exact hu)⟩
       · cases h
     · rename_i ctx₁ p w' a b hnd
       split at h
@@ -656,10 +658,9 @@ theorem Kernel.wordW_val {P : Program} {fn : Func}
 every path `(l, ds, S) :: ps` whose blocks exit without `phi`s, are ordered (`Kernel.ordered`)
 and whose held integer loads are words (`Kernel.IntLoads`), and operand `c` of its last block
 that `Kernel.condAtom` reads: `c`'s value at the path's last
-block is an `i1` word, the constant's, the `icmp`'s of two words of its width
-(`Kernel.nodeOf_val`, `Kernel.wordW_val`, `Kernel.total_eval`), or the `xor i1`'s that
-`Kernel.wordWith` reads at width 1 (`Kernel.wordW_val`). With a value, unlike
-`Kernel.condAtom_eval`. -/
+block is an `i1` word, the `icmp`'s of two words of its width (`Kernel.nodeOf_val`,
+`Kernel.wordW_val`, `Kernel.total_eval`), or a word of width 1 that `Kernel.wordWith` reads (the
+constant's among them; `Kernel.wordW_val`). With a value, unlike `Kernel.condAtom_eval`. -/
 theorem Kernel.condAtom_val {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
     (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
@@ -674,28 +675,20 @@ theorem Kernel.condAtom_val {P : Program} {fn : Func}
     (h : Kernel.condAtom P fn fuel sc (((l, ds, S) :: ps).map (·.2.2)).reverse c = true) :
     ∃ b, c.eval (V.lastWith false l S ps).1
       (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes) = .ok (.bits 1 b) := by
-  simp only [Kernel.condAtom, Bool.or_eq_true] at h
+  simp only [Kernel.condAtom, Bool.or_eq_true, beq_iff_eq] at h
   rcases h with h | h
-  · cases c with
-    | int k i =>
-      simp only at h
-      have hk : k = 1 := by simpa using h
-      subst hk
-      exact ⟨_, rfl⟩
-    | _ => simp at h
   · split at h
     · rename_i ctx₁ p k a b hnd
       simp only [Bool.and_eq_true, beq_iff_eq] at h
       obtain ⟨qs, j, hq, rfl, -, he⟩ := Kernel.nodeOf_val hx ho hnd
       obtain ⟨hxq, hoq⟩ := Kernel.prefix_blocks hx ho hq
       have hldq : Kernel.IntLoads fn V l S qs := fun qs' h' => hld qs' (h'.trans hq)
-      obtain ⟨x, hax⟩ := Kernel.wordW_val hF hL hn hsc hP hfn hE 8 hxq hoq (fun _ => hldq) h.1.2
+      obtain ⟨x, hax⟩ := Kernel.wordW_val hF hL hn hsc hP hfn hE 8 hxq hoq (fun _ => hldq) h.1
       obtain ⟨y, hby⟩ := Kernel.wordW_val hF hL hn hsc hP hfn hE 8 hxq hoq (fun _ => hldq) h.2
       obtain ⟨d, hd⟩ := (Kernel.total_eval hax hby).2.1 p
       exact ⟨d, he _ hd⟩
-    · simp only [Bool.and_eq_true, beq_iff_eq] at h
-      exact Kernel.wordW_val hF hL hn hsc hP hfn hE 8 hx ho (fun _ => hld) h.2
     · cases h
+  · exact Kernel.wordW_val hF hL hn hsc hP hfn hE 8 hx ho (fun _ => hld) h
 
 /-- **A defined condition has an `i1` word**, under the premises of `Kernel.condAtom_val`, for
 every path `(l, ds, S) :: ps` whose blocks exit without `phi`s, are ordered (`Kernel.ordered`) and

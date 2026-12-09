@@ -374,6 +374,67 @@ signature are exactly the declaration's. -/
 def ofDecl (name : String) (ret : Ty) (params : List Ty) : Option Intrinsic :=
   (candidates name ret params).find? fun i => i.name == some name && i.sig == some (ret, params)
 
+/-- A string is a prefix of any string it starts. -/
+private theorem pre_of_eq {a x b : String} (h : a ++ x = b) : a.toList.isPrefixOf b.toList := by
+  subst h
+  rw [String.toList_append]
+  exact (List.isPrefixOf_iff_prefix).mpr (List.prefix_append _ _)
+
+/-- A prefix of `a ++ x` is a prefix of `a`'s extensions: `a` is a prefix of what `a ++ x` is. -/
+private theorem pre_left {a x : String} {l : List Char} (h : (a ++ x).toList.isPrefixOf l) :
+    a.toList.isPrefixOf l := by
+  rw [List.isPrefixOf_iff_prefix, String.toList_append] at *
+  exact (List.prefix_append _ _).trans h
+
+/-- The one family member named `llvm.lifetime.start.p0` is `lifetime true`: no other member's
+`name` is that string. -/
+theorem name_lifetimeStart {i : Intrinsic} :
+    i.name = some "llvm.lifetime.start.p0" ↔ i = .lifetime true := by
+  constructor
+  · intro h
+    cases i with
+    | lifetime s =>
+      cases s
+      · exact absurd h (by decide)
+      · rfl
+    | extract r s =>
+      cases hr : mangle r <;> cases hs : mangle s <;> simp [name, hr, hs] at h
+      have hp := pre_of_eq h
+      repeat replace hp := pre_left hp
+      exact absurd hp (by decide)
+    | mma v =>
+      simp only [name, Option.map_eq_some_iff] at h
+      obtain ⟨_, -, h⟩ := h
+      have hp := pre_of_eq h
+      repeat replace hp := pre_left hp
+      exact absurd hp (by decide)
+    | sreg r d => cases r <;> cases d <;> exact absurd h (by decide)
+    | shfl m => cases m <;> exact absurd h (by decide)
+    | ldmatrix t => cases t <;> exact absurd h (by decide)
+    | minmax s m t =>
+      cases s <;> cases m <;>
+      · simp only [name, Option.map_eq_some_iff] at h
+        obtain ⟨_, -, h⟩ := h
+        exact absurd (pre_of_eq h) (by decide)
+    | fminmax m t | countZeros m t =>
+      cases m <;>
+      · simp only [name, Option.map_eq_some_iff] at h
+        obtain ⟨_, -, h⟩ := h
+        exact absurd (pre_of_eq h) (by decide)
+    | reduceAnd t | stepvector t =>
+      simp only [name, Option.map_eq_some_iff] at h
+      obtain ⟨_, -, h⟩ := h
+      exact absurd (pre_of_eq h) (by decide)
+    | _ => exact absurd h (by decide)
+  · rintro rfl; rfl
+
+/-- A declaration named `llvm.lifetime.start.p0` that `ofDecl` reads denotes `lifetime true`,
+whatever its signature (`ofDecl` takes the member of that name, `name_lifetimeStart`). -/
+theorem ofDecl_lifetimeStart {ret : Ty} {params : List Ty} {i : Intrinsic}
+    (h : ofDecl "llvm.lifetime.start.p0" ret params = some i) : i = .lifetime true := by
+  have hc := List.find?_some h
+  simp only [Bool.and_eq_true, beq_iff_eq] at hc
+  exact name_lifetimeStart.mp hc.1
 end Intrinsic
 
 /-- A row of the table of minimums (`Intrinsic.minTarget`, MojoProof/Sem/Thread.lean, and

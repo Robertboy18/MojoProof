@@ -2,7 +2,7 @@ import MojoProofTest.FootGuard
 import MojoProof.Kernels.FootIdx
 
 /-!
-# The refusals of the filter transpose (fcrs to krsc)
+# The filter transpose (fcrs to krsc) and its neighbours' refusals
 
 The kernel of _fcrs_to_krsc (Modular's max/kernels/src/nn/conv/gpu/nvidia/cudnn_filter.mojo:41,
 commit 483e1348) at width 1, as compiled for the test test_conv2d_sm100_column.mojo (`fcrsText`,
@@ -11,23 +11,27 @@ and the destination's `byval` buffer structs (`ptr %0`, `ptr %1`, element type `
 `i32` scalars channels `%2`, taps `%3` and vectors `%4`. Thread `i = ctaid.x * 256 + tid.x` (32
 bits) checks `icmp uge i32 i, %4` and, when the check is false, loads (`!invariant.load`) the
 source's cell at an index computed from `i` by `udiv`, `urem`, `select`, `mul` and `add` of the
-scalars, and stores it at the destination's cell `zext i`. `Kernel.footOf` refuses it, and each
-test here pins one of the reasons with an accepted neighbour. The paths are `textPaths`'
+scalars, and stores it at the destination's cell `zext i`. `Kernel.footOf` accepts it
+(MojoProof/Kernels/FcrsFoot.lean proves it), and each test here pins one of the reasons a
+neighbour is refused with an accepted one. The paths are `textPaths`'
 (MojoProofTest/FootGuard.lean), from the importer and the block checker, as `mojo_kernel`
 derives them; `pathsText` gives, for each path, whether `Kernel.pathAccs` reads its accesses
 and the value at which its first block's exit takes a condition toward its next block
 (`Kernel.taken`: true toward a branch's true target, false toward its false one).
 
-* The kernel: two paths, the one that stores second; its accesses are not read, though the check
-  is taken toward it, as false (the store is in the branch the check takes as false): its store's
-  index `zext i` and its unsigned check of `i` are read (below), its load's index, computed from
-  `i` by `udiv`, `urem` and `select`, is not the global index (`Kernel.indexKey`).
-  `Kernel.footOf` refuses it. `fcrsRead`, the kernel with its load at the store's index `zext i`:
-  both paths' accesses read, and refused by its entry block's obligations, a `select`, an
-  `icmp eq` and a `mul` of the parameters `%2` and `%3`, which are no counts of the footprint
-  (`Kernel.oblOk`): the load's index is not the kernel's only refusal.
+* The kernel: two paths, the one that stores second, the check taken toward it as false (the
+  store is in the branch the check takes as false); both paths' accesses are read: its store's
+  index `zext i` and its unsigned check of `i` (below), and its load's index, computed from `i`
+  by `udiv`, `urem` and `select` of the `noundef` scalars, a bounded read whose parameters are
+  words (`Kernel.defArgs`). `Kernel.footOf` accepts it, its one scalar the count `%4`: its entry
+  block's obligations, a `select`, an `icmp eq` and a `mul` of the parameters `%2` and `%3`,
+  which are no counts of the footprint, are read at their words (`Kernel.oblOk` at the scalars'
+  parameters with `Kernel.defArgs`; at the scalars' parameters alone, `oblsScalars`, they are
+  refused). `fcrsRead`, the kernel with its load at the store's index
+  `zext i`: accepted; without the attribute `noundef` on `%2` and `%3` (`fcrsUndef`) refused by
+  those obligations, at values that may be `poison`.
 * `flipped`, the check written as `icmp ult` with the targets swapped: the path that stores is
-  first, its condition taken as true, and its accesses still not read.
+  first, its condition taken as true, and both paths' accesses read; accepted.
 
 Kernels written on the same parameters (`withBody`), each storing 0 at the destination's cell
 `i`, or copying a source cell there, under a check of `i` against the count `%4`:
@@ -98,7 +102,7 @@ and the value at which its first block's exit takes a condition toward its next 
 (`Kernel.taken`), `none` if it takes none; `none` if the text gives no paths. -/
 def pathsText (t : String) : Option (List (Bool × Option Bool)) := do
   let (P, fn, ps) ← textPaths t
-  some (ps.map fun p => ((Kernel.pathAccs P fn (p.length + 1) [] [] p).isSome,
+  some (ps.map fun p => ((Kernel.pathAccs P fn (p.length + 1) [] [] [] p).isSome,
     match p with
     | (_, _, S) :: q => (Kernel.taken S.exit (q.head?.map (·.1))).map (·.2)
     | [] => none))
@@ -271,16 +275,32 @@ def copyAt (j x : String) : String :=
   "  %p = getelementptr inbounds float, ptr %ob, i64 %i\n" ++
   "  store float %v, ptr %p, align 4\n  br label %done\n\ndone:\n  ret void"
 
--- The kernel: the path that stores is second, its accesses not read, its condition taken as false.
+-- The kernel: the path that stores is second, its condition taken as false, both paths' accesses
+-- read; accepted, its one scalar the count.
 #guard match textPaths fcrsText with
   | some (_, _, ps) => ps.map (·.map (·.1)) == [[5, 26, 28], [5, 27, 28]]
   | none => false
-#guard pathsText fcrsText == some [(true, some true), (false, some false)]
-#guard footText fcrsText == none
+#guard pathsText fcrsText == some [(true, some true), (true, some false)]
+#guard (footText fcrsText).map (·.2.map (·.param)) == some [4]
 
--- The check as `ult`, targets swapped: the condition taken as true, the accesses still not read.
-#guard pathsText flipped == some [(false, some true), (true, some false)]
-#guard footText flipped == none
+/-- Whether every path of a text's paths passes `Kernel.pathObls` at the fuel `Kernel.footOf`
+reads it at and the parameters of the scalars and of the buffers of the footprint `Kernel.footOf`
+gives alone, without the `noundef` integer ones (`Kernel.defArgs`); `none` if `Kernel.footOf`
+refuses the paths or `textPaths` gives none. -/
+def oblsScalars (t : String) : Option Bool := do
+  let (P, fn, ps) ← textPaths t
+  let F ← Kernel.footOf P fn ps
+  some (ps.all fun p => Kernel.pathObls P fn (p.length + 1) (F.scalars.map (·.param))
+    (F.bufs.map (·.param)) [] p)
+
+-- The kernel's entry block's obligations on `%2` and `%3` hold only at their words: at the
+-- scalars' parameters alone the paths' obligations are refused, though `Kernel.footOf` accepts.
+#guard oblsScalars fcrsText == some false
+
+-- The check as `ult`, targets swapped: the condition taken as true, both paths' accesses read;
+-- accepted.
+#guard pathsText flipped == some [(true, some true), (true, some false)]
+#guard (footText flipped).isSome
 
 /-- The destination's buffer of the kernels written here: `4 * %4` bytes written. -/
 def outBuf : Kernel.FootBuf :=
@@ -354,15 +374,23 @@ def count : Kernel.FootScalar := { param := 4, width := 32, bound := 2 ^ 31 }
 #guard ((textPaths (withBody (bases ++ strided ++ slt ++ store0))).map fun (_, fn, _) =>
   (Kernel.fnStride fn, Kernel.cellOf fn (launch2 3 1 128 1) 128)) == some (some 256, 256)
 
--- The kernel with its load at the store's index: both paths' accesses read, and refused by its
--- entry block's obligations on the parameters `%2` and `%3`.
+-- The kernel with its load at the store's index: both paths' accesses read, accepted; without
+-- `noundef` on the parameters `%2` and `%3`, refused by its entry block's obligations on them.
 /-- `fcrsText` with its load's index the store's, `zext i`. -/
 def fcrsRead : String :=
   fcrsText.replace "ptr %8, i64 %44" "ptr %8, i64 %23"
 
 #guard (fcrsText.splitOn "ptr %8, i64 %44").length == 2
 #guard pathsText fcrsRead == some [(true, some true), (true, some false)]
-#guard footText fcrsRead == none
+#guard (footText fcrsRead).isSome
+
+/-- `fcrsRead` with no attribute on the parameters `%2` and `%3`. -/
+def fcrsUndef : String :=
+  fcrsRead.replace "i32 noundef %2, i32 noundef %3" "i32 %2, i32 %3"
+
+#guard (fcrsRead.splitOn "i32 noundef %2, i32 noundef %3").length == 2
+#guard pathsText fcrsUndef == some [(true, some true), (true, some false)]
+#guard footText fcrsUndef == none
 
 -- At the 32-bit index, the guard on it and the address at its `zext`: accepted, the same
 -- footprint, under `ult`, `uge` as false and `slt`, with flags too; at most `2 ^ 31` threads.

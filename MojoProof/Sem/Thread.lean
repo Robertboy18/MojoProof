@@ -98,8 +98,8 @@ for every width, alignment, size and choice: when the lowest nonzero aligned add
 LangRef's rules for allocated objects, every choice's address does (`place_placed`), and every
 aligned address that keeps them is a choice's (`place_onto`); and one about `launchArgs`' blocks,
 for every launch: each is so placed (`launchArgs_placed`); and one about load metadata, for
-every function and metadata nodes the start's `Func.loadMdBad` passes: each `!invariant.load` or
-`!noundef` attachment names the empty node (`Func.loadMd_empty`).
+every function and map of metadata nodes the start's `Func.loadMdBad` passes: each
+`!invariant.load` or `!noundef` attachment names the empty node (`Func.loadMd_empty`).
 -/
 
 namespace MojoProof.Sem
@@ -856,14 +856,26 @@ and no declaration of a linkage other than `external` or `extern_weak` (`Module.
 importer's rule: LangRef, "Linkage Types", "Visibility Styles"), no global of an address space,
 a type or an initializer's type LangRef does not allow or with no size (`Module.tyBad`, the
 importer's rule: "Data Layout", "Vector Type", "Integer Type", "Void Type"), no metadata node
-number defined twice and no numbered metadata node holding a typed value that is no constant of
-its type (`Module.mdBad`, the importer's rule: the start reads a kernel's `!nvvm.annotations`,
-`Func.annots`), no statement of `fn` with an `!invariant.load` or `!noundef` attachment whose node
-is missing or not empty (`Func.loadMdBad`, the importer's rule: LangRef, "'load' Instruction"; so
-the step applies either promise only at a resolved empty node, `Func.loadMd_empty`), and no
-declaration that is no supported intrinsic by its name and signature or that has a parameter
-marked `byval` (`Func.declBad`, the importer's rule: `Intrinsic.ofDecl`, "Parameter
-Attributes"). These checks read no argument: the start runs them before it reads one. The
+number or named metadata name defined twice, no numbered definition that is no node, no node
+number listed or referred to that no node defines, no numbered metadata node holding a typed
+value that is no constant of its type, no operand of `!llvm.module.flags` that is no module flag
+or a flag of behavior 3 (Require) or a flag of an identifier outside the closed list
+`MD.flagRuleWhy` admits or whose value rule is broken or not checked, no `!nvvm.annotations` entry
+`MD.annot` does not read or whose global is no `ptx_kernel` definition of `md`, no entries that
+give one global a key twice or `reqntid` keys with `maxntid` ones (`MD.namedWhy`,
+`MD.limitsWhy`: PTX ISA 9.5, section 11.5.3), no other named metadata of the prefix `llvm.`, and
+no statement of `fn` with two attachments of one kind, an attachment whose node no definition
+gives, an attachment of a kind other than `!invariant.load` and `!noundef`, or one of these on an
+instruction other than a load or whose node is not empty (`Module.mdBad` at `[fn]`, the
+importer's rule, by one index of the nodes: the start reads a kernel's whole
+`!nvvm.annotations`, `Func.annots`; `Func.loadMdBad`: LangRef, "Metadata" and "'load'
+Instruction"; so the step applies either promise only at a resolved empty node,
+`Func.loadMd_empty`), no global initializer that is no constant of its global's type
+(`Module.initBad`, the importer's rule: "Global Variables"), and no declaration that is no
+supported intrinsic by its name and signature or that has a parameter marked `byval`
+(`Func.declBad`, the importer's rule: `Intrinsic.ofDecl`, "Parameter Attributes"). These checks
+read no argument: the start runs them before it reads one; a reason of `Module.mdBad` that opens
+with "unsupported: " is thrown without it, as the fault names its class. The
 pairs of function attributes LangRef forbids together (`Attr.pairBad`, the importer's check)
 each hold one attribute this check refuses below (`alwaysinline`, `optnone`, `minsize` or
 `optsize`), and a declaration's `sret` parameter is refused below too (an intrinsic's parameter
@@ -962,9 +974,10 @@ def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intri
       throw (.unsupported r)
     if let some r := md.tyBad then
       throw (.unsupported r)
-    if let some r := md.mdBad then
-      throw (.unsupported r)
-    if let some r := fn.loadMdBad md.mds then
+    if let some r := md.mdBad [fn] then
+      -- the reasons of `Module.mdBad` name their class: the fault adds "unsupported" once
+      throw (.unsupported (if "unsupported: ".isPrefixOf r then (r.drop 13).toString else r))
+    if let some r := md.initBad then
       throw (.unsupported r)
     if let some r := md.funcs.toList.findSome? Func.declBad then
       throw (.unsupported r)
@@ -1197,6 +1210,22 @@ def lifetimeStarted (fn : Func) (r : Nat) : Bool :=
     | .call _ _ (.fn g) [(.mk _ (.loc r'), _)] => r' == r && g == "llvm.lifetime.start.p0"
     | _ => false
 
+/-- `Func.callsBad`'s declared targets: when it passes, the callee of each direct call among the
+statements of `fn`, reachable or not, names a function of `md` (the first of that name is the one
+the interpreter's call runs). -/
+theorem _root_.MojoProof.LLVM.Func.callsBad_target {md : Module} {fn : Func}
+    (h : fn.callsBad md = none) {b : LLVM.Block} (hb : b ∈ fn.blocks) {st : Stmt}
+    (hs : st ∈ b.stmts) {fm ret args} {g : String} (hi : st.inst = .call fm ret (.fn g) args) :
+    ∃ d, md.funcs.find? (·.name == g) = some d := by
+  unfold Func.callsBad at h
+  have h1 := List.findSome?_eq_none_iff.1 h b (Array.mem_toList_iff.2 hb)
+  have h2 := List.findSome?_eq_none_iff.1 h1 st (Array.mem_toList_iff.2 hs)
+  rw [hi] at h2
+  dsimp only at h2
+  cases hf : md.funcs.find? (·.name == g) with
+  | none => rw [hf] at h2; cases h2
+  | some d => exact ⟨d, rfl⟩
+
 /-- The access kind and the metadata attachments of `st` are ones the semantics gives a meaning
 to. A `volatile` load, store or `atomicrmw` is unsupported: LangRef ("Volatile Memory Accesses")
 leaves its meaning to the target and lets it have target-specific effects, which the semantics
@@ -1211,27 +1240,39 @@ def _root_.MojoProof.LLVM.Stmt.checkMd (st : Stmt) : Except Fault Unit := do
       throw (.unsupported s!"metadata !{k}")
 
 /-- **An `!invariant.load` or `!noundef` attachment of a function the start admits names the empty
-node**, for all metadata nodes `mds`, functions `fn`, blocks `b` of `fn`, statements `st` of `b`
-and attachments `(k, n)` of `st` named `invariant.load` or `noundef`: when `Func.loadMdBad mds fn`
-is `none` (the importer's and the start's rule, `Module.check` and `Func.check`), the first node
-numbered `n` in `mds` is `!{}`. So the step, which reads the attachment by its name (`exec`'s
-`load`), applies the promise only where LangRef's "'load' Instruction" gives it: at "a single
-metadata name <empty_node> corresponding to a metadata node with no entries". -/
-theorem _root_.MojoProof.LLVM.Func.loadMd_empty {mds : Array (Nat × MD)} {fn : Func}
-    (h : fn.loadMdBad mds = none) {b : LLVM.Block} (hb : b ∈ fn.blocks.toList) {st : Stmt}
+node**, for all maps of metadata nodes `nodes`, functions `fn`, blocks `b` of `fn`, statements
+`st` of `b` and attachments `(k, n)` of `st` named `invariant.load` or `noundef`: when
+`Func.loadMdBad nodes fn` is `none` (the importer's and the start's rule, through `Module.mdBad`
+in `Module.check` and `Func.check`, at the map of `MD.index`), `nodes` maps `n` to `!{}`. So the
+step, which reads the attachment by its name (`exec`'s `load`), applies the promise only where
+LangRef's "'load' Instruction" gives it: at "a single metadata name <empty_node> corresponding to
+a metadata node with no entries". -/
+theorem _root_.MojoProof.LLVM.Func.loadMd_empty {nodes : Std.TreeMap Nat MD} {fn : Func}
+    (h : fn.loadMdBad nodes = none) {b : LLVM.Block} (hb : b ∈ fn.blocks.toList) {st : Stmt}
+    (hs : st ∈ b.stmts.toList) {k : String} {n : Nat} (hk : (k, n) ∈ st.md)
+    (hn : k = "invariant.load" ∨ k = "noundef") :
+    nodes[n]? = some (.node []) := by
+  have h1 := List.findSome?_eq_none_iff.1 (List.findSome?_eq_none_iff.1 h b hb) st hs
+  simp only [Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at h1
+  have h3 := List.findSome?_eq_none_iff.1 h1.2 (k, n) hk
+  revert h3
+  rcases hn with rfl | rfl <;> cases nodes[n]? with
+  | none => simp
+  | some d =>
+    simp only [Option.or_eq_none_iff]
+    rcases d with _ | _ | _ | _ | ⟨_, _⟩ <;> simp
+
+/-- The earlier statement, at the index of `mds` (`MD.index`, `MD.index_get`). -/
+example {mds : Array (Nat × MD)} {fn : Func}
+    (h : fn.loadMdBad (MD.index mds.toList).1 = none) {b : LLVM.Block}
+    (hb : b ∈ fn.blocks.toList) {st : Stmt}
     (hs : st ∈ b.stmts.toList) {k : String} {n : Nat} (hk : (k, n) ∈ st.md)
     (hn : k = "invariant.load" ∨ k = "noundef") :
     ∃ n', mds.toList.find? (·.1 == n) = some (n', .node []) := by
-  have h3 := List.findSome?_eq_none_iff.1 (List.findSome?_eq_none_iff.1
-    (List.findSome?_eq_none_iff.1 h b hb) st hs) (k, n) hk
-  have hk' : (k == "invariant.load" || k == "noundef") = true := by
-    rcases hn with rfl | rfl <;> rfl
-  simp only [hk', Bool.true_and] at h3
-  revert h3
-  cases mds.toList.find? (·.1 == n) with
-  | none => simp
-  | some p =>
-    obtain ⟨n', _ | _ | _ | _ | ⟨_, _⟩⟩ := p <;> simp
+  have h' := Func.loadMd_empty h hb hs hk hn
+  rw [MD.index_get] at h'
+  obtain ⟨⟨n', d⟩, he, rfl⟩ := Option.map_eq_some_iff.1 h'
+  exact ⟨n', he⟩
 
 /-- The `atomicrmw`s the semantics admits: of an integer type
 whose width is a power of two of at least 8 (LangRef, `atomicrmw`, Arguments; so the number of bytes

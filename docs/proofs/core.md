@@ -484,7 +484,7 @@ are frozen, with at most `ℓ` bytes per access, that is `(W + 1)·(Z + 1)` test
 for each pair whose ranges meet at most `ℓ·ℓ` comparisons of bytes. It sorts nothing and carries no
 list along the trace, so the kernel evaluates it without a recursion as deep as the trace: at
 vector_addition's launch of 320 threads (`launch2 16 1 20 1`) the kernel's decision of the admission
-passes (435 s of type checking, 13:56 and 44.3 GB for the file), where the sorted byte entries had
+passes (435 s of type checking, 13:56 and 42.3 GiB for the file), where the sorted byte entries had
 stopped it with "(kernel) deep recursion detected". At `MojoProof.Sem.sig`'s numbering ranges of
 different blocks can meet (a block's bytes are not numbered in one run), so pairs are compared that
 share no byte; at the default numbering, which gives every byte `0`

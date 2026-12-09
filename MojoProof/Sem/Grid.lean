@@ -471,41 +471,24 @@ def _root_.MojoProof.LLVM.Func.strAttr (md : Module) (fn : Func) (k : String) : 
     | .str k' v => if k' = k then some v else none
     | _ => none
 
-/-- The key and value pairs of the operands `ops` of an `!nvvm.annotations` entry after its
-function: each a metadata string `!"key"` and a nonnegative constant of type `i32` (`i32 v`, the
-type NVVM's annotations use); `none` for operands of another form, a constant of another type
-(`i64 32`) included. -/
-def annotPairs : List MD → Option (List (String × Nat))
-  | [] => some []
-  | .str k :: .val (.mk (.int 32) (.int v)) :: ops =>
-    if 0 ≤ v then (annotPairs ops).map ((k, v.toNat) :: ·) else none
-  | _ => none
-
 /-- The `!nvvm.annotations` pairs of function `fn` of module `md` (NVVM's legacy form of kernel
-properties, which `nvptx` still reads): the pairs (`annotPairs`) of every node
-`!{ptr @fn, !"key", i32 v, ...}` that the named metadata `!nvvm.annotations` lists, in order.
-An entry that is not a node whose first operand is a global (`@g`), or whose pairs after `@fn`
-`annotPairs` does not read, is unsupported (it may say anything of the kernel). -/
+properties, which `nvptx` still reads): the pairs of every entry on `@fn` that the named metadata
+`!nvvm.annotations` lists, in order (its one definition: the start refuses a module that defines
+the name twice, `Module.mdBad`), each entry read by the importer's reader, `MD.annot`: a node of a
+global and key and value pairs, each key of `MD.annotKeys` and each value an `i32` constant read
+unsigned at 32 bits. An entry `MD.annot` does not read, on any global, or a number no node defines,
+is unsupported (it may say anything of the kernel). -/
 def _root_.MojoProof.LLVM.Func.annots (md : Module) (fn : Func) :
     Except Fault (List (String × Nat)) := do
   let ids := ((md.namedMD.toList.find? (·.1 == "nvvm.annotations")).map (·.2)).getD []
   let mut acc := []
   for n in ids do
     match ((md.mds.toList.find? (·.1 == n)).map (·.2) : Option MD) with
-    | some (MD.node (MD.val (TValue.mk _ (Value.glob g)) :: ops)) =>
-      if g == fn.name then
-        let some ps := annotPairs ops
-          | throw (.unsupported s!"nvvm.annotations entry !{n} on @{fn.name} of another form")
-        acc := acc ++ ps
-    | _ => throw (.unsupported s!"nvvm.annotations entry !{n} of another form")
+    | some d => match MD.annot n d with
+      | .ok (g, ps) => if g == fn.name then acc := acc ++ ps
+      | .error e => throw (.unsupported e)
+    | none => throw (.unsupported s!"nvvm.annotations entry !{n}, which no metadata node defines")
   return acc
-
-/-- The keys of `!nvvm.annotations` that `Func.checkLaunch` admits: `kernel`, the entry marker
-(`ptx_kernel` already makes the function a kernel), and the extents of `maxntid` and `reqntid`.
-Every other key is unsupported, such as `minctasm`, `maxnreg`, `maxclusterrank`,
-`cluster_max_blocks`, `cluster_dim_x` and `grid_constant`: the semantics does not model them. -/
-def ntidKeys : List String :=
-  ["kernel", "maxntidx", "maxntidy", "maxntidz", "reqntidx", "reqntidy", "reqntidz"]
 
 /-- The extents, x, y and z, that the `!nvvm.annotations` pairs `ps` give a launch limit `k`
 (`maxntid` or `reqntid`): the values of `kx`, `ky` and `kz`, a missing one being 1; `none` if
@@ -542,8 +525,8 @@ each side of the block is its extent (section 11.5.3, `.reqntid`: "Specifying a 
 dimension at launch will result in a runtime error or kernel launch failure"). A launch beyond
 them fails, so it has no run: unsupported. Both limits on one kernel (11.5.3: `.reqntid` "cannot
 be used in conjunction with the .maxntid directive"), an attribute and annotations of one limit
-that disagree, a value `ntidDims` does not read, an annotation key other than those and `kernel`
-(`ntidKeys`), or a key twice, are unsupported.
+that disagree, a value `ntidDims` does not read, or an annotation key twice, are unsupported; an
+annotation key other than those and `kernel` is unsupported by `Func.annots` (`MD.annotKeys`).
 -/
 def _root_.MojoProof.LLVM.Func.checkLaunch (md : Module) (fn : Func) (block : Dim → Nat)
     (n : Nat) : Except Fault Unit := do
@@ -551,8 +534,6 @@ def _root_.MojoProof.LLVM.Func.checkLaunch (md : Module) (fn : Func) (block : Di
     throw (.unsupported s!"@{fn.name} has {fn.params.length} parameters, launched on {n} arguments")
   let ps ← fn.annots md
   for (k, _) in ps do
-    unless ntidKeys.contains k do
-      throw (.unsupported s!"nvvm.annotations key {k} on @{fn.name}")
     unless ps.countP (·.1 == k) = 1 do
       throw (.unsupported s!"nvvm.annotations key {k} twice on @{fn.name}")
   match ← fn.ntidLimit md "nvvm.maxntid" (annotDims ps "maxntid"),

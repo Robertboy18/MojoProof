@@ -410,7 +410,10 @@ def preWhy (F : Kernel.Foot) (fn : Func) (l : Layout) (args : List Val) (m : Mem
     (F.scalars.find? (!·.ok? args)).map fun e =>
       s!"the scalar of parameter a{e.param} (Kernel.FootScalar.ok?)",
     test (Kernel.intsAt fn args F.factors) "a product factor's integer parameter with no byval \
-      has an argument that is no word of its width (Kernel.intsAt)"].findSome? id
+      has an argument that is no word of its width (Kernel.intsAt)",
+    (F.maps.find? fun e => !Kernel.mapOk l fn args m e.1 e.2).map fun e =>
+      s!"the map of parameter a{e.1}: its argument names no block, or an i32 cell of its block \
+        holds a word not below the map's extent (Kernel.mapOk)"].findSome? id
 
 /-- Memory `m` with each block's bytes read as the data byte 0 below its size and undefined from
 it on, every other field kept: a memory of data bytes below its blocks' sizes (`Mem.DataBelow`)
@@ -480,7 +483,8 @@ def elabFam (cmd : String) (n fam : Name) (Pstx fnstx : Lean.Term) (fnText : Str
       pure (f, c)
     | none => do
       addAudited cmdName (← getRef) (base ++ `foot) (← `($(mkCIdent ``Kernel.Foot)))
-        (← `(($(mkCIdent ``Kernel.footOf) $Pstx $fnstx $pathsT).getD ⟨[], [], fun _ => false⟩))
+        (← `(($(mkCIdent ``Kernel.footOf) $Pstx $fnstx $pathsT).getD
+          { bufs := [], scalars := [], launch := fun _ => false, maps := [] }))
         m!" ({fnText})" (isDef := true)
       addDocStringCore (base ++ `foot) s!"**The footprint of `{fnText}`**, computed by \
         `Kernel.footOf` from the paths `{pathsText}` (`{n}.foot_eq`; the empty footprint if it \
@@ -490,7 +494,7 @@ def elabFam (cmd : String) (n fam : Name) (Pstx fnstx : Lean.Term) (fnText : Str
         (← `(Eq.symm ($(mkCIdent ``Option.getD_of_ne_none)
           (x := $(mkCIdent ``Kernel.footOf) $Pstx $fnstx $pathsT)
           ($(mkCIdent ``Option.ne_none_iff_isSome).2 (by decide +kernel))
-          ⟨[], [], fun _ => false⟩))) m!" ({fnText})"
+          { bufs := [], scalars := [], launch := fun _ => false, maps := [] }))) m!" ({fnText})"
       addDocStringCore (base ++ `foot_eq) s!"**`Kernel.footOf` accepts the paths \
         `{pathsText}` of `{fnText}`**, and `{n}.foot` is what it gives (its `isSome` evaluated \
         by the kernel)."
@@ -595,7 +599,7 @@ syntax (name := mojoFoot) (docComment)? "mojo_foot " ident " := " term:max term:
   unless ← evalB (← `(Option.isSome $footT)) do
     throwError "mojo_foot: Kernel.footOf gives no footprint of the paths {pathsText} of \
       {fnText}"
-  let F ← `(Option.getD $footT ⟨[], [], fun _ => false⟩)
+  let F ← `(Option.getD $footT { bufs := [], scalars := [], launch := fun _ => false, maps := [] })
   let tests : List (TSyntax `term × String) := [
     (← `($(mkCIdent ``pathTree) $pathsT), "the paths are no tree (pathTree)"),
     (← `($(mkCIdent ``noAlloca) $pathsT), "a path has an alloca (noAlloca)"),
@@ -648,7 +652,8 @@ syntax (name := mojoFoot) (docComment)? "mojo_foot " ident " := " term:max term:
   let launchT ← `($(mkCIdent ``Kernel.Foot.launch) $(mkCIdent footN) $Lt = true)
   let preT ← `($(mkCIdent ``Kernel.Foot.Pre) $(mkCIdent footN) $fnstx ($Pstx).layout
     [$argTs,*] $memT)
-  -- the caller's side by `Kernel.Foot.pre?_of_data`, so the kernel reads no byte of the memory
+  -- the caller's side by `Kernel.Foot.pre?_of_data`, so the kernel reads no byte of the memory but
+  -- the maps' cells
   let prePf ← `($(mkCIdent ``Kernel.Foot.pre?_sound) ($(mkCIdent ``Witness.mem_free) _ _)
     (($(mkCIdent ``Kernel.Foot.pre?_of_data) _ _ _ _ ($(mkCIdent ``Witness.mem_data) _ _)
       ($(mkCIdent ``Witness.mem_pos) _ _) ($(mkCIdent ``Witness.mem_zero) _ _)).trans
@@ -688,7 +693,7 @@ syntax (name := mojoFoot) (docComment)? "mojo_foot " ident " := " term:max term:
       buffers {bufText} (`Witness.mem`): `{short footN}`'s launch test there by \
       `decide +kernel`, and its caller's side (`Kernel.Foot.Pre`) by `Kernel.Foot.pre?_sound` \
       at `Witness.mem_free` and `Kernel.Foot.pre?` by `Kernel.Foot.pre?_of_data` (which reads \
-      no byte of the memory) and `decide +kernel`{shDoc} \
+      no byte of the memory but the maps' cells) and `decide +kernel`{shDoc} \
       (`mojo_foot {n}`, which chose them). It covers this one kernel at this one launch."
 
 end MojoProof.Sym

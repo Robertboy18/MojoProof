@@ -45,7 +45,8 @@ no footprint.
 * `footOf_scalar_store`: vector_addition with its output store `store i32 %3` (its count, a
   footprint scalar) is accepted, with vector_addition's buffers.
 * `vaddF_obls`: `Kernel.footOf_obls` at `vaddF`: every path of vector_addition passes
-  `Kernel.pathObls` and `Kernel.pathStores` for its scalar, the count.
+  `Kernel.pathObls` and `Kernel.pathStores` for the count, its scalar's parameter and a
+  `noundef` integer one (`Kernel.defArgs`).
 * `vadd_count_word`, `udiv4_eval`, `vadd_store_data`: `Kernel.wordW_eval` at vector_addition's
   count (an `i32` word when it has a value), `Kernel.total_eval` at a division by 4 and an `icmp`
   of the count (each has a value), and `Mem.store_dataBytes` at vector_addition's `store float`
@@ -337,11 +338,13 @@ theorem footOf_scalar_store :
 
 /-- **`Kernel.footOf_obls` at vector_addition**: every path passes `Kernel.pathObls` (each node
 evaluates, each condition is defined, the effects run) and `Kernel.pathStores` (its store of
-`%28`, the `fadd contract` of two loaded floats, is of a float) for the count, and, for
-`Kernel.pathObls`, the three buffers' parameters. -/
+`%28`, the `fadd contract` of two loaded floats, is of a float) for the count, the scalar's
+parameter and a `noundef` integer one (`Kernel.defArgs`), and, for `Kernel.pathObls`, the three
+buffers' parameters. -/
 theorem vaddF_obls : ∀ p ∈ Kernels.vadd.paths,
-    Kernel.pathObls Kernels.vadd.prog Kernels.vadd.fn_0 (p.length + 1) [3] [0, 1, 2] [] p = true ∧
-    Kernel.pathStores Kernels.vadd.prog Kernels.vadd.fn_0 (p.length + 1) [3] [] p = true :=
+    Kernel.pathObls Kernels.vadd.prog Kernels.vadd.fn_0 (p.length + 1) [3, 3] [0, 1, 2] [] p =
+      true ∧
+    Kernel.pathStores Kernels.vadd.prog Kernels.vadd.fn_0 (p.length + 1) [3, 3] [] p = true :=
   fun _ hp => by
     have h := Kernel.footOf_obls vaddF_of hp
     rw [vaddF_eq.2.1, vaddF_eq.1] at h
@@ -498,9 +501,9 @@ of `lnFn` (layernorm's kernel with no `byval` attribute, whose blocks are layern
 launch test (`Kernel.launchOf`) accepts, every thread number `n` below the thread count and every
 valuation `V` of the program, `lnFn` and thread `n`'s environment, node 0 of `lnS73` is the
 literal `1.0` and has its value at `V` and the block's node values. The footprint is that of no
-paths (`Kernel.footOf` gives `⟨[], [], Kernel.launchOf …⟩` at `[]`), the path is that block
-alone, and the node's operands (`Kernel.totalOps`) are none. It covers this one node of this one
-block, at `lnFn`, not at layernorm's kernel (`ln_no_foot`). -/
+paths (`Kernel.footOf` gives no buffer, no scalar, no map and the launch test `Kernel.launchOf …`
+at `[]`), the path is that block alone, and the node's operands (`Kernel.totalOps`) are none. It
+covers this one node of this one block, at `lnFn`, not at layernorm's kernel (`ln_no_foot`). -/
 theorem ln_flit_step {L : Launch} {n : Nat}
     (hL : Kernel.launchOf SymSeg.ln.prog lnFn L = true)
     (hn : n < volume L.grid * volume L.block) {V : Valuation} (hP : V.ctx.prog = SymSeg.ln.prog)
@@ -511,17 +514,22 @@ theorem ln_flit_step {L : Launch} {n : Nat}
     decide +kernel
   have hx : (match lnS73.exit with | .phi .. => true | _ => false) = false := by decide +kernel
   have hF : Kernel.footOf SymSeg.ln.prog lnFn [] =
-      some ⟨[], [], Kernel.launchOf SymSeg.ln.prog lnFn⟩ := by
+      some { bufs := [], scalars := [], maps := [],
+             launch := Kernel.launchOf SymSeg.ln.prog lnFn } := by
     have h : (!lnFn.params.all Kernel.byvalOne || !lnFn.byvalPlaced SymSeg.ln.prog.layout
         (lnFn.params.map fun _ => .undef) ||
         !(Kernel.fnStride lnFn).all (fun C => decide (C < 2 ^ 31))) = false := by decide +kernel
-    unfold Kernel.footOf
+    refine Kernel.footOf_nil ?_
+    unfold Kernel.footWith
     rw [h]
-    refine (?_ : _ = some ⟨[], [], fun L => true && Kernel.launchOf SymSeg.ln.prog lnFn L⟩).trans
+    refine (?_ : _ = some {
+      bufs := [], scalars := [], maps := [],
+      launch := fun L => true && Kernel.launchOf SymSeg.ln.prog lnFn L }).trans
       (by simp only [Bool.true_and])
     rfl
   refine ⟨hj, Kernel.total_step (paths := [])
-    (F := ⟨[], [], Kernel.launchOf SymSeg.ln.prog lnFn⟩) (fuel := 2) (sc := [])
+    (F := { bufs := [], scalars := [], maps := [],
+            launch := Kernel.launchOf SymSeg.ln.prog lnFn }) (fuel := 2) (sc := [])
     (l := 73) (ds := []) (S := lnS73) (ps := []) hF hL hn (fun _ _ _ _ h => by simp at h) hP hfn
     hE ?_ hj rfl (by decide +kernel) (by simp [Kernel.totalOps])⟩
   intro b hb x d e h
@@ -565,7 +573,9 @@ theorem gemv_const_step {L : Launch} {n : Nat}
   have hj : gemvS6.nodes[0]? = some (.constAt 6 33 0) := by decide +kernel
   have hx : (match gemvS6.exit with | .phi .. => true | _ => false) = false := by decide +kernel
   refine ⟨hj, Kernel.total_step (paths := [])
-    (F := ⟨[], [], Kernel.launchOf SymLane.gemv.prog SymLane.gemv.fn_0⟩) (fuel := 2) (sc := [])
+    (F := { bufs := [], scalars := [], maps := [],
+            launch := Kernel.launchOf SymLane.gemv.prog SymLane.gemv.fn_0 }) (fuel := 2)
+    (sc := [])
     (l := 6) (ds := []) (S := gemvS6) (ps := []) rfl hL hn (fun _ _ _ _ h => by simp at h) hP hfn
     hE ?_ hj rfl (by decide +kernel) (by simp [Kernel.totalOps])⟩
   intro b hb x d e h

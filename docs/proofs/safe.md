@@ -185,7 +185,7 @@ alone, with no specification and no hand-written proof line (MojoProof/Kernels/S
   earlier ones, and `n.safe_at` as its instance (`Kernel.Foot.pre?_sound`); it runs no thread. Given
   `data hd`, or `m` an application of `Witness.mem`, with the memory's `next` positive and no block
   0, it decides each `Kernel.Foot.pre?` as the right side of `Kernel.Foot.pre?_of_data`, which reads
-  no byte of the memory: at vector_addition (IR 793e5fe3, `launch2 2 1 5 1`, three buffers of n
+  only the maps' cells: at vector_addition (IR 793e5fe3, `launch2 2 1 5 1`, three buffers of n
   floats) the evaluation takes 0.78, 1.52 and 3.19 s and the kernel's check of `n.safe_at` 1.01,
   1.67 and 3.04 s at n = 8,192, 16,384 and 32,768. Otherwise it reads each byte below each block's
   size and each read extent (`Mem.checkClosed`, `Mem.dataBytes?`): the evaluation 4.8 s and the
@@ -194,7 +194,7 @@ alone, with no specification and no hand-written proof line (MojoProof/Kernels/S
   launch test checked first; each buffer at an address a multiple of 16, of its alignment and of a
   plain pointer's `align` attributes; each plain pointer of no buffer at a read-only global block of
   its own; no byte built past 2 ^ 20 bytes or 2 ^ 16 values in a `byval` zero value; `n.wit` reads
-  no byte, `Kernel.Foot.pre?_of_data`), refusing with a reason when it finds none or
+  only the maps' cells, `Kernel.Foot.pre?_of_data`), refusing with a reason when it finds none or
   `Kernel.footOf`, `Kernel.byvalOne` or `Kernel.progOk` refuses. Otherwise it evaluates
   `Kernel.firstFail` there, then the address check (`Kernel.apartWhy`). When both pass it adds
   `n.apart`, `Kernel.Sound P fn L args m (fun ch' ω' => ch' = ch ∧ ω' = ω) (fun m => some m.blocks)
@@ -350,27 +350,23 @@ gives `Kernel.Apart` when no block is numbered from there on (`Mem.FreeAbove`, k
 `Grid.start` and, with no `alloca` on the paths, by every thread's run: `Kernel.mems_free`,
 `Kernel.mems_shape`).
 
-The separating choice is defined once, `Kernel.SepChoice`; the tests take it, and `mojo_safe`
-takes the witness's choice, whatever it is, and decides the check there. At an index `Nat.pair
-(b + 2) x`, CTA `b`'s shared memory (`Grid.start`: `x = 0` and `1` the dynamic block's own and
-generic addresses, `x = 2 j + 2` and `2 j + 3` internal shared global `j`'s), it is `(x / 2 + 1) *
-2 ^ 16`, plus `2 ^ 48` for odd `x`: every CTA's shared blocks at own addresses `65536`, `131072`,
-… and window base `2 ^ 48`, times their alignment; at every other index `i` (the threads' `byval`
-copies and `alloca`s) it is `(i + 1) * 2 ^ 12`. The index is split by `Kernel.unpair`, by
+The separating choice is defined once, `Kernel.SepChoice`; the tests take it, and `mojo_safe` takes
+the witness's choice, whatever it is, and decides the check there. At an index `Nat.pair (b + 2) x`,
+CTA `b`'s shared memory (`Grid.start`: `x = 0` and `1` the dynamic block's own and generic
+addresses, `x = 2 j + 2` and `2 j + 3` internal shared global `j`'s), it is `(x / 2 + 1) * 2 ^ 16`,
+plus `2 ^ 48` for odd `x`: every CTA's shared blocks at own addresses `65536`, `131072`, … and
+window base `2 ^ 48`, times their alignment; at every other index `i` (the threads' `byval` copies
+and `alloca`s) it is `(i + 1) * 2 ^ 12`. The index is split by `Kernel.unpair`, by
 `Kernel.sqrtBits`, a square root by 64 bits that the kernel reduces (Mathlib's `Nat.unpair` uses
-`Nat.sqrt`, by well-founded recursion); the tests compare it with `Nat.unpair` below 1000 only.
-Both forms hold only at indices below `2 ^ 128`, where the root has at most 64 bits: from `2 ^ 128`
-on, the root is cut at `2 ^ 64 - 1`, and an index may take the other branch, as `Nat.pair 0 (2 ^
-64) = 2 ^ 128` (a `byval` copy's index) does: `Kernel.unpair` gives `(2 ^ 64 - 1, 2 ^ 64)`, so the
-choice there is the shared form `(2 ^ 63 + 1) * 2 ^ 16` (MojoProofTest/ApartCheck.lean, by
-`decide`). The check of a run is decided at the addresses the choice gives, so a run it accepts
-is unaffected. At
-8deffd1 the choice was `fun i => (i + 1) * 2 ^ 12` at every index: CTA 0's dynamic shared block,
-of no bytes, had own address 28672 and generic 32768, base 4096, its window from 4096 holding
-thread 0's first `byval` copy (8 bytes at 32768) of `vector_addition` and the bitonic step, which
-the check of 8deffd1 accepted only because a block of no bytes needed no window. It is no
-allocator: at two alignments two choices can give one address (choice 0 at alignment 2 and choice
-1 at alignment 1 both give 8192), and shared blocks of two alignments get two window bases.
+`Nat.sqrt`, by well-founded recursion); the tests compare it with `Nat.unpair` below 1000 only. Both
+forms hold only at indices below `2 ^ 128`, where the root has at most 64 bits: from `2 ^ 128` on,
+the root is cut at `2 ^ 64 - 1`, and an index may take the other branch, as
+`Nat.pair 0 (2 ^ 64) = 2 ^ 128` (a `byval` copy's index) does: `Kernel.unpair` gives
+`(2 ^ 64 - 1, 2 ^ 64)`, so the choice there is the shared form `(2 ^ 63 + 1) * 2 ^ 16`
+(MojoProofTest/ApartCheck.lean, by `decide`). The check of a run is decided at the addresses the
+choice gives, so a run it accepts is unaffected. It is no allocator: at two alignments two choices
+can give one address (choice 0 at alignment 2 and choice 1 at alignment 1 both give 8192), and
+shared blocks of two alignments get two window bases.
 
 What is proved: `Kernel.sound_apart`, for every program, kernel, paths `coversEntry` accepts,
 launch, arguments, memory with known pointer bytes and no block from its `next` on, and choice and
@@ -426,7 +422,8 @@ gives the check at every launch it covers.
 blocks and no other (MojoProof/Sem/Grid.lean, `shared`; MojoProof/Sem/Thread.lean, `launchArgs`
 and `exec`'s `alloca`), with `l := prog.layout`:
 
-- per CTA `b`, the dynamic shared block, `L.dynShared` bytes of space 3 at the alignment `al₀`
+- per CTA `b`, the dynamic shared block, `L.dynShared` bytes (0 when no `external` shared global
+  names it, `dynSize`) of space 3 at the alignment `al₀`
   (the largest of the `external` shared globals', 1 with none), at the values
   `ch (Nat.pair (b + 2) 0)` and `ch (Nat.pair (b + 2) 1)`; and per `internal` shared global `j` of
   `prog.module.globals`, the size of its type, of space 3 at its alignment, at
@@ -436,34 +433,31 @@ and `exec`'s `alloca`), with `l := prog.layout`:
   (2 i))))`. The start bounds these itself: `Func.byvalPlaced` refuses it when no address admits
   a copy (its size at least `2 ^ (w 0 - 1)`, or the lowest nonzero aligned address plus the size
   reaching `2 ^ w 0`);
-- per thread `n` and step `k` that runs an `alloca` of type `T`, count `c` (1 when it has none)
-  and alignment `al` (`l.align T` when it has none), a block of `c * l.size T` bytes of space
+- per thread `n` and step `k` that runs an `alloca` of type `T`, count `c` (1 when it has none) and
+  alignment `al` (`l.align T` when it has none), a block of `c * l.size T` bytes of space
   `l.allocaSpace`, number `m.fresh n k`, at `ch (Nat.pair 1 (Nat.pair n (Nat.pair k 0)))` and
-  `ch (Nat.pair 1 (Nat.pair n (Nat.pair k 1)))`. A thread runs `fn` and its callees, which `exec`
-  finds by name in `prog.module.funcs` (the `call` case, `funcs.find?`). `Grid.start` does not
-  ask that `fn` be one of `prog.module.funcs`, so a premise on the module's functions says
-  nothing of `fn`'s own `alloca`s: the plan of 8deffd1, with `prog.noAlloca`, missed them. And
-  nothing bounds an `alloca`'s size: an entry's `alloca [2147483648 x i8]` makes a block of
-  `2 ^ 31` bytes, which fails `Block.sized` at 32-bit pointers at every choice, and the room test
-  of 8deffd1 bounded only the launch's shared blocks.
+  `ch (Nat.pair 1 (Nat.pair n (Nat.pair k 1)))`. A thread runs the module's `ptx_kernel` definition of
+  `fn`'s name (`Grid.start` replaces `fn` by `prog.entry fn.name`, below `fn`) and its callees,
+  which `exec` finds by name in `prog.module.funcs` (the `call` case, `funcs.find?`). An `alloca`
+  that no address holds (`Layout.allocaFits`: an `alloca [2147483648 x i8]` at 32-bit pointers) is
+  undefined behavior and makes no block.
 
-So the premises test `fn` itself and the functions its calls reach, and bound every one of these
+So the premises test `fn` and the functions its calls reach, and bound every one of these
 blocks by its size: the shared blocks and the `alloca`s by the room test, the copies by the start.
 
-**The `alloca` rule** `Kernel.entryAllocas prog fn` (not defined), a test of the IR: every
-`alloca` of `fn` is in its entry block (`fn.blocks[0]`), before the block's first call, with a
-constant count; no branch or `switch` of `fn` targets the entry block's label (LangRef's rule
-that the entry block has no predecessor, which the start checks, `Func.entryBlockBad`); and no function
-that a call of `fn`, or of a function so reached, names (`prog.module.funcs.find?` at the name)
-has an `alloca`, `fn` included when a call names it. Then a thread's run enters the entry block
-once, at its first step (`Thread.start`: `pc := 0`, `k := 0`; `step` adds 1 to `k` per statement,
-and no frame is pushed before the first call), so its `alloca` at position `j` of the entry block
-runs at step `j`, once (lemma 6): the launch's `alloca` blocks are one per thread and position at
-most, of the sizes `sⱼ := cⱼ * l.size Tⱼ` the IR fixes. A kernel with no `alloca` (none in `fn` nor
-in a reached function) passes with no position: the plan's case of 8deffd1, now with `fn` itself
-tested. A kernel with an `alloca` outside the entry block, after a call, in a reached function or
-with a count that is not a constant is **not covered**: the step that runs it, and so the choice
-value it reads, or its size depends on the run.
+**The `alloca` rule** `Kernel.entryAllocas prog fn` (not defined), a test of the IR: every `alloca`
+of `fn` is in its entry block (`fn.blocks[0]`), before the block's first call, with a constant
+count; no branch or `switch` of `fn` targets the entry block's label (LangRef's rule that the entry
+block has no predecessor, which the start checks, `Func.entryBlockBad`); and no function that a call
+of `fn`, or of a function so reached, names (`prog.module.funcs.find?` at the name) has an `alloca`,
+`fn` included when a call names it. Then a thread's run enters the entry block once, at its first
+step (`Thread.start`: `pc := 0`, `k := 0`; `step` adds 1 to `k` per statement, and no frame is
+pushed before the first call), so its `alloca` at position `j` of the entry block runs at step `j`,
+once (lemma 6): the launch's `alloca` blocks are one per thread and position at most, of the sizes
+`sⱼ := cⱼ * l.size Tⱼ` the IR fixes. A kernel with no `alloca` (none in `fn` nor in a reached
+function) passes with no position. A kernel with an `alloca` outside the entry block, after a call,
+in a reached function or with a count that is not a constant is **not covered**: the step that runs
+it, and so the choice value it reads, or its size depends on the run.
 
 **The choice** `Kernel.BumpChoice prog fn L args m` (not defined): one counter runs up the generic
 space and gives the global, window and generic addresses. The launch makes no global block
@@ -538,17 +532,15 @@ not defined). The premises:
   an `alloca`'s number `m.fresh n k` is at or above `next` too);
 - `hw`: no block of `m` is in a window space (else the caller fixes a window's base and the
   counter must start at it);
-- `he`: the `alloca` rule above, on `fn` itself and the functions its calls reach, so the theorem
-  needs no membership of `fn` in `prog.module.funcs`. When `Grid.start` refuses a kernel outside
-  its module (the start's membership test), a start that succeeds gives `fn ∈ prog.module.funcs`
-  and the statement is unchanged; the plan uses neither the test nor the membership;
+- `he`: the `alloca` rule above, on the definition the start runs (`prog.entry fn.name`) and the
+  functions its calls reach;
 - `hr`: `Kernel.room`, decided by evaluation at a closed launch: `t`, `B₃ + W₃`, `G + P` and
   `H + Q` below `2 ^ w 0`; `W₃` below `2 ^ w 3` and, for `alloca`s in space 5, `Q` below
   `2 ^ w 5`; `l.allocaSpace` 0 or 5 when there is an `alloca`; and the size of every block the
-  launch makes but the copies (the dynamic shared block's `L.dynShared`, each internal shared
-  global's, each entry `alloca`'s `cⱼ * l.size Tⱼ`) below `2 ^ (w s - 1)` (`s` its space) and
-  `2 ^ (w 0 - 1)`, at most the largest signed index. An entry's `alloca [2147483648 x i8]` at
-  32-bit pointers fails it, as it fails `Block.sized` at every choice.
+  launch makes but the copies (the dynamic shared block's `dynSize`, `L.dynShared` with an
+  `external` shared global and else 0; each internal shared global's; each entry `alloca`'s
+  `cⱼ * l.size Tⱼ`) below `2 ^ (w s - 1)` (`s` its space) and
+  `2 ^ (w 0 - 1)`, at most the largest signed index.
 
 No premise on the launch's validity, the program's globals or the kernel's paths: a start that
 fails (a global outside space 3, a launch over its limits, a copy no address admits) makes the
@@ -680,14 +672,15 @@ theorem Kernel.safe_of_foot {contract : Bool} {prog : Program} {fn : Func}
     Kernel.Safe prog fn L args m (fun _ _ => True) (fun m => some m.blocks)
 ```
 
-with the caller's side the structure `Kernel.Foot.Pre` (in the sources, its fields' docstrings
-left out here), which takes the kernel `fn`, whose first field is the memory's closure, whose
-next four are the arguments' fit to `fn`'s parameters, whose next five read the footprint
+with the caller's side the structure `Kernel.Foot.Pre` (its fields' docstrings left out here) of
+the kernel `fn`: the memory's closure, the arguments' fit to `fn`'s parameters (four fields), five
+fields that read the footprint
 (`Kernel.argBlock fn args i`: the block that argument `i` names, a pointer at offset 0 for a
 pointer parameter, `Param.pointer`, or a struct whose first element is one for a buffer
-parameter, `Param.buffer`; `none` for any other parameter or value), whose next, `typed`, is
-the start's argument check, which the others do not give (an `i8` word at an `i32` parameter
-meets them, MojoProofTest/PreDec.lean:182), and whose last, `ints`, makes each product factor's argument (`Kernel.Foot.factors`) a word:
+parameter, `Param.buffer`; `none` for any other parameter or value), `typed`, the start's
+argument check, which the others do not give (an `i8` word at an `i32` parameter meets them,
+MojoProofTest/PreDec.lean:182), `ints`, each product factor's argument (`Kernel.Foot.factors`) a
+word, and `maps`, each `i32` cell of a map's block below its term:
 
 ```lean
 structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : List Val) (m : Mem) :
@@ -711,6 +704,9 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
   typed : fn.checkArgs l m args = .ok ()
   ints : ∀ q ∈ F.factors, ∀ (p : Param) (w : Nat), fn.params[q]? = some p →
     p.ty = .int w → p.byval? = none → ∃ v : BitVec w, args[q]? = some (.bits w v)
+  maps : ∀ q T, (q, T) ∈ F.maps → ∃ c b, Kernel.argBlock fn args q = some c ∧
+    m.blocks c = some b ∧ ∀ i, 4 * i + 4 ≤ b.size → ∀ w (v : BitVec w),
+      l.decode (.int 32) (b.read (4 * i) 4) = some (.bits w v) → v.toNat < T.eval args
 ```
 
 - **The memory's closure is a field of `F.Pre`, `closed`, not a premise beside it**.
@@ -720,7 +716,7 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
   `bufs` field and fails the start (`Mem.checkClosed`). So no set of per-buffer fields gives it,
   and the statement carries it whole, as a field, so that `F.Pre` is the whole of the caller's
   side, the one test the per-launch check runs (as `Map2.Pre`'s and `Mat.Pre`'s `closed`,
-  Precond.lean). `footOf` computes `F.bufs`, `F.scalars` and `F.launch`; `closed`, the four
+  Precond.lean). `footOf` computes `F.bufs`, `F.scalars`, `F.launch` and `F.maps` (`Kernel.footMaps`); `closed`, the four
   fields of the arguments' fit (`arity`, `byval`, `attrs`, `placed`: below, at `hs`) and `typed`
   are fixed by the structure. Its instances:
   vector_addition's footprint `vaddF`, computed by `footOf` from its two paths (`vaddF_of`; its
@@ -765,8 +761,9 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
   `Kernel.Foot.index_in`'s non-strict form); the launch test is the index test (`Kernel.idxTest`: for a kernel with a literal
   stride `C`, `block.x ≤ C` and `grid.x * C < 2 ^ 31`; for one without that multiplies
   `ctaid.x` in 32 bits, `grid.x * block.x ≤ 2 ^ 31`), the one-dimensional shape,
-  `Launch.valid` and the kernel's launch check (`Kernel.launchOf`), and one thread at a base
-  access when a written buffer has one element (`Kernel.footOf_one_written`). It returns `none` when a
+  `Launch.valid` and the kernel's launch check (`Kernel.launchOf`), and one thread when a written
+  buffer of one element is accessed at its base (`Kernel.footOf_one_written`; else the test is
+  `Kernel.launchOf`'s, `Kernel.footOf_launch_eq`). It returns `none` when a
   parameter is marked `byval` twice or a non-pointer is marked `byval` (`Kernel.byvalOne`), when a
   block of a path but its last exits through `phi`s (the register lemmas below follow registers
   along paths without them; `Kernel.pathAccs_phi`, and at every path of a footprint
@@ -788,7 +785,7 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
   `i64` reads a pointer's bytes, which `Layout.decode` does not decode as an integer), is
   aligned beyond the type or carries `!noundef` (an aligned
   load with `!noundef` of a copy with a `poison` field is undefined behavior,
-  MojoProof/Sem/Thread.lean:1432; of the two load metadata the semantics supports, :1190, it is
+  MojoProof/Sem/Thread.lean:1468; of the two load metadata the semantics supports, :1239, it is
   the one that makes a value undefined behavior; `F.Pre`'s `byval` asks the encoding to exist
   and decode back to the argument, not the argument to be defined (a `poison` field of a type with
 bytes does both; one of a type with no bytes does not, its bytes decoding to the type's empty
@@ -797,13 +794,12 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
   accesses of one buffer have different extents, alignments or spaces, when a buffer a path
   loads with `!invariant.load` is written (`Kernel.FootBuf.inv`, `Kernel.footOf_inv`: LangRef
   makes such a load's location unmodified while it is dereferenceable), or when a branch of a
-  path is on a condition it does not read as defined (`Kernel.condDef`: an `i1` constant or an
-  `icmp` of operands `Kernel.defd` reads as defined (integer constants, the global index, the
-  register of a footprint scalar's parameter, integer casts of these, the `xor` or `and` of two
-  of these, an `icmp` of two of these, and a held integer load, `Kernel.loadW`; each word parameter
-  a `xor` or `and` reads is a footprint scalar below its sign bit, `Kernel.bitScalars`),
-  the `xor i1` of two such operands
-  (`Kernel.condAtom`), or a `select` of three of these; `Kernel.pathConds`,
+  path is on a condition it does not read as defined (`Kernel.condDef`: an `icmp` at width `w` of
+  two words `Kernel.wordWith` reads at width `w`, or a word it reads at width 1 (constants, the
+  global index, a footprint scalar's register, casts, `select`s, `icmp`s, the flagless operations
+  `Kernel.binOkAt` accepts and held integer loads, `Kernel.loadW`; each word parameter a `xor`, an
+  `and` or an integer cast reads is a footprint scalar below its sign bit, `Kernel.bitScalars`,
+  `Kernel.castArgs`) (`Kernel.condAtom`), or a `select` of three of these; `Kernel.pathConds`,
   `Kernel.footOf_conds`: the tree check asks a branch's condition to be listed, `Cond.bool`, and
   nothing in `F.Pre` made it hold, so a branch on an `i1` parameter with no `noundef`, `poison`
   at some arguments, passed every check); two threads'
@@ -952,7 +948,7 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
   its argument itself (`= .ok v`: no `range` or `nonnull` turning it to `poison`, so the
   register the kernel reads is the argument the footprint bounds) at every such memory from
   `attrs`, and the placement of the
-  `byval` copies from `placed` (`Func.byvalPlaced`, MojoProof/Sem/Thread.lean:1900: each copy's
+  `byval` copies from `placed` (`Func.byvalPlaced`, MojoProof/Sem/Thread.lean:1936: each copy's
   type has a nonzero lowest aligned address at which a block of its size is `placed`); at
   vector_addition, the start at both launches above (`vaddF_start23`, `vaddF_start14`), and
   `n.starts` of `mojo_kernel` is it for one kernel. `Grid.start_ok` (Start.lean:234), the start on
@@ -966,7 +962,7 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
   addresses are not values of the choice: the start puts copy `i` at `place w al size true (ch
   i)` (MojoProof/Sem/Value.lean:514), which is the choice when that choice's aligned,
   width-reduced address is `placed` and the lowest nonzero aligned address otherwise, so that
-  every choice gives a `placed`, nonzero address (`place_placed`, Thread.lean:1853), whatever the
+  every choice gives a `placed`, nonzero address (`place_placed`, Thread.lean:1894), whatever the
   choice's value. The start's argument is that placement property, at every
   choice, not an equation between a choice's value and an address.
 - The admission is every choice, `adm := fun _ _ => True`, in the statement, since the start
@@ -985,12 +981,13 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
   `vaddF_start23`, `vaddF_start14`), not from `closed` alone: five arguments, or a bare pointer
   for a `byval` struct, meet `closed` and every per-buffer field of the earlier structure while
   the start fails on them, and they fail the fields `arity` and `bufs` now (`vaddF_pre_arity`,
-  `vaddF_pre_bare`). The `_fcrs_to_krsc` kernels: no instance, and the plan claims none for
-  them: `footOf` refuses their paths (their offsets, below), so no footprint and no `F.Pre` of
-  theirs exist to start from. Of their start, only this is known: their two buffer parameters
+  `vaddF_pre_bare`). The `_fcrs_to_krsc` kernels: 6e66d10b
+  (width 1, `float32`) has a footprint and an instance, `Kernels.fcrs_safe.wit`
+  (MojoProof/Kernels/FcrsFoot.lean), at a launch its test does not execute; `footOf` refuses
+  32fd60cf's paths (its product count, below). Of their start, only this is known: their two buffer parameters
   are `ptr noundef nonnull readonly byval(…)`, and the start runs no attribute test on a copy's
   pointer: it installs the pointer to the block it allocates for the copy (`launchArgs`,
-  MojoProof/Sem/Thread.lean:1958), whose address the placement property above makes nonzero at
+  MojoProof/Sem/Thread.lean:2005), whose address the placement property above makes nonzero at
   every choice, so `nonnull` holds of it by construction; their three
   words are `i32 noundef`, which `attrs` gives back whenever they are words. The naive matmul:
   no instance (its loop: the statement above has none).
@@ -1017,7 +1014,7 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
    global index, which at every launch of `F.launch` is the thread's cell `Kernel.cellOf`, its
    number without a literal stride, `Kernel.Foot.index_word`, `Kernel.cellOf_none`, and at least
    its number with one, `Kernel.Foot.le_cell`: thread 128 of blocks of 128 at stride 256 has cell
-   256, MojoProofTest/FootFcrs.lean:353), and `sext (trunc x)` is `x` for `0 ≤ x < n ≤ 2 ^ (w' - 1)`, `w'`
+   256, MojoProofTest/FootFcrs.lean:373), and `sext (trunc x)` is `x` for `0 ≤ x < n ≤ 2 ^ (w' - 1)`, `w'`
    the truncation's width, which `footOf`'s bound on the count gives (`Kernel.countBound`: at a
    truncation to 8 bits count 128 is admitted, `vaddF8_128`; proved for every
    word below the sign bit, `Kernel.intCast_sext_trunc`, MojoProof/Kernels/FootPre.lean; at
@@ -1127,7 +1124,7 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
    keeps where each of the path's effects is at the footprint's place (`Kernel.Foot.Accs.path` at
    `Kernel.Foot.EffAt`, over every footprint; MojoProof/Kernels/FootInv.lean). The effects
    `footOf` accepts are at those places at every block reached (`Kernel.Foot.effAt_reach`,
-   MojoProof/Kernels/FootAt.lean): a load of a `byval` copy at a block its thread owns, which
+   MojoProof/Kernels/FootMaps.lean): a load of a `byval` copy at a block its thread owns, which
    no buffer's argument names; a store, or a load of a written buffer, at one of the thread's elements
    (`Kernel.Foot.Pre.gep_node` at the index `Kernel.indexKey_eval` gives, below the count of the
    guard the path takes); a load of a buffer no path writes anywhere in its extent, at a block no
@@ -1141,7 +1138,7 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
 1. Done: the tree check, `pathTree` with `pathTree_sound` and `RetWith.of_tree`
    (MojoProof/Sym/PathTree.lean), on every list of paths; its instances on vector_addition's
    paths and their mutants (MojoProofTest/PathTree.lean).
-2. Done of it: `Kernel.Foot` (`F.bufs`, `F.scalars`, `F.launch`), its extents as
+2. Done of it: `Kernel.Foot` (`F.bufs`, `F.scalars`, `F.launch`, `F.maps`), its extents as
    `Kernel.Extent` terms with `Kernel.Extent.eval`, `Kernel.Foot.Pre` with its field `closed`
    and the arguments' fit to the kernel's parameters, `Kernel.footOf` on loop-free paths with
    its launch test `Kernel.launchOf` (with `Launch.valid`), the truncation's width in the
@@ -1169,7 +1166,10 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
    `SState.def` adds), one `Kernel.oblOk` reads as holding (a node that reads only earlier nodes,
    through every operand its evaluation reads, `SNode.opnds` with `SNode.eval_congr`, and
    evaluates without a fault when its operands do: an integer operation, `icmp` or cast of
-   words `Kernel.wordW` reads as defined, whose operands have no flag, with no division by a word that may be 0 and no shift by a register,
+   words `Kernel.wordW` reads as defined (the scalars' and `noundef` integer parameters,
+   `Kernel.defArgs`), whose operands have no flag, with no division by a word that may be 0 and
+   no signed one by a divisor chosen away from 0 (`Kernel.divSel`) of a dividend `Kernel.sAbs` does
+   not bound below the sign bit (`Kernel.binOkAt`; a literal divisor, not 0 or -1, needs no bound) and no shift by a register,
    or a float operation at its type other than `frem` with no flag but `contract`; a
    `getelementptr` an effect of its own block has as its pointer, compared in that block's
    terms (`Kernel.resolve`); a one-index `getelementptr` in space 0 or 1 on a footprint buffer's
@@ -1180,12 +1180,12 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
    `Kernel.footOf_obls`). Of those, proved: an operand `Kernel.wordWith` reads at width `w` (an
    `icmp` of two words of one width at width 1, a `select` of two words of width `w` on a word of
    width 1 and a held integer load among them) is a word of width `w` when it has a value, at a
-   valuation of a launch `F.launch` accepts whose registers of the integer scalars' parameters hold
+   valuation of a launch `F.launch` accepts whose registers of the integer scalars' parameters and of the `noundef` integer ones hold
    words of their widths and whose held integer loads are words (`Kernel.IntLoads`, which
    `Kernel.Foot.load_ints` gives along a footprint's run; `Kernel.wordW_eval`); an integer operation
-   `Kernel.binOk` accepts, an `icmp` and a `trunc`,
+   `Kernel.binOkAt` accepts, an `icmp` and a `trunc`,
    `zext` or `sext` of two words of the node's width have a value, the `icmp` an `i1` word
-   (`Kernel.total_eval`, `Kernel.binOk_intBin`; instances at vector_addition's count,
+   (`Kernel.total_eval`, `Kernel.binOkAt_intBin`; instances at vector_addition's count,
    `vadd_count_word` and `udiv4_eval`). The induction's step is proved at every kind
    `Kernel.stepKind` takes (integer operations, `icmp`s, casts, special registers' calls, float
    literals and constants): such a node of a path's last block that `Kernel.total` accepts has a
@@ -1252,10 +1252,9 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
    blocks (`Kernel.launchArgs_kept`; `LaunchArg`, MojoProof/Sym/Start.lean:362, says only that
    `withAttrs` gives it at some memory, and `attrs` makes it the argument there), so each
    register naming a scalar's parameter holds the scalar's argument in each thread's start frame
-   (`Kernel.Foot.Pre.scalar_regs`), the register premise of `Kernel.defd_eval` and
-   `Kernel.condDef_eval` (`Kernel.Foot.Pre.regs`; the second makes a branch condition
-   `Kernel.condDef` reads an `i1` word when it has a value, and `Kernel.condDef_val` gives the
-   value). Also left of the loads: a
+   (`Kernel.Foot.Pre.scalar_regs`), the register premise of `Kernel.condDef_eval`, which makes a
+   branch condition `Kernel.condDef` reads an `i1` word when it has a value (`Kernel.condDef_val`
+   gives the value). Also left of the loads: a
    load of a buffer that a path also writes may read bytes a store of the thread put there,
    which `F.Pre`'s `data` does not cover (`Kernel.dataTy_load` gives a defined value on the
    caller's data bytes only; a store of a pointer, of `undef` or of `poison` there and a later
@@ -1330,18 +1329,25 @@ block outside the fragment at the `alloca` flag off and on, then `kernelLoops` a
 
 - vector_addition: 2 paths, no loop; its writes `out[i]` for `i < n` and reads `a[i]`, `b[i]`.
   Reached: `vadd_safe_tree`, above.
-- The 64 rows of the sweep's `_fcrs_to_krsc` kernels (`cudnn_filter_fcrs_to_krsc_<type>_<n>` of
-  12 of Modular's conv test files, `<type>` bfloat16, float16 or float32, `<n>` 1 or 8) are not
-  covered: `footOf` accepts none of them. Each kernel has 4 blocks in the fragment and 2 derived
-  paths, no loop, which both checkers accept: thread `i := ctaid.x * 256 + tid.x` writes `p1[i]` for
-  `i < p4` and reads `p0[j]`, `j := (i / P) * P + (i mod P mod p2) * p3 + i mod P / p2` with
-  `P := p2 * p3`, and at `<n>` 8 writes `p1[8 i … 8 i + 7]` and reads `p0[j + k p3]` for `k ≤ 7`, `j` at
-  `8 i` (the two `bfloat16` files of test_conv_sm100_flux). A footprint would also need the launch
-  test `ntid.x ≤ 256` and `nctaid.x ≤ 2 ^ 24`, since `i` is an `i32` with no flags: at
-  `nctaid.x = 2 ^ 24 + 1`, `ntid.x = 1` and `p4 = 1`, a valid launch, CTAs 0 and `2 ^ 24` both write `p1[0]`; and
-  at `<n>` 8 its own extent of `p0`, `⌈8 p4 / P⌉ * P + 7 p3` elements, since the guard tests `i`,
-  not `8 i` (at `p2 = p3 = 1` and `p4 = 2` thread 1 reads `p0[8]` to `p0[15]`). Their rows stop at
-  the witness (the witness step's round below).
+- The 64 rows of the sweep's `_fcrs_to_krsc` kernels (`cudnn_filter_fcrs_to_krsc_<type>_<n>` of 12
+  of Modular's conv test files, `<type>` bfloat16, float16 or float32, `<n>` 1 or 8): `footOf`
+  accepts the 32 rows at `<n>` 1 (17 specializations; 6e66d10b, below, is 5 rows) and none at `<n>`
+  8, run on each row's kept file. Each has 4 blocks in the fragment and 2 derived paths, no loop:
+  thread `i := ctaid.x * 256 + tid.x` writes `p1[i]` for `i < p4` and reads `p0[j]`,
+  `j := (i / P) * P + (i mod P mod p2) * p3 + i mod P / p2` with `P := p2 * p3`, on 32-bit words
+  (products and sums mod `2 ^ 32`, unsigned quotients and remainders, 0 at a zero divisor: at
+  `p2 = p3 = 65536` every thread reads `p0[0]`), and at `<n>` 8 writes `p1[8 i … 8 i + 7]` and reads
+  `p0[j + k p3]` for `k ≤ 7`, `j` at `8 i`. A footprint needs the launch test `ntid.x ≤ 256` and
+  `nctaid.x ≤ 2 ^ 24`, since `i` is an `i32` with no flags: at `nctaid.x = 2 ^ 24 + 1`, `ntid.x = 1`
+  and `p4 = 1`, a valid launch, CTAs 0 and `2 ^ 24` both write `p1[0]`. At `<n>` 8 the `i32` product
+  `8 i` is taken before its `zext`, so it also needs `p4 ≤ 2 ^ 29` (at `nctaid.x = 2 ^ 21 + 1`,
+  `ntid.x = 1` and `p4 = 2 ^ 29 + 1`, CTAs 0 and `2 ^ 21` both write `p1[0 … 7]`), and its own extent
+  of `p0`, since the guard tests `i`, not `8 i` (at `p2 = p3 = 1` and `p4 = 2` thread 1 reads `p0[8]`
+  to `p0[15]`): `⌈8 p4 / P⌉ * P + 7 p3` elements when `0 < p2 * p3 < 2 ^ 32` (`P` does not wrap)
+  and `p4 ≤ 2 ^ 29`. Not otherwise: at `p2 = 65536`, `p3 = 65537` and `p4 = 2`, `P` is 65536, the
+  formula 524295, and thread 1's first load `p0[524296]`; at `P = 0` the loads are `p0[k p3]`,
+  `7 p3 + 1` elements. Their rows stop at the witness
+  (the witness step's round below).
 - The naive matmul at its Mojo 1.3.0.dev2026112705 files (MojoProofTest/Nightly.lean): 7 blocks,
   one loop, in the fragment, 1 path and 1 chain derived and accepted (`naiveRun`). The statement
   above has no loops; a loop's offsets change with the round, so its footprint needs the trip
@@ -1353,39 +1359,44 @@ block outside the fragment at the `alloca` flag off and on, then `kernelLoops` a
 
 ### The index bound of read-only buffers
 
-A library theorem for every program, not a kernel theorem, which `Kernel.accOf` reads at a load.
-`Kernel.idxUb` (MojoProof/Kernels/Foot.lean) bounds an integer operand of a path's block by a
+A library theorem for every program, not a kernel theorem.
+`Kernel.idxUb` (MojoProof/Kernels/FootRead.lean) bounds an integer operand of a path's block by a
 term of the arguments (`Kernel.Extent`), with obligations, each a term below a power of 2
-(`Kernel.IdxBnd`, `Holds`, `Ok`), by the rules of MojoProof/Kernels/FootIdx.lean's doc: literals,
-parameters, `range` calls, `add` and `mul` that do not wrap, `udiv` and `urem` by a divisor kept
-nonzero, `sdiv` (as `udiv`) and `xor` (below the sign bit) of operands below the sign bit, `ashr`
-by the width less one of such an operand (0), casts, the remainder `x - (x / d) * d`
-(`Kernel.remBnd`), a `select` of a condition the rules do not read (`Kernel.IdxBnd.join`, by its
-arms) and a guard `x < b`.
-`Kernel.idxUb_holds` (MojoProof/Kernels/FootIdxEval.lean): when the path's blocks do not exit
-through `phi`s (`hx`), each integer parameter's register that holds a word holds its argument
-(`hreg`) and each guard's value is a word whose bit 0 is the guard (`hg`), an operand whose value
-is a word is at most the bound at the arguments whenever its obligations hold. Of `poison` it says
-nothing (`add nsw i8 127, 1` is `poison`, its bound 128). A guard `i ≥ a * b * …` of word
-parameters bounds an untruncated index no other guard bounds (`Kernel.guardProd`): the extent is
-the product (`Kernel.prodExt`) times the access size, and the cell is below the product at every
-passing thread (`Kernel.guardProd_taken_lt`; MojoProofTest/ProdFoot.lean, one kernel). `Kernel.accOf` reads a load whose index
-no guard bounds at this bound when the index is a 64-bit word (`Kernel.wordW`): the buffer's
+(`Kernel.IdxBnd`, `Holds`, `Ok`), by the rules of MojoProof/Kernels/FootIdxEval.lean's doc:
+literals, parameters, `range` calls, `add` and `mul` that do not wrap, `udiv` and `urem` by a
+divisor kept nonzero, `sdiv` (as `udiv`) of operands below the sign bit, `xor` by its operands'
+bounds (`Kernel.xorHi`), `ashr` by the width less one of an operand below the sign bit (0), casts,
+the remainders `x - (x / d) * d` (`Kernel.remBnd`) and `x - (sdiv x d) * e` of an `x` below the sign
+bit (`Kernel.sremBnd`), a `select` by its false arm on a condition `Kernel.idxCond` reads as false,
+else by its arms (`Kernel.IdxBnd.join`), a guard `x < b`, and, at maps (`Kernel.idxUbMaps`), a map
+entry's `i32` load (`Kernel.mapBnd`).
+`Kernel.idxUb_holds_maps` (MojoProof/Kernels/FootIdxEval.lean; `Kernel.idxUb_holds` at no map): when
+the path's blocks do not exit through `phi`s (`hx`), each integer parameter's register that holds a
+word holds its argument (`hreg`), each guard's value is a word whose bit 0 is the guard (`hg`) and
+each `i32` load the path holds at a map's base is below the map's term (`Kernel.MapLoads`, which
+`Kernel.Foot.load_maps` derives from `Kernel.Foot.Pre`'s `maps` (`Kernel.footOf_maps_ro`);
+no footprint has a map yet, as `Kernel.wordW` reads no load), an operand whose value is
+a word is at most the bound at the arguments whenever its obligations hold. A guard
+`i ≥ a * b * …` of word parameters
+bounds an untruncated index no other guard bounds (`Kernel.guardProd`): the extent is the product
+(`Kernel.prodExt`) times the access size, and the cell is below the product at every passing thread
+(`Kernel.guardProd_taken_lt`; MojoProofTest/ProdFoot.lean, one kernel). `Kernel.accOf` reads a load
+whose index no guard bounds at this bound when the index is a 64-bit word (`Kernel.wordW`, its
+`noundef` integer parameters words, `Kernel.defArgs`, `Kernel.Foot.Pre.defArgs_regs`): the buffer's
 extent is `Kernel.idxCnt` of the bound times the access size (the bound plus one when every
-obligation holds at the arguments, else `2 ^ 64` cells, which no caller meets), and
-`Kernel.footOf` refuses the buffer if it is written (`Kernel.guardExt`, `Kernel.footOf_writes`);
-this is `Kernel.accOf_some`'s second case (MojoProof/Kernels/FootRun.lean). On both routes `footOf`
-refuses an extent naming no argument at or above `2 ^ 63` bytes at 64-bit pointers, which no launch
-meets (`Kernel.Extent.fits`, `Kernel.footOf_closed`; MojoProofTest/FootFits.lean). An extent
-naming an argument is not compared with it: if it is at or above it at every arguments, no caller
-meets the footprint (`addOver`).
+obligation holds at the arguments, else `2 ^ 64` cells, which no caller meets), and `Kernel.footOf`
+refuses the buffer if it is written (`Kernel.guardExt`, `Kernel.footOf_writes`); this is
+`Kernel.accOf_some`'s second case (MojoProof/Kernels/FootRun.lean). On both routes `footOf` refuses
+an extent naming no argument at or above `2 ^ 63` bytes at 64-bit pointers, which no launch meets
+(`Kernel.Extent.fits`, `Kernel.footOf_closed`; MojoProofTest/FootFits.lean). An extent naming an
+argument is not compared with it: if it is at or above it at every arguments, no caller meets the
+footprint (`addOver`).
 MojoProofTest/FootIdx.lean evaluates the bound terms, a finite check: 4a6ca6ec's read index is at
 most 221183; fcrs's is `⌈n / d⌉ * d - 1` and `n - 1` at 180 launcher argument lists; 32fd60cf's
 equals the brute-force maximum at 36. MojoProofTest/FootHalf.lean is a test at one hand-written
 kernel reading cell `i / 2` under `i < n`: its `mojo_foot` family and a caller at one block of 8
-threads. `Kernel.footOf` accepts 4a6ca6ec; fcrs is refused at its read (its index's `i32` parameters
-are no footprint scalars, and `Kernel.binOk` takes no divisor but a literal), 32fd60cf at its store
-(a product count).
+threads. `Kernel.footOf` accepts 4a6ca6ec and fcrs
+(MojoProofTest/FootFcrs.lean) and refuses 32fd60cf at its store (a product count).
 
 ## The kinds table
 
@@ -2336,17 +2347,7 @@ checks the stream at :1711, which can fail; witness.tsv's `# launch` line); of t
 reaches its launch and is proved (gpu-intro's vector_addition, in [What is
 proved](../proved.md)), and the launch of 94 is unresolved: in 89 every chain of calls from the
 test's entry to the launch has a may-edge (a call that need not run each time its caller runs),
-which gives no credit (the first stops of the 90 such rows at the earlier reader `f56364a55f86b713`:
-in 55 a written call of unknown completion, 29 of them of the pinned library the reader's tables do
-not hold, 22 a test's own checking helper and 4 a test's own function whose body holds an implicit
-call of unknown completion; in 33 an implicit call on a value of no pinned type, an `Int`'s operator
-(`__mul__`, `__add__`, `__sub__`) or a host buffer's store `buf[i] = x` (`__setitem__`); in 2 a call
-under a `for`; the reader since then also reads `HostBuffer`'s accessors, `Int`'s operators on `Int`
-operands and integer literals, `comptime` and `alias` literals and std.random's `seed` and `rand`
-(53 rows' first stops moved, none to a launch it reads), then the comparisons by precedence, the
-bindings and compile-time parameters of `Int` expressions, `for` targets over their range, the
-pinned `ceildiv`, an integer literal on an `Int`'s left and a pinned float cast's operators (28 more
-moved, one to its launch), then six fixes that moved no row's first stop).
+which gives no credit.
 
 The other 5 of the 94 have no chain of calls from the test's entry to a launch. The other 217 rows
 have no kept file: 24 not compiled, 193 that no test launches (round 15: 26 and 193; the tree's
@@ -2409,33 +2410,16 @@ operation (a dot product per cell), so no level credit reads its output. That is
 witness: `MojoProofTest.NaiveWalkSep.naive_sep` has the address check, at the memory
 `NaiveWalk.memW`, where the observed blocks are apart (`mem12`'s blocks 1 and 2 share bytes).
 
-## Round 1
+## Rounds 1 and 2
 
-modular/modular at 483e1348 with Mojo 1.3.0.dev2026112705 (03c5ad77). Of the functions of
-roadmap/kernels/universe.tsv, 58 are launched by name by a listed file; the round compiled every
-such file at an NVIDIA target, which launches 54 of them, and kept per-kernel files of 30:
-
-| step | count |
-|---|---|
-| test files ordered | 1003 (676 at `sm_80`, 62 at `sm_90a`, 154 at `sm_100a`, 111 AMD or Apple, not compiled) |
-| compiled in the round's budget | 255: 211 built, 44 did not |
-| kept per-kernel files | 820, one per sha256: 820 runs of the attempt's steps, none a proof attempt (no step had a proof path) |
-| in tests/sweep/ | 130, the smallest of each (function, test file) pair, 15.4 MB |
-| `proved`, `counterexample` | 0, 0 |
-| `importer refusal` | 34 at step 1, 28 at step 2 |
-| `automation failure` | 786 at step 1, 792 at step 2 |
-| rows `not compiled`, `the file does not build`, `no test launches it` | 70, 23, 373 |
-
-At step 2, 461 files stopped at a warp shuffle (`shfl.sync.idx`), 146 at `lifetime.start`, 113
-at a loop and 22 at a barrier; the 2 files of `bitonic_global_step` were in the fragment, with no
-loop, and no command proved `Kernel.Safe` from their block summaries alone.
-
-## Round 2
-
-The attempt step again over round 1's 820 kept files, at checker revision `f31ec9ed6c0b88a8`, with
-no compile, rows keyed by function (source path and name) from then on: every outcome and reason
-was round 1's at step 2 but the two `bitonic_global_step` files', which reached step 4 (`the mode
-applies (10 blocks, 4 paths)`) and stayed `automation failure`, since the attempt chooses no launch.
+Round 1 (modular/modular at 483e1348, Mojo 1.3.0.dev2026112705, 03c5ad77) ordered 1003 test files,
+compiled 255 at NVIDIA targets (211 built) and kept 820 per-kernel files, one per sha256, 130 of
+them in tests/sweep/: none proved and none a counterexample, as no step had a proof path; at step
+2, 461 stopped at a warp shuffle (`shfl.sync.idx`), 146 at `lifetime.start`, 113 at a loop and 22
+at a barrier. Round 2 attempted the 820 again at checker revision `f31ec9ed6c0b88a8`, with rows
+keyed by function from then on: only the two `bitonic_global_step` files moved, to step 4 (`the
+mode applies (10 blocks, 4 paths)`), and stayed automation failures, since the attempt chooses no
+launch.
 
 ## Loops, by walks
 
@@ -2481,7 +2465,7 @@ kernel, table, launch, arguments, memory and fuel:
    `Kernel.walks_covers`: `coversEntryWith contract P fn (Kernel.walks …) = true` for every
    table `coversTable` accepts and every fuel, launch, arguments, memory, choice and oracle (each
    walk is a `some` of `walk`, `Kernel.walksTo_walk`).
-5. **The admission and the theorem** (SafeCmd.lean:201, :213):
+5. **The admission and the theorem** (SafeCmd.lean:221, :241):
    `Kernel.admitsWalk contract P fn L args m sums fuel ch ω` is `Kernel.admits contract` at the
    paths `Kernel.walks contract P fn L args m sums fuel ch ω`, and
 
@@ -2504,7 +2488,7 @@ kernel, table, launch, arguments, memory and fuel:
    `decide +kernel`) and `n.safe` (`Kernel.safe_of_walks` at it and `F`), each reused when an
    earlier theorem has its statement (the summaries from the imports under
    `mojo_kernel.share`), and at a launch
-   (`at L args m ch ω hm hf`) evaluates `Kernel.walkFail` (SafeCmd.lean:334: the first thread
+   (`at L args m ch ω hm hf`) evaluates `Kernel.walkFail` (SafeCmd.lean:354: the first thread
    whose walk is `none`), then `Kernel.firstFail` and `Kernel.apartWhy` at the walks, and adds
    `n.safe_at`, `n.apart` and `n.obs` as the loop-free mode does.
 7. **The address check** at the walks' paths: `Kernel.sound_apart` (Apart.lean:771) at
@@ -3593,14 +3577,14 @@ No theorem of this section exists; it is the plan for an `fmul contract` result 
 (the code generator performs no contraction the semantics does not offer, and the semantics does
 not fuse along that path; MojoProofTest/Eval.lean's `oracleTests` has the control).
 
-What the semantics would do. `enter` (MojoProof/Sem/Thread.lean:1494) sets each `phi`'s register
+What the semantics would do. `enter` (MojoProof/Sem/Thread.lean:1530) sets each `phi`'s register
 with no `fmul contract` operands (`f.set st.res (some v) none`). The change: each `phi`'s record
-is `f.prodOf v` (Thread.lean:1315) of its incoming operand `v` for the edge, read from the frame
+is `f.prodOf v` (Thread.lean:1356) of its incoming operand `v` for the edge, read from the frame
 `f` before any `phi` is set, as its value is (the `phi`s take their values together, LangRef,
 "'phi' Instruction"): none for a constant, the register's record for a register. The
 semantics' lemmas about `enter` then need the record term in the fold: `enter_fields`
 (MojoProof/Sym/Rel.lean:806) and `SState.enter_ok` (Rel.lean:847), `enter_contractOff`
-(MojoProof/Sem/ContractOff.lean:822), `enter_skel` (MojoProof/Sem/SkelExec.lean:1273),
+(MojoProof/Sem/ContractOff.lean:835), `enter_skel` (MojoProof/Sem/SkelExec.lean:1273),
 `enter_closed` (MojoProof/Sem/Closed.lean:205), `enter_retrace` (MojoProof/Sem/Schedule.lean:549),
 `enter_fn` (MojoProof/Sem/SkelStep.lean:245), `enter_allocas` (MojoProof/Sem/Writes.lean:363),
 `enter_of_find` and `enter_of_phiOps`
@@ -3672,10 +3656,9 @@ result register, `outer` the caller's blocks. Each statement of the callee is on
 `ret` ends the callee's `alloca` blocks and sets the caller's result register to the value (by
 `withAttrs` at `g.ret` and `g.retAttrs`), the caller's `pc` one past the call. So a call whose
 callee's block has `L` statements before its `ret` is `L + 2` steps of the thread, not one: the
-call's step (`exec` gives `.call fn vs`, MojoProof/Sem/Thread.lean:1466, and `step` pushes the
-callee's frame, Thread.lean:1813-1824), one step for each of the `L` statements, and the `ret`'s
-step (Thread.lean:1842-1848), which pops the frame; each step adds 1 to the thread's step count
-(`t' := { t with k := t.k + 1 }`, Thread.lean:1806). A helper that is only `ret void` takes 2.
+call's step (MojoProof/Sem/Thread.lean:1507, Thread.lean:1854-1865), one step for each of the `L`
+statements, and the `ret`'s step (Thread.lean:1883-1889); each step adds 1 to the thread's step
+count (`t.k + 1`, Thread.lean:1847). A helper that is only `ret void` takes 2.
 
 What is to be proved, for which callees. One case of `SState.stmt`, for every program: a call,
 with a result register or none, of a module function `g` with blocks, when these checks pass,
@@ -3694,7 +3677,7 @@ each decided when the caller's block is summarized:
   `g.check P.module` passes;
 - every actual argument, used by the callee or not, gets the obligation that its entry evaluates
   (`Cond.ok x`, MojoProof/Sym/Term.lean:772): `exec` evaluates all of them once the callee is
-  found and its checks pass, before either dispatch (`args.mapM`, MojoProof/Sem/Thread.lean:1453),
+  found and its checks pass, before either dispatch (`args.mapM`, MojoProof/Sem/Thread.lean:1494),
   so a call with an argument that faults faults whatever the callee reads, and the callee's
   summary, which reads only the formals it uses, would not show it (an argument's fresh node,
   below, appended by `SState.def`, MojoProof/Sym/Checker.lean:189, gets that obligation as its own
@@ -3703,21 +3686,20 @@ each decided when the caller's block is summarized:
 
 **Formals and the result are fresh value-only nodes.** The interpreter's call entry gives the
 callee's frame the formals' values and no `fmul contract` operands (`prods := fun _ => none`,
-MojoProof/Sem/Thread.lean:1821), and its `ret` gives the caller's result register the value with
-none (`g.set f.dest v none`, Thread.lean:1848). So the callee's state does not take the caller's
+MojoProof/Sem/Thread.lean:1862), and its `ret` gives the caller's result register the value with
+none (`g.set f.dest v none`, Thread.lean:1889). So the callee's state does not take the caller's
 entries for its formals: the call appends to the table, for each formal, a new node `SNode.arg x`
-of the argument's entry `x` in the caller's state, whose value is `x`'s and which has no `fmul
-contract` operand terms (`SNode.factors` gives `none` for it), and sets the formal's register to
-that node. Then a literal argument is a node too, so `Rel.wf` (every register the block set is a
-node of the table, MojoProof/Sym/Rel.lean:110) holds of the callee's state, and `Rel.prods`
-(Rel.lean:108) holds of the callee's entry frame, since `regProdIn` of a formal is the new
-node's operands, none (MojoProof/Sym/Checker.lean:128, MojoProof/Sym/Term.lean:244). A caller's
+of the argument's entry `x` in the caller's state, with `x`'s value and no operand terms (above),
+and sets the formal's register to that node. Then a literal argument is a node too, so `Rel.wf`
+(every register the block set is a node of the table, MojoProof/Sym/Rel.lean:110) holds of the
+callee's state, and `Rel.prods` (Rel.lean:108) holds of the callee's entry frame, since
+`regProdIn` of a formal is the new node's operands, none (MojoProof/Sym/Checker.lean:128, MojoProof/Sym/Term.lean:244). A caller's
 `fmul contract` node passed to a helper that returns `fsub contract` of that formal and another
 is the case this settles: in the callee the formal's node has no operand terms, so its
 `fsub contract` is the node `SNode.fbin` (`SNode.fbinOf` of no operands), unfused as the
 interpreter computes it, and the caller's factors do not reach it. After the `ret`, the caller's
 result register is set to one more fresh node `SNode.arg y` of the `ret` operand's entry `y`,
-again with no operand terms (as Thread.lean:1848 records none), so no restriction on the
+again with no operand terms (as Thread.lean:1889 records none), so no restriction on the
 returned operand's node is needed and a returned constant is a node. A `select` in the callee
 whose arm is a formal passes `SState.noProd` (its node has no operand terms); before, an arm that
 is a register at the block entry did not.
@@ -3728,7 +3710,7 @@ the flag `callee` on: a field of `SState` of default `false`, as `alloca` is one
 by which `SState.op` of an unset register is `none` (its case `.loc r`, Checker.lean:174, reads
 `σ.regs.lookup r` in place of `some (σ.get r)`, whose fallback `.reg r`, Checker.lean:159,
 evaluates at the valuation's entry registers, Term.lean:299, the caller's), since the callee's
-frame has only the formals' registers (Thread.lean:1819). So the callee's state has no fallback: no
+frame has only the formals' registers (Thread.lean:1860). So the callee's state has no fallback: no
 entry of it is `.reg r`, no node it appends reads the valuation's entry registers or operands
 (`SVal.eval` and `SVal.prods` of `.reg r`, Term.lean:299, :290), and a callee statement that reads
 a register its block does not set (which the importer's dominance check refuses already) is
@@ -3766,15 +3748,15 @@ Checker.lean:111). What each item of the plan becomes:
 1. **Step counts.** `SState.run` already gives `SState.stmt` a statement's position and its
    step offset apart (`p0 + n` and `n`); it advances the offset by the statement's steps
    (`Stmt.steps`, below: `1`, or `L + 2` in the new case: the call step pushes the frame,
-   Thread.lean:1813-1824, each callee statement is one step, and the `ret` step pops it,
-   Thread.lean:1842-1848), and `Summary`
+   Thread.lean:1854-1865, each callee statement is one step, and the `ret` step pops it,
+   Thread.lean:1883-1889), and `Summary`
    gets its steps beside `len`, its statements: `Steps` in `SState.run_ptrs` (whose `kk = V.k +
    n` ties the two today), `EndsWith`, `EndsAt` and the walks' chains count steps, the frame's
    position counts statements.
 2. **The callee's relation.** `Rel` gets the entry registers `ρ` and `fmul contract` operands
    `π` as parameters in place of `V.regs` and `V.prods` in `Rel.regs` and `Rel.prods` (`regVal`
    and `regProdIn` read them for an unset register; `V.regs` and `V.prods` for the caller, as now;
-   `fun _ => none` for the callee's frame, Thread.lean:1819-1821). They are tied to the registers
+   `fun _ => none` for the callee's frame, Thread.lean:1860-1862). They are tied to the registers
    the checker falls back to by the state's mode: in the caller's mode (`σ.callee = false`) an
    unset register's entry is `.reg r`, whose value and operands are the valuation's (`W.regs r`
    and `W.prods r`, Term.lean:299, :290), so the relation is sound only at `ρ = W.regs` and
@@ -3792,13 +3774,13 @@ Checker.lean:111). What each item of the plan becomes:
    registers and operands); a node that names a statement (`SNode.callAt lbl pc …`) needs its
    function in its statement reference, the other choice above.
 3. **`SState.callDef_sound`.** From `Rel` before the call: `exec` gives `.call g vs`
-   (Thread.lean:1448-1466: the arguments' values, through `withAttrs` with no attributes, no `byval`),
+   (Thread.lean:1489-1507: the arguments' values, through `withAttrs` with no attributes, no `byval`),
    `vs` the values of the arguments' fresh nodes; `step` checks `g.check` and pushes the callee's
-   frame (Thread.lean:1813-1824), which the callee's relation describes; `SState.run_from` (below),
+   frame (Thread.lean:1854-1865), which the callee's relation describes; `SState.run_from` (below),
    general in the frames below (here the caller's and `rest`), runs the `L` statements at the frozen
    valuation, in the callee's mode (`σ.callee = true`, so its premise on `ρ` and `π` holds with
    nothing to show at `ρ = π = fun _ => none`); the `ret` step ends no block (the callee's `allocas`
-   are empty) and sets the caller's result register to the value with no operands (Thread.lean:1848),
+   are empty) and sets the caller's result register to the value with no operands (Thread.lean:1889),
    which the result's fresh node and `Rel.prods` at the caller describe. Back at `V`: the caller's
    effects are unchanged (the callee's summary has none), so the caller's `Rel.mem` and
    `Rel.allocas` carry over; the callee's nodes, appended to the table, have the values at `V` they
@@ -3809,12 +3791,12 @@ Checker.lean:111). What each item of the plan becomes:
    (`SState.run_calls`, below) uses for the new case where `SState.run_ptrs` uses
    `SState.stmt_sound`.
 4. **The stack premise.** `step`'s `norecurse` test reads the whole stack, by name
-   (`(f :: rest).any (·.fn.name == g.name)`, Thread.lean:1816-1818), which a summary does not see:
+   (`(f :: rest).any (·.fn.name == g.name)`, Thread.lean:1857-1859), which a summary does not see:
    the caller's run with calls (`SState.run_calls`, below) gets the premise that no frame of
    `rest` runs a function the summary calls (`hstack`), and the checker case checks that `g` is
    not the caller (`g.name ≠ V.fn.name`), which is the frame `f` of the test. The mode's theorems
    use it at the kernel's frame, where `rest = []` (`Thread.start` gives each thread one frame,
-   Thread.lean:2036). The premise is stronger than the test, which only a `norecurse` callee
+   Thread.lean:2077). The premise is stronger than the test, which only a `norecurse` callee
    runs; the first version needs no more. The frozen prefix does not change this item: the test
    reads frames' functions, not the valuation. The callee's run (`SState.run_from`) needs no
    stack premise: its statements call no function with blocks, so no step of it reaches the
@@ -3846,7 +3828,7 @@ def GoodFrom (W : Valuation) (vs₀ vs : List (Except Fault Val)) (σ : SState) 
     ∃ ws, vs = valsFrom W vs₀ σ.nodes ++ ws
 
 /-- The function with blocks that statement `st` calls (`exec` gives `.call fn vs` for it,
-Thread.lean:1466), or `none`. -/
+Thread.lean:1507), or `none`. -/
 def Stmt.callee (P : Program) (st : Stmt) : Option Func :=
   match st.inst with
   | .call _ _ (.fn g) _ => (P.module.funcs.find? (·.name == g)).filter (!·.blocks.isEmpty)
@@ -3882,14 +3864,14 @@ Each premise and conclusion, against the code at this tree:
   the position `p0 + n` and the offset `n`). `W.k = V.k`, so the callee's statements, at offsets
   `n + 1` to `n + L`, count from the caller's start.
 - **Call-free** (`Stmt.callee … = none` for every statement): then each statement is one step,
-  `exec`'s `.next` (Thread.lean:1811), and the conclusion's count `kk + sts.length` holds.
+  `exec`'s `.next` (Thread.lean:1852), and the conclusion's count `kk + sts.length` holds.
   Without it the count is false: a one-statement suffix that calls a `ret void` helper takes 2 steps
-  (push, Thread.lean:1813-1824, and return, Thread.lean:1842-1848). The callee's body is call-free in
+  (push, Thread.lean:1854-1865, and return, Thread.lean:1883-1889). The callee's body is call-free in
   the first version (the checker case refuses a callee with a call of a function with blocks), and
   so is every summary the current checker makes (its call cases are of declarations,
   Checker.lean:486-556), so `SState.run_ptrs` is `SState.run_from` at `vs₀ = []`, `ρ = V.regs` and
   `π = V.prods`, the mode's premise by `⟨rfl, rfl⟩`. No stack premise: no step of a call-free run
-  reaches `step`'s `norecurse` test (Thread.lean:1816-1818, in the push's case only).
+  reaches `step`'s `norecurse` test (Thread.lean:1857-1859, in the push's case only).
 - `vs₀.length ≤ σ.nodes.length`: the frozen nodes are the start table's first ones (the
   caller's at the call, the arguments' fresh nodes among them), so every node the run appends
   is evaluated at `W`.
@@ -3897,7 +3879,7 @@ Each premise and conclusion, against the code at this tree:
   and operands `π` replace `V.regs` and `V.prods` in `Rel.regs` and `Rel.prods` (Rel.lean:105,
   :108; `regVal` and `regProdIn`, Checker.lean:111, :127); `fun _ => none` for the callee's
   frame, whose registers are the formals' only and whose operands are none
-  (Thread.lean:1819-1821). `Rel.vfn` (Rel.lean:96) holds as `W.fn = g = fi.fn`. `Rel.mem`
+  (Thread.lean:1860-1862). `Rel.vfn` (Rel.lean:96) holds as `W.fn = g = fi.fn`. `Rel.mem`
   (Rel.lean:117) holds of the callee's empty effects at `W`, since `SEff.run W vs [] = .ok W.mem`
   (MojoProof/Sym/Term.lean:399-400) and `W.mem = mi`.
 - **The entry registers by mode** (`σ.callee = false → ρ = W.regs ∧ π = W.prods`): without it
@@ -4631,10 +4613,8 @@ command decides the new Boolean and rewrites by the equation.
    42.0 GiB). The whole admission at 640 threads and at 1,024 (`launch2 4 1 256 1`) ran into the 48
    GiB cap (the probes, a split into four declarations among them, are in this file's history).
 
-The other way, a theorem for every launch of a family by the threads' footprints (thread `n`'s
-accesses as a function of `n`) and not by evaluation, is the universal theorem's plan (the address
-check's section, above); its race step needs those footprints disjoint for every two threads, which
-the checks above evaluate at one launch.
+The other way, a theorem for every launch of a family by the threads' footprints and not by
+evaluation, is `Kernel.safe_of_foot` (the launch family's section, above).
 
 ## Files
 

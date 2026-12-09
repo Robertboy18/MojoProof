@@ -43,6 +43,19 @@ def name (s : String) : String :=
     (bs.data.all Lexer.isDigit || (!Lexer.isDigit bs[0]! && bs.data.all Lexer.isNameChar))
   if ok then s else quote s
 
+/-- A metadata name after its `!` (a named metadata or an attachment kind), each byte that would
+not lex back as itself escaped as `\XX` (LLVM's `printMetadataIdentifier`): the first byte as is
+when it is a letter or one of `-$._`, every later byte as is when it is a name character
+`[-a-zA-Z$._0-9]`, every other byte (a leading digit, `\`, a space, ...) as `\XX`, which the
+lexer reads back to that byte (LangRef, "Named Metadata": "\"\xx\" type escapes are still
+valid"). -/
+def mdName (s : String) : String :=
+  let bs := s.toUTF8
+  (List.range bs.size).foldl (init := "") fun acc i =>
+    let b := bs[i]!
+    if Lexer.isNameChar b && (0 < i || !Lexer.isDigit b) then acc.push (Char.ofNat b.toNat)
+    else (acc.push '\\').push (hexDigit (b.toNat / 16)) |>.push (hexDigit (b.toNat % 16))
+
 /-- A block's label before its colon, unquoted exactly when it lexes back as that label: a
 nonempty run of name characters `[-a-zA-Z$._0-9]` (`LLLexer` reads such a run right before a
 colon as a label, so `-0:` and `1a:` are the blocks `%-0` and `%"1a"`), else quoted. -/
@@ -241,7 +254,7 @@ def inst (ns : Array String) : Inst → String
 /-- A statement: result, instruction, metadata attachments. -/
 def stmt (ns : Array String) (s : Stmt) : String :=
   (match s.res with | some r => s!"{lname ns r} = " | none => "") ++ inst ns s.inst ++
-    String.join (s.md.map fun (k, n) => s!", !{k} !{n}")
+    String.join (s.md.map fun (k, n) => s!", !{mdName k} !{n}")
 
 /-- Terminators. -/
 def term (ns : Array String) : Term → String
@@ -278,7 +291,8 @@ def global (g : Global) : String :=
   "@" ++ name g.name ++ " = " ++ String.join (g.linkage.map (· ++ " ")) ++
     (if g.addrSpace = 0 then "" else s!"addrspace({g.addrSpace}) ") ++
     (if g.isConst then "constant " else "global ") ++ ty g.ty ++
-    (match g.init with | some v => " " ++ value #[] v | none => "") ++ align g.align ++ "\n"
+    (match g.init with | some v => " " ++ valueAt #[] g.ty v | none => "") ++ align g.align ++
+    "\n"
 
 /-- Metadata operands. -/
 def md : MD → String
@@ -299,18 +313,21 @@ def print (m : Module) : String :=
   hdr ++ sec (m.globals.toList.map global) ++ sec (m.funcs.toList.map func) "\n" ++
     sec (m.attrGroups.toList.map fun (k, as) => s!"attributes #{k} = \{ {attrs as} }\n") ++
     sec (m.namedMD.toList.map fun (n, ids) =>
-      s!"!{n} = !\{" ++ ", ".intercalate (ids.map (s!"!{·}")) ++ "}\n") ++
+      s!"!{mdName n} = !\{" ++ ", ".intercalate (ids.map (s!"!{·}")) ++ "}\n") ++
     sec (m.mds.toList.map fun (k, d) => s!"!{k} = {md d}\n")
 
 /-- The line of `text` at which its tokens and those of `print m` first differ, if they do (line 0
 when either does not lex or `text` does not parse, or when `text` ends first). The tokens of
-`text` are its normalized ones (`parseTokens`): the names the parser gives to unnamed results,
-parameters and blocks, by LLVM's counter, put in as the printer writes them (`%n = `, `%n`, `n:`).
-That is the one normalization; on both sides a numbered name is the lexer's token, which keeps the
-decimal of the number (`Lexer.numName`: `%00`, `@00` and the label `01:` are `%0`, `@0` and
-`1:`), and a minus sign and digits after a sigil or before a label's colon (`%-0`, `%"-0"`,
-`-0:`) is the name of those characters, never the number of its digits. Every other token, a
-numbered name of another number included, must be the printed one. -/
+`text` are its normalized ones (`parseTokens`), at the positions the parser reports: each token
+the printer writes in another spelling replaced by the printer's token (`Parser.St.spell`: an
+`i1` operand `1` or `0` by `true` or `false`, a `switch` case `zeroinitializer` by `0`, or by
+`false` at `i1`), and the names the parser gives to unnamed results, parameters and blocks, by
+LLVM's counter, put in as the printer writes them (`%n = `, `%n`, `n:`). Those are the two
+normalizations, and the printed tokens are compared as they are: a numbered name is the lexer's
+token, which keeps the decimal of the number (`Lexer.numName`: `%00`, `@00` and the label `01:`
+are `%0`, `@0` and `1:`), and a minus sign and digits after a sigil or before a label's colon
+(`%-0`, `%"-0"`, `-0:`) is the name of those characters, never the number of its digits. Every
+other token, a numbered name of another number included, must be the printed one. -/
 def printDiff (text : ByteArray) (m : Module) : Option Nat :=
   match parseTokens text, lex (print m).toUTF8 with
   | .ok (_, a), .ok b =>

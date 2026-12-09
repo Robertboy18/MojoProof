@@ -471,6 +471,7 @@ MojoProof.LLVM.Ty.sameFieldsAs
 MojoProof.LLVM.Printer.labelName
 MojoProof.Sym.argsOnlyVal_trap
 MojoProof.LLVM.Intrinsic.candidates_imm
+MojoProof.LLVM.Module.check_lookup_lifetime
 # layout laws (MojoProof/Core/Layout/)
 MojoProof.Core.Layout.Lay.compose
 MojoProof.Core.Layout.Lay.call_add
@@ -699,7 +700,6 @@ MojoProof.Sym.Kernel.xorCnt_eval
 MojoProof.Sym.Kernel.xorIdx_ty
 MojoProof.Sym.Kernel.xorCnt_cell
 MojoProof.Sym.Kernel.footOf_xor_scalar
-MojoProof.Sym.Kernel.defd_eval_free
 MojoProof.Sym.Kernel.condAtom_eval_free
 MojoProof.Sym.Kernel.condDef_eval_free
 MojoProof.Sym.Kernel.wordW_eval_free
@@ -710,9 +710,16 @@ MojoProof.Sym.Kernel.Foot.bool_holds_free
 MojoProof.Sym.Kernel.Foot.ok_holds_free
 MojoProof.Kernels.setBuf_safe.sound_of
 MojoProof.Kernels.setBuf_safe.wit
+MojoProof.Sym.Kernel.idxNode_holds
+MojoProof.Sym.Kernel.idxStep_holds
+MojoProof.Sem.Kernel.mapsOk_nil
+MojoProof.Sym.Kernel.Foot.load_maps
+MojoProof.Sym.Kernel.footOf_nil
+MojoProof.Sym.Kernel.idxUb_holds
 # gpu-intro vector_addition safety (MojoProof/Kernels/VaddIntro)
 MojoProof.Kernels.vaddIntro_safe
 MojoProof.Kernels.vaddIntro.sound
+MojoProof.Kernels.vadd_safe_tree.wit
 # a guard's count that is a product of word parameters (MojoProof/Kernels/FootProd)
 MojoProof.Sym.Kernel.prodParams_val
 MojoProof.Sym.Kernel.guardProd_val_lt
@@ -722,3 +729,8 @@ MojoProof.Sym.Kernel.Foot.Pre.prod_regs
 MojoProof.Sym.Kernel.prodParams_ty
 MojoProof.Sem.Kernel.Foot.pre?_of_factors
 MojoProof.Sem.Kernel.intsOk_sound
+# the fcrs-to-krsc filter transpose's family at width 1, which no launch of its test reaches, so no
+# caller uses it (MojoProof/Kernels/FcrsFoot)
+MojoProof.Kernels.fcrs_safe
+MojoProof.Kernels.fcrs_safe.sound_of
+MojoProof.Kernels.fcrs_safe.wit

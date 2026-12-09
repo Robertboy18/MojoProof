@@ -60,12 +60,12 @@ equation and family are reused: `n.foot`, its equation and `n.fam` are then alia
   their theorems (`vaddCtxOk` at 4 blocks of one thread, a launch no other theorem here has).
 * `vaddD` and `vaddDW`: `vaddR`'s memory (`vaddD` at another launch of 1,024 threads,
   `launch2 8 1 128 1`, `vaddDW` at `vaddR`'s) by the caller's side's data route
-  (`Kernel.Foot.pre?_of_data`, which reads no byte of the memory): `vaddD` with `data hd`, `hd`
-  the memory's `Mem.DataBelow` by `Witness.mem_data` (`wmem` is a definition, so `vaddR`, without
-  `data`, takes the scan), `vaddDW` at the memory written as an application of `Witness.mem`,
-  whose `Mem.DataBelow` the command proves; their axioms pinned, and which route each
-  `n.safe_at` took read from its proof (`vaddR`, `vaddI32` and `vaddNamed` by the scan).
-  `vaddDG`: a constant `gapData` of `hd`'s type whose value is the placeholder (added and
+  (`Kernel.Foot.pre?_of_data`, which reads no byte of the memory but the maps' cells): `vaddD`
+  with `data hd`, `hd` the memory's `Mem.DataBelow` by `Witness.mem_data` (`wmem` is a
+  definition, so `vaddR`, without `data`, takes the scan), `vaddDW` at the memory written as an
+  application of `Witness.mem`, whose `Mem.DataBelow` the command proves; their axioms pinned, and
+  which route each `n.safe_at` took read from its proof (`vaddR`, `vaddI32` and `vaddNamed` by the
+  scan). `vaddDG`: a constant `gapData` of `hd`'s type whose value is the placeholder (added and
   removed as `gapBytes` is) after `data`: refused, naming `sorryAx`, nothing added. `vaddN0`:
   `data hd` at a memory whose `next` is 0, which the data route does not take (it asks `next`
   positive and no block 0): the scan refuses the memory, and the admission's start faults there

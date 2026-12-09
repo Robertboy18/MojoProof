@@ -293,12 +293,24 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_constBad (fn : Func) :
   simp only [Func.constBad, Func.contractOff, LLVM.Block.contractOff, List.toList_toArray,
     List.findSome?_map, Function.comp_def, Stmt.contractOff, Inst.contractOff_operands]
 
-/-- The flags removed keep a function's `!invariant.load` and `!noundef` nodes (`Func.loadMdBad`:
-its statements' attachments, its block labels, names and name are kept). -/
-theorem _root_.MojoProof.LLVM.Func.contractOff_loadMdBad (mds : Array (Nat × MD)) (fn : Func) :
-    fn.contractOff.loadMdBad mds = fn.loadMdBad mds := by
+/-- The flags removed keep where an instruction may carry `!invariant.load` and `!noundef`
+(`Inst.loadMdWhy`: a load stays a load, a call a call, a `phi` a `phi`). -/
+theorem _root_.MojoProof.LLVM.Inst.contractOff_loadMdWhy (k a : String) (i : Inst) :
+    i.contractOff.loadMdWhy k a = i.loadMdWhy k a := by
+  cases i <;> rfl
+
+/-- The flags removed keep a function's attachments (`Func.loadMdBad`: its statements'
+attachments and the kind of their instructions, its block labels, names and name are kept), for
+every map of metadata nodes `nodes`. -/
+theorem _root_.MojoProof.LLVM.Func.contractOff_loadMdBad (nodes : Std.TreeMap Nat MD)
+    (fn : Func) : fn.contractOff.loadMdBad nodes = fn.loadMdBad nodes := by
   simp only [Func.loadMdBad, Func.contractOff, LLVM.Block.contractOff, List.toList_toArray,
-    List.findSome?_map, Function.comp_def, Stmt.contractOff]
+    List.findSome?_map, Function.comp_def, Stmt.contractOff, Inst.contractOff_loadMdWhy]
+
+/-- The earlier statement, at the index of `mds` (`MD.index`). -/
+example (mds : Array (Nat × MD)) (fn : Func) :
+    fn.contractOff.loadMdBad (MD.index mds.toList).1 = fn.loadMdBad (MD.index mds.toList).1 :=
+  Func.contractOff_loadMdBad _ fn
 
 /-- The flags removed keep a function's parameter reads (`Func.paramUseBad`: its operands and
 parameters are kept). -/
@@ -353,11 +365,26 @@ theorem _root_.MojoProof.LLVM.Module.contractOff_declLinkBad (md : LLVM.Module) 
 theorem _root_.MojoProof.LLVM.Module.contractOff_tyBad (md : LLVM.Module) :
     md.contractOff.tyBad = md.tyBad := rfl
 
-/-- The flags removed keep whether a module's metadata holds a typed value that is no constant of
-its type (`Module.mdBad`: its metadata nodes and the address spaces of its names are kept). -/
-theorem _root_.MojoProof.LLVM.Module.contractOff_mdBad (md : LLVM.Module) :
-    md.contractOff.mdBad = md.mdBad := by
+/-- The flags removed keep whether a module's metadata, or an attachment of a function of `fs`,
+is refused (`Module.mdBad`: its metadata nodes, its named metadata, the address spaces of its
+names, its functions' names, calling conventions and emptiness, and the functions' attachments
+are kept, `Func.contractOff_loadMdBad`), for every list of functions `fs`. -/
+theorem _root_.MojoProof.LLVM.Module.contractOff_mdBad (md : LLVM.Module) (fs : List Func) :
+    md.contractOff.mdBad (fs.map Func.contractOff) = md.mdBad fs := by
   unfold LLVM.Module.mdBad
+  rw [LLVM.Module.contractOff_spaces, LLVM.Module.contractOff_funcs, Array.toList_map]
+  simp only [List.findSome?_map, List.find?_map, Function.comp_def, Func.contractOff_loadMdBad,
+    Option.any_map, Func.contractOff_isEmpty]; rfl
+
+/-- The earlier statement, at no function. -/
+example (md : LLVM.Module) : md.contractOff.mdBad [] = md.mdBad [] :=
+  LLVM.Module.contractOff_mdBad md []
+
+/-- The flags removed keep whether a module's global initializers are refused (`Module.initBad`:
+its globals and the address spaces of its names are kept). -/
+theorem _root_.MojoProof.LLVM.Module.contractOff_initBad (md : LLVM.Module) :
+    md.contractOff.initBad = md.initBad := by
+  unfold LLVM.Module.initBad
   rw [LLVM.Module.contractOff_spaces]
   rfl
 
@@ -406,6 +433,8 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_check (md : LLVM.Module) (fn : Fu
     simp only [LLVM.Module.defines, LLVM.Module.contractOff, List.toList_toArray, List.any_map,
       Function.comp_def, Func.contractOff_isEmpty]
     rfl
+  have hm := LLVM.Module.contractOff_mdBad md [fn]
+  simp only [List.map_cons, List.map_nil] at hm
   unfold Func.check
   rw [Func.contractOff_isEmpty, LLVM.Module.contractOff_reservedBad, Func.contractOff_lifetimeOk,
     Func.contractOff_gepsOk,
@@ -413,7 +442,7 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_check (md : LLVM.Module) (fn : Fu
     LLVM.Module.contractOff_spaces, Func.contractOff_constTypeBad,
     Func.contractOff_rmwBad, Func.contractOff_paramUseBad,
     LLVM.Module.contractOff_declLinkBad, LLVM.Module.contractOff_tyBad,
-    LLVM.Module.contractOff_mdBad, Func.contractOff_loadMdBad, LLVM.Module.contractOff_declBad,
+    hm, LLVM.Module.contractOff_initBad, LLVM.Module.contractOff_declBad,
     LLVM.Module.contractOff_cpuMixed,
     Func.contractOff_targetBad, hd, Func.contractOff_entryBlockBad, Func.contractOff_callsBad]
   rfl

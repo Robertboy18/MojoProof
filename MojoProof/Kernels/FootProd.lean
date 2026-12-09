@@ -8,7 +8,7 @@ A kernel over a tensor of `outer * axis * inner` cells guards its global index `
 `icmp sge t, mul (mul %a %b) %c` taken as false: the count is a product of word parameters, in
 the comparison's width, which may wrap. The footprint reads such a count
 (`Sym.Kernel.prodParams`, `Sym.Kernel.guardProd` and `Sym.Kernel.prodExt` in
-MojoProof/Kernels/Foot.lean, read by `Sym.Kernel.guardCnt` when no guard's word or literal count
+MojoProof/Kernels/FootRead.lean, read by `Sym.Kernel.guardCnt` when no guard's word or literal count
 does and the index has no truncation); this module proves the bound it gives, for every kernel
 and path:
 

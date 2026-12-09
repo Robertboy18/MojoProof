@@ -1061,7 +1061,7 @@ make these linear. Neither is done.
 The script's docstring describes each case. "Kernel ms" is the time of `addDecl` on the theorem
 with the proof `decide +kernel` builds (`of_decide_eq_true (Eq.refl true)`): the kernel's
 evaluation alone, with `Elab.async` off. The numbers are from one run on 8 cores of a machine
-whose other cores ran other builds, with a peak RSS of 4.46 GB (3.14 GB after the imports); the
+whose other cores ran other builds, with a peak RSS of 4.25 GiB (3.00 GiB after the imports); the
 timed commands take 44 s in all. Times vary by up to about 2x with the machine's load, so compare
 cases measured one after the other, and ratios rather than single times.
 

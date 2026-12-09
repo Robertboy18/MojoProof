@@ -51,7 +51,7 @@ mojo_kernel vaddIntro := Kernels.vaddIntro.prog Kernels.vaddIntro.fn_0
 `Kernels.vaddIntro.paths` (`vaddIntroF_of`; the empty footprint if it gave none). -/
 def vaddIntroF : Kernel.Foot :=
   (Kernel.footOf Kernels.vaddIntro.prog Kernels.vaddIntro.fn_0 Kernels.vaddIntro.paths).getD
-    ⟨[], [], fun _ => false⟩
+    { bufs := [], scalars := [], launch := fun _ => false, maps := [] }
 
 /-- **`Kernel.footOf` accepts gpu-intro's vector_addition's paths**, and `vaddIntroF` is what it
 gives. -/

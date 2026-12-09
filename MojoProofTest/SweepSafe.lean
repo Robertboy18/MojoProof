@@ -124,21 +124,36 @@ set_option mojo_kernel.share true in
 mojo_safe bitonicZero := bt.prog bt.fn_0
   at (launch2 2 1 4 1) (argsB 8 8 1 2) memB ch₀ ω₀ (memRW_bytesIn _ _ _ _) (memRW_free _ _ _ _)
 
+/-- **`bitonic_global_step` (`True`) is safe at the constant choice 0**, by the family
+`Kernels.bitonicT_safe` (every admission) at this launch, arguments and memory, its caller's side
+by `Kernel.Foot.pre?_sound`: the statement of `bitonicZero.safe_at`. -/
+example : Kernel.Safe bt.prog bt.fn_0 (launch2 2 1 4 1) (argsB 8 8 1 2) memB
+    (fun ch' ω' => ch' = ch₀ ∧ ω' = ω₀) (fun m => some m.blocks) :=
+  Kernels.bitonicT_safe (by decide +kernel)
+    (Kernel.Foot.pre?_sound (memRW_free _ _ _ _) (by decide +kernel))
+
 unseal Array.anyM.loop in
-/-- **`bitonic_global_step` (`True`) is safe at the constant choice 0** (`bitonicT.safe` at
-`bitonicT.safe_at`'s launch, arguments and memory, the admission at `ch₀` and `ω₀` by
-`decide +kernel`): a test of one launch at a choice whose addresses fail the address check; the
-statement of `bitonicZero.safe_at`, here by the admission. -/
+/-- The same statement by the admission route (`bitonicT.safe` at `bitonicT.safe_at`'s launch,
+arguments and memory, the admission at `ch₀` and `ω₀` by `decide +kernel`): a test of the admission
+at one launch at a choice whose addresses fail the address check. -/
 example : Kernel.Safe bt.prog bt.fn_0 (launch2 2 1 4 1) (argsB 8 8 1 2) memB
     (fun ch' ω' => ch' = ch₀ ∧ ω' = ω₀) (fun m => some m.blocks) :=
   Kernel.Safe.narrow (bitonicT.safe _ _ _ (memRW_bytesIn _ _ _ _))
     (fun _ _ ⟨h1, h2⟩ => by subst h1 h2; decide +kernel)
 
-unseal Array.anyM.loop in
-/-- **`bitonic_global_step` (`False`) is safe at the constant choice 0** (`bitonicF.safe` at
-`bitonicF.safe_at`'s launch, arguments and memory, the admission at `ch₀` and `ω₀` by
-`decide +kernel`): a test of one launch at a choice whose addresses fail the address check. -/
+/-- **`bitonic_global_step` (`False`) is safe at the constant choice 0**, by the family
+`Kernels.bitonicF_safe` (every admission) at `bitonicF.safe_at`'s launch, arguments and memory,
+its caller's side by `Kernel.Foot.pre?_sound`: one launch at a choice whose addresses fail the
+address check. -/
 theorem bitonicF_safe_zero : Kernel.Safe bf.prog bf.fn_0 (launch2 2 1 4 1) (argsB 8 8 1 2) memB
+    (fun ch' ω' => ch' = ch₀ ∧ ω' = ω₀) (fun m => some m.blocks) :=
+  Kernels.bitonicF_safe (by decide +kernel)
+    (Kernel.Foot.pre?_sound (memRW_free _ _ _ _) (by decide +kernel))
+
+unseal Array.anyM.loop in
+/-- `bitonicF_safe_zero`'s statement by the admission route (`bitonicF.safe`, the admission at
+`ch₀` and `ω₀` by `decide +kernel`): a test of the admission at this launch. -/
+example : Kernel.Safe bf.prog bf.fn_0 (launch2 2 1 4 1) (argsB 8 8 1 2) memB
     (fun ch' ω' => ch' = ch₀ ∧ ω' = ω₀) (fun m => some m.blocks) :=
   Kernel.Safe.narrow (bitonicF.safe _ _ _ (memRW_bytesIn _ _ _ _))
     (fun _ _ ⟨h1, h2⟩ => by subst h1 h2; decide +kernel)

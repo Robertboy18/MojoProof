@@ -2,6 +2,7 @@ import MojoProofTest.SymGemvTail
 import MojoProof.Sym.Slot
 import MojoProof.Sym.WaitVia
 import MojoProof.Sym.SigKernel
+import MojoProofTest.LifetimeCtx
 
 /-!
 # gemv_kernel's entry block `%6` at a free thread
@@ -228,6 +229,27 @@ theorem SEff.apply_alloca_at {V : Valuation} {vs : List (Except Fault Val)} {M :
   subst hl hz ha hlv hb
   simp only [SEff.apply, Valuation.stmt_of_fn hF hs, hc, hM, hp, Option.isSome_none,
     Bool.false_eq_true, Bool.not_true, ↓reduceIte, bind, Except.bind, pure, Except.pure]
+
+/-- `SEff.apply_alloca_at` with the liveness read by the program's registry
+(`lifetimeStartedCtx`, the reading before `lifetimeStarted` read the callee by its name), on a
+program imported from `m` and a function whose calls `Func.callsBad` passes in `m`
+(`lifetimeStartedCtx_eq`). -/
+theorem SEff.apply_alloca_at_ctx {m : Module} {sha : String} {V : Valuation}
+    {vs : List (Except Fault Val)} {M : Mem}
+    {F : Func} {lbl pc n : Nat} {cnt : Option SVal} {res : Option Nat} {t : Ty}
+    {x : Option TValue} {al : Option Nat} {md : List (String × Nat)} {k : Nat} {l : Layout}
+    {z a b : Nat} {lv : Bool} (h : m.check sha = .ok V.ctx.prog) (hcb : V.fn.callsBad m = none)
+    (hF : V.fn = F)
+    (hs : (F.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) = some ⟨res, .alloca t x al, md⟩)
+    (hc : SEff.count V vs cnt = .ok k) (hl : V.ctx.prog.layout = l) (hz : k * l.size t = z)
+    (ha : l.alignOf al t = a) (hlv : (!(res.any (lifetimeStartedCtx V.ctx V.fn))) = lv)
+    (hb : V.mem.fresh V.ctx.who.thread (V.k + n) = b) (hM : M.blocks b = none)
+    (hp : l.allocaFits t al k = true) :
+    (SEff.alloca lbl pc n cnt).apply V vs M = .ok (M.alloc l l.allocaSpace z a lv false
+      (.thread V.ctx.who.thread)
+      (place (l.ptr l.allocaSpace).1 a z (l.allocaSpace == 0) (V.ctx.addr (Nat.pair (V.k + n) 0)))
+      (place (l.ptr 0).1 a z true (V.ctx.addr (Nat.pair (V.k + n) 1))) (num := some b)).1 :=
+  SEff.apply_alloca_at hF hs hc hl hz ha (lifetimeStartedCtx_eq h hcb ▸ hlv) hb hM hp
 
 /-- For every function, valuation and node list: the node of an `extractelement` statement
 evaluates from its two operands' values. -/
