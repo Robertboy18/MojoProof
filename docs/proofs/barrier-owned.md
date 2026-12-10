@@ -100,8 +100,8 @@ Whole-run form: `racy_eq_false_of_owned` becomes `racy_eq_false_of_phased` with 
   some (own a.thread) ∨ (a.write = false ∧ (T a.block).bind (·.at i) = none)`, by the two fields
   and `Tiling.at_eq` (Trace.lean).
 - `Owned.congr : T a.ptr.block = T' a.ptr.block → own a.who.thread = own' a.who.thread →
-  Owned T own a → Owned T' own' a`, by the two fields (Trace.lean). The phased form no longer uses
-  it; `racy_tpose` does.
+  Owned T own a → Owned T' own' a`, by the two fields (Trace.lean), used by
+  `racy_tpose`.
 
 ## Dependencies
 

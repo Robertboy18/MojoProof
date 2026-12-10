@@ -3,7 +3,7 @@ import MojoProof.Kernels.FootGuard
 /-!
 # The caller's side of a footprint, decided
 
-`Kernel.Foot.Pre` (MojoProof/Kernels/FootPre.lean, thirteen fields) as a test,
+`Kernel.Foot.Pre` (MojoProof/Kernels/FootPre.lean, fourteen fields) as a test,
 `Kernel.Foot.pre?`, and its soundness for every footprint, kernel, layout, arguments and memory
 with no block from its `next` on (`Kernel.Foot.pre?_sound`): `pre?` passing gives `Pre`. Each
 field is one test with a lemma of its own:
@@ -37,6 +37,8 @@ field is one test with a lemma of its own:
 * `maps`: each map's parameter names a block each of whose `i32` cells that holds a word holds
   one below the map's extent (`Kernel.mapOk`, `Block.cellsBelow`), every cell read; at no map it
   passes (`Kernel.mapsOk_nil`).
+* `words`: each word's argument (`Kernel.Foot.words`) a word of its width (`Kernel.wordsAt`); at
+  no word it passes (`Kernel.wordsAt_nil`).
 
 The other tests of `Kernel.safe_of_foot_ro`: the kernel's check (`MojoProof.Sym.isOk_unit`), the
 module's globals (`Kernel.globalsOk`), and with the paths' tests one
@@ -398,8 +400,9 @@ theorem Block.cellsBelow_sound {l : Layout} {b : Block} {n : Nat} (h : b.cellsBe
   exact h1
 
 /-- **A map as a test**, for every layout `l`, kernel `fn`, arguments, memory `m`, parameter `q`
-and extent `T`: argument `q` names a block of `m` (`Kernel.argBlock`) whose `i32` cells are below
-`T`'s value at the arguments (`Block.cellsBelow`). -/
+and extent `T`: argument `q` names a block of `m` (`Kernel.argBlock`) each of whose `i32` cells
+(four bytes from a multiple of 4 within the block's size) that decodes to a word holds one below
+`T`'s value at the arguments (`Block.cellsBelow`); a cell that decodes to no word passes. -/
 def Kernel.mapOk (l : Layout) (fn : Func) (args : List Val) (m : Mem) (q : Nat)
     (T : Kernel.Extent) : Bool :=
   match Kernel.argBlock fn args q with
@@ -431,10 +434,36 @@ theorem Kernel.mapsOk_sound {l : Layout} {fn : Func} {args : List Val} {m : Mem}
       exact ⟨c, b, hc, hb, Block.cellsBelow_sound h1⟩
   · cases h1
 
-/-- **`Kernel.mapsOk` at no map passes**, for every layout, kernel, arguments and memory: at a
-footprint with no map (`Kernel.Foot.maps`) `Kernel.Foot.pre?`'s last conjunct is `true`. -/
+/-- **`Kernel.mapsOk` at no map passes**, for every layout, kernel, arguments and memory:
+`Kernel.mapsOk l fn args m [] = true`, so at a footprint with no map (`Kernel.Foot.maps`)
+`Kernel.Foot.pre?`'s maps conjunct, the next to last, is `true`. -/
 theorem Kernel.mapsOk_nil (l : Layout) (fn : Func) (args : List Val) (m : Mem) :
     Kernel.mapsOk l fn args m [] = true := rfl
+
+/-- `Kernel.Foot.Pre`'s field `words` as a test, for every arguments and words (a parameter and a
+width each): each word's argument is a word of its width. -/
+def Kernel.wordsAt (args : List Val) (ws : List (Nat × Nat)) : Bool :=
+  ws.all fun qw => match args[qw.1]? with
+    | some (.bits w _) => w == qw.2
+    | _ => false
+
+/-- **`Kernel.wordsAt` gives the field `words` at its words**, for every arguments and words. -/
+theorem Kernel.wordsAt_sound {args : List Val} {ws : List (Nat × Nat)}
+    (h : Kernel.wordsAt args ws = true) :
+    ∀ q w, (q, w) ∈ ws → ∃ v : BitVec w, args[q]? = some (.bits w v) := by
+  intro q w hq
+  have h1 := List.all_eq_true.1 h _ hq
+  dsimp only at h1
+  split at h1
+  · rename_i w' v hv
+    simp only [beq_iff_eq] at h1
+    subst h1
+    exact ⟨v, hv⟩
+  · cases h1
+
+/-- **`Kernel.wordsAt` at no word passes**, for every arguments: at a footprint with no word
+(`Kernel.Foot.words`) `Kernel.Foot.pre?`'s last conjunct is `true`. -/
+theorem Kernel.wordsAt_nil (args : List Val) : Kernel.wordsAt args [] = true := rfl
 
 /-- **`Kernel.Foot.Pre` as a test**, for every footprint `F`, kernel `fn`, layout `l`, arguments
 and memory `m`: the start's check of `m` (`Mem.checkClosed`), as many arguments as parameters,
@@ -442,8 +471,9 @@ the start's argument check (`Func.checkArgs`, the one definition the start runs:
 value of its parameter's type, or of `T` for `byval(T)`, naming no block of another address
 space at that type), `Kernel.byvalOk`, `Kernel.attrsOk`, `Func.byvalPlaced`, each buffer's
 `Kernel.FootBuf.ok?`, the buffers' blocks distinct, each scalar's `Kernel.FootScalar.ok?`,
-`Kernel.intsAt` at the product factors (`Kernel.Foot.factors`), and `Kernel.mapsOk` at the maps
-(`Kernel.Foot.maps`). Sound (`Kernel.Foot.pre?_sound`); not complete (`Kernel.attrsOk`). -/
+`Kernel.intsAt` at the product factors (`Kernel.Foot.factors`), `Kernel.mapsOk` at the maps
+(`Kernel.Foot.maps`), and `Kernel.wordsAt` at the words (`Kernel.Foot.words`). Sound
+(`Kernel.Foot.pre?_sound`); not complete (`Kernel.attrsOk`). -/
 def Kernel.Foot.pre? (F : Kernel.Foot) (fn : Func) (l : Layout) (args : List Val) (m : Mem) :
     Bool :=
   (m.checkClosed args).toBool && args.length == fn.params.length &&
@@ -452,12 +482,13 @@ def Kernel.Foot.pre? (F : Kernel.Foot) (fn : Func) (l : Layout) (args : List Val
     F.bufs.all (·.ok? fn l args m) &&
     decide (F.bufs.map fun e => Kernel.argBlock fn args e.param).Nodup &&
     F.scalars.all (·.ok? args) && Kernel.intsAt fn args F.factors &&
-    Kernel.mapsOk l fn args m F.maps
+    Kernel.mapsOk l fn args m F.maps && Kernel.wordsAt args F.words
 
 /-- **At a footprint with no product factor the test asks no more than before the field
 `ints`**, for every footprint `F` with no product factor (`Kernel.Foot.factors`), kernel, layout,
 arguments and memory: `Kernel.Foot.pre?` is its conjunction without the conjunct `Kernel.intsAt`
-(`Kernel.intsAt_nil`), the test at d72bd62a with the maps' test (`Kernel.mapsOk`) after it. -/
+(`Kernel.intsAt_nil`), the test at d72bd62a with the maps' test (`Kernel.mapsOk`) and the words'
+test (`Kernel.wordsAt`) after it. -/
 theorem Kernel.Foot.pre?_of_factors {F : Kernel.Foot} (h : F.factors = []) (fn : Func)
     (l : Layout) (args : List Val) (m : Mem) :
     F.pre? fn l args m =
@@ -466,13 +497,28 @@ theorem Kernel.Foot.pre?_of_factors {F : Kernel.Foot} (h : F.factors = []) (fn :
         Kernel.byvalOk l fn args && Kernel.attrsOk l fn args m && fn.byvalPlaced l args &&
         F.bufs.all (·.ok? fn l args m) &&
         decide (F.bufs.map fun e => Kernel.argBlock fn args e.param).Nodup &&
-        F.scalars.all (·.ok? args) && Kernel.mapsOk l fn args m F.maps) := by
+        F.scalars.all (·.ok? args) && Kernel.mapsOk l fn args m F.maps &&
+        Kernel.wordsAt args F.words) := by
   rw [Kernel.Foot.pre?, h, Kernel.intsAt_nil, Bool.and_true]
 
+-- `Kernel.Foot.pre?_of_factors` at 86946cd7 (its right side without the words' test): it holds at
+-- a footprint with no word (`Kernel.wordsAt_nil`), and not at one whose word's argument is not a
+-- word of its width.
+example {F : Kernel.Foot} (h : F.factors = []) (hw : F.words = []) (fn : Func)
+    (l : Layout) (args : List Val) (m : Mem) :
+    F.pre? fn l args m =
+      ((m.checkClosed args).toBool && args.length == fn.params.length &&
+        (fn.checkArgs l m args).toBool &&
+        Kernel.byvalOk l fn args && Kernel.attrsOk l fn args m && fn.byvalPlaced l args &&
+        F.bufs.all (·.ok? fn l args m) &&
+        decide (F.bufs.map fun e => Kernel.argBlock fn args e.param).Nodup &&
+        F.scalars.all (·.ok? args) && Kernel.mapsOk l fn args m F.maps) := by
+  rw [Kernel.Foot.pre?_of_factors h, hw, Kernel.wordsAt_nil, Bool.and_true]
+
 -- `Kernel.Foot.pre?_of_factors` at a3d5abb3 (its right side without the maps' test): it holds at
--- a footprint with no map (`Kernel.mapsOk_nil`), and not at one whose map's block has a cell at
--- or above the map's extent.
-example {F : Kernel.Foot} (h : F.factors = []) (hm : F.maps = []) (fn : Func)
+-- a footprint with no map (`Kernel.mapsOk_nil`) and no word (`Kernel.wordsAt_nil`), and not at one
+-- whose map's block has a cell at or above the map's extent.
+example {F : Kernel.Foot} (h : F.factors = []) (hm : F.maps = []) (hw : F.words = []) (fn : Func)
     (l : Layout) (args : List Val) (m : Mem) :
     F.pre? fn l args m =
       ((m.checkClosed args).toBool && args.length == fn.params.length &&
@@ -481,19 +527,21 @@ example {F : Kernel.Foot} (h : F.factors = []) (hm : F.maps = []) (fn : Func)
         F.bufs.all (·.ok? fn l args m) &&
         decide (F.bufs.map fun e => Kernel.argBlock fn args e.param).Nodup &&
         F.scalars.all (·.ok? args)) := by
-  rw [Kernel.Foot.pre?_of_factors h, hm, Kernel.mapsOk_nil, Bool.and_true]
+  rw [Kernel.Foot.pre?_of_factors h, hm, hw, Kernel.mapsOk_nil, Kernel.wordsAt_nil, Bool.and_true,
+    Bool.and_true]
 
 /-- **The test of the caller's side is sound**: for every footprint `F`, kernel `fn`, layout `l`,
 arguments and memory `m` with no block from its `next` on (`hf`, `Mem.FreeAbove`, which no test
 can check), if `F.pre? fn l args m` passes, then `F.Pre fn l args m`, each field by its test's
 lemma (`Mem.closed_of_check`, `Kernel.byvalOk_sound`, `Kernel.attrsOk_sound`,
 `Kernel.FootBuf.ok?_sound`, `Kernel.FootScalar.ok?_sound`, `Kernel.intsAt_sound`,
-`Kernel.mapsOk_sound`; the argument check's conjunct gives the field `typed`). -/
+`Kernel.mapsOk_sound`, `Kernel.wordsAt_sound`; the argument check's conjunct gives the field
+`typed`). -/
 theorem Kernel.Foot.pre?_sound {F : Kernel.Foot} {fn : Func} {l : Layout} {args : List Val}
     {m : Mem} (hf : m.FreeAbove) (h : F.pre? fn l args m = true) : F.Pre fn l args m := by
   simp only [Kernel.Foot.pre?, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq,
     List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, ha⟩, hy⟩, hb⟩, ht⟩, hp⟩, hB⟩, hn⟩, hs⟩, hi⟩, hm⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, ha⟩, hy⟩, hb⟩, ht⟩, hp⟩, hB⟩, hn⟩, hs⟩, hi⟩, hm⟩, hw⟩ := h
   exact
     { closed := Mem.closed_of_check hf (MojoProof.Sym.isOk_unit hc)
       arity := ha
@@ -513,7 +561,8 @@ theorem Kernel.Foot.pre?_sound {F : Kernel.Foot} {fn : Func} {l : Layout} {args 
         exact ⟨c, h1, h5, h6⟩
       typed := MojoProof.Sym.isOk_unit hy
       ints := Kernel.intsAt_sound hi
-      maps := Kernel.mapsOk_sound hm }
+      maps := Kernel.mapsOk_sound hm
+      words := Kernel.wordsAt_sound hw }
 
 -- `Kernel.typesOk` at 5cc0d05c, the conjunct of `pre?` the start's argument check replaced (every
 -- parameter paired with an argument has a `byval` attribute or its argument encodes at its type):

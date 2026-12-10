@@ -53,7 +53,7 @@ def blkU : MojoProof.Sem.Block :=
     bytes := fun _ => .undef, addr := 0, gaddr := 0 }
 
 /-- The zero tensor of shape `[4]`. -/
-def z : Tensor (Model FloatTy.float.fmt) [4] := Tensor.Rep.ofFn fun _ => f32 0
+def z : Tensor (Model FloatTy.float.fmt) [4] := Tensor.ofCoordFn fun _ => f32 0
 
 /-- The block holding `z`: its 4 tiles written from `undef` bytes. -/
 def blk0 : MojoProof.Sem.Block :=
@@ -87,14 +87,14 @@ def ws (i : Shape.Coord [4]) : Model FloatTy.float.fmt :=
 /-- **Instance of `Mem.tensor_vec`**: after one store per cell below 2, in the order 1, 0, the
 observation is `ws` at cells 0 and 1 and `z` at the others. -/
 theorem vec_inst : (mem [cell 1, cell 0] ws).tensor l 1 (.fp .float) (Val.ofFloat .float) off =
-    some (Tensor.Rep.ofFn fun i : Shape.Coord [4] => if i.1.val < 2 then ws i else z i) :=
+    some (Tensor.ofCoordFn fun i : Shape.Coord [4] => if i.1.val < 2 then ws i else z i) :=
   Mem.tensor_vec blk0_holds (fun _ => enc32_spec _) (by decide) (mem_block _ _)
 
 /-- The tensor 1.0 in every cell. -/
-def a : Tensor (Model FloatTy.float.fmt) [4] := Tensor.Rep.ofFn fun _ => f32 0x3f800000
+def a : Tensor (Model FloatTy.float.fmt) [4] := Tensor.ofCoordFn fun _ => f32 0x3f800000
 
 /-- The tensor 2.0 in every cell. -/
-def c : Tensor (Model FloatTy.float.fmt) [4] := Tensor.Rep.ofFn fun _ => f32 0x40000000
+def c : Tensor (Model FloatTy.float.fmt) [4] := Tensor.ofCoordFn fun _ => f32 0x40000000
 
 /-- What `fadd` with no flags gives on two binary32 words for oracle number `3 k`: the word
 `deliver (x + y) k`, with TorchLean's scalar `+` (FloatLib's `Model.add`), by
@@ -111,7 +111,7 @@ def order : List (Shape.Coord [4]) := [cell 3, cell 1, cell 0, cell 2]
 
 /-- No cell of `a + c` is a NaN. -/
 theorem sum_not_nan : ∀ i : Shape.Coord [4], (a i + c i).isNaN = false := by
-  simp only [a, c, Tensor.Rep.get_ofFn]
+  simp only [a, c, Tensor.get_ofCoordFn]
   intro _
   decide +kernel
 
@@ -125,7 +125,7 @@ theorem add_inst :
 /-- `a + c` is 3.0 in every cell. -/
 theorem sum_three (i : Shape.Coord [4]) : (a + c) i = f32 0x40400000 := by
   rw [Tensor.add_apply]
-  simp only [a, c, Tensor.Rep.get_ofFn]
+  simp only [a, c, Tensor.get_ofCoordFn]
   decide +kernel
 
 /-- **Twin of the coverage premise**: with only cells 0 and 1 stored with the sums, the
@@ -136,15 +136,15 @@ theorem add_twin_partial :
   rw [Mem.tensor_vec (n := 2) blk0_holds (fun _ => enc32_spec _) (by decide) (mem_block _ _)]
   intro h
   have := congrArg (· (cell 3)) (Option.some.inj h)
-  simp only [Tensor.Rep.get_ofFn, sum_three] at this
+  simp only [Tensor.get_ofCoordFn, sum_three] at this
   revert this
   decide
 
 /-- `+∞` in every cell. -/
-def pinf : Tensor (Model FloatTy.float.fmt) [4] := Tensor.Rep.ofFn fun _ => f32 0x7f800000
+def pinf : Tensor (Model FloatTy.float.fmt) [4] := Tensor.ofCoordFn fun _ => f32 0x7f800000
 
 /-- `-∞` in every cell. -/
-def ninf : Tensor (Model FloatTy.float.fmt) [4] := Tensor.Rep.ofFn fun _ => f32 0xff800000
+def ninf : Tensor (Model FloatTy.float.fmt) [4] := Tensor.ofCoordFn fun _ => f32 0xff800000
 
 /-- **Twin of the NaN premise**: `+∞ + -∞` is a NaN in every cell; stored through the oracle
 number that names the NaN `0x7fc00001` at every cell, the observation is not `pinf + ninf`,
@@ -157,11 +157,11 @@ theorem add_twin_nan :
         deliver (f32 0x7f800000 + f32 0xff800000) 0x7fc00001 ∧
       (f32 0x7f800000 + f32 0xff800000).isNaN = true := by
     decide +kernel
-  refine ⟨fun i => by simpa only [pinf, ninf, Tensor.Rep.get_ofFn] using hn.2, ?_⟩
+  refine ⟨fun i => by simpa only [pinf, ninf, Tensor.get_ofCoordFn] using hn.2, ?_⟩
   rw [Mem.tensor_vec (n := 4) blk0_holds (fun _ => enc32_spec _) (by decide) (mem_block _ _)]
   intro h
   have := congrArg (· (cell 0)) (Option.some.inj h)
-  simp only [Tensor.Rep.get_ofFn, Tensor.add_apply, pinf, ninf, cell] at this
+  simp only [Tensor.get_ofCoordFn, Tensor.add_apply, pinf, ninf, cell] at this
   exact hn.1 (by simpa using this.symm)
 
 end MojoProofTest.Elementwise

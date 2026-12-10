@@ -16,7 +16,7 @@ operation, graded spec, size and words. `MojoProof.Import.matVec_eq` and
 `MojoProof.Import.vecMat_eq` hold for every shape `m`, `n`, real matrix, real vector and output
 index. `MojoProof.Import.torchLean` is one importer, for every
 grade of `MojoProof.Core.Spec.matVec` and every grade of `MojoProof.Core.Spec.vecMat`, at two operations
-(TorchLean's `.matVec` and `.vecMat` contractions) and every size; it proposes a spec for both,
+(TorchLean's `.matvec` and `.vecmat` contractions) and every size; it proposes a spec for both,
 and its `eq` holds at both and every size. The agreement lemmas (`readIn_map`, `readOut_map`)
 hold in every format and at every size. The tests evaluate both sides of `eq` at 2 × 3 and
 3 × 5 for each operation, and at 2 × 2 for `.vecMat` and the mutants. `import_spec` is a
@@ -52,8 +52,8 @@ another module and a refused one.
   * `MojoProof.Import.TorchOp`: `matVec` and `vecMat`, at sizes `(m, n) : ℕ × ℕ`.
     `TorchOp.SIn` is a real `m × n` tensor and a real vector of length `n` (`.matVec`) or of
     length `m` and the matrix (`.vecMat`); `TorchOp.SOut` the result.
-  * `TorchOp.denote`: `TorchLean.Tensor.contract A x _ _ [m] .matVec` and
-    `Tensor.contract x A _ _ [n] .vecMat`, TorchLean's definitions at `α := ℝ`.
+  * `TorchOp.denote`: `TorchLean.Tensor.contract A x _ _ [m] .matvec` and
+    `Tensor.contract x A _ _ [n] .vecmat`, TorchLean's definitions at `α := ℝ`.
   * `TorchOp.translate g mono gv monov`: `some (MojoProof.Core.Spec.matVec g mono)` at `.matVec`,
     `some (MojoProof.Core.Spec.vecMat gv monov)` at `.vecMat`.
   * `readIn`: at `.matVec`, input `inl (i, k)` is `entry A (i, k, ())` and input `inr k` is
@@ -65,7 +65,7 @@ another module and a refused one.
 ## Statements
 
 * `MojoProof.Import.entry_eq` (:64), for every shape, real tensor and coordinate:
-  `entry t c = t c`. By TorchLean's `toVec_apply`.
+  `entry t c = t c`. By TorchLean's `Tensor.toVec_apply`.
 * `MojoProof.Import.entry_get2` (:70) and `entry_getScalar` (:77), for every shape, real matrix
   `A`, real vector `x` and indices: `entry A (i, k, ()) = Tensor.get2 A i k` and
   `entry x (k, ()) = x.getScalar k`. By `entry_eq` and TorchLean's `Tensor.get2_eq_apply`,
@@ -78,7 +78,7 @@ another module and a refused one.
   `x : Tensor ℝ [n]` and `i : Fin m`:
 
   ```lean
-  entry (Tensor.contract A x _ _ [m] .matVec) (i, ()) =
+  entry (Tensor.contract A x _ _ [m] .matvec) (i, ()) =
     Matrix.mulVec (Matrix.of fun i k => entry A (i, k, ())) (fun k => entry x (k, ())) i
   ```
 
@@ -86,7 +86,7 @@ another module and a refused one.
   `A : Tensor ℝ [m, n]` and `j : Fin n`:
 
   ```lean
-  entry (Tensor.contract x A _ _ [n] .vecMat) (j, ()) =
+  entry (Tensor.contract x A _ _ [n] .vecmat) (j, ()) =
     Matrix.vecMul (fun i => entry x (i, ())) (Matrix.of fun i j => entry A (i, j, ())) j
   ```
 
@@ -119,14 +119,14 @@ another module and a refused one.
 
 ## Proof
 
-`entry_eq` is TorchLean's `toVec_apply` (the flattening at index `i` is the tensor at
+`entry_eq` is TorchLean's `Tensor.toVec_apply` (the flattening at index `i` is the tensor at
 `(equivFin s).symm i`) at `i = equivFin s c`. `matVec_eq` rewrites every `entry` by `entry_eq`,
 so it reads `contract A x` at `(i, ())` and `A`, `x` at their coordinates. TorchLean's
-`Tensor.getScalar_contract_matVec_eq_mulVec` says that `getScalar (contract A x)` is
+`Tensor.getScalar_contract_matvec_eq_mulVec` says that `getScalar (contract A x)` is
 `Matrix.mulVec (Rep.matrixEquiv ℝ m n A) (getScalar x)`; `Tensor.getScalar_eq_apply` turns each
 `getScalar` into the read at `(i, ())`, and `Rep.matrixEquiv`'s entry `(i, k)` is `A (i, k, ())`
 by definition, so the two sides agree by `rfl`. `vecMat_eq` rewrites the left side by
-`entry_getScalar` and TorchLean's `Tensor.getScalar_contract_vecMat_eq_sum` (a `Finset.sum` of
+`entry_getScalar` and TorchLean's `Tensor.getScalar_contract_vecmat_eq_sum` (a `Finset.sum` of
 `getScalar x i * get2 A i j`), and the right side's `Matrix.vecMul` and `dotProduct` unfold to the
 same sum once `entry_eq`, `get2_eq_apply` and `getScalar_eq_apply` read every entry at its
 coordinate. `torchLean`'s `eq` is the script `import_spec` generates: it takes the operation
@@ -136,19 +136,18 @@ at `.matVec` and `vecMat_eq` at `.vecMat` by their types.
 
 The agreement lemmas are `entry_eq` and TorchLean's readers. `entry_get2` and `entry_getScalar`
 are `entry_eq` then `get2_eq_apply` or `getScalar_eq_apply`; `entry_map_get2` adds TorchLean's
-`Tensor.unstack_map` and `Tensor.getScalar_map`, which move the map by `Model.toReal` past the
-readers. `readIn_get2`, `readIn_vecMat_get2` and `readIn_map` split the spec's input index into
+`Tensor.get2_map`, which moves the map by `Model.toReal` past the reader. `readIn_get2`, `readIn_vecMat_get2` and `readIn_map` split the spec's input index into
 its two cases and close each by one of these. `readOut_map` is `entry_getScalar` followed by
-`MojoProof.Sem.matVec_cell_real` (MojoProof/Sem/Matmul.lean:225) backwards, which says that
+`MojoProof.Sem.matVec_cell_real` (MojoProof/Sem/Matmul.lean:226) backwards, which says that
 TorchLean's real contraction at row `i` is the exact sum over `matVecPairs A v i`.
 
 ## Tests (`MojoProofTest/ImportTorchLean.lean`)
 
-The tensors are built with TorchLean's `Tensor.Rep.ofFn`. Both sides are rewritten by `simp` or
+The tensors are built with TorchLean's `Tensor.ofCoordFn`. Both sides are rewritten by `simp` or
 `norm_num` and checked by the kernel; nothing is run, since the reals do not compute.
 
 * `out23`, `spec23`, `eq23`: at 2 × 3, rows `1 2 3`, `4 5 6`, vector `1 2 3`. TorchLean's side,
-  through `readOut_getScalar` and `Tensor.getScalar_contract_matVec` (its fold over
+  through `readOut_getScalar` and `Tensor.getScalar_contract_matvec` (its fold over
   `List.finRange`), and the spec's side, through `readIn_get2` and `Matrix.mulVec`, are both
   `14 32`; `eq23` is `eq` there.
 * `out35`, `spec35`: at 3 × 5, entries `1` to `15` row by row, vector `1` to `5`: `55 130 205`.
@@ -156,7 +155,7 @@ The tensors are built with TorchLean's `Tensor.Rep.ofFn`. Both sides are rewritt
   `1 3`, and the spec's function at the transposed reading of the matrix is `1 2`, so a transposed
   `readIn` has no `eq`.
 * `outv23`, `specv23`, `eqv23`: `.vecMat` at 2 × 3, vector `1 2` and the matrix of `out23`.
-  TorchLean's side, through `Tensor.getScalar_contract_vecMat`, and the spec's side, through
+  TorchLean's side, through `Tensor.getScalar_contract_vecmat`, and the spec's side, through
   `readIn_vecMat_get2` and `Matrix.vecMul`, are both `9 12 15`; `eqv23` is `eq` there.
 * `vecMat35`: `.vecMat` at 3 × 5, vector `1 2 3` and the matrix of `out35`: both sides are
   `46 52 58 64 70`.
@@ -213,16 +212,18 @@ binary32 words that meet a property) at `Graded` of `torchLean`:
    still names both, and holds for every grade of the other.
 5. **`denote` is the contraction, not TorchLean's op table.** TorchLean's `TorchLean.Op` has
    `matmul` (with batch prefixes and vector flags) and `contract`; `TorchOp` is the importer's own
-   two-operation type, and its meaning is `Tensor.contract` with the proofs `.matVec` and
-   `.vecMat`, the definitions `TorchLean.Tensor.getScalar_contract_matVec_eq_mulVec` is about.
-6. **The row-major index is `Shape.Coord.equivFin`.** TorchLean v1.5 has no
-   `TorchLean.Matmul.idxMN` and no `Matmul.toVec_idxMN`; `equivFin` is TorchLean's row-major
-   equivalence of coordinates and flat indices, and `toVec_apply` is stated at it. `readOut` also
-   reads through `toVecₗᵢ`, not `getScalar`, so that both readings are one definition (`entry`).
+   two-operation type, and its meaning is `Tensor.contract` with the proofs `.matvec` and
+   `.vecmat`, the definitions `TorchLean.Tensor.getScalar_contract_matvec_eq_mulVec` is about.
+6. **The row-major index is `Shape.Coord.equivFin`.** TorchLean's
+   `Tape.LawfulNode.Matmul.idxMN` and `toVec_idxMN` (TorchLean/NN/Tape/RealNode/Matrix.lean:51,
+   :77) index a matrix `[m, n]` only; `equivFin` is TorchLean's row-major equivalence of
+   coordinates and flat indices at every shape, the vector's as well, and `Tensor.toVec_apply`
+   is stated at it. `readOut` also reads through `toVecₗᵢ`, not `getScalar`, so that both
+   readings are one definition (`entry`).
 7. **`matVec_eq` is `MojoProof.Import.matVec_eq`, through `entry`.** The design's
    `TorchLean.matVec_eq` would add a name to TorchLean's namespace. The plan's form through
-   `getScalar` and `get2` is TorchLean's own `getScalar_contract_matVec_eq_mulVec` up to
-   `Rep.matrixEquiv`; the form through `entry` is the one `readIn` and `readOut` meet. The two
+   `getScalar` and `get2` is TorchLean's own `getScalar_contract_matvec_eq_mulVec` up to
+   `Tensor.matrixEquiv`; the form through `entry` is the one `readIn` and `readOut` meet. The two
    are connected once, in the library: `entry_get2` and `entry_getScalar` on the reals,
    `readIn_get2` and `readOut_getScalar` at the importer, and `readIn_map` and `readOut_map` at
    the real values of words, the reading of `MojoProof.Sem.matVecPairs`.
@@ -237,13 +238,13 @@ binary32 words that meet a property) at `Graded` of `torchLean`:
 ## The `import_spec` command
 
 `MojoProof/Import/Command.lean` holds the command and its tactic; `torchLean` and its pieces are
-one use of it (MojoProof/Import/TorchLean.lean:138):
+one use of it (MojoProof/Import/TorchLean.lean:139):
 
 ```lean
 import_spec torchLean g mono gv monov : TorchOp (σ : ℕ × ℕ) where
-  /-- `TorchLean.Tensor.contract A x _ _ [m] .matVec`. -/
+  /-- `TorchLean.Tensor.contract A x _ _ [m] .matvec`. -/
   | matVec (A : Tensor ℝ [σ.1, σ.2]) (x : Tensor ℝ [σ.2]) → (y : Tensor ℝ [σ.1]) :=
-      Tensor.contract A x _ _ [σ.1] .matVec
+      Tensor.contract A x _ _ [σ.1] .matvec
     ↦ MojoProof.Core.Spec.matVec g mono
     from Sum.elim (fun ik => entry A (ik.1, ik.2, ())) fun k => entry x (k, ())
     at fun i => entry y (i, ())
@@ -369,10 +370,10 @@ local restatement of the bridges.
 ## Cost
 
 `MojoProof.Import.TorchLean` imports `TorchLean.NN.FDeriv.TensorVectorization` (for `toVecₗᵢ`
-and `toVec_apply`) and `TorchLean.Tensor.LinearAlgebra.Real` (for
-`getScalar_contract_matVec_eq_mulVec`). Loading these two alone takes 7.4 s and 3.8 GB, loading
-`MojoProof.Core.Spec.Linear` alone 6.6 s and 3.0 GB, and both together 8.6 s and 3.9 GB, most of it
-Mathlib's shared modules. Building the module takes 3.4 s.
+and `Tensor.toVec_apply`) and `TorchLean.Tensor.LinearAlgebra.Matrix` (for
+`getScalar_contract_matvec_eq_mulVec`). Loading these two alone takes 7.9 s and 4.0 GB, loading
+`MojoProof.Core.Spec.Linear` alone 7.1 s and 3.1 GB, and both together 8.0 s and 4.0 GB, most of it
+Mathlib's shared modules. Building the module takes 5.2 s, beside other modules.
 
 It also imports `MojoProof.Sem.Matmul` (for `matVecPairs` and `matVec_cell_real`, used by
 `readOut_map`). Measured before adding it, a file importing `MojoProof.Import.TorchLean` loaded
@@ -394,6 +395,6 @@ command 5.2 s, `MojoProof.Import.TorchLean` 7.1 s, the tests 2.9 s (`ImportSpec`
 
 No TorchLean evaluator is run or trusted: the tests rewrite TorchLean's definitions in the kernel,
 and no compiled TorchLean code, `Float` runtime or `#eval` is used. What is assumed is that
-TorchLean's definitions `Tensor.contract … .matVec` and `Tensor.contract … .vecMat` at the reals
+TorchLean's definitions `Tensor.contract … .matvec` and `Tensor.contract … .vecmat` at the reals
 are the meaning of the source operations: a statement through `torchLean` is about those
 definitions.

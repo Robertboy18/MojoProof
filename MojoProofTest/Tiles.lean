@@ -45,7 +45,7 @@ def bs (g : Shape.Coord [2] → BitVec 32) (i : Shape.Coord [2]) : List MemByte 
 theorem holds (g : Shape.Coord [2] → BitVec 32) {is : List (Shape.Coord [2])}
     (hall : ∀ i, i ∈ is) :
     (is.foldl (fun b i => b.put (off i) (bs g i)) blk).Holds l (.int 32) (Val.bits 32) off
-      (Tensor.Rep.ofFn g) :=
+      (Tensor.ofCoordFn g) :=
   Block.holds_puts (blk := blk) (Layout.Codec.int l 32) (apart_rowMajor l _ 0)
     (fun i => (rowMajor_inb l _ 0 i).trans (by decide)) (f := g) (bs := bs g)
     (fun i => by simp [Layout.encode, bs]) hall
@@ -53,22 +53,22 @@ theorem holds (g : Shape.Coord [2] → BitVec 32) {is : List (Shape.Coord [2])}
 /-- Both orders give `[5, 7]`. -/
 theorem holds_both :
     ([c 0, c 1].foldl (fun b i => b.put (off i) (bs f i)) blk).Holds l (.int 32) (Val.bits 32)
-        off (Tensor.Rep.ofFn f) ∧
+        off (Tensor.ofCoordFn f) ∧
       ([c 1, c 0].foldl (fun b i => b.put (off i) (bs f i)) blk).Holds l (.int 32) (Val.bits 32)
-        off (Tensor.Rep.ofFn f) :=
+        off (Tensor.ofCoordFn f) :=
   ⟨holds f (is := [c 0, c 1]) (by decide), holds f (is := [c 1, c 0]) (by decide)⟩
 
 /-- The swapped-tile twin: 7 at offset 0 and 5 at offset 4 hold `[7, 5]`, and not `[5, 7]`. -/
 theorem swapped :
     ([c 0, c 1].foldl (fun b i => b.put (off i) (bs (f ∘ swap) i)) blk).Holds l (.int 32)
-        (Val.bits 32) off (Tensor.Rep.ofFn (f ∘ swap)) ∧
+        (Val.bits 32) off (Tensor.ofCoordFn (f ∘ swap)) ∧
       ¬ ([c 0, c 1].foldl (fun b i => b.put (off i) (bs (f ∘ swap) i)) blk).Holds l (.int 32)
-        (Val.bits 32) off (Tensor.Rep.ofFn f) := by
+        (Val.bits 32) off (Tensor.ofCoordFn f) := by
   refine ⟨holds (f ∘ swap) (is := [c 0, c 1]) (by decide), fun h => ?_⟩
   have := congrArg (· (c 0))
     (Block.holds_inj (Layout.Codec.int l 32) (holds (f ∘ swap) (is := [c 0, c 1]) (by decide)) h)
   revert this
-  simp only [Tensor.Rep.get_ofFn]
+  simp only [Tensor.get_ofCoordFn]
   decide
 
 /-- The row-major tiles of the block, as a `Tiling`. -/

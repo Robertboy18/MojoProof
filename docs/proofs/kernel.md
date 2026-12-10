@@ -886,8 +886,8 @@ and 4 are the statements `RunOut` and `RunIn` of MojoProofTest/NaiveSpec.lean.
   `s = 50257`, `n ≤ 50257` and `w = 4` (from `Launch.cell_apart` at base 0), which gives
   `Apart (fun i : {i // S i} => cell i) 4` for `S k := k < N ∧ L.index k .x < m ∧ L.index k .y < n`
   and `cell k := (L.index k .x * 50257 + L.index k .y) * 4`; `Launch.index_ops` for the index words
-  `%24` and `%35`; `rowMajor_two` and `Mem.load_get2` for the words the loads return; `get2_swap`
-  and `matmulPairs_swap` for `Bᵀ`; `dotLoop_of_floatBin` and `cell_of_floatBin` for the accumulator
+  `%24` and `%35`; `rowMajor_two` and `Mem.load_get2` for the words the loads return; TorchLean's
+  `Tensor.get2_permute_adjacentSwap` and `matmulPairs_swap` for `Bᵀ`; `dotLoop_of_floatBin` and `cell_of_floatBin` for the accumulator
   after `K` rounds against `dotLoop true`; `matmul_cell_nanEq`, `matmul_cell_eq`,
   `matmul_cell_error` for the corollaries.
 - The loop checker (Sym/Loop.lean, MojoProofTest/SymNaive.lean): the naive loop's `LoopSeg`

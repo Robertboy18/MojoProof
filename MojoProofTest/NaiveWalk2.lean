@@ -10,7 +10,7 @@ inputs past the size at which the kernel's evaluation used to stop.
 
 * `x2`, `y2`: a `2 × 768` and a `3 × 768` binary32 matrix whose cells all differ (6144 and 9216
   bytes), with the words of MojoProofTest/Precond.lean's `xN` and `yN`, each built by
-  `Tensor.Rep.ofArray` from the list of its cells in row-major order. Built by `Tensor.Rep.ofFn`,
+  `Tensor.ofArray` from the list of its cells in row-major order. Built by `Tensor.ofCoordFn`,
   as `xN` is, a tensor's buffer is `TorchLean.Storage.ofFn`'s fold of `Array.push`, one
   `List.concat` per cell, so the kernel reaches its first cell through all of them: at 1536 cells
   the evaluation of the walks below stops with "deep recursion detected". With the list of the
@@ -47,7 +47,7 @@ open MojoProofTest.Elementwise (f32)
 `0x3f800000 + 768 r + k`, as in `xN`, with the list of its cells in row-major order as its
 buffer. -/
 def x2 : Tensor (Model FloatTy.float.fmt) [2, 768] :=
-  Tensor.Rep.ofArray
+  Tensor.ofArray
     (List.ofFn (n := Shape.size [2, 768]) fun k => f32 (0x3f800000 + k.val)).toArray
     (by rw [List.size_toArray, List.length_ofFn])
 
@@ -55,7 +55,7 @@ def x2 : Tensor (Model FloatTy.float.fmt) [2, 768] :=
 `0x40000000 + 768 r + k`, as in `yN`, with the list of its cells in row-major order as its
 buffer. -/
 def y2 : Tensor (Model FloatTy.float.fmt) [3, 768] :=
-  Tensor.Rep.ofArray
+  Tensor.ofArray
     (List.ofFn (n := Shape.size [3, 768]) fun k => f32 (0x40000000 + k.val)).toArray
     (by rw [List.size_toArray, List.length_ofFn])
 

@@ -18,10 +18,10 @@ package MojoProof where
   testDriver := "mojoproof_test"
 
 require floatlib from git
-  "https://github.com/lean-dojo/FloatLib" @ "v4.1.0"
+  "https://github.com/lean-dojo/FloatLib" @ "main"
 
 require TorchLean from git
-  "https://github.com/lean-dojo/TorchLean" @ "v1.5"
+  "https://github.com/lean-dojo/TorchLean" @ "main"
 
 -- Keep `mathlib` last so Mathlib's dependency versions win (required by `lake exe cache get`).
 require mathlib from git

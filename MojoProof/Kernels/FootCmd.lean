@@ -47,9 +47,10 @@ Kernels/FootDec.lean, `Kernel.safe_of_foot_ok`). The route of `mojo_safe … at`
   or, when no buffer of the footprint is its, to a read-only global block of its own after the
   buffers' (one zero byte, or as many as its `dereferenceable` attributes ask, at an address a
   multiple of 16 and of its `align` attributes); an integer's is the least word below its
-  scalar's bound that its `range` attributes accept (`leastIn`). The command evaluates the launch
-  test and each conjunct of `Kernel.Foot.pre?` there (at `dataView`, the same metadata with bytes
-  read in constant time), and refuses with the first that fails (`preWhy`); `n.wit` is then the
+  scalar's bound that its `range` attributes accept (`leastIn`), above 0 at a map's extent
+  (`footWitness`). The command evaluates the launch test and each conjunct of `Kernel.Foot.pre?`
+  there (at `dataView`, the same metadata with bytes read in constant time), and refuses with the
+  first that fails (`preWhy`); `n.wit` is then the
   launch test by `decide +kernel` and `Kernel.Foot.Pre` by `Kernel.Foot.pre?_sound` at
   `Witness.mem_free`, `Kernel.Foot.pre?_of_data` at `Witness.mem_data` (MojoProof/Kernels/
   WitnessPre.lean: `pre?` with its two reads of every byte replaced by tests of the blocks'
@@ -328,10 +329,15 @@ block (block 0 if no buffer of `F` is its), refused before it is built when buil
 than 2 ^ 16 values (`zeroNodes`, a construction budget, not the zero value's size: an array of
 `[1000000000 x i8]` would otherwise be built); of a
 plain pointer (`Param.pointer`), `Witness.ptr` of its block; of an integer, the least word below its
-scalar's bound (`2 ^ w` if it is no scalar of `F`) that its `range` attributes accept (`leastIn`).
-An error names the first parameter with none, or, before any byte is built, the bytes when they
-total more than 2 ^ 20: the kernel's check of `n.wit` reads none of them
-(`Kernel.Foot.pre?_of_data`), but the command builds each once, in compiled code, for `preWhy`
+scalar's bound (`2 ^ w` if it is no scalar of `F`, as at a word of `F`, `Kernel.Foot.words`, whose
+argument may be any word of its width) that its `range` attributes accept (`leastIn`),
+above 0 when a map of `F` has its word as extent (`.word i`, the only extent `Kernel.footMaps`
+gives a map): a map's block holds the word 0 in each cell, which is below the map's extent
+(`Kernel.mapOk`) exactly when that extent is above 0. At a map of another extent the cells may
+not be below it, and `preWhy` names the map. An error names the first parameter with none, or,
+before any byte is built, the bytes when they total more than 2 ^ 20: the kernel's check of
+`n.wit` reads no byte but the maps' blocks' cells (`Kernel.Foot.pre?_of_data`, `Kernel.mapsOk`;
+none at a footprint with no map), but the command builds each once, in compiled code, for `preWhy`
 (the measured costs are the module docstring's, "The witness's limits": at 884,736 bytes the whole
 command builds MojoProof/Kernels/QrscfFoot.lean in 8.4 s). The blocks are global (space 1), so a
 plain pointer of another space than 0 and 1 fails the start's argument check at its block
@@ -369,10 +375,13 @@ def footWitness (F : Kernel.Foot) (l : Layout) (fn : Func) :
     else if p.pointer then pure (Witness.ptr (blk i))
     else if let .int w := p.ty then
       let bound := ((F.scalars.find? (·.param == i)).map (·.bound)).getD (2 ^ w)
-      match leastIn w bound p.attrs with
+      -- above 0 at a map's extent: `range(1, 0)` admits every word but 0, and adds 1 to try
+      let pos := F.maps.any (·.2 == .word i)
+      match leastIn w bound (if pos then .range (.int w) 1 0 :: p.attrs else p.attrs) with
       | some x => pure (Witness.int w x)
-      | none => throw s!"no {w}-bit word of parameter a{i} is below its bound {bound} and in \
-          its range attributes ({Printer.attrs (p.attrs.filter (· matches .range ..))})"
+      | none => throw s!"no {w}-bit word of parameter a{i} is below its bound {bound}\
+          {if pos then ", above 0 (a map's extent)" else ""} and in its range attributes \
+          ({Printer.attrs (p.attrs.filter (· matches .range ..))})"
     else throw s!"parameter a{i} is none of a byval buffer struct, a pointer and an integer"
   let sizes := F.bufs.map (fun e => max (Kernel.Extent.eval args e.extent) (deref e.param)) ++
     spare.map fun i => max 1 (deref i)
@@ -413,7 +422,10 @@ def preWhy (F : Kernel.Foot) (fn : Func) (l : Layout) (args : List Val) (m : Mem
       has an argument that is no word of its width (Kernel.intsAt)",
     (F.maps.find? fun e => !Kernel.mapOk l fn args m e.1 e.2).map fun e =>
       s!"the map of parameter a{e.1}: its argument names no block, or an i32 cell of its block \
-        holds a word not below the map's extent (Kernel.mapOk)"].findSome? id
+        holds a word not below the map's extent (Kernel.mapOk)",
+    (F.words.find? fun qw => !Kernel.wordsAt args [qw]).map fun qw =>
+      s!"the word of parameter a{qw.1}: its argument is no word of {qw.2} bits (Kernel.wordsAt)"]
+    |>.findSome? id
 
 /-- Memory `m` with each block's bytes read as the data byte 0 below its size and undefined from
 it on, every other field kept: a memory of data bytes below its blocks' sizes (`Mem.DataBelow`)
@@ -556,8 +568,9 @@ every launch its footprint's launch test accepts and every arguments and memory 
 side, with `n.foot`, `n.foot_eq` and the witness `n.wit`: the launch test and `Kernel.Foot.Pre` at
 one launch (one block, of the sides of the kernel's `"nvvm.reqntid"`, else of one thread, in a
 grid of one block), arguments and memory (zero-filled global buffers, each integer the least word
-its bound and `range` attributes accept) that the command finds (the module docstring). A doc
-comment before it is the family's docstring, in place of the one the command writes. -/
+its bound and `range` attributes accept, above 0 at a map's extent) that the command finds (the
+module docstring). A doc comment before it is the family's docstring, in place of the one the
+command writes. -/
 syntax (name := mojoFoot) (docComment)? "mojo_foot " ident " := " term:max term:max : command
 
 /-- Elaborates `mojo_foot`; `unsafe` because it evaluates the function, `Kernel.footOf`,

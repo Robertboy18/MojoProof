@@ -1,10 +1,10 @@
 ---
 id: gemv
-title: gemv_kernel, a matrix-vector product (TorchLean.Tensor.matVecLoop)
+title: gemv_kernel, a matrix-vector product (TorchLean.Tensor.matvecLoop)
 kind: kernel
 ref: modular/modular@bbc13a71:max/kernels/src/linalg/gemv.mojo:178
 quote: "def gemv_kernel["
-lean: TorchLean.Tensor.matVecLoop, MojoProof.Sem.matVec_cell_real, MojoProof.Sem.warpDot_matVec, MojoProof.Sem.warpDot_vecMat, MojoProof.Sem.warpDot_eq, MojoProof.Sem.racy_tpose, MojoProof.Sem.warpDot_tpose, MojoProof.Sem.castV_split, MojoProof.Sym.exec_laneid, MojoProof.Sym.SNode.eval_bitcast, MojoProof.Sym.SNode.eval_laneid, MojoProof.Sym.Seg.sound, MojoProof.Sym.Seg.through, MojoProof.Sym.SNode.eval_globalAt, MojoProof.Tile.bflyRoundsAt_chain
+lean: TorchLean.Tensor.matvecLoop, MojoProof.Sem.matVec_cell_real, MojoProof.Sem.warpDot_matVec, MojoProof.Sem.warpDot_vecMat, MojoProof.Sem.warpDot_eq, MojoProof.Sem.racy_tpose, MojoProof.Sem.warpDot_tpose, MojoProof.Sem.castV_split, MojoProof.Sym.exec_laneid, MojoProof.Sym.SNode.eval_bitcast, MojoProof.Sym.SNode.eval_laneid, MojoProof.Sym.Seg.sound, MojoProof.Sym.Seg.through, MojoProof.Sym.SNode.eval_globalAt, MojoProof.Tile.bflyRoundsAt_chain
 corpus: tests/corpus/gemv
 tests: MojoProofTest.Matmul, MojoProofTest.SymLane, MojoProofTest.SymCast, MojoProofTest.SymSeg, MojoProofTest.OblGevm, MojoProofTest.WarpDot, MojoProofTest.Bitcast, MojoProofTest.Transpose, MojoProofTest.GemvEntry, MojoProofTest.GemvEntryRun, MojoProofTest.OblGemv, MojoProofTest.GemvLoop, MojoProofTest.GemvLoopTail, MojoProofTest.GemvLoopBfly, MojoProofTest.TileBfly, MojoProofTest.GemvShfl, MojoProofTest.GemvThread, MojoProofTest.GemvWarpRun, MojoProofTest.GemvWarpWord, MojoProofTest.GemvSound, MojoProofTest.GemvTorch, MojoProofTest.GevmWarp1, MojoProofTest.GevmSound
 upstream:
@@ -75,7 +75,7 @@ one-dimensional launch the warps from `Grid.start` form one canonical run to a d
 size 32 divides and whose warps' rows cover the matrix's rows, the grid is sound
 (MojoProofTest/GemvSound.lean: `grid_sound`), and gemv_kernel's `MojoProof.Core.Kernel.Sound` holds
 against `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉)` through Theorem 0
-(`kernel_sound`) and against TorchLean's contraction `.matVec` (MojoProofTest/GemvTorch.lean:
+(`kernel_sound`) and against TorchLean's contraction `.matvec` (MojoProofTest/GemvTorch.lean:
 `gemv_torchLean`), for this one program, hand-proved in tests, not by `mojo_kernel`. Launches
 with a `y` or `z` size above 1 are not proved: two warps can share a row there, and two stores
 of their lanes 0 at it race (`row_race`, the two stores' events, not a run) (docs/proofs/gemv.md

@@ -15,7 +15,7 @@
 <polygon fill="none" stroke="black" points="152.5,-398 13.5,-398 13.5,-345 152.5,-345 152.5,-398"/>
 <text text-anchor="middle" x="83" y="-382.8" font-family="Helvetica" font-size="14.00">MojoProof</text>
 <text text-anchor="middle" x="83" y="-367.8" font-family="Helvetica" font-size="14.00">this repository</text>
-<text text-anchor="middle" x="83" y="-352.8" font-family="Helvetica" font-size="14.00">481 modules loaded</text>
+<text text-anchor="middle" x="83" y="-352.8" font-family="Helvetica" font-size="14.00">495 modules loaded</text>
 </g>
 <!-- mathlib -->
 <g id="node2" class="node">
@@ -23,7 +23,7 @@
 <polygon fill="none" stroke="black" points="732.5,-426 580.5,-426 580.5,-373 732.5,-373 732.5,-426"/>
 <text text-anchor="middle" x="656.5" y="-410.8" font-family="Helvetica" font-size="14.00">mathlib</text>
 <text text-anchor="middle" x="656.5" y="-395.8" font-family="Helvetica" font-size="14.00">fc4f59e577fe (v4.36.0)</text>
-<text text-anchor="middle" x="656.5" y="-380.8" font-family="Helvetica" font-size="14.00">2741 modules loaded</text>
+<text text-anchor="middle" x="656.5" y="-380.8" font-family="Helvetica" font-size="14.00">2742 modules loaded</text>
 </g>
 <!-- MojoProof&#45;&gt;mathlib -->
 <g id="edge4" class="edge">
@@ -36,8 +36,8 @@
 <title>TorchLean</title>
 <polygon fill="none" stroke="black" points="347,-343 202,-343 202,-290 347,-290 347,-343"/>
 <text text-anchor="middle" x="274.5" y="-327.8" font-family="Helvetica" font-size="14.00">TorchLean</text>
-<text text-anchor="middle" x="274.5" y="-312.8" font-family="Helvetica" font-size="14.00">6e4b63353b87 (v1.5)</text>
-<text text-anchor="middle" x="274.5" y="-297.8" font-family="Helvetica" font-size="14.00">87 modules loaded</text>
+<text text-anchor="middle" x="274.5" y="-312.8" font-family="Helvetica" font-size="14.00">41562cf021e8 (main)</text>
+<text text-anchor="middle" x="274.5" y="-297.8" font-family="Helvetica" font-size="14.00">116 modules loaded</text>
 </g>
 <!-- MojoProof&#45;&gt;TorchLean -->
 <g id="edge2" class="edge">
@@ -48,16 +48,16 @@
 <!-- floatlib -->
 <g id="node4" class="node">
 <title>floatlib</title>
-<polygon fill="none" stroke="black" points="534.5,-398 391.5,-398 391.5,-345 534.5,-345 534.5,-398"/>
+<polygon fill="none" stroke="black" points="537.5,-398 388.5,-398 388.5,-345 537.5,-345 537.5,-398"/>
 <text text-anchor="middle" x="463" y="-382.8" font-family="Helvetica" font-size="14.00">floatlib</text>
-<text text-anchor="middle" x="463" y="-367.8" font-family="Helvetica" font-size="14.00">fc2fad1f9c7d (v4.1.0)</text>
-<text text-anchor="middle" x="463" y="-352.8" font-family="Helvetica" font-size="14.00">588 modules loaded</text>
+<text text-anchor="middle" x="463" y="-367.8" font-family="Helvetica" font-size="14.00">cae852a3ad45 (main)</text>
+<text text-anchor="middle" x="463" y="-352.8" font-family="Helvetica" font-size="14.00">789 modules loaded</text>
 </g>
 <!-- MojoProof&#45;&gt;floatlib -->
 <g id="edge3" class="edge">
 <title>MojoProof&#45;&gt;floatlib</title>
-<path fill="none" stroke="black" d="M152.89,-371.5C217.2,-371.5 313.19,-371.5 381.11,-371.5"/>
-<polygon fill="black" stroke="black" points="381.34,-375 391.34,-371.5 381.34,-368 381.34,-375"/>
+<path fill="none" stroke="black" d="M152.89,-371.5C216.29,-371.5 310.47,-371.5 378.2,-371.5"/>
+<polygon fill="black" stroke="black" points="378.42,-375 388.42,-371.5 378.42,-368 378.42,-375"/>
 </g>
 <!-- plausible -->
 <g id="node5" class="node">
@@ -166,8 +166,8 @@
 <!-- TorchLean&#45;&gt;floatlib -->
 <g id="edge6" class="edge">
 <title>TorchLean&#45;&gt;floatlib</title>
-<path fill="none" stroke="black" d="M347.07,-337.61C358.27,-340.91 369.92,-344.34 381.31,-347.7"/>
-<polygon fill="black" stroke="black" points="380.65,-351.16 391.23,-350.63 382.63,-344.45 380.65,-351.16"/>
+<path fill="none" stroke="black" d="M347.07,-337.61C357.45,-340.67 368.21,-343.84 378.8,-346.96"/>
+<polygon fill="black" stroke="black" points="377.88,-350.34 388.46,-349.81 379.86,-343.63 377.88,-350.34"/>
 </g>
 <!-- doc&#45;gen4 -->
 <g id="node12" class="node">
@@ -186,8 +186,8 @@
 <!-- floatlib&#45;&gt;mathlib -->
 <g id="edge14" class="edge">
 <title>floatlib&#45;&gt;mathlib</title>
-<path fill="none" stroke="black" d="M534.76,-381.85C546.33,-383.54 558.43,-385.31 570.3,-387.04"/>
-<polygon fill="black" stroke="black" points="569.81,-390.51 580.21,-388.49 570.82,-383.58 569.81,-390.51"/>
+<path fill="none" stroke="black" d="M537.76,-382.29C548.41,-383.84 559.45,-385.46 570.29,-387.04"/>
+<polygon fill="black" stroke="black" points="569.79,-390.5 580.19,-388.49 570.8,-383.58 569.79,-390.5"/>
 </g>
 <!-- Cli -->
 <g id="node13" class="node">

@@ -29,8 +29,8 @@ Proved, in every IEEE format, for every `n`, trees and inputs:
   error `u` and absolute error `msqErr` of the exact mean of squares `𝔼 j, x j ^ 2`.
 
 `𝔼` and `TorchLean.var` are the statistics of TorchLean's real layer norm
-`TorchLean.TransformerBlock.layerNorm`. TorchLean's own two-pass analysis
-`TorchLean.TransformerBlock.Arithmetic.sqrt_sum_sq_layerNorm_sub_le` bounds the whole layer norm
+`TorchLean.Roundoff.TransformerBlock.layerNorm`. TorchLean's own two-pass analysis
+`TorchLean.Roundoff.TransformerBlock.Arithmetic.sqrt_sum_sq_layerNorm_sub_le` bounds the whole layer norm
 for an abstract rounding of reals whose sums are indexed by their length; the statements here are
 about FloatLib's words and any trees, and stop at the two statistics. Nothing is claimed when a
 result is infinite or a NaN. The instances are in MojoProofTest/FloatStats.lean.

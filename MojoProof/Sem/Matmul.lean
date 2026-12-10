@@ -1,6 +1,7 @@
 import MojoProof.Sem.Dot
 import MojoProof.Sem.Buffer
 import TorchLean.Tensor.Contract
+import TorchLean.Tensor.LinearAlgebra.Matrix
 import TorchLean.Tensor.Movement
 import TorchLean.Tensor.ShapeChange
 import FloatLib.Floats.Formats.BinaryInterchange.Model.Instances
@@ -11,9 +12,9 @@ import Mathlib.Data.Fin.Tuple.Take
 
 TorchLean's `Tensor.matmul A B` is `contract A B _ _ [m, p] .matMul`, whose entry `(i, j)` is
 `(List.finRange n).foldl (fun sum k => sum + get2 A i k * get2 B k j) 0`, and its
-matrix-vector product is `contract A v _ _ [m] .matVec`, whose entry `i` is
+matrix-vector product is `contract A v _ _ [m] .matvec`, whose entry `i` is
 `(List.finRange n).foldl (fun sum k => sum + get2 A i k * v.getScalar k) 0` (TorchLean's lemmas
-get2_matmul and getScalar_contract_matVec). Over FloatLib's `Model fmt`, `+`, `*` and `0` are
+get2_matmul and getScalar_contract_matvec). Over FloatLib's `Model fmt`, `+`, `*` and `0` are
 `Model.add`, `Model.mul` and `posZero fmt` (FloatLib's instances), and `Model.zero fmt false`,
 the loop's start word, is `posZero fmt` by unfolding. So over `Model fmt` TorchLean's products are
 the unfused fold without casts of the factors, and over `ℝ` the exact sums.
@@ -38,8 +39,8 @@ Proved, for every format, all sizes `m`, `n`, `p`, all matrices, vectors and ind
   not), a finite loop word over `matmulPairs A B i j` is within `dotBound fmt n T` of
   `get2 (Tensor.matmul A' B') i j`, with `T` the sum of the absolute products.
 * `matVec_cell_nanEq`, `matVec_cell_eq`, `matVec_cell_real`, `matVec_cell_error`: the same for
-  `matVecPairs A v i` and entry `i` of `contract A v _ _ [m] .matVec` (over `ℝ`, of
-  `contract A' v' _ _ [m] .matVec`).
+  `matVecPairs A v i` and entry `i` of `contract A v _ _ [m] .matvec` (over `ℝ`, of
+  `contract A' v' _ _ [m] .matvec`).
 
 Each family is proved once for the pairs `List.ofFn f` of any `f : Fin n → Model fmt × Model fmt`
 (`dotLoop_nanEq_ofFn`, `dotSum_ofFn`; the bound is `dotLoop_error`), and the matmul and gemv
@@ -51,8 +52,8 @@ count and oracle sequence (`Bᵀ` is TorchLean's transpose
 * `rowMajor_two`, `Mem.load_get2`: element `(r, k)` of an `M × S` tensor row-major from offset `o`
   is at `o + (r * S + k) * l.size t`, and a load there from a block that holds the tensor gives
   `enc (get2 A r k)`.
-* `get2_swap`, `matmulPairs_swap`: `get2 Bᵀ k j = get2 B j k` for every element type, so
-  `matmulPairs A Bᵀ i j` lists `(get2 A i k, get2 B j k)`.
+* `matmulPairs_swap`: by TorchLean's `Tensor.get2_permute_adjacentSwap` (`get2 Bᵀ k j =
+  get2 B j k` for every element type), `matmulPairs A Bᵀ i j` lists `(get2 A i k, get2 B j k)`.
 * `dotLoop_of_floatBin`: for pairs `f : Fin K → Model t.fmt × Model t.fmt`, values `acc`, `prod`
   with `acc 0` the word `a₀`, `prod k` the `fmul` of pair `k` under `(o k).1` and `acc (k + 1)`
   the `fadd` of `acc k` and `prod k` under `(o k).2` (with the factors `exec` records) end in
@@ -174,7 +175,7 @@ theorem matmul_cell_real (A : Tensor (Model fmt) [m, n]) (B : Tensor (Model fmt)
     ((matmulPairs A B i j).map fun ab => ab.1.toReal * ab.2.toReal).sum =
       Tensor.get2 (Tensor.matmul (Tensor.map Model.toReal A) (Tensor.map Model.toReal B)) i j := by
   rw [Tensor.get2_matmul]
-  simp only [Tensor.get2, Tensor.unstack_map, Tensor.getScalar_map]
+  simp only [Tensor.get2_map]
   exact dotSum_ofFn _
 
 /-- **The roundoff of the matmul cell against TorchLean's real matmul**: in every IEEE format, for
@@ -196,45 +197,45 @@ theorem matmul_cell_error (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat
 sizes, matrices `A` (`m × n`), vectors `v` (length `n`), indices `i`, every flag `c` and oracle
 sequence `o` with the contraction off (`c` false, or no `fadd` oracle number 2 modulo 3), the loop
 `dotLoop c o` from `+0` over `matVecPairs A v i` and entry `i` of TorchLean's matrix-vector
-product `contract A v _ _ [m] .matVec` are `NaNEq`: the same word, or both NaNs. -/
+product `contract A v _ _ [m] .matvec` are `NaNEq`: the same word, or both NaNs. -/
 theorem matVec_cell_nanEq (c : Bool) (o : Nat → Nat × Nat) (A : Tensor (Model fmt) [m, n])
     (v : Tensor (Model fmt) [n]) (i : Fin m) (hu : ∀ k, c = true → (o k).2 % 3 ≠ 2) :
     NaNEq (dotLoop c o (Model.zero fmt false) (matVecPairs A v i))
-      ((Tensor.contract A v _ _ [m] .matVec).getScalar i) := by
-  rw [Tensor.getScalar_contract_matVec]
+      ((Tensor.contract A v _ _ [m] .matvec).getScalar i) := by
+  rw [Tensor.getScalar_contract_matvec]
   exact dotLoop_nanEq_ofFn c o _ hu
 
 /-- The two halves of `matVec_cell_nanEq`, under its premises (every format and size, the
-contraction off): when entry `i` of TorchLean's `contract A v _ _ [m] .matVec` is not a NaN, the
+contraction off): when entry `i` of TorchLean's `contract A v _ _ [m] .matvec` is not a NaN, the
 loop's word over `matVecPairs A v i` is that word, bit for bit; and the loop's word is a NaN
 exactly when TorchLean's is. -/
 theorem matVec_cell_eq (c : Bool) (o : Nat → Nat × Nat) (A : Tensor (Model fmt) [m, n])
     (v : Tensor (Model fmt) [n]) (i : Fin m) (hu : ∀ k, c = true → (o k).2 % 3 ≠ 2) :
-    (((Tensor.contract A v _ _ [m] .matVec).getScalar i).isNaN = false →
+    (((Tensor.contract A v _ _ [m] .matvec).getScalar i).isNaN = false →
         dotLoop c o (Model.zero fmt false) (matVecPairs A v i) =
-          (Tensor.contract A v _ _ [m] .matVec).getScalar i) ∧
+          (Tensor.contract A v _ _ [m] .matvec).getScalar i) ∧
       (dotLoop c o (Model.zero fmt false) (matVecPairs A v i)).isNaN =
-        ((Tensor.contract A v _ _ [m] .matVec).getScalar i).isNaN :=
+        ((Tensor.contract A v _ _ [m] .matvec).getScalar i).isNaN :=
   (matVec_cell_nanEq c o A v i hu).eq_isNaN
 
 /-- **The exact gemv cell is TorchLean's real matrix-vector product**: in every format, for all
 sizes, matrices `A` (`m × n`), vectors `v` (length `n`) of words and indices `i`, the sum of the
 products of the real values of `matVecPairs A v i` is entry `i` of TorchLean's
-`contract A' v' _ _ [m] .matVec` over `ℝ`, with `A'`, `v'` the maps of `A`, `v` by `Model.toReal`
+`contract A' v' _ _ [m] .matvec` over `ℝ`, with `A'`, `v'` the maps of `A`, `v` by `Model.toReal`
 (TorchLean's pointwise `Tensor.map`). -/
 theorem matVec_cell_real (A : Tensor (Model fmt) [m, n]) (v : Tensor (Model fmt) [n])
     (i : Fin m) :
     ((matVecPairs A v i).map fun ab => ab.1.toReal * ab.2.toReal).sum =
       (Tensor.contract (Tensor.map Model.toReal A) (Tensor.map Model.toReal v) _ _ [m]
-        .matVec).getScalar i := by
-  rw [Tensor.getScalar_contract_matVec]
-  simp only [Tensor.get2, Tensor.unstack_map, Tensor.getScalar_map]
+        .matvec).getScalar i := by
+  rw [Tensor.getScalar_contract_matvec]
+  simp only [Tensor.get2_map, Tensor.getScalar_map]
   exact dotSum_ofFn _
 
 /-- **The roundoff of the gemv cell against TorchLean's real matrix-vector product**: in every
 IEEE format, for all sizes, matrices `A` (`m × n`), vectors `v` (length `n`), indices `i`, every
 `contract` flag `c` and oracle sequence `o` (each iteration fused or not), if the loop's word `r`
-from `+0` over `matVecPairs A v i` is finite, then `|r - (contract A' v' _ _ [m] .matVec)ᵢ| ≤
+from `+0` over `matVecPairs A v i` is finite, then `|r - (contract A' v' _ _ [m] .matvec)ᵢ| ≤
 dotBound fmt n T`, with `A'`, `v'` the maps by `Model.toReal` and `T = Σₖ |aᵢₖ vₖ|` over the
 real values. Nothing is claimed when `r` is infinite or a NaN. -/
 theorem matVec_cell_error (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat × Nat)
@@ -242,7 +243,7 @@ theorem matVec_cell_error (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat
     (h : (dotLoop c o (Model.zero fmt false) (matVecPairs A v i)).isFinite = true) :
     |(dotLoop c o (Model.zero fmt false) (matVecPairs A v i)).toReal -
         (Tensor.contract (Tensor.map Model.toReal A) (Tensor.map Model.toReal v) _ _ [m]
-          .matVec).getScalar i| ≤
+          .matvec).getScalar i| ≤
       dotBound fmt n ((matVecPairs A v i).map fun ab => |ab.1.toReal * ab.2.toReal|).sum := by
   have e := dotLoop_error hfmt c o (matVecPairs A v i) h
   rwa [matVec_cell_real, show (matVecPairs A v i).length = n from List.length_ofFn] at e
@@ -277,16 +278,6 @@ theorem Mem.load_get2 {α : Type} [Storage α] {l : Layout} {t : Ty} {enc : α �
   have := Mem.load_holds hb h hl hw (⟨r, hr⟩, ⟨k, hk⟩, ()) (by rw [e]; exact ha) hz hal
   rwa [e, ← Tensor.get2_eq_apply] at this
 
-/-- **The transpose of a matrix**, for every element type with TorchLean's `Storage`, all sizes
-`m`, `n`, matrices `B` (`m × n`) and indices `k`, `j`: entry `(k, j)` of TorchLean's transpose
-`Tensor.permute B (Shape.adjacentSwap [m, n] 0) [n, m]` is entry `(j, k)` of `B`. (TorchLean's
-`get2_transpose` is the same rule over `ℝ` only.) -/
-theorem get2_swap {α : Type} [Storage α] {m n : Nat} (B : Tensor α [m, n]) (k : Fin n)
-    (j : Fin m) :
-    Tensor.get2 (Tensor.permute B (Shape.adjacentSwap [m, n] 0) [n, m]) k j =
-      Tensor.get2 B j k := by
-  rw [Tensor.get2_eq_apply, Tensor.get2_eq_apply, Tensor.permute_adjacentSwap_zero_apply]
-
 /-- The factor pairs of entry `(i, j)` of the product of `A` (`m × n`) and the transpose of `B`
 (`p × n`), in every format and for all sizes and indices: `(get2 A i k, get2 B j k)` for
 `k = 0, …, n - 1`, row `i` of `A` against row `j` of `B`. -/
@@ -294,7 +285,7 @@ theorem matmulPairs_swap (A : Tensor (Model fmt) [m, n]) (B : Tensor (Model fmt)
     (i : Fin m) (j : Fin p) :
     matmulPairs A (Tensor.permute B (Shape.adjacentSwap [p, n] 0) [n, p]) i j =
       List.ofFn fun k => (Tensor.get2 A i k, Tensor.get2 B j k) := by
-  simp only [matmulPairs, get2_swap]
+  simp only [matmulPairs, Tensor.get2_permute_adjacentSwap]
 
 /-- **The words of a dot-product loop are `dotLoop`**: for every float type `t`, flags `fm`
 without `nnan`, `ninf`, `nsz`, `reassoc`, `arcp` and `afn`, oracle sequence `o`, count `K`, pairs

@@ -425,7 +425,7 @@ theorem shared {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat →
     Bufs N K p0 bA bB b g A B (m₁.log (.barrier g)) ∧
       (m₁.log (.barrier g)).Holds gevm.prog.layout b (.fp .float) (Val.ofFloat .float)
         (rowMajor gevm.prog.layout (.fp .float) 0)
-        (TorchLean.Tensor.Rep.ofFn fun i : TorchLean.Shape.Coord [1024] =>
+        (TorchLean.Tensor.ofCoordFn fun i : TorchLean.Shape.Coord [1024] =>
           Model.ofBits (word L c t N A B (1024 * g + tpose 32 i.1.val))) ∧
       Ext (Ev0 L c bA bB b g) m m₁ := by
   obtain ⟨-, -, hH⟩ := SegEvents.gevm_buffer L hL hx (R₁ := fun n m m' =>
@@ -460,7 +460,7 @@ theorem block {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat → 
       Bufs N K p0 bA bB b g A B (m₁.log (.barrier g)) ∧
       (m₁.log (.barrier g)).Holds gevm.prog.layout b (.fp .float) (Val.ofFloat .float)
         (rowMajor gevm.prog.layout (.fp .float) 0)
-        (TorchLean.Tensor.Rep.ofFn fun i : TorchLean.Shape.Coord [1024] =>
+        (TorchLean.Tensor.ofCoordFn fun i : TorchLean.Shape.Coord [1024] =>
           Model.ofBits (word L c t N A B (1024 * g + tpose 32 i.1.val))) ∧
       Ext (Ev0 L c bA bB b g) m m₁ ∧ ∀ q, q ≠ b → m₁.blocks q = m.blocks q := by
   have hv : volume L.block = 1024 := (Launch.tpose_env hL hx 0).1

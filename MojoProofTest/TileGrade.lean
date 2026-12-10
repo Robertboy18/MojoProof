@@ -53,7 +53,7 @@ def words3 : Fin 3 → Model .binary32 := ![f32 0x3f800000, f32 0x40000000, f32 
 
 /-- The generated `m × s` binary32 matrix with entry `words3 ((i + j) % 3)` at `(i, j)`. -/
 def gen (m s : Nat) : Tensor (Model .binary32) [m, s] :=
-  Tensor.Rep.ofFn fun c => words3 ⟨(c.1.val + c.2.1.val) % 3, Nat.mod_lt _ (by decide)⟩
+  Tensor.ofCoordFn fun c => words3 ⟨(c.1.val + c.2.1.val) % 3, Nat.mod_lt _ (by decide)⟩
 
 /-- **The graded clause at sizes 3 × 4**, with 5 terms: for every flag and tile oracle, the run
 of `dot c 5 (byRows 3 4)` on 12 threads from `mats (gen 3 5) (gen 4 5)` ends without a fault, and
@@ -101,10 +101,10 @@ theorem grade_5x7 (c : Bool) (q : Site → Nat) :
   exact ⟨v, hv, meets_exact rfl hm (hf r col)⟩
 
 /-- The 1 × 1 binary32 matrix of `subW` (`3 · 2 ^ -149`). -/
-def subT : Tensor (Model .binary32) [1, 1] := Tensor.Rep.ofFn fun _ => subW
+def subT : Tensor (Model .binary32) [1, 1] := Tensor.ofCoordFn fun _ => subW
 
 /-- The 1 × 1 binary32 matrix of `halfW` (`1 / 2`). -/
-def halfT : Tensor (Model .binary32) [1, 1] := Tensor.Rep.ofFn fun _ => halfW
+def halfT : Tensor (Model .binary32) [1, 1] := Tensor.ofCoordFn fun _ => halfW
 
 /-- **The mutant: one ulp tighter is refused.** The run of `dot false 1 (byRows 1 1)` on one
 thread at the tile oracle 0 from `mats subT halfT` ends without a fault with a word `v` at cell

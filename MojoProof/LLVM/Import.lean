@@ -1767,6 +1767,21 @@ def Module.spaces (m : Module) (g : String) : Option Nat :=
   | some d => some d.addrSpace
   | none => if m.funcs.any (·.name == g) && !g.startsWith "llvm." then some 0 else none
 
+/-- `Module.spaces` of every name at once, built once for the many lookups of `Module.mdBad`: the
+first global of each name gives its declared address space, and the name of a function that no
+global has, other than an intrinsic's `llvm.*`, address space 0. -/
+def Module.spaceMap (m : Module) : Std.TreeMap String Nat :=
+  m.funcs.foldl (init := m.globals.foldl (init := {}) fun t d =>
+      if t.contains d.name then t else t.insert d.name d.addrSpace) fun t f =>
+    if t.contains f.name || f.name.startsWith "llvm." then t else t.insert f.name 0
+
+/-- The test of `Program.entry` for every name of `m`'s functions, built once for the
+`!nvvm.annotations` entries of `Module.mdBad`: whether the first function of that name has the
+`ptx_kernel` calling convention and a block. -/
+def Module.kernelMap (m : Module) : Std.TreeMap String Bool :=
+  m.funcs.foldl (init := {}) fun t f => if t.contains f.name then t else
+    t.insert f.name (f.cconv == some "ptx_kernel" && !f.blocks.isEmpty)
+
 /-- Why an operand of function `fn`, of a statement or a terminator, the first in block order,
 reachable or not, holds a constant not of its written type at some depth, or `none`: the
 importer's recursive check of a constant against its type (`Value.typeBad`, with the address
@@ -1786,15 +1801,18 @@ def Func.constTypeBad (gs : String → Option Nat) (fn : Func) : Option String :
   fn.blocks.toList.findSome? fun b =>
     (b.stmts.toList.findSome? fun s => bad s.inst.operands).orElse fun _ => bad b.term.operands
 
-/-- Why the metadata of module `m`, or an attachment of a function of `fns`, is not well formed or
-not supported, or `none`, the first in this order, by one index of `m`'s numbered nodes
-(`MD.index`): a node number defined twice (LLVM's parser refuses a redefinition, as the text
-parser does by `Module.twice`); a named metadata name defined twice (`firstDup`; LLVM's parser
-appends the later operands to the first's; this library refuses it, as the text parser does, so
-the start reads a kernel's whole `!nvvm.annotations`); a numbered definition that is no node
-(a string, a typed value or a reference: LLVM's parser reads `!n = !{...}` only, "expected '{'
-here"; LangRef, "Metadata Nodes (MDNode)", and "A metadata string is metadata, but is not a
-metadata node"), so every reference that resolves names a node; a node number that a named
+/-- Why the metadata or attribute groups of module `m`, or an attachment of a function of `fns`,
+is not well formed or not supported, or `none`, the first in this order, by one index of `m`'s
+numbered nodes (`MD.index`): a group or node number of 2^32 or more, defined or a function's group
+(`Module.idsBad`); a numbered global or function name that the printed text would not read back
+as it (`Module.globNumsBad`: 2^32 or more, 2^32 - 1, a leading zero, or not above the one before
+it in the printer's order); a node number defined twice (LLVM's parser refuses a redefinition,
+as the text parser does by `Module.twice`); a named metadata name defined twice (`firstDup`;
+LLVM's parser appends the later operands to the first's; this library refuses it, as the text
+parser does, so the start reads a kernel's whole `!nvvm.annotations`); a numbered definition that
+is no node (a string, a typed value or a reference: LLVM's parser reads `!n = !{...}` only,
+"expected '{' here"; LangRef, "Metadata Nodes (MDNode)", and "A metadata string is metadata, but
+is not a metadata node"), so every reference that resolves names a node; a node number that a named
 metadata lists or that a node refers to at any depth (`MD.leaves`) and no node defines (LLVM's
 parser: "use of undefined metadata"; LangRef, "Named Metadata": "a collection of metadata
 nodes"; a reference to a later node and a cycle pass); the first at any depth of a node, a typed
@@ -1805,22 +1823,31 @@ does not list, such as `zext (i8 1 to i16)`), or a value `Value.typeBad` refuses
 constant check of an instruction's operand (with the address spaces of `m`'s globals,
 `Module.spaces`), so `!0 = !{i32 null}` and `!0 = !{i32 0xH3C00}` are refused (LangRef, "Simple
 Constants": "The identifier ‘null’ is recognized as a null pointer constant and must be of
-pointer type"; "Floating-point constants must have a floating-point type"); operands of
+pointer type"; "Floating-point constants must have a floating-point type"); a named metadata of
+the empty name (`MD.namedWhy`: printed `! = !{…}`, which no parser reads back); operands of
 `!llvm.module.flags` that are no module flags or are module flags this library does not check
 (`MD.flagsWhy`: a Require flag, an identifier outside the closed list `MD.flagRuleWhy` admits, a
 reserved identifier's value rule), an `!nvvm.annotations` entry `MD.annot` does not read (a key
 outside `MD.annotKeys`, a missing value, a value other than an `i32` constant) or whose global is
 no `ptx_kernel` definition of `m` (the test of `Program.entry`: the first function of that name has
-the `ptx_kernel` calling convention and a block), entries that give one global a key twice or
-`reqntid` keys with `maxntid` ones (`MD.limitsWhy`, PTX ISA 9.5, section 11.5.3), whichever kernel
-runs, and any other named metadata of the prefix `llvm.` (`MD.namedWhy`); last, an attachment of
-a function of `fns` that `Func.loadMdBad` refuses (every kind but `!invariant.load` and `!noundef`
-on a load). The importer (`Module.check`, with all of `m`'s functions) and the start of every
-function the semantics runs (`Func.check`, with that function: the start reads metadata, a
-kernel's `!nvvm.annotations` entries, `Func.annots`, and the nodes of `!invariant.load` and
-`!noundef`) refuse such a module by this one definition. -/
+the `ptx_kernel` calling convention and a block), and any other named metadata of the prefix
+`llvm.` (`MD.namedWhy`); then an attribute group ID defined twice or a group with no attributes
+(`Module.groupsBad`); then a `ptx_kernel` definition of `m`, any of them, whose launch limits
+`Module.limitsBad` refuses, of its `!nvvm.annotations` keys with its string attributes (a key
+twice, the attribute `"nvvm.maxntid"` or `"nvvm.reqntid"` twice, or `reqntid` with `maxntid` in
+the keys, the attributes or both: `MD.limitsWhy`, PTX ISA 9.5, section 11.5.3), whichever kernel
+runs; last, an attachment of a function of `fns` that `Func.loadMdBad` refuses (every kind but
+`!invariant.load` and `!noundef` on a load). The importer (`Module.check`, with all of `m`'s
+functions) and the start of every defined function (`Func.check`, with that function:
+the start reads metadata, a kernel's `!nvvm.annotations` entries, `Func.annots`, and the nodes
+of `!invariant.load` and `!noundef`) refuse such a module by this one definition. It reads
+the address spaces of names and the kernel test from maps built once (`Module.spaceMap`,
+`Module.kernelMap`). -/
 def Module.mdBad (m : Module) (fns : List Func) : Option String :=
   let (nodes, twice) := MD.index m.mds.toList
+  let spaces := m.spaceMap
+  let kernels := m.kernelMap
+  m.idsBad <|> m.globNumsBad <|>
   (twice.map fun k => s!"not well formed: the metadata node !{k} is defined twice") <|>
   ((firstDup (m.namedMD.toList.map (·.1))).map fun r => s!"unsupported: the named metadata !{r} \
     is defined twice, whose operands LLVM's parser appends to the first definition's; this \
@@ -1840,13 +1867,13 @@ def Module.mdBad (m : Module) (fns : List Func) : Option String :=
         u.sizedBad.map fun r => s!"a value of type {Printer.ty u}, {r}"
       let named := if (TValue.allLocs [.mk t v]).isEmpty then none
         else some "a local name, where a metadata node is outside every function"
-      let typed := v.typeBad (fun _ => none) m.spaces #[] t
+      let typed := v.typeBad (fun _ => none) (spaces[·]?) #[] t
       (((sized.orElse fun _ => named).orElse fun _ => (TValue.mk t v).constWhy #[]).orElse
         fun _ => typed).map fun e => s!"not well formed: the metadata node !{k} holds {e}"
     | _ => none) <|>
-  (m.namedMD.toList.findSome? fun (r, ns) => MD.namedWhy nodes (fun g =>
-    (m.funcs.toList.find? (·.name == g)).any fun f =>
-      f.cconv == some "ptx_kernel" && !f.blocks.isEmpty) r ns) <|>
+  (m.namedMD.toList.findSome? fun (r, ns) => MD.namedWhy nodes (kernels.getD · false) r ns) <|>
+  m.groupsBad <|>
+  m.limitsBad nodes <|>
   fns.findSome? (·.loadMdBad nodes)
 
 /-- Why `mask`, the mask of a `shufflevector` whose first operand is written at type `ta`, written
@@ -2000,18 +2027,23 @@ size or one LangRef does not allow, so `%r = add i0 0, 0`), nor is the type of a
 `byval(T)`-like attribute one with no size (LangRef, "Array Type": the element type is "any
 type with a size", so `[0 x void]` has none; "Void Type": `void` "has no size"); before the
 functions, no global has an address space, a type or a type in its initializer `Module.tyBad`
-refuses, no metadata node number and no named metadata name is defined twice, every numbered
-definition is a node, every node number a named metadata lists or a node refers to is defined, no
-numbered metadata node holds a typed value that is no constant of its type, every operand of
-`!llvm.module.flags` is a module flag LangRef admits and this library checks, no other named
-metadata has the prefix `llvm.`, and no statement carries two attachments of one kind, an
-attachment whose node is not defined, an attachment of a kind other than `!invariant.load` and
-`!noundef`, or one of these on an instruction other than a load or whose node is not empty
-(`Module.mdBad` with
-every function, by one index of the nodes, the start's rules too). Errors name the
-offending callee, the assembly's template and constraints, for a recognized form the check that
-fails, the branching block and the entry
-block, the entry block with a `phi`, and the instruction, operand or result (a type inside a
+refuses, no attribute group or metadata node number, defined or a function's group, is 2^32 or
+more (`Module.idsBad`), no numbered global or function name is one the printed text would not
+read back as it (`Module.globNumsBad`), no metadata node number and no named metadata name is
+defined twice, every numbered definition is a node, every node number a named metadata lists or a
+node refers to is defined, no numbered metadata node holds a typed value that is no constant of its
+type, no named metadata has the empty name (printed `! = !{…}`, which no parser reads back),
+every operand of `!llvm.module.flags` is a module flag LangRef admits and this library checks,
+no other named metadata has the prefix `llvm.`, no attribute group ID is defined twice and no group
+has no attributes (`Module.groupsBad`), no `ptx_kernel` definition has launch limits
+`Module.limitsBad` refuses (its `!nvvm.annotations` keys with its string attributes: a key twice,
+the attribute `"nvvm.maxntid"` or `"nvvm.reqntid"` twice, or `reqntid` with `maxntid`, PTX ISA 9.5,
+section 11.5.3), and no statement carries two attachments of one kind, an attachment whose node is
+not defined, an attachment of a kind other than `!invariant.load` and `!noundef`, or one of these on
+an instruction other than a load or whose node is not empty (`Module.mdBad` with every function, by
+one index of the nodes, the start's rules too). Errors name the offending callee, the assembly's
+template and constraints, for a recognized form the check that fails, the branching block and the
+entry block, the entry block with a `phi`, and the instruction, operand or result (a type inside a
 constant operand is the
 operand's, with its block and statement number), terminator operand (with its block), parameter,
 global or global's initializer and the type with no size, each with its function. Then, for each
@@ -2042,8 +2074,12 @@ one whose type and the result type are not valid `bitcast` operands; a declarati
 recognized intrinsic is refused before, whatever its attributes); no intrinsic declaration has a
 calling convention other than the
 default (`Func.convBad`: every call the parser reads is of the default; both by `Func.declBad`);
-no name LangRef reserves (`Module.reservedBad`), no symbol with linkage keywords LangRef does not
-allow and no declaration of a linkage other than `external` or `extern_weak`
+no name LangRef reserves (`Module.reservedBad`), no name the lexer refuses (empty, or with a
+NUL), no global or function name twice, no local its function's name table lacks, no numbered
+local name that the printed text would not read back as it (an unnamed parameter or result
+taking the next number) and no local name twice (`Module.namesBad`, a check the start does not
+repeat), no symbol with linkage keywords
+LangRef does not allow and no declaration of a linkage other than `external` or `extern_weak`
 (`Module.declLinkBad`), and no global of a type LangRef does not allow (`Module.tyBad`), first; no
 `atomicrmw` of a bit width at the layout no power of two of at least 8 (`Func.rmwBad` with the
 pointer sizes of the layout parsed here, the `Program`'s), last; no definition
@@ -2087,11 +2123,7 @@ that name it, so `noundef`, `byval` or `range` in one is refused; or `Attr.paylo
 `memory(...)` of other items than LangRef's locations and access kinds) or a pair of attributes
 LangRef forbids together (`Attr.pairBad`: `noinline` with `alwaysinline`, `optnone` with `minsize`
 or `optsize`; a group is the whole set of function attributes of a function that names it, the
-parser reading no other); no `ptx_kernel` definition has launch limits `MD.limitsWhy` refuses, of
-its string attributes with its `!nvvm.annotations` keys (the attribute `"nvvm.reqntid"` with
-`"nvvm.maxntid"` or a key `maxntidx`, `maxntidy` or `maxntidz`, and the reverse: PTX ISA 9.5,
-section 11.5.3; either attribute twice, whose values LLVM's reader and this library's need not
-take alike); and no statement is one `Inst.staticBad` refuses and no
+parser reading no other); and no statement is one `Inst.staticBad` refuses and no
 terminator one `Term.classBad` or `Term.retBad` refuses (`Func.staticBadAt`, whose reason names the
 function, block and statement or terminator): the static check of each operand's class, `select`,
 `llvm.vector.extract`, `switch` and `ret`, on every function, called or not (`Func.check` repeats
@@ -2101,6 +2133,7 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
   let layout ← Sem.Layout.parse (m.datalayout.getD "")
   let defs := m.funcs.toList.filter (fun f => !f.blocks.isEmpty) |>.map (·.name)
   if let some e := m.reservedBad then throw e
+  if let some e := m.namesBad then throw e
   if let some e := m.declLinkBad then throw e
   if let some e := m.tyBad then throw e
   if let some e := m.mdBad m.funcs.toList then throw e
@@ -2114,16 +2147,6 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
     if let some e := Attr.pairBad as then
       throw s!"not well formed: the attribute group #{k} holds {e}, and a group is the whole set \
         of function attributes of each function that names it"
-  -- each kernel's launch limits, its string attributes with its `!nvvm.annotations` keys
-  -- (`MD.limitsWhy`; `Module.mdBad` checks the keys alone, as the start does)
-  let ann := ((m.namedMD.toList.find? (·.1 == "nvvm.annotations")).map (·.2)).getD []
-  let nodes := (MD.index m.mds.toList).1
-  for f in m.funcs do
-    if f.cconv == some "ptx_kernel" && !f.blocks.isEmpty then
-      let attrs := ((m.attrGroups.find? (some ·.1 == f.group)).map (·.2)).getD []
-      let keys := MD.annotKeysOn nodes ann f.name
-      if let some e := MD.limitsWhy f.name keys
-          (attrs.filterMap fun | .str n _ => some n | _ => none) then throw e
   -- each intrinsic declaration with its member (a call's immediate positions are
   -- `Func.immPos` of its callee: the member's `Intrinsic.imm` and the declaration's `immarg`)
   let imms ← m.funcs.toList.filter (·.blocks.isEmpty) |>.mapM fun f => do

@@ -32,7 +32,7 @@ Proved:
 * `lnorm_error`, in binary32, for every tree over `0, …, n - 1`, `n ≤ 2 ^ 24`, inputs within `B`
   in magnitude, weights, biases, `ε > 0` and oracle number of `rsqrt.approx`: the finite output
   at `j` is within `(u, lnErr …)` of TorchLean's real layer norm
-  `TorchLean.TransformerBlock.layerNorm γ β ε x j`.
+  `TorchLean.Roundoff.TransformerBlock.layerNorm γ β ε x j`.
 * `rmsOut_error` and `rmsnorm_error`: the same for RMS norm, against the real value
   `x j / √(𝔼 k, x k ^ 2 + ε) · γ j`. TorchLean's `TorchLean.Tensor.rmsNorm` divides by the row's
   largest magnitude first and has no proved closed form over the reals (its docstring states this
@@ -181,7 +181,7 @@ and the variance word are finite, the operand `s = v + ε` of `rsqrt.approx` is 
 and normal, `u + lnDev u η B t.depth V / (V + ε) < 1` (`V` the inputs' variance) and the output
 `lnorm t x g b ε k fused j` is finite, then the output is within FloatLib's mixed error
 `(u, lnErr u η e κ (1 / √(V + ε)) (g j) (x j - 𝔼 x))` of TorchLean's real layer norm
-`TorchLean.TransformerBlock.layerNorm g b ε x j`, with `e = (welfErr u η B t.depth).1` and
+`TorchLean.Roundoff.TransformerBlock.layerNorm g b ε x j`, with `e = (welfErr u η B t.depth).1` and
 `κ = rsqrtRel u rsqrtErr (lnDev u η B t.depth V) (V + ε)`. `wmean_error`, `wvar_error`,
 `Sem.rsqrt_close`, `rsqrt_rel` and `lnOut_error`. Nothing is claimed when the output is infinite
 or a NaN. -/
@@ -201,7 +201,7 @@ theorem lnorm_error {n : ℕ} (t : ReductionTree (Fin n)) (ht : t.leaves.Perm (L
           (TorchLean.var (fun j => (x j).toReal) + ε.toReal) < 1)
     (j : Fin n) (h : (lnorm t x g b ε k fused j).isFinite = true) :
     MixedError (lnorm t x g b ε k fused j).toReal
-      (TorchLean.TransformerBlock.layerNorm (fun j => (g j).toReal) (fun j => (b j).toReal)
+      (TorchLean.Roundoff.TransformerBlock.layerNorm (fun j => (g j).toReal) (fun j => (b j).toReal)
         ε.toReal (fun j => (x j).toReal) j)
       (Model.unitRoundoffAt .binary32)
       (lnErr (Model.unitRoundoffAt .binary32) (Model.underflowErrorAt .binary32)
@@ -227,11 +227,11 @@ theorem lnorm_error {n : ℕ} (t : ReductionTree (Fin n)) (ht : t.leaves.Perm (L
   have er := rsqrt_rel es' (add_pos_of_nonneg_of_pos hV hε) hδ hρ
     (Sem.rsqrt_close hs hz hsub hsg k).2
   have eo := lnOut_error rfl fused eμ er h
-  have hL : TorchLean.TransformerBlock.layerNorm (fun j => (g j).toReal) (fun j => (b j).toReal)
+  have hL : TorchLean.Roundoff.TransformerBlock.layerNorm (fun j => (g j).toReal) (fun j => (b j).toReal)
       ε.toReal (fun j => (x j).toReal) j = ((x j).toReal - 𝔼 i, (x i).toReal) *
         (1 / √(TorchLean.var (fun j => (x j).toReal) + ε.toReal)) * (g j).toReal +
         (b j).toReal := by
-    simp only [TorchLean.TransformerBlock.layerNorm]
+    simp only [TorchLean.Roundoff.TransformerBlock.layerNorm]
     ring
   rw [hL]
   exact eo

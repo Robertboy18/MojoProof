@@ -74,8 +74,31 @@ text whose program is edited before the start (`runText`):
   the default calling convention) is refused at import and at the start; a kernel with a `reqntid`
   key and a `maxntid` key, in one entry or two, or a key twice, is refused at import and at the
   start of every kernel (`MD.limitsWhy`, PTX ISA 9.5, 11.5.3), each key alone passes; the importer
-  refuses the attributes `"nvvm.reqntid"` and `"nvvm.maxntid"` together, either with an entry of
-  the other limit, or either twice;
+  and the start of every kernel (`Module.limitsBad`) refuse the attributes `"nvvm.reqntid"` and
+  `"nvvm.maxntid"` together, either with an entry of the other limit, or either twice, and a run
+  is refused at the start, of `@k` with `"nvvm.maxntid"` at 64 then 32 at 64 threads (which the
+  launch check alone admits) and of `@ok` beside `@bad` with both attributes; one attribute
+  passes;
+* attribute groups (`Module.groupsBad`): an ID defined twice is refused by the text parser and,
+  built otherwise (a second `#0` holding both limits), by the importer's check, at the start and
+  at a launch of 64 threads, which the launch check alone admits; at `#1` it passes and runs; a
+  group with no attributes is refused at its line by the parser and, built otherwise, by the
+  importer's check and the start; two kernels on distinct groups pass;
+* many attribute groups (`Module.groupMap`, `Func.attrsIn`): 200 kernels, each on its own group,
+  are imported and start, and so do they with one `"target-cpu"` on every group; the last group's
+  other `"target-cpu"`, its `"target-cpu"` of no `.target` name or twice, and its `+ptx` version
+  other than the others' are refused at the start; the module's target and bound (`Module.cpu`,
+  `Module.ptxBound`) are those of the groups that state them, the last group's alone included;
+* numbered IDs of 2^32 or more (`Lexer.idFits`, `Module.idsBad`): `#4294967296` (defined, or a
+  function's group) and `#18446744073709551616`, `%4294967296`, `@4294967296`, the label
+  `4294967296:` and `!4294967296` (defined, a node's operand, an attachment) are refused by the
+  lexer at their line (`llvm-as` refuses the `!n` alone, and reads the others modulo 2^32); at
+  4294967295 each passes, except `%4294967295`, `@4294967295` and the label `4294967295:`,
+  refused at their line (`llvm-as` reads 2^32 - 1 there as no number), and so an unnamed value
+  after `%4294967294`; built otherwise, a group `#4294967296`,
+  defined or only a function's group, and a node `!4294967296` are refused by the importer's
+  check and at the start, and so is a run of 64 threads with `#4294967296` at
+  `"nvvm.maxntid"="32"`, which the launch check alone admits; at 4294967295 they pass;
 * the start's fault names its class once (`unsupported: the named metadata !llvm.ident, ...`);
 * metadata names (`Lexer`, `Printer.mdName`): `!ro\6ft` is `!root` (it passes, and with `!root`
   is the name defined twice), `!\31x` is `!1x`, `!llvm\2Eident` is `!llvm.ident`
@@ -277,6 +300,22 @@ def bcastText : String := include_str "../tests/foot/base_bcast.nvptx.ll"
 #guard modMsg { textMod (spaceKernel "") with mds := #[(0, .node [.val ⟨i32, .int 1⟩])] } == "ok"
 #guard modMsg { textMod (spaceKernel "") with
   globals := #[⟨"g", ["internal"], 1, false, i32, some (.int 0), some 4⟩] } == "ok"
+
+-- A node's pointer to a name is at the name's address space (`Module.spaces`, which the node
+-- check reads from `Module.spaceMap`): a global's declared one, 0 for a function, none for an
+-- intrinsic or an undeclared name. Accepted: `ptr addrspace(3) @g` of an `addrspace(3)` global
+-- and `ptr @k` of the kernel. Refused at import, named: `ptr @g`, `ptr addrspace(3) @k`,
+-- `ptr @llvm.nvvm.read.ptx.sreg.tid.x` and `ptr @nope`.
+#guard importMsg ("@g = internal addrspace(3) global i32 undef, align 4\n" ++ spaceKernel "" ++
+  "!0 = !{ptr addrspace(3) @g, ptr @k}\n") == "ok"
+#guard hasText (importMsg ("@g = internal addrspace(3) global i32 undef, align 4\n" ++
+  spaceKernel "" ++ "!0 = !{ptr @g}\n")) "!0 holds the global @g of address space 3"
+#guard hasText (importMsg ("@g = internal addrspace(3) global i32 undef, align 4\n" ++
+  spaceKernel "" ++ "!0 = !{ptr addrspace(3) @k}\n")) "!0 holds the global @k of address space 0"
+#guard hasText (importMsg ("declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n" ++ spaceKernel "" ++
+  "!0 = !{ptr @llvm.nvvm.read.ptx.sreg.tid.x}\n")) "!0 holds the intrinsic"
+#guard hasText (importMsg (spaceKernel "" ++ "!0 = !{ptr @nope}\n"))
+  "!0 holds @nope, which no global or function"
 
 -- LLVM's assembler (`LLParser::parseArrayVectorType`): an array's count is a 64-bit integer, a
 -- vector's a 32-bit one ("size too large for vector"). Refused, named, at import; hand-built,
@@ -747,6 +786,226 @@ def onBad (k : String) (v : Nat) : String := s!"ptr @bad, !\"{k}\", i32 {v}"
 #guard importMsg (limitsText [onBad "reqntidx" 32] "\"nvvm.reqntid\"=\"32\"") == "ok"
 #guard importMsg (limitsText [] "\"nvvm.maxntid\"=\"64\"") == "ok"
 
+-- The start of each kernel refuses them too, of `@bad` and of `@ok` beside it, by the importer's
+-- one definition (`Module.limitsBad`, which `Module.mdBad` runs), its fault naming its class once:
+-- `@bad` with both attributes, or with one and an entry of the other limit, or with either
+-- attribute twice, at one value or two. One attribute, alone or with an entry of its own limit,
+-- passes at the start of both kernels.
+#guard [("\"nvvm.maxntid\"=\"64\" \"nvvm.reqntid\"=\"32\"", []),
+    ("\"nvvm.reqntid\"=\"32\"", [onBad "maxntidx" 64]),
+    ("\"nvvm.maxntid\"=\"64\"", [onBad "reqntidx" 32])].all fun (ats, es) =>
+  ["ok", "bad"].all fun g => hasText (parsedFnMsg (limitsText es ats) g)
+    "unsupported: @bad has both launch limits, reqntid and maxntid"
+#guard [("maxntid", "64", "32"), ("maxntid", "32", "64"), ("reqntid", "32", "64"),
+    ("reqntid", "32", "32")].all fun (k, v, w) =>
+  ["ok", "bad"].all fun g =>
+    hasText (parsedFnMsg (limitsText [] s!"\"nvvm.{k}\"=\"{v}\" \"nvvm.{k}\"=\"{w}\"") g)
+      s!"unsupported: two \"nvvm.{k}\" attributes of @bad"
+/--
+info: "unsupported: two \"nvvm.maxntid\" attributes of @bad, of which llvm-as 24 keeps the last
+value and this library reads the first"
+-/
+#guard_msgs in
+#eval parsedFnMsg (limitsText [] "\"nvvm.maxntid\"=\"64\" \"nvvm.maxntid\"=\"32\"") "ok"
+#guard [("\"nvvm.maxntid\"=\"64\"", []), ("\"nvvm.reqntid\"=\"32\"", []),
+    ("\"nvvm.reqntid\"=\"32\"", [onBad "reqntidx" 32]),
+    ("\"nvvm.maxntid\"=\"64\"", [onBad "maxntidx" 64])].all fun (ats, es) =>
+  ["ok", "bad"].all fun g => parsedFnMsg (limitsText es ats) g == "ok"
+
+/-- Program `P` with the attribute `a` added to the end of each of its attribute groups. -/
+def addAttr (a : Attr) (P : Program) : Program :=
+  { P with module := { P.module with
+    attrGroups := P.module.attrGroups.map fun (k, ats) => (k, ats ++ [a]) } }
+
+-- Runs (`runText`, whose `edit` adds the attribute after the importer's check): with
+-- `"nvvm.maxntid"` at 64 then 32, the launch check alone admits a block of 64 threads (it reads
+-- the first value, `Func.strAttr`) and the start of `@k` is refused; so is the start of `@ok`, the
+-- first kernel, beside `@bad` with `"nvvm.maxntid"` and `"nvvm.reqntid"`. Each unedited text runs.
+#guard textLaunchMsg ("define ptx_kernel void @k(ptr addrspace(1) %0) #0 {\n  ret void\n}\n\
+  attributes #0 = { \"nvvm.maxntid\"=\"64\" \"nvvm.maxntid\"=\"32\" }\n") 64 == "ok"
+#guard (faults "two maxntid attributes at 64 threads" "attributes of @k, of which llvm-as 24 keeps"
+  (runText ("define ptx_kernel void @k(ptr addrspace(1) %0) #0 {\n  ret void\n}\n\
+    attributes #0 = { \"nvvm.maxntid\"=\"64\" }\n") 64 (fun p => [p])
+    (edit := addAttr (.str "nvvm.maxntid" "32")))).isEmpty
+#guard (runText ("define ptx_kernel void @k(ptr addrspace(1) %0) #0 {\n  ret void\n}\n\
+  attributes #0 = { \"nvvm.maxntid\"=\"64\" }\n") 64 (fun p => [p])).isOk
+#guard (faults "@ok beside @bad with both limits" "@bad has both launch limits, reqntid and maxntid"
+  (runText ("define ptx_kernel void @ok(ptr addrspace(1) %0) {\n  ret void\n}\n\
+    define ptx_kernel void @bad(ptr addrspace(1) %0) #0 {\n  ret void\n}\n\
+    attributes #0 = { \"nvvm.maxntid\"=\"64\" }\n") 32 (fun p => [p])
+    (edit := addAttr (.str "nvvm.reqntid" "32")))).isEmpty
+#guard (runText ("define ptx_kernel void @ok(ptr addrspace(1) %0) {\n  ret void\n}\n\
+  define ptx_kernel void @bad(ptr addrspace(1) %0) #0 {\n  ret void\n}\n\
+  attributes #0 = { \"nvvm.maxntid\"=\"64\" }\n") 32 (fun p => [p])).isOk
+
+/-- `@k` with the attribute group `#0 = { "nvvm.maxntid"="64" }`. -/
+def max64 : String :=
+  "define ptx_kernel void @k(ptr addrspace(1) %0) #0 {\n  ret void\n}\n\
+  attributes #0 = { \"nvvm.maxntid\"=\"64\" }\n"
+
+/-- The attribute group `#k = { "nvvm.maxntid"="32" "nvvm.reqntid"="32" }`. -/
+def both32 (k : Nat) : Nat × List Attr := (k, [.str "nvvm.maxntid" "32", .str "nvvm.reqntid" "32"])
+
+/-- Program `P` with the attribute group `g` after its groups. -/
+def addGroup (g : Nat × List Attr) (P : Program) : Program :=
+  { P with module := { P.module with attrGroups := P.module.attrGroups.push g } }
+
+/-- The module of `max64` with the attribute group `g` after its group. -/
+def max64With (g : Nat × List Attr) : Module :=
+  { textMod max64 with attrGroups := (textMod max64).attrGroups.push g }
+
+-- An attribute group ID defined twice (`Module.groupsBad`, which `Module.mdBad` runs): `llvm-as`
+-- 15 and 24 accept it and keep the last definition, and this library reads the first
+-- (`Func.attrs`). The text parser refuses the text (`Module.twice`); built otherwise, `max64`'s
+-- module with a second `#0` holding both limits at 32 is refused by the importer's check, at the
+-- start of `@k` and at its launch of 64 threads, which the launch check alone admits. With the
+-- second group at `#1` the module passes and the launch runs.
+#guard importMsg (max64 ++ "attributes #0 = { \"nvvm.maxntid\"=\"32\" \"nvvm.reqntid\"=\"32\" }\n")
+  == "'#0' defined twice"
+#guard hasText (modMsg (max64With (both32 0))) "unsupported: the attribute group #0 is defined \
+  twice, where LLVM's parser keeps the last definition; this library reads one"
+#guard hasText (kMsg (max64With (both32 0))) "unsupported: the attribute group #0 is defined twice"
+#guard launchMsg (max64With (both32 0)) 64 == "ok"
+#guard (faults "a second #0 at 64 threads" "the attribute group #0 is defined twice"
+  (runText max64 64 (fun p => [p]) (edit := addGroup (both32 0)))).isEmpty
+#guard modMsg (max64With (both32 1)) == "ok"
+#guard kMsg (max64With (both32 1)) == "ok"
+#guard (runText max64 64 (fun p => [p]) (edit := addGroup (both32 1))).isOk
+
+-- A group with no attributes, used or not: LLVM's parser refuses it ("attribute group has no
+-- attributes", `llvm-as` 15 and 24), and so does this library's, at its line; built otherwise, the
+-- importer's check and the start refuse it (`Module.groupsBad`), a kernel naming it or not. Two
+-- kernels on distinct groups, with one limit each, pass at import and at the start of each.
+#guard importMsg (max64 ++ "attributes #1 = { }\n") ==
+  "line 5: not well formed: attribute group has no attributes (#1)"
+#guard importMsg ("attributes #1 = { }\n" ++ max64) ==
+  "line 1: not well formed: attribute group has no attributes (#1)"
+#guard hasText (modMsg (max64With (1, [])))
+  "not well formed: attribute group has no attributes (#1)"
+#guard hasText (kMsg (max64With (1, []))) "attribute group has no attributes (#1)"
+#guard hasText (kMsg { textMod max64 with attrGroups := #[(0, [])] })
+  "unsupported: not well formed: attribute group has no attributes (#0)"
+#guard hasText (StartAttrs.groupMsg []) "attribute group has no attributes (#0)"
+#guard importMsg ("define ptx_kernel void @a() #0 {\n  ret void\n}\n\
+  define ptx_kernel void @b() #1 {\n  ret void\n}\nattributes #0 = { \"nvvm.maxntid\"=\"64\" }\n\
+  attributes #1 = { \"nvvm.reqntid\"=\"32\" }\n") == "ok"
+#guard ["a", "b"].all fun g => parsedFnMsg ("define ptx_kernel void @a() #0 {\n  ret void\n}\n\
+  define ptx_kernel void @b() #1 {\n  ret void\n}\nattributes #0 = { \"nvvm.maxntid\"=\"64\" }\n\
+  attributes #1 = { \"nvvm.reqntid\"=\"32\" }\n") g == "ok"
+
+/-- `max64` with the attribute group `#k = { "nvvm.maxntid"="64" }` after its group, at line 5. -/
+def max64At (k : String) : String :=
+  max64 ++ "attributes #" ++ k ++ " = { \"nvvm.maxntid\"=\"64\" }\n"
+
+/-- The module of `max64` whose functions name the group `k`, with the group `#k = {
+"nvvm.maxntid"="64" }` after its group when `defd`. -/
+def groupAt (k : Nat) (defd : Bool) : Module :=
+  let m := if defd then max64With (k, [.str "nvvm.maxntid" "64"]) else textMod max64
+  { m with funcs := m.funcs.map fun f => { f with group := some k } }
+
+/-- The module of `max64` with the metadata node `!k = !{}`, listed by the named metadata `!foo`
+when `listed`. -/
+def nodeAt (k : Nat) (listed : Bool) : Module :=
+  { textMod max64 with mds := #[(k, .node [])], namedMD := if listed then #[("foo", [k])] else #[] }
+
+/-- The importer's check's refusal of a group number of 2^32 or more (`Module.idsBad`). -/
+def groupTooLarge : String := "unsupported: the attribute group number #4294967296 does not fit \
+  32 bits, where llvm-as 15 and 24 read it modulo 2^32, as another group"
+
+/-- The lexer's and the parser's refusal of a local `%4294967295` or a label `4294967295:`
+(`Lexer.sigName`). -/
+def noNum : String := "unsupported: '%4294967295', which llvm-as reads as no number"
+
+-- Numbered IDs of 2^32 or more (`Lexer.idFits`): `llvm-as` 15.0.7 and 24.0.0git read such a
+-- `%n`, `@n`, `n:` or `#n` as the number modulo 2^32 (both accept `max64At "4294967296"`, reading
+-- `#4294967296` as `#0`, and read `@4294967296` as `@0`, `%4294967296` as `%0` and a label
+-- `4294967296:` as `0:`), and refuse such a `!n` ("expected 32-bit integer (too large)"). This
+-- library's lexer refuses each at its line. Each passes at 4294967295, except `%4294967295`,
+-- `@4294967295` and a label `4294967295:` (`Lexer.sigName`), refused at their line: both
+-- `llvm-as` refuse a reference to `%4294967295` ("use of undefined value '%4294967295'") and read
+-- a block's `4294967295:` and an instruction's `%4294967295 = ...` as the next unnamed one;
+-- 24.0.0git reads a defined `@4294967295` as the next unnamed global, 15.0.7 refuses it. So the
+-- parser refuses an unnamed value after `%4294967294`.
+#guard importMsg (max64At "4294967296") == "line 5: invalid value number 4294967296 (too large)"
+#guard importMsg (max64At "18446744073709551616") ==
+  "line 5: invalid value number 18446744073709551616 (too large)"
+#guard importMsg (max64At "4294967295") == "ok"
+#guard importMsg "define ptx_kernel void @k(ptr addrspace(1) %0) #4294967296 {\n  ret void\n}\n" ==
+  "line 1: invalid value number 4294967296 (too large)"
+#guard importMsg ("define ptx_kernel void @k(ptr addrspace(1) %0) #4294967295 {\n  ret void\n}\n\
+  attributes #4294967295 = { \"nvvm.maxntid\"=\"64\" }\n") == "ok"
+#guard importMsg "define ptx_kernel void @k(ptr addrspace(1) %4294967296) {\n  ret void\n}\n" ==
+  "line 1: invalid value number 4294967296 (too large)"
+#guard importMsg "define ptx_kernel void @k(ptr addrspace(1) %4294967295) {\nentry:\n\
+  ret void\n}\n" == "line 1: " ++ noNum
+#guard importMsg "define ptx_kernel void @k(ptr addrspace(1) %4294967294) {\nentry:\n\
+  ret void\n}\n" == "ok"
+#guard importMsg "define ptx_kernel void @k(ptr addrspace(1) %4294967294) {\n  ret void\n}\n" ==
+  "line 2: unsupported: an unnamed value numbered 4294967295, after '%4294967294', which llvm-as \
+  reads as no number"
+#guard importMsg "@4294967296 = addrspace(1) global i32 0, align 4\n" ==
+  "line 1: invalid value number 4294967296 (too large)"
+#guard importMsg "@4294967295 = addrspace(1) global i32 0, align 4\n" ==
+  "line 1: unsupported: '@4294967295', which llvm-as reads as no number"
+#guard importMsg "@4294967294 = addrspace(1) global i32 0, align 4\n" == "ok"
+#guard importMsg "define ptx_kernel void @k() {\n  br label %4294967296\n4294967296:\n\
+  ret void\n}\n" ==
+  "line 2: invalid value number 4294967296 (too large)"
+#guard importMsg "define ptx_kernel void @k() {\n  br label %4294967295\n4294967295:\n\
+  ret void\n}\n" == "line 2: " ++ noNum
+#guard importMsg "define ptx_kernel void @k() {\n4294967295:\n  ret void\n}\n" ==
+  "line 2: " ++ noNum
+#guard importMsg "define ptx_kernel void @k() {\n  br label %4294967294\n4294967294:\n\
+  ret void\n}\n" == "ok"
+#guard importMsg "define ptx_kernel void @k() {\nentry:\n  %4294967295 = add i32 1, 1\n\
+  ret void\n}\n" == "line 3: " ++ noNum
+#guard importMsg "define ptx_kernel void @k() {\nentry:\n  %4294967294 = add i32 1, 1\n\
+  add i32 1, 1\n  ret void\n}\n" == "line 4: unsupported: an unnamed value numbered 4294967295, \
+  after '%4294967294', which llvm-as reads as no number"
+#guard importMsg "define ptx_kernel void @k() {\nentry:\n  %4294967294 = add i32 1, 1\n\
+  ret void\n}\n" == "ok"
+#guard importMsg "!foo = !{!4294967296}\n!4294967296 = !{}\n" ==
+  "line 1: expected 32-bit integer (too large): !4294967296"
+#guard importMsg "!foo = !{!4294967295}\n!4294967295 = !{}\n" == "ok"
+#guard importMsg "!foo = !{!0}\n!0 = !{!4294967296}\n" ==
+  "line 2: expected 32-bit integer (too large): !4294967296"
+#guard importMsg "!foo = !{!0}\n!0 = !{!4294967295}\n!4294967295 = !{}\n" == "ok"
+#guard importMsg ("define ptx_kernel void @k(ptr addrspace(1) %0) {\n  %2 = load i32, \
+  ptr addrspace(1) %0, align 4, !invariant.load !4294967296\n  ret void\n}\n!4294967296 = !{}\n") ==
+  "line 2: expected 32-bit integer (too large): !4294967296"
+#guard importMsg ("define ptx_kernel void @k(ptr addrspace(1) %0) {\n  %2 = load i32, \
+  ptr addrspace(1) %0, align 4, !invariant.load !4294967295\n  ret void\n}\n!4294967295 = !{}\n") ==
+  "ok"
+
+-- Built otherwise (`Module.idsBad`, which `Module.mdBad` runs): `max64`'s module with a group
+-- `#4294967296` after its group, with `@k` naming it or not, or with `@k` naming it undefined, is
+-- refused by the importer's check and at the start of `@k`, and so is a run of 64 threads with
+-- the group at `"nvvm.maxntid"="32"`, which LLVM would read as a second `#0` (whose last
+-- definition it keeps) and the launch check alone admits; so is a node `!4294967296`, listed or
+-- not. At 4294967295 each passes.
+#guard modMsg (max64With (2 ^ 32, [.str "nvvm.maxntid" "64"])) == groupTooLarge
+#guard hasText (kMsg (max64With (2 ^ 32, [.str "nvvm.maxntid" "64"]))) groupTooLarge
+#guard [true, false].all fun d => modMsg (groupAt (2 ^ 32) d) == groupTooLarge &&
+  hasText (kMsg (groupAt (2 ^ 32) d)) groupTooLarge
+#guard launchMsg (max64With (2 ^ 32, [.str "nvvm.maxntid" "32"])) 64 == "ok"
+#guard (faults "a #4294967296 at 64 threads" "the attribute group number #4294967296 does not fit"
+  (runText max64 64 (fun p => [p]) (edit := addGroup (2 ^ 32, [.str "nvvm.maxntid" "32"])))).isEmpty
+#guard [true, false].all fun l =>
+  modMsg (nodeAt (2 ^ 32) l) == "not well formed: the metadata node number !4294967296 does not \
+    fit 32 bits (llvm-as 15 and 24: \"expected 32-bit integer (too large)\")" &&
+  hasText (kMsg (nodeAt (2 ^ 32) l)) "the metadata node number !4294967296 does not fit 32 bits"
+#guard modMsg (max64With (2 ^ 32 - 1, [.str "nvvm.maxntid" "64"])) == "ok"
+#guard modMsg (groupAt (2 ^ 32 - 1) true) == "ok" && kMsg (groupAt (2 ^ 32 - 1) true) == "ok"
+#guard [true, false].all fun l => modMsg (nodeAt (2 ^ 32 - 1) l) == "ok" &&
+  kMsg (nodeAt (2 ^ 32 - 1) l) == "ok"
+#guard (runText max64 64 (fun p => [p])
+  (edit := addGroup (2 ^ 32 - 1, [.str "nvvm.maxntid" "64"]))).isOk
+
+/-- A function that names no attribute group has no function attributes, in every module
+(`Func.attrs_groupMap`). -/
+theorem attrs_noGroup (md : Module) (fn : Func) (h : fn.group = none) : fn.attrs md = [] := by
+  simp [Func.attrs_groupMap, h]
+
 /-- The kernel `@k` storing the result of its call to `define i32 @h()`, a function of the
 default calling convention, with the `!nvvm.annotations` entry `!0 = !{e}`. -/
 def callerText (e : String) : String :=
@@ -891,5 +1150,56 @@ example {m : Module} {sha : String} {P : Program} (h : m.check sha = .ok P) {f :
   have he := (Module.check_lookup_lifetime h hf hb).1 hl
   rw [hn] at he
   exact absurd he (by decide)
+
+/-! ## Many kernels, each on its own attribute group
+
+The start reads the functions' target attributes (`Module.cpuMixed`, `Func.targetBad`) in one map
+of the module's attribute groups (`Module.groupMap`, `Func.attrsIn`), built once a check: at 200
+kernels, each on its own group, the verdicts are those of each kernel's own group. -/
+
+/-- `n` kernels `@k<i>`, kernel `i` on its own attribute group `#i` holding
+`"nvvm.maxntid"="64"` and then the text `extra i`. -/
+def manyGroups (n : Nat) (extra : Nat → String := fun _ => "") : String :=
+  String.join ((List.range n).map fun i =>
+    s!"define ptx_kernel void @k{i}(ptr addrspace(1) %0) #{i} \{\n  ret void\n}\n") ++
+  String.join ((List.range n).map fun i =>
+    s!"attributes #{i} = \{ \"nvvm.maxntid\"=\"64\"{extra i} }\n")
+
+/-- The string attribute `"key"="v"` after a space. -/
+def strAt (key v : String) : String := s!" \"{key}\"=\"{v}\""
+
+/-- The target and the PTX ISA version bound (`Module.cpu`, `Module.ptxBound`) of the module that
+`textMod` reads from the text `s`. -/
+def targetOf (s : String) : Option String × Option Nat :=
+  let m := textMod s
+  (m.cpu, m.ptxBound)
+
+#guard importMsg (manyGroups 200) == "ok"
+#guard parsedFnMsg (manyGroups 200) "k0" == "ok" && parsedFnMsg (manyGroups 200) "k199" == "ok"
+-- one target on every kernel: started; the last kernel's group naming another: refused
+#guard parsedFnMsg (manyGroups 200 fun _ => strAt "target-cpu" "sm_80") "k0" == "ok"
+#guard hasText (parsedFnMsg (manyGroups 200 fun i =>
+    strAt "target-cpu" (if i == 199 then "sm_90" else "sm_80")) "k0")
+  "functions with different target-cpu values"
+-- the last kernel's group: a target of no `.target` name, two "target-cpu"; two +ptx versions
+#guard hasText (parsedFnMsg (manyGroups 200 fun i =>
+    if i == 199 then strAt "target-cpu" "gfx90a" else "") "k0")
+  "target-cpu \"gfx90a\" of @k199, which names no target"
+#guard hasText (parsedFnMsg (manyGroups 200 fun i =>
+    if i == 199 then strAt "target-cpu" "sm_80" ++ strAt "target-cpu" "sm_80" else "") "k0")
+  "two \"target-cpu\" attributes of @k199"
+#guard hasText (parsedFnMsg (manyGroups 200 fun i =>
+    strAt "target-features" (if i == 199 then "+ptx81" else "+ptx80")) "k0")
+  "two different +ptxNN target features"
+-- the module's target and bound: none with none stated; one target on every group, with the
+-- version that introduced it or a larger +ptx; a target on the last group alone; two targets
+#guard targetOf (manyGroups 200) == (none, none)
+#guard targetOf (manyGroups 200 fun _ => strAt "target-cpu" "sm_80") == (some "sm_80", some 70)
+#guard targetOf (manyGroups 200 fun _ => strAt "target-cpu" "sm_80" ++
+    strAt "target-features" "+ptx81") == (some "sm_80", some 81)
+#guard targetOf (manyGroups 200 fun i => if i == 199 then strAt "target-cpu" "sm_90" else "") ==
+  (some "sm_90", some 78)
+#guard targetOf (manyGroups 200 fun i =>
+    strAt "target-cpu" (if i == 199 then "sm_90" else "sm_80")) == (none, none)
 
 end MojoProofTest.ImportText

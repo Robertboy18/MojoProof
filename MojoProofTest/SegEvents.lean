@@ -369,7 +369,7 @@ theorem gevm_buffer (L : Launch) (hL : L.Valid) (hx : L.block .x = 1024)
       (∃ blk, m₂.blocks b = some blk ∧ blk.addr + 4096 ≤ 2 ^ (gevm.prog.layout.ptr 3).1) ∧
       m₂.Holds gevm.prog.layout b (.fp .float) (Val.ofFloat .float)
         (rowMajor gevm.prog.layout (.fp .float) 0)
-        (TorchLean.Tensor.Rep.ofFn fun i : TorchLean.Shape.Coord [1024] =>
+        (TorchLean.Tensor.ofCoordFn fun i : TorchLean.Shape.Coord [1024] =>
           Model.ofBits (acc (1024 * g + tpose 32 i.1.val))) := by
   subst h₂
   rw [Mem.log_barriers]
@@ -465,11 +465,11 @@ theorem gevm_reads (L : Launch) (hL : L.Valid) (hx : L.block .x = 1024)
     (hF : ∃ blk, m₀.blocks b = some blk ∧ blk.addr + 4096 ≤ 2 ^ (gevm.prog.layout.ptr 3).1)
     (h₃ : Turns R₂ ns m₂ Es₂ m₃)
     (hR₂ : ∀ n ∈ ns, ∀ m m', R₂ n m m' →
-      ShflMem b g (TorchLean.Tensor.Rep.ofFn fun i : TorchLean.Shape.Coord [1024] =>
+      ShflMem b g (TorchLean.Tensor.ofCoordFn fun i : TorchLean.Shape.Coord [1024] =>
         Model.ofBits (acc (1024 * g + tpose 32 i.1.val))) m →
       m' = { m with trace := m'.trace }) :
     Turns (fun n m m' =>
-      ShflMem b g (TorchLean.Tensor.Rep.ofFn fun i : TorchLean.Shape.Coord [1024] =>
+      ShflMem b g (TorchLean.Tensor.ofCoordFn fun i : TorchLean.Shape.Coord [1024] =>
         Model.ofBits (acc (1024 * g + tpose 32 i.1.val))) m ∧ R₂ n m m') ns m₂ Es₂ m₃ := by
   refine (h₃.imp (P := ShflMem b g _) (fun n hn m m' hr hP => ⟨⟨hP, hr⟩, ?_⟩)
     (gevm_buffer L hL hx b g acc hR₁ hall h₁ bs h₂ hB hF)).1

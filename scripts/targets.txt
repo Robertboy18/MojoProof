@@ -362,6 +362,12 @@ MojoProof.Kernels.cumsumClear_safe.wit
 MojoProof.Kernels.bitonicF_safe.wit
 MojoProof.Kernels.bitonicT_safe.wit
 MojoProof.Kernels.qrscfNk_safe.wit
+# the access of a counted loop's round at its counter and a round's context with its last exit
+# made ret, which the loop route's last layer will read and no proof reads yet
+# (MojoProof/Kernels/FootLoopAcc)
+MojoProof.Sym.Kernel.accLoop_node
+MojoProof.Sym.Kernel.retHead_path
+MojoProof.Sym.Kernel.retHead_exit
 # block checker (Sym/Block, Sym/Term, Sym/Loop, Sym/PtrMem)
 MojoProof.Sym.Block.sound
 MojoProof.Sym.Block.sound_pathWith_ptrs
@@ -734,3 +740,16 @@ MojoProof.Sem.Kernel.intsOk_sound
 MojoProof.Kernels.fcrs_safe
 MojoProof.Kernels.fcrs_safe.sound_of
 MojoProof.Kernels.fcrs_safe.wit
+# repeat_interleave's emit kernel: the witness mojo_foot adds (MojoProof/Kernels/RepeatFoot)
+MojoProof.Kernels.repeat_safe.wit
+# the old forms of the held loads' theorems, each its form below a node at the last block's node
+# count, which no proof reads now (MojoProof/Kernels/FootEval, FootHold, FootPtr)
+MojoProof.Sym.Kernel.loadW_eval
+MojoProof.Sym.Kernel.loadW_val
+MojoProof.Sym.Kernel.Foot.loadAfter_val
+# repeat_interleave's emit kernel: the summary theorem mojo_foot adds, which no proof reads
+# (MojoProof/Kernels/RepeatFoot)
+MojoProof.Kernels.repeat_safe.sound_of
+# the footprint's word test at no word, which Kernel.Foot.pre?'s examples read and no proof does
+# (MojoProof/Kernels/FootDec)
+MojoProof.Sem.Kernel.wordsAt_nil

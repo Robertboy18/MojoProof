@@ -720,7 +720,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
    with `MojoProof.Core.ScalarEnc.decode_eq`, MojoProof/Core/Spec/Basic.lean:154, for the NaNs).
    `gemv_torchLean` (MojoProofTest/GemvTorch.lean:70), with the same premises: the same
    `MojoProof.Core.Kernel.Sound` for `TorchRows` (:40), the rows each within the spec's grade of
-   TorchLean's contraction `.matVec` of every real matrix and vector that the input words
+   TorchLean's contraction `.matvec` of every real matrix and vector that the input words
    approximate, read through `MojoProof.Import.torchLean` at that grade (`torchRows_of_rule`, :55,
    by the importer's `eq`).
    (c) gevm_kernel's grid run, by `Kernel.run_of_prefixes` (MojoProof/Sym/KernelWarps.lean:497;
@@ -871,7 +871,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
    `cols_holds`'s premise). A last block past `N` is outside the launch's premises ((c): the IR
    has no guard against `N`).
    TorchLean's form is
-   `MojoProof.Import.torchLean`'s `.vecMat` (`vecMat_eq`, MojoProof/Import/TorchLean.lean:121), as
+   `MojoProof.Import.torchLean`'s `.vecMat` (`vecMat_eq`, MojoProof/Import/TorchLean.lean:122), as
    in `gemv_torchLean`.
    (e) gevm_kernel's run through the prefix theorem. Built: it is (c)'s run.
    `GevmSound.kernel_sound`'s statement stays, and so does `GevmWarp1.grid`'s; only the run
@@ -960,7 +960,7 @@ The kernels' guards fix the premises of a specification:
   `gemv_kernel`).
 
 The value stored is the butterfly tree over the 32 lanes of each lane's strided loop sum, not
-the sequential dot product of `TorchLean.Tensor.matVecLoop`: the specification is `warpDot`
+the sequential dot product of `TorchLean.Tensor.matvecLoop`: the specification is `warpDot`
 (docs/proofs/warp-dot.md), with an error bound against the exact row (column) product:
 `warpDot_error`, `warpDot_matVec` and `warpDot_vecMat`, and the contraction-off word
 `warpDot_eq`. The float rule gemv's `MojoProof.Core.Kernel.Sound` is stated against: gemv's word per row,

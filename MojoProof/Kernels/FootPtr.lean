@@ -21,12 +21,15 @@ family (plan)"):
   with `k` below the buffer's count; `Kernel.Foot.PtrAt`: each `load` and `store` of a block has
   its statement and such a pointer, or, for a `load`, a register holding a pointer at offset 0 to
   a block no buffer's argument names (it does not say the block is a `byval` copy).
-* `Kernel.Foot.acc_ptr`: under `Kernel.Foot.effAt_reach`'s premises, each effect of the last
-  block of a path's prefix has its pointer (`Kernel.Foot.PtrAt`): the index's value is a word
-  (`Kernel.indexKey_val`), the thread's cell below the count of the guard the path takes
-  (`Kernel.indexKey_gidx`, `Kernel.Foot.Pre.taken_lt`), the base the buffer's pointer at offset 0
-  (`Kernel.Foot.Pre.base_val`), and the `getelementptr` the element's
-  (`Kernel.Foot.Pre.gep_node`).
+* `Kernel.Foot.acc_ptrBelow`: under `Kernel.Foot.effAt_reach`'s premises, when the held integer
+  loads below a node `J` of the last block of a path's prefix are words (`Kernel.IntLoadsBelow`),
+  each effect of that block whose operands there are below `J` has its pointer
+  (`Kernel.Foot.PtrAt`): the index's value is a word (`Kernel.indexKey_val`), the thread's cell
+  below the count of the guard the path takes (`Kernel.indexKey_gidx`, `Kernel.Foot.Pre.taken_lt`),
+  or a bounded index's word read with the held loads below its node (`Kernel.wordW_valBelow`), the
+  base the buffer's pointer at offset 0 (`Kernel.Foot.Pre.base_val`), and the `getelementptr` the
+  element's (`Kernel.Foot.Pre.gep_node`). `Kernel.Foot.acc_ptr`: so each effect of that block has
+  its pointer, with the held loads of `Kernel.Foot.load_ints` (below).
 * `Kernel.Foot.ElemAt.load`, `Kernel.Foot.ElemAt.load_at`: the `load` node through such a
   pointer of a read buffer is a defined value, a word for a float type (for the first, also for
   an integer type), at a memory with each read buffer's block of the caller's but for its bytes,
@@ -47,9 +50,13 @@ family (plan)"):
   encode). `Kernel.pathStores_append`: the store check of two paths
   joined; `Kernel.footOf_store_at`: each store of that block is a `store` statement's, its value
   one `Kernel.defV` accepts.
-* `Kernel.Foot.load_val`, `Kernel.Foot.load_words`: for every footprint, its buffers read,
-  written or both, each load through a buffer's element along a path is defined (a word for a
-  float or an integer type) when the blocks before it keep data bytes (`Kernel.Foot.KeepsData`);
+* `Kernel.Foot.load_valBelow`, `Kernel.Foot.loadAfter_valBelow`: for every footprint, its buffers
+  read, written or both, each load through a buffer's element along a path whose operands are
+  below a node `J` is defined (a word for a float or an integer type) when the blocks before it
+  keep data bytes (`Kernel.Foot.KeepsData`) and the held integer loads below `J` are words;
+  `Kernel.Foot.load_ints`: hence they are words at every node, by induction on the path's
+  prefixes and the node position (`Kernel.IntLoads`); `Kernel.Foot.load_val`,
+  `Kernel.Foot.loadAfter_val`, `Kernel.Foot.load_words`: so each such load is defined;
   `Kernel.Foot.store_vals`: each store's value along a path is defined, and encodes at its type
   to data bytes (`Kernel.encode_word_data`, `Kernel.encodeAll_data`, `Kernel.zero_data`);
   `Kernel.Foot.keepsData_at`, `Kernel.Foot.walk_keepsData`: so each block of the path keeps data
@@ -96,8 +103,9 @@ theorem Kernel.pathObls_append {P : Program} {fn : Func} {fuel : Nat} {sc bs : L
 /-- **The obligations of a path's prefix's last block pass `Kernel.oblOk`**, for every
 footprint `Kernel.footOf` gives, path `(l, ds, S) :: q` of its list, prefix `qb` of `q` and
 valuation `V`: each condition of the last block of `(l, ds, S) :: qb` passes `Kernel.oblOk` at
-fuel the path's length plus one, the footprint's scalars' parameters with the `noundef` integer
-ones (`Kernel.defArgs`), its buffers' parameters, the prefix's summaries (latest first) and the
+fuel the path's length plus one, the footprint's scalars' and words' parameters with the
+`noundef` integer ones (`Kernel.defArgs`), its buffers' parameters, the prefix's summaries (latest
+first) and the
 effects of the summary `V.lastWith` reaches
 (`Kernel.footOf_obls`). -/
 theorem Kernel.footOf_obl_at {P : Program} {fn : Func}
@@ -107,7 +115,7 @@ theorem Kernel.footOf_obl_at {P : Program} {fn : Func}
     {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q) (contract : Bool) (V : Valuation) :
     ∀ d ∈ (((l, ds, S) :: qb).getLast (List.cons_ne_nil _ _)).2.1,
       Kernel.oblOk P fn (((l, ds, S) :: q).length + 1)
-        (F.scalars.map (·.param) ++ Kernel.defArgs fn)
+        (F.scalars.map (·.param) ++ F.words.map (·.1) ++ Kernel.defArgs fn)
         (F.bufs.map (·.param))
         (((l, ds, S) :: qb).map (·.2.2)).reverse (V.lastWith contract l S qb).2.2.effs d =
         true := by
@@ -139,9 +147,10 @@ list of paths, footprint `F` that `Kernel.footOf P fn paths` gives, arguments `a
 gives `(g, c)`, thread `k` of `g` with frame `f`, memory `M`, step count `n`, path
 `(l, ds, S) :: q` of the list and prefix `qb` of `q`: `k` is below the launch's thread count;
 thread `k`'s entry valuation on `M` runs `fn` of `P` in `L.env k` (`Kernel.start_entry`); there
-each register naming a scalar's parameter or a `noundef` integer one (`Kernel.defArgs`) holds
-a word of the parameter's width (`Kernel.Foot.Pre.scalar_regs`, `Kernel.footOf_scalar_ty`;
-`Kernel.Foot.Pre.defArgs_regs`); and the blocks of
+each register naming a scalar's parameter, a word's (`Kernel.Foot.words`) or a `noundef` integer
+one (`Kernel.defArgs`) holds a word of the parameter's width (`Kernel.Foot.Pre.scalar_regs`,
+`Kernel.footOf_scalar_ty`; `Kernel.Foot.Pre.words_regs`; `Kernel.Foot.Pre.defArgs_regs`); and the
+blocks of
 `(l, ds, S) :: qb` are ordered (`Kernel.pathObls_ordered`). -/
 theorem Kernel.Foot.entry_words {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
@@ -155,15 +164,17 @@ theorem Kernel.Foot.entry_words {P : Program} {fn : Func}
     k < volume L.grid * volume L.block ∧ (Valuation.entry (c k) n M f).ctx.prog = P ∧
       (Valuation.entry (c k) n M f).fn = fn ∧ (Valuation.entry (c k) n M f).ctx.env = L.env k ∧
       (∀ r q' w, Kernel.paramOf fn r = some q' →
-        (F.scalars.map (·.param) ++ Kernel.defArgs fn).contains q' = true →
+        (F.scalars.map (·.param) ++ F.words.map (·.1) ++ Kernel.defArgs fn).contains q' = true →
         fn.params[q']?.map (·.ty) = some (.int w) →
         ∃ b : BitVec w, (Valuation.entry (c k) n M f).regs r = some (.bits w b)) ∧
       ∀ b ∈ (l, ds, S) :: qb, Kernel.ordered b.2.2 = true := by
   obtain ⟨hn, hPr, hfn', hE, -, hregs⟩ := Kernel.start_entry h hk hf M n hfn
   refine ⟨hn, hPr, hfn', hE, fun r q' w hq hc ht => ?_, ?_⟩
-  · rw [List.contains_append, Bool.or_eq_true] at hc
-    rcases hc with hc | hc
-    swap
+  · simp only [List.contains_append, Bool.or_eq_true, or_assoc] at hc
+    rcases hc with hc | hc | hc
+    rotate_left
+    · obtain ⟨b, hb⟩ := Kernel.Foot.Pre.words_regs hP h hk hf hfn r q' w hq hc ht
+      exact ⟨b, by rw [hregs]; exact hb⟩
     · obtain ⟨b, hb⟩ := Kernel.Foot.Pre.defArgs_regs hP h hk hf hfn r q' w hq hc ht
       exact ⟨b, by rw [hregs]; exact hb⟩
     obtain ⟨t, f', h1, h2, hr⟩ := Kernel.Foot.Pre.scalar_regs hF hP h hfn k hk
@@ -182,6 +193,28 @@ theorem Kernel.Foot.entry_words {P : Program} {fn : Func}
     obtain ⟨rest, hr⟩ := hqb
     rw [← hr, ← List.cons_append, Kernel.pathObls_append, Bool.and_eq_true] at hO
     exact Kernel.pathObls_ordered hO.1
+
+-- `Kernel.Foot.entry_words`' statement before the footprint's words (commit 86946cd7).
+example {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
+    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
+    {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hP : F.Pre fn P.layout args m)
+    (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    {f : Frame} (hf : (Grid.thread g k).frames = [f]) (M : Mem) (n : Nat) {l : Nat}
+    {ds : List Cond} {S : Summary} {q : List (Nat × List Cond × Summary)}
+    (hp : (l, ds, S) :: q ∈ paths) {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
+    (hfn : P.entry fn.name = some fn := by rfl) :
+    k < volume L.grid * volume L.block ∧ (Valuation.entry (c k) n M f).ctx.prog = P ∧
+      (Valuation.entry (c k) n M f).fn = fn ∧ (Valuation.entry (c k) n M f).ctx.env = L.env k ∧
+      (∀ r q' w, Kernel.paramOf fn r = some q' →
+        (F.scalars.map (·.param) ++ Kernel.defArgs fn).contains q' = true →
+        fn.params[q']?.map (·.ty) = some (.int w) →
+        ∃ b : BitVec w, (Valuation.entry (c k) n M f).regs r = some (.bits w b)) ∧
+      ∀ b ∈ (l, ds, S) :: qb, Kernel.ordered b.2.2 = true := by
+  have ⟨h1, h2, h3, h4, h5, h6⟩ := Kernel.Foot.entry_words hF hP h hk hf M n hp hqb hfn
+  refine ⟨h1, h2, h3, h4, fun r q' w hq hc => h5 r q' w hq ?_, h6⟩
+  simp only [List.contains_append, Bool.or_eq_true, or_assoc] at hc ⊢
+  exact hc.imp_right Or.inr
 
 -- `Kernel.Foot.entry_words`' statement before the `noundef` integer parameters' words (commit
 -- 470ba3fc).
@@ -202,7 +235,7 @@ example {P : Program} {fn : Func}
       ∀ b ∈ (l, ds, S) :: qb, Kernel.ordered b.2.2 = true := by
   have ⟨h1, h2, h3, h4, h5, h6⟩ := Kernel.Foot.entry_words hF hP h hk hf M n hp hqb hfn
   exact ⟨h1, h2, h3, h4, fun r q' w hq hc =>
-    h5 r q' w hq (by rw [List.contains_append, hc, Bool.true_or]), h6⟩
+    h5 r q' w hq (by simp only [List.contains_append, hc, Bool.true_or]), h6⟩
 
 /-- **Each branch condition of a footprint's path's block is an `i1` word at every start**, for
 every program `P`, kernel `fn` that is its entry of its name (`hfn`), list of paths, footprint `F`
@@ -243,8 +276,8 @@ each condition `Cond.ok x` of the last block of `(l, ds, S) :: qb`, either `x` e
 fault at that block's entry valuation from thread `k`'s on `M` (an integer constant, `null`, or
 an operand `Kernel.wordWith` reads with held integer loads, a word by `Kernel.wordW_val` at
 `Kernel.Foot.entry_words`' premises and `hld`), or `x` is a node `Kernel.total` accepts at the
-check's fuel (the path's length plus one), the scalars' parameters with the `noundef` integer
-ones (`Kernel.defArgs`) and the prefix's summaries, the latest first, or one `Kernel.gepOk`
+check's fuel (the path's length plus one), the scalars' and words' parameters with the `noundef`
+integer ones (`Kernel.defArgs`) and the prefix's summaries, the latest first, or one `Kernel.gepOk`
 accepts there at the buffers' parameters too (`Kernel.oblOk`'s last two cases, whose values are
 not proved here). -/
 theorem Kernel.Foot.ok_holds {P : Program} {fn : Func}
@@ -264,10 +297,10 @@ theorem Kernel.Foot.ok_holds {P : Program} {fn : Func}
       (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok v) ∨
       Kernel.total P fn (((l, ds, S) :: q).length + 1)
-        (F.scalars.map (·.param) ++ Kernel.defArgs fn)
+        (F.scalars.map (·.param) ++ F.words.map (·.1) ++ Kernel.defArgs fn)
         (((l, ds, S) :: qb).map (·.2.2)).reverse x = true ∨
       Kernel.gepOk P fn (((l, ds, S) :: q).length + 1)
-        (F.scalars.map (·.param) ++ Kernel.defArgs fn)
+        (F.scalars.map (·.param) ++ F.words.map (·.1) ++ Kernel.defArgs fn)
         (F.bufs.map (·.param)) (((l, ds, S) :: qb).map (·.2.2)).reverse x = true := by
   have hok := Kernel.footOf_obl_at hF hp hqb false (Valuation.entry (c k) n M f) _ hd
   simp only [Kernel.oblOk, Bool.or_eq_true] at hok
@@ -331,10 +364,10 @@ theorem Kernel.Foot.ok_holds_free {x : SVal}
       (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok v) ∨
       Kernel.total P fn (((l, ds, S) :: q).length + 1)
-        (F.scalars.map (·.param) ++ Kernel.defArgs fn)
+        (F.scalars.map (·.param) ++ F.words.map (·.1) ++ Kernel.defArgs fn)
         (((l, ds, S) :: qb).map (·.2.2)).reverse x = true ∨
       Kernel.gepOk P fn (((l, ds, S) :: q).length + 1)
-        (F.scalars.map (·.param) ++ Kernel.defArgs fn)
+        (F.scalars.map (·.param) ++ F.words.map (·.1) ++ Kernel.defArgs fn)
         (F.bufs.map (·.param)) (((l, ds, S) :: qb).map (·.2.2)).reverse x = true :=
   Kernel.Foot.ok_holds hF hL hP h hk hf M n hp hqb hx (Kernel.IntLoads.of_free hS hqs) hfn hd
 
@@ -429,32 +462,40 @@ theorem Kernel.Foot.PtrAt.blockAt {F : Kernel.Foot} {fn : Func} {args : List Val
   | alloca => exact h.elim
   | live => exact h.elim
 
-/-- **Each access of a footprint's path has its pointer**, for every footprint: for every
-program `P`, kernel `fn` that is its entry of its name (`hfn`, an auto-param), list of paths and
-footprint `F` that `Kernel.footOf P fn paths` gives, launch `L` of `F`'s launch test, paths
-without `alloca`'s (`noAlloca`), arguments `args` and memory `m` of `F.Pre`, start `(g, c)`,
-thread `k` of `g` with frame `f`, memory `M` of `Kernel.Foot.Keeps` at `(· = k)`, step count `n`,
-path `(l, ds, S) :: q` of the list and prefix `qb` of `q` whose blocks, with `(l, ds, S)`, exit
-without `phi`s and whose exits go to the next block from thread `k`'s entry valuation on `M`
-(`hd`; a walk's, `WalkWith.dests`, the last block's conditions not asked): each effect of the
-last block of `(l, ds, S) :: qb` (`Valuation.lastWith`) has its pointer there
-(`Kernel.Foot.PtrAt`, layout `P.layout`, element thread `k`'s cell `Kernel.cellOf`),
-unconditionally, with no premise on any operand's value. A `load` of a `byval` copy is of a struct
+/-- **Each access of a footprint's path has its pointer, given the held integer loads below a
+node**, for every footprint: for every program `P`, kernel `fn` that is its entry of its name
+(`hfn`, an auto-param), list of paths and footprint `F` that `Kernel.footOf P fn paths` gives,
+launch `L` of `F`'s launch test, paths without `alloca`'s (`noAlloca`), arguments `args` and
+memory `m` of `F.Pre`, start `(g, c)`, thread `k` of `g` with frame `f`, memory `M` of
+`Kernel.Foot.Keeps` at `(· = k)`, step count `n`, path `(l, ds, S) :: q` of the list and prefix
+`qb` of `q` whose blocks, with `(l, ds, S)`, exit without `phi`s and whose exits go to the next
+block from thread `k`'s entry valuation on `M` (`hd`; a walk's, `WalkWith.dests`, the last
+block's conditions not asked), and node position `J` below which the held integer loads of the
+path are words (`hld`, `Kernel.IntLoadsBelow`; `Kernel.Foot.load_ints` gives it at the last
+block's node count): each effect of the last block of `(l, ds, S) :: qb` (`Valuation.lastWith`)
+each of whose operands that is a node of that block is below `J` has its pointer there
+(`Kernel.Foot.PtrAt`, layout `P.layout`, element thread `k`'s cell `Kernel.cellOf`), with no
+premise on any operand's value. A `load` of a `byval` copy is of a struct
 (`Kernel.copyLoad_struct`) through the copy's register, a pointer at offset 0 to a block no buffer's
 argument names (`Kernel.Foot.Pre.start_bufs`; the proof's `Grid.start_arg` gives thread `k`'s copy,
 which `Kernel.Foot.PtrAt` does not keep). An access of a buffer (`Kernel.accOf`) is through a
-one-index `getelementptr` node (`Kernel.nodeOf_val`; each block is ordered,
-`Kernel.pathObls_ordered`) whose index is a word (`Kernel.indexKey_val`) with the global index's
-key, so the guard the path takes bounds the thread's cell by the count (`Kernel.indexKey_gidx`,
-`Kernel.guardsTo_mem`, `Valuation.taken_at_dests`, `Kernel.Foot.Pre.taken_lt`) and the word is the
-thread's cell (below `Kernel.countBound`), or, at an access at a partner cell, a defined word
-(`Kernel.wordW_val` at the partner's scalar) that is the partner cell below the count
-(`Kernel.xorCnt_cell`); its base is the buffer's pointer at offset 0
+one-index `getelementptr` node (`Kernel.nodeOf_valSelf`: of the last block, it is the access's
+operand, so below `J`; each block is ordered, `Kernel.pathObls_ordered`) whose index is a word
+(`Kernel.indexKey_val`) with the global index's key, so the guard the path takes bounds the
+thread's cell by the count (`Kernel.indexKey_gidx`, `Kernel.guardsTo_mem`,
+`Valuation.taken_at_dests`, `Kernel.Foot.Pre.taken_lt`) and the word is the thread's cell (below
+`Kernel.countBound`), or, at a read-only access through a bounded index, a 64-bit word read with
+the `noundef` integer parameters and the held integer loads below the `getelementptr`'s node
+(`Kernel.wordW_valBelow`, its operands below it, `Kernel.ordered_lt`; `hld` at the node's prefix,
+`Kernel.IntLoadsBelow.prefix`) below the index's bound (`Kernel.idxUb_holds_maps`), or, at an
+access at a partner cell, a defined word (`Kernel.wordW_val` at the partner's scalar) that is the
+partner cell below the count (`Kernel.xorCnt_cell`); its base is the buffer's pointer at offset 0
 (`Kernel.Foot.Pre.base_val`), so the node is the cell's number of elements into the buffer's block
 (`Kernel.Foot.Pre.gep_node`; `F.Pre`'s `nowrap` keeps the offset below `2 ^ 63`), at a buffer of `F`
 that covers the access (`Kernel.addBuf_fold`). The premises that carry the weight are `hF` (the
-accesses and the guards), `hP`, `hM` and `hd` (the guard taken). -/
-theorem Kernel.Foot.acc_ptr {P : Program} {fn : Func}
+accesses and the guards), `hP`, `hM`, `hd` (the guard taken) and `hld` (a bounded index's
+loads). -/
+theorem Kernel.Foot.acc_ptrBelow {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
     {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
@@ -470,8 +511,11 @@ theorem Kernel.Foot.acc_ptr {P : Program} {fn : Func}
         ((Valuation.entry (c k) n M f).lastWith false l S qs).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
+    {J : Nat} (hld : Kernel.IntLoadsBelow fn (Valuation.entry (c k) n M f) l S qb J)
     (hfn : P.entry fn.name = some fn := by rfl) :
     ∀ x ∈ ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs,
+      (∀ i, SVal.node i ∈ x.opnds →
+        i < ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes.length → i < J) →
       Kernel.Foot.PtrAt F fn args P.layout (Kernel.cellOf fn L k)
         ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
@@ -495,7 +539,7 @@ theorem Kernel.Foot.acc_ptr {P : Program} {fn : Func}
         (Valuation.entry (c k) n M f).regs r = some (.bits s.width v) := fun s hs r hr =>
     let ⟨v, hv, hvb, hvr⟩ := hrs' s hs
     ⟨v, hv, hvb, hvr r hr⟩
-  obtain ⟨accs, h1, h2, h3, -⟩ := Kernel.footOf_some hF
+  obtain ⟨accs, h1, h2, h3, -⟩ := Kernel.footOf_parts hF
   obtain ⟨j₀, hj₀⟩ := List.mem_iff_getElem?.1 hp
   obtain ⟨ap, hap, hapj⟩ := Kernel.getElem?_of_mapM h1 hj₀
   have hapm : ap ∈ accs := List.mem_of_getElem? hapj
@@ -504,7 +548,7 @@ theorem Kernel.Foot.acc_ptr {P : Program} {fn : Func}
   have hone := fun {e : Kernel.FootBuf} (he : e ∈ F.bufs) => Kernel.footOf_one_written hF hL hp he
   generalize ((l, ds, S) :: q).length + 1 = fuel at hap' hone
   obtain ⟨-, hcov⟩ := Kernel.addBuf_fold h2
-  intro x hxb
+  intro x hxb hxJ
   have ⟨rest, hrest⟩ := hqb
   obtain ⟨ps₀, ⟨lb, dsb, Sb⟩, hsplit⟩ : ∃ ps₀ y, (l, ds, S) :: qb = ps₀ ++ [y] :=
     ⟨_, _, (List.dropLast_append_getLast (List.cons_ne_nil _ _)).symm⟩
@@ -537,13 +581,15 @@ theorem Kernel.Foot.acc_ptr {P : Program} {fn : Func}
           some e₀ ∧
         Kernel.effBase P.layout fn fuel (Sb :: ((ps₀.map (·.2.2)).reverse ++ [])) e₀.param x =
           true) →
+      (∀ i, p = SVal.node i →
+        i < ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes.length → i < J) →
       ∃ j, (F.bufs.all (fun e => Kernel.guardExt e.extent && e.xor.isNone &&
           (e.writes || !Kernel.unitExt e.extent)) = true →
           j = Kernel.cellOf fn L k) ∧ Kernel.Foot.ElemAt F fn args P.layout j
         ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
           ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) st t sp al p := by
-    intro e₀ s st inv t sp al p hacc ha
+    intro e₀ s st inv t sp al p hacc ha hpJ
     have hmem : (e₀, s) ∈ accs.flatten :=
       List.mem_flatten.2 ⟨ap, hapm, Kernel.pathAccs_at hap' rfl hjx hacc⟩
     have hsF : ∀ s', s = some s' → s' ∈ F.scalars := by
@@ -582,8 +628,8 @@ theorem Kernel.Foot.acc_ptr {P : Program} {fn : Func}
     obtain ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, cnt, hal', hsp, h64,
       hnd, hst, hpos, hsz, hmod, hbp, hro, hext, hesp, hea, -, hdt⟩ := Kernel.accOf_some ha
     rw [hctx] at hnd
-    obtain ⟨qs₁, j₁, hq₁, hc₁, -, hv₁⟩ :=
-      Kernel.nodeOf_val (V := Valuation.entry (c k) n M f) hx ho hnd
+    obtain ⟨qs₁, j₁, hq₁, hc₁, hj₁, hs₁, hv₁⟩ :=
+      Kernel.nodeOf_valSelf (V := Valuation.entry (c k) n M f) hx ho hnd
     subst hc₁
     obtain ⟨hx₁, ho₁⟩ := Kernel.prefix_blocks hx ho hq₁
     have hq₁q : qs₁ <+: q := hq₁.trans hqb
@@ -630,9 +676,13 @@ theorem Kernel.Foot.acc_ptr {P : Program} {fn : Func}
         cases st
         · exact hrd
         · exact hwr
-      · obtain ⟨bx, hbx⟩ := Kernel.wordW_val hF hL hkn (sc := Kernel.defArgs fn)
-          (Kernel.Foot.Pre.defArgs_regs hP h hk hf hfn) hPr hfnV hE 64 hx₁ ho₁
-          (fun h => absurd h Bool.false_ne_true) hwW
+      · -- a bounded index: a word read with the held loads below the `getelementptr`'s node
+        obtain ⟨bx, hbx⟩ := Kernel.wordW_valBelow hF hL hkn (sc := Kernel.defArgs fn)
+          (Kernel.Foot.Pre.defArgs_regs hP h hk hf hfn) hPr hfnV hE 64 (J := j₁) hx₁ ho₁
+          (fun _ => hld.prefix hq₁ fun e => Nat.le_of_lt (hpJ j₁ (hs₁ e)
+            (by rw [← e]; exact (List.getElem?_eq_some_iff.1 hj₁).1)))
+          (fun i hi _ => Kernel.ordered_lt (Kernel.ordered_last false _ ho₁) hj₁
+            (by subst hi; simp [SNode.opnds])) hwW
         obtain ⟨hok, hcnt⟩ := Kernel.idxCnt_eval (B := B) (args := args)
           (lt_trans hc63 (by norm_num))
         have hH := Kernel.idxUb_holds_maps hx hPr hfnV (Kernel.Foot.Pre.int_regs hP h hk hf hfn)
@@ -736,40 +786,10 @@ theorem Kernel.Foot.acc_ptr {P : Program} {fn : Func}
     simp [byvalBlock] at hb
   · rcases Kernel.effAt_acc hacc0 with ⟨lbl, pc, p, d, t, sp, o', al, md, rfl, hs, ha⟩ |
       ⟨lbl, pc, v, p, d, t, tv, sp, o', al, md, rfl, hs, ha⟩
-    · obtain ⟨j, hj, he⟩ := place hacc0 ha
+    · obtain ⟨j, hj, he⟩ := place hacc0 ha fun i hi hl => hxJ i (by simp [SEff.opnds, hi]) hl
       exact ⟨d, false, t, sp, o', al, md, Valuation.stmt_of_fn hfnb' hs, .inr ⟨j, hj, he⟩⟩
-    · obtain ⟨j, hj, he⟩ := place hacc0 ha
+    · obtain ⟨j, hj, he⟩ := place hacc0 ha fun i hi hl => hxJ i (by simp [SEff.opnds, hi]) hl
       exact ⟨d, false, t, tv, sp, o', al, md, Valuation.stmt_of_fn hfnb' hs, j, hj, he⟩
-
--- `Kernel.Foot.acc_ptr`'s 7059b5af form at a kernel without a literal stride
--- (`Kernel.fnStride fn = none`), where a thread's cell is its number (`Kernel.cellOf_none`). With a
--- literal stride the old form is false: MojoProofTest/FootFcrs.lean gives thread 128 the cell 256
--- at a stride of 256 and blocks of 128.
-example {P : Program} {fn : Func}
-    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
-    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
-    {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
-    (hn : noAlloca paths = true) (hP : F.Pre fn P.layout args m)
-    (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
-    {f : Frame} (hf : (Grid.thread g k).frames = [f]) {M : Mem}
-    (hM : Kernel.Foot.Keeps F fn args g.mem (· = k) M) (n : Nat) {l : Nat} {ds : List Cond}
-    {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
-    {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
-    (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
-    (hd : ∀ qs y, qs ++ [y] <+: qb →
-      ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.exit.dest
-        ((Valuation.entry (c k) n M f).lastWith false l S qs).1
-        (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
-          ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hfn : P.entry fn.name = some fn := by rfl)
-    (hst : Kernel.fnStride fn = none) :
-    ∀ x ∈ ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs,
-      Kernel.Foot.PtrAt F fn args P.layout k
-        ((Valuation.entry (c k) n M f).lastWith false l S qb).1
-        (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
-          ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) x := by
-  have h' := Kernel.Foot.acc_ptr hF hL hn hP h hk hf hM n hp hqb hx hd hfn
-  rwa [Kernel.cellOf_none L hst] at h'
 
 /-- **The load of thread `k`'s element of a read buffer is defined**, for every footprint: for
 every footprint `F`, kernel `fn`, program `P`, arguments `args` and memory `m` of `F.Pre` (layout
@@ -1141,54 +1161,6 @@ example {P : Program} {fn : Func}
       .ok v ∧ v.defined = true ∧ ∀ ft, t = .fp ft → ∃ b, v = .bits ft.fmt.bitWidth b :=
   Kernel.Foot.ElemAt.load_ro hF hn hro hP h hk hf hM n hp hqb hx hE hs hfn
 
-/-- **The effects of a path's block run when its stores' values encode**, for every footprint:
-under the premises of `Kernel.Foot.acc_ptr`, if each store of the last block of
-`(l, ds, S) :: qb` has a value the layout encodes at its store's type there (`hv`,
-`Kernel.Foot.run_ptr`'s), the block's effects run from its entry valuation
-(`Valuation.lastWith`) to some memory: `Kernel.Foot.run_ptr` at the pointers
-`Kernel.Foot.acc_ptr` gives, on each written buffer's block of `m` but for its bytes
-(`Grid.start_blocks`, `Kernel.Foot.Keeps` at `M`, `Kernel.Foot.walk_keeps` after the blocks
-before). The premise left is `hv`, the stores' values. -/
-theorem Kernel.Foot.walk_run {P : Program} {fn : Func}
-    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
-    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
-    {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
-    (hn : noAlloca paths = true) (hP : F.Pre fn P.layout args m)
-    (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
-    {f : Frame} (hf : (Grid.thread g k).frames = [f]) {M : Mem}
-    (hM : Kernel.Foot.Keeps F fn args g.mem (· = k) M) (n : Nat) {l : Nat} {ds : List Cond}
-    {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
-    {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
-    (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
-    (hd : ∀ qs y, qs ++ [y] <+: qb →
-      ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.exit.dest
-        ((Valuation.entry (c k) n M f).lastWith false l S qs).1
-        (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
-          ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hv : ∀ lbl pc v p,
-      SEff.store lbl pc v p ∈ ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs →
-      ∃ x, v.eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1
-          (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
-            ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok x ∧
-        ∀ dst vol t pv sp pv' al md,
-          ((Valuation.entry (c k) n M f).lastWith false l S qb).1.stmt lbl pc =
-            some ⟨dst, .store vol (.mk t pv) (.mk (.ptr sp) pv') al, md⟩ →
-          (P.layout.encode t x).isSome = true)
-    (hfn : P.entry fn.name = some fn := by rfl) :
-    ∃ me, SEff.run ((Valuation.entry (c k) n M f).lastWith false l S qb).1
-      (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
-        ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes)
-      ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs = .ok me := by
-  obtain ⟨-, hPr, -⟩ := Kernel.start_entry h hk hf M n hfn
-  obtain ⟨hsh, -⟩ := Kernel.Foot.walk_keeps hF hn hP h hk hf hM n hp hqb hx hfn
-  rw [SEff.run]
-  exact Kernel.Foot.run_ptr hP (by rw [(Valuation.lastWith_k false _ l S qb).1]; exact hPr)
-    (Kernel.Foot.acc_ptr hF hL hn hP h hk hf hM n hp hqb hx hd hfn) hv
-    fun e he _ cb hcb x hx => by
-      obtain ⟨bs, hb, -⟩ := hM.2 e he cb hcb x (Grid.start_blocks h hx)
-      obtain ⟨bs', hb'⟩ := hsh cb _ hb
-      exact ⟨bs', hb'⟩
-
 /-- **`Kernel.pathStores` of two paths joined**: for every program, kernel, fuel, parameters `sc`,
 summaries `pre` before and paths `xs`, `ys`, the check of `xs ++ ys` is the check of `xs` and that
 of `ys` after `xs`'s summaries (latest first). -/
@@ -1209,9 +1181,9 @@ footprint `Kernel.footOf` gives, path `(l, ds, S) :: q` of its list, prefix `qb`
 valuation `V`: each `store` effect of the summary `V.lastWith` reaches is of a `store` statement
 of `fn`, of some type `t`, and its value is defined at `t` (`Kernel.defV`: a word of `t`'s width,
 a float of `t` or a zero constant) at fuel the path's length plus one, the footprint's scalars'
-parameters with the `noundef` integer ones (`Kernel.defArgs`) and the prefix's summaries (latest
-first) (`Kernel.footOf_obls`). The premise `hv` of `Kernel.Foot.walk_run` asks each such value's
-word and its encoding. -/
+and words' parameters with the `noundef` integer ones (`Kernel.defArgs`) and the prefix's
+summaries (latest first) (`Kernel.footOf_obls`). The premise `hv` of `Kernel.Foot.walk_run`
+asks each such value's word and its encoding. -/
 theorem Kernel.footOf_store_at {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot}
     (hF : Kernel.footOf P fn paths = some F) {l : Nat} {ds : List Cond} {S : Summary}
@@ -1220,7 +1192,7 @@ theorem Kernel.footOf_store_at {P : Program} {fn : Func}
     ∀ lbl pc x p, SEff.store lbl pc x p ∈ (V.lastWith contract l S qb).2.2.effs →
       ∃ dst vol t pv o al md, fn.stmtAt lbl pc = some ⟨dst, .store vol (.mk t pv) o al, md⟩ ∧
         Kernel.defV P fn (((l, ds, S) :: q).length + 1)
-          (F.scalars.map (·.param) ++ Kernel.defArgs fn)
+          (F.scalars.map (·.param) ++ F.words.map (·.1) ++ Kernel.defArgs fn)
           (((l, ds, S) :: qb).map (·.2.2)).reverse t x = true := by
   intro lbl pc x p hs
   obtain ⟨-, hO⟩ := Kernel.footOf_obls hF hp
@@ -1247,20 +1219,354 @@ theorem Kernel.footOf_store_at {P : Program} {fn : Func}
   · exact ⟨_, _, _, _, _, _, _, by assumption, hst⟩
   · simp at hst
 
-/-- **A load of a footprint's path that is no struct's has a value**, for every footprint, its
-buffers read, written or both: under the premises of `Kernel.Foot.acc_ptr`, if each block
-before the last of `(l, ds, S) :: qb` keeps data at its entry valuation (`hkd`,
+/-- **A load of a footprint's path that is no struct's has a value, given the held integer
+loads below a node**, for every footprint, its buffers read, written or both: under the premises
+of `Kernel.Foot.acc_ptrBelow` (`hld`, the held integer loads below node `J` are words), if each
+block before the last of `(l, ds, S) :: qb` keeps data at its entry valuation (`hkd`,
 `Kernel.Foot.KeepsData`, which `Kernel.Foot.walk_keepsData` gives), for each `load` effect of the
-last block whose statement in `fn` is not a load of a struct (`hns`), its node
-`SNode.load lbl pc p` has a value at that block's entry valuation, for a load of a float type
-`.fp ft` a word of `ft`'s width, for a load of an integer type `.int w` a word of width `w` (so a
-loaded word of a read buffer is no `poison` or `undef`, at every memory of `Kernel.Foot.Keeps`,
-written buffers included). `Kernel.Foot.acc_ptr` gives the effect's pointer: not a copy's
-(`Kernel.Foot.PtrAt`'s register case is of a struct), so an element of a read buffer, whose load
+last block whose operand, if a node of that block, is below `J` (`hJ`) and whose statement in `fn`
+is not a load of a struct (`hns`), its node `SNode.load lbl pc p` has a value at that block's
+entry valuation, for a load of a float type `.fp ft` a word of `ft`'s width, for a load of an
+integer type `.int w` a word of width `w` (so a loaded word of a read buffer is no `poison` or
+`undef`, at every memory of `Kernel.Foot.Keeps`, written buffers included).
+`Kernel.Foot.acc_ptrBelow` gives the effect's pointer: not a copy's (`Kernel.Foot.PtrAt`'s
+register case is of a struct), so an element of a read buffer, whose load
 `Kernel.Foot.ElemAt.load` evaluates: the buffer's block is the caller's but for its bytes
 (`Kernel.Foot.Keeps.read_data` at `M`, `Kernel.Foot.walk_keeps` after the blocks before), and
 its bytes over its extent are data at `M` (`Kernel.Foot.Keeps.read_data`) and after each block
 before (`Valuation.lastWith_data`), whatever the stores wrote. -/
+theorem Kernel.Foot.load_valBelow {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
+    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
+    {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : noAlloca paths = true) (hP : F.Pre fn P.layout args m)
+    (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    {f : Frame} (hf : (Grid.thread g k).frames = [f]) {M : Mem}
+    (hM : Kernel.Foot.Keeps F fn args g.mem (· = k) M) (n : Nat) {l : Nat} {ds : List Cond}
+    {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
+    {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
+    (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hd : ∀ qs y, qs ++ [y] <+: qb →
+      ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.exit.dest
+        ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+          ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
+    (hkd : ∀ qs y, qs ++ [y] <+: qb → Kernel.Foot.KeepsData
+      ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+      ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2)
+    {J : Nat} (hld : Kernel.IntLoadsBelow fn (Valuation.entry (c k) n M f) l S qb J)
+    {lbl pc : Nat} {p : SVal} (he : SEff.load lbl pc p ∈
+        ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs)
+    (hJ : ∀ i, SVal.node i ∈ (SNode.load lbl pc p).opnds →
+      i < ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes.length → i < J)
+    (hns : (!(fn.stmtAt lbl pc matches some ⟨_, .load _ (.struct _) _ _, _⟩)) = true)
+    (hfn : P.entry fn.name = some fn := by rfl) :
+    ∃ v, (SNode.load lbl pc p).eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+        ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok v ∧
+      (∀ dst vol ft o al md, fn.stmtAt lbl pc = some ⟨dst, .load vol (.fp ft) o al, md⟩ →
+        ∃ b, v = .bits ft.fmt.bitWidth b) ∧
+      ∀ dst vol w o al md, fn.stmtAt lbl pc = some ⟨dst, .load vol (.int w) o al, md⟩ →
+        ∃ b, v = .bits w b := by
+  obtain ⟨-, hPr, hfn', -⟩ := Kernel.start_entry h hk hf M n hfn
+  have hfq : ((Valuation.entry (c k) n M f).lastWith false l S qb).1.fn = fn :=
+      (Valuation.lastWith_k false _ l S qb).2.1.trans hfn'
+  obtain ⟨dst, vol, t, sp, pv, al, md, hs, ⟨r, b, -, -, -, fs, rfl⟩ | ⟨j, -, hE⟩⟩ :=
+    Kernel.Foot.acc_ptrBelow hF hL hn hP h hk hf hM n hp hqb hx hd hld hfn _ he hJ
+  · rw [Valuation.stmt, hfq] at hs
+    rw [hs] at hns
+    simp at hns
+  · obtain ⟨hsh, -⟩ := Kernel.Foot.walk_keeps hF hn hP h hk hf hM n hp hqb hx hfn
+    obtain ⟨v, hv, -, hb, hi⟩ := hE.load hP
+      (by rw [(Valuation.lastWith_k false _ l S qb).1]; exact hPr) hs fun e he hr cb hcb => by
+        obtain ⟨hb, hD⟩ := hM.read_data hP h he hr hcb
+        refine ⟨fun x hx => ?_,
+          Valuation.lastWith_data (Valuation.entry (c k) n M f) l S qb hkd _ _ hD⟩
+        obtain ⟨bs, hbs⟩ := hb x hx
+        obtain ⟨bs', hbs'⟩ := hsh cb _ hbs
+        exact ⟨bs', hbs'⟩
+    refine ⟨v, hv, fun dst' vol' ft o' al' md' hs' => hb ft ?_,
+      fun dst' vol' w o' al' md' hs' => hi w ?_⟩
+    · rw [Valuation.stmt, hfq, hs'] at hs
+      cases hs
+      rfl
+    · rw [Valuation.stmt, hfq, hs'] at hs
+      cases hs
+      rfl
+
+/-- **The premises of a path's prefix hold at each shorter prefix**: under the premises of
+`Kernel.Foot.acc_ptr` at `qb`, for every prefix `qs` of `qb`: `qs` is a prefix of `q`, the blocks
+of `(l, ds, S) :: qs` exit without `phi`s, and its exits go to the next block. -/
+theorem Kernel.Foot.prefix_walk {c : Nat → Ctx} {k n : Nat} {M : Mem} {f : Frame} {l : Nat}
+    {ds : List Cond} {S : Summary} {q qb qs : List (Nat × List Cond × Summary)}
+    (hqb : qb <+: q) (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hd : ∀ qs y, qs ++ [y] <+: qb →
+      ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.exit.dest
+        ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+          ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
+    (hqs : qs <+: qb) :
+    qs <+: q ∧ (∀ b ∈ (l, ds, S) :: qs, ∀ x d e, b.2.2.exit ≠ .phi x d e) ∧
+      ∀ qs' y, qs' ++ [y] <+: qs →
+        ((Valuation.entry (c k) n M f).lastWith false l S qs').2.2.exit.dest
+          ((Valuation.entry (c k) n M f).lastWith false l S qs').1
+          (vals ((Valuation.entry (c k) n M f).lastWith false l S qs').1
+            ((Valuation.entry (c k) n M f).lastWith false l S qs').2.2.nodes) = some y.1 :=
+  ⟨hqs.trans hqb, fun b hb => hx b (((List.prefix_cons_inj _).2 hqs).subset hb),
+    fun qs' y h' => hd qs' y (h'.trans hqs)⟩
+
+/-- **A held integer load after stores of loaded words is a word, given the held integer loads
+below a node**, for every footprint: under the premises of `Kernel.Foot.load_valBelow` but `hJ`
+(`hkd`, each block before the last keeps data; `hld`, the held integer loads below node `J` are
+words), for each `load` effect of the last block of `(l, ds, S) :: qb` whose statement loads an
+integer of width `w` and effects `es` that are the first of that block's effects (`hes`) and store
+only loaded words (`Kernel.storesLoaded`), the operands of `SNode.loadAfter lbl pc p es` that are
+nodes of that block below `J` (`hJ`), the node `SNode.loadAfter lbl pc p es` is a word of width
+`w` at that block's entry valuation. Each store of `es` stores a held integer load's word at the
+load's width (`Kernel.Foot.load_valBelow`, below `J` by `hJ`), which encodes
+(`Kernel.Foot.run_ptr` runs `es`) as data bytes (`Kernel.encode_word_data`,
+`Mem.store_dataBytes`; a `load` only logs,
+`SEff.apply_load_blocks`), so after `es` each read buffer's block is the caller's but for its
+bytes (`Kernel.Foot.run_keeps`) and its extent's bytes are data (`Kernel.Foot.foldlM_data`):
+`Kernel.Foot.ElemAt.loadAfter` at the load's element (`Kernel.Foot.acc_ptrBelow`). It says that the
+load reads some defined word of width `w`, not which one: not that it reads a word `es` stored (in
+the `True` bitonic file the index loads after the key stores read the index buffer, another
+block). -/
+theorem Kernel.Foot.loadAfter_valBelow {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
+    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
+    {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : noAlloca paths = true) (hP : F.Pre fn P.layout args m)
+    (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    {f : Frame} (hf : (Grid.thread g k).frames = [f]) {M : Mem}
+    (hM : Kernel.Foot.Keeps F fn args g.mem (· = k) M) (n : Nat) {l : Nat} {ds : List Cond}
+    {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
+    {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
+    (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hd : ∀ qs y, qs ++ [y] <+: qb →
+      ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.exit.dest
+        ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+          ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
+    (hkd : ∀ qs y, qs ++ [y] <+: qb → Kernel.Foot.KeepsData
+      ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+      ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2)
+    {J : Nat} (hld : Kernel.IntLoadsBelow fn (Valuation.entry (c k) n M f) l S qb J)
+    {lbl pc : Nat} {p : SVal} {es : List SEff} (he : SEff.load lbl pc p ∈
+        ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs)
+    (hes : es <+: ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs)
+    (hsl : Kernel.storesLoaded fn ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2 es
+      = true)
+    {dst : Option Nat} {vol : Bool} {w : Nat} {o : TValue} {al : Option Nat}
+    {md : List (String × Nat)} (hst : fn.stmtAt lbl pc = some ⟨dst, .load vol (.int w) o al, md⟩)
+    (hJ : ∀ i, SVal.node i ∈ (SNode.loadAfter lbl pc p es).opnds →
+      i < ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes.length → i < J)
+    (hfn : P.entry fn.name = some fn := by rfl) :
+    ∃ b : BitVec w, (SNode.loadAfter lbl pc p es).eval
+        ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+        ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok (.bits w b) := by
+  obtain ⟨-, hPr, hfn', -⟩ := Kernel.start_entry h hk hf M n hfn
+  obtain ⟨-, -, -, -, -, ho⟩ := Kernel.Foot.entry_words hF hP h hk hf M n hp hqb hfn
+  have hS := Kernel.ordered_last false (Valuation.entry (c k) n M f) ho
+  have hfq : ((Valuation.entry (c k) n M f).lastWith false l S qb).1.fn = fn :=
+      (Valuation.lastWith_k false _ l S qb).2.1.trans hfn'
+  have hPr' : ((Valuation.entry (c k) n M f).lastWith false l S qb).1.ctx.prog = P := by
+    rw [(Valuation.lastWith_k false _ l S qb).1]; exact hPr
+  have hA := Kernel.Foot.acc_ptrBelow hF hL hn hP h hk hf hM n hp hqb hx hd hld hfn
+  have hAes : ∀ x ∈ es, _ := fun x hx => hA x (hes.subset hx) fun i hi hl =>
+    hJ i (List.mem_cons_of_mem _ (List.mem_flatMap.2 ⟨x, hx, hi⟩)) hl
+  obtain ⟨hsh, -⟩ := Kernel.Foot.walk_keeps hF hn hP h hk hf hM n hp hqb hx hfn
+  -- each store of `es` stores a held integer load's word at the load's width
+  have hv : ∀ lbl' pc' v p', SEff.store lbl' pc' v p' ∈ es →
+      ∃ x, v.eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+        ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok x ∧
+      ∃ w' b', x = .bits w' b' ∧ ∀ dst vol t pv sp pv' al md,
+        ((Valuation.entry (c k) n M f).lastWith false l S qb).1.stmt lbl' pc' =
+          some ⟨dst, .store vol (.mk t pv) (.mk (.ptr sp) pv') al, md⟩ → t = .int w' := by
+    intro lbl' pc' v p' hm
+    have hsv := List.all_eq_true.1 hsl _ hm
+    cases v with
+    | node i =>
+      simp only at hsv
+      split at hsv
+      · rename_i l' pc'' q' dst' vol' w1 pv1 o1 al1 md1 hni hsti
+        rw [Bool.and_eq_true] at hsv
+        obtain ⟨hc, hw⟩ := hsv
+        split at hw
+        · rename_i dst'' vol'' w2 o2 al2 md2 hsl'
+          have hw21 : w2 = w1 := beq_iff_eq.1 hw
+          subst hw21
+          obtain ⟨v0, hv0, -, hb0⟩ := Kernel.Foot.load_valBelow hF hL hn hP h hk hf hM n hp hqb
+            hx hd hkd hld (List.contains_iff_mem.1 hc)
+            (fun i' hi' _ => lt_trans (Kernel.ordered_lt hS hni hi')
+              (hJ i (List.mem_cons_of_mem _ (List.mem_flatMap.2 ⟨_, hm, by simp [SEff.opnds]⟩))
+                (List.getElem?_eq_some_iff.1 hni).1))
+            (by rw [hsl']; rfl) hfn
+          obtain ⟨b0, rfl⟩ := hb0 _ _ _ _ _ _ hsl'
+          refine ⟨_, ?_, w2, b0, rfl, fun dst vol t pv sp pv' al md hs => ?_⟩
+          · simp only [SVal.eval, Kernel.vals_ordered hS hni, hv0]
+            rfl
+          · rw [Valuation.stmt, hfq, hsti] at hs
+            cases hs
+            rfl
+        · exact absurd hw Bool.false_ne_true
+      · exact absurd hsv Bool.false_ne_true
+    | _ => simp at hsv
+  obtain ⟨M', hM'⟩ := Kernel.Foot.run_ptr hP hPr' hAes
+    (fun lbl' pc' v p' hm => by
+      obtain ⟨x, hx, w', b', rfl, ht⟩ := hv lbl' pc' v p' hm
+      refine ⟨_, hx, fun dst vol t pv sp pv' al md hs => ?_⟩
+      rw [ht _ _ _ _ _ _ _ _ hs]
+      simp [Layout.encode])
+    fun e he _ cb hcb x hx => by
+      obtain ⟨bs, hb, -⟩ := hM.2 e he cb hcb x (Grid.start_blocks h hx)
+      obtain ⟨bs', hb'⟩ := hsh cb _ hb
+      exact ⟨bs', hb'⟩
+  obtain ⟨hkb, -⟩ := Kernel.Foot.run_keeps (fun x hx => (hAes x hx).blockAt) hM'
+  have hdat := Kernel.Foot.foldlM_data (fun e' he' M₁ M₂ happ cb size hm => by
+    have hpe := hAes e' he'
+    cases e' with
+    | load lbl' pc' p' =>
+      unfold Mem.DataBytes at hm ⊢
+      rw [SEff.apply_load_blocks happ]
+      exact hm
+    | store lbl' pc' v p' =>
+      obtain ⟨dst, vol, t, pv, sp, pv', al, md, hs, -⟩ := hpe
+      obtain ⟨x, hxv, w', b', rfl, ht⟩ := hv lbl' pc' v p' he'
+      have htw := ht _ _ _ _ _ _ _ _ hs
+      subst htw
+      simp only [SEff.apply, hs] at happ
+      obtain ⟨x', hx', happ⟩ := Except.bind_eq_ok.1 happ
+      rw [hxv] at hx'
+      cases hx'
+      obtain ⟨_, -, happ⟩ := Except.bind_eq_ok.1 happ
+      obtain ⟨_, -, happ⟩ := Except.bind_eq_ok.1 happ
+      rw [hPr'] at happ
+      exact Mem.store_dataBytes
+        (fun bs hbs => Kernel.encode_word_data (.inl ⟨w', rfl⟩) ⟨_, _, rfl⟩ hbs) happ hm
+    | alloca => exact (hpe : False).elim
+    | live => exact (hpe : False).elim) hM'
+  obtain ⟨dst₁, vol₁, t, sp, pv, al₁, md₁, hs, ⟨r, b, -, -, -, fs, rfl⟩ | ⟨j, -, hE⟩⟩ := hA _ he
+    fun i hi hl => hJ i
+      (by simp only [SEff.opnds, List.mem_singleton] at hi; simp [SNode.opnds, hi]) hl
+  · rw [Valuation.stmt, hfq, hst] at hs
+    cases hs
+  · have hr : SEff.run ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+        ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) es = .ok M' := by
+      rw [SEff.run]; exact hM'
+    obtain ⟨v, hv', -, -, hi⟩ := hE.loadAfter hP hPr' hs hr fun e he hr cb hcb => by
+      obtain ⟨hb, hD⟩ := hM.read_data hP h he hr hcb
+      refine ⟨fun x hx => ?_,
+        hdat _ _ (Valuation.lastWith_data (Valuation.entry (c k) n M f) l S qb hkd _ _ hD)⟩
+      obtain ⟨bs, hbs⟩ := hb x hx
+      obtain ⟨bs', hbs'⟩ := hsh cb _ hbs
+      obtain ⟨bs'', hbs''⟩ := hkb cb _ hbs'
+      exact ⟨bs'', hbs''⟩
+    rw [Valuation.stmt, hfq, hst] at hs
+    cases hs
+    obtain ⟨b, rfl⟩ := hi w rfl
+    exact ⟨b, hv'⟩
+
+/-- **The held integer loads of a footprint's path are words**, for every footprint: under the
+premises of `Kernel.Foot.load_val` (`hkd`, each block before the last keeps data), for each prefix
+`qs` of `qb` and `load` node `j` of the last block of `(l, ds, S) :: qs` whose load that block's
+effects hold and whose statement loads an integer of width `w`, node `j`'s value in that block's
+node values is a word of width `w` (`Kernel.IntLoads`, the premise of `Kernel.wordW_val`,
+`Kernel.condAtom_val` and `Kernel.condDef_val`), any buffer the footprint reads and any width; and
+so is such a load after the block's first effects when they store only loaded words
+(`SNode.loadAfter`, `Kernel.storesLoaded`). By induction on the prefix and, at each prefix, on the
+node position `J` (`Kernel.IntLoadsBelow`): the loads of the shorter prefixes are words by
+induction, and the load at node `J` reads only nodes below `J` (`Kernel.ordered_lt`), so
+`Kernel.Foot.load_valBelow` or `Kernel.Foot.loadAfter_valBelow` at `J` gives its word
+(`Kernel.vals_ordered`): an access through a bounded index reads the held loads below its
+`getelementptr`'s node (`Kernel.Foot.acc_ptrBelow`). -/
+theorem Kernel.Foot.load_ints {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
+    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
+    {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : noAlloca paths = true) (hP : F.Pre fn P.layout args m)
+    (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    {f : Frame} (hf : (Grid.thread g k).frames = [f]) {M : Mem}
+    (hM : Kernel.Foot.Keeps F fn args g.mem (· = k) M) (n : Nat) {l : Nat} {ds : List Cond}
+    {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
+    {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
+    (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hd : ∀ qs y, qs ++ [y] <+: qb →
+      ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.exit.dest
+        ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+          ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
+    (hkd : ∀ qs y, qs ++ [y] <+: qb → Kernel.Foot.KeepsData
+      ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+      ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2)
+    (hfn : P.entry fn.name = some fn := by rfl) :
+    Kernel.IntLoads fn (Valuation.entry (c k) n M f) l S qb := by
+  obtain ⟨-, -, -, -, -, ho⟩ := Kernel.Foot.entry_words hF hP h hk hf M n hp hqb hfn
+  -- at a prefix whose shorter prefixes' loads are words, by induction on the node position
+  have step : ∀ qs, qs <+: qb →
+      (∀ qs', qs' <+: qs → qs' ≠ qs → Kernel.IntLoads fn (Valuation.entry (c k) n M f) l S qs') →
+      ∀ J, Kernel.IntLoadsBelow fn (Valuation.entry (c k) n M f) l S qs J := by
+    intro qs hqs hpre J
+    obtain ⟨-, ho'⟩ := Kernel.prefix_blocks hx ho hqs
+    have hS := Kernel.ordered_last false (Valuation.entry (c k) n M f) ho'
+    obtain ⟨hqs', hx', hd'⟩ := Kernel.Foot.prefix_walk hqb hx hd hqs
+    have hkd' := fun qs' y (h' : qs' ++ [y] <+: qs) => hkd qs' y (h'.trans hqs)
+    induction J with
+    | zero =>
+      intro qs' hq'
+      by_cases e : qs' = qs
+      · exact ⟨fun _ _ _ _ hj => absurd (hj e) (Nat.not_lt_zero _),
+          fun _ _ _ _ _ hj => absurd (hj e) (Nat.not_lt_zero _)⟩
+      · obtain ⟨h1, h2⟩ := hpre qs' hq' e qs' (List.prefix_refl _)
+        exact ⟨fun j lbl pc p _ hj =>
+            h1 j lbl pc p (fun _ => (List.getElem?_eq_some_iff.1 hj).1) hj,
+          fun j lbl pc p es _ hj =>
+            h2 j lbl pc p es (fun _ => (List.getElem?_eq_some_iff.1 hj).1) hj⟩
+    | succ J ih =>
+      intro qs' hq'
+      obtain ⟨h1, h2⟩ := ih qs' hq'
+      have hlt : ∀ {j}, (qs' = qs → j < J + 1) → ¬(qs' = qs ∧ j = J) → qs' = qs → j < J :=
+        fun hj hn e => lt_of_le_of_ne (Nat.lt_succ_iff.1 (hj e)) fun e' => hn ⟨e, e'⟩
+      refine ⟨fun j lbl pc p hjJ hj he dst vol w o al md hst => ?_,
+        fun j lbl pc p es hjJ hj he hes hsl dst vol w o al md hst => ?_⟩
+      · by_cases e : qs' = qs ∧ j = J
+        · obtain ⟨rfl, rfl⟩ := e
+          obtain ⟨v, hv, -, hb⟩ := Kernel.Foot.load_valBelow hF hL hn hP h hk hf hM n hp hqs' hx'
+            hd' hkd' ih he (fun i hi _ => Kernel.ordered_lt hS hj hi) (by rw [hst]; rfl) hfn
+          obtain ⟨b, rfl⟩ := hb _ _ _ _ _ _ hst
+          exact ⟨b, by rw [Kernel.vals_ordered hS hj, hv]⟩
+        · exact h1 j lbl pc p (hlt hjJ e) hj he dst vol w o al md hst
+      · by_cases e : qs' = qs ∧ j = J
+        · obtain ⟨rfl, rfl⟩ := e
+          obtain ⟨b, hb⟩ := Kernel.Foot.loadAfter_valBelow hF hL hn hP h hk hf hM n hp hqs' hx'
+            hd' hkd' ih he hes hsl hst (fun i hi _ => Kernel.ordered_lt hS hj hi) hfn
+          exact ⟨b, by rw [Kernel.vals_ordered hS hj, hb]⟩
+        · exact h2 j lbl pc p es (hlt hjJ e) hj he hes hsl dst vol w o al md hst
+  suffices H : ∀ qs, qs <+: qb → ∀ J,
+      Kernel.IntLoadsBelow fn (Valuation.entry (c k) n M f) l S qs J from
+    H qb (List.prefix_refl qb) _
+  intro qs
+  induction qs using List.reverseRecOn with
+  | nil => exact fun hqs => step [] hqs fun qs' h' e => absurd (List.prefix_nil.1 h') e
+  | append_singleton qs y ih =>
+    intro hqs
+    have hqs₁ : qs <+: qb := (List.prefix_append qs [y]).trans hqs
+    refine step _ hqs fun qs' h' e => ?_
+    rcases List.prefix_concat_iff.1 h' with h' | h'
+    · exact absurd h' e
+    · exact Kernel.IntLoads.prefix (ih hqs₁ _) h'
+
+/-- **A load of a footprint's path that is no struct's has a value**, for every footprint, its
+buffers read, written or both: under the premises of `Kernel.Foot.load_valBelow` but `hld` and
+`hJ` (`hkd`, each block before the last keeps data), for each `load` effect of the last block of
+`(l, ds, S) :: qb` whose statement in `fn` is not a load of a struct (`hns`), its node
+`SNode.load lbl pc p` has a value at that block's entry valuation, for a load of a float type
+`.fp ft` a word of `ft`'s width, for a load of an integer type `.int w` a word of width `w`:
+`Kernel.Foot.load_ints` gives the held integer loads at the last block's node count, which bounds
+each node of that block. -/
 theorem Kernel.Foot.load_val {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
@@ -1290,32 +1596,10 @@ theorem Kernel.Foot.load_val {P : Program} {fn : Func}
       (∀ dst vol ft o al md, fn.stmtAt lbl pc = some ⟨dst, .load vol (.fp ft) o al, md⟩ →
         ∃ b, v = .bits ft.fmt.bitWidth b) ∧
       ∀ dst vol w o al md, fn.stmtAt lbl pc = some ⟨dst, .load vol (.int w) o al, md⟩ →
-        ∃ b, v = .bits w b := by
-  obtain ⟨-, hPr, hfn', -⟩ := Kernel.start_entry h hk hf M n hfn
-  have hfq : ((Valuation.entry (c k) n M f).lastWith false l S qb).1.fn = fn :=
-      (Valuation.lastWith_k false _ l S qb).2.1.trans hfn'
-  obtain ⟨dst, vol, t, sp, pv, al, md, hs, ⟨r, b, -, -, -, fs, rfl⟩ | ⟨j, -, hE⟩⟩ :=
-    Kernel.Foot.acc_ptr hF hL hn hP h hk hf hM n hp hqb hx hd hfn _ he
-  · rw [Valuation.stmt, hfq] at hs
-    rw [hs] at hns
-    simp at hns
-  · obtain ⟨hsh, -⟩ := Kernel.Foot.walk_keeps hF hn hP h hk hf hM n hp hqb hx hfn
-    obtain ⟨v, hv, -, hb, hi⟩ := hE.load hP
-      (by rw [(Valuation.lastWith_k false _ l S qb).1]; exact hPr) hs fun e he hr cb hcb => by
-        obtain ⟨hb, hD⟩ := hM.read_data hP h he hr hcb
-        refine ⟨fun x hx => ?_,
-          Valuation.lastWith_data (Valuation.entry (c k) n M f) l S qb hkd _ _ hD⟩
-        obtain ⟨bs, hbs⟩ := hb x hx
-        obtain ⟨bs', hbs'⟩ := hsh cb _ hbs
-        exact ⟨bs', hbs'⟩
-    refine ⟨v, hv, fun dst' vol' ft o' al' md' hs' => hb ft ?_,
-      fun dst' vol' w o' al' md' hs' => hi w ?_⟩
-    · rw [Valuation.stmt, hfq, hs'] at hs
-      cases hs
-      rfl
-    · rw [Valuation.stmt, hfq, hs'] at hs
-      cases hs
-      rfl
+        ∃ b, v = .bits w b :=
+  Kernel.Foot.load_valBelow hF hL hn hP h hk hf hM n hp hqb hx hd hkd
+    (Kernel.Foot.load_ints hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn) he (fun _ _ h => h) hns
+    hfn
 
 -- `Kernel.Foot.load_val`'s form at ac3e8c89, without the clause for an integer type: it
 -- follows.
@@ -1349,27 +1633,6 @@ example {P : Program} {fn : Func}
         ∃ b, v = .bits ft.fmt.bitWidth b :=
   (Kernel.Foot.load_val hF hL hn hP h hk hf hM n hp hqb hx hd hkd he hns hfn).imp
     fun _ h => ⟨h.1, h.2.1⟩
-
-/-- **The premises of a path's prefix hold at each shorter prefix**: under the premises of
-`Kernel.Foot.acc_ptr` at `qb`, for every prefix `qs` of `qb`: `qs` is a prefix of `q`, the blocks
-of `(l, ds, S) :: qs` exit without `phi`s, and its exits go to the next block. -/
-theorem Kernel.Foot.prefix_walk {c : Nat → Ctx} {k n : Nat} {M : Mem} {f : Frame} {l : Nat}
-    {ds : List Cond} {S : Summary} {q qb qs : List (Nat × List Cond × Summary)}
-    (hqb : qb <+: q) (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
-    (hd : ∀ qs y, qs ++ [y] <+: qb →
-      ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.exit.dest
-        ((Valuation.entry (c k) n M f).lastWith false l S qs).1
-        (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
-          ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hqs : qs <+: qb) :
-    qs <+: q ∧ (∀ b ∈ (l, ds, S) :: qs, ∀ x d e, b.2.2.exit ≠ .phi x d e) ∧
-      ∀ qs' y, qs' ++ [y] <+: qs →
-        ((Valuation.entry (c k) n M f).lastWith false l S qs').2.2.exit.dest
-          ((Valuation.entry (c k) n M f).lastWith false l S qs').1
-          (vals ((Valuation.entry (c k) n M f).lastWith false l S qs').1
-            ((Valuation.entry (c k) n M f).lastWith false l S qs').2.2.nodes) = some y.1 :=
-  ⟨hqs.trans hqb, fun b hb => hx b (((List.prefix_cons_inj _).2 hqs).subset hb),
-    fun qs' y h' => hd qs' y (h'.trans hqs)⟩
 
 /-- **The loads `Kernel.floatV` reads have words at every prefix**, for every footprint: under
 the premises of `Kernel.Foot.load_val` (`hkd`, each block before the last keeps data), at every
@@ -1430,19 +1693,12 @@ theorem Kernel.Foot.load_words {P : Program} {fn : Func}
   exact ⟨b, by rw [Kernel.vals_ordered hS hj, hv]⟩
 
 /-- **A held integer load after stores of loaded words is a word**, for every footprint: under
-the premises of `Kernel.Foot.load_val` (`hkd`, each block before the last keeps data), for each
-`load` effect of the last block of `(l, ds, S) :: qb` whose statement loads an integer of width `w`
-and effects `es` that are the first of that block's effects (`hes`) and store only loaded words
-(`Kernel.storesLoaded`), the node `SNode.loadAfter lbl pc p es` is a word of width `w` at that
-block's entry valuation. Each store of `es` stores a held integer load's word at the load's width
-(`Kernel.Foot.load_val`), which encodes (`Kernel.Foot.run_ptr` runs `es`) as data bytes
-(`Kernel.encode_word_data`, `Mem.store_dataBytes`; a `load` only logs,
-`SEff.apply_load_blocks`), so after `es` each read buffer's block is the caller's but for its
-bytes (`Kernel.Foot.run_keeps`) and its extent's bytes are data (`Kernel.Foot.foldlM_data`):
-`Kernel.Foot.ElemAt.loadAfter` at the load's element (`Kernel.Foot.acc_ptr`). It says that the
-load reads some defined word of width `w`, not which one: not that it reads a word `es` stored (in
-the `True` bitonic file the index loads after the key stores read the index buffer, another
-block). -/
+the premises of `Kernel.Foot.loadAfter_valBelow` but `hld` and `hJ` (`hkd`, each block before the
+last keeps data), for each `load` effect of the last block of `(l, ds, S) :: qb` whose statement
+loads an integer of width `w` and effects `es` that are the first of that block's effects (`hes`)
+and store only loaded words (`Kernel.storesLoaded`), the node `SNode.loadAfter lbl pc p es` is a
+word of width `w` at that block's entry valuation: `Kernel.Foot.load_ints` gives the held integer
+loads at the last block's node count, which bounds each node of that block. -/
 theorem Kernel.Foot.loadAfter_val {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
@@ -1473,149 +1729,10 @@ theorem Kernel.Foot.loadAfter_val {P : Program} {fn : Func}
     ∃ b : BitVec w, (SNode.loadAfter lbl pc p es).eval
         ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
-        ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok (.bits w b) := by
-  obtain ⟨-, hPr, hfn', -⟩ := Kernel.start_entry h hk hf M n hfn
-  obtain ⟨-, -, -, -, -, ho⟩ := Kernel.Foot.entry_words hF hP h hk hf M n hp hqb hfn
-  have hS := Kernel.ordered_last false (Valuation.entry (c k) n M f) ho
-  have hfq : ((Valuation.entry (c k) n M f).lastWith false l S qb).1.fn = fn :=
-      (Valuation.lastWith_k false _ l S qb).2.1.trans hfn'
-  have hPr' : ((Valuation.entry (c k) n M f).lastWith false l S qb).1.ctx.prog = P := by
-    rw [(Valuation.lastWith_k false _ l S qb).1]; exact hPr
-  have hA := Kernel.Foot.acc_ptr hF hL hn hP h hk hf hM n hp hqb hx hd hfn
-  have hAes : ∀ x ∈ es, _ := fun x hx => hA x (hes.subset hx)
-  obtain ⟨hsh, -⟩ := Kernel.Foot.walk_keeps hF hn hP h hk hf hM n hp hqb hx hfn
-  -- each store of `es` stores a held integer load's word at the load's width
-  have hv : ∀ lbl' pc' v p', SEff.store lbl' pc' v p' ∈ es →
-      ∃ x, v.eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1
-        (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
-        ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok x ∧
-      ∃ w' b', x = .bits w' b' ∧ ∀ dst vol t pv sp pv' al md,
-        ((Valuation.entry (c k) n M f).lastWith false l S qb).1.stmt lbl' pc' =
-          some ⟨dst, .store vol (.mk t pv) (.mk (.ptr sp) pv') al, md⟩ → t = .int w' := by
-    intro lbl' pc' v p' hm
-    have hsv := List.all_eq_true.1 hsl _ hm
-    cases v with
-    | node i =>
-      simp only at hsv
-      split at hsv
-      · rename_i l' pc'' q' dst' vol' w1 pv1 o1 al1 md1 hni hsti
-        rw [Bool.and_eq_true] at hsv
-        obtain ⟨hc, hw⟩ := hsv
-        split at hw
-        · rename_i dst'' vol'' w2 o2 al2 md2 hsl'
-          have hw21 : w2 = w1 := beq_iff_eq.1 hw
-          subst hw21
-          obtain ⟨v0, hv0, -, hb0⟩ := Kernel.Foot.load_val hF hL hn hP h hk hf hM n hp hqb hx hd
-            hkd (List.contains_iff_mem.1 hc) (by rw [hsl']; rfl) hfn
-          obtain ⟨b0, rfl⟩ := hb0 _ _ _ _ _ _ hsl'
-          refine ⟨_, ?_, w2, b0, rfl, fun dst vol t pv sp pv' al md hs => ?_⟩
-          · simp only [SVal.eval, Kernel.vals_ordered hS hni, hv0]
-            rfl
-          · rw [Valuation.stmt, hfq, hsti] at hs
-            cases hs
-            rfl
-        · exact absurd hw Bool.false_ne_true
-      · exact absurd hsv Bool.false_ne_true
-    | _ => simp at hsv
-  obtain ⟨M', hM'⟩ := Kernel.Foot.run_ptr hP hPr' hAes
-    (fun lbl' pc' v p' hm => by
-      obtain ⟨x, hx, w', b', rfl, ht⟩ := hv lbl' pc' v p' hm
-      refine ⟨_, hx, fun dst vol t pv sp pv' al md hs => ?_⟩
-      rw [ht _ _ _ _ _ _ _ _ hs]
-      simp [Layout.encode])
-    fun e he _ cb hcb x hx => by
-      obtain ⟨bs, hb, -⟩ := hM.2 e he cb hcb x (Grid.start_blocks h hx)
-      obtain ⟨bs', hb'⟩ := hsh cb _ hb
-      exact ⟨bs', hb'⟩
-  obtain ⟨hkb, -⟩ := Kernel.Foot.run_keeps (fun x hx => (hAes x hx).blockAt) hM'
-  have hdat := Kernel.Foot.foldlM_data (fun e' he' M₁ M₂ happ cb size hm => by
-    have hpe := hAes e' he'
-    cases e' with
-    | load lbl' pc' p' =>
-      unfold Mem.DataBytes at hm ⊢
-      rw [SEff.apply_load_blocks happ]
-      exact hm
-    | store lbl' pc' v p' =>
-      obtain ⟨dst, vol, t, pv, sp, pv', al, md, hs, -⟩ := hpe
-      obtain ⟨x, hxv, w', b', rfl, ht⟩ := hv lbl' pc' v p' he'
-      have htw := ht _ _ _ _ _ _ _ _ hs
-      subst htw
-      simp only [SEff.apply, hs] at happ
-      obtain ⟨x', hx', happ⟩ := Except.bind_eq_ok.1 happ
-      rw [hxv] at hx'
-      cases hx'
-      obtain ⟨_, -, happ⟩ := Except.bind_eq_ok.1 happ
-      obtain ⟨_, -, happ⟩ := Except.bind_eq_ok.1 happ
-      rw [hPr'] at happ
-      exact Mem.store_dataBytes
-        (fun bs hbs => Kernel.encode_word_data (.inl ⟨w', rfl⟩) ⟨_, _, rfl⟩ hbs) happ hm
-    | alloca => exact (hpe : False).elim
-    | live => exact (hpe : False).elim) hM'
-  obtain ⟨dst₁, vol₁, t, sp, pv, al₁, md₁, hs, ⟨r, b, -, -, -, fs, rfl⟩ | ⟨j, -, hE⟩⟩ := hA _ he
-  · rw [Valuation.stmt, hfq, hst] at hs
-    cases hs
-  · have hr : SEff.run ((Valuation.entry (c k) n M f).lastWith false l S qb).1
-        (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
-        ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) es = .ok M' := by
-      rw [SEff.run]; exact hM'
-    obtain ⟨v, hv', -, -, hi⟩ := hE.loadAfter hP hPr' hs hr fun e he hr cb hcb => by
-      obtain ⟨hb, hD⟩ := hM.read_data hP h he hr hcb
-      refine ⟨fun x hx => ?_,
-        hdat _ _ (Valuation.lastWith_data (Valuation.entry (c k) n M f) l S qb hkd _ _ hD)⟩
-      obtain ⟨bs, hbs⟩ := hb x hx
-      obtain ⟨bs', hbs'⟩ := hsh cb _ hbs
-      obtain ⟨bs'', hbs''⟩ := hkb cb _ hbs'
-      exact ⟨bs'', hbs''⟩
-    rw [Valuation.stmt, hfq, hst] at hs
-    cases hs
-    obtain ⟨b, rfl⟩ := hi w rfl
-    exact ⟨b, hv'⟩
-
-/-- **The held integer loads of a footprint's path are words**, for every footprint: under the
-premises of `Kernel.Foot.load_val` (`hkd`, each block before the last keeps data), for each prefix
-`qs` of `qb` and `load` node `j` of the last block of `(l, ds, S) :: qs` whose load that block's
-effects hold and whose statement loads an integer of width `w`, node `j`'s value in that block's
-node values is a word of width `w` (`Kernel.IntLoads`, the premise of `Kernel.wordW_val`,
-`Kernel.condAtom_val` and `Kernel.condDef_val`), from `Kernel.Foot.load_val` at `qs`
-(`Kernel.vals_ordered`), any buffer the footprint reads and any width; and so is such a load after
-the block's first effects when they store only loaded words (`SNode.loadAfter`,
-`Kernel.storesLoaded`), from `Kernel.Foot.loadAfter_val` at `qs`. -/
-theorem Kernel.Foot.load_ints {P : Program} {fn : Func}
-    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
-    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
-    {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
-    (hn : noAlloca paths = true) (hP : F.Pre fn P.layout args m)
-    (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
-    {f : Frame} (hf : (Grid.thread g k).frames = [f]) {M : Mem}
-    (hM : Kernel.Foot.Keeps F fn args g.mem (· = k) M) (n : Nat) {l : Nat} {ds : List Cond}
-    {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
-    {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
-    (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
-    (hd : ∀ qs y, qs ++ [y] <+: qb →
-      ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.exit.dest
-        ((Valuation.entry (c k) n M f).lastWith false l S qs).1
-        (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
-          ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hkd : ∀ qs y, qs ++ [y] <+: qb → Kernel.Foot.KeepsData
-      ((Valuation.entry (c k) n M f).lastWith false l S qs).1
-      ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2)
-    (hfn : P.entry fn.name = some fn := by rfl) :
-    Kernel.IntLoads fn (Valuation.entry (c k) n M f) l S qb := by
-  intro qs hqs
-  obtain ⟨-, -, -, -, -, ho⟩ := Kernel.Foot.entry_words hF hP h hk hf M n hp hqb hfn
-  obtain ⟨-, ho'⟩ := Kernel.prefix_blocks hx ho hqs
-  have hS := Kernel.ordered_last false (Valuation.entry (c k) n M f) ho'
-  obtain ⟨hqs', hx', hd'⟩ := Kernel.Foot.prefix_walk hqb hx hd hqs
-  have hkd' := fun qs' y (h' : qs' ++ [y] <+: qs) => hkd qs' y (h'.trans hqs)
-  refine ⟨fun j lbl pc p hj he dst vol w o al md hst => ?_,
-    fun j lbl pc p es hj he hes hsl dst vol w o al md hst => ?_⟩
-  · obtain ⟨v, hv, -, hb⟩ := Kernel.Foot.load_val hF hL hn hP h hk hf hM n hp hqs' hx' hd'
-      hkd' he (by rw [hst]; rfl) hfn
-    obtain ⟨b, rfl⟩ := hb _ _ _ _ _ _ hst
-    exact ⟨b, by rw [Kernel.vals_ordered hS hj, hv]⟩
-  · obtain ⟨b, hb⟩ := Kernel.Foot.loadAfter_val hF hL hn hP h hk hf hM n hp hqs' hx' hd' hkd'
-      he hes hsl hst hfn
-    exact ⟨b, by rw [Kernel.vals_ordered hS hj, hb]⟩
+        ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok (.bits w b) :=
+  Kernel.Foot.loadAfter_valBelow hF hL hn hP h hk hf hM n hp hqb hx hd hkd
+    (Kernel.Foot.load_ints hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn) he hes hsl hst
+    (fun _ _ h => h) hfn
 
 /-- **Elements each encoded as data bytes are encoded as data bytes, unpadded**, for every
 layout `l`, type `t` and elements `xs` each of whose encodings at `t` is bytes of data (`.byte`):
@@ -1688,7 +1805,7 @@ encoding a byte of data (`.byte`): the premise `hv` `Kernel.Foot.walk_run` asks,
 (`Kernel.floatV_val` on the loads' words, `Kernel.Foot.load_words`), each encoded as data
 (`Kernel.encode_word_data`), or a `zeroinitializer` of `t` whose zero encodes at `t`
 (`Kernel.zeroAt_encode`), the node's value (`Kernel.nodeOf_val`), as data since `t` is a
-buffer's element type (`Kernel.dataTy`, from `Kernel.Foot.acc_ptr`; `Kernel.zero_data`). -/
+buffer's element type (`Kernel.dataTy`, from `Kernel.Foot.acc_ptrBelow`; `Kernel.zero_data`). -/
 theorem Kernel.Foot.store_vals {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
@@ -1727,7 +1844,9 @@ theorem Kernel.Foot.store_vals {P : Program} {fn : Func}
     Kernel.footOf_store_at hF hp hqb false _ lbl pc v p hs
   have hdt : Kernel.dataTy t = true := by
     obtain ⟨dst', vol', t', pv₁, sp, pv₂, al', md', hs', -, -, -, -, -, -, -, -, -, -, -, -, -, -,
-      -, hdt, -⟩ := Kernel.Foot.acc_ptr hF hL hn hP h hk hf hM n hp hqb hx hd hfn _ hs
+      -, hdt, -⟩ := Kernel.Foot.acc_ptrBelow hF hL hn hP h hk hf hM n hp hqb hx hd
+        (Kernel.Foot.load_ints hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn) hfn _ hs
+        fun _ _ h => h
     rw [Valuation.stmt, hfq, hst] at hs'
     cases hs'
     exact hdt
@@ -1777,7 +1896,7 @@ read, written or both: under the premises of `Kernel.Foot.load_val` (`hkd`, each
 the last of `(l, ds, S) :: qb` keeps data), the last block keeps data at its entry valuation
 (`Kernel.Foot.KeepsData`): a `load` keeps the blocks (`SEff.apply_load_blocks`); a `store`
 writes its value's encoding, bytes of data (`Kernel.Foot.store_vals`, `Mem.store_dataBytes`); an
-`alloca` or a lifetime marker has no pointer (`Kernel.Foot.acc_ptr`, the paths without
+`alloca` or a lifetime marker has no pointer (`Kernel.Foot.acc_ptrBelow`, the paths without
 `alloca`s). -/
 theorem Kernel.Foot.keepsData_at {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
@@ -1804,7 +1923,8 @@ theorem Kernel.Foot.keepsData_at {P : Program} {fn : Func}
   obtain ⟨-, hPr, -⟩ := Kernel.start_entry h hk hf M n hfn
   have hPr' : ((Valuation.entry (c k) n M f).lastWith false l S qb).1.ctx.prog = P := by
     rw [(Valuation.lastWith_k false _ l S qb).1]; exact hPr
-  have hE := Kernel.Foot.acc_ptr hF hL hn hP h hk hf hM n hp hqb hx hd hfn
+  have hE := fun e he => Kernel.Foot.acc_ptrBelow hF hL hn hP h hk hf hM n hp hqb hx hd
+    (Kernel.Foot.load_ints hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn) hfn e he fun _ _ h => h
   have hv := Kernel.Foot.store_vals hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn
   intro e he M₁ M₂ happ cb size hm
   have hpe := hE e he
@@ -1976,5 +2096,117 @@ example {P : Program} {fn : Func}
       ((List.prefix_append qs [y]).trans h')) hfn
     lbl pc v p hs).imp fun _ ⟨hx', he⟩ => ⟨hx', fun dst vol t pv sp pv' al md hs' =>
       (he dst vol t pv sp pv' al md hs').1⟩
+
+/-- **Each access of a footprint's path has its pointer**, for every footprint: under the
+premises of `Kernel.Foot.acc_ptrBelow` but `hld`, each effect of the last block of
+`(l, ds, S) :: qb` (`Valuation.lastWith`) has its pointer there (`Kernel.Foot.PtrAt`, layout
+`P.layout`, element thread `k`'s cell `Kernel.cellOf`), unconditionally, with no premise on any
+operand's value: the blocks before the last keep data (`Kernel.Foot.walk_keepsData`), so the held
+integer loads are words at the last block's node count (`Kernel.Foot.load_ints`), which bounds
+each node of that block. -/
+theorem Kernel.Foot.acc_ptr {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
+    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
+    {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : noAlloca paths = true) (hP : F.Pre fn P.layout args m)
+    (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    {f : Frame} (hf : (Grid.thread g k).frames = [f]) {M : Mem}
+    (hM : Kernel.Foot.Keeps F fn args g.mem (· = k) M) (n : Nat) {l : Nat} {ds : List Cond}
+    {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
+    {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
+    (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hd : ∀ qs y, qs ++ [y] <+: qb →
+      ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.exit.dest
+        ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+          ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
+    (hfn : P.entry fn.name = some fn := by rfl) :
+    ∀ x ∈ ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs,
+      Kernel.Foot.PtrAt F fn args P.layout (Kernel.cellOf fn L k)
+        ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+          ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) x :=
+  fun y hy => Kernel.Foot.acc_ptrBelow hF hL hn hP h hk hf hM n hp hqb hx hd
+    (Kernel.Foot.load_ints hF hL hn hP h hk hf hM n hp hqb hx hd
+      (fun qs y' h' => Kernel.Foot.walk_keepsData hF hL hn hP h hk hf hM n hp hqb hx hd hfn qs
+        ((List.prefix_append qs [y']).trans h')) hfn) hfn y hy fun _ _ h => h
+
+-- `Kernel.Foot.acc_ptr`'s 7059b5af form at a kernel without a literal stride
+-- (`Kernel.fnStride fn = none`), where a thread's cell is its number (`Kernel.cellOf_none`). With a
+-- literal stride the old form is false: MojoProofTest/FootFcrs.lean gives thread 128 the cell 256
+-- at a stride of 256 and blocks of 128.
+example {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
+    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
+    {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : noAlloca paths = true) (hP : F.Pre fn P.layout args m)
+    (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    {f : Frame} (hf : (Grid.thread g k).frames = [f]) {M : Mem}
+    (hM : Kernel.Foot.Keeps F fn args g.mem (· = k) M) (n : Nat) {l : Nat} {ds : List Cond}
+    {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
+    {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
+    (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hd : ∀ qs y, qs ++ [y] <+: qb →
+      ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.exit.dest
+        ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+          ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
+    (hfn : P.entry fn.name = some fn := by rfl)
+    (hst : Kernel.fnStride fn = none) :
+    ∀ x ∈ ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs,
+      Kernel.Foot.PtrAt F fn args P.layout k
+        ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+          ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) x := by
+  have h' := Kernel.Foot.acc_ptr hF hL hn hP h hk hf hM n hp hqb hx hd hfn
+  rwa [Kernel.cellOf_none L hst] at h'
+
+/-- **The effects of a path's block run when its stores' values encode**, for every footprint:
+under the premises of `Kernel.Foot.acc_ptr`, if each store of the last block of
+`(l, ds, S) :: qb` has a value the layout encodes at its store's type there (`hv`,
+`Kernel.Foot.run_ptr`'s), the block's effects run from its entry valuation
+(`Valuation.lastWith`) to some memory: `Kernel.Foot.run_ptr` at the pointers
+`Kernel.Foot.acc_ptr` gives, on each written buffer's block of `m` but for its bytes
+(`Grid.start_blocks`, `Kernel.Foot.Keeps` at `M`, `Kernel.Foot.walk_keeps` after the blocks
+before). The premise left is `hv`, the stores' values. -/
+theorem Kernel.Foot.walk_run {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
+    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
+    {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : noAlloca paths = true) (hP : F.Pre fn P.layout args m)
+    (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    {f : Frame} (hf : (Grid.thread g k).frames = [f]) {M : Mem}
+    (hM : Kernel.Foot.Keeps F fn args g.mem (· = k) M) (n : Nat) {l : Nat} {ds : List Cond}
+    {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
+    {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
+    (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hd : ∀ qs y, qs ++ [y] <+: qb →
+      ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.exit.dest
+        ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+        (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
+          ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
+    (hv : ∀ lbl pc v p,
+      SEff.store lbl pc v p ∈ ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs →
+      ∃ x, v.eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+          (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+            ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok x ∧
+        ∀ dst vol t pv sp pv' al md,
+          ((Valuation.entry (c k) n M f).lastWith false l S qb).1.stmt lbl pc =
+            some ⟨dst, .store vol (.mk t pv) (.mk (.ptr sp) pv') al, md⟩ →
+          (P.layout.encode t x).isSome = true)
+    (hfn : P.entry fn.name = some fn := by rfl) :
+    ∃ me, SEff.run ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+      (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
+        ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes)
+      ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs = .ok me := by
+  obtain ⟨-, hPr, -⟩ := Kernel.start_entry h hk hf M n hfn
+  obtain ⟨hsh, -⟩ := Kernel.Foot.walk_keeps hF hn hP h hk hf hM n hp hqb hx hfn
+  rw [SEff.run]
+  exact Kernel.Foot.run_ptr hP (by rw [(Valuation.lastWith_k false _ l S qb).1]; exact hPr)
+    (Kernel.Foot.acc_ptr hF hL hn hP h hk hf hM n hp hqb hx hd hfn) hv
+    fun e he _ cb hcb x hx => by
+      obtain ⟨bs, hb, -⟩ := hM.2 e he cb hcb x (Grid.start_blocks h hx)
+      obtain ⟨bs', hb'⟩ := hsh cb _ hb
+      exact ⟨bs', hb'⟩
 
 end MojoProof.Sym

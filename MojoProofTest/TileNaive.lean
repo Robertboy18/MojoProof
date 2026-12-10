@@ -284,14 +284,14 @@ theorem naive_meetsAt (sA sB sC bits : Nat) :
 every size `(m, K)`: entry `(i, k)` is `W (i, k)` for `k < K` and `+0` past `K`. -/
 def tensA {m K : Nat} (sA : Nat) (W : Fin m × Fin K ⊕ Fin K → Model FloatTy.float.fmt) :
     Tensor (Model FloatTy.float.fmt) [m, sA] :=
-  Tensor.Rep.ofFn fun c =>
+  Tensor.ofCoordFn fun c =>
     if h : c.2.1.val < K then W (.inl (c.1, ⟨_, h⟩)) else Model.zero _ false
 
 /-- The second input, one row at row stride `sB`, whose inputs are the words `W`: entry `k` is
 `W k` for `k < K` and `+0` past `K`. -/
 def tensB {m K : Nat} (sB : Nat) (W : Fin m × Fin K ⊕ Fin K → Model FloatTy.float.fmt) :
     Tensor (Model FloatTy.float.fmt) [1, sB] :=
-  Tensor.Rep.ofFn fun c => if h : c.2.1.val < K then W (.inr ⟨_, h⟩) else Model.zero _ false
+  Tensor.ofCoordFn fun c => if h : c.2.1.val < K then W (.inr ⟨_, h⟩) else Model.zero _ false
 
 /-- For every size `(m, K)`, row strides `sA`, `sB` at least `K` and input words `W`, the
 inputs read from `tensA sA W` and `tensB sB W` are `W` (`matIn`). -/
@@ -300,7 +300,7 @@ theorem matIn_tens {m K sA sB : Nat} (hA : K ≤ sA) (hB : K ≤ sB)
     matIn (tensA sA W) (tensB sB W) hA hB = W := by
   funext x
   rcases x with ⟨i, k⟩ | k <;>
-    simp [matIn, tensA, tensB, Tensor.get2_eq_apply, Tensor.Rep.get_ofFn]
+    simp [matIn, tensA, tensB, Tensor.get2_eq_apply, Tensor.get_ofCoordFn]
 
 /-- **The naive family has a setup, and so behaviors, at every size within its bounds** (a test of
 `kernelRows_nonempty` and `naive_meetsAt` on the naive family, not a kernel theorem). For every

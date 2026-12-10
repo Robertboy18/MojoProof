@@ -92,24 +92,29 @@ element at the vector's element type and its index at an integer type, an `extra
 at an integer type, a `shufflevector`'s second vector at the first's type and its mask at a vector
 of `i32`, and a `ret` at the function's result type, each refusal naming the function, block,
 statement or terminator, operand and both types; each global's initializer is a constant with no
-local or refused constant expression, typed at the global's written type (`Module.check`); `true`
-and `false` are only `i1`s (`Parser.valueAt`, a `switch` case too, where `zeroinitializer` is 0); a
-metadata node number and a named metadata are each defined once, each numbered definition is a node,
-every reference, from a named metadata, inside a node at any depth or from an attachment, names a
-defined node (a later one or a cycle included), no statement has two attachments of one kind, each
-`!llvm.module.flags` operand is a module flag, not of behavior 3 (Require), of an identifier and
-value `MD.flagRuleWhy` admits (`MD.flagsWhy`), each `!nvvm.annotations` entry is one `MD.annot`
-reads, on a `ptx_kernel` definition of the module (the key `kernel` makes no function a kernel),
-no kernel has both limits or a key twice (`MD.limitsWhy`), no other named metadata has the
-prefix `llvm.` (`MD.namedWhy`), and no node holds a refused constant,
-a `getelementptr` struct index that is no `i32` constant below the struct's field count
-included (`Module.mdBad`, `gepIdxWhy`); a global's initializer is no refused constant and of the
-global's type (`Module.initBad`, in `Module.check` and at the start); only `!invariant.load` and
-`!noundef` are read, on a load (`MD.readKinds`, `Inst.loadMdWhy`: another kind, `!invariant.load` on
-a call and `!noundef` on a `phi` are unsupported) and name an empty node (`Func.loadMdBad`, the
-start too; `Func.loadMd_empty`); a vector has fewer than 2^32 lanes and an array fewer than 2^64
-elements (`Ty.langBad`); a float literal is read at its type (`Sem.litOk`, the start too; LangRef,
-"Simple Constants"): a decimal one, with an optional sign and at least one digit before the point
+local or refused constant expression, typed at the global's written type (`Module.initBad`, in
+`Module.check` and at the start); `true` and `false` are only `i1`s (`Parser.valueAt`, a `switch`
+case too, where `zeroinitializer` is 0); a metadata node number (below 2^32) and a named metadata
+are each defined once, each numbered definition is a node, every reference, from a named metadata,
+inside a node at any depth or from an attachment, names a defined node (a later one or a cycle
+included), no statement has two attachments of one kind, each `!llvm.module.flags` operand is a
+module flag, not of behavior 3 (Require), of an identifier and value `MD.flagRuleWhy` admits
+(`MD.flagsWhy`), each `!nvvm.annotations` entry is one `MD.annot` reads, on a `ptx_kernel`
+definition of the module (`kernel` makes no function a kernel), no kernel has both limits or a key
+or limit attribute twice (`Module.limitsBad`), no attribute group is empty, repeated or numbered
+2^32 or more (`Module.groupsBad`, `Module.idsBad`), no numbered global or function name is one the
+lexer refuses or reads as another, or below the one before it (`Module.globNumsBad`; the
+importer's check alone, `Module.namesBad`, refuses a local name so too, counting each unnamed result
+(`Parser.hasResult`), and an empty name, one with a NUL (`Lexer.nameBad`), a local the name table
+lacks, and a name two globals or functions, or two of a function's locals, share), no named
+metadata has the empty name, and no other has the prefix `llvm.` (`MD.namedWhy`), and no node holds a refused constant, a
+`getelementptr` struct index that is no `i32` constant below the struct's field count included
+(`Module.mdBad`, `gepIdxWhy`); only `!invariant.load` and `!noundef` are read, on a load
+(`MD.readKinds`, `Inst.loadMdWhy`: another kind, `!invariant.load` on a call and `!noundef` on a
+`phi` are unsupported) and name an empty node (`Func.loadMdBad`, the start too;
+`Func.loadMd_empty`); a vector has fewer than 2^32 lanes and an array fewer than 2^64 elements
+(`Ty.langBad`); a float literal is read at its type (`Sem.litOk`, the start too; LangRef, "Simple
+Constants"): a decimal one, with an optional sign and at least one digit before the point
 (`FloatLit.fits`), rounds to nearest, ties to even, and is refused only if it overflows to infinity
 or a nonzero value rounds to zero; a legacy `0x` one (a `double`'s bits) is allowed only at `float`
 and `double` and must convert exactly; the named specials (`+inf`, `-qnan`) are kept as written
@@ -120,51 +125,52 @@ one.
 The importer refuses a function with blocks named in the namespace `llvm.`, which LangRef reserves
 for intrinsics, and every global variable in it, defined or external, which LangRef reserves for
 LLVM's own variables, a declaration of a linkage other than `external` or `extern_weak`, repeated
-or misordered linkage, visibility and function keywords, `internal` or `private` with a visibility but
-`default` (the start too: `Module.reservedBad`, `Module.declLinkBad`, `Parser.linkKwsBad`), and a
-data layout LangRef's "Data Layout" refuses, a pointer size from 2^24 bits included
+or misordered linkage, visibility and function keywords, `internal` or `private` with a visibility
+but `default` (the start too: `Module.reservedBad`, `Module.declLinkBad`, `Parser.linkKwsBad`), and
+a data layout LangRef's "Data Layout" refuses, a pointer size from 2^24 bits included
 (`Layout.whyBad`, the start too), or with an empty specification (`Layout.parse`), in every
 `target datalayout` line, each checked at its line, the last one the module's (`Parser.top`, as
-LLVM 15's `llvm-as`); an integer width with no entry, `i1` included, takes the next larger entry's alignment, else the largest entry's (`i128` takes `i64`'s at
-LangRef's defaults; `Layout.intAlign`); a call that passes anything but a constant
-at an intrinsic's immediate position (the flag of `ctlz` and `cttz`, the index of `vector.extract`,
-the operand of `cp.async.wait.group`: `Intrinsic.immMembers` at the declaration's types; and each
-parameter its declaration marks `immarg`), in every block, a call with an argument written `immarg`
-at the call site, and a defined function with a parameter marked `immarg`, which LangRef allows on
-intrinsic declarations only (`Module.check`); a branch or `switch` to no block, two `switch` cases
-of one value at the condition's width, a `phi` after its block's first other statement (in every
-block), a `phi` pair of no block or of a block that does not branch to it, a predecessor with no
-pair or with pairs not one per edge, and two pairs of one predecessor whose values differ at the
-`phi`'s type (`Ty.sameConst`: integers by value at the width, floats by their bits, `null` and
-`zeroinitializer` as the zero, written lists element by element and a uniform constant
-(`zeroinitializer`, `undef`, `poison`, `splat`) by its one element, without expanding any constant,
-a uniform float element decoded once when it decodes (`Ty.normConst`), so in time linear in the
-written size plus one decoding of each written constant (one that does not decode, such as a decimal
-that overflows its type, is compared as written, and each of the `n` comparisons tries to decode it
-again), and for a uniform integer constant of `n` elements also `n` reductions of its element at the
-element width (`Ty.sameConst`); at a type of no elements zero, `undef` and `poison` are three
-values; `undef`, `poison`, registers and constant expressions otherwise as written) (`Func.cfgBad`;
-the dominance is computed only after it passes); a `shufflevector` mask that is not a constant
-vector or `splat` of `i32` elements below twice the lane count, `poison` or `undef`, one per lane
-(`Value.maskBad`); a `getelementptr` index of no integer or vector-of-integers type, at a struct
-step anything but an `i32` constant or a vector of one such constant, and any index after the walk
-reaches a type that is no array, vector or struct, in an instruction or a constant expression
-(`gepTy`, `gepStop`); a cast, instruction or constant, that LangRef does not allow between its
-types, `bitcast` between `ptr` and `<1 x ptr>` of one address space being allowed (`castWhy`) and
-running both ways on every pointer, null and `poison` included (`bitcast`, `Val.lane0`); and an
-intrinsic used as a value (`Module.spaces`).
+LLVM 15's `llvm-as`); an integer width with no entry, `i1` included, takes the next larger entry's
+alignment, else the largest entry's (`i128` takes `i64`'s at LangRef's defaults; `Layout.intAlign`);
+a call that passes anything but a constant at an intrinsic's immediate position (the flag of `ctlz`
+and `cttz`, the index of `vector.extract`, the operand of `cp.async.wait.group`:
+`Intrinsic.immMembers` at the declaration's types; and each parameter its declaration marks
+`immarg`), in every block, a call with an argument written `immarg` at the call site, and a defined
+function with a parameter marked `immarg`, which LangRef allows on intrinsic declarations only
+(`Module.check`); a branch or `switch` to no block, two `switch` cases of one value at the
+condition's width, a `phi` after its block's first other statement (in every block), a `phi` pair of
+no block or of a block that does not branch to it, a predecessor with no pair or with pairs not one
+per edge, and two pairs of one predecessor whose values differ at the `phi`'s type (`Ty.sameConst`:
+integers by value at the width, floats by their bits, `null` and `zeroinitializer` as the zero,
+written lists element by element and a uniform constant (`zeroinitializer`, `undef`, `poison`,
+`splat`) by its one element, without expanding any constant, a uniform float element decoded once
+when it decodes (`Ty.normConst`), so in time linear in the written size plus one decoding of each
+written constant (one that does not decode, such as a decimal that overflows its type, is compared
+as written, and each of the `n` comparisons tries to decode it again), and for a uniform integer
+constant of `n` elements also `n` reductions of its element at the element width (`Ty.sameConst`);
+at a type of no elements zero, `undef` and `poison` are three values; `undef`, `poison`, registers
+and constant expressions otherwise as written) (`Func.cfgBad`; the dominance is computed only after
+it passes); a `shufflevector` mask that is not a constant vector or `splat` of `i32` elements below
+twice the lane count, `poison` or `undef`, one per lane (`Value.maskBad`); a `getelementptr` index
+of no integer or vector-of-integers type, at a struct step anything but an `i32` constant or a
+vector of one such constant, and any index after the walk reaches a type that is no array, vector or
+struct, in an instruction or a constant expression (`gepTy`, `gepStop`); a cast, instruction or
+constant, that LangRef does not allow between its types, `bitcast` between `ptr` and `<1 x ptr>` of
+one address space being allowed (`castWhy`) and running both ways on every pointer, null and
+`poison` included (`bitcast`, `Val.lane0`); and an intrinsic used as a value (`Module.spaces`).
 
 Unnamed results, parameters and blocks import through `mojo_import`: the printer prints every name,
 and the token check puts in the names the text leaves out and the spellings the printer changes
 where the parser reports them (`parseTokens`, `St.spell`), the only two normalizations.
-Numbered names are read by value (`%00` is `%0`; 2^32 or more is refused, as LLVM refuses it); a
-name or label of a minus sign and digits (`%-0`, `-0:`) is the name of those characters, as LLVM's
-lexer reads it (`%-0` and `%"-0"` are one value), never the number of its digits; a colon not
-written right after a name is refused, the message quoting the text written (`-0 :` and `12 :` are
-no labels), and the printer quotes a name exactly when LLVM's lexer needs the quotes. In a quoted
-string and a metadata name, `\\` is `\`, `\` and two hexadecimal digits is that byte, and any other
-`\` is the byte `\` (LLVM's `UnEscapeLexed`; `lexString`, `mdNameOf`); a metadata name that is not
-UTF-8 (`!\FF`) is refused.
+Numbered names are read by value (`%00` is `%0`) and refused from 2^32 (`Lexer.idFits`) and at
+2^32 - 1 (`Lexer.sigName`); a name or label of a minus sign and digits (`%-0`, `-0:`) is the
+name of those characters, as LLVM's lexer reads it (`%-0` and `%"-0"` are one value), never the
+number of its digits; a quoted label (`"1_2":`) is a named block, refused when empty, with a NUL or
+all digits (`Lexer.quotedBad`); a colon not written right after a name is refused, the message
+quoting the text written (`-0 :` and `12 :` are no labels), and the printer quotes a name exactly
+when LLVM's lexer needs the quotes. In a quoted string and a metadata name, `\\` is `\`, `\` and two
+hexadecimal digits is that byte, and any other `\` is the byte `\` (LLVM's `UnEscapeLexed`;
+`lexString`, `mdNameOf`); a metadata name that is not UTF-8 (`!\FF`) is refused.
 
 A valueless string parameter attribute (`"nvvm.grid_constant"`) parses and prints back; the
 semantics refuses it in a run. `getelementptr` sign-extends or truncates each array or vector index

@@ -42,7 +42,7 @@ the floats stored:
   are the binary32 encoding of `lnVal X[k] G[k] Bt[k] mu rs` under some oracle numbers, `%503`
   (:718-721) by MojoProof/Sem/Float.lean's rules: `((X[k] - mu) * rs) * G[k] + Bt[k]` with each
   step rounded and its last `fadd contract` either fused with the product `%502`'s factors
-  (`Model.fma`, oracle number `≡ 1 mod 3`) or rounded apart (`contract`, Float.lean:115).
+  (`Model.fma`, oracle number `≡ 1 mod 3`) or rounded apart (`contract`, Float.lean:116).
   `lnVal_cases`: up to NaN payloads (`NaNEq`), the fused or the unfused result. A context's oracle
   fixes one; the theorems, for every context, leave both. `lnVal_finite`: a finite `lnVal` is
   exactly MojoProof/Float/Norm.lean's `lnOut`, fused when `o % 3 = 1`; `lnVal_error`: it is then
@@ -293,7 +293,7 @@ theorem LnOut.read {y : Nat} {R : Nat → List MemByte → Prop} {ks : List Nat}
 (`fsub contract` of operands with no recorded product, so never fused, `contract_none`), `%501 =
 %500 * rs` and `%502 = %501 * g` (`fmul contract`, each recorded as a product), each through
 `deliver` (a NaN result's payload chosen by `d₀`, `d₁`, `d₂`); `%503 = %502 + bt` by `contract`
-(Float.lean:115) with `%502`'s factors `(%501, g)` and oracle number `o`, through `deliver` at
+(Float.lean:116) with `%502`'s factors `(%501, g)` and oracle number `o`, through `deliver` at
 `o / 3`. A test definition. -/
 def lnVal (x g bt mu rs : Model FloatTy.float.fmt) (d₀ d₁ d₂ o : Nat) : Model FloatTy.float.fmt :=
   deliver (contract false (deliver ((deliver ((deliver (x.sub mu) d₀).mul rs) d₁).mul g) d₂) bt
@@ -303,7 +303,7 @@ def lnVal (x g bt mu rs : Model FloatTy.float.fmt) (d₀ d₁ d₂ o : Nat) : Mo
 mean `mu`, inverse deviation `rs` and oracle numbers, with `p` the rounded `(x - mu) * rs`
 (`%501`, NaN-equal to FloatLib's `(x - mu) * rs`, `NaNEq`): `lnVal` is NaN-equal to the fused
 `Model.fma p g bt` (one rounding of `p * g + bt`) if `o % 3 = 1`, and to the unfused
-`(p * g) + bt` (`Model.mul`, then `Model.add`) otherwise (`contract`'s cases, Float.lean:124).
+`(p * g) + bt` (`Model.mul`, then `Model.add`) otherwise (`contract`'s cases, Float.lean:125).
 So a run that fixes the oracle fixes one of the two, and a statement over every context leaves
 both, each up to NaN payloads. -/
 theorem lnVal_cases (x g bt mu rs : Model FloatTy.float.fmt) (d₀ d₁ d₂ o : Nat) :
@@ -404,8 +404,8 @@ the layout's encoding (`Layout.encode` at `float`, the encoding `Mem.Holds` read
 def LnBytes {n : Nat} (X G Bt : TorchLean.Tensor (Model FloatTy.float.fmt) [n])
     (mu rs : Model FloatTy.float.fmt) (k : Nat) (bs : List MemByte) : Prop :=
   ∃ h : k < n, ∃ d₀ d₁ d₂ o, ln.prog.layout.encode (.fp .float) (.ofFloat .float
-    (lnVal (TorchLean.Tensor.Rep.get X (⟨k, h⟩, ())) (TorchLean.Tensor.Rep.get G (⟨k, h⟩, ()))
-      (TorchLean.Tensor.Rep.get Bt (⟨k, h⟩, ())) mu rs d₀ d₁ d₂ o)) = some bs
+    (lnVal (TorchLean.Tensor.get X (⟨k, h⟩, ())) (TorchLean.Tensor.get G (⟨k, h⟩, ()))
+      (TorchLean.Tensor.get Bt (⟨k, h⟩, ())) mu rs d₀ d₁ d₂ o)) = some bs
 
 /-- `LnBytes`' lists have 4 bytes (`Layout.encode_length`), for every row length, rows, `mu`, `rs`
 and index. -/
@@ -428,14 +428,14 @@ theorem LnBytes.error {n : Nat} {X G Bt : TorchLean.Tensor (Model FloatTy.float.
     ∃ hn : k < n, ∃ v : Model FloatTy.float.fmt,
       ln.prog.layout.encode (.fp .float) (.ofFloat .float v) = some bs ∧
       (v.isFinite = true → FloatLib.Numerics.MixedError v.toReal
-        (((TorchLean.Tensor.Rep.get X (⟨k, hn⟩, ())).toReal - μ₀) * w *
-            (TorchLean.Tensor.Rep.get G (⟨k, hn⟩, ())).toReal +
-          (TorchLean.Tensor.Rep.get Bt (⟨k, hn⟩, ())).toReal)
+        (((TorchLean.Tensor.get X (⟨k, hn⟩, ())).toReal - μ₀) * w *
+            (TorchLean.Tensor.get G (⟨k, hn⟩, ())).toReal +
+          (TorchLean.Tensor.get Bt (⟨k, hn⟩, ())).toReal)
         (Model.unitRoundoffAt FloatTy.float.fmt)
         (MojoProof.Float.lnErr (Model.unitRoundoffAt FloatTy.float.fmt)
           (Model.underflowErrorAt FloatTy.float.fmt) e κ w
-          (TorchLean.Tensor.Rep.get G (⟨k, hn⟩, ())).toReal
-          ((TorchLean.Tensor.Rep.get X (⟨k, hn⟩, ())).toReal - μ₀))) := by
+          (TorchLean.Tensor.get G (⟨k, hn⟩, ())).toReal
+          ((TorchLean.Tensor.get X (⟨k, hn⟩, ())).toReal - μ₀))) := by
   obtain ⟨hn, d₀, d₁, d₂, o, he⟩ := h
   exact ⟨hn, _, he, lnVal_error hμ hr⟩
 

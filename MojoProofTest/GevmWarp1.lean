@@ -110,7 +110,7 @@ theorem resume {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat →
     (hF₀ : ∃ blk, M.blocks b = some blk ∧ blk.addr + 4096 ≤ 2 ^ (gevm.prog.layout.ptr 3).1)
     (hv : M.Holds gevm.prog.layout b (.fp .float) (Val.ofFloat .float)
       (rowMajor gevm.prog.layout (.fp .float) 0)
-      (TorchLean.Tensor.Rep.ofFn fun i : TorchLean.Shape.Coord [1024] => v i.1.val))
+      (TorchLean.Tensor.ofCoordFn fun i : TorchLean.Shape.Coord [1024] => v i.1.val))
     (z₁ z₂ z₃ z₄ z₅ : Model FloatTy.float.fmt) (d₁ d₂ d₃ d₄ d₅ : Option Val × Mem)
     (hd₁ : d₁.1 = some (Val.ofFloat .float z₁)) (hd₂ : d₂.1 = some (Val.ofFloat .float z₂))
     (hd₃ : d₃.1 = some (Val.ofFloat .float z₃)) (hd₄ : d₄.1 = some (Val.ofFloat .float z₄))
@@ -150,7 +150,7 @@ theorem resume {L : Launch} (hL : L.Valid) (hx : L.block .x = 1024) {c : Nat →
   have hT := GevmLane.thread (c n) hcp t' m' f' ht' hf' hlb' hpc' (ha'.trans ha) _ _ _ hl hw32 hx'
     _ p0 N _ hy' h13 h11 h10 h60 h29 b g hg hS' hin hF' M₀ hM₀ (none, M) d₁ d₂ d₃ d₄ d₅ _ hB₀ hF₀
     hv z₁ z₂ z₃ z₄ z₅ hd₁ hd₂ hd₃ hd₄ hd₅ hy hfy
-  simp only [hk', TorchLean.Tensor.Rep.get_ofFn] at hT
+  simp only [hk', TorchLean.Tensor.get_ofCoordFn] at hT
   obtain ⟨u₂, i₂, xs₂, e₂, m₂, ⟨u₃, i₃, ys, d', he₃, hs₃, hst⟩, -, hR⟩ := hT
   obtain ⟨hu, -⟩ := ToWait.det hw ⟨u₃, i₃, ys, d', he₃, hs.trans hs₃, hst⟩
   obtain ⟨rfl, -, -, -⟩ := Status.wait.inj hu
@@ -374,7 +374,7 @@ theorem segs (hL : w.L.Valid) (hx : w.L.block .x = 1024) {N bA bB g : Nat} (hN :
     (hF₀ : ∃ blk, w.M.blocks w.b = some blk ∧ blk.addr + 4096 ≤ 2 ^ (gevm.prog.layout.ptr 3).1)
     (hv : w.M.Holds gevm.prog.layout w.b (.fp .float) (Val.ofFloat .float)
       (rowMajor gevm.prog.layout (.fp .float) 0)
-      (TorchLean.Tensor.Rep.ofFn fun i : TorchLean.Shape.Coord [1024] => w.v i.1.val))
+      (TorchLean.Tensor.ofCoordFn fun i : TorchLean.Shape.Coord [1024] => w.v i.1.val))
     (hy : w.M.Buffer w.p0 (N * 4) 4 true) (hfy : w.M.Fits gevm.prog.layout w.p0 (N * 4)) :
     WarpSegs gevm.prog gevm.fn_0 w.L w.c w.k t' w.M (fun m' => m' = w.mout ∧
       w.mout.load gevm.prog.layout (w.c w.k).who 0 (.fp .float)
@@ -485,7 +485,7 @@ theorem warp (hL : w.L.Valid) (hx : w.L.block .x = 1024) {N bA bB g : Nat} (hN :
     (hF₀ : ∃ blk, w.M.blocks w.b = some blk ∧ blk.addr + 4096 ≤ 2 ^ (gevm.prog.layout.ptr 3).1)
     (hv : w.M.Holds gevm.prog.layout w.b (.fp .float) (Val.ofFloat .float)
       (rowMajor gevm.prog.layout (.fp .float) 0)
-      (TorchLean.Tensor.Rep.ofFn fun i : TorchLean.Shape.Coord [1024] => w.v i.1.val))
+      (TorchLean.Tensor.ofCoordFn fun i : TorchLean.Shape.Coord [1024] => w.v i.1.val))
     (hy : w.M.Buffer w.p0 (N * 4) 4 true) (hfy : w.M.Fits gevm.prog.layout w.p0 (N * 4)) :
     ∃ Es, WarpRun w.L w.c w.k (fun n => (u n).resume none) w.M Es w.mout ∧
       w.mout.load gevm.prog.layout (w.c w.k).who 0 (.fp .float)
@@ -605,7 +605,7 @@ def Inv1 (L : Launch) (c : Nat → Ctx) (t : Nat → Thread) (N K b p0 g : Nat)
     (∃ blk, M.blocks b = some blk ∧ blk.addr + 4096 ≤ 2 ^ (gevm.prog.layout.ptr 3).1) ∧
     M.Holds gevm.prog.layout b (.fp .float) (Val.ofFloat .float)
       (rowMajor gevm.prog.layout (.fp .float) 0)
-      (TorchLean.Tensor.Rep.ofFn fun x : TorchLean.Shape.Coord [1024] => v x.1.val) ∧
+      (TorchLean.Tensor.ofCoordFn fun x : TorchLean.Shape.Coord [1024] => v x.1.val) ∧
     M.Buffer p0 (N * 4) 4 true ∧ M.Fits gevm.prog.layout p0 (N * 4) ∧
     Ext (Ev1 L c b p0 g) m₁ M ∧ (∀ q, q ≠ p0 → M.blocks q = m₁.blocks q) ∧
     (∀ (who : Who) (o : Nat) (x : Val), o / 32 ≠ (L.env (1024 * g)).sreg .ctaid .x →

@@ -13,9 +13,10 @@ obligations and stores that no definition of MojoProof/Kernels/Foot.lean reads:
 * `Sym.Kernel.copyLoad_whole`, `Sym.Kernel.copyLoad_struct` and `Sym.Kernel.copyLoad_round`: a
   load `Sym.Kernel.copyLoad` accepts reads the whole copy at its type, is of a struct, and decodes
   the start's encoding back.
-* `Sym.Kernel.bitScalars_bound` and `Sym.Kernel.bitScalars_ty`: a bitwise or cast parameter's
-  scalar is bounded by its sign bit and is an integer parameter of its width (with
-  `Sym.Kernel.paramWord_ty`, `Sym.Kernel.bitOpnd_ty` and `Sym.Kernel.bitParamsAt_ty`);
+* `Sym.Kernel.bitWords_ty`, `Sym.Kernel.bitScalars_bound` and `Sym.Kernel.bitScalars_ty`: a
+  bitwise or cast parameter is an integer parameter of its width (with
+  `Sym.Kernel.paramWord_ty`, `Sym.Kernel.bitOpnd_ty` and `Sym.Kernel.bitParamsAt_ty`), and a
+  partner's scalar is bounded by its sign bit and is an integer parameter of its width;
   `Sym.Kernel.prodScalars_bound` and `Sym.Kernel.prodScalars_ty`: so is a product factor's.
 * `Sym.Kernel.footOf_inv`, `Sym.Kernel.footOf_conds` and `Sym.Kernel.footOf_obls`: no buffer a
   path loads with `!invariant.load` is written, every branch of every path is on a condition
@@ -220,11 +221,11 @@ theorem Kernel.copyLoad_round {l : Layout} {q : Param} {t : Ty} {sp : Nat} {al :
       l.decode t bs = some (enc a) :=
   ⟨(Kernel.copyLoad_whole h).1, hc.round a⟩
 
-/-- **A bitwise or cast parameter's scalar is bounded by its sign bit**: every scalar of
+/-- **A bitwise partner's scalar is bounded by its sign bit**: every scalar of
 `Kernel.bitScalars` has bound `2 ^ (w - 1)` at its width `w`. -/
 theorem Kernel.bitScalars_bound {fn : Func} {paths : List (List (Nat × List Cond × Summary))}
-    {s₀ : List Kernel.FootScalar} {s : Kernel.FootScalar}
-    (hs : s ∈ Kernel.bitScalars fn paths s₀) : s.bound ≤ 2 ^ (s.width - 1) := by
+    {s₀ : List Kernel.FootScalar} {bufs : List Kernel.FootBuf} {s : Kernel.FootScalar}
+    (hs : s ∈ Kernel.bitScalars fn paths s₀ bufs) : s.bound ≤ 2 ^ (s.width - 1) := by
   simp only [Kernel.bitScalars, List.mem_map] at hs
   obtain ⟨qw, -, rfl⟩ := hs
   exact Nat.le_refl _
@@ -273,16 +274,24 @@ theorem Kernel.bitParamsAt_ty {args : SNode → List SVal} {fn : Func} {fuel : N
       exact Kernel.bitOpnd_ty hx
     · exact Kernel.bitParamsAt_ty h
 
-/-- **A bitwise or cast parameter's scalar is an integer parameter of its width**: the parameter of
-every scalar `s` of `Kernel.bitScalars` has type `i<w>` at `s`'s width `w`
-(`Kernel.bitParamsAt_ty`). -/
+/-- **A bitwise or cast parameter is an integer parameter of its width**: for each `(q, w)` of
+`Kernel.bitWords`, `fn`'s parameter `q` has type `i<w>` (`Kernel.bitParamsAt_ty`). -/
+theorem Kernel.bitWords_ty {fn : Func} {paths : List (List (Nat × List Cond × Summary))}
+    {s₀ : List Kernel.FootScalar} {q w : Nat} (h : (q, w) ∈ Kernel.bitWords fn paths s₀) :
+    fn.params[q]?.map (·.ty) = some (.int w) := by
+  simp only [Kernel.bitWords, List.mem_filter, List.mem_eraseDups, List.mem_append,
+    List.mem_flatMap] at h
+  obtain ⟨⟨p, -, hp⟩ | ⟨p, -, hp⟩, -⟩ := h <;> exact Kernel.bitParamsAt_ty hp
+
+/-- **A bitwise partner's scalar is an integer parameter of its width**: the parameter of every
+scalar `s` of `Kernel.bitScalars` has type `i<w>` at `s`'s width `w` (`Kernel.bitWords_ty`). -/
 theorem Kernel.bitScalars_ty {fn : Func} {paths : List (List (Nat × List Cond × Summary))}
-    {s₀ : List Kernel.FootScalar} {s : Kernel.FootScalar}
-    (hs : s ∈ Kernel.bitScalars fn paths s₀) :
+    {s₀ : List Kernel.FootScalar} {bufs : List Kernel.FootBuf} {s : Kernel.FootScalar}
+    (hs : s ∈ Kernel.bitScalars fn paths s₀ bufs) :
     fn.params[s.param]?.map (·.ty) = some (.int s.width) := by
-  simp only [Kernel.bitScalars, List.mem_map, List.mem_filter, List.mem_eraseDups,
-    List.mem_append, List.mem_flatMap] at hs
-  obtain ⟨⟨q, w⟩, ⟨⟨p, -, hp⟩ | ⟨p, -, hp⟩, -⟩, rfl⟩ := hs <;> exact Kernel.bitParamsAt_ty hp
+  simp only [Kernel.bitScalars, List.mem_map, List.mem_filter] at hs
+  obtain ⟨⟨q, w⟩, ⟨hw, -⟩, rfl⟩ := hs
+  exact Kernel.bitWords_ty hw
 
 /-- **A product factor's scalar is bounded by its sign bit**: every scalar of
 `Kernel.prodScalars` has bound `2 ^ (w - 1)` at its width `w`. -/
@@ -318,7 +327,7 @@ that promise, so the footprint refuses the kernel. -/
 theorem Kernel.footOf_inv {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot}
     (hF : Kernel.footOf P fn paths = some F) : ∀ e ∈ F.bufs, e.inv = true → e.writes = false := by
-  obtain ⟨-, -, -, -, -, hi, -, -⟩ := Kernel.footOf_some hF
+  obtain ⟨-, -, -, -, -, hi, -, -⟩ := Kernel.footOf_parts hF
   intro e he hinv
   have := List.all_eq_true.1 hi e he
   simp only [hinv, Bool.true_and, Bool.not_eq_true'] at this
@@ -326,15 +335,15 @@ theorem Kernel.footOf_inv {P : Program} {fn : Func}
 
 /-- **Every branch of a footprint's paths is on a condition `Kernel.condDef` accepts**, for every
 program `P`, kernel `fn`, list of paths and footprint `F` that `Kernel.footOf P fn paths` gives:
-each path `p` of the list passes `Kernel.pathConds` at its fuel and the parameters of `F`'s scalars
-and the `noundef` integer ones (`Kernel.defArgs`). -/
+each path `p` of the list passes `Kernel.pathConds` at its fuel and the parameters of `F`'s scalars,
+of its words and the `noundef` integer ones (`Kernel.defArgs`). -/
 theorem Kernel.footOf_conds {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot}
     (hF : Kernel.footOf P fn paths = some F) {p : List (Nat × List Cond × Summary)}
     (hp : p ∈ paths) :
-    Kernel.pathConds P fn (p.length + 1) (F.scalars.map (·.param) ++ Kernel.defArgs fn) [] p =
-      true := by
-  obtain ⟨-, -, -, -, -, -, hc, -⟩ := Kernel.footOf_some hF
+    Kernel.pathConds P fn (p.length + 1)
+      (F.scalars.map (·.param) ++ F.words.map (·.1) ++ Kernel.defArgs fn) [] p = true := by
+  obtain ⟨-, -, -, -, -, -, hc, -⟩ := Kernel.footOf_parts hF
   exact List.all_eq_true.1 hc p hp
 
 /-- **Every obligation and every store of a footprint's paths is read**, for every program `P`,
@@ -345,16 +354,17 @@ every operand their evaluation reads, and each obligation of each block, its sum
 a fault (to some value, `undef` and `poison` among them), a condition `Kernel.condDef` reads as
 an `i1` word or the run of the block's effects: `Kernel.oblOk`) and
 `Kernel.pathStores` (each store's value is defined: `Kernel.defV`) at its fuel, the
-parameters of `F`'s scalars and the `noundef` integer ones (`Kernel.defArgs`) and, for
-`Kernel.pathObls`, those of `F`'s buffers. -/
+parameters of `F`'s scalars, of its words and the `noundef` integer ones (`Kernel.defArgs`) and,
+for `Kernel.pathObls`, those of `F`'s buffers. -/
 theorem Kernel.footOf_obls {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot}
     (hF : Kernel.footOf P fn paths = some F) {p : List (Nat × List Cond × Summary)}
     (hp : p ∈ paths) :
-    Kernel.pathObls P fn (p.length + 1) (F.scalars.map (·.param) ++ Kernel.defArgs fn)
+    Kernel.pathObls P fn (p.length + 1)
+        (F.scalars.map (·.param) ++ F.words.map (·.1) ++ Kernel.defArgs fn)
         (F.bufs.map (·.param)) [] p = true ∧
-      Kernel.pathStores P fn (p.length + 1) (F.scalars.map (·.param) ++ Kernel.defArgs fn) [] p =
-        true := by
+      Kernel.pathStores P fn (p.length + 1)
+        (F.scalars.map (·.param) ++ F.words.map (·.1) ++ Kernel.defArgs fn) [] p = true := by
   obtain ⟨maps, hF⟩ : ∃ maps, Kernel.footWith P fn maps paths = some F := ⟨_, Kernel.footOf_with hF⟩
   unfold Kernel.footWith at hF
   split at hF

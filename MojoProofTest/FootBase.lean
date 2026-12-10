@@ -32,8 +32,9 @@ times 4 bytes, written.
   guard).
 * `dsx_safe`: tests/foot/dead_sext.nvptx.ll, base_lit1 with a dead `sext` of `%2`, a node no
   effect, condition or store reads. A cast faults on `undef` (`intCast`), and the block runs
-  every node, so `%2` must be a defined word: `Kernel.bitScalars` makes the parameter a cast
-  reads a footprint scalar, at bound `2 ^ 31`, and `mojo_foot` proves the kernel.
+  every node, so `%2` must be a defined word: `Kernel.bitWords` makes the parameter a cast reads
+  a footprint word (`Kernel.Foot.words`), its argument a word of its width of any value, and
+  `mojo_foot` proves the kernel. The caller's side passes at `%2 = 2 ^ 31` (`preWhy`).
 
 One program (this hand-written IR), every launch; the caller is one launch, arguments and memory.
 The module imports MojoProofTest/FootHalf.lean (and so MojoProof.Kernels.Vadd) and
@@ -158,8 +159,19 @@ mojo_import "dead_sext.nvptx.ll" as dsx
 set_option mojo_kernel.share true in
 mojo_foot dsx_safe := dsx.prog dsx.fn_0
 
--- The dead `sext`'s parameter is a footprint scalar below the sign bit; the buffers are lit1's.
-#guard dsx_safe.foot.scalars == [{ param := 2, width := 32, bound := 2 ^ 31 }]
+-- The dead `sext`'s parameter is a footprint word of 32 bits, and no scalar; the buffers are
+-- lit1's.
+#guard dsx_safe.foot.scalars == []
+#guard dsx_safe.foot.words == [(2, 32)]
 #guard dsx_safe.foot.bufs == lit1_safe.foot.bufs
+
+-- The caller's side at the witness's memory passes at `%2 = 2 ^ 31` (`preWhy` names no conjunct
+-- of `Kernel.Foot.pre?`): a word's argument is any word of its width. At 86946cd7 the parameter
+-- was a scalar of bound `2 ^ 31` (`Kernel.bitScalars`), which refused it.
+#guard match footWitness dsx_safe.foot dsx.prog.layout dsx.fn_0 with
+  | .ok (args, bufs, ro, al) =>
+    (preWhy dsx_safe.foot dsx.fn_0 dsx.prog.layout (args.set 2 (Witness.int 32 (2 ^ 31)))
+      (dataView (Witness.mem dsx.prog.layout bufs ro al))).isNone
+  | .error _ => false
 
 end MojoProofTest.FootBase

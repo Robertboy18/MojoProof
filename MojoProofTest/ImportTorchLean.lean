@@ -5,9 +5,9 @@ import MojoProof.Import.TorchLean
 
 `MojoProof.Import.torchLean` relates TorchLean's matrix-vector and vector-matrix contractions to
 `MojoProof.Core.Spec.matVec` and `MojoProof.Core.Spec.vecMat`. Here both sides of its `eq` are evaluated at
-concrete tensors built with TorchLean's `Tensor.Rep.ofFn`: the left side through TorchLean's own
-lemmas on the contraction (`Tensor.getScalar_contract_matVec` and
-`Tensor.getScalar_contract_vecMat`, folds over `List.finRange`, after
+concrete tensors built with TorchLean's `Tensor.ofCoordFn`: the left side through TorchLean's own
+lemmas on the contraction (`Tensor.getScalar_contract_matvec` and
+`Tensor.getScalar_contract_vecmat`, folds over `List.finRange`, after
 `MojoProof.Import.readOut_getScalar` or `entry_getScalar`), the right side through Mathlib's
 `Matrix.mulVec` and `Matrix.vecMul` (each a `Finset.sum`), after `readIn_get2` and
 `readIn_vecMat_get2` (TorchLean's `get2` and `getScalar`). The reals do not compute, so neither
@@ -50,42 +50,42 @@ variable (g : MojoProof.Core.RealGrades (fun σ : ℕ × ℕ => Fin σ.1 × Fin 
 
 /-- The 2 × 3 matrix with rows `1 2 3` and `4 5 6`. A test tensor. -/
 noncomputable def A23 : Tensor ℝ [2, 3] :=
-  Tensor.Rep.ofFn fun c => 3 * (c.1 : ℕ) + (c.2.1 : ℕ) + 1
+  Tensor.ofCoordFn fun c => 3 * (c.1 : ℕ) + (c.2.1 : ℕ) + 1
 
 /-- The vector `1 2 3`. A test tensor. -/
 noncomputable def x3 : Tensor ℝ [3] :=
-  Tensor.Rep.ofFn fun c => (c.1 : ℕ) + 1
+  Tensor.ofCoordFn fun c => (c.1 : ℕ) + 1
 
 /-- The 3 × 5 matrix with entries `1` to `15`, row by row. A test tensor. -/
 noncomputable def A35 : Tensor ℝ [3, 5] :=
-  Tensor.Rep.ofFn fun c => 5 * (c.1 : ℕ) + (c.2.1 : ℕ) + 1
+  Tensor.ofCoordFn fun c => 5 * (c.1 : ℕ) + (c.2.1 : ℕ) + 1
 
 /-- The vector `1 2 3 4 5`. A test tensor. -/
 noncomputable def x5 : Tensor ℝ [5] :=
-  Tensor.Rep.ofFn fun c => (c.1 : ℕ) + 1
+  Tensor.ofCoordFn fun c => (c.1 : ℕ) + 1
 
 /-- The vector `1 2`. A test tensor. -/
 noncomputable def y2 : Tensor ℝ [2] :=
-  Tensor.Rep.ofFn fun c => (c.1 : ℕ) + 1
+  Tensor.ofCoordFn fun c => (c.1 : ℕ) + 1
 
 /-- The 2 × 2 matrix with rows `1 2` and `3 4`. A test tensor. -/
 noncomputable def A22 : Tensor ℝ [2, 2] :=
-  Tensor.Rep.ofFn fun c => 2 * (c.1 : ℕ) + (c.2.1 : ℕ) + 1
+  Tensor.ofCoordFn fun c => 2 * (c.1 : ℕ) + (c.2.1 : ℕ) + 1
 
 /-- The vector `1 0`. A test tensor. -/
 noncomputable def x2 : Tensor ℝ [2] :=
-  Tensor.Rep.ofFn fun c => if (c.1 : ℕ) = 0 then 1 else 0
+  Tensor.ofCoordFn fun c => if (c.1 : ℕ) = 0 then 1 else 0
 
 /-- **TorchLean's side at 2 × 3** (test at 2 × 3): TorchLean's contraction of `A23` and `x3`,
 read through the importer's `readOut`, is `14 32`. By `readOut_getScalar`, TorchLean's
-`Tensor.getScalar_contract_matVec` and `simp`, `norm_num`. -/
+`Tensor.getScalar_contract_matvec` and `simp`, `norm_num`. -/
 theorem out23 : (torchLean g mono gv monov).readOut .matVec _ rfl (2, 3)
     ((torchLean g mono gv monov).denote .matVec (2, 3) (A23, x3)) = (![14, 32] : Fin 2 → ℝ) := by
   have hr : List.finRange 3 = [0, 1, 2] := by decide
   refine (readOut_getScalar g mono gv monov (2, 3) _).trans ?_
   refine funext fun (i : Fin 2) => ?_
-  show (Tensor.contract A23 x3 _ _ [2] .matVec).getScalar i = _
-  rw [Tensor.getScalar_contract_matVec, hr]
+  show (Tensor.contract A23 x3 _ _ [2] .matvec).getScalar i = _
+  rw [Tensor.getScalar_contract_matvec, hr]
   fin_cases i <;> simp [A23, x3, Tensor.get2] <;> norm_num
 
 /-- **The spec's side at 2 × 3** (test at 2 × 3): `MojoProof.Core.Spec.matVec`'s function at `A23` and
@@ -111,15 +111,15 @@ theorem eq23 : (torchLean g mono gv monov).readOut .matVec _ rfl (2, 3)
 
 /-- **TorchLean's side at 3 × 5** (test at 3 × 5): TorchLean's contraction of `A35` and `x5`,
 read through the importer's `readOut`, is `55 130 205`. By `readOut_getScalar`,
-TorchLean's `Tensor.getScalar_contract_matVec` and `simp`, `norm_num`. -/
+TorchLean's `Tensor.getScalar_contract_matvec` and `simp`, `norm_num`. -/
 theorem out35 : (torchLean g mono gv monov).readOut .matVec _ rfl (3, 5)
     ((torchLean g mono gv monov).denote .matVec (3, 5) (A35, x5)) =
       (![55, 130, 205] : Fin 3 → ℝ) := by
   have hr : List.finRange 5 = [0, 1, 2, 3, 4] := by decide
   refine (readOut_getScalar g mono gv monov (3, 5) _).trans ?_
   refine funext fun (i : Fin 3) => ?_
-  show (Tensor.contract A35 x5 _ _ [3] .matVec).getScalar i = _
-  rw [Tensor.getScalar_contract_matVec, hr]
+  show (Tensor.contract A35 x5 _ _ [3] .matvec).getScalar i = _
+  rw [Tensor.getScalar_contract_matvec, hr]
   fin_cases i <;> simp [A35, x5, Tensor.get2] <;> norm_num
 
 /-- **The spec's side at 3 × 5** (test at 3 × 5): `MojoProof.Core.Spec.matVec`'s function at `A35` and
@@ -138,7 +138,7 @@ theorem spec35 : (MojoProof.Core.Spec.matVec g mono).f (3, 5)
 /-- **Mutant: the matrix read transposed** (test at 2 × 2): at `A22` and `x2`, TorchLean's
 contraction read through `readOut` is `1 3`, and `MojoProof.Core.Spec.matVec`'s function at the reading
 that takes input `inl (i, k)` from the matrix's entry `(k, i)` is `1 2`. So an importer with the
-transposed `readIn` has no `eq`. By TorchLean's `Tensor.getScalar_contract_matVec`, Mathlib's
+transposed `readIn` has no `eq`. By TorchLean's `Tensor.getScalar_contract_matvec`, Mathlib's
 `Matrix.mulVec` and `norm_num`. -/
 theorem mutant_transposed :
     (torchLean g mono gv monov).readOut .matVec _ rfl (2, 2)
@@ -149,8 +149,8 @@ theorem mutant_transposed :
   have hr : List.finRange 2 = [0, 1] := by decide
   constructor
   · refine funext fun (i : Fin 2) => ?_
-    show entry (Tensor.contract A22 x2 _ _ [2] .matVec) (i, ()) = _
-    rw [entry_getScalar, Tensor.getScalar_contract_matVec, hr]
+    show entry (Tensor.contract A22 x2 _ _ [2] .matvec) (i, ()) = _
+    rw [entry_getScalar, Tensor.getScalar_contract_matvec, hr]
     fin_cases i <;> norm_num [A22, x2, Tensor.get2]
   · refine funext fun (i : Fin 2) => ?_
     show Matrix.mulVec (Matrix.of fun i k => Tensor.get2 A22 k i) (fun k => x2.getScalar k) i = _
@@ -158,7 +158,7 @@ theorem mutant_transposed :
 
 /-- **TorchLean's side of `.vecMat` at 2 × 3** (test at 2 × 3): TorchLean's vector-matrix
 contraction of `y2` and `A23`, read through the importer's `readOut`, is `9 12 15`. By
-`readOut_vecMat`, `entry_getScalar`, TorchLean's `Tensor.getScalar_contract_vecMat` and `simp`,
+`readOut_vecMat`, `entry_getScalar`, TorchLean's `Tensor.getScalar_contract_vecmat` and `simp`,
 `norm_num`. -/
 theorem outv23 : (torchLean g mono gv monov).readOut .vecMat _ rfl (2, 3)
     ((torchLean g mono gv monov).denote .vecMat (2, 3) (y2, A23)) =
@@ -166,8 +166,8 @@ theorem outv23 : (torchLean g mono gv monov).readOut .vecMat _ rfl (2, 3)
   have hr : List.finRange 2 = [0, 1] := by decide
   refine funext fun (j : Fin 3) =>
     (congrFun (readOut_vecMat g mono gv monov (2, 3) _) j).trans ?_
-  show entry (Tensor.contract y2 A23 _ _ [3] .vecMat) (j, ()) = _
-  rw [entry_getScalar, Tensor.getScalar_contract_vecMat, hr]
+  show entry (Tensor.contract y2 A23 _ _ [3] .vecmat) (j, ()) = _
+  rw [entry_getScalar, Tensor.getScalar_contract_vecmat, hr]
   fin_cases j <;> simp [A23, y2, Tensor.get2] <;> norm_num
 
 /-- **The spec's side of `.vecMat` at 2 × 3** (test at 2 × 3): `MojoProof.Core.Spec.vecMat`'s function
@@ -194,7 +194,7 @@ theorem eqv23 : (torchLean g mono gv monov).readOut .vecMat _ rfl (2, 3)
 /-- **Both sides of `.vecMat` at 3 × 5** (test at 3 × 5): at `x3` and `A35`, TorchLean's
 vector-matrix contraction read through `readOut` and `MojoProof.Core.Spec.vecMat`'s function at the
 inputs read through `readIn` are both `46 52 58 64 70`. By `entry_getScalar`,
-`readIn_vecMat_get2`, TorchLean's `Tensor.getScalar_contract_vecMat`, Mathlib's `Matrix.vecMul`
+`readIn_vecMat_get2`, TorchLean's `Tensor.getScalar_contract_vecmat`, Mathlib's `Matrix.vecMul`
 and `norm_num`. -/
 theorem vecMat35 :
     (torchLean g mono gv monov).readOut .vecMat _ rfl (3, 5)
@@ -206,8 +206,8 @@ theorem vecMat35 :
   have hr : List.finRange 3 = [0, 1, 2] := by decide
   constructor
   · refine funext fun (j : Fin 5) => ?_
-    show entry (Tensor.contract x3 A35 _ _ [5] .vecMat) (j, ()) = _
-    rw [entry_getScalar, Tensor.getScalar_contract_vecMat, hr]
+    show entry (Tensor.contract x3 A35 _ _ [5] .vecmat) (j, ()) = _
+    rw [entry_getScalar, Tensor.getScalar_contract_vecmat, hr]
     fin_cases j <;> simp [A35, x3, Tensor.get2] <;> norm_num
   · refine (congrArg ((MojoProof.Core.Spec.vecMat gv monov).f (3, 5))
       (readIn_vecMat_get2 g mono gv monov (3, 5) x3 A35)).trans ?_
@@ -221,7 +221,7 @@ contraction read through `readOut` is `1 2`, and so is `MojoProof.Core.Spec.vecM
 inputs read through `readIn`. The matrix-vector product at the same tensors is `1 3`
 (`mutant_transposed`), so a `translate` proposing `MojoProof.Core.Spec.matVec` for `.vecMat` would
 have no `eq`. By `entry_getScalar`, `readIn_vecMat_get2`,
-TorchLean's `Tensor.getScalar_contract_vecMat`, Mathlib's `Matrix.vecMul` and `norm_num`. -/
+TorchLean's `Tensor.getScalar_contract_vecmat`, Mathlib's `Matrix.vecMul` and `norm_num`. -/
 theorem vecMat22 :
     (torchLean g mono gv monov).readOut .vecMat _ rfl (2, 2)
         ((torchLean g mono gv monov).denote .vecMat (2, 2) (x2, A22)) = (![1, 2] : Fin 2 → ℝ) ∧
@@ -231,8 +231,8 @@ theorem vecMat22 :
   have hr : List.finRange 2 = [0, 1] := by decide
   constructor
   · refine funext fun (j : Fin 2) => ?_
-    show entry (Tensor.contract x2 A22 _ _ [2] .vecMat) (j, ()) = _
-    rw [entry_getScalar, Tensor.getScalar_contract_vecMat, hr]
+    show entry (Tensor.contract x2 A22 _ _ [2] .vecmat) (j, ()) = _
+    rw [entry_getScalar, Tensor.getScalar_contract_vecmat, hr]
     fin_cases j <;> norm_num [A22, x2, Tensor.get2]
   · refine (congrArg ((MojoProof.Core.Spec.vecMat gv monov).f (2, 2))
       (readIn_vecMat_get2 g mono gv monov (2, 2) x2 A22)).trans ?_

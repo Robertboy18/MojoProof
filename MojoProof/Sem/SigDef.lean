@@ -302,15 +302,15 @@ def Reads (P : List Event) (b i : Nat) : Prop :=
   ∃ a, .access a ∈ P ∧ a.write = false ∧ a.ptr.block = b ∧ a.ptr.off ≤ (i : Int) ∧
     (i : Int) < a.ptr.off + a.len
 
-/-- Blocks `x` and `y` agree for thread `w` at the bytes of `R`: the same shape, read-only flag
-and owner, and, if the owner admits `w`, the same liveness and the same bytes at `R`. -/
+/-- Blocks `x` and `y` agree for thread `w` at the bytes of `R`: the same shape and owner, `x`
+read-only if `y` is, and, if the owner admits `w`, the same liveness and the same bytes at `R`. -/
 structure Block.Agree (w : Who) (R : Nat → Prop) (x y : Block) : Prop where
   /-- The agreement from its five parts. -/
   mk ::
   /-- The same space, size and addresses (`Block.shape`). -/
   shape : x.shape = y.shape
-  /-- The same read-only flag. -/
-  readOnly : x.readOnly = y.readOnly
+  /-- `x` is read-only if `y` is: a store that `x`'s flag lets pass, `y`'s lets pass. -/
+  readOnly : y.readOnly = true → x.readOnly = true
   /-- The same owner. -/
   owner : x.owner = y.owner
   /-- If the owner admits `w`, the same liveness. -/

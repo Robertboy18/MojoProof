@@ -208,7 +208,7 @@ def lnVal (x g bt mu rs : Model FloatTy.float.fmt) (d₀ d₁ d₂ o : Nat) : Mo
   `%501 · G[k] + Bt[k]`. Otherwise it is `Model.add %502 Bt[k]`, rounded separately. `py` is
   `none` (`Bt[k]` is a load), so the third case of `contract_cases` (Float.lean:125) does not
   arise.
-* `lnVal_cases` states both results up to NaN payloads (`NaNEq`, MojoProof/Sem/FloatRel.lean:108),
+* `lnVal_cases` states both results up to NaN payloads (`NaNEq`, MojoProof/Sem/FloatRel.lean:109),
   with `p` the rounded `(X[k] - mu) * rs`:
   * `p` is NaN-equal to FloatLib's `(X[k] - mu) * rs`;
   * `lnVal` is NaN-equal to `Model.fma p G[k] Bt[k]` when `o % 3 = 1`;
@@ -277,7 +277,7 @@ bound:
   `lnorm_error`'s premises on the words of `X` (the Welford and variance words finite,
   `wvar t X + ε` finite, positive and normal, and `u + lnDev … / (V + ε) < 1`), each float the
   thread stores is, if finite, within FloatLib's mixed error `(u, lnErr …)` of TorchLean's real
-  layer norm `TorchLean.TransformerBlock.layerNorm G Bt ε X` at its index. `lnorm_error`'s
+  layer norm `TorchLean.Roundoff.TransformerBlock.layerNorm G Bt ε X` at its index. `lnorm_error`'s
   premise compares FloatLib's `Model.underflowErrorAt .binary32`, which is `bpow 2 (-150)`, with
   a real. `bpow` is irreducible for the theorem (`attribute [local irreducible] … in`, as for
   `lnorm_error` itself), so that Lean does not unfold the power past its default recursion limit.
@@ -374,30 +374,45 @@ The left-out premises are `run_entryB`'s, at `ln256.prog.layout`. Two routes:
   at `ln256.fn_0`. The obstacle is the obligation tactics. `mojo_obl` and `obl_have` reduce the
   closed terms of the program's layout and the function's statements, so today the theorems take
   the constants `ln.prog` and `lnFam.fn B`, whose one free variable `B` they handle.
-* A congruence in the symbolic layer: `RoundWith`, `EdgeWith` and the run that `Block.sound_edge`
-  gives depend on the valuation's function only through the blocks at the path's labels, and on
-  its program only through the layout. With it, the runs at `lnFam.fn B` in `ln.prog` transport
-  to `ln256.fn_0` in `ln256.prog`. That layer is MojoProof/Sym/.
+* A congruence in the symbolic layer, of the symbolic premises only: `RoundWith` and `EdgeWith`
+  depend on the valuation's program and function only through what the path reads: the
+  statements it executes (each block's from the pc the path enters it at), the `phi`s of each
+  block a `phi` exit enters with their operands for the path's predecessor (`enter`,
+  MojoProof/Sem/Thread.lean:1566, run by `Valuation.intoWith`, MojoProof/Sym/Path.lean:191, writes
+  that operand to the `phi`'s register, so their number, `Exit.pc`, :85, is not enough: another
+  operand can reverse the next branch; LangRef, "'phi' Instruction"), the layout, and at
+  each call the callee's declaration, found by name, with its intrinsic and its attribute groups.
+  A special register's value is its declaration's return attributes applied to the register
+  (`withAttrs`, MojoProof/Sym/Term.lean:516-:517), so a `range` there changes the value with the
+  layout and the statement unchanged. With the congruence, the premises proved at `lnFam.fn B` in
+  `ln.prog` transport to `ln256.fn_0` in `ln256.prog`, where all of these agree (below), and
+  `Block.sound_edge` (MojoProof/Sym/Loop.lean:299) turns them and `file_256`'s covers there into
+  the run. The run does not transport: it also reads each block's terminator (`Block.term`,
+  MojoProof/LLVM/Syntax.lean:499, run by `step`, MojoProof/Sem/Thread.lean:1901), and a
+  conditional `br` with its destinations swapped keeps the statements. That layer is
+  MojoProof/Sym/.
 
-What a step reads, and where the files differ. `step` (MojoProof/Sem/Thread.lean:1839) reads the
-current block (:1637), the program's layout (:1142, :1207), its intrinsics (:1082, :1284, :1295) and its
-module, for callees by name and their attribute groups (:1282, :1296, :1303, :1645-1646).
-Evaluated, `lnFam.fn 256` and `ln256.fn_0` (likewise at 64 and 1024) differ in 5 of their 60
-blocks, at labels 1, 73, 97, 451 and 455. The loop's blocks (labels 471, 473, 486, 487, 488, 499,
-500, 501 and 510) and the exit's target 38 are equal, and the entry edge's block 455
-(`ln.fn_0.b_42`) differs only at statement 1, before the edge's start at pc 21. The parameters,
-return types, local names and attribute group are equal; the names differ. `ln.prog` and
-`ln256.prog` have equal layouts and intrinsics and differ in the kernels list, the shared
-global's name, the kernel's name and the first of 7 attribute groups. So every block the run
-visits is equal, but a transport lemma over `Steps` (MojoProof/Sym/Rel.lean:40) cannot use that:
-`Steps` records no labels, so its conclusions do not say which blocks were visited. What is
-missing is the second route's congruence, by induction over `EdgeWith` and `RoundWith`
-(MojoProof/Sym/Loop.lean:221, :240), whose exits read the function at `exit.pc V.fn h` (:226).
-`Block.sound_edge` (:299) is already generic in the program and the function, and `file_256`
-gives the covers at `ln256.prog` and `ln256.fn_0`. With the congruence, `LnHead`'s fields `prog`
-and `fn` (MojoProofTest/LnRun.lean:646) take a program `P` and a function `F`, and
-`round_trueB` and `round_falseB` (MojoProofTest/LnRound.lean:247, :176) and `entry_edgeB` and
-`run_fromB` (MojoProofTest/LnRun.lean:1514, :1313) are proved again over them.
+What a step reads, and where the files differ. `step` (MojoProof/Sem/Thread.lean:1847) reads the
+current block (:1851) and the program's layout (:1329, :1425); a call of a defined function checks
+the callee against the whole module (:1859, :965-:998). These files define only the kernel, so each
+call is of an intrinsic declaration, where a step reads the intrinsics (:1499, :1511) and, of the
+module, the callee by name and its attribute groups (:1492, :1512, :1516). Evaluated, `lnFam.fn 256`
+and `ln256.fn_0` (likewise at 64 and 1024) differ in 5 of their 60 blocks, at labels 1, 73, 97, 451
+and 455. The loop's blocks (labels 471, 473, 486, 487, 488, 499, 500, 501 and 510) and the exit's
+target 38 are equal, and the entry edge's block 455 (`ln.fn_0.b_42`) differs only at statement 1,
+before the edge's start at pc 21. The parameters, return types, local names and attribute group are
+equal; the names differ. `ln.prog` and `ln256.prog` have equal layouts and intrinsics and differ in
+the kernels list, the shared global's name, the kernel's name and the first of 7 attribute groups,
+the kernel's (`#0`); their declarations are equal, with their return attributes and their groups'
+attributes. So the statements the run executes are equal (block 455's from pc 21, the other
+visited blocks whole, so the `phi` counts of the blocks it enters), though block 455 is not. A
+transport lemma over `Steps` (MojoProof/Sym/Rel.lean:40) cannot use this: `Steps` records no
+labels, so its conclusions do not say which blocks were visited. What is missing is the second
+route's congruence, by induction over `EdgeWith` and `RoundWith` (MojoProof/Sym/Loop.lean:221,
+:240), whose exits read the function at `exit.pc V.fn h` (:226). With the congruence, `LnHead`'s fields `prog` and `fn`
+(MojoProofTest/LnRun.lean:646) take a program `P` and a function `F`, and `round_trueB` and
+`round_falseB` (MojoProofTest/LnRound.lean:247, :176) and `entry_edgeB` and `run_fromB`
+(MojoProofTest/LnRun.lean:1514, :1313) are proved again over them.
 
 A family that covers the files themselves is no route. `mojo_family` abstracts only one integer
 constant of a `bin` statement, and the files differ also at :30 (an `icmp`) and in the names.

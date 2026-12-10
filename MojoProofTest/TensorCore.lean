@@ -401,7 +401,7 @@ theorem bf16_ok : AccOk (dotBound .binary32 16) (seqAcc .bfloat16 .binary32 (K :
 /-- The `m × n` tile of format `f` whose every entry is the word `w`, for every format and
 size. -/
 def fill {f : FloatFormat} {m n : Nat} (w : Nat) : Tensor (Model f) [m, n] :=
-  Tensor.Rep.ofFn fun _ => Model.ofNatBits w
+  Tensor.ofCoordFn fun _ => Model.ofNatBits w
 
 /-- The `16 × 16` bfloat16 tile of ones (word `0x3f80`). -/
 def onesA : Tensor (Model .bfloat16) [16, 16] := fill 0x3f80

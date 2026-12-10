@@ -7,12 +7,12 @@ import MojoProof.Import.TorchLean
 MojoProofTest/GemvSound.lean's `kernel_sound` has gemv_kernel (`gemv`, MojoProofTest/SymLane.lean,
 gemv_kernel float32 `b79a852b`) sound at `sig` for the rule of
 `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉)`. `MojoProof.Import.torchLean`
-proposes that spec for TorchLean's `.matVec`, and its `eq` says that, read through the importer,
+proposes that spec for TorchLean's `.matvec`, and its `eq` says that, read through the importer,
 TorchLean's contraction is the spec's function. So the rows are graded against TorchLean's own
 contraction of every real matrix and vector that the input words approximate.
 
 * `TorchRows`: the rows load as binary32 words, each within the spec's grade of the importer's
-  reading of TorchLean's contraction `.matVec` of every real matrix and vector that the input
+  reading of TorchLean's contraction `.matvec` of every real matrix and vector that the input
   words approximate within grades (`MojoProof.Tile.Loads` at `MojoProof.Core.Importer.Graded`, the form
   MojoProofTest/GevmSpec.lean's `TorchCols` has at `.vecMat`);
 * `torchRows_of_rule`: words that meet the spec's rule meet `TorchRows`
@@ -34,7 +34,7 @@ of `MojoProof.Core.Spec.vecMat` (the importer's other operation) and input words
 binary32 words `W i` (`Val.ofFloat`) such that, for every real matrix and vector `(A', x')`
 (`M × K` and length `K`) and grades `G` within which each input word approximates the importer's
 reading of `(A', x')` (`readIn` at `.matVec`), each `W i` is within the grade of
-`MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉` of entry `i` of TorchLean's contraction `.matVec`
+`MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉` of entry `i` of TorchLean's contraction `.matvec`
 of `A'` and `x'` (`denote`), read by the importer (`readOut`): `MojoProof.Tile.Loads` at
 `MojoProof.Core.Importer.Graded` of `torchLean` at `.matVec`. -/
 def TorchRows {M : Nat} (K bits : Nat)

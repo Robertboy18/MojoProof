@@ -289,11 +289,11 @@ closed memory, buffers, fits and holds, as `GemvSound.kernel_sound` takes them) 
 
 /-- The `1 × 4` matrix of binary32 ones. -/
 def A3 : TorchLean.Tensor (Model FloatTy.float.fmt) [1, 4] :=
-  TorchLean.Tensor.Rep.ofFn fun _ => Model.ofNatBits 0x3f800000
+  TorchLean.Tensor.ofCoordFn fun _ => Model.ofNatBits 0x3f800000
 
 /-- The vector of four binary32 twos. -/
 def v3 : TorchLean.Tensor (Model FloatTy.float.fmt) [4] :=
-  TorchLean.Tensor.Rep.ofFn fun _ => Model.ofNatBits 0x40000000
+  TorchLean.Tensor.ofCoordFn fun _ => Model.ofNatBits 0x40000000
 
 /-- gemv_kernel's caller memory, for every sizes `M`, `K`, matrix `A` (`M × K`) and vector `v`
 (length `K`) of binary32 words: from the empty memory, block 1 holding `A`'s bytes and block 2

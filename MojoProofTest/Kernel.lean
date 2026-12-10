@@ -256,11 +256,11 @@ theorem valid23 : L23.Valid := launch2_valid (by decide)
 
 /-- `2 ^ i` in cell `i` of 5 (the binary32 words `0x3f800000 + 2 ^ 23 i`: 1, 2, 4, 8, 16). -/
 def x5 : TorchLean.Tensor (Model FloatTy.float.fmt) [5] :=
-  TorchLean.Tensor.Rep.ofFn fun i => Model.ofNatBits (0x3f800000 + 0x800000 * i.1.val)
+  TorchLean.Tensor.ofCoordFn fun i => Model.ofNatBits (0x3f800000 + 0x800000 * i.1.val)
 
 /-- `2 ^ (5 - i)` in cell `i` of 5 (the words `0x42000000 - 2 ^ 23 i`: 32, 16, 8, 4, 2). -/
 def y5 : TorchLean.Tensor (Model FloatTy.float.fmt) [5] :=
-  TorchLean.Tensor.Rep.ofFn fun i => Model.ofNatBits (0x42000000 - 0x800000 * i.1.val)
+  TorchLean.Tensor.ofCoordFn fun i => Model.ofNatBits (0x42000000 - 0x800000 * i.1.val)
 
 /-- The caller's memory `Map2.mem` builds for `x5`, `y5` and an output of 5 floats at
 alignment 16: block `i + 1` at address `16 (i + 1)` in space 1 and `16 (2 i + 1)` in the generic
@@ -931,7 +931,7 @@ theorem vsub_min (ω : Nat → Nat → Nat) :
 valid one-dimensional launch of `T` threads, alignment that 4 divides and memory of `Map2.Pre`:
 in every observation of a complete run at every address choice and oracle, output cell `4 k` of
 every thread `k` below `n`, `N` and `T` holds a float, and where it is finite it is TorchLean's
-`(x - y)` at `k` (the cellwise difference, `Tensor.Rep.hSub_apply`) and its real value is the
+`(x - y)` at `k` (the cellwise difference, `Tensor.sub_apply`) and its real value is the
 difference of the inputs' cells' real values rounded to binary32 (`Kernel.map2_real`,
 `Model.toReal_sub_eq_roundAt`). -/
 theorem vsub_real {ch : Nat → Nat} {ω : Nat → Nat → Nat} {B : Nat → Option Sem.Block}
@@ -948,7 +948,7 @@ theorem vsub_real {ch : Nat → Nat} {ω : Nat → Nat → Nat} {B : Nat → Opt
     hk hkN hkT
   ⟨v, hv, fun h => by
     obtain rfl := hf h
-    exact ⟨(TorchLean.Tensor.Rep.hSub_apply x y _).symm, Model.toReal_sub_eq_roundAt _ _ rfl h⟩⟩
+    exact ⟨(TorchLean.Tensor.sub_apply x y _).symm, Model.toReal_sub_eq_roundAt _ _ rfl h⟩⟩
 
 /-- **vector_subtraction's output floats of two runs are equal up to `FinEq`**, for every valid
 one-dimensional launch of `T` threads, alignment that 4 divides and memory of `Map2.Pre`: the

@@ -9,6 +9,8 @@ MojoProof.Kernels.fcrs_safe	-	-	-	-	-
 MojoProof.Kernels.fcrs_safe.sound_of	-	-	-	-	-
 MojoProof.Kernels.qrscfNk_safe	-	-	-	-	-
 MojoProof.Kernels.qrscfNk_safe.sound_of	-	-	-	-	-
+MojoProof.Kernels.repeat_safe	-	-	-	-	-
+MojoProof.Kernels.repeat_safe.sound_of	-	-	-	-	-
 MojoProof.Kernels.setBuf_safe	-	-	-	-	-
 MojoProof.Kernels.setBuf_safe.sound_of	-	-	-	-	-
 MojoProof.Kernels.vadd.correct	MojoProofTest.ElemObs.vadd_obs23	-	MojoProof.Kernels.vadd.prog	MojoProof.Kernels.vadd.fn_0	vector_addition_vector_addition6A6A_793e5fe36a195e73
@@ -62,6 +64,8 @@ MojoProofTest.FootHalf.safe7	-	-	-	-	-
 MojoProofTest.FootInPlace.ip_safe	-	-	-	-	-
 MojoProofTest.FootInPlace.ip_safe.sound_of	-	-	-	-	-
 MojoProofTest.FootInPlace.safe7	-	-	-	-	-
+MojoProofTest.FootMap.mgFam	-	-	-	-	-
+MojoProofTest.FootMap.mgFam.sound_of	-	-	-	-	-
 MojoProofTest.FootXor.agFam	-	-	-	-	-
 MojoProofTest.FootXor.agFam.sound_of	-	-	-	-	-
 MojoProofTest.FootXor.blkFam.sound_of	-	-	-	-	-
@@ -111,10 +115,6 @@ MojoProofTest.HelpWanted.Remap.k.apart	MojoProofTest.HelpWanted.Remap.k.obs	apar
 MojoProofTest.HelpWanted.Remap.k.safe	-	-	-	-	-
 MojoProofTest.HelpWanted.Remap.k.safe_at	-	-	-	-	-
 MojoProofTest.HelpWanted.Remap.k.sound_of	-	-	-	-	-
-MojoProofTest.HelpWanted.RepeatEmit.k.apart	MojoProofTest.HelpWanted.RepeatEmit.k.obs	apart	MojoProofTest.HelpWanted.RepeatEmit.ir.prog	MojoProofTest.HelpWanted.RepeatEmit.ir.fn_0	repeat_interleave_emit_float32_256_038f86d8
-MojoProofTest.HelpWanted.RepeatEmit.k.safe	-	-	-	-	-
-MojoProofTest.HelpWanted.RepeatEmit.k.safe_at	-	-	-	-	-
-MojoProofTest.HelpWanted.RepeatEmit.k.sound_of	-	-	-	-	-
 MojoProofTest.HelpWanted.Serial.k.safe	-	-	-	-	-
 MojoProofTest.HelpWanted.SetZero.k.safe	-	-	-	-	-
 MojoProofTest.HelpWanted.SetZero.k.safe_at	-	-	-	-	-
@@ -149,12 +149,14 @@ MojoProofTest.ProdFoot.pgFam	-	-	-	-	-
 MojoProofTest.ProdFoot.pgFam.sound_of	-	-	-	-	-
 MojoProofTest.ProdFoot.safe6	-	-	-	-	-
 MojoProofTest.QrscfFoot.qSafe	-	-	-	-	-
-MojoProofTest.RepeatEmit.k.apart	MojoProofTest.RepeatEmit.k.obs	apart	MojoProofTest.HelpWanted.RepeatEmit.ir.prog	MojoProofTest.HelpWanted.RepeatEmit.ir.fn_0	repeat_interleave_emit_float32_256_038f86d8
-MojoProofTest.RepeatEmit.k.safe_at	-	-	-	-	-
+MojoProofTest.RepeatFoot.rSafe	-	-	-	-	-
+MojoProofTest.RepeatFoot.sixSafe	-	-	-	-	-
 MojoProofTest.RepeatRead.absFam	-	-	-	-	-
 MojoProofTest.RepeatRead.absFam.sound_of	-	-	-	-	-
 MojoProofTest.RepeatRead.divFam	-	-	-	-	-
 MojoProofTest.RepeatRead.divFam.sound_of	-	-	-	-	-
+MojoProofTest.RepeatRw.emit_safe_at	-	-	-	-	-
+MojoProofTest.RepeatRw.six_safe_at	-	-	-	-	-
 MojoProofTest.SafeRoute.vaddCtxOk.safe_at	-	-	-	-	-
 MojoProofTest.SafeRoute.vaddD.safe_at	-	-	-	-	-
 MojoProofTest.SafeRoute.vaddDW.safe_at	-	-	-	-	-

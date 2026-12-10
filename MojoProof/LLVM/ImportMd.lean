@@ -5,15 +5,22 @@ import Std.Data.TreeMap
 # Import: the metadata readers
 
 The readers of a module's metadata that the importer (`Module.check`) and the start of every
-function the semantics runs (`Func.check`) share, through `Module.mdBad`
+defined function (`Func.check`) share, through `Module.mdBad`
 (MojoProof/LLVM/Import.lean): the operands of a node at every depth (`MD.leaves`), the index of the
 numbered nodes (`MD.index`), the module flags of `!llvm.module.flags` (`MD.flag?`,
 `MD.flagValWhy`, `MD.flagRuleWhy`, `MD.flagsWhy`), the entries of `!nvvm.annotations`
-(`MD.annot`, which the start's `Func.annots` also reads) and the attachments of a function's
-statements (`Inst.loadMdWhy`, `Func.loadMdBad`).
+(`MD.annot`, which the start's `Func.annots` also reads; `MD.annotMap`, their keys grouped by
+global), the attribute groups (`Module.groupMap`, `Module.groupsBad`), the group and node numbers
+(`Module.idsBad`), the numbered names of globals and functions (`Module.globNumsBad`), the launch
+limits of a
+module's kernels (`MD.limitsWhy`, `Module.limitsBad`) and the attachments of a function's
+statements (`Inst.loadMdWhy`, `Func.loadMdBad`); and the names that the importer alone checks
+(`Module.namesBad`: a name the lexer refuses, a global or function name twice, a local with no
+name in its function's table, a local's numbered name, a local name twice).
 
-This module is executable code with one theorem: `MD.index_get`, that the index's map looks a
-number up to the first node of that number.
+This module is executable code with two theorems: `MD.index_get`, that the index's map looks a
+number up to the first node of that number, and `Func.attrs_groupMap`, that the groups' map looks
+an ID up to the attributes of the first group of that ID, those `Func.attrs` reads.
 -/
 
 namespace MojoProof.LLVM
@@ -292,22 +299,25 @@ def MD.annotPairs (at_ : String) : List MD → Except String (List (String × Na
 global (`!{ptr @k, !"key", i32 v, ...}`, NVVM's legacy form of kernel properties, which `nvptx`
 still reads); an entry of another form is unsupported. The importer and the start read every
 entry by this one definition (`MD.namedWhy`, which also refuses an entry whose global is no
-`ptx_kernel` definition, and `Func.annots`). -/
+`ptx_kernel` definition, `MD.annotMap` and `Func.annots`). -/
 def MD.annot (n : Nat) : MD → Except String (String × List (String × Nat))
   | .node (.val (.mk _ (.glob g)) :: ops) =>
     (MD.annotPairs s!"the !nvvm.annotations entry !{n} on @{g}" ops).map (g, ·)
   | _ => .error s!"unsupported: the !nvvm.annotations entry !{n} of another form than a node of a \
       global and key and value pairs"
 
-/-- The keys of the `!nvvm.annotations` entries on the global `@g` that `MD.annot` reads, in
-order, of the entries `ns`, node numbers looked up in `nodes` (the map of `MD.index`). -/
-def MD.annotKeysOn (nodes : Std.TreeMap Nat MD) (ns : List Nat) (g : String) : List String :=
-  ns.flatMap fun n => match (nodes[n]?).map (MD.annot n) with
-    | some (.ok (h, ps)) => if h == g then ps.map (·.1) else []
-    | _ => []
+/-- The keys of the `!nvvm.annotations` entries `ns` (node numbers looked up in `nodes`, the map
+of `MD.index`) grouped by global, in one pass that reads each entry once (`MD.annot`): the map from
+each global `@g` to the keys of the entries on `@g`, in the entries' order and within an entry in
+its order. An entry `MD.annot` does not read, or a number no node defines, adds nothing (the
+importer and the start refuse it first, `MD.namedWhy`, `Module.mdBad`). -/
+def MD.annotMap (nodes : Std.TreeMap Nat MD) (ns : List Nat) : Std.TreeMap String (List String) :=
+  ns.foldl (init := {}) fun t n => match (nodes[n]?).map (MD.annot n) with
+    | some (.ok (g, ps)) => t.alter g fun ks => some (ks.getD [] ++ ps.map (·.1))
+    | _ => t
 
 /-- Why the launch limits of the kernel `@g` are not ones this library reads, or `none`, where
-`keys` are the keys of the `!nvvm.annotations` entries on `@g` (`MD.annotKeysOn`) and `attrs` the
+`keys` are the keys of the `!nvvm.annotations` entries on `@g` (`MD.annotMap`) and `attrs` the
 names of its string function attributes: a key twice, in one entry or two, is unsupported (LLVM's
 readers take different values of it: `llc` 15 the first, `llvm-as` 24, which turns the entries
 into the attributes `"nvvm.maxntid"` and `"nvvm.reqntid"`, the last; the launch check reads one,
@@ -333,26 +343,38 @@ def MD.limitsWhy (g : String) (keys attrs : List String) : Option String :=
       in conjunction with the .maxntid directive\""
   else none
 
-/-- Why the operands `ns` of the named metadata `!r`, node numbers looked up in `nodes` (the map
+/-- Why the named metadata `!r` and its operands `ns`, node numbers looked up in `nodes` (the map
 of `MD.index`), are not ones this library admits, or `none`, where `kernel g` says whether the
-global `@g` names a `ptx_kernel` definition of the module: for `!llvm.module.flags`, its module
+global `@g` names a `ptx_kernel` definition of the module: the empty name `r` is not well formed
+(LangRef, "Named Metadata": a name is the metadata prefix and "a string of characters", by the
+rules for identifiers, and both `llvm-as` 15.0.7 and 24.0.0git refuse `! = !{}`: "expected
+integer"); the printer writes it `! = !{…}`, which the lexer reads as the punctuation `!` and the
+parser as no named metadata. That is the one name not read back: `Printer.mdName` writes every
+other name's first byte as is when it is a letter or one of `-$._` and as `\XX` otherwise, so the
+lexer's `!` case reads a name there (a name character or `\` after the `!`), and every later byte
+as a name character or `\XX`, each read back to its byte (`!\31a`, `!a\00b`, `!a\20b` and
+`!\C3\A9` are the names `1a`, `a` NUL `b`, `a b` and `é`, which both `llvm-as` read too). Then,
+for `!llvm.module.flags`, its module
 flags (`MD.flagsWhy`); for `!nvvm.annotations`, the first entry `MD.annot` does not read (a
 number no node defines is the reference check's, `Module.mdBad`), or whose global is no such
 definition, which is unsupported: every key `MD.annot` reads is a property of a kernel (PTX ISA
 9.5, sections 11.3.1, 11.5.2 and 11.5.3: `.entry`, `.maxntid`, `.reqntid`), and this library does
 not read the key `kernel` as making a function a kernel (`llvm-as` 24 gives a function of the
 default calling convention annotated `kernel` the `ptx_kernel` one, an entry its other checks
-would have to see as one: `Func.entryBad`, `Func.convBad`); then the first global whose keys over
-all the entries `MD.limitsWhy` refuses (a key twice, or `reqntid` with `maxntid`), whichever
-kernel a launch starts (the importer adds the kernel's attributes, `Module.check`); any other name
-of the prefix `llvm.`
+would have to see as one: `Func.entryBad`, `Func.convBad`; the keys of all the entries on one
+kernel, with its attributes, are checked by `Module.limitsBad`, which `Module.mdBad` runs after
+this); any other name of the prefix `llvm.`
 (LangRef gives such names meanings: "'llvm.raw.sections' Named Metadata", "Automatic Linker Flags
 Named Metadata", "'llvm.errno.tbaa' Named Metadata", "Embedded Objects Names Metadata",
 "Dependent Libs Named Metadata") is unsupported, as this library checks none of their rules;
 every other name passes (the semantics reads no other name). -/
 def MD.namedWhy (nodes : Std.TreeMap Nat MD) (kernel : String → Bool) (r : String)
     (ns : List Nat) : Option String :=
-  if r == "llvm.module.flags" then MD.flagsWhy nodes ns
+  if r.isEmpty then
+    some "not well formed: a named metadata of the empty name, printed `! = !{…}`, which no \
+      parser reads back as a named metadata (LangRef, \"Named Metadata\": a name is the \
+      metadata prefix and a string of characters; llvm-as: \"expected integer\")"
+  else if r == "llvm.module.flags" then MD.flagsWhy nodes ns
   else if r == "nvvm.annotations" then
     (ns.findSome? fun n => (nodes[n]?).bind fun d => match MD.annot n d with
       | .ok (g, _) => if kernel g then none else
@@ -361,15 +383,215 @@ def MD.namedWhy (nodes : Std.TreeMap Nat MD) (kernel : String → Bool) (r : Str
           kernel (PTX ISA 9.5, sections 11.3.1, 11.5.2 and 11.5.3: .entry, .maxntid, .reqntid), \
           and does not read the key kernel as making a function a kernel (a kernel is written \
           define ptx_kernel)"
-      | .error e => some e) <|>
-    ns.findSome? fun n => match (nodes[n]?).map (MD.annot n) with
-      | some (.ok (g, _)) => MD.limitsWhy g (MD.annotKeysOn nodes ns g) []
-      | _ => none
+      | .error e => some e)
   else if "llvm.".toList.isPrefixOf r.toList then
     some s!"unsupported: the named metadata !{r}, a name of the prefix 'llvm.' whose rules \
       (LangRef, \"Named Metadata\" and the sections after \"Module Flags Metadata\") this library \
       does not check"
   else none
+
+/-- The function attributes of `fn`: those of its attribute group in module `md`. -/
+def Func.attrs (md : Module) (fn : Func) : List Attr :=
+  ((md.attrGroups.find? (some ·.1 == fn.group)).map (·.2)).getD []
+
+/-- The attribute groups of module `m` by ID, built once: at each ID, the attributes of the first
+group of `m.attrGroups` with that ID, the group `Func.attrs` reads (`Func.attrs_groupMap`). -/
+def Module.groupMap (m : Module) : Std.TreeMap Nat (List Attr) :=
+  m.attrGroups.toList.foldl (init := {}) fun t (k, as) => t.insertIfNew k as
+
+/-- The function attributes of `fn` in the attribute groups' map `gm`: those at its group's ID,
+none when it names no group or `gm` has none at that ID. At `gm` the module's `Module.groupMap`,
+built once for all its functions, these are `Func.attrs` (`Func.attrs_groupMap`, whose right side
+is this definition's body), read by a map lookup in place of `Func.attrs`'s scan of the groups. -/
+def Func.attrsIn (gm : Std.TreeMap Nat (List Attr)) (fn : Func) : List Attr :=
+  (fn.group.bind (gm[·]?)).getD []
+
+/-- The function attributes of `fn` in module `md` (`Func.attrs`) are those at its group's ID in
+`Module.groupMap`, and none when it names no group or no group of `md` has that ID. -/
+theorem Func.attrs_groupMap (md : Module) (fn : Func) :
+    fn.attrs md = (fn.group.bind (md.groupMap[·]?)).getD [] := by
+  have h : ∀ (gs : List (Nat × List Attr)) (t : Std.TreeMap Nat (List Attr)) (k : Nat),
+      (gs.foldl (fun t (e : Nat × List Attr) => t.insertIfNew e.1 e.2) t)[k]? =
+        t[k]?.or ((gs.find? (·.1 == k)).map (·.2)) := by
+    intro gs
+    induction gs with
+    | nil => intro t k; simp
+    | cons e gs ih =>
+      intro t k
+      obtain ⟨j, as⟩ := e
+      rw [List.foldl_cons, ih, Std.TreeMap.getElem?_insertIfNew]
+      by_cases hj : j = k
+      · subst hj; by_cases hm : j ∈ t <;> simp [hm]
+      · have hj' : (j == k) = false := beq_false_of_ne hj
+        simp [hj', hj]
+  unfold Func.attrs Module.groupMap
+  cases fn.group with
+  | none => simp only [Option.bind_none]; rw [Array.find?_eq_none.mpr (by simp)]; rfl
+  | some k =>
+    have := h md.attrGroups.toList {} k
+    simp only [Option.bind_some]
+    rw [this]
+    simp [← Array.find?_toList]
+
+/-- Why the attribute groups of module `m` are not ones this library reads, or `none`, the first
+in this order: an ID two groups define (`firstDup`; LLVM's parser accepts it and keeps the last
+definition, `llvm-as` 15 and 24; this library reads one group per ID, the first, `Func.attrs`, and
+refuses it, as the text parser does by `Module.twice`), or a group with no attributes (LLVM's
+parser refuses it, "attribute group has no attributes", and so does the text parser, at its
+line). The importer (`Module.check`) and the start of every defined function (`Func.check`)
+refuse such a module by this one definition, through `Module.mdBad`. -/
+def Module.groupsBad (m : Module) : Option String :=
+  ((firstDup (m.attrGroups.toList.map (·.1))).map fun k => s!"unsupported: the attribute group \
+    #{k} is defined twice, where LLVM's parser keeps the last definition; this library reads \
+    one") <|>
+  (m.attrGroups.toList.find? (·.2.isEmpty)).map fun (k, _) =>
+    s!"not well formed: attribute group has no attributes (#{k})"
+
+/-- Why a group or node number of module `m` is not one LLVM reads, or `none`, the first in this
+order: a group ID of 2^32 or more (`Lexer.idFits`, the lexer's bound) that a group defines or a
+function's header refers to (`Func.group`; a call keeps no group), and a node number of 2^32 or
+more that a node defines. `llvm-as` 15.0.7 and 24.0.0git read such a `#n` as the number modulo
+2^32 (`#4294967296` as `#0`, `#4294967297` as `#1`), where this library would read another
+group, and refuse such a `!n` ("expected 32-bit integer (too large)"). A node number that a
+named metadata, a node or an attachment refers to needs no bound of its own: it must be one a
+node defines (`Module.mdBad`, `Func.loadMdBad`). The importer (`Module.check`) and the start of
+every defined function (`Func.check`) refuse such a module by this one definition, through
+`Module.mdBad`; the lexer refuses such a number written. -/
+def Module.idsBad (m : Module) : Option String :=
+  let group (k : Nat) : Option String := if Lexer.idFits k then none else
+    some s!"unsupported: the attribute group number #{k} does not fit 32 bits, where llvm-as 15 \
+      and 24 read it modulo 2^32, as another group"
+  (m.attrGroups.toList.findSome? (group ·.1)) <|>
+  (m.funcs.toList.findSome? (·.group.bind group)) <|>
+  m.mds.toList.findSome? fun (k, _) => if Lexer.idFits k then none else
+    some s!"not well formed: the metadata node number !{k} does not fit 32 bits (llvm-as 15 \
+      and 24: \"expected 32-bit integer (too large)\")"
+
+/-- The number that the name `n` writes as a numbered value, block, global or function (`%n`, a
+label `n:`, `@n`), or `none`: its bytes are decimal digits (`Lexer.isDigit`), as the printer writes
+such a name bare (`Printer.name`) and the lexer reads it back as that number (a quoted name with
+another character, such as `"1_2"`, is a named one). It reads the name's bytes, not its
+characters, so the kernel's check of it at a name that is no number stops at the first byte. -/
+def nameNum? (n : String) : Option Nat :=
+  let bs := n.toUTF8.data.toList
+  if bs ≠ [] ∧ bs.all Lexer.isDigit then some (bs.foldl (fun a b => 10 * a + (b.toNat - 48)) 0)
+  else none
+
+/-- Why the names `ns`, in the order the parser reads their definitions, after the sigil `c`, are
+not ones whose printed text (`Printer.name` writes a numbered name bare) the parser reads back as
+those names, or `none`: the first numbered name (`nameNum?`) that the lexer does not read back
+(`Lexer.sigName`: a number of 2^32 or more, which `llvm-as` reads modulo 2^32, or 2^32 - 1, which it
+reads as no number), that has a leading zero (`00`, which the lexer reads as `0`), or that is below
+the counter `nx`, one past the number before it (the parser refuses it, as `llvm-as` 24.0.0git
+does: `Parser.define`, `Parser.defineGlob`). A `none` is a parameter with no name or a statement
+with a result but no result name, which the printer leaves out and the parser numbers with the
+counter; it is refused when that number does not fit (`Parser.nextNum`). Each reason ends its name
+with `at_`. -/
+def numberedBad (c : Char) (at_ : String) : Nat → List (Option String) → Option String
+  | _, [] => none
+  | nx, none :: ns =>
+    if Lexer.idFits (nx + 1) then numberedBad c at_ (nx + 1) ns
+    else some s!"unsupported: an unnamed parameter or result numbered {nx}{at_}, which llvm-as \
+      reads as no number"
+  | nx, some n :: ns =>
+    match nameNum? n with
+    | none => numberedBad c at_ nx ns
+    | some k =>
+      match Lexer.sigName c k with
+      | .error e =>
+        some s!"unsupported: '{c}{n}'{at_}, which the lexer refuses: \
+          {if "unsupported: ".isPrefixOf e then (e.drop 13).toString else e}"
+      | .ok _ =>
+        if 1 < n.toUTF8.size ∧ n.toUTF8.data.toList.head? = some 48 then
+          some s!"not well formed: '{c}{n}'{at_} is the number {k} written with a leading zero, \
+            which the lexer reads as '{c}{k}'"
+        else if k < nx then
+          some s!"not well formed: '{c}{k}'{at_} expected to be numbered '{c}{nx}' or greater"
+        else numberedBad c at_ (k + 1) ns
+
+/-- Why a numbered name of a global or function of module `m` is not one whose printed text the
+parser reads back as it, or `none`: `numberedBad` at the globals' and functions' names in the
+order the printer writes them (`Module.globNames`: the globals, then the functions), so a module
+built otherwise with a global or function named `4294967296`, `4294967295` or `00`, or with `@2`
+before `@1`, is refused; a text whose function `@0` comes before its global `@1`, which LLVM and
+the parser read, is refused too, as the printer would write the global first (this library's
+restriction). The importer (`Module.check`) and the start of every defined function
+(`Func.check`) refuse such a module by this one definition, through `Module.mdBad`. -/
+def Module.globNumsBad (m : Module) : Option String :=
+  numberedBad '@' "" 0 (m.globNames.map some)
+
+/-- The locals function `f` defines, in the order the parser reads their definitions (the
+parameters, then each block's label and its statements' results), each its index in `Func.names`:
+a parameter with no name, and a statement with no result name whose instruction has a result
+(`Parser.hasResult`: every one but a `store` and a `call` of type `void`), is `none`, a slot the
+printer leaves unnamed and the parser numbers with the counter; a statement with no result (a
+`store`, a `void` call, with no result name) takes no slot and is left out. -/
+def Func.defs (f : Func) : List (Option Nat) :=
+  f.params.map (·.name) ++
+    f.blocks.toList.flatMap fun b =>
+      some b.label :: b.stmts.toList.filterMap fun s =>
+        if s.res.isSome || Parser.hasResult s.inst then some s.res else none
+
+/-- The names of the locals function `f` defines (`Func.defs`, in the order the parser reads their
+definitions), each index looked up in `Func.names` (an index the table lacks as `""`, which
+`Module.namesBad` refuses before it reads these names); an unnamed slot is `none`. -/
+def Func.numNames (f : Func) : List (Option String) :=
+  f.defs.map (·.map (f.names.getD · ""))
+
+/-- Why a name of a global, function, parameter, block or result of module `m` is not one whose
+printed text the parser reads back as that name, or `none`, the first in this order: a global's
+or function's name the lexer refuses (`Lexer.nameBad`: empty, or with a NUL; the printer writes
+it `@""` or `@"a\00b"`), a name that two globals or functions share (`firstDup` of
+`Module.globNames`; LLVM: "redefinition of global '@x'"; the text parser refuses it by
+`Module.twice`); then, for each function in order, a local it defines (`Func.defs`) whose index
+`Func.names` lacks (the printer writes it `%""`, which the lexer refuses), a local name the lexer
+refuses (`Lexer.nameBad`), a numbered name of a parameter, block or result (`numberedBad` at
+`Func.numNames`, an unnamed parameter or result taking the counter's next number: one of 2^32 or
+more, of 2^32 - 1, with a leading zero, or below the one before it, a name two of them share
+included), and a name two of a function's parameters, blocks and results share (`firstDup` of
+`Func.numNames`, a block and a value included, as LLVM keeps one table of a function's local
+names: "multiple definition of local value named"; the text parser refuses it by `Module.twice`).
+The importer (`Module.check`) refuses such a
+module by it, and the start does not: the semantics reads a local by its index and a global or
+function by the first of its name, so the module's runs are defined, and the kernel's check of
+these names at each start (a `Std.TreeSet` of strings, and each local's bytes) costs more than all
+of `Module.mdBad` at a kernel. -/
+def Module.namesBad (m : Module) : Option String :=
+  let spell (c : Char) (n at_ : String) : Option String := (Lexer.nameBad n).map fun e =>
+    s!"unsupported: the name {n.quote} of a {at_}, which the lexer refuses after '{c}': {e}"
+  m.globNames.findSome? (spell '@' · "global or function") <|>
+  ((firstDup m.globNames).map fun n => s!"not well formed: '@{n}' is defined twice (llvm-as: \
+    \"redefinition of global '@{n}'\")") <|>
+  m.funcs.toList.findSome? fun f =>
+    (f.defs.findSome? fun i => i.bind fun i => if i < f.names.size then none else
+      some s!"not well formed: the local %{i} defined in @{f.name} has no name in the \
+        function's table, which the printer writes %\"\" and the lexer refuses") <|>
+    (f.numNames.filterMap id).findSome? (spell '%' · s!"local in @{f.name}") <|>
+    numberedBad '%' s!" in @{f.name}" 0 f.numNames <|>
+      (firstDup (f.numNames.filterMap id)).map fun n =>
+        s!"not well formed: '%{n}' in @{f.name} is defined twice (llvm-as: \"multiple \
+          definition of local value named '{n}'\")"
+
+/-- Why the launch limits of a kernel of module `m` are not ones this library reads, or `none`:
+the first `ptx_kernel` definition `@g` of `m`, in the module's order, whose keys of the
+`!nvvm.annotations` entries on `@g` (`MD.annotMap` of the first definition of
+`!nvvm.annotations`, node numbers looked up in `nodes`, the map of `MD.index`) with the names of
+its string function attributes (`Func.attrs`) `MD.limitsWhy` refuses: a key twice, the attribute
+`"nvvm.maxntid"` or `"nvvm.reqntid"` twice, or `reqntid` with `maxntid`, in the keys, the
+attributes or both. It reads every kernel of `m`, not one: the importer and the start of every
+defined function refuse such a module by this one definition (`Module.mdBad`), whichever kernel
+a launch starts. The entries are grouped by global once (`MD.annotMap`), the groups indexed by ID
+once (`Module.groupMap`, where each kernel's `Func.attrs` is, `Func.attrs_groupMap`), and each
+kernel's keys and attributes looked up there. -/
+def Module.limitsBad (m : Module) (nodes : Std.TreeMap Nat MD) : Option String :=
+  let keys := MD.annotMap nodes
+    (((m.namedMD.toList.find? (·.1 == "nvvm.annotations")).map (·.2)).getD [])
+  let groups := m.groupMap
+  m.funcs.toList.findSome? fun f =>
+    if f.cconv == some "ptx_kernel" && !f.blocks.isEmpty then
+      MD.limitsWhy f.name (keys.getD f.name [])
+        (((f.group.bind (groups[·]?)).getD []).filterMap fun | .str n _ => some n | _ => none)
+    else none
 
 /-- The metadata attachment kinds this library reads: `!invariant.load` and `!noundef`, each on a
 `load` of any type (LangRef, "'load' Instruction", Arguments, restricts neither by the loaded

@@ -188,14 +188,14 @@ below). It needs neither the core's `RaceEnabled` nor L7.
 
   In Lean (MojoProof/Sem/Frame.lean; the definitions in MojoProof/Sem/SigDef.lean), for steps.
   `Mem.Agree w S P m₁ m₂`: `m₁` and `m₂` have the
-  same `next`, and at every number `b` of `S` both have no block, or blocks with the same shape,
-  `readOnly` and owner which, if the owner admits thread `w` (`Owner.admits`), have the same
-  liveness and the same bytes where a read access of `P` reads (`Reads P b`; `Block.Agree`). `S`
-  stands for the names: it must have every number the scope of the innermost frame names
-  (`Scope.NamesIn`: null, the registers and the globals) and the `alloca`'s number. The changes
-  are a list of `Mem.Op` (bytes put into a block, a block set, a block made live or dead, an event
-  logged), applied in order by `Mem.run`; `Step.withMem m r` is `r` with its memory, if it has one,
-  replaced by `m`. For every context, thread and memories:
+  same `next`, and at every number `b` of `S` both have no block, or blocks with the same shape and
+  owner, the first's `readOnly` set if the second's is, which, if the owner admits thread `w`
+  (`Owner.admits`), have the same liveness and the same bytes where a read access of `P` reads
+  (`Reads P b`; `Block.Agree`). `S` stands for the names: it must have every number the scope of the
+  innermost frame names (`Scope.NamesIn`: null, the registers and the globals) and the `alloca`'s
+  number. The changes are a list of `Mem.Op` (bytes put into a block, a block set, a block made live
+  or dead, an event logged), applied in order by `Mem.run`; `Step.withMem m r` is `r` with its
+  memory, if it has one, replaced by `m`. For every context, thread and memories:
 
       theorem step_agree {c : Ctx} {t : Thread} {m₁ m₂ : Mem} {r : Step}
           (hs : ∀ f, t.frames.head? = some f → (c.scope m₁ f t.k).NamesIn S)
@@ -205,18 +205,18 @@ below). It needs neither the core's `RaceEnabled` nor L7.
               b ∈ f.allocas) (· = m₁.fresh c.who.thread t.k) (ops.filterMap Mem.Op.event)) ∧
             r = r.withMem (m₁.run ops) ∧ step c t m₂ = .ok (r.withMem (m₂.run ops))
 
-  and `step_fault`, under the same hypotheses: `step c t m₁ = .error x → ∃ y, step c t m₂ =
-  .error y` (by `step_agree` from `m₂`, with `Mem.Agree.symm` and `Thread.pending_shape`). So
-  both fault, or both succeed with the same result and the same changes. `exec_agree` is the same
-  for a statement. Instances: MojoProofTest/Frame.lean (`agree`, `store`, and `load`: a load of an
-  `i32` gives 7 from two memories that differ only at bytes it does not read); the twins
-  `names_twin` (a store through a pointer to a block outside `S` continues on a memory with that
-  block and faults on one without it) and `load_twin` (two memories that differ at a byte the load
-  reads give 7 and 8). The first conjunct, where the ops act (`Mem.Op.At`), is
-  step 2 of the two-thread case below. L2 for the grid's steps is `Grid.advance_agree`, and its
-  use in the diamond with the changes of another thread's step (L1b) is `Grid.advance_agree_other`
-  and `Grid.advance_comm` (MojoProof/Sem/Confluence.lean). A fire
-  changes no block (`Grid.fire_blocks`).
+  and `step_fault`, under the same hypotheses and when every block of `S` read-only in `m₁` is
+  read-only in `m₂`: `step c t m₁ = .error x → ∃ y, step c t m₂ = .error y` (by `step_agree` from
+  `m₂`, with `Mem.Agree.symm` and `Thread.pending_shape`). So at the same flags both fault, or both
+  succeed with the same result and the same changes. `exec_agree` is the same for a statement.
+  Instances: MojoProofTest/Frame.lean (`agree`, `store`, and `load`: a load of an `i32` gives 7 from
+  two memories that differ only at bytes it does not read); the twins `names_twin` (a store through
+  a pointer to a block outside `S` continues on a memory with that block and faults on one without
+  it) and `load_twin` (two memories that differ at a byte the load reads give 7 and 8). The first
+  conjunct, where the ops act (`Mem.Op.At`), is step 2 of the two-thread case below. L2 for the
+  grid's steps is `Grid.advance_agree`, and its use in the diamond with the changes of another
+  thread's step (L1b) is `Grid.advance_agree_other` and `Grid.advance_comm`
+  (MojoProof/Sem/Confluence.lean). A fire changes no block (`Grid.fire_blocks`).
 - L3 (choices): step `k` of thread `n` reads its skeleton choices `(c n).addr` and its oracle `oracle n` at
   `Nat.pair k i` only, and `k` is the thread's own count. This holds by construction, with no Lean
   lemma: `Ctx.scope` gives step `k` the oracle numbers `c.oracle (Nat.pair k i)`, and `exec`

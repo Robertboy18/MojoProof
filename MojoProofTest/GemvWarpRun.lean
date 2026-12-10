@@ -1924,7 +1924,7 @@ example : ∃ Es, WarpRun (launch2 1 1 32 1) cl 0 (fun _ => ⟨[f3], 0⟩) m3 Es
 
 /-- The `2 × 4` matrix of binary32 ones. A test definition. -/
 def A24 : TorchLean.Tensor (Model FloatTy.float.fmt) [2, 4] :=
-  TorchLean.Tensor.Rep.ofFn fun _ => Model.ofNatBits 0x3f800000
+  TorchLean.Tensor.ofCoordFn fun _ => Model.ofNatBits 0x3f800000
 
 /-- The memory of the two warps' instance: `mem` at `A24` and `v3`, `M = 2`, `K = 4`, the output
 a block of 8 bytes. A test definition. -/

@@ -261,10 +261,6 @@ def withAttrs (l : Layout) (m : Mem) (t : Ty) (attrs : List Attr) (v : Val) :
   if attrs.contains (.flag "noundef") && !v.defined then throw (.ub "noundef value not defined")
   return v
 
-/-- The function attributes of `fn`: those of its attribute group in module `md`. -/
-def _root_.MojoProof.LLVM.Func.attrs (md : Module) (fn : Func) : List Attr :=
-  ((md.attrGroups.find? (some ·.1 == fn.group)).map (·.2)).getD []
-
 /-- The name of an attribute. -/
 def _root_.MojoProof.LLVM.Attr.name : Attr → String
   | .flag n | .int n _ | .ty n _ | .args n _ | .str n _ => n
@@ -302,11 +298,14 @@ processor of the pinned NVPTX backend at `sm_30` or above), and of `"target-feat
 `+ptxNN` items, the module's PTX ISA version (`Module.ptxBound`; a `+ptx` item that names no
 feature of the pinned backend, `nvptxPtx`, is refused), its `+sm_` items, which must name the
 module's target, and its negative `-ptx` and `-sm_` items, which are refused; its other items and
-`"tune-cpu"` are not read. `"nvvm.maxntid"`
-and `"nvvm.reqntid"` limit the launch, which `Func.checkLaunch` checks at the launch (with the
-module's `!nvvm.annotations`). Every other
-string attribute is unsupported: some change the meaning of the code (such as
-`"denormal-fp-math"`), and the semantics reads none of them. -/
+`"tune-cpu"` are not read. `"nvvm.maxntid"` and `"nvvm.reqntid"` limit the launch, which
+`Func.checkLaunch` checks at the launch (with the module's `!nvvm.annotations`); the start of
+every defined function, and so every launch (`Grid.start` checks its kernel), refuses a module
+with a kernel that has either twice, or one with the other or with an `!nvvm.annotations` key of
+the other (`Module.limitsBad`, from `Module.mdBad`); the start of an intrinsic declaration, at
+its call, does not run the module's checks. Every other string attribute is unsupported: some
+change the meaning of the code (such as `"denormal-fp-math"`), and the semantics reads none of
+them. -/
 def strAttrs : List String :=
   ["target-cpu", "target-features", "tune-cpu", "nvvm.maxntid", "nvvm.reqntid"]
 
@@ -609,9 +608,11 @@ def _root_.MojoProof.LLVM.Func.callsBad (md : Module) (fn : Func) : Option Strin
           (d.callBad ret args).map (s!"a call that {·}")
     | _ => none)
 
-/-- The `"target-cpu"` string attribute of function `fn` of module `md`, if it has one. -/
-def _root_.MojoProof.LLVM.Func.cpu (md : Module) (fn : Func) : Option String :=
-  (fn.attrs md).findSome? fun | .str "target-cpu" v => some v | _ => none
+/-- The `"target-cpu"` string attribute of function `fn`, if it has one, its attributes read in
+the attribute groups' map `gm` (`Func.attrsIn`; at its module's `Module.groupMap`, `Func.attrs`). -/
+def _root_.MojoProof.LLVM.Func.cpu (gm : Std.TreeMap Nat (List Attr)) (fn : Func) :
+    Option String :=
+  (fn.attrsIn gm).findSome? fun | .str "target-cpu" v => some v | _ => none
 
 /-- The items of a `"target-features"` value: its characters split at each comma. -/
 def featItems : List Char → List (List Char)
@@ -620,25 +621,29 @@ def featItems : List Char → List (List Char)
     | w :: ws => if c = ',' then [] :: w :: ws else (c :: w) :: ws
     | [] => [[c]]
 
-/-- The items of the `"target-features"` string attribute of function `fn` of module `md`
-(`featItems`; none when it has no such attribute). -/
-def _root_.MojoProof.LLVM.Func.feats (md : Module) (fn : Func) : List (List Char) :=
-  match (fn.attrs md).findSome? fun | .str "target-features" v => some v | _ => none with
+/-- The items of the `"target-features"` string attribute of function `fn` (`featItems`; none
+when it has no such attribute), its attributes read in the attribute groups' map `gm`
+(`Func.attrsIn`). -/
+def _root_.MojoProof.LLVM.Func.feats (gm : Std.TreeMap Nat (List Attr)) (fn : Func) :
+    List (List Char) :=
+  match (fn.attrsIn gm).findSome? fun | .str "target-features" v => some v | _ => none with
   | some v => featItems v.toList
   | none => []
 
 /-- The PTX ISA versions the `+ptxNN` items of function `fn`'s `"target-features"` state
 (`Func.feats`), as `NN`, for the items whose `NN` the pinned backend has (`ptxVersion?`); a `+ptx`
-item naming none gives nothing here, and `Func.targetBad` refuses it. -/
-def _root_.MojoProof.LLVM.Func.ptxs (md : Module) (fn : Func) : List Nat :=
-  (fn.feats md).filterMap fun | '+' :: 'p' :: 't' :: 'x' :: ds => ptxVersion? ds | _ => none
+item naming none gives nothing here, and `Func.targetBad` refuses it. Its attributes are read in
+the attribute groups' map `gm` (`Func.attrsIn`). -/
+def _root_.MojoProof.LLVM.Func.ptxs (gm : Std.TreeMap Nat (List Attr)) (fn : Func) : List Nat :=
+  (fn.feats gm).filterMap fun | '+' :: 'p' :: 't' :: 'x' :: ds => ptxVersion? ds | _ => none
 
 /-- The first of the keys `"target-cpu"` and `"target-features"` that the attributes of function
-`fn` of module `md` (`Func.attrs`, those of its one attribute group) hold twice or more, if one
-is. -/
-def _root_.MojoProof.LLVM.Func.dupKey (md : Module) (fn : Func) : Option String :=
+`fn` (those of its one attribute group, read in the groups' map `gm`, `Func.attrsIn`) hold twice
+or more, if one is. -/
+def _root_.MojoProof.LLVM.Func.dupKey (gm : Std.TreeMap Nat (List Attr)) (fn : Func) :
+    Option String :=
   ["target-cpu", "target-features"].find? fun k =>
-    1 < ((fn.attrs md).filter fun | .str k' _ => k' == k | _ => false).length
+    1 < ((fn.attrsIn gm).filter fun | .str k' _ => k' == k | _ => false).length
 
 /-- The one value of list `vs`: `some v` when `vs` is not empty and its every member is `v`. -/
 def oneOf {α : Type} [BEq α] : List α → Option α
@@ -650,21 +655,40 @@ def twoOf {α : Type} [BEq α] : List α → Bool
   | v :: vs => !vs.all (· == v)
   | [] => false
 
+/-- `Module.cpu` of module `md` with its functions' attributes read in the attribute groups' map
+`gm` (`Func.cpu`): the one value its defined functions which state one give (`oneOf`). -/
+def _root_.MojoProof.LLVM.Module.cpuIn (md : Module) (gm : Std.TreeMap Nat (List Attr)) :
+    Option String :=
+  oneOf ((md.funcs.toList.filter (!·.blocks.isEmpty)).filterMap (·.cpu gm))
+
 /-- The `"target-cpu"` of module `md`: the one value that the defined functions of `md` which
 state one give (`Func.cpu`, `oneOf`); `none` when none states one or two give different values. A
 defined function with no `"target-cpu"` is taken to be compiled for that target: a trusted reading
 of the code generator, which compiles the module for one target machine (the IR does not name the
-target of the functions with none). -/
+target of the functions with none). The groups are read in one map (`Module.cpuIn` at
+`Module.groupMap`). -/
 def _root_.MojoProof.LLVM.Module.cpu (md : Module) : Option String :=
-  oneOf ((md.funcs.toList.filter (!·.blocks.isEmpty)).filterMap (·.cpu md))
+  md.cpuIn md.groupMap
 
 /-- Two functions of module `md` have different `"target-cpu"` values (`Func.cpu`, `twoOf`; a
 function with none gives none). PTX allows a module several `.target` directives (PTX ISA 9.5
 section 11.1.2: such a program runs "only on devices that support all features of the
 highest-numbered architecture listed"); refusing such a module (`Func.check`) is this library's
-restriction, so that a module's code has one target. -/
+restriction, so that a module's code has one target. The groups are read in one map
+(`Module.groupMap`, built once). -/
 def _root_.MojoProof.LLVM.Module.cpuMixed (md : Module) : Bool :=
-  twoOf (md.funcs.toList.filterMap (·.cpu md))
+  let gm := md.groupMap
+  twoOf (md.funcs.toList.filterMap (·.cpu gm))
+
+/-- `Module.ptxBound` of module `md` with its functions' attributes read in the attribute groups'
+map `gm` (`Func.ptxs`, `Module.cpuIn`). -/
+def _root_.MojoProof.LLVM.Module.ptxBoundIn (md : Module) (gm : Std.TreeMap Nat (List Attr)) :
+    Option Nat :=
+  match oneOf ((md.funcs.toList.filter (!·.blocks.isEmpty)).flatMap (·.ptxs gm)),
+      ((md.cpuIn gm).bind smTarget).map (·.2) with
+  | some p, some w => some (max p w)
+  | some p, none => some p
+  | none, w => w
 
 /-- A lower bound of the PTX ISA version module `md` is compiled to, as `NN`: the larger of the
 one `+ptxNN` value that the defined functions of `md` which state one give (`Func.ptxs`, `oneOf`:
@@ -672,13 +696,10 @@ the items that name a feature of the pinned backend, `nvptxPtx`; `Func.targetBad
 others, a negative `-ptx` item and two different values before it reads this bound)
 and the version that introduced its target (`Module.cpu`, `smTarget`), since the `.version` of a
 PTX module whose `.target` is `sm_NN` is at least the version that introduced `sm_NN` (PTX ISA 9.5
-section 11.1.2, PTX ISA Notes); either alone when the other is not known; `none` when neither is. -/
+section 11.1.2, PTX ISA Notes); either alone when the other is not known; `none` when neither is.
+The groups are read in one map (`Module.ptxBoundIn` at `Module.groupMap`). -/
 def _root_.MojoProof.LLVM.Module.ptxBound (md : Module) : Option Nat :=
-  match oneOf ((md.funcs.toList.filter (!·.blocks.isEmpty)).flatMap (·.ptxs md)),
-      (md.cpu.bind smTarget).map (·.2) with
-  | some p, some w => some (max p w)
-  | some p, none => some p
-  | none, w => w
+  md.ptxBoundIn md.groupMap
 
 /-- The PTX ISA version `NN` as the notes write it, `7.8` for 78. -/
 def ptxText (n : Nat) : String := s!"{n / 10}.{n % 10}"
@@ -712,18 +733,21 @@ this library's version (a row with `Req.ptxWhy`, whose reason it gives). The row
 the module meets are set aside first, by their numbers, so a module that meets every row compares
 no names; the names of `Intrinsic.gated` are distinct, so this finds what a search of the whole
 table by name finds. No function's target depends on `fn`, so the check at the launch of the kernel
-and the check at each call agree. -/
+and the check at each call agree. The attribute groups are read in one map (`Module.groupMap`,
+built once: `Func.dupKey`, `Func.cpu`, `Func.feats` and `Func.ptxs` at it, and `Module.cpuIn` and
+`Module.ptxBoundIn`, `Module.cpu` and `Module.ptxBound` at it). -/
 def _root_.MojoProof.LLVM.Func.targetBad (md : Module) (fn : Func) : Option String :=
   let fs := md.funcs.toList
-  let cpu := md.cpu
+  let gm := md.groupMap
+  let cpu := md.cpuIn gm
   let target := match cpu with
     | some v => s!"the module's target-cpu is {v}"
     | none => "the module has no one target-cpu (no defined function states one, or two differ)"
-  match fs.findSome? fun g => (g.dupKey md).map (g.name, ·) with
+  match fs.findSome? fun g => (g.dupKey gm).map (g.name, ·) with
   | some (g, k) => some s!"two \"{k}\" attributes of @{g} (this library's restriction: which \
       one LLVM reads of a repeated string attribute is not guessed)"
   | none =>
-  match fs.findSome? fun g => (g.cpu md).bind fun v =>
+  match fs.findSome? fun g => (g.cpu gm).bind fun v =>
       if (smVersion v).isSome then none else some (g.name, v) with
   | some (g, v) => some <| if (ptxTarget? v).isNone then s!"target-cpu \"{v}\" of @{g}, which \
       names no target of the .target list of PTX ISA 9.5 section 11.1.2 (this library reads the \
@@ -735,7 +759,7 @@ def _root_.MojoProof.LLVM.Func.targetBad (md : Module) (fn : Func) : Option Stri
       ISA 9.5 sections 10.2 and 10.7 limit the block to 512 threads a side on sm_1x and the \
       grid's x dimension to 65535 on sm_1x and sm_20, below the launches the semantics admits)"
   | none =>
-  match fs.findSome? fun g => (g.feats md).findSome? fun w => match w with
+  match fs.findSome? fun g => (g.feats gm).findSome? fun w => match w with
       | '+' :: 'p' :: 't' :: 'x' :: ds => if (ptxVersion? ds).isSome then none else some (g.name, w)
       | '-' :: 'p' :: 't' :: 'x' :: _ | '-' :: 's' :: 'm' :: '_' :: _ => some (g.name, w)
       | _ => none with
@@ -747,11 +771,11 @@ def _root_.MojoProof.LLVM.Func.targetBad (md : Module) (fn : Func) : Option Stri
       and +sm_ items: with a negative one the PTX ISA version or target the code generator takes \
       depends on its resolution of the features, which is not checked)"
   | none =>
-  if twoOf (fs.flatMap (·.ptxs md)) then
+  if twoOf (fs.flatMap (·.ptxs gm)) then
     some "two different +ptxNN target features, in one function or in two (this library takes \
       one PTX ISA version per module)"
   else
-  match fs.findSome? fun g => (g.feats md).findSome? fun
+  match fs.findSome? fun g => (g.feats gm).findSome? fun
       | '+' :: 's' :: 'm' :: '_' :: cs =>
         if cpu.any (·.toList == 's' :: 'm' :: '_' :: cs) then none
         else some (g.name, String.ofList ('s' :: 'm' :: '_' :: cs))
@@ -760,7 +784,7 @@ def _root_.MojoProof.LLVM.Func.targetBad (md : Module) (fn : Func) : Option Stri
       a +sm_ feature only when it names the module's target)"
   | none =>
     let t := (cpu.bind smVersion).getD 0
-    let b := md.ptxBound
+    let b := md.ptxBoundIn gm
     let met (r : Req) : Bool := max r.sm r.lib ≤ t && b.any (r.ptx ≤ ·)
     let unmet := Intrinsic.gated.filterMap fun i => i.minTarget.bind fun r =>
       if met r then none else some (i, r)
@@ -855,19 +879,28 @@ so named, "Intrinsic Global Variables"), no symbol with linkage keywords LangRef
 and no declaration of a linkage other than `external` or `extern_weak` (`Module.declLinkBad`, the
 importer's rule: LangRef, "Linkage Types", "Visibility Styles"), no global of an address space,
 a type or an initializer's type LangRef does not allow or with no size (`Module.tyBad`, the
-importer's rule: "Data Layout", "Vector Type", "Integer Type", "Void Type"), no metadata node
-number or named metadata name defined twice, no numbered definition that is no node, no node
-number listed or referred to that no node defines, no numbered metadata node holding a typed
-value that is no constant of its type, no operand of `!llvm.module.flags` that is no module flag
-or a flag of behavior 3 (Require) or a flag of an identifier outside the closed list
-`MD.flagRuleWhy` admits or whose value rule is broken or not checked, no `!nvvm.annotations` entry
-`MD.annot` does not read or whose global is no `ptx_kernel` definition of `md`, no entries that
-give one global a key twice or `reqntid` keys with `maxntid` ones (`MD.namedWhy`,
-`MD.limitsWhy`: PTX ISA 9.5, section 11.5.3), no other named metadata of the prefix `llvm.`, and
-no statement of `fn` with two attachments of one kind, an attachment whose node no definition
-gives, an attachment of a kind other than `!invariant.load` and `!noundef`, or one of these on an
-instruction other than a load or whose node is not empty (`Module.mdBad` at `[fn]`, the
-importer's rule, by one index of the nodes: the start reads a kernel's whole
+importer's rule: "Data Layout", "Vector Type", "Integer Type", "Void Type"), no attribute group
+or metadata node number of 2^32 or more, defined or a function's group (`Module.idsBad`), no
+numbered global or function name that the printed text would not read back as it
+(`Module.globNumsBad`: 2^32 or more, 2^32 - 1, a leading zero, or not above the one before it in
+the printer's order; a name twice and the locals' numbered names and names twice are the
+importer's checks alone, `Module.namesBad`), no metadata node number or named metadata name
+defined twice, no numbered
+definition that is no node, no node number listed or referred to that no node defines, no numbered
+metadata node holding a typed value that is no constant of its type, no named metadata of the
+empty name (`MD.namedWhy`), no operand of
+`!llvm.module.flags` that is no module flag or a flag of behavior 3 (Require) or a flag of an
+identifier outside the closed list `MD.flagRuleWhy` admits or whose value rule is broken or not
+checked, no `!nvvm.annotations` entry `MD.annot` does not read or whose global is no `ptx_kernel`
+definition of `md` (`MD.namedWhy`), no other named metadata of the prefix `llvm.`, no attribute
+group ID defined twice and no group with no attributes (`Module.groupsBad`), no `ptx_kernel`
+definition of `md`, `fn` or another, whose launch limits `Module.limitsBad` refuses (its
+`!nvvm.annotations` keys with the names of its string attributes: a key twice, the attribute
+`"nvvm.maxntid"` or `"nvvm.reqntid"` twice, or `reqntid` with `maxntid`, `MD.limitsWhy`: PTX ISA
+9.5, section 11.5.3), and no statement of `fn` with two attachments of one kind, an attachment whose
+node no definition gives, an attachment of a kind other than `!invariant.load` and `!noundef`, or
+one of these on an instruction other than a load or whose node is not empty (`Module.mdBad` at
+`[fn]`, the importer's rule, by one index of the nodes: the start reads a kernel's whole
 `!nvvm.annotations`, `Func.annots`; `Func.loadMdBad`: LangRef, "Metadata" and "'load'
 Instruction"; so the step applies either promise only at a resolved empty node,
 `Func.loadMd_empty`), no global initializer that is no constant of its global's type
@@ -875,7 +908,9 @@ Instruction"; so the step applies either promise only at a resolved empty node,
 supported intrinsic by its name and signature or that has a parameter marked `byval`
 (`Func.declBad`, the importer's rule: `Intrinsic.ofDecl`, "Parameter Attributes"). These checks
 read no argument: the start runs them before it reads one; a reason of `Module.mdBad` that opens
-with "unsupported: " is thrown without it, as the fault names its class. The
+with "unsupported: " is thrown without it, as the fault names its class, and one of the class
+"not well formed: " is thrown whole as an unsupported fault (`Fault` has no class for a module
+LLVM refuses, so the fault reads "unsupported: not well formed: ..."). The
 pairs of function attributes LangRef forbids together (`Attr.pairBad`, the importer's check)
 each hold one attribute this check refuses below (`alwaysinline`, `optnone`, `minsize` or
 `optsize`), and a declaration's `sret` parameter is refused below too (an intrinsic's parameter

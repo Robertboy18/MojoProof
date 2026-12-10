@@ -60,7 +60,7 @@ theorem agree_of {x y x' y' : BitVec 8} {bs : List (Nat × MojoProof.Sem.Block)}
   refine ⟨rfl, fun b h5b => ?_⟩
   by_cases h1 : b = 1
   · subst h1
-    exact .some ⟨rfl, rfl, rfl, fun _ => rfl, fun _ => hb⟩
+    exact .some ⟨rfl, fun h => h, rfl, fun _ => rfl, fun _ => hb⟩
   · simp only [mem, memOf, List.lookup, beq_eq_false_iff_ne.2 h1, h5 b h5b]
     exact .none
 
@@ -169,7 +169,12 @@ theorem names_twin :
         ((storerAt 5).pending ctx0 (mem 7 0 [(5, blk5)])) (mem 7 0 []) ∧
       (∃ t' m', step ctx0 (storerAt 5) (mem 7 0 [(5, blk5)]) = .ok (.next t' m')) ∧
       ∃ x, step ctx0 (storerAt 5) (mem 7 0 []) = .error x :=
-  ⟨(agree_of lookup5 fun _ _ => rfl).symm,
+  ⟨(agree_of lookup5 fun _ _ => rfl).symm fun b hb _ _ hx hy hro => by
+      have e : (mem 7 0 [(5, blk5)]).blocks b = (mem 7 0 []).blocks b := by
+        simp only [mem, memOf, List.lookup, beq_eq_false_iff_ne.2 hb]
+      rw [e, hx] at hy
+      cases hy
+      exact hro,
     ⟨_, _, rfl⟩, _, rfl⟩
 
 /-- The memory after the step of `Writes.storer` (`store i32 7` through a pointer to block 1) on

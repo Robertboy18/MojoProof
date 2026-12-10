@@ -13,12 +13,18 @@ with an error naming the construct and its line, for example
 `line 12: unsupported instruction 'invoke'` or `line 3: unsupported attribute 'inalloca'`.
 
 Unnamed values are numbered as in LLVM (LangRef, "Identifiers"): one counter per function runs
-over the parameters, block labels and results in order; an unnamed parameter of a definition, an
-unlabeled block and an instruction with a result but no name (every instruction but `store` and
-a `call` of type `void`) take the next number, and a numbered one moves the counter past its
-number. A number below the counter is refused, as LLVM's parser refuses it ("expected to be
-numbered '%n' or greater"), so no number is given twice. A number is read by its value (`%00` is
-`%0`, the lexer's `Lexer.numName`). The names the parser gives are recorded with the tokens the
+over the parameters, block labels and results in order; an unnamed parameter, an unlabeled block
+and an instruction with a result but no name (every instruction but `store` and a `call` of type
+`void`) take the next number, and a numbered one moves the counter past its number. A
+declaration's parameters are counted so too, and its unnamed ones stay unnamed. Numbered globals
+and functions (`@n`; the subset has no unnamed one) share one counter of the module, in the
+file's order. A number below its counter is refused, as `llvm-as` 24.0.0git refuses it ("expected
+to be numbered '%n' or greater", "global expected to be numbered '@n' or greater"), so no number
+is given twice; 15.0.7 refuses too a number above its counter, which 24.0.0git reads with the
+numbers skipped. A number is read by its value (`%00` is `%0`, the lexer's `Lexer.numName`) and
+only from a name of decimal digits (`Sem.digits`): a quoted name such as `%"1_2"` is a named
+value, as LLVM reads it, and a quoted label such as `"1_2":` a named block (`label?`). The names
+the parser gives are recorded with the tokens the
 text leaves out (`St.implicit`): `%n =` before an unnamed result's instruction, `%n` after an
 unnamed parameter's attributes, `n:` before an unlabeled block. The parser records too each token
 it reads that the printer writes in another spelling, with the printer's token (`St.spell`): an
@@ -31,7 +37,10 @@ Local names are interned: each function's names, in the order the parser meets t
 table `Func.names`, and a local is its index there; a local name outside a function is refused,
 and so is one in an aggregate constant or a constant expression.
 A name defined twice (`Module.twice`: two functions or globals `@x`, two `#n` or `!n`, two
-parameters, labels or results `%x` of a function) is refused, as LLVM refuses it.
+parameters, labels or results `%x` of a function) is refused, as LLVM refuses it, except a group
+`#n`, whose last definition LLVM's parser keeps, and which this library refuses too. A next
+unnamed number of 2^32 - 1 (after a `%4294967294`) is refused, as the lexer refuses a written one
+(`Lexer.sigName`).
 
 This module is executable code with no theorems. It is checked against the printer, not trusted
 alone (docs/TRUST.md, T4): on every corpus file and at every `mojo_import`, printing the parsed
@@ -59,7 +68,8 @@ def Attr.alignOk (n : Nat) : Bool := (List.range 33).any (2 ^ · == n)
 
 namespace Parser
 
-/-- Parser state: the tokens, the position, LLVM's counter for unnamed values, the current
+/-- Parser state: the tokens, the position, LLVM's counters for unnamed values and for numbered
+globals and functions, the current
 function's local names (`names`, with the index of each in `index`), if in a function (`inFn`), and
 the tokens of the fidelity check's normalizations (`implicit`, `spell`). -/
 structure St where
@@ -71,6 +81,9 @@ structure St where
   pos : Nat := 0
   /-- The number LLVM gives the next unnamed value or block of the function. -/
   next : Nat := 0
+  /-- The least number the module's next numbered global or function may have: one past the
+  greatest one so far. -/
+  gnext : Nat := 0
   /-- The current function's local names, in order of first appearance. -/
   names : Array String := #[]
   /-- The index of each name of `names`. -/
@@ -234,23 +247,46 @@ private def sepBy {α : Type} (close : Char) (p : P α) : P (List α) := do
   let x ← p
   return x :: (← commaMany (fun _ => true) p)
 
-/-- Record a defined name, written at the token at position `pos`: a numeric name moves LLVM's
+/-- Record a defined name, written at the token at position `pos`: a numeric name (decimal digits
+only, `Sem.digits`: `%"1_2"` is named, where core's `String.toNat?` would read `12`) moves LLVM's
 unnamed-value counter past it, and one below the counter is refused at that token's line (LLVM:
 "expected to be numbered '%n' or greater"). Returns its index. -/
 private def define (n : String) (pos : Nat) : P Nat := do
-  if let some k := n.toNat? then
+  if let some k := Sem.digits n.toList then
     let nx := (← get).next
     if k < nx then failAt pos s!"'%{k}' expected to be numbered '%{nx}' or greater"
     modify fun s => { s with next := k + 1 }
   intern n
 
-/-- A name for the next unnamed parameter, block or result: the counter's number `n`, defined, and
-recorded in `St.implicit` with the tokens `form n` that would write it, put before the token at
-position `pos`. -/
-private def defineNext (pos : Nat) (form : Nat → List Tok) : P Nat := do
+/-- The counter's number `n` for the next unnamed parameter, block or result, not yet taken. A
+number of 2^32 - 1 or more (the counter after a `%4294967294`) is refused at the line of the token
+at position `pos`, as the lexer refuses it written (`Lexer.sigName`): the printer would write it,
+and the lexer would not read it back. -/
+private def nextNum (pos : Nat) : P Nat := do
   let n := (← get).next
+  if !Lexer.idFits (n + 1) then
+    failAt pos s!"unsupported: an unnamed value numbered {n}, after '%{n - 1}', which llvm-as \
+      reads as no number"
+  return n
+
+/-- A name for the next unnamed parameter, block or result: the counter's number `n` (`nextNum`),
+defined, and recorded in `St.implicit` with the tokens `form n` that would write it, put before
+the token at position `pos`. -/
+private def defineNext (pos : Nat) (form : Nat → List Tok) : P Nat := do
+  let n ← nextNum pos
   modify fun s => { s with implicit := s.implicit.push (pos, form n) }
   define (toString n) pos
+
+/-- Record the global or function `@n` (`what`) of the module, written at the token at position
+`pos`: a numeric name (decimal digits only, `Sem.digits`) moves the module's counter past it, and
+one below the counter is refused at that token's line, as `llvm-as` 24.0.0git refuses it ("global
+expected to be numbered '@n' or greater", "function ..."). Globals and functions share the
+counter (LLVM's `NumberedVals`). -/
+private def defineGlob (what n : String) (pos : Nat) : P Unit := do
+  if let some k := Sem.digits n.toList then
+    let nx := (← get).gnext
+    if k < nx then failAt pos s!"{what} '@{k}' expected to be numbered '@{nx}' or greater"
+    modify fun s => { s with gnext := k + 1 }
 
 /-! ## Types -/
 
@@ -658,8 +694,10 @@ partial def terminator (op : String) : P Term := do
 private def isTerm (k : String) : Bool := k ∈ ["ret", "br", "switch", "unreachable"]
 
 /-- Whether an instruction has a result: every one but `store` and a `call` of type `void`
-(LangRef: such an instruction, unnamed, takes the next number). -/
-private def hasResult : Inst → Bool
+(LangRef: such an instruction, unnamed, takes the next number). The parser numbers an unnamed
+one by it, and the importer's check of a module built otherwise counts its slot by it
+(`Func.numNames`). -/
+def hasResult : Inst → Bool
   | .store .. => false
   | .call _ .void _ _ => false
   | _ => true
@@ -695,16 +733,27 @@ partial def block (lbl : Nat) : P Block := do
     | _ => unsupported "instruction"
   go #[]
 
-/-- A block label `n:` (read by its value, `Lexer.numName`) or `name:` if one comes next (the
-lexer admits a colon only right after a name character, so `0 :` never reaches here, and reads
-`-0:` as the bare word `-0`, a named label). -/
+/-- A block label `n:` (read by its value, `Lexer.sigName`), `name:` or `"name":` if one comes
+next (the lexer admits a colon only right after a name character or a string's closing quote, so
+`0 :` never reaches here, and reads `-0:` as the bare word `-0`, a named label). A quoted label is
+the string's name, refused when `Lexer.quotedBad` refuses it as a quoted name: empty or with a NUL
+(`llvm-as` 24.0.0git reads `"":` as the next unnamed block and refuses a NUL), or all digits
+(`"5":` is the block named `5` to LLVM, not the numbered `5:`). The caller numbers a label by
+`define`'s rule, so `"1_2":` is a named block and moves no counter. A quoted label of name
+characters only is recorded with the bare word the printer writes for it (`spellAs`: `"1_2":` is
+printed `1_2:`, `Printer.labelName`). -/
 private def label? : P (Option String) := do
   if (← peekAt 1) == .punct ':' then
     match ← peek with
-    | .int (.ofNat n) => match Lexer.numName n with
+    | .int (.ofNat n) => match Lexer.sigName '%' n with
       | .ok l => bump; bump; return some l
       | .error e => fail e
     | .kw k => bump; bump; return some k
+    | .str k => match Lexer.quotedBad k with
+      | none =>
+        if k.toUTF8.data.all Lexer.isNameChar then spellAs (.kw k)
+        bump; bump; return some k
+      | some e => fail e
     | _ => return none
   return none
 
@@ -760,12 +809,13 @@ private partial def kwsIn (ks : List String) : P (List String) := do
   | .kw k => if k ∈ ks then bump; return k :: (← kwsIn ks) else return []
   | _ => return []
 
-/-- A parameter: type, attributes and name, if written, else the position after its attributes. -/
-private def param : P (Ty × List Attr × (String ⊕ Nat)) := do
+/-- A parameter: type, attributes and name with its token's position, if written, else the
+position after its attributes. -/
+private def param : P (Ty × List Attr × ((String × Nat) ⊕ Nat)) := do
   let t ← ty
   let as ← attrs
   match ← peek with
-  | .loc n => bump; return (t, as, .inl n)
+  | .loc n => let p := (← get).pos; bump; return (t, as, .inl (n, p))
   | _ => return (t, as, .inr (← get).pos)
 
 /-- A function header after `define` or `declare`, in LangRef's order ("Functions": `define
@@ -777,7 +827,10 @@ convention by the function grammar (`linkKwsBad true`), so `define unnamed_addr 
 kept: it says that the function's address is not significant ("Functions": "If the unnamed_addr
 attribute is given, the address is known to not be significant and two identical functions can be
 merged"), and the semantics gives a function's name no address (an operand naming a function has
-no block, `evalV`), so no run reads it. -/
+no block, `evalV`), so no run reads it. A numbered name `@n` is counted with the module's globals
+and functions (`defineGlob`), and the parameters by the function's counter, a definition's and a
+declaration's alike (`define`, `nextNum`: `declare void @f(i64, i64 %0)` is refused, as
+`llvm-as` 24.0.0git refuses it, "argument expected to be numbered '%1' or greater"). -/
 private def header (isDef : Bool) : P Func := do
   let lk ← kwsIn linkageKws
   if let some r := linkKwsBad true lk then fail s!"not well formed: {r}"
@@ -786,19 +839,23 @@ private def header (isDef : Bool) : P Func := do
     | _ => pure none
   let ra ← attrs
   let r ← ty
+  let at_ := (← get).pos
   let n ← glob
+  defineGlob "function" n at_
   expectP '('
   modify fun s => { s with next := 0, names := #[], index := {}, inFn := true }
   let ps ← sepBy ')' param
   expectP ')'
-  -- name unnamed parameters of a definition as LLVM does, and advance the counter
+  -- number parameters as LLVM does, advancing the counter; a declaration's unnamed ones stay
+  -- unnamed (the printer writes none), a definition's are named
   let ps ← ps.mapM fun (t, as, x) => do
-    let pos := (← get).pos
     let x ← match isDef, x with
-      | true, .inl n => some <$> define n pos
+      | _, .inl (n, at_) => some <$> define n at_
       | true, .inr at_ => some <$> defineNext at_ fun n => [.loc (toString n)]
-      | false, .inl n => some <$> intern n
-      | false, .inr _ => pure none
+      | false, .inr at_ => do
+        let n ← nextNum at_
+        modify fun s => { s with next := n + 1 }
+        pure none
     pure { ty := t, attrs := as, name := x }
   let _ ← acceptKw "unnamed_addr" <||> acceptKw "local_unnamed_addr"
   let g ← match ← peek with
@@ -852,7 +909,9 @@ partial def md : P MD := do
 
 /-- A whole module. Each `target datalayout` string is checked as it is read (`Sem.Layout.parse`,
 refused at its line), and the last is the module's: LLVM 15's `llvm-as` refuses an invalid
-directive followed by a valid one, and keeps the last of two valid ones. -/
+directive followed by a valid one, and keeps the last of two valid ones. An attribute group with
+no attributes is refused at its line, as LLVM's parser refuses it ("attribute group has no
+attributes"). -/
 partial def top : P Module := do
   let rec /-- The rest of the file, read into the module `m` so far. -/
     go (m : Module) : P Module := do
@@ -871,10 +930,12 @@ partial def top : P Module := do
       else if ← acceptKw "triple" then expectP '='; go { m with triple := some (← str) }
       else unsupported "target field"
     | .glob n =>
+      defineGlob "global" n (← get).pos
       bump; expectP '='; go { m with globals := m.globals.push (← global n) }
     | .kw "define" => bump; go { m with funcs := m.funcs.push (← definition) }
     | .kw "declare" => bump; go { m with funcs := m.funcs.push (← close (← header false)) }
     | .kw "attributes" =>
+      let p := (← get).pos
       bump
       let k ← match ← peek with
         | .attrRef k => do bump; pure k
@@ -882,6 +943,8 @@ partial def top : P Module := do
       expectP '='; expectP '{'
       let as ← attrs
       expectP '}'
+      -- LLVM's parser refuses a group with no attributes, at its `attributes` keyword
+      if as.isEmpty then failAt p s!"not well formed: attribute group has no attributes (#{k})"
       go { m with attrGroups := m.attrGroups.push (k, as) }
     | .mdName n =>
       bump; expectP '='; expectP '!'; expectP '{'
@@ -909,15 +972,23 @@ def firstDup {α : Type} [Ord α] (xs : List α) : Option α :=
   (xs.foldl (init := (({} : Std.TreeSet α), (none : Option α))) fun (seen, r) x =>
     (seen.insert x, r <|> if seen.contains x then some x else none)).2
 
+/-- The names of module `m`'s globals and functions, in the order the printer writes them: the
+globals, then the functions. -/
+def Module.globNames (m : Module) : List String :=
+  m.globals.toList.map (·.name) ++ m.funcs.toList.map (·.name)
+
 /-- A name `m` defines twice (the semantics looks names up and would take the first): a global
-or function `@x`, an attribute group `#n`, a metadata node `!n`, or, in one function, a parameter,
-block label or result `%x`, which LLVM refuses (LangRef, "Identifiers"); or a named metadata
-`!name`, whose repetition LLVM's parser accepts, appending the operands of the later definitions
-to the first's, and this library refuses (`Module.mdBad` too, for a module built otherwise). -/
+or function `@x`, a metadata node `!n`, or, in one function, a parameter, block label or result
+`%x`, which LLVM refuses (LangRef, "Identifiers"); an attribute group `#n`, which LLVM's parser
+accepts, keeping the last definition (`Module.groupsBad` too); or a named metadata `!name`, whose
+repetition LLVM's parser accepts, appending the operands of the later definitions to the first's;
+this library refuses each. For a module built otherwise, the importer refuses a global or function
+name twice, a numbered local name not above the one before it and a local name twice
+(`Module.namesBad`), and it and the start refuse a group, a node or a named metadata
+defined twice (`Module.groupsBad`, `Module.mdBad`). -/
 def Module.twice (m : Module) : Option String :=
-  firstDup (m.globals.toList.map (s!"@{·.name}") ++ m.funcs.toList.map (s!"@{·.name}") ++
-    m.attrGroups.toList.map (s!"#{·.1}") ++ m.mds.toList.map (s!"!{·.1}") ++
-    m.namedMD.toList.map (s!"!{·.1}")) <|>
+  firstDup (m.globNames.map ("@" ++ ·) ++ m.attrGroups.toList.map (s!"#{·.1}") ++
+    m.mds.toList.map (s!"!{·.1}") ++ m.namedMD.toList.map (s!"!{·.1}")) <|>
   m.funcs.findSome? fun f => (firstDup (f.params.filterMap (·.name) ++
     f.blocks.toList.flatMap fun b => b.label :: b.stmts.toList.filterMap (·.res))).map
       fun i => s!"%{f.names.getD i ""} in @{f.name}"
@@ -947,8 +1018,11 @@ reports: each token the printer writes in another spelling replaced by the print
 `zeroinitializer` by `0`, or by `false` at `i1`), then the tokens of the names the parser gives to
 unnamed parameters, blocks and results put in where LLVM's printer writes them (`St.implicit`,
 `splice`). Those are the only changes to the tokens: a numbered name is already the lexer's token by
-value (`Lexer.numName`), and a signed one (`%-0`, `-0:`) the lexer refuses. Errors name the refused
-construct and its line. -/
+value (`Lexer.numName`), and a minus sign and digits after a sigil (`%-0`) or before a label's colon
+(`-0:`) is the lexer's token of the name of those characters, never of a number, so it needs no
+change. Errors name the refused construct and its line, but two: a name defined twice
+(`Module.twice`, a check of the whole module, which names the name) and trailing tokens (a guard:
+`Parser.top` reads to the end of the file, so it leaves none). -/
 def parseTokens (s : ByteArray) : Except String (Module × Array Token) := do
   let toks ← lex s
   let (m, st) ← Parser.top.run { toks }

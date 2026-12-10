@@ -29,12 +29,12 @@ Proved:
   are finite, the sum approximates `Σ_j exp (x j - m)` with the absolute error `expSumErr`.
 * `softmax_error`, in every IEEE format, for every `n` and tree: when `m`'s real value is one of
   the inputs' (as `max_exact` gives), a finite entry of a finite sum approximates TorchLean's real
-  softmax `TorchLean.TransformerBlock.softmax Finset.univ x j`, if `expSumErr < 1`.
+  softmax `TorchLean.Roundoff.TransformerBlock.softmax Finset.univ x j`, if `expSumErr < 1`.
 * `expTerm_negInf`, `maskSum_error` and `maskSoftmax_error`, masked inputs: a difference `-∞`
   gives the term `+0`; when the differences are finite on a set `U` of kept indices and `-∞`
   elsewhere, the sum approximates `Σ_{j ∈ U} exp (x j - m)` with the absolute error `maskErr`,
   and an entry at `j ∈ U` TorchLean's real softmax over the kept indices
-  `TorchLean.TransformerBlock.softmax U x j`. `expSum_error` and `softmax_error` are their cases
+  `TorchLean.Roundoff.TransformerBlock.softmax U x j`. `expSum_error` and `softmax_error` are their cases
   with every index kept.
 * `softmaxRecip_error`, in every IEEE format, for every `n`, tree and set of kept indices, under
   `maskSoftmax_error`'s premises: the entry in the order `e_j * (1 / s)` (the reciprocal of the
@@ -258,7 +258,7 @@ error `maskErr U u η t.depth (x - m)` of `maskSum_error`: if the difference `Mo
 finite for every `i ∈ U` and `-∞` for every other `i` (masked inputs `-∞`), `A < 1`, the sum `s`
 of the terms along `t` is finite and the entry `Model.div (expTerm b x m j) s` is finite, the
 entry approximates TorchLean's real softmax over the kept indices
-`TorchLean.TransformerBlock.softmax U x j` with FloatLib's mixed error
+`TorchLean.Roundoff.TransformerBlock.softmax U x j` with FloatLib's mixed error
 `((1 + u) · ((r + A) / (1 - A)) + u, (1 + u) · η / (1 - A) + η)`,
 `r = (1 + u) · exp (u · |x j - m|) - 1`. The exact sum is at least `exp (x k - m) = 1`, so its
 absolute error is a relative one (`MixedError.relative_of_le_abs`); then FloatLib's
@@ -278,7 +278,7 @@ theorem maskSoftmax_error (hfmt : fmt.isIEEE = true) {n : Nat} (t : ReductionTre
       (t.eval (fun a b => Model.add a b) (expTerm b x m))).isFinite = true) :
     MixedError (Model.div (expTerm b x m j)
         (t.eval (fun a b => Model.add a b) (expTerm b x m))).toReal
-      (TorchLean.TransformerBlock.softmax U (fun i => (x i).toReal) j)
+      (TorchLean.Roundoff.TransformerBlock.softmax U (fun i => (x i).toReal) j)
       ((1 + Model.unitRoundoffAt fmt) *
         (((1 + Model.unitRoundoffAt fmt) *
             Real.exp (Model.unitRoundoffAt fmt * |(x j).toReal - m.toReal|) - 1 +
@@ -293,7 +293,7 @@ theorem maskSoftmax_error (hfmt : fmt.isIEEE = true) {n : Nat} (t : ReductionTre
   replace h1 : 1 ≤ |∑ i ∈ U, Real.exp ((x i).toReal - m.toReal)| := h1.trans (le_abs_self _)
   have ex := expTerm_error hfmt b x m j (hd j hj) (Model.isFinite_left_of_isFinite_div hfmt h)
   have hq := Model.mixedError_toReal_div hfmt hs h ex er hA
-  rw [TorchLean.TransformerBlock.softmax_eq_exp_sub_div _ _ m.toReal]
+  rw [TorchLean.Roundoff.TransformerBlock.softmax_eq_exp_sub_div _ _ m.toReal]
   refine hq.mono le_rfl ?_
   set A := maskErr U (Model.unitRoundoffAt fmt) (Model.underflowErrorAt fmt) t.depth
     (fun j => (x j).toReal - m.toReal)
@@ -310,7 +310,7 @@ of some `x k` (the maximum of `max_exact`, or any input) and index `j`, with `A`
 `expSumErr u η t.depth (x - m)` of `expSum_error`: if every difference `Model.sub (x i) m` is
 finite, `A < 1`, the sum `s` of the terms along `t` is finite and the entry
 `Model.div (expTerm b x m j) s` is finite, the entry approximates TorchLean's real softmax
-`TorchLean.TransformerBlock.softmax Finset.univ x j` of the real values with FloatLib's mixed
+`TorchLean.Roundoff.TransformerBlock.softmax Finset.univ x j` of the real values with FloatLib's mixed
 error `((1 + u) · ((r + A) / (1 - A)) + u, (1 + u) · η / (1 - A) + η)`, with
 `r = (1 + u) · exp (u · |x j - m|) - 1` the term's relative error: `maskSoftmax_error` with every
 index kept. Nothing is claimed when the entry is infinite or a NaN. -/
@@ -325,7 +325,7 @@ theorem softmax_error (hfmt : fmt.isIEEE = true) {n : Nat} (t : ReductionTree (F
       (t.eval (fun a b => Model.add a b) (expTerm b x m))).isFinite = true) :
     MixedError (Model.div (expTerm b x m j)
         (t.eval (fun a b => Model.add a b) (expTerm b x m))).toReal
-      (TorchLean.TransformerBlock.softmax Finset.univ (fun i => (x i).toReal) j)
+      (TorchLean.Roundoff.TransformerBlock.softmax Finset.univ (fun i => (x i).toReal) j)
       ((1 + Model.unitRoundoffAt fmt) *
         (((1 + Model.unitRoundoffAt fmt) *
             Real.exp (Model.unitRoundoffAt fmt * |(x j).toReal - m.toReal|) - 1 +
@@ -356,7 +356,7 @@ with `A` the absolute error `maskErr U u η t.depth (x - m)` of `maskSum_error`,
 differences, `A < 1` and the finite sum `s` of the terms along `t`, if the entry
 `Model.mul (expTerm b x m j) (Model.div 1 s)` (the reciprocal rounded, then the product) is
 finite, it approximates TorchLean's real softmax over the kept indices
-`TorchLean.TransformerBlock.softmax U x j` with FloatLib's mixed error
+`TorchLean.Roundoff.TransformerBlock.softmax U x j` with FloatLib's mixed error
 `((1 + u) · (r + q + r · q) + u, (1 + u) · ((1 + q) · η + (1 + r) · η · exp (x j - m) + η²) + η)`.
 `U = Finset.univ` is the unmasked softmax of `softmax_error`. The reciprocal is FloatLib's
 `Model.mixedError_toReal_div` at the exact `1` and the sum's relative error, the entry
@@ -377,7 +377,7 @@ theorem softmaxRecip_error (hfmt : fmt.isIEEE = true) {n : Nat} (t : ReductionTr
       (t.eval (fun a b => Model.add a b) (expTerm b x m)))).isFinite = true) :
     MixedError (Model.mul (expTerm b x m j) (Model.div (Model.posOne fmt)
         (t.eval (fun a b => Model.add a b) (expTerm b x m)))).toReal
-      (TorchLean.TransformerBlock.softmax U (fun i => (x i).toReal) j)
+      (TorchLean.Roundoff.TransformerBlock.softmax U (fun i => (x i).toReal) j)
       ((1 + Model.unitRoundoffAt fmt) *
         (termErr (Model.unitRoundoffAt fmt) ((x j).toReal - m.toReal) +
           recipErr (Model.unitRoundoffAt fmt) (maskErr U (Model.unitRoundoffAt fmt)
@@ -400,7 +400,7 @@ theorem softmaxRecip_error (hfmt : fmt.isIEEE = true) {n : Nat} (t : ReductionTr
   have ei := Model.mixedError_toReal_div hfmt hs hq
     (MixedError.of_eq (Model.toReal_posOne fmt) : MixedError (Model.posOne fmt).toReal 1 0 0) er hA
   have eo := Model.mixedError_toReal_mul hfmt h ex ei
-  rw [TorchLean.TransformerBlock.softmax_eq_exp_sub_div _ _ m.toReal, div_eq_mul_one_div]
+  rw [TorchLean.Roundoff.TransformerBlock.softmax_eq_exp_sub_div _ _ m.toReal, div_eq_mul_one_div]
   simp only [zero_add, zero_div, mul_zero, Real.abs_exp] at ei eo
   unfold termErr recipErr
   refine eo.mono le_rfl ?_
@@ -507,7 +507,7 @@ theorem lse_error (hfmt : fmt.isIEEE = true) {n : Nat} (t : ReductionTree (Fin n
 `x j - log Σ_i exp (x i)` of the real values with FloatLib's mixed error
 `(u, (1 + u) · (u · |x j - m| + (u · log S + (1 + u) · -log (1 - A) + η)))`. The difference
 `x j - m` is rounded once (`Model.mixedError_toReal_sub`), the logarithm as in `lse_error`, then
-`Model.mixedError_toReal_sub`. TorchLean's `TorchLean.Roundoff.CrossEntropy.log_probs_reference`
+`Model.mixedError_toReal_sub`. TorchLean's `TorchLean.Roundoff.CrossEntropy.twoLevelVec_reference`
 (TorchLean/Verify/RuntimeApprox/Roundoff/CrossEntropy.lean, not built here) states its reference in
 the same real form. Nothing is claimed when the entry is infinite or a NaN. -/
 theorem logSoftmax_error (hfmt : fmt.isIEEE = true) {n : Nat} (t : ReductionTree (Fin n))

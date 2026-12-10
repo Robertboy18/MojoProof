@@ -1540,13 +1540,13 @@ def outputAt (b : Binding) (w : Expr) : Meta.MetaM Bool := do
   catch _ => return false
 
 /-- Whether `e`'s type is a TorchLean tensor's: its head constant, after instantiating, is
-`TorchLean.Tensor` or the structure it abbreviates, `TorchLean.Tensor.Rep`. -/
+`TorchLean.Tensor`. -/
 def isTensor (e : Expr) : Meta.MetaM Bool := do
   if e.hasLooseBVars then return false
   try
     let t ← instantiateMVars (← Meta.inferType e)
     let h := t.consumeMData.getAppFn
-    return h.isConstOf `TorchLean.Tensor || h.isConstOf `TorchLean.Tensor.Rep
+    return h.isConstOf `TorchLean.Tensor
   catch _ => return false
 
 /-- The arithmetic operators a tensor reference is built with (`+`, `-`, `*`, `/`, negation,
@@ -1566,12 +1566,12 @@ partial def tensorLeaves (t : Expr) : Meta.MetaM (Array Expr) := do
     if ← isTensor a then return acc ++ (← tensorLeaves a) else return acc
 
 /-- The leaf tensors of reference `r`, each with the index it is read at: for each read
-`TorchLean.Tensor.Rep.get t a` in `r` (a tensor applied to a coordinate, `t a`, elaborates to it),
+`TorchLean.Tensor.get t a` in `r` (a tensor applied to a coordinate, `t a`, elaborates to it),
 the leaves of `t` (`tensorLeaves`) at `a`; in order. So `(x + y) i` and
 `roundAt fmt ((x i).toReal + (y i).toReal)` both give `x` and `y` at `i`. -/
 partial def tensorReads (r : Expr) : Meta.MetaM (Array (Expr × Expr)) := do
   let r := r.consumeMData
-  if r.isAppOfArity `TorchLean.Tensor.Rep.get 5 then
+  if r.isAppOfArity `TorchLean.Tensor.get 5 then
     return (← tensorLeaves (r.getArg! 3)).map (·, r.getArg! 4)
   match r with
   | .app f a => return (← tensorReads f) ++ (← tensorReads a)
@@ -1593,7 +1593,7 @@ operator's name) of the leaf reads `reads` (`tensorReads`), two, `(x₀, a₀)` 
 operand order: `r` is `isDefEq`, at **instance transparency** (`.instances`, for every form:
 reducible definitions and instances unfold, so `x + y` meets `HAdd.hAdd x y` at the instance the
 elaborator synthesizes, and no operation's definition unfolds into another's), to one of
-* the tensor form `(op x₀ x₁) a₀` (`Tensor.Rep.get (op x₀ x₁) a₀`, the reference of `L3:eq`,
+* the tensor form `(op x₀ x₁) a₀` (`Tensor.get (op x₀ x₁) a₀`, the reference of `L3:eq`,
   `L3:naneq` and `L3:fineq`);
 * the real form `op (x₀ a₀).toReal (x₁ a₁).toReal` (`Model.toReal`, the reference of `L4:bound`);
 * the rounded form `Model.roundAt ft.fmt (op (x₀ a₀).toReal (x₁ a₁).toReal) .nearest` (FloatLib's
@@ -1603,7 +1603,7 @@ rounding mode, or of other than two reads, gets no credit. -/
 def opIs (op : Name) (ft : Expr) (reads : Array (Expr × Expr)) (r : Expr) : Meta.MetaM Bool := do
   let #[(x₀, a₀), (x₁, a₁)] := reads | return false
   try
-    let get (x a : Expr) := Meta.mkAppM `TorchLean.Tensor.Rep.get #[x, a]
+    let get (x a : Expr) := Meta.mkAppM `TorchLean.Tensor.get #[x, a]
     let real (x a : Expr) := do
       Meta.mkAppM `FloatLib.Floats.Formats.BinaryInterchange.Model.toReal #[← get x a]
     let tensor ← get (← Meta.mkAppM op #[x₀, x₁]) a₀
@@ -1623,7 +1623,7 @@ start, at the same element: the interface names an operation (`Binding.op`), the
 `r` (`tensorReads`) are as many as the inputs (`Binding.ins`), each read at index `k` (`indexIs`),
 the `j`-th, at that index, is the value the `j`-th input's block of the start memory `m` holds at
 element `k`: `Elem.word l ft in_j cell m.blocks k = some (x_j i)` (`x_j i` the read
-`Tensor.Rep.get x_j i`) decided true, and `r` is the operation of those reads in operand order
+`Tensor.get x_j i`) decided true, and `r` is the operation of those reads in operand order
 (`opIs`). A reference of no input (`y + y` where the inputs are `x` and `y`), of the inputs swapped
 (`y - x` for `x - y`), of another operation (`x - y` for `x + y`, even where its value is the
 sum's), at another element, or of a kernel whose interface names no operation gets no credit. -/
@@ -1638,7 +1638,7 @@ def refBound (b : Binding) (m w r : Expr) : Meta.MetaM Bool := do
       unless ← indexIs a k do return false
       let word := mkAppN (mkConst `MojoProof.Sym.Elem.word)
         #[w.getArg! 0, w.getArg! 1, mkNatLit blk, w.getArg! 3, blocks, k]
-      let v ← Meta.mkAppM `TorchLean.Tensor.Rep.get #[x, a]
+      let v ← Meta.mkAppM `TorchLean.Tensor.get #[x, a]
       unless ← decidesTrue (← Meta.mkEq word (← Meta.mkAppM ``Option.some #[v])) do
         return false
     opIs op b.ft reads r

@@ -76,10 +76,11 @@ bits), by the partner `i ^ s` under the guard `i < i ^ s`, by its base, or, in a
 index below a bound proved for every program (`Kernel.idxUb_holds_maps`). Only an access at the base of
 a written one-element buffer limits the launch to one thread (`Kernel.footOf_one_written`); other
 base accesses add no one-thread restriction to `Kernel.launchOf`'s. The rules are in
-[proofs/safe.md](proofs/safe.md). It accepts 16 of the 268 IR files of tests/corpus and
+[proofs/safe.md](proofs/safe.md). It accepts 17 of the 268 IR files of tests/corpus and
 tests/sweep: 11 elementwise at the global index, 4a6ca6ec (conv3d_transpose_qrscf_to_nk) and
-6e66d10b (fcrs_to_krsc), whose read indices are not the global index, the two bitonic steps and
-set_buf at one thread.
+6e66d10b (fcrs_to_krsc), whose read indices are not the global index, 038f86d8
+(repeat_interleave's emit kernel), whose read index adds an entry of its offset map, the two
+bitonic steps and set_buf at one thread.
 
 gpu-intro's vector_addition (max/examples/gpu-intro/vector_addition.mojo, IR 4343bce2) is
 `Kernel.Safe` at every launch of its footprint's launch test and arguments and memory of
@@ -102,17 +103,22 @@ zero masks) and 864 blocks of 256 (`qSafe`, zero-filled blocks, not the test's d
 set_buf's source launch, one thread (`safe1`; its test runs the other branch). One program each.
 So is fcrs's filter transpose (cudnn_filter.mojo:41, IR 6e66d10b at width 1,
 `Kernels.fcrs_safe`, MojoProof/Kernels/FcrsFoot.lean:46), which none of its five tests launches.
+So is repeat_interleave's emit kernel (repeat_interleave.mojo:231, IR 038f86d8,
+`Kernels.repeat_safe`, MojoProof/Kernels/RepeatFoot.lean:60), at its test's launch, one block of
+256 threads (MojoProofTest/RepeatFoot.lean's `rSafe`; with every block writable,
+MojoProofTest/RepeatRw.lean's `emit_safe_at`).
 
 argsort's `bitonic_global_step` (max/kernels/src/nn/argsort.mojo:341), both compare directions (IR
-a4065c82 and 06300ccc), is `Kernel.Safe` at every launch of its footprint's launch test (at most
-256 threads a block) and arguments and memory of its `Kernel.Foot.Pre` (`Kernels.bitonicF_safe`,
-`Kernels.bitonicT_safe`, MojoProof/Kernels/BitonicFoot.lean, by `mojo_foot`): both buffers read
-and written at the cell and at the partner `i ^ j`, the branch on the two loaded words, and the
-loads after the swap's stores read defined words (`Kernel.storesLoaded`; not necessarily the words
-stored). MojoProofTest/BitonicFoot.lean meets the premises at the test's launch of 512 cells, 2 blocks of
+a4065c82 and 06300ccc), is `Kernel.Safe` at every launch of its footprint's launch test (valid,
+one-dimensional, at most 256 threads a block, `Kernel.idxTest`) and arguments and memory of its
+`Kernel.Foot.Pre` (`Kernels.bitonicF_safe`, `Kernels.bitonicT_safe`,
+MojoProof/Kernels/BitonicFoot.lean, by `mojo_foot`): both buffers read and written at the cell and
+at the partner `i ^ j`, the branch on the two loaded words, and the loads after the swap's stores
+read defined words (`Kernel.storesLoaded`; not necessarily the words stored).
+MojoProofTest/BitonicFoot.lean meets the premises at the test's launch of 512 cells, 2 blocks of
 256, `j = 256`, `k = 512` (`safeT`, `safeF`), and at its three launches of 1024 cells
-(`safeT1024`, `safeF1024`; values 0 to 1023, not the test's data). Safety
-only, not a sort; one program each.
+(`safeT1024`, `safeF1024`; values 0 to 1023, not the test's data), not at its ten of 4,096 cells.
+Safety only, not a sort; one program each.
 
 ## The sweep of Modular's GPU tests
 
@@ -187,7 +193,7 @@ SpecCompGraded.lean).
 
 ## The TorchLean importer
 
-At every shape ([proofs/import.md](proofs/import.md)): TorchLean's `Tensor.contract … .matVec` and
+At every shape ([proofs/import.md](proofs/import.md)): TorchLean's `Tensor.contract … .matvec` and
 `.vecMat` over the reals are `Spec.matVec`'s and `Spec.vecMat`'s functions
 (`MojoProof.Import.matVec_eq`, `vecMat_eq`), through the importer `MojoProof.Import.torchLean` that
 the `import_spec` command declares; for every importer, words that meet a graded rule are within the

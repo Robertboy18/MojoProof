@@ -216,19 +216,20 @@ PTX ISA version bound `Module.ptxBound`, the intrinsic declarations and the call
 inline assembly are kept). -/
 theorem _root_.MojoProof.LLVM.Func.contractOff_targetBad (md : LLVM.Module) (fn : Func) :
     fn.contractOff.targetBad md.contractOff = fn.targetBad md := by
-  have hc : md.contractOff.cpu = md.cpu := by
-    unfold LLVM.Module.cpu
+  have hc (gm) : md.contractOff.cpuIn gm = md.cpuIn gm := by
+    unfold LLVM.Module.cpuIn
     simp only [LLVM.Module.contractOff, List.toList_toArray, List.filter_map, List.filterMap_map,
       Function.comp_def, Func.contractOff_isEmpty]
     rfl
-  have hb : md.contractOff.ptxBound = md.ptxBound := by
-    unfold LLVM.Module.ptxBound
+  have hb (gm) : md.contractOff.ptxBoundIn gm = md.ptxBoundIn gm := by
+    unfold LLVM.Module.ptxBoundIn
     rw [hc]
     simp only [LLVM.Module.contractOff, List.toList_toArray, List.filter_map, List.flatMap_map,
       Function.comp_def, Func.contractOff_isEmpty]
     rfl
+  have hg : md.contractOff.groupMap = md.groupMap := rfl
   unfold Func.targetBad
-  simp only [hc, hb]
+  simp only [hg, hc, hb]
   simp only [LLVM.Module.contractOff, List.toList_toArray, ← List.map_cons, List.filterMap_map,
     List.findSome?_map, List.flatMap_map, Function.comp_def, Func.contractOff_gatedCall,
     Func.contractOff_isEmpty]
@@ -347,6 +348,26 @@ theorem _root_.MojoProof.LLVM.Module.contractOff_spaces (md : LLVM.Module) :
   simp only [Function.comp_def, hn]
   rfl
 
+/-- The flags removed keep a module's map of the address spaces of names (`Module.spaceMap`: its
+globals and its functions' names are kept). -/
+theorem _root_.MojoProof.LLVM.Module.contractOff_spaceMap (md : LLVM.Module) :
+    md.contractOff.spaceMap = md.spaceMap := by
+  have hn : ∀ f : Func, f.contractOff.name = f.name := fun f => by cases f; rfl
+  unfold LLVM.Module.spaceMap
+  rw [LLVM.Module.contractOff_funcs, Array.foldl_map]
+  simp only [hn]
+  rfl
+
+/-- The flags removed keep a module's map of its kernels' names (`Module.kernelMap`: its
+functions' names, calling conventions and emptiness are kept). -/
+theorem _root_.MojoProof.LLVM.Module.contractOff_kernelMap (md : LLVM.Module) :
+    md.contractOff.kernelMap = md.kernelMap := by
+  have hn : ∀ f : Func, f.contractOff.name = f.name := fun f => by cases f; rfl
+  have hc : ∀ f : Func, f.contractOff.cconv = f.cconv := fun f => by cases f; rfl
+  unfold LLVM.Module.kernelMap
+  rw [LLVM.Module.contractOff_funcs, Array.foldl_map]
+  simp only [hn, hc, Func.contractOff_isEmpty]
+
 /-- The flags removed keep a module's declarations' linkage (`Module.declLinkBad`: its globals
 and each function's linkage, name and whether it has blocks are kept). -/
 theorem _root_.MojoProof.LLVM.Module.contractOff_declLinkBad (md : LLVM.Module) :
@@ -367,14 +388,19 @@ theorem _root_.MojoProof.LLVM.Module.contractOff_tyBad (md : LLVM.Module) :
 
 /-- The flags removed keep whether a module's metadata, or an attachment of a function of `fs`,
 is refused (`Module.mdBad`: its metadata nodes, its named metadata, the address spaces of its
-names, its functions' names, calling conventions and emptiness, and the functions' attachments
-are kept, `Func.contractOff_loadMdBad`), for every list of functions `fs`. -/
+names, `Module.contractOff_spaceMap`, its kernels' names, `Module.contractOff_kernelMap`, its
+attribute groups, `Module.groupsBad`, its functions' names, calling conventions, emptiness and
+attribute groups, so the group numbers `Module.idsBad`, the numbered names of globals and
+functions `Module.globNumsBad` and the launch limits `Module.limitsBad` read, and the functions'
+attachments are kept, `Func.contractOff_loadMdBad`), for every list of functions `fs`. -/
 theorem _root_.MojoProof.LLVM.Module.contractOff_mdBad (md : LLVM.Module) (fs : List Func) :
     md.contractOff.mdBad (fs.map Func.contractOff) = md.mdBad fs := by
-  unfold LLVM.Module.mdBad
-  rw [LLVM.Module.contractOff_spaces, LLVM.Module.contractOff_funcs, Array.toList_map]
-  simp only [List.findSome?_map, List.find?_map, Function.comp_def, Func.contractOff_loadMdBad,
-    Option.any_map, Func.contractOff_isEmpty]; rfl
+  unfold LLVM.Module.mdBad LLVM.Module.idsBad LLVM.Module.globNumsBad LLVM.Module.globNames
+    LLVM.Module.limitsBad
+  rw [LLVM.Module.contractOff_spaceMap, LLVM.Module.contractOff_kernelMap,
+    LLVM.Module.contractOff_funcs, Array.toList_map]
+  simp only [List.findSome?_map, List.map_map, Function.comp_def, Func.contractOff_loadMdBad,
+    Func.contractOff_isEmpty]; rfl
 
 /-- The earlier statement, at no function. -/
 example (md : LLVM.Module) : md.contractOff.mdBad [] = md.mdBad [] :=

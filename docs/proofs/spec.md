@@ -18,8 +18,8 @@ nothing fixes a machine, a format or a size. The instances are about one spec at
 `MojoProof.Core.Spec.sumInt`), at every size and grade, and one encoding family (FloatLib's binary
 interchange formats, entry by entry). The composition (step 13) is stated for every two specs,
 wiring, behaviors and encodings of its parts; its instances are test wirings of two specs each.
-The importer is about two TorchLean operations (`Tensor.contract … .matVec` and
-`Tensor.contract … .vecMat`), at every shape.
+The importer is about two TorchLean operations (`Tensor.contract … .matvec` and
+`Tensor.contract … .vecmat`), at every shape.
 
 **Where it lives.** The spec layer is core: modules `MojoProof.Core.Spec.*`, importing only `Mathlib.*`,
 `FloatLib.*` and `MojoProof.Core.*`, as `MojoProofTest/Core/Imports.lean` requires of every core
@@ -45,10 +45,10 @@ instance is in `lean_lib MojoProof` (`MojoProof.Import.TorchLean`, departure 9).
   MojoProof's `MojoProof.Sem.NaNEq` (MojoProof/Sem/FloatRel.lean), by definition.
 * `Spec.matVec` and `Spec.vecMat`: Mathlib's `Matrix.mulVec`, `Matrix.vecMul` and `Matrix.of`.
 * `Spec.sumReal` and `Spec.sumInt`: Mathlib's `Finset.sum` over `Finset.univ`.
-* The importer: TorchLean's `Tensor.contract … .matVec` and `Tensor.contract … .vecMat` at
+* The importer: TorchLean's `Tensor.contract … .matvec` and `Tensor.contract … .vecmat` at
   `α := ℝ` as `denote` (Tensor/Contract.lean); `Tensor.toVecₗᵢ` at `Shape.Coord.equivFin` for
-  `readIn` and `readOut`; `toVec_apply`, `Tensor.getScalar_contract_matVec_eq_mulVec`,
-  `Tensor.getScalar_contract_vecMat_eq_sum`, `Tensor.get2_eq_apply` and
+  `readIn` and `readOut`; `Tensor.toVec_apply`, `Tensor.getScalar_contract_matvec_eq_mulVec`,
+  `Tensor.getScalar_contract_vecmat_eq_sum`, `Tensor.get2_eq_apply` and
   `Tensor.getScalar_eq_apply` for `eq` and for the agreement with `Tensor.get2` and
   `Tensor.getScalar`.
 
@@ -57,8 +57,9 @@ FloatLib also has generic format classes (`EncodedFormat` with `Code` and `Scala
 `NumericalSystem`). `ScalarEnc` is the same shape (a word type and a meaning of every word). When
 FloatLib releases its format sum `NumFormat` through its intake, `ScalarEnc.ofSystem` reads any
 `NumericalSystem` whose scalars are reals, and the phase 0 `NumFormat` below is replaced by
-FloatLib's in one change. Nothing of FloatLib is copied: FloatLib v4.1.0 has no `safeMax`, no
-grade, no NaN equivalence on `Model` (`MojoProof.Core.UpToNaN` is new) and no format sum, so those are
+FloatLib's in one change. Nothing of FloatLib is copied: FloatLib v4.3.0 has no `safeMax`, no
+grade, no named NaN equivalence on `Model` (its `Model.number?` sends every NaN to `none`, so
+`number? x = number? y` is one; `MojoProof.Core.UpToNaN` is new) and no format sum, so those are
 new here.
 
 ## The definitions, in the order they enter Lean
@@ -426,9 +427,10 @@ step 12. All names below are in the namespace `MojoProof.Core`, apart from step 
     `MojoProof.Import.TorchLean`, in `import.md`): `MojoProof.Core.Importer` with the design's fields
     `Src`, `Sz`, `SIn`, `SOut`, `denote`, `translate`, `readIn`, `readOut` and `eq`, and its first
     instance `MojoProof.Import.torchLean g mono gv monov`:
-    * `Src` has TorchLean's contractions `.matVec` and `.vecMat`, `Sz` the sizes `(m, n)`;
-    * `denote (m, n) (A, x) := Tensor.contract A x _ _ [m] .matVec` and
-      `denote (m, n) (x, A) := Tensor.contract x A _ _ [n] .vecMat`, TorchLean's own operations
+    * `Src` is `TorchOp`, whose `.matVec` and `.vecMat` are TorchLean's contractions `.matvec`
+      and `.vecmat`, `Sz` the sizes `(m, n)`;
+    * `denote (m, n) (A, x) := Tensor.contract A x _ _ [m] .matvec` and
+      `denote (m, n) (x, A) := Tensor.contract x A _ _ [n] .vecmat`, TorchLean's own operations
       at `α := ℝ`, defined before and apart from the specs;
     * `readIn` and `readOut` read every tensor through `Tensor.toVecₗᵢ` at the row-major index
       `Shape.Coord.equivFin` of each coordinate (`MojoProof.Import.entry`);
@@ -438,15 +440,15 @@ step 12. All names below are in the namespace `MojoProof.Core`, apart from step 
 
       ```lean
       theorem MojoProof.Import.matVec_eq (A : Tensor ℝ [m, n]) (x : Tensor ℝ [n]) (i : Fin m) :
-          entry (Tensor.contract A x _ _ [m] .matVec) (i, ()) =
+          entry (Tensor.contract A x _ _ [m] .matvec) (i, ()) =
             Matrix.mulVec (Matrix.of fun i k => entry A (i, k, ())) (fun k => entry x (k, ())) i
       theorem MojoProof.Import.vecMat_eq (x : Tensor ℝ [m]) (A : Tensor ℝ [m, n]) (j : Fin n) :
-          entry (Tensor.contract x A _ _ [n] .vecMat) (j, ()) =
+          entry (Tensor.contract x A _ _ [n] .vecmat) (j, ()) =
             Matrix.vecMul (fun i => entry x (i, ())) (Matrix.of fun i j => entry A (i, j, ())) j
       ```
 
-      proved by TorchLean's `toVec_apply`, `Tensor.getScalar_contract_matVec_eq_mulVec` and
-      `Tensor.getScalar_contract_vecMat_eq_sum`;
+      proved by TorchLean's `Tensor.toVec_apply`, `Tensor.getScalar_contract_matvec_eq_mulVec` and
+      `Tensor.getScalar_contract_vecmat_eq_sum`;
     * the reading is `MojoProof.Sem.matVecPairs`' (`Tensor.get2` and `Tensor.getScalar`), in
       every format and at every size: `readIn_map` and `readOut_map` read the maps by
       `Model.toReal` of a matrix and a vector of words as the real values of `matVecPairs`' words
@@ -832,9 +834,10 @@ do (`sameK`).
    `MojoProof.Import.torchLean` is in `lean_lib MojoProof`, which already imports TorchLean, so
    the planned library `GPUProofImport` and its imports test are not needed (`import.md`,
    departure 1).
-10. **TorchLean has no `Tensor.toMatrix`, no `Tensor.toFun` and no `Matmul.idxMN`.** The design's
-    statement of `TorchLean.matVec_eq` uses the first two; `MojoProof.Import.matVec_eq` reads every
-    tensor through `Tensor.toVecₗᵢ` at `Shape.Coord.equivFin` (`MojoProof.Import.entry`), and
+10. **TorchLean has no `Tensor.toMatrix` and no `Tensor.toFun`, and its `Matmul.idxMN` indexes
+    matrices only.** The design's statement of `TorchLean.matVec_eq` uses the first two;
+    `MojoProof.Import.matVec_eq` reads every tensor through `Tensor.toVecₗᵢ` at
+    `Shape.Coord.equivFin` (`MojoProof.Import.entry`), and
     `MojoProof.Import.entry_eq` with TorchLean's `Tensor.get2_eq_apply` and
     `Tensor.getScalar_eq_apply` connects that reading to `Tensor.get2` and `Tensor.getScalar`
     (`entry_get2`, `entry_getScalar`, and at words `readIn_map`, `readOut_map`; `import.md`,

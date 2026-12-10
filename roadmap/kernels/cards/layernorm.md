@@ -4,7 +4,7 @@ title: layer_norm_gpu, the 34 row-wise layer norm specializations (TorchLean.Ten
 kind: kernel
 ref: modular/modular@bbc13a71:max/kernels/test/gpu/nn/test_layer_norm.mojo:27
 quote: "def run_layer_norm_gpu["
-lean: TorchLean.Tensor.layerNorm, TorchLean.TransformerBlock.layerNorm, MojoProof.Float.welford, MojoProof.Float.welford_error, MojoProof.Float.wvar_error, MojoProof.Float.lnorm, MojoProof.Float.lnorm_error
+lean: TorchLean.Tensor.layerNorm, TorchLean.Roundoff.TransformerBlock.layerNorm, MojoProof.Float.welford, MojoProof.Float.welford_error, MojoProof.Float.wvar_error, MojoProof.Float.lnorm, MojoProof.Float.lnorm_error
 corpus: tests/corpus/layernorm
 tests: MojoProofTest.Corpus, MojoProofTest.SymSeg, MojoProofTest.FloatWelford, MojoProofTest.FloatNorm
 upstream:
@@ -33,8 +33,8 @@ every IEEE format, `MojoProof.Float.welford_error`, `MojoProof.Float.wmean_error
 `MojoProof.Float.wvar_error` (docs/proofs/float-welford.md) bound the merged words against the
 inputs' mean and `TorchLean.var`. In binary32, with the `rsqrt.approx` contract,
 `MojoProof.Float.lnorm_error` (docs/proofs/float-norm.md) bounds each output
-`((x - mean) * r) * gamma + beta`, fused or not, against `TorchLean.TransformerBlock.layerNorm`,
-which `TorchLean.TransformerBlock.get2_layerNorm_forward` links to TorchLean's op table. The
+`((x - mean) * r) * gamma + beta`, fused or not, against `TorchLean.Roundoff.TransformerBlock.layerNorm`,
+which `TorchLean.Roundoff.TransformerBlock.get2_layerNorm_forward` links to TorchLean's op table. The
 two-pass `MojoProof.Float.mean_error` and `MojoProof.Float.var_error`
 (docs/proofs/float-reductions.md) bound another algorithm. That a grid run computes these words
 is not proved.

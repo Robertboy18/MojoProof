@@ -99,7 +99,7 @@ theorem obsTorch64 : (launch2 1 1 64 1).Valid ∧
 
 /-- The `32 × 32` matrix of binary32 twos, gevm_kernel's `B` in `obs1024`. A test definition. -/
 def b32 : TorchLean.Tensor (Model FloatTy.float.fmt) [32, 32] :=
-  TorchLean.Tensor.Rep.ofFn fun _ => Model.ofNatBits 0x40000000
+  TorchLean.Tensor.ofCoordFn fun _ => Model.ofNatBits 0x40000000
 
 /-- **`GevmSound.sound1024` has an observation**: gevm_kernel at one block of 1024 threads
 (`launch2 1 1 1024 1`, valid), `N = K = 32`, the memory `GemvThread.mem b32 GemvLoopBfly.v32` (the

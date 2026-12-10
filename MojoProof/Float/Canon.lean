@@ -8,8 +8,9 @@ import FloatLib.Numerics.Reduction.Tree
 FloatLib's `Model.add` is commutative except in the payload of a NaN result, and a reduction tree
 evaluated with an operation that is commutative up to an equivalence is determined, up to that
 equivalence, by its form up to swapping the two children of nodes. This module states both, the
-second through a canonical form `canon` of FloatLib's `ReductionTree`. FloatLib has neither; they
-are items for its intake, `add_comm_nanEq` in FloatLib's namespace of `Model` and `canon`,
+second through a canonical form `canon` of FloatLib's `ReductionTree`. FloatLib v4.3.0 has the first
+except at two NaN operands (`Model.add_comm_of_not_isNaN`, one word) and not the second; they are
+items for its intake, `add_comm_nanEq` in FloatLib's namespace of `Model` and `canon`,
 `canon_canon` and `eval_canon` in that of `ReductionTree`.
 
 Definitions:
@@ -42,39 +43,14 @@ open FloatLib.Numerics FloatLib.Floats.Formats FloatLib.Floats.Formats.BinaryInt
 
 /-- **IEEE addition commutes up to the NaN payload**, for every format and words `x`, `y`, with no
 premise: `Model.add x y` and `Model.add y x` are equal or both NaNs. With a NaN operand both are
-NaNs (`fbin_isNaN`). Otherwise both are FloatLib's specification `Model.Spec.add`: the rounded sum
-of the operands' dyadic values at two finite operands (`Model.addDyadic_comm`), the infinite
-operand at one infinite operand, and at two infinite operands the operand if their signs agree
-(they are then the same word, `Model.eq_nativeOverflow_of_isInfinite`) and FloatLib's invalid
-result if not. At two NaNs the sums need not be equal: `Model.chooseNaN2` returns the first of
-two quiet NaNs, payload included (MojoProofTest/FloatCanon.lean, `nan_add32`). -/
+NaNs (FloatLib's `Model.isNaN_add_of_isNaN`); otherwise they are one word (FloatLib's
+`Model.add_comm_of_not_isNaN`). At two NaNs the sums need not be equal: `Model.chooseNaN2` returns
+the first of two quiet NaNs, payload included (MojoProofTest/FloatCanon.lean, `nan_add32`). -/
 theorem add_comm_nanEq {fmt : FloatFormat} (x y : Model fmt) :
     NaNEq (Model.add x y) (Model.add y x) := by
   by_cases h : x.isNaN = true ∨ y.isNaN = true
-  · exact .inr ⟨fbin_isNaN (op := .fadd) rfl h, fbin_isNaN (op := .fadd) rfl h.symm⟩
-  refine .inl ?_
-  by_cases hxy : x = y
-  · rw [hxy]
-  simp only [not_or, Bool.not_eq_true] at h
-  rw [Model.Proof.add_eq_spec, Model.Proof.add_eq_spec]
-  unfold Model.Spec.add
-  rw [Model.chooseNaN2_none_of_not_isNaN x y h.1 h.2,
-    Model.chooseNaN2_none_of_not_isNaN y x h.2 h.1]
-  cases hx : Model.toDyadic? x <;> cases hy : Model.toDyadic? y
-  · simp only
-    cases ix : x.isInfinite <;> cases iy : y.isInfinite <;>
-      simp only [Bool.false_eq_true, ↓reduceIte]
-    obtain ⟨-, ex⟩ := Model.eq_nativeOverflow_of_isInfinite ix
-    obtain ⟨-, ey⟩ := Model.eq_nativeOverflow_of_isInfinite iy
-    have hs : (x.signBit == y.signBit) = false := by
-      rw [beq_eq_false_iff_ne]
-      intro e
-      exact hxy (ex.trans (by rw [e]; exact ey.symm))
-    have hs' : (y.signBit == x.signBit) = false := by rw [Bool.beq_comm]; exact hs
-    simp only [hs, hs', Bool.false_eq_true, ↓reduceIte]
-  · simp [Model.isInfinite_eq_false_of_toDyadic?_some hy]
-  · simp [Model.isInfinite_eq_false_of_toDyadic?_some hx]
-  · simp only [Model.addDyadic_comm]
+  · exact .inr ⟨Model.isNaN_add_of_isNaN h, Model.isNaN_add_of_isNaN h.symm⟩
+  · exact .inl (Model.add_comm_of_not_isNaN x y fun ⟨hx, _⟩ => h (.inl hx))
 
 variable {ι : Type*}
 

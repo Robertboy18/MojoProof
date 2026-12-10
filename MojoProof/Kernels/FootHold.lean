@@ -3,7 +3,7 @@ import MojoProof.Kernels.FootAt
 /-!
 # The operands a footprint reads have values, along every path
 
-MojoProof/Kernels/FootEval.lean reads an operand's value when it has one (`Kernel.wordW_eval`,
+MojoProof/Kernels/FootEval.lean reads an operand's value when it has one (`Kernel.wordW_evalBelow`,
 `Kernel.isGidx_eval`); here each one has a value, along every path whose blocks exit without
 `phi`s and read only nodes before them (`Kernel.ordered`, which `Kernel.pathObls` checks of each
 block of each path), so the `.ok` obligations of `Kernel.oblOk` at the nodes `Kernel.total`
@@ -84,8 +84,9 @@ reads as node `nd` of the block heading `ctx`: `ctx` is the context of the last 
 `qs` of `ps`, `nd` is node `j` of that block's table for some `j`, and each value `nd` has on that
 block's node values at its entry valuation (`Valuation.lastWith false`, `vals`) is `v`'s at the
 path's last block (`Kernel.resolve_lastWith`, and `Kernel.vals_ordered`: the node's entry is its
-value on the whole table). The converse of `Kernel.nodeOf_lastWith`. -/
-theorem Kernel.nodeOf_val {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
+value on the whole table), and `v` is `.node j` itself when `qs` is `ps` (a register is followed
+back to a block before, `Kernel.resolve_short`). The converse of `Kernel.nodeOf_lastWith`. -/
+theorem Kernel.nodeOf_valSelf {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
     {fuel : Nat} {ps : List (Nat × List Cond × Summary)}
     (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
     (ho : ∀ b ∈ (l, ds, S) :: ps, Kernel.ordered b.2.2 = true) {v : SVal}
@@ -93,7 +94,7 @@ theorem Kernel.nodeOf_val {V : Valuation} {l : Nat} {ds : List Cond} {S : Summar
     (h : Kernel.nodeOf fuel (((l, ds, S) :: ps).map (·.2.2)).reverse v = some (ctx, nd)) :
     ∃ (qs : List (Nat × List Cond × Summary)) (j : Nat), qs <+: ps ∧
       (((l, ds, S) :: qs).map (·.2.2)).reverse = ctx ∧
-      (V.lastWith false l S qs).2.2.nodes[j]? = some nd ∧
+      (V.lastWith false l S qs).2.2.nodes[j]? = some nd ∧ (qs = ps → v = .node j) ∧
       ∀ w, nd.eval (V.lastWith false l S qs).1 (vals (V.lastWith false l S qs).1
           (V.lastWith false l S qs).2.2.nodes) = .ok w →
         v.eval (V.lastWith false l S ps).1
@@ -111,12 +112,37 @@ theorem Kernel.nodeOf_val {V : Valuation} {l : Nat} {ds : List Cond} {S : Summar
     obtain ⟨rfl, rfl⟩ := he2
     rw [hpre] at hc
     obtain ⟨rfl, rfl⟩ := List.cons.inj hc
-    refine ⟨qs, j, hq, hpre, ha, fun w hw => Except.eq_ok_of_toOption ?_⟩
+    refine ⟨qs, j, hq, hpre, ha, fun e => ?_, fun w hw => Except.eq_ok_of_toOption ?_⟩
+    · subst e
+      rcases Kernel.resolve_short fuel hres with ⟨-, h1⟩ | hl
+      · exact h1.symm
+      · rw [hpre] at hl
+        exact absurd hl (Nat.lt_irrefl _)
     have hS := Kernel.ordered_last false V (ds := ds) fun b hb =>
       ho b (((List.prefix_cons_inj _).2 hq).subset hb)
     rw [he, SVal.eval_node ((Kernel.vals_ordered hS ha).trans (congrArg some hw))]
     rfl
   next => cases h
+
+/-- **An operand has the value of the node it is along a path**, `Kernel.nodeOf_valSelf` without
+what `v` is: under its premises, `ctx` is the context of the last block of a prefix `qs` of `ps`,
+`nd` is node `j` of that block's table for some `j`, and each value `nd` has on that block's node
+values at its entry valuation is `v`'s at the path's last block. -/
+theorem Kernel.nodeOf_val {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
+    {fuel : Nat} {ps : List (Nat × List Cond × Summary)}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (ho : ∀ b ∈ (l, ds, S) :: ps, Kernel.ordered b.2.2 = true) {v : SVal}
+    {ctx : List Summary} {nd : SNode}
+    (h : Kernel.nodeOf fuel (((l, ds, S) :: ps).map (·.2.2)).reverse v = some (ctx, nd)) :
+    ∃ (qs : List (Nat × List Cond × Summary)) (j : Nat), qs <+: ps ∧
+      (((l, ds, S) :: qs).map (·.2.2)).reverse = ctx ∧
+      (V.lastWith false l S qs).2.2.nodes[j]? = some nd ∧
+      ∀ w, nd.eval (V.lastWith false l S qs).1 (vals (V.lastWith false l S qs).1
+          (V.lastWith false l S qs).2.2.nodes) = .ok w →
+        v.eval (V.lastWith false l S ps).1
+          (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes) = .ok w  := by
+  obtain ⟨qs, j, hq, hc, hj, -, e⟩ := Kernel.nodeOf_valSelf (V := V) hx ho h
+  exact ⟨qs, j, hq, hc, hj, e⟩
 
 /-- **A cast of an operand with a value**, for every valuation, node values, cast, width and
 operand `a` with value `x`: the node `SNode.cast op w a` has the value of the cast on `x`, lane
@@ -462,18 +488,21 @@ example {P : Program} {fn : Func}
   rw [hc] at hb'
   rw [hv, hb' hb]
 
-/-- **A held integer load has a value, a word of its width**, for every kernel `fn`, fuel,
-valuation `V`, path `(l, ds, S) :: ps` whose blocks exit without `phi`s, are ordered
-(`Kernel.ordered`) and whose held integer loads are words (`Kernel.IntLoads`), and operand `v` of
-its last block that `Kernel.loadW` reads at width `w`: `v` has a word of width `w` as its value at
-the path's last block, the load's node being one of a prefix's last block (`Kernel.nodeOf_val`,
-`Kernel.vals_ordered`), its load held by that block's effects (`Valuation.lastWith_ctx`). With a
-value, unlike `Kernel.loadW_eval`. -/
-theorem Kernel.loadW_val {fn : Func} {fuel : Nat} {V : Valuation} {l : Nat} {ds : List Cond}
-    {S : Summary} {ps : List (Nat × List Cond × Summary)}
+/-- **A held integer load below a node has a value, a word of its width**, for every kernel `fn`,
+fuel, valuation `V`, path `(l, ds, S) :: ps` whose blocks exit without `phi`s and are ordered
+(`Kernel.ordered`), node position `J` below which the path's held integer loads are words
+(`Kernel.IntLoadsBelow`), and operand `v` of its last block that `Kernel.loadW` reads at width
+`w` and that is, when a node of the last block's table, below `J`: `v` has a word of width `w` as
+its value at the path's last block, the load's node being one of a prefix's last block
+(`Kernel.nodeOf_valSelf`, `Kernel.vals_ordered`; `v` itself when that block is the last), its
+load held by that block's effects (`Valuation.lastWith_ctx`). With a value, unlike
+`Kernel.loadW_below`. -/
+theorem Kernel.loadW_valBelow {fn : Func} {fuel : Nat} {V : Valuation} {l : Nat} {ds : List Cond}
+    {S : Summary} {ps : List (Nat × List Cond × Summary)} {J : Nat}
     (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
     (ho : ∀ b ∈ (l, ds, S) :: ps, Kernel.ordered b.2.2 = true)
-    (hld : Kernel.IntLoads fn V l S ps) {v : SVal} {w : Nat}
+    (hld : Kernel.IntLoadsBelow fn V l S ps J) {v : SVal} {w : Nat}
+    (hJ : ∀ k, v = .node k → k < (V.lastWith false l S ps).2.2.nodes.length → k < J)
     (h : Kernel.loadW fn fuel (((l, ds, S) :: ps).map (·.2.2)).reverse v = some w) :
     ∃ b : BitVec w, v.eval (V.lastWith false l S ps).1
       (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes) =
@@ -486,14 +515,16 @@ theorem Kernel.loadW_val {fn : Func} {fuel : Nat} {V : Valuation} {l : Nat} {ds 
       split at h
       · rename_i hst
         cases h
-        obtain ⟨qs, j, hq, rfl, hj, e⟩ := Kernel.nodeOf_val (V := V) hx ho hnd
+        obtain ⟨qs, j, hq, rfl, hj, hs, e⟩ := Kernel.nodeOf_valSelf (V := V) hx ho hnd
+        have hjJ : qs = ps → j < J := fun e' => by
+          subst e'; exact hJ j (hs rfl) (List.getElem?_eq_some_iff.1 hj).1
         obtain ⟨-, ho'⟩ := Kernel.prefix_blocks hx ho hq
         have hS := Kernel.ordered_last false V ho'
         obtain ⟨pre, hpre⟩ := Valuation.lastWith_ctx false V l ds S qs
         rw [hpre] at hh
         simp only [List.head?_cons, Option.any_some] at hh
         have he : SEff.load lbl pc p ∈ (V.lastWith false l S qs).2.2.effs := by simpa using hh
-        obtain ⟨b, hb⟩ := (hld qs hq).1 j lbl pc p hj he _ _ _ _ _ _ hst
+        obtain ⟨b, hb⟩ := (hld qs hq).1 j lbl pc p hjJ hj he _ _ _ _ _ _ hst
         exact ⟨b, e _ (Option.some.inj ((Kernel.vals_ordered hS hj).symm.trans hb))⟩
       · cases h
     · cases h
@@ -503,7 +534,9 @@ theorem Kernel.loadW_val {fn : Func} {fuel : Nat} {V : Valuation} {l : Nat} {ds 
       split at h
       · rename_i hst
         cases h
-        obtain ⟨qs, j, hq, rfl, hj, e⟩ := Kernel.nodeOf_val (V := V) hx ho hnd
+        obtain ⟨qs, j, hq, rfl, hj, hs, e⟩ := Kernel.nodeOf_valSelf (V := V) hx ho hnd
+        have hjJ : qs = ps → j < J := fun e' => by
+          subst e'; exact hJ j (hs rfl) (List.getElem?_eq_some_iff.1 hj).1
         obtain ⟨-, ho'⟩ := Kernel.prefix_blocks hx ho hq
         have hS := Kernel.ordered_last false V ho'
         obtain ⟨pre, hpre⟩ := Valuation.lastWith_ctx false V l ds S qs
@@ -512,39 +545,79 @@ theorem Kernel.loadW_val {fn : Func} {fuel : Nat} {V : Valuation} {l : Nat} {ds 
         obtain ⟨⟨he, hes⟩, hsl⟩ := hh
         have he' : SEff.load lbl pc p ∈ (V.lastWith false l S qs).2.2.effs := by simpa using he
         have hes' : es <+: (V.lastWith false l S qs).2.2.effs := List.isPrefixOf_iff_prefix.1 hes
-        obtain ⟨b, hb⟩ := (hld qs hq).2 j lbl pc p es hj he' hes' hsl _ _ _ _ _ _ hst
+        obtain ⟨b, hb⟩ := (hld qs hq).2 j lbl pc p es hjJ hj he' hes' hsl _ _ _ _ _ _ hst
         exact ⟨b, e _ (Option.some.inj ((Kernel.vals_ordered hS hj).symm.trans hb))⟩
       · cases h
     · cases h
   · cases h
 
-/-- **A defined word of width `w` has a value, a word of width `w`**, under the premises of
-`Kernel.wordW_eval` (a footprint `F` of the paths, a launch `L` of its launch test, a thread
-number `n` below the thread count, a valuation `V` of the program, the kernel and thread `n`'s
-environment whose register of each integer parameter of width `w` in `sc` holds a word of width
-`w`), for every depth `d`, path `(l, ds, S) :: ps` whose blocks exit without `phi`s and are
-ordered (`Kernel.ordered`), whether loads are read (`ld`; when it holds, the path's held integer
-loads are words, `Kernel.IntLoads`) and operand `v` of its last block that `Kernel.wordWith`
-reads at width `w`: `v` has a word of width `w` as its value at the path's last block. A
-constant's, the global index's (`Kernel.isGidx_val`; in 32 bits, `Kernel.isGidx32_val`), a
-special register's (`Kernel.sreg_val`), a parameter's register's
+/-- **A held integer load has a value, a word of its width**, for every kernel `fn`, fuel,
+valuation `V`, path `(l, ds, S) :: ps` whose blocks exit without `phi`s, are ordered
+(`Kernel.ordered`) and whose held integer loads are words (`Kernel.IntLoads`), and operand `v` of
+its last block that `Kernel.loadW` reads at width `w`: `v` has a word of width `w` as its value at
+the path's last block, the load's node being one of a prefix's last block (`Kernel.nodeOf_val`,
+`Kernel.vals_ordered`), its load held by that block's effects (`Valuation.lastWith_ctx`):
+`Kernel.loadW_valBelow` at the last block's node count. With a value, unlike
+`Kernel.loadW_eval`. -/
+theorem Kernel.loadW_val {fn : Func} {fuel : Nat} {V : Valuation} {l : Nat} {ds : List Cond}
+    {S : Summary} {ps : List (Nat × List Cond × Summary)}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (ho : ∀ b ∈ (l, ds, S) :: ps, Kernel.ordered b.2.2 = true)
+    (hld : Kernel.IntLoads fn V l S ps) {v : SVal} {w : Nat}
+    (h : Kernel.loadW fn fuel (((l, ds, S) :: ps).map (·.2.2)).reverse v = some w) :
+    ∃ b : BitVec w, v.eval (V.lastWith false l S ps).1
+      (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes) =
+        .ok (.bits w b)  :=
+  Kernel.loadW_valBelow hx ho hld (fun _ _ h => h) h
+
+/-- **An operand with a value on a table keeps it on the nodes before a position past its node**,
+for every valuation `V`, table `ns`, number `j` and operand `a` with value `w` on the values of
+`ns`, which is, when a node of `ns`, before `j`: `a` has `w` on the values of the first `j` nodes
+of `ns` too. The converse of `SVal.eval_take_ok`. -/
+theorem SVal.eval_ok_take {V : Valuation} {ns : List SNode} {j : Nat} {a : SVal} {w : Val}
+    (h : a.eval V (vals V ns) = .ok w) (hj : ∀ i, a = .node i → i < ns.length → i < j) :
+    a.eval V (vals V (ns.take j)) = .ok w := by
+  cases a with
+  | node i =>
+    simp only [SVal.eval] at h ⊢
+    rw [vals_getElem?] at h ⊢
+    have hi : i < ns.length := Nat.lt_of_not_le fun hi => by
+      rw [List.getElem?_eq_none hi] at h; cases h
+    have hij := hj i rfl hi
+    rw [List.getElem?_take_of_lt hij, List.take_take, Nat.min_eq_left (Nat.le_of_lt hij)]
+    exact h
+  | _ => exact h
+
+/-- **A defined word of width `w` below a node has a value, a word of width `w`**, under the
+premises of `Kernel.wordW_evalBelow` (a footprint `F` of the paths, a launch `L` of its launch
+test, a thread number `n` below the thread count, a valuation `V` of the program, the kernel and
+thread `n`'s environment whose register of each integer parameter of width `w` in `sc` holds a
+word of width `w`), for every depth `d`, path `(l, ds, S) :: ps` whose blocks exit without
+`phi`s and are ordered (`Kernel.ordered`), node position `J`, whether loads are read (`ld`; when
+it holds, the path's held integer loads below `J` are words, `Kernel.IntLoadsBelow`) and operand
+`v` of its last block that `Kernel.wordWith` reads at width `w` and that is, when a node of the
+last block's table, below `J`: `v` has a word of width `w` as its value at the path's last
+block. A constant's, the global index's (`Kernel.isGidx_val`; in 32 bits,
+`Kernel.isGidx32_val`), a special register's (`Kernel.sreg_val`), a parameter's register's
 (`Kernel.resolve_lastWith`), and an integer cast's, an operation's that `Kernel.binOkAt` accepts
-or an `icmp`'s on such words at the depth below (`Kernel.nodeOf_val`, `Kernel.binOkAt_intBin`,
-`Kernel.total_eval`), or a
-`select`'s on an `i1` word and two such words at the depth below (the arm bit 0 picks), or a held
-integer load's (`Kernel.loadW_val`); the width by `Kernel.wordW_eval`. With a value, unlike
-`Kernel.wordW_eval`. -/
-theorem Kernel.wordW_val {P : Program} {fn : Func}
+or an `icmp`'s on such words at the depth below (`Kernel.nodeOf_valSelf`, each node's operands
+below its position, `Kernel.ordered_lt`; `Kernel.binOkAt_intBin`, `Kernel.total_eval`), or a
+`select`'s on an `i1` word and two such words at the depth below (the arm bit 0 picks), or a
+held integer load's (`Kernel.loadW_valBelow`); the width by `Kernel.wordW_evalBelow`. With a
+value, unlike `Kernel.wordW_evalBelow`. -/
+theorem Kernel.wordW_valBelow {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
     (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
     (hn : n < volume L.grid * volume L.block) {fuel : Nat} {V : Valuation} {sc : List Nat}
     (hsc : ∀ r q w, Kernel.paramOf fn r = some q → sc.contains q = true →
       fn.params[q]?.map (·.ty) = some (.int w) → ∃ b : BitVec w, V.regs r = some (.bits w b))
     (hP : V.ctx.prog = P) (hfn : V.fn = fn) (hE : V.ctx.env = L.env n) {ld : Bool} :
-    ∀ (d : Nat) {l : Nat} {ds : List Cond} {S : Summary} {ps : List (Nat × List Cond × Summary)},
+    ∀ (d : Nat) {l : Nat} {ds : List Cond} {S : Summary} {ps : List (Nat × List Cond × Summary)}
+      {J : Nat},
       (∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e) →
       (∀ b ∈ (l, ds, S) :: ps, Kernel.ordered b.2.2 = true) →
-      (ld = true → Kernel.IntLoads fn V l S ps) → ∀ {v : SVal} {w : Nat},
+      (ld = true → Kernel.IntLoadsBelow fn V l S ps J) → ∀ {v : SVal} {w : Nat},
+      (∀ k, v = .node k → k < (V.lastWith false l S ps).2.2.nodes.length → k < J) →
       Kernel.wordWith P fn fuel sc ld d (((l, ds, S) :: ps).map (·.2.2)).reverse v = some w →
       ∃ b : BitVec w, v.eval (V.lastWith false l S ps).1
         (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes) =
@@ -553,7 +626,7 @@ theorem Kernel.wordW_val {P : Program} {fn : Func}
   intro d
   induction d with
   | zero =>
-    intro l ds S ps hx ho hld v w h
+    intro l ds S ps J hx ho hld v w hJ h
     cases v with
     | int k i =>
       simp only [Kernel.wordWith, Option.some.injEq] at h
@@ -561,12 +634,23 @@ theorem Kernel.wordW_val {P : Program} {fn : Func}
       exact ⟨_, rfl⟩
     | _ => simp [Kernel.wordWith] at h
   | succ d ih =>
-    intro l ds S ps hx ho hld v w h
+    intro l ds S ps J hx ho hld v w hJ h
     suffices hv' : ∃ x, v.eval (V.lastWith false l S ps).1
         (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes) = .ok x by
       obtain ⟨x, hx'⟩ := hv'
-      obtain ⟨b, rfl⟩ := Kernel.wordW_eval hF hL hn hsc hP hfn hE (d + 1) hx hld h hx'
+      obtain ⟨b, rfl⟩ := Kernel.wordW_evalBelow hF hL hn hsc hP hfn hE (d + 1) hx hld h
+        (SVal.eval_ok_take hx' hJ)
       exact ⟨b, hx'⟩
+    have hldq : ∀ {qs : List (Nat × List Cond × Summary)} {j : Nat} {nd : SNode}, qs <+: ps →
+        (V.lastWith false l S qs).2.2.nodes[j]? = some nd → (qs = ps → v = .node j) →
+        ld = true → Kernel.IntLoadsBelow fn V l S qs j :=
+      fun hq hj hs hl => (hld hl).prefix hq fun e => by
+        subst e; exact Nat.le_of_lt (hJ _ (hs rfl) (List.getElem?_eq_some_iff.1 hj).1)
+    have hlt : ∀ {qs : List (Nat × List Cond × Summary)} {j : Nat} {nd : SNode}, qs <+: ps →
+        (V.lastWith false l S qs).2.2.nodes[j]? = some nd → ∀ a : SVal, a ∈ nd.opnds →
+        ∀ k, a = .node k → k < (V.lastWith false l S qs).2.2.nodes.length → k < j :=
+      fun hq hj _ ha k hk _ => Kernel.ordered_lt
+        (Kernel.ordered_last false V (Kernel.prefix_blocks hx ho hq).2) hj (hk ▸ ha)
     unfold Kernel.wordWith at h
     split at h
     · exact ⟨_, rfl⟩
@@ -599,11 +683,11 @@ theorem Kernel.wordW_val {P : Program} {fn : Func}
     · rename_i ctx₁ op w' a hnd
       split at h
       · rename_i hop
-        obtain ⟨qs, -, hqs, rfl, -, e⟩ := Kernel.nodeOf_val hx ho hnd
+        obtain ⟨qs, j, hqs, rfl, hj, hs, e⟩ := Kernel.nodeOf_valSelf hx ho hnd
         obtain ⟨wa, ha, -⟩ := Option.map_eq_some_iff.1 h
         obtain ⟨b, hb⟩ :=
           ih (Kernel.prefix_blocks hx ho hqs).1 (Kernel.prefix_blocks hx ho hqs).2
-            (fun hl qs' h' => hld hl qs' (h'.trans hqs)) ha
+            (hldq hqs hj hs) (hlt hqs hj a (by simp [SNode.opnds])) ha
         obtain ⟨c, hc⟩ := (Kernel.total_eval hb hb).2.2 op w' hop
         exact ⟨_, e _ hc⟩
       · cases h
@@ -611,13 +695,13 @@ theorem Kernel.wordW_val {P : Program} {fn : Func}
       split at h
       · rename_i hc
         obtain ⟨-, -, -, -, ha, hb, hok⟩ := hc
-        obtain ⟨qs, -, hqs, rfl, -, e⟩ := Kernel.nodeOf_val hx ho hnd
+        obtain ⟨qs, j, hqs, rfl, hj, hs, e⟩ := Kernel.nodeOf_valSelf hx ho hnd
         obtain ⟨ba, hba⟩ :=
           ih (Kernel.prefix_blocks hx ho hqs).1 (Kernel.prefix_blocks hx ho hqs).2
-            (fun hl qs' h' => hld hl qs' (h'.trans hqs)) ha
+            (hldq hqs hj hs) (hlt hqs hj a (by simp [SNode.opnds])) ha
         obtain ⟨bb, hbb⟩ :=
           ih (Kernel.prefix_blocks hx ho hqs).1 (Kernel.prefix_blocks hx ho hqs).2
-            (fun hl qs' h' => hld hl qs' (h'.trans hqs)) hb
+            (hldq hqs hj hs) (hlt hqs hj b (by simp [SNode.opnds])) hb
         obtain ⟨u, hu, -⟩ := Kernel.binOkAt_intBin (fl := fl) hF hL hn hP hfn hE
           (Kernel.prefix_blocks hx ho hqs).1 hok hba hbb
         exact ⟨_, e _ (by simp only [SNode.eval, hba, hbb, lanes2]; exact hu)⟩
@@ -626,10 +710,12 @@ theorem Kernel.wordW_val {P : Program} {fn : Func}
       split at h
       · rename_i hc
         obtain ⟨ha, hb⟩ := hc
-        obtain ⟨qs, -, hqs, rfl, -, e⟩ := Kernel.nodeOf_val hx ho hnd
+        obtain ⟨qs, j, hqs, rfl, hj, hs, e⟩ := Kernel.nodeOf_valSelf hx ho hnd
         obtain ⟨hxq, hoq⟩ := Kernel.prefix_blocks hx ho hqs
-        obtain ⟨ba, hba⟩ := ih hxq hoq (fun hl qs' h' => hld hl qs' (h'.trans hqs)) ha
-        obtain ⟨bb, hbb⟩ := ih hxq hoq (fun hl qs' h' => hld hl qs' (h'.trans hqs)) hb
+        obtain ⟨ba, hba⟩ :=
+          ih hxq hoq (hldq hqs hj hs) (hlt hqs hj a (by simp [SNode.opnds])) ha
+        obtain ⟨bb, hbb⟩ :=
+          ih hxq hoq (hldq hqs hj hs) (hlt hqs hj b (by simp [SNode.opnds])) hb
         obtain ⟨u, hu⟩ := (Kernel.total_eval hba hbb).2.1 p
         exact ⟨_, e _ hu⟩
       · cases h
@@ -639,20 +725,57 @@ theorem Kernel.wordW_val {P : Program} {fn : Func}
         split at h
         · rename_i hcb
           obtain ⟨hc, hb⟩ := hcb
-          obtain ⟨qs, -, hqs, rfl, -, e⟩ := Kernel.nodeOf_val (V := V) hx ho hnd
+          obtain ⟨qs, j, hqs, rfl, hj, hs, e⟩ := Kernel.nodeOf_valSelf (V := V) hx ho hnd
           obtain ⟨hxq, hoq⟩ := Kernel.prefix_blocks hx ho hqs
-          obtain ⟨bc, hbc⟩ := ih hxq hoq (fun hl qs' h' => hld hl qs' (h'.trans hqs)) hc
-          obtain ⟨ba, hba⟩ := ih hxq hoq (fun hl qs' h' => hld hl qs' (h'.trans hqs)) ha
-          obtain ⟨bb, hbb⟩ := ih hxq hoq (fun hl qs' h' => hld hl qs' (h'.trans hqs)) hb
+          obtain ⟨bc, hbc⟩ :=
+            ih hxq hoq (hldq hqs hj hs) (hlt hqs hj c (by simp [SNode.opnds])) hc
+          obtain ⟨ba, hba⟩ :=
+            ih hxq hoq (hldq hqs hj hs) (hlt hqs hj a (by simp [SNode.opnds])) ha
+          obtain ⟨bb, hbb⟩ :=
+            ih hxq hoq (hldq hqs hj hs) (hlt hqs hj b (by simp [SNode.opnds])) hb
           exact ⟨_, e (if bc.getLsbD 0 then .bits wa ba else .bits wa bb) (by
             simp only [SNode.eval, hbc, hba, hbb, bind, Except.bind]; rfl)⟩
         · cases h
       · cases h
     · split at h
       · rename_i hl
-        obtain ⟨b, hb⟩ := Kernel.loadW_val hx ho (hld hl) h
+        obtain ⟨b, hb⟩ := Kernel.loadW_valBelow hx ho (hld hl) hJ h
         exact ⟨_, hb⟩
       · cases h
+
+/-- **A defined word of width `w` has a value, a word of width `w`**, under the premises of
+`Kernel.wordW_evalBelow` (a footprint `F` of the paths, a launch `L` of its launch test, a thread
+number `n` below the thread count, a valuation `V` of the program, the kernel and thread `n`'s
+environment whose register of each integer parameter of width `w` in `sc` holds a word of width
+`w`), for every depth `d`, path `(l, ds, S) :: ps` whose blocks exit without `phi`s and are
+ordered (`Kernel.ordered`), whether loads are read (`ld`; when it holds, the path's held integer
+loads are words, `Kernel.IntLoads`) and operand `v` of its last block that `Kernel.wordWith`
+reads at width `w`: `v` has a word of width `w` as its value at the path's last block. A
+constant's, the global index's (`Kernel.isGidx_val`; in 32 bits, `Kernel.isGidx32_val`), a
+special register's (`Kernel.sreg_val`), a parameter's register's
+(`Kernel.resolve_lastWith`), and an integer cast's, an operation's that `Kernel.binOkAt` accepts
+or an `icmp`'s on such words at the depth below (`Kernel.nodeOf_val`, `Kernel.binOkAt_intBin`,
+`Kernel.total_eval`), or a
+`select`'s on an `i1` word and two such words at the depth below (the arm bit 0 picks), or a held
+integer load's (`Kernel.loadW_val`): `Kernel.wordW_valBelow` at the last block's node count.
+With a value, unlike `Kernel.wordW_evalBelow`. -/
+theorem Kernel.wordW_val {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
+    (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : n < volume L.grid * volume L.block) {fuel : Nat} {V : Valuation} {sc : List Nat}
+    (hsc : ∀ r q w, Kernel.paramOf fn r = some q → sc.contains q = true →
+      fn.params[q]?.map (·.ty) = some (.int w) → ∃ b : BitVec w, V.regs r = some (.bits w b))
+    (hP : V.ctx.prog = P) (hfn : V.fn = fn) (hE : V.ctx.env = L.env n) {ld : Bool} :
+    ∀ (d : Nat) {l : Nat} {ds : List Cond} {S : Summary} {ps : List (Nat × List Cond × Summary)},
+      (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e) →
+      (ho : ∀ b ∈ (l, ds, S) :: ps, Kernel.ordered b.2.2 = true) →
+      (hld : ld = true → Kernel.IntLoads fn V l S ps) → ∀ {v : SVal} {w : Nat},
+      (h : Kernel.wordWith P fn fuel sc ld d (((l, ds, S) :: ps).map (·.2.2)).reverse v = some w) →
+      ∃ b : BitVec w, v.eval (V.lastWith false l S ps).1
+        (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes) =
+          .ok (.bits w b) :=
+  fun d {_ _ _ _} hx ho hld {_ _} h =>
+    Kernel.wordW_valBelow hF hL hn hsc hP hfn hE d hx ho hld (fun _ _ h => h) h
 
 /-- **A defined comparison has an `i1` word**, under the premises of `Kernel.wordW_val`, for
 every path `(l, ds, S) :: ps` whose blocks exit without `phi`s, are ordered (`Kernel.ordered`)
@@ -682,7 +805,7 @@ theorem Kernel.condAtom_val {P : Program} {fn : Func}
       simp only [Bool.and_eq_true, beq_iff_eq] at h
       obtain ⟨qs, j, hq, rfl, -, he⟩ := Kernel.nodeOf_val hx ho hnd
       obtain ⟨hxq, hoq⟩ := Kernel.prefix_blocks hx ho hq
-      have hldq : Kernel.IntLoads fn V l S qs := fun qs' h' => hld qs' (h'.trans hq)
+      have hldq : Kernel.IntLoads fn V l S qs := hld.prefix hq
       obtain ⟨x, hax⟩ := Kernel.wordW_val hF hL hn hsc hP hfn hE 8 hxq hoq (fun _ => hldq) h.1
       obtain ⟨y, hby⟩ := Kernel.wordW_val hF hL hn hsc hP hfn hE 8 hxq hoq (fun _ => hldq) h.2
       obtain ⟨d, hd⟩ := (Kernel.total_eval hax hby).2.1 p
@@ -719,7 +842,7 @@ theorem Kernel.condDef_val {P : Program} {fn : Func}
       simp only [Bool.and_eq_true] at h
       obtain ⟨qs, j, hq, rfl, -, he⟩ := Kernel.nodeOf_val (V := V) hx ho hnd
       obtain ⟨hxq, hoq⟩ := Kernel.prefix_blocks hx ho hq
-      have hldq : Kernel.IntLoads fn V l S qs := fun qs' h' => hld qs' (h'.trans hq)
+      have hldq : Kernel.IntLoads fn V l S qs := hld.prefix hq
       obtain ⟨y, hy⟩ := Kernel.condAtom_val hF hL hn hsc hP hfn hE hxq hoq hldq h.1.1
       obtain ⟨ya, hya⟩ := Kernel.condAtom_val hF hL hn hsc hP hfn hE hxq hoq hldq h.1.2
       obtain ⟨yb, hyb⟩ := Kernel.condAtom_val hF hL hn hsc hP hfn hE hxq hoq hldq h.2

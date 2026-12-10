@@ -2,6 +2,7 @@ import MojoProof.Sem.Skeleton
 import FloatLib.Floats.Formats.BinaryInterchange.Operations.Compare.Classification
 import FloatLib.Floats.Formats.BinaryInterchange.Arithmetic.Proof
 import FloatLib.Floats.Formats.BinaryInterchange.Arithmetic.SignedSemantics.Core
+import FloatLib.Floats.Formats.BinaryInterchange.Arithmetic.SignedSemantics.Commutation
 import FloatLib.Floats.Formats.BinaryInterchange.Dyadic.Classification
 import FloatLib.Floats.Formats.BinaryInterchange.Spec.Division
 import MojoProof.Core.NaN
@@ -78,8 +79,8 @@ Proved, for all operands:
   meets it too (free; `holds_withFlags`: `deliver` and the flags keep a valid estimate).
 
 * T5's NaN row: `fbin_isNaN`, for every format, `fadd`, `fsub`, `fmul` and `fdiv` give a NaN when
-  an operand is a NaN (from FloatLib's equations of each operation with its specification, and
-  `chooseNaN2`); `floatOp_isNaN`, so does `floatBin` with no recorded factor and flags without
+  an operand is a NaN (FloatLib's `Model.isNaN_add_of_isNaN` and its `sub`, `mul` and `div`
+  forms); `floatOp_isNaN`, so does `floatBin` with no recorded factor and flags without
   `nnan`, `ninf`, `nsz`, `reassoc`, `arcp` and `afn`, for every float type and oracle number
   (with `fbin_some`: every operator but `frem` has an IEEE operation).
 * NaN equivalence under free oracles, `floatOp_nanEq` (of `floatOp_lift`, with `NaNEq.op`: every
@@ -311,58 +312,14 @@ theorem floatOp_finEq (t : FloatTy) {op : FBinOp} (hop : op = .fadd ∨ op = .fs
     (fun hx hy n n' => (FinEq.op (fbin_finite hop hf) hx hy).deliver n n') hn hi
 
 /-- **T5's NaN row**: for every format and every operator with an IEEE 754 operation `f` (`fadd`,
-`fsub`, `fmul`, `fdiv`; `frem` has none), if an operand is a NaN the result is a NaN. A NaN has no
-dyadic value (`Model.toDyadic?`), so FloatLib's specification of each operation takes the branch of
-`Model.chooseNaN2`, which returns a quieted NaN operand; `fsub` is `fadd` of the negation, which
-keeps a NaN a NaN. -/
+`fsub`, `fmul`, `fdiv`; `frem` has none), if an operand is a NaN the result is a NaN. By FloatLib's
+`Model.isNaN_add_of_isNaN` and its `sub`, `mul` and `div` forms, at the nearest rounding `fbin`
+uses. -/
 theorem fbin_isNaN {op : FBinOp} {f : Model fmt → Model fmt → Model fmt} (hf : fbin op = some f)
     {x y : Model fmt} (h : x.isNaN = true ∨ y.isNaN = true) : (f x y).isNaN = true := by
-  have hc : ∀ {x y : Model fmt}, (x.isNaN = true ∨ y.isNaN = true) →
-      ∃ r, Model.chooseNaN2 x y = some r ∧ r.isNaN = true := by
-    intro x y h
-    cases hn : Model.chooseNaN2 x y with
-    | none =>
-      have := (Model.chooseNaN2_eq_none_iff x y).1 hn
-      rcases h with h | h <;> simp_all
-    | some r => exact ⟨r, rfl, Model.isNaN_of_chooseNaN2_eq_some hn⟩
-  have hd : ∀ {x y : Model fmt}, (x.isNaN = true ∨ y.isNaN = true) → ∀ {dx dy},
-      Model.toDyadic? x = some dx → Model.toDyadic? y = some dy → False := by
-    rintro x y (h | h) dx dy hx hy
-    · rw [Model.toDyadic?_eq_none_of_isNaN h] at hx
-      cases hx
-    · rw [Model.toDyadic?_eq_none_of_isNaN h] at hy
-      cases hy
-  have hadd : ∀ {x y : Model fmt}, (x.isNaN = true ∨ y.isNaN = true) →
-      (Model.Spec.add x y).isNaN = true := by
-    intro x y h
-    unfold Model.Spec.add
-    split
-    · exact (hd h ‹_› ‹_›).elim
-    · obtain ⟨r, e, hr⟩ := hc h
-      rw [e]
-      exact hr
-  cases op <;> simp only [fbin, Option.some.injEq, reduceCtorEq] at hf <;> subst hf <;>
-    beta_reduce
-  · rw [Model.Proof.add_eq_spec]
-    exact hadd h
-  · rw [Model.Proof.sub_eq_spec]
-    unfold Model.Spec.sub
-    exact hadd (by rwa [Model.isNaN_neg])
-  · rw [Model.Proof.mul_eq_spec]
-    unfold Model.Spec.mul
-    split
-    · exact (hd h ‹_› ‹_›).elim
-    · obtain ⟨r, e, hr⟩ := hc h
-      rw [e]
-      exact hr
-  · rw [Model.Proof.div_eq_spec]
-    unfold Model.Spec.div
-    split
-    · exact (hd h ‹_› ‹_›).elim
-    · unfold Model.Spec.divSpecial
-      obtain ⟨r, e, hr⟩ := hc h
-      rw [e]
-      exact hr
+  cases op <;> simp only [fbin, Option.some.injEq, reduceCtorEq] at hf <;> subst hf
+  exacts [Model.isNaN_add_of_isNaN h, Model.isNaN_sub_of_isNaN h, Model.isNaN_mul_of_isNaN h,
+    Model.isNaN_div_of_isNaN h]
 
 /-- Every operator but `frem` has an IEEE operation, in every format. -/
 theorem fbin_some {op : FBinOp} (hop : op ≠ .frem) : ∃ f, fbin (fmt := fmt) op = some f := by

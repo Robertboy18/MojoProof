@@ -233,9 +233,13 @@ floats, an output of 5) meeting every field of `vaddF.Pre`, by evaluation. -/
 theorem vaddF_pre23 : L23.Valid ∧ vaddF.launch L23 = true ∧
     vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout (vaddArgs 5) mem5 := by
   obtain ⟨ha, hb, hc, hd⟩ := vaddF_abi 5
-  refine ⟨valid23, by rw [vaddF_eq.2.2]; rfl, pre5.closed, ha, hb,
-    fun p v hq hn m' _ => hc p v hq hn m', hd, ?_, by decide +kernel, ?_, ?_, ?_, rfl,
-    Kernel.intsAt_sound (by decide +kernel), Kernel.mapsOk_sound (by decide +kernel)⟩
+  refine ⟨valid23, by rw [vaddF_eq.2.2]; rfl,
+    { closed := pre5.closed, arity := ha, byval := hb,
+      attrs := fun p v hq hn m' _ => hc p v hq hn m', placed := hd, bufs := ?_,
+      apart := by decide +kernel, scalars := ?_, data := ?_, nowrap := ?_, typed := rfl,
+      ints := Kernel.intsAt_sound (by decide +kernel),
+      maps := Kernel.mapsOk_sound (by decide +kernel),
+      words := Kernel.wordsAt_sound (by decide +kernel) }⟩
   · rw [vaddF_eq.1]
     simp only [List.mem_cons, List.not_mem_nil, or_false]
     rintro e (rfl | rfl | rfl)
@@ -268,9 +272,13 @@ theorem vaddF_pre23 : L23.Valid ∧ vaddF.launch L23 = true ∧
 theorem vaddF_pre14 : (launch2 1 1 4 1).Valid ∧ vaddF.launch (launch2 1 1 4 1) = true ∧
     vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout (vaddArgs 4) mem4 := by
   obtain ⟨ha, hb, hc, hd⟩ := vaddF_abi 4
-  refine ⟨launch2_valid (by decide), by rw [vaddF_eq.2.2]; rfl, pre4.closed, ha, hb,
-    fun p v hq hn m' _ => hc p v hq hn m', hd, ?_, by decide +kernel, ?_, ?_, ?_, rfl,
-    Kernel.intsAt_sound (by decide +kernel), Kernel.mapsOk_sound (by decide +kernel)⟩
+  refine ⟨launch2_valid (by decide), by rw [vaddF_eq.2.2]; rfl,
+    { closed := pre4.closed, arity := ha, byval := hb,
+      attrs := fun p v hq hn m' _ => hc p v hq hn m', placed := hd, bufs := ?_,
+      apart := by decide +kernel, scalars := ?_, data := ?_, nowrap := ?_, typed := rfl,
+      ints := Kernel.intsAt_sound (by decide +kernel),
+      maps := Kernel.mapsOk_sound (by decide +kernel),
+      words := Kernel.wordsAt_sound (by decide +kernel) }⟩
   · rw [vaddF_eq.1]
     simp only [List.mem_cons, List.not_mem_nil, or_false]
     rintro e (rfl | rfl | rfl)
@@ -1087,14 +1095,14 @@ theorem vadd_cond_def : ((Kernels.vadd.paths[0]'(by decide)).head?.map fun (_, _
   decide +kernel
 
 /-- **`Kernel.footOf_conds` at vector_addition**: every branch of its two paths is on a defined
-condition for its scalar, the count (parameter 3), and its `noundef` integer parameters
-(`Kernel.defArgs`), the count again. -/
+condition for its scalar, the count (parameter 3), its words (none) and its `noundef` integer
+parameters (`Kernel.defArgs`), the count again. -/
 theorem vaddF_conds : vaddF.scalars.map (·.param) = [3] ∧ Kernel.defArgs Kernels.vadd.fn_0 = [3] ∧
     ∀ p ∈ Kernels.vadd.paths,
       Kernel.pathConds Kernels.vadd.prog Kernels.vadd.fn_0 (p.length + 1) [3, 3] [] p = true :=
   ⟨by rw [vaddF_eq.2.1]; rfl, by decide +kernel, fun _ hp => by
     have h := Kernel.footOf_conds vaddF_of hp
-    rw [vaddF_eq.2.1] at h
+    rw [vaddF_eq.2.1, (by decide +kernel : vaddF.words = [])] at h
     exact h⟩
 
 /-- A mutant of vector_addition's function whose count parameter (3, `i32 noundef %3`) also has

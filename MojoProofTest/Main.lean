@@ -1037,6 +1037,8 @@ def refusals : List (String × String) :=
    ("target datalayout = \"e-a:64\"", "unsupported datalayout specification 'a:64'"),
    ("define void @f(i32 %0, i32 %\"0\") {\n  ret void\n}", "quoted numeric name \"0\""),
    ("declare void @\"1\"()", "quoted numeric name \"1\""),
+   ("define void @f() {\n\"\":\n  ret void\n}", "empty name or NUL in a name"),
+   ("define void @f() {\n\"5\":\n  ret void\n}", "quoted numeric name \"5\""),
    ("define void @f() {\n  br label %1, !llvm.loop !0\n1:\n  ret void\n}\n!0 = !{}",
     "unsupported metadata attachment on a terminator"),
    ("define void @f(i32 %a, i32 %a) {\n  ret void\n}", "'%a in @f' defined twice"),

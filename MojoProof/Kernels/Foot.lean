@@ -74,18 +74,23 @@ MojoProof/Kernels/FootRead.lean.
   and every store stores a defined value of
   its type (`Sym.Kernel.pathStores`, `Sym.Kernel.defV`; in FootEval.lean, `Sem.Mem.store_dataBytes`:
   a store of a word at an integer or float type keeps the data bytes) (`Sym.Kernel.footOf_obls`);
-  each scalar is a parameter with no `byval` (`Sym.Kernel.footOf_scalar`). `Sym.Kernel.footOf_some`
-  gives each part of what it computed. Its maps (`Sym.Kernel.Foot`'s field `maps`, each a buffer
-  parameter whose words are below a term, which the index bound reads at an `i32` load from the
-  buffer) are the first list of `Sym.Kernel.footMaps` at which `Sym.Kernel.footWith` gives a
-  footprint each of whose maps is a buffer it reads and does not write: no map first, so a kernel
-  read at no map keeps its footprint (`Sym.Kernel.footOf_nil`), then each one map
-  `[(q, .word i)]` for a buffer `q` an `i32` load reads through a `getelementptr`
-  (`Sym.Kernel.mapBufs`) and an integer parameter `i`, in that order (`Sym.Kernel.footOf_with`,
-  `Sym.Kernel.footOf_maps_ro`). `Sym.Kernel.dataTy_decode`, `Sym.Kernel.dataTy_load`,
-  `Sym.Kernel.copyLoad_whole`, `Sym.Kernel.copyLoad_round`, `Sym.Kernel.footOf_inv`,
-  `Sym.Kernel.footOf_conds`, `Sym.Kernel.footOf_obls`, the bitwise parameters' scalars' bound and
-  type (`Sym.Kernel.bitScalars_bound`, `Sym.Kernel.bitScalars_ty`) and their lemmas are in
+  each scalar is a parameter with no `byval` (`Sym.Kernel.footOf_scalar`). Its words
+  (`Sym.Kernel.Foot`'s field `words`) are the integer parameters a bitwise or cast node reads
+  that are no scalar (`Sym.Kernel.bitWords`): their arguments must be words, of any value.
+  `Sym.Kernel.footOf_parts` gives each part of what it computed, the paths' accesses at its maps;
+  `Sym.Kernel.footOf_some`, at a footprint with no map, gives them at no map. Its maps
+  (`Sym.Kernel.Foot`'s field `maps`, each a buffer parameter whose words are below a term, which
+  the index bound reads at an `i32` load from the buffer) are the first list of
+  `Sym.Kernel.footMaps` at which `Sym.Kernel.footWith` gives a footprint each of whose maps is a
+  buffer it reads and does not write: no map first, so a kernel read at no map keeps its footprint
+  (`Sym.Kernel.footOf_nil`), then each one map `[(q, .word i)]` for a buffer `q` an `i32` load
+  reads through a `getelementptr` (`Sym.Kernel.mapBufs`) and an integer parameter `i` each of whose
+  `range` attributes admits a word above 0 (`Sym.Kernel.rangePos`), in that order
+  (`Sym.Kernel.footOf_with`, `Sym.Kernel.footOf_maps_ro`). `Sym.Kernel.dataTy_decode`,
+  `Sym.Kernel.dataTy_load`, `Sym.Kernel.copyLoad_whole`, `Sym.Kernel.copyLoad_round`,
+  `Sym.Kernel.footOf_inv`, `Sym.Kernel.footOf_conds`, `Sym.Kernel.footOf_obls`, the bitwise
+  parameters' type and their partners' bound (`Sym.Kernel.bitWords_ty`,
+  `Sym.Kernel.bitScalars_bound`, `Sym.Kernel.bitScalars_ty`) and their lemmas are in
   MojoProof/Kernels/FootOf.lean.
 * `Sym.Kernel.xorIdx`, `Sym.Kernel.andParts`, `Sym.Kernel.idxGt`, `Sym.Kernel.xorAbove`,
   `Sym.Kernel.guardParts`, `Sym.Kernel.xorCnt` and `Sym.Kernel.xorQ`: the readers of an access
@@ -716,8 +721,9 @@ guard bounds so (`Kernel.guardCnt` gives `none`) is at a thread's partner cell w
 with `q` its one parameter (`Kernel.wordW` at the scalar `q`): the buffer, written for a store
 and read for a load, its partner `q` (`Kernel.FootBuf`'s field `xor`), with extent the count
 times the size and the count's scalar; otherwise a load is at a bounded index: when the index is
-a defined word of 64 bits read with the `noundef` integer parameters (`Kernel.wordW` at
-`Kernel.defArgs`) that `Kernel.idxUbMaps` bounds by `B` at the maps `maps` along `gs`, the
+a defined word of 64 bits read with the `noundef` integer parameters and the held integer
+loads (`Kernel.wordWith` at `Kernel.defArgs` with `ld`, `Kernel.loadW`) that `Kernel.idxUbMaps`
+bounds by `B` at the maps `maps` along `gs`, the
 buffer is read with extent `Kernel.idxCnt B` times the size (`B`'s term plus 1, under `B`'s
 obligations), no partner and no scalar; a buffer read at two such indices takes their extent
 only when the two are equal (`Kernel.addBuf`). `none` otherwise (a store at a bounded index
@@ -748,7 +754,7 @@ def Kernel.accOf (P : Program) (fn : Func) (fuel : Nat) (maps : List (Nat × Ker
       some (⟨i, .mul cnt (.const size), a, !st, st, sp, inv, some q⟩, some s)
     | _ => do
       guard (st = false)
-      guard (Kernel.wordW P fn fuel (Kernel.defArgs fn) 64 ctx₁ idx = some 64)
+      guard (Kernel.wordWith P fn fuel (Kernel.defArgs fn) true 64 ctx₁ idx = some 64)
       let B ← Kernel.idxUbMaps P fn fuel maps gs 64 ctx₁ idx
       some (⟨i, .mul (Kernel.idxCnt B) (.const size), a, true, false, sp, inv, none⟩, none)
 
@@ -1296,9 +1302,10 @@ def Kernel.bitArgs : SNode → List SVal
 
 /-- **The operand of an integer cast**: of a `trunc`, `zext` or `sext`, its operand; of any other
 node, none. A cast evaluates on a word and faults on `undef` (`intCast`), the argument of an
-integer parameter that is no footprint scalar (`Kernel.Foot.Pre`'s field `typed` lets it pass), so
-a cast of a parameter makes it a scalar (`Kernel.bitScalars`), whether a later node reads the cast
-or not: the block runs every node, and a node no effect, condition or store reads may fault. -/
+integer parameter that is no footprint scalar or word (`Kernel.Foot.Pre`'s field `typed` lets it
+pass), so a cast of a parameter makes it a word (`Kernel.bitWords`), whether a later node reads the
+cast or not: the block runs every node, and a node no effect, condition or store reads may
+fault. -/
 def Kernel.castArgs : SNode → List SVal
   | .cast .trunc _ a | .cast .zext _ a | .cast .sext _ a => [a]
   | _ => []
@@ -1314,18 +1321,30 @@ def Kernel.bitParamsAt (args : SNode → List SVal) (fn : Func) (fuel : Nat) :
     S.nodes.flatMap (fun nd => (args nd).filterMap (Kernel.bitOpnd fn fuel (S :: pre))) ++
       Kernel.bitParamsAt args fn fuel (S :: pre) rest
 
-/-- **The scalars of a footprint's bitwise and cast parameters**, for the scalars `s₀` its
-accesses give: each word parameter `q` of width `w` that a `xor` or `and` node of a path reads,
-then each one a `trunc`, `zext` or `sext` node reads (`Kernel.bitParamsAt`), that is no scalar of
-`s₀`, as the scalar `q` of width `w` with bound `2 ^ (w - 1)` (its argument a word below its sign
-bit, `Kernel.Foot.Pre`'s field `scalars`), without repeats. `Kernel.wordW` reads
-the register of a scalar as a word, so that the `ok` obligation of such a node holds and a branch
-on a comparison of it is defined. -/
-def Kernel.bitScalars (fn : Func) (paths : List (List (Nat × List Cond × Summary)))
-    (s₀ : List Kernel.FootScalar) : List Kernel.FootScalar :=
-  (((paths.flatMap fun p => Kernel.bitParamsAt Kernel.bitArgs fn (p.length + 1) [] p) ++
+/-- **A footprint's bitwise and cast parameters**, for the scalars `s₀` its accesses give: each
+word parameter `q` of width `w` that a `xor` or `and` node of a path reads, then each one a
+`trunc`, `zext` or `sext` node reads (`Kernel.bitParamsAt`), that is no scalar of `s₀`, with its
+width, without repeats. `Kernel.wordW` reads the register of each as a word, so that the `ok`
+obligation of such a node holds and a branch on a comparison of it is defined: those that are a
+buffer's partner are scalars (`Kernel.bitScalars`), and the rest that are no scalar the
+footprint's words (`Kernel.Foot.words`, `Kernel.footWith`). -/
+def Kernel.bitWords (fn : Func) (paths : List (List (Nat × List Cond × Summary)))
+    (s₀ : List Kernel.FootScalar) : List (Nat × Nat) :=
+  ((paths.flatMap fun p => Kernel.bitParamsAt Kernel.bitArgs fn (p.length + 1) [] p) ++
       paths.flatMap fun p => Kernel.bitParamsAt Kernel.castArgs fn (p.length + 1) [] p).eraseDups
-    |>.filter fun qw => !s₀.any (·.param == qw.1)).map fun qw => ⟨qw.1, qw.2, 2 ^ (qw.2 - 1)⟩
+    |>.filter fun qw => !s₀.any (·.param == qw.1)
+
+/-- **The scalars of a footprint's bitwise partners**, for the scalars `s₀` its accesses give and
+its buffers `bufs`: each parameter `q` of width `w` of `Kernel.bitWords` that is a buffer's
+partner (`Kernel.FootBuf.xor`), as the scalar `q` of width `w` with bound `2 ^ (w - 1)` (its
+argument a word below its sign bit, `Kernel.Foot.Pre`'s field `scalars`), in that order. A
+partner's cell `i ^ q` is below a count only with `q` below the sign bit
+(`Kernel.footOf_bound`, MojoProof/Kernels/FootRun.lean); a bitwise parameter that is no partner
+is a word with no bound (`Kernel.Foot.words`). -/
+def Kernel.bitScalars (fn : Func) (paths : List (List (Nat × List Cond × Summary)))
+    (s₀ : List Kernel.FootScalar) (bufs : List Kernel.FootBuf) : List Kernel.FootScalar :=
+  ((Kernel.bitWords fn paths s₀).filter fun qw => bufs.any (·.xor == some qw.1)).map fun qw =>
+    ⟨qw.1, qw.2, 2 ^ (qw.2 - 1)⟩
 
 /-- **The scalars of a footprint's product counts**, for its buffers `bufs` and the scalars `s₁`
 before them: each product factor `q` of the buffers (`Kernel.bufFactors`, the parameters of a
@@ -1375,9 +1394,11 @@ first access, each read if a path loads it and written if one stores it, with ex
 word parameter's value, the literal or the product, `Kernel.prodExt`) times the element's size, in
 the space of its accesses; the scalars are the word counts, each below `Kernel.countBound w tw` at
 its width `w`, `tw` the width of its index's truncation (a literal is no scalar), then each word
-parameter of width `w` that a `xor`, `and` or integer cast node reads and that is no count, below
-`2 ^ (w - 1)` (`Kernel.bitScalars`), then each parameter of width `w` of a product count that is
-neither, below `2 ^ (w - 1)` (`Kernel.prodScalars`); the launch test is `Kernel.launchOf P fn`
+parameter of width `w` that a `xor`, `and` or integer cast node reads, that is no count and that
+is a buffer's partner, below `2 ^ (w - 1)` (`Kernel.bitScalars`), then each parameter of width `w`
+of a product count that is neither, below `2 ^ (w - 1)` (`Kernel.prodScalars`); the words are the
+other parameters such a node reads that are no scalar, each with its width and no bound
+(`Kernel.bitWords`); the launch test is `Kernel.launchOf P fn`
 (`Kernel.idxTest`:
 at most `C` threads a block and `grid.x * C < 2 ^ 31` for a kernel with a literal stride `C`,
 otherwise at most `2 ^ 31` threads for a kernel that computes the global index in 32 bits; the
@@ -1389,7 +1410,7 @@ buffer a path loads with `!invariant.load` is written (`Kernel.footOf_inv`), and
 every path is on a condition `Kernel.condDef` accepts (`Kernel.pathConds`, `Kernel.footOf_conds`),
 every obligation of every block, each its summary records (`Summary.obls`) whatever the path's
 conditions are and each of the conditions of its entry in the path, is one it reads as holding
-(`Kernel.pathObls`, at the parameters of the scalars and the `noundef` integer ones,
+(`Kernel.pathObls`, at the parameters of the scalars, the words and the `noundef` integer ones,
 `Kernel.defArgs`, and of the buffers) and every store stores a defined value
 (`Kernel.pathStores`, `Kernel.footOf_obls`); each buffer's extent, a bounded read's
 (`Kernel.idxCnt`) among them, names an argument or is below the bound `Kernel.Foot.Pre`'s field
@@ -1433,16 +1454,17 @@ def Kernel.footWith (P : Program) (fn : Func) (maps : List (Nat × Kernel.Extent
       if !(bufs.all fun e => !e.writes || Kernel.guardExt e.extent) ||
           !(bufs.all fun e => e.extent.fits P.layout e.space) then none else
       let s₀ := (accs.flatten.filterMap (·.2)).eraseDups
-      let s₁ := s₀ ++ Kernel.bitScalars fn paths s₀
+      let s₁ := s₀ ++ Kernel.bitScalars fn paths s₀ bufs
       let scalars := s₁ ++ Kernel.prodScalars fn bufs s₁
-      let sc := scalars.map (·.param) ++ Kernel.defArgs fn
+      let words := (Kernel.bitWords fn paths s₀).filter fun qw => !scalars.any (·.param == qw.1)
+      let sc := scalars.map (·.param) ++ words.map (·.1) ++ Kernel.defArgs fn
       if (bufs.all fun e => e.xor.all fun q => scalars.any (·.param == q)) &&
           (bufs.all fun e => !(e.inv && e.writes)) &&
           (scalars.all fun s => fn.params[s.param]?.any (·.byval?.isNone)) &&
           (paths.all fun p => Kernel.pathConds P fn (p.length + 1) sc [] p) &&
           paths.all fun p => Kernel.pathObls P fn (p.length + 1) sc (bufs.map (·.param)) [] p &&
             Kernel.pathStores P fn (p.length + 1) sc [] p then
-        some { bufs, scalars, maps,
+        some { bufs, scalars, maps, words,
                launch := fun L =>
                  (!(bufs.any fun e => e.writes && Kernel.unitExt e.extent &&
                      paths.any fun p => Kernel.pathBase P.layout fn (p.length + 1) e.param [] p) ||
@@ -1465,28 +1487,47 @@ def Kernel.mapBufs (P : Program) (fn : Func) (paths : List (List (Nat × List Co
         else none
       | _ => none).eraseDups
 
+/-- **Whether a `range` attribute admits a word above 0**, at width `w`: every attribute but a
+`range` does; `range(t lo, hi)` admits the `(hi - lo) mod 2 ^ w` words from `lo` on, modulo
+`2 ^ w` (`withAttrs`' test: `x` is in it when `(x - lo) mod 2 ^ w < (hi - lo) mod 2 ^ w`), so a
+word above 0 when it admits two or more, or one that is not 0 (`lo mod 2 ^ w ≠ 0`). The
+attribute alone: a parameter with two `range`s may share no word above 0 though each admits one. -/
+def Kernel.rangePos (w : Nat) : Attr → Bool
+  | .range _ lo hi =>
+    decide (2 ≤ (hi - lo) % (2 ^ w : Int)) ||
+      decide ((hi - lo) % (2 ^ w : Int) = 1) && decide (lo % (2 ^ w : Int) ≠ 0)
+  | _ => true
+
 /-- **The maps `Kernel.footOf` tries**, for program `P`, kernel `fn` and a list of paths, in
 order: no map (`[]`) first, then, for each buffer `q` of `Kernel.mapBufs` in its order and each
-integer parameter `i` of `fn` in order of position, the one map `[(q, .word i)]` (each word of
-`q`'s buffer below the unsigned value of argument `i`). -/
+integer parameter `i` of `fn` in order of position each of whose `range` attributes admits a
+word above 0 at its width (`Kernel.rangePos`), the one map `[(q, .word i)]` (each word of `q`'s
+buffer below the unsigned value of argument `i`). The witness's map cells hold 0, below the
+map's extent only when it is above 0 (`footWitness`, MojoProof/Kernels/FootCmd.lean): a
+parameter whose `range` admits only 0 (`range(i64 0, 1)`) is not tried, so it does not take the
+place of a later parameter at which the witness exists. -/
 def Kernel.footMaps (P : Program) (fn : Func) (paths : List (List (Nat × List Cond × Summary))) :
     List (List (Nat × Kernel.Extent)) :=
   [] :: (Kernel.mapBufs P fn paths).flatMap fun q =>
     ((List.range fn.params.length).filter fun i =>
-        fn.params[i]?.any fun r => r.ty matches .int _).map fun i => [(q, .word i)]
+        fn.params[i]?.any fun r => match r.ty with
+          | .int w => r.attrs.all (Kernel.rangePos w)
+          | _ => false).map fun i => [(q, .word i)]
 
 /-- **The footprint of a kernel's loop-free paths**, for every program `P`, function `fn` and
 list of paths: the first footprint `F` that `Kernel.footWith P fn maps paths` gives at the maps
 `maps` of `Kernel.footMaps P fn paths`, tried in its order (no map first, then each one map of a
 buffer an `i32` load node reads through a `getelementptr`, `Kernel.mapBufs`, at each integer
-parameter), each of whose maps is the parameter of a buffer of `F` that `F` reads and does not
-write; `none` when there is no such footprint. At no map it is `Kernel.footWith`'s footprint when
-that is some (`Kernel.footOf_nil`); the footprint is `Kernel.footWith`'s at its own maps
+parameter whose `range` attributes accept a word above 0, `Kernel.rangePos`), each of whose maps
+is the parameter of a buffer of `F` that `F` reads and does not write; `none` when there is no
+such footprint. At no map it is `Kernel.footWith`'s footprint when that is some
+(`Kernel.footOf_nil`); the footprint is `Kernel.footWith`'s at its own maps
 (`Kernel.footOf_with`), each a buffer it reads and does not write (`Kernel.footOf_maps_ro`). A map
 changes only the bound `Kernel.idxUbMaps` gives a read's index (`Kernel.accOf`), and `Kernel.accOf`
-asks that index to be a defined word read with no load (`Kernel.wordW`): an index that adds a
-map's loaded entry is still refused at every map (MojoProofTest/RepeatRead.lean, `riAccs` at the
-map). -/
+asks that index to be a defined word, its integer loads read (`Kernel.wordWith`): an index that
+adds a map's loaded entry is bounded at the map (MojoProofTest/RepeatRead.lean, `riAccs` at the
+map), as is a load-free index under a guard whose bound reads a map's entry
+(`Kernel.idxGuard`, `Kernel.mapBnd`; MojoProofTest/FootMap.lean, the map `[(0, .word 2)]`). -/
 def Kernel.footOf (P : Program) (fn : Func) (paths : List (List (Nat × List Cond × Summary))) :
     Option Kernel.Foot :=
   (Kernel.footMaps P fn paths).findSome? fun maps =>
@@ -1569,34 +1610,38 @@ theorem Kernel.footOf_nil {P : Program} {fn : Func}
   rw [Kernel.footOf, Kernel.footMaps, List.findSome?_cons]
   simp [h, hm]
 
-/-- **What a footprint is made of**, for every program `P`, kernel `fn`, list of paths and
-footprint `F` that `Kernel.footOf P fn paths` gives: the paths' accesses `accs`
-(`Kernel.pathAccs`), whose buffers joined (`Kernel.addBuf`) are `F`'s buffers and whose scalars
-without repeats, then the scalars of the paths' bitwise parameters (`Kernel.bitScalars`), then
-those of the buffers' product counts (`Kernel.prodScalars`), are `F`'s; `F`'s launch test is
-`Kernel.launchOf P fn`, at one thread when a written buffer whose extent is one element
-(`Kernel.unitExt`) has an effect at its base on a path (`Kernel.pathBase`); no buffer of
-`F` is both loaded with `!invariant.load` and written; and every branch of every path is on a
-defined condition (`Kernel.pathConds`) for the parameters of `F`'s scalars, each a parameter with no
-`byval` attribute, and the `noundef` integer parameters (`Kernel.defArgs`). -/
-theorem Kernel.footOf_some {P : Program} {fn : Func}
+/-- **What a footprint is made of, at its maps**, for every program `P`, kernel `fn`, list of
+paths and footprint `F` that `Kernel.footOf P fn paths` gives: the paths' accesses `accs` at `F`'s
+maps (`Kernel.pathAccs` at `F.maps`), whose buffers joined (`Kernel.addBuf`) are `F`'s buffers
+and whose scalars without repeats, then the scalars of the paths' bitwise parameters
+(`Kernel.bitScalars`, the partners among them), then those of the buffers' product counts
+(`Kernel.prodScalars`), are `F`'s; `F`'s launch test is `Kernel.launchOf P fn`, at one thread when
+a written buffer whose extent is one element (`Kernel.unitExt`) has an effect at its base on a
+path (`Kernel.pathBase`); no buffer of `F` is both loaded with `!invariant.load` and written; every
+branch of every path is on a defined condition (`Kernel.pathConds`) for the parameters of `F`'s
+scalars, each a parameter with no `byval` attribute, of its words and the `noundef` integer
+parameters (`Kernel.defArgs`); and `F`'s words are the paths' bitwise parameters
+(`Kernel.bitWords`) that are no scalar of `F`. At no map it is `Kernel.footOf_some`. -/
+theorem Kernel.footOf_parts {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot}
     (hF : Kernel.footOf P fn paths = some F) :
     ∃ accs, (paths.mapM fun p => Kernel.pathAccs P fn (p.length + 1) F.maps [] [] p) = some accs ∧
       accs.flatten.foldlM (fun bs a => Kernel.addBuf a.1 bs) [] = some F.bufs ∧
       F.scalars = (accs.flatten.filterMap (·.2)).eraseDups ++
-          Kernel.bitScalars fn paths (accs.flatten.filterMap (·.2)).eraseDups ++
+          Kernel.bitScalars fn paths (accs.flatten.filterMap (·.2)).eraseDups F.bufs ++
         Kernel.prodScalars fn F.bufs ((accs.flatten.filterMap (·.2)).eraseDups ++
-          Kernel.bitScalars fn paths (accs.flatten.filterMap (·.2)).eraseDups) ∧
+          Kernel.bitScalars fn paths (accs.flatten.filterMap (·.2)).eraseDups F.bufs) ∧
       F.launch = (fun L =>
         (!(F.bufs.any fun e => e.writes && Kernel.unitExt e.extent &&
             paths.any fun p => Kernel.pathBase P.layout fn (p.length + 1) e.param [] p) ||
           volume L.grid * volume L.block == 1) && Kernel.launchOf P fn L) ∧
       (F.bufs.all fun e => !(e.inv && e.writes)) = true ∧
       (paths.all fun p =>
-        Kernel.pathConds P fn (p.length + 1) (F.scalars.map (·.param) ++ Kernel.defArgs fn) [] p) =
-          true ∧
-      (F.scalars.all fun s => fn.params[s.param]?.any (·.byval?.isNone)) = true := by
+        Kernel.pathConds P fn (p.length + 1)
+          (F.scalars.map (·.param) ++ F.words.map (·.1) ++ Kernel.defArgs fn) [] p) = true ∧
+      (F.scalars.all fun s => fn.params[s.param]?.any (·.byval?.isNone)) = true ∧
+      F.words = (Kernel.bitWords fn paths (accs.flatten.filterMap (·.2)).eraseDups).filter
+        fun qw => !F.scalars.any (·.param == qw.1) := by
   obtain ⟨maps, hF⟩ : ∃ maps, Kernel.footWith P fn maps paths = some F := ⟨_, Kernel.footOf_with hF⟩
   unfold Kernel.footWith at hF
   split at hF
@@ -1614,8 +1659,45 @@ theorem Kernel.footOf_some {P : Program} {fn : Func}
       · rename_i hg
         cases hF
         simp only [Bool.and_eq_true] at hg
-        exact ⟨accs, h1, h2, rfl, rfl, hg.1.1.1.2, hg.1.2, hg.1.1.2⟩
+        exact ⟨accs, h1, h2, rfl, rfl, hg.1.1.1.2, hg.1.2, hg.1.1.2, rfl⟩
       · cases hF
+
+/-- **What a footprint with no map is made of**, for every program `P`, kernel `fn`, list of paths
+and footprint `F` that `Kernel.footOf P fn paths` gives and that has no map (`F.maps = []`):
+`Kernel.footOf_parts` at no map, the paths' accesses `accs` at no map (`Kernel.pathAccs` at `[]`),
+whose buffers joined (`Kernel.addBuf`) are `F`'s buffers and whose scalars without repeats, then
+the scalars of the paths' bitwise parameters (`Kernel.bitScalars`, the partners among them), then
+those of the buffers' product counts (`Kernel.prodScalars`), are `F`'s; `F`'s launch test is
+`Kernel.launchOf P fn`, at one thread when a written buffer whose extent is one element
+(`Kernel.unitExt`) has an effect at its base on a path (`Kernel.pathBase`); no buffer of `F` is
+both loaded with `!invariant.load` and written; every branch of every path is on a defined
+condition (`Kernel.pathConds`) for the parameters of `F`'s scalars, each a parameter with no
+`byval` attribute, of its words and the `noundef` integer parameters (`Kernel.defArgs`); and `F`'s
+words are the paths' bitwise parameters (`Kernel.bitWords`) that are no scalar of `F`. At a
+footprint with a map the paths' accesses at no map may fail (MojoProofTest/FootMap.lean). -/
+theorem Kernel.footOf_some {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot}
+    (hF : Kernel.footOf P fn paths = some F) (hm : F.maps = []) :
+    ∃ accs, (paths.mapM fun p => Kernel.pathAccs P fn (p.length + 1) [] [] [] p) = some accs ∧
+      accs.flatten.foldlM (fun bs a => Kernel.addBuf a.1 bs) [] = some F.bufs ∧
+      F.scalars = (accs.flatten.filterMap (·.2)).eraseDups ++
+          Kernel.bitScalars fn paths (accs.flatten.filterMap (·.2)).eraseDups F.bufs ++
+        Kernel.prodScalars fn F.bufs ((accs.flatten.filterMap (·.2)).eraseDups ++
+          Kernel.bitScalars fn paths (accs.flatten.filterMap (·.2)).eraseDups F.bufs) ∧
+      F.launch = (fun L =>
+        (!(F.bufs.any fun e => e.writes && Kernel.unitExt e.extent &&
+            paths.any fun p => Kernel.pathBase P.layout fn (p.length + 1) e.param [] p) ||
+          volume L.grid * volume L.block == 1) && Kernel.launchOf P fn L) ∧
+      (F.bufs.all fun e => !(e.inv && e.writes)) = true ∧
+      (paths.all fun p =>
+        Kernel.pathConds P fn (p.length + 1)
+          (F.scalars.map (·.param) ++ F.words.map (·.1) ++ Kernel.defArgs fn) [] p) = true ∧
+      (F.scalars.all fun s => fn.params[s.param]?.any (·.byval?.isNone)) = true ∧
+      F.words = (Kernel.bitWords fn paths (accs.flatten.filterMap (·.2)).eraseDups).filter
+        fun qw => !F.scalars.any (·.param == qw.1) := by
+  have h := Kernel.footOf_parts hF
+  rw [hm] at h
+  exact h
 
 /-- **A footprint's scalars are parameters with no `byval`**, for every program `P`, kernel `fn`,
 list of paths and footprint `F` that `Kernel.footOf P fn paths` gives: the parameter of each
@@ -1626,7 +1708,7 @@ theorem Kernel.footOf_scalar {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot}
     (hF : Kernel.footOf P fn paths = some F) {s : Kernel.FootScalar} (hs : s ∈ F.scalars) :
     ∃ p, fn.params[s.param]? = some p ∧ p.byval? = none := by
-  obtain ⟨-, -, -, -, -, -, -, hb⟩ := Kernel.footOf_some hF
+  obtain ⟨-, -, -, -, -, -, -, hb, -⟩ := Kernel.footOf_parts hF
   have h := List.all_eq_true.1 hb s hs
   cases hp : fn.params[s.param]? with
   | none => rw [hp] at h; cases h
@@ -1642,7 +1724,7 @@ theorem Kernel.footOf_launch {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
     (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true) :
     Kernel.launchOf P fn L = true := by
-  rw [(Kernel.footOf_some hF).choose_spec.2.2.2.1, Bool.and_eq_true] at hL
+  rw [(Kernel.footOf_parts hF).choose_spec.2.2.2.1, Bool.and_eq_true] at hL
   exact hL.2
 
 /-- **A footprint with an effect at the base of a written buffer of one element is launched with
@@ -1664,7 +1746,7 @@ theorem Kernel.footOf_one_written {P : Program} {fn : Func}
     (he : e ∈ F.bufs) (hw : e.writes = true) (hu : Kernel.unitExt e.extent = true)
     (hb : Kernel.pathBase P.layout fn (p.length + 1) e.param [] p = true) :
     volume L.grid * volume L.block = 1 := by
-  rw [(Kernel.footOf_some hF).choose_spec.2.2.2.1, Bool.and_eq_true] at hL
+  rw [(Kernel.footOf_parts hF).choose_spec.2.2.2.1, Bool.and_eq_true] at hL
   have hw' : (F.bufs.any fun e => e.writes && Kernel.unitExt e.extent &&
       paths.any fun p => Kernel.pathBase P.layout fn (p.length + 1) e.param [] p) = true :=
     List.any_eq_true.2 ⟨e, he, by
@@ -1685,7 +1767,7 @@ theorem Kernel.footOf_launch_eq {P : Program} {fn : Func}
     (hb : ∀ e ∈ F.bufs, e.writes = true → Kernel.unitExt e.extent = true →
       (paths.any fun p => Kernel.pathBase P.layout fn (p.length + 1) e.param [] p) = false)
     (L : Launch) : F.launch L = Kernel.launchOf P fn L := by
-  rw [(Kernel.footOf_some hF).choose_spec.2.2.2.1]
+  rw [(Kernel.footOf_parts hF).choose_spec.2.2.2.1]
   have h0 : (F.bufs.any fun e => e.writes && Kernel.unitExt e.extent &&
       paths.any fun p => Kernel.pathBase P.layout fn (p.length + 1) e.param [] p) = false := by
     rw [List.any_eq_false]
@@ -1706,7 +1788,7 @@ theorem Kernel.footOf_phi {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot}
     (hF : Kernel.footOf P fn paths = some F) {p : List (Nat × List Cond × Summary)}
     (hp : p ∈ paths) : ∀ b ∈ p.dropLast, ∀ x d e, b.2.2.exit ≠ .phi x d e := by
-  obtain ⟨accs, h1, -⟩ := Kernel.footOf_some hF
+  obtain ⟨accs, h1, -⟩ := Kernel.footOf_parts hF
   obtain ⟨_, ha⟩ := List.exists_mapM_eq_some_iff.1 ⟨accs, h1⟩ p hp
   exact Kernel.pathAccs_phi ha
 

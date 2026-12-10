@@ -58,7 +58,7 @@ positive normal operand `s`, every word `Sem.rsqrt s k` is finite and within rel
    `rsqrt.approx` is finite, positive and normal, `u + lnDev u η B t.depth V / (V + ε) < 1` (`V`
    the inputs' variance) and the output is finite, then the output is within
    `MixedError … u (lnErr u η e κ (1 / √(V + ε)) (g j) (x j - 𝔼 x))` of TorchLean's real layer norm
-   `TorchLean.TransformerBlock.layerNorm g b ε x j`, with `e = (welfErr u η B t.depth).1` and
+   `TorchLean.Roundoff.TransformerBlock.layerNorm g b ε x j`, with `e = (welfErr u η B t.depth).1` and
    `κ = rsqrtRel u rsqrtErr (lnDev u η B t.depth V) (V + ε)`.
 5. `rmsOut_error`: in every IEEE format, for a reciprocal word within relative error `κ` of `w`: a
    finite `(x · r) · g` is within `MixedError … ((1 + u) · ((1 + u) · κ + u) + u)
@@ -92,7 +92,7 @@ TorchLean's `TorchLean.Tensor.rmsNorm` (TorchLean/Tensor/Layers/Normalization.le
 fiber by its largest magnitude before it takes the mean of the squares, and TorchLean proves no
 closed form of it over the reals; its docstring states `x / sqrt (mean x ^ 2 + epsilon) · gamma`
 for a positive scale. Statement 6 is against that real value, written out; no second RMS norm is
-defined. TorchLean.TransformerBlock has no RMS norm.
+defined. TorchLean.Roundoff.TransformerBlock has no RMS norm.
 
 ## Instances (MojoProofTest/FloatNorm.lean)
 

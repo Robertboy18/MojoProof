@@ -118,9 +118,7 @@ and a list of widths from the thread up (`toy.Launch := Nat × List Nat`). A thr
 of level `k` is `(k, t / span ws k)`, where `span ws k` is the product of the first `k` widths, and
 its instance of `⊤` is `(⊤, 0)` (`groupOf`). Past the last width every level has the instances of
 the last one. `members` filters the launch's threads by their instance (`membersOf`), so
-`mem_members` holds by `List.mem_filter`. Before this, levels were `Bool` and `members n (true, k)`
-was the whole launch for every `k`, while `group` gave only `(true, 0)`, so `mem_members` failed at
-`(true, 1)`.
+`mem_members` holds by `List.mem_filter`.
 
 * `nest`: for `k ≤ k + d`, `span ws (k + d) = span ws k * ((ws.drop k).take d).prod`, and
   `t / (a * b) = t / a / b` (`Nat.div_div_eq_div_mul`); every level is below `⊤`, whose instance

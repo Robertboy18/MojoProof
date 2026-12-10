@@ -515,7 +515,7 @@ theorem mma_contract {fi fc : FloatFormat} {m n K : Nat} {FA FB FC : Frag} (hA :
   rw [eA, eB, eC] at e
   rw [e] at hf ⊢
   rw [Tensor.add_def, Tensor.get2_zipWith, Tensor.get2_matmul, foldl_eq_sum]
-  simp only [Tensor.get2, Tensor.unstack_map, Tensor.getScalar_map] at hfA hfB hfC hf ⊢
+  simp only [Tensor.get2_map] at hfA hfB hfC hf ⊢
   exact hacc _ _ _ hfA hfB hfC hf
 
 /-- **A concrete accumulation meeting the contract**: in every pair of formats `fi`, `fc` with

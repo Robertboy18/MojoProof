@@ -9,10 +9,10 @@ and the number its `alloca` would take, and, of those blocks whose owner admits 
 their liveness and the bytes of its pending reads.
 
 `Mem.Agree w S P m₁ m₂`: `m₁` and `m₂` have the same `next`, and at every number of `S` both have
-no block, or blocks with the same shape, read-only flag and owner which, if the owner admits thread
-`w`, have the same liveness and the same bytes where a read access of `P` reads (`Reads`,
-`Block.Agree`). `Mem.run m ops`: memory `m` with the changes `ops` applied (`Mem.Op`: bytes put
-into a block, a block set, a block made live or dead, an event logged).
+no block, or blocks with the same shape and owner, the first read-only if the second is, which, if
+the owner admits thread `w`, have the same liveness and the same bytes where a read access of `P`
+reads (`Reads`, `Block.Agree`). `Mem.run m ops`: memory `m` with the changes `ops` applied
+(`Mem.Op`: bytes put into a block, a block set, a block made live or dead, an event logged).
 
 - `exec_agree` (the frame lemma for statements), for every context, scope `s`, step count `k`,
   frame, statement and memory `m₂`: if `S` has every number the scope names (`Scope.NamesIn`) and
@@ -23,10 +23,13 @@ into a block, a block set, a block made live or dead, an event logged).
 - `step_agree` (the frame lemma for steps), for every context, thread and memories `m₁` and `m₂`:
   the same for a step of the thread, its pending accesses (`Thread.pending`) and its result
   (`Step.withMem`).
-- `step_fault`: under `step_agree`'s hypotheses, a step that faults on `m₁` faults on `m₂`.
+- `step_fault`: under `step_agree`'s hypotheses, and if every block of `S` read-only in `m₁` is
+  read-only in `m₂`, a step that faults on `m₁` faults on `m₂`.
 
-So steps of a thread from agreeing memories both fault, or both succeed with the same thread state
-and the same changes to their memories.
+So steps of a thread from agreeing memories whose blocks of `S` have the same read-only flags
+both fault, or both succeed with the same thread state and the same changes to their memories; a
+step that succeeds on `m₁` succeeds on `m₂` with the same changes when only `m₁`'s flags are
+set where `m₂`'s are not.
 
 `exec_agree` and `step_agree` also say where those changes act (`Mem.Op.At m w L N W`): puts
 into blocks of `m` whose owner admits the thread, at bytes that a write the ops log (`W`) writes;
@@ -58,19 +61,24 @@ variable {S : Nat → Prop}
 
 section Agree
 
-/-- Agreement of blocks is symmetric. -/
-theorem Block.Agree.symm {w : Who} {R : Nat → Prop} {x y : Block} (h : x.Agree w R y) :
-    y.Agree w R x :=
-  ⟨h.shape.symm, h.readOnly.symm, h.owner.symm, fun hw => (h.live (h.owner ▸ hw)).symm,
+/-- Agreement of blocks is symmetric when `y` is read-only if `x` is. -/
+theorem Block.Agree.symm {w : Who} {R : Nat → Prop} {x y : Block} (h : x.Agree w R y)
+    (hr : x.readOnly = true → y.readOnly = true) : y.Agree w R x :=
+  ⟨h.shape.symm, hr, h.owner.symm, fun hw => (h.live (h.owner ▸ hw)).symm,
     fun hw i hi => (h.bytes (h.owner ▸ hw) i hi).symm⟩
 
-/-- Agreement of memories is symmetric. -/
-theorem Mem.Agree.symm {w : Who} {P : List Event} {m₁ m₂ : Mem} (h : m₁.Agree w S P m₂) :
+/-- Agreement of memories is symmetric when every block of `S` read-only in `m₁` is read-only in
+`m₂`. -/
+theorem Mem.Agree.symm {w : Who} {P : List Event} {m₁ m₂ : Mem} (h : m₁.Agree w S P m₂)
+    (hr : ∀ b, S b → ∀ x y, m₁.blocks b = some x → m₂.blocks b = some y → x.readOnly = true →
+      y.readOnly = true) :
     m₂.Agree w S P m₁ := by
   refine ⟨h.next.symm, fun b hb => ?_⟩
+  have hb' := hr b hb
+  revert hb'
   match m₁.blocks b, m₂.blocks b, h.blocks b hb with
-  | _, _, .none => exact .none
-  | _, _, .some hxy => exact .some hxy.symm
+  | _, _, .none => exact fun _ => .none
+  | _, _, .some hxy => exact fun hb' => .some (hxy.symm (hb' _ _ rfl rfl))
 
 /-- Memories that agree at the numbers of `S` have the same shape there (`Mem.SameShape`). -/
 theorem Mem.Agree.sameShape {w : Who} {P : List Event} {m₁ m₂ : Mem} (h : m₁.Agree w S P m₂) :
@@ -227,10 +235,15 @@ theorem Mem.write_agree (h : m₁.Agree w S P m₂) (hp : S p.block) {bs : List 
     refine ⟨⟨x, Mem.check_block hc⟩, h0, ?_⟩
     rw [hc₂]
     dsimp only at he ⊢
-    rw [← hxy.readOnly]
     split at he
     · cases he
-    · cases he
+    · rename_i hro
+      have hry : y.readOnly = false := by
+        cases e : y.readOnly
+        · rfl
+        · exact absurd (hxy.readOnly e) hro
+      rw [hry]
+      cases he
       simp [Mem.run, Mem.apply, (Mem.check_block hc).1, *]
 
 /-- A store to a block of `S` that succeeds on `m₁` succeeds on `m₂`, with the same changes: a
@@ -331,9 +344,10 @@ theorem Mem.Agree.intrinsic {w : Who} {P : List Event} {m₁ m₂ : Mem} (h : m�
     {b : Nat} (hb : S b) :
     Option.Rel (fun x y : Block => x.owner = y.owner ∧ x.shape = y.shape ∧
       (x.owner.admits w → x.live = y.live)) (m₂.blocks b) (m₁.blocks b) :=
-  match m₂.blocks b, m₁.blocks b, h.symm.blocks b hb with
+  match m₁.blocks b, m₂.blocks b, h.blocks b hb with
   | _, _, .none => .none
-  | _, _, .some hxy => .some ⟨hxy.owner, hxy.shape, hxy.live⟩
+  | _, _, .some hxy =>
+    .some ⟨hxy.owner.symm, hxy.shape.symm, fun hw => (hxy.live (hxy.owner ▸ hw)).symm⟩
 
 /-- The changes intrinsic `i` on `args` makes to the memory: `llvm.lifetime.start` and `.end` on
 a pointer make its block live or dead; no other intrinsic changes it. -/
@@ -486,7 +500,7 @@ theorem exec_agree_call {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {P : List Ev
         .ok (e.withMem (m₂.run ops)) := by
   have t1 : ∀ v, evalTV { s with mem := m₂ } v = evalTV s v := fun v =>
     (evalTV_shape hs h.sameShape v).1
-  have h' := h.symm.sameShape
+  have h' : m₂.SameShape S s.mem := fun b hb => (h.sameShape b hb).symm
   simp only [exec, bind, Except.bind, pure, Except.pure] at he
   repeat' split at he
   all_goals cases he
@@ -544,7 +558,7 @@ theorem exec_agree {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {e : 
   have hn : m₂.fresh c.who.thread k = s.mem.fresh c.who.thread k := by
     simp only [Mem.fresh, h.next]
   have hb := h.isSome hk
-  have h' := h.symm.sameShape
+  have h' : m₂.SameShape S s.mem := fun b hb => (h.sameShape b hb).symm
   -- Destructure the operands and types `exec` matches on, so that `simp` reduces its `match`.
   rcases inst with _ | _ | ⟨_, ⟨_, _⟩⟩ | _ | _ | ⟨_, ⟨_, _⟩, _⟩ | ⟨_, ⟨_, _⟩, ⟨_, _⟩, ⟨_, _⟩⟩ |
     _ | _ | ⟨_, _, ⟨(_ | _ | _ | _ | _ | _ | _ | _ | _), _⟩, _⟩ |
@@ -679,11 +693,14 @@ theorem step_agree {c : Ctx} {t : Thread} {m₁ m₂ : Mem} {r : Step}
        simp only [step, bind, Except.bind, pure, Except.pure, Step.withMem, Mem.run, List.foldl,
          ↓reduceDIte, *])
 
-/-- **The frame lemma for faults.** Under `step_agree`'s hypotheses, a step of the thread on `m₁`
-that faults faults on `m₂`. -/
+/-- **The frame lemma for faults.** Under `step_agree`'s hypotheses, if every block of `S` that
+is read-only in `m₁` is read-only in `m₂`, a step of the thread on `m₁` that faults faults on
+`m₂`. -/
 theorem step_fault {c : Ctx} {t : Thread} {m₁ m₂ : Mem} {x : Fault}
     (hs : ∀ f, t.frames.head? = some f → (c.scope m₁ f t.k).NamesIn S)
     (hk : S (m₁.fresh c.who.thread t.k)) (h : m₁.Agree c.who S (t.pending c m₁) m₂)
+    (hr : ∀ b, S b → ∀ x y, m₁.blocks b = some x → m₂.blocks b = some y → x.readOnly = true →
+      y.readOnly = true)
     (he : step c t m₁ = .error x) : ∃ y, step c t m₂ = .error y := by
   cases e : step c t m₂ with
   | error y => exact ⟨y, rfl⟩
@@ -692,7 +709,7 @@ theorem step_fault {c : Ctx} {t : Thread} {m₁ m₂ : Mem} {x : Fault}
       ⟨(hs f hf).null, (hs f hf).regs, (hs f hf).globals⟩
     have hp := Thread.pending_shape h.sameShape hs
     have hk' : S (m₂.next + Nat.pair c.who.thread t.k) := h.next ▸ hk
-    obtain ⟨_, _, _, e'⟩ := step_agree hs' hk' (hp ▸ h.symm) e
+    obtain ⟨_, _, _, e'⟩ := step_agree hs' hk' (hp ▸ h.symm hr) e
     rw [he] at e'
     cases e'
 
@@ -722,7 +739,8 @@ theorem Mem.Changes.agree {L N : Nat → Prop} {m m' : Mem} {w : Who} {P : List 
     obtain ⟨x', hx', hr, hw, hl⟩ := ho b x hx
     have hs := h.keeps.blocks b x hx
     rw [hx'] at hs ⊢
-    refine .some ⟨(Option.some.inj hs).symm, hr.symm, hw.symm, fun ha => ?_, fun ha i hi => ?_⟩
+    refine .some ⟨(Option.some.inj hs).symm, fun h => hr.symm.trans h, hw.symm, fun ha => ?_,
+      fun ha i hi => ?_⟩
     all_goals rcases hl with hl | ⟨hv, hbs⟩
     all_goals try simp [hL b x hb hl hx] at ha
     · exact hv.symm

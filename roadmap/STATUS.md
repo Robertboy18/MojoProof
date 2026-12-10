@@ -72,7 +72,7 @@ Records of GPU runs the cards cite: 4.
 
 | Card | Kind | Level | Evidence above the level | Scope of the cited theorems | Next | Corpus kernels |
 |---|---|---|---|---|---|---|
-| [gemv](kernels/cards/gemv.md): gemv_kernel, a matrix-vector product (TorchLean.Tensor.matVecLoop) | kernel | L0 | - | - | L1 needs a recorded GPU run (a conformance test, not a proof) | 2 |
+| [gemv](kernels/cards/gemv.md): gemv_kernel, a matrix-vector product (TorchLean.Tensor.matvecLoop) | kernel | L0 | - | - | L1 needs a recorded GPU run (a conformance test, not a proof) | 2 |
 | [layernorm](kernels/cards/layernorm.md): layer_norm_gpu, the 34 row-wise layer norm specializations (TorchLean.Tensor.layerNorm) | kernel | L0 | - | - | L1 needs a recorded GPU run (a conformance test, not a proof) | 34 |
 | [layout-mma](kernels/cards/layout-mma.md): the layout tensor-core tests, mma_layout_tc, matmul_naive and c_fragment_kernel (TorchLean.Tensor.matmul) | kernel | L0 | - | - | L1 needs a recorded GPU run (a conformance test, not a proof) | 13 |
 | [multistage-gemm](kernels/cards/multistage-gemm.md): multistage_gemm, the tiled tensor-core GEMM with asynchronous copies (TorchLean.Tensor.matmul) | kernel | L0 | - | - | L1 needs a recorded GPU run (a conformance test, not a proof) | 24 |

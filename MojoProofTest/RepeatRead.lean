@@ -34,13 +34,14 @@ The divisions `%37 = sdiv i, %22`, `%52 = sdiv %51, %16` and `%62 = sdiv i, %19`
 
 `Kernel.effAt` reads the store to `%29` (under the product guard, `Kernel.prodExt`) and the load
 `%71` of the offset map at `%61` as accesses, at the extents the test's launch needs (and at the
-rank-2 call's sizes, whose launch runs another specialization), and refuses the input's load
-`%79`, whose index adds the map's loaded entry (`riAccs`). `Kernel.idxUbMaps` bounds that index
+rank-2 call's sizes, whose launch runs another specialization), and at no map refuses the input's
+load `%79`, whose index adds the map's loaded entry (`riAccs`). `Kernel.idxUbMaps` bounds that index
 when the map's entries are below in_axis (`%3`, `Kernel.mapBnd`); `Kernel.idxUb`, at no map, does
-not (`riMapCnt`). At that map too `Kernel.effAt` refuses `%79`: `Kernel.accOf` asks its index to
-be a defined word read with no load (`Kernel.wordW`, `riIdxW`), and it adds the map's loaded
-entry. `Kernel.Foot.pre?` decides the map's entries below in_axis at the test's memory, the map
-`[0, 0, 2, 2, 2]`, and refuses a cell 3, at a footprint built by hand (`riPre`).
+not (`riMapCnt`). At that map `Kernel.effAt` reads `%79` as the input's access: `Kernel.accOf`
+asks its index to be a defined word with its integer loads read (`Kernel.wordWith`, `riIdxW`),
+and it adds the map's loaded entry. The footprint `Kernel.footOf` gives there is
+MojoProof/Kernels/RepeatFoot.lean's, and MojoProofTest/RepeatFoot.lean decides its caller's side
+at the test's arguments (`riCall`) and memory.
 
 `divFam` (tests/foot/div_sel.nvptx.ll, written by hand): thread `i` with `i < %1` stores
 `udiv(%1, d) + sdiv(i, d)` at `d = select (%1 == 0), 1, %1` to the destination's cell `i`;
@@ -199,12 +200,12 @@ def riIdxW : Option (Option Nat × Option Nat) := do
   some (Kernel.wordW P fn fuel (Kernel.defArgs fn) 64 c idx,
     Kernel.wordWith P fn fuel (Kernel.defArgs fn) true 64 c idx)
 
--- At the map too the input's read `%79` is refused, though `Kernel.idxUbMaps` bounds its index:
--- `Kernel.accOf` asks the index to be a defined word read with no load (`Kernel.wordW`), and it
--- adds the map's loaded entry `%72 = sext i32 %71`; with loads read it is a word of 64 bits. So
--- `Kernel.footOf` gives repeat_interleave's emit kernel no footprint at any of its maps.
+-- At the map the input's read `%79` is the input's access, its index bounded by
+-- `Kernel.idxUbMaps`: `Kernel.accOf` asks the index to be a defined word with its loads read
+-- (`Kernel.wordWith`), and it adds the map's loaded entry `%72 = sext i32 %71`, a word of 64 bits
+-- with loads read, none with no load read (`Kernel.wordW`).
 #guard (riAccs [(2, .word 3)]).map (fun l => l.map fun o => o.map (·.1)) ==
-  some [some 2, none, some 1]
+  some [some 2, some 0, some 1]
 #guard riIdxW == some (none, some 64)
 
 /-- `riText` with the map's load `%71` an `i64`, its `sext` an `add` of 0. -/
@@ -220,37 +221,14 @@ def riText64 : String :=
     | _ => false
 #guard (riMapCnt [(2, .word 3)] riText64).isNone
 
-/-- The arguments of the test's launch (MojoProofTest/RepeatEmit.lean's) at in_axis `inAxis`:
-the input, the output and the map in blocks 1, 2 and 3, out_axis 5, outer 1 and inner 1. -/
+/-- The arguments of the test's launch (MojoProofTest/RepeatFoot.lean says how they follow from
+the test) at in_axis `inAxis`: the input, the output and the map in blocks 1, 2 and 3, out_axis 5,
+outer 1 and inner 1. -/
 def riCall (inAxis : Nat) : List Val :=
   [.agg [Witness.ptr 1, .agg [.agg [.agg []], .agg [.agg []]]],
     .agg [Witness.ptr 2, .agg [.agg [.agg []], .agg [.agg []]]],
     .agg [Witness.ptr 3, .agg [.agg [Witness.int 64 5], .agg [.agg []]]],
     Witness.int 64 inAxis, Witness.int 64 5, Witness.int 64 1, Witness.int 64 1]
-
-/-- `Kernel.Foot.pre?` and its first failing conjunct (`preWhy`) at the test's launch's arguments
-(`riCall`) and memory (`Witness.mem`: the input's three floats, the output's five cells and the
-map's cells `map`), of the footprint with no buffer and no scalar whose one map is buffer 2 below
-in_axis (`%3`). A footprint built by hand: its map is the parameter of none of its buffers, so it
-meets neither `Kernel.Foot.load_maps`' premise `hro` nor, by `Kernel.footOf_maps_ro`, its `hF` at
-any paths. It is here because it is the one test of `Kernel.Foot.pre?`'s map conjunct
-(`Kernel.mapsOk`) and of `preWhy`'s line for it: no footprint `Kernel.footOf` gives in the tests
-has a map (this kernel gets none at its map: `riAccs` at the map, above). -/
-def riPre (inAxis : Nat) (map : List Nat) : Option (Bool × Option String) := do
-  let (P, fn, _) ← riAt
-  let F : Kernel.Foot :=
-    { bufs := [], scalars := [], launch := fun _ => true, maps := [(2, .word 3)] }
-  let m := Witness.mem P.layout
-    [(4, [1092616192, 1101004800, 1106247680]), (4, List.replicate 5 0), (4, map)]
-  some (F.pre? fn P.layout (riCall inAxis) m, preWhy F fn P.layout (riCall inAxis) m)
-
--- The map's test (`Kernel.mapsOk`, the field `maps`): at the test's map `[0, 0, 2, 2, 2]` and
--- in_axis 3 it passes; with a cell 3 at in_axis 3, or at in_axis 2, it fails, and `preWhy` names
--- the map.
-#guard riPre 3 [0, 0, 2, 2, 2] == some (true, none)
-#guard [riPre 3 [0, 0, 3, 2, 2], riPre 2 [0, 0, 2, 2, 2]].all fun
-  | some (false, some w) => w.startsWith "the map of parameter a2"
-  | _ => false
 
 /-- tests/foot/div_sel.nvptx.ll. -/
 def divText : String := include_str "../tests/foot/div_sel.nvptx.ll"

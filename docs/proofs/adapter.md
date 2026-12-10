@@ -116,13 +116,13 @@ stores one element per cell: what `Mem.tensor` (MojoProof/Sem/Buffer.lean) reads
    are apart, so after the writes the `l.stored t` bytes at `off i` are `bs i` if `i ∈ is` and the
    block's own otherwise (`Block.read_puts`). In the first case they decode to `enc (f i)` (the
    codec's round trip), in the second to `enc (x i)` (`blk` holds `x`). Both are `enc (y i)`
-   (`Tensor.Rep.get_ofFn`).
+   (`Tensor.get_ofCoordFn`).
 2. Through a codec a block holds at most one tensor, so the observation is `y` (`Mem.tensor_eq`).
 3. Binary32 words are a codec (`Layout.Codec.float`) and row-major offsets are apart
    (`apart_rowMajor`); rewrite `i ∈ is` by `i < n`.
 4. By 3, the observation is `i ↦ deliver (a i + c i) (k i)` (every cell is below `N`). With no NaN,
    `deliver r n = r` (`deliver_of_isNaN_eq_false`), and `(a + c) i = a i + c i`
-   (`Tensor.add_apply`), so the two tensors agree at every cell (`Tensor.Rep.ext`).
+   (`Tensor.add_apply`), so the two tensors agree at every cell (`Tensor.ext`).
 
 **Instances and twins.** A 16-byte block holding the zero tensor of shape `[4]`, row-major from 0:
 

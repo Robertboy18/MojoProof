@@ -57,12 +57,12 @@ open MojoProofTest.FloatRel (f32)
 /-- The binary32 vector `[2 ^ 24, 1, …, 1]` of length 40 (words `0x4b800000`, then 39 times
 `0x3f800000`), as a TorchLean tensor of shape `[40]`. -/
 def wv : Tensor (Model .binary32) [40] :=
-  Tensor.Rep.ofFn fun c => if c.1.val = 0 then f32 0x4b800000 else f32 0x3f800000
+  Tensor.ofCoordFn fun c => if c.1.val = 0 then f32 0x4b800000 else f32 0x3f800000
 
 /-- The binary32 `40 × 1` matrix of ones (word `0x3f800000`), as a TorchLean tensor of shape
 `[40, 1]`. -/
 def wA : Tensor (Model .binary32) [40, 1] :=
-  Tensor.Rep.ofFn fun _ => f32 0x3f800000
+  Tensor.ofCoordFn fun _ => f32 0x3f800000
 
 /-- The 40 binary32 factor pairs `(2 ^ 24, 1)`, then 39 times `(1, 1)`. -/
 def wd40 : List (Model .binary32 × Model .binary32) :=
@@ -99,12 +99,12 @@ theorem eq40 :
 /-- **The instance of `warpDot_vecMat`**, a test of one example: `warpDot` without the `contract`
 flag over the pairs of entry 0 of the product of `wv` and `wA` is finite, so it is within the
 error of `MojoProof.Core.laneGrade (.ieee .binary32) 32 5 2 40` at the real values with the grades
-`⟨0, 0⟩` of entry 0 of TorchLean's `contract v A _ _ [1] .vecMat` of the tensors mapped by
+`⟨0, 0⟩` of entry 0 of TorchLean's `contract v A _ _ [1] .vecmat` of the tensors mapped by
 `Model.toReal`. -/
 theorem error40 :
     |(warpDot false (fun _ _ => (0, 0)) (vecMatPairs wv wA 0)).toReal -
         (Tensor.contract (Tensor.map Model.toReal wv) (Tensor.map Model.toReal wA) _ _ [1]
-          .vecMat).getScalar 0| ≤
+          .vecmat).getScalar 0| ≤
       (MojoProof.Core.laneGrade (.ieee .binary32) 32 5 2 40 (fun i => (wv.getScalar i).toReal)
         (fun i => (Tensor.get2 wA i 0).toReal) (fun _ => ⟨0, 0⟩) (fun _ => ⟨0, 0⟩)).err :=
   warpDot_vecMat rfl false _ wv wA 0 (by rw [pairs40]; decide +kernel)
@@ -122,12 +122,12 @@ theorem eq8 :
 /-- **The instance of `groupDot_vecMat` at a group of 8 lanes**, a test of one example:
 `groupDot 3` without the `contract` flag over the pairs of entry 0 of the product of `wv` and
 `wA` is finite, so it is within the error of `MojoProof.Core.laneGrade (.ieee .binary32) 8 3 5 40` at
-the real values with the grades `⟨0, 0⟩` of entry 0 of TorchLean's `contract v A _ _ [1] .vecMat`
+the real values with the grades `⟨0, 0⟩` of entry 0 of TorchLean's `contract v A _ _ [1] .vecmat`
 of the tensors mapped by `Model.toReal`. -/
 theorem error8 :
     |(groupDot 3 false (fun _ _ => (0, 0)) (vecMatPairs wv wA 0)).toReal -
         (Tensor.contract (Tensor.map Model.toReal wv) (Tensor.map Model.toReal wA) _ _ [1]
-          .vecMat).getScalar 0| ≤
+          .vecmat).getScalar 0| ≤
       (MojoProof.Core.laneGrade (.ieee .binary32) 8 3 5 40 (fun i => (wv.getScalar i).toReal)
         (fun i => (Tensor.get2 wA i 0).toReal) (fun _ => ⟨0, 0⟩) (fun _ => ⟨0, 0⟩)).err :=
   groupDot_vecMat rfl 3 false _ wv wA 0 (by rw [pairs40]; decide +kernel)

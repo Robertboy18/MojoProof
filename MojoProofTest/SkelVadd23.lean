@@ -149,7 +149,8 @@ theorem EqOff.agree {b₀ : Nat} {m₁ m₂ : Mem} (h : EqOff b₀ m₁ m₂) {w
   cases hx : m₁.blocks b <;> cases hy : m₂.blocks b <;> intro hb <;> cases hb
   · exact .none
   · rename_i x y hxy
-    refine .some ⟨hxy.1, hxy.2.1, hxy.2.2.1, fun _ => hxy.2.2.2.1, fun _ i hi => ?_⟩
+    refine .some ⟨hxy.1, fun h => hxy.2.1.trans h, hxy.2.2.1, fun _ => hxy.2.2.2.1,
+      fun _ i hi => ?_⟩
     obtain ⟨hb₀, hs⟩ := hP b i hi
     exact hxy.2.2.2.2 (by simpa using hb₀) i (by rw [hxy.size]; exact hs y hy)
 
@@ -465,7 +466,8 @@ theorem memOk23 : ∃ g c, Grid.start Kernels.vadd.prog Kernels.vadd.fn_0 L23
       ((c n).scope m fr t.k).NamesIn (fun _ => True) :=
     fun _ _ _ _ => ⟨trivial, fun _ v _ => Val.namesIn_top v, fun _ _ _ => trivial⟩
   have hshape : ∀ m, EqOff 3 m g₀.mem → g₀.mem.SameShape (fun _ => True) m := fun m hI =>
-    (hI.agree (w := ⟨0, 0⟩) (P := []) fun _ _ ⟨_, ha, _⟩ => by cases ha).symm.sameShape
+    fun b hb => ((hI.agree (w := ⟨0, 0⟩) (S := fun _ => True) (P := [])
+      fun _ _ ⟨_, ha, _⟩ => by cases ha).sameShape b hb).symm
   refine Labels.MemOk.of_threads (fun mem => EqOff 3 mem g₀.mem) (RefStatus c g₀.mem) ?_
     ⟨EqOff.refl _ _, ?_⟩ ?_ ?_
   · rintro n t i args fn (h | ⟨t', f, h, -⟩) <;> cases h

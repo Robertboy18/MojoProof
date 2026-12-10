@@ -472,7 +472,7 @@ theorem Turns.cells {α : Type} [Storage α] {s : Shape} {l : Layout} {t : Ty} {
     (hall : ∀ i, ∃ n ∈ ns, cell n = some i) :
     (∃ β, m'.blocks b = some { blk with bytes := β }) ∧
       ∃ wr : Shape.Coord s → Nat, (∀ i, wr i ∈ ns ∧ cell (wr i) = some i) ∧
-        m'.Holds l b t enc off (Tensor.Rep.ofFn fun i => val (wr i)) := by
+        m'.Holds l b t enc off (Tensor.ofCoordFn fun i => val (wr i)) := by
   have e := h.blocks hR hb
   obtain ⟨β, hβ⟩ := Block.cells_bytes (off := off) (bs := bs) (cell := cell) ns blk
   obtain ⟨wr, hwr, hH⟩ := Block.holds_cells (val := val) hc hap hin hbs hu hall

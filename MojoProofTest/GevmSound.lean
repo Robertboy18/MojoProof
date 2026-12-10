@@ -24,7 +24,7 @@ that such a trace makes the done grid not bad, then the kernel's soundness by Th
 * `kernel_sound`: gevm_kernel is sound at `sig` (`MojoProof.Core.Kernel.Sound`) against
   `MojoProof.Core.Spec.vecMat` (`GevmSpec.ColsRule`) at every address choice and oracle family (the
   admission `True`): `grid`, `grid_bad`, `GevmSpec.cols_holds` and Theorem 0 at `sig`
-  (`kernel_sound_sig`); `gevm_torchLean`: the same against TorchLean's `.vecMat`
+  (`kernel_sound_sig`); `gevm_torchLean`: the same against TorchLean's `.vecmat`
   (`GevmSpec.TorchCols`, by `GevmSpec.torchCols_of_rule`);
 * `mem_closed`: the memory `GemvThread.mem B A` (gemv_kernel's caller memory at `M = K = 32`) is
   closed for gevm_kernel's arguments;
@@ -214,7 +214,7 @@ program, the corpus file), for every launch, sizes, argument values, caller's me
 matrix, width and input words with `kernel_sound`'s premises, and every grade `g` of the
 importer's `.matVec`: the kernel is sound at `sig` for the same admission (`True`) and output
 columns and `GevmSpec.TorchCols` (each column within the grade of
-`MojoProof.Core.vecMatLaneGrade 32 5 fun m => ⌈m / 32⌉` of TorchLean's `.vecMat` of every real vector and
+`MojoProof.Core.vecMatLaneGrade 32 5 fun m => ⌈m / 32⌉` of TorchLean's `.vecmat` of every real vector and
 matrix the input words approximate). `kernel_sound`, each done state's columns by
 `GevmSpec.torchCols_of_rule`. -/
 theorem gevm_torchLean {L : Launch} {m : Mem} {N K p0 bA bB : Nat} {x3 : BitVec 32}

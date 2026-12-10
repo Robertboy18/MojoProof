@@ -121,16 +121,17 @@ def footOfNoFits (P : Program) (fn : Func) (paths : List (List (Nat × List Cond
     | some bufs =>
       if !(bufs.all fun e => !e.writes || Kernel.guardExt e.extent) then none else
       let s₀ := (accs.flatten.filterMap (·.2)).eraseDups
-      let s₁ := s₀ ++ Kernel.bitScalars fn paths s₀
+      let s₁ := s₀ ++ Kernel.bitScalars fn paths s₀ bufs
       let scalars := s₁ ++ Kernel.prodScalars fn bufs s₁
-      let sc := scalars.map (·.param) ++ Kernel.defArgs fn
+      let words := (Kernel.bitWords fn paths s₀).filter fun qw => !scalars.any (·.param == qw.1)
+      let sc := scalars.map (·.param) ++ words.map (·.1) ++ Kernel.defArgs fn
       if (bufs.all fun e => e.xor.all fun q => scalars.any (·.param == q)) &&
           (bufs.all fun e => !(e.inv && e.writes)) &&
           (scalars.all fun s => fn.params[s.param]?.any (·.byval?.isNone)) &&
           (paths.all fun p => Kernel.pathConds P fn (p.length + 1) sc [] p) &&
           paths.all fun p => Kernel.pathObls P fn (p.length + 1) sc (bufs.map (·.param)) [] p &&
             Kernel.pathStores P fn (p.length + 1) sc [] p then
-        some { bufs, scalars, launch := Kernel.launchOf P fn, maps := [] }
+        some { bufs, scalars, launch := Kernel.launchOf P fn, maps := [], words }
       else none
 
 -- The mutant accepts `over`, its source's extent `2 ^ 63` bytes, which no caller's side meets;

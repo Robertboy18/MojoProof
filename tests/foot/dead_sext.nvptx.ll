@@ -1,7 +1,7 @@
 ; Written by hand for MojoProofTest/FootBase.lean, not compiled: base_lit1.nvptx.ll with a dead
 ; sext of %2 (%16, which no effect, condition or store reads): thread i (the global index
 ; ctaid.x * ntid.x + tid.x) with i < 1 copies the source's float at its base (cell 0) to the
-; destination's cell i. The sext faults when %2 is undef, so %2 is a footprint scalar.
+; destination's cell i. The sext faults when %2 is undef, so %2 is a footprint word.
 target datalayout = "e-p3:32:32-p4:32:32-p5:32:32-p6:32:32-p7:32:32-p101:32:32-i64:64-i128:128-i256:256-v16:16-v32:32-n16:32:64"
 target triple = "nvptx64-nvidia-cuda"
 

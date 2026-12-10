@@ -1234,9 +1234,10 @@ def Func.uses (fn : Func) (r : Nat) : Bool :=
 /-- The natural number that the characters `cs` spell in decimal: `cs` is nonempty and every
 character is one of `0`-`9`; otherwise `none`. LLVM's number syntax has no digit separator, so `_`
 is refused (core's `String.toNat?` skips a `_` between two digits, and would read `i3_2` as
-`i32`). The parser reads an integer type's width (`Parser.ty`) and the layout parser every number
-of a `target datalayout` specification (`Sem.Layout.parse`) by this one reader, and the evaluator
-a decimal float literal's digits (`Sem.floatLit`). Every function it calls is structural, so the
+`i32`). The parser reads an integer type's width (`Parser.ty`) and a numbered local's, global's
+or function's name (`Parser.define`, `Parser.defineGlob`), and the layout parser every number of
+a `target datalayout` specification (`Sem.Layout.parse`), by this one reader, and the evaluator a
+decimal float literal's digits (`Sem.floatLit`). Every function it calls is structural, so the
 kernel reduces it; `Sem.digits_toList` proves it equal to `String.toNat?` on every string of the
 characters `0`-`9`. -/
 def _root_.MojoProof.Sem.digits (cs : List Char) : Option Nat :=

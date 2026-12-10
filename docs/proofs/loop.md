@@ -851,6 +851,8 @@ place of the chain and the run the user gives today, and which statements change
   terms, and `mat` with no terms derives them from the program ("The paths and the chain from the
   program" above; for naive they are `[skipN]` and `[chainN]`, written by hand in
   MojoProofTest/NaiveThread.lean). Both leave the run `Hin` of a thread in bounds to the user.
+  `Kernel.chainOf` (MojoProof/Kernels/FootLoop.lean) is the same chain as a function, which the
+  footprint route reads (docs/proofs/safe.md, "The footprint through a counted loop").
 - `mat paths chains inv` (docs/proofs/kernel.md, "`Hin` from an invariant" and "The heads of
   the rounds") also generates `n.runInv`, the run of a thread in bounds from its entry facts,
   `Elem`, `Elem.Only` and `LoopIterWith` (an invariant's three facts at the heads of the rounds,

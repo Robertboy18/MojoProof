@@ -9,6 +9,8 @@ MojoProof.Kernels.fcrs_safe	MojoProof.Kernels.fcrs.prog	cudnn_filter_fcrs_to_krs
 MojoProof.Kernels.fcrs_safe.sound_of	MojoProof.Kernels.fcrs.prog	cudnn_filter_fcrs_to_krsc_float32_1_6e66d10b	summary	-
 MojoProof.Kernels.qrscfNk_safe	MojoProof.Kernels.qrscfNk.prog	conv3d_transpose_qrscf_to_nk_bfloat16_4a6ca6ec	safe	-
 MojoProof.Kernels.qrscfNk_safe.sound_of	MojoProof.Kernels.qrscfNk.prog	conv3d_transpose_qrscf_to_nk_bfloat16_4a6ca6ec	summary	-
+MojoProof.Kernels.repeat_safe	MojoProof.Kernels.repeatEmit.prog	repeat_interleave_emit_float32_256_038f86d8	safe	-
+MojoProof.Kernels.repeat_safe.sound_of	MojoProof.Kernels.repeatEmit.prog	repeat_interleave_emit_float32_256_038f86d8	summary	-
 MojoProof.Kernels.setBuf_safe	MojoProof.Kernels.setBuf.prog	nn_attention_gpu_mla_set_buf6A6A6A6A6A6A6A6A_ebe44f31e66accaa	safe	-
 MojoProof.Kernels.setBuf_safe.sound_of	MojoProof.Kernels.setBuf.prog	nn_attention_gpu_mla_set_buf6A6A6A6A6A6A6A6A_ebe44f31e66accaa	summary	-
 MojoProof.Kernels.vadd.correct	MojoProof.Kernels.vadd.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	correct	MojoProofTest.ElemSep.vadd_sep
@@ -59,6 +61,8 @@ MojoProofTest.FootHalf.safe7	MojoProofTest.FootHalf.half.prog	half_copy	safe	-
 MojoProofTest.FootInPlace.ip_safe	MojoProofTest.FootInPlace.ip.prog	double_inplace	safe	-
 MojoProofTest.FootInPlace.ip_safe.sound_of	MojoProofTest.FootInPlace.ip.prog	double_inplace	summary	-
 MojoProofTest.FootInPlace.safe7	MojoProofTest.FootInPlace.ip.prog	double_inplace	safe	-
+MojoProofTest.FootMap.mgFam	MojoProofTest.FootMap.mg.prog	map_guard	safe	-
+MojoProofTest.FootMap.mgFam.sound_of	MojoProofTest.FootMap.mg.prog	map_guard	summary	-
 MojoProofTest.FootXor.agFam	MojoProofTest.FootXor.ag.prog	and_guard	safe	-
 MojoProofTest.FootXor.agFam.sound_of	MojoProofTest.FootXor.ag.prog	and_guard	summary	-
 MojoProofTest.FootXor.blkFam.sound_of	MojoProofTest.FootXor.blk.prog	xor_copy_blk	summary	-
@@ -108,10 +112,6 @@ MojoProofTest.HelpWanted.Remap.k.apart	MojoProofTest.HelpWanted.Remap.ir.prog	in
 MojoProofTest.HelpWanted.Remap.k.safe	MojoProofTest.HelpWanted.Remap.ir.prog	indexer_remap_b8_048677ff	safe	-
 MojoProofTest.HelpWanted.Remap.k.safe_at	MojoProofTest.HelpWanted.Remap.ir.prog	indexer_remap_b8_048677ff	safe	-
 MojoProofTest.HelpWanted.Remap.k.sound_of	MojoProofTest.HelpWanted.Remap.ir.prog	indexer_remap_b8_048677ff	summary	-
-MojoProofTest.HelpWanted.RepeatEmit.k.apart	MojoProofTest.HelpWanted.RepeatEmit.ir.prog	repeat_interleave_emit_float32_256_038f86d8	safe	MojoProofTest.HelpWanted.RepeatEmit.k.obs
-MojoProofTest.HelpWanted.RepeatEmit.k.safe	MojoProofTest.HelpWanted.RepeatEmit.ir.prog	repeat_interleave_emit_float32_256_038f86d8	safe	-
-MojoProofTest.HelpWanted.RepeatEmit.k.safe_at	MojoProofTest.HelpWanted.RepeatEmit.ir.prog	repeat_interleave_emit_float32_256_038f86d8	safe	-
-MojoProofTest.HelpWanted.RepeatEmit.k.sound_of	MojoProofTest.HelpWanted.RepeatEmit.ir.prog	repeat_interleave_emit_float32_256_038f86d8	summary	-
 MojoProofTest.HelpWanted.Serial.k.safe	MojoProofTest.HelpWanted.Serial.ir.prog	cumsum_serial_float32_False_False_False_2b853b00	safe	-
 MojoProofTest.HelpWanted.SetZero.k.safe	MojoProof.Kernels.setBuf.prog	nn_attention_gpu_mla_set_buf6A6A6A6A6A6A6A6A_ebe44f31e66accaa	safe	-
 MojoProofTest.HelpWanted.SetZero.k.safe_at	MojoProof.Kernels.setBuf.prog	nn_attention_gpu_mla_set_buf6A6A6A6A6A6A6A6A_ebe44f31e66accaa	safe	-
@@ -142,12 +142,14 @@ MojoProofTest.ProdFoot.pgFam	MojoProofTest.ProdFoot.pg.prog	prod_guard	safe	-
 MojoProofTest.ProdFoot.pgFam.sound_of	MojoProofTest.ProdFoot.pg.prog	prod_guard	summary	-
 MojoProofTest.ProdFoot.safe6	MojoProofTest.ProdFoot.pg.prog	prod_guard	safe	-
 MojoProofTest.QrscfFoot.qSafe	MojoProof.Kernels.qrscfNk.prog	conv3d_transpose_qrscf_to_nk_bfloat16_4a6ca6ec	safe	-
-MojoProofTest.RepeatEmit.k.apart	MojoProofTest.HelpWanted.RepeatEmit.ir.prog	repeat_interleave_emit_float32_256_038f86d8	safe	MojoProofTest.RepeatEmit.k.obs
-MojoProofTest.RepeatEmit.k.safe_at	MojoProofTest.HelpWanted.RepeatEmit.ir.prog	repeat_interleave_emit_float32_256_038f86d8	safe	-
+MojoProofTest.RepeatFoot.rSafe	MojoProof.Kernels.repeatEmit.prog	repeat_interleave_emit_float32_256_038f86d8	safe	-
+MojoProofTest.RepeatFoot.sixSafe	MojoProof.Kernels.repeatEmit.prog	repeat_interleave_emit_float32_256_038f86d8	safe	-
 MojoProofTest.RepeatRead.absFam	MojoProofTest.RepeatRead.sdivAbs.prog	sdiv_abs	safe	-
 MojoProofTest.RepeatRead.absFam.sound_of	MojoProofTest.RepeatRead.sdivAbs.prog	sdiv_abs	summary	-
 MojoProofTest.RepeatRead.divFam	MojoProofTest.RepeatRead.divSel.prog	div_sel	safe	-
 MojoProofTest.RepeatRead.divFam.sound_of	MojoProofTest.RepeatRead.divSel.prog	div_sel	summary	-
+MojoProofTest.RepeatRw.emit_safe_at	MojoProof.Kernels.repeatEmit.prog	repeat_interleave_emit_float32_256_038f86d8	safe	-
+MojoProofTest.RepeatRw.six_safe_at	MojoProof.Kernels.repeatEmit.prog	repeat_interleave_emit_float32_256_038f86d8	safe	-
 MojoProofTest.SafeRoute.vaddCtxOk.safe_at	MojoProof.Kernels.vadd.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	safe	-
 MojoProofTest.SafeRoute.vaddD.safe_at	MojoProof.Kernels.vadd.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	safe	-
 MojoProofTest.SafeRoute.vaddDW.safe_at	MojoProof.Kernels.vadd.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	safe	-

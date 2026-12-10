@@ -275,12 +275,12 @@ example := total_eq cx 0 vS (fun r _ => cx.oracle (Nat.pair (0 + (4 * r + 3)) 0)
 /-- The binary32 `1 × 32` matrix whose row holds `vS`'s lane values (`2 ^ 24` at column 0, `1` at
 columns 1 and 17, `+0` elsewhere), as a TorchLean tensor of shape `[1, 32]`. A test definition. -/
 def A32 : TorchLean.Tensor (Model FloatTy.float.fmt) [1, 32] :=
-  TorchLean.Tensor.Rep.ofFn fun c => vS c.2.1.val
+  TorchLean.Tensor.ofCoordFn fun c => vS c.2.1.val
 
 /-- The binary32 vector of 32 ones (`0x3f800000`), as a TorchLean tensor of shape `[32]`. A test
 definition. -/
 def v32 : TorchLean.Tensor (Model FloatTy.float.fmt) [32] :=
-  TorchLean.Tensor.Rep.ofFn fun _ => Model.ofNatBits 0x3f800000
+  TorchLean.Tensor.ofCoordFn fun _ => Model.ofNatBits 0x3f800000
 
 /-- The input words of `MojoProof.Tile.matVecEnc` at size `(1, 32)` and width 32: `vS j` at matrix
 position `(0, j)` and `1` at every vector position. A test definition. -/

@@ -23,7 +23,7 @@ and every oracle; a kernel's theorem is then a corollary at its pairs (`matVecPa
 Definitions:
 * `stride w l xs`: the elements of `xs` at the positions `≡ l (mod w)`, in order.
 * `vecMatPairs v A j`: the factor pairs `(v.getScalar k, get2 A k j)` of entry `j` of the product
-  of the vector `v` and the matrix `A` (TorchLean's `contract v A _ _ [n] .vecMat`).
+  of the vector `v` and the matrix `A` (TorchLean's `contract v A _ _ [n] .vecmat`).
 * `groupDot k c o ps`: lane 0's value after the `k` rounds of FloatLib's `Model.add` at the
   offsets `bflyOffsets k`, from lane `l`'s value `dotLoop c (o l) (Model.zero fmt false)
   (stride (2 ^ k) l ps)`, for a group of `2 ^ k` lanes; `warpDot` is `groupDot 5`, a warp's
@@ -266,41 +266,41 @@ def vecMatPairs (v : Tensor (Model fmt) [m]) (A : Tensor (Model fmt) [m, n]) (j 
 /-- **The exact gevm cell is TorchLean's real vector-matrix product**: in every format, for all
 sizes, vectors `v` (length `m`), matrices `A` (`m × n`) of words and indices `j`, the sum of the
 products of the real values of `vecMatPairs v A j` is entry `j` of TorchLean's
-`contract v' A' _ _ [n] .vecMat` over `ℝ`, with `v'`, `A'` the maps of `v`, `A` by
+`contract v' A' _ _ [n] .vecmat` over `ℝ`, with `v'`, `A'` the maps of `v`, `A` by
 `Model.toReal`. -/
 theorem vecMat_cell_real (v : Tensor (Model fmt) [m]) (A : Tensor (Model fmt) [m, n])
     (j : Fin n) :
     ((vecMatPairs v A j).map fun ab => ab.1.toReal * ab.2.toReal).sum =
       (Tensor.contract (Tensor.map Model.toReal v) (Tensor.map Model.toReal A) _ _ [n]
-        .vecMat).getScalar j := by
-  rw [Tensor.getScalar_contract_vecMat]
-  simp only [Tensor.get2, Tensor.unstack_map, Tensor.getScalar_map]
+        .vecmat).getScalar j := by
+  rw [Tensor.getScalar_contract_vecmat]
+  simp only [Tensor.get2_map, Tensor.getScalar_map]
   exact dotSum_ofFn _
 
 /-- **The exact warp value of a gemv row is TorchLean's real matrix-vector entry**: in every
 format, for all sizes, matrices `A` (`m × n`), vectors `v` (length `n`), indices `i`, offsets,
 lanes `l` and widths `w` whose lanes are lane `l`'s leaves once (`bfly_stride`), the rounds of `+`
 over the exact sums of the strided lists of `matVecPairs A v i` give entry `i` of
-`contract A' v' _ _ [m] .matVec` over `ℝ`, with `A'`, `v'` the maps by `Model.toReal`. -/
+`contract A' v' _ _ [m] .matvec` over `ℝ`, with `A'`, `v'` the maps by `Model.toReal`. -/
 theorem bfly_matVec (A : Tensor (Model fmt) [m, n]) (v : Tensor (Model fmt) [n]) (i : Fin m)
     {ms : List Nat} {w l : Nat} (hp : (bflyTree ms l).leaves.Perm (List.range w)) :
     bflyRounds (· + ·) ms (fun j => ((stride w j (matVecPairs A v i)).map fun ab =>
         ab.1.toReal * ab.2.toReal).sum) l =
       (Tensor.contract (Tensor.map Model.toReal A) (Tensor.map Model.toReal v) _ _ [m]
-        .matVec).getScalar i :=
+        .matvec).getScalar i :=
   (bfly_stride hp _ _).trans (matVec_cell_real A v i)
 
 /-- **The exact warp value of a gevm column is TorchLean's real vector-matrix entry**: in every
 format, for all sizes, vectors `v` (length `m`), matrices `A` (`m × n`), indices `j`, offsets,
 lanes `l` and widths `w` whose lanes are lane `l`'s leaves once (`bfly_stride`), the rounds of `+`
 over the exact sums of the strided lists of `vecMatPairs v A j` give entry `j` of
-`contract v' A' _ _ [n] .vecMat` over `ℝ`, with `v'`, `A'` the maps by `Model.toReal`. -/
+`contract v' A' _ _ [n] .vecmat` over `ℝ`, with `v'`, `A'` the maps by `Model.toReal`. -/
 theorem bfly_vecMat (v : Tensor (Model fmt) [m]) (A : Tensor (Model fmt) [m, n]) (j : Fin n)
     {ms : List Nat} {w l : Nat} (hp : (bflyTree ms l).leaves.Perm (List.range w)) :
     bflyRounds (· + ·) ms (fun k => ((stride w k (vecMatPairs v A j)).map fun ab =>
         ab.1.toReal * ab.2.toReal).sum) l =
       (Tensor.contract (Tensor.map Model.toReal v) (Tensor.map Model.toReal A) _ _ [n]
-        .vecMat).getScalar j :=
+        .vecmat).getScalar j :=
   (bfly_stride hp _ _).trans (vecMat_cell_real v A j)
 
 /-! ## The roundoff with contraction allowed -/
@@ -394,14 +394,14 @@ in every IEEE format, for all sizes, matrices `A` (`m × n`), vectors `v` (lengt
 `i`, every `k` (a group of `2 ^ k` lanes), flag `c` and oracle family `o`, if
 `groupDot k c o (matVecPairs A v i)` is finite, it is within the error of
 `laneGrade (.ieee fmt) (2 ^ k) k ⌈n / 2 ^ k⌉ n` at the real values of row `i` and `v` with the
-grades `⟨0, 0⟩` of entry `i` of `contract A' v' _ _ [m] .matVec`, with `A'`, `v'` the maps by
+grades `⟨0, 0⟩` of entry `i` of `contract A' v' _ _ [m] .matvec`, with `A'`, `v'` the maps by
 `Model.toReal` (`groupDot_error`, `matVec_cell_real`). -/
 theorem groupDot_matVec (hfmt : fmt.isIEEE = true) (k : Nat) (c : Bool)
     (o : Nat → Nat → Nat × Nat) (A : Tensor (Model fmt) [m, n]) (v : Tensor (Model fmt) [n])
     (i : Fin m) (h : (groupDot k c o (matVecPairs A v i)).isFinite = true) :
     |(groupDot k c o (matVecPairs A v i)).toReal -
         (Tensor.contract (Tensor.map Model.toReal A) (Tensor.map Model.toReal v) _ _ [m]
-          .matVec).getScalar i| ≤
+          .matvec).getScalar i| ≤
       (MojoProof.Core.laneGrade (.ieee fmt) (2 ^ k) k ((n + (2 ^ k - 1)) / 2 ^ k) n
         (fun j => (Tensor.get2 A i j).toReal) (fun j => (v.getScalar j).toReal) (fun _ => ⟨0, 0⟩)
         (fun _ => ⟨0, 0⟩)).err := by
@@ -412,14 +412,14 @@ theorem groupDot_matVec (hfmt : fmt.isIEEE = true) (k : Nat) (c : Bool)
 every IEEE format, for all sizes, matrices `A` (`m × n`), vectors `v` (length `n`), indices `i`,
 every flag `c` and oracle family `o`, if `warpDot c o (matVecPairs A v i)` is finite, it is within
 the error of `laneGrade (.ieee fmt) 32 5 ⌈n / 32⌉ n` at the real values with the grades `⟨0, 0⟩`
-of entry `i` of `contract A' v' _ _ [m] .matVec`, with `A'`, `v'` the maps by `Model.toReal`:
+of entry `i` of `contract A' v' _ _ [m] .matvec`, with `A'`, `v'` the maps by `Model.toReal`:
 `groupDot_matVec` at `k = 5`. -/
 theorem warpDot_matVec (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat → Nat × Nat)
     (A : Tensor (Model fmt) [m, n]) (v : Tensor (Model fmt) [n]) (i : Fin m)
     (h : (warpDot c o (matVecPairs A v i)).isFinite = true) :
     |(warpDot c o (matVecPairs A v i)).toReal -
         (Tensor.contract (Tensor.map Model.toReal A) (Tensor.map Model.toReal v) _ _ [m]
-          .matVec).getScalar i| ≤
+          .matvec).getScalar i| ≤
       (MojoProof.Core.laneGrade (.ieee fmt) 32 5 ((n + 31) / 32) n (fun j => (Tensor.get2 A i j).toReal)
         (fun j => (v.getScalar j).toReal) (fun _ => ⟨0, 0⟩) (fun _ => ⟨0, 0⟩)).err :=
   groupDot_matVec hfmt 5 c o A v i h
@@ -429,14 +429,14 @@ product**: in every IEEE format, for all sizes, vectors `v` (length `m`), matric
 (`m × n`), indices `j`, every `k` (a group of `2 ^ k` lanes), flag `c` and oracle family `o`, if
 `groupDot k c o (vecMatPairs v A j)` is finite, it is within the error of
 `laneGrade (.ieee fmt) (2 ^ k) k ⌈m / 2 ^ k⌉ m` at the real values of `v` and column `j` with
-the grades `⟨0, 0⟩` of entry `j` of `contract v' A' _ _ [n] .vecMat`, with `v'`, `A'` the maps by
+the grades `⟨0, 0⟩` of entry `j` of `contract v' A' _ _ [n] .vecmat`, with `v'`, `A'` the maps by
 `Model.toReal` (`groupDot_error`, `vecMat_cell_real`). -/
 theorem groupDot_vecMat (hfmt : fmt.isIEEE = true) (k : Nat) (c : Bool)
     (o : Nat → Nat → Nat × Nat) (v : Tensor (Model fmt) [m]) (A : Tensor (Model fmt) [m, n])
     (j : Fin n) (h : (groupDot k c o (vecMatPairs v A j)).isFinite = true) :
     |(groupDot k c o (vecMatPairs v A j)).toReal -
         (Tensor.contract (Tensor.map Model.toReal v) (Tensor.map Model.toReal A) _ _ [n]
-          .vecMat).getScalar j| ≤
+          .vecmat).getScalar j| ≤
       (MojoProof.Core.laneGrade (.ieee fmt) (2 ^ k) k ((m + (2 ^ k - 1)) / 2 ^ k) m
         (fun i => (v.getScalar i).toReal) (fun i => (Tensor.get2 A i j).toReal) (fun _ => ⟨0, 0⟩)
         (fun _ => ⟨0, 0⟩)).err := by
@@ -448,14 +448,14 @@ product**: in every IEEE format, for all sizes, vectors `v` (length `m`), matric
 (`m × n`), indices `j`, every flag `c` and oracle family `o`, if
 `warpDot c o (vecMatPairs v A j)` is finite, it is within the error of
 `laneGrade (.ieee fmt) 32 5 ⌈m / 32⌉ m` at the real values with the grades `⟨0, 0⟩` of entry `j`
-of `contract v' A' _ _ [n] .vecMat`, with `v'`, `A'` the maps by `Model.toReal`:
+of `contract v' A' _ _ [n] .vecmat`, with `v'`, `A'` the maps by `Model.toReal`:
 `groupDot_vecMat` at `k = 5`. -/
 theorem warpDot_vecMat (hfmt : fmt.isIEEE = true) (c : Bool) (o : Nat → Nat → Nat × Nat)
     (v : Tensor (Model fmt) [m]) (A : Tensor (Model fmt) [m, n]) (j : Fin n)
     (h : (warpDot c o (vecMatPairs v A j)).isFinite = true) :
     |(warpDot c o (vecMatPairs v A j)).toReal -
         (Tensor.contract (Tensor.map Model.toReal v) (Tensor.map Model.toReal A) _ _ [n]
-          .vecMat).getScalar j| ≤
+          .vecmat).getScalar j| ≤
       (MojoProof.Core.laneGrade (.ieee fmt) 32 5 ((m + 31) / 32) m (fun i => (v.getScalar i).toReal)
         (fun i => (Tensor.get2 A i j).toReal) (fun _ => ⟨0, 0⟩) (fun _ => ⟨0, 0⟩)).err :=
   groupDot_vecMat hfmt 5 c o v A j h

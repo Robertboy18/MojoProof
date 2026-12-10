@@ -119,7 +119,7 @@ theorem lnorm_iota (k : ℕ) (hk : k ≤ 24) (g b : Fin (2 ^ k) → Model .binar
         lnDev (Model.unitRoundoffAt .binary32) (Model.underflowErrorAt .binary32) (2 ^ k : ℕ) k
           ((((2 ^ k : ℕ) : ℝ) ^ 2 - 1) / 12) / ((((2 ^ k : ℕ) : ℝ) ^ 2 - 1) / 12 + e) < 1) :
     MixedError (lnorm (halveFin k) (iota _) g b ε o fused j).toReal
-      (TorchLean.TransformerBlock.layerNorm (fun j => (g j).toReal) (fun j => (b j).toReal)
+      (TorchLean.Roundoff.TransformerBlock.layerNorm (fun j => (g j).toReal) (fun j => (b j).toReal)
         ε.toReal (fun j => (iota (2 ^ k) j).toReal) j)
       (Model.unitRoundoffAt .binary32)
       (lnErr (Model.unitRoundoffAt .binary32) (Model.underflowErrorAt .binary32)

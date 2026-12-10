@@ -67,10 +67,10 @@ theorem byval_codec : lV.Codec (.struct [.ptr 0, tyU]) (fun p : Ptr => Val.agg [
   Layout.Codec.ptrArg lV 0 (by decide +kernel) (by decide +kernel) rfl rfl rfl
 
 /-- 1.0 in each of 5 cells. -/
-def x5 : Tensor (Model FloatTy.float.fmt) [5] := Tensor.Rep.ofFn fun _ => f32 0x3f800000
+def x5 : Tensor (Model FloatTy.float.fmt) [5] := Tensor.ofCoordFn fun _ => f32 0x3f800000
 
 /-- 2.0 in each of 5 cells. -/
-def y5 : Tensor (Model FloatTy.float.fmt) [5] := Tensor.Rep.ofFn fun _ => f32 0x40000000
+def y5 : Tensor (Model FloatTy.float.fmt) [5] := Tensor.ofCoordFn fun _ => f32 0x40000000
 
 /-- The caller memory `Map2.mem` builds for `x5`, `y5` and an output of 5 cells at alignment 16,
 block `i + 1` at address `16 (i + 1)` in both spaces. -/
@@ -193,12 +193,12 @@ abbrev lN : Layout := MojoProofTest.SymPhi.naive.prog.layout
 /-- A `2 × 768` binary32 matrix whose cells all differ: cell `(r, k)` is the word
 `0x3f800000 + 768 r + k`. -/
 def xN : Tensor (Model FloatTy.float.fmt) [2, 768] :=
-  Tensor.Rep.ofFn fun c => f32 (0x3f800000 + c.1.val * 768 + c.2.1.val)
+  Tensor.ofCoordFn fun c => f32 (0x3f800000 + c.1.val * 768 + c.2.1.val)
 
 /-- A `3 × 768` binary32 matrix whose cells all differ: cell `(r, k)` is the word
 `0x40000000 + 768 r + k`. -/
 def yN : Tensor (Model FloatTy.float.fmt) [3, 768] :=
-  Tensor.Rep.ofFn fun c => f32 (0x40000000 + c.1.val * 768 + c.2.1.val)
+  Tensor.ofCoordFn fun c => f32 (0x40000000 + c.1.val * 768 + c.2.1.val)
 
 /-- The caller memory `Mat.mem` builds for `xN`, `yN` and an output of row stride 50257 at
 alignment 4, block `i + 1` at address `4 (i + 1)` in both spaces. -/

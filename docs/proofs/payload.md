@@ -1331,17 +1331,13 @@ faults), `nnan` and `ninf` (`contract` is allowed), words `a`, `b` one of which 
 oracle number `k`, `floatOp t op fm` on their scalars gives the scalar of a NaN
 (`floatOp_isNaN`).
 
-Proof. FloatLib's `Proof.add_eq_spec` (and `sub_`, `mul_`, `div_`) rewrites each operation to its
-specification. `Spec.add x y` matches on `toDyadic? x, toDyadic? y`; a NaN has no dyadic value
-(`toDyadic?_eq_none_of_isNaN`), so the first arm is impossible and the result is `chooseNaN2 x y`'s
-NaN: `chooseNaN2` is `none` only if neither operand is a NaN (`chooseNaN2_eq_none_iff`), and what it
-returns is a NaN (`isNaN_of_chooseNaN2_eq_some`). `Spec.sub x y` is `Spec.add x (neg y)`, and `neg`
-keeps a NaN a NaN (`isNaN_neg`). `Spec.mul` has `add`'s shape; `Spec.div` falls through to
-`divSpecial`, which matches on `chooseNaN2` first. At `floatBin` (`floatBin_ofFloat`): the result
-is `deliver (f a b) (k / 3)`, which `withFlags` returns unchanged when neither `nnan` nor `ninf` is
-set, and `deliver` keeps a NaN a NaN (`isNaN_deliver`). FloatLib v4.1.0 has no such lemma; these
-lines answer FloatLib request 1 (NaN propagation) on our side. Instances and twins: `nan_row_inst`,
-`nan_row_twin` in MojoProofTest/FloatRel.lean.
+Proof. Each of `fadd`, `fsub`, `fmul` and `fdiv` is FloatLib's operation at the nearest rounding
+(`fbin`), so FloatLib v4.3.0's `Model.isNaN_add_of_isNaN` (or its `sub`, `mul`, `div` form, each
+in every rounding direction) gives the NaN. At `floatBin` (`floatBin_ofFloat`): the result is
+`deliver (f a b) (k / 3)`, which `withFlags` returns unchanged when neither `nnan` nor `ninf` is
+set, and `deliver` keeps a NaN a NaN (`isNaN_deliver`). `deliver` and `withFlags` are ours, so
+`isNaN_deliver` is proved here. Instances and twins: `nan_row_inst`, `nan_row_twin` in
+MojoProofTest/FloatRel.lean.
 
 **Row: NaN equivalence under free oracles** (`floatOp_nanEq`). For every float type `t`, operator
 `op` other than `frem` (`fadd`, `fsub`, `fmul`, `fdiv`) and flags `fm` with `nnan = false` and

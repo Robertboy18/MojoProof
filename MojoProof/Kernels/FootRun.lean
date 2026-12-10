@@ -45,7 +45,7 @@ footprint and the caller's side of it (`Kernel.footOf`, MojoProof/Kernels/Foot.l
   that occurrence, whatever other effects of the path have an equal access (the premise `ht` of
   `Sym.Kernel.Foot.Pre.taken_lt`; `Sym.Kernel.effAcc_guard`, `Sym.Kernel.guardsTo_mem`).
 * `Sym.Kernel.footOf_scalar_ty`: each scalar of a footprint is an integer parameter of its width,
-  the width of its guard's count (`Sym.Kernel.guardCount_ty`), of its bitwise node or of its
+  the width of its guard's count (`Sym.Kernel.guardCount_ty`), of its bitwise partner or of its
   product (`Sym.Kernel.bitScalars_ty`, `Sym.Kernel.prodScalars_ty`).
 * `Sym.WalkWith.dest_lastWith`, `Sym.WalkWith.dests` and `Sym.WalkWith.taken_at`: on a walk
   (`WalkWith`, the path `pathTree_sound` gives), each block's exit at its entry valuation
@@ -92,8 +92,9 @@ on a pointer of the access's space, whose size is the access type's store size, 
 extension of a word parameter, `.word q` with the scalar `q`, or a literal below
 `Kernel.countBound` at its width and `tw`, `.const c` with none), `e` is written for a store
 and read for a load, and its partner (`Kernel.FootBuf`'s field `xor`) is the guards'
-(`Kernel.xorQ`); or the access is a load whose index is a 64-bit word (`Kernel.wordW` at no
-scalar) with a bound `B` under the guards `gs` at the maps `maps` (`Kernel.idxUbMaps`), the
+(`Kernel.xorQ`); or the access is a load whose index is a 64-bit word read with the `noundef`
+integer parameters and the held integer loads (`Kernel.wordWith` at `Kernel.defArgs` with `ld`)
+with a bound `B` under the guards `gs` at the maps `maps` (`Kernel.idxUbMaps`), the
 count term is
 `Kernel.idxCnt B`, `s` is none and `e` is read and not written; or the access is a load or a
 store at a thread's partner cell, `Kernel.xorCnt` reading its index under `gs` with the partner
@@ -120,7 +121,7 @@ theorem Kernel.accOf_some {P : Program} {fn : Func} {fuel : Nat}
       ((∃ k tw, Kernel.indexKey P fn fuel ctx₁ idx = some (k, tw) ∧
           gs.findSome? (Kernel.guardBound fn fuel tw k) = some (cnt, s) ∧ e.writes = st ∧
           e.reads = !st ∧ e.xor = Kernel.xorQ P fn fuel gs) ∨
-        (∃ B, Kernel.wordW P fn fuel (Kernel.defArgs fn) 64 ctx₁ idx = some 64 ∧
+        (∃ B, Kernel.wordWith P fn fuel (Kernel.defArgs fn) true 64 ctx₁ idx = some 64 ∧
           Kernel.idxUbMaps P fn fuel maps gs 64 ctx₁ idx = some B ∧ cnt = Kernel.idxCnt B ∧
           s = none ∧ st = false ∧ e.writes = false ∧ e.reads = true) ∨
         (∃ q sc, Kernel.xorCnt P fn fuel gs sp (P.layout.stored t) ctx₁ idx =
@@ -185,7 +186,8 @@ theorem Kernel.accOf_some {P : Program} {fn : Func} {fuel : Nat}
 -- `Kernel.accOf_some`'s 0b79b783 form, at a buffer with no partner and guards none of which
 -- `Kernel.guardProd` reads (`hnp`): an access is read at a guard's count or at a bounded index (an
 -- access at a partner cell, the third case above, gives its buffer a partner, the first case's
--- partner is dropped, and the fourth case is a product guard's), at no map.
+-- partner is dropped, and the fourth case is a product guard's), at no map; its bounded index is
+-- read with the held integer loads (`Kernel.wordWith`), as `Kernel.accOf` now reads it.
 example {P : Program} {fn : Func} {fuel : Nat} {ctx : List Summary}
     {gs : List (List Summary × SVal × Bool)} {st inv : Bool} {t : Ty} {sp : Nat} {al : Option Nat}
     {p : SVal} {e : Kernel.FootBuf} {s : Option Kernel.FootScalar}
@@ -200,7 +202,7 @@ example {P : Program} {fn : Func} {fuel : Nat} {ctx : List Summary}
       ((∃ k tw, Kernel.indexKey P fn fuel ctx₁ idx = some (k, tw) ∧
           gs.findSome? (Kernel.guardBound fn fuel tw k) = some (cnt, s) ∧ e.writes = st ∧
           e.reads = !st) ∨
-        ∃ B, Kernel.wordW P fn fuel (Kernel.defArgs fn) 64 ctx₁ idx = some 64 ∧
+        ∃ B, Kernel.wordWith P fn fuel (Kernel.defArgs fn) true 64 ctx₁ idx = some 64 ∧
           Kernel.idxUb P fn fuel gs 64 ctx₁ idx = some B ∧ cnt = Kernel.idxCnt B ∧ s = none ∧
           st = false ∧ e.writes = false ∧ e.reads = true) ∧
       e.extent = .mul cnt (.const (P.layout.stored t)) ∧ e.space = sp ∧
@@ -622,14 +624,14 @@ theorem Kernel.pathAccs_bound {P : Program} {fn : Func} {fuel : Nat}
 /-- **A footprint's scalars are bounded below their sign bits**: for every program `P`, kernel
 `fn`, list of paths and footprint `F` that `Kernel.footOf P fn paths` gives, every scalar of `F`
 has bound at most `2 ^ (w - 1)` at its width `w`: its scalars are its paths' accesses' and its
-bitwise nodes' and its product counts' parameters (`Kernel.footOf_some`, `Kernel.pathAccs_bound`,
-`Kernel.bitScalars_bound`, `Kernel.prodScalars_bound`). So a scalar's argument below its bound
-(`Kernel.Foot.Pre`'s field `scalars`) is below its sign bit, the premise on the count of
-`Kernel.guardCount_lt`. -/
+bitwise partners' and its product counts' parameters (`Kernel.footOf_parts`,
+`Kernel.pathAccs_bound`, `Kernel.bitScalars_bound`, `Kernel.prodScalars_bound`). So a scalar's
+argument below its bound (`Kernel.Foot.Pre`'s field `scalars`) is below its sign bit, the premise
+on the count of `Kernel.guardCount_lt`. -/
 theorem Kernel.footOf_bound {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot}
     (hF : Kernel.footOf P fn paths = some F) : ∀ s ∈ F.scalars, s.bound ≤ 2 ^ (s.width - 1) := by
-  obtain ⟨accs, h1, -, h3, -⟩ := Kernel.footOf_some hF
+  obtain ⟨accs, h1, -, h3, -⟩ := Kernel.footOf_parts hF
   intro s hs
   rw [h3, List.mem_append, List.mem_append] at hs
   rcases hs with (hs | hs) | hs
@@ -1257,12 +1259,12 @@ theorem Kernel.guardCount_ty {fn : Func} {fuel : Nat} {k : Nat ⊕ (Nat × SVal)
 /-- **A footprint's scalars are integer parameters of their widths**: for every program `P`,
 kernel `fn`, list of paths and footprint `F` that `Kernel.footOf P fn paths` gives, the
 parameter of each scalar `s` of `F` has type `i<w>` at `s`'s width `w`: `s` is the scalar of an
-access of a path (`Kernel.footOf_some`, `Kernel.pathAccs_mem`; one at a buffer's base has none,
+access of a path (`Kernel.footOf_parts`, `Kernel.pathAccs_mem`; one at a buffer's base has none,
 `Kernel.effAt_cases`), bounded by a guard whose count is
 `s`'s parameter at `s`'s width (`Kernel.effAcc_guard`, `Kernel.guardBound_some`,
 `Kernel.guardCount_ty`): a literal count has no scalar; or the parameter that an operand of a
-`xor` or an `and` is or casts, or that an integer cast reads, at the parameter's width
-(`Kernel.bitScalars_ty`), or a factor of
+`xor` or an `and` is or casts, or that an integer cast reads, at the parameter's width, that is a
+buffer's partner (`Kernel.bitScalars_ty`), or a factor of
 a buffer's product count (`Kernel.prodScalars_ty`). With
 `Kernel.Foot.Pre.scalar_regs` it gives the premise `hsc` of `Kernel.condDef_val` at a thread's
 entry valuation. -/
@@ -1270,7 +1272,7 @@ theorem Kernel.footOf_scalar_ty {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot}
     (hF : Kernel.footOf P fn paths = some F) :
     ∀ s ∈ F.scalars, fn.params[s.param]?.map (·.ty) = some (.int s.width) := by
-  obtain ⟨accs, h1, -, h3, -⟩ := Kernel.footOf_some hF
+  obtain ⟨accs, h1, -, h3, -⟩ := Kernel.footOf_parts hF
   intro s hs
   rw [h3, List.mem_append, List.mem_append] at hs
   rcases hs with (hs | hs) | hs

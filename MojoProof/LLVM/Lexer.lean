@@ -12,25 +12,35 @@ special and bit-pattern float literals `+inf`, `-inf`, `+qnan`, `-qnan` and `f0x
 `lexBits`), strings with `\XX` and `\\` escapes (any other `\` kept as itself, as LLVM's lexer
 keeps it), keywords and punctuation. Comments are dropped: LangRef
 ("Identifiers", its lexical example): "Comments are delimited with a ';' and go until the end of
-line. Alternatively, comments can start with /* and terminate with */." So `;` to the end of the
-line, and `/*` to the next `*/` (anywhere between tokens, such as `/* (inf) */` among a call's
-arguments; an unterminated one is refused). Labels follow `LLLexer`'s label tokens (LangRef,
+line. Alternatively, comments can start with /* and terminate with */." So `;` to the first LF or
+CR byte, as LLVM 15.0.7's `LLLexer::SkipLineComment` ends one at `'\n'` or `'\r'` (so the text
+after a lone CR is read, as both `llvm-as` read it), and `/*` to the next `*/` (anywhere between
+tokens, such as `/* (inf) */` among a call's arguments; an unterminated one is refused). A line
+is counted at each LF (a CR LF counts one line, a lone CR none, as both `llvm-as` number lines),
+and a CR elsewhere is a blank between tokens. Labels follow `LLLexer`'s label tokens (LangRef,
 "Identifiers", the named values `[%@][-a-zA-Z$._][-a-zA-Z$._0-9]*`, and "Functions": a basic block
 may have a label): a run of name characters `[-a-zA-Z$._0-9]` written right before a colon is a
 label, numbered when it is all digits (`21:` is the integer `21` followed by the punctuation `:`)
-and else named (`-0:`, `1a:`, `a-b:` and `entry:` are the bare word of the run followed by `:`);
-the parser recognizes both. A colon not written right after a name character or a string's closing
+and else named (`-0:`, `1a:`, `a-b:` and `entry:` are the bare word of the run followed by `:`),
+and a string right before a colon is a named label (`"1_2":` is the string `1_2` followed by `:`);
+the parser recognizes each. A colon not written right after a name character or a string's closing
 quote is refused: LLVM's lexer has no colon token, and reads one only as the end of a label (or of
 a metadata field's name, `line:`), so `0 :` and `-0 :` are no labels. A name
 token keeps the name as a string, which is all digits exactly for LLVM's numbered values (`%0`,
-`@1`): a quoted name that is all digits (`%"0"`, a named value) is refused. A numbered value is an
+`@1`): a quoted name that is all digits (`%"0"`, a named value), empty or with a NUL is refused
+(`quotedBad`). A numbered value is an
 unsigned number, not a spelling (LangRef, "Identifiers": "Unnamed values are represented as an
 unsigned numeric value with their prefix"), so `%00` and `%0` are one value: the token keeps the
-decimal of the number (`numName`, which the parser's labels `00:` read too), and a number of
-2^32 or more is refused, as LLVM's lexer refuses it ("invalid value number (too large)"). A
-minus sign and digits after a sigil (`%-0`) is the named value of that name, as LLVM reads it (one
-value with `%"-0"`), and before a label's colon (`-0:`) the block of that name: neither is ever
-read as the unsigned numbered value or block of its digits.
+decimal of the number (`numName`, which the parser's labels `00:` read too). A number of 2^32
+or more is refused (`idFits`, the one bound of every numbered ID: `%n`, `@n`, a label `n:`, `#n`
+and `!n`), where LLVM reads another number: `llvm-as` 15.0.7 and 24.0.0git read such a `%n`,
+`@n`, `n:` or `#n` as the number modulo 2^32 (`%4294967296` as `%0`, `@4294967296` as `@0`, a
+label `4294967296:` as `0:` and `#4294967296` as `#0`), and refuse such a `!n` ("expected 32-bit
+integer (too large)"). A `%4294967295`, an `@4294967295` and a label `4294967295:` are refused
+too (`sigName`): `llvm-as` reads 2^32 - 1 there as no number. A minus sign and digits after a sigil
+(`%-0`) is the named value of that name, as LLVM reads it (one value with `%"-0"`), and before a
+label's colon (`-0:`) the block of that name: neither is ever read as the unsigned numbered value
+or block of its digits.
 
 This module is executable code with no theorems; its correctness is trusted (docs/TRUST.md, T4)
 and tested by the corpus round trip and the token comparison (`printDiff`).
@@ -132,29 +142,74 @@ private def natOf (s : ByteArray) (i j : Nat) : Nat :=
 private def hexOf (s : ByteArray) (i j : Nat) : Nat :=
   (List.range (j - i)).foldl (fun n k => n * 16 + hexVal s[i + k]!) 0
 
+/-- Whether `n` is below 2^32, the bound of every numbered ID: a value, global, block, attribute
+group or metadata node (`%n`, `@n`, `n:`, `#n`, `!n`). `llvm-as` 15.0.7 and 24.0.0git read a larger
+`%n`, `@n`, `n:` or `#n` as the number modulo 2^32 (they accept `#4294967296` as `#0`), and refuse
+a larger `!n` ("expected 32-bit integer (too large)"). This library refuses each, where LLVM would
+read another number: in the lexer (`numId`, `numName`, the `!n` token), at the parser's next
+unnamed number, and in the module check (`Module.idsBad`; a name of digits, `Module.globNumsBad`
+and `Module.namesBad`). -/
+def idFits (n : Nat) : Bool := n < 2 ^ 32
+
+/-- The number `n` of a numbered value, global, block or attribute group, refused when it does not
+fit 32 bits (`idFits`) with the words `llvm-as` 24.0.0git prints at a label `4294967296:` after an
+unnamed entry block ("invalid value number (too large)"; 15.0.7 prints "label expected to be
+numbered '1'" there). -/
+def numId (n : Nat) : Except String Nat :=
+  if idFits n then .ok n else .error s!"invalid value number {n} (too large)"
+
 /-- The name of the numbered value, global or block `n`: the decimal of `n`, the one spelling of
 each number (`%00` and `%0` are one value; LangRef, "Identifiers": "Unnamed values are
 represented as an unsigned numeric value with their prefix"), which the printer prints back. A
-number of 2^32 or more is refused, as LLVM's lexer refuses it ("invalid value number (too
-large)"): LLVM's numbers are 32-bit unsigned. -/
-def numName (n : Nat) : Except String String :=
-  if n < 2 ^ 32 then .ok (toString n) else .error s!"invalid value number {n} (too large)"
+number of 2^32 or more is refused (`numId`). -/
+def numName (n : Nat) : Except String String := toString <$> numId n
+
+/-- The name of the numbered value, block, global or function `n` after the sigil `c` (`%n`, a
+label `n:` as `%n`, `@n`): `numName n`, refused also at 2^32 - 1, which `llvm-as` 15.0.7 and
+24.0.0git read as no number: both refuse a use of `%4294967295` ("use of undefined value
+'%4294967295'") and read a block's `4294967295:` and an instruction's `%4294967295 = ...` as the
+next unnamed one; 24.0.0git reads a defined `@4294967295` as the next unnamed global or function
+and refuses a use of it, and 15.0.7 refuses it (globals and functions are numbered in order). -/
+def sigName (c : Char) (n : Nat) : Except String String :=
+  if n = 2 ^ 32 - 1 then .error s!"unsupported: '{c}{n}', which llvm-as reads as no number"
+  else numName n
+
+/-- Why `n` is no name this library reads, after a sigil or as a label, quoted or not, or `none`:
+an empty name, or one that holds a NUL character. `llvm-as` 15.0.7 and 24.0.0git refuse a NUL in
+a name (24.0.0git: "NUL character is not allowed in names") and read an empty quoted name (`%""`,
+`@""`, a label `"":`) as the next unnamed value, global or block, where this library refuses it
+(the printer writes every name as it is, so an empty one as `%""`). The lexer (`quotedBad`, in
+`lexName`), the parser's quoted label (`Parser.label?`) and the importer's check of each name a
+module built otherwise has (`Module.namesBad`) refuse a name by it. -/
+def nameBad (n : String) : Option String :=
+  if n.isEmpty || n.contains '\x00' then some "empty name or NUL in a name" else none
+
+/-- Why `n`, the string of a quoted name (`%"…"`, `@"…"`, a label `"…":`), is not one this
+library reads, or `none`: `nameBad n` (empty, or with a NUL), or a name of decimal digits only:
+`%"0"` is a named value to LLVM, not the unnamed `%0` (LangRef, "Identifiers"), and a token keeps
+a name as its string, so the two would be one name here. The lexer (`lexName`) and the parser's
+quoted label (`Parser.label?`) refuse a quoted name by it. -/
+def quotedBad (n : String) : Option String :=
+  nameBad n <|>
+    if n.all Char.isDigit then some s!"quoted numeric name \"{n}\" (LLVM tells it from {n})"
+    else none
 
 /-- A name after a sigil, as `LLLexer` reads it: quoted (any string), a number `[0-9]+` (an
-unnamed value or global, kept as `numName` of its value), or a run of name characters not
-starting with a digit. Tokens keep the name as a string, so a quoted name that is empty, contains
-NUL (LLVM refuses both) or is all digits is refused: `%"0"` is a named value, not the unnamed
+unnamed value or global, kept as `num` of its value: `sigName` after `%` and `@`),
+or a run of name characters not
+starting with a digit. Tokens keep the name as a string, so a quoted name that `quotedBad`
+refuses (empty, with a NUL, or all digits) is refused: `%"0"` is a named value, not the unnamed
 `%0` (LangRef, "Identifiers"). An unquoted name that is a minus sign and digits (`%-0`) is the
 named value of that name, as LLVM reads it, never the numbered value of its digits. -/
-private def lexName (s : ByteArray) (i : Nat) : Except String (String × Nat) :=
+private def lexName (num : Nat → Except String String) (s : ByteArray) (i : Nat) :
+    Except String (String × Nat) :=
   if i < s.size && s[i]! == 34 then do
     let (n, j) ← lexString s (i + 1) .empty
-    if n.isEmpty || n.contains '\x00' then throw "empty name or NUL in a name"
-    if n.all Char.isDigit then throw s!"quoted numeric name \"{n}\" (LLVM tells it from {n})"
+    if let some e := quotedBad n then throw e
     return (n, j)
   else if i < s.size && isDigit s[i]! then do
     let j := scan s isDigit i
-    return (← numName (natOf s i j), j)
+    return (← num (natOf s i j), j)
   else
     let j := scan s isNameChar i
     if j == i then .error "empty name after sigil" else do
@@ -276,7 +331,8 @@ private partial def mdNameOf (s : ByteArray) (i j : Nat) (acc : ByteArray) : Exc
     | some t => .ok t
     | none => .error "a metadata name that is not valid UTF-8"
 
-/-- The lexer loop. -/
+/-- The lexer loop: from byte `i` at line `line`, the tokens after `acc`. An LF counts a line;
+a CR, a space or a tab is a blank; a `;` comment ends at the next LF or CR, which is then read. -/
 private partial def go (s : ByteArray) (i line : Nat) (acc : Array Token) :
     Except String (Array Token) :=
   if h : i < s.size then
@@ -285,13 +341,13 @@ private partial def go (s : ByteArray) (i line : Nat) (acc : Array Token) :
     let push (t : Tok) (j : Nat) := go s j line (acc.push ⟨t, line⟩)
     if b == 10 then go s (i + 1) (line + 1) acc
     else if b == 32 || b == 9 || b == 13 then go s (i + 1) line acc
-    else if b == 59 then go s (scan s (· != 10) i) line acc
+    else if b == 59 then go s (scan s (fun c => c != 10 && c != 13) i) line acc
     else if b == 47 && i + 1 < s.size && s[i+1]! == 42 then
       match commentEnd s (i + 2) with
       | some (j, n) => go s j (line + n) acc
       | none => err "unterminated /* comment"
     else if b == 37 || b == 64 then
-      match lexName s (i + 1) with
+      match lexName (sigName (if b == 37 then '%' else '@')) s (i + 1) with
       | .ok (n, j) => push (if b == 37 then .loc n else .glob n) j
       | .error m => err m
     else if b == 33 then
@@ -301,7 +357,9 @@ private partial def go (s : ByteArray) (i line : Nat) (acc : Array Token) :
         | .error m => err m
       else if i + 1 < s.size && isDigit s[i+1]! then
         let j := scan s isDigit (i + 1)
-        push (.mdId (natOf s (i + 1) j)) j
+        let n := natOf s (i + 1) j
+        if idFits n then push (.mdId n) j
+        else err s!"expected 32-bit integer (too large): !{n}"
       else if i + 1 < s.size && (isNameChar s[i+1]! || s[i+1]! == 92) then
         let j := scan s (fun c => isNameChar c || c == 92) (i + 1)
         match mdNameOf s (i + 1) j .empty with
@@ -311,7 +369,9 @@ private partial def go (s : ByteArray) (i line : Nat) (acc : Array Token) :
     else if b == 35 then
       let j := scan s isDigit (i + 1)
       if j == i + 1 then err "expected attribute group number after #"
-      else push (.attrRef (natOf s (i + 1) j)) j
+      else match numId (natOf s (i + 1) j) with
+        | .ok n => push (.attrRef n) j
+        | .error m => err m
     else if b == 34 then
       match lexString s (i + 1) .empty with
       | .ok (t, j) => push (.str t) j

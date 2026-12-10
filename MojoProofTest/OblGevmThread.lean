@@ -128,7 +128,7 @@ theorem thread (c : Ctx) (hcp : c.prog = gevm.prog) (t : Thread) (m : Mem) (f : 
     RunsVia c (fun m' => (l = 0 →
         d₅.2.store gevm.prog.layout c.who 0 (.fp .float) (Val.ofFloat .float
           (deliver ((deliver ((deliver ((deliver ((deliver
-            ((TorchLean.Tensor.Rep.get A (⟨x, hx⟩, ())).add z₁)
+            ((TorchLean.Tensor.get A (⟨x, hx⟩, ())).add z₁)
             (c.oracle (Nat.pair (t.k + 12) 0) / 3)).add z₂)
             (c.oracle (Nat.pair (t.k + 16) 0) / 3)).add z₃)
             (c.oracle (Nat.pair (t.k + 20) 0) / 3)).add z₄)

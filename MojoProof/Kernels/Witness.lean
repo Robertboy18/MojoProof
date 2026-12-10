@@ -29,7 +29,8 @@ per-kernel proof:
   list of flags and list of slot counts.
 
 MojoProof/Kernels/WitnessPre.lean proves, for the same memories, that their blocks hold data
-bytes exactly below their sizes, so that the caller's side `Kernel.Foot.pre?` there reads no byte.
+bytes exactly below their sizes, so that the caller's side `Kernel.Foot.pre?` there reads no byte
+but the maps' cells.
 
 The arguments are values (`Val`) the generator writes from the kernel's parameter types (a
 `byval` struct of a pointer and `i64`s: the buffer's block and the layout's runtime dimensions;

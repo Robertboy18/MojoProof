@@ -24,7 +24,7 @@ vector_multiply.
   specializations and 10 built without contraction; the kernel theorem for one, at every valid
   launch of `z` side 1 and every input of the matmul precondition (`Mat.Pre`: binary32,
   alignment 4, row strides 768, 768 and 50257).
-- [gemv](cards/gemv.md): gemv_kernel, `TorchLean.Tensor.matVecLoop`; three specializations
+- [gemv](cards/gemv.md): gemv_kernel, `TorchLean.Tensor.matvecLoop`; three specializations
   (`gemv_kernel`, and `gevm_kernel` at tile sizes 1,024 and 512) in five corpus files from two
   compiler builds, imported; a kernel theorem for the first two at one file each.
 - [reduction](cards/reduction.md): sum_kernel, `TorchLean.Tensor.sum`; one corpus file.

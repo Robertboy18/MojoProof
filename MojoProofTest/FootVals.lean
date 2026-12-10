@@ -1044,9 +1044,10 @@ example (args : List Val) (g : Grid) (k : Nat) (M : Mem)
     · exact absurd hwr (by decide)
     · exact .inr ⟨Option.some.inj (hb.symm.trans ho), hi, hk, hoff, hl⟩
 
-/-- The parameters vector_addition's footprint checks read as words: `vaddF`'s scalars' and the
-`noundef` integer ones (`Kernel.defArgs`), the count `%3` twice. -/
-def vaddSc : List Nat := vaddF.scalars.map (·.param) ++ Kernel.defArgs Kernels.vadd.fn_0
+/-- The parameters vector_addition's footprint checks read as words: `vaddF`'s scalars', its
+words' (it has none) and the `noundef` integer ones (`Kernel.defArgs`), the count `%3` twice. -/
+def vaddSc : List Nat :=
+  vaddF.scalars.map (·.param) ++ vaddF.words.map (·.1) ++ Kernel.defArgs Kernels.vadd.fn_0
 
 /-- **Block 21's conditions pass the obligation check along `[4, 21]`**: at every valuation `V`
 whose entry block exits to block 21 (`hd`), each condition of vector_addition's block 21 passes

@@ -8,8 +8,9 @@ predicate that holds wherever `nan` does relates every two words that `nan`'s re
 (`UpToNaN.mono`); and a binary operation that gives a NaN whenever an operand is one keeps the
 relation (`UpToNaN.map₂`). The spec layer's encodings (`MojoProof.Core.ScalarEnc.nanEq`,
 `MojoProof.Core.Encoding.nanEq`, MojoProof/Core/Spec/Basic.lean) and the front ends' relations on float words
-are its cases, at the NaN predicate of their words. FloatLib v4.1.0 has no such relation on its
-words, so it is defined here, in a module that imports nothing.
+are its cases, at the NaN predicate of their words. FloatLib v4.3.0 has no such named relation on
+its words (its `Model.number?` gives one as an equality of options), so it is defined here, in a
+module that imports nothing.
 -/
 
 namespace MojoProof.Core

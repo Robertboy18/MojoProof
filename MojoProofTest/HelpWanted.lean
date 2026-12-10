@@ -16,13 +16,13 @@ specification. The page shows each namespace's body as the block a contributor r
 `lake build MojoProofTest` builds this module with every test module, so every block on the page
 is checked with the tests. What is proved:
 
-* `k.safe`, for each of the eight kernels: the kernel is safe (`Kernel.Safe`: no undefined
+* `k.safe`, for each of the seven kernels: the kernel is safe (`Kernel.Safe`: no undefined
   behaviour, no data race, one result whatever the schedule) at every launch, arguments and memory
   whose pointer bytes name known blocks, **where the admission holds**: `Kernel.Admits`, decided
   only at a given launch (for _cumsum_serial_kernel, which has a loop, `Kernel.admitsWalk` at
   fuel 64). It is a theorem over every launch, conditional on a check that is run at one launch
   at a time; it does not say which launches pass.
-* `k.safe_at`, for six of them: the admission decided by evaluation at one small launch, with
+* `k.safe_at`, for five of them: the admission decided by evaluation at one small launch, with
   arguments and memory chosen by hand here, at the separating address choice `Kernel.SepChoice`
   and the oracle 0. Each covers that one launch, not the launch the kernel's test makes, and not
   the test's data.
@@ -144,32 +144,6 @@ mojo_safe k := ir.prog ir.fn_0
 #print axioms k.safe_at
 
 end MojoProofTest.HelpWanted.Remap
-
-/-! _repeat_interleave_emit_kernel (max/kernels/src/nn/repeat_interleave.mojo:231), at
-`float32` and BLOCK_SIZE = 256: thread `t < outer * out_axis * inner` copies the input cell at
-the offset map's entry for its axis position to output cell `t`. -/
-namespace MojoProofTest.HelpWanted.RepeatEmit
-
-set_option mojo_import.root "tests/sweep" in
-mojo_import "483e1348/test_repeat_interleave_gpu_repeat_interleave_emit_float32_256_038f86d8.nvptx.ll" as ir
-
-/-- A buffer struct `{ ptr, { { {} }, { {} } } }` of block `b`. -/
-def buf0 (b : Nat) : Val := .agg [Witness.ptr b, .agg [.agg [.agg []], .agg [.agg []]]]
-
--- one block of 6 threads: input [1, 2, 2] (4 floats) in block 1, output [1, 3, 2] (6 floats) in
--- block 2, the offset map [0, 1, 1] in block 3; in_axis 2, out_axis 3, outer 1, inner 2
-mojo_safe k := ir.prog ir.fn_0
-  at (launch2 1 1 6 1)
-    [buf0 1, buf0 2, .agg [Witness.ptr 3, .agg [.agg [Witness.int 64 3], .agg [.agg []]]],
-      Witness.int 64 2, Witness.int 64 3, Witness.int 64 1, Witness.int 64 2]
-    (Witness.mem ir.prog.layout [(4, List.range 4), (4, List.replicate 6 0), (4, [0, 1, 1])])
-    Kernel.SepChoice (fun _ _ => 0) (Witness.mem_bytesIn _ _) (Witness.mem_free _ _)
-
-/-- info: 'MojoProofTest.HelpWanted.RepeatEmit.k.safe_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms k.safe_at
-
-end MojoProofTest.HelpWanted.RepeatEmit
 
 /-! _transpose_filter_to_nk (max/kernels/src/nn/conv/gpu/im2col_matmul_2d.mojo:351), at
 `bfloat16` and filter_is_fcrs = False: thread `t < F * K_pad` copies one filter cell to cell `t`

@@ -121,7 +121,7 @@ forms of the absolute errors of the mean, of each difference and of the variance
 13. `var_error`: under the same premises on `N`, for every two trees `t₁`, `t₂`: if the variance
     word is finite, it is within `MixedError … u (varErr u η t₁.depth t₂.depth x)` of TorchLean's
     population variance `TorchLean.var` of the inputs' real values. `𝔼` and `TorchLean.var` are
-    the two statistics of TorchLean's real layer norm `TorchLean.TransformerBlock.layerNorm`.
+    the two statistics of TorchLean's real layer norm `TorchLean.Roundoff.TransformerBlock.layerNorm`.
 
 The same module has RMS norm's mean of squares `msq t x N` and its bound `msq_error`
 (docs/proofs/float-norm.md, statement 1).
@@ -150,7 +150,7 @@ the sum. `expSumErr u η d y` is the closed form of the sum's absolute error,
     absolute error of statement 16: if every difference is finite, `A < 1`, the sum is finite and
     the entry is finite, the entry is within `MixedError … ((1 + u) · ((r + A) / (1 - A)) + u)
     ((1 + u) · η / (1 - A) + η)` of TorchLean's real softmax
-    `TorchLean.TransformerBlock.softmax Finset.univ x j`, with `r = (1 + u) · exp (u · |x j - m|) - 1`.
+    `TorchLean.Roundoff.TransformerBlock.softmax Finset.univ x j`, with `r = (1 + u) · exp (u · |x j - m|) - 1`.
     The exponential of `-∞` is `+0`, a finite word, so the differences' finiteness is a premise and
     not a consequence of the entry's.
 
@@ -202,7 +202,7 @@ absolute error of statement 16:
     entry is within `MixedError … u ((1 + u) · (u · |x j - m| + (u · log S + (1 + u) ·
     -log (1 - A) + η)))` of `x j - log Σ_i exp (x i)`. TorchLean has no log-softmax over the reals
     as a function of `Fin n → ℝ` in the modules built here; its
-    `TorchLean.Roundoff.CrossEntropy.log_probs_reference`
+    `TorchLean.Roundoff.CrossEntropy.twoLevelVec_reference`
     (TorchLean/Verify/RuntimeApprox/Roundoff/CrossEntropy.lean, not built here) states its
     reference in this real form, which is written out here rather than defined a second time.
 
@@ -225,7 +225,7 @@ sums over the kept indices `U`, and `expSumErr` is `maskErr` with every index ke
     whose real value is some kept input's and index `j ∈ U`, with `A = maskErr U u η t.depth
     (x - m)`: if the differences are as in statement 24, `A < 1`, the sum is finite and the entry
     is finite, the entry is within statement 17's mixed error with this `A` of TorchLean's real
-    softmax over the kept indices `TorchLean.TransformerBlock.softmax U x j`.
+    softmax over the kept indices `TorchLean.Roundoff.TransformerBlock.softmax U x j`.
 
 Statements 16 and 17 are statements 24 and 25 with every index kept, and are proved so.
 
@@ -242,7 +242,7 @@ the product, where statements 17 and 25 take one `Model.div e_j s`. With `r = te
     `Model.mul (expTerm b x m j) (Model.div 1 s)` is finite, it is within
     `MixedError … ((1 + u) · (r + q + r · q) + u)
     ((1 + u) · ((1 + q) · η + (1 + r) · η · exp (x j - m) + η²) + η)` of TorchLean's real
-    softmax over the kept indices `TorchLean.TransformerBlock.softmax U x j`; `U = Finset.univ`
+    softmax over the kept indices `TorchLean.Roundoff.TransformerBlock.softmax U x j`; `U = Finset.univ`
     is the unmasked softmax of statement 17.
 
 ### Commutativity and trees up to swapped children (MojoProof/Float/Canon.lean)
@@ -251,11 +251,13 @@ the product, where statements 17 and 25 take one `Model.div e_j s`. With `r = te
 both are NaNs. These statements hold in every format FloatLib's `Model` has, IEEE or not, and for
 every leaf type with a linear order and every tree.
 
-They are items for FloatLib's intake: FloatLib has no commutativity of `Model.add` and no
-canonical form of a `ReductionTree`, and would carry them as `Model.add_comm_nanEq`,
-`ReductionTree.canon`, `ReductionTree.canon_canon` and `ReductionTree.eval_canon`. Here they are
-in the namespace `MojoProof.Float`: the pinned FloatLib (v4.1.0) takes no new declarations, and
-a later FloatLib that has them would clash with declarations made in its own namespace.
+They are items for FloatLib's intake. FloatLib v4.3.0 has the commutativity of `Model.add` as an
+equality of words unless both operands are NaNs (`Model.add_comm_of_not_isNaN`), which
+`add_comm_nanEq` rests on, but no form up to NaN payloads and no canonical form of a
+`ReductionTree`; it would carry them as `Model.add_comm_nanEq`, `ReductionTree.canon`,
+`ReductionTree.canon_canon` and `ReductionTree.eval_canon`. Here they are in the namespace
+`MojoProof.Float`: the pinned FloatLib takes no new declarations, and a later FloatLib that has
+them would clash with declarations made in its own namespace.
 
 `canon t` is the canonical form of `t` up to swapping the two children of nodes: at each node it
 puts the canonical forms of the two children in the order of `treeCmp`. `treeCmp` compares two
@@ -548,13 +550,8 @@ words, by evaluation: statement 37's `NaNEq` is not equality.
     reciprocal's error `(q, η)`, and `Model.mixedError_toReal_mul` with statement 15's term
     error the entry's (both factors are finite by `Model.isFinite_of_isFinite_mul`); then
     `softmax_eq_exp_sub_div`, `a / Σ = a · (1 / Σ)` and `|1 / Σ| ≤ 1`, as `Σ ≥ 1`.
-27. With a NaN operand both sums are NaNs (`fbin_isNaN` at `fadd`). Otherwise FloatLib's
-    `Model.Proof.add_eq_spec` gives both sums as `Model.Spec.add`, and `Model.chooseNaN2` is
-    `none` in both orders (`Model.chooseNaN2_none_of_not_isNaN`). At two finite operands the sum
-    is the rounded `Model.addDyadic` of their values, which commutes (`Model.addDyadic_comm`); at
-    one infinite operand it is that operand in both orders; at two, equal signs make the operands
-    one word (`Model.eq_nativeOverflow_of_isInfinite`: an infinite word is `nativeOverflow` of its
-    sign) and different signs give `Model.invalidResult` in both orders.
+27. With a NaN operand both sums are NaNs (FloatLib's `Model.isNaN_add_of_isNaN`); otherwise
+    they are one word (FloatLib's `Model.add_comm_of_not_isNaN`).
 28. Induction on `t`, with the two properties of `treeCmp`: it is `.eq` exactly at equal trees
     and swapping the trees swaps it (induction on the two trees, from the leaf order's
     `compare_eq_iff_eq` and `Std.OrientedCmp.eq_swap`, with `Ordering.then_eq_eq` and
@@ -689,15 +686,15 @@ These are about other carriers or orders and are not reproved here:
 - TorchLean's `TorchLean.Roundoff.softmax_error` (TorchLean/Verify/RuntimeApprox/Roundoff/Softmax.lean)
   bounds the stable softmax of its configured tensors, whose reductions are left folds; statements 14 to 17 are about FloatLib's `Model` words
   and any trees.
-- TorchLean's `TorchLean.TransformerBlock.Arithmetic.sqrt_sum_sq_layerNorm_sub_le` bounds the
+- TorchLean's `TorchLean.Roundoff.TransformerBlock.Arithmetic.sqrt_sum_sq_layerNorm_sub_le` bounds the
   whole layer norm for an abstract rounding of reals whose sums are indexed by their length;
   statements 12 and 13 are about words and any trees and stop at the two statistics.
 - TorchLean's ordered sums and maxima (`TorchLean.Roundoff.mixedError_ordered_sum`,
   `TorchLean.Roundoff.toReal_ordered_maximum`, TorchLean/Verify/RuntimeApprox/Roundoff/Rules/ReduceOrder.lean)
   are about its configured values in a reduction order `ReduceOrder` that covers the indices.
-- TorchLean's `TorchLean.TransformerBlock.get2_softmax_forward` and
-  `TorchLean.TransformerBlock.get2_layerNorm_forward`
+- TorchLean's `TorchLean.Roundoff.TransformerBlock.get2_softmax_forward` and
+  `TorchLean.Roundoff.TransformerBlock.get2_layerNorm_forward`
   (TorchLean/Verify/RuntimeApprox/TransformerBlock/Ops.lean) equate, at the reals, the row-wise
-  forwards of its op table's `Op.softmax` and `Op.layerNorm` with `TorchLean.TransformerBlock.softmax`
-  and `TorchLean.TransformerBlock.layerNorm` of each row. A kernel theorem about TorchLean's tensor
+  forwards of its op table's `Op.softmax` and `Op.layerNorm` with `TorchLean.Roundoff.TransformerBlock.softmax`
+  and `TorchLean.Roundoff.TransformerBlock.layerNorm` of each row. A kernel theorem about TorchLean's tensor
   operations can reach the statements here through them.

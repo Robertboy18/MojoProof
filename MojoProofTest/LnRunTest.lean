@@ -47,7 +47,7 @@ MojoProofTest/LnRun.lean's `run_entry`, from `%453`'s branch into the loop (:675
   whose leaves are the row's indices up to order, `X` within `Bd` in magnitude, `ε > 0` and
   `lnorm_error`'s premises on the words of `row X`, each float the thread stores is, if finite,
   within FloatLib's mixed error `(u, lnErr …)` of TorchLean's real layer norm
-  `TorchLean.TransformerBlock.layerNorm G Bt ε X` at its index.
+  `TorchLean.Roundoff.TransformerBlock.layerNorm G Bt ε X` at its index.
 * `ofRow`, `row_ofRow`, `torch_iota`: the tensor of given words, which `row` reads back, and
   `run_torch` with every premise proved at one example: thread 0, `X = 1, 2, 3, 4`, `G = 1`,
   `Bt = 0`, the tree `halveFin 2`, `ε = 2.75` and one oracle number.
@@ -229,14 +229,14 @@ theorem run_floats {n tid : Nat} (hn : n < 2 ^ 32) (ht : tid < 128)
           ∃ hk : k < n, ∃ v : Model FloatTy.float.fmt,
           ln.prog.layout.encode (.fp .float) (.ofFloat .float v) = some (B.read (4 * k) 4) ∧
           (v.isFinite = true → FloatLib.Numerics.MixedError v.toReal
-            (((TorchLean.Tensor.Rep.get X (⟨k, hk⟩, ())).toReal - μ₀) * w *
-                (TorchLean.Tensor.Rep.get G (⟨k, hk⟩, ())).toReal +
-              (TorchLean.Tensor.Rep.get Bt (⟨k, hk⟩, ())).toReal)
+            (((TorchLean.Tensor.get X (⟨k, hk⟩, ())).toReal - μ₀) * w *
+                (TorchLean.Tensor.get G (⟨k, hk⟩, ())).toReal +
+              (TorchLean.Tensor.get Bt (⟨k, hk⟩, ())).toReal)
             (Model.unitRoundoffAt FloatTy.float.fmt)
             (MojoProof.Float.lnErr (Model.unitRoundoffAt FloatTy.float.fmt)
               (Model.underflowErrorAt FloatTy.float.fmt) e κ w
-              (TorchLean.Tensor.Rep.get G (⟨k, hk⟩, ())).toReal
-              ((TorchLean.Tensor.Rep.get X (⟨k, hk⟩, ())).toReal - μ₀))) := by
+              (TorchLean.Tensor.get G (⟨k, hk⟩, ())).toReal
+              ((TorchLean.Tensor.get X (⟨k, hk⟩, ())).toReal - μ₀))) := by
   obtain ⟨t', m', -, hS, -, -, -, -, -, hO, -⟩ := run_mem hn ht X G Bt mu rs
   obtain ⟨B₀, hB₀⟩ : ∃ B₀, (mem n X G Bt).blocks 4 = some B₀ := ⟨_, rfl⟩
   obtain ⟨B, hB, hin, hout⟩ := hO.read LnBytes.length (lnStores_nodup (by decide) n tid) hB₀
@@ -266,14 +266,14 @@ theorem float_43 (X G Bt : TorchLean.Tensor (Model FloatTy.float.fmt) [300])
         ∃ v : Model FloatTy.float.fmt,
           ln.prog.layout.encode (.fp .float) (.ofFloat .float v) = some (B.read (4 * 43) 4) ∧
           (v.isFinite = true → FloatLib.Numerics.MixedError v.toReal
-            (((TorchLean.Tensor.Rep.get X (⟨43, by decide⟩, ())).toReal - μ₀) * w *
-                (TorchLean.Tensor.Rep.get G (⟨43, by decide⟩, ())).toReal +
-              (TorchLean.Tensor.Rep.get Bt (⟨43, by decide⟩, ())).toReal)
+            (((TorchLean.Tensor.get X (⟨43, by decide⟩, ())).toReal - μ₀) * w *
+                (TorchLean.Tensor.get G (⟨43, by decide⟩, ())).toReal +
+              (TorchLean.Tensor.get Bt (⟨43, by decide⟩, ())).toReal)
             (Model.unitRoundoffAt FloatTy.float.fmt)
             (MojoProof.Float.lnErr (Model.unitRoundoffAt FloatTy.float.fmt)
               (Model.underflowErrorAt FloatTy.float.fmt) e κ w
-              (TorchLean.Tensor.Rep.get G (⟨43, by decide⟩, ())).toReal
-              ((TorchLean.Tensor.Rep.get X (⟨43, by decide⟩, ())).toReal - μ₀))) := by
+              (TorchLean.Tensor.get G (⟨43, by decide⟩, ())).toReal
+              ((TorchLean.Tensor.get X (⟨43, by decide⟩, ())).toReal - μ₀))) := by
   obtain ⟨t', m', f', hS, h1, h2, h3, h4, h5, hO, hT⟩ :=
     run_mem (tid := 43) (by decide) (by decide) X G Bt mu rs
   have e43 : lnStores 128 300 43 = [43, 171, 299] := by decide
@@ -292,21 +292,21 @@ example (X G Bt : TorchLean.Tensor (Model FloatTy.float.fmt) [300])
         ∃ v : Model FloatTy.float.fmt,
           ln.prog.layout.encode (.fp .float) (.ofFloat .float v) = some (B.read (4 * 43) 4) ∧
           (v.isFinite = true → FloatLib.Numerics.MixedError v.toReal
-            (((TorchLean.Tensor.Rep.get X (⟨43, by decide⟩, ())).toReal - μ₀) * w *
-                (TorchLean.Tensor.Rep.get G (⟨43, by decide⟩, ())).toReal +
-              (TorchLean.Tensor.Rep.get Bt (⟨43, by decide⟩, ())).toReal)
+            (((TorchLean.Tensor.get X (⟨43, by decide⟩, ())).toReal - μ₀) * w *
+                (TorchLean.Tensor.get G (⟨43, by decide⟩, ())).toReal +
+              (TorchLean.Tensor.get Bt (⟨43, by decide⟩, ())).toReal)
             (Model.unitRoundoffAt FloatTy.float.fmt)
             (MojoProof.Float.lnErr (Model.unitRoundoffAt FloatTy.float.fmt)
               (Model.underflowErrorAt FloatTy.float.fmt) e κ w
-              (TorchLean.Tensor.Rep.get G (⟨43, by decide⟩, ())).toReal
-              ((TorchLean.Tensor.Rep.get X (⟨43, by decide⟩, ())).toReal - μ₀))) := by
+              (TorchLean.Tensor.get G (⟨43, by decide⟩, ())).toReal
+              ((TorchLean.Tensor.get X (⟨43, by decide⟩, ())).toReal - μ₀))) := by
   obtain ⟨t', m', -, hS, -, -, -, -, -, -, h⟩ := float_43 X G Bt mu rs hμ hr
   exact ⟨t', m', hS, h⟩
 
-/-- The words of a row `T` of `n` binary32 words, by index (`TorchLean.Tensor.Rep.get`), for every
+/-- The words of a row `T` of `n` binary32 words, by index (`TorchLean.Tensor.get`), for every
 row length and row. A test definition. -/
 def row {n : Nat} (T : TorchLean.Tensor (Model FloatTy.float.fmt) [n]) : Fin n → Model .binary32 :=
-  fun j => TorchLean.Tensor.Rep.get T (j, ())
+  fun j => TorchLean.Tensor.get T (j, ())
 
 /-- **Given the float library's statistics, the floats a thread writes are its layer norm
 words.** Layer norm (the corpus file) at block size 128, for every row length `n < 2 ^ 32`,
@@ -352,7 +352,7 @@ Welford words and the variance word finite, `wvar + ε` finite, positive and nor
 `u + lnDev … / (V + ε) < 1`),
 with the registers as in `run_lnorm`: each float `k` of `lnStores 128 n tid` the thread stores,
 if finite, is within FloatLib's mixed error `(u, lnErr …)` of TorchLean's real layer norm
-`TorchLean.TransformerBlock.layerNorm G Bt ε X` at `k`. A run theorem (IR :675-774) at every row
+`TorchLean.Roundoff.TransformerBlock.layerNorm G Bt ε X` at `k`. A run theorem (IR :675-774) at every row
 length from 1 to `2 ^ 24`, thread and tree; that the two registers hold the Welford words is the
 premise (the code before :675 is not run). -/
 theorem run_torch {n tid : Nat} (ht : tid < 128)
@@ -379,7 +379,7 @@ theorem run_torch {n tid : Nat} (ht : tid < 128)
         ∃ v : Model FloatTy.float.fmt,
           ln.prog.layout.encode (.fp .float) (.ofFloat .float v) = some (B.read (4 * k) 4) ∧
           (v.isFinite = true → FloatLib.Numerics.MixedError v.toReal
-            (TorchLean.TransformerBlock.layerNorm (fun j => (row G j).toReal)
+            (TorchLean.Roundoff.TransformerBlock.layerNorm (fun j => (row G j).toReal)
               (fun j => (row Bt j).toReal) ε.toReal (fun j => (row X j).toReal) ⟨k, hk⟩)
             (Model.unitRoundoffAt .binary32)
             (MojoProof.Float.lnErr (Model.unitRoundoffAt .binary32)
@@ -405,11 +405,11 @@ theorem run_torch {n tid : Nat} (ht : tid < 128)
 /-- The tensor of `n` binary32 words whose entry `j` is `x j`, for every `n` and words `x`. -/
 def ofRow {n : Nat} (x : Fin n → Model .binary32) :
     TorchLean.Tensor (Model FloatTy.float.fmt) [n] :=
-  TorchLean.Tensor.Rep.ofFn fun c => x c.1
+  TorchLean.Tensor.ofCoordFn fun c => x c.1
 
 /-- `row` reads back the words `ofRow` builds the tensor from, for every `n` and words `x`. -/
 theorem row_ofRow {n : Nat} (x : Fin n → Model .binary32) : row (ofRow x) = x := by
-  funext j; exact TorchLean.Tensor.Rep.get_ofFn (s := [n]) (fun c => x c.1) (j, ())
+  funext j; exact TorchLean.Tensor.get_ofCoordFn (s := [n]) (fun c => x c.1) (j, ())
 
 section
 open MojoProof.Float FloatLib.Numerics MojoProofTest.FloatTree MojoProofTest.FloatStats

@@ -41,13 +41,13 @@ of `enc (f i)`) is the summary's job (T3, T4), and it is not part of this proof.
   lie in the block and decode to `enc (x i)` (MojoProof/Sem/Buffer.lean).
 - `Layout.Codec l t enc`: `enc` is injective, and each `enc a` encodes to `l.stored t` bytes that decode
   back to it (`Codec.round`).
-- `Tensor.Rep.ofFn f`: the TorchLean tensor with `x i = f i` (`Tensor.Rep.get_ofFn`).
+- `Tensor.ofCoordFn f`: the TorchLean tensor with `x i = f i` (`Tensor.get_ofCoordFn`).
 
 ```lean
 theorem Block.holds_of_tiles {blk : Block} (hc : l.Codec t enc) {f : Shape.Coord s → α}
     (hin : ∀ i, off i + l.stored t ≤ blk.size)
     (hw : ∀ i, l.encode t (enc (f i)) = some (blk.read (off i) (l.stored t))) :
-    blk.Holds l t enc off (Tensor.Rep.ofFn f)
+    blk.Holds l t enc off (Tensor.ofCoordFn f)
 ```
 
 The premise is per tile and does not depend on order: the bytes at tile `i` are the encoding of
@@ -59,7 +59,7 @@ for every `i`" is the corollary `Block.holds_puts` below. That corollary is wher
 1. Writes in any order (`Block.holds_puts`). Let `hap : Apart off (l.stored t)`, and let
    `hbs : ∀ i, l.encode t (enc (f i)) = some (bs i)`. Let `is : List (Shape.Coord s)` contain every
    coordinate, in any order and with repetitions allowed. Then
-   `(is.foldl (fun b i => b.put (off i) (bs i)) blk).Holds l t enc off (Tensor.Rep.ofFn f)`, given `hin`
+   `(is.foldl (fun b i => b.put (off i) (bs i)) blk).Holds l t enc off (Tensor.ofCoordFn f)`, given `hin`
    for `blk`.
 2. Frame (`Block.puts_frame`). If byte `o` lies outside every tile
    (`∀ i ∈ is, o < off i ∨ off i + l.stored t ≤ o`), then `(is.foldl …).bytes o = blk.bytes o`.
@@ -86,7 +86,7 @@ for every `i`" is the corollary `Block.holds_puts` below. That corollary is wher
 **`Block.holds_of_tiles`.** Fix `i`. The bounds conjunct is `hin i`. By `hc.round (f i)` there are bytes
 `bs` with `l.encode t (enc (f i)) = some bs`, `bs.length = l.stored t` and
 `l.decode t bs = some (enc (f i))`. By `hw i`, `bs = blk.read (off i) (l.stored t)`, so the read decodes to
-`enc (f i)`, which is `enc ((Tensor.Rep.ofFn f) i)` by `Tensor.Rep.get_ofFn`.
+`enc (f i)`, which is `enc ((Tensor.ofCoordFn f) i)` by `Tensor.get_ofCoordFn`.
 
 **`Block.holds_cells`, and so `Block.holds_puts`.**
 - Lemma (`read_cells_none`), by induction on `ks`, generalizing `blk`: if no `k` of `ks` has
@@ -120,10 +120,10 @@ injectivity.
 All are proved, in MojoProof/Sem/Buffer.lean unless marked:
 - `Layout.Codec.round` (Buffer.lean), `Block.read_put_self`, `Block.read_put_apart`,
   `Layout.stored_le_size`;
-- `Tensor.Rep.get_ofFn` (TorchLean/Tensor/Rep.lean:340); `Shape.Coord.linearize_injective`
+- `Tensor.get_ofCoordFn` (TorchLean/Tensor/Rep.lean:334); `Shape.Coord.linearize_injective`
   (TorchLean/Tensor/Shape/Coord.lean:161).
 
-`Tensor.Rep.ofFn` needs `[Storage α]`. Buffer.lean has `variable [Storage α]`, and TorchLean's
+`Tensor.ofCoordFn` needs `[Storage α]`. Buffer.lean has `variable [Storage α]`, and TorchLean's
 `instArrayStorage` (low priority, every type) covers `BitVec 32` and the FloatLib floats.
 
 ## Dependencies
@@ -133,7 +133,7 @@ All are proved, in MojoProof/Sem/Buffer.lean unless marked:
 - `Block.read`, `Block.put` (MojoProof/Sem/Value.lean). `Block.put` changes only `bytes`, so
   it keeps `size`;
 - `Tiling`, `Tiling.strided`, `Owned` (MojoProof/Sem/Trace.lean), for corollary 4;
-- `Tensor.Rep`, `Tensor.Rep.ofFn`, `Shape.Coord`, `Shape.Coord.linearize` (TorchLean).
+- `Tensor`, `Tensor.ofCoordFn`, `Shape.Coord`, `Shape.Coord.linearize` (TorchLean).
 
 ## Instances and twins
 

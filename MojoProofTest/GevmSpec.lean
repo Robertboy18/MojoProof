@@ -25,7 +25,7 @@ shares with gemv_kernel's rows (MojoProofTest/GemvSound.lean):
 * `cols_holds`: columns that load as words NaN-equal to their `warpDot`s of `vecMatPairs`
   (`MojoProof.Tile.WarpWords`, the relation of a gevm run's columns) meet `ColsRule`, at every
   oracle (`MojoProof.Tile.warpDot_vecMat_holds`);
-* `TorchCols`, `torchCols_of_rule`: the same words against TorchLean's contraction `.vecMat`
+* `TorchCols`, `torchCols_of_rule`: the same words against TorchLean's contraction `.vecmat`
   through `MojoProof.Import.torchLean` (`MojoProof.Core.Importer.Graded`, as gemv's `TorchRows`);
 * tests: `cols_3x2`, `cols_40x3` (the relation by evaluation of concrete words, then the rule,
   at sizes 3 × 2 and 40 × 3 in binary32), `torch_3x2`, and the mutants `off_ulp` (a word one ulp
@@ -135,7 +135,7 @@ example {K N : Nat} (o : Fin N → Nat → Nat → Nat × Nat)
 /-- The binary32 vector of length `n` with entry `words3 ((k + s) % 3)` at `k`: `1`, `2`, `-1`
 cyclically from `s`. A test tensor. -/
 def cyc (n s : Nat) : TorchLean.Tensor (Model FloatTy.float.fmt) [n] :=
-  TorchLean.Tensor.Rep.ofFn fun c => words3 ⟨(c.1.val + s) % 3, Nat.mod_lt _ (by decide)⟩
+  TorchLean.Tensor.ofCoordFn fun c => words3 ⟨(c.1.val + s) % 3, Nat.mod_lt _ (by decide)⟩
 
 /-- The input words of `MojoProof.Tile.vecMatEnc` at size `(K, N)` read from a vector `A`
 (length `K`) and a matrix `B` (`K × N`) of binary32 words, for every sizes and width `bits`: entry

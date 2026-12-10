@@ -7,9 +7,11 @@ The pieces from which every effect of a path that `Kernel.footOf` accepts is at 
 place (`Kernel.Foot.EffAt`), at each thread's start, for every footprint: the first of the three
 steps of `Kernel.Foot.Step` from `Kernel.Foot.Pre` and the summaries (docs/proofs/safe.md, "The
 theorem over a launch family (plan)"). The theorem itself, `Kernel.Foot.effAt_reach`, with
-`Kernel.Foot.effAt_path` and `Kernel.Foot.Accs.of_foot`, is in MojoProof/Kernels/FootMaps.lean:
-an access's bound reads the footprint's maps there (`Kernel.Foot.load_maps`). No module of the
-witness check imports it.
+`Kernel.Foot.effAt_path` and `Kernel.Foot.Accs.of_foot`, is in MojoProof/Kernels/FootReach.lean:
+an access's bound reads the footprint's maps (`Kernel.Foot.load_maps`,
+MojoProof/Kernels/FootMaps.lean) and a bounded index the held integer loads
+(`Kernel.Foot.load_ints`, MojoProof/Kernels/FootPtr.lean). No module of the witness check imports
+it.
 
 * `Sym.Kernel.FootBuf.width`: a buffer's element width, the constant of its extent.
 * `Sym.Kernel.Foot.EffAt.wd_congr`: `Kernel.Foot.EffAt` at widths that agree on the buffers.
@@ -423,6 +425,26 @@ theorem Kernel.Foot.Pre.scalar_args {P : Program} {fn : Func}
   obtain ⟨p, hpq, hpb⟩ := Kernel.footOf_scalar hF hs
   exact ⟨v, hv, hvb, fun r hr => Kernel.Foot.Pre.arg_regs hP h hk hf hpq hpb hv hr hfn⟩
 
+/-- **An integer parameter's argument passes at its type and the parameter has no `byval`**: for
+every footprint `F`, kernel `fn`, layout `l`, arguments `args` and memory `m` of `F.Pre`, parameter
+`p` at `q` of type `i<w>` and argument `v` at `q`: `p` has no `byval` and `v` passes `tyOk` at
+`i<w>` (a word of width `w`, `poison` or `undef`), by `Func.checkArgs` (the field `typed`), whose
+`argOk` at a parameter with `byval` asks a pointer type. -/
+theorem Kernel.Foot.Pre.int_arg {F : Kernel.Foot} {fn : Func} {l : Layout} {args : List Val}
+    {m : Mem} (hP : F.Pre fn l args m) {q : Nat} {p : Param} {w : Nat}
+    (hp : fn.params[q]? = some p) (hpt : p.ty = .int w) {v : Val} (hv : args[q]? = some v) :
+    p.byval? = none ∧ tyOk (.int w) v = true := by
+  have hok := Func.checkArgs_ok hP.typed p v
+    (List.mem_of_getElem? (List.getElem?_zip_eq_some.2 ⟨hp, hv⟩))
+  simp [argOk, hpt] at hok
+  obtain ⟨⟨hnb', hty'⟩, -⟩ := hok
+  refine ⟨?_, by simpa [hpt] using hty'⟩
+  cases hb : p.byval? with
+  | none => rfl
+  | some t =>
+    have h1 := hnb' _ (Kernel.byval_some hb)
+    simp at h1
+
 /-- **The start installs each integer parameter's argument**: for every program `P`, kernel `fn`,
 list of paths and footprint `F` that `Kernel.footOf P fn paths` gives, arguments `args` and memory
 `m` of `F.Pre`, launch, address choice and oracle whose start gives grid `g`, with `fn` the
@@ -445,16 +467,7 @@ theorem Kernel.Foot.Pre.int_regs {P : Program} {fn : Func} {F : Kernel.Foot} {L 
   obtain ⟨v, hv⟩ : ∃ v, args[q]? = some v := by
     have hi : q < args.length := hP.arity ▸ (List.getElem?_eq_some_iff.1 hp).1
     exact ⟨_, List.getElem?_eq_getElem hi⟩
-  have hok := Func.checkArgs_ok hP.typed p v
-    (List.mem_of_getElem? (List.getElem?_zip_eq_some.2 ⟨hp, hv⟩))
-  simp [argOk, hpt] at hok
-  obtain ⟨⟨hnb', hty'⟩, -⟩ := hok
-  have hnb : p.byval? = none := by
-    cases hb : p.byval? with
-    | none => rfl
-    | some t =>
-      have h1 := hnb' _ (Kernel.byval_some hb)
-      simp at h1
+  obtain ⟨hnb, hty'⟩ := Kernel.Foot.Pre.int_arg hP hp hpt hv
   have hreg := Kernel.Foot.Pre.arg_regs hP h hk hf hp hnb hv hq hfn
   rw [hr] at hreg
   cases hreg
@@ -483,7 +496,7 @@ whose start gives grid `g`, with `fn` the module's `ptx_kernel` definition of it
 `i<w>` holds a word of width `w` in `f`. The argument passes `withAttrs` (the field `attrs`), so it
 is defined (`Kernel.withAttrs_noundef`), and `Func.checkArgs` at `i<w>` (the field `typed`), so it
 is a word of width `w`; the start installs it (`Kernel.Foot.Pre.arg_regs`). It is the register
-premise of `Kernel.wordW_eval` at `Kernel.defArgs`, the scalars `Kernel.accOf` reads a bounded
+premise of `Kernel.wordW_evalBelow` at `Kernel.defArgs`, the scalars `Kernel.accOf` reads a bounded
 read's index with. -/
 theorem Kernel.Foot.Pre.defArgs_regs {P : Program} {fn : Func} {F : Kernel.Foot} {L : Launch}
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
@@ -502,15 +515,7 @@ theorem Kernel.Foot.Pre.defArgs_regs {P : Program} {fn : Func} {F : Kernel.Foot}
     exact ⟨_, List.getElem?_eq_getElem hi⟩
   have hmem : (p, v) ∈ fn.params.zip args :=
     List.mem_of_getElem? (List.getElem?_zip_eq_some.2 ⟨hp, hv⟩)
-  have hok := Func.checkArgs_ok hP.typed p v hmem
-  simp [argOk, hpt] at hok
-  obtain ⟨⟨hnb', hty'⟩, -⟩ := hok
-  have hnb : p.byval? = none := by
-    cases hb : p.byval? with
-    | none => rfl
-    | some t =>
-      have h1 := hnb' _ (Kernel.byval_some hb)
-      simp at h1
+  obtain ⟨hnb, hty'⟩ := Kernel.Foot.Pre.int_arg hP hp hpt hv
   have hwa := hP.attrs p v hmem (Kernel.byval_none hnb) m (Mem.KeepsBlocks.refl m)
   rw [hpt] at hwa
   have hdef := Kernel.withAttrs_noundef hwa hnu
@@ -521,6 +526,30 @@ theorem Kernel.Foot.Pre.defArgs_regs {P : Program} {fn : Func} {F : Kernel.Foot}
     subst this
     exact ⟨b, hreg⟩
   | _ => simp_all [Val.defined, tyOk]
+
+/-- **The start installs each word's argument**: for every program `P`, kernel `fn`, footprint
+`F`, arguments `args` and memory `m` of `F.Pre`, launch, address choice and oracle whose start gives
+grid `g`, with `fn` the module's `ptx_kernel` definition of its name, and thread `k` of `g` with
+frame `f`: a register that names the parameter `q` of a word of `F` (`Kernel.Foot.words`) of type
+`i<w>` holds a word of width `w` in `f`. The argument is a word of the word's width (the field
+`words`), which is `w`, and the parameter has no `byval` (`Kernel.Foot.Pre.int_arg`); the start
+installs it (`Kernel.Foot.Pre.arg_regs`). It is the register premise of `Kernel.wordW_evalBelow`
+at a word's parameter. -/
+theorem Kernel.Foot.Pre.words_regs {P : Program} {fn : Func} {F : Kernel.Foot} {L : Launch}
+    {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
+    {c : Nat → Ctx} (hP : F.Pre fn P.layout args m)
+    (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    {f : Frame} (hf : (Grid.thread g k).frames = [f]) (hfn : P.entry fn.name = some fn := by rfl) :
+    ∀ r q w, Kernel.paramOf fn r = some q → (F.words.map (·.1)).contains q = true →
+      (fn.params[q]?.map (·.ty)) = some (.int w) → ∃ b : BitVec w, f.regs r = some (.bits w b) := by
+  intro r q w hq hd hty
+  obtain ⟨p, hp, hpt⟩ := Option.map_eq_some_iff.1 hty
+  obtain ⟨⟨q₁, w₁⟩, hx, rfl⟩ := List.mem_map.1 (by simpa using hd : q ∈ F.words.map (·.1))
+  obtain ⟨b, hv⟩ := hP.words _ _ hx
+  obtain ⟨hnb, hty'⟩ := Kernel.Foot.Pre.int_arg hP hp hpt hv
+  have hw : w₁ = w := by simpa [tyOk] using hty'
+  subst hw
+  exact ⟨b, Kernel.Foot.Pre.arg_regs hP h hk hf hp hnb hv hq hfn⟩
 
 /-- **A product extent's parameters are its factors**: for every list of parameters `qs`, the
 parameters `Kernel.prodWords` reads of `Kernel.prodExt qs` are `qs`. -/

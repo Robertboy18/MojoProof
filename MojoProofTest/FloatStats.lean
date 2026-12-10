@@ -241,7 +241,7 @@ entry 0 is within the stated mixed error of TorchLean's real softmax entry `1 / 
 theorem softmax_ones :
     MixedError (Model.div (expTerm {} ones top 0)
         (pairs.eval (fun a b => Model.add a b) (expTerm {} ones top))).toReal
-      (TorchLean.TransformerBlock.softmax Finset.univ (fun i => (ones i).toReal) 0)
+      (TorchLean.Roundoff.TransformerBlock.softmax Finset.univ (fun i => (ones i).toReal) 0)
       ((1 + Model.unitRoundoffAt .binary32) *
         (((1 + Model.unitRoundoffAt .binary32) *
             Real.exp (Model.unitRoundoffAt .binary32 * |(ones 0).toReal - top.toReal|) - 1 +
@@ -339,7 +339,7 @@ premises, with `m = 1 = masked 0`, `A < 1` (`errM_lt`) and entry 0 finite (by ev
 theorem maskSoftmax_masked :
     MixedError (Model.div (expTerm {} masked one 0)
         (pairs.eval (fun a b => Model.add a b) (expTerm {} masked one))).toReal
-      (TorchLean.TransformerBlock.softmax kept (fun i => (masked i).toReal) 0)
+      (TorchLean.Roundoff.TransformerBlock.softmax kept (fun i => (masked i).toReal) 0)
       ((1 + Model.unitRoundoffAt .binary32) *
         (((1 + Model.unitRoundoffAt .binary32) *
             Real.exp (Model.unitRoundoffAt .binary32 * |(masked 0).toReal - one.toReal|) - 1 +

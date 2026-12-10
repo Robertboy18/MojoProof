@@ -659,12 +659,21 @@ theorem Grid.advance_fault {c : Nat → Ctx} {g g' : Grid} {n k : Nat} {x : Faul
     ∃ y, g'.advance c n = .error y := by
   have hnk : k ≠ n := fun e => hw (by rw [e])
   obtain ⟨t, ht, hs⟩ := Grid.advance_error he
-  obtain ⟨tk, _, _, htk, rfl, -, -⟩ := Grid.advance_set hk
+  obtain ⟨tk, _, m', htk, rfl, -, -⟩ := Grid.advance_set hk
   simp only [Grid.pending, ht, htk] at hW
+  have hr : ∀ b, (g.mem.Known b ∨ b = g.mem.fresh (c n).who.thread t.k) → ∀ x y,
+      g.mem.blocks b = some x → m'.blocks b = some y → x.readOnly = true →
+        y.readOnly = true := by
+    intro b _ x y hx hy hro
+    obtain ⟨_, -, hd⟩ := (Grid.advance_changes (L := fun _ => True) (N := fun _ => True) htk
+      (fun _ _ _ _ => trivial) (fun _ _ _ _ => trivial) trivial hk).old
+    obtain ⟨x', hx', hr', -⟩ := hd b x hx
+    cases Option.some.inj (hy.symm.trans hx')
+    exact hr'.trans hro
   obtain ⟨y, hy⟩ := step_fault (S := fun b => g.mem.Known b ∨ b = g.mem.fresh (c n).who.thread t.k)
     (hg.scope ht fun _ => Or.inl) (Or.inr rfl)
     (Grid.advance_agree_other (t' := t) ho hw.symm htk
-      (fun a a' ha ha' hov => hW a' a ha' ha ((Access.overlaps_comm a' a).trans hov)) hk) hs
+      (fun a a' ha ha' hov => hW a' a ha' ha ((Access.overlaps_comm a' a).trans hov)) hk) hr hs
   refine ⟨y, ?_⟩
   unfold Grid.advance
   simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne hnk, ht, hy, bind,

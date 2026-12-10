@@ -64,6 +64,59 @@ def Kernel.nodeOf (fuel : Nat) (ctx : List Summary) (v : SVal) :
   | some (.inr (S :: pre, .node j)) => S.nodes[j]?.map fun nd => (S :: pre, nd)
   | _ => none
 
+/-- **A register chased back is set at most as many blocks back as there are**, for every
+register `r`, summaries `pre`, context `ctx` and entry `v`: when `Kernel.chaseReg r pre` gives
+`(ctx, v)`, `ctx` is no longer than `pre`. -/
+theorem Kernel.chaseReg_length {r : Nat} :
+    ∀ {pre ctx : List Summary} {v : SVal}, Kernel.chaseReg r pre = some (ctx, v) →
+      ctx.length ≤ pre.length
+  | [], _, _, h => by simp [Kernel.chaseReg] at h
+  | S :: pre, ctx, v, h => by
+    simp only [Kernel.chaseReg] at h
+    split at h
+    · cases h; exact Nat.le_refl _
+    · exact Nat.le_succ_of_le (Kernel.chaseReg_length h)
+
+/-- **An operand resolved along a path is itself or one of an earlier block**, for every fuel,
+contexts `ctx`, `ctx'` and operands `v`, `v'`: when `Kernel.resolve fuel ctx v` gives
+`.inr (ctx', v')`, either `ctx'` is `ctx` and `v'` is `v`, or `ctx'` is shorter than `ctx` (a
+register followed back to a block before, `Kernel.chaseReg_length`). -/
+theorem Kernel.resolve_short : ∀ (fuel : Nat) {ctx ctx' : List Summary} {v v' : SVal},
+    Kernel.resolve fuel ctx v = some (.inr (ctx', v')) →
+      ctx' = ctx ∧ v' = v ∨ ctx'.length < ctx.length := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro ctx ctx' v v' h
+    cases v with
+    | reg r => simp [Kernel.resolve] at h
+    | _ =>
+      simp only [Kernel.resolve, Option.some.injEq, Sum.inr.injEq, Prod.mk.injEq] at h
+      exact .inl ⟨h.1.symm, h.2.symm⟩
+  | succ n ih =>
+    intro ctx ctx' v v' h
+    cases ctx with
+    | nil =>
+      cases v with
+      | reg r => simp [Kernel.resolve] at h
+      | _ =>
+        simp only [Kernel.resolve, Option.some.injEq, Sum.inr.injEq, Prod.mk.injEq] at h
+        exact .inl ⟨h.1.symm, h.2.symm⟩
+    | cons S pre =>
+      cases v with
+      | reg r =>
+        simp only [Kernel.resolve] at h
+        split at h
+        · cases h
+        · rename_i c u hc
+          refine .inr (Nat.lt_of_le_of_lt ?_ (Nat.lt_succ_of_le (Kernel.chaseReg_length hc)))
+          rcases ih h with ⟨rfl, -⟩ | hl
+          · exact Nat.le_refl _
+          · exact Nat.le_of_lt hl
+      | _ =>
+        simp only [Kernel.resolve, Option.some.injEq, Sum.inr.injEq, Prod.mk.injEq] at h
+        exact .inl ⟨h.1.symm, h.2.symm⟩
+
 /-- **The last block of a path joined to another**, for every flag, valuation `V`, label `l`,
 summary `S` and paths `ps` and `qs`: the last block of `(l, ds, S) :: (ps ++ qs)` from `V` is
 that of `qs` from the last block of `(l, ds, S) :: ps`, its entry valuation, label and summary

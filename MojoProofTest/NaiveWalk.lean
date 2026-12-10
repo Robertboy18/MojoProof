@@ -23,10 +23,10 @@ unrolled at the one launch, choice and oracle.
   evaluation of the walks stops with "deep recursion detected" at the first walked block that
   reads an input (the loop's header after the body), while it passes at 3072 bytes and at input
   blocks of 9216 bytes of `List.replicate`: the depth grows with the cells of the tensors that
-  `Mat.mem` (MojoProof/Sem/Precond.lean:510) encodes, whose buffer `Tensor.Rep.ofFn` builds by
+  `Mat.mem` (MojoProof/Sem/Precond.lean:510) encodes, whose buffer `Tensor.ofCoordFn` builds by
   `TorchLean.Storage.ofFn`'s fold of `Array.push`, one `List.concat` per cell, which the kernel
   unfolds down to the first cell. At `1 × 768` the evaluation stays within the limit; with the
-  list of the cells as the buffer (`Tensor.Rep.ofArray`) it passes at `2 × 768` and `3 × 768`
+  list of the cells as the buffer (`Tensor.ofArray`) it passes at `2 × 768` and `3 × 768`
   (MojoProofTest/NaiveWalk2.lean).
 * `naiveW`: `mojo_safe` with `contract` and the fuel 18 (`3 K + 6` blocks: an in-bounds thread
   walks the blocks 0, 2, 3, then 4, 6, 3 `K` times, then 5, 7, 8) at the launch
@@ -52,11 +52,11 @@ open MojoProofTest.Elementwise (f32)
 
 /-- A `1 × 768` binary32 row whose cells all differ: cell `k` is the word `0x3f800000 + k`. -/
 def xW : Tensor (Model FloatTy.float.fmt) [1, 768] :=
-  Tensor.Rep.ofFn fun c => f32 (0x3f800000 + c.2.1.val)
+  Tensor.ofCoordFn fun c => f32 (0x3f800000 + c.2.1.val)
 
 /-- A `1 × 768` binary32 row whose cells all differ: cell `k` is the word `0x40000000 + k`. -/
 def yW : Tensor (Model FloatTy.float.fmt) [1, 768] :=
-  Tensor.Rep.ofFn fun c => f32 (0x40000000 + c.2.1.val)
+  Tensor.ofCoordFn fun c => f32 (0x40000000 + c.2.1.val)
 
 /-- Block `i + 1`'s address, in units of the alignment 4: `2 ^ 32 + 120000 i`. -/
 def walkAddr : Fin 3 → Nat := fun i => 2 ^ 32 + 120000 * i.val

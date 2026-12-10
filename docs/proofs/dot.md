@@ -121,7 +121,7 @@ Lean: MojoProof/Sem/Matmul.lean. Instances and twins: MojoProofTest/Matmul.lean.
 TorchLean's `Tensor.matmul A B` (TorchLean/Tensor/Contract.lean) is `contract A B _ _ [m, p]
 .matMul`, and its `Tensor.get2_matmul` reads entry `(i, j)` as
 `(List.finRange n).foldl (fun sum k => sum + get2 A i k * get2 B k j) 0`. Its matrix-vector
-product is `contract A v _ _ [m] .matVec`, whose entry `i` is, by `getScalar_contract_matVec`,
+product is `contract A v _ _ [m] .matvec`, whose entry `i` is, by `getScalar_contract_matvec`,
 `(List.finRange n).foldl (fun sum k => sum + get2 A i k * v.getScalar k) 0`. Over FloatLib's
 `Model fmt`, `+`, `*` and `0` are FloatLib's instances (FloatLib/Floats/Formats/BinaryInterchange/
 Model/Instances.lean): `Model.add`, `Model.mul` and `posZero fmt`, and `Model.zero fmt false`, the
@@ -147,16 +147,16 @@ every `m`, `n`, `p`, all matrices, vectors and indices, every flag `c` and oracl
    `dotLoop c o (Model.zero fmt false) (matmulPairs A B i j)` and TorchLean's
    `get2 (Tensor.matmul A B) i j` are `NaNEq`; so the loop's word is TorchLean's when TorchLean's is
    not a NaN, and is a NaN exactly when TorchLean's is. The same for `matVecPairs A v i` and entry
-   `i` of `contract A v _ _ [m] .matVec`.
+   `i` of `contract A v _ _ [m] .matvec`.
 5. The reals (`matmul_cell_real`, `matVec_cell_real`). The exact sum
    `((matmulPairs A B i j).map fun ab => ab.1.toReal * ab.2.toReal).sum` is
    `get2 (Tensor.matmul A' B') i j` over `ℝ`, and the one of `matVecPairs A v i` is entry `i` of
-   `contract A' v' _ _ [m] .matVec`.
+   `contract A' v' _ _ [m] .matvec`.
 6. Contraction on, every oracle (`matmul_cell_error`, `matVec_cell_error`). In every IEEE format,
    if the loop's word `r` over `matmulPairs A B i j` is finite,
    `|r.toReal - get2 (Tensor.matmul A' B') i j| ≤ dotBound fmt n T` with
    `T = Σₖ |aᵢₖ bₖⱼ|`, the sum of the absolute products of the real values; the same for
-   `matVecPairs A v i` against entry `i` of `contract A' v' _ _ [m] .matVec`.
+   `matVecPairs A v i` against entry `i` of `contract A' v' _ _ [m] .matvec`.
 
 Each family is proved once, for the pairs `List.ofFn f` of any `f : Fin n → Model fmt × Model fmt`,
 and the matmul and gemv statements are its corollaries:
@@ -166,10 +166,10 @@ and the matmul and gemv statements are its corollaries:
   of statement 1 (`dotLoop_nanEq_foldl`), which is stated for every map `g` of the factors with
   `NaNEq x (g x)` for every word `x`: `g = Model.cast fmt fmt` gives FloatLib's `dotInOrder`
   (statement 1), `g = id` TorchLean's fold. The two halves come from `NaNEq.eq_isNaN`, as in
-  `dotLoop_eq_dotInOrder`. TorchLean's `get2_matmul` and `getScalar_contract_matVec` turn the
+  `dotLoop_eq_dotInOrder`. TorchLean's `get2_matmul` and `getScalar_contract_matvec` turn the
   entries into that fold.
 * statement 5 is `dotSum_ofFn`: the exact sum over `List.ofFn f` is the fold over `List.finRange n`
-  of `+` in `ℝ` from 0; `Tensor.unstack_map` and `Tensor.getScalar_map` read the entries of the
+  of `+` in `ℝ` from 0; `Tensor.get2_map` and `Tensor.getScalar_map` read the entries of the
   mapped tensors.
 * statement 6 is statement 2 (`dotLoop_error`) with statement 5 for the exact sum and
   `List.length_ofFn` for the length.
@@ -206,11 +206,10 @@ type `t'` and flags `fm`:
    at offset `o + (r * S + k) * l.size t` of block `c` gives `enc (get2 A r k)`. With
    `t = .fp .float`, `enc = Val.ofFloat .float` (`Layout.Codec.float`), `o = 0`, `S = 768`, this is
    the reading of `%60` (`r = row`) and of `%64` (B, `r = col`).
-8. The transpose (`get2_swap`, `matmulPairs_swap`). For every `α` with TorchLean's `Storage`,
-   `get2 Bᵀ k j = get2 B j k`; so `matmulPairs A Bᵀ i j` is the list of `(get2 A i k, get2 B j k)`
-   in increasing `k`. TorchLean proves the transpose rule over `ℝ` only (`get2_transpose`,
-   TorchLean/Tensor/LinearAlgebra/Real.lean); `get2_swap` is the same rule for every `α`, from
-   TorchLean's `permute_adjacentSwap_zero_apply`.
+8. The transpose (`matmulPairs_swap`). For every `α` with TorchLean's `Storage`,
+   `get2 Bᵀ k j = get2 B j k` (TorchLean's `Tensor.get2_permute_adjacentSwap`,
+   TorchLean/Tensor/LinearAlgebra/Matrix.lean:150); so `matmulPairs A Bᵀ i j` is the list of
+   `(get2 A i k, get2 B j k)` in increasing `k`.
 9. The accumulator (`dotLoop_of_floatBin`). For every float type `t'`, flags `fm` without `nnan`,
    `ninf`, `nsz`, `reassoc`, `arcp`, `afn`, count `K`, pairs `f : Fin K → Model t'.fmt ×
    Model t'.fmt`, start word `a₀`, oracle sequence `o`, and values `acc`, `prod` indexed by `Nat`

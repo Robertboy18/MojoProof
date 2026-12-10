@@ -176,14 +176,14 @@ areas:
     levels: {L0: 9, L1: 0, L2: 1, L3: 0, L4: 3}
     cards:
       - id: gemv
-        title: "gemv_kernel, a matrix-vector product (TorchLean.Tensor.matVecLoop)"
+        title: "gemv_kernel, a matrix-vector product (TorchLean.Tensor.matvecLoop)"
         kind: kernel
         level: L0
         evidence_present: []
         evidence_scope: {}
         next: "L1 needs a recorded GPU run (a conformance test, not a proof)"
         corpus_kernels: 2
-        lean: [TorchLean.Tensor.matVecLoop, MojoProof.Sem.matVec_cell_real, MojoProof.Sem.warpDot_matVec, MojoProof.Sem.warpDot_vecMat, MojoProof.Sem.warpDot_eq, MojoProof.Sem.racy_tpose, MojoProof.Sem.warpDot_tpose, MojoProof.Sem.castV_split, MojoProof.Sym.exec_laneid, MojoProof.Sym.SNode.eval_bitcast, MojoProof.Sym.SNode.eval_laneid, MojoProof.Sym.Seg.sound, MojoProof.Sym.Seg.through, MojoProof.Sym.SNode.eval_globalAt, MojoProof.Tile.bflyRoundsAt_chain]
+        lean: [TorchLean.Tensor.matvecLoop, MojoProof.Sem.matVec_cell_real, MojoProof.Sem.warpDot_matVec, MojoProof.Sem.warpDot_vecMat, MojoProof.Sem.warpDot_eq, MojoProof.Sem.racy_tpose, MojoProof.Sem.warpDot_tpose, MojoProof.Sem.castV_split, MojoProof.Sym.exec_laneid, MojoProof.Sym.SNode.eval_bitcast, MojoProof.Sym.SNode.eval_laneid, MojoProof.Sym.Seg.sound, MojoProof.Sym.Seg.through, MojoProof.Sym.SNode.eval_globalAt, MojoProof.Tile.bflyRoundsAt_chain]
         depends: [gpu-model/launch, floats/binary-op-rounding]
       - id: layernorm
         title: "layer_norm_gpu, the 34 row-wise layer norm specializations (TorchLean.Tensor.layerNorm)"
@@ -193,7 +193,7 @@ areas:
         evidence_scope: {}
         next: "L1 needs a recorded GPU run (a conformance test, not a proof)"
         corpus_kernels: 34
-        lean: [TorchLean.Tensor.layerNorm, TorchLean.TransformerBlock.layerNorm, MojoProof.Float.welford, MojoProof.Float.welford_error, MojoProof.Float.wvar_error, MojoProof.Float.lnorm, MojoProof.Float.lnorm_error]
+        lean: [TorchLean.Tensor.layerNorm, TorchLean.Roundoff.TransformerBlock.layerNorm, MojoProof.Float.welford, MojoProof.Float.welford_error, MojoProof.Float.wvar_error, MojoProof.Float.lnorm, MojoProof.Float.lnorm_error]
         depends: [gpu-model/warp-shuffles, gpu-model/shared-memory, gpu-model/barriers, floats/rsqrt-approx, gpu-model/launch]
       - id: layout-mma
         title: "the layout tensor-core tests, mma_layout_tc, matmul_naive and c_fragment_kernel (TorchLean.Tensor.matmul)"
@@ -253,7 +253,7 @@ areas:
         evidence_scope: {}
         next: "L1 needs a recorded GPU run (a conformance test, not a proof)"
         corpus_kernels: 0
-        lean: [TorchLean.Tensor.softmax, TorchLean.TransformerBlock.softmax, MojoProof.Float.softmax_error, MojoProof.Float.maskSoftmax_error, MojoProof.Float.ex2Sum_error, MojoProof.Float.logSoftmax_error]
+        lean: [TorchLean.Tensor.softmax, TorchLean.Roundoff.TransformerBlock.softmax, MojoProof.Float.softmax_error, MojoProof.Float.maskSoftmax_error, MojoProof.Float.ex2Sum_error, MojoProof.Float.logSoftmax_error]
         depends: [gpu-model/warp-shuffles, floats/maxnum-minnum, floats/ex2-approx, gpu-model/launch]
       - id: split-k-reduce
         title: "matmul split-k reduce, the sum of the partial products of a split GEMM (TorchLean.Tensor.sum)"

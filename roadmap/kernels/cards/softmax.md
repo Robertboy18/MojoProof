@@ -4,7 +4,7 @@ title: softmax_kernel, the row-wise softmax (TorchLean.Tensor.softmax)
 kind: kernel
 ref: modular/modular@bbc13a71:max/kernels/src/nn/softmax.mojo:539
 quote: "def softmax_kernel["
-lean: TorchLean.Tensor.softmax, TorchLean.TransformerBlock.softmax, MojoProof.Float.softmax_error, MojoProof.Float.maskSoftmax_error, MojoProof.Float.ex2Sum_error, MojoProof.Float.logSoftmax_error
+lean: TorchLean.Tensor.softmax, TorchLean.Roundoff.TransformerBlock.softmax, MojoProof.Float.softmax_error, MojoProof.Float.maskSoftmax_error, MojoProof.Float.ex2Sum_error, MojoProof.Float.logSoftmax_error
 corpus: none
 tests: MojoProofTest.FloatStats, MojoProofTest.FloatEx2
 upstream: https://github.com/modular/modular/issues/7741
@@ -20,8 +20,8 @@ taken over the row.
 **Float bounds.** `MojoProof.Float.max_exact` (a tree of `maxnum` over finite inputs is exact),
 `MojoProof.Float.expSum_error` and `MojoProof.Float.softmax_error`
 (docs/proofs/float-reductions.md) bound the max-subtracted sum of correctly rounded exponentials
-along any tree and each entry `e_j / s` against `TorchLean.TransformerBlock.softmax`, which
-`TorchLean.TransformerBlock.get2_softmax_forward` links to TorchLean's op table;
+along any tree and each entry `e_j / s` against `TorchLean.Roundoff.TransformerBlock.softmax`, which
+`TorchLean.Roundoff.TransformerBlock.get2_softmax_forward` links to TorchLean's op table;
 `MojoProof.Float.maskSum_error` and `MojoProof.Float.maskSoftmax_error` allow masked inputs
 `-inf` (the softmax over the kept indices); `MojoProof.Float.lse_error` and
 `MojoProof.Float.logSoftmax_error` bound log-sum-exp and `(x_j - m) - log s` with FloatLib's

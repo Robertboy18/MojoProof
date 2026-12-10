@@ -47,7 +47,7 @@ no footprint.
 * `vaddF_obls`: `Kernel.footOf_obls` at `vaddF`: every path of vector_addition passes
   `Kernel.pathObls` and `Kernel.pathStores` for the count, its scalar's parameter and a
   `noundef` integer one (`Kernel.defArgs`).
-* `vadd_count_word`, `udiv4_eval`, `vadd_store_data`: `Kernel.wordW_eval` at vector_addition's
+* `vadd_count_word`, `udiv4_eval`, `vadd_store_data`: `Kernel.wordW_eval_free` at vector_addition's
   count (an `i32` word when it has a value), `Kernel.total_eval` at a division by 4 and an `icmp`
   of the count (each has a value), and `Mem.store_dataBytes` at vector_addition's `store float`
   of a word (the data bytes kept).
@@ -339,18 +339,18 @@ theorem footOf_scalar_store :
 /-- **`Kernel.footOf_obls` at vector_addition**: every path passes `Kernel.pathObls` (each node
 evaluates, each condition is defined, the effects run) and `Kernel.pathStores` (its store of
 `%28`, the `fadd contract` of two loaded floats, is of a float) for the count, the scalar's
-parameter and a `noundef` integer one (`Kernel.defArgs`), and, for `Kernel.pathObls`, the three
-buffers' parameters. -/
+parameter (the footprint has no word) and a `noundef` integer one (`Kernel.defArgs`), and, for
+`Kernel.pathObls`, the three buffers' parameters. -/
 theorem vaddF_obls : ∀ p ∈ Kernels.vadd.paths,
     Kernel.pathObls Kernels.vadd.prog Kernels.vadd.fn_0 (p.length + 1) [3, 3] [0, 1, 2] [] p =
       true ∧
     Kernel.pathStores Kernels.vadd.prog Kernels.vadd.fn_0 (p.length + 1) [3, 3] [] p = true :=
   fun _ hp => by
     have h := Kernel.footOf_obls vaddF_of hp
-    rw [vaddF_eq.2.1, vaddF_eq.1] at h
+    rw [vaddF_eq.2.1, vaddF_eq.1, (by decide +kernel : vaddF.words = [])] at h
     exact h
 
-/-- **`Kernel.wordW_eval` at vector_addition's count**: `Kernel.wordW` reads register 3 (the
+/-- **`Kernel.wordW_eval_free` at vector_addition's count**: `Kernel.wordW` reads register 3 (the
 count `%3`, an `i32` parameter of `vaddF`'s scalars) at block 21 of the first path as a word of
 width 32; so at every launch of `vaddF`'s launch test, thread number `n` below its thread count
 and valuation `V` of the program, the kernel and thread `n`'s environment whose register of
@@ -373,8 +373,8 @@ theorem vadd_count_word :
   have hw : Kernel.wordW Kernels.vadd.prog Kernels.vadd.fn_0 2 [3] 8
       (([(4, vaddD4, vaddS4), vaddB21]).map (·.2.2)).reverse (.reg 3) = some 32 := by
     decide +kernel
-  exact Kernel.wordW_eval (fuel := 2) (ds := vaddD4) (sc := [3]) vaddF_of hL hn hsc hP hF hE 8
-    vadd_path2_phi (fun h => absurd h Bool.false_ne_true) hw hx
+  exact Kernel.wordW_eval_free (fuel := 2) (ds := vaddD4) (sc := [3]) vaddF_of hL hn hsc hP hF hE
+    8 vadd_path2_phi hw hx
 
 /-- **`Kernel.total_eval` at a division by 4 and an `icmp` of the count**: at every valuation
 `V` and node values whose register 3 holds an `i32` word `c`, `udiv i32 %3, 4` (with any flags)

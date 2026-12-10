@@ -52,7 +52,7 @@ theorem Block.holds_writes {blk : Block} (h : blk.Holds l t enc off x) (hc : l.C
     (hap : Apart off (l.stored t)) {f : Shape.Coord s → α} {bs : Shape.Coord s → List MemByte}
     (hbs : ∀ i, l.encode t (enc (f i)) = some (bs i)) (is : List (Shape.Coord s)) :
     (is.foldl (fun b i => b.put (off i) (bs i)) blk).Holds l t enc off
-      (Tensor.Rep.ofFn fun i => if i ∈ is then f i else x i) := fun i => by
+      (Tensor.ofCoordFn fun i => if i ∈ is then f i else x i) := fun i => by
   have hr i : ∃ n, l.encode t (enc (f i)) = some (bs i) ∧ (bs i).length = n ∧
       l.decode t (bs i) = some (enc (f i)) ∧ n = l.stored t := by
     obtain ⟨bs', he, hl, hd⟩ := hc.round (f i)
@@ -63,7 +63,7 @@ theorem Block.holds_writes {blk : Block} (h : blk.Holds l t enc off x) (hc : l.C
     obtain ⟨_, -, e, -, rfl⟩ := hr i
     exact e
   refine ⟨by rw [Block.size_puts]; exact (h i).1, ?_⟩
-  rw [Block.read_puts hap hl, Tensor.Rep.get_ofFn]
+  rw [Block.read_puts hap hl, Tensor.get_ofCoordFn]
   by_cases hi : i ∈ is
   · simp only [hi, ↓reduceIte]
     obtain ⟨_, -, -, hd, -⟩ := hr i
@@ -80,7 +80,7 @@ theorem Mem.tensor_writes {m : Mem} {b : Nat} {blk : Block} (hc : l.Codec t enc)
     {bs : Shape.Coord s → List MemByte} (hbs : ∀ i, l.encode t (enc (f i)) = some (bs i))
     {is : List (Shape.Coord s)}
     (hm : m.blocks b = some (is.foldl (fun b i => b.put (off i) (bs i)) blk)) :
-    m.tensor l b t enc off = some (Tensor.Rep.ofFn fun i => if i ∈ is then f i else x i) :=
+    m.tensor l b t enc off = some (Tensor.ofCoordFn fun i => if i ∈ is then f i else x i) :=
   Mem.tensor_eq hc ⟨_, hm, Block.holds_writes h hc hap hbs is⟩
 
 /-- **A rank-1 binary32 buffer after one store per cell below `n`.** If block `b` of `m` is a
@@ -97,7 +97,7 @@ theorem Mem.tensor_vec {N n : Nat} {m : Mem} {b base : Nat} {blk : Block}
     (hm : m.blocks b =
       some (is.foldl (fun b i => b.put (rowMajor l (.fp .float) base i) (bs i)) blk)) :
     m.tensor l b (.fp .float) (Val.ofFloat .float) (rowMajor l (.fp .float) base) =
-      some (Tensor.Rep.ofFn fun i : Shape.Coord [N] => if i.1.val < n then w i else x i) := by
+      some (Tensor.ofCoordFn fun i : Shape.Coord [N] => if i.1.val < n then w i else x i) := by
   rw [Mem.tensor_writes (Layout.Codec.float l .float) (apart_rowMajor l _ base) h hbs hm]
   simp only [his]
 
@@ -119,8 +119,8 @@ theorem Mem.tensor_vec_add {N : Nat} {m : Mem} {b base : Nat} {blk : Block}
       some (a + c) := by
   rw [Mem.tensor_vec (n := N) h hbs (fun i => iff_of_true (his i) i.1.isLt) hm]
   congr 1
-  exact Tensor.Rep.ext fun i => by
-    rw [Tensor.Rep.get_ofFn, Tensor.add_apply, deliver_of_isNaN_eq_false (hnan i)]
+  exact Tensor.ext fun i => by
+    rw [Tensor.get_ofCoordFn, Tensor.add_apply, deliver_of_isNaN_eq_false (hnan i)]
     simp only [i.1.isLt, ↓reduceIte]
 
 end MojoProof.Sem

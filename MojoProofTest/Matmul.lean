@@ -20,7 +20,7 @@ and the vector `vB = [1, 1 - 2 ^ -23]`, the first column of `mB`, as TorchLean t
   within `dotBound .binary32 2 T` of entry `(0, 0)` of TorchLean's real matmul.
 * `matmul_real_inst`, the instance of `matmul_cell_real`: that real entry is `-2 ^ -46`, the
   exact sum, so the fused word is exact and TorchLean's binary32 `+0` is `2 ^ -46` from it.
-* `matVec_vals`, `matVec_cell_inst`: TorchLean's `contract mA vB _ _ [2] .matVec` is
+* `matVec_vals`, `matVec_cell_inst`: TorchLean's `contract mA vB _ _ [2] .matvec` is
   `[+0, 3 - 2 ^ -22]`, by evaluating TorchLean's definition in the kernel, and the loop without
   the `contract` flag over `matVecPairs mA vB 1` is its entry 1 (`matVec_cell_eq`); that word is
   finite, so it is within `dotBound .binary32 2 T` of entry 1 of the real product
@@ -32,7 +32,7 @@ and `tB = [[1, 0, -1], [2, 1, 0]]`, whose product `tA tBᵀ` (TorchLean's transp
 
 * `load_inst`, the instance of `Mem.load_get2`: in the memory `Mem.alloc` makes from `tB`'s bytes
   under the default layout, the load of a `float` at element `1 * 3 + 0` of the block is
-  `get2 tB 1 0`, which is entry `(0, 1)` of `tBᵀ` (`get2_swap`).
+  `get2 tB 1 0`, which is entry `(0, 1)` of `tBᵀ` (`Tensor.get2_permute_adjacentSwap`).
 * `cell_inst`, the instance of `cell_of_floatBin` and `matmul_cell_eq` at every cell: with the
   flags `contract` and the oracle numbers `(0, 1)`, the words `floatBin` gives for the loop's
   `fmul`s and `fadd`s over row `i` of `tA` and row `j` of `tB` (`prodW`, `accW`) end in entry
@@ -57,19 +57,19 @@ open MojoProofTest.FloatRel (f32)
 /-- The binary32 matrix `[[-1, 1 + 2 ^ -23], [1, 2]]` (words `0xbf800000`, `0x3f800001`,
 `0x3f800000`, `0x40000000`), as a TorchLean tensor of shape `[2, 2]`. -/
 def mA : Tensor (Model .binary32) [2, 2] :=
-  Tensor.Rep.ofFn fun c =>
+  Tensor.ofCoordFn fun c =>
     ![![f32 0xbf800000, f32 0x3f800001], ![f32 0x3f800000, f32 0x40000000]] c.1 c.2.1
 
 /-- The binary32 matrix `[[1, 1], [1 - 2 ^ -23, 1]]` (words `0x3f800000`, `0x3f800000`,
 `0x3f7ffffe`, `0x3f800000`), as a TorchLean tensor of shape `[2, 2]`. -/
 def mB : Tensor (Model .binary32) [2, 2] :=
-  Tensor.Rep.ofFn fun c =>
+  Tensor.ofCoordFn fun c =>
     ![![f32 0x3f800000, f32 0x3f800000], ![f32 0x3f7ffffe, f32 0x3f800000]] c.1 c.2.1
 
 /-- The binary32 vector `[1, 1 - 2 ^ -23]` (words `0x3f800000`, `0x3f7ffffe`), the first column
 of `mB`, as a TorchLean tensor of shape `[2]`. -/
 def vB : Tensor (Model .binary32) [2] :=
-  Tensor.Rep.ofFn fun c => ![f32 0x3f800000, f32 0x3f7ffffe] c.1
+  Tensor.ofCoordFn fun c => ![f32 0x3f800000, f32 0x3f7ffffe] c.1
 
 /-- **TorchLean's binary32 product of `mA` and `mB`**: `Tensor.matmul mA mB` is
 `[[+0, 2 ^ -23], [3 - 2 ^ -22, 3]]` (words `0`, `0x34000000`, `0x403fffff`, `0x40400000`): the
@@ -107,7 +107,7 @@ theorem matmul_cell_twin :
         Tensor.get2 (Tensor.matmul mA mB) 0 0 := by
   have h : dotLoop true (fun _ => (0, 2)) (Model.zero .binary32 false) (matmulPairs mA mB 0 0) =
       f32 0xa8800000 := by
-    simp only [matmulPairs, Tensor.get2_eq_apply, mA, mB, Tensor.Rep.get_ofFn]
+    simp only [matmulPairs, Tensor.get2_eq_apply, mA, mB, Tensor.get_ofCoordFn]
     decide +kernel
   refine ⟨h, ?_⟩
   rw [h, matmul_vals.1]
@@ -135,7 +135,7 @@ theorem matmul_real_inst :
   rw [← matmul_cell_real]
   have e : matmulPairs mA mB 0 0 =
       [(f32 0xbf800000, f32 0x3f800000), (f32 0x3f800001, f32 0x3f7ffffe)] := by
-    simp only [matmulPairs, Tensor.get2_eq_apply, mA, mB, Tensor.Rep.get_ofFn]
+    simp only [matmulPairs, Tensor.get2_eq_apply, mA, mB, Tensor.get_ofCoordFn]
     decide +kernel
   have h : (f32 0xbf800000).toRat? = some (-1) ∧ (f32 0x3f800000).toRat? = some 1 ∧
       (f32 0x3f800001).toRat? = some (1 + 1 / 8388608) ∧
@@ -148,21 +148,21 @@ theorem matmul_real_inst :
     Model.Algebraic.toReal_of_toRat?_eq_some h3, Model.Algebraic.toReal_of_toRat?_eq_some h4]
   norm_num
 
-/-- **TorchLean's binary32 product of `mA` and `vB`**: `contract mA vB _ _ [2] .matVec` is
+/-- **TorchLean's binary32 product of `mA` and `vB`**: `contract mA vB _ _ [2] .matvec` is
 `[+0, 3 - 2 ^ -22]` (words `0` and `0x403fffff`), the first column of `Tensor.matmul mA mB`: the
 kernel evaluates the contraction at each coordinate (`decide +kernel`). -/
 theorem matVec_vals :
-    (Tensor.contract mA vB _ _ [2] .matVec).getScalar 0 = f32 0 ∧
-      (Tensor.contract mA vB _ _ [2] .matVec).getScalar 1 = f32 0x403fffff := by
+    (Tensor.contract mA vB _ _ [2] .matvec).getScalar 0 = f32 0 ∧
+      (Tensor.contract mA vB _ _ [2] .matvec).getScalar 1 = f32 0x403fffff := by
   simp only [Tensor.getScalar_eq_apply, mA, vB]
   decide +kernel
 
-/-- **The instance of `matVec_cell_eq`**: entry 1 of TorchLean's `contract mA vB _ _ [2] .matVec`
+/-- **The instance of `matVec_cell_eq`**: entry 1 of TorchLean's `contract mA vB _ _ [2] .matvec`
 is not a NaN, so the loop over `matVecPairs mA vB 1` from `+0` without the `contract` flag
 (oracle numbers `(0, 0)`) is that entry, `3 - 2 ^ -22`. -/
 theorem matVec_cell_inst :
     dotLoop false (fun _ => (0, 0)) (Model.zero .binary32 false) (matVecPairs mA vB 1) =
-      (Tensor.contract mA vB _ _ [2] .matVec).getScalar 1 :=
+      (Tensor.contract mA vB _ _ [2] .matvec).getScalar 1 :=
   (matVec_cell_eq false _ mA vB 1 (fun _ _ => by simp)).1 (by rw [matVec_vals.2]; decide +kernel)
 
 /-- **The instance of `matVec_cell_error`**: the loop of `matVec_cell_inst` gives a finite word,
@@ -171,7 +171,7 @@ of `mA` and `vB` mapped by `Model.toReal`, with `T` the sum of the absolute prod
 theorem matVec_error_inst :
     |(dotLoop false (fun _ => (0, 0)) (Model.zero .binary32 false) (matVecPairs mA vB 1)).toReal -
         (Tensor.contract (Tensor.map Model.toReal mA) (Tensor.map Model.toReal vB) _ _ [2]
-          .matVec).getScalar 1| ≤
+          .matvec).getScalar 1| ≤
       dotBound .binary32 2 ((matVecPairs mA vB 1).map fun ab => |ab.1.toReal * ab.2.toReal|).sum :=
   matVec_cell_error rfl false _ mA vB 1 (by rw [matVec_cell_inst, matVec_vals.2]; decide +kernel)
 
@@ -181,7 +181,7 @@ theorem matVec_error_inst :
 `0x40400000`, `0x40800000`, `0x40a00000`, `0x40c00000`), as a TorchLean tensor of shape
 `[2, 3]`. -/
 def tA : Tensor (Model .binary32) [2, 3] :=
-  Tensor.Rep.ofFn fun c =>
+  Tensor.ofCoordFn fun c =>
     ![![f32 0x3f800000, f32 0x40000000, f32 0x40400000],
       ![f32 0x40800000, f32 0x40a00000, f32 0x40c00000]] c.1 c.2.1
 
@@ -193,12 +193,12 @@ def wB : List (Model .binary32) :=
 /-- The buffer `wB` read row-major as a 2 × 3 matrix, element `j * 3 + k` at `(j, k)`:
 `[[1, 0, -1], [2, 1, 0]]`. -/
 def tB : Tensor (Model .binary32) [2, 3] :=
-  Tensor.Rep.ofFn fun c => wB.getD (c.1 * 3 + c.2.1) (f32 0)
+  Tensor.ofCoordFn fun c => wB.getD (c.1 * 3 + c.2.1) (f32 0)
 
 /-- The buffer `wB` read untransposed as a 3 × 2 matrix, element `k * 2 + j` at `(k, j)`:
 `[[1, 0], [-1, 2], [1, 0]]`. -/
 def tBu : Tensor (Model .binary32) [3, 2] :=
-  Tensor.Rep.ofFn fun c => wB.getD (c.1 * 2 + c.2.1) (f32 0)
+  Tensor.ofCoordFn fun c => wB.getD (c.1 * 2 + c.2.1) (f32 0)
 
 /-- TorchLean's transpose of `tB`, a 3 × 2 matrix. -/
 abbrev tBT : Tensor (Model .binary32) [3, 2] :=
@@ -235,7 +235,7 @@ theorem load_inst (w : Who) :
     1 1
   have e : blk = _ := (Option.some.inj hb).symm
   subst e
-  rw [show Tensor.get2 tBT 0 1 = Tensor.get2 tB 1 0 from get2_swap tB 0 1]
+  rw [show Tensor.get2 tBT 0 1 = Tensor.get2 tB 1 0 from Tensor.get2_permute_adjacentSwap tB 0 1]
   exact Mem.load_get2 (w := w) (r := 1) (k := 0) (a := 0) (ad := 28) hb h rfl rfl (by decide)
     (by decide) rfl (.inr (by decide))
     (fun q hq => by simp only [Option.mem_def, Option.some.injEq] at hq; subst hq; rfl)
@@ -314,7 +314,7 @@ theorem untransposed :
         Tensor.get2 (Tensor.matmul tA tBT) 0 0 := by
   have h : dotLoop true (fun _ => (0, 1)) (Model.zero .binary32 false) (matmulPairs tA tBu 0 0) =
       f32 0x40000000 := by
-    simp only [matmulPairs, Tensor.get2_eq_apply, tA, tBu, Tensor.Rep.get_ofFn]
+    simp only [matmulPairs, Tensor.get2_eq_apply, tA, tBu, Tensor.get_ofCoordFn]
     decide +kernel
   refine ⟨h, ?_⟩
   rw [h, cells.1]
@@ -340,7 +340,7 @@ theorem take_inst :
   have h : dotLoop false (fun _ => (0, 0)) (Model.zero .binary32 false)
       ((List.ofFn fun k : Fin 3 => (Tensor.get2 tA 0 k, Tensor.get2 tB 0 k)).take 2) =
       f32 0x3f800000 := by
-    simp only [Tensor.get2_eq_apply, tA, tB, Tensor.Rep.get_ofFn]
+    simp only [Tensor.get2_eq_apply, tA, tB, Tensor.get_ofCoordFn]
     decide +kernel
   have e := matmul_take_eq false (fun _ => (0, 0)) tA tB (K := 2) (by decide) 0 0
     (fun _ h => by cases h)
@@ -365,7 +365,7 @@ theorem cols_inst :
   have h : dotLoop false (fun _ => (0, 0)) (Model.zero .binary32 false) (List.ofFn fun k : Fin 2 =>
       (Tensor.get2 tA 0 (Fin.castLE (by decide) k), Tensor.get2 mB 0 (Fin.castLE le_rfl k))) =
       f32 0x40400000 := by
-    simp only [Tensor.get2_eq_apply, tA, mB, Tensor.Rep.get_ofFn]
+    simp only [Tensor.get2_eq_apply, tA, mB, Tensor.get_ofCoordFn]
     decide +kernel
   have e := matmul_cols_eq false (fun _ => (0, 0)) tA mB (K := 2) (by decide) le_rfl 0 0
     (fun _ h => by cases h)

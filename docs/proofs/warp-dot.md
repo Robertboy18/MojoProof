@@ -6,8 +6,8 @@ MojoProof/Sem/Transpose.lean (its own section below). Instances: MojoProofTest/W
 of one example each (binary32, 40 pairs, over 32 lanes and over 8), and
 MojoProofTest/Transpose.lean. The loop is `dotLoop`
 (MojoProof/Sem/Matmul.lean), the rounds and their tree are `bflyRounds` and `bflyTree`
-(MojoProof/Sem/Bfly.lean, see bfly.md), the exact values are TorchLean's `contract … .matVec` and
-`contract … .vecMat`, and the bounds and the reference words are FloatLib's. The statements are
+(MojoProof/Sem/Bfly.lean, see bfly.md), the exact values are TorchLean's `contract … .matvec` and
+`contract … .vecmat`, and the bounds and the reference words are FloatLib's. The statements are
 about a function of the factor pairs; that a grid run of a kernel computes it is not proved (see
 "Not proved").
 
@@ -58,11 +58,11 @@ the graded `MojoProof.Core.Approx` statements of MojoProof/Tile/MatVec.lean (`st
    `l < 32` at `warpOffsets` with `w = 32`), lane `l`'s value after the rounds of `+` from lane
    `j`'s exact sum `Σ g (stride w j xs)` is `Σ g xs`.
 4. Over `ℝ`, for every format and all sizes: `vecMat_cell_real`: `Σ aₖ bₖ` over
-   `vecMatPairs v A j` is entry `j` of `contract v' A' _ _ [n] .vecMat`, with `v'`, `A'` the
+   `vecMatPairs v A j` is entry `j` of `contract v' A' _ _ [n] .vecmat`, with `v'`, `A'` the
    tensors mapped by `Model.toReal`; so (statement 3 with `g` the real product) `bfly_matVec`:
    the rounds of `+` over the lanes' exact sums of the strided lists of `matVecPairs A v i` give
-   entry `i` of `contract A' v' _ _ [m] .matVec`, and `bfly_vecMat`: those of `vecMatPairs v A j`
-   give entry `j` of `contract v' A' _ _ [n] .vecMat`, for every `ms`, `w`, `l` of statement 3.
+   entry `i` of `contract A' v' _ _ [m] .matvec`, and `bfly_vecMat`: those of `vecMatPairs v A j`
+   give entry `j` of `contract v' A' _ _ [n] .vecmat`, for every `ms`, `w`, `l` of statement 3.
 5. `bfly_stride_error`: in every IEEE format, for every flag `c`, oracle family `o`, words `w k`,
    `v k` for `k < n` (the pairs `ps`), offsets, lane and width `W` of statement 3, and every `L`
    at least the length of each strided list: if lane `l`'s value `r` after the rounds of
@@ -129,7 +129,7 @@ With `K` pairs the bound's exponent is `⌈K / 32⌉ + 5`, against `K` for the s
 3. `eval_bflyTree` makes the rounds an evaluation of lane `l`'s tree; FloatLib's
    `eval_add_eq_sum` makes it the sum over the leaves, a permutation of `0, ..., w - 1`, and then
    statement 1.
-4. TorchLean's `getScalar_contract_vecMat` and `dotSum_ofFn`, as for `matVec_cell_real`; then
+4. TorchLean's `getScalar_contract_vecmat` and `dotSum_ofFn`, as for `matVec_cell_real`; then
    statement 3.
 5. Lane `l`'s value is `treeDot` (dot.md) along `bflyTree ms l` (`eval_bflyTree`), whose depth
    is `ms.length` (`depth_bflyTree`), over the lists `stride W j ps`; their sums over the lanes

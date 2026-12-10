@@ -388,10 +388,10 @@ theorem Block.holds_put {blk : Block} (h : blk.Holds l t enc off x) (hc : l.Code
   refine ⟨(h i).1, ?_⟩
   by_cases hij : i = j
   · subst hij
-    rw [← hl, Block.read_put_self, Tensor.Rep.get_set_self]
+    rw [← hl, Block.read_put_self, Tensor.get_set_self]
     exact hd
   · rw [Block.read_put_apart _ _ (by have := hap i j hij; omega),
-      Tensor.Rep.get_set_ne x v (Ne.symm hij)]
+      Tensor.get_set_ne x v (Ne.symm hij)]
     exact (h i).2
 
 /-- Written tiles give the tensor: if the `l.stored t` bytes at each tile `off i` lie in the
@@ -400,10 +400,10 @@ says nothing of the order the tiles were written in. -/
 theorem Block.holds_of_tiles {blk : Block} (hc : l.Codec t enc) {f : Shape.Coord s → α}
     (hin : ∀ i, off i + l.stored t ≤ blk.size)
     (hw : ∀ i, l.encode t (enc (f i)) = some (blk.read (off i) (l.stored t))) :
-    blk.Holds l t enc off (Tensor.Rep.ofFn f) := fun i => by
+    blk.Holds l t enc off (Tensor.ofCoordFn f) := fun i => by
   obtain ⟨bs, he, _, hd⟩ := hc.round (f i)
   rw [hw i, Option.some.injEq] at he
-  rw [Tensor.Rep.get_ofFn, he]
+  rw [Tensor.get_ofCoordFn, he]
   exact ⟨hin i, hd⟩
 
 /-- **Writes through a cell map miss a cell no writer maps to**, for every `ι`, `κ`, offsets
@@ -494,7 +494,7 @@ theorem Block.holds_cells {ι : Type} {blk : Block} (hc : l.Codec t enc)
     (hall : ∀ i, ∃ k ∈ ks, cell k = some i) :
     ∃ wr : Shape.Coord s → ι, (∀ i, wr i ∈ ks ∧ cell (wr i) = some i) ∧
       (ks.foldl (fun b k => (cell k).elim b fun j => b.put (off j) (bs k)) blk).Holds l t enc off
-        (Tensor.Rep.ofFn fun i => val (wr i)) := by
+        (Tensor.ofCoordFn fun i => val (wr i)) := by
   choose wr hwr using hall
   have hl k : (bs k).length = l.stored t := by
     obtain ⟨bs', he, hl, -⟩ := hc.round (val k)
@@ -516,7 +516,7 @@ theorem Block.holds_puts {blk : Block} (hc : l.Codec t enc) (hap : Apart off (l.
     {bs : Shape.Coord s → List MemByte}
     (hbs : ∀ i, l.encode t (enc (f i)) = some (bs i)) {is : List (Shape.Coord s)}
     (hall : ∀ i, i ∈ is) :
-    (is.foldl (fun b i => b.put (off i) (bs i)) blk).Holds l t enc off (Tensor.Rep.ofFn f) := by
+    (is.foldl (fun b i => b.put (off i) (bs i)) blk).Holds l t enc off (Tensor.ofCoordFn f) := by
   obtain ⟨wr, hwr, h⟩ := Block.holds_cells (cell := some) hc hap hin hbs
     (fun _ _ _ _ _ h h' => (Option.some.inj h).trans (Option.some.inj h').symm)
     fun i => ⟨i, hall i, rfl⟩
@@ -527,7 +527,7 @@ theorem Block.holds_puts {blk : Block} (hc : l.Codec t enc) (hap : Apart off (l.
 /-- Through a codec, a block holds at most one tensor at given offsets. -/
 theorem Block.holds_inj {blk : Block} (hc : l.Codec t enc) {y : Tensor α s}
     (hx : blk.Holds l t enc off x) (hy : blk.Holds l t enc off y) : x = y :=
-  Tensor.Rep.ext fun i => hc.inj (Option.some.inj (((hx i).2).symm.trans (hy i).2))
+  Tensor.ext fun i => hc.inj (Option.some.inj (((hx i).2).symm.trans (hy i).2))
 
 /-- The tensor block `b` of `m` holds through `enc` at offsets `off` (`Mem.Holds`), if any: the
 observation of an output buffer. Through a codec it is the tensor the block holds
@@ -632,6 +632,6 @@ theorem Mem.holds_alloc (hc : l.Codec t enc) (x : Tensor α s) (m : Mem)
   refine ⟨hle, ?_⟩
   simp only [Block.read, hbytes, ByteTree.bytesOf_eq]
   rw [read_alloc out (by rw [hol]; exact hle)]
-  simpa [Tensor.Rep.get] using hk _ hi
+  simpa [Tensor.get] using hk _ hi
 
 end MojoProof.Sem

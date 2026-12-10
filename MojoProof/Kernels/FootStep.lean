@@ -1,4 +1,4 @@
-import MojoProof.Kernels.FootPtr
+import MojoProof.Kernels.FootReach
 
 /-!
 # A footprint's step from its summaries, and its kernels safe at every launch

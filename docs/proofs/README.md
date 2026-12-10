@@ -307,7 +307,7 @@ pointer facts' definitions) unless another file is named.
       `MojoProofTest/GevmWarp1.lean`), the shared arrays from the start (`Grid.start_shared`,
       `MojoProof/Sym/StartShared.lean`) and every access of the trace with its phase (`Acc`,
       `PhaseInv`, `MojoProof/Sym/PhaseExt.lean`);
-    - gevm_kernel's `MojoProof.Core.Kernel.Sound` against `Spec.vecMat` and TorchLean's `.vecMat`
+    - gevm_kernel's `MojoProof.Core.Kernel.Sound` against `Spec.vecMat` and TorchLean's `.vecmat`
       (`kernel_sound`, `gevm_torchLean`, with `sound1024` and `torch1024` at one block,
       `N = K = 32`, `MojoProofTest/GevmSound.lean`);
     - gemv_kernel's warps from `Grid.start` at `K = 0`, `K = 4` and `K = 3`
@@ -476,7 +476,7 @@ pointer facts' definitions) unless another file is named.
     NaN payloads (`matmul_cell_nanEq`, `matmul_cell_eq`), the exact sum is the entry of
     TorchLean's matmul over `ℝ` of the matrices mapped by `Model.toReal` (`matmul_cell_real`), and
     a finite contracted result is within `dotBound` of it (`matmul_cell_error`); the same for the
-    matrix-vector product `contract A v _ _ [m] .matVec` and `matVecPairs A v i`
+    matrix-vector product `contract A v _ _ [m] .matvec` and `matVecPairs A v i`
     (`matVec_cell_nanEq`, `matVec_cell_eq`, `matVec_cell_real`, `matVec_cell_error`)
     (`MojoProof/Sem/Matmul.lean`; instances and a twin in `MojoProofTest/Matmul.lean`, on a
     binary32 2 x 2 product). For two rows of strides `sA` and `sB` with `K ≤ sA` and `K ≤ sB`, the
@@ -551,7 +551,7 @@ pointer facts' definitions) unless another file is named.
     `float-welford.md`: Welford's
     merge along any tree against the mean and `TorchLean.var` (`welford_error`, `wmean_error`,
     `wvar_error`, `MojoProof/Float/Welford.lean`; instances in `MojoProofTest/FloatWelford.lean`).
-    `float-norm.md`: layer norm's output against `TorchLean.TransformerBlock.layerNorm` and RMS
+    `float-norm.md`: layer norm's output against `TorchLean.Roundoff.TransformerBlock.layerNorm` and RMS
     norm's against its real value, with `rsqrt.approx`'s contract (`lnorm_error`, `rmsnorm_error`,
     `msq_error`), with Mojo's weight offset and dtype (`rmsnormOff_error`) and at inputs of a
     narrower IEEE format widened exactly to binary32 (`cast_widen`, `rmsnormOff_widen`), in

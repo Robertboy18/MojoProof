@@ -127,9 +127,9 @@ theorem thread (c : Ctx) (hcp : c.prog = gevm.prog) (t : Thread) (m : Mem) (f : 
     RunsVia c (fun m' => (l = 0 →
         d₅.2.store gevm.prog.layout c.who 0 (.fp .float) (Val.ofFloat .float
           (addAt c (t.k + 28) (addAt c (t.k + 24) (addAt c (t.k + 20) (addAt c (t.k + 16)
-            (addAt c (t.k + 12) (TorchLean.Tensor.Rep.get A (⟨x, hx⟩, ())) z₁) z₂) z₃) z₄) z₅))
+            (addAt c (t.k + 12) (TorchLean.Tensor.get A (⟨x, hx⟩, ())) z₁) z₂) z₃) z₄) z₅))
           ⟨p0, ((o * 4 : Nat) : Int)⟩ (some 4) = .ok m') ∧ (l ≠ 0 → m' = d₅.2))
-      ((waits c t.k b x (TorchLean.Tensor.Rep.get A (⟨x, hx⟩, ())) z₁ z₂ z₃ z₄ M₀
+      ((waits c t.k b x (TorchLean.Tensor.get A (⟨x, hx⟩, ())) z₁ z₂ z₃ z₄ M₀
         d₀ d₁ d₂ d₃ d₄ d₅).map (Piece.Wait.via gevm.fn_0 gevm.fn_0.b_5.label)) t m := by
   have hT := Seg.through hcp segs_eq (fun i => [d₀, d₁, d₂, d₃, d₄, d₅].getD i d₀) (m := m) ht hf
     hlb hpc
@@ -230,9 +230,9 @@ example (c : Ctx) (hcp : c.prog = gevm.prog) (t : Thread) (m : Mem) (f : Frame)
     RunsVia c (fun m' => (l = 0 →
         d₅.2.store gevm.prog.layout c.who 0 (.fp .float) (Val.ofFloat .float
           (addAt c (t.k + 28) (addAt c (t.k + 24) (addAt c (t.k + 20) (addAt c (t.k + 16)
-            (addAt c (t.k + 12) (TorchLean.Tensor.Rep.get A (⟨x, hx⟩, ())) z₁) z₂) z₃) z₄) z₅))
+            (addAt c (t.k + 12) (TorchLean.Tensor.get A (⟨x, hx⟩, ())) z₁) z₂) z₃) z₄) z₅))
           ⟨p0, ((o * 4 : Nat) : Int)⟩ (some 4) = .ok m') ∧ (l ≠ 0 → m' = d₅.2))
-      ((List.range 6).map fun i => ((waits c t.k b x (TorchLean.Tensor.Rep.get A (⟨x, hx⟩, ()))
+      ((List.range 6).map fun i => ((waits c t.k b x (TorchLean.Tensor.get A (⟨x, hx⟩, ()))
         z₁ z₂ z₃ z₄ M₀ d₀ d₁ d₂ d₃ d₄ d₅).getD i d).via gevm.fn_0 (lbl i)) t m :=
   RunsVia.of_block (thread c hcp t m f ht hf hlb hpc ha l w x hl hw hx acc p0 N o ho h13 h11 h10
     h60 h29 b g hg hB hin hF M₀ hM₀ d₀ d₁ d₂ d₃ d₄ d₅ A hB₀ hF₀ hA z₁ z₂ z₃ z₄ z₅ hd₁ hd₂ hd₃ hd₄
