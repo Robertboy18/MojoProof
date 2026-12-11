@@ -227,6 +227,14 @@ def intToFloat (signed : Bool) (t : FloatTy) : Val → Except Fault Val
   | .undef => throw (.unsupported "use of undef")
   | _ => throw (.unsupported "sitofp/uitofp of a non-integer")
 
+/-- The operand of a cast with the `nneg` flag (`CastOp.nneg`): `poison` for an integer scalar
+whose sign bit is set, the scalar itself otherwise (LangRef, "'zext .. to' Instruction": "If the
+nneg flag is set, and the zext argument is negative, the result is a poison value"; the same for
+`uitofp`). -/
+def Val.nneg : Val → Val
+  | .bits w b => if b.msb then .poison else .bits w b
+  | v => v
+
 /-- `trunc`, `zext`, `sext` of a scalar to `w` bits. -/
 def intCast (op : CastOp) (w : Nat) : Val → Except Fault Val
   | .bits _ b => match op with

@@ -30,9 +30,11 @@ when the importer refuses it (its message names the construct), and when the ter
 back to the importer's program: after adding the definitions it evaluates `<name>.prog` with the
 compiler (`evalConst`) and compares every field, so the quotation is checked at every import; the
 check trusts Lean's compiled evaluation and the comparison code, not the kernel (docs/TRUST.md, T4).
-Last, the evaluated term, printed, must have exactly the file's tokens (`printDiff`: comments and
-whitespace are not tokens), so the step from the file's bytes to the term rests on the printer's
-reading of LLVM syntax (T4), not on the parser alone. The lakefile makes the corpus an input of
+Last, the evaluated term's module must be the expansion (`Module.expandAsm`: Triton's predicated
+inline-PTX loads and stores written as branches, docs/TRUST.md T25; the parsed module itself when
+it has none) of the file's parsed module, and that module, printed, must have exactly the file's
+tokens (`printDiff`: comments and whitespace are not tokens), so the step from the file's bytes to
+the term rests on the printer's reading of LLVM syntax (T4), not on the parser alone. The lakefile makes the corpus an input of
 the modules that import from it (`input_dir corpus`), so a changed file rebuilds them and the digest
 check runs again. The option `mojo_import.root` (default `tests/corpus`) names the directory of the
 files and their `MANIFEST.tsv`; only the test of the digest refusal sets it (to `tests/stale`, a
@@ -212,8 +214,20 @@ unsafe def quoteProgram (name : Name) (path : String) (bytes : ByteArray) (prog 
   let diff := Program.diff back prog
   unless diff.isEmpty do
     throwError "mojo_import: the term of {path} does not evaluate to the imported program: {diff}"
-  if let some l := printDiff bytes back.module then
-    throwError "mojo_import: the printed term of {path} differs from the file at line {l}"
+  -- the program's module is the expansion of the parsed one (`Module.expandAsm`, the module
+  -- itself when it calls no predicated inline PTX), and the parsed one prints back to the file
+  let src ← match parse bytes with
+    | .ok m => pure m
+    | .error e => throwError "mojo_import: {path} does not parse: {e}"
+  match src.expandAsm with
+  | .ok m' =>
+    -- a module with no predicated inline PTX is its own expansion: its term is the one printed
+    let printed := if m' == src then back.module else src
+    unless m' == src || m' == back.module do
+      throwError "mojo_import: the term of {path} is not the expansion of the parsed module"
+    if let some l := printDiff bytes printed then
+      throwError "mojo_import: the printed term of {path} differs from the file at line {l}"
+  | .error e => throwError "mojo_import: {path} does not expand: {e}"
   modifyEnv (progFiles.addEntry · (name ++ `prog, file))
 
 /-- Elaborates `mojo_import`: the manifest's digest, the importer, the digest check, then

@@ -26,7 +26,10 @@ register entries dropped, and `nc`'s chain with them moved into its path into th
 the round does not set). The chain tied to the function: `bumped`, `nc` with its latch's
 `add %47, 1` made `add %47, 2`, is refused by `Kernel.loopOf` (the step is no longer 1), while
 `Kernel.loopOfChain` at `bumped` and `nc`'s chain still reads `nc`'s loop (the chain's step).
-And `Kernel.sTrip_eval` at a nonnegative and a negative word.
+The bound's cast: `offZ`, `off` with `K` an `i64` and the bound's `sext` of it made its `zext`
+to `i64`, a cast that does not widen, is refused (the header compares `K` signed, so `K = 2 ^ 63`
+gives no round, while `K`'s unsigned value is `2 ^ 63`). And `Kernel.sTrip_eval` at a nonnegative
+and a negative word.
 -/
 
 open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym
@@ -104,6 +107,38 @@ def bumped : Func := bump nc 50
 #guard isLoop bumped "46" "47" (Kernel.sTrip 5 32) (loopIn bumped ncChain)
 -- `Kernel.loopOf` reads `bumped`'s own chain and refuses it
 #guard errOf (Kernel.loopOf ncProg bumped false) == "the counter's step is not 1"
+
+/-- `fn` with its parameter `q` made `i<w>` and each `sext` of that parameter's local made a `zext`
+of it from `i<w>`, to the same type (a mutant). -/
+def zextParam (fn : Func) (q w : Nat) : Func :=
+  match fn.params[q]? with
+  | some p => match p.name with
+    | some x =>
+      { fn with
+        params := fn.params.set q { p with ty := .int w }
+        blocks := fn.blocks.map fun b => { b with stmts := b.stmts.map fun s =>
+          match s.inst with
+          | .cast .sext (.mk _ (.loc y)) t =>
+            if y == x then { s with inst := .cast .zext (.mk (.int w) (.loc y)) t } else s
+          | _ => s } }
+    | none => fn
+  | none => fn
+
+/-- `off` with its sixth parameter `K` an `i64` and its bound's `%15 = sext i32 %5 to i64` made
+`zext i64 %5 to i64`, a `zext` that does not widen (LLVM's verifier refuses one). -/
+def offZ : Func := zextParam Nightly.naiveOffNew.fn_0 5 64
+
+-- one statement changed, and the parameter's type
+#guard ((Nightly.naiveOffNew.fn_0.blocks.toList.zip offZ.blocks.toList).flatMap fun (b, b') =>
+  (b.stmts.toList.zip b'.stmts.toList).filter fun (x, y) => x != y).length == 1
+#guard offZ.params[5]?.map (·.ty) == some (.int 64)
+-- `Kernel.loopOf` refuses the bound: the header compares the counter with `K` signed at 64 bits,
+-- so at `K = 2 ^ 63` the loop runs no round, while `K`'s unsigned value (`.word 5`) is `2 ^ 63`
+#guard errOf (Kernel.loopOf Nightly.naiveOffNew.prog offZ false) ==
+  "the bound is no word parameter, its sext or zext to a wider word, llvm.smax of one and 0, or a \
+    literal"
+#guard (BitVec.ofNat 64 (2 ^ 63)).toInt.toNat == 0 &&
+  (Kernel.Extent.word 0).eval [.bits 64 (BitVec.ofNat 64 (2 ^ 63))] == 2 ^ 63
 
 mojo_import "mma/m_test_layout_mma_matmul_naive_LI6A6AcB_0d29cd3b1941bac1.nvptx.ll" as mma
 

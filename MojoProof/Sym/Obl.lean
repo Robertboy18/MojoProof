@@ -1009,6 +1009,24 @@ partial def nodeEval (V S : Expr) (j : Nat) (nd : Expr) : M (Expr × Expr) := do
         try use ``intBin_sdiv_ofNat (named ++ [(`fl, fl)]) [.dec, .arith, .arith, .arith]
         catch _ => use ``intBin_sdiv_neg (named ++ [(`fl, fl)]) [.dec, .arith, .arith, .arith]
       | some ``BinOp.xor => use ``intBin_xor_ofNat (named ++ [(`fl, fl)]) [.arith, .arith]
+      -- `shl` by a number below the width, with nothing shifted out: the product by `2 ^ k`
+      | some ``BinOp.shl =>
+        use ``intBin_shl_ofNat [(`w, w), (`a, Ka), (`k, Kb)] [.pf fl, .dec, .arith]
+      -- `or` of a multiple `x * 2 ^ k` and a word below `2 ^ k`: their sum
+      | some ``BinOp.or =>
+        let (``HMul.hMul, #[_, _, _, _, _, p]) := Ka.getAppFnArgs
+          | throwError "mojo_obl: or of no multiple of a power of two{indentExpr Ka}"
+        let (``HPow.hPow, #[_, _, _, _, _, k]) := p.getAppFnArgs
+          | throwError "mojo_obl: or of no multiple of a power of two{indentExpr Ka}"
+        use ``intBin_or_ofNat [(`w, w), (`a, Ka), (`b, Kb), (`k, k)]
+          [.pf fl, .arith, .arith, .arith]
+      -- `and` with a literal mask `2 ^ j - 1` of a word below `2 ^ j`: the word
+      | some ``BinOp.and =>
+        let some mk ← (evalNat (← instantiateMVars Kb)).run
+          | throwError "mojo_obl: and with no literal mask{indentExpr Kb}"
+        let j := Nat.log2 (mk + 1)
+        unless 2 ^ j == mk + 1 do throwError "mojo_obl: and with {mk}, no mask 2 ^ j - 1"
+        use ``intBin_and_mask [(`w, w), (`t, Ka), (`j, mkNatLit j)] [.pf fl, .arith, .dec]
       -- the sign of an `xor` of a positive word with a positive or a negative one, all its bits
       | some ``BinOp.ashr =>
         let (``HXor.hXor, #[_, _, _, _, x, y]) := Ka.getAppFnArgs

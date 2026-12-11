@@ -1412,16 +1412,19 @@ theorem bitcast_skel (l : Layout) (s t : Ty) {x₁ x₂ : Val} (hx : x₁.Skel x
     · exact .ok (ofBitList_skel l t h)
     · exact .error _
 
-/-- For every layout, cast and two types, any oracle numbers, and memories related for some set of
+/-- For every layout, cast without the `nneg` flag (`CastOp.nneg`, whose poison reads the
+operand's sign bit) and two types, any oracle numbers, and memories related for some set of
 payload blocks, `castV` on related values gives related results: one fault, or values related by
 `Val.Skel` (the cast rows of `Op.total_skel`: `trunc`, `zext`, `sext`, `fpext`, `fptrunc`,
 `sitofp`, `uitofp` and `bitcast`; also `ptrtoint` and `addrspacecast`, by `Mem.addr_shape` and
 `Mem.castSpace_shape`). -/
 theorem castV_skel {pay : Nat → Prop} {m₁ m₂ : Mem} (hm : m₁.SkelEq pay m₂) (l : Layout)
-    (op : CastOp) (s t : Ty) {x₁ x₂ : Val} (hx : x₁.Skel x₂) (ch₁ ch₂ : Nat → Nat) :
+    {op : CastOp} (hn : op.nneg = false) (s t : Ty) {x₁ x₂ : Val} (hx : x₁.Skel x₂)
+    (ch₁ ch₂ : Nat → Nat) :
     Except.Rel Val.Skel (castV l m₁ op s x₁ t ch₁) (castV l m₂ op s x₂ t ch₂) := by
   unfold castV
   split
+  all_goals try (simp [CastOp.nneg] at hn; done)
   all_goals try exact lanes_skel (fun _ _ _ h => intCast_skel _ _ h) hx
   all_goals try exact lanes_skel (fun _ _ _ h => floatCast_skel _ _ h _ _) hx
   all_goals try exact lanes_skel (fun _ _ _ h => intToFloat_skel _ _ h) hx

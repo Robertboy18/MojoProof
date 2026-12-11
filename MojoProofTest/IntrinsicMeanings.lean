@@ -521,7 +521,8 @@ PTX ISA 3.0 or later, and every feature the backend has is 3.2 or later, so a kn
 both version-only rows, and they refuse only an unknown one: `rsqrt.approx.ftz.f32` with no target
 is refused for this library's 1.4, and at "sm_30" it runs. Two `"target-features"` attributes
 (`+ptx80` and `-ptx80`) and two `"target-cpu"` attributes (`sm_80` and `sm_90`) in one group are
-refused at the key; one of each runs. -/
+refused by the parser at the key; added to the group after the parse (`edit`) they are refused at
+the launch's check; one of each runs. -/
 def versionTests : Array String :=
   let one (p : Val) : List Val := [p]
   let toGen := "getelementptr i8, ptr %g, i64 0"
@@ -536,6 +537,11 @@ def versionTests : Array String :=
   -- the fault as `checkFault` reads it, its `repr`, which writes each quote of the message as `\"`
   let dup (k : String) := s!"two \\\"{k}\\\" attributes of @k (this library's restriction: \
     which one LLVM reads of a repeated string attribute is not guessed)"
+  let rep (k : String) := s!"unsupported repeated attribute '\"{k}\"'"
+  -- the program with attribute `a` added to every attribute group after the parse
+  let add (a : Attr) (P : Program) : Program :=
+    { P with module := { P.module with
+        attrGroups := P.module.attrGroups.map fun (k, ats) => (k, ats ++ [a]) } }
   checkFault "prefetch sm_90 +ptx999" (noFeat "+ptx999") (at90 "+ptx999") ++
   checkFault "prefetch sm_90 +ptx80,-ptx80" "target-features item -ptx80 of @k, a negative \
     feature" (at90 "+ptx80,-ptx80") ++
@@ -556,10 +562,16 @@ def versionTests : Array String :=
     the version of the explicit .approx.ftz spelling"
     (runText (verKernel none false) 1 one 1) ++
   checkWords "rsqrt sm_30" [7] (runText (verKernel (some (cpu "sm_30")) false) 1 one 1) ++
-  checkFault "two target-features" (dup "target-features")
+  checkFault "two target-features" (rep "target-features")
     (runText (verKernel (some s!"{cpu "sm_80"} {feat "+ptx80"} {feat "-ptx80"}")) 2 one 2) ++
-  checkFault "two target-cpu" (dup "target-cpu")
+  checkFault "two target-cpu" (rep "target-cpu")
     (runText (verKernel (some s!"{cpu "sm_80"} {cpu "sm_90"} {feat "+ptx80"}")) 2 one 2) ++
+  checkFault "target-features added" (dup "target-features")
+    (runText (verKernel (some s!"{cpu "sm_80"} {feat "+ptx80"}")) 2 one 2
+      (edit := add (.str "target-features" "-ptx80"))) ++
+  checkFault "target-cpu added" (dup "target-cpu")
+    (runText (verKernel (some s!"{cpu "sm_80"} {feat "+ptx80"}")) 2 one 2
+      (edit := add (.str "target-cpu" "sm_90"))) ++
   checkWords "one target-cpu, one target-features" [7, 8]
     (runText (verKernel (some s!"{cpu "sm_80"} {feat "+ptx80"}")) 2 one 2)
 

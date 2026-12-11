@@ -664,7 +664,7 @@ thread its statement names:
 | `Kernel.run_of_prefixes`, `Kernel.run_of_phases` | KernelWarps.lean:467, :550 | a start's run through each block's phases (`Kernel.Prefixes`, :435; or each phase to a barrier a `WarpSegsBar`) to a done grid whose memory is of the last memory predicate, with no end checks: the run and done conjuncts of `kernel_sound_sig`'s run premise (MojoProof/Sym/SigKernel.lean:174) |
 | `Kernel.sound_of_prefixes`, `Kernel.sound_of_phases`, `Kernel.sound_of_warps` | KernelWarps.lean:617, :659, :707 | the kernel theorem from each block's phases between its barriers (`Kernel.Prefixes`, or `WarpSegsBar`), or with no barrier |
 
-The command uses none of these: it calls `summarizeAt` (MojoProof/Sym/Checker.lean:736)
+The command uses none of these: it calls `summarizeAt` (MojoProof/Sym/Checker.lean:738)
 on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:305) on paths of whole blocks, and
 `Kernel.sound_of_chainsAt` (Kernel.lean:357), whose threads run in turn, one after another
 (`Seq.start_sound_inv`, MojoProof/Sym/Sched.lean:374), with no collective between them.
@@ -1115,9 +1115,9 @@ What the numbers show:
   `50`; `rfl` takes 213 ms and 166 / 569 / 1649 ms. The elaborator evaluates the instance by
   `whnf`, then the kernel checks it again. `rfl` on `wide 100` stops at the maximum recursion
   depth after 159 ms, and on `mm67` it fails at once (9 ms); `decide +kernel` succeeds on both.
-  `simp` with `decide := true` and the checker's definitions as lemmas (301 ms on `%21`, 174 /
-  573 ms on `wide 10` / `25`) closes the goal by its `decide` step without the lemmas (the
-  linter reports each lemma unused), so it costs what `decide` does.
+  `simp` with `decide := true` closes the goal by its `decide` step, so it costs what `decide`
+  does (177 / 150 / 474 ms on `%21` / `wide 10` / `25`, against 179 / 149 / 443 ms in the same
+  run of 12-10).
 
 ## Names (`String` comparison in the kernel)
 

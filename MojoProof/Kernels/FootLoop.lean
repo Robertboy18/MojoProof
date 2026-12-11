@@ -22,8 +22,8 @@ kernel's cut points.
   `x.toInt.toNat` (the signed value of `x` when nonnegative, else 0) at every argument list whose
   argument `q` is a word `x` of width `w`, for every width.
 * `Sym.Kernel.tripWord`, `Sym.Kernel.tripOf`: the number of rounds below a bound operand read
-  along a path: a word parameter, its `sext` or `zext`, `llvm.smax` of one of these and 0, or a
-  literal.
+  along a path: a word parameter, its `sext` or `zext` to a wider word, `llvm.smax` of one of
+  these and 0, or a literal.
 * `Sym.Kernel.keyIs`: whether an operand's key is a given key, an integer literal by its value.
 * `Sym.Kernel.isInc`, `Sym.Kernel.stepOf`: whether an operand is the counter plus 1 (`add`), or
   the `select` of the counter's equality with the bound, the counter itself and the counter
@@ -39,10 +39,15 @@ kernel's cut points.
   function.
 * `Sym.Kernel.loopOf`: the chain of a kernel (`Kernel.chainOf`) and its counted loop
   (`Kernel.loopOfChain` at that chain), so that the loop is read only off the kernel's own chain.
+* `Sym.Valuation.intoWith_regs_keep`: an edge keeps a register no `phi` of the function sets,
+  for every flag, valuation, block and summary (the head of a loop reads its pins and its bound
+  through it).
 
 What is not here: the loop's accesses as terms of the counter, and the statements about a run
 through the loop: `Sym.Kernel.loopOf_counter` (MojoProof/Kernels/FootLoopEval.lean) is the
-counter's value at the head of each round, for every result of `Kernel.loopOf`.
+counter's value at the head of each round and the header's branch (its exit selects the round
+exactly when the counter is below the trip, which says nothing of the round's obligations), for
+every result of `Kernel.loopOf`.
 -/
 
 namespace MojoProof.Sym
@@ -96,17 +101,22 @@ theorem Kernel.sTrip_eval {args : List Val} {q w : Nat} {x : BitVec w}
 
 /-- **The number of rounds below a word operand**: for an operand `b` of the block heading `ctx`
 compared signed at width `w₀`, with the counter from 0: `Kernel.sTrip q w` when `b` is the word
-parameter `q` of width `w` (`Kernel.paramWord`) at `w = w₀` or its `sext` to `w₀` bits, and the
-parameter's unsigned value (`.word q`) when `b` is its `zext` to `w₀` bits; `none`
-otherwise. -/
+parameter `q` of width `w` (`Kernel.paramWord`) at `w = w₀` or its `sext` to `w₀` bits from
+`w < w₀`, and the parameter's unsigned value (`.word q`) when `b` is its `zext` to `w₀` bits from
+`w < w₀`; `none` otherwise. A cast to as many bits or fewer is refused: a `zext` to `w` bits is
+the parameter itself, which the header compares signed, not its unsigned value, and a cast to
+fewer bits truncates. -/
 def Kernel.tripWord (fn : Func) (fuel w₀ : Nat) (ctx : List Summary) (b : SVal) :
     Option Kernel.Extent :=
   match Kernel.nodeOf fuel ctx b with
   | some (c₁, .cast .sext w₁ n) =>
-    if w₁ = w₀ then (Kernel.paramWord fn fuel c₁ n).map fun qw => Kernel.sTrip qw.1 qw.2
+    if w₁ = w₀ then (Kernel.paramWord fn fuel c₁ n).bind fun qw =>
+      if qw.2 < w₁ then some (Kernel.sTrip qw.1 qw.2) else none
     else none
   | some (c₁, .cast .zext w₁ n) =>
-    if w₁ = w₀ then (Kernel.paramWord fn fuel c₁ n).map fun qw => .word qw.1 else none
+    if w₁ = w₀ then (Kernel.paramWord fn fuel c₁ n).bind fun qw =>
+      if qw.2 < w₁ then some (.word qw.1) else none
+    else none
   | _ => (Kernel.paramWord fn fuel ctx b).bind fun qw =>
     if qw.2 = w₀ then some (Kernel.sTrip qw.1 qw.2) else none
 
@@ -182,9 +192,9 @@ def Kernel.keptBound (fn : Func) (H : Summary) (B : List (Nat × List Cond × Su
 
 /-- **The guard of a loop's header**: for the header's summary `H` and the label `nxt` that the
 round enters from it, the condition `c` of `H`'s conditional exit (`Exit.cond` or `Exit.phi`) and
-whether the round runs when `c` is true: `(c, true)` when the exit goes to `nxt` on true and
-elsewhere on false, `(c, false)` the other way round (`Kernel.guardOf_ok`); `.error` with the
-reason otherwise. -/
+whether the exit selects the round when `c` is true: `(c, true)` when the exit goes to `nxt` on
+true and elsewhere on false, `(c, false)` the other way round (`Kernel.guardOf_ok`); `.error` with
+the reason otherwise. -/
 def Kernel.guardOf (H : Summary) (nxt : Nat) : Except String (SVal × Bool) :=
   match H.exit with
   | .cond c d e | .phi c d e =>
@@ -229,8 +239,8 @@ def Kernel.loopOfChain (fn : Func) (C : LoopChain) : Except String Kernel.FootLo
   let true := Kernel.keptBound fn L.H L.B b |
     throw "the bound is no literal or register that the rounds keep"
   let some trip := Kernel.tripOf fn fuel w ctxH b
-    | throw "the bound is no word parameter, its sext or zext, llvm.smax of one and 0, or a \
-        literal"
+    | throw "the bound is no word parameter, its sext or zext to a wider word, llvm.smax of one \
+        and 0, or a literal"
   let some hb := fn.blocks.find? (·.label == L.h) | throw "the function has no header block"
   let phis := hb.stmts.toList.takeWhile isPhi
   let some k := phis.findIdx? (·.res == some r)
@@ -295,5 +305,42 @@ def Kernel.loopOf (P : Program) (fn : Func) (contract : Bool) :
   let C ← Kernel.chainOf P fn contract
   let l ← Kernel.loopOfChain fn C
   pure (C, l)
+
+/-- **An edge keeps a register no `phi` sets**: for every flag `c`, valuation `V` whose function
+is `F`, block `l`, summary `S` and register `r` that no `phi` of `F` sets (`Func.phiSets`), `r`
+at the entry of the block `S` exits to is `r` after the block (`Valuation.afterWith c`): a
+branch's registers are the block's, and the frame `enter` gives sets the target's `phi`s alone
+(`foldl_set_regs`, `setRegs_of_forall_ne`). -/
+theorem Valuation.intoWith_regs_keep (c : Bool) {V : Valuation} {F : Func} {r : Nat}
+    (hF : V.fn = F) (hP : Func.phiSets F r = false) (l : Nat) (S : Summary) :
+    (V.intoWith c l S).regs r = (V.afterWith c S).regs r := by
+  have hen : ∀ (s : Scope) (f0 : Frame) (d : Nat) (f : Frame), f0.fn = F →
+      enter s f0 d = .ok f → f.regs r = f0.regs r := by
+    intro s f0 d f hf he
+    cases hb : f0.fn.blocks.find? (·.label == d) with
+    | none =>
+      simp only [enter, hb] at he
+      cases he
+    | some b =>
+      rw [enter_of_find hb] at he
+      obtain ⟨xs, -, he⟩ := Except.bind_eq_ok.1 he
+      simp only [pure, Except.pure, Except.ok.injEq] at he
+      subst he
+      refine (congrFun (foldl_set_regs _ xs f0) r).trans (setRegs_of_forall_ne fun o ho e => ?_)
+      obtain ⟨st, hst, rfl⟩ := List.mem_map.1 ho
+      have hbF : b ∈ F.blocks.toList := by
+        rw [← hf]
+        exact Array.mem_toList_iff.2 (Array.mem_of_find?_eq_some hb)
+      have hT : Func.phiSets F r = true :=
+        List.any_eq_true.2 ⟨b, hbF, List.any_eq_true.2 ⟨st, hst, by simp [e]⟩⟩
+      rw [hP] at hT
+      cases hT
+  unfold Valuation.intoWith
+  split
+  · split
+    · rename_i f he
+      exact hen _ (V.frameAtWith c l S) _ f hF he
+    · rfl
+  · rfl
 
 end MojoProof.Sym

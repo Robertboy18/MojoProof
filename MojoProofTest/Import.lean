@@ -20,6 +20,22 @@ imported (the names the parser gives are a normalization of the token check, `pa
 attribute (`"nvvm.grid_constant"`) is imported and printed back; `i1 1`, which prints as `true`, is
 imported, as the parser reports the spelling (`St.spell`). A printed token that differs from the
 text's is still refused: the spelling `"k"=""` of a valueless attribute.
+
+A call's marker `tail`, which the printer does not write (the parser reports it, `St.drop`), is
+imported in a function with no `alloca` and no `byval` parameter: on a call of an intrinsic with
+no pointer argument, named or unnamed (as before), and now also on a call of a defined function,
+of an intrinsic with a pointer argument (`llvm.nvvm.prefetch.tensormap.p0`) and of inline
+assembly (Triton's predicated store), three calls the earlier rule refused (it read the marker
+only on a call of an intrinsic whose arguments are all integers, floats or vectors of them). It
+is refused, at the marker's line, in a function with an `alloca` and in one with a `byval`
+parameter (two new refusals), and before an instruction that is no call (the refusal kept, its
+message now "before an instruction other than 'call'"); `musttail` and `notail` stay refused.
+
+The two function names LLVM's NVVMReflect pass replaces calls of are refused wherever the text
+names them (`Parser.top`): a module that defines `@__nvvm_reflect` returning 0, calls it with the
+string `"__CUDA_FTZ"` and sets the module flag "nvvm-reflect-ftz" to 1, at the definition's line,
+though the same module with the function renamed is imported; a declaration alone; a call with
+no declaration; an operand; and the name `@__nvvm_reflect_ocl`.
 -/
 
 namespace MojoProofTest
@@ -94,6 +110,94 @@ info: #["0", "1"]
 /-- info: #["0"] [] -/
 #guard_msgs in
 #quote_text "define i1 @f() {\n  ret i1 1\n}\n"
+
+/-- info: #["0", "1"] [] -/
+#guard_msgs in
+#quote_text "define i32 @f() {\n  %1 = tail call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\
+  ret i32 %1\n}\ndeclare i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n"
+
+/-- info: #["0", "1", "2"] [[]] -/
+#guard_msgs in
+#quote_text "define i64 @f(i64 %0) {\n  tail call i64 @llvm.smax.i64(i64 %0, i64 1)\n\
+  ret i64 %2\n}\ndeclare i64 @llvm.smax.i64(i64, i64)\n"
+
+/-- info: #["0", "1"] [] -/
+#guard_msgs in
+#quote_text "define i32 @f() {\n  %1 = tail call i32 @g()\n  ret i32 %1\n}\n\
+  define i32 @g() {\n  ret i32 0\n}\n"
+
+/-- info: #["0", "1"] [[]] -/
+#guard_msgs in
+#quote_text "define void @f(ptr %0) {\n  tail call void @llvm.nvvm.prefetch.tensormap.p0(ptr %0)\n\
+  ret void\n}\ndeclare void @llvm.nvvm.prefetch.tensormap.p0(ptr readonly captures(none)) #0\n\
+  attributes #0 = { nocallback nofree nosync nounwind willreturn memory(argmem: readwrite) }\n"
+
+#guard_msgs (drop info) in
+#quote_text "define void @f(i32 %0, ptr addrspace(1) %1, i1 %2) {\n  tail call void asm sideeffect \
+  \"@$2 st.global.b32 [ $1 + 0 ], { $0 };\", \"r,l,b\"(i32 %0, ptr addrspace(1) %1, i1 %2)\n\
+  ret void\n}\n"
+
+/-- error: mojo_import: text is outside the subset: line 3: unsupported tail call in a function
+with an alloca or a byval parameter (LangRef, "'call' Instruction": the marker implies "that the
+callee does not access any value derived from the caller's stack frame", which this library does
+not check) -/
+#guard_msgs (whitespace := lax) in
+#quote_text "define i32 @f() {\n  %1 = alloca i32\n  %2 = tail call i32 @g()\n  ret i32 %2\n}\n\
+  define i32 @g() {\n  ret i32 0\n}\n"
+
+/-- error: mojo_import: text is outside the subset: line 2: unsupported tail call in a function
+with an alloca or a byval parameter (LangRef, "'call' Instruction": the marker implies "that the
+callee does not access any value derived from the caller's stack frame", which this library does
+not check) -/
+#guard_msgs (whitespace := lax) in
+#quote_text "define i32 @f(ptr byval(i32) %0) {\n  %2 = tail call i32 @g()\n  ret i32 %2\n}\n\
+  define i32 @g() {\n  ret i32 0\n}\n"
+
+/-- error: mojo_import: text is outside the subset: line 2: unsupported 'tail' before an
+instruction other than 'call' -/
+#guard_msgs (whitespace := lax) in
+#quote_text "define i32 @f() {\n  %1 = tail add i32 1, 2\n  ret i32 %1\n}\n"
+
+/-- error: mojo_import: text is outside the subset: line 2: unsupported instruction 'musttail' -/
+#guard_msgs in
+#quote_text "define i32 @f() {\n  %1 = musttail call i32 @g()\n  ret i32 %1\n}\ndeclare i32 @g()\n"
+
+/-- error: mojo_import: text is outside the subset: line 2: unsupported instruction 'notail' -/
+#guard_msgs in
+#quote_text "define i32 @f() {\n  %1 = notail call i32 @g()\n  ret i32 %1\n}\ndeclare i32 @g()\n"
+
+/-- error: mojo_import: text is outside the subset: line 2: unsupported global name
+'@__nvvm_reflect': LLVM 15.0.7's NVVMReflect pass (llvm/lib/Target/NVPTX/NVVMReflect.cpp)
+replaces each call of a function of this name by a constant it computes from the argument, the
+module flag "nvvm-reflect-ftz" and the target, whatever the function's body, while LangRef
+("Intrinsic Functions") reserves only the prefix llvm.; this library refuses the name as a
+definition, a declaration, a callee and an operand -/
+#guard_msgs (whitespace := lax) in
+#quote_text "@s = global [11 x i8] [i8 95, i8 95, i8 67, i8 85, i8 68, i8 65, i8 95, i8 70, \
+  i8 84, i8 90, i8 0]\ndefine i32 @__nvvm_reflect(ptr %0) {\n  ret i32 0\n}\n\
+  define i32 @f() {\n  %1 = call i32 @__nvvm_reflect(ptr @s)\n  ret i32 %1\n}\n\
+  !llvm.module.flags = !{!0}\n!0 = !{i32 4, !\"nvvm-reflect-ftz\", i32 1}\n"
+
+/-- info: #["0", "1"] [[]] -/
+#guard_msgs in
+#quote_text "@s = global [11 x i8] [i8 95, i8 95, i8 67, i8 85, i8 68, i8 65, i8 95, i8 70, \
+  i8 84, i8 90, i8 0]\ndefine i32 @reflect(ptr %0) {\n  ret i32 0\n}\n\
+  define i32 @f() {\n  %1 = call i32 @reflect(ptr @s)\n  ret i32 %1\n}\n\
+  !llvm.module.flags = !{!0}\n!0 = !{i32 4, !\"nvvm-reflect-ftz\", i32 1}\n"
+
+-- a declaration alone, a call with no declaration, an operand, and the OpenCL name, each refused
+-- at its line
+#guard [("declare i32 @__nvvm_reflect(ptr)\n",
+    "line 1: unsupported global name '@__nvvm_reflect'"),
+  ("define i32 @f() {\n  %1 = call i32 @__nvvm_reflect(ptr null)\n  ret i32 %1\n}\n",
+    "line 2: unsupported global name '@__nvvm_reflect'"),
+  ("define ptr @f() {\n  ret ptr @__nvvm_reflect\n}\n",
+    "line 2: unsupported global name '@__nvvm_reflect'"),
+  ("declare i32 @__nvvm_reflect_ocl(ptr addrspace(4))\n",
+    "line 1: unsupported global name '@__nvvm_reflect_ocl'")].all fun (t, m) =>
+  match importBytes t.toUTF8 with
+  | .error e => e.startsWith m
+  | .ok _ => false
 
 /-- error: mojo_import: the printed term of text differs from the file at line 1 -/
 #guard_msgs in

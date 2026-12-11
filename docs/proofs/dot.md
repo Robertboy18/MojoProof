@@ -89,12 +89,11 @@ order), `K` for the length of `ps`, `u = Model.unitRoundoffAt fmt`,
 
 ## Plan of the proofs
 
-1. `Model.cast fmt fmt x` and `x` are `NaNEq` (`cast_self_nanEq`): FloatLib proves the cast of a
-   finite word to its own format is the word (`Model.cast_self_of_finite`); for an infinity the
-   cast is the overflow result of its sign, which is the infinity itself
-   (`Model.eq_nativeOverflow_of_isInfinite`); a NaN is quieted, which keeps it a NaN
-   (`Model.isNaN_quietNaN`). FloatLib has no lemma for the cast of a non-NaN word to its own
-   format, so this file proves it.
+1. `Model.cast fmt fmt x` and `x` are `NaNEq` (`cast_self_nanEq`), by FloatLib's three cases:
+   the cast of a finite word to its own format is the word (`Model.cast_self_of_finite`); an
+   infinity's is the overflow result of its sign (`Model.cast_of_isInfinite`), the infinity itself
+   (`Model.eq_nativeOverflow_of_isInfinite`); a NaN's is a NaN (`Model.isNaN_cast_of_isNaN`).
+   FloatLib has no one lemma for every non-NaN word, so this file joins the three.
 2. `deliver r n` and `r` are `NaNEq` (`nanEq_deliver`); `NaNEq` is symmetric and transitive.
 3. With `px = none` and `n % 3 ≠ 2`, `contract false x y px (some ab) n = Model.add x y`
    (`contract_unfused`).

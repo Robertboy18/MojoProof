@@ -47,10 +47,10 @@ Kernels/FootDec.lean, `Kernel.safe_of_foot_ok`). The route of `mojo_safe … at`
   or, when no buffer of the footprint is its, to a read-only global block of its own after the
   buffers' (one zero byte, or as many as its `dereferenceable` attributes ask, at an address a
   multiple of 16 and of its `align` attributes); an integer's is the least word below its
-  scalar's bound that its `range` attributes accept (`leastIn`), above 0 at a map's extent
-  (`footWitness`). The command evaluates the launch test and each conjunct of `Kernel.Foot.pre?`
-  there (at `dataView`, the same metadata with bytes read in constant time), and refuses with the
-  first that fails (`preWhy`); `n.wit` is then the
+  scalar's bound that its `range` attributes accept, above 0 at a map's extent
+  (`Kernel.Foot.witWord`, `footWitness`). The command evaluates the launch test and each conjunct
+  of `Kernel.Foot.pre?` there (at `dataView`, the same metadata with bytes read in constant time),
+  and refuses with the first that fails (`preWhy`); `n.wit` is then the
   launch test by `decide +kernel` and `Kernel.Foot.Pre` by `Kernel.Foot.pre?_sound` at
   `Witness.mem_free`, `Kernel.Foot.pre?_of_data` at `Witness.mem_data` (MojoProof/Kernels/
   WitnessPre.lean: `pre?` with its two reads of every byte replaced by tests of the blocks'
@@ -276,18 +276,6 @@ def reqntidOf (md : LLVM.Module) (fn : Func) : Option (Nat × Nat × Nat) :=
   | .ok d => d
   | .error _ => none
 
-/-- The least `w`-bit word below `bound` that every `range` attribute of `attrs` admits, read as
-`withAttrs` reads one (`x` is in `range(t lo, hi)` when `(x - lo) mod 2 ^ w < (hi - lo) mod 2 ^ w`);
-`none` if there is none. It tries 0 and each range's low end mod `2 ^ w`: each range admits one
-interval of words or two, each starting at 0 or at its low end, and so does the bound, so the
-least word of their intersection, if any, is one of these. -/
-def leastIn (w bound : Nat) (attrs : List Attr) : Option Nat :=
-  let ok (x : Nat) : Bool := decide (x < bound) && attrs.all fun
-    | .range _ lo hi => decide (((x : Int) - lo) % (2 ^ w : Int) < (hi - lo) % (2 ^ w : Int))
-    | _ => true
-  let lows := attrs.filterMap fun | .range _ lo _ => some (lo % (2 ^ w : Int)).toNat | _ => none
-  (0 :: lows).foldl (fun acc x => if ok x && acc.all (x < ·) then some x else acc) none
-
 mutual
   /-- The construction budget of the zero value of type `t` (`Layout.zero`): the number of values
   `Layout.zero` builds for it, each element of a vector or an array and each field of a struct
@@ -330,11 +318,12 @@ than 2 ^ 16 values (`zeroNodes`, a construction budget, not the zero value's siz
 `[1000000000 x i8]` would otherwise be built); of a
 plain pointer (`Param.pointer`), `Witness.ptr` of its block; of an integer, the least word below its
 scalar's bound (`2 ^ w` if it is no scalar of `F`, as at a word of `F`, `Kernel.Foot.words`, whose
-argument may be any word of its width) that its `range` attributes accept (`leastIn`),
-above 0 when a map of `F` has its word as extent (`.word i`, the only extent `Kernel.footMaps`
-gives a map): a map's block holds the word 0 in each cell, which is below the map's extent
-(`Kernel.mapOk`) exactly when that extent is above 0. At a map of another extent the cells may
-not be below it, and `preWhy` names the map. An error names the first parameter with none, or,
+argument may be any word of its width) that its `range` attributes accept, above 0 when a map of
+`F` has its word as extent (`Kernel.Foot.witWord`; `.word i` is the only extent
+`Kernel.footMaps` gives a map, and `Kernel.footOf` takes a map only when its parameter has that
+word, `Kernel.Foot.mapWit`): a map's block holds the word 0 in each cell, which is below the map's
+extent (`Kernel.mapOk`) exactly when that extent is above 0. At a map of another extent the cells
+may not be below it, and `preWhy` names the map. An error names the first parameter with none, or,
 before any byte is built, the bytes when they total more than 2 ^ 20: the kernel's check of
 `n.wit` reads no byte but the maps' blocks' cells (`Kernel.Foot.pre?_of_data`, `Kernel.mapsOk`;
 none at a footprint with no map), but the command builds each once, in compiled code, for `preWhy`
@@ -374,14 +363,13 @@ def footWitness (F : Kernel.Foot) (l : Layout) (fn : Func) :
       | _ => throw s!"parameter a{i}'s byval type has no zero value"
     else if p.pointer then pure (Witness.ptr (blk i))
     else if let .int w := p.ty then
-      let bound := ((F.scalars.find? (·.param == i)).map (·.bound)).getD (2 ^ w)
-      -- above 0 at a map's extent: `range(1, 0)` admits every word but 0, and adds 1 to try
-      let pos := F.maps.any (·.2 == .word i)
-      match leastIn w bound (if pos then .range (.int w) 1 0 :: p.attrs else p.attrs) with
+      match F.witWord w i p.attrs with
       | some x => pure (Witness.int w x)
-      | none => throw s!"no {w}-bit word of parameter a{i} is below its bound {bound}\
-          {if pos then ", above 0 (a map's extent)" else ""} and in its range attributes \
-          ({Printer.attrs (p.attrs.filter (· matches .range ..))})"
+      | none =>
+        let bound := ((F.scalars.find? (·.param == i)).map (·.bound)).getD (2 ^ w)
+        throw s!"no {w}-bit word of parameter a{i} is below its bound {bound}\
+          {if F.maps.any (·.2 == .word i) then ", above 0 (a map's extent)" else ""} and in its \
+          range attributes ({Printer.attrs (p.attrs.filter (· matches .range ..))})"
     else throw s!"parameter a{i} is none of a byval buffer struct, a pointer and an integer"
   let sizes := F.bufs.map (fun e => max (Kernel.Extent.eval args e.extent) (deref e.param)) ++
     spare.map fun i => max 1 (deref i)

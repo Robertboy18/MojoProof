@@ -161,16 +161,21 @@ one address space being allowed (`castWhy`) and running both ways on every point
 
 Unnamed results, parameters and blocks import through `mojo_import`: the printer prints every name,
 and the token check puts in the names the text leaves out and the spellings the printer changes
-where the parser reports them (`parseTokens`, `St.spell`), the only two normalizations.
+where the parser reports them, and leaves out there the tokens the parser does not keep (a call's
+`tail` marker and attribute group `#n`, `unnamed_addr`; `parseTokens`, `St.spell`, `St.drop`), the
+only three normalizations.
 Numbered names are read by value (`%00` is `%0`) and refused from 2^32 (`Lexer.idFits`) and at
 2^32 - 1 (`Lexer.sigName`); a name or label of a minus sign and digits (`%-0`, `-0:`) is the
-name of those characters, as LLVM's lexer reads it (`%-0` and `%"-0"` are one value), never the
+name of those characters, as LLVM's lexer reads it, never the
 number of its digits; a quoted label (`"1_2":`) is a named block, refused when empty, with a NUL or
-all digits (`Lexer.quotedBad`); a colon not written right after a name is refused, the message
-quoting the text written (`-0 :` and `12 :` are no labels), and the printer quotes a name exactly
-when LLVM's lexer needs the quotes. In a quoted string and a metadata name, `\\` is `\`, `\` and two
+all digits (`Lexer.quotedBad`); a colon not written right after a name is refused. In a quoted string and a metadata name, `\\` is `\`, `\` and two
 hexadecimal digits is that byte, and any other `\` is the byte `\` (LLVM's `UnEscapeLexed`;
 `lexString`, `mdNameOf`); a metadata name that is not UTF-8 (`!\FF`) is refused.
+An error's line counts the LFs before it, quotes included: for a string or quoted name that is
+not UTF-8, its closing quote's; for an unterminated one, the end of the file's (`lexString`); for
+a metadata name that is not UTF-8, its `!`'s; for a quoted name that `quotedBad`
+refuses, its sigil's, and for a quoted label (`"\00":`), its opening quote's; inside an
+unterminated `/*` comment, the opening's (`Lexer.lean:365`).
 
 A valueless string parameter attribute (`"nvvm.grid_constant"`) parses and prints back; the
 semantics refuses it in a run. `getelementptr` sign-extends or truncates each array or vector index

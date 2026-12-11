@@ -288,7 +288,7 @@ example : ∃ g k, Kernel.guardCount Kernels.vadd.fn_0 4 k g = some (3, 32) ∧
 through one statement (`21 3`), so with equal footprint fields: the first at the entry block's
 global index (its node 14, through block 21's `trunc` and `sext`), the second at a global index
 the block computes itself (its node 15), compared with the count by the block's own condition
-(node 18, `icmp slt`). Review-101's M2 case: a guard for an access read off the accesses' list
+(node 18, `icmp slt`). The case it tests: a guard for an access read off the accesses' list
 could be the first's for the second. -/
 def guardS2 : Summary :=
   { vaddB21.2.2 with

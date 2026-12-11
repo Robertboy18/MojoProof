@@ -366,8 +366,20 @@ MojoProof.Kernels.qrscfNk_safe.wit
 # made ret, which the loop route's last layer will read and no proof reads yet
 # (MojoProof/Kernels/FootLoopAcc)
 MojoProof.Sym.Kernel.accLoop_node
+MojoProof.Sym.Kernel.accLoop_cell
+MojoProof.Sym.Kernel.accLoop_lt_with
+MojoProof.Sym.Kernel.accLoop_node_with
 MojoProof.Sym.Kernel.retHead_path
 MojoProof.Sym.Kernel.retHead_exit
+MojoProof.Sym.Kernel.flagAgrees_reads
+MojoProof.Sym.Kernel.pins_loop
+# the pins at a counted loop's heads with their words from the reader, their join with the
+# counter's heads and layer 3's cell addresses there, which the loop route's last layer will read
+# and no proof reads yet
+# (MojoProof/Kernels/FootLoopJoin)
+MojoProof.Sym.Kernel.pins_loop_words
+MojoProof.Sym.Kernel.loop_pins
+MojoProof.Sym.Kernel.accLoop_cell_ofRound
 # block checker (Sym/Block, Sym/Term, Sym/Loop, Sym/PtrMem)
 MojoProof.Sym.Block.sound
 MojoProof.Sym.Block.sound_pathWith_ptrs
@@ -753,3 +765,9 @@ MojoProof.Kernels.repeat_safe.sound_of
 # the footprint's word test at no word, which Kernel.Foot.pre?'s examples read and no proof does
 # (MojoProof/Kernels/FootDec)
 MojoProof.Sem.Kernel.wordsAt_nil
+# the register chase's old form at the flag false, kept beside Kernel.chaseReg_lastWithAt (at
+# either flag), which Kernel.resolve_lastWithAt reads in its place (MojoProof/Kernels/FootRead)
+MojoProof.Sym.Kernel.chaseReg_lastWith
+# the footprint's bound test at no bound, which Kernel.Foot.pre?'s examples read and no proof does
+# (MojoProof/Kernels/FootDec)
+MojoProof.Sem.Kernel.belowAt_nil

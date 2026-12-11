@@ -554,8 +554,12 @@ def SNode.payOk (lab : Labels) (fn : Func) (ps : List Bool) : SNode → Bool
   | .fbin _ fm _ _ _ _ | .fbinP _ fm _ _ _ _ _ _ => !fm.nnan && !fm.ninf
   | .select _ c _ _ | .eltAt _ _ _ c | .insEltAt _ _ _ _ c => !c.pay lab fn ps
   -- related operands give related values or the same fault (`SNode.eval_rel`; for a cast that
-  -- names its statement, under any oracle numbers: `castV_skel`)
-  | .icmp .. | .cast .. | .extract .. | .minmax .. | .castAt .. | .insert .. | .arg .. => true
+  -- names its statement, under any oracle numbers: `castV_skel`), but a cast with the `nneg`
+  -- flag, whose poison reads the operand's sign bit (`SNode.cast`'s `intCast` faults on one)
+  | .castAt lbl pc .. => (fn.stmtAt lbl pc).all fun s => match s.inst with
+      | .cast op .. => !op.nneg
+      | _ => true
+  | .icmp .. | .cast .. | .extract .. | .minmax .. | .insert .. | .arg .. => true
   -- a special-register call and a float constant have no operand, and their value is the same
   -- in both runs; a global's pointer and a constant's node are never payload (`SNode.pay`)
   | .call .. | .flit .. | .globalAt .. | .constAt .. => true
@@ -811,9 +815,13 @@ theorem SNode.eval_rel {lab : Labels} {pay : Nat → Prop} {V₁ V₂ : Valuatio
     simp only [SNode.eval]
     exact Except.Rel.refl Val.Skel.refl _
   | castAt lbl pc n a =>
+    simp only [SNode.payOk] at hok
     simp only [SNode.eval, hst, h.prog]
     split
-    · exact (hto a).bind fun _ _ hx => castV_skel h.mem _ _ _ _ hx _ _
+    next heq =>
+      have h₁ : V₁.fn.stmtAt lbl pc = _ := (hst lbl pc).trans heq
+      rw [h₁] at hok
+      exact (hto a).bind fun _ _ hx => castV_skel h.mem _ (by simpa using hok) _ _ hx _ _
     · exact .error _
   | globalAt | constAt => simp [SNode.pay] at hp
   | fresh | icmpAfter | castAfter | gepAfter | gepNAfter | callAt => simp [SNode.payOk] at hok

@@ -111,13 +111,12 @@ a row-major `m × 768` matrix `A` by the transpose of a row-major `n × 768` mat
 `c < n`, and the path `%6 → %44 → %69` otherwise. Each theorem's premises are named; all five
 are by `mojo_obl` alone.
 
-* `naive_entry`: for every valid launch `L`, thread `k`, context `c` with `c.prog = naive.prog`
-  and `c.env = L.env k`, memory `M` and frame `f` of `naive.fn_0` whose `%0`, `%1`, `%2` point at
-  the byval structs of `bC`, `bA`, `bB` (`hv0`, `hv1`, `hv2`) and whose `%3`, `%4`, `%5` are the
-  words of `m`, `n`, `K`, with `K ≤ 768`, `m * 50257 < 2 ^ 31`, `n ≤ 50257`, `M.Buffer bC
-  (m * 50257 * 4) 4 true`, `M.Fits naive.prog.layout bC (m * 50257 * 4)`, `r < m` and `c < n`:
-  `EdgeWith true naiveL.h naiveL.p (Valuation.entry c s M f) …` (the path `%6 → %45` into the
-  header, `%16 = smax(K, 0)` the word of `max K 0`, `%40` the pointer to cell `50257 r + c`).
+* `naive_entry`: for every row strides `sA`, `sB`, `sC`, valid launch `L`, thread `k`, context
+  `c` with `c.prog = NaiveFam.prog sA sB sC` and `c.env = L.env k`, memory `M` and frame `f` of
+  the family's function whose `%0`, `%1`, `%2` point at the byval structs of `bC`, `bA`, `bB`
+  (`hv0`, `hv1`, `hv2`) and whose `%3`, `%4`, `%5` are the words of `m`, `n`, `K`, each below
+  `2 ^ 31`, with `M.Buffer bC (m * sC * 4) 4 true`, `r < m` and `c < n`: `EdgeWith true naiveL.h
+  naiveL.p (Valuation.entry c s M f) …` (the path `%6 → %45` into the header).
 * `naive_rounds`: for `K ≤ 768`, `m * 768 < 2 ^ 31`, `n * 768 < 2 ^ 31`, `r < m`, `c < n`,
   `i < max K 0` and a valuation `W` of `naive`'s program and function with `%47 = i`,
   `%16 = max K 0`, `%48 = acc`, `%26 = 768 r`, `%37 = 768 c`, `%11`, `%12` at offset 0 of `bA`,
@@ -126,17 +125,16 @@ are by `mojo_obl` alone.
 * `naive_exit`: for `K ≤ 768`, `r < m`, `c < 50257` and `W` with `%47 = %16 = max K 0`,
   `%48 = acc`, `%40` at cell `50257 r + c` of a writable buffer `bC` that fits:
   `WalkWith true W ((naiveL.h, naiveL.dh, naiveL.H) :: naiveL.X)`.
-* `naive_skip_row` (`m ≤ r`) and `naive_skip_col` (`r < m`, `n ≤ c`), with `naive_entry`'s other
-  premises but `M.Fits`: `WalkWith true (Valuation.entry c s M f)` along `%6 → %44 → %69`. Out of
-  range, the index arithmetic wraps: `%26`, `%27`, `%37`, `%38` are `mul` and `add` without `nuw`
-  and `nsw`, so the word modulo `2 ^ 32` (`intBin_mul_wrap`, `intBin_add_wrap`); `%39` is the
+* `naive_skip_row` (`m ≤ r`) and `naive_skip_col` (`r < m`, `n ≤ c`), with `naive_entry`'s premises
+  but its range bounds `hx`, `hy`: `WalkWith true (Valuation.entry c s M f)` along `%6 → %44 → %69`.
+  Out of range, the index arithmetic wraps: `%26`, `%27`, `%37`, `%38` are `mul` and `add` without
+  `nuw` and `nsw`, so the word modulo `2 ^ 32` (`intBin_mul_wrap`, `intBin_add_wrap`); `%39` is the
   sign extension of a word that may be negative (`intCast_sext_bits`); `%40`, a
-  `getelementptr inbounds` that may leave `C`, is some value, a pointer or poison
-  (`gep_buffer_ok`), which the path does not use; the `select` `%43` is the word `1` when the row
-  is out of range, and the branch goes to `%44` by its low bit (`Exit.target_cond`). These two
-  are tests of mojo_obl only: no proof uses them, and the kernel theorem's run of a thread out of
-  bounds is `NaiveSound.naive.out`, which the `mat` clause proves by mojo_obl at the 2-D index
-  facts.
+  `getelementptr inbounds` that may leave `C`, is some value, a pointer or poison (`gep_buffer_ok`),
+  which the path does not use; the `select` `%43` is the word `1` when the row is out of range, and
+  the branch goes to `%44` by its low bit (`Exit.target_cond`). These two are tests of mojo_obl
+  only: no proof uses them, and the kernel theorem's run of a thread out of bounds is
+  `NaiveSound.naive.out`, which the `mat` clause proves by mojo_obl at the 2-D index facts.
 
 What it does not discharge: nothing of these paths under these premises. The premises are
 the per-thread facts the kernel's theorem supplies: the registers at each round (the loop's

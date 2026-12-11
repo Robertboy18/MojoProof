@@ -145,11 +145,26 @@ structure MD.FlagRule where
   /-- The admitted metadata string values whose meaning the semantics does not model. -/
   unsup : List String
 
-/-- The module flag identifiers the corpus carries whose flag the semantics reads no rule of,
-each passing at any behavior and value: "Debug Info Version" (the corpus's
-`!{i32 2, !"Debug Info Version", i32 3}`), which LangRef does not name; the semantics reads no
-debug information, so the flag changes no run. -/
-def MD.flagsRead : List String := ["Debug Info Version"]
+/-- The module flag identifiers that LangRef does not name and whose flag the semantics reads no
+rule of, each passing at any behavior and value (that its behavior allows, `MD.flagValWhy`):
+"Debug Info Version" (the corpus's `!{i32 2, !"Debug Info Version", i32 3}`): the semantics
+reads no debug information, so the flag changes no run; and "nvvm-reflect-ftz" (clang's
+`!{i32 4, !"nvvm-reflect-ftz", i32 0}` for CUDA, Triton's `i32 1`), the value LLVM 15.0.7's
+NVVMReflect pass (llvm/lib/Target/NVPTX/NVVMReflect.cpp) gives a call of
+`__nvvm_reflect("__CUDA_FTZ")`, the flag's only reader: the parser refuses every module that
+names `@__nvvm_reflect` or `@__nvvm_reflect_ocl`, defined, declared, called or as an operand
+(`Parser.top`), and the pass's intrinsic `llvm.nvvm.reflect` is no member of `Intrinsic`, so its
+declaration is refused (`Module.check`) and its definition too (`Func.reservedBad`); no accepted
+module reads the flag, and it changes no run. -/
+def MD.flagsRead : List String := ["Debug Info Version", "nvvm-reflect-ftz"]
+
+/-- The module flag identifiers LangRef reserves for a positive integer, at any behavior (that the
+behavior allows, `MD.flagValWhy`) and width: "wchar_size" ("wchar_t Type Size Module Flags
+Metadata": "The wchar_size module flag records the size of wchar_t in bytes. Its value is a
+positive integer"), the C ABI's size of `wchar_t`, which no instruction the semantics runs reads,
+so the flag changes no run. A value is an integer constant read unsigned at its width
+(`Value.intConst`), as the other rules read theirs. -/
+def MD.flagsPositive : List String := ["wchar_size"]
 
 /-- The module flag identifiers LangRef reserves ("Module Flags Metadata" and the sections after
 it), each with its value rule (`MD.FlagRule`), or `none` for one whose rule this library does not
@@ -167,10 +182,11 @@ unsupported: the Objective-C flags, whose value sets LangRef enumerates ("Object
 or 2, "Objective-C Image Info Version" 0, "Objective-C Image Info Section" one string for each
 version, "Objective-C Garbage Collection" 0 or 2, "Objective-C GC Only" 6) and some of which read
 another flag (the section by the version; "GC Only" requires "Garbage Collection" 2), the rules
-that read the target ("target-abi") or allow no finite set ("wchar_size", "min_enum_size",
-"debugger-tuning", "override-stack-alignment", "function_return_thunk_extern",
-"require-logical-pointer"), and "MaxTLSAlign" ("Global Variables": it "limits the alignment to
-the given value" of thread-local variables, which the semantics does not model). -/
+that read the target ("target-abi") or allow no finite set ("min_enum_size", "debugger-tuning",
+"override-stack-alignment", "function_return_thunk_extern", "require-logical-pointer";
+"wchar_size", a positive integer, is checked by `MD.flagsPositive` instead), and "MaxTLSAlign"
+("Global Variables": it "limits the alignment to the given value" of thread-local variables,
+which the semantics does not model). -/
 def MD.flagRules : List (String × Option MD.FlagRule) :=
   [("ms-hotpatch", some ⟨some 8, some 32, [0, 1], [], []⟩),
    ("frame-pointer", some ⟨some 7, none, [0, 1, 2], [], []⟩),
@@ -185,24 +201,35 @@ def MD.flagRules : List (String × Option MD.FlagRule) :=
      "ppc_fp128"], []⟩),
    ("Objective-C Version", none), ("Objective-C Image Info Version", none),
    ("Objective-C Image Info Section", none), ("Objective-C Garbage Collection", none),
-   ("Objective-C GC Only", none), ("wchar_size", none), ("min_enum_size", none),
+   ("Objective-C GC Only", none), ("min_enum_size", none),
    ("target-abi", none), ("debugger-tuning", none), ("override-stack-alignment", none),
    ("function_return_thunk_extern", none), ("require-logical-pointer", none),
    ("MaxTLSAlign", none)]
 
 /-- Why the module flag `at_` (its words) of behavior `b`, identifier `id` and value `v` is not
 one this library admits, or `none`. The identifiers form a closed list: one of `MD.flagsRead`
-passes; for one of `MD.flagRules` with a rule, a behavior other than the rule's, or a value that
-is neither an integer constant of the rule's width among its integers nor a metadata string among
-its strings, is not well formed, and a string among its unmodelled values is unsupported; one of
-`MD.flagRules` whose rule this library does not check is unsupported; every other identifier is
-unsupported. -/
+passes; one of `MD.flagsPositive` passes when its value is an integer constant other than 0 (read
+unsigned at its width), and is not well formed otherwise; for one of `MD.flagRules` with a rule,
+a behavior other than the rule's, or a value that is neither an integer constant of the rule's
+width among its integers nor a metadata string among its strings, is not well formed, and a
+string among its unmodelled values is unsupported; one of `MD.flagRules` whose rule this library
+does not check is unsupported; every other identifier is unsupported. (A flag of `MD.flagsRead`
+passes because no accepted module reads it: "nvvm-reflect-ftz"'s reader, the NVVMReflect pass's
+hook, is refused under its names, `MD.flagsRead`.) -/
 def MD.flagRuleWhy (at_ id : String) (b : Int) (v : MD) : Option String :=
   if MD.flagsRead.contains id then none
+  else if MD.flagsPositive.contains id then
+    let k := match v with
+      | .val (.mk (.int w) c) => c.intConst.map (· % (2 : Int) ^ w)
+      | _ => none
+    if k.any (· != 0) then none
+    else some s!"not well formed: {at_} has the identifier !\"{id}\" and \
+      {if k.isSome then "the value 0" else "a value that is no integer constant"}, where LangRef \
+      (\"wchar_t Type Size Module Flags Metadata\") says \"Its value is a positive integer\""
   else match MD.flagRules.lookup id with
   | none => some s!"unsupported: {at_} has the identifier !\"{id}\", which this library does not \
-      read (it reads the module flags whose LangRef value rule it checks and \
-      !\"Debug Info Version\")"
+      read (it reads the module flags whose LangRef value rule it checks, \
+      !\"Debug Info Version\" and !\"nvvm-reflect-ftz\")"
   | some none => some s!"unsupported: {at_} has the identifier !\"{id}\", which LangRef \
       (\"Module Flags Metadata\" and the sections after it) reserves for a module flag whose \
       value rule this library does not check"
@@ -363,7 +390,11 @@ not read the key `kernel` as making a function a kernel (`llvm-as` 24 gives a fu
 default calling convention annotated `kernel` the `ptx_kernel` one, an entry its other checks
 would have to see as one: `Func.entryBad`, `Func.convBad`; the keys of all the entries on one
 kernel, with its attributes, are checked by `Module.limitsBad`, which `Module.mdBad` runs after
-this); any other name of the prefix `llvm.`
+this); for `!llvm.ident`, which LangRef does not name and which clang writes as a record of
+itself (`!llvm.ident = !{!0}`, `!0 = !{!"clang version 15.0.7 ..."}`), an operand that is no node
+of one metadata string, not well formed (the form LLVM's verifier, `Verifier::visitModuleIdents`,
+requires): the semantics reads no named metadata but `!llvm.module.flags` and
+`!nvvm.annotations`, so the record changes no run; any other name of the prefix `llvm.`
 (LangRef gives such names meanings: "'llvm.raw.sections' Named Metadata", "Automatic Linker Flags
 Named Metadata", "'llvm.errno.tbaa' Named Metadata", "Embedded Objects Names Metadata",
 "Dependent Libs Named Metadata") is unsupported, as this library checks none of their rules;
@@ -384,6 +415,11 @@ def MD.namedWhy (nodes : Std.TreeMap Nat MD) (kernel : String → Bool) (r : Str
           and does not read the key kernel as making a function a kernel (a kernel is written \
           define ptx_kernel)"
       | .error e => some e)
+  else if r == "llvm.ident" then
+    ns.findSome? fun n => (nodes[n]?).bind fun
+      | .node [.str _] => none
+      | _ => some s!"not well formed: the operand !{n} of !llvm.ident is no node of one metadata \
+          string, the form LLVM's verifier requires of a record of the producer"
   else if "llvm.".toList.isPrefixOf r.toList then
     some s!"unsupported: the named metadata !{r}, a name of the prefix 'llvm.' whose rules \
       (LangRef, \"Named Metadata\" and the sections after \"Module Flags Metadata\") this library \

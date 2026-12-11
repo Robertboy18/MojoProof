@@ -583,8 +583,8 @@ theorem cast_skel :
     castV {} { memX 1 with blocks := fun _ => none } .ptrtoint (.ptr 0) p1 (.int 64) id =
       .error (.unsupported "address of a pointer to no block") ∧
     (∃ v, castV {} (memX 1) .ptrtoint (.ptr 0) p1 (.int 64) id = .ok v) := by
-  refine ⟨castV_skel skel_pay.1 _ _ _ _ rfl _ _, castV_skel skel_pay.1 _ _ _ _ ?_ _ _, rfl,
-    castV_skel skel_pay.1 _ _ _ _ rfl _ _, rfl, _, rfl⟩
+  refine ⟨castV_skel skel_pay.1 _ rfl _ _ rfl _ _, castV_skel skel_pay.1 _ rfl _ _ ?_ _ _, rfl,
+    castV_skel skel_pay.1 _ rfl _ _ rfl _ _, rfl, _, rfl⟩
   exact rfl
 
 /-- The instance of `fminmax_skel`: `maxnum` of the `half` values 0, 1 (`0xH3C00`) and 1, 1 on

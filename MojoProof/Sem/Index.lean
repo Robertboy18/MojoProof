@@ -29,7 +29,8 @@ has the informal argument. Proved here:
   `ctaid d * ntid d + tid d`, which is below `2 ^ 42` (`Launch.index_lt`).
 - `Launch.index_oneDim`, for every launch whose grid and block have size 1 in `y` and `z`, and
   every thread number below the launch's thread count: `ctaid.x * ntid.x + tid.x` is the thread
-  number.
+  number. `Launch.oneDim_thread`, for every valid such launch whose block has `B` threads:
+  `ctaid.x * B + tid.x` is the thread number and `tid.x < B`.
 - `Launch.index_inj`, for every valid launch, two thread numbers and a dimension: equal i64 words
   of the index give equal `ctaid` and equal `tid` in that dimension (as `tid d < ntid d`).
 
@@ -154,6 +155,82 @@ theorem Launch.sreg_lt {L : Launch} (h : L.Valid) (n : Nat) (d : Dim) :
   simp only [SReg.hi] at t c k
   omega
 
+/-- **`shl` of the word of `a` by the word of `k` is the word of `a * 2 ^ k`**, for every width
+`w`, flags and `a`, `k` with `k < w` and `2 (a 2 ^ k) < 2 ^ w`: no bit is shifted out and the sign
+bit stays clear, so neither `nuw` nor `nsw` makes it poison. -/
+theorem intBin_shl_ofNat {w a k : Nat} (fl : IntFlags) (hk : k < w) (h : 2 * (a * 2 ^ k) < 2 ^ w) :
+    intBin w .shl fl (.bits w (BitVec.ofNat w a)) (.bits w (BitVec.ofNat w k)) =
+      .ok (.bits w (BitVec.ofNat w (a * 2 ^ k))) := by
+  have hk2 : k < 2 ^ w := Nat.lt_trans hk Nat.lt_two_pow_self
+  have ha : a < 2 ^ w := by
+    have := Nat.one_le_two_pow (n := k)
+    have : a ≤ a * 2 ^ k := Nat.le_mul_of_pos_right _ (Nat.two_pow_pos k)
+    omega
+  have e : BitVec.ofNat w a <<< k = BitVec.ofNat w (a * 2 ^ k) := by
+    apply BitVec.eq_of_toNat_eq
+    simp [BitVec.toNat_shiftLeft, Nat.shiftLeft_eq, Nat.mod_eq_of_lt ha,
+      Nat.mod_eq_of_lt (by omega : a * 2 ^ k < 2 ^ w)]
+  have e2 : BitVec.ofNat w (a * 2 ^ k) >>> k = BitVec.ofNat w a := by
+    apply BitVec.eq_of_toNat_eq
+    simp [BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow, Nat.mod_eq_of_lt ha,
+      Nat.mod_eq_of_lt (by omega : a * 2 ^ k < 2 ^ w), Nat.mul_div_cancel _ (Nat.two_pow_pos k)]
+  have hmsb : (BitVec.ofNat w (a * 2 ^ k)).msb = false := by
+    rw [BitVec.msb_eq_false_iff_two_mul_lt, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+    exact h
+  have e3 : (BitVec.ofNat w (a * 2 ^ k)).sshiftRight k = BitVec.ofNat w a := by
+    rw [BitVec.sshiftRight_eq_of_msb_false hmsb, e2]
+  have hkn : (BitVec.ofNat w k).toNat = k := by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hk2]
+  simp only [intBin, and_self, dite_true, BitVec.cast_eq, intBits, hkn, e, e2, e3,
+    show decide (k ≥ w) = false from by simp; omega, bne_self_eq_false, Bool.and_false,
+    Bool.or_false, Bool.false_eq_true, ↓reduceIte]
+  rfl
+
+/-- **`or` of two words with no common bit is their sum**, for every width `w`, flags and `a`,
+`b` with `2 ^ k ∣ a`, `b < 2 ^ k` and `a + b < 2 ^ w`: the bits of `a` are at `k` and above,
+those of `b` below `k`, so `disjoint` does not make it poison. -/
+theorem intBin_or_ofNat {w a b k : Nat} (fl : IntFlags) (ha : 2 ^ k ∣ a) (hb : b < 2 ^ k)
+    (h : a + b < 2 ^ w) :
+    intBin w .or fl (.bits w (BitVec.ofNat w a)) (.bits w (BitVec.ofNat w b)) =
+      .ok (.bits w (BitVec.ofNat w (a + b))) := by
+  obtain ⟨c, rfl⟩ := ha
+  have hand : 2 ^ k * c &&& b = 0 := by
+    apply Nat.eq_of_testBit_eq
+    intro i
+    simp only [Nat.testBit_and, Nat.zero_testBit, Bool.and_eq_false_iff]
+    by_cases hi : i < k
+    · left
+      rw [Nat.mul_comm, Nat.testBit_mul_two_pow]
+      simp; omega
+    · right
+      exact Nat.testBit_lt_two_pow (lt_of_lt_of_le hb (Nat.pow_le_pow_right (by omega) (by omega)))
+  have hor : 2 ^ k * c ||| b = 2 ^ k * c + b := by
+    rw [Nat.mul_comm, ← Nat.shiftLeft_eq, Nat.shiftLeft_add_eq_or_of_lt hb]
+  have h1 : BitVec.ofNat w (2 ^ k * c) &&& BitVec.ofNat w b = 0 := by
+    apply BitVec.eq_of_toNat_eq
+    simp [Nat.mod_eq_of_lt (by omega : 2 ^ k * c < 2 ^ w),
+      Nat.mod_eq_of_lt (by omega : b < 2 ^ w), hand]
+  have h2 : BitVec.ofNat w (2 ^ k * c) ||| BitVec.ofNat w b = BitVec.ofNat w (2 ^ k * c + b) := by
+    apply BitVec.eq_of_toNat_eq
+    simp [Nat.mod_eq_of_lt (by omega : 2 ^ k * c < 2 ^ w), Nat.mod_eq_of_lt (by omega : b < 2 ^ w),
+      Nat.mod_eq_of_lt h, hor]
+  simp only [intBin, and_self, dite_true, BitVec.cast_eq, intBits, h1, h2, bne_self_eq_false,
+    Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+  rfl
+
+/-- **`and` with the mask `2 ^ j - 1` keeps a word below `2 ^ j`**, for every width `w` with
+`j ≤ w`, flags and `t < 2 ^ j`. -/
+theorem intBin_and_mask {w t j : Nat} (fl : IntFlags) (ht : t < 2 ^ j) (hj : j ≤ w) :
+    intBin w .and fl (.bits w (BitVec.ofNat w t)) (.bits w (BitVec.ofNat w (2 ^ j - 1))) =
+      .ok (.bits w (BitVec.ofNat w t)) := by
+  have hw : 2 ^ j ≤ 2 ^ w := Nat.pow_le_pow_right (by omega) hj
+  have e : BitVec.ofNat w t &&& BitVec.ofNat w (2 ^ j - 1) = BitVec.ofNat w t := by
+    apply BitVec.eq_of_toNat_eq
+    simp [Nat.mod_eq_of_lt (by omega : t < 2 ^ w),
+      Nat.mod_eq_of_lt (by omega : 2 ^ j - 1 < 2 ^ w), Nat.and_two_pow_sub_one_of_lt_two_pow ht]
+  simp only [intBin, and_self, dite_true, BitVec.cast_eq, intBits, e, Bool.false_eq_true,
+    ↓reduceIte]
+  rfl
+
 /-- On a valid launch, for every thread number and dimension, `ctaid d * ntid d + tid d` is below
 `2 ^ 42`. -/
 theorem Launch.index_lt {L : Launch} (h : L.Valid) (n : Nat) (d : Dim) :
@@ -198,6 +275,19 @@ theorem Launch.index_oneDim {L : Launch} (hg : L.grid .y = 1 ∧ L.grid .z = 1)
   have hB : 0 < L.block .x := Nat.pos_of_ne_zero fun h0 => by simp [h0] at hn
   rw [Nat.mod_mod, Nat.mod_eq_of_lt ((Nat.div_lt_iff_lt_mul hB).2 hn)]
   exact Nat.div_add_mod' n _
+
+/-- **A thread of a one-dimensional launch, at its block's size**: for every valid launch whose
+grid and block have size 1 in `y` and `z` and whose block has `B` threads in `x`, and every thread
+number `n` below the launch's thread count, `ctaid.x * B + tid.x` of thread `n` is `n`
+(`Launch.index_oneDim`, `ntid.x` being the block's size) and `tid.x < B` (`coord_lt`). -/
+theorem Launch.oneDim_thread {L : Launch} (hL : L.Valid) (hg : L.grid .y = 1 ∧ L.grid .z = 1)
+    (hb : L.block .y = 1 ∧ L.block .z = 1) {B : Nat} (hB : L.block .x = B) {n : Nat}
+    (hn : n < volume L.grid * volume L.block) :
+    (L.env n).sreg .ctaid .x * B + (L.env n).sreg .tid .x = n ∧ (L.env n).sreg .tid .x < B := by
+  have hi := Launch.index_oneDim hg hb hn
+  have ht : (L.env n).sreg .tid .x < L.block .x := coord_lt _ (hL.block_pos .x)
+  rw [show (L.env n).sreg .ntid .x = L.block .x from rfl, hB] at hi
+  exact ⟨hi, hB ▸ ht⟩
 
 /-- **The index is injective in its coordinates.** For every valid launch, thread numbers `n`,
 `n'` and dimension `d`: if the i64 words of `ctaid d * ntid d + tid d` of the two threads are

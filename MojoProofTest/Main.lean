@@ -1013,6 +1013,15 @@ def roundTrips (src : String) : Bool :=
   "define i32 @f() {\nentry:\n  br label %\"1a\"\n1a:\n  ret i32 0\n}\n",
   "@-1 = global i32 0\n@\"a b\" = global i32 0\n"].all roundTrips
 
+-- Triton's syntax: a `tail` call with a call attribute group, `zext nneg` and `uitofp nneg`,
+-- `local_unnamed_addr`, an unnamed entry block and a parameter marked `nofree readnone
+-- captures(none)` print to their tokens (the parser leaves `tail`, the call's `#n` and
+-- `local_unnamed_addr` out of the tokens it compares, `Parser.splice`) and parse back.
+#guard roundTrips "define void @f(i32 %0, ptr nofree readnone captures(none) %1) \
+  local_unnamed_addr #0 {\n  %3 = tail call i32 @llvm.nvvm.read.ptx.sreg.tid.x() #0\n  \
+  %4 = zext nneg i32 %3 to i64\n  %5 = uitofp nneg i32 %0 to float\n  ret void\n}\n\
+  declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()\nattributes #0 = { nounwind }\n"
+
 /-- Inputs outside the subset, with a fragment the refusal must contain. -/
 def refusals : List (String × String) :=
   [("define void @f() {\n  invoke void @g()\n  ret void\n}", "unsupported instruction 'invoke'"),
@@ -1023,8 +1032,11 @@ def refusals : List (String × String) :=
    ("define void @f() {\n  %1 = load atomic i32, ptr null acquire, align 4\n  ret void\n}",
     "unsupported instruction 'load atomic'"),
    ("declare void @f(ptr inalloca(i32))", "unsupported attribute 'inalloca'"),
-   ("define void @f() {\n  %1 = tail call i32 @g()\n  ret void\n}",
-    "unsupported instruction 'tail'"),
+   ("define void @f() {\n  call void @g() #3\n  ret void\n}\ndeclare void @g()",
+    "call attribute group #3, which the module does not define"),
+   ("define void @f() {\n  call void @g() #0\n  ret void\n}\ndeclare void @g()\n\
+     attributes #0 = { nounwind readnone }",
+    "unsupported call attribute readnone in group #0"),
    ("define void @f() {\n  call void @g()\n  ret void\n}", "call to undeclared function '@g'"),
    ("declare float @llvm.sqrt.f32(float)", "unsupported intrinsic '@llvm.sqrt.f32'"),
    ("declare i32 @llvm.smax.i64(i64, i64)", "unsupported intrinsic '@llvm.smax.i64'"),
@@ -1079,7 +1091,7 @@ def refusals : List (String × String) :=
    (kernelText "i32 byval(i32) %0" "",
     "parameter 0 (from 0) of '@k' is of type i32 and marked byval"),
    (kernelText "ptr byval(float) byval({ ptr, i64 }) %0" "",
-    "parameter 0 (from 0) of '@k' is marked byval 2 times"),
+    "unsupported repeated attribute 'byval'"),
    (typedText hDef "  call void @h(i32 byval(i32) 0)\n",
     "argument 0 (from 0) of the call in '@k' (block '%2', statement 0) is of type i32 and marked \
       byval"),
@@ -1094,7 +1106,7 @@ def refusals : List (String × String) :=
     "the call in '@k' (block '%2', statement 0) has its argument 0 (from 0) with the ABI \
       attributes byval(i32), and parameter 0 of '@p' with none"),
    (typedText gDef "  call void @g(ptr byval(i32) byval(i32) %1)\n",
-    "argument 0 (from 0) of the call in '@k' (block '%2', statement 0) is marked byval 2 times"),
+    "unsupported repeated attribute 'byval'"),
    (typedText gDef "  call void @g(ptr %1)\n",
     "the call in '@k' (block '%2', statement 0) has its argument 0 (from 0) with the ABI \
       attributes none, and parameter 0 of '@g' with byval(i32)"),
@@ -1301,8 +1313,8 @@ def refusals : List (String × String) :=
     "'@llvm.nvvm.cp.async.wait.group' has its parameter at position 0 (from 0) marked immarg \
       zeroext, where this library admits immarg with no other attribute but range"),
    -- Integer flags an operator's syntax does not admit (`BinOp.flagsBad`): `disjoint` on `xor`,
-   -- `nuw` on `and`, `nsw` on `udiv`, `exact` on `add`; flags the parser reads on no cast, no
-   -- `icmp` and no `phi`.
+   -- `nuw` on `and`, `nsw` on `udiv`, `exact` on `add`; flags the parser reads on no cast (`nneg`
+   -- on `zext` and `uitofp` only), no `icmp` and no `phi`.
    (kernelText "i32 %0" "  %r = xor disjoint i32 %0, 1\n",
     "xor with the flags disjoint, where LangRef's syntax of xor admits no flag"),
    (kernelText "i32 %0" "  %r = and nuw i32 %0, 1\n",
@@ -1312,7 +1324,7 @@ def refusals : List (String × String) :=
    (kernelText "i32 %0" "  %r = add exact i32 %0, 1\n",
     "add with the flags exact, where LangRef's syntax of add admits nuw and nsw"),
    (kernelText "i32 %0" "  %r = trunc nuw i32 %0 to i8\n", "unsupported type 'nuw'"),
-   (kernelText "i32 %0" "  %r = zext nneg i32 %0 to i64\n", "unsupported type 'nneg'"),
+   (kernelText "i32 %0" "  %r = sext nneg i32 %0 to i64\n", "unsupported type 'nneg'"),
    (kernelText "i32 %0" "  %r = icmp samesign ult i32 %0, 1\n",
     "unsupported icmp predicate 'samesign'"),
    (kernelText "i1 %0" "  br label %3\n3:\n  %4 = phi fast float [ 1.0, %2 ]\n",
@@ -1407,7 +1419,8 @@ def main (args : List String) : IO UInt32 := do
       match parse (print m).toUTF8 with
       | .error e => fails := fails.push s!"{p}: printed text does not parse: {e}"
       | .ok m' => unless m == m' do fails := fails.push s!"{p}: round trip changed the module"
-      match m.check h with
+      -- the import of `importBytes`: the expansion of Triton's predicated inline PTX, then the check
+      match m.expandAsm >>= (·.check h) with
       | .ok _ => ok := ok + 1
       | .error e => refused := refused.push (p, e)
   for (p, e) in refused do

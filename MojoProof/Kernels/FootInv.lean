@@ -9,7 +9,6 @@ The relations over every footprint of the theorem over a launch family (docs/pro
 "The theorem over a launch family (plan)"): the memory the other threads leave a thread, the
 accesses of the threads that have run, which give the final trace's race freedom and its
 `!invariant.load` promises, and the invariant over the threads they give from each thread's step.
-No module of the witness check imports it.
 
 * `Sym.Kernel.Foot.Pre.start_bufs`: at a start from a memory of `Kernel.Foot.Pre`, each buffer's
   block is owned by every thread and read-only where the footprint does not write the buffer

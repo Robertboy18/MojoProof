@@ -39,7 +39,8 @@ words of each refusal of a text are those of `llvm-as` 24.0.0git:
 * a `;` comment ends at the first LF or CR byte, so the statement after `; note` and a lone CR is
   read, as both `llvm-as` read it; CR LF line ends and a lone CR between statements read as LF
   ones, a comment at the end of the file with no line end is read, a CR in a `/* */` comment or a
-  string is kept there, and a line is counted at each LF;
+  string is kept there, and a line is counted at each LF; an error inside a quoted string or
+  name (unterminated, or not UTF-8) is at the failing byte's line;
 * a module built otherwise with a named metadata of the empty name, which the printer writes
   `! = !{}`, is refused by the importer and by the start (`MD.namedWhy`), and its printed text by
   the parser; every other name tried (a leading digit, a NUL, a backslash, a space, a non-ASCII
@@ -382,6 +383,33 @@ def store1 : String := "store i32 1, ptr addrspace(1) %p"
   ret void\r\n}\r\n") == parseMsg (kBody "  bogus\n  ret void\n")
 #guard parseMsg ("define ptx_kernel void @k(ptr addrspace(1) %p) {\rentry:\r  bogus\r  ret void\r}\r") ==
   "line 1: unsupported instruction 'bogus'"
+-- an LF inside a quoted name or string counts a line too: the `bogus` after a name, a metadata
+-- string or a source file name with one LF inside is at line 3, after a CR LF inside a name at
+-- line 3, after a lone CR inside one at line 2, and after a name with two LFs inside and a
+-- metadata string with one at line 6, the lines both llvm-as give ("3:1: error: expected
+-- top-level entity", "2:1", "6:1"); when the lexer counted no LF inside quotes, the first four
+-- were at line 2 and the last at 3
+#guard ["@\"a\nb\" = global i32 0\n", "!0 = !{!\"a\nb\"}\n", "source_filename = \"a\nb\"\n",
+  "@\"a\r\nb\" = global i32 0\n"].all fun t =>
+    parseMsg (t ++ "bogus\n") == "line 3: unsupported top-level entity 'bogus'"
+#guard parseMsg "@\"a\rb\" = global i32 0\nbogus\n" ==
+  "line 2: unsupported top-level entity 'bogus'"
+#guard parseMsg "@\"a\n\nb\" = global i32 0\n!0 = !{!\"c\nd\"}\nbogus\n" ==
+  "line 6: unsupported top-level entity 'bogus'"
+-- the name keeps its LF (no token changes)
+#guard (textMod "@\"a\nb\" = global i32 0\n").globals.toList.map (·.name) == ["a\nb"]
+-- an error inside a quoted string or name is at the failing byte's line, as LLVM's lexer reports
+-- it: an unterminated string, name or metadata string with one LF inside at line 2 (the end of the
+-- file), with two at line 3; a string whose bytes after an LF are not UTF-8 at line 2, its closing
+-- quote's; when the lexer counted no LF before the failing byte, each was at line 1. A quoted
+-- name that `Lexer.quotedBad` refuses (a NUL after an LF) is at its sigil's line.
+#guard ["source_filename = \"a\nb", "@\"a\nb = global i32 0", "!0 = !{!\"a\nb}"].map
+  parseMsg == List.replicate 3 "line 2: unterminated string literal"
+#guard parseMsg "source_filename = \"a\nb\nc" == "line 3: unterminated string literal"
+#guard (match parse (("source_filename = \"a\n".toUTF8.push 0xFF) ++ "\"\n".toUTF8) with
+  | .ok _ => "ok"
+  | .error e => e) == "line 2: string literal is not valid UTF-8"
+#guard parseMsg "@\"a\n\\00\" = global i32 0\n" == "line 1: empty name or NUL in a name"
 
 /-! ## A named metadata's name is not empty -/
 

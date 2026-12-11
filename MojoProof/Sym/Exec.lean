@@ -70,7 +70,7 @@ theorem castOk_iff {l : Layout} {m : Mem} {op : CastOp} {s t : Ty} {ch : Nat →
       revert h
       unfold castV
       split <;> simp_all [castOk, lanes, intCast, floatCast, intToFloat, bitcast, pure,
-        Except.pure]
+        Except.pure, Val.nneg]
       split
       · simp
       · split_ifs

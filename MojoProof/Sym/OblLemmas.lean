@@ -31,7 +31,8 @@ The node kinds, for every valuation and node values:
 * `SNode.eval_bin`, `SNode.eval_cast`, `SNode.eval_extract`: on words (an aggregate for
   `extractvalue`), the node is what the semantics' `intBin`, `intCast`, `extractV` give of them
   (the closed values follow from MojoProof/Sem/Index.lean's `intBin_add_ofNat` and the others
-  under their no-wrap conditions; `intBin_add_wrap`, `intBin_mul_wrap`, `intBin_sub_wrap`:
+  under their no-wrap conditions, Triton's `shl`, `or` and `and` among them: `intBin_shl_ofNat`,
+  `intBin_or_ofNat`, `intBin_and_mask`; `intBin_add_wrap`, `intBin_mul_wrap`, `intBin_sub_wrap`:
   without `nuw` and `nsw`, `add`, `mul` and `sub` of two numbers' words are the word of their
   sum, product or difference, modulo `2 ^ w`; `intBin_udiv_ofNat`: without
   `exact`, `udiv` by a positive number below `2 ^ w` is the quotient;

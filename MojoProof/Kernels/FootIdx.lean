@@ -7,8 +7,9 @@ Theorems of the definitions of MojoProof/Kernels/FootRead.lean and MojoProof/Ker
 that read an access's index and the guard that bounds it, each for every program, kernel and
 launch:
 
-* `Sym.Kernel.isSreg_eval`: at every valid launch, a call node `Kernel.isSreg` accepts evaluates
-  to the thread's word of that special register.
+* `Sym.Kernel.sregOf_eval`, `Sym.Kernel.isSreg_eval`: at every valid launch, a call node
+  `Kernel.sregOf` reads as a special register at a dimension (`Kernel.isSreg`: at `x`) evaluates
+  to the thread's word of that register.
 * `Sym.Kernel.cellOf_none`, `Sym.Kernel.cellOf_injective`: a kernel without a literal stride has
   each thread's number as its cell (`Kernel.cellOf`), and distinct threads have distinct cells
   when a block's side is at most the kernel's literal stride.
@@ -35,33 +36,48 @@ namespace MojoProof.Sym
 open MojoProof.LLVM MojoProof.Sem
 
 /-- **A special register's node evaluates to the register's word**, for every program `P`,
-kernel `fn`, fuel, path context `ctx`, operand `v` and register `r` that `Kernel.isSreg`
-accepts: the operand's node is a call `SNode.call lbl pc`, and at every valid launch `L`,
-thread number `n`, valuation whose program is `P`, function `fn` and environment `L.env n`, and
-node values `vs`, the node evaluates to the `i32` word of register `r` at `x` of thread `n`: the
-declaration's return attributes keep it (`SNode.eval_sreg_at`, `Launch.sreg_bound`). -/
-theorem Kernel.isSreg_eval {P : Program} {fn : Func} {fuel : Nat} {ctx : List Summary}
-    {v : SVal} {r : SReg} (h : Kernel.isSreg P fn fuel ctx v r = true) :
+kernel `fn`, fuel, path context `ctx`, operand `v`, register `r` and dimension `d` that
+`Kernel.sregOf` reads (`some (r, d)`): the operand's node is a call `SNode.call lbl pc`, and at
+every valid launch `L`, thread number `n`, valuation whose program is `P`, function `fn` and
+environment `L.env n`, and node values `vs`, the node evaluates to the `i32` word of register `r`
+at `d` of thread `n`: the declaration's return attributes keep it (`SNode.eval_sreg_at`,
+`Launch.sreg_bound`). -/
+theorem Kernel.sregOf_eval {P : Program} {fn : Func} {fuel : Nat} {ctx : List Summary}
+    {v : SVal} {r : SReg} {d : Dim} (h : Kernel.sregOf P fn fuel ctx v = some (r, d)) :
     ∃ c lbl pc, Kernel.nodeOf fuel ctx v = some (c, .call lbl pc) ∧
       ∀ {L : Launch} {n : Nat} {V : Valuation} (vs : List (Except Fault Val)), L.Valid →
         V.ctx.prog = P → V.fn = fn → V.ctx.env = L.env n →
-        (SNode.call lbl pc).eval V vs = .ok (.bits 32 (BitVec.ofNat 32 ((L.env n).sreg r .x))) := by
-  unfold Kernel.isSreg at h
+        (SNode.call lbl pc).eval V vs = .ok (.bits 32 (BitVec.ofNat 32 ((L.env n).sreg r d))) := by
+  have hk : ∀ (r : SReg) (d : Dim), r.hi d ≤ 2 ^ 32 := by
+    intro r d; cases r <;> cases d <;> decide
+  unfold Kernel.sregOf at h
   split at h
   · rename_i c lbl pc hn
     refine ⟨c, lbl, pc, hn, fun {L n V} vs hL hP hF hE => ?_⟩
     split at h
     · rename_i g _ hs
       split at h
-      · rename_i r' d hl hf
-        simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
-        obtain ⟨⟨hrr, hr⟩, hA⟩ := h
-        rw [hrr] at hl
-        exact SNode.eval_sreg_at hF hP hs hf hl hr hA (by cases r <;> decide) hE
-          (Launch.sreg_bound hL n r .x)
-      · exact absurd h Bool.false_ne_true
-    · exact absurd h Bool.false_ne_true
-  · exact absurd h Bool.false_ne_true
+      · rename_i hl hf
+        split at h
+        · rename_i hA
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          simp only [List.all_eq_true] at hA
+          exact SNode.eval_sreg_at hF hP hs hf hl hA.1 hA.2 (hk _ _) hE (Launch.sreg_bound hL n _ _)
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
+/-- **A special register of the `x` dimension evaluates to the register's word**: the premises
+and conclusion of `Kernel.sregOf_eval` at `x`, for an operand `Kernel.isSreg` accepts as `r`. -/
+theorem Kernel.isSreg_eval {P : Program} {fn : Func} {fuel : Nat} {ctx : List Summary}
+    {v : SVal} {r : SReg} (h : Kernel.isSreg P fn fuel ctx v r = true) :
+    ∃ c lbl pc, Kernel.nodeOf fuel ctx v = some (c, .call lbl pc) ∧
+      ∀ {L : Launch} {n : Nat} {V : Valuation} (vs : List (Except Fault Val)), L.Valid →
+        V.ctx.prog = P → V.fn = fn → V.ctx.env = L.env n →
+        (SNode.call lbl pc).eval V vs = .ok (.bits 32 (BitVec.ofNat 32 ((L.env n).sreg r .x))) :=
+  Kernel.sregOf_eval (beq_iff_eq.1 h)
 
 /-- **A kernel without a literal stride has each thread's number as its cell**, for every kernel
 `fn` with `Kernel.fnStride fn = none` and launch `L`: `Kernel.cellOf fn L` is the identity

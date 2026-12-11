@@ -1396,7 +1396,8 @@ counterexamples):
   bound of `-2 ^ -46` (`contract_est_inst`). The twin of the validity flag: `fadd contract` of the
   largest finite binary32 number with itself gives `+∞`; its estimate is not valid
   (`|2M| > M`), and with the flag set the estimate would not hold of `+∞`, which is not finite
-  (`contract_est_twin`). The premises `IsProd` have no twin here.
+  (`contract_est_twin`). The twin of `IsProd`: 1 recorded as the product of 2 and 2 plus `-1` gives
+  `+0` unfused, outside the valid estimate's error bound around 3 (`contract_est_prod_twin`).
 - `RsqrtClose`: both values of `rsqrt 1` (the words of 1 and of `1 + 2 ^ -23`) are close at 1 by
   `rsqrt_close`, and they differ, so `rsqrt` does not respect equality under free oracles; the word
   of `1 + 2 ^ -22` is not close at 1.

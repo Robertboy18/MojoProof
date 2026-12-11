@@ -30,8 +30,15 @@ no load (`Kernel.wordW`); only the guard's right operand does.
   conclusion without that premise is false (an `example`); `vadd_nomap` is it at
   vector_addition's footprint, which has no map.
 * `mgUnused`: map_guard's text with an `i64` parameter `%unused` before `%2`. At
-  `range(i64 0, 1)` `Kernel.footMaps` does not try it (`Kernel.rangePos`), so the map is `%2`'s
-  and `footWitness` gives a witness; at `%unused`'s map it would give none (`mgWit`).
+  `range(i64 0, 1)` `Kernel.footOf` does not take its map (`Kernel.Foot.mapWit`, the witness's own
+  test, `Kernel.Foot.witWord`), so the map is `%2`'s and `footWitness` gives a witness; at
+  `%unused`'s map it would give none (`mgWit`).
+* `mgTwoText`: `%unused` under both `range(i64 0, 2)` and `range(i64 -1, 1)`. The importer
+  refuses it (`Parser.attrs`: a repeated `range`, of which LLVM's reader keeps the last); the
+  witness's test `Kernel.Foot.witWord`, given a list of attributes, reads all of its ranges at
+  once (on the two ranges, which have only 0 in common, no word above 0). `Kernel.footOf` takes
+  no map whose parameter is a scalar of the footprint with a bound of 1 or less either, as the
+  witness has no word above 0 below it.
 -/
 
 namespace MojoProofTest.FootMap
@@ -236,15 +243,45 @@ def mgWit (t : String) (maps : Option (List (Nat × Kernel.Extent)) := none) :
   some (F.maps, match footWitness F P.layout fn with | .ok _ => true | .error _ => false)
 
 -- At `range(i64 0, 1)`, which admits only 0, `%unused` is not tried as the map's extent
--- (`Kernel.rangePos`): the map is `%0`'s words below `%2` (parameter 3), and its witness exists;
+-- (`Kernel.Foot.mapWit`): the map is `%0`'s words below `%2` (parameter 3), and its witness exists;
 -- at `%unused`'s map `Kernel.footWith` gives a footprint whose witness does not, as no word
 -- above 0 is in that range. At `range(i64 0, 2)`, which admits 1, the map is `%unused`'s.
 #guard mgWit (mgUnused 0 1) == some ([(0, Kernel.Extent.word 3)], true)
 #guard mgWit (mgUnused 0 1) (some [(0, .word 2)]) == some ([(0, Kernel.Extent.word 2)], false)
 #guard mgWit (mgUnused 0 2) == some ([(0, Kernel.Extent.word 2)], true)
--- `range(lo, hi)` admits `(hi - lo) mod 2 ^ w` words from `lo` on: a word above 0 at (1, 2) and
--- (-1, 1) in 8 bits (255 and 0), none at (0, 1) and at the empty range (0, 0).
+-- `range(lo, hi)` admits `(hi - lo) mod 2 ^ w` words from `lo` on: the witness has a word above 0
+-- (`Kernel.Foot.witWord` at `mgFam`'s footprint, whose map has `%2`'s word as extent) at (1, 2) and
+-- (-1, 1) in 8 bits (1 and 255), none at (0, 1) and at the empty range (0, 0).
 #guard ([(64, 0, 1), (64, 1, 2), (64, 0, 0), (8, -1, 1)] : List (Nat × Int × Int)).map
-  (fun (w, lo, hi) => Kernel.rangePos w (.range (.int w) lo hi)) == [false, true, false, true]
+  (fun (w, lo, hi) => mgFam.foot.witWord w 2 [.range (.int w) lo hi]) ==
+    [none, some 1, none, some 255]
+-- It reads all of a parameter's ranges at once: `range(i64 0, 2)` alone admits 1 and
+-- `range(i64 -1, 1)` alone `2 ^ 64 - 1`, but the two together allow only 0, so no word above 0;
+-- at a parameter no map has as extent (5) the word may be 0.
+#guard mgFam.foot.witWord 64 2 [.range (.int 64) 0 2] == some 1
+#guard mgFam.foot.witWord 64 2 [.range (.int 64) (-1) 1] == some (2 ^ 64 - 1)
+#guard mgFam.foot.witWord 64 2 [.range (.int 64) 0 2, .range (.int 64) (-1) 1] == none
+#guard mgFam.foot.witWord 64 5 [.range (.int 64) 0 2, .range (.int 64) (-1) 1] == some 0
+
+/-- map_guard's text with the parameter `i64 noundef range(i64 0, 2) range(i64 -1, 1) %unused`
+before `%2`: `%unused` is parameter 2 and `%2` parameter 3, and the two ranges have only 0 in
+common. -/
+def mgTwoText : String :=
+  mgText.replace "i64 noundef %2)"
+    ("i64 noundef range(i64 0, 2) range(i64 -1, 1) %unused, " ++ "i64 noundef %2)")
+
+-- The importer refuses the text at its line 7, the header's, at the second `range`
+-- (`Parser.attrs`), so no program, footprint or witness of it exists (`mgWit` gives `none`).
+#guard (match importBytes mgTwoText.toUTF8 with
+  | .ok _ => "ok"
+  | .error e => e) == "line 7: unsupported repeated attribute 'range'"
+#guard mgWit mgTwoText == none
+
+-- `Kernel.Foot.mapWit` at map_guard's footprint with its map's parameter `%2` a scalar: at a bound
+-- of 0 or 1 the witness has no word above 0 below it, so `Kernel.footOf` would not take the map;
+-- at 2 it has 1.
+#guard [0, 1, 2].map (fun b => ({ mgFam.foot with scalars := [⟨2, 64, b⟩] } : Kernel.Foot).mapWit
+  mg.fn_0 (.word 2)) == [false, false, true]
+#guard ({ mgFam.foot with scalars := [⟨2, 64, 2⟩] } : Kernel.Foot).witWord 64 2 [] == some 1
 
 end MojoProofTest.FootMap

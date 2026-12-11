@@ -2,8 +2,8 @@ import MojoProofTest.Eval
 import MojoProofTest.SymStatic
 
 /-!
-# The importer's rules for immediate arguments, `switch` conditions, `llvm.` globals and repeated
-`phi` edges, and the one-lane pointer casts at run time
+# The importer's rules for immediate arguments, `switch` conditions, `llvm.` globals, repeated
+`phi` edges and repeated attributes, and the one-lane pointer casts at run time
 
 Each test is by evaluation, at build time (`#guard_msgs`), on a small module; each result is the
 import's verdict (`MojoProofTest.SymStatic.importMsg`: "ok", or the refusal) or a run of a kernel
@@ -32,6 +32,13 @@ results are for these modules only; the checks themselves are `Module.check`'s f
   `[1024 x [1024 x i8]]`: `zeroinitializer` on both edges is accepted and `zeroinitializer` with
   `undef` (or `poison`) refused, and at the nested type a written list of one `[1024 x i8]`
   is refused (one element for 1024).
+* Repeated attributes (`Parser.attrs`, the parser's one reader of a list of attributes): two
+  `range`s on a parameter of a definition, on a function's result (a helper returning -1 under
+  `noundef range(i32 0, 1) range(i32 -1, 1)`, which LLVM reads as the last range and so as
+  defined) and on a call's argument are refused, each at the second's line, and so are two
+  `align`s, two `dereferenceable`s and two `byval`s on a parameter, and a string attribute's key
+  and `memory(...)` twice in an attribute group; one `range` at each of the three places, two
+  string attributes of two keys, and a repeated bare keyword (`noundef noundef`) are accepted.
 * One-lane pointer casts at run time (`bitcast`, `Val.lane0`): `ptr` to `<1 x ptr>` and back, on
   the buffer's generic address and on null, then the store of `extractelement` of the vector's lane
   through the result, or a comparison with null: each kernel stores its word.
@@ -245,5 +252,53 @@ def castTests : Array String :=
 /-- info: cast failures: #[] -/
 #guard_msgs in
 #eval IO.println s!"cast failures: {castTests}"
+
+/-! ## Repeated attributes -/
+
+/-- A definition `@f` of the parameter `i64 <xs> %x`, returning. -/
+def paramAttrs (xs : String) : String :=
+  s!"define void @f(i64 {xs} %x) \{\n  ret void\n}\n"
+
+/-- A helper `@h` of the result attributes `xs`, returning `i32 v`. -/
+def retAttrs (xs : String) (v : Int) : String :=
+  s!"define {xs} i32 @h() \{\n  ret i32 {v}\n}\n"
+
+/-- A definition `@g` of one `i32` parameter, and `@f` calling it with the argument
+`i32 <xs> 0`; the call is at line 5. -/
+def argAttrs (xs : String) : String :=
+  "define void @g(i32 %a) {\n  ret void\n}\ndefine void @f() {\n" ++
+  s!"  call void @g(i32 {xs} 0)\n  ret void\n}\n"
+
+/-- A definition `@f` naming the attribute group `#0`, whose attributes `xs` are at line 5. -/
+def groupAttrs (xs : String) : String :=
+  s!"define void @f() #0 \{\n  ret void\n}\n\nattributes #0 = \{ {xs} }\n"
+
+/--
+info: line 1: unsupported repeated attribute 'range'
+line 1: unsupported repeated attribute 'range'
+line 5: unsupported repeated attribute 'range'
+line 1: unsupported repeated attribute 'align'
+line 1: unsupported repeated attribute 'dereferenceable'
+line 1: unsupported repeated attribute 'byval'
+line 5: unsupported repeated attribute '"a"'
+line 5: unsupported repeated attribute 'memory'
+ok
+ok
+ok
+ok
+ok
+-/
+#guard_msgs in
+#eval for t in [paramAttrs "noundef range(i64 0, 2) range(i64 -1, 1)",
+    retAttrs "noundef range(i32 0, 1) range(i32 -1, 1)" (-1),
+    argAttrs "range(i32 0, 1) range(i32 -1, 1)",
+    "define void @f(ptr align 4 align 8 %p) {\n  ret void\n}\n",
+    "define void @f(ptr dereferenceable(4) dereferenceable(8) %p) {\n  ret void\n}\n",
+    "define void @f(ptr byval(i32) byval(i32) %p) {\n  ret void\n}\n",
+    groupAttrs "\"a\"=\"1\" \"a\"=\"2\"", groupAttrs "memory(none) memory(read)",
+    paramAttrs "noundef range(i64 0, 2)", retAttrs "noundef range(i32 0, 1)" 0,
+    argAttrs "range(i32 0, 1)", groupAttrs "\"a\"=\"1\" \"b\"=\"1\"",
+    paramAttrs "noundef noundef"] do
+  IO.println (importMsg t)
 
 end MojoProofTest.ImportRules

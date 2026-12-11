@@ -1,7 +1,7 @@
 digraph packages {
   rankdir=LR;
   node [shape=box, fontname="Helvetica"];
-  "MojoProof" [label="MojoProof\nthis repository\n495 modules loaded"];
+  "MojoProof" [label="MojoProof\nthis repository\n511 modules loaded"];
   "mathlib" [label="mathlib\nfc4f59e577fe (v4.36.0)\n2742 modules loaded"];
   "TorchLean" [label="TorchLean\n41562cf021e8 (main)\n116 modules loaded"];
   "floatlib" [label="floatlib\ncae852a3ad45 (main)\n789 modules loaded"];

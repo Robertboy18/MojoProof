@@ -29,10 +29,16 @@ text leaves out (`St.implicit`): `%n =` before an unnamed result's instruction, 
 unnamed parameter's attributes, `n:` before an unlabeled block. The parser records too each token
 it reads that the printer writes in another spelling, with the printer's token (`St.spell`): an
 `i1` operand `1` or `0`, which the printer writes `true` or `false`, and a `switch` case
-`zeroinitializer`, which it writes as the integer 0 (`false` at `i1`). `parseTokens` returns the
-text's tokens with those respelled and the names put in, the two normalizations of the fidelity
-check (`printDiff`), each at a position the parser reports: the printer prints every name and
-those spellings, so a printed module has exactly those tokens.
+`zeroinitializer`, which it writes as the integer 0 (`false` at `i1`). It records last the tokens
+it reads and does not keep (`St.drop`): a call's `tail` marker, refused in a function with an
+`alloca` or a `byval` parameter, where it would promise that the callee reads no value of the
+caller's frame (`definition`); the attribute group `#n` after a call's arguments, refused unless
+the module defines it with `nounwind` and `convergent` only (`top`); and a function's
+unnamed_addr or local_unnamed_addr keyword (`header`). The semantics reads none of the three
+where the checks pass (docs/TRUST.md, T12). `parseTokens` returns the text's tokens with those respelled,
+the names put in and the dropped ones left out, the three normalizations of the fidelity check
+(`printDiff`), each at a position the parser reports: the printer prints every name and those
+spellings, so a printed module has exactly those tokens.
 Local names are interned: each function's names, in the order the parser meets them, form its
 table `Func.names`, and a local is its index there; a local name outside a function is refused,
 and so is one in an aggregate constant or a constant expression.
@@ -97,6 +103,16 @@ structure St where
   its position and the printer's token for it (`spellAs`): fixed tokens, not ones made from the
   value read, so a value read wrong still prints unlike the text. -/
   spell : Array (Nat × Tok) := #[]
+  /-- The positions of the tokens the parser read and does not keep in the module, in order: a
+  call's `tail` marker, a call's attribute group `#n` and a function's `unnamed_addr` or
+  `local_unnamed_addr` (the third normalization of the fidelity check, `parseTokens`). -/
+  drop : Array Nat := #[]
+  /-- The position of the current function's first `tail` marker, if it has one (`definition`
+  checks the marker's promise). -/
+  tailAt : Option Nat := none
+  /-- The attribute groups written after a call's arguments, each with its token's position, in
+  order (`top` checks each against the module's groups). -/
+  callGroups : Array (Nat × Nat) := #[]
 
 /-- The parser monad. -/
 abbrev P := StateT St (Except String)
@@ -480,11 +496,38 @@ def attr? : P (Option Attr) := do
     unsupported "attribute"
   | _ => return none
 
-/-- A run of attributes. -/
-partial def attrs : P (List Attr) := do
+/-- The kind of attribute `a` if it carries a value: `range`, `align`, a keyword of `tyAttrs`,
+`intAttrs` or `argsAttrs`, or a string attribute's key in quotes; `none` for a bare keyword
+(`flagAttrs`). -/
+def _root_.MojoProof.LLVM.Attr.valueKind? : Attr → Option String
+  | .flag _ => none
+  | .range .. => some "range"
+  | .int k _ | .ty k _ | .args k _ => some k
+  | .str k _ => some s!"\"{k}\""
+
+/-- A run of attributes, each with the position of its first token. -/
+private partial def attrRun : P (List (Nat × Attr)) := do
+  let p := (← get).pos
   match ← attr? with
-  | some a => return a :: (← attrs)
+  | some a => return (p, a) :: (← attrRun)
   | none => return []
+
+/-- A run of attributes: a parameter's, a function's result's, a call's argument's or an attribute
+group's (every list of attributes the parser reads). A run in which a kind that carries a value
+(`Attr.valueKind?`) occurs twice is refused at the second's line, with the message
+`unsupported repeated attribute '<kind>'`: LLVM's reader (`llvm-as` 24.0.0git) keeps the last
+`range` of a run (it reads `range(i64 0, 2) range(i64 -1, 1)` as `range(i64 -1, 1)`), where the
+semantics would apply each (`withAttrs`), so this library reads no repeat of a valued kind. A
+repeated bare keyword (`noundef noundef`) is kept: the semantics reads two as one (`withAttrs`
+tests `noundef` by membership, and a second `nonnull` changes no value). -/
+def attrs : P (List Attr) := do
+  let as ← attrRun
+  let mut seen : List String := []
+  for (p, a) in as do
+    if let some k := a.valueKind? then
+      if k ∈ seen then failAt p s!"unsupported repeated attribute '{k}'"
+      seen := k :: seen
+  return as.map (·.2)
 
 /-! ## Instructions -/
 
@@ -589,6 +632,10 @@ partial def inst (op : String) : P Inst := do
     let f ← fastMath; let t ← ty; let a ← valueAt t; expectP ','
     return .fbin b f t a (← valueAt t)
   if let some c := castOp? op then
+    -- `nneg` (LangRef, "'zext .. to' Instruction" and "'uitofp .. to' Instruction")
+    let c ← if c == .zext || c == .uitofp then do
+        if ← acceptKw "nneg" then pure (if c == .zext then .zextNneg else .uitofpNneg) else pure c
+      else pure c
     let a ← tvalue; expectKw "to"; return .cast c a (← ty)
   match op with
   | "fneg" => let f ← fastMath; return .fneg f (← tvalue)
@@ -641,7 +688,18 @@ partial def inst (op : String) : P Inst := do
         fail s!"unsupported calling convention '{k}' at a call (this library reads only calls \
           that name no convention, of the default one, ccc)"
     let r ← ty; let c ← callee; expectP '('; let as ← sepBy ')' arg; expectP ')'
+    if let .attrRef k := ← peek then
+      let p := (← get).pos
+      bump
+      modify fun s => { s with drop := s.drop.push p, callGroups := s.callGroups.push (k, p) }
     return .call f r c as
+  | "tail" =>
+    let p := (← get).pos - 1
+    unless (← peek) == .kw "call" do fail "unsupported 'tail' before an instruction other than \
+      'call'"
+    bump
+    modify fun s => { s with drop := s.drop.push p, tailAt := s.tailAt <|> some p }
+    inst "call"
   | "atomicrmw" =>
     let v ← acceptKw "volatile"
     let o ← choice rmwOp? "atomicrmw operation"
@@ -843,7 +901,7 @@ private def header (isDef : Bool) : P Func := do
   let n ← glob
   defineGlob "function" n at_
   expectP '('
-  modify fun s => { s with next := 0, names := #[], index := {}, inFn := true }
+  modify fun s => { s with next := 0, names := #[], index := {}, inFn := true, tailAt := none }
   let ps ← sepBy ')' param
   expectP ')'
   -- number parameters as LLVM does, advancing the counter; a declaration's unnamed ones stay
@@ -857,7 +915,9 @@ private def header (isDef : Bool) : P Func := do
         modify fun s => { s with next := n + 1 }
         pure none
     pure { ty := t, attrs := as, name := x }
-  let _ ← acceptKw "unnamed_addr" <||> acceptKw "local_unnamed_addr"
+  let ua := (← get).pos
+  if ← acceptKw "unnamed_addr" <||> acceptKw "local_unnamed_addr" then
+    modify fun s => { s with drop := s.drop.push ua }
   let g ← match ← peek with
     | .attrRef k => do bump; pure (some k)
     | _ => pure none
@@ -883,6 +943,17 @@ private partial def definition : P Func := do
     blocks (acc.push (← block l))
   let bs ← blocks #[]
   if bs.isEmpty then fail "function definition without blocks"
+  -- LangRef, "'call' Instruction": the `tail` marker implies "that the callee does not access
+  -- any value derived from the caller's stack frame", whose values are "allocas, va_args, and
+  -- byval arguments" and the frame's address; a function with no `alloca` and no `byval`
+  -- parameter has none (the subset has no varargs and no intrinsic that gives a frame address),
+  -- so the marker promises nothing there, and is refused elsewhere
+  if let some p := (← get).tailAt then
+    if f.params.any (·.attrs.any (· matches .ty "byval" _)) ||
+        bs.any (·.stmts.any (·.inst matches .alloca ..)) then
+      failAt p "unsupported tail call in a function with an alloca or a byval parameter (LangRef, \
+        \"'call' Instruction\": the marker implies \"that the callee does not access any value \
+        derived from the caller's stack frame\", which this library does not check)"
   close { f with blocks := bs }
 
 /-- A global variable after `@name =`. -/
@@ -907,12 +978,31 @@ partial def md : P MD := do
   | .punct '!' => bump; expectP '{'; let ops ← sepBy '}' md; expectP '}'; return .node ops
   | t => if startsTy t then return .val (← tvalue) else unsupported "metadata"
 
-/-- A whole module. Each `target datalayout` string is checked as it is read (`Sem.Layout.parse`,
-refused at its line), and the last is the module's: LLVM 15's `llvm-as` refuses an invalid
-directive followed by a valid one, and keeps the last of two valid ones. An attribute group with
-no attributes is refused at its line, as LLVM's parser refuses it ("attribute group has no
-attributes"). -/
+/-- A whole module. First, a global name `@__nvvm_reflect` or `@__nvvm_reflect_ocl` anywhere in
+the text (a definition's or a declaration's name, a callee, an operand) is refused at the first
+line that names it: LLVM 15.0.7's NVVMReflect pass (llvm/lib/Target/NVPTX/NVVMReflect.cpp) replaces
+each call of a function of either name by an integer it computes from its string argument, the
+module flag "nvvm-reflect-ftz" and the target, whatever the function's body, while LangRef
+("Intrinsic Functions") reserves only the prefix `llvm.`, so a module may define the function,
+and the semantics would run its body. Each `target datalayout` string is checked as it is read
+(`Sem.Layout.parse`, refused at its line), and the last is the module's: LLVM 15's `llvm-as`
+refuses an invalid directive followed by a valid one, and keeps the last of two valid ones. An
+attribute group with no attributes is refused at its line, as LLVM's parser refuses it
+("attribute group has no attributes"). Last, each attribute group written after a call's
+arguments is refused unless the module defines it with `nounwind` and `convergent` only, at the
+group's token. -/
 partial def top : P Module := do
+  -- the NVVMReflect pass's names, wherever the text names a global
+  let hook := (← get).toks.zipIdx.findSome? fun (t, i) => match t.tok with
+    | .glob n => if n == "__nvvm_reflect" || n == "__nvvm_reflect_ocl" then some (n, i) else none
+    | _ => none
+  if let some (n, p) := hook then
+    failAt p s!"unsupported global name '@{n}': LLVM 15.0.7's NVVMReflect pass \
+      (llvm/lib/Target/NVPTX/NVVMReflect.cpp) replaces each call of a function of this name by a \
+      constant it computes from the argument, the module flag \"nvvm-reflect-ftz\" and the \
+      target, whatever the function's body, while LangRef (\"Intrinsic Functions\") reserves \
+      only the prefix llvm.; this library refuses the name as a definition, a declaration, a \
+      callee and an operand"
   let rec /-- The rest of the file, read into the module `m` so far. -/
     go (m : Module) : P Module := do
     match ← peek with
@@ -959,8 +1049,26 @@ partial def top : P Module := do
       if (← peek) != .punct '!' then unsupported "metadata node"
       go { m with mds := m.mds.push (k, ← md) }
     | _ => unsupported "top-level entity"
-  go { sourceFilename := none, datalayout := none, triple := none, globals := #[], funcs := #[],
-       attrGroups := #[], namedMD := #[], mds := #[] }
+  let m ← go
+    { sourceFilename := none, datalayout := none, triple := none, globals := #[], funcs := #[],
+      attrGroups := #[], namedMD := #[], mds := #[] }
+  -- a call's attribute group: function attributes of the call (LangRef, "Attribute Groups":
+  -- "an attribute group is a module-level object"; "'call' Instruction", `[fn attrs]`), each one
+  -- that promises nothing the semantics breaks: `nounwind` ("This function attribute indicates
+  -- that the function never raises an exception"; no run of the semantics raises one) and
+  -- `convergent` (a restriction on transformations, "the call as though we're calling a
+  -- convergent function"); every other one is refused
+  for (k, p) in (← get).callGroups do
+    match m.attrGroups.toList.lookup k with
+    | none => failAt p s!"call attribute group #{k}, which the module does not define"
+    | some as =>
+      if let some a := as.find? (!· matches .flag "nounwind" | .flag "convergent") then
+        let n := match a with
+          | .flag n | .int n _ | .ty n _ | .args n _ | .str n _ => n
+          | .range .. => "range"
+        failAt p s!"unsupported call attribute {n} in group #{k} (this library reads only \
+          nounwind and convergent at a call)"
+  return m
 
 end Parser
 
@@ -995,7 +1103,9 @@ def Module.twice (m : Module) : Option String :=
 
 /-- The tokens `toks` with the tokens of `ins` put in, each list before the token at its position
 (in the order of `ins`, by position), at that token's line. -/
-def splice (toks : Array Token) (ins : Array (Nat × List Tok)) : Array Token := Id.run do
+def splice (toks : Array Token) (ins : Array (Nat × List Tok)) (drop : Array Nat := #[]) :
+    Array Token := Id.run do
+  let gone : Std.HashSet Nat := Std.HashSet.ofArray drop
   let mut out : Array Token := #[]
   let mut k := 0
   for (t, i) in toks.zipIdx do
@@ -1004,7 +1114,7 @@ def splice (toks : Array Token) (ins : Array (Nat × List Tok)) : Array Token :=
         out := ins[k].2.foldl (fun o x => o.push ⟨x, t.line⟩) out
         k := k + 1
       else break
-    out := out.push t
+    unless gone.contains i do out := out.push t
   return out
 
 /-- The tokens `toks` with the token at each position of `sp` replaced by the token given there,
@@ -1017,18 +1127,20 @@ reports: each token the printer writes in another spelling replaced by the print
 (`St.spell`, `respell`: an `i1` operand `1` or `0` by `true` or `false`, a `switch` case
 `zeroinitializer` by `0`, or by `false` at `i1`), then the tokens of the names the parser gives to
 unnamed parameters, blocks and results put in where LLVM's printer writes them (`St.implicit`,
-`splice`). Those are the only changes to the tokens: a numbered name is already the lexer's token by
-value (`Lexer.numName`), and a minus sign and digits after a sigil (`%-0`) or before a label's colon
-(`-0:`) is the lexer's token of the name of those characters, never of a number, so it needs no
-change. Errors name the refused construct and its line, but two: a name defined twice
-(`Module.twice`, a check of the whole module, which names the name) and trailing tokens (a guard:
-`Parser.top` reads to the end of the file, so it leaves none). -/
+`splice`), and the tokens the parser reads and does not keep left out (`St.drop`, `splice`: a
+call's `tail` marker, a call's attribute group `#n`, a function's `unnamed_addr` or
+`local_unnamed_addr`). Those are the only changes to the tokens: a numbered name is already the
+lexer's token by value (`Lexer.numName`), and a minus sign and digits after a sigil (`%-0`) or
+before a label's colon (`-0:`) is the lexer's token of the name of those characters, never of a
+number, so it needs no change. Errors name the refused construct and its line, but two: a name
+defined twice (`Module.twice`, a check of the whole module, which names the name) and trailing
+tokens (a guard: `Parser.top` reads to the end of the file, so it leaves none). -/
 def parseTokens (s : ByteArray) : Except String (Module × Array Token) := do
   let toks ← lex s
   let (m, st) ← Parser.top.run { toks }
   if st.pos + 1 != toks.size then throw "trailing tokens"
   if let some n := m.twice then throw s!"'{n}' defined twice"
-  return (m, splice (respell toks st.spell) st.implicit)
+  return (m, splice (respell toks st.spell) st.implicit st.drop)
 
 /-- Parse a module from its text (`parseTokens`). Errors name the refused construct and its
 line. -/

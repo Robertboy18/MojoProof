@@ -438,6 +438,8 @@ def castV (l : Layout) (m : Mem) (op : CastOp) (s : Ty) (x : Val) (t : Ty) (ch :
     Except Fault Val :=
   match op, s.elt, t.elt with
   | .trunc, _, e | .zext, _, e | .sext, _, e => lanes (fun _ => intCast op (l.scalarBits e)) x
+  | .zextNneg, _, e => lanes (fun _ v => intCast .zext (l.scalarBits e) v.nneg) x
+  | .uitofpNneg, _, .fp b => lanes (fun _ v => intToFloat false b v.nneg) x
   | .fptrunc, .fp a, .fp b | .fpext, .fp a, .fp b => lanes (fun i v => floatCast a b v (ch i)) x
   | .sitofp, _, .fp b | .uitofp, _, .fp b => lanes (fun _ => intToFloat (op == .sitofp) b) x
   | .bitcast, _, _ => bitcast l s t x

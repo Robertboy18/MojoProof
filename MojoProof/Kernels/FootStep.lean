@@ -5,8 +5,7 @@ import MojoProof.Kernels.FootReach
 
 `Kernel.Foot.Step` from `Kernel.footOf`'s acceptance, the entry check and `Kernel.Foot.Pre`, for
 every footprint, at the guards of its paths, and `Kernel.Foot.safe_of_step` at it
-(docs/proofs/safe.md, "The theorem over a launch family (plan)"). No module of the witness check
-imports it.
+(docs/proofs/safe.md, "The theorem over a launch family (plan)").
 
 * `Sym.summarizeAt_mem_effs`, `Sym.coversAt_mem_effs`, `Sym.coversPathAt_mem_effs` and
   `Sym.coversEntryWith_mem_effs`: the summarizer records that a block's effects run

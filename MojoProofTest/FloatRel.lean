@@ -20,7 +20,9 @@ On binary32, by evaluation, with three float counterexamples
   estimate is valid with value `-2 ^ -46`, and each `ct n` is finite and within its bound
   (`contract_est_inst`). The twin of the validity flag: `fadd contract` of the largest finite
   number with itself gives `+∞`; its estimate is not valid, and with the flag set it would not hold
-  (`contract_est_twin`).
+  (`contract_est_twin`). The twin of `IsProd`: `fadd contract` of 1, recorded as the product of 2
+  and 2, and `-1` gives `+0` under oracle number 0; its estimate is valid with value 3, and `+0` is
+  not within its bound (`contract_est_prod_twin`).
 * `RsqrtClose`, the instance of `rsqrt_close`: `rsqrt.approx` of 1 is the word of 1 under one oracle
   number and the word of `1 + 2 ^ -23` under another, different words that are both close at 1;
   the word of `1 + 2 ^ -22` is not (`rsqrt_inst`).
@@ -213,6 +215,64 @@ theorem contract_est_twin :
     Model.Algebraic.toReal_of_toRat?_eq_some h5, Model.Algebraic.toReal_of_toRat?_eq_some h6,
     Model.Algebraic.isFinite_of_toRat?_eq_some h6]
   norm_num [abs_le]
+
+/-- The values of `contract_est_prod_twin`'s operands `1` and `2`, of its result `+0` and of the
+product `4` of `2` and `2`, by evaluation. -/
+theorem pt_operands : (f32 0x3f800000).toRat? = some 1 ∧ (f32 0x40000000).toRat? = some 2 ∧
+    (f32 0).toRat? = some 0 ∧ (Model.mul (f32 0x40000000) (f32 0x40000000)).toRat? = some 4 := by
+  decide +kernel
+
+/-- **The twin of `IsProd`**: `fadd contract` of `1`, recorded as the product of `2` and `2`
+(which is `4`, so `IsProd` fails), and `-1` gives `+0` for oracle number 0 (unfused), by
+evaluation, while the estimate is valid with the value `3`, the recorded product less 1: `+0` is
+outside its error bound around `3`, so without `IsProd` the row would claim a value the result is not
+near. -/
+theorem contract_est_prod_twin :
+    floatBin .float .fadd { contract := true } (.ofFloat .float (f32 0x3f800000))
+        (.ofFloat .float (f32 0xbf800000))
+        (some (.ofFloat .float (f32 0x40000000), .ofFloat .float (f32 0x40000000))) none 0 =
+      .ok (.ofFloat .float (f32 0)) ∧
+    ¬ IsProd (f32 0x3f800000) (some (f32 0x40000000, f32 0x40000000)) ∧
+    (Est.contract false (f32 0x3f800000) (f32 0xbf800000)
+        (some (f32 0x40000000, f32 0x40000000)) none).valid = true ∧
+    (Est.contract false (f32 0x3f800000) (f32 0xbf800000)
+        (some (f32 0x40000000, f32 0x40000000)) none).value = 3 ∧
+    ¬ (Est.contract false (f32 0x3f800000) (f32 0xbf800000)
+        (some (f32 0x40000000, f32 0x40000000)) none).Holds (f32 0) := by
+  obtain ⟨-, hm, -, -, h5, -⟩ := ct_operands
+  obtain ⟨h1, h2, h0, h4⟩ := pt_operands
+  have hv : (Est.contract false (f32 0x3f800000) (f32 0xbf800000)
+      (some (f32 0x40000000, f32 0x40000000)) none).valid = true := by
+    simp only [Est.contract, exact, decide_eq_true_eq,
+      Model.Algebraic.toReal_of_toRat?_eq_some h1, Model.Algebraic.toReal_of_toRat?_eq_some h2,
+      Model.Algebraic.toReal_of_toRat?_eq_some hm,
+      Model.Algebraic.isFinite_of_toRat?_eq_some h1, Model.Algebraic.isFinite_of_toRat?_eq_some hm,
+      Model.Algebraic.toReal_of_toRat?_eq_some h5]
+    norm_num [abs_le]
+  have hx : (Est.contract false (f32 0x3f800000) (f32 0xbf800000)
+      (some (f32 0x40000000, f32 0x40000000)) none).value = 3 := by
+    simp only [Est.contract, exact, Model.Algebraic.toReal_of_toRat?_eq_some h2,
+      Model.Algebraic.toReal_of_toRat?_eq_some hm]
+    norm_num
+  refine ⟨rfl, fun h => ?_, hv, hx, fun h => ?_⟩
+  · have := (h _ _ rfl (Model.Algebraic.isFinite_of_toRat?_eq_some h1)).2
+    rw [Model.Algebraic.toReal_of_toRat?_eq_some h1,
+      Model.Algebraic.toReal_of_toRat?_eq_some h4] at this
+    norm_num at this
+  · have hb := (h hv).2
+    simp only [Est.contract, exact, factorErr, Model.Algebraic.toReal_of_toRat?_eq_some h1,
+      Model.Algebraic.toReal_of_toRat?_eq_some h2, Model.Algebraic.toReal_of_toRat?_eq_some hm,
+      Model.Algebraic.toReal_of_toRat?_eq_some h0] at hb
+    norm_num at hb
+    have hp : Model.unitRoundoffAt FloatFormat.binary32 ≤ 1 / 16 := by
+      rw [Model.unitRoundoffAt_eq, show (FloatFormat.binary32.fracWidth : ℤ) = 23 from rfl]
+      norm_num
+    have hη := Model.underflowErrorAt_le_zpow FloatFormat.binary32 (e := -1) (by decide)
+    have e0 := Model.halfUlpAt_le FloatFormat.binary32 0
+    have e3 := Model.halfUlpAt_le FloatFormat.binary32 3
+    have e4 := Model.halfUlpAt_le FloatFormat.binary32 4
+    norm_num at hη e0 e3 e4
+    rcases hb with hb | hb <;> linarith
 
 /-- The instances of `maxnum_of_not_nan`: for every oracle number, `maxnum` of 1 and 2 is 2, and
 of a quiet NaN and 1 is 1. Its twin for the premise "not both NaNs" (the one on signaling NaNs is

@@ -47,8 +47,11 @@ as an `example` of `Kernel.intBits_xor`.
 Edits that the rules refuse, the read's bound `none` (the write's kept):
 * a `udiv` by the product `c * rs` itself, not kept nonzero (a divisor that may be 0);
 * conv's `mul i32 %33, 384` by `2 ^ 25` (a product of literals at or above `2 ^ 32`: it wraps);
-* the remainder written `i - (i / d) * d` with the quotient the `udiv` itself, at `d` and at `c`
-  (`Kernel.remBnd` reads the quotient as `zext` of a `select` giving 0 for a divisor 0).
+* the remainder written `i - (i / d) * c` with the quotient the `udiv` itself, in either order
+  of the product (`Kernel.remBnd` reads a product by the quotient's divisor only).
+
+The remainder written `i - (i / d) * d` with the quotient the `udiv` itself (`Kernel.remQuotU`),
+in either order of the product, keeps the `urem`'s bound (107 at `c = 3`, `rs = 9`, `n = 108`).
 
 The remainder by another divisor, `i % c` for `i % d`, is not refused: `urem` by a nonzero `c` is
 below `c` whatever the dividend, and the bound is the smaller `((n - 1) / d) * d + (c - 1) * rs`
@@ -270,10 +273,15 @@ def valAt (B : Option Kernel.IdxBnd) (args : List Val) : Option Nat := do
 #guard valAt (readOf (fcrsText.replace "%30 = urem i32 %22, %18" "%30 = urem i32 %22, %14"))
   (fcrsArgs 3 9 108) == some 99
 
--- The remainder as `i - (i / d) * d`, at `d` and at `c`: refused.
-#guard ["%18", "%14"].all fun e =>
+-- The remainder as `i - (i / d) * d`, the product in either order: the `urem`'s bound.
+#guard ["%28, %18", "%18, %28"].all fun m =>
+  valAt (readOf (fcrsText.replace "%30 = urem i32 %22, %18"
+    s!"%sx = mul i32 {m}\n  %30 = sub i32 %22, %sx")) (fcrsArgs 3 9 108) == some 107
+
+-- The remainder as `i - (i / d) * c`, the product in either order: refused.
+#guard ["%28, %14", "%14, %28"].all fun m =>
   readRefused (fcrsText.replace "%30 = urem i32 %22, %18"
-    s!"%sx = mul i32 %28, {e}\n  %30 = sub i32 %22, %sx")
+    s!"%sx = mul i32 {m}\n  %30 = sub i32 %22, %sx")
 
 /-- conv2d_transpose_filter_to_nk's IR (bfloat16), of the sweep's commit 483e1348. -/
 def filterText : String := include_str "../tests/sweep/483e1348/\

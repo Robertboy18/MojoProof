@@ -95,9 +95,10 @@ every footprint `F`, function, layout, arguments and memory `m` whose blocks hol
 their sizes (`Mem.DataBelow`), with `next` positive and no block 0, `Kernel.Foot.pre?` is its
 definition with the memory's check (`Mem.checkClosed`) replaced by the arguments' pointers' bound
 (`Mem.checkClosed_of_data`) and each read buffer's data check (`Mem.dataBytes?`) by its block's
-size (`Mem.dataBytes?_of_data`); its next to last conjunct, the maps' test (`Kernel.mapsOk`),
-reads the maps' blocks' bytes, and is `true` at a footprint with no map (`Kernel.mapsOk_nil`); its
-last, the words' test (`Kernel.wordsAt`), reads the arguments alone. -/
+size (`Mem.dataBytes?_of_data`); its third conjunct from the end, the maps' test
+(`Kernel.mapsOk`), reads the maps' blocks' bytes, and is `true` at a footprint with no map
+(`Kernel.mapsOk_nil`); the last two, the words' test (`Kernel.wordsAt`) and the bounds' test
+(`Kernel.belowAt`), read the arguments alone. -/
 theorem Kernel.Foot.pre?_of_data (F : Kernel.Foot) (fn : Func) (l : Layout) (args : List Val)
     {m : Mem} (h : m.DataBelow) (hp : 0 < m.next) (h0 : m.blocks 0 = none) :
     F.pre? fn l args m =
@@ -113,15 +114,16 @@ theorem Kernel.Foot.pre?_of_data (F : Kernel.Foot) (fn : Func) (l : Layout) (arg
           | none => false) &&
         decide (F.bufs.map fun e => Kernel.argBlock fn args e.param).Nodup &&
         F.scalars.all (·.ok? args) && Kernel.intsAt fn args F.factors &&
-        Kernel.mapsOk l fn args m F.maps && Kernel.wordsAt args F.words) := by
+        Kernel.mapsOk l fn args m F.maps && Kernel.wordsAt args F.words &&
+        Kernel.belowAt args F.below) := by
   simp only [Kernel.Foot.pre?, Kernel.FootBuf.ok?, Mem.checkClosed_of_data h hp h0,
     Mem.dataBytes?_of_data h]
   rfl
 
--- `Kernel.Foot.pre?_of_data` at 86946cd7 (its right side without the words' test): it holds at a
--- footprint with no word (`Kernel.wordsAt_nil`), and not at one whose word's argument is not a
--- word of its width.
-example (F : Kernel.Foot) (hw : F.words = []) (fn : Func) (l : Layout) (args : List Val)
+-- `Kernel.Foot.pre?_of_data` at 8553d32d (its right side without the bounds' test):
+-- it holds at a footprint with no bound (`Kernel.belowAt_nil`), and not at one whose bound's
+-- extent is above its number.
+example (F : Kernel.Foot) (hb : F.below = []) (fn : Func) (l : Layout) (args : List Val)
     {m : Mem} (h : m.DataBelow) (hp : 0 < m.next) (h0 : m.blocks 0 = none) :
     F.pre? fn l args m =
       (decide (Val.bounds args ≤ m.next) && args.length == fn.params.length &&
@@ -136,13 +138,13 @@ example (F : Kernel.Foot) (hw : F.words = []) (fn : Func) (l : Layout) (args : L
           | none => false) &&
         decide (F.bufs.map fun e => Kernel.argBlock fn args e.param).Nodup &&
         F.scalars.all (·.ok? args) && Kernel.intsAt fn args F.factors &&
-        Kernel.mapsOk l fn args m F.maps) := by
-  rw [Kernel.Foot.pre?_of_data F fn l args h hp h0, hw, Kernel.wordsAt_nil, Bool.and_true]
+        Kernel.mapsOk l fn args m F.maps && Kernel.wordsAt args F.words) := by
+  rw [Kernel.Foot.pre?_of_data F fn l args h hp h0, hb, Kernel.belowAt_nil, Bool.and_true]
 
--- `Kernel.Foot.pre?_of_data` at a3d5abb3 (its right side without the maps' test): it holds at a
--- footprint with no map (`Kernel.mapsOk_nil`) and no word (`Kernel.wordsAt_nil`), and not at one
--- whose map's block has a cell at or above the map's extent.
-example (F : Kernel.Foot) (hm : F.maps = []) (hw : F.words = []) (fn : Func) (l : Layout)
+-- `Kernel.Foot.pre?_of_data` at 86946cd7 (its right side without the words' test): it holds at a
+-- footprint with no word (`Kernel.wordsAt_nil`) and no bound (`Kernel.belowAt_nil`), and not at
+-- one whose word's argument is not a word of its width.
+example (F : Kernel.Foot) (hw : F.words = []) (hb : F.below = []) (fn : Func) (l : Layout)
     (args : List Val) {m : Mem} (h : m.DataBelow) (hp : 0 < m.next) (h0 : m.blocks 0 = none) :
     F.pre? fn l args m =
       (decide (Val.bounds args ≤ m.next) && args.length == fn.params.length &&
@@ -156,9 +158,32 @@ example (F : Kernel.Foot) (hm : F.maps = []) (hw : F.words = []) (fn : Func) (l 
               m.fitsIn? l c e.space (e.extent.eval args)
           | none => false) &&
         decide (F.bufs.map fun e => Kernel.argBlock fn args e.param).Nodup &&
-        F.scalars.all (·.ok? args) && Kernel.intsAt fn args F.factors) := by
-  rw [Kernel.Foot.pre?_of_data F fn l args h hp h0, hm, hw, Kernel.mapsOk_nil, Kernel.wordsAt_nil,
+        F.scalars.all (·.ok? args) && Kernel.intsAt fn args F.factors &&
+        Kernel.mapsOk l fn args m F.maps) := by
+  rw [Kernel.Foot.pre?_of_data F fn l args h hp h0, hw, hb, Kernel.wordsAt_nil, Kernel.belowAt_nil,
     Bool.and_true, Bool.and_true]
+
+-- `Kernel.Foot.pre?_of_data` at a3d5abb3 (its right side without the maps' test): it holds at a
+-- footprint with no map (`Kernel.mapsOk_nil`), no word (`Kernel.wordsAt_nil`) and no bound
+-- (`Kernel.belowAt_nil`), and not at one whose map's block has a cell at or above the map's extent.
+example (F : Kernel.Foot) (hm : F.maps = []) (hw : F.words = []) (hb : F.below = []) (fn : Func)
+    (l : Layout) (args : List Val) {m : Mem} (h : m.DataBelow) (hp : 0 < m.next)
+    (h0 : m.blocks 0 = none) :
+    F.pre? fn l args m =
+      (decide (Val.bounds args ≤ m.next) && args.length == fn.params.length &&
+        (fn.checkArgs l m args).toBool && Kernel.byvalOk l fn args && Kernel.attrsOk l fn args m &&
+        fn.byvalPlaced l args &&
+        F.bufs.all (fun e => match Kernel.argBlock fn args e.param with
+          | some c => m.buffer? c (e.extent.eval args) e.align e.writes &&
+              m.fits? l c (e.extent.eval args) &&
+              (!e.reads || (m.blocks c).any fun b => decide (e.extent.eval args ≤ b.size)) &&
+              decide (e.extent.eval args < 2 ^ ((l.ptr e.space).1 - 1)) &&
+              m.fitsIn? l c e.space (e.extent.eval args)
+          | none => false) &&
+        decide (F.bufs.map fun e => Kernel.argBlock fn args e.param).Nodup &&
+        F.scalars.all (·.ok? args) && Kernel.intsAt fn args F.factors) := by
+  rw [Kernel.Foot.pre?_of_data F fn l args h hp h0, hm, hw, hb, Kernel.mapsOk_nil,
+    Kernel.wordsAt_nil, Kernel.belowAt_nil, Bool.and_true, Bool.and_true, Bool.and_true]
 
 namespace Witness
 

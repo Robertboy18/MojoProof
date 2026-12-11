@@ -14,8 +14,7 @@ and the final trace is race-free and keeps the `!invariant.load` promises. It is
 `Kernel.sound_of_paths` at each thread's path from `RetWith.of_tree`, then `Kernel.Safe.of_sound`.
 Its one instance is vector_addition at every launch of its footprint's launch test and every
 arguments and memory of the footprint's caller's side (MojoProof/Kernels/VaddFoot.lean,
-`vadd_safe_tree`); the invariant there is `Kernel.Foot.H_of_step`'s. No module of the witness check
-imports it.
+`vadd_safe_tree`); the invariant there is `Kernel.Foot.H_of_step`'s.
 -/
 
 namespace MojoProof.Sym

@@ -25,7 +25,8 @@ a constant is skeleton.
   registers or skeleton (`TValue.payOk`; LLVM's constants hold no register), skeleton at the
   positions of (O1): integer operations with `BinOp.total` flags, the shift amount or divisor
   skeleton if `BinOp.skelB`; `fbin`, `fneg` and `fcmp` without `nnan` and `ninf`; every `icmp`,
-  cast, `select`, `phi`, `extractvalue`, `insertvalue`, `extractelement`, `insertelement` and
+  cast but `zext nneg` and `uitofp nneg` (`CastOp.nneg`: their poison reads the operand's sign
+  bit), `select`, `phi`, `extractvalue`, `insertvalue`, `extractelement`, `insertelement` and
   `shufflevector`; `maxnum`, `minnum` and `rsqrt.approx` without `nnan` and `ninf`; a
   `shfl.sync`; a call to a defined function; an intrinsic call on skeleton arguments, an `alloca`
   or `getelementptr`, whose results are equal in the two runs; and a `load` of a data type
@@ -103,7 +104,7 @@ def Labels.stmtOk (lab : Labels) (prog : Program) (fn : Func) (st : Stmt) : Bool
   | .fneg fm a => flags fm && ops [a]
   | .icmp _ t a b => ops [⟨t, a⟩, ⟨t, b⟩]
   | .fcmp fm _ t a b => flags fm && ops [⟨t, a⟩, ⟨t, b⟩]
-  | .cast op a _ => (pr || !(op matches .fpext | .fptrunc)) && ops [a]
+  | .cast op a _ => (if pr then !op.nneg else !(op matches .fpext | .fptrunc)) && ops [a]
   | .select _ c a b => sk c && ops [a, b]
   | .phi t inc => ops (inc.map (⟨t, ·.1⟩))
   | .alloca _ cnt _ => cnt.all sk

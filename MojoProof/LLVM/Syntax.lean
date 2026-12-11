@@ -250,6 +250,10 @@ inductive CastOp
   | trunc
   /-- `zext`, an integer extended with zeros. -/
   | zext
+  /-- `zext nneg`, `zext` of an operand promised non-negative: poison when its sign bit is set
+  (LangRef, "'zext .. to' Instruction": "If the nneg flag is set, and the zext argument is
+  negative, the result is a poison value"). -/
+  | zextNneg
   /-- `sext`, an integer extended with copies of its sign bit. -/
   | sext
   /-- `fptrunc`, a float rounded to a narrower format. -/
@@ -262,6 +266,10 @@ inductive CastOp
   | fptosi
   /-- `uitofp`, an unsigned integer to a float, rounded. -/
   | uitofp
+  /-- `uitofp nneg`, `uitofp` of an operand promised non-negative: poison when its sign bit is
+  set (LangRef, "'uitofp .. to' Instruction": "If the nneg flag is set, and the uitofp argument is
+  negative, the result is a poison value"). -/
+  | uitofpNneg
   /-- `sitofp`, a signed integer to a float, rounded. -/
   | sitofp
   /-- `ptrtoint`, a pointer's address as an integer. -/
@@ -273,6 +281,12 @@ inductive CastOp
   /-- `addrspacecast`, a pointer converted to another address space. -/
   | addrspacecast
   deriving DecidableEq, Repr, Inhabited, Hashable
+
+/-- The casts with the `nneg` flag (`zext nneg`, `uitofp nneg`), whose result is poison on an
+operand with its sign bit set. -/
+def CastOp.nneg : CastOp → Bool
+  | .zextNneg | .uitofpNneg => true
+  | _ => false
 
 /-- The casts LangRef admits in a constant expression ("Constant Expressions": `trunc`, `ptrtoint`,
 `inttoptr`, `bitcast`, `addrspacecast`, and `ptrtoaddr`, which is not in the subset). None reads

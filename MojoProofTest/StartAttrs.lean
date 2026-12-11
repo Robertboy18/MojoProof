@@ -183,9 +183,10 @@ info: ["unsupported: byref(i32) on a value of type i32, an attribute of one poin
 -- The payloads: `memory(bogus)` in the kernel's group and `captures(bogus)` on a pointer
 -- parameter: refused by the shared checks (`Attr.fnBad`, `Attr.valueBad`). `noinline` alone passes
 -- the check; `noinline` with `alwaysinline` in the group (the importer's `Attr.pairBad`),
--- `memory(argmem: read)` and `captures(none)` pass them and reach the start's own refusal of the
--- attribute on a defined function (here `alwaysinline`: every pair LangRef forbids holds
--- `alwaysinline` or `optnone`, which the start refuses).
+-- `memory(argmem: read)` passes them and reaches the start's own refusal of the attribute on a
+-- defined function (here `alwaysinline`: every pair LangRef forbids holds `alwaysinline` or
+-- `optnone`, which the start refuses); `captures(none)` on a parameter no operand reads starts
+-- (Triton's scratch pointers), and on one the function returns is refused.
 /--
 info: ["unsupported: memory(bogus), where LangRef (\"Function Attributes\", memory) allows \"the
     possible access kinds (none, read, write, or readwrite) for the possible memory location kinds
@@ -197,7 +198,8 @@ info: ["unsupported: memory(bogus), where LangRef (\"Function Attributes\", memo
     address_is_null, provenance, read_provenance\", each alone or after one ret: (this library's
     restriction)",
   "unsupported: function attribute alwaysinline",
-  "ok", "unsupported: function attribute memory", "unsupported: parameter attribute captures"]
+  "ok", "unsupported: function attribute memory", "ok",
+  "unsupported: parameter attribute captures"]
 -/
 #guard_msgs (whitespace := lax) in
 #eval [groupMsg [.args "memory" [["bogus"]]],
@@ -205,7 +207,8 @@ info: ["unsupported: memory(bogus), where LangRef (\"Function Attributes\", memo
   groupMsg [.flag "noinline", .flag "alwaysinline"],
   groupMsg [.flag "noinline"],
   groupMsg [.args "memory" [["argmem", "read"]]],
-  checkMsg (kern [⟨.ptr 1, [.args "captures" [["none"]]], none⟩])]
+  checkMsg (kern [⟨.ptr 1, [.args "captures" [["none"]]], none⟩]),
+  checkMsg (devRet (.ptr 1) (.loc 0) [] [⟨.ptr 1, [.args "captures" [["none"]]], some 0⟩])]
 
 -- The alignment: `align 3` on a pointer parameter refused at the start, before any argument is
 -- read, with the null pointer and with a pointer to block 1 (address 0); `align 3` on a device

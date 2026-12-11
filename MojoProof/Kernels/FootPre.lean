@@ -26,8 +26,9 @@ launch's arguments and memory:
   space of its accesses, whether a path loads it with `!invariant.load`), its scalars (the
   parameter, the width and a bound), the launch shape its offsets assume (a test of the
   launch), its maps (a parameter and an extent: each `i32` cell of the block the parameter's
-  argument names, within the block's size, that decodes to a word holds one below the extent)
-  and its words (a parameter and a width: the argument is a word of that width).
+  argument names, within the block's size, that decodes to a word holds one below the extent),
+  its words (a parameter and a width: the argument is a word of that width) and its bounds (an
+  extent and a number: the extent is at most the number at the arguments).
 * `Mem.KeepsBlocks m m'`: every block of `m` is a block of `m'`, kept by every launch allocation
   (`Mem.KeepsBlocks.allocNext`) and transitive (`Mem.KeepsBlocks.trans`);
   `Mem.FitsIn l m c a size`: block `c`'s address in space `a`
@@ -43,8 +44,9 @@ launch's arguments and memory:
   blocks, each scalar is a word of its width below its bound, the extent of each buffer a path
   reads is data (`Mem.DataBytes`), each extent is below the sign bit of its space's
   pointers at addresses there that do not wrap (`nowrap`, `Mem.FitsIn`), each `i32` cell of
-  a map's block that holds a word holds one below the map's extent (`maps`), and each word's
-  argument is a word of its width (`words`).
+  a map's block that holds a word holds one below the map's extent (`maps`), each word's
+  argument is a word of its width (`words`), and each bound's extent is at most its number
+  (`below`).
 * `Kernel.Extent.fits l sp t`: the extent `t` names an argument or is below the bound `nowrap`
   asks of it in space `sp`, the check `Sym.Kernel.footOf` asks of each buffer's extent: a test
   of closed extents only (an extent that names an argument passes it at any value).
@@ -231,9 +233,10 @@ an extent `T` such that each `i32` cell of the block `q`'s argument names, withi
 size, that decodes to a word holds one below `T` (`Kernel.Foot.Pre`'s field `maps`), the bound
 `Sym.Kernel.idxUbMaps` gives an index loaded from that buffer, and its words: pairs `(q, w)` of
 an integer parameter `q` and its width `w` whose argument must be a word of width `w`, with no
-bound (`Kernel.Foot.Pre`'s field `words`). -/
+bound (`Kernel.Foot.Pre`'s field `words`), and its bounds: pairs `(T, c)` of an extent `T` and a
+number `c` that `T` is at most at the arguments (`Kernel.Foot.Pre`'s field `below`). -/
 structure Kernel.Foot where
-  /-- Builds a footprint from its five fields. -/
+  /-- Builds a footprint from its six fields. -/
   mk ::
   /-- The buffers. -/
   bufs : List Kernel.FootBuf
@@ -247,6 +250,10 @@ structure Kernel.Foot where
   /-- The words: an integer parameter and its width, whose argument is a word of that width, of
   any value (`Kernel.Foot.Pre.words`). `[]` when not given, as in a footprint written by hand. -/
   words : List (Nat × Nat) := []
+  /-- The bounds: an extent and a number it is at most at the arguments
+  (`Kernel.Foot.Pre.below`). `[]` when not given, as in a footprint written by hand and every
+  footprint `Kernel.footOf` gives. -/
+  below : List (Kernel.Extent × Nat) := []
 
 /-- **The parameters a product extent multiplies**: for an extent `Kernel.prodExt qs` of a
 nonempty list of parameters `qs` times a literal (`.mul (.mul (.word q) _) (.const _)`), the
@@ -329,10 +336,11 @@ type); and the argument of each map's parameter (`Kernel.Foot.maps`) names a blo
 `i32` cells (four bytes from a multiple of 4, within the block's size) that holds a word holds one
 below the map's extent (`maps`, which asks nothing at no map); and the argument of each word's
 parameter (`Kernel.Foot.words`) is a word of its width, of any value (`words`, which asks nothing
-at no word). Of the data's values it says only that. -/
+at no word); and each bound's extent (`Kernel.Foot.below`) is at most its number at the arguments
+(`below`, which asks nothing at no bound). Of the data's values it says only that. -/
 structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : List Val) (m : Mem) :
     Prop where
-  /-- Builds the caller's side of a footprint from its fourteen fields. -/
+  /-- Builds the caller's side of a footprint from its fifteen fields. -/
   mk ::
   /-- `m` is closed for the arguments. -/
   closed : m.Closed args
@@ -382,6 +390,8 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
       l.decode (.int 32) (b.read (4 * i) 4) = some (.bits w v) → v.toNat < T.eval args
   /-- The argument of each word's parameter is a word of its width. -/
   words : ∀ q w, (q, w) ∈ F.words → ∃ v : BitVec w, args[q]? = some (.bits w v)
+  /-- Each bound's extent is at most its number at the arguments. -/
+  below : ∀ T c, (T, c) ∈ F.below → T.eval args ≤ c
 
 -- `Kernel.Foot.Pre`'s field `ints` at c0d39af3 asked a word of every integer parameter with no
 -- `byval`, a product factor or not; it does not follow from the field now: at a footprint with no

@@ -3,6 +3,7 @@ import MojoProof.LLVM.ImportMd
 import MojoProof.LLVM.Printer
 import MojoProof.LLVM.Intrinsic
 import MojoProof.LLVM.Asm
+import MojoProof.LLVM.Expand
 import MojoProof.Util.SHA256
 import MojoProof.Sem.Layout
 import MojoProof.Sem.Eval
@@ -547,11 +548,13 @@ def castWhy (op : CastOp) (s t : Ty) : Option String :=
   let (te, tn) := lanes t
   let ok := match op, se, te with
     | .trunc, .int a, .int b => sn == tn && b < a
-    | .zext, .int a, .int b | .sext, .int a, .int b => sn == tn && a < b
+    | .zext, .int a, .int b | .zextNneg, .int a, .int b | .sext, .int a, .int b =>
+      sn == tn && a < b
     | .fptrunc, .fp a, .fp b => sn == tn && b.fmt.bitWidth < a.fmt.bitWidth
     | .fpext, .fp a, .fp b => sn == tn && a.fmt.bitWidth < b.fmt.bitWidth
     | .fptoui, .fp _, .int _ | .fptosi, .fp _, .int _ | .uitofp, .int _, .fp _
-    | .sitofp, .int _, .fp _ | .ptrtoint, .ptr _, .int _ | .inttoptr, .int _, .ptr _ => sn == tn
+    | .sitofp, .int _, .fp _ | .uitofpNneg, .int _, .fp _ | .ptrtoint, .ptr _, .int _
+    | .inttoptr, .int _, .ptr _ => sn == tn
     | .addrspacecast, .ptr a, .ptr b => sn == tn && a != b
     | .bitcast, .ptr a, .ptr b => a == b && (sn == tn || (sn.getD 1 == 1 && tn.getD 1 == 1))
     | .bitcast, .ptr _, _ | .bitcast, _, .ptr _ => false
@@ -2383,9 +2386,10 @@ def Program.entry (prog : Program) (name : String) : Option Func :=
   (prog.module.funcs.toList.find? (·.name == name)).filter fun f =>
     f.cconv == some "ptx_kernel" && !f.blocks.isEmpty
 
-/-- Import the kernel text `bytes`: digest, parse, check. -/
+/-- Import the kernel text `bytes`: digest, parse, expand Triton's predicated inline-PTX loads
+and stores (`Module.expandAsm`), check. -/
 def importBytes (bytes : ByteArray) : Except String Program := do
-  (← parse bytes).check (SHA256.hex bytes)
+  (← (← parse bytes).expandAsm).check (SHA256.hex bytes)
 
 /-- Import a kernel file. -/
 def importFile (path : System.FilePath) : IO (Except String Program) :=

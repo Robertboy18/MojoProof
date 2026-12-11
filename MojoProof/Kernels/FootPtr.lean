@@ -69,7 +69,6 @@ For every footprint and every start of a launch of its launch test. Instances:
 `MojoProofTest.VaddBlocks.vadd_entry_holds` (`Kernel.Foot.bool_holds`, at its entry block), and
 `MojoProofTest.FootVals.vadd_ok21` (`Kernel.Foot.ok_holds`, at its block 21), and
 `MojoProofTest.FootVals.vadd_store21` (`Kernel.footOf_store_at`, at its block 21).
-No module of the witness check imports this one.
 -/
 
 namespace MojoProof.Sym

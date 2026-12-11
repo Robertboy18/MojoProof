@@ -103,7 +103,8 @@ def castOp : CastOp → String
   | .trunc => "trunc" | .zext => "zext" | .sext => "sext" | .fptrunc => "fptrunc"
   | .fpext => "fpext" | .fptoui => "fptoui" | .fptosi => "fptosi" | .uitofp => "uitofp"
   | .sitofp => "sitofp" | .ptrtoint => "ptrtoint" | .inttoptr => "inttoptr"
-  | .bitcast => "bitcast" | .addrspacecast => "addrspacecast"
+  | .bitcast => "bitcast" | .addrspacecast => "addrspacecast" | .zextNneg => "zext nneg"
+  | .uitofpNneg => "uitofp nneg"
 
 /-- Keywords followed by a space, for flag sets. -/
 private def kws (xs : List (Bool × String)) : String :=
@@ -322,12 +323,14 @@ when either does not lex or `text` does not parse, or when `text` ends first). T
 the printer writes in another spelling replaced by the printer's token (`Parser.St.spell`: an
 `i1` operand `1` or `0` by `true` or `false`, a `switch` case `zeroinitializer` by `0`, or by
 `false` at `i1`), and the names the parser gives to unnamed results, parameters and blocks, by
-LLVM's counter, put in as the printer writes them (`%n = `, `%n`, `n:`). Those are the two
+LLVM's counter, put in as the printer writes them (`%n = `, `%n`, `n:`), and each token the
+parser reads and does not keep left out (`Parser.St.drop`: a call's `tail` marker, a call's
+attribute group `#n`, a function's `unnamed_addr` or `local_unnamed_addr`). Those are the three
 normalizations, and the printed tokens are compared as they are: a numbered name is the lexer's
 token, which keeps the decimal of the number (`Lexer.numName`: `%00`, `@00` and the label `01:`
 are `%0`, `@0` and `1:`), and a minus sign and digits after a sigil or before a label's colon
-(`%-0`, `%"-0"`, `-0:`) is the name of those characters, never the number of its digits. Every
-other token, a numbered name of another number included, must be the printed one. -/
+(`%-0`, `%"-0"`, `-0:`) is the name of those characters, never the number of its digits. Every other token, a numbered name of another number included, must be the
+printed one. -/
 def printDiff (text : ByteArray) (m : Module) : Option Nat :=
   match parseTokens text, lex (print m).toUTF8 with
   | .ok (_, a), .ok b =>

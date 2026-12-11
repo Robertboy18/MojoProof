@@ -369,16 +369,23 @@ The left-out premises are `run_entryB`'s, at `ln256.prog.layout`. Two routes:
 
 * Generalize LnRound's and LnRun's theorems from `W.ctx.prog = ln.prog` and `W.fn = lnFam.fn B`
   to a program `P` with `P.layout = ln.prog.layout` and a function `F` whose covers at `P` hold
-  (`file_256`'s four conjuncts at `P`, `F`) and whose block at label 501 is `ln.fn_0.b_48` (as
-  `fnB_496`). Then `run_entry_file` follows from `file_256`, `layouts` and that block's equation
-  at `ln256.fn_0`. The obstacle is the obligation tactics. `mojo_obl` and `obl_have` reduce the
-  closed terms of the program's layout and the function's statements, so today the theorems take
-  the constants `ln.prog` and `lnFam.fn B`, whose one free variable `B` they handle.
+  (`file_256`'s four conjuncts at `P`, `F`), whose block at label 501 is `ln.fn_0.b_48` (as
+  `fnB_496`) and whose loop blocks are `lnFam.fn 256`'s, `phi`s included (`%473` adds 256, not
+  `ln.fn_0`'s 128, MojoProofTest/LnFamily.lean:306), premised. The covers miss a
+  `getelementptr`'s source type, which a summary drops (MojoProof/Sym/Checker.lean:415) and
+  evaluation reads (MojoProof/Sym/Term.lean:523): with `%486`'s `i8` (IR :700) they hold, yet thread
+  4 (`B = 256`, `n = 5`) stores at byte 4, not 16. Nor do they fix the registers `enter` writes
+  (Checker.lean:655): with `%471`'s and `%472`'s exchanged (IR :679-680), thread 43 misses its
+  store at 299 at `n = 300`. Then `run_entry_file` follows from `file_256`, `layouts`, that
+  block's equation and the loop blocks' at `ln256.fn_0`.
+  The obstacle is the obligation tactics. `mojo_obl` and `obl_have` reduce the closed terms of the
+  program's layout and the function's statements, so today the theorems take the constants
+  `ln.prog` and `lnFam.fn B`, whose one free variable `B` they handle.
 * A congruence in the symbolic layer, of the symbolic premises only: `RoundWith` and `EdgeWith`
   depend on the valuation's program and function only through what the path reads: the
   statements it executes (each block's from the pc the path enters it at), the `phi`s of each
   block a `phi` exit enters with their operands for the path's predecessor (`enter`,
-  MojoProof/Sem/Thread.lean:1566, run by `Valuation.intoWith`, MojoProof/Sym/Path.lean:191, writes
+  MojoProof/Sem/Thread.lean:1578, run by `Valuation.intoWith`, MojoProof/Sym/Path.lean:191, writes
   that operand to the `phi`'s register, so their number, `Exit.pc`, :85, is not enough: another
   operand can reverse the next branch; LangRef, "'phi' Instruction"), the layout, and at
   each call the callee's declaration, found by name, with its intrinsic and its attribute groups.
@@ -388,11 +395,11 @@ The left-out premises are `run_entryB`'s, at `ln256.prog.layout`. Two routes:
   `ln.prog` transport to `ln256.fn_0` in `ln256.prog`, where all of these agree (below), and
   `Block.sound_edge` (MojoProof/Sym/Loop.lean:299) turns them and `file_256`'s covers there into
   the run. The run does not transport: it also reads each block's terminator (`Block.term`,
-  MojoProof/LLVM/Syntax.lean:499, run by `step`, MojoProof/Sem/Thread.lean:1901), and a
+  MojoProof/LLVM/Syntax.lean:513, run by `step`, MojoProof/Sem/Thread.lean:1913), and a
   conditional `br` with its destinations swapped keeps the statements. That layer is
   MojoProof/Sym/.
 
-What a step reads, and where the files differ. `step` (MojoProof/Sem/Thread.lean:1847) reads the
+What a step reads, and where the files differ. `step` (MojoProof/Sem/Thread.lean:1859) reads the
 current block (:1851) and the program's layout (:1329, :1425); a call of a defined function checks
 the callee against the whole module (:1859, :965-:998). These files define only the kernel, so each
 call is of an intrinsic declaration, where a step reads the intrinsics (:1499, :1511) and, of the

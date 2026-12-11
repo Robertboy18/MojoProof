@@ -8,7 +8,7 @@ each for every program and kernel: where a register's entry comes from along a p
 (`Sym.Kernel.chaseReg`, `Sym.Kernel.resolve`, `Sym.Kernel.nodeOf`, `Sym.Kernel.keyOf`), the
 parameter a register names (`Sym.Kernel.paramOf`), a buffer's base (`Sym.Kernel.copyLoad`,
 `Sym.Kernel.copyAt`, `Sym.Kernel.bufBase`, `Sym.Kernel.bufParam`), the special registers and the
-global index (`Sym.Kernel.isSreg`, `Sym.Kernel.isGidx`, `Sym.Kernel.isGidx32`,
+global index (`Sym.Kernel.sregOf`, `Sym.Kernel.isSreg`, `Sym.Kernel.isGidx`, `Sym.Kernel.isGidx32`,
 `Sym.Kernel.indexKey`, `Sym.Kernel.cellOf`, `Sym.Kernel.idxTest`), a guard's count
 (`Sym.Kernel.guardCount`, `Sym.Kernel.guardConst`, `Sym.Kernel.guardBound`,
 `Sym.Kernel.guardProd`, `Sym.Kernel.prodExt`), the data types (`Sym.Kernel.dataTy`), and:
@@ -142,22 +142,23 @@ theorem Valuation.lastWith_ctx (c : Bool) (V : Valuation) (l : Nat) (ds : List C
     rw [← List.cons_append, List.map_append, List.reverse_append, Valuation.lastWith_append]
     rfl
 
-/-- **A register chased back along a path holds the value of its entry**, for every valuation
-`V`, label `l`, conditions, summary `S`, path `ps` whose blocks before the last exit without
-`phi`s (no `Exit.phi`), and register `r`: at the entry valuation of the path's last block
-(`Valuation.lastWith false`), `r` holds `V`'s value of it when no block before sets it
+/-- **A register chased back along a path holds the value of its entry**, for every flag `c`,
+valuation `V`, label `l`, conditions, summary `S`, path `ps` whose blocks before the last exit
+without `phi`s (no `Exit.phi`), and register `r`: at the entry valuation of the path's last block
+(`Valuation.lastWith c`, with `fmul contract` or not: a block's registers are its entries'
+values on `vals` at either flag), `r` holds `V`'s value of it when no block before sets it
 (`Kernel.chaseReg` gives `none` on the summaries before, the latest first), and otherwise the
 value of the entry `v` that `Kernel.chaseReg` finds, at the entry valuation of the block that
 sets it: the last block of a prefix `qs` of `ps`, with the context `Kernel.chaseReg` gives.
 On every valuation, not only along a run. -/
-theorem Kernel.chaseReg_lastWith {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
-    {ps : List (Nat × List Cond × Summary)}
+theorem Kernel.chaseReg_lastWithAt (c : Bool) {V : Valuation} {l : Nat} {ds : List Cond}
+    {S : Summary} {ps : List (Nat × List Cond × Summary)}
     (hx : ∀ b ∈ ((l, ds, S) :: ps).dropLast, ∀ x d e, b.2.2.exit ≠ .phi x d e) (r : Nat) :
     match Kernel.chaseReg r (((l, ds, S) :: ps).map (·.2.2)).reverse.tail with
-    | none => (V.lastWith false l S ps).1.regs r = V.regs r
+    | none => (V.lastWith c l S ps).1.regs r = V.regs r
     | some (ctx, v) => ∃ qs, qs <+: ps ∧ (((l, ds, S) :: qs).map (·.2.2)).reverse = ctx ∧
-        (V.lastWith false l S ps).1.regs r = (v.eval (V.lastWith false l S qs).1
-          (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes)).toOption := by
+        (V.lastWith c l S ps).1.regs r = (v.eval (V.lastWith c l S qs).1
+          (vals (V.lastWith c l S qs).1 (V.lastWith c l S qs).2.2.nodes)).toOption := by
   induction ps using List.reverseRecOn with
   | nil => exact rfl
   | append_singleton qs q ih =>
@@ -165,31 +166,31 @@ theorem Kernel.chaseReg_lastWith {V : Valuation} {l : Nat} {ds : List Cond} {S :
       rw [← List.cons_append, List.dropLast_concat]
     rw [hd] at hx
     have ih := ih fun b hb => hx b (List.mem_of_mem_dropLast hb)
-    obtain ⟨pre, hpre⟩ := Valuation.lastWith_ctx false V l ds S qs
+    obtain ⟨pre, hpre⟩ := Valuation.lastWith_ctx c V l ds S qs
     have hc : (((l, ds, S) :: (qs ++ [q])).map (·.2.2)).reverse.tail =
-        (V.lastWith false l S qs).2.2 :: pre := by
+        (V.lastWith c l S qs).2.2 :: pre := by
       rw [← List.cons_append, List.map_append, List.reverse_append, hpre]; rfl
-    have hlast : (V.lastWith false l S (qs ++ [q])).1 =
-        (V.lastWith false l S qs).1.intoWith false (V.lastWith false l S qs).2.1
-          (V.lastWith false l S qs).2.2 := by
+    have hlast : (V.lastWith c l S (qs ++ [q])).1 =
+        (V.lastWith c l S qs).1.intoWith c (V.lastWith c l S qs).2.1
+          (V.lastWith c l S qs).2.2 := by
       rw [Valuation.lastWith_append]; rfl
-    have hS : ∀ x d e, (V.lastWith false l S qs).2.2.exit ≠ .phi x d e := by
-      have hm : (V.lastWith false l S qs).2.2 ∈ ((l, ds, S) :: qs).map (·.2.2) := by
+    have hS : ∀ x d e, (V.lastWith c l S qs).2.2.exit ≠ .phi x d e := by
+      have hm : (V.lastWith c l S qs).2.2 ∈ ((l, ds, S) :: qs).map (·.2.2) := by
         rw [← List.mem_reverse, hpre]; exact List.mem_cons_self
       obtain ⟨b, hb, he⟩ := List.mem_map.1 hm
       rw [← he]; exact hx b hb
-    have hinto : ((V.lastWith false l S qs).1.intoWith false (V.lastWith false l S qs).2.1
-        (V.lastWith false l S qs).2.2).regs r =
-        regVal (V.lastWith false l S qs).1
-          (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes)
-          (V.lastWith false l S qs).2.2.regs r := by
+    have hinto : ((V.lastWith c l S qs).1.intoWith c (V.lastWith c l S qs).2.1
+        (V.lastWith c l S qs).2.2).regs r =
+        regVal (V.lastWith c l S qs).1
+          (vals (V.lastWith c l S qs).1 (V.lastWith c l S qs).2.2.nodes)
+          (V.lastWith c l S qs).2.2.regs r := by
       unfold Valuation.intoWith
-      cases hxe : (V.lastWith false l S qs).2.2.exit with
+      cases hxe : (V.lastWith c l S qs).2.2.exit with
       | phi x d e => exact absurd hxe (hS x d e)
       | _ => rfl
     rw [hc, hlast, hinto]
     unfold regVal
-    cases hv : (V.lastWith false l S qs).2.2.regs.lookup r with
+    cases hv : (V.lastWith c l S qs).2.2.regs.lookup r with
     | some v =>
       simp only [Kernel.chaseReg, hv]
       exact ⟨qs, List.prefix_append qs [q], hpre, rfl⟩
@@ -203,14 +204,108 @@ theorem Kernel.chaseReg_lastWith {V : Valuation} {l : Nat} {ds : List Cond} {S :
         obtain ⟨qs', hq, he, hr⟩ := ih
         exact ⟨qs', hq.trans (List.prefix_append qs [q]), he, hr⟩
 
-/-- **An operand resolved along a path has the value of what it resolves to**, for every
-valuation `V`, label `l`, conditions, summary `S`, fuel, path `ps` whose blocks exit without
-`phi`s (no `Exit.phi`), and operand `v` of the path's last block: at the entry valuations
+
+/-- **A register chased back along a path holds the value of its entry**,
+`Kernel.chaseReg_lastWithAt` at flag false: for every valuation `V`, label `l`, conditions,
+summary `S`, path `ps` whose blocks before the last exit without `phi`s (no `Exit.phi`), and
+register `r`: at the entry valuation of the path's last block
+(`Valuation.lastWith false`), `r` holds `V`'s value of it when no block before sets it
+(`Kernel.chaseReg` gives `none` on the summaries before, the latest first), and otherwise the
+value of the entry `v` that `Kernel.chaseReg` finds, at the entry valuation of the block that
+sets it: the last block of a prefix `qs` of `ps`, with the context `Kernel.chaseReg` gives.
+On every valuation, not only along a run. -/
+theorem Kernel.chaseReg_lastWith {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
+    {ps : List (Nat × List Cond × Summary)}
+    (hx : ∀ b ∈ ((l, ds, S) :: ps).dropLast, ∀ x d e, b.2.2.exit ≠ .phi x d e) (r : Nat) :
+    match Kernel.chaseReg r (((l, ds, S) :: ps).map (·.2.2)).reverse.tail with
+    | none => (V.lastWith false l S ps).1.regs r = V.regs r
+    | some (ctx, v) => ∃ qs, qs <+: ps ∧ (((l, ds, S) :: qs).map (·.2.2)).reverse = ctx ∧
+        (V.lastWith false l S ps).1.regs r = (v.eval (V.lastWith false l S qs).1
+          (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes)).toOption :=
+  Kernel.chaseReg_lastWithAt false hx r
+
+/-- **A prefix's blocks before its last are the path's**, for every entry `a`, paths `qs` and
+`ps` with `qs` a prefix of `ps`, and entry `b`: `b` in `(a :: qs).dropLast` is in
+`(a :: ps).dropLast`. -/
+theorem Kernel.mem_dropLast_prefix {α : Type} {a b : α} {qs ps : List α} (hq : qs <+: ps)
+    (hb : b ∈ (a :: qs).dropLast) : b ∈ (a :: ps).dropLast := by
+  obtain ⟨t, rfl⟩ := hq
+  cases t with
+  | nil => simpa using hb
+  | cons x t =>
+    rw [← List.cons_append, List.dropLast_append_of_ne_nil (List.cons_ne_nil x t)]
+    exact List.mem_append_left _ (List.dropLast_subset _ hb)
+
+/-- **An operand resolved along a path has the value of what it resolves to**, for every flag
+`c`, valuation `V`, label `l`, conditions, summary `S`, fuel, path `ps` whose blocks before the
+last exit without `phi`s (no `Exit.phi`; the last block's exit is not read), and operand `v` of
+the path's last block: at the entry valuations (`Valuation.lastWith c`) and node values
+(`vals`) of the blocks, `v`'s value (as an `Option`) is `V`'s value of register `r` when
+`Kernel.resolve` gives `.inl r` (a register no block before sets), and the value of `v'` at the
+last block of a prefix `qs` of `ps` when it gives `.inr (ctx, v')`, `ctx` that block's context
+(by `Kernel.chaseReg_lastWithAt` at each register followed). On every valuation, not only
+along a run. -/
+theorem Kernel.resolve_lastWithAt (c : Bool) {V : Valuation} {l : Nat} {ds : List Cond}
+    {S : Summary} (fuel : Nat) : ∀ {ps : List (Nat × List Cond × Summary)},
+    (∀ b ∈ ((l, ds, S) :: ps).dropLast, ∀ x d e, b.2.2.exit ≠ .phi x d e) → ∀ v : SVal,
+    match Kernel.resolve fuel (((l, ds, S) :: ps).map (·.2.2)).reverse v with
+    | some (.inl r) => (v.eval (V.lastWith c l S ps).1
+        (vals (V.lastWith c l S ps).1 (V.lastWith c l S ps).2.2.nodes)).toOption =
+          V.regs r
+    | some (.inr (ctx, v')) => ∃ qs, qs <+: ps ∧ (((l, ds, S) :: qs).map (·.2.2)).reverse = ctx ∧
+        (v.eval (V.lastWith c l S ps).1
+          (vals (V.lastWith c l S ps).1 (V.lastWith c l S ps).2.2.nodes)).toOption =
+        (v'.eval (V.lastWith c l S qs).1
+          (vals (V.lastWith c l S qs).1 (V.lastWith c l S qs).2.2.nodes)).toOption
+    | none => True := by
+  induction fuel with
+  | zero =>
+    intro ps _ v
+    obtain ⟨pre, hpre⟩ := Valuation.lastWith_ctx c V l ds S ps
+    rw [hpre]
+    cases v with
+    | reg r => simp only [Kernel.resolve]
+    | _ => simp only [Kernel.resolve]; exact ⟨ps, List.prefix_refl ps, hpre, rfl⟩
+  | succ n ih =>
+    intro ps hx v
+    obtain ⟨pre, hpre⟩ := Valuation.lastWith_ctx c V l ds S ps
+    rw [hpre]
+    cases v with
+    | reg r =>
+      have hc := Kernel.chaseReg_lastWithAt c (V := V) hx r
+      rw [hpre] at hc
+      simp only [List.tail_cons] at hc
+      have hr : ((SVal.reg r).eval (V.lastWith c l S ps).1
+          (vals (V.lastWith c l S ps).1 (V.lastWith c l S ps).2.2.nodes)).toOption =
+          (V.lastWith c l S ps).1.regs r := by
+        simp only [SVal.eval]
+        cases (V.lastWith c l S ps).1.regs r <;> rfl
+      simp only [Kernel.resolve]
+      rcases hch : Kernel.chaseReg r pre with _ | ⟨ctx', v'⟩
+      · simp only [hch] at hc ⊢
+        rw [hr]; exact hc
+      · simp only [hch] at hc ⊢
+        obtain ⟨qs, hq, rfl, he⟩ := hc
+        have hi := ih (ps := qs) (fun b hb => hx b (Kernel.mem_dropLast_prefix hq hb)) v'
+        revert hi
+        rcases hres : Kernel.resolve n (((l, ds, S) :: qs).map (·.2.2)).reverse v'
+          with _ | (r' | ⟨ctx'', v''⟩)
+        · simp only [hres]; exact fun _ => trivial
+        · simp only [hres]; intro h; rw [hr, he]; exact h
+        · simp only [hres]
+          rintro ⟨qs', hq', hc', he'⟩
+          exact ⟨qs', hq'.trans hq, hc', by rw [hr, he, he']⟩
+    | _ => simp only [Kernel.resolve]; exact ⟨ps, List.prefix_refl ps, hpre, rfl⟩
+
+/-- **An operand resolved along a path has the value of what it resolves to**,
+`Kernel.resolve_lastWithAt` at flag false with every block's exit asked, for every valuation
+`V`, label `l`, conditions, summary `S`, fuel, path `ps` whose blocks exit without `phi`s (no
+`Exit.phi`), and operand `v` of the path's last block: at the entry valuations
 (`Valuation.lastWith false`) and node values (`vals`) of the blocks, `v`'s value (as an
 `Option`) is `V`'s value of register `r` when `Kernel.resolve` gives `.inl r` (a register no
 block before sets), and the value of `v'` at the last block of a prefix `qs` of `ps` when it
-gives `.inr (ctx, v')`, `ctx` that block's context (by `Kernel.chaseReg_lastWith` at each
-register followed). On every valuation, not only along a run. -/
+gives `.inr (ctx, v')`, `ctx` that block's context (by `Kernel.resolve_lastWithAt` at flag false, which follows each
+register by `Kernel.chaseReg_lastWithAt`). On every valuation, not only along a run. -/
 theorem Kernel.resolve_lastWith {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
     (fuel : Nat) : ∀ {ps : List (Nat × List Cond × Summary)},
     (∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e) → ∀ v : SVal,
@@ -223,49 +318,8 @@ theorem Kernel.resolve_lastWith {V : Valuation} {l : Nat} {ds : List Cond} {S : 
           (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes)).toOption =
         (v'.eval (V.lastWith false l S qs).1
           (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes)).toOption
-    | none => True := by
-  induction fuel with
-  | zero =>
-    intro ps _ v
-    obtain ⟨pre, hpre⟩ := Valuation.lastWith_ctx false V l ds S ps
-    rw [hpre]
-    cases v with
-    | reg r => simp only [Kernel.resolve]
-    | _ => simp only [Kernel.resolve]; exact ⟨ps, List.prefix_refl ps, hpre, rfl⟩
-  | succ n ih =>
-    intro ps hx v
-    obtain ⟨pre, hpre⟩ := Valuation.lastWith_ctx false V l ds S ps
-    rw [hpre]
-    cases v with
-    | reg r =>
-      have hc := Kernel.chaseReg_lastWith (V := V)
-        (fun b hb => hx b (List.mem_of_mem_dropLast hb)) r
-      rw [hpre] at hc
-      simp only [List.tail_cons] at hc
-      have hr : ((SVal.reg r).eval (V.lastWith false l S ps).1
-          (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes)).toOption =
-          (V.lastWith false l S ps).1.regs r := by
-        simp only [SVal.eval]
-        cases (V.lastWith false l S ps).1.regs r <;> rfl
-      simp only [Kernel.resolve]
-      rcases hch : Kernel.chaseReg r pre with _ | ⟨ctx', v'⟩
-      · simp only [hch] at hc ⊢
-        rw [hr]; exact hc
-      · simp only [hch] at hc ⊢
-        obtain ⟨qs, hq, rfl, he⟩ := hc
-        have hi := ih (ps := qs) (fun b hb => hx b (by
-          rcases List.mem_cons.1 hb with h | h
-          · exact h ▸ List.mem_cons_self
-          · exact List.mem_cons_of_mem _ (hq.subset h))) v'
-        revert hi
-        rcases hres : Kernel.resolve n (((l, ds, S) :: qs).map (·.2.2)).reverse v'
-          with _ | (r' | ⟨ctx'', v''⟩)
-        · simp only [hres]; exact fun _ => trivial
-        · simp only [hres]; intro h; rw [hr, he]; exact h
-        · simp only [hres]
-          rintro ⟨qs', hq', hc', he'⟩
-          exact ⟨qs', hq'.trans hq, hc', by rw [hr, he, he']⟩
-    | _ => simp only [Kernel.resolve]; exact ⟨ps, List.prefix_refl ps, hpre, rfl⟩
+    | none => True := fun hx =>
+  Kernel.resolve_lastWithAt false fuel fun b hb => hx b (List.mem_of_mem_dropLast hb)
 
 /-- **An operand's key along a path**, to compare two operands of the path: `.inl r` for a
 register of the path's start, and `.inr (n, v)` for operand `v` of the block with `n` blocks
@@ -459,24 +513,33 @@ example {l : Layout} {fn : Func} {fuel : Nat} {ctx : List Summary} {v : SVal} {i
 example (fn : Func) (lbl pc : Nat) :
     fn.stmtAt lbl pc = (fn.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) := rfl
 
-/-- **Whether an operand is a special register of the `x` dimension along a path**: operand `v`
-of the block heading `ctx` is the node of a call (`SNode.call`, `Kernel.nodeOf`), with no
-argument, of a function that `P.intrinsics` names the special register `r` at `x`
-(`Intrinsic.sreg r .x`) and that the module declares returning `i32` with return attributes
-that keep every word the register takes on a valid launch (`keepsWord 32 r.lo (r.hi .x)`:
-`noundef`, or a `range` containing `[r.lo, r.hi .x)`). A declaration with a narrower `range`
-makes the call's result `poison`, and with `noundef` undefined behavior, at some valid launch. -/
-def Kernel.isSreg (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) (v : SVal)
-    (r : SReg) : Bool :=
+/-- **The special register an operand reads along a path**: `some (r, d)` when operand `v` of
+the block heading `ctx` is the node of a call (`SNode.call`, `Kernel.nodeOf`), with no argument,
+of a function that `P.intrinsics` names the special register `r` at the dimension `d`
+(`Intrinsic.sreg r d`, any register `tid`, `ntid`, `ctaid` or `nctaid` at `x`, `y` or `z`) and
+that the module declares returning `i32` with return attributes that keep every word the
+register takes on a valid launch (`keepsWord 32 r.lo (r.hi d)`: `noundef`, or a `range`
+containing `[r.lo, r.hi d)`); `none` otherwise. A declaration with a narrower `range` makes the
+call's result `poison`, and with `noundef` undefined behavior, at some valid launch. -/
+def Kernel.sregOf (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) (v : SVal) :
+    Option (SReg × Dim) :=
   match Kernel.nodeOf fuel ctx v with
   | some (_, .call lbl pc) => match fn.stmtAt lbl pc with
     | some ⟨_, .call _ _ (.fn g) [], _⟩ =>
       match P.intrinsics.lookup g, P.module.funcs.find? (·.name == g) with
-      | some (.sreg r' .x), some d => decide (r' = r) && decide (d.ret = Ty.int 32) &&
-        d.retAttrs.all (keepsWord 32 r.lo (r.hi .x))
-      | _, _ => false
-    | _ => false
-  | _ => false
+      | some (.sreg r d), some f =>
+        if f.ret = Ty.int 32 ∧ f.retAttrs.all (keepsWord 32 r.lo (r.hi d)) then some (r, d)
+        else none
+      | _, _ => none
+    | _ => none
+  | _ => none
+
+/-- **Whether an operand is a special register of the `x` dimension along a path**: operand `v`
+of the block heading `ctx` reads the special register `r` at `x` (`Kernel.sregOf` gives
+`(r, .x)`). -/
+def Kernel.isSreg (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) (v : SVal)
+    (r : SReg) : Bool :=
+  Kernel.sregOf P fn fuel ctx v == some (r, .x)
 
 /-- **Whether a statement's result is `ctaid.x`**: some statement of `fn` with result `a` calls
 `llvm.nvvm.read.ptx.sreg.ctaid.x` with no arguments. -/
@@ -494,7 +557,8 @@ def Kernel.ctaidZext (fn : Func) (a : Nat) : Bool :=
 
 /-- **A kernel's literal stride**: `some C` when the first statement of `fn` that multiplies
 `ctaid.x` or its `zext` (`Kernel.ctaidCall`, `Kernel.ctaidZext`) by a literal multiplies it by
-the positive `C`, at any width; `none` when no statement multiplies either by a literal. A
+the positive `C`, or shifts it left by the literal `k` below 31 (`shl`, a multiplication by
+`C = 2 ^ k`), at any width; `none` when no statement multiplies or shifts either by a literal. A
 kernel with a literal stride has the global index `ctaid.x * C + tid.x` (`Kernel.isGidx`,
 `Kernel.isGidx32`) and not `ctaid.x * ntid.x + tid.x`, and its launch test asks `block.x ≤ C`
 (`Kernel.idxTest`), so that thread `n`'s index, its cell `Kernel.cellOf`, is no other thread's. -/
@@ -503,6 +567,10 @@ def Kernel.fnStride (fn : Func) : Option Nat :=
     | .bin .mul _ _ (.loc a) (.int c) =>
       if Kernel.ctaidCall fn a || Kernel.ctaidZext fn a then
         if 0 < c then some c.toNat else none
+      else none
+    | .bin .shl _ _ (.loc a) (.int c) =>
+      if Kernel.ctaidCall fn a || Kernel.ctaidZext fn a then
+        if 0 ≤ c ∧ c < 31 then some (2 ^ c.toNat) else none
       else none
     | _ => none
 
@@ -547,31 +615,80 @@ def Kernel.isGidx (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) (v
   | _ => false
 
 /-- **Whether a kernel multiplies `ctaid.x` in 32 bits**: some statement of `fn` is a 32-bit
-`mul` whose first operand is the result of a statement of `fn` calling
+`mul` or `shl` whose first operand is the result of a statement of `fn` calling
 `llvm.nvvm.read.ptx.sreg.ctaid.x` with no arguments (`Kernel.ctaidCall`). Only such a kernel has
 a global index computed in 32 bits (`Kernel.isGidx32`), and its launch test bounds its thread
 count (`Kernel.idxTest`). -/
 def Kernel.fn32 (fn : Func) : Bool :=
   fn.blocks.toList.any fun b => b.stmts.toList.any fun s => match s.inst with
-    | .bin .mul _ (.int w) (.loc a) _ => w == 32 && Kernel.ctaidCall fn a
+    | .bin op _ (.int w) (.loc a) _ =>
+      (op == .mul || op == .shl) && w == 32 && Kernel.ctaidCall fn a
     | _ => false
+
+/-- **Whether an operand is the kernel's literal stride as a shift at a width**: the kernel has
+a literal stride `2 ^ k` (`Kernel.fnStride`) and `s` is the constant `k` at width `w`, with
+`k < w` (a `shl` by `k` multiplies by the stride). -/
+def Kernel.strideShl (fn : Func) (w : Nat) (s : SVal) : Bool :=
+  match Kernel.fnStride fn, s with
+  | some C, .int w' k => w' == w && decide (0 ≤ k) && decide (k.toNat < w) && C == 2 ^ k.toNat
+  | _, _ => false
+
+/-- **Whether a kernel's literal stride is a power of two**: `Kernel.fnStride fn` is `some C` with
+`C = 2 ^ log2 C`. Then `ctaid.x * C` has no bit below `C`, and its `or` with `tid.x`, below `C`
+at a launch of the launch test, is their sum (`Kernel.isGidx32`). -/
+def Kernel.strideTwo (fn : Func) : Bool :=
+  match Kernel.fnStride fn with
+  | some C => C == 2 ^ Nat.log2 C
+  | none => false
+
+/-- **Whether an integer is a mask that keeps `tid.x`**: the kernel has a literal stride `C`
+(`Kernel.fnStride`) and `m` is `2 ^ j - 1` with `C ≤ 2 ^ j` and `j ≤ 32`. At a launch of the
+launch test `tid.x < block.x ≤ C`, so `tid.x & m` is `tid.x`. -/
+def Kernel.maskLit (fn : Func) (m : Int) : Bool :=
+  match Kernel.fnStride fn with
+  | some C => decide (0 ≤ m) && decide (C ≤ m.toNat + 1) &&
+      m.toNat + 1 == 2 ^ Nat.log2 (m.toNat + 1) && decide (Nat.log2 (m.toNat + 1) ≤ 32)
+  | none => false
+
+/-- **Whether an operand is `ctaid.x` times the stride in 32 bits along a path**: operand `p` of
+the block heading `ctx` is the 32-bit `mul` of `ctaid.x` (`Kernel.isSreg`) by the stride, with
+every flag, the stride `ntid.x` in a kernel without a literal stride or the kernel's literal
+stride (`Kernel.strideLit`), or the 32-bit `shl` of `ctaid.x` by the stride's logarithm
+(`Kernel.strideShl`), with every flag. -/
+def Kernel.isStride32 (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) (p : SVal) :
+    Bool :=
+  match Kernel.nodeOf fuel ctx p with
+  | some (c, .bin .mul _ 32 b n) =>
+    Kernel.isSreg P fn fuel c b .ctaid && (Kernel.strideLit fn 32 n ||
+      Kernel.fnStride fn == none && Kernel.isSreg P fn fuel c n .ntid)
+  | some (c, .bin .shl _ 32 b n) => Kernel.isSreg P fn fuel c b .ctaid && Kernel.strideShl fn 32 n
+  | _ => false
+
+/-- **Whether an operand is `tid.x` in 32 bits along a path**: operand `t` of the block heading
+`ctx` is `tid.x` (`Kernel.isSreg`), or its 32-bit `and` with a literal mask that keeps it
+(`Kernel.maskLit`). -/
+def Kernel.isTid32 (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) (t : SVal) :
+    Bool :=
+  Kernel.isSreg P fn fuel ctx t .tid || match Kernel.nodeOf fuel ctx t with
+  | some (c, .bin .and _ 32 t' (.int 32 m)) =>
+    Kernel.isSreg P fn fuel c t' .tid && Kernel.maskLit fn m
+  | _ => false
 
 /-- **Whether an operand is the one-dimensional global index computed in 32 bits**: the kernel
 multiplies `ctaid.x` in 32 bits (`Kernel.fn32`), and operand `v` of the block heading `ctx` is
-the 32-bit `add` of the 32-bit `mul` of `ctaid.x` by the stride, and `tid.x` (`Kernel.isSreg`),
-with every flag: the IR of `block_idx.x * block_dim.x + thread_idx.x` on `UInt32`s, the stride
-`ntid.x` in a kernel without a literal stride or the kernel's literal stride
-(`Kernel.strideLit`). At a launch of `Kernel.idxTest` it is each thread's cell
-(`Kernel.cellOf`) below `2 ^ 31`. -/
+the 32-bit `add`, with every flag, of `ctaid.x` times the stride (`Kernel.isStride32`: a `mul` by
+`ntid.x` or the literal stride, or a `shl` by its logarithm) and `tid.x` (`Kernel.isTid32`:
+`tid.x` or its `and` with a mask that keeps it): the IR of
+`block_idx.x * block_dim.x + thread_idx.x` on `UInt32`s; or their 32-bit `or`, with every flag,
+when the literal stride is a power of two (`Kernel.strideTwo`), Triton's
+`or disjoint (shl ctaid.x k) (and tid.x (2 ^ k - 1))`. At a launch of `Kernel.idxTest` it is each
+thread's cell (`Kernel.cellOf`) below `2 ^ 31`. -/
 def Kernel.isGidx32 (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) (v : SVal) :
     Bool :=
   Kernel.fn32 fn && match Kernel.nodeOf fuel ctx v with
-  | some (c₁, .bin .add _ 32 p t) =>
-    (match Kernel.nodeOf fuel c₁ p with
-      | some (c₂, .bin .mul _ 32 b n) =>
-        Kernel.isSreg P fn fuel c₂ b .ctaid && (Kernel.strideLit fn 32 n ||
-          Kernel.fnStride fn == none && Kernel.isSreg P fn fuel c₂ n .ntid)
-      | _ => false) && Kernel.isSreg P fn fuel c₁ t .tid
+  | some (c₁, .bin op _ 32 p t) =>
+    (op == .add || op == .or && Kernel.strideTwo fn) && Kernel.isStride32 P fn fuel c₁ p &&
+      Kernel.isTid32 P fn fuel c₁ t
   | _ => false
 
 /-- **Whether an operand is the one-dimensional global index, in 64 or in 32 bits**
@@ -595,10 +712,10 @@ def Kernel.idxTest (fn : Func) (L : Launch) : Bool :=
 the truncation's width, for an index that is the one-dimensional global index: the key
 (`Kernel.keyOf`) of `x` and `some t` when the index `v` is the `sext` to 64 bits of `trunc x`
 with the truncation to `t` bits and `x` the 64-bit global index (`Kernel.isGidx`), the key of
-`a` and `none` when `v` is the `zext` to 64 bits of `a` and `a` the 32-bit global index
-(`Kernel.isGidx32`; a guard compares `a`, the address takes `v`), the key of `v` and `none` when
-`v` is the 64-bit global index itself, and `none` otherwise (an index the global index does not
-give, which may be negative). -/
+`a` and `none` when `v` is the `zext` or the `sext` to 64 bits of `a` and `a` the 32-bit global
+index (`Kernel.isGidx32`, below `2 ^ 31`, so both extensions keep it; a guard compares `a`, the
+address takes `v`), the key of `v` and `none` when `v` is the 64-bit global index itself, and
+`none` otherwise (an index the global index does not give, which may be negative). -/
 def Kernel.indexKey (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) (v : SVal) :
     Option ((Nat ⊕ (Nat × SVal)) × Option Nat) :=
   let self := if Kernel.isGidx P fn fuel ctx v then (Kernel.keyOf fuel ctx v).map (·, none)
@@ -607,7 +724,8 @@ def Kernel.indexKey (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) 
   | some (ctx₁, .cast .sext 64 a) => match Kernel.nodeOf fuel ctx₁ a with
     | some (ctx₂, .cast .trunc t x) =>
       if Kernel.isGidx P fn fuel ctx₂ x then (Kernel.keyOf fuel ctx₂ x).map (·, some t) else none
-    | _ => self
+    | _ => if Kernel.isGidx32 P fn fuel ctx₁ a then (Kernel.keyOf fuel ctx₁ a).map (·, none)
+      else self
   | some (ctx₁, .cast .zext 64 a) =>
     if Kernel.isGidx32 P fn fuel ctx₁ a then (Kernel.keyOf fuel ctx₁ a).map (·, none) else self
   | _ => self
@@ -865,16 +983,16 @@ def Kernel.callBnd (P : Program) (fn : Func) (lbl pc : Nat) : Option Kernel.IdxB
     | none => none
   | _ => none
 
-/-- **The remainder rule at `sub x, m`** of the block heading `ctx`, for every fuel and bound
-`rec` of the operands: when `m` is `mul (zext (select (icmp eq t, 0), 0, udiv (trunc x'), d)), e`
-(`Kernel.nodeOf` at each operand), `x'` of `x`'s key (`Kernel.keyOf`), `e` and `t` exactly one
-term `E`, and `d` exactly `E` or `Kernel.Extent.ite0 E 1 E` (`d`'s value is `E`'s when `E` is not
-0): `ite0 E X (E - 1)` at `x`'s bound's width, for `x`'s bound `X` (`x - (x / E) * E` is
-`x % E`, and `x` when `E` is 0), with the obligation that `X` is below `2 ^ v` for the `udiv`'s
-width `v`; `none` otherwise. -/
-def Kernel.remBnd (fuel : Nat) (rec : List Summary → SVal → Option Kernel.IdxBnd)
-    (ctx : List Summary) (x m : SVal) : Option Kernel.IdxBnd := do
-  let (cb, .bin .mul _ _ q e) ← Kernel.nodeOf fuel ctx m | none
+/-- **The quotient `zext (select (icmp eq t, 0), 0, udiv (trunc x'), d))` of the remainder
+rule**, for the operand `x` of the block heading `ctx` and the quotient `q` of the block heading
+`cb` (`Kernel.nodeOf` at each operand), with the divisor's bound `E` and `x`'s bound `X`: when
+`x'` is of `x`'s key (`Kernel.keyOf`), `t` exactly `E`'s term and `d` exactly `E`'s term or
+`Kernel.Extent.ite0 E 1 E` (`d`'s value is `E`'s when `E` is not 0), the obligations of `t`, `d`
+and that `X` is below `2 ^ v` for the `udiv`'s width `v` (the `trunc` keeps `x`), so that the
+quotient is `x / E` when `E` is not 0; `none` otherwise. -/
+def Kernel.remQuotZ (fuel : Nat) (rec : List Summary → SVal → Option Kernel.IdxBnd)
+    (ctx cb : List Summary) (x q : SVal) (E X : Kernel.IdxBnd) :
+    Option (List (Kernel.Extent × Nat)) := do
   let (cq, .cast .zext _ q₁) ← Kernel.nodeOf fuel cb q | none
   let (cs, .select _ c (.int _ 0) q₂) ← Kernel.nodeOf fuel cq q₁ | none
   let (cc, .icmp .eq _ t (.int _ 0)) ← Kernel.nodeOf fuel cs c | none
@@ -882,16 +1000,62 @@ def Kernel.remBnd (fuel : Nat) (rec : List Summary → SVal → Option Kernel.Id
   let (cy, .cast .trunc _ x') ← Kernel.nodeOf fuel cu y | none
   let k ← Kernel.keyOf fuel ctx x
   guard (Kernel.keyOf fuel cy x' = some k)
-  let X ← rec ctx x
-  let E ← rec cb e
   let T ← rec cc t
   let D ← rec cu d
   let os ← Kernel.oblig X.hi v
-  if E.exact ∧ T.exact ∧ D.exact ∧ T.hi = E.hi ∧
+  if T.exact ∧ D.exact ∧ T.hi = E.hi ∧
       (D.hi = E.hi ∨ D.hi = (Kernel.Extent.ite0 E.hi (.const 1) E.hi).norm) then
-    some ⟨(Kernel.Extent.ite0 E.hi X.hi (.sub E.hi (.const 1))).norm, X.width, false,
-      X.obl ++ E.obl ++ T.obl ++ D.obl ++ os⟩
+    some (T.obl ++ D.obl ++ os)
   else none
+
+/-- **The quotient `udiv x', d` of the remainder rule**, for the operand `x` of the block heading
+`ctx` and the quotient `q` of the block heading `cb`, with the divisor's bound `E`: when `x'` is of
+`x`'s key (so of `x`'s width: the quotient is `x / d`) and `d` exactly `E`'s term or
+`Kernel.Extent.ite0 E 1 E`, the obligations of `d`; `none` otherwise. -/
+def Kernel.remQuotU (fuel : Nat) (rec : List Summary → SVal → Option Kernel.IdxBnd)
+    (ctx cb : List Summary) (x q : SVal) (E : Kernel.IdxBnd) :
+    Option (List (Kernel.Extent × Nat)) := do
+  let (cu, .bin .udiv _ _ x' d) ← Kernel.nodeOf fuel cb q | none
+  let k ← Kernel.keyOf fuel ctx x
+  guard (Kernel.keyOf fuel cu x' = some k)
+  let D ← rec cu d
+  if D.exact ∧ (D.hi = E.hi ∨ D.hi = (Kernel.Extent.ite0 E.hi (.const 1) E.hi).norm) then
+    some D.obl
+  else none
+
+/-- **The quotients the remainder rule reads**: `Kernel.remQuotZ`'s form, else
+`Kernel.remQuotU`'s; each gives obligations under which `q`'s value is `x / E` when `E` is not
+0. -/
+def Kernel.remQuot (fuel : Nat) (rec : List Summary → SVal → Option Kernel.IdxBnd)
+    (ctx cb : List Summary) (x q : SVal) (E X : Kernel.IdxBnd) :
+    Option (List (Kernel.Extent × Nat)) :=
+  (Kernel.remQuotZ fuel rec ctx cb x q E X).orElse fun _ => Kernel.remQuotU fuel rec ctx cb x q E
+
+/-- **The remainder rule at `sub x, m` for the product `q * e`** of the block heading `cb`: when
+`e` is exactly one term `E` and `q` a quotient `Kernel.remQuot` reads (`x / E` when `E` is not
+0): `ite0 E X (E - 1)` at `x`'s bound's width, for `x`'s bound `X` (`x - (x / E) * E` is
+`x % E`, and `x` when `E` is 0), with the obligations of `X`, `E` and the quotient's; `none`
+otherwise. The bound holds where `q` evaluates to a word (`Kernel.remMul_holds`' premise): the
+plain quotient `udiv x, E` at `E = 0` is undefined behavior and `udiv exact` of an inexact quotient
+poison (LangRef "'udiv' Instruction"), so no run gives it a value there. -/
+def Kernel.remMul (fuel : Nat) (rec : List Summary → SVal → Option Kernel.IdxBnd)
+    (ctx cb : List Summary) (x q e : SVal) : Option Kernel.IdxBnd := do
+  let X ← rec ctx x
+  let E ← rec cb e
+  let os ← Kernel.remQuot fuel rec ctx cb x q E X
+  if E.exact then
+    some ⟨(Kernel.Extent.ite0 E.hi X.hi (.sub E.hi (.const 1))).norm, X.width, false,
+      X.obl ++ E.obl ++ os⟩
+  else none
+
+/-- **The remainder rule at `sub x, m`** of the block heading `ctx`, for every fuel and bound
+`rec` of the operands: when `m` is `mul a, b` (`Kernel.nodeOf`), `Kernel.remMul`'s bound with the
+quotient `a` and the divisor `b`, else with the quotient `b` and the divisor `a` (the product's
+operands in either order); `none` otherwise. -/
+def Kernel.remBnd (fuel : Nat) (rec : List Summary → SVal → Option Kernel.IdxBnd)
+    (ctx : List Summary) (x m : SVal) : Option Kernel.IdxBnd := do
+  let (cb, .bin .mul _ _ q e) ← Kernel.nodeOf fuel ctx m | none
+  (Kernel.remMul fuel rec ctx cb x q e).orElse fun _ => Kernel.remMul fuel rec ctx cb x e q
 
 /-- **The signed remainder rule at `sub x, m`** of the block heading `ctx`, for every fuel and
 bound `rec` of the operands: when `m` is `mul (sdiv x' d), e` (`Kernel.nodeOf` at each operand),
@@ -1000,7 +1164,9 @@ def Kernel.mapBnd (P : Program) (fn : Func) (fuel : Nat) (maps : List (Nat × Ke
 /-- **The rules at a node** of the block heading `ctx`, for every program `P`, kernel `fn`, fuel
 and bound `rec` of the operands (of the blocks of the path): `add`, `mul`, `udiv`, `sdiv`, `xor`
 (`Kernel.xorHi` of the operands' terms), `ashr`, `urem`, `sub` (the remainder rules,
-`Kernel.remBnd` then `Kernel.sremBnd`), `trunc`, `zext`, `sext`, `select` on `icmp eq x, 0`,
+`Kernel.remBnd` then `Kernel.sremBnd`), `trunc` to fewer bits than the operand's bound has and
+`zext` and `sext` to more (LangRef, "'trunc' Instruction", "'zext' Instruction", "'sext'
+Instruction", Arguments; a cast of another width is refused), `select` on `icmp eq x, 0`,
 `select` on a known-false condition (`Kernel.idxCond`, at depth `fuel`: its false arm's bound,
 with the condition's obligations), `select` on any other node (`Kernel.IdxBnd.join`), a call
 with a `range`, and a load of a map's entry (`Kernel.mapBnd`, at the maps `maps`), as
@@ -1046,12 +1212,18 @@ def Kernel.idxNode (P : Program) (fn : Func) (fuel : Nat) (maps : List (Nat × K
     else none
   | .bin .sub _ _ a b =>
     (Kernel.remBnd fuel rec ctx a b).orElse fun _ => Kernel.sremBnd fuel rec ctx a b
-  | .cast .trunc w a | .cast .zext w a => do
-    Kernel.IdxBnd.cast w (← rec ctx a) []
+  | .cast .trunc w a => do
+    let A ← rec ctx a
+    if w < A.width then Kernel.IdxBnd.cast w A [] else none
+  | .cast .zext w a => do
+    let A ← rec ctx a
+    if A.width < w then Kernel.IdxBnd.cast w A [] else none
   | .cast .sext w a => do
     let A ← rec ctx a
-    let os ← Kernel.oblig A.hi (A.width - 1)
-    Kernel.IdxBnd.cast w A os
+    if A.width < w then
+      let os ← Kernel.oblig A.hi (A.width - 1)
+      Kernel.IdxBnd.cast w A os
+    else none
   | .select _ c a b => do
     let (ctx₁, .icmp .eq _ x (.int _ 0)) ← Kernel.nodeOf fuel ctx c |
       match Kernel.idxCond fuel rec fuel ctx c with
@@ -1081,16 +1253,38 @@ def Kernel.idxStep (P : Program) (fn : Func) (fuel : Nat) (maps : List (Nat × K
   | some (.inr (_, .int w i)) => some ⟨.const (BitVec.ofInt w i).toNat, w, true, []⟩
   | _ => (Kernel.nodeOf fuel ctx v).bind fun n => Kernel.idxNode P fn fuel maps rec n.1 n.2
 
+/-- **The guards an `or` taken false gives**, for fuel `fuel` and a guard `g` (the block context,
+condition and value it is taken at): when `g` is taken false and its condition is the node
+`select x, (i1 i), y` with `i` odd (Mojo's short-circuit encoding of `x || y`: `true` if bit 0
+of `x` is set, else `y`; LangRef, "'select' Instruction", Semantics), `x` and `y` each taken
+false in the node's context; nothing otherwise. It is not LLVM's `or`: at `x` true and `y`
+poison the `select` is `true` and `or` is poison (LangRef, "Poison Values": most instructions
+return poison at a poison argument, `select` excepted). The rule reads the `select` taken false
+only: its true arm `i1 i` is true, so a false result means that the condition `x` and the false
+arm `y` are false. -/
+def Kernel.orParts (fuel : Nat) (g : List Summary × SVal × Bool) :
+    List (List Summary × SVal × Bool) :=
+  match g.2.2, Kernel.nodeOf fuel g.1 g.2.1 with
+  | false, some (ctx₁, .select _ x (.int 1 i) y) =>
+    if i % 2 = 1 then [(ctx₁, x, false), (ctx₁, y, false)] else []
+  | _, _ => []
+
+/-- **The guards with those their `or`s taken false give**: the guards `gs`, then each one's
+`Kernel.orParts` in order. -/
+def Kernel.orGuards (fuel : Nat) (gs : List (List Summary × SVal × Bool)) :
+    List (List Summary × SVal × Bool) :=
+  gs ++ gs.flatMap (Kernel.orParts fuel)
+
 /-- **The guard rule at an operand** of the block heading `ctx`, for the guards `gs` and the
-operand's own bound `own` (`Kernel.idxStep`'s): the first guard whose condition is
-`icmp p x b` with `x` of the operand's key (`Kernel.keyOf`) and `p` taken at a value that
-`Kernel.idxLt` reads as `x < b`: `b`'s bound less 1 (`Kernel.IdxBnd.pred`), for a signed
+operand's own bound `own` (`Kernel.idxStep`'s): the first guard of `Kernel.orGuards` whose
+condition is `icmp p x b` with `x` of the operand's key (`Kernel.keyOf`) and `p` taken at a value
+that `Kernel.idxLt` reads as `x < b`: `b`'s bound less 1 (`Kernel.IdxBnd.pred`), for a signed
 comparison with the obligation that `own`'s term is below the sign bit (and `own`'s). -/
 def Kernel.idxGuard (fuel : Nat) (gs : List (List Summary × SVal × Bool))
     (rec : List Summary → SVal → Option Kernel.IdxBnd) (ctx : List Summary) (v : SVal)
     (own : Option Kernel.IdxBnd) : Option Kernel.IdxBnd := do
   let k ← Kernel.keyOf fuel ctx v
-  gs.findSome? fun g => match Kernel.nodeOf fuel g.1 g.2.1 with
+  (Kernel.orGuards fuel gs).findSome? fun g => match Kernel.nodeOf fuel g.1 g.2.1 with
     | some (ctx₁, .icmp p _ x b) =>
       if Kernel.keyOf fuel ctx₁ x = some k then
         match Kernel.idxLt p g.2.2 with

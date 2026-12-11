@@ -23,7 +23,11 @@ and `N.sound_mat` and not `N.covers`, `N.sound_of` or `N.sound`, and with `inv` 
 and `N.correct`. It declares none of the command's definitions (`N.b<i>`, `N.paths`, `N.chains`,
 `N.args`, `N.argTy`, `N.argTail`): in a library module, or with the option `mojo_kernel.share`,
 each may be an earlier command's constant (MojoProof/Sym/KernelCmd.lean:147-156), which a scan of
-the sources cannot tell. A command `mojo_family F := …`
+the sources cannot tell. For the same reason it declares none of `mojo_import`'s functions and
+blocks (`N.fn_<i>`, `N.fn_<i>.b_<j>`): `share` (MojoProof/LLVM/Quote.lean:108) names an earlier
+import's equal term instead of adding one (`vaddIntro.fn_1` to `fn_3` are `vadd`'s), so a
+docstring names the program and the block's number (`Kernels.qrscfNk`, its block 3). A command
+`mojo_family F := …`
 declares `F.prog`, `F.fn` and `F.prog_corpus` when it is not under `#guard_msgs`, a command
 `sym_summary_family n (x₁ … xₖ) := …` declares `n` and `n_eq` when it is not under `#guard_msgs`,
 a command `sym_segs n := P fn lbl p₀ [c₀, …, cₖ]` declares `n_0`, …, `n_k`, one segment to each

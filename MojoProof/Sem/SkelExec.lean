@@ -1020,15 +1020,15 @@ theorem exec_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat → Nat
     obtain ⟨t, a⟩ := a
     dsimp only
     simp only [hm₁, hm₂]
-    cases pr <;> simp only [Labels.stmtOk, hpr, Bool.false_or, Bool.true_or, Bool.true_and,
-      ↓reduceIte, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true,
-      Bool.not_eq_true', Bool.false_eq_true, TValue.mentions] at hok
+    cases pr <;> simp only [Labels.stmtOk, hpr, ↓reduceIte, List.all_cons, List.all_nil,
+      Bool.and_true, Bool.and_eq_true, Bool.not_eq_true', Bool.false_eq_true,
+      TValue.mentions] at hok
     · rw [hsk t a hok.2]
       refine .bind_eq _ fun x _ => ?_
       rw [castV_ch hok.1 _ _ _ _ _ (c.scope m₁ f₁ k).ch ({ c with oracle := o }.scope m₂ f₂ k).ch,
         castV_shape hS (Val.namesIn_top x)]
       exact .bind_eq _ fun v _ => .ok ⟨hf.next (.some (.of_eq hpr rfl)) .none, hm⟩
-    · exact (hpo t a hok).bind fun x₁ x₂ hx => (castV_skel hm _ op t ty hx _ _).bind
+    · exact (hpo t a hok.2).bind fun x₁ x₂ hx => (castV_skel hm _ hok.1 t ty hx _ _).bind
         fun v₁ v₂ hv => .ok ⟨hf.next (.some (.of_rel hpr hv)) .none, hm⟩
   case select fm cv a b =>
     obtain ⟨ct, cv⟩ := cv

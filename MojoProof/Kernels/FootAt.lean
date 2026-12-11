@@ -10,8 +10,7 @@ theorem over a launch family (plan)"). The theorem itself, `Kernel.Foot.effAt_re
 `Kernel.Foot.effAt_path` and `Kernel.Foot.Accs.of_foot`, is in MojoProof/Kernels/FootReach.lean:
 an access's bound reads the footprint's maps (`Kernel.Foot.load_maps`,
 MojoProof/Kernels/FootMaps.lean) and a bounded index the held integer loads
-(`Kernel.Foot.load_ints`, MojoProof/Kernels/FootPtr.lean). No module of the witness check imports
-it.
+(`Kernel.Foot.load_ints`, MojoProof/Kernels/FootPtr.lean).
 
 * `Sym.Kernel.FootBuf.width`: a buffer's element width, the constant of its extent.
 * `Sym.Kernel.Foot.EffAt.wd_congr`: `Kernel.Foot.EffAt` at widths that agree on the buffers.
@@ -662,8 +661,8 @@ theorem Kernel.footOf_phi_ret {P : Program} {fn : Func}
 `(l, ds, S) :: ps` without `phi`s, operand `v` with key `k` (`Kernel.indexKey`, at the path's
 context) and value at the path's last block: a global index `y` in 64 or in 32 bits
 (`Kernel.isGidxAny`) of a prefix's context has key `k` (`Kernel.keyOf`): `v` itself, the operand
-of the `trunc` under its `sext`, or the operand of its `zext` (`Kernel.nodeOf_lastWith`). The
-premises `hy` and `hky` of `Kernel.Foot.Pre.taken_lt`. -/
+of the `trunc` under its `sext`, or the operand of its `zext` or `sext`
+(`Kernel.nodeOf_lastWith`). The premises `hy` and `hky` of `Kernel.Foot.Pre.taken_lt`. -/
 theorem Kernel.indexKey_gidx {P : Program} {fn : Func} {fuel : Nat} {V : Valuation} {l : Nat}
     {ds : List Cond} {S : Summary} {ps : List (Nat × List Cond × Summary)}
     (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e) {v : SVal}
@@ -711,7 +710,16 @@ theorem Kernel.indexKey_gidx {P : Program} {fn : Func} {fuel : Nat} {V : Valuati
         subst hc₂
         exact ⟨q₂, x, hq₂.trans hq₁, Bool.or_eq_true_iff.2 (.inl hg), hk'⟩
       next => cases h
-    next => exact self h
+    next =>
+      split at h
+      next hg =>
+        obtain ⟨k', hk', hk⟩ := Option.map_eq_some_iff.1 h
+        simp only [Prod.mk.injEq] at hk
+        obtain ⟨rfl, -⟩ := hk
+        obtain ⟨q₁, j₁, hq₁, hc₁, -⟩ := Kernel.nodeOf_lastWith hx h1 hw
+        subst hc₁
+        exact ⟨q₁, a, hq₁, Bool.or_eq_true_iff.2 (.inr hg), hk'⟩
+      next => exact self h
   next ctx₁ a h1 =>
     split at h
     next hg =>

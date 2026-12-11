@@ -185,6 +185,11 @@ MojoProofTest.SweepSafe.vaddS.apart	MojoProof.Kernels.vadd.prog	vector_addition_
 MojoProofTest.SweepSafe.vaddS.safe	MojoProof.Kernels.vadd.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	safe	-
 MojoProofTest.SweepSafe.vaddS.safe_at	MojoProof.Kernels.vadd.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	safe	-
 MojoProofTest.SweepSafe.vadd_safe_zero	MojoProof.Kernels.vadd.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	safe	-
+MojoProofTest.Triton.iota128_safe	MojoProofTest.Triton.iota128.prog	iota_kernel	safe	-
+MojoProofTest.Triton.iota128_safe.sound_of	MojoProofTest.Triton.iota128.prog	iota_kernel	summary	-
+MojoProofTest.Triton.vadd128_safe.safe	MojoProofTest.Triton.vadd128.prog	add_kernel	safe	-
+MojoProofTest.Triton.vadd128_safe.sound_of	MojoProofTest.Triton.vadd128.prog	add_kernel	summary	-
+MojoProofTest.Triton.vadd128_safe_at	MojoProofTest.Triton.vadd128.prog	add_kernel	safe	-
 MojoProofTest.v16.correct	MojoProofTest.v16.prog	vector_addition_vector_addition6A6A_b15c0625d18bfb81	unclassified	-
 MojoProofTest.v16.sound	MojoProofTest.v16.prog	vector_addition_vector_addition6A6A_b15c0625d18bfb81	summary	-
 MojoProofTest.v16.sound_of	MojoProofTest.v16.prog	vector_addition_vector_addition6A6A_b15c0625d18bfb81	summary	-

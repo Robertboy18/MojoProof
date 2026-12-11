@@ -3,6 +3,8 @@ import MojoProof.Core.Spec.Linear
 import MojoProof.Float.Tree
 import FloatLib.Floats.Formats.BinaryInterchange.Reduction.Schedule.Runtime
 import FloatLib.Floats.Formats.BinaryInterchange.Conversion.Cast.Proof
+import FloatLib.Floats.Formats.BinaryInterchange.Conversion.Cast.NaN
+import FloatLib.Floats.Formats.BinaryInterchange.Conversion.Cast.Saturating
 import FloatLib.Floats.Formats.BinaryInterchange.Operations.FormatOf.Homogeneous
 import FloatLib.Floats.Formats.BinaryInterchange.Analysis.HalfUlp
 import FloatLib.Floats.Formats.BinaryInterchange.DirectedSemantics.Bounds
@@ -142,22 +144,22 @@ theorem nanEq_deliver (r : Model fmt) (n : Nat) : NaNEq (deliver r n) r := by
   · exact .inl (deliver_of_isNaN_eq_false hr n)
   · exact .inr ⟨isNaN_deliver hr n, hr⟩
 
-/-- FloatLib's cast of a word to its own format is `NaNEq` to the word, in every format: a finite
-word is kept (`Model.cast_self_of_finite`), an infinity is the overflow result of its sign, which
-is itself (`Model.eq_nativeOverflow_of_isInfinite`), and a NaN is quieted, a NaN again. So the cast
-is the identity on every word that is not a NaN. -/
+/-- FloatLib's cast of a word to its own format is `NaNEq` to the word, in every format, by
+FloatLib's three cases: a finite word is kept (`Model.cast_self_of_finite`), an infinity goes to
+the overflow result of its sign (`Model.cast_of_isInfinite`), which is itself
+(`Model.eq_nativeOverflow_of_isInfinite`), and a NaN to a NaN (`Model.isNaN_cast_of_isNaN`). So
+the cast is the identity on every word that is not a NaN. -/
 theorem cast_self_nanEq (x : Model fmt) : NaNEq (Model.cast fmt fmt x) x := by
   by_cases hn : x.isNaN = true
-  · refine .inr ⟨?_, hn⟩
-    simp [Model.cast, Model.Internal.Nearest.cast, hn]
-  · refine .inl ?_
-    have hn' : x.isNaN = false := by simpa using hn
+  · refine .inr ⟨Model.isNaN_cast_of_isNaN (fun h => ?_) hn, hn⟩
+    rw [Model.isNaN_eq_false_of_encoding_finite h] at hn
+    cases hn
+  · have hn : x.isNaN = false := by simpa using hn
     by_cases hi : x.isInfinite = true
-    · obtain ⟨-, he⟩ := Model.eq_nativeOverflow_of_isInfinite hi
-      conv_rhs => rw [he]
-      simp [Model.cast, Model.Internal.Nearest.cast, hn', hi]
-    · exact Model.cast_self_of_finite x
-        (Model.isFinite_eq_true_of_isNaN_eq_false_of_isInfinite_eq_false x hn' (by simpa using hi))
+    · exact .inl ((Model.cast_of_isInfinite hi).trans
+        (Model.eq_nativeOverflow_of_isInfinite hi).2.symm)
+    · exact .inl (Model.cast_self_of_finite x
+        (Model.isFinite_eq_true_of_isNaN_eq_false_of_isInfinite_eq_false x hn (by simpa using hi)))
 
 /-- A contracted `fadd` whose left operand has no recorded factors is the unfused `Model.add`
 under every oracle number `n` with `n % 3 ≠ 2`, whatever the right operand's factors `ab`. -/

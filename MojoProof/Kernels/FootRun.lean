@@ -9,7 +9,7 @@ The facts the theorem over a launch family (docs/proofs/safe.md, "The theorem ov
 family (plan)") chains along a thread's run of one of its kernel's paths, on top of the
 footprint and the caller's side of it (`Kernel.footOf`, MojoProof/Kernels/Foot.lean;
 `Kernel.Foot.Pre`, MojoProof/Kernels/FootPre.lean) and its operands' values along a path
-(MojoProof/Kernels/FootEval.lean). No module of the witness check imports it.
+(MojoProof/Kernels/FootEval.lean).
 
 * `Sym.Kernel.footOf_bound`: every scalar of a footprint has a bound at most its sign bit, by its
   paths' accesses (`Sym.Kernel.pathAccs_bound`, `Sym.Kernel.effAcc_bound`,
@@ -134,54 +134,47 @@ theorem Kernel.accOf_some {P : Program} {fn : Func} {fuel : Nat}
       e.extent = .mul cnt (.const (P.layout.stored t)) ∧ e.space = sp ∧
       e.align = a ∧ e.inv = inv ∧ Kernel.dataTy t = true := by
   unfold Kernel.accOf at h
-  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.guard_eq_some'] at h
-  obtain ⟨a, ha, -, hsp, nd, hnd, hm⟩ := h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨⟨ctx₁, glbl, gpc, base, idx, src, size, a⟩, hg, i, hi, hm⟩ := h
+  obtain ⟨ha, hsp0, hsp1, hn, ⟨res, fl, pv, ix, md, hst⟩, rfl, h0, hdt, hsz, hal⟩ :=
+    Kernel.gepOf_some hg
   split at hm
+  · rename_i cnt s' hc
+    simp only [Option.some.injEq, Prod.mk.injEq] at hm
+    obtain ⟨rfl, rfl⟩ := hm
+    unfold Kernel.guardCnt at hc
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.guard_eq_some',
+      Option.some.injEq, Prod.mk.injEq] at hc
+    obtain ⟨x, hx, y, hy, -, -, rfl, rfl⟩ := hc
+    split at hy
+    · rename_i r hr
+      cases hy
+      exact ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, _, ha, hsp0, hsp1,
+        hn, hst, h0, hsz, hal, hi, .inl ⟨x.1, x.2, by rw [hx], hr, rfl, rfl, rfl⟩, rfl, rfl,
+        rfl, rfl, hdt⟩
+    · rename_i hr
+      split at hy
+      · rename_i htw
+        obtain ⟨r, hr', rfl⟩ := Option.map_eq_some_iff.1 hy
+        rw [htw] at hr
+        exact ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, _, ha, hsp0, hsp1,
+          hn, hst, h0, hsz, hal, hi, .inr (.inr (.inr ⟨x.1, r.1, r.2,
+            by rw [hx, ← htw], hr, hr', rfl, rfl, rfl, rfl, rfl⟩)), rfl, rfl, rfl, rfl, hdt⟩
+      · cases hy
   · split at hm
-    · rename_i _ glbl gpc base idx hg _ res fl src gsp pv ix md hst
-      simp only [Option.bind_eq_some_iff, Option.guard_eq_some'] at hm
-      obtain ⟨-, rfl, -, h0, -, hdt, -, hsz, -, hal, i, hi, hm⟩ := hm
-      have hn : Kernel.nodeOf fuel ctx p = some (nd.1, .gep glbl gpc base idx) := by
-        rw [hnd, ← hg]
-      split at hm
-      · rename_i cnt s' hc
-        simp only [Option.some.injEq, Prod.mk.injEq] at hm
-        obtain ⟨rfl, rfl⟩ := hm
-        unfold Kernel.guardCnt at hc
-        simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.guard_eq_some',
-          Option.some.injEq, Prod.mk.injEq] at hc
-        obtain ⟨x, hx, y, hy, -, -, rfl, rfl⟩ := hc
-        split at hy
-        · rename_i r hr
-          cases hy
-          exact ⟨a, nd.1, glbl, gpc, base, idx, res, fl, src, pv, ix, md, _, ha, hsp.1, hsp.2,
-            hn, hst, h0, hsz, hal, hi, .inl ⟨x.1, x.2, by rw [hx], hr, rfl, rfl, rfl⟩, rfl, rfl,
-            rfl, rfl, hdt⟩
-        · rename_i hr
-          split at hy
-          · rename_i htw
-            obtain ⟨r, hr', rfl⟩ := Option.map_eq_some_iff.1 hy
-            rw [htw] at hr
-            exact ⟨a, nd.1, glbl, gpc, base, idx, res, fl, src, pv, ix, md, _, ha, hsp.1, hsp.2,
-              hn, hst, h0, hsz, hal, hi, .inr (.inr (.inr ⟨x.1, r.1, r.2,
-                by rw [hx, ← htw], hr, hr', rfl, rfl, rfl, rfl, rfl⟩)), rfl, rfl, rfl, rfl, hdt⟩
-          · cases hy
-      · split at hm
-        · rename_i q cnt s' hx
-          simp only [Option.bind_eq_some_iff, Option.guard_eq_some', Option.some.injEq,
-            Prod.mk.injEq] at hm
-          obtain ⟨-, hwq, rfl, rfl⟩ := hm
-          exact ⟨a, nd.1, glbl, gpc, base, idx, res, fl, src, pv, ix, md, cnt, ha, hsp.1, hsp.2,
-            hn, hst, h0, hsz, hal, hi, .inr (.inr (.inl ⟨q, s', hx, hwq, rfl, rfl, rfl, rfl⟩)),
-            rfl, rfl, rfl, rfl, hdt⟩
-        · simp only [Option.bind_eq_some_iff, Option.guard_eq_some', Option.some.injEq,
-            Prod.mk.injEq] at hm
-          obtain ⟨-, hst', -, hw, B, hB, rfl, rfl⟩ := hm
-          exact ⟨a, nd.1, glbl, gpc, base, idx, res, fl, src, pv, ix, md, _, ha, hsp.1, hsp.2,
-            hn, hst, h0, hsz, hal, hi, .inr (.inl ⟨B, hw, hB, rfl, rfl, hst', rfl, rfl⟩), rfl,
-            rfl, rfl, rfl, hdt⟩
-    · cases hm
-  · cases hm
+    · rename_i q cnt s' hx
+      simp only [Option.bind_eq_some_iff, Option.guard_eq_some', Option.some.injEq,
+        Prod.mk.injEq] at hm
+      obtain ⟨-, hwq, rfl, rfl⟩ := hm
+      exact ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, cnt, ha, hsp0, hsp1,
+        hn, hst, h0, hsz, hal, hi, .inr (.inr (.inl ⟨q, s', hx, hwq, rfl, rfl, rfl, rfl⟩)),
+        rfl, rfl, rfl, rfl, hdt⟩
+    · simp only [Option.bind_eq_some_iff, Option.guard_eq_some', Option.some.injEq,
+        Prod.mk.injEq] at hm
+      obtain ⟨-, hst', -, hw, B, hB, rfl, rfl⟩ := hm
+      exact ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, _, ha, hsp0, hsp1,
+        hn, hst, h0, hsz, hal, hi, .inr (.inl ⟨B, hw, hB, rfl, rfl, hst', rfl, rfl⟩), rfl,
+        rfl, rfl, rfl, hdt⟩
 
 -- `Kernel.accOf_some`'s 0b79b783 form, at a buffer with no partner and guards none of which
 -- `Kernel.guardProd` reads (`hnp`): an access is read at a guard's count or at a bounded index (an

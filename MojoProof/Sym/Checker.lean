@@ -204,7 +204,8 @@ def SNode.fbinOf (op : FBinOp) (fm : FastMath) (ft : FloatTy) (n : Nat) (a b : S
 /-- The casts `castV` evaluates, by operator `op`, source type `s` and target type `t` (each a
 vector's element type when a vector): `trunc`, `zext`, `sext` and `bitcast` at every type,
 `addrspacecast` from a pointer type to a pointer type, `fptrunc` and `fpext` from a float type
-to a float type, `sitofp` and `uitofp` to a float type, and `ptrtoint` from a pointer type. Not
+to a float type, `sitofp` and `uitofp` to a float type, `zext nneg` at every type, `uitofp nneg`
+to a float type, and `ptrtoint` from a pointer type. Not
 `fptoui`, `fptosi`, `inttoptr`, nor another operator at other types: there `castV` faults with its
 unsupported-cast message on every operand, and with that message nowhere else (`castOk_iff`,
 MojoProof/Sym/Exec.lean, for every layout, memory and choice). -/
@@ -213,6 +214,7 @@ def castOk (op : CastOp) (s t : Ty) : Bool :=
   | .trunc, _, _ | .zext, _, _ | .sext, _, _ => true
   | .fptrunc, .fp _, .fp _ | .fpext, .fp _, .fp _ => true
   | .sitofp, _, .fp _ | .uitofp, _, .fp _ => true
+  | .zextNneg, _, _ | .uitofpNneg, _, .fp _ => true
   | .bitcast, _, _ => true
   | .ptrtoint, .ptr _, _ => true
   | .addrspacecast, .ptr _, .ptr _ => true

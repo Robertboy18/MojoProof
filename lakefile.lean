@@ -72,10 +72,14 @@ input_dir stale where
 input_dir foot where
   path := "tests/foot"
 
+/-- The Triton kernels' IR files (tests/triton/gen.py), which MojoProofTest imports, as `foot`. -/
+input_dir triton where
+  path := "tests/triton"
+
 /-- The test runner and the tests it runs. -/
 lean_lib MojoProofTest where
   globs := #[.submodules `MojoProofTest]
-  needs := #[corpus, sweep, stale, foot]
+  needs := #[corpus, sweep, stale, foot, triton]
 
 /-- The test runner (`lake test`): SHA-256 vectors, refusals, and the corpus round trip. -/
 lean_exe mojoproof_test where

@@ -57,6 +57,24 @@ theorem Kernel.Foot.launch_stride {P : Program} {fn : Func}
   simp only [Kernel.launchOf, Kernel.idxTest, hs, Bool.and_eq_true, decide_eq_true_eq] at hL
   exact hL.1.1.1
 
+/-- **A thread's `tid.x` is below a literal stride**, for every program `P`, kernel `fn` with the
+literal stride `C` (`Kernel.fnStride`), list of paths, footprint `F` that `Kernel.footOf P fn
+paths` gives, launch `L` of its launch test and thread number `n` below the launch's thread
+count: `tid.x` is `n % block.x`, below `block.x ≤ C` (`Kernel.Foot.launch_stride`). -/
+theorem Kernel.Foot.tid_lt {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n C : Nat}
+    (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : n < volume L.grid * volume L.block) (hs : Kernel.fnStride fn = some C) :
+    (L.env n).sreg .tid .x < C := by
+  obtain ⟨-, hg, hb⟩ := Kernel.Foot.launch_valid hF hL
+  obtain ⟨hBC, -⟩ := Kernel.Foot.launch_stride hF hL hs
+  simp only [volume, hg.1, hg.2, hb.1, hb.2, Nat.mul_one] at hn
+  have hB : 0 < L.block .x := Nat.pos_of_ne_zero fun h0 => by simp [h0] at hn
+  have htd : (L.env n).sreg .tid .x = n % L.block .x := by
+    simp only [Launch.env, coord, volume, hg.1, hg.2, hb.1, hb.2, Nat.mul_one, Nat.mod_mod]
+  rw [htd]
+  exact lt_of_lt_of_le (Nat.mod_lt _ hB) hBC
+
 /-- **A thread's cell is its global index, below its bounds**, for every program `P`, kernel
 `fn`, list of paths, footprint `F` that `Kernel.footOf P fn paths` gives, launch `L` of its
 launch test and thread number `n` below the launch's thread count: thread `n`'s

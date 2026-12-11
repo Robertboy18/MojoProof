@@ -52,7 +52,8 @@ text whose program is edited before the start (`runText`):
   contradictory or not, is unsupported at import and at the start; the reserved `"ms-hotpatch"` at
   `i32 2`, at `i64 1` and at the behavior 7, `"frame-pointer"` at 3, `"float-abi"` at `"x"`,
   `"thread-model"` at `"x"`, and `"cfguard"` and `"cfguard-mechanism"` at the behavior 7 are
-  refused; `"wchar_size"`, `"MaxTLSAlign"` at a string and at an integer, `"thread-model"` at
+  refused, and so are `"wchar_size"` at `i32 0` and at a string; `"MaxTLSAlign"` at a string and
+  at an integer, `"thread-model"` at
   `"single"` (at a run of 2 threads too) and an identifier neither checked nor the corpus's
   (`"Bogus Flag"`, at a run of 2 threads too) are unsupported; the corpus's
   `!{i32 2, !"Debug Info Version", i32 3}`, and its identifier at an `i64` behavior, at an Append
@@ -60,9 +61,12 @@ text whose program is edited before the start (`runText`):
   `i32 zeroinitializer`, `"ms-hotpatch"` at `i32 1`, `"frame-pointer"` at 2, `"float-abi"` at
   `"hard"`, `"thread-model"` at `"posix"` (and a run of 2 threads), `"cfguard"` and
   `"cfguard-mechanism"` at the behavior 2, `"uwtable"` at 2, `"exception-model"` at `"dwarf"` and
-  `"long-double-type"` at `"fp128"` pass;
-* named metadata of the prefix `llvm.` (`MD.namedWhy`): `!llvm.raw.sections` and `!llvm.ident`
-  are unsupported at import and at the start; `!root` and `!nvvm.annotations` pass;
+  `"long-double-type"` at `"fp128"`, `"wchar_size"` at `i32 4` and at `i8 -1` (255), and
+  `"nvvm-reflect-ftz"` at the behavior 4 and `i32 0` (clang's, for CUDA) pass;
+* named metadata of the prefix `llvm.` (`MD.namedWhy`): `!llvm.raw.sections` and
+  `!llvm.linker.options` are unsupported at import and at the start; `!llvm.ident` of nodes of one
+  string each (clang's) passes at import and at the start, and one of a node of two strings, of an
+  empty node and of a string operand is refused; `!root` and `!nvvm.annotations` pass;
 * `!nvvm.annotations` entries (`MD.annot`, `Func.annots`): `maxntidx` of `i32 4294967297` is the
   limit 1 (LLVM's reading), so a block of 2 threads is refused at the launch check and at the start
   and a block of 1 starts, `i32 -1` (4294967295) admits 2, `i32 zeroinitializer` is the limit 0;
@@ -99,11 +103,13 @@ text whose program is edited before the start (`runText`):
   defined or only a function's group, and a node `!4294967296` are refused by the importer's
   check and at the start, and so is a run of 64 threads with `#4294967296` at
   `"nvvm.maxntid"="32"`, which the launch check alone admits; at 4294967295 they pass;
-* the start's fault names its class once (`unsupported: the named metadata !llvm.ident, ...`);
+* the start's fault names its class once (`unsupported: the named metadata !llvm.linker.options,
+  ...`);
 * metadata names (`Lexer`, `Printer.mdName`): `!ro\6ft` is `!root` (it passes, and with `!root`
-  is the name defined twice), `!\31x` is `!1x`, `!llvm\2Eident` is `!llvm.ident`
-  (unsupported), `!a\zz` is the name `a\zz` (it passes, and with `!a\5Czz` is the name defined
-  twice); `Printer.mdName` writes `1x`, `a b\` and `a\zz` back as names that lex to them;
+  is the name defined twice), `!\31x` is `!1x`, `!llvm\2Elinker.options` is
+  `!llvm.linker.options` (unsupported), `!a\zz` is the name `a\zz` (it passes, and with
+  `!a\5Czz` is the name defined twice); `Printer.mdName` writes `1x`, `a b\` and `a\zz` back as
+  names that lex to them;
 * GEP constants (`Value.constWhy`, `gepIdxWhy`): an `i64` struct index in a hand-built node or
   initializer is refused by the importer's check and the start; `i32 0` passes;
 * layout directives (`Parser.top`): an invalid `target datalayout` followed by a valid one is
@@ -559,7 +565,7 @@ def debugFlag : String := "i32 2, !\"Debug Info Version\", i32 3"
 -- be 0, 1, or 2"; "float-abi": "soft" or "hard", the error behavior. Values outside these rules
 -- are refused at import and at the start, named (`llvm-as` accepts `!"ms-hotpatch"` at `i32 2`,
 -- which LangRef does not admit); a reserved identifier whose rule this library does not check
--- (`!"wchar_size"`) is unsupported; values inside the rules pass.
+-- (`!"min_enum_size"`) is unsupported; values inside the rules pass.
 #guard hasText (importMsg (flagsText ["i32 8, !\"ms-hotpatch\", i32 2"]))
   "not well formed: the module flag !0 (an operand of !llvm.module.flags) has the identifier \
     !\"ms-hotpatch\" and a value other than an integer constant of type i32 among [0, 1]"
@@ -573,9 +579,29 @@ def debugFlag : String := "i32 2, !\"Debug Info Version\", i32 3"
   "!\"frame-pointer\" and a value other than an integer constant among [0, 1, 2]"
 #guard hasText (importMsg (flagsText ["i32 1, !\"float-abi\", !\"x\""]))
   "!\"float-abi\" and a value other than a metadata string among [soft, hard]"
-#guard hasText (importMsg (flagsText ["i32 1, !\"wchar_size\", i32 4"]))
+#guard hasText (importMsg (flagsText ["i32 1, !\"min_enum_size\", i32 4"]))
   "unsupported: the module flag !0 (an operand of !llvm.module.flags) has the identifier \
-    !\"wchar_size\""
+    !\"min_enum_size\""
+
+-- LangRef, "wchar_t Type Size Module Flags Metadata": "Its value is a positive integer" (no
+-- behavior named): clang's `!{i32 1, !"wchar_size", i32 4}` passes at import and at the start, and
+-- so does `i8 -1` (255, read unsigned), at import and at the start; `i32 0` and a string are
+-- refused, named. Clang's CUDA flag `!{i32 4, !"nvvm-reflect-ftz", i32 0}`, which LangRef does not
+-- name and no accepted module reads (its reader, the NVVMReflect pass's hook, is refused by name,
+-- `MD.flagsRead`), passes.
+#guard importMsg (flagsText ["i32 1, !\"wchar_size\", i32 4",
+  "i32 4, !\"nvvm-reflect-ftz\", i32 0"]) == "ok"
+#guard parsedFnMsg (flagsText ["i32 1, !\"wchar_size\", i32 4",
+  "i32 4, !\"nvvm-reflect-ftz\", i32 0"]) "k" == "ok"
+#guard importMsg (flagsText ["i32 1, !\"wchar_size\", i8 -1"]) == "ok"
+#guard parsedFnMsg (flagsText ["i32 1, !\"wchar_size\", i8 -1"]) "k" == "ok"
+#guard hasText (importMsg (flagsText ["i32 1, !\"wchar_size\", i32 0"]))
+  "not well formed: the module flag !0 (an operand of !llvm.module.flags) has the identifier \
+    !\"wchar_size\" and the value 0, where LangRef"
+#guard hasText (parsedFnMsg (flagsText ["i32 1, !\"wchar_size\", i32 0"]) "k")
+  "!\"wchar_size\" and the value 0"
+#guard hasText (importMsg (flagsText ["i32 1, !\"wchar_size\", !\"4\""]))
+  "!\"wchar_size\" and a value that is no integer constant"
 #guard importMsg (flagsText [debugFlag, "i32 8, !\"ms-hotpatch\", i32 1",
   "i32 7, !\"frame-pointer\", i32 2", "i32 1, !\"float-abi\", !\"hard\""]) == "ok"
 #guard parsedFnMsg (flagsText [debugFlag, "i32 8, !\"ms-hotpatch\", i32 1",
@@ -583,29 +609,47 @@ def debugFlag : String := "i32 2, !\"Debug Info Version\", i32 3"
 
 -- LangRef reserves named metadata of the prefix `llvm.` ("'llvm.raw.sections' Named Metadata":
 -- "In the MachO ... and in ELF ...", the verifier's rules among them; `llvm-as` accepts a
--- malformed `!llvm.raw.sections`): every such name other than `!llvm.module.flags` is unsupported
--- at import and at the start, named; `!root` and a kernel's `!nvvm.annotations` pass (above).
+-- malformed `!llvm.raw.sections`): every such name other than `!llvm.module.flags` and
+-- `!llvm.ident` (below) is unsupported at import and at the start, named; `!root` and a
+-- kernel's `!nvvm.annotations` pass (above).
 #guard hasText (importMsg (spaceKernel "" ++
     "!llvm.raw.sections = !{!0}\n!0 = !{!\"s\", i32 3, i32 1, !\"x\"}\n"))
   "unsupported: the named metadata !llvm.raw.sections, a name of the prefix 'llvm.'"
 #guard hasText (parsedFnMsg (spaceKernel "" ++
     "!llvm.raw.sections = !{!0}\n!0 = !{!\"s\", i32 3, i32 1, !\"x\"}\n") "k")
   "the named metadata !llvm.raw.sections"
-#guard hasText (modMsg (mdMod #[("llvm.ident", [0])] #[(0, .node [.str "x"])]))
-  "unsupported: the named metadata !llvm.ident"
-#guard hasText (kMsg (mdMod #[("llvm.ident", [0])] #[(0, .node [.str "x"])]))
-  "unsupported: the named metadata !llvm.ident"
+#guard hasText (modMsg (mdMod #[("llvm.linker.options", [0])] #[(0, .node [.str "x"])]))
+  "unsupported: the named metadata !llvm.linker.options"
+#guard hasText (kMsg (mdMod #[("llvm.linker.options", [0])] #[(0, .node [.str "x"])]))
+  "unsupported: the named metadata !llvm.linker.options"
+
+-- `!llvm.ident`, clang's record of itself, which LangRef does not name: each operand a node of
+-- one metadata string, as LLVM's verifier requires, passes at import and at the start (the
+-- semantics reads no named metadata but the module flags and the annotations); a node of two
+-- strings, an empty node and a node of an integer are refused, named.
+#guard importMsg (spaceKernel "" ++
+    "!llvm.ident = !{!0, !1}\n!0 = !{!\"clang version 15.0.7\"}\n!1 = !{!\"x\"}\n") == "ok"
+#guard parsedFnMsg (spaceKernel "" ++
+    "!llvm.ident = !{!0, !1}\n!0 = !{!\"clang version 15.0.7\"}\n!1 = !{!\"x\"}\n") "k" == "ok"
+#guard modMsg (mdMod #[("llvm.ident", [0])] #[(0, .node [.str "x"])]) == "ok"
+#guard kMsg (mdMod #[("llvm.ident", [0])] #[(0, .node [.str "x"])]) == "ok"
+#guard hasText (importMsg (spaceKernel "" ++ "!llvm.ident = !{!0}\n!0 = !{!\"x\", !\"y\"}\n"))
+  "not well formed: the operand !0 of !llvm.ident is no node of one metadata string"
+#guard hasText (kMsg (mdMod #[("llvm.ident", [0])] #[(0, .node [])]))
+  "the operand !0 of !llvm.ident is no node of one metadata string"
+#guard hasText (modMsg (mdMod #[("llvm.ident", [0])] #[(0, .node [.val ⟨.int 32, .int 1⟩])]))
+  "the operand !0 of !llvm.ident is no node of one metadata string"
 #guard modMsg (mdMod #[("llvmx", [0])] #[(0, .node [.str "x"])]) == "ok"
 
 -- The start's fault names its class once: the reason of `Module.mdBad`, which opens with
 -- "unsupported: ", is thrown without it (`Func.check`).
 /--
-info: "unsupported: the named metadata !llvm.ident, a name of the prefix 'llvm.' whose rules
-(LangRef, \"Named Metadata\" and the sections after \"Module Flags Metadata\") this library does
-not check"
+info: "unsupported: the named metadata !llvm.linker.options, a name of the prefix 'llvm.' whose
+rules (LangRef, \"Named Metadata\" and the sections after \"Module Flags Metadata\") this library
+does not check"
 -/
-#guard_msgs in
-#eval kMsg (mdMod #[("llvm.ident", [0])] #[(0, .node [.str "x"])])
+#guard_msgs (whitespace := lax) in
+#eval kMsg (mdMod #[("llvm.linker.options", [0])] #[(0, .node [.str "x"])])
 
 -- LangRef, "Thread Model Module Flags Metadata": "single", "the module runs in a known
 -- single-threaded environment, so atomic operations may be lowered to their non-atomic
@@ -737,6 +781,29 @@ def limitsText (es : List String) (attrs : String := "") : String :=
 /-- The entry `ptr @bad, !"k", i32 v`. -/
 def onBad (k : String) (v : Nat) : String := s!"ptr @bad, !\"{k}\", i32 {v}"
 
+/-- The module text `s` parses to with the attribute `a` added to the end of each of its
+attribute groups: a module built otherwise, as the parser refuses a repeated string attribute in
+one group (`Parser.attrs`); the error is the parser's. -/
+def parseWith (s : String) (a : Attr) : Except String Module :=
+  (parse s.toUTF8).map fun m =>
+    { m with attrGroups := m.attrGroups.map fun (k, ats) => (k, ats ++ [a]) }
+
+/-- The importer's check (`Module.check`) of `parseWith s a`: `ok`, or its refusal. -/
+def editedImportMsg (s : String) (a : Attr) : String :=
+  match parseWith s a >>= (Module.check · "") with
+  | .ok _ => "ok"
+  | .error e => e
+
+/-- `Func.check` of the function `@name` of `parseWith s a` (`parsedFnMsg` of that module). -/
+def editedFnMsg (s name : String) (a : Attr) : String :=
+  match parseWith s a with
+  | .ok m => match m.funcs.toList.find? (·.name == name) with
+    | some F => match F.check m with
+      | .ok () => "ok"
+      | .error e => MojoProofTest.SymLifetime.faultStr e
+    | none => "no function"
+  | .error e => e
+
 -- PTX ISA 9.5, 11.5.3, `.reqntid`, Notes: "The .reqntid directive cannot be used in
 -- conjunction with the .maxntid directive" (`ptxas` refuses the module). A kernel with any
 -- `reqntid` key and any `maxntid` key, in two entries or in one, is refused at import and at the
@@ -771,7 +838,8 @@ def onBad (k : String) (v : Nat) : String := s!"ptr @bad, !\"{k}\", i32 {v}"
 -- `"nvvm.maxntid"`): the importer refuses `@bad` with both attributes, or one with an entry of the
 -- other limit (the launch check refuses them at the launch of `@bad`, `Func.checkLaunch`), or with
 -- either attribute twice, at one value or two, whose last value `llvm-as` 24 keeps
--- (`Func.strAttr` reads the first); `"nvvm.reqntid"="32"` with `reqntidx 32` passes.
+-- (`Func.strAttr` reads the first), in a module built otherwise (`editedImportMsg`: in one group
+-- of a text the parser refuses the second); `"nvvm.reqntid"="32"` with `reqntidx 32` passes.
 #guard hasText (importMsg (limitsText [] "\"nvvm.maxntid\"=\"64\" \"nvvm.reqntid\"=\"32\""))
   "unsupported: @bad has both launch limits, reqntid and maxntid"
 #guard hasText (importMsg (limitsText [onBad "maxntidx" 64] "\"nvvm.reqntid\"=\"32\""))
@@ -779,18 +847,21 @@ def onBad (k : String) (v : Nat) : String := s!"ptr @bad, !\"{k}\", i32 {v}"
 #guard hasText (importMsg (limitsText [onBad "reqntidx" 32] "\"nvvm.maxntid\"=\"64\""))
   "unsupported: @bad has both launch limits, reqntid and maxntid"
 #guard [("32", "64"), ("64", "32"), ("32", "32")].all fun (v, w) =>
-  hasText (importMsg (limitsText [] s!"\"nvvm.maxntid\"=\"{v}\" \"nvvm.maxntid\"=\"{w}\""))
+  hasText (editedImportMsg (limitsText [] s!"\"nvvm.maxntid\"=\"{v}\"") (.str "nvvm.maxntid" w))
     "unsupported: two \"nvvm.maxntid\" attributes of @bad"
-#guard hasText (importMsg (limitsText [onBad "reqntidx" 32]
-    "\"nvvm.reqntid\"=\"32\" \"nvvm.reqntid\"=\"32\"")) "two \"nvvm.reqntid\" attributes of @bad"
+#guard [("32", "64"), ("32", "32")].all fun (v, w) =>
+  importMsg (limitsText [] s!"\"nvvm.maxntid\"=\"{v}\" \"nvvm.maxntid\"=\"{w}\"") ==
+    "line 7: unsupported repeated attribute '\"nvvm.maxntid\"'"
+#guard hasText (editedImportMsg (limitsText [onBad "reqntidx" 32] "\"nvvm.reqntid\"=\"32\"")
+    (.str "nvvm.reqntid" "32")) "two \"nvvm.reqntid\" attributes of @bad"
 #guard importMsg (limitsText [onBad "reqntidx" 32] "\"nvvm.reqntid\"=\"32\"") == "ok"
 #guard importMsg (limitsText [] "\"nvvm.maxntid\"=\"64\"") == "ok"
 
 -- The start of each kernel refuses them too, of `@bad` and of `@ok` beside it, by the importer's
 -- one definition (`Module.limitsBad`, which `Module.mdBad` runs), its fault naming its class once:
 -- `@bad` with both attributes, or with one and an entry of the other limit, or with either
--- attribute twice, at one value or two. One attribute, alone or with an entry of its own limit,
--- passes at the start of both kernels.
+-- attribute twice (`editedFnMsg`), at one value or two. One attribute, alone or with an entry
+-- of its own limit, passes at the start of both kernels.
 #guard [("\"nvvm.maxntid\"=\"64\" \"nvvm.reqntid\"=\"32\"", []),
     ("\"nvvm.reqntid\"=\"32\"", [onBad "maxntidx" 64]),
     ("\"nvvm.maxntid\"=\"64\"", [onBad "reqntidx" 32])].all fun (ats, es) =>
@@ -799,14 +870,14 @@ def onBad (k : String) (v : Nat) : String := s!"ptr @bad, !\"{k}\", i32 {v}"
 #guard [("maxntid", "64", "32"), ("maxntid", "32", "64"), ("reqntid", "32", "64"),
     ("reqntid", "32", "32")].all fun (k, v, w) =>
   ["ok", "bad"].all fun g =>
-    hasText (parsedFnMsg (limitsText [] s!"\"nvvm.{k}\"=\"{v}\" \"nvvm.{k}\"=\"{w}\"") g)
+    hasText (editedFnMsg (limitsText [] s!"\"nvvm.{k}\"=\"{v}\"") g (.str s!"nvvm.{k}" w))
       s!"unsupported: two \"nvvm.{k}\" attributes of @bad"
 /--
 info: "unsupported: two \"nvvm.maxntid\" attributes of @bad, of which llvm-as 24 keeps the last
 value and this library reads the first"
 -/
 #guard_msgs in
-#eval parsedFnMsg (limitsText [] "\"nvvm.maxntid\"=\"64\" \"nvvm.maxntid\"=\"32\"") "ok"
+#eval editedFnMsg (limitsText [] "\"nvvm.maxntid\"=\"64\"") "ok" (.str "nvvm.maxntid" "32")
 #guard [("\"nvvm.maxntid\"=\"64\"", []), ("\"nvvm.reqntid\"=\"32\"", []),
     ("\"nvvm.reqntid\"=\"32\"", [onBad "reqntidx" 32]),
     ("\"nvvm.maxntid\"=\"64\"", [onBad "maxntidx" 64])].all fun (ats, es) =>
@@ -821,8 +892,10 @@ def addAttr (a : Attr) (P : Program) : Program :=
 -- `"nvvm.maxntid"` at 64 then 32, the launch check alone admits a block of 64 threads (it reads
 -- the first value, `Func.strAttr`) and the start of `@k` is refused; so is the start of `@ok`, the
 -- first kernel, beside `@bad` with `"nvvm.maxntid"` and `"nvvm.reqntid"`. Each unedited text runs.
-#guard textLaunchMsg ("define ptx_kernel void @k(ptr addrspace(1) %0) #0 {\n  ret void\n}\n\
-  attributes #0 = { \"nvvm.maxntid\"=\"64\" \"nvvm.maxntid\"=\"32\" }\n") 64 == "ok"
+#guard (match parseWith ("define ptx_kernel void @k(ptr addrspace(1) %0) #0 {\n  ret void\n}\n\
+    attributes #0 = { \"nvvm.maxntid\"=\"64\" }\n") (.str "nvvm.maxntid" "32") with
+  | .ok m => launchMsg m 64
+  | .error e => e) == "ok"
 #guard (faults "two maxntid attributes at 64 threads" "attributes of @k, of which llvm-as 24 keeps"
   (runText ("define ptx_kernel void @k(ptr addrspace(1) %0) #0 {\n  ret void\n}\n\
     attributes #0 = { \"nvvm.maxntid\"=\"64\" }\n") 64 (fun p => [p])
@@ -1048,10 +1121,10 @@ def notKernel (g : String) : String :=
 
 -- LangRef, "Named Metadata": "\"\xx\" type escapes are still valid, which allows any character to
 -- be part of a name": `!ro\6ft` lexes to the name `root` (and so passes, and is `!root` defined
--- twice with it), `!\31x` to `1x`, `!llvm\2Eident` to `llvm.ident` (unsupported, as `!llvm.ident`
--- is); a `\` before no two hex digits and no `\` is the byte `\`, as LLVM's lexer keeps it, so
--- `!a\zz` is the name `a\zz` (and `!a\5Czz` too); the printer writes each name back so that it
--- lexes to itself (`Printer.mdName`).
+-- twice with it), `!\31x` to `1x`, `!llvm\2Elinker.options` to `llvm.linker.options`
+-- (unsupported, as `!llvm.linker.options` is); a `\` before no two hex digits and no `\` is the
+-- byte `\`, as LLVM's lexer keeps it, so `!a\zz` is the name `a\zz` (and `!a\5Czz` too); the
+-- printer writes each name back so that it lexes to itself (`Printer.mdName`).
 #guard (parse (spaceKernel "" ++ "!ro\\6ft = !{!0}\n!0 = !{}\n").toUTF8).toOption.map
   (·.namedMD.toList.map (·.1)) == some ["root"]
 #guard importMsg (spaceKernel "" ++ "!ro\\6ft = !{!0}\n!0 = !{}\n") == "ok"
@@ -1059,8 +1132,9 @@ def notKernel (g : String) : String :=
 #guard importMsg (spaceKernel "" ++ "!root = !{!0}\n!ro\\6ft = !{!0}\n!0 = !{}\n") != "ok"
 #guard (parse (spaceKernel "" ++ "!\\31x = !{!0}\n!0 = !{}\n").toUTF8).toOption.map
   (·.namedMD.toList.map (·.1)) == some ["1x"]
-#guard hasText (importMsg (spaceKernel "" ++ "!llvm\\2Eident = !{!0}\n!0 = !{!\"x\"}\n"))
-  "unsupported: the named metadata !llvm.ident"
+#guard hasText (importMsg (spaceKernel "" ++
+    "!llvm\\2Elinker.options = !{!0}\n!0 = !{!\"x\"}\n"))
+  "unsupported: the named metadata !llvm.linker.options"
 #guard (parse (spaceKernel "" ++ "!a\\zz = !{!0}\n!0 = !{}\n").toUTF8).toOption.map
   (·.namedMD.toList.map (·.1)) == some ["a\\zz"]
 #guard importMsg (spaceKernel "" ++ "!a\\zz = !{!0}\n!0 = !{}\n") == "ok"
@@ -1185,8 +1259,8 @@ def targetOf (s : String) : Option String × Option Nat :=
 #guard hasText (parsedFnMsg (manyGroups 200 fun i =>
     if i == 199 then strAt "target-cpu" "gfx90a" else "") "k0")
   "target-cpu \"gfx90a\" of @k199, which names no target"
-#guard hasText (parsedFnMsg (manyGroups 200 fun i =>
-    if i == 199 then strAt "target-cpu" "sm_80" ++ strAt "target-cpu" "sm_80" else "") "k0")
+#guard hasText (editedFnMsg (manyGroups 200 fun i =>
+    if i == 199 then strAt "target-cpu" "sm_80" else "") "k0" (.str "target-cpu" "sm_80"))
   "two \"target-cpu\" attributes of @k199"
 #guard hasText (parsedFnMsg (manyGroups 200 fun i =>
     strAt "target-features" (if i == 199 then "+ptx81" else "+ptx80")) "k0")

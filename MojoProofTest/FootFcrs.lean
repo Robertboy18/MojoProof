@@ -65,9 +65,15 @@ Kernels written on the same parameters (`withBody`), each storing 0 at the desti
   `icmp slt` (`slt32`), and with `nuw nsw` on its `mul` and `add` (`gidx32F`): accepted, the same
   footprint. Its launch test asks for at most `2 ^ 31` threads (`Kernel.idxTest`): one grid of
   `2 ^ 21` blocks of 1024 threads passes, one block more does not, which the 64-bit index's test
-  passes. Refused: the store at the `sext` of the 32-bit
-  index (`gidx32S`), at the `zext` of its `trunc` to 16 bits (`gidx32T`), and the 32-bit index
-  with the operands of its `mul` swapped (`gidx32N`, `ntid.x * ctaid.x`).
+  passes. At the `sext` of the 32-bit index (`gidx32S`), below `2 ^ 31`: accepted, the same
+  footprint. Refused: the store at the `zext` of its `trunc` to 16 bits (`gidx32T`), and the
+  32-bit index with the operands of its `mul` swapped (`gidx32N`, `ntid.x * ctaid.x`).
+* at Triton's index (`triton32`: `or disjoint (shl ctaid.x 7) (and tid.x 127)`, its `sext` to 64
+  bits, Kernel.isGidx32's `shl`, mask and `or`): accepted, the same footprint, at the literal
+  stride 128, whose launch test asks `block.x ≤ 128`; with the mask 255 or with `add` for the
+  `or`, and with the `mul` by 128 for the `shl`: accepted. Refused: the mask 63, which drops
+  the bit 64 of `tid.x` at `block.x = 128` (`Kernel.maskLit`), and the `or` at the stride 96,
+  no power of two (`Kernel.strideTwo`), where `ctaid.x * 96 ||| tid.x` is not the sum.
 * copying the source's cell `i` (an `!invariant.load` at the global index): accepted, the source
   read and the destination written; the source's cell `i + 0` or `i / 2` (`udiv`): refused, the
   index not the global index itself (`Kernel.indexKey`).
@@ -192,6 +198,13 @@ def gidx32 : String :=
 
 /-- `gidx32` with the address at the `sext` of `%i32`. -/
 def gidx32S : String := gidx32.replace "%i = zext i32 %i32" "%i = sext i32 %i32"
+
+/-- `%i32`, Triton's global index `or disjoint (shl ctaid.x 7) (and tid.x 127)` in 32 bits, and
+`%i`, its `sext` to 64 bits (tests/triton). -/
+def triton32 : String :=
+  "  %bx = call i32 @llvm.nvvm.read.ptx.sreg.ctaid.x()\n  %m = shl i32 %bx, 7\n" ++
+  "  %tx = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n  %t = and i32 %tx, 127\n" ++
+  "  %i32 = or disjoint i32 %m, %t\n  %i = sext i32 %i32 to i64\n"
 
 /-- `gidx32` with the address at the `zext` of the `trunc` of `%i32` to 16 bits. -/
 def gidx32T : String :=
@@ -394,8 +407,8 @@ def fcrsUndef : String :=
 
 -- At the 32-bit index, the guard on it and the address at its `zext`: accepted, the same
 -- footprint, under `ult`, `uge` as false and `slt`, with flags too; at most `2 ^ 31` threads.
--- At its `sext`, at the `zext` of its truncation to 16 bits, or with its `mul`'s operands
--- swapped: refused.
+-- At its `sext`: accepted. At the `zext` of its truncation to 16 bits, or with its `mul`'s
+-- operands swapped: refused.
 #guard pathsText (withBody (bases ++ gidx32 ++ ult32 ++ store0)) ==
   some [(true, some true), (true, some false)]
 #guard footText (withBody (bases ++ gidx32 ++ ult32 ++ store0)) == some ([outBuf], [count])
@@ -408,9 +421,31 @@ def fcrsUndef : String :=
   (launch2 (2 ^ 21 + 1) 1 1024 1) == some false
 #guard launchText (withBody (bases ++ gidx ++ slt ++ store0)) (launch2 (2 ^ 21 + 1) 1 1024 1) ==
   some true
-#guard footText (withBody (bases ++ gidx32S ++ ult32 ++ store0)) == none
+#guard footText (withBody (bases ++ gidx32S ++ ult32 ++ store0)) == some ([outBuf], [count])
 #guard footText (withBody (bases ++ gidx32T ++ ult32 ++ store0)) == none
 #guard footText (withBody (bases ++ gidx32N ++ ult32 ++ store0)) == none
+
+-- Triton's index: the `shl` by 7 is the stride 128, the mask 127 keeps `tid.x`, the `or` is the
+-- sum; the launch test asks `block.x ≤ 128`.
+#guard footText (withBody (bases ++ triton32 ++ slt32 ++ store0)) == some ([outBuf], [count])
+#guard launchText (withBody (bases ++ triton32 ++ slt32 ++ store0)) (launch2 3 1 128 1) ==
+  some true
+#guard launchText (withBody (bases ++ triton32 ++ slt32 ++ store0)) (launch2 3 1 129 1) ==
+  some false
+#guard footText (withBody (bases ++ triton32.replace "and i32 %tx, 127" "and i32 %tx, 255" ++
+  slt32 ++ store0)) == some ([outBuf], [count])
+#guard footText (withBody (bases ++ triton32.replace "or disjoint" "add" ++ slt32 ++ store0)) ==
+  some ([outBuf], [count])
+#guard footText (withBody (bases ++ triton32.replace "shl i32 %bx, 7" "mul i32 %bx, 128" ++
+  slt32 ++ store0)) == some ([outBuf], [count])
+-- The mask 63 drops the bit 64 of `tid.x` at `block.x = 128`; at the stride 96, no power of two,
+-- the `or` is not the sum.
+#guard footText (withBody (bases ++ triton32.replace "and i32 %tx, 127" "and i32 %tx, 63" ++
+  slt32 ++ store0)) == none
+#guard footText (withBody (bases ++ triton32.replace "shl i32 %bx, 7" "mul i32 %bx, 96" ++
+  slt32 ++ store0)) == none
+#guard footText (withBody (bases ++ (triton32.replace "shl i32 %bx, 7" "mul i32 %bx, 96").replace
+  "or disjoint" "add" ++ slt32 ++ store0)) == some ([outBuf], [count])
 
 /-- The source's buffer of the kernels written here read at an index of bound term `hi` and
 obligations `obl` (`Kernel.idxCnt`; its count reads neither the bound's width nor exactness). -/

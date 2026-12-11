@@ -70,3 +70,4 @@ T23	const	MojoProof.LLVM.Func.ctrlDeps
 T23	const	MojoProof.Sem.Thread.irreducibleAt
 T23	const	MojoProof.LLVM.Func.irreducible
 T24	module	MojoProof.Kernels
+T25	const	MojoProof.LLVM.Func.expandAsm

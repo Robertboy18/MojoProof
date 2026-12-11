@@ -367,11 +367,12 @@ def inductive(text: str, name: str) -> list[str]:
 
 
 class Op:
-    """An opcode of the importer: its keyword, the `Inst` or `Term` constructors it produces and
-    the operation constructor (`BinOp.add`), if any."""
+    """A keyword of the importer: the `Inst` or `Term` constructors it produces, the operation
+    constructor (`BinOp.add`), if any, and the keyword whose arm it hands off to, if it is a
+    marker of that opcode rather than an opcode (`tail` of `call`)."""
 
-    def __init__(self, kw, kind, ctors, opctor=None):
-        self.kw, self.kind, self.ctors, self.opctor = kw, kind, ctors, opctor
+    def __init__(self, kw, kind, ctors, opctor=None, via=None):
+        self.kw, self.kind, self.ctors, self.opctor, self.via = kw, kind, ctors, opctor, via
 
 
 def importer_ops() -> tuple[dict[str, Op], list[tuple[str, str]]]:
@@ -388,11 +389,18 @@ def importer_ops() -> tuple[dict[str, Op], list[tuple[str, str]]]:
             assert ctor in insts and m in members, (kw, ctor, m)
             ops[kw] = Op(kw, 'inst', [ctor], f'{enum}.{m}')
     refusals = []
+    via: dict[str, str] = {}  # an arm that reads a marker and then another arm (`tail`: `call`)
     for kw, body in arms(p, 'partial def inst (op : String)').items():
         cs = list(dict.fromkeys(re.findall(r'return \.(\w+)', body)))
+        refusals += [(kw, msg) for msg in re.findall(r'fail "(unsupported instruction [^"]*)"', body)]
+        if not cs and (m := re.search(r'\binst "(\w+)"', body)):
+            via[kw] = m.group(1)
+            continue
         assert cs and all(c in insts for c in cs), (kw, cs)
         ops[kw] = Op(kw, 'inst', cs)
-        refusals += [(kw, msg) for msg in re.findall(r'fail "(unsupported instruction [^"]*)"', body)]
+    for kw, to in via.items():
+        assert to in ops and ops[to].kind == 'inst', (kw, to)
+        ops[kw] = Op(kw, 'inst', ops[to].ctors, via=to)
     for kw, body in arms(p, 'partial def terminator (op : String)').items():
         cs = list(dict.fromkeys(re.findall(r'return \.(\w+)', body)))
         assert cs and all(c in terms for c in cs), (kw, cs)
@@ -1049,11 +1057,11 @@ def generate() -> dict[str, str]:
         out[f'cards/{cid}.md'] = card(cid, title, ref_of(f'{kw}-instruction'), [], [],
                                       ['MojoProofTest.Corpus'], body)
         items.append((cid, title, 'refused', False, [], []))
-    out['README.md'] = readme(items, total, len(ops), sorted(records), proved)
+    out['README.md'] = readme(items, total, ops, sorted(records), proved)
     return out
 
 
-def readme(items, total, nops, records, proved) -> str:
+def readme(items, total, ops, records, proved) -> str:
     groups = {'opcode': [], 'intrinsic': [], 'asm': [], 'refused': []}
     for cid, title, g, ok, gpu, ks in items:
         note = ' (tested against the GPU, used by a proved kernel)' if ks else \
@@ -1065,6 +1073,9 @@ def readme(items, total, nops, records, proved) -> str:
     l2 = sum(bool(gpu) for _, _, _, _, gpu, _ in items)
     l3 = sum(bool(ks) for _, _, _, _, _, ks in items)
     l1 = sum(ok for _, ok in constructs)
+    marks = sorted((o.kw, o.via) for o in ops.values() if o.via)
+    opcodes = f'{len(ops) - len(marks)} opcodes, {len(ops)} keywords: ' + ', '.join(
+        f'`{kw}` is a marker of `{to}`' for kw, to in marks) if marks else f'{len(ops)} keywords'
     unmodelled = [cid for cid, ok in constructs if not ok]
     coverage = (f'{l1} of the {len(constructs)} opcode and family cards are L1: the importer reads '
                 'the construct, `MojoProof.Sem.exec`, `MojoProof.Sem.step` or '
@@ -1142,7 +1153,7 @@ def readme(items, total, nops, records, proved) -> str:
         '',
         '## Out of scope',
         '',
-        f'Opcodes the importer reads ({nops} keywords) that no corpus file uses, and intrinsic '
+        f'Opcodes the importer reads ({opcodes}) that no corpus file uses, and intrinsic '
         'families no corpus file calls: the cards follow the corpus. Calls of functions defined in '
         'the module are calls, not intrinsics, and have no card of their own.',
         '',

@@ -470,7 +470,8 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_check (md : LLVM.Module) (fn : Fu
     LLVM.Module.contractOff_declLinkBad, LLVM.Module.contractOff_tyBad,
     hm, LLVM.Module.contractOff_initBad, LLVM.Module.contractOff_declBad,
     LLVM.Module.contractOff_cpuMixed,
-    Func.contractOff_targetBad, hd, Func.contractOff_entryBlockBad, Func.contractOff_callsBad]
+    Func.contractOff_targetBad, hd, Func.contractOff_entryBlockBad, Func.contractOff_callsBad,
+    Func.contractOff_uses]
   rfl
 
 /-- The flags removed, from a function and its module, keep whether a call of the function is a

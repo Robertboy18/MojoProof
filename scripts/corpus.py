@@ -26,7 +26,8 @@ breadth sweep (docs/proofs/safe.md), with a manifest of its own so that MojoProo
 `#mojo_corpus`, which reads tests/corpus/MANIFEST.tsv, does not import its files.
 
 Columns: path, sha256, lines, kernel (the one `ptx_kernel` define), arch and PTX version (from the
-"target-cpu"/"target-features" attributes), Mojo version, flags passed to `mojo build`, the Mojo source
+"target-cpu"/"target-features" attributes, `-` for a module that states neither, as Triton's IR
+does), Mojo version (the compiler's version, for tests/triton/ Triton's), flags passed to `mojo build`, the Mojo source
 (path in modular/modular at the recorded commit, or repo:<path> for a source written for this
 repository, whose sha256 `check` also compares), that source's sha256, and lib: the library files
 that define the kernel, comma-separated paths in modular/modular at the recorded commit, or `-`
@@ -84,6 +85,9 @@ def describe(path):
         sys.exit(f"{path}: expected one ptx_kernel define, found {len(kernels)}")
     cpu = set(re.findall(r'"target-cpu"="([^"]*)"', text))
     feat = set(re.findall(r'"target-features"="([^"]*)"', text))
+    if not cpu and not feat:
+        # Triton's IR states no target in the module (the target is ptxas's option)
+        return kernels[0], "-", "-", text.count("\n")
     if len(cpu) != 1 or len(feat) != 1:
         sys.exit(f"{path}: expected one target-cpu and one target-features, found {cpu} {feat}")
     ptx = [f for f in feat.pop().split(",") if f.startswith("+ptx")]

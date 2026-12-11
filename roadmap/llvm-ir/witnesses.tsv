@@ -192,6 +192,11 @@ MojoProofTest.SweepSafe.vaddS.apart	MojoProofTest.SweepSafe.vaddS.obs	apart	Mojo
 MojoProofTest.SweepSafe.vaddS.safe	-	-	-	-	-
 MojoProofTest.SweepSafe.vaddS.safe_at	-	-	-	-	-
 MojoProofTest.SweepSafe.vadd_safe_zero	-	-	-	-	-
+MojoProofTest.Triton.iota128_safe	-	-	-	-	-
+MojoProofTest.Triton.iota128_safe.sound_of	-	-	-	-	-
+MojoProofTest.Triton.vadd128_safe.safe	-	-	-	-	-
+MojoProofTest.Triton.vadd128_safe.sound_of	-	-	-	-	-
+MojoProofTest.Triton.vadd128_safe_at	-	-	-	-	-
 MojoProofTest.v16.correct	-	-	-	-	-
 MojoProofTest.v16.sound	-	-	-	-	-
 MojoProofTest.v16.sound_of	-	-	-	-	-

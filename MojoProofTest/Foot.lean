@@ -50,7 +50,7 @@ of the operands' values along a path (MojoProof/Kernels/FootEval.lean), at
 * `vaddF_arg0`: the first input's block read off its struct argument (`Kernel.argBlock`,
   `Kernel.argBlock_some`), at count 5.
 * `vaddF_pre23` and `vaddF_pre14`: a full satisfying launch, arguments and memory at each of two
-  launches, every field of `Kernel.Foot.Pre` proved by evaluation: 2 blocks of 3 threads
+  launches, `Kernel.Foot.Pre` by its test (`Kernel.Foot.pre?_sound`): 2 blocks of 3 threads
   (`L23`) with count 5 and `mem5`, and 1 block of 4 threads (`launch2 1 1 4 1`) with count 4
   and `mem4` (MojoProofTest/Kernel.lean); `vaddF_start23` and `vaddF_start14`: the start of
   `vector_addition` at each of them, `Kernel.Foot.Pre.start` at these two.
@@ -229,81 +229,21 @@ theorem vaddF_arg0 : Kernel.argBlock Kernels.vadd.fn_0 (vaddArgs 5) 0 = some 1 �
 
 /-- **A full satisfying launch at `L23`**: 2 blocks of 3 threads, valid and of `vaddF`'s launch
 shape, with the arguments of blocks 1, 2, 3 and count 5, and `mem5` (inputs `x5`, `y5` of 5
-floats, an output of 5) meeting every field of `vaddF.Pre`, by evaluation. -/
+floats, an output of 5) meeting every field of `vaddF.Pre`: `Kernel.Foot.pre?_sound` at
+`vaddF.pre?`, evaluated by the kernel, and `mem5`'s `Mem.FreeAbove` (`pre5`'s `closed`). -/
 theorem vaddF_pre23 : L23.Valid ∧ vaddF.launch L23 = true ∧
-    vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout (vaddArgs 5) mem5 := by
-  obtain ⟨ha, hb, hc, hd⟩ := vaddF_abi 5
-  refine ⟨valid23, by rw [vaddF_eq.2.2]; rfl,
-    { closed := pre5.closed, arity := ha, byval := hb,
-      attrs := fun p v hq hn m' _ => hc p v hq hn m', placed := hd, bufs := ?_,
-      apart := by decide +kernel, scalars := ?_, data := ?_, nowrap := ?_, typed := rfl,
-      ints := Kernel.intsAt_sound (by decide +kernel),
-      maps := Kernel.mapsOk_sound (by decide +kernel),
-      words := Kernel.wordsAt_sound (by decide +kernel) }⟩
-  · rw [vaddF_eq.1]
-    simp only [List.mem_cons, List.not_mem_nil, or_false]
-    rintro e (rfl | rfl | rfl)
-    · exact ⟨1, rfl, ⟨_, rfl, rfl, rfl, rfl, rfl, by decide +kernel, by decide +kernel,
-        by decide +kernel⟩, ⟨_, rfl, by decide +kernel⟩⟩
-    · exact ⟨2, rfl, ⟨_, rfl, rfl, rfl, rfl, rfl, by decide +kernel, by decide +kernel,
-        by decide +kernel⟩, ⟨_, rfl, by decide +kernel⟩⟩
-    · exact ⟨3, rfl, ⟨_, rfl, rfl, rfl, rfl, rfl, by decide +kernel, by decide +kernel,
-        by decide +kernel⟩, ⟨_, rfl, by decide +kernel⟩⟩
-  · rw [vaddF_eq.2.1]
-    simp only [List.mem_cons, List.not_mem_nil, or_false]
-    rintro s rfl
-    exact ⟨_, rfl, by decide⟩
-  · rw [vaddF_eq.1]
-    simp only [List.mem_cons, List.not_mem_nil, or_false]
-    rintro e (rfl | rfl | rfl) he
-    · exact ⟨1, rfl, _, rfl, by decide +kernel⟩
-    · exact ⟨2, rfl, _, rfl, by decide +kernel⟩
-    · cases he
-  · rw [vaddF_eq.1]
-    simp only [List.mem_cons, List.not_mem_nil, or_false]
-    rintro e (rfl | rfl | rfl)
-    · exact ⟨1, rfl, by decide +kernel, _, rfl, by decide +kernel⟩
-    · exact ⟨2, rfl, by decide +kernel, _, rfl, by decide +kernel⟩
-    · exact ⟨3, rfl, by decide +kernel, _, rfl, by decide +kernel⟩
+    vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout (vaddArgs 5) mem5 :=
+  ⟨valid23, by rw [vaddF_eq.2.2]; rfl,
+    Kernel.Foot.pre?_sound pre5.closed.above (by decide +kernel)⟩
 
 /-- **A full satisfying launch at `launch2 1 1 4 1`**: 1 block of 4 threads, valid and of
 `vaddF`'s launch shape, with the arguments of blocks 1, 2, 3 and count 4, and `mem4` (inputs `x5`,
-`y5` of 5 floats, an output of 4) meeting every field of `vaddF.Pre`, by evaluation. -/
+`y5` of 5 floats, an output of 4) meeting every field of `vaddF.Pre`: `Kernel.Foot.pre?_sound` at
+`vaddF.pre?`, evaluated by the kernel, and `mem4`'s `Mem.FreeAbove` (`pre4`'s `closed`). -/
 theorem vaddF_pre14 : (launch2 1 1 4 1).Valid ∧ vaddF.launch (launch2 1 1 4 1) = true ∧
-    vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout (vaddArgs 4) mem4 := by
-  obtain ⟨ha, hb, hc, hd⟩ := vaddF_abi 4
-  refine ⟨launch2_valid (by decide), by rw [vaddF_eq.2.2]; rfl,
-    { closed := pre4.closed, arity := ha, byval := hb,
-      attrs := fun p v hq hn m' _ => hc p v hq hn m', placed := hd, bufs := ?_,
-      apart := by decide +kernel, scalars := ?_, data := ?_, nowrap := ?_, typed := rfl,
-      ints := Kernel.intsAt_sound (by decide +kernel),
-      maps := Kernel.mapsOk_sound (by decide +kernel),
-      words := Kernel.wordsAt_sound (by decide +kernel) }⟩
-  · rw [vaddF_eq.1]
-    simp only [List.mem_cons, List.not_mem_nil, or_false]
-    rintro e (rfl | rfl | rfl)
-    · exact ⟨1, rfl, ⟨_, rfl, rfl, rfl, rfl, rfl, by decide +kernel, by decide +kernel,
-        by decide +kernel⟩, ⟨_, rfl, by decide +kernel⟩⟩
-    · exact ⟨2, rfl, ⟨_, rfl, rfl, rfl, rfl, rfl, by decide +kernel, by decide +kernel,
-        by decide +kernel⟩, ⟨_, rfl, by decide +kernel⟩⟩
-    · exact ⟨3, rfl, ⟨_, rfl, rfl, rfl, rfl, rfl, by decide +kernel, by decide +kernel,
-        by decide +kernel⟩, ⟨_, rfl, by decide +kernel⟩⟩
-  · rw [vaddF_eq.2.1]
-    simp only [List.mem_cons, List.not_mem_nil, or_false]
-    rintro s rfl
-    exact ⟨_, rfl, by decide⟩
-  · rw [vaddF_eq.1]
-    simp only [List.mem_cons, List.not_mem_nil, or_false]
-    rintro e (rfl | rfl | rfl) he
-    · exact ⟨1, rfl, _, rfl, by decide +kernel⟩
-    · exact ⟨2, rfl, _, rfl, by decide +kernel⟩
-    · cases he
-  · rw [vaddF_eq.1]
-    simp only [List.mem_cons, List.not_mem_nil, or_false]
-    rintro e (rfl | rfl | rfl)
-    · exact ⟨1, rfl, by decide +kernel, _, rfl, by decide +kernel⟩
-    · exact ⟨2, rfl, by decide +kernel, _, rfl, by decide +kernel⟩
-    · exact ⟨3, rfl, by decide +kernel, _, rfl, by decide +kernel⟩
+    vaddF.Pre Kernels.vadd.fn_0 Kernels.vadd.prog.layout (vaddArgs 4) mem4 :=
+  ⟨launch2_valid (by decide), by rw [vaddF_eq.2.2]; rfl,
+    Kernel.Foot.pre?_sound pre4.closed.above (by decide +kernel)⟩
 
 unseal Array.anyM.loop in
 /-- **vector_addition starts at `L23`** on the arguments of blocks 1, 2, 3 and count 5 and

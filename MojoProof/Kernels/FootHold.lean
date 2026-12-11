@@ -10,8 +10,9 @@ block of each path), so the `.ok` obligations of `Kernel.oblOk` at the nodes `Ke
 reads without memory hold with no premise on the operands:
 
 * `Kernel.nodeOf_val`: an operand has the value of the node `Kernel.nodeOf` finds for it;
-* `Kernel.sreg_val`, `Kernel.isGidx_val`, `Kernel.isGidx32_val`: a special register's word, and
-  the global index's in 64 and in 32 bits (the thread's cell, `Kernel.cellOf`);
+* `Kernel.sregOf_val`, `Kernel.sreg_val`, `Kernel.isGidx_val`, `Kernel.isGidx32_val`: a special
+  register's word (at any dimension; at `x`), and the global index's in 64 and in 32 bits (the
+  thread's cell, `Kernel.cellOf`);
   `Kernel.indexKey_val`: an index with a key is a word, the thread's cell below its truncation's
   bound;
 * `Kernel.wordW_val`: an operand `Kernel.wordWith` reads at width `w` has a word of width `w`
@@ -37,7 +38,6 @@ Instances (MojoProofTest/VaddBlocks.lean): `vadd_vals`, at vector_addition's ent
 block 21; `vadd_entry_holds`' branch (`Kernel.condDef_val`); `vadd_fadd21` (`Kernel.floatV_val`);
 `vadd_ptr21` (`Kernel.Foot.Pre.base_val` and `Kernel.indexKey_val`, through `Kernel.Foot.acc_ptr`,
 MojoProof/Kernels/FootPtr.lean).
-No module of the witness check imports this one.
 -/
 
 namespace MojoProof.Sym
@@ -167,9 +167,28 @@ theorem SNode.eval_bin_of {V : Valuation} {vs : List (Except Fault Val)} {op : B
 /-- **A special register along a path is the launch's word**, for every program `P`, kernel
 `fn`, valid launch `L`, thread number `n`, fuel, valuation `V` of `P`, `fn` and thread `n`'s
 environment, path `(l, ds, S) :: ps` whose blocks exit without `phi`s and are ordered, and
-operand `v` of its last block that `Kernel.isSreg` reads as register `r` at `x`: `v`'s value at
-the path's last block is the `i32` word of `r` at `x` of thread `n` (`Kernel.isSreg_eval`, the
-call's value, and `Kernel.nodeOf_val`). -/
+operand `v` of its last block that `Kernel.sregOf` reads as register `r` at dimension `d`: `v`'s
+value at the path's last block is the `i32` word of `r` at `d` of thread `n`
+(`Kernel.sregOf_eval`, the call's value, and `Kernel.nodeOf_val`). -/
+theorem Kernel.sregOf_val {P : Program} {fn : Func} {L : Launch} (hv : L.Valid) {n : Nat}
+    {fuel : Nat} {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
+    {ps : List (Nat × List Cond × Summary)}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (ho : ∀ b ∈ (l, ds, S) :: ps, Kernel.ordered b.2.2 = true) {v : SVal} {r : SReg} {d : Dim}
+    (h : Kernel.sregOf P fn fuel (((l, ds, S) :: ps).map (·.2.2)).reverse v = some (r, d))
+    (hP : V.ctx.prog = P) (hfn : V.fn = fn) (hE : V.ctx.env = L.env n) :
+    v.eval (V.lastWith false l S ps).1
+      (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes) =
+      .ok (.bits 32 (BitVec.ofNat 32 ((L.env n).sreg r d))) := by
+  obtain ⟨c', lbl, pc, hnd, hev⟩ := Kernel.sregOf_eval h
+  obtain ⟨qs, j, -, -, -, he⟩ := Kernel.nodeOf_val hx ho hnd
+  obtain ⟨k1, k2, -⟩ := Valuation.lastWith_k false V l S qs
+  exact he _ (hev _ hv (by rw [k1]; exact hP) (by rw [k2]; exact hfn) (by rw [k1]; exact hE))
+
+/-- **A special register of the `x` dimension along a path is the launch's word**:
+`Kernel.sregOf_val` at `x`, for an operand `Kernel.isSreg` reads as register `r`, under its
+premises (a valid launch, a path whose blocks exit without `phi`s and are ordered, a valuation
+of `P`, `fn` and thread `n`'s environment). -/
 theorem Kernel.sreg_val {P : Program} {fn : Func} {L : Launch} (hv : L.Valid) {n : Nat}
     {fuel : Nat} {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
     {ps : List (Nat × List Cond × Summary)}
@@ -179,11 +198,8 @@ theorem Kernel.sreg_val {P : Program} {fn : Func} {L : Launch} (hv : L.Valid) {n
     (hP : V.ctx.prog = P) (hfn : V.fn = fn) (hE : V.ctx.env = L.env n) :
     v.eval (V.lastWith false l S ps).1
       (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes) =
-      .ok (.bits 32 (BitVec.ofNat 32 ((L.env n).sreg r .x))) := by
-  obtain ⟨c', lbl, pc, hnd, hev⟩ := Kernel.isSreg_eval h
-  obtain ⟨qs, j, -, -, -, he⟩ := Kernel.nodeOf_val hx ho hnd
-  obtain ⟨k1, k2, -⟩ := Valuation.lastWith_k false V l S qs
-  exact he _ (hev _ hv (by rw [k1]; exact hP) (by rw [k2]; exact hfn) (by rw [k1]; exact hE))
+      .ok (.bits 32 (BitVec.ofNat 32 ((L.env n).sreg r .x))) :=
+  Kernel.sregOf_val hv hx ho (beq_iff_eq.1 h) hP hfn hE
 
 /-- **The blocks of a prefix of a path keep its premises**: for every path `(l, ds, S) :: ps`
 whose blocks exit without `phi`s and are ordered (`Kernel.ordered`) and prefix `qs` of `ps`, the
@@ -299,15 +315,117 @@ example {P : Program} {fn : Func}
   have h' := Kernel.isGidx_val hF hL hn hx ho h hP hfn hE
   rwa [hc] at h'
 
+/-- **`ctaid.x` times the stride along a path, in 32 bits, with a value**, under the premises of
+`Kernel.isGidx_val`, for a kernel that multiplies `ctaid.x` in 32 bits (`Kernel.fn32`) and an
+operand `p` of the path's last block that `Kernel.isStride32` reads: `p`'s value at the path's
+last block is the i32 word of `ctaid.x * S`, `S` the literal stride or else `ntid.x`: the `mul`
+by `ntid.x` or the literal (`Kernel.strideLit_eval`), or the `shl` by the literal's logarithm
+(`Kernel.strideShl_eval`), with any flags (`intBin_mul_ofNat`, `intBin_shl_ofNat`; the product is
+below the cell, below `2 ^ 31`, `Kernel.Foot.cell_word`). With a value, unlike
+`Kernel.isStride32_eval`. -/
+theorem Kernel.isStride32_val {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
+    (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : n < volume L.grid * volume L.block) (h32 : Kernel.fn32 fn = true) {fuel : Nat}
+    {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
+    {ps : List (Nat × List Cond × Summary)}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (ho : ∀ b ∈ (l, ds, S) :: ps, Kernel.ordered b.2.2 = true) {p : SVal}
+    (h : Kernel.isStride32 P fn fuel (((l, ds, S) :: ps).map (·.2.2)).reverse p = true)
+    (hP : V.ctx.prog = P) (hfn : V.fn = fn) (hE : V.ctx.env = L.env n) :
+    p.eval (V.lastWith false l S ps).1
+      (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes) =
+      .ok (.bits 32 (BitVec.ofNat 32 ((L.env n).sreg .ctaid .x *
+        (Kernel.fnStride fn).getD ((L.env n).sreg .ntid .x)))) := by
+  obtain ⟨hv, -, -⟩ := Kernel.Foot.launch_valid hF hL
+  have hq := fun {qs} (hq : qs <+: ps) => Kernel.prefix_blocks hx ho hq
+  obtain ⟨hcell, hS, -, h31⟩ := Kernel.Foot.cell_word hF hL hn
+  have hn31 := h31 h32
+  obtain ⟨-, hc31, -⟩ := Launch.sreg_lt hv n .x
+  unfold Kernel.isStride32 at h
+  split at h
+  next c₂ fl₂ b k h2 =>
+    rw [Bool.and_eq_true] at h
+    obtain ⟨hs₁, hs₂⟩ := h
+    obtain ⟨q₂, -, hq₂, rfl, -, e₂⟩ := Kernel.nodeOf_val hx ho h2
+    have s₃ := Kernel.sreg_val hv (hq hq₂).1 (hq hq₂).2 hs₁ hP hfn hE
+    have s₄ : k.eval (V.lastWith false l S q₂).1
+        (vals (V.lastWith false l S q₂).1 (V.lastWith false l S q₂).2.2.nodes) =
+        .ok (.bits 32 (BitVec.ofNat 32
+          ((Kernel.fnStride fn).getD ((L.env n).sreg .ntid .x)))) := by
+      rcases Bool.or_eq_true_iff.1 hs₂ with hs₂ | hs₂
+      · obtain ⟨C, hC, hkv⟩ := Kernel.strideLit_eval hs₂
+        rw [hkv, hC]
+        rfl
+      · rw [Bool.and_eq_true, beq_iff_eq] at hs₂
+        rw [hs₂.1, Option.getD_none]
+        exact Kernel.sreg_val hv (hq hq₂).1 (hq hq₂).2 hs₂.2 hP hfn hE
+    exact e₂ _ (SNode.eval_bin_of s₃ s₄
+      (intBin_mul_ofNat (w := 32) (a := (L.env n).sreg .ctaid .x)
+        (b := (Kernel.fnStride fn).getD ((L.env n).sreg .ntid .x)) fl₂ (by omega) (by omega)
+        (by omega)))
+  next c₂ fl₂ b k h2 =>
+    rw [Bool.and_eq_true] at h
+    obtain ⟨hs₁, hs₂⟩ := h
+    obtain ⟨q₂, -, hq₂, rfl, -, e₂⟩ := Kernel.nodeOf_val hx ho h2
+    have s₃ := Kernel.sreg_val hv (hq hq₂).1 (hq hq₂).2 hs₁ hP hfn hE
+    obtain ⟨j, hC, hj, hkv⟩ := Kernel.strideShl_eval hs₂
+    simp only [hC, Option.getD_some] at hcell ⊢
+    exact e₂ _ (SNode.eval_bin_of s₃ (hkv _ _)
+      (intBin_shl_ofNat (a := (L.env n).sreg .ctaid .x) fl₂ hj (by omega)))
+  next => exact absurd h Bool.false_ne_true
+
+/-- **`tid.x` along a path, in 32 bits, with a value**, under the premises of `Kernel.isGidx_val`,
+for an operand `t` of the path's last block that `Kernel.isTid32` reads: `t`'s value at the
+path's last block is the i32 word of `tid.x`: the register itself (`Kernel.sreg_val`), or its
+`and` with a mask `2 ^ j - 1` at least the literal stride `C` less one (`Kernel.maskLit_eq`),
+which keeps `tid.x < C` (`Kernel.Foot.tid_lt`, `intBin_and_mask`). With a value, unlike
+`Kernel.isTid32_eval`. -/
+theorem Kernel.isTid32_val {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
+    (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : n < volume L.grid * volume L.block) {fuel : Nat} {V : Valuation} {l : Nat}
+    {ds : List Cond} {S : Summary} {ps : List (Nat × List Cond × Summary)}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (ho : ∀ b ∈ (l, ds, S) :: ps, Kernel.ordered b.2.2 = true) {t : SVal}
+    (h : Kernel.isTid32 P fn fuel (((l, ds, S) :: ps).map (·.2.2)).reverse t = true)
+    (hP : V.ctx.prog = P) (hfn : V.fn = fn) (hE : V.ctx.env = L.env n) :
+    t.eval (V.lastWith false l S ps).1
+      (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes) =
+      .ok (.bits 32 (BitVec.ofNat 32 ((L.env n).sreg .tid .x))) := by
+  obtain ⟨hv, -, -⟩ := Kernel.Foot.launch_valid hF hL
+  unfold Kernel.isTid32 at h
+  rcases Bool.or_eq_true_iff.1 h with h | h
+  · exact Kernel.sreg_val hv hx ho h hP hfn hE
+  · split at h
+    next c t' m h2 =>
+      rw [Bool.and_eq_true] at h
+      obtain ⟨hs, hm⟩ := h
+      obtain ⟨q₂, -, hq₂, rfl, -, e₂⟩ := Kernel.nodeOf_val hx ho h2
+      obtain ⟨hx₂, ho₂⟩ := Kernel.prefix_blocks hx ho hq₂
+      have s₂ := Kernel.sreg_val hv hx₂ ho₂ hs hP hfn hE
+      obtain ⟨C, j, hC, hCj, hj, rfl⟩ := Kernel.maskLit_eq hm
+      have htC := Kernel.Foot.tid_lt hF hL hn hC
+      have hmv : (SVal.int 32 ((2 ^ j - 1 : Nat) : Int)).eval (V.lastWith false l S q₂).1
+          (vals (V.lastWith false l S q₂).1 (V.lastWith false l S q₂).2.2.nodes) =
+          .ok (.bits 32 (BitVec.ofNat 32 (2 ^ j - 1))) := by
+        simp only [SVal.eval, BitVec.ofInt_natCast]
+        rfl
+      refine e₂ _ (SNode.eval_bin_of s₂ hmv ?_)
+      simp only [lanes2]
+      exact intBin_and_mask (t := (L.env n).sreg .tid .x) _ (by omega) hj
+    next => exact absurd h Bool.false_ne_true
+
 /-- **The 32-bit global index along a path is the thread's cell**, under the premises of
 `Kernel.isGidx_val`, for an operand `v` of the path's last block that `Kernel.isGidx32` reads:
 `v`'s value at the path's last block is the i32 word of thread `n`'s cell (`Kernel.cellOf`), and
 the cell is below `2 ^ 31` (the kernel multiplies `ctaid.x` in 32 bits, so the launch test bounds
-it, `Kernel.Foot.cell_word`). Each node `isGidx32` reads has the value of its operation on its
-operands' (`Kernel.nodeOf_val`, `SNode.eval_bin_of`), the special registers' the launch's words
-(`Kernel.sreg_val`), the stride `ntid.x` or the literal one (`Kernel.strideLit_eval`), which the
-32-bit `mul` and `add` take to the cell with any flags (`intBin_mul_ofNat`, `intBin_add_ofNat`).
-With a value, unlike `Kernel.isGidx32_eval`. -/
+it, `Kernel.Foot.cell_word`). The node `isGidx32` reads has the value of its operation on its
+operands' (`Kernel.nodeOf_val`, `SNode.eval_bin_of`): `ctaid.x` times the stride
+(`Kernel.isStride32_val`) and `tid.x` (`Kernel.isTid32_val`), which the 32-bit `add` takes to the
+cell with any flags (`intBin_add_ofNat`), and so does the `or` at a stride `2 ^ j`, where the
+product has no bit below `2 ^ j` and `tid.x` is below it (`intBin_or_ofNat`,
+`Kernel.Foot.tid_lt`). With a value, unlike `Kernel.isGidx32_eval`. -/
 theorem Kernel.isGidx32_val {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
     (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
@@ -326,43 +444,33 @@ theorem Kernel.isGidx32_val {P : Program} {fn : Func}
   unfold Kernel.isGidx32 at h
   rw [Bool.and_eq_true] at h
   obtain ⟨h32, h⟩ := h
-  obtain ⟨hcell, hS, -, h31⟩ := Kernel.Foot.cell_word hF hL hn
+  obtain ⟨hcell, -, -, h31⟩ := Kernel.Foot.cell_word hF hL hn
   have hn31 := h31 h32
-  obtain ⟨-, hc31, -⟩ := Launch.sreg_lt hv n .x
   refine ⟨?_, hn31⟩
   split at h
-  next c₁ fl₁ p t h1 =>
-    rw [Bool.and_eq_true] at h
-    obtain ⟨hp, ht⟩ := h
+  next c₁ op fl₁ p t h1 =>
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨⟨hop, hp⟩, ht⟩ := h
     obtain ⟨q₁, -, hq₁, rfl, -, e₁⟩ := Kernel.nodeOf_val hx ho h1
-    split at hp
-    next c₂ fl₂ b k h2 =>
-      rw [Bool.and_eq_true] at hp
-      obtain ⟨hs₁, hs₂⟩ := hp
-      obtain ⟨q₂, -, hq₂, rfl, -, e₂⟩ := Kernel.nodeOf_val (hq hq₁).1 (hq hq₁).2 h2
-      have h₂ := hq₂.trans hq₁
-      have s₃ := Kernel.sreg_val hv (hq h₂).1 (hq h₂).2 hs₁ hP hfn hE
-      have s₄ : k.eval (V.lastWith false l S q₂).1
-          (vals (V.lastWith false l S q₂).1 (V.lastWith false l S q₂).2.2.nodes) =
-          .ok (.bits 32 (BitVec.ofNat 32
-            ((Kernel.fnStride fn).getD ((L.env n).sreg .ntid .x)))) := by
-        rcases Bool.or_eq_true_iff.1 hs₂ with hs₂ | hs₂
-        · obtain ⟨C, hC, hkv⟩ := Kernel.strideLit_eval hs₂
-          rw [hkv, hC]
-          rfl
-        · rw [Bool.and_eq_true, beq_iff_eq] at hs₂
-          rw [hs₂.1, Option.getD_none]
-          exact Kernel.sreg_val hv (hq h₂).1 (hq h₂).2 hs₂.2 hP hfn hE
-      have s₅ := Kernel.sreg_val hv (hq hq₁).1 (hq hq₁).2 ht hP hfn hE
-      have hm := intBin_mul_ofNat (w := 32) (a := (L.env n).sreg .ctaid .x)
-        (b := (Kernel.fnStride fn).getD ((L.env n).sreg .ntid .x)) fl₂ (by omega) (by omega)
-        (by omega)
-      have ha := intBin_add_ofNat (w := 32)
+    obtain ⟨hx₁, ho₁⟩ := Kernel.prefix_blocks hx ho hq₁
+    have s₂ := Kernel.isStride32_val hF hL hn h32 hx₁ ho₁ hp hP hfn hE
+    have s₅ := Kernel.isTid32_val hF hL hn hx₁ ho₁ ht hP hfn hE
+    rcases Bool.or_eq_true_iff.1 hop with hop | hop
+    · rw [beq_iff_eq] at hop
+      subst hop
+      have := e₁ _ (SNode.eval_bin_of s₂ s₅ (intBin_add_ofNat (w := 32)
         (a := (L.env n).sreg .ctaid .x * (Kernel.fnStride fn).getD ((L.env n).sreg .ntid .x))
-        (b := (L.env n).sreg .tid .x) fl₁ (by omega)
-      have := e₁ _ (SNode.eval_bin_of (e₂ _ (SNode.eval_bin_of s₃ s₄ hm)) s₅ ha)
+        (b := (L.env n).sreg .tid .x) fl₁ (by omega)))
       rwa [hcell] at this
-    next => exact absurd hp Bool.false_ne_true
+    · rw [Bool.and_eq_true, beq_iff_eq] at hop
+      obtain ⟨rfl, h2⟩ := hop
+      obtain ⟨j, hC⟩ := Kernel.strideTwo_eq h2
+      have htC := Kernel.Foot.tid_lt hF hL hn hC
+      simp only [hC, Option.getD_some] at s₂ hcell
+      have := e₁ _ (SNode.eval_bin_of s₂ s₅ (intBin_or_ofNat (w := 32)
+        (a := (L.env n).sreg .ctaid .x * 2 ^ j) (b := (L.env n).sreg .tid .x) fl₁
+        (Dvd.intro_left _ rfl) htC (by omega)))
+      rwa [hcell] at this
   next => exact absurd h Bool.false_ne_true
 
 /-- **An index with a key is a word along a path, the thread's cell below its truncation's
@@ -376,7 +484,8 @@ the word of thread `n`'s cell (`Kernel.cellOf`) when the cell is below `2 ^ (t -
 its `trunc` to `t` bits (`Kernel.nodeOf_val`, `SNode.eval_cast_of`), which is the word back below
 `2 ^ (t - 1)` (`Kernel.intCast_sext_trunc`), or the `zext` to i64 of the 32-bit global index, the
 i32 word of the cell below `2 ^ 31` (`Kernel.isGidx32_val`), which the `zext` keeps
-(`intCast_ofNat`). No premise on the bound for the value itself, unlike `Kernel.indexKey_eval`,
+(`intCast_ofNat`), and so does its `sext` (`intCast_sext_ofNat`). No premise on the bound for
+the value itself, unlike `Kernel.indexKey_eval`,
 which asks for the value. -/
 theorem Kernel.indexKey_val {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
@@ -428,7 +537,19 @@ theorem Kernel.indexKey_val {P : Program} {fn : Func}
           h2'.symm.trans hs
         simpa using hs'
       next => cases h
-    next => cases h
+    next =>
+      split at h
+      next hg =>
+        obtain ⟨k', -, hk⟩ := Option.map_eq_some_iff.1 h
+        simp only [Prod.mk.injEq] at hk
+        obtain ⟨-, rfl⟩ := hk
+        obtain ⟨q₁, -, hq₁, rfl, -, e₁⟩ := Kernel.nodeOf_val (V := V) hx ho h1
+        obtain ⟨hx₁, ho₁⟩ := Kernel.prefix_blocks hx ho hq₁
+        obtain ⟨hz, hn31⟩ := Kernel.isGidx32_val hF hL hn hx₁ ho₁ hg hP hfn hE
+        exact ⟨_, e₁ _ (SNode.eval_cast_of hz
+          (intCast_sext_ofNat (w := 32) (k := Kernel.cellOf fn L n) 64 (by omega))),
+          fun _ => rfl⟩
+      next => cases h
   next ctx₁ a h1 =>
     split at h
     next hg =>
@@ -598,7 +719,7 @@ it holds, the path's held integer loads below `J` are words, `Kernel.IntLoadsBel
 `v` of its last block that `Kernel.wordWith` reads at width `w` and that is, when a node of the
 last block's table, below `J`: `v` has a word of width `w` as its value at the path's last
 block. A constant's, the global index's (`Kernel.isGidx_val`; in 32 bits,
-`Kernel.isGidx32_val`), a special register's (`Kernel.sreg_val`), a parameter's register's
+`Kernel.isGidx32_val`), a special register's (`Kernel.sregOf_val`), a parameter's register's
 (`Kernel.resolve_lastWith`), and an integer cast's, an operation's that `Kernel.binOkAt` accepts
 or an `icmp`'s on such words at the depth below (`Kernel.nodeOf_valSelf`, each node's operands
 below its position, `Kernel.ordered_lt`; `Kernel.binOkAt_intBin`, `Kernel.total_eval`), or a
@@ -660,8 +781,8 @@ theorem Kernel.wordW_valBelow {P : Program} {fn : Func}
     · exact ⟨_, (Kernel.isGidx32_val hF hL hn hx ho ‹_› hP hfn hE).1⟩
     split at h
     · rename_i hs
-      simp only [Bool.or_eq_true] at hs
-      rcases hs with (hs | hs) | hs <;> exact ⟨_, Kernel.sreg_val hv hx ho hs hP hfn hE⟩
+      obtain ⟨⟨r, a⟩, hs⟩ := Option.isSome_iff_exists.1 hs
+      exact ⟨_, Kernel.sregOf_val hv hx ho hs hP hfn hE⟩
     split at h
     · rename_i r hres
       split at h
@@ -682,14 +803,17 @@ theorem Kernel.wordW_valBelow {P : Program} {fn : Func}
     split at h
     · rename_i ctx₁ op w' a hnd
       split at h
-      · rename_i hop
-        obtain ⟨qs, j, hqs, rfl, hj, hs, e⟩ := Kernel.nodeOf_valSelf hx ho hnd
-        obtain ⟨wa, ha, -⟩ := Option.map_eq_some_iff.1 h
-        obtain ⟨b, hb⟩ :=
-          ih (Kernel.prefix_blocks hx ho hqs).1 (Kernel.prefix_blocks hx ho hqs).2
-            (hldq hqs hj hs) (hlt hqs hj a (by simp [SNode.opnds])) ha
-        obtain ⟨c, hc⟩ := (Kernel.total_eval hb hb).2.2 op w' hop
-        exact ⟨_, e _ hc⟩
+      · rename_i wa ha
+        split at h
+        · rename_i hop
+          obtain ⟨qs, j, hqs, rfl, hj, hs, e⟩ := Kernel.nodeOf_valSelf hx ho hnd
+          obtain ⟨b, hb⟩ :=
+            ih (Kernel.prefix_blocks hx ho hqs).1 (Kernel.prefix_blocks hx ho hqs).2
+              (hldq hqs hj hs) (hlt hqs hj a (by simp [SNode.opnds])) ha
+          obtain ⟨c, hc⟩ := (Kernel.total_eval hb hb).2.2 op w'
+            (hop.elim (fun h => Or.inl h.1) fun h => Or.inr h.1)
+          exact ⟨_, e _ hc⟩
+        · cases h
       · cases h
     · rename_i ctx₁ op fl w' a b hnd
       split at h
@@ -752,7 +876,7 @@ ordered (`Kernel.ordered`), whether loads are read (`ld`; when it holds, the pat
 loads are words, `Kernel.IntLoads`) and operand `v` of its last block that `Kernel.wordWith`
 reads at width `w`: `v` has a word of width `w` as its value at the path's last block. A
 constant's, the global index's (`Kernel.isGidx_val`; in 32 bits, `Kernel.isGidx32_val`), a
-special register's (`Kernel.sreg_val`), a parameter's register's
+special register's (`Kernel.sregOf_val`), a parameter's register's
 (`Kernel.resolve_lastWith`), and an integer cast's, an operation's that `Kernel.binOkAt` accepts
 or an `icmp`'s on such words at the depth below (`Kernel.nodeOf_val`, `Kernel.binOkAt_intBin`,
 `Kernel.total_eval`), or a
@@ -921,14 +1045,14 @@ end
 takes**, for every program, kernel, fuel, scalars' parameters, and two contexts and operands
 whose node is one node `nd` of one block of a kind `Kernel.stepKind` takes: they have one
 `Kernel.total` (an integer operation, an `icmp` and a cast read the node and its block,
-`Kernel.isSreg` the operand's node). A `getelementptr`'s reads the operand's resolution
+`Kernel.sregOf` the operand's node). A `getelementptr`'s reads the operand's resolution
 (`Kernel.resolve`). -/
 theorem Kernel.total_congr {P : Program} {fn : Func} {fuel : Nat} {sc : List Nat}
     {ctx ctx' c : List Summary} {x x' : SVal} {nd : SNode}
     (h : Kernel.nodeOf fuel ctx x = some (c, nd)) (h' : Kernel.nodeOf fuel ctx' x' = some (c, nd))
     (hk : Kernel.stepKind nd = true) :
     Kernel.total P fn fuel sc ctx x = Kernel.total P fn fuel sc ctx' x' := by
-  unfold Kernel.total Kernel.isSreg
+  unfold Kernel.total Kernel.sregOf
   rw [h, h']
   cases nd <;> first | rfl | simp [Kernel.stepKind] at hk
 

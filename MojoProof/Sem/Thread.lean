@@ -919,7 +919,13 @@ parameter and return attributes `noundef`, `nonnull`, `range` and `align` (`with
 function. A defined function may have the function attributes `norecurse` (checked at calls),
 `convergent`, `noinline`, `nounwind` and the string attributes of `strAttrs`, and `byval`
 parameters, with `readonly`, `noundef` and `nonnull` only (`launchArgs` puts a `byval` copy at a
-nonzero address, so `nonnull` and `noundef` hold of it). A declaration checked as member `i` (the
+nonzero address, so `nonnull` and `noundef` hold of it). A parameter of a defined function that
+no operand of the function mentions (`Func.uses`) may also have `nofree`, `readnone`, `readonly`,
+`writeonly`, `captures(none)` and `nocapture`: each promises something of the ways the function
+uses that pointer (LangRef, "Parameter Attributes": "the function does not dereference that
+pointer argument", "the callee does not free the pointer argument", "the callee does not capture
+the pointer"), and a function that never reads the parameter uses it in none (Triton's two
+trailing scratch pointers). A declaration checked as member `i` (the
 member the program's `intrinsics` gives its name, at a call) is unsupported unless it declares `i`
 (`Func.declares`: `i`'s LLVM name and signature are its own, as `Intrinsic.ofDecl` requires, so a
 `Program` built otherwise cannot run `ctlz` on `i32` into a register of type `i64`). An intrinsic
@@ -929,7 +935,9 @@ Attributes", "Parameter Attributes"): `nounwind`, `nocallback`, `nofree` and the
 always (a hint: "This attribute indicates that this function is rarely called"); `noreturn` only
 if every call of it stops the run (`Effects.aborts`:
 `trap`; "This produces undefined behavior at runtime if the function ever does dynamically return");
-`nosync`, `willreturn` and `nocreateundeforpoison` (checked at calls) only if it completes alone;
+`nosync`, `willreturn` and `nocreateundeforpoison` (checked at calls) only if it completes alone,
+and `mustprogress` ("the function is required to return, unwind, or interact with the environment
+in an observable way") only then too, since such a member returns;
 `speculatable` only if it has no effect but its result; `memory(...)` only if it allows the member's
 accesses (all memory, read and written, for one that orders other memory); the parameter attributes
 `captures(none)` (no intrinsic here keeps a pointer), `readonly` unless it writes through its
@@ -1042,7 +1050,8 @@ def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intri
     | none, .flag "norecurse" | none, .flag "noinline" => pure ()
     | some _, .flag "nocallback" | some _, .flag "nofree" | some _, .flag "cold" => pure ()
     | some e, .flag "noreturn" => unless e.aborts do throw (broken a)
-    | some e, .flag "nosync" | some e, .flag "willreturn" | some e, .flag "nocreateundeforpoison" =>
+    | some e, .flag "nosync" | some e, .flag "willreturn" | some e, .flag "nocreateundeforpoison"
+    | some e, .flag "mustprogress" =>
       unless e.alone do throw (broken a)
     | some e, .flag "speculatable" => unless e.pure do throw (broken a)
     | some e, .args "memory" xs =>
@@ -1070,7 +1079,10 @@ def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intri
       unless (if byval then a matches .ty "byval" _ | .flag "readonly" | .flag "noundef"
             | .flag "nonnull"
           else value a || decl && (a matches .args "captures" [["none"]] | .flag "immarg" ||
-            a matches .flag "readonly" && !e.any (·.argWrite))) do
+            a matches .flag "readonly" && !e.any (·.argWrite)) ||
+            !decl && p.name.all (!fn.uses ·) && (a matches .flag "nofree" | .flag "readnone"
+              | .flag "readonly" | .flag "writeonly" | .args "captures" [["none"]]
+              | .flag "nocapture")) do
         throw (.unsupported s!"parameter attribute {a.name}")
 
 /-- `smax`, `smin`, `umax` or `umin` of two integer scalars. -/

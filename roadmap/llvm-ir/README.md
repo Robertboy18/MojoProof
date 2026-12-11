@@ -86,7 +86,7 @@ The LLVM IR the 127 corpus files use: every opcode the importer reads that some 
 
 ## Out of scope
 
-Opcodes the importer reads (51 keywords) that no corpus file uses, and intrinsic families no corpus file calls: the cards follow the corpus. Calls of functions defined in the module are calls, not intrinsics, and have no card of their own.
+Opcodes the importer reads (51 opcodes, 52 keywords: `tail` is a marker of `call`) that no corpus file uses, and intrinsic families no corpus file calls: the cards follow the corpus. Calls of functions defined in the module are calls, not intrinsics, and have no card of their own.
 
 ## Depends on
 

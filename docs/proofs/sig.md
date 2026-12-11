@@ -199,21 +199,14 @@ proved each one equal to the core's at `sig`: `racy` (`racy_sig`), `kept` (`kept
 section is the plan to remove them. Steps 1 to 5 removed `Grid.Faults`, `Grid.Done`, `racy`,
 `kept` and `Grid.Bad`. A removal deletes MojoProof's definition and its equivalence
 and states each use with the core's definition at `sig`; the headline theorems keep their names
-and what they say. The counts below are lines that
-name MojoProof's predicate (`git grep -c`, docstrings included, the core's names left out), in
-`MojoProof/` and in `MojoProofTest/`, and in brackets those in the modules below `Sig.lean`.
+and what they say.
 
 **First, `sig` below the five (step 0, done).** `sig` was defined in `MojoProof/Sem/Sig.lean`, above
 the 29 modules it imports. The five definitions were in two of them: `racy`, `kept`, `Grid.Faults`
 and `Grid.Done` in `Spec.lean` and `Grid.Bad` in `Bad.lean`. Their uses run through every module
 from `Spec.lean` up. `sig`'s definition reaches 23 definitions of MojoProof that were not below
-`Spec.lean`:
-- `Launch.Valid`, `Launch.maxGrid` and `Launch.maxBlock` (`Spec.lean`);
-- `phases` and `Access.bytes` (`Race.lean`);
-- `Trace.Same`, `Grid.Same`, `Stmt.pending`, `Thread.pending`, `Grid.pending`, `Grid.fired`,
-  `Block.shape`, `Val.NamesIn`, `Val.AllNamesIn` and `Scope.NamesIn` (`Schedule.lean`);
-- `Mem.Known` and `Mem.BytesIn` (`Names.lean`);
-- `Block.Agree`, `Reads`, `Mem.Agree`, `Mem.Op`, `Mem.apply` and `Mem.run` (`Frame.lean`).
+`Spec.lean`, from `Spec.lean` (`Launch.Valid`), `Race.lean` (`phases`), `Schedule.lean`
+(`Grid.pending`), `Names.lean` (`Mem.Known`) and `Frame.lean` (`Mem.run`).
 
 Step 0 moved these 23 definitions into a new module, `MojoProof/Sem/SigDef.lean`, between
 `Grid.lean` and `Spec.lean`. With them went `sig`, the 16 other definitions of `Sig.lean` it
@@ -229,8 +222,7 @@ the core other than `MojoProof/Core/Sound.lean`, which gained `Sound.of_lift` an
    `∃ n e, g.advance c n = .error e ∨ g.fire L c n = .error e`, which names no second
    definition. A proof that builds or takes apart a fault goes through `Grid.faults_iff`, since
    `sig.advance` and `sig.fire` are `Grid.advance` and `Grid.fire` under `Except.map`.
-   `Grid.Safe`, and with it `Grid.Sound`, now reads the core's faults. The plan counted 25 lines
-   in 10 modules and 12 in 4 test modules (16 in 6).
+   `Grid.Safe`, and with it `Grid.Sound`, now reads the core's faults.
 2. `Grid.Done` becomes `MojoProof.Core.Done sig (g, L, c)` (done: `Grid.Done` and `sig_done_iff` are
    deleted). The core's `Done` reads threads `0` to `N - 1` of the launch, and MojoProof's read
    every thread of the grid. `Grid.done_iff` (`Spec.lean`) is the core's `Done` at `sig` with the
@@ -251,8 +243,6 @@ the core other than `MojoProof/Core/Sound.lean`, which gained `Sound.of_lift` an
    - `Grid.sound_of_one_run` gains `hfin` (a done grid has no step), as `Sound.of_lift` below
      has it. `Grid.OneRun`'s `same_done`, `done_final` and `done_safe` read the core's `Done`, and
      the last two hold at the grids reachable from `g₀`, as the core's `OneRun` states them.
-
-   The plan counted 76 lines in 14 modules and 53 in 19 test modules (37 in 4).
 3. `racy` is deleted, with `racy_sig` and `sig_trace_agree`, its instance at the reachable grids
    (done). It could not become the core's `racy`: MojoProof's `racy` tested every trace, newest
    first, while the core's `racy` at `sig` reads a trace oldest first and takes each event's block
@@ -323,7 +313,7 @@ the core other than `MojoProof/Core/Sound.lean`, which gained `Sound.of_lift` an
    - The tests evaluate the core's `racy` and `kept` at a launch by `decide +kernel`, never by
      `rfl`; the four `from rfl` evaluations of `kept` are now `by decide +kernel`.
 
-   The plan counted 165 lines in 18 modules and 161 in 28 test modules (93 in 7). The English
+   The English
    word and the core's `racy` in docstrings are left: 61 lines in 16 modules and 62 in 15 test
    modules, besides `RaceSig.lean`.
 4. `kept` becomes `MojoProof.Core.kept sig ((tr.map (Event.toCore L)).reverse)` (done: `kept` and
@@ -352,9 +342,6 @@ the core other than `MojoProof/Core/Sound.lean`, which gained `Sound.of_lift` an
      gives it of each load.
    - `Access.kind_writes`, `Access.kind_frozen` (from `SigOneRun.lean`) and
      `Access.overlaps_iff_bytes` (from `Embed.lean`) moved to `Trace.lean`.
-
-   The plan counted 123 lines in 30 modules and 87 in 29 test modules (46 in 11), the English
-   word in docstrings included.
 5. `Grid.Bad` is last, since its parts are the other four (done). MojoProof's `Grid.Bad` was a
    fault, a racy trace, a broken `!invariant.load` promise or a race enabled at a running thread
    (`Grid.RaceEnabled`). The core's `Bad` at `sig` has the same parts in the core's terms, and
@@ -366,7 +353,7 @@ the core other than `MojoProof/Core/Sound.lean`, which gained `Sound.of_lift` an
    grid's terms: a running thread whose pending events in front of the trace race, or a fire
    that completes at a racy trace. `Grid.start_sound`'s `hz` and `hb` are
    `MojoProof.Core.Done sig (z, L, c)` and `¬ MojoProof.Core.Bad sig (z, L, c)`, which say the same at its
-   run's last grid. The plan counted 39 lines in 8 modules and 40 in 12 test modules (22 in 3).
+   run's last grid.
    - A bad grid says the same as before at every grid. A race enabled says more: it adds the
      fire case. Where it is a premise (`Grid.Same.raceEnabled`, `Grid.Step.raceEnabled`,
      `Grid.Done.not_raceEnabled`, `Grid.owned_race`), the theorem is stronger; where it is a

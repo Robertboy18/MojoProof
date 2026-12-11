@@ -16,8 +16,11 @@ line. Alternatively, comments can start with /* and terminate with */." So `;` t
 CR byte, as LLVM 15.0.7's `LLLexer::SkipLineComment` ends one at `'\n'` or `'\r'` (so the text
 after a lone CR is read, as both `llvm-as` read it), and `/*` to the next `*/` (anywhere between
 tokens, such as `/* (inf) */` among a call's arguments; an unterminated one is refused). A line
-is counted at each LF (a CR LF counts one line, a lone CR none, as both `llvm-as` number lines),
-and a CR elsewhere is a blank between tokens. Labels follow `LLLexer`'s label tokens (LangRef,
+is counted at each LF byte of the text: between tokens, inside a `/* */` comment and inside a
+quoted string or name (`@"a` LF `b"`, `!"a` LF `b"`, whose LF the string keeps), so a CR LF counts
+one line and a lone CR none, inside a string too (a CR there is the string's byte), as both
+`llvm-as` number the lines of a diagnostic; a token is at the line it starts on. A CR outside a
+string or comment is a blank between tokens. Labels follow `LLLexer`'s label tokens (LangRef,
 "Identifiers", the named values `[%@][-a-zA-Z$._][-a-zA-Z$._0-9]*`, and "Functions": a basic block
 may have a label): a run of name characters `[-a-zA-Z$._0-9]` written right before a colon is a
 label, numbered when it is all digits (`21:` is the integer `21` followed by the punctuation `:`)
@@ -118,23 +121,27 @@ private partial def scan (s : ByteArray) (p : UInt8 → Bool) (i : Nat) : Nat :=
 
 /-- Decode the body of a string literal starting after the opening quote, as LLVM's lexer does
 (`UnEscapeLexed`, in its order): `\\` is `\`, then `\XX`, two hex digits, is the byte `XX`, and any
-other `\` is kept as the byte `\` (so `"s\zz"` is the string `s\zz`). Returns the string and the
-index after the closing quote. -/
-private partial def lexString (s : ByteArray) (i : Nat) (acc : ByteArray) :
-    Except String (String × Nat) :=
+other `\` is kept as the byte `\` (so `"s\zz"` is the string `s\zz`). Returns the string, the
+index after the closing quote and the number `n` plus the number of LF bytes written in the body
+(a raw line break inside the quotes, kept in the string; a CR counts none). An error carries its
+message and the number `n` plus the LF bytes read before the failing byte (the closing quote of a
+body that is not UTF-8, or the end of the file for an unterminated string), so that the lexer
+reports the failing byte's line, as LLVM's lexer does. -/
+private partial def lexString (s : ByteArray) (i : Nat) (acc : ByteArray) (n : Nat := 0) :
+    Except (String × Nat) (String × Nat × Nat) :=
   if h : i < s.size then
     let b := s[i]
     if b == 34 then
       match String.fromUTF8? acc with
-      | some t => .ok (t, i + 1)
-      | none => .error "string literal is not valid UTF-8"
+      | some t => .ok (t, i + 1, n)
+      | none => .error ("string literal is not valid UTF-8", n)
     else if b == 92 then
-      if i + 1 < s.size && s[i+1]! == 92 then lexString s (i + 2) (acc.push 92)
+      if i + 1 < s.size && s[i+1]! == 92 then lexString s (i + 2) (acc.push 92) n
       else if i + 2 < s.size && isHex s[i+1]! && isHex s[i+2]! then
-        lexString s (i + 3) (acc.push (hexVal s[i+1]! * 16 + hexVal s[i+2]!).toUInt8)
-      else lexString s (i + 1) (acc.push 92)
-    else lexString s (i + 1) (acc.push b)
-  else .error "unterminated string literal"
+        lexString s (i + 3) (acc.push (hexVal s[i+1]! * 16 + hexVal s[i+2]!).toUInt8) n
+      else lexString s (i + 1) (acc.push 92) n
+    else lexString s (i + 1) (acc.push b) (if b == 10 then n + 1 else n)
+  else .error ("unterminated string literal", n)
 
 private def natOf (s : ByteArray) (i j : Nat) : Nat :=
   (List.range (j - i)).foldl (fun n k => n * 10 + (s[i + k]! - 48).toNat) 0
@@ -200,20 +207,23 @@ or a run of name characters not
 starting with a digit. Tokens keep the name as a string, so a quoted name that `quotedBad`
 refuses (empty, with a NUL, or all digits) is refused: `%"0"` is a named value, not the unnamed
 `%0` (LangRef, "Identifiers"). An unquoted name that is a minus sign and digits (`%-0`) is the
-named value of that name, as LLVM reads it, never the numbered value of its digits. -/
+named value of that name, as LLVM reads it, never the numbered value of its digits. Returns the
+name, the index after it and the number of LF bytes in it (`lexString`'s, 0 when unquoted). An
+error carries the number of LF bytes before the failing byte (`lexString`'s; 0 for a name that
+`quotedBad` or `num` refuses, which is reported at its sigil's line). -/
 private def lexName (num : Nat → Except String String) (s : ByteArray) (i : Nat) :
-    Except String (String × Nat) :=
+    Except (String × Nat) (String × Nat × Nat) :=
   if i < s.size && s[i]! == 34 then do
-    let (n, j) ← lexString s (i + 1) .empty
-    if let some e := quotedBad n then throw e
-    return (n, j)
+    let (n, j, k) ← lexString s (i + 1) .empty
+    if let some e := quotedBad n then throw (e, 0)
+    return (n, j, k)
   else if i < s.size && isDigit s[i]! then do
     let j := scan s isDigit i
-    return (← num (natOf s i j), j)
+    return (← (num (natOf s i j)).mapError (·, 0), j, 0)
   else
     let j := scan s isNameChar i
-    if j == i then .error "empty name after sigil" else do
-      return (← slice s i j, j)
+    if j == i then .error ("empty name after sigil", 0) else do
+      return (← (slice s i j).mapError (·, 0), j, 0)
 
 /-- The end of a named label at `i`, as `LLLexer` reads one: a run of name characters
 (`isNameChar`, `[-a-zA-Z$._0-9]`) from `i` that is followed right away by a colon and is not all
@@ -331,14 +341,21 @@ private partial def mdNameOf (s : ByteArray) (i j : Nat) (acc : ByteArray) : Exc
     | some t => .ok t
     | none => .error "a metadata name that is not valid UTF-8"
 
-/-- The lexer loop: from byte `i` at line `line`, the tokens after `acc`. An LF counts a line;
-a CR, a space or a tab is a blank; a `;` comment ends at the next LF or CR, which is then read. -/
+/-- The lexer loop: from byte `i` at line `line`, the tokens after `acc`. An LF counts a line,
+between tokens, inside a `/* */` comment and inside a quoted string or name (the token starts at
+its first line, the next token at the line after its last LF); a CR, a space or a tab is a blank;
+a `;` comment ends at the next LF or CR, which is then read. An error is reported at its line: in a
+quoted string or name, the failing byte's (`lexString`); in an unterminated `/*` comment, the
+comment's first line. -/
 private partial def go (s : ByteArray) (i line : Nat) (acc : Array Token) :
     Except String (Array Token) :=
   if h : i < s.size then
     let b := s[i]
     let err (m : String) : Except String (Array Token) := .error s!"line {line}: {m}"
+    let errL (e : String × Nat) : Except String (Array Token) :=
+      .error s!"line {line + e.2}: {e.1}"
     let push (t : Tok) (j : Nat) := go s j line (acc.push ⟨t, line⟩)
+    let pushL (t : Tok) (j n : Nat) := go s j (line + n) (acc.push ⟨t, line⟩)
     if b == 10 then go s (i + 1) (line + 1) acc
     else if b == 32 || b == 9 || b == 13 then go s (i + 1) line acc
     else if b == 59 then go s (scan s (fun c => c != 10 && c != 13) i) line acc
@@ -348,13 +365,13 @@ private partial def go (s : ByteArray) (i line : Nat) (acc : Array Token) :
       | none => err "unterminated /* comment"
     else if b == 37 || b == 64 then
       match lexName (sigName (if b == 37 then '%' else '@')) s (i + 1) with
-      | .ok (n, j) => push (if b == 37 then .loc n else .glob n) j
-      | .error m => err m
+      | .ok (n, j, k) => pushL (if b == 37 then .loc n else .glob n) j k
+      | .error e => errL e
     else if b == 33 then
       if i + 1 < s.size && s[i+1]! == 34 then
         match lexString s (i + 2) .empty with
-        | .ok (t, j) => push (.mdStr t) j
-        | .error m => err m
+        | .ok (t, j, k) => pushL (.mdStr t) j k
+        | .error e => errL e
       else if i + 1 < s.size && isDigit s[i+1]! then
         let j := scan s isDigit (i + 1)
         let n := natOf s (i + 1) j
@@ -374,8 +391,8 @@ private partial def go (s : ByteArray) (i line : Nat) (acc : Array Token) :
         | .error m => err m
     else if b == 34 then
       match lexString s (i + 1) .empty with
-      | .ok (t, j) => push (.str t) j
-      | .error m => err m
+      | .ok (t, j, k) => pushL (.str t) j k
+      | .error e => errL e
     else if let some j := labelEnd s i then
       match slice s i j with
       | .ok k => push (.kw k) j

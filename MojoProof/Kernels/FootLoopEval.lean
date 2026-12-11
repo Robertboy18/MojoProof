@@ -8,11 +8,12 @@ import MojoProof.Kernels.FootHold
 Layer 2 of the footprint route through a counted loop (docs/proofs/safe.md, "The footprint
 through a counted loop (plan)"): `Kernel.loopOf_counter`, for every program and kernel whose chain
 `Kernel.loopOf` reads (MojoProof/Kernels/FootLoop.lean), the counter's value at the head of each
-round, its bound and the round's guard. The lemmas it reads on paths whose blocks end in `phi`
-exits (MojoProof/Kernels/FootEval.lean's are on paths with none): `Kernel.nodeOf` and
-`Kernel.keyOf` on a context of one summary (`Kernel.nodeOf_one`, `Kernel.keyOf_one_inl`,
-`Kernel.keyIs_one`); the step (`Kernel.isInc_eval`, `Kernel.stepOf_eval`); the register of a
-header's phi after an edge (`Kernel.edge_phi`); the guard (`Kernel.guard_dest`,
+round, its bound, and the header's branch: its exit selects the round exactly when the counter is
+below the trip, which says nothing of the round's obligations. The lemmas it reads on paths whose
+blocks end in `phi` exits (MojoProof/Kernels/FootEval.lean's are on paths with none):
+`Kernel.nodeOf` and `Kernel.keyOf` on a context of one summary (`Kernel.nodeOf_one`,
+`Kernel.keyOf_one_inl`, `Kernel.keyIs_one`); the step (`Kernel.isInc_eval`, `Kernel.stepOf_eval`);
+the register of a header's phi after an edge (`Kernel.edge_phi`); the guard (`Kernel.guard_dest`,
 `Kernel.guard_iff`, `Kernel.guardOf_ok`); the bound through the rounds (`Kernel.boundVal_keep`,
 `Kernel.boundVal_last`). Not proved here: that the bound's value is the value `Kernel.tripOf`
 reads at the arguments (`Kernel.loopOf_counter`'s premise `hT`).
@@ -506,6 +507,127 @@ theorem Kernel.boundVal_last {c : Bool} {fn : Func} {l : Nat} {H : Summary}
   | int w' i' => exact hb
   | _ => simp [Kernel.boundVal] at hb
 
+/-- **What a successful `Kernel.loopOfChain` checked**, for every kernel `fn`, chain `C` with one
+loop `L` (`hL`) and counted loop `F` it gives: at some fuel, the header's guard toward the round
+(`Kernel.guardOf`) is the condition `cnd` at polarity `pol`, a node `icmp p w x b` of the header
+(`Kernel.nodeOf`) that `Kernel.ltPol` reads as a signed test below a bound; `x` is the register
+`r` at the header's entry and `b` an operand of key `bk` (`Kernel.keyOf`) that the rounds keep
+(`Kernel.keptBound`), of which `Kernel.tripOf` reads `trip` in the header's context after the
+path into the loop; the header block `hb` of `fn` has `r` as the `k`-th of its leading phis
+(`st`, an integer phi at width `w` with incoming list `inc`, no later phi setting `r`), whose
+value on the edge into the loop is the literal 0 and on the edge back a register `r'`; no block
+of the round sets `r`; the round is flat (`Kernel.flat`); the edge into the loop and the edge
+back enter the header's phis; the round's last block sets `r'` to `v`, a step of 1 from `r`
+(`Kernel.stepOf`); and `F` is `⟨L.h, r, trip⟩`. The checks `Kernel.loopOfChain` runs, read back
+in order; `Kernel.loopOf_counter` and `Kernel.loopOf_trip` take them from here. -/
+theorem Kernel.loopOfChain_ok {fn : Func} {C : LoopChain} {F : Kernel.FootLoop} {L : LoopSeg}
+    (hL : C.loops = [L]) (h : Kernel.loopOfChain fn C = .ok F) :
+    ∃ (fuel : Nat) (cnd : SVal) (pol : Bool) (c₁ : List Summary) (p : ICmp) (w : Nat)
+      (x b : SVal) (r : Nat) (bk : Nat ⊕ (Nat × SVal)) (trip : Kernel.Extent) (hb : LLVM.Block) (k : Nat)
+      (st : Stmt) (inc : List (Value × Nat)) (l0 r' l' : Nat) (v : SVal),
+      Kernel.guardOf L.H ((L.B.head?.map (·.1)).getD L.h) = .ok (cnd, pol) ∧
+      Kernel.nodeOf fuel [L.H] cnd = some (c₁, .icmp p w x b) ∧
+      Kernel.ltPol p pol = true ∧
+      Kernel.keyOf fuel c₁ x = some (.inl r) ∧
+      Kernel.keyOf fuel c₁ b = some bk ∧
+      Kernel.keptBound fn L.H L.B b = true ∧
+      Kernel.tripOf fn fuel w (L.H :: (((C.l, C.ds, C.S) :: C.E).map (·.2.2)).reverse) b =
+        some trip ∧
+      fn.blocks.find? (·.label == L.h) = some hb ∧
+      (hb.stmts.toList.takeWhile isPhi).findIdx? (·.res == some r) = some k ∧
+      (hb.stmts.toList.takeWhile isPhi)[k]? = some st ∧
+      ((hb.stmts.toList.takeWhile isPhi).drop (k + 1)).all (·.res != some r) = true ∧
+      st.inst = .phi (.int w) inc ∧
+      inc.find? (·.2 == (Kernel.lastOf C.l C.S C.E).1) = some (.int 0, l0) ∧
+      inc.find? (·.2 == (Kernel.lastOf L.h L.H L.B).1) = some (.loc r', l') ∧
+      ((L.h, L.dh, L.H) :: L.B).all (fun e => (e.2.2.regs.lookup r).isNone) = true ∧
+      Kernel.flat L.H L.B = true ∧
+      ((Kernel.lastOf C.l C.S C.E).2.exit matches .phi _ _ _) = true ∧
+      ((Kernel.lastOf L.h L.H L.B).2.exit matches .phi _ _ _) = true ∧
+      (Kernel.lastOf L.h L.H L.B).2.regs.lookup r' = some v ∧
+      Kernel.stepOf fuel w [(Kernel.lastOf L.h L.H L.B).2] (.inl r) bk v = true ∧
+      F = ⟨L.h, r, trip⟩ := by
+  unfold Kernel.loopOfChain at h
+  simp only [hL] at h
+  split at h
+  rotate_left
+  · cases h
+  rw [Except.bind_eq_ok] at h
+  obtain ⟨⟨cnd, pol⟩, hg, h⟩ := h
+  simp only at h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  split at h
+  rotate_left
+  · cases h
+  rename_i _ c₁ p w₀ x b hn _ hpol _ r hx _ bk hbk _ hkept _ trip htrip _ hb hhb _ k hk _ st hst
+    _ hdrop _ w' inc hinst _ hww _ i₀ l0 hinit _ hi0 _ r' l' hlat _ hfree _ hflat _ hexits _ v hv _
+    hstep
+  simp only [pure, Except.pure, Except.ok.injEq] at h
+  have hw' : w' = w₀ := by simpa using hww
+  subst w'
+  have hi0' : i₀ = 0 := by simpa using hi0
+  subst i₀
+  simp only [Bool.and_eq_true] at hexits
+  exact ⟨_, cnd, pol, c₁, p, w₀, x, b, r, bk, trip, hb, k, st, inc, l0, r', l', v, hg, hn, hpol, hx,
+    hbk, hkept, htrip, hhb, hk, hst, hdrop, hinst, hinit, hlat, hfree, hflat, hexits.1, hexits.2,
+    hv, hstep, h.symm⟩
+
 /-- **The counter at each round's head**, for every program `P`, kernel `fn`, flag `c` and result
 `(C, F)` of `Kernel.loopOf P fn c` (`hl`: the chain is `fn`'s own, `Kernel.chainOf P fn c`), with
 `L` the chain's one loop (`hL`). The heads are the iterates `(Valuation.roundWith c L.h L.H
@@ -517,10 +639,12 @@ the value `Kernel.tripOf` reads, not proved here); the premises of the path into
 its edge into the header (`hin`, `EdgeWith`), and the header's phis evaluating on that edge
 (`hpin`, `Kernel.PhisOn`); the premises of the first `n` rounds (`RoundWith`) with their phis
 (`hR`). Conclusions at the head after `n` rounds: `F.head` is the header; `n ≤ F.trip.eval args`;
-the counter's register `F.ctr` holds the word `n` of the comparison's width `w`; and the header's
-exit goes into the round (to the round's second block, or the header on a round of one block)
-exactly when `n < F.trip.eval args`. From a head at `i < F.trip.eval args` the next head holds `i
-+ 1` (the conclusion at `n = i + 1`). -/
+the counter's register `F.ctr` holds the word `n` of the comparison's width `w`; and the header
+selects the round (its exit goes to the round's block after the header, the header itself on a
+round of one block) exactly when `n < F.trip.eval args`. That is the branch's destination alone
+and says nothing of the round's obligations: `hR` holds for the rounds before `n` only, so at
+`n = 0` the header can select a round whose first load faults. From a head at `i < F.trip.eval
+args` the next head holds `i + 1` (the conclusion at `n = i + 1`). -/
 theorem Kernel.loopOf_counter {P : Program} {fn : Func} {c : Bool} {C : LoopChain}
     {F : Kernel.FootLoop} (hl : Kernel.loopOf P fn c = .ok (C, F)) {L : LoopSeg}
     (hL : C.loops = [L]) {V : Valuation} (hF : V.fn = fn) {w : Nat} {B : BitVec w}
@@ -547,79 +671,9 @@ theorem Kernel.loopOf_counter {P : Program} {fn : Func} {c : Bool} {C : LoopChai
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hl
   obtain ⟨rfl, rfl⟩ := hl
   clear hC'
-  unfold Kernel.loopOfChain at hF'
-  simp only [hL] at hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  rw [Except.bind_eq_ok] at hF'
-  obtain ⟨⟨cnd, pol⟩, hg, hF'⟩ := hF'
-  simp only at hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  split at hF'
-  rotate_left
-  · cases hF'
-  rename_i _ c₁ p w₀ x b hn _ hpol _ r hx _ bk hbk _ hkept _ trip htrip _ hb hhb _ k hk _ st hst
-    _ hdrop _ w' inc hinst _ hww _ i₀ l0 hinit _ hi0 _ r' l' hlat _ hfree _ hflat _ hexits _ v hv _
-    hstep
-  simp only [pure, Except.pure, Except.ok.injEq] at hF'
-  subst hF'
+  obtain ⟨_, cnd, pol, c₁, p, w₀, x, b, r, bk, trip, hb, k, st, inc, l0, r', l', v, hg, hn, hpol,
+    hx, hbk, hkept, htrip, hhb, hk, hst, hdrop, hinst, hinit, hlat, hfree, hflat, hex₁, hex₂, hv,
+    hstep, rfl⟩ := Kernel.loopOfChain_ok hL hF'
   obtain ⟨j, rfl, rfl, hj⟩ := Kernel.nodeOf_one hn
   have hxr := Kernel.keyOf_one_inl hx
   subst hxr
@@ -635,12 +689,7 @@ theorem Kernel.loopOf_counter {P : Program} {fn : Func} {c : Bool} {C : LoopChai
   simp only [Option.some.injEq, SNode.icmp.injEq] at hj'
   obtain ⟨hp', hw0, hx'', hb''⟩ := hj'
   subst p' w₀ x' b'
-  have hw' : w' = w := by simpa using hww
-  subst w'
-  have hi0' : i₀ = 0 := by simpa using hi0
-  subst i₀
   simp only [List.all_cons, Bool.and_eq_true] at hfree
-  simp only [Bool.and_eq_true] at hexits
   have hres : st.res = some r := by
     have := List.of_findIdx?_eq_some hk
     rw [hst] at this
@@ -657,7 +706,7 @@ theorem Kernel.loopOf_counter {P : Program} {fn : Func} {c : Bool} {C : LoopChai
     omega
   have h0 : (Valuation.roundWith c C'.l C'.S C'.E V).regs r =
       some (.bits w (BitVec.ofNat w 0)) := by
-    obtain ⟨y, hy, hr0⟩ := Kernel.edge_phi hin hpin hF hexits.1 hhb hst hres hdrop hinst hinit
+    obtain ⟨y, hy, hr0⟩ := Kernel.edge_phi hin hpin hF hex₁ hhb hst hres hdrop hinst hinit
     have := hy.symm.trans (evalV_int_ofNat _ w 0)
     cases this
     exact hr0
@@ -685,7 +734,7 @@ theorem Kernel.loopOf_counter {P : Program} {fn : Func} {c : Bool} {C : LoopChai
     have hlt : m < B.toInt.toNat := (hguard m hr hle).1 (Kernel.round_dest hround)
     refine ⟨hlt, ?_⟩
     rw [Function.iterate_succ_apply']
-    obtain ⟨y, hy, hry⟩ := Kernel.edge_phi hround hph (hFm m) hexits.2 hhb hst hres hdrop hinst hlat
+    obtain ⟨y, hy, hry⟩ := Kernel.edge_phi hround hph (hFm m) hex₂ hhb hst hres hdrop hinst hlat
     rw [hry]
     have hreg := Kernel.evalV_loc_inv hy
     have hreg' : regVal (((Valuation.roundWith c L.h L.H L.B)^[m]
