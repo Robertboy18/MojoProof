@@ -1204,11 +1204,11 @@ theorem grid {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     refine ⟨(Grid.start_ctx h n).1, (Grid.start_ctx h n).2.2.1, hg, ?_, by omega,
       f, hf, hfn, Option.some.inj (hlb.symm.trans rfl), hpc, hal, ?_, ?_, ?_, ?_, ?_⟩
     · simp only [(Grid.start_ctx h n).2.1, Owner.admits, hv1, beq_self_eq_true]
-    · exact Grid.start_scalar h hn' hf (i := 0) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ => rfl
-    · exact Grid.start_scalar h hn' hf (i := 1) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ => rfl
-    · exact Grid.start_scalar h hn' hf (i := 2) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ => rfl
-    · exact Grid.start_scalar h hn' hf (i := 4) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ => rfl
-    · exact Grid.start_scalar h hn' hf (i := 5) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ => rfl
+    · exact Grid.start_scalar h hn' hf (i := 0) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ _ => rfl
+    · exact Grid.start_scalar h hn' hf (i := 1) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ _ => rfl
+    · exact Grid.start_scalar h hn' hf (i := 2) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ _ => rfl
+    · exact Grid.start_scalar h hn' hf (i := 4) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ _ => rfl
+    · exact Grid.start_scalar h hn' hf (i := 5) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ _ => rfl
   have hk : ∀ q x, m.blocks q = some x → g₀.mem.blocks q = some x := fun _ _ => Grid.start_blocks h
   have hm : ∀ g < L.grid .x, Bufs N K p0 bA bB (sb g) g A B g₀.mem := fun g hg =>
     ⟨hb0.of_block (hk _), hf0.of_block (hk _), hbA.of_block (hk _), hbB.of_block (hk _),

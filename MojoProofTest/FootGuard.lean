@@ -247,7 +247,7 @@ theorem copy_float :
 /-- A kernel of one block, `ret void`, with one parameter, a pointer marked `byval({ ptr, i64 })`
 once, which the importer accepts; `qF` and `qI` replace its parameter in Lean (the importer refuses
 both). -/
-def retText : String :=
+def retText : String := Target.nvptx.layoutLine ++
   "define ptx_kernel void @k(ptr noundef byval({ ptr, i64 }) %0) {\n  ret void\n}\n"
 
 /-- An `i32` parameter marked `byval(i32)`: `byval` on a non-pointer. -/
@@ -414,7 +414,7 @@ def untrunc (c : String) : String :=
 
 /-- `retText` with its parameter's `byval` type `{ ptr, i8, i32 }`, which has three padding
 bytes after its `i8` at the default layout. -/
-def padText : String :=
+def padText : String := Target.nvptx.layoutLine ++
   "define ptx_kernel void @k(ptr noundef byval({ ptr, i8, i32 }) %0) {\n  ret void\n}\n"
 
 -- A `byval` type with padding: the importer accepts it and its parameter passes

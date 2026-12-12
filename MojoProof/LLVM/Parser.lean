@@ -35,10 +35,10 @@ it reads and does not keep (`St.drop`): a call's `tail` marker, refused in a fun
 caller's frame (`definition`); the attribute group `#n` after a call's arguments, refused unless
 the module defines it with `nounwind` and `convergent` only (`top`); and a function's
 unnamed_addr or local_unnamed_addr keyword (`header`). The semantics reads none of the three
-where the checks pass (docs/TRUST.md, T12). `parseTokens` returns the text's tokens with those respelled,
-the names put in and the dropped ones left out, the three normalizations of the fidelity check
-(`printDiff`), each at a position the parser reports: the printer prints every name and those
-spellings, so a printed module has exactly those tokens.
+where the checks pass (docs/TRUST.md, T12). `parseTokens` returns the text's tokens with those
+respelled, the names put in and the dropped ones left out, the three normalizations of the
+fidelity check (`printDiff`), each at a position the parser reports: the printer prints every
+name and those spellings, so a printed module has exactly those tokens.
 Local names are interned: each function's names, in the order the parser meets them, form its
 table `Func.names`, and a local is its index there; a local name outside a function is refused,
 and so is one in an aggregate constant or a constant expression.
@@ -505,29 +505,30 @@ def _root_.MojoProof.LLVM.Attr.valueKind? : Attr → Option String
   | .int k _ | .ty k _ | .args k _ => some k
   | .str k _ => some s!"\"{k}\""
 
-/-- A run of attributes, each with the position of its first token. -/
-private partial def attrRun : P (List (Nat × Attr)) := do
+/-- A run of attributes after attributes whose valued kinds (`Attr.valueKind?`) are `seen`: an
+attribute of a valued kind already seen is refused at its first token's line as soon as it is
+read, before the rest of the run. -/
+private partial def attrRun (seen : List String) : P (List Attr) := do
   let p := (← get).pos
   match ← attr? with
-  | some a => return (p, a) :: (← attrRun)
+  | some a =>
+    let seen ← match a.valueKind? with
+      | some k =>
+        if k ∈ seen then failAt p s!"unsupported repeated attribute '{k}'" else pure (k :: seen)
+      | none => pure seen
+    return a :: (← attrRun seen)
   | none => return []
 
 /-- A run of attributes: a parameter's, a function's result's, a call's argument's or an attribute
 group's (every list of attributes the parser reads). A run in which a kind that carries a value
 (`Attr.valueKind?`) occurs twice is refused at the second's line, with the message
-`unsupported repeated attribute '<kind>'`: LLVM's reader (`llvm-as` 24.0.0git) keeps the last
+`unsupported repeated attribute '<kind>'`, when the second is read (`attrRun`: an error later in
+the run is not reached): LLVM's reader (`llvm-as` 24.0.0git) keeps the last
 `range` of a run (it reads `range(i64 0, 2) range(i64 -1, 1)` as `range(i64 -1, 1)`), where the
 semantics would apply each (`withAttrs`), so this library reads no repeat of a valued kind. A
 repeated bare keyword (`noundef noundef`) is kept: the semantics reads two as one (`withAttrs`
 tests `noundef` by membership, and a second `nonnull` changes no value). -/
-def attrs : P (List Attr) := do
-  let as ← attrRun
-  let mut seen : List String := []
-  for (p, a) in as do
-    if let some k := a.valueKind? then
-      if k ∈ seen then failAt p s!"unsupported repeated attribute '{k}'"
-      seen := k :: seen
-  return as.map (·.2)
+def attrs : P (List Attr) := attrRun []
 
 /-! ## Instructions -/
 
@@ -709,7 +710,8 @@ partial def inst (op : String) : P Inst := do
       else pure none
     let ord ← choice ordering? "ordering"
     return .atomicrmw v o p x sc ord (← align? "atomicrmw")
-  | _ => fail s!"unsupported instruction '{op}'"
+  -- at the opcode's line: the opcode is the token before the current one, nothing after it read
+  | _ => failAt ((← get).pos - 1) s!"unsupported instruction '{op}'"
 
 /-- Metadata attachments `, !name !n`. -/
 private partial def attachments : P (List (String × Nat)) := do
@@ -753,8 +755,9 @@ private def isTerm (k : String) : Bool := k ∈ ["ret", "br", "switch", "unreach
 
 /-- Whether an instruction has a result: every one but `store` and a `call` of type `void`
 (LangRef: such an instruction, unnamed, takes the next number). The parser numbers an unnamed
-one by it, and the importer's check of a module built otherwise counts its slot by it
-(`Func.numNames`). -/
+one by it and refuses a named one without a result at its name's line (`block`; LangRef, "Void
+Type": "The void type does not represent any value"), and the importer's check of a module built
+otherwise counts its slot by it (`Func.numNames`). -/
 def hasResult : Inst → Bool
   | .store .. => false
   | .call _ .void _ _ => false
@@ -774,6 +777,9 @@ partial def block (lbl : Nat) : P Block := do
         bump
         if isTerm op then fail s!"terminator '{op}' cannot have a result"
         let i ← inst op; let md ← attachments
+        unless hasResult i do
+          failAt pos "a result name on an instruction that has no result, a store or a call of \
+            type void (LangRef, \"Void Type\": \"The void type does not represent any value\")"
         go (acc.push { res := some (← define r pos), inst := i, md })
       | _ => unsupported "instruction"
     | .kw op =>

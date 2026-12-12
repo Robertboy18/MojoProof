@@ -286,8 +286,8 @@ theorem reads_sound {c : Ctx} (hP : c.prog = readP) {t : Thread} {m : Mem} {f : 
 /-- The LLVM text of a kernel `@k` of two blocks with an `alloca` each, numbered as LLVM numbers
 unnamed values (LangRef, "Identifiers": parameters, block labels and results share one counter,
 the entry block taking `%0`): block `%0` is `%1 = alloca i32, align 4` then `br label %2`,
-block `%2` is `%3 = alloca i32, align 4` then `ret void`. -/
-def pathText : String :=
+block `%2` is `%3 = alloca i32, align 4` then `ret void`, after NVPTX's first layout line. -/
+def pathText : String := Target.nvptx.layoutLine ++
   "define ptx_kernel void @k() {\n  %1 = alloca i32, align 4\n  br label %2\n\n2:\n" ++
   "  %3 = alloca i32, align 4\n  ret void\n}\n"
 
@@ -300,14 +300,16 @@ def pathK : Func :=
     blocks := #[⟨0, #[{ res := some 1, inst := .alloca (.int 32) none (some 4) }], .br 2⟩,
       ⟨2, #[{ res := some 3, inst := .alloca (.int 32) none (some 4) }], .ret none⟩] }
 
-/-- The program `Module.check` makes of `pathText`'s module (one kernel `@k`, the default data
-layout, no intrinsics), with the empty digest (the `#guard` below checks it). -/
+/-- The program `Module.check` makes of `pathText`'s module (one kernel `@k`, NVPTX's first data
+layout, `Target.nvptxLayout`, no intrinsics), with the empty digest (the `#guard` below checks
+it). -/
 def pathP : Program :=
-  { module := { (default : Module) with funcs := #[pathK] }, sha256 := "", layout := {},
-    intrinsics := [], kernels := ["k"] }
+  { module := { (default : Module) with
+      datalayout := Target.nvptx.layouts.head?, funcs := #[pathK] }
+    sha256 := "", layout := Target.nvptxLayout, intrinsics := [], kernels := ["k"] }
 
 -- the parser takes `pathText` to `pathP`'s module, and `Module.check` (with the
--- empty digest) to `pathP`, every field (`Program.diff`); `Module.twice` finds no id defined twice
+-- empty digest) to `pathP` (`Program.diff`); `Module.twice` finds no id defined twice
 #guard match parse pathText.toUTF8 >>= (·.check "") with
   | .ok p => p.diff pathP == [] && p.module.twice == none
   | .error _ => false

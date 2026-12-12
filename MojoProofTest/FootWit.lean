@@ -19,7 +19,9 @@ each kernel checked against the parser:
   `ptr addrspace(1) nonnull align 32` one. `mojo_foot ptrFam`'s witness gives the pointer a
   read-only global block of its own, block 1, of one zero byte at address 32 (`ptrFam.wit`, its
   statement pinned). The pointer to block 0 (the witness before) fails `Kernel.attrsOk`
-  (`ptr_zero`), and so does a pointer to that block at address 16 (`ptr_16`).
+  (`ptr_zero`), and so does a pointer to that block at address 16 (`ptr_16`). At the witness the
+  attributes give the arguments back on every memory that keeps its blocks, and not on every
+  memory (`ptr_attrs_kept`); the start succeeds there by `Grid.start_ok` (`ptr_start`).
 * `F32`: `posFam.foot` (MojoProofTest/FootFams.lean, vector_addition's footprint with a `range`
   count) with each buffer's alignment 32, a footprint built here, not one `Kernel.footOf` gives
   for vector_addition's `float` accesses. `footWitness` gives its buffers the slot count 2, so
@@ -41,8 +43,8 @@ open MojoProofTest.FootFams
 /-! ### A `range` scalar: `coversFor` without `mojo_kernel`'s step 5 -/
 
 /-- The LLVM text of a kernel `@k` with one `i32 noundef range(i32 0, 2)` parameter and the one
-block `%2 = add i32 1, 1` then `ret void`. -/
-def rangeText : String :=
+block `%2 = add i32 1, 1` then `ret void`, after NVPTX's first layout line. -/
+def rangeText : String := Target.nvptx.layoutLine ++
   "define ptx_kernel void @k(i32 noundef range(i32 0, 2) %0) {\n  %2 = add i32 1, 1\n  \
     ret void\n}\n"
 
@@ -85,8 +87,9 @@ run_cmd do
 /-! ### An unused plain pointer -/
 
 /-- The LLVM text of a kernel `@k` with an unused `i32` parameter, an unused
-`ptr addrspace(1) nonnull align 32` parameter and the one block `ret void`. -/
-def ptrText : String :=
+`ptr addrspace(1) nonnull align 32` parameter and the one block `ret void`, after NVPTX's first
+layout line. -/
+def ptrText : String := Target.nvptx.layoutLine ++
   "define ptx_kernel void @k(i32 %0, ptr addrspace(1) nonnull align 32 %1) {\n  ret void\n}\n"
 
 /-- The function the parser gives for `ptrText` (the `#guard` below checks it). -/
@@ -131,6 +134,56 @@ By evaluation. -/
 theorem ptr_16 :
     Kernel.attrsOk ptrP.layout ptrK [Witness.int 32 0, Witness.ptr 1]
       (Witness.mem ptrP.layout [(1, [0])] [true]) = false := by decide +kernel
+
+/-- **`Kernel.sound_ptrs`' attribute premise at `ptrK`'s witness, where its form on every memory
+is false**: at the witness's arguments, the word 0 and the pointer to block 1, the attributes of
+each parameter give its argument back on every memory that keeps the blocks of the witness's
+memory (`withAttrs`, `Mem.KeepsBlocks`), from `ptrFam.wit`'s field `attrs` (no parameter has
+`byval`); on the empty memory the pointer's `nonnull align 32` fails (`Mem.addr` finds no
+block 1), so the premise asked on every memory is false here. -/
+theorem ptr_attrs_kept :
+    (∀ p v, (p, v) ∈ ptrK.params.zip [Witness.int 32 0, Witness.ptr 1] → ∀ m',
+      (Witness.mem ptrP.layout [(1, List.replicate 1 0)] [true] [2]).KeepsBlocks m' →
+      withAttrs ptrP.layout m' p.ty p.attrs v = .ok v) ∧
+    ¬ ∀ p v, (p, v) ∈ ptrK.params.zip [Witness.int 32 0, Witness.ptr 1] → ∀ m',
+      withAttrs ptrP.layout m' p.ty p.attrs v = .ok v := by
+  have hb : ∀ p ∈ ptrK.params, p.byval? = none := by decide +kernel
+  refine ⟨fun p v hpv =>
+    ptrFam.wit.2.attrs p v hpv (Kernel.byval_none (hb p (List.of_mem_zip hpv).1)), fun h => ?_⟩
+  have h1 : withAttrs ptrP.layout {} (.ptr 1) [.flag "nonnull", .int "align" 32]
+      (Witness.ptr 1) = .ok (Witness.ptr 1) :=
+    h _ _ (List.mem_cons_of_mem _ (List.mem_singleton_self _)) {}
+  have h0 : (withAttrs ptrP.layout ({} : Mem) (.ptr 1) [.flag "nonnull", .int "align" 32]
+      (Witness.ptr 1)).toBool = false := by decide +kernel
+  rw [h1] at h0
+  cases h0
+
+/-- **`Grid.start_ok` at `ptrK`'s witness, where its premise on every memory is false**: at one
+thread (`launch2 1 1 1 1`), the witness's arguments and memory, every address choice and oracle,
+the start succeeds, by `Grid.start_ok` with its attribute premise asked on the memories that keep
+the witness's blocks (`ptrFam.wit`'s field `attrs`); the premise asked on every memory, that the
+attributes give each argument some value, fails at the pointer on the empty memory. -/
+theorem ptr_start :
+    (∀ ch oracle, ∃ g c, Grid.start ptrP ptrK (launch2 1 1 1 1) [Witness.int 32 0, Witness.ptr 1]
+      (Witness.mem ptrP.layout [(1, List.replicate 1 0)] [true] [2]) ch oracle = .ok (g, c)) ∧
+    ¬ ∀ p v, (p, v) ∈ ptrK.params.zip [Witness.int 32 0, Witness.ptr 1] →
+      (∀ t, Attr.ty "byval" t ∉ p.attrs) →
+      ∀ m : Mem, ∃ v', withAttrs ptrP.layout m p.ty p.attrs v = .ok v' := by
+  have hP := ptrFam.wit.2
+  have hb : ∀ p ∈ ptrK.params, p.byval? = none := by decide +kernel
+  refine ⟨fun ch oracle => Sym.Grid.start_ok ch oracle rfl rfl hP.closed
+    (fun g hg => by rw [show ptrP.module.globals.toList = [] from rfl] at hg; cases hg)
+    (fun p v hq t ht => absurd ht (Kernel.byval_none (hb p (List.of_mem_zip hq).1) t))
+    (fun p v hq hn m' hm' => ⟨v, hP.attrs p v hq hn m' hm'⟩) hP.placed (hty := hP.typed),
+    fun h => ?_⟩
+  have hq : (ptrK.params[1]'(by decide), Witness.ptr 1) ∈
+      ptrK.params.zip [Witness.int 32 0, Witness.ptr 1] :=
+    List.mem_cons_of_mem _ (List.mem_singleton_self _)
+  obtain ⟨v', hv⟩ := h _ _ hq (Kernel.byval_none (hb _ (List.of_mem_zip hq).1)) {}
+  have h0 : (withAttrs ptrP.layout ({} : Mem) (ptrK.params[1]'(by decide)).ty
+      (ptrK.params[1]'(by decide)).attrs (Witness.ptr 1)).toBool = false := by decide +kernel
+  rw [hv] at h0
+  cases h0
 
 /-! ### Buffers at alignment 32 -/
 

@@ -120,7 +120,7 @@ theorem Grid.start_of_check {prog : Program} {fn : Func} {L : Launch} {args : Li
   refine Sym.Grid.start_ok ch oracle ?_ hl hC
     (fun g h => Global.shared_ok (List.all_eq_true.1 hg g h))
     (fun p v h t ht => absurd (List.all_eq_true.1 (hp' p v h).1 _ ht) (by simp [keepsBits]))
-    (fun p v h _ _ => ⟨v, withAttrs_keepsBits _ _ _ (List.all_eq_true.2 fun a ha =>
+    (fun p v h _ _ _ => ⟨v, withAttrs_keepsBits _ _ _ (List.all_eq_true.2 fun a ha =>
       ((Bool.and_eq_true _ _).mp (List.all_eq_true.1 (hp' p v h).1 a ha)).1) (hp' p v h).2.2
       (hp' p v h).2.1⟩)
     (Func.byvalPlaced_of_none fun p v h t ht =>

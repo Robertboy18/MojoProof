@@ -873,7 +873,7 @@ def elabSoundLoop (n ns : Name) (Pstx fnstx : Lean.Term) (fnText : String) (fn :
   let hH ← regs.foldrM (fun (_, r, e) t => `(V.regs $(quote r) = some $e → $t))
     (← `(I k V.mem → $preS V ∧ ∀ me, $postS V me → I (k + 1) me))
   let regArgs ← regs.mapM fun (i, r, e) =>
-    `((hr $(quote i) _ _ $e $(quote r) rfl rfl rfl rfl rfl fun _ => rfl))
+    `((hr $(quote i) _ _ $e $(quote r) rfl rfl rfl rfl rfl fun _ _ => rfl))
   let loopC := mkCIdent (base ++ `loop)
   let soundLoopId := mkIdent (n ++ `sound_loop)
   -- the argument check as a premise, as in `n.starts` (`spaced`)
@@ -1273,7 +1273,7 @@ unsafe def elabMatCore (stx : Syntax) : CommandElabM Unit := do
           ∃ g c, Sem.Grid.start $Pstx $fnstx L (Mat.args $zt $xs*) mem ch oracle = .ok (g, c) := by
         refine Sym.Grid.start_ok ch oracle rfl rfl hC
           (fun g hg => by rw [show ($Pstx).module.globals.toList = [] from rfl] at hg; cases hg)
-          (fun p v hpv t ht => ?_) (fun p v hpv hnb m' => ?_) rfl
+          (fun p v hpv t ht => ?_) (fun p v hpv hnb m' _ => ?_) rfl
         all_goals
           simp only [Mat.args, $fnUnf,*, List.zip_cons_cons, List.zip_nil_left,
             List.mem_cons, Prod.mk.injEq, List.not_mem_nil] at hpv
@@ -1397,7 +1397,7 @@ unsafe def elabMatCore (stx : Syntax) : CommandElabM Unit := do
           (w := $w) (bs := $bs) $hL $hz (by decide +kernel) (by decide +kernel) rfl $namesC
           ⟨rfl, rfl, rfl⟩ ⟨rfl, rfl, rfl⟩
           (Layout.Codec.ptrArg _ $spq (by decide +kernel) (by decide +kernel) rfl rfl rfl)
-          ⟨by decide, by decide⟩ (fun _ => ⟨rfl, rfl, rfl⟩) $hC $hne $hbuf $hx $hy $hsC $hfit
+          ⟨by decide, by decide⟩ (fun _ _ => ⟨rfl, rfl, rfl⟩) $hC $hne $hbuf $hx $hy $hsC $hfit
           (fun ch oracle _ => $startsC $L $xo $xa $xb $xm $xn $xK $hC ch oracle) $hin
           (fun _ _ _ _ _ _ _ _ _ _ _ hk hS _ h hE hO => $outC $hL $hsz $hbs hk hS h hE hO))
     liftTermElabM <| Term.withoutErrToSorry do
@@ -1803,7 +1803,7 @@ def elabArgs (n ns : Name) (Pstx fnstx : Lean.Term) (fnText : String) (P : Progr
         ∃ g c, Sem.Grid.start $Pstx $fnstx L ($argsId $xs*) m ch oracle = .ok (g, c) := by
       refine $startOk ch oracle rfl rfl hC
         (fun g hg => by rw [show ($Pstx).module.globals.toList = [] from rfl] at hg; cases hg)
-        (fun p v hpv t ht => ?_) (fun p v hpv hnb m' => ?_) rfl
+        (fun p v hpv t ht => ?_) (fun p v hpv hnb m' _ => ?_) rfl
       all_goals
         simp only [$argsId:ident, $fnUnf,*, List.zip_cons_cons, List.zip_nil_left,
           List.mem_cons, Prod.mk.injEq, List.not_mem_nil] at hpv
@@ -1953,7 +1953,7 @@ def elabMap2 (stx : Syntax) (n ns : Name) (Pstx fnstx : Lean.Term) (fnText : Str
             (volume L.grid * volume L.block)) :=
       $soundId $coversId' rfl ⟨rfl, rfl, rfl, rfl⟩ (T := $argTyId) ⟨rfl, rfl, rfl, rfl⟩
         (Layout.Codec.ptrArg _ $(quote sp) (by decide +kernel) (by decide +kernel) rfl rfl rfl)
-        (al' := $alq') ⟨by decide, by decide⟩ hP (fun _ => rfl)
+        (al' := $alq') ⟨by decide, by decide⟩ hP (fun _ _ => rfl)
         (fun ch => $startsId' L $xa $xb $xo _ hP.closed ch ω) (apart_mul $wq)
         fun _ hk _ hcp hce hcw hco _ _ _ hf _ _ _ hr0 hr1 hr2 hr3 hv0 hv1 hv2 hA hB hO hx hy hFa
           hFb hFo hp hE => $retId' hL hg hb hal hP.ne hP.le hP.lt hk hcp hce hcw hco hf hr0 hr1

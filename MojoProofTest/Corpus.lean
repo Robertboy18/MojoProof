@@ -107,10 +107,10 @@ def rowText (text : String) (r : Option String) (digest : Option String := none)
   | .error e => e
 
 /-- A definition the importer accepts. -/
-def good : String := "define void @f() {\n  ret void\n}\n"
+def good : String := Target.nvptx.layoutLine ++ "define void @f() {\n  ret void\n}\n"
 
 /-- A declaration the importer refuses. -/
-def bad : String := "declare float @llvm.sqrt.f32(float)\n"
+def bad : String := Target.nvptx.layoutLine ++ "declare float @llvm.sqrt.f32(float)\n"
 
 /-- The importer's reason for refusing `bad`. -/
 def badWhy : String := "unsupported intrinsic '@llvm.sqrt.f32' (declared, not defined)"
@@ -118,7 +118,7 @@ def badWhy : String := "unsupported intrinsic '@llvm.sqrt.f32' (declared, not de
 /--
 info: imports
 refused as listed
-mojo_corpus: p has sha256 7957fcd37342c6824d64f017ef08aca2a643a2b4eab94258891ed0e1009ce109,
+mojo_corpus: p has sha256 c3196ab31899222020aa734d18b1afb6a08234aad996847167ec561494be57f6,
 the manifest 00: the file changed
 mojo_corpus: the importer refuses p with 'unsupported intrinsic '@llvm.sqrt.f32' (declared, not
 defined)', REFUSALS.tsv with 'other'
@@ -139,8 +139,8 @@ mojo_corpus "vadd/none.ll" as none
 
 /--
 error: mojo_corpus: k.ll has sha256
-580ffd58c744f7cd264b6504e60083c7ab2535d4d70881c04faee079dbf7604f, the manifest
-6266afcbca2e815512094bd6506d6b81e34233137742e8600e1443485d61e008: the file changed
+ee330790a559ade7f7b9fe9f823dc10a6377426ad084bb94307db15363af176e, the manifest
+aa2bff5eeef06be7bec5f2d34aa1fc8775909f5d23e5ec36355dbfb131e6ded6: the file changed
 -/
 #guard_msgs (whitespace := lax) in
 set_option mojo_import.root "tests/stale" in

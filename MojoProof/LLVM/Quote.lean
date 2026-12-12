@@ -30,15 +30,19 @@ when the importer refuses it (its message names the construct), and when the ter
 back to the importer's program: after adding the definitions it evaluates `<name>.prog` with the
 compiler (`evalConst`) and compares every field, so the quotation is checked at every import; the
 check trusts Lean's compiled evaluation and the comparison code, not the kernel (docs/TRUST.md, T4).
-Last, the evaluated term's module must be the expansion (`Module.expandAsm`: Triton's predicated
-inline-PTX loads and stores written as branches, docs/TRUST.md T25; the parsed module itself when
-it has none) of the file's parsed module, and that module, printed, must have exactly the file's
-tokens (`printDiff`: comments and whitespace are not tokens), so the step from the file's bytes to
-the term rests on the printer's reading of LLVM syntax (T4), not on the parser alone. The lakefile makes the corpus an input of
-the modules that import from it (`input_dir corpus`), so a changed file rebuilds them and the digest
-check runs again. The option `mojo_import.root` (default `tests/corpus`) names the directory of the
-files and their `MANIFEST.tsv`; only the test of the digest refusal sets it (to `tests/stale`, a
-changed file).
+Last, two checks tie the term to the file. The command parses the file again, by itself: that
+parsed module, printed, must have exactly the file's tokens (`printDiff`: comments and whitespace
+are not tokens), so the step from the file's bytes to the parsed module rests on the printer's
+reading of LLVM syntax (T4), not on the parser alone. And the evaluated term's module must be the
+expansion of that parsed module (`Module.expandAsm`: Triton's predicated inline-PTX loads and
+stores written as branches, docs/TRUST.md T25), compared whole; a module with no such call is its
+own expansion, so for it the module printed is the term's. A module with such calls is not
+printed after its expansion: its made blocks and registers (`asm.k.do` and the like) are in no
+file. The lakefile makes the corpus an input of the modules that import from it (`input_dir
+corpus`), so a changed file rebuilds them and the digest check runs again. The option
+`mojo_import.root` (default `tests/corpus`) names the directory of the files and their
+`MANIFEST.tsv`; tests set it to the other corpora (`tests/foot`, `tests/sweep`, `tests/triton`)
+and, for the digest refusal, to `tests/stale`, a changed file.
 
 This module is executable code with no theorems.
 -/
@@ -149,17 +153,21 @@ def Program.diff (p q : Program) : List String :=
 (`mojo_import.root`, default `tests/corpus`) and adds its blocks, functions, module and program as
 definitions under `<name>` in the current namespace, after checking the file's SHA-256 against its
 `MANIFEST.tsv` row, that the importer accepts it, that the term evaluates back to the importer's
-program and that it prints back to the file's tokens. -/
+program, that the file's parsed module prints back to the file's tokens and that the term's
+module is that parsed module's expansion (`Module.expandAsm`). -/
 syntax (name := mojoImport) "mojo_import " str " as " ident : command
 
 /-- The core of `mojo_import`: add the definitions of program `prog` under `name` (the blocks and
 functions through `share`, then `name.module` and `name.prog`), then check that `name.prog`
-evaluates to `prog` and that the evaluated module, printed, has the tokens of `bytes`, the file
-`path` (for the messages); `unsafe` because it evaluates the term it adds. Each definition it
-adds gets a docstring naming the file (under the directory `mojo_import.root`), and when both
-checks pass it records `name.prog` with that file in `progFiles`. The definitions are added with
-the recursion limit raised to eight times the length of the module's longest list plus 512 (the
-terms of the multistage GEMM kernels' functions, with several thousand statements, need it). -/
+evaluates to `prog`, that the module parsed from `bytes` (the file `path`, named in the messages)
+prints back to the tokens of `bytes`, and that the evaluated module is the expansion of the parsed
+one (`Module.expandAsm`; for a module with no predicated inline PTX, the two are the same and the
+evaluated module is the one printed); `unsafe` because it evaluates the term it adds. Each
+definition it adds gets a docstring naming the file (under the directory `mojo_import.root`), and
+when the checks pass it records `name.prog` with that file in `progFiles`. The definitions are
+added with the recursion limit raised to eight times the length of the module's longest list plus
+512 (the terms of the multistage GEMM kernels' functions, with several thousand statements, need
+it). -/
 unsafe def quoteProgram (name : Name) (path : String) (bytes : ByteArray) (prog : Program) :
     CommandElabM Unit := do
   let file := s!"{mojo_import.root.get (← getOptions)}/{path}"
@@ -186,14 +194,16 @@ unsafe def quoteProgram (name : Name) (path : String) (bytes : ByteArray) (prog 
         let e ← share cb (mkConst ``Block) (toExpr b)
         let label := f.names.getD b.label ""
         doc cb e s!"Block {j} (`%{label}`) of function {i} (`@{f.name}`) of \
-          the corpus file `{file}`, as the importer parsed it (added by `mojo_import`'s core; a \
+          the corpus file `{file}`, as the importer read it: parsed, and with each predicated \
+          inline-PTX load or store expanded (`Module.expandAsm`; added by `mojo_import`'s core; a \
           later import with the same block names this definition)."
         return e
       let e ← share c (mkConst ``Func) <| mkAppN (mkConst ``Func.mk) #[toExpr f.linkage,
         toExpr f.cconv, toExpr f.retAttrs, toExpr f.ret, toExpr f.name, toExpr f.params,
         toExpr f.group, toExpr f.names, quoteArray (mkConst ``Block) bs]
       doc c e s!"Function {i} (`@{f.name}`, {f.blocks.size} blocks) of the corpus file `{file}`, \
-        as the importer parsed it (added by `mojo_import`'s core; a later import with the same \
+        as the importer read it: parsed, and with each predicated inline-PTX load or store \
+        expanded (`Module.expandAsm`; added by `mojo_import`'s core; a later import with the same \
         function names this definition)."
       return e
     let modE := mkAppN (mkConst ``Module.mk) #[toExpr m.sourceFilename, toExpr m.datalayout,
@@ -201,21 +211,26 @@ unsafe def quoteProgram (name : Name) (path : String) (bytes : ByteArray) (prog 
       toExpr m.namedMD, toExpr m.mds]
     addDef (name ++ `module) (mkConst ``Module) modE
     addDocStringCore (name ++ `module) s!"The module of the corpus file `{file}` as the importer \
-      parsed it: its {m.funcs.size} functions, globals, attribute groups and metadata (added by \
-      `mojo_import`'s core)."
+      read it: its {m.funcs.size} functions, globals, attribute groups and metadata, parsed, and \
+      with each predicated inline-PTX load or store expanded into a branch around a plain access \
+      (`Module.expandAsm`; the parsed module itself when it has none; added by `mojo_import`'s \
+      core)."
     addDef (name ++ `prog) (mkConst ``Program) <| mkAppN (mkConst ``Program.mk)
       #[mkConst (name ++ `module), toExpr prog.sha256, toExpr prog.layout, toExpr prog.intrinsics,
         toExpr prog.kernels]
     addDocStringCore (name ++ `prog) s!"The program of the corpus file `{file}`: its module, its \
       SHA-256 `{prog.sha256}` (the file's `MANIFEST.tsv` digest), its data layout, intrinsic \
       declarations and kernel names. `mojo_import`'s core checks, when it adds this term, that \
-      it evaluates to the importer's result and that its module prints back to the file's tokens."
+      it evaluates to the importer's result, that the file parsed again by itself prints back \
+      to the file's tokens, and that this term's module is the expansion of that parsed module \
+      (`Module.expandAsm`; the same module when the file has no predicated inline PTX)."
   let back ← evalConst Program (name ++ `prog)
   let diff := Program.diff back prog
   unless diff.isEmpty do
     throwError "mojo_import: the term of {path} does not evaluate to the imported program: {diff}"
-  -- the program's module is the expansion of the parsed one (`Module.expandAsm`, the module
-  -- itself when it calls no predicated inline PTX), and the parsed one prints back to the file
+  -- two checks: the parsed module prints back to the file, and the program's module is its
+  -- expansion (`Module.expandAsm`, the parsed module itself when it calls no predicated inline
+  -- PTX; then the program's module is the one printed)
   let src ← match parse bytes with
     | .ok m => pure m
     | .error e => throwError "mojo_import: {path} does not parse: {e}"

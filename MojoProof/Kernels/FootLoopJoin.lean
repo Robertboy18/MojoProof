@@ -751,8 +751,10 @@ with `Kernel.PhisOn`), at the head `V'` after the trip count's rounds (`hV`), fo
 header itself on a round of one block, `hon`), the header's exit goes to `o`. From
 `Kernel.loopOf_counter_args` (the exit does not enter the round at the trip count) and
 `Kernel.guard_dest` (the exit's comparison evaluates on the counter and the bound, so the exit
-goes to one of its two targets). That `o` is the first block of the loop's path out `L.X` is a
-premise here, not derived from `Kernel.chainOf`. -/
+goes to one of its two targets). The premises on `o` are only that it is a successor of the exit
+(`ho`) and not the round's block after the header (`hon`): the theorem does not say that `o` is
+the first block of the loop's path out `L.X`, and identifying the two is the caller's obligation
+(nothing here derives it from `Kernel.chainOf`). -/
 theorem Kernel.loopOf_exit {P : Program} {fn : Func} {c : Bool} {C : LoopChain}
     {F : Kernel.FootLoop} (hl : Kernel.loopOf P fn c = .ok (C, F)) {L : LoopSeg}
     (hL : C.loops = [L]) {V : Valuation} (hF : V.fn = fn) {w : Nat} {B : BitVec w}

@@ -546,12 +546,14 @@ def entryCase : IO (List String) := do
       | _, _ => false
     if ok then none else some s!"self-test: entry {k}: {repr got}, not {want}"
 
-/-- The walk case of the self-test: a kernel `@w` whose entry block branches to block `%loop`,
-which makes an `alloca` and branches back to itself. Every block passes step 2 (with the `alloca`
-flag), `%loop` is the loop's header, and the walk mode refuses `%loop` at its `alloca` with the
-message that names both flags and the statement. The differences, as lines. -/
+/-- The walk case of the self-test: a module at NVPTX's first layout (`Target.layoutLine`) with a
+kernel `@w` whose entry block branches to block `%loop`, which makes an `alloca` and branches back
+to itself. Every block passes step 2 (with the `alloca` flag), `%loop` is the loop's header, and
+the walk mode refuses `%loop` at its `alloca` with the message that names both flags and the
+statement. The differences, as lines. -/
 def walkCase : List String :=
-  let text := "define ptx_kernel void @w() {\nentry:\n  br label %loop\n\nloop:\n" ++
+  let text := Target.nvptx.layoutLine ++
+    "define ptx_kernel void @w() {\nentry:\n  br label %loop\n\nloop:\n" ++
     "  %a = alloca i32, align 4\n  br label %loop\n}\n"
   let bytes := text.toUTF8
   let want := "a loop at block %loop; the walk mode summarizes with fmul contract on and alloca \

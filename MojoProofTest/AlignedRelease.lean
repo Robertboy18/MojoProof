@@ -591,7 +591,7 @@ def evenRe (site decls : String) : String := reenter "icmp ult i32 %t, 1024" sit
 /-- The conditions (`Func.ctrlDeps`) of the block named `blk` of the kernel of text `src`, by
 name; `none` when the import fails or there is no such block. -/
 def condsOf (src blk : String) : Option (List String) := do
-  let .ok prog := importBytes src.toUTF8 | none
+  let .ok prog := importBytes (Target.nvptx.layoutLine ++ src).toUTF8 | none
   let fn ← prog.module.funcs.find? (some ·.name == prog.kernels.head?)
   let l ← fn.names.toList.idxOf? blk
   return (fn.ctrlDeps l).map fun d => fn.names.getD d "?"

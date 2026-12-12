@@ -45,7 +45,8 @@ field is one test with a lemma of its own:
 The other tests of `Kernel.safe_of_foot_ro`: the kernel's check (`MojoProof.Sym.isOk_unit`), the
 module's globals (`Kernel.globalsOk`), and with the paths' tests one
 test of the program (`Kernel.progOk`), so that `Kernel.safe_of_foot_ok` is
-`Kernel.safe_of_foot_ro` with one decided premise on the program; `Kernel.footRoute`, the test
+`Kernel.safe_of_foot_ro` with one decided premise on the program (`Kernel.safe_of_edges_ok`, its
+form on the paths' edges); `Kernel.footRoute`, the test
 `mojo_safe … at` evaluates to take the footprint's route (MojoProof/Kernels/SafeCmd.lean). The
 memory's tests read its bytes one at a time (`allBelow`), so their cost grows with the buffers'
 sizes and not with the launch. Instances: MojoProofTest/PreDec.lean, MojoProofTest/SafeRoute.lean.
@@ -628,15 +629,47 @@ namespace MojoProof.Sym
 open MojoProof.LLVM MojoProof.Sem
 
 /-- `Kernel.safe_of_foot_ro`'s premises on the program as one test, for every program `prog`,
-kernel `fn`, list of paths and footprint: the paths a tree (`pathTree`) with no `alloca`
+kernel `fn`, list of paths and footprint: the paths a tree (`Kernel.treeOk`: `pathTree`, of the
+paths or of them with the constant `true` a word at each block, `Kernel.withTrue`) with no `alloca`
 (`noAlloca`), no path whose last block exits by a `phi`, the kernel's check (`Func.check`) and
 the module's globals (`Kernel.globalsOk`). It does not read the footprint, whose buffers may be
 read, written or both. -/
 def Kernel.progOk (prog : Program) (fn : Func) (paths : List (List (Nat × List Cond × Summary)))
     (_F : Kernel.Foot) : Bool :=
-  pathTree paths && noAlloca paths &&
+  Kernel.treeOk paths && noAlloca paths &&
     (paths.all fun p => p.getLast?.all fun b => !(b.2.2.exit matches .phi ..)) &&
     (fn.check prog.module).toBool && Kernel.globalsOk prog.module.globals.toList
+
+/-- **`Kernel.safe_of_edges_ro` with its premises on the program decided by one test**: for
+every footprint `F`, program `prog`, kernel `fn`, launch `L`, arguments, memory `m`, admission
+`adm` and list of paths, if `Kernel.footOf` gives `F` of the paths read on their edges (`hF`,
+`Kernel.edges`), the entry's check accepts the paths (`hc`), `Kernel.progOk` passes on them
+(`hp`), so does the edges' test (`he`, `Kernel.edgesOk`), `F`'s launch test passes (`hL`) and
+the caller's side holds (`hP`, `Kernel.Foot.Pre`), with the auto-params `hfn` (`fn` the module's
+entry of its name) and `hsh` (the shared memory placeable at `L`), then the kernel is
+`Kernel.Safe` at `L`. A corollary of `Kernel.safe_of_edges_ro` (`MojoProof.Sym.isOk_unit`, and
+`Kernel.globalsOk`'s test unfolded for its premise `hg`). -/
+theorem Kernel.safe_of_edges_ok {F : Kernel.Foot} {prog : Program} {fn : Func} {L : Launch}
+    {args : List Val} {m : Mem} {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop}
+    {paths : List (List (Nat × List Cond × Summary))}
+    (hF : Kernel.footOf prog fn (paths.map (Kernel.edges fn)) = some F)
+    (hc : coversEntryWith false prog fn paths = true) (hp : Kernel.progOk prog fn paths F = true)
+    (he : paths.all (Kernel.edgesOk fn) = true)
+    (hL : F.launch L = true) (hP : F.Pre fn prog.layout args m)
+    (hfn : prog.entry fn.name = some fn := by rfl)
+    (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
+    Kernel.Safe prog fn L args m adm (fun m => some m.blocks) := by
+  unfold Kernel.progOk at hp
+  simp only [Bool.and_eq_true] at hp
+  obtain ⟨⟨⟨⟨ht, hn⟩, hr⟩, hf⟩, hg⟩ := hp
+  refine Kernel.safe_of_edges_ro hF hc ht hn he hr hL hP (isOk_unit hf) (fun g hg' => ?_) hfn hsh
+  have h' := List.all_eq_true.1 hg g hg'
+  simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, Option.isNone_iff_eq_none,
+    Bool.not_eq_true'] at h'
+  refine ⟨h'.1, h'.2.imp id fun h2 => ?_⟩
+  split at h2
+  · assumption
+  · cases h2
 
 /-- **`Kernel.safe_of_foot_ro` with its premises on the program decided by one test**: for every
 footprint `F`, program `prog`, kernel `fn`, launch `L`, arguments, memory `m`, admission `adm`
@@ -644,8 +677,8 @@ and list of paths, if `Kernel.footOf` gives `F` (`hF`), the entry's check accept
 (`hc`), `Kernel.progOk` passes (`hp`), `F`'s launch test passes (`hL`) and the caller's side
 holds (`hP`, `Kernel.Foot.Pre`), with the auto-params `hfn` (`fn` the module's entry of its name)
 and `hsh` (the shared memory placeable at `L`), then the kernel is `Kernel.Safe` at `L`. A
-corollary of `Kernel.safe_of_foot_ro` (`MojoProof.Sym.isOk_unit`, and `Kernel.globalsOk`'s
-test unfolded for its premise `hg`). -/
+corollary of `Kernel.safe_of_edges_ok`: `Kernel.footOf`'s paths have no `phi` exit before their
+last block (`Kernel.edges_of_foot`, `Kernel.edgesOk_of_foot`). -/
 theorem Kernel.safe_of_foot_ok {F : Kernel.Foot} {prog : Program} {fn : Func} {L : Launch}
     {args : List Val} {m : Mem} {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop}
     {paths : List (List (Nat × List Cond × Summary))}
@@ -654,18 +687,9 @@ theorem Kernel.safe_of_foot_ok {F : Kernel.Foot} {prog : Program} {fn : Func} {L
     (hL : F.launch L = true) (hP : F.Pre fn prog.layout args m)
     (hfn : prog.entry fn.name = some fn := by rfl)
     (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
-    Kernel.Safe prog fn L args m adm (fun m => some m.blocks) := by
-  unfold Kernel.progOk at hp
-  simp only [Bool.and_eq_true] at hp
-  obtain ⟨⟨⟨⟨ht, hn⟩, hr⟩, hf⟩, hg⟩ := hp
-  refine Kernel.safe_of_foot_ro hF hc ht hn hr hL hP (isOk_unit hf) (fun g hg' => ?_) hfn hsh
-  have h' := List.all_eq_true.1 hg g hg'
-  simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, Option.isNone_iff_eq_none,
-    Bool.not_eq_true'] at h'
-  refine ⟨h'.1, h'.2.imp id fun h2 => ?_⟩
-  split at h2
-  · assumption
-  · cases h2
+    Kernel.Safe prog fn L args m adm (fun m => some m.blocks) :=
+  Kernel.safe_of_edges_ok (by rw [Kernel.edges_of_foot hF]; exact hF) hc hp
+    (Kernel.edgesOk_of_foot hF) hL hP hfn hsh
 
 /-- The footprint's route of `mojo_safe … at` (MojoProof/Kernels/SafeCmd.lean) as one test, for
 every program, kernel, list of paths, launch `L`, arguments and memory `m`: `Kernel.footOf`

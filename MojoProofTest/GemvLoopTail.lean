@@ -35,8 +35,8 @@ flag `%41` to `%100` (`store float %99, ptr %37`) or `%101`, both to `%102` and 
 * `to_ret`: `run`, then `thread`: a thread from statement 41 of the entry block to its `ret` at
   every `K`, with the values the other lanes' shuffles deliver as premises; the memory at `%78`'s
   first shuffle is one memory with the start's blocks, chosen before the deliveries.
-* `fadd_open`: without the premise that `%79` records no `fmul contract` operands, in the form
-  mojo_obl looks for, the first `fadd`'s obligation is left open (`#guard_msgs`).
+* `fadd_bits`: with no premise on `%79`'s `fmul contract` operands, the first `fadd`'s
+  obligation by mojo_obl: the node is a word (`SNode.eval_fbin_bits`), not the float sum.
 
 The segments are `summarizeSegs`' (collectives only), not SymGemvTail's `bP`
 (`summarizePieces` with the `alloca` flag): `RunsVia.of_fires` takes `bP`'s run as a closed
@@ -332,33 +332,21 @@ theorem to_ret (L : Launch) (hL : L.Valid) (k : Nat) (c : Ctx) (hcp : c.prog = g
   rw [hk'] at h
   exact RunsVia.of_steps hS h
 
-/--
-info: mojo_obl: open goal
-  Cond.Holds ((Valuation.entry c k m f).resume seg_0.toSummary
-      (resReg gemv.fn_0 gemv.fn_0.b_10.label 2) d)
-    (vals ((Valuation.entry c k m f).resume seg_0.toSummary
-      (resReg gemv.fn_0 gemv.fn_0.b_10.label 2) d)
-      seg_1.toSummary.nodes)
-    (Cond.ok (SVal.node 1))
--/
-#guard_msgs (whitespace := lax) in
 /-- **The twin of `thread` at the first `fadd`** (test of gemv_kernel): for every context `c`,
-step count `k`, memory `m`, frame `f` of `gemv`'s function whose `%79` is the binary32 `x` and
-which records no `fmul contract` operands, stated as `f.prods = fun _ => none`, and delivery `d`
-of the binary32 `z`: node 1 of `seg_1` (`%83 = fadd contract %79, %82`) has a value at the
-valuation resumed after the first shuffle. mojo_obl finds no hypothesis `f.prods 80 = none`, so
-it does not know whether `%79` is a product to contract with and leaves the obligation open, as
-logged; it closes it with that equation. -/
-theorem fadd_open (c : Ctx) (k : Nat) (m : Mem) (f : Frame) (hf : f.fn = gemv.fn_0)
+step count `k`, memory `m`, frame `f` of `gemv`'s function whose `%79` is the binary32 `x`, and
+delivery `d` of the binary32 `z`: node 1 of `seg_1` (`%83 = fadd contract %79, %82`) has a value
+at the valuation resumed after the first shuffle. With no hypothesis on `%79`'s `fmul contract`
+operands, mojo_obl does not know whether `%79` is a product to contract with, so the route by the
+floats (`SNode.eval_fbin_ofFloat`) fails, and it gives the node a word of the width by
+`SNode.eval_fbin_bits` (an `fadd` of two words is a word, whatever the operands' products). -/
+theorem fadd_bits (c : Ctx) (k : Nat) (m : Mem) (f : Frame) (hf : f.fn = gemv.fn_0)
     (x : Model FloatTy.float.fmt) (h80 : f.regs 80 = some (.ofFloat .float x))
-    (hq : f.prods = fun _ => none) (d : Option Val × Mem) (z : Model FloatTy.float.fmt)
+    (d : Option Val × Mem) (z : Model FloatTy.float.fmt)
     (hd : d.1 = some (.ofFloat .float z)) :
     Cond.Holds ((Valuation.entry c k m f).resume seg_0.toSummary
         (resReg gemv.fn_0 gemv.fn_0.b_10.label 2) d)
       (vals ((Valuation.entry c k m f).resume seg_0.toSummary
         (resReg gemv.fn_0 gemv.fn_0.b_10.label 2) d) seg_1.toSummary.nodes) (.ok (.node 1)) := by
-  mojo_obl
-  have hq80 : f.prods 80 = none := congrFun hq 80
   mojo_obl
 
 end MojoProofTest.GemvLoopTail

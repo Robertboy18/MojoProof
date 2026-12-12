@@ -191,211 +191,41 @@ barrier, a shuffle, `ldmatrix` or `mma`.
   racy trace.
 - In `MojoProof/Sym/SigOneRun.lean`: the instance `sig_oneRun`.
 
-## Removing the five duplicates (plan)
+## The core's predicates at `sig`, and the one-run argument
 
-MojoProof defined five predicates that the core defines too, and `MojoProof/Sym/SigOneRun.lean`
-proved each one equal to the core's at `sig`: `racy` (`racy_sig`), `kept` (`kept_sig`),
-`Grid.Faults` (`sig_faults_iff`), `Grid.Done` (`sig_done_iff`) and `Grid.Bad` (`bad_embed`). This
-section is the plan to remove them. Steps 1 to 5 removed `Grid.Faults`, `Grid.Done`, `racy`,
-`kept` and `Grid.Bad`. A removal deletes MojoProof's definition and its equivalence
-and states each use with the core's definition at `sig`; the headline theorems keep their names
-and what they say.
+MojoProof has no `racy`, `kept`, `Grid.Faults`, `Grid.Done` or `Grid.Bad` of its own: each use is
+the core's at `sig`, `MojoProof.Core.racy sig ((tr.map (Event.toCore L)).reverse)`, `kept` of the
+same, and `Faults`, `Done`, `Bad` or `RaceEnabled` at `(g, L, c)`, read in the grid's terms by the
+lemmas above. `sig` and the definitions it reaches are in `MojoProof/Sem/SigDef.lean`, below
+`Spec.lean`.
 
-**First, `sig` below the five (step 0, done).** `sig` was defined in `MojoProof/Sem/Sig.lean`, above
-the 29 modules it imports. The five definitions were in two of them: `racy`, `kept`, `Grid.Faults`
-and `Grid.Done` in `Spec.lean` and `Grid.Bad` in `Bad.lean`. Their uses run through every module
-from `Spec.lean` up. `sig`'s definition reaches 23 definitions of MojoProof that were not below
-`Spec.lean`, from `Spec.lean` (`Launch.Valid`), `Race.lean` (`phases`), `Schedule.lean`
-(`Grid.pending`), `Names.lean` (`Mem.Known`) and `Frame.lean` (`Mem.run`).
+- **Races.** The core's `racy` at `sig` reads a trace oldest first and takes each event's block of
+  threads from the launch, so the statements about every trace take `racy_iff`'s two premises:
+  `hU` (every access is by a thread of the launch in its block of threads) and `hs`
+  (`Trace.Shaped tr.reverse`: each `atomicrmw`'s read is followed at once by its write).
+  `Trace.Shaped` is not closed under prefixes. `Grid.Fits` (`Bad.lean`) is the two at a grid
+  (the first for the trace with each thread's pending accesses in front, the second for the trace),
+  `Grid.start_reach_fits` gives it at every grid reachable from a start, and
+  `Trace.fits_of_check` gives both from a check `decide +kernel` evaluates, for the tests. The
+  kernel theorems that take a memory's race freedom (`Kernel.sound_of_paths` and the others of
+  `Sym/Kernel.lean`, and those `KernelCmd.lean` generates) take it under the two premises and
+  discharge them at the reachable grids.
+- **`kept`** reads no order and no block of threads, so `kept_sig_iff` holds at every launch with
+  no premise. It counts an `atomicrmw`'s read as a write, so the elementwise discipline asks for no
+  `atomicrmw` off the output (`Elem.Own`).
+- **Done grids.** The core's `Done` reads threads `0` to `N - 1` of the launch, so the statements
+  about a done grid of any size take `g.threads.size ≤ volume L.grid * volume L.block`, which
+  `Grid.start_reach_size` gives at every reachable grid.
+- **`RaceEnabled`** adds the completions of collective calls to a running thread's race, so a
+  theorem with it as a premise is stronger, and where it is a conclusion its fire case is the
+  trace's race (`Grid.raceEnabled_iff`, `racy_barriers`). `Grid.Step.raceEnabled` takes a
+  premise on barriers, and `Grid.Step.raceEnabled_of_ctx` contexts like the start's in its place;
+  without either, in contexts that put a thread in another block of threads than the launch's, a
+  barrier's completion can order a pending conflicting access so that no race is enabled after it
+  (`fire_race_twin`, `MojoProofTest/Bad.lean`). A race already in the trace stays (`racy_append`,
+  `RaceSig.lean`).
 
-Step 0 moved these 23 definitions into a new module, `MojoProof/Sem/SigDef.lean`, between
-`Grid.lean` and `Spec.lean`. With them went `sig`, the 16 other definitions of `Sig.lean` it
-reaches (`Event.toCore`, `sigStatus`, `sigAgree` and the others) and the 4 `DecidableEq`
-instances of `Sig.lean`. Their theorems stay where they were, and no statement changed. Step 0
-changes no file of the core and removes no equivalence. No step below changes a file of
-the core other than `MojoProof/Core/Sound.lean`, which gained `Sound.of_lift` and then
-`Clean.of_lift` (below). Each step after it removes one:
-
-1. `Grid.Faults` becomes `MojoProof.Core.Faults sig (g, L, c)` (done: `Grid.Faults` and
-   `sig_faults_iff` are deleted). `sig_faults_iff` held at every grid, launch and contexts, with
-   no premise; `Grid.faults_iff` (`Spec.lean`) is its statement with the grid's side written out,
-   `∃ n e, g.advance c n = .error e ∨ g.fire L c n = .error e`, which names no second
-   definition. A proof that builds or takes apart a fault goes through `Grid.faults_iff`, since
-   `sig.advance` and `sig.fire` are `Grid.advance` and `Grid.fire` under `Except.map`.
-   `Grid.Safe`, and with it `Grid.Sound`, now reads the core's faults.
-2. `Grid.Done` becomes `MojoProof.Core.Done sig (g, L, c)` (done: `Grid.Done` and `sig_done_iff` are
-   deleted). The core's `Done` reads threads `0` to `N - 1` of the launch, and MojoProof's read
-   every thread of the grid. `Grid.done_iff` (`Spec.lean`) is the core's `Done` at `sig` with the
-   grid's side written out, `∀ n < volume L.grid * volume L.block, g.threads[n]? = none ∨
-   g.threads[n]? = some .done`, at every grid, launch and contexts, with no premise.
-   `Grid.done_of_all` gives it from the evaluator's test `g.threads.all (· matches .done)`, and
-   `Grid.Done.all` gives the test back.
-   - The statements about a done grid of any size gain `g.threads.size ≤ volume L.grid *
-     volume L.block` (at most; equality is not needed): `Grid.Done.get`, `Grid.Done.all`,
-     `Grid.Done.final`, `done_not_faults`, `Grid.Done.not_raceEnabled`, `Grid.Done.bad_iff`,
-     `Replay.run_stop`, `Replay.found_bad` and `Grid.run_ub`. `Grid.sound_one` (since deleted)
-     gained `1 ≤ volume L.grid * volume L.block` and `Grid.sound_returning` `N ≤ volume L.grid *
-     volume L.block`.
-   - Every grid reachable from a start has the launch's number of threads
-     (`Grid.start_reach_size`, new, from `Grid.reach_size` and `Grid.start_size`, which moved to
-     `Determinism.lean` from `Embed.lean` and `Sym/SchedWait.lean`). `Kernel.sound_ret_launch`
-     passes `le_rfl`.
-   - `Grid.sound_of_one_run` gains `hfin` (a done grid has no step), as `Sound.of_lift` below
-     has it. `Grid.OneRun`'s `same_done`, `done_final` and `done_safe` read the core's `Done`, and
-     the last two hold at the grids reachable from `g₀`, as the core's `OneRun` states them.
-3. `racy` is deleted, with `racy_sig` and `sig_trace_agree`, its instance at the reachable grids
-   (done). It could not become the core's `racy`: MojoProof's `racy` tested every trace, newest
-   first, while the core's `racy` at `sig` reads a trace oldest first and takes each event's block
-   of threads from the launch (`Event.toCore L`). The two agreed on a trace whose accesses are by
-   threads of the launch in their blocks and in which every `atomicrmw`'s read is followed at once
-   by its write (`Trace.Shaped`); the trace of every reachable grid is like that
-   (`Grid.start_reach_byThreads`, `Grid.start_reach_shaped`), other traces need not be.
-   - Each use is `MojoProof.Core.racy sig ((tr.map (Event.toCore L)).reverse)`, with a launch, and
-     `Grid.RaceFree`, with it `Grid.Sound`, reads the core's `racy`.
-   - The new module `MojoProof/Sem/RaceSig.lean`, between `Race.lean` and `Trace.lean`, holds what
-     the statements about races need: `Trace.Shaped` and its lemmas (from `ScheduleOwned.lean`),
-     `Access.kind_writes`, `Access.kind_frozen` and `Access.overlaps_iff_bytes` (from
-     `Trace.lean`), `conflict_sig`, `racy_sig_iff`, `Access.races_iff_rev` and
-     `getElem?_concat_eq_some` (from `SigOneRun.lean`), `sig_levels` (from `Sig.lean`), and
-     `racy_iff` and `fast_sound` (from `Race.lean`).
-   - `racy_sig_rev` is `racy_sig`'s proof without its last rewrite: the core's `racy` at `sig` as
-     positions, oldest first (the right side of the deleted `racy_iff_rev`), which names no second
-     definition. `pos_iff_phases` turns positions into clashes by phases (`clash_access`,
-     `clash_barrier`, `clash_append`), by an induction on the trace: at `.access a :: tr` each side
-     is `a.races false tr` or the tail's, at a barrier the tail's. `racy_iff` is the two composed.
-   - The statements about every trace take `racy_iff`'s two premises, `hU` (every access is by a
-     thread of the launch in its block of threads) and `hs` (`Trace.Shaped tr.reverse`):
-     `racy_iff`, `fast_sound`, the race-freedom lemmas of `Trace.lean`, `Shared.lean`,
-     `ScheduleOwned.lean` and `Transpose.lean` (`racy_eq_false_of_*`, `racy_halving`,
-     `racy_cells`, `racy_dropBlocks`, `racy_tpose`, `racy_kept_of_local`, `racy_kept_of_cells`,
-     `racy_kept_pointwise`), `Elem.safe_on` and `Elem.safe`, `racy_of_race` (`Replay.lean`) and
-     `Replay.found_bad`. `Trace.fits_of_check` gives both premises from a check `decide +kernel`
-     evaluates, for the tests.
-   - `Trace.Shaped` is not closed under prefixes: a trace whose newest event is an `atomicrmw`'s
-     read is not shaped. `racy_cons` and `racy_append` need no premise: `racy_of_append` holds at
-     every machine, since `HB` and `Ordered` between positions of `U` read only `U`
-     (`hb_append_iff`, which replaces `hb_of_append`); events with no access keep `racy`
-     (`racy_append_eq`, `racy_barriers`).
-   - `Grid.Fits L c g` (`Bad.lean`) is the two premises at a grid, for its trace with any running
-     thread's pending accesses in front; `Grid.start_reach_fits` gives it at every grid reachable
-     from a start. `Grid.Step.raceEnabled`, `Grid.Step.bad_trace`, `Grid.advance_raceEnabled`,
-     `Grid.Step.advance_fault` and `Grid.Step.bad` take it, and `Grid.start_reach_bad_trace`
-     discharges it.
-   - `Trace.Same.racy` is now `Trace.Same.clash`: the same traces have the same clashes by phases
-     (`Schedule.lean`); with `racy_iff` at both traces they are both racy or both not.
-   - The kernel theorems that take a memory's race freedom as a hypothesis
-     (`Kernel.sound_of_chainsAt`, `Kernel.sound_of_chains`, `Kernel.sound_of_paths`, and
-     `Kernel.sound_entryWith` and `Kernel.sound_entry` through `hend`, `Sym/Kernel.lean`, and the
-     theorems `KernelCmd.lean` generates) take it under the two premises, as
-     `(hU → Trace.Shaped m'.trace.reverse → racy … = false) ∧ kept … = true`; so do
-     `Seq.start_sound_inv`'s `hb` (`Sched.lean`) and `Grid.start_done_sound`'s and
-     `Seq.start_sound_bar`'s `hr` (`SchedWait.lean`). Their proofs discharge the premises at the
-     reachable grids (`Grid.start_reach_fits` on the run's path).
-   - The three changes a first attempt found:
-     - `Grid.RaceEnabled` (`Bad.lean`) gains `(L : Launch)`.
-     - `Grid.Same.raceEnabled` and `Grid.Same.bad` take both grids' `Grid.Fits`: `Trace.Same`
-       (`phases` up to permutation) keeps the thread premise but not `Trace.Shaped`, since a swap
-       can put another thread's access between an `atomicrmw`'s read and its write. Their one
-       user, `bad_eqv` in `Grid.confluent` (`Determinism.lean`), discharges them by
-       `Grid.start_reach_fits`.
-     - `Grid.start_reach_shaped` and its helpers (`Grid.start_trace`, `Stmt.pending_shaped`,
-       `Grid.pending_shaped`, `Grid.fired_shaped`) moved from `ScheduleOwned.lean` into
-       `Bad.lean`, with `Grid.start_reach_pending` (from `Embed.lean`) and the thread-count
-       lemmas (from `Determinism.lean`).
-   - `Grid.Step.raceEnabled`'s premise on barriers keeps a twin with `Grid.Fits` on both sides
-     (`fire_race_twin`, `MojoProofTest/Bad.lean`): it needs contexts that number a running thread
-     of the grid as a thread of the waiting block of threads. In contexts that put a running
-     thread `k` in block of threads `k / volume L.block`, as the start's do, a completing barrier
-     of `k`'s block of threads waits for `k` when the blocks of threads are not empty
-     (`Grid.fired_run`). `Grid.Step.raceEnabled_of_ctx` is `Grid.Step.raceEnabled` with that
-     premise on contexts in place of the one on barriers: under `Grid.Fits` a running thread's
-     racing accesses are by threads of the launch, so its blocks of threads are not empty.
-   - The tests evaluate the core's `racy` and `kept` at a launch by `decide +kernel`, never by
-     `rfl`; the four `from rfl` evaluations of `kept` are now `by decide +kernel`.
-
-   The English
-   word and the core's `racy` in docstrings are left: 61 lines in 16 modules and 62 in 15 test
-   modules, besides `RaceSig.lean`.
-4. `kept` becomes `MojoProof.Core.kept sig ((tr.map (Event.toCore L)).reverse)` (done: `kept` and
-   `kept_sig` are deleted; it came before step 3, being smaller and needing one premise where
-   `racy` needs two). The core's `kept` reads no order and no block of threads, so at `sig` it
-   holds of a trace's core events at every launch, with no premise: `kept_sig_iff`
-   (`Trace.lean`) states it as no access that writes for the core (`MojoProof.Core.Kind.writes`: a
-   write or an `atomicrmw`'s read, `Access.kind_writes`) overlapping a frozen read
-   (`MojoProof.Core.Kind.frozen`: an `!invariant.load` that neither writes nor is atomic,
-   `Access.kind_frozen`) of the trace. `kept_cons`, `kept_perm`, `kept_of_split`, `kept_append`
-   (`Bad.lean`), `Trace.Same.kept` (`Schedule.lean`) and `kept_of_broken` (`Replay.lean`, whose
-   `broken?` now pairs a frozen read with an access that writes for the core) hold at every
-   launch.
-   - `sig_trace_agree` states the two `racy`s only; `Grid.Kept`, and with it `Grid.Sound`, reads
-     the core's `kept`.
-   - Where MojoProof's `kept` needed a plain write, the core's needs one for each `atomicrmw`'s
-     read too. `kept_of_split` takes the blocks of every access that writes for the core. Its
-     callers at reachable grids (`racy_kept_of_local`, `Grid.owned_clean`, `Grid.owned_sound`,
-     `Grid.start_sound_of_racy`) take the write after the read from `Trace.Shaped.writes`
-     (`ScheduleOwned.lean`, new); `racy_kept_of_local` gains `Trace.Shaped tr.reverse`,
-     discharged by `Grid.start_reach_shaped`, which moved to `ScheduleOwned.lean` with
-     `Trace.Shaped` and its lemmas. The elementwise discipline asks for no `atomicrmw` off the
-     output instead: `Elem.Own`, `racy_kept_of_cells` and `racy_kept_pointwise` take
-     `a.write = false ∧ a.atomic = none` for an access to another block, so `Elem.log_read`
-     takes `a.atomic = none` (mojo_inv proves it by the kernel) and `Valuation.iterate_loads`
-     gives it of each load.
-   - `Access.kind_writes`, `Access.kind_frozen` (from `SigOneRun.lean`) and
-     `Access.overlaps_iff_bytes` (from `Embed.lean`) moved to `Trace.lean`.
-5. `Grid.Bad` is last, since its parts are the other four (done). MojoProof's `Grid.Bad` was a
-   fault, a racy trace, a broken `!invariant.load` promise or a race enabled at a running thread
-   (`Grid.RaceEnabled`). The core's `Bad` at `sig` has the same parts in the core's terms, and
-   adds the completions of collective calls to `RaceEnabled`; the two were equal at every grid
-   (`bad_embed`), since a barrier in front of a trace keeps `racy` (`racy_barriers`).
-   `Grid.Bad`, `Grid.RaceEnabled`, `bad_embed` and `Grid.bad_iff_pending` are deleted, and each
-   use is `MojoProof.Core.Bad sig (g, L, c)` or `MojoProof.Core.RaceEnabled sig (g, L, c)`.
-   `Grid.raceEnabled_iff` (`Bad.lean`, new) reads the core's `RaceEnabled` at `sig` in the
-   grid's terms: a running thread whose pending events in front of the trace race, or a fire
-   that completes at a racy trace. `Grid.start_sound`'s `hz` and `hb` are
-   `MojoProof.Core.Done sig (z, L, c)` and `¬ MojoProof.Core.Bad sig (z, L, c)`, which say the same at its
-   run's last grid.
-   - A bad grid says the same as before at every grid. A race enabled says more: it adds the
-     fire case. Where it is a premise (`Grid.Same.raceEnabled`, `Grid.Step.raceEnabled`,
-     `Grid.Done.not_raceEnabled`, `Grid.owned_race`), the theorem is stronger; where it is a
-     conclusion (`Grid.advance_raceEnabled`, `Grid.Step.advance_fault`, `Grid.Step.raceEnabled`,
-     `Grid.Step.bad_trace`, `Grid.start_reach_bad_trace`), its fire case is the trace's race
-     (`Grid.raceEnabled_iff`, `racy_barriers`). `Grid.Lockstep`'s `race` field is the core's
-     `RaceEnabled` at both grids, so its instances prove the fire case too
-     (`Grid.raceEnabled_contractOff` with `Grid.fire_contractOff`, and `Grid.fire_skel`).
-   - `sig_trace`, `sig_pending` and `sig_firePending` (`Sig.lean`), the fields at `(g, L, c)` by
-     definition, served only `bad_embed` and are deleted: `simp` reads those fields at
-     `(g, L, c)` without them (`sig_advance_logs`, `sig_fire_logs`).
-
-**`Grid.sound_of_one_run` and its two callers.** The one-run argument is written once, in
-`MojoProof/Core/Sound.lean`: `Clean.of_lift` makes `π x₀` clean and gives every reachable done state
-the observation of `π z`, for every observation of the states. `Sound.of_lift` is its case at
-`obs ∘ S.bytes`, and `Grid.sound_of_one_run` (`Trace.lean`) its case at `sig` along
-`x ↦ (π x, L, c)` with the observation `fun s => obs s.1.mem` of the grid's whole memory:
-`sig_step_iff` turns the grid's projection and lift into the core's, and `Grid.Sound.of_clean`
-(`Spec.lean`, with `sig_step_iff` and `sig_reach_iff`, which moved there from `Sig.lean`) carries
-the clean state back to `Grid.Sound`. Since `Clean.of_lift` observes states, not bytes,
-`Grid.Sound` still observes the memory and no caller gains a premise on `obs`. Its callers:
-
-- `Grid.start_sound` (`Determinism.lean`) is below `Sig.lean`. `OneRun sig`'s proof uses
-  `Grid.start_trace` (`ScheduleOwned.lean`) and `Grid.start_size` (`Determinism.lean`). Three
-  theorems below `SigOneRun.lean` use `Grid.start_sound`: `Grid.owned_sound`
-  (`ScheduleOwned.lean`), `Seq.start_sound` (`Sym/Sched.lean`) and `Grid.start_done_sound`
-  (`Sym/SchedWait.lean`). `Grid.start_sound` can move above `SigOneRun.lean`, with
-  `MojoProofTest/Theorem0.lean`'s example as its proof, in either of two ways:
-  - those three theorems move above it with it;
-  - `Grid.start_trace`, with what it uses, moves below it (`Grid.start_size` is there since
-    step 2).
-- `Grid.sound_returning` (`Trace.lean`) starts at `retGrid`, which no start gives, so
-  `Sound.of_one_run`, which needs a good start, does not apply. `Grid.sound_one`, a grid of one
-  thread at any memory, had no caller and is deleted; its one instance,
-  `MojoProofTest/Close.lean`'s `sound_one_ret`, is `Grid.sound_returning` at one thread.
-
-`Grid.Sound.of_sig` (MojoProof/Sym/SigKernel.lean, used by `MojoProofTest/Theorem0.lean` and,
-through `Kernel.Sound.of_sig`, by `MojoProofTest/GemvObs.lean`) goes through `Grid.Sound.of_clean`
-too. It still
-carries the core's `Sound`, which observes `sig.bytes`, back only for an `obs` that reads only
-the blocks (its premise `hO`). `Sound.of_one_run` is `Sound.of_lift` at the states reachable
-from a good start. `Clean.of_lift`:
+**The one-run argument** is written once, in `MojoProof/Core/Sound.lean`:
 
 ```lean
 theorem Clean.of_lift {γ : Type*} {π : γ → S.State} {rc e : γ → γ → Prop} {B : γ → Prop}
@@ -410,11 +240,13 @@ theorem Clean.of_lift {γ : Type*} {π : γ → S.State} {rc e : γ → γ → P
     Clean S (π x₀) ∧ ∀ s, Reach S (π x₀) s → Done S s → obs s = obs (π z)
 ```
 
-`Grid.sound_of_one_run` stays, as a short case of `Clean.of_lift`, so that its two callers do not
-repeat the transport. `Grid.OneRun` and
-`Grid.start_oneRun` stay: `sig_oneRun` takes its confluence and two other fields from
-`Grid.start_oneRun`, and `MojoProofTest/Embed.lean` (`embed`) proves `Grid.OneRun` for vadd.
-
-The order is step 0 first, then `Grid.Faults`, `Grid.Done`, `kept`, `racy` and `Grid.Bad`. Steps
-0 to 5 are done.
-`Grid.start_sound`'s move can follow step 0.
+`Sound.of_lift` is its case at `obs ∘ S.bytes`, and `Grid.sound_of_one_run` (`Trace.lean`) its
+case at `sig` along `x ↦ (π x, L, c)`, for an observation `obs` of the memory that `e` keeps
+(`hO`): every done grid reachable has the run's observation, not its memory, with
+`Grid.Sound.of_clean` carrying the clean state back to `Grid.Sound`; its callers do not repeat
+the transport. `Grid.Sound.of_sig` (`MojoProof/Sym/SigKernel.lean`) carries the core's `Sound`
+back only for an observation that reads only the blocks (`hO`). `Grid.sound_returning` starts at
+`retGrid`, which no start gives, so `Sound.of_one_run` does not apply to it. Still open:
+`Grid.start_sound` (`Determinism.lean`) could move above `SigOneRun.lean`, with
+`MojoProofTest/Theorem0.lean`'s example as its proof, if `Grid.owned_sound`, `Seq.start_sound`
+and `Grid.start_done_sound` move with it, or `Grid.start_trace` moves below it.

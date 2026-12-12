@@ -1672,7 +1672,7 @@ theorem Kernel.Foot.load_words {P : Program} {fn : Func}
   have hS := Kernel.ordered_last false (Valuation.entry (c k) n M f) ho'
   obtain ⟨hqs', hx', hd'⟩ := Kernel.Foot.prefix_walk hqb hx hd hqs
   obtain ⟨pre, hpre⟩ := Valuation.lastWith_ctx false (Valuation.entry (c k) n M f) l ds S qs
-  unfold Kernel.floatV at h0
+  unfold Kernel.floatV Kernel.floatR at h0
   rw [Kernel.nodeOf_self false (Valuation.entry (c k) n M f) fuel hj, hpre] at h0
   simp only [List.head?_cons, Option.any_some, Bool.and_eq_true] at h0
   obtain ⟨he, hty⟩ := h0
@@ -1800,8 +1800,8 @@ value at that block's entry valuation that encodes at its statement's type, each
 encoding a byte of data (`.byte`): the premise `hv` `Kernel.Foot.walk_run` asks, and the data
 `Kernel.Foot.keepsData_at` asks. `Kernel.footOf_store_at` gives the statement's type `t` and
 `Kernel.defV`: a word of `t`'s width (`Kernel.wordW_val`, a held integer load's word by
-`Kernel.Foot.load_ints`) or a float of `t`
-(`Kernel.floatV_val` on the loads' words, `Kernel.Foot.load_words`), each encoded as data
+`Kernel.Foot.load_ints`; a bitcast of a float, `Kernel.castFW_val`) or a float of `t`
+(`Kernel.floatWith_val` on the loads' words, `Kernel.Foot.load_words`), each encoded as data
 (`Kernel.encode_word_data`), or a `zeroinitializer` of `t` whose zero encodes at `t`
 (`Kernel.zeroAt_encode`), the node's value (`Kernel.nodeOf_val`), as data since `t` is a
 buffer's element type (`Kernel.dataTy`, from `Kernel.Foot.acc_ptrBelow`; `Kernel.zero_data`). -/
@@ -1864,13 +1864,20 @@ theorem Kernel.Foot.store_vals {P : Program} {fn : Func}
   rcases hdef with hw | hz
   · cases t with
     | int w =>
-      obtain ⟨b, hb⟩ := Kernel.wordW_val hF hL hkn hsc hPr hfn' hE 8 hx ho
-        (fun _ => Kernel.Foot.load_ints hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn)
-        (by simpa using hw)
-      exact ⟨_, hb, by simp [Layout.encode],
-        fun bs hbs => Kernel.encode_word_data (.inl ⟨w, rfl⟩) ⟨_, _, rfl⟩ hbs⟩
+      have hil := Kernel.Foot.load_ints hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn
+      rw [Bool.or_eq_true] at hw
+      rcases hw with hw | hw
+      · obtain ⟨b, hb⟩ := Kernel.wordW_val hF hL hkn hsc hPr hfn' hE 8 hx ho (fun _ => hil)
+          (by simpa using hw)
+        exact ⟨_, hb, by simp [Layout.encode],
+          fun bs hbs => Kernel.encode_word_data (.inl ⟨w, rfl⟩) ⟨_, _, rfl⟩ hbs⟩
+      · obtain ⟨b, hb⟩ := Kernel.castFW_val hF hL hkn hsc hPr hfn' hE 8 hx ho hil
+          (Kernel.Foot.load_words hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn _) hw
+        exact ⟨_, hb, by simp [Layout.encode],
+          fun bs hbs => Kernel.encode_word_data (.inl ⟨w, rfl⟩) ⟨_, _, rfl⟩ hbs⟩
     | fp ft =>
-      obtain ⟨b, hb⟩ := Kernel.floatV_val 8 hx ho
+      obtain ⟨b, hb⟩ := Kernel.floatWith_val hF hL hkn hsc hPr hfn' hE 8 hx ho
+        (Kernel.Foot.load_ints hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn)
         (Kernel.Foot.load_words hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn _ ft) hw
       exact ⟨_, hb, by simp [Layout.encode],
         fun bs hbs => Kernel.encode_word_data (.inr ⟨ft, rfl⟩) ⟨_, _, rfl⟩ hbs⟩

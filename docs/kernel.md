@@ -771,7 +771,8 @@ memory, address choice and oracle. Its premises are ones a caller checks:
   argument names a block of another address space at its type (`argOk`);
 - every global is in address space 3, and either external and not `constant`, or `undef`;
 - every `byval(T)` argument encodes as a `T`;
-- every other parameter's attributes accept its argument on every memory;
+- every other parameter's attributes accept its argument on every memory that keeps the caller's
+  blocks (`Mem.KeepsBlocks`);
 - the kernel has a body;
 - every `byval` copy has a placement (`Func.byvalPlaced`): its type has no padding
   (`Layout.dense`: no byte between or after fields, and no bit of an integer whose width is not
@@ -840,7 +841,8 @@ choice and oracle, under the premises given.
   premise is stated on every valuation `V` whose context has the program, the identity
   `⟨k, k / volume L.block⟩` and the special registers `L.env k`, whose function is the kernel,
   whose register of each parameter that is not `byval` and is named by no earlier parameter holds
-  the argument as `withAttrs` gives it on every memory, and whose memory is one of `I k`
+  the argument as `withAttrs` gives it on every memory that keeps the caller's blocks, and whose
+  memory is one of `I k`
   (`Grid.start_thread`, `Grid.start_ctx`, `Grid.start_scalar`, `Grid.start_blocks`,
   `Grid.start_trace`). `mojo_kernel`'s `n.sound_loop` is it on `n.args`.
 - **The `contract` forms.** `Kernel.sound_of_chainsAt` at `alloca := false`,
@@ -911,7 +913,8 @@ choice and oracle, under the premises given.
   parameters are `ps ++` the parameters of a list `sc` of scalars, the one at each position `j`
   named `%j`. Every one of `ps` is `byval` of one struct type `T` with a codec for
   `.agg [.ptr p, z]`, and none of `sc`'s is `byval`; each scalar is a parameter, its argument and
-  the value its attributes make of it on every memory (`withAttrs`). It is stated on the
+  the value its attributes make of it on every memory that keeps the caller's blocks (`withAttrs`,
+  `Mem.KeepsBlocks`). It is stated on the
   arguments `bl.map (fun a => .agg [.ptr ⟨a, 0⟩, z]) ++ sc.map (·.2.1)` for block numbers `bl`
   (one for each of `ps`) and a caller's memory whose output block `o` is owned by all threads, at
   every admission, with the cells apart on a set `S` of threads and the start facts derived. Its
@@ -967,7 +970,7 @@ choice and oracle, under the premises given.
     of `T`. Its register points to a block of the start's memory, owned by thread `k`, from which
     `T` loads as `enc x` (`Mem.load_byval`).
   - `Grid.start_scalar`: any other parameter's register holds the value `withAttrs` gives on
-    every memory.
+    every memory that keeps the caller's blocks (`Mem.KeepsBlocks`).
 - **Helpers.** `Valuation.after_mem` (the memory after a block).
 - **The corollaries of a binary float map.** These hold for every kernel whose theorem is
   `Kernel.Sound` for `Elem.Out` with `Elem.map2`'s bytes. Those bytes are the encoding of

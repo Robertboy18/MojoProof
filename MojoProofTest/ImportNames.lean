@@ -383,6 +383,10 @@ def store1 : String := "store i32 1, ptr addrspace(1) %p"
   ret void\r\n}\r\n") == parseMsg (kBody "  bogus\n  ret void\n")
 #guard parseMsg ("define ptx_kernel void @k(ptr addrspace(1) %p) {\rentry:\r  bogus\r  ret void\r}\r") ==
   "line 1: unsupported instruction 'bogus'"
+-- an unsupported instruction is refused at its opcode's line, not at the next token's (both
+-- llvm-as: "4:3: error: expected instruction opcode")
+#guard parseMsg "@\"ab\" = global i32 0\ndefine void @k() {\nentry:\n  bogus\n  ret void\n}\n" ==
+  "line 4: unsupported instruction 'bogus'"
 -- an LF inside a quoted name or string counts a line too: the `bogus` after a name, a metadata
 -- string or a source file name with one LF inside is at line 3, after a CR LF inside a name at
 -- line 3, after a lone CR inside one at line 2, and after a name with two LFs inside and a

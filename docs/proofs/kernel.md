@@ -98,7 +98,7 @@ what its effects leave.
    `ps ++ [pc]`, the one at each position `j` named `%j`, every one of `ps` `byval` of a struct
    type `T` with a codec for `.agg [.ptr p, z]` (alignment `al'` dividing `T`'s and the generic
    space's) and `pc` not `byval` with `withAttrs` taking the count argument `v` to `u` on every
-   memory (any type and width); let `bl` be block numbers, one for each of `ps`, `m`'s pointer
+   memory that keeps `m`'s blocks (any type and width); let `bl` be block numbers, one for each of `ps`, `m`'s pointer
    bytes be known, `m` have block `o` owned by all threads, the start on
    `bl.map (fun a => .agg [.ptr ⟨a, 0⟩, z]) ++ [v]` succeed at every choice and `ω`, and `cell`
    be `w` apart. If for every thread `k < N`, context with `prog`, `L.env k`, identity
@@ -151,7 +151,8 @@ what its effects leave.
    if `p` is `byval(T)`, `v = enc x` for a codec `enc` of `T` and `al` divides `T`'s alignment and
    `2 ^ w`, then `f.regs r` points to offset 0 of a block `q` of `g.mem` owned by thread `k` from
    which `T` loads as `enc x` at alignment `al`. `Grid.start_scalar`: if `p` is not `byval` and
-   `withAttrs` gives `w` on every memory, `f.regs r = some w`.
+   `withAttrs` gives `w` on every memory that keeps `m`'s blocks (`Mem.KeepsBlocks`),
+   `f.regs r = some w`.
 9. The corollaries of a binary float map (MojoProof/Sym/Kernel.lean, section
    `Map2`), for every program, kernel, launch, arguments, memory `m` with a block `out`, layout
    `l`, float type `ft`, operation `op`, oracle numbers `o`, tensors `x`, `y` of length `N`, count
@@ -234,9 +235,10 @@ what its effects leave.
    `coversChainsWith`, `RetWith` and `RetLsWith` at `contract`, as in 3); `Kernel.sound_cells` is
    its case `contract = false`. `Kernel.sound_mapNWith`: for every flag `contract`, let `fn`'s
    parameters be `ps ++` the parameters of a list `sc` of scalars (each a parameter, its argument
-   and the value `withAttrs` takes the argument to on every memory), the one at each position `j`
-   named `%j`, every one of `ps` `byval` of a struct type `T` with a codec for `.agg [.ptr p, z]`
-   (alignment `al'` dividing `T`'s and the generic space's) and none of `sc`'s `byval`; let `bl`
+   and the value `withAttrs` takes the argument to on every memory that keeps the caller's
+   blocks), the one at each position `j` named `%j`, every one of `ps` `byval` of a struct type
+   `T` with a codec for `.agg [.ptr p, z]` (alignment `al'` dividing `T`'s and the generic
+   space's) and none of `sc`'s `byval`; let `bl`
    be block numbers, one for each of `ps`, `m`'s pointer bytes be known, `m` have block `o` owned
    by all threads, the start on `bl.map (fun a => .agg [.ptr ⟨a, 0⟩, z]) ++ sc.map (·.2.1)`
    succeed on every admitted choice and oracle, and the cells be `w` apart on `S`. If for every
@@ -262,8 +264,8 @@ what its effects leave.
    thread `k < N` and valuation `V` whose context has the program `prog`, the identity
    `⟨k, k / volume L.block⟩` and the special registers `L.env k`, whose function is `fn`, whose
    register `r` holds `w` for every position `i` with parameter `p` named `r` (named by no earlier
-   parameter, not `byval`), argument `v` and `withAttrs` taking `v` to `w` on every memory, and
-   whose memory is one of `I k`, either some path of `paths` is a `Ret` from `V` to `I (k + 1)`
+   parameter, not `byval`), argument `v` and `withAttrs` taking `v` to `w` on every memory that
+   keeps `m`'s blocks, and whose memory is one of `I k`, either some path of `paths` is a `Ret` from `V` to `I (k + 1)`
    or some sequence of `chains` runs from `V` to `ret` with a memory of `I (k + 1)` (`RetLs`); and
    let every memory of `I N` have a trace with no data race that keeps the promise of
    `!invariant.load` and an observation `y` with `R y`. Then
@@ -289,8 +291,9 @@ what its effects leave.
    `contract`, program `prog`, kernel `fn` whose parameters are `p0` to `p5`, the one at each
    position `j` named `%j`, `p0` to `p2` `byval` of a struct type `T` with a codec for
    `.agg [.ptr p, z]` (alignment `al'` dividing `T`'s and the generic space's) and `p3` to `p5`
-   not `byval`, whose attributes keep the `i32` words of `m`, `n` and `K` on every memory, valid
-   launch `L` with side 1 in `z`, paths and sequences of loops with `coversEntryWith contract` and
+   not `byval`, whose attributes keep the `i32` words of `m`, `n` and `K` on every memory that keeps
+   `mem`'s blocks (`Mem.KeepsBlocks`), valid launch `L` with side 1 in `z`, paths and sequences of
+   loops with `coversEntryWith contract` and
    `coversChainsWith contract`, element type `t` with encoder `enc`, alignment `al`, blocks `o`,
    `a`, `b`, row strides `sA`, `sB`, `sC` with `n ≤ sC`, tensors `x` (`m × sA`) and `y`
    (`n × sB`), and memory `mem` closed for `Mat.args z o a b m n K` with `a ≠ o`, `b ≠ o`, the

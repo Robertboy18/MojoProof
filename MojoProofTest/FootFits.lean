@@ -49,7 +49,8 @@ set_option mojo_import.root "tests/foot" in
 mojo_import "half_lit_max.nvptx.ll" as atMax
 
 /-- error: mojo_foot: Kernel.footOf gives no footprint of the paths
-MojoProofTest.FootFits.overFam.paths of over.fn_0 -/
+MojoProofTest.FootFits.overFam.paths of over.fn_0, nor of them read on their edges
+(Kernel.edges) -/
 #guard_msgs (whitespace := lax) in
 set_option mojo_kernel.share true in
 mojo_foot overFam := over.prog over.fn_0

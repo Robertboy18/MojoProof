@@ -7,7 +7,8 @@ import MojoProof.Kernels.FootStep
 `Kernel.Foot.guard_of_foot`: for every footprint `Kernel.footOf` gives with no `alloca` and no
 path whose last block exits by a `phi`, its buffers read, written or both, each path's
 `PathGuard` at every thread's entry valuation on every memory of `Kernel.Foot.Keeps`, the premise
-`hG` of `Kernel.safe_of_foot`; `Kernel.safe_of_foot_ro`: `Kernel.safe_of_foot` without `hG`.
+`hG` of `Kernel.safe_of_foot`; `Kernel.safe_of_foot_ro`: `Kernel.safe_of_foot` without `hG`, and
+`Kernel.safe_of_edges_ro`: `Kernel.safe_of_edges` without `hG`, the paths read on their edges.
 `Kernel.Foot.block_holds` gives each obligation of a path's block at its entry valuation: its
 `.mem` case is `Kernel.Foot.walk_run` with the stores' values (`Kernel.Foot.store_vals`, in
 MojoProof/Kernels/FootPtr.lean with the loads' `Kernel.Foot.load_val` and the data each block
@@ -83,8 +84,9 @@ operand `x` of the last block of `(l, ds, S) :: qb` that `Kernel.total` accepts 
 of parameters each of which is a scalar's or a word's of the footprint or a `noundef` integer one
 (`Kernel.defArgs`; `hs`) has a value at that block's entry valuation. By the node's kind
 (`Kernel.nodeOf_val`): an integer operation, `icmp`, cast, special register's call, float
-literal or constant (`Kernel.total_val`); a float operation (`Kernel.floatV_val` on the loads'
-words, `Kernel.Foot.load_words`); a `getelementptr`, through the pointer of the effect of its
+literal or constant (`Kernel.total_val`); a float operation or a bitcast to a float
+(`Kernel.floatWith_val` on the loads' words, `Kernel.Foot.load_words`), a bitcast of a float to a
+word (`Kernel.castFW_val`); a `getelementptr`, through the pointer of the effect of its
 defining block that has it (`Kernel.Foot.acc_ptr` there, `Kernel.resolve_lastWith`); a `load`
 not of a struct (`Kernel.Foot.load_val`, the blocks before keeping data by
 `Kernel.Foot.walk_keepsData`), or a copy's in the path's first block
@@ -126,7 +128,7 @@ theorem Kernel.Foot.total_holds {P : Program} {fn : Func}
   all_goals try first
     | exact absurd ht Bool.false_ne_true
     | (rename_i hnd; exact Kernel.total_val hF hL hkn hsc hPr hfn' hE hx ho hnd rfl ht0)
-    | exact (Kernel.floatV_val 8 hx ho
+    | exact (Kernel.floatWith_val hF hL hkn hsc hPr hfn' hE 8 hx ho hld
         (Kernel.Foot.load_words hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn fuel _) ht).elim
           fun _ hb => ⟨_, hb⟩
   · -- a `getelementptr`: the pointer of an effect of its defining block
@@ -208,6 +210,15 @@ theorem Kernel.Foot.total_holds {P : Program} {fn : Func}
             ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) =
           .ok (.agg (x0 :: xs)) := e' _ (hw _)
       exact ⟨x0, e x0 (by simp [SNode.eval, ha, bind, Except.bind, extractV, pure, Except.pure])⟩
+    · exact absurd ht Bool.false_ne_true
+  · -- a `bitcast` between a word and a float of one width
+    split at ht
+    · exact (Kernel.floatWith_val hF hL hkn hsc hPr hfn' hE 8 hx ho hld
+        (Kernel.Foot.load_words hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn fuel _) ht).elim
+          fun _ hb => ⟨_, hb⟩
+    · exact (Kernel.castFW_val hF hL hkn hsc hPr hfn' hE 8 hx ho hld
+        (Kernel.Foot.load_words hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn fuel) ht).elim
+          fun _ hb => ⟨_, hb⟩
     · exact absurd ht Bool.false_ne_true
   · -- a `select` on a defined comparison: the arm its condition's bit 0 picks
     rename_i c' t cnd a b hnd
@@ -654,6 +665,39 @@ example {P : Program} {fn : Func}
         ∀ n, ∀ p ∈ paths, PathGuard false (Valuation.entry (c k) n M f) p :=
   Kernel.Foot.guard_of_foot hF hn hr hL hP hfn
 
+/-- **`Kernel.safe_of_edges` without its premise `hG`**, for every footprint of the paths read
+on their edges (`hF`, `Kernel.edges`) with no `alloca` and no path whose last block exits by a
+`phi`: under `Kernel.safe_of_edges`'s other premises (the paths `hc` as a tree `ht`,
+`Kernel.treeOk`, without
+`alloca`s `hn`, the edges' test `he`, `Kernel.edgesOk`, the launch `hL`, the caller's side `hP`,
+the module's check `hf`, its globals `hg`, and the auto-params `hfn` and `hsh`), with `hr` (no
+path's last block exits by `Exit.phi`), the kernel is `Kernel.Safe` at the launch:
+`Kernel.Foot.guard_of_foot` gives each path's guard on its edges, and `Kernel.guard_edges` the
+path's own (`hG`). -/
+theorem Kernel.safe_of_edges_ro {F : Kernel.Foot} {prog : Program} {fn : Func} {L : Launch}
+    {args : List Val} {m : Mem} {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop}
+    {paths : List (List (Nat × List Cond × Summary))}
+    (hF : Kernel.footOf prog fn (paths.map (Kernel.edges fn)) = some F)
+    (hc : coversEntryWith false prog fn paths = true) (ht : Kernel.treeOk paths = true)
+    (hn : noAlloca paths = true) (he : paths.all (Kernel.edgesOk fn) = true)
+    (hr : (paths.all fun p => p.getLast?.all fun b => !(b.2.2.exit matches .phi ..)) = true)
+    (hL : F.launch L = true) (hP : F.Pre fn prog.layout args m)
+    (hf : fn.check prog.module = .ok ())
+    (hg : ∀ g ∈ prog.module.globals.toList,
+      g.addrSpace = 3 ∧ (g.init = none ∧ g.isConst = false ∨ g.init = some .undef))
+    (hfn : prog.entry fn.name = some fn := by rfl)
+    (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
+    Kernel.Safe prog fn L args m adm (fun m => some m.blocks) := by
+  have hr' : ((paths.map (Kernel.edges fn)).all fun p =>
+      p.getLast?.all fun b => !(b.2.2.exit matches .phi ..)) = true := by
+    rw [List.all_map]
+    refine (congrArg paths.all (funext fun p => ?_)).trans hr
+    simp only [Function.comp_apply, Kernel.edges_getLast?]
+  exact Kernel.safe_of_edges hF hc ht hn he hL hP hf hg (fun ch ω g c h k hk M f hM hf p hp =>
+    Kernel.guard_edges (Kernel.start_entry h hk hf M 0 hfn).2.2.1 (List.all_eq_true.1 he p hp)
+      (Kernel.Foot.guard_of_foot hF ((Kernel.noAlloca_edges fn paths).trans hn) hr' hL hP hfn
+        ch ω g c h k hk M f hM hf 0 _ (List.mem_map_of_mem hp))) hfn hsh
+
 /-- **`Kernel.safe_of_foot` without its premise `hG`**, for every footprint with no `alloca` and
 no path whose last block exits by a `phi`, its buffers read, written or both: under
 `Kernel.safe_of_foot`'s other premises (the footprint `hF`, the entry's paths `hc` as a tree
@@ -663,7 +707,7 @@ placeable), with `hr` (no path's last block exits by a
 branch into a block that begins with a `phi`, `Exit.phi`, as an acyclic join's can: no loop
 test; the finite tree of paths, `ht` with the entry check `hc`, is what excludes a loop), the
 kernel is `Kernel.Safe` at the launch:
-`Kernel.Foot.guard_of_foot` gives `hG`. A corollary of `Kernel.safe_of_foot`. -/
+`Kernel.Foot.guard_of_foot` gives `hG`. A corollary of `Kernel.safe_of_edges_ro`. -/
 theorem Kernel.safe_of_foot_ro {F : Kernel.Foot} {prog : Program} {fn : Func} {L : Launch}
     {args : List Val} {m : Mem} {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop}
     {paths : List (List (Nat × List Cond × Summary))}
@@ -678,8 +722,8 @@ theorem Kernel.safe_of_foot_ro {F : Kernel.Foot} {prog : Program} {fn : Func} {L
     (hfn : prog.entry fn.name = some fn := by rfl)
     (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
     Kernel.Safe prog fn L args m adm (fun m => some m.blocks) :=
-  Kernel.safe_of_foot hF hc ht hn hL hP hf hg (fun ch ω g c h k hk M f hM hf =>
-    Kernel.Foot.guard_of_foot hF hn hr hL hP hfn ch ω g c h k hk M f hM hf 0) hfn hsh
+  Kernel.safe_of_edges_ro (by rw [Kernel.edges_of_foot hF]; exact hF) hc
+    (Kernel.treeOk_of_tree ht) hn (Kernel.edgesOk_of_foot hF) hr hL hP hf hg hfn hsh
 
 -- `Kernel.safe_of_foot_ro`'s form with no buffer both read and written (`hro`).
 example {F : Kernel.Foot} {prog : Program} {fn : Func} {L : Launch}

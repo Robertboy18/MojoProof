@@ -58,29 +58,30 @@ MojoProofTest/NaiveWalk2.lean `naiveW2.obs` is the same witness with all six thr
 
 ## Kernels from their footprints
 
-vector_addition (tests/corpus/vadd, IR 793e5fe3) is `Kernel.Safe` for the observation of the
-blocks at every launch of its footprint's launch test `vaddF.launch` (one-dimensional,
-`Launch.valid` and the kernel's launch check), every arguments and memory of `vaddF.Pre`, and every
-address choice and oracle, with no admission decided and no premise proved by hand
-(`vadd_safe_tree`, MojoProof/Kernels/VaddFoot.lean, by `mojo_foot`). One program. It is the
-library's `Kernel.safe_of_foot_ro` (MojoProof/Kernels/FootGuard.lean) at that footprint, which
-holds for every footprint `Kernel.footOf` accepts with no `alloca` and no path whose last block
-exits by a `phi`, every launch of its launch test and every arguments and memory of `F.Pre`, given
-the entry and tree checks, `noAlloca`, the kernel's and its globals' checks and `sharedFits`, each
-decided by evaluation ([proofs/safe.md](proofs/safe.md), "The theorem over a launch family
+vector_addition (tests/corpus/vadd, IR 793e5fe3) is `Kernel.Safe` for the observation of the blocks
+at every launch of its footprint's launch test `vaddF.launch` (one-dimensional, `Launch.valid` and
+the kernel's launch check), every arguments and memory of `vaddF.Pre`, and every address choice and
+oracle, with no admission decided and no premise proved by hand (`vadd_safe_tree`,
+MojoProof/Kernels/VaddFoot.lean, by `mojo_foot`). One program.
+
+It is the library's `Kernel.safe_of_foot_ro` (MojoProof/Kernels/FootGuard.lean) at that footprint,
+which holds for every footprint `Kernel.footOf` accepts with no `alloca` and no path whose last
+block exits by a `phi`, every launch of its launch test and every arguments and memory of `F.Pre`,
+given the entry and tree checks, `noAlloca`, the kernel's and its globals' checks and `sharedFits`,
+each decided by evaluation ([proofs/safe.md](proofs/safe.md), "The theorem over a launch family
 (plan)").
 
 `Kernel.footOf` checks each `byval` parameter and each extent, then the paths it is given: each
 access indexes its buffer by the global thread index (at a literal stride too, or computed in 32
-bits), by the partner `i ^ s` under the guard `i < i ^ s`, by its base, or, in a read-only buffer, by an
-index below a bound proved for every program (`Kernel.idxUb_holds_maps`). Only an access at the base of
-a written one-element buffer limits the launch to one thread (`Kernel.footOf_one_written`); other
-base accesses add no one-thread restriction to `Kernel.launchOf`'s. The rules are in
-[proofs/safe.md](proofs/safe.md). It accepts 17 of the 268 IR files of tests/corpus and
-tests/sweep: 11 elementwise at the global index, 4a6ca6ec (conv3d_transpose_qrscf_to_nk) and
-6e66d10b (fcrs_to_krsc), whose read indices are not the global index, 038f86d8
-(repeat_interleave's emit kernel), whose read index adds an entry of its offset map, the two
-bitonic steps and set_buf at one thread.
+bits), by the partner `i ^ s` under the guard `i < i ^ s`, by its base, or, in a read-only buffer,
+by an index below a bound proved for every program (`Kernel.idxUb_holds_maps`). Only an access at
+the base of a written one-element buffer limits the launch to one thread
+(`Kernel.footOf_one_written`). The rules are in [proofs/safe.md](proofs/safe.md).
+
+It accepts 17 of the 268 IR files of tests/corpus and tests/sweep: 11 elementwise at the global
+index, 4a6ca6ec (conv3d_transpose_qrscf_to_nk) and 6e66d10b (fcrs_to_krsc), whose read indices are
+not the global index, 038f86d8 (repeat_interleave's emit kernel), whose read index adds an entry of
+its offset map, the two bitonic steps and set_buf at one thread.
 
 gpu-intro's vector_addition (max/examples/gpu-intro/vector_addition.mojo, IR 4343bce2) is
 `Kernel.Safe` at every launch of its footprint's launch test and arguments and memory of
@@ -101,12 +102,13 @@ MojoProof/Kernels/SetBufFoot.lean:42, by `mojo_foot`); MojoProofTest/CumsumFoot.
 and SetBufFoot.lean meet the premises at the tests' launches, one block of 128 threads (`safe3`,
 zero masks) and 864 blocks of 256 (`qSafe`, zero-filled blocks, not the test's data), and at
 set_buf's source launch, one thread (`safe1`; its test runs the other branch). One program each.
-So is fcrs's filter transpose (cudnn_filter.mojo:41, IR 6e66d10b at width 1,
-`Kernels.fcrs_safe`, MojoProof/Kernels/FcrsFoot.lean:46), which none of its five tests launches.
-So is repeat_interleave's emit kernel (repeat_interleave.mojo:231, IR 038f86d8,
-`Kernels.repeat_safe`, MojoProof/Kernels/RepeatFoot.lean:60), at its test's launch, one block of
-256 threads (MojoProofTest/RepeatFoot.lean's `rSafe`; with every block writable,
-MojoProofTest/RepeatRw.lean's `emit_safe_at`).
+
+So is fcrs's filter transpose (cudnn_filter.mojo:41, IR 6e66d10b at width 1, `Kernels.fcrs_safe`,
+MojoProof/Kernels/FcrsFoot.lean:46), which none of its five tests launches. So is
+repeat_interleave's emit kernel (repeat_interleave.mojo:231, IR 038f86d8, `Kernels.repeat_safe`,
+MojoProof/Kernels/RepeatFoot.lean:60), at its test's launch, one block of 256 threads
+(MojoProofTest/RepeatFoot.lean's `rSafe`; with every block writable, MojoProofTest/RepeatRw.lean's
+`emit_safe_at`).
 
 argsort's `bitonic_global_step` (max/kernels/src/nn/argsort.mojo:341), both compare directions (IR
 a4065c82 and 06300ccc), is `Kernel.Safe` at every launch of its footprint's launch test (valid,
@@ -115,18 +117,18 @@ one-dimensional, at most 256 threads a block, `Kernel.idxTest`) and arguments an
 MojoProof/Kernels/BitonicFoot.lean, by `mojo_foot`): both buffers read and written at the cell and
 at the partner `i ^ j`, the branch on the two loaded words, and the loads after the swap's stores
 read defined words (`Kernel.storesLoaded`; not necessarily the words stored).
+
 MojoProofTest/BitonicFoot.lean meets the premises at the test's launch of 512 cells, 2 blocks of
-256, `j = 256`, `k = 512` (`safeT`, `safeF`), and at its three launches of 1024 cells
-(`safeT1024`, `safeF1024`; values 0 to 1023, not the test's data), not at its ten of 4,096 cells.
-Safety only, not a sort; one program each.
+256, `j = 256`, `k = 512` (`safeT`, `safeF`), and at its three launches of 1024 cells (`safeT1024`,
+`safeF1024`; values 0 to 1023, not the test's data), not at its ten of 4,096 cells. Safety only, not
+a sort; one program each.
 
 ## The sweep of Modular's GPU tests
 
 The sweep's sixteenth round ([proofs/safe.md](proofs/safe.md), roadmap/kernels/sweep.tsv) has 13,405
 rows. 13,188 are the kept files' rows (of 256 function names, 113 library paths and 272 definitions
 (path, function name, line)), each an attempt at checker revision `cd9e838899b24af1` (tree 451077e;
-[proofs/safe.md](proofs/safe.md)'s "Round 16 of the sweep" lists what differs from later
-revisions): 7,634 importer refusals, 5,554 automation failures, 0 proved, 0
+[proofs/safe.md](proofs/safe.md)'s "Round 16 of the sweep" gives its first gaps): 7,634 importer refusals, 5,554 automation failures, 0 proved, 0
 counterexamples.
 
 Of the 13,188, the loop-free mode applies (`coversEntry` holds) in 96.
@@ -213,15 +215,18 @@ Two programs, hand-proved, not by `mojo_kernel`. gemv_kernel
 `Kernel.Sound` against `Spec.matVec (laneVecGrade 32 5 ⌈n / 32⌉)` at every valid launch with `y` and
 `z` sizes 1 whose block's `x` size 32 divides and whose warps' rows cover the matrix's rows, for a
 closed caller memory holding the inputs (`MojoProofTest.GemvSound.kernel_sound`, a corollary of
-`GemvDet.kernel_det`). gevm_kernel
-(tests/corpus/gemv/gemv_f32_gevm_kernel_float32_float32_float32_1024_1308aaae.nvptx.ll) meets it
-against `Spec.vecMat (vecMatLaneGrade 32 5 ⌈m / 32⌉)` at every valid launch with 1024 threads a
-block in `x`, a one-dimensional grid and `N = 32 · L.grid .x`, `32 ∣ K`, `K < 2 ^ 31` and `K N < 2 ^
-29` (`MojoProofTest.GevmSound.kernel_sound`, by `MojoProof.Sem.kernel_sound_sig`). Each holds against
-TorchLean's operation too (`gemv_torchLean`, `gevm_torchLean`), with every premise met at one launch
-(`sound64`, `torch64`; `sound1024`, `torch1024`). `N = 32 · L.grid .x` stays a premise: the IR has
-no guard against `N`. Not proved: gemv_kernel at a `y` or `z` size above 1, where two warps can share a
-row and two stores at its cell would race (`row_race`, by evaluation of the stores' events).
+`GemvDet.kernel_det`).
+
+gevm_kernel (tests/corpus/gemv/gemv_f32_gevm_kernel_float32_float32_float32_1024_1308aaae.nvptx.ll)
+meets it against `Spec.vecMat (vecMatLaneGrade 32 5 ⌈m / 32⌉)` at every valid launch with 1024
+threads a block in `x`, a one-dimensional grid and `N = 32 · L.grid .x`, `32 ∣ K`, `K < 2 ^ 31` and
+`K N < 2 ^ 29` (`MojoProofTest.GevmSound.kernel_sound`, by `MojoProof.Sem.kernel_sound_sig`).
+
+Each holds against TorchLean's operation too (`gemv_torchLean`, `gevm_torchLean`), with every
+premise met at one launch (`sound64`, `torch64`; `sound1024`, `torch1024`). `N = 32 · L.grid .x`
+stays a premise: the IR has no guard against `N`. Not proved: gemv_kernel at a `y` or `z` size above
+1, where two warps can share a row and two stores at its cell would race (`row_race`, by evaluation
+of the stores' events).
 
 `GemvDet.kernel_cells` states gemv_kernel's rows in the blocks, with the witness `GemvDet.cellsSep`
 at `launch2 1 1 64 1`: some complete run's blocks hold the rows and pass `Kernel.Apart`
@@ -243,16 +248,18 @@ view, with mutants (MojoProofTest/Core/View.lean, ViewStride.lean, ViewWords.lea
 
 One family of programs, the corpus's four rank-1 block files
 (ln_rowwise_block_t0_r1_ax0_w1_bs{64,128,256,1024}, which differ only in the block size `B`;
-[proofs/layernorm.md](proofs/layernorm.md)): the loop's guarded tiles tile and cover the row at every
-block size and row length (`ln_guard_tiling`, `ln_guard_cover`); for thread `tid < 1024` and
-`n < 2 ^ 32`, from a given thread state at the loop's header, the run to the loop's exit writes
-the output floats `B j + tid < n` (`lnStores`), each a layer norm output by the semantics' float
-rules, and nothing else (`MojoProofTest.LnRun.runB`, `run_entryB`; at each file, `run_entry_64`, `run_entry_256`,
-`run_entry_1024`); at block size 128, `tid < 128` and `n ≤ 2 ^ 24`, given Welford words as the
-mean and inverse deviation and `lnorm_error`'s premises, a finite output is within FloatLib's mixed
-error of TorchLean's `layerNorm` (`run_torch`). Not proved: the code that computes the mean and
-inverse deviation, the 64, 256 and 1024 files' runs in their own programs, and any
-launch (the padded `byval` argument makes every launch's start unsupported).
+[proofs/layernorm.md](proofs/layernorm.md)): the loop's guarded tiles tile and cover the row at
+every block size and row length (`ln_guard_tiling`, `ln_guard_cover`); for thread `tid < 1024` and
+`n < 2 ^ 32`, from a given thread state at the loop's header, the run to the loop's exit writes the
+output floats `B j + tid < n` (`lnStores`), each a layer norm output by the semantics' float rules,
+and nothing else (`MojoProofTest.LnRun.runB`, `run_entryB`; at each file, `run_entry_64`,
+`run_entry_256`, `run_entry_1024`).
+
+At block size 128, `tid < 128` and `n ≤ 2 ^ 24`, given Welford words as the mean and inverse
+deviation and `lnorm_error`'s premises, a finite output is within FloatLib's mixed error of
+TorchLean's `layerNorm` (`run_torch`). Not proved: the code that computes the mean and inverse
+deviation, the 64, 256 and 1024 files' runs in their own programs, and any launch (the padded
+`byval` argument makes every launch's start unsupported).
 
 ## Schedule independence
 
@@ -323,13 +330,15 @@ block's phases between barriers, its warps and each warp's lanes in turn, firing
 last lane waits and a barrier once its block's threads wait (`PhaseRun`, `BlockRun`, `CanonWait`,
 `WarpWait`; one phase per block, `CanonRun` and `WarpRun`, `PhaseRun.of_canon`); it is a run of grid
 steps to a done grid, and with the end checks the start is sound (`PhaseRun.start_sound`,
-`CanonRun.start_sound`). From each warp's lanes' runs in the segment checker's form the kernel theorem
-follows for every program (`Kernel.sound_of_phases`, with `Kernel.sound_of_warps` its case with no
-barrier, both corollaries of `Kernel.sound_of_prefixes`); the `warp_route` tactic builds a warp's run.
-Tests on hand-written kernels at 4 to 70 threads, with twins for a missing fire, another mode, a mask
-that is not full and another barrier word (MojoProofTest/SymCanon.lean, SymCanonBar.lean,
-KernelWarps.lean, KernelPhases.lean, KernelTwoWarp.lean); no corpus kernel uses
-`Kernel.sound_of_warps` or `Kernel.sound_of_phases` yet.
+`CanonRun.start_sound`).
+
+From each warp's lanes' runs in the segment checker's form the kernel theorem follows for every
+program (`Kernel.sound_of_phases`, with `Kernel.sound_of_warps` its case with no barrier, both
+corollaries of `Kernel.sound_of_prefixes`); the `warp_route` tactic builds a warp's run. Tests on
+hand-written kernels at 4 to 70 threads, with twins for a missing fire, another mode, a mask that is
+not full and another barrier word (MojoProofTest/SymCanon.lean, SymCanonBar.lean, KernelWarps.lean,
+KernelPhases.lean, KernelTwoWarp.lean); no corpus kernel uses `Kernel.sound_of_warps` or
+`Kernel.sound_of_phases` yet.
 
 ## Kernels from checked paths
 
@@ -377,16 +386,17 @@ the vector_addition compiles' theorems are generated at their files (`MojoProofT
 A family, in the tests ([proofs/contract-off.md](proofs/contract-off.md), [kernel.md](kernel.md)):
 the kernel compiled in Float32 with `fmul contract`, at every row stride of `A`, `B` and `C` (the
 multistage GEMM test's specialization and tests/corpus/naive_k512 are members), for every oracle
-family, valid launch with side 1 in `z`, sizes below `2 ^ 31` and memory that meets `Mat.Pre`: no run
-faults or races, every run terminates, and each cell in the launch's window holds the contracted dot
-loop of its row of `A` and row of `B`, every other byte the caller's (`MojoProofTest.NaiveFam.sound`,
-from `Kernel.sound_mat`, the loop's invariant proved by hand; at the GEMM test's strides
-`MojoProofTest.NaiveKernel.correct`, which `mojo_kernel` also proves). A finite cell is within
-`dotBound` of the real product (`NaiveFam.matmul_error`) and, where no step fuses, TorchLean's
-`Tensor.matmul` up to NaNs (`NaiveFam.matmul_nanEq`). The contraction-off build observes exactly what
-the original observes under never-fusing oracles (`Kernel.Obs.contractOff_iff`;
-`MojoProofTest.NaiveOff.matmul_nanEqF`), and under fusion the two can differ
-(`MojoProofTest.ContractOff.twin`, one example).
+family, valid launch with side 1 in `z`, sizes below `2 ^ 31` and memory that meets `Mat.Pre`: no
+run faults or races, every run terminates, and each cell in the launch's window holds the contracted
+dot loop of its row of `A` and row of `B`, every other byte the caller's
+(`MojoProofTest.NaiveFam.sound`, from `Kernel.sound_mat`, the loop's invariant proved by hand; at
+the GEMM test's strides `MojoProofTest.NaiveKernel.correct`, which `mojo_kernel` also proves).
+
+A finite cell is within `dotBound` of the real product (`NaiveFam.matmul_error`) and, where no step
+fuses, TorchLean's `Tensor.matmul` up to NaNs (`NaiveFam.matmul_nanEq`). The contraction-off build
+observes exactly what the original observes under never-fusing oracles
+(`Kernel.Obs.contractOff_iff`; `MojoProofTest.NaiveOff.matmul_nanEqF`), and under fusion the two can
+differ (`MojoProofTest.ContractOff.twin`, one example).
 
 ## Refutations
 
@@ -424,17 +434,21 @@ every float choice (`Grid.skel_run`, `Grid.skel_six`), and the kernel theorem fo
 
 ## Dot products
 
-Every IEEE format and length ([proofs/dot.md](proofs/dot.md), [proofs/warp-dot.md](proofs/warp-dot.md)):
-the loop `acc := fadd acc (fmul a b)` from `+0` (`dotLoop`) is FloatLib's in-order dot product up to
-NaNs with contraction off (`dotLoop_nanEq`) and, at every fusion choice, a finite result is within
-`dotBound` of the exact sum (`dotLoop_error`, `dotLoop_error_zero`); the loops of a matrix product's
-and a matrix-vector product's cells are TorchLean's entries in the same two ways (`matmul_cell_nanEq`,
-`matmul_cell_error`, `matVec_cell_nanEq`, `matVec_cell_error`; on the first `K` columns at two
-strides, `matmul_cols_error`). The gemv kernels' order, 32 strided loops then five butterfly rounds
-(`warpDot`), and every group of `2 ^ k` lanes (`groupDot`), at every oracle, give a result that, when
-finite, is within `laneGrade`'s error of TorchLean's matrix-vector and vector-matrix entries (`warpDot_matVec`, `warpDot_vecMat`,
-`groupDot_error`), and with contraction off FloatLib's `Model.reduceAlong` along the butterfly tree up
-to NaNs (`warpDot_nanEq`; not the sequential fold, `MojoProofTest.WarpDot.eq40`).
+Every IEEE format and length ([proofs/dot.md](proofs/dot.md),
+[proofs/warp-dot.md](proofs/warp-dot.md)): the loop `acc := fadd acc (fmul a b)` from `+0`
+(`dotLoop`) is FloatLib's in-order dot product up to NaNs with contraction off (`dotLoop_nanEq`)
+and, at every fusion choice, a finite result is within `dotBound` of the exact sum (`dotLoop_error`,
+`dotLoop_error_zero`); the loops of a matrix product's and a matrix-vector product's cells are
+TorchLean's entries in the same two ways (`matmul_cell_nanEq`, `matmul_cell_error`,
+`matVec_cell_nanEq`, `matVec_cell_error`; on the first `K` columns at two strides,
+`matmul_cols_error`).
+
+The gemv kernels' order, 32 strided loops then five butterfly rounds (`warpDot`), and every group of
+`2 ^ k` lanes (`groupDot`), at every oracle, give a result that, when finite, is within
+`laneGrade`'s error of TorchLean's matrix-vector and vector-matrix entries (`warpDot_matVec`,
+`warpDot_vecMat`, `groupDot_error`), and with contraction off FloatLib's `Model.reduceAlong` along
+the butterfly tree up to NaNs (`warpDot_nanEq`; not the sequential fold,
+`MojoProofTest.WarpDot.eq40`).
 
 For gevm_kernel's transposition through shared memory, the accesses are race free and every schedule
 gives the run's observation (`racy_tpose`, `Grid.sound_cells`, `sound_tpose`). For sum_kernel's
@@ -444,27 +458,33 @@ not proved.
 
 ## Reductions, Welford statistics and norms
 
-Every IEEE format, length and tree ([proofs/float-reductions.md](proofs/float-reductions.md)): a finite
-sum along any FloatLib `ReductionTree` over a permutation of the indices is within `((1 + u) ^ depth -
-1) · Σ |v j|` of the exact sum (`sum_error`), with the halving loop and butterflies as trees
-(`halve_error`, `block_error`); the two-pass mean and variance, softmax, masked softmax, log-sum-exp
-and log-softmax are within mixed errors of the exact values, TorchLean's `var` and softmax among
-them (`mean_error`, `var_error`, `softmax_error`,
-`maskSoftmax_error`, `lse_error`, `logSoftmax_error`). Two trees over the same distinct leaves agree up to
-NaN payloads at every input exactly when their canonical forms are equal (`eval_add_eq_iff`; equal
-forms suffice for any trees, `MojoProof.Float.eval_nanEq_of_canon`), so there are `(2n - 3)‼` sums of `n ≥ 2` distinct inputs (`card_sums`), and a
-warp's butterfly and the halving rounds have one canonical form (`bfly_nanEq_halve`).
+Every IEEE format, length and tree ([proofs/float-reductions.md](proofs/float-reductions.md)): a
+finite sum along any FloatLib `ReductionTree` over a permutation of the indices is within `((1 + u)
+^ depth - 1) · Σ |v j|` of the exact sum (`sum_error`), with the halving loop and butterflies as
+trees (`halve_error`, `block_error`); the two-pass mean and variance, softmax, masked softmax,
+log-sum-exp and log-softmax are within mixed errors of the exact values, TorchLean's `var` and
+softmax among them (`mean_error`, `var_error`, `softmax_error`, `maskSoftmax_error`, `lse_error`,
+`logSoftmax_error`).
+
+Two trees over the same distinct leaves agree up to NaN payloads at every input exactly when their
+canonical forms are equal (`eval_add_eq_iff`; equal forms suffice for any trees,
+`MojoProof.Float.eval_nanEq_of_canon`), so there are `(2n - 3)‼` sums of `n ≥ 2` distinct inputs
+(`card_sums`), and a warp's butterfly and the halving rounds have one canonical form
+(`bfly_nanEq_halve`).
 
 Every IEEE format ([proofs/float-welford.md](proofs/float-welford.md),
 [proofs/float-norm.md](proofs/float-norm.md)): Welford's merge along any tree and its loop, at every
 choice of contraction, give, at most `2 ^ p` leaves (`p` the precision) and finite words, the exact
-count and a mean and sum of squared deviations within `welfErr`'s bounds (`welfordC_error`, `wloop_error`, `wmean_error`, `wvar_error`); in binary32 with
-`rsqrt.approx`'s contract, `ε > 0`, its operand finite, positive and normal and a relative error
-below 1 (`hδ`), a finite layer norm output is within a mixed error of TorchLean's
-`layerNorm` (`lnorm_error`), and an RMS norm output of `x j / √(𝔼 x² + ε) · γ j` (at `γ j + o`
-with a weight offset `o`) (`rmsnorm_error`, `rmsnormOff_error`, `rmsnormOff_widen`); Mojo's float32 `exp`, through
-`ex2.approx.ftz.f32` under its contract (T17), is within the mixed error `ex2Rel · |exp| +
-2 ^ -126` of `exp` (a subnormal result may flush to zero; `ex2_error`,
+count and a mean and sum of squared deviations within `welfErr`'s bounds (`welfordC_error`,
+`wloop_error`, `wmean_error`, `wvar_error`).
+
+In binary32 with `rsqrt.approx`'s contract, `ε > 0`, its operand finite, positive and normal and a
+relative error below 1 (`hδ`), a finite layer norm output is within a mixed error of TorchLean's
+`layerNorm` (`lnorm_error`), and an RMS norm output of `x j / √(𝔼 x² + ε) · γ j` (at `γ j + o` with
+a weight offset `o`) (`rmsnorm_error`, `rmsnormOff_error`, `rmsnormOff_widen`).
+
+Mojo's float32 `exp`, through `ex2.approx.ftz.f32` under its contract (T17), is within the mixed
+error `ex2Rel · |exp| + 2 ^ -126` of `exp` (a subnormal result may flush to zero; `ex2_error`,
 `ex2Sum_error`). One binary32 instance each. Not proved: formats other than IEEE's, a merge with an
 empty state, the loop composed with the merges, a softmax entry under the contract, and that a grid
 run computes these trees.
@@ -496,19 +516,22 @@ shared memory and collectives.
 ## Tensor cores and asynchronous copies
 
 Every layout family ([proofs/tensor-core.md](proofs/tensor-core.md)): the A, B and C/D fragments of
-`mma.m16n8k<k>` and `mma.m8n8k4` (tf32, bf16, f16, f64, 8-bit and 4-bit inputs), and the destinations of
-`ldmatrix.x<q>`, are bijections between the 32 lanes' registers and the tile, checked against the
-ISA's tables; `mma` on the fragments (but `m8n8k4`'s f16 shape, four independent products a warp,
-which has no `mmaFrags` execution) is TorchLean's `matmul A B + C` over the reals, and within a
-stated bound of it under an accumulation contract (trusted, T14), which the fused block accumulation
-`fuseAcc` meets in every IEEE format (`fuseAcc_ok`). The grid fires a warp's `mma` with bf16 or f16
-inputs and an f32 accumulator on finite words under the launch's policy (`Grid.fire_mma`,
-`mmaWarp_spec`, `ldmWarp_spec`; MojoProofTest/TensorCoreGrid.lean). For one thread's `cp.async`
-operations, at every completion order the ISA permits (T15), after `cp.async.wait_group n` at most
-`n` groups are pending and every copy of the older groups has landed ([proofs/async-copy.md](proofs/async-copy.md)). Conformance
-tests, not proofs: one A100 agrees with the `mma.m16n8k16` bf16, `ldmatrix.x4` and `cp.async` models,
-its accumulation exceeds `dotBound` once, and it computes `fuseAcc` at `n = 8`, `p = 24`
-(tests/gpu/).
+`mma.m16n8k<k>` and `mma.m8n8k4` (tf32, bf16, f16, f64, 8-bit and 4-bit inputs), and the
+destinations of `ldmatrix.x<q>`, are bijections between the 32 lanes' registers and the tile,
+checked against the ISA's tables; `mma` on the fragments (but `m8n8k4`'s f16 shape, four independent
+products a warp, which has no `mmaFrags` execution) is TorchLean's `matmul A B + C` over the reals,
+and within a stated bound of it under an accumulation contract (trusted, T14), which the fused block
+accumulation `fuseAcc` meets in every IEEE format (`fuseAcc_ok`).
+
+The grid fires a warp's `mma` with bf16 or f16 inputs and an f32 accumulator on finite words under
+the launch's policy (`Grid.fire_mma`, `mmaWarp_spec`, `ldmWarp_spec`;
+MojoProofTest/TensorCoreGrid.lean). For one thread's `cp.async` operations, at every completion
+order the ISA permits (T15), after `cp.async.wait_group n` at most `n` groups are pending and every
+copy of the older groups has landed ([proofs/async-copy.md](proofs/async-copy.md)).
+
+Conformance tests, not proofs: one A100 agrees with the `mma.m16n8k16` bf16, `ldmatrix.x4` and
+`cp.async` models, its accumulation exceeds `dotBound` once, and it computes `fuseAcc` at `n = 8`,
+`p = 24` (tests/gpu/).
 
 ## Not proved yet
 

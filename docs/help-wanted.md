@@ -46,7 +46,7 @@ None of these kernels is on the coverage page or among the sweep's proved rows (
   premise that you prove, for kernels whose parameters are `byval` buffer structs of one type (none
   is fine), passed with one layout value `z` beside their pointers, followed by any parameters that
   are not `byval`, each with an argument that its attributes take to one fixed value on every
-  memory (its `withAttrs` premise); the entries say which kernels fit it.
+  memory that keeps the caller's blocks (its `withAttrs` premise); the entries say which kernels fit it.
   For a kernel outside that shape no library theorem has its parameters yet, so the kernel theorem
   would have to be proved first.
 - **Without a specification (the sweep):** a kernel counts only once the sweep's witness step

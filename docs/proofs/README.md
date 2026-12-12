@@ -472,14 +472,10 @@ pointer facts' definitions) unless another file is named.
 37. `sig.md`: MojoProof's machine as a machine of the core, for every program and launch: what fills
     each of the 84 fields of `Sig`, which theorem uses it, and where MojoProof falls short; the simp
     lemmas, a step appending its pending events (`sig_advance_logs`, `sig_fire_logs`) and `Levels
-    sig`; the plan to remove MojoProof's five duplicates of the core's predicates at `sig` (`racy`,
-    `kept`, `Grid.Faults`, `Grid.Done`, `Grid.Bad`), of which step 0 (`sig` and what it reaches in
-    `MojoProof/Sem/SigDef.lean`, below `Spec.lean`), step 1 (`Grid.Faults` deleted;
-    `Grid.faults_iff`), step 2 (`Grid.Done` deleted; `Grid.done_iff`), step 3 (`racy` deleted;
-    `racy_iff` reads the core's `racy` at `sig`), step 4 (`kept` deleted; `kept_sig_iff`) and step 5
-    (`Grid.Bad` and `Grid.RaceEnabled` deleted; `Grid.raceEnabled_iff`) are done, and the one-run
-    argument is written once (`Clean.of_lift`, `MojoProof/Core/Sound.lean`), with `Sound.of_lift` and
-    `Grid.sound_of_one_run` its cases and `Grid.sound_one` deleted.
+    sig`; the core's `racy`, `kept`, faults, `Done` and `Bad` at `sig` in place of MojoProof's own,
+    with their premises (`racy_iff`, `kept_sig_iff`, `Grid.faults_iff`, `Grid.done_iff`,
+    `Grid.raceEnabled_iff`), and the one-run argument written once (`Clean.of_lift`,
+    `MojoProof/Core/Sound.lean`), with `Sound.of_lift` and `Grid.sound_of_one_run` its cases.
 38. `canon.md`: the canonical run at one level and at the phase level, for every program, launch and
     contexts: warps in turn, each warp's lanes in turn to their next shuffle, which `Grid.fire`
     fires once the last lane waits, until the lanes end (`WarpRun`, `CanonRun`); its run to a done
@@ -537,6 +533,14 @@ pointer facts' definitions) unless another file is named.
     about the kernel is proved: the importer's first refusal of the file is pinned
     (`MojoProofTest/TorchLeanStaged.lean`), and the plan to `Kernel.Sound` against TorchLean's
     `Program.runBlock` is written out.
+43. `dag.md`: the blocks of 1024 measured (2^24 paths at vadd_b1024.ll, 49 blocks and 72
+    edges), the route by blocks chosen, and its layers 1 and 2 for every function whose blocks
+    pass the order check (`Func.forwardBy`, so no loop): a run of one frame takes each block at
+    most once (`FrameSteps.nodup`), keeps a register the single-definition check (`Func.ssa`)
+    lets it define once, defined before the run's start (`FrameSteps.regs_def`), and, after its
+    first block, enters a block that does not define its one predecessor's branch register with
+    that register picking it (`FrameSteps.guard`). Nothing
+    about the kernel's safety is proved.
 
 ## Not proved
 

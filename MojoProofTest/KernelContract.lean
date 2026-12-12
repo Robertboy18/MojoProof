@@ -313,7 +313,7 @@ local macro "kernelF_proof" b:term : tactic => `(tactic| (
       rcases h with h | h <;> subst h <;> rfl)
     (Layout.Codec.ptrArg _ 0 (by decide +kernel) (by decide +kernel) rfl rfl rfl)
     ⟨Nat.one_dvd _, Nat.one_dvd _⟩ rfl
-    (fun _ h _ => by
+    (fun _ h _ _ => by
       simp only [scF, List.mem_cons, List.not_mem_nil, or_false] at h
       rcases h with h | h <;> subst h <;> rfl)
     outF_bytesIn ⟨_, rfl, rfl⟩ (by rintro _ _ ⟨h₁, h₂⟩; subst h₁ h₂; exact ⟨_, _, startF⟩) apartF ?_

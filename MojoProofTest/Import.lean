@@ -8,18 +8,20 @@ constants, by `rfl`); the comparison that checks a term against the importer's p
 changed field (`Program.diff`); the comparison of the printed term with the file's tokens finds a
 changed token and its line (`printDiff`); and the command refuses a file with no manifest row and
 a file outside the subset, naming the construct, and a changed file: `tests/stale/k.ll` is a
-kernel with a comment added after its manifest row was written (the row has the digest of the
-file without it). The digest check alone is tested on a program (`digestError`). That functions
-and blocks two imports share are defined once is checked by the gate's `DUPDEF` count.
+kernel, after NVPTX's first layout line, with a comment added after its manifest row was written
+(the row has the digest of the file without it). The digest check alone is tested on a program
+(`digestError`). That functions and blocks two imports share are defined once is checked by the
+gate's `DUPDEF` count.
 
 `mojo_import`'s core (`quoteProgram`: the definitions, the evaluation check and the printed-token
-check) runs on text by `#quote_text`, which pins the names the parser gave: an unnamed result after
-a named entry block, used and discarded, and the unnamed parameters and blocks LLVM numbers, are
-imported (the names the parser gives are a normalization of the token check, `parseTokens`);
-`%00` is `%0`, and so are `@00` and the label `01:` the decimal of their number; a valueless string
-attribute (`"nvvm.grid_constant"`) is imported and printed back; `i1 1`, which prints as `true`, is
-imported, as the parser reports the spelling (`St.spell`). A printed token that differs from the
-text's is still refused: the spelling `"k"=""` of a valueless attribute.
+check) runs on text by `#quote_text` (after NVPTX's first layout line), which pins the names the
+parser gave: an unnamed result after a named entry block, used and discarded, and the unnamed
+parameters and blocks LLVM numbers, are imported (the names the parser gives are a normalization
+of the token check, `parseTokens`); `%00` is `%0`, and so are `@00` and the label `01:` the
+decimal of their number; a valueless string attribute (`"nvvm.grid_constant"`) is imported and
+printed back; `i1 1`, which prints as `true`, is imported, as the parser reports the spelling
+(`St.spell`). A printed token that differs from the text's is still refused: the spelling `"k"=""`
+of a valueless attribute.
 
 A call's marker `tail`, which the printer does not write (the parser reports it, `St.drop`), is
 imported in a function with no `alloca` and no `byval` parameter: on a call of an intrinsic with
@@ -69,13 +71,14 @@ example : Kernels.vadd.fn_0.blocks = #[Kernels.vadd.fn_0.b_0, Kernels.vadd.fn_0.
 
 open Lean Elab Command in
 /-- `#quote_text "text"`: `mojo_import`'s core on the text, as `mojo_import` runs it on a file's
-bytes: the importer (`importBytes`), then `quoteProgram`, which adds the definitions and checks
+bytes, after NVPTX's first layout line (`Target.layoutLine`): the importer (`importBytes`), then
+`quoteProgram`, which adds the definitions and checks
 that the term evaluates to the importer's program and prints back to the text's tokens; the
 definitions are then discarded (`withoutModifyingEnv`, as `#mojo_corpus` discards them, so no
 program is recorded with a file), and the message is the first function's local names and its
 parameters' attributes. -/
 elab "#quote_text " t:str : command => do
-  let bytes := t.getString.toUTF8
+  let bytes := (Target.nvptx.layoutLine ++ t.getString).toUTF8
   match importBytes bytes with
   | .ok p =>
     unsafe withoutModifyingEnv (quoteProgram `text "text" bytes p)
@@ -222,8 +225,8 @@ mojo_import "mgemm/g_matmul_split_k_reduce_r2_w16_b256_gs_False_623520a3.nvptx.l
 
 /--
 error: mojo_import: k.ll has sha256
-580ffd58c744f7cd264b6504e60083c7ab2535d4d70881c04faee079dbf7604f, the manifest
-6266afcbca2e815512094bd6506d6b81e34233137742e8600e1443485d61e008: the file changed
+ee330790a559ade7f7b9fe9f823dc10a6377426ad084bb94307db15363af176e, the manifest
+aa2bff5eeef06be7bec5f2d34aa1fc8775909f5d23e5ec36355dbfb131e6ded6: the file changed
 -/
 #guard_msgs (whitespace := lax) in
 set_option mojo_import.root "tests/stale" in

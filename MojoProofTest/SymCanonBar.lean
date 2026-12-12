@@ -55,8 +55,9 @@ open MojoProofTest.SymColl (tidDecl)
 -- `Array.any` recurses by well-founded recursion, so `rfl` cannot evaluate a step without this.
 unseal Array.anyM.loop
 
-/-- The kernel's text. -/
-def text : String := "@sh = internal addrspace(3) global [80 x i32] undef, align 4
+/-- The kernel's text, after NVPTX's first layout line (`Target.layoutLine`). -/
+def text : String := Target.nvptx.layoutLine ++ "@sh = internal addrspace(3) global [80 x i32] \
+  undef, align 4
 
 declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()
 declare void @llvm.nvvm.barrier.cta.sync.aligned.all(i32) #0
@@ -107,13 +108,14 @@ def shG : Global := ⟨"sh", ["internal"], 3, false, .arr 80 (.int 32), some .un
 group 1 `Launch.sm80`. -/
 def md : Module :=
   { (default : Module) with
+    datalayout := Target.nvptx.layouts.head?
     globals := #[shG]
     funcs := #[tidDecl, Launch.barrierDecl, kern]
     attrGroups := #[(0, [.flag "convergent"]), Launch.sm80] }
 
-/-- The program of `md`, with the default data layout. -/
+/-- The program of `md`, with NVPTX's first data layout (`Target.nvptxLayout`). -/
 def prog : Program :=
-  { module := md, sha256 := "", layout := {},
+  { module := md, sha256 := "", layout := Target.nvptxLayout,
     intrinsics := [(tidDecl.name, .sreg .tid .x), (Launch.barrierName, .barrier)],
     kernels := ["k"] }
 

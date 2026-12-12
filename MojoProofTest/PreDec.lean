@@ -139,8 +139,10 @@ example {l : Layout} :
       (Witness.allocAll l m a bs [] []).FreeAbove :=
   fun a bs => Witness.allocAll_free a bs [] []
 
-/-- The LLVM text of a kernel `@k` with one unused `i32` parameter and the one block `ret void`. -/
-def retText : String := "define ptx_kernel void @k(i32 %0) {\n  ret void\n}\n"
+/-- The LLVM text of a kernel `@k` with one unused `i32` parameter and the one block `ret void`,
+after NVPTX's first layout line (`Target.layoutLine`). -/
+def retText : String := Target.nvptx.layoutLine ++
+  "define ptx_kernel void @k(i32 %0) {\n  ret void\n}\n"
 
 /-- The function `MojoProof.LLVM.parse` gives for `retText` (the `#guard` below checks it). -/
 def retK : Func :=
@@ -148,11 +150,12 @@ def retK : Func :=
     params := [⟨.int 32, [], some 0⟩], group := none, names := #["0", "1"],
     blocks := #[⟨1, #[], .ret none⟩] }
 
-/-- The program `Module.check` makes of `retText`'s module (one kernel `@k`, the default data
-layout, no intrinsics), with the empty digest (the `#guard` below checks it). -/
+/-- The program `Module.check` makes of `retText`'s module (one kernel `@k`, NVPTX's first data
+layout, `Target.nvptxLayout`, no intrinsics), with the empty digest (the `#guard` below checks
+it). -/
 def retP : Program :=
-  { module := { (default : Module) with funcs := #[retK] }, sha256 := "", layout := {},
-    intrinsics := [], kernels := ["k"] }
+  { module := { (default : Module) with datalayout := Target.nvptx.layouts.head?, funcs := #[retK] }
+    sha256 := "", layout := Target.nvptxLayout, intrinsics := [], kernels := ["k"] }
 
 #guard match parse retText.toUTF8 >>= (·.check "") with
   | .ok p => p.diff retP == []

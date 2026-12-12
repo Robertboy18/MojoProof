@@ -190,6 +190,10 @@ MojoProofTest.Triton.iota128_safe.sound_of	MojoProofTest.Triton.iota128.prog	iot
 MojoProofTest.Triton.vadd128_safe.safe	MojoProofTest.Triton.vadd128.prog	add_kernel	safe	-
 MojoProofTest.Triton.vadd128_safe.sound_of	MojoProofTest.Triton.vadd128.prog	add_kernel	summary	-
 MojoProofTest.Triton.vadd128_safe_at	MojoProofTest.Triton.vadd128.prog	add_kernel	safe	-
+MojoProofTest.TritonFoot.vadd128_add	MojoProofTest.Triton.vadd128.prog	add_kernel	unclassified	-
+MojoProofTest.TritonFoot.vadd128_add4	MojoProofTest.Triton.vadd128.prog	add_kernel	unclassified	-
+MojoProofTest.TritonFoot.vadd128_foot	MojoProofTest.Triton.vadd128.prog	add_kernel	safe	-
+MojoProofTest.TritonFoot.vadd128_foot_at4	MojoProofTest.Triton.vadd128.prog	add_kernel	safe	-
 MojoProofTest.v16.correct	MojoProofTest.v16.prog	vector_addition_vector_addition6A6A_b15c0625d18bfb81	unclassified	-
 MojoProofTest.v16.sound	MojoProofTest.v16.prog	vector_addition_vector_addition6A6A_b15c0625d18bfb81	summary	-
 MojoProofTest.v16.sound_of	MojoProofTest.v16.prog	vector_addition_vector_addition6A6A_b15c0625d18bfb81	summary	-

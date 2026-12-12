@@ -21,14 +21,17 @@ flag are read by the parser and importer, and its predicated inline-PTX loads an
 expanded (`Func.expandAsm`).
 
 Tested here: the predicated family's strings are Triton's, compared whole (`PredAsm.text`), and
-each member is found by its own strings only; every member occurs in a file of tests/triton (so
-each template T25 trusts is one Triton writes); `mojo_import` accepts the fourteen files (it checks
-that the program's module is the expansion of the parsed one and that the parsed one prints back
-to the file); the expansion's block structure (a branch, an access block and a join block per
-call, no inline assembly left); and the expansion's refusals of a call whose operands are not its
-member's. The module imports vector_addition's, the GEMV's, the GEVM's and
-MojoProofTest/RepeatRead.lean's tests so that the intrinsic declarations and the blocks the
-files share with them are their definitions, not new ones.
+each member is found by its own strings only; every member occurs in a parsed file of
+tests/triton; the expansion refuses six members (`Asm.clobber?`: the template writes an output
+before an instruction after it reads an input LLVM may assign the same register), so `mojo_import`
+accepts ten of the fourteen files (it checks that the program's module is the expansion of the
+parsed one and that the parsed one prints back to the file) and `#mojo_corpus` checks that the
+importer refuses the other four with exactly the reasons tests/triton/REFUSALS.tsv lists; the
+expansion's block structure (a branch, an access block and a join block per call, no inline
+assembly left); and the expansion's refusals of a call whose operands are not its member's. The
+module imports vector_addition's, the GEMV's, the GEVM's and MojoProofTest/RepeatRead.lean's
+tests so that the intrinsic declarations and the blocks the files share with them are their
+definitions, not new ones.
 
 Proved, for one program (Triton's vector add with blocks of 128, one element per thread):
 `vadd128_safe.safe`, the spec-free theorem `mojo_safe` gives every kernel it checks: for every
@@ -45,14 +48,11 @@ count 0) and `iota128_wit128` (the count 128, above each of the 128 thread numbe
 add's entry block, by mojo_obl at every one-dimensional launch with blocks of 128 threads: its
 branch at `k < n` and at `n ≤ k` (`vadd128_entry_do`, `vadd128_entry_join`; at every thread whose
 `ctaid.x * 128 + tid.x` is its number with `tid.x < 128`, `vadd128_entry_do_idx`,
-`vadd128_entry_join_idx`). Not proved here: safety at every launch a footprint allows for the vector
-add (`mojo_foot` finds no footprint: each expanded load joins its two values with a `phi`,
-`Kernel.footOf` reads only paths whose blocks before the last exit without one,
-`Kernel.pathAccs_phi`, and its obligations read no `phi`'s value, so the `bitcast`s and the `fadd`
-of the loaded words are refused, measured on its 8 paths below; docs/proofs/triton.md), the
-elementwise spec (`mojo_kernel ... map2` takes Mojo's `byval` buffer structs, not raw pointers), the
-blocks of 1024 (24 masked accesses, 2^24 paths), and the row sum (a warp shuffle, a barrier and
-dynamic shared memory, outside the checker's fragment).
+`vadd128_entry_join_idx`). Safety at every launch its footprint allows is
+`MojoProofTest.TritonFoot.vadd128_foot`, read on the paths' edges (docs/proofs/triton.md). Not
+proved here: the elementwise spec (`mojo_kernel ... map2` takes Mojo's `byval` buffer structs, not
+raw pointers), the blocks of 1024 (24 masked accesses, 2^24 paths), and the row sum (a warp
+shuffle, a barrier and dynamic shared memory, outside the checker's fragment).
 -/
 
 namespace MojoProofTest.Triton
@@ -63,6 +63,16 @@ open MojoProof.LLVM MojoProof.Sem MojoProof.Sym
 
 #guard PredAsm.all.all fun a => PredAsm.ofText? true a.text.1 a.text.2 == some a
 #guard PredAsm.all.length == 20
+-- The six members the expansion refuses, each with the output its template writes before an
+-- instruction after it reads the input (`Asm.clobber?`): the 64-bit loads that start at zero or
+-- move their outputs from operands, and the moved loads of vectors of 32-bit words. Every other
+-- member is one instruction (the stores, the tied loads), or reads after its first write only
+-- inputs of another register class than its outputs' (the pointer `l` and the predicate `b`
+-- after `mov.u16` or `mov.u32` writes of 16- or 32-bit outputs, one lane's `mov` reading its
+-- own operand in the same instruction).
+#guard (PredAsm.all.filterMap fun a => (Asm.clobber? a.text.1 a.text.2).map (a, ·)) ==
+  [(.ld 1 64 .zero, (0, 1)), (.ld 1 64 .mov, (0, 2)), (.ld 2 32 .mov, (0, 3)),
+   (.ld 2 64 .zero, (0, 2)), (.ld 2 64 .mov, (0, 3)), (.ld 4 32 .mov, (0, 5))]
 #guard (PredAsm.ld 1 32 .zero).text ==
   ("mov.u32 $0, 0x0;\n\t@$2 ld.global.b32 { $0 }, [ $1 + 0 ];", "=r,l,b")
 #guard (PredAsm.ld 1 32 .mov).text ==
@@ -92,7 +102,8 @@ open MojoProof.LLVM MojoProof.Sem MojoProof.Sym
   PredAsm.ofText? true a.text.1 a.text.2 == none
 
 /-- The members of the predicated family that the parsed files of tests/triton call, listed in
-its MANIFEST.tsv; an error when a member of `PredAsm.all` occurs in none of them. -/
+its MANIFEST.tsv (parsed only: the importer refuses four of them, the only ones with the stores
+`st 1 64` and `st 2 64`); an error when a member of `PredAsm.all` occurs in none of them. -/
 def witnessed : IO (List PredAsm) := do
   let rows := (← IO.FS.lines "tests/triton/MANIFEST.tsv").toList.drop 1
   let mut found : List PredAsm := []
@@ -128,7 +139,7 @@ mojo_import "vadd_b1024_d16.ll" as vadd1024v4
 set_option mojo_import.root "tests/triton" in
 mojo_import "rowsum_b128.ll" as rowsum128
 
-/-! The nine files with a tensor `other`, which call the rest of the family. -/
+/-! Five of the nine files with a tensor `other`, which call the rest of the family. -/
 
 set_option mojo_import.root "tests/triton" in
 mojo_import "vadd_other_f32.ll" as other32
@@ -140,18 +151,6 @@ set_option mojo_import.root "tests/triton" in
 mojo_import "vadd_other_bf16.ll" as otherBf16
 
 set_option mojo_import.root "tests/triton" in
-mojo_import "vadd_other_f64.ll" as other64
-
-set_option mojo_import.root "tests/triton" in
-mojo_import "vadd_other_f32_d8.ll" as other32v2
-
-set_option mojo_import.root "tests/triton" in
-mojo_import "vadd_other_f32_d16.ll" as other32v4
-
-set_option mojo_import.root "tests/triton" in
-mojo_import "vadd_other_f64_d16.ll" as other64v2
-
-set_option mojo_import.root "tests/triton" in
 mojo_import "vadd_other_f16_d8.ll" as other16v2
 
 set_option mojo_import.root "tests/triton" in
@@ -160,17 +159,26 @@ mojo_import "vadd_other_f16_d16.ll" as other16v4
 set_option mojo_import.root "tests/triton" in
 mojo_import "iota_b128.ll" as iota128
 
+/-! Every row of tests/triton: the ten files above import, and the importer refuses the other four
+(`vadd_other_f64.ll`, `vadd_other_f32_d8.ll`, `vadd_other_f32_d16.ll`, `vadd_other_f64_d16.ll`,
+whose loads are of the six members `Asm.clobber?` finds) with exactly the reasons
+tests/triton/REFUSALS.tsv lists. -/
+
+/-- info: mojo_corpus: 14 rows, 10 imported, 4 refused as REFUSALS.tsv lists -/
+#guard_msgs in
+set_option mojo_import.root "tests/triton" in
+#mojo_corpus
+
 /-- No call of inline assembly is left in module `m`. -/
 def noAsm (m : Module) : Bool :=
   m.funcs.all fun f => f.blocks.all fun b => b.stmts.all fun s =>
     !(s.inst matches .call _ _ (.asm ..) _)
 
 #guard [vadd128.module, vadd1024.module, vadd1024v4.module, rowsum128.module, other32.module,
-  other16.module, otherBf16.module, other64.module, other32v2.module, other32v4.module,
-  other64v2.module, other16v2.module, other16v4.module, iota128.module].all noAsm
+  other16.module, otherBf16.module, other16v2.module, other16v4.module, iota128.module].all noAsm
 -- Three calls each: a branch, an access block and a join block per call.
-#guard [other32.fn_0, other16.fn_0, otherBf16.fn_0, other64.fn_0, other32v2.fn_0, other32v4.fn_0,
-  other64v2.fn_0, other16v2.fn_0, other16v4.fn_0].all (·.blocks.size == 7)
+#guard [other32.fn_0, other16.fn_0, otherBf16.fn_0, other16v2.fn_0, other16v4.fn_0].all
+  (·.blocks.size == 7)
 -- Three calls (two loads, a store): a branch, an access block and a join block each.
 #guard vadd128.fn_0.blocks.size == 7
 -- Twenty-four scalar calls; six `.v4` calls.
@@ -227,9 +235,11 @@ theorem vadd128_safe_at : Kernel.Safe vadd128.prog vadd128.fn_0 (launch2 1 1 128
   Kernel.Safe.narrow (vadd128_safe.safe _ _ _ (Witness.mem_bytesIn _ _))
     fun _ _ ⟨h1, h2⟩ => by subst h1 h2; exact vadd128_admits
 
-/-! Why `mojo_foot` finds no footprint for the vector add (docs/proofs/triton.md, "What is
-left"), measured on the 8 paths `mojo_safe` checked, at the scalar parameter 3 (the count; the
-kernel has no `noundef` integer parameter, `Kernel.defArgs`) and the buffers 0, 1 and 2. -/
+/-! Why `Kernel.footOf` finds no footprint of the vector add's paths themselves, measured on the
+8 paths `mojo_safe` checked, at the scalar parameter 3 (the count; the kernel has no `noundef`
+integer parameter, `Kernel.defArgs`) and the buffers 0, 1 and 2. Read on their edges
+(`Kernel.edges`) it finds one, and `mojo_foot` proves the vector add's family from it
+(MojoProofTest/TritonFoot.lean, `vadd128_foot`). -/
 
 -- The 8 paths, by their blocks' labels.
 /--

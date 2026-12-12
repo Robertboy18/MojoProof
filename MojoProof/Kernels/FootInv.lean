@@ -973,13 +973,30 @@ program, kernel `fn`, launch, layout, arguments and memory of `F.Pre`, admission
 with each element of a written buffer one thread's at most (`Kernel.Foot.Excl`), widths and list
 of paths that the entry check, the tree check and `noAlloca` accept: `Kernel.Safe` for the
 observation of the blocks, from the start at every admitted choice (`hs`) and `F`'s step at
-each such start (`hstep`, `Kernel.Foot.Step`).
+each such start (`hstep`, `Kernel.Foot.Step`); the tree check is `Kernel.treeOk`.
 `Kernel.safe_of_tree` at `Kernel.Foot.H_of_step`, the caller's pointer bytes from `F.Pre`'s field
 `closed` (`Mem.Closed.bytesIn`). The premises that carry the weight: the entry check `hc` alone
 ties the summaries of `paths` to `fn`'s code (the path checker refuses a summary without its
 nodes' obligations), and `hstep` and `hix` (`Kernel.Foot.H_of_step`); where no memory has
 `F.Pre`, it says nothing. -/
 theorem Kernel.Foot.safe_of_step {F : Kernel.Foot} {contract : Bool} {prog : Program} {fn : Func}
+    {L : Launch} {lay : Layout} {args : List Val} {m : Mem}
+    {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop} {ix : Kernel.FootBuf → Nat → Nat → Prop}
+    {wd : Kernel.FootBuf → Nat} {paths : List (List (Nat × List Cond × Summary))}
+    (hc : coversEntryWith contract prog fn paths = true) (ht : Kernel.treeOk paths = true)
+    (hn : noAlloca paths = true) (hP : F.Pre fn lay args m)
+    (hs : ∀ ch ω, adm ch ω → ∃ g c, Grid.start prog fn L args m ch ω = .ok (g, c))
+    (hix : Kernel.Foot.Excl F ix)
+    (hstep : ∀ ch ω g c, adm ch ω → Grid.start prog fn L args m ch ω = .ok (g, c) →
+      Kernel.Foot.Step F fn args ix wd contract paths g c)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
+    Kernel.Safe prog fn L args m adm (fun m => some m.blocks) :=
+  Kernel.safe_of_tree hc ht hP.closed.bytesIn hs
+    (fun ch ω g c ha hst => Kernel.Foot.H_of_step hP hst hix hn (hstep ch ω g c ha hst)) hfn
+
+
+-- `Kernel.Foot.safe_of_step`'s form at 5a7795a9, the tree check `pathTree` itself.
+example {F : Kernel.Foot} {contract : Bool} {prog : Program} {fn : Func}
     {L : Launch} {lay : Layout} {args : List Val} {m : Mem}
     {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop} {ix : Kernel.FootBuf → Nat → Nat → Prop}
     {wd : Kernel.FootBuf → Nat} {paths : List (List (Nat × List Cond × Summary))}
@@ -991,7 +1008,6 @@ theorem Kernel.Foot.safe_of_step {F : Kernel.Foot} {contract : Bool} {prog : Pro
       Kernel.Foot.Step F fn args ix wd contract paths g c)
     (hfn : prog.entry fn.name = some fn := by rfl) :
     Kernel.Safe prog fn L args m adm (fun m => some m.blocks) :=
-  Kernel.safe_of_tree hc ht hP.closed.bytesIn hs
-    (fun ch ω g c ha hst => Kernel.Foot.H_of_step hP hst hix hn (hstep ch ω g c ha hst)) hfn
+  Kernel.Foot.safe_of_step hc (Kernel.treeOk_of_tree ht) hn hP hs hix hstep hfn
 
 end MojoProof.Sym

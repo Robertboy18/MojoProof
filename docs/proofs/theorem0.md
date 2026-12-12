@@ -49,7 +49,7 @@ argument:
   `fun s => obs s.1.mem` of the grid's whole memory: `sig_step_iff` turns the grid's projection
   and lift into the core's, and `Grid.Sound.of_clean` (`MojoProof/Sem/Spec.lean`) carries the
   clean state back to `Grid.Sound`. It takes no premise on the observation beyond `e` keeping it
-  (docs/proofs/sig.md, "Removing the five duplicates").
+  (docs/proofs/sig.md, "The core's predicates at `sig`").
 
 `Done.bad_iff`: a live done state whose running threads are threads of its launch is bad exactly
 when its trace races or breaks a frozen read. The design states it without the premise on the
@@ -165,7 +165,7 @@ of its own, so no lemma carries one to the other. What reads the core's predicat
   unchanged, and its agents are threads only.
 - `Running`: the core's `Running (.thread n)` at `sig` is `∃ t, g.threads[n]? = some (.run t)`,
   the case of `Grid.raceEnabled_iff`. No lemma.
-- `racy`: MojoProof has no `racy` of its own (`sig.md`, step 3). `racy_iff` (L9) reads it, at a
+- `racy`: MojoProof has no `racy` of its own (`sig.md`). `racy_iff` (L9) reads it, at a
   trace by threads of the launch in their blocks (`sig_cta`) that is shaped, as two accesses
   with phases that `clash`: different threads, a conflict, and different blocks or the same
   phase, by the core's `HB.laminar_iff`, because blocks of threads are disjoint.

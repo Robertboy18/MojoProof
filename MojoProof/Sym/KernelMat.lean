@@ -93,14 +93,15 @@ a struct type
 `byval`, alignment `al'` of `T` and of the generic space's addresses, launch `L` valid with `z`
 sides 1, paths from the entry (`coversEntryWith contract`), sequences of loops from the entry
 (`coversChainsWith contract`), sizes `m`, `n`, `K` whose `i32` words `p3`, `p4`, `p5`'s attributes
-keep on every memory, element type `t` with encoder `enc`, alignment `al`, block numbers `o`
-(output), `a`, `b` (inputs), row strides `sA`, `sB`, `sC` with `n ≤ sC`, tensors `x` (`m × sA`)
-and `y` (`n × sB`), caller's memory `mem` closed for `Mat.args z o a b m n K` on which `a` and
-`b` are read-only buffers other than `o` holding `x` and `y` row-major and `o` a writable buffer
-of `m * sC` elements, the three fitting their spaces, admission `adm`, cell width `w` and bytes
-`bs`: if the start succeeds on every admitted choice and oracle, and `Hin` and `Hout` hold, then
-`fn` is sound on `Mat.args z o a b m n K` (`Kernel.Sound`) for the observation of the blocks and
-`Elem.Out` of `mem`'s block `o` at the cells `(L.index k .x * sC + L.index k .y) * w`.
+keep on every memory that keeps the caller's blocks (`Mem.KeepsBlocks`), element type `t` with
+encoder `enc`, alignment `al`, block numbers `o` (output), `a`, `b` (inputs), row strides `sA`,
+`sB`, `sC` with `n ≤ sC`, tensors `x` (`m × sA`) and `y` (`n × sB`), caller's memory `mem`
+closed for `Mat.args z o a b m n K` on which `a` and `b` are read-only buffers other than `o`
+holding `x` and `y` row-major and `o` a writable buffer of `m * sC` elements, the three fitting
+their spaces, admission `adm`, cell width `w` and bytes `bs`: if the start succeeds on every
+admitted choice and oracle, and `Hin` and `Hout` hold, then `fn` is sound on
+`Mat.args z o a b m n K` (`Kernel.Sound`) for the observation of the blocks and `Elem.Out` of
+`mem`'s block `o` at the cells `(L.index k .x * sC + L.index k .y) * w`.
 
 `Hin` and `Hout`: for every admitted choice and oracle, thread `k` (in `Hin` in the window and
 the matrix: `k` below the thread count, its row `L.index k .x < m` and its column
@@ -130,15 +131,16 @@ theorem Kernel.sound_mat {contract : Bool} {prog : Program} {fn : Func} {L : Lau
     (hT : p0.byval? = some T ∧ p1.byval? = some T ∧ p2.byval? = some T)
     (hsc : p3.byval? = none ∧ p4.byval? = none ∧ p5.byval? = none)
     {z : Val} (hcod : prog.layout.Codec T fun p => .agg [.ptr p, z]) {al' : Nat}
-    (hal' : al' ∣ prog.layout.align T ∧ al' ∣ 2 ^ (prog.layout.ptr 0).1) {m n K : Nat}
-    (hw : ∀ m', withAttrs prog.layout m' p3.ty p3.attrs (.bits 32 (BitVec.ofNat 32 m)) =
+    (hal' : al' ∣ prog.layout.align T ∧ al' ∣ 2 ^ (prog.layout.ptr 0).1) {m n K : Nat} {mem : Mem}
+    (hw : ∀ m', mem.KeepsBlocks m' →
+      withAttrs prog.layout m' p3.ty p3.attrs (.bits 32 (BitVec.ofNat 32 m)) =
         .ok (.bits 32 (BitVec.ofNat 32 m)) ∧
       withAttrs prog.layout m' p4.ty p4.attrs (.bits 32 (BitVec.ofNat 32 n)) =
         .ok (.bits 32 (BitVec.ofNat 32 n)) ∧
       withAttrs prog.layout m' p5.ty p5.attrs (.bits 32 (BitVec.ofNat 32 K)) =
         .ok (.bits 32 (BitVec.ofNat 32 K)))
     {α : Type} [TorchLean.Storage α] {t : Ty} {enc : α → Val} {al o a b sA sB sC : Nat}
-    {x : TorchLean.Tensor α [m, sA]} {y : TorchLean.Tensor α [n, sB]} {mem : Mem}
+    {x : TorchLean.Tensor α [m, sA]} {y : TorchLean.Tensor α [n, sB]}
     (hC : mem.Closed (Mat.args z o a b m n K)) (hne : a ≠ o ∧ b ≠ o)
     (hbuf : mem.Buffer a (m * sA * prog.layout.size t) al false ∧
       mem.Buffer b (n * sB * prog.layout.size t) al false ∧
@@ -196,10 +198,10 @@ theorem Kernel.sound_mat {contract : Bool} {prog : Program} {fn : Func} {L : Lau
       rcases h with rfl | rfl | rfl
       exacts [hsc.1, hsc.2.1, hsc.2.2])
     hcod hal' rfl
-    (fun _ h m' => by
+    (fun _ h m' hk => by
       simp only [List.mem_cons, List.not_mem_nil, or_false] at h
       rcases h with rfl | rfl | rfl
-      exacts [(hw m').1, (hw m').2.1, (hw m').2.2])
+      exacts [(hw m' hk).1, (hw m' hk).2.1, (hw m' hk).2.2])
     hC.bytesIn (by obtain ⟨xo, hxo, -, -, hown, -⟩ := hO; exact ⟨xo, hxo, hown⟩) hs
     (Launch.apart_xy hL hz hsC w) ?_ hfn
   intro ch oracle ha k hk c hcp hce hcw hco m₀ m' f hf hq hr hrest hm₀ hE hOn

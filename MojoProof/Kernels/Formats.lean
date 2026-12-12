@@ -51,7 +51,7 @@ theorem vadd.startsOf {P : Program} {F : Func} (hf : F.check P.module = .ok ())
     (oracle : Nat → Nat → Nat) :
     ∃ g c, Sem.Grid.start P F L (vadd.args a b out n) m ch oracle = .ok (g, c) := by
   refine Sym.Grid.start_ok ch oracle hf hk hC (fun g hg' => by rw [hg] at hg'; cases hg')
-    (fun p v hpv t ht => ?_) (fun p v hpv hnb m' => ?_)
+    (fun p v hpv t ht => ?_) (fun p v hpv hnb m' _ => ?_)
     (by unfold Func.byvalPlaced; rw [hp, hl]; rfl) hfn (by rw [hl, hg]; rfl)
     (by unfold Func.checkArgs; rw [hp, hl]; rfl)
   all_goals
@@ -119,7 +119,7 @@ theorem vadd.sound_retype {P : Program} {F : Func}
       rw [hl']
       exact Layout.Codec.ptrArg vadd.prog.layout 0 (by decide +kernel) (by decide +kernel) rfl rfl
         rfl)
-    (al' := 8) ⟨by rw [hl']; decide, by rw [hl']; decide⟩ hP (fun _ => rfl)
+    (al' := 8) ⟨by rw [hl']; decide, by rw [hl']; decide⟩ hP (fun _ _ => rfl)
     (fun ch => vadd.startsOf (P := P.retype t) (F := F.retype P.layout t) hf hl' hg hp hfn' L a b
       out _ hk hP.closed ch ω) (apart_mul _) H hfn'
 

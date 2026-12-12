@@ -3,7 +3,8 @@ import MojoProofTest.SymStatic
 
 /-!
 # The importer's rules for immediate arguments, `switch` conditions, `llvm.` globals, repeated
-`phi` edges and repeated attributes, and the one-lane pointer casts at run time
+`phi` edges, repeated attributes and LLVM 15's function attributes, and the one-lane pointer casts
+at run time
 
 Each test is by evaluation, at build time (`#guard_msgs`), on a small module; each result is the
 import's verdict (`MojoProofTest.SymStatic.importMsg`: "ok", or the refusal) or a run of a kernel
@@ -39,6 +40,12 @@ results are for these modules only; the checks themselves are `Module.check`'s f
   `align`s, two `dereferenceable`s and two `byval`s on a parameter, and a string attribute's key
   and `memory(...)` twice in an attribute group; one `range` at each of the three places, two
   string attributes of two keys, and a repeated bare keyword (`noundef noundef`) are accepted.
+  A repeat is refused when it is read: `align 4`, `align 8` and `align 3` on three lines are
+  refused at line 2, before the parser reaches `align 3`.
+* Function attributes of LLVM 15 (`Attr.placeBad`): `readnone`, `readonly` and `writeonly` in an
+  attribute group are refused as unsupported, the message naming each a pre-LLVM-16 spelling of
+  `memory(none)`, `memory(read)` and `memory(write)`; on a parameter each is accepted, and so is
+  `memory(none)` in a group, while `noundef` in a group is still not well formed.
 * One-lane pointer casts at run time (`bitcast`, `Val.lane0`): `ptr` to `<1 x ptr>` and back, on
   the buffer's generic address and on null, then the store of `extractelement` of the vector's lane
   through the result, or a comparison with null: each kernel stores its word.
@@ -119,10 +126,10 @@ def switchOn (c cases : String) : String :=
 
 /--
 info: not well formed: a switch on a condition of type float, which is no integer type (LangRef,
-"'switch' Instruction", Arguments: an integer comparison value) in '@f' (block '%entry',
+"'switch' Instruction", Arguments: an integer comparison value), in '@f' (block '%entry',
 terminator)
 not well formed: a switch on a condition of type <2 x i32>, which is no integer type (LangRef,
-"'switch' Instruction", Arguments: an integer comparison value) in '@f' (block '%entry',
+"'switch' Instruction", Arguments: an integer comparison value), in '@f' (block '%entry',
 terminator)
 ok
 ok
@@ -204,7 +211,7 @@ info: [0 x i8] undef/poison: refused
   for (t, a, b) in phiRows do
     let m := importMsg (phiAt t a b)
     let v := if m == "ok" then "ok"
-      else if m == "not well formed: two phi pairs for '%entry' with different values in '@f' \
+      else if m == "not well formed: two phi pairs for '%entry' with different values, in '@f' \
         (block '%b', statement 0)" then "refused" else m
     IO.println s!"{t} {a}/{b}: {v}"
 
@@ -300,5 +307,40 @@ ok
     argAttrs "range(i32 0, 1)", groupAttrs "\"a\"=\"1\" \"b\"=\"1\"",
     paramAttrs "noundef noundef"] do
   IO.println (importMsg t)
+
+-- The repeat is refused when it is read: `align 3` after it, which the parser refuses too, is not
+-- reached.
+/-- info: line 2: unsupported repeated attribute 'align' -/
+#guard_msgs in
+#eval IO.println
+  (importMsg "define void @f(ptr align 4\n    align 8\n    align 3 %p) {\n  ret void\n}\n")
+
+/-! ## Function attributes of LLVM 15 -/
+
+/--
+info: unsupported: the attribute group #0 holds readnone, an attribute LangRef ("Parameter
+Attributes", "Function Attributes") allows only on a parameter or a call's argument, not on a
+function (on a function, a pre-LLVM-16 spelling of memory(none), which this library reads instead),
+where this library reads a group as attributes of the functions that name it ("Function
+Attributes": "Function attributes are set to communicate additional information about a function")
+-/
+#guard_msgs (whitespace := lax) in
+#eval IO.println (importMsg (groupAttrs "readnone"))
+
+-- `readonly` and `writeonly` are refused the same way, as `memory(read)` and `memory(write)`; at a
+-- parameter all three are accepted, and `noundef` in a group is still not well formed.
+#guard [("readonly", "memory(read)"), ("writeonly", "memory(write)")].all fun (a, m) =>
+  importMsg (groupAttrs a) == s!"unsupported: the attribute group #0 holds {a}, an attribute \
+    LangRef (\"Parameter Attributes\", \"Function Attributes\") allows only on a parameter or a \
+    call's argument, not on a function (on a function, a pre-LLVM-16 spelling of {m}, which this \
+    library reads instead), where this library reads a group as attributes of the functions that \
+    name it (\"Function Attributes\": \"Function attributes are set to communicate additional \
+    information about a function\")"
+#guard ["readnone", "readonly", "writeonly"].all fun a =>
+  importMsg s!"define void @f(ptr {a} %p) \{\n  ret void\n}\n" == "ok"
+#guard importMsg (groupAttrs "memory(none)") == "ok"
+#guard (importMsg (groupAttrs "noundef")).startsWith
+  "not well formed: the attribute group #0 holds noundef, an attribute LangRef"
+#guard ((importMsg (groupAttrs "noundef")).splitOn "pre-LLVM-16").length == 1
 
 end MojoProofTest.ImportRules

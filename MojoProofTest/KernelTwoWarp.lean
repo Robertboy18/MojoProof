@@ -48,8 +48,9 @@ open MojoProofTest.KernelWarps (adm0)
 unseal Array.anyM.loop
 
 /-- The kernel's text: thread 32 stores 7 to `@sh[0]` before the barrier, thread 0 copies
-`@sh[0]` to `@sh[1]` after it. -/
-def text : String := "@sh = internal addrspace(3) global [2 x i32] undef, align 4
+`@sh[0]` to `@sh[1]` after it, after NVPTX's first layout line (`Target.layoutLine`). -/
+def text : String := Target.nvptx.layoutLine ++ "@sh = internal addrspace(3) global [2 x i32] \
+  undef, align 4
 
 declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()
 declare void @llvm.nvvm.barrier.cta.sync.aligned.all(i32) #0
@@ -81,7 +82,8 @@ attributes #1 = { \"target-cpu\"=\"sm_90\" }
 
 /-- The twin's text: `text` with the barrier moved before thread 32's store, into one phase with
 thread 0's load. -/
-def textLate : String := "@sh = internal addrspace(3) global [2 x i32] undef, align 4
+def textLate : String := Target.nvptx.layoutLine ++ "@sh = internal addrspace(3) global \
+  [2 x i32] undef, align 4
 
 declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()
 declare void @llvm.nvvm.barrier.cta.sync.aligned.all(i32) #0
@@ -158,12 +160,13 @@ def kernLate : Func :=
 def shG : Global := ⟨"sh", ["internal"], 3, false, .arr 2 (.int 32), some .undef, some 4⟩
 
 /-- The program of `@sh`, the two intrinsics and the kernel `f`, with attribute group 0
-`convergent`, group 1 `SymColl.sm90` and the default data layout. -/
+`convergent`, group 1 `SymColl.sm90` and NVPTX's first data layout (`Target.nvptxLayout`). -/
 def progOf (f : Func) : Program :=
   { module := { (default : Module) with
+      datalayout := Target.nvptx.layouts.head?
       globals := #[shG], funcs := #[tidDecl, Launch.barrierDecl, f]
       attrGroups := #[(0, [.flag "convergent"]), SymColl.sm90] }
-    sha256 := "", layout := {},
+    sha256 := "", layout := Target.nvptxLayout,
     intrinsics := [(tidDecl.name, .sreg .tid .x), (Launch.barrierName, .barrier)],
     kernels := ["k"] }
 

@@ -20,7 +20,9 @@ Kernels/FootDec.lean, `Kernel.safe_of_foot_ok`). The route of `mojo_safe … at`
   refuses).
 * `elabFam`: from that theorem, `n.foot` (the footprint, `Kernel.footOf` at the paths), its
   equation n.foot_eq (`Kernel.footOf P fn paths = some n.foot`, its `isSome` by `decide +kernel`)
-  and the family (`Kernel.safe_of_foot_ok` at them, `Kernel.progOk` by `decide +kernel`). An
+  and the family (`Kernel.safe_of_foot_ok` at them, `Kernel.progOk` by `decide +kernel`); with
+  its flag `edges`, the paths read on their edges (`Kernel.footOf P fn (paths.map (Kernel.edges
+  fn))`) and `Kernel.safe_of_edges_ok`, `Kernel.edgesOk` also by `decide +kernel`. An
   earlier theorem `Kernel.footOf P fn paths = some c` (the least name) is reused: `n.foot` and its
   equation are then aliases of `c` and that theorem; likewise the family, of an earlier theorem
   of its statement (the least name). It refuses first if the environment has one of the three
@@ -31,7 +33,9 @@ Kernels/FootDec.lean, `Kernel.safe_of_foot_ok`). The route of `mojo_safe … at`
   hold by `rfl` at every launch (a program with a shared global whose size the launch's dynamic
   size gives). Before adding anything after `coversFor`'s declarations it evaluates
   `Kernel.footOf` and each test of `Kernel.progOk`, and refuses with the reason: a parameter
-  `Kernel.byvalOne` refuses, no footprint, paths that are no tree, an `alloca`, a path whose last
+  `Kernel.byvalOne` refuses, no footprint (of the paths, nor of them read on their edges, the
+  route it takes when `Kernel.footOf` refuses the paths and `Kernel.edgesOk` passes them, as at
+  a `phi` exit before the last block), paths that are no tree, an `alloca`, a path whose last
   block exits by a `phi`, the kernel's check, or a global
   `Kernel.globalsOk` refuses. First of all it refuses if the environment has `n.foot`, its
   equation n.foot_eq, `n` or `n.wit`, as a declaration or an alias (`freshNames`).
@@ -436,12 +440,14 @@ partial def witTerm : Val → CommandElabM Lean.Term
 
 /-- The family of `fn`'s footprint, for the command text `cmd` (in the docstrings): `n.foot` and
 `n.foot_eq` (`Kernel.footOf P fn paths = some n.foot`, the paths `pathsT` of the theorem
-`coversN`, its `isSome` by `decide +kernel`), or aliases of an earlier such theorem (the least
+`coversN`, with `edges` read on their edges, `Kernel.edges`; its `isSome` by `decide +kernel`),
+or aliases of an earlier such theorem (the least
 name) and its footprint; and the family `fam` (a name in the current namespace), `Kernel.Safe`
 at every launch `L` of the footprint's launch test (`hL`), arguments `args` and memory `m` of its
 caller's side (`hP`, `Kernel.Foot.Pre`) and admission `adm`, with `hsh` (`sharedFits` at `L`)
 unless `sharedFits` holds by `rfl` at every launch, by `Kernel.safe_of_foot_ok` with
-`Kernel.progOk` by `decide +kernel`, or an alias of an earlier theorem of its statement (the
+`Kernel.progOk` by `decide +kernel` (with `edges`, `Kernel.safe_of_edges_ok`, `Kernel.edgesOk`
+also by `decide +kernel`), or an alias of an earlier theorem of its statement (the
 least name). An earlier theorem on axioms beyond `propext`, `Classical.choice` and `Quot.sound`
 refuses (`Mutate.refuseForeign`, the axioms named), adding nothing after the equation; what it
 adds, it adds only after the same check of its statement and its value (`addAudited`). The
@@ -449,12 +455,17 @@ family's docstring is `doc?` when given. Gives the names of the footprint, its
 equation and the family, and whether the family has no `hsh`. Refuses, adding nothing, if the
 environment has `n.foot`, `n.foot_eq` or `fam`, as a declaration or an alias (`freshNames`). -/
 def elabFam (cmd : String) (n fam : Name) (Pstx fnstx : Lean.Term) (fnText : String)
-    (coversN : Name) (pathsT : Lean.Term) (doc? : Option String := none) :
+    (coversN : Name) (pathsT : Lean.Term) (doc? : Option String := none)
+    (edges : Bool := false) :
     CommandElabM (Name × Name × Name × Bool) := do
   let ns ← getCurrNamespace
+  -- the paths `Kernel.footOf` reads: with `edges`, each read on its edges (`Kernel.edges`)
+  let footP ← if edges then `(List.map ($(mkCIdent ``Kernel.edges) $fnstx) $pathsT)
+    else pure pathsT
   let base := ns ++ n
   let short (c : Name) : Name := c.replacePrefix ns .anonymous
   let pathsText := pathsTextOf pathsT
+  let edgeText := if edges then " read on their edges (`Kernel.edges`)" else ""
   -- the names it adds are fresh: an alias would otherwise sit next to a declaration of its name
   let cmdName := (cmd.splitOn " ").head!
   freshNames cmdName ns [base ++ `foot, base ++ `foot_eq, ns ++ fam]
@@ -466,7 +477,7 @@ def elabFam (cmd : String) (n fam : Name) (Pstx fnstx : Lean.Term) (fnText : Str
   -- `n.foot` and `n.foot_eq`: an earlier `Kernel.footOf P fn paths = some c` reused by aliases
   -- (`c` and that theorem), else added
   let footE ← liftTermElabM do
-    let e ← Term.elabTerm (← `($(mkCIdent ``Kernel.footOf) $Pstx $fnstx $pathsT)) none
+    let e ← Term.elabTerm (← `($(mkCIdent ``Kernel.footOf) $Pstx $fnstx $footP)) none
     Term.synthesizeSyntheticMVarsNoPostponing
     instantiateMVars e
   let footOld := (← getEnv).constants.fold (init := none) fun acc c ci => match ci with
@@ -483,21 +494,21 @@ def elabFam (cmd : String) (n fam : Name) (Pstx fnstx : Lean.Term) (fnText : Str
       pure (f, c)
     | none => do
       addAudited cmdName (← getRef) (base ++ `foot) (← `($(mkCIdent ``Kernel.Foot)))
-        (← `(($(mkCIdent ``Kernel.footOf) $Pstx $fnstx $pathsT).getD
+        (← `(($(mkCIdent ``Kernel.footOf) $Pstx $fnstx $footP).getD
           { bufs := [], scalars := [], launch := fun _ => false, maps := [] }))
         m!" ({fnText})" (isDef := true)
       addDocStringCore (base ++ `foot) s!"**The footprint of `{fnText}`**, computed by \
-        `Kernel.footOf` from the paths `{pathsText}` (`{n}.foot_eq`; the empty footprint if it \
-        gave none), by `{cmd}`."
+        `Kernel.footOf` from the paths `{pathsText}`{edgeText} (`{n}.foot_eq`; the empty \
+        footprint if it gave none), by `{cmd}`."
       addAudited cmdName (← getRef) (base ++ `foot_eq)
-        (← `($(mkCIdent ``Kernel.footOf) $Pstx $fnstx $pathsT = some $(mkCIdent (base ++ `foot))))
+        (← `($(mkCIdent ``Kernel.footOf) $Pstx $fnstx $footP = some $(mkCIdent (base ++ `foot))))
         (← `(Eq.symm ($(mkCIdent ``Option.getD_of_ne_none)
-          (x := $(mkCIdent ``Kernel.footOf) $Pstx $fnstx $pathsT)
+          (x := $(mkCIdent ``Kernel.footOf) $Pstx $fnstx $footP)
           ($(mkCIdent ``Option.ne_none_iff_isSome).2 (by decide +kernel))
           { bufs := [], scalars := [], launch := fun _ => false, maps := [] }))) m!" ({fnText})"
       addDocStringCore (base ++ `foot_eq) s!"**`Kernel.footOf` accepts the paths \
-        `{pathsText}` of `{fnText}`**, and `{n}.foot` is what it gives (its `isSome` evaluated \
-        by the kernel)."
+        `{pathsText}`{edgeText} of `{fnText}`**, and `{n}.foot` is what it gives (its `isSome` \
+        evaluated by the kernel)."
       pure (base ++ `foot, base ++ `foot_eq)
   let (iL, iargs, im, iadm) := (mkIdent `L, mkIdent `args, mkIdent `m, mkIdent `adm)
   let (ihL, ihP, ihsh) := (mkIdent `hL, mkIdent `hP, mkIdent `hsh)
@@ -532,11 +543,21 @@ def elabFam (cmd : String) (n fam : Name) (Pstx fnstx : Lean.Term) (fnText : Str
         m!", which it would reuse ({fnText})"
       modifyEnv (addAlias · (ns ++ fam) c); pure c
     | none => do
-      let pf ← if shFree then `(fun $ihL $ihP => $(mkCIdent ``Kernel.safe_of_foot_ok)
+      let pf ← match shFree, edges with
+        | true, false => `(fun $ihL $ihP => $(mkCIdent ``Kernel.safe_of_foot_ok)
           (hfn := rfl) $(mkCIdent footEqN) $(mkCIdent coversN) (by decide +kernel) $ihL $ihP)
-        else `(fun $ihL $ihP $ihsh => $(mkCIdent ``Kernel.safe_of_foot_ok) (hfn := rfl)
-          (hsh := $ihsh) $(mkCIdent footEqN) $(mkCIdent coversN) (by decide +kernel) $ihL $ihP)
+        | false, false => `(fun $ihL $ihP $ihsh => $(mkCIdent ``Kernel.safe_of_foot_ok)
+          (hfn := rfl) (hsh := $ihsh) $(mkCIdent footEqN) $(mkCIdent coversN)
+          (by decide +kernel) $ihL $ihP)
+        | true, true => `(fun $ihL $ihP => $(mkCIdent ``Kernel.safe_of_edges_ok)
+          (hfn := rfl) $(mkCIdent footEqN) $(mkCIdent coversN) (by decide +kernel)
+          (by decide +kernel) $ihL $ihP)
+        | false, true => `(fun $ihL $ihP $ihsh => $(mkCIdent ``Kernel.safe_of_edges_ok)
+          (hfn := rfl) (hsh := $ihsh) $(mkCIdent footEqN) $(mkCIdent coversN)
+          (by decide +kernel) (by decide +kernel) $ihL $ihP)
       addAudited cmdName (← getRef) (ns ++ fam) famTy pf m!" ({fnText})"
+      let thmText := if edges then "Kernel.safe_of_edges_ok" else "Kernel.safe_of_foot_ok"
+      let edgeTest := if edges then " and of its edges (`Kernel.edgesOk`)" else ""
       let sh := if shFree then "the shared memory placeable at every launch (`sharedFits` by \
         `rfl`, so no premise `hsh`)" else "the shared memory placeable at `L` (`hsh`, \
         `sharedFits` at `L`'s dynamic size)"
@@ -544,9 +565,9 @@ def elabFam (cmd : String) (n fam : Name) (Pstx fnstx : Lean.Term) (fnText : Str
         footprint**: for every launch `L` that `{short footN}`'s launch test accepts (`hL`), \
         arguments `args` and memory `m` that meet `{short footN}`'s caller's side (`hP`, \
         `Kernel.Foot.Pre`), and admission `adm`, with {sh}, the kernel is `Kernel.Safe` at `L` \
-        for the observation of the blocks: `Kernel.safe_of_foot_ok` at `{short footEqN}` and \
-        `{coversN}`, its test of the program (`Kernel.progOk`) evaluated by the kernel and \
-        `hfn` by `rfl` (`{cmd}`). It covers this one kernel, at every launch, arguments and \
+        for the observation of the blocks: `{thmText}` at `{short footEqN}` and \
+        `{coversN}`, its test of the program (`Kernel.progOk`){edgeTest} evaluated by the \
+        kernel and `hfn` by `rfl` (`{cmd}`). It covers this one kernel, at every launch, arguments and \
         memory of its footprint; it says nothing of the bytes the kernel stores."
       pure (ns ++ fam)
   pure (footN, footEqN, famN, shFree)
@@ -596,13 +617,26 @@ syntax (name := mojoFoot) (docComment)? "mojo_foot " ident " := " term:max term:
     throwError "mojo_foot: Kernel.footOf refuses {fnText}: a parameter is marked byval twice, \
       is no pointer marked byval, or is a byval pointer of a nonzero address space \
       (Kernel.byvalOne)"
-  let footT ← `($(mkCIdent ``Kernel.footOf) $Pstx $fnstx $pathsT)
-  unless ← evalB (← `(Option.isSome $footT)) do
-    throwError "mojo_foot: Kernel.footOf gives no footprint of the paths {pathsText} of \
-      {fnText}"
+  -- the paths themselves, else (when `Kernel.footOf` refuses them) read on their edges
+  -- (`Kernel.edges`), if each passes the edges' test (`Kernel.edgesOk`)
+  let footT0 ← `($(mkCIdent ``Kernel.footOf) $Pstx $fnstx $pathsT)
+  let edges ← if (← evalB (← `(Option.isSome $footT0))) then pure false else do
+    let footE ← `($(mkCIdent ``Kernel.footOf) $Pstx $fnstx
+      (List.map ($(mkCIdent ``Kernel.edges) $fnstx) $pathsT))
+    unless ← evalB (← `(Option.isSome $footE)) do
+      throwError "mojo_foot: Kernel.footOf gives no footprint of the paths {pathsText} of \
+        {fnText}, nor of them read on their edges (Kernel.edges)"
+    unless ← evalB (← `(List.all $pathsT ($(mkCIdent ``Kernel.edgesOk) $fnstx))) do
+      throwError "mojo_foot: Kernel.footOf gives no footprint of the paths {pathsText} of \
+        {fnText}, and on their edges a phi's entry is no operand of a Cond.ok among its block's \
+        conditions (Kernel.edgesOk)"
+    pure true
+  let footT ← if edges then `($(mkCIdent ``Kernel.footOf) $Pstx $fnstx
+      (List.map ($(mkCIdent ``Kernel.edges) $fnstx) $pathsT)) else pure footT0
   let F ← `(Option.getD $footT { bufs := [], scalars := [], launch := fun _ => false, maps := [] })
   let tests : List (TSyntax `term × String) := [
-    (← `($(mkCIdent ``pathTree) $pathsT), "the paths are no tree (pathTree)"),
+    (← `($(mkCIdent ``Kernel.treeOk) $pathsT),
+      "the paths are no tree (pathTree, of the paths or of Kernel.withTrue's)"),
     (← `($(mkCIdent ``noAlloca) $pathsT), "a path has an alloca (noAlloca)"),
     (← `(List.all $pathsT fun p => p.getLast?.all fun b => !(b.2.2.exit matches .phi ..)),
       "a path's last block exits by a phi"),
@@ -635,7 +669,8 @@ syntax (name := mojoFoot) (docComment)? "mojo_foot " ident " := " term:max term:
   unless sharedFits Pv.layout Pv.module.globals.toList 0 do
     throwError "mojo_foot: the shared memory of {fnText} is not placeable at the witness launch \
       (sharedFits)"
-  let (footN, _, _, shFree) ← elabFam s!"mojo_foot {n}" n n Pstx fnstx fnText coversN pathsT doc?
+  let (footN, _, _, shFree) ←
+    elabFam s!"mojo_foot {n}" n n Pstx fnstx fnText coversN pathsT doc? edges
   -- `n.wit`: the terms of the witness, its statement, and its proof by the kernel
   let Lt ← if bz == 1 then `($(mkCIdent ``launch2) 1 1 $(quote bx) $(quote by'))
     else `(({ grid := fun _ => 1

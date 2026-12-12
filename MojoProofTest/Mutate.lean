@@ -97,8 +97,10 @@ info: The program of the corpus file
 `tests/corpus/vadd/vadd_vector_addition_vector_addition6A6A_793e5fe36a195e73.nvptx.ll`: its module,
 its SHA-256 `8e4779ad54f40f0a4a38467397efdf29deaa0a4c39c35825e5c4eeb13b458b0c` (the file's
 `MANIFEST.tsv` digest), its data layout, intrinsic declarations and kernel names. `mojo_import`'s
-core checks, when it adds this term, that it evaluates to the importer's result and that its module
-prints back to the file's tokens.
+core checks, when it adds this term, that it evaluates to the importer's result, that the file
+parsed again by itself prints back to the file's tokens, and that this term's module is the
+expansion of that parsed module (`Module.expandAsm`; the same module when the file has no
+predicated inline PTX).
 The program of the mutant `MojoProofTest.Mutate.vadd.m0` (the term `vaddMutant 0`: operator `icmp
 slt->sle` at fn 0 %4 stmt 15, index 0 of `selected table Kernels.vadd.prog 32`, of the program
 `Kernels.vadd.prog`), whose printed module has SHA-256
@@ -436,13 +438,13 @@ malformed (the printed mutant does not import: line 35: empty name or NUL in a n
 -- both mutants, at the import (the parser's walk, `gepStop`).
 /--
 info: admitted
-the printed mutant does not import: line 5: unsupported getelementptr struct index other than an i32 constant below the struct's field count (or a vector of one such constant)
-the printed mutant does not import: line 5: getelementptr index into a type that is no array, vector or struct
+the printed mutant does not import: line 6: unsupported getelementptr struct index other than an i32 constant below the struct's field count (or a vector of one such constant)
+the printed mutant does not import: line 6: getelementptr index into a type that is no array, vector or struct
 -/
 #guard_msgs in
 #eval IO.println <|
-  match parse ("define void @f(ptr %p) {\nentry:\n  %q = getelementptr { i32 }, ptr %p, i64 0, " ++
-      "i32 0\n  ret void\n}\n").toUTF8 with
+  match parse (Target.nvptx.layoutLine ++ "define void @f(ptr %p) {\nentry:\n  %q = " ++
+      "getelementptr { i32 }, ptr %p, i64 0, i32 0\n  ret void\n}\n").toUTF8 with
   | .error e => e
   | .ok m => "\n".intercalate <| (m :: (mutants [.gepIdx 1, .gepTy (.struct [.int 32]) (.fp .float)]
       m).map Mutant.module).map fun m' => match admission m' with

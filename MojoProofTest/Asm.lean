@@ -1,7 +1,7 @@
 import MojoProof.LLVM.Import
 
 /-!
-# Tests of the inline assembly the importer accepts (MojoProof/LLVM/Asm.lean)
+# Tests of the inline assembly the importer accepts (MojoProof/LLVM/Asm.lean, Expand.lean)
 
 `AsmCall.ofText?` recognizes the two `cp.async` strings of the multistage GEMM kernels, with
 `sideeffect`, and nothing else: not the strings without `sideeffect`, not one form's template with
@@ -11,6 +11,35 @@ attribute and each wrong operand (a size other than the constant 16, a shared de
 a pointer, a source in another address space, a missing or an extra operand). `Module.check`, on
 modules written here, accepts both forms and refuses a near miss with the check that fails and the
 conversions with the message it gives every other inline assembly.
+
+For Triton's predicated family, the expansion's five refusals: `Asm.clobber?` finds LangRef's
+case of an output written before a later instruction reads an input of its register class or tied
+to it, early-clobber or not, and not an early-clobber output's untied input, another class or one
+instruction; a store's call that names a result is refused at its line by the parser
+(tests/triton/vadd_b128.ll with `%bad = ` at line 23) and by the expansion in a module built with
+one; the data layouts that do not pack a shape (`PredAsm.packed`: the structs of 32-bit words at
+`i32:64`, that of 64-bit words at `i64:128`, no one-lane shape) refuse
+tests/triton/vadd_b1024_d16.ll at `i32:64`, while tests/triton/vadd_b128.ll, of one lane, expands
+there to accesses of one `i32` at alignment 4 (and is refused by its layout). Every address
+operand inside `[ ]` of both families is of constraint `l` (64 bits) for a pointer of space 1, or
+`cp.async`'s `r` for its `i32`. Every module whose explicit target triple's architecture no entry
+of `Target.all` has is refused (`Module.tripleBad`): vadd_b128.ll, a `cp.async` call and a call
+of `llvm.nvvm.read.ptx.sreg.tid.x` with the triple `x86_64-unknown-linux-gnu` or
+`nvptx-nvidia-cuda` refused, with `nvptx64-nvidia-cuda` or none accepted, and a module of one
+`ret void` with the first refused. Every module whose layout differs from each of NVPTX's
+layouts in some field LangRef defines is refused (`Target.layoutBad`, `Target.diff`): vadd_b128.ll
+with `p42:32:32` (a 32-bit space no NVPTX layout has), `A5`, `p1:128:128`, `p1:32:32`, `p:32:32`,
+`p1:64:128`, `f32:64`, `v64:32` or `i64:128` (`{i8, i64}`'s second field at 16, not 8), and at
+fields the semantics does not read: `f128:64`, a preferred alignment (`i32:32:128` among them), the
+stack's, the native widths, the mangling, the aggregates' preferred alignment; the `cp.async` form
+and a kernel that loads a `ptr addrspace(1)` at such layouts, at LangRef's defaults (written `""`,
+`e`, `e-p:64:64` or in full: `i64` aligned to 32) and at `p3:64:64` alone. Accepted: each of the
+table's layouts (which parse, and agree with themselves; the first parses to
+`Target.nvptxLayout`), with `p42:64:64`, `p1:64:64`, `i32:32:32`, `f128:128`, `S0`, `a:0:64` and
+others that restate what they give, and every tests/triton file. A module with no layout line is
+read at LangRef's defaults (`Module.layoutText`) and refused, with the empty text's reason and a
+note that it has no layout line; the modules written here start with NVPTX's first layout line
+(`Target.layoutLine`).
 -/
 
 namespace MojoProofTest.Asm
@@ -83,17 +112,16 @@ operands other than (i32, ptr addrspace(1), i32 16, i32)
 /-! `Module.check` on modules with one call. -/
 
 /-- A module of one function `@f(i32 %0, ptr addrspace(1) %1, i32 %2)` whose body is the line
-`call`, then `ret void`. -/
-def withCall (call : String) : String :=
+`call`, then `ret void`, after NVPTX's first layout line (`Target.layoutLine`). -/
+def withCall (call : String) : String := Target.nvptx.layoutLine ++
   s!"define void @f(i32 %0, ptr addrspace(1) %1, i32 %2) \{\n  {call}\n  ret void\n}\n"
 
-/-- `parse` and `Module.check` on `text`: `accepted` or the error. -/
+/-- `importBytes` on `text` (the parse, the expansion of Triton's predicated calls, then
+`Module.check`): `accepted` or the error. -/
 def importText (text : String) : String :=
-  match parse text.toUTF8 with
-  | .error e => s!"parse: {e}"
-  | .ok m => match m.check "00" with
-    | .ok _ => "accepted"
-    | .error e => e
+  match importBytes text.toUTF8 with
+  | .ok _ => "accepted"
+  | .error e => e
 
 /--
 info: accepted
@@ -120,5 +148,390 @@ unsupported inline asm "cvt.rn.satfinite.e4m3x2.f32 $0, $1, $2;", "=h,f,f" in '@
   importText (withCall "%4 = call i32 asm \"cvt.rn.f16x2.e4m3x2 $0, $1;\", \"=r,h\"(i16 0)"),
   importText (withCall "%4 = call i16 asm \"cvt.rn.satfinite.e4m3x2.f32 $0, $1, $2;\", \
     \"=h,f,f\"(float 0.000000e+00, float 0.000000e+00)")])
+
+/-! The expansion's refusals of Triton's predicated family (MojoProof/LLVM/Expand.lean). An output
+written before a later instruction reads an input LLVM may assign the same register
+(`Asm.clobber?`): LangRef's case, two instructions where the first writes one output and the second
+reads an input, is found; an early-clobber output (`=&`), an input of another register class, a
+one-instruction template and the family's tied loads are not; an input tied to the written output
+or of a class the table does not know (`m`) is, conservatively. -/
+
+#guard Asm.clobber? "mov.u32 $0, $2;\n\tmov.u32 $1, $3;" "=r,=r,r,r" == some (0, 3)
+#guard Asm.clobber? "mov.u32 $0, $2;\n\tmov.u32 $1, $3;" "=&r,=r,r,r" == none
+#guard Asm.clobber? "mov.u32 $0, $2;\n\tmov.u32 $1, $3;" "=r,=r,r,l" == none
+#guard Asm.clobber? "mov.u32 $0, $2;\n\tmov.u32 $1, $3;" "=h,=r,r,c" == some (0, 3)
+#guard Asm.clobber? "mov.u32 $0, $2;\n\tmov.u32 $1, $3;" "=f,=r,r,r" == some (0, 3)
+#guard Asm.clobber? "mov.u32 $0, $1;" "=r,r" == none
+#guard Asm.clobber? "mov.u32 $0, 0x0;\n\tmov.u32 $1, $2;" "=r,=r,0" == some (0, 2)
+#guard Asm.clobber? "mov.u32 $0, 0x0;\n\tld.u32 $1, $2;" "=r,=r,m" == some (0, 2)
+#guard Asm.clobber? "mov.u32 $0, 0x0;\n\tmov.u32 $1, $2;" "=r,=r,r,~{memory}" == some (0, 2)
+-- An input tied to an early-clobber output is in that output's register (LangRef, "Input
+-- constraints"): the write of `$0` before the read of `$2` is found; an untied input of the same
+-- class is not, the early-clobber output having a register of its own.
+#guard Asm.clobber? "mov.u32 $0, 0x0;\n\tmov.u32 $1, $2;" "=&r,=r,0" == some (0, 2)
+#guard Asm.clobber? "mov.u32 $0, 0x0;\n\tmov.u32 $1, $2;" "=&r,=r,r" == none
+#guard [PredAsm.ld 2 32 .tied, .ld 4 32 .tied, .ld 1 32 .zero, .ld 1 16 .mov, .st 2 64].all
+  fun a => Asm.clobber? a.text.1 a.text.2 == none
+
+/-- The text of tests/triton/`name`, with its line `k` (from 1) replaced by `f` of it. -/
+def tritonAt (name : String) (k : Nat) (f : String → String) : IO String := do
+  let ls := (← IO.FS.readFile ("tests/triton/" ++ name)).splitOn "\n"
+  return "\n".intercalate (ls.set (k - 1) (f (ls.getD (k - 1) "")))
+
+/-! A store's call that names a result, though its type is void: the parser refuses it at its line
+(here line 23 of tests/triton/vadd_b128.ll), and the expansion refuses a module built with one,
+which reaches it without the parser. -/
+
+/--
+info: line 23: a result name on an instruction that has no result, a store or a call of type void
+(LangRef, "Void Type": "The void type does not represent any value")
+-/
+#guard_msgs (whitespace := lax) in
+#eval show IO Unit from do
+  IO.println (importText (← tritonAt "vadd_b128.ll" 23
+    (·.replace "  tail call void asm" "  %bad = tail call void asm")))
+
+/-- Module `m` with each call of a predicated store naming the result `%r`. -/
+def nameStores (m : Module) (r : Nat) : Module :=
+  { m with funcs := m.funcs.map fun f => { f with blocks := f.blocks.map fun b =>
+    { b with stmts := b.stmts.map fun st =>
+      if st.predAsm?.any (·.1 matches .st ..) then { st with res := some r } else st } } }
+
+/--
+info: expanded
+unsupported: the predicated inline PTX "@$2 st.global.b32 [ $1 + 0 ], { $0 };" with a result name,
+though its result type is void (LangRef, "Void Type")
+-/
+#guard_msgs (whitespace := lax) in
+#eval show IO Unit from do
+  let m ← IO.ofExcept (parse (← IO.FS.readBinFile "tests/triton/vadd_b128.ll"))
+  for m in [m, nameStores m 100] do
+    IO.println (match m.expandAsm with | .ok _ => "expanded" | .error e => e)
+
+/-! The memory type: the PTX access of `n` lanes of `w` bits is their `n * w / 8` bytes back to
+back, so the expansion refuses a data layout under which the struct of the lanes has another size
+or a lane another offset (`PredAsm.packed`). A scalar `iW` is stored in its `w / 8` bytes at every
+layout (`Layout.stored`), so every one-lane shape is packed at `i16:32`, `i32:64` and `i64:128`;
+the structs of 32-bit words are not at `i32:64`, nor that of two 64-bit words at `i64:128`. -/
+
+/-- The shapes of the predicated family (`PredAsm.shapes`) that layout `spec` does not pack;
+`none` when `spec` does not parse. -/
+def unpacked (spec : String) : Option (List (Nat × Nat)) :=
+  match MojoProof.Sem.Layout.parse spec with
+  | .ok l => some (PredAsm.shapes.filter fun (n, w) => !PredAsm.packed l n w)
+  | .error _ => none
+
+#guard PredAsm.shapes == [(1, 16), (1, 32), (1, 64), (2, 32), (2, 64), (4, 32)]
+#guard unpacked "" == some []
+#guard unpacked "e-p3:32:32-p4:32:32-p5:32:32-p6:32:32-p7:32:32-p101:32:32-i64:64-i128:128-\
+  i256:256-v16:16-v32:32-n16:32:64" == some []
+#guard unpacked "e-i16:32" == some []
+#guard unpacked "e-i32:64" == some [(2, 32), (4, 32)]
+#guard unpacked "e-i64:128" == some [(2, 64)]
+#guard (MojoProof.Sem.Layout.parse "e-i32:64").toOption.map (·.stored (.int 32)) == some 4
+
+/-- Tests/triton/`name` with `i32:64` added to its data layout. -/
+def at32x64 (name : String) : IO String :=
+  return (← IO.FS.readFile ("tests/triton/" ++ name)).replace "-i64:64-" "-i32:64-i64:64-"
+
+/--
+info: unsupported: the predicated inline PTX "mov.u32 $0, 0x0;\0A\09mov.u32 $1, 0x0;\0A\09mov.u32
+$2, 0x0;\0A\09mov.u32 $3, 0x0;\0A\09@$5 ld.global.v4.b32 { $0, $1, $2, $3 }, [ $4 + 0 ];" at a data
+layout that does not lay its 4 lanes of i32 out back to back in 16 bytes
+refused by its layout
+-/
+#guard_msgs (whitespace := lax) in
+#eval show IO Unit from do
+  IO.println (importText (← at32x64 "vadd_b1024_d16.ll"))
+  let e := importText (← at32x64 "vadd_b128.ll")
+  IO.println (if e.startsWith "unsupported: the data layout is none of the NVPTX backend's" &&
+    (e.splitOn "i32 aligned to 64 bits").length > 1 then "refused by its layout" else e)
+
+-- The scalar file at `i32:64`: its layout changed, and each expanded access is one `i32` of 4
+-- bytes at alignment 4 (`Module.expandAsm`, before the layout check refuses it).
+#guard_msgs in
+#eval show IO Unit from do
+  let t ← at32x64 "vadd_b128.ll"
+  if t == (← IO.FS.readFile "tests/triton/vadd_b128.ll") then
+    throw (IO.userError "the layout did not change")
+  let m ← IO.ofExcept (parse t.toUTF8 >>= Module.expandAsm)
+  let accs := m.funcs.toList.flatMap fun f => f.blocks.toList.flatMap fun b => b.stmts.toList.filter
+    (·.inst matches .load .. | .store ..)
+  unless accs.length == 3 && accs.all (fun st => st.inst matches .load false (.int 32) _ (some 4)
+      | .store false ⟨.int 32, _⟩ _ (some 4)) do
+    throw (IO.userError s!"accesses {accs.length}")
+
+/-! The address's register: every member's address operand inside `[ ]` (numbered over
+`Asm.codes`) is its pointer of address space 1, the argument after its `k` value operands, of
+constraint `l` (a 64-bit register, LangRef, "Constraint Codes", NVPTX); `cp.async`'s are its `i32`
+destination, of `r` (32 bits), and its pointer of space 1, of `l`. A layout `Target.layoutBad`
+admits gives space 1 64-bit pointers, so each address fits its register at every imported module.
+-/
+
+/-- The operand numbers inside `[ ]` of instruction text `s`, in order (PTX ISA 9.5 §6.4.1,
+"Addresses as Operands"). -/
+def addrs (s : String) : List Nat :=
+  ((s.splitOn "[").drop 1).flatMap fun p => Asm.operandsOf ((p.splitOn "]").headD "")
+
+#guard addrs "@$2 st.global.b32 [ $1 + 0 ], { $0 };" == [1]
+#guard addrs "mov.u32 $0, 0x0;\n\t@$2 ld.global.b32 { $0 }, [ $1 + 0 ];" == [1]
+#guard Asm.codes "=r,l,b,~{memory}" == ["=r", "l", "b"]
+#guard PredAsm.all.all fun a =>
+  let o := ((Asm.codes a.text.2).filter (·.startsWith "=")).length
+  (addrs a.text.1).map (fun i => ((Asm.codes a.text.2)[i]?, i - o)) == [(some "l", a.dims.2.2)]
+#guard AsmCall.all.all fun a =>
+  (addrs a.text.1).map ((Asm.codes a.text.2)[·]?) == [some "r", some "l"]
+
+/-- `Target.layoutBad`'s reason at NVPTX (`Target.nvptx`) and the layout text `spec` (`""` when
+it passes or does not parse). -/
+def layoutWhy (spec : String) : String :=
+  match MojoProof.Sem.Layout.parse spec with
+  | .ok l => (Target.nvptx.layoutBad l).getD ""
+  | .error _ => ""
+
+/-- NVPTX's short-pointer layout (`Target.nvptx`'s second), that of every corpus and Triton
+file. -/
+def short : String := Target.nvptx.layouts.getD 1 ""
+
+/-- Tests/triton/vadd_b128.ll with its data layout (line 3) `layout`. -/
+def b128At (layout : String) : IO String :=
+  tritonAt "vadd_b128.ll" 3 fun _ => s!"target datalayout = \"{layout}\""
+
+/-- `short` with `spec` put first (after its `e`). -/
+def withSpec (spec : String) : String := short.replace "e-p3" s!"e-{spec}-p3"
+
+/-- `short` with `i64:128` for its `i64:64`. -/
+def at128 : String := short.replace "i64:64" "i64:128"
+
+#guard short.startsWith "e-p3:32:32-" && (at128.splitOn "i64:128").length == 2
+
+-- The table's layouts parse, each agrees with itself (`Target.diff`) and passes, and none is
+-- LangRef's defaults.
+#guard Target.all.all fun t => t.layouts.all fun s => match MojoProof.Sem.Layout.parse s with
+  | .ok l => Target.diff l l == none && (t.layoutBad l).isNone && Target.diff l {} != none
+  | .error _ => false
+
+/-- `e` with the table's layouts written `L0`, `L1` and `L2`. -/
+def named (e : String) : String :=
+  (Target.nvptx.layouts.zipIdx).foldl (fun e (s, i) => e.replace s s!"L{i}") e
+
+/--
+info: unsupported: the data layout is none of the NVPTX backend's, where LangRef ("Data Layout")
+says the layout "is required to match what the ultimate code generator expects": it gives pointers
+of address space 101 of 32 bits aligned to 32, where it has 64 bits aligned to 64 in "L0"; pointers
+of address space 42 of 32 bits aligned to 32, where it has 64 bits aligned to 64 in "L1"; pointers
+of address space 101 of 32 bits aligned to 32, where it has 64 bits aligned to 64 in "L2"
+-/
+#guard_msgs (whitespace := lax) in
+#eval show IO Unit from do IO.println (named (importText (← b128At (withSpec "p42:32:32"))))
+
+-- tests/triton/vadd_b128.ll at a layout none of NVPTX's has, refused with `layoutWhy`'s reason:
+-- a 32-bit space 42, `alloca` in space 5, 128- or 32-bit global pointers, 32-bit generic ones,
+-- global ones aligned to 128, `float` aligned to 64 bits, 64-bit vectors aligned to 32 (also
+-- preferring 64, the table's preference), `i64` aligned to 128; at the fields the semantics does
+-- not read (`Target.diff`): `fp128` aligned to 64 bits (a width the table's layouts leave at
+-- LangRef's default), `i32`, `double`, 128-bit vectors or global pointers preferring 128 bits or
+-- more, the stack aligned to 32 bits, the native widths with 8, the mangling `e`, aggregates
+-- preferring 32 bits; at `p42:64:64` and `p1:64:64`, which restate what the layout gives, as do
+-- `i32:32:32`, `i64:64:64`, `f128:128`, `v128:128:128`, `p:64:64:64`, `S0` and `a:0:64`, and
+-- `v256:256` (the natural alignment of a size the table's layouts do not list), and at each of
+-- the table's layouts accepted
+#guard_msgs in
+#eval show IO Unit from do
+  let bad := ["p42:32:32", "A5", "p1:128:128", "p1:32:32", "p:32:32", "p1:64:128", "f32:64",
+    "v64:32", "v64:32:64", "f128:64", "i32:32:128", "f64:64:128", "v128:128:256",
+    "p1:64:64:128", "S32", "n8:16:32:64", "m:e", "a:0:32"].map withSpec
+  let same := ["p42:64:64", "p1:64:64", "i32:32:32", "i64:64:64", "f128:128", "v128:128:128",
+    "p:64:64:64", "S0", "a:0:64", "v256:256"].map withSpec
+  for (layout, ok) in (bad ++ [at128]).map (·, false) ++
+      (same ++ Target.nvptx.layouts).map (·, true) do
+    let t ← b128At layout
+    let why := layoutWhy layout
+    unless (why == "") == ok && importText t == (if ok then "accepted" else why) do
+      throw (IO.userError s!"{layout}: {importText t}")
+
+-- the reasons at `f128:64` and at `i32:32:128`, a field the semantics does not read
+/--
+info: unsupported: the data layout is none of the NVPTX backend's, where LangRef ("Data Layout")
+says the layout "is required to match what the ultimate code generator expects": it gives pointers
+of address space 101 of 32 bits aligned to 32, where it has 64 bits aligned to 64 in "L0"; f128
+aligned to 64 bits, where it has 128 bits in "L1"; pointers of address space 101 of 32 bits aligned
+to 32, where it has 64 bits aligned to 64 in "L2"
+unsupported: the data layout is none of the NVPTX backend's, where LangRef ("Data Layout") says the
+layout "is required to match what the ultimate code generator expects": it gives pointers of address
+space 101 of 32 bits aligned to 32, where it has 64 bits aligned to 64 in "L0"; i32 preferring 128
+bits, where it has 32 bits in "L1"; pointers of address space 101 of 32 bits aligned to 32, where it
+has 64 bits aligned to 64 in "L2"
+-/
+#guard_msgs (whitespace := lax) in
+#eval IO.println ("\n".intercalate (["f128:64", "i32:32:128"].map (named ∘ layoutWhy ∘ withSpec)))
+
+-- `Target.nvptxLayout` is the parse of NVPTX's first layout, and `Target.layoutLine` its line
+#guard (MojoProof.Sem.Layout.parse (Target.nvptx.layouts.headD "")).toOption ==
+  some Target.nvptxLayout
+#guard match parse (Target.nvptx.layoutLine ++ "define void @f() {\n  ret void\n}\n").toUTF8 with
+  | .ok m => m.datalayout == Target.nvptx.layouts.head?
+  | .error _ => false
+
+-- `{i8, i64}`'s second field: at 8 at the table's layouts, at 16 at `i64:128` (refused above) and
+-- at 4 at LangRef's defaults (refused below)
+#guard ((short :: at128 :: "" :: Target.nvptx.layouts).map fun s =>
+  (MojoProof.Sem.Layout.parse s).toOption.map (·.fieldOffset 0 [.int 8, .int 64] 1)) ==
+  [some 8, some 16, some 4, some 8, some 8, some 8]
+
+/-- The `cp.async` call of the corpus (`cpAsyncCg`) in a module of its own (`withCall`). -/
+def cpAsync : String :=
+  withCall "call void asm sideeffect \"cp.async.cg.shared.global [$0], [$1], $2;\", \
+    \"r,l,n\"(i32 %0, ptr addrspace(1) %1, i32 16)"
+
+/-- `cpAsync` with the line `target datalayout = "spec"` for its layout line. -/
+def cpAsyncAt (spec : String) : String :=
+  cpAsync.replace Target.nvptx.layoutLine s!"target datalayout = \"{spec}\"\n"
+
+-- the `cp.async` form at layouts none of NVPTX's has, refused with the reason; at the 64-bit
+-- default layout (its space 3 of 64 bits: the `i32` destination is read at its own width) and at
+-- the short-pointer one (of 32 bits) accepted
+#guard ["e-p1:128:128", "e-p1:32:32", "e-p:32:32", "e-p1:64:128", "e-p3:64:64", withSpec "A5",
+    at128].all fun spec => layoutWhy spec != "" && importText (cpAsyncAt spec) == layoutWhy spec
+#guard Target.nvptx.layouts.all fun spec => importText (cpAsyncAt spec) == "accepted"
+#guard (MojoProof.Sem.Layout.parse (Target.nvptx.layouts.getD 0 "")).toOption.map (·.ptr 3) ==
+  some (64, 64)
+
+/-! The target: every module whose explicit triple's architecture no entry of `Target.all` has is
+refused (`Module.tripleBad`; LangRef, "Target Triple"), with inline assembly, an intrinsic or
+neither; one with no triple, as Triton writes, or with Mojo's `nvptx64-nvidia-cuda` passes. -/
+
+/-- The module of no definition with the triple `t`. -/
+def tripleMod (t : String) : Module := { (default : Module) with triple := some t }
+
+#guard ["nvptx64-nvidia-cuda", "nvptx64-nvidia-nvcl", "nvptx64"].all fun t =>
+  (tripleMod t).tripleBad.isNone
+#guard ["x86_64-unknown-linux-gnu", "nvptx-nvidia-cuda", "nvptx64x-nvidia-cuda",
+  "amdgcn-amd-amdhsa", ""].all fun t => (tripleMod t).tripleBad.isSome
+#guard (default : Module).tripleBad.isNone
+
+/-- Tests/triton/vadd_b128.ll with the line `target triple = "t"` after its data layout. -/
+def b128Triple (t : String) : IO String :=
+  tritonAt "vadd_b128.ll" 3 (· ++ s!"\ntarget triple = \"{t}\"")
+
+/-- `text` with the line `target triple = "t"` first. -/
+def withTriple (t text : String) : String := s!"target triple = \"{t}\"\n" ++ text
+
+/-- A module whose one function reads `%tid.x` (`llvm.nvvm.read.ptx.sreg.tid.x`), with no inline
+assembly, after NVPTX's first layout line. -/
+def tidX : String :=
+  Target.nvptx.layoutLine ++ "declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n\n" ++
+    "define void @f() {\n  %t = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()\n  ret void\n}\n"
+
+/--
+info: unsupported: the target triple "x86_64-unknown-linux-gnu", whose architecture is none of
+nvptx64, the architectures of the backends this library reads (LangRef, "Target Triple": the triple
+"is passed along to the backend so that it generates code for the proper architecture")
+unsupported: the target triple "nvptx-nvidia-cuda", whose architecture is none of nvptx64, the
+architectures of the backends this library reads (LangRef, "Target Triple": the triple "is passed
+along to the backend so that it generates code for the proper architecture")
+accepted
+accepted
+-/
+#guard_msgs (whitespace := lax) in
+#eval show IO Unit from do
+  for t in ["x86_64-unknown-linux-gnu", "nvptx-nvidia-cuda", "nvptx64-nvidia-cuda"] do
+    IO.println (importText (← b128Triple t))
+  IO.println (importText (← IO.FS.readFile "tests/triton/vadd_b128.ll"))
+
+-- `cp.async`, the `%tid.x` read and a module of one `ret void`: refused under the two triples,
+-- accepted under `nvptx64-nvidia-cuda` and with no triple (the `ret void` module, of no NVIDIA
+-- operation, is refused by its triple too). Each after NVPTX's first layout line.
+#guard [cpAsync, tidX, Target.nvptx.layoutLine ++ "define void @f() {\n  ret void\n}\n"].all
+  fun text => importText text == "accepted" &&
+    importText (withTriple "nvptx64-nvidia-cuda" text) == "accepted"
+#guard [cpAsync, tidX, Target.nvptx.layoutLine ++ "define void @f() {\n  ret void\n}\n"].all
+  fun text => ["x86_64-unknown-linux-gnu", "nvptx-nvidia-cuda"].all fun t =>
+    importText (withTriple t text) == (tripleMod t).tripleBad.getD ""
+
+/-! The data layout, at every module (`Target.layoutBad`, in `Module.check`): a kernel with no
+inline assembly that loads a `ptr addrspace(1)`, under `nvptx64-nvidia-cuda`, is refused at a
+layout that reads a pointer, type or `alloca` otherwise than each of NVPTX's: pointers of space 1
+of 128 bits (a 16-byte pointer load, `Layout.storeSize`) or 32, of space 0 of 32 (`p:32:32` sets
+every unlisted space), of space 3 of 128 bits, a space the kernel does not use (the layout is
+checked whole), `p3:32:32` or `p3:64:64` alone and LangRef's defaults, written `""`, `e` or
+`e-p:64:64` (each with `i64` aligned to 32 bits); accepted at each of the table's layouts and the
+short-pointer one with `p42:64:64`. With no layout line it is read at LangRef's defaults
+(`Module.layoutText`) and refused, the message saying the module has no layout line. -/
+
+/-- A kernel with no inline assembly that loads a `ptr addrspace(1)` from its parameter, under
+the triple `nvptx64-nvidia-cuda`, with the line `target datalayout = "d"` first when `dl` is
+`some d`. -/
+def ptrLoad (dl : Option String) : String :=
+  (match dl with | some d => s!"target datalayout = \"{d}\"\n" | none => "") ++
+    "target triple = \"nvptx64-nvidia-cuda\"\n\ndefine ptx_kernel void @k(ptr %slot) {\n  \
+    %p = load ptr addrspace(1), ptr %slot, align 8\n  ret void\n}\n"
+
+#guard ["e-p1:128:128", "e-p:32:32", "e-p1:32:32", "e-p3:128:128", "e-p3:32:32", "e-p3:64:64", "",
+    "e", "e-p:64:64", "e-p5:64:64-p3:32:32", "e-p1:16:16", "e-p7:48:64", "e-p3:32:64",
+    "e-p:64:128"].all fun d => layoutWhy d != "" && importText (ptrLoad (some d)) == layoutWhy d
+#guard (some (withSpec "p42:64:64") :: Target.nvptx.layouts.map some).all fun dl =>
+  importText (ptrLoad dl) == "accepted"
+
+-- LangRef's defaults, refused: each table layout aligns `i64` to 64 bits, they to 32
+/--
+info: unsupported: the data layout is none of the NVPTX backend's, where LangRef ("Data Layout")
+says the layout "is required to match what the ultimate code generator expects": it gives pointers
+of address space 6 of 64 bits aligned to 64, where it has 32 bits aligned to 32 in "L0"; pointers
+of address space 101 of 64 bits aligned to 64, where it has 32 bits aligned to 32 in "L1"; i64
+aligned to 32 bits, where it has 64 bits in "L2"
+-/
+#guard_msgs (whitespace := lax) in
+#eval IO.println (named (importText (ptrLoad (some "e"))))
+
+-- the refused layout `e-p1:128:128` parses (the refusal is the module check's, not the parser's),
+-- and gives a pointer of space 1 128 bits, a 16-byte load (`Layout.storeSize`)
+#guard (MojoProof.Sem.Layout.parse "e-p1:128:128").toOption.map (·.storeSize (.ptr 1)) == some 16
+
+/-- LangRef's default specifications, written out ("Data Layout": "LLVM starts with a default set
+of specifications"). -/
+def defaults : String :=
+  "e-p:64:64:64-S0-i8:8:8-i16:16:16-i32:32:32-i64:32:64-f16:16:16-f32:32:32-f64:64:64-\
+    f128:128:128-v64:64:64-v128:128:128-a:0:64"
+
+#guard (do pure (Target.diff (← (MojoProof.Sem.Layout.parse defaults).toOption)
+  (← (MojoProof.Sem.Layout.parse "").toOption))) == some none
+
+-- With no layout line: read at LangRef's defaults (`Module.layoutText`, the empty text), which
+-- align `i64` to 32 bits and put `{i8, i64}`'s second field at 4, and refused with the empty
+-- text's reason and a note that the module has no layout line; the defaults written out (as
+-- LangRef lists them) are refused with the same reason and no note. With a line, its text.
+#guard (parse (ptrLoad none).toUTF8).toOption.map (·.layoutText) == some ""
+#guard (parse (ptrLoad (some "e-p3:32:32")).toUTF8).toOption.map (·.layoutText) ==
+  some "e-p3:32:32"
+#guard (MojoProof.Sem.Layout.parse "").toOption.map (fun l =>
+  (l.intAlign 64, l.fieldOffset 0 [.int 8, .int 64] 1)) == some (32, 4)
+/--
+info: unsupported: the data layout is none of the NVPTX backend's, where LangRef ("Data Layout")
+says the layout "is required to match what the ultimate code generator expects": it gives pointers
+of address space 6 of 64 bits aligned to 64, where it has 32 bits aligned to 32 in "L0"; pointers of
+address space 101 of 64 bits aligned to 64, where it has 32 bits aligned to 32 in "L1"; i64 aligned
+to 32 bits, where it has 64 bits in "L2"; the module has no target datalayout line, and LangRef
+("Data Layout") says "If you don't specify the string, the default specifications will be used"
+-/
+#guard_msgs (whitespace := lax) in
+#eval IO.println (named (importText (ptrLoad none)))
+#guard (importText (ptrLoad none)).startsWith (layoutWhy "" ++ "; the module has no")
+#guard importText (ptrLoad (some defaults)) == layoutWhy "" && layoutWhy defaults == layoutWhy ""
+
+-- A module of no triple is read as `Target.all`'s first, NVPTX; one of `nvptx64-…` as NVPTX; one
+-- of another architecture as none.
+#guard ((default : Module).target?.map (·.name), (tripleMod "nvptx64-nvidia-cuda").target?.map
+  (·.name), (tripleMod "nvptx-nvidia-cuda").target?.map (·.name)) == (some "NVPTX", some "NVPTX",
+  none)
+
+-- every corpus and Triton file's layout is the short-pointer one
+#guard_msgs in
+#eval show IO Unit from do
+  for f in ← System.FilePath.readDir "tests/triton" do
+    if f.fileName.endsWith ".ll" then
+      let t ← IO.FS.readFile f.path
+      unless (t.splitOn s!"target datalayout = \"{short}\"\n").length == 2 do
+        throw (IO.userError s!"{f.fileName}: another layout")
 
 end MojoProofTest.Asm

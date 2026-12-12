@@ -336,8 +336,8 @@ of the shared array behind an irreducible definition, the array's node open); `t
 and its `bitcast` (`SNode.castAt`); `shfl_round` and `shfl_round_waits`, the four segments
 between the shuffles (statements `12 + 4 j` to `15 + 4 j`, `j < 4`): the `bitcast`s and the
 `fadd contract`, whose operand's `fmul contract` factors are `none` by a hypothesis
-`f.prods r = none` when the kernel does not show it; with the twins `bitcast_open` (the shuffle's
-result a word behind an irreducible definition) and `factors_open` (the factors behind one). The
+`f.prods r = none` when the kernel does not show it; with the twin `bitcast_open` (the shuffle's
+result a word behind an irreducible definition) and `factors_bits` (no premise on the factors). The
 statements after the fifth shuffle, and the thread through all of `%59`, are in
 MojoProofTest/OblGevmThread.lean (`mojo_seg`, below).
 

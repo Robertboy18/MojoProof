@@ -76,7 +76,7 @@ def registryTests : Array String :=
   checkWords "atomicrmw add of an i64" [1, 0] (runText (spaceKernel
     "  store i64 0, ptr addrspace(1) %0, align 8\n\
       %r = atomicrmw add ptr addrspace(1) %0, i64 1 seq_cst, align 8\n") 1 one 2) ++
-  match importBytes (markerKernel "").toUTF8 with
+  match importBytes (Target.nvptx.layoutLine ++ markerKernel "").toUTF8 with
   | .ok P => if P.intrinsics.lookup "llvm.lifetime.start.p0" == some (.lifetime true) then #[]
       else #["the start marker's registry entry"]
   | .error e => #[s!"the start marker's registry entry: {e}"]

@@ -80,6 +80,7 @@ jobs:
         run: |
           python3 scripts/corpus.py check
           python3 scripts/corpus.py check --root tests/sweep
+          python3 scripts/corpus.py check --root tests/triton
 
       - name: Roadmap status is current
         run: python3 scripts/roadmap_status.py --check

@@ -145,7 +145,7 @@ open MojoProofTest.StartLayout (layoutMsg nvptxLayout layoutOf globalMsg)
 
 /-- The importer's check (`Module.check`) of hand-built module `m`: `"ok"` or its reason. -/
 def modMsg (m : Module) : String :=
-  match m.check "" with
+  match { m with datalayout := m.datalayout <|> Target.nvptx.layouts.head? }.check "" with
   | .ok _ => "ok"
   | .error e => e
 
@@ -785,7 +785,7 @@ def onBad (k : String) (v : Nat) : String := s!"ptr @bad, !\"{k}\", i32 {v}"
 attribute groups: a module built otherwise, as the parser refuses a repeated string attribute in
 one group (`Parser.attrs`); the error is the parser's. -/
 def parseWith (s : String) (a : Attr) : Except String Module :=
-  (parse s.toUTF8).map fun m =>
+  (parse (Target.nvptx.layoutLine ++ s).toUTF8).map fun m =>
     { m with attrGroups := m.attrGroups.map fun (k, ats) => (k, ats ++ [a]) }
 
 /-- The importer's check (`Module.check`) of `parseWith s a`: `ok`, or its refusal. -/

@@ -23,7 +23,9 @@ branch condition that is a word but not a comparison, and a walk of no blocks (t
 library's `WalkWith.nil'` at `false`, so an `example`, not a copy of it). `hand_prods` names
 `fmul contract` operands with `obl_have` on the hand-written block `handP`: those of a product, of a
 copy, of a block without `fmul contract`, and of a register a block does not set; the `example`
-after it fails on a register whose operands no hypothesis gives.
+after it fails on a register whose operands no hypothesis gives. `hand_fadd` is a walk of the
+hand-written block `handF`, an `fadd` of two registers holding words, with no hypothesis on their
+`fmul contract` operands.
 
 `cnt_paths` runs mojo_obl on the counting loop `cnt` of MojoProofTest/SymLoop.lean, whose edges go
 into blocks with `phi`s (`Exit.phi`): for every trip count `n < 4` on `outC` (the runs of
@@ -268,6 +270,23 @@ frame, `obl_have` finds none for it after `handP`, and fails. -/
 example (c : Ctx) (m : Mem) (f : Frame) : True := by
   obl_have e5 : ((Valuation.entry c 0 m f).afterWith true handP).prods 5
   trivial
+
+/-- A block whose node `0` is an `fadd` of registers `1` and `2` at type `float`, setting register
+`3` to it, with no effect, the one obligation that node `0` has a value, and branching to `1`. -/
+def handF : Summary :=
+  { nodes := [.fbin .fadd {} .float 0 (.reg 1) (.reg 2)],
+    regs := [(3, .node 0)], effs := [], obls := [.ok (.node 0)], exit := .br 1, len := 1 }
+
+/-- **An `fadd` of two words, by mojo_obl**: for every context, memory and frame whose registers
+`1` and `2` hold the 32-bit words `a` and `b`, with no hypothesis on their `fmul contract`
+operands, the path of `handF` alone has its premises: node `0` is a word
+(`SNode.eval_fbin_bits`, whatever the operands' products). The route by the floats' words,
+`SNode.eval_fbin_ofFloat`, asks that neither operand has `fmul contract` operands, which no
+hypothesis gives here. -/
+theorem hand_fadd (c : Ctx) (m : Mem) (f : Frame) (a b : BitVec 32)
+    (h1 : f.regs 1 = some (.bits 32 a)) (h2 : f.regs 2 = some (.bits 32 b)) :
+    WalkWith false (Valuation.entry c 0 m f) [(0, handF.obls, handF)] := by
+  mojo_obl
 
 /-- The empty path has its premises from every valuation (the statement of `WalkWith.nil'` at
 `false`). -/

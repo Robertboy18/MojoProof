@@ -273,11 +273,11 @@ theorem start_lanes {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     obtain ⟨f, hgt, hfn, hl, hpc, hal⟩ := Grid.start_thread hs hn
     have hf : (Grid.thread g (k + j)).frames = [f] := by rw [hgt]
     refine ⟨f, hf, hfn, Option.some.inj (hl.symm.trans rfl), hpc, hal, ?_, ?_, ?_, ?_, ?_⟩
-    · exact Grid.start_scalar hs hn hf (i := 0) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ => rfl
-    · exact Grid.start_scalar hs hn hf (i := 1) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ => rfl
-    · exact Grid.start_scalar hs hn hf (i := 2) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ => rfl
-    · exact Grid.start_scalar hs hn hf (i := 3) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ => rfl
-    · exact Grid.start_scalar hs hn hf (i := 5) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ => rfl
+    · exact Grid.start_scalar hs hn hf (i := 0) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ _ => rfl
+    · exact Grid.start_scalar hs hn hf (i := 1) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ _ => rfl
+    · exact Grid.start_scalar hs hn hf (i := 2) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ _ => rfl
+    · exact Grid.start_scalar hs hn hf (i := 3) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ _ => rfl
+    · exact Grid.start_scalar hs hn hf (i := 5) rfl rfl rfl rfl (by rw [ha]; rfl) fun _ _ => rfl
   · obtain ⟨blk, hb, -⟩ := hb0'
     refine Nat.pos_of_ne_zero fun h0 => ?_
     rw [hfree p0 (by omega)] at hb

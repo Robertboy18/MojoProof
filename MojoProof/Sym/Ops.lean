@@ -54,7 +54,8 @@ mojo_ret (syntax `mojoRet`, elaborator `evalMojoRet`, method `Ops.run`) closes t
 
 The node values are mojo_obl's (`Obl.opnd`), or a hypothesis `vals V S.nodes = ws` when there is
 one. For each step: a load's block other than `out` by `omega`; a store's thread
-`V.ctx.who.thread = k`, pointer `⟨out, cell k⟩` and bytes `bs k` by mojo_vals' `Vals.conv`, its
+`V.ctx.who.thread = k` through the context's `who` under the `into`s (`Obl.ctxOf`), else as the
+pointer `⟨out, cell k⟩` and bytes `bs k` are, by mojo_vals' `Vals.conv`, its
 statement by the kernel, and its width by `decide`; a skipped thread's `bs k = none` by
 `Vals.conv`. In goals 1 and 3, and in goal 2 when no path is proved (then on the first path of the
 list), a premise it does not prove is left as a goal and logged as `mojo_ret: open goal`. Tests:
@@ -335,8 +336,22 @@ partial def steps (E : Array Expr) (V S k K : Expr) : List Expr → M Expr
       let hp (t : Expr) : M Expr := do
         let (_, b) ← sides t
         attempt t (do mkEqTrans hq (← Vals.conv (mkOk q) b))
+      -- the thread through the context's `who` under the `into`s (`ctxOf`, by
+      -- `Valuation.into_k`), else by `eqn`
+      let thr (t : Expr) : M Expr := do
+        let (_, b) ← sides t
+        let s ← (saveState : MetaM Meta.SavedState)
+        try
+          let (X, hX) ← ctxOf ``Ctx.who V
+          let h ← mkEqTrans (← mkCongrArg (mkConst ``Who.thread) hX)
+            (← Vals.conv (mkApp (mkConst ``Who.thread) X) b)
+          unless ← isDefEq t (← inferType h) do throwError "mojo_ret: thread"
+          return h
+        catch _ =>
+          (s.restore : MetaM Unit)
+          eqn t
       return (← use ``Elem.steps_store (nm ++ [(`lbl, lbl), (`pc, pc), (`v, v), (`p, p), (`F, F),
-        (`P, P)]) [.kd hF, .kd hP, .rfl, .fn eqn, .pf hx, .fn hp, .fn eqn, .dec, .pf h]).1
+        (`P, P)]) [.kd hF, .kd hP, .rfl, .fn thr, .pf hx, .fn hp, .fn eqn, .dec, .pf h]).1
     | _ => throwError "mojo_ret: effect{indentExpr e}"
 
 /-- A hypothesis `SEff.run V vs es = .ok me`: the hypothesis, `V`, `vs` and `es`. -/

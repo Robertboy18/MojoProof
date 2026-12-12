@@ -111,10 +111,10 @@ MojoProof/Kernels/FootRead.lean.
   `footOf` gives, every launch of its launch test, and arguments and memory of its
   `Kernel.Foot.Pre`, given the module's premises of `Sym.Grid.start_ok_at`, at the memories that
   keep the caller's blocks.
-* `Sym.Kernel.launchArgs_kept`, `Sym.Kernel.start_args_at`, `Sym.Kernel.Foot.Pre.scalar_regs`
-  and `Sym.Kernel.Foot.Pre.regs` (MojoProof/Kernels/FootIdx.lean): the start installs the
-  argument of a parameter with no `byval` whose attributes give it back on every memory that keeps
-  the caller's blocks
+* `Sym.Kernel.launchArgs_kept`, `Sym.Kernel.start_args_at` (MojoProof/Sym/Start.lean),
+  `Sym.Kernel.Foot.Pre.scalar_regs` and `Sym.Kernel.Foot.Pre.regs`
+  (MojoProof/Kernels/FootIdx.lean): the start installs the argument of a parameter with no
+  `byval` whose attributes give it back on every memory that keeps the caller's blocks
   (`Sym.Kernel.byval_none`), each thread's arguments are made from a memory of every invariant of
   the launch's allocations, so at a footprint's caller every register naming a scalar's
   parameter holds the scalar's argument, a word below its bound, in each thread's start frame:
@@ -1086,14 +1086,20 @@ def Kernel.ordered (S : Summary) : Bool :=
       | .node k => decide (k < j)
       | _ => true
 
-/-- **Whether an operand is a float of type `ft`**, at depth `d`, of the block heading `ctx`: a
-`load` of `ft` (the type of its statement in `fn`) that its block's effects hold, a float constant
-of `ft` that `floatLit` gives, or (at a positive depth) a float operation at `ft` other than
-`frem` with no flag but `contract` on two floats of `ft` at the depth below. A load at a data type
-from data bytes is a defined float (`Kernel.dataTy_load`); `floatBin` faults on a flag `nsz`,
-`reassoc`, `arcp` or `afn`, on `frem` and on `undef`, and gives `poison` only under `nnan` or
-`ninf` or on `poison`. -/
-def Kernel.floatV (fn : Func) (fuel : Nat) : Nat → List Summary → FloatTy → SVal → Bool
+/-- **Whether an operand is a float of type `ft`, for a word reader `wr`**, for every kernel `fn`
+and fuel, at depth `d`, of the block heading `ctx`: a `load` of `ft` (the type of its statement in
+`fn`) that its block's effects hold, a float constant of `ft` that `floatLit` gives, a `bitcast`
+of an integer of `ft`'s width to `ft` (the node `SNode.castAt` of a statement `bitcast iw x to
+ft`, `w` the bit width of `ft`'s format) whose operand `wr` reads as a word of width `w` (at depth
+`d`, in the terms of the block heading the node's context), or (at a positive depth) a float
+operation at `ft` other than `frem` with no flag but `contract` on two floats of `ft` at the
+depth below. A load at a data type from data bytes is a defined float (`Kernel.dataTy_load`); a
+bitcast between two scalar types of one width keeps the bits (`bitcast_bits`); `floatBin` faults
+on a flag `nsz`, `reassoc`, `arcp` or `afn`, on `frem` and on `undef`, and gives `poison` only
+under `nnan` or `ninf` or on `poison`. `Kernel.floatV` is the reader with no word reader (no
+`bitcast`), `Kernel.floatWith` the one with `Kernel.wordR`. -/
+def Kernel.floatR (fn : Func) (fuel : Nat) (wr : Nat → List Summary → SVal → Option Nat) :
+    Nat → List Summary → FloatTy → SVal → Bool
   | d, ctx, ft, v => match Kernel.nodeOf fuel ctx v with
     | some (c, .load lbl pc p) =>
       (c.head?.any fun S => S.effs.contains (.load lbl pc p)) &&
@@ -1101,12 +1107,56 @@ def Kernel.floatV (fn : Func) (fuel : Nat) : Nat → List Summary → FloatTy �
           | some ⟨_, .load _ (.fp ft') _ _, _⟩ => decide (ft' = ft)
           | _ => false)
     | some (_, .flit ft' lit) => decide (ft' = ft) && (floatLit ft lit matches .ok _)
+    | some (c, .castAt lbl pc _ a) => match fn.stmtAt lbl pc with
+      | some ⟨_, .cast .bitcast (.mk (.int w) _) (.fp ft'), _⟩ =>
+        decide (ft' = ft) && decide (w = ft.fmt.bitWidth) && wr d c a == some w
+      | _ => false
     | some (c, .fbin op fm ft' _ a b) | some (c, .fbinP op fm ft' _ a b _ _) => match d with
       | 0 => false
       | d + 1 => decide (ft' = ft) && op != .frem &&
         !(fm.nnan || fm.ninf || fm.nsz || fm.arcp || fm.reassoc || fm.afn) &&
-        Kernel.floatV fn fuel d c ft a && Kernel.floatV fn fuel d c ft b
+        Kernel.floatR fn fuel wr d c ft a && Kernel.floatR fn fuel wr d c ft b
     | _ => false
+
+/-- **Whether an operand is a float of type `ft`**, at depth `d`, of the block heading `ctx`: the
+reader `Kernel.floatR` with no word reader, so a held `load` of `ft`, a float constant of `ft`
+that `floatLit` gives, or (at a positive depth) a float operation at `ft` other than `frem` with
+no flag but `contract` on two such floats at the depth below; no `bitcast`. -/
+def Kernel.floatV (fn : Func) (fuel : Nat) : Nat → List Summary → FloatTy → SVal → Bool :=
+  Kernel.floatR fn fuel fun _ _ _ => none
+
+/-- **The width of a defined word, a constant through registers read**: the width `w` of an
+integer constant `.int w _` that the operand resolves to along the path (`Kernel.resolve`; a
+register a `phi` sets on an edge to a constant, `Summary.edge`), and otherwise the width
+`Kernel.wordWith` reads with held integer loads (`ld` true) at depth `d`. -/
+def Kernel.wordR (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (d : Nat)
+    (ctx : List Summary) (a : SVal) : Option Nat :=
+  match Kernel.resolve fuel ctx a with
+  | some (.inr (_, .int w _)) => some w
+  | _ => Kernel.wordWith P fn fuel sc true d ctx a
+
+/-- **Whether an operand is a float of type `ft`, bitcasts read**, for the parameters `sc` of the
+footprint's scalars, at depth `d`, of the block heading `ctx`: the reader `Kernel.floatR` with the
+word reader `Kernel.wordR`, so what `Kernel.floatV` reads (a held `load` of `ft`, a float constant
+of `ft` that `floatLit` gives, a float operation at `ft` on two such floats at the depth below)
+and a `bitcast` of an integer of `ft`'s width to `ft` whose operand is a defined word of that
+width (`Kernel.wordR`, at depth `d`). -/
+def Kernel.floatWith (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) :
+    Nat → List Summary → FloatTy → SVal → Bool :=
+  Kernel.floatR fn fuel (Kernel.wordR P fn fuel sc)
+
+/-- **Whether an operand is a bitcast of a float to a word of width `w`**, for the parameters `sc`
+of the footprint's scalars, at depth `d`, of the block heading `ctx`: the node `SNode.castAt` of a
+statement `bitcast ft x to iw` with `w` the bit width of `ft`'s format, whose operand is a float
+of `ft` (`Kernel.floatWith`, at depth `d`). -/
+def Kernel.castFW (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (d : Nat)
+    (ctx : List Summary) (w : Nat) (x : SVal) : Bool :=
+  match Kernel.nodeOf fuel ctx x with
+  | some (c, .castAt lbl pc _ a) => match fn.stmtAt lbl pc with
+    | some ⟨_, .cast .bitcast (.mk (.fp ft) _) (.int w'), _⟩ =>
+      decide (w' = w) && decide (ft.fmt.bitWidth = w) && Kernel.floatWith P fn fuel sc d c ft a
+    | _ => false
+  | _ => false
 
 /-- **Whether `zeroinitializer` of a type is a value `Layout.zero` gives**, read without
 recursion: an integer, float or pointer type, or a vector or an array of one
@@ -1164,8 +1214,10 @@ pointer is then an access `Kernel.accOf` reads, at a `getelementptr` statement o
 bounds each access's offset), of a struct only through a copy in the path's first block
 (`Kernel.copyAt`; `Kernel.Foot.ElemAt.load_ro` gives a buffer's element, `Kernel.copyLoad_start`
 a copy's); an `extractvalue` at index 0 of such a copy's `load` of a struct with a first field;
-a float operation that `Kernel.floatV` reads, at depth
+a float operation that `Kernel.floatWith` reads, at depth
 8; a float constant that `floatLit` gives; a constant of its operand's type (`Kernel.constAt`);
+a `bitcast` to a float that `Kernel.floatWith` reads or to a word that `Kernel.castFW` reads, at
+depth 8;
 or a `select` whose condition `Kernel.condAtom` reads (an `i1` word, so `selectV` picks an arm:
 no fault on `undef`, no `poison`) and each of whose arms is a defined word (`Kernel.wordW`, at
 depth 8) or one `Kernel.condAtom` reads. Every other node, and an operand that is no node, is
@@ -1196,7 +1248,11 @@ def Kernel.total (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ctx : L
         | _ => false)
     | _ => false
   | some (_, .fbin _ _ ft _ _ _) | some (_, .fbinP _ _ ft _ _ _ _ _) =>
-    Kernel.floatV fn fuel 8 ctx ft x
+    Kernel.floatWith P fn fuel sc 8 ctx ft x
+  | some (_, .castAt lbl pc _ _) => match fn.stmtAt lbl pc with
+    | some ⟨_, .cast .bitcast _ (.fp ft), _⟩ => Kernel.floatWith P fn fuel sc 8 ctx ft x
+    | some ⟨_, .cast .bitcast _ (.int w), _⟩ => Kernel.castFW P fn fuel sc 8 ctx w x
+    | _ => false
   | some (_, .flit ft lit) => (floatLit ft lit matches .ok _)
   | some (_, .constAt lbl pc i) => Kernel.constAt fn lbl pc i
   | some (c, .select _ cnd a b) => Kernel.condAtom P fn fuel sc c cnd &&
@@ -1265,15 +1321,17 @@ def Kernel.pathObls (P : Program) (fn : Func) (fuel : Nat) (sc bs : List Nat) :
 
 /-- **Whether a stored value of type `t` is defined at `t`**, for the parameters `sc` of the
 footprint's scalars, of the operand `x` of the block heading `ctx`: a defined word of `t`'s width
-for an integer type (`Kernel.wordWith`, at depth 8, held integer loads read), a float of `t` for
-a float type (`Kernel.floatV`, at depth 8), or a `zeroinitializer` constant of `t` itself whose
+for an integer type (`Kernel.wordWith`, at depth 8, held integer loads read, or a bitcast of a
+float of that width, `Kernel.castFW`), a float of `t` for a float type (`Kernel.floatWith`, at
+depth 8), or a `zeroinitializer` constant of `t` itself whose
 zero encodes at `t` (`Kernel.zeroAt`); neither `poison` nor `undef`, nor a value that may be either,
 nor a constant of another type. -/
 def Kernel.defV (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ctx : List Summary)
     (t : Ty) (x : SVal) : Bool :=
   (match t with
-    | .int w => Kernel.wordWith P fn fuel sc true 8 ctx x == some w
-    | .fp ft => Kernel.floatV fn fuel 8 ctx ft x
+    | .int w => Kernel.wordWith P fn fuel sc true 8 ctx x == some w ||
+      Kernel.castFW P fn fuel sc 8 ctx w x
+    | .fp ft => Kernel.floatWith P fn fuel sc 8 ctx ft x
     | _ => false) ||
   match Kernel.nodeOf fuel ctx x with
   | some (_, .constAt lbl pc i) => Kernel.zeroAt P fn t lbl pc i
@@ -1908,15 +1966,6 @@ theorem Kernel.Foot.Pre.start {P : Program} {fn : Func}
     (fun p v hq t ht => by obtain ⟨bs, he, -⟩ := hP.byval p v hq t ht; simp [he])
     (fun p v hq hn m' hm' => ⟨v, hP.attrs p v hq hn m' hm'⟩) hP.placed hfn hsh hP.typed
 
-/-- **A parameter with no `byval` type has no `byval` attribute**: for every parameter `p` whose
-`Param.byval?` is `none`, no attribute of `p` is `byval(T)`, for any `T`. -/
-theorem Kernel.byval_none {p : Param} (h : p.byval? = none) :
-    ∀ t, Attr.ty "byval" t ∉ p.attrs := by
-  intro t ht
-  have h' : p.attrs.findSome? (fun | .ty "byval" t => some t | _ => none) = none := h
-  have := List.findSome?_eq_none_iff.1 h' _ ht
-  simp at this
-
 /-- **A parameter's `byval` type is one of its attributes**: for every parameter `p` whose
 `Param.byval?` is `t`, `byval(t)` is an attribute of `p`. -/
 theorem Kernel.byval_some {p : Param} {t : Ty} (h : p.byval? = some t) :
@@ -1927,157 +1976,6 @@ theorem Kernel.byval_some {p : Param} {t : Ty} (h : p.byval? = some t) :
   · cases he
     exact ha
   · cases he
-
-/-- **The start installs an argument its attributes keep**: for every layout, memory `m`, thread
-number, kernel `fn`, arguments `args` and address choice for which `launchArgs` returns memory
-`m'` and values `vs`, and every position `i` whose parameter `p` has no `byval` attribute and
-whose argument `v` the attributes of `p` give back on every memory that keeps `m`'s blocks
-(`withAttrs`, `Mem.KeepsBlocks`; `Kernel.Foot.Pre`'s field `attrs`), the value at `i` of `vs` is
-`v` itself. `Sym.launchArgs_byval` says only that `withAttrs` gives it on some memory; here the
-fold's memories keep `m`'s blocks (`Mem.KeepsBlocks.allocNext`). -/
-theorem Kernel.launchArgs_kept {l : Layout} {m m' : Mem} {n : Nat} {fn : Func}
-    {args vs : List Val} {ch : Nat → Nat} (h : launchArgs l m n fn args ch = .ok (m', vs))
-    {i : Nat} {p : Param} {v : Val} (hp : fn.params[i]? = some p) (hv : args[i]? = some v)
-    (hn : p.byval? = none)
-    (ha : ∀ m₁ : Mem, m.KeepsBlocks m₁ → withAttrs l m₁ p.ty p.attrs v = .ok v) :
-    vs[i]? = some v := by
-  unfold launchArgs at h
-  split at h
-  swap
-  · cases h
-  have hi : i < (fn.params.zip args).length := by
-    rw [List.length_zip]
-    exact Nat.lt_min.2 ⟨(List.getElem?_eq_some_iff.1 hp).1, (List.getElem?_eq_some_iff.1 hv).1⟩
-  refine (foldlM_zipIdx_inv (P := fun j (r : Mem × List Val) => m.KeepsBlocks r.1 ∧
-      r.2.length = j ∧ (i < j → r.2[i]? = some v)) (fn.params.zip args)
-    (fun j pv r r' hpv hs hr => ?_) h
-    ⟨Mem.KeepsBlocks.refl m, rfl, fun h => absurd h (Nat.not_lt_zero i)⟩).2.2 hi
-  obtain ⟨m1, acc⟩ := r
-  obtain ⟨q, u⟩ := pv
-  obtain ⟨hk, hlen, hr⟩ := hr
-  dsimp only at hk hlen hr
-  obtain ⟨hq, hu⟩ := List.getElem?_zip_eq_some.1 hpv
-  dsimp only at hq hu
-  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at hs
-  split at hs
-  · rename_i t ht
-    have ht' : q.byval? = some t := ht
-    split at hs
-    · split at hs
-      · cases hs
-      · rename_i w hw
-        obtain ⟨m2, d⟩ := w
-        cases hs
-        refine ⟨Mem.KeepsBlocks.allocNext hw hk, by simp [hlen], fun hij => ?_⟩
-        have hj : i < j := by
-          rcases Nat.lt_succ_iff_lt_or_eq.1 hij with hj | hj
-          · exact hj
-          · subst hj
-            rw [hp] at hq
-            cases hq
-            rw [hn] at ht'
-            cases ht'
-        dsimp only
-        rw [List.getElem?_append_left (by omega)]
-        exact hr hj
-    · cases hs
-  · split at hs
-    · cases hs
-    · rename_i w hw
-      cases hs
-      refine ⟨hk, by simp [hlen], fun hij => ?_⟩
-      dsimp only
-      rcases Nat.lt_succ_iff_lt_or_eq.1 hij with hj | hj
-      · rw [List.getElem?_append_left (by omega)]
-        exact hr hj
-      · subst hj
-        rw [hp] at hq
-        rw [hv] at hu
-        cases hq
-        cases hu
-        rw [ha m1 hk] at hw
-        cases hw
-        rw [List.getElem?_append_right (by omega), hlen, Nat.sub_self]
-        rfl
-
-/-- **The start's threads, with an invariant of the memories their arguments are made from.**
-For every program, kernel `fn`, launch, arguments, memory `m`, address choice `ch`, oracle and
-property `R` of memories that every launch allocation that succeeds keeps (`Mem.allocNext`) and
-that holds at `m`, whose start gives grid `g`, with `fn` the module's `ptx_kernel` definition of
-its name (`Program.entry`, by `rfl` at a concrete module): every thread `k` of `g` runs at the
-start of `fn` (`Thread.start`) with the arguments `launchArgs` makes for thread `k` from a memory
-of `R`, with thread `k`'s address choices. `Sym.Grid.start_args` with the invariant: the start
-makes the shared memory and each thread's copies by `Mem.allocNext` alone. -/
-theorem Kernel.start_args_at {prog : Program} {fn : Func} {L : Launch} {args : List Val}
-    {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
-    {R : Mem → Prop}
-    (hR : ∀ {m m' : Mem} {space size align : Nat} {live readOnly : Bool} {owner : Owner}
-      {addr gaddr : Nat} {init : List MemByte} {d : Nat},
-      m.allocNext prog.layout space size align live readOnly owner addr gaddr init =
-        .ok (m', d) → R m → R m')
-    (hm : R m) (h : Grid.start prog fn L args m ch oracle = .ok (g, c))
-    (hfn : prog.entry fn.name = some fn := by rfl) :
-    ∀ k < g.threads.size, ∃ m₁ m₂ ws t, R m₁ ∧
-      launchArgs prog.layout m₁ k fn args (fun i => ch (Nat.pair 0 (Nat.pair k i))) =
-        .ok (m₂, ws) ∧ Thread.start fn ws = .ok t ∧ g.threads[k]? = some (.run t) := by
-  unfold Grid.start at h
-  simp only [bind, Except.bind, hfn] at h
-  split at h
-  · cases h
-  split at h
-  · cases h
-  split at h
-  · cases h
-  split at h
-  · cases h
-  split at h
-  · cases h
-  split at h
-  · cases h
-  rename_i v1 h1
-  have hp1 := foldlM_inv (P := fun r : Mem × List (List (String × Ptr)) => R r.1)
-    (fun r k r' hs hr => by
-      simp only [pure, Except.pure] at hs
-      split at hs
-      · cases hs
-      · rename_i v hv
-        cases hs
-        exact shared_inv hR hv hr) _ _ h1 hm
-  split at h
-  · cases h
-  rename_i v2 h2
-  cases h
-  rw [List.range_eq_range'] at h2
-  have I := foldlM_range'_inv (P := fun i (r : Mem × Array Status) => R r.1 ∧
-      r.2.size = i ∧ ∀ k < i,
-      ∃ m₁ m₂ ws t, R m₁ ∧
-        launchArgs prog.layout m₁ k fn args (fun j => ch (Nat.pair 0 (Nat.pair k j))) =
-        .ok (m₂, ws) ∧ Thread.start fn ws = .ok t ∧ r.2[k]? = some (.run t))
-    (fun i r r' hs hr => by
-      obtain ⟨m1, ts⟩ := r
-      obtain ⟨hpos, hsz, hr⟩ := hr
-      dsimp only at hpos hsz hr
-      simp only [pure, Except.pure] at hs
-      split at hs
-      · cases hs
-      · rename_i v hv
-        split at hs
-        · cases hs
-        · rename_i t ht
-          cases hs
-          refine ⟨launchArgs_inv hR hv hpos, by simp [hsz], fun k hk => ?_⟩
-          by_cases hki : k < i
-          · obtain ⟨m₁, m₂, ws, t', h0, h1, h2, h3⟩ := hr k hki
-            refine ⟨m₁, m₂, ws, t', h0, h1, h2, ?_⟩
-            rw [Array.getElem?_push, ite_eq_right (by omega)]
-            exact h3
-          · obtain rfl : k = i := by omega
-            refine ⟨m1, v.1, v.2, t, hpos, hv, ht, ?_⟩
-            rw [Array.getElem?_push, ite_eq_left hsz.symm])
-    _ 0 _ h2 ⟨hp1, rfl, fun k hk => absurd hk (Nat.not_lt_zero k)⟩
-  rw [Nat.zero_add] at I
-  intro k hk
-  exact I.2.2 k (by rw [← I.2.1]; exact hk)
 
 /-- **The start installs each scalar's argument in its register**: for every program `P`, kernel
 `fn`, list of paths, footprint `F` that `Kernel.footOf P fn paths` gives, arguments `args` and

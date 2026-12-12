@@ -220,7 +220,7 @@ def prefetchKernel (cpu : Option String) (operand : String) : String :=
 address space 4 (the constant space), at address `0x400`, the block `%1` points to, live if `live`
 and owned by `owner` (every thread by default). -/
 def constMem (src : String) (live : Bool := true) (owner : Owner := .all) : Mem :=
-  match importBytes src.toUTF8 with
+  match importBytes (Target.nvptx.layoutLine ++ src).toUTF8 with
   | .ok prog => (({} : Mem).alloc prog.layout 4 64 16 live true owner 0x40 0x40).1
   | .error _ => {}
 
@@ -605,7 +605,7 @@ def versionTests : Array String :=
 /-- The replay (`Kernel.replay`, out of 1000 steps and 10 phases) of `trapKernel` on 2 threads of
 one block, the buffer of 64 bytes as `%0`, as `Mutate.found` reports it. -/
 def trapReplay : String :=
-  match importBytes (trapKernel trapAttrs).toUTF8 with
+  match importBytes (Target.nvptx.layoutLine ++ trapKernel trapAttrs).toUTF8 with
   | .error e => s!"no import: {e}"
   | .ok prog =>
     match prog.module.funcs.find? (some ·.name == prog.kernels.head?) with

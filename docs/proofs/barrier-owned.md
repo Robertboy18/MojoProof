@@ -54,8 +54,8 @@ that may write the byte, or `none` if nobody does. Its premises:
 - `hW`: every access, at each of its bytes `i`, has `W p b i = some (own p k)` for its thread
   `k`, or is a read and `W p b i = none`;
 - `hG`: accesses of one block by two blocks of threads see the same writer map of it;
-- `hX`: two unordered accesses of one block that has a writer at some byte, whose threads have
-  one tile, are by one thread.
+- `hX`: two unordered accesses of one block that has a writer at some byte in the first one's
+  phase, whose threads have one tile, are by one thread.
 
 Unlike `Owned`, a thread may read bytes outside its own tile, as long as nobody writes them in that
 phase. The halving tree of a reduction needs this: at stride `s`, thread `t` reads cell `t + s`,

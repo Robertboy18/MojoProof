@@ -7,11 +7,13 @@ Sizes, alignments and field offsets of types under a module's `target datalayout
 LangRef's "Data Layout" section specifies (`Layout.parse` refuses the specifications it does not
 implement): pointer specifications `p[n]:size:abi[:pref[:idx]]` with index width `idx` the size,
 integer `iN:abi`, float `fN:abi` and vector `vN:abi` alignments (in bits) and the alloca address
-space `An`, over LangRef's defaults. A type absent from the integer specifications takes the
-alignment of the next larger listed integer (the largest if none is larger); vectors and floats
-absent from theirs take natural alignment, the store size rounded up to a power of two (LLVM's
-`DataLayout::getAlignment`, read as TRUST T8 records). Struct fields sit at offsets rounded up to
-their alignments; a struct's size is rounded up to its alignment, the largest of its fields'.
+space `An`, over LangRef's defaults. It keeps the fields the semantics does not read too (the
+preferred alignments, `S`, `n`, `m` and `a`'s preferred alignment), for the target check. A type
+absent from the integer specifications takes the alignment of the next larger listed integer (the
+largest if none is larger); vectors and floats absent from theirs take natural alignment, the
+store size rounded up to a power of two (LLVM's `DataLayout::getAlignment`, read as TRUST T8
+records). Struct fields sit at offsets rounded up to their alignments; a struct's size is rounded
+up to its alignment, the largest of its fields'.
 
 This module defines functions only; it proves nothing.
 -/
@@ -20,11 +22,15 @@ namespace MojoProof.Sem
 
 open LLVM
 
-/-- The parts of a data layout the semantics reads, in bits: per address space the pointer size
-(also its index width) and ABI alignment; the ABI alignments of integer, float and vector types
-by size; the address space of `alloca`. -/
+/-- A data layout, in bits: every field LangRef's "Data Layout" defines that `parse` does not fix
+(those it refuses but at one value are listed there). The semantics reads the first five: per
+address space the pointer size (also its index width) and ABI alignment; the ABI alignments of
+integer, float and vector types by size; the address space of `alloca`. It reads none of the rest
+(the preferred alignments, the aggregates' preferred alignment, the stack alignment, the native
+integer widths and the mangling): only the target check compares them (`LLVM.Target.diff`), so a
+module is read only at a layout its code generator writes. Each field's default is LangRef's. -/
 structure Layout where
-  /-- Builds a layout from its five fields. -/
+  /-- Builds a layout from its fields. -/
   mk ::
   /-- Per address space: the space, the pointer size (also its index width) and its ABI
   alignment. -/
@@ -39,6 +45,32 @@ structure Layout where
   vecs : List (Nat × Nat) := [(64, 64), (128, 128)]
   /-- The address space of `alloca`. -/
   allocaSpace : Nat := 0
+  /-- Per address space, the preferred alignment of its pointers (LangRef: `<pref>`, "a more
+  optimal alignment that should be used when possible, primarily for alloca and the alignment of
+  global variables"; an unlisted space takes space 0's, `ptrPref`). Not read by the semantics. -/
+  ptrPrefs : List (Nat × Nat) := [(0, 64)]
+  /-- The preferred alignment of integer types, by width, at the widths of `ints` (LangRef's
+  defaults: `i64:32:64` prefers 64). Not read by the semantics. -/
+  intPrefs : List (Nat × Nat) := [(8, 8), (16, 16), (32, 32), (64, 64)]
+  /-- The preferred alignment of float types, by width, at the widths of `floats`. Not read by the
+  semantics. -/
+  floatPrefs : List (Nat × Nat) := [(16, 16), (32, 32), (64, 64), (128, 128)]
+  /-- The preferred alignment of vector types, by size, at the sizes of `vecs`. Not read by the
+  semantics. -/
+  vecPrefs : List (Nat × Nat) := [(64, 64), (128, 128)]
+  /-- The preferred alignment of aggregates (LangRef: `a:0:64`, "aggregates are 64-bit aligned";
+  8, one byte, at `a:0`, whose omitted `<pref>` is its `<abi>` 0, "one byte alignment"). Not read
+  by the semantics, which aligns an aggregate by its fields (`align`). -/
+  aggPref : Nat := 64
+  /-- The natural alignment of the stack (LangRef: `S<size>`; `S0`, "unspecified", by default).
+  Not read by the semantics, which places no `alloca` by it. -/
+  stack : Nat := 0
+  /-- The native integer widths (LangRef: `n<size1>:<size2>...`, "a set of native integer
+  widths for the target CPU"; none by default), in the order read. Not read by the semantics. -/
+  natives : List Nat := []
+  /-- The mangling style (LangRef: `m:<mangling>`, one of `manglings`; `""`, no mangling, by
+  default). Not read by the semantics, which never reads the assembler's names. -/
+  mangling : String := ""
   deriving Repr, Inhabited, BEq
 
 namespace Layout
@@ -126,18 +158,18 @@ are decimal digits (`digits`, no sign and no `_`), a preferred alignment `prefOk
 refused, and after each one the whole layout so far is checked (`whyBad`), so `e-i8:16-i8:8` is
 refused at its `i8:16`. A repeated valid entry is read as LangRef's defaults are, the later
 replacing the earlier ("LLVM starts with a default set of specifications which are then
-(possibly) overridden by the specifications in the datalayout keyword"). Read: `e`, `p`, `i`,
-`f`, `v`, `A`. Checked and skipped, as they do not change the meaning of a program: `S<size>`
-(the stack's natural alignment, 0 or an alignment `alignOk` admits: the semantics places no
-alloca by it), `n<size>:...` (native integer widths, each in [1,2^24): a hint to optimizers),
-`m:<mangling>` (one of `manglings`: how names are written in the assembler's output, which the
-semantics never reads), `P0`, `G0` (the default spaces), and `a:0[:<pref>]` (aggregate ABI
-alignment zero, with a preferred alignment `prefOk` admits: the semantics aligns an aggregate by
-its fields, `align`). Refused (this library's restrictions where LangRef allows them): big-endian
-`E`; a pointer whose index width is not its size (LangRef, "getelementptr": offsets would wrap in
-the low index-width bits only), and pointer flags or names (`p<flags>`, `p(<name>)`); an
-aggregate ABI alignment other than 0; program or global address spaces other than 0; function
-pointer alignment `F`; element-aligned vectors `ve`; non-integral spaces `ni`; anything else. -/
+(possibly) overridden by the specifications in the datalayout keyword"); native widths add to
+those read before. Read, every field kept: `e`; `p[n]:size:abi[:pref[:idx]]`, `i`, `f` and `v`
+with their ABI and preferred alignments (an omitted `<pref>` is the `<abi>`, LangRef: "If
+omitted, the preceding : should also be omitted and <pref> will be equal to <abi>"); `A`;
+`S<size>` (0 or an alignment `alignOk` admits); `n<size>:...` (each in [1,2^24));
+`m:<mangling>` (one of `manglings`); `a:0[:<pref>]` (aggregate ABI alignment zero, with a
+preferred alignment `prefOk` admits). Read at their one admitted value, the default: `P0`, `G0`.
+Refused (this library's restrictions where LangRef allows them): big-endian `E`; a pointer whose
+index width is not its size (LangRef, "getelementptr": offsets would wrap in the low index-width
+bits only), and pointer flags or names (`p<flags>`, `p(<name>)`); an aggregate ABI alignment
+other than 0; program or global address spaces other than 0; function pointer alignment `F`;
+element-aligned vectors `ve`; non-integral spaces `ni`; anything else. -/
 def parse (s : String) : Except String Layout := do
   let mut l : Layout := {}
   let badPref := "a preferred alignment below its ABI alignment or no power of two times 8 in \
@@ -158,28 +190,38 @@ def parse (s : String) : Except String Layout := do
       | some a, some (sz :: abi :: more) =>
         unless more.length ≤ 1 || more == [more.headD 0, sz] do throw bad
         unless prefOk abi more do throw s!"{badPref}'{spec}'"
-        l := { l with ptrs := set l.ptrs a (sz, abi) }
+        l := { l with ptrs := set l.ptrs a (sz, abi),
+                      ptrPrefs := set l.ptrPrefs a (more.headD abi) }
       | _, _ => throw bad
     | 'i', some (w :: abi :: more), _ =>
       unless more.length ≤ 1 do throw bad
       unless prefOk abi more do throw s!"{badPref}'{spec}'"
-      l := { l with ints := set l.ints w abi }
+      l := { l with ints := set l.ints w abi, intPrefs := set l.intPrefs w (more.headD abi) }
     | 'f', some (w :: abi :: more), _ =>
       unless more.length ≤ 1 do throw bad
       unless prefOk abi more do throw s!"{badPref}'{spec}'"
-      l := { l with floats := set l.floats w abi }
+      l := { l with floats := set l.floats w abi,
+                    floatPrefs := set l.floatPrefs w (more.headD abi) }
     | 'v', some (w :: abi :: more), _ =>
       unless more.length ≤ 1 do throw bad
       unless prefOk abi more do throw s!"{badPref}'{spec}'"
-      l := { l with vecs := set l.vecs w abi }
+      l := { l with vecs := set l.vecs w abi, vecPrefs := set l.vecPrefs w (more.headD abi) }
     | 'A', some [a], _ => l := { l with allocaSpace := a }
-    | 'S', some [a], _ => unless a == 0 || alignOk a do throw bad
-    | 'n', some ws, _ => unless ws.all fun w => 1 ≤ w && w < 16777216 do throw bad
+    | 'S', some [a], _ =>
+      unless a == 0 || alignOk a do throw bad
+      l := { l with stack := a }
+    | 'n', some ws, _ =>
+      unless ws.all fun w => 1 ≤ w && w < 16777216 do throw bad
+      l := { l with natives := l.natives ++ ws }
     | 'P', some [0], _ | 'G', some [0], _ => pure ()
-    | 'm', _, ["", c] => unless manglings.contains c do throw bad
+    | 'm', _, ["", c] =>
+      unless manglings.contains c do throw bad
+      l := { l with mangling := c }
     | 'a', _, "" :: "0" :: more =>
       match more.mapM num with
-      | some ps => unless more.length ≤ 1 && prefOk 0 ps do throw s!"{badPref}'{spec}'"
+      | some ps =>
+        unless more.length ≤ 1 && prefOk 0 ps do throw s!"{badPref}'{spec}'"
+        l := { l with aggPref := ps.headD 8 }
       | none => throw bad
     | _, _, _ => throw bad
     if let some r := l.whyBad then throw s!"{r}, in datalayout specification '{spec}'"
@@ -193,6 +235,11 @@ def ptr (l : Layout) (a : Nat) : Nat × Nat :=
   | some (_, s), _ => s
   | none, some (_, s) => s
   | none, none => (64, 64)
+
+/-- The preferred alignment of address space `a`'s pointers (unlisted spaces use space 0's, as
+`ptr` does). Read only by the target check. -/
+def ptrPref (l : Layout) (a : Nat) : Nat :=
+  ((l.ptrPrefs.find? (·.1 == a)).orElse fun _ => l.ptrPrefs.find? (·.1 == 0)).map (·.2) |>.getD 64
 
 /-- `n` rounded up to a multiple of `a` (unchanged for `a = 0`). -/
 def roundUp (n a : Nat) : Nat := if a = 0 then n else (n + a - 1) / a * a

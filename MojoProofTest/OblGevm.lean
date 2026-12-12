@@ -72,9 +72,9 @@ accumulator) 44 (`regs_named`).
   (`SNode.eval_fbin_ofFloat`, its factors by a hypothesis), the `bitcast` of the sum to `i32` and
   the shuffle's arguments. `shfl_round_waits`: a thread at statement `12 + 4 j` reaches the
   shuffle's wait.
-* `bitcast_open` and `factors_open`: the twins of `shfl_round` at its `bitcast` (the shuffle's
-  result a word behind an irreducible definition) and its `fadd` (the sum's factors behind one):
-  each node's obligation is left open, as logged.
+* `bitcast_open`: the twin of `shfl_round` at its `bitcast` (the shuffle's result a word behind
+  an irreducible definition): the node's obligation is left open, as logged. `factors_bits`: its
+  `fadd` with no premise on the sum's factors, a word by `SNode.eval_fbin_bits`.
 
 Tests of one program, gevm_kernel float32 `1308aaae`, for every launch, thread and buffers
 with the stated premises; the lemmas they use (MojoProof/Sym/OblLemmas.lean) are for every
@@ -512,28 +512,16 @@ theorem bitcast_open (c : Ctx) (k : Nat) (m : Mem) (f : Frame) (hf : f.fn = gevm
   obtain ⟨u, rfl⟩ := hv
   mojo_obl
 
-/-- `f`'s register `r` carries no `fmul contract` factors; irreducible, so that mojo_obl does not
-find it. -/
-@[irreducible] def Unfactored (f : Frame) (r : Nat) : Prop := f.prods r = none
-
-/--
-info: mojo_obl: open goal
-  Cond.Holds (Valuation.entry c k m f) (vals (Valuation.entry c k m f) (shflRound 0).nodes)
-    (Cond.ok (SVal.node 1))
--/
-#guard_msgs (whitespace := lax) in
-/-- **The twin of `shfl_round` at its `fadd`**: with `shfl_round`'s premises at `j = 0` and
-`f.prods 67 = none` stated as `Unfactored f 67`, node 1 of `shflRound 0` (the `fadd contract`)
-has a value; mojo_obl finds no fact that `%67` carries no factors, so it leaves that obligation
-open, as logged, and closes it after `unfold Unfactored`. -/
-theorem factors_open (c : Ctx) (hcp : c.prog = gevm.prog) (k : Nat) (m : Mem) (f : Frame)
+/-- **The twin of `shfl_round` at its `fadd`**: with `shfl_round`'s premises at `j = 0` but none on
+`%67`'s `fmul contract` factors, node 1 of `shflRound 0` (the `fadd contract`) has a value:
+mojo_obl finds no fact that `%67` carries no factors, so the route by the floats
+(`SNode.eval_fbin_ofFloat`) fails, and it gives the node a word of the width by
+`SNode.eval_fbin_bits` (an `fadd` of two words is a word, whatever the operands' factors). -/
+theorem factors_bits (c : Ctx) (hcp : c.prog = gevm.prog) (k : Nat) (m : Mem) (f : Frame)
     (hf : f.fn = gevm.fn_0) (y z : Model FloatTy.float.fmt)
-    (hy : f.regs 67 = some (Val.ofFloat .float y)) (hz : f.regs 69 = some (Val.ofFloat .float z))
-    (hp : Unfactored f 67) :
+    (hy : f.regs 67 = some (Val.ofFloat .float y)) (hz : f.regs 69 = some (Val.ofFloat .float z)) :
     Cond.Holds (Valuation.entry c k m f) (vals (Valuation.entry c k m f) (shflRound 0).nodes)
       (.ok (.node 1)) := by
-  mojo_obl
-  unfold Unfactored at hp
   mojo_obl
 
 /-- **A thread in the warp sum reaches the next shuffle**: for every context `c` of `gevm`'s

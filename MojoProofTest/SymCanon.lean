@@ -70,8 +70,8 @@ open MojoProofTest.Atomics (b)
 -- `Array.any` recurses by well-founded recursion, so `rfl` cannot evaluate a step without this.
 unseal Array.anyM.loop
 
-/-- The kernel's text. -/
-def text : String := "declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()
+/-- The kernel's text, after NVPTX's first layout line (`Target.layoutLine`). -/
+def text : String := Target.nvptx.layoutLine ++ "declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()
 declare i32 @llvm.nvvm.shfl.sync.bfly.i32(i32, i32, i32, i32) #0
 
 define ptx_kernel void @k() #1 {
@@ -108,12 +108,13 @@ def kern : Func :=
 `SymColl.sm90`, the shuffle's declaration putting the attributes `ra` on its result. -/
 def md (ra : List Attr) : Module :=
   { (default : Module) with
+    datalayout := Target.nvptx.layouts.head?
     funcs := #[tidDecl, { shflDecl with retAttrs := ra }, kern]
     attrGroups := #[(0, [.flag "convergent"]), SymColl.sm90] }
 
 /-- The program of `md ra`. -/
 def prog (ra : List Attr) : Program :=
-  { module := md ra, sha256 := "", layout := {},
+  { module := md ra, sha256 := "", layout := Target.nvptxLayout,
     intrinsics := [(tidDecl.name, .sreg .tid .x), (shflName, .shfl .bfly)], kernels := ["k"] }
 
 /-- `text` with `noundef` on the shuffle's result. -/

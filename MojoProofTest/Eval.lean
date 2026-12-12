@@ -483,6 +483,12 @@ def oracleTests : Array String :=
     else #["maxnum sNaN 1: not both a NaN and 1"]) ++
   (if ct 0 == 0 && ct 1 == 0xa8800000 then #[] else #["contraction: not both +0 and -2^-46"])
 
+/-- Program `P` with the layout `Layout.parse` reads from `s` (`P`'s own when `parse` refuses
+`s`): the importer refuses a layout none of NVPTX's (`Target.layoutBad`), so a test at such a
+layout imports its kernel at NVPTX's layout and runs it at `s`. -/
+def atLayout (s : String) (P : Program) : Program :=
+  { P with layout := (Layout.parse s).toOption.getD P.layout }
+
 /-- Kernel text `src`, imported and changed by `edit` (none by default; a program built by hand,
 which the importer would refuse), started on `blocks` blocks of `threads` threads with skeleton
 choices `ch` and payload choices `oracle` (zero by default), on arguments `args b`, where `b`
@@ -493,7 +499,7 @@ def startText (src : String) (threads : Nat) (args : Val → List Val) (blocks :
     (addr := 0x100) (ch : Nat → Nat := fun _ => 0) (oracle : Nat → Nat → Nat := fun _ _ => 0)
     (m0 : Mem := {}) (acc : MmaAcc := gridAcc) (edit : Program → Program := id) :
     Except String (Layout × Launch × Nat × Grid × (Nat → Ctx)) := do
-  let prog := edit (← importBytes src.toUTF8)
+  let prog := edit (← importBytes (Target.nvptx.layoutLine ++ src).toUTF8)
   let some fn := prog.module.funcs.find? (some ·.name == prog.kernels.head?)
     | throw "no kernel"
   let (m, c) := m0.alloc prog.layout 1 64 16 true false .all addr addr
@@ -1401,7 +1407,8 @@ to 128 bytes (`i64:1024`) it is at address 128 at the choice 3. With 8-bit point
 (`e-p:8:8`): a copy of `[2 x i8]` at the choice 255, whose end 257 would wrap, is at address 1
 (the lowest placed one), and at the choice 7 at 7; a copy of `[128 x i8]` is unsupported (its size
 is above 127, the largest signed 8-bit index: LangRef, "Allocated Objects"), and one of
-`[127 x i8]` is at its choice 3. A `byval` copy of `{i8, i32}` (three padding bytes, which
+`[127 x i8]` is at its choice 3 (each 8-bit layout the program's, `atLayout`: the importer
+refuses it, `Target.layoutBad`). A `byval` copy of `{i8, i32}` (three padding bytes, which
 LangRef's byte copy would keep) is unsupported (`Layout.dense`, TRUST T11), and its twin
 `{i32, i32}` gives its byte 1. A `byval` copy of a type with padding bits, an integer whose
 width is not a multiple of 8 alone or inside a struct or array (`i1` of true, `{i8, i1}`,
@@ -1450,9 +1457,9 @@ def launchTests : IO (Array String) := do
       ret void\n\
     }\n" else attrs a) ++ "!nvvm.annotations = !{!0}\n\
     !0 = !{ptr @k, !\"" ++ k ++ "\", i32 " ++ toString v ++ "}\n"
-  -- a `byval` copy of type `t` with 8-bit pointers, storing its address
-  let byval8 (t : String) := "target datalayout = \"e-p:8:8\"\n\
-    define ptx_kernel void @k(ptr addrspace(1) %0, ptr noundef nonnull byval(" ++ t ++ ") %1) {\n\
+  -- a `byval` copy of type `t`, storing its address (run at 8-bit pointers, `atLayout`)
+  let byval8 (t : String) :=
+    "define ptx_kernel void @k(ptr addrspace(1) %0, ptr noundef nonnull byval(" ++ t ++ ") %1) {\n\
       %3 = ptrtoint ptr %1 to i8\n\
       store i8 %3, ptr addrspace(1) %0, align 1\n\
       ret void\n\
@@ -1474,10 +1481,10 @@ def launchTests : IO (Array String) := do
     }\n"
   let l0 : Layout := {}
   let zeros (n : Nat) : Val := .agg (List.replicate n (.bits 8 0))
-  -- a `byval` copy of no bytes aligned to `al` bits with 8-bit pointers, its element a vector of
-  -- `al` bits (no padding): at 2048 every aligned address is 0
-  let byval0 (al : String) := "target datalayout = \"e-p:8:8-v" ++ al ++ ":" ++ al ++ "\"\n\
-    define ptx_kernel void @k(ptr addrspace(1) %0, ptr noundef nonnull byval([0 x <" ++
+  -- a `byval` copy of no bytes aligned to `al` bits (run at 8-bit pointers, `atLayout`), its
+  -- element a vector of `al` bits (no padding): at 2048 every aligned address is 0
+  let byval0 (al : String) :=
+    "define ptx_kernel void @k(ptr addrspace(1) %0, ptr noundef nonnull byval([0 x <" ++
       toString (al.toNat! / 8) ++ " x i8>]) %1) {\n\
       %3 = ptrtoint ptr %1 to i8\n\
       store i8 %3, ptr addrspace(1) %0, align 1\n\
@@ -1512,21 +1519,22 @@ def launchTests : IO (Array String) := do
       (runText (ann "\"nvvm.maxntid\"=\"64\"" "maxntidx" 32) 7 fun b => [b]) ++
     checkFault "byval of alignment 2 ^ 8 at 8-bit pointers (TRUST T11)"
       "no nonzero aligned address" (runText (byval0 "2048") 1 (fun b => [b, .agg []]) 1
-        (addr := 1) (ty := .int 8) (ch := fun _ => 3)) ++
+        (addr := 1) (ty := .int 8) (ch := fun _ => 3) (edit := atLayout "e-p:8:8-v2048:2048")) ++
     checkWords "byval of alignment 2 ^ 7 at 8-bit pointers: address 128" [128]
       (runText (byval0 "1024") 1 (fun b => [b, .agg []]) 1 (addr := 1) (ty := .int 8)
-        (ch := fun _ => 3)) ++
+        (ch := fun _ => 3) (edit := atLayout "e-p:8:8-v1024:1024")) ++
     checkWords "byval of 2 bytes at 8-bit pointers, choice 255: address 1" [1]
       (runText (byval8 "[2 x i8]") 1 (fun b => [b, zeros 2]) 1 (ty := .int 8)
-        (ch := fun _ => 255)) ++
+        (ch := fun _ => 255) (edit := atLayout "e-p:8:8")) ++
     checkWords "byval of 2 bytes at 8-bit pointers, choice 7: address 7" [7]
       (runText (byval8 "[2 x i8]") 1 (fun b => [b, zeros 2]) 1 (ty := .int 8)
-        (ch := fun _ => 7)) ++
+        (ch := fun _ => 7) (edit := atLayout "e-p:8:8")) ++
     checkFault "byval of 128 bytes at 8-bit pointers" "no nonzero aligned address"
-      (runText (byval8 "[128 x i8]") 1 (fun b => [b, zeros 128]) 1 (ty := .int 8)) ++
+      (runText (byval8 "[128 x i8]") 1 (fun b => [b, zeros 128]) 1 (ty := .int 8)
+        (edit := atLayout "e-p:8:8")) ++
     checkWords "byval of 127 bytes at 8-bit pointers, choice 3: address 3" [3]
       (runText (byval8 "[127 x i8]") 1 (fun b => [b, zeros 127]) 1 (ty := .int 8)
-        (ch := fun _ => 3)) ++
+        (ch := fun _ => 3) (edit := atLayout "e-p:8:8")) ++
     checkFault "byval of a type with padding" "padding"
       (runText (byte1 "{ i8, i32 }") 1 (fun b => [b, .agg [.bits 8 1, .bits 32 2]]) 1
         (ty := .int 8)) ++
@@ -1638,7 +1646,8 @@ dead after `ret`); the same load in the callee, before its `ret`, gives the stor
 `getelementptr nuw` (unsigned offsets): index -1 into the zero-size `[0 x i8]`, at `i64` and at
 `i32`, is the base pointer; `i8` at -1 (the address wraps) and `i32` at `2 ^ 62` (the product wraps)
 are poison, so the store through them is undefined behavior; `i8` at 4 stores at byte 4. A struct of
-128 fields of size zero and an `i32`, at an 8-bit index width (`e-p:8:8`): `i32 128` selects the
+128 fields of size zero and an `i32`, at an 8-bit index width (`e-p:8:8`, the program's layout:
+`atLayout`): `i32 128` selects the
 `i32` at offset 0 (the field by its own value, LangRef `getelementptr`), and `i32 129` is beyond the
 struct, unsupported. Every struct index of `{ { i8 } }` is checked (LangRef `getelementptr`: a
 constant `i32` below the field count): `i32 4294967296` (beyond `i32`, before `i32 %f` or `i32 0`),
@@ -1762,9 +1771,8 @@ def accessTests : Array String :=
         store i32 5, ptr %1, align 4\n\
         ret ptr %1\n\
       }\n"
-  -- a struct of `n` fields of size zero and an `i32`, at an 8-bit index width, field `k`
-  let fields (n k : Nat) := "target datalayout = \"e-p:8:8\"\n" ++
-    kernel ("  %2 = getelementptr {" ++
+  -- a struct of `n` fields of size zero and an `i32`, field `k` (run at an 8-bit index width)
+  let fields (n k : Nat) := kernel ("  %2 = getelementptr {" ++
       String.intercalate ", " (List.replicate n "[0 x i8]" ++ ["i32"]) ++
       "}, ptr addrspace(1) %0, i32 0, i32 " ++ toString k ++ "\n\
       store i32 11, ptr addrspace(1) %2, align 4\n") ""
@@ -1890,9 +1898,9 @@ def accessTests : Array String :=
     | .ok _ => #["nuw, i8 4: not two values"]
     | .error e => #[s!"nuw, i8 4: {e}"]) ++
   checkWords "struct field 128 at an 8-bit index width" [11]
-    (runText (fields 128 128) 1 buf 1 (addr := 1)) ++
+    (runText (fields 128 128) 1 buf 1 (addr := 1) (edit := atLayout "e-p:8:8")) ++
   checkFault "struct field beyond the struct" "struct index other than an i32 constant below"
-    (runText (fields 128 129) 1 buf (addr := 1)) ++
+    (runText (fields 128 129) 1 buf (addr := 1) (edit := atLayout "e-p:8:8")) ++
   checkFault "struct index i32 4294967296, then i32 %f"
     "struct index other than an i32 constant below" (runText (nested "i32 4294967296, i32 %f") 1 buf
       (ty := .int 8)) ++
@@ -2064,10 +2072,10 @@ def gepStoreTests : Array String :=
 `startText` as its argument: the function of text `fsrc` named `name`, or `src`'s kernel. -/
 def startIn (src : String) (fsrc : Option String) (name : String) :
     Except String (List Val) := do
-  let prog ← importBytes src.toUTF8
+  let prog ← importBytes (Target.nvptx.layoutLine ++ src).toUTF8
   let fn ← match fsrc with
     | some f =>
-      let other ← importBytes f.toUTF8
+      let other ← importBytes (Target.nvptx.layoutLine ++ f).toUTF8
       match other.module.funcs.find? (·.name == name) with
       | some fn => pure fn
       | none => throw "no function"
@@ -2206,7 +2214,8 @@ def alignTests : Array String :=
     | .ok (m, _) => ((m.blocks (m.next - 1)).map fun (x : Sem.Block) => x.gaddr).getD 0
     | .error _ => 0
   let gaddrs (al : String) : String :=
-    match importBytes (s!"@g = internal addrspace(3) global i8 undef, align {al}\n" ++
+    match importBytes (Target.nvptx.layoutLine ++
+        s!"@g = internal addrspace(3) global i8 undef, align {al}\n" ++
         "define ptx_kernel void @k() {\n  ret void\n}\n").toUTF8 with
     | .ok p => s!"{(List.range 4).map (gaddr p)}"
     | .error e => e
@@ -2221,10 +2230,12 @@ def alignTests : Array String :=
 /-- Start the kernel `name` of text `fsrc`, or of `src` if none, against the module of text `src`
 on one thread, with a buffer of 64 bytes at address 16 as its argument, run it, and give the
 start's or the run's fault, or `ran` with the blocks of `sz` bytes (address, generic address),
-if `sz` is given, and the buffer's first word. -/
+if `sz` is given, and the buffer's first word; `edit` changes the program of `src` (none by
+default). -/
 def startRun (src : String) (fsrc : Option String := none) (name := "k")
-    (sz : Option Nat := none) : String :=
-  match importBytes src.toUTF8, importBytes (fsrc.getD src).toUTF8 with
+    (sz : Option Nat := none) (edit : Program → Program := id) : String :=
+  match (importBytes (Target.nvptx.layoutLine ++ src).toUTF8).map edit,
+      importBytes (Target.nvptx.layoutLine ++ fsrc.getD src).toUTF8 with
   | .ok prog, .ok other =>
     match other.module.funcs.find? (·.name == name) with
     | none => "no function"
@@ -2247,27 +2258,28 @@ def startRun (src : String) (fsrc : Option String := none) (name := "k")
   | .error e, _ | _, .error e => e
 
 /-- The `alloca` and shared fallbacks (LangRef, "Allocated Objects"), each with the result it
-must give. At 8-bit pointers, where a block lies below `2 ^ 7` (`placed`): an `alloca` of
-`[128 x i8]` and one of `i8` with `align 256` have no address, and the `alloca` is undefined
-behavior with `allocaMsg`'s message; `[127 x i8]` runs, at address 1 (nonzero). A shared global of
-200 bytes in an 8-bit space 3 has no address, and the start refuses it (`sharedCheck`). -/
+must give. At 8-bit pointers (the program's layout, `atLayout`: the importer refuses it), where
+a block lies below `2 ^ 7` (`placed`): an `alloca` of `[128 x i8]` and one of `i8` with
+`align 256` have no address, and the `alloca` is undefined behavior with `allocaMsg`'s message;
+`[127 x i8]` runs, at address 1 (nonzero). A shared global of 200 bytes in an 8-bit space 3 has
+no address, and the start refuses it (`sharedCheck`). -/
 def fitTests : Array String :=
-  let k (dl body : String) := s!"target datalayout = \"{dl}\"\n" ++
-    s!"define ptx_kernel void @k(ptr %0) \{\n{body}  ret void\n}\n"
-  let a128 := k "e-p:8:8" "  %p = alloca [128 x i8], align 1\n  store i8 1, ptr %p, align 1\n"
-  let a256 := k "e-p:8:8" "  %p = alloca i8, align 256\n"
-  let a127 := k "e-p:8:8" "  %p = alloca [127 x i8], align 1\n  store i8 1, ptr %p, align 1\n"
-  let sh := "target datalayout = \"e-p:16:16-p3:8:8\"\n\
-    @g = internal addrspace(3) global [200 x i8] undef, align 1\n\
+  let k (body : String) := s!"define ptx_kernel void @k(ptr %0) \{\n{body}  ret void\n}\n"
+  let a128 := k "  %p = alloca [128 x i8], align 1\n  store i8 1, ptr %p, align 1\n"
+  let a256 := k "  %p = alloca i8, align 256\n"
+  let a127 := k "  %p = alloca [127 x i8], align 1\n  store i8 1, ptr %p, align 1\n"
+  let l8 := atLayout "e-p:8:8"
+  let sh := "@g = internal addrspace(3) global [200 x i8] undef, align 1\n\
     define ptx_kernel void @k(ptr %0) {\n  ret void\n}\n"
   let ub (n al : Nat) := err (.ub s!"alloca of {n} bytes at alignment {al}: no address of \
     address space 0 and the generic space holds it (LangRef, \"Allocated Objects\"; \
     insufficient stack space)")
-  want "an alloca of [128 x i8] at 8-bit pointers" (startRun a128) (ub 128 1) ++
-  want "an alloca of i8 with align 256 at 8-bit pointers" (startRun a256) (ub 1 256) ++
-  want "an alloca of [127 x i8] at 8-bit pointers (control)" (startRun a127 (sz := some 127))
-    s!"ran, blocks [(1, 1)], word {repr Val.undef}" ++
-  want "a shared global of 200 bytes in an 8-bit space 3" (startRun sh)
+  want "an alloca of [128 x i8] at 8-bit pointers" (startRun a128 (edit := l8)) (ub 128 1) ++
+  want "an alloca of i8 with align 256 at 8-bit pointers" (startRun a256 (edit := l8)) (ub 1 256) ++
+  want "an alloca of [127 x i8] at 8-bit pointers (control)"
+    (startRun a127 (sz := some 127) (edit := l8)) s!"ran, blocks [(1, 1)], word {repr Val.undef}" ++
+  want "a shared global of 200 bytes in an 8-bit space 3"
+    (startRun sh (edit := atLayout "e-p:16:16-p3:8:8"))
     (err (.unsupported "shared memory with no address of address space 3 and the generic \
       space that holds it (LangRef, \"Allocated Objects\")"))
 

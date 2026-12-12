@@ -107,13 +107,9 @@ words modulo 2³², whatever the order and the number of blocks.
 
 ## Proof
 
-1. **The writer form** (`racy_eq_false_of_writers`, Trace.lean). Its data is a writer map
-   `W p b i : Option ι` (phase, block, byte) and tile maps `own p`. Its premises:
-   - `hW`: every access, at each of its bytes `i`, has `W p b i = some (own p k)` for its thread
-     `k`, or is a read and `W p b i = none`;
-   - `hG`: accesses of one block by two blocks of threads see the same writers of it;
-   - `hX`: two accesses of one block that no barrier orders, where that block has a writer at
-     some byte in the first one's phase, and whose threads have one tile, are by one thread.
+1. **The writer form** (`racy_eq_false_of_writers`, Trace.lean): a writer map `W p b i : Option ι`
+   (phase, block, byte), tile maps `own p` and the premises `hW`, `hG` and `hX` of
+   barrier-owned.md's "The writer form".
 
    The proof:
    - A race gives `x`, `y` that clash (`racy_iff`): different threads, overlapping, one a write,

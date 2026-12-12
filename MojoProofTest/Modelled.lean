@@ -192,7 +192,7 @@ kernel of two parameters, a live read-only block of 64 bytes of address space 4 
 space) at address `0x400` that every thread may access (block 1), and a pointer to it; for any
 other kernel, the empty memory and no argument. -/
 def constArg (src : String) : Mem × List Val :=
-  match importBytes src.toUTF8 with
+  match importBytes (Target.nvptx.layoutLine ++ src).toUTF8 with
   | .ok prog =>
     if prog.module.funcs.any (fun f => some f.name == prog.kernels.head? &&
         f.params.length == 2) then

@@ -665,8 +665,8 @@ thread its statement names:
 | `Kernel.sound_of_prefixes`, `Kernel.sound_of_phases`, `Kernel.sound_of_warps` | KernelWarps.lean:617, :659, :707 | the kernel theorem from each block's phases between its barriers (`Kernel.Prefixes`, or `WarpSegsBar`), or with no barrier |
 
 The command uses none of these: it calls `summarizeAt` (MojoProof/Sym/Checker.lean:738)
-on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:305) on paths of whole blocks, and
-`Kernel.sound_of_chainsAt` (Kernel.lean:357), whose threads run in turn, one after another
+on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:330) on paths of whole blocks, and
+`Kernel.sound_of_chainsAt` (Kernel.lean:382), whose threads run in turn, one after another
 (`Seq.start_sound_inv`, MojoProof/Sym/Sched.lean:374), with no collective between them.
 
 **The kernel theorem.** It is in two parts, warps first and then blocks with barriers.

@@ -234,8 +234,8 @@ def switchText (case : String) : String :=
 of the text against the imported module): `ok`, the line at which the tokens first differ, or the
 importer's reason. -/
 def roundTripMsg (s : String) : String :=
-  match importBytes s.toUTF8 with
-  | .ok p => match printDiff s.toUTF8 p.module with
+  match importBytes (Target.nvptx.layoutLine ++ s).toUTF8 with
+  | .ok p => match printDiff (Target.nvptx.layoutLine ++ s).toUTF8 p.module with
     | none => "ok"
     | some l => s!"line {l}"
   | .error e => e
@@ -254,8 +254,9 @@ def switchI8Text (case : String) : String :=
 #guard ["i1 true", "i1 false", "i1 1", "i1 0", "i1 zeroinitializer"].all fun c =>
   roundTripMsg (switchText c) == "ok"
 #guard ["i8 0", "i8 -1", "i8 zeroinitializer"].all fun c => roundTripMsg (switchI8Text c) == "ok"
-#guard (match importBytes (switchI8Text "i8 zeroinitializer").toUTF8 with
-  | .ok p => printDiff (switchI8Text "i8 1").toUTF8 p.module == some 2
+#guard (match importBytes (Target.nvptx.layoutLine ++
+    switchI8Text "i8 zeroinitializer").toUTF8 with
+  | .ok p => printDiff (Target.nvptx.layoutLine ++ switchI8Text "i8 1").toUTF8 p.module == some 2
   | .error _ => false)
 #guard (parseTokens
     (spaceKernel "  store i8 zeroinitializer, ptr addrspace(1) %0, align 1\n").toUTF8).toOption.map
@@ -264,8 +265,8 @@ def switchI8Text (case : String) : String :=
 /-- The round trip (`printDiff`) of text `s` against the module imported from text `t`: `ok`, the
 line at which their tokens first differ, or the importer's reason for `t`. -/
 def roundTripOf (s t : String) : String :=
-  match importBytes t.toUTF8 with
-  | .ok p => match printDiff s.toUTF8 p.module with
+  match importBytes (Target.nvptx.layoutLine ++ t).toUTF8 with
+  | .ok p => match printDiff (Target.nvptx.layoutLine ++ s).toUTF8 p.module with
     | none => "ok"
     | some l => s!"line {l}"
   | .error e => e

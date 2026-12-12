@@ -197,6 +197,10 @@ MojoProofTest.Triton.iota128_safe.sound_of	-	-	-	-	-
 MojoProofTest.Triton.vadd128_safe.safe	-	-	-	-	-
 MojoProofTest.Triton.vadd128_safe.sound_of	-	-	-	-	-
 MojoProofTest.Triton.vadd128_safe_at	-	-	-	-	-
+MojoProofTest.TritonFoot.vadd128_add	-	-	-	-	-
+MojoProofTest.TritonFoot.vadd128_add4	-	-	-	-	-
+MojoProofTest.TritonFoot.vadd128_foot	-	-	-	-	-
+MojoProofTest.TritonFoot.vadd128_foot_at4	-	-	-	-	-
 MojoProofTest.v16.correct	-	-	-	-	-
 MojoProofTest.v16.sound	-	-	-	-	-
 MojoProofTest.v16.sound_of	-	-	-	-	-

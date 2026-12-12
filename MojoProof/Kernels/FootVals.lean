@@ -23,9 +23,9 @@ itself.
   block but for its bytes, whose bytes over the buffer's extent are data, the load of an element
   of a buffer gives a defined value, and the store of an encodable value into a written buffer
   succeeds.
-* `Sym.Kernel.load_scalar_bits`, `Sym.Kernel.load_fp_bits`, `Sym.Kernel.floatBin_bits`,
-  `Sym.SNode.eval_fbin_bits`: a defined integer or float load is a word, and a float operation
-  `Kernel.floatV` accepts on two words is a word.
+* `Sym.Kernel.load_scalar_bits`, `Sym.Kernel.load_fp_bits`: a defined integer or float load is a
+  word. That a float operation `Kernel.floatV` accepts on two words is a word
+  (`Sym.Kernel.floatBin_bits`, `Sym.SNode.eval_fbin_bits`) is in MojoProof/Sym/Kernel.lean.
 * `Sym.Grid.start_reach_advance_keeps`, `Sym.Grid.start_others_keep`: a step keeps every block
   whose owner excludes its thread, so the other threads' runs keep the blocks a thread owns (its
   copies), bytes included.
@@ -387,45 +387,6 @@ theorem Kernel.load_fp_bits {l : Layout} {m : Mem} {w : Who} {a : Nat} {ft : Flo
     {al : Option Nat} {v : Val} (h : m.load l w a (.fp ft) p al = .ok v)
     (hd : v.defined = true) : ∃ b, v = .bits ft.fmt.bitWidth b :=
   Kernel.load_scalar_bits (fun _ => rfl) h hd
-
-/-- **A float operation on two words gives a word**: for every float type `t`, operation `op`
-other than `frem`, fast-math flags `fm` with none of `nnan`, `ninf`, `nsz`, `arcp`, `reassoc` and
-`afn` (so at most `contract`, the flags `Kernel.floatV` accepts), words `a` and `b` of `t`'s
-width, operand products and oracle value, `floatBin` gives a word of `t`'s width: the flags'
-check passes (`FastMath.check`), no result is `poison` (`FastMath.poisons`), and the operation's
-model value encodes to bits (`Val.ofFloat`). It is `Kernel.floatV`'s case of a float operation,
-one step of its value lemma `Kernel.floatV_val` (MojoProof/Kernels/FootHold.lean). -/
-theorem Kernel.floatBin_bits {t : FloatTy} {op : FBinOp} {fm : FastMath} (hop : op ≠ .frem)
-    (hfm : (fm.nnan || fm.ninf || fm.nsz || fm.arcp || fm.reassoc || fm.afn) = false)
-    (a b : BitVec t.fmt.bitWidth) (px py : Option (Val × Val)) (n : Nat) :
-    ∃ r, floatBin t op fm (.bits _ a) (.bits _ b) px py n = .ok (.bits t.fmt.bitWidth r) := by
-  simp only [Bool.or_eq_false_iff] at hfm
-  obtain ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩ := hfm
-  have hc : fm.check = .ok () := by
-    simp [FastMath.check, h3, h4, h5, h6, pure, Except.pure]
-  have hp : ∀ r : List (FloatLib.Floats.Formats.BinaryInterchange.Model t.fmt),
-      fm.poisons r = false := by
-    intro r
-    simp [FastMath.poisons, h1, h2]
-  cases op with
-  | frem => exact absurd rfl hop
-  | _ => exact ⟨_, by simp [floatBin, hc, Val.float?, withFlags, hp, fbin, Val.ofFloat, bind,
-      Except.bind, pure, Except.pure]; rfl⟩
-
-/-- **A float operation node on two words is a word**: for every valuation, node values,
-operation `op` other than `frem`, flags `fm` with none of `nnan`, `ninf`, `nsz`, `arcp`, `reassoc`
-and `afn`, float type `ft`, number `n` and operands `a` and `b` whose values are words `x` and `y`
-of `ft`'s width, the node `SNode.fbin op fm ft n a b` evaluates to a word of `ft`'s width
-(`Kernel.floatBin_bits` at lane 0, `lanes2` on scalars). -/
-theorem SNode.eval_fbin_bits {V : Valuation} {vs : List (Except Fault Val)} {op : FBinOp}
-    {fm : FastMath} {ft : FloatTy} {n : Nat} {a b : SVal} (hop : op ≠ .frem)
-    (hfm : (fm.nnan || fm.ninf || fm.nsz || fm.arcp || fm.reassoc || fm.afn) = false)
-    {x y : BitVec ft.fmt.bitWidth} (ha : a.eval V vs = .ok (.bits _ x))
-    (hb : b.eval V vs = .ok (.bits _ y)) :
-    ∃ r, (SNode.fbin op fm ft n a b).eval V vs = .ok (.bits ft.fmt.bitWidth r) := by
-  obtain ⟨r, hr⟩ := Kernel.floatBin_bits hop hfm x y (laneOf (a.prods V) 0)
-    (laneOf (b.prods V) 0) (V.ctx.oracle (Nat.pair (V.k + n) 0))
-  exact ⟨r, by simp only [SNode.eval, ha, hb, bind, Except.bind, lanes2]; exact hr⟩
 
 /-- **A step keeps every block its thread may not access**, for every program, kernel, launch,
 arguments, memory, address choice and oracle whose `Grid.start` gives `(g, c)`, grid `g₁`

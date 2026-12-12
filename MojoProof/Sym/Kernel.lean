@@ -139,6 +139,9 @@ address choice and oracle.
   `Kernel.map2_finEq`: two runs' output floats are equal up to `FinEq`. With it,
   `FinEq.eq_of_isFinite`: a finite output float is the same at every address choice and
   oracle.
+* `Kernel.floatBin_bits`, `SNode.eval_fbin_bits`: a float operation other than `frem`, with no
+  fast-math flag but `contract`, on two words of its type gives a word (of no known float form:
+  mojo_obl's fallback when the operands are no `Val.ofFloat`).
 -/
 
 namespace MojoProof.Sym
@@ -282,9 +285,34 @@ theorem Grid.start_buffer {prog : Program} {fn : Func} {L : Launch} {args : List
 memory, address choice and oracle whose start gives `(g, c)`, with the kernel the module's
 `ptx_kernel` definition of its name (`Program.entry`), thread `k` of `g` with frame `f`, and
 position `i` whose parameter `p` has no `byval` and names register `r` (no earlier parameter
-naming `r`), with argument `v` that `p`'s attributes take to `w` on every memory: register `r` of
-`f` is `w`. -/
+naming `r`), with argument `v` that `p`'s attributes take to `w` on every memory that keeps the
+caller's memory's blocks (`Mem.KeepsBlocks`; the start reads the attributes at such memories
+alone, `Kernel.start_args_at`, `Kernel.launchArgs_kept`): register `r` of `f` is `w`. A `nonnull`
+or `align` attribute reads the address of a pointer argument (`withAttrs`, `Mem.addr`), which
+faults on a memory without the argument's block, so at such an argument only these memories can
+be asked. -/
 theorem Grid.start_scalar {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
+    {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
+    (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    {f : Frame} (hf : (Grid.thread g k).frames = [f]) {i : Nat} {p : Param} {r : Nat} {v w : Val}
+    (hp : fn.params[i]? = some p) (hr : p.name = some r)
+    (hu : (fn.params.take i).all (·.name != some r) = true) (ht : p.byval? = none)
+    (hv : args[i]? = some v)
+    (hw : ∀ m', m.KeepsBlocks m' → withAttrs prog.layout m' p.ty p.attrs v = .ok w)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
+    f.regs r = some w := by
+  obtain ⟨m₁, m₂, ws, t, hk₁, hl, ht', hg⟩ :=
+    Kernel.start_args_at (R := m.KeepsBlocks) (fun h hk => Mem.KeepsBlocks.allocNext h hk)
+      (Mem.KeepsBlocks.refl m) h hfn k hk
+  obtain ⟨f', hf', hreg⟩ := Thread.start_regs ht'
+  have e : Grid.thread g k = t := by unfold Grid.thread; rw [hg]
+  rw [e, hf', List.cons.injEq] at hf
+  obtain rfl := hf.1
+  exact hreg i p w r hp hr hu
+    (Kernel.launchArgs_kept hl hp hv ht fun m' hm' => hw m' (hk₁.trans hm'))
+
+-- `Grid.start_scalar` at b550c1c4 (the attributes asked on every memory), from the theorem.
+example {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
     {f : Frame} (hf : (Grid.thread g k).frames = [f]) {i : Nat} {p : Param} {r : Nat} {v w : Val}
@@ -292,11 +320,8 @@ theorem Grid.start_scalar {prog : Program} {fn : Func} {L : Launch} {args : List
     (hu : (fn.params.take i).all (·.name != some r) = true) (ht : p.byval? = none)
     (hv : args[i]? = some v) (hw : ∀ m', withAttrs prog.layout m' p.ty p.attrs v = .ok w)
     (hfn : prog.entry fn.name = some fn := by rfl) :
-    f.regs r = some w := by
-  obtain ⟨w', hw', hA⟩ := Grid.start_arg h hk hf hp hv hr hu hfn
-  obtain ⟨m', hm'⟩ := hA.2 ht
-  rw [hw m', Except.ok.injEq] at hm'
-  rw [hw', hm']
+    f.regs r = some w :=
+  Grid.start_scalar h hk hf hp hr hu ht hv (fun m' _ => hw m') hfn
 
 /-- **The entry check, with or without `alloca` and `fmul contract`**: for both values of each
 flag, every program, kernel `fn` and list `paths` of paths, every path of `paths` starts at the
@@ -491,7 +516,8 @@ kernel is sound (`Kernel.Sound`).
 The start's facts: `V`'s program is `prog`, its identity `⟨k, k / volume L.block⟩`, its special
 registers `L.env k`, its oracle `oracle k`, its function `fn`; each named parameter with no
 `byval` and no earlier parameter of its name holds in its register the value that its attributes
-make of its argument on every memory; and each named `byval(t)` parameter with no earlier
+make of its argument on every memory that keeps `m`'s blocks (`Mem.KeepsBlocks`); and each named
+`byval(t)` parameter with no earlier
 parameter of its name, whose argument is `enc x` for a codec `enc` of `t` (`Layout.Codec`), holds
 in its register a pointer to offset 0 of a block of `m₀` owned by thread `k` from which a load of
 a `t` at every alignment `al` dividing `t`'s and the generic space's gives `enc x`.
@@ -515,7 +541,8 @@ theorem Kernel.sound_entryWith {contract : Bool} {prog : Program} {fn : Func} {L
       V.fn = fn →
       (∀ i p v w r, fn.params[i]? = some p → args[i]? = some v → p.name = some r →
         (fn.params.take i).all (·.name != some r) = true → p.byval? = none →
-        (∀ m', withAttrs prog.layout m' p.ty p.attrs v = .ok w) → V.regs r = some w) →
+        (∀ m', m.KeepsBlocks m' → withAttrs prog.layout m' p.ty p.attrs v = .ok w) →
+        V.regs r = some w) →
       (∀ i p r t, fn.params[i]? = some p → p.name = some r →
         (fn.params.take i).all (·.name != some r) = true → p.byval? = some t →
         ∀ (α : Type) (enc : α → Val), prog.layout.Codec t enc → ∀ x al,
@@ -556,7 +583,8 @@ the start succeeds on every admitted choice and oracle, `I 0` holds of every mem
 L.block`) from every valuation `V` with the start's facts (`V`'s program is `prog`, its identity
 `⟨k, k / volume L.block⟩`, its special registers `L.env k`, its function `fn`, and each named
 parameter with no `byval` and no earlier parameter of its name holds in its register the value
-that its attributes make of its argument on every memory) and a memory of `I k` either takes some
+that its attributes make of its argument on every memory that keeps `m`'s blocks) and a memory of
+`I k` either takes some
 path of `paths` that is a `Ret` to `I (k + 1)` or runs some sequence of `chains` to `ret` with a
 memory of `I (k + 1)` (`RetLs`), and every memory of `I` after all threads has a trace that
 keeps the promise of `!invariant.load`, that has no data race when it has the premises of
@@ -576,7 +604,8 @@ theorem Kernel.sound_entry {prog : Program} {fn : Func} {L : Launch} {args : Lis
       V.ctx.who = ⟨k, k / volume L.block⟩ → V.ctx.env = L.env k → V.fn = fn →
       (∀ i p v w r, fn.params[i]? = some p → args[i]? = some v → p.name = some r →
         (fn.params.take i).all (·.name != some r) = true → p.byval? = none →
-        (∀ m', withAttrs prog.layout m' p.ty p.attrs v = .ok w) → V.regs r = some w) →
+        (∀ m', m.KeepsBlocks m' → withAttrs prog.layout m' p.ty p.attrs v = .ok w) →
+        V.regs r = some w) →
       I k V.mem →
       (∃ ps ∈ paths, Ret V (I (k + 1)) ps) ∨ ∃ C ∈ chains, RetLs (I (k + 1)) C.loops V C.l C.ds
         C.S C.E)
@@ -1317,8 +1346,9 @@ with loops, cells apart where it stores and every admitted oracle, with or witho
 none of `sc`'s `byval`, alignment `al'` of `T` and of the generic space's addresses, launch `L`,
 paths from the entry (`coversEntryWith contract`), sequences of loops from the entry
 (`coversChainsWith contract`), block numbers `bl`, one for each of `ps`, scalars `sc` (each a
-parameter, an argument and the value its attributes take it to on every memory), caller's memory
-`m` whose pointer bytes are known and which has an output block `o` owned by all threads,
+parameter, an argument and the value its attributes take it to on every memory that keeps the
+caller's memory's blocks, `Mem.KeepsBlocks`), caller's memory `m` whose pointer bytes are known
+and which has an output block `o` owned by all threads,
 admission `adm` of address choices and oracles, set `S` of threads whose cells `cell` are `w`
 bytes apart (`Apart` on the subtype of `S`) and bytes `bs`: if the start on the structs of `bl`
 then the arguments of `sc` succeeds on every admitted choice and oracle, and `H` holds, then `fn`
@@ -1344,8 +1374,9 @@ theorem Kernel.sound_mapNWith {contract : Bool} {prog : Program} {fn : Func} {L 
     (hT : ∀ p ∈ ps, p.byval? = some T) (hsc : ∀ s ∈ sc, s.1.byval? = none)
     {z : Val} (hcod : prog.layout.Codec T fun p => .agg [.ptr p, z]) {al' : Nat}
     (hal' : al' ∣ prog.layout.align T ∧ al' ∣ 2 ^ (prog.layout.ptr 0).1)
-    {bl : List Nat} (hbl : bl.length = ps.length)
-    (hw : ∀ s ∈ sc, ∀ m', withAttrs prog.layout m' s.1.ty s.1.attrs s.2.1 = .ok s.2.2) {m : Mem}
+    {bl : List Nat} (hbl : bl.length = ps.length) {m : Mem}
+    (hw : ∀ s ∈ sc, ∀ m', m.KeepsBlocks m' →
+      withAttrs prog.layout m' s.1.ty s.1.attrs s.2.1 = .ok s.2.2)
     (hm : m.BytesIn m.Known) {o : Nat} (hO : ∃ x, m.blocks o = some x ∧ x.owner = .all)
     {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop}
     (hs : ∀ ch oracle, adm ch oracle → ∃ g c, Grid.start prog fn L
@@ -1404,28 +1435,67 @@ theorem Kernel.sound_mapNWith {contract : Bool} {prog : Program} {fn : Func} {L 
       (by rw [List.getElem?_append_right (by simp), List.length_map, Nat.add_sub_cancel_left,
         List.getElem?_map, List.getElem?_eq_getElem hj]; rfl) (hw _ (List.getElem_mem hj)) hfn
 
-/-- **The kernel theorem of an elementwise kernel over any number of buffer structs and a count
-of any type.** For every program `prog`, kernel `fn` whose parameters are `ps ++ [pc]`, the one
-at each position `j` named `%j`, every one of `ps` `byval` of a struct type `T` whose values
-`.agg [.ptr p, z]` have a codec (`Layout.Codec`) and `pc` not `byval`, alignment `al'` of `T`
-and of the generic space's addresses, launch `L`, paths from the entry (`coversEntry`), block
-numbers `bl`, one for each of `ps`, count argument `v` that `pc`'s attributes take to `u` on every
-memory, caller's memory `m` whose pointer bytes are known and which has an output block `o`
-owned by all threads, oracle `ω`, cells `cell` of `w` bytes apart (`Apart`) and bytes `bs`: if
-the start on the structs of `bl` then `v` succeeds on every address choice at `ω`, and `H`
-holds, then `fn` is sound at every address choice and `ω` (`Kernel.Sound`) for the observation
-of the blocks and `Elem.Out` (`Kernel.sound_mapNWith` without `fmul contract`, with no loops,
-the one scalar `pc`, the set `S` of all threads and the admission of `ω` alone). `H`: for every
-thread `k` of the launch, context of `prog` with thread `k`'s registers, identity and oracle
-`ω k`, memory `m₀` that has `m`'s block `o`, memory `m'` of `Elem` after `k` threads on which
+-- `Kernel.sound_mapNWith` at b550c1c4 (the scalars' attributes asked on every memory), from the
+-- theorem.
+example {contract : Bool} {prog : Program} {fn : Func} {L : Launch}
+    {paths : List (List (Nat × List Cond × Summary))} {chains : List LoopChain}
+    (hc : coversEntryWith contract prog fn paths = true)
+    (hcL : coversChainsWith contract prog fn chains = true) {ps : List Param}
+    {sc : List (Param × Val × Val)} (hps : fn.params = ps ++ sc.map (·.1))
+    (hn : ∀ j (p : Param), fn.params[j]? = some p → p.name = some j) {T : Ty}
+    (hT : ∀ p ∈ ps, p.byval? = some T) (hsc : ∀ s ∈ sc, s.1.byval? = none)
+    {z : Val} (hcod : prog.layout.Codec T fun p => .agg [.ptr p, z]) {al' : Nat}
+    (hal' : al' ∣ prog.layout.align T ∧ al' ∣ 2 ^ (prog.layout.ptr 0).1)
+    {bl : List Nat} (hbl : bl.length = ps.length)
+    (hw : ∀ s ∈ sc, ∀ m', withAttrs prog.layout m' s.1.ty s.1.attrs s.2.1 = .ok s.2.2) {m : Mem}
+    (hm : m.BytesIn m.Known) {o : Nat} (hO : ∃ x, m.blocks o = some x ∧ x.owner = .all)
+    {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop}
+    (hs : ∀ ch oracle, adm ch oracle → ∃ g c, Grid.start prog fn L
+      (bl.map (fun a => Val.agg [.ptr ⟨a, 0⟩, z]) ++ sc.map (·.2.1)) m ch oracle = .ok (g, c))
+    {S : Nat → Prop} {w : Nat} {cell : Nat → Nat} (hap : Apart (fun i : {i // S i} => cell i) w)
+    {bs : Nat → Option (List MemByte)}
+    (H : ∀ ch oracle, adm ch oracle → ∀ k, k < volume L.grid * volume L.block →
+      ∀ c : Ctx, c.prog = prog → c.env = L.env k → c.who = ⟨k, k / volume L.block⟩ →
+      c.oracle = oracle k → ∀ (m₀ m' : Mem) (f : Frame), f.fn = fn →
+      (∀ i (hi : i < bl.length), ∃ q, f.regs i = some (.ptr ⟨q, 0⟩) ∧ q ≠ o ∧
+        m'.load prog.layout c.who 0 T ⟨q, 0⟩ (some al') = .ok (.agg [.ptr ⟨bl[i], 0⟩, z])) →
+      (∀ j (hj : j < sc.length), f.regs (bl.length + j) = some sc[j].2.2) →
+      (∀ q, q ≠ o → ∀ x, m.blocks q = some x → m'.blocks q = some x) →
+      (∀ x, m.blocks o = some x → m₀.blocks o = some x) →
+      Elem m₀ o w cell bs k m' → Elem.Only o S m' →
+      (∃ ps ∈ paths, RetWith contract (Valuation.entry c 0 m' f)
+        (fun me => Elem m₀ o w cell bs (k + 1) me ∧ Elem.Only o S me) ps) ∨
+      ∃ C ∈ chains, RetLsWith contract
+        (fun me => Elem m₀ o w cell bs (k + 1) me ∧ Elem.Only o S me)
+        C.loops (Valuation.entry c 0 m' f) C.l C.ds C.S C.E)
+    (hfn : prog.entry fn.name = some fn := by rfl) :
+    Kernel.Sound prog fn L (bl.map (fun a => Val.agg [.ptr ⟨a, 0⟩, z]) ++ sc.map (·.2.1)) m adm
+      (fun m => some m.blocks) (Elem.Out m o cell bs (volume L.grid * volume L.block)) :=
+  Kernel.sound_mapNWith hc hcL hps hn hT hsc hcod hal' hbl (fun s hs m' _ => hw s hs m') hm hO hs
+    hap H hfn
+
+/-- **The kernel theorem of an elementwise kernel over any number of buffer structs and a count of
+any type.** For every program `prog`, kernel `fn` whose parameters are `ps ++ [pc]`, the one at each
+position `j` named `%j`, every one of `ps` `byval` of a struct type `T` whose values
+`.agg [.ptr p, z]` have a codec (`Layout.Codec`) and `pc` not `byval`, alignment `al'` of `T` and of
+the generic space's addresses, launch `L`, paths from the entry (`coversEntry`), block numbers `bl`,
+one for each of `ps`, count argument `v` that `pc`'s attributes take to `u` on every memory that
+keeps the caller's blocks (`Mem.KeepsBlocks`), caller's memory `m` whose pointer bytes are known and
+which has an output block `o` owned by all threads, oracle `ω`, cells `cell` of `w` bytes apart
+(`Apart`) and bytes `bs`: if the start on the structs of `bl` then `v` succeeds on every address
+choice at `ω`, and `H` holds, then `fn` is sound at every address choice and `ω` (`Kernel.Sound`)
+for the observation of the blocks and `Elem.Out` (`Kernel.sound_mapNWith` without `fmul contract`,
+with no loops, the one scalar `pc`, the set `S` of all threads and the admission of `ω` alone). `H`:
+for every thread `k` of the launch, context of `prog` with thread `k`'s registers, identity and
+oracle `ω k`, memory `m₀` that has `m`'s block `o`, memory `m'` of `Elem` after `k` threads on which
 every block of `m` but `o` is unchanged, and frame of `fn` whose register `%i`, for each position
-`i` of `bl`, points to a block other than `o` from which `T` loads at alignment `al'` as the
-struct of `bl[i]`, and whose register `%n` (`n` the length of `bl`) is `u`, some path of `paths`
-from the frame's entry is a `Ret` to `Elem` after `k + 1` threads. The start gives these facts
-(`Grid.start_buffer`, `Grid.start_scalar`, `Elem.start_block`, `Elem.load`). It covers the family
-of kernels with this parameter shape at one oracle `ω`, with no bound on the number of structs
-and no condition on the count's type or width; `H` and the start on every choice are the
-caller's premises. -/
+`i` of `bl`, points to a block other than `o` from which `T` loads at alignment `al'` as the struct
+of `bl[i]`, and whose register `%n` (`n` the length of `bl`) is `u`, some path of `paths` from the
+frame's entry is a `Ret` to `Elem` after `k + 1` threads. The start gives these facts
+(`Grid.start_buffer`, `Grid.start_scalar`, `Elem.start_block`, `Elem.load`). It covers the family of
+kernels with this parameter shape at one oracle `ω`, with no bound on the number of structs and no
+condition on the count's type or width; `H` and the start on every choice are the caller's premises.
+-/
 theorem Kernel.sound_mapN {prog : Program} {fn : Func} {L : Launch}
     {paths : List (List (Nat × List Cond × Summary))} (hc : coversEntry prog fn paths = true)
     {ps : List Param} {pc : Param} (hps : fn.params = ps ++ [pc])
@@ -1433,8 +1503,8 @@ theorem Kernel.sound_mapN {prog : Program} {fn : Func} {L : Launch}
     (hT : ∀ p ∈ ps, p.byval? = some T) (hpc : pc.byval? = none)
     {z : Val} (hcod : prog.layout.Codec T fun p => .agg [.ptr p, z]) {al' : Nat}
     (hal' : al' ∣ prog.layout.align T ∧ al' ∣ 2 ^ (prog.layout.ptr 0).1)
-    {bl : List Nat} (hbl : bl.length = ps.length) {v u : Val}
-    (hw : ∀ m', withAttrs prog.layout m' pc.ty pc.attrs v = .ok u) {m : Mem}
+    {bl : List Nat} (hbl : bl.length = ps.length) {v u : Val} {m : Mem}
+    (hw : ∀ m', m.KeepsBlocks m' → withAttrs prog.layout m' pc.ty pc.attrs v = .ok u)
     (hm : m.BytesIn m.Known) {o : Nat} (hO : ∃ x, m.blocks o = some x ∧ x.owner = .all)
     {ω : Nat → Nat → Nat}
     (hs : ∀ ch, ∃ g c, Grid.start prog fn L
@@ -1467,20 +1537,20 @@ theorem Kernel.sound_mapN {prog : Program} {fn : Func} {L : Launch}
 `fmul contract`.** For every flag `contract`, program `prog`, kernel `fn` whose parameters `p0` to
 `p3` are named `%0` to `%3`, the first three `byval` of a struct type `T` whose values
 `.agg [.ptr p, z]` have a codec (`Layout.Codec`) and the last passed by value as the `i32` `n`
-(`withAttrs`), alignment `al'` of `T` and of the generic space's addresses, launch `L`, paths
-from the entry (`coversEntryWith contract`), element type `t` with encoder `enc`, alignment `al`,
-block numbers `a`, `b`, `o`, count `n`, tensors `x`, `y`, caller's memory `m` of `Map2.Pre`,
-oracle `ω`, cells `cell` of `w` bytes apart (`Apart`) and bytes `bs`: if the start on
-`Map2.args z a b o n` succeeds on every address choice at `ω`, and `H` holds, then `fn` is sound
-at every address choice and `ω` (`Kernel.Sound`) for the observation of the blocks and
-`Elem.Out` (`Kernel.sound_mapNWith` at the structs of `a`, `b` and `o` and the `i32` count, with
-no loops, the set of all threads and the admission of `ω` alone; `Elem.buffer`, `Elem.fits` and
-the `of_block` lemmas move the buffers of `Map2.Pre` to `m'`). `H` is `Kernel.sound_map2`'s with
-a `RetWith contract` in place of the `Ret`. It covers the family of kernels with this parameter
-shape at one oracle `ω`, with or without the flag; `H`, the start on every choice and the codec
-are the caller's premises, which `mojo_kernel`'s `map2` clause discharges for one named kernel
-(`n.ret`, `n.starts`, `Layout.Codec.ptrArg`), with the flag through `RetWith.exists_true_of_ret`
-(Sym/RetFlag.lean). -/
+(`withAttrs`, on every memory that keeps the caller's blocks), alignment `al'` of `T` and of the
+generic space's addresses, launch `L`, paths from the entry (`coversEntryWith contract`), element
+type `t` with encoder `enc`, alignment `al`, block numbers `a`, `b`, `o`, count `n`, tensors `x`,
+`y`, caller's memory `m` of `Map2.Pre`, oracle `ω`, cells `cell` of `w` bytes apart (`Apart`) and
+bytes `bs`: if the start on `Map2.args z a b o n` succeeds on every address choice at `ω`, and `H`
+holds, then `fn` is sound at every address choice and `ω` (`Kernel.Sound`) for the observation of
+the blocks and `Elem.Out` (`Kernel.sound_mapNWith` at the structs of `a`, `b` and `o` and the `i32`
+count, with no loops, the set of all threads and the admission of `ω` alone; `Elem.buffer`,
+`Elem.fits` and the `of_block` lemmas move the buffers of `Map2.Pre` to `m'`). `H` is
+`Kernel.sound_map2`'s with a `RetWith contract` in place of the `Ret`. It covers the family of
+kernels with this parameter shape at one oracle `ω`, with or without the flag; `H`, the start on
+every choice and the codec are the caller's premises, which `mojo_kernel`'s `map2` clause discharges
+for one named kernel (`n.ret`, `n.starts`, `Layout.Codec.ptrArg`), with the flag through
+`RetWith.exists_true_of_ret` (Sym/RetFlag.lean). -/
 theorem Kernel.sound_map2With {contract : Bool} {prog : Program} {fn : Func} {L : Launch}
     {paths : List (List (Nat × List Cond × Summary))}
     (hc : coversEntryWith contract prog fn paths = true)
@@ -1491,8 +1561,9 @@ theorem Kernel.sound_map2With {contract : Bool} {prog : Program} {fn : Func} {L 
     (hal' : al' ∣ prog.layout.align T ∧ al' ∣ 2 ^ (prog.layout.ptr 0).1)
     {α : Type} [TorchLean.Storage α] {t : Ty} {enc : α → Val} {al a b o n N : Nat}
     {x y : TorchLean.Tensor α [N]} {m : Mem} (hP : Map2.Pre prog.layout t enc al z m a b o n x y)
-    (hw : ∀ m', withAttrs prog.layout m' p3.ty p3.attrs (.bits 32 (BitVec.ofNat 32 n)) =
-      .ok (.bits 32 (BitVec.ofNat 32 n)))
+    (hw : ∀ m', m.KeepsBlocks m' →
+      withAttrs prog.layout m' p3.ty p3.attrs (.bits 32 (BitVec.ofNat 32 n)) =
+        .ok (.bits 32 (BitVec.ofNat 32 n)))
     {ω : Nat → Nat → Nat}
     (hs : ∀ ch, ∃ g c, Grid.start prog fn L (Map2.args z a b o n) m ch ω = .ok (g, c))
     {w : Nat} {cell : Nat → Nat} (hap : Apart cell w) {bs : Nat → Option (List MemByte)}
@@ -1545,8 +1616,9 @@ theorem Kernel.sound_map2With {contract : Bool} {prog : Program} {fn : Func} {L 
 /-- **The kernel theorem of a binary elementwise kernel from its threads' `Ret`s.** For every
 program `prog`, kernel `fn` whose parameters `p0` to `p3` are named `%0` to `%3`, the first three
 `byval` of a struct type `T` whose values `.agg [.ptr p, z]` have a codec (`Layout.Codec`) and the
-last passed by value as the `i32` `n` (`withAttrs`), alignment `al'` of `T` and of the generic
-space's addresses, launch `L`, paths from the entry (`coversEntry`), element type `t` with encoder
+last passed by value as the `i32` `n` (`withAttrs`, on every memory that keeps the caller's
+blocks), alignment `al'` of `T` and of the generic space's addresses, launch `L`, paths from the
+entry (`coversEntry`), element type `t` with encoder
 `enc`, alignment `al`, block numbers `a`, `b`, `o`, count `n`, tensors `x`, `y`, caller's memory
 `m` of `Map2.Pre`, oracle `ω`, cells `cell` of `w` bytes apart (`Apart`) and bytes `bs`: if the
 start on `Map2.args z a b o n` succeeds on every address choice at `ω`, and `H` holds, then `fn`
@@ -1571,8 +1643,9 @@ theorem Kernel.sound_map2 {prog : Program} {fn : Func} {L : Launch}
     (hal' : al' ∣ prog.layout.align T ∧ al' ∣ 2 ^ (prog.layout.ptr 0).1)
     {α : Type} [TorchLean.Storage α] {t : Ty} {enc : α → Val} {al a b o n N : Nat}
     {x y : TorchLean.Tensor α [N]} {m : Mem} (hP : Map2.Pre prog.layout t enc al z m a b o n x y)
-    (hw : ∀ m', withAttrs prog.layout m' p3.ty p3.attrs (.bits 32 (BitVec.ofNat 32 n)) =
-      .ok (.bits 32 (BitVec.ofNat 32 n)))
+    (hw : ∀ m', m.KeepsBlocks m' →
+      withAttrs prog.layout m' p3.ty p3.attrs (.bits 32 (BitVec.ofNat 32 n)) =
+        .ok (.bits 32 (BitVec.ofNat 32 n)))
     {ω : Nat → Nat → Nat}
     (hs : ∀ ch, ∃ g c, Grid.start prog fn L (Map2.args z a b o n) m ch ω = .ok (g, c))
     {w : Nat} {cell : Nat → Nat} (hap : Apart cell w) {bs : Nat → Option (List MemByte)}
@@ -2004,5 +2077,45 @@ theorem _root_.MojoProof.Sem.FinEq.eq_of_isFinite {fmt : FloatFormat} {v v' : Mo
   (MojoProof.Core.UpToNaN.eq h (by simp [hf])).symm
 
 end Map2
+
+/-- **A float operation on two words gives a word**: for every float type `t`, operation `op`
+other than `frem`, fast-math flags `fm` with none of `nnan`, `ninf`, `nsz`, `arcp`, `reassoc` and
+`afn` (so at most `contract`, the flags `Kernel.floatV` accepts), words `a` and `b` of `t`'s
+width, operand products and oracle value, `floatBin` gives a word of `t`'s width: the flags'
+check passes (`FastMath.check`), no result is `poison` (`FastMath.poisons`), and the operation's
+model value encodes to bits (`Val.ofFloat`). It is `Kernel.floatR`'s case of a float operation
+(MojoProof/Kernels/Foot.lean), one step of its value lemma `Kernel.floatR_val`
+(MojoProof/Kernels/FootHold.lean). -/
+theorem Kernel.floatBin_bits {t : FloatTy} {op : FBinOp} {fm : FastMath} (hop : op ≠ .frem)
+    (hfm : (fm.nnan || fm.ninf || fm.nsz || fm.arcp || fm.reassoc || fm.afn) = false)
+    (a b : BitVec t.fmt.bitWidth) (px py : Option (Val × Val)) (n : Nat) :
+    ∃ r, floatBin t op fm (.bits _ a) (.bits _ b) px py n = .ok (.bits t.fmt.bitWidth r) := by
+  simp only [Bool.or_eq_false_iff] at hfm
+  obtain ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩ := hfm
+  have hc : fm.check = .ok () := by
+    simp [FastMath.check, h3, h4, h5, h6, pure, Except.pure]
+  have hp : ∀ r : List (FloatLib.Floats.Formats.BinaryInterchange.Model t.fmt),
+      fm.poisons r = false := by
+    intro r
+    simp [FastMath.poisons, h1, h2]
+  cases op with
+  | frem => exact absurd rfl hop
+  | _ => exact ⟨_, by simp [floatBin, hc, Val.float?, withFlags, hp, fbin, Val.ofFloat, bind,
+      Except.bind, pure, Except.pure]; rfl⟩
+
+/-- **A float operation node on two words is a word**: for every valuation, node values,
+operation `op` other than `frem`, flags `fm` with none of `nnan`, `ninf`, `nsz`, `arcp`, `reassoc`
+and `afn`, float type `ft`, number `n` and operands `a` and `b` whose values are words `x` and `y`
+of `ft`'s width, the node `SNode.fbin op fm ft n a b` evaluates to a word of `ft`'s width
+(`Kernel.floatBin_bits` at lane 0, `lanes2` on scalars). -/
+theorem SNode.eval_fbin_bits {V : Valuation} {vs : List (Except Fault Val)} {op : FBinOp}
+    {fm : FastMath} {ft : FloatTy} {n : Nat} {a b : SVal} (hop : op ≠ .frem)
+    (hfm : (fm.nnan || fm.ninf || fm.nsz || fm.arcp || fm.reassoc || fm.afn) = false)
+    {x y : BitVec ft.fmt.bitWidth} (ha : a.eval V vs = .ok (.bits _ x))
+    (hb : b.eval V vs = .ok (.bits _ y)) :
+    ∃ r, (SNode.fbin op fm ft n a b).eval V vs = .ok (.bits ft.fmt.bitWidth r) := by
+  obtain ⟨r, hr⟩ := Kernel.floatBin_bits hop hfm x y (laneOf (a.prods V) 0)
+    (laneOf (b.prods V) 0) (V.ctx.oracle (Nat.pair (V.k + n) 0))
+  exact ⟨r, by simp only [SNode.eval, ha, hb, bind, Except.bind, lanes2]; exact hr⟩
 
 end MojoProof.Sym

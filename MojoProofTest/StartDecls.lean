@@ -13,8 +13,9 @@ that the importer's check does not see (`parsedFnMsg`), and of the start of hand
   generic `ptr`, then cast back to space 3, is unsupported at the load; loaded as
   `ptr addrspace(3)`, it is `@g`, and the word stored through it reads back;
 * an `atomicrmw`'s width at the program's layout (`Func.rmwBad`): `xchg` of `<2 x ptr>` at
-  `target datalayout = "e-p:48:64"` (96 bits) is refused at import and at the start; at the
-  default 64-bit pointers the import passes and the start, which reads no layout, refuses it;
+  `target datalayout = "e-p:48:64"` (96 bits) is refused at the start, and at import by its
+  layout (`Target.layoutBad`: 48-bit pointers); at NVPTX's layout the import passes, and at
+  `e-p:64:64` the start, which reads no layout, refuses it;
 * a constant against its type at the start (`Func.constTypeBad`, the importer's `Value.typeBad`):
   the shuffle input `<1 x i32> <i32 7, i32 99>` is refused; `<1 x i32> <i32 7>` passes;
 * a zero-lane vector type on a statement (`Func.stmtTyBad`, `Ty.noLanes`): the shuffle mask
@@ -42,7 +43,7 @@ open MojoProofTest.FootEdges (hasText)
 
 /-- The importer's result on text `s`: `"ok"` or its reason. -/
 def importMsg (s : String) : String :=
-  match importBytes s.toUTF8 with
+  match importBytes (Target.nvptx.layoutLine ++ s).toUTF8 with
   | .ok _ => "ok"
   | .error e => e
 
@@ -71,10 +72,11 @@ def xchgAt (dl : String) (n : Nat) : String :=
 
 -- `<2 x ptr>` at 48-bit pointers (LangRef, "'atomicrmw' Instruction": "the type of <value> must
 -- be a type whose bit width is a power of two greater than or equal to eight"; 96 bits): refused
--- at import and at the start; at 64-bit pointers (128 bits) both pass.
-#guard hasText (importMsg (xchgAt "e-p:48:64" 2)) "atomicrmw of an operand whose bit width"
+-- at the start, and at import by its layout, whose pointers the NVPTX backend has not
+-- (`Target.layoutBad`); at NVPTX's layout, of 64-bit pointers (128 bits), the import passes.
+#guard hasText (importMsg (xchgAt "e-p:48:64" 2)) "pointers of address space 0 of 48 bits"
 #guard hasText (parsedFnMsg (xchgAt "e-p:48:64" 2) "k") "atomicrmw of an operand whose bit width"
-#guard importMsg (xchgAt "e-p:64:64" 2) == "ok"
+#guard importMsg (xchgAt (MojoProof.LLVM.Target.nvptx.layouts.headD "") 2) == "ok"
 #guard hasText (parsedFnMsg (xchgAt "e-p:64:64" 2) "k") "where the check reads no layout"
 
 -- The shuffle input `<1 x i32> <i32 7, i32 99>` (LangRef, "Complex Constants": "the number and

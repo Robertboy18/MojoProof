@@ -70,7 +70,8 @@ def ltBefore : String := ltText ("  store i32 7, ptr %1, align 4\n" ++
 
 /-- The program the importer makes of text `s` (`parse`, then `Module.check` with the empty
 digest). -/
-def prog (s : String) : Except String Program := parse s.toUTF8 >>= (·.check "")
+def prog (s : String) : Except String Program :=
+  parse (Target.nvptx.layoutLine ++ s).toUTF8 >>= (·.check "")
 
 -- The importer accepts the four texts.
 #guard [ltOk, ltGep, ltAfter, ltBefore].all fun s => (prog s) matches .ok _

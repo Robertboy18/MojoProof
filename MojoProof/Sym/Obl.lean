@@ -1009,7 +1009,8 @@ partial def nodeEval (V S : Expr) (j : Nat) (nd : Expr) : M (Expr × Expr) := do
         try use ``intBin_sdiv_ofNat (named ++ [(`fl, fl)]) [.dec, .arith, .arith, .arith]
         catch _ => use ``intBin_sdiv_neg (named ++ [(`fl, fl)]) [.dec, .arith, .arith, .arith]
       | some ``BinOp.xor => use ``intBin_xor_ofNat (named ++ [(`fl, fl)]) [.arith, .arith]
-      -- `shl` by a number below the width, with nothing shifted out: the product by `2 ^ k`
+      -- `shl` of `a` by a number `k` below the width whose product `a * 2 ^ k` is below half the
+      -- range (`2 * (a * 2 ^ k) < 2 ^ w`, so it is nonnegative as a signed word too): that product
       | some ``BinOp.shl =>
         use ``intBin_shl_ofNat [(`w, w), (`a, Ka), (`k, Kb)] [.pf fl, .dec, .arith]
       -- `or` of a multiple `x * 2 ^ k` and a word below `2 ^ k`: their sum
@@ -1148,7 +1149,7 @@ partial def nodeEval (V S : Expr) (j : Nat) (nd : Expr) : M (Expr × Expr) := do
         return hint sp (← instantiateMVars (← inferType sp)).headBeta
     fin (← use ``SNode.eval_gep_at (at_ ++ [(`lbl, lbl), (`pc, pc)])
       [.kd hF, .kd hP, .rfl, .pf hi, .pf hb, .fn fun t => k t])
-  | (``SNode.fbin, #[fop, fm, _, n, _, _]) =>
+  | (``SNode.fbin, #[fop, fm, ft, n, _, _]) =>
     let args := nd.getAppArgs
     let (_, ha) ← op args[4]!
     let (_, hb) ← op args[5]!
@@ -1166,8 +1167,22 @@ partial def nodeEval (V S : Expr) (j : Nat) (nd : Expr) : M (Expr × Expr) := do
       catch _ =>
         (s.restore : MetaM Unit)
         rflOrHyp t
-    fin (← use ``SNode.eval_fbin_ofFloat [(`op, fop), (`fm, fm), (`n, n)]
-      [.pf ha, .pf hb, .fn noProds, .fn noProds, .rfl, .rfl, .rfl, .rfl])
+    let s ← (saveState : MetaM Meta.SavedState)
+    try
+      fin (← use ``SNode.eval_fbin_ofFloat [(`op, fop), (`fm, fm), (`n, n)]
+        [.pf ha, .pf hb, .fn noProds, .fn noProds, .rfl, .rfl, .rfl, .rfl])
+    catch e =>
+      (s.restore : MetaM Unit)
+      -- operands that are words of no float's form (a load's bytes): the node's word, of no
+      -- known form (`SNode.eval_fbin_bits`, `Classical.choose`), when the operation is no `frem`
+      -- and its flags are at most `contract`
+      let (ex, _) ← try
+          use ``SNode.eval_fbin_bits [(`op, fop), (`fm, fm), (`ft, ft), (`n, n)]
+            [.dec, .dec, .pf ha, .pf hb]
+        catch _ => throw e
+      let sp ← mkAppM ``Classical.choose_spec #[ex]
+      let t := (← instantiateMVars (← inferType sp)).headBeta
+      fin (hint sp t, t)
   | (``SNode.fbinP, #[fop, fm, ft, n, a, b, pa, pb]) =>
     let (x, ha) ← op a
     let (y, hb) ← op b

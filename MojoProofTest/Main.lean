@@ -34,7 +34,8 @@ import MojoProofTest.SymStatic
    another type than the member its indices reach, a `getelementptr` constant written at another
    type than the one its base and indices give, and a global written at another address space
    than its declaration's; the locals' check (`Func.defBad`) refuses a local no parameter or
-   statement defines, a result name on a `store` or a `void` call, and a statement whose written
+   statement defines, a result name on a `store` or a `void` call (in a module built otherwise:
+   in text the parser refuses the name first, at its line), and a statement whose written
    types give no result type (an `extractvalue` index past its type, an `extractelement` or
    `shufflevector` of a non-vector, a `getelementptr` base that is no pointer); each with its
    accepted neighbour. The locals' check also refuses a use whose definition does not dominate
@@ -88,7 +89,7 @@ def entryBranchTwin : String :=
   "  br i1 %c, label %done, label %set\nset:\n  store i32 7, ptr %0, align 4\n" ++
   "  br label %head\ndone:\n  ret void\n}\n"
 
-#guard importBytes entryBranchTwin.toUTF8 matches .ok _
+#guard importBytes (Target.nvptx.layoutLine ++ entryBranchTwin).toUTF8 matches .ok _
 
 /-- A kernel whose entry block starts with a `phi`, which LangRef ("Functions") forbids (the entry
 block has no predecessors) and `Module.check` refuses. -/
@@ -104,14 +105,14 @@ def entryPhiTwin : String :=
   "  %j = add i32 %i, 1\n  %c = icmp eq i32 %j, 4\n  br i1 %c, label %done, label %head\n" ++
   "done:\n  ret void\n}\n"
 
-#guard importBytes entryPhiTwin.toUTF8 matches .ok _
+#guard importBytes (Target.nvptx.layoutLine ++ entryPhiTwin).toUTF8 matches .ok _
 
 /-- A kernel storing `v` of type `t` through its argument. -/
 def storeText (t v : String) : String :=
   s!"define ptx_kernel void @k(ptr %0) \{\n  store {t} {v}, ptr %0, align 1\n  ret void\n}\n"
 
 -- The `i8` neighbour of the refused `store void` kernels is accepted.
-#guard importBytes (storeText "i8" "0").toUTF8 matches .ok _
+#guard importBytes (Target.nvptx.layoutLine ++ storeText "i8" "0").toUTF8 matches .ok _
 
 /-- A kernel with parameters `ps` and body `b` (before its `ret void`). -/
 def kernelText (ps b : String) : String :=
@@ -125,11 +126,14 @@ def groupText (g : String) : String :=
 -- The neighbours of the refused types with no size and alignments, with a sized type (`[0 x i8]`)
 -- or an alignment LangRef allows (`2 ^ 32`, the largest; 0 on a global, the ABI alignment), are
 -- accepted.
-#guard importBytes (kernelText "ptr byval([0 x i8]) %0" "").toUTF8 matches .ok _
+#guard importBytes (Target.nvptx.layoutLine ++
+  kernelText "ptr byval([0 x i8]) %0" "").toUTF8 matches .ok _
 -- The neighbours of the refused `byval` parameters (an `i32` marked byval, a pointer marked byval
 -- twice): a pointer marked byval once, with a scalar's or a struct's type, is accepted.
-#guard importBytes (kernelText "ptr byval(i32) %0" "").toUTF8 matches .ok _
-#guard importBytes (kernelText "ptr byval({ ptr, i64 }) %0" "").toUTF8 matches .ok _
+#guard importBytes (Target.nvptx.layoutLine ++
+  kernelText "ptr byval(i32) %0" "").toUTF8 matches .ok _
+#guard importBytes (Target.nvptx.layoutLine ++
+  kernelText "ptr byval({ ptr, i64 }) %0" "").toUTF8 matches .ok _
 -- The neighbours of the refused operand classes (the `refusals` list): `add nsw i32`, `fadd
 -- contract float`, `fadd <2 x float>`, `icmp eq ptr`, `fcmp oeq float`; and of the `label`
 -- result: an `i32` result.
@@ -138,7 +142,8 @@ def groupText (g : String) : String :=
   kernelText "<2 x float> %0" "  %r = fadd <2 x float> %0, %0\n",
   kernelText "ptr %0" "  %r = icmp eq ptr %0, %0\n",
   kernelText "float %0" "  %r = fcmp oeq float %0, %0\n",
-  "define i32 @f() {\n  ret i32 0\n}\n"].all fun s => importBytes s.toUTF8 matches .ok _
+  "define i32 @f() {\n  ret i32 0\n}\n"].all
+  fun s => importBytes (Target.nvptx.layoutLine ++ s).toUTF8 matches .ok _
 -- The neighbours of the refused operand classes at fixed positions (the `refusals` list): a
 -- `load`'s and a `store`'s address of type `ptr`, an `alloca`'s count of type `i32`,
 -- `atomicrmw add` of an `i32` and `atomicrmw fadd` of a `float` on a `ptr`.
@@ -147,7 +152,7 @@ def groupText (g : String) : String :=
   kernelText "i32 %0" "  %r = alloca i8, i32 %0, align 1\n",
   kernelText "ptr %0, i32 %1" "  %r = atomicrmw add ptr %0, i32 %1 monotonic, align 4\n",
   kernelText "ptr %0, float %1" "  %r = atomicrmw fadd ptr %0, float %1 monotonic, align 4\n"].all
-  fun s => importBytes s.toUTF8 matches .ok _
+  fun s => importBytes (Target.nvptx.layoutLine ++ s).toUTF8 matches .ok _
 -- The neighbours of the refused attributes on a value of another type (the `refusals` list): a
 -- `range` of the parameter's integer type, of a vector of integers' element type, wrapping or
 -- the empty `0, 0`, on an `i32` result and at a call's `i32` argument; `immarg` on a parameter of
@@ -163,7 +168,7 @@ def groupText (g : String) : String :=
   "declare void @llvm.lifetime.start.p0(ptr)\n" ++
     "define ptx_kernel void @k() {\n  %a = alloca i32, align 4\n" ++
     "  call void @llvm.lifetime.start.p0(ptr elementtype(i32) %a)\n  ret void\n}\n"].all
-  fun t => importBytes t.toUTF8 matches .ok _
+  fun t => importBytes (Target.nvptx.layoutLine ++ t).toUTF8 matches .ok _
 -- The neighbours of the refused attributes of pointers on a value of another type (the
 -- `refusals` list): each on a pointer parameter, `align` on a vector of pointers, `noalias` on a
 -- pointer result and `nonnull` at a call's pointer argument.
@@ -174,8 +179,9 @@ def groupText (g : String) : String :=
   "define void @p(ptr %0) {\n  ret void\n}\n" ++
     "define ptx_kernel void @k(i32 %0, ptr %1) {\n  call void @p(ptr nonnull %1)\n" ++
     "  ret void\n}\n"].all
-  fun t => importBytes t.toUTF8 matches .ok _
-#guard importBytes (kernelText "ptr %0" "  %p = alloca [0 x i8], align 1\n").toUTF8 matches .ok _
+  fun t => importBytes (Target.nvptx.layoutLine ++ t).toUTF8 matches .ok _
+#guard importBytes (Target.nvptx.layoutLine ++
+  kernelText "ptr %0" "  %p = alloca [0 x i8], align 1\n").toUTF8 matches .ok _
 -- The neighbours of the refused kernel result, `byref`, `sret`, payloads and pairs (the
 -- `refusals` list): `byref(i32)` on a `ptr` parameter, `sret(i32)` on one of a `void` function,
 -- `memory(argmem: read)`, `memory(read, argmem: readwrite)`, `captures(none)`, `captures(ret:
@@ -186,10 +192,12 @@ def groupText (g : String) : String :=
   groupText "memory(read, argmem: readwrite)",
   kernelText "ptr captures(none) %0, ptr captures(ret: address, provenance) %1" "",
   groupText "noinline"].all
-  fun t => importBytes t.toUTF8 matches .ok _
-#guard importBytes (kernelText "ptr %0" "  store i8 1, ptr %0, align 4294967296\n").toUTF8 matches
+  fun t => importBytes (Target.nvptx.layoutLine ++ t).toUTF8 matches .ok _
+#guard importBytes (Target.nvptx.layoutLine ++
+  kernelText "ptr %0" "  store i8 1, ptr %0, align 4294967296\n").toUTF8 matches
   .ok _
-#guard importBytes ("@g = internal addrspace(3) global i8 undef, align 0\n" ++
+#guard importBytes (Target.nvptx.layoutLine ++
+  "@g = internal addrspace(3) global i8 undef, align 0\n" ++
   kernelText "ptr %0" "").toUTF8 matches .ok _
 
 /-- A kernel `@k(ptr %out)` storing the constant `c` of type `t` through `%out`. -/
@@ -307,9 +315,12 @@ def qDef : String := "define void @q(ptr byref(i32) %0) {\n  ret void\n}\n"
 -- of `@g`, whose parameter is marked so too; the unmarked call `@h(i32 0)`; the unmarked pointer
 -- argument of `@p`, whose parameter is unmarked; a result marked `noundef`; a group holding the
 -- function attribute `nounwind`, named by a kernel.
-#guard importBytes (typedText gDef "  call void @g(ptr byval(i32) %1)\n").toUTF8 matches .ok _
-#guard importBytes (typedText hDef "  call void @h(i32 0)\n").toUTF8 matches .ok _
-#guard importBytes (typedText pDef "  call void @p(ptr %1)\n").toUTF8 matches .ok _
+#guard importBytes (Target.nvptx.layoutLine ++
+  typedText gDef "  call void @g(ptr byval(i32) %1)\n").toUTF8 matches .ok _
+#guard importBytes (Target.nvptx.layoutLine ++
+  typedText hDef "  call void @h(i32 0)\n").toUTF8 matches .ok _
+#guard importBytes (Target.nvptx.layoutLine ++
+  typedText pDef "  call void @p(ptr %1)\n").toUTF8 matches .ok _
 -- The accepted neighbours of the call boundary's and the signature's refusals: `byref(i32)` and
 -- `zeroext` on both sides; `nonnull`, an optimization attribute, at the call only; `returned` on
 -- the `i32` parameter of an `i32` function and on the `ptr` one of a `ptr` function, and a call
@@ -321,8 +332,9 @@ def qDef : String := "define void @q(ptr byref(i32) %0) {\n  ret void\n}\n"
     "  %r = call i32 @h(i32 returned %0)\n",
   "define ptr @h(ptr returned %0) {\n  ret ptr %0\n}\n",
   groupText "memory(write, argmem: read)"].all
-  fun t => importBytes t.toUTF8 matches .ok _
-#guard importBytes "define noundef i32 @f() {\n  ret i32 0\n}\n".toUTF8 matches .ok _
+  fun t => importBytes (Target.nvptx.layoutLine ++ t).toUTF8 matches .ok _
+#guard importBytes (Target.nvptx.layoutLine ++
+  "define noundef i32 @f() {\n  ret i32 0\n}\n").toUTF8 matches .ok _
 -- The accepted neighbours of the refused kinds of value, signatures, integer flags and fast-math
 -- flags (the `refusals` list): a result marked `zeroext`, an `i8` parameter marked `signext`; a
 -- declaration's parameter marked `immarg`, and `immarg` with `range`; `or disjoint`,
@@ -338,14 +350,15 @@ def qDef : String := "define void @q(ptr byref(i32) %0) {\n  ret void\n}\n"
   kernelText "ptr %0" "  %r = getelementptr inbounds nuw i8, ptr %0, i64 1\n",
   "define float @g(float %0) {\n  ret float %0\n}\n" ++
     kernelText "ptr %0" "  %x = call fast float @g(float 1.0)\n"].all
-  fun t => importBytes t.toUTF8 matches .ok _
+  fun t => importBytes (Target.nvptx.layoutLine ++ t).toUTF8 matches .ok _
 -- The neighbours of the refused placements (the `refusals` list: `noundef` in a group, `sret` on
 -- a result): `noundef` and `sret(i32)` on a kernel's parameter; and of the refused width
 -- `i8388609`: a parameter of type `i8388608`, the widest LangRef allows.
 #guard [kernelText "i32 noundef %0" "", kernelText "ptr sret(i32) %0" "",
-  kernelText "i8388608 %0" ""].all fun t => importBytes t.toUTF8 matches .ok _
-#guard importBytes
-  "attributes #0 = { nounwind }\ndefine ptx_kernel void @k() #0 {\n  ret void\n}\n".toUTF8
+  kernelText "i8388608 %0" ""].all
+  fun t => importBytes (Target.nvptx.layoutLine ++ t).toUTF8 matches .ok _
+#guard importBytes (Target.nvptx.layoutLine ++
+  "attributes #0 = { nounwind }\ndefine ptx_kernel void @k() #0 {\n  ret void\n}\n").toUTF8
   matches .ok _
 
 /-- The declaration of the intrinsic `llvm.nvvm.read.ptx.sreg.tid.x`. -/
@@ -482,7 +495,8 @@ info: ["type mismatch in '@k' (block '%2', statement 0): insertvalue of a value 
 -- Import refusals by the locals' check (`Func.defBad`), each followed by its accepted neighbour:
 -- `%ghost`, which nothing defines, as a statement's operand (`%0`) and as a `ret`'s (`ret i32 0`);
 -- a result name on a `store` and on a call of the `void` `@h` (the store and the call without
--- one); an `extractvalue` at index 1 of `{ i32 }` and at index 2 of `[2 x i32]` (index 0 and 1);
+-- one), which the parser refuses first, at the name's line; an `extractvalue` at index 1 of
+-- `{ i32 }` and at index 2 of `[2 x i32]` (index 0 and 1);
 -- an `extractelement` of an `i32` (of a `<2 x i32>`); a `shufflevector` of `i32`s (of
 -- `<2 x i32>`s); a `getelementptr` on an `i32` base (on the `ptr` `%1`).
 /--
@@ -490,10 +504,10 @@ info: ["not well formed: %ghost, which no parameter or statement defines in '@k'
   statement 0)", "ok",
   "not well formed: %ghost, which no parameter or statement defines in '@f' (block '%0',
   terminator)", "ok",
-  "not well formed: a result name on a store, which has no result in '@k' (block '%2', statement
-  0)", "ok",
-  "not well formed: a result name on a call of result type void, which has no result in '@k'
-  (block '%2', statement 0)", "ok",
+  "line 2: a result name on an instruction that has no result, a store or a call of type void
+  (LangRef, \"Void Type\": \"The void type does not represent any value\")", "ok",
+  "line 5: a result name on an instruction that has no result, a store or a call of type void
+  (LangRef, \"Void Type\": \"The void type does not represent any value\")", "ok",
   "not well formed: extractvalue at indices 1, not within the type { i32 } in '@k' (block '%2',
   statement 0)", "ok",
   "not well formed: extractvalue at indices 2, not within the type [2 x i32] in '@k' (block '%2',
@@ -522,6 +536,15 @@ info: ["not well formed: %ghost, which no parameter or statement defines in '@k'
     "<2 x i32> zeroinitializer\n"),
   typedText "" "  %3 = getelementptr i8, i32 %0, i64 1\n",
   typedText "" "  %3 = getelementptr i8, ptr %1, i64 1\n"].map importMsg
+
+-- A module built otherwise, which the parser does not read, reaches the locals' check with a
+-- result name on a `store` or a `void` call (`Stmt.defBad`).
+#guard Stmt.defBad {}
+    { res := some 0, inst := .store false ⟨.int 32, .int 1⟩ ⟨.ptr 0, .loc 1⟩ (some 4) } ==
+  some "a result name on a store, which has no result"
+#guard Stmt.defBad {} { res := some 0, inst := .call {} .void (.fn "h") [] } ==
+  some "a result name on a call of result type void, which has no result"
+#guard Stmt.defBad {} { res := none, inst := .call {} .void (.fn "h") [] } == none
 
 /-- The function `@f(i1 %c)`: block `%entry` sets `%a` and branches on `%c` to `%then` or
 `%else`, which run `t` and `e` and branch to `%join`, which runs `j` and returns the `i32` `r`. -/
@@ -676,16 +699,16 @@ def switchPhi (ps : String) : String :=
 -- `%entry` to `%b`, which need two pairs for `%entry` of one value (accepted), not one and not two
 -- of different values; and a loop header's `phi` of the back edge (`loopText`, accepted).
 /--
-info: ["not well formed: a phi pair for '%bogus', which is no block in '@f' (block '%join',
+info: ["not well formed: a phi pair for '%bogus', which is no block, in '@f' (block '%join',
   statement 0)",
   "not well formed: a branch to '%nowhere', which is no block, in '@f' (block '%entry',
   terminator)",
-  "not well formed: no phi pair for the predecessor '%else' in '@f' (block '%join', statement 0)",
-  "not well formed: a phi pair for '%entry', which does not branch to this block in '@f' (block
+  "not well formed: no phi pair for the predecessor '%else', in '@f' (block '%join', statement 0)",
+  "not well formed: a phi pair for '%entry', which does not branch to this block, in '@f' (block
   '%join', statement 0)", "ok", "ok",
-  "not well formed: 1 phi pair for '%entry', which branches to this block 2 times in '@f' (block
+  "not well formed: 1 phi pair for '%entry', which branches to this block 2 times, in '@f' (block
   '%b', statement 0)",
-  "not well formed: two phi pairs for '%entry' with different values in '@f' (block '%b',
+  "not well formed: two phi pairs for '%entry' with different values, in '@f' (block '%b',
   statement 0)", "ok"]
 -/
 #guard_msgs (whitespace := lax) in
@@ -840,10 +863,10 @@ def switch8 (k k' : String) : String :=
 -- does not reach (LangRef, "'phi' Instruction": "PHI instructions must be first in a basic
 -- block"). Accepted: the cases `i8 -1` and `i8 127`, and the `add` after the `phi`.
 /--
-info: ["not well formed: two switch cases of value 255 at i8 in '@f' (block '%entry', terminator)",
-  "not well formed: two switch cases of value 1 at i8 in '@f' (block '%entry', terminator)", "ok",
-  "not well formed: a phi after a statement that is no phi in '@f' (block '%join', statement 1)",
-  "not well formed: a phi after a statement that is no phi in '@f' (block '%u', statement 1)", "ok"]
+info: ["not well formed: two switch cases of value 255 at i8, in '@f' (block '%entry', terminator)",
+  "not well formed: two switch cases of value 1 at i8, in '@f' (block '%entry', terminator)", "ok",
+  "not well formed: a phi after a statement that is no phi, in '@f' (block '%join', statement 1)",
+  "not well formed: a phi after a statement that is no phi, in '@f' (block '%u', statement 1)", "ok"]
 -/
 #guard_msgs (whitespace := lax) in
 #eval [switch8 "-1" "255", switch8 "1" "1", switch8 "-1" "127",
@@ -859,9 +882,9 @@ info: ["not well formed: two switch cases of value 255 at i8 in '@f' (block '%en
 -- one register twice; refused, `0` and `1`, and `undef` and `poison` (two constants).
 /--
 info: ["ok", "ok", "ok",
-  "not well formed: two phi pairs for '%entry' with different values in '@f' (block '%b', statement
+  "not well formed: two phi pairs for '%entry' with different values, in '@f' (block '%b', statement
   0)",
-  "not well formed: two phi pairs for '%entry' with different values in '@f' (block '%b', statement
+  "not well formed: two phi pairs for '%entry' with different values, in '@f' (block '%b', statement
   0)"]
 -/
 #guard_msgs (whitespace := lax) in
@@ -1022,7 +1045,8 @@ def roundTrips (src : String) : Bool :=
   %4 = zext nneg i32 %3 to i64\n  %5 = uitofp nneg i32 %0 to float\n  ret void\n}\n\
   declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()\nattributes #0 = { nounwind }\n"
 
-/-- Inputs outside the subset, with a fragment the refusal must contain. -/
+/-- Inputs outside the subset, with a fragment the refusal must contain; `main` reads each through
+`atNvptx`. -/
 def refusals : List (String × String) :=
   [("define void @f() {\n  invoke void @g()\n  ret void\n}", "unsupported instruction 'invoke'"),
    ("@g = global <{ i32 }> zeroinitializer", "unsupported type 'packed struct'"),
@@ -1378,6 +1402,14 @@ def refusals : List (String × String) :=
       ptr addrspace(1) %1, i32 16)\n",
     "\"r,l,n\" in '@k': an argument with attributes")]
 
+/-- Text `s` with NVPTX's first layout line in front (`Target.nvptx.layoutLine`, which ends in a
+space and no line break, so `s`'s lines keep their numbers) when `s` has no `target datalayout`
+line of its own, and `s` itself otherwise: a refusal's text is then refused at the check its
+fragment names, not at the layout check (`Module.layoutBad`, which refuses a module with no layout
+line). -/
+def atNvptx (s : String) : String :=
+  if (s.splitOn "target datalayout").length > 1 then s else Target.nvptx.layoutLine ++ s
+
 /-- The tab-separated rows of a file without its header. -/
 def rows (path : System.FilePath) : IO (List (List String)) := do
   let ls := (← IO.FS.lines path).toList.filter (· ≠ "")
@@ -1396,7 +1428,7 @@ def main (args : List String) : IO UInt32 := do
     let h := SHA256.hex msg.toUTF8
     unless h = d do fails := fails.push s!"sha256 \"{msg}\": {h}"
   for (src, frag) in refusals do
-    match importBytes src.toUTF8 with
+    match importBytes (atNvptx src).toUTF8 with
     | .ok _ => fails := fails.push s!"accepted: {src}"
     | .error e =>
       unless (e.splitOn frag).length > 1 do fails := fails.push s!"refusal '{e}' lacks '{frag}'"

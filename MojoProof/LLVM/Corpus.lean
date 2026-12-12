@@ -6,9 +6,10 @@ import MojoProof.LLVM.Quote
 `mojo_corpus "<path>" as <name> "<directory>" ...` takes the rows of `tests/corpus/MANIFEST.tsv`
 that its arguments name, in the order of the arguments (a path names its row, a directory every
 row under it; no argument names every row), and runs `mojo_import`'s steps on each: the file's
-SHA-256 must be the row's digest, and the importer (`parse`, then `Module.check`) must accept the
-file, unless `tests/corpus/REFUSALS.tsv` (no file: no refusals) lists it, when it must refuse it
-with exactly the listed reason and nothing is added. An accepted file is added by `mojo_import`'s
+SHA-256 must be the row's digest, and the importer (`parse`, `Module.expandAsm`, then
+`Module.check`, the steps of `importBytes`) must accept the file, unless
+`tests/corpus/REFUSALS.tsv` (no file: no refusals) lists it, when it must refuse it with exactly
+the listed reason and nothing is added. An accepted file is added by `mojo_import`'s
 core (`quoteProgram`: the definitions of its blocks, functions, module and program, the evaluation
 check and the printed-token check), in the current namespace, under the name its argument gives
 with `as` (the argument, a path or a directory, must then name one row, not a refused one), or
@@ -71,14 +72,15 @@ def corpusPlan (rows refs : List (String × String)) (args : List (String × Opt
 
 /-- The checks of mojo_corpus on one row: the file `path` with bytes `bytes`, its manifest digest
 `digest` and its listed refusal `r`. Its SHA-256 must be `digest`; then the importer's program
-when it accepts the file and `r` is `none` (to be added), `none` when it refuses it with exactly
+(`importBytes`' steps: parse, expand Triton's predicated inline PTX, check) when it accepts the
+file and `r` is `none` (to be added), `none` when it refuses it with exactly
 `r`, and a failure otherwise. -/
 def corpusRow (path digest : String) (bytes : ByteArray) (r : Option String) :
     Except String (Option Program) := do
   let h := SHA256.hex bytes
   unless h == digest do
     throw s!"mojo_corpus: {path} has sha256 {h}, the manifest {digest}: the file changed"
-  match parse bytes >>= (·.check h), r with
+  match parse bytes >>= Module.expandAsm >>= (·.check h), r with
   | .ok prog, none => return some prog
   | .error e, some r =>
     if e == r then return none

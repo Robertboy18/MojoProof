@@ -380,6 +380,26 @@ MojoProof.Sym.Kernel.pins_loop
 MojoProof.Sym.Kernel.pins_loop_words
 MojoProof.Sym.Kernel.loop_pins
 MojoProof.Sym.Kernel.accLoop_cell_ofRound
+# a block's summary on its edge into blocks with phis: the valuation it enters, and a path's
+# summaries on its edges (MojoProof/Kernels/FootEdge)
+MojoProof.Sym.Summary.intoWith_edge
+# the footprint theorems' forms at a footprint of the paths themselves, each a corollary of its
+# form at the footprint of the paths read on their edges, which no proof reads now
+# (MojoProof/Kernels/FootStep, FootGuard)
+MojoProof.Sym.Kernel.safe_of_foot
+MojoProof.Sym.Kernel.safe_of_foot_ro
+# the values of a float sum between words, which the vector add's tests read, and the kernel
+# theorem of an elementwise kernel with no byval parameter at a footprint's caller's side, and of
+# such an add of floats of one format against TorchLean's sum (MojoProof/Kernels/FootAdd, FootRaw)
+MojoProof.Sym.SNode.eval_bitcast_ofBits
+MojoProof.Sym.SNode.eval_bitcast_toBits
+MojoProof.Sym.SNode.eval_fadd_ofBits
+MojoProof.Sym.Kernel.sound_ptrs_foot
+MojoProof.Sym.Kernel.sound_ptrs_add
+# the add's theorem against the floats the caller's input blocks hold, and a tensor held as words
+# held as floats of their width, which the vector add's instance reads (MojoProof/Kernels/FootRaw)
+MojoProof.Sym.Kernel.sound_ptrs_add_bufs
+MojoProof.Sym.Mem.Holds.int_iff_fp
 # block checker (Sym/Block, Sym/Term, Sym/Loop, Sym/PtrMem)
 MojoProof.Sym.Block.sound
 MojoProof.Sym.Block.sound_pathWith_ptrs
@@ -490,6 +510,8 @@ MojoProof.LLVM.Printer.labelName
 MojoProof.Sym.argsOnlyVal_trap
 MojoProof.LLVM.Intrinsic.candidates_imm
 MojoProof.LLVM.Module.check_lookup_lifetime
+MojoProof.LLVM.Target.nvptxLayout
+MojoProof.LLVM.Target.layoutLine
 # layout laws (MojoProof/Core/Layout/)
 MojoProof.Core.Layout.Lay.compose
 MojoProof.Core.Layout.Lay.call_add
@@ -771,3 +793,13 @@ MojoProof.Sym.Kernel.chaseReg_lastWith
 # the footprint's bound test at no bound, which Kernel.Foot.pre?'s examples read and no proof does
 # (MojoProof/Kernels/FootDec)
 MojoProof.Sem.Kernel.belowAt_nil
+# the block graph's checks: no cycle, and the single-definition check's facts of one block and of
+# the parameters, which no proof reads yet (MojoProof/Sym/Dag)
+MojoProof.LLVM.Func.not_transGen_self
+MojoProof.LLVM.Func.not_param_of_ssa
+MojoProof.LLVM.Func.nodup_results
+# a run of one frame by its blocks: each later block entered after its phis and the path checker's
+# acceptance of the run's blocks, which the block route's last layer will read and no proof reads
+# yet (MojoProof/Sym/DagRun)
+MojoProof.Sym.FrameSteps.entered
+MojoProof.Sym.FrameSteps.coversPath

@@ -34,7 +34,8 @@ transparency `all` (`Meta.whnfHeadPred`, so through any definitions that alias i
 constant `mojo_import`'s core added and recorded with the file it read
 (`MojoProof.LLVM.progFiles`, MojoProof/LLVM/Quote.lean; `boundOf`). Such a constant passed the
 import's checks: its digest is the file's manifest row, and its term evaluates to the importer's
-program and prints back to the file's tokens. The function must unfold the same way to the
+program, the file parsed again prints back to the file's tokens, and the term's module is the
+parsed module's expansion (`Module.expandAsm`). The function must unfold the same way to the
 function constant the import added for one of the file's `ptx_kernel` functions (the program's
 kernel names, `kernelFns`): `Grid.start` starts the function it is given, so a theorem about
 another function (one that only returns) at the kernel's program is about no corpus file. A

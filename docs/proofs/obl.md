@@ -209,10 +209,10 @@ The twins, each checked by `#guard_msgs` and closed after `unfold`: `lane_open` 
 behind `LaneBelow`: node 6 of `%6` open), `entry_open` (`K < 2 ^ 31` behind `Below31`: the `sdiv`
 `%30`, node 24, open), `rounds_open` (`K % 32 = 0` behind `Div32`: the load `%52` of
 `x (32 i + w)`, node 6 of the latch, open) and `matrix_open` (`K N < 2 ^ 29` behind `Small`:
-`gep_buffer2` does not apply to `%55`, so the load `%56` of `B`, node 10, has no address), and
+`gep_buffer2` does not apply to `%55`, so the load `%56` of `B`, node 10, has no address),
 `shared_open` (the shared array's pointer behind `SharedAt`: node 3 of `toBarrier` open),
-`bitcast_open` (`%69` a word behind `Word32`: node 0 of `shflRound 0` open) and `factors_open`
-(`f.prods 67 = none` behind `Unfactored`: the `fadd`, node 1 of `shflRound 0`, open). For
+and `bitcast_open` (`%69` a word behind `Word32`: node 0 of `shflRound 0` open); `factors_bits`
+closes the `fadd`, node 1 of `shflRound 0`, with no premise on its factors. For
 `K` not divisible by 32 the last round reads rows `32 i + w ≥ K`, out of `x` and `B`: the loop
 has no guard (docs/proofs/gemv.md, "The specifications' premises").
 

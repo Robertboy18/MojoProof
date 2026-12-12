@@ -179,46 +179,48 @@ alone, with no specification and no hand-written proof line (MojoProof/Kernels/S
   `n.sound_of` and their elaboration's auxiliary declarations) passes the same check after that run,
   the environment from before the run restored on a refusal (`coversFor`). It adds `n.foot`, its
   `footOf` equation `n.foot_eq` and the family `n.fam` by `mojo_foot`'s code
-  (MojoProof/Kernels/FootCmd.lean, `elabFam`: `Kernel.safe_of_foot_ok`, `Kernel.Safe` at every
-  launch of the footprint's launch test, every arguments and memory of `Kernel.Foot.Pre` and every
-  admission, with `sharedFits` a premise unless `rfl` proves it at every launch), or aliases of
-  earlier ones, and `n.safe_at` as its instance (`Kernel.Foot.pre?_sound`); it runs no thread. Given
-  `data hd`, or `m` an application of `Witness.mem`, with the memory's `next` positive and no block
-  0, it decides each `Kernel.Foot.pre?` as the right side of `Kernel.Foot.pre?_of_data`, which reads
-  only the maps' cells: at vector_addition (IR 793e5fe3, `launch2 2 1 5 1`, three buffers of n
-  floats) the evaluation takes 0.78, 1.52 and 3.19 s and the kernel's check of `n.safe_at` 1.01,
-  1.67 and 3.04 s at n = 8,192, 16,384 and 32,768. Otherwise it reads each byte below each block's
-  size and each read extent (`Mem.checkClosed`, `Mem.dataBytes?`): the evaluation 4.8 s and the
-  check 64.2 s at n = 8,192; at 16,384 it was killed under a 16 GiB cap, no peak measured.
-  `mojo_foot n := P fn` adds the family alone, as `n`, and `n.wit`, its premises at a launch, arguments and memory it finds (the
-  launch test checked first; each buffer at an address a multiple of 16, of its alignment and of a
-  plain pointer's `align` attributes; each plain pointer of no buffer at a read-only global block of
-  its own; no byte built past 2 ^ 20 bytes or 2 ^ 16 values in a `byval` zero value; `n.wit` reads
-  only the maps' cells, `Kernel.Foot.pre?_of_data`), refusing with a reason when it finds none or
-  `Kernel.footOf`, `Kernel.byvalOne` or `Kernel.progOk` refuses. Otherwise it evaluates
-  `Kernel.firstFail` there, then the address check (`Kernel.apartWhy`). When both pass it adds
-  `n.apart`, `Kernel.Sound P fn L args m (fun ch' ω' => ch' = ch ∧ ω' = ω) (fun m => some m.blocks)
-  (Kernel.Apart (fun a => (P.layout.ptr a).1))`, by `Kernel.sound_apart` with the admission and the
-  check decided by `decide +kernel` (the command's one decision); `n.safe_at`, `Kernel.Safe P fn L
-  args m (fun ch' ω' => ch' = ch ∧ ω' = ω) (fun m => some m.blocks)`, by `Kernel.Safe.of_sound` at
-  `n.apart` (the relation dropped; no decision); and the witness `n.obs : L.Valid ∧ ∃ y, Kernel.Obs
-  P fn L args m (fun m => some m.blocks) ch ω y ∧ Kernel.Apart (fun a => (P.layout.ptr a).1) y` (the
-  witness form above, with the check: `Launch.Valid.of_valid (by decide)` for the launch, any closed
-  launch, and `Kernel.Sound.exists_obs` at `n.apart`). The heartbeat limit of one declaration
-  (`maxHeartbeats`, in thousands; 200,000 by default, which the library keeps) is compared with two
-  counts: the elaborator's, the small allocations since the declaration's start, the kernel's in a
-  `decide +kernel` included, at the elaborator's own checks only, none of which runs inside the
-  kernel; and the kernel's, the count of its own type checker's steps, as it goes (past the limit,
-  `(kernel) deterministic timeout`). In `n.apart` no check of the elaborator follows the decision
-  (`n.apart` passes `Kernel.sound_apart`'s `hfn` as the term `rfl`, not by its default, the tactic
-  `rfl`), so there the limit bounds the elaborator's work and the kernel's steps, not the kernel's
-  allocations. (Measured at `naiveW2`, below.) The choice `ch` is the witness's; the tests take the
-  separating choice `Kernel.SepChoice` (below). When the admission does not hold, the command fails
-  with the first obligation left, and adds nothing after `mojo_kernel`'s declarations: `the start
-  faults: <fault>`; `thread <k>: block %<name>: obligation <i> of <n> (<what it says>) does not
-  hold: <fault>`, the first thread none of whose paths is a `Ret` and the first block and obligation
-  on its paths that fails (or `its effects fault`, or `none of the kernel's paths is the one the
-  thread follows`); `race freedom: the trace of the threads, run in turn, has a data race
+  (MojoProof/Kernels/FootCmd.lean, `elabFam` at the paths, `Kernel.safe_of_foot_ok`:
+  `Kernel.footRoute` reads no edges, so only `mojo_foot` takes `Kernel.safe_of_edges_ok`),
+  `Kernel.Safe` at every launch of the footprint's launch test, every arguments and memory of
+  `Kernel.Foot.Pre` and every admission, with `sharedFits` a premise unless `rfl` proves it at every
+  launch), or aliases of earlier ones, and `n.safe_at` as its instance (`Kernel.Foot.pre?_sound`);
+  it runs no thread. Given `data hd`, or `m` an application of `Witness.mem`, with the memory's
+  `next` positive and no block 0, it decides each `Kernel.Foot.pre?` as the right side of
+  `Kernel.Foot.pre?_of_data`, which reads only the maps' cells: at vector_addition (IR 793e5fe3,
+  `launch2 2 1 5 1`, three buffers of n floats) the evaluation takes 0.78, 1.52 and 3.19 s and the
+  kernel's check of `n.safe_at` 1.01, 1.67 and 3.04 s at n = 8,192, 16,384 and 32,768. Otherwise it
+  reads each byte below each block's size and each read extent (`Mem.checkClosed`,
+  `Mem.dataBytes?`): the evaluation 4.8 s and the check 64.2 s at n = 8,192; at 16,384 it was killed
+  under a 16 GiB cap, no peak measured. `mojo_foot n := P fn` adds the family alone, as `n`, and
+  `n.wit`, its premises at a launch, arguments and memory it finds (the launch test checked first;
+  each buffer at an address a multiple of 16, of its alignment and of a plain pointer's `align`
+  attributes; each plain pointer of no buffer at a read-only global block of its own; no byte built
+  past 2 ^ 20 bytes or 2 ^ 16 values in a `byval` zero value; `n.wit` reads only the maps' cells,
+  `Kernel.Foot.pre?_of_data`), refusing with a reason when it finds none or `Kernel.footOf`,
+  `Kernel.byvalOne` or `Kernel.progOk` refuses. Otherwise it evaluates `Kernel.firstFail` there,
+  then the address check (`Kernel.apartWhy`). When both pass it adds `n.apart`, `Kernel.Sound P fn L
+  args m (fun ch' ω' => ch' = ch ∧ ω' = ω) (fun m => some m.blocks) (Kernel.Apart (fun a =>
+  (P.layout.ptr a).1))`, by `Kernel.sound_apart` with the admission and the check decided by `decide
+  +kernel` (the command's one decision); `n.safe_at`, `Kernel.Safe P fn L args m (fun ch' ω' => ch'
+  = ch ∧ ω' = ω) (fun m => some m.blocks)`, by `Kernel.Safe.of_sound` at `n.apart` (the relation
+  dropped; no decision); and the witness `n.obs : L.Valid ∧ ∃ y, Kernel.Obs P fn L args m (fun m =>
+  some m.blocks) ch ω y ∧ Kernel.Apart (fun a => (P.layout.ptr a).1) y` (the witness form above,
+  with the check: `Launch.Valid.of_valid (by decide)` for the launch, any closed launch, and
+  `Kernel.Sound.exists_obs` at `n.apart`). The heartbeat limit of one declaration (`maxHeartbeats`,
+  in thousands; 200,000 by default, which the library keeps) is compared with two counts: the
+  elaborator's, the small allocations since the declaration's start, the kernel's in a `decide
+  +kernel` included, at the elaborator's own checks only, none of which runs inside the kernel; and
+  the kernel's, the count of its own type checker's steps, as it goes (past the limit, `(kernel)
+  deterministic timeout`). In `n.apart` no check of the elaborator follows the decision (`n.apart`
+  passes `Kernel.sound_apart`'s `hfn` as the term `rfl`, not by its default, the tactic `rfl`), so
+  there the limit bounds the elaborator's work and the kernel's steps, not the kernel's allocations.
+  (Measured at `naiveW2`, below.) The choice `ch` is the witness's; the tests take the separating
+  choice `Kernel.SepChoice` (below). When the admission does not hold, the command fails with the
+  first obligation left, and adds nothing after `mojo_kernel`'s declarations: `the start faults:
+  <fault>`; `thread <k>: block %<name>: obligation <i> of <n> (<what it says>) does not hold:
+  <fault>`, the first thread none of whose paths is a `Ret` and the first block and obligation on
+  its paths that fails (or `its effects fault`, or `none of the kernel's paths is the one the thread
+  follows`); `race freedom: the trace of the threads, run in turn, has a data race
   (MojoProof.Core.racy)`; or the broken `!invariant.load` promise (`MojoProof.Core.kept`). When the
   admission holds and the check does not, it fails with `mojo_safe: the addresses at the choice <ch>
   fail the address check at <L>: <why> (<fn>)`, the first block that does not fit (past its space's
@@ -647,73 +649,31 @@ closed form in the launch and the arguments as `Map2.Pre` and `Mat.Pre`
 `Kernel.Safe.of_sound` and the symbolic run, with the per-launch `mojo_safe … at` kept as its
 test.
 
-**The first statement** (a plan: `Kernel.safe_of_foot` is proved, MojoProof/Kernels/FootStep.lean,
-at the contract off, every admission and no `alloca`s (`noAlloca`), with one premise more than
-below: `hG`, each thread's `PathGuard` along each path at its entry valuation on each memory of
-`Kernel.Foot.Keeps`, which `Kernel.safe_of_foot_ro` (MojoProof/Kernels/FootGuard.lean) proves for
-every footprint with no path whose last block exits by a `phi`, its buffers read, written or both;
-`Kernel.footOf` (MojoProof/Kernels/Foot.lean), `Kernel.Foot` and `Kernel.Foot.Pre`
-(MojoProof/Kernels/FootPre.lean), their facts along a run of a path, MojoProof/Kernels/FootRun.lean,
-and the tree check `pathTree`, below, are defined), for a kernel without loops, at its derived
-paths:
-
-```lean
-theorem Kernel.safe_of_foot {contract : Bool} {prog : Program} {fn : Func}
-    {paths : List (List (Nat × List Cond × Summary))}
-    (hc : coversEntryWith contract prog fn paths = true) (ht : pathTree paths = true)
-    {F : Kernel.Foot} (hF : Kernel.footOf prog fn paths = some F)
-    {L : Launch} (hLF : F.launch L = true)
-    {args : List Val} {m : Mem} (hm : m.BytesIn m.Known) (hP : F.Pre fn prog.layout args m)
-    (hf : fn.check prog.module = .ok ())
-    (hg : ∀ g ∈ prog.module.globals.toList,
-      g.addrSpace = 3 ∧ (g.init = none ∧ g.isConst = false ∨ g.init = some .undef))
-    (hfn : prog.entry fn.name = some fn := by rfl)
-    (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
-    Kernel.Safe prog fn L args m (fun _ _ => True) (fun m => some m.blocks)
-```
-
-with the caller's side the structure `Kernel.Foot.Pre` of
-the kernel `fn`: the memory's closure, the arguments' fit to `fn`'s parameters (four fields), five
-fields that read the footprint
-(`Kernel.argBlock fn args i`: the block that argument `i` names, a pointer at offset 0 for a
+**The statement.** `Kernel.safe_of_edges` (MojoProof/Kernels/FootStep.lean) gives `Kernel.Safe
+prog fn L args m adm (fun m => some m.blocks)` for a kernel without loops at its derived paths,
+at the contract off and every admission `adm`, from: the footprint of the paths' edges
+`Kernel.footOf prog fn (paths.map (Kernel.edges fn)) = some F` (MojoProof/Kernels/FootEdge.lean:
+a `phi` exit before a path's last block becomes the edge's entries and a `cond` exit),
+`Kernel.edgesOk` of each path, the entry check `coversEntryWith`, the tree check
+`Kernel.treeOk` (below), no `alloca`s (`noAlloca`), a launch of `F`'s launch test, arguments and
+memory of `F.Pre`, the kernel's check, globals of the start's kinds, the auto-params `hfn` and
+`hsh`, and `hG`: each thread's `PathGuard` along each path at its entry valuation on each memory
+of `Kernel.Foot.Keeps`, which `Kernel.safe_of_edges_ro` (MojoProof/Kernels/FootGuard.lean) proves
+for every footprint with no path whose last block exits by a `phi`. `Kernel.safe_of_foot` is its
+corollary at paths with no `phi` exit before the last block (`Kernel.edges_of_foot`). The
+caller's side is the structure `Kernel.Foot.Pre` (MojoProof/Kernels/FootPre.lean), fifteen fields:
+the memory's closure (`closed`), the arguments' fit to `fn`'s parameters (`arity`, `byval`, `attrs`,
+`placed`), five that read the footprint (`bufs`, `apart`, `scalars`, `data`, `nowrap`;
+`Kernel.argBlock fn args i` is the block that argument `i` names, a pointer at offset 0 for a
 pointer parameter, `Param.pointer`, or a struct whose first element is one for a buffer
 parameter, `Param.buffer`; `none` for any other parameter or value), `typed`, the start's
 argument check, which the others do not give (an `i8` word at an `i32` parameter meets them,
-MojoProofTest/PreDec.lean:182), `ints`, each product factor's argument (`Kernel.Foot.factors`) a
+MojoProofTest/PreDec.lean:185), `ints`, each product factor's argument (`Kernel.Foot.factors`) a
 word, `maps`, each `i32` cell of a map's block (four bytes from a multiple of 4 within the
 block's size) that decodes to a word holding one below the map's term, `words`, each word
-parameter's argument a word of its width, and `below`, each bound's extent at most its number. A cell that decodes to no word, such as poison bytes,
-is not constrained, and `data` asks data bytes only through the buffer's extent, which can be
-less than the block's size (`Mem.Buffer`):
-
-```lean
-structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : List Val) (m : Mem) :
-    Prop where
-  closed : m.Closed args
-  arity : args.length = fn.params.length
-  byval : ∀ p v, (p, v) ∈ fn.params.zip args → ∀ t, Attr.ty "byval" t ∈ p.attrs →
-    ∃ bs, l.encode t v = some bs ∧ l.decode t bs = some v
-  attrs : ∀ p v, (p, v) ∈ fn.params.zip args → (∀ t, Attr.ty "byval" t ∉ p.attrs) →
-    ∀ m' : Mem, m.KeepsBlocks m' → withAttrs l m' p.ty p.attrs v = .ok v
-  placed : fn.byvalPlaced l args = true
-  bufs : ∀ e ∈ F.bufs, ∃ c, Kernel.argBlock fn args e.param = some c ∧
-    m.Buffer c (e.extent.eval args) e.align e.writes ∧ m.Fits l c (e.extent.eval args)
-  apart : (F.bufs.map fun e => Kernel.argBlock fn args e.param).Nodup
-  scalars : ∀ s ∈ F.scalars, ∃ v : BitVec s.width, args[s.param]? = some (.bits s.width v) ∧
-    v.toNat < s.bound
-  data : ∀ e ∈ F.bufs, e.reads = true → ∃ c, Kernel.argBlock fn args e.param = some c ∧
-    m.DataBytes c (e.extent.eval args)
-  nowrap : ∀ e ∈ F.bufs, ∃ c, Kernel.argBlock fn args e.param = some c ∧
-    e.extent.eval args < 2 ^ ((l.ptr e.space).1 - 1) ∧ m.FitsIn l c e.space (e.extent.eval args)
-  typed : fn.checkArgs l m args = .ok ()
-  ints : ∀ q ∈ F.factors, ∀ (p : Param) (w : Nat), fn.params[q]? = some p →
-    p.ty = .int w → p.byval? = none → ∃ v : BitVec w, args[q]? = some (.bits w v)
-  maps : ∀ q T, (q, T) ∈ F.maps → ∃ c b, Kernel.argBlock fn args q = some c ∧
-    m.blocks c = some b ∧ ∀ i, 4 * i + 4 ≤ b.size → ∀ w (v : BitVec w),
-      l.decode (.int 32) (b.read (4 * i) 4) = some (.bits w v) → v.toNat < T.eval args
-  words : ∀ q w, (q, w) ∈ F.words → ∃ v : BitVec w, args[q]? = some (.bits w v)
-  below : ∀ T c, (T, c) ∈ F.below → T.eval args ≤ c
-```
+parameter's argument a word of its width, and `below`, each bound's extent at most its number. A
+cell that decodes to no word, such as poison bytes, is not constrained, and `data` asks data
+bytes only through the buffer's extent, which can be less than the block's size (`Mem.Buffer`).
 
 - **The memory's closure is a field of `F.Pre`, `closed`, not a premise beside it**.
   `Mem.Buffer` (MojoProof/Sem/Precond.lean:208) constrains the one block it names, while
@@ -724,7 +684,7 @@ structure Kernel.Foot.Pre (F : Kernel.Foot) (fn : Func) (l : Layout) (args : Lis
   side, the one test the per-launch check runs (as `Map2.Pre`'s and `Mat.Pre`'s `closed`,
   Precond.lean). `footOf` computes `F.bufs`, `F.scalars`, `F.launch`, `F.maps` (`Kernel.footMaps`,
   `Kernel.Foot.mapWit`) and `F.words` (`Kernel.bitWords`); `closed`, the four fields of the
-  arguments' fit (`arity`, `byval`, `attrs`, `placed`: below, at `hs`) and `typed` are fixed by the
+  arguments' fit (`arity`, `byval`, `attrs`, `placed`) and `typed` are fixed by the
   structure. Its instances:
   vector_addition's footprint `vaddF`, computed by `footOf` from its two paths (`vaddF_of`; its
   value by evaluation, `vaddF_eq`; MojoProof/Kernels/VaddFoot.lean), with a full satisfying launch,
@@ -851,15 +811,19 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
   access; the footprint's spaces are the accesses' own, which `footOf` checks. Its bounds are
   proved (route step 2, `Kernel.Foot.acc_ptr`).
 - **Exhaustiveness is the tree check, `ht`, a `Bool` the kernel evaluates, not a premise on the
-  threads**. `coversEntryWith` checks each path of the list and accepts `[]`
-  (MojoProof/Sym/Kernel.lean:305), while `Kernel.sound_of_paths` needs every thread to return
-  along some path of it (its `H`, `∃ ps ∈ paths`, :607), so footprints checked on the list say
+  threads**: `Kernel.treeOk paths` (MojoProof/Kernels/FootSafe.lean), `pathTree paths` or
+  `pathTree` of the paths with the constant `true` a word at each block (`Kernel.withTrue`),
+  sound by `Kernel.treeOk_sound`. `coversEntryWith` checks each path of the list and accepts `[]`
+  (MojoProof/Sym/Kernel.lean:330), while `Kernel.sound_of_paths` needs every thread to return
+  along some path of it (its `H`, `∃ ps ∈ paths`, :639), so footprints checked on the list say
   nothing of a branch it leaves out. `pathTree paths` (MojoProof/Sym/PathTree.lean) accepts the
   list when its paths cover the tree of the summaries' exits from its first block: all paths
   start with one block; at its exit `ret` the one-block path is in the list; at `br d` the paths
   that go on to `d` cover such a tree; at `cond x d e` or `phi x d e`, `Cond.bool x` (`x` is a
   word of some width, not necessarily `i1`, neither `undef` nor `poison`, whose bit 0 picks the
-  destination; the block checker adds it for every such exit) is among the block's conditions
+  destination; the block checker adds it at a `cond` exit and at a conditional branch's `phi`
+  exit, and `Kernel.withTrue` at a `br` into a `phi` block, `Exit.phi (.int 1 1) d d`) is among
+  the block's conditions
   and the paths that go on to `d` and those that go on to `e` cover trees. It checks coverage,
   not that the list is exactly the tree: the other paths of the list are not checked, so a path
   that goes on past a block that returns, or stops at a block that branches, passes (for a block
@@ -933,7 +897,7 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
   that the index does not wrap, is below the sign bit of 32 bits, and two threads have two
   indices (`Kernel.cellOf_injective`): `ntid.x ≤ c` alone makes no index injective once `ctaid.x * c` wraps).
 - `F.Pre fn l args m`: the memory closed for the arguments (`closed`, above); the arguments fit
-  `fn`'s parameters as the start asks (`arity`, `byval`, `attrs`, `placed`, at `hs` below); for
+  `fn`'s parameters as the start asks (`arity`, `byval`, `attrs`, `placed`); for
   each parameter of `F.bufs`, its argument's block (by the parameter's kind) is a live buffer
   (`Mem.Buffer`) of at least the extent `F` computes (the offset's bound plus the width, a
   `Kernel.Extent` term of the word arguments, at its value `e.extent.eval args`), read-only unless a
@@ -955,7 +919,7 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
   gives it at every choice and oracle for every footprint `footOf` gives, every launch of
   `F.launch` and every arguments and memory of `F.Pre`, from the module's premises (the
   kernel's check `hf`, the globals' shape `hg`, `hfn` and `hsh`, tests of the program). It is
-  `Sym.Grid.start_ok_at` (MojoProof/Sym/Start.lean:145) at the memories that keep `m`'s blocks
+  `Sym.Grid.start_ok_at` (MojoProof/Sym/Start.lean:181) at the memories that keep `m`'s blocks
   (`Mem.KeepsBlocks`, which every launch allocation of a `byval` copy keeps,
   `Mem.KeepsBlocks.allocNext`), each of whose argument premises is a part of `F.launch` or a
   field of `F.Pre`: the launch check `hk` (as many arguments as parameters, the block within the
@@ -967,9 +931,9 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
   `byval` copies from `placed` (`Func.byvalPlaced`, MojoProof/Sem/Thread.lean:1951: each copy's
   type has a nonzero lowest aligned address at which a block of its size is `placed`); at
   vector_addition, the start at both launches above (`vaddF_start23`, `vaddF_start14`), and
-  `n.starts` of `mojo_kernel` is it for one kernel. `Grid.start_ok` (Start.lean:234), the start on
-  attributes that accept their arguments on every memory, keeps its statement and is
-  `start_ok_at` at the relation that holds of every memory. The field's cases
+  `n.starts` of `mojo_kernel` is it for one kernel. `Grid.start_ok` (Start.lean:272), the start on
+  attributes that accept their arguments on every memory that keeps `m`'s blocks, is
+  `start_ok_at` at `Mem.KeepsBlocks`. The field's cases
   (MojoProofTest/Foot.lean): a `range(i32 0, 4)` count without `noundef` at 5 fails it, as the
   start installs `poison` there (`fnR_count5`), at 3 it holds (`fnR_count3`), and a `ptr nonnull
   align 4` pointer on a live block at address 16 passes it at every memory that keeps the
@@ -1159,12 +1123,12 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
    its launch test `Kernel.launchOf` (with `Launch.valid`), the truncation's width in the
    count's bound kept apart from the count's own (`Kernel.countBound`), the copies' loads inside
    their types and without `!noundef`, the accesses' alignment at their addresses, their space
-   (0 or 1) and their index the global index (`Kernel.isGidx`), `phi` exits refused before a
-   path's last block, the argument installed (`attrs`: the argument itself at every memory that
-   keeps the caller's blocks) and the extents below the sign bit at addresses that do not wrap
-   (`nowrap`, `Kernel.Foot.Pre.gep_nowrap`), the start from `F.launch` and `F.Pre`,
-   `Kernel.Foot.Pre.start` (from `Sym.Grid.start_ok_at`), the index's value and bounds at every
-   launch of
+   (0 or 1) and their index the global index (`Kernel.isGidx`), `phi` exits before a path's
+   last block read on its edges (`Kernel.edges`), the argument installed (`attrs`: the argument
+   itself at every memory that keeps the caller's blocks) and the extents below the sign bit at
+   addresses that do not wrap (`nowrap`, `Kernel.Foot.Pre.gep_nowrap`), the start from `F.launch`
+   and `F.Pre`, `Kernel.Foot.Pre.start` (from `Sym.Grid.start_ok_at`), the index's value and bounds
+   at every launch of
    `F.launch`, `Kernel.Foot.launch_valid`, `Kernel.Foot.index_word` and `Kernel.Foot.index_in`,
    the special registers' nodes' values, `Kernel.isSreg_eval`, each access's width
    `Layout.stored`, a buffer's loads and stores at data types (`Kernel.dataTy`,
@@ -1265,7 +1229,7 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
    the trace's form of the race check (route step 3) `Kernel.Foot.Accs.of_foot`'s. The start's
    lemma is proved: the register `launchArgs` installs for a
    parameter that is not `byval` is its argument itself at every memory that keeps the caller's
-   blocks (`Kernel.launchArgs_kept`; `LaunchArg`, MojoProof/Sym/Start.lean:362, says only that
+   blocks (`Kernel.launchArgs_kept`; `LaunchArg`, MojoProof/Sym/Start.lean:400, says only that
    `withAttrs` gives it at some memory, and `attrs` makes it the argument there), so each
    register naming a scalar's parameter holds the scalar's argument in each thread's start frame
    (`Kernel.Foot.Pre.scalar_regs`), the register premise of `Kernel.condDef_eval`, which makes a
@@ -2474,17 +2438,6 @@ operation (a dot product per cell), so no level credit reads its output. That is
 witness: `MojoProofTest.NaiveWalkSep.naive_sep` has the address check, at the memory
 `NaiveWalk.memW`, where the observed blocks are apart (`mem12`'s blocks 1 and 2 share bytes).
 
-## Rounds 1 and 2
-
-Round 1 (modular/modular at 483e1348, Mojo 1.3.0.dev2026112705, 03c5ad77) ordered 1003 test files,
-compiled 255 at NVIDIA targets (211 built) and kept 820 per-kernel files, one per sha256, 130 of
-them in tests/sweep/: none proved and none a counterexample, as no step had a proof path; at step
-2, 461 stopped at a warp shuffle (`shfl.sync.idx`), 146 at `lifetime.start`, 113 at a loop and 22
-at a barrier. Round 2 attempted the 820 again at checker revision `f31ec9ed6c0b88a8`, with rows
-keyed by function from then on: only the two `bitonic_global_step` files moved, to step 4 (`the
-mode applies (10 blocks, 4 paths)`), and stayed automation failures, since the attempt chooses no
-launch.
-
 ## Loops, by walks
 
 Of the reasons after the mode, the loop is the one the mode reaches first: a file whose blocks
@@ -2561,7 +2514,7 @@ kernel, table, launch, arguments, memory and fuel:
    adds the check to a witness of another relation at the same choice and oracle.
 
 **`fmul contract`.** The mode's obligation at `fmul contract` on is proved: `Kernel.sound_of_paths`
-(MojoProof/Sym/Kernel.lean:601) and `Kernel.sound_eval` (:770) are for every flag, at
+(MojoProof/Sym/Kernel.lean:630) and `Kernel.sound_eval` (:796) are for every flag, at
 `coversEntryWith contract`, `Ret.check contract` (at `WalkWith contract`) and
 `Kernel.mems contract` (at `Valuation.intoWith contract`); `Kernel.admits`, `Kernel.Admits`,
 `Kernel.safe_of_admits`, `Kernel.admitsApart`, `Kernel.mems_shape`, `Kernel.sound_apart` and
@@ -2650,55 +2603,19 @@ family of launches by one formula (the same as the loop-free mode: the result co
 admitted launches, each decided by evaluation); a loop whose blocks are outside the fragment at
 the flag chosen; a loop with an `alloca` in its body (the step's shape lemma and the `alloca`
 premises of the universal theorem's plan, one block per iteration, a slot per step); and any
-file of the sweep (round 3, below: the walk mode applies at 113 files, none proved).
+file of the sweep (round 16, below: the walk mode applies at 627 files, none proved).
 
-**Round 3 of the sweep**: the attempt with the walks (scripts/SafeSweep.lean `walkMode`, at a
-kernel whose first gap is a loop: each block's summary at `fmul contract` with `alloca` off, then
-`coversTable` on them; a new checker revision, so every file is attempted again), run at checker
-revision `966aeafb6d507f91` on the 820 kept files and rerun at `64b63cd0a3fe6c29` (the at-form's
-`hfn` in SafeCmd.lean) with every outcome and reason the same (the table then: 28
-importer refusals, 792 automation failures, 0 proved, 0 counterexamples). The 113 files whose first gap is
-`a loop at block`, each of which has `fmul contract` and `fadd contract` and no `alloca` (the
-measurement at revision `e360bb1d47deda4a`), now have the reason `a loop at block %<h>; the walk
-mode applies (<n> blocks)` (101 files at 7 blocks, 12 at 19); the outcome stays
-`automation failure`, since the attempt chooses no launch, arguments, memory or fuel, and a test
-module supplies the theorem at one launch as for the bitonic step. The self-test's row is
-the naive matmul kernel's: `a loop at block %46; the walk mode applies (9 blocks)`. The
-`coversTable` there is evaluated on the summaries the attempt itself built, so "applies" says
-only that every block summarizes at the flag with `alloca` off: no walk and no admission is
-evaluated. In this round and rounds 4 to 16 below, "the walk mode applies", "every block passes"
-and "the mode applies" are facts of the blocks, not theorems of the kernel: no kept file is
-proved.
+**The sweep's rounds.** Rounds 1 to 15 attempted the kept files of their trees at their checker
+revisions and proved none; the history of roadmap/kernels/sweep.tsv (`git log`) keeps each round's
+table, and round 16, below, is the table now. In every round, "the walk mode applies", "every block
+passes" and "the mode applies" are facts of the blocks, not theorems of the kernel: the attempt
+chooses no launch, arguments, memory or fuel, and a test module supplies a theorem at one launch, as
+for the bitonic step.
 
-**Round 4 of the sweep**: the order by the call graph (step 1), the compile with `-I` (step 2) and
-the lifetime markers in the block checker (`SEff.live`, MojoProof/Sym/Term.lean; a new checker
-revision). The order step was run again on the same export, with the library read from a checkout
-at bbc13a71 (the export has no max/kernels/src); 306 test files reach a universe function, 251 of
-them naming none in an `enqueue_function`. The compile step went on from round 3's state, less the
-rows of the 19 files that had not built for want of `-I`: 183 files (156 built, 27 did not), so
-that 419 of the 892 files at an NVIDIA target are compiled; of the 473 not compiled, 23 launch or
-reach a universe function. The keep step kept 2,359 files (round 3's 820 among them, at the same
-digests) of 48 functions from 72 test files. The attempt ran at checker revision
-`8d9505cbc2e3ece6` on tree 99f6b60, 2,359 attempts in 8 workers, 643 s, at most 3.34 GiB a worker;
-roadmap/kernels/sweep.tsv had 2,787 rows: 2,359 of kept files (134 importer
-refusals, 2,225 automation failures, 0 proved, 0 counterexamples) and 428 of no kept file (42 not
-compiled, 11 whose file does not build, 375 that no test launches).
-The 2 supplied theorems annotate the `bitonic_global_step` rows, as before and in every later round.
-Of round 3's 820 files, 671 have round 3's outcome and reason; the other 149, whose first gap was a
-lifetime marker, pass their markers and stop at a later gap. The first gaps of the 2,359: 1,049
-collective calls (858 `shfl.sync.idx`, 143 `shfl.sync.bfly`, 48 CTA barriers), 404 one-argument
-reductions, 291 loops where the walk mode applies, 153 `grid_controls` calls, 138
-`griddepcontrol.launch.dependents`, 110 branches to vector `phi`s, 134 importer refusals and 80
-others.
-
-No `lifetime` call is a first gap. Neither this round nor rounds 5 to 8, 10 and 12 to 16 ran the
-corpus step: tests/sweep/ keeps its 131 files, of the 372 (function, test file) pairs the kept files
-now have.
-
-**Step 2 at collective calls** (after round 4; round 5, below, ran at this checker revision).
+**Step 2 at collective calls.**
 The block checker runs one thread, so a call of a collective (`Coll.of`: the CTA barrier
 `llvm.nvvm.barrier.cta.sync.aligned.all` and the warp shuffles `llvm.nvvm.shfl.sync.*`) is outside
-its fragment, and 1,049 of round 4's first gaps were one. The attempt's step 2 now runs a block
+its fragment. The attempt's step 2 now runs a block
 with such a call by the segment checker: `MojoProof.Sym.pieceStops P b alloca`
 (MojoProof/Sym/Segment.lean) is the list of the positions of block `b` whose callee
 `P.intrinsics` names a collective, and with the `alloca` flag off a lifetime marker too (the
@@ -2727,31 +2644,17 @@ shuffles (with the flag off and on), at its entry block `%6`, which has no colle
 `summarizePieces` at gevm_kernel's `%59` gives a summary (with the open twin: `%6` from statement 0
 with the flag off has none). `gemvStops` stays, since three other test modules name it
 (MojoProofTest/GemvEntryRun.lean, GemvWarp.lean and SymGemvTail.lean). The attempt's self-test
-has three new rows: gemv_kernel (`a loop at block %54; collective calls
+has three rows of it: gemv_kernel (`a loop at block %54; collective calls
 (@llvm.nvvm.shfl.sync.idx.i32 2, @llvm.nvvm.shfl.sync.bfly.i32 5) in 2 blocks`), gevm_kernel (`a
 loop at block %39; collective calls (@llvm.nvvm.barrier.cta.sync.aligned.all 1,
 @llvm.nvvm.shfl.sync.bfly.i32 5) in 1 block`), and the layernorm kernel of
 tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs128_847b1b53.nvptx.ll, refused inside a
 segment of block `%151`, at statement 31 (`call float @llvm.maxnum.f32`).
 
-A check of the new step on 60 of round 4's kept files, the first 20 in attempts.tsv's order of
-each of the three first gaps at a collective (`shfl.sync.idx`, `shfl.sync.bfly`, the CTA
-barrier), by a scratch copy of the attempt: 33 pass every block, each with a loop (`a loop at
-block …; collective calls …`), and 27 have a new first gap.
-
-| first gap in round 4 | every block passes | new first gap (count) |
-|---|---|---|
-| `call @llvm.nvvm.shfl.sync.idx.i32` | 1 | a call of a `grid_controls` function 7, a branch to a block with vector `phi`s 6, `sub` with a `ptrtoint` constant operand 5 (4 inside a segment), a `getelementptr` with a constant `getelementptr` operand inside a segment 1 |
-| `call @llvm.nvvm.shfl.sync.bfly.i32` | 16 | `call @llvm.nvvm.rsqrt.approx.ftz.f` inside a segment 4 |
-| `call @llvm.nvvm.barrier.cta.sync.aligned.all` | 16 | `fmul contract` inside a segment 4 (the segment checker has no `fmul contract` flag) |
-
-None of the 60 is proved, and no theorem is added by the check.
-
-**The block checker at grid dependency control and at the pure intrinsics** (after the check
-above; round 5, below, ran at this checker revision). Two of round 4's first gaps are now in
-the block checker's fragment (docs/automation.md, What the checker checks). A call of
-`llvm.nvvm.griddepcontrol.wait` or `llvm.nvvm.griddepcontrol.launch.dependents` (138 first gaps,
-the `gemv_split_k` family) with no arguments and no fast-math flags, of a declaration whose
+**The block checker at grid dependency control and at the pure intrinsics.** Two kinds of call are
+in the block checker's fragment (docs/automation.md, What the checker checks). A call of
+`llvm.nvvm.griddepcontrol.wait` or `llvm.nvvm.griddepcontrol.launch.dependents` (the
+`gemv_split_k` family) with no arguments and no fast-math flags, of a declaration whose
 attributes `Func.check` accepts, adds no node and no effect (`exec_griddep`,
 MojoProof/Sym/Exec.lean), as the semantics' call does nothing (T19 of docs/TRUST.md: a launch is
 an isolated grid). The target check stays at the launch (`Func.check` of the kernel,
@@ -2760,8 +2663,8 @@ MojoProofTest/SymGriddep.lean, by evaluation at one kernel parsed from LLVM text
 summary of the entry block, its obligations holding at a launch, the
 checker accepting it and the interpreter's run reaching the end; at `sm_80` the refusal of
 `Func.check` and of `Grid.start`, with its message (the block checker still summarizes the
-block: it checks the declarations, not the kernel). A call of `llvm.vector.reduce.and` (404
-first gaps, the `rms_norm_gpu_*` kernels), `llvm.vector.extract` or `llvm.stepvector`, with no
+block: it checks the declarations, not the kernel). A call of `llvm.vector.reduce.and` (the
+`rms_norm_gpu_*` kernels), `llvm.vector.extract` or `llvm.stepvector`, with no
 fast-math flags and no call-site attributes, each argument an operand or a closed constant
 (`Value.closedLit`, such as `splat (i1 true)` or `zeroinitializer`), is one node `SNode.callAt`
 (MojoProof/Sym/Term.lean) whose value is the semantics' own `intrinsic` on the arguments'
@@ -2791,611 +2694,20 @@ of floats and of pointers). MojoProofTest/SymPure.lean, by evaluation at one ker
 parsed from LLVM text: `reduce.and` of `splat (i1 true)`, of `zeroinitializer` and of a mask
 computed by `insertelement`, `stepvector` of `<4 x i32>` and `extract` of `<2 x i32>` at index
 2 are accepted, the obligations hold at a launch, and each register's value under the summary is
-the interpreter's; a call whose argument has the call-site attribute `noundef` is refused. Round
-5, below, attempted every file of these first gaps again.
+the interpreter's; a call whose argument has the call-site attribute `noundef` is refused.
 
-**Round 5 of the sweep**: the call graph with one launch scanner over whole function bodies and the
-names a function binds not followed (step 1), its library read from an export of max/kernels/src at
-483e1348 (round 4 read a checkout at bbc13a71), the compile with the retry at a newer target (step
-2), and the block checker through collective calls, grid dependency control and the pure
-intrinsics (the three paragraphs above; checker revision `84a6e46da936ad03`). Of the 1,003 test
-files, 61 launch a universe function by name and 319 reach one in the call graph (306 in round 4).
-589 of the 892 files at an NVIDIA target are compiled (204 in this round, 48 of them retried at a
-newer target); the 303 not compiled are the last of the order, none launching or reaching a
-universe function. The keep step kept 3,328 files (round 4's 2,359 among them, at the same
-digests) of 56 functions from 111 test files; the attempt ran at tree a983dff in 8 workers, 790 s,
-at most 3.30 GiB a worker. roadmap/kernels/sweep.tsv then had 3,747 rows: 3,328 of kept files (322
-importer refusals, 3,006 automation failures, 0 proved, 0 counterexamples) and 419 of no kept
-file. Of round 4's 2,359 files, 768 have round 4's outcome and reason; the other 1,591 are exactly
-the files whose first gap was a collective call (1,049), `griddepcontrol.launch.dependents` (138)
-or `vector.reduce.and` (404), and each passes the call. The most frequent first gaps of the 3,328
-were a call of a `grid_controls` function (830), a floating-point or pointer `select` (458), `sub`
-with a `ptrtoint` constant operand (458), a loop where the walk mode applies (385), a branch to a
-block with vector `phi`s (379), the importer (322) and a loop with collective calls whose blocks
-all pass (283).
-
-In the block checker no collective call, lifetime marker, `griddepcontrol` call or
-`vector.reduce.and` is a first gap, and no refusal is at a collective call itself.
-
-**Round 6 of the sweep**: the compile's evidence per attempt and its resume (steps 2 and 3: only a
-built attempt's kernels kept, a file's rows in one append, resume at a final attempt), the call
-graph's scopes (step 1), cut kernel names (step 3), and the block checker with `select` at every
-first-class type and the integer maximum and minimum at a scalar integer only (`SNode.callAt`
-otherwise; checker revision `d133b78288a25142`, tree dc31669). The order step gives round 5's order
-and reach (61 of the 1,003 test files launch a universe function by name, 319 reach one). The
-compile step went on from round 5's state: first the 6 files whose failure named a newer target
-(each built at `sm_100a`), then the files with no row in the order, until its budget of 5,592 s
-ended: 212 files in 241 attempts, 190 built (20 at a newer target after a failure) and 22 failed (7
-AMD-only by their compile log, 3 at `sm_80` with `Cannot select: intrinsic` and no constraint note,
-so not compiled again at `sm_90a`); 97 files, the last of the order, were not reached. So 795 of the
-892 files at an NVIDIA target are compiled. The largest compile peaked at 12.0 GiB. The keep step
-kept 3,893 files (round 5's 3,328 among them, at the same digests; 44 of the 565 new ones by the
-cut-name rule) of 64 functions from 145 test files. The attempt ran at every kept file (the checker
-revision changed, so no row is reused), 3,893 attempts in 8 workers, 1,666 s, at most 3.23 GiB a
-worker. roadmap/kernels/sweep.tsv has 4,304 rows: 3,893 of kept files (558 importer refusals, 3,335
-automation failures, 0 proved, 0 counterexamples) and 411 of no kept file (51 not compiled, 1 whose
-file does not build, 359 that no test launches: no listed file reaches 132, the files that launch
-the name launch another function of it or do not say which 20, the files that reach it built and
-emitted no specialization of it 182, did not build 14, were not compiled 11). The 2 supplied
-theorems annotate the `bitonic_global_step` rows, as before. Of round 5's 3,328 files, 2,870 have
-round 5's outcome and reason; the other 458 are exactly the files whose first gap was `select`, and
-each passes it: 230 stop at a branch to a block with vector `phi`s, 188 at
-`llvm.nvvm.rsqrt.approx.ftz.f` (184 inside a segment, 4 in a block) and 40 at a loop (32 with
-collective calls whose blocks all pass, 5 at a block outside the walk mode's flag, 3 where the walk
-mode applies). The most frequent first gaps of the 3,893 were a call of a `grid_controls` function
-(894), a branch to a block with vector `phi`s (709), the importer (558), `sub` with a `ptrtoint`
-constant operand (504), a loop where the walk mode applies (445), a loop with collective calls whose
-blocks all pass (339: 217 with the CTA barrier, 122 with shuffles only) and `rsqrt.approx.ftz.f`
-(211).
-
-In the block checker, no `select`, collective call, lifetime marker, `griddepcontrol` call or
-`vector.reduce.and` is a first gap. In the importer, `select contract` stops 14 files (the parser
-reads the flag as the condition's type) and the intrinsic `bar.warp.sync` 37 (the importer has no
-signature for it). Of the 3 rows where the mode applies, 2 are `bitonic_global_step`'s (as before)
-and 1 is `set_buffer_lengths_to_zero`'s, a kept file of the cut-name rule (one block, `coversEntry`
-holds); the attempt chooses no launch, arguments or memory, so none is proved. Of round 5's 283
-rows whose blocks all pass, 189 have the CTA barrier (184 with shuffles too) and 94 shuffles only;
-the plan's 38 below are only the files whose round-4 first gap was the barrier.
-
-After round 6, three changes reach these rows at the next round. The parser reads a `select`'s
+The parser reads a `select`'s
 fast-math flags (`Inst.select`'s `FastMath` field), and the importer's static check
 (`selectBad`, which `Func.check` runs on every `select`, reachable or not) admits none or
 `contract` alone on a floating-point result, with the flagless value, and refuses every other
 flag, naming it, a condition that is not `i1` or `<n x i1>` with arms of `n` lanes, and arms of
-different types; the 14 `select contract` files are of the admitted form. The same check
+different types. The same check
 refuses an `llvm.vector.extract` call whose index is not a constant multiple of the result's
 length with the result inside the source (`extractBad`). The walk mode's message at a block
 refused there names both flags and the first statement the block checker refuses: `a loop at
 block <label>; the walk mode summarizes with fmul contract on and alloca off: block <label> is
 outside the fragment at statement <i>: <statement>` (scripts/SafeSweep.lean, `walkMode`; its
 self-test pins the text).
-
-**Round 7 of the sweep**: the compile step takes mojo's status from the compile log and calls an
-attempt built only when that status is 0 and the host file and every listed per-kernel file are
-there; it compiles a file whose log names an intrinsic its target cannot select at the target
-`INTRINSIC_TARGET` gives; and it checks for a stop before each file's commit (step 2). The call
-graph reads an alias only in a scope that holds the launch, and a line inside brackets opened on an
-earlier line continues that line (step 1). A cut kernel name maps to a function only when exactly
-one of its module's functions begins with it (step 3). The block checker has `select`'s flags and
-typing, `ptr null` operands and the lifetime marker on `poison` (checker revision
-`3102ad05b2c9c4d8`, tree 34ded55). The order step's 1,003 rows have round 6's rank, path, size,
-target and launches; 29 of them reach one more function, and 319 files reach a universe function, as
-before. The compile step went on from round 6's state, after the one-time `statuses` migration of
-its rows: first the 3 files whose log names an intrinsic `sm_80` cannot select (each built at
-`sm_90a`), then the 97 files with no row, in the order's rank. It compiled all 100 before its budget
-ended, in 126 attempts: 89 built (19 at a newer target after a failure) and 11 failed (3 AMD-only by
-their compile log, 2 killed at mojoc.sh's 16 GiB cap). So all 892 files at an NVIDIA target are
-compiled, 818 of them built. The largest compile that built peaked at 5.1 GiB. The keep step kept
-4,073 files of 62 functions from 153 test files: round 6's 3,893 at the same digests less 3, and 183
-new ones, all from this run's compiles. The 3 are 3 of round 6's 44 cut-rule files, which the
-stricter rule drops (`init_vector_gpu` 2, `_init_block_scaled_scales_gpu` 1). The attempt ran at
-every kept file (the checker revision changed, so no row is reused), 4,073 attempts in 8 workers,
-1,660 s, at most 3.29 GiB a worker. roadmap/kernels/sweep.tsv has 4,486 rows: 4,073 of kept files
-(587 importer refusals, 3,486 automation failures, 0 proved, 0 counterexamples) and 413 of no kept
-file (51 not compiled, 1 whose file does not build, 361 that no test launches: no listed file
-reaches 130, the files that launch the name launch another function of it or do not say which 20,
-the files that reach it built and emitted no specialization of it 186, did not build 14, were not
-compiled 11). Of the 3,890 files of both rounds, 3,826 have round 6's outcome and reason. The other
-64 are the 14 `select contract` files, which the importer now reads and which stop at the intrinsic
-`llvm.ctlz.i64` (no signature), and the 50 at a block outside the walk mode's flag, whose reason now
-names the statement (an `alloca` at statement 0 in each). Of the 183 new files, 30 are importer
-refusals (`cp.async.wait.all` 24, inline `ex2.approx` 6) and 153 automation failures (a vector-`phi`
-branch 37, a `grid_controls` call 36, collective calls whose blocks all pass 34, the walk mode
-applies 22, `insertvalue` 12, `sub` 8, 4 of them inside a segment, a loop outside the walk mode's
-flag 4). The first gaps of the 4,073, most frequent first:
-
-| files | first gap | functions (the most frequent) |
-|---|---|---|
-| 930 | a call of a `grid_controls` function (a defined function, not an intrinsic; 2 inside a segment) | `gemv_split_k` (135), `gemv_kernel_vector` (104), `gemv_split_k_compute_fn` (64), `gemv_kernel_vector_compute_fn` (63) |
-| 746 | a branch to a block with vector `phi`s | `rms_norm_gpu_warp_tiling` (138), `mha` (126), `gemv_kernel_vector` (117), `rms_norm_gpu_warp_per_row` (92) |
-| 587 | importer: the intrinsics `cp.async.wait.all` (221), `rcp.approx.ftz.f` (94), `bar.warp.sync` (37), `ctlz.i*` (34, 14 of them the round-6 `select contract` files), `fabs.f*` (24), `mbarrier.init.p3` (20), `vector.deinterleave2` (16), `vector.interleave2` (12), `nvvm.fabs.v2bf16` (2); inline `ex2.approx.ftz.f32` (106), `cvt.rn.satfinite` (3), `cvt.rn.f16x2.e4m3x2` (2), `redux.sync.max` (1); a line that does not parse (13); `fence` (2) | `mha` (112), `mha_decoding` (111), `grouped_quantize_nvfp4_row_amax_kernel` (92), `mha_splitk_reduce` (67), `_routed_rows_finalize` (20) |
-| 512 | `sub` with a `ptrtoint` constant operand (334 inside a segment between collective calls, 178 not) | `multistage_gemm_kernel` (199), `multistage_gemm_split_k_kernel` (175), `multistage_gemm_kernel_epilogue_fn` (86), `_compute_fn` (52) |
-| 467 | a loop; the walk mode applies (307 at 7 blocks, 93 at 10, 50 at 19, 6 at 20, 5 at 16, 3 at 4, 2 at 13, 1 at 28) | `matmul_kernel_naive` (154), `naive_grouped_matmul_kernel` (99), `matmul_kernel_naive_epilogue_fn` (61), `_compute_fn` (51), `conv2d_gpu_naive_nhwc_rscf` (42), `mha` (42) |
-| 373 | a loop; collective calls, every block passes (235 with the CTA barrier, 230 of them with shuffles too; 138 with shuffles only) | `gemv_split_k` (82), `gemv_kernel_epilogue_fn` (55), `gemv_kernel` (54), `gemv_split_k_compute_fn` (46) |
-| 211 | `call @llvm.nvvm.rsqrt.approx.ftz.f` (207 inside a segment, 4 in a block) | `rms_norm_gpu_warp_tiling` (138), `rms_norm_gpu_block` (46), `rms_norm_gpu_warp_per_row` (23), `apply_qk_rms_norm_gpu_block` (4) |
-| 55 | `insertvalue` | `multistage_gemm_split_k_kernel` (39), `batched_matmul_kernel_gpu` (16) |
-| 54 | a loop at a block outside the walk mode's fragment (the walk summarizes with `fmul contract` on and `alloca` off; in each of the 54 the statement it reports is an `alloca` at statement 0) | `mha` (47), `matmul_kernel_naive_epilogue_fn` (5), `repack_GPTQ_for_sm8x` (2) |
-| 47 | `call @llvm.nvvm.cp.async.wait.group` inside a segment | the `multistage_gemm_kernel` family |
-| 29 | `fmul contract` inside a segment | `gemv_kernel_compute_fn`, `gevm_kernel_compute_fn` |
-| 18 | a `store` | `topk_wrapper` |
-| 44 | the rest: `maxnum` 13, `fcmp` 12, `shufflevector` 8, `atomicrmw` 4, the mode applies 3, a `getelementptr` inside a segment 2, `fadd` 1, `fmul` 1 | `matmul_kernel_naive_epilogue_fn`, `group_norm_gpu_multi_block_norm`, `gemv_split_k_compute_fn`, `_moe_histogram_kernel`, `bitonic_global_step` |
-
-At the block checker's stage, no first gap is a `select`, a `ptr null` operand, a collective call, a
-lifetime marker, a `griddepcontrol` call or a `vector.reduce.and`; at the importer's stage, 37 first
-gaps are the collective intrinsic `llvm.nvvm.bar.warp.sync` (declared, not defined). The static
-check (`selectBad`, `extractBad`) runs when a function is launched or entered, not at import, and
-the round's attempt does not run it on every function: this round does not show that it refuses no
-kept file (a separate scan, every function of 324 files, refused none). The 3 rows where the mode
-applies are round 6's.
-
-**Round 8 of the sweep**: the importer types every operand and runs the static check on every
-function at import (`Module.check`: `Func.typeBad`, `Func.staticBadAt`); the semantics gives a
-`select`'s result its chosen arm's `fmul contract` operands (`selectProd`), and the block checker
-refuses a floating-point `select` with an arm that may carry them (`SState.noProd`), instead of
-carrying them (checker revision `7521f14e98b1782c`, tree 6576474). The compile step writes each
-attempt into a directory no committed row names and commits by one replace of compile.tsv (step 2);
-the call graph resolves a launch's name by its nearest binding (step 1); the table gives an emitted
-specialization whose name is ambiguous its own reason (step 4). The state is round 7's after the
-one-time `versions` migration (992 rows of 892 files, every count and classification unchanged).
-The order step's rows are round 7's (byte-identical). The compile step had nothing to compile:
-every one of the 892 files at an NVIDIA target ends in a final attempt (818 built, 74 failed), and
-the other 111 are at no NVIDIA target. The keep step kept round 7's 4,073 files (kept.tsv
-byte-identical) and wrote 156 candidate rows of ambiguous names (62 emitted files of 14 test
-files, none of them kept). The
-attempt ran at every kept file (the checker revision changed, so no row is reused), 4,073 attempts
-in 8 workers, 1,943 s, at most 3.33 GiB a worker. roadmap/kernels/sweep.tsv has 4,486 rows: 4,073 of
-kept files (587 importer refusals, 3,486 automation failures, 0 proved, 0 counterexamples) and 413
-of no kept file (51 not compiled, 1 whose file does not build, 361 that no test launches: no listed
-file reaches 130, the files that launch the name launch another function of it or do not say which
-20, the files that reach it built and emitted a specialization whose name is ambiguous 9, built and
-emitted no specialization of it 177, did not build 14, were not compiled 11). Of round 7's 413
-rows, 14 now give the ambiguous reason (9 that no test launches, 5 not compiled), with the same
-outcome. Of the 4,073 files, 3,659 have round 7's outcome and reason, the 587 importer refusals
-among them: 460 unsupported intrinsics and 15 parser errors, reported before any function is typed
-or checked, and 112 inline-assembly refusals, reported before the refused function and the ones
-after it are. So neither the operand typing nor the static check at import is the first refusal of a
-kept file, and all 3,486 files that reach the automation pass both. The other 414 are
-specializations of `rms_norm_gpu_warp_tiling` (276), `rms_norm_gpu_warp_per_row` (115) and
-`rms_norm_gpu_block` (23), which now stop earlier, at a `select i1 %c, float %p, float %q` of an
-`fmul contract` result and a `phi` (230 of them stopped at a vector-`phi` branch in round 7, 184 at
-`rsqrt.approx` inside a segment). The first gaps of the 4,073, most frequent first:
-
-| files | first gap | functions (the most frequent) |
-|---|---|---|
-| 930 | a call of a `grid_controls` function (a defined function, not an intrinsic; 2 inside a segment) | `gemv_split_k` (135), `gemv_kernel_vector` (104), `gemv_split_k_compute_fn` (64), `gemv_kernel_vector_compute_fn` (63) |
-| 587 | importer: as in round 7 (each row's reason unchanged) | `mha` (112), `mha_decoding` (111), `grouped_quantize_nvfp4_row_amax_kernel` (92), `mha_splitk_reduce` (67), `_routed_rows_finalize` (20) |
-| 516 | a branch to a block with vector `phi`s | `mha` (126), `gemv_kernel_vector` (117), `gemv_kernel_vector_epilogue_fn` (62), `gemv_kernel_vector_compute_fn` (59), `conv3d_gpu_naive_ndhwc_qrscf` (46) |
-| 512 | `sub` with a `ptrtoint` constant operand (334 inside a segment between collective calls, 178 not) | `multistage_gemm_kernel` (199), `multistage_gemm_split_k_kernel` (175), `multistage_gemm_kernel_epilogue_fn` (86), `_compute_fn` (52) |
-| 467 | a loop; the walk mode applies | `matmul_kernel_naive` (154), `naive_grouped_matmul_kernel` (99), `matmul_kernel_naive_epilogue_fn` (61), `_compute_fn` (51), `conv2d_gpu_naive_nhwc_rscf` (42), `mha` (42) |
-| 414 | a floating-point `select` of an `fmul contract` result and a `phi`, in a block (the checker carries no record through a `select`) | `rms_norm_gpu_warp_tiling` (276), `rms_norm_gpu_warp_per_row` (115), `rms_norm_gpu_block` (23) |
-| 373 | a loop; collective calls, every block passes (235 with the CTA barrier) | `gemv_split_k` (82), `gemv_kernel_epilogue_fn` (55), `gemv_kernel` (54), `gemv_split_k_compute_fn` (46) |
-| 55 | `insertvalue` | `multistage_gemm_split_k_kernel` (39), `batched_matmul_kernel_gpu` (16) |
-| 54 | a loop at a block outside the walk mode's fragment (an `alloca` at statement 0 in each) | `mha` (47), `matmul_kernel_naive_epilogue_fn` (5), `repack_GPTQ_for_sm8x` (2) |
-| 47 | `call @llvm.nvvm.cp.async.wait.group` inside a segment | the `multistage_gemm_kernel` family |
-| 29 | `fmul contract` inside a segment | `gemv_kernel_compute_fn`, `gevm_kernel_compute_fn` |
-| 27 | `call @llvm.nvvm.rsqrt.approx.ftz.f` (23 inside a segment, 4 in a block) | `rms_norm_gpu_block` (23), `apply_qk_rms_norm_gpu_block` (4) |
-| 18 | a `store` | `topk_wrapper` |
-| 44 | the rest, as in round 7: `maxnum` 13, `fcmp` 12, `shufflevector` 8, `atomicrmw` 4, the mode applies 3, a `getelementptr` inside a segment 2, `fadd` 1, `fmul` 1 | `matmul_kernel_naive_epilogue_fn`, `group_norm_gpu_multi_block_norm`, `gemv_split_k_compute_fn`, `_moe_histogram_kernel`, `bitonic_global_step` |
-
-At the block checker's stage, no first gap is a collective call, a lifetime marker, a
-`griddepcontrol` call or a `vector.reduce.and`; the 414 `select` first gaps are the checker's
-refusal of a recorded arm, not a `select` the semantics refuses.
-
-**Round 9 of the sweep**: the importer refuses a `ret` that does not match its function's return
-type (`Term.retBad`), a local that no parameter or statement defines, a result name on a `store` or
-a void call and a statement whose written types give no result type (`Func.defBad`), and types an
-`insertvalue`'s value, a constant `getelementptr` and a global's address space (`Ty.atIndices`,
-`gepTy`); the run and the checker take an `immarg` argument only as a constant of its written type
-(`Value.immargOk`) (checker revision `77d799fdc8f6e22c`, tree 855b71b). The order step and the call
-graph read a launched name one way, by its nearest binding and an alias's target in the alias's own
-scope; keep writes kept.tsv and ambiguous.tsv under one generation, which the table checks; one
-step at a time holds a state (writer.lock). The state is round 8's, copied, with the order and keep
-steps run again: 559 order.tsv rows change (rank 547, launches 4, reaches 41), and 57 test files
-launch a universe function by name and 322 reach one (round 8: 61 and 319). The compile step had
-nothing to compile. The keep step kept round 8's 4,073 files and wrote 156 candidate rows of
-ambiguous names (62 emitted files of 14 test files, none of them kept), both files' rows unchanged
-(generation `b49d3943d04dac1a`). The attempt ran at every
-kept file, 4,073 attempts in 8 workers, 2,004 s, at most 3.34 GiB a worker.
-roadmap/kernels/sweep.tsv has 4,482 rows: 4,073 of kept files (587 importer refusals, 3,486
-automation failures, 0 proved, 0 counterexamples) and 409 of no kept file (48 not compiled, 361
-that no test launches: no listed file reaches 115, the files that launch the name launch another
-function of it or do not say which 4, the files that reach it built and emitted a specialization
-whose name is ambiguous 9, built and emitted no specialization of it 192, did not build 22, were
-not compiled 19). Every one of the 4,073 files has round
-8's outcome and reason, and round 8's first-gap table above holds row for row. So no new check at
-import is the first refusal of a kept file, and all 3,486 files that reach the automation pass every
-new check. Whether a new check would refuse one of the 587 refused files is not measured: 475 of
-them (460 unsupported intrinsics, 15 parser errors) are refused before any function is typed or
-checked, and 112 at inline assembly, before the refused function and the ones after it are checked.
-
-**The kept files at the new import checks** (not a round of the sweep: no sweep step ran, and
-sweep.tsv is unchanged): the importer at tree fe8d946 refuses an unnamed local numbered below LLVM's
-counter of unnamed values, a use of a local whose definition does not dominate it where the entry
-reaches it (`Func.dominance`, in `Func.defBad`'s one walk, so every local it types is defined and
-dominating), an `extractvalue` or `insertvalue` with no index, an `insertelement`, `extractelement`
-or `shufflevector` operand off its rule, a `getelementptr` whose vector arguments differ in lane
-count (`gepTy`), a global's initializer off the global's written type, and a name of a global or
-function the module does not declare (`Value.typeBad`, `Module.spaces`). One process parsed and
-checked (`Module.check`) the kept files in kept.tsv's order (generation `b49d3943d04dac1a`) and was
-stopped at its time limit of 2,400 s: it covers the first 3,375 of the 4,073 files, 465 MB of their
-909 MB (51.2%); the other 698 files are not measured. Every covered file has its round 9 outcome
-(checker revision `77d799fdc8f6e22c`): the 3,019 that reached the automation import, the 356
-importer refusals are refused with round 9's message (282 at an unsupported intrinsic, 59 at inline
-assembly, 13 at `expected '='` and 2 at `fence`, all 15 of round 9's parser errors). The 13 are one
-form, `align 64 "nvvm.grid_constant" %0`: a string parameter attribute with no value (LangRef,
-"Parameter Attributes": "either simple keywords or strings"), which the parser does not read. A
-covered file has a function of 2,704 blocks, which imports. So no new check is the first refusal of
-a covered kept file, and every covered file that reaches the automation passes every new check; as
-in round 9, whether a new check would refuse a function after a file's first refusal is not
-measured.
-
-**Round 10 of the sweep**: keep credits a function with the kernels its `@__name` decorator names (a
-template of literal text and parameters that matches the whole emitted name, read only when the
-prefix and cut rules credit no function; two functions that match alike are ambiguous). The order
-step's rows are round 9's (order.tsv byte-identical; the call graph resolves 1,020 launches, round 9
-1,012). The compile step had nothing to compile: the 111 ordered files with no compile.tsv row are
-all at no NVIDIA target. The keep step kept round 9's 4,073 files and 4,967 more, from 198 test
-files at 154 universe functions (9,040 in all, none gone or changed; generation `d87d3ca553b27f1e`),
-and ambiguous.tsv is unchanged (156 rows of 14 test files). **The attempt ran at round 9's checker
-revision `77d799fdc8f6e22c`** (the importer and checker of tree 855b71b, without the import checks
-of the previous paragraph; the merged tree's revision differs, so the next round attempts every kept
-file again): it reused round 9's 4,073 attempts and attempted the 4,967 new files, in 8 workers,
-2,461 s, at most 3.28 GiB a worker (the run's directory attempt_runs/20261130T220136Z.3779653.0 holds
-the workers' logs). roadmap/kernels/sweep.tsv has 9,288 rows: 9,040 of kept files, of 216 universe
-functions (round 9: 62), with 4,084 importer refusals, 4,956 automation failures, 0 proved and 0
-counterexamples, and 248 of no kept file (28 not compiled: 15 AMD or Apple tests, 8 that built at an
-NVIDIA target and emitted no specialization of it, 5 that emitted one whose name is ambiguous; 220
-that no test launches: no listed file reaches 92, the files that launch the name launch another
-function of it or do not say which 4, the files that reach it built and emitted a specialization
-whose name is ambiguous 8, built and emitted no specialization of it 75, did not build 22, were not
-compiled 19). Of round 9's 409 rows of no kept file, 161 are gone, each a function or file that now
-has kept files (117 "built and emitted no specialization of it", 23 "no listed file reaches it", 20
-not compiled at an NVIDIA target, 1 ambiguous), and none is added. 670 new kept rows have the path
-`-`: kept.tsv named the credited function, not its file (since fixed: kept.tsv records the path, and
-the next table has no kept row at `-`). Every one of round 9's 4,073 files has round 9's outcome and
-reason; of the 4,967 new files, 3,497 are importer refusals and 1,470 reach the automation. The
-first gaps of the 9,040, most frequent first:
-
-| files | first gap | functions (the most frequent) |
-|---|---|---|
-| 2,528 | importer: an unsupported intrinsic (30 of them: `nvvm.read.ptx.sreg.cluster.ctarank` 502, `ctlz.i64` 339, `nvvm.bar.warp.sync` 338, `trap` 294, `nvvm.cp.async.wait.all` 221, `nvvm.vote.ballot.sync` 163, `memset.p0.i64` 149, `vector.reduce.or` 135, `fabs` 146, `nvvm.rcp.approx.ftz.f` 98) | `_topk_cluster_bounded_kernel` (400), `_reducescatter_kernel` (217), `blockwise_scaled_fp8_matmul_nvidia_kernel` (166), `_allreduce_lamport_kernel` (135) |
-| 1,332 | a call of a `grid_controls` function (26 inside a segment) | `gemv_split_k` (135), `gemv_kernel_vector` (104), `_im2col_nhwc_rows_kernel` (68), `gemv_split_k_compute_fn` (64) |
-| 1,035 | a branch to a block with `phi`s: 857 with vector `phi`s, 178 with `i1` and `i64` `phi`s that have an `undef` incoming value (12 inside a segment) | `mha` (126), `gemv_kernel_vector` (117), the four `_cumsum_row_scan*_kernel` (65 each) |
-| 861 | importer: `expected '='`, a string parameter attribute with no value (`"nvvm.grid_constant"`) | `run` (660), `grouped_quantize_dynamic_scaled_fp4_async_kernel` (80), `fp8_index_kernel` (39), `dispatch_wait_kernel` (37) |
-| 626 | a loop; the walk mode applies | `matmul_kernel_naive` (154), `naive_grouped_matmul_kernel` (99), `_cumsum_serial_kernel` (65), `matmul_kernel_naive_epilogue_fn` (61) |
-| 512 | `sub` with a `ptrtoint` constant operand (334 inside a segment), round 9's | `multistage_gemm_kernel` (199), `multistage_gemm_split_k_kernel` (175) |
-| 434 | collective calls, every block passes (430 with a loop) | `gemv_split_k` (82), `gemv_kernel_epilogue_fn` (55), `gemv_kernel` (54), `gemv_split_k_compute_fn` (46) |
-| 414 | a floating-point `select` of an `fmul contract` result and a `phi`, round 9's | `rms_norm_gpu_warp_tiling` (276), `rms_norm_gpu_warp_per_row` (115), `rms_norm_gpu_block` (23) |
-| 357 | importer: an instruction the parser does not read (`store atomic` 196, `load atomic` 96, `fence` 62) or the value `c` (3) | `_allreduce_2stage_kernel` (101), `_allreduce_rmsnorm_exit_concat_kernel` (72), `TopKTopPMaskedProbsKernel` (60), the three `_cumsum_row_chain*_kernel` (32 each) |
-| 338 | importer: inline assembly (`ex2.approx.ftz.f32` 202, `redux.sync` 87, `mma.sync` 42) | `_softmax_warp_kernel` (67), `mha_splitk_reduce` (67), `blockwise_scaled_fp8_matmul_nvidia_tc_kernel` (42), `_histsel_resident_kernel` (30) |
-| 104 | a `store` (28 inside a segment) | `radix_sort_pairs_kernel` (36), `topk_wrapper` (18), `_split_partial_kernel` (14), `_streaming_topk_kernel` (14) |
-| 94 | the mode applies: `coversEntry` holds, so `Kernel.safe_of_admits` gives `Kernel.Safe` at an admission, and no admitted launch, arguments and memory are chosen | `_fcrs_to_krsc` (64), `_transpose_filter_to_nk` (10), `_transpose_qrscf_to_nk` (9), `_repeat_interleave_emit_kernel` (5) |
-| 66 | `shufflevector` (12 inside a segment) | `moe_finalize_gather_kernel` (45) |
-| 55 | `insertvalue`, round 9's | `multistage_gemm_split_k_kernel` (39), `batched_matmul_kernel_gpu` (16) |
-| 54 | a loop at a block outside the walk mode's fragment, round 9's | `mha` (47) |
-| 47 | `call @llvm.nvvm.cp.async.wait.group` inside a segment, round 9's | the `multistage_gemm_kernel` family |
-| 37 | the mode: a parameter that is not a byval buffer struct, an integer or a pointer | `_concat_gpu_flat_kernel` (23), `_concat_inner_most_single_dim` (9) |
-| 34 | `fmul` (33 inside a segment) | `gemv_kernel_compute_fn` (12), `gevm_kernel_compute_fn` (8) |
-| 32 | `call @llvm.nvvm.rsqrt.approx.ftz.f` (28 inside a segment) | `rms_norm_gpu_block` (23), `mtp_eh_norm_kernel` (5), `apply_qk_rms_norm_gpu_block` (4) |
-| 25 | `fcmp` (9 inside a segment) | `_topk_warp` (9), `group_norm_gpu_multi_block_norm` (8) |
-| 18 | `insertelement` | `_persistent_topk_2048_bounded_kernel` (11), `_persistent_topk_2048_kernel` (7) |
-| 37 | the rest: `maxnum` 13, `and` 12, `atomicrmw` 7, `load` 2, a `getelementptr` inside a segment 2, `fadd` 1 | `matmul_kernel_naive_epilogue_fn`, `topp_minp_sampling_kernel`, `_moe_histogram_kernel` |
-
-The 861 refusals at `expected '='` are one form, `align 64 "nvvm.grid_constant" %0` (848 of them
-new): the parser's one gap that stops the most files. The import checks of the previous paragraph
-did not run at this round's attempts: at the merged tree, the first refusal of the 4,967 new files
-and of the 698 files the scan did not cover is not measured.
-
-**Round 11 of the sweep** ran at the importer and checker of tree 1abc3a6 (checker revision
-`a0fda289605ecb8a`), so the import checks of the kept-file paragraph above ran at every attempt.
-Round 10's 9,040 files were attempted again, in 8 workers, 3,413 s, at most 3.41 GiB a worker, and
-every one has round 10's outcome and reason: no import check of tree 1abc3a6 is the first refusal of
-a round 10 file, and the 4,956 that reach the automation pass every one. The keep step then ran
-again, reading a decorator at its code position (a comma after its string allowed) and writing
-kept.tsv's `path` (step 3); the order and compile steps did not run (order.tsv and compile.tsv are
-round 10's). It kept round 10's 9,040 files with the same (kernel, sha256), 2 of them now credited
-to `single_group_router_eplb_kernel`, whose template matches with more literal characters than the
-prefix of `single_group_router_kernel`, and 2,551 more, of 24 functions in 86 test files, each
-credited by a decorator whose string a comma follows (11,591 in all; generation `82cef75656d3d542`);
-ambiguous.tsv gains 10 rows, 5 kernels of one test file that two templates match alike, and loses
-none. The 2,551 were attempted at the same revision, in 8 workers, 2,666 s, at most 3.35 GiB a worker
-(attempt_runs/20261201T004917Z.1453842.0). roadmap/kernels/sweep.tsv has 11,807 rows: 11,591 of kept
-files, of 238 function names, 97 library paths and 245 (path, function name) pairs, with 6,629
-importer refusals, 4,962 automation failures, 0 proved and 0 counterexamples (the 2,551: 2,545
-importer refusals, 6 automation failures), and 216 of no kept file (27 not compiled: 10 AMD or Apple
-tests, 5 that require MI355X, 7 that built at `sm_80` and emitted no specialization of it, 5 that
-emitted one whose name is ambiguous; 189 that no test launches: no listed file reaches 82, the files
-that launch the name launch another function of it or do not say which 4, the files that reach it
-built and emitted a specialization whose name is ambiguous 8, built and emitted no specialization of
-it 54, did not build 22, were not compiled 19). Of round 10's 248 rows of no kept file, 32 are gone,
-their functions now kept, and none is added. No kept row has the path `-`. The first gaps of the
-11,591, most frequent first (a row as in round 10's table is not repeated):
-
-| files | first gap | functions (the most frequent) |
-|---|---|---|
-| 3,117 | importer: an unsupported intrinsic (38 of them: `nvvm.bar.warp.sync` 550, `nvvm.read.ptx.sreg.cluster.ctarank` 502, `ctlz.i64` 420, `trap` 354, `nvvm.cp.async.wait.all` 221, `nvvm.vote.ballot.sync` 163, `memset.p0.i64` 149, `nvvm.rcp.approx.ftz.f` 98, `fabs.f32` 91, `vector.reduce.or.v4i1` 70) | `_topk_cluster_bounded_kernel` (400), `_reducescatter_kernel` (217), `TopKTopPSamplingFromProbKernel` (190), `mla_combine_kernel_split_parallel` (171) |
-| 1,433 | importer: inline assembly (`redux.sync.max.NaN.f32` 943, `ex2.approx.ftz.f32` 254, `cvt.rn.f16x2.e4m3x2` 117, `redux.sync.add.u32` 52, `mma.sync` 42, `redux.sync.min.u32` 20) | `mla_combine_kernel` (628), `_fa4_splitk_combine_kernel` (352), `naive_blockwise_scaled_fp8_matmul_kernel` (75), `_softmax_warp_kernel` (67) |
-| 1,035 | a branch to a block with `phi`s: 857 with vector `phi`s, 178 with `i1` and `i64` `phi`s that have an `undef` incoming value (12 inside a segment), round 10's | `mha` (126), `gemv_kernel_vector` (117), the four `_cumsum_row_scan*_kernel` (65 each) |
-| 1,002 | importer: `expected '='`, a string parameter attribute with no value (`"nvvm.grid_constant"`; 141 new) | `run` (660), `grouped_quantize_dynamic_scaled_fp4_async_kernel` (80), `run_with_epilogue_fn` (53), `fp8_index_kernel` (39) |
-| 722 | importer: `fence`, an instruction the parser does not read (660 new) | `TopKTopPSamplingFromProbKernel` (640), `TopKTopPMaskedProbsKernel` (60), `combine_wait_kernel` (20) |
-| 512 | `sub` with a `ptrtoint` constant operand (334 inside a segment) | `multistage_gemm_kernel` (199), `multistage_gemm_split_k_kernel` (175) |
-| 436 | collective calls, every block passes (432 with a loop) | `gemv_split_k` (82), `gemv_kernel_epilogue_fn` (55), `gemv_kernel` (54), `gemv_split_k_compute_fn` (46) |
-| 414 | a floating-point `select` of an `fmul contract` result and a `phi` | `rms_norm_gpu_warp_tiling` (276), `rms_norm_gpu_warp_per_row` (115), `rms_norm_gpu_block` (23) |
-| 355 | importer: `store atomic` 256 and `load atomic` 96, instructions the parser does not read, or the value `c` (3) | `_allreduce_2stage_kernel` (101), `_allreduce_rmsnorm_exit_concat_kernel` (72), `_allreduce_rmsnorm_fp8_kernel_2stage` (60), the three `_cumsum_row_chain*_kernel` (32 each) |
-| 55 | `insertvalue` | `multistage_gemm_split_k_kernel` (39), `batched_matmul_kernel_gpu` (16) |
-| 54 | a loop at a block outside the walk mode's fragment | `mha` (47) |
-| 47 | `call @llvm.nvvm.cp.async.wait.group` inside a segment | the `multistage_gemm_kernel` family |
-| 29 | `fcmp` (9 inside a segment) | `_topk_warp` (9), `group_norm_gpu_multi_block_norm` (8), `_bitonic_merge_local_kernel` (4) |
-
-Of the 2,551 new files, 1,095 stop at inline assembly, 660 at `fence`, 589 at an unsupported
-intrinsic, 141 at the valueless attribute and 60 at `store atomic`; the 6 of
-`_bitonic_merge_local_kernel` reach the automation.
-
-**Round 12 of the sweep** ran at the importer and checker of tree f91d82a (checker revision
-`149bb3a727be5a42`). Round 11's 11,591 files were attempted again, in 8 workers, 3,800 s, at most
-3.52 GiB a worker: 10,589 have round 11's outcome and reason, and the other 1,002, round 11's
-refusals at `expected '='` (a string parameter attribute with no value, which this importer reads),
-stop at a later importer refusal, none importing: an unsupported intrinsic 965
-(`nvvm.prefetch.tensormap.p0` 705, `nvvm.read.ptx.sreg.cluster.ctarank` 96,
-`nvvm.rcp.approx.ftz.f` 82, `nvvm.mbarrier.init.p3` 42, `ctlz.i64` 30, `nvvm.elect.sync` 10) or
-`fence` 37. So the previous scan's reading holds at every kept file: no import check of tree
-f91d82a is the first refusal of a round 11 file, and the 4,962 that reach the automation pass every
-one. The keep step then ran at tree cd4dd1b (its scripts, f91d82a's Lean, so the same revision),
-reading a decorator's adjacent string literals as one template (step 3); the order and compile
-steps did not run (order.tsv and compile.tsv are round 10's). It kept round 11's 11,591 files with
-the same (kernel, sha256), credit and path, and 4 more, the `_gumbel_argmax_fused_kernel` kernels of
-test_gumbel_argmax_from_probs and test_topk_gpu (2 each), whose decorator is two adjacent t-strings
-(11,595 in all; generation `59afddc11cea8f54`); ambiguous.tsv keeps its 166 named rows and gains
-16,873 rows with function and path `-`, each a kernel credited to no function, of 507 test files.
-The 4 were attempted at the same revision, in 8 workers, 2,441 s, at most 3.29 GiB a worker
-(attempt_runs/20261201T040718Z.3670656.0): the attempt reads and hashes every kept file to find its
-earlier row, and the 2.16 GB of kept files at about 111 KB/s, the interpreted SHA-256's speed, are
-about 2,430 s on 8 workers, so most of both runs' time is the hashing. roadmap/kernels/sweep.tsv
-has 11,810 rows: 11,595 of kept files, of 239 function names, 97 library paths and 246 (path,
-function name) pairs, with 6,633 importer refusals, 4,962 automation failures, 0 proved and 0
-counterexamples (the 4: importer refusals at inline assembly, `lg2.approx.ftz.f32`), and 215 of no
-kept file (26 not compiled: 10 AMD or Apple tests, 5 that require MI355X, 5 that built at `sm_80`
-and emitted a specialization whose name is ambiguous, 3 that emitted kernels credited to no
-function, 3 that emitted no specialization of it; 189 that no test launches: no listed file
-reaches 82, the files that launch the name launch another function of it or do not say which 4,
-the files that reach it built and emitted a specialization whose name is ambiguous 8, kernels
-credited to no function 42, no specialization of it 12, did not build 22, were not compiled 19). Of
-round 11's 61 rows of a function whose tests "emitted no specialization of it", 45 now say their
-tests emitted kernels credited to no function, 1 is kept (`_gumbel_argmax_fused_kernel`) and 15 are
-unchanged. No kept row has the path `-`. The first gaps of the 11,595, most frequent first (a row
-as in round 11's table is not repeated):
-
-| files | first gap | functions (the most frequent) |
-|---|---|---|
-| 4,082 | importer: an unsupported intrinsic (40 of them: `nvvm.prefetch.tensormap.p0` 705, `nvvm.read.ptx.sreg.cluster.ctarank` 598, `nvvm.bar.warp.sync` 550, `ctlz.i64` 450, `trap` 354, `nvvm.cp.async.wait.all` 221, `nvvm.rcp.approx.ftz.f` 180, `nvvm.vote.ballot.sync` 163, `memset.p0.i64` 149, `fabs.f32` 91) | `run` (660), `_topk_cluster_bounded_kernel` (400), `_reducescatter_kernel` (217), `TopKTopPSamplingFromProbKernel` (190) |
-| 1,437 | importer: inline assembly (`redux.sync.max.NaN.f32` 943, `ex2.approx.ftz.f32` 254, `cvt.rn.f16x2.e4m3x2` 117, `redux.sync.add.u32` 52, `mma.sync` 42, `redux.sync.min.u32` 20, `lg2.approx.ftz.f32` 6) | `mla_combine_kernel` (628), `_fa4_splitk_combine_kernel` (352), `naive_blockwise_scaled_fp8_matmul_kernel` (75), `_softmax_warp_kernel` (67) |
-| 1,035 | a branch to a block with `phi`s (12 inside a segment) | `mha` (126), `gemv_kernel_vector` (117), the four `_cumsum_row_scan*_kernel` (65 each) |
-| 759 | importer: `fence`, an instruction the parser does not read | `TopKTopPSamplingFromProbKernel` (640), `TopKTopPMaskedProbsKernel` (60), `dispatch_wait_kernel` (37), `combine_wait_kernel` (20) |
-
-At the merged tree's scripts (tree e3973eb's), keep credits a kernel whose name the compiler cut in
-its parameters to the longest function name that, followed by `_`, begins the cut part, and the
-order step follows overloads chosen by the call's arguments, `S[...].f(...)` calls, the
-graph_compiler packages and nested functions as nodes of their own (steps 1 and 3): on a copy of
-round 12's state, order reaches 71 more (function, path) pairs (319 to 390) and loses none, and keep
-credits 6 more files, the `_moe_scatter_kernel` kernels of fuzz_moe_indices, test_moe_indices and
-test_moe_routing_pdl (2 each; 11,601 in all), with no other kept row changed. The 6 are not
-attempted this round.
-
-**The kept files at the importer of the merged tree** (not a round of the sweep: no sweep step
-ran): the importer refuses a `getelementptr` index after the walk reaches a type that is no array,
-vector or struct (`gepStop`), a function with blocks named in the namespace `llvm.`, two `switch`
-cases of one value at the condition's width, a `phi` after its block's first other statement, and
-a name or label of a minus sign and digits; it compares a repeated edge's `phi` values at the
-`phi`'s type (`Ty.sameConst`) and reads `splat` and `zeroinitializer` mask elements and `bitcast`
-between `ptr` and `<1 x ptr>`, which it refused before; and it gives `llvm.ctlz` and `llvm.cttz`,
-`llvm.nvvm.prefetch.tensormap.p0` and `llvm.trap` a meaning. Eight processes parsed and checked
-(`Module.check`) all 11,591 files of round 11's kept.tsv (generation `82cef75656d3d542`, each file
-checked against its sha256) at the importer without the three intrinsics, against their round 12
-attempts: no first refusal changed, no file imports anew and none is refused anew. The lexer's rule
-ran on all 11,591 and the `getelementptr` walk at every instruction of the 10,477 files that parse;
-the control-flow, `phi`, mask and cast checks ran in full on the 4,962 importable files only (not on
-the 4,082 refused at an unsupported intrinsic or the 1,114 parser refusals; on the 1,433
-inline-assembly refusals only at the functions before the refused one). Then the 1,509 files whose
-round 12 first refusal is one of the three intrinsics were checked at the merged importer: 569
-import (410 that call `ctlz` or `cttz`, 159 that call `trap`), and the rest stop at a later
-refusal: `nvvm.mbarrier.init.p3` 705 (every `prefetch.tensormap` file), `nvvm.bar.warp.sync` 103,
-inline assembly 78 (`multimem.ld_reduce` 68, `redux.sync.add.u32` 10),
-`nvvm.read.ptx.sreg.cluster.ctarank` 30 and `memcpy.p0.p0.i64` 24. The scan measures import only
-(the importer's checks, not the block checker's): which check stops each of the 569 is the attempt's
-to say, and round 13 (below) says it.
-
-**Round 13 of the sweep** ran at the importer and checker of tree 5adb961 (checker revision
-`087f6e953573e3bf`), on a copy of round 12's state with order and keep run again at tree e3973eb's
-scripts (two paragraphs above). The keep step ran again at tree 5adb961 and wrote the same kept.tsv
-and ambiguous.tsv (generation `1e88ed8b23558ea9`, 11,601 kept files); the order and compile steps
-did not run. All 11,601 were attempted, in 8 workers, 3,232 s, at most 3.26 GiB a worker
-(attempt_runs/20261201T062738Z.1523776.0). Of round 12's 11,595, 10,086 have round 12's outcome and
-reason. The other 1,509 are the files whose round 12 first refusal was `prefetch.tensormap`, `trap`,
-`ctlz` or `cttz`, which tree 5adb961's importer reads. 940 of them stop at the later importer
-refusal the scan above found. The other 569 import, and each is an automation failure; none is
-proved. Their first failures, from the attempt rows:
-- the 159 that call `trap` stop at a call of `llvm.trap`, which the block checker has no case for;
-- none of the 410 that call `ctlz` or `cttz` stops at that call. They stop at a branch to a block
-  with `phi`s (264), a call of an fp8 conversion helper (101:
-  `__kgen_pop_cast_f8e4m3fn_to_f32_branching` 100, `__kgen_pop_cast_f8e5m2_to_f32_branching` 1), a
-  `store` (26) or a `getelementptr` (13) whose address is a constant expression of a shared global,
-  or a call of a `grid_controls` function (6). The block checker reads the kernel's own blocks and
-  returns at the first one that fails, and their `ctlz` can be in a helper:
-  test_index_fp8_fp8_index_float8_e4m3fn_5b4ed533's only `ctlz` is in a helper its kernel calls, and
-  the kernel stops first at a `getelementptr` in block `%122`.
-
-The 6 new files are automation failures: 4 at an `atomicrmw` (`fuzz_moe_indices` and
-`test_moe_indices`) and 2 at a `grid_controls` call (`test_moe_routing_pdl`).
-roadmap/kernels/sweep.tsv has 11,815 rows:
-- 11,601 of kept files, of 240 function names, 97 library paths and 247 (path, function name) pairs:
-  6,064 importer refusals, 5,537 automation failures, 0 proved and 0 counterexamples;
-- 214 of no kept file:
-  - 26 not compiled, as in round 12;
-  - 188 that no test launches (round 12's counts in parentheses): no listed file reaches it 48 (82),
-    the files that launch the name launch another function of it or do not say which 3 (4), the
-    files that reach it built and emitted a specialization whose name is ambiguous 8 (8), kernels
-    credited to no function 86 (42), no specialization of it 12 (12), did not build 12 (22), were
-    not compiled 19 (19).
-
-No kept row has the path `-`. The first gaps of the 11,601, most frequent first (a row as in round
-12's table is not repeated):
-
-| files | first gap | functions (the most frequent) |
-|---|---|---|
-| 3,435 | importer: an unsupported intrinsic (38 of them: `nvvm.mbarrier.init.p3` 767, `nvvm.bar.warp.sync` 653, `nvvm.read.ptx.sreg.cluster.ctarank` 628, `nvvm.cp.async.wait.all` 221, `nvvm.rcp.approx.ftz.f` 180, `nvvm.vote.ballot.sync` 163, `memset.p0.i64` 149, `fabs.f32` 91, `vector.reduce.or.v4i1` 70, `vector.reduce.or.v8i1` 65) | `run` (660), `_topk_cluster_bounded_kernel` (400), `TopKTopPSamplingFromProbKernel` (190), `mla_combine_kernel_split_parallel` (171) |
-| 1,515 | importer: inline assembly (`redux.sync.max.NaN.f32` 943, `ex2.approx.ftz.f32` 254, `cvt.rn.f16x2.e4m3x2` 117, `multimem.ld_reduce` 68, `redux.sync.add.u32` 62, `mma.sync` 42, `redux.sync.min.u32` 20, `lg2.approx.ftz.f32` 6, `cvt.rn.satfinite.e4m3x2.f32` 3) | `mla_combine_kernel` (628), `_fa4_splitk_combine_kernel` (352), `naive_blockwise_scaled_fp8_matmul_kernel` (75), `_softmax_warp_kernel` (67) |
-| 1,340 | a call of a `grid_controls` function (26 inside a segment) | `gemv_split_k` (135), `gemv_kernel_vector` (104), `_im2col_nhwc_rows_kernel` (68), `gemv_split_k_compute_fn` (64) |
-| 1,299 | a branch to a block with `phi`s (12 inside a segment) | `blockwise_scaled_fp8_matmul_nvidia_kernel` (166), `mha` (126), `gemv_kernel_vector` (117), `blockwise_scaled_fp8_gemv_nvidia_kernel` (84) |
-| 159 | a call of `llvm.trap` | `_allreduce_1stage_kernel` (67), `_reducescatter_kernel` (34), `_allgather_p2p_kernel` (21), `_all_to_all_p2p_kernel` (16) |
-| 130 | a `store` (28 inside a segment) | `radix_sort_pairs_kernel` (36), `_histsel_topk_bounded_kernel` (26), `_histsel_topk_kernel` (20), `topk_wrapper` (18) |
-| 101 | a call of an fp8 conversion helper (`__kgen_pop_cast_f8e4m3fn_to_f32_branching` 100, `_f8e5m2_` 1) | `naive_blockwise_scaled_fp8_matmul_kernel` (71), `matmul_kernel_naive_epilogue_fn` (10), `naive_blockwise_scaled_fp8_grouped_matmul_kernel` (10), `matmul_kernel_naive` (9) |
-| 15 | a `getelementptr` (2 inside a segment) | `fp8_index_kernel` (13), `multistage_gemm_kernel` (2) |
-| 39 | the rest: `maxnum` 13, `and` 12, `atomicrmw` 11, `load` 2, `fadd` 1 | `matmul_kernel_naive_epilogue_fn`, `topp_minp_sampling_kernel`, `_moe_histogram_kernel`, `_moe_scatter_kernel` |
-
-**The kept files at the importer and block checker of tree 1a0b4fb** (not a round of the sweep: no
-sweep step ran). The importer now refuses a non-constant at an intrinsic's immediate position
-(`Intrinsic.imm`), a `switch` whose condition has no integer type, and a global variable or declared
-global in the namespace `llvm.`; it compares repeated `phi` edges without expanding constants
-(`Ty.sameConst`), reads `-<digits>` names as LLVM's lexer does and refuses a colon not right after a
-name. Eight processes parsed and checked (`Module.check`) all 11,601 files of round 13's kept.tsv
-(each checked against its sha256) at that importer, against their round 13 attempts: no first
-refusal changed (the 5,537 automation failures still import; the 6,064 importer refusals have the
-same first refusal), so none of the new checks is the first refusal of any kept file. 831 kept files
-call `prefetch.tensormap`: 2,566 calls in 670 files pass a `getelementptr` of the kernel's `byval`
-grid_constant parameter and 434 in 161 files the parameter itself, all at `sm_100a`, so each passes
-the target check and falls in the domain's unsupported case (a parameter's `byval` copy, not a
-constant-space block); none is reached, as 705 of the files stop at `nvvm.mbarrier.init.p3` and 126
-at `nvvm.read.ptx.sreg.cluster.ctarank` first. On the 38 largest kept files (3.5-4.9 MB) the parse
-takes 97% of the import (28.3-55.8 s a file, about 9.7 s per MB); of the per-function checks, timed
-on every defined function, the definitions check takes 56%, the type check 36%, and the control-flow
-check and the dominance 1.7%. The block checker now takes `ctlz`, `cttz` and `trap`
-(`Intrinsic.argsOnly`). The 569 files that import at tree 5adb961 were attempted again at this
-checker (revision `ca4c55ab01c83e5b`, on a scratch state, outside the round): 569 automation
-failures, 0 proved. The 159 that call `trap` get past the trap's block and stop at a `store
-volatile` in a later block (test_scatter_scatter_pull_uint32_91167318: block `%44`, statement 14),
-which the semantics leaves unsupported; the 410 that call `ctlz` or `cttz` have round 13's first
-failures, and no first failure names a `ctlz`, `cttz` or `trap` call.
-
-**Round 14 of the sweep** ran at the importer and checker of tree 493c66a (checker revision
-`f30c82145464b31d`), on a copy of round 13's state. Only the attempt and table steps ran: order,
-keep, compile and corpus did not, so round 13's kept.tsv (11,601 kept files) is the round's. All
-11,601 were attempted, in 8 workers, 3,826 s, at most 3.41 GiB a worker
-(attempt_runs/20261201T102412Z.3777645.0). 11,442 have round 13's outcome and reason. The other 159
-are the files that call `trap`: at tree 493c66a's block checker they get past the call and stop, as
-the scan of the paragraph above found, at a `store volatile i32` in a later block, which the
-semantics leaves unsupported (`_allreduce_1stage_kernel` 67, `_reducescatter_kernel` 34,
-`_allgather_p2p_kernel` 21, `_all_to_all_p2p_kernel` 16, `broadcast_pull_1stage_kernel` 15,
-`scatter_pull_kernel` 6). roadmap/kernels/sweep.tsv has 11,830 rows:
-- 11,601 of kept files, of 240 function names, 97 library paths and 247 (path, function name) pairs:
-  6,064 importer refusals, 5,537 automation failures, 0 proved, 0 counterexamples, as in round 13;
-- 229 of no kept file: 26 not compiled, as in round 13, and 203 that no test launches. The table
-  step reads the tree's roadmap/kernels/universe.tsv, which has 464 kernels at tree 493c66a (449 at
-  round 13's tree). 17 rows are new, all no test launches it: the files that launch the name launch
-  another function of it or do not say which 8 (`run` of the AMD matmul and ping-pong matmul, of
-  five sm100_structured matmul kernels and of sm100's `conv2d_fprop_kernel`), no listed file reaches
-  it 9 (`run_with_compute_fn` and `run_with_epilogue_fn` of the AMD matmul, the ping-pong matmul and
-  sm100_structured's default `matmul_kernels.mojo`, `run_splitk` of sm90's `matmul_kernels.mojo`,
-  and `kernel` of sm100 attention's `kernel.mojo` and `mla_decode_sparse_qkv_fp8.mojo`). 2 are gone
-  (`kernel` of `compress_windows.mojo` and `run` of the CPU `mha.mojo`). The other 212 have round
-  13's outcome and reason; the 203 by reason: no listed file reaches it 56, the files that launch
-  the name launch another function of it or do not say which 10, a specialization whose name is
-  ambiguous 8, kernels credited to no function 86, no specialization of it 12, did not build 12,
-  were not compiled 19.
-
-The first gaps are round 13's table above with one change: the row of the 159 `llvm.trap` calls is
-gone, and the `store` row has 289 files (28 inside a segment), 159 of them at a `store volatile`. No
-kept file of the round is proved.
-
-**The kept files at tree 8a733e2's importer and target check** (a scan outside the round, of round
-14's 11,601 kept files, from a copy of that tree: `parse` and `Module.check`, then `Func.targetBad`
-at the first defined function of each file that parses; 8 shards, 21:50, at most 3.17 GiB a process).
-No first refusal of the importer changes: the 6,064 importer refusals have round 14's messages, and
-the 5,537 automation failures still import, with no immediate-position, call-site `immarg` or colon
-refusal. The target check, which the attempt does not run, passes 10,091 files (1,114 do not parse)
-and refuses 396, each at a minimum not met and none at an unrecognized target: at the barrier 210,
-`shfl.sync.bfly` 168, `shfl.sync.idx` 17 (the barrier and the shuffles, sm_30, not gated at tree
-493c66a) and `griddepcontrol.wait` 1 (refused at tree 493c66a too). Each of the 396 is a module
-whose defined functions do not all give one `"target-cpu"` (`sm_80` and none in 395, `sm_100a` and
-none in 1; in the example, `blockwise_scaled_fp8_gemv_nvidia`'s kernel gives `sm_80` and the helper
-`__kgen_pop_cast_f8e4m3fn_to_f32`, `internal` with `alwaysinline` only, gives none), so the module's
-target, `Module.cpu`, is unknown and meets no minimum. 263 of them are automation failures of round
-14: they import, and a theorem at their launch is now refused at the target; the other 133 are
-importer refusals. The target's value per file: `sm_80` 5,137, `sm_100a` 4,991, `sm_90a` 359 and
-none 531 (a file once per value it gives); no `f` target and no value outside the table. No corpus
-file is refused: 120 of the 127 import, the 7 others refused at the inline assembly of REFUSALS.tsv,
-and the target check passes all 127.
-
-**Round 15 of the sweep** ran its attempt at the importer and checker of tree e10909d (checker
-revision `8e4279ffd5489a55`) and its table at tree e1fbadb's scripts, whose checker revision is the
-same. Compile and corpus did not run, so the round's compiled files are round 14's. Order and keep
-ran at tree e10909d on a copy of round 14's state and keep 13,153 files. The attempt took them in
-four runs of 8 workers; each run but the last was stopped by its timeout and merged its completed
-rows, which the next run reused (3,531, 2,772, 3,197 and 3,653 files in 3,156, 2,385, 2,390 and
-1,446 s: 9,377 s in all, about 0.71 s a file; at most 3.45 GiB a worker in the last run,
-attempt_runs/20261201T173742Z.1782316.0). The table ran on a reflink copy of that state after order
-and keep at tree e1fbadb's scripts, which keep the same 13,153 rows (file, source, function, kernel,
-sha256) and add their `line`; roadmap/kernels/universe.tsv has 477 kernels at that tree.
-roadmap/kernels/sweep.tsv has 13,372 rows:
-- 13,153 of kept files, of 254 function names, 113 library paths, 269 (path, function name) pairs
-  and 270 definitions (path, function name, line): 7,632 importer refusals, 5,521 automation
-  failures, 0 proved, 0 counterexamples. 11,562 are round 14's files (by sha256 and kernel), each
-  with round 14's outcome and reason. 1,591 are new: 1,573 importer refusals and 18 automation
-  failures, of `kernel` of sm100 attention's `kernel.mojo` 1,118, `kernel` of
-  `mla_decode_qkv_fp8.mojo` 104, `run` of sm100_structured's `matmul_kernels.mojo` 69, and others.
-  39 of round 14's kept rows are not kept: 38 that the keep leaves unreached, with the why "the file
-  neither reaches nor imports the one function of its name" (`mha` 35 and `mha_splitk_reduce` 3, of
-  `mha.mojo`), and 1 now credited to its test file's own `mtp_eh_norm_base_kernel`;
-- 219 of no kept file: 26 not compiled, as in round 14, and 193 that no test launches, by reason:
-  the files that reach it built and emitted kernels credited to no function 103, no listed file
-  reaches it 40, no specialization of it 16, were not compiled 13, did not build 12, the files that
-  reach it emitted a specialization the keep credits to no function 7 (each with the why "two or
-  more functions match its name alike"), and the files that launch its name launch another function
-  of it or do not say which 2. 176 rows have round 14's function, path, outcome and reason. A row is
-  now one definition: `int8_matmul.mojo`'s two `run`s (lines 697 and 1045) are two rows. 15 of round
-  14's no-kept rows now have kept files (the examples `vector_addition` in two directories,
-  `mandelbrot`, `naive_matrix_multiplication`, `color_to_grayscale`, `sum_kernel`,
-  `tiled_matmul_kernel` and `top_k_gpu`, sm100 attention's `kernel`, sm100 conv2d's `run`, and five
-  library kernels), and 1 is no longer a kernel of the universe (`color_to_grayscale` of
-  `image_pipeline.mojo`).
-
-The first gaps are round 14's, with the counts that the 1,591 new and the 39 gone rows move: an
-unsupported intrinsic 5,008 (3,435 in round 14; 42 intrinsics, `nvvm.mbarrier.init.p3` in 1,737,
-`nvvm.read.ptx.sreg.cluster.ctarank` in 768, `nvvm.bar.warp.sync` in 653), inline assembly 1,510
-(1,515), a call of a `grid_controls` function 1,313 (1,340), a branch to a block with `phi`s 1,297
-(1,299), a loop where the walk mode applies 624 (626), a call of an fp8 conversion helper 112 (101),
-the mode applies 96 (94). The 1,573 new importer refusals are each at an unsupported intrinsic
-(`nvvm.mbarrier.init.p3` 970, `nvvm.read.ptx.sreg.cluster.nctaid.x` 234,
-`nvvm.read.ptx.sreg.cluster.ctarank` 140, `nvvm.elect.sync` 51, and 9 others). Of the 18 new
-automation failures, 11 stop at an fp8 conversion helper's call, in 2 the mode applies (the two
-`vector_addition` examples), and 1 each stops at a loop where the walk mode applies
-(`naive_matrix_multiplication`), an `fptoui` (`color_to_grayscale`), an `atomicrmw` (`sum_kernel`),
-an `fmul` between collective calls (`tiled_matmul_kernel`) and a branch to a block with `phi`s
-(`top_k_gpu`). The round's rows are at tree e10909d's checker, not tree 451077e's (revision
-`cd9e838899b24af1`): the attempt does not run the target check, and the next paragraph's scan finds
-that tree 5499d0b's importer changes no first refusal of the 12,869 kept files it covers. No kept
-file of the round is proved.
-
-**The kept files at tree 5499d0b's importer and target check** (a scan outside the round, of round
-15's 13,153 kept files, each checked against its sha256: `parse` and `Module.check`, then
-`Func.targetBad` at the first defined function of each file that parses, at this check and at tree
-e10909d's; 8 shards, stopped at a time limit of 2,700 s). It covers 12,869 files: the 284 largest
-(2.79 to 4.26 MB) were not reached, each an importer refusal of the round. No first refusal of the
-importer changes: the round's 5,521 automation failures import, and the 7,348 importer refusals
-covered are refused with the round's message (its first 60 characters compared), 1,114 of them at
-the parse; no defined function has an `immarg` parameter. The target check refuses no file. 398
-files that tree e10909d's check refuses at a module with no one `"target-cpu"` (the barrier 210,
-`shfl.sync.bfly` 170, `shfl.sync.idx` 17, `griddepcontrol.wait` 1) pass, since the module's target
-is now the one target its functions state (`sm_80` beside a helper that states none in 397,
-`sm_100a` in 1): these are round 14's 396 of the paragraph above and 2 new files of round 15. 263 of
-them are automation failures of round 14, 133 importer refusals of round 14, and the 2 new files had
-no attempt then. No file is refused at PTX's target, at the library's `sm_70` for the barrier and
-the shuffles (no module is below `sm_80`), at a PTX ISA version, at an inline-assembly form's row
-(`cpAsyncCgSrc` in 795 files and `cpAsyncCg` in 402, all at `sm_80` or higher with `+ptx81` or
-more), at a `+sm_` feature, at two `+ptxNN` values or at a `"target-cpu"` that names no target:
-11,755 pass, 1,114 do not parse. Every module that parses states a target, `sm_100a` in 6,268 files,
-`sm_80` in 5,057 and `sm_90a` in 430 (and in 544 files a helper states none), with `+ptx88`,
-`+ptx81` and `+ptx85` exactly (and `+sm_100a`, `+sm_80` and `+sm_90a`), so no module's PTX bound
-comes from its target alone.
 
 **Round 16 of the sweep** ran its attempt at the importer and checker of tree 451077e (checker
 revision `cd9e838899b24af1`) and its table at tree 5ce0e84's scripts, whose checker revision is the
@@ -3431,44 +2743,45 @@ roadmap/kernels/sweep.tsv has 13,405 rows:
   theirs. No row is of a launch that does not tell which definition it is, and no row gives the
   why of a reach `:-` or of a file's own function.
 
-The first gaps are round 15's, with the 35 new rows: a call of a `grid_controls` function 1,340
-(1,313 in round 15), inline assembly 1,512 (1,510), a branch to a block with `phi`s 1,300 (1,297)
-and a loop where the walk mode applies 627 (624); every other count is round 15's. The round's rows
-are at tree 451077e's checker, not this tree's (revision `2a84196d56804f74`): the trees between them
-change, in the files the revision digests, docstrings, the modules' paths and namespaces (GPUProof/
-to MojoProof/Core), `kept` by access ranges (`MojoProof.Core.keptFrom`; `MojoProof.Core.kept_iff`,
-its statement unchanged, says it is the same Boolean), `Kernel.firstFail`'s memories in one fold
-(its message the old body's by reading the code, not by a theorem), `Kernel.check` and `Kernel.mems`
-by `Kernel.turns`, `Kernel.apartWhy` by `Kernel.apartBelow`, the target check, which the attempt
-does not run, the release of the aligned barrier and `mma` (the participants' decisions, then also
-at the cycles that contain the site, then at every round of cutting them, and refused in a cycle
-with several entries, then of the blocks the entry block reaches, then with the callers' call
-numbers), the race check's pass with its clocks and fences in a walk of their own
-(`MojoProof.Core.Scan.ticks`), each clock joined in place (`MojoProof.Core.joinClock`), the
-admission's race check by access and range of keys (`MojoProof.Core.racyByKey`, equal to `racy` by
-`MojoProof.Core.racyByKey_eq`) and its sort's merge giving one element a step
-(`MojoProof.Core.keyMerge`), a branch on `undef`, the address check's decision (the blocks sorted by
-start, `Kernel.apartBelow`, its statement of every two blocks `Kernel.apartBelow_iff`), `mojo_safe …
-at`'s `safe_at` (from its `apart`, the admission decided once), scripts/SafeSweep.lean's witness
-theorems and their text (the digest pin after the import, and the origin comment), and
-`mojo_kernel`'s `mat` clause with no terms (it derives the paths and the chain) and that
-derivation's two refusals (a block with no exit among the exits given, a branch to a label no block
-has; no clause the attempt runs changes), the statement lookup in one place (`Func.stmtAt`, which
-`Valuation.stmt` and the payload checks' definitions read, its body the lookup they each wrote) and
-the start at a relation of memories (`Sym.Grid.start_ok_at`, `Sym.launchArgs_res_at`, of which
-`Grid.start_ok` and `launchArgs_res` are the cases at every memory), no definition computing another
-value, and this tree's revision also digests the packages' module sources, which round 16's did not;
-the round's rows are not attempted again at this tree, and its compile records are of an earlier
-format than this tree's (no launcher or source copy digest), which keep and the table refuse until
-each test is compiled again (`compile it again`). No kept file of the round is proved.
+The first gaps of the 13,188 kept files, most frequent first (`inside a segment`: between
+collective calls, the segment checker's refusal):
+
+| files | first gap | functions (the most frequent) |
+|---|---|---|
+| 5,008 | importer: an unsupported intrinsic (42 of them: `nvvm.mbarrier.init.p3` 1,737, `nvvm.read.ptx.sreg.cluster.ctarank` 768, `nvvm.bar.warp.sync` 653, `nvvm.read.ptx.sreg.cluster.nctaid.x` 234, `nvvm.cp.async.wait.all` 221) | `kernel` (1,286), `run` (765), `_topk_cluster_bounded_kernel` (400) |
+| 1,512 | importer: inline assembly (10 forms: `redux.sync.max.NaN.f32` 943, `ex2.approx.ftz.f32` 251, `cvt.rn.f16x2.e4m3x2` 117, `redux.sync.add.u32` 62) | `mla_combine_kernel` (628), `_fa4_splitk_combine_kernel` (352) |
+| 1,340 | a call of a `grid_controls` function (26 inside a segment) | `gemv_split_k` (135), `gemv_kernel_vector` (104) |
+| 1,300 | a branch to a block with `phi`s (12 inside a segment) | `blockwise_scaled_fp8_matmul_nvidia_kernel` (166), `_bmm0_bs` (126) |
+| 1,111 | importer: an instruction the parser does not read (`fence` 759, `store atomic` 256, `load atomic` 96) | `TopKTopPSamplingFromProbKernel` (640), `_allreduce_2stage_kernel` (101) |
+| 627 | a loop where the walk mode applies | `matmul_kernel_naive` (154), `naive_grouped_matmul_kernel` (99) |
+| 512 | `sub` with a `ptrtoint` constant operand (334 inside a segment) | `multistage_gemm_kernel` (199), `multistage_gemm_split_k_kernel` (175) |
+| 436 | collective calls, every block passes (432 with a loop) | `gemv_split_k` (82), `gemv_kernel_epilogue_fn` (55) |
+| 414 | a floating-point `select` | `rms_norm_gpu_warp_tiling` (276), `rms_norm_gpu_warp_per_row` (115) |
+| 289 | a `store` (159 `store volatile`; 28 inside a segment) | `_allreduce_1stage_kernel` (67), `radix_sort_pairs_kernel` (36) |
+| 112 | a call of an fp8 conversion helper | `naive_blockwise_scaled_fp8_matmul_kernel` (82) |
+| 96 | the mode applies | `_fcrs_to_krsc` (64), `_transpose_filter_to_nk` (10) |
+| 91 | another call (inside a segment `cp.async.wait.group` 47 and `rsqrt.approx.ftz.f` 27; `maxnum` 13, `rsqrt.approx.ftz.f` 4) | `multistage_gemm_kernel` (28), `rms_norm_gpu_block` (23) |
+| 66 | `shufflevector` (12 inside a segment) | `moe_finalize_gather_kernel` (45) |
+| 55 | `insertvalue` | `multistage_gemm_split_k_kernel` (39), `batched_matmul_kernel_gpu` (16) |
+| 54 | a loop at a block outside the walk mode's fragment | `_bmm1_bs` (47) |
+| 37 | the mode: a parameter that is not a `byval` buffer struct, an integer or a pointer | `_concat_gpu_flat_kernel` (23) |
+| 35 | `fmul` (34 inside a segment) | `gemv_kernel_compute_fn` (12), `gevm_kernel_compute_fn` (8) |
+| 29 | `fcmp` (9 inside a segment) | `_topk_warp` (9), `group_norm_gpu_multi_block_norm` (8) |
+| 18 | `insertelement` | `_persistent_topk_2048_bounded_kernel` (11) |
+| 15 | `getelementptr` (2 inside a segment) | `fp8_index_kernel` (13) |
+| 31 | the rest: `atomicrmw` 12, `and` 12, the value `c` at import 3, `load` 2, `fptoui` 1, `fadd` 1 | `_moe_histogram_kernel`, `topp_minp_sampling_kernel` |
+
+The round's rows are at tree 451077e's checker (revision `cd9e838899b24af1`), not this tree's
+(`python3 scripts/safe_sweep.py revision`): they are not attempted again at this tree, and the
+round's compile records are of an earlier format than this tree's (no launcher or source copy
+digest), which keep and the table refuse until each test is compiled again (`compile it again`).
+No kept file of the round is proved.
 
 ## Next: the spec-free mode with warp shuffles (plan)
 
-No theorem of this section exists; it is the plan for the files whose first gap is a warp
-shuffle (round 4: 858 at `shfl.sync.idx`, 143 at `shfl.sync.bfly`; round 5: 283 files with
-collective calls whose blocks all pass, every one with a loop; round 6: 339, 217 of them with the
-CTA barrier, every one with a loop; round 7 and round 8: 373, 235 of them with the CTA barrier,
-every one with a loop).
+No theorem of this section exists; it is the plan for the files whose blocks all pass with
+collective calls (round 16: 436, 392 of them with a warp shuffle, 298 with the CTA barrier and 432
+with a loop).
 
 What the kernel theorem asks. `Kernel.sound_of_warps` (MojoProof/Sym/KernelWarps.lean) gives
 `Kernel.Sound`, which `Kernel.Safe.of_sound` makes `Kernel.Safe`, at each admitted choice and
@@ -3528,13 +2841,13 @@ the return. Proof: at each admitted choice and oracle, `P i` the memory after th
 `Program.shfl_nil`, then `Kernel.sound_of_warps` and `Kernel.Safe.of_sound`. It covers every
 launch the admission admits, each decided by evaluation, not a family of launches.
 
-Which sweep files it reaches: none. Every file whose first gap is a shuffle and whose blocks all
-pass has a loop (round 4's 17 of the 40 checked, round 5's 176 of 1,001 and 38 at the CTA
-barrier, rounds 6 to 8's 339 and 373). They need the theorem after it, which joins the walks
+Which sweep files it reaches: none. Of the 392 files with a shuffle among round 16's 436 whose
+blocks all pass, 391 have a loop, and the other (`_arg_nonzero_offsets_kernel`) has the CTA barrier
+and shuffles in 5 blocks. They need the theorem after it, which joins the walks
 (`Kernel.admitsWalk`): per lane, the walk's paths between the blocks with shuffles
-(`RunsVia.of_chain`), the shape of gemv_kernel (two `shfl.sync.idx` in its entry block, the loop
-at `%54`, five `shfl.sync.bfly` in `%78`); those at the CTA barrier need `Kernel.sound_of_phases`
-too, each phase's lanes stopping at the barrier's wait.
+(`RunsVia.of_chain`), the shape of gemv_kernel (two `shfl.sync.idx` in its entry block, the loop at
+`%54`, five `shfl.sync.bfly` in `%78`); those at the CTA barrier need `Kernel.sound_of_phases` too,
+each phase's lanes stopping at the barrier's wait.
 
 ## `fmul contract` operands through a `phi` (plan)
 
@@ -3564,7 +2877,7 @@ as an entry register, whose record `Rel.prods` (Rel.lean:108) reads from the val
 `SState.noProd` (MojoProof/Sym/Checker.lean:165) refuses as an arm of a floating-point `select`.
 
 What the automation needs. `mojo_obl` computes a register's `fmul contract` operands at a
-valuation (`prodOf`, MojoProof/Sym/Obl.lean:1591), and at an edge into blocks with `phi`s
+valuation (`prodOf`, MojoProof/Sym/Obl.lean:1606), and at an edge into blocks with `phi`s
 (Obl.lean:1627-1646) it uses two lemmas that become false for a `phi` whose incoming operand is
 an `fmul contract` register:
 - `Valuation.intoWith_prods_phi` (OblLemmas.lean:2064): a register a `phi` sets has none after
@@ -4612,32 +3925,9 @@ evaluation, is `Kernel.safe_of_foot` (the launch family's section, above).
   of vectors and of a constant, `extract` at an index that is not a multiple of the result's
   length (which `Func.check` refuses), `stepvector` of `i1` and `i8`, and a lifetime marker's
   operand at a type other than `ptr`.
-- MojoProofTest/SymStatic.lean: the importer's static check of `select` (flags, condition and
-  arm types) and of `llvm.vector.extract` (the index, with and without `immarg`: an immediate
-  position, `Intrinsic.imm`), `select` of the pointer constant `null`, lifetime markers on
-  `poison`, and a vector constant at a parameter declared `immarg` (refused by the importer).
-- MojoProofTest/Main.lean: the immediate positions as the union of the recognizer's table and the
-  declaration's `immarg` (a register at a declared `immarg` parameter in an unreachable block
-  refused, `immarg` on a call's argument refused, a constant accepted), `immarg` on a parameter
-  of a defined function refused and on a declared intrinsic's accepted, a uniform constant against
-  a vector of 2 ^ 10 and of 2 ^ 20 written elements (`Ty.normConst`), a uniform `i4096` constant
-  against 2 ^ 10 and 2 ^ 12 written elements (an integer element reduced at each comparison, a
-  cost linear in the lanes), and the colon refusal's message, which quotes the text written
-  (`-0 :`, `12 :`).
-- MojoProofTest/ImportRules.lean: the importer's rules for immediate arguments (`Intrinsic.imm`,
-  in reachable and unreachable blocks), `switch` conditions (`Func.cfgBad`), `llvm.` globals,
-  repeated `phi` edges (`Ty.sameConst`, at types of up to 2 ^ 20 bytes), and the one-lane
-  pointer casts at run time (`Val.lane0`, on a buffer pointer and on null).
-- MojoProofTest/IntrinsicMeanings.lean: the meanings of `ctlz`, `cttz`, `prefetch.tensormap`
-  (at `sm_90` with PTX ISA version 8.0 and higher, on a constant block the thread may access;
-  unsupported elsewhere) and `trap` (the abort), each through `Grid.run`; the table of minimums
-  (`targetTests`: `cp.async` at `sm_70`, `sm_80`, `sm_90a`, `sm_100a` and `sm_100f` and with no
-  target, five values that name no target of PTX's list, this library's `sm_70` for a shuffle and
-  the barrier, the barrier's PTX ISA version 7.8 (this library's choice), the `cp.async` inline
-  assembly of a second entry, and the `+sm_` and `+ptxNN` features; `versionTests`: a `+ptx`
-  item that names no PTX ISA version, a negative item, two values in one function, and the
-  version-only rows, `%laneid` at 1.3 and `rsqrt.approx.ftz.f32` at this library's 1.4; the
-  table of PTX ISA versions; docs/TRUST.md T21 and T22).
+- MojoProofTest/SymStatic.lean, Main.lean, ImportRules.lean and IntrinsicMeanings.lean: the
+  importer's static checks and the intrinsics' meanings and minimums, whose rules
+  docs/proofs/semantics.md and docs/TRUST.md (T4, T7, T19, T21, T22) state with these tests.
 - MojoProofTest/SymLifetime.lean: the block checker's lifetime markers (`SEff.live`) at the
   `alloca` flag on: a block whose obligations hold at a launch, a marker on a `getelementptr`
   (refused by the importer's `Func.check`), and accesses outside the lifetime (faults of the

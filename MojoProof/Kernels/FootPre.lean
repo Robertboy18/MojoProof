@@ -29,10 +29,10 @@ launch's arguments and memory:
   argument names, within the block's size, that decodes to a word holds one below the extent),
   its words (a parameter and a width: the argument is a word of that width) and its bounds (an
   extent and a number: the extent is at most the number at the arguments).
-* `Mem.KeepsBlocks m m'`: every block of `m` is a block of `m'`, kept by every launch allocation
-  (`Mem.KeepsBlocks.allocNext`) and transitive (`Mem.KeepsBlocks.trans`);
-  `Mem.FitsIn l m c a size`: block `c`'s address in space `a`
-  plus `size` does not wrap.
+* `Mem.FitsIn l m c a size`: block `c`'s address in space `a` plus `size` does not wrap.
+  `Mem.KeepsBlocks m m'` (every block of `m` is a block of `m'`, kept by every launch allocation,
+  `Mem.KeepsBlocks.allocNext`, and transitive, `Mem.KeepsBlocks.trans`) is in
+  MojoProof/Sym/Start.lean.
 * `Kernel.Foot.Pre F fn l args m`: the caller's side of footprint `F` of kernel `fn` at
   arguments and memory: the memory is closed for the arguments (field `closed`, `Mem.Closed`),
   the arguments meet the kernel's parameters as `Sym.Grid.start_ok_at` asks (one a parameter,
@@ -280,28 +280,6 @@ def Kernel.Foot.factors (F : Kernel.Foot) : List Nat := Kernel.bufFactors F.bufs
 /-- **The one-dimensional launch shape**: the grid and the block have side 1 in `y` and `z`. -/
 def Kernel.oneD (L : Launch) : Bool :=
   L.grid .y == 1 && L.grid .z == 1 && L.block .y == 1 && L.block .z == 1
-
-/-- **A memory keeps another's blocks**: for every memories `m` and `m'`, every block of `m` is,
-unchanged, a block of `m'`. Every launch allocation that succeeds keeps it
-(`Mem.KeepsBlocks.allocNext`), so every memory at which `Grid.start` reads a parameter's
-attributes keeps the caller's blocks (`Sym.Grid.start_ok_at`). -/
-def Mem.KeepsBlocks (m m' : Mem) : Prop := ∀ c x, m.blocks c = some x → m'.blocks c = some x
-
-/-- Every memory keeps its own blocks. -/
-theorem Mem.KeepsBlocks.refl (m : Mem) : m.KeepsBlocks m := fun _ _ h => h
-
-/-- A launch allocation that succeeds keeps the blocks a memory keeps (`Mem.allocNext_blocks`). -/
-theorem Mem.KeepsBlocks.allocNext {l : Layout} {m m₁ m₂ : Mem} {space size align : Nat}
-    {live readOnly : Bool} {owner : Owner} {addr gaddr : Nat} {init : List MemByte} {d : Nat}
-    (h : m₁.allocNext l space size align live readOnly owner addr gaddr init = .ok (m₂, d))
-    (hk : m.KeepsBlocks m₁) : m.KeepsBlocks m₂ :=
-  fun _ _ hx => Mem.allocNext_blocks h (hk _ _ hx)
-
-/-- **A memory keeps the blocks a memory it keeps keeps**: for every memories `m`, `m₁`, `m₂`, if
-`m₁` keeps `m`'s blocks and `m₂` keeps `m₁`'s, `m₂` keeps `m`'s. -/
-theorem Mem.KeepsBlocks.trans {m m₁ m₂ : Mem} (h₁ : m.KeepsBlocks m₁) (h₂ : m₁.KeepsBlocks m₂) :
-    m.KeepsBlocks m₂ :=
-  fun c x hx => h₂ c x (h₁ c x hx)
 
 /-- **A block's addresses in an address space do not wrap**, for every layout, memory `m`, block
 number `c`, space `a` and size: block `c` of `m` exists and its address in space `a`, the base

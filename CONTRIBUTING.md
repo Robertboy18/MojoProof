@@ -25,6 +25,7 @@ lake test                 # the test runner mojoproof_test
 lake env lean --run scripts/Audit.lean
 python3 scripts/cited.py
 python3 scripts/corpus.py check
+python3 scripts/corpus.py check --root tests/triton
 ```
 
 What each one checks:
@@ -73,7 +74,8 @@ What each one checks:
   backticked span in a docstring or comment of our Lean files or in a tracked Markdown file, except
   `docs/found-bugs.md` and `docs/UPSTREAM.md`, which record deleted names.
 - `scripts/corpus.py check`: every corpus file matches its manifest row (sha256, line count, kernel
-  name, arch, PTX version), and no `.ll` file under `tests/corpus/` is missing from the manifest.
+  name, arch, PTX version), and no `.ll` file under `tests/corpus/` is missing from the manifest;
+  `--root tests/triton` checks Triton's files and its generator's digest the same way.
   A row whose source lacks the Apache-LLVM line is flagged `UNLICENSED`, and a row whose `lib` is
   not a comma-separated list of `.mojo` paths (or `-`) is flagged `BADLIB`.
 - `python3 scripts/near_dups.py . --lib MojoProof --list 5`: the theorems of

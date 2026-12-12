@@ -91,8 +91,9 @@ open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProof.Kernels Mojo
   MojoProofTest.Foot
 
 /-- The LLVM text of a kernel `@k` with no parameter whose one block is `%1 = udiv i32 1, 0`
-then `ret void`. -/
-def udivText : String := "define ptx_kernel void @k() {\n  %1 = udiv i32 1, 0\n  ret void\n}\n"
+then `ret void`, after NVPTX's first layout line (`Target.layoutLine`). -/
+def udivText : String := Target.nvptx.layoutLine ++
+  "define ptx_kernel void @k() {\n  %1 = udiv i32 1, 0\n  ret void\n}\n"
 
 /-- The function `MojoProof.LLVM.parse` gives for `udivText` (the `#guard` below checks it). -/
 def udivK : Func :=
@@ -101,14 +102,16 @@ def udivK : Func :=
     blocks := #[⟨0, #[{ res := some 1, inst := .bin .udiv default (.int 32) (.int 1) (.int 0) }],
       .ret none⟩] }
 
-/-- The program `Module.check` makes of `udivText`'s module (one kernel `@k`, the default data
-layout, no intrinsics), with the empty digest (the `#guard` below checks it). -/
+/-- The program `Module.check` makes of `udivText`'s module (one kernel `@k`, NVPTX's first data
+layout, `Target.nvptxLayout`, no intrinsics), with the empty digest (the `#guard` below checks
+it). -/
 def udivP : Program :=
-  { module := { (default : Module) with funcs := #[udivK] }, sha256 := "", layout := {},
-    intrinsics := [], kernels := ["k"] }
+  { module := { (default : Module) with
+      datalayout := Target.nvptx.layouts.head?, funcs := #[udivK] }
+    sha256 := "", layout := Target.nvptxLayout, intrinsics := [], kernels := ["k"] }
 
 -- the parser takes `udivText` to `udivP`'s module, and `Module.check` (with the empty digest) to
--- `udivP`, every field (`Program.diff`); `Module.twice` finds no id defined twice
+-- `udivP` (`Program.diff`); `Module.twice` finds no id defined twice
 #guard match parse udivText.toUTF8 >>= (·.check "") with
   | .ok p => p.diff udivP == [] && p.module.twice == none
   | .error _ => false

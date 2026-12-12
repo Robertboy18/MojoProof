@@ -556,7 +556,7 @@ theorem startsF (sA sB sC : Nat) (L : Launch) (bC bA bB m n K : Nat) {mem : Mem}
       mem ch oracle = .ok (g, c) := by
   refine Sym.Grid.start_ok ch oracle (by kernel_rfl) rfl hC
     (fun g hg => by rw [show (prog sA sB sC).module.globals.toList = [] from rfl] at hg; cases hg)
-    (fun p v hpv t ht => ?_) (fun p v hpv hnb m' => ?_) (by kernel_rfl)
+    (fun p v hpv t ht => ?_) (fun p v hpv hnb m' _ => ?_) (by kernel_rfl)
   all_goals
     change (p, v) ∈ naive.fn_0.params.zip _ at hpv
     simp only [Mat.args, SymPhi.naive.fn_0, List.zip_cons_cons, List.zip_nil_left,
@@ -596,7 +596,7 @@ theorem sound {sA sB sC : Nat} {ω : Nat → Nat → Nat} {L : Launch} (hL : L.V
       (Elem.Out mem bC (cell sC L) (bytes ω L K A B) (volume L.grid * volume L.block)) :=
   Kernel.sound_mat (contract := true) (paths := [skipF sA sB sC]) (chains := [chainF sA sB sC])
     (T := NaiveSpec.T) (al' := 8) (w := 4) hL hz (skipF_ok sA sB sC) (chainF_ok sA sB sC) rfl
-    NaiveSound.naive.names ⟨rfl, rfl, rfl⟩ ⟨rfl, rfl, rfl⟩ codec align8 (fun _ => ⟨rfl, rfl, rfl⟩)
+    NaiveSound.naive.names ⟨rfl, rfl, rfl⟩ ⟨rfl, rfl, rfl⟩ codec align8 (fun _ _ => ⟨rfl, rfl, rfl⟩)
     h.closed ⟨h.ne.1.symm, h.ne.2.1.symm⟩ h.bufs h.x h.y h.le.1 h.fits
     (fun ch oracle _ => startsF sA sB sC L bC bA bB m n K h.closed ch oracle)
     (fun _ _ e _ _ _ _ _ _ _ _ hS hω hE' hE hO =>

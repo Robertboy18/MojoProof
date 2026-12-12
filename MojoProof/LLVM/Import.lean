@@ -4,6 +4,7 @@ import MojoProof.LLVM.Printer
 import MojoProof.LLVM.Intrinsic
 import MojoProof.LLVM.Asm
 import MojoProof.LLVM.Expand
+import MojoProof.LLVM.Target
 import MojoProof.Util.SHA256
 import MojoProof.Sem.Layout
 import MojoProof.Sem.Eval
@@ -278,15 +279,26 @@ def AttrPlace.name : AttrPlace → String
 
 /-- Why attribute `a` cannot be at place `p`, if `Attr.places` does not list `p` for it: the
 reason names the attribute, the place and the places LangRef allows it at (or says the parser
-does not read it, for an attribute of no row). `none` at every place the table lists. -/
+does not read it, for an attribute of no row). `readnone`, `readonly` and `writeonly` on a
+function are LLVM 15's and earlier spellings of what LLVM 16 and this LangRef write
+`memory(none)`, `memory(read)` and `memory(write)`: well formed in a file of those versions, and
+the reason says so ("a pre-LLVM-16 spelling") and names the attribute this library reads instead.
+`none` at every place the table lists. -/
 def Attr.placeBad (p : AttrPlace) (a : Attr) : Option String :=
   if a.places.contains p then none
   else match (a.places.map (·.name)).reverse with
     | [] => some s!"{Printer.attr a}, an attribute the parser does not read, on {p.name}"
     | n :: ns =>
       let ps := if ns.isEmpty then n else s!"{", ".intercalate ns.reverse} or {n}"
+      let old := match p, a with
+        | .fn, .flag "readnone" => some "memory(none)"
+        | .fn, .flag "readonly" => some "memory(read)"
+        | .fn, .flag "writeonly" => some "memory(write)"
+        | _, _ => none
+      let tail := (old.map fun m => s!" (on a function, a pre-LLVM-16 spelling of {m}, which \
+        this library reads instead)").getD ""
       some s!"{Printer.attr a}, an attribute LangRef (\"Parameter Attributes\", \"Function \
-        Attributes\") allows only on {ps}, not on {p.name}"
+        Attributes\") allows only on {ps}, not on {p.name}{tail}"
 
 /-- The items of `memory(...)` are ones LangRef lists ("Function Attributes", `memory(...)`: "It
 allows specifying the possible access kinds (none, read, write, or readwrite) for the possible
@@ -687,6 +699,26 @@ def Module.reservedBad (md : Module) : Option String :=
         LangRef reserves for LLVM's own variables (\"Intrinsic Global Variables\": all globals \
         that start with 'llvm.' are reserved for use by LLVM); this library gives none of them \
         a meaning"
+
+/-- Why module `md`'s explicit `target triple` names no target this library reads, or `none`: a
+triple whose architecture, the text before the first `-` (all of it when there is none), is none
+of the architectures of `Target.all` (`Module.target?`), whose one entry is NVPTX's `nvptx64`,
+the backend with 64-bit addresses (`nvptx64-nvidia-cuda` is the one Mojo writes; Triton's files
+write none, and a module with no triple passes, read as the table's first target). LangRef,
+"Target Triple": the triple "is passed along to the backend so that it generates code for the
+proper architecture", and its first identifier is the architecture
+("ARCHITECTURE-VENDOR-OPERATING_SYSTEM"). The semantics reads every module as NVPTX's (its
+special registers, address spaces, `llvm.nvvm.*` intrinsics and inline PTX), so another
+architecture is refused, and so is the 32-bit `nvptx`, whose pointers and PTX `.address_size` are
+32 bits while every inline-PTX address register this library accepts for a pointer is 64 bits.
+`Module.check` runs this one check on every module. -/
+def Module.tripleBad (md : Module) : Option String :=
+  md.triple.bind fun t =>
+    if md.target?.isSome then none else
+      some s!"unsupported: the target triple \"{t}\", whose architecture is none of \
+        {", ".intercalate (Target.all.flatMap (·.arches))}, the architectures of the backends \
+        this library reads (LangRef, \"Target Triple\": the triple \"is passed along to the \
+        backend so that it generates code for the proper architecture\")"
 
 /-- The linkage types LangRef lists ("Linkage Types") other than `external` and `extern_weak`. -/
 def linkTypes : List String :=
@@ -1569,11 +1601,11 @@ def Func.cfgBad (fn : Func) (blockOf : Array (Option Nat)) : Option String :=
         let ks := (cs.map fun (k, _) => (BitVec.ofInt w k).toNat).mergeSort
         (ks.zip (ks.drop 1)).findSome? fun (k, k') =>
           if k == k' then
-            some s!"not well formed: two switch cases of value {k} at i{w} {at_ b "terminator"}"
+            some s!"not well formed: two switch cases of value {k} at i{w}, {at_ b "terminator"}"
           else none
       | .switch t _ _ _ => some s!"not well formed: a switch on a condition of type \
           {Printer.ty t}, which is no integer type (LangRef, \"'switch' Instruction\", Arguments: \
-          an integer comparison value) {at_ b "terminator"}"
+          an integer comparison value), {at_ b "terminator"}"
       | _ => none) <|>
     let firstOther := b.stmts.toList.findIdx? fun st => !(st.inst matches .phi _ _)
     b.stmts.toList.zipIdx.findSome? fun (st, i) => match st.inst with
@@ -1596,7 +1628,7 @@ def Func.cfgBad (fn : Func) (blockOf : Array (Option Nat)) : Option String :=
              if l == l' && !t.sameConst v v' then
                some s!"two phi pairs for {lab l} with different values"
              else none)
-        why.map fun e => s!"not well formed: {e} {at_ b s!"statement {i}"}"
+        why.map fun e => s!"not well formed: {e}, {at_ b s!"statement {i}"}"
       | _ => none
 
 /-- The blocks of function `fn` reachable from its entry, and a test of dominance between them, by
@@ -2077,7 +2109,10 @@ one whose type and the result type are not valid `bitcast` operands; a declarati
 recognized intrinsic is refused before, whatever its attributes); no intrinsic declaration has a
 calling convention other than the
 default (`Func.convBad`: every call the parser reads is of the default; both by `Func.declBad`);
-no name LangRef reserves (`Module.reservedBad`), no name the lexer refuses (empty, or with a
+no name LangRef reserves (`Module.reservedBad`), no explicit `target triple` of an architecture
+no entry of `Target.all` has (`Module.tripleBad`), a data layout, the module's or else LangRef's
+defaults (`Module.layoutText`), equal in every field LangRef defines to one of its target's
+layouts (`Module.layoutBad`, by `Target.layoutBad`), no name the lexer refuses (empty, or with a
 NUL), no global or function name twice, no local its function's name table lacks, no numbered
 local name that the printed text would not read back as it (an unnamed parameter or result
 taking the next number) and no local name twice (`Module.namesBad`, a check the start does not
@@ -2122,7 +2157,9 @@ callee's parameter at its position, both ways, and no ABI attribute on the calle
 declaration/definition and call-site, otherwise the behavior may be undefined"); no attribute group
 holds an attribute `Attr.fnBad` refuses (`Attr.placeBad`, one `Attr.places` does not allow on a
 function: a group gives the function attributes, LangRef "Function Attributes", of the functions
-that name it, so `noundef`, `byval` or `range` in one is refused; or `Attr.payloadBad`, a
+that name it, so `noundef`, `byval` or `range` in one is refused, and `readnone`, `readonly` or
+`writeonly`, the spellings before LLVM 16 of `memory(...)`, is refused as unsupported, not as not
+well formed; or `Attr.payloadBad`, a
 `memory(...)` of other items than LangRef's locations and access kinds) or a pair of attributes
 LangRef forbids together (`Attr.pairBad`: `noinline` with `alwaysinline`, `optnone` with `minsize`
 or `optsize`; a group is the whole set of function attributes of a function that names it, the
@@ -2133,18 +2170,23 @@ function, block and statement or terminator): the static check of each operand's
 it at a launch and at each call, for a `Program` built otherwise). Last, each global's
 initializer is a constant of its type (`Module.initBad`, the start's rule too). -/
 def Module.check (m : Module) (sha : String) : Except String Program := do
-  let layout ← Sem.Layout.parse (m.datalayout.getD "")
+  let layout ← Sem.Layout.parse m.layoutText
   let defs := m.funcs.toList.filter (fun f => !f.blocks.isEmpty) |>.map (·.name)
-  if let some e := m.reservedBad then throw e
+  if let some e := m.reservedBad.orElse fun _ => m.tripleBad.orElse fun _ =>
+      m.layoutBad layout then
+    throw e
   if let some e := m.namesBad then throw e
   if let some e := m.declLinkBad then throw e
   if let some e := m.tyBad then throw e
   if let some e := m.mdBad m.funcs.toList then throw e
   -- a group's attributes are the function attributes of the functions that name it: one that
-  -- `Attr.places` does not allow on a function is refused
+  -- `Attr.places` does not allow on a function is refused, as unsupported when it is a
+  -- pre-LLVM-16 spelling of `memory(...)` (well formed in a file of those versions)
   for (k, as) in m.attrGroups do
-    if let some e := as.findSome? Attr.fnBad then
-      throw s!"not well formed: the attribute group #{k} holds {e}, where this library reads a \
+    if let some (a, e) := as.findSome? fun a => (Attr.fnBad a).map (a, ·) then
+      let verdict := if a matches .flag "readnone" | .flag "readonly" | .flag "writeonly" then
+        "unsupported" else "not well formed"
+      throw s!"{verdict}: the attribute group #{k} holds {e}, where this library reads a \
         group as attributes of the functions that name it (\"Function Attributes\": \"Function \
         attributes are set to communicate additional information about a function\")"
     if let some e := Attr.pairBad as then
@@ -2377,7 +2419,7 @@ theorem Module.check_reservedBad {m : Module} {sha : String} {P : Program}
     · rename_i hn
       cases hr : m.reservedBad with
       | none => rfl
-      | some e => exact absurd hr (hn e)
+      | some e => exact absurd (by rw [hr]; rfl) (hn e)
 
 /-- The `ptx_kernel` definition of `prog`'s module named `name`: the module's first function of
 that name (the one a call to `@name` reaches), if it has the `ptx_kernel` calling convention and a
