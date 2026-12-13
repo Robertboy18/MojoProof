@@ -46,9 +46,11 @@ reads one (`s!`, `throwError`, `throwErrorAt stx[3]`, `throwErrorAt views[i]!.de
 `trace[cls]`, `throwNamedError id` and the rest of `HEADS`); after any other token (`panic!`,
 `Lean.throwError`) its braces are text. A
 command is under `#guard_msgs` when the last non-blank line before it, comments blanked, is
-`#guard_msgs in` with or without options (`#guard_msgs (whitespace := lax) in`); `CHECKS` (run
+`#guard_msgs in` with or without options (`#guard_msgs (whitespace := lax) in`); there a
+`mojo_add_parts`, whose failure is an error, declares its theorem unless the guard may hide an error
+(`guard_error`: an expected `error:` message, options that drop errors, or `substring := true`); `CHECKS` (run
 before the scan) pins the refusals of `mojo_kernel`, `mojo_family` and `sym_summary_family` under
-both forms, the segments of `sym_segs` and its refusal, that a docstring's example declares nothing and that a comment delimiter in each kind
+both forms, both cases of `mojo_add_parts`, the segments of `sym_segs` and its refusal, that a docstring's example declares nothing and that a comment delimiter in each kind
 of literal opens nothing, and `DOCS` that a docstring ends past its nested comments and is found
 after a string holding `/-` and after a string after each kind of head, interpolated or not. A
 tactic or command declared by `elab`, `syntax` or `macro` with a quoted name
@@ -133,6 +135,16 @@ AT_NAMES = ('safe_at', 'obs', 'apart', 'foot', 'foot_eq', 'fam')
 # `mojo_foot n := P fn` adds the family `n`, `n.foot` and `n.foot_eq` (MojoProof/Kernels/
 # FootCmd.lean); its `covers` theorem may be an earlier command's, so none is declared
 FOOT = re.compile(r'^mojo_foot\s+([^\s:]+)\s+:=')
+# `mojo_add_parts n := …` adds the theorem `n` (MojoProof/Kernels/FootSum.lean), also under a
+# `#guard_msgs` that expects no error (`guard_error`): its failure is an error
+ADDPARTS = re.compile(r'^mojo_add_parts\s+([^\s:]+)\s+:=')
+# An expected message that is an error; a guard's options, and one of them that filters a
+# severity (Lean/Elab/GuardMsgs.lean, `parseGuardMsgsSpec`: an optional action, then the severity)
+EXPECT_ERROR = re.compile(r'^(?:/--\s*)?error:', re.M)
+GUARD_SPEC = re.compile(r'#guard_msgs\s*\(([^)]*)\)')
+FILTER = re.compile(r'^(?:(check|drop|pass)\s+)?(trace|info|warning|error|all)$')
+# A guard's `substring` option (`parseGuardMsgsSpec` reads the options in reverse: the first decides)
+SUBSTRING = re.compile(r'^substring\s*:=\s*(true|false)$')
 LOOP = re.compile(r'^\s+loop\s+(\d+)\s*:=')
 MAT = re.compile(r'(?:^|\s)mat\s')
 INV = re.compile(r'\sinv\s*$')
@@ -175,8 +187,9 @@ def scan(text: str) -> tuple[set[str], set[str], set[str], set[str]]:
     stack: list[tuple[str, str]] = []   # (kind, namespace segment or '')
     struct = None   # the full name of the structure or class whose fields follow
     induct = None   # the full name of the inductive type whose constructors follow
+    raw = text.split('\n')
     text = blank(text)
-    prev = ''   # the last non-blank line
+    prev, prev_i = '', -1   # the last non-blank line and its index
     kernel = None   # the full name of the unrefused `mojo_kernel` command whose clauses follow
     heads: list[str] = []   # the headers of its `loop` clauses
     safe = None     # the full name of the unrefused `mojo_safe` command whose `at` may follow
@@ -199,6 +212,9 @@ def scan(text: str) -> tuple[set[str], set[str], set[str], set[str]]:
         if (m := FOOT.match(line)) and not GUARD.match(prev.strip()):
             full = f'{cur}.{m.group(1)}' if cur else m.group(1)
             decls.update((full, f'{full}.foot', f'{full}.foot_eq'))
+        if (m := ADDPARTS.match(line)) and not (GUARD.match(prev.strip())
+                                                and guard_error(raw, prev_i)):
+            decls.add(f'{cur}.{m.group(1)}' if cur else m.group(1))
         if impspec and line[:1].strip():
             impspec = None
         if impspec and (m := IMPOP.match(line)):
@@ -250,7 +266,7 @@ def scan(text: str) -> tuple[set[str], set[str], set[str], set[str]]:
             if any(CATEGORY.search(r) for r in rest):
                 decls.add(m.group(1))
         if line.strip():
-            prev = line
+            prev, prev_i = line, i
         if struct and line[:1].strip():
             struct = None
         if induct and line[:1].strip() and line[:1] != '|':
@@ -291,6 +307,52 @@ def scan(text: str) -> tuple[set[str], set[str], set[str], set[str]]:
             induct = full if kind == 'inductive' else None
     decls |= loop_names(kernel, heads)
     return decls, spaces, opens, fields
+
+
+def error_action(guard: str) -> str:
+    """What the `#guard_msgs` line `guard` does with an error (Lean/Elab/GuardMsgs.lean,
+    `parseGuardMsgsSpec`): `check` with no options or none that filters a severity
+    (`(whitespace := lax)`), else the action of the first filter whose severity is `error` or
+    `all` (`check` when it writes none: `(error, drop all)`), and `pass` when none is."""
+    m = GUARD_SPEC.search(guard)
+    filters = [f for e in (m.group(1).split(',') if m else [])
+               if (f := FILTER.match(' '.join(e.split())))]
+    if not filters:
+        return 'check'
+    return next((f.group(1) or 'check' for f in filters if f.group(2) in ('error', 'all')), 'pass')
+
+
+def substring(guard: str) -> bool:
+    """Whether the `#guard_msgs` line `guard` matches its expected text as a substring of the
+    messages it checks (`substring := true`, the first such option deciding), not exactly."""
+    m = GUARD_SPEC.search(guard)
+    vals = [v.group(1) for e in (m.group(1).split(',') if m else [])
+            if (v := SUBSTRING.match(' '.join(e.split())))]
+    return bool(vals) and vals[0] == 'true'
+
+
+def guard_error(raw: list[str], k: int) -> bool:
+    """Whether the `#guard_msgs` on line `k` of `raw` (a file's lines, comments kept) may hide a
+    failure of the command after it: its options drop errors (`error_action`: `(drop all)`,
+    `(drop info, drop error)`), or check them with `substring := true`, under which any expected
+    text, the default `""` included, may be part of an error's message (Lean/Elab/GuardMsgs.lean,
+    `elabGuardMsgs`), or the doc comment that ends on the last non-blank line before
+    it, its expected messages, has one that begins `error:`. An error a guard checks and does
+    not expect, or passes, fails the build, so under any other guard the command succeeded. Under
+    a dropped error it may have succeeded or not: the scan cannot tell, so its name is omitted
+    and a citation of it is refused."""
+    act = error_action(raw[k])
+    if act == 'drop' or act == 'check' and substring(raw[k]):
+        return True
+    j = k - 1
+    while j >= 0 and not raw[j].strip():
+        j -= 1
+    if j < 0 or not raw[j].rstrip().endswith('-/'):
+        return False
+    first = j
+    while first > 0 and not raw[first].lstrip().startswith('/--'):
+        first -= 1
+    return bool(EXPECT_ERROR.search('\n'.join(raw[first:j + 1])))
 
 
 def loop_names(kernel: str | None, heads: list[str]) -> set[str]:
@@ -419,6 +481,34 @@ CHECKS = [
      'def f : Op → Nat := fun x => match x with\n  | .add => 1\n  | foo => 2\nend N\n',
      {'N.Op', 'N.Op.add', 'N.Op.mul', 'N.f'}, {'N.Op.foo', 'N.Op.deriving', 'N.f.foo'}),
     ('inductive Dim\n| x\n| y\n', {'Dim', 'Dim.x', 'Dim.y'}, set()),
+    # `mojo_add_parts` under a guard that expects an info or nothing (MojoProofTest/TritonFoot.lean,
+    # TritonOther.lean), its docstring between, declares its theorem; under one that expects an
+    # error, or drops errors, nothing
+    ('/--\ninfo: mojo_part: open goal\n  x\n-/\n#guard_msgs (whitespace := lax) in\n/-- d\n  e -/\n'
+     'mojo_add_parts p1 := ps, P, fn, .float, 32, 4,\n  k, 128, 7, x, y\n', {'p1'}, set()),
+    ('#guard_msgs (drop info) in\n/-- d -/\nmojo_add_parts p2 := ps, P, fn, .half, 16, 2, k, 128, 7, y, x\n',
+     {'p2'}, set()),
+    ('/--\nerror: (deterministic) timeout at `whnf`\n-/\n#guard_msgs in\n'
+     'mojo_add_parts p3 := ps, P, fn, .float, 32, 4, k, 128, 7, x, y\n', set(), {'p3'}),
+    ('/-- error: a -/\n#guard_msgs (drop info) in\nmojo_add_parts p4 := ps\n', set(), {'p4'}),
+    ('#guard_msgs (drop error) in\nmojo_add_parts p5 := ps\n', set(), {'p5'}),
+    # the first filter of an error's severity decides (`error_action`); no such filter passes it
+    ('#guard_msgs (drop error, drop info) in\nmojo_add_parts p6 := ps\n', set(), {'p6'}),
+    ('#guard_msgs (whitespace := lax, drop  all) in\nmojo_add_parts p7 := ps\n', set(), {'p7'}),
+    ('#guard_msgs (drop all, error) in\nmojo_add_parts p8 := ps\n', set(), {'p8'}),
+    ('#guard_msgs (error, drop all) in\nmojo_add_parts p9 := ps\n', {'p9'}, set()),
+    ('#guard_msgs (info) in\nmojo_add_parts p10 := ps\n', {'p10'}, set()),
+    # under `substring := true` an error's message may hold the expected text, `""` with no doc
+    # comment; the first option decides, and an error it passes fails the build
+    ('#guard_msgs (substring := true) in\nmojo_add_parts p11 := ps\n', set(), {'p11'}),
+    ('/--\ninfo: x\n-/\n#guard_msgs (error, substring := true) in\nmojo_add_parts p12 := ps\n',
+     set(), {'p12'}),
+    ('#guard_msgs (substring := true, substring := false) in\nmojo_add_parts p13 := ps\n',
+     set(), {'p13'}),
+    ('#guard_msgs (substring := false, substring := true) in\nmojo_add_parts p14 := ps\n',
+     {'p14'}, set()),
+    ('#guard_msgs (pass error, substring := true) in\nmojo_add_parts p15 := ps\n', {'p15'}, set()),
+    ('#guard_msgs (drop info, substring := true) in\nmojo_add_parts p16 := ps\n', {'p16'}, set()),
 ]
 
 # Texts and their module docstrings, as `docs` reads them: the first past its nested comment, one

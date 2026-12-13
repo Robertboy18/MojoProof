@@ -15,7 +15,10 @@ of the layout parser (`Layout.parse`) and of the start of hand-built functions a
 * the layouts LangRef's "Data Layout" refuses (`Layout.whyBad`, `Layout.prefOk`):
   `e-p16777216:64:64`, `e-i8:16`, `e-p5:0:8-p6:0:8` and a preferred alignment below its ABI
   alignment are refused at import, each named; the corpus's NVPTX layout is accepted; a program
-  whose layout has `i8` at 16-bit alignment is refused at the start (`sharedFits`);
+  whose layout has `i8` at 16-bit alignment is refused at the start (`sharedFits`), as is one
+  whose stack is aligned to 24 bits, whose native widths hold 0, or whose mangling is `q`, each
+  named and refused at its specification; a second preferred alignment is refused, named;
+  `alignOk` agrees with its former test;
 * float literals (`FloatLit.fits`, the lexer's digit counts): `half 0xH10000` is refused at import,
   and so is `float 0xH3C00`; an `f0x` literal of a `half`'s width at `float` is refused at the
   start, and at `half` it passes; `half 0xH3C00` is accepted;
@@ -52,10 +55,9 @@ def layoutMsg (s : String) : String :=
   | .ok _ => "ok"
   | .error e => e
 
-/-- The corpus's NVPTX data layout, as each of its files writes it. -/
-def nvptxLayout : String :=
-  "e-p3:32:32-p4:32:32-p5:32:32-p6:32:32-p7:32:32-p101:32:32-i64:64-i128:128-i256:256-v16:16-\
-    v32:32-n16:32:64"
+/-- NVPTX's short-pointer data layout, `Target.nvptx`'s second: the one every corpus and Triton
+file writes (MojoProofTest/Asm.lean checks the Triton files). -/
+def nvptxLayout : String := Target.nvptx.layouts.getD 1 ""
 
 /-- The start's check of `fn` against its own one-function module (`Program.ofFunc`) with the
 globals `gs`: `"ok"` or the fault. -/
@@ -93,6 +95,52 @@ def globalMsg (gs : Array Global) (fn : Func := Func.ofTerm (.ret none)) : Strin
 #guard (faults "i8 at 16-bit alignment in the program's layout" "i8 alignment other than 8"
   (runText (spaceKernel "") 1 (fun p => [p]) 1
     (edit := fun P => { P with layout := { P.layout with ints := [(8, 16)] } }))).isEmpty
+
+-- LangRef, "Data Layout": `S<size>` "Specifies the natural alignment of the stack in bits" (an
+-- alignment, or 0: unspecified); `n<size1>:<size2>...` "a set of native integer widths for the
+-- target CPU in bits" (an integer size, in [1,2^24)); `m:<mangling>` one of the styles e, l, m,
+-- o, x, w and a. The NVPTX layout with a stack aligned to 24 bits, a native width 0 or the
+-- mangling `q`, hand-built: refused by the layout check and at the start, each named; the text
+-- with that specification refused at it with the check's reason, as `S0` and `m:` are by the
+-- parser's own; the stack 0, 8 and 32768, a native width 2^24 - 1 and each style pass.
+/-- `Target.nvptxLayout` with its stack aligned to 24 bits, no power of two times 8. -/
+def stack24 : Layout := { Target.nvptxLayout with stack := 24 }
+/-- `Target.nvptxLayout` with the native integer widths `[0]`. -/
+def native0 : Layout := { Target.nvptxLayout with natives := [0] }
+/-- `Target.nvptxLayout` with the mangling `q`, none of LangRef's styles. -/
+def mangleQ : Layout := { Target.nvptxLayout with mangling := "q" }
+#guard hasText (stack24.whyBad.getD "") "stack alignment other than 0 (unspecified)"
+#guard hasText (native0.whyBad.getD "") "native integer width not in [1,2^24)"
+#guard hasText (mangleQ.whyBad.getD "") "mangling style none of LangRef's"
+#guard [stack24, native0, mangleQ].all fun l => !sharedFits l [] 0
+#guard Target.nvptxLayout.whyBad == none && sharedFits Target.nvptxLayout [] 0
+#guard [("S24", stack24), ("n0", native0), ("m:q", mangleQ)].all fun (s, l) =>
+  some (layoutMsg ("e-" ++ s)) == l.whyBad.map (· ++ s!", in datalayout specification '{s}'")
+#guard hasText (layoutMsg "e-S0") "a written datalayout stack alignment 0"
+#guard layoutMsg "e-m:" == "unsupported datalayout specification 'm:'"
+#guard [{ Target.nvptxLayout with natives := [16777215] }, { Target.nvptxLayout with stack := 8 },
+  { Target.nvptxLayout with stack := 32768 }].all fun l => l.whyBad == none
+#guard Layout.manglings.all fun m =>
+  ({ Target.nvptxLayout with mangling := m } : Layout).whyBad == none
+#guard [("stack 24", stack24, "stack alignment other than 0"),
+  ("native width 0", native0, "native integer width"),
+  ("mangling q", mangleQ, "mangling style")].all fun (n, l, why) =>
+    (faults s!"{n} in the program's layout" why (runText (spaceKernel "") 1 (fun p => [p]) 1
+      (edit := fun P => { P with layout := l }))).isEmpty
+
+-- LangRef, "Data Layout": a specification's `<abi>` and optional `<pref>`; a second `<pref>`
+-- in an `i`, `f`, `v` or `a` specification is refused, named.
+#guard ["e-i32:32:32:32", "e-f32:32:32:32", "e-v64:64:64:64", "e-a:0:8:16"].all fun s =>
+  hasText (layoutMsg s) "a second datalayout preferred alignment"
+
+-- `Layout.alignOk`'s compared values give what its former test gave (`8 ≤ b && b < 65536 && b
+-- &&& (b - 1) == 0`, MojoProof/Sem/Layout.lean at b0f9f7cf) at every width to 2^16 (above it the
+-- former test's `b < 65536` refuses, and no compared value exceeds 32768); `prefOk`'s two `Nat`s
+-- give what its former list `[q]` gave.
+#guard (List.range 65537).all fun b =>
+  Layout.alignOk b == (8 ≤ b && b < 65536 && b &&& (b - 1) == 0)
+example (b q : Nat) :
+    (match [q] with | [] => true | p :: _ => Layout.alignOk p && b ≤ p) = Layout.prefOk b q := rfl
 
 -- LangRef, "Simple Constants": "half uses 0xH followed by 4 hexadecimal digits"; `0xH` is a
 -- `half`'s; an `f0x` literal has "exactly as many hexadecimal digits as is necessary for the size

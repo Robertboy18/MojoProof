@@ -13,7 +13,10 @@ round's block of the contract-off naive matrix product's file):
   `prodS`'s block (which records an `fmul contract` product) and then the written round's block,
   where `Kernel.lastWith_flag`'s premise fails and the entries with and without the flag differ
   (`prod_first`): every premise proved, and its conclusion gives the `getelementptr`'s value, the
-  pointer to byte offset 4060.
+  pointer to byte offset 4060;
+* `Kernel.FlagAgrees` false at `fusV` on the walk of `mulS`'s block, which records a product, and
+  then `addS`'s, which reads it: the `fadd contract` there is fused with the flag and not without,
+  so its value differs.
 -/
 
 open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym
@@ -94,5 +97,53 @@ theorem prod_two :
 Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms prod_two
+
+/-- A block with an `fmul contract` product: register 60 is the binary32 product of
+`1 + 2 ^ -23` and `1 - 2 ^ -23`, rounded to `1`; it branches to block 49. -/
+def mulS : Summary :=
+  { (default : Summary) with
+    nodes := [.fbin .fmul { contract := true } .float 0 (.int 32 0x3f800001) (.int 32 0x3f7ffffe)]
+    regs := [(60, .node 0)]
+    exit := .br 49 }
+
+/-- A block whose node reads that product: the `fadd contract` of register 60 and `-1`. -/
+def addS : Summary :=
+  { (default : Summary) with
+    nodes := [.fbin .fadd { contract := true } .float 0 (.reg 60) (.int 32 0xbf800000)]
+    exit := .ret }
+
+/-- `strV` with the oracle number 1 at every choice: an `fadd contract` whose first operand has
+`fmul contract` factors is fused. -/
+def fusV : Valuation := { strV with ctx := { strV.ctx with oracle := fun _ => 1 } }
+
+-- On the path of `mulS`'s block and then `addS`'s, both blocks exit without `phi`s, the first
+-- records a product and the last reads one: neither `Kernel.flagAgrees_noProds`'s premise nor
+-- `Kernel.flagAgrees_reads`' holds.
+#guard !pathNoProds ([(50, [], mulS), (49, [], addS)] :
+    List (Nat × List Cond × Summary)).dropLast && !addS.noProdReads
+
+-- The path is a walk at `fusV` with the flag and without: `mulS`'s branch goes to block 49.
+#guard decide (WalkWith true fusV [(50, [], mulS), (49, [], addS)]) &&
+  decide (WalkWith false fusV [(50, [], mulS), (49, [], addS)])
+
+/-- **`Kernel.FlagAgrees` fails on a path whose later block reads a product**: at `fusV`, on the
+walk of `mulS`'s block and then `addS`'s, the `fadd`'s value at the last block's entry is the
+fused `-2 ^ -46` (the word `0xa8800000`) with the flag and the separately rounded `+0` without
+it, so the operand naming that node differs and `Kernel.FlagAgrees true fusV 50 mulS
+[(49, [], addS)]` is false. By evaluation. -/
+example :
+    ((SVal.node 0).eval (fusV.lastWith true 50 mulS [(49, [], addS)]).1
+        (vals (fusV.lastWith true 50 mulS [(49, [], addS)]).1
+          (fusV.lastWith true 50 mulS [(49, [], addS)]).2.2.nodes)).toOption =
+        some (.bits 32 0xa8800000) ∧
+      ((SVal.node 0).eval (fusV.lastWith false 50 mulS [(49, [], addS)]).1
+        (vals (fusV.lastWith false 50 mulS [(49, [], addS)]).1
+          (fusV.lastWith false 50 mulS [(49, [], addS)]).2.2.nodes)).toOption =
+        some (.bits 32 0) ∧
+      ¬Kernel.FlagAgrees true fusV 50 mulS [(49, [], addS)] := by
+  refine ⟨by decide +kernel, by decide +kernel, fun h => ?_⟩
+  have h₀ := congrArg Except.toOption ((h _ (List.prefix_refl _)).1 (.node 0))
+  revert h₀
+  decide +kernel
 
 end MojoProofTest.FootLoopFlag

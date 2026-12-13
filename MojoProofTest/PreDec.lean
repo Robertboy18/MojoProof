@@ -20,7 +20,9 @@ flags of `Witness.mem` (MojoProof/Kernels/Witness.lean):
   and every buffer writable, the memory with no flags (`rw1024`: `Mem.Buffer` asks a buffer the
   kernel only reads to be a read-only block).
 * A mistyped argument: `retK` (`retText`, one thread's `ret void` with one unused `i32`
-  parameter, checked against the importer) at its footprint (`ret_foot`) fails `pre?` at the
+  parameter, the bytes of tests/foot/ret_i32.nvptx.ll, whose imported program and function are
+  `retP` and `retK` by `rfl`, `ret_prog`; `ret_foot`, `ret_int8`, `ret_int32`, `ret_route` and
+  `ret_start` are stated at the imported ones) at its footprint (`ret_foot`) fails `pre?` at the
   8-bit word 0 (`ret_int8`, by the start's argument check `Func.checkArgs` alone:
   `ret_only_types`) and passes at the 32-bit word 0 (`ret_int32`), and so does
   `Kernel.footRoute` at one thread (`ret_route`); vector_addition's count as an 8-bit word fails
@@ -140,9 +142,16 @@ example {l : Layout} :
   fun a bs => Witness.allocAll_free a bs [] []
 
 /-- The LLVM text of a kernel `@k` with one unused `i32` parameter and the one block `ret void`,
-after NVPTX's first layout line (`Target.layoutLine`). -/
+after NVPTX's first layout line (`Target.layoutLine`): the bytes of tests/foot/ret_i32.nvptx.ll
+(the `#guard` below checks their digest). -/
 def retText : String := Target.nvptx.layoutLine ++
   "define ptx_kernel void @k(i32 %0) {\n  ret void\n}\n"
+
+-- tests/foot/ret_i32.nvptx.ll, whose SHA-256 digest is `retText`'s
+set_option mojo_import.root "tests/foot" in
+mojo_import "ret_i32.nvptx.ll" as retI
+
+#guard SHA256.hex retText.toUTF8 == retI.prog.sha256
 
 /-- The function `MojoProof.LLVM.parse` gives for `retText` (the `#guard` below checks it). -/
 def retK : Func :=
@@ -151,33 +160,38 @@ def retK : Func :=
     blocks := #[⟨1, #[], .ret none⟩] }
 
 /-- The program `Module.check` makes of `retText`'s module (one kernel `@k`, NVPTX's first data
-layout, `Target.nvptxLayout`, no intrinsics), with the empty digest (the `#guard` below checks
-it). -/
+layout, `Target.nvptxLayout`, no intrinsics), with tests/foot/ret_i32.nvptx.ll's digest (the
+`#guard` below checks it). -/
 def retP : Program :=
   { module := { (default : Module) with datalayout := Target.nvptx.layouts.head?, funcs := #[retK] }
-    sha256 := "", layout := Target.nvptxLayout, intrinsics := [], kernels := ["k"] }
+    sha256 := retI.prog.sha256, layout := Target.nvptxLayout, intrinsics := [], kernels := ["k"] }
 
-#guard match parse retText.toUTF8 >>= (·.check "") with
+#guard match parse retText.toUTF8 >>= (·.check retI.prog.sha256) with
   | .ok p => p.diff retP == []
   | .error _ => false
+
+/-- The program `mojo_import` gives for tests/foot/ret_i32.nvptx.ll is `retP`, its function
+`retK`. By `rfl`. -/
+theorem ret_prog : retI.prog = retP ∧ retI.fn_0 = retK := ⟨rfl, rfl⟩
 
 /-- `retK`'s one path: its block with the block checker's summary and its obligations. -/
 def retPaths : List (List (Nat × List Cond × Summary)) :=
   let s := (summarizeAt false retP retK 1 0 fun σ tm => σ.exitAt retK 1 tm).getD default
   [[(1, s.obls, s)]]
 
-/-- `Kernel.footOf` accepts `retK`'s one path. By evaluation. -/
-theorem ret_foot : (Kernel.footOf retP retK retPaths).isSome = true := by decide +kernel
+/-- `Kernel.footOf` accepts `retK`'s one path, at the program and function `mojo_import` gives
+for tests/foot/ret_i32.nvptx.ll (`ret_prog`). By evaluation. -/
+theorem ret_foot : (Kernel.footOf retI.prog retI.fn_0 retPaths).isSome = true := by decide +kernel
 
 /-- **A mistyped argument fails `pre?`**: at `retK`'s footprint, the 8-bit word 0 for the `i32`
-parameter fails `pre?`. By evaluation. -/
-theorem ret_int8 : (Kernel.footOf retP retK retPaths).map
-    (·.pre? retK retP.layout [Witness.int 8 0] {}) = some false := by decide +kernel
+parameter fails `pre?`. At the imported program and function. By evaluation. -/
+theorem ret_int8 : (Kernel.footOf retI.prog retI.fn_0 retPaths).map
+    (·.pre? retI.fn_0 retI.prog.layout [Witness.int 8 0] {}) = some false := by decide +kernel
 
-/-- At `retK`'s footprint, the 32-bit word 0 for the `i32` parameter passes `pre?`. By
-evaluation. -/
-theorem ret_int32 : (Kernel.footOf retP retK retPaths).map
-    (·.pre? retK retP.layout [Witness.int 32 0] {}) = some true := by decide +kernel
+/-- At `retK`'s footprint, the 32-bit word 0 for the `i32` parameter passes `pre?`. At the
+imported program and function. By evaluation. -/
+theorem ret_int32 : (Kernel.footOf retI.prog retI.fn_0 retPaths).map
+    (·.pre? retI.fn_0 retI.prog.layout [Witness.int 32 0] {}) = some true := by decide +kernel
 
 /-- At `retK`, the 8-bit word 0 and the empty memory, the start's argument check
 `Func.checkArgs` fails and `Kernel.byvalOk`, `Kernel.attrsOk` and `Func.byvalPlaced` pass:
@@ -188,10 +202,12 @@ theorem ret_only_types : (retK.checkArgs retP.layout {} [Witness.int 8 0]).toBoo
     retK.byvalPlaced retP.layout [Witness.int 8 0] = true := by decide +kernel
 
 /-- `Kernel.footRoute` at `retK`, one thread (`launch2 1 1 1 1`) and the empty memory fails at
-the 8-bit word 0 and passes at the 32-bit word 0. By evaluation. -/
+the 8-bit word 0 and passes at the 32-bit word 0. At the imported program and function. By
+evaluation. -/
 theorem ret_route :
-    Kernel.footRoute retP retK retPaths (launch2 1 1 1 1) [Witness.int 8 0] {} = false ∧
-    Kernel.footRoute retP retK retPaths (launch2 1 1 1 1) [Witness.int 32 0] {} = true := by
+    Kernel.footRoute retI.prog retI.fn_0 retPaths (launch2 1 1 1 1) [Witness.int 8 0] {} = false ∧
+    Kernel.footRoute retI.prog retI.fn_0 retPaths (launch2 1 1 1 1) [Witness.int 32 0] {} =
+      true := by
   decide +kernel
 
 /-- vector_addition's count given as an 8-bit word (1,024) fails `pre?`, at the memory
@@ -214,17 +230,40 @@ theorem agg_named :
 
 /-- **The start refuses a mistyped argument**: `Sem.Grid.start` at `retK`, one thread
 (`launch2 1 1 1 1`) and the empty memory fails at the 8-bit word 0 for its `i32` parameter and
-starts at the 32-bit word 0. By evaluation; the `#guard` below checks the fault. -/
+starts at the 32-bit word 0. At the imported program and function. By evaluation; the `#guard`
+below checks the fault. -/
 theorem ret_start :
+    (Sem.Grid.start retI.prog retI.fn_0 (launch2 1 1 1 1) [Witness.int 8 0] {} (fun _ => 0)
+      (fun _ _ => 0)).toBool = false ∧
+    (Sem.Grid.start retI.prog retI.fn_0 (launch2 1 1 1 1) [Witness.int 32 0] {} (fun _ => 0)
+      (fun _ _ => 0)).toBool = true := by decide +kernel
+
+#guard match Sem.Grid.start retI.prog retI.fn_0 (launch2 1 1 1 1) [Witness.int 8 0] {}
+    (fun _ => 0) (fun _ _ => 0) with
+  | .error (.unsupported s) => s == "argument 0 (from 0) of @k is not a value of its type i32"
+  | _ => false
+
+-- `ret_foot`, `ret_int8`, `ret_int32`, `ret_route` and `ret_start` as they were stated at 7c0d0b30,
+-- at the hand-built `retP` and `retK`, `retP` now with the imported digest where 7c0d0b30's had
+-- `sha256 := ""`: each from its statement at the imported program and function and `ret_prog`
+example : (Kernel.footOf retP retK retPaths).isSome = true := by
+  rw [← ret_prog.1, ← ret_prog.2]; exact ret_foot
+example : (Kernel.footOf retP retK retPaths).map
+    (·.pre? retK retP.layout [Witness.int 8 0] {}) = some false := by
+  rw [← ret_prog.1, ← ret_prog.2]; exact ret_int8
+example : (Kernel.footOf retP retK retPaths).map
+    (·.pre? retK retP.layout [Witness.int 32 0] {}) = some true := by
+  rw [← ret_prog.1, ← ret_prog.2]; exact ret_int32
+example :
+    Kernel.footRoute retP retK retPaths (launch2 1 1 1 1) [Witness.int 8 0] {} = false ∧
+    Kernel.footRoute retP retK retPaths (launch2 1 1 1 1) [Witness.int 32 0] {} = true := by
+  rw [← ret_prog.1, ← ret_prog.2]; exact ret_route
+example :
     (Sem.Grid.start retP retK (launch2 1 1 1 1) [Witness.int 8 0] {} (fun _ => 0)
       (fun _ _ => 0)).toBool = false ∧
     (Sem.Grid.start retP retK (launch2 1 1 1 1) [Witness.int 32 0] {} (fun _ => 0)
-      (fun _ _ => 0)).toBool = true := by decide +kernel
-
-#guard match Sem.Grid.start retP retK (launch2 1 1 1 1) [Witness.int 8 0] {} (fun _ => 0)
-    (fun _ _ => 0) with
-  | .error (.unsupported s) => s == "argument 0 (from 0) of @k is not a value of its type i32"
-  | _ => false
+      (fun _ _ => 0)).toBool = true := by
+  rw [← ret_prog.1, ← ret_prog.2]; exact ret_start
 
 -- `Sym.Grid.start_ok_at`'s statement at 5cc0d05c (its two auto-params written as premises) is
 -- false: at `retK`, one thread, the 8-bit word 0 and the empty memory its premises hold, and the
@@ -261,7 +300,7 @@ example : ¬ (∀ {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m
     (fun p v hq hn m' hm' => ⟨v, Kernel.attrsOk_sound ht p v hq hn m' hm'⟩)
     (by decide +kernel) rfl (by decide +kernel)
   have hr := ret_start.1
-  rw [hs] at hr
+  rw [ret_prog.1, ret_prog.2, hs] at hr
   cases hr
 
 /-- `retK` with its one parameter a `ptr addrspace(3)` (a shared pointer). -/

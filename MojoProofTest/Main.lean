@@ -1410,6 +1410,20 @@ line). -/
 def atNvptx (s : String) : String :=
   if (s.splitOn "target datalayout").length > 1 then s else Target.nvptx.layoutLine ++ s
 
+-- `atNvptx` changes the text: as it is, a text of no layout line that parses is refused at the
+-- layout check, read at LangRef's defaults, and every refusal's text is refused.
+#guard (match importBytes "define void @f() {\n  ret void\n}\n".toUTF8 with
+    | .ok _ => "accepted" | .error e => e) ==
+  s!"unsupported: the data layout is none of the NVPTX backend's, where LangRef (\"Data Layout\") \
+    says the layout \"is required to match what the ultimate code generator expects\": it gives \
+    pointers of address space 6 of 64 bits aligned to 64, where it has 32 bits aligned to 32 in \
+    \"{Target.nvptx.layouts.getD 0 ""}\"; pointers of address space 101 of 64 bits aligned to 64, \
+    where it has 32 bits aligned to 32 in \"{Target.nvptx.layouts.getD 1 ""}\"; i64 aligned to 32 \
+    bits, where it has 64 bits in \"{Target.nvptx.layouts.getD 2 ""}\"; the module has no target \
+    datalayout line, and LangRef (\"Data Layout\") says \"If you don't specify the string, the \
+    default specifications will be used\""
+#guard refusals.all fun (src, _) => (importBytes src.toUTF8).toOption.isNone
+
 /-- The tab-separated rows of a file without its header. -/
 def rows (path : System.FilePath) : IO (List (List String)) := do
   let ls := (← IO.FS.lines path).toList.filter (· ≠ "")

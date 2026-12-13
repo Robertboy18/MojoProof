@@ -273,12 +273,12 @@ theorem Kernel.Foot.bool_holds {P : Program} {fn : Func}
 node `Kernel.total` or `Kernel.gepOk` accepts**, under `Kernel.Foot.bool_holds`'s premises: for
 each condition `Cond.ok x` of the last block of `(l, ds, S) :: qb`, either `x` evaluates without a
 fault at that block's entry valuation from thread `k`'s on `M` (an integer constant, `null`, or
-an operand `Kernel.wordWith` reads with held integer loads, a word by `Kernel.wordW_val` at
-`Kernel.Foot.entry_words`' premises and `hld`), or `x` is a node `Kernel.total` accepts at the
-check's fuel (the path's length plus one), the scalars' and words' parameters with the `noundef`
-integer ones (`Kernel.defArgs`) and the prefix's summaries, the latest first, or one `Kernel.gepOk`
-accepts there at the buffers' parameters too (`Kernel.oblOk`'s last two cases, whose values are
-not proved here). -/
+an operand `Kernel.wordR` reads, a constant it resolves to or a word `Kernel.wordWith` reads with
+held integer loads, a word by `Kernel.wordR_val` at `Kernel.Foot.entry_words`' premises and
+`hld`), or `x` is a node `Kernel.total` accepts at the check's fuel (the path's length plus one),
+the scalars' and words' parameters with the `noundef` integer ones (`Kernel.defArgs`) and the
+prefix's summaries, the latest first, or one `Kernel.gepOk` accepts there at the buffers'
+parameters too (`Kernel.oblOk`'s last two cases, whose values are not proved here). -/
 theorem Kernel.Foot.ok_holds {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
@@ -315,7 +315,7 @@ theorem Kernel.Foot.ok_holds {P : Program} {fn : Func}
   · left
     obtain ⟨hn, hPr, hfn', hE, hsc, ho⟩ := Kernel.Foot.entry_words hF hP h hk hf M n hp hqb hfn
     obtain ⟨w, hw⟩ := Option.isSome_iff_exists.1 hw
-    obtain ⟨b, hb⟩ := Kernel.wordW_val hF hL hn hsc hPr hfn' hE 64 hx ho (fun _ => hld) hw
+    obtain ⟨b, hb⟩ := Kernel.wordR_val hF hL hn hsc hPr hfn' hE 64 hx ho hld hw
     exact ⟨_, hb⟩
   · exact .inr (.inl ht)
   · exact .inr (.inr hg)

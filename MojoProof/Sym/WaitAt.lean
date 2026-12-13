@@ -18,6 +18,13 @@ its status and memory there are functions of the thread and the memory it starts
   `RunsVia.waitAt_keeps`: `waitAt` has every property that `Mem.Keeps` carries and the deliveries'
   memories have, and `RunsVia.waitAt_next`: it has the `next` of the start memory and the
   deliveries' memories when they share it.
+* `Steps.buffer`: a thread's steps keep a buffer (`Mem.Buffer`) that none of its frames
+  allocated (each step by `step_changes` and `step_allocas`).
+* `Steps.readOnly`: they keep a read-only block that the thread does not own and none of its
+  frames allocated as it is, bytes included: a store checks that its block is writable
+  (`Mem.store_readOnly`), a lifetime marker changes a block the thread owns
+  (`intrinsic_readOnly`), an `alloca` a number with no block (`Mem.alloc_some_blocks`); each
+  statement and step by `exec_readOnly` and `step_readOnly`.
 * `Runs.det`: a thread's run to its end is determined too; `endAt`: the memory at the thread's
   end after deliveries `ds`, from wait to wait as `waitAt`, then the only end memory there is.
   `RunsVia.endAt`: every run through waits `ws` ends on `endAt` of their deliveries, which has
@@ -86,6 +93,169 @@ theorem Steps.keeps {c : Ctx} {t t' : Thread} {m m' : Mem} (h : Steps c t m t' m
     have e₁ := step_keeps h₁
     simp only at e₁
     exact e₁.trans ih
+
+/-- **Steps keep a buffer that no frame allocated**: for every context `c`, steps
+`Steps c t m t' m'` that continue the thread and block `cb` in no frame's allocas at `t`, if `cb`
+is a buffer of `m` (`Mem.Buffer`, of `size` bytes, alignment `al`, writable exactly if `wr`), it
+is one of `m'` and in no frame's allocas at `t'`. Each step changes the memory as `step_changes`
+says, with `cb` outside the blocks whose liveness it may change: those its thread owns, which `cb`
+is not, every thread owning it, and its frames' allocas, to which a step adds only blocks its
+thread owns (`step_allocas`). -/
+theorem Steps.buffer {c : Ctx} {t t' : Thread} {m m' : Mem} (h : Steps c t m t' m')
+    {cb size al : Nat} {wr : Bool} :
+    (∀ f ∈ t.frames, cb ∉ f.allocas) → m.Buffer cb size al wr →
+      m'.Buffer cb size al wr ∧ ∀ f ∈ t'.frames, cb ∉ f.allocas := by
+  induction h with
+  | refl => exact fun hA hB => ⟨hB, hA⟩
+  | @cons t t₁ t₂ m m₁ m₂ hs _ ih =>
+    intro hA hB
+    obtain ⟨blk, hblk, hsp, hlv, how, hro, hsz, ha, hga, h0, hg0⟩ := hB
+    have hch : m.Changes (· ≠ cb) (fun _ => True) m₁ :=
+      step_changes (L := (· ≠ cb)) (N := fun _ => True) (r := .next t₁ m₁)
+        (fun b x hx ho e => by
+          subst e
+          rw [hblk] at hx
+          cases hx
+          rw [how] at ho
+          cases ho)
+        (fun f hf b hb e => hA f hf (e ▸ hb)) trivial hs
+    obtain ⟨_, -, hold⟩ := hch.old
+    obtain ⟨x', hx', hro', how', hl'⟩ := hold cb blk hblk
+    obtain ⟨hlv', -⟩ := hl'.resolve_left fun e => e rfl
+    have hsh : x'.shape = blk.shape := by
+      have := hch.keeps.blocks cb blk hblk
+      rw [hx'] at this
+      simpa using this
+    obtain ⟨hsp', hsz', ha', hga'⟩ : x'.space = blk.space ∧ x'.size = blk.size ∧
+        x'.addr = blk.addr ∧ x'.gaddr = blk.gaddr := by
+      simp only [Block.shape, Prod.mk.injEq] at hsh
+      exact hsh
+    have hal : ∀ f' ∈ t₁.frames, ∀ b ∈ f'.allocas,
+        (∃ f ∈ t.frames, b ∈ f.allocas) ∨ m₁.Owned c.who.thread b :=
+      step_allocas (r := .next t₁ m₁) hs
+    refine ih (fun f hf hm => ?_) ⟨x', hx', hsp'.trans hsp, hlv'.trans hlv, how'.trans how,
+      hro'.trans hro, by rw [hsz']; exact hsz, by rw [ha']; exact ha, by rw [hga']; exact hga,
+      h0, by rw [hga']; exact hg0⟩
+    rcases hal f hf cb hm with ⟨g, hg, hm'⟩ | ⟨y, hy, hyo⟩
+    · exact hA g hg hm'
+    · rw [hx'] at hy
+      cases hy
+      rw [how', how] at hyo
+      cases hyo
+
+/-- **A store keeps a read-only block**: for every layout, memory, thread, address space, type,
+value, pointer, alignment and read-modify-write operation, a store that succeeds keeps a
+read-only block `x` of `m` at its number `cb`: a store checks that its block is writable
+(`Mem.store_inv`), so it stores to another block (`Mem.store_blocks`). -/
+theorem Mem.store_readOnly {l : Layout} {m m' : Mem} {w : Who} {a : Nat} {t : Ty} {v : Val}
+    {p : Ptr} {al : Option Nat} {op : Option RmwOp} (h : m.store l w a t v p al op = .ok m')
+    {cb : Nat} {x : Sem.Block} (hx : m.blocks cb = some x) (hro : x.readOnly = true) :
+    m'.blocks cb = some x := by
+  obtain ⟨blk, bs, hc, hro', -, -⟩ := Mem.store_inv h
+  by_cases e : p.block = cb
+  · subst e
+    rw [(Mem.check_block hc).1] at hx
+    cases hx
+    rw [hro] at hro'
+    cases hro'
+  · rw [Mem.store_blocks h e]
+    exact hx
+
+/-- An allocation at a number `b` with no block keeps every block of `m` at its number, for
+every layout and fields of the new block. -/
+theorem Mem.alloc_some_blocks {l : Layout} {m : Mem} {space size align : Nat} {live readOnly : Bool}
+    {owner : Owner} {addr gaddr : Nat} {init : List MemByte} {b cb : Nat} {x : Sem.Block}
+    (h : m.blocks b = none) (hx : m.blocks cb = some x) :
+    (m.alloc l space size align live readOnly owner addr gaddr init (some b)).1.blocks cb =
+      some x := by
+  have e : cb ≠ b := by
+    rintro rfl
+    rw [h] at hx
+    cases hx
+  simp only [Mem.alloc, Mem.set, e, ite_false]
+  exact hx
+
+/-- An intrinsic that completes keeps a block that the thread `c.who.thread` does not own at its
+number, for every context, scope, flags, intrinsic and arguments: only the lifetime markers change
+a block, and only one the thread owns (`intrinsic`'s owner check). -/
+theorem intrinsic_readOnly {c : Ctx} {s : Scope} {fm : FastMath} {i : Intrinsic}
+    {args : List Val} {v : Option Val} {m' : Mem} {cb : Nat} {x : Sem.Block}
+    (hx : s.mem.blocks cb = some x) (how : x.owner ≠ .thread c.who.thread)
+    (h : intrinsic c s fm i args = .ok (some (v, m'))) : m'.blocks cb = some x := by
+  unfold intrinsic at h
+  repeat' (first | split at h | (simp only [bind, Except.bind, pure, Except.pure] at h))
+  all_goals first
+    | (cases h; done)
+    | (cases h; exact hx)
+    | (cases h
+       obtain ⟨y, hy, ho⟩ := (Option.any_eq_true _ _).1 ‹_›
+       have hy' : s.mem.blocks _ = some y := hy
+       refine (Mem.foldl_setLive_blocks (bs := [_]) fun hm => ?_).trans hx
+       rw [List.mem_singleton] at hm
+       rw [← hm, hx] at hy'
+       cases hy'
+       exact how (by simpa using ho))
+
+/-- What a statement keeps: for every context, scope, step count, frame and statement, a statement
+that continues keeps a read-only block `x` that the thread `c.who.thread` does not own at its
+number `cb` (a store by `Mem.store_readOnly`, a lifetime marker by `intrinsic_readOnly`, an
+`alloca` by `Mem.alloc_some_blocks`; a load only adds a trace event). -/
+theorem exec_readOnly {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {e : Eff}
+    {cb : Nat} {x : Sem.Block} (hx : s.mem.blocks cb = some x) (hro : x.readOnly = true)
+    (how : x.owner ≠ .thread c.who.thread) (h : exec c s k f st = .ok e) :
+    match e with
+    | .next _ m' => m'.blocks cb = some x
+    | .call .. | .wait .. => True := by
+  unfold exec at h
+  repeat' (first | split at h | (simp only [bind, Except.bind, pure, Except.pure] at h))
+  all_goals cases h
+  all_goals dsimp only
+  all_goals first
+    | with_reducible exact hx
+    | exact hx
+    | (refine Mem.store_readOnly ‹_› ?_ hro; exact hx)
+    | exact intrinsic_readOnly hx how ‹_›
+    | exact Mem.alloc_some_blocks (Option.not_isSome_iff_eq_none.mp ‹_›) hx
+    | cases ‹throw _ = Except.ok _›
+
+/-- What a step keeps: for every context, thread and memory, a step that continues or returns
+keeps a read-only block `x` that the thread `c.who.thread` does not own and no frame of `t`
+allocated at its number `cb` (a statement by `exec_readOnly`; a `ret` makes only its frame's
+allocas dead, `Mem.foldl_setLive_blocks`). -/
+theorem step_readOnly {c : Ctx} {t : Thread} {m : Mem} {r : Step} {cb : Nat} {x : Sem.Block}
+    (hx : m.blocks cb = some x) (hro : x.readOnly = true) (how : x.owner ≠ .thread c.who.thread)
+    (hA : ∀ f ∈ t.frames, cb ∉ f.allocas) (h : step c t m = .ok r) :
+    match r with
+    | .next _ m' | .done m' => m'.blocks cb = some x
+    | .wait .. => True := by
+  unfold step at h
+  repeat' (first | split at h | (simp only [bind, Except.bind, pure, Except.pure] at h))
+  all_goals cases h
+  all_goals first
+    | trivial
+    | exact exec_readOnly (e := .next _ _) hx hro how ‹_›
+    | exact (Mem.foldl_setLive_blocks (hA _ (by simp [‹t.frames = _›]))).trans hx
+
+/-- **Steps keep a read-only block that no frame allocated**: for every context `c`, steps
+`Steps c t m t' m'` that continue the thread and block `x` of `m` at number `cb`, read-only, not
+owned by the thread `c.who.thread` and in no frame's allocas at `t`: `x` is block `cb` of `m'`,
+bytes included, and `cb` is in no frame's allocas at `t'`. Each step by `step_readOnly`; a step
+adds to the allocas only blocks its thread owns (`step_allocas`). -/
+theorem Steps.readOnly {c : Ctx} {t t' : Thread} {m m' : Mem} (h : Steps c t m t' m')
+    {cb : Nat} {x : Sem.Block} (hro : x.readOnly = true) (how : x.owner ≠ .thread c.who.thread) :
+    m.blocks cb = some x → (∀ f ∈ t.frames, cb ∉ f.allocas) →
+      m'.blocks cb = some x ∧ ∀ f ∈ t'.frames, cb ∉ f.allocas := by
+  induction h with
+  | refl => exact fun hx hA => ⟨hx, hA⟩
+  | @cons t t₁ t₂ m m₁ m₂ hs _ ih =>
+    intro hx hA
+    have hx₁ : m₁.blocks cb = some x := step_readOnly (r := .next t₁ m₁) hx hro how hA hs
+    refine ih hx₁ fun f hf hm => ?_
+    rcases step_allocas (r := .next t₁ m₁) hs f hf cb hm with ⟨g, hg, hm'⟩ | ⟨y, hy, hyo⟩
+    · exact hA g hg hm'
+    · rw [hx₁] at hy
+      cases hy
+      exact how hyo
 
 /-- **A run to a wait keeps every block and `next`**: for every context, thread, memories and
 status: a run of the thread to a collective call (`ToWait`) keeps the memory (`Mem.Keeps`, by

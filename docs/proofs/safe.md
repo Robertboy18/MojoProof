@@ -195,7 +195,7 @@ alone, with no specification and no hand-written proof line (MojoProof/Kernels/S
   `n.wit`, its premises at a launch, arguments and memory it finds (the launch test checked first;
   each buffer at an address a multiple of 16, of its alignment and of a plain pointer's `align`
   attributes; each plain pointer of no buffer at a read-only global block of its own; no byte built
-  past 2 ^ 20 bytes or 2 ^ 16 values in a `byval` zero value; `n.wit` reads only the maps' cells,
+  past 2 ^ 20 bytes or 2 ^ 16 values in a `byval` zero value; `n.wit`'s caller's side by `mojo_pre`,
   `Kernel.Foot.pre?_of_data`), refusing with a reason when it finds none or `Kernel.footOf`,
   `Kernel.byvalOne` or `Kernel.progOk` refuses. Otherwise it evaluates `Kernel.firstFail` there,
   then the address check (`Kernel.apartWhy`). When both pass it adds `n.apart`, `Kernel.Sound P fn L
@@ -668,7 +668,7 @@ the memory's closure (`closed`), the arguments' fit to `fn`'s parameters (`arity
 pointer parameter, `Param.pointer`, or a struct whose first element is one for a buffer
 parameter, `Param.buffer`; `none` for any other parameter or value), `typed`, the start's
 argument check, which the others do not give (an `i8` word at an `i32` parameter meets them,
-MojoProofTest/PreDec.lean:185), `ints`, each product factor's argument (`Kernel.Foot.factors`) a
+MojoProofTest/PreDec.lean:199), `ints`, each product factor's argument (`Kernel.Foot.factors`) a
 word, `maps`, each `i32` cell of a map's block (four bytes from a multiple of 4 within the
 block's size) that decodes to a word holding one below the map's term, `words`, each word
 parameter's argument a word of its width, and `below`, each bound's extent at most its number. A
@@ -1265,10 +1265,9 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
    `Layout.encode` and `Layout.decode` at the copy's type is proved at every codec of it
    (`Kernel.copyLoad_round`; at vector_addition's three copies at every pointer, with
    `Layout.Codec.ptrArg`, `vadd_copy_round`), and `F.Pre`'s `byval` asks it of every `byval`
-   argument (`Kernel.Foot.Pre.copy_round`). At fea1c6ff `byval` asked only that the argument encode,
-   which a struct with a `poison` tail does at vector_addition's copy type, though it is in no
-   codec's image and its bytes decode to another value (`poison_not_pre`: such arguments meet no
-   `vaddF.Pre` now). The domain is narrowed: the general fix, that decoding an encoded argument at a
+   argument (`Kernel.Foot.Pre.copy_round`). That the argument encodes would not do: a struct with a
+   `poison` tail encodes at vector_addition's copy type, though its bytes decode to another value
+   (`poison_not_pre`: such arguments meet no `vaddF.Pre`). The domain is narrowed: the general fix, that decoding an encoded argument at a
    type whose first field is a pointer keeps that pointer, so that every argument that encodes would
    do, is not proved (it needs `Layout.decode` to give a value on every encoding, through every
    type). The load gives the argument at a thread's entry valuation on every memory with the
@@ -2285,8 +2284,9 @@ spec-free theorem at each.
    (793e5fe3, `safe_vector_addition_vector_addition6A6A_793e5fe36a195e73` in
    MojoProofTest/SweepWitness.lean; 8.31 s, 3.33 GiB), and gpu-intro's vector_addition at
    `launch2 4 1 256 1` with three buffers of 1,000 zeros (4343bce2; 18.04 s, 4.04 GiB), since
-   0f9061c3 (`--max-threads` 1024, 12-05). Each round's revisions, times and moves of first stops are in
-   roadmap/kernels/sweep.tsv and this file's history (`git log -p docs/proofs/safe.md`).
+   0f9061c3 (`--max-threads` 1024, 12-05). roadmap/kernels/sweep.tsv is round 16's table; each
+   round's revisions, times and moves of first stops are in this file's history (`git log -p
+   docs/proofs/safe.md`).
 6. **Table** (`safe_sweep.py table … [--files <dir>]`): roadmap/kernels/sweep.tsv, one row per
    (universe definition: function, source path and line; test file, specialization, sha256) with its
    outcome and reason (columns `function, path, line, file, …`; the header counts the rows and the
@@ -3744,8 +3744,7 @@ the parts of the trace and of the blocks, and `Kernel.mems` at every thread in `
 **On one basis: net of `Grid.start` at both sizes.** Each part is taken net of the start, timed
 alone at each size, and the parts of the trace and of the blocks net of what they read: at 10 and
 40 threads less `Kernel.mems` alone, at 160 less `Kernel.check` alone (`Kernel.mems` alone fails
-there). Those three are differences of compound measurements, not parts timed alone (the reasoning
-is in this file's history). From 40 to 160 threads (the exponent `e` of a growth `4^e`):
+there). Those three are differences of compound measurements, not parts timed alone. From 40 to 160 threads (the exponent `e` of a growth `4^e`):
 
 | net of `Grid.start` | 40 threads | 160 threads | growth | exponent |
 |---|---|---|---|---|
@@ -3808,8 +3807,7 @@ command decides the new Boolean and rewrites by the equation.
    names a failure, so it adds `n.safe_at` at the same launches as before, with the same statement:
    half the decisions of a launch, at every size. *Done.* One check of the file of `mojo_safe … at`
    at the launches of the table (a scratch file, `lake env lean` at a 48 GiB cap): at 40 threads
-   54.97 s before and 34.94 s after, at 160 threads 461.2 s and 297.8 s (the peaks and the parts
-   are in this file's history).
+   54.97 s before and 34.94 s after, at 160 threads 461.2 s and 297.8 s.
 2. *The race check by access and range of keys* (MojoProof/Core/RaceKey.lean). *Done*:
    `MojoProof.Core.racyByKey S tr` walks the trace once as `MojoProof.Core.scan` does, keeping each access
    with its position, bytes and clock (`MojoProof.Core.Scan.accesses`; its state advances by
@@ -3845,8 +3843,8 @@ command decides the new Boolean and rewrites by the equation.
    admission that recurses at 320 threads is item 4's. The entries are the
    accesses, not the bytes: the byte entries (5,760 at 160 threads) had stopped the kernel's
    decision with "(kernel) deep recursion detected". One check of the file of `mojo_safe … at`,
-   as in item 1, each file alone (2026-12-04): at 40 threads 34.97 s (53.48 s before, a cold
-   start), at 160 threads 222.87 s (265.73 s; the parts' times are in this file's history).
+   as in item 1, each file alone (2026-12-04): at 40 threads 34.97 s, at 160
+   threads 222.87 s (265.73 s before).
 3. *The address check by sorting* (MojoProof/Kernels/Apart.lean): `Kernel.apartBelow` asks
    `Block.fits` of each block and `Block.apart` of each two. `Block.apart a b` is false only when
    two of their ranges share a byte, of these kinds: their own ranges (`addr`, `size`) when they are
@@ -3880,17 +3878,17 @@ command decides the new Boolean and rewrites by the equation.
    `/usr/bin/time`'s maximum resident set, in KiB, with its GiB): at 320 threads (`launch2 16 1 20
    1`) the kernel's decision of the admission passes (435 s of type checking; 13:56.06 wall,
    44,340,252 KiB, 42.3 GiB). The interpreter's `Kernel.firstFail` takes 211 ms at 40 threads and
-   3.63 s at 320 (250 s before the fold). `Kernel.check` and `Kernel.mems` now fold over the threads
+   3.63 s at 320. `Kernel.check` and `Kernel.mems` now fold over the threads
    (`Kernel.turns`), `Kernel.check` in one pass: 3.68 s at 320 threads in the interpreter,
-   `Grid.start` included (825.8 s when it folded again for each prefix). `Kernel.apartWhy` tests the
-   final memory, tabulated, by `Kernel.apartBelow` first: `apartWhy` takes 6.8 s at 320 threads
-   (134.9 s before), the kernel's check 58.7 s at 160 (95.9 s). At cc6c616c, at 480 threads
+   `Grid.start` included. `Kernel.apartWhy` tests the
+   final memory, tabulated, by `Kernel.apartBelow` first: `apartWhy` takes 6.8 s at 320 threads,
+   the kernel's check 58.7 s at 160. At cc6c616c, at 480 threads
    (`launch2 32 1 15 1`), the kernel decides the check alone in 240 s of type checking (28,454,740
    KiB, 27.1 GiB) and the whole admission, which passes, in 472 s (48,961,820 KiB, 46.7 GiB), beside
    other jobs on the same cores. At 640 threads (`launch2 32 1 20 1`), at 4dcc853c, the kernel's
    decision of `Kernel.check` alone passes (572 s of type checking; 9:42.12 wall, 44,084,500 KiB,
    42.0 GiB). The whole admission at 640 threads and at 1,024 (`launch2 4 1 256 1`) ran into the 48
-   GiB cap (the probes, a split into four declarations among them, are in this file's history).
+   GiB cap.
 
 The other way, a theorem for every launch of a family by the threads' footprints and not by
 evaluation, is `Kernel.safe_of_foot` (the launch family's section, above).

@@ -606,17 +606,15 @@ library. Four steps are now one library theorem each, for every program
 
 | Step | Library theorem | What each kernel writes |
 |---|---|---|
-| The start | `Grid.start_of_check` | `starts`, 1 line by `kernel_rfl` for gemv and 3 for gevm, whose launch check is `Func.checkLaunch_maxntid` (were 8 and 14) |
-| The assembly | `kernel_sound_sig`, through Theorem 0 at `sig` (`sound_sig`) | `kernel_sound`, 5 lines for gemv (a corollary of `GemvDet.kernel_det`) and 8 for gevm (were 17 and 11) |
-| Not bad | `Grid.not_bad` and `Grid.not_bad_cells` | gevm's `grid_bad`, 71 lines (was 106); gemv's `racy_ev` and `kept_ev` are its own argument by owners, 40 lines |
-| A store's write in the trace | `Ext.store` | gemv's `ext_out`, 7 lines (was 12); gevm's `Warp.mout_ext`, 4 lines (was 15) |
+| The start | `Grid.start_of_check` | `starts`, 1 line by `kernel_rfl` for gemv and 3 for gevm, whose launch check is `Func.checkLaunch_maxntid` |
+| The assembly | `kernel_sound_sig`, through Theorem 0 at `sig` (`sound_sig`) | `kernel_sound`, 5 lines for gemv (a corollary of `GemvDet.kernel_det`) and 8 for gevm |
+| Not bad | `Grid.not_bad` and `Grid.not_bad_cells` | gevm's `grid_bad`, 71 lines; gemv's `racy_ev` and `kept_ev` are its own argument by owners, 40 lines |
+| A store's write in the trace | `Ext.store` | gemv's `ext_out`, 7 lines; gevm's `Warp.mout_ext`, 4 lines |
 
 The rest is per kernel. Hand-written proof lines (prooflines.py):
 
-- gemv_kernel: 2352 lines in 12 files (was 2378);
-- gevm_kernel: 1207 lines in the 10 files MojoProofTest/Gevm*.lean and OblGevm*.lean (1234 before
-  the run by `Kernel.run_of_prefixes`); earlier counts were of 9 files: 1148, 1145 before
-  `GevmSound.starts`' launch check, and 1301 in 10, with OblGevmWhole.lean, before that.
+- gemv_kernel: 2352 lines in 12 files;
+- gevm_kernel: 1207 lines in the 10 files MojoProofTest/Gevm*.lean and OblGevm*.lean.
 
 A generator would have to produce the following:
 - each block's or segment's summary and its `covers` check (by `decide +kernel` today);
@@ -678,9 +676,7 @@ on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:330) on paths of who
    premises with `WarpRun.shfl_of`'s in place of its shuffle premise. Its statement is
    `Kernel.sound_of_phases`' (below) with a memory invariant `P` over the grid's warps in place of
    the phases: `P 0` of the start's memory, each warp's `WarpSegs` from `P i` to `P (i + 1)`, and
-   `EndChecks` at the last, and the premise `0 < volume L.block`. Its proof was `WarpSegs.run`
-   (`WarpRun.of_waits` with `WarpRun.shfl_of`) at each warp, the warps in turn by `CanonRun.of_inv`,
-   then `CanonRun.start_sound`: 8 proof lines, and 7 for `WarpSegs.run`. It is now the case
+   `EndChecks` at the last, and the premise `0 < volume L.block`. It is the case
    `J b = 0` of `Kernel.sound_of_phases` (below), its statement unchanged: 45 proof lines, of which
    20 are the index arithmetic that makes block `b`'s `w`-th warp the grid's `b * nw + w`-th (`nw`
    the number of a block's warps; the grid's warps are the blocks' in turn, `warps_blocks`, and

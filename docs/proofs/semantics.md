@@ -127,15 +127,19 @@ for intrinsics, and every global variable in it, defined or external, which Lang
 LLVM's own variables, a declaration of a linkage other than `external` or `extern_weak`, repeated or
 misordered linkage, visibility and function keywords, `internal` or `private` with a visibility but
 `default` (the start too: `Module.reservedBad`, `Module.declLinkBad`, `Parser.linkKwsBad`), and a
-data layout LangRef's "Data Layout" refuses, a pointer size from 2^24 bits included
-(`Layout.whyBad`, the start too), or with an empty specification (`Layout.parse`), in every `target
-datalayout` line, each checked at its line, the last one the module's (`Parser.top`, as LLVM 15's
-`llvm-as`); an integer width with no entry, `i1` included, takes the next larger entry's alignment,
-else the largest entry's (`i128` takes `i64`'s at LangRef's defaults; `Layout.intAlign`); a layout
+data layout LangRef's "Data Layout" refuses (`Layout.whyBad`, every field, the start too: a float
+size no floating-point type has, an alignment, native width or mangling style outside LangRef's),
+or with an empty specification, a written pointer address space 0 (`p0:…`; `A0`, `P0` and `G0`
+pass) or a written stack alignment 0 (`S0`; an omitted `S` is unspecified; `Layout.parse`),
+in every `target datalayout` line, each checked at its line, the last one the module's
+(`Parser.top`, as LLVM 15's `llvm-as`); an integer width with no entry, `i1` included, takes the
+next larger entry's alignment, else the largest
+entry's (`i128` takes `i64`'s at LangRef's defaults; `Layout.intAlign`); a layout
 that differs from each of NVPTX's layouts at a field LangRef's "Data Layout" defines
-(`Target.layoutBad`, at every module; a module with no layout line is read at LangRef's defaults
-and refused); a call that passes anything but a constant at an intrinsic's
-immediate position (the flag of `ctlz` and `cttz`, the index of `vector.extract`, the operand of
+(`Target.layoutBad`, the native widths in order, at every module; a module with no layout line is
+read at LangRef's defaults and refused); a call that passes anything but a constant at an
+intrinsic's immediate position (the flag of `ctlz` and `cttz`, the index of `vector.extract`, the
+operand of
 `cp.async.wait.group`: `Intrinsic.immMembers` at the declaration's types; and each parameter its
 declaration marks `immarg`), in every block, a call with an argument written `immarg` at the call
 site, and a defined function with a parameter marked `immarg`, which LangRef allows on intrinsic

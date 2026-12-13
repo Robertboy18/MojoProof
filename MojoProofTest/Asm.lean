@@ -1,4 +1,5 @@
 import MojoProof.LLVM.Import
+import MojoProofTest.StartLayout
 
 /-!
 # Tests of the inline assembly the importer accepts (MojoProof/LLVM/Asm.lean, Expand.lean)
@@ -30,13 +31,18 @@ of `llvm.nvvm.read.ptx.sreg.tid.x` with the triple `x86_64-unknown-linux-gnu` or
 layouts in some field LangRef defines is refused (`Target.layoutBad`, `Target.diff`): vadd_b128.ll
 with `p42:32:32` (a 32-bit space no NVPTX layout has), `A5`, `p1:128:128`, `p1:32:32`, `p:32:32`,
 `p1:64:128`, `f32:64`, `v64:32` or `i64:128` (`{i8, i64}`'s second field at 16, not 8), and at
-fields the semantics does not read: `f128:64`, a preferred alignment (`i32:32:128` among them), the
-stack's, the native widths, the mangling, the aggregates' preferred alignment; the `cp.async` form
+fields the semantics does not read: `f128:64`, `f80:128` (a size the table's layouts do not list),
+a preferred alignment (`i32:32:128` among them), the stack's, the native widths (with 8, or in
+another order: `n64:32:16`), the mangling, the aggregates' preferred alignment; at its
+specification, by the parser, vadd_b128.ll with a written address space 0 (`p0:64:64`) or 2^24, a
+written stack alignment 0 (`S0`), or a float entry at a size no floating-point type has
+(`f24:32`); the `cp.async` form
 and a kernel that loads a `ptr addrspace(1)` at such layouts, at LangRef's defaults (written `""`,
 `e`, `e-p:64:64` or in full: `i64` aligned to 32) and at `p3:64:64` alone. Accepted: each of the
 table's layouts (which parse, and agree with themselves; the first parses to
-`Target.nvptxLayout`), with `p42:64:64`, `p1:64:64`, `i32:32:32`, `f128:128`, `S0`, `a:0:64` and
-others that restate what they give, and every tests/triton file. A module with no layout line is
+`Target.nvptxLayout`), with `p42:64:64`, `p1:64:64`, `i32:32:32`, `f128:128`, `a:0:64`,
+`p16777215:64:64`, `A0`, `P0`, `G0`, `i24:32`, `n16-n32:64` and others that restate what they
+give, and every tests/triton file. A module with no layout line is
 read at LangRef's defaults (`Module.layoutText`) and refused, with the empty text's reason and a
 note that it has no layout line; the modules written here start with NVPTX's first layout line
 (`Target.layoutLine`).
@@ -45,6 +51,7 @@ note that it has no layout line; the modules written here start with NVPTX's fir
 namespace MojoProofTest.Asm
 
 open MojoProof.LLVM
+open MojoProofTest.StartLayout (nvptxLayout)
 
 /-! The strings. -/
 
@@ -289,21 +296,18 @@ def layoutWhy (spec : String) : String :=
   | .ok l => (Target.nvptx.layoutBad l).getD ""
   | .error _ => ""
 
-/-- NVPTX's short-pointer layout (`Target.nvptx`'s second), that of every corpus and Triton
-file. -/
-def short : String := Target.nvptx.layouts.getD 1 ""
-
 /-- Tests/triton/vadd_b128.ll with its data layout (line 3) `layout`. -/
 def b128At (layout : String) : IO String :=
   tritonAt "vadd_b128.ll" 3 fun _ => s!"target datalayout = \"{layout}\""
 
-/-- `short` with `spec` put first (after its `e`). -/
-def withSpec (spec : String) : String := short.replace "e-p3" s!"e-{spec}-p3"
+/-- `nvptxLayout` with `spec` put first (after its `e`). -/
+def withSpec (spec : String) : String :=
+  nvptxLayout.replace "e-p3" s!"e-{spec}-p3"
 
-/-- `short` with `i64:128` for its `i64:64`. -/
-def at128 : String := short.replace "i64:64" "i64:128"
+/-- `nvptxLayout` with `i64:128` for its `i64:64`. -/
+def at128 : String := nvptxLayout.replace "i64:64" "i64:128"
 
-#guard short.startsWith "e-p3:32:32-" && (at128.splitOn "i64:128").length == 2
+#guard nvptxLayout.startsWith "e-p3:32:32-" && (at128.splitOn "i64:128").length == 2
 
 -- The table's layouts parse, each agrees with itself (`Target.diff`) and passes, and none is
 -- LangRef's defaults.
@@ -333,16 +337,20 @@ of address space 101 of 32 bits aligned to 32, where it has 64 bits aligned to 6
 -- LangRef's default), `i32`, `double`, 128-bit vectors or global pointers preferring 128 bits or
 -- more, the stack aligned to 32 bits, the native widths with 8, the mangling `e`, aggregates
 -- preferring 32 bits; at `p42:64:64` and `p1:64:64`, which restate what the layout gives, as do
--- `i32:32:32`, `i64:64:64`, `f128:128`, `v128:128:128`, `p:64:64:64`, `S0` and `a:0:64`, and
--- `v256:256` (the natural alignment of a size the table's layouts do not list), and at each of
--- the table's layouts accepted
+-- `i32:32:32`, `i64:64:64`, `f128:128`, `v128:128:128`, `p:64:64:64` and `a:0:64`, and
+-- `v256:256` (the natural alignment of a size the table's layouts do not list), at the largest
+-- address space LangRef admits (`p16777215:64:64`), at `A0`, `P0` and `G0` (no range stated), at
+-- LangRef's default float entries `f16:16`, `f32:32` and `f64:64:64`, and at `i24:32` and
+-- `v24:32` (the alignment the integer lookup and the vectors' natural alignment give that size),
+-- and at each of the table's layouts accepted
 #guard_msgs in
 #eval show IO Unit from do
   let bad := ["p42:32:32", "A5", "p1:128:128", "p1:32:32", "p:32:32", "p1:64:128", "f32:64",
     "v64:32", "v64:32:64", "f128:64", "i32:32:128", "f64:64:128", "v128:128:256",
     "p1:64:64:128", "S32", "n8:16:32:64", "m:e", "a:0:32"].map withSpec
   let same := ["p42:64:64", "p1:64:64", "i32:32:32", "i64:64:64", "f128:128", "v128:128:128",
-    "p:64:64:64", "S0", "a:0:64", "v256:256"].map withSpec
+    "p:64:64:64", "a:0:64", "v256:256", "p16777215:64:64", "A0", "P0", "G0", "f16:16",
+    "f32:32", "f64:64:64", "i24:32", "v24:32"].map withSpec
   for (layout, ok) in (bad ++ [at128]).map (·, false) ++
       (same ++ Target.nvptx.layouts).map (·, true) do
     let t ← b128At layout
@@ -366,6 +374,61 @@ has 64 bits aligned to 64 in "L2"
 #guard_msgs (whitespace := lax) in
 #eval IO.println ("\n".intercalate (["f128:64", "i32:32:128"].map (named ∘ layoutWhy ∘ withSpec)))
 
+-- refused as LangRef's "Data Layout" states, at the specification: a written address space 0
+-- (`p0:64:64`: space 0 is the one written by omitting its number) and one of 2^24, a written
+-- stack alignment 0 (`S0`: the unspecified alignment is written by omitting `S`; LLVM's parser
+-- refuses a zero alignment), and a float entry at a size no floating-point type has (`f24:32`);
+-- and by the target check, an `f80` entry (a floating-point type's size the table's layouts do
+-- not list, for which LangRef states no alignment)
+/--
+info: line 3: a written datalayout address space 0, where LangRef ("Data Layout") says "The address
+space, <as>, is optional, and if not specified, denotes the default address space 0. The value of
+<as> must be in the range [1,2^24)", in datalayout specification 'p0:64:64'
+line 3: a datalayout address space not below 2^24, where LangRef ("Data Layout") says "The value of
+<as> must be in the range [1,2^24)", in datalayout specification 'p16777216:64:64'
+line 3: a written datalayout stack alignment 0, where LangRef ("Data Layout") says of S<size> "If
+omitted, the natural stack alignment defaults to 'unspecified'" (LLVM's parser refuses a written
+zero alignment), in datalayout specification 'S0'
+line 3: a datalayout float size that is no floating-point type's (16, 32, 64, 80 or 128 bits),
+where LangRef ("Data Layout") says of f<size> "Only values of <size> that are supported by the
+target will work" and its floating-point types are half and bfloat (16 bits), float (32), double
+(64), x86_fp80 (80), fp128 and ppc_fp128 (128), in datalayout specification 'f24:32'
+unsupported: the data layout is none of the NVPTX backend's, where LangRef ("Data Layout") says the
+layout "is required to match what the ultimate code generator expects": it gives pointers of address
+space 101 of 32 bits aligned to 32, where it has 64 bits aligned to 64 in "L0"; f80 aligned to 128
+bits, where it has no entry in "L1"; pointers of address space 101 of 32 bits aligned to 32, where
+it has 64 bits aligned to 64 in "L2"
+-/
+#guard_msgs (whitespace := lax) in
+#eval show IO Unit from do
+  for spec in ["p0:64:64", "p16777216:64:64", "S0", "f24:32", "f80:128"] do
+    IO.println (named (importText (← b128At (withSpec spec))))
+-- and at the end of the layout, as LangRef's defaults list it; with `S` omitted, the stack's
+-- alignment is 0, unspecified
+#guard (MojoProof.Sem.Layout.parse (nvptxLayout ++ "-S0")).toOption.isNone &&
+  (MojoProof.Sem.Layout.parse nvptxLayout).toOption.map (·.stack) == some 0
+
+-- The native widths in the order written (this library's policy; LangRef calls them a set): the
+-- table's `n16:32:64` as `n64:32:16` is refused by the target check; as `n16-n32:64`, which
+-- `Layout.parse` reads as LLVM's parser does (a later `n` appends its widths), the same widths in
+-- the same order, accepted.
+/--
+info: unsupported: the data layout is none of the NVPTX backend's, where LangRef ("Data Layout")
+says the layout "is required to match what the ultimate code generator expects": it gives pointers
+of address space 101 of 32 bits aligned to 32, where it has 64 bits aligned to 64 in "L0"; the
+native integer widths [64, 32, 16], where it has [16, 32, 64] in "L1"; pointers of address space
+101 of 32 bits aligned to 32, where it has 64 bits aligned to 64 in "L2"
+accepted
+accepted
+-/
+#guard_msgs (whitespace := lax) in
+#eval show IO Unit from do
+  for n in ["n64:32:16", "n16:32:64", "n16-n32:64"] do
+    IO.println (named (importText (← b128At (nvptxLayout.replace "n16:32:64" n))))
+#guard ["n16-n32:64", "n16:32-n64"].all fun n =>
+  (MojoProof.Sem.Layout.parse (nvptxLayout.replace "n16:32:64" n)).toOption.map (·.natives) ==
+    some [16, 32, 64]
+
 -- `Target.nvptxLayout` is the parse of NVPTX's first layout, and `Target.layoutLine` its line
 #guard (MojoProof.Sem.Layout.parse (Target.nvptx.layouts.headD "")).toOption ==
   some Target.nvptxLayout
@@ -375,7 +438,7 @@ has 64 bits aligned to 64 in "L2"
 
 -- `{i8, i64}`'s second field: at 8 at the table's layouts, at 16 at `i64:128` (refused above) and
 -- at 4 at LangRef's defaults (refused below)
-#guard ((short :: at128 :: "" :: Target.nvptx.layouts).map fun s =>
+#guard ((nvptxLayout :: at128 :: "" :: Target.nvptx.layouts).map fun s =>
   (MojoProof.Sem.Layout.parse s).toOption.map (·.fieldOffset 0 [.int 8, .int 64] 1)) ==
   [some 8, some 16, some 4, some 8, some 8, some 8]
 
@@ -489,9 +552,10 @@ aligned to 32 bits, where it has 64 bits in "L2"
 #guard (MojoProof.Sem.Layout.parse "e-p1:128:128").toOption.map (·.storeSize (.ptr 1)) == some 16
 
 /-- LangRef's default specifications, written out ("Data Layout": "LLVM starts with a default set
-of specifications"). -/
+of specifications"), but `S0`, the unspecified stack alignment, which is written by omitting `S`
+(a written `S0` is refused). -/
 def defaults : String :=
-  "e-p:64:64:64-S0-i8:8:8-i16:16:16-i32:32:32-i64:32:64-f16:16:16-f32:32:32-f64:64:64-\
+  "e-p:64:64:64-i8:8:8-i16:16:16-i32:32:32-i64:32:64-f16:16:16-f32:32:32-f64:64:64-\
     f128:128:128-v64:64:64-v128:128:128-a:0:64"
 
 #guard (do pure (Target.diff (← (MojoProof.Sem.Layout.parse defaults).toOption)
@@ -500,7 +564,8 @@ def defaults : String :=
 -- With no layout line: read at LangRef's defaults (`Module.layoutText`, the empty text), which
 -- align `i64` to 32 bits and put `{i8, i64}`'s second field at 4, and refused with the empty
 -- text's reason and a note that the module has no layout line; the defaults written out (as
--- LangRef lists them) are refused with the same reason and no note. With a line, its text.
+-- LangRef lists them, but `S0`) are refused with the same reason and no note. With a line, its
+-- text.
 #guard (parse (ptrLoad none).toUTF8).toOption.map (·.layoutText) == some ""
 #guard (parse (ptrLoad (some "e-p3:32:32")).toUTF8).toOption.map (·.layoutText) ==
   some "e-p3:32:32"
@@ -531,7 +596,7 @@ to 32 bits, where it has 64 bits in "L2"; the module has no target datalayout li
   for f in ← System.FilePath.readDir "tests/triton" do
     if f.fileName.endsWith ".ll" then
       let t ← IO.FS.readFile f.path
-      unless (t.splitOn s!"target datalayout = \"{short}\"\n").length == 2 do
+      unless (t.splitOn s!"target datalayout = \"{nvptxLayout}\"\n").length == 2 do
         throw (IO.userError s!"{f.fileName}: another layout")
 
 end MojoProofTest.Asm

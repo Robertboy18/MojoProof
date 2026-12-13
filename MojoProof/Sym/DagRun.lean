@@ -1,6 +1,8 @@
 import MojoProof.Sym.Dag
 import MojoProof.Sym.Path
 import MojoProof.Sym.TraceRun
+import MojoProof.Sym.OblLemmas
+import MojoProof.Sym.WaitAt
 
 /-!
 # DagRun: the blocks a frame takes follow its function's edges
@@ -14,25 +16,39 @@ run takes each block at most once (`FrameSteps.nodup`).
 
 The register invariant: a statement sets its result alone (`exec_regs`) and entering a block sets
 the results of its `phi`s alone (`enter_regs`), so a run keeps every register it does not define
-(`FrameSteps.regs_keep`); at a function both checks accept, a register a statement that already ran
-defines holds its value to the run's end (`FrameSteps.regs_def`).
+(`FrameSteps.regs_keep`), its parameters among them at a function the single-definition
+check accepts (`FrameSteps.regs_param`); at a function both checks accept, a register a
+statement that already ran defines holds its value to the run's end (`FrameSteps.regs_def`).
 
 The blocks one at a time: a run splits at each edge it takes (`FrameSteps.leave`) and enters each
 block after its first after the block's `phi`s (`FrameSteps.entered`), where the block checker
-starts; a conditional branch on a register enters the side its value picks and keeps the value
-unless that side defines the register (`step_condBr`), so a block whose one predecessor so branches
-on a register the block does not define is entered with a word there whose bit 0 picks the block
-(`FrameSteps.guard`), and, when the register's definition ran before, entered on the true side
-after a run to its entry (`FrameSteps.guard_def`); a run that leaves its first block runs each
-of its later statements (`FrameSteps.exec_at`), so from a frame before the register's definition
-(at the function's entry) the word is the one the definition's `exec` gave (`FrameSteps.guard_exec`;
-at an `icmp`, the comparison of its operands' values, `exec_icmp_res`); and a check of each block
-and of each edge makes the blocks of every run a path the path checker accepts
-(`coversPathAt_blocks`, `FrameSteps.coversPath`).
+starts, and a run from below a cut (`Func.cutAt`) to a label at or past it enters the cut's label
+(`FrameSteps.cut`); a conditional branch on a register enters the side its value picks and keeps the
+value unless that side defines the register (`step_condBr`), so a block whose one predecessor so
+branches on a register the block does not define is entered with a word there whose bit 0 picks the
+block (`FrameSteps.guard`), and, when the register's definition ran before, entered on the true side
+after a run to its entry (`FrameSteps.guard_def`); a run that leaves its first block runs each of
+its later statements (`FrameSteps.exec_at`), so from a frame before the register's definition (at
+the function's entry) the word is the one the definition's `exec` gave (`FrameSteps.guard_exec`; at
+an `icmp`, the comparison of its operands' values, `exec_icmp_res`); and a check of each block and
+of each edge makes the blocks of every run a path the path checker accepts (`coversPathAt_blocks`,
+`FrameSteps.coversPath`). Three facts of words for a guard's value: `or` of a word with a multiple
+of `2 ^ k` in its zero bits is their sum (`intBin_or_low`), `or` of a word below `2 ^ K` with the
+ones from bit `k` to `K - 1` keeps its bits below `k` (`intBin_or_ones`), and an `icmp slt` with bit
+0 set orders the words' numbers (`icmpV_slt_lt`).
+What `frameSteps?` (MojoProof/Sym/TraceRun.lean) gives ends at a `ret` (`frameSteps?_ret`).
+A run of one frame is steps that continue the thread (`FrameSteps.steps`). A run along blocks
+that write no block (`Func.noWriteAt`: no `store`, no `atomicrmw` and no call of a lifetime
+marker, `Stmt.noWrite`) keeps every block, bytes included (`FrameSteps.noWrite`, by
+`exec_noWrite` at each statement). A run from below a cut to past it ran each statement of the
+cut's block after its `phi`s (`FrameSteps.past`): its end holds that `exec`'s result and, at each
+register no later statement or block defines (`Func.definesAt_past`), its scope's value. At each
+edge a run takes, the block's `phi`s get their operands' values at the edge's step's scope
+(`FrameSteps.phis`, by `enter_phis`).
 
 What is not proved here: anything about a run across a call, a `ret` to a caller or a
-collective's wait, none of which is a step of `FrameSteps`; the value a statement or a `phi`
-gives its result; that each block's conditions hold at its entry along a run; and safety.
+collective's wait, none of which is a step of `FrameSteps`; that each block's conditions hold at
+its entry along a run; and safety.
 -/
 
 namespace MojoProof.Sym
@@ -295,12 +311,14 @@ example {c : Ctx} {t t₂ : Thread} {m m₂ : Mem} {f f' : Frame} {rest : List F
 /-- **A terminator's step above the same frames enters a block**: for every context `c`, thread
 `t` whose top frame `f` above `rest` is past the statements of its block `b` and memory `m`, if
 `step` gives `.next t₁ m₁` with `t₁`'s frames `f₁ :: rest`, then `f₁` has the registers, the
-label and the position of a frame `enter` gives from `f` at some scope and label. -/
+label and the position of a frame `enter` gives from `f` at the step's scope `c.scope m f t.k`
+and some label. -/
 theorem step_term_enter {c : Ctx} {t t₁ : Thread} {m m₁ : Mem} {f f₁ : Frame} {rest : List Frame}
     {b : LLVM.Block} (hf : t.frames = f :: rest)
     (hb : f.fn.blocks.find? (·.label == f.label) = some b) (hpc : b.stmts.size ≤ f.pc)
     (hs : step c t m = .ok (.next t₁ m₁)) (h₁ : t₁.frames = f₁ :: rest) :
-    ∃ s d v, enter s f d = .ok v ∧ f₁.regs = v.regs ∧ f₁.label = v.label ∧ f₁.pc = v.pc := by
+    ∃ d v, enter (c.scope m f t.k) f d = .ok v ∧ f₁.regs = v.regs ∧ f₁.label = v.label ∧
+      f₁.pc = v.pc := by
   obtain ⟨fs, k⟩ := t
   dsimp only at hf
   subst hf
@@ -312,8 +330,17 @@ theorem step_term_enter {c : Ctx} {t t₁ : Thread} {m m₁ : Mem} {f f₁ : Fra
   all_goals cases hs
   all_goals first
     | (obtain ⟨rfl, -⟩ := List.cons.inj h₁
-       refine ⟨_, _, _, ‹_›, ?_, ?_, ?_⟩ <;> rfl)
+       refine ⟨_, _, ‹_›, ?_, ?_, ?_⟩ <;> rfl)
     | exact absurd (List.cons.inj h₁).2.symm (List.cons_ne_self _ _)
+
+/-- `step_term_enter`'s old statement, at some scope. -/
+example {c : Ctx} {t t₁ : Thread} {m m₁ : Mem} {f f₁ : Frame} {rest : List Frame}
+    {b : LLVM.Block} (hf : t.frames = f :: rest)
+    (hb : f.fn.blocks.find? (·.label == f.label) = some b) (hpc : b.stmts.size ≤ f.pc)
+    (hs : step c t m = .ok (.next t₁ m₁)) (h₁ : t₁.frames = f₁ :: rest) :
+    ∃ s d v, enter s f d = .ok v ∧ f₁.regs = v.regs ∧ f₁.label = v.label ∧ f₁.pc = v.pc := by
+  obtain ⟨d, v, he, hr⟩ := step_term_enter hf hb hpc hs h₁
+  exact ⟨_, d, v, he, hr⟩
 
 /-- **A run of one frame keeps every register it does not define**, for every context `c`, run
 `FrameSteps c t m w t' m'` along the blocks `w` and register `r`: from a thread `t` whose frames
@@ -360,7 +387,7 @@ theorem FrameSteps.regs_keep {c : Ctx} {t t' : Thread} {m m' : Mem} {w : List Na
     obtain ⟨f₁, h₁, hfn, -⟩ := step_term_trace hf hb hpc hr hs
     obtain ⟨-, -, -, hw₁, -, -⟩ := steps_trace hw h₁
     have hd : f₀.fn.definesAt f₁.label r = false := h2 _ (List.mem_of_mem_head? hw₁)
-    obtain ⟨s, d, v, he, hreg, hlab, -⟩ := step_term_enter hf hb hpc hs h₁
+    obtain ⟨d, v, he, hreg, hlab, -⟩ := step_term_enter hf hb hpc hs h₁
     have hk : f₁.regs r = f₀.regs r := by
       rw [hreg]
       obtain ⟨-, hvd, -⟩ := enter_fields he
@@ -493,7 +520,7 @@ theorem FrameSteps.leave {c : Ctx} {t t' : Thread} {m m' : Mem} {w : List Nat}
       rw [List.nil_append] at hw
       obtain ⟨rfl, rfl⟩ := List.cons.inj hw
       obtain ⟨-, -, -, hw₁, -, -⟩ := steps_trace hrun h₁
-      obtain ⟨s, d, fv, he, -, hlab, hpc₁⟩ := step_term_enter hf hb hpc hs h₁
+      obtain ⟨d, fv, he, -, hlab, hpc₁⟩ := step_term_enter hf hb hpc hs h₁
       obtain ⟨-, hvd, hvp, -⟩ := enter_fields he
       have hv : f₁.label = v := (Option.some.inj hw₁).symm
       refine ⟨t, m, f₀, b, t₁, m₁, f₁, .refl _ _, hf, rfl, rfl, hb, hpc, hs, h₁, ?_, hfn, hv, ?_,
@@ -529,6 +556,146 @@ theorem FrameSteps.entered {c : Ctx} {t t' : Thread} {m m' : Mem} {w : List Nat}
   obtain ⟨t₀, m₀, g, b, t₁, m₁, f₁, hS, -, -, -, -, -, hst, h₁, -, hfn, hl, hp, hR⟩ :=
     h.leave hf (w₀ := w₁) (u := a) (v := u) (w' := w') (by rw [hw]; simp)
   exact ⟨t₁, m₁, f₁, hS.trans_step hst (.refl _ _), h₁, hfn, hl, hp, hR⟩
+
+/-- **The `phi`s' operands of a successful `phi` evaluation evaluate to its values**, for every
+scope `s`, label `l` and statements `sts` whose operands for the edge from `l` are `ops`
+(`phiOpsL`): if `phiVal` at each gives `xs` (`List.mapM`), `ops` evaluate to `xs` (`evalOps`), the
+converse of `mapM_phiVal`. -/
+theorem evalOps_of_mapM {s : Scope} {l : Nat} :
+    ∀ {sts : List Stmt} {ops : List (Option Nat × Ty × Value)} {xs : List Val},
+    phiOpsL l sts = some ops → sts.mapM (phiVal s l) = .ok xs → evalOps s ops = .ok xs
+  | [], ops, xs, h, hx => by
+    simp only [phiOpsL, Option.some.injEq] at h
+    subst h
+    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at hx
+    subst hx
+    rfl
+  | st :: sts, ops, xs, h, hx => by
+    unfold phiOpsL at h
+    split at h
+    · rename_i t inc hmd hinst
+      split at h
+      · rename_i v w ops' hf hrest
+        simp only [Option.some.injEq] at h
+        subst h
+        have hst : phiVal s l st = evalV s t v := by
+          simp only [phiVal, Stmt.checkMd, hmd, hinst, hf]
+          rfl
+        rw [List.mapM_cons, hst] at hx
+        cases hv : evalV s t v with
+        | error e => rw [hv] at hx; cases hx
+        | ok x =>
+          rw [hv] at hx
+          cases hm : sts.mapM (phiVal s l) with
+          | error e => simp only [hm, bind, Except.bind] at hx; cases hx
+          | ok xs' =>
+            simp only [hm, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hx
+            subst hx
+            exact evalOps_cons hv (evalOps_of_mapM hrest hm)
+      · cases h
+    · cases h
+
+/-- **Entering a block sets its `phi`s to their operands' values**: for every scope `s`, frame
+`f` and label `d` whose block's `phi`s have operands `ops` for the edge from `f`'s block
+(`phiOps`), if `enter` gives `f'`, the operands evaluate at `s` to values `xs` and `f'`'s registers
+are `f`'s with the `phi`s' registers set to `xs` (`setRegs`; `enter_of_phiOps` gives the
+converse). -/
+theorem enter_phis {s : Scope} {f f' : Frame} {d : Nat} {ops : List (Option Nat × Ty × Value)}
+    (he : enter s f d = .ok f') (hops : phiOps f.fn f.label d = some ops) :
+    ∃ xs, evalOps s ops = .ok xs ∧ f'.regs = setRegs (ops.map (·.1)) xs f.regs := by
+  unfold phiOps at hops
+  split at hops
+  · rename_i b hb
+    rw [enter_of_find hb] at he
+    cases hm : (b.stmts.toList.takeWhile isPhi).mapM (phiVal s f.label) with
+    | error e => rw [hm] at he; cases he
+    | ok vals =>
+      rw [hm] at he
+      simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq] at he
+      subst he
+      have hx := evalOps_of_mapM hops hm
+      refine ⟨vals, hx, ?_⟩
+      rw [(mapM_phiVal hops hx).2]
+      exact foldl_set_regs _ _ f
+  · cases hops
+
+/-- **A run of one frame sets each block's `phi`s at the edge into it**, for every context `c`
+and run `FrameSteps c t m w t' m'` of one frame from frames `f :: rest`: at every split
+`w = w₀ ++ u :: v :: w'` where the `phi`s of block `v` of `f`'s function have operands `ops` for
+the edge from `u` (`phiOps`), the run splits at the edge (`FrameSteps.leave`) and the frame at
+`v`'s entry holds the frame `g` before the edge's step with the `phi`s' registers set to the
+operands' values at that step's scope (`step_term_enter`, `enter_phis`). -/
+theorem FrameSteps.phis {c : Ctx} {t t' : Thread} {m m' : Mem} {w : List Nat} {f : Frame}
+    {rest : List Frame} {w₀ : List Nat} {u v : Nat} {w' : List Nat}
+    {ops : List (Option Nat × Ty × Value)} (h : FrameSteps c t m w t' m')
+    (hf : t.frames = f :: rest) (hw : w = w₀ ++ u :: v :: w') (hops : phiOps f.fn u v = some ops) :
+    ∃ t₀ m₀ g t₁ m₁ f₁, Steps c t m t₀ m₀ ∧ t₀.frames = g :: rest ∧ g.fn = f.fn ∧ g.label = u ∧
+      FrameSteps c t m (w₀ ++ [u, v]) t₁ m₁ ∧ t₁.frames = f₁ :: rest ∧ f₁.fn = f.fn ∧
+      f₁.label = v ∧ f₁.pc = phiCount f.fn v ∧ FrameSteps c t₁ m₁ (v :: w') t' m' ∧
+      ∃ xs, evalOps (c.scope m₀ g t₀.k) ops = .ok xs ∧
+        f₁.regs = setRegs (ops.map (·.1)) xs g.regs := by
+  obtain ⟨t₀, m₀, g, b, t₁, m₁, f₁, hS, h₀, hg, hgl, hgb, hgp, hst, h₁, hP, hfn, hl, hp, hR⟩ :=
+    h.leave hf hw
+  obtain ⟨d, fv, he, hreg, hlab, -⟩ := step_term_enter h₀ hgb hgp hst h₁
+  obtain ⟨-, hvd, -⟩ := enter_fields he
+  obtain ⟨xs, hx, hr⟩ := enter_phis he (by rw [hg, hgl, ← hvd, ← hlab, hl]; exact hops)
+  exact ⟨t₀, m₀, g, t₁, m₁, f₁, hS, h₀, hg, hgl, hP, h₁, hfn, hl, hp, hR, xs, hx, hreg.trans hr⟩
+
+/-- **A run of one frame across a cut enters the cut's label**, for every context `c`, run
+`FrameSteps c t m w t' m'` of one frame from a thread `t` whose frames are `f :: rest`, rank `rk`
+and label `d` at which the cut check accepts `f`'s function (`Func.cutAt`), with
+`rk f.label < rk d`: if `w` has a label `v` with `rk d ≤ rk v`, the steps from `t` on `m` are a
+run of one frame along `w₁`, which takes a block after its first, to a thread `t₁` on `m₁` whose
+frames are `f₁ :: rest`, `f₁` in `f`'s function at block `d` and position `phiCount f.fn d`, then
+a run of one frame along `d :: w'` to `t'` on `m'`, with `w = w₁ ++ w'`, `w₁` ending at `d`, and
+`v` either `d` or a label of `w'` (`Func.split_of_cutAt` along the run's edges, `FrameSteps.leave`
+at the edge into `d`). -/
+theorem FrameSteps.cut {c : Ctx} {t t' : Thread} {m m' : Mem} {w : List Nat} {f : Frame}
+    {rest : List Frame} {rk : Nat → Nat} {d v : Nat} (h : FrameSteps c t m w t' m')
+    (hf : t.frames = f :: rest) (hc : f.fn.cutAt rk d = true) (hlt : rk f.label < rk d)
+    (hv : v ∈ w) (hle : rk d ≤ rk v) :
+    ∃ w₁ t₁ m₁ f₁ w', Steps c t m t₁ m₁ ∧ FrameSteps c t m w₁ t₁ m₁ ∧ w₁.tail ≠ [] ∧
+      w = w₁ ++ w' ∧ w₁.getLast? = some d ∧
+      t₁.frames = f₁ :: rest ∧ f₁.fn = f.fn ∧ f₁.label = d ∧ f₁.pc = phiCount f.fn d ∧
+      FrameSteps c t₁ m₁ (d :: w') t' m' ∧ (v = d ∨ v ∈ w') := by
+  obtain ⟨-, -, -, hw, -, -⟩ := steps_trace h hf
+  obtain ⟨l₀, w', rfl, h0, hv'⟩ := Func.split_of_cutAt hc (h.isChain hf) hw hlt hv hle
+  obtain ⟨w₁, a, rfl⟩ := (List.eq_nil_or_concat l₀).resolve_left h0
+  obtain ⟨t₀, m₀, g, b, t₁, m₁, f₁, hS, -, -, -, -, -, hst, h₁, hP, hfn, hl, hp, hR⟩ :=
+    h.leave hf (w₀ := w₁) (u := a) (v := d) (w' := w') (by simp)
+  exact ⟨w₁ ++ [a, d], t₁, m₁, f₁, w', hS.trans_step hst (.refl _ _), hP,
+    by cases w₁ <;> simp, by simp, by simp, h₁, hfn, hl, hp, hR, hv'⟩
+
+-- `FrameSteps.cut`'s statement at 7c0d0b30, without the split of `w`
+example {c : Ctx} {t t' : Thread} {m m' : Mem} {w : List Nat} {f : Frame}
+    {rest : List Frame} {rk : Nat → Nat} {d v : Nat} (h : FrameSteps c t m w t' m')
+    (hf : t.frames = f :: rest) (hc : f.fn.cutAt rk d = true) (hlt : rk f.label < rk d)
+    (hv : v ∈ w) (hle : rk d ≤ rk v) :
+    ∃ w₁ t₁ m₁ f₁ w', Steps c t m t₁ m₁ ∧ FrameSteps c t m w₁ t₁ m₁ ∧ w₁.tail ≠ [] ∧
+      t₁.frames = f₁ :: rest ∧ f₁.fn = f.fn ∧ f₁.label = d ∧ f₁.pc = phiCount f.fn d ∧
+      FrameSteps c t₁ m₁ (d :: w') t' m' ∧ (v = d ∨ v ∈ w') := by
+  obtain ⟨w₁, t₁, m₁, f₁, w', h₁, h₂, h₃, -, -, h₄⟩ := h.cut hf hc hlt hv hle
+  exact ⟨w₁, t₁, m₁, f₁, w', h₁, h₂, h₃, h₄⟩
+
+/-- **A run of one frame keeps its function's parameters**, for every context `c` and run
+`FrameSteps c t m w t' m'` of one frame from a thread `t` whose frames are `f :: rest`, with `f`'s
+function accepted by the single-definition check (`Func.ssa`): the run ends at frames
+`f' :: rest` with `f'` holding `f`'s value at each parameter's name `r`, which no statement has as
+its result (`Func.not_param_of_ssa`, `FrameSteps.regs_keep`). -/
+theorem FrameSteps.regs_param {c : Ctx} {t t' : Thread} {m m' : Mem} {w : List Nat} {f : Frame}
+    {rest : List Frame} {r : Nat} (h : FrameSteps c t m w t' m') (hf : t.frames = f :: rest)
+    (hs : f.fn.ssa = true) (hp : r ∈ f.fn.params.filterMap (·.name)) :
+    ∃ f', t'.frames = f' :: rest ∧ f'.regs r = f.regs r := by
+  obtain ⟨p, hp, hr⟩ := List.mem_filterMap.1 hp
+  have hn : r ∉ f.fn.blocks.toList.flatMap LLVM.Block.results := Func.not_param_of_ssa hs hp hr
+  have hb : ∀ {u : Nat} {b : LLVM.Block}, f.fn.blocks.find? (·.label == u) = some b →
+      r ∉ b.results := fun hb hm =>
+    hn (List.mem_flatMap.2 ⟨_, Array.mem_toList_iff.2 (Array.mem_of_find?_eq_some hb), hm⟩)
+  refine h.regs_keep hf (fun b hb' i hi _ e => hb hb' ?_) (fun u _ => ?_)
+  · exact List.mem_filterMap.2 ⟨_, Array.getElem_mem_toList hi, e⟩
+  · cases hu : f.fn.blocks.find? (·.label == u) with
+    | none => unfold Func.definesAt; rw [hu]; rfl
+    | some b => rw [Func.definesAt_eq hu]; exact decide_eq_false (hb hu)
 
 /-- **A run of one frame that leaves its first block runs each of its later statements**, for
 every context `c` and run `FrameSteps c t m w t' m'` of one frame along the blocks `w` from a
@@ -835,5 +1002,368 @@ theorem FrameSteps.guard_exec {c : Ctx} {t t' : Thread} {m m' : Mem} {w : List N
       (by rw [hfn₃]; exact hu) hT hne (by rw [hfn₃]; exact hp) hv
   exact ⟨t₂, m₂, f₂, t₃, m₃, f₃, hS, h₂, hfn₂, hl₂, hp₂, hs₂, h₃, he, hK, w₀, w', t₁, m₁, f₁, hw',
     hP, h₁, hfn₁.trans hfn₃, hl₁, by rw [hp₁, hfn₃], hR', hk, hx⟩
+
+/-! The words of vadd_b1024.ll's guards: its offsets' `or`s and the `icmp slt` against `n`. -/
+
+/-- **`or` of a word with a multiple of `2 ^ k` in its zero bits is their sum**, for every width
+`w`, flags, `c`, `t < 2 ^ k` and `b` a multiple of `2 ^ k` below `2 ^ K`, with
+`c 2^K + t + b < 2 ^ w`: the bits of `c 2^K + t` from `k` to below `K` are zero, those of `b`
+are there alone, so `disjoint` does not make it poison. At vadd_b1024.ll's entry block:
+`%12` to `%17` (`c` the block index, `K = 10`, `t = tid.x % 128`, `k = 7`, `b = 128 j`) and `%18`
+(`c = 0`, `K = 31`, `t = tid.x`, `k = 10`, `b` the shifted block index; MojoProofTest/Dag.lean). -/
+theorem intBin_or_low {w c t b k K : Nat} (fl : IntFlags) (ht : t < 2 ^ k) (hb : 2 ^ k ∣ b)
+    (hbK : b < 2 ^ K) (h : c * 2 ^ K + t + b < 2 ^ w) :
+    intBin w .or fl (.bits w (BitVec.ofNat w (c * 2 ^ K + t))) (.bits w (BitVec.ofNat w b)) =
+      .ok (.bits w (BitVec.ofNat w (c * 2 ^ K + t + b))) := by
+  have hand : (c * 2 ^ K + t) &&& b = 0 := by
+    obtain ⟨d, rfl⟩ := hb
+    apply Nat.eq_of_testBit_eq
+    intro i
+    simp only [Nat.testBit_and, Nat.zero_testBit, Bool.and_eq_false_iff]
+    by_cases hi : i < k
+    · right
+      rw [Nat.mul_comm, Nat.testBit_mul_two_pow]
+      simp; omega
+    by_cases hK : K ≤ i
+    · right
+      exact Nat.testBit_lt_two_pow (lt_of_lt_of_le hbK (Nat.pow_le_pow_right (by omega) hK))
+    · left
+      have htK : t < 2 ^ K := lt_of_lt_of_le ht (Nat.pow_le_pow_right (by omega) (by omega))
+      rw [Nat.mul_comm c, Nat.testBit_two_pow_mul_add c htK i, ite_eq_left (by omega)]
+      exact Nat.testBit_lt_two_pow (lt_of_lt_of_le ht (Nat.pow_le_pow_right (by omega) (by omega)))
+  have h1 : BitVec.ofNat w (c * 2 ^ K + t) &&& BitVec.ofNat w b = 0 := by
+    apply BitVec.eq_of_toNat_eq
+    simp [Nat.mod_eq_of_lt (by omega : c * 2 ^ K + t < 2 ^ w),
+      Nat.mod_eq_of_lt (by omega : b < 2 ^ w), hand]
+  have h2 : BitVec.ofNat w (c * 2 ^ K + t) ||| BitVec.ofNat w b =
+      BitVec.ofNat w (c * 2 ^ K + t + b) := by
+    rw [← BitVec.add_eq_or_of_and_eq_zero _ _ h1, BitVec.ofNat_add_ofNat]
+  simp only [intBin, and_self, dite_true, BitVec.cast_eq, intBits, h1, h2, bne_self_eq_false,
+    Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+  rfl
+
+/-- **`or` of a word below `2 ^ K` above a multiple of `2 ^ K` with the ones from bit `k` to bit
+`K - 1`** is the word of the multiple plus the ones plus the word's bits below `k`, for every
+width `w`, flags `fl` without `disjoint`, `c`, `k ≤ K` and `t < 2 ^ K`: the `or` sets bits `k` to
+`K - 1` whatever `t`'s are there, keeps `t`'s below `k` and `c`'s from `K`, and without
+`disjoint` an overlap is not poison; no bound on `w` (both sides are read modulo `2 ^ w`). At
+vadd_b1024.ll's `%19`, `or` of `%18` with 896 (`c` the block index, `K = 10`, `k = 7`,
+`t = tid.x`): the offset `ctaid.x * 2^10 + tid.x % 128 + 896` for every `tid.x` below 1024
+(MojoProofTest/Dag.lean). -/
+theorem intBin_or_ones {w c t k K : Nat} (fl : IntFlags) (hfl : fl.disjoint = false)
+    (hk : k ≤ K) (ht : t < 2 ^ K) :
+    intBin w .or fl (.bits w (BitVec.ofNat w (c * 2 ^ K + t)))
+        (.bits w (BitVec.ofNat w (2 ^ K - 2 ^ k))) =
+      .ok (.bits w (BitVec.ofNat w (c * 2 ^ K + t % 2 ^ k + (2 ^ K - 2 ^ k)))) := by
+  have hy : 2 ^ K - 2 ^ k = 2 ^ k * (2 ^ (K - k) - 1) := by
+    rw [Nat.mul_sub_one, ← Nat.pow_add, Nat.add_sub_cancel' hk]
+  have hm : t % 2 ^ k < 2 ^ k := Nat.mod_lt _ (Nat.two_pow_pos k)
+  have hkK : 2 ^ k ≤ 2 ^ K := Nat.pow_le_pow_right (by omega) hk
+  have hlow : 2 ^ k * (2 ^ (K - k) - 1) + t % 2 ^ k < 2 ^ K := by rw [← hy]; omega
+  have e : c * 2 ^ K + t % 2 ^ k + (2 ^ K - 2 ^ k) =
+      2 ^ K * c + (2 ^ k * (2 ^ (K - k) - 1) + t % 2 ^ k) := by
+    rw [← hy, Nat.mul_comm (2 ^ K) c]; omega
+  have hor : (c * 2 ^ K + t) ||| (2 ^ K - 2 ^ k) = c * 2 ^ K + t % 2 ^ k + (2 ^ K - 2 ^ k) := by
+    rw [e, Nat.mul_comm c]
+    apply Nat.eq_of_testBit_eq
+    intro i
+    rw [Nat.testBit_or, Nat.testBit_two_pow_mul_add c ht i, Nat.testBit_two_pow_mul_add c hlow i,
+      Nat.testBit_two_pow_mul_add _ hm i, hy, Nat.testBit_two_pow_mul,
+      Nat.testBit_two_pow_sub_one, Nat.testBit_mod_two_pow]
+    by_cases h1 : i < k
+    · have h2 : i < K := by omega
+      simp [h1, h2]
+    · by_cases h2 : i < K
+      · have h3 : i - k < K - k := by omega
+        have h4 : k ≤ i := by omega
+        simp [h1, h2, h3, h4]
+      · have h3 : ¬ i - k < K - k := by omega
+        simp [h2, h3]
+  have h2 : BitVec.ofNat w (c * 2 ^ K + t) ||| BitVec.ofNat w (2 ^ K - 2 ^ k) =
+      BitVec.ofNat w (c * 2 ^ K + t % 2 ^ k + (2 ^ K - 2 ^ k)) := by
+    rw [← BitVec.ofNat_or, hor]
+  simp only [intBin, and_self, dite_true, BitVec.cast_eq, intBits, hfl, Bool.false_and, h2,
+    Bool.false_eq_true, ↓reduceIte]
+  rfl
+
+/-- **An `icmp slt` with bit 0 set is the order of the words' numbers**, for every layout,
+memory, width `w` and `a`, `b` with `2 a`, `2 b` below `2 ^ w` (so both are non-negative as
+signed words): if `icmpV .slt` of the words of `a` and `b` is a word `r` with bit 0 set, then
+`a < b` (`ICmp.slt_ofNat`). At vadd_b1024.ll's guards `%20` to `%27`, the offset against the
+argument `n` (`vadd1024_guard_lt`, MojoProofTest/Dag.lean). -/
+theorem icmpV_slt_lt {l : Layout} {m : Mem} {w a b : Nat} {r : Val} (ha : 2 * a < 2 ^ w)
+    (hb : 2 * b < 2 ^ w)
+    (h : icmpV l m .slt (.int w) (.bits w (BitVec.ofNat w a)) (.bits w (BitVec.ofNat w b)) =
+      .ok r)
+    (hr : ∃ (z : Nat) (bv : BitVec z), r = .bits z bv ∧ bv.getLsbD 0 = true) : a < b := by
+  have e : icmpV l m .slt (.int w) (.bits w (BitVec.ofNat w a)) (.bits w (BitVec.ofNat w b)) =
+      .ok (Val.ofBool (ICmp.slt.holds (BitVec.ofNat w a) (BitVec.ofNat w b))) := by
+    show (if h : w = w then pure (Val.ofBool (ICmp.slt.holds (BitVec.ofNat w a)
+      ((BitVec.ofNat w b).cast h))) else throw (Fault.unsupported
+        "icmp operands of different widths") : Except Fault Val) = _
+    rw [dite_eq_left rfl, BitVec.cast_eq]
+    rfl
+  rw [e, ICmp.slt_ofNat ha hb] at h
+  obtain ⟨z, bv, rfl, hbit⟩ := hr
+  by_contra hn
+  rw [decide_eq_false hn] at h
+  cases h
+  exact absurd hbit (by decide)
+
+/-- **A thread at a `ret`**: its top frame `f` is past the statements of its block (the first
+block of `f`'s function with `f`'s label, as `step` finds it), and that block's terminator is a
+`ret`: the next step of the thread is the return. -/
+def AtRet (t : Thread) : Prop :=
+  ∃ f rest b rv, t.frames = f :: rest ∧ f.fn.blocks.find? (·.label == f.label) = some b ∧
+    b.stmts.size ≤ f.pc ∧ b.term = .ret rv
+
+/-- **What `frameSteps?` gives ends at a `ret`**: for every context, fuel, threads `t`, `t'`,
+memories and labels `w`, if `frameSteps?` gives `w`, `t'` and `m'`, then `t'` is at a `ret`
+(`AtRet`): `frameSteps?` gives a result only there. With `frameSteps?_sound` (the run), the
+two facts of a result. -/
+theorem frameSteps?_ret {c : Ctx} : ∀ {fuel : Nat} {t t' : Thread} {m m' : Mem} {w : List Nat},
+    frameSteps? c fuel t m = some (w, t', m') → AtRet t'
+  | 0, _, _, _, _, _, h => by cases h
+  | fuel + 1, t, t', m, m', w, h => by
+    unfold frameSteps? at h
+    split at h
+    · cases h
+    next f rest hf =>
+      split at h
+      · cases h
+      next b hb =>
+        split at h
+        · split at h
+          · split at h
+            · exact frameSteps?_ret h
+            · cases h
+          · cases h
+        next hpc =>
+          split at h
+          next rv hT =>
+            cases h
+            exact ⟨f, rest, b, rv, hf, hb, Nat.not_lt.1 hpc, hT⟩
+          · split at h
+            · cases h₁ : frameSteps? c fuel _ _ with
+              | none => rw [h₁] at h; cases h
+              | some r =>
+                obtain ⟨w₁, t₂, m₂⟩ := r
+                rw [h₁] at h
+                cases h
+                exact frameSteps?_ret h₁
+            · cases h
+
+/-- **A run of one frame is steps**: for every context `c`, every run `FrameSteps c t m w t' m'`
+of one frame is steps that continue the thread (`Steps c t m t' m'`), one for each statement and
+terminator it runs. -/
+theorem FrameSteps.steps {c : Ctx} {t t' : Thread} {m m' : Mem} {w : List Nat}
+    (h : FrameSteps c t m w t' m') : Steps c t m t' m' := by
+  induction h with
+  | refl => exact .refl _ _
+  | stmt _ _ _ hs _ _ ih => exact .cons hs ih
+  | term _ _ _ _ hs _ ih => exact .cons hs ih
+
+/-- **A statement that writes no block**, at intrinsics `is` (a program's `Program.intrinsics`):
+one that is no `store`, no `atomicrmw` and no call of a function that `is` names a lifetime
+marker (`Intrinsic.lifetime`), the statements of which `exec` changes a block. An `alloca` adds a
+block and changes none; a call of a defined function runs in another frame. -/
+def _root_.MojoProof.LLVM.Stmt.noWrite (is : List (String × Intrinsic)) (st : Stmt) : Bool :=
+  match st.inst with
+  | .store .. | .atomicrmw .. => false
+  | .call _ _ (.fn g) _ => !(is.lookup g matches some (.lifetime _))
+  | _ => true
+
+/-- **A block that writes no block**: every statement of the first block of function `fn`
+labelled `u` writes no block at intrinsics `is` (`Stmt.noWrite`); true when no block is. -/
+def _root_.MojoProof.LLVM.Func.noWriteAt (fn : Func) (is : List (String × Intrinsic)) (u : Nat) :
+    Bool :=
+  (fn.blocks.find? (·.label == u)).all fun b => b.stmts.all (Stmt.noWrite is)
+
+/-- An intrinsic other than a lifetime marker that completes keeps the memory, for every context,
+scope, flags and arguments: `intrinsic` gives the scope's memory back. -/
+theorem intrinsic_mem {c : Ctx} {s : Scope} {fm : FastMath} {i : Intrinsic}
+    {args : List Val} {v : Option Val} {m' : Mem} (hi : ∀ b, i ≠ .lifetime b)
+    (h : intrinsic c s fm i args = .ok (some (v, m'))) : m' = s.mem := by
+  unfold intrinsic at h
+  repeat' (first | split at h | (simp only [bind, Except.bind, pure, Except.pure] at h))
+  all_goals first
+    | (cases h; done)
+    | (cases h; rfl)
+    | exact absurd rfl (hi _)
+
+/-- **A statement that writes no block keeps every block**: for every context, scope, step count,
+frame and statement that writes no block at the program's intrinsics (`Stmt.noWrite`), a
+statement that continues keeps every block `x` of the scope's memory at its number `cb`, bytes
+included (an `alloca` by `Mem.alloc_some_blocks`, an intrinsic by `intrinsic_mem`; a load only
+adds a trace event). -/
+theorem exec_noWrite {c : Ctx} {s : Scope} {k : Nat} {f f' : Frame} {st : Stmt} {m' : Mem}
+    (hk : st.noWrite c.prog.intrinsics = true) (h : exec c s k f st = .ok (.next f' m'))
+    {cb : Nat} {x : Sem.Block} (hx : s.mem.blocks cb = some x) : m'.blocks cb = some x := by
+  have hst : ∀ {vol v p al}, st.inst ≠ .store vol v p al := fun e => by
+    simp [Stmt.noWrite, e] at hk
+  have hat : ∀ {vol op p v sc ord al}, st.inst ≠ .atomicrmw vol op p v sc ord al := fun e => by
+    simp [Stmt.noWrite, e] at hk
+  have hca : ∀ {fm ret g args i}, st.inst = .call fm ret (.fn g) args →
+      c.prog.intrinsics.lookup g = some i → ∀ b, i ≠ .lifetime b := fun e hg b hb => by
+    subst hb
+    simp [Stmt.noWrite, e, hg] at hk
+  unfold exec at h
+  repeat' (first | split at h | (simp only [bind, Except.bind, pure, Except.pure] at h))
+  all_goals cases h
+  all_goals first
+    | with_reducible exact hx
+    | exact hx
+    | exact absurd ‹st.inst = _› hst
+    | exact absurd ‹st.inst = _› hat
+    | (obtain rfl := intrinsic_mem (hca ‹_› ‹_›) ‹intrinsic _ _ _ _ _ = _›
+       exact hx)
+    | exact Mem.alloc_some_blocks (Option.not_isSome_iff_eq_none.mp ‹_›) hx
+    | cases ‹throw _ = Except.ok _›
+
+/-- A statement's step gives the memory back (a call) or the one the statement's `exec` gives. -/
+private theorem step_stmt_mem {c : Ctx} {t t₁ : Thread} {m m₁ : Mem} {f : Frame}
+    {rest : List Frame} {b : LLVM.Block} (hf : t.frames = f :: rest)
+    (hb : f.fn.blocks.find? (·.label == f.label) = some b) (hpc : f.pc < b.stmts.size)
+    (hs : step c t m = .ok (.next t₁ m₁)) :
+    m₁ = m ∨ ∃ f', exec c (c.scope m f t.k) t.k f b.stmts[f.pc] = .ok (.next f' m₁) := by
+  obtain ⟨fs, k⟩ := t
+  dsimp only at hf
+  subst hf
+  unfold step at hs
+  simp only [hb, hpc, ↓reduceDIte] at hs
+  cases he : exec c (c.scope m f k) k f b.stmts[f.pc] with
+  | error e => rw [he] at hs; cases hs
+  | ok r =>
+    rw [he] at hs
+    cases r with
+    | next f₁ m' =>
+      simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq, Step.next.injEq] at hs
+      obtain ⟨-, rfl⟩ := hs
+      exact .inr ⟨_, rfl⟩
+    | wait i xs d =>
+      simp only [bind, Except.bind, pure, Except.pure] at hs
+      cases hs
+    | call g xs =>
+      simp only [bind, Except.bind, pure, Except.pure] at hs
+      repeat' split at hs
+      all_goals first
+        | (cases hs; done)
+        | (simp only [Except.ok.injEq, Step.next.injEq] at hs
+           exact .inl hs.2.symm)
+
+/-- A terminator's step other than a `ret` gives the memory back. -/
+private theorem step_term_mem {c : Ctx} {t t₁ : Thread} {m m₁ : Mem} {f : Frame}
+    {rest : List Frame} {b : LLVM.Block} (hf : t.frames = f :: rest)
+    (hb : f.fn.blocks.find? (·.label == f.label) = some b) (hpc : b.stmts.size ≤ f.pc)
+    (hr : ∀ rv, b.term ≠ .ret rv) (hs : step c t m = .ok (.next t₁ m₁)) : m₁ = m := by
+  obtain ⟨fs, k⟩ := t
+  dsimp only at hf
+  subst hf
+  unfold step at hs
+  have hpc' : ¬ f.pc < b.stmts.size := Nat.not_lt.2 hpc
+  simp only [hb, hpc', ↓reduceDIte] at hs
+  simp only [bind, Except.bind, pure, Except.pure] at hs
+  repeat' split at hs
+  all_goals cases hs
+  all_goals first | rfl | exact absurd ‹b.term = .ret _› (hr _)
+
+/-- **A run of one frame along blocks that write no block keeps every block**: for every context
+`c` and run `FrameSteps c t m w t' m'` from a thread whose frames are `f :: rest`, if every label
+of `w` is that of no block of `f`'s function or of one whose statements write no block at the
+program's intrinsics (`Func.noWriteAt`: no `store`, no `atomicrmw`, no call of a lifetime
+marker), every block `x` of `m` at its number `cb` is block `cb` of `m'`, bytes included. Each
+statement's step by `exec_noWrite` (the run's statements are its blocks'), each terminator's
+keeps the memory. -/
+theorem FrameSteps.noWrite {c : Ctx} {t t' : Thread} {m m' : Mem} {w : List Nat}
+    (h : FrameSteps c t m w t' m') :
+    ∀ {f : Frame} {rest : List Frame}, t.frames = f :: rest →
+      (∀ u ∈ w, f.fn.noWriteAt c.prog.intrinsics u = true) →
+      ∀ {cb : Nat} {x : Sem.Block}, m.blocks cb = some x → m'.blocks cb = some x := by
+  induction h with
+  | refl m hf =>
+    intro _ _ _ _ _ _ hx
+    exact hx
+  | @stmt t t₁ t₂ m m₁ m₂ f₀ rest₀ b w hf hb hpc hs hn hw ih =>
+    intro f rest h' hk cb x hx
+    rw [hf] at h'
+    obtain ⟨rfl, rfl⟩ := List.cons.inj h'
+    rcases step_stmt_trace hf hb hpc hs with ⟨f₁, h₁, hfn, hl, -, -⟩ | ⟨g, h₁, -⟩
+    · obtain ⟨-, -, -, hw₁, -, -⟩ := steps_trace hw h₁
+      have hx₁ : m₁.blocks cb = some x := by
+        rcases step_stmt_mem hf hb hpc hs with rfl | ⟨f', he⟩
+        · exact hx
+        · have hu := hk _ (List.mem_of_mem_head? (hl ▸ hw₁))
+          simp only [Func.noWriteAt, hb, Option.all_some, Array.all_eq_true] at hu
+          exact exec_noWrite (hu _ hpc) he hx
+      exact ih h₁ (by rw [hfn]; exact hk) hx₁
+    · rw [h₁, hf] at hn
+      simp only [List.length_cons] at hn
+      omega
+  | @term t t₁ t₂ m m₁ m₂ f₀ rest₀ b w hf hb hpc hr hs hw ih =>
+    intro f rest h' hk cb x hx
+    rw [hf] at h'
+    obtain ⟨rfl, rfl⟩ := List.cons.inj h'
+    obtain ⟨f₁, h₁, hfn, -⟩ := step_term_trace hf hb hpc hr hs
+    have e : m₁ = m := step_term_mem hf hb hpc hr hs
+    exact ih h₁ (by rw [hfn]; exact fun u hu => hk u (List.mem_cons_of_mem _ hu))
+      (by rw [e]; exact hx)
+
+/-- **No label past a label defines a register when no block past it does**: for every function
+`fn`, rank `rk`, label `d` and register `r`, if no block of `fn` whose label has rank above `d`'s
+defines `r` (`Func.definesAt`), no such label does (a label without a block defines nothing). -/
+theorem Func.definesAt_past {fn : Func} {rk : Nat → Nat} {d r : Nat}
+    (h : ∀ b ∈ fn.blocks.toList, rk d < rk b.label → fn.definesAt b.label r = false) :
+    ∀ u, rk d < rk u → fn.definesAt u r = false := by
+  intro u hu
+  cases hb : fn.blocks.find? (·.label == u) with
+  | none => unfold Func.definesAt; rw [hb]; rfl
+  | some b =>
+    have hbl := beq_iff_eq.1 (Array.find?_some (p := fun x : LLVM.Block => x.label == u) hb)
+    rw [← hbl] at hu ⊢
+    exact h b (Array.mem_toList_iff.2 (Array.mem_of_find?_eq_some hb)) hu
+
+/-- **A run of one frame past a statement ran it**, for every context `c`, run
+`FrameSteps c t m w t' m'` of one frame from frames `f :: rest` to `f' :: rest'`, rank `rk` at
+which the order check accepts `f`'s function (`Func.forwardBy`), label `d` at which its cut check
+does (`Func.cutAt`) with `rk f.label < rk d`, and statement `i` of `d`'s block `b` at or after its
+`phi`s: if `w` has a label of rank above `d`'s, `exec` of statement `i` ran, at a scope with the
+registers of a frame `g`, and continued with frame `g'`. `f'` holds `g`'s value at each register
+`r` other than the statement's result that no later statement of `b` and no label of rank above
+`d`'s defines (`FrameSteps.regs_keep`, `exec_regs`), and, when the single-definition check accepts
+the function (`Func.ssa`), `g'`'s value at the statement's result (`FrameSteps.regs_def`). -/
+theorem FrameSteps.past {c : Ctx} {t t' : Thread} {m m' : Mem} {w : List Nat} {f f' : Frame}
+    {rest rest' : List Frame} {rk : Nat → Nat} {d v i : Nat} {b : LLVM.Block}
+    (h : FrameSteps c t m w t' m') (hf : t.frames = f :: rest) (ht' : t'.frames = f' :: rest')
+    (hr : f.fn.forwardBy rk = true) (hc : f.fn.cutAt rk d = true) (hlt : rk f.label < rk d)
+    (hv : v ∈ w) (hle : rk d < rk v) (hb : f.fn.blocks.find? (·.label == d) = some b)
+    (hi : i < b.stmts.size) (hp : phiCount f.fn d ≤ i) :
+    ∃ s k g g' m'', exec c s k g b.stmts[i] = .ok (.next g' m'') ∧ s.regs = g.regs ∧
+      (∀ r, b.stmts[i].res ≠ some r →
+        (∀ j (hj : j < b.stmts.size), i < j → b.stmts[j].res ≠ some r) →
+        (∀ u, rk d < rk u → f.fn.definesAt u r = false) → f'.regs r = g.regs r) ∧
+      (f.fn.ssa = true → ∀ r, b.stmts[i].res = some r → f'.regs r = g'.regs r) := by
+  obtain ⟨w₁, t₁, m₁, f₁, w', -, -, -, -, -, h₁, hfn₁, hl₁, hp₁, hR, hv'⟩ :=
+    h.cut hf hc hlt hv (Nat.le_of_lt hle)
+  have hv'' : v ∈ w' := hv'.resolve_left fun e => by rw [e] at hle; exact Nat.lt_irrefl _ hle
+  have hb₁ : f₁.fn.blocks.find? (·.label == f₁.label) = some b := by rw [hfn₁, hl₁]; exact hb
+  obtain ⟨t₂, m₂, g₂, t₃, m₃, g₃, -, -, -, -, -, -, h₃, hfn₃, hl₃, hp₃, ⟨m'', he⟩, hR₃, -⟩ :=
+    hR.exec_at h₁ hb₁ (by simpa using List.ne_nil_of_mem hv'') (by rw [hp₁]; exact hp) hi
+  have hb₃ : g₃.fn.blocks.find? (·.label == g₃.label) = some b := by
+    rw [hfn₃, hl₃]; exact hb₁
+  refine ⟨_, _, g₂, g₃, m'', he, rfl, fun r hne hk hu => ?_, fun hs r hres => ?_⟩
+  · have hpw := Func.pairwise_of_isChain (by rw [hfn₁]; exact hr) (hR.isChain h₁)
+    obtain ⟨f'', h'', hk'⟩ := hR₃.regs_keep h₃ (r := r)
+      (fun b' hb' j hj hpj => by
+        rw [hb₃] at hb'
+        obtain rfl := Option.some.inj hb'
+        exact hk j hj (by omega))
+      (fun u hu' => by
+        rw [hfn₃, hfn₁]
+        exact hu u (List.rel_of_pairwise_cons hpw hu'))
+    rw [ht'] at h''
+    obtain ⟨rfl, -⟩ := List.cons.inj h''
+    exact hk'.trans (exec_regs he hne)
+  · exact hR₃.regs_def h₃ ht' (by rw [hfn₃, hfn₁]; exact hr) (by rw [hfn₃, hfn₁]; exact hs) hb₃
+      hi (by omega) hres
 
 end MojoProof.Sym

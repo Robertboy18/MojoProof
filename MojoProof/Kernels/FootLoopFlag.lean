@@ -29,7 +29,9 @@ at the flag: the theorems here ask that no node of a block after the first read 
 
 What is not here: a path a later block of which reads a product (as the contracted builds'
 rounds' last blocks do, which `Kernel.flagAgrees_noProds` covers), and a block exiting with `phi`s
-before the last.
+before the last. On such a path, when an earlier block records the product, `Kernel.FlagAgrees`
+can be false (a fused `fadd contract`, MojoProofTest/FootLoopFlag.lean), so a reader there needs
+the agreement of its own operands, not of every operand.
 -/
 
 namespace MojoProof.Sym

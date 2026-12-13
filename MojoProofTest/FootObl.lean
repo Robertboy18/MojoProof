@@ -13,8 +13,10 @@ branch's condition, the run of the block's effects) and every stored value as de
 no footprint.
 
 * `footOf_udiv0`: the kernel `@k` of one statement `%1 = udiv i32 1, 0` (its text parsed and
-  checked, a `#guard`): the block checker's path is accepted by `pathTree`, the division by 0
-  faults at every valuation, and `Kernel.footOf` refuses the path.
+  checked, a `#guard`; tests/foot/udiv_zero.nvptx.ll, whose imported program and function are
+  `udivP` and `udivK` by `rfl`, `udiv_prog`, at which this theorem and the next two are stated):
+  the block checker's path is accepted by `pathTree`, the division by 0 faults at the one
+  valuation evaluated (`vaddV 4`), and `Kernel.footOf` refuses the path.
 * `footOf_udiv_bare`: the same path with no conditions of its own (`ds = []`) is refused: the
   summary's own obligations (`Summary.obls`) are checked whatever the path's conditions are.
 * `footOf_hand_udiv`: the limit of that refusal: with the summary's obligations dropped
@@ -91,9 +93,16 @@ open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym MojoProof.Kernels Mojo
   MojoProofTest.Foot
 
 /-- The LLVM text of a kernel `@k` with no parameter whose one block is `%1 = udiv i32 1, 0`
-then `ret void`, after NVPTX's first layout line (`Target.layoutLine`). -/
+then `ret void`, after NVPTX's first layout line (`Target.layoutLine`): the bytes of
+tests/foot/udiv_zero.nvptx.ll (the `#guard` below checks their digest). -/
 def udivText : String := Target.nvptx.layoutLine ++
   "define ptx_kernel void @k() {\n  %1 = udiv i32 1, 0\n  ret void\n}\n"
+
+-- tests/foot/udiv_zero.nvptx.ll, whose SHA-256 digest is `udivText`'s
+set_option mojo_import.root "tests/foot" in
+mojo_import "udiv_zero.nvptx.ll" as udivI
+
+#guard SHA256.hex udivText.toUTF8 == udivI.prog.sha256
 
 /-- The function `MojoProof.LLVM.parse` gives for `udivText` (the `#guard` below checks it). -/
 def udivK : Func :=
@@ -103,18 +112,22 @@ def udivK : Func :=
       .ret none⟩] }
 
 /-- The program `Module.check` makes of `udivText`'s module (one kernel `@k`, NVPTX's first data
-layout, `Target.nvptxLayout`, no intrinsics), with the empty digest (the `#guard` below checks
-it). -/
+layout, `Target.nvptxLayout`, no intrinsics), with tests/foot/udiv_zero.nvptx.ll's digest (the
+`#guard` below checks it). -/
 def udivP : Program :=
   { module := { (default : Module) with
       datalayout := Target.nvptx.layouts.head?, funcs := #[udivK] }
-    sha256 := "", layout := Target.nvptxLayout, intrinsics := [], kernels := ["k"] }
+    sha256 := udivI.prog.sha256, layout := Target.nvptxLayout, intrinsics := [], kernels := ["k"] }
 
--- the parser takes `udivText` to `udivP`'s module, and `Module.check` (with the empty digest) to
+-- the parser takes `udivText` to `udivP`'s module, and `Module.check` (with the file's digest) to
 -- `udivP` (`Program.diff`); `Module.twice` finds no id defined twice
-#guard match parse udivText.toUTF8 >>= (·.check "") with
+#guard match parse udivText.toUTF8 >>= (·.check udivI.prog.sha256) with
   | .ok p => p.diff udivP == [] && p.module.twice == none
   | .error _ => false
+
+/-- The program `mojo_import` gives for tests/foot/udiv_zero.nvptx.ll is `udivP`, its function
+`udivK`. By `rfl`. -/
+theorem udiv_prog : udivI.prog = udivP ∧ udivI.fn_0 = udivK := ⟨rfl, rfl⟩
 
 /-- The block checker's summary of `udivK`'s block 0 (`summarizeAt false`, the exit from
 `SState.exitAt`), the default summary when there is none. -/
@@ -126,23 +139,24 @@ def udivPaths : List (List (Nat × List Cond × Summary)) := [[(0, udivS.obls, u
 
 /-- **No division by 0**: the block checker's summary of `@k` has the one node `udiv` of the
 `i32` words 1 and 0 and the obligation that it evaluates; `pathTree` accepts the path, the node
-faults at a valuation (`vaddV 4`; its operands are constants, so at every one), and
-`Kernel.footOf` refuses the path. By evaluation. -/
+faults at the one valuation evaluated (`vaddV 4`), and
+`Kernel.footOf` refuses the path, at the imported program and function. By evaluation. -/
 theorem footOf_udiv0 :
     udivS.nodes = [.bin .udiv default 32 (.int 32 1) (.int 32 0)] ∧
     udivS.obls.contains (.ok (.node 0)) = true ∧ udivS.exit = .ret ∧
     pathTree udivPaths = true ∧
     ((SNode.bin .udiv default 32 (.int 32 1) (.int 32 0)).eval (vaddV 4) [] matches .error _) ∧
-    Kernel.footOf udivP udivK udivPaths = none := by
+    Kernel.footOf udivI.prog udivI.fn_0 udivPaths = none := by
   decide +kernel
 
 /-- **A block's own obligations, whatever its path's conditions are**: `@k`'s path whose entry
 has no conditions (`ds = []`) is refused by `Kernel.pathObls` and so by `Kernel.footOf`. The
 summary's obligation that its `udiv` of 1 by 0 evaluates (`Summary.obls`, no effects) is
-checked although no condition of the path names it. By evaluation. -/
+checked although no condition of the path names it. At the imported program and function. By
+evaluation. -/
 theorem footOf_udiv_bare :
-    udivS.effs = [] ∧ Kernel.pathObls udivP udivK 2 [] [] [] [(0, [], udivS)] = false ∧
-    Kernel.footOf udivP udivK [[(0, [], udivS)]] = none := by
+    udivS.effs = [] ∧ Kernel.pathObls udivI.prog udivI.fn_0 2 [] [] [] [(0, [], udivS)] = false ∧
+    Kernel.footOf udivI.prog udivI.fn_0 [[(0, [], udivS)]] = none := by
   decide +kernel
 
 /-- **The limit of `Kernel.footOf`'s refusal: the obligations are the summary's**: a
@@ -151,13 +165,35 @@ path whose entry has no conditions (`ds = []`), keeps the node `udiv` of the `i3
 (which faults at every valuation, `footOf_udiv0`) and no effects, and `Kernel.footOf` accepts it:
 it gives a footprint, with no buffers and no scalars. `footOf` checks the obligations its
 summaries record and its paths list, and computes none from the nodes; the block checker's
-summary `udivS` records the node's (`footOf_udiv_bare` refuses it). By evaluation. -/
+summary `udivS` records the node's (`footOf_udiv_bare` refuses it). At the imported program and
+function. By evaluation. -/
 theorem footOf_hand_udiv :
+    ({udivS with obls := []} : Summary).nodes = [.bin .udiv default 32 (.int 32 1) (.int 32 0)] ∧
+    ({udivS with obls := []} : Summary).effs = [] ∧
+    (Kernel.footOf udivI.prog udivI.fn_0 [[(0, [], {udivS with obls := []})]]).map
+      (fun F => (F.bufs, F.scalars)) = some ([], []) := by
+  decide +kernel
+
+-- `footOf_udiv0`, `footOf_udiv_bare` and `footOf_hand_udiv` as they were stated at 7c0d0b30, at the
+-- hand-built `udivP` and `udivK`, `udivP` now with the imported digest where 7c0d0b30's had
+-- `sha256 := ""`: each from its statement at the imported program and function and `udiv_prog`
+example :
+    udivS.nodes = [.bin .udiv default 32 (.int 32 1) (.int 32 0)] ∧
+    udivS.obls.contains (.ok (.node 0)) = true ∧ udivS.exit = .ret ∧
+    pathTree udivPaths = true ∧
+    ((SNode.bin .udiv default 32 (.int 32 1) (.int 32 0)).eval (vaddV 4) [] matches .error _) ∧
+    Kernel.footOf udivP udivK udivPaths = none := by
+  rw [← udiv_prog.1, ← udiv_prog.2]; exact footOf_udiv0
+example :
+    udivS.effs = [] ∧ Kernel.pathObls udivP udivK 2 [] [] [] [(0, [], udivS)] = false ∧
+    Kernel.footOf udivP udivK [[(0, [], udivS)]] = none := by
+  rw [← udiv_prog.1, ← udiv_prog.2]; exact footOf_udiv_bare
+example :
     ({udivS with obls := []} : Summary).nodes = [.bin .udiv default 32 (.int 32 1) (.int 32 0)] ∧
     ({udivS with obls := []} : Summary).effs = [] ∧
     (Kernel.footOf udivP udivK [[(0, [], {udivS with obls := []})]]).map
       (fun F => (F.bufs, F.scalars)) = some ([], []) := by
-  decide +kernel
+  rw [← udiv_prog.1, ← udiv_prog.2]; exact footOf_hand_udiv
 
 /-- vector_addition's paths with block `l`'s summary that of `f`'s block `l` (`summarizeAt
 false`, the exit from `SState.exitAt`), with its own obligations. -/

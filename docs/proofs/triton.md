@@ -14,7 +14,12 @@ below and the subset Mojo's kernels use, and `Kernel.footOf` reads Triton's 32-b
 program; both are readings for all programs. The theorems proved are each for one program:
 Triton's vector add with blocks of 128 elements (`mojo_foot`, at every launch, arguments and
 memory its footprint admits; `mojo_safe`, at the runs its checked paths admit; the entry block's
-branch by `mojo_obl`) and Triton's iota with blocks of 128 (`mojo_foot`).
+branch by `mojo_obl`), Triton's iota with blocks of 128 (`mojo_foot`) and the three `vadd_other`
+files, binary32, binary16 and bfloat16 (`mojo_foot` each, instantiated at the count 4): these
+are safety. The vector add's and the three files' outputs equal TorchLean's add at a count `N`
+on launches that pass the footprint's launch test (one row of blocks of 128 threads) with at least
+`N` threads, at memory of the footprint's caller's side whose two input buffers hold the tensors,
+with no NaN sum (`Kernel.Foot.sound_add`, below); such launches exist at every `N ≤ 2^31 - 128`.
 
 ## What the importer reads
 
@@ -34,11 +39,12 @@ branch by `mojo_obl`) and Triton's iota with blocks of 128 (`mojo_foot`).
   (`Asm.clobber?`), a store's call that names a result, a data layout that pads the lanes
   (`PredAsm.packed`), and every module whose explicit triple names no entry of the target table
   (`nvptx64`, `Module.tripleBad`) or whose layout differs from each of NVPTX's layouts at a field
-  LangRef's "Data Layout" defines (`Target.layoutBad`: `p42:32:32`, `f128:64` and `i32:32:128` are
-  refused) or with no layout line (LangRef's defaults), with or without inline assembly, are
-  refused. Each other call is expanded into a branch around one access of all its lanes (T25).
-  `mojo_import` checks that the program's module is the expansion of the parsed module and that the
-  parsed module prints back to the file.
+  LangRef's "Data Layout" defines (`Target.layoutBad`: `p42:32:32`, `f128:64`, `i32:32:128` and
+  `n64:32:16` are refused, and `f80:128` by a policy stricter than LLVM's, which gives `x86_fp80` 16
+  bytes without it too) or with no layout line (LangRef's defaults), with or without inline
+  assembly, are refused. Each other call is expanded into a branch around one access of all its
+  lanes (T25). `mojo_import` checks that the program's module is the expansion of the parsed module
+  and that the parsed module prints back to the file.
 
 Ten of the fourteen test files import with no preprocessing: vector add with blocks of 128 and
 1024, the second also with 16-byte divisible pointers, so its accesses are `.v4`, a row sum with
@@ -73,9 +79,9 @@ their edges: the buffers `%0` and `%1` read and `%2` written, 4-aligned in the g
 the count `%3`, a 32-bit word below `2 ^ 31`) and every admission, Triton's vector add with blocks
 of 128 is `Kernel.Safe` (`mojo_foot`, `Kernel.safe_of_edges_ok`). It covers one program, not the
 values stored. Its witness `vadd128_foot.wit` (one block of 128 threads, the count 0) shows the
-premises satisfiable, and `vadd128_foot_at4` applies it at the count 4 (`vadd128_pre4`). Neither
-it nor `vadd128_safe.safe` below gives the other: it takes any admission but asks the caller's
-side and the launch test.
+premises satisfiable, and `vadd128_foot_at128` applies it at the count 128 (`vadd128_wit128`,
+`mojo_pre`). Neither it nor `vadd128_safe.safe` gives the other: it takes any admission but asks
+the caller's side and the launch test.
 
 `mojo_foot` reads `Kernel.safe_of_edges` (MojoProof/Kernels/FootStep.lean:295, decided form
 MojoProof/Kernels/FootDec.lean:652): `Kernel.safe_of_foot`'s statement at a footprint of
@@ -102,9 +108,7 @@ value too), is FloatLib's `Model.add` through `deliver`, which replaces a NaN on
 (`SNode.eval_fadd_ofBits`). In MojoProofTest/TritonFoot.lean, at every valuation of the kernel whose
 `%16` and `%18` are 32-bit words, `%16` no `fmul contract`'s, block 27 sets `%22`, the word the
 store writes, to the bits of `deliver` of their floats' sum (a NaN sum becomes the oracle's NaN,
-whose bits may differ; `vadd128_sum27`); at thread 0 of `vadd128_foot_at4`'s launch, the first path
-walks on its edges, at whose last block `%22` is the bits of `deliver` of the sum of the floats of
-the words 1 and 5 it loads (`vadd128_sum0`, a test).
+whose bits may differ; `vadd128_sum27`; `vadd128_sum0` tests it at thread 0 of the count 4).
 
 The raw-pointer twin of `Kernel.sound_map2` (MojoProof/Kernels/FootRaw.lean) is
 `Kernel.sound_ptrs`, `Kernel.sound_mapNWith` at no structs, each parameter a scalar, as
@@ -113,17 +117,24 @@ the memory's and the attributes' premises from the caller's side `Kernel.Foot.Pr
 the caller gives the start at every address choice, the cells apart and `Kernel.Rets`,
 `Kernel.sound_map2`'s `H` with the arguments in the frame's registers, from each `m₀` with `m`'s
 block `o`. `Kernel.sound_ptrs_add` reads `Elem.Out` at `Model.add`'s bytes as TorchLean's `x + y`
-without NaNs, `x` and `y` tied to the memory only through `Kernel.Rets`;
-`Kernel.sound_ptrs_add_bufs` takes them as the floats the memory holds in two blocks
-(`Mem.Holds`), so the output is the sum of the input blocks' contents (`Mem.tensor`). All are for
-every kernel. The vector add is the last one's instance (`F = vadd128_foot.foot`,
-`cell k = 4 * k`), one kernel's proof (`MojoProofTest.TritonFoot.vadd128_add`): from the caller's
-side (buffers, fits, distinct blocks: `Kernel.Foot.Pre.buffer`), a test launch of at least `N`
-threads and no NaN, at every count `N ≤ 2 ^ 31 - 128` (`vadd128_shape`, `vadd128_launch`). In
-`Kernel.Rets` (`vadd128_rets`) each thread's `Ret` is mojo_ret's on a path chosen by hand: the
-first below `N` (`vadd128_ret_lt`), the eighth from `N` on (`vadd128_ret_ge`). The start is
-`Kernel.Foot.Pre.start`, the loads' `.int 32` reading is the `.fp` one (`Mem.Holds.int_iff_fp`);
-at the count 4 every premise holds (`vadd128_add4`).
+without NaNs, `x` and `y` tied to the memory only through `Kernel.Rets`. All are for every
+kernel. `Kernel.Foot.sound_add` (MojoProof/Kernels/FootSum.lean), its observed output the sum of
+the tensors the input blocks hold (`Mem.Holds`, `Mem.tensor`), is the add's theorem at
+every float format and every required block size `C` dividing `2^31` (`hC`, a hypothesis of this
+library, not PTX's; every instance has `C = 128`) for a store of `x + y` or `y + x` (`x + y` with no
+NaN sum, `Model.add_comm_of_not_isNaN`): from the caller's side (each buffer and its fit:
+`Kernel.Foot.Pre.buffer`; their distinct blocks: `Pre`'s field `apart`), a test launch of at least
+`N` threads and no NaN. `Kernel.Rets` is `Kernel.rets_of_bufs` at one fact per path, a `Ret` or
+`Kernel.Parts`, by `mojo_add_parts`; the tree check finds each thread's path. The start is
+`Kernel.Foot.Pre.start`, the loads' word reading is the `.fp` one (`Mem.Holds.int_iff_fp`). Its
+instances are the vector add (`MojoProofTest.TritonFoot.vadd128_add`, `cell k = 4 * k`, at every
+count `N ≤ 2 ^ 31 - 128`: `vadd128_shape`, `vadd128_launch`) and
+`MojoProofTest.TritonOther.other32_add`, `other16_add`, `otherBf16_add`, the three `vadd_other`
+files (one `fadd` at the format, no `fpext`), with launches at every count `N ≤ 2^31 - 128`
+(`other32_launch`, `other16_launch`, `otherBf16_launch`); every premise holds at the counts 4
+(`vadd128_add4`, `other32_add4`, `other_add4`) and 128 (`vadd128_add128`, `other_add128`), each
+the sum; `vadd128_foot_at4`, `other_foot_at4`, `vadd128_foot_at128` and `other_foot_at128` are
+`Kernel.Safe` only.
 
 `MojoProofTest.Triton.vadd128_safe.safe`: for every launch, argument list and memory whose
 pointers name only its own blocks, the vector add with blocks of 128 is `Kernel.Safe` at the
@@ -137,7 +148,7 @@ dimension, blocks of 128 threads, at most the stride 128, `grid.x * 128 < 2 ^ 31
 arguments and memory of its caller's side (the output a buffer of `n` words) and every
 admission, Triton's iota with blocks of 128 is `Kernel.Safe` (`Kernel.safe_of_foot_ok`), one
 program. Its witnesses at one block of 128 threads: `iota128_safe.wit` (`n = 0`) and
-`MojoProofTest.Triton.iota128_wit128` (`n = 128`), at which the test file applies the family.
+`MojoProofTest.Triton.iota128_wit128` (`n = 128`), where the family is applied.
 
 `MojoProofTest.Triton.vadd128_entry_do_idx` and `vadd128_entry_join_idx` (by `mojo_obl`): for
 every valid one-dimensional launch of at most `2 ^ 31` threads, thread `k` below the thread count
@@ -159,15 +170,11 @@ shows it exists, on ordered paths (`Kernel.ordered`). Neither gives the other.
   these were the only others.
 - The vector add's paths themselves: each expanded load joins its two values with a `phi`, so
   `Kernel.pathAccs` refuses them (`Kernel.pathAccs_phi`); `mojo_foot` reads the edges only when
-  `Kernel.footOf` refuses the paths, so it gives the footprints it gave before. On their
-  edges `Kernel.footOf` still refuses the three eight-path `vadd_other` files the importer reads
-  (bf16, f16, f32): on the four paths that skip the first load, `Kernel.oblOk` does not resolve
-  the register their entry edge sets to 0. `mojo_safe … at` (`Kernel.footRoute`) has no edges
-  route.
-- Blocks of 1024: 8 elements a thread, so 24 masked accesses and 2^24 paths (the checker does not
-  know that one element's three accesses branch on one `i1`); the route by blocks is chosen and its
-  layers 1 and 2 built (`dag.md`); the `.v4` file's loads join `zeroinitializer` of a struct of
-  four `i32`, an aggregate constant, which `SVal` lacks.
+  `Kernel.footOf` refuses the paths, so it gives the footprints it gave before. `mojo_safe … at`
+  (`Kernel.footRoute`) has no edges route.
+- Blocks of 1024 (`dag.md`): 24 masked accesses a thread and 2^24 paths; the route by blocks has
+  its layers 1 and 2 and its guards read at launches of at most `2^21` blocks; the `.v4` file's
+  loads join an aggregate constant (`zeroinitializer` of four `i32`), which `SVal` lacks.
 - Reductions (the row sum): `shfl.sync.bfly`, the barrier and Triton's `@global_smem`, an
   `external` `[0 x i8]` shared global, are outside the block checker's one-line fragment; Mojo's
   GEMV uses the segment machinery with hand proofs.

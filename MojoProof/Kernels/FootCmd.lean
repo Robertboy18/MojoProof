@@ -55,7 +55,7 @@ Kernels/FootDec.lean, `Kernel.safe_of_foot_ok`). The route of `mojo_safe … at`
   (`Kernel.Foot.witWord`, `footWitness`). The command evaluates the launch test and each conjunct
   of `Kernel.Foot.pre?` there (at `dataView`, the same metadata with bytes read in constant time),
   and refuses with the first that fails (`preWhy`); `n.wit` is then the
-  launch test by `decide +kernel` and `Kernel.Foot.Pre` by `Kernel.Foot.pre?_sound` at
+  launch test by `decide +kernel` and `Kernel.Foot.Pre` by `mojo_pre`: `Kernel.Foot.pre?_sound` at
   `Witness.mem_free`, `Kernel.Foot.pre?_of_data` at `Witness.mem_data` (MojoProof/Kernels/
   WitnessPre.lean: `pre?` with its two reads of every byte replaced by tests of the blocks'
   sizes) and `decide +kernel` of the rest (and `sharedFits` at that launch, if the family has
@@ -572,6 +572,17 @@ def elabFam (cmd : String) (n fam : Name) (Pstx fnstx : Lean.Term) (fnText : Str
       pure (ns ++ fam)
   pure (footN, footEqN, famN, shFree)
 
+/-- **`mojo_pre`**: proves `F.Pre fn l args (Witness.mem l bufs ro al)`, the caller's side
+(`Kernel.Foot.Pre`) of a footprint `F` at a memory `Witness.mem` builds, as `mojo_foot` proves its
+witness: `Kernel.Foot.pre?_sound` at `Witness.mem_free`, and `Kernel.Foot.pre?` by
+`Kernel.Foot.pre?_of_data` (which reads no byte of the memory but the maps' cells) and
+`decide +kernel`. Where `Kernel.Foot.pre?` refuses the arguments and memory (`preWhy` gives the
+reason), the tactic fails with `decide`'s error "Tactic `decide` proved that the proposition ... is
+false", the proposition `Kernel.Foot.pre?`'s checks at the arguments and memory. -/
+macro "mojo_pre" : tactic => `(tactic| exact Kernel.Foot.pre?_sound (Witness.mem_free _ _)
+  ((Kernel.Foot.pre?_of_data _ _ _ _ (Witness.mem_data _ _) (Witness.mem_pos _ _)
+    (Witness.mem_zero _ _)).trans (by decide +kernel)))
+
 /-- `mojo_foot n := P fn`: the family of `fn`'s footprint as the theorem `n`, `Kernel.Safe` at
 every launch its footprint's launch test accepts and every arguments and memory of its caller's
 side, with `n.foot`, `n.foot_eq` and the witness `n.wit`: the launch test and `Kernel.Foot.Pre` at
@@ -688,12 +699,8 @@ syntax (name := mojoFoot) (docComment)? "mojo_foot " ident " := " term:max term:
   let launchT ← `($(mkCIdent ``Kernel.Foot.launch) $(mkCIdent footN) $Lt = true)
   let preT ← `($(mkCIdent ``Kernel.Foot.Pre) $(mkCIdent footN) $fnstx ($Pstx).layout
     [$argTs,*] $memT)
-  -- the caller's side by `Kernel.Foot.pre?_of_data`, so the kernel reads no byte of the memory but
-  -- the maps' cells
-  let prePf ← `($(mkCIdent ``Kernel.Foot.pre?_sound) ($(mkCIdent ``Witness.mem_free) _ _)
-    (($(mkCIdent ``Kernel.Foot.pre?_of_data) _ _ _ _ ($(mkCIdent ``Witness.mem_data) _ _)
-      ($(mkCIdent ``Witness.mem_pos) _ _) ($(mkCIdent ``Witness.mem_zero) _ _)).trans
-      (by decide +kernel)))
+  -- the caller's side by `mojo_pre`, so the kernel reads no byte of the memory but the maps' cells
+  let prePf ← `(by mojo_pre)
   let (witT, witPf) ← if shFree then pure (← `($launchT ∧ $preT), ← `(⟨by decide +kernel, $prePf⟩))
     else pure (← `($launchT ∧ $preT ∧ $(mkCIdent ``sharedFits) ($Pstx).layout
         ($Pstx).module.globals.toList ($(mkCIdent ``Launch.dynShared) $Lt) = true),

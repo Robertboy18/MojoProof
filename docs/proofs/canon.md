@@ -358,20 +358,12 @@ is the done grid alone.
 **Per-thread run predicates.** The run is built from predicates on each lane's runs, each
 warp's, each phase's and each block's, with no grid:
 
-```lean
-theorem WarpWait.of_inv {J : Nat} {T : Nat → Nat → Thread → Prop}
-    {W : Nat → Nat → Status → Prop} {P : Nat → Nat → Mem → Prop}
-    (hw : ∀ i < J, ∀ j ∈ warpLanes L k, ∀ t m, T i j t → P i j m →
-      ∃ s m', ToWait (c (k + j)) t m s m' ∧ W i j s ∧ P i (j + 1) m')
-    (hf : ∀ i < J, ∀ s : Nat → Status, (∀ j ∈ warpLanes L k, W i j (s j)) →
-      ∀ m, P i (warpLanes L k).length m → ∃ u r, WarpShfl L c k s m u r ∧
-        (∀ j ∈ warpLanes L k, T (i + 1) j ((u j).resume (r j))) ∧ P (i + 1) 0 m)
-    (he : ∀ j ∈ warpLanes L k, ∀ t m, T J j t → P J j m →
-      ∃ s m', ToWait (c (k + j)) t m s m' ∧ W J j s ∧ P J (j + 1) m')
-    {t : Nat → Thread} (ht : ∀ j ∈ warpLanes L k, T 0 j (t (k + j))) {m : Mem}
-    (hm : P 0 0 m) : ∃ s Es m', WarpWait L c k t m Es s m' ∧
-      (∀ j ∈ warpLanes L k, W J j (s (k + j))) ∧ P J (warpLanes L k).length m'
+`WarpWait.of_inv` is `WarpRun.of_inv` (above) with `he` ending each lane at a wait,
+`∃ s m', ToWait (c (k + j)) t m s m' ∧ W J j s ∧ P J (j + 1) m'`, and the conclusion
+`∃ s Es m', WarpWait L c k t m Es s m' ∧ (∀ j ∈ warpLanes L k, W J j (s (k + j))) ∧
+P J (warpLanes L k).length m'`.
 
+```lean
 theorem CanonWait.of_inv {s : Nat → Status}
     (h : ∀ i (hi : i < ks.length), ∀ m, P i m →
       ∃ Es m', WarpWait L c ks[i] t m Es s m' ∧ P (i + 1) m')

@@ -534,6 +534,34 @@ and `Kernels.vmul.b1`), and `Model.mul` for `Model.add` in the product and in th
 `Elem` step is `vadd_elem0` itself. The test summarizes nothing again. Not covered: the default
 compile (`fmul contract`), whose block `%21` `summarize` refuses.
 
+## `mojo_part` (`MojoProof/Kernels/FootPart.lean`)
+
+A tactic for the premise of `Kernel.rets_of_parts` at one thread: `∀ p ∈ paths, Ret V (Elem m₀ out
+w cell bs K) p ∨ Kernel.Parts c V p` over a literal list `paths`, or that disjunction at one path.
+`Kernel.Parts c V p` says that along `p` from `V` each block's conditions hold at its entry
+valuation until a block whose exit does not continue to the next block (`Exit.dest` is not
+`some` of the next block's label: another label, or `none`, as at a `ret`).
+`Kernel.rets_of_parts` gives `Kernel.Rets` from the tree check (`Kernel.treeOk`) and these facts:
+the path the tree check finds is a walk, so the run does not part from it, and its fact is the
+`Ret` (`RetWith.of_parts`).
+
+Method, with mojo_obl's state (`Obl.M`), path by path: each block's conditions (`Obl.obls`) and
+exit (mojo_obl's `exitD`) in strict mode, `Kernel.Parts.here` at an exit to another label and
+`Kernel.Parts.later` at one to the next block; a path whose exits all go on is mojo_ret's proof of
+one path (`Ops.onePath`), the goals it cannot prove left open and logged (`mojo_part: open goal`);
+an exit whose comparison is decided neither way splits the whole goal on it (`Decidable.byCases`,
+the case's numerals evaluated, `Obl.litify`), at most two splits deep; any other failure fails the
+tactic. A block's proofs at one valuation are kept for the other paths through it (`Part.Memo`).
+
+Instances: `mojo_add_parts` (MojoProof/Kernels/FootSum.lean) runs it at the eight paths of
+tests/triton/vadd_b128.ll (`vadd128_parts`, MojoProofTest/TritonFoot.lean) and of the three
+vadd_other files, split at `k < xn`, the store's bytes left open (`#guard_msgs`) and closed by
+`Elem.map2`'s first case; `vadd128_rets` is `Kernel.rets_of_bufs` at it. At the one store that may
+write `%2`'s buffer on paths `Kernel.feasible` keeps (`Kernel.addStored`: a `bitcast` of an
+`fadd` of loads from parameters' buffers; one through a pointer `Kernel.bufOf` does not read
+may), `mojo_add_parts` refuses operands not in the store's order, naming its block
+(`Kernel.addOrderMsg`); else attempts the supplied paths' theorem. Not covered: exits that need more than two splits, and a bytes goal mojo_ret leaves open.
+
 ## `mojo_inv` (`MojoProof/Sym/Inv.lean`)
 
 A tactic for a loop's invariant (`Round.of_inv`, `MojoProof/Sym/Loop.lean`) at a valuation `V`

@@ -764,9 +764,6 @@ and what gives each:
   and tensors (docs/proofs/naive.md).
 - the sizes below `2 ^ 31` (`NaiveSpec.dims_lt`, from the bounds of `At.dims`) and no bytes at
   a thread out of bounds (`NaiveSpec.bytes_out`): `naive.out`'s premises.
-- `RunOut ω L K bC bA bB A B`, a thread out of bounds runs `skipN` to `ret`, is no longer a
-  premise: `naive.out` is that run at `Mat.Entry`, and `NaiveOut.runOut` is its corollary at
-  `At` for every oracle family, launch, sizes, blocks and tensors.
 
 `Kernel.sound_mat` gives each thread its entry facts as one `Mat.Entry` (inside
 `Kernel.sound_mat`, `Mem.Buffer.of_block`, `Mem.Fits.of_block`, `Mem.Holds.of_block` for `A`'s
@@ -1214,22 +1211,6 @@ With the keyword `inv` after the `mat` clause's two terms, the clause also prove
 invariant, so that the user proves a loop invariant and its three obligations instead of the
 whole run of a thread in bounds.
 
-**What the run was made of.** MojoProofTest/NaiveIn.lean proves `Hin` (as `runIn`). Before the
-clause, its proof was `NaiveThread.thread_run` at the predicate `Head` and four theorems:
-
-- `entry_in` (deleted since; the clause discharges it): the entry block's obligations and its
-  branch to the loop head (`OblMatmul.naive_entry`, by `mojo_obl`), from `At`'s facts
-  (`Mat.Entry`'s and the launch's);
-- `head_in`: the invariant `NaiveThread.Inv` at round 0 and `Head` at the loop head (`obl_have`);
-- `round_in`: one round's premises (`RoundWith`, from `OblMatmul.naive_rounds`), `Head` after it,
-  the counter `j + 1` and the accumulator's `fadd` of the round's pair;
-- `exit_in`: the path out returns with `Elem` after `k + 1` threads and `Elem.Only`
-  (`OblMatmul.naive_exit`, `Elem.apply_store`, `Elem.Only.apply`).
-
-`thread_run`'s loop part is not about naive's arithmetic: `Round.of_inv`, then
-`ChainWith.of_rounds`, then the path out as `.last`, with the step counts from
-`Valuation.roundWith_k`.
-
 **The library theorem `RetLsWith.of_inv`** (Sym/KernelMat.lean, with `Kernel.sound_mat`, whose
 premise it proves; Sym/Loop.lean keeps the checker's interface):
 
@@ -1265,10 +1246,6 @@ Its instances at naive (MojoProofTest/NaiveThread.lean; the statements are uncha
   conclusion of `NaiveIn.round_in`), it gives the round's premises and `I (j + 1)`, the
   accumulator's step by `floatBin_dotStep`, as before;
 - `thread_skip` is `RetWith.of_first` at `skipN`: `%44` and `%69` have no effects.
-
-Hand-written proof lines of NaiveThread.lean (the lines of the proofs, after the top-level `:=`,
-not blank or comment): 178 before, 141 after; `thread_run` 47 to 12, `thread_skip` 41 to 9, and
-`round_inv` 30.
 
 **Syntax.** `mat paths chains inv`, a keyword with no terms, or `mat inv` with the paths and the
 chains derived (MojoProofTest/NaiveSound.lean's command):
@@ -1501,12 +1478,6 @@ iterate, and `RetLsWith.of_iter` is `RetLsWith.of_inv` at it.
 the clause's third size):
 
 ```lean
--- before
-n.runInv : … {I N} (H : LoopIterWith c₀ L₀ V C.l C.S C.E Q N (Mat.Head … k m₀ S) I), …
-n.sound_inv : … {I N}
-    (H : ∀ th, LoopIterWith c₀ L₀ (V th) C.l C.S C.E (Q th) (N th) (Mat.Head … th.k th.m₀ S)
-      (I th)) → Kernel.Sound …
--- after
 n.runInv : … {I} (H : LoopIterWith c₀ L₀ V C.l C.S C.E Q (max K 0) (Mat.Head … k m₀ S) I), …
 n.sound_inv : … {I}
     (H : ∀ th, LoopIterWith c₀ L₀ (V th) C.l C.S C.E (Q th) (max K 0) (Mat.Head … th.k th.m₀ S)
@@ -1663,9 +1634,8 @@ collectives deliver are the semantics', not a model of them.
 **Proved.**
 
 1. `Turns R ns m Es m'`: threads `ns` in turn, each by the run `R n` from the memory the one
-   before it left. `Seq` (runs to the end) is now defined as `Turns` of `Runs` (an `abbrev`;
-   it was an inductive of the same two constructors), and `Seq.grid`, `Seq.trace`, `Seq.of_inv`
-   are `Turns.grid`, `Turns.trace`, `Turns.of_inv` at it.
+   before it left. `Seq` (runs to the end) is `Turns` of `Runs` (an `abbrev`), and `Seq.grid`,
+   `Seq.trace`, `Seq.of_inv` are `Turns.grid`, `Turns.trace`, `Turns.of_inv` at it.
    `Turns.grid`: when each turn is a run of grid steps that sets thread `n`'s status to `s n`,
    the turns are a run of grid steps to the grid with each of the distinct threads `ns` at
    `s n` (`foldl_set_getElem?`, `foldl_set_size`).

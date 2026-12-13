@@ -396,18 +396,15 @@ an output buffer of 512 zero bytes (128 words) with the scratch pointers' read-o
 byte each (`Witness.mem`), so the count is above each of the 128 thread numbers (unlike
 `iota128_safe.wit`'s least count `n = 0`). The theorem is the premises only: it says nothing of
 the run, of which threads store. The launch test by
-`decide +kernel`, the caller's side (`Kernel.Foot.Pre`) by `Kernel.Foot.pre?_sound` at
-`Witness.mem_free` and `Kernel.Foot.pre?` by `Kernel.Foot.pre?_of_data` and `decide +kernel`, as
-`mojo_foot` proves `iota128_safe.wit`. One launch, arguments and memory. -/
+`decide +kernel`, the caller's side (`Kernel.Foot.Pre`) by `mojo_pre`, as `mojo_foot` proves
+`iota128_safe.wit`. One launch, arguments and memory. -/
 theorem iota128_wit128 : iota128_safe.foot.launch (launch2 1 1 128 1) = true ∧
     iota128_safe.foot.Pre iota128.fn_0 iota128.prog.layout
       [Witness.ptr 1, Witness.int 32 128, Witness.ptr 2, Witness.ptr 3]
       (Witness.mem iota128.prog.layout
         [(1, List.replicate 512 0), (1, List.replicate 1 0), (1, List.replicate 1 0)]
         [false, true, true]) :=
-  ⟨by decide +kernel, Kernel.Foot.pre?_sound (Witness.mem_free _ _)
-    ((Kernel.Foot.pre?_of_data _ _ _ _ (Witness.mem_data _ _) (Witness.mem_pos _ _)
-      (Witness.mem_zero _ _)).trans (by decide +kernel))⟩
+  ⟨by decide +kernel, by mojo_pre⟩
 
 -- The family at that witness: every admission, at the count 128.
 example {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop} :

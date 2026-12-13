@@ -4,7 +4,8 @@ import MojoProofTest.StartLayout
 # Data layouts, float literals, metadata values, function keywords, sized types and address spaces
 
 Tests by evaluation, at build time (`#guard`), of the layout parser (`Layout.parse`), of the
-importer's check on text (`importMsg`) and on hand-built modules (`modMsg`), of the start of
+importer's check on text (`importMsg`) and on hand-built modules (`checkAtNvptx`, at NVPTX's first
+layout when they have none: `Module.check` refuses one with none as it is), of the start of
 hand-built functions and modules (`checkMsg`, `globalMsg`, `parsedFnMsg`) and of runs of kernel
 text whose program is edited before the start (`runText`):
 * data layouts (`Layout.parse`, `Layout.whyBad`): `e-i8:16-i8:8`, `e-a:0:3` and `e-m:bogus` are
@@ -143,8 +144,10 @@ open MojoProofTest.FootEdges (hasText)
 open MojoProofTest.SymStatic (parsedFnMsg)
 open MojoProofTest.StartLayout (layoutMsg nvptxLayout layoutOf globalMsg)
 
-/-- The importer's check (`Module.check`) of hand-built module `m`: `"ok"` or its reason. -/
-def modMsg (m : Module) : String :=
+/-- The importer's check (`Module.check`) of hand-built module `m` with NVPTX's first layout
+(`Target.nvptx`'s) put in when `m` has no `datalayout`: `"ok"` or its reason. `Module.check` of
+such a module as it is refuses it at the layout check (the test after `modOf`). -/
+def checkAtNvptx (m : Module) : String :=
   match { m with datalayout := m.datalayout <|> Target.nvptx.layouts.head? }.check "" with
   | .ok _ => "ok"
   | .error e => e
@@ -152,6 +155,19 @@ def modMsg (m : Module) : String :=
 /-- The module of `Program.ofFunc fn` with the globals `gs`. -/
 def modOf (fn : Func) (gs : Array Global := #[]) : Module :=
   { (Program.ofFunc fn).module with globals := gs }
+
+-- A module of no `datalayout`: `checkAtNvptx` reads it at NVPTX's first layout and passes it;
+-- `Module.check` of it as it is reads it at LangRef's defaults and refuses it at the layout check.
+#guard checkAtNvptx (modOf (.ofTerm (.ret none))) == "ok"
+#guard (match (modOf (.ofTerm (.ret none))).check "" with | .ok _ => "ok" | .error e => e) ==
+  s!"unsupported: the data layout is none of the NVPTX backend's, where LangRef (\"Data Layout\") \
+    says the layout \"is required to match what the ultimate code generator expects\": it gives \
+    pointers of address space 6 of 64 bits aligned to 64, where it has 32 bits aligned to 32 in \
+    \"{Target.nvptx.layouts.getD 0 ""}\"; pointers of address space 101 of 64 bits aligned to 64, \
+    where it has 32 bits aligned to 32 in \"{Target.nvptx.layouts.getD 1 ""}\"; i64 aligned to 32 \
+    bits, where it has 64 bits in \"{Target.nvptx.layouts.getD 2 ""}\"; the module has no target \
+    datalayout line, and LangRef (\"Data Layout\") says \"If you don't specify the string, the \
+    default specifications will be used\""
 
 -- LangRef, "Data Layout": "For i8, the <abi> value must equal 8"; `a:<abi>:<pref>`, whose
 -- alignments are powers of two times 8; `m:<mangling>` among `e`, `l`, `m`, `o`, `x`, `w`, `a`.
@@ -205,15 +221,15 @@ def modOf (fn : Func) (gs : Array Global := #[]) : Module :=
 
 -- LangRef, "Integer Type" (1 to 2^23 bits) and "Void Type" (no size), hand-built: refused by
 -- the importer's check and by the start, each named.
-#guard hasText (modMsg (modOf (kernI i32 (.bin .add {} (.int 0) (.int 0) (.int 0)))))
+#guard hasText (checkAtNvptx (modOf (kernI i32 (.bin .add {} (.int 0) (.int 0) (.int 0)))))
   "operand or result of type i0"
 #guard refuses (kernI i32 (.bin .add {} (.int 0) (.int 0) (.int 0)))
   "operand or result of type i0"
-#guard hasText (modMsg (modOf (.ofTerm (.ret none))
+#guard hasText (checkAtNvptx (modOf (.ofTerm (.ret none))
   #[⟨"g", ["internal"], 3, false, .void, some .undef, some 4⟩])) "which has no size"
 #guard hasText (globalMsg #[⟨"g", ["internal"], 3, false, .void, some .undef, some 4⟩])
   "which has no size"
-#guard modMsg (modOf (.ofTerm (.ret none))
+#guard checkAtNvptx (modOf (.ofTerm (.ret none))
   #[⟨"g", ["internal"], 3, false, i32, some .undef, some 4⟩]) == "ok"
 
 -- LangRef, "Integer Type": `iN`, N decimal digits; "Data Layout": "The value of <as> must be in
@@ -252,7 +268,7 @@ def bcastText : String := include_str "../tests/foot/base_bcast.nvptx.ll"
 #guard hasText (parsedFnMsg (bcastText.replace "!0 = !{}" "!0 = !{i32 0}") "base_bcast")
   "whose node is missing or not empty"
 #guard parsedFnMsg bcastText "base_bcast" == "ok"
-#guard hasText (modMsg { textMod bcastText with mds := #[(0, .node [.val ⟨i32, .int 0⟩])] })
+#guard hasText (checkAtNvptx { textMod bcastText with mds := #[(0, .node [.val ⟨i32, .int 0⟩])] })
   "whose node is missing or not empty"
 #guard hasText (importMsg (spaceKernel
     "  %v = load i32, ptr addrspace(1) %0, align 4, !noundef !0\n" ++ "!0 = !{!\"x\"}\n"))
@@ -295,16 +311,18 @@ def bcastText : String := include_str "../tests/foot/base_bcast.nvptx.ll"
 -- LangRef, "Metadata": a node's constants are constants; one node per number; a global's
 -- initializer is a constant (`<InitializerConstant>`). Hand-built: refused by the importer's
 -- check, named.
-#guard hasText (modMsg { textMod (spaceKernel "") with
+#guard hasText (checkAtNvptx { textMod (spaceKernel "") with
   mds := #[(0, .node [.val ⟨.int 16, .cast .zext ⟨.int 8, .int 1⟩ (.int 16)⟩])] })
   "the metadata node !0 holds a zext constant"
-#guard hasText (modMsg { textMod (spaceKernel "") with mds := #[(0, .node []), (0, .node [])] })
+#guard hasText
+  (checkAtNvptx { textMod (spaceKernel "") with mds := #[(0, .node []), (0, .node [])] })
   "the metadata node !0 is defined twice"
-#guard hasText (modMsg { textMod (spaceKernel "") with
+#guard hasText (checkAtNvptx { textMod (spaceKernel "") with
   globals := #[⟨"g", ["internal"], 1, false, i32, some (.loc 0), some 4⟩] })
   "the initializer of global '@g' is or holds"
-#guard modMsg { textMod (spaceKernel "") with mds := #[(0, .node [.val ⟨i32, .int 1⟩])] } == "ok"
-#guard modMsg { textMod (spaceKernel "") with
+#guard checkAtNvptx { textMod (spaceKernel "") with mds := #[(0, .node [.val ⟨i32, .int 1⟩])] } ==
+  "ok"
+#guard checkAtNvptx { textMod (spaceKernel "") with
   globals := #[⟨"g", ["internal"], 1, false, i32, some (.int 0), some 4⟩] } == "ok"
 
 -- A node's pointer to a name is at the name's address space (`Module.spaces`, which the node
@@ -389,11 +407,11 @@ def reqNode : MD := .node [.val ⟨.ptr 0, .glob "k"⟩, .str "reqntidx", .val �
 -- PTX ISA, 11.5.3: `.reqntid` gives the block. A second `!nvvm.annotations` (which LLVM's parser
 -- appends to the first) is refused by the importer and the start, named; one entry of the same
 -- content is read, and its block enforced.
-#guard hasText (modMsg (mdMod #[("nvvm.annotations", []), ("nvvm.annotations", [1])]
+#guard hasText (checkAtNvptx (mdMod #[("nvvm.annotations", []), ("nvvm.annotations", [1])]
   #[(1, reqNode)])) "the named metadata !nvvm.annotations is defined twice"
 #guard hasText (kMsg (mdMod #[("nvvm.annotations", []), ("nvvm.annotations", [1])]
   #[(1, reqNode)])) "the named metadata !nvvm.annotations is defined twice"
-#guard modMsg (mdMod #[("nvvm.annotations", [1])] #[(1, reqNode)]) == "ok"
+#guard checkAtNvptx (mdMod #[("nvvm.annotations", [1])] #[(1, reqNode)]) == "ok"
 #guard kMsg (mdMod #[("nvvm.annotations", [1])] #[(1, reqNode)]) == "ok"
 #guard hasText (launchMsg (mdMod #[("nvvm.annotations", [1])] #[(1, reqNode)]) 1) "nvvm.reqntid"
 #guard launchMsg (mdMod #[("nvvm.annotations", [1])] #[(1, reqNode)]) 2 == "ok"
@@ -404,9 +422,9 @@ def reqNode : MD := .node [.val ⟨.ptr 0, .glob "k"⟩, .str "reqntidx", .val �
   "the metadata node !0 refers to !1, which no metadata node defines"
 #guard importMsg (spaceKernel "" ++ "!root = !{!0}\n!0 = !{!1}\n!1 = !{}\n") == "ok"
 #guard importMsg (spaceKernel "" ++ "!root = !{!0}\n!0 = !{!1}\n!1 = !{!0}\n") == "ok"
-#guard hasText (modMsg (mdMod #[("root", [7])] #[])) "the named metadata !root lists !7"
+#guard hasText (checkAtNvptx (mdMod #[("root", [7])] #[])) "the named metadata !root lists !7"
 #guard hasText (kMsg (mdMod #[("root", [7])] #[])) "the named metadata !root lists !7"
-#guard hasText (modMsg (mdMod #[] #[(0, .node [.node [.ref 3]])])) "!0 refers to !3"
+#guard hasText (checkAtNvptx (mdMod #[] #[(0, .node [.node [.ref 3]])])) "!0 refers to !3"
 #guard hasText (kMsg (mdMod #[] #[(0, .node [.node [.ref 3]])])) "!0 refers to !3"
 
 /-- A kernel storing `i32 0` through its buffer, the store carrying `!k !0`, `!0 = !{}`. -/
@@ -419,7 +437,7 @@ def storeMd (k : String) : String :=
 #guard hasText (importMsg (storeMd "invariant.load")) "on an instruction other than a load"
 #guard hasText (importMsg (storeMd "noundef")) "on an instruction other than a load"
 #guard hasText (parsedFnMsg (storeMd "invariant.load") "k") "on an instruction other than a load"
-#guard hasText (modMsg (textMod (storeMd "noundef"))) "on an instruction other than a load"
+#guard hasText (checkAtNvptx (textMod (storeMd "noundef"))) "on an instruction other than a load"
 #guard hasText ((Inst.call {} .void (.fn "f") []).loadMdWhy "invariant.load" "s").get!
   "unsupported: s on a call"
 #guard (ldStmt.inst.loadMdWhy "invariant.load" "s").isNone
@@ -434,7 +452,7 @@ def storeMd (k : String) : String :=
 #guard hasText (parsedFnMsg (storeMd "nonnull") "k") "carries !nonnull !0, a metadata kind"
 #guard hasText (importMsg (storeMd "custom")) "carries !custom !0, a metadata kind"
 #guard hasText (parsedFnMsg (storeMd "custom") "k") "carries !custom !0, a metadata kind"
-#guard hasText (modMsg (textMod (storeMd "range"))) "carries !range !0, a metadata kind"
+#guard hasText (checkAtNvptx (textMod (storeMd "range"))) "carries !range !0, a metadata kind"
 #guard hasText (kMsg (textMod (storeMd "range"))) "carries !range !0, a metadata kind"
 #guard hasText (importMsg (spaceKernel
     "  %v = load i32, ptr addrspace(1) %0, align 4, !range !0\n" ++ "!0 = !{i32 0, i32 1}\n"))
@@ -471,7 +489,7 @@ def loadNoundef : String :=
 #guard hasText (parsedFnMsg (spaceKernel
     "  store i32 0, ptr addrspace(1) %0, align 4, !custom !99\n") "k")
   "carries !custom !99, which no metadata node defines"
-#guard hasText (modMsg { textMod (storeMd "custom") with mds := #[] })
+#guard hasText (checkAtNvptx { textMod (storeMd "custom") with mds := #[] })
   "carries !custom !0, which no metadata node defines"
 #guard hasText (kMsg { textMod (storeMd "custom") with mds := #[] })
   "carries !custom !0, which no metadata node defines"
@@ -481,20 +499,21 @@ def loadNoundef : String :=
   "carries two !noundef attachments"
 #guard hasText (parsedFnMsg (bcastText.replace "!invariant.load !0" "!noundef !0, !noundef !0")
   "base_bcast") "carries two !noundef attachments"
-#guard hasText (modMsg (twiceMd (textMod loadNoundef))) "carries two !noundef attachments"
+#guard hasText (checkAtNvptx (twiceMd (textMod loadNoundef))) "carries two !noundef attachments"
 #guard hasText (kMsg (twiceMd (textMod loadNoundef))) "carries two !noundef attachments"
 #guard importMsg (bcastText.replace "!invariant.load !0" "!invariant.load !0, !noundef !0") ==
   "ok"
 #guard parsedFnMsg (bcastText.replace "!invariant.load !0" "!invariant.load !0, !noundef !0")
   "base_bcast" == "ok"
-#guard modMsg (textMod loadNoundef) == "ok" && kMsg (textMod loadNoundef) == "ok"
+#guard checkAtNvptx (textMod loadNoundef) == "ok" && kMsg (textMod loadNoundef) == "ok"
 #guard importMsg (spaceKernel "" ++ "!root = !{!0}\n!0 = !\"x\"\n") != "ok"
-#guard hasText (modMsg (mdMod #[("root", [0])] #[(0, .str "x")]))
+#guard hasText (checkAtNvptx (mdMod #[("root", [0])] #[(0, .str "x")]))
   "the metadata node !0 is defined as a metadata operand that is no node"
 #guard hasText (kMsg (mdMod #[("root", [0])] #[(0, .str "x")]))
   "the metadata node !0 is defined as a metadata operand that is no node"
-#guard hasText (modMsg (mdMod #[] #[(0, .ref 1), (1, .node [])])) "is defined as a metadata operand"
-#guard modMsg (mdMod #[("root", [0])] #[(0, .node [.str "x"])]) == "ok"
+#guard hasText (checkAtNvptx (mdMod #[] #[(0, .ref 1), (1, .node [])]))
+  "is defined as a metadata operand"
+#guard checkAtNvptx (mdMod #[("root", [0])] #[(0, .node [.str "x"])]) == "ok"
 #guard kMsg (mdMod #[("root", [0])] #[(0, .node [.str "x"])]) == "ok"
 
 /-- A kernel whose `!llvm.module.flags` lists the nodes `defs`, `!0` to `!(n - 1)`. -/
@@ -518,7 +537,7 @@ def debugFlag : String := "i32 2, !\"Debug Info Version\", i32 3"
 #guard hasText (importMsg (flagsText [""])) "the module flag !0 (an operand of !llvm.module.flags) \
   is no triplet"
 #guard hasText (parsedFnMsg (flagsText [""]) "k") "is no triplet"
-#guard hasText (modMsg (mdMod #[("llvm.module.flags", [0])] #[(0, .node [])])) "is no triplet"
+#guard hasText (checkAtNvptx (mdMod #[("llvm.module.flags", [0])] #[(0, .node [])])) "is no triplet"
 #guard hasText (kMsg (mdMod #[("llvm.module.flags", [0])] #[(0, .node [])])) "is no triplet"
 #guard hasText (importMsg (flagsText ["i32 9, !\"a\", i32 0"])) "the behavior 9"
 #guard hasText (importMsg (flagsText ["i32 1, i32 0, i32 0"])) "is no triplet"
@@ -618,7 +637,7 @@ def debugFlag : String := "i32 2, !\"Debug Info Version\", i32 3"
 #guard hasText (parsedFnMsg (spaceKernel "" ++
     "!llvm.raw.sections = !{!0}\n!0 = !{!\"s\", i32 3, i32 1, !\"x\"}\n") "k")
   "the named metadata !llvm.raw.sections"
-#guard hasText (modMsg (mdMod #[("llvm.linker.options", [0])] #[(0, .node [.str "x"])]))
+#guard hasText (checkAtNvptx (mdMod #[("llvm.linker.options", [0])] #[(0, .node [.str "x"])]))
   "unsupported: the named metadata !llvm.linker.options"
 #guard hasText (kMsg (mdMod #[("llvm.linker.options", [0])] #[(0, .node [.str "x"])]))
   "unsupported: the named metadata !llvm.linker.options"
@@ -631,15 +650,15 @@ def debugFlag : String := "i32 2, !\"Debug Info Version\", i32 3"
     "!llvm.ident = !{!0, !1}\n!0 = !{!\"clang version 15.0.7\"}\n!1 = !{!\"x\"}\n") == "ok"
 #guard parsedFnMsg (spaceKernel "" ++
     "!llvm.ident = !{!0, !1}\n!0 = !{!\"clang version 15.0.7\"}\n!1 = !{!\"x\"}\n") "k" == "ok"
-#guard modMsg (mdMod #[("llvm.ident", [0])] #[(0, .node [.str "x"])]) == "ok"
+#guard checkAtNvptx (mdMod #[("llvm.ident", [0])] #[(0, .node [.str "x"])]) == "ok"
 #guard kMsg (mdMod #[("llvm.ident", [0])] #[(0, .node [.str "x"])]) == "ok"
 #guard hasText (importMsg (spaceKernel "" ++ "!llvm.ident = !{!0}\n!0 = !{!\"x\", !\"y\"}\n"))
   "not well formed: the operand !0 of !llvm.ident is no node of one metadata string"
 #guard hasText (kMsg (mdMod #[("llvm.ident", [0])] #[(0, .node [])]))
   "the operand !0 of !llvm.ident is no node of one metadata string"
-#guard hasText (modMsg (mdMod #[("llvm.ident", [0])] #[(0, .node [.val ⟨.int 32, .int 1⟩])]))
+#guard hasText (checkAtNvptx (mdMod #[("llvm.ident", [0])] #[(0, .node [.val ⟨.int 32, .int 1⟩])]))
   "the operand !0 of !llvm.ident is no node of one metadata string"
-#guard modMsg (mdMod #[("llvmx", [0])] #[(0, .node [.str "x"])]) == "ok"
+#guard checkAtNvptx (mdMod #[("llvmx", [0])] #[(0, .node [.str "x"])]) == "ok"
 
 -- The start's fault names its class once: the reason of `Module.mdBad`, which opens with
 -- "unsupported: ", is thrown without it (`Func.check`).
@@ -935,13 +954,13 @@ def max64With (g : Nat × List Attr) : Module :=
 -- second group at `#1` the module passes and the launch runs.
 #guard importMsg (max64 ++ "attributes #0 = { \"nvvm.maxntid\"=\"32\" \"nvvm.reqntid\"=\"32\" }\n")
   == "'#0' defined twice"
-#guard hasText (modMsg (max64With (both32 0))) "unsupported: the attribute group #0 is defined \
-  twice, where LLVM's parser keeps the last definition; this library reads one"
+#guard hasText (checkAtNvptx (max64With (both32 0))) "unsupported: the attribute group #0 is \
+  defined twice, where LLVM's parser keeps the last definition; this library reads one"
 #guard hasText (kMsg (max64With (both32 0))) "unsupported: the attribute group #0 is defined twice"
 #guard launchMsg (max64With (both32 0)) 64 == "ok"
 #guard (faults "a second #0 at 64 threads" "the attribute group #0 is defined twice"
   (runText max64 64 (fun p => [p]) (edit := addGroup (both32 0)))).isEmpty
-#guard modMsg (max64With (both32 1)) == "ok"
+#guard checkAtNvptx (max64With (both32 1)) == "ok"
 #guard kMsg (max64With (both32 1)) == "ok"
 #guard (runText max64 64 (fun p => [p]) (edit := addGroup (both32 1))).isOk
 
@@ -953,7 +972,7 @@ def max64With (g : Nat × List Attr) : Module :=
   "line 5: not well formed: attribute group has no attributes (#1)"
 #guard importMsg ("attributes #1 = { }\n" ++ max64) ==
   "line 1: not well formed: attribute group has no attributes (#1)"
-#guard hasText (modMsg (max64With (1, [])))
+#guard hasText (checkAtNvptx (max64With (1, [])))
   "not well formed: attribute group has no attributes (#1)"
 #guard hasText (kMsg (max64With (1, []))) "attribute group has no attributes (#1)"
 #guard hasText (kMsg { textMod max64 with attrGroups := #[(0, [])] })
@@ -1056,20 +1075,20 @@ def noNum : String := "unsupported: '%4294967295', which llvm-as reads as no num
 -- the group at `"nvvm.maxntid"="32"`, which LLVM would read as a second `#0` (whose last
 -- definition it keeps) and the launch check alone admits; so is a node `!4294967296`, listed or
 -- not. At 4294967295 each passes.
-#guard modMsg (max64With (2 ^ 32, [.str "nvvm.maxntid" "64"])) == groupTooLarge
+#guard checkAtNvptx (max64With (2 ^ 32, [.str "nvvm.maxntid" "64"])) == groupTooLarge
 #guard hasText (kMsg (max64With (2 ^ 32, [.str "nvvm.maxntid" "64"]))) groupTooLarge
-#guard [true, false].all fun d => modMsg (groupAt (2 ^ 32) d) == groupTooLarge &&
+#guard [true, false].all fun d => checkAtNvptx (groupAt (2 ^ 32) d) == groupTooLarge &&
   hasText (kMsg (groupAt (2 ^ 32) d)) groupTooLarge
 #guard launchMsg (max64With (2 ^ 32, [.str "nvvm.maxntid" "32"])) 64 == "ok"
 #guard (faults "a #4294967296 at 64 threads" "the attribute group number #4294967296 does not fit"
   (runText max64 64 (fun p => [p]) (edit := addGroup (2 ^ 32, [.str "nvvm.maxntid" "32"])))).isEmpty
 #guard [true, false].all fun l =>
-  modMsg (nodeAt (2 ^ 32) l) == "not well formed: the metadata node number !4294967296 does not \
-    fit 32 bits (llvm-as 15 and 24: \"expected 32-bit integer (too large)\")" &&
+  checkAtNvptx (nodeAt (2 ^ 32) l) == "not well formed: the metadata node number !4294967296 does \
+    not fit 32 bits (llvm-as 15 and 24: \"expected 32-bit integer (too large)\")" &&
   hasText (kMsg (nodeAt (2 ^ 32) l)) "the metadata node number !4294967296 does not fit 32 bits"
-#guard modMsg (max64With (2 ^ 32 - 1, [.str "nvvm.maxntid" "64"])) == "ok"
-#guard modMsg (groupAt (2 ^ 32 - 1) true) == "ok" && kMsg (groupAt (2 ^ 32 - 1) true) == "ok"
-#guard [true, false].all fun l => modMsg (nodeAt (2 ^ 32 - 1) l) == "ok" &&
+#guard checkAtNvptx (max64With (2 ^ 32 - 1, [.str "nvvm.maxntid" "64"])) == "ok"
+#guard checkAtNvptx (groupAt (2 ^ 32 - 1) true) == "ok" && kMsg (groupAt (2 ^ 32 - 1) true) == "ok"
+#guard [true, false].all fun l => checkAtNvptx (nodeAt (2 ^ 32 - 1) l) == "ok" &&
   kMsg (nodeAt (2 ^ 32 - 1) l) == "ok"
 #guard (runText max64 64 (fun p => [p])
   (edit := addGroup (2 ^ 32 - 1, [.str "nvvm.maxntid" "64"]))).isOk
@@ -1162,15 +1181,15 @@ def initMod (v : TValue) : Module :=
 -- LangRef, "getelementptr": "When indexing into a (optionally packed) structure, only i32
 -- integer constants are allowed". An `i64` struct index in a node or an initializer is refused at
 -- import and at the start, named; `i32 0` passes.
-#guard hasText (modMsg (mdMod #[] #[(0, .node [.val (gepAt (.int 64))])]))
+#guard hasText (checkAtNvptx (mdMod #[] #[(0, .node [.val (gepAt (.int 64))])]))
   "a getelementptr constant: unsupported getelementptr struct index"
 #guard hasText (kMsg (mdMod #[] #[(0, .node [.val (gepAt (.int 64))])]))
   "a getelementptr constant: unsupported getelementptr struct index"
-#guard hasText (modMsg (initMod (gepAt (.int 64)))) "the initializer of global '@g'"
+#guard hasText (checkAtNvptx (initMod (gepAt (.int 64)))) "the initializer of global '@g'"
 #guard hasText (kMsg (initMod (gepAt (.int 64)))) "a getelementptr constant"
-#guard modMsg (mdMod #[] #[(0, .node [.val (gepAt (.int 32))])]) == "ok"
+#guard checkAtNvptx (mdMod #[] #[(0, .node [.val (gepAt (.int 32))])]) == "ok"
 #guard kMsg (mdMod #[] #[(0, .node [.val (gepAt (.int 32))])]) == "ok"
-#guard modMsg (initMod (gepAt (.int 32))) == "ok"
+#guard checkAtNvptx (initMod (gepAt (.int 32))) == "ok"
 #guard kMsg (initMod (gepAt (.int 32))) == "ok"
 
 -- Every `target datalayout` is checked as read (LLVM 15's `llvm-as` refuses an invalid one
@@ -1198,10 +1217,12 @@ def storeF (sp : String) : String :=
 #guard hasText (importMsg (spaceKernel "  store i32 +1, ptr addrspace(1) %0, align 4\n"))
   "a '+' before an integer"
 #guard !(FloatLit.dec false "" "5" 0).fits .float && (FloatLit.dec false "0" "5" 0).fits .float
-#guard hasText (modMsg (mdMod #[] #[(0, .node [.val ⟨.fp .float, .float (.dec false "" "5" 0)⟩])]))
+#guard hasText
+  (checkAtNvptx (mdMod #[] #[(0, .node [.val ⟨.fp .float, .float (.dec false "" "5" 0)⟩])]))
   "the metadata node !0"
 #guard kMsg (mdMod #[] #[(0, .node [.val ⟨.fp .float, .float (.dec false "" "5" 0)⟩])]) != "ok"
-#guard modMsg (mdMod #[] #[(0, .node [.val ⟨.fp .float, .float (.dec false "0" "5" 0)⟩])]) == "ok"
+#guard checkAtNvptx (mdMod #[] #[(0, .node [.val ⟨.fp .float, .float (.dec false "0" "5" 0)⟩])]) ==
+  "ok"
 
 /-- A kernel storing the `<t>` spelled `sp` through its buffer. -/
 def storeI (t sp : String) : String :=

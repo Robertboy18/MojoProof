@@ -189,7 +189,8 @@ MojoProof.Sym.step_term_trace
 MojoProof.LLVM.Func.checkArgs_ok
 MojoProof.LLVM.Func.checkArgs_of
 MojoProof.Sem.litOk_eq
-# kernel theorem (Sym/Sched, Sym/Start, Sym/Kernel, Sym/KernelMat, Sym/KernelIter, Sym/KernelCmd, Kernels/)
+# kernel theorem (Sym/Sched, Sym/Start, Sym/Kernel, Sym/KernelMat, Sym/KernelIter, Sym/KernelCmd,
+# Kernels/)
 MojoProof.Sym.Grid.start_ok
 MojoProof.Sym.Kernel.sound_of_paths
 MojoProof.Kernels.vadd.sound
@@ -396,10 +397,24 @@ MojoProof.Sym.SNode.eval_bitcast_toBits
 MojoProof.Sym.SNode.eval_fadd_ofBits
 MojoProof.Sym.Kernel.sound_ptrs_foot
 MojoProof.Sym.Kernel.sound_ptrs_add
-# the add's theorem against the floats the caller's input blocks hold, and a tensor held as words
-# held as floats of their width, which the vector add's instance reads (MojoProof/Kernels/FootRaw)
-MojoProof.Sym.Kernel.sound_ptrs_add_bufs
+# a tensor held as words held as floats of their width (MojoProof/Kernels/FootRaw)
 MojoProof.Sym.Mem.Holds.int_iff_fp
+# `Kernel.Rets` from one fact per path, a Ret or a path the run parts from, the tree check
+# finding the thread's path, and the tactic that proves the facts (MojoProof/Kernels/FootPart)
+MojoProof.Sym.Kernel.rets_of_parts
+MojoProof.Sym.mojoPart
+MojoProof.Sym.evalMojoPart
+# `Kernel.Rets` of two input buffers and an output buffer from the facts at the threads' memories
+# with the buffers (MojoProof/Kernels/FootPart)
+MojoProof.Sym.Kernel.rets_of_bufs
+# the launches of a footprint's launch test at a required block of `C` threads, which the Triton
+# kernels' launches read (MojoProof/Kernels/FootReq)
+MojoProof.Sym.Kernel.Foot.req_shape
+MojoProof.Sym.Kernel.Foot.req_launch
+# the kernel theorem of a store of `x + y` or `y + x` against TorchLean's `x + y` at a required
+# block, at every float format, which the Triton vector add and adds with `other` read
+# (MojoProof/Kernels/FootSum)
+MojoProof.Sym.Kernel.Foot.sound_add
 # block checker (Sym/Block, Sym/Term, Sym/Loop, Sym/PtrMem)
 MojoProof.Sym.Block.sound
 MojoProof.Sym.Block.sound_pathWith_ptrs
@@ -512,6 +527,8 @@ MojoProof.LLVM.Intrinsic.candidates_imm
 MojoProof.LLVM.Module.check_lookup_lifetime
 MojoProof.LLVM.Target.nvptxLayout
 MojoProof.LLVM.Target.layoutLine
+MojoProof.Sym.mojoAddParts
+MojoProof.Sym.tacticMojo_pre
 # layout laws (MojoProof/Core/Layout/)
 MojoProof.Core.Layout.Lay.compose
 MojoProof.Core.Layout.Lay.call_add
@@ -793,10 +810,9 @@ MojoProof.Sym.Kernel.chaseReg_lastWith
 # the footprint's bound test at no bound, which Kernel.Foot.pre?'s examples read and no proof does
 # (MojoProof/Kernels/FootDec)
 MojoProof.Sem.Kernel.belowAt_nil
-# the block graph's checks: no cycle, and the single-definition check's facts of one block and of
-# the parameters, which no proof reads yet (MojoProof/Sym/Dag)
+# the block graph's checks: no cycle, and the single-definition check's fact of one block, which
+# no proof reads yet (MojoProof/Sym/Dag)
 MojoProof.LLVM.Func.not_transGen_self
-MojoProof.LLVM.Func.not_param_of_ssa
 MojoProof.LLVM.Func.nodup_results
 # a run of one frame by its blocks: each later block entered after its phis and the path checker's
 # acceptance of the run's blocks, which the block route's last layer will read and no proof reads

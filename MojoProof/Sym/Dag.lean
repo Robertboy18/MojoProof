@@ -5,7 +5,8 @@ import Batteries.Data.List.Basic
 # Dag: a function's block graph without cycles, and its registers' single definitions
 
 The first layer of the reading of a function block by block (docs/proofs/dag.md): two checks of
-a function, each evaluated once and proved for every function, about its blocks and edges.
+a function, each evaluated once and proved for every function, about its blocks and edges, and a
+cut check at a label.
 
 - The edges: `Func.succs fn u`, the labels the terminator of the block labelled `u` (the first
   such block, the one `step` and `enter` find) branches to, and `Func.Edge fn u v`, `v` among
@@ -19,6 +20,10 @@ a function, each evaluated once and proved for every function, about its blocks 
   itself (`Func.not_transGen_self`), and every list of labels that follows edges
   (`List.IsChain fn.Edge`) has its ranks increasing (`Func.pairwise_of_isChain`) and no label
   twice (`Func.nodup_of_isChain`).
+- The cut check: `Func.cutAt fn rk d`, every branch from a label of rank below `rk d` to one of
+  rank at least `rk d` goes to `d`. What it proves: such an edge goes to `d`
+  (`Func.eq_of_cutAt`), and a list of labels that follows edges from a label below `rk d` to one
+  at or above it passes `d` (`Func.split_of_cutAt`).
 - The single-definition check: `Func.ssa fn`, the names of the parameters and the results of the
   statements of all blocks (`Block.results`, `Func.results`) are distinct. What it proves, for
   every function it accepts: no result is a parameter (`Func.not_param_of_ssa`), a block defines
@@ -30,7 +35,7 @@ a function, each evaluated once and proved for every function, about its blocks 
 What is not proved here: that the blocks a thread runs follow edges, which
 MojoProof/Sym/DagRun.lean proves of a run of one frame (`FrameSteps`), with that at a function the
 order check accepts such a run takes each block at most once; and anything about values. This
-module is the graph and its two checks only.
+module is the graph and its checks only.
 -/
 
 namespace MojoProof.LLVM
@@ -116,6 +121,45 @@ check accepts: every list of labels each of which has an edge to the next has no
 theorem Func.nodup_of_isChain {fn : Func} {rk : Nat → Nat} (h : fn.forwardBy rk = true)
     {l : List Nat} (hl : l.IsChain fn.Edge) : l.Nodup :=
   (Func.pairwise_of_isChain h hl).imp fun hlt he => by subst he; exact Nat.lt_irrefl _ hlt
+
+/-- **The cut check at a label**: every branch of function `fn` from a block whose label has a
+lower rank than `d` (at rank `rk`) to a label of rank at least `rk d` goes to `d`. -/
+def Func.cutAt (fn : Func) (rk : Nat → Nat) (d : Nat) : Bool :=
+  fn.blocks.toList.all fun b => b.term.dests.all fun v =>
+    !(decide (rk b.label < rk d) && decide (rk d ≤ rk v)) || v == d
+
+/-- **An edge across a cut goes to its label**, for every function `fn`, rank `rk` and label `d`
+at which the cut check accepts `fn` (`Func.cutAt`): an edge from `u` with `rk u < rk d` to `v`
+with `rk d ≤ rk v` has `v = d`. -/
+theorem Func.eq_of_cutAt {fn : Func} {rk : Nat → Nat} {d : Nat} (h : fn.cutAt rk d = true)
+    {u v : Nat} (he : fn.Edge u v) (hu : rk u < rk d) (hv : rk d ≤ rk v) : v = d := by
+  obtain ⟨b, hb, rfl, hm⟩ := Func.mem_succs he
+  have := List.all_eq_true.1 (List.all_eq_true.1 h b hb) v hm
+  simpa [hu, hv] using this
+
+/-- **A chain across a cut passes its label**, for every function `fn`, rank `rk` and label `d`
+at which the cut check accepts `fn`: every list `l` of labels each of which has an edge to the
+next, whose first label `a` has `rk a < rk d`, and that has a label `v` with `rk d ≤ rk v`, is
+`l₀ ++ d :: l'` with `l₀` not empty and `v` either `d` or a label of `l'`. -/
+theorem Func.split_of_cutAt {fn : Func} {rk : Nat → Nat} {d : Nat} (h : fn.cutAt rk d = true) :
+    ∀ {l : List Nat} {a v : Nat}, l.IsChain fn.Edge → l.head? = some a → rk a < rk d → v ∈ l →
+      rk d ≤ rk v → ∃ l₀ l', l = l₀ ++ d :: l' ∧ l₀ ≠ [] ∧ (v = d ∨ v ∈ l')
+  | [], _, _, _, ha, _, _, _ => by cases ha
+  | [_], _, _, _, ha, hlt, hv, hle => by
+    obtain rfl := Option.some.inj ha
+    rw [List.mem_singleton] at hv
+    subst hv
+    omega
+  | x :: y :: l, _, _, hl, ha, hlt, hv, hle => by
+    obtain rfl := Option.some.inj ha
+    obtain ⟨he, hl⟩ := List.isChain_cons_cons.1 hl
+    rcases List.mem_cons.1 hv with rfl | hv
+    · omega
+    by_cases hy : rk d ≤ rk y
+    · obtain rfl := Func.eq_of_cutAt h he hlt hy
+      exact ⟨[x], l, rfl, List.cons_ne_nil _ _, List.mem_cons.1 hv⟩
+    · obtain ⟨l₀, l', e, -, hv'⟩ := Func.split_of_cutAt h hl rfl (by omega) hv hle
+      exact ⟨x :: l₀, l', by rw [e]; rfl, List.cons_ne_nil _ _, hv'⟩
 
 /-- The registers block `b`'s statements define, in order: the result of each statement that has
 one (`Stmt.res`). -/

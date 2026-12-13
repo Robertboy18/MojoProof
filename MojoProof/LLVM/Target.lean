@@ -77,30 +77,40 @@ def Target.layoutLine (t : Target) : String :=
 /-- The table of targets this library reads: `Target.nvptx` alone. -/
 def Target.all : List Target := [Target.nvptx]
 
-/-- The first field layout `l` gives otherwise than layout `t`, or `none` when they agree on
-every field of `Sem.Layout`, each at its effective value (what LLVM reads, the defaults and the
-lookup rules of LangRef's "Data Layout" included), in this order: the `alloca` address space;
-the pointers of every address space (`Sem.Layout.ptr`, size and ABI alignment), compared at
-every space either lists and at one neither lists (past the largest), where each gives its
-unlisted spaces' pointers; the ABI alignment of every integer width (`Sem.Layout.intAlign`),
-compared at every width either lists and at one past the largest, as `intAlign` is constant
-between two consecutive listed widths and past the largest; the ABI alignment of every float and
-every vector size, compared at every size either lists, where both give an unlisted size its
-natural alignment (its bytes rounded up to a power of two); then the preferred alignments of the
-same (`Sem.Layout.ptrPref`; an integer width's by `intAlign`'s rule over `intPrefs`, LLVM taking
-both alignments from one entry), the aggregates' preferred alignment, the stack alignment, the
-native integer widths (as sets: LangRef's "a set of native integer widths") and the mangling.
-`Sem.Layout.parse` refuses every specification but at one value of the fields `Sem.Layout` does
-not hold (big-endian `E`, `P`, `G`, `F`, `ve`, `ni`, an aggregate ABI alignment, a pointer's
-index width, flags and names), so two layouts it reads agree on every field LangRef defines when
-this finds no difference. Every size, alignment and offset the semantics computes
-(`Sem.Layout.size`, `align`, `fieldOffset`, `storeSize`, `dense`) reads only the first five. -/
+/-- The first field layout `l` gives otherwise than layout `t`, or `none` when they agree on every
+field of `Sem.Layout`, the pointers, integers and vectors each at its effective value (what LLVM
+reads, the defaults and the lookup rules of LangRef's "Data Layout" included), in this order: the
+`alloca` address space; the pointers of every address space (`Sem.Layout.ptr`, size and ABI
+alignment), compared at every space either lists and at one neither lists (past the largest), where
+each gives its unlisted spaces' pointers; the ABI alignment of every integer width
+(`Sem.Layout.intAlign`), compared at every width either lists and at one past the largest, as
+`intAlign` is constant between two consecutive listed widths and past the largest; the ABI alignment
+of every float size either lists, as the entry's or none, so an entry one layout lists and the other
+does not (such as `f80`) is a difference: a policy stricter than LLVM's, whose lookup gives an
+unlisted size an alignment (`x86_fp80` 16 bytes, with or without `f80:128`) where LangRef states
+none; the ABI alignment of every vector size either lists, where both give an unlisted size its
+natural alignment (its bytes rounded up to a power of two; LangRef on `ve`: "vectors are
+element-aligned by default, rather than having natural alignment"); then the preferred alignments of
+the same (`Sem.Layout.ptrPref`; an integer width's by `intAlign`'s rule over `intPrefs`, LLVM taking
+both alignments from one entry), the aggregates' preferred alignment, the stack alignment (0
+for an omitted `S`, LangRef's default `S0`, "natural stack alignment is unspecified": a written
+`S0` is refused by `Sem.Layout.parse`), the native integer widths (as lists, in the order written:
+this library's policy, LangRef calling them "a set of native integer widths", so the same widths
+in another order are a difference) and the mangling. `Sem.Layout.parse`
+refuses every specification but at one value of the fields `Sem.Layout` does not hold (big-endian
+`E`, `P`, `G`, `F`, `ve`, `ni`, an aggregate ABI alignment, a pointer's index width, flags and
+names), so two layouts it reads agree on every field LangRef defines when this finds no difference.
+Every size, alignment and offset the semantics computes (`Sem.Layout.size`, `align`, `fieldOffset`,
+`storeSize`, `dense`) reads only the first five. -/
 def Target.diff (l t : Sem.Layout) : Option String :=
   let past := fun (ks : List Nat) => ks ++ [ks.foldl max 0 + 1]
   let keys := fun (xs : List (Nat × Nat)) => xs.map (·.1)
   -- an entry's alignment, else the natural alignment of that many bits, in bits
   let eff := fun (xs : List (Nat × Nat)) (k : Nat) =>
     ((xs.find? (·.1 == k)).map (·.2)).getD (((k + 7) / 8).nextPowerOfTwo * 8)
+  -- an entry's alignment, else that there is none
+  let entry := fun (xs : List (Nat × Nat)) (k : Nat) =>
+    ((xs.find? (·.1 == k)).map (s!"{·.2} bits")).getD "no entry"
   let spaces := past ((l.ptrs ++ t.ptrs).map (·.1) ++ keys (l.ptrPrefs ++ t.ptrPrefs))
   let ints := past (keys (l.ints ++ t.ints ++ l.intPrefs ++ t.intPrefs))
   let floats := keys (l.floats ++ t.floats ++ l.floatPrefs ++ t.floatPrefs)
@@ -108,21 +118,20 @@ def Target.diff (l t : Sem.Layout) : Option String :=
   -- the first key of `ks` at which `f` reads the two layouts apart, with both readings
   let apart := fun (ks : List Nat) (what : Nat → String) (f : Sem.Layout → Nat → String) =>
     (ks.find? fun k => f l k != f t k).map fun k => s!"{what k} {f l k}, where it has {f t k}"
-  let same := fun (xs ys : List Nat) => xs.all ys.contains && ys.all xs.contains
   [apart [0] (fun _ => "alloca in address space") fun x _ => s!"{x.allocaSpace}",
    apart spaces (s!"pointers of address space {·} of") fun x a =>
      s!"{(x.ptr a).1} bits aligned to {(x.ptr a).2}",
    apart ints (s!"i{·} aligned to") fun x w => s!"{x.intAlign w} bits",
-   apart floats (s!"f{·} aligned to") fun x w => s!"{eff x.floats w} bits",
+   apart floats (s!"f{·} aligned to") fun x w => entry x.floats w,
    apart vecs (s!"vectors of {·} bits aligned to") fun x s => s!"{eff x.vecs s} bits",
    apart spaces (s!"pointers of address space {·} preferring") fun x a => s!"{x.ptrPref a} bits",
    apart ints (s!"i{·} preferring") fun x w =>
      s!"{({ x with ints := x.intPrefs }).intAlign w} bits",
-   apart floats (s!"f{·} preferring") fun x w => s!"{eff x.floatPrefs w} bits",
+   apart floats (s!"f{·} preferring") fun x w => entry x.floatPrefs w,
    apart vecs (s!"vectors of {·} bits preferring") fun x s => s!"{eff x.vecPrefs s} bits",
    apart [0] (fun _ => "aggregates preferring") fun x _ => s!"{x.aggPref} bits",
    apart [0] (fun _ => "the stack aligned to") fun x _ => s!"{x.stack} bits (0: unspecified)",
-   if same l.natives t.natives then none else
+   if l.natives == t.natives then none else
      some s!"the native integer widths {l.natives}, where it has {t.natives}",
    apart [0] (fun _ => "the mangling") fun x _ => s!"\"{x.mangling}\""].findSome? id
 

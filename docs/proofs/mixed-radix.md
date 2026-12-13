@@ -724,7 +724,7 @@ value `k'` and offset `a` has `k' < P` (from `hPQ`: `k' < R ≤ P`, or `k' d ≤
 `Q = 1`), so `View.key_eq_of_mod` at the bound `P` gives `k' = k`, and `a = r + P d q`.
 
 Coarsening. `View.coarsenAt v d ℓ n bind'` is `coarsen`'s view with the inner digits' mode at
-stride `d σ` in place of the cosize, and `View.coarsen` is now `coarsenAt` at `d = cosize` (by
+stride `d σ` in place of the cosize, and `View.coarsen` is `coarsenAt` at `d = cosize` (by
 definition). The coarse key stride is `R_in · d`, `R_in` the inner radix product: an owner `j`
 inside `i` with key `inner + R_in · outer` has the offset `key · d + lay(c)`, which is the coarse
 offset of `i` at `inner · size + c`, `outer · (R_in d) + (lay(c) + inner · d)`
@@ -936,9 +936,9 @@ theorem View.separated_of_interleaved (v : View S) {d : Sizes → Nat} {σ : Siz
 Necessity reads `hk`: an offset `a = a' + m d` puts the byte `0 · d + a = m d + a'` in the tiles
 of the owners of key values `0` and `m`, two instances. Without `hk` a layout that is not
 separated can have disjoint tiles, when the key values that would meet have no owner; there the
-condition both necessary and sufficient is disjointness itself. `View.tilingAt` keeps its
-statement and is now `tiling_separated` at `separated_of_interleaved`, one line, so the
-disjointness argument is written once. The two are stated apart, not as one `iff`, as the sides
+condition both necessary and sufficient is disjointness itself. `View.tilingAt` is
+`tiling_separated` at `separated_of_interleaved`, so the disjointness argument is written once. The
+two are stated apart, not as one `iff`, as the sides
 would be two definitions of the library (`Tiling` and `Separated`).
 
 Tests, MojoProofTest/Core/ViewStride.lean: `ln_separated`, the view `lnView y C` of stride `C`

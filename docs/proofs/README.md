@@ -533,14 +533,19 @@ pointer facts' definitions) unless another file is named.
     about the kernel is proved: the importer's first refusal of the file is pinned
     (`MojoProofTest/TorchLeanStaged.lean`), and the plan to `Kernel.Sound` against TorchLean's
     `Program.runBlock` is written out.
-43. `dag.md`: the blocks of 1024 measured (2^24 paths at vadd_b1024.ll, 49 blocks and 72
-    edges), the route by blocks chosen, and its layers 1 and 2 for every function whose blocks
-    pass the order check (`Func.forwardBy`, so no loop): a run of one frame takes each block at
-    most once (`FrameSteps.nodup`), keeps a register the single-definition check (`Func.ssa`)
-    lets it define once, defined before the run's start (`FrameSteps.regs_def`), and, after its
-    first block, enters a block that does not define its one predecessor's branch register with
-    that register picking it (`FrameSteps.guard`). Nothing
-    about the kernel's safety is proved.
+43. `dag.md`: the blocks of 1024 (vadd_b1024.ll: 2^24 paths, 49 blocks, 72 edges) by blocks, with
+    layers 1 and 2 for every function that passes the order check (`Func.forwardBy`, so no loop):
+    a run of one frame takes each block at most once (`FrameSteps.nodup`), keeps a register that
+    `Func.ssa` lets it define once, defined before the run's start (`FrameSteps.regs_def`), and,
+    after its first block, enters a block that does not define its one predecessor's branch
+    register with that register picking it (`FrameSteps.guard`). At vadd_b1024.ll each guarded block
+    a run enters is entered with its offset `ctaid.x * 2^10 + tid.x % 128 + 128 j` below the
+    argument `n < 2^31` at launches of at most `2^21` blocks (`vadd1024_guard_grid`), and each of
+    the 24 access blocks ends along every such run to its entry given, as premises, its pointer
+    argument the start of a buffer (`args[s]? = some (.ptr ⟨cb, 0⟩)`) at the run's first memory of
+    at least `4 n` bytes, 4 dividing its alignment, its end within `2^64`, and data bytes at the
+    run's last or first memory (`vadd1024_run_ends`, `vadd1024_run_data`) for loads, and at the
+    store the output writable and stored or joins' words (`vadd1024_run_phi`). Nothing about the kernel's safety is proved.
 
 ## Not proved
 

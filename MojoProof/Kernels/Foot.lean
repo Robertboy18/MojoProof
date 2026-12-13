@@ -1289,8 +1289,10 @@ def Kernel.gepOk (P : Program) (fn : Func) (fuel : Nat) (sc bs : List Nat) (ctx 
 /-- **Whether an obligation of a block is one the footprint reads as holding**, for the
 parameters `sc` of the footprint's scalars and `bs` of its buffers, of the block heading `ctx`
 with effects `effs`: an operand's evaluation to some value (`Cond.ok x`, which `undef` and
-`poison` meet) when `x` is an integer constant, `null`, a word `Kernel.wordWith` reads with held
-integer loads (at depth 64, the depth `Kernel.accOf` reads a load's index at), a node that
+`poison` meet) when `x` is an integer constant, `null`, a word `Kernel.wordR` reads (an integer
+constant `x` resolves to along the path, such as a register a `phi` sets on an edge to a
+constant, or a word `Kernel.wordWith` reads with held integer loads; at depth 64, the depth
+`Kernel.accOf` reads a load's index at), a node that
 evaluates without a fault (`Kernel.total`) or a `getelementptr` on a buffer's base at a word
 (`Kernel.gepOk`); a branch's condition (`Cond.bool x`, a word) that `Kernel.condDef` reads as an
 `i1` word; and the run of the block's effects succeeding (`Cond.mem es`, `es` the block's effects,
@@ -1298,7 +1300,7 @@ whose accesses `Kernel.pathAccs` reads). -/
 def Kernel.oblOk (P : Program) (fn : Func) (fuel : Nat) (sc bs : List Nat) (ctx : List Summary)
     (effs : List SEff) : Cond → Bool
   | .ok x => (x matches .int _ _) || (x matches .null) ||
-    (Kernel.wordWith P fn fuel sc true 64 ctx x).isSome || Kernel.total P fn fuel sc ctx x ||
+    (Kernel.wordR P fn fuel sc 64 ctx x).isSome || Kernel.total P fn fuel sc ctx x ||
     Kernel.gepOk P fn fuel sc bs ctx x
   | .bool x => Kernel.condDef P fn fuel sc ctx x
   | .mem es => es == effs

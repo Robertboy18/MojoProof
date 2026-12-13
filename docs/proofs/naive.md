@@ -59,7 +59,7 @@ separate `sound_768_768_50257`: it would repeat `NaiveKernel.correct`'s statemen
 # A naive thread in bounds, for every launch (`NaiveIn.runIn`)
 
 Lean: `MojoProofTest/NaiveIn.lean`. The statement `NaiveSpec.RunIn` is in
-`MojoProofTest/NaiveSpec.lean`. Each theorem of `NaiveIn` is now the one of
+`MojoProofTest/NaiveSpec.lean`. Each theorem of `NaiveIn` is the one of
 `MojoProofTest/NaiveFamRun.lean` at the corpus strides (above). The plan below was written for
 the corpus program and is the family's at every stride, with these names: the run of one thread
 is `NaiveFam.runF` (for `NaiveSound.naive.runInv`, which the `mat … inv` clause of `mojo_kernel`

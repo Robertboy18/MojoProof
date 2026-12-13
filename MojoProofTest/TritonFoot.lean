@@ -2,7 +2,10 @@ import MojoProof.Kernels.FootAdd
 import MojoProof.Kernels.FootCmd
 import MojoProof.Kernels.FootEdge
 import MojoProof.Kernels.FootLaunch
+import MojoProof.Kernels.FootPart
 import MojoProof.Kernels.FootRaw
+import MojoProof.Kernels.FootReq
+import MojoProof.Kernels.FootSum
 import MojoProofTest.Triton
 
 /-!
@@ -24,8 +27,8 @@ constant among the block's conditions, which `mojo_kernel` does not record; the 
 `Kernel.treeOk` adds it (`Kernel.withTrue`). `mojo_foot` takes the edges' route
 (MojoProof/Kernels/FootCmd.lean): `vadd128_foot`, `Kernel.Safe` at every launch of its
 footprint's launch test, every arguments and memory of its caller's side and every admission,
-with its witness `vadd128_foot.wit` (the count 0) and its test at the count 4,
-`vadd128_foot_at4`.
+with its witness `vadd128_foot.wit` (the count 0) and its test at the count 128,
+`vadd128_foot_at128` (the caller's side by `mojo_pre`).
 
 The values at the store (MojoProof/Kernels/FootAdd.lean): at every valuation whose `%16` is a
 word with no `fmul contract` operands and whose `%18` is a word, block 27 sets `%22`, the word
@@ -36,21 +39,25 @@ first path walks on its edges (`Kernel.walk_edges`) and at its last block
 and 5 (`vadd128_sum0`).
 
 `Kernel.Rets` asks a `Ret` from memories `m₀` that have the caller's output block: without that
-premise it is false at thread 0, where `m₀` may have a read-only block 3 (`vadd128_mem_ro3`).
-Its `Ret` holds at every thread with an element (`k < n`), on the first path, for the bytes
-`Elem.map2` of `Model.add` (`vadd128_ret_lt`, by mojo_ret and two rewrites), and at every thread
-from `n` on, on the eighth path (`vadd128_ret_ge`, by mojo_ret: block 27's `fadd` of two words 0
-has a value by mojo_obl's fallback through `SNode.eval_fbin_bits`). The two give `Kernel.Rets` at
-every caller's memory with the three buffers, the inputs as words and the fits (`vadd128_rets`);
-at the count 4 the fits follow from the caller's side (`vadd128_fits4`, `Kernel.Foot.Pre.fits`).
-At thread 0 of the count 4 every premise of `vadd128_ret_lt` holds (`vadd128_ret0`).
-`Kernel.sound_ptrs_add_bufs` makes `vadd128_rets` the vector add's kernel theorem from the
-caller's side, the launch test and no NaN (`vadd128_add`; the buffers by
+premise it is false at thread 0, where `m₀` may have a read-only block 3 (`vadd128_mem_ro3`). At
+every thread, each of the eight paths is a `Ret` to `Elem` for the bytes `Elem.map2` of `Model.add`,
+or one the run parts from (by the command `mojo_add_parts`, MojoProof/Kernels/FootSum.lean:
+`mojo_part`, split at `n` by the tactic, and the store's bytes by the thread's index and
+`Elem.map2`'s first case); by `Kernel.rets_of_bufs` and the tree check they give `Kernel.Rets` at
+every caller's memory with the three buffers, the inputs as words and the fits (`vadd128_rets`); at
+the count 4 the fits follow from the caller's side (`vadd128_fits4`, `Kernel.Foot.Pre.fits`). A
+thread with an element has a path that is a `Ret` (`vadd128_ret_lt`, from the command's facts); at
+thread 0 of the count 4 every premise holds (`vadd128_ret0`). mojo_ret on the eighth path proves the
+threads from `n` on (`vadd128_ret_ge`: block 27's `fadd` of two words 0 has a value by mojo_obl's
+fallback through `SNode.eval_fbin_bits`).
+`Kernel.Foot.sound_add` (MojoProof/Kernels/FootSum.lean) at the command's facts is the vector add's
+kernel theorem from the caller's side, the launch test and no NaN (`vadd128_add`; the buffers by
 `Kernel.Foot.Pre.buffer`, the start by `Kernel.Foot.Pre.start`, the inputs as words by
 `Mem.Holds.int_iff_fp`), at every count up to `2 ^ 31 - 128`: the test's launches are one row of
 blocks of 128 with at most that many threads (`vadd128_shape`), one at each such count
-(`vadd128_launch`). Every premise is proved at the count 4 (`vadd128_add4`). The paths and the
-split at `n` are chosen by hand: one kernel's proof.
+(`vadd128_launch`), by the launches at a required block (`Kernel.Foot.req_shape`,
+`Kernel.Foot.req_launch`, MojoProof/Kernels/FootReq.lean). Every premise is proved at the counts 4
+and 128 (`vadd128_add4`, `vadd128_add128`). No path or split is chosen by hand.
 -/
 
 namespace MojoProofTest.TritonFoot
@@ -201,14 +208,11 @@ def vadd128_mem_ro : Mem := Witness.mem vadd128.prog.layout
     (dataView vadd128_mem) == some "the buffer of parameter a0 (Kernel.FootBuf.ok?)"
 
 /-- **The caller's side at the count 4**: `vadd128_foot`'s footprint's `Kernel.Foot.Pre` at the
-arguments `vadd128_args` and the memory `vadd128_mem_ro`, by `Kernel.Foot.pre?_sound`
-(`Kernel.Foot.pre?_of_data`, then `decide +kernel`), as `mojo_foot` proves its witness, whose
-count is 0. -/
+arguments `vadd128_args` and the memory `vadd128_mem_ro`, by `mojo_pre`, as `mojo_foot` proves its
+witness, whose count is 0. -/
 theorem vadd128_pre4 :
-    vadd128_foot.foot.Pre vadd128.fn_0 vadd128.prog.layout vadd128_args vadd128_mem_ro :=
-  Kernel.Foot.pre?_sound (Witness.mem_free _ _)
-    ((Kernel.Foot.pre?_of_data _ _ _ _ (Witness.mem_data _ _) (Witness.mem_pos _ _)
-      (Witness.mem_zero _ _)).trans (by decide +kernel))
+    vadd128_foot.foot.Pre vadd128.fn_0 vadd128.prog.layout vadd128_args vadd128_mem_ro := by
+  mojo_pre
 
 /-- **The family at the count 4**: `vadd128_foot` at one block of 128 threads, the arguments
 `vadd128_args` (the count 4, so threads 0 to 3 load and store) and the memory `vadd128_mem_ro`,
@@ -219,13 +223,53 @@ theorem vadd128_foot_at4 {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop
       fun m => some m.blocks :=
   vadd128_foot (by decide +kernel) vadd128_pre4
 
-/-- **`Kernel.sound_ptrs`' premises on the parameters at the count 4**: no parameter of the vector
-add has `byval`, and at the arguments `vadd128_args` the attributes of each parameter give its
-argument back on every memory that keeps the blocks of `vadd128_mem_ro` (`withAttrs`,
-`Mem.KeepsBlocks`), from `vadd128_pre4`'s field `attrs`. No parameter has `nonnull` or `align`,
-which read the memory (`Mem.addr`); `ptr_attrs_kept` (MojoProofTest/FootWit.lean) is a kernel
-with them. -/
-theorem vadd128_attrs : (∀ p ∈ vadd128.fn_0.params, p.byval? = none) ∧
+-- `mojo_pre` fails where `Kernel.Foot.pre?` refuses: at `vadd128_mem` (the reason above, `preWhy`),
+-- with `decide`'s error.
+/--
+error: Tactic `decide` proved that the proposition
+-/
+#guard_msgs (substring := true) in
+example : vadd128_foot.foot.Pre vadd128.fn_0 vadd128.prog.layout vadd128_args vadd128_mem := by
+  mojo_pre
+
+/-- **Arguments of one launch of the vector add at the count 128**: `vadd128_args` with the count
+`n = 128`, an element for each thread of one block of 128. -/
+def vadd128_args128 : List Val :=
+  [Witness.ptr 1, Witness.ptr 2, Witness.ptr 3, Witness.int 32 128, Witness.ptr 4, Witness.ptr 5]
+
+/-- **The memory of `vadd128_args128`' blocks at elements of `b` bytes** (`Witness.mem` at layout
+`l`): `x` the 128 elements 0 to 127 and `y` the elements 128 to 255, read-only, the output 128
+zero elements, writable, and one zero byte, read-only, for each scratch pointer. -/
+def vadd128_mem128 (l : Layout) (b : Nat) : Mem :=
+  Witness.mem l [(b, List.range 128), (b, (List.range 128).map (128 + ·)),
+    (b, List.replicate 128 0), (1, [0]), (1, [0])] [true, true, false, true, true]
+
+/-- **The premises of `vadd128_foot` at the count 128**: one block of 128 threads in a grid of one
+block, the arguments `vadd128_args128` and the memory `vadd128_mem128` at 4 bytes an element (512
+bytes a buffer), so the count is above each of the 128 thread numbers (unlike `vadd128_foot.wit`'s
+least count 0, at which no thread loads or stores): the launch test by `decide +kernel` and the
+caller's side (`Kernel.Foot.Pre`) by `mojo_pre`. The premises only: it says nothing of the run. -/
+theorem vadd128_wit128 : vadd128_foot.foot.launch (launch2 1 1 128 1) = true ∧
+    vadd128_foot.foot.Pre vadd128.fn_0 vadd128.prog.layout vadd128_args128
+      (vadd128_mem128 vadd128.prog.layout 4) :=
+  ⟨by decide +kernel, by mojo_pre⟩
+
+/-- **The family at the count 128**: `vadd128_foot` at one block of 128 threads, the arguments
+`vadd128_args128` and the memory `vadd128_mem128` at 4 bytes an element, at every admission
+(`vadd128_wit128`). A test of `vadd128_foot` at one launch, arguments and memory, not a kernel
+theorem. -/
+theorem vadd128_foot_at128 {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop} :
+    Kernel.Safe vadd128.prog vadd128.fn_0 (launch2 1 1 128 1) vadd128_args128
+      (vadd128_mem128 vadd128.prog.layout 4) adm fun m => some m.blocks :=
+  vadd128_foot vadd128_wit128.1 vadd128_wit128.2
+
+-- `Kernel.sound_ptrs`' premises on the parameters at the count 4 (`vadd128_attrs` at 7c247bb5,
+-- which `Kernel.Foot.sound_add` takes inside): no parameter of the vector add has `byval`, and at
+-- the arguments `vadd128_args` the attributes of each parameter give its argument back on every
+-- memory that keeps the blocks of `vadd128_mem_ro` (`withAttrs`, `Mem.KeepsBlocks`), from
+-- `vadd128_pre4`'s field `attrs`. No parameter has `nonnull` or `align`, which read the memory
+-- (`Mem.addr`); `ptr_attrs_kept` (MojoProofTest/FootWit.lean) is a kernel with them.
+example : (∀ p ∈ vadd128.fn_0.params, p.byval? = none) ∧
     ∀ p v, (p, v) ∈ vadd128.fn_0.params.zip vadd128_args → ∀ m', vadd128_mem_ro.KeepsBlocks m' →
       withAttrs vadd128.prog.layout m' p.ty p.attrs v = .ok v :=
   have hb : ∀ p ∈ vadd128.fn_0.params, p.byval? = none := by decide +kernel
@@ -428,7 +472,7 @@ open FloatLib.Floats.Formats.BinaryInterchange
 variable {N : Nat} {x y : TorchLean.Tensor (Model FloatTy.float.fmt) [N]}
 
 /--
-info: mojo_ret: open goal
+info: mojo_part: open goal
   vadd128.prog.layout.encode (Ty.int 32)
       (Val.bits FloatTy.float.fmt.bitWidth
         (deliver
@@ -451,22 +495,124 @@ info: mojo_ret: open goal
     3) x y xn k
 -/
 #guard_msgs (whitespace := lax) in
-open FloatLib.Floats.Formats.BinaryInterchange in
-/-- **Each thread of the vector add with an element returns to `Elem` after one more thread** (by
-mojo_ret on the first path, chosen by hand for this kernel: on all eight it stops after 16 s at
-`mojo_obl: node 3 has no value`; the store's bytes, which it leaves open under the `Valuation.into`s
-of the path's blocks, by `Valuation.into_k` and the thread's index): for every valid launch with one
-dimension, blocks of 128 threads and at most `2 ^ 31` threads, distinct blocks `xa`, `xb`, `xo`,
-count `xn ≤ N` below `2 ^ 31`, vectors `x`, `y` of binary32 floats, thread `k < xn` of the launch,
+/-- **Each path of the vector add returns to `Elem` after one more thread, or the run parts from
+it**, at each thread (by `mojo_part`, which splits at `k < xn` and leaves open the store's bytes
+under the `Valuation.into`s of the first path's blocks, checked by `#guard_msgs`; those by
+`Valuation.into_k`, the thread's index and `Elem.map2`'s first case): for every valid launch with
+one dimension, blocks of 128 threads and at most `2 ^ 31` threads, distinct blocks `xa`, `xb`, `xo`,
+count `xn ≤ N` below `2 ^ 31`, vectors `x`, `y` of binary32 floats, thread `k` of the launch,
 context of the program with thread `k`'s registers, identity and oracle `ω k`, memories `m₀`, `m`
 and frame of the kernel whose `%0` to `%2` point to `xa`, `xb`, `xo` and whose `%3` is `xn`, on
 which `xa`, `xb` are read-only and `xo` a writable buffer of `xn` words, 4-aligned, each with its
 address plus `xn * 4` at most `2 ^ 64` (the width of the global space's pointers), and `xa`, `xb`
 hold `x`, `y` as the words of their floats, and `m` of `Elem` after `k` threads from `m₀` for the
-bytes `Elem.map2` of `Model.add` at block 27's oracle number: some path of `vadd128_safe.paths` is a
-`Ret` to `Elem` after `k + 1` threads. A test of mojo_ret (the goal it leaves open is checked by
-`#guard_msgs`), not a kernel theorem; its premises hold at thread 0 of the count 4 (`vadd128_ret0`),
-and the threads from `xn` on are `vadd128_ret_ge`'s. -/
+bytes `Elem.map2` of `Model.add` at block 27's oracle number: each path of `vadd128_safe.paths` is a
+`Ret` to `Elem` after `k + 1` threads or one the run parts from (`Kernel.Parts`), the premise of
+`Kernel.rets_of_bufs` at one thread. -/
+mojo_add_parts vadd128_parts := vadd128_safe.paths, vadd128.prog, vadd128.fn_0, .float, 32, 4,
+  Nat.pair 18 0, 128, 7, x, y
+
+/-- `vadd128.fn_0` with a store of `y + x` into `%0`'s element `%14` added at the end of block 27:
+a store into another buffer than `%2`'s, before the kernel's own store (block 29). -/
+def vadd128Unrel : Func :=
+  { vadd128.fn_0 with blocks := vadd128.fn_0.blocks.map fun b => if b.label != 27 then b else
+    { b with stmts := b.stmts ++
+      #[⟨some 98, .fbin .fadd {} (.fp .float) (.loc 19) (.loc 16), []⟩,
+        ⟨some 99, .cast .bitcast ⟨.fp .float, .loc 98⟩ (.int 32), []⟩,
+        ⟨none, .store false ⟨.int 32, .loc 99⟩ ⟨.ptr 1, .loc 14⟩ none, []⟩] } }
+
+/-- `vadd128.fn_0` with block 23's load reading `%0` itself, not its element `%14`: a load of a
+parameter's pointer, which `Kernel.loadedOn` does not trace. Its blocks are mapped as a list, so
+that `rfl` gives their count (`Array.map` is a well-founded loop, which `rfl` does not unfold) and
+decides `Program.entry` at `vadd128DirectProg`, as `mojo_safe` asks. -/
+def vadd128Direct : Func :=
+  { vadd128.fn_0 with blocks := (vadd128.fn_0.blocks.toList.map fun b => if b.label != 23 then b
+    else { b with stmts := b.stmts.map fun s => match s.inst with
+      | .load v t (.mk pt _) a => { s with inst := .load v t (.mk pt (.loc 0)) a }
+      | _ => s }).toArray }
+
+-- Of the eight paths, two are runs: the other six branch on `%12` both ways.
+#guard (vadd128_safe.paths.map (·.map (·.1))).filter (Kernel.feasible vadd128.fn_0) =
+  [[6, 23, 24, 26, 27, 29, 30], [6, 24, 27, 30]]
+
+-- The order check reads the store into `%2` the paths reach, block 29's `x + y`, not block 27's
+-- earlier store into `%0` (`y + x`): the right order is not refused.
+#guard Kernel.addStored vadd128Unrel (vadd128_safe.paths.map (·.map (·.1))) = some (29, 0, 1)
+#guard Kernel.addOrderMsg vadd128Unrel (vadd128_safe.paths.map (·.map (·.1))) "x" "y" = ""
+
+/-- `vadd128.fn_0` with a store of `y + x` through `%2` itself added at the end of block 29, after
+the kernel's own store of `x + y` into `%2`'s element `%20`: a second store that may write the
+output (at thread 0 one address), into a buffer `Kernel.bufOf` does not read. -/
+def vadd128Dup : Func :=
+  { vadd128.fn_0 with blocks := vadd128.fn_0.blocks.map fun b => if b.label != 29 then b else
+    { b with stmts := b.stmts ++
+      #[⟨some 98, .fbin .fadd {} (.fp .float) (.loc 19) (.loc 16), []⟩,
+        ⟨some 99, .cast .bitcast ⟨.fp .float, .loc 98⟩ (.int 32), []⟩,
+        ⟨none, .store false ⟨.int 32, .loc 99⟩ ⟨.ptr 1, .loc 2⟩ none, []⟩] } }
+
+-- A store of unknown buffer counts as one that may write `%2`'s: with it the paths reach no one
+-- recognized store, so the order check names none, at either order (at the base it named block
+-- 29's `x + y` as the one).
+#guard Kernel.storesOn vadd128Dup [6, 23, 24, 26, 27, 29, 30] = [some (29, 0, 1), none]
+#guard Kernel.addStored vadd128Dup (vadd128_safe.paths.map (·.map (·.1))) = none
+#guard ["x", "y"].all fun u => Kernel.addOrderMsg vadd128Dup (vadd128_safe.paths.map (·.map (·.1)))
+  u (if u == "x" then "y" else "x") == ""
+
+-- At a store of an element loaded from `%0` itself, no store is recognized and no order message
+-- is given: the command states its theorem, here at `vadd128_safe.paths`, which are
+-- `vadd128.fn_0`'s (the theorem's `vadd128Direct` is only `hf`'s; `Kernel.Foot.sound_add` reads
+-- the paths at the kernel through its tree check).
+#guard Kernel.addStored vadd128Direct (vadd128_safe.paths.map (·.map (·.1))) = none
+#guard_msgs (drop info) in
+/-- **`vadd128_parts`' statement with `vadd128Direct` for the kernel**: each path of
+`vadd128_safe.paths` (`vadd128.fn_0`'s) is a `Ret` to `Elem` after one more thread or one the run
+parts from, at frames whose function is `vadd128Direct` (`hf`, which the proof does not read). The
+test of the order check at a store it does not recognize: no message, and the theorem is
+attempted; at `vadd128Direct`'s own paths the attempt fails (`vadd128Direct_safe`, below). -/
+mojo_add_parts vadd128_direct := vadd128_safe.paths, vadd128.prog, vadd128Direct, .float, 32, 4,
+  Nat.pair 18 0, 128, 7, x, y
+
+/-- The vector add's program with its kernel replaced by `vadd128Direct` (the module's definition
+of its name, so `Program.entry` gives `vadd128Direct`), its functions mapped as a list, so that
+`rfl` decides that entry. -/
+def vadd128DirectProg : Program :=
+  { vadd128.prog with module := { vadd128.prog.module with
+      funcs := (vadd128.prog.module.funcs.toList.map fun g => if g.name == vadd128Direct.name then
+        vadd128Direct else g).toArray } }
+
+set_option mojo_kernel.share true in
+mojo_safe vadd128Direct_safe := vadd128DirectProg vadd128Direct
+
+-- At `vadd128Direct`'s own paths the order check names no store either, and the command attempts
+-- the theorem: `mojo_part` finds no proof that block 23's node 0 evaluates without a fault
+-- (`Cond.ok`), after block 6, and the command fails. It runs for one command and the environment
+-- is restored after it, so that the failed theorem, which Lean adds with `sorryAx`, is no
+-- declaration of this module.
+#guard Kernel.addStored vadd128Direct (vadd128Direct_safe.paths.map (·.map (·.1))) = none
+open Lean Elab Command in
+/--
+error: mojo_part: no proof of
+  Cond.Holds ((Valuation.entry c 0 m f).into 6 vadd128_safe.b0)
+    (vals ((Valuation.entry c 0 m f).into 6 vadd128_safe.b0) vadd128Direct_safe.b1.nodes)
+    (Cond.ok (SVal.node 0))
+-/
+#guard_msgs (whitespace := lax) in
+run_cmd do
+  let env ← getEnv
+  let text := "mojo_add_parts vadd128_direct_own := vadd128Direct_safe.paths, vadd128DirectProg, \
+    vadd128Direct, .float, 32, 4, Nat.pair 18 0, 128, 7, x, y"
+  match Parser.runParserCategory (← getEnv) `command text with
+  | .ok stx => try elabCommand stx catch e => logException e
+  | .error e => logError m!"does not parse: {e}"
+  setEnv env
+
+open FloatLib.Floats.Formats.BinaryInterchange in
+/-- **Each thread of the vector add with an element returns to `Elem` after one more thread**:
+for every launch, blocks, count, vectors, thread `k < xn`, context, memories and frame as in
+`vadd128_parts`, some path of `vadd128_safe.paths` is a `Ret` to `Elem` after `k + 1` threads,
+by `RetWith.of_parts` at `vadd128_parts` and the tree check (`_hkn` is not needed). Its premises
+hold at thread 0 of the count 4 (`vadd128_ret0`), and the threads from `xn` on are
+`vadd128_ret_ge`'s. -/
 theorem vadd128_ret_lt {L : Launch} (hL : L.Valid) (hg : L.grid .y = 1 ∧ L.grid .z = 1)
     (hb : L.block .y = 1 ∧ L.block .z = 1) (hB : L.block .x = 128)
     (hvol : volume L.grid * volume L.block ≤ 2 ^ 31) {xa xb xo xn : Nat}
@@ -486,27 +632,16 @@ theorem vadd128_ret_lt {L : Launch} (hL : L.Valid) (hg : L.grid .y = 1 ∧ L.gri
     (hGa : ∃ blk, m.blocks xa = some blk ∧ blk.addr + xn * 4 ≤ 2 ^ (vadd128.prog.layout.ptr 1).1)
     (hGb : ∃ blk, m.blocks xb = some blk ∧ blk.addr + xn * 4 ≤ 2 ^ (vadd128.prog.layout.ptr 1).1)
     (hGo : ∃ blk, m.blocks xo = some blk ∧ blk.addr + xn * 4 ≤ 2 ^ (vadd128.prog.layout.ptr 1).1)
-    (hkn : k < xn)
+    (_hkn : k < xn)
     (hE : Elem m₀ xo 4 (fun i => 4 * i)
       (Elem.map2 vadd128.prog.layout .float Model.add (fun k => ω k (Nat.pair 18 0) / 3) x y xn)
       k m) :
     ∃ ps ∈ vadd128_safe.paths, Ret (Valuation.entry c 0 m f)
       (Elem m₀ xo 4 (fun i => 4 * i)
         (Elem.map2 vadd128.prog.layout .float Model.add (fun k => ω k (Nat.pair 18 0) / 3) x y
-          xn) (k + 1)) ps := by
-  obtain ⟨hidx, htid⟩ := vadd128_thread hL hg hb hB hk
-  have hi : (L.env k).sreg .ctaid .x * 2 ^ 7 + (L.env k).sreg .tid .x = k := by omega
-  have h : ∃ ps ∈ [vadd128_safe.paths[0]!], Ret (Valuation.entry c 0 m f)
-      (Elem m₀ xo 4 (fun i => 4 * i)
-        (Elem.map2 vadd128.prog.layout .float Model.add (fun k => ω k (Nat.pair 18 0) / 3) x y
-          xn) (k + 1)) ps := by
-    mojo_ret
-    simp only [Valuation.into_k, Valuation.entry, hco, hi]
-    unfold Elem.map2
-    rw [dite_eq_left ⟨hkn, by omega⟩]
-    rfl
-  obtain ⟨ps, hps, h⟩ := h
-  exact ⟨ps, List.mem_singleton.1 hps ▸ List.mem_of_getElem? (i := 0) (by decide +kernel), h⟩
+          xn) (k + 1)) ps :=
+  RetWith.of_parts (by decide +kernel) (vadd128_parts hL hg hb hB hvol hne hnN h31 hk hcp hce
+    hcw hco hf hr0 hr1 hr2 hr3 hA hB' hO hx hy hGa hGb hGo hE)
 
 open FloatLib.Floats.Formats.BinaryInterchange in
 /-- **Each thread of the vector add from the count on returns to `Elem` after one more thread**
@@ -517,7 +652,8 @@ in `vadd128_ret_lt`, blocks `xa`, `xb`, `xo`, count `xn` below `2 ^ 31`, vectors
 the launch, context of the program at the thread's environment (no premise on its thread or oracle),
 memories `m₀`, `m` and frame as in `vadd128_ret_lt`, and the three buffers, with no premise on their
 contents or their fits: some path of `vadd128_safe.paths` is a `Ret` to `Elem` after `k + 1` threads
-(the thread's bytes are `none`, `Elem.map2_none`). A test of mojo_ret, not a kernel theorem. -/
+(the thread's bytes are `none`, `Elem.map2_none`). A test of mojo_ret, not a kernel theorem
+(`vadd128_rets` reads `vadd128_parts`). -/
 theorem vadd128_ret_ge {L : Launch} (hL : L.Valid) (hg : L.grid .y = 1 ∧ L.grid .z = 1)
     (hb : L.block .y = 1 ∧ L.block .z = 1) (hB : L.block .x = 128)
     (hvol : volume L.grid * volume L.block ≤ 2 ^ 31) {xa xb xo xn : Nat} (h31 : xn < 2 ^ 31)
@@ -579,15 +715,6 @@ theorem vadd128_ret0 : ∃ ps ∈ vadd128_safe.paths,
     ⟨_, rfl, by decide +kernel⟩ ⟨_, rfl, by decide +kernel⟩ (by decide)
     (Elem.zero (by decide +kernel))
 
-/-- **`Kernel.sound_ptrs_add_bufs`' premises on the input blocks at the count 4**:
-`vadd128_mem_ro`'s blocks 1 and 2 hold `vadd128_in4 1` and `vadd128_in4 5` as floats (`Mem.Holds` at
-`.fp .float` through `Val.ofFloat .float`, row-major from offset 0), by `decide +kernel`. -/
-example : vadd128_mem_ro.Holds vadd128.prog.layout 1 (.fp .float) (Val.ofFloat .float)
-      (rowMajor (s := [4]) vadd128.prog.layout (.fp .float) 0) (vadd128_in4 1) ∧
-    vadd128_mem_ro.Holds vadd128.prog.layout 2 (.fp .float) (Val.ofFloat .float)
-      (rowMajor (s := [4]) vadd128.prog.layout (.fp .float) 0) (vadd128_in4 5) :=
-  ⟨⟨_, rfl, by unfold Block.Holds; decide +kernel⟩, ⟨_, rfl, by unfold Block.Holds; decide +kernel⟩⟩
-
 open FloatLib.Floats.Formats.BinaryInterchange in
 /-- **The vector add's `Kernel.Rets` at a caller's memory with the buffers, their contents and
 their fits**: for every launch as in `vadd128_ret_lt`, distinct blocks `xa`, `xb`, `xo`, count
@@ -597,10 +724,8 @@ parameters, and memory `m` whose blocks `xa`, `xb` are read-only buffers of `N *
 whose three blocks have their addresses plus `N * 4` at most `2 ^ 64`, and for every oracle `ω`:
 `Kernel.Rets` holds at the kernel's six arguments `ptr xa, ptr xb, ptr xo, i32 N, v₄, v₅`, output
 block `xo` and the bytes `Elem.map2` of `Model.add` at block 27's oracle number for `N` elements.
-The split is chosen by hand for this kernel: below `N` it is `vadd128_ret_lt`, from `N` on
-`vadd128_ret_ge`, at the memory the threads reach: the blocks other than `xo` are `m`'s
-(`Mem.Buffer.of_block`, `Mem.Holds.of_block`), and `xo` keeps its buffer and fit (`Elem.buffer`,
-`Elem.fits_addr`). -/
+By `Kernel.rets_of_bufs` (the tree check by `decide +kernel`) at `vadd128_parts`, at the memory
+the threads reach. -/
 theorem vadd128_rets {L : Launch} (hL : L.Valid) (hg : L.grid .y = 1 ∧ L.grid .z = 1)
     (hb : L.block .y = 1 ∧ L.block .z = 1) (hB : L.block .x = 128)
     (hvol : volume L.grid * volume L.block ≤ 2 ^ 31) {xa xb xo : Nat} {v₄ v₅ : Val}
@@ -619,23 +744,11 @@ theorem vadd128_rets {L : Launch} (hL : L.Valid) (hg : L.grid .y = 1 ∧ L.grid 
       [.ptr ⟨xa, 0⟩, .ptr ⟨xb, 0⟩, .ptr ⟨xo, 0⟩, .bits 32 (BitVec.ofNat 32 N), v₄, v₅] m xo 4
       (fun i => 4 * i)
       (Elem.map2 vadd128.prog.layout .float Model.add (fun k => ω k (Nat.pair 18 0) / 3) x y N)
-      vadd128_safe.paths ω := by
-  intro k hk c hcp hce hcw hco m₀ m' f hf hargs hkeep h0 hE
-  have hr0 := hargs 0 _ rfl
-  have hr1 := hargs 1 _ rfl
-  have hr2 := hargs 2 _ rfl
-  have hr3 := hargs 3 _ rfl
-  have hkA := hkeep xa hne.2.1
-  have hkB := hkeep xb hne.2.2
-  have hO' : m'.Buffer xo (N * 4) 4 true := Elem.buffer hE (hO.of_block h0)
-  by_cases hkn : k < N
-  · obtain ⟨ba, hba, hla⟩ := hGa
-    obtain ⟨bb, hbb, hlb⟩ := hGb
-    exact vadd128_ret_lt hL hg hb hB hvol hne (Nat.le_refl N) h31 hk hcp hce hcw hco hf hr0 hr1
-      hr2 hr3 (hA.of_block hkA) (hB'.of_block hkB) hO' (hx.of_block hkA) (hy.of_block hkB)
-      ⟨ba, hkA _ hba, hla⟩ ⟨bb, hkB _ hbb, hlb⟩ (Elem.fits_addr hE h0 hGo) hkn hE
-  · exact vadd128_ret_ge hL hg hb hB hvol h31 hk hcp hce hf hr0 hr1 hr2 hr3 (hA.of_block hkA)
-      (hB'.of_block hkB) hO' (by omega) hE
+      vadd128_safe.paths ω :=
+  Kernel.rets_of_bufs (by decide +kernel) hne.2.1 hne.2.2 hA hB' hO hx hy hGa hGb hGo
+    fun _ hk _ hcp hce hcw hco _ _ _ hf hargs hA' hB'' hO' hx' hy' hGa' hGb' hGo' hE =>
+      vadd128_parts hL hg hb hB hvol hne (Nat.le_refl N) h31 hk hcp hce hcw hco hf (hargs 0 _ rfl)
+        (hargs 1 _ rfl) (hargs 2 _ rfl) (hargs 3 _ rfl) hA' hB'' hO' hx' hy' hGa' hGb' hGo' hE
 
 end
 
@@ -673,18 +786,20 @@ example : Kernel.Rets vadd128.prog vadd128.fn_0 (launch2 1 1 128 1) vadd128_args
     ⟨_, rfl, by decide +kernel⟩ ⟨_, rfl, by decide +kernel⟩ ⟨_, rfl, by decide +kernel⟩
     (fun _ _ => 0)
 
-/-- **The vector add passes its check against its module** (`Func.check`): its `Except.toBool` by
-`decide +kernel`, the check returning `.ok ()` or an error. -/
-theorem vadd128_check : vadd128.fn_0.check vadd128.prog.module = .ok () := by
+-- The vector add passes its check against its module (`Func.check`; `vadd128_check` at 7c247bb5,
+-- which `Kernel.Foot.sound_add` takes by evaluation): its `Except.toBool` by `decide +kernel`, the
+-- check returning `.ok ()` or an error.
+example : vadd128.fn_0.check vadd128.prog.module = .ok () := by
   have h : (vadd128.fn_0.check vadd128.prog.module).toBool = true := by decide +kernel
   revert h
   cases vadd128.fn_0.check vadd128.prog.module with
   | ok u => intro _; rfl
   | error _ => intro h; cases h
 
-/-- **Parameter `j` of the vector add is named `%j`**, for each of its six parameters, by
-`decide +kernel` over their positions. -/
-theorem vadd128_names : ∀ j (p : Param), vadd128.fn_0.params[j]? = some p → p.name = some j := by
+-- Parameter `j` of the vector add is named `%j`, for each of its six parameters (`vadd128_names` at
+-- 7c247bb5, which `Kernel.Foot.sound_add` takes by evaluation), by `decide +kernel` over their
+-- positions.
+example : ∀ j (p : Param), vadd128.fn_0.params[j]? = some p → p.name = some j := by
   intro j p h
   have hall : (List.range vadd128.fn_0.params.length).all
       (fun j => (vadd128.fn_0.params[j]?.bind Param.name) == some j) = true := by
@@ -694,30 +809,14 @@ theorem vadd128_names : ∀ j (p : Param), vadd128.fn_0.params[j]? = some p → 
   simpa using this
 
 /-- **The launches of the vector add's launch test**: every launch `L` that passes
-`vadd128_foot`'s launch test is valid (`Launch.Valid`), has one row of blocks
-(`Kernel.Foot.launch_valid`) of 128 threads (its `"nvvm.reqntid"` `128`,
-`Func.checkLaunch_reqntid`) and at most `2 ^ 31 - 128` threads: the test asks
-`grid.x * 128 < 2 ^ 31` (`Kernel.Foot.launch_stride` at the stride 128), and `2 ^ 31 - 128` is
-the largest multiple of 128 below `2 ^ 31`. -/
+`vadd128_foot`'s launch test is valid (`Launch.Valid`), has one row of blocks of 128 threads and
+at most `2 ^ 31 - 128` threads: `Kernel.Foot.req_shape` at the stride 128 and the
+`"nvvm.reqntid"` `128`, `2 ^ 31 - 128` being the largest multiple of 128 below `2 ^ 31`. -/
 theorem vadd128_shape {L : Launch} (hF : vadd128_foot.foot.launch L = true) :
     L.Valid ∧ (L.grid .y = 1 ∧ L.grid .z = 1) ∧ (L.block .y = 1 ∧ L.block .z = 1) ∧
-      L.block .x = 128 ∧ volume L.grid * volume L.block ≤ 2 ^ 31 - 128 := by
-  obtain ⟨hL, hg, hb⟩ := Kernel.Foot.launch_valid vadd128_foot.foot_eq hF
-  have hs := (Kernel.Foot.launch_stride vadd128_foot.foot_eq hF
-    (by decide +kernel : Kernel.fnStride vadd128.fn_0 = some 128)).2
-  have hc := Kernel.footOf_launch vadd128_foot.foot_eq hF
-  simp only [Kernel.launchOf, Bool.and_eq_true] at hc
-  have hk : vadd128.fn_0.checkLaunch vadd128.prog.module L.block
-      vadd128.fn_0.params.length = .ok () := by
-    revert hc
-    cases vadd128.fn_0.checkLaunch vadd128.prog.module L.block vadd128.fn_0.params.length with
-    | ok u => intro _; rfl
-    | error _ => intro h; cases h.2
-  have hB := (Func.checkLaunch_reqntid (v := "128") (x := 128) (y := 1) (z := 1) rfl rfl rfl
-    (by decide +kernel) hk).1
-  refine ⟨hL, hg, hb, hB, ?_⟩
-  simp only [volume, hg.1, hg.2, hb.1, hb.2, hB, Nat.mul_one]
-  omega
+      L.block .x = 128 ∧ volume L.grid * volume L.block ≤ 2 ^ 31 - 128 :=
+  Kernel.Foot.req_shape vadd128_foot.foot_eq hF (by decide +kernel) rfl rfl rfl (by decide +kernel)
+    (by decide)
 
 -- No launch of `vadd128_foot`'s launch test has `N` threads at a count `N` above `2 ^ 31 - 128`:
 -- `vadd128_add`'s premises have no instance there.
@@ -728,41 +827,29 @@ example {N : Nat} (hN : 2 ^ 31 - 128 < N) :
 /-- **A launch of the vector add at every count up to `2 ^ 31 - 128`**: for every `N` at most
 `2 ^ 31 - 128`, the launch of one row of `max 1 ⌈N / 128⌉` blocks of 128 threads
 (`launch2 (max 1 ((N + 127) / 128)) 1 128 1`, one block at the count 0) passes `vadd128_foot`'s
-launch test (`Kernel.footOf_launch_eq`: the test is the kernel's launch check) and has at least
-`N` threads, the launch premises of `vadd128_add` at that count. -/
+launch test and has at least `N` threads, the launch premises of `vadd128_add` at that count:
+`Kernel.Foot.req_launch` at the stride 128 and the `"nvvm.reqntid"` `128` (the test is the
+kernel's launch check, `Kernel.footOf_launch_eq`). -/
 theorem vadd128_launch {N : Nat} (hN : N ≤ 2 ^ 31 - 128) :
     vadd128_foot.foot.launch (launch2 (max 1 ((N + 127) / 128)) 1 128 1) = true ∧
       N ≤ volume (launch2 (max 1 ((N + 127) / 128)) 1 128 1).grid *
-        volume (launch2 (max 1 ((N + 127) / 128)) 1 128 1).block := by
-  rw [Kernel.footOf_launch_eq vadd128_foot.foot_eq (by decide +kernel)]
-  have hc : (vadd128.fn_0.checkLaunch vadd128.prog.module
-      (launch2 (max 1 ((N + 127) / 128)) 1 128 1).block vadd128.fn_0.params.length).toBool =
-        true := by
-    show (vadd128.fn_0.checkLaunch vadd128.prog.module (launch2 1 1 128 1).block
-      vadd128.fn_0.params.length).toBool = true
-    decide +kernel
-  have hs : Kernel.fnStride vadd128.fn_0 = some 128 := by decide +kernel
-  simp only [Kernel.launchOf, hc, Bool.and_true]
-  simp [Kernel.idxTest, Kernel.oneD, hs, Launch.valid, Launch.sideOk, launch2, volume,
-    Launch.maxGrid, Launch.maxBlock]
-  refine ⟨⟨decide_eq_true ?_, ?_⟩, ?_⟩ <;> (try rw [Nat.max_def]) <;> (try split_ifs) <;> omega
+        volume (launch2 (max 1 ((N + 127) / 128)) 1 128 1).block :=
+  Kernel.Foot.req_launch (C := 128) vadd128_foot.foot_eq (by decide +kernel) (by decide +kernel)
+    rfl rfl rfl (by decide +kernel) (by decide) hN
 
 open FloatLib.Floats.Formats.BinaryInterchange in
-/-- **The kernel theorem of the vector add**: `Kernel.sound_ptrs_add_bufs` at the Triton kernel
-`vadd128` of `ptr addrspace(1)` blocks `xa`, `xb`, `xo`, the count `N` and the last two pointers
-`v₄`, `v₅`. For every launch `L` that passes `vadd128_foot`'s launch test with at least `N`
-threads, every caller's memory `m` of `vadd128_foot`'s caller's side (`Kernel.Foot.Pre`) whose
-blocks `xa` and `xb` hold the floats `x` and `y` row-major (`Mem.Holds` at `.fp`), no NaN in
-`x + y` and every oracle `ω`: the kernel is sound at every address choice and `ω`
-(`Kernel.Sound`) for the observation of block `xo` as a tensor at the offsets `4 * i`, the
-observed tensor TorchLean's sum of the tensors `m` holds in blocks `xa` and `xb`. The launches
-are the valid ones of one row of blocks of 128 threads with at most `2 ^ 31 - 128` threads
-(`vadd128_shape`), so the counts are those up to `2 ^ 31 - 128`, each with a launch
-(`vadd128_launch`). The caller's side gives the three buffers of `N * 4` bytes at 4-byte
-alignment (the inputs read-only, the output writable), their fits in space 1
-(`Kernel.Foot.Pre.buffer`) and their distinct blocks (the field `apart`). The start by
-`Kernel.Foot.Pre.start`, `Kernel.Rets` by `vadd128_rets` with the inputs as words
-(`Mem.Holds.int_iff_fp`). One kernel's proof: its paths and their split are chosen by hand. -/
+/-- **The kernel theorem of the vector add**: `Kernel.Foot.sound_add` at the Triton kernel
+`vadd128`, whose `fadd` adds `x + y` (`vadd128_parts`), of `ptr addrspace(1)` blocks `xa`, `xb`,
+`xo`, the count `N` and the last two pointers `v₄`, `v₅`. For every launch `L` that passes
+`vadd128_foot`'s launch test with at least `N` threads, every caller's memory `m` of
+`vadd128_foot`'s caller's side (`Kernel.Foot.Pre`) whose blocks `xa` and `xb` hold the floats `x`
+and `y` row-major (`Mem.Holds` at `.fp`), no NaN in `x + y` and every oracle `ω`: the kernel is
+sound at every address choice and `ω` (`Kernel.Sound`) for the observation of block `xo` as a
+tensor at the offsets `4 * i`, the observed tensor TorchLean's sum of the tensors `m` holds in
+blocks `xa` and `xb`. The launches are the valid ones of one row of blocks of 128 threads with at
+most `2 ^ 31 - 128` threads (`vadd128_shape`), so the counts are those up to `2 ^ 31 - 128`, each
+with a launch (`vadd128_launch`). The kernel's facts (its stride and block, its footprint's
+buffers, its parameters, its check) by evaluation. -/
 theorem vadd128_add {N : Nat} {x y : TorchLean.Tensor (Model (FloatTy.fmt .float)) [N]}
     {L : Launch} (hF : vadd128_foot.foot.launch L = true)
     (hN : N ≤ volume L.grid * volume L.block) {xa xb xo : Nat} {v₄ v₅ : Val} {m : Mem}
@@ -781,63 +868,8 @@ theorem vadd128_add {N : Nat} {x y : TorchLean.Tensor (Model (FloatTy.fmt .float
       (fun t => ∃ u v, m.tensor vadd128.prog.layout xa (.fp .float) (Val.ofFloat .float)
           (rowMajor vadd128.prog.layout (.fp .float) 0) = some u ∧
         m.tensor vadd128.prog.layout xb (.fp .float) (Val.ofFloat .float)
-          (rowMajor vadd128.prog.layout (.fp .float) 0) = some v ∧ t = u + v) := by
-  obtain ⟨hL, hg, hb, hB, hvol⟩ := vadd128_shape hF
-  have h31 : N < 2 ^ 31 := by omega
-  have hext : (Kernel.Extent.mul (.word 3) (.const 4)).eval
-      [.ptr ⟨xa, 0⟩, .ptr ⟨xb, 0⟩, .ptr ⟨xo, 0⟩, .bits 32 (BitVec.ofNat 32 N), v₄, v₅] = N * 4 := by
-    simp only [Kernel.Extent.eval, Kernel.wordArg, List.getElem?_cons_succ,
-      List.getElem?_cons_zero, BitVec.toNat_ofNat]
-    omega
-  have hbuf : ∀ (i : Nat) (r w : Bool) (c : Nat),
-      (⟨i, .mul (.word 3) (.const 4), 4, r, w, 1, false, none⟩ : Kernel.FootBuf) ∈
-        vadd128_foot.foot.bufs →
-      Kernel.argBlock vadd128.fn_0
-          [.ptr ⟨xa, 0⟩, .ptr ⟨xb, 0⟩, .ptr ⟨xo, 0⟩, .bits 32 (BitVec.ofNat 32 N), v₄, v₅] i =
-        some c →
-      m.Buffer c (N * 4) 4 w ∧
-        ∃ blk, m.blocks c = some blk ∧ blk.addr + N * 4 ≤ 2 ^ (vadd128.prog.layout.ptr 1).1 := by
-    intro i r w c he hc
-    have h := Kernel.Foot.Pre.buffer hP he hc
-    simp only [hext] at h
-    exact ⟨h.1, h.2 trivial⟩
-  obtain ⟨hA, hGa⟩ := hbuf 0 true false xa (by decide +kernel) rfl
-  obtain ⟨hB', hGb⟩ := hbuf 1 true false xb (by decide +kernel) rfl
-  obtain ⟨hO, hGo⟩ := hbuf 2 false true xo (by decide +kernel) rfl
-  have hap := hP.apart
-  rw [show vadd128_foot.foot.bufs =
-    [⟨0, .mul (.word 3) (.const 4), 4, true, false, 1, false, none⟩,
-      ⟨1, .mul (.word 3) (.const 4), 4, true, false, 1, false, none⟩,
-      ⟨2, .mul (.word 3) (.const 4), 4, false, true, 1, false, none⟩] by decide +kernel] at hap
-  have hne : xa ≠ xb ∧ xa ≠ xo ∧ xb ≠ xo := by
-    simp only [List.map_cons, List.map_nil,
-      show Kernel.argBlock vadd128.fn_0
-        [.ptr ⟨xa, 0⟩, .ptr ⟨xb, 0⟩, .ptr ⟨xo, 0⟩, .bits 32 (BitVec.ofNat 32 N), v₄, v₅] 0 =
-          some xa from rfl,
-      show Kernel.argBlock vadd128.fn_0
-        [.ptr ⟨xa, 0⟩, .ptr ⟨xb, 0⟩, .ptr ⟨xo, 0⟩, .bits 32 (BitVec.ofNat 32 N), v₄, v₅] 1 =
-          some xb from rfl,
-      show Kernel.argBlock vadd128.fn_0
-        [.ptr ⟨xa, 0⟩, .ptr ⟨xb, 0⟩, .ptr ⟨xo, 0⟩, .bits 32 (BitVec.ofNat 32 N), v₄, v₅] 2 =
-          some xo from rfl] at hap
-    simp [List.nodup_cons] at hap
-    omega
-  have hsz : vadd128.prog.layout.size (.int (FloatTy.fmt .float).bitWidth) =
-      vadd128.prog.layout.size (.fp .float) := by decide +kernel
-  have H := vadd128_rets (v₄ := v₄) (v₅ := v₅) hL hg hb hB (by omega) hne h31 hA hB' hO
-    ((Mem.Holds.int_iff_fp hsz).2 hx) ((Mem.Holds.int_iff_fp hsz).2 hy) hGa hGb hGo ω
-  obtain ⟨blk, hblk, -, -, -, -, hs, -⟩ := hO
-  exact Kernel.sound_ptrs_add_bufs (T := .struct [.ptr 0, .struct []]) (z := .agg [])
-    vadd128_safe.covers vadd128_names vadd128_attrs.1
-    (Layout.Codec.ptrArg _ 0 (by decide +kernel) (by decide +kernel) rfl rfl rfl) hP
-    (o := xo) ⟨vadd128_foot.foot.bufs[2]'(by decide +kernel), List.getElem_mem _, rfl⟩
-    (fun ch => Kernel.Foot.Pre.start vadd128_foot.foot_eq hF hP vadd128_check
-      (fun g hg => by rw [show vadd128.prog.module.globals.toList = [] from rfl] at hg; cases hg)
-      ch ω)
-    (ft := .float) (cell := fun i => 4 * i) (apart_mul 4) hx hy
-    ⟨blk, hblk, fun i hi => by
-      have : vadd128.prog.layout.stored (.fp .float) = 4 := rfl
-      simp only [this]; omega⟩ hN hnan H
+          (rowMajor vadd128.prog.layout (.fp .float) 0) = some v ∧ t = u + v) :=
+  Kernel.Foot.sound_add vadd128_foot.foot_eq vadd128_safe.covers vadd128_parts hF hN hP hx hy hnan ω
 
 -- `vadd128_add` at 4f6ba677, with the launch's shape and size, distinct blocks, `N < 2 ^ 31`, the
 -- three buffers and their fits as premises: the theorem's statement with those premises unused.
@@ -909,5 +941,35 @@ theorem vadd128_add4 (ω : Nat → Nat → Nat) :
     fun t ⟨u, v, hu, hv, ht⟩ => ⟨t, rfl, 1, 2, u, v, rfl, rfl, hu, hv, ht⟩
   simp only [Option.bind_fun_some] at hS'
   exact hS'
+
+open FloatLib.Floats.Formats.BinaryInterchange in
+/-- **The kernel theorem of the vector add at the count 128, every oracle**: `vadd128_add` at one
+block of 128 threads (`launch2 1 1 128 1`), the arguments `vadd128_args128` and the memory
+`vadd128_mem128` at 4 bytes an element (the launch test and the caller's side `vadd128_wit128`),
+the vectors the binary32 floats of the words 0 to 127 and 128 to 255 that blocks 1 and 2 hold, no
+sum of which is a NaN (`decide +kernel`): for every oracle `ω`, the kernel is sound for the
+observation of block 3 as a tensor of 128 floats, the observed tensor the sum of the tensors the
+memory holds in blocks 1 and 2. The count is above each of the 128 thread numbers, so every thread
+loads and stores. A test of `vadd128_add` at one launch, arguments and memory, not a kernel
+theorem. -/
+theorem vadd128_add128 (ω : Nat → Nat → Nat) :
+    Kernel.Sound vadd128.prog vadd128.fn_0 (launch2 1 1 128 1) vadd128_args128
+      (vadd128_mem128 vadd128.prog.layout 4) (fun _ ω' => ω' = ω)
+      (fun m' => m'.tensor vadd128.prog.layout 3 (.fp .float) (Val.ofFloat .float)
+        (fun i : TorchLean.Shape.Coord [128] => 4 * i.1.val))
+      (fun t => ∃ u v, (vadd128_mem128 vadd128.prog.layout 4).tensor vadd128.prog.layout 1
+          (.fp .float) (Val.ofFloat .float)
+          (rowMajor (s := [128]) vadd128.prog.layout (.fp .float) 0) = some u ∧
+        (vadd128_mem128 vadd128.prog.layout 4).tensor vadd128.prog.layout 2 (.fp .float)
+          (Val.ofFloat .float) (rowMajor (s := [128]) vadd128.prog.layout (.fp .float) 0) = some v ∧
+        t = u + v) := by
+  have hnan : ∀ k : Fin 128, (Model.ofBits (fmt := FloatTy.fmt .float) (BitVec.ofNat _ k.val) +
+      Model.ofBits (BitVec.ofNat _ (k.val + 128))).isNaN = false := by decide +kernel
+  exact vadd128_add (N := 128) (xa := 1) (xb := 2) (xo := 3) (v₄ := Witness.ptr 4)
+    (v₅ := Witness.ptr 5) (x := .ofCoordFn fun i => Model.ofBits (BitVec.ofNat _ i.1.val))
+    (y := .ofCoordFn fun i => Model.ofBits (BitVec.ofNat _ (i.1.val + 128)))
+    vadd128_wit128.1 (by decide) vadd128_wit128.2
+    ⟨_, rfl, by unfold Block.Holds; decide +kernel⟩ ⟨_, rfl, by unfold Block.Holds; decide +kernel⟩
+    (fun i => by simp only [TorchLean.Tensor.get_ofCoordFn]; exact hnan i.1) ω
 
 end MojoProofTest.TritonFoot

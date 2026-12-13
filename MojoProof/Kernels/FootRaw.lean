@@ -21,8 +21,6 @@ the one at each position `j` named `%j`:
 * `Elem.Out.tensor_add`: after the threads of an add of floats of one format (`Elem.map2` of
   `Model.add`), the output block holds TorchLean's `x + y` when no element of it is a NaN;
 * `Kernel.sound_ptrs_add`: `Kernel.sound_ptrs_foot` at those bytes, read as that tensor;
-* `Kernel.sound_ptrs_add_bufs`: the same with `x` and `y` the floats the caller's memory holds in
-  two blocks, the observed tensor the sum of those blocks' contents;
 * `Kernel.Foot.Pre.fits`, `Elem.fits_addr`: a buffer of the caller's side in space 1 has its block's
   address plus its extent within the width of space 1's pointers (from the field `nowrap`), and
   after the threads the output block keeps such a fit;
@@ -237,18 +235,11 @@ theorem Kernel.sound_ptrs_add {prog : Program} {fn : Func} {L : Launch}
   exact hS
 
 open FloatLib.Floats.Formats FloatLib.Floats.Formats.BinaryInterchange in
-/-- **The kernel theorem of an add of floats with no `byval` parameter, against TorchLean's
-`x + y` of the input blocks' contents**: `Kernel.sound_ptrs_add` with `x` and `y` the floats the
-caller's memory `m` holds in blocks `a` and `b` at the offsets `offA` and `offB` (`Mem.Holds` at
-`.fp ft`, through `Val.ofFloat ft`). For every program, kernel, codec, footprint, arguments,
-memory, output block `o`, launch, paths, oracle `ω`, cells, oracle numbers, count and vectors as
-in `Kernel.sound_ptrs_add`, and blocks `a`, `b` of `m` that hold `x` and `y`: under
-`Kernel.sound_ptrs_add`'s premises, `fn` is sound at every address choice and `ω`
-(`Kernel.Sound`) for the observation of block `o` as a tensor at the offsets `cell i` and the
-relation that the observed tensor is TorchLean's sum of the tensors `m` holds in blocks `a` and
-`b` (`Mem.tensor`, decoded at the layout). Two input pairs with one sum meet one `Kernel.Rets`
-premise; here the summands are the input blocks' contents. -/
-theorem Kernel.sound_ptrs_add_bufs {prog : Program} {fn : Func} {L : Launch}
+-- The add's kernel theorem against the input blocks' contents, `Kernel.sound_ptrs_add_bufs` at
+-- 7c0d0b30 (no proof read it), from `Kernel.sound_ptrs_add` and the `Mem.Holds` bridge
+-- `Mem.tensor_eq`: the observed tensor is the sum of the floats the caller's memory holds in
+-- blocks `a` and `b`.
+example {prog : Program} {fn : Func} {L : Launch}
     {paths : List (List (Nat × List Cond × Summary))} (hc : coversEntry prog fn paths = true)
     (hn : ∀ j (p : Param), fn.params[j]? = some p → p.name = some j)
     (hb : ∀ p ∈ fn.params, p.byval? = none) {T : Ty} {z : Val}

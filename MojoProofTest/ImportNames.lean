@@ -1,7 +1,8 @@
 import MojoProofTest.ImportText
 
 /-!
-# Numbered names: the parser's counters and the importer's and the start's checks
+# Numbered names: the parser's counters and the importer's and the start's checks; a layout's
+float sizes and preferred alignments
 
 Tests of how a numbered name (`%n`, a label `n:`, `@n`) is read from text and checked in a module
 built otherwise, each refused text or module with its reason and its accepted neighbours; the
@@ -40,20 +41,29 @@ words of each refusal of a text are those of `llvm-as` 24.0.0git:
   read, as both `llvm-as` read it; CR LF line ends and a lone CR between statements read as LF
   ones, a comment at the end of the file with no line end is read, a CR in a `/* */` comment or a
   string is kept there, and a line is counted at each LF; an error inside a quoted string or
-  name (unterminated, or not UTF-8) is at the failing byte's line;
+  name (unterminated, or not UTF-8) is at the failing byte's line; a named metadata's name whose
+  escapes give bytes that are not UTF-8 (`!\FF`) is refused, a restriction (the name is kept as a
+  `String`);
 * a module built otherwise with a named metadata of the empty name, which the printer writes
   `! = !{}`, is refused by the importer and by the start (`MD.namedWhy`), and its printed text by
   the parser; every other name tried (a leading digit, a NUL, a backslash, a space, a non-ASCII
   letter, a leading `-`, `$`, `.` or `_`) is printed with `\XX` escapes, accepted and read back as
   the same name, as both `llvm-as` read those texts; `!llvm\2Ex`, the name `llvm.x`, is refused
-  by the prefix rule.
+  by the prefix rule;
+* a hand-built layout with a float entry `(24, 32)`, a size no floating-point type has, in
+  `floats` or in `floatPrefs` only, is refused by `Layout.whyBad` with the message the parser gives
+  `f24:32` (MojoProofTest/Asm.lean pins it at the text), and so by the start's layout check
+  (`sharedFits`, `sharedCheck`); `(32, 32)` passes both; one with `f32`'s preferred alignment 8 is
+  refused with the parser's message for `f32:32:8`, and by the start; at each preferred table, a
+  table whose keys are not its ABI table's and a preferred alignment below its ABI one are refused;
+  LangRef's defaults and `Target.nvptx`'s layouts pass; `f24:32:16` is refused at its size.
 -/
 
 namespace MojoProofTest.ImportNames
 
 open MojoProof MojoProof.LLVM MojoProof.Sem
 open MojoProofTest.StartDecls (importMsg)
-open MojoProofTest.ImportText (modMsg textMod)
+open MojoProofTest.ImportText (checkAtNvptx textMod)
 open MojoProofTest.FootEdges (hasText)
 
 /-- The parser's result on text `s`: `"ok"` or its reason. -/
@@ -174,65 +184,66 @@ def withLocal (a b : String) : Module :=
   { kMod with funcs := kMod.funcs.map fun f =>
       { f with names := f.names.map fun n => if n == a then b else n } }
 
-#guard modMsg kMod == "ok" && startMsg kMod "k" == "ok" && reparse kMod == "ok"
+#guard checkAtNvptx kMod == "ok" && startMsg kMod "k" == "ok" && reparse kMod == "ok"
 -- numbered global and function names: refused by the importer and by the start
-#guard hasText (modMsg (withGlob "4294967296"))
+#guard hasText (checkAtNvptx (withGlob "4294967296"))
   "'@4294967296', which the lexer refuses: invalid value number 4294967296 (too large)"
 #guard hasText (startMsg (withGlob "4294967296") "k") "'@4294967296', which the lexer refuses"
 #guard hasText (reparse (withGlob "4294967296")) "invalid value number 4294967296 (too large)"
-#guard hasText (modMsg (withGlob "4294967295"))
+#guard hasText (checkAtNvptx (withGlob "4294967295"))
   "'@4294967295', which the lexer refuses: '@4294967295', which llvm-as reads as no number"
 #guard hasText (startMsg (withGlob "4294967295") "k") "which llvm-as reads as no number"
 #guard hasText (reparse (withGlob "4294967295")) "which llvm-as reads as no number"
-#guard hasText (modMsg (withGlob "00")) "'@00' is the number 0 written with a leading zero"
+#guard hasText (checkAtNvptx (withGlob "00")) "'@00' is the number 0 written with a leading zero"
 #guard hasText (startMsg (withGlob "00") "k") "'@00' is the number 0 written with a leading zero"
-#guard hasText (modMsg (withGlobs ["2", "1"])) "'@1' expected to be numbered '@3' or greater"
+#guard hasText (checkAtNvptx (withGlobs ["2", "1"])) "'@1' expected to be numbered '@3' or greater"
 #guard hasText (startMsg (withGlobs ["2", "1"]) "k") "'@1' expected to be numbered '@3' or greater"
 #guard hasText (reparse (withGlobs ["2", "1"]))
   "global '@1' expected to be numbered '@3' or greater"
-#guard hasText (modMsg (withFunc "4294967296")) "'@4294967296', which the lexer refuses"
+#guard hasText (checkAtNvptx (withFunc "4294967296")) "'@4294967296', which the lexer refuses"
 #guard hasText (startMsg (withFunc "4294967296") "4294967296")
   "'@4294967296', which the lexer refuses"
-#guard hasText (modMsg (withFunc "4294967295")) "which llvm-as reads as no number"
+#guard hasText (checkAtNvptx (withFunc "4294967295")) "which llvm-as reads as no number"
 -- the neighbours: numbered names in order, a number skipped
-#guard modMsg (withGlob "0") == "ok" && startMsg (withGlob "0") "k" == "ok"
+#guard checkAtNvptx (withGlob "0") == "ok" && startMsg (withGlob "0") "k" == "ok"
 #guard reparse (withGlob "0") == "ok"
-#guard modMsg (withGlobs ["1", "3"]) == "ok" && startMsg (withGlobs ["1", "3"]) "k" == "ok"
-#guard modMsg (withGlob "4294967294") == "ok" && reparse (withGlob "4294967294") == "ok"
-#guard modMsg { withFunc "1" with globals := #[{ g0 with name := "0" }] } == "ok"
+#guard checkAtNvptx (withGlobs ["1", "3"]) == "ok" && startMsg (withGlobs ["1", "3"]) "k" == "ok"
+#guard checkAtNvptx (withGlob "4294967294") == "ok" && reparse (withGlob "4294967294") == "ok"
+#guard checkAtNvptx { withFunc "1" with globals := #[{ g0 with name := "0" }] } == "ok"
 -- a global or function name twice: refused by the importer; started
-#guard hasText (modMsg { kMod with globals := #[g0, { g0 with init := some (.int 1) }] })
+#guard hasText (checkAtNvptx { kMod with globals := #[g0, { g0 with init := some (.int 1) }] })
   "'@g' is defined twice"
 #guard startMsg { kMod with globals := #[g0, { g0 with init := some (.int 1) }] } "k" == "ok"
 #guard reparse { kMod with globals := #[g0, { g0 with init := some (.int 1) }] } ==
   "'@g' defined twice"
-#guard hasText (modMsg (withGlob "k")) "'@k' is defined twice"
+#guard hasText (checkAtNvptx (withGlob "k")) "'@k' is defined twice"
 #guard reparse (withGlob "k") == "'@k' defined twice"
 -- a local's numbered name: refused by the importer; started
-#guard hasText (modMsg (withLocal "r" "4294967296"))
+#guard hasText (checkAtNvptx (withLocal "r" "4294967296"))
   "'%4294967296' in @k, which the lexer refuses: invalid value number 4294967296 (too large)"
 #guard startMsg (withLocal "r" "4294967296") "k" == "ok"
 #guard hasText (reparse (withLocal "r" "4294967296")) "invalid value number 4294967296 (too large)"
-#guard hasText (modMsg (withLocal "r" "4294967295"))
+#guard hasText (checkAtNvptx (withLocal "r" "4294967295"))
   "'%4294967295' in @k, which the lexer refuses: '%4294967295', which llvm-as reads as no number"
-#guard hasText (modMsg (withLocal "entry" "4294967296")) "'%4294967296' in @k"
-#guard hasText (modMsg (withLocal "r" "0")) "'%0' in @k expected to be numbered '%1' or greater"
+#guard hasText (checkAtNvptx (withLocal "entry" "4294967296")) "'%4294967296' in @k"
+#guard hasText (checkAtNvptx (withLocal "r" "0"))
+  "'%0' in @k expected to be numbered '%1' or greater"
 #guard hasText (reparse (withLocal "r" "0")) "'%0' expected to be numbered '%1' or greater"
-#guard hasText (modMsg (withLocal "r" "01"))
+#guard hasText (checkAtNvptx (withLocal "r" "01"))
   "'%01' in @k is the number 1 written with a leading zero"
 -- the neighbours: a local numbered in order
-#guard modMsg (withLocal "r" "1") == "ok" && reparse (withLocal "r" "1") == "ok"
-#guard modMsg (withLocal "entry" "1") == "ok"
+#guard checkAtNvptx (withLocal "r" "1") == "ok" && reparse (withLocal "r" "1") == "ok"
+#guard checkAtNvptx (withLocal "entry" "1") == "ok"
 -- a local name twice, a block or the parameter named as the result: refused by the importer;
 -- started
-#guard hasText (modMsg (withLocal "entry" "r"))
+#guard hasText (checkAtNvptx (withLocal "entry" "r"))
   "'%r' in @k is defined twice (llvm-as: \"multiple definition of local value named 'r'\")"
 #guard startMsg (withLocal "entry" "r") "k" == "ok"
 #guard reparse (withLocal "entry" "r") == "'%r in @k' defined twice"
-#guard hasText (modMsg (withLocal "0" "r")) "'%r' in @k is defined twice"
+#guard hasText (checkAtNvptx (withLocal "0" "r")) "'%r' in @k is defined twice"
 #guard startMsg (withLocal "0" "r") "k" == "ok"
 #guard reparse (withLocal "0" "r") == "'%r in @k' defined twice"
-#guard hasText (modMsg (withLocal "0" "entry")) "'%entry' in @k is defined twice"
+#guard hasText (checkAtNvptx (withLocal "0" "entry")) "'%entry' in @k is defined twice"
 -- a declaration's unnamed parameter takes the next number: one that does not fit is refused
 #guard numberedBad '%' " in @f" 0 [some "4294967294", none] ==
   some "unsupported: an unnamed parameter or result numbered 4294967295 in @f, which llvm-as \
@@ -261,24 +272,24 @@ def hInt : String := "define i32 @h() {\n  ret i32 0\n}\n"
 
 -- an `add` with no result name is printed unnamed and read as `%1`, so the `%1` after it is
 -- refused, as both llvm-as refuse its printed text ("instruction expected to be numbered '%2'")
-#guard hasText (modMsg (unnamed "  %x = add i32 1, 1\n"))
+#guard hasText (checkAtNvptx (unnamed "  %x = add i32 1, 1\n"))
   "'%1' in @k expected to be numbered '%2' or greater"
 #guard startMsg (unnamed "  %x = add i32 1, 1\n") "k" == "ok"
 #guard reparse (unnamed "  %x = add i32 1, 1\n") ==
   "line 7: '%1' expected to be numbered '%2' or greater"
 -- the same for a call that returns a value
-#guard hasText (modMsg (unnamed "  %x = call i32 @h()\n" "1" hInt))
+#guard hasText (checkAtNvptx (unnamed "  %x = call i32 @h()\n" "1" hInt))
   "'%1' in @k expected to be numbered '%2' or greater"
 #guard hasText (reparse (unnamed "  %x = call i32 @h()\n" "1" hInt))
   "'%1' expected to be numbered '%2' or greater"
 -- the neighbours: the next result numbered `%2`; a `store` and a `void` call, which take no
 -- number (both llvm-as read each printed text)
-#guard modMsg (unnamed "  %x = add i32 1, 1\n" "2") == "ok"
+#guard checkAtNvptx (unnamed "  %x = add i32 1, 1\n" "2") == "ok"
 #guard reparse (unnamed "  %x = add i32 1, 1\n" "2") == "ok"
-#guard modMsg (unnamed "  %x = call i32 @h()\n" "2" hInt) == "ok"
-#guard modMsg (unnamed "  store i32 1, ptr addrspace(1) %0, align 4\n") == "ok"
+#guard checkAtNvptx (unnamed "  %x = call i32 @h()\n" "2" hInt) == "ok"
+#guard checkAtNvptx (unnamed "  store i32 1, ptr addrspace(1) %0, align 4\n") == "ok"
 #guard reparse (unnamed "  store i32 1, ptr addrspace(1) %0, align 4\n") == "ok"
-#guard modMsg (unnamed "  call void @h()\n" "1" hVoid) == "ok"
+#guard checkAtNvptx (unnamed "  call void @h()\n" "1" hVoid) == "ok"
 #guard reparse (unnamed "  call void @h()\n" "1" hVoid) == "ok"
 
 /-! ## A name the lexer refuses -/
@@ -293,26 +304,27 @@ def renamed (n : String) : List (Module × String) :=
    (withFunc n, n)]
 
 #guard ["", "a\x00b"].all fun n => (renamed n).all fun (m, f) =>
-  hasText (modMsg m) "which the lexer refuses after" &&
-    hasText (modMsg m) "empty name or NUL in a name" && startMsg m f == "ok" &&
+  hasText (checkAtNvptx m) "which the lexer refuses after" &&
+    hasText (checkAtNvptx m) "empty name or NUL in a name" && startMsg m f == "ok" &&
     hasText (reparse m) "empty name or NUL in a name"
-#guard modMsg (withLocal "r" "") == "unsupported: the name \"\" of a local in @k, which the lexer \
-  refuses after '%': empty name or NUL in a name"
-#guard hasText (modMsg (withLocal "entry" "a\x00b"))
+#guard checkAtNvptx (withLocal "r" "") == "unsupported: the name \"\" of a local in @k, which the \
+  lexer refuses after '%': empty name or NUL in a name"
+#guard hasText (checkAtNvptx (withLocal "entry" "a\x00b"))
   "of a local in @k, which the lexer refuses after '%'"
-#guard modMsg (withGlob "") == "unsupported: the name \"\" of a global or function, which the \
-  lexer refuses after '@': empty name or NUL in a name"
-#guard hasText (modMsg (withFunc "a\x00b")) "of a global or function, which the lexer refuses"
+#guard checkAtNvptx (withGlob "") == "unsupported: the name \"\" of a global or function, which \
+  the lexer refuses after '@': empty name or NUL in a name"
+#guard hasText (checkAtNvptx (withFunc "a\x00b")) "of a global or function, which the lexer refuses"
 -- a name the printer quotes (`%"a b"`, `"a b":`, `@"a b"`): accepted and read back
 #guard [withLocal "r" "a b", withLocal "0" "a b", withLocal "entry" "a b", withGlob "a b",
-  withFunc "a b"].all fun m => modMsg m == "ok" && reparse m == "ok"
+  withFunc "a b"].all fun m => checkAtNvptx m == "ok" && reparse m == "ok"
 
 -- a local whose index its function's table lacks: the printer writes `%""`
 /-- `kMod` with `@k`'s name table lacking its last entry, `%r`'s. -/
 def absent : Module :=
   { kMod with funcs := kMod.funcs.map fun f => { f with names := f.names.pop } }
 
-#guard hasText (modMsg absent) "the local %2 defined in @k has no name in the function's table"
+#guard hasText (checkAtNvptx absent)
+  "the local %2 defined in @k has no name in the function's table"
 #guard reparse absent == "line 6: empty name or NUL in a name"
 
 /-! ## A quoted label is a named block -/
@@ -413,6 +425,10 @@ def store1 : String := "store i32 1, ptr addrspace(1) %p"
 #guard (match parse (("source_filename = \"a\n".toUTF8.push 0xFF) ++ "\"\n".toUTF8) with
   | .ok _ => "ok"
   | .error e => e) == "line 2: string literal is not valid UTF-8"
+-- a named metadata's name whose escapes give bytes that are not UTF-8 (`!\FF`, a complete
+-- escape): refused, this library's restriction (the module keeps the name as a `String`,
+-- `Module.namedMD`)
+#guard parseMsg "!\\FF = !{}\n" == "line 1: a metadata name that is not valid UTF-8"
 #guard parseMsg "@\"a\n\\00\" = global i32 0\n" == "line 1: empty name or NUL in a name"
 
 /-! ## A named metadata's name is not empty -/
@@ -428,7 +444,7 @@ def rootsBack (m : Module) : List String :=
 
 -- the empty name: refused by the importer and by the start; its printed line `! = !{}` is refused
 -- by the parser, as by both llvm-as ("expected integer")
-#guard modMsg (withRoot "") == "not well formed: a named metadata of the empty name, printed \
+#guard checkAtNvptx (withRoot "") == "not well formed: a named metadata of the empty name, printed \
   `! = !{…}`, which no parser reads back as a named metadata (LangRef, \"Named Metadata\": a \
   name is the metadata prefix and a string of characters; llvm-as: \"expected integer\")"
 #guard hasText (startMsg (withRoot "") "k") "a named metadata of the empty name"
@@ -437,7 +453,7 @@ def rootsBack (m : Module) : List String :=
 -- every other name: printed with `\XX` escapes where a byte would not lex as itself, accepted,
 -- started and read back as the same name (both llvm-as read each printed line and print it back)
 #guard ["a", "1a", "a\x00b", "a\\b", "a b", "é", "-x", "$x", ".x", "_x", "\\"].all fun r =>
-  modMsg (withRoot r) == "ok" && startMsg (withRoot r) "k" == "ok" &&
+  checkAtNvptx (withRoot r) == "ok" && startMsg (withRoot r) "k" == "ok" &&
     rootsBack (withRoot r) == kMod.namedMD.toList.map (fun (q : String × List Nat) => q.1) ++ [r]
 #guard (["1a", "a\x00b", "a\\b", "a b", "é", "\\"].map fun r =>
   ((print (withRoot r)).splitOn "\n").filter fun (l : String) => l.startsWith "!") ==
@@ -446,5 +462,71 @@ def rootsBack (m : Module) : List String :=
 -- a name of the prefix `llvm.` spelled by an escape is that name, refused by the prefix rule
 #guard hasText (importMsg (kText ++ "!llvm\\2Ex = !{}\n"))
   "the named metadata !llvm.x, a name of the prefix 'llvm.'"
+
+/-- LangRef's defaults with the float entries `fs` at ABI and preferred alignment (a layout built
+by hand, not parsed). -/
+def withFloats (fs : List (Nat × Nat)) : Layout := { floats := fs, floatPrefs := fs }
+
+/-- The start's layout and shared-memory check of `l` with no globals and no dynamic bytes
+(`sharedCheck`): `"ok"` or its unsupported reason. -/
+def layoutStart (l : Layout) : String :=
+  match sharedCheck l [] 0 with
+  | .ok () => "ok"
+  | .error (.unsupported r) => r
+  | .error _ => "another fault"
+
+-- LangRef, "Data Layout", of f<size>: "Only values of <size> that are supported by the target will
+-- work"; a hand-built float entry at 24 bits is refused by the layout check, with the parser's
+-- message for `f24:32` (before its ", in datalayout specification" suffix), and by the start;
+-- at 32 bits it passes both
+#guard (withFloats [(24, 32)]).whyBad.map (· ++ ", in datalayout specification 'f24:32'") ==
+  (match Layout.parse "f24:32" with | .error e => some e | .ok _ => none)
+#guard hasText (((withFloats [(24, 32)]).whyBad).getD "")
+  "a datalayout float size that is no floating-point type's (16, 32, 64, 80 or 128 bits)"
+#guard (withFloats [(32, 32)]).whyBad == none
+#guard !sharedFits (withFloats [(24, 32)]) [] 0 && sharedFits (withFloats [(32, 32)]) [] 0
+#guard hasText (layoutStart (withFloats [(24, 32)]))
+  "the program's layout: a datalayout float size that is no floating-point type's"
+#guard layoutStart (withFloats [(32, 32)]) == "ok"
+
+/-- LangRef's defaults with a preferred float entry `(24, 32)`, a size no floating-point type has,
+in `floatPrefs` only (a layout built by hand, not parsed). -/
+def pref24 : Layout := { floatPrefs := (24, 32) :: ({} : Layout).floatPrefs }
+
+/-- LangRef's defaults with `f32`'s preferred alignment 8 below its ABI alignment 32, which the
+parser refuses written as `f32:32:8` (a layout built by hand, not parsed). -/
+def pref32 : Layout := { floatPrefs := Layout.set ({} : Layout).floatPrefs 32 8 }
+
+-- LangRef, "Data Layout", of <pref>: "It is an optional value that must be greater than or equal
+-- to <abi>. If omitted, the preceding : should also be omitted and <pref> will be equal to <abi>":
+-- the size rule reads the preferred tables' keys too, so `(24, 32)` in `floatPrefs` only is
+-- refused as `f24:32` is; a preferred alignment below its ABI one is refused with the parser's
+-- message for `f32:32:8`; both by the start's check too
+#guard pref24.whyBad == (withFloats [(24, 32)]).whyBad && pref24.whyBad.isSome
+#guard pref32.whyBad.map (· ++ ", in datalayout specification 'f32:32:8'") ==
+  (match Layout.parse "f32:32:8" with | .error e => some e | .ok _ => none)
+#guard hasText (pref32.whyBad.getD "") "a preferred alignment below its ABI alignment"
+#guard !sharedFits pref24 [] 0 && !sharedFits pref32 [] 0
+#guard hasText (layoutStart pref24) "the program's layout: a datalayout float size"
+#guard hasText (layoutStart pref32) "the program's layout: a preferred alignment below its ABI"
+-- a preferred table's sizes are checked as its ABI table's: `(0, 8)` in `vecPrefs` only
+#guard hasText (({ vecPrefs := (0, 8) :: ({} : Layout).vecPrefs } : Layout).whyBad.getD "")
+  "a datalayout type size not in [1,2^24)"
+-- every preferred table: one whose keys are not its ABI table's either way (an `ints` key
+-- `intPrefs` lacks; a pointer space `ptrPrefs` lacks; a float key `floats` lacks), and a preferred
+-- pointer, vector or aggregate alignment below its ABI one or no power of two times 8
+#guard ([{ intPrefs := [(8, 8)] }, { ptrs := [(6, 32, 32), (0, 64, 64)] },
+    { floats := [(32, 32)] }] : List Layout).all fun l =>
+  hasText (l.whyBad.getD "") "a datalayout preferred alignment table whose types are not its ABI"
+#guard ([{ ptrPrefs := [(0, 32)] }, { vecPrefs := [(64, 32), (128, 128)] }, { aggPref := 3 },
+    { intPrefs := [(8, 8), (16, 16), (32, 32), (64, 24)] }] : List Layout).all fun l =>
+  hasText (l.whyBad.getD "") "a preferred alignment below its ABI alignment"
+-- accepted: LangRef's defaults, the table's hand-built layout and each of its parsed layouts
+#guard (default : Layout).whyBad == none && Target.nvptxLayout.whyBad == none
+#guard Target.nvptx.layouts.all fun s => (Layout.parse s).toOption.map (·.whyBad) == some none
+-- `f24:32:16`, at a size no floating-point type has and a preferred alignment below its ABI one,
+-- is refused at its size, `whyBad`'s first failing test
+#guard (match Layout.parse "f24:32:16" with | .error e => e | .ok _ => "") ==
+  ((withFloats [(24, 32)]).whyBad.getD "") ++ ", in datalayout specification 'f24:32:16'"
 
 end MojoProofTest.ImportNames
