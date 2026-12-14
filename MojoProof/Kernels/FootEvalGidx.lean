@@ -534,11 +534,13 @@ theorem Kernel.strideTwo_eq {fn : Func} (h : Kernel.strideTwo fn = true) :
   next C hC => exact ⟨Nat.log2 C, hC.trans (congrArg some (beq_iff_eq.1 h))⟩
   next => exact absurd h Bool.false_ne_true
 
-/-- **A mask that keeps `tid.x`**, for every kernel `fn` and integer `m` that `Kernel.maskLit fn m`
-accepts: the kernel's literal stride `C` (`Kernel.fnStride`) is at most `2 ^ j` for some
-`j ≤ 32`, and `m` is `2 ^ j - 1`. -/
-theorem Kernel.maskLit_eq {fn : Func} {m : Int} (h : Kernel.maskLit fn m = true) :
-    ∃ C j, Kernel.fnStride fn = some C ∧ C ≤ 2 ^ j ∧ j ≤ 32 ∧ m = ((2 ^ j - 1 : Nat) : Int) := by
+/-- **A mask that keeps `tid.x`**, for every module `md`, kernel `fn` and integer `m` that
+`Kernel.maskLit md fn m` accepts: the kernel's literal stride `C` (`Kernel.fnStride`), or the
+bound on its block that its launch check asks (`Kernel.blockCap`) if that is less, is at most
+`2 ^ j` for some `j ≤ 32`, and `m` is `2 ^ j - 1`. -/
+theorem Kernel.maskLit_eq {md : Module} {fn : Func} {m : Int} (h : Kernel.maskLit md fn m = true) :
+    ∃ C j, Kernel.fnStride fn = some C ∧ min C ((Kernel.blockCap md fn).getD C) ≤ 2 ^ j ∧
+      j ≤ 32 ∧ m = ((2 ^ j - 1 : Nat) : Int) := by
   unfold Kernel.maskLit at h
   split at h
   next C hC =>
@@ -547,6 +549,12 @@ theorem Kernel.maskLit_eq {fn : Func} {m : Int} (h : Kernel.maskLit fn m = true)
     refine ⟨C, Nat.log2 (m.toNat + 1), hC, by rw [← hp]; exact hCm, hj, ?_⟩
     rw [← hp, Nat.add_sub_cancel, Int.toNat_of_nonneg h0]
   next => exact absurd h Bool.false_ne_true
+
+-- `Kernel.maskLit_eq`'s former statement, for a kernel whose launch check bounds no block
+example {md : Module} {fn : Func} {m : Int} (h : Kernel.maskLit md fn m = true)
+    (hc : Kernel.blockCap md fn = none) :
+    ∃ C j, Kernel.fnStride fn = some C ∧ C ≤ 2 ^ j ∧ j ≤ 32 ∧ m = ((2 ^ j - 1 : Nat) : Int) := by
+  simpa [hc] using Kernel.maskLit_eq h
 
 /-- **A special register's operand with a value is the launch's word**, for every program `P`,
 kernel `fn`, valid launch `L`, thread number `n`, fuel, valuation `V` of `P`, `fn` and thread
@@ -785,7 +793,8 @@ footprint `F` that `Kernel.footOf P fn paths` gives, launch `L` of its launch te
 `P`, `fn` and thread `n`'s environment, if `t` has a value at the entry valuation and node values
 of the path's last block, it is the i32 word of `tid.x`: the register itself
 (`Kernel.isSreg_lastWith`), or its `and` with a mask `2 ^ j - 1` at least the literal stride `C`
-less one (`Kernel.maskLit_eq`), which keeps `tid.x < C` (`Kernel.Foot.tid_lt`,
+less one, or the bound on the block its launch check asks less one if that is less
+(`Kernel.maskLit_eq`), which keeps `tid.x`, below both (`Kernel.Foot.tid_cap`,
 `intBin_and_mask`). On every valuation, not only along a run. -/
 theorem Kernel.isTid32_eval {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
@@ -816,7 +825,7 @@ theorem Kernel.isTid32_eval {P : Program} {fn : Func}
           · exact List.mem_cons_of_mem _ (hq₂.subset h))
       have e := Kernel.isSreg_lastWith hv hx₂ hs hP hfn hE hbx
       obtain ⟨C, j, hC, hCj, hj, rfl⟩ := Kernel.maskLit_eq hm
-      have htC := Kernel.Foot.tid_lt hF hL hn hC
+      have htC := Kernel.Foot.tid_cap hF hL hn hC
       simp only [SVal.eval, BitVec.ofInt_natCast] at hky
       cases hky
       subst e

@@ -471,6 +471,36 @@ def Kernel.loadW (fn : Func) (fuel : Nat) (ctx : List Summary) (v : SVal) : Opti
     else none
   | _ => none
 
+/-- **A mask of the bits a word may set**, for width `w`, at depth `d`, of an operand `v` of the
+block heading `ctx`: a number whose set bits include every set bit of `v`'s value when that value
+is a word of width `w` (`Kernel.bitsOf_sound`): a constant's own bits (its `w`-bit word); or (at a
+positive depth) a special register's (`Kernel.sregOf` at `r` and dimension `a`) bits below the bit
+length of `r.hi a - 1`, its largest value on a valid launch (`2 ^ 10 - 1` at `tid.x`,
+`2 ^ 31 - 1` at `ctaid.x`); an `and`'s the `&&&` of its operands' masks at the depth below; an
+`or`'s, with or without `disjoint`, their `|||`; a `shl`'s by a constant `k` below `w` its first
+operand's mask shifted left by `k` and cut to its low `w` bits, the shift amount compared with `w`
+before any shift (each a mask whatever the flags, a `poison` result being no word); every bit
+below `w` (`2 ^ w - 1`) otherwise, a `shl` by `w` or more among them. The known bits `Kernel.wordWith` reads an `or disjoint`
+with. -/
+def Kernel.bitsOf (P : Program) (fn : Func) (fuel w : Nat) : Nat → List Summary → SVal → Nat
+  | 0, _, v => match v with
+    | .int _ c => (BitVec.ofInt w c).toNat
+    | _ => 2 ^ w - 1
+  | d + 1, ctx, v => match v with
+    | .int _ c => (BitVec.ofInt w c).toNat
+    | _ => match Kernel.sregOf P fn fuel ctx v with
+      | some (r, a) => 2 ^ ((r.hi a - 1).log2 + 1) - 1
+      | none => match Kernel.nodeOf fuel ctx v with
+        | some (ctx₁, .bin .and _ _ a b) =>
+          Kernel.bitsOf P fn fuel w d ctx₁ a &&& Kernel.bitsOf P fn fuel w d ctx₁ b
+        | some (ctx₁, .bin .or _ _ a b) =>
+          Kernel.bitsOf P fn fuel w d ctx₁ a ||| Kernel.bitsOf P fn fuel w d ctx₁ b
+        | some (ctx₁, .bin .shl _ _ a (.int _ c)) =>
+          if (BitVec.ofInt w c).toNat < w then
+            (Kernel.bitsOf P fn fuel w d ctx₁ a <<< (BitVec.ofInt w c).toNat) % 2 ^ w
+          else 2 ^ w - 1
+        | _ => 2 ^ w - 1
+
 /-- **The width of a defined word**, for the parameters `sc` of the footprint's scalars, whether
 held integer loads are read (`ld`), at
 depth `d`, of an operand `v` of the block heading `ctx`: `some w` when `v` is an integer constant
@@ -482,13 +512,16 @@ scalar, a word of its width by `Kernel.Foot.Pre`'s field `scalars`), a `trunc` t
 defined word of more bits at the depth below, a `zext` or `sext` to `w` bits of one of fewer
 (LangRef, "'trunc' Instruction", "'zext' Instruction", "'sext' Instruction", Arguments: a cast
 of another width is no instruction), an integer operation with no flag at width
-`w` on two defined words of width `w` at the depth below that `Kernel.binOkAt` accepts, (width
+`w` on two defined words of width `w` at the depth below that `Kernel.binOkAt` accepts, or an
+`or disjoint` of two such words whose masks at the depth below (`Kernel.bitsOf`) share no set bit
+(LangRef, "'or' Instruction": `disjoint` makes it `poison` only where both operands have a one in
+the same bit position), (width
 1) an `icmp` at width `w'` of two defined words of width `w'` at the depth below, or a `select`
 whose condition is a defined word of width 1 and whose two arms are defined words of width `w` at
 the depth below (`selectV` picks an arm by the condition's bit 0), or, when `ld` holds, a held
 integer load of width `w` (`Kernel.loadW`); `none` otherwise: an operand that may be `poison` or
 `undef` (a parameter that is no scalar, a loaded value when `ld` is `false`, an operation with
-flags, a shift by a register) has none. -/
+flags but an `or disjoint` of operands with disjoint masks, a shift by a register) has none. -/
 def Kernel.wordWith (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ld : Bool) :
     Nat → List Summary → SVal → Option Nat
   | 0, _, v => match v with
@@ -516,7 +549,9 @@ def Kernel.wordWith (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ld :
               else none
             | none => none
           | some (ctx₁, .bin op fl w a b) =>
-            if fl.nuw = false ∧ fl.nsw = false ∧ fl.exact = false ∧ fl.disjoint = false ∧
+            if fl.nuw = false ∧ fl.nsw = false ∧ fl.exact = false ∧
+                (fl.disjoint = false ∨ op = .or ∧
+                  Kernel.bitsOf P fn fuel w d ctx₁ a &&& Kernel.bitsOf P fn fuel w d ctx₁ b = 0) ∧
                 Kernel.wordWith P fn fuel sc ld d ctx₁ a = some w ∧
                 Kernel.wordWith P fn fuel sc ld d ctx₁ b = some w ∧
                 Kernel.binOkAt P fn fuel ctx₁ op w a b = true then
@@ -1950,7 +1985,7 @@ theorem Kernel.Foot.Pre.start {P : Program} {fn : Func}
     (hP : F.Pre fn P.layout args m) (hf : fn.check P.module = .ok ())
     (hg : ∀ g ∈ P.module.globals.toList,
       g.addrSpace = 3 ∧ (g.init = none ∧ g.isConst = false ∨ g.init = some .undef))
-    (ch : Nat → Nat) (oracle : Nat → Nat → Nat) (hfn : P.entry fn.name = some fn := by rfl)
+    (ch : Nat → Nat) (oracle : Nat → Nat → Nat) (hfn : P.entry fn.name = some fn := by mojo_entry)
     (hsh : sharedFits P.layout P.module.globals.toList L.dynShared = true := by rfl) :
     ∃ g c, Sem.Grid.start P fn L args m ch oracle = .ok (g, c) := by
   replace hL := Kernel.footOf_launch hF hL
@@ -1994,7 +2029,7 @@ theorem Kernel.Foot.Pre.scalar_regs {P : Program} {fn : Func}
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
     {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hP : F.Pre fn P.layout args m)
     (h : Grid.start P fn L args m ch oracle = .ok (g, c))
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ k < g.threads.size, ∃ t f, g.threads[k]? = some (.run t) ∧ t.frames = [f] ∧
       ∀ s ∈ F.scalars, ∀ r, Kernel.paramOf fn r = some s.param →
         ∃ v : BitVec s.width, args[s.param]? = some (.bits s.width v) ∧ v.toNat < s.bound ∧

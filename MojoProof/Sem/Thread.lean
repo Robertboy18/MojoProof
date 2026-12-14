@@ -705,38 +705,41 @@ def _root_.MojoProof.LLVM.Module.ptxBound (md : Module) : Option Nat :=
 def ptxText (n : Nat) : String := s!"{n / 10}.{n % 10}"
 
 /-- The reason a launch of function `fn` of module `md` is refused for its target, if it is.
-First, a function of `md` whose attributes hold `"target-cpu"` or `"target-features"` twice
-(`Func.dupKey`; this library's restriction, since which one LLVM reads of a repeated string
-attribute is not guessed); a function whose `"target-cpu"` value (`Func.cpu`) names no target of
-PTX's `.target` list (`ptxTarget?`: `sm_999`, `sm_80x`, `sm_21` and the empty string are refused),
-no processor of the pinned NVPTX backend (`nvptxCpu`: `sm_10` to `sm_13`; this library's
-restriction to the one compiler whose output it reads), or a target below `sm_30` (`smTarget`:
-`sm_20`; this library's restriction, since PTX's launch limits there are below `Launch.Valid`'s);
-a function whose `"target-features"` (`Func.feats`) has a `+ptx` item that names no feature of the
-pinned backend (`ptxVersion?`, `nvptxPtx`: `+ptx999`, `+ptx08`, `+ptx13`, `+ptx30`; this library's
-restriction, since what another compiler makes of such an item is not checked), or a negative item
-`-ptx...` or `-sm_...` (this library's restriction: it reads only the positive items, and with a
-negative one the version or target the code generator takes depends on its resolution of the
-features, which is not checked); two different `+ptxNN` values, in one function or in two
-(`Func.ptxs`, `twoOf`: this library's restriction, one PTX ISA version per module); a function whose
-`"target-features"` has an item `+sm_X` when `sm_X` is not the module's target (`Module.cpu`, an
-unknown one included: this library's restriction, since the code generator reads the target of a
-function from both attributes). Else the first call, in `fn` or in a function of `md` (reachable or
-not), of an intrinsic declaration of `md` or of an inline-assembly form (`AsmCall.ofText?`) whose
-row (`Intrinsic.minTarget` of the member of `Intrinsic.gated` whose LLVM name, `Intrinsic.name`, is
-the declaration's; `AsmCall.minTarget`) the module does not meet (`Func.gatedCall`): it meets a row
-when the number of its target, `Module.cpu`, is at least the row's `sm` and its `lib` (an unknown
-target counts as 0, so it meets the version-only rows' `sm` 0 and no other), and its PTX ISA
-version bound, `Module.ptxBound`, is at least the row's `ptx` (an unknown bound meets none). The
-message says which of the four is unmet: PTX's target, this library's target, PTX's version, or
-this library's version (a row with `Req.ptxWhy`, whose reason it gives). The rows
-the module meets are set aside first, by their numbers, so a module that meets every row compares
-no names; the names of `Intrinsic.gated` are distinct, so this finds what a search of the whole
-table by name finds. No function's target depends on `fn`, so the check at the launch of the kernel
-and the check at each call agree. The attribute groups are read in one map (`Module.groupMap`,
-built once: `Func.dupKey`, `Func.cpu`, `Func.feats` and `Func.ptxs` at it, and `Module.cpuIn` and
-`Module.ptxBoundIn`, `Module.cpu` and `Module.ptxBound` at it). -/
+First, for a module whose triple is not NVPTX's, what `Module.offTargetBad` refuses (an `nvvm.`
+named metadata or function attribute, a `"target-cpu"` or `"target-features"` attribute, an
+`addrspacecast`): the checks below and the semantics read these as NVPTX's. Then a function of `md`
+whose attributes hold `"target-cpu"` or `"target-features"` twice (`Func.dupKey`; this library's
+restriction, since which one LLVM reads of a repeated string attribute is not guessed); a function
+whose `"target-cpu"` value (`Func.cpu`) names no target of PTX's `.target` list (`ptxTarget?`:
+`sm_999`, `sm_80x`, `sm_21` and the empty string are refused), no processor of the pinned NVPTX
+backend (`nvptxCpu`: `sm_10` to `sm_13`; this library's restriction to the one compiler whose output
+it reads), or a target below `sm_30` (`smTarget`: `sm_20`; this library's restriction, since PTX's
+launch limits there are below `Launch.Valid`'s); a function whose `"target-features"` (`Func.feats`)
+has a `+ptx` item that names no feature of the pinned backend (`ptxVersion?`, `nvptxPtx`: `+ptx999`,
+`+ptx08`, `+ptx13`, `+ptx30`; this library's restriction, since what another compiler makes of such
+an item is not checked), or a negative item `-ptx...` or `-sm_...` (this library's restriction: it
+reads only the positive items, and with a negative one the version or target the code generator
+takes depends on its resolution of the features, which is not checked); two different `+ptxNN`
+values, in one function or in two (`Func.ptxs`, `twoOf`: this library's restriction, one PTX ISA
+version per module); a function whose `"target-features"` has an item `+sm_X` when `sm_X` is not the
+module's target (`Module.cpu`, an unknown one included: this library's restriction, since the code
+generator reads the target of a function from both attributes). Else the first call, in `fn` or in a
+function of `md` (reachable or not), of an intrinsic declaration of `md` or of an inline-assembly
+form (`AsmCall.ofText?`) whose row (`Intrinsic.minTarget` of the member of `Intrinsic.gated` whose
+LLVM name, `Intrinsic.name`, is the declaration's; `AsmCall.minTarget`) the module does not meet
+(`Func.gatedCall`): it meets a row when the number of its target, `Module.cpu`, is at least the
+row's `sm` and its `lib` (an unknown target counts as 0, so it meets the version-only rows' `sm` 0
+and no other), and its PTX ISA version bound, `Module.ptxBound`, is at least the row's `ptx` (an
+unknown bound meets none). The message says which of the four is unmet: PTX's target, this library's
+target, PTX's version, or this library's version (a row with `Req.ptxWhy`, whose reason it gives).
+The rows the module meets are set aside first, by their numbers, so a module that meets every row
+compares no names; the names of `Intrinsic.gated` are distinct, so this finds what a search of the
+whole table by name finds. No function's target depends on `fn`, so the check at the launch of the
+kernel and the check at each call agree. The attribute groups are read in one map
+(`Module.groupMap`, built once: `Func.dupKey`, `Func.cpu`, `Func.feats` and `Func.ptxs` at it, and
+`Module.cpuIn` and `Module.ptxBoundIn`, `Module.cpu` and `Module.ptxBound` at it). -/
 def _root_.MojoProof.LLVM.Func.targetBad (md : Module) (fn : Func) : Option String :=
+  md.offTargetBad.orElse fun _ =>
   let fs := md.funcs.toList
   let gm := md.groupMap
   let cpu := md.cpuIn gm
@@ -891,53 +894,50 @@ metadata node holding a typed value that is no constant of its type, no named me
 empty name (`MD.namedWhy`), no operand of
 `!llvm.module.flags` that is no module flag or a flag of behavior 3 (Require) or a flag of an
 identifier outside the closed list `MD.flagRuleWhy` admits or whose value rule is broken or not
-checked, no `!nvvm.annotations` entry `MD.annot` does not read or whose global is no `ptx_kernel`
-definition of `md` (`MD.namedWhy`), no other named metadata of the prefix `llvm.`, no attribute
-group ID defined twice and no group with no attributes (`Module.groupsBad`), no `ptx_kernel`
-definition of `md`, `fn` or another, whose launch limits `Module.limitsBad` refuses (its
-`!nvvm.annotations` keys with the names of its string attributes: a key twice, the attribute
+checked, no `!nvvm.annotations` entry `MD.annot` does not read or whose global is no kernel
+definition of `md` (`MD.namedWhy`, `Func.kernel`), no other named metadata of the prefix `llvm.`, no
+attribute group ID defined twice and no group with no attributes (`Module.groupsBad`), no kernel
+definition of `md` (`Func.kernel`), `fn` or another, whose launch limits `Module.limitsBad` refuses
+(its `!nvvm.annotations` keys with the names of its string attributes: a key twice, the attribute
 `"nvvm.maxntid"` or `"nvvm.reqntid"` twice, or `reqntid` with `maxntid`, `MD.limitsWhy`: PTX ISA
 9.5, section 11.5.3), and no statement of `fn` with two attachments of one kind, an attachment whose
 node no definition gives, an attachment of a kind other than `!invariant.load` and `!noundef`, or
 one of these on an instruction other than a load or whose node is not empty (`Module.mdBad` at
 `[fn]`, the importer's rule, by one index of the nodes: the start reads a kernel's whole
-`!nvvm.annotations`, `Func.annots`; `Func.loadMdBad`: LangRef, "Metadata" and "'load'
-Instruction"; so the step applies either promise only at a resolved empty node,
-`Func.loadMd_empty`), no global initializer that is no constant of its global's type
-(`Module.initBad`, the importer's rule: "Global Variables"), and no declaration that is no
-supported intrinsic by its name and signature or that has a parameter marked `byval`
-(`Func.declBad`, the importer's rule: `Intrinsic.ofDecl`, "Parameter Attributes"). These checks
-read no argument: the start runs them before it reads one; a reason of `Module.mdBad` that opens
-with "unsupported: " is thrown without it, as the fault names its class, and one of the class
-"not well formed: " is thrown whole as an unsupported fault (`Fault` has no class for a module
-LLVM refuses, so the fault reads "unsupported: not well formed: ..."). The
-pairs of function attributes LangRef forbids together (`Attr.pairBad`, the importer's check)
-each hold one attribute this check refuses below (`alwaysinline`, `optnone`, `minsize` or
-`optsize`), and a declaration's `sret` parameter is refused below too (an intrinsic's parameter
-attributes). Then
+`!nvvm.annotations`, `Func.annots`; `Func.loadMdBad`: LangRef, "Metadata" and "'load' Instruction";
+so the step applies either promise only at a resolved empty node, `Func.loadMd_empty`), no global
+initializer that is no constant of its global's type (`Module.initBad`, the importer's rule: "Global
+Variables"), and no declaration that is no supported intrinsic by its name and signature or that has
+a parameter marked `byval` (`Func.declBad`, the importer's rule: `Intrinsic.ofDecl`, "Parameter
+Attributes"). These checks read no argument: the start runs them before it reads one; a reason of
+`Module.mdBad` that opens with "unsupported: " is thrown without it, as the fault names its class,
+and one of the class "not well formed: " is thrown whole as an unsupported fault (`Fault` has no
+class for a module LLVM refuses, so the fault reads "unsupported: not well formed: ..."). The pairs
+of function attributes LangRef forbids together (`Attr.pairBad`, the importer's check) each hold one
+attribute this check refuses below (`alwaysinline`, `optnone`, `minsize` or `optsize`), and a
+declaration's `sret` parameter is refused below too (an intrinsic's parameter attributes). Then
 parameter and return attributes `noundef`, `nonnull`, `range` and `align` (`withAttrs`) on every
 function. A defined function may have the function attributes `norecurse` (checked at calls),
 `convergent`, `noinline`, `nounwind` and the string attributes of `strAttrs`, and `byval`
 parameters, with `readonly`, `noundef` and `nonnull` only (`launchArgs` puts a `byval` copy at a
-nonzero address, so `nonnull` and `noundef` hold of it). A parameter of a defined function that
-no operand of the function mentions (`Func.uses`) may also have `nofree`, `readnone`, `readonly`,
-`writeonly`, `captures(none)` and `nocapture`: each promises something of the ways the function
-uses that pointer (LangRef, "Parameter Attributes": "the function does not dereference that
-pointer argument", "the callee does not free the pointer argument", "the callee does not capture
-the pointer"), and a function that never reads the parameter uses it in none (Triton's two
-trailing scratch pointers). A declaration checked as member `i` (the
-member the program's `intrinsics` gives its name, at a call) is unsupported unless it declares `i`
-(`Func.declares`: `i`'s LLVM name and signature are its own, as `Intrinsic.ofDecl` requires, so a
-`Program` built otherwise cannot run `ctlz` on `i32` into a register of type `i64`). An intrinsic
-declaration may make the promises its member keeps (`Intrinsic.effects`; LangRef, "Function
-Attributes", "Parameter Attributes"): `nounwind`, `nocallback`, `nofree` and the strings of
-`strAttrs` always (no intrinsic here raises, calls back into the module or frees memory); `cold`
-always (a hint: "This attribute indicates that this function is rarely called"); `noreturn` only
-if every call of it stops the run (`Effects.aborts`:
-`trap`; "This produces undefined behavior at runtime if the function ever does dynamically return");
-`nosync`, `willreturn` and `nocreateundeforpoison` (checked at calls) only if it completes alone,
-and `mustprogress` ("the function is required to return, unwind, or interact with the environment
-in an observable way") only then too, since such a member returns;
+nonzero address, so `nonnull` and `noundef` hold of it). A parameter of a defined function that no
+operand of the function mentions (`Func.uses`) may also have `nofree`, `readnone`, `readonly`,
+`writeonly`, `captures(none)` and `nocapture`: each promises something of the ways the function uses
+that pointer (LangRef, "Parameter Attributes": "the function does not dereference that pointer
+argument", "the callee does not free the pointer argument", "the callee does not capture the
+pointer"), and a function that never reads the parameter uses it in none (Triton's two trailing
+scratch pointers). A declaration checked as member `i` (the member the program's `intrinsics` gives
+its name, at a call) is unsupported unless it declares `i` (`Func.declares`: `i`'s LLVM name and
+signature are its own, as `Intrinsic.ofDecl` requires, so a `Program` built otherwise cannot run
+`ctlz` on `i32` into a register of type `i64`). An intrinsic declaration may make the promises its
+member keeps (`Intrinsic.effects`; LangRef, "Function Attributes", "Parameter Attributes"):
+`nounwind`, `nocallback`, `nofree` and the strings of `strAttrs` always (no intrinsic here raises,
+calls back into the module or frees memory); `cold` always (a hint: "This attribute indicates that
+this function is rarely called"); `noreturn` only if every call of it stops the run
+(`Effects.aborts`: `trap`; "This produces undefined behavior at runtime if the function ever does
+dynamically return"); `nosync`, `willreturn` and `nocreateundeforpoison` (checked at calls) only if
+it completes alone, and `mustprogress` ("the function is required to return, unwind, or interact
+with the environment in an observable way") only then too, since such a member returns;
 `speculatable` only if it has no effect but its result; `memory(...)` only if it allows the member's
 accesses (all memory, read and written, for one that orders other memory); the parameter attributes
 `captures(none)` (no intrinsic here keeps a pointer), `readonly` unless it writes through its
@@ -955,31 +955,30 @@ a run with a pointer base, `Eval.gepSteps`). A function's statements and termina
 not, must be of the written forms LangRef admits (`Func.staticBad`: each operand of the class its
 opcode requires, `Inst.classBad`, and at a position LangRef fixes, `Inst.operandBad`, such as a
 `load`'s address a pointer and an `alloca`'s count an integer; a `switch` on an integer,
-`Term.classBad`; a `select`'s condition `i1` or `<n x i1>` with arms of one first-class type, of
-`n` lanes for `<n x i1>`, and no fast-math flag but `contract` on a floating-point result; an
-extract's index an `i64` constant multiple of the result's length with the result inside the
-source), and its `ret`s of the form LangRef admits at its result type (`Term.retBad`: no `ret
-void` in a non-void function, no `ret` with a value in a void one): another is unsupported, with
-the reason `Func.staticBad` gives, which names each refused flag. A defined function of a module
-whose functions give different `"target-cpu"` values is unsupported (`Module.cpuMixed`, this
-library's restriction: PTX allows several `.target` directives, PTX ISA 9.5 section 11.1.2). A
-defined function `fn` is unsupported when a function of `md` holds `"target-cpu"` or
-`"target-features"` twice (`Func.dupKey`), or has a `"target-cpu"` that names no target of PTX's
-`.target` list (PTX ISA 9.5
-section 11.1.2), no processor of the pinned NVPTX backend (`nvptxCpus`) or a target below `sm_30`
-(`smTarget`, this library's restrictions), or when it or any function of `md` calls an intrinsic or
-an inline-assembly form whose row (`Intrinsic.minTarget`, `AsmCall.minTarget`: from the Target ISA
-Notes and PTX ISA Notes of its PTX instruction, with this library's sm_70 for the barrier and the
-shuffles and its PTX ISA versions for the barrier and `rsqrt.approx.ftz.f32`) the module's target
-(`Module.cpu`: the one value the defined functions which state one give) and its PTX ISA version
-bound (`Module.ptxBound`) do not meet, an unknown target or bound included, or when a `+ptx` feature
-names no feature of the pinned backend (`nvptxPtx`), a negative `-ptx` or `-sm_` feature is written,
-two `+ptxNN` features differ or a `+sm_` feature names another target (`Func.targetBad`): such PTX
-does not assemble, its target or version is not known, or its meaning is not the one the semantics
-gives. A defined function whose name no function `md` defines has (`Module.defines`) is unsupported:
-a launch runs a kernel of its module (CUDA Driver API, `cuModuleGetFunction`), and the importer's
-checks are of the module's functions; a function with the name of one of `md`'s and another body
-passes. -/
+`Term.classBad`; a `select`'s condition `i1` or `<n x i1>` with arms of one first-class type, of `n`
+lanes for `<n x i1>`, and no fast-math flag but `contract` on a floating-point result; an extract's
+index an `i64` constant multiple of the result's length with the result inside the source), and its
+`ret`s of the form LangRef admits at its result type (`Term.retBad`: no `ret void` in a non-void
+function, no `ret` with a value in a void one): another is unsupported, with the reason
+`Func.staticBad` gives, which names each refused flag. A defined function of a module whose
+functions give different `"target-cpu"` values is unsupported (`Module.cpuMixed`, this library's
+restriction: PTX allows several `.target` directives, PTX ISA 9.5 section 11.1.2). A defined
+function `fn` is unsupported when a function of `md` holds `"target-cpu"` or `"target-features"`
+twice (`Func.dupKey`), or has a `"target-cpu"` that names no target of PTX's `.target` list (PTX ISA
+9.5 section 11.1.2), no processor of the pinned NVPTX backend (`nvptxCpus`) or a target below
+`sm_30` (`smTarget`, this library's restrictions), or when it or any function of `md` calls an
+intrinsic or an inline-assembly form whose row (`Intrinsic.minTarget`, `AsmCall.minTarget`: from the
+Target ISA Notes and PTX ISA Notes of its PTX instruction, with this library's sm_70 for the barrier
+and the shuffles and its PTX ISA versions for the barrier and `rsqrt.approx.ftz.f32`) the module's
+target (`Module.cpu`: the one value the defined functions which state one give) and its PTX ISA
+version bound (`Module.ptxBound`) do not meet, an unknown target or bound included, or when a `+ptx`
+feature names no feature of the pinned backend (`nvptxPtx`), a negative `-ptx` or `-sm_` feature is
+written, two `+ptxNN` features differ or a `+sm_` feature names another target (`Func.targetBad`):
+such PTX does not assemble, its target or version is not known, or its meaning is not the one the
+semantics gives. A defined function whose name no function `md` defines has (`Module.defines`) is
+unsupported: a launch runs a kernel of its module (CUDA Driver API, `cuModuleGetFunction`), and the
+importer's checks are of the module's functions; a function with the name of one of `md`'s and
+another body passes. -/
 def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intrinsic := none) :
     Except Fault Unit := do
   let decl := fn.blocks.isEmpty

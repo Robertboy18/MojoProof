@@ -60,8 +60,8 @@ proof line (docs/proofs/safe.md, "The spec-free mode").
   declaration's start, the kernel's in a `decide +kernel` included, compared only at the
   elaborator's own checks, none of which runs inside the kernel: the kernel's allocations in the
   `decide +kernel` of `n.apart` are counted only at the elaborator's next check, and none follows
-  the decision (`n.apart` passes `Kernel.sound_apart`'s `hfn` as the term `rfl`; by its default,
-  the tactic `rfl`, a check would run after the decision and fail once the decision's allocations
+  the decision (`n.apart` proves `Kernel.sound_apart`'s `hfn` by `mojo_entry` in a `have` before
+  the decision; an argument's tactic would run after it and fail once the decision's allocations
   pass the limit). The kernel's is the count of its own type checker's steps, compared as it goes
   (past the limit the decision fails with `(kernel) deterministic timeout`). So the limit bounds
   the elaborator's work and the kernel's steps, not the kernel's allocations in this decision.
@@ -176,10 +176,12 @@ abbrev Kernel.Admits (contract : Bool) (prog : Program) (fn : Func) (L : Launch)
 
 /-- **The spec-free theorem from the paths, with or without `fmul contract`.** For every flag
 `contract`, program `prog`, kernel `fn` that is the module's `ptx_kernel` definition of its name
-(`Program.entry`, by `rfl` at a concrete module) and list of paths `paths` that start at `fn`'s
-first block and are accepted from position 0 (`coversEntryWith contract`; `coversEntry` at
-`contract := false`, the `example` after it), and every launch `L`, arguments `args` and memory
-`m` whose pointer bytes are known (`Mem.BytesIn`), the kernel is safe (`Kernel.Safe`) at the
+(`Program.entry`; by default `mojo_entry`: `rfl`, else `rfl` at all transparency, which unfolds a
+module whose functions are mapped by `Array.map`, else an error naming the entry check) and list of
+paths `paths` that start at `fn`'s first block and are accepted from position 0 (`coversEntryWith
+contract`; `coversEntry` at `contract := false`, the `example` after it), and every launch `L`,
+arguments `args` and memory `m` whose pointer bytes are known (`Mem.BytesIn`), the kernel is safe
+(`Kernel.Safe`) at the
 admission `Kernel.Admits contract` for the observation of the blocks: at every choice and oracle
 it admits, the launch starts, no reachable grid faults or races, every execution ends, and every
 schedule ends with the same blocks (`MojoProof.Sym.Kernel.sound_eval` at each admitted choice
@@ -188,7 +190,7 @@ theorem Kernel.safe_of_admits {contract : Bool} {prog : Program} {fn : Func}
     {paths : List (List (Nat × List MojoProof.Sym.Cond × MojoProof.Sym.Summary))}
     (hc : MojoProof.Sym.coversEntryWith contract prog fn paths = true)
     (L : Launch) (args : List Val) (m : Mem) (hm : m.BytesIn m.Known)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Safe prog fn L args m (Kernel.Admits contract prog fn L args m paths)
       (fun m => some m.blocks) := by
   intro ch ω ha
@@ -226,7 +228,8 @@ def Kernel.admitsWalk (contract : Bool) (prog : Program) (fn : Func) (L : Launch
 
 /-- **The spec-free theorem from a table of block summaries, with or without
 `fmul contract`.** For every flag `contract`, program `prog`, kernel `fn` that is the module's
-`ptx_kernel` definition of its name (`Program.entry`, by `rfl` at a concrete module), table
+`ptx_kernel` definition of its name (`Program.entry`, by default as at
+`Kernel.safe_of_admits`), table
 `sums` that `MojoProof.Sym.coversTable contract` accepts (each summary the block checker's from
 after its block's `phi`s), fuel, and every launch `L`, arguments `args` and memory `m` whose
 pointer bytes are known (`Mem.BytesIn`), the kernel is safe (`Kernel.Safe`) at the admission
@@ -242,7 +245,7 @@ theorem Kernel.safe_of_walks {contract : Bool} {prog : Program} {fn : Func}
     {sums : List (Nat × MojoProof.Sym.Summary)}
     (ht : MojoProof.Sym.coversTable contract prog fn sums = true) (fuel : Nat) (L : Launch)
     (args : List Val) (m : Mem) (hm : m.BytesIn m.Known)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Safe prog fn L args m
       (fun ch ω => Kernel.admitsWalk contract prog fn L args m sums fuel ch ω = true)
       (fun m => some m.blocks) := fun ch ω ha =>
@@ -379,8 +382,9 @@ syntax (name := mojoSafe) "mojo_safe " ident " := " term:max term:max (&" contra
     (&" data " term:max)?)? : command
 
 /-- Elaborates `mojo_safe`; `unsafe` because it evaluates the function and the admission's
-first failure. -/
-@[command_elab mojoSafe] unsafe def elabMojoSafe : CommandElab := fun stx => do
+first failure. A refusal restores the environment from before the command (`rollback`): it adds
+nothing. -/
+@[command_elab mojoSafe] unsafe def elabMojoSafe : CommandElab := fun stx => rollback do
   let n := stx[1].getId
   let ns ← getCurrNamespace
   let base := ns ++ n
@@ -563,8 +567,8 @@ first failure. -/
   -- 4. `n.safe`: an earlier theorem of the same statement, or one added
   let (safeE, safeT) ← liftTermElabM do
     let e ← Term.elabTerm (← if sumsN?.isSome then
-        `($(mkCIdent ``Kernel.safe_of_walks) (hfn := rfl) $(mkCIdent coversN) $Fq)
-      else `($(mkCIdent ``Kernel.safe_of_admits) (hfn := rfl) $(mkCIdent coversN))) none
+        `($(mkCIdent ``Kernel.safe_of_walks) (hfn := by mojo_entry) $(mkCIdent coversN) $Fq)
+      else `($(mkCIdent ``Kernel.safe_of_admits) (hfn := by mojo_entry) $(mkCIdent coversN))) none
     Term.synthesizeSyntheticMVarsNoPostponing
     let e ← instantiateMVars e
     pure (e, ← inferType e)
@@ -657,7 +661,8 @@ first failure. -/
     (← `($(mkCIdent ``MojoProof.Sem.Kernel.Sound) $Pstx $fnstx $L $args $m
         (fun ch' ω' => ch' = $ch ∧ ω' = $ω) (fun m => some m.blocks)
         ($(mkCIdent ``MojoProof.Sem.Kernel.Apart) (fun a => (($Pstx).layout.ptr a).1))))
-    (← `($(mkCIdent ``MojoProof.Sem.Kernel.sound_apart) (hfn := rfl) $hc $hm $hf
+    (← `(have hfn : ($Pstx).entry ($fnstx).name = some $fnstx := (by mojo_entry);
+        $(mkCIdent ``MojoProof.Sem.Kernel.sound_apart) (hfn := hfn) $hc $hm $hf
         (by decide +kernel))) m!" ({fnText})"
   let atWhat := if sumsN?.isSome then
       s!"the walks of the threads (`Kernel.walks_covers` at `{coversN}`)" else s!"`{coversN}`"

@@ -23,7 +23,7 @@ the imported ones by `rfl` (`range_prog`, `ptr_prog`):
   before) fails `Kernel.attrsOk` (`ptr_zero`), and so does a pointer to that block at address 16
   (`ptr_16`). At the witness the attributes give the arguments back on every memory that keeps its
   blocks, and not on every memory (`ptr_attrs_kept`); the start succeeds there by `Grid.start_ok`
-  (`ptr_start`, at `witPtr.prog`).
+  (`ptr_start_imp`, at `witPtr.prog`; `ptr_start` at `ptrP`).
 * `F32`: `posFam.foot` (MojoProofTest/FootFams.lean, vector_addition's footprint with a `range`
   count) with each buffer's alignment 32, a footprint built here, not one `Kernel.footOf` gives
   for vector_addition's `float` accesses. `footWitness` gives its buffers the slot count 2, so
@@ -227,7 +227,7 @@ the start succeeds, by `Grid.start_ok` with its attribute premise asked on the m
 the witness's blocks (`ptrFam.wit`'s field `attrs`); the premise asked on every memory, that the
 attributes give each argument some value, fails at the pointer on the empty memory. At the
 program and function `mojo_import` gives for tests/foot/wit_ptr.nvptx.ll (`ptr_prog`). -/
-theorem ptr_start :
+theorem ptr_start_imp :
     (∀ ch oracle, ∃ g c, Grid.start witPtr.prog witPtr.fn_0 (launch2 1 1 1 1)
       [Witness.int 32 0, Witness.ptr 1]
       (Witness.mem witPtr.prog.layout [(1, List.replicate 1 0)] [true] [2]) ch oracle =
@@ -252,15 +252,15 @@ theorem ptr_start :
   rw [hv] at h0
   cases h0
 
-/-- `ptr_start`'s statement at 6c1a208b, at the hand-built `ptrP` and `ptrK`: from its statement
-at the imported program and function and `ptr_prog`. -/
-example :
+/-- **`Grid.start_ok` at `ptrK`'s witness, at the hand-built `ptrP` and `ptrK`**: `ptr_start_imp`
+by `ptr_prog`. -/
+theorem ptr_start :
     (∀ ch oracle, ∃ g c, Grid.start ptrP ptrK (launch2 1 1 1 1) [Witness.int 32 0, Witness.ptr 1]
       (Witness.mem ptrP.layout [(1, List.replicate 1 0)] [true] [2]) ch oracle = .ok (g, c)) ∧
     ¬ ∀ p v, (p, v) ∈ ptrK.params.zip [Witness.int 32 0, Witness.ptr 1] →
       (∀ t, Attr.ty "byval" t ∉ p.attrs) →
       ∀ m : Mem, ∃ v', withAttrs ptrP.layout m p.ty p.attrs v = .ok v' := by
-  rw [← ptr_prog.1, ← ptr_prog.2]; exact ptr_start
+  rw [← ptr_prog.1, ← ptr_prog.2]; exact ptr_start_imp
 
 /-! ### Buffers at alignment 32 -/
 

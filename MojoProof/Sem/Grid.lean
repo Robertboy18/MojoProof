@@ -1141,12 +1141,12 @@ theorem _root_.MojoProof.LLVM.Program.entry_find {prog : Program} {n : String} {
   rw [Array.find?_toList] at h1
   exact ⟨h1, by simpa using Array.find?_some h1⟩
 
-/-- The module's `ptx_kernel` definition named `n` (`Program.entry`) has that calling convention
-and a block. -/
+/-- The module's kernel definition named `n` (`Program.entry`) has a kernel calling convention
+(`Func.kernel`: `ptx_kernel` or `amdgpu_kernel`) and a block. -/
 theorem _root_.MojoProof.LLVM.Program.entry_body {prog : Program} {n : String} {f : Func}
-    (h : prog.entry n = some f) : f.cconv = some "ptx_kernel" ∧ 0 < f.blocks.size := by
+    (h : prog.entry n = some f) : f.kernel = true ∧ 0 < f.blocks.size := by
   have h1 := (Option.filter_eq_some_iff.1 h).2
-  simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at h1
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at h1
   exact ⟨h1.1, Nat.pos_of_ne_zero fun h0 =>
     Bool.noConfusion ((Array.isEmpty_iff_size_eq_zero.2 h0).symm.trans h1.2)⟩
 

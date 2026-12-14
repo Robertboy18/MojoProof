@@ -205,10 +205,10 @@ pointer facts' definitions) unless another file is named.
     - gemv_kernel's thread and warp at every `M` and `K` below 2^31 with `M·K < 2^61`
       (`MojoProofTest/GemvThread.lean`, `GemvWarpRun.lean`), lane 0's word as row `r`'s `warpDot` up
       to NaNs (`MojoProofTest/GemvWarpWord.lean`), and `MojoProof.Core.Kernel.Sound` against
-      `MojoProof.Core.Spec.matVec` and TorchLean's contraction (`kernel_sound`, `gemv_torchLean`,
+      `MojoProof.Core.Spec.matVec` and TorchLean's contraction (`kernel_sound_any`, `gemv_torchLean_any`,
       `MojoProofTest/GemvSound.lean`, `GemvTorch.lean`) at every valid launch with `y` and `z` sizes
       1 whose block's `x` size 32 divides and whose warps' rows cover the matrix's rows, every
-      premise proved at one block of 64 threads, `M = 2`, `K = 4` (`sound64`, `torch64`); at 32 × 2
+      premise proved at one block of 64 threads, `M = 2`, `K = 4` (`sound64`, `torch64_any`); at 32 × 2
       threads, the first threads of both warps have row 0, and their two row-0 stores form a racy
       trace (`row_race`, a hand-built trace: no theorem says a run reaches both).
 
@@ -542,10 +542,10 @@ pointer facts' definitions) unless another file is named.
     a run enters is entered with its offset `ctaid.x * 2^10 + tid.x % 128 + 128 j` below the
     argument `n < 2^31` at launches of at most `2^21` blocks (`vadd1024_guard_grid`), and each of
     the 24 access blocks ends along every such run to its entry given, as premises, its pointer
-    argument the start of a buffer (`args[s]? = some (.ptr ⟨cb, 0⟩)`) at the run's first memory of
+    argument the start of a buffer at the run's first memory of
     at least `4 n` bytes, 4 dividing its alignment, its end within `2^64`, and data bytes at the
     run's last or first memory (`vadd1024_run_ends`, `vadd1024_run_data`) for loads, and at the
-    store the output writable and stored or joins' words (`vadd1024_run_phi`). Nothing about the kernel's safety is proved.
+    store the output writable and stored or joins' words or inputs' data (`vadd1024_run_phi`, `vadd1024_run_word`). Nothing about the kernel's safety is proved.
 
 ## Not proved
 

@@ -336,21 +336,23 @@ of address space 101 of 32 bits aligned to 32, where it has 64 bits aligned to 6
 -- not read (`Target.diff`): `fp128` aligned to 64 bits (a width the table's layouts leave at
 -- LangRef's default), `i32`, `double`, 128-bit vectors or global pointers preferring 128 bits or
 -- more, the stack aligned to 32 bits, the native widths with 8, the mangling `e`, aggregates
--- preferring 32 bits; at `p42:64:64` and `p1:64:64`, which restate what the layout gives, as do
+-- preferring 32 bits, the global pointers indexed by 32 bits, the globals in space 1, space 1
+-- non-integral; at `p42:64:64` and `p1:64:64`, which restate what the layout gives, as do
 -- `i32:32:32`, `i64:64:64`, `f128:128`, `v128:128:128`, `p:64:64:64` and `a:0:64`, and
 -- `v256:256` (the natural alignment of a size the table's layouts do not list), at the largest
 -- address space LangRef admits (`p16777215:64:64`), at `A0`, `P0` and `G0` (no range stated), at
 -- LangRef's default float entries `f16:16`, `f32:32` and `f64:64:64`, and at `i24:32` and
 -- `v24:32` (the alignment the integer lookup and the vectors' natural alignment give that size),
--- and at each of the table's layouts accepted
+-- at `p1:64:64:64:64` (the index width the size), and at each of the table's layouts accepted
 #guard_msgs in
 #eval show IO Unit from do
   let bad := ["p42:32:32", "A5", "p1:128:128", "p1:32:32", "p:32:32", "p1:64:128", "f32:64",
     "v64:32", "v64:32:64", "f128:64", "i32:32:128", "f64:64:128", "v128:128:256",
-    "p1:64:64:128", "S32", "n8:16:32:64", "m:e", "a:0:32"].map withSpec
+    "p1:64:64:128", "S32", "n8:16:32:64", "m:e", "a:0:32", "p1:64:64:64:32", "G1",
+    "ni:1"].map withSpec
   let same := ["p42:64:64", "p1:64:64", "i32:32:32", "i64:64:64", "f128:128", "v128:128:128",
     "p:64:64:64", "a:0:64", "v256:256", "p16777215:64:64", "A0", "P0", "G0", "f16:16",
-    "f32:32", "f64:64:64", "i24:32", "v24:32"].map withSpec
+    "f32:32", "f64:64:64", "i24:32", "v24:32", "p1:64:64:64:64"].map withSpec
   for (layout, ok) in (bad ++ [at128]).map (·, false) ++
       (same ++ Target.nvptx.layouts).map (·, true) do
     let t ← b128At layout
@@ -488,10 +490,10 @@ def tidX : String :=
 
 /--
 info: unsupported: the target triple "x86_64-unknown-linux-gnu", whose architecture is none of
-nvptx64, the architectures of the backends this library reads (LangRef, "Target Triple": the triple
+nvptx64, amdgpu9.42, the architectures of the backends this library reads (LangRef, "Target Triple": the triple
 "is passed along to the backend so that it generates code for the proper architecture")
-unsupported: the target triple "nvptx-nvidia-cuda", whose architecture is none of nvptx64, the
-architectures of the backends this library reads (LangRef, "Target Triple": the triple "is passed
+unsupported: the target triple "nvptx-nvidia-cuda", whose architecture is none of nvptx64,
+amdgpu9.42, the architectures of the backends this library reads (LangRef, "Target Triple": the triple "is passed
 along to the backend so that it generates code for the proper architecture")
 accepted
 accepted
@@ -590,11 +592,12 @@ to 32 bits, where it has 64 bits in "L2"; the module has no target datalayout li
   (·.name), (tripleMod "nvptx-nvidia-cuda").target?.map (·.name)) == (some "NVPTX", some "NVPTX",
   none)
 
--- every corpus and Triton file's layout is the short-pointer one
+-- every corpus and Triton NVPTX file's layout is the short-pointer one (the `_gfx942` files are
+-- AMDGPU's: MojoProofTest/TritonAmd.lean)
 #guard_msgs in
 #eval show IO Unit from do
   for f in ← System.FilePath.readDir "tests/triton" do
-    if f.fileName.endsWith ".ll" then
+    if f.fileName.endsWith ".ll" && !f.fileName.endsWith "_gfx942.ll" then
       let t ← IO.FS.readFile f.path
       unless (t.splitOn s!"target datalayout = \"{nvptxLayout}\"\n").length == 2 do
         throw (IO.userError s!"{f.fileName}: another layout")

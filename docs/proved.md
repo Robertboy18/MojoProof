@@ -214,7 +214,7 @@ Two programs, hand-proved, not by `mojo_kernel`. gemv_kernel
 (tests/corpus/gemv/gemv_f32_gemv_kernel_float32_float32_float32_False_b79a852b.nvptx.ll) meets
 `Kernel.Sound` against `Spec.matVec (laneVecGrade 32 5 ⌈n / 32⌉)` at every valid launch with `y` and
 `z` sizes 1 whose block's `x` size 32 divides and whose warps' rows cover the matrix's rows, for a
-closed caller memory holding the inputs (`MojoProofTest.GemvSound.kernel_sound`, a corollary of
+closed caller memory holding the inputs (`MojoProofTest.GemvSound.kernel_sound_any`, a corollary of
 `GemvDet.kernel_det`).
 
 gevm_kernel (tests/corpus/gemv/gemv_f32_gevm_kernel_float32_float32_float32_1024_1308aaae.nvptx.ll)
@@ -222,8 +222,8 @@ meets it against `Spec.vecMat (vecMatLaneGrade 32 5 ⌈m / 32⌉)` at every vali
 threads a block in `x`, a one-dimensional grid and `N = 32 · L.grid .x`, `32 ∣ K`, `K < 2 ^ 31` and
 `K N < 2 ^ 29` (`MojoProofTest.GevmSound.kernel_sound`, by `MojoProof.Sem.kernel_sound_sig`).
 
-Each holds against TorchLean's operation too (`gemv_torchLean`, `gevm_torchLean`), with every
-premise met at one launch (`sound64`, `torch64`; `sound1024`, `torch1024`). `N = 32 · L.grid .x`
+Each holds against TorchLean's operation too (`gemv_torchLean_any`, `gevm_torchLean`), with every
+premise met at one launch (`sound64`, `torch64_any`; `sound1024`, `torch1024`). `N = 32 · L.grid .x`
 stays a premise: the IR has no guard against `N`. Not proved: gemv_kernel at a `y` or `z` size above
 1, where two warps can share a row and two stores at its cell would race (`row_race`, by evaluation
 of the stores' events).
@@ -561,6 +561,11 @@ Conformance tests, not proofs: one A100 agrees with the `mma.m16n8k16` bf16, `ld
   gemv_kernel's and gevm_kernel's compiles there are outside the checker's fragment. The vector
   kernels' compiles there are the pinned files' bytes, so their theorems hold at them
   (MojoProofTest/Nightly.lean);
+
+- any theorem of the gfx942 Triton files (tests/triton/vadd_b128_gfx942.ll, iota_b128_gfx942.ll):
+  they import up to `llvm.amdgcn.readfirstlane.i32`, which is refused, since the semantics has warps
+  of 32 lanes and no wave of 64 (MojoProofTest/TritonAmd.lean). `Program.entry_body` is stated at
+  `Func.kernel` (`ptx_kernel` or `amdgpu_kernel`);
 
 - anything after the LLVM IR: LLVM's optimizer, the NVPTX backend, `ptxas`, the driver and the GPU;
 

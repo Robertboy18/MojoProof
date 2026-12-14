@@ -1,5 +1,6 @@
 import MojoProof.Kernels.FootPart
 import MojoProof.Kernels.FootReq
+import MojoProof.Sym.Rollback
 import FloatLib.Floats.Formats.BinaryInterchange.Arithmetic.SignedSemantics.Commutation
 
 /-!
@@ -18,8 +19,9 @@ its parameters.
   at the float type `ft`, the words of `w` bits and `b` bytes of the elements and the oracle
   number `key`: the premise of `Kernel.rets_of_bufs` at one thread, by `mojo_part` and
   `Elem.map2`'s first case. The statement is the one each file proved by hand. An order `u`, `v`
-  other than the `fadd`'s of the store into `%2` that `paths` reach is refused first, naming the
-  store (`Kernel.addOrderMsg`).
+  other than the `fadd`'s of the one store that may write `%2`'s buffer on `paths` is refused
+  first, naming its block (`Kernel.addOrderMsg`); one such store at two or more orders, or two or
+  more such stores, are named in a note (`Kernel.addNote`).
 * `Kernel.Foot.sound_add`: for every program, kernel and footprint of its paths at a required block
   of `C` threads, `C` dividing `2 ^ 31` (`Kernel.Foot.req_shape`), whose buffers are the two inputs
   and the output of `%3` elements of `b` bytes, the kernel theorem against TorchLean's `x + y` when
@@ -51,10 +53,12 @@ to `%2` point to `xa`, `xb`, `xo` and whose `%3` is `xn`, on which `xa`, `xb` ar
 the thread's index `ctaid.x * 2 ^ e + tid.x` is `k` (`Launch.oneDim_thread`, `C = 2 ^ e`),
 `mojo_part`, then the stored bytes by `Valuation.into_k` and `Elem.map2`'s first case. The
 statement's bound names are those written (`u` and `v` name two of them: `x`, `y` in either order),
-its hypotheses' names hygienic. Before the theorem, `u`, `v` are checked against the store into
-`%2`'s buffer that `paths` reach, the `bitcast` of an `fadd` of elements loaded from `%0` (`x`) and
-`%1` (`y`): another order is refused with the store's block and order (`Kernel.addOrderMsg`), not
-left to the proof. -/
+its hypotheses' names hygienic. Before the theorem, `u`, `v` are checked against the one store
+that may write `%2`'s buffer on `paths`, when it stores the `bitcast` of an `fadd` of elements
+loaded from `%0` (`x`) and `%1` (`y`): another order is refused with the store's block and order
+(`Kernel.addOrderMsg`), not left to the proof. When the one store is recognized at two or more
+orders on `paths`, or two or more stores may write it, a note names the site and its orders, or
+the sites (`Kernel.addNote`), and no order is refused. -/
 syntax (name := mojoAddParts) (docComment)? "mojo_add_parts " ident " := " term ", " term ", "
   term ", " term ", " num ", " num ", " term ", " num ", " num ", " ident ", " ident : command
 
@@ -64,10 +68,11 @@ def Kernel.defOf (fn : Func) (r : Nat) : Option (Nat × Inst) :=
   fn.blocks.findSome? fun blk => blk.stmts.findSome? fun s =>
     if s.res == some r then some (blk.label, s.inst) else none
 
-/-- The parameter whose buffer pointer local `g` of `fn` addresses: the base of the
-`getelementptr` that defines `g`, a parameter's name. `none` for any other definition (a
-parameter itself, say). -/
+/-- The parameter whose buffer pointer local `g` of `fn` addresses: `g` when it is a parameter's
+name (the pointer itself), else the base of the `getelementptr` that defines `g` when that is a
+parameter's name. `none` for any other definition. -/
 def Kernel.bufOf (fn : Func) (g : Nat) : Option Nat :=
+  if fn.params.any (·.name == some g) then some g else
   match Kernel.defOf fn g with
   | some (_, .gep _ _ (.mk _ (.loc q)) _) =>
     if fn.params.any (·.name == some q) then some q else none
@@ -81,8 +86,8 @@ def Kernel.predOn (bs : List Nat) (lbl : Nat) : Option Nat :=
 /-- The parameter whose buffer local `r` of `fn` is loaded from on the block labels `bs`, read on
 the syntax within `fuel` steps: through `bitcast`s, at a `phi` the incoming value of its block's
 predecessor on `bs` (`Kernel.predOn`), at a `load` the buffer of its pointer (`Kernel.bufOf`).
-`none` where the chain is none of these: a constant, a `phi` of a block not on `bs` once, a
-direct load of a parameter's pointer. -/
+`none` where the chain is none of these: a constant, a `phi` of a block not on `bs` once, a load
+of a pointer `Kernel.bufOf` does not read. -/
 def Kernel.loadedOn (fn : Func) (bs : List Nat) : Nat → Nat → Option Nat
   | 0, _ => none
   | fuel + 1, r => match Kernel.defOf fn r with
@@ -94,50 +99,74 @@ def Kernel.loadedOn (fn : Func) (bs : List Nat) : Nat → Nat → Option Nat
     | some (_, .load _ _ (.mk _ (.loc g)) _) => Kernel.bufOf fn g
     | _ => none
 
-/-- A necessary test for the block labels `bs` to be a run of `fn`, not a decision: `false` when
-they are distinct and some local is branched on both ways (a conditional branch of a block of `bs`
-to the next one decides its condition, which a run of distinct blocks defines at most once), else
-`true`, also when a label repeats. It reads no condition's value: the true edge of `br i1 false`
-passes. -/
+/-- A necessary test for the block labels `bs` to be consecutive blocks of a run of `fn`, from any
+block, labels repeating or not: `false` when a conditional branch of a block of `bs` to the next
+one decides its condition one way and a later one the other way, no block from the first's next
+to the later one defining the condition (a local keeps its value until its instruction runs
+again: a `phi` of a block between gives a new one), else `true`. It reads no condition's value:
+the true edge of `br i1 false` passes. -/
 def Kernel.feasible (fn : Func) (bs : List Nat) : Bool :=
-  let ds := (bs.zip bs.tail).filterMap fun (a, b) => match fn.blocks.find? (·.label == a) with
-    | some { term := .condBr (.loc c) t f, .. } =>
-      if t == f then none else if b == t then some (c, true) else if b == f then some (c, false)
-      else none
-    | _ => none
-  bs.eraseDups.length != bs.length || ds.all fun (c, d) => !ds.contains (c, !d)
+  ((bs.zip bs.tail).foldl (init := some ([] : List (Nat × Bool))) fun known? (a, b) => do
+    let known ← known?
+    match fn.blocks.find? (·.label == a) with
+    | none => pure known
+    | some blk =>
+      let known := known.filter fun (c, _) => !blk.stmts.any (·.res == some c)
+      match blk.term with
+      | .condBr (.loc c) t f =>
+        if t == f then pure known
+        else if b == t then if known.contains (c, false) then none else pure ((c, true) :: known)
+        else if b == f then if known.contains (c, true) then none else pure ((c, false) :: known)
+        else pure known
+      | _ => pure known).isSome
 
-/-- The stores of `fn` in the blocks of `bs` that may write `%2`'s buffer, in order: each store
-except those into another parameter's buffer (`Kernel.bufOf` gives a parameter other than `%2`),
-so a store whose buffer `Kernel.bufOf` does not read (through a parameter's pointer itself, a
-global, a constant) is one. Each is `some` of its block's label and the parameters whose elements
-the `fadd` adds, its first operand's first, when it stores into `%2`'s buffer the `bitcast` of an
-`fadd` of elements loaded from parameters' buffers on `bs` (`Kernel.loadedOn`, 8 steps), else
-`none`. -/
-def Kernel.storesOn (fn : Func) (bs : List Nat) : List (Option (Nat × Nat × Nat)) :=
+/-- The stores of `fn` in the blocks of `bs` that may write `%2`'s buffer, in order, each with its
+site (its block's label and its index in the block's statements): each store except those into
+`%0`'s or `%1`'s buffer (`Kernel.bufOf`), the two the theorem separates from `%2`'s (`hne`), so a
+store into another parameter's buffer or one whose buffer `Kernel.bufOf` does not read (through a
+global or a constant) is one. With each site, the parameters whose
+elements the `fadd` adds, its first operand's first, when it stores into `%2`'s buffer the
+`bitcast` of an `fadd` of elements loaded from parameters' buffers on `bs` (`Kernel.loadedOn`, 8
+steps), else `none`. -/
+def Kernel.storesOn (fn : Func) (bs : List Nat) : List ((Nat × Nat) × Option (Nat × Nat)) :=
   bs.flatMap fun lbl => ((fn.blocks.find? (·.label == lbl)).map (·.stmts.toList)).getD []
-    |>.filterMap fun s => match s.inst with
+    |>.zipIdx.filterMap fun (s, i) => match s.inst with
     | .store _ (.mk _ v) (.mk _ p) _ =>
       let buf := match p with | .loc g => Kernel.bufOf fn g | _ => none
-      if buf.any (· != 2) then none else
-      some <| if buf != some 2 then none else match v with
+      if buf == some 0 || buf == some 1 then none else
+      some <| ((lbl, i), if buf != some 2 then none else match v with
       | .loc w => match Kernel.defOf fn w with
         | some (_, .cast .bitcast (.mk _ (.loc r)) _) => match Kernel.defOf fn r with
           | some (_, .fbin .fadd _ _ (.loc a) (.loc b)) => do
-            pure (lbl, ← Kernel.loadedOn fn bs 8 a, ← Kernel.loadedOn fn bs 8 b)
+            pure (← Kernel.loadedOn fn bs 8 a, ← Kernel.loadedOn fn bs 8 b)
           | _ => none
         | _ => none
-      | _ => none
+      | _ => none)
     | _ => none
 
-/-- The store of `fn` the block labels `bss` of the command's paths reach: the stores that may
-write `%2`'s buffer on the paths `Kernel.feasible` passes (`Kernel.storesOn`), when there is one
-and all are the same recognized store and order, else `none` (a store of an unknown buffer among
-them included). The theorem's `Elem` is about `%2`'s block, which no other store writes. -/
+/-- The stores of `fn` that may write `%2`'s buffer on the block labels `bss` that
+`Kernel.feasible` passes (`Kernel.storesOn` at each), by site in the order first reached: each
+site once (on two paths, or twice on a path whose labels repeat, it is one store), with each
+order recognized there on those paths once, in the order first reached. -/
+def Kernel.addStores (fn : Func) (bss : List (List Nat)) :
+    List ((Nat × Nat) × List (Option (Nat × Nat))) :=
+  let ss := ((bss.filter (Kernel.feasible fn)).flatMap (Kernel.storesOn fn)).eraseDups
+  (ss.map (·.1)).eraseDups.map fun t =>
+    (t, ss.filterMap fun (t', o) => if t' == t then some o else none)
+
+/-- The store of `fn` the block labels `bss` of the command's paths reach: the one store that may
+write `%2`'s buffer there (`Kernel.addStores`), with its block's label and order, when it is
+recognized at one order on every path that reaches it, else `none` (no store, two or more, or one
+not recognized or recognized at two orders). The theorem's `Elem` is about `%2`'s block, which no
+other store writes. -/
 def Kernel.addStored (fn : Func) (bss : List (List Nat)) : Option (Nat × Nat × Nat) :=
-  match (bss.filter (Kernel.feasible fn)).flatMap (Kernel.storesOn fn) with
-  | some s :: rest => if rest.all (· == some s) then some s else none
+  match Kernel.addStores fn bss with
+  | [((lbl, _), [some (a, b)])] => some (lbl, a, b)
   | _ => none
+
+/-- The name `mojo_add_parts` gives the element of parameter `j`'s buffer: `"x"` for `%0`, `"y"`
+for `%1`, else `"%j"`. -/
+def Kernel.addName (j : Nat) : String := if j == 0 then "x" else if j == 1 then "y" else s!"%{j}"
 
 /-- `mojo_add_parts`' check of the operand order `u`, `v` (`"x"` and `"y"` the elements of `%0`
 and `%1`) against the store of `fn` the block labels `bss` reach (`Kernel.addStored`): the error
@@ -146,11 +175,30 @@ gives `none`). -/
 def Kernel.addOrderMsg (fn : Func) (bss : List (List Nat)) (u v : String) : String :=
   match Kernel.addStored fn bss with
   | some (lbl, a, b) =>
-    let nm (j : Nat) : String := if j == 0 then "x" else if j == 1 then "y" else s!"%{j}"
-    if nm a == u && nm b == v then ""
-    else s!"mojo_add_parts: the store at block {lbl} stores {nm a} + {nm b} (the fadd of the \
-      elements loaded from %{a} and %{b}), not {u} + {v}"
+    if Kernel.addName a == u && Kernel.addName b == v then ""
+    else s!"mojo_add_parts: the store at block {lbl} stores {Kernel.addName a} + \
+      {Kernel.addName b} (the fadd of the elements loaded from %{a} and %{b}), not {u} + {v}"
   | none => ""
+
+/-- `mojo_add_parts`' note when the block labels `bss` reach one store that may write `%2`'s
+buffer at two or more orders (`Kernel.addStores`: `x + y` on one path and `y + x` on another, say,
+or one not recognized), naming its site and each order; when they reach two or more such stores,
+naming each site; else `""`. The command logs it and attempts the theorem: the order check names
+no store then (`Kernel.addOrderMsg` is `""`). -/
+def Kernel.addNote (fn : Func) (bss : List (List Nat)) : String :=
+  match Kernel.addStores fn bss with
+  | [((l, i), os@(_ :: _ :: _))] =>
+    let ords := os.map fun
+      | some (a, b) => s!"{Kernel.addName a} + {Kernel.addName b}"
+      | none => "a value not recognized"
+    s!"mojo_add_parts: the store at block {l} statement {i}, the one that may write %2's buffer \
+      on the paths, stores {", ".intercalate ords} on different paths: the operand order is not \
+      checked"
+  | ss@(_ :: _ :: _) =>
+    s!"mojo_add_parts: {ss.length} stores may write %2's buffer on the paths, at \
+      {", ".intercalate (ss.map fun ((l, i), _) => s!"block {l} statement {i}")}: the operand \
+      order is not checked"
+  | _ => ""
 
 open Lean Elab Command Meta in
 /-- The theorem `mojo_add_parts` states and proves (its expansion, `elabMojoAddParts`). -/
@@ -207,8 +255,12 @@ def mojoAddPartsThm : Macro
 open Lean Elab Command Meta in
 /-- `mojo_add_parts`: the operand order `u`, `v` checked against the kernel's store first
 (`Kernel.addOrderMsg` at the evaluated `fn` and the block labels of the evaluated `paths`), an error
-naming the store when they differ, else the theorem (`mojoAddPartsThm`). -/
-@[command_elab mojoAddParts] unsafe def elabMojoAddParts : CommandElab := fun stx => do
+naming the store when they differ, else the theorem (`mojoAddPartsThm`), after a logged note
+naming the site and its orders when the one store that may write `%2`'s buffer is recognized at
+two or more, or the sites when two or more stores may write it (`Kernel.addNote`). A refusal (the
+theorem's proof failing among them) restores the environment from before the command
+(`rollback`): it adds nothing. -/
+@[command_elab mojoAddParts] unsafe def elabMojoAddParts : CommandElab := fun stx => rollback do
   let `($[$_:docComment]? mojo_add_parts $_ := $paths, $_, $fn, $_, $_, $_, $_, $_, $_, $u,
       $v) := stx
     | throwUnsupportedSyntax
@@ -220,6 +272,8 @@ naming the store when they differ, else the theorem (`mojoAddPartsThm`). -/
     Term.synthesizeSyntheticMVarsNoPostponing
     pure (← evalExpr Func (mkConst ``Func) (← instantiateMVars e),
       ← evalExpr (List (List Nat)) lt (← instantiateMVars el))
+  let note := Kernel.addNote f bss
+  unless note.isEmpty do logInfo note
   let msg := Kernel.addOrderMsg f bss u.getId.toString v.getId.toString
   unless msg.isEmpty do throwError msg
   elabCommand (← liftMacroM (mojoAddPartsThm stx))
@@ -306,7 +360,7 @@ theorem Kernel.Foot.sound_add {P : Program} {fn : Func}
     (hchk : (fn.check P.module).toBool = true := by decide +kernel)
     (hglob : P.module.globals.toList = [] := by rfl)
     (hsh : ∀ d, sharedFits P.layout P.module.globals.toList d = true := by exact fun _ => rfl)
-    (hfn : P.entry fn.name = some fn := by rfl)
+    (hfn : P.entry fn.name = some fn := by mojo_entry)
     (hcod : P.layout.Codec (.struct [.ptr 0, .struct []]) fun p => .agg [.ptr p, .agg []] := by
       exact Layout.Codec.ptrArg _ 0 (by decide +kernel) (by decide +kernel) rfl rfl rfl)
     (hlr : l = x ∧ r = y ∨ l = y ∧ r = x := by

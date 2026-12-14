@@ -395,7 +395,9 @@ cast to a space whose window is disjoint from it is the undefined address, `pois
 does not place the generic space's blocks (an `alloca` of space 0, a kernel parameter's `byval`
 copy) in any space's window, nor an address at another offset than `Block.within`'s, nor one of no
 block, so it does not decide which window such an address is in: unsupported, this library's
-restriction. The source space is read by `Mem.castFrom`, before this. -/
+restriction. The source space is read by `Mem.castFrom`, before this. These windows are PTX's: a
+module whose triple is not NVPTX's is refused at import and at the start when it holds an
+`addrspacecast` (`LLVM.Module.offTargetBad`), so this rule is applied to NVPTX modules only. -/
 def Mem.castSpace (m : Mem) (d : Nat) (p : Ptr) : Except Fault Val :=
   match m.block p with
   | some b =>

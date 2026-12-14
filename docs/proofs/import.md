@@ -181,7 +181,7 @@ binary32 words that meet a property) at `Graded` of `torchLean`:
 
 * `MojoProofTest.GemvTorch.TorchRows`, gemv_kernel's rows at `.matVec` and the grade
   `MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉`, with `torchRows_of_rule` (the rows of
-  `MojoProofTest.GemvSound.RowsRule` meet it) and `gemv_torchLean` (gemv_kernel's
+  `MojoProofTest.GemvSound.RowsRule` meet it) and `gemv_torchLean_any` (gemv_kernel's
   `MojoProof.Core.Kernel.Sound` for it). Before `Graded`, `TorchRows` quantified over the real matrix
   `A'` and vector `x'` one after the other; `Graded` quantifies over the pair `(A', x')`, the
   source's input. The two are equivalent by `Prod.forall`, not by definition, and no statement
@@ -266,13 +266,13 @@ declares, each with a docstring quoting the given terms:
   each operation and the proof `rfl`, with the unfoldings `readIn_op` and `readOut_op` by `rfl`;
 * the importer, whose `eq` is a generated script: at each operation it introduces the spec, the
   proof `h`, the size, the inputs as the tuple and the hypothesis that their reading is in the
-  spec's domain (MojoProof/Import/Command.lean:315), fixes the spec by `cases h`, takes `funext` at
+  spec's domain (MojoProof/Import/Command.lean:338), fixes the spec by `cases h`, takes `funext` at
   an output, unfolds `readIn_op`, `readOut_op` and `denote` by `dsimp only` in the goal, and calls
   `import_fact`, with the command's `using` list if it has one.
 
-**`import_fact`** (MojoProof/Import/Command.lean:143) closes an equation with a theorem found by
+**`import_fact`** (MojoProof/Import/Command.lean:153) closes an equation with a theorem found by
 its type: first the theorems named after `using`, in their order, then the current file's
-theorems not named there, in declaration order (`localFacts`, :66). Each is tried at fresh
+theorems not named there, in declaration order (`localFacts`, :70). Each is tried at fresh
 metavariables for its arguments (`closesBy`, :112). Its conclusion must be definitionally the
 goal; then each argument still open whose type is a proposition, a premise the conclusion does
 not determine, is given a hypothesis of the goal's context of that type, up to definitional
@@ -306,9 +306,13 @@ of a case does not grow with the imports and the result does not depend on which
 loaded; and the test of a bridge's effect is the same command without `using`. The candidates
 listed go through the same two cheap tests and the same unification.
 
-**Refusal.** If `import_fact` fails at some operation, the importer is not declared and the
-command warns with the open goals; the other declarations stay, so the importer can be written by
-hand from them. The importer is elaborated with `Elab.async` off, so that its errors are known
+**Refusal.** Every name the command declares (the source type, its constructors, `SIn`, `SOut`,
+`denote`, `translate`, `readIn`, `readOut`, each `readIn_op` and `readOut_op`, and the importer) is
+checked free before any is declared; a taken name is the command's error, naming it, and the
+environment is restored whether or not `eq` closes. If `import_fact` fails at some operation, the
+importer is not declared and the command warns with the open goals; the other declarations stay,
+so the importer can be written by hand from them. That warning comes only when the importer, with
+its `eq` statement assumed, elaborates and that statement alone is left open. The importer is elaborated with `Elab.async` off, so that its errors are known
 before it is kept. Names the command introduces inside its terms and proofs are hygienic; the
 declared names are the given ones and `readIn`, `readOut`, `readIn_op`, `readOut_op`, so one
 namespace holds one importer.

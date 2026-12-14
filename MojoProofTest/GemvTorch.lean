@@ -4,8 +4,8 @@ import MojoProof.Import.TorchLean
 /-!
 # gemv_kernel against TorchLean's matrix-vector contraction
 
-MojoProofTest/GemvSound.lean's `kernel_sound` has gemv_kernel (`gemv`, MojoProofTest/SymLane.lean,
-gemv_kernel float32 `b79a852b`) sound at `sig` for the rule of
+MojoProofTest/GemvSound.lean's `kernel_sound_any` has gemv_kernel (`gemv`,
+MojoProofTest/SymLane.lean, gemv_kernel float32 `b79a852b`) sound at `sig` for the rule of
 `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉)`. `MojoProof.Import.torchLean`
 proposes that spec for TorchLean's `.matvec`, and its `eq` says that, read through the importer,
 TorchLean's contraction is the spec's function. So the rows are graded against TorchLean's own
@@ -17,8 +17,9 @@ contraction of every real matrix and vector that the input words approximate.
   MojoProofTest/GevmSpec.lean's `TorchCols` has at `.vecMat`);
 * `torchRows_of_rule`: words that meet the spec's rule meet `TorchRows`
   (`MojoProof.Core.Importer.graded_of_holds`, by `torchLean`'s `eq`);
-* `gemv_torchLean`: gemv_kernel's `MojoProof.Core.Kernel.Sound` for `TorchRows`, from `kernel_sound`,
-  with the same premises; `torch64`: it with every premise proved, at two warps.
+* `gemv_torchLean_any`: gemv_kernel's `MojoProof.Core.Kernel.Sound` for `TorchRows`, from
+  `kernel_sound_any`, with the same premises; `torch64_any`: it with every premise proved, at two
+  warps; `gemv_torchLean` and `torch64` at the address choices below `2 ^ 60`.
 
 Tests of one program, gemv_kernel float32 `b79a852b`.
 -/
@@ -62,12 +63,12 @@ theorem torchRows_of_rule {M K bits : Nat}
 /-- **gemv_kernel is sound against TorchLean's matrix-vector contraction**: gemv_kernel, for every
 valid launch `L` whose blocks and grid are one-dimensional, whose block's `x` size 32 divides and
 whose warps' rows cover the matrix's rows, argument values `p0`, `bA`, `bV` (pointers at offset 0),
-`M`, a word `%4` and `K`, caller's memory `m` closed for them with `grid_rows`' bounds and buffers
-holding `A` and `v`, width `bits`, input words `I` that hold `A` and `v` and grade `gv` of the
-importer's `.vecMat`: the kernel is sound at `sig` at every address choice and oracle family
-(the admission `True`), for the output rows (`rowsObs`) and `TorchRows`. `kernel_sound`, each
+`M`, a word `%4` and `K`, caller's memory `m` closed for them with `grid_rows_any`' bounds and
+buffers holding `A` and `v`, width `bits`, input words `I` that hold `A` and `v` and grade `gv` of
+the importer's `.vecMat`: the kernel is sound at `sig` at every address choice and oracle family
+(the admission `True`), for the output rows (`rowsObs`) and `TorchRows`. `kernel_sound_any`, each
 done state's rows by `torchRows_of_rule`. -/
-theorem gemv_torchLean {L : Launch} {m : Mem} {M K p0 bA bV : Nat} {x4 : BitVec 32}
+theorem gemv_torchLean_any {L : Launch} {m : Mem} {M K p0 bA bV : Nat} {x4 : BitVec 32}
     (hC : m.Closed [.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩, .ptr ⟨bV, 0⟩, .bits 32 (BitVec.ofNat 32 M),
       .bits 32 x4, .bits 32 (BitVec.ofNat 32 K)])
     (hL : L.Valid) (hx : 32 ∣ L.block .x) (hby : L.block .y = 1) (hbz : L.block .z = 1)
@@ -92,15 +93,15 @@ theorem gemv_torchLean {L : Launch} {m : Mem} {M K p0 bA bV : Nat} {x4 : BitVec 
       .ptr ⟨bV, 0⟩, .bits 32 (BitVec.ofNat 32 M), .bits 32 x4, .bits 32 (BitVec.ofNat 32 K)] m
       (fun _ => True) (fun b => rowsObs L M p0 { blocks := b })
       (TorchRows K bits gv monov I) := fun ω hω => by
-  obtain ⟨s₀, h, hS⟩ := kernel_sound hC hL hx hby hbz hgy hgz hM hK hMK hMx hb0 hf0 hbA hbV hfA
+  obtain ⟨s₀, h, hS⟩ := kernel_sound_any hC hL hx hby hbz hgy hgz hM hK hMK hMx hb0 hf0 hbA hbV hfA
     hfV hA hV bits I hIA hIv ω hω
   refine ⟨s₀, h, { hS with post := fun s hr hd => ?_ }⟩
   obtain ⟨y, hy, hR⟩ := hS.post s hr hd
   exact ⟨y, hy, torchRows_of_rule gv monov hR⟩
 
--- `gemv_torchLean`'s statement at f709d3c, from it: at the admission "address choice below
--- `2 ^ 60`", where it now has `True`.
-example {L : Launch} {m : Mem} {M K p0 bA bV : Nat} {x4 : BitVec 32}
+/-- **gemv_kernel is sound against TorchLean's matrix-vector contraction at the address choices
+below `2 ^ 60`**: `gemv_torchLean_any` at the admission `fun ω => ∀ q, ω.1 q < 2 ^ 60`. -/
+theorem gemv_torchLean {L : Launch} {m : Mem} {M K p0 bA bV : Nat} {x4 : BitVec 32}
     (hC : m.Closed [.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩, .ptr ⟨bV, 0⟩, .bits 32 (BitVec.ofNat 32 M),
       .bits 32 x4, .bits 32 (BitVec.ofNat 32 K)])
     (hL : L.Valid) (hx : 32 ∣ L.block .x) (hby : L.block .y = 1) (hbz : L.block .z = 1)
@@ -125,36 +126,36 @@ example {L : Launch} {m : Mem} {M K p0 bA bV : Nat} {x4 : BitVec 32}
       .ptr ⟨bV, 0⟩, .bits 32 (BitVec.ofNat 32 M), .bits 32 x4, .bits 32 (BitVec.ofNat 32 K)] m
       (fun ω => ∀ q, ω.1 q < 2 ^ 60) (fun b => rowsObs L M p0 { blocks := b })
       (TorchRows K bits gv monov I) :=
-  fun ω _ => gemv_torchLean hC hL hx hby hbz hgy hgz hM hK hMK hMx hb0 hf0 hbA hbV hfA hfV hA hV
+  fun ω _ => gemv_torchLean_any hC hL hx hby hbz hgy hgz hM hK hMK hMx hb0 hf0 hbA hbV hfA hfV hA hV
     bits I hIA hIv gv monov ω trivial
 
-/-- **Test: `gemv_torchLean` with every premise proved, at two output warps**: gemv_kernel at one
-block of 64 threads (`launch2 1 1 64 1`), `M = 2`, `K = 4`, the memory `GemvWarpRun.n3`,
+/-- **Test: `gemv_torchLean_any` with every premise proved, at two output warps**: gemv_kernel at
+one block of 64 threads (`launch2 1 1 64 1`), `M = 2`, `K = 4`, the memory `GemvWarpRun.n3`,
 `%4 = 0`, width 32, the input words `GemvSound.words 32 A24 v3` (as `GemvSound.sound64`) and the
 grade `MojoProof.Core.vecMatGrade` of the importer's `.vecMat`, the library's grade of
 `MojoProof.Core.Spec.vecMat`, monotone by `MojoProof.Core.vecMatGrade_mono`: gemv_kernel is sound at `sig`
 for the same admission (`True`), the output rows and `TorchRows`. No run is evaluated. -/
-theorem torch64 :
+theorem torch64_any :
     MojoProof.Core.Kernel.Sound sig (gemv.prog, gemv.fn_0) (launch2 1 1 64 1) [.ptr ⟨3, 0⟩,
       .ptr ⟨1, 0⟩, .ptr ⟨2, 0⟩, .bits 32 (BitVec.ofNat 32 2), .bits 32 0,
       .bits 32 (BitVec.ofNat 32 4)] n3 (fun _ => True)
       (fun b => rowsObs (launch2 1 1 64 1) 2 3 { blocks := b })
       (TorchRows 4 32 MojoProof.Core.vecMatGrade MojoProof.Core.vecMatGrade_mono
         (words 32 A24 GemvThread.v3)) :=
-  gemv_torchLean (n3_caller.closed 0) (launch2_valid (by decide)) (by decide) rfl rfl rfl rfl
+  gemv_torchLean_any (n3_caller.closed 0) (launch2_valid (by decide)) (by decide) rfl rfl rfl rfl
     (by decide) (by decide) (by decide) (by decide) n3_caller.hb0 n3_caller.hf0 n3_caller.hbA
     n3_caller.hbV n3_caller.hfA n3_caller.hfV n3_caller.hA n3_caller.hV 32 _ (fun _ _ => rfl)
     (fun _ => rfl) MojoProof.Core.vecMatGrade MojoProof.Core.vecMatGrade_mono
 
--- `torch64`'s statement at f709d3c, from it: at the admission "address choice below `2 ^ 60`",
--- where it now has `True`.
-example :
+/-- **Test: `torch64_any` at the address choices below `2 ^ 60`**: at the admission
+`fun ω => ∀ q, ω.1 q < 2 ^ 60`. -/
+theorem torch64 :
     MojoProof.Core.Kernel.Sound sig (gemv.prog, gemv.fn_0) (launch2 1 1 64 1) [.ptr ⟨3, 0⟩,
       .ptr ⟨1, 0⟩, .ptr ⟨2, 0⟩, .bits 32 (BitVec.ofNat 32 2), .bits 32 0,
       .bits 32 (BitVec.ofNat 32 4)] n3 (fun ω => ∀ q, ω.1 q < 2 ^ 60)
       (fun b => rowsObs (launch2 1 1 64 1) 2 3 { blocks := b })
       (TorchRows 4 32 MojoProof.Core.vecMatGrade MojoProof.Core.vecMatGrade_mono
         (words 32 A24 GemvThread.v3)) :=
-  fun ω _ => torch64 ω trivial
+  fun ω _ => torch64_any ω trivial
 
 end MojoProofTest.GemvTorch

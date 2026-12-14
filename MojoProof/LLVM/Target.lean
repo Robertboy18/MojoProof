@@ -5,8 +5,9 @@ import MojoProof.Sem.Layout
 # Targets
 
 The code generators whose modules this library reads, as data (`Target.all`): for each, the
-architectures its target triples name and the data layouts its LLVM backend writes. NVPTX's
-64-bit backend (`Target.nvptx`) is the one entry. A module is read as the entry its triple's
+architectures its target triples name, the data layouts its LLVM backend writes and the calling
+conventions of its definitions. NVPTX's 64-bit backend (`Target.nvptx`) is the first entry, the
+AMDGPU backend at the architecture Triton writes for gfx942 (`Target.amdgpu`) the second. A module is read as the entry its triple's
 architecture names, or as the first entry when it has no triple (`Module.target?`). A module with
 no `target datalayout` line is read at LangRef's defaults ("If you don't specify the string, the
 default specifications will be used": `Module.layoutText`), and a module whose layout differs from
@@ -21,8 +22,8 @@ This module defines data and functions only; it proves nothing.
 
 namespace MojoProof.LLVM
 
-/-- A code generator this library reads modules for: its name, the architectures of its triples
-and the data layouts its backend writes. -/
+/-- A code generator this library reads modules for: its name, the architectures of its triples,
+the data layouts its backend writes and the calling conventions a definition may have. -/
 structure Target where
   /-- Builds a target from its name, architectures and layouts. -/
   mk ::
@@ -34,6 +35,13 @@ structure Target where
   /-- The `target datalayout` strings the target's backend writes, the one it writes at its
   default options first. -/
   layouts : List String
+  /-- The calling conventions a definition of a module of this target may name (`none`, the C
+  convention, is always allowed): its kernel and device conventions (`LLVM.Module.convsBad`). -/
+  convs : List String
+  /-- The prefix of the target-specific intrinsic names of this target (LangRef, "Intrinsic
+  Functions": target-specific intrinsics are named `llvm.<target>.*`), refused in a module of
+  another target (`LLVM.Module.foreignBad`). -/
+  intrinsicPrefix : String
   deriving Repr, Inhabited
 
 /-- The NVPTX backend with 64-bit addresses (architecture `nvptx64`; Mojo writes the triple
@@ -53,14 +61,34 @@ def Target.nvptx : Target where
     "e-p3:32:32-p4:32:32-p5:32:32-p6:32:32-p7:32:32-p101:32:32-i64:64-i128:128-i256:256-v16:16-\
       v32:32-n16:32:64",
     "e-i64:64-i128:128-v16:16-v32:32-n16:32:64"]
+  convs := ["ptx_kernel", "ptx_device"]
+  intrinsicPrefix := "llvm.nvvm."
+
+/-- The AMDGPU backend at the architecture Triton 3.9.0 writes for gfx942 (its triple
+`amdgpu9.42-amd-amdhsa`: tests/triton/vadd_b128_gfx942.ll:4), with the one layout of the gfx942
+files (tests/triton/vadd_b128_gfx942.ll:3), the string Triton's bundled LLVM writes, not read from
+LLVM's sources: 64-bit pointers in spaces 0, 1 and 4, 32-bit in 2, 3, 5 and 6; the buffer spaces
+7, 8 and 9 non-integral (`ni:7:8:9`) with index widths below their sizes; `alloca` in space 5,
+globals in space 1, the stack aligned to 32 bits, ELF mangling, the native widths 32 and 64. Its
+definitions are `amdgpu_kernel` kernels. -/
+def Target.amdgpu : Target where
+  name := "AMDGPU"
+  arches := ["amdgpu9.42"]
+  layouts := [
+    "e-m:e-p:64:64-p1:64:64-p2:32:32-p3:32:32-p4:64:64-p5:32:32-p6:32:32-p7:160:256:256:32-\
+      p8:128:128:128:48-p9:192:256:256:32-i64:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-\
+      v256:256-v512:512-v1024:1024-v2048:2048-n32:64-S32-A5-G1-ni:7:8:9"]
+  convs := ["amdgpu_kernel"]
+  intrinsicPrefix := "llvm.amdgcn."
 
 /-- `Target.nvptx`'s first layout as `Sem.Layout.parse` reads it, written out as data (the parse
 of that text gives it: MojoProofTest/Asm.lean checks it), so that a program built by hand has the
 layout the importer gives a module with that `target datalayout` line: pointers of space 6 of 32
-bits, of every other space of 64; `i64`, `i128` and `i256` and the 16- and 32-bit vectors aligned
+bits (indexed by 32), of every other space of 64; `i64`, `i128` and `i256` and the 16- and 32-bit vectors aligned
 to their size; the native widths 16, 32 and 64; LangRef's defaults for the rest. -/
 def Target.nvptxLayout : Sem.Layout where
   ptrs := [(6, 32, 32), (0, 64, 64)]
+  ptrIdxs := [(6, 32), (0, 64)]
   ints := [(256, 256), (128, 128), (64, 64), (8, 8), (16, 16), (32, 32)]
   vecs := [(32, 32), (16, 16), (64, 64), (128, 128)]
   ptrPrefs := [(6, 32), (0, 64)]
@@ -74,8 +102,8 @@ numbered as without it (the parser's messages name a line). -/
 def Target.layoutLine (t : Target) : String :=
   s!"target datalayout = \"{t.layouts.headD ""}\" "
 
-/-- The table of targets this library reads: `Target.nvptx` alone. -/
-def Target.all : List Target := [Target.nvptx]
+/-- The table of targets this library reads: `Target.nvptx`, then `Target.amdgpu`. -/
+def Target.all : List Target := [Target.nvptx, Target.amdgpu]
 
 /-- The first field layout `l` gives otherwise than layout `t`, or `none` when they agree on every
 field of `Sem.Layout`, the pointers, integers and vectors each at its effective value (what LLVM
@@ -96,10 +124,12 @@ both alignments from one entry), the aggregates' preferred alignment, the stack 
 for an omitted `S`, LangRef's default `S0`, "natural stack alignment is unspecified": a written
 `S0` is refused by `Sem.Layout.parse`), the native integer widths (as lists, in the order written:
 this library's policy, LangRef calling them "a set of native integer widths", so the same widths
-in another order are a difference) and the mangling. `Sem.Layout.parse`
+in another order are a difference), the mangling, the pointers' index widths of every space
+(`Sem.Layout.ptrIdx`), the non-integral spaces (as lists, in the order written, the same policy)
+and the globals' address space. `Sem.Layout.parse`
 refuses every specification but at one value of the fields `Sem.Layout` does not hold (big-endian
-`E`, `P`, `G`, `F`, `ve`, `ni`, an aggregate ABI alignment, a pointer's index width, flags and
-names), so two layouts it reads agree on every field LangRef defines when this finds no difference.
+`E`, `P` but `P0`, `F`, `ve`, an aggregate ABI alignment, flags and names), so two layouts it reads
+agree on every field LangRef defines when this finds no difference.
 Every size, alignment and offset the semantics computes (`Sem.Layout.size`, `align`, `fieldOffset`,
 `storeSize`, `dense`) reads only the first five. -/
 def Target.diff (l t : Sem.Layout) : Option String :=
@@ -133,7 +163,11 @@ def Target.diff (l t : Sem.Layout) : Option String :=
    apart [0] (fun _ => "the stack aligned to") fun x _ => s!"{x.stack} bits (0: unspecified)",
    if l.natives == t.natives then none else
      some s!"the native integer widths {l.natives}, where it has {t.natives}",
-   apart [0] (fun _ => "the mangling") fun x _ => s!"\"{x.mangling}\""].findSome? id
+   apart [0] (fun _ => "the mangling") fun x _ => s!"\"{x.mangling}\"",
+   apart spaces (s!"pointers of address space {·} indexed by") fun x a => s!"{x.ptrIdx a} bits",
+   if l.unstable == t.unstable then none else
+     some s!"the non-integral address spaces {l.unstable}, where it has {t.unstable}",
+   apart [0] (fun _ => "globals in address space") fun x _ => s!"{x.globalSpace}"].findSome? id
 
 /-- Why layout `l` (`Sem.Layout.parse`'s) is none of target `t`'s, or `none`: `none` when some
 layout of `t.layouts` parses to one `Target.diff` finds no difference from; else, for each of

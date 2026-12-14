@@ -36,16 +36,16 @@ MojoProofTest/GemvWarp.lean). And at every valid one-dimensional launch whose bl
 32 divides, from every start (its result a premise) at every address choice, with
 `M`, `K < 2 ^ 31`, `M K < 2 ^ 61` and a caller's memory with no block from `next` on whose
 buffers hold the matrix and the vector: the warps' canonical run to a memory where each warp
-whose row is below `M` has its row word (`grid_run`), and a done grid with it (`grid_done`);
+whose row is below `M` has its row word (`grid_run_any`), and a done grid with it (`grid_done_any`);
 when moreover the warps' rows cover the matrix's rows (`M ≤ L.block .x / 32 · L.grid .x`), a
-done grid whose every output row is its row's `warpDot` word up to NaNs (`grid_rows`), and,
-with the caller's bytes known (`m.BytesIn m.Known`), the grid's soundness (`grid_sound`). Under
+done grid whose every output row is its row's `warpDot` word up to NaNs (`grid_rows_any`), and,
+with the caller's bytes known (`m.BytesIn m.Known`), the grid's soundness (`grid_sound_any`). Under
 the same launch, size and row-coverage premises, for every caller's memory closed for the
 arguments (`Mem.Closed`) with those buffers and every input words that hold the matrix and the
 vector, gemv_kernel's `MojoProof.Core.Kernel.Sound` at the admission `True` (every address choice),
-against the rule of `MojoProof.Core.Spec.matVec` and TorchLean's contraction (`kernel_sound`,
-`gemv_torchLean`, item 7 of the order of the work), with every premise proved at one block of
-64 threads, `M = 2`, `K = 4` (`sound64`, `torch64`). And `gevm_kernel` at every valid
+against the rule of `MojoProof.Core.Spec.matVec` and TorchLean's contraction (`kernel_sound_any`,
+`gemv_torchLean_any`, item 7 of the order of the work), with every premise proved at one block of
+64 threads, `M = 2`, `K = 4` (`sound64`, `torch64_any`). And `gevm_kernel` at every valid
 one-dimensional launch with 1024 threads a block and `N = 32 · L.grid .x`, from a start with the
 arguments and the caller's buffers, to a done grid whose every output column is its column's
 `warpDot` word up to NaNs and whose trace's accesses are known at their phases (`grid`, by
@@ -53,20 +53,20 @@ arguments and the caller's buffers, to a done grid whose every output column is 
 then gevm_kernel's `MojoProof.Core.Kernel.Sound` at the admission `True`, against the rule of
 `MojoProof.Core.Spec.vecMat` and TorchLean's contraction (`kernel_sound`, `gevm_torchLean`,
 MojoProofTest/GevmSound.lean, item 7 (d)), with every premise proved at one block of 1024
-threads, `N = K = 32` (`sound1024`, `torch1024`). Under `kernel_sound`'s premises without the
+threads, `N = K = 32` (`sound1024`, `torch1024`). Under `kernel_sound_any`'s premises without the
 input words, at every address choice and a fixed oracle family, every output row of gemv_kernel
 is the kernel's rounded sum in its order (`rowVal`: each lane's strided loop, then the butterfly)
 (`GemvDet.kernel_det`, MojoProofTest/GemvSound.lean; the section "The rows' values"), and
-`kernel_sound` is its corollary (`RowsRule` by `rowsEq_rule` at each choice's oracle family). The
+`kernel_sound_any` is its corollary (`RowsRule` by `rowsEq_rule` at each choice's oracle family). The
 same rows in the blocks, an equation per output cell (`kernel_cells`, MojoProofTest/GemvDet.lean),
 are the form scripts/L3Programs.lean's determination rule reads, at gemv_kernel's interface row; a
 run on a memory whose blocks `Kernel.Apart` accepts, at `Kernel.SepChoice`, observes those rows
-and those cells (`obsSep`), and every complete run there ends with blocks that `Kernel.Apart`
+and those cells (`obsSep_cells`), and every complete run there ends with blocks that `Kernel.Apart`
 accepts (`apartSep`), so `cellsSep` is `kernel_cells`' witness with the address check.
 
 ## gemv_kernel's hand proof, step by step
 
-The steps of gemv_kernel's hand proof (`MojoProofTest.GemvSound.kernel_sound`), whose statement is
+The steps of gemv_kernel's hand proof (`MojoProofTest.GemvSound.kernel_sound_any`), whose statement is
 in [What is proved](../proved.md).
 
 Each lane runs by the checkers from the start's thread: through `%6`'s two `shfl.sync.idx` and `%43`
@@ -173,7 +173,7 @@ numbers, the output buffer and every output load outside row `r`'s word (`warp_f
 warp of the launch whose threads are none of the warp's keeps its premises (`Lanes.Pre.later`) and
 row `r`'s word (`later_row`). A warp's premises hold on `Grid.start`'s memory for every valid launch
 whose block size 32 divides and every warp whose row is below `M`, from a caller's memory with no
-block from `next` on (`Lanes.Pre.of_start`). For every program whose globals are shared and
+block from `next` on (`Lanes.Pre.of_start_any`). For every program whose globals are shared and
 uninitialized, the start's memory has no block from `next` on (`MojoProof.Sym.Grid.start_free`), and
 the contexts' address oracles are the start's address choice (`Grid.start_addr`,
 MojoProof/Sym/LaneFrame.lean).
@@ -192,13 +192,13 @@ keeps `next` and every block outside the lanes' `alloca` numbers (`Out.warp_fram
 
 gemv_kernel's grid (one program): for every valid launch with `y` and `z` sizes 1 whose block's `x`
 size 32 divides, with the arguments, bounds and buffers above, the grid's warps from the start form
-one canonical run (`CanonRun`, `Lanes.grid_run`, by `CanonRun.of_inv`) to a done grid where each
-warp whose row is below `M` has its row word load (`Lanes.grid_done`). When `M` is at most the
+one canonical run (`CanonRun`, `Lanes.grid_run_any`, by `CanonRun.of_inv`) to a done grid where each
+warp whose row is below `M` has its row word load (`Lanes.grid_done_any`). When `M` is at most the
 launch's row count `L.block .x / 32 · L.grid .x`, every output row of the done grid is its row's
-`warpDot` up to NaNs (`grid_rows`, MojoProofTest/GemvWarpWord.lean).
+`warpDot` up to NaNs (`grid_rows_any`, MojoProofTest/GemvWarpWord.lean).
 
-Instances from the start: one block of 32 threads, `M = 1` (`w0_done`); of 64, `M = 2` (`w64_done`);
-and of 64, `M = 1`, whose second warp takes the branch to `ret` (`w64_out_done`).
+Instances from the start: one block of 32 threads, `M = 1` (`w0_done_any`); of 64, `M = 2` (`w64_done_any`);
+and of 64, `M = 1`, whose second warp takes the branch to `ret` (`w64_out_done_any`).
 
 gemv_kernel's grid's events (one program): in every warp of such a launch, lane `j`'s events after
 its second delivery are accesses of its own three `alloca` blocks and reads of the matrix's and the
@@ -206,7 +206,7 @@ vector's blocks (`Lanes.mem2_ext`; a warp whose row is `M` or more, `Out.memE_ex
 slots only), the `alloca`s and the butterfly shuffles log nothing, and the last phase logs lane 0's
 store at its row only, so along the grid's canonical run every event since the start is one of `Ev`:
 an access of a lane's own slot, a read of the matrix or the vector, or lane 0's store at its row
-(MojoProofTest/GemvSound.lean `lanes_events`, `out_events`, through `Lanes.grid_run_inv`, `grid_run`
+(MojoProofTest/GemvSound.lean `lanes_events`, `out_events`, through `Lanes.grid_run_inv_any`, `grid_run_any`
 with an invariant).
 
 Every trace of `Ev` events has no race at `sig` (`MojoProof.Core.racy` is `false`: each slot is its
@@ -221,7 +221,7 @@ block's `x` size 32 divides and with `M ≤ L.block .x / 32 · L.grid .x`, every
 are in its blocks (`m.BytesIn m.Known`), with the writable output buffer and the read-only matrix
 and vector buffers, which fit, the last two holding `A` and `v`: `Grid.Sound` from the start for the
 output rows read at `p0` (`rowsObs`) and the relation that each row loads as its row's `warpDot` up
-to NaNs at its warp's loop oracle numbers (`RowsDot`) (`grid_sound`, by `CanonRun.start_sound`, with
+to NaNs at its warp's loop oracle numbers (`RowsDot`) (`grid_sound_any`, by `CanonRun.start_sound`, with
 the run, its race and promise facts and its rows' values, `GemvDet.grid_det_end`); its premises hold
 at one block of 32 threads, `M = 1`, `K = 4`, the start proved (the example after `starts`).
 
@@ -366,7 +366,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
    warp's fire (`WarpRun`, `WarpShfl`, MojoProof/Sym/Canon.lean), the blocks in turn through
    their barriers (`PhaseRun`, `BlockRun`, `BlockBar`, MojoProof/Sym/CanonBar.lean),
    `PhaseRun.start_sound` and `bflyRoundsAt_of_shfl`. gemv_kernel's run from its segments is done
-   at every one-dimensional launch (`grid_run`, by `WarpRun.of_waits` and `CanonRun.of_inv`, "The
+   at every one-dimensional launch (`grid_run_any`, by `WarpRun.of_waits` and `CanonRun.of_inv`, "The
    order of the work", item 6); so is gevm_kernel's, at every one-dimensional launch with 1024
    threads a block and `N = 32 · L.grid .x` (`GevmWarp1.grid`, item 7 (c) there). The values from
    `shflSource`: lane 0 for `idx` with lane operand 0 and clamp 31, `l ^^^ m` for `bfly`
@@ -624,7 +624,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
    participating warps share a row below `M` (only a warp whose row is below `M` stores), which not
    every one does: block (16, 2, 1) and grid (1, 1, 1) has one warp, and at `M = 0` no warp stores;
    block (32, 2, 1) and grid (1, 1, 1) at `M ≥ 1` has two warps of row 0, whose lanes 0 both store
-   it: `row_race` (MojoProofTest/GemvSound.lean:947) has threads 0 and 32 of row 0 there and their
+   it: `row_race` (MojoProofTest/GemvSound.lean:948) has threads 0 and 32 of row 0 there and their
    two stores at row 0 racy (thread 32's at row 1 would not be); no theorem states that a run
    reaches both stores.
 7. The kernel theorems (item 7), first gemv_kernel's.
@@ -642,26 +642,26 @@ and the segments take them, item 6) and the schedule through the reductions' col
    `alloca`s by its thread, row `i` of the output is thread `32 i`'s, the matrix and vector are
    only read) and the promise kept (`kept_ev`, by `kept_of_split`, Trace.lean:136: no event
    writes the matrix or the vector); the trace facts carried by the same canonical run as the
-   rows, as an invariant `Q` of `grid_run` (`grid_run_inv`, MojoProofTest/GemvWarpRun.lean:1448,
+   rows, as an invariant `Q` of `grid_run_any` (`grid_run_inv_any`, MojoProofTest/GemvWarpRun.lean:1454,
    at `Q m₁`: `m₁.next` is `g`'s and `m₁`'s trace extends `g`'s by `Ev` events, `Ext`,
    MojoProof/Sym/SegTrace.lean:310), a warp's from its lanes' (`lanes_ext`, `out_ext`: the
    `alloca`s log nothing, `mem0_trace`, the butterfly shuffles change no memory, and the last
    phase logs lane 0's store only, `ext_out` by `Ext.store`, MojoProof/Sym/SigKernel.lean:355),
-   and `grid_rows`' rows at that run's end memory (`rows_of_loads`,
-   MojoProofTest/GemvWarpWord.lean:272). `Grid.sound_cells`
+   and `grid_rows_any`' rows at that run's end memory (`rows_of_loads_any`,
+   MojoProofTest/GemvWarpWord.lean:274). `Grid.sound_cells`
    (MojoProof/Sem/Shared.lean:567) is not used: its `racy_kept_of_cells` takes every block
    other than the output cells read-only, and gemv_kernel writes its `alloca` slots. Done:
-   `GemvDet.grid_det_end` (MojoProofTest/GemvSound.lean:604): gemv_kernel, for every valid
+   `GemvDet.grid_det_end` (MojoProofTest/GemvSound.lean:605): gemv_kernel, for every valid
    one-dimensional launch whose block's `x` size 32 divides, with `M ≤ L.block .x / 32 ·
-   L.grid .x`, `grid_run`'s arguments, bounds and buffers, and every oracle family: the warps'
+   L.grid .x`, `grid_run_any`'s arguments, bounds and buffers, and every oracle family: the warps'
    canonical run ends at a memory whose trace has no race and keeps the promise and whose rows
    are the rows' values (`RowsEq`, :380), so meet `RowsDot` (`GemvDet.rowsEq_dot`, :488; the
    `example` at :728 derives that form, the statement of the deleted `grid_end`);
-   `grid_sound` (GemvSound.lean:765), with `m.BytesIn m.Known` too:
+   `grid_sound_any` (GemvSound.lean:766), with `m.BytesIn m.Known` too:
    `Grid.Sound L c g (rowsObs L M p0) (RowsDot L g c M K p0 A v)`; `rowsObs` reads the `M` rows
    at `p0` with the `who` that `Grid.start_ctx` (MojoProof/Sem/Grid.lean:1096) gives thread
    `32 i`, `⟨32 i, 32 i / volume L.block⟩`, so it names no start's contexts; `RowsDot` is
-   `grid_rows`' relation (each row a word that is its row's `warpDot true` up to NaNs). Its
+   `grid_rows_any`' relation (each row a word that is its row's `warpDot true` up to NaNs). Its
    instance, with the start from `starts` and every premise proved: one block of 32 threads,
    `M = 1`, `K = 4`, on `m3` (the example after `kernel_sound`). The memory premises are proved
    once for every size: `GemvThread.mem A v` (MojoProofTest/GemvThread.lean) is the caller's
@@ -683,23 +683,23 @@ and the segments take them, item 6) and the schedule through the reductions' col
    `GemvLoopTail.to_ret` (MojoProofTest/GemvLoopTail.lean:287) the same up to `%78`,
    `GemvThread.run` (MojoProofTest/GemvThread.lean:106) both from `d₂.2` to the wait at `%78`, and
    `GemvOut.run` (MojoProofTest/GemvOut.lean:120) the out-of-range lane's slot accesses to its end;
-   `Lanes.mem2_ext` and `Out.memE_ext` (MojoProofTest/GemvWarpRun.lean:772 and :1223) take them to
+   `Lanes.mem2_ext` and `Out.memE_ext` (MojoProofTest/GemvWarpRun.lean:778 and :1229) take them to
    the warp's lanes, and `slotEv_ev` (GemvSound.lean:234) makes a slot access an `Ev` event
    (`Mem.fresh` numbers the slots from `next` by their thread).
    (b) gemv_kernel's `MojoProof.Core.Kernel.Sound` against `MojoProof.Core.Spec.matVec` through Theorem 0,
-   with no `Res`: `kernel_sound` (GemvSound.lean:826). Statement:
+   with no `Res`: `kernel_sound_any` (GemvSound.lean:827). Statement:
    gemv_kernel, for every valid one-dimensional launch `L` whose block's `x` size 32 divides,
    with `M ≤ L.block .x / 32 · L.grid .x`, arguments
    `[.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩, .ptr ⟨bV, 0⟩, M, .bits 32 x4, K]` (every parameter is
    `noundef`, IR line 7), caller's memory `m` closed for the arguments (`Mem.Closed`) with
-   `grid_run`'s bounds and buffers holding `A` and `v`, and every width `bits` and input words
+   `grid_run_any`'s bounds and buffers holding `A` and `v`, and every width `bits` and input words
    `I` that hold `A` and `v`:
    `MojoProof.Core.Kernel.Sound sig (gemv.prog, gemv.fn_0) L args m (fun _ => True)
    (fun b => rowsObs L M p0 { blocks := b }) (RowsRule K bits I)` (MojoProof/Core/Sound.lean:88),
    where `RowsRule K bits I f` says the rows load as words `W i` that meet the rule of
    `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉)` at `(M, K)`,
    `MojoProof.Tile.matVecEnc FloatTy.float.fmt bits` and `I` (`MojoProof.Core.FloatRule.Holds`). Route:
-   a corollary of `GemvDet.kernel_det` (MojoProofTest/GemvSound.lean:685: at every address
+   a corollary of `GemvDet.kernel_det` (MojoProofTest/GemvSound.lean:686: at every address
    choice and the admission `ω.2 = oracle`, the rows are the rows' values `rowVal oracle A v`):
    at each admitted choice `ω`, `kernel_det` at the oracle family `ω.2`, its relation `RowsEq`
    taken to `RowsRule` by `GemvDet.rowsEq_rule` (:422). `kernel_det`'s route: at each choice, the
@@ -712,13 +712,13 @@ and the segments take them, item 6) and the schedule through the reductions' col
    Theorem 0 (`MojoProof.Core.Sound.of_one_run`, MojoProof/Core/Sound.lean:194) at `sig` as
    `kernel_sound_sig` (SigKernel.lean:174, through `sound_sig`, :146) applies it. The rows'
    relation is free of the oracle: each row's value is its `warpDot` at its lanes' loop oracle
-   numbers up to NaNs (`GemvDet.rowsEq_words`, MojoProofTest/GemvSound.lean:391,
+   numbers up to NaNs (`GemvDet.rowsEq_words`, MojoProofTest/GemvSound.lean:392,
    `MojoProof.Tile.WarpWords` at `matVecPairs`), and `GemvDet.rowsEq_holds` (:405) grades every
    row at whatever oracle numbers by
    `MojoProof.Tile.warpDot_matVec_holds` (MojoProof/Tile/MatVec.lean:597), the case of the row
    lemma `groupDot_rows_holds` (:496; through `holds_of`, :157, and `groupDot_nanEq_approx`, :420,
    with `MojoProof.Core.ScalarEnc.decode_eq`, MojoProof/Core/Spec/Basic.lean:154, for the NaNs).
-   `gemv_torchLean` (MojoProofTest/GemvTorch.lean:70), with the same premises: the same
+   `gemv_torchLean_any` (MojoProofTest/GemvTorch.lean:71), with the same premises: the same
    `MojoProof.Core.Kernel.Sound` for `TorchRows` (:40), the rows each within the spec's grade of
    TorchLean's contraction `.matvec` of every real matrix and vector that the input words
    approximate, read through `MojoProof.Import.torchLean` at that grade (`torchRows_of_rule`, :55,
@@ -787,7 +787,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
      `Acc` (`Inv`'s `PhaseInv` at the grid's end, from the start's empty trace): `Lane` by
      `Grid.start_ctx` (MojoProof/Sem/Grid.lean:1096, the contexts' program, registers and `who`),
      `Grid.start_thread` (MojoProof/Sym/Kernel.lean:168, the entry frames) and `Grid.start_scalar`
-     (:287, the registers, each parameter `noundef`), as gemv's `start_lanes` does; the buffers on
+     (:287, the registers, each parameter `noundef`), as gemv's `start_lanes_any` does; the buffers on
      `g₀.mem` by `Grid.start_blocks` (Grid.lean:1068); the shared arrays by `Grid.start_shared`
      (MojoProof/Sym/StartShared.lean:128, for every program and launch: each context of block `β`
      has an internal shared global's table entry at offset 0 of a block `q β`, `g₀.mem` has at `q β`
@@ -843,7 +843,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
    `g = vecMatLaneGrade 32 5 fun m => (m + 31) / 32`. Proved: `cols_holds` (:81), `ColsDot` gives
    `ColsRule`; `TorchCols` (:99) and `torchCols_of_rule` (:115), the same words in TorchLean's
    `.vecMat` through `MojoProof.Core.Importer.graded_of_holds`; tests at 3 × 2 and 40 × 3 and the
-   mutants `off_ulp` and `refused`. Route, as gemv's `kernel_sound` (GemvSound.lean:826), an
+   mutants `off_ulp` and `refused`. Route, as gemv's `kernel_sound_any` (GemvSound.lean:827), an
    instance of
    `kernel_sound_sig` (MojoProof/Sym/SigKernel.lean:174): the start by `GevmSound.starts`
    (MojoProofTest/GevmSound.lean:143,
@@ -872,7 +872,7 @@ and the segments take them, item 6) and the schedule through the reductions' col
    has no guard against `N`).
    TorchLean's form is
    `MojoProof.Import.torchLean`'s `.vecMat` (`vecMat_eq`, MojoProof/Import/TorchLean.lean:122), as
-   in `gemv_torchLean`.
+   in `gemv_torchLean_any`.
    (e) gevm_kernel's run through the prefix theorem. Built: it is (c)'s run.
    `GevmSound.kernel_sound`'s statement stays, and so does `GevmWarp1.grid`'s; only the run
    inside `grid` changed. The hand composition of the phases (`CanonWait.of_merge`,
@@ -966,7 +966,7 @@ the sequential dot product of `TorchLean.Tensor.matvecLoop`: the specification i
 `warpDot_eq`. The float rule gemv's `MojoProof.Core.Kernel.Sound` is stated against: gemv's word per row,
 `groupDot 5`, meets the rule of
 `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉)`
-(`MojoProof.Tile.groupDot_holds`, docs/proofs/dot.md); the kernel theorem (`kernel_sound`, item 7)
+(`MojoProof.Tile.groupDot_holds`, docs/proofs/dot.md); the kernel theorem (`kernel_sound_any`, item 7)
 is proved at every valid one-dimensional launch whose block's `x` size 32 divides and whose warps'
 rows cover the matrix's rows (`M ≤ L.block .x / 32 · L.grid .x`), with `M`, `K < 2 ^ 31` and
 `M K < 2 ^ 61`, for every caller's memory closed for the arguments whose buffers hold the matrix
@@ -975,9 +975,9 @@ choice).
 
 ## The rows' values (MojoProofTest/GemvSound.lean, namespace `GemvDet`)
 
-`kernel_det` states the word each output row is. `kernel_sound`, which grades each row against
+`kernel_det` states the word each output row is. `kernel_sound_any`, which grades each row against
 the error bound of `MojoProof.Core.Spec.matVec`, is its corollary. MojoProofTest/GemvDet.lean states the
-rows in the blocks (`kernel_cells`) and runs them on a separated memory (`obsSep`, `cellsSep`).
+rows in the blocks (`kernel_cells`) and runs them on a separated memory (`obsSep_cells`, `cellsSep`).
 
 What gives the word. `word_sums` (MojoProofTest/GemvWarpWord.lean) proves a warp's lane-0 word,
 under `Lanes.Pre`, equal to `bflyRoundsAt` of the lanes' strided loop sums (`sums`) at the round
@@ -986,7 +986,7 @@ numbers `lob`. Those are read from the warp's contexts and threads. At the grid'
 (`Grid.start_thread`), and lane `l` of a warp has lane number `l` (`Lanes.lid_eq`). So the loop's
 oracle numbers are those at steps `74 + 19 j` and `75 + 19 j` (`GemvLoop.oG` at 0 + 41), and round
 `r`'s number at lane `l` is the one at step `62 + 19 q + 15 (⌈K / 32⌉ - q) + 4 r + 3`, where
-`q = (K + 31 - l) / 32` (`Lanes.n`). `rows_of_loads`' premise, which `Lanes.grid_run_inv` gives,
+`q = (K + 31 - l) / 32` (`Lanes.n`). `rows_of_loads_any`' premise, which `Lanes.grid_run_inv_any` gives,
 puts each warp's lane-0 word in its output cell.
 
 The order the definitions name. Each lane `l` of row `i`'s warp sums every 32nd factor pair of row
@@ -1022,12 +1022,12 @@ theorem kernel_det {L : Launch} {m : Mem} {M K p0 bA bV : Nat} {x4 : BitVec 32}
       (RowsEq .float oracle K A v)
 ```
 
-These are `kernel_sound`'s premises without the input words. The admission fixes the oracle
+These are `kernel_sound_any`'s premises without the input words. The admission fixes the oracle
 family, because the oracle chooses the contractions and the NaN payloads. It allows every
 address choice. `RowsEq .float oracle K A v f` says that every row `i` loads as
 `Val.ofFloat .float (rowVal oracle A v i)`, at the interface's layout (`rowsObs`: cell `i` of the
 output at `4 i` bytes). The chain is `thread_k` and `word_eq` (the lane-0 word is `rowVal`), then
-`rows_eq_of_loads` (`rows_of_loads` with `word_eq`), then `grid_det_end` (the warps' canonical
+`rows_eq_of_loads` (`rows_of_loads_any` with `word_eq`), then `grid_det_end` (the warps' canonical
 run, its trace's race and promise facts and its rows' values), and last `kernel_det` (Theorem 0
 at `sig`, as `kernel_sound_sig`).
 
@@ -1035,7 +1035,7 @@ How `RowsRule` follows. `rowsEq_holds`, for every IEEE format: rows that are `ro
 rule of `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉)`. This is
 `MojoProof.Tile.warpDot_matVec_holds`, since each `rowVal` is `warpDot true` of its row's pairs or
 both are NaNs (`bflyDeliver_nanEq`). `rowsEq_rule` is its binary32 instance, `RowsRule`.
-`kernel_sound` is `kernel_det` at each choice's oracle family, then `rowsEq_rule`, for every width
+`kernel_sound_any` is `kernel_det` at each choice's oracle family, then `rowsEq_rule`, for every width
 and input words that hold `A` and `v`. So FloatLib's bound for this order, `laneVecGrade`, is a
 corollary.
 
@@ -1074,7 +1074,7 @@ cells (fail closed); every active element is below `M`, so the cells below `M` c
 has no operation, so no level is credited. Its row in the kinds table is `correct` with the
 witness `GemvDet.cellsSep` and its address check (below).
 
-The witness on a separated memory (`obsSep`, `cellsSep`):
+The witness on a separated memory (`obsSep_cells`, `cellsSep`):
 
 - The memory is `sepMem`: `memAt`, which is `GemvThread.mem`'s `Mem.three` at address choices `a`
   (`GemvThread.mem` is `memAt` at 1, 2, 3, by `rfl`), at `2 ^ 40`, `2 ^ 40 + 4` and `2 ^ 40 + 8`.
@@ -1089,7 +1089,7 @@ The witness on a separated memory (`obsSep`, `cellsSep`):
 - The launch is one block of 64 threads, with oracle 0. Some complete run there (`Kernel.Obs`)
   observes rows that are `rowVal` (`RowsEq`), and so meet `RowsRule` at `words 32 A24 v3`. Some
   complete run observes blocks whose output cells hold the rows' values (`Tile.Cells`, by
-  `kernel_cells`; `obsSep` takes this run from `cellsSep`, below).
+  `kernel_cells`; `obsSep_cells` takes this run from `cellsSep`, below).
 
 The run's final blocks are apart (`apartSep`, MojoProofTest/GemvDet.lean). Every complete run on
 `sepMem` at `Kernel.SepChoice` and the oracle family 0 ends with blocks that pass `Kernel.Apart`.
@@ -1132,7 +1132,7 @@ Kernel.Apart (fun s => (gemv.prog.layout.ptr s).1) y`.
 
 What is not proved: the address check at any other launch, memory, choice or oracle family; each
 is a new evaluation of `sepCheck`'s form. `slotsSep` is computed and not proved to be the run's
-slots; `sepCheck` covers it, and `obsSep` keeps it in its statement.
+slots; `sepCheck` covers it, and `obsSep_cells` keeps it in its statement.
 
 ## Scope
 
@@ -1168,10 +1168,10 @@ block size 32 divides, every warp, `M` and `K` within the bounds, row and memory
 every warp; `offered_acc`, `partner_offered`, `offered_congr` and `word_rounds`
 (MojoProofTest/GemvWarpWord.lean) are every warp with no premise, and `x_eq`, `partner_sums`,
 `word_sums`, `warp_word`, `warp_holds`, `warp_row` and `word_warpDot_nanEq` every warp with
-`Lanes.Pre`, `word_warpDot` and `warp_dot` also where no round's sum is a NaN; `grid_run`,
-`grid_run_inv` and `grid_done` (MojoProofTest/GemvWarpRun.lean), `rows_of_loads` and `grid_rows`
+`Lanes.Pre`, `word_warpDot` and `warp_dot` also where no round's sum is a NaN; `grid_run_any`,
+`grid_run_inv_any` and `grid_done_any` (MojoProofTest/GemvWarpRun.lean), `rows_of_loads_any` and `grid_rows_any`
 (MojoProofTest/GemvWarpWord.lean) are gemv_kernel's grid at every valid one-dimensional launch
-whose block's `x` size 32 divides, with their premises (`rows_of_loads` and `grid_rows` with the
+whose block's `x` size 32 divides, with their premises (`rows_of_loads_any` and `grid_rows_any` with the
 warps' rows covering the matrix's rows); `racy_ev` and `kept_ev`
 (MojoProofTest/GemvSound.lean) are every launch and trace of `Ev` events with their block
 bounds, `mem0_trace`,
@@ -1180,9 +1180,9 @@ every warp with its premises, `ext_store` (MojoProofTest/GemvEntryRun.lean) and 
 (MojoProofTest/GemvLoop.lean) every memory (with `Ext.of_trace`, `Ext.refl`, `Ext.mono` and
 `Ext.chain`, MojoProof/Sym/SegTrace.lean, every property of events and memory), `two_ext` every
 valuation of gemv_kernel's function, `Lanes.mem2_ext` and `Out.memE_ext`
-(MojoProofTest/GemvWarpRun.lean) every warp with its premises, `grid_sound`, `starts`
-and `kernel_sound` every such launch with their premises (`starts` every launch), as is
-`gemv_torchLean` (MojoProofTest/GemvTorch.lean), and `torchRows_of_rule` every
+(MojoProofTest/GemvWarpRun.lean) every warp with its premises, `grid_sound_any`, `starts`
+and `kernel_sound_any` every such launch with their premises (`starts` every launch), as is
+`gemv_torchLean_any` (MojoProofTest/GemvTorch.lean), and `torchRows_of_rule` every
 width, size, matrix, vector, input words and oracle numbers or grade; `GemvThread.mem_caller`
 (MojoProofTest/GemvThread.lean) is gemv_kernel's caller premises on `GemvThread.mem` at every
 size within the bounds, matrix and vector; `kernel_det`, `grid_det_end` and
@@ -1211,15 +1211,15 @@ with `M = 1`, `K = 4` and `K = 3` at one row and vector each (MojoProofTest/Gemv
 `lane`, `lane43`, `warp78`, `warp43` and `one78` are for every launch whose start succeeds, every
 arm and round count), and `warp` at one block of 32 threads, `M = 1`, `K = 4`, row 0 on `m3`
 (MojoProofTest/GemvWarpRun.lean), and `word_warpDot_nanEq` there (MojoProofTest/GemvWarpWord.lean),
-and `grid_sound` there from `starts`, every premise proved, and `row_race` at one block of
-32 × 2 threads (MojoProofTest/GemvSound.lean), and `kernel_sound` and `gemv_torchLean` at one
+and `grid_sound_any` there from `starts`, every premise proved, and `row_race` at one block of
+32 × 2 threads (MojoProofTest/GemvSound.lean), and `kernel_sound_any` and `gemv_torchLean_any` at one
 block of 64 threads, `M = 2`, `K = 4`, on `GemvWarpRun.n3`, every premise proved (`sound64`,
-MojoProofTest/GemvSound.lean, and `torch64`, MojoProofTest/GemvTorch.lean). gevm_kernel's
+MojoProofTest/GemvSound.lean, and `torch64_any`, MojoProofTest/GemvTorch.lean). gevm_kernel's
 kernel theorem (`kernel_sound`, `gevm_torchLean`, MojoProofTest/GevmSound.lean) is for every
 valid launch with 1024 threads a block, a one-dimensional grid and `N = 32 · L.grid .x`, and at
 one block of 1024 threads, `N = K = 32`, on `GemvThread.mem`, every premise proved (`sound1024`,
 `torch1024`); at `N < 32 · L.grid .x` the kernel stores past the output (no guard against
-`N`, item 7 (c)). `obsSep`, `sepSlots`, `apartSep` and `cellsSep` (MojoProofTest/GemvDet.lean)
+`N`, item 7 (c)). `obsSep_cells`, `sepSlots`, `apartSep` and `cellsSep` (MojoProofTest/GemvDet.lean)
 are gemv_kernel at one block of 64 threads, `M = 2`, `K = 4`, on `sepMem` at the address choice
 `Kernel.SepChoice` and the oracle family 0: its rows, its blocks' output cells and its final
 blocks' address check.

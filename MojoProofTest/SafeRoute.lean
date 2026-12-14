@@ -317,6 +317,10 @@ run_cmd do
   match Parser.runParserCategory (← getEnv) `command text with
   | .ok stx => try elabCommand stx catch e => logException e
   | .error e => logError m!"does not parse: {e}"
+  -- the refusal adds nothing: no declaration under `vaddCtx` (its family among them) stays
+  let ks := (← getEnv).constants.map₂.toList.filterMap fun (n, _) =>
+    if (`MojoProofTest.SafeRoute.vaddCtx).isPrefixOf n then some n else none
+  unless ks.isEmpty do logError m!"kept after the refusal: {ks}"
   setEnv env
 
 -- its neighbour: the same tactic with the honest proof in both branches, on the route

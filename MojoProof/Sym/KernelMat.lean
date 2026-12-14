@@ -86,7 +86,7 @@ structure Mat.Entry (prog : Program) (fn : Func) (L : Launch) (T : Ty) (z : Val)
 
 /-- **The kernel theorem of a matmul kernel from its threads' runs, with or without
 `fmul contract`.** For every flag `contract`, program `prog`, kernel `fn` that is the module's
-`ptx_kernel` definition of its name (`Program.entry`, by `rfl` at a concrete module) whose
+`ptx_kernel` definition of its name (`Program.entry`, by `mojo_entry` at a concrete module) whose
 parameters are `p0` to `p5`, the one at each position `j` named `%j`, `p0`, `p1`, `p2` `byval` of
 a struct type
 `T` whose values `.agg [.ptr p, z]` have a codec (`Layout.Codec`) and `p3`, `p4`, `p5` not
@@ -176,7 +176,7 @@ theorem Kernel.sound_mat {contract : Bool} {prog : Program} {fn : Func} {L : Lau
         (fun me => Elem m₀ o w (fun k => (L.index k .x * sC + L.index k .y) * w) bs (k + 1) me ∧
           Elem.Only o (fun k => k < volume L.grid * volume L.block ∧ L.index k .x < m ∧
             L.index k .y < n) me) ps)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L (Mat.args z o a b m n K) mem adm (fun m => some m.blocks)
       (Elem.Out mem o (fun k => (L.index k .x * sC + L.index k .y) * w) bs
         (volume L.grid * volume L.block)) := by

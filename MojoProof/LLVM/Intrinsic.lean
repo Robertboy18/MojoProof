@@ -9,7 +9,9 @@ to exactly these families. Each family generates its LLVM name (with LLVM's type
 overloaded intrinsics) and its signature from its parameters, so a declaration is recognized only
 if both its name and its signature are the ones LLVM defines for that family member.
 
-Families: the PTX special registers `%tid`, `%ntid`, `%ctaid`, `%nctaid` (x, y, z) and `%laneid`;
+Families: the PTX special registers `%tid`, `%ntid`, `%ctaid`, `%nctaid` (x, y, z) and `%laneid`,
+`%tid` and `%ctaid` also under their AMDGPU names (`Intrinsic.amdName`: `llvm.amdgcn.workitem.id.*`
+and `llvm.amdgcn.workgroup.id.*`);
 the block barrier; warp shuffles; integer `smax`/`smin`/`umax`/`umin` and float `maxnum`/`minnum`
 on scalars and vectors; `rsqrt.approx.ftz.f`; lifetime markers; `vector.reduce.and`,
 `vector.extract`, `stepvector`; `ctlz` and `cttz` on integers and integer vectors; grid
@@ -355,6 +357,28 @@ def imm : Intrinsic → List Nat
   | .cpAsyncWait => [0]
   | _ => []
 
+/-- The AMDGPU name of a family member that is an NVPTX special register under another name, or
+`none`: `llvm.amdgcn.workitem.id.<d>`, the thread's index in its block at dimension `d`, is
+`%tid.<d>`, and `llvm.amdgcn.workgroup.id.<d>`, the block's index in the grid, is `%ctaid.<d>`
+(LLVM's AMDGPUUsage and IntrinsicsAMDGPU.td, not on this machine: TRUST). The signature is the
+member's (`sig`: `i32`, no parameters). The importer reads these names only in a module of the
+AMDGPU target (`Module.foreignBad`). -/
+def amdName : Intrinsic → Option String
+  | .sreg .tid .x => some "llvm.amdgcn.workitem.id.x"
+  | .sreg .tid .y => some "llvm.amdgcn.workitem.id.y"
+  | .sreg .tid .z => some "llvm.amdgcn.workitem.id.z"
+  | .sreg .ctaid .x => some "llvm.amdgcn.workgroup.id.x"
+  | .sreg .ctaid .y => some "llvm.amdgcn.workgroup.id.y"
+  | .sreg .ctaid .z => some "llvm.amdgcn.workgroup.id.z"
+  | _ => none
+
+/-- No family member has the AMDGPU name `llvm.lifetime.start.p0`. -/
+theorem amdName_lifetimeStart {i : Intrinsic} : i.amdName ≠ some "llvm.lifetime.start.p0" := by
+  intro h
+  cases i
+  case sreg r d => cases r <;> cases d <;> exact absurd h (by decide)
+  all_goals simp [amdName] at h
+
 /-- The family members a declaration `ret @name(params)` could be: every fixed member, and the
 overloaded members instantiated at the declaration's own types. -/
 def candidates (name : String) (ret : Ty) (params : List Ty) : List Intrinsic :=
@@ -369,10 +393,11 @@ def candidates (name : String) (ret : Ty) (params : List Ty) : List Intrinsic :=
   [reduceAnd p, extract ret p, stepvector ret] ++ bools.map (countZeros · ret) ++
   (Mma.ofName? name).toList.map mma
 
-/-- The supported intrinsic a declaration denotes: the family member whose LLVM name and
-signature are exactly the declaration's. -/
+/-- The supported intrinsic a declaration denotes: the family member whose LLVM name (or AMDGPU
+name, `amdName`) and signature are exactly the declaration's. -/
 def ofDecl (name : String) (ret : Ty) (params : List Ty) : Option Intrinsic :=
-  (candidates name ret params).find? fun i => i.name == some name && i.sig == some (ret, params)
+  (candidates name ret params).find? fun i =>
+    (i.name == some name || i.amdName == some name) && i.sig == some (ret, params)
 
 /-- A string is a prefix of any string it starts. -/
 private theorem pre_of_eq {a x b : String} (h : a ++ x = b) : a.toList.isPrefixOf b.toList := by
@@ -433,8 +458,8 @@ whatever its signature (`ofDecl` takes the member of that name, `name_lifetimeSt
 theorem ofDecl_lifetimeStart {ret : Ty} {params : List Ty} {i : Intrinsic}
     (h : ofDecl "llvm.lifetime.start.p0" ret params = some i) : i = .lifetime true := by
   have hc := List.find?_some h
-  simp only [Bool.and_eq_true, beq_iff_eq] at hc
-  exact name_lifetimeStart.mp hc.1
+  simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hc
+  exact hc.1.elim name_lifetimeStart.mp fun h' => absurd h' amdName_lifetimeStart
 end Intrinsic
 
 /-- A row of the table of minimums (`Intrinsic.minTarget`, MojoProof/Sem/Thread.lean, and

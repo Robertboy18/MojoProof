@@ -460,7 +460,7 @@ Left to the user:
   states (gemv's `mems_of`);
 - a lane's run in another form (waits that are not a `List.map` of `Piece.Wait.via`, or more than
   two blocks) and shuffles that `Piece.Wait.shflOk` does not state: they stay goals, as
-  `WarpRun.of_waits` states them. SymColl's and SymChain's `warp` (MojoProofTest/SymColl.lean,
+  `WarpRun.of_waits` states them. SymColl's `warp` and SymChain's `warp_past` (MojoProofTest/SymColl.lean,
   MojoProofTest/SymChain.lean, two butterfly shuffles, the second at 4 and 8 threads) are one
   `warp_route` call each, from a lane lemma (`lane`), the lanes' lengths and program (`waits`,
   `progs`), the lanes' `Piece.Wait.shflOk` (`shfls`), `SymColl.mems` and `Program.shfl_nil`:
@@ -607,7 +607,7 @@ library. Four steps are now one library theorem each, for every program
 | Step | Library theorem | What each kernel writes |
 |---|---|---|
 | The start | `Grid.start_of_check` | `starts`, 1 line by `kernel_rfl` for gemv and 3 for gevm, whose launch check is `Func.checkLaunch_maxntid` |
-| The assembly | `kernel_sound_sig`, through Theorem 0 at `sig` (`sound_sig`) | `kernel_sound`, 5 lines for gemv (a corollary of `GemvDet.kernel_det`) and 8 for gevm |
+| The assembly | `kernel_sound_sig`, through Theorem 0 at `sig` (`sound_sig`) | gemv's `kernel_sound_any`, 5 lines (a corollary of `GemvDet.kernel_det`), and gevm's `kernel_sound`, 8 |
 | Not bad | `Grid.not_bad` and `Grid.not_bad_cells` | gevm's `grid_bad`, 71 lines; gemv's `racy_ev` and `kept_ev` are its own argument by owners, 40 lines |
 | A store's write in the trace | `Ext.store` | gemv's `ext_out`, 7 lines; gevm's `Warp.mout_ext`, 4 lines |
 
@@ -634,7 +634,7 @@ A generator would have to produce the following:
 `mojo_kernel` summarizes whole blocks, so it stops at the first collective inside a block:
 gevm's barrier in `%59`, gemv's `shfl.sync.idx` in `%6` (with `alloca`) and its first
 `shfl.sync.bfly` in `%78`. This is the plan for a clause that cuts blocks at their collectives,
-and for the kernel theorem it needs. Step 1 is built (below).
+and for the kernel theorem it needs. The theorem is built (below), the clause is not.
 
 **What the checker already has.** Each of these is for every program, function, block and
 thread its statement names:
@@ -646,7 +646,7 @@ thread its statement names:
 | `summarizeLife` | Segment.lean:498 | a segment that ends at a lifetime marker; `Seg.lifetime` (:633) runs it past the marker |
 | `summarizePieces` | Segment.lean:712 | a block's segments at the positions `ps` (`Piece`, :691, a collective's or a marker's, by `summarizePiece`, :701), and the summary of the rest |
 | `Piece.through` | Segment.lean:888 | one thread runs the segments and the rest of the block (`Piece.Through`, :798), the deliveries a parameter |
-| `RunsVia` | MojoProof/Sym/OblSeg.lean:78 | a thread's run through a list of waits to its end; a block's waits are `Piece.Wait` (:246) at `Piece.Wait.via` (:265) |
+| `RunsVia` | MojoProof/Sym/OblSeg.lean:79 | a thread's run through a list of waits to its end; a block's waits are `Piece.Wait` (:247) at `Piece.Wait.via` (:266) |
 | `RunsVia.of_fires` | OblSeg.lean:358 | `RunsVia` through `Piece.waits` (:317) from `Piece.Through` and the Boolean `Piece.fires` (:340) at the entry valuation |
 | `RunsVia.of_ends`, `RunsVia.of_chain` | OblSeg.lean:221, :474 | after the last collective, a path to the `ret`; a chain of loops into a block |
 | `RunsVia.of_runs`, `.of_block`, `.of_blocks` | MojoProof/Sym/WarpRoute.lean:56, :65, :84 | `RunsVia` for a run with no wait, and restated at one block or two |
@@ -819,22 +819,22 @@ the trace's extension, which are library theorems already):
 
 | Kernel | Lemma (file:line) | Proof lines | By |
 |---|---|---|---|
-| gemv_kernel | `GemvDet.grid_det_end` (MojoProofTest/GemvSound.lean:604), the end of the run | 44 | `Kernel.sound_of_warps` |
-| | `GemvWarpRun.Lanes.grid_run_inv` (MojoProofTest/GemvWarpRun.lean:1448), the warps in turn | 117 | the same |
+| gemv_kernel | `GemvDet.grid_det_end` (MojoProofTest/GemvSound.lean:605), the end of the run | 44 | `Kernel.sound_of_warps` |
+| | `GemvWarpRun.Lanes.grid_run_inv_any` (MojoProofTest/GemvWarpRun.lean:1454), the warps in turn | 117 | the same |
 | | `GemvWarpRun.Lanes.warp` (GemvWarpRun.lean:814) and `GemvWarpRun.Out.warp` (:1272), their `WarpRun.of_waits` calls | 18 and 14 | `WarpSegs.run` |
 | gevm_kernel | replaced (built): `GevmWarp1.grid` (MojoProofTest/GevmWarp1.lean:1153) takes the phases' premises `GevmWarp0.phase0`, `GevmWarp1.Inv1.bar`, `phase1`, `Inv1.cols` and `Inv.step` (docs/proofs/gemv.md, item (e)); the grid's, blocks' and warps' runs it no longer uses stay theorems: `GevmWarp1.blocks` (by `Inv.step`), `GevmWarp1.block` (by `Inv1.step` and `Inv1.cols`), `GevmWarp0.block`, `GevmWarp0.warp` and `GevmWarp1.Warp.warp` (by `Warp.segs`) | `grid` 43 before, 89 now; 119 (`warp_to`, `phase0`, `Inv1.step`, `phase1`, `Inv1.bar`, `Inv1.cols`) and 47 (`Inv.bufs`, `Inv.step`, `Pre.zero`); the five runs 67, 88, 38, 17 and 6 before, 52, 31, 38, 17 and 6 now | `Kernel.run_of_prefixes` |
 
 What stays per kernel is what the premises ask: the memory invariant and its frame lemmas
 (gemv's `Pre.frame`, `warp_frame`, `row_eq`), the lane lemmas (gevm's `GevmWarp1.resume`, 26
 proof lines) and their symbolic premises, and the end's
-checks (`racy_ev`, `kept_ev`, `rows_of_loads`; gevm's `grid_bad`). Both kernels' theorems are
+checks (`racy_ev`, `kept_ev`, `rows_of_loads_any`; gevm's `grid_bad`). Both kernels' theorems are
 at `sig` (`MojoProof.Core.Kernel.Sound`, by `kernel_sound_sig`); for them the run part applies,
 `Kernel.run_of_phases` (KernelWarps.lean:580, by `PhaseRun.start_done`, CanonBar.lean:524, in
 place of `PhaseRun.start_sound`): it gives `kernel_sound_sig`'s run and done conjuncts, and the
 kernel gives not bad and the observation from the end memory's predicate.
 
 **gevm's phase to the barrier as a `WarpSegsBar`: what does not match yet.** `WarpSegsBar`'s
-lanes' runs (`RunsVia`, MojoProof/Sym/OblSeg.lean:78) go through all of each lane's waits to its
+lanes' runs (`RunsVia`, MojoProof/Sym/OblSeg.lean:79) go through all of each lane's waits to its
 end, the barrier's and the ones after it, from the memory the barrier's wait names (`dlv.2`);
 only the clause for `V` uses the part after the barrier, and the next phase's `WarpSegs` asks for
 it again. At a gevm warp the part after the barrier is `GevmWarp1.resume`'s run
@@ -971,7 +971,7 @@ The refusals, each with one message:
   start's shared arrays need their own premises in `WarpSegsBar`, which this plan does not
   give.
 
-**The first two steps, with their cost.**
+**The theorem's two steps.**
 
 1. `Kernel.sound_of_warps`, `WarpSegs` and `WarpSegs.run` (MojoProof/Sym/KernelWarps.lean, a new
    module that imports WarpRoute and CanonBar and is imported by nothing in the library), and
@@ -979,19 +979,17 @@ The refusals, each with one message:
    MojoProofTest/SymCanon.lean sound at one block of 40 threads (a warp of 32 lanes that shuffles
    and one of 8 that skips the shuffle) on the empty memory, from `seg0` and `seg32`, each
    warp's `WarpSegs` by SymCanon's lane lemmas, and a twin whose wait fails
-   `Piece.Wait.shflOk`. Two new modules, nothing else rebuilt: 13.4 s, 3.2 GiB. Built.
+   `Piece.Wait.shflOk`. Built.
 2. `Kernel.sound_of_phases`, `WarpSegsBar` and `WarpSegsBar.wait`, in KernelWarps.lean (it
    imports WarpWaits), with the test MojoProofTest/KernelPhases.lean: SymColl's kernel
    (MojoProofTest/SymColl.lean: a barrier, then two butterfly shuffles) sound at one block of 4
    and of 8 threads on the empty memory, from SymChain's lemmas (`waits` for the runs to the
    barrier, `lane` and `shfls` past it, `checks` for the trace), its blocks at the end the
    start's; the twin, a wait at another barrier word, refused (`bar_other`). SymChain's `bar0`
-   is not used: the theorem builds the block's `BlockBar` itself, by `BlockBar.of_waits`. Three
-   modules built (KernelWarps and its two tests): 17.6 s, 3.2 GiB. Built.
+   is not used: the theorem builds the block's `BlockBar` itself, by `BlockBar.of_waits`. Built.
 
 The clauses come after these two: they change MojoProof/Sym/KernelCmd.lean, so every module
-that imports it is rebuilt, about 10 minutes (the full build of the `alloca` clause's change
-took 10.5 minutes).
+that imports it is rebuilt.
 
 ## Tests
 
@@ -1025,7 +1023,7 @@ took 10.5 minutes).
   then two butterfly shuffles) at one block of 4 and of 8 threads, on the empty memory, at
   address choice and oracle 0 (`sound`; `run`, the run to a done grid by
   `Kernel.run_of_phases`): the phase to the barrier by `WarpSegsBar` (`seg_bar`),
-  the phase past it by `WarpSegs` (`seg_end`), the trace's checks by SymChain's `checks` and the
+  the phase past it by `WarpSegs` (`seg_end`), the trace's checks by SymChain's `checks_past` and the
   blocks at the end the start's (`blocks_end`). The twin: no `WarpSegsBar` at a barrier word
   other than 0 (`bar_other`).
 

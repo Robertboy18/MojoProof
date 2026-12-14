@@ -31,12 +31,14 @@ butterfly rounds when each shuffle delivers its partner's offered value. This fi
   `MojoProof.Sem.warpDot true` (FloatLib's `Model.add` in every round) up to NaNs, and equal to
   it where no round's sum is a NaN (`MojoProof.Sem.bflyDeliver_nanEq`, `bflyRoundsAt_deliver`);
   its instance at one block of 32 threads, `M = 1`, `K = 4`, row 0 (`w0`);
-* `rows_of_loads`, `grid_rows`: at a one-dimensional launch whose warps' rows cover the matrix's
-  rows, a memory where each in-range warp's lane 0 loads its row word has every output row its
-  row's `warpDot` up to NaNs (`word_warpDot_nanEq`), and so the start's grid steps to a done grid
-  with such a memory (`Lanes.grid_done`); its instances at one block of 64 threads, `K = 4`,
-  from the grid's start, at `M = 2` on `n3` and at `M = 1` on `m3`, where the second warp's row
-  is `M`.
+* `rows_of_loads_any`, `grid_rows_any`: at a one-dimensional launch whose warps' rows cover the
+  matrix's rows, a memory where each in-range warp's lane 0 loads its row word has every output row
+  its row's `warpDot` up to NaNs (`word_warpDot_nanEq`), and so the start's grid steps to a done
+  grid with such a memory (`Lanes.grid_done_any`); its instances at one block of 64 threads,
+  `K = 4`, from the grid's start, at `M = 2` on `n3` and at `M = 1` on `m3`, where the second warp's
+  row is `M`.
+
+`rows_of_loads` and `grid_rows` are their `_any` forms at an address choice below `2 ^ 60`.
 
 Tests of one program, gemv_kernel float32 `b79a852b`.
 -/
@@ -260,16 +262,16 @@ theorem warp_row (w : Lanes) {bA bV : Nat} (h : w.Pre bA bV) (bits : Nat)
 
 /-- **The rows from the warps' loads**: gemv_kernel, for every valid launch `L` whose blocks and
 grid are one-dimensional (`y` and `z` sizes 1), whose block's `x` size 32 divides and whose warps'
-rows cover the matrix's rows (`M ≤ L.block .x / 32 · L.grid .x`), argument values `p0`, `bA`,
-`bV` (pointers at offset 0), `M`, any `%4` and `K`, caller's memory `m` with no block from `next`
-on, address choice and oracle whose start gives `(g, c)`, with `grid_rows`' bounds
-and buffers, and every memory `m'` where each warp whose row `r : Fin M` is below `M` has its row
-word load as its lane 0's `word 0` (`Lanes.grid_run`'s and `Lanes.grid_run_inv`'s end memory):
-for every row `i < M`, the output word at row `i` of `m'` loads as a word that is row `i`'s
-`MojoProof.Sem.warpDot true` at the loop oracle numbers of the warp from thread `32 i` up to
-NaNs (`NaNEq`). By `Lanes.Pre.of_warps` and `word_warpDot_nanEq`; the warp from thread `32 i`
-writes row `i` (`row_eq`). -/
-theorem rows_of_loads {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
+rows cover the matrix's rows (`M ≤ L.block .x / 32 · L.grid .x`), argument values `p0`, `bA`, `bV`
+(pointers at offset 0), `M`, any `%4` and `K`, caller's memory `m` with no block from `next` on,
+address choice and oracle whose start gives `(g, c)`, with `grid_rows_any`' bounds and buffers, and
+every memory `m'` where each warp whose row `r : Fin M` is below `M` has its row word load as its
+lane 0's `word 0` (`Lanes.grid_run_any`'s and `Lanes.grid_run_inv_any`'s end memory): for every row
+`i < M`, the output word at row `i` of `m'` loads as a word that is row `i`'s
+`MojoProof.Sem.warpDot true` at the loop oracle numbers of the warp from thread `32 i` up to NaNs
+(`NaNEq`). By `Lanes.Pre.of_warps_any` and `word_warpDot_nanEq`; the warp from thread `32 i` writes
+row `i` (`row_eq`). -/
+theorem rows_of_loads_any {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (hs : Grid.start gemv.prog gemv.fn_0 L args m ch oracle = .ok (g, c))
     {M K p0 bA bV : Nat} {x4 : Val}
@@ -313,13 +315,13 @@ theorem rows_of_loads {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat
   have hri : i.val = GemvShfl.row (L.env (32 * i.val)) := by
     rw [row_eq hL hby hbz hgy hgz hlt]
     omega
-  have hpre := Lanes.Pre.of_warps hs ha hL h32 hM hK hMK hm hb0 hf0 hbA hbV hfA hfV hA hV
+  have hpre := Lanes.Pre.of_warps_any hs ha hL h32 hM hK hMK hm hb0 hf0 hbA hbV hfA hfV hA hV
     hk hri
   exact ⟨_, hl _ hk i hri, word_warpDot_nanEq _ hpre⟩
 
--- `rows_of_loads`'s statement at f709d3c, from it: with the premise `hch` (the address choice below
--- `2 ^ 60`), which it no longer takes.
-example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
+/-- **Every output row up to NaNs from the warps' loads, at an address choice below `2 ^ 60`**:
+`rows_of_loads_any` with the premise `_hch`, which it does not use. -/
+theorem rows_of_loads {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (hs : Grid.start gemv.prog gemv.fn_0 L args m ch oracle = .ok (g, c))
     {M K p0 bA bV : Nat} {x4 : Val}
@@ -345,7 +347,7 @@ example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
         ⟨p0, ((i.val * 4 : Nat) : Int)⟩ (some 4) = .ok (Val.ofFloat .float x) ∧
       NaNEq x (warpDot true (lo (Lanes.ofStart L g c (32 * i.val) M K p0 A v i) i)
         (matVecPairs A v i)) :=
-  rows_of_loads hs ha hL hx hby hbz hgy hgz hM hK hMK hMx hm hb0 hf0 hbA hbV hfA hfV hA hV hl
+  rows_of_loads_any hs ha hL hx hby hbz hgy hgz hM hK hMK hMx hm hb0 hf0 hbA hbV hfA hfV hA hV hl
 
 /-- **Every output row of the done grid is its row's `warpDot` up to NaNs**: gemv_kernel, for
 every valid launch `L` whose blocks and grid are one-dimensional (`y` and `z` sizes 1), whose
@@ -357,8 +359,8 @@ the writable output buffer and the read-only matrix and vector buffers, which fi
 holding `A` and `v`, then the start's grid steps (`Grid.Step`) to a done grid (`MojoProof.Core.Done`
 at `sig`) where, for every row `i < M`, the output word at row `i` loads as a word that is row
 `i`'s `MojoProof.Sem.warpDot true` at the loop oracle numbers of the warp from thread `32 i` up
-to NaNs (`NaNEq`). By `Lanes.grid_done` and `rows_of_loads`. -/
-theorem grid_rows {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
+to NaNs (`NaNEq`). By `Lanes.grid_done_any` and `rows_of_loads_any`. -/
+theorem grid_rows_any {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (hs : Grid.start gemv.prog gemv.fn_0 L args m ch oracle = .ok (g, c))
     {M K p0 bA bV : Nat} {x4 : Val}
@@ -382,14 +384,14 @@ theorem grid_rows {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
           ⟨p0, ((i.val * 4 : Nat) : Int)⟩ (some 4) = .ok (Val.ofFloat .float x) ∧
         NaNEq x (warpDot true (lo (Lanes.ofStart L g c (32 * i.val) M K p0 A v i) i)
           (matVecPairs A v i)) := by
-  obtain ⟨z, hp, hd, hl⟩ := Lanes.grid_done hs ha hL hx hby hbz hgy hgz hM hK hMK hm hb0
+  obtain ⟨z, hp, hd, hl⟩ := Lanes.grid_done_any hs ha hL hx hby hbz hgy hgz hM hK hMK hm hb0
     hf0 hbA hbV hfA hfV hA hV
-  exact ⟨z, hp, hd, rows_of_loads hs ha hL hx hby hbz hgy hgz hM hK hMK hMx hm hb0 hf0 hbA hbV
+  exact ⟨z, hp, hd, rows_of_loads_any hs ha hL hx hby hbz hgy hgz hM hK hMK hMx hm hb0 hf0 hbA hbV
     hfA hfV hA hV hl⟩
 
--- `grid_rows`'s statement at f709d3c, from it: with the premise `hch` (the address choice below
--- `2 ^ 60`), which it no longer takes.
-example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
+/-- **The grid's start to a done grid with every output row up to NaNs, at an address choice below
+`2 ^ 60`**: `grid_rows_any` with the premise `_hch`, which it does not use. -/
+theorem grid_rows {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (hs : Grid.start gemv.prog gemv.fn_0 L args m ch oracle = .ok (g, c))
     {M K p0 bA bV : Nat} {x4 : Val}
@@ -413,7 +415,7 @@ example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
           ⟨p0, ((i.val * 4 : Nat) : Int)⟩ (some 4) = .ok (Val.ofFloat .float x) ∧
         NaNEq x (warpDot true (lo (Lanes.ofStart L g c (32 * i.val) M K p0 A v i) i)
           (matVecPairs A v i)) :=
-  grid_rows hs ha hL hx hby hbz hgy hgz hM hK hMK hMx hm hb0 hf0 hbA hbV hfA hfV hA hV
+  grid_rows_any hs ha hL hx hby hbz hgy hgz hM hK hMK hMx hm hb0 hf0 hbA hbV hfA hfV hA hV
 
 /-- Test: `word_warpDot_nanEq` at one block of 32 threads, `M = 1`, `K = 4`, row 0
 (`MojoProofTest.GemvWarpRun.w0`, `w0_pre`): lane 0's word and row 0's `warpDot` are the same word
@@ -422,7 +424,7 @@ example : NaNEq (total (w0.c w0.k) (w0.n 0) (w0.x 0) (w0.acc 0 16) (w0.acc 1 8) 
     (w0.acc 3 2) (w0.acc 4 1)) (warpDot true (lo w0 w0.r) (matVecPairs w0.A w0.v w0.r)) :=
   word_warpDot_nanEq w0 w0_pre
 
-/-- Test: `grid_rows` at one block of 64 threads (`launch2 1 1 64 1`), `M = 2`, `K = 4`, the
+/-- Test: `grid_rows_any` at one block of 64 threads (`launch2 1 1 64 1`), `M = 2`, `K = 4`, the
 output at block 3, the matrix `A24` and vector `GemvThread.v3` at blocks 1 and 2 of `n3`
 (MojoProofTest/GemvWarpRun.lean), any `%4` and every address choice and oracle
 whose start gives `(g, c)`: the start's grid steps to a done grid where rows 0 and 1 of the
@@ -439,11 +441,11 @@ example {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
         NaNEq x (warpDot true
           (lo (Lanes.ofStart (launch2 1 1 64 1) g c (32 * i.val) 2 4 3 A24 GemvThread.v3 i) i)
           (matVecPairs A24 GemvThread.v3 i)) :=
-  grid_rows hs rfl (launch2_valid (by decide)) (by decide) rfl rfl rfl rfl (by decide)
+  grid_rows_any hs rfl (launch2_valid (by decide)) (by decide) rfl rfl rfl rfl (by decide)
     (by decide) (by decide) (by decide) (n3_caller.closed 0).above w64_pre.hb0 w64_pre.hf0
     w64_pre.hbA w64_pre.hbV w64_pre.hfA w64_pre.hfV w64_pre.hA w64_pre.hV
 
-/-- Test: `grid_rows` at one block of 64 threads (`launch2 1 1 64 1`), `M = 1`, `K = 4`, the
+/-- Test: `grid_rows_any` at one block of 64 threads (`launch2 1 1 64 1`), `M = 1`, `K = 4`, the
 output at block 3, the matrix `GemvThread.A3` and vector `GemvThread.v3` at blocks 1 and 2 of
 `GemvThread.m3`, any `%4` and every address choice and oracle whose start gives
 `(g, c)`: the second warp's row 1 is `M`, and the start's grid steps to a done grid where row 0
@@ -459,7 +461,7 @@ example {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
           ⟨3, ((i.val * 4 : Nat) : Int)⟩ (some 4) = .ok (Val.ofFloat .float x) ∧
         NaNEq x (warpDot true (lo (Lanes.ofStart (launch2 1 1 64 1) g c (32 * i.val) 1 4 3
           GemvThread.A3 GemvThread.v3 i) i) (matVecPairs GemvThread.A3 GemvThread.v3 i)) :=
-  grid_rows hs rfl (launch2_valid (by decide)) (by decide) rfl rfl rfl rfl (by decide)
+  grid_rows_any hs rfl (launch2_valid (by decide)) (by decide) rfl rfl rfl rfl (by decide)
     (by decide) (by decide) (by decide) (GemvThread.m3_caller.closed 0).above w0_pre.hb0
     w0_pre.hf0 w0_pre.hbA w0_pre.hbV w0_pre.hfA w0_pre.hfV w0_pre.hA w0_pre.hV
 

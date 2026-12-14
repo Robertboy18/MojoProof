@@ -379,8 +379,9 @@ theorem Kernel.isStride32_val {P : Program} {fn : Func}
 /-- **`tid.x` along a path, in 32 bits, with a value**, under the premises of `Kernel.isGidx_val`,
 for an operand `t` of the path's last block that `Kernel.isTid32` reads: `t`'s value at the
 path's last block is the i32 word of `tid.x`: the register itself (`Kernel.sreg_val`), or its
-`and` with a mask `2 ^ j - 1` at least the literal stride `C` less one (`Kernel.maskLit_eq`),
-which keeps `tid.x < C` (`Kernel.Foot.tid_lt`, `intBin_and_mask`). With a value, unlike
+`and` with a mask `2 ^ j - 1` at least the literal stride `C` less one, or the bound on the
+block its launch check asks less one if that is less (`Kernel.maskLit_eq`), which keeps `tid.x`,
+below both (`Kernel.Foot.tid_cap`, `intBin_and_mask`). With a value, unlike
 `Kernel.isTid32_eval`. -/
 theorem Kernel.isTid32_val {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
@@ -406,7 +407,7 @@ theorem Kernel.isTid32_val {P : Program} {fn : Func}
       obtain ⟨hx₂, ho₂⟩ := Kernel.prefix_blocks hx ho hq₂
       have s₂ := Kernel.sreg_val hv hx₂ ho₂ hs hP hfn hE
       obtain ⟨C, j, hC, hCj, hj, rfl⟩ := Kernel.maskLit_eq hm
-      have htC := Kernel.Foot.tid_lt hF hL hn hC
+      have htC := Kernel.Foot.tid_cap hF hL hn hC
       have hmv : (SVal.int 32 ((2 ^ j - 1 : Nat) : Int)).eval (V.lastWith false l S q₂).1
           (vals (V.lastWith false l S q₂).1 (V.lastWith false l S q₂).2.2.nodes) =
           .ok (.bits 32 (BitVec.ofNat 32 (2 ^ j - 1))) := by
@@ -1459,7 +1460,7 @@ theorem Kernel.Foot.Pre.root_val {P : Program} {fn : Func} {F : Kernel.Foot} {L 
     (ho : ∀ b ∈ (l, ds, S) :: ps, Kernel.ordered b.2.2 = true) {base : SVal} {i cb : Nat}
     (hb : Kernel.bufBase P.layout fn fuel (((l, ds, S) :: ps).map (·.2.2)).reverse base =
       some i)
-    (hc : Kernel.argBlock fn args i = some cb) (hfn : P.entry fn.name = some fn := by rfl) :
+    (hc : Kernel.argBlock fn args i = some cb) (hfn : P.entry fn.name = some fn := by mojo_entry) :
     base.eval ((Valuation.entry (c k) n M f).lastWith false l S ps).1
       (vals ((Valuation.entry (c k) n M f).lastWith false l S ps).1
         ((Valuation.entry (c k) n M f).lastWith false l S ps).2.2.nodes) =
@@ -1529,7 +1530,7 @@ theorem Kernel.Foot.Pre.base_val {P : Program} {fn : Func} {F : Kernel.Foot} {L 
     (hc : Kernel.argBlock fn args i = some cb) (h0 : cb ≠ 0)
     (hS : SEff.allocates S.effs = false) (hps : ∀ x ∈ ps, SEff.allocates x.2.2.effs = false)
     (hsp : (M.blocks cb).map Block.space = some 1)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     base.eval ((Valuation.entry (c k) n M f).lastWith false l S ps).1
       (vals ((Valuation.entry (c k) n M f).lastWith false l S ps).1
         ((Valuation.entry (c k) n M f).lastWith false l S ps).2.2.nodes) =

@@ -529,6 +529,9 @@ MojoProof.LLVM.Target.nvptxLayout
 MojoProof.LLVM.Target.layoutLine
 MojoProof.Sym.mojoAddParts
 MojoProof.Sym.tacticMojo_pre
+# the entry check's tactic, the default of every entry premise `hfn` and the argument the
+# commands pass for it; its parser declaration is used only by the macro (MojoProof/Sym/Entry)
+MojoProof.Sym.tacticMojo_entry
 # layout laws (MojoProof/Core/Layout/)
 MojoProof.Core.Layout.Lay.compose
 MojoProof.Core.Layout.Lay.call_add
@@ -819,3 +822,9 @@ MojoProof.LLVM.Func.nodup_results
 # yet (MojoProof/Sym/DagRun)
 MojoProof.Sym.FrameSteps.entered
 MojoProof.Sym.FrameSteps.coversPath
+# the old statements of a statement's step, a terminator's step and the phis at an edge, kept under
+# their names beside step_stmt_exec_at, step_term_enter_at and FrameSteps.phis_edge (at the step's
+# scope, with the edge's step), which the proofs read in their place (MojoProof/Sym/DagRun)
+MojoProof.Sym.step_stmt_exec
+MojoProof.Sym.step_term_enter
+MojoProof.Sym.FrameSteps.phis

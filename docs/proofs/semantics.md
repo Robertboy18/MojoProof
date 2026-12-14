@@ -21,7 +21,9 @@ spaces, or from a named space not its block's, it is unsupported (`Mem.castFrom`
 pointer at offset 0 or a byte of its block (`Block.within`) gives the pointer to `ptr` or the
 block's space and `poison` to a space whose window is disjoint (`spacesApart`); every other cast,
 block 0's to `ptr` too, is unsupported (`Mem.castSpace`; LangRef, "'addrspacecast .. to'
-Instruction"; PTX ISA 9.5 sections 6.4.1.1 and 9.7.10.23).
+Instruction"; PTX ISA 9.5 sections 6.4.1.1 and 9.7.10.23). These windows are PTX's: a module whose
+triple is not NVPTX's (the AMDGPU one) holding an `addrspacecast`, as an instruction or inside a
+constant, is unsupported at the start and at import (`Module.offTargetBad`).
 
 A `getelementptr` whose indices are all zero by their own values (before the conversion to the index
 width) gives its base pointer itself, its offset as it is; an index conversion that loses its value,
@@ -32,7 +34,8 @@ as a defined value is; the start runs the module's `ptx_kernel` definition of th
 (`Program.entry`: the first function of that name with the `ptx_kernel` calling convention and a
 body), never the given function, and refuses the launch (`.unsupported`) when the module has none
 ([TRUST.md](../TRUST.md) T19); a theorem about the given function's body takes the premise `hfn :
-prog.entry fn.name = some fn`, which every concrete module meets by `rfl`.
+prog.entry fn.name = some fn`, which a concrete module meets by `mojo_entry` (`rfl`, else `rfl` at
+all transparency, as at a module built by `Array.map`; MojoProof/Sym/Entry.lean).
 
 An access whose offset is outside its block but whose reduced address is inside it is refused
 ([TRUST.md](../TRUST.md) T7). An access in address space 0 at generic address 0 is undefined
@@ -99,9 +102,11 @@ are each defined once, each numbered definition is a node, every reference, from
 inside a node at any depth or from an attachment, names a defined node (a later one or a cycle
 included), no statement has two attachments of one kind, each `!llvm.module.flags` operand is a
 module flag, not of behavior 3 (Require), of an identifier and value `MD.flagRuleWhy` admits
-(`MD.flagsWhy`), each `!nvvm.annotations` entry is one `MD.annot` reads, on a `ptx_kernel`
-definition of the module (`kernel` makes no function a kernel), no kernel has both limits or a key
-or limit attribute twice (`Module.limitsBad`), no attribute group is empty, repeated or numbered
+(`MD.flagsWhy`), each `!nvvm.annotations` entry is one `MD.annot` reads, on a kernel definition
+of the module (`Func.kernel`; `kernel` makes no function a kernel), no kernel, of either
+convention, has both limits or a key or limit attribute twice (`Module.limitsBad`), a module whose
+triple is not NVPTX's has no `nvvm.` named metadata and no `nvvm.` attribute, NVPTX's annotations
+and launch limits (`Module.offTargetBad`, at the start through `Func.targetBad`), no attribute group is empty, repeated or numbered
 2^32 or more (`Module.groupsBad`, `Module.idsBad`), no numbered global or function name is one the
 lexer refuses or reads as another, or below the one before it (`Module.globNumsBad`; the
 importer's check alone, `Module.namesBad`, refuses a local name so too, counting each unnamed result
@@ -127,17 +132,19 @@ for intrinsics, and every global variable in it, defined or external, which Lang
 LLVM's own variables, a declaration of a linkage other than `external` or `extern_weak`, repeated or
 misordered linkage, visibility and function keywords, `internal` or `private` with a visibility but
 `default` (the start too: `Module.reservedBad`, `Module.declLinkBad`, `Parser.linkKwsBad`), and a
-data layout LangRef's "Data Layout" refuses (`Layout.whyBad`, every field, the start too: a float
-size no floating-point type has, an alignment, native width or mangling style outside LangRef's),
+data layout LangRef's "Data Layout" or LLVM's parser refuses (`Layout.whyBad`, every field, the
+start too: a float size no floating-point type has, an alignment or mangling style outside
+LangRef's, a native width outside [1,2^24), where LangRef gives no bound and LLVM 24's `llvm-as`
+says "size must be a non-zero 24-bit integer"),
 or with an empty specification, a written pointer address space 0 (`p0:…`; `A0`, `P0` and `G0`
 pass) or a written stack alignment 0 (`S0`; an omitted `S` is unspecified; `Layout.parse`),
 in every `target datalayout` line, each checked at its line, the last one the module's
 (`Parser.top`, as LLVM 15's `llvm-as`); an integer width with no entry, `i1` included, takes the
 next larger entry's alignment, else the largest
 entry's (`i128` takes `i64`'s at LangRef's defaults; `Layout.intAlign`); a layout
-that differs from each of NVPTX's layouts at a field LangRef's "Data Layout" defines
-(`Target.layoutBad`, the native widths in order, at every module; a module with no layout line is
-read at LangRef's defaults and refused); a call that passes anything but a constant at an
+that differs from each of its target's layouts (`Module.target?`: NVPTX's or AMDGPU's, by the
+triple) at a field LangRef's "Data Layout" defines (`Target.layoutBad`, the native widths in
+order, at every module; a module with no layout line is read at LangRef's defaults and refused); a call that passes anything but a constant at an
 intrinsic's immediate position (the flag of `ctlz` and `cttz`, the index of `vector.extract`, the
 operand of
 `cp.async.wait.group`: `Intrinsic.immMembers` at the declaration's types; and each parameter its
@@ -197,7 +204,9 @@ string attributes or as `i32` `!nvvm.annotations` entries (`MD.annot`), are unsu
 no prerequisite or dependent grid in flight.
 
 This library takes one target and one PTX ISA version per module (PTX allows several `.target`
-architectures): a module whose functions give different `"target-cpu"` values, or different `+ptxNN`
+architectures), and reads `"target-cpu"` and `"target-features"` as NVPTX's: in a module whose
+triple is not NVPTX's either attribute is unsupported (`Module.offTargetBad`; the gfx942 files
+write neither). A module whose functions give different `"target-cpu"` values, or different `+ptxNN`
 items of `"target-features"`, is unsupported (`Module.cpuMixed`, `Func.ptxs`); so is one in which a
 function's attribute group gives `"target-cpu"` or `"target-features"` twice, one with a `+ptx` item
 that names no feature of the pinned NVPTX backend (Mojo 1.3.0.dev2026112705's, whose `+ptx` features

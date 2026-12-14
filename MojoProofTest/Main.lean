@@ -1069,7 +1069,7 @@ def refusals : List (String × String) :=
     "unsupported inline asm \"exit;\""),
    ("target datalayout = \"E-i64:64\"", "unsupported datalayout specification 'E'"),
    ("target datalayout = \"e-p:64:64:64:32\"",
-    "unsupported datalayout specification 'p:64:64:64:32'"),
+    "unsupported: the data layout is none of the NVPTX backend's"),
    ("target datalayout = \"e-a:64\"", "unsupported datalayout specification 'a:64'"),
    ("define void @f(i32 %0, i32 %\"0\") {\n  ret void\n}", "quoted numeric name \"0\""),
    ("declare void @\"1\"()", "quoted numeric name \"1\""),

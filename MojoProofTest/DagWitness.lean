@@ -10,19 +10,22 @@ pointers to three global blocks of 4 bytes (`memW`: blocks 1 and 2, the inputs, 
 block 3 the output, undefined), the count `n = 1` and two null pointers (`argsW`); address
 choice and oracle 0. `memOf`, `argsOf` and `startOf` are these at other sizes and counts.
 
-* `vadd1024_wit_run`: the start succeeds, with grid `g` and contexts `cs`, and thread 0's run
+* `wit_run_ret`: the start succeeds, with grid `g` and contexts `cs`, and thread 0's run
   of one frame from its start on `g.mem` takes block 108 after its first: the evaluator's run
   to the `ret` (`frameSteps?`, at most 200 steps, `runW 0`, 28 labels) by `decide +kernel`, the
   kernel evaluating the start and the run, read as `FrameSteps` by `frameSteps?_sound`, at a
   `ret` by `frameSteps?_ret`.
-* `vadd1024_wit_lt`: `vadd1024_guard_grid` at that run, guard `j = 0`, `u = 6` (the entry block,
+* `wit_lt_ret`: `guard_grid_stmt` at that run, guard `j = 0`, `u = 6` (the entry block,
   whose `br i1 %20` goes to 108 or 109) and `v = 108` (the load of `x` the first guard
   predicates): its premises hold, and its conclusion is the offset 0 below `n = 1` with the steps
   to the `icmp` of `%20` (statement 13 of block 6), its step, and block 108's entry after its
   `phi`s; an example: `vadd1024_cond_bool` at that run, `%20` to `%27` 1-bit words at its end.
-* `vadd1024_wit_skip`: thread 1's run to its `ret` (`runW 1`, 25 labels) does not take block
+* `wit_skip_ret`: thread 1's run to its `ret` (`runW 1`, 25 labels) does not take block
   108: its offset 1 is not below `n`. The run of no step (`FrameSteps.refl`, `w = [6]`) is not
   `runW 1`'s and ends at no `ret` (the `example` after it).
+* `runW_sound`, `vadd1024_wit_run`, `vadd1024_wit_lt` and `vadd1024_wit_skip`: `runW_ret`,
+  `wit_run_ret`, `wit_lt_ret` and `wit_skip_ret` with less (each docstring says what); the run
+  of no step meets `vadd1024_wit_skip`.
 
 The scope is this one launch, these arguments and memory, threads 0 and 1.
 -/
@@ -95,7 +98,7 @@ def runW (k : Nat) : Option (List Nat × Thread × Mem) :=
 `w`, if `runW k` gives `w` with thread `t'` and memory `m'`, the start succeeds with some grid `g`
 that has thread `k` and contexts `cs`, `FrameSteps (cs k) (Grid.thread g k) g.mem w t' m'`
 (`frameSteps?_sound`) and `t'` is at a `ret` (`AtRet`, `frameSteps?_ret`). -/
-theorem runW_sound {k : Nat} {w : List Nat} {t' : Thread} {m' : Mem}
+theorem runW_ret {k : Nat} {w : List Nat} {t' : Thread} {m' : Mem}
     (h : runW k = some (w, t', m')) : ∃ g cs, startW = .ok (g, cs) ∧ k < g.threads.size ∧
       FrameSteps (cs k) (Grid.thread g k) g.mem w t' m' ∧ AtRet t' := by
   unfold runW at h
@@ -110,20 +113,19 @@ theorem runW_sound {k : Nat} {w : List Nat} {t' : Thread} {m' : Mem}
     · exact ⟨g, cs, rfl, ‹_›, frameSteps?_sound h, frameSteps?_ret h⟩
     · cases h
 
--- `runW_sound`'s statement at 7c247bb5, without the `ret`
-example {k : Nat} {w : List Nat} {t' : Thread} {m' : Mem}
+/-- `runW_ret` without the `ret`. -/
+theorem runW_sound {k : Nat} {w : List Nat} {t' : Thread} {m' : Mem}
     (h : runW k = some (w, t', m')) : ∃ g cs, startW = .ok (g, cs) ∧ k < g.threads.size ∧
-      FrameSteps (cs k) (Grid.thread g k) g.mem w t' m' := by
-  obtain ⟨g, cs, hs, hk, hS, -⟩ := runW_sound h
-  exact ⟨g, cs, hs, hk, hS⟩
+      FrameSteps (cs k) (Grid.thread g k) g.mem w t' m' :=
+  (runW_ret h).imp fun _ => Exists.imp fun _ ⟨hs, hk, hS, _⟩ => ⟨hs, hk, hS⟩
 
 /-- **Thread 0's run to its `ret` takes block 108**: at `launchW`, `argsW` and `memW`, the start
 succeeds with grid `g` and contexts `cs`, `g` has thread 0, and thread 0's run of one frame from
 its start on `g.mem` is `FrameSteps (cs 0) (Grid.thread g 0) g.mem w t' m'` for some `w` of 28
 labels with 108 after its first, the run `runW 0` gives, which ends at a `ret` (`AtRet t'`)
-(`decide +kernel` on `runW 0`, `runW_sound`). `108 ∈ w.tail` alone needs a step out of the entry
+(`decide +kernel` on `runW 0`, `runW_ret`). `108 ∈ w.tail` alone needs a step out of the entry
 block, so the run of no step (`w = [6]`) does not meet it. -/
-theorem vadd1024_wit_run : ∃ g cs w t' m', startW = .ok (g, cs) ∧ 0 < g.threads.size ∧
+theorem wit_run_ret : ∃ g cs w t' m', startW = .ok (g, cs) ∧ 0 < g.threads.size ∧
     FrameSteps (cs 0) (Grid.thread g 0) g.mem w t' m' ∧ 108 ∈ w.tail ∧
     runW 0 = some (w, t', m') ∧ AtRet t' ∧ w.length = 28 := by
   have h : (runW 0).any (fun r => r.1.tail.contains 108 && r.1.length == 28) = true := by
@@ -133,15 +135,14 @@ theorem vadd1024_wit_run : ∃ g cs w t' m', startW = .ok (g, cs) ∧ 0 < g.thre
   | some r =>
     obtain ⟨w, t', m'⟩ := r
     rw [hr] at h
-    obtain ⟨g, cs, hs, hk, hS, hR⟩ := runW_sound hr
+    obtain ⟨g, cs, hs, hk, hS, hR⟩ := runW_ret hr
     simp only [Option.any_some, Bool.and_eq_true] at h
     exact ⟨g, cs, w, t', m', hs, hk, hS, by simpa using h.1, rfl, hR, by simpa using h.2⟩
 
--- `vadd1024_wit_run`'s statement at 7c247bb5, without `runW`, the `ret` and the length
-example : ∃ g cs w t' m', startW = .ok (g, cs) ∧ 0 < g.threads.size ∧
-    FrameSteps (cs 0) (Grid.thread g 0) g.mem w t' m' ∧ 108 ∈ w.tail := by
-  obtain ⟨g, cs, w, t', m', hs, hk, h, hv, -⟩ := vadd1024_wit_run
-  exact ⟨g, cs, w, t', m', hs, hk, h, hv⟩
+/-- `wit_run_ret` without `runW`, the `ret` and the length. -/
+theorem vadd1024_wit_run : ∃ g cs w t' m', startW = .ok (g, cs) ∧ 0 < g.threads.size ∧
+    FrameSteps (cs 0) (Grid.thread g 0) g.mem w t' m' ∧ 108 ∈ w.tail :=
+  let ⟨g, cs, w, t', m', hs, hk, h, hv, _⟩ := wit_run_ret; ⟨g, cs, w, t', m', hs, hk, h, hv⟩
 
 /-- vadd_b1024.ll's entry block 6 ends in `br i1 %20, label %108, label %109`. -/
 theorem entry_br : ∃ b', vadd1024.fn_0.blocks.find? (·.label == 6) = some b' ∧
@@ -169,13 +170,13 @@ theorem pred108 : ∀ a, vadd1024.fn_0.Edge a 108 → a = 6 := by
   simpa [hd] using this
 
 /-- **The guard theorem at a run of the fixture**: at `launchW`, `argsW` and `memW`, thread 0's
-run of `vadd1024_wit_run` (`runW 0`, to a `ret`) meets `vadd1024_guard_grid`'s premises at guard
+run of `wit_run_ret` (`runW 0`, to a `ret`) meets `guard_grid_stmt`'s premises at guard
 `j = 0`, `u = 6` and `v = 108`, so its conclusion holds there: thread 0's offset
 `ctaid.x * 2^10 + tid.x % 128 + 128 j` (0) is below `n = 1`, and the steps from the thread reach
 its one frame `f₂` of the kernel at block 6, position 13, whose statement is the `icmp slt` of
 `%11` and `%3` into `%20`, then that statement's step and, by a run of one frame, block 108's
 entry after its `phi`s. -/
-theorem vadd1024_wit_lt : ∃ g cs w t' m', startW = .ok (g, cs) ∧
+theorem wit_lt_ret : ∃ g cs w t' m', startW = .ok (g, cs) ∧
     FrameSteps (cs 0) (Grid.thread g 0) g.mem w t' m' ∧ 108 ∈ w.tail ∧
     runW 0 = some (w, t', m') ∧ AtRet t' ∧
     (launchW.env 0).sreg .ctaid .x * 2 ^ 10 + (launchW.env 0).sreg .tid .x % 128 + 128 * 0 < 1 ∧
@@ -186,32 +187,31 @@ theorem vadd1024_wit_lt : ∃ g cs w t' m', startW = .ok (g, cs) ∧
         step (cs 0) t₂ m₂ = .ok (.next t₃ m₃) ∧ w = w₀ ++ 6 :: 108 :: w' ∧
         FrameSteps (cs 0) t₃ m₃ (w₀ ++ [6, 108]) t₁ m₁ ∧ t₁.frames = [f₁] ∧ f₁.label = 108 ∧
         f₁.pc = phiCount vadd1024.fn_0 108 ∧ FrameSteps (cs 0) t₁ m₁ (108 :: w') t' m' := by
-  obtain ⟨g, cs, w, t', m', hs, hk, h, hv, hr, hR, -⟩ := vadd1024_wit_run
+  obtain ⟨g, cs, w, t', m', hs, hk, h, hv, hr, hR, -⟩ := wit_run_ret
   obtain ⟨b', hu, hT⟩ := entry_br
-  exact ⟨g, cs, w, t', m', hs, h, hv, hr, hR, vadd1024_guard_grid (L := launchW) hs
+  exact ⟨g, cs, w, t', m', hs, h, hv, hr, hR, guard_grid_stmt (L := launchW) hs
     (launch2_valid ⟨by decide, by decide, by decide, by decide, by decide, by decide, by decide⟩)
     (by decide) rfl (by decide) hk (by decide) h hu hT (by decide) pred108 hv⟩
 
--- `vadd1024_wit_lt`'s statement at 7c247bb5, without `runW`, the `ret`, the frame at the guard
--- and its statement
-example : ∃ g cs w t' m', startW = .ok (g, cs) ∧
+/-- `wit_lt_ret` without `runW`, the `ret`, the frame at the guard and its statement. -/
+theorem vadd1024_wit_lt : ∃ g cs w t' m', startW = .ok (g, cs) ∧
     FrameSteps (cs 0) (Grid.thread g 0) g.mem w t' m' ∧ 108 ∈ w.tail ∧
     (launchW.env 0).sreg .ctaid .x * 2 ^ 10 + (launchW.env 0).sreg .tid .x % 128 + 128 * 0 < 1 ∧
       ∃ t₂ m₂ t₃ m₃ w₀ w' t₁ m₁ f₁, Steps (cs 0) (Grid.thread g 0) g.mem t₂ m₂ ∧
         step (cs 0) t₂ m₂ = .ok (.next t₃ m₃) ∧ w = w₀ ++ 6 :: 108 :: w' ∧
         FrameSteps (cs 0) t₃ m₃ (w₀ ++ [6, 108]) t₁ m₁ ∧ t₁.frames = [f₁] ∧ f₁.label = 108 ∧
-        f₁.pc = phiCount vadd1024.fn_0 108 ∧ FrameSteps (cs 0) t₁ m₁ (108 :: w') t' m' := by
-  obtain ⟨g, cs, w, t', m', hs, h, hv, -, -, hlt, t₂, m₂, f₂, t₃, m₃, w₀, w', t₁, m₁, f₁, hS, -,
-    -, -, -, -, r⟩ := vadd1024_wit_lt
-  exact ⟨g, cs, w, t', m', hs, h, hv, hlt, t₂, m₂, t₃, m₃, w₀, w', t₁, m₁, f₁, hS, r⟩
+        f₁.pc = phiCount vadd1024.fn_0 108 ∧ FrameSteps (cs 0) t₁ m₁ (108 :: w') t' m' :=
+  let ⟨g, cs, w, t', m', hs, h, hv, _, _, hlt, t₂, m₂, _, t₃, m₃, w₀, w', t₁, m₁, f₁, hS, _, _, _,
+    _, _, r⟩ := wit_lt_ret
+  ⟨g, cs, w, t', m', hs, h, hv, hlt, t₂, m₂, t₃, m₃, w₀, w', t₁, m₁, f₁, hS, r⟩
 
 open MojoProof.Sem MojoProof.Sym in
--- `vadd1024_cond_bool`'s premises at thread 0's run of `vadd1024_wit_run`: at its end each of
+-- `vadd1024_cond_bool`'s premises at thread 0's run of `wit_run_ret`: at its end each of
 -- `%20` to `%27` holds a 1-bit word
 example : ∃ g cs w t' m', startW = .ok (g, cs) ∧
     FrameSteps (cs 0) (Grid.thread g 0) g.mem w t' m' ∧ ∀ j < 8, ∃ f', t'.frames = [f'] ∧
       ∃ x : BitVec 1, f'.regs (20 + j) = some (.bits 1 x) := by
-  obtain ⟨g, cs, w, t', m', hs, hk, h, hv, -⟩ := vadd1024_wit_run
+  obtain ⟨g, cs, w, t', m', hs, hk, h, hv, -⟩ := wit_run_ret
   obtain ⟨f, hf, hfn, hl, hp, h3⟩ :=
     vadd1024_start hs hk (v := .bits 32 (BitVec.ofNat 32 1)) rfl
   obtain ⟨hP, -, hc, -⟩ := Grid.start_ctx hs 0
@@ -224,8 +224,8 @@ example : ∃ g cs w t' m', startW = .ok (g, cs) ∧
 `g` and contexts `cs`, and thread 1's run of one frame from its start on `g.mem` is
 `FrameSteps (cs 1) (Grid.thread g 1) g.mem w t' m'` for some `w` of 25 labels without 108, the
 run `runW 1` gives, which ends at a `ret` (`AtRet t'`) (`decide +kernel` on `runW 1`,
-`runW_sound`): its offset 1 is not below `n = 1`. -/
-theorem vadd1024_wit_skip : ∃ g cs w t' m', startW = .ok (g, cs) ∧
+`runW_ret`): its offset 1 is not below `n = 1`. -/
+theorem wit_skip_ret : ∃ g cs w t' m', startW = .ok (g, cs) ∧
     FrameSteps (cs 1) (Grid.thread g 1) g.mem w t' m' ∧ 108 ∉ w ∧ runW 1 = some (w, t', m') ∧
     AtRet t' ∧ w.length = 25 := by
   have h : (runW 1).any (fun r => !r.1.contains 108 && r.1.length == 25) = true := by
@@ -235,18 +235,18 @@ theorem vadd1024_wit_skip : ∃ g cs w t' m', startW = .ok (g, cs) ∧
   | some r =>
     obtain ⟨w, t', m'⟩ := r
     rw [hr] at h
-    obtain ⟨g, cs, hs, -, hS, hR⟩ := runW_sound hr
+    obtain ⟨g, cs, hs, -, hS, hR⟩ := runW_ret hr
     simp only [Option.any_some, Bool.and_eq_true] at h
     exact ⟨g, cs, w, t', m', hs, hS, by simpa using h.1, rfl, hR, by simpa using h.2⟩
 
--- `vadd1024_wit_skip`'s statement at 7c247bb5, which the run of no step met, at thread 0 too
-example : ∃ g cs w t' m', startW = .ok (g, cs) ∧
-    FrameSteps (cs 1) (Grid.thread g 1) g.mem w t' m' ∧ 108 ∉ w := by
-  obtain ⟨g, cs, w, t', m', hs, hS, hw, -⟩ := vadd1024_wit_skip
-  exact ⟨g, cs, w, t', m', hs, hS, hw⟩
+/-- `wit_skip_ret` without `runW`, the `ret` and the length, which the run of no step
+(`FrameSteps.refl`, `w = [6]`) meets. -/
+theorem vadd1024_wit_skip : ∃ g cs w t' m', startW = .ok (g, cs) ∧
+    FrameSteps (cs 1) (Grid.thread g 1) g.mem w t' m' ∧ 108 ∉ w :=
+  let ⟨g, cs, w, t', m', hs, hS, hw, _⟩ := wit_skip_ret; ⟨g, cs, w, t', m', hs, hS, hw⟩
 
 -- the run of no step from thread 0's start (`FrameSteps.refl`, `w = [6]`) does not meet
--- `vadd1024_wit_skip`'s conclusion at thread 0: `runW 0` gives 28 labels, and the start is at no
+-- `wit_skip_ret`'s conclusion at thread 0: `runW 0` gives 28 labels, and the start is at no
 -- `ret` (the entry block's first statement)
 example : ∀ g cs, startW = .ok (g, cs) → 0 < g.threads.size →
     runW 0 ≠ some ([6], Grid.thread g 0, g.mem) ∧ ¬ AtRet (Grid.thread g 0) := by

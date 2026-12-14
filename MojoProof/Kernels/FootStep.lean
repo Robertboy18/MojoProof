@@ -167,7 +167,7 @@ theorem Kernel.Foot.step_of_edges {P : Program} {fn : Func}
       (Grid.thread g k).frames = [f] →
       ∀ p ∈ paths, PathGuard false (Valuation.entry (c k) 0 M f) p)
     {wd : Kernel.FootBuf → Nat} (hwd : ∀ e ∈ F.bufs, Kernel.FootBuf.width e = wd e)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     Kernel.Foot.Step F fn args
       (Kernel.pairIx (fun _ => Kernel.cellOf fn L) fun e => e.xor.map (Kernel.wordArg args)) wd
       false paths g c := by
@@ -224,7 +224,7 @@ theorem Kernel.Foot.step_of_foot {P : Program} {fn : Func}
       (Grid.thread g k).frames = [f] →
       ∀ p ∈ paths, PathGuard false (Valuation.entry (c k) 0 M f) p)
     {wd : Kernel.FootBuf → Nat} (hwd : ∀ e ∈ F.bufs, Kernel.FootBuf.width e = wd e)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     Kernel.Foot.Step F fn args
       (Kernel.pairIx (fun _ => Kernel.cellOf fn L) fun e => e.xor.map (Kernel.wordArg args)) wd
       false paths g c :=
@@ -246,7 +246,7 @@ example {P : Program} {fn : Func}
       (Grid.thread g k).frames = [f] →
       ∀ p ∈ paths, PathGuard false (Valuation.entry (c k) 0 M f) p)
     {wd : Kernel.FootBuf → Nat} (hwd : ∀ e ∈ F.bufs, Kernel.FootBuf.width e = wd e)
-    (hfn : P.entry fn.name = some fn := by rfl)
+    (hfn : P.entry fn.name = some fn := by mojo_entry)
     (hx0 : ∀ e ∈ F.bufs, e.writes = true → e.xor = none) :
     Kernel.Foot.Step F fn args (fun _ t j => j = Kernel.cellOf fn L t) wd false paths g c :=
   (Kernel.Foot.step_of_foot hF hc hn hL hP h hG hwd hfn).unpair fun e he hw => by
@@ -268,7 +268,7 @@ example {P : Program} {fn : Func}
       (Grid.thread g k).frames = [f] →
       ∀ p ∈ paths, PathGuard false (Valuation.entry (c k) 0 M f) p)
     {wd : Kernel.FootBuf → Nat} (hwd : ∀ e ∈ F.bufs, Kernel.FootBuf.width e = wd e)
-    (hfn : P.entry fn.name = some fn := by rfl)
+    (hfn : P.entry fn.name = some fn := by mojo_entry)
     (hst : Kernel.fnStride fn = none) (hx0 : ∀ e ∈ F.bufs, e.writes = true → e.xor = none) :
     Kernel.Foot.Step F fn args (fun _ t j => j = t) wd false paths g c := by
   have h' : Kernel.Foot.Step F fn args (fun _ t j => j = Kernel.cellOf fn L t) wd false paths g c :=
@@ -306,7 +306,7 @@ theorem Kernel.safe_of_edges {F : Kernel.Foot} {prog : Program} {fn : Func} {L :
       ∀ k < g.threads.size, ∀ M f, Kernel.Foot.Keeps F fn args g.mem (· = k) M →
         (Grid.thread g k).frames = [f] →
         ∀ p ∈ paths, PathGuard false (Valuation.entry (c k) 0 M f) p)
-    (hfn : prog.entry fn.name = some fn := by rfl)
+    (hfn : prog.entry fn.name = some fn := by mojo_entry)
     (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
     Kernel.Safe prog fn L args m adm (fun m => some m.blocks) :=
   Kernel.Foot.safe_of_step (contract := false) hc ht hn hP
@@ -354,7 +354,7 @@ theorem Kernel.safe_of_foot {F : Kernel.Foot} {prog : Program} {fn : Func} {L : 
       ∀ k < g.threads.size, ∀ M f, Kernel.Foot.Keeps F fn args g.mem (· = k) M →
         (Grid.thread g k).frames = [f] →
         ∀ p ∈ paths, PathGuard false (Valuation.entry (c k) 0 M f) p)
-    (hfn : prog.entry fn.name = some fn := by rfl)
+    (hfn : prog.entry fn.name = some fn := by mojo_entry)
     (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
     Kernel.Safe prog fn L args m adm (fun m => some m.blocks) :=
   Kernel.safe_of_edges (by rw [Kernel.edges_of_foot hF]; exact hF) hc

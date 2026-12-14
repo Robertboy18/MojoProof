@@ -106,7 +106,7 @@ are generic and arguments given by their constructors. `Grid.start_ok`. -/
 theorem Grid.start_of_check {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     (ch : Nat → Nat) (oracle : Nat → Nat → Nat) (hC : m.Closed args)
     (hl : fn.checkLaunch prog.module L.block args.length = .ok ())
-    (hk : startCheck prog fn args = true) (hfn : prog.entry fn.name = some fn := by rfl)
+    (hk : startCheck prog fn args = true) (hfn : prog.entry fn.name = some fn := by mojo_entry)
     (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl)
     (hty : fn.checkArgs prog.layout m args = .ok () := by rfl) :
     ∃ g c, Grid.start prog fn L args m ch oracle = .ok (g, c) := by

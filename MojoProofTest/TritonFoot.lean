@@ -6,6 +6,7 @@ import MojoProof.Kernels.FootPart
 import MojoProof.Kernels.FootRaw
 import MojoProof.Kernels.FootReq
 import MojoProof.Kernels.FootSum
+import MojoProof.Sym.TraceRun
 import MojoProofTest.Triton
 
 /-!
@@ -521,8 +522,9 @@ def vadd128Unrel : Func :=
         ⟨some 99, .cast .bitcast ⟨.fp .float, .loc 98⟩ (.int 32), []⟩,
         ⟨none, .store false ⟨.int 32, .loc 99⟩ ⟨.ptr 1, .loc 14⟩ none, []⟩] } }
 
-/-- `vadd128.fn_0` with block 23's load reading `%0` itself, not its element `%14`: a load of a
-parameter's pointer, which `Kernel.loadedOn` does not trace. Its blocks are mapped as a list, so
+/-- `vadd128.fn_0` with block 23's load reading `%0` itself, not its element `%14`: a load through
+a parameter's pointer, which `Kernel.loadedOn` reads as `%0`'s buffer (`Kernel.bufOf`). Its blocks
+are mapped as a list, so
 that `rfl` gives their count (`Array.map` is a well-founded loop, which `rfl` does not unfold) and
 decides `Program.entry` at `vadd128DirectProg`, as `mojo_safe` asks. -/
 def vadd128Direct : Func :=
@@ -535,14 +537,32 @@ def vadd128Direct : Func :=
 #guard (vadd128_safe.paths.map (·.map (·.1))).filter (Kernel.feasible vadd128.fn_0) =
   [[6, 23, 24, 26, 27, 29, 30], [6, 24, 27, 30]]
 
+/-- A loop whose header `%1` defines `%2` by a `phi`, true from the entry `%0` and false from `%3`:
+`%1` branches on `%2` to `%3` or the exit `%4`, `%3` on `%2` to `%1` or the exit `%5`. The run
+`0, 1, 3, 1, 4` has the fragment `3, 1, 4`, branched on `%2` true, then false. -/
+def loopPhi : Func :=
+  { vadd128.fn_0 with params := [], blocks := #[⟨0, #[], .br 1⟩,
+      ⟨1, #[⟨some 2, .phi (.int 1) [(.int 1, 0), (.int 0, 3)], []⟩], .condBr (.loc 2) 3 4⟩,
+      ⟨3, #[], .condBr (.loc 2) 1 5⟩, ⟨4, #[], .ret none⟩, ⟨5, #[], .ret none⟩] }
+
+/-- A loop on a parameter: `%2` branches on `%0` to `%3` or the exit `%4`, and `%3` back to `%2`. -/
+def loopParam : Func :=
+  { vadd128.fn_0 with params := [⟨.int 1, [], some 0⟩], blocks := #[⟨1, #[], .br 2⟩,
+      ⟨2, #[], .condBr (.loc 0) 3 4⟩, ⟨3, #[], .br 2⟩, ⟨4, #[], .ret none⟩] }
+
+-- On fragments and loops: `3, 1, 4` passes (between its two branches `%1`'s `phi` gives `%2` a new
+-- value), as does the run; a loop on a parameter decided both ways is refused, labels repeating.
+#guard Kernel.feasible loopPhi [3, 1, 4] && Kernel.feasible loopPhi [0, 1, 3, 1, 4]
+#guard !Kernel.feasible loopParam [1, 2, 3, 2, 4] && Kernel.feasible loopParam [1, 2, 3, 2, 3]
+
 -- The order check reads the store into `%2` the paths reach, block 29's `x + y`, not block 27's
 -- earlier store into `%0` (`y + x`): the right order is not refused.
 #guard Kernel.addStored vadd128Unrel (vadd128_safe.paths.map (·.map (·.1))) = some (29, 0, 1)
 #guard Kernel.addOrderMsg vadd128Unrel (vadd128_safe.paths.map (·.map (·.1))) "x" "y" = ""
 
 /-- `vadd128.fn_0` with a store of `y + x` through `%2` itself added at the end of block 29, after
-the kernel's own store of `x + y` into `%2`'s element `%20`: a second store that may write the
-output (at thread 0 one address), into a buffer `Kernel.bufOf` does not read. -/
+the kernel's own store of `x + y` into `%2`'s element `%20`: a second store into the output's
+buffer (at thread 0 one address), through the parameter's pointer (`Kernel.bufOf`). -/
 def vadd128Dup : Func :=
   { vadd128.fn_0 with blocks := vadd128.fn_0.blocks.map fun b => if b.label != 29 then b else
     { b with stmts := b.stmts ++
@@ -550,25 +570,183 @@ def vadd128Dup : Func :=
         ⟨some 99, .cast .bitcast ⟨.fp .float, .loc 98⟩ (.int 32), []⟩,
         ⟨none, .store false ⟨.int 32, .loc 99⟩ ⟨.ptr 1, .loc 2⟩ none, []⟩] } }
 
--- A store of unknown buffer counts as one that may write `%2`'s: with it the paths reach no one
--- recognized store, so the order check names none, at either order (at the base it named block
--- 29's `x + y` as the one).
-#guard Kernel.storesOn vadd128Dup [6, 23, 24, 26, 27, 29, 30] = [some (29, 0, 1), none]
+-- The store through `%2` itself is read as one into `%2`'s buffer, at `y + x`: with it the paths
+-- reach two stores, so the order check names none, at either order, and the note names both.
+#guard Kernel.storesOn vadd128Dup [6, 23, 24, 26, 27, 29, 30] =
+  [((29, 0), some (0, 1)), ((29, 3), some (1, 0))]
 #guard Kernel.addStored vadd128Dup (vadd128_safe.paths.map (·.map (·.1))) = none
 #guard ["x", "y"].all fun u => Kernel.addOrderMsg vadd128Dup (vadd128_safe.paths.map (·.map (·.1)))
   u (if u == "x" then "y" else "x") == ""
+#guard Kernel.addNote vadd128Dup (vadd128_safe.paths.map (·.map (·.1))) = "mojo_add_parts: 2 \
+  stores may write %2's buffer on the paths, at block 29 statement 0, block 29 statement 3: the \
+  operand order is not checked"
 
--- At a store of an element loaded from `%0` itself, no store is recognized and no order message
--- is given: the command states its theorem, here at `vadd128_safe.paths`, which are
+/-- `vadd128.fn_0` with block 29's store copied after it: two stores of `x + y` into `%2`'s
+element `%20`, at two sites of one block. -/
+def vadd128Copy : Func :=
+  { vadd128.fn_0 with blocks := vadd128.fn_0.blocks.map fun b => if b.label != 29 then b else
+    { b with stmts := b.stmts ++ b.stmts.filter fun s => match s.inst with
+      | .store .. => true | _ => false } }
+
+/-- `vadd128.fn_0` with block 29's store copied after it through a `getelementptr` of `%4` at
+`%20`'s index, its attributes dropped: a store into a buffer of a pointer parameter that the
+theorem does not separate from `%2`'s. -/
+def vadd128Alias : Func :=
+  { vadd128.fn_0 with
+    params := vadd128.fn_0.params.map fun p =>
+      if p.name == some 4 then { p with attrs := [] } else p
+    blocks := vadd128.fn_0.blocks.map fun b => if b.label != 29 then b else
+      { b with stmts := b.stmts ++
+        #[⟨some 97, .gep {} (.arr 4 (.int 8)) ⟨.ptr 1, .loc 4⟩ [⟨.int 64, .loc 13⟩], []⟩] ++
+        b.stmts.filterMap fun s => match s.inst with
+        | .store vol v _ al => some { s with inst := .store vol v ⟨.ptr 1, .loc 97⟩ al }
+        | _ => none } }
+
+-- Two stores that may write `%2`'s buffer: the copy (two sites of block 29) and the store into
+-- `%4`'s buffer. The order check names no store, at either order, and the note names both sites.
+#guard [vadd128Copy, vadd128Alias].all fun f =>
+  Kernel.addStored f (vadd128_safe.paths.map (·.map (·.1))) == none
+#guard [vadd128Copy, vadd128Alias].all fun f => ["x", "y"].all fun u =>
+  Kernel.addOrderMsg f (vadd128_safe.paths.map (·.map (·.1))) u (if u == "x" then "y" else "x")
+    == ""
+#guard Kernel.addNote vadd128Copy (vadd128_safe.paths.map (·.map (·.1))) = "mojo_add_parts: 2 \
+  stores may write %2's buffer on the paths, at block 29 statement 0, block 29 statement 1: the \
+  operand order is not checked"
+#guard Kernel.addNote vadd128Alias (vadd128_safe.paths.map (·.map (·.1))) = "mojo_add_parts: 2 \
+  stores may write %2's buffer on the paths, at block 29 statement 0, block 29 statement 2: the \
+  operand order is not checked"
+
+/-- `vadd128.fn_0` with block 29's store through `%2` itself, not its element `%20`: the kernel's
+store of `x + y`, into `%2`'s buffer through the parameter's pointer. -/
+def vadd128Out : Func :=
+  { vadd128.fn_0 with blocks := vadd128.fn_0.blocks.map fun b => if b.label != 29 then b else
+    { b with stmts := b.stmts.map fun s => match s.inst with
+      | .store vol v _ al => { s with inst := .store vol v ⟨.ptr 1, .loc 2⟩ al }
+      | _ => s } }
+
+/-- The vector add's program with its kernel replaced by `vadd128Out`, as `vadd128DirectProg`
+(below) by `vadd128Direct`: `Program.entry` gives `vadd128Out`, by `rfl`. -/
+def vadd128OutProg : Program :=
+  { vadd128.prog with module := { vadd128.prog.module with
+      funcs := (vadd128.prog.module.funcs.toList.map fun g => if g.name == vadd128Out.name then
+        vadd128Out else g).toArray } }
+
+-- `vadd128Out`'s own summaries and paths: block 29's summary stores through `%2` itself, at the
+-- one offset 0 for every thread.
+set_option mojo_kernel.share true in
+mojo_kernel vadd128Out_k := vadd128OutProg vadd128Out
+  scalars p3 := a3 pointers p0 := a0, p1 := a1, p2 := a2, p4 := a4, p5 := a5
+
+-- The order check accepts at `vadd128Out`'s own paths: it reads the store through `%2` itself as
+-- one into `%2`'s buffer (`Kernel.bufOf`), block 29's `x + y`, and gives no message at `x`, `y`;
+-- `y`, `x` is refused before the theorem.
+#guard Kernel.addStored vadd128Out (vadd128Out_k.paths.map (·.map (·.1))) = some (29, 0, 1)
+#guard Kernel.addOrderMsg vadd128Out (vadd128Out_k.paths.map (·.map (·.1))) "x" "y" = ""
+/--
+error: mojo_add_parts: the store at block 29 stores x + y (the fadd of the elements loaded from
+%0 and %1), not y + x
+-/
+#guard_msgs (whitespace := lax) in
+mojo_add_parts vadd128_out_yx := vadd128Out_k.paths, vadd128OutProg, vadd128Out, .float, 32, 4,
+  Nat.pair 18 0, 128, 7, y, x
+-- The elementwise proof is refused there: `mojo_part` proves no memory condition of the store of
+-- block 29's own summary (`vadd128Out_k.b5`) through `%2` itself, and the command fails, adding
+-- nothing (checked below).
+/--
+error: mojo_part: no proof of
+  Cond.Holds
+    ((((((Valuation.entry c 0 m f).into 6 vadd128_safe.b0).into 23 vadd128_safe.b1).into 24
+      vadd128_safe.b2).into 26 vadd128_safe.b3).into 27 vadd128_safe.b4)
+    (vals
+      ((((((Valuation.entry c 0 m f).into 6 vadd128_safe.b0).into 23 vadd128_safe.b1).into 24
+        vadd128_safe.b2).into 26 vadd128_safe.b3).into 27 vadd128_safe.b4)
+      vadd128Out_k.b5.nodes)
+    (Cond.mem [SEff.store 29 0 (SVal.reg 22) (SVal.reg 2)])
+-/
+#guard_msgs (whitespace := lax) in
+mojo_add_parts vadd128_out_own := vadd128Out_k.paths, vadd128OutProg, vadd128Out, .float, 32, 4,
+  Nat.pair 18 0, 128, 7, x, y
+#guard_msgs (drop info) in
+/-- **`vadd128_parts`' statement with `vadd128Out` for the kernel**: each path of
+`vadd128_safe.paths` (`vadd128.fn_0`'s) is a `Ret` to `Elem` after one more thread or one the run
+parts from, at frames whose function is `vadd128Out` (`hf`, which the proof does not read). The
+original's paths and summaries, not `vadd128Out`'s: proved here, refused at `vadd128Out`'s own
+(above). -/
+mojo_add_parts vadd128_out := vadd128_safe.paths, vadd128.prog, vadd128Out, .float, 32, 4,
+  Nat.pair 18 0, 128, 7, x, y
+
+/-- `vadd128Out` with a store of `y + x` through `%0` itself added at the end of block 27: a store
+into `%0`'s buffer, which the theorem separates from `%2`'s (`hne`). -/
+def vadd128OutUnrel : Func :=
+  { vadd128Out with blocks := vadd128Out.blocks.map fun b => if b.label != 27 then b else
+    { b with stmts := b.stmts ++
+      #[⟨some 98, .fbin .fadd {} (.fp .float) (.loc 19) (.loc 16), []⟩,
+        ⟨some 99, .cast .bitcast ⟨.fp .float, .loc 98⟩ (.int 32), []⟩,
+        ⟨none, .store false ⟨.int 32, .loc 99⟩ ⟨.ptr 1, .loc 0⟩ none, []⟩] } }
+
+-- A store through `%0` itself is skipped: the paths reach block 29's store alone.
+#guard Kernel.storesOn vadd128OutUnrel [6, 23, 24, 26, 27, 29, 30] = [((29, 0), some (0, 1))]
+#guard Kernel.addStored vadd128OutUnrel (vadd128_safe.paths.map (·.map (·.1))) = some (29, 0, 1)
+
+/-- A kernel with `vadd128.fn_0`'s parameters: block 10 loads through `%0` and `%1` and branches on
+`%3 == 1` to block 11 or 12, each to block 13, which stores through `%2` the `bitcast` of the
+`fadd` of two `phi`s, the loaded values in order from block 11 and swapped from block 12. -/
+def vadd128Swap : Func :=
+  { vadd128.fn_0 with blocks := #[
+      ⟨10, #[⟨some 50, .load false (.fp .float) ⟨.ptr 1, .loc 0⟩ none, []⟩,
+        ⟨some 51, .load false (.fp .float) ⟨.ptr 1, .loc 1⟩ none, []⟩,
+        ⟨some 52, .icmp .eq (.int 32) (.loc 3) (.int 1), []⟩], .condBr (.loc 52) 11 12⟩,
+      ⟨11, #[], .br 13⟩, ⟨12, #[], .br 13⟩,
+      ⟨13, #[⟨some 60, .phi (.fp .float) [(.loc 50, 11), (.loc 51, 12)], []⟩,
+        ⟨some 61, .phi (.fp .float) [(.loc 51, 11), (.loc 50, 12)], []⟩,
+        ⟨some 62, .fbin .fadd {} (.fp .float) (.loc 60) (.loc 61), []⟩,
+        ⟨some 63, .cast .bitcast ⟨.fp .float, .loc 62⟩ (.int 32), []⟩,
+        ⟨none, .store false ⟨.int 32, .loc 63⟩ ⟨.ptr 1, .loc 2⟩ none, []⟩], .ret none⟩] }
+
+/-- `vadd128Swap`'s frame at block 10's position 0 with `vadd128_args`' registers at the count `n`:
+`%0` to `%2` at blocks 1 to 3, `%3` the word of `n`, the scratch pointers at blocks 4 and 5. -/
+def swapFrame (n : Nat) : Frame :=
+  ⟨vadd128Swap, 10, 0, fun r => [Witness.ptr 1, Witness.ptr 2, Witness.ptr 3, Witness.int 32 n,
+    Witness.ptr 4, Witness.ptr 5][r]?, fun _ => none, [], none, [], [], []⟩
+
+/-- The memory at the count `n`: `x` the words 0 to `n - 1` and `y` the words `n` to `2 * n - 1`,
+read-only, the output `n` zero words, writable, and one zero byte, read-only, for each scratch
+pointer (`vadd128_mem_ro` at the count 4 but for the words). -/
+def swapMem (n : Nat) : Mem := Witness.mem vadd128.prog.layout
+  [(4, List.range n), (4, (List.range n).map (n + ·)), (4, List.replicate n 0), (1, [0]), (1, [0])]
+  [true, true, false, true, true]
+
+-- Each label list below is taken by a run the command's premises admit (the count below `2 ^ 31`
+-- in `%3`'s word, buffers of 4 bytes an element): thread 0's run of its one frame
+-- (`frameSteps?`, from `swapFrame n` on `swapMem n` in `vadd128_v0.ctx`) takes the blocks
+-- 10, 11, 13 at the count 1 and 10, 12, 13 at the count 2.
+#guard (frameSteps? vadd128_v0.ctx 20 ⟨[swapFrame 1], 0⟩ (swapMem 1)).map (·.1) ==
+  some [10, 11, 13]
+#guard (frameSteps? vadd128_v0.ctx 20 ⟨[swapFrame 2], 0⟩ (swapMem 2)).map (·.1) ==
+  some [10, 12, 13]
+
+-- One store at two orders, `x + y` on the path through block 11 and `y + x` through block 12: the
+-- order check names no store, at either order, and the note names the site and both orders.
+#guard Kernel.addStores vadd128Swap [[10, 11, 13], [10, 12, 13]] =
+  [((13, 4), [some (0, 1), some (1, 0)])]
+#guard ["x", "y"].all fun u => Kernel.addOrderMsg vadd128Swap [[10, 11, 13], [10, 12, 13]] u
+  (if u == "x" then "y" else "x") == ""
+#guard Kernel.addNote vadd128Swap [[10, 11, 13], [10, 12, 13]] = "mojo_add_parts: the store at \
+  block 13 statement 4, the one that may write %2's buffer on the paths, stores x + y, y + x on \
+  different paths: the operand order is not checked"
+
+-- At a store of an element loaded through `%0` itself the store is recognized, at `x + y`, and `x`,
+-- `y` is not refused: the command states its theorem, here at `vadd128_safe.paths`, which are
 -- `vadd128.fn_0`'s (the theorem's `vadd128Direct` is only `hf`'s; `Kernel.Foot.sound_add` reads
 -- the paths at the kernel through its tree check).
-#guard Kernel.addStored vadd128Direct (vadd128_safe.paths.map (·.map (·.1))) = none
+#guard Kernel.addStored vadd128Direct (vadd128_safe.paths.map (·.map (·.1))) = some (29, 0, 1)
 #guard_msgs (drop info) in
 /-- **`vadd128_parts`' statement with `vadd128Direct` for the kernel**: each path of
 `vadd128_safe.paths` (`vadd128.fn_0`'s) is a `Ret` to `Elem` after one more thread or one the run
 parts from, at frames whose function is `vadd128Direct` (`hf`, which the proof does not read). The
-test of the order check at a store it does not recognize: no message, and the theorem is
-attempted; at `vadd128Direct`'s own paths the attempt fails (`vadd128Direct_safe`, below). -/
+test of the order check at a store of an element loaded through `%0` itself: no message at `x`,
+`y`, and the theorem is attempted; at `vadd128Direct`'s own paths the attempt fails
+(`vadd128Direct_safe`, below). -/
 mojo_add_parts vadd128_direct := vadd128_safe.paths, vadd128.prog, vadd128Direct, .float, 32, 4,
   Nat.pair 18 0, 128, 7, x, y
 
@@ -580,16 +758,87 @@ def vadd128DirectProg : Program :=
       funcs := (vadd128.prog.module.funcs.toList.map fun g => if g.name == vadd128Direct.name then
         vadd128Direct else g).toArray } }
 
+/-- `vadd128DirectProg` with its functions mapped by `Array.map`, a well-founded loop that `rfl`
+does not unfold. -/
+def vadd128DirectArr : Program :=
+  { vadd128.prog with module := { vadd128.prog.module with
+      funcs := vadd128.prog.module.funcs.map fun g => if g.name == vadd128Direct.name then
+        vadd128Direct else g } }
+
+-- The entry check's default in `Kernel.safe_of_admits` and `Kernel.safe_of_walks` decides
+-- `Program.entry` at it (`rfl` at all transparency); at a name no function of it has, it fails
+-- naming the check.
+example {paths : List (List (Nat × List Cond × Summary))}
+    (hc : coversEntryWith false vadd128DirectArr vadd128Direct paths = true) (L : Launch)
+    (args : List Val) (m : Mem) (hm : m.BytesIn m.Known) :
+    Kernel.Safe vadd128DirectArr vadd128Direct L args m
+      (Kernel.Admits false vadd128DirectArr vadd128Direct L args m paths)
+      (fun m => some m.blocks) :=
+  Kernel.safe_of_admits hc L args m hm
+example {sums : List (Nat × Summary)}
+    (ht : coversTable false vadd128DirectArr vadd128Direct sums = true) (fuel : Nat)
+    (L : Launch) (args : List Val) (m : Mem) (hm : m.BytesIn m.Known) :
+    Kernel.Safe vadd128DirectArr vadd128Direct L args m
+      (fun ch ω =>
+        Kernel.admitsWalk false vadd128DirectArr vadd128Direct L args m sums fuel ch ω = true)
+      (fun m => some m.blocks) :=
+  Kernel.safe_of_walks ht fuel L args m hm
+/-- error: the entry check (Program.entry at the kernel's name) is not decided -/
+#guard_msgs (substring := true) in
+example {paths : List (List (Nat × List Cond × Summary))}
+    (hc : coversEntryWith false vadd128DirectArr { vadd128Direct with name := "f" } paths = true)
+    (L : Launch) (args : List Val) (m : Mem) (hm : m.BytesIn m.Known) :
+    Kernel.Safe vadd128DirectArr { vadd128Direct with name := "f" } L args m
+      (Kernel.Admits false vadd128DirectArr { vadd128Direct with name := "f" } L args m paths)
+      (fun m => some m.blocks) :=
+  Kernel.safe_of_admits hc L args m hm
+/-- error: the entry check (Program.entry at the kernel's name) is not decided -/
+#guard_msgs (substring := true) in
+example {sums : List (Nat × Summary)}
+    (ht : coversTable false vadd128DirectArr { vadd128Direct with name := "f" } sums = true)
+    (fuel : Nat) (L : Launch) (args : List Val) (m : Mem) (hm : m.BytesIn m.Known) :
+    Kernel.Safe vadd128DirectArr { vadd128Direct with name := "f" } L args m
+      (fun ch ω => Kernel.admitsWalk false vadd128DirectArr { vadd128Direct with name := "f" } L
+        args m sums fuel ch ω = true)
+      (fun m => some m.blocks) :=
+  Kernel.safe_of_walks ht fuel L args m hm
+
 set_option mojo_kernel.share true in
 mojo_safe vadd128Direct_safe := vadd128DirectProg vadd128Direct
 
--- At `vadd128Direct`'s own paths the order check names no store either, and the command attempts
--- the theorem: `mojo_part` finds no proof that block 23's node 0 evaluates without a fault
--- (`Cond.ok`), after block 6, and the command fails. It runs for one command and the environment
--- is restored after it, so that the failed theorem, which Lean adds with `sorryAx`, is no
--- declaration of this module.
-#guard Kernel.addStored vadd128Direct (vadd128Direct_safe.paths.map (·.map (·.1))) = none
-open Lean Elab Command in
+-- The commands at a program whose functions are mapped by `Array.map`: `mojo_safe` (with
+-- `mojo_kernel`'s declarations first) and `mojo_foot` pass the entry check by `mojo_entry` (`rfl`
+-- at all transparency); at a name no function of the program has, `mojo_kernel` and `mojo_safe`
+-- fail naming the check, and add nothing (checked below).
+set_option mojo_kernel.share true in
+mojo_safe vadd128DirectArr_safe := vadd128DirectArr vadd128Direct
+#check @vadd128DirectArr_safe.safe
+
+/-- The vector add's program with its functions mapped by `Array.map` (each to itself). -/
+def vadd128Arr : Program :=
+  { vadd128.prog with module := { vadd128.prog.module with
+      funcs := vadd128.prog.module.funcs.map id } }
+
+set_option mojo_kernel.share true in
+mojo_foot vadd128Arr_foot := vadd128Arr vadd128.fn_0
+
+/-- error: mojo_kernel: the entry check (Program.entry at the kernel's name) is not decided -/
+#guard_msgs (substring := true) in
+set_option mojo_kernel.share true in
+mojo_kernel vadd128Missing := vadd128DirectArr { vadd128Direct with name := "f" }
+  scalars p3 := a3 pointers p0 := a0, p1 := a1, p2 := a2, p4 := a4, p5 := a5
+/-- error: mojo_safe: mojo_kernel scalars p3 := a3 pointers p0 := a0, p1 := a1, p2 := a2,
+p4 := a4, p5 := a5: mojo_kernel: the entry check (Program.entry at the kernel's name) is not
+decided -/
+#guard_msgs (substring := true, whitespace := lax) in
+set_option mojo_kernel.share true in
+mojo_safe vadd128Missing_safe := vadd128DirectArr { vadd128Direct with name := "f" }
+
+-- At `vadd128Direct`'s own paths the order check reads the same store, at `x + y`, and the command
+-- attempts the theorem: `mojo_part` finds no proof that block 23's node 0 evaluates without a fault
+-- (`Cond.ok`), after block 6, and the command fails, adding nothing: the failed theorem, which
+-- Lean would add with `sorryAx`, is no declaration of this module (checked below).
+#guard Kernel.addStored vadd128Direct (vadd128Direct_safe.paths.map (·.map (·.1))) = some (29, 0, 1)
 /--
 error: mojo_part: no proof of
   Cond.Holds ((Valuation.entry c 0 m f).into 6 vadd128_safe.b0)
@@ -597,14 +846,19 @@ error: mojo_part: no proof of
     (Cond.ok (SVal.node 0))
 -/
 #guard_msgs (whitespace := lax) in
+mojo_add_parts vadd128_direct_own := vadd128Direct_safe.paths, vadd128DirectProg,
+  vadd128Direct, .float, 32, 4, Nat.pair 18 0, 128, 7, x, y
+
+-- The five refused commands above add nothing: no declaration of this module is named by them
+-- or under them.
+open Lean in
 run_cmd do
-  let env ← getEnv
-  let text := "mojo_add_parts vadd128_direct_own := vadd128Direct_safe.paths, vadd128DirectProg, \
-    vadd128Direct, .float, 32, 4, Nat.pair 18 0, 128, 7, x, y"
-  match Parser.runParserCategory (← getEnv) `command text with
-  | .ok stx => try elabCommand stx catch e => logException e
-  | .error e => logError m!"does not parse: {e}"
-  setEnv env
+  for p in [`vadd128_out_yx, `vadd128_out_own, `vadd128Missing, `vadd128Missing_safe,
+      `vadd128_direct_own] do
+    let p := `MojoProofTest.TritonFoot ++ p
+    let ks := (← getEnv).constants.map₂.toList.filterMap fun (n, _) =>
+      if p.isPrefixOf n then some n else none
+    unless ks.isEmpty do throwError "kept after a refusal: {ks}"
 
 open FloatLib.Floats.Formats.BinaryInterchange in
 /-- **Each thread of the vector add with an element returns to `Elem` after one more thread**:

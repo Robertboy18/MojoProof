@@ -80,9 +80,9 @@ def licensed(path):
 
 def describe(path):
     text = open(path, encoding="utf-8").read()
-    kernels = re.findall(r"^define [^@]*ptx_kernel [^@]*@([\w.$-]+)\(", text, re.M)
+    kernels = re.findall(r"^define [^@]*(?:ptx|amdgpu)_kernel [^@]*@([\w.$-]+)\(", text, re.M)
     if len(kernels) != 1:
-        sys.exit(f"{path}: expected one ptx_kernel define, found {len(kernels)}")
+        sys.exit(f"{path}: expected one ptx_kernel or amdgpu_kernel define, found {len(kernels)}")
     cpu = set(re.findall(r'"target-cpu"="([^"]*)"', text))
     feat = set(re.findall(r'"target-features"="([^"]*)"', text))
     if not cpu and not feat:

@@ -476,6 +476,7 @@ arguments hold 8796093014020 bytes ([8796093014020, 0]), more than the witness's
 bytes, checked before any byte is built -/
 #guard_msgs (whitespace := lax) in
 mojo_foot blkFam := blk.prog blk.fn_0
+mojo_kernel blkFam := blk.prog blk.fn_0 reads p0 := a0, p1 := a1 scalars p2 := a2, p3 := a3
 
 -- `Kernel.pathAccs` reads every path: the copy's read, whose index (the block's first cell xor
 -- `%3`) no guard bounds (`Kernel.guardCnt`) and is no partner (`Kernel.xorCnt`), is a bounded

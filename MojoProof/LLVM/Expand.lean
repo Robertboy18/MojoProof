@@ -226,10 +226,15 @@ def Func.expandAsm (lay : Sem.Layout) (fn : Func) : Except String Func := do
 /-- Module `m` with every function expanded (`Func.expandAsm`) at the layout it is read at
 (`Module.layoutText`, `Sem.Layout.parse`, whose error `Module.check` would give too); `m` itself
 when no function has a predicated call. A module with no layout line is read at LangRef's
-defaults, which `Module.check` refuses (`Module.layoutBad`). The triple is not read: `Module.check`
-refuses every module whose explicit triple is not the 64-bit NVPTX one (`Module.tripleBad`). -/
+defaults, which `Module.check` refuses (`Module.layoutBad`). A module with a predicated call whose
+triple names a target other than NVPTX (`Module.target?`) is refused, the call being inline PTX;
+`Module.check` refuses every module whose explicit triple names no target (`Module.tripleBad`). -/
 def Module.expandAsm (m : Module) : Except String Module := do
   unless m.funcs.any (·.blocks.any (·.stmts.any (·.predAsm?.isSome))) do return m
+  if let some t := m.target? then
+    if t.name != Target.nvptx.name then
+      throw s!"unsupported: a predicated inline PTX call in a module of the {t.name} target, \
+        where this library reads inline assembly as PTX only"
   let l ← Sem.Layout.parse m.layoutText
   return { m with funcs := ← m.funcs.mapM (Func.expandAsm l) }
 

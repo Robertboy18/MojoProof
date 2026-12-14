@@ -17,7 +17,7 @@ and one at the cell `i` plus a literal.
 
 * `over` (tests/foot/half_lit_over.nvptx.ll): the cell `2 ^ 61 - 1`, a source of `2 ^ 63` bytes,
   at the bound: `mojo_foot` refuses it, naming no reason (`#guard_msgs`), and `Kernel.footOf`
-  gives `none` at its paths (`overFam.paths`, which the entry check `mojo_foot` runs first adds).
+  gives `none` at its paths (`overFam.paths`, which `mojo_kernel` adds after it).
 * `atMax` (tests/foot/half_lit_max.nvptx.ll): the cell `2 ^ 61 - 2`, a source of `2 ^ 63 - 4`
   bytes, the largest a source of floats can have below the bound: `Kernel.footOf` accepts it
   (`#guard`, with that extent), and `mojo_foot` refuses only its witness, whose source block
@@ -54,6 +54,8 @@ MojoProofTest.FootFits.overFam.paths of over.fn_0, nor of them read on their edg
 #guard_msgs (whitespace := lax) in
 set_option mojo_kernel.share true in
 mojo_foot overFam := over.prog over.fn_0
+set_option mojo_kernel.share true in
+mojo_kernel overFam := over.prog over.fn_0 reads p0 := a0, p1 := a1 scalars p2 := a2
 
 -- The source's extent at `2 ^ 61 - 1` is `2 ^ 63` bytes, at the bound: no footprint.
 #guard (Kernel.footOf over.prog over.fn_0 overFam.paths).isNone
@@ -64,6 +66,8 @@ of 2 ^ 20 bytes, checked before any byte is built -/
 #guard_msgs (whitespace := lax) in
 set_option mojo_kernel.share true in
 mojo_foot atMaxFam := atMax.prog atMax.fn_0
+set_option mojo_kernel.share true in
+mojo_kernel atMaxFam := atMax.prog atMax.fn_0 reads p0 := a0, p1 := a1 scalars p2 := a2
 
 -- At `2 ^ 61 - 2` the source's extent is `2 ^ 63 - 4` bytes, below the bound: the footprint, the
 -- source read at the literal (no obligations), the destination written at the guard's count.
@@ -84,6 +88,8 @@ of 2 ^ 20 bytes, checked before any byte is built -/
 #guard_msgs (whitespace := lax) in
 set_option mojo_kernel.share true in
 mojo_foot addOverFam := addOver.prog addOver.fn_0
+set_option mojo_kernel.share true in
+mojo_kernel addOverFam := addOver.prog addOver.fn_0 reads p0 := a0, p1 := a1 scalars p2 := a2
 
 /-- The source's extent `Kernel.footOf` gives `addOver`: the count of the bound
 `%2 - 1 + (2 ^ 61 - 1)` of the cell `i + (2 ^ 61 - 1)`, under the obligations that `%2` is below

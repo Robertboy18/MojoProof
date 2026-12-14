@@ -2,6 +2,7 @@ import MojoProof.Sym.OblHave
 import MojoProof.Sym.Payload
 import MojoProof.Sym.SchedWait
 import MojoProof.Sym.Command
+import MojoProof.Sym.Rollback
 
 /-!
 # A thread through a block's collective calls, and the tactic mojo_seg
@@ -547,12 +548,14 @@ call at the positions `ps`, in order), computed when the command is elaborated a
 definition's docstring, followed by the segment's number and call position. An error if
 `summarizeSegs` gives `none`. Nothing here is trusted: a theorem uses the segments through
 `summarizeSegs P fn lbl p0 ps = some ([n_0, …, n_k], L)`, which the kernel evaluates
-(`decide +kernel`), so a wrong quotation makes the theorem fail, not hold. -/
+(`decide +kernel`), so a wrong quotation makes the theorem fail, not hold. A refusal restores the
+environment from before the command (`rollback`): it adds nothing, no segment before the failing
+one included. -/
 syntax (name := symSegs) (docComment)? "sym_segs " ident " := " term:max term:max term:max
   term:max term:max : command
 
 /-- Elaborates `sym_segs`; `unsafe` because it evaluates the segments. -/
-@[command_elab symSegs] unsafe def elabSymSegs : CommandElab := fun stx => do
+@[command_elab symSegs] unsafe def elabSymSegs : CommandElab := fun stx => rollback do
   let ns ← getCurrNamespace
   let base := stx[2].getId
   liftTermElabM do

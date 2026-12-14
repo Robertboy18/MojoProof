@@ -1,4 +1,5 @@
 import MojoProof.Sem.Grid
+import MojoProof.Sym.Entry
 
 /-!
 # When a launch starts: `Grid.start` returns a grid
@@ -194,7 +195,7 @@ theorem Grid.start_ok_at {prog : Program} {fn : Func} {L : Launch} {args : List 
     (hpl : ∀ p v, (p, v) ∈ fn.params.zip args → (∀ t, Attr.ty "byval" t ∉ p.attrs) →
       ∀ m : Mem, R m → ∃ v', withAttrs prog.layout m p.ty p.attrs v = .ok v')
     (hal : fn.byvalPlaced prog.layout args = true)
-    (hfn : prog.entry fn.name = some fn := by rfl)
+    (hfn : prog.entry fn.name = some fn := by mojo_entry)
     (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl)
     (hty : fn.checkArgs prog.layout m args = .ok () := by rfl) :
     ∃ g c, Grid.start prog fn L args m ch oracle = .ok (g, c) := by
@@ -279,7 +280,7 @@ theorem Grid.start_ok {prog : Program} {fn : Func} {L : Launch} {args : List Val
     (hpl : ∀ p v, (p, v) ∈ fn.params.zip args → (∀ t, Attr.ty "byval" t ∉ p.attrs) →
       ∀ m', m.KeepsBlocks m' → ∃ v', withAttrs prog.layout m' p.ty p.attrs v = .ok v')
     (hal : fn.byvalPlaced prog.layout args = true)
-    (hfn : prog.entry fn.name = some fn := by rfl)
+    (hfn : prog.entry fn.name = some fn := by mojo_entry)
     (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl)
     (hty : fn.checkArgs prog.layout m args = .ok () := by rfl) :
     ∃ g c, Grid.start prog fn L args m ch oracle = .ok (g, c) :=
@@ -288,7 +289,7 @@ theorem Grid.start_ok {prog : Program} {fn : Func} {L : Launch} {args : List Val
 
 /-- **The start's threads, one by one.** For every program, kernel `fn`, launch, argument values,
 memory, address choice `ch` and oracle whose start gives grid `g`, with `fn` the module's
-`ptx_kernel` definition of its name (`Program.entry`, by `rfl` at a concrete module): `g` has
+`ptx_kernel` definition of its name (`Program.entry`, by `mojo_entry` at a concrete module): `g` has
 `volume L.grid * volume L.block` threads, and every thread `k` of them runs at the start of `fn`
 (`Thread.start`) with the arguments `launchArgs` makes for thread `k` (from some memory with a
 positive `next`, with thread `k`'s address choices), every block of the memory that `launchArgs`
@@ -296,7 +297,7 @@ returns being, unchanged, a block of `g`'s memory. -/
 theorem Grid.start_args {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g, c))
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     g.threads.size = volume L.grid * volume L.block ∧ ∀ k < g.threads.size,
       ∃ m₁ m₂ as t, 0 < m₁.next ∧
         launchArgs prog.layout m₁ k fn args (fun i => ch (Nat.pair 0 (Nat.pair k i))) =
@@ -664,7 +665,7 @@ example {l : Layout} {m m' : Mem} {n : Nat} {fn : Func}
 For every program, kernel `fn`, launch, arguments, memory `m`, address choice `ch`, oracle and
 property `R` of memories that every launch allocation that succeeds keeps (`Mem.allocNext`) and
 that holds at `m`, whose start gives grid `g`, with `fn` the module's `ptx_kernel` definition of
-its name (`Program.entry`, by `rfl` at a concrete module): every thread `k` of `g` runs at the
+its name (`Program.entry`, by `mojo_entry` at a concrete module): every thread `k` of `g` runs at the
 start of `fn` (`Thread.start`) with the arguments `launchArgs` makes for thread `k` from a memory
 of `R`, with thread `k`'s address choices. `Grid.start_args` with the invariant: the start
 makes the shared memory and each thread's copies by `Mem.allocNext` alone. -/
@@ -676,7 +677,7 @@ theorem Kernel.start_args_at {prog : Program} {fn : Func} {L : Launch} {args : L
       m.allocNext prog.layout space size align live readOnly owner addr gaddr init =
         .ok (m', d) → R m → R m')
     (hm : R m) (h : Grid.start prog fn L args m ch oracle = .ok (g, c))
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     ∀ k < g.threads.size, ∃ m₁ m₂ ws t, R m₁ ∧
       launchArgs prog.layout m₁ k fn args (fun i => ch (Nat.pair 0 (Nat.pair k i))) =
         .ok (m₂, ws) ∧ Thread.start fn ws = .ok t ∧ g.threads[k]? = some (.run t) := by

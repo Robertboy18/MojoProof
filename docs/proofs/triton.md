@@ -38,7 +38,7 @@ with no NaN sum (`Kernel.Foot.sound_add`, below); such launches exist at every `
   Triton writes forms outside the family (What is left), which are refused. Six members
   (`Asm.clobber?`), a store's call that names a result, a data layout that pads the lanes
   (`PredAsm.packed`), and every module whose explicit triple names no entry of the target table
-  (`nvptx64`, `Module.tripleBad`) or whose layout differs from each of NVPTX's layouts at a field
+  (`nvptx64` or `amdgpu9.42`, `Module.tripleBad`) or whose layout differs from each of NVPTX's layouts at a field
   LangRef's "Data Layout" defines (`Target.layoutBad`: `p42:32:32`, `f128:64`, `i32:32:128` and
   `n64:32:16` are refused, and `f80:128` by a policy stricter than LLVM's, which gives `x86_fp80` 16
   bytes without it too) or with no layout line (LangRef's defaults), with or without inline
@@ -64,9 +64,10 @@ two words with no common bit is their sum (`intBin_or_ofNat`, with or without `d
 an `and` with `2 ^ j - 1` keeps a word below `2 ^ j` (`intBin_and_mask`). The literal stride
 (`Kernel.fnStride`) is the first `mul` of `ctaid.x` by a positive literal or the first `shl` of
 it by a literal `k` below 31, `2 ^ k`; the product is `ctaid.x` times it, by a `mul` or by a
-`shl` (`Kernel.isStride32`); `tid.x` may be masked by `2 ^ j - 1` with the stride at most `2 ^ j`
-(`Kernel.isTid32`, `Kernel.maskLit`: the launch test asks `block.x ≤ C`, so `tid.x < 2 ^ j`,
-`Kernel.Foot.tid_lt`); the two are joined by `add`, or by `or` when the stride is a power of two
+`shl` (`Kernel.isStride32`); `tid.x` may be masked by `2 ^ j - 1` with `2 ^ j` at least the stride or the
+bound on the block that the launch check asks, whichever is less (`Kernel.isTid32`,
+`Kernel.maskLit`, `Kernel.blockCap`: the launch test asks `block.x ≤ C`, and the launch check
+`block.x` at most the bound, so `tid.x < 2 ^ j`, `Kernel.Foot.tid_cap`); the two are joined by `add`, or by `or` when the stride is a power of two
 (`Kernel.strideTwo`); and the `sext` of that 32-bit index, below `2 ^ 31`, is keyed like its
 `zext` (`Kernel.indexKey`). Triton's `or disjoint (shl ctaid.x 7) (and tid.x 127)` is one case.
 
@@ -125,8 +126,9 @@ library, not PTX's; every instance has `C = 128`) for a store of `x + y` or `y +
 NaN sum, `Model.add_comm_of_not_isNaN`): from the caller's side (each buffer and its fit:
 `Kernel.Foot.Pre.buffer`; their distinct blocks: `Pre`'s field `apart`), a test launch of at least
 `N` threads and no NaN. `Kernel.Rets` is `Kernel.rets_of_bufs` at one fact per path, a `Ret` or
-`Kernel.Parts`, by `mojo_add_parts`; the tree check finds each thread's path. The start is
-`Kernel.Foot.Pre.start`, the loads' word reading is the `.fp` one (`Mem.Holds.int_iff_fp`). Its
+`Kernel.Parts`, by `mojo_add_parts` (its order check tested at `vadd128Out`, `vadd128Swap`); the
+tree check finds each thread's path. The start is `Kernel.Foot.Pre.start`, the loads' word reading
+is the `.fp` one (`Mem.Holds.int_iff_fp`). Its
 instances are the vector add (`MojoProofTest.TritonFoot.vadd128_add`, `cell k = 4 * k`, at every
 count `N ≤ 2 ^ 31 - 128`: `vadd128_shape`, `vadd128_launch`) and
 `MojoProofTest.TritonOther.other32_add`, `other16_add`, `otherBf16_add`, the three `vadd_other`
@@ -178,3 +180,72 @@ shows it exists, on ordered paths (`Kernel.ordered`). Neither gives the other.
 - Reductions (the row sum): `shfl.sync.bfly`, the barrier and Triton's `@global_smem`, an
   `external` `[0 x i8]` shared global, are outside the block checker's one-line fragment; Mojo's
   GEMV uses the segment machinery with hand proofs.
+
+## gfx942 (AMD)
+
+Nothing is proved for gfx942: no theorem names a `_gfx942` program. The importer reads both files
+up to one intrinsic and refuses them there.
+
+The files are `tests/triton/vadd_b128_gfx942.ll` and `iota_b128_gfx942.ll`. They are Triton 3.9.0's
+vector add and iota with blocks of 128, compiled for `GPUTarget("hip", "gfx942", 64)` by
+`python gen.py <outdir> hip`, with no GPU. Their digests and gen.py's are in
+`tests/triton/MANIFEST.tsv`. Tests: `MojoProofTest/TritonAmd.lean`.
+
+What the importer reads in them:
+
+- **The target.** The target table (`LLVM.Target.all`) has a second entry, `Target.amdgpu`. Its
+  architecture is `amdgpu9.42`, as Triton writes the triple `amdgpu9.42-amd-amdhsa`. Its one
+  layout is the files' string, and its convention is `amdgpu_kernel`.
+- **The layout.** `Sem.Layout.parse` reads every specification of the AMDGPU layout by LangRef's
+  "Data Layout":
+  - a pointer's index width (`p7:160:256:256:32`, kept in `ptrIdxs`);
+  - `m:e`, `S32` and `A5`;
+  - `G1`, the globals' address space (`globalSpace`);
+  - `ni:7:8:9`, the non-integral spaces (`unstable`).
+
+  `Target.diff` compares the index widths, the non-integral spaces and the globals' space too.
+  A module that writes a pointer of a space whose index width is not its size, or of a
+  non-integral space, is refused (`Module.spaceBad`). At the AMDGPU layout these are the buffer
+  spaces 7, 8 and 9. The semantics computes a pointer's offsets at its size and reads every
+  pointer as its address.
+- **Calling conventions and attributes.** The importer reads `amdgpu_kernel` as a kernel
+  (`Func.kernel`, `Program.entry`), `inreg` parameters, and `range` results on declarations.
+- **The module flag.** It reads the flag `amdhsa_code_object_version`, which no instruction reads
+  (`MD.flagsRead`).
+- **Intrinsics.** `llvm.amdgcn.workitem.id.{x,y,z}` is read as `%tid` and
+  `llvm.amdgcn.workgroup.id.{x,y,z}` as `%ctaid` (`Intrinsic.amdName`). This reading is trusted:
+  LLVM's AMDGPUUsage is not on this machine.
+- **Refusals.** A module of one target that holds another target's calling convention or
+  intrinsic declaration is refused, and so is inline assembly outside NVPTX (`Module.foreignBad`,
+  `Module.expandAsm`).
+
+Both files are refused at `llvm.amdgcn.readfirstlane.i32` (`Func.declBad`, with the reason in
+`tests/triton/REFUSALS.tsv`). The intrinsic returns its operand's value at the lowest active lane
+of the wave. It is convergent, and gfx942's waves are 64 lanes. The semantics has warps of 32
+lanes: `% 32` and the warp width are written into the semantics and the symbolic checker. It has
+no wave of 64 to read that lane from. With the call read as its operand and the declaration
+dropped, each file imports, and `MojoProofTest.TritonAmd` checks this.
+
+## What is left for gfx942
+
+- **A wave of 64.** Make the warp width a target datum (32 for NVPTX, 64 for gfx942). It is read
+  by the lane id, the shuffles' lane resolution and the confluence proofs. `readfirstlane`
+  returns its operand at the first active lane of the wave's `EXEC` mask (AMD Instinct MI300 ISA,
+  `V_READFIRSTLANE_B32`), so it is not a rendezvous of all lanes: its meaning needs the wave's
+  active mask. Until the semantics has one, the refusal stays. An oracle reading (any value) is
+  sound but proves no safety: under it, two waves may store at one index.
+- **The footprint.** Both programs' index is
+  `(tid.x & 63) | (readfirstlane(tid.x) & 64) | (ctaid.x << 7)`, an `or disjoint`. The vector
+  add's store is guarded by `readfirstlane(tid.x) & 128 == 0`. No closed form of
+  `readfirstlane(tid.x)` holds at every launch: in a `(48,4,1)` workgroup the second wave starts
+  at linear work-item 64, whose `x` is 16, so `readfirstlane(tid.x)` is 16 there, while
+  `tid.x - tid.x % 64` is 0 at every lane. A reader case needs both a premise on the active mask
+  and one on the launch's shape (for example a one-dimensional block).
+- **The launch limit.** Both entries carry `"amdgpu-flat-work-group-size"="1,256"`. `Func.check`
+  refuses every string attribute outside `strAttrs` (MojoProof/Sem/Thread.lean), this one and
+  the other `amdgpu-` strings of attribute group `#0` among them, and `Grid.start` runs
+  `Func.check` first, so neither program can start at any launch, even once `readfirstlane` has
+  a meaning. The
+  attribute must be read as a launch limit (a block of more than 256 or fewer than 1 work-items
+  is a launch failure) before any gfx942 theorem holds at a launch. `MojoProofTest.TritonAmd`
+  checks the import only, not a start.

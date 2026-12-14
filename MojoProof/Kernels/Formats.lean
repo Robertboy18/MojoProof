@@ -67,7 +67,7 @@ theorem vadd.startsOf {P : Program} {F : Func} (hf : F.check P.module = .ok ())
     | (simp at ht; done)
     | (simp at ht; subst ht; rfl)
 
-/-- Retyping keeps the entries: for every program `P`, format `t` and name `n`, the `ptx_kernel`
+/-- Retyping keeps the entries: for every program `P`, format `t` and name `n`, the kernel
 definition `n` of `P.retype t` is `P`'s retyped under `P`'s layout (`Program.entry`). -/
 theorem _root_.MojoProof.LLVM.Program.entry_retype (P : Program) (t : LLVM.FloatTy) (n : String) :
     (P.retype t).entry n = (P.entry n).map (·.retype P.layout t) := by
@@ -77,7 +77,7 @@ theorem _root_.MojoProof.LLVM.Program.entry_retype (P : Program) (t : LLVM.Float
   have hn : ∀ f : Func, (f.retype P.layout t).name = f.name := fun _ => rfl
   have hc : ∀ f : Func, (f.retype P.layout t).cconv = f.cconv := fun _ => rfl
   simp only [Program.entry, Program.retype, List.find?_map, Option.filter_map, Function.comp_def,
-    hn, hc, hb]
+    hn, Func.kernel, hc, hb]
 
 /-- **The kernel theorem at float format `t` of every kernel with `vector_addition`'s layout and
 parameters.** For every program `P` with `vector_addition`'s layout and no globals, kernel `F`
@@ -103,7 +103,7 @@ theorem vadd.sound_retype {P : Program} {F : Func}
     {ω : Nat → Nat → Nat} {bs : Nat → Option (List MemByte)}
     (H : Map2.Step (P.retype t) (F.retype P.layout t) L (Paths.retype t paths) vadd.argTy 8
       vadd.argTail (.fp t) (Val.ofFloat t) al a b out n x y ω (P.layout.size (.fp t))
-      (fun i => P.layout.size (.fp t) * i) bs) (hfn : P.entry F.name = some F := by rfl) :
+      (fun i => P.layout.size (.fp t) * i) bs) (hfn : P.entry F.name = some F := by mojo_entry) :
     Kernel.Sound (P.retype t) (F.retype P.layout t) L
       (vadd.args a b out (BitVec.ofNat 32 n)) m (fun _ ω' => ω' = ω) (fun m => some m.blocks)
       (Elem.Out m out (fun i => P.layout.size (.fp t) * i) bs

@@ -1,4 +1,5 @@
 import MojoProof.Sym.OblLemmas
+import MojoProof.Sym.DagIcmp
 import MojoProofTest.Core.View
 import MojoProofTest.Core.ViewStride
 
@@ -19,9 +20,10 @@ matmul's :18-25 and :29-36, in the files below): at every valid launch those wor
 That a run of the kernel reaches the store with these words, and stores at this pointer, is not
 proved here.
 
-* `icmp_bits`, `icmp_sge`, `sge_sext` and `rowMajor_words`, for every width: `icmp` of two words
-  of its width is its predicate on them; `icmp sge` of two words whose doubles fit is `≤` of their
-  numbers, after a `sext` when the first fits its narrower width; and
+* `icmp_sge`, `sge_sext` and `rowMajor_words`, for every width: `icmp sge` of two words whose
+  doubles fit is `≤` of their numbers (`MojoProof.Sym.icmp_bits`, MojoProof/Sym/DagIcmp.lean:
+  `icmp` of two words of its width is its predicate on them), after a `sext` when the first fits
+  its narrower width; and
   `trunc`, `mul`, `add` and `sext` of a row-major index `r · s + k`, `r < m` and `k < s`, give
   its word, at every flags value, when `m · s < 2 ^ (w - 1)`.
 * `naive_words`, `naive_guards` and `naive_gep`: the naive matmul at every row stride `N`
@@ -71,18 +73,9 @@ open MojoProofTest.Core.ViewStride (lnView lnAdm lnLay lnKey lnBind ln_regs ln_k
 
 /-! ## Words, for every width -/
 
-/-- **`icmp` of two words of its width is the predicate on them**, for every width `w`,
-predicate `p`, layout, memory and words `a`, `b`: `icmpV` at the integer type of `w` bits is the
-boolean `p.holds a b`. -/
-theorem icmp_bits {w : Nat} (l : Layout) (m : Mem) (p : ICmp) (a b : BitVec w) :
-    icmpV l m p (.int w) (.bits w a) (.bits w b) = .ok (.ofBool (p.holds a b)) := by
-  show (if h : w = w then pure (Val.ofBool (p.holds a (b.cast h))) else _ : Except Fault Val) = _
-  rw [dite_eq_left rfl, BitVec.cast_eq]
-  rfl
-
 /-- **`icmp sge` of two words is `≤` of their numbers**, for every width `w`, layout and memory:
 of the `w`-bit words of `v` and `a` with `2 v` and `2 a` below `2 ^ w`, `icmpV` with the
-predicate `sge` is the boolean `a ≤ v` (`icmp_bits`, `ICmp.sge_ofNat`). -/
+predicate `sge` is the boolean `a ≤ v` (`MojoProof.Sym.icmp_bits`, `ICmp.sge_ofNat`). -/
 theorem icmp_sge {w a v : Nat} (l : Layout) (m : Mem) (hv : 2 * v < 2 ^ w) (ha : 2 * a < 2 ^ w) :
     icmpV l m .sge (.int w) (.bits w (BitVec.ofNat w v)) (.bits w (BitVec.ofNat w a)) =
       .ok (.ofBool (decide (a ≤ v))) := by

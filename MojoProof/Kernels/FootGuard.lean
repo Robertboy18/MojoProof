@@ -65,7 +65,7 @@ theorem Kernel.Foot.copy_val {P : Program} {fn : Func} {F : Kernel.Foot} {L : La
     (hM : ∀ b x, g.mem.blocks b = some x → x.owner = .thread k → M.blocks b = some x) (n : Nat)
     {fuel : Nat} {S : Summary} {lbl pc : Nat} {p : SVal}
     (hc : Kernel.copyAt P fn fuel [S] lbl pc p = true)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∃ v, ∀ vs, (SNode.load lbl pc p).eval (Valuation.entry (c k) n M f) vs = .ok v := by
   obtain ⟨r, dst, vol, t, sp, o, al, md, i, q, hres, hst, -, hal, hpi, hpq, hl⟩ :=
     Kernel.copyAt_some hc
@@ -110,7 +110,7 @@ theorem Kernel.Foot.total_holds {P : Program} {fn : Func}
         ((Valuation.entry (c k) n M f).lastWith false l S qs).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hfn : P.entry fn.name = some fn := by rfl) {fuel : Nat} {x : SVal} {sc : List Nat}
+    (hfn : P.entry fn.name = some fn := by mojo_entry) {fuel : Nat} {x : SVal} {sc : List Nat}
     (hs : ∀ q, sc.contains q = true →
       (F.scalars.map (·.param) ++ F.words.map (·.1) ++ Kernel.defArgs fn).contains q = true)
     (ht : Kernel.total P fn fuel sc (((l, ds, S) :: qb).map (·.2.2)).reverse x = true) :
@@ -263,7 +263,7 @@ example {P : Program} {fn : Func}
         ((Valuation.entry (c k) n M f).lastWith false l S qs).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hfn : P.entry fn.name = some fn := by rfl) {fuel : Nat} {x : SVal} {sc : List Nat}
+    (hfn : P.entry fn.name = some fn := by mojo_entry) {fuel : Nat} {x : SVal} {sc : List Nat}
     (hs : ∀ q, sc.contains q = true →
       (F.scalars.map (·.param) ++ Kernel.defArgs fn).contains q = true)
     (ht : Kernel.total P fn fuel sc (((l, ds, S) :: qb).map (·.2.2)).reverse x = true) :
@@ -293,7 +293,7 @@ example {P : Program} {fn : Func}
         ((Valuation.entry (c k) n M f).lastWith false l S qs).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hfn : P.entry fn.name = some fn := by rfl) {fuel : Nat} {x : SVal}
+    (hfn : P.entry fn.name = some fn := by mojo_entry) {fuel : Nat} {x : SVal}
     (ht : Kernel.total P fn fuel (F.scalars.map (·.param)) (((l, ds, S) :: qb).map (·.2.2)).reverse
       x = true) :
     ∃ v, x.eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1 (vals
@@ -319,7 +319,7 @@ example {P : Program} {fn : Func}
         ((Valuation.entry (c k) n M f).lastWith false l S qs).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hfn : P.entry fn.name = some fn := by rfl) {fuel : Nat} {x : SVal}
+    (hfn : P.entry fn.name = some fn := by mojo_entry) {fuel : Nat} {x : SVal}
     (ht : Kernel.total P fn fuel (F.scalars.map (·.param)) (((l, ds, S) :: qb).map (·.2.2)).reverse
       x = true) :
     ∃ v, x.eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1 (vals
@@ -387,7 +387,7 @@ theorem Kernel.Foot.gep_holds {P : Program} {fn : Func}
     {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
     {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
     (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
-    (hfn : P.entry fn.name = some fn := by rfl) {fuel : Nat} {x : SVal} {sc : List Nat}
+    (hfn : P.entry fn.name = some fn := by mojo_entry) {fuel : Nat} {x : SVal} {sc : List Nat}
     (hs : ∀ q, sc.contains q = true →
       (F.scalars.map (·.param) ++ F.words.map (·.1) ++ Kernel.defArgs fn).contains q = true)
     (ht : Kernel.gepOk P fn fuel sc (F.bufs.map (·.param))
@@ -465,7 +465,7 @@ example {P : Program} {fn : Func}
     {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
     {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
     (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
-    (hfn : P.entry fn.name = some fn := by rfl) {fuel : Nat} {x : SVal} {sc : List Nat}
+    (hfn : P.entry fn.name = some fn := by mojo_entry) {fuel : Nat} {x : SVal} {sc : List Nat}
     (hs : ∀ q, sc.contains q = true →
       (F.scalars.map (·.param) ++ Kernel.defArgs fn).contains q = true)
     (ht : Kernel.gepOk P fn fuel sc (F.bufs.map (·.param))
@@ -490,7 +490,7 @@ example {P : Program} {fn : Func}
     {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
     {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
     (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
-    (hfn : P.entry fn.name = some fn := by rfl) {fuel : Nat} {x : SVal}
+    (hfn : P.entry fn.name = some fn := by mojo_entry) {fuel : Nat} {x : SVal}
     (ht : Kernel.gepOk P fn fuel (F.scalars.map (·.param)) (F.bufs.map (·.param))
       (((l, ds, S) :: qb).map (·.2.2)).reverse x = true) :
     ∃ v, x.eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1 (vals
@@ -527,7 +527,7 @@ theorem Kernel.Foot.block_holds {P : Program} {fn : Func}
         ((Valuation.entry (c k) n M f).lastWith false l S qs).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ d ∈ (((l, ds, S) :: qb).getLast (List.cons_ne_nil _ _)).2.1,
       d.Holds ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
@@ -574,7 +574,7 @@ example {P : Program} {fn : Func}
         ((Valuation.entry (c k) n M f).lastWith false l S qs).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ d ∈ (((l, ds, S) :: qb).getLast (List.cons_ne_nil _ _)).2.1,
       d.Holds ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
@@ -602,7 +602,7 @@ theorem Kernel.Foot.guard_of_foot {P : Program} {fn : Func}
     (hn : noAlloca paths = true)
     (hr : (paths.all fun p => p.getLast?.all fun b => !(b.2.2.exit matches .phi ..)) = true)
     (hL : F.launch L = true) (hP : F.Pre fn P.layout args m)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ ch ω g c, Grid.start P fn L args m ch ω = .ok (g, c) →
       ∀ k < g.threads.size, ∀ M f, Kernel.Foot.Keeps F fn args g.mem (· = k) M →
         (Grid.thread g k).frames = [f] →
@@ -658,7 +658,7 @@ example {P : Program} {fn : Func}
     (hn : noAlloca paths = true) (_hro : F.bufs.all (fun e => !(e.reads && e.writes)) = true)
     (hr : (paths.all fun p => p.getLast?.all fun b => !(b.2.2.exit matches .phi ..)) = true)
     (hL : F.launch L = true) (hP : F.Pre fn P.layout args m)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ ch ω g c, Grid.start P fn L args m ch ω = .ok (g, c) →
       ∀ k < g.threads.size, ∀ M f, Kernel.Foot.Keeps F fn args g.mem (· = k) M →
         (Grid.thread g k).frames = [f] →
@@ -685,7 +685,7 @@ theorem Kernel.safe_of_edges_ro {F : Kernel.Foot} {prog : Program} {fn : Func} {
     (hf : fn.check prog.module = .ok ())
     (hg : ∀ g ∈ prog.module.globals.toList,
       g.addrSpace = 3 ∧ (g.init = none ∧ g.isConst = false ∨ g.init = some .undef))
-    (hfn : prog.entry fn.name = some fn := by rfl)
+    (hfn : prog.entry fn.name = some fn := by mojo_entry)
     (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
     Kernel.Safe prog fn L args m adm (fun m => some m.blocks) := by
   have hr' : ((paths.map (Kernel.edges fn)).all fun p =>
@@ -719,7 +719,7 @@ theorem Kernel.safe_of_foot_ro {F : Kernel.Foot} {prog : Program} {fn : Func} {L
     (hf : fn.check prog.module = .ok ())
     (hg : ∀ g ∈ prog.module.globals.toList,
       g.addrSpace = 3 ∧ (g.init = none ∧ g.isConst = false ∨ g.init = some .undef))
-    (hfn : prog.entry fn.name = some fn := by rfl)
+    (hfn : prog.entry fn.name = some fn := by mojo_entry)
     (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
     Kernel.Safe prog fn L args m adm (fun m => some m.blocks) :=
   Kernel.safe_of_edges_ro (by rw [Kernel.edges_of_foot hF]; exact hF) hc
@@ -737,7 +737,7 @@ example {F : Kernel.Foot} {prog : Program} {fn : Func} {L : Launch}
     (hf : fn.check prog.module = .ok ())
     (hg : ∀ g ∈ prog.module.globals.toList,
       g.addrSpace = 3 ∧ (g.init = none ∧ g.isConst = false ∨ g.init = some .undef))
-    (hfn : prog.entry fn.name = some fn := by rfl)
+    (hfn : prog.entry fn.name = some fn := by mojo_entry)
     (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
     Kernel.Safe prog fn L args m adm (fun m => some m.blocks) :=
   Kernel.safe_of_foot_ro hF hc ht hn hr hL hP hf hg hfn hsh

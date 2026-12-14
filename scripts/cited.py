@@ -45,8 +45,9 @@ interpolated when the tokens before it, past whitespace and comments, are those 
 reads one (`s!`, `throwError`, `throwErrorAt stx[3]`, `throwErrorAt views[i]!.declId`,
 `trace[cls]`, `throwNamedError id` and the rest of `HEADS`); after any other token (`panic!`,
 `Lean.throwError`) its braces are text. A
-command is under `#guard_msgs` when the last non-blank line before it, comments blanked, is
-`#guard_msgs in` with or without options (`#guard_msgs (whitespace := lax) in`); there a
+command is under `#guard_msgs` when the last non-blank lines before it, comments blanked, are
+`#guard_msgs in` with or without options (`#guard_msgs (whitespace := lax) in`), read whole from
+`#guard_msgs` to `in` (a comment among the options may hold a newline); there a
 `mojo_add_parts`, whose failure is an error, declares its theorem unless the guard may hide an error
 (`guard_error`: an expected `error:` message, options that drop errors, or `substring := true`); `CHECKS` (run
 before the scan) pins the refusals of `mojo_kernel`, `mojo_family` and `sym_summary_family` under
@@ -189,7 +190,8 @@ def scan(text: str) -> tuple[set[str], set[str], set[str], set[str]]:
     induct = None   # the full name of the inductive type whose constructors follow
     raw = text.split('\n')
     text = blank(text)
-    prev, prev_i = '', -1   # the last non-blank line and its index
+    prev, prev_i = '', -1   # the last non-blank line and its index, or the last whole guard
+    gstart = None   # the index of the line that starts the `#guard_msgs` guard being read
     kernel = None   # the full name of the unrefused `mojo_kernel` command whose clauses follow
     heads: list[str] = []   # the headers of its `loop` clauses
     safe = None     # the full name of the unrefused `mojo_safe` command whose `at` may follow
@@ -213,7 +215,7 @@ def scan(text: str) -> tuple[set[str], set[str], set[str], set[str]]:
             full = f'{cur}.{m.group(1)}' if cur else m.group(1)
             decls.update((full, f'{full}.foot', f'{full}.foot_eq'))
         if (m := ADDPARTS.match(line)) and not (GUARD.match(prev.strip())
-                                                and guard_error(raw, prev_i)):
+                                                and guard_error(raw, prev_i, prev)):
             decls.add(f'{cur}.{m.group(1)}' if cur else m.group(1))
         if impspec and line[:1].strip():
             impspec = None
@@ -267,6 +269,16 @@ def scan(text: str) -> tuple[set[str], set[str], set[str], set[str]]:
                 decls.add(m.group(1))
         if line.strip():
             prev, prev_i = line, i
+            # a guard is read whole, from its `#guard_msgs` to its `in`, its lines joined (a
+            # block comment among its options may hold a newline)
+            if line.lstrip().startswith('#guard_msgs'):
+                gstart = i
+            if gstart is not None:
+                whole = ' '.join(x.strip() for x in lines[gstart:i + 1] if x.strip())
+                if GUARD.match(whole):
+                    prev, prev_i, gstart = whole, gstart, None
+                elif re.search(r'(?:^|\s)in$', line.strip()):
+                    gstart = None
         if struct and line[:1].strip():
             struct = None
         if induct and line[:1].strip() and line[:1] != '|':
@@ -331,9 +343,10 @@ def substring(guard: str) -> bool:
     return bool(vals) and vals[0] == 'true'
 
 
-def guard_error(raw: list[str], k: int) -> bool:
-    """Whether the `#guard_msgs` on line `k` of `raw` (a file's lines, comments kept) may hide a
-    failure of the command after it: its options drop errors (`error_action`: `(drop all)`,
+def guard_error(raw: list[str], k: int, guard: str) -> bool:
+    """Whether the `#guard_msgs` on line `k` of `raw` (a file's lines, comments kept), `guard`
+    with its comments blanked, may hide a failure of the command after it: its options (read
+    from `guard`, so a comment among them is no option) drop errors (`error_action`: `(drop all)`,
     `(drop info, drop error)`), or check them with `substring := true`, under which any expected
     text, the default `""` included, may be part of an error's message (Lean/Elab/GuardMsgs.lean,
     `elabGuardMsgs`), or the doc comment that ends on the last non-blank line before
@@ -341,8 +354,8 @@ def guard_error(raw: list[str], k: int) -> bool:
     not expect, or passes, fails the build, so under any other guard the command succeeded. Under
     a dropped error it may have succeeded or not: the scan cannot tell, so its name is omitted
     and a citation of it is refused."""
-    act = error_action(raw[k])
-    if act == 'drop' or act == 'check' and substring(raw[k]):
+    act = error_action(guard)
+    if act == 'drop' or act == 'check' and substring(guard):
         return True
     j = k - 1
     while j >= 0 and not raw[j].strip():
@@ -509,6 +522,13 @@ CHECKS = [
      {'p14'}, set()),
     ('#guard_msgs (pass error, substring := true) in\nmojo_add_parts p15 := ps\n', {'p15'}, set()),
     ('#guard_msgs (drop info, substring := true) in\nmojo_add_parts p16 := ps\n', {'p16'}, set()),
+    # options are read with their comments blanked
+    ('#guard_msgs (substring /- note -/ := true) in\nmojo_add_parts p17 := ps\n', set(), {'p17'}),
+    ('#guard_msgs (drop /- ) -/ error) in\nmojo_add_parts p18 := ps\n', set(), {'p18'}),
+    # the guard is read whole, a newline in a comment among its options
+    ('#guard_msgs (drop /- )\n -/ error) in\nmojo_add_parts p20 := ps\n', set(), {'p20'}),
+    ('#guard_msgs (info /- ,\n drop error -/) in\nmojo_add_parts p21 := ps\n', {'p21'}, set()),
+    ('#guard_msgs (info /- , drop error -/) in\nmojo_add_parts p19 := ps\n', {'p19'}, set()),
 ]
 
 # Texts and their module docstrings, as `docs` reads them: the first past its nested comment, one

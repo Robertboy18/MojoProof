@@ -5,8 +5,8 @@ import MojoProofTest.GevmSound
 /-!
 # gemv_kernel's and gevm_kernel's theorems have an observation, at one launch each
 
-The theorems of MojoProofTest/GemvSound.lean (`kernel_sound`, `sound64`),
-MojoProofTest/GemvTorch.lean (`torch64`) and MojoProofTest/GevmSound.lean (`kernel_sound`,
+The theorems of MojoProofTest/GemvSound.lean (`kernel_sound_any`, `sound64`),
+MojoProofTest/GemvTorch.lean (`torch64_any`) and MojoProofTest/GevmSound.lean (`kernel_sound`,
 `sound1024`, `torch1024`) conclude soundness at `sig` (`MojoProof.Core.Kernel.Sound`), whose choice is a
 pair of an address choice and an oracle family. `Kernel.Sound.of_sig`
 (MojoProof/Sym/SigKernel.lean) turns such a theorem into `Kernel.Sound` (MojoProof/Sem/Spec.lean),
@@ -19,8 +19,9 @@ MojoProofTest/ElemObs.lean has it for the elementwise kernels).
   everywhere: the launch is valid, a complete run is observed, and its two output rows meet
   `GemvSound.RowsRule`, the rule of `MojoProof.Core.Spec.matVec` at the input words of the `2 × 4`
   matrix of ones and the vector of twos. The admission is `True`.
-* `obsTorch64`: the same from `GemvTorch.torch64`: the two rows meet `GemvTorch.TorchRows`, graded
-  against TorchLean's contraction of every real matrix and vector the input words approximate.
+* `obsTorch64`: the same from `GemvTorch.torch64_any`: the two rows meet `GemvTorch.TorchRows`,
+  graded against TorchLean's contraction of every real matrix and vector the input words
+  approximate.
 * `obs1024`: `GevmSound.sound1024` (gevm_kernel at one block of 1024 threads, `N = K = 32`) at the
   vector `GemvLoopBfly.v32` of ones, the matrix `b32` of twos, `%3 = 0`, the address choice 0 and
   the oracle family 0: the launch is valid, a complete run is observed, and its 32 output columns
@@ -81,11 +82,11 @@ theorem obs64 : (launch2 1 1 64 1).Valid ∧
       (fun _ _ => warpObs_blocks) GemvSound.sound64)
     (ch := fun _ => 0) (ω := fun _ _ => 0) trivial⟩
 
-/-- **`GemvTorch.torch64` has an observation**: at `obs64`'s launch, arguments, memory, address
+/-- **`GemvTorch.torch64_any` has an observation**: at `obs64`'s launch, arguments, memory, address
 choice and oracle family, some complete run observes output rows that meet `GemvTorch.TorchRows`
 at the input words `words 32 A24 v3` (each row graded against TorchLean's contraction of every
 real matrix and vector those words approximate). `Kernel.Sound.exists_obs` at
-`Kernel.Sound.of_sig` of `torch64`. For this launch, memory and choice only. -/
+`Kernel.Sound.of_sig` of `torch64_any`. For this launch, memory and choice only. -/
 theorem obsTorch64 : (launch2 1 1 64 1).Valid ∧
     ∃ y, Kernel.Obs gemv.prog gemv.fn_0 (launch2 1 1 64 1) [.ptr ⟨3, 0⟩, .ptr ⟨1, 0⟩,
       .ptr ⟨2, 0⟩, .bits 32 (BitVec.ofNat 32 2), .bits 32 0, .bits 32 (BitVec.ofNat 32 4)]
@@ -94,7 +95,7 @@ theorem obsTorch64 : (launch2 1 1 64 1).Valid ∧
         (GemvSound.words 32 GemvWarpRun.A24 GemvThread.v3) y :=
   ⟨launch2_valid (by decide), Kernel.Sound.exists_obs
     (Kernel.Sound.of_sig (obs := GemvSound.rowsObs (launch2 1 1 64 1) 2 3)
-      (fun _ _ => warpObs_blocks) GemvTorch.torch64)
+      (fun _ _ => warpObs_blocks) GemvTorch.torch64_any)
     (ch := fun _ => 0) (ω := fun _ _ => 0) trivial⟩
 
 /-- The `32 × 32` matrix of binary32 twos, gevm_kernel's `B` in `obs1024`. A test definition. -/

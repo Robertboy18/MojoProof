@@ -48,6 +48,15 @@ fails unless it pairs them:
 * `pickA`, the first, which owns the matcher's helper;
 * `pickB`, the same definition, whose matcher is `pickA`'s.
 
+A constant found a duplicate is compared as its first copy, in definitions and statements both,
+so a copy of a definition that calls copies is a duplicate too. This module plants a definition
+and a theorem over each of `pickA` and `pickB`, and the audit fails unless it pairs each:
+
+* `pickTwiceA` and `pickTwiceB`, twice `pickA` and twice `pickB`;
+* `pickA_pos` and `pickB_pos`, that each is positive;
+* `viaB_pos` and `pickSq_pos`, that the `abbrev` `viaB` (`pickA` times `pickB`) and `pickA`
+  squared are positive: `viaB` unfolded names both copies, and is compared as one of them.
+
 The audit's `instances` search reports a theorem whose statement is an instance of a library
 theorem's statement and whose proof does not use it. This module plants one of each kind, both
 instances of `MojoProof.Sem.outS_of_lt` at width 8, and the audit fails unless it reports
@@ -163,6 +172,31 @@ audit must pair with it. -/
 def pickB : Three → Nat
   | .a => 2
   | _ => 1
+
+/-- **The first of the probe's duplicates through a duplicate**: twice `pickA`. -/
+def pickTwiceA (t : Three) : Nat := pickA t + pickA t
+
+/-- **The second of the probe's duplicates through a duplicate**: twice `pickB`, which the audit
+must pair with `pickTwiceA`, `pickB` being `pickA`'s copy. -/
+def pickTwiceB (t : Three) : Nat := pickB t + pickB t
+
+/-- **The first of the probe's duplicate theorems through a duplicate**: `pickA` is positive. -/
+theorem pickA_pos (t : Three) : 0 < pickA t := by cases t <;> decide
+
+/-- **The second of the probe's duplicate theorems through a duplicate**: `pickB` is positive,
+which the audit must pair with `pickA_pos`. -/
+theorem pickB_pos (t : Three) : 0 < pickB t := by cases t <;> decide
+
+/-- `pickA` times `pickB` under a reducible name: the `abbrev` whose unfolding introduces both
+copies, so that one of them is not the representative. -/
+abbrev viaB (t : Three) : Nat := pickA t * pickB t
+
+/-- **The probe's duplicate theorem through an `abbrev` of duplicates**: `viaB` is positive, which
+the audit must pair with `pickSq_pos`. -/
+theorem viaB_pos (t : Three) : 0 < viaB t := by cases t <;> decide
+
+/-- **`pickA` squared is positive**: `viaB_pos` with `pickA` for `pickB`. -/
+theorem pickSq_pos (t : Three) : 0 < pickA t * pickA t := by cases t <;> decide
 
 /-- The pair `(2, 3)` under a reducible name: the `abbrev` that the probe's two duplicate
 theorems differ through. -/

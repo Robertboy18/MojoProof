@@ -641,12 +641,28 @@ def Kernel.strideTwo (fn : Func) : Bool :=
   | some C => C == 2 ^ Nat.log2 C
   | none => false
 
-/-- **Whether an integer is a mask that keeps `tid.x`**: the kernel has a literal stride `C`
-(`Kernel.fnStride`) and `m` is `2 ^ j - 1` with `C ≤ 2 ^ j` and `j ≤ 32`. At a launch of the
-launch test `tid.x < block.x ≤ C`, so `tid.x & m` is `tid.x`. -/
-def Kernel.maskLit (fn : Func) (m : Int) : Bool :=
+/-- **A bound on a kernel's block along `x` that its launch check asks**, for every module `md`
+and kernel `fn` with no `!nvvm.annotations` entry (`Func.annots`): with `"nvvm.reqntid"` and no
+`"nvvm.maxntid"`, the `x` extent of its value (`ntidDims`), which is `block.x` at every launch
+that passes `Func.checkLaunch`; with `"nvvm.maxntid"` and no `"nvvm.reqntid"`, the product of its
+value's extents, which bounds the block's thread count; `none` otherwise (no limit, both, a value
+`ntidDims` does not read, or an annotation entry). At every launch of a footprint's launch test,
+which asks `Func.checkLaunch`, `block.x` is at most the bound (`Kernel.Foot.launch_cap`). -/
+def Kernel.blockCap (md : Module) (fn : Func) : Option Nat :=
+  match fn.annots md, fn.strAttr md "nvvm.maxntid", fn.strAttr md "nvvm.reqntid" with
+  | .ok [], none, some v => (ntidDims v).map (·.1)
+  | .ok [], some v, none => (ntidDims v).map fun d => d.1 * d.2.1 * d.2.2
+  | _, _, _ => none
+
+/-- **Whether an integer is a mask that keeps `tid.x`**, for every module `md`: the kernel has a
+literal stride `C` (`Kernel.fnStride`) and `m` is `2 ^ j - 1` with `j ≤ 32` and `2 ^ j` at least
+`C` or the bound on the block that its launch check asks (`Kernel.blockCap`), whichever is less.
+At a launch of the launch test `tid.x < block.x`, with `block.x ≤ C` (`Kernel.idxTest`) and
+`block.x` at most the bound (`Func.checkLaunch`), so `tid.x & m` is `tid.x`: Triton's
+`and tid.x, 127` at the stride 1024 of a kernel with `"nvvm.reqntid"="128"` among them. -/
+def Kernel.maskLit (md : Module) (fn : Func) (m : Int) : Bool :=
   match Kernel.fnStride fn with
-  | some C => decide (0 ≤ m) && decide (C ≤ m.toNat + 1) &&
+  | some C => decide (0 ≤ m) && decide (min C ((Kernel.blockCap md fn).getD C) ≤ m.toNat + 1) &&
       m.toNat + 1 == 2 ^ Nat.log2 (m.toNat + 1) && decide (Nat.log2 (m.toNat + 1) ≤ 32)
   | none => false
 
@@ -671,7 +687,7 @@ def Kernel.isTid32 (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) (
     Bool :=
   Kernel.isSreg P fn fuel ctx t .tid || match Kernel.nodeOf fuel ctx t with
   | some (c, .bin .and _ 32 t' (.int 32 m)) =>
-    Kernel.isSreg P fn fuel c t' .tid && Kernel.maskLit fn m
+    Kernel.isSreg P fn fuel c t' .tid && Kernel.maskLit P.module fn m
   | _ => false
 
 /-- **Whether an operand is the one-dimensional global index computed in 32 bits**: the kernel
@@ -681,7 +697,8 @@ the 32-bit `add`, with every flag, of `ctaid.x` times the stride (`Kernel.isStri
 `tid.x` or its `and` with a mask that keeps it): the IR of
 `block_idx.x * block_dim.x + thread_idx.x` on `UInt32`s; or their 32-bit `or`, with every flag,
 when the literal stride is a power of two (`Kernel.strideTwo`), Triton's
-`or disjoint (shl ctaid.x k) (and tid.x (2 ^ k - 1))`. At a launch of `Kernel.idxTest` it is each
+`or disjoint (shl ctaid.x k) (and tid.x (2 ^ k' - 1))` at `k' ≤ k`, with `2 ^ k'` threads a
+block or fewer when `k' < k` (`Kernel.maskLit`). At a launch of `Kernel.idxTest` it is each
 thread's cell (`Kernel.cellOf`) below `2 ^ 31`. -/
 def Kernel.isGidx32 (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) (v : SVal) :
     Bool :=

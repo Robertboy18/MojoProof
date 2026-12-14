@@ -1,5 +1,6 @@
 import Lean
 import MojoProof.Core.Spec.Import
+import MojoProof.Sym.Rollback
 
 /-!
 # `import_spec`: an importer generated from its operations
@@ -40,7 +41,16 @@ it. If no theorem tried closes the `eq` case of some operation, `imp` is not dec
 command warns with the open goal, so that the importer can be written by hand from the other
 declarations. Names the command introduces inside its terms and proofs are hygienic; the declared
 names are the given ones and `readIn`, `readOut`, `readIn_op`, `readOut_op`, so one namespace
-holds one importer.
+holds one importer. Each declared name (`Src`, its constructors, `Src.SIn`, `Src.SOut`,
+`Src.denote`, `Src.translate`, `readIn`, `readOut`, each `readIn_op` and `readOut_op`, and the
+importer's) is checked free in the current namespace before any is declared: a name taken is the
+command's error, which names it, whether or not the importer's `eq` closes. A command that logs an
+error (a declared name taken, a reading whose `rfl` fails) restores the environment from before
+it (`MojoProof.Sym.rollback`, from MojoProof/Sym/Rollback.lean, which imports only Lean): it adds
+nothing. The importer is dropped with its warning, which is no error, so that the other
+declarations stay, only when its `eq` is its one failure: the importer fails, its `eq` statement
+alone, at the declared readings, elaborates, the importer with that statement assumed for its
+`eq` elaborates, and the same tactic leaves the statement open.
 
 `import_fact` closes an equation with a theorem found by its type: those listed after `using`, in
 their order, then those of the current file not listed, in the order they were declared, each at
@@ -196,10 +206,14 @@ def docOf (s : String) : TSyntax ``Parser.Command.docComment :=
     #[mkAtom "/--", mkNode ``Parser.Command.commentBody #[mkAtom s, mkAtom "-/"]]⟩
 
 /-- `import_spec`'s elaborator, for every use: fails at a name after `using` that names no
-declaration; otherwise the declarations of the module docstring of `MojoProof.Import.Command`,
-then the importer, kept only if every `eq` case closes; otherwise the importer's errors are
-dropped and one warning gives them. -/
-@[command_elab importSpec] def elabImportSpec : CommandElab := fun stx => do
+declaration, and at a name it declares that is taken in the current namespace (checked for every
+declared name before any is declared); otherwise the declarations of the module docstring of
+`MojoProof.Import.Command`, then the importer, kept only if every `eq` case closes; otherwise the
+importer's errors are dropped and one warning gives them, when the `eq` statement alone, at the
+declared readings, elaborates, the importer with that statement assumed for its `eq` elaborates,
+and the same tactic leaves the statement open. Any other error is the command's and restores the
+environment from before the command (`rollback`): it adds nothing. -/
+@[command_elab importSpec] def elabImportSpec : CommandElab := fun stx => MojoProof.Sym.rollback do
   let `($doc:docComment import_spec $imp:ident $ps:ident* : $src:ident ($σ:ident : $sz:term)
       $[using $ts*]? where $ops:importOp*) := stx | throwUnsupportedSyntax
   let ts := ts.getD #[]
@@ -232,6 +246,15 @@ dropped and one warning gives them. -/
     specs := specs.push sp
     readIns := readIns.push ri
     readOuts := readOuts.push ro
+  -- every name the command declares, checked before it declares any: a name taken is the
+  -- command's error, whatever the importer's `eq` gives
+  let ns ← getCurrNamespace
+  let declared : Array Name := #[src.getId, src.getId ++ `SIn, src.getId ++ `SOut,
+      src.getId ++ `denote, src.getId ++ `translate, `readIn, `readOut, imp.getId] ++
+    names.map (src.getId ++ ·.getId) ++ names.flatMap fun c =>
+      #[.mkSimple s!"readIn_{c.getId}", .mkSimple s!"readOut_{c.getId}"]
+  for n in declared do
+    withRef imp <| checkNotAlreadyDeclared (ns ++ n)
   let cs := names.map fun c => mkIdentFrom c (src.getId ++ c.getId)
   let tuples ← ins.mapM fun xs => do
     let ns : Array Term := xs.map (·.1)
@@ -328,13 +351,44 @@ dropped and one warning gives them. -/
     readOut := $rdOut $ps*
     eq := by $eqTac:tactic)
   let s ← get
-  modify fun st => { st with messages := {} }
-  withScope (fun sc => { sc with opts := sc.opts.setBool `Elab.async false }) <|
-    elabCommand impCmd
-  let msgs := (← get).messages
-  if msgs.hasErrors then
+  let run (cmd : Syntax) : CommandElabM MessageLog := do
+    modify fun st => { st with messages := {} }
+    withScope (fun sc => { sc with opts := sc.opts.setBool `Elab.async false }) <|
+      elabCommand cmd
+    pure (← get).messages
+  let msgs ← run impCmd
+  unless msgs.hasErrors do
+    modify fun st => { st with messages := s.messages ++ msgs }
+    return
+  set s
+  -- The importer failed, its name and the other declared names free (checked above). Its `eq`
+  -- alone, at the declared readings: if this statement elaborates, the importer with that
+  -- statement assumed for its `eq` elaborates, and the same tactic leaves the statement open, the
+  -- importer is dropped with a warning; any other error is the command's, and `rollback`
+  -- restores the environment.
+  let stmt ← `(∀ ($eId : $src) (Sp : MojoProof.Core.Spec $sz) (h : $trId $ps* $eId = some Sp)
+      ($σ : $sz) (x : $sinId $eId $σ), Sp.Dom $σ ($rdIn $ps* $eId Sp h $σ x) →
+      $rdOut $ps* $eId Sp h $σ ($denId $eId $σ x) = Sp.f $σ ($rdIn $ps* $eId Sp h $σ x))
+  let typed := !(← run (← `(example : $stmt → True := fun _ => True.intro))).hasErrors
+  set s
+  let rest := typed && !(← run (← `(noncomputable example (hEq : $stmt) :
+      MojoProof.Core.Importer where
+    Src := $src
+    Sz _ := $sz
+    SIn := $sinId
+    SOut := $soutId
+    denote := $denId
+    translate := $trId $ps*
+    readIn := $rdIn $ps*
+    readOut := $rdOut $ps*
+    eq := hEq))).hasErrors
+  set s
+  let opened ← if rest then
+      pure (← run (← `(example : $stmt := by $eqTac:tactic))).hasErrors
+    else pure false
+  set s
+  if opened then
     let errs := (msgs.toList.filter (·.severity matches .error)).map (·.data)
-    set s
     logWarningAt imp m!"import_spec: `{imp.getId}` is not declared, its `eq` has an open case:\n\
       {MessageData.joinSep errs "\n"}"
   else

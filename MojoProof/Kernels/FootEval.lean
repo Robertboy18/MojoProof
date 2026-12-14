@@ -380,6 +380,132 @@ theorem Kernel.binOkAt_intBin {P : Program} {fn : Func}
       · exact Kernel.binOk_intBin hk hy
     · cases hok
 
+/-- **A word's set bits are set in its mask**, for every program `P`, kernel `fn`, fuel, width
+`w`, valid launch `L`, thread number `n`, valuation `V` of `P`, `fn` and thread `n`'s
+environment, depth `d`, path `(l, ds, S) :: ps` whose blocks exit without `phi`s and operand `v`
+of its last block: if `v`'s value on the entry valuation and the values of the path's last
+block's nodes is a word `x` of width `w`, each set bit of `x` is set in `Kernel.bitsOf` of `v`: a
+constant's word is its mask; a special register's word is below `r.hi a`
+(`Kernel.sregOf_eval`, `Launch.sreg_bound`), so below `2` to the bit length of `r.hi a - 1`
+(`Nat.lt_log2_self`); an `and`'s, `or`'s or `shl`'s word is the operation on its operands' words
+(`Kernel.lanes2_bits`, `Kernel.intBin_bits`), each node's operands read at the node's own
+position (`Kernel.nodeOf_atSelf`); every word of width `w` has its set bits below `w`. On every
+valuation of a valid launch's thread, not only along a run. -/
+theorem Kernel.bitsOf_sound {P : Program} {fn : Func} {fuel w : Nat} {L : Launch}
+    (hv : L.Valid) {n : Nat} {V : Valuation} (hP : V.ctx.prog = P) (hfn : V.fn = fn)
+    (hE : V.ctx.env = L.env n) :
+    ∀ (d : Nat) {l : Nat} {ds : List Cond} {S : Summary} {ps : List (Nat × List Cond × Summary)},
+      (∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e) → ∀ {v : SVal} {x : BitVec w},
+      v.eval (V.lastWith false l S ps).1
+        (vals (V.lastWith false l S ps).1 (V.lastWith false l S ps).2.2.nodes) = .ok (.bits w x) →
+      ∀ i, x.getLsbD i = true →
+        (Kernel.bitsOf P fn fuel w d (((l, ds, S) :: ps).map (·.2.2)).reverse v).testBit i =
+          true := by
+  have hint : ∀ {V' : Valuation} {vs : List (Except Fault Val)} {k : Nat} {c : Int} {w₀ : Nat}
+      {x : BitVec w₀}, (SVal.int k c).eval V' vs = .ok (.bits w₀ x) → x = BitVec.ofInt w₀ c := by
+    intro V' vs k c w₀ x hx
+    simp only [SVal.eval] at hx
+    cases hx
+    rfl
+  have hdef : ∀ {x : BitVec w} {i : Nat}, x.getLsbD i = true → (2 ^ w - 1).testBit i = true :=
+    fun h => by rw [Nat.testBit_two_pow_sub_one]; exact decide_eq_true (BitVec.lt_of_getLsbD h)
+  intro d
+  induction d with
+  | zero =>
+    intro l ds S ps hx v x hw i hi
+    cases v with
+    | int k c =>
+      simp only [Kernel.bitsOf]
+      rw [hint hw] at hi
+      rwa [BitVec.testBit_toNat]
+    | _ => simp only [Kernel.bitsOf]; exact hdef hi
+  | succ d ih =>
+    intro l ds S ps hx v x hw i hi
+    have hxq : ∀ {qs : List (Nat × List Cond × Summary)}, qs <+: ps →
+        ∀ b ∈ (l, ds, S) :: qs, ∀ x d e, b.2.2.exit ≠ .phi x d e := fun hq b hb =>
+      hx b (by
+        rcases List.mem_cons.1 hb with h | h
+        · exact h ▸ List.mem_cons_self
+        · exact List.mem_cons_of_mem _ (hq.subset h))
+    have ht : ∀ {α : Type} (xs : List α) (j : Nat), (xs.take j).take j = xs.take j :=
+      fun xs j => by rw [List.take_take, Nat.min_self]
+    unfold Kernel.bitsOf
+    split
+    · rw [hint hw] at hi
+      rwa [BitVec.testBit_toNat]
+    split
+    · rename_i r a hs
+      obtain ⟨c', lbl, pc, hnd, hev⟩ := Kernel.sregOf_eval hs
+      obtain ⟨qs', j, -, -, hnd'⟩ := Kernel.nodeOf_lastWith hx hnd hw
+      obtain ⟨k1, k2, -⟩ := Valuation.lastWith_k false V l S qs'
+      rw [hev _ hv (by rw [k1]; exact hP) (by rw [k2]; exact hfn) (by rw [k1]; exact hE)] at hnd'
+      simp only [Except.ok.injEq, Val.bits.injEq] at hnd'
+      obtain ⟨rfl, hx'⟩ := hnd'
+      obtain rfl := (eq_of_heq hx').symm
+      rw [BitVec.getLsbD_ofNat, Bool.and_eq_true] at hi
+      rw [Nat.testBit_two_pow_sub_one]
+      apply decide_eq_true
+      have hb := (Launch.sreg_bound hv n r a).2
+      have hlt : (L.env n).sreg r a < 2 ^ ((r.hi a - 1).log2 + 1) :=
+        lt_of_le_of_lt (by omega) Nat.lt_log2_self
+      refine Nat.lt_of_not_le fun hle => ?_
+      rw [Nat.testBit_lt_two_pow (lt_of_lt_of_le hlt (Nat.pow_le_pow_right (by omega) hle))]
+        at hi
+      exact Bool.false_ne_true hi.2
+    split
+    · rename_i ctx₁ fl w' a b hnd
+      obtain ⟨qs, j, hq, hc, -, -, hv'⟩ := Kernel.nodeOf_atSelf hx hnd hw
+      obtain ⟨xa, xb, hax, hbx, hxy⟩ := SNode.eval_bin_ok
+        (ns := (V.lastWith false l S qs).2.2.nodes) hv'
+      subst hc
+      obtain ⟨ba, bb, rfl, rfl, he⟩ := Kernel.intBin_bits (Kernel.lanes2_bits hxy)
+      simp only [intBits, pure, Except.pure, Except.ok.injEq, Bool.false_eq_true, ↓reduceIte,
+        Val.bits.injEq] at he
+      obtain ⟨rfl, he⟩ := he
+      obtain rfl := (eq_of_heq he).symm
+      rw [BitVec.getLsbD_and, Bool.and_eq_true] at hi
+      rw [Nat.testBit_and, ih (hxq hq) hax i hi.1, ih (hxq hq) hbx i hi.2, Bool.and_self]
+    · rename_i ctx₁ fl w' a b hnd
+      obtain ⟨qs, j, hq, hc, -, -, hv'⟩ := Kernel.nodeOf_atSelf hx hnd hw
+      obtain ⟨xa, xb, hax, hbx, hxy⟩ := SNode.eval_bin_ok
+        (ns := (V.lastWith false l S qs).2.2.nodes) hv'
+      subst hc
+      obtain ⟨ba, bb, rfl, rfl, he⟩ := Kernel.intBin_bits (Kernel.lanes2_bits hxy)
+      simp only [intBits, pure, Except.pure, Except.ok.injEq] at he
+      split at he
+      · cases he
+      simp only [Val.bits.injEq] at he
+      obtain ⟨rfl, he⟩ := he
+      obtain rfl := (eq_of_heq he).symm
+      rw [BitVec.getLsbD_or] at hi
+      rw [Nat.testBit_or]
+      rcases Bool.or_eq_true_iff.1 hi with h | h
+      · rw [ih (hxq hq) hax i h, Bool.true_or]
+      · rw [ih (hxq hq) hbx i h, Bool.or_true]
+    · rename_i ctx₁ fl w' a k c hnd
+      obtain ⟨qs, j, hq, hc, -, -, hv'⟩ := Kernel.nodeOf_atSelf hx hnd hw
+      obtain ⟨xa, xb, hax, hbx, hxy⟩ := SNode.eval_bin_ok
+        (ns := (V.lastWith false l S qs).2.2.nodes) hv'
+      subst hc
+      obtain ⟨ba, bb, rfl, rfl, he⟩ := Kernel.intBin_bits (Kernel.lanes2_bits hxy)
+      obtain rfl := hint hbx
+      simp only [intBits, pure, Except.pure, Except.ok.injEq] at he
+      split at he
+      · cases he
+      simp only [Val.bits.injEq] at he
+      obtain ⟨rfl, he⟩ := he
+      obtain rfl := (eq_of_heq he).symm
+      have hd := hdef hi
+      rw [BitVec.getLsbD_shiftLeft] at hi
+      simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_false_iff_not, Nat.not_lt,
+        decide_eq_true_eq] at hi
+      split
+      · simp only [Nat.testBit_mod_two_pow, Nat.testBit_shiftLeft, ih (hxq hq) hax _ hi.2,
+          Bool.and_true, Bool.and_eq_true, decide_eq_true_eq]
+        exact hi.1
+      · exact hd
+    · exact hdef hi
+
 /-- **A defined word of width `w` below a node has a word of width `w` as its value**, for every
 program `P`, kernel `fn`, list of paths, footprint `F` that `Kernel.footOf P fn paths` gives,
 launch `L` of its launch test, thread number `n` below the launch's thread count, fuel, valuation
@@ -392,7 +518,9 @@ loads are read (`ld`; when it holds, the path's held integer loads below `J` are
 path's last block, it is a word of width `w`: a constant's, the global index's
 (`Kernel.isGidx_eval`; in 32 bits, `Kernel.isGidx32_eval`), a special register's
 (`Kernel.sregOf_eval`), a parameter's register's (`Kernel.resolve_lastWith`), an integer cast's of a
-word (`intCast`), an integer operation's with no flag on two such words (`Kernel.binOkAt_intBin`),
+word (`intCast`), an integer operation's with no flag on two such words (`Kernel.binOkAt_intBin`)
+or an `or disjoint`'s of two such words whose masks share no set bit (`Kernel.bitsOf_sound`: the
+words share none, so the `or` is no `poison`),
 (width 1) an `icmp`'s of two such words (`icmpV`), or a `select`'s on an `i1` word and two such
 words (`SNode.eval_select_ok`, `selectV`: the arm bit 0 picks), each node's operands read at the
 node's own position (`Kernel.nodeOf_atSelf`), or a held integer load's (`Kernel.loadW_below`). On
@@ -524,7 +652,25 @@ theorem Kernel.wordW_evalBelow {P : Program} {fn : Func}
                     (SVal.eval_take_ok hax) (SVal.eval_take_ok hbx)
                 rw [hv1] at hxy
                 cases hxy
-                exact hv2 h1 h2 h3 h4
+                rcases h4 with h4 | ⟨rfl, h4⟩
+                · exact hv2 h1 h2 h3 h4
+                · have hab : ba &&& bb = 0 := by
+                    apply BitVec.eq_of_getLsbD_eq
+                    intro i _
+                    rw [BitVec.getLsbD_and, show BitVec.getLsbD (0 : BitVec w) i = false by simp]
+                    cases ha' : ba.getLsbD i
+                    · rfl
+                    cases hb' : bb.getLsbD i
+                    · rfl
+                    have e := congrArg (fun m => Nat.testBit m i) h4
+                    simp only [Nat.testBit_and, Nat.zero_testBit,
+                      Kernel.bitsOf_sound hv hP hfn hE d (hxq hq) (SVal.eval_take_ok hax) i ha',
+                      Kernel.bitsOf_sound hv hP hfn hE d (hxq hq) (SVal.eval_take_ok hbx) i hb',
+                      Bool.and_self, Bool.true_eq_false] at e
+                  simp only [intBin, and_self, ↓reduceDIte, BitVec.cast_eq, intBits, hab,
+                    bne_self_eq_false, Bool.and_false, Bool.false_eq_true, ↓reduceIte, pure,
+                    Except.pure, Except.ok.injEq] at hv1
+                  exact ⟨_, hv1.symm⟩
               · cases h
             · rename_i ctx₁ p w' a b hnd
               split at h

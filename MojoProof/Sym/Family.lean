@@ -1,5 +1,6 @@
 import MojoProof.Sym.Command
 import MojoProof.Sym.Obl
+import MojoProof.Sym.Rollback
 
 /-!
 # Block summaries of a program family: the command `sym_summary_family`
@@ -46,12 +47,14 @@ theorem coversAt_eq {alloca : Bool} {P : Program} {fn : Func} {lbl p0 : Nat}
 summary of block `lbl` of `fn x₁ … xₖ` in `P x₁ … xₖ` from position `p0` (exit `SState.exitAt`,
 `fmul contract` in the fragment when the command ends in `contract`), and its equation `n_eq`
 for every `x₁ … xₖ`, checked by the kernel; an error if the block is outside the checker's
-fragment or a parameter's value is left in the summary in a form other than `Int.ofNat`. -/
+fragment or a parameter's value is left in the summary in a form other than `Int.ofNat`. A
+refusal restores the environment from before the command (`rollback`): it adds nothing. -/
 syntax (name := symSummaryFamily) (docComment)? "sym_summary_family " ident " (" ident+ ")"
   " := " term:max term:max term:max term:max (&" contract")? : command
 
 /-- Elaborates `sym_summary_family`; `unsafe` because it evaluates the summary. -/
-@[command_elab symSummaryFamily] unsafe def elabSymSummaryFamily : CommandElab := fun stx => do
+@[command_elab symSummaryFamily]
+unsafe def elabSymSummaryFamily : CommandElab := fun stx => rollback do
   let name := (← getCurrNamespace) ++ stx[2].getId
   let xs := stx[4].getArgs.map (·.getId)
   let contract := !stx[11].isNone

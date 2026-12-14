@@ -430,9 +430,18 @@ example {L : Launch} (hL : L.Valid) {bC bA bB m n K : Nat} {α : Type} [TorchLea
         (Valuation.roundWith true chainN.l chainN.S chainN.E (Valuation.entry c 0 m' f)).regs 40 :=
   naive.kept hL hsz hS h i hW
 
+-- A shape refusal at a function that is no program's entry (SymPhi's `edgeF`, without the
+-- ptx_kernel convention): the shape's message, the entry check coming after the shape checks, and
+-- nothing declared (checked below).
 /-- error: mojo_kernel: mat needs a kernel of six parameters, three byval structs then three i32s; edgeF has 0 -/
 #guard_msgs in
 mojo_kernel edgeM := edgeP edgeF mat [] []
+
+open Lean in
+run_cmd do
+  let ks := (← getEnv).constants.map₂.toList.filterMap fun (n, _) =>
+    if (`MojoProofTest.NaiveSound.edgeM).isPrefixOf n then some n else none
+  unless ks.isEmpty do throwError "kept after the refusal: {ks}"
 
 /-- error: mojo_kernel: mat needs reads a1, a2, writes a0 and scalars a3, a4, a5 (naive.fn_0) -/
 #guard_msgs in

@@ -100,7 +100,7 @@ example {prog : Program} {fn : Func} {L : Launch}
     (hb : Kernel.argBlock fn args i = some b) {M : Mem}
     (hM : ∀ b x, g.mem.blocks b = some x → x.owner = .thread k → M.blocks b = some x) (n : Nat)
     {vs : List (Except Fault Val)} {a : SVal} (ha : a.eval (Valuation.entry (c k) n M f) vs = .ok v)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     (SNode.extract [0] a).eval (Valuation.entry (c k) n M f) vs = .ok (.ptr ⟨b, 0⟩) := by
   have hld := Kernel.copyLoad_start h hk hf hp hr hu hs hl hv hrt hal hM n vs hfn
   obtain ⟨t', f', h1, h2, h3, -⟩ := Kernel.start_frame_fn h hfn k hk

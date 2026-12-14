@@ -76,7 +76,7 @@ theorem Kernel.Foot.effAt_reach {P : Program} {fn : Func}
         ((Valuation.entry (c k) n M f).lastWith false l S qs).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ x ∈ ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs,
       Kernel.Foot.EffAt F fn args
         (Kernel.pairIx (fun _ => Kernel.cellOf fn L) fun e => e.xor.map (Kernel.wordArg args))
@@ -391,7 +391,7 @@ example {P : Program} {fn : Func}
         ((Valuation.entry (c k) n M f).lastWith false l S qs).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hfn : P.entry fn.name = some fn := by rfl)
+    (hfn : P.entry fn.name = some fn := by mojo_entry)
     (hst : Kernel.fnStride fn = none) (hx0 : ∀ e ∈ F.bufs, e.writes = true → e.xor = none) :
     ∀ x ∈ ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs,
       Kernel.Foot.EffAt F fn args (fun _ t j => j = t) Kernel.FootBuf.width
@@ -419,7 +419,7 @@ theorem Kernel.Foot.effAt_path {P : Program} {fn : Func}
     {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
     (hw : WalkWith false (Valuation.entry (c k) n M f) ((l, ds, S) :: q))
     (hr : ((Valuation.entry (c k) n M f).lastWith false l S q).2.2.exit = .ret)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ b ∈ (Valuation.entry (c k) n M f).blocksWith false l S q, ∀ x ∈ b.2.2.effs,
       Kernel.Foot.EffAt F fn args
         (Kernel.pairIx (fun _ => Kernel.cellOf fn L) fun e => e.xor.map (Kernel.wordArg args))
@@ -450,7 +450,7 @@ example {P : Program} {fn : Func}
     {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
     (hw : WalkWith false (Valuation.entry (c k) n M f) ((l, ds, S) :: q))
     (hr : ((Valuation.entry (c k) n M f).lastWith false l S q).2.2.exit = .ret)
-    (hfn : P.entry fn.name = some fn := by rfl)
+    (hfn : P.entry fn.name = some fn := by mojo_entry)
     (hst : Kernel.fnStride fn = none) (hx0 : ∀ e ∈ F.bufs, e.writes = true → e.xor = none) :
     ∀ b ∈ (Valuation.entry (c k) n M f).blocksWith false l S q, ∀ x ∈ b.2.2.effs,
       Kernel.Foot.EffAt F fn args (fun _ t j => j = t) Kernel.FootBuf.width b.1
@@ -488,7 +488,7 @@ theorem Kernel.Foot.Accs.of_foot {P : Program} {fn : Func}
       (vals ((Valuation.entry (c k) n M f).lastWith false l S q).1
         ((Valuation.entry (c k) n M f).lastWith false l S q).2.2.nodes)
       ((Valuation.entry (c k) n M f).lastWith false l S q).2.2.effs = .ok me)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     Kernel.Foot.Accs F fn args
       (Kernel.pairIx (fun _ => Kernel.cellOf fn L) fun e => e.xor.map (Kernel.wordArg args)) wd
       (k + 1) me.trace := by
@@ -521,7 +521,7 @@ example {P : Program} {fn : Func}
       (vals ((Valuation.entry (c k) n M f).lastWith false l S q).1
         ((Valuation.entry (c k) n M f).lastWith false l S q).2.2.nodes)
       ((Valuation.entry (c k) n M f).lastWith false l S q).2.2.effs = .ok me)
-    (hfn : P.entry fn.name = some fn := by rfl)
+    (hfn : P.entry fn.name = some fn := by mojo_entry)
     (hst : Kernel.fnStride fn = none) (hx0 : ∀ e ∈ F.bufs, e.writes = true → e.xor = none) :
     Kernel.Foot.Accs F fn args (fun _ t j => j = t) wd (k + 1) me.trace := by
   have hix : ∀ e ∈ F.bufs, e.writes = true → ∀ t j,

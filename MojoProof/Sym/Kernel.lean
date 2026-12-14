@@ -162,13 +162,13 @@ theorem Runs.of_ret {P : Program} {fn : Func} {c : Ctx} (hP : c.prog = P) {p0 : 
 
 /-- **The start's threads.** For every program, kernel `fn`, launch, arguments, memory, address
 choice and oracle whose start gives grid `g`, with `fn` the module's `ptx_kernel` definition of
-its name (`Program.entry`, by `rfl` at a concrete module): every thread `k` of `g`
+its name (`Program.entry`, by `mojo_entry` at a concrete module): every thread `k` of `g`
 (`Grid.thread`) has one frame `f` of `fn` at the label of `fn`'s first block, position 0, with no
 `alloca` blocks, and step count 0 (`Grid.start_run`, `Thread.start`). -/
 theorem Grid.start_thread {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     ∃ f, Grid.thread g k = ⟨[f], 0⟩ ∧ f.fn = fn ∧ fn.blocks[0]?.map (·.label) = some f.label ∧
       f.pc = 0 ∧ f.allocas = [] := by
   obtain ⟨-, f', as, t, hf', ht, e⟩ := Grid.start_run h k _ (Array.getElem?_eq_getElem hk)
@@ -197,7 +197,7 @@ theorem Grid.start_arg {prog : Program} {fn : Func} {L : Launch} {args : List Va
     {f : Frame} (hf : (Grid.thread g k).frames = [f]) {i : Nat} {p : Param} {v : Val} {r : Nat}
     (hp : fn.params[i]? = some p) (hv : args[i]? = some v) (hr : p.name = some r)
     (hu : (fn.params.take i).all (·.name != some r) = true)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     ∃ w, f.regs r = some w ∧
       LaunchArg prog.layout g.mem k (fun j => ch (Nat.pair 0 (Nat.pair k j))) i p v w := by
   obtain ⟨m₁, m₂, ws, t, h0, h1, h2, h3, h4⟩ := (Grid.start_args h hfn).2 k hk
@@ -270,7 +270,7 @@ theorem Grid.start_buffer {prog : Program} {fn : Func} {L : Launch} {args : List
     (hu : (fn.params.take i).all (·.name != some r) = true) (ht : p.byval? = some t)
     {α : Type} {enc : α → Val} (hc : prog.layout.Codec t enc) {x : α}
     (hv : args[i]? = some (enc x)) {al : Nat} (hal : al ∣ prog.layout.align t)
-    (hal' : al ∣ 2 ^ (prog.layout.ptr 0).1) (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hal' : al ∣ 2 ^ (prog.layout.ptr 0).1) (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     ∃ q blk, f.regs r = some (.ptr ⟨q, 0⟩) ∧ g.mem.blocks q = some blk ∧ blk.owner = .thread k ∧
       g.mem.load prog.layout (c k).who 0 t ⟨q, 0⟩ (some al) = .ok (enc x) := by
   obtain ⟨w, hw, hA⟩ := Grid.start_arg h hk hf hp hv hr hu hfn
@@ -299,7 +299,7 @@ theorem Grid.start_scalar {prog : Program} {fn : Func} {L : Launch} {args : List
     (hu : (fn.params.take i).all (·.name != some r) = true) (ht : p.byval? = none)
     (hv : args[i]? = some v)
     (hw : ∀ m', m.KeepsBlocks m' → withAttrs prog.layout m' p.ty p.attrs v = .ok w)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     f.regs r = some w := by
   obtain ⟨m₁, m₂, ws, t, hk₁, hl, ht', hg⟩ :=
     Kernel.start_args_at (R := m.KeepsBlocks) (fun h hk => Mem.KeepsBlocks.allocNext h hk)
@@ -319,7 +319,7 @@ example {prog : Program} {fn : Func} {L : Launch} {args : List Val} {m : Mem}
     (hp : fn.params[i]? = some p) (hr : p.name = some r)
     (hu : (fn.params.take i).all (·.name != some r) = true) (ht : p.byval? = none)
     (hv : args[i]? = some v) (hw : ∀ m', withAttrs prog.layout m' p.ty p.attrs v = .ok w)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     f.regs r = some w :=
   Grid.start_scalar h hk hf hp hr hu ht hv (fun m' _ => hw m') hfn
 
@@ -400,7 +400,7 @@ theorem Kernel.sound_of_chainsAt {alloca contract : Bool} {prog : Program} {fn :
             MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
           MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
           ∃ y, obs m' = some y ∧ R y))
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m adm obs R := by
   intro ch oracle ha
   obtain ⟨g, c, h⟩ := hs ch oracle ha
@@ -494,7 +494,7 @@ theorem Kernel.sound_of_chains {prog : Program} {fn : Func} {L : Launch} {args :
             MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
           MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
           ∃ y, obs m' = some y ∧ R y))
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m adm obs R :=
   Kernel.sound_of_chainsAt (alloca := false) (contract := false) hc hcL hm hs hO H hfn
 
@@ -559,7 +559,7 @@ theorem Kernel.sound_entryWith {contract : Bool} {prog : Program} {fn : Func} {L
         MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
       MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
         ∃ y, obs m' = some y ∧ R y)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m adm obs R :=
   Kernel.sound_of_chainsAt (alloca := false) hc hcL hm hs hO (fun ch oracle g c ha h => by
     have hn := (Grid.start_args h hfn).1
@@ -615,7 +615,7 @@ theorem Kernel.sound_entry {prog : Program} {fn : Func} {L : Launch} {args : Lis
         MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
       MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
         ∃ y, obs m' = some y ∧ R y)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m adm obs R :=
   Kernel.sound_entryWith (contract := false) hc hcL hm hs hO (fun _ => I) h0
     (fun _ _ _ _ _ k hk V hp hw he _ hV hr _ hI => H k hk V hp hw he hV hr hI) (fun _ => hend) hfn
@@ -643,7 +643,7 @@ theorem Kernel.sound_of_paths {contract : Bool} {prog : Program} {fn : Func} {L 
             MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
           MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true ∧
           ∃ y, obs m' = some y ∧ R y))
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m adm obs R :=
   Kernel.sound_of_chainsAt (alloca := false) (chains := []) hc rfl hm hs hO
     (fun ch ω g c ha h => (H ch ω g c ha h).imp fun _ ⟨h0, hk, hb⟩ =>
@@ -809,7 +809,7 @@ theorem Kernel.sound_eval {contract : Bool} {prog : Program} {fn : Func} {L : La
       MojoProof.Core.kept sig ((Kernel.mems contract g c paths g.threads.size).trace.map
         (Event.toCore L)).reverse = true)
     (hR : ∃ y, obs (Kernel.mems contract g c paths g.threads.size) = some y ∧ R y)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m (fun ch' ω' => ch' = ch ∧ ω' = ω) obs R := by
   refine Kernel.sound_of_paths hc hm (by rintro _ _ ⟨rfl, rfl⟩; exact ⟨_, _, hs⟩) hO ?_ hfn
   rintro _ _ g' c' ⟨rfl, rfl⟩ h
@@ -1245,7 +1245,7 @@ theorem Kernel.sound_cellsWith {contract : Bool} {prog : Program} {fn : Func} {L
         ∃ C ∈ chains, RetLsWith contract
           (fun me => Elem g.mem out w cell bs (k + 1) me ∧ Elem.Only out S me)
           C.loops (Valuation.entry (c k) 0 m' f) C.l C.ds C.S C.E)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m adm (fun m => some m.blocks)
       (Elem.Out m out cell bs (volume L.grid * volume L.block)) := by
   refine Kernel.sound_of_chainsAt (alloca := false) hc hcL hm hs (fun _ _ h => congrArg some h)
@@ -1290,7 +1290,7 @@ theorem Kernel.sound_cells {prog : Program} {fn : Func} {L : Launch} {args : Lis
           (fun me => Elem g.mem out w cell bs (k + 1) me ∧ Elem.Only out S me) ps) ∨
         ∃ C ∈ chains, RetLs (fun me => Elem g.mem out w cell bs (k + 1) me ∧ Elem.Only out S me)
           C.loops (Valuation.entry (c k) 0 m' f) C.l C.ds C.S C.E)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m adm (fun m => some m.blocks)
       (Elem.Out m out cell bs (volume L.grid * volume L.block)) :=
   Kernel.sound_cellsWith (contract := false) hc hcL hm hs hap H hfn
@@ -1316,7 +1316,7 @@ theorem Kernel.sound_elem {prog : Program} {fn : Func} {L : Launch} {args : List
       ∀ k < g.threads.size, ∀ m' f, Elem g.mem out w cell bs k m' →
         (Grid.thread g k).frames = [f] →
         ∃ ps ∈ paths, Ret (Valuation.entry (c k) 0 m' f) (Elem g.mem out w cell bs (k + 1)) ps)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m (fun _ ω' => ω' = ω) (fun m => some m.blocks)
       (Elem.Out m out cell bs (volume L.grid * volume L.block)) :=
   Kernel.sound_cells (chains := []) (S := fun _ => True) hc rfl hm (fun ch _ e => e ▸ hs ch)
@@ -1397,7 +1397,7 @@ theorem Kernel.sound_mapNWith {contract : Bool} {prog : Program} {fn : Func} {L 
       ∃ C ∈ chains, RetLsWith contract
         (fun me => Elem m₀ o w cell bs (k + 1) me ∧ Elem.Only o S me)
         C.loops (Valuation.entry c 0 m' f) C.l C.ds C.S C.E)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L (bl.map (fun a => Val.agg [.ptr ⟨a, 0⟩, z]) ++ sc.map (·.2.1)) m adm
       (fun m => some m.blocks) (Elem.Out m o cell bs (volume L.grid * volume L.block)) := by
   refine Kernel.sound_cellsWith hc hcL hm hs hap
@@ -1468,7 +1468,7 @@ example {contract : Bool} {prog : Program} {fn : Func} {L : Launch}
       ∃ C ∈ chains, RetLsWith contract
         (fun me => Elem m₀ o w cell bs (k + 1) me ∧ Elem.Only o S me)
         C.loops (Valuation.entry c 0 m' f) C.l C.ds C.S C.E)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L (bl.map (fun a => Val.agg [.ptr ⟨a, 0⟩, z]) ++ sc.map (·.2.1)) m adm
       (fun m => some m.blocks) (Elem.Out m o cell bs (volume L.grid * volume L.block)) :=
   Kernel.sound_mapNWith hc hcL hps hn hT hsc hcod hal' hbl (fun s hs m' _ => hw s hs m') hm hO hs
@@ -1520,7 +1520,7 @@ theorem Kernel.sound_mapN {prog : Program} {fn : Func} {L : Launch}
       (∀ x, m.blocks o = some x → m₀.blocks o = some x) →
       Elem m₀ o w cell bs k m' →
       ∃ ps ∈ paths, Ret (Valuation.entry c 0 m' f) (Elem m₀ o w cell bs (k + 1)) ps)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L (bl.map (fun a => Val.agg [.ptr ⟨a, 0⟩, z]) ++ [v]) m
       (fun _ ω' => ω' = ω) (fun m => some m.blocks)
       (Elem.Out m o cell bs (volume L.grid * volume L.block)) :=
@@ -1585,7 +1585,7 @@ theorem Kernel.sound_map2With {contract : Bool} {prog : Program} {fn : Func} {L 
       m'.Fits prog.layout o (n * prog.layout.size t) → q0 ≠ o ∧ q1 ≠ o ∧ q2 ≠ o →
       Elem m₀ o w cell bs k m' →
       ∃ ps ∈ paths, RetWith contract (Valuation.entry c 0 m' f) (Elem m₀ o w cell bs (k + 1)) ps)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L (Map2.args z a b o n) m (fun _ ω' => ω' = ω) (fun m => some m.blocks)
       (Elem.Out m o cell bs (volume L.grid * volume L.block)) := by
   obtain ⟨hC, hne, ⟨hA, hB, hO⟩, hx, hy, -, -, hFa, hFb, hFo⟩ := hP
@@ -1667,7 +1667,7 @@ theorem Kernel.sound_map2 {prog : Program} {fn : Func} {L : Launch}
       m'.Fits prog.layout o (n * prog.layout.size t) → q0 ≠ o ∧ q1 ≠ o ∧ q2 ≠ o →
       Elem m₀ o w cell bs k m' →
       ∃ ps ∈ paths, Ret (Valuation.entry c 0 m' f) (Elem m₀ o w cell bs (k + 1)) ps)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L (Map2.args z a b o n) m (fun _ ω' => ω' = ω) (fun m => some m.blocks)
       (Elem.Out m o cell bs (volume L.grid * volume L.block)) :=
   Kernel.sound_map2With (contract := false) hc hps hn hT hcod hal' hP hw hs hap H hfn

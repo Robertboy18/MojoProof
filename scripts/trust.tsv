@@ -71,3 +71,5 @@ T23	const	MojoProof.Sem.Thread.irreducibleAt
 T23	const	MojoProof.LLVM.Func.irreducible
 T24	module	MojoProof.Kernels
 T25	const	MojoProof.LLVM.Func.expandAsm
+T26	const	MojoProof.LLVM.Target.amdgpu
+T26	const	MojoProof.LLVM.Intrinsic.amdName

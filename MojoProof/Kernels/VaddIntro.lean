@@ -87,7 +87,7 @@ schedule. `mojo_foot`: `Kernel.safe_of_foot_ok` at `vaddIntroF_of` (the command'
 equation `vaddIntro_safe.foot_eq` is its alias, and `vaddIntro_safe.foot` of `vaddIntroF`), the
 entry check (`Kernels.vaddIntro.covers`), and `Kernel.progOk` by evaluation: the tree check, no
 `alloca`s, no last block exiting by a `phi`, the kernel's check and its module's globals (none);
-`hfn` by `rfl`, and no premise `hsh`: each block of the shared memory is placeable at every
+`hfn` by `mojo_entry`, and no premise `hsh`: each block of the shared memory is placeable at every
 launch (`sharedFits` by `rfl`: with no globals the one block, the dynamic one, has size 0,
 `dynSize`). It says nothing
 of the output's bytes. One program: the IR 4343bce2 of max/examples/gpu-intro/vector_addition.mojo

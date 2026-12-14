@@ -35,17 +35,17 @@ at block `out`.
   `[1, 1025)` that the declaration of `@llvm.nvvm.read.ptx.sreg.ntid.x` gives its result, the call
   at statement 11 has a poison result that its `noundef` attribute makes undefined behavior, and
   the obligations fail.
-* `vadd_walk`: the premise `WalkWith false` of `vadd_ret` (`Block.sound_retWith` on the kernel's
+* `vadd4_walk`: the premise `WalkWith false` of `vadd_ret` (`Block.sound_retWith` on the kernel's
   paths, MojoProofTest/Sym.lean): for every `i < 4`, at `frame4 4` under `ctx4 i`, the premises of
   the path `%4 → %21 → %31` hold (every block's obligations under its entry valuation
   `Valuation.into`, the registers, memory and step count after the block before, whose branches
   enter no `phi`; `%4`'s branch to `%21`); and thread 3 with element count 2 (`frame4 2` under
-  `ctx4 3`) meets those of `%4 → %30 → %31`. Its twin `vadd_walk_twin`: that thread fails the
+  `ctx4 3`) meets those of `%4 → %30 → %31`. Its twin `vadd4_walk_twin`: that thread fails the
   premises of the path through `%21` (its branch goes to `%30`).
 * `vadd_cell`: for every `i < 4`, thread `i`'s steps from the kernel's entry block (`frame4 4`
   under `ctx4 i`, memory `mem4`) run `%4`, `%21` and `%31` to the `ret`, whose step is `.done`,
   and cell `i` of the output holds the sum of cells `i` of the inputs (`vadd_ret` with
-  `vadd_walk`).
+  `vadd4_walk`).
 * `vadd21_ptrs`: the pointer facts of `Block.sound_ptrs` on block `%21`: for every
   `i < 4`, thread `i`'s steps from `frame0 i 3` reach the statement of each `load` node and of
   the `store` effect, whose pointer operand evaluates in the thread's scope there to cell `i` of
@@ -223,7 +223,7 @@ premises of the path `%4 → %21 → %31` hold (`WalkWith false`: each block's o
 entry valuation, `%4`'s branch to `%21`, `%21`'s to `%31`); and thread 3 with element count 2
 (`frame4 2` under `ctx4 3`) meets those of the path `%4 → %30 → %31`. With `vadd_ret`, these run the
 threads to their `ret`. -/
-theorem vadd_walk : (∀ i < 4, WalkWith false (Valuation.entry (ctx4 i) 0 mem4 (frame4 4))
+theorem vadd4_walk : (∀ i < 4, WalkWith false (Valuation.entry (ctx4 i) 0 mem4 (frame4 4))
       ((Kernels.vadd.fn_0.b_0.label, Kernels.vadd.b0.obls, Kernels.vadd.b0) :: vaddIn)) ∧
     WalkWith false (Valuation.entry (ctx4 3) 0 mem4 (frame4 2))
       ((Kernels.vadd.fn_0.b_0.label, Kernels.vadd.b0.obls, Kernels.vadd.b0) :: vaddOut) := by
@@ -232,14 +232,14 @@ theorem vadd_walk : (∀ i < 4, WalkWith false (Valuation.entry (ctx4 i) 0 mem4 
 /-- **The twin**: thread 3 with element count 2 (`frame4 2` under `ctx4 3`) has index 3, not
 below the count: block `%4`'s branch goes to `%30`, and the premises of the path through `%21`
 fail. -/
-theorem vadd_walk_twin : ¬ WalkWith false (Valuation.entry (ctx4 3) 0 mem4 (frame4 2))
+theorem vadd4_walk_twin : ¬ WalkWith false (Valuation.entry (ctx4 3) 0 mem4 (frame4 2))
     ((Kernels.vadd.fn_0.b_0.label, Kernels.vadd.b0.obls, Kernels.vadd.b0) :: vaddIn) := by
   decide +kernel
 
 /-- **The output cell at the return**: for every thread index `i < 4`, the steps of thread `i`
 from `frame4 4` (the entry block `%4`) run the path `%4 → %21 → %31` to its `ret`, the next step
 returns (`.done`), and cell `i` of the output holds the sum of cells `i` of the inputs
-(`vadd_ret` with `vadd_walk`, and the kernel's evaluation of the path's effects). -/
+(`vadd_ret` with `vadd4_walk`, and the kernel's evaluation of the path's effects). -/
 theorem vadd_cell : ∀ i < 4, ∃ fe me,
     Steps (ctx4 i) ⟨[frame4 4], 0⟩ mem4 ⟨[fe], 0 + pathLen Kernels.vadd.b0 vaddIn⟩ me ∧
     step (ctx4 i) ⟨[fe], 0 + pathLen Kernels.vadd.b0 vaddIn⟩ me = .ok (.done me) ∧
@@ -265,7 +265,7 @@ theorem vadd_cell : ∀ i < 4, ∃ fe me,
     decide +kernel
   intro i hi
   obtain ⟨fe, me, hS, hm, hst⟩ := vadd_ret (c := ctx4 i) (t := ⟨[frame4 4], 0⟩) (m := mem4)
-    (f := frame4 4) rfl (.inl rfl) rfl rfl rfl rfl (vadd_walk.1 i hi)
+    (f := frame4 4) rfl (.inl rfl) rfl rfl rfl rfl (vadd4_walk.1 i hi)
   refine ⟨fe, me, hS, hst, ?_⟩
   have h := hc i hi
   dsimp only at hm

@@ -756,7 +756,7 @@ def Kernel.admitsApart (contract : Bool) (prog : Program) (fn : Func) (L : Launc
   | .error _ => false
 
 /-- **Every observed run passes the address check.** For every flag `contract`, program `prog`,
-kernel `fn` that is the module's `ptx_kernel` definition of its name (`Program.entry`, by `rfl`
+kernel `fn` that is the module's `ptx_kernel` definition of its name (`Program.entry`, by `mojo_entry`
 at a concrete module), list of paths that `coversEntryWith contract` accepts (`coversEntry` at
 `contract := false`, the `example` after it), launch `L`, arguments `args`, memory `m` whose
 pointer bytes are known (`Mem.BytesIn`) and with no block from its `next` on (`Mem.FreeAbove`),
@@ -773,7 +773,7 @@ theorem Kernel.sound_apart {contract : Bool} {prog : Program} {fn : Func}
     (hc : MojoProof.Sym.coversEntryWith contract prog fn paths = true) {L : Launch}
     {args : List Val} {m : Mem} (hm : m.BytesIn m.Known) (hf : m.FreeAbove) {ch : Nat → Nat}
     {ω : Nat → Nat → Nat} (ha : Kernel.admitsApart contract prog fn L args m paths ch ω = true)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m (fun ch' ω' => ch' = ch ∧ ω' = ω) (fun m => some m.blocks)
       (Kernel.Apart (fun a => (prog.layout.ptr a).1)) := by
   unfold Kernel.admitsApart at ha
@@ -814,7 +814,7 @@ theorem Kernel.obs_apart {contract : Bool} {prog : Program} {fn : Func}
     (hc : MojoProof.Sym.coversEntryWith contract prog fn paths = true) {L : Launch}
     {args : List Val} {m : Mem} (hm : m.BytesIn m.Known) (hf : m.FreeAbove) {ch : Nat → Nat}
     {ω : Nat → Nat → Nat} (ha : Kernel.admitsApart contract prog fn L args m paths ch ω = true)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     ∃ y, MojoProof.Sym.Kernel.Obs prog fn L args m (fun m => some m.blocks) ch ω y ∧
       Kernel.Apart (fun a => (prog.layout.ptr a).1) y :=
   Kernel.Sound.exists_obs (Kernel.sound_apart hc hm hf ha hfn) ⟨rfl, rfl⟩
@@ -845,7 +845,7 @@ theorem Kernel.apart_of_obs {contract : Bool} {prog : Program} {fn : Func}
     {ω : Nat → Nat → Nat} (ha : Kernel.admitsApart contract prog fn L args m paths ch ω = true)
     {y : Nat → Option Block}
     (hy : MojoProof.Sym.Kernel.Obs prog fn L args m (fun m => some m.blocks) ch ω y)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Apart (fun a => (prog.layout.ptr a).1) y :=
   MojoProof.Sym.Kernel.Sound.obs (Kernel.sound_apart hc hm hf ha hfn) ⟨rfl, rfl⟩ hy
 

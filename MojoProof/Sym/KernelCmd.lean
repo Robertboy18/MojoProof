@@ -4,6 +4,7 @@ import MojoProof.Sym.Start
 import MojoProof.Sym.Ops
 import MojoProof.Sym.KernelIter
 import MojoProof.Sym.RetFlag
+import MojoProof.Sym.Rollback
 
 /-!
 # A kernel's paths as Lean terms: `mojo_kernel`
@@ -90,10 +91,10 @@ and 6 use the constant it denotes), and, when the command is elaborated:
    `.ptr ⟨b, 0⟩` to offset 0 of a block number `b`; a scalar's is a bit vector), the theorem
    `n.starts`, that the start on
    `n.args` succeeds for every launch, block numbers, scalars, memory closed for the arguments
-   (`Mem.Closed`), address choice and oracle (`Sym.Grid.start_ok`, each premise by `rfl` or
-   `simp` on `fn`'s parameters; `fn` the module's ptx_kernel definition of its name,
-   `Program.entry`, by the premise's default `rfl`), and `n.sound`, `n.sound_of` on `n.args` with
-   the start's premise replaced by `Mem.Closed`. A scalar or pointer whose attributes `withAttrs`
+   (`Mem.Closed`), address choice and oracle (`Sym.Grid.start_ok`, each premise by `rfl` or `simp`
+   on `fn`'s parameters; `fn` the module's ptx_kernel definition of its name, `Program.entry`, by
+   the premise's default `mojo_entry`), and `n.sound`, `n.sound_of` on `n.args` with the start's
+   premise replaced by `Mem.Closed`. A scalar or pointer whose attributes `withAttrs`
    does not accept by evaluation on every memory (a pointer's `nonnull` or `align`, which depend
    on its address) is an error at `n.starts`. With the loop clause it also adds
    `n.sound_loop`, `Kernel.sound_entry` at `n.covers` and `n.coversChains` on `n.args`, with the
@@ -1050,6 +1051,27 @@ def matDeriveDefs (n base : Name) (fn : Func) (fnText : String) (contract : Bool
         (derived by the `mat` clause of `mojo_kernel {n}`)."
   return (pathsN, chainsN)
 
+/-- **The entry check, after the shape checks.** The proof of `Program.entry` at the kernel's name
+of program `Pstx` (`P.entry fn.name = some fn`, kernel `fnstx`, named `fnText`) by `mojo_entry`,
+elaborated with no error recovery (`Term.withoutErrToSorry`) after the clauses' shape checks (a
+kernel of the wrong shape gets the shape's message, at any function) and before `mojo_kernel`
+adds any declaration; the kernel theorem's entry premise `hfn` is this proof, stated at the
+check (`mkExpectedTypeHint`: `rfl`'s proof `Eq.refl a` has the type `a = a`, which Meta does not
+unfold to the check at a module whose functions are mapped by `Array.map`). If `mojo_entry` does
+not decide it, the command fails with the tactic's message. -/
+def entryProof (Pstx fnstx : Lean.Term) (fnText : String) : TermElabM Expr := do
+  let ty ← `(($Pstx).entry ($fnstx).name = some $fnstx)
+  let pf ← `(by mojo_entry)
+  try
+    Term.withoutErrToSorry do
+      let t ← Term.elabType ty
+      let e ← Term.elabTermEnsuringType pf t
+      Term.synthesizeSyntheticMVarsNoPostponing
+      mkExpectedTypeHint (← instantiateMVars e) (← instantiateMVars t)
+  catch
+    | .error _ msg => throwError "mojo_kernel: {msg} ({fnText})"
+    | e => throw e
+
 /-- `mojo_kernel n := P fn … mat paths chains`, the `mat` clause (a matmul kernel: three `byval`
 structs, the output then the two inputs, then the `i32` sizes `m`, `n`, `K`), with paths `paths`
 and sequences of loops `chains` from the clause; with no terms (`mat`, `mat inv`), `matDerive`'s
@@ -1094,7 +1116,7 @@ no value at the loop head by `obl_have` or one not shown to name a block other t
 with the register, or else that `mojo_obl` does not discharge the edge into the loop or `Mat.Head`
 at the loop head is not proved. After an attempt the error ends with the attempt's first error from
 its first goal (`⊢ …`, without the hypotheses) on; the failed attempt's messages are dropped. -/
-unsafe def elabMatCore (stx : Syntax) : CommandElabM Unit := do
+unsafe def elabMat (stx : Syntax) : CommandElabM Unit := do
   let n := stx[1].getId
   let base := (← getCurrNamespace) ++ n
   let Pstx : Lean.Term := ⟨stx[3]⟩
@@ -1162,6 +1184,8 @@ unsafe def elabMatCore (stx : Syntax) : CommandElabM Unit := do
     if let some x := xsN.find? fun x => matInvBinders.contains (.mkSimple x) then
       throwError "mojo_kernel: mat: the clause name {x} is a binder name of {n}.runInv, \
         {n}.kept or {n}.sound_inv ({fnText})"
+  -- the entry check (`entryProof`), after the shape checks, before the first declaration
+  let hfnE ← liftTermElabM <| entryProof Pstx fnstx fnText
   -- the derived values' definitions, `n.b<i>`, `n.paths`, `n.seg`, `n.chain` and `n.chains`,
   -- used as the clause's terms: the path checker's decided premises below check them as it checks
   -- terms given
@@ -1242,486 +1266,475 @@ unsafe def elabMatCore (stx : Syntax) : CommandElabM Unit := do
   unless okC do
     throwError "mojo_kernel: mat: the path checker does not accept the chains \
       (coversChainsWith {contract}, {fnText})"
-  -- everything below is added after the checks; if `n.sound_mat` does not elaborate, the
-  -- environment is restored
-  let env0 ← getEnv
+  -- everything below is added after the checks (a refused command adds nothing: the
+  -- environment from before it is restored, `rollback`)
+  let fnUnf ← paramsSimp fnC
+  let namesId := mkIdent (n ++ `names)
+  elabCommand (← `(command|
+    theorem $namesId : ∀ j (p : Param), ($fnstx).params[j]? = some p → p.name = some j := by
+      intro j p h
+      have hall : (List.range ($fnstx).params.length).all
+          (fun j => (($fnstx).params[j]?.bind Param.name) == some j) = true := by
+        decide +kernel
+      have := List.all_eq_true.1 hall j (List.mem_range.2 (List.getElem?_eq_some_iff.1 h).1)
+      rw [h] at this
+      simpa using this))
+  addDocStringCore (base ++ `names) s!"Parameter `j` of `{fnText}`, for each of its six \
+    parameters, has the register name `j` (by `decide +kernel`, generated by \
+    `mojo_kernel {n}`)."
+  let xs : Array Ident := (xsN.map fun x => mkIdent (.mkSimple x)).toArray
+  let binders ← xs.mapM fun x => `(bracketedBinder| ($x : Nat))
+  let zt ← valTerm z
+  let startsId := mkIdent (n ++ `starts)
+  let sealed := (← getReducibilityStatus ``Array.anyM.loop) matches .irreducible
+  let unsealIn (c : TSyntax `command) : CommandElabM (TSyntax `command) :=
+    if sealed then `(command| unseal Array.anyM.loop in $c:command) else pure c
+  elabCommand (← unsealIn (← `(command|
+    theorem $startsId (L : Launch) $binders* {mem : Mem} (hC : mem.Closed (Mat.args $zt $xs*))
+        (ch : Nat → Nat) (oracle : Nat → Nat → Nat) :
+        ∃ g c, Sem.Grid.start $Pstx $fnstx L (Mat.args $zt $xs*) mem ch oracle = .ok (g, c) := by
+      refine Sym.Grid.start_ok ch oracle rfl rfl hC
+        (fun g hg => by rw [show ($Pstx).module.globals.toList = [] from rfl] at hg; cases hg)
+        (fun p v hpv t ht => ?_) (fun p v hpv hnb m' _ => ?_) rfl
+      all_goals
+        simp only [Mat.args, $fnUnf,*, List.zip_cons_cons, List.zip_nil_left,
+          List.mem_cons, Prod.mk.injEq, List.not_mem_nil] at hpv
+        repeat' rcases hpv with ⟨hp, hv⟩ | hpv
+      all_goals subst_vars
+      all_goals first
+        | exact ⟨_, rfl⟩
+        | simp at hnb
+        | (simp at ht; subst ht; rfl)
+        | simp at ht)))
+  addDocStringCore (base ++ `starts) s!"`{fnText}` starts on `Mat.args` (Sem/Precond.lean) at \
+    the zero tail of its structs, for every launch, block numbers `{xsN[0]!}`, `{xsN[1]!}`, \
+    `{xsN[2]!}`, sizes `{xsN[3]!}`, `{xsN[4]!}`, `{xsN[5]!}`, memory closed for the arguments \
+    (`Mem.Closed`, the one premise), address choice and oracle (`Sym.Grid.start_ok`, generated \
+    by `mojo_kernel {n}`). It covers this one kernel."
+  -- two lists: a list literal of more than 32 elements is not a pattern
+  let some [L, hL, hz, α, t, enc, al, sA, sB, sC, x, y, mem, hC, hne, hbuf, hx, hy, hsC, hfit] :=
+      some ((matBinders.take 20).map mkIdent) | throwError "unreachable"
+  let some [adm, w, bs, Hin, hsz, hbs, k, q0, q1, q2, c, m₀, m', f, hk, hS, h, hE, hO, ps, me] :=
+      some ((matBinders.drop 20).map mkIdent) | throwError "unreachable"
+  let some [xo, xa, xb, xm, xn, xK] := some xs.toList | throwError "unreachable"
+  let alq := quote (P.layout.align T)
+  let spq := quote sp
+  let startsC := mkCIdent (base ++ `starts)
+  let namesC := mkCIdent (base ++ `names)
+  let outC := mkCIdent (base ++ `out)
+  -- thread `k` in bounds, its cell, and the 2-D index of its row and its column as the sums of
+  -- special registers that `mojo_obl` reads
+  let Sk ← `($k < volume (Launch.grid $L) * volume (Launch.block $L) ∧
+    Launch.index $L $k .x < $xm ∧ Launch.index $L $k .y < $xn)
+  let SF ← `(fun $k:ident => $Sk)
+  let cellF ← `(fun $k:ident => (Launch.index $L $k .x * $sC + Launch.index $L $k .y) * $w)
+  let sx ← `((Launch.env $L $k).sreg .ctaid .x * (Launch.env $L $k).sreg .ntid .x +
+    (Launch.env $L $k).sreg .tid .x)
+  let sy ← `((Launch.env $L $k).sreg .ctaid .y * (Launch.env $L $k).sreg .ntid .y +
+    (Launch.env $L $k).sreg .tid .y)
+  -- one attempt per path of the clause, the `i`-th by membership `i`, in order
+  let mems ← (List.range nP).foldlM (fun (acc : Array Lean.Term) _ => do
+    match acc.back? with
+    | none => pure (acc.push (← `(List.mem_cons_self)))
+    | some prev => pure (acc.push (← `(List.mem_cons_of_mem _ $prev)))) #[]
+  let alts ← mems.mapM fun mi =>
+    `(tactic| exact ⟨_, $mi, RetWith.of_first (by decide +kernel) (by mojo_obl)
+      fun me hme => ⟨Elem.skip (by mojo_ret) hb, by mojo_ret⟩⟩)
+  let some last := alts.back? | throwError "unreachable"
+  let tryPaths ← alts.pop.foldrM (fun a acc => `(tactic| first | $a:tactic | $acc:tactic)) last
+  let outTy ← `(∃ $ps:ident ∈ $pathsStx, RetWith $cq (Valuation.entry $c 0 $m' $f)
+    (fun $me:ident => Elem $m₀ $xo $w $cellF $bs ($k + 1) $me ∧ Elem.Only $xo $SF $me) $ps)
+  -- the struct type as syntax is an elaborated term, so it is made in the elaboration's monad
+  let outBody (Tt : Lean.Term) : TermElabM Lean.Term :=
+    `(fun {$L : Launch} ($hL : Launch.Valid $L) {$xo $xa $xb $xm $xn $xK : Nat}
+      {$α : Type} [TorchLean.Storage $α] {$t : Ty} {$enc : $α → Val} {$al $sA $sB $sC : Nat}
+      {$x : TorchLean.Tensor $α [$xm, $sA]} {$y : TorchLean.Tensor $α [$xn, $sB]} {$w : Nat}
+      {$bs : Nat → Option (List MemByte)} ($hsz : $xm < 2 ^ 31 ∧ $xn < 2 ^ 31 ∧ $xK < 2 ^ 31)
+      ($hbs : ∀ $k:ident, ¬ ($Sk) → $bs $k = none) {$k $q0 $q1 $q2 : Nat} {$c : Ctx}
+      {$m₀ $m' : Mem} {$f : Frame}
+      ($hk : $k < volume (Launch.grid $L) * volume (Launch.block $L)) ($hS : ¬ ($Sk))
+      ($h : Mat.Entry $Pstx $fnstx $L $Tt $zt $alq $t $enc $al $xo $xa $xb $xK $sC $x $y $k $c
+        $q0 $q1 $q2 $m' $f)
+      ($hE : Elem $m₀ $xo $w $cellF $bs $k $m') ($hO : Elem.Only $xo $SF $m') =>
+    show $outTy from by
+      obtain ⟨⟨hcp, hce, -⟩, hfn, ⟨hr0, hr1, hr2, hp0, hp1, hp2⟩, ⟨hv0, hv1, hv2⟩,
+        ⟨hr3, hr4, hr5⟩, -, -, ⟨hbC, -⟩⟩ := $h
+      obtain ⟨hm, hn, hK⟩ := $hsz
+      have hb := $hbs $k $hS
+      rcases Nat.lt_or_ge (Launch.index $L $k .x) $xm with hX | hX
+      · have hY : $xn ≤ $sy := Nat.le_of_not_lt fun hY => $hS ⟨$hk, hX, hY⟩
+        replace hX : $sx < $xm := hX
+        clear $hS $hbs
+        $tryPaths
+      · replace hX : $xm ≤ $sx := hX
+        clear $hS $hbs
+        $tryPaths)
+  -- the messages before `n.out`: on failure, the failed attempts' are dropped
+  let msgs0 := (← get).messages
   try
-    let fnUnf ← paramsSimp fnC
-    let namesId := mkIdent (n ++ `names)
-    elabCommand (← `(command|
-      theorem $namesId : ∀ j (p : Param), ($fnstx).params[j]? = some p → p.name = some j := by
-        intro j p h
-        have hall : (List.range ($fnstx).params.length).all
-            (fun j => (($fnstx).params[j]?.bind Param.name) == some j) = true := by
-          decide +kernel
-        have := List.all_eq_true.1 hall j (List.mem_range.2 (List.getElem?_eq_some_iff.1 h).1)
-        rw [h] at this
-        simpa using this))
-    addDocStringCore (base ++ `names) s!"Parameter `j` of `{fnText}`, for each of its six \
-      parameters, has the register name `j` (by `decide +kernel`, generated by \
-      `mojo_kernel {n}`)."
-    let xs : Array Ident := (xsN.map fun x => mkIdent (.mkSimple x)).toArray
-    let binders ← xs.mapM fun x => `(bracketedBinder| ($x : Nat))
-    let zt ← valTerm z
-    let startsId := mkIdent (n ++ `starts)
-    let sealed := (← getReducibilityStatus ``Array.anyM.loop) matches .irreducible
-    let unsealIn (c : TSyntax `command) : CommandElabM (TSyntax `command) :=
-      if sealed then `(command| unseal Array.anyM.loop in $c:command) else pure c
-    elabCommand (← unsealIn (← `(command|
-      theorem $startsId (L : Launch) $binders* {mem : Mem} (hC : mem.Closed (Mat.args $zt $xs*))
-          (ch : Nat → Nat) (oracle : Nat → Nat → Nat) :
-          ∃ g c, Sem.Grid.start $Pstx $fnstx L (Mat.args $zt $xs*) mem ch oracle = .ok (g, c) := by
-        refine Sym.Grid.start_ok ch oracle rfl rfl hC
-          (fun g hg => by rw [show ($Pstx).module.globals.toList = [] from rfl] at hg; cases hg)
-          (fun p v hpv t ht => ?_) (fun p v hpv hnb m' _ => ?_) rfl
-        all_goals
-          simp only [Mat.args, $fnUnf,*, List.zip_cons_cons, List.zip_nil_left,
-            List.mem_cons, Prod.mk.injEq, List.not_mem_nil] at hpv
-          repeat' rcases hpv with ⟨hp, hv⟩ | hpv
-        all_goals subst_vars
-        all_goals first
-          | exact ⟨_, rfl⟩
-          | simp at hnb
-          | (simp at ht; subst ht; rfl)
-          | simp at ht)))
-    addDocStringCore (base ++ `starts) s!"`{fnText}` starts on `Mat.args` (Sem/Precond.lean) at \
-      the zero tail of its structs, for every launch, block numbers `{xsN[0]!}`, `{xsN[1]!}`, \
-      `{xsN[2]!}`, sizes `{xsN[3]!}`, `{xsN[4]!}`, `{xsN[5]!}`, memory closed for the arguments \
-      (`Mem.Closed`, the one premise), address choice and oracle (`Sym.Grid.start_ok`, generated \
-      by `mojo_kernel {n}`). It covers this one kernel."
-    -- two lists: a list literal of more than 32 elements is not a pattern
-    let some [L, hL, hz, α, t, enc, al, sA, sB, sC, x, y, mem, hC, hne, hbuf, hx, hy, hsC, hfit] :=
-        some ((matBinders.take 20).map mkIdent) | throwError "unreachable"
-    let some [adm, w, bs, Hin, hsz, hbs, k, q0, q1, q2, c, m₀, m', f, hk, hS, h, hE, hO, ps, me] :=
-        some ((matBinders.drop 20).map mkIdent) | throwError "unreachable"
-    let some [xo, xa, xb, xm, xn, xK] := some xs.toList | throwError "unreachable"
-    let alq := quote (P.layout.align T)
-    let spq := quote sp
-    let startsC := mkCIdent (base ++ `starts)
-    let namesC := mkCIdent (base ++ `names)
-    let outC := mkCIdent (base ++ `out)
-    -- thread `k` in bounds, its cell, and the 2-D index of its row and its column as the sums of
-    -- special registers that `mojo_obl` reads
-    let Sk ← `($k < volume (Launch.grid $L) * volume (Launch.block $L) ∧
-      Launch.index $L $k .x < $xm ∧ Launch.index $L $k .y < $xn)
-    let SF ← `(fun $k:ident => $Sk)
-    let cellF ← `(fun $k:ident => (Launch.index $L $k .x * $sC + Launch.index $L $k .y) * $w)
-    let sx ← `((Launch.env $L $k).sreg .ctaid .x * (Launch.env $L $k).sreg .ntid .x +
-      (Launch.env $L $k).sreg .tid .x)
-    let sy ← `((Launch.env $L $k).sreg .ctaid .y * (Launch.env $L $k).sreg .ntid .y +
-      (Launch.env $L $k).sreg .tid .y)
-    -- one attempt per path of the clause, the `i`-th by membership `i`, in order
-    let mems ← (List.range nP).foldlM (fun (acc : Array Lean.Term) _ => do
-      match acc.back? with
-      | none => pure (acc.push (← `(List.mem_cons_self)))
-      | some prev => pure (acc.push (← `(List.mem_cons_of_mem _ $prev)))) #[]
-    let alts ← mems.mapM fun mi =>
-      `(tactic| exact ⟨_, $mi, RetWith.of_first (by decide +kernel) (by mojo_obl)
-        fun me hme => ⟨Elem.skip (by mojo_ret) hb, by mojo_ret⟩⟩)
-    let some last := alts.back? | throwError "unreachable"
-    let tryPaths ← alts.pop.foldrM (fun a acc => `(tactic| first | $a:tactic | $acc:tactic)) last
-    let outTy ← `(∃ $ps:ident ∈ $pathsStx, RetWith $cq (Valuation.entry $c 0 $m' $f)
-      (fun $me:ident => Elem $m₀ $xo $w $cellF $bs ($k + 1) $me ∧ Elem.Only $xo $SF $me) $ps)
-    -- the struct type as syntax is an elaborated term, so it is made in the elaboration's monad
-    let outBody (Tt : Lean.Term) : TermElabM Lean.Term :=
-      `(fun {$L : Launch} ($hL : Launch.Valid $L) {$xo $xa $xb $xm $xn $xK : Nat}
-        {$α : Type} [TorchLean.Storage $α] {$t : Ty} {$enc : $α → Val} {$al $sA $sB $sC : Nat}
-        {$x : TorchLean.Tensor $α [$xm, $sA]} {$y : TorchLean.Tensor $α [$xn, $sB]} {$w : Nat}
-        {$bs : Nat → Option (List MemByte)} ($hsz : $xm < 2 ^ 31 ∧ $xn < 2 ^ 31 ∧ $xK < 2 ^ 31)
-        ($hbs : ∀ $k:ident, ¬ ($Sk) → $bs $k = none) {$k $q0 $q1 $q2 : Nat} {$c : Ctx}
-        {$m₀ $m' : Mem} {$f : Frame}
-        ($hk : $k < volume (Launch.grid $L) * volume (Launch.block $L)) ($hS : ¬ ($Sk))
-        ($h : Mat.Entry $Pstx $fnstx $L $Tt $zt $alq $t $enc $al $xo $xa $xb $xK $sC $x $y $k $c
-          $q0 $q1 $q2 $m' $f)
-        ($hE : Elem $m₀ $xo $w $cellF $bs $k $m') ($hO : Elem.Only $xo $SF $m') =>
-      show $outTy from by
-        obtain ⟨⟨hcp, hce, -⟩, hfn, ⟨hr0, hr1, hr2, hp0, hp1, hp2⟩, ⟨hv0, hv1, hv2⟩,
-          ⟨hr3, hr4, hr5⟩, -, -, ⟨hbC, -⟩⟩ := $h
-        obtain ⟨hm, hn, hK⟩ := $hsz
-        have hb := $hbs $k $hS
-        rcases Nat.lt_or_ge (Launch.index $L $k .x) $xm with hX | hX
-        · have hY : $xn ≤ $sy := Nat.le_of_not_lt fun hY => $hS ⟨$hk, hX, hY⟩
-          replace hX : $sx < $xm := hX
-          clear $hS $hbs
-          $tryPaths
-        · replace hX : $xm ≤ $sx := hX
-          clear $hS $hbs
-          $tryPaths)
-    -- the messages before `n.out`: on failure, the failed attempts' are dropped
-    let msgs0 := (← get).messages
-    try
-      liftTermElabM <| Term.withoutErrToSorry do
-        let e ← Term.elabTerm (← outBody (← Term.exprToSyntax (toExpr T))) none
-        Term.synthesizeSyntheticMVarsNoPostponing
-        let e ← instantiateMVars e
-        let ty ← instantiateMVars (← inferType e)
-        if e.hasSorry || e.hasExprMVar || ty.hasExprMVar then
-          throwError "unsolved goals"
-        addDecl <| .thmDecl { name := base ++ `out, levelParams := [], type := ty, value := e }
-    catch ex =>
-      modify fun s => { s with messages := msgs0 }
-      throwError "mojo_kernel: mat: {n}.out does not elaborate: no path of the clause is \
-        discharged for a thread out of bounds by `RetWith.of_first`, `mojo_obl` and `mojo_ret` \
-        ({fnText}): {ex.toMessageData}"
-    addDocStringCore (base ++ `out) s!"**A thread of `{fnText}` out of bounds runs a path of the \
-      `mat` clause to `ret`** (generated by `mojo_kernel {n}`), for every launch `L` valid, block \
-      numbers `{xsN[0]!}` (output), `{xsN[1]!}`, `{xsN[2]!}`, sizes `{xsN[3]!}`, `{xsN[4]!}`, \
-      `{xsN[5]!}` below `2 ^ 31`, element type, encoder, alignment, row strides, tensors, cell \
-      width and bytes `bs` that are none at every thread out of bounds: every thread `k` of `L` \
-      out of bounds (its row at least `{xsN[3]!}`, or its row below `{xsN[3]!}` and its column at \
-      least `{xsN[4]!}`) with the facts of `Mat.Entry` at blocks `q0`, `q1`, `q2`, context `c`, \
-      memory `m'` and frame `f`, from a memory of `Elem` after `k` threads (from `m₀`) whose \
-      accesses to `{xsN[0]!}` are by threads in bounds (`Elem.Only`), runs some path of the \
-      clause from `f`'s entry valuation to `ret` (`RetWith`) with a memory of `Elem` after \
-      `k + 1` threads (it puts no bytes, `Elem.skip`) whose accesses to `{xsN[0]!}` are by \
-      threads in bounds. The proof is `RetWith.of_first` at a path whose blocks after the first \
-      have no effects: the path's facts by `decide +kernel`, its premises (the branch out of \
-      bounds among them) by `mojo_obl` at the thread's row and column, the memory by \
-      `mojo_ret`. It covers this one kernel and is `{n}.sound_mat`'s `Hout`."
-    -- `n.sound_mat`'s binders before `Hin`, and its call of `Kernel.sound_mat` at the run `hin` of
-    -- a thread in bounds (`n.sound_inv` has the same binders and call)
-    let matCommon (rest : Lean.Term) : TermElabM Lean.Term :=
-      `(fun {$L : Launch} ($hL : Launch.Valid $L)
-          ($hz : Launch.grid $L .z = 1 ∧ Launch.block $L .z = 1) {$xo $xa $xb $xm $xn $xK : Nat}
-          {$α : Type} [TorchLean.Storage $α] {$t : Ty} {$enc : $α → Val} {$al $sA $sB $sC : Nat}
-          {$x : TorchLean.Tensor $α [$xm, $sA]} {$y : TorchLean.Tensor $α [$xn, $sB]} {$mem : Mem}
-          $hC:ident $hne:ident $hbuf:ident $hx:ident $hy:ident $hsC:ident $hfit:ident
-          {$adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop} {$w : Nat}
-          {$bs : Nat → Option (List MemByte)} ($hsz : $xm < 2 ^ 31 ∧ $xn < 2 ^ 31 ∧ $xK < 2 ^ 31)
-          ($hbs : ∀ $k:ident, ¬ ($Sk) → $bs $k = none) => $rest)
-    let matCall (Tt hin : Lean.Term) : TermElabM Lean.Term :=
-      `(Kernel.sound_mat (contract := $cq) (prog := $Pstx) (fn := $fnstx) (paths := $pathsStx)
-          (chains := $chainsStx) (T := $Tt) (z := $zt) (al' := $alq) (m := $xm) (n := $xn)
-          (K := $xK) (t := $t) (enc := $enc) (al := $al) (o := $xo) (a := $xa) (b := $xb)
-          (sA := $sA) (sB := $sB) (sC := $sC) (x := $x) (y := $y) (mem := $mem) (adm := $adm)
-          (w := $w) (bs := $bs) $hL $hz (by decide +kernel) (by decide +kernel) rfl $namesC
-          ⟨rfl, rfl, rfl⟩ ⟨rfl, rfl, rfl⟩
-          (Layout.Codec.ptrArg _ $spq (by decide +kernel) (by decide +kernel) rfl rfl rfl)
-          ⟨by decide, by decide⟩ (fun _ _ => ⟨rfl, rfl, rfl⟩) $hC $hne $hbuf $hx $hy $hsC $hfit
-          (fun ch oracle _ => $startsC $L $xo $xa $xb $xm $xn $xK $hC ch oracle) $hin
-          (fun _ _ _ _ _ _ _ _ _ _ _ hk hS _ h hE hO => $outC $hL $hsz $hbs hk hS h hE hO))
     liftTermElabM <| Term.withoutErrToSorry do
-      let Tt ← Term.exprToSyntax (toExpr T)
-      let body ← matCommon (← `(fun $Hin:ident => $(← matCall Tt Hin)))
-      let e ← Term.elabTerm body none
+      let e ← Term.elabTerm (← outBody (← Term.exprToSyntax (toExpr T))) none
       Term.synthesizeSyntheticMVarsNoPostponing
       let e ← instantiateMVars e
       let ty ← instantiateMVars (← inferType e)
       if e.hasSorry || e.hasExprMVar || ty.hasExprMVar then
-        throwError "mojo_kernel: mat: {n}.sound_mat does not elaborate ({fnText})"
-      addDecl <| .thmDecl { name := base ++ `sound_mat, levelParams := [], type := ty, value := e }
-    addDocStringCore (base ++ `sound_mat) s!"**The kernel theorem of `{fnText}` from its \
-      threads' runs** (generated by `mojo_kernel {n}`): `Kernel.sound_mat` \
-      {if contract then "(contract := true) " else ""}at `{fnText}` with every premise that \
-      depends only on the program discharged (the paths and the chains of the `mat` clause by \
-      `decide +kernel`, the parameters and their `byval` types by `rfl`, the names by \
-      `{n}.names`, the codec of the struct by `Layout.Codec.ptrArg`, the `withAttrs` of the \
-      sizes by `rfl`, the start by `{n}.starts`, the run of a thread out of bounds, `Hout`, by \
-      `{n}.out`). For every launch valid with `z` sides 1, block numbers `{xsN[0]!}` (output), \
-      `{xsN[1]!}`, `{xsN[2]!}` (inputs), sizes `{xsN[3]!}`, `{xsN[4]!}`, `{xsN[5]!}` below \
-      `2 ^ 31`, element type, encoder, alignment, row strides, tensors and caller's memory with \
-      the memory premises of `Kernel.sound_mat`, admission, cell width and bytes `bs` that are \
-      none at every thread out of bounds: if `Hin` holds (a thread in bounds, with the facts of \
-      `Mat.Entry`, runs some sequence of loops of the clause to `ret`), `{fnText}` is sound on \
-      `Mat.args` (`Kernel.Sound`) for the observation of the blocks and `Elem.Out` at the 2-D \
-      cells. It covers this one kernel; `Hin` is the user's."
-    if inv then
-      let some [I, H, th, C, iI, W, hW] := some (matInvBinders.map mkIdent)
-        | throwError "unreachable"
-      let runInvC := mkCIdent (base ++ `runInv)
-      -- the one chain and its one loop as syntax, in the elaboration that uses them
-      let invChain : TermElabM (Lean.Term × Lean.Term) := do
-        let chE ← Term.elabTermEnsuringType chainsStx chainsTy
-        Term.synthesizeSyntheticMVarsNoPostponing
-        let .ok (Ce, Le) ← matInvChain (← instantiateMVars chE) | throwError "unreachable"
-        return (← Term.exprToSyntax Ce, ← Term.exprToSyntax Le)
-      -- the first goal `⊢ …` an error's text shows, without the goal's hypotheses
-      let goalOf (s : String) : Option String := match s.splitOn "⊢ " with
-        | _ :: g :: _ => some ("⊢ " ++ ((g.splitOn "\n\n").headD g))
-        | _ => none
-      -- the first error of a failed attempt (a tactic's) after the messages `ms`, from its first
-      -- goal on if it shows one; else the exception's message
-      let why (ms : MessageLog) (ex : Exception) : CommandElabM String := do
-        match (((← get).messages.toList.drop ms.toList.length).filter
-            (·.severity matches .error)).head? with
-        | some m => do
-          let s ← liftTermElabM m.data.toString
-          pure ((goalOf s).getD s)
-        | none => liftTermElabM ex.toMessageData.toString
-      -- the start of the error of a register of `LoopSeg.bases` that `hr` below does not
-      -- discharge, after which it names the register and the cause
-      let premiseMark := "`Mat.Head.iterate`'s premise on the registers `LoopSeg.bases` fails"
-      -- `Mat.Head.iterate`'s premise `LoopSeg.loadsFrom` at `LoopSeg.bases`, false: the blocks
-      -- of the loop path at which it fails, evaluated above
-      unless badS.isEmpty && badL.isEmpty do
-        let blocks (ls : List Nat) : String :=
-          (if ls.length == 1 then "block " else "blocks ") ++ ", ".intercalate (ls.map rname)
-        let parts := (if badS.isEmpty then [] else [s!"{blocks badS} of the loop path stores"]) ++
-          if badL.isEmpty then [] else [s!"{blocks badL} of the loop path loads through a \
-            pointer whose base is not a register the loop keeps"]
-        throwError "mojo_kernel: mat: inv: {n}.runInv does not elaborate: `Mat.Head.iterate`'s \
-          premise `LoopSeg.loadsFrom` at `LoopSeg.bases` ({", ".intercalate (rs.map rname)}) is \
-          false: {"; ".intercalate parts} ({fnText})"
-      -- `n.kept`: each register the loop keeps at the head of every round, with its value at the
-      -- loop head by `obl_have`; on failure, `obl_have`'s and the elaborator's messages are dropped
-      let msgsK := (← get).messages
-      let mut opnK : List Nat := []
-      try
-        opnK ← liftTermElabM <| Term.withoutErrToSorry do
-          let Tt ← Term.exprToSyntax (toExpr T)
-          let (Cs, Ls) ← invChain
-          let V0 ← `(Valuation.roundWith $cq ($Cs).l ($Cs).S ($Cs).E (Valuation.entry $c 0 $m' $f))
-          let hf := mkIdent `hf
-          let gs := (List.range ks.length).toArray.map fun j => mkIdent (.mkSimple s!"g{j}")
-          let tys ← ks.toArray.mapM fun r => `(($V0).regs $(quote r))
-          -- `opn`: the registers whose value is stated as the one at the loop head, unevaluated
-          let mk (opn : List Nat) : TermElabM (Expr × Expr) := do
-            let eqs ← ks.toArray.mapM fun r =>
-              if opn.contains r then `(($W).regs $(quote r) = ($V0).regs $(quote r))
-              else `(($W).regs $(quote r) = some _)
-            let ps ← (ks.toArray.zip gs).mapM fun (r, g) => do
-              let p ← `((congrArg (fun V : Valuation => V.regs $(quote r)) $hW).trans
-                (LoopSeg.kept_round (c := $cq) (L := $Ls) (by decide +kernel) $hf $g $iI))
-              if opn.contains r then `(($p).trans ($g).symm) else pure p
-            let concl ← if eqs.isEmpty then `(True) else
-              eqs.pop.foldrM (fun e acc => `($e ∧ $acc)) eqs.back!
-            let pf ← if ps.isEmpty then `(trivial) else `(⟨$[$ps],*⟩)
-            let body ← `(fun {$L : Launch} ($hL : Launch.Valid $L)
-                {$xo $xa $xb $xm $xn $xK : Nat}
-                {$α : Type} [TorchLean.Storage $α] {$t : Ty} {$enc : $α → Val}
-                {$al $sA $sB $sC : Nat} {$x : TorchLean.Tensor $α [$xm, $sA]}
-                {$y : TorchLean.Tensor $α [$xn, $sB]}
-                ($hsz : $xm < 2 ^ 31 ∧ $xn < 2 ^ 31 ∧ $xK < 2 ^ 31) {$k $q0 $q1 $q2 : Nat}
-                {$c : Ctx} {$m' : Mem} {$f : Frame} ($hS : $Sk)
-                ($h : Mat.Entry $Pstx $fnstx $L $Tt $zt $alq $t $enc $al $xo $xa $xb $xK $sC $x $y
-                  $k $c $q0 $q1 $q2 $m' $f) ($iI : Nat) {$W : Valuation}
-                ($hW : $W = (Valuation.roundWith $cq ($Ls).h ($Ls).H ($Ls).B)^[$iI] $V0) =>
-              show $concl from by
-                -- copies: the conclusion's values are holes over the binders, so the goal stays
-                have h' := $h
-                have hsz' := $hsz
-                have hS' := $hS
-                obtain ⟨⟨hcp, hce, hcw⟩, hfn, ⟨hr0, hr1, hr2, hp0, hp1, hp2⟩, ⟨hv0, hv1, hv2⟩,
-                  ⟨hr3, hr4, hr5⟩, hbA, hbB, hbC⟩ := h'
-                obtain ⟨hm, hn, hK⟩ := hsz'
-                obtain ⟨hk, hX, hY⟩ := hS'
-                replace hX : $sx < $xm := hX
-                replace hY : $sy < $xn := hY
-                have $hf : ($V0).fn = $fnstx := by mojo_inv
-                obl_have $[$gs:ident : $tys],*
-                -- the thread's index as `Launch.index`, as `hS` states it
-                try simp only [← Launch.index.eq_1] at $[$gs:ident]*
-                exact $pf)
-            let e ← Term.elabTerm body none
-            Term.synthesizeSyntheticMVarsNoPostponing
-            let e ← instantiateMVars e
-            let ty ← instantiateMVars (← inferType e)
-            if e.hasSorry || e.hasExprMVar || ty.hasExprMVar then
-              throwError "unsolved goals"
-            pure (e, ty)
-          let (e, ty) ← mk []
-          -- the registers whose value `obl_have` gives only as `Classical.choose …`
-          let opn ← forallTelescope ty fun _ b => do
-            let mut b := b
-            let mut acc : Array Nat := #[]
-            for j in [0:ks.length] do
-              let cj := if j + 1 < ks.length then b.appFn!.appArg! else b
-              if (cj.find? (·.isConstOf ``Classical.choose)).isSome then acc := acc.push ks[j]!
-              if j + 1 < ks.length then b := b.appArg!
-            pure acc.toList
-          let (e, ty) ← if opn.isEmpty then pure (e, ty) else mk opn
-          addDecl <| .thmDecl { name := base ++ `kept, levelParams := [], type := ty, value := e }
-          pure opn
-      catch ex =>
-        let why ← why msgsK ex
-        modify fun s => { s with messages := msgsK }
-        throwError "mojo_kernel: mat: inv: {n}.kept does not elaborate: the function at the loop \
-          head is not proved by mojo_inv, or a register the loop keeps (`LoopSeg.kept`, numbers \
-          {ks}) has no value there by obl_have ({fnText}): {why}"
-      let opnText := if opnK.isEmpty then "" else s!", except each of `{opnK}`, whose value \
-        there `obl_have` gives only as a `Classical.choose`, which has at `W` its value at `V₀`"
-      addDocStringCore (base ++ `kept) s!"**The registers that the loop of `{fnText}` keeps, at \
-        the head of every round** (generated by `mojo_kernel {n}`, `inv`): for every launch `L` \
-        valid, block numbers `{xsN[0]!}` (output), `{xsN[1]!}`, `{xsN[2]!}`, sizes `{xsN[3]!}`, \
-        `{xsN[4]!}`, `{xsN[5]!}` below `2 ^ 31`, element type, encoder, alignment, row strides, \
-        tensors, thread `k` in bounds (`hS`), blocks `q0`, `q1`, `q2`, context `c`, memory `m'` \
-        and frame `f` with the facts of `Mat.Entry` (`h`), count `i` and the head `W` of round \
-        `i` (`hW`: the `i`-th iterate of the round from the loop head's entry valuation after \
-        the chain's path in, as in `{n}.runInv`): each register that the loop keeps \
-        (`LoopSeg.kept`, numbers `{ks}`, in that order) has at `W` the value that `obl_have` \
-        computes at the loop head `V₀` (the thread's index as `Launch.index`){opnText}. The \
-        proof is `LoopSeg.kept_round` at each (`decide +kernel`), with the \
-        function at the loop head by mojo_inv. It covers this one kernel."
-      -- the messages before `n.runInv`: on failure, `mojo_obl`'s and the elaborator's are dropped
-      let msgs := (← get).messages
-      try
-        liftTermElabM <| Term.withoutErrToSorry do
-          let Tt ← Term.exprToSyntax (toExpr T)
-          let (Cs, Ls) ← invChain
-          -- the thread's entry valuation and the memory predicate at `ret`
-          let V ← `(Valuation.entry $c 0 $m' $f)
-          let Q ← `(fun $me:ident =>
-            Elem $m₀ $xo $w $cellF $bs ($k + 1) $me ∧ Elem.Only $xo $SF $me)
-          -- the loop head's entry valuation and the facts at the head of every round
-          let V0 ← `(Valuation.roundWith $cq ($Cs).l ($Cs).S ($Cs).E $V)
-          let Ft ← `(Mat.Head $Pstx $fnstx $t $enc $al $xo $xa $xb $sC $x $y $w $cellF $bs $k
-            $m₀ $SF)
-          -- each register of `rs` at the loop head, a pointer to `a` or `b`: its value there by
-          -- `n.kept` at round 0 (`hkept`, the position of the register in `ks`), or by `obl_have`
-          -- where `n.kept` states the register by its value at the loop head (`opnK`); if not, an
-          -- error naming the register (`premiseMark`, read by the refusal below)
-          let hkept := mkIdent `hkept
-          let keptAt (r : Nat) : Option Nat := if opnK.contains r then none else List.idxOf? r ks
-          let hr ← rs.foldrM (fun r acc => do
-            let no (s : String) : TSyntax `str :=
-              Syntax.mkStrLit s!"{premiseMark} at {rname r}: {s}"
-            let names ← `(by
-              try simp only [Val.NamesIn]
-              first
-                | exact ($hne).1
-                | exact ($hne).2
-                | fail $(no "its value at the loop head is not shown to name a block other \
-                    than the output's by `hne` (`a` or `b` other than the output)"))
-            match keptAt r with
-            | some j =>
-              let mut p ← `($hkept)
-              for _ in [0:j] do p ← `(($p).2)
-              if j + 1 < ks.length then p ← `(($p).1)
-              `(List.forall_mem_cons.2 ⟨⟨_, $p, $names⟩, $acc⟩)
-            | none =>
-              `(List.forall_mem_cons.2 ⟨by
-                first
-                  | obl_have g : ($V0).regs $(quote r)
-                  | fail $(no "obl_have gives it no value at the loop head")
-                exact ⟨_, g, $names⟩, $acc⟩)) (← `(fun _ h => nomatch h))
-          -- `n.kept` at round 0, the loop head itself, if a register of `rs` uses it
-          let keptC := mkCIdent (base ++ `kept)
-          let haveK ← if rs.any fun r => (keptAt r).isSome then
-              `(tactic| have $hkept := $keptC $hL $hsz $hS $h 0 (W := $V0) rfl)
-            else `(tactic| skip)
-          let body ← `(fun {$L : Launch} ($hL : Launch.Valid $L) {$xo $xa $xb $xm $xn $xK : Nat}
+        throwError "unsolved goals"
+      addDecl <| .thmDecl { name := base ++ `out, levelParams := [], type := ty, value := e }
+  catch ex =>
+    modify fun s => { s with messages := msgs0 }
+    throwError "mojo_kernel: mat: {n}.out does not elaborate: no path of the clause is \
+      discharged for a thread out of bounds by `RetWith.of_first`, `mojo_obl` and `mojo_ret` \
+      ({fnText}): {ex.toMessageData}"
+  addDocStringCore (base ++ `out) s!"**A thread of `{fnText}` out of bounds runs a path of the \
+    `mat` clause to `ret`** (generated by `mojo_kernel {n}`), for every launch `L` valid, block \
+    numbers `{xsN[0]!}` (output), `{xsN[1]!}`, `{xsN[2]!}`, sizes `{xsN[3]!}`, `{xsN[4]!}`, \
+    `{xsN[5]!}` below `2 ^ 31`, element type, encoder, alignment, row strides, tensors, cell \
+    width and bytes `bs` that are none at every thread out of bounds: every thread `k` of `L` \
+    out of bounds (its row at least `{xsN[3]!}`, or its row below `{xsN[3]!}` and its column at \
+    least `{xsN[4]!}`) with the facts of `Mat.Entry` at blocks `q0`, `q1`, `q2`, context `c`, \
+    memory `m'` and frame `f`, from a memory of `Elem` after `k` threads (from `m₀`) whose \
+    accesses to `{xsN[0]!}` are by threads in bounds (`Elem.Only`), runs some path of the \
+    clause from `f`'s entry valuation to `ret` (`RetWith`) with a memory of `Elem` after \
+    `k + 1` threads (it puts no bytes, `Elem.skip`) whose accesses to `{xsN[0]!}` are by \
+    threads in bounds. The proof is `RetWith.of_first` at a path whose blocks after the first \
+    have no effects: the path's facts by `decide +kernel`, its premises (the branch out of \
+    bounds among them) by `mojo_obl` at the thread's row and column, the memory by \
+    `mojo_ret`. It covers this one kernel and is `{n}.sound_mat`'s `Hout`."
+  -- `n.sound_mat`'s binders before `Hin`, and its call of `Kernel.sound_mat` at the run `hin` of
+  -- a thread in bounds (`n.sound_inv` has the same binders and call)
+  let matCommon (rest : Lean.Term) : TermElabM Lean.Term :=
+    `(fun {$L : Launch} ($hL : Launch.Valid $L)
+        ($hz : Launch.grid $L .z = 1 ∧ Launch.block $L .z = 1) {$xo $xa $xb $xm $xn $xK : Nat}
+        {$α : Type} [TorchLean.Storage $α] {$t : Ty} {$enc : $α → Val} {$al $sA $sB $sC : Nat}
+        {$x : TorchLean.Tensor $α [$xm, $sA]} {$y : TorchLean.Tensor $α [$xn, $sB]} {$mem : Mem}
+        $hC:ident $hne:ident $hbuf:ident $hx:ident $hy:ident $hsC:ident $hfit:ident
+        {$adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop} {$w : Nat}
+        {$bs : Nat → Option (List MemByte)} ($hsz : $xm < 2 ^ 31 ∧ $xn < 2 ^ 31 ∧ $xK < 2 ^ 31)
+        ($hbs : ∀ $k:ident, ¬ ($Sk) → $bs $k = none) => $rest)
+  let matCall (Tt hin : Lean.Term) : TermElabM Lean.Term := do
+    let hf ← Term.exprToSyntax hfnE
+    `(Kernel.sound_mat (contract := $cq) (prog := $Pstx) (fn := $fnstx) (paths := $pathsStx)
+        (chains := $chainsStx) (T := $Tt) (z := $zt) (al' := $alq) (m := $xm) (n := $xn)
+        (K := $xK) (t := $t) (enc := $enc) (al := $al) (o := $xo) (a := $xa) (b := $xb)
+        (sA := $sA) (sB := $sB) (sC := $sC) (x := $x) (y := $y) (mem := $mem) (adm := $adm)
+        (w := $w) (bs := $bs) $hL $hz (by decide +kernel) (by decide +kernel) rfl $namesC
+        ⟨rfl, rfl, rfl⟩ ⟨rfl, rfl, rfl⟩
+        (Layout.Codec.ptrArg _ $spq (by decide +kernel) (by decide +kernel) rfl rfl rfl)
+        ⟨by decide, by decide⟩ (fun _ _ => ⟨rfl, rfl, rfl⟩) $hC $hne $hbuf $hx $hy $hsC $hfit
+        (fun ch oracle _ => $startsC $L $xo $xa $xb $xm $xn $xK $hC ch oracle) $hin
+        (fun _ _ _ _ _ _ _ _ _ _ _ hk hS _ h hE hO => $outC $hL $hsz $hbs hk hS h hE hO)
+        (hfn := $hf))
+  liftTermElabM <| Term.withoutErrToSorry do
+    let Tt ← Term.exprToSyntax (toExpr T)
+    let body ← matCommon (← `(fun $Hin:ident => $(← matCall Tt Hin)))
+    let e ← Term.elabTerm body none
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let e ← instantiateMVars e
+    let ty ← instantiateMVars (← inferType e)
+    if e.hasSorry || e.hasExprMVar || ty.hasExprMVar then
+      throwError "mojo_kernel: mat: {n}.sound_mat does not elaborate ({fnText})"
+    addDecl <| .thmDecl { name := base ++ `sound_mat, levelParams := [], type := ty, value := e }
+  addDocStringCore (base ++ `sound_mat) s!"**The kernel theorem of `{fnText}` from its \
+    threads' runs** (generated by `mojo_kernel {n}`): `Kernel.sound_mat` \
+    {if contract then "(contract := true) " else ""}at `{fnText}` with every premise that \
+    depends only on the program discharged (the paths and the chains of the `mat` clause by \
+    `decide +kernel`, the parameters and their `byval` types by `rfl`, the names by \
+    `{n}.names`, the codec of the struct by `Layout.Codec.ptrArg`, the `withAttrs` of the \
+    sizes by `rfl`, the start by `{n}.starts`, the run of a thread out of bounds, `Hout`, by \
+    `{n}.out`). For every launch valid with `z` sides 1, block numbers `{xsN[0]!}` (output), \
+    `{xsN[1]!}`, `{xsN[2]!}` (inputs), sizes `{xsN[3]!}`, `{xsN[4]!}`, `{xsN[5]!}` below \
+    `2 ^ 31`, element type, encoder, alignment, row strides, tensors and caller's memory with \
+    the memory premises of `Kernel.sound_mat`, admission, cell width and bytes `bs` that are \
+    none at every thread out of bounds: if `Hin` holds (a thread in bounds, with the facts of \
+    `Mat.Entry`, runs some sequence of loops of the clause to `ret`), `{fnText}` is sound on \
+    `Mat.args` (`Kernel.Sound`) for the observation of the blocks and `Elem.Out` at the 2-D \
+    cells. It covers this one kernel; `Hin` is the user's."
+  if inv then
+    let some [I, H, th, C, iI, W, hW] := some (matInvBinders.map mkIdent)
+      | throwError "unreachable"
+    let runInvC := mkCIdent (base ++ `runInv)
+    -- the one chain and its one loop as syntax, in the elaboration that uses them
+    let invChain : TermElabM (Lean.Term × Lean.Term) := do
+      let chE ← Term.elabTermEnsuringType chainsStx chainsTy
+      Term.synthesizeSyntheticMVarsNoPostponing
+      let .ok (Ce, Le) ← matInvChain (← instantiateMVars chE) | throwError "unreachable"
+      return (← Term.exprToSyntax Ce, ← Term.exprToSyntax Le)
+    -- the first goal `⊢ …` an error's text shows, without the goal's hypotheses
+    let goalOf (s : String) : Option String := match s.splitOn "⊢ " with
+      | _ :: g :: _ => some ("⊢ " ++ ((g.splitOn "\n\n").headD g))
+      | _ => none
+    -- the first error of a failed attempt (a tactic's) after the messages `ms`, from its first
+    -- goal on if it shows one; else the exception's message
+    let why (ms : MessageLog) (ex : Exception) : CommandElabM String := do
+      match (((← get).messages.toList.drop ms.toList.length).filter
+          (·.severity matches .error)).head? with
+      | some m => do
+        let s ← liftTermElabM m.data.toString
+        pure ((goalOf s).getD s)
+      | none => liftTermElabM ex.toMessageData.toString
+    -- the start of the error of a register of `LoopSeg.bases` that `hr` below does not
+    -- discharge, after which it names the register and the cause
+    let premiseMark := "`Mat.Head.iterate`'s premise on the registers `LoopSeg.bases` fails"
+    -- `Mat.Head.iterate`'s premise `LoopSeg.loadsFrom` at `LoopSeg.bases`, false: the blocks
+    -- of the loop path at which it fails, evaluated above
+    unless badS.isEmpty && badL.isEmpty do
+      let blocks (ls : List Nat) : String :=
+        (if ls.length == 1 then "block " else "blocks ") ++ ", ".intercalate (ls.map rname)
+      let parts := (if badS.isEmpty then [] else [s!"{blocks badS} of the loop path stores"]) ++
+        if badL.isEmpty then [] else [s!"{blocks badL} of the loop path loads through a \
+          pointer whose base is not a register the loop keeps"]
+      throwError "mojo_kernel: mat: inv: {n}.runInv does not elaborate: `Mat.Head.iterate`'s \
+        premise `LoopSeg.loadsFrom` at `LoopSeg.bases` ({", ".intercalate (rs.map rname)}) is \
+        false: {"; ".intercalate parts} ({fnText})"
+    -- `n.kept`: each register the loop keeps at the head of every round, with its value at the
+    -- loop head by `obl_have`; on failure, `obl_have`'s and the elaborator's messages are dropped
+    let msgsK := (← get).messages
+    let mut opnK : List Nat := []
+    try
+      opnK ← liftTermElabM <| Term.withoutErrToSorry do
+        let Tt ← Term.exprToSyntax (toExpr T)
+        let (Cs, Ls) ← invChain
+        let V0 ← `(Valuation.roundWith $cq ($Cs).l ($Cs).S ($Cs).E (Valuation.entry $c 0 $m' $f))
+        let hf := mkIdent `hf
+        let gs := (List.range ks.length).toArray.map fun j => mkIdent (.mkSimple s!"g{j}")
+        let tys ← ks.toArray.mapM fun r => `(($V0).regs $(quote r))
+        -- `opn`: the registers whose value is stated as the one at the loop head, unevaluated
+        let mk (opn : List Nat) : TermElabM (Expr × Expr) := do
+          let eqs ← ks.toArray.mapM fun r =>
+            if opn.contains r then `(($W).regs $(quote r) = ($V0).regs $(quote r))
+            else `(($W).regs $(quote r) = some _)
+          let ps ← (ks.toArray.zip gs).mapM fun (r, g) => do
+            let p ← `((congrArg (fun V : Valuation => V.regs $(quote r)) $hW).trans
+              (LoopSeg.kept_round (c := $cq) (L := $Ls) (by decide +kernel) $hf $g $iI))
+            if opn.contains r then `(($p).trans ($g).symm) else pure p
+          let concl ← if eqs.isEmpty then `(True) else
+            eqs.pop.foldrM (fun e acc => `($e ∧ $acc)) eqs.back!
+          let pf ← if ps.isEmpty then `(trivial) else `(⟨$[$ps],*⟩)
+          let body ← `(fun {$L : Launch} ($hL : Launch.Valid $L)
+              {$xo $xa $xb $xm $xn $xK : Nat}
               {$α : Type} [TorchLean.Storage $α] {$t : Ty} {$enc : $α → Val}
               {$al $sA $sB $sC : Nat} {$x : TorchLean.Tensor $α [$xm, $sA]}
-              {$y : TorchLean.Tensor $α [$xn, $sB]} {$w : Nat} {$bs : Nat → Option (List MemByte)}
+              {$y : TorchLean.Tensor $α [$xn, $sB]}
               ($hsz : $xm < 2 ^ 31 ∧ $xn < 2 ^ 31 ∧ $xK < 2 ^ 31) {$k $q0 $q1 $q2 : Nat}
-              {$c : Ctx} {$m₀ $m' : Mem} {$f : Frame} ($hS : $Sk)
+              {$c : Ctx} {$m' : Mem} {$f : Frame} ($hS : $Sk)
               ($h : Mat.Entry $Pstx $fnstx $L $Tt $zt $alq $t $enc $al $xo $xa $xb $xK $sC $x $y
-                $k $c $q0 $q1 $q2 $m' $f) ($hne : $xa ≠ $xo ∧ $xb ≠ $xo)
-              ($hE : Elem $m₀ $xo $w $cellF $bs $k $m') ($hO : Elem.Only $xo $SF $m')
-              {$I : Nat → Valuation → Prop}
-              ($H : LoopIterWith $cq $Ls $V ($Cs).l ($Cs).S ($Cs).E $Q (max $xK 0) $Ft $I) =>
-            show ∃ $C:ident ∈ $chainsStx, RetLsWith $cq $Q ($C).loops $V ($C).l ($C).ds ($C).S
-                ($C).E from
-              ⟨$Cs, List.mem_singleton_self _, RetLsWith.of_iter (L := $Ls) rfl
-                (by
-                  clear $H $hE $hO
-                  obtain ⟨⟨hcp, hce, -⟩, hfn, ⟨hr0, hr1, hr2, hp0, hp1, hp2⟩, ⟨hv0, hv1, hv2⟩,
-                    ⟨hr3, hr4, hr5⟩, -, -, ⟨hbC, -⟩⟩ := $h
-                  obtain ⟨hm, hn, hK⟩ := $hsz
-                  obtain ⟨hk, hX, hY⟩ := $hS
-                  replace hX : $sx < $xm := hX
-                  replace hY : $sy < $xn := hY
-                  mojo_obl)
-                (by
-                  clear $H
-                  $haveK:tactic
-                  obtain ⟨⟨hcp, hce, hcw⟩, hfn, ⟨hr0, hr1, hr2, hp0, hp1, hp2⟩, ⟨hv0, hv1, hv2⟩,
-                    ⟨hr3, hr4, hr5⟩, hbA, hbB, hbC⟩ := $h
-                  exact Mat.Head.iterate (c := $cq) (L := $Ls) (rs := $(quote rs))
-                    (by decide +kernel) (by mojo_inv) $hr)
-                $H⟩)
+                $k $c $q0 $q1 $q2 $m' $f) ($iI : Nat) {$W : Valuation}
+              ($hW : $W = (Valuation.roundWith $cq ($Ls).h ($Ls).H ($Ls).B)^[$iI] $V0) =>
+            show $concl from by
+              -- copies: the conclusion's values are holes over the binders, so the goal stays
+              have h' := $h
+              have hsz' := $hsz
+              have hS' := $hS
+              obtain ⟨⟨hcp, hce, hcw⟩, hfn, ⟨hr0, hr1, hr2, hp0, hp1, hp2⟩, ⟨hv0, hv1, hv2⟩,
+                ⟨hr3, hr4, hr5⟩, hbA, hbB, hbC⟩ := h'
+              obtain ⟨hm, hn, hK⟩ := hsz'
+              obtain ⟨hk, hX, hY⟩ := hS'
+              replace hX : $sx < $xm := hX
+              replace hY : $sy < $xn := hY
+              have $hf : ($V0).fn = $fnstx := by mojo_inv
+              obl_have $[$gs:ident : $tys],*
+              -- the thread's index as `Launch.index`, as `hS` states it
+              try simp only [← Launch.index.eq_1] at $[$gs:ident]*
+              exact $pf)
           let e ← Term.elabTerm body none
           Term.synthesizeSyntheticMVarsNoPostponing
           let e ← instantiateMVars e
           let ty ← instantiateMVars (← inferType e)
           if e.hasSorry || e.hasExprMVar || ty.hasExprMVar then
             throwError "unsolved goals"
-          addDecl <| .thmDecl { name := base ++ `runInv, levelParams := [], type := ty, value := e }
-      catch ex =>
-        let why ← why msgs ex
-        let logged := ((← get).messages.toList.drop msgs.toList.length).any
-          (·.severity matches .error)
-        modify fun s => { s with messages := msgs }
-        -- a register of `LoopSeg.bases` that `hr` does not discharge, with no error before: its
-        -- `fail`, the exception, names it in its first line, and its goal follows the hypotheses
-        let t ← liftTermElabM ex.toMessageData.toString
-        if !logged && t.startsWith premiseMark then
-          throwError "mojo_kernel: mat: inv: {n}.runInv does not elaborate: \
-            {(t.splitOn "\n").headD t} ({fnText}): {(goalOf t).getD ""}"
-        throwError "mojo_kernel: mat: inv: {n}.runInv does not elaborate: the edge into the loop \
-          is not discharged by mojo_obl at the thread's 2-D index facts, or `Mat.Head` at the loop \
-          head is not proved by mojo_inv ({fnText}): {why}"
-      addDocStringCore (base ++ `runInv) s!"**A thread of `{fnText}` in bounds runs the `mat` \
-        clause's chain to `ret`, from an invariant** (generated by `mojo_kernel {n}`, `inv`): for \
-        every launch `L` valid, block numbers `{xsN[0]!}` (output), `{xsN[1]!}`, `{xsN[2]!}`, \
-        sizes `{xsN[3]!}`, `{xsN[4]!}`, `{xsN[5]!}` below `2 ^ 31`, element type, encoder, \
-        alignment, row strides, tensors, cell width, bytes `bs`, thread `k` in bounds (`hS`), \
-        blocks `q0`, `q1`, `q2`, context `c`, memories `m₀` and `m'` and frame `f` with the \
-        facts of `Mat.Entry` (`h`), `a` and `b` other than the output (`hne`), a memory `m'` of \
-        `Elem` after `k` threads (from `m₀`) with `Elem.Only` (`hE`, `hO`) and invariant `I`: if \
-        `I` is an invariant of the chain's loop at the heads of its rounds for the trip count \
-        `max {xsN[5]!} 0`, `smax({xsN[5]!}, 0)`, one round for each index below the size \
-        `{xsN[5]!}` (`H : LoopIterWith`, at the iterates of the round from the loop head's entry \
-        valuation after the chain's path in: `I 0` there; at the head of every round \
-        `i < max {xsN[5]!} 0` with the thread's context and round `i`'s step count where \
-        `Mat.Head` (the function, the buffers of `Mat.Entry`, `Elem` after `k` threads and \
-        `Elem.Only`) and `I i` hold, the round's premises (`RoundWith`) and `I (i + 1)` after it; \
-        at the head of round `max {xsN[5]!} 0` with those facts and `I (max {xsN[5]!} 0)`, the \
-        path out to `ret` with `Elem` after `k + 1` threads and `Elem.Only`, `RetWith`), the \
-        thread runs the chain from `f`'s entry valuation to `ret` \
-        (`RetLsWith`), the conclusion of `{n}.sound_mat`'s premise `Hin`. The proof is \
-        `RetLsWith.of_iter`, with the edge into the loop by `mojo_obl` at the thread's row and \
-        column, and `Mat.Head` at every head by mojo_inv at the loop head and \
-        `Mat.Head.iterate` (the loop reads memory only through the registers it keeps \
-        `LoopSeg.bases`, numbers `{rs}`, by `decide +kernel`, each a pointer to `a` or `b` at the \
-        loop head by `{n}.kept` at round 0, or by `obl_have` for a register that `{n}.kept` \
-        states by its value at the loop head). The registers the loop keeps have their loop-head \
-        values at every head (`{n}.kept`, `LoopSeg.kept_round`), so `I` need not carry them. \
-        It covers this one kernel, whose chain is one loop with no nested loop; for a loop that \
-        runs another number of rounds than `max {xsN[5]!} 0`, `H` does not hold."
+          pure (e, ty)
+        let (e, ty) ← mk []
+        -- the registers whose value `obl_have` gives only as `Classical.choose …`
+        let opn ← forallTelescope ty fun _ b => do
+          let mut b := b
+          let mut acc : Array Nat := #[]
+          for j in [0:ks.length] do
+            let cj := if j + 1 < ks.length then b.appFn!.appArg! else b
+            if (cj.find? (·.isConstOf ``Classical.choose)).isSome then acc := acc.push ks[j]!
+            if j + 1 < ks.length then b := b.appArg!
+          pure acc.toList
+        let (e, ty) ← if opn.isEmpty then pure (e, ty) else mk opn
+        addDecl <| .thmDecl { name := base ++ `kept, levelParams := [], type := ty, value := e }
+        pure opn
+    catch ex =>
+      let why ← why msgsK ex
+      modify fun s => { s with messages := msgsK }
+      throwError "mojo_kernel: mat: inv: {n}.kept does not elaborate: the function at the loop \
+        head is not proved by mojo_inv, or a register the loop keeps (`LoopSeg.kept`, numbers \
+        {ks}) has no value there by obl_have ({fnText}): {why}"
+    let opnText := if opnK.isEmpty then "" else s!", except each of `{opnK}`, whose value \
+      there `obl_have` gives only as a `Classical.choose`, which has at `W` its value at `V₀`"
+    addDocStringCore (base ++ `kept) s!"**The registers that the loop of `{fnText}` keeps, at \
+      the head of every round** (generated by `mojo_kernel {n}`, `inv`): for every launch `L` \
+      valid, block numbers `{xsN[0]!}` (output), `{xsN[1]!}`, `{xsN[2]!}`, sizes `{xsN[3]!}`, \
+      `{xsN[4]!}`, `{xsN[5]!}` below `2 ^ 31`, element type, encoder, alignment, row strides, \
+      tensors, thread `k` in bounds (`hS`), blocks `q0`, `q1`, `q2`, context `c`, memory `m'` \
+      and frame `f` with the facts of `Mat.Entry` (`h`), count `i` and the head `W` of round \
+      `i` (`hW`: the `i`-th iterate of the round from the loop head's entry valuation after \
+      the chain's path in, as in `{n}.runInv`): each register that the loop keeps \
+      (`LoopSeg.kept`, numbers `{ks}`, in that order) has at `W` the value that `obl_have` \
+      computes at the loop head `V₀` (the thread's index as `Launch.index`){opnText}. The \
+      proof is `LoopSeg.kept_round` at each (`decide +kernel`), with the \
+      function at the loop head by mojo_inv. It covers this one kernel."
+    -- the messages before `n.runInv`: on failure, `mojo_obl`'s and the elaborator's are dropped
+    let msgs := (← get).messages
+    try
       liftTermElabM <| Term.withoutErrToSorry do
         let Tt ← Term.exprToSyntax (toExpr T)
         let (Cs, Ls) ← invChain
-        let thTy ← `(Mat.Thread $Pstx $fnstx $L $Tt $zt $alq $t $enc $al $xo $xa $xb $xK $sC $x $y
-          $adm $w $bs)
-        let Qth ← `(fun $me:ident => Elem ($th).m₀ $xo $w $cellF $bs (($th).k + 1) $me ∧
-          Elem.Only $xo $SF $me)
-        let hTy ← `(∀ $th:ident : $thTy, LoopIterWith $cq $Ls
-          (Valuation.entry ($th).c 0 ($th).m' ($th).f) ($Cs).l ($Cs).S ($Cs).E $Qth (max $xK 0)
-          (Mat.Head $Pstx $fnstx $t $enc $al $xo $xa $xb $sC $x $y $w $cellF $bs ($th).k
-            ($th).m₀ $SF) ($I $th))
-        let hin ← `(fun ch oracle ha k q0 q1 q2 c m₀ m' f hS hω h hE hO =>
-          $runInvC $hL $hsz hS h $hne hE hO
-            ($H ⟨ch, oracle, ha, k, q0, q1, q2, c, m₀, m', f, hS, hω, h, hE, hO⟩))
-        let body ← matCommon (← `(fun {$I : $thTy → Nat → Valuation → Prop} ($H : $hTy) =>
-          $(← matCall Tt hin)))
+        -- the thread's entry valuation and the memory predicate at `ret`
+        let V ← `(Valuation.entry $c 0 $m' $f)
+        let Q ← `(fun $me:ident =>
+          Elem $m₀ $xo $w $cellF $bs ($k + 1) $me ∧ Elem.Only $xo $SF $me)
+        -- the loop head's entry valuation and the facts at the head of every round
+        let V0 ← `(Valuation.roundWith $cq ($Cs).l ($Cs).S ($Cs).E $V)
+        let Ft ← `(Mat.Head $Pstx $fnstx $t $enc $al $xo $xa $xb $sC $x $y $w $cellF $bs $k
+          $m₀ $SF)
+        -- each register of `rs` at the loop head, a pointer to `a` or `b`: its value there by
+        -- `n.kept` at round 0 (`hkept`, the position of the register in `ks`), or by `obl_have`
+        -- where `n.kept` states the register by its value at the loop head (`opnK`); if not, an
+        -- error naming the register (`premiseMark`, read by the refusal below)
+        let hkept := mkIdent `hkept
+        let keptAt (r : Nat) : Option Nat := if opnK.contains r then none else List.idxOf? r ks
+        let hr ← rs.foldrM (fun r acc => do
+          let no (s : String) : TSyntax `str :=
+            Syntax.mkStrLit s!"{premiseMark} at {rname r}: {s}"
+          let names ← `(by
+            try simp only [Val.NamesIn]
+            first
+              | exact ($hne).1
+              | exact ($hne).2
+              | fail $(no "its value at the loop head is not shown to name a block other \
+                  than the output's by `hne` (`a` or `b` other than the output)"))
+          match keptAt r with
+          | some j =>
+            let mut p ← `($hkept)
+            for _ in [0:j] do p ← `(($p).2)
+            if j + 1 < ks.length then p ← `(($p).1)
+            `(List.forall_mem_cons.2 ⟨⟨_, $p, $names⟩, $acc⟩)
+          | none =>
+            `(List.forall_mem_cons.2 ⟨by
+              first
+                | obl_have g : ($V0).regs $(quote r)
+                | fail $(no "obl_have gives it no value at the loop head")
+              exact ⟨_, g, $names⟩, $acc⟩)) (← `(fun _ h => nomatch h))
+        -- `n.kept` at round 0, the loop head itself, if a register of `rs` uses it
+        let keptC := mkCIdent (base ++ `kept)
+        let haveK ← if rs.any fun r => (keptAt r).isSome then
+            `(tactic| have $hkept := $keptC $hL $hsz $hS $h 0 (W := $V0) rfl)
+          else `(tactic| skip)
+        let body ← `(fun {$L : Launch} ($hL : Launch.Valid $L) {$xo $xa $xb $xm $xn $xK : Nat}
+            {$α : Type} [TorchLean.Storage $α] {$t : Ty} {$enc : $α → Val}
+            {$al $sA $sB $sC : Nat} {$x : TorchLean.Tensor $α [$xm, $sA]}
+            {$y : TorchLean.Tensor $α [$xn, $sB]} {$w : Nat} {$bs : Nat → Option (List MemByte)}
+            ($hsz : $xm < 2 ^ 31 ∧ $xn < 2 ^ 31 ∧ $xK < 2 ^ 31) {$k $q0 $q1 $q2 : Nat}
+            {$c : Ctx} {$m₀ $m' : Mem} {$f : Frame} ($hS : $Sk)
+            ($h : Mat.Entry $Pstx $fnstx $L $Tt $zt $alq $t $enc $al $xo $xa $xb $xK $sC $x $y
+              $k $c $q0 $q1 $q2 $m' $f) ($hne : $xa ≠ $xo ∧ $xb ≠ $xo)
+            ($hE : Elem $m₀ $xo $w $cellF $bs $k $m') ($hO : Elem.Only $xo $SF $m')
+            {$I : Nat → Valuation → Prop}
+            ($H : LoopIterWith $cq $Ls $V ($Cs).l ($Cs).S ($Cs).E $Q (max $xK 0) $Ft $I) =>
+          show ∃ $C:ident ∈ $chainsStx, RetLsWith $cq $Q ($C).loops $V ($C).l ($C).ds ($C).S
+              ($C).E from
+            ⟨$Cs, List.mem_singleton_self _, RetLsWith.of_iter (L := $Ls) rfl
+              (by
+                clear $H $hE $hO
+                obtain ⟨⟨hcp, hce, -⟩, hfn, ⟨hr0, hr1, hr2, hp0, hp1, hp2⟩, ⟨hv0, hv1, hv2⟩,
+                  ⟨hr3, hr4, hr5⟩, -, -, ⟨hbC, -⟩⟩ := $h
+                obtain ⟨hm, hn, hK⟩ := $hsz
+                obtain ⟨hk, hX, hY⟩ := $hS
+                replace hX : $sx < $xm := hX
+                replace hY : $sy < $xn := hY
+                mojo_obl)
+              (by
+                clear $H
+                $haveK:tactic
+                obtain ⟨⟨hcp, hce, hcw⟩, hfn, ⟨hr0, hr1, hr2, hp0, hp1, hp2⟩, ⟨hv0, hv1, hv2⟩,
+                  ⟨hr3, hr4, hr5⟩, hbA, hbB, hbC⟩ := $h
+                exact Mat.Head.iterate (c := $cq) (L := $Ls) (rs := $(quote rs))
+                  (by decide +kernel) (by mojo_inv) $hr)
+              $H⟩)
         let e ← Term.elabTerm body none
         Term.synthesizeSyntheticMVarsNoPostponing
         let e ← instantiateMVars e
         let ty ← instantiateMVars (← inferType e)
         if e.hasSorry || e.hasExprMVar || ty.hasExprMVar then
-          throwError "mojo_kernel: mat: inv: {n}.sound_inv does not elaborate ({fnText})"
-        addDecl <|
-          .thmDecl { name := base ++ `sound_inv, levelParams := [], type := ty, value := e }
-      addDocStringCore (base ++ `sound_inv) s!"**The kernel theorem of `{fnText}` from an \
-        invariant of its loop** (generated by `mojo_kernel {n}`, `inv`): `{n}.sound_mat`'s \
-        statement with the run of a thread in bounds `Hin` replaced by one premise `H` on every \
-        thread in bounds with its facts (`Mat.Thread`): the caller's invariant `I th` is an \
-        invariant of the chain's loop at the heads of its rounds at the thread for the trip \
-        count `max {xsN[5]!} 0` (`LoopIterWith` with `Mat.Head` at each head, as in \
-        `{n}.runInv`). The proof is `Kernel.sound_mat` at `{n}.sound_mat`'s arguments with `Hin` \
-        by `{n}.runInv` at each thread. It covers this one kernel; `I` and `H` are the user's."
-  catch e =>
-    setEnv env0
-    throw e
-
-/-- `elabMatCore` with the environment restored when it refuses the command, so that a refused
-command adds nothing (the definitions of derived paths and chains among them). -/
-unsafe def elabMat (stx : Syntax) : CommandElabM Unit := do
-  let env ← getEnv
-  try elabMatCore stx catch e =>
-    setEnv env
-    throw e
+          throwError "unsolved goals"
+        addDecl <| .thmDecl { name := base ++ `runInv, levelParams := [], type := ty, value := e }
+    catch ex =>
+      let why ← why msgs ex
+      let logged := ((← get).messages.toList.drop msgs.toList.length).any
+        (·.severity matches .error)
+      modify fun s => { s with messages := msgs }
+      -- a register of `LoopSeg.bases` that `hr` does not discharge, with no error before: its
+      -- `fail`, the exception, names it in its first line, and its goal follows the hypotheses
+      let t ← liftTermElabM ex.toMessageData.toString
+      if !logged && t.startsWith premiseMark then
+        throwError "mojo_kernel: mat: inv: {n}.runInv does not elaborate: \
+          {(t.splitOn "\n").headD t} ({fnText}): {(goalOf t).getD ""}"
+      throwError "mojo_kernel: mat: inv: {n}.runInv does not elaborate: the edge into the loop \
+        is not discharged by mojo_obl at the thread's 2-D index facts, or `Mat.Head` at the loop \
+        head is not proved by mojo_inv ({fnText}): {why}"
+    addDocStringCore (base ++ `runInv) s!"**A thread of `{fnText}` in bounds runs the `mat` \
+      clause's chain to `ret`, from an invariant** (generated by `mojo_kernel {n}`, `inv`): for \
+      every launch `L` valid, block numbers `{xsN[0]!}` (output), `{xsN[1]!}`, `{xsN[2]!}`, \
+      sizes `{xsN[3]!}`, `{xsN[4]!}`, `{xsN[5]!}` below `2 ^ 31`, element type, encoder, \
+      alignment, row strides, tensors, cell width, bytes `bs`, thread `k` in bounds (`hS`), \
+      blocks `q0`, `q1`, `q2`, context `c`, memories `m₀` and `m'` and frame `f` with the \
+      facts of `Mat.Entry` (`h`), `a` and `b` other than the output (`hne`), a memory `m'` of \
+      `Elem` after `k` threads (from `m₀`) with `Elem.Only` (`hE`, `hO`) and invariant `I`: if \
+      `I` is an invariant of the chain's loop at the heads of its rounds for the trip count \
+      `max {xsN[5]!} 0`, `smax({xsN[5]!}, 0)`, one round for each index below the size \
+      `{xsN[5]!}` (`H : LoopIterWith`, at the iterates of the round from the loop head's entry \
+      valuation after the chain's path in: `I 0` there; at the head of every round \
+      `i < max {xsN[5]!} 0` with the thread's context and round `i`'s step count where \
+      `Mat.Head` (the function, the buffers of `Mat.Entry`, `Elem` after `k` threads and \
+      `Elem.Only`) and `I i` hold, the round's premises (`RoundWith`) and `I (i + 1)` after it; \
+      at the head of round `max {xsN[5]!} 0` with those facts and `I (max {xsN[5]!} 0)`, the \
+      path out to `ret` with `Elem` after `k + 1` threads and `Elem.Only`, `RetWith`), the \
+      thread runs the chain from `f`'s entry valuation to `ret` \
+      (`RetLsWith`), the conclusion of `{n}.sound_mat`'s premise `Hin`. The proof is \
+      `RetLsWith.of_iter`, with the edge into the loop by `mojo_obl` at the thread's row and \
+      column, and `Mat.Head` at every head by mojo_inv at the loop head and \
+      `Mat.Head.iterate` (the loop reads memory only through the registers it keeps \
+      `LoopSeg.bases`, numbers `{rs}`, by `decide +kernel`, each a pointer to `a` or `b` at the \
+      loop head by `{n}.kept` at round 0, or by `obl_have` for a register that `{n}.kept` \
+      states by its value at the loop head). The registers the loop keeps have their loop-head \
+      values at every head (`{n}.kept`, `LoopSeg.kept_round`), so `I` need not carry them. \
+      It covers this one kernel, whose chain is one loop with no nested loop; for a loop that \
+      runs another number of rounds than `max {xsN[5]!} 0`, `H` does not hold."
+    liftTermElabM <| Term.withoutErrToSorry do
+      let Tt ← Term.exprToSyntax (toExpr T)
+      let (Cs, Ls) ← invChain
+      let thTy ← `(Mat.Thread $Pstx $fnstx $L $Tt $zt $alq $t $enc $al $xo $xa $xb $xK $sC $x $y
+        $adm $w $bs)
+      let Qth ← `(fun $me:ident => Elem ($th).m₀ $xo $w $cellF $bs (($th).k + 1) $me ∧
+        Elem.Only $xo $SF $me)
+      let hTy ← `(∀ $th:ident : $thTy, LoopIterWith $cq $Ls
+        (Valuation.entry ($th).c 0 ($th).m' ($th).f) ($Cs).l ($Cs).S ($Cs).E $Qth (max $xK 0)
+        (Mat.Head $Pstx $fnstx $t $enc $al $xo $xa $xb $sC $x $y $w $cellF $bs ($th).k
+          ($th).m₀ $SF) ($I $th))
+      let hin ← `(fun ch oracle ha k q0 q1 q2 c m₀ m' f hS hω h hE hO =>
+        $runInvC $hL $hsz hS h $hne hE hO
+          ($H ⟨ch, oracle, ha, k, q0, q1, q2, c, m₀, m', f, hS, hω, h, hE, hO⟩))
+      let body ← matCommon (← `(fun {$I : $thTy → Nat → Valuation → Prop} ($H : $hTy) =>
+        $(← matCall Tt hin)))
+      let e ← Term.elabTerm body none
+      Term.synthesizeSyntheticMVarsNoPostponing
+      let e ← instantiateMVars e
+      let ty ← instantiateMVars (← inferType e)
+      if e.hasSorry || e.hasExprMVar || ty.hasExprMVar then
+        throwError "mojo_kernel: mat: inv: {n}.sound_inv does not elaborate ({fnText})"
+      addDecl <|
+        .thmDecl { name := base ++ `sound_inv, levelParams := [], type := ty, value := e }
+    addDocStringCore (base ++ `sound_inv) s!"**The kernel theorem of `{fnText}` from an \
+      invariant of its loop** (generated by `mojo_kernel {n}`, `inv`): `{n}.sound_mat`'s \
+      statement with the run of a thread in bounds `Hin` replaced by one premise `H` on every \
+      thread in bounds with its facts (`Mat.Thread`): the caller's invariant `I th` is an \
+      invariant of the chain's loop at the heads of its rounds at the thread for the trip \
+      count `max {xsN[5]!} 0` (`LoopIterWith` with `Mat.Head` at each head, as in \
+      `{n}.runInv`). The proof is `Kernel.sound_mat` at `{n}.sound_mat`'s arguments with `Hin` \
+      by `{n}.runInv` at each thread. It covers this one kernel; `I` and `H` are the user's."
 
 /-- Step 5 of `elabMojoKernel`: for a kernel `fnC` (a constant) of a program without globals,
 with no launch limit, the arguments `n.args` from the clauses (a buffer's `byval` struct with a
@@ -1998,7 +2011,7 @@ unsafe def elabMojoKernel (stx : Syntax) (args : Bool := true) : CommandElabM Un
     let fne ← instantiateMVars fne
     pure (← evalExpr Program (mkConst ``Program) Pe, ← evalExpr Func (mkConst ``Func) fne,
       fne.consumeMData.constName?)
-  -- 1. the clauses
+  -- 1. the clauses (the entry check, `entryProof`, after the shape checks below)
   if let some e := clauseError fn.params bufs scalars ptrs then
     throwError "mojo_kernel: {e} ({fnText})"
   let contract := !stx[10].isNone
@@ -2084,9 +2097,10 @@ unsafe def elabMojoKernel (stx : Syntax) (args : Bool := true) : CommandElabM Un
       Term.synthesizeSyntheticMVarsNoPostponing
       evalExpr Ty (mkConst ``Ty) (← instantiateMVars e)
     pure (some (rd, wr, T, sp, z, t))
-  -- everything below is added after the checks; a loop clause whose discharger leaves an
-  -- obligation restores this environment, so that a refused command adds nothing
-  let env0 ← getEnv
+  -- the entry check (`entryProof`), after the shape checks, before any declaration
+  let hfnE ← liftTermElabM <| entryProof Pstx fnstx fnText
+  -- everything below is added after the checks (a refused command adds nothing: the environment
+  -- from before it is restored, `rollback`)
   let bns ← kernelSumDefs base fn fnText sums alloca contract
   let pathText := kernelPathText fn
   let pathsN ← kernelPathsDef base fn fnText bns ps hdrs.length
@@ -2110,27 +2124,24 @@ unsafe def elabMojoKernel (stx : Syntax) (args : Bool := true) : CommandElabM Un
       let cls : List LoopClause ← (loopStxs.zip loops).mapM fun (g, h, bk, ou) => do
         return (h, phiCount fn (lbl h), bk, ou, ← terms g,
           if g[7].isNone then none else some g[7][1], blk h, pt bk, pt ou)
-      try
-        some <$> elabLoopClause n ns Pstx fnstx fnText (pathText en) bns lbl en cls contract
-      catch e =>
-        setEnv env0
-        throw e
+      some <$> elabLoopClause n ns Pstx fnstx fnText (pathText en) bns lbl en cls contract
   -- 4. the kernel theorem from the remaining premises
   let soundN := base ++ `sound_of
   liftTermElabM do
+    let hf ← Term.exprToSyntax hfnE
     let thm ← match chainsN? with
       | none =>
-        if alloca then `(@Kernel.sound_of_chainsAt (hfn := rfl) true $(quote contract) $Pstx $fnstx
-          L args m adm β obs R $(mkCIdent pathsN) [] $(mkCIdent (base ++ `covers)) rfl)
-        else if contract then `(@Kernel.sound_of_chainsAt (hfn := rfl) false true $Pstx $fnstx L
-          args m adm β obs R $(mkCIdent pathsN) [] $(mkCIdent (base ++ `covers)) rfl)
-        else `(@Kernel.sound_of_paths (hfn := rfl) false $Pstx $fnstx L args m adm β obs R
+        if alloca then `(@Kernel.sound_of_chainsAt (hfn := $hf) true $(quote contract)
+          $Pstx $fnstx L args m adm β obs R $(mkCIdent pathsN) [] $(mkCIdent (base ++ `covers)) rfl)
+        else if contract then `(@Kernel.sound_of_chainsAt (hfn := $hf) false true $Pstx
+          $fnstx L args m adm β obs R $(mkCIdent pathsN) [] $(mkCIdent (base ++ `covers)) rfl)
+        else `(@Kernel.sound_of_paths (hfn := $hf) false $Pstx $fnstx L args m adm β obs R
           $(mkCIdent pathsN) $(mkCIdent (base ++ `covers)))
       | some chainsN =>
-        if contract then `(@Kernel.sound_of_chainsAt (hfn := rfl) false true $Pstx $fnstx L args m
-          adm β obs R $(mkCIdent pathsN) $(mkCIdent chainsN) $(mkCIdent (base ++ `covers))
+        if contract then `(@Kernel.sound_of_chainsAt (hfn := $hf) false true $Pstx $fnstx
+          L args m adm β obs R $(mkCIdent pathsN) $(mkCIdent chainsN) $(mkCIdent (base ++ `covers))
           $(mkCIdent (base ++ `coversChains)))
-        else `(@Kernel.sound_of_chains (hfn := rfl) $Pstx $fnstx L args m adm β obs R
+        else `(@Kernel.sound_of_chains (hfn := $hf) $Pstx $fnstx L args m adm β obs R
           $(mkCIdent pathsN) $(mkCIdent chainsN) $(mkCIdent (base ++ `covers))
           $(mkCIdent (base ++ `coversChains)))
     let e ← Term.elabTerm (← `(fun {L : Launch} {args : List Val} {m : Mem}
@@ -2205,15 +2216,11 @@ unsafe def elabMojoKernel (stx : Syntax) (args : Bool := true) : CommandElabM Un
   elabMap2 stx n ns Pstx fnstx fnText P scalars rd wr T sp z t argsN pathsN contract
 
 /-- Elaborates `mojo_kernel`: with the `mat` clause by `elabMat`, otherwise by `elabMojoKernel`;
-`unsafe` because both evaluate the program. A refusal (an error either throws) restores the
-environment from before the command, so no declaration the run added before it (the summaries,
-`n.args`, `n.b0`, ...) stays; the messages logged before it stay. -/
-@[command_elab mojoKernel] unsafe def elabMojoKernelCmd : CommandElab := fun stx => do
-  let env ← getEnv
-  try
+`unsafe` because both evaluate the program. A refusal (an error either throws or logs) restores the
+environment from before the command (`rollback`), so no declaration the run added before it (the
+summaries, `n.args`, `n.b0`, ...) stays; the messages stay. -/
+@[command_elab mojoKernel] unsafe def elabMojoKernelCmd : CommandElab := fun stx =>
+  rollback do
     if stx[13].isNone then elabMojoKernel stx else elabMat stx
-  catch e =>
-    setEnv env
-    throw e
 
 end MojoProof.Sym

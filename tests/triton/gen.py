@@ -3,13 +3,16 @@
 
 Run with Triton 3.9.0 (Python 3.12):
 
-    CUDA_VISIBLE_DEVICES= TRITON_DISABLE_LINE_INFO=1 python gen.py <outdir>
+    CUDA_VISIBLE_DEVICES= TRITON_DISABLE_LINE_INFO=1 python gen.py <outdir> [cuda | hip]
 
-Each kernel is compiled by `triton.compile(ASTSource(...), target=GPUTarget("cuda", 80, 32))`, with
-the job's number of warps, and its `llir` (Triton's LLVM IR after its LLVM passes, before the NVPTX
-backend) is written to `<outdir>/<name>.ll`. A `d8` or `d16` variant marks the three pointers
-divisible by 8 or 16 bytes and the count by 16 (`tt.divisibility`), which is how Triton specializes
-a launch on aligned tensors, so the vector forms `.v2` and `.v4` appear.
+At the target `cuda` (the default) each kernel is compiled by `triton.compile(ASTSource(...),
+target=GPUTarget("cuda", 80, 32))`, with the job's number of warps, and its `llir` (Triton's LLVM
+IR after its LLVM passes, before the NVPTX backend) is written to `<outdir>/<name>.ll`. At the
+target `hip` (with `HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES=` too) the jobs of `AMD_JOBS`, the
+vector add and `iota_kernel`, are compiled by `GPUTarget("hip", "gfx942", 64)`, and their `llir`
+(before the AMDGPU backend) is written to `<outdir>/<name>_gfx942.ll`. A `d8` or `d16` variant
+marks the three pointers divisible by 8 or 16 bytes and the count by 16 (`tt.divisibility`), which
+is how Triton specializes a launch on aligned tensors, so the vector forms `.v2` and `.v4` appear.
 
 The `vadd_other_*` jobs witness the members of the predicated family (MojoProof.LLVM.PredAsm) that
 the plain vector add does not: `add_other_kernel` loads `x` with `other=y`, a tensor, so its load
@@ -97,10 +100,17 @@ JOBS = [
     ("iota_b128", iota_kernel, IOTA, {"BLOCK_SIZE": 128}, {}, 4),
 ]
 
+# the jobs compiled at the target `hip`: the vector add and the iota, at their NVPTX jobs' options
+AMD_JOBS = [job for job in JOBS if job[0] in ("vadd_b128", "iota_b128")]
+
 if __name__ == "__main__":
     out = sys.argv[1]
-    target = GPUTarget("cuda", 80, 32)
-    for name, fn, sig, consts, attrs, warps in JOBS:
+    amd = sys.argv[2:] == ["hip"]
+    if sys.argv[2:] not in ([], ["cuda"], ["hip"]):
+        sys.exit("usage: python gen.py <outdir> [cuda | hip]")
+    target = GPUTarget("hip", "gfx942", 64) if amd else GPUTarget("cuda", 80, 32)
+    for name, fn, sig, consts, attrs, warps in AMD_JOBS if amd else JOBS:
+        name = name + "_gfx942" if amd else name
         k = triton.compile(ASTSource(fn=fn, signature=sig, constexprs=consts, attrs=attrs),
                            target=target, options={"num_warps": warps})
         with open(f"{out}/{name}.ll", "w") as f:

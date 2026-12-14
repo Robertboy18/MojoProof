@@ -8,7 +8,8 @@ import MojoProofTest.SymLoop
 (MojoProof/Sym/KernelCmd.lean), for the loop clause (at the headers the clauses give) and for the
 `mat` clause without terms (at the header of `cutPoints`). Its values for the naive kernel are
 the hand-written ones (`naive_derived`, MojoProofTest/NaiveSound.lean); here the kernels it
-refuses, each refusal before anything is added, with the message pinned:
+refuses, each refusal before anything is added, with the message pinned (SymLoop's `nest` is no
+program's entry: the entry check comes after these checks):
 
 * `two`: `mat` on SymLoop's `cnt2`, two loops in sequence (headers 1 and 4): `mat` derives a
   kernel of one loop.

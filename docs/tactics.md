@@ -556,11 +556,12 @@ tactic. A block's proofs at one valuation are kept for the other paths through i
 Instances: `mojo_add_parts` (MojoProof/Kernels/FootSum.lean) runs it at the eight paths of
 tests/triton/vadd_b128.ll (`vadd128_parts`, MojoProofTest/TritonFoot.lean) and of the three
 vadd_other files, split at `k < xn`, the store's bytes left open (`#guard_msgs`) and closed by
-`Elem.map2`'s first case; `vadd128_rets` is `Kernel.rets_of_bufs` at it. At the one store that may
-write `%2`'s buffer on paths `Kernel.feasible` keeps (`Kernel.addStored`: a `bitcast` of an
-`fadd` of loads from parameters' buffers; one through a pointer `Kernel.bufOf` does not read
-may), `mojo_add_parts` refuses operands not in the store's order, naming its block
-(`Kernel.addOrderMsg`); else attempts the supplied paths' theorem. Not covered: exits that need more than two splits, and a bytes goal mojo_ret leaves open.
+`Elem.map2`'s first case; `vadd128_rets` is `Kernel.rets_of_bufs` at it. When paths
+`Kernel.feasible` keeps reach one store that may write `%2`'s buffer (not through `%0`, `%1` or
+their `getelementptr`s: `Kernel.bufOf`), of a `bitcast` of an `fadd` of parameters' loads at one
+order (`Kernel.addStored`), `mojo_add_parts` refuses other orders, naming its block
+(`Kernel.addOrderMsg`); at more it notes them (`Kernel.addNote`); else attempts the paths'
+theorem. Not covered: exits that need more than two splits, and a bytes goal mojo_ret leaves open.
 
 ## `mojo_inv` (`MojoProof/Sym/Inv.lean`)
 
@@ -725,13 +726,14 @@ calls of `ws`, one pair `(P, d)` each (the waiting thread, the call and the memo
 so `P` can state the instruction the thread waits at, `Thread.at`; the thread resumes with `d`),
 then to its end on a memory of `Q`.
 
-`sym_segs n := P fn lbl p0 ps` evaluates `summarizeSegs P fn lbl p0 ps` (the segments of block
-`lbl` from position `p0` to the calls at the positions `ps`) when it is elaborated and adds
+`sym_segs n := P fn lbl p0 ps` evaluates `summarizeSegs P fn lbl p0 ps` (block `lbl`'s segments
+from position `p0` to the calls at `ps`) at elaboration and adds
 `n_0`, …, `n_k : SegSummary` as the quoted segments, as `sym_summary` quotes a block's summary;
 an optional doc comment becomes each definition's docstring, with the segment's number and call
-position. It refuses a block outside the checker's fragment. Untrusted: a theorem uses the
-segments through `summarizeSegs … = some ([n_0, …], L)`, which the kernel evaluates. Quoting
-them keeps `mojo_obl` from evaluating the summarizer when it reads a segment's table.
+position. It refuses a block outside the checker's fragment; a refused command adds nothing.
+Untrusted: a theorem uses the segments through `summarizeSegs … = some ([n_0, …], L)`, which the
+kernel evaluates. Quoting them keeps `mojo_obl` from evaluating the summarizer at a segment's
+table.
 
 `mojo_seg`, on a goal `RunsVia c Q ((P, d) :: ws) t m`, applies `RunsVia.of_through` at the latest
 `Seg.Through` hypothesis with a segment (the one `Seg.through` gives, then each continuation's),
@@ -824,13 +826,14 @@ theorem `n.sound_of`; when `fn` elaborates to a constant and `P` has no globals,
 (`Kernel.sound_map2`). It refuses clauses that do not name each parameter once with its kind, a
 block outside the checker's fragment and a loop (a branch to a block on the current path) that no
 `loop` clause names, and with `map2` an `fn` that is not a constant, a program with globals and a
-kernel of another shape; a refused command adds nothing. An `n.ret` that `mojo_ret` does not prove
-is an error. `n.starts` closes `Grid.start_ok`'s premises `Func.check` and
-`P.entry fn.name = some fn` (`Program.entry`: `fn` is the module's `ptx_kernel` definition of its
-name, the one the start runs) by `rfl`, so a kernel that is not that definition is an error there;
-`mojo_safe`'s admission at a launch fails at the start for it (`the start faults: no ptx_kernel
-definition …`). A `loop h := pre inv trips post by tac` clause, one per loop for loops in sequence (a
-loop nested in another is refused), takes the loop with header block `h`, its invariant `inv` and
+kernel of another shape; a refused command adds nothing, and a failed proof (an `n.ret` that
+`mojo_ret` does not prove) refuses it. After the shape checks it decides `P.entry fn.name = some fn`
+(`Program.entry`: `fn` is the module's `ptx_kernel` definition of its name, the one the start runs)
+by `mojo_entry`, a premise of `n.sound_of` and `n.starts`; without that definition it fails naming
+the check, as do `mojo_safe` (with `walk` at a launch, unless the launch fails first) and
+`mojo_foot`; `mojo_add_parts` does not decide it (`Kernel.Foot.sound_add` takes it as `hfn`). A
+`loop h := pre inv trips post by tac` clause, one per loop for loops in sequence (a loop nested in
+another is refused), takes the loop with header block `h`, its invariant `inv` and
 trip count, and adds the loop's obligations (proved by `tac`), `n.chains`, `n.coversChains`,
 `n.loop` and, when `fn` is a constant and the program has no globals, `n.sound_loop`: the kernel
 theorem on `n.args` from `Mem.Closed` and an invariant, each thread's precondition from the start's
@@ -875,7 +878,7 @@ fail the address check at <L>: <why> (<fn>)`, where <why> is the first block tha
 past its space's end, larger than the largest signed index, holding the generic address 0, or of a
 space the check does not know, or the first two blocks that are not apart: an overlap one thread can access, two window bases of
 one space, or a window's range over another window's or over a generic or global block); a
-refused command adds nothing after `mojo_kernel`'s declarations. One choice and
+refused command adds nothing, `mojo_kernel`'s declarations included. One choice and
 one oracle per `at` clause: the tests take `Kernel.SepChoice`. docs/proofs/safe.md has what is
 proved and what is not; tests: `MojoProofTest/SweepSafe.lean` (the bitonic step at
 `Kernel.SepChoice`, its refused twins at the constant choice 0, `vector_addition` with

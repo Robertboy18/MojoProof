@@ -618,7 +618,7 @@ private def callee : P Callee := do
 
 /-- Calling conventions: a function header's (`header`), and the keywords refused at a call
 (`inst`: every call this library reads names none, so it is of the default convention, `ccc`). -/
-def cconvKws : List String := ["ptx_kernel", "ptx_device", "ccc", "fastcc"]
+def cconvKws : List String := ["ptx_kernel", "ptx_device", "amdgpu_kernel", "ccc", "fastcc"]
 
 private def arg : P (TValue × List Attr) := do
   let t ← ty

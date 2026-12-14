@@ -53,8 +53,11 @@ MojoProofTest.FootFams.vb16_at	-	-	-	-	-
 MojoProofTest.FootFams.vb16_safe	-	-	-	-	-
 MojoProofTest.FootFams.vmul_at	-	-	-	-	-
 MojoProofTest.FootFams.vsub_at	-	-	-	-	-
+MojoProofTest.FootFits.addOverFam.sound	-	-	-	-	-
 MojoProofTest.FootFits.addOverFam.sound_of	-	-	-	-	-
+MojoProofTest.FootFits.atMaxFam.sound	-	-	-	-	-
 MojoProofTest.FootFits.atMaxFam.sound_of	-	-	-	-	-
+MojoProofTest.FootFits.overFam.sound	-	-	-	-	-
 MojoProofTest.FootFits.overFam.sound_of	-	-	-	-	-
 MojoProofTest.FootGep.ccFam	-	-	-	-	-
 MojoProofTest.FootGep.ccFam.sound_of	-	-	-	-	-
@@ -71,6 +74,7 @@ MojoProofTest.FootWit.rangeFam	-	-	-	-	-
 MojoProofTest.FootWit.rangeFam.sound_of	-	-	-	-	-
 MojoProofTest.FootXor.agFam	-	-	-	-	-
 MojoProofTest.FootXor.agFam.sound_of	-	-	-	-	-
+MojoProofTest.FootXor.blkFam.sound	-	-	-	-	-
 MojoProofTest.FootXor.blkFam.sound_of	-	-	-	-	-
 MojoProofTest.FootXor.copyFam	-	-	-	-	-
 MojoProofTest.FootXor.copyFam.sound_of	-	-	-	-	-
@@ -97,9 +101,12 @@ MojoProofTest.FootXorIdx.xor_safe.sound_of	-	-	-	-	-
 MojoProofTest.GemvDet.kernel_cells	MojoProofTest.GemvDet.cellsSep	apart	MojoProofTest.SymLane.gemv.prog	MojoProofTest.SymLane.gemv.fn_0	gemv_kernel_float32_float32_float32_False_b79a852b
 MojoProofTest.GemvDet.kernel_det	-	-	-	-	-
 MojoProofTest.GemvSound.kernel_sound	-	-	-	-	-
+MojoProofTest.GemvSound.kernel_sound_any	-	-	-	-	-
 MojoProofTest.GemvSound.sound64	-	-	-	-	-
 MojoProofTest.GemvTorch.gemv_torchLean	-	-	-	-	-
+MojoProofTest.GemvTorch.gemv_torchLean_any	-	-	-	-	-
 MojoProofTest.GemvTorch.torch64	-	-	-	-	-
+MojoProofTest.GemvTorch.torch64_any	-	-	-	-	-
 MojoProofTest.GevmSound.gevm_torchLean	-	-	-	-	-
 MojoProofTest.GevmSound.kernel_sound	-	-	-	-	-
 MojoProofTest.GevmSound.sound1024	-	-	-	-	-

@@ -5,7 +5,7 @@
   happens-before (`Race.lean`), runs and `Clean` (`Run.lean`), and confluence along a surjection
   (`Transfer.lean`).
 - `MojoProof/LLVM/`: the LLVM IR syntax, lexer, parser and printer, the intrinsic table, the target
-  table (NVPTX's triples and data layouts), the
+  table (NVPTX's and AMDGPU's triples, data layouts, calling conventions and intrinsic prefixes), the
   `mojo_import` and `mojo_corpus` commands, and a mutation harness.
 - `MojoProof/Sem/`: the semantics (values, memory, floats, threads, launches) and what a kernel
   theorem states, with schedule independence and the trace-replay checker.

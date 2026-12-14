@@ -50,8 +50,11 @@ MojoProofTest.FootFams.vb16_at	MojoProofTest.vb16.prog	vector_addition_vector_ad
 MojoProofTest.FootFams.vb16_safe	MojoProofTest.vb16.prog	vector_addition_vector_addition6A6A_de5bc266e6b76899	safe	-
 MojoProofTest.FootFams.vmul_at	MojoProof.Kernels.vmul.prog	vector_multiply_vector_multiply6A6A_227fc544da3deaff	safe	-
 MojoProofTest.FootFams.vsub_at	MojoProof.Kernels.vsub.prog	vector_subtraction_vector_subtr6A6A_a0b4d9d2b6e652e1	safe	-
+MojoProofTest.FootFits.addOverFam.sound	MojoProofTest.FootFits.addOver.prog	half_copy	summary	-
 MojoProofTest.FootFits.addOverFam.sound_of	MojoProofTest.FootFits.addOver.prog	half_copy	summary	-
+MojoProofTest.FootFits.atMaxFam.sound	MojoProofTest.FootFits.atMax.prog	half_copy	summary	-
 MojoProofTest.FootFits.atMaxFam.sound_of	MojoProofTest.FootFits.atMax.prog	half_copy	summary	-
+MojoProofTest.FootFits.overFam.sound	MojoProofTest.FootFits.over.prog	half_copy	summary	-
 MojoProofTest.FootFits.overFam.sound_of	MojoProofTest.FootFits.over.prog	half_copy	summary	-
 MojoProofTest.FootGep.ccFam	MojoProofTest.FootGep.cc.prog	cast_copy	safe	-
 MojoProofTest.FootGep.ccFam.sound_of	MojoProofTest.FootGep.cc.prog	cast_copy	summary	-
@@ -68,6 +71,7 @@ MojoProofTest.FootWit.rangeFam	MojoProofTest.FootWit.witRange.prog	k	safe	-
 MojoProofTest.FootWit.rangeFam.sound_of	MojoProofTest.FootWit.witRange.prog	k	summary	-
 MojoProofTest.FootXor.agFam	MojoProofTest.FootXor.ag.prog	and_guard	safe	-
 MojoProofTest.FootXor.agFam.sound_of	MojoProofTest.FootXor.ag.prog	and_guard	summary	-
+MojoProofTest.FootXor.blkFam.sound	MojoProofTest.FootXor.blk.prog	xor_copy_blk	summary	-
 MojoProofTest.FootXor.blkFam.sound_of	MojoProofTest.FootXor.blk.prog	xor_copy_blk	summary	-
 MojoProofTest.FootXor.copyFam	MojoProofTest.FootXor.copy.prog	xor_copy	safe	-
 MojoProofTest.FootXor.copyFam.sound_of	MojoProofTest.FootXor.copy.prog	xor_copy	summary	-
@@ -94,9 +98,12 @@ MojoProofTest.FootXorIdx.xor_safe.sound_of	MojoProofTest.FootXorIdx.hx.prog	half
 MojoProofTest.GemvDet.kernel_cells	MojoProofTest.SymLane.gemv.prog	gemv_kernel_float32_float32_float32_False_b79a852b	correct	MojoProofTest.GemvDet.cellsSep
 MojoProofTest.GemvDet.kernel_det	MojoProofTest.SymLane.gemv.prog	gemv_kernel_float32_float32_float32_False_b79a852b	unclassified	-
 MojoProofTest.GemvSound.kernel_sound	MojoProofTest.SymLane.gemv.prog	gemv_kernel_float32_float32_float32_False_b79a852b	unclassified	-
+MojoProofTest.GemvSound.kernel_sound_any	MojoProofTest.SymLane.gemv.prog	gemv_kernel_float32_float32_float32_False_b79a852b	unclassified	-
 MojoProofTest.GemvSound.sound64	MojoProofTest.SymLane.gemv.prog	gemv_kernel_float32_float32_float32_False_b79a852b	unclassified	-
 MojoProofTest.GemvTorch.gemv_torchLean	MojoProofTest.SymLane.gemv.prog	gemv_kernel_float32_float32_float32_False_b79a852b	unclassified	-
+MojoProofTest.GemvTorch.gemv_torchLean_any	MojoProofTest.SymLane.gemv.prog	gemv_kernel_float32_float32_float32_False_b79a852b	unclassified	-
 MojoProofTest.GemvTorch.torch64	MojoProofTest.SymLane.gemv.prog	gemv_kernel_float32_float32_float32_False_b79a852b	unclassified	-
+MojoProofTest.GemvTorch.torch64_any	MojoProofTest.SymLane.gemv.prog	gemv_kernel_float32_float32_float32_False_b79a852b	unclassified	-
 MojoProofTest.GevmSound.gevm_torchLean	MojoProofTest.SymLane.gevm.prog	gevm_kernel_float32_float32_float32_1024_1308aaae	unclassified	-
 MojoProofTest.GevmSound.kernel_sound	MojoProofTest.SymLane.gevm.prog	gevm_kernel_float32_float32_float32_1024_1308aaae	unclassified	-
 MojoProofTest.GevmSound.sound1024	MojoProofTest.SymLane.gevm.prog	gevm_kernel_float32_float32_float32_1024_1308aaae	unclassified	-

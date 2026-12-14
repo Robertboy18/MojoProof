@@ -98,11 +98,12 @@ def globalMsg (gs : Array Global) (fn : Func := Func.ofTerm (.ret none)) : Strin
 
 -- LangRef, "Data Layout": `S<size>` "Specifies the natural alignment of the stack in bits" (an
 -- alignment, or 0: unspecified); `n<size1>:<size2>...` "a set of native integer widths for the
--- target CPU in bits" (an integer size, in [1,2^24)); `m:<mangling>` one of the styles e, l, m,
--- o, x, w and a. The NVPTX layout with a stack aligned to 24 bits, a native width 0 or the
--- mangling `q`, hand-built: refused by the layout check and at the start, each named; the text
--- with that specification refused at it with the check's reason, as `S0` and `m:` are by the
--- parser's own; the stack 0, 8 and 32768, a native width 2^24 - 1 and each style pass.
+-- target CPU in bits" (no range: LLVM's parser takes a width in [1,2^24), as every size);
+-- `m:<mangling>` one of the styles e, l, m, o, x, w and a. The NVPTX layout with a stack aligned
+-- to 24 bits, a native width 0 or the mangling `q`, hand-built: refused by the layout check and
+-- at the start, each named; the text with that specification refused at it with the check's
+-- reason, as `S0` and `m:` are by the parser's own; the stack 0, 8 and 32768, a native width
+-- 2^24 - 1 and each style pass.
 /-- `Target.nvptxLayout` with its stack aligned to 24 bits, no power of two times 8. -/
 def stack24 : Layout := { Target.nvptxLayout with stack := 24 }
 /-- `Target.nvptxLayout` with the native integer widths `[0]`. -/

@@ -384,7 +384,7 @@ theorem Kernel.Foot.Pre.arg_regs {P : Program} {fn : Func} {F : Kernel.Foot} {L 
     (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
     {f : Frame} (hf : (Grid.thread g k).frames = [f]) {i : Nat} {p : Param} {v : Val} {r : Nat}
     (hp : fn.params[i]? = some p) (hn : p.byval? = none) (hv : args[i]? = some v)
-    (hq : Kernel.paramOf fn r = some i) (hfn : P.entry fn.name = some fn := by rfl) :
+    (hq : Kernel.paramOf fn r = some i) (hfn : P.entry fn.name = some fn := by mojo_entry) :
     f.regs r = some v := by
   obtain ⟨m₁, m₂, ws, t, hk₁, hl, ht, hg⟩ :=
     Kernel.start_args_at (R := m.KeepsBlocks) (fun h hk => Mem.KeepsBlocks.allocNext h hk)
@@ -415,7 +415,8 @@ theorem Kernel.Foot.Pre.scalar_args {P : Program} {fn : Func}
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
     {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hP : F.Pre fn P.layout args m)
     (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
-    {f : Frame} (hf : (Grid.thread g k).frames = [f]) (hfn : P.entry fn.name = some fn := by rfl) :
+    {f : Frame} (hf : (Grid.thread g k).frames = [f])
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ s ∈ F.scalars, ∃ v : BitVec s.width, args[s.param]? = some (.bits s.width v) ∧
       v.toNat < s.bound ∧ ∀ r, Kernel.paramOf fn r = some s.param →
         f.regs r = some (.bits s.width v) := by
@@ -457,7 +458,8 @@ theorem Kernel.Foot.Pre.int_regs {P : Program} {fn : Func} {F : Kernel.Foot} {L 
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
     {c : Nat → Ctx} (hP : F.Pre fn P.layout args m)
     (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
-    {f : Frame} (hf : (Grid.thread g k).frames = [f]) (hfn : P.entry fn.name = some fn := by rfl) :
+    {f : Frame} (hf : (Grid.thread g k).frames = [f])
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ r q w, Kernel.paramOf fn r = some q → (fn.params[q]?.map (·.ty)) = some (.int w) →
       ∀ w' (b : BitVec w'), f.regs r = some (.bits w' b) →
         args[q]? = some (.bits w' b) ∧ w' = w := by
@@ -501,7 +503,8 @@ theorem Kernel.Foot.Pre.defArgs_regs {P : Program} {fn : Func} {F : Kernel.Foot}
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
     {c : Nat → Ctx} (hP : F.Pre fn P.layout args m)
     (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
-    {f : Frame} (hf : (Grid.thread g k).frames = [f]) (hfn : P.entry fn.name = some fn := by rfl) :
+    {f : Frame} (hf : (Grid.thread g k).frames = [f])
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ r q w, Kernel.paramOf fn r = some q → (Kernel.defArgs fn).contains q = true →
       (fn.params[q]?.map (·.ty)) = some (.int w) → ∃ b : BitVec w, f.regs r = some (.bits w b) := by
   intro r q w hq hd hty
@@ -538,7 +541,8 @@ theorem Kernel.Foot.Pre.words_regs {P : Program} {fn : Func} {F : Kernel.Foot} {
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
     {c : Nat → Ctx} (hP : F.Pre fn P.layout args m)
     (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
-    {f : Frame} (hf : (Grid.thread g k).frames = [f]) (hfn : P.entry fn.name = some fn := by rfl) :
+    {f : Frame} (hf : (Grid.thread g k).frames = [f])
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ r q w, Kernel.paramOf fn r = some q → (F.words.map (·.1)).contains q = true →
       (fn.params[q]?.map (·.ty)) = some (.int w) → ∃ b : BitVec w, f.regs r = some (.bits w b) := by
   intro r q w hq hd hty
@@ -585,7 +589,7 @@ theorem Kernel.Foot.Pre.prod_regs {P : Program} {fn : Func} {F : Kernel.Foot} {L
     (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
     {f : Frame} (hf : (Grid.thread g k).frames = [f]) {qs : List Nat} {w₀ : Nat}
     (hty : ∀ q ∈ qs, fn.params[q]?.map (·.ty) = some (.int w₀)) (hfac : ∀ q ∈ qs, q ∈ F.factors)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ q ∈ qs, ∃ v : BitVec w₀, args[q]? = some (.bits w₀ v) ∧
       ∀ r, Kernel.paramOf fn r = some q → f.regs r = some (.bits w₀ v) := by
   intro q hq
@@ -616,7 +620,7 @@ theorem Kernel.start_entry {P : Program} {fn : Func} {L : Launch} {args : List V
     {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (h : Grid.start P fn L args m ch oracle = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
     {f : Frame} (hf : (Grid.thread g k).frames = [f]) (M : Mem) (n : Nat)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     k < volume L.grid * volume L.block ∧ (Valuation.entry (c k) n M f).ctx.prog = P ∧
       (Valuation.entry (c k) n M f).fn = fn ∧ (Valuation.entry (c k) n M f).ctx.env = L.env k ∧
       (Valuation.entry (c k) n M f).ctx.who.thread = k ∧
@@ -840,7 +844,7 @@ theorem Kernel.Foot.Pre.root_at {P : Program} {fn : Func} {F : Kernel.Foot} {L :
     (hw : base.eval ((Valuation.entry (c k) n M f).lastWith false l S ps).1
       (vals ((Valuation.entry (c k) n M f).lastWith false l S ps).1
         ((Valuation.entry (c k) n M f).lastWith false l S ps).2.2.nodes) = .ok w)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     w = .ptr ⟨cb, 0⟩ := by
   have hxq : ∀ {qs : List (Nat × List Cond × Summary)}, qs <+: ps →
       ∀ b ∈ (l, ds, S) :: qs, ∀ x d e, b.2.2.exit ≠ .phi x d e := fun hq b hb =>
@@ -946,7 +950,7 @@ theorem Kernel.Foot.Pre.base_at {P : Program} {fn : Func} {F : Kernel.Foot} {L :
     (hw : base.eval ((Valuation.entry (c k) n M f).lastWith false l S ps).1
       (vals ((Valuation.entry (c k) n M f).lastWith false l S ps).1
         ((Valuation.entry (c k) n M f).lastWith false l S ps).2.2.nodes) = .ok w)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     w = .ptr ⟨cb, 0⟩ := by
   rcases Kernel.bufParam_cast hb with
     hb | ⟨ctx₁, lbl, pc, n', a, d, s, x, t, md, hn, hs, hsrc, ht, hb⟩

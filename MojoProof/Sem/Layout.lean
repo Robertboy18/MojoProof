@@ -5,11 +5,13 @@ import MojoProof.Sem.Float
 
 Sizes, alignments and field offsets of types under a module's `target datalayout` string, read as
 LangRef's "Data Layout" section specifies (`Layout.parse` refuses the specifications it does not
-implement): pointer specifications `p[n]:size:abi[:pref[:idx]]` with index width `idx` the size,
-integer `iN:abi`, float `fN:abi` (at a floating-point type's size) and vector `vN:abi` alignments
+implement): pointer specifications `p[n]:size:abi[:pref[:idx]]`, integer `iN:abi`, float `fN:abi` (at a floating-point type's size) and vector `vN:abi` alignments
 (in bits) and the alloca address space `An`, over LangRef's defaults. It keeps the fields the
-semantics does not read too (the preferred alignments, `S`, `n`, `m` and `a`'s preferred
-alignment), for the layout check (`whyBad`) and the target check. A type absent from the integer
+semantics does not read too (the preferred alignments, the pointers' index widths, `S`, `n`, `m`,
+`a`'s preferred alignment, `G` and `ni`), for the layout check (`whyBad`) and the target check.
+The semantics reads a pointer's offsets at its size (`ptr`); the importer refuses a module that
+writes a pointer type of an address space whose index width is not its size, or which `ni` marks
+(`LLVM.Module.spaceBad`). A type absent from the integer
 specifications takes the alignment of the next larger listed integer (the largest if none is
 larger); vectors and floats absent from theirs take natural alignment, the store size rounded up
 to a power of two (LLVM's `DataLayout::getAlignment`, read as TRUST T8 records). Struct fields sit
@@ -28,14 +30,16 @@ open LLVM
 address space the pointer size (also its index width) and ABI alignment; the ABI alignments of
 integer, float and vector types by size; the address space of `alloca`. It reads none of the rest
 (the preferred alignments, the aggregates' preferred alignment, the stack alignment, the native
-integer widths and the mangling): the layout check reads them (`whyBad`) and the target check
+integer widths, the mangling, the pointers' index widths, the unstable address spaces and the
+globals' address space): the layout check reads them (`whyBad`) and the target check
 compares them (`LLVM.Target.diff`), so a module is read only at a layout its code generator
 writes. Each field's default is LangRef's. -/
 structure Layout where
   /-- Builds a layout from its fields. -/
   mk ::
-  /-- Per address space: the space, the pointer size (also its index width) and its ABI
-  alignment. -/
+  /-- Per address space: the space, the pointer size and its ABI alignment. The semantics reads
+  the size as the index width too; the importer refuses a pointer type of a space where they
+  differ (`ptrIdxs`). -/
   ptrs : List (Nat × Nat × Nat) := [(0, 64, 64)]
   /-- The ABI alignment of integer types, by width. The default is LangRef's list ("Data
   Layout": `i8:8:8`, `i16:16:16`, `i32:32:32`, `i64:32:64`), which has no `i1` entry: `i1` takes
@@ -74,6 +78,23 @@ structure Layout where
   /-- The mangling style (LangRef: `m:<mangling>`, one of `manglings`; `""`, no mangling, by
   default). Not read by the semantics, which never reads the assembler's names. -/
   mangling : String := ""
+  /-- Per address space, the index width of its pointers (LangRef: `<idx>`, "the size of the
+  index that used for address calculations such as getelementptr. It must be less than or equal
+  to the pointer size. If not specified, the default index size is equal to the pointer size"), at
+  the spaces of `ptrs`. Not read by the semantics: the importer refuses a pointer type of a space
+  whose index width is not its size (`LLVM.Module.spaceBad`). -/
+  ptrIdxs : List (Nat × Nat) := [(0, 64)]
+  /-- The address spaces `ni:<as0>:<as1>...` marks unstable (LangRef: "This marks pointer types
+  with the specified address spaces as unstable. The 0 address space cannot be specified as
+  non-integral"), in the order read. Not read by the semantics: the importer refuses a pointer
+  type of such a space (`LLVM.Module.spaceBad`). -/
+  unstable : List Nat := []
+  /-- The address space of globals (LangRef: `G<address space>`, "the address space to be used by
+  default when creating global variables"; "variable declarations without an address space are
+  always created in address space 0, this property only affects the default value to be used when
+  creating globals without additional contextual information (e.g., in LLVM passes)"). Not read
+  by the semantics: a global written without `addrspace` is in space 0. -/
+  globalSpace : Nat := 0
   deriving Repr, Inhabited, BEq
 
 namespace Layout
@@ -136,8 +157,14 @@ be equal to <abi>"); a preferred alignment, of an entry against its ABI table's 
 equal to <abi>"); a `stack` other than 0 that `alignOk` refuses (LangRef: `S<size>` "Specifies the
 natural alignment of the stack in bits", and "S0 - natural stack alignment is unspecified", what
 an omitted `S` gives); a native width of `natives` not in [1,2^24) (LangRef: `n<size1>:...` "a set
-of native integer widths for the target CPU in bits", the range LangRef gives an integer type's
-`<size>`); a `mangling` neither `""` (an omitted `m`) nor one of `manglings`. With an integer entry
+of native integer widths for the target CPU in bits", with no range; LLVM's `DataLayout` parser,
+by `parseSize`, refuses a width of 0 or of 2^24 bits and up, as every size); a `mangling` neither
+`""` (an omitted `m`) nor one of `manglings`; an index width table whose spaces are not those of
+`ptrs`, one way or the other (`parse` sets both at each pointer specification), or an index width
+of 0 or above its pointer size (LangRef: `<idx>` "must be less than or equal to the pointer size";
+LLVM's parser refuses a width of 0); an unstable space or a globals' space that `spaceOk` refuses,
+or an unstable space 0 (LangRef: "The 0 address space cannot be specified as non-integral").
+With an integer entry
 every integer lookup gives an entry's alignment, which the `alignOk` test checks, and float and
 vector lookups give an entry's or a power of two bytes (`align`). Every field of `Layout` is read;
 what the record cannot show, a written `S0` or `m:` (the record's 0 and `""` are an omitted `S` and
@@ -192,11 +219,25 @@ def whyBad (l : Layout) : Option String :=
   else if !l.natives.all size then
     some "a datalayout native integer width not in [1,2^24), where LangRef (\"Data Layout\") \
       gives n<size1>:<size2>... \"a set of native integer widths for the target CPU in bits\" \
-      and says of an integer type's size \"The value of <size> must be in the range [1,2^24)\""
+      with no range, and LLVM's DataLayout parser refuses a width of 0 or of 2^24 bits and up, as \
+      every size"
   else if !(l.mangling == "" || manglings.contains l.mangling) then
     some "a datalayout mangling style none of LangRef's (\"Data Layout\": m:<mangling> \
       \"specifies that llvm names are mangled in the output\", by the style options e, l, m, o, \
       x, w and a)"
+  else if !((keys l.ptrIdxs).all (l.ptrs.map (·.1)).contains &&
+      (l.ptrs.map (·.1)).all (keys l.ptrIdxs).contains) then
+    some "a datalayout index width table whose address spaces are not its pointers', where \
+      LangRef (\"Data Layout\") gives each pointer specification a size and an <idx>, which \
+      \"If not specified, the default index size is equal to the pointer size\""
+  else if !l.ptrIdxs.all fun (a, i) => 1 ≤ i && l.ptrs.any fun (b, sz, _) => a == b && i ≤ sz then
+    some "a datalayout index width of 0 or above its pointer size, where LangRef (\"Data \
+      Layout\") says of <idx> \"It must be less than or equal to the pointer size\" (LLVM's \
+      DataLayout parser refuses a width of 0)"
+  else if !(l.unstable.all fun a => a != 0 && spaceOk a) || !spaceOk l.globalSpace then
+    some "a datalayout unstable address space 0 or not below 2^24, or a globals' address space \
+      not below 2^24, where LangRef (\"Data Layout\") says \"The 0 address space cannot be \
+      specified as non-integral\" and \"The value of <as> must be in the range [1,2^24)\""
   else none
 
 /-- The layout a `target datalayout` string describes (LangRef's defaults for the rest), or the
@@ -220,12 +261,15 @@ should also be omitted and <pref> will be equal to <abi>"; a second `<pref>` is 
 `A`; `S<size>` (a written `S0` is refused, the stack's 0 being the unspecified alignment an omitted
 `S` gives); `n<size>:...`; `m:<mangling>` (a written `m:` is refused, the mangling's `""` being an
 omitted `m`); `a:0[:<pref>]` (aggregate ABI alignment zero); each value `whyBad`'s rule.
-Read at their one admitted value, the default: `P0`, `G0`.
-Refused (this library's restrictions where LangRef allows them): big-endian `E`; a pointer whose
-index width is not its size (LangRef, "getelementptr": offsets would wrap in the low index-width
-bits only), and pointer flags or names (`p<flags>`, `p(<name>)`); an aggregate ABI alignment
-other than 0; program or global address spaces other than 0; function pointer alignment `F`;
-element-aligned vectors `ve`; non-integral spaces `ni`; anything else. -/
+A pointer's `<idx>` is kept (`ptrIdxs`, the size when omitted), and so are `ni:<as>:...`
+(`unstable`, appended in the order written; an empty list is refused) and `G<as>` (`globalSpace`,
+which places no global: LangRef, "variable declarations without an address space are always
+created in address space 0"); the importer refuses a pointer type of a space whose index width
+is not its size or which `ni` marks (`LLVM.Module.spaceBad`). Read at its one admitted value, the
+default: `P0`.
+Refused (this library's restrictions where LangRef allows them): big-endian `E`; pointer flags or
+names (`p<flags>`, `p(<name>)`); an aggregate ABI alignment other than 0; a program address space
+other than 0; function pointer alignment `F`; element-aligned vectors `ve`; anything else. -/
 def parse (s : String) : Except String Layout := do
   let mut l : Layout := {}
   let num := fun (r : String) => digits r.toList
@@ -248,9 +292,10 @@ def parse (s : String) : Except String Layout := do
       let space := if a.isEmpty then some 0 else num a
       match space, rest.mapM num with
       | some a, some (sz :: abi :: more) =>
-        unless more.length ≤ 1 || more == [more.headD 0, sz] do throw bad
+        unless more.length ≤ 2 do throw bad
         l := { l with ptrs := set l.ptrs a (sz, abi),
-                      ptrPrefs := set l.ptrPrefs a (more.headD abi) }
+                      ptrPrefs := set l.ptrPrefs a (more.headD abi),
+                      ptrIdxs := set l.ptrIdxs a (more.getD 1 sz) }
       | _, _ => throw bad
     | 'i', some (w :: abi :: more), _ =>
       unless more.length ≤ 1 do throw extra
@@ -270,7 +315,12 @@ def parse (s : String) : Except String Layout := do
           parser refuses a written zero alignment), in datalayout specification '{spec}'"
       l := { l with stack := a }
     | 'n', some ws, _ => l := { l with natives := l.natives ++ ws }
-    | 'P', some [0], _ | 'G', some [0], _ => pure ()
+    | 'P', some [0], _ => pure ()
+    | 'G', some [a], _ => l := { l with globalSpace := a }
+    | 'n', _, "i" :: as =>
+      match as.mapM num with
+      | some (a :: more) => l := { l with unstable := l.unstable ++ a :: more }
+      | _ => throw bad
     | 'm', _, ["", c] =>
       if c.isEmpty then throw bad
       l := { l with mangling := c }
@@ -297,6 +347,32 @@ def ptr (l : Layout) (a : Nat) : Nat × Nat :=
 `ptr` does). Read only by the target check. -/
 def ptrPref (l : Layout) (a : Nat) : Nat :=
   ((l.ptrPrefs.find? (·.1 == a)).orElse fun _ => l.ptrPrefs.find? (·.1 == 0)).map (·.2) |>.getD 64
+
+/-- The index width of address space `a`'s pointers (unlisted spaces use space 0's, as `ptr`
+does). Not read by the semantics: the importer reads it (`LLVM.Module.spaceBad`) and so does the
+target check. -/
+def ptrIdx (l : Layout) (a : Nat) : Nat :=
+  ((l.ptrIdxs.find? (·.1 == a)).orElse fun _ => l.ptrIdxs.find? (·.1 == 0)).map (·.2) |>.getD 64
+
+/-- Why a pointer of address space `a` is one the semantics does not read faithfully at layout
+`l`, or `none`: its index width (`ptrIdx`) is not its size (`ptr`), where the semantics computes
+its offsets at its size (LangRef, "Data Layout": `<idx>` "is the size of the index that used for
+address calculations such as getelementptr", and "The index size also specifies the width of
+addresses in this address space"); or `l` marks the space unstable (`ni`; LangRef,
+"Non-Integral Pointer Types": their representation may change in a target-specific way, so a
+`ptrtoint` or an integer read of their bytes is not the address the semantics gives). The
+reason is a phrase after the pointer type. -/
+def spaceWhy (l : Layout) (a : Nat) : Option String :=
+  if l.unstable.contains a then
+    some s!"of address space {a}, which the data layout marks non-integral (ni:), where LangRef \
+      (\"Non-Integral Pointer Types\") lets the representation of such pointers change in a \
+      target-specific way and this library reads every pointer as its address"
+  else if l.ptrIdx a != (l.ptr a).1 then
+    some s!"of address space {a}, whose index width {l.ptrIdx a} is not its size \
+      {(l.ptr a).1} in the data layout, where LangRef (\"Data Layout\") says the index size \
+      \"also specifies the width of addresses in this address space\" and this library \
+      computes a pointer's offsets at its size"
+  else none
 
 /-- `n` rounded up to a multiple of `a` (unchanged for `a = 0`). -/
 def roundUp (n a : Nat) : Nat := if a = 0 then n else (n + a - 1) / a * a

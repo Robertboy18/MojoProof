@@ -23,6 +23,14 @@ every layout, memory, thread, address space and pointer:
 * `FrameSteps.bitcast_word`, `FrameSteps.fbin_word`: the two along a run of one frame past the
   statement (`FrameSteps.past`), at the run's end, when no later statement or block defines the
   operands.
+* `FrameSteps.word_at`: either one at the statement defining a register, its block, position and
+  operands computed (`Func.wordAt`: `Func.defAt`, `Stmt.wordOps` and the checks);
+  `FrameSteps.word_chain` composes it along `Func.wordChain`, a register's word from words at a
+  list of base registers.
+* `exec_load_inv`: a `load` that steps read its operand's address and set its result to what the
+  load gave (the converse of `exec_load`); `FrameSteps.load_at`: a run that enters a block by an
+  edge and leaves it holds at its end what a load of the block read there, at a block that need
+  not be a cut.
 -/
 
 namespace MojoProof.Sym
@@ -175,5 +183,263 @@ theorem FrameSteps.fbin_word {c : Ctx} {t t' : Thread} {m m' : Mem} {w : List Na
     obtain ⟨rfl, -⟩ := Eff.next.inj (Except.ok.inj he)
     obtain ⟨z', rfl⟩ := floatBin_bits hn hin hz
     exact ⟨z', by simp [Frame.set, hres]⟩
+
+/-- The block label and the position in its block of the statement of function `fn` whose result
+is `r`: the first block, in the array's order, with such a statement, and its first one; `none`
+when no statement has result `r`. -/
+def _root_.MojoProof.LLVM.Func.defAt (fn : Func) (r : Nat) : Option (Nat × Nat) :=
+  fn.blocks.toList.findSome? fun b =>
+    (b.stmts.toList.findIdx? (·.res == some r)).map fun i => (b.label, i)
+
+/-- The operands whose words statement `st` turns into a word, at layout `l`, each with the word's
+width, and the result's width: `[(a, n)]` and `n` for `bitcast s %a to t₀` between scalar types of
+`n` bits each (`bitcast_bits`), `[(a₁, n), (a₂, n)]` and `n` for a float operation on `%a₁` and
+`%a₂` of a floating-point type of `n` bits without `nnan` or `ninf` (`floatBin_bits`); `none` for
+every other statement. A shape, not a run: it reads neither the operator nor the other flags, so
+it accepts `reassoc`, which execution refuses, and `frem`, which it refuses on word operands
+(`FastMath.check`, `floatBin`); the result
+is a word only at a statement that ran without a fault (`floatBin_bits`' premise, as
+`FrameSteps.word_chain`'s run gives). -/
+def _root_.MojoProof.LLVM.Stmt.wordOps (l : Layout) (st : Stmt) :
+    Option (List (Nat × Nat) × Nat) :=
+  match st.inst with
+  | .cast .bitcast (.mk s (.loc a)) t₀ =>
+    if t₀.scalar && l.scalarBits t₀ == l.scalarBits s then
+      some ([(a, l.scalarBits s)], l.scalarBits s)
+    else none
+  | .fbin _ fm (.fp ft) (.loc a₁) (.loc a₂) =>
+    if !fm.nnan && !fm.ninf then
+      some ([(a₁, ft.fmt.bitWidth), (a₂, ft.fmt.bitWidth)], ft.fmt.bitWidth)
+    else none
+  | _ => none
+
+/-- **The word step at a register**, for function `fn`, layout `l`, rank `rk`, labels `lo` (the
+run's first) and `v` (one the run takes) and register `x`: the statement defining `x`
+(`Func.defAt`) in the first block labelled with its label `d`, its operands and width
+(`Stmt.wordOps`), when its result is `x`, its metadata check passes, the cut check accepts `d`
+(`Func.cutAt`), `rk lo < rk d < rk v`, the statement is at or after `d`'s `phi`s, and no operand
+is `x`, the result of a later statement of the block or defined by a block of rank above `d`'s;
+else `none`. Each position is computed, none given. -/
+def _root_.MojoProof.LLVM.Func.wordAt (fn : Func) (l : Layout) (rk : Nat → Nat) (lo v x : Nat) :
+    Option (List (Nat × Nat) × Nat) :=
+  match fn.defAt x with
+  | none => none
+  | some (d, i) =>
+    match fn.blocks.find? (·.label == d) with
+    | none => none
+    | some b =>
+      match b.stmts[i]? with
+      | none => none
+      | some st =>
+        match st.wordOps l with
+        | none => none
+        | some (ops, n) =>
+          if st.res = some x ∧ st.checkMd.isOk = true ∧ fn.cutAt rk d = true ∧ rk lo < rk d ∧
+              rk d < rk v ∧ phiCount fn d ≤ i ∧ ∀ a ∈ ops.map Prod.fst, a ≠ x ∧
+                (∀ j (hj : j < b.stmts.size), i < j → b.stmts[j].res ≠ some a) ∧
+                ∀ u ∈ fn.blocks.toList, rk d < rk u.label → fn.definesAt u.label a = false then
+            some (ops, n)
+          else none
+
+/-- **Registers whose words give a register's word**: `fuel` steps of `Func.wordAt` from register
+`x` of width `n` down to the registers and widths of `base`: `(x, n)` is in `base`, or
+`Func.wordAt` gives operands of `x` and the width `n` and each operand passes at `fuel - 1`. -/
+def _root_.MojoProof.LLVM.Func.wordChain (fn : Func) (l : Layout) (rk : Nat → Nat) (lo v : Nat)
+    (base : List (Nat × Nat)) : Nat → Nat → Nat → Bool
+  | 0, x, n => decide ((x, n) ∈ base)
+  | fuel + 1, x, n => decide ((x, n) ∈ base) ||
+    match fn.wordAt l rk lo v x with
+    | some (ops, n') => n' == n && ops.all fun p => fn.wordChain l rk lo v base fuel p.1 p.2
+    | none => false
+
+private theorem wordOps_some {l : Layout} {st : Stmt} {ops : List (Nat × Nat)} {n : Nat}
+    (h : st.wordOps l = some (ops, n)) :
+    (∃ s a t₀, st.inst = .cast .bitcast (.mk s (.loc a)) t₀ ∧ t₀.scalar = true ∧
+      l.scalarBits t₀ = l.scalarBits s ∧ ops = [(a, l.scalarBits s)] ∧ n = l.scalarBits s) ∨
+    ∃ op fm ft a₁ a₂, st.inst = .fbin op fm (.fp ft) (.loc a₁) (.loc a₂) ∧ fm.nnan = false ∧
+      fm.ninf = false ∧ ops = [(a₁, ft.fmt.bitWidth), (a₂, ft.fmt.bitWidth)] ∧
+      n = ft.fmt.bitWidth := by
+  unfold Stmt.wordOps at h
+  split at h
+  · rename_i s a t₀ hi
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true, beq_iff_eq] at hc
+      cases h
+      exact .inl ⟨s, a, t₀, hi, hc.1, hc.2, rfl, rfl⟩
+    · cases h
+  · rename_i op fm ft a₁ a₂ hi
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
+      cases h
+      exact .inr ⟨op, fm, ft, a₁, a₂, hi, hc.1, hc.2, rfl, rfl⟩
+    · cases h
+  · cases h
+
+private theorem wordAt_some {fn : Func} {l : Layout} {rk : Nat → Nat} {lo v x : Nat}
+    {ops : List (Nat × Nat)} {n : Nat} (h : fn.wordAt l rk lo v x = some (ops, n)) :
+    ∃ d i b st, fn.blocks.find? (·.label == d) = some b ∧ b.stmts[i]? = some st ∧
+      st.wordOps l = some (ops, n) ∧ st.res = some x ∧ st.checkMd.isOk = true ∧
+      fn.cutAt rk d = true ∧ rk lo < rk d ∧ rk d < rk v ∧ phiCount fn d ≤ i ∧
+      ∀ a ∈ ops.map Prod.fst, a ≠ x ∧
+        (∀ j (hj : j < b.stmts.size), i < j → b.stmts[j].res ≠ some a) ∧
+        ∀ u ∈ fn.blocks.toList, rk d < rk u.label → fn.definesAt u.label a = false := by
+  unfold Func.wordAt at h
+  split at h
+  · cases h
+  · rename_i d i _
+    split at h
+    · cases h
+    · rename_i b hb
+      split at h
+      · cases h
+      · rename_i st hst
+        split at h
+        · cases h
+        · rename_i ops' n' hw
+          split at h
+          · rename_i hc
+            cases h
+            exact ⟨d, i, b, st, hb, hst, hw, hc⟩
+          · cases h
+
+/-- **A run of one frame past the statement defining a register gives its word**: for every
+context `c`, run `FrameSteps c t m w t' m'` of one frame from frames `f :: rest` to
+`f' :: rest'`, rank `rk` at which the order check accepts `f`'s function, with `f`'s function
+accepted by `Func.ssa`, label `v` the run takes and register `x`, if `Func.wordAt` at the
+context's layout, `rk`, `f`'s label and `v` gives `x`'s operands `ops` and width `n`: when `f'`
+holds at each operand a word of its width, it holds an `n`-bit word at `x`
+(`FrameSteps.bitcast_word` at a `bitcast`, `FrameSteps.fbin_word` at a float operation, at the
+block and position `Func.wordAt` found). -/
+theorem FrameSteps.word_at {c : Ctx} {t t' : Thread} {m m' : Mem} {w : List Nat}
+    {f f' : Frame} {rest rest' : List Frame} {rk : Nat → Nat} {v x n : Nat}
+    {ops : List (Nat × Nat)} (h : FrameSteps c t m w t' m') (hf : t.frames = f :: rest)
+    (ht' : t'.frames = f' :: rest') (hr : f.fn.forwardBy rk = true) (hss : f.fn.ssa = true)
+    (hv : v ∈ w) (hw : f.fn.wordAt c.prog.layout rk f.label v x = some (ops, n))
+    (ha : ∀ p ∈ ops, ∃ y : BitVec p.2, f'.regs p.1 = some (.bits p.2 y)) :
+    ∃ z : BitVec n, f'.regs x = some (.bits n z) := by
+  obtain ⟨d, i, b, st, hb, hst, hop, hres, hmd, hc, hlt, hle, hp, hops⟩ := wordAt_some hw
+  obtain ⟨hi, rfl⟩ := Array.getElem?_eq_some_iff.1 hst
+  have hmd' : b.stmts[i].checkMd = .ok () := by
+    cases e : b.stmts[i].checkMd with
+    | ok u => rfl
+    | error _ => rw [e] at hmd; cases hmd
+  have hk : ∀ a ∈ ops.map Prod.fst, a ≠ x ∧
+      (∀ j (hj : j < b.stmts.size), i < j → b.stmts[j].res ≠ some a) ∧
+      ∀ u, rk d < rk u → f.fn.definesAt u a = false :=
+    fun a ha' => ⟨(hops a ha').1, (hops a ha').2.1, Func.definesAt_past (hops a ha').2.2⟩
+  rcases wordOps_some hop with ⟨s, a, t₀, hin, hts, hsb, rfl, rfl⟩ |
+    ⟨op, fm, ft, a₁, a₂, hin, hnn, hni, rfl, rfl⟩
+  · obtain ⟨hax, hka, hua⟩ := hk a (by simp)
+    obtain ⟨y, hy⟩ := ha (a, c.prog.layout.scalarBits s) (by simp)
+    exact ⟨y, h.bitcast_word hf ht' hr hss hc hlt hv hle hb hi hp hin hmd' hres hax rfl hts hsb
+      hka hua hy⟩
+  · obtain ⟨h₁, hk₁, hu₁⟩ := hk a₁ (by simp)
+    obtain ⟨h₂, hk₂, hu₂⟩ := hk a₂ (by simp)
+    obtain ⟨y₁, hy₁⟩ := ha (a₁, ft.fmt.bitWidth) (by simp)
+    obtain ⟨y₂, hy₂⟩ := ha (a₂, ft.fmt.bitWidth) (by simp)
+    exact h.fbin_word hf ht' hr hss hc hlt hv hle hb hi hp hin hmd' hres hnn hni h₁ h₂ hk₁ hk₂
+      hu₁ hu₂ hy₁ hy₂
+
+/-- **A run of one frame past a register's definitions gives its word from its base registers'**:
+under `FrameSteps.word_at`'s premises but `Func.wordAt`'s, when `f'` holds at each register of
+`base` a word of its width, it holds an `n`-bit word at every register `x` that
+`Func.wordChain` accepts at width `n` (`FrameSteps.word_at` at each step, by induction on the
+fuel). -/
+theorem FrameSteps.word_chain {c : Ctx} {t t' : Thread} {m m' : Mem} {w : List Nat}
+    {f f' : Frame} {rest rest' : List Frame} {rk : Nat → Nat} {v : Nat}
+    {base : List (Nat × Nat)} (h : FrameSteps c t m w t' m') (hf : t.frames = f :: rest)
+    (ht' : t'.frames = f' :: rest') (hr : f.fn.forwardBy rk = true) (hss : f.fn.ssa = true)
+    (hv : v ∈ w) (hbase : ∀ p ∈ base, ∃ y : BitVec p.2, f'.regs p.1 = some (.bits p.2 y)) :
+    ∀ {fuel x n : Nat}, f.fn.wordChain c.prog.layout rk f.label v base fuel x n = true →
+      ∃ z : BitVec n, f'.regs x = some (.bits n z) := by
+  intro fuel
+  induction fuel with
+  | zero => intro x n hc; exact hbase (x, n) (of_decide_eq_true hc)
+  | succ fuel ih =>
+    intro x n hc
+    simp only [Func.wordChain, Bool.or_eq_true] at hc
+    rcases hc with hc | hc
+    · exact hbase (x, n) (of_decide_eq_true hc)
+    · split at hc
+      · rename_i ops n' hw
+        simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hc
+        obtain ⟨rfl, hc⟩ := hc
+        exact h.word_at hf ht' hr hss hv hw fun p hp => ih (hc p hp)
+      · cases hc
+
+/-- **A `load` that steps read its operand's address and set its result to the load's value**,
+the converse of `exec_load`, for every context, scope `s`, thread number, frame `f` and statement
+`st` whose instruction is a `load` of type `t` through an operand `p` of type `ptr a` with
+alignment `al`: if `exec` gives the next frame `g` on a memory `m'`, `p` evaluates to a value `pv`
+whose address (`Val.addr?`) is `q`, the load of `t` at `q` from `s`'s memory succeeds with `v`, and
+`g` is `f` with `st`'s result set to `v` (no `fmul contract` operands) at the next position. -/
+theorem exec_load_inv {c : Ctx} {s : Scope} {k : Nat} {f g : Frame} {st : Stmt} {m' : Mem}
+    {vol : Bool} {t : Ty} {a : Nat} {p : Value} {al : Option Nat}
+    (hi : st.inst = .load vol t (.mk (.ptr a) p) al) (h : exec c s k f st = .ok (.next g m')) :
+    ∃ pv q v, evalV s (.ptr a) p = .ok pv ∧ pv.addr? = .ok q ∧
+      s.mem.load c.prog.layout c.who a t q (some (c.prog.layout.alignOf al t)) = .ok v ∧
+      g = { f.set st.res (some v) none with pc := f.pc + 1 } := by
+  cases hmd : st.checkMd with
+  | error e => simp [exec, hmd, bind, Except.bind] at h
+  | ok u =>
+    cases hp : evalV s (.ptr a) p with
+    | error e => simp [exec, hmd, hi, hp, bind, Except.bind] at h
+    | ok pv =>
+      cases hq : pv.addr? with
+      | error e => simp [exec, hmd, hi, hp, hq, bind, Except.bind] at h
+      | ok q =>
+        cases hv : s.mem.load c.prog.layout c.who a t q (some (c.prog.layout.alignOf al t)) with
+        | error e => simp [exec, hmd, hi, hp, hq, hv, bind, Except.bind] at h
+        | ok v =>
+          refine ⟨pv, q, v, rfl, hq, hv, ?_⟩
+          simp only [exec, hmd, hi, hp, hq, hv, bind, Except.bind, pure, Except.pure] at h
+          split at h
+          · cases h
+          · cases h
+            rfl
+
+/-- **A run past a load holds the loaded value**, for every context `c`, rank `rk` and run
+`FrameSteps c t m w t' m'` of a frame `f` whose function the order check accepts at `rk`
+(`Func.forwardBy`) and the single-definition check accepts (`Func.ssa`), with labels
+`w = w₀ ++ d :: v :: w'` that enter block `d` after the first label and leave it for `v`: if
+statement `i` of `d`'s block `b`, not one of its `phi`s, is a `load` of type `ty` through an operand
+`p` of type `ptr a` with alignment `al` into `%x`, the run's prefix
+`FrameSteps c t m (w₀ ++ [d]) t₂ m₂` ends at a frame `g` of `f`'s function at `d` and position `i`,
+where `p` evaluates to `pv` with address `q` and the load of `ty` at `q` from `m₂` gives `val`, and
+the run's last frame `f'` holds `val` at `%x`. The block need not be a cut, as
+`FrameSteps.past_at`'s is: the run enters `d` by an edge (`FrameSteps.leave`) and runs to the
+statement (`FrameSteps.exec_at_run`), whose step is the load's (`exec_load_inv`), and no later
+statement or block sets `%x` (`FrameSteps.regs_def`). -/
+theorem FrameSteps.load_at {c : Ctx} {t t' : Thread} {m m' : Mem} {w : List Nat} {f f' : Frame}
+    {rest rest' : List Frame} {rk : Nat → Nat} {w₀ w' : List Nat} {d v i x : Nat}
+    {b : LLVM.Block} {vol : Bool} {ty : Ty} {a : Nat} {p : Value} {al : Option Nat}
+    (h : FrameSteps c t m w t' m') (hf : t.frames = f :: rest) (ht' : t'.frames = f' :: rest')
+    (hr : f.fn.forwardBy rk = true) (hs : f.fn.ssa = true) (hw : w = w₀ ++ d :: v :: w')
+    (h0 : w₀ ≠ []) (hb : f.fn.blocks.find? (·.label == d) = some b) (hi : i < b.stmts.size)
+    (hp : phiCount f.fn d ≤ i) (hld : b.stmts[i].inst = .load vol ty (.mk (.ptr a) p) al)
+    (hres : b.stmts[i].res = some x) :
+    ∃ t₂ m₂ g pv q val, FrameSteps c t m (w₀ ++ [d]) t₂ m₂ ∧ t₂.frames = g :: rest ∧
+      g.fn = f.fn ∧ g.label = d ∧ g.pc = i ∧ evalV (c.scope m₂ g t₂.k) (.ptr a) p = .ok pv ∧
+      pv.addr? = .ok q ∧
+      m₂.load c.prog.layout c.who a ty q (some (c.prog.layout.alignOf al ty)) = .ok val ∧
+      f'.regs x = some val := by
+  obtain ⟨w₁, u, rfl⟩ := (List.eq_nil_or_concat w₀).resolve_left h0
+  obtain ⟨t₀, m₀, g₀, b₀, t₁, m₁, f₁, -, -, -, -, -, -, -, h₁, hP, hfn₁, hl₁, hp₁, hR⟩ :=
+    h.leave hf (w₀ := w₁) (u := u) (v := d) (w' := v :: w') (by rw [hw]; simp)
+  have hb₁ : f₁.fn.blocks.find? (·.label == f₁.label) = some b := by rw [hfn₁, hl₁]; exact hb
+  obtain ⟨t₂, m₂, g, t₃, m₃, f₃, -, hR₂, h₂, hg, hgl, hgp, -, h₃, hfn₃, hl₃, hp₃, ⟨m'', he⟩,
+    hR₃, -⟩ := hR.exec_at_run h₁ hb₁ (by simp) (by rw [hp₁]; exact hp) hi
+  obtain ⟨pv, q, val, hpv, hq, hv, hf₃⟩ := exec_load_inv hld he
+  have hx : f₃.regs x = some val := by rw [hf₃, hres]; simp [Frame.set]
+  have hb₃ : f₃.fn.blocks.find? (·.label == f₃.label) = some b := by
+    rw [hfn₃, hl₃, hfn₁, hl₁]; exact hb
+  have e := hR₃.regs_def h₃ ht' (by rw [hfn₃, hfn₁]; exact hr) (by rw [hfn₃, hfn₁]; exact hs)
+    hb₃ hi (by omega) hres
+  refine ⟨t₂, m₂, g, pv, q, val, ?_, h₂, hg.trans hfn₁, hgl.trans hl₁, hgp, hpv, hq, hv,
+    e.trans hx⟩
+  rw [hl₁] at hR₂
+  simpa using hP.append (by simp) hR₂
 
 end MojoProof.Sym

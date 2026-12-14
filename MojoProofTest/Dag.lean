@@ -20,12 +20,15 @@ to `%27` as the launch's comparisons of the thread's offsets against `%3`, which
 the launch's argument `n`, so at every launch of at most `2^21` blocks each guarded block is entered
 with its offset below `n` (one kernel's guard proof: vadd_b1024.ll's positions, registers and eight
 cases, by hand), there `%(29 + 2 j)` the pointer into `x` and `%20` to `%27` 1-bit words to a run's
-end (`Cond.bool` of the 23 later blocks that branch on them), and what the offsets' words are past
-that bound; the check of each block and of each edge that makes every run's blocks a path the path
-checker accepts, which vadd_b128.ll and vadd_b1024.ll pass and vadd_b1024_d16.ll fails. The order
-check fails on a function with a loop and on one without whose blocks are listed out of order, which
-passes `Func.forwardBy` at another rank; the single-definition check fails on a function with a
-result defined twice and on one with a result that is a parameter.
+end (`Cond.bool` of the 23 later blocks that branch on them, and of the entry's `br i1 %20` at
+every valid launch), and what the offsets' words are past that bound; the check of each block and
+of each edge that makes every run's blocks a path the path checker accepts, which vadd_b128.ll and
+vadd_b1024.ll pass and vadd_b1024_d16.ll fails. The order check fails on a function with a loop and
+on one without whose blocks are listed out of order, which passes `Func.forwardBy` at another rank;
+the single-definition check fails on a function with a result defined twice and on one with a
+result that is a parameter. `vadd1024_guard`, `vadd1024_guard_icmp`, `vadd1024_guard_at`,
+`vadd1024_guard_lt` and `vadd1024_guard_grid` are `guard_entry`, `guard_icmp_fn`, `guard_at_stmt`,
+`guard_lt_stmt` and `guard_grid_stmt` with less (each docstring says what).
 -/
 
 namespace MojoProofTest.Dag
@@ -187,7 +190,7 @@ in `br i1 %x, label %v, label %e` with `e` another label (the 24 blocks of its p
 stores, below): the run is a run of one frame to a thread at `v`'s entry, after its `phi`s, then
 one from there, and that thread holds `f`'s value at `x`, a word whose bit 0 is 1
 (`MojoProof.Sym.FrameSteps.guard_def`, at the order and single-definition checks above). -/
-theorem vadd1024_guard {c : MojoProof.Sem.Ctx} {t t' : MojoProof.Sem.Thread}
+theorem guard_entry {c : MojoProof.Sem.Ctx} {t t' : MojoProof.Sem.Thread}
     {m m' : MojoProof.Sem.Mem} {w : List Nat} {f : MojoProof.Sem.Frame}
     {rest : List MojoProof.Sem.Frame} {b b' : Block} {i u v x e : Nat}
     (h : MojoProof.Sym.FrameSteps c t m w t' m') (hf : t.frames = f :: rest)
@@ -207,8 +210,8 @@ theorem vadd1024_guard {c : MojoProof.Sem.Ctx} {t t' : MojoProof.Sem.Thread}
       hpc hres (by rw [hfn]; exact hu) hT hne (by rw [hfn]; exact hp) hv
   exact ⟨w₀, w', t₁, m₁, f₁, hw, hP, h₁, hfn₁.trans hfn, hl₁, by rw [hp₁, hfn], hR, hk, hx⟩
 
-/-- `vadd1024_guard`'s old statement, without the run to the block's entry. -/
-example {c : MojoProof.Sem.Ctx} {t t' : MojoProof.Sem.Thread}
+/-- `guard_entry` without the run to the block's entry. -/
+theorem vadd1024_guard {c : MojoProof.Sem.Ctx} {t t' : MojoProof.Sem.Thread}
     {m m' : MojoProof.Sem.Mem} {w : List Nat} {f : MojoProof.Sem.Frame}
     {rest : List MojoProof.Sem.Frame} {b b' : Block} {i u v x e : Nat}
     (h : MojoProof.Sym.FrameSteps c t m w t' m') (hf : t.frames = f :: rest)
@@ -223,7 +226,7 @@ example {c : MojoProof.Sem.Ctx} {t t' : MojoProof.Sem.Thread}
       MojoProof.Sym.FrameSteps c t₁ m₁ (v :: w') t' m' ∧ f₁.regs x = f.regs x ∧
       ∃ (n : Nat) (bv : BitVec n), f.regs x = some (.bits n bv) ∧ bv.getLsbD 0 = true := by
   obtain ⟨w₀, w', t₁, m₁, f₁, hw, -, h₁, hfn₁, hl₁, hp₁, hR, hk, hx⟩ :=
-    vadd1024_guard h hf hfn hb hi hpc hres hu hT hne hp hv
+    guard_entry h hf hfn hb hi hpc hres hu hT hne hp hv
   exact ⟨w₀, w', t₁, m₁, f₁, hw, h₁, hfn₁, hl₁, hp₁, hR, hk, hx⟩
 
 /-- **vadd_b1024.ll's blocks after a conditional branch are entered with their condition's
@@ -239,7 +242,7 @@ result, where `a₁` and `a₂` evaluate at the step's scope (`f₂`'s registers
 `icmpV` is a word `r` with bit 0 set that the statement's step sets at `x`, and then, by a run of
 one frame, a thread at `v`'s entry after its `phi`s holding `r` at `x`, from which the run goes on
 (`MojoProof.Sym.FrameSteps.guard_exec`, `MojoProof.Sem.exec_icmp_res`). -/
-theorem vadd1024_guard_icmp {c : MojoProof.Sem.Ctx} {t t' : MojoProof.Sem.Thread}
+theorem guard_icmp_fn {c : MojoProof.Sem.Ctx} {t t' : MojoProof.Sem.Thread}
     {m m' : MojoProof.Sem.Mem} {w : List Nat} {f : MojoProof.Sem.Frame}
     {rest : List MojoProof.Sem.Frame} {b b' : Block} {i u v x e : Nat} {p : ICmp} {ty : Ty}
     {a₁ a₂ : Value} (h : MojoProof.Sym.FrameSteps c t m w t' m') (hf : t.frames = f :: rest)
@@ -275,8 +278,8 @@ theorem vadd1024_guard_icmp {c : MojoProof.Sem.Ctx} {t t' : MojoProof.Sem.Thread
     hr, hx', ⟨n, bv, rfl, hbit⟩, w₀, w', t₁, m₁, f₁, hw, hP, h₁, hfn₁.trans hfn, hl₁,
     by rw [hp₁, hfn], hR, hk.trans hx'⟩
 
--- `vadd1024_guard_icmp`'s statement at 7c247bb5, without `f₂`'s function
-example {c : MojoProof.Sem.Ctx} {t t' : MojoProof.Sem.Thread}
+/-- `guard_icmp_fn` without `f₂`'s function. -/
+theorem vadd1024_guard_icmp {c : MojoProof.Sem.Ctx} {t t' : MojoProof.Sem.Thread}
     {m m' : MojoProof.Sem.Mem} {w : List Nat} {f : MojoProof.Sem.Frame}
     {rest : List MojoProof.Sem.Frame} {b b' : Block} {i u v x e : Nat} {p : ICmp} {ty : Ty}
     {a₁ a₂ : Value} (h : MojoProof.Sym.FrameSteps c t m w t' m') (hf : t.frames = f :: rest)
@@ -301,7 +304,7 @@ example {c : MojoProof.Sem.Ctx} {t t' : MojoProof.Sem.Thread}
           f₁.pc = MojoProof.Sym.phiCount vadd1024.fn_0 v ∧
           MojoProof.Sym.FrameSteps c t₁ m₁ (v :: w') t' m' ∧ f₁.regs x = some r := by
   obtain ⟨t₂, m₂, f₂, t₃, m₃, f₃, hS, h₂, -, r⟩ :=
-    vadd1024_guard_icmp h hf hfn hb hi hpc hres hI hu hT hne hp hv
+    guard_icmp_fn h hf hfn hb hi hpc hres hI hu hT hne hp hv
   exact ⟨t₂, m₂, f₂, t₃, m₃, f₃, hS, h₂, r⟩
 
 /-! The first guard at the launch's values. -/
@@ -585,14 +588,14 @@ its first operand (`%(11 + j)` for `j < 7`, `%19` for `j = 7`) the 32-bit word o
 value `vb`; the step sets `%(20 + j)` to the `icmpV .slt` of that word and `vb`, a word `r` with
 bit 0 set, and a run of one frame reaches
 `v`'s entry after its `phi`s holding `r` at `%(20 + j)`, from which the run goes on
-(`vadd1024_guard_icmp`). The bound on `ctaid.x` keeps the offsets below `2^31`, so their words
+(`guard_icmp_fn`). The bound on `ctaid.x` keeps the offsets below `2^31`, so their words
 are the offsets as signed numbers: a restriction of the kernel, whose offsets are 32-bit words,
 past which an entered guard does not give the offset below `n` (`vadd1024_guard_grid`). `tid.x`
 has the launch's bound alone (below 1024): `%19`, `or` of `ctaid.x * 2^10 + tid.x` with 896, not
 `disjoint`, sets bits 7 to 9, so it is the offset for every such `tid.x` (`intBin_or_ones`). One
 kernel's guard proof: the positions, registers and eight cases are vadd_b1024.ll's, each guard's
 statements by `interval_cases`; the word lemmas are for every width. -/
-theorem vadd1024_guard_at {c : Ctx} {L : Launch} {k : Nat} {t t' : Thread} {m m' : Mem}
+theorem guard_at_stmt {c : Ctx} {L : Launch} {k : Nat} {t t' : Thread} {m m' : Mem}
     {w : List Nat} {f : Frame} {rest : List Frame} {b' : MojoProof.LLVM.Block} {j u v e : Nat}
     (hL : L.Valid) (hc : c.env = L.env k) (hP : c.prog = vadd1024.prog)
     (hcta : (L.env k).sreg .ctaid .x < 2 ^ 21) (hj : j < 8)
@@ -637,7 +640,7 @@ theorem vadd1024_guard_at {c : Ctx} {L : Launch} {k : Nat} {t t' : Thread} {m m'
     interval_cases j <;> rfl
   obtain ⟨t₂, m₂, f₂, t₃, m₃, f₃, hS, h₂, hfn₂, hl₂, hp₂, hs, h₃, hK, va, vb, r, ha, hb, hr, hx,
     hbit, w₀, w', t₁, m₁, f₁, hw', hP', h₁, hfn₁, hl₁, hp₁, hR', hk'⟩ :=
-    vadd1024_guard_icmp hRG hG hfnG hbG (i := 13 + j) hsz (by rw [hpG]; split <;> omega) hres hI
+    guard_icmp_fn hRG hG hfnG hbG (i := 13 + j) hsz (by rw [hpG]; split <;> omega) hres hI
       hu hT hne hp hv
   have hn : ∀ j < 8, ∀ i (hi : i < entryB.stmts.size), (if j < 7 then 5 + j else 13) ≤ i →
       i < 13 + j → entryB.stmts[i].res ≠ some (if j < 7 then 11 + j else 19) ∧
@@ -652,8 +655,8 @@ theorem vadd1024_guard_at {c : Ctx} {L : Launch} {k : Nat} {t t' : Thread} {m m'
     hfn₁, hl₁, hp₁, hR', hk'⟩
 
 open MojoProof.Sem MojoProof.Sym in
--- `vadd1024_guard_at`'s statement at 7c247bb5, without `f₂`'s function and the statement
-example {c : Ctx} {L : Launch} {k : Nat} {t t' : Thread} {m m' : Mem}
+/-- `guard_at_stmt` without `f₂`'s function and the statement. -/
+theorem vadd1024_guard_at {c : Ctx} {L : Launch} {k : Nat} {t t' : Thread} {m m' : Mem}
     {w : List Nat} {f : Frame} {rest : List Frame} {b' : MojoProof.LLVM.Block} {j u v e : Nat}
     (hL : L.Valid) (hc : c.env = L.env k) (hP : c.prog = vadd1024.prog)
     (hcta : (L.env k).sreg .ctaid .x < 2 ^ 21) (hj : j < 8)
@@ -676,12 +679,13 @@ example {c : Ctx} {L : Launch} {k : Nat} {t t' : Thread} {m m' : Mem}
           f₁.pc = phiCount vadd1024.fn_0 v ∧ FrameSteps c t₁ m₁ (v :: w') t' m' ∧
           f₁.regs (20 + j) = some r := by
   obtain ⟨t₂, m₂, f₂, t₃, m₃, f₃, hS, h₂, -, hl, hp, -, r⟩ :=
-    vadd1024_guard_at hL hc hP hcta hj h hf hfn hl hp0 hu hT hne hp hv
+    guard_at_stmt hL hc hP hcta hj h hf hfn hl hp0 hu hT hne hp hv
   exact ⟨t₂, m₂, f₂, t₃, m₃, f₃, hS, h₂, hl, hp, r⟩
 
 open MojoProof.Sem MojoProof.Sym in
 -- `vadd1024_guard_at`'s statement at commit 30b7971c, with the premise `h7` (`tid.x < 128` at
--- `j = 7`), which the statement above drops: its instance at every such `h7`
+-- `j = 7`), which its statement at 7c247bb5 (the theorem above) drops: its instance at every such
+-- `h7`
 example {c : Ctx} {L : Launch} {k : Nat} {t t' : Thread} {m m' : Mem}
     {w : List Nat} {f : Frame} {rest : List Frame} {b' : MojoProof.LLVM.Block} {j u v e : Nat}
     (hL : L.Valid) (hc : c.env = L.env k) (hP : c.prog = vadd1024.prog)
@@ -704,10 +708,8 @@ example {c : Ctx} {L : Launch} {k : Nat} {t t' : Thread} {m m' : Mem}
         ∃ w₀ w' t₁ m₁ f₁, w = w₀ ++ u :: v :: w' ∧ FrameSteps c t₃ m₃ (w₀ ++ [u, v]) t₁ m₁ ∧
           t₁.frames = f₁ :: rest ∧ f₁.fn = vadd1024.fn_0 ∧ f₁.label = v ∧
           f₁.pc = phiCount vadd1024.fn_0 v ∧ FrameSteps c t₁ m₁ (v :: w') t' m' ∧
-          f₁.regs (20 + j) = some r := by
-  obtain ⟨t₂, m₂, f₂, t₃, m₃, f₃, hS, h₂, -, hl, hp, -, r⟩ :=
-    (fun _ => vadd1024_guard_at hL hc hP hcta hj h hf hfn hl hp0 hu hT hne hp hv) h7
-  exact ⟨t₂, m₂, f₂, t₃, m₃, f₃, hS, h₂, hl, hp, r⟩
+          f₁.regs (20 + j) = some r :=
+  (fun _ => vadd1024_guard_at hL hc hP hcta hj h hf hfn hl hp0 hu hT hne hp hv) h7
 
 open MojoProof.Sem MojoProof.Sym in
 /-- **vadd_b1024.ll's first guard `%20` is the launch's comparison of the thread's offset against
@@ -740,7 +742,7 @@ theorem vadd1024_guard_launch {c : Ctx} {L : Launch} {k : Nat} {t t' : Thread} {
           f₁.pc = phiCount vadd1024.fn_0 v ∧ FrameSteps c t₁ m₁ (v :: w') t' m' ∧
           f₁.regs 20 = some r := by
   obtain ⟨t₂, m₂, f₂, t₃, m₃, f₃, hS, h₂, -, hl, hp, -, r⟩ :=
-    vadd1024_guard_at (j := 0) hL hc hP hcta (by decide) h hf hfn hl hp0 hu hT hne hp hv
+    guard_at_stmt (j := 0) hL hc hP hcta (by decide) h hf hfn hl hp0 hu hT hne hp hv
   simp only [show (0 : Nat) < 7 from by decide, ite_true, Nat.mul_zero, Nat.add_zero] at hp r
   exact ⟨t₂, m₂, f₂, t₃, m₃, f₃, hS, h₂, hl, hp, r⟩
 
@@ -772,9 +774,9 @@ with `e` another label: the offset `ctaid.x * 2^10 + tid.x % 128 + 128 j` is bel
 steps from the thread reach its one frame `f₂` of the kernel at the guard's `icmp`, statement
 `13 + j` of block 6 (`Func.stmtAt`: `icmp slt` of `%(11 + j)`, `%19` at `j = 7`, and `%3` into
 `%(20 + j)`), then that statement's step and, by a run of one frame, `v`'s entry after its
-`phi`s, from which the run goes on (`vadd1024_start`, `vadd1024_guard_at`, `icmpV_slt_lt`). One
-kernel's guard proof (`vadd1024_guard_at`). -/
-theorem vadd1024_guard_lt {L : Launch} {args : List Val} {m₀ : Mem} {ch : Nat → Nat}
+`phi`s, from which the run goes on (`vadd1024_start`, `guard_at_stmt`, `icmpV_slt_lt`). One
+kernel's guard proof (`guard_at_stmt`). -/
+theorem guard_lt_stmt {L : Launch} {args : List Val} {m₀ : Mem} {ch : Nat → Nat}
     {ω : Nat → Nat → Nat} {g : Grid} {cs : Nat → Ctx}
     (hs : Grid.start vadd1024.prog vadd1024.fn_0 L args m₀ ch ω = .ok (g, cs)) (hL : L.Valid)
     {n : Nat} (hn : args[3]? = some (.bits 32 (BitVec.ofNat 32 n))) (hn31 : n < 2 ^ 31)
@@ -797,14 +799,14 @@ theorem vadd1024_guard_lt {L : Launch} {args : List Val} {m₀ : Mem} {ch : Nat 
   obtain ⟨hP, -, hc, -⟩ := Grid.start_ctx hs k
   obtain ⟨t₂, m₂, f₂, t₃, m₃, f₃, hS, h₂, hfn₂, hl₂, hp₂, hst, hs₂, -, -, -, vb, r, hvb, hr, -,
     hbit, w₀, w', t₁, m₁, f₁, hw, hP', h₁, -, hl₁, hp₁, hR, -⟩ :=
-    vadd1024_guard_at hL hc hP hcta hj h hf hfn hl hp0 hu hT hne hp hv
+    guard_at_stmt hL hc hP hcta hj h hf hfn hl hp0 hu hT hne hp hv
   obtain rfl := Option.some.inj (hvb.symm.trans h3)
   exact ⟨icmpV_slt_lt (by omega) (by omega) hr hbit, t₂, m₂, f₂, t₃, m₃, w₀, w', t₁, m₁, f₁, hS, h₂,
     hfn₂, hl₂, hp₂, hst, hs₂, hw, hP', h₁, hl₁, hp₁, hR⟩
 
 open MojoProof.Sem MojoProof.Sym in
--- `vadd1024_guard_lt`'s statement at 7c247bb5, without the frame at the guard and its statement
-example {L : Launch} {args : List Val} {m₀ : Mem} {ch : Nat → Nat}
+/-- `guard_lt_stmt` without the frame at the guard and its statement. -/
+theorem vadd1024_guard_lt {L : Launch} {args : List Val} {m₀ : Mem} {ch : Nat → Nat}
     {ω : Nat → Nat → Nat} {g : Grid} {cs : Nat → Ctx}
     (hs : Grid.start vadd1024.prog vadd1024.fn_0 L args m₀ ch ω = .ok (g, cs)) (hL : L.Valid)
     {n : Nat} (hn : args[3]? = some (.bits 32 (BitVec.ofNat 32 n))) (hn31 : n < 2 ^ 31)
@@ -821,12 +823,13 @@ example {L : Launch} {args : List Val} {m₀ : Mem} {ch : Nat → Nat}
         FrameSteps (cs k) t₃ m₃ (w₀ ++ [u, v]) t₁ m₁ ∧ t₁.frames = [f₁] ∧ f₁.label = v ∧
         f₁.pc = phiCount vadd1024.fn_0 v ∧ FrameSteps (cs k) t₁ m₁ (v :: w') t' m' := by
   obtain ⟨hlt, t₂, m₂, f₂, t₃, m₃, w₀, w', t₁, m₁, f₁, hS, -, -, -, -, -, r⟩ :=
-    vadd1024_guard_lt hs hL hn hn31 hk hcta hj h hu hT hne hp hv
+    guard_lt_stmt hs hL hn hn31 hk hcta hj h hu hT hne hp hv
   exact ⟨hlt, t₂, m₂, t₃, m₃, w₀, w', t₁, m₁, f₁, hS, r⟩
 
 open MojoProof.Sem MojoProof.Sym in
 -- `vadd1024_guard_lt`'s statement at commit 30b7971c, with the premise `h7` (`tid.x < 128` at
--- `j = 7`), which the statement above drops: its instance at every such `h7`
+-- `j = 7`), which its statement at 7c247bb5 (the theorem above) drops: its instance at every such
+-- `h7`
 example {L : Launch} {args : List Val} {m₀ : Mem} {ch : Nat → Nat}
     {ω : Nat → Nat → Nat} {g : Grid} {cs : Nat → Ctx}
     (hs : Grid.start vadd1024.prog vadd1024.fn_0 L args m₀ ch ω = .ok (g, cs)) (hL : L.Valid)
@@ -842,27 +845,25 @@ example {L : Launch} {args : List Val} {m₀ : Mem} {ch : Nat → Nat}
       ∃ t₂ m₂ t₃ m₃ w₀ w' t₁ m₁ f₁, Steps (cs k) (Grid.thread g k) m t₂ m₂ ∧
         step (cs k) t₂ m₂ = .ok (.next t₃ m₃) ∧ w = w₀ ++ u :: v :: w' ∧
         FrameSteps (cs k) t₃ m₃ (w₀ ++ [u, v]) t₁ m₁ ∧ t₁.frames = [f₁] ∧ f₁.label = v ∧
-        f₁.pc = phiCount vadd1024.fn_0 v ∧ FrameSteps (cs k) t₁ m₁ (v :: w') t' m' := by
-  obtain ⟨hlt, t₂, m₂, f₂, t₃, m₃, w₀, w', t₁, m₁, f₁, hS, -, -, -, -, -, r⟩ :=
-    (fun _ => vadd1024_guard_lt hs hL hn hn31 hk hcta hj h hu hT hne hp hv) h7
-  exact ⟨hlt, t₂, m₂, t₃, m₃, w₀, w', t₁, m₁, f₁, hS, r⟩
+        f₁.pc = phiCount vadd1024.fn_0 v ∧ FrameSteps (cs k) t₁ m₁ (v :: w') t' m' :=
+  (fun _ => vadd1024_guard_lt hs hL hn hn31 hk hcta hj h hu hT hne hp hv) h7
 
 open MojoProof.Sem MojoProof.Sym in
 /-- **At every valid launch of at most `2^21` blocks along `x`, vadd_b1024.ll's guarded blocks
-are entered with the thread's offset below the launch's argument `n`**: `vadd1024_guard_lt` at
+are entered with the thread's offset below the launch's argument `n`**: `guard_lt_stmt` at
 every thread `k` of the started grid `g`, whose block index `ctaid.x` is below the grid's side
 along `x` (`coord_lt`), for every valid launch `L` with `L.grid .x ≤ 2^21`, with
-`vadd1024_guard_lt`'s other premises: the start (`Grid.start`) with the word of `n < 2^31` at
+`guard_lt_stmt`'s other premises: the start (`Grid.start`) with the word of `n < 2^31` at
 argument 3, a guard `j < 8`, a run of one frame from the thread's start and a block `v` entered
-from `u`'s `br i1 %(20 + j)`; the conclusion is `vadd1024_guard_lt`'s (the offset below `n`, the
+from `u`'s `br i1 %(20 + j)`; the conclusion is `guard_lt_stmt`'s (the offset below `n`, the
 steps to the frame at the guard's `icmp`, statement `13 + j` of block 6, its step and the run to
 `v`'s entry). The launch of `⌈n / 1024⌉` blocks of 128 threads, which gives each
 of `n` elements one offset, is an instance (the first `example` below). Past the bound the
 offsets' words wrap (the `example`s after it): at a launch of more than `2^21` blocks, block
 `2^21`'s offsets are negative words, which `icmp slt` orders below `n`, and at one of more than
 `2^22` block `2^22`'s words are block 0's: the kernel's behavior, its offsets being 32-bit words,
-not a restriction of the proof. One kernel's guard proof (`vadd1024_guard_at`). -/
-theorem vadd1024_guard_grid {L : Launch} {args : List Val} {m₀ : Mem} {ch : Nat → Nat}
+not a restriction of the proof. One kernel's guard proof (`guard_at_stmt`). -/
+theorem guard_grid_stmt {L : Launch} {args : List Val} {m₀ : Mem} {ch : Nat → Nat}
     {ω : Nat → Nat → Nat} {g : Grid} {cs : Nat → Ctx}
     (hs : Grid.start vadd1024.prog vadd1024.fn_0 L args m₀ ch ω = .ok (g, cs)) (hL : L.Valid)
     (hg : L.grid .x ≤ 2 ^ 21) {n : Nat} (hn : args[3]? = some (.bits 32 (BitVec.ofNat 32 n)))
@@ -880,12 +881,12 @@ theorem vadd1024_guard_grid {L : Launch} {args : List Val} {m₀ : Mem} {ch : Na
         step (cs k) t₂ m₂ = .ok (.next t₃ m₃) ∧ w = w₀ ++ u :: v :: w' ∧
         FrameSteps (cs k) t₃ m₃ (w₀ ++ [u, v]) t₁ m₁ ∧ t₁.frames = [f₁] ∧ f₁.label = v ∧
         f₁.pc = phiCount vadd1024.fn_0 v ∧ FrameSteps (cs k) t₁ m₁ (v :: w') t' m' :=
-  vadd1024_guard_lt hs hL hn hn31 hk (lt_of_lt_of_le (coord_lt _ (hL.grid_pos .x)) hg) hj h hu hT
+  guard_lt_stmt hs hL hn hn31 hk (lt_of_lt_of_le (coord_lt _ (hL.grid_pos .x)) hg) hj h hu hT
     hne hp hv
 
 open MojoProof.Sem MojoProof.Sym in
--- `vadd1024_guard_grid`'s statement at 7c247bb5, without the frame at the guard and its statement
-example {L : Launch} {args : List Val} {m₀ : Mem} {ch : Nat → Nat}
+/-- `guard_grid_stmt` without the frame at the guard and its statement. -/
+theorem vadd1024_guard_grid {L : Launch} {args : List Val} {m₀ : Mem} {ch : Nat → Nat}
     {ω : Nat → Nat → Nat} {g : Grid} {cs : Nat → Ctx}
     (hs : Grid.start vadd1024.prog vadd1024.fn_0 L args m₀ ch ω = .ok (g, cs)) (hL : L.Valid)
     (hg : L.grid .x ≤ 2 ^ 21) {n : Nat} (hn : args[3]? = some (.bits 32 (BitVec.ofNat 32 n)))
@@ -901,7 +902,7 @@ example {L : Launch} {args : List Val} {m₀ : Mem} {ch : Nat → Nat}
         FrameSteps (cs k) t₃ m₃ (w₀ ++ [u, v]) t₁ m₁ ∧ t₁.frames = [f₁] ∧ f₁.label = v ∧
         f₁.pc = phiCount vadd1024.fn_0 v ∧ FrameSteps (cs k) t₁ m₁ (v :: w') t' m' := by
   obtain ⟨hlt, t₂, m₂, f₂, t₃, m₃, w₀, w', t₁, m₁, f₁, hS, -, -, -, -, -, r⟩ :=
-    vadd1024_guard_grid hs hL hg hn hn31 hk hj h hu hT hne hp hv
+    guard_grid_stmt hs hL hg hn hn31 hk hj h hu hT hne hp hv
   exact ⟨hlt, t₂, m₂, t₃, m₃, w₀, w', t₁, m₁, f₁, hS, r⟩
 
 open MojoProof.Sem in
@@ -1178,14 +1179,7 @@ theorem vadd1024_cond_bool {c : Ctx} {L : Launch} {k : Nat} {t t' : Thread} {m m
   obtain ⟨va, vb, r, ha, hb, hr, hx⟩ := exec_icmp_res he hI hres
   obtain rfl := Except.ok.inj ((evalV_loc (t := .int 32) r').symm.trans ha)
   obtain rfl := Except.ok.inj ((evalV_loc (t := .int 32) k3).symm.trans hb)
-  have e : ∀ (l : Layout) (mm : Mem) (a : BitVec 32), icmpV l mm .slt (.int 32) (.bits 32 a)
-      (.bits 32 b) = .ok (Val.ofBool (ICmp.slt.holds a b)) := by
-    intro l mm a
-    show (if h : (32 : Nat) = 32 then pure (Val.ofBool (ICmp.slt.holds a (b.cast h))) else
-      throw (Fault.unsupported "icmp operands of different widths") : Except Fault Val) = _
-    rw [dite_eq_left rfl, BitVec.cast_eq]
-    rfl
-  rw [e] at hr
+  rw [MojoProof.Sym.icmp_bits] at hr
   obtain rfl := Except.ok.inj hr
   have hb₃ : f₃.fn.blocks.find? (·.label == f₃.label) = some entryB := by
     rw [hfn₃, hl₃]; exact hbG
@@ -1206,6 +1200,78 @@ open MojoProof.Sym in
         (fun σ tm => σ.exitAt vadd1024.fn_0 b.label tm)).any fun S =>
           S.obls.contains (.bool (.reg r))))
   | _ => none) == List.replicate 23 true
+
+open MojoProof.Sem MojoProof.Sym in
+/-- **The entry's `br i1 %20` is on a 1-bit word at every valid launch**: the block checker's
+summary `S` of vadd_b1024.ll's entry block 6 (`summarizeAt` from position 0) carries `Cond.bool` of
+its node 13, the `icmp slt` of `%11` (node 4) and `%3`, and node 13 is a 1-bit word, so the
+`Cond.bool` holds, at every valuation of the kernel's program and function at an environment
+`L.env k` of a valid launch with a 32-bit word at `%3`. Node 4 is the `or disjoint` of `shl ctaid.x, 10` (node 1) and `tid.x & 127` (node 3): the
+declarations' `range`s keep both registers' words (`SNode.eval_sreg`, `Launch.sreg_bound`), the
+`shl` is the shift (`intBin_shl_lt`), with no set bit below 10, and `tid.x & 127` none from 7
+(`shiftLeft_and_lt`), so the `or` is their `|||`, not poison (`intBin_or_of_and`), and the `icmp`
+a 1-bit word. No bound on `ctaid.x` but the launch's: the `shl` wraps modulo
+`2 ^ 32`, which changes the offset (`vadd1024_guard_grid` asks at most `2 ^ 21` blocks) but not the
+`or`'s disjointness. A per-block reader other than `vadd1024_cond_bool`'s, which reads a register
+set before the block: the condition here is a node of the block's own table. One kernel's entry
+block. -/
+theorem vadd1024_entry_bool : ∃ S, summarizeAt false vadd1024.prog vadd1024.fn_0 6 0
+      (fun σ tm => σ.exitAt vadd1024.fn_0 6 tm) = some S ∧ Cond.bool (.node 13) ∈ S.obls ∧
+    ∀ {V : Valuation} {L : Launch} {k : Nat} {b : BitVec 32}, L.Valid → V.ctx.env = L.env k →
+      V.ctx.prog = vadd1024.prog → V.fn = vadd1024.fn_0 → V.regs 3 = some (.bits 32 b) →
+      (∃ x : BitVec 1, (SVal.node 13).eval V (vals V S.nodes) = .ok (.bits 1 x)) ∧
+        (Cond.bool (.node 13)).Holds V (vals V S.nodes) := by
+  have h : (match summarizeAt false vadd1024.prog vadd1024.fn_0 6 0
+      (fun σ tm => σ.exitAt vadd1024.fn_0 6 tm) with
+    | some S => S.obls.contains (.bool (.node 13)) && S.nodes.take 5 == [.call 6 0,
+        .bin .shl {} 32 (.node 0) (.int 32 10), .call 6 2, .bin .and {} 32 (.node 2) (.int 32 127),
+        .bin .or { disjoint := true } 32 (.node 1) (.node 3)] &&
+        S.nodes[13]? == some (.icmp .slt 32 (.node 4) (.reg 3))
+    | none => false) = true := by decide +kernel
+  split at h
+  case h_2 => cases h
+  rename_i S hS
+  simp only [Bool.and_eq_true, List.contains_iff_mem, beq_iff_eq] at h
+  obtain ⟨⟨hb, h5⟩, h13⟩ := h
+  refine ⟨S, hS, hb, fun {V L k b} hL hc hP hF h3 => ?_⟩
+  have hn : ∀ i < 5, S.nodes[i]? = (S.nodes.take 5)[i]? := fun i hi =>
+    (List.getElem?_take_of_lt hi).symm
+  rw [h5] at hn
+  have hst : ∀ pc, V.stmt 6 pc = entryB.stmts[pc]? := fun pc => by
+    rw [Valuation.stmt, hF]
+    rfl
+  -- nodes 0 to 4: `ctaid.x`, its `shl` by 10, `tid.x`, its `and` with 127, their `or disjoint`
+  have v0 := vals_getElem?_eval (hn 0 (by decide)) (SNode.eval_sreg _ hP (hst 0) rfl rfl rfl
+    (by decide +kernel) (by decide) (by rw [hc]; exact Launch.sreg_bound hL k _ _))
+  have hshl : ∀ x : BitVec 32, intBin 32 .shl {} (.bits 32 x) (.bits 32 (BitVec.ofInt 32 10)) =
+      .ok (.bits 32 (x <<< 10)) := fun x =>
+    intBin_shl_lt (k := 10) rfl rfl x (by decide) (by decide)
+  have v1 := vals_getElem?_eval (hn 1 (by decide)) (SNode.eval_bin_of
+    (SVal.eval_node_take (by decide) v0) rfl (hshl _))
+  have v2 := vals_getElem?_eval (hn 2 (by decide)) (SNode.eval_sreg _ hP (hst 2) rfl rfl rfl
+    (by decide +kernel) (by decide) (by rw [hc]; exact Launch.sreg_bound hL k _ _))
+  have hand : ∀ x : BitVec 32, intBin 32 .and {} (.bits 32 x) (.bits 32 (BitVec.ofInt 32 127)) =
+      .ok (.bits 32 (x &&& BitVec.ofInt 32 127)) := fun x => by
+    simp only [intBin, and_self, dite_true, BitVec.cast_eq, intBits, Bool.false_eq_true,
+      ↓reduceIte]
+    rfl
+  have v3 := vals_getElem?_eval (hn 3 (by decide)) (SNode.eval_bin_of
+    (SVal.eval_node_take (by decide) v2) rfl (hand _))
+  have hlow : ∀ x : BitVec 32, (x &&& BitVec.ofInt 32 127).toNat < 2 ^ 10 := fun x => by
+    rw [BitVec.toNat_and]
+    exact lt_of_le_of_lt Nat.and_le_right (by decide)
+  have hor : ∀ x y : BitVec 32, intBin 32 .or { disjoint := true } (.bits 32 (x <<< 10))
+      (.bits 32 (y &&& BitVec.ofInt 32 127)) =
+        .ok (.bits 32 (x <<< 10 ||| (y &&& BitVec.ofInt 32 127))) := fun x y =>
+    intBin_or_of_and _ (shiftLeft_and_lt x (hlow y))
+  have v4 := vals_getElem?_eval (hn 4 (by decide)) (SNode.eval_bin_of
+    (SVal.eval_node_take (by decide) v1) (SVal.eval_node_take (by decide) v3) (hor _ _))
+  -- node 13: the `icmp slt` of node 4 and `%3`
+  have v13 := vals_getElem?_eval (V := V) h13 (r := .ok (Val.ofBool _)) (by
+    simp only [SNode.eval, SVal.eval_node_take (j := 13) (by decide) v4, SVal.eval_reg h3, bind,
+      Except.bind]
+    exact MojoProof.Sym.icmp_bits _ _ _ _ _)
+  exact ⟨⟨_, SVal.eval_node v13⟩, 1, _, SVal.eval_node v13⟩
 
 /-- A counted loop: the block `loop` branches to itself. -/
 def loopText : String :=

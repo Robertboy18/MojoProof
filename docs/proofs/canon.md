@@ -487,7 +487,7 @@ block of four threads (one warp), from the empty memory with address choice and 
   `warp` do not state the threads the lanes wait from, the callee or the statuses.
 
 The open-goal twins leave out one premise of `warp_route`: SymColl's the shuffles' checks
-(`shfls`), which leaves `WarpRun.of_waits`' premise on the shuffles (`hW`); SymChain's (`warp` at
+(`shfls`), which leaves `WarpRun.of_waits`' premise on the shuffles (`hW`); SymChain's (`warp_past` at
 8 threads) the lanes' runs (`lane`), which leaves its premise on the runs (`hr`).
 
 The same kernel at one block of 4 and of 8 threads, on the empty memory, is also an instance of

@@ -363,13 +363,13 @@ def admission (raw : Module) : Except String Program := do
               not index its type: {e}"
   return P
 
-/-- **The checker**: the first block of a ptx_kernel function of program `P` that the block
+/-- **The checker**: the first block of a kernel function (`Func.kernel`) of program `P` that the block
 checker refuses, described: `Sym.summarize` from the position after its `phi`s
 (`Sym.phiCount`) gives no summary, so `Sym.covers` holds there for no summary. `none` when it
 refuses none. -/
 def refused (P : Program) : Option String :=
   P.module.funcs.toList.findSome? fun fn =>
-    if fn.cconv == some "ptx_kernel" then
+    if fn.kernel then
       fn.blocks.toList.findSome? fun bl =>
         match Sym.summarize P fn bl.label (Sym.phiCount fn bl.label) with
         | some _ => none

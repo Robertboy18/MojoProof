@@ -153,7 +153,7 @@ theorem Kernel.safe_of_tree {contract : Bool} {prog : Program} {fn : Func} {L : 
               a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
             MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
           MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true))
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Safe prog fn L args m adm (fun m => some m.blocks) :=
   Kernel.Safe.of_sound (R := fun _ => True) <|
     Kernel.sound_of_paths hc hm hs (fun _ _ h => congrArg some h)
@@ -188,7 +188,7 @@ example {contract : Bool} {prog : Program} {fn : Func} {L : Launch}
               a.who.cta = a.who.thread / volume L.block) → Trace.Shaped m'.trace.reverse →
             MojoProof.Core.racy sig (m'.trace.map (Event.toCore L)).reverse = false) ∧
           MojoProof.Core.kept sig (m'.trace.map (Event.toCore L)).reverse = true))
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Safe prog fn L args m adm (fun m => some m.blocks) :=
   Kernel.safe_of_tree hc (Kernel.treeOk_of_tree ht) hm hs H hfn
 

@@ -71,12 +71,12 @@ checker takes `gemv_kernel`'s entry block whole with its `alloca` flag (MojoProo
 its start to its `ret` with the other lanes' deliveries as premises (MojoProofTest/GemvThread.lean:
 `run`), the 32 lanes of one warp are joined (MojoProofTest/GemvWarpRun.lean: `warp`), and at every
 one-dimensional launch the warps from `Grid.start` form one canonical run to a done grid
-(MojoProofTest/GemvWarpRun.lean: `grid_run`, `grid_done`). At those launches whose block's `x`
+(MojoProofTest/GemvWarpRun.lean: `grid_run_any`, `grid_done_any`). At those launches whose block's `x`
 size 32 divides and whose warps' rows cover the matrix's rows, the grid is sound
-(MojoProofTest/GemvSound.lean: `grid_sound`), and gemv_kernel's `MojoProof.Core.Kernel.Sound` holds
+(MojoProofTest/GemvSound.lean: `grid_sound_any`), and gemv_kernel's `MojoProof.Core.Kernel.Sound` holds
 against `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉)` through Theorem 0
-(`kernel_sound`) and against TorchLean's contraction `.matvec` (MojoProofTest/GemvTorch.lean:
-`gemv_torchLean`), for this one program, hand-proved in tests, not by `mojo_kernel`. Launches
+(`kernel_sound_any`) and against TorchLean's contraction `.matvec` (MojoProofTest/GemvTorch.lean:
+`gemv_torchLean_any`), for this one program, hand-proved in tests, not by `mojo_kernel`. Launches
 with a `y` or `z` size above 1 are not proved: two warps can share a row there, and two stores
 of their lanes 0 at it race (`row_race`, the two stores' events, not a run) (docs/proofs/gemv.md
 items 6 and 7). At gevm's launches above, gevm_kernel's `MojoProof.Core.Kernel.Sound` holds against

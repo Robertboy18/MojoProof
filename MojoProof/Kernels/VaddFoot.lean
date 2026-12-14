@@ -171,7 +171,7 @@ one value of the blocks for every schedule. `mojo_foot` (MojoProof/Kernels/FootC
 premises on the program decided by `Kernel.progOk`) at `vaddF_of` (the command's footprint
 equation `vadd_safe_tree.foot_eq` is its alias, and `vadd_safe_tree.foot` of `vaddF`), the entry
 check (`Kernels.vadd.covers`), and `Kernel.progOk` by evaluation: the tree check, no `alloca`s, no
-last block exiting by a `phi`, the kernel's check and its module's globals (none); `hfn` by `rfl`,
+last block exiting by a `phi`, the kernel's check and its module's globals (none); `hfn` by `mojo_entry`,
 and no premise `hsh`: each block of the shared memory is placeable at every launch (`sharedFits`
 by `rfl`: with no globals the one block, the dynamic one, has size 0, `dynSize`). Its witness
 `vadd_safe_tree.wit`: the launch test and `vaddF.Pre` at one thread, so the family is not

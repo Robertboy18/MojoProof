@@ -989,7 +989,7 @@ theorem Kernel.Foot.safe_of_step {F : Kernel.Foot} {contract : Bool} {prog : Pro
     (hix : Kernel.Foot.Excl F ix)
     (hstep : ∀ ch ω g c, adm ch ω → Grid.start prog fn L args m ch ω = .ok (g, c) →
       Kernel.Foot.Step F fn args ix wd contract paths g c)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Safe prog fn L args m adm (fun m => some m.blocks) :=
   Kernel.safe_of_tree hc ht hP.closed.bytesIn hs
     (fun ch ω g c ha hst => Kernel.Foot.H_of_step hP hst hix hn (hstep ch ω g c ha hst)) hfn
@@ -1006,7 +1006,7 @@ example {F : Kernel.Foot} {contract : Bool} {prog : Program} {fn : Func}
     (hix : Kernel.Foot.Excl F ix)
     (hstep : ∀ ch ω g c, adm ch ω → Grid.start prog fn L args m ch ω = .ok (g, c) →
       Kernel.Foot.Step F fn args ix wd contract paths g c)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Safe prog fn L args m adm (fun m => some m.blocks) :=
   Kernel.Foot.safe_of_step hc (Kernel.treeOk_of_tree ht) hn hP hs hix hstep hfn
 

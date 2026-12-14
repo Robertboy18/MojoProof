@@ -212,7 +212,7 @@ already checks the compiled code (`MojoProof/Sym/`), and there is to be one sema
   `MojoProofTest/GevmSpec.lean` (`colsObs`, `ColsRule`, `cols_holds`, `TorchCols`,
   `torchCols_of_rule`). The two programs' layouts are the same (`layout_eq`, by `rfl`), so
   `colsObs` and `rowsObs` are one function. gemv's relation is stated by its run
-  (`kernel_sound` takes `RowsDot` from the run's theorem); for gevm, that a run stores words in
+  (`kernel_sound_any` takes `RowsDot` from the run's theorem); for gevm, that a run stores words in
   the relation is the premise of `cols_holds`, and gevm's run is not proved.
 * Why the column rule is proved by its own `vecMat_holds_of` and not from the row rule at the
   transposed matrix. `MojoProof.Core.Spec.vecMat` at size `(K, N)` is not `MojoProof.Core.Spec.matVec` at

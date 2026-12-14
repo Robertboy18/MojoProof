@@ -319,7 +319,7 @@ theorem Kernel.Foot.Pre.regs {P : Program} {fn : Func}
     {args : List Val} {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid}
     {c : Nat → Ctx} (hF : Kernel.footOf P fn paths = some F) (hP : F.Pre fn P.layout args m)
     (h : Grid.start P fn L args m ch oracle = .ok (g, c))
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ k < g.threads.size, ∃ t f, g.threads[k]? = some (.run t) ∧ t.frames = [f] ∧
       ∀ r q, Kernel.paramOf fn r = some q → (F.scalars.map (·.param)).contains q = true →
         ∃ w b, f.regs r = some (.bits w b) := by

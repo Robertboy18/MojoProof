@@ -385,7 +385,7 @@ The left-out premises are `run_entryB`'s, at `ln256.prog.layout`. Two routes:
   depend on the valuation's program and function only through what the path reads: the
   statements it executes (each block's from the pc the path enters it at), the `phi`s of each
   block a `phi` exit enters with their operands for the path's predecessor (`enter`,
-  MojoProof/Sem/Thread.lean:1578, run by `Valuation.intoWith`, MojoProof/Sym/Path.lean:191, writes
+  MojoProof/Sem/Thread.lean:1577, run by `Valuation.intoWith`, MojoProof/Sym/Path.lean:191, writes
   that operand to the `phi`'s register, so their number, `Exit.pc`, :85, is not enough: another
   operand can reverse the next branch; LangRef, "'phi' Instruction"), the layout, and at
   each call the callee's declaration, found by name, with its intrinsic and its attribute groups.
@@ -395,11 +395,11 @@ The left-out premises are `run_entryB`'s, at `ln256.prog.layout`. Two routes:
   `ln.prog` transport to `ln256.fn_0` in `ln256.prog`, where all of these agree (below), and
   `Block.sound_edge` (MojoProof/Sym/Loop.lean:299) turns them and `file_256`'s covers there into
   the run. The run does not transport: it also reads each block's terminator (`Block.term`,
-  MojoProof/LLVM/Syntax.lean:513, run by `step`, MojoProof/Sem/Thread.lean:1913), and a
+  MojoProof/LLVM/Syntax.lean:513, run by `step`, MojoProof/Sem/Thread.lean:1912), and a
   conditional `br` with its destinations swapped keeps the statements. That layer is
   MojoProof/Sym/.
 
-What a step reads, and where the files differ. `step` (MojoProof/Sem/Thread.lean:1859) reads the
+What a step reads, and where the files differ. `step` (MojoProof/Sem/Thread.lean:1858) reads the
 current block (:1851) and the program's layout (:1329, :1425); a call of a defined function checks
 the callee against the whole module (:1859, :965-:998). These files define only the kernel, so each
 call is of an intrinsic declaration, where a step reads the intrinsics (:1499, :1511) and, of the

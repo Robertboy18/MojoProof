@@ -656,7 +656,7 @@ theorem Kernel.safe_of_edges_ok {F : Kernel.Foot} {prog : Program} {fn : Func} {
     (hc : coversEntryWith false prog fn paths = true) (hp : Kernel.progOk prog fn paths F = true)
     (he : paths.all (Kernel.edgesOk fn) = true)
     (hL : F.launch L = true) (hP : F.Pre fn prog.layout args m)
-    (hfn : prog.entry fn.name = some fn := by rfl)
+    (hfn : prog.entry fn.name = some fn := by mojo_entry)
     (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
     Kernel.Safe prog fn L args m adm (fun m => some m.blocks) := by
   unfold Kernel.progOk at hp
@@ -685,7 +685,7 @@ theorem Kernel.safe_of_foot_ok {F : Kernel.Foot} {prog : Program} {fn : Func} {L
     (hF : Kernel.footOf prog fn paths = some F)
     (hc : coversEntryWith false prog fn paths = true) (hp : Kernel.progOk prog fn paths F = true)
     (hL : F.launch L = true) (hP : F.Pre fn prog.layout args m)
-    (hfn : prog.entry fn.name = some fn := by rfl)
+    (hfn : prog.entry fn.name = some fn := by mojo_entry)
     (hsh : sharedFits prog.layout prog.module.globals.toList L.dynShared = true := by rfl) :
     Kernel.Safe prog fn L args m adm (fun m => some m.blocks) :=
   Kernel.safe_of_edges_ok (by rw [Kernel.edges_of_foot hF]; exact hF) hc hp

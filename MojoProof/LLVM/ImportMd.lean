@@ -155,8 +155,12 @@ NVVMReflect pass (llvm/lib/Target/NVPTX/NVVMReflect.cpp) gives a call of
 names `@__nvvm_reflect` or `@__nvvm_reflect_ocl`, defined, declared, called or as an operand
 (`Parser.top`), and the pass's intrinsic `llvm.nvvm.reflect` is no member of `Intrinsic`, so its
 declaration is refused (`Module.check`) and its definition too (`Func.reservedBad`); no accepted
-module reads the flag, and it changes no run. -/
-def MD.flagsRead : List String := ["Debug Info Version", "nvvm-reflect-ftz"]
+module reads the flag, and it changes no run; and "amdhsa_code_object_version" (Triton's
+`!{i32 1, !"amdhsa_code_object_version", i32 500}` for gfx942, tests/triton/vadd_b128_gfx942.ll:72),
+the version of the code object the AMDGPU backend writes, which no instruction the semantics runs
+reads, so the flag changes no run. -/
+def MD.flagsRead : List String :=
+  ["Debug Info Version", "nvvm-reflect-ftz", "amdhsa_code_object_version"]
 
 /-- The module flag identifiers LangRef reserves for a positive integer, at any behavior (that the
 behavior allows, `MD.flagValWhy`) and width: "wchar_size" ("wchar_t Type Size Module Flags
@@ -229,7 +233,7 @@ def MD.flagRuleWhy (at_ id : String) (b : Int) (v : MD) : Option String :=
   else match MD.flagRules.lookup id with
   | none => some s!"unsupported: {at_} has the identifier !\"{id}\", which this library does not \
       read (it reads the module flags whose LangRef value rule it checks, \
-      !\"Debug Info Version\" and !\"nvvm-reflect-ftz\")"
+      !\"Debug Info Version\", !\"nvvm-reflect-ftz\" and !\"amdhsa_code_object_version\")"
   | some none => some s!"unsupported: {at_} has the identifier !\"{id}\", which LangRef \
       (\"Module Flags Metadata\" and the sections after it) reserves for a module flag whose \
       value rule this library does not check"
@@ -287,7 +291,7 @@ def MD.flagsWhy (nodes : Std.TreeMap Nat MD) (ns : List Nat) : Option String :=
       where LangRef (\"Module Flags Metadata\") says \"Each module may only have one flag entry \
       for each unique ID (not including entries with the Require behavior)\""
 
-/-- The keys of `!nvvm.annotations` this library reads, each on a `ptx_kernel` definition only
+/-- The keys of `!nvvm.annotations` this library reads, each on a kernel definition only
 (`MD.namedWhy`): `kernel`, the entry marker (`ptx_kernel` already makes the function a kernel),
 and the extents of `maxntid` and `reqntid` (PTX ISA 9.5, sections 11.5.2 and 11.5.3;
 `Func.checkLaunch`). Every other key is unsupported, such as `minctasm`, `maxnreg`,
@@ -326,7 +330,7 @@ def MD.annotPairs (at_ : String) : List MD → Except String (List (String × Na
 global (`!{ptr @k, !"key", i32 v, ...}`, NVVM's legacy form of kernel properties, which `nvptx`
 still reads); an entry of another form is unsupported. The importer and the start read every
 entry by this one definition (`MD.namedWhy`, which also refuses an entry whose global is no
-`ptx_kernel` definition, `MD.annotMap` and `Func.annots`). -/
+kernel definition, `Func.kernel`, `MD.annotMap` and `Func.annots`). -/
 def MD.annot (n : Nat) : MD → Except String (String × List (String × Nat))
   | .node (.val (.mk _ (.glob g)) :: ops) =>
     (MD.annotPairs s!"the !nvvm.annotations entry !{n} on @{g}" ops).map (g, ·)
@@ -372,33 +376,32 @@ def MD.limitsWhy (g : String) (keys attrs : List String) : Option String :=
 
 /-- Why the named metadata `!r` and its operands `ns`, node numbers looked up in `nodes` (the map
 of `MD.index`), are not ones this library admits, or `none`, where `kernel g` says whether the
-global `@g` names a `ptx_kernel` definition of the module: the empty name `r` is not well formed
-(LangRef, "Named Metadata": a name is the metadata prefix and "a string of characters", by the
-rules for identifiers, and both `llvm-as` 15.0.7 and 24.0.0git refuse `! = !{}`: "expected
+global `@g` names a kernel definition of the module (`Func.kernel`): the empty name `r` is not well
+formed (LangRef, "Named Metadata": a name is the metadata prefix and "a string of characters", by
+the rules for identifiers, and both `llvm-as` 15.0.7 and 24.0.0git refuse `! = !{}`: "expected
 integer"); the printer writes it `! = !{…}`, which the lexer reads as the punctuation `!` and the
-parser as no named metadata. That is the one name not read back: `Printer.mdName` writes every
-other name's first byte as is when it is a letter or one of `-$._` and as `\XX` otherwise, so the
-lexer's `!` case reads a name there (a name character or `\` after the `!`), and every later byte
-as a name character or `\XX`, each read back to its byte (`!\31a`, `!a\00b`, `!a\20b` and
-`!\C3\A9` are the names `1a`, `a` NUL `b`, `a b` and `é`, which both `llvm-as` read too). Then,
-for `!llvm.module.flags`, its module
-flags (`MD.flagsWhy`); for `!nvvm.annotations`, the first entry `MD.annot` does not read (a
-number no node defines is the reference check's, `Module.mdBad`), or whose global is no such
-definition, which is unsupported: every key `MD.annot` reads is a property of a kernel (PTX ISA
-9.5, sections 11.3.1, 11.5.2 and 11.5.3: `.entry`, `.maxntid`, `.reqntid`), and this library does
-not read the key `kernel` as making a function a kernel (`llvm-as` 24 gives a function of the
-default calling convention annotated `kernel` the `ptx_kernel` one, an entry its other checks
-would have to see as one: `Func.entryBad`, `Func.convBad`; the keys of all the entries on one
-kernel, with its attributes, are checked by `Module.limitsBad`, which `Module.mdBad` runs after
-this); for `!llvm.ident`, which LangRef does not name and which clang writes as a record of
-itself (`!llvm.ident = !{!0}`, `!0 = !{!"clang version 15.0.7 ..."}`), an operand that is no node
-of one metadata string, not well formed (the form LLVM's verifier, `Verifier::visitModuleIdents`,
-requires): the semantics reads no named metadata but `!llvm.module.flags` and
-`!nvvm.annotations`, so the record changes no run; any other name of the prefix `llvm.`
-(LangRef gives such names meanings: "'llvm.raw.sections' Named Metadata", "Automatic Linker Flags
-Named Metadata", "'llvm.errno.tbaa' Named Metadata", "Embedded Objects Names Metadata",
-"Dependent Libs Named Metadata") is unsupported, as this library checks none of their rules;
-every other name passes (the semantics reads no other name). -/
+parser as no named metadata. That is the one name not read back: `Printer.mdName` writes every other
+name's first byte as is when it is a letter or one of `-$._` and as `\XX` otherwise, so the lexer's
+`!` case reads a name there (a name character or `\` after the `!`), and every later byte as a name
+character or `\XX`, each read back to its byte (`!\31a`, `!a\00b`, `!a\20b` and `!\C3\A9` are the
+names `1a`, `a` NUL `b`, `a b` and `é`, which both `llvm-as` read too). Then, for
+`!llvm.module.flags`, its module flags (`MD.flagsWhy`); for `!nvvm.annotations`, the first entry
+`MD.annot` does not read (a number no node defines is the reference check's, `Module.mdBad`), or
+whose global is no such definition, which is unsupported: every key `MD.annot` reads is a property
+of a kernel (PTX ISA 9.5, sections 11.3.1, 11.5.2 and 11.5.3: `.entry`, `.maxntid`, `.reqntid`), and
+this library does not read the key `kernel` as making a function a kernel (`llvm-as` 24 gives a
+function of the default calling convention annotated `kernel` the `ptx_kernel` one, an entry its
+other checks would have to see as one: `Func.entryBad`, `Func.convBad`; the keys of all the entries
+on one kernel, with its attributes, are checked by `Module.limitsBad`, which `Module.mdBad` runs
+after this); for `!llvm.ident`, which LangRef does not name and which clang writes as a record of
+itself (`!llvm.ident = !{!0}`, `!0 = !{!"clang version 15.0.7 ..."}`), an operand that is no node of
+one metadata string, not well formed (the form LLVM's verifier, `Verifier::visitModuleIdents`,
+requires): the semantics reads no named metadata but `!llvm.module.flags` and `!nvvm.annotations`,
+so the record changes no run; any other name of the prefix `llvm.` (LangRef gives such names
+meanings: "'llvm.raw.sections' Named Metadata", "Automatic Linker Flags Named Metadata",
+"'llvm.errno.tbaa' Named Metadata", "Embedded Objects Names Metadata", "Dependent Libs Named
+Metadata") is unsupported, as this library checks none of their rules; every other name passes (the
+semantics reads no other name). -/
 def MD.namedWhy (nodes : Std.TreeMap Nat MD) (kernel : String → Bool) (r : String)
     (ns : List Nat) : Option String :=
   if r.isEmpty then
@@ -609,7 +612,8 @@ def Module.namesBad (m : Module) : Option String :=
           definition of local value named '{n}'\")"
 
 /-- Why the launch limits of a kernel of module `m` are not ones this library reads, or `none`:
-the first `ptx_kernel` definition `@g` of `m`, in the module's order, whose keys of the
+the first kernel definition `@g` of `m` (`Func.kernel`: `ptx_kernel` or `amdgpu_kernel`), in the
+module's order, whose keys of the
 `!nvvm.annotations` entries on `@g` (`MD.annotMap` of the first definition of
 `!nvvm.annotations`, node numbers looked up in `nodes`, the map of `MD.index`) with the names of
 its string function attributes (`Func.attrs`) `MD.limitsWhy` refuses: a key twice, the attribute
@@ -624,7 +628,7 @@ def Module.limitsBad (m : Module) (nodes : Std.TreeMap Nat MD) : Option String :
     (((m.namedMD.toList.find? (·.1 == "nvvm.annotations")).map (·.2)).getD [])
   let groups := m.groupMap
   m.funcs.toList.findSome? fun f =>
-    if f.cconv == some "ptx_kernel" && !f.blocks.isEmpty then
+    if f.kernel && !f.blocks.isEmpty then
       MD.limitsWhy f.name (keys.getD f.name [])
         (((f.group.bind (groups[·]?)).getD []).filterMap fun | .str n _ => some n | _ => none)
     else none

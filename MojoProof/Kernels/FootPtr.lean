@@ -159,7 +159,7 @@ theorem Kernel.Foot.entry_words {P : Program} {fn : Func}
     {f : Frame} (hf : (Grid.thread g k).frames = [f]) (M : Mem) (n : Nat) {l : Nat}
     {ds : List Cond} {S : Summary} {q : List (Nat × List Cond × Summary)}
     (hp : (l, ds, S) :: q ∈ paths) {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     k < volume L.grid * volume L.block ∧ (Valuation.entry (c k) n M f).ctx.prog = P ∧
       (Valuation.entry (c k) n M f).fn = fn ∧ (Valuation.entry (c k) n M f).ctx.env = L.env k ∧
       (∀ r q' w, Kernel.paramOf fn r = some q' →
@@ -202,7 +202,7 @@ example {P : Program} {fn : Func}
     {f : Frame} (hf : (Grid.thread g k).frames = [f]) (M : Mem) (n : Nat) {l : Nat}
     {ds : List Cond} {S : Summary} {q : List (Nat × List Cond × Summary)}
     (hp : (l, ds, S) :: q ∈ paths) {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     k < volume L.grid * volume L.block ∧ (Valuation.entry (c k) n M f).ctx.prog = P ∧
       (Valuation.entry (c k) n M f).fn = fn ∧ (Valuation.entry (c k) n M f).ctx.env = L.env k ∧
       (∀ r q' w, Kernel.paramOf fn r = some q' →
@@ -225,7 +225,7 @@ example {P : Program} {fn : Func}
     {f : Frame} (hf : (Grid.thread g k).frames = [f]) (M : Mem) (n : Nat) {l : Nat}
     {ds : List Cond} {S : Summary} {q : List (Nat × List Cond × Summary)}
     (hp : (l, ds, S) :: q ∈ paths) {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     k < volume L.grid * volume L.block ∧ (Valuation.entry (c k) n M f).ctx.prog = P ∧
       (Valuation.entry (c k) n M f).fn = fn ∧ (Valuation.entry (c k) n M f).ctx.env = L.env k ∧
       (∀ r q' w, Kernel.paramOf fn r = some q' → (F.scalars.map (·.param)).contains q' = true →
@@ -259,7 +259,7 @@ theorem Kernel.Foot.bool_holds {P : Program} {fn : Func}
     (hp : (l, ds, S) :: q ∈ paths) {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
     (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
     (hld : Kernel.IntLoads fn (Valuation.entry (c k) n M f) l S qb)
-    (hfn : P.entry fn.name = some fn := by rfl) {x : SVal}
+    (hfn : P.entry fn.name = some fn := by mojo_entry) {x : SVal}
     (hd : Cond.bool x ∈ (((l, ds, S) :: qb).getLast (List.cons_ne_nil _ _)).2.1) :
     ∃ b, x.eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1
       (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
@@ -290,7 +290,7 @@ theorem Kernel.Foot.ok_holds {P : Program} {fn : Func}
     (hp : (l, ds, S) :: q ∈ paths) {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
     (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
     (hld : Kernel.IntLoads fn (Valuation.entry (c k) n M f) l S qb)
-    (hfn : P.entry fn.name = some fn := by rfl) {x : SVal}
+    (hfn : P.entry fn.name = some fn := by mojo_entry) {x : SVal}
     (hd : Cond.ok x ∈ (((l, ds, S) :: qb).getLast (List.cons_ne_nil _ _)).2.1) :
     (∃ v, x.eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1
       (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
@@ -511,7 +511,7 @@ theorem Kernel.Foot.acc_ptrBelow {P : Program} {fn : Func}
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
     {J : Nat} (hld : Kernel.IntLoadsBelow fn (Valuation.entry (c k) n M f) l S qb J)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ x ∈ ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs,
       (∀ i, SVal.node i ∈ x.opnds →
         i < ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes.length → i < J) →
@@ -1018,7 +1018,7 @@ example {P : Program} {fn : Func}
         ((Valuation.entry (c k) n M f).lastWith false l S qs).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     (∀ b x, M.blocks b = some x → ∃ bs,
         ((Valuation.entry (c k) n M f).lastWith false l S qb).1.mem.blocks b =
           some { x with bytes := bs }) ∧
@@ -1080,7 +1080,7 @@ theorem Kernel.Foot.ElemAt.load_ro {P : Program} {fn : Func}
     {lbl pc : Nat} {dst : Option Nat} {vol : Bool} {pv : Value} {md : List (String × Nat)}
     (hs : ((Valuation.entry (c k) n M f).lastWith false l S qb).1.stmt lbl pc =
       some ⟨dst, .load vol t (.mk (.ptr sp) pv) al, md⟩)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∃ v, (SNode.load lbl pc p).eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1 vs =
       .ok v ∧ v.defined = true ∧ ∀ ft, t = .fp ft → ∃ b, v = .bits ft.fmt.bitWidth b := by
   obtain ⟨-, hPr, -⟩ := Kernel.start_entry h hk hf M n hfn
@@ -1123,7 +1123,7 @@ example {P : Program} {fn : Func}
     {lbl pc : Nat} {dst : Option Nat} {vol : Bool} {pv : Value} {md : List (String × Nat)}
     (hs : ((Valuation.entry (c k) n M f).lastWith false l S qb).1.stmt lbl pc =
       some ⟨dst, .load vol t (.mk (.ptr sp) pv) al, md⟩)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∃ v, (SNode.load lbl pc p).eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1 vs =
       .ok v ∧ v.defined = true ∧ ∀ ft, t = .fp ft → ∃ b, v = .bits ft.fmt.bitWidth b :=
   Kernel.Foot.ElemAt.load_ro hF hn hro hP h hk hf hM n hp hqb hx hE hs hfn
@@ -1155,7 +1155,7 @@ example {P : Program} {fn : Func}
     {lbl pc : Nat} {dst : Option Nat} {vol : Bool} {pv : Value} {md : List (String × Nat)}
     (hs : ((Valuation.entry (c k) n M f).lastWith false l S qb).1.stmt lbl pc =
       some ⟨dst, .load vol t (.mk (.ptr sp) pv) al, md⟩)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∃ v, (SNode.load lbl pc p).eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1 vs =
       .ok v ∧ v.defined = true ∧ ∀ ft, t = .fp ft → ∃ b, v = .bits ft.fmt.bitWidth b :=
   Kernel.Foot.ElemAt.load_ro hF hn hro hP h hk hf hM n hp hqb hx hE hs hfn
@@ -1259,7 +1259,7 @@ theorem Kernel.Foot.load_valBelow {P : Program} {fn : Func}
     (hJ : ∀ i, SVal.node i ∈ (SNode.load lbl pc p).opnds →
       i < ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes.length → i < J)
     (hns : (!(fn.stmtAt lbl pc matches some ⟨_, .load _ (.struct _) _ _, _⟩)) = true)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∃ v, (SNode.load lbl pc p).eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok v ∧
@@ -1360,7 +1360,7 @@ theorem Kernel.Foot.loadAfter_valBelow {P : Program} {fn : Func}
     {md : List (String × Nat)} (hst : fn.stmtAt lbl pc = some ⟨dst, .load vol (.int w) o al, md⟩)
     (hJ : ∀ i, SVal.node i ∈ (SNode.loadAfter lbl pc p es).opnds →
       i < ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes.length → i < J)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∃ b : BitVec w, (SNode.loadAfter lbl pc p es).eval
         ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
@@ -1501,7 +1501,7 @@ theorem Kernel.Foot.load_ints {P : Program} {fn : Func}
     (hkd : ∀ qs y, qs ++ [y] <+: qb → Kernel.Foot.KeepsData
       ((Valuation.entry (c k) n M f).lastWith false l S qs).1
       ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     Kernel.IntLoads fn (Valuation.entry (c k) n M f) l S qb := by
   obtain ⟨-, -, -, -, -, ho⟩ := Kernel.Foot.entry_words hF hP h hk hf M n hp hqb hfn
   -- at a prefix whose shorter prefixes' loads are words, by induction on the node position
@@ -1588,7 +1588,7 @@ theorem Kernel.Foot.load_val {P : Program} {fn : Func}
     {lbl pc : Nat} {p : SVal} (he : SEff.load lbl pc p ∈
         ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs)
     (hns : (!(fn.stmtAt lbl pc matches some ⟨_, .load _ (.struct _) _ _, _⟩)) = true)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∃ v, (SNode.load lbl pc p).eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok v ∧
@@ -1624,7 +1624,7 @@ example {P : Program} {fn : Func}
     {lbl pc : Nat} {p : SVal} (he : SEff.load lbl pc p ∈
         ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs)
     (hns : (!(fn.stmtAt lbl pc matches some ⟨_, .load _ (.struct _) _ _, _⟩)) = true)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∃ v, (SNode.load lbl pc p).eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok v ∧
@@ -1658,7 +1658,7 @@ theorem Kernel.Foot.load_words {P : Program} {fn : Func}
     (hkd : ∀ qs y, qs ++ [y] <+: qb → Kernel.Foot.KeepsData
       ((Valuation.entry (c k) n M f).lastWith false l S qs).1
       ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2)
-    (hfn : P.entry fn.name = some fn := by rfl) (fuel : Nat) (ft : FloatTy) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) (fuel : Nat) (ft : FloatTy) :
     ∀ qs, qs <+: qb → ∀ j lbl pc p,
       ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes[j]? = some (.load lbl pc p) →
       Kernel.floatV fn fuel 0 (((l, ds, S) :: qs).map (·.2.2)).reverse ft (.node j) = true →
@@ -1724,7 +1724,7 @@ theorem Kernel.Foot.loadAfter_val {P : Program} {fn : Func}
       = true)
     {dst : Option Nat} {vol : Bool} {w : Nat} {o : TValue} {al : Option Nat}
     {md : List (String × Nat)} (hst : fn.stmtAt lbl pc = some ⟨dst, .load vol (.int w) o al, md⟩)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∃ b : BitVec w, (SNode.loadAfter lbl pc p es).eval
         ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
@@ -1824,7 +1824,7 @@ theorem Kernel.Foot.store_vals {P : Program} {fn : Func}
     (hkd : ∀ qs y, qs ++ [y] <+: qb → Kernel.Foot.KeepsData
       ((Valuation.entry (c k) n M f).lastWith false l S qs).1
       ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ lbl pc v p, SEff.store lbl pc v p ∈
         ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs →
       ∃ x, v.eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1 (vals
@@ -1923,7 +1923,7 @@ theorem Kernel.Foot.keepsData_at {P : Program} {fn : Func}
     (hkd : ∀ qs y, qs ++ [y] <+: qb → Kernel.Foot.KeepsData
       ((Valuation.entry (c k) n M f).lastWith false l S qs).1
       ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     Kernel.Foot.KeepsData ((Valuation.entry (c k) n M f).lastWith false l S qb).1
       ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2 := by
   obtain ⟨-, hPr, -⟩ := Kernel.start_entry h hk hf M n hfn
@@ -1976,7 +1976,7 @@ theorem Kernel.Foot.walk_keepsData {P : Program} {fn : Func}
         ((Valuation.entry (c k) n M f).lastWith false l S qs).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ qs, qs <+: qb → Kernel.Foot.KeepsData
       ((Valuation.entry (c k) n M f).lastWith false l S qs).1
       ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2 := by
@@ -2027,7 +2027,7 @@ example {P : Program} {fn : Func}
     {lbl pc : Nat} {p : SVal} (he : SEff.load lbl pc p ∈
         ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs)
     (hns : (!(fn.stmtAt lbl pc matches some ⟨_, .load _ (.struct _) _ _, _⟩)) = true)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∃ v, (SNode.load lbl pc p).eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes) = .ok v ∧
@@ -2056,7 +2056,7 @@ example {P : Program} {fn : Func}
         ((Valuation.entry (c k) n M f).lastWith false l S qs).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hfn : P.entry fn.name = some fn := by rfl) (fuel : Nat) (ft : FloatTy) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) (fuel : Nat) (ft : FloatTy) :
     ∀ qs, qs <+: qb → ∀ j lbl pc p,
       ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes[j]? = some (.load lbl pc p) →
       Kernel.floatV fn fuel 0 (((l, ds, S) :: qs).map (·.2.2)).reverse ft (.node j) = true →
@@ -2087,7 +2087,7 @@ example {P : Program} {fn : Func}
         ((Valuation.entry (c k) n M f).lastWith false l S qs).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ lbl pc v p, SEff.store lbl pc v p ∈
         ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs →
       ∃ x, v.eval ((Valuation.entry (c k) n M f).lastWith false l S qb).1 (vals
@@ -2126,7 +2126,7 @@ theorem Kernel.Foot.acc_ptr {P : Program} {fn : Func}
         ((Valuation.entry (c k) n M f).lastWith false l S qs).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ x ∈ ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs,
       Kernel.Foot.PtrAt F fn args P.layout (Kernel.cellOf fn L k)
         ((Valuation.entry (c k) n M f).lastWith false l S qb).1
@@ -2157,7 +2157,7 @@ example {P : Program} {fn : Func}
         ((Valuation.entry (c k) n M f).lastWith false l S qs).1
         (vals ((Valuation.entry (c k) n M f).lastWith false l S qs).1
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
-    (hfn : P.entry fn.name = some fn := by rfl)
+    (hfn : P.entry fn.name = some fn := by mojo_entry)
     (hst : Kernel.fnStride fn = none) :
     ∀ x ∈ ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs,
       Kernel.Foot.PtrAt F fn args P.layout k
@@ -2200,7 +2200,7 @@ theorem Kernel.Foot.walk_run {P : Program} {fn : Func}
           ((Valuation.entry (c k) n M f).lastWith false l S qb).1.stmt lbl pc =
             some ⟨dst, .store vol (.mk t pv) (.mk (.ptr sp) pv') al, md⟩ →
           (P.layout.encode t x).isSome = true)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∃ me, SEff.run ((Valuation.entry (c k) n M f).lastWith false l S qb).1
       (vals ((Valuation.entry (c k) n M f).lastWith false l S qb).1
         ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.nodes)

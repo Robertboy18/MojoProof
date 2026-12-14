@@ -22,28 +22,28 @@ and oracle 0. One proof covers both sizes; the runs are evaluated at each.
 * `waits`: each phase's runs to its waits, as `runTo` computes them; `bar0`: the barrier
   (`BlockBar`); `fires`: the two shuffles (`WarpShfl`), lane `n` resumed with lane `n ^^^ 1`'s
   and then lane `n ^^^ 2`'s value, by `WarpShfl.of_waits` from the lanes' waits `SymColl.wt`;
-  `checks`: the final trace's race and `!invariant.load` checks.
+  `checks_past`: the final trace's race and `!invariant.load` checks.
 * `mem_past`: in phases 1 to 3 the memories after the threads in turn are the memory past the
   barrier, from its two sizes' kernel checks `mem_past_4` and `mem_past_8`; `mem_end`, its case of
-  the returns. With `mem_end` the `example`s after `checks` and
-  `warp` prove the statements at 67bd004 of `checks` and `warp`, on the memory the returns leave
-  (and for `warp` from every threads that agree with `(ph k 1).1` on the block).
+  the returns. With `mem_end`, `checks` and `warp` are `checks_past` and `warp_past` on the
+  memory the returns leave (`warp` also from every threads that agree with `(ph k 1).1` on the
+  block).
 * `stops`: past the barrier the lanes' runs to the shuffles reach `stat k 1` and `stat k 2` on
   the memory past the barrier (`waits`, `mem_past`). With it, the `example` after it proves the
   statement at 67bd004 of the deleted `ends` from `lane` (its runs to the returns), the waiting
   threads by `ToWait.det`.
-* `warp`: the warp's run past the barrier through the shuffles to the returns (`WarpRun`), by
+* `warp_past`: the warp's run past the barrier through the shuffles to the returns (`WarpRun`), by
   `warp_route`: each lane's run through its two waits `SymColl.ws` (`lane`, as `runTo` computes
   it) and the shuffles' deliveries checked by the kernel (`shfls`, `Piece.Wait.shflOk`).
 * `shfl_wait`: past the barrier, the warp to the second shuffle's waits by `WarpWait.of_waits`
   at `J = 1`, from the lanes' runs through their waits (`lane`) and the first shuffle's premise
-  from the waits (`WarpRun.shfl_of`), as `warp` is by `WarpRun.of_waits`; each lane's status is
+  from the waits (`WarpRun.shfl_of`), as `warp_past` is by `WarpRun.of_waits`; each lane's status is
   `statusAt` of its first delivery. The statements before, at 01391ef on the statuses `stat k 2`
   (by `stops` and `mem_past`) and at e42713c without `statusAt`, are the `example`s after it,
   from it.
 * `sound_inv`: the launch is sound (`Grid.Sound`), by `PhaseRun.start_sound` at the block's run
-  of `BlockRun.of_inv`: the warp to the barrier (`WarpWait.of_inv`), the barrier, then `warp`.
-* The open-goal twin (an `example` with `#guard_msgs`): `warp` on 8 threads without the lanes'
+  of `BlockRun.of_inv`: the warp to the barrier (`WarpWait.of_inv`), the barrier, then `warp_past`.
+* The open-goal twin (an `example` with `#guard_msgs`): `warp_past` on 8 threads without the lanes'
   runs (`lane`) leaves `WarpRun.of_waits`' premise on them as the goal.
 
 Statements about this kernel at these two sizes, not about every launch.
@@ -171,14 +171,14 @@ theorem mem_past (k : Nat) (hk : k = 4 ∨ k = 8) :
 
 /-- **The memory the returns leave is the one past the barrier**, at 4 and at 8 threads: the
 memory after the `k` threads' runs of phase 3 from `(ph k 3).1` is `(ph k 1).2` (`mem_past`). The
-bridge from the statements of `checks` and `warp` at 67bd004, on that memory, to theirs. -/
+bridge from `checks_past` and `warp_past` to `checks` and `warp`, on that memory. -/
 theorem mem_end (k : Nat) (hk : k = 4 ∨ k = 8) : memAt k (ph k 3).1 (ph k 3).2 k = (ph k 1).2 :=
   mem_past k hk 3 (by omega) (Nat.le_refl 3) k (Nat.le_refl k)
 
 /-- The final trace, on the memory past the barrier `(ph k 1).2` (no lane changes it after), has no
-race and keeps the promise of `!invariant.load`, by the kernel, at 4 and at 8 threads. The
-statement at 67bd004, on the memory the returns leave, is the `example` after it (by `mem_end`). -/
-theorem checks (k : Nat) (hk : k = 4 ∨ k = 8) :
+race and keeps the promise of `!invariant.load`, by the kernel, at 4 and at 8 threads. `checks` is
+it on the memory the returns leave (by `mem_end`). -/
+theorem checks_past (k : Nat) (hk : k = 4 ∨ k = 8) :
     ∀ m', m' = (ph k 1).2 →
       ((∀ a, Event.access a ∈ m'.trace →
           a.who.thread < volume (L k).grid * volume (L k).block ∧
@@ -190,15 +190,16 @@ theorem checks (k : Nat) (hk : k = 4 ∨ k = 8) :
   subst hm
   rcases hk with rfl | rfl <;> exact ⟨fun _ _ => by decide +kernel, by decide +kernel⟩
 
--- `checks` at 67bd004: the final trace on the memory the returns leave, by `checks` and `mem_end`.
-example (k : Nat) (hk : k = 4 ∨ k = 8) :
+/-- The final trace, on the memory the returns leave, has no race and keeps the promise of
+`!invariant.load`, at 4 and at 8 threads: `checks_past` by `mem_end`. -/
+theorem checks (k : Nat) (hk : k = 4 ∨ k = 8) :
     ∀ m', m' = memAt k (ph k 3).1 (ph k 3).2 (volume (L k).grid * volume (L k).block) →
       ((∀ a, Event.access a ∈ m'.trace →
           a.who.thread < volume (L k).grid * volume (L k).block ∧
             a.who.cta = a.who.thread / volume (L k).block) → Trace.Shaped m'.trace.reverse →
         MojoProof.Core.racy sig (m'.trace.map (Event.toCore (L k))).reverse = false) ∧
         MojoProof.Core.kept sig (m'.trace.map (Event.toCore (L k))).reverse = true :=
-  fun m' hm => checks k hk m' (by rw [hm, size k hk, mem_end k hk])
+  fun m' hm => checks_past k hk m' (by rw [hm, size k hk, mem_end k hk])
 
 /-- The warp of first thread 0 is the block's `k` threads, at 4 and at 8 threads. -/
 theorem lanes (k : Nat) (hk : k = 4 ∨ k = 8) : warpLanes (L k) 0 = List.range k := by
@@ -311,10 +312,10 @@ theorem fires (k : Nat) (hk : k = 4 ∨ k = 8) :
 /-- **The warp past the barrier through the two shuffles** (`WarpRun`), from `(ph k 1).1` on the
 memory past the barrier to that memory, at 4 and at 8 threads, by `warp_route`: `WarpRun.of_waits`
 with the lanes' runs by `lane` (`RunsVia.of_block`) and the shuffles by `WarpRun.shfl_of`, from
-`shfls` and `Program.shfl_nil`; so each shuffle's deliveries are `Grid.fire`'s (`WarpShfl`). The
-statement at 67bd004, from every threads that agree with `(ph k 1).1` on the block to the memory
-the returns leave, is the `example` after it (by `mem_end`). -/
-theorem warp (k : Nat) (hk : k = 4 ∨ k = 8) :
+`shfls` and `Program.shfl_nil`; so each shuffle's deliveries are `Grid.fire`'s (`WarpShfl`).
+`warp` is it from every threads that agree with `(ph k 1).1` on the block to the memory the returns
+leave (by `mem_end`). -/
+theorem warp_past (k : Nat) (hk : k = 4 ∨ k = 8) :
     ∃ Es, WarpRun (L k) (c k) 0 (ph k 1).1 (ph k 1).2 Es (ph k 1).2 := by
   have hN : (warpLanes (L k) 0).length = k := by rw [lanes k hk, List.length_range]
   have hl := lane k hk
@@ -324,10 +325,11 @@ theorem warp (k : Nat) (hk : k = 4 ∨ k = 8) :
     (mo := fun _ => .bfly) (X := SymColl.x) (M := fun _ _ => (ph k 1).2) using SymColl.mems,
     Program.shfl_nil (P := SymColl.prog) (by decide)
 
--- `warp` at 67bd004: from every shuffles of `fires`' form (a premise `warp` does not need) and
--- threads `t` that agree with `(ph k 1).1` on the block, to the memory the returns leave, by `warp`
--- and `mem_end`, the lanes' first runs from `t` (`Turns.imp`).
-example (k : Nat) (hk : k = 4 ∨ k = 8) {t : Nat → Thread}
+/-- **The warp past the barrier to the memory the returns leave**, at 4 and at 8 threads: from
+every shuffles of `fires`' form (a premise `warp_past` does not need) and threads `t` that agree
+with `(ph k 1).1` on the block, by `warp_past` and `mem_end`, the lanes' first runs from `t`
+(`Turns.imp`). -/
+theorem warp (k : Nat) (hk : k = 4 ∨ k = 8) {t : Nat → Thread}
     (_hf : ∀ i < 2, ∀ s : Nat → Status, (∀ j ∈ warpLanes (L k) 0, s j = stat k (i + 1) j) →
       ∀ m, m = memAt k (ph k (i + 1)).1 (ph k (i + 1)).2 (warpLanes (L k) 0).length →
       ∃ u r, WarpShfl (L k) (c k) 0 s m u r ∧
@@ -335,7 +337,7 @@ example (k : Nat) (hk : k = 4 ∨ k = 8) {t : Nat → Thread}
         m = memAt k (ph k (i + 1 + 1)).1 (ph k (i + 1 + 1)).2 0)
     (ht : ∀ n < k, t n = (ph k 1).1 n) :
     ∃ Es, WarpRun (L k) (c k) 0 t (ph k 1).2 Es (memAt k (ph k 3).1 (ph k 3).2 k) := by
-  obtain ⟨Es, hw⟩ := warp k hk
+  obtain ⟨Es, hw⟩ := warp_past k hk
   have hT : warpThreads (L k) 0 = List.range k := by rcases hk with rfl | rfl <;> decide
   have hR {R : Nat → Thread → Mem → Mem → Prop} : ∀ n ∈ warpThreads (L k) 0, ∀ m₁ m₂,
       R n ((ph k 1).1 n) m₁ m₂ → True → R n (t n) m₁ m₂ ∧ True := fun n hn _ _ h _ =>
@@ -409,9 +411,9 @@ example (k : Nat) (hk : k = 4 ∨ k = 8) :
 /-- **The launch on 4 and on 8 threads is sound, by invariants**: `PhaseRun.start_sound` at the
 run of the one block, by `BlockRun.of_inv` at one barrier: phase 0 the warp's run to the barrier
 (`WarpWait.of_inv` with the runs `waits`) and the barrier `bar0`, the last phase the warp's run
-through the shuffles (`warp`); the threads of phase `j` `(ph k j).1`, their statuses `stat k 0`
+through the shuffles (`warp_past`); the threads of phase `j` `(ph k j).1`, their statuses `stat k 0`
 and the memory after `i` threads `memAt k (ph k 0).1 (ph k 0).2 i` in phase 0; the final trace's
-`checks`. A test of `BlockRun.of_inv` at two sizes. -/
+`checks_past`. A test of `BlockRun.of_inv` at two sizes. -/
 theorem sound_inv (k : Nat) (hk : k = 4 ∨ k = 8) :
     Grid.Sound (L k) (c k) (g0 k) (fun _ => some ()) fun _ => True := by
   have hb : blockWarps (L k) 0 = [0] := by rcases hk with rfl | rfl <;> decide
@@ -438,7 +440,7 @@ theorem sound_inv (k : Nat) (hk : k = 4 ∨ k = 8) :
         obtain ⟨j, hj, rfl⟩ := List.mem_map.1 hn
         simpa only [Nat.zero_add] using hs j hj) (.nil _))
     (fun t m ht hm => by
-      obtain ⟨Es, hw⟩ := warp k hk
+      obtain ⟨Es, hw⟩ := warp_past k hk
       subst ht hm
       refine ⟨Es ++ [], _, ?_, rfl⟩
       rw [hb]
@@ -446,7 +448,7 @@ theorem sound_inv (k : Nat) (hk : k = 4 ∨ k = 8) :
     (t := Grid.thread (g0 k)) rfl (m := (g0 k).mem) rfl
   have hc : PhaseRun (L k) (c k) (Grid.thread (g0 k)) [0] (g0 k).mem _ _ := .cons hr (.nil _)
   rw [show [0] = List.range (volume (L k).grid) by rcases hk with rfl | rfl <;> rfl] at hc
-  have hC := checks k hk _ rfl
+  have hC := checks_past k hk _ rfl
   exact PhaseRun.start_sound (start_eq k hk) (fun _ _ _ _ _ hc => by cases hc) (fun _ _ _ => rfl)
     (by rw [block k hk]; rcases hk with rfl | rfl <;> decide) hc ⟨hC.1, hC.2, (), rfl, trivial⟩
 

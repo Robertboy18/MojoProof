@@ -553,6 +553,13 @@ structure Func where
   blocks : Array Block
   deriving Repr, Inhabited, BEq, Hashable
 
+/-- Whether function `f`'s calling convention is a kernel one: `ptx_kernel` (NVPTX: a PTX
+`.entry`, PTX ISA 9.5, section 11.3.1) or `amdgpu_kernel` (AMDGPU: a kernel the runtime launches,
+LLVM's AMDGPUUsage, "AMDGPU Calling Conventions", not on this machine). The importer accepts each
+only in a module of its target (`LLVM.Target.convs`, `LLVM.Module.foreignBad`). -/
+def Func.kernel (f : Func) : Bool :=
+  f.cconv == some "ptx_kernel" || f.cconv == some "amdgpu_kernel"
+
 /-- A global variable: linkage keywords, address space, `constant` (otherwise `global`), type,
 initializer (absent for `external`) and alignment. -/
 structure Global where

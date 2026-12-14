@@ -210,10 +210,29 @@ example (fn : Func) (bad : List (String × Req)) :
       fn.gatedCall fun | .fn g => (bad.lookup g).map (g, ·) | _ => none :=
   Func.contractOff_gatedCall fn _
 
-/-- The flags removed keep the reason a launch is refused for its target (`Func.targetBad`: the
-functions' `"target-cpu"` and `"target-features"` values, the module's target `Module.cpu` and
-PTX ISA version bound `Module.ptxBound`, the intrinsic declarations and the calls of them and of
-inline assembly are kept). -/
+/-- The flags removed keep an instruction's cast operations (`Inst.casts`). -/
+theorem _root_.MojoProof.LLVM.Inst.contractOff_casts (i : Inst) :
+    i.contractOff.casts = i.casts := by
+  cases i <;> rfl
+
+/-- The flags removed keep what a module whose triple is not NVPTX's holds of NVPTX's
+(`Module.offTargetBad`: its triple, named metadata and attribute groups are kept, and so are its
+cast operations, `Inst.contractOff_casts`). -/
+theorem _root_.MojoProof.LLVM.Module.contractOff_offTargetBad (md : LLVM.Module) :
+    md.contractOff.offTargetBad = md.offTargetBad := by
+  have hc : md.contractOff.casts = md.casts := by
+    unfold LLVM.Module.casts
+    simp only [LLVM.Module.contractOff, List.toList_toArray, List.flatMap_map, Func.contractOff,
+      LLVM.Block.contractOff, Stmt.contractOff, Inst.contractOff_casts]
+  unfold LLVM.Module.offTargetBad
+  rw [hc]
+  rfl
+
+/-- The flags removed keep the reason a launch is refused for its target (`Func.targetBad`: what
+`Module.offTargetBad` refuses, `Module.contractOff_offTargetBad`, the functions' `"target-cpu"`
+and `"target-features"` values, the module's target `Module.cpu` and PTX ISA version bound
+`Module.ptxBound`, the intrinsic declarations and the calls of them and of inline assembly are
+kept). -/
 theorem _root_.MojoProof.LLVM.Func.contractOff_targetBad (md : LLVM.Module) (fn : Func) :
     fn.contractOff.targetBad md.contractOff = fn.targetBad md := by
   have hc (gm) : md.contractOff.cpuIn gm = md.cpuIn gm := by
@@ -229,7 +248,7 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_targetBad (md : LLVM.Module) (fn 
     rfl
   have hg : md.contractOff.groupMap = md.groupMap := rfl
   unfold Func.targetBad
-  simp only [hg, hc, hb]
+  simp only [hg, hc, hb, LLVM.Module.contractOff_offTargetBad]
   simp only [LLVM.Module.contractOff, List.toList_toArray, ← List.map_cons, List.filterMap_map,
     List.findSome?_map, List.flatMap_map, Function.comp_def, Func.contractOff_gatedCall,
     Func.contractOff_isEmpty]
@@ -366,7 +385,7 @@ theorem _root_.MojoProof.LLVM.Module.contractOff_kernelMap (md : LLVM.Module) :
   have hc : ∀ f : Func, f.contractOff.cconv = f.cconv := fun f => by cases f; rfl
   unfold LLVM.Module.kernelMap
   rw [LLVM.Module.contractOff_funcs, Array.foldl_map]
-  simp only [hn, hc, Func.contractOff_isEmpty]
+  simp only [hn, Func.kernel, hc, Func.contractOff_isEmpty]
 
 /-- The flags removed keep a module's declarations' linkage (`Module.declLinkBad`: its globals
 and each function's linkage, name and whether it has blocks are kept). -/
@@ -1591,14 +1610,15 @@ theorem Grid.Sound.contractOff {P Q : Program} {ω : Nat → Nat → Nat} {c c' 
 /-! ### The start -/
 
 /-- The flags removed keep the kernel a name gives: for every programs `P` and `Q` with the module
-of `P.contractOff` and name `n`, `Q`'s `ptx_kernel` definition named `n` is `P`'s with the flags
+of `P.contractOff` and name `n`, `Q`'s kernel definition named `n` is `P`'s with the flags
 removed (`Program.entry`). -/
 theorem _root_.MojoProof.LLVM.Program.entry_contractOff {P Q : Program}
     (hQ : Q.module = P.module.contractOff) (n : String) :
     Q.entry n = (P.entry n).map Func.contractOff := by
   have hc : ∀ f : Func, f.contractOff.cconv = f.cconv := fun _ => rfl
   simp only [Program.entry, hQ, LLVM.Module.contractOff_funcs, Array.toList_map, List.find?_map,
-    Option.filter_map, Function.comp_def, Func.contractOff_name, hc, Func.contractOff_isEmpty]
+    Option.filter_map, Function.comp_def, Func.contractOff_name, Func.kernel, hc,
+    Func.contractOff_isEmpty]
 
 /-- The flags removed keep a kernel's start: for every kernel `fn` and arguments `args`, the
 thread at the start of `fn.contractOff` is the thread at the start of `fn` mapped by

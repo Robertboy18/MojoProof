@@ -1645,7 +1645,7 @@ statement 0 (`Sym.Kernel.start_args_at`, `Sym.Thread.start_fn`). -/
 theorem Kernel.start_frame_fn {prog : Program} {fn : Func} {L : Launch} {args : List Val}
     {m : Mem} {ch : Nat → Nat} {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (h : Grid.start prog fn L args m ch oracle = .ok (g, c))
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     ∀ k < g.threads.size, ∃ t f, g.threads[k]? = some (.run t) ∧ t.frames = [f] ∧ f.fn = fn ∧
       f.pc = 0 := by
   intro k hk
@@ -1694,7 +1694,7 @@ theorem Kernel.copyLoad_start {prog : Program} {fn : Func} {L : Launch} {args : 
     (hrt : ∃ bs, prog.layout.encode t v = some bs ∧ prog.layout.decode t bs = some v)
     (hal : prog.layout.alignOf al t ∣ 2 ^ (prog.layout.ptr 0).1) {M : Mem}
     (hM : ∀ b x, g.mem.blocks b = some x → x.owner = .thread k → M.blocks b = some x)
-    (n : Nat) (vs : List (Except Fault Val)) (hfn : prog.entry fn.name = some fn := by rfl) :
+    (n : Nat) (vs : List (Except Fault Val)) (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     (SNode.load lbl pc (.reg r)).eval (Valuation.entry (c k) n M f) vs = .ok v := by
   obtain ⟨ht, rfl, hmd, a, rfl, ha⟩ := Kernel.copyLoad_whole hl
   have hda : prog.layout.alignOf (some a) t ∣ prog.layout.align t := by
@@ -1731,7 +1731,7 @@ example {prog : Program} {fn : Func} {L : Launch} {args : List Val}
     (hl : Kernel.copyLoad prog.layout q t sp al md = true) {v : Val} (hv : args[i]? = some v)
     (hrt : ∃ bs, prog.layout.encode t v = some bs ∧ prog.layout.decode t bs = some v)
     (hal : prog.layout.alignOf al t ∣ 2 ^ (prog.layout.ptr 0).1)
-    (n : Nat) (vs : List (Except Fault Val)) (hfn : prog.entry fn.name = some fn := by rfl) :
+    (n : Nat) (vs : List (Except Fault Val)) (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     (SNode.load lbl pc (.reg r)).eval (Valuation.entry (c k) n g.mem f) vs = .ok v :=
   Kernel.copyLoad_start h hk hf hp hr hu hs hl hv hrt hal (fun _ _ e _ => e) n vs hfn
 
@@ -1748,7 +1748,7 @@ example {prog : Program} {fn : Func} {L : Launch} {args : List Val}
     (hl : Kernel.copyLoad prog.layout q t sp al md = true)
     {α : Type} {enc : α → Val} (hc : prog.layout.Codec t enc) {x : α}
     (hv : args[i]? = some (enc x)) (hal : prog.layout.alignOf al t ∣ 2 ^ (prog.layout.ptr 0).1)
-    (n : Nat) (vs : List (Except Fault Val)) (hfn : prog.entry fn.name = some fn := by rfl) :
+    (n : Nat) (vs : List (Except Fault Val)) (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     (SNode.load lbl pc (.reg r)).eval (Valuation.entry (c k) n g.mem f) vs = .ok (enc x) := by
   obtain ⟨bs, he, -, hd⟩ := hc.round x
   exact Kernel.copyLoad_start h hk hf hp hr hu hs hl hv ⟨bs, he, hd⟩ hal (fun _ _ e _ => e) n vs

@@ -5,7 +5,7 @@ import MojoProof.Tile.Words
 /-!
 # gemv_kernel's grid is sound, and its output rows are the kernel's rounded sums
 
-MojoProofTest/GemvWarpRun.lean's `Lanes.grid_run_inv` has the warps of gemv_kernel (`gemv`,
+MojoProofTest/GemvWarpRun.lean's `Lanes.grid_run_inv_any` has the warps of gemv_kernel (`gemv`,
 MojoProofTest/SymLane.lean, gemv_kernel float32 `b79a852b`) run as one canonical run
 (`CanonRun`) to a memory where each in-range warp's row word loads, and carries every invariant
 of memories that each warp's run keeps. This file adds the trace: every event of the run is one
@@ -13,8 +13,8 @@ of `Ev`, and such a trace has no race and keeps the promise of `!invariant.load`
 words' values (the section in `MojoProofTest.GemvDet`), gemv_kernel is sound at `sig` for the
 rows' values at each oracle family (`GemvDet.kernel_det`, through Theorem 0 at `sig`,
 `kernel_sound_sig` in MojoProof/Sym/SigKernel.lean), so it is sound against
-`MojoProof.Core.Spec.matVec` (`kernel_sound`), and the start's grid is sound (`Grid.Sound`,
-`grid_sound`).
+`MojoProof.Core.Spec.matVec` (`kernel_sound_any`), and the start's grid is sound (`Grid.Sound`,
+`grid_sound_any`).
 
 * `Ev`: a lane's events, as gemv_kernel's IR has them (tests/corpus/gemv/, the `.ll` of
   `b79a852b`): the accesses of its own `alloca` slots (`%7`, `%8`, `%9`: stores at lines 29, 32
@@ -36,7 +36,7 @@ rows' values at each oracle family (`GemvDet.kernel_det`, through Theorem 0 at `
   lane of a warp whose row is below `M`, from `%25` to `%78`'s first shuffle, accesses its own
   `alloca` slots and reads the matrix and the vector only (`Lanes.mem2_ext`);
 * `rowsObs`, `RowsDot`, `RowsRule`, `starts`: the output rows (loaded by the `who` the start
-  gives thread `32 i`), `grid_rows`' relation of them (each row its `warpDot` up to NaNs), the
+  gives thread `32 i`), `grid_rows_any`' relation of them (each row its `warpDot` up to NaNs), the
   rule of `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade 32 5 _)`, which rows that load as their
   `warpDot`s up to NaNs meet (`MojoProof.Tile.warpDot_matVec_holds`), and the launch's start on
   a memory closed for its arguments (`Grid.start_of_check`);
@@ -51,25 +51,26 @@ rows' values at each oracle family (`GemvDet.kernel_det`, through Theorem 0 at `
   lane-0 word from the start is `rowVal`, by `word_sums`); `rows_eq_of_loads`, `grid_det_end`
   (at a one-dimensional launch whose warps' rows cover the matrix's rows, the warps' canonical
   run ends at a memory with no race, the promise kept and the output rows the rows' values:
-  `Lanes.grid_run_inv` at the invariant "the trace since the start is of `Ev`", the rows at the
+  `Lanes.grid_run_inv_any` at the invariant "the trace since the start is of `Ev`", the rows at the
   same run's memory); `kernel_det` (gemv_kernel is sound at `sig` for `RowsEq` at every address
   choice and the oracle family `oracle`, the admission `ω.2 = oracle`: `CanonRun.start_done`,
   `Grid.not_bad`, `kernel_sound_sig`);
-* `grid_sound`, `kernel_sound`: corollaries: on a caller's memory meeting `Mem.BytesIn` the
-  start's grid is sound for `RowsDot` (`grid_det_end`, `CanonRun.start_sound`, `rowsEq_dot`);
+* `grid_sound_any`, `kernel_sound_any`: corollaries: on a caller's memory meeting `Mem.BytesIn`
+  the start's grid is sound for `RowsDot` (`grid_det_end`, `CanonRun.start_sound`, `rowsEq_dot`);
   gemv_kernel is sound at `sig` at every address choice and oracle family (the admission `True`)
-  for `RowsRule` (`kernel_det` at each choice's oracle family, `rowsEq_rule`);
+  for `RowsRule` (`kernel_det` at each choice's oracle family, `rowsEq_rule`); `grid_sound` and
+  `kernel_sound` take the address choice below `2 ^ 60`;
 * instances, every premise proved (`GemvThread.mem_caller`), no run evaluated: the example after
-  `kernel_sound` (`grid_sound`, one warp, from `starts`) and `sound64` (two warps, `words`);
+  `kernel_sound` (`grid_sound_any`, one warp, from `starts`) and `sound64` (two warps, `words`);
 * `row_race`: why the launch is one-dimensional: at one block of 32 × 2 threads, two warps have
   row 0, and their lanes 0's stores at row 0 race.
 
 `rowsObs`, `RowsDot` and `RowsRule` are the cases at gemv_kernel (binary32) of
 MojoProof/Tile/Words.lean's `MojoProof.Tile.warpObs`, `MojoProof.Tile.WarpWords` and
 `MojoProof.Tile.Loads`, which MojoProofTest/GevmSpec.lean also uses for gevm_kernel's columns.
-The rows' values are in this file, not in MojoProofTest/GemvDet.lean, because `kernel_sound` is
-their corollary and MojoProofTest/GemvObs.lean's witnesses, which MojoProofTest/GemvDet.lean
-imports, use `kernel_sound`.
+The rows' values are in this file, not in MojoProofTest/GemvDet.lean, because `kernel_sound_any`
+is their corollary and MojoProofTest/GemvObs.lean's witnesses, which MojoProofTest/GemvDet.lean
+imports, use `kernel_sound_any`.
 
 `Grid.sound_cells` (MojoProof/Sem/Shared.lean) is not used: its `racy_kept_of_cells` takes
 every block other than the output cells read-only, and gemv_kernel writes its `alloca` slots.
@@ -273,7 +274,7 @@ and names no start's contexts. -/
 def rowsObs (L : Launch) (M p0 : Nat) (m : Mem) : Option (Fin M → Except Fault Val) :=
   MojoProof.Tile.warpObs gemv.prog.layout .float L M p0 m
 
-/-- `grid_rows`' relation of the output rows, for every launch, grid, contexts, sizes, output
+/-- `grid_rows_any`' relation of the output rows, for every launch, grid, contexts, sizes, output
 block, matrix and vector: each row `i < M` loads as a word that is row `i`'s
 `MojoProof.Sem.warpDot true` at the loop oracle numbers of the warp from thread `32 i` up to
 NaNs (`NaNEq`): `MojoProof.Tile.WarpWords` at the pairs `matVecPairs A v`. -/
@@ -539,8 +540,8 @@ theorem word_eq {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
   rw [ho, hn l hl]
 
 /-- **The rows from the warps' loads are the rows' values** (test of gemv_kernel, at
-`GemvWarpWord.rows_of_loads`' premises): for every row `i < M`, the output word at row `i` of
-`m'` loads as `rowVal oracle A v i`. As `rows_of_loads`, with `word_eq` for
+`GemvWarpWord.rows_of_loads_any`' premises): for every row `i < M`, the output word at row `i` of
+`m'` loads as `rowVal oracle A v i`. As `rows_of_loads_any`, with `word_eq` for
 `word_warpDot_nanEq`. -/
 theorem rows_eq_of_loads {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
@@ -585,22 +586,22 @@ theorem rows_eq_of_loads {L : Launch} {args : List Val} {m : Mem} {ch : Nat → 
   have hri : i.val = GemvShfl.row (L.env (32 * i.val)) := by
     rw [row_eq hL hby hbz hgy hgz hlt]
     omega
-  have hpre := Lanes.Pre.of_warps hs ha hL h32 hM hK hMK hm hb0 hf0 hbA hbV hfA hfV hA hV
+  have hpre := Lanes.Pre.of_warps_any hs ha hL h32 hM hK hMK hm hb0 hf0 hbA hbV hfA hfV hA hV
     hk hri
   rw [hl _ hk i hri, word_eq hs hpre]
 
 /-- **gemv_kernel's grid runs to a sound end with the rows' values**: gemv_kernel, for every valid
 launch `L` whose blocks and grid are one-dimensional (`y` and `z` sizes 1), whose block's `x` size
 32 divides and whose warps' rows cover the matrix's rows (`M ≤ L.block .x / 32 · L.grid .x`),
-argument values `p0`, `bA`, `bV` (pointers at offset 0), `M`, any `%4` and `K`, caller's memory
-`m` with no block from `next` on, address choice and oracle family `oracle` whose start gives
-`(g, c)`, with `grid_rows`' bounds and buffers: the grid's warps have a canonical run (`CanonRun`)
-to a memory whose trace has no data race (`MojoProof.Core.racy` at `sig`, under `MojoProof.Core.racy_iff`'s
-premises) and keeps the promise of `!invariant.load` (`MojoProof.Core.kept`), and whose output rows
-(`rowsObs`) are the rows' values at `oracle` (`RowsEq`). By `Lanes.grid_run_inv` with the
-invariant "`next` is `g`'s and the trace since the start is of `Ev`" (`lanes_ext` by
-`lanes_events`; `out_ext` by `out_events`), `racy_ev`, `kept_ev` and `rows_eq_of_loads` at the
-same run's end memory. -/
+argument values `p0`, `bA`, `bV` (pointers at offset 0), `M`, any `%4` and `K`, caller's memory `m`
+with no block from `next` on, address choice and oracle family `oracle` whose start gives `(g, c)`,
+with `grid_rows_any`' bounds and buffers: the grid's warps have a canonical run (`CanonRun`) to a
+memory whose trace has no data race (`MojoProof.Core.racy` at `sig`, under
+`MojoProof.Core.racy_iff`'s premises) and keeps the promise of `!invariant.load`
+(`MojoProof.Core.kept`), and whose output rows (`rowsObs`) are the rows' values at `oracle`
+(`RowsEq`). By `Lanes.grid_run_inv_any` with the invariant "`next` is `g`'s and the trace since the
+start is of `Ev`" (`lanes_ext` by `lanes_events`; `out_ext` by `out_events`), `racy_ev`, `kept_ev`
+and `rows_eq_of_loads` at the same run's end memory. -/
 theorem grid_det_end {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (hs : Grid.start gemv.prog gemv.fn_0 L args m ch oracle = .ok (g, c))
@@ -645,7 +646,7 @@ theorem grid_det_end {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
   have hp0 : p0 < g.mem.next := let ⟨_, hx, _⟩ := hb0; hnx hx
   have hA' : bA < g.mem.next := let ⟨_, hx, _⟩ := hbA; hnx hx
   have hV' : bV < g.mem.next := let ⟨_, hx, _⟩ := hbV; hnx hx
-  obtain ⟨Es, m', hc, ⟨-, E, hE, hP⟩, hl⟩ := Lanes.grid_run_inv hs ha hL hx hby hbz hgy hgz
+  obtain ⟨Es, m', hc, ⟨-, E, hE, hP⟩, hl⟩ := Lanes.grid_run_inv_any hs ha hL hx hby hbz hgy hgz
     hM hK hMK hm hb0 hf0 hbA hbV hfA hfV hA hV
     (fun m₁ => m₁.next = g.mem.next ∧ Ext (Ev g.mem.next p0 bA bV M) g.mem m₁)
     ⟨rfl, Ext.refl _ _⟩
@@ -759,10 +760,10 @@ are one-dimensional (`y` and `z` sizes 1), whose block's `x` size 32 divides and
 cover the matrix's rows (`M ≤ L.block .x / 32 · L.grid .x`), argument values `p0`, `bA`, `bV`
 (pointers at offset 0), `M`, any `%4` and `K`, caller's memory `m` meeting `Mem.BytesIn` with no
 block from `next` on, address choice and oracle whose start gives `(g, c)`, with
-`grid_rows`' bounds and buffers: the start's grid is sound (`Grid.Sound`) for the output rows
-(`rowsObs`) and `grid_rows`' relation (`RowsDot`). `GemvDet.grid_det_end`'s run, through
+`grid_rows_any`' bounds and buffers: the start's grid is sound (`Grid.Sound`) for the output rows
+(`rowsObs`) and `grid_rows_any`' relation (`RowsDot`). `GemvDet.grid_det_end`'s run, through
 `CanonRun.start_sound`, with its rows' values as `RowsDot` (`GemvDet.rowsEq_dot`). -/
-theorem grid_sound {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
+theorem grid_sound_any {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (hs : Grid.start gemv.prog gemv.fn_0 L args m ch oracle = .ok (g, c))
     (hbi : m.BytesIn m.Known) {M K p0 bA bV : Nat} {x4 : Val}
@@ -788,9 +789,9 @@ theorem grid_sound {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     (fun m₁ m₂ hb => congrArg some (funext fun _ => Mem.load_of_block (congrFun hb _) _ _ _ _))
     hL.volume_pos hc hr hk hy (rowsEq_dot hs hR)
 
--- `grid_sound`'s statement at f709d3c, from it: with the premise `hch` (the address choice below
--- `2 ^ 60`), which it no longer takes.
-example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
+/-- **gemv_kernel's grid is sound at an address choice below `2 ^ 60`**: `grid_sound_any` with
+the premise `_hch`, which it does not use. -/
+theorem grid_sound {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     {oracle : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
     (hs : Grid.start gemv.prog gemv.fn_0 L args m ch oracle = .ok (g, c))
     (hbi : m.BytesIn m.Known) {M K p0 bA bV : Nat} {x4 : Val}
@@ -810,20 +811,20 @@ example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
     (hV : m.Holds gemv.prog.layout bV (.fp .float) (Val.ofFloat .float)
       (rowMajor gemv.prog.layout (.fp .float) 0) v) :
     Grid.Sound L c g (rowsObs L M p0) (RowsDot L g c M K p0 A v) :=
-  grid_sound hs hbi ha hL hx hby hbz hgy hgz hM hK hMK hMx hm hb0 hf0 hbA hbV hfA hfV hA hV
+  grid_sound_any hs hbi ha hL hx hby hbz hgy hgz hM hK hMK hMx hm hb0 hf0 hbA hbV hfA hfV hA hV
 
 /-- **gemv_kernel is sound against the matrix-vector spec**: gemv_kernel, for every valid launch `L`
 whose blocks and grid are one-dimensional (`y` and `z` sizes 1), whose block's `x` size 32 divides
 and whose warps' rows cover the matrix's rows (`M ≤ L.block .x / 32 · L.grid .x`), argument values
 `p0`, `bA`, `bV` (pointers at offset 0), `M`, a word `%4` and `K`, caller's memory `m` closed for
-them (`Mem.Closed`) with `grid_rows`' bounds and buffers holding `A` and `v`, width `bits` and input
-words `I` that hold `A` and `v`: the kernel is sound at `sig` (`MojoProof.Core.Kernel.Sound`) at every
-address choice and oracle family (the admission `True`), for the output rows (`rowsObs`) and the
-rule of `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉)` (`RowsRule`). A
-corollary of `GemvDet.kernel_det`: at each choice `ω`, `kernel_det` at its oracle family `ω.2`
-gives the run, whose rows are the rows' values (`RowsEq`), so they meet `RowsRule`
+them (`Mem.Closed`) with `grid_rows_any`' bounds and buffers holding `A` and `v`, width `bits` and
+input words `I` that hold `A` and `v`: the kernel is sound at `sig` (`MojoProof.Core.Kernel.Sound`)
+at every address choice and oracle family (the admission `True`), for the output rows (`rowsObs`)
+and the rule of `MojoProof.Core.Spec.matVec (MojoProof.Core.laneVecGrade 32 5 fun n => ⌈n / 32⌉)`
+(`RowsRule`). A corollary of `GemvDet.kernel_det`: at each choice `ω`, `kernel_det` at its oracle
+family `ω.2` gives the run, whose rows are the rows' values (`RowsEq`), so they meet `RowsRule`
 (`GemvDet.rowsEq_rule`). -/
-theorem kernel_sound {L : Launch} {m : Mem} {M K p0 bA bV : Nat} {x4 : BitVec 32}
+theorem kernel_sound_any {L : Launch} {m : Mem} {M K p0 bA bV : Nat} {x4 : BitVec 32}
     (hC : m.Closed [.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩, .ptr ⟨bV, 0⟩, .bits 32 (BitVec.ofNat 32 M),
       .bits 32 x4, .bits 32 (BitVec.ofNat 32 K)])
     (hL : L.Valid) (hx : 32 ∣ L.block .x) (hby : L.block .y = 1) (hbz : L.block .z = 1)
@@ -851,9 +852,9 @@ theorem kernel_sound {L : Launch} {m : Mem} {M K p0 bA bV : Nat} {x4 : BitVec 32
   exact ⟨s₀, hs, ⟨hS.toClean, hS.determinate, fun s hr hd =>
     (hS.post s hr hd).imp fun _ h => ⟨h.1, rowsEq_rule bits hIA hIv h.2⟩⟩⟩
 
--- `kernel_sound`'s statement at f709d3c, from it: at the admission "address choice below
--- `2 ^ 60`", where it now has `True`.
-example {L : Launch} {m : Mem} {M K p0 bA bV : Nat} {x4 : BitVec 32}
+/-- **gemv_kernel is sound against the matrix-vector spec at the address choices below
+`2 ^ 60`**: `kernel_sound_any` at the admission `fun ω => ∀ q, ω.1 q < 2 ^ 60`. -/
+theorem kernel_sound {L : Launch} {m : Mem} {M K p0 bA bV : Nat} {x4 : BitVec 32}
     (hC : m.Closed [.ptr ⟨p0, 0⟩, .ptr ⟨bA, 0⟩, .ptr ⟨bV, 0⟩, .bits 32 (BitVec.ofNat 32 M),
       .bits 32 x4, .bits 32 (BitVec.ofNat 32 K)])
     (hL : L.Valid) (hx : 32 ∣ L.block .x) (hby : L.block .y = 1) (hbz : L.block .z = 1)
@@ -876,10 +877,10 @@ example {L : Launch} {m : Mem} {M K p0 bA bV : Nat} {x4 : BitVec 32}
       .ptr ⟨bV, 0⟩, .bits 32 (BitVec.ofNat 32 M), .bits 32 x4, .bits 32 (BitVec.ofNat 32 K)] m
       (fun ω => ∀ q, ω.1 q < 2 ^ 60) (fun b => rowsObs L M p0 { blocks := b })
       (RowsRule K bits I) :=
-  fun ω _ => kernel_sound hC hL hx hby hbz hgy hgz hM hK hMK hMx hb0 hf0 hbA hbV hfA hfV hA hV bits
-    I hIA hIv ω trivial
+  fun ω _ => kernel_sound_any hC hL hx hby hbz hgy hgz hM hK hMK hMx hb0 hf0 hbA hbV hfA hfV hA hV
+    bits I hIA hIv ω trivial
 
-/-- Test: `grid_sound` at one block of 32 threads (`launch2 1 1 32 1`), `M = 1`, `K = 4`, the
+/-- Test: `grid_sound_any` at one block of 32 threads (`launch2 1 1 32 1`), `M = 1`, `K = 4`, the
 memory `GemvThread.m3` (`GemvThread.mem` at the matrix `GemvThread.A3` and the vector
 `GemvThread.v3`: the output at block 3, the matrix and vector at blocks 1 and 2), `%4 = 0`, every
 address choice and every oracle: the launch starts (`starts`), and the start's
@@ -894,20 +895,20 @@ example {ch : Nat → Nat} (oracle : Nat → Nat → Nat) :
         (RowsDot (launch2 1 1 32 1) g c 1 4 3 GemvThread.A3 GemvThread.v3) :=
   have h := GemvThread.m3_caller
   have ⟨g, c, hs⟩ := starts _ (h.closed 0) ch oracle
-  ⟨g, c, hs, grid_sound hs (h.closed 0).bytesIn rfl (launch2_valid (by decide)) (by decide) rfl
+  ⟨g, c, hs, grid_sound_any hs (h.closed 0).bytesIn rfl (launch2_valid (by decide)) (by decide) rfl
     rfl rfl rfl (by decide) (by decide) (by decide) (by decide) (h.closed 0).above h.hb0 h.hf0
     h.hbA h.hbV h.hfA h.hfV h.hA h.hV⟩
 
 /-- The input words of `MojoProof.Tile.matVecEnc` at size `(M, K)` read from a matrix `A`
 (`M × K`) and a vector `v` (length `K`) of binary32 words, for every sizes and width `bits`:
 entry `(i, j)` of `A` at input `(i, j)` and entry `j` of `v` at input `j`, so that
-`kernel_sound`'s premises `hIA` and `hIv` hold by `rfl`. A test definition. -/
+`kernel_sound_any`'s premises `hIA` and `hIv` hold by `rfl`. A test definition. -/
 def words {M K : Nat} (bits : Nat) (A : TorchLean.Tensor (Model FloatTy.float.fmt) [M, K])
     (v : TorchLean.Tensor (Model FloatTy.float.fmt) [K]) :
     (MojoProof.Tile.matVecEnc FloatTy.float.fmt bits (M, K)).inp.Words :=
   Sum.elim (fun ij => TorchLean.Tensor.get2 A ij.1 ij.2) v.getScalar
 
-/-- **Test: `kernel_sound` with every premise proved, at two output warps**: gemv_kernel at one
+/-- **Test: `kernel_sound_any` with every premise proved, at two output warps**: gemv_kernel at one
 block of 64 threads (`launch2 1 1 64 1`: two warps, rows 0 and 1), `M = 2`, `K = 4`, the memory
 `GemvWarpRun.n3` (`GemvThread.mem` at the `2 × 4` matrix of ones `GemvWarpRun.A24` and the vector
 of twos `GemvThread.v3`: the output at block 3, the matrix and vector at blocks 1 and 2), `%4 = 0`,
@@ -922,7 +923,7 @@ theorem sound64 :
       .bits 32 (BitVec.ofNat 32 4)] n3 (fun _ => True)
       (fun b => rowsObs (launch2 1 1 64 1) 2 3 { blocks := b })
       (RowsRule 4 32 (words 32 A24 GemvThread.v3)) :=
-  kernel_sound (n3_caller.closed 0) (launch2_valid (by decide)) (by decide) rfl rfl rfl rfl
+  kernel_sound_any (n3_caller.closed 0) (launch2_valid (by decide)) (by decide) rfl rfl rfl rfl
     (by decide) (by decide) (by decide) (by decide) n3_caller.hb0 n3_caller.hf0 n3_caller.hbA
     n3_caller.hbV n3_caller.hfA n3_caller.hfV n3_caller.hA n3_caller.hV 32 _ (fun _ _ => rfl)
     fun _ => rfl
@@ -943,7 +944,7 @@ its two warps, both have row 0 (`row`: gemv IR lines 13-21 read only `.x` regist
 stores at row 0 (IR line 136: 4 bytes at offset `4 · row` of the output) by the two of them make a
 racy trace (`MojoProof.Core.racy` at `sig`, by evaluation), while thread 32's store at row 1 (offset 4),
 its row at one block of 64 threads, would not. No theorem states that a run of gemv_kernel at this
-launch reaches both stores; `kernel_sound`'s `y = z = 1` premises exclude the launch. -/
+launch reaches both stores; `kernel_sound_any`'s `y = z = 1` premises exclude the launch. -/
 theorem row_race : row ((launch2 1 1 32 2).env 0) = 0 ∧ row ((launch2 1 1 32 2).env 32) = 0 ∧
     MojoProof.Core.racy sig ([Event.access ⟨⟨32, 0⟩, ⟨3, 0⟩, 4, true, none, false⟩,
       .access ⟨⟨0, 0⟩, ⟨3, 0⟩, 4, true, none, false⟩].map

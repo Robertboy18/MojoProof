@@ -125,7 +125,7 @@ theorem Kernel.Foot.node_gep {P : Program} {fn : Func} {F : Kernel.Foot} {L : La
     (hr : p.eval ((Valuation.entry (c k) n M f).lastWith false l S ps).1
       (vals ((Valuation.entry (c k) n M f).lastWith false l S ps).1
         ((Valuation.entry (c k) n M f).lastWith false l S ps).2.2.nodes) = .ok (.ptr r))
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     r.block = cb ∧ ∀ dst fl src a pv ix md,
       fn.stmtAt lbl pc = some ⟨dst, .gep fl src (.mk (.ptr a) pv) [ix], md⟩ →
       ∃ z : Int,
@@ -201,7 +201,7 @@ theorem Kernel.Foot.gepBuf_block {P : Program} {fn : Func} {F : Kernel.Foot} {L 
     (hr : p.eval ((Valuation.entry (c k) n M f).lastWith false l S ps).1
       (vals ((Valuation.entry (c k) n M f).lastWith false l S ps).1
         ((Valuation.entry (c k) n M f).lastWith false l S ps).2.2.nodes) = .ok (.ptr r))
-    (hfn : P.entry fn.name = some fn := by rfl) : r.block = cb := by
+    (hfn : P.entry fn.name = some fn := by mojo_entry) : r.block = cb := by
   obtain ⟨ctx, lbl, pc, base, idx, hn, hb⟩ : ∃ ctx lbl pc base idx,
       Kernel.nodeOf fuel (((l, ds, S) :: ps).map (·.2.2)).reverse p =
         some (ctx, .gep lbl pc base idx) ∧ Kernel.bufParam P.layout fn fuel ctx base = some i := by
@@ -251,7 +251,7 @@ theorem Kernel.Foot.acc_block {P : Program} {fn : Func}
     {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
     {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
     (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     ∀ x ∈ ((Valuation.entry (c k) n M f).lastWith false l S qb).2.2.effs,
       Kernel.Foot.BlockAt F fn args P.layout
         ((Valuation.entry (c k) n M f).lastWith false l S qb).1
@@ -441,7 +441,7 @@ theorem Kernel.Foot.walk_keeps {P : Program} {fn : Func}
     {S : Summary} {q : List (Nat × List Cond × Summary)} (hp : (l, ds, S) :: q ∈ paths)
     {qb : List (Nat × List Cond × Summary)} (hqb : qb <+: q)
     (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     (∀ b x, M.blocks b = some x → ∃ bs,
         ((Valuation.entry (c k) n M f).lastWith false l S qb).1.mem.blocks b =
           some { x with bytes := bs }) ∧
@@ -527,7 +527,7 @@ theorem Kernel.Foot.load_maps {P : Program} {fn : Func}
     (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e)
     (hro : ∀ i T, (i, T) ∈ F.maps →
       ∃ e ∈ F.bufs, e.param = i ∧ e.reads = true ∧ e.writes = false) (fuel : Nat)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     Kernel.MapLoads P fn fuel F.maps (Valuation.entry (c k) n M f) l ds S qb args := by
   intro qs hqs i T hiT j lbl pc p hj he hg hw w' b hev
   have ho : ∀ b ∈ (l, ds, S) :: qb, Kernel.ordered b.2.2 = true := fun b hb =>
@@ -644,7 +644,7 @@ example {P : Program} {fn : Func}
           ((Valuation.entry (c k) n M f).lastWith false l S qs).2.2.nodes) = some y.1)
     (hro : ∀ i T, (i, T) ∈ F.maps →
       ∃ e ∈ F.bufs, e.param = i ∧ e.reads = true ∧ e.writes = false) (fuel : Nat)
-    (hfn : P.entry fn.name = some fn := by rfl) :
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
     Kernel.MapLoads P fn fuel F.maps (Valuation.entry (c k) n M f) l ds S qb args :=
   Kernel.Foot.load_maps hF hn hP h hk hf hM n hp hqb hx hro fuel hfn
 

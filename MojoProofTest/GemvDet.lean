@@ -29,9 +29,10 @@ blocks and runs it at a caller's memory whose blocks are apart.
   everywhere, `sepCheck_one`; `Kernel.apart_of_keys`, MojoProof/Kernels/ApartKeys.lean).
   `cellsSep` is the witness of `kernel_cells` with the address check: some complete run there
   observes blocks whose output cells hold the rows' values and that pass `Kernel.Apart`.
-* `obsSep`: `sepMem`'s blocks pass `Kernel.Apart`, `Kernel.SepChoice` passes `slotsSep` (both
-  decided), and at that choice and the oracle family 0 some complete run observes rows that are
-  `rowVal`, and some observes blocks whose output cells hold them (`cellsSep`'s run).
+* `obsSep_cells`: `sepMem`'s blocks pass `Kernel.Apart`, `Kernel.SepChoice` passes `slotsSep`
+  (both decided), and at that choice and the oracle family 0 some complete run observes rows that
+  are `rowVal`, and some observes blocks whose output cells hold them (`cellsSep`'s run);
+  `obsSep`: the same without the blocks' run.
 
 `slotsSep` is a property of the choice and the start memory, computed with the `alloca` step's
 placement; `apartSep` is of every run at this launch, memory, choice and oracle, not of other
@@ -295,7 +296,7 @@ complete run observes blocks whose output block's cells hold the rows' values (`
 `kernel_cells`). `Kernel.Apart.of_below` and `slotsSep` by `decide +kernel`; the rows' run by
 `Kernel.Sound.exists_obs` at `Kernel.Sound.of_sig` of `kernel_det`; the blocks' run is
 `cellsSep`'s, without its address check. -/
-theorem obsSep : (launch2 1 1 64 1).Valid ∧
+theorem obsSep_cells : (launch2 1 1 64 1).Valid ∧
     Kernel.Apart (fun s => (gemv.prog.layout.ptr s).1) sepMem.blocks ∧
     slotsSep Kernel.SepChoice 64 sepMem = true ∧
     (∃ y, Kernel.Obs gemv.prog gemv.fn_0 (launch2 1 1 64 1) [.ptr ⟨3, 0⟩, .ptr ⟨1, 0⟩,
@@ -319,9 +320,9 @@ theorem obsSep : (launch2 1 1 64 1).Valid ∧
     (sepMem_caller.closed 0).above, by decide +kernel, ⟨y, hy, hR,
     rowsEq_rule 32 (fun _ _ => rfl) (fun _ => rfl) hR⟩, cellsSep.2.imp fun _ h => ⟨h.1, h.2.1⟩⟩
 
--- `obsSep`'s statement at 380a6f0, from it: its conclusions without the run that observes the
--- blocks.
-example : (launch2 1 1 64 1).Valid ∧
+/-- **gemv_kernel's rows are the rows' values on a separated memory, without the blocks' run**:
+`obsSep_cells`' first four conclusions. -/
+theorem obsSep : (launch2 1 1 64 1).Valid ∧
     Kernel.Apart (fun s => (gemv.prog.layout.ptr s).1) sepMem.blocks ∧
     slotsSep Kernel.SepChoice 64 sepMem = true ∧
     ∃ y, Kernel.Obs gemv.prog gemv.fn_0 (launch2 1 1 64 1) [.ptr ⟨3, 0⟩, .ptr ⟨1, 0⟩,
@@ -329,6 +330,6 @@ example : (launch2 1 1 64 1).Valid ∧
       sepMem (rowsObs (launch2 1 1 64 1) 2 3) Kernel.SepChoice (fun _ _ => 0) y ∧
       RowsEq .float (fun _ _ => 0) 4 A24 GemvThread.v3 y ∧
       RowsRule 4 32 (words 32 A24 GemvThread.v3) y :=
-  ⟨obsSep.1, obsSep.2.1, obsSep.2.2.1, obsSep.2.2.2.1⟩
+  ⟨obsSep_cells.1, obsSep_cells.2.1, obsSep_cells.2.2.1, obsSep_cells.2.2.2.1⟩
 
 end MojoProofTest.GemvDet

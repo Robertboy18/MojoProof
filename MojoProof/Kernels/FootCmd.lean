@@ -210,21 +210,20 @@ unsafe def coversFor (cmd : String) (ref : Syntax) (n : Name) (Pstx fnstx : Lean
   let kstx ← match Parser.runParserCategory (← getEnv) `command text with
     | .ok s => pure (synthAt ref s)
     | .error e => throwError "{cmd}: the clauses do not parse: {e} ({text})"
-  let msgs0 := (← get).messages
-  let env0 ← getEnv
-  -- synchronously, so that an error of a theorem's proof is among the messages here
-  withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) do
+  -- synchronously (`rollback`), so that an error of a theorem's proof is among the messages here;
+  -- an error of `mojo_kernel`'s, and a refusal below, restore the environment from before it
+  rollback do
+    let msgs0 := (← get).messages
+    let env0 ← getEnv
     try elabMojoKernel kstx (args := false) catch e => logException e
-  let errs := ((← get).messages.toList.drop msgs0.toList.length).filter (·.severity == .error)
-  if let some e := errs.head? then
-    modify fun s => { s with messages := msgs0 }
-    setEnv env0
-    throwError "{cmd}: mojo_kernel{cls}{if contract then " contract" else ""}: \
-      {← e.data.toString} ({fnText})"
-  -- `mojo_kernel` elaborates the caller's program and function again, from their text: the
-  -- theorem it added is to be of `Pe` and `fne`, and is checked as the earlier ones are; on a
-  -- refusal nothing `mojo_kernel` added stays
-  try
+    let errs := ((← get).messages.toList.drop msgs0.toList.length).filter (·.severity == .error)
+    if let some e := errs.head? then
+      modify fun s => { s with messages := msgs0 }
+      throwError "{cmd}: mojo_kernel{cls}{if contract then " contract" else ""}: \
+        {← e.data.toString} ({fnText})"
+    -- `mojo_kernel` elaborates the caller's program and function again, from their text: the
+    -- theorem it added is to be of `Pe` and `fne`, and is checked as the earlier ones are; on a
+    -- refusal nothing `mojo_kernel` added stays
     let ok := match (← getEnv).find? (base ++ `covers) with
       | some (.thmInfo t) => isCovers t.type
       | _ => false
@@ -238,8 +237,7 @@ unsafe def coversFor (cmd : String) (ref : Syntax) (n : Name) (Pstx fnstx : Lean
     for c in added do
       liftCoreM <| Mutate.refuseForeign cmd m!"{c}" (mkConst c)
         m!", which mojo_kernel added ({fnText})"
-  catch e => setEnv env0; throw e
-  pure (base ++ `covers)
+    pure (base ++ `covers)
 
 /-- Refuses, for the command `cmd` (the prefix of the message), the first of the names `cs` that
 the environment has, as a declaration or as an alias (`getAliases`), each named without the
@@ -543,18 +541,22 @@ def elabFam (cmd : String) (n fam : Name) (Pstx fnstx : Lean.Term) (fnText : Str
         m!", which it would reuse ({fnText})"
       modifyEnv (addAlias · (ns ++ fam) c); pure c
     | none => do
+      -- the entry check first, in a `have`: an argument's tactic would run after the decisions
       let pf ← match shFree, edges with
         | true, false => `(fun $ihL $ihP => $(mkCIdent ``Kernel.safe_of_foot_ok)
-          (hfn := rfl) $(mkCIdent footEqN) $(mkCIdent coversN) (by decide +kernel) $ihL $ihP)
+          (hfn := hfn) $(mkCIdent footEqN) $(mkCIdent coversN) (by decide +kernel)
+          $ihL $ihP)
         | false, false => `(fun $ihL $ihP $ihsh => $(mkCIdent ``Kernel.safe_of_foot_ok)
-          (hfn := rfl) (hsh := $ihsh) $(mkCIdent footEqN) $(mkCIdent coversN)
+          (hfn := hfn) (hsh := $ihsh) $(mkCIdent footEqN) $(mkCIdent coversN)
           (by decide +kernel) $ihL $ihP)
         | true, true => `(fun $ihL $ihP => $(mkCIdent ``Kernel.safe_of_edges_ok)
-          (hfn := rfl) $(mkCIdent footEqN) $(mkCIdent coversN) (by decide +kernel)
+          (hfn := hfn) $(mkCIdent footEqN) $(mkCIdent coversN) (by decide +kernel)
           (by decide +kernel) $ihL $ihP)
         | false, true => `(fun $ihL $ihP $ihsh => $(mkCIdent ``Kernel.safe_of_edges_ok)
-          (hfn := rfl) (hsh := $ihsh) $(mkCIdent footEqN) $(mkCIdent coversN)
+          (hfn := hfn) (hsh := $ihsh) $(mkCIdent footEqN) $(mkCIdent coversN)
           (by decide +kernel) (by decide +kernel) $ihL $ihP)
+      let pf ← `(have hfn : ($Pstx).entry ($fnstx).name = some $fnstx := (by mojo_entry);
+        $pf)
       addAudited cmdName (← getRef) (ns ++ fam) famTy pf m!" ({fnText})"
       let thmText := if edges then "Kernel.safe_of_edges_ok" else "Kernel.safe_of_foot_ok"
       let edgeTest := if edges then " and of its edges (`Kernel.edgesOk`)" else ""
@@ -567,8 +569,8 @@ def elabFam (cmd : String) (n fam : Name) (Pstx fnstx : Lean.Term) (fnText : Str
         `Kernel.Foot.Pre`), and admission `adm`, with {sh}, the kernel is `Kernel.Safe` at `L` \
         for the observation of the blocks: `{thmText}` at `{short footEqN}` and \
         `{coversN}`, its test of the program (`Kernel.progOk`){edgeTest} evaluated by the \
-        kernel and `hfn` by `rfl` (`{cmd}`). It covers this one kernel, at every launch, arguments and \
-        memory of its footprint; it says nothing of the bytes the kernel stores."
+        kernel and `hfn` by `mojo_entry` (`{cmd}`). It covers this one kernel, at every launch, \
+        arguments and memory of its footprint; it says nothing of the bytes the kernel stores."
       pure (ns ++ fam)
   pure (footN, footEqN, famN, shFree)
 
@@ -594,8 +596,9 @@ command writes. -/
 syntax (name := mojoFoot) (docComment)? "mojo_foot " ident " := " term:max term:max : command
 
 /-- Elaborates `mojo_foot`; `unsafe` because it evaluates the function, `Kernel.footOf`,
-`Kernel.progOk`'s tests (to refuse with a reason) and the program (to find the witness). -/
-@[command_elab mojoFoot] unsafe def elabMojoFoot : CommandElab := fun stx => do
+`Kernel.progOk`'s tests (to refuse with a reason) and the program (to find the witness). A refusal
+restores the environment from before the command (`rollback`): it adds nothing. -/
+@[command_elab mojoFoot] unsafe def elabMojoFoot : CommandElab := fun stx => rollback do
   let doc? ← if stx[0].isNone then pure none else
     some <$> getDocStringText ⟨stx[0][0]⟩
   let n := stx[2].getId

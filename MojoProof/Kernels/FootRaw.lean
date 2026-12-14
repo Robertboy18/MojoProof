@@ -85,7 +85,7 @@ theorem Kernel.sound_ptrs {prog : Program} {fn : Func} {L : Launch}
     {ω : Nat → Nat → Nat} (hs : ∀ ch, ∃ g c, Grid.start prog fn L args m ch ω = .ok (g, c))
     {w : Nat} {cell : Nat → Nat} (hap : Apart cell w) {bs : Nat → Option (List MemByte)}
     (H : Kernel.Rets prog fn L args m o w cell bs paths ω)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m (fun _ ω' => ω' = ω) (fun m => some m.blocks)
       (Elem.Out m o cell bs (volume L.grid * volume L.block)) := by
   let sc : List (Param × Val × Val) := (fn.params.zip args).map fun pv => (pv.1, pv.2, pv.2)
@@ -139,7 +139,7 @@ theorem Kernel.sound_ptrs_foot {prog : Program} {fn : Func} {L : Launch}
     {ω : Nat → Nat → Nat} (hs : ∀ ch, ∃ g c, Grid.start prog fn L args m ch ω = .ok (g, c))
     {w : Nat} {cell : Nat → Nat} (hap : Apart cell w) {bs : Nat → Option (List MemByte)}
     (H : Kernel.Rets prog fn L args m o w cell bs paths ω)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m (fun _ ω' => ω' = ω) (fun m => some m.blocks)
       (Elem.Out m o cell bs (volume L.grid * volume L.block)) := by
   obtain ⟨e, he, heo⟩ := ho
@@ -217,7 +217,7 @@ theorem Kernel.sound_ptrs_add {prog : Program} {fn : Func} {L : Launch}
     (hN : N ≤ volume L.grid * volume L.block) (hnan : ∀ i, (x i + y i).isNaN = false)
     (H : Kernel.Rets prog fn L args m o (prog.layout.stored (.fp ft)) cell
       (Elem.map2 prog.layout ft Model.add oc x y N) paths ω)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m (fun _ ω' => ω' = ω)
       (fun m' => m'.tensor prog.layout o (.fp ft) (Val.ofFloat ft)
         (fun i : TorchLean.Shape.Coord [N] => cell i.1.val)) (· = x + y) := by
@@ -257,7 +257,7 @@ example {prog : Program} {fn : Func} {L : Launch}
     (hN : N ≤ volume L.grid * volume L.block) (hnan : ∀ i, (x i + y i).isNaN = false)
     (H : Kernel.Rets prog fn L args m o (prog.layout.stored (.fp ft)) cell
       (Elem.map2 prog.layout ft Model.add oc x y N) paths ω)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m (fun _ ω' => ω' = ω)
       (fun m' => m'.tensor prog.layout o (.fp ft) (Val.ofFloat ft)
         (fun i : TorchLean.Shape.Coord [N] => cell i.1.val))
@@ -359,7 +359,7 @@ example {prog : Program} {fn : Func} {L : Launch}
       (∀ q, q ≠ o → ∀ x, m.blocks q = some x → m'.blocks q = some x) →
       Elem m₀ o w cell bs k m' →
       ∃ ps ∈ paths, Ret (Valuation.entry c 0 m' f) (Elem m₀ o w cell bs (k + 1)) ps)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m (fun _ ω' => ω' = ω) (fun m => some m.blocks)
       (Elem.Out m o cell bs (volume L.grid * volume L.block)) :=
   Kernel.sound_ptrs hc hn hb hcod hlen (fun p v h m' _ => hw p v h m') hm hO hs hap
@@ -385,7 +385,7 @@ example {prog : Program} {fn : Func} {L : Launch}
       (∀ q, q ≠ o → ∀ x, m.blocks q = some x → m'.blocks q = some x) →
       Elem m₀ o w cell bs k m' →
       ∃ ps ∈ paths, Ret (Valuation.entry c 0 m' f) (Elem m₀ o w cell bs (k + 1)) ps)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m (fun _ ω' => ω' = ω) (fun m => some m.blocks)
       (Elem.Out m o cell bs (volume L.grid * volume L.block)) :=
   Kernel.sound_ptrs_foot hc hn hb hcod hP ho hs hap
@@ -406,7 +406,7 @@ example {prog : Program} {fn : Func} {L : Launch}
     {ω : Nat → Nat → Nat} (hs : ∀ ch, ∃ g c, Grid.start prog fn L args m ch ω = .ok (g, c))
     {w : Nat} {cell : Nat → Nat} (hap : Apart cell w) {bs : Nat → Option (List MemByte)}
     (H : Kernel.Rets prog fn L args m o w cell bs paths ω)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m (fun _ ω' => ω' = ω) (fun m => some m.blocks)
       (Elem.Out m o cell bs (volume L.grid * volume L.block)) :=
   Kernel.sound_ptrs hc hn hb hcod hlen (fun p v h m' _ => hw p v h m') hm hO hs hap H hfn
@@ -425,7 +425,7 @@ example {prog : Program} {fn : Func} {L : Launch}
     {ω : Nat → Nat → Nat} (hs : ∀ ch, ∃ g c, Grid.start prog fn L args m ch ω = .ok (g, c))
     {w : Nat} {cell : Nat → Nat} (hap : Apart cell w) {bs : Nat → Option (List MemByte)}
     (H : Kernel.Rets prog fn L args m o w cell bs paths ω)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m (fun _ ω' => ω' = ω) (fun m => some m.blocks)
       (Elem.Out m o cell bs (volume L.grid * volume L.block)) :=
   Kernel.sound_ptrs_foot hc hn hb hcod hP ho hs hap H hfn
@@ -449,7 +449,7 @@ example {prog : Program} {fn : Func} {L : Launch}
     (hN : N ≤ volume L.grid * volume L.block) (hnan : ∀ i, (x i + y i).isNaN = false)
     (H : Kernel.Rets prog fn L args m o (prog.layout.stored (.fp ft)) cell
       (Elem.map2 prog.layout ft Model.add oc x y N) paths ω)
-    (hfn : prog.entry fn.name = some fn := by rfl) :
+    (hfn : prog.entry fn.name = some fn := by mojo_entry) :
     Kernel.Sound prog fn L args m (fun _ ω' => ω' = ω)
       (fun m' => m'.tensor prog.layout o (.fp ft) (Val.ofFloat ft)
         (fun i : TorchLean.Shape.Coord [N] => cell i.1.val)) (· = x + y) :=

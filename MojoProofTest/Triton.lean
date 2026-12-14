@@ -24,9 +24,10 @@ Tested here: the predicated family's strings are Triton's, compared whole (`Pred
 each member is found by its own strings only; every member occurs in a parsed file of
 tests/triton; the expansion refuses six members (`Asm.clobber?`: the template writes an output
 before an instruction after it reads an input LLVM may assign the same register), so `mojo_import`
-accepts ten of the fourteen files (it checks that the program's module is the expansion of the
+accepts ten of the fourteen NVPTX files (it checks that the program's module is the expansion of the
 parsed one and that the parsed one prints back to the file) and `#mojo_corpus` checks that the
-importer refuses the other four with exactly the reasons tests/triton/REFUSALS.tsv lists; the
+importer refuses the other four, and the two `_gfx942` files (MojoProofTest/TritonAmd.lean),
+with exactly the reasons tests/triton/REFUSALS.tsv lists; the
 expansion's block structure (a branch, an access block and a join block per call, no inline
 assembly left); and the expansion's refusals of a call whose operands are not its member's. The
 module imports vector_addition's, the GEMV's, the GEVM's and MojoProofTest/RepeatRead.lean's
@@ -102,8 +103,9 @@ open MojoProof.LLVM MojoProof.Sem MojoProof.Sym
   PredAsm.ofText? true a.text.1 a.text.2 == none
 
 /-- The members of the predicated family that the parsed files of tests/triton call, listed in
-its MANIFEST.tsv (parsed only: the importer refuses four of them, the only ones with the stores
-`st 1 64` and `st 2 64`); an error when a member of `PredAsm.all` occurs in none of them. -/
+its MANIFEST.tsv (parsed only: the importer refuses four of the NVPTX ones, the only ones with the
+stores `st 1 64` and `st 2 64`; the two `_gfx942` files call none); an error when a member of
+`PredAsm.all` occurs in none of them. -/
 def witnessed : IO (List PredAsm) := do
   let rows := (← IO.FS.lines "tests/triton/MANIFEST.tsv").toList.drop 1
   let mut found : List PredAsm := []
@@ -159,12 +161,12 @@ mojo_import "vadd_other_f16_d16.ll" as other16v4
 set_option mojo_import.root "tests/triton" in
 mojo_import "iota_b128.ll" as iota128
 
-/-! Every row of tests/triton: the ten files above import, and the importer refuses the other four
+/-! Every row of tests/triton: the ten files above import, and the importer refuses the other six
 (`vadd_other_f64.ll`, `vadd_other_f32_d8.ll`, `vadd_other_f32_d16.ll`, `vadd_other_f64_d16.ll`,
-whose loads are of the six members `Asm.clobber?` finds) with exactly the reasons
-tests/triton/REFUSALS.tsv lists. -/
+whose loads are of the six members `Asm.clobber?` finds, and the two `_gfx942` files, at their
+`llvm.amdgcn.readfirstlane.i32` declaration) with exactly the reasons tests/triton/REFUSALS.tsv lists. -/
 
-/-- info: mojo_corpus: 14 rows, 10 imported, 4 refused as REFUSALS.tsv lists -/
+/-- info: mojo_corpus: 16 rows, 10 imported, 6 refused as REFUSALS.tsv lists -/
 #guard_msgs in
 set_option mojo_import.root "tests/triton" in
 #mojo_corpus
@@ -365,11 +367,12 @@ theorem vadd128_entry_join {L : Launch} (hL : L.Valid) (hg : L.grid .y = 1 ∧ L
 -- Triton's index: the `shl` by 7 is the literal stride 128 (`Kernel.fnStride`), a power of two
 -- (`Kernel.strideTwo`), and the `and` with 127 keeps `tid.x` below it (`Kernel.maskLit`).
 #guard Kernel.fnStride iota128.fn_0 == some 128 && Kernel.fn32 iota128.fn_0 &&
-  Kernel.strideTwo iota128.fn_0 && Kernel.maskLit iota128.fn_0 127
+  Kernel.strideTwo iota128.fn_0 && Kernel.maskLit iota128.prog.module iota128.fn_0 127
 -- Masks `maskLit` refuses: 63 drops the bit 64 of `tid.x` in a block of 128 (`tid.x = 64`), and
 -- 128 is no mask `2 ^ j - 1`; a mask above the stride is kept, as is 255.
-#guard !Kernel.maskLit iota128.fn_0 63 && !Kernel.maskLit iota128.fn_0 128 &&
-  Kernel.maskLit iota128.fn_0 255
+#guard !Kernel.maskLit iota128.prog.module iota128.fn_0 63 &&
+  !Kernel.maskLit iota128.prog.module iota128.fn_0 128 &&
+  Kernel.maskLit iota128.prog.module iota128.fn_0 255
 #guard ((64 : BitVec 32) &&& 63) != 64 && ((64 : BitVec 32) &&& 255) == 64
 -- At a stride that is no power of two the `or` is not the sum: `1 * 96 ||| 32` is 96.
 #guard ((96 : BitVec 32) ||| 32) != 96 + 32

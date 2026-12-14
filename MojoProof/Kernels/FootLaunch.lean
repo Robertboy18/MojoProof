@@ -9,7 +9,9 @@ element of a thread's index below a count, for every footprint `Sym.Kernel.footO
 
 * `Sym.Kernel.Foot.launch_valid`: the launch is valid and one-dimensional;
   `Sym.Kernel.Foot.launch_stride`: at a kernel's literal stride `C` (`Sym.Kernel.fnStride`),
-  `block.x ≤ C` and `grid.x * C < 2 ^ 31`; `Sym.Kernel.Foot.cell_word`: each thread's
+  `block.x ≤ C` and `grid.x * C < 2 ^ 31`; `Sym.Kernel.Foot.launch_cap`: `block.x` is at most
+  the bound on the block that the kernel's launch check asks (`Sym.Kernel.blockCap`), so
+  `tid.x` is below both (`Sym.Kernel.Foot.tid_cap`); `Sym.Kernel.Foot.cell_word`: each thread's
   `ctaid.x * S + tid.x`, at the stride `S` the literal one or `ntid.x`, is its cell
   (`Sym.Kernel.cellOf`), below `2 ^ 42`, and below `2 ^ 31` for a kernel that multiplies
   `ctaid.x` in 32 bits.
@@ -57,23 +59,74 @@ theorem Kernel.Foot.launch_stride {P : Program} {fn : Func}
   simp only [Kernel.launchOf, Kernel.idxTest, hs, Bool.and_eq_true, decide_eq_true_eq] at hL
   exact hL.1.1.1
 
-/-- **A thread's `tid.x` is below a literal stride**, for every program `P`, kernel `fn` with the
-literal stride `C` (`Kernel.fnStride`), list of paths, footprint `F` that `Kernel.footOf P fn
-paths` gives, launch `L` of its launch test and thread number `n` below the launch's thread
-count: `tid.x` is `n % block.x`, below `block.x ≤ C` (`Kernel.Foot.launch_stride`). -/
-theorem Kernel.Foot.tid_lt {P : Program} {fn : Func}
+/-- **A launch of a footprint's launch test is within its kernel's bound on the block**: for
+every program `P`, kernel `fn` with the bound `X` on its block that its launch check asks
+(`Kernel.blockCap`), list of paths, footprint `F` that `Kernel.footOf P fn paths` gives and launch
+`L` of its launch test, `block.x ≤ X`. The launch test asks `Func.checkLaunch`
+(`Kernel.launchOf`): with `"nvvm.reqntid"` its block's `x` side is the value's, and with
+`"nvvm.maxntid"` its thread count is at most the value's product, where the block's other sides
+are 1 (`Kernel.Foot.launch_valid`). -/
+theorem Kernel.Foot.launch_cap {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {X : Nat}
+    (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hc : Kernel.blockCap P.module fn = some X) : L.block .x ≤ X := by
+  obtain ⟨-, -, hb⟩ := Kernel.Foot.launch_valid hF hL
+  have hc' := Kernel.footOf_launch hF hL
+  simp only [Kernel.launchOf, Bool.and_eq_true] at hc'
+  have hk : fn.checkLaunch P.module L.block fn.params.length = .ok () := by
+    revert hc'
+    cases fn.checkLaunch P.module L.block fn.params.length with
+    | ok u => intro _; rfl
+    | error _ => intro h; cases h.2
+  unfold Kernel.blockCap at hc
+  split at hc
+  next v ha hm hv =>
+    obtain ⟨⟨x, y, z⟩, hd, rfl⟩ := Option.map_eq_some_iff.1 hc
+    simp [Func.checkLaunch, Func.ntidLimit, annotDims, ha, hv, hm, hd, bind, Except.bind, pure,
+      Except.pure] at hk
+    exact hk.1.le
+  next v ha hm hv =>
+    obtain ⟨⟨x, y, z⟩, hd, rfl⟩ := Option.map_eq_some_iff.1 hc
+    simp [Func.checkLaunch, Func.ntidLimit, annotDims, ha, hv, hm, hd, bind, Except.bind, pure,
+      Except.pure] at hk
+    simp only [volume, hb.1, hb.2, Nat.mul_one] at hk
+    exact hk
+  next => exact absurd hc (by simp)
+
+/-- **A thread's `tid.x` is below a literal stride and its kernel's bound on the block**, for
+every program `P`, kernel `fn` with the literal stride `C` (`Kernel.fnStride`), list of paths,
+footprint `F` that `Kernel.footOf P fn paths` gives, launch `L` of its launch test and thread
+number `n` below the launch's thread count: `tid.x` is `n % block.x`, below `block.x`, which is
+at most `C` (`Kernel.Foot.launch_stride`) and at most the bound on the block that the launch
+check asks, if any (`Kernel.blockCap`, `Kernel.Foot.launch_cap`). -/
+theorem Kernel.Foot.tid_cap {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n C : Nat}
     (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
     (hn : n < volume L.grid * volume L.block) (hs : Kernel.fnStride fn = some C) :
-    (L.env n).sreg .tid .x < C := by
+    (L.env n).sreg .tid .x < min C ((Kernel.blockCap P.module fn).getD C) := by
   obtain ⟨-, hg, hb⟩ := Kernel.Foot.launch_valid hF hL
   obtain ⟨hBC, -⟩ := Kernel.Foot.launch_stride hF hL hs
+  have hBX : L.block .x ≤ (Kernel.blockCap P.module fn).getD C := by
+    cases hc : Kernel.blockCap P.module fn with
+    | none => exact hBC
+    | some X => exact Kernel.Foot.launch_cap hF hL hc
   simp only [volume, hg.1, hg.2, hb.1, hb.2, Nat.mul_one] at hn
   have hB : 0 < L.block .x := Nat.pos_of_ne_zero fun h0 => by simp [h0] at hn
   have htd : (L.env n).sreg .tid .x = n % L.block .x := by
     simp only [Launch.env, coord, volume, hg.1, hg.2, hb.1, hb.2, Nat.mul_one, Nat.mod_mod]
   rw [htd]
-  exact lt_of_lt_of_le (Nat.mod_lt _ hB) hBC
+  exact lt_of_lt_of_le (Nat.mod_lt _ hB) (Nat.le_min.2 ⟨hBC, hBX⟩)
+
+/-- **A thread's `tid.x` is below a literal stride**, for every program `P`, kernel `fn` with the
+literal stride `C` (`Kernel.fnStride`), list of paths, footprint `F` that `Kernel.footOf P fn
+paths` gives, launch `L` of its launch test and thread number `n` below the launch's thread
+count (`Kernel.Foot.tid_cap`). -/
+theorem Kernel.Foot.tid_lt {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n C : Nat}
+    (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : n < volume L.grid * volume L.block) (hs : Kernel.fnStride fn = some C) :
+    (L.env n).sreg .tid .x < C :=
+  lt_of_lt_of_le (Kernel.Foot.tid_cap hF hL hn hs) (Nat.min_le_left _ _)
 
 /-- **A thread's cell is its global index, below its bounds**, for every program `P`, kernel
 `fn`, list of paths, footprint `F` that `Kernel.footOf P fn paths` gives, launch `L` of its

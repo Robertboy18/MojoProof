@@ -15,12 +15,15 @@ and the tests' declarations are compared with them.
   `Classical.choice` and `Quot.sound`
   (`sorry` shows up as `sorryAx`, `native_decide` as an auxiliary axiom `*._native.native_decide.*`);
 * `DUPDEF`: definitions with the same type and value as an earlier one, up to their own names
-  (`defKey`: a definition's matchers are compared by their cases);
-* `DUPTHM`: theorems with the same statement (up to binder names) as an earlier one, also after
-  unfolding reducible definitions (`abbrev`s and `@[reducible]` definitions, not instances;
-  `statementKey`), so a statement about an `abbrev` repeats the one about its value; a pair equal
-  only after unfolding is reported with `(up to reducible unfolding)`; both counts are of the
-  library's declarations;
+  and the names of earlier duplicates (`defKey`: a definition's matchers are compared by their
+  cases, and a constant found a duplicate is its first copy's name, so a copy that calls copies is
+  one too);
+* `DUPTHM`: theorems with the same statement (up to binder names and the names of duplicate
+  definitions) as an earlier one, also after unfolding reducible definitions (`abbrev`s and
+  `@[reducible]` definitions, not instances; `statementKey`, which renames the duplicates an
+  unfolding introduces too), so a statement about an `abbrev` repeats the one about its value; a
+  pair equal only after unfolding is reported with `(up to reducible unfolding)`; both counts are
+  of the library's declarations;
 * `DUPDEF_tests` and `DUPTHM_tests`: the same for a test's declaration, against the library's and
   the earlier tests';
 * `unused`: declarations of the library (definitions, theorems, inductive types) that no other
@@ -76,8 +79,10 @@ and the tests' declarations are compared with them.
 The probe module also plants two theorems whose statements differ only through an `abbrev`; the
 audit exits with 1 unless the duplicate comparison pairs them (`duplicates probe`), and two
 identical definitions with one `match`, which Lean shares between them, which the comparison must
-pair too. It plants a
-specialization of `MojoProof.Sem.outS_of_lt` proved again by unfolding and one proved by it; the
+pair too, and a definition and a theorem of each that differ only in which of the two they use,
+which it must pair as well, and a theorem over an `abbrev` of both, paired with one over the
+first. It plants a specialization of `MojoProof.Sem.outS_of_lt` proved again by unfolding and one
+proved by it; the
 audit exits with 1 unless the instance search reports exactly the first (`instances probe`). The
 probe's theorems and definitions are compared for duplicates only with each other, and their instances are
 reported apart, so no count includes them.
@@ -145,10 +150,13 @@ auxiliary constant its value uses, directly or through other auxiliary constants
 `n`, such as an auxiliary proof, a matcher, which Lean shares between definitions with the same
 `match`, or any generated definition, whatever its owner: a shared matcher calls the
 `_sparseCasesOn` helper of the definition that first made it), with `n` renamed `_self` and the
-`i`-th auxiliary constant `_aux.i`. Two definitions with one key are equal up to their names,
-including two definitions that differ only in the names of their matchers (`A.match_1` and
-`B.match_1`) or of their matchers' helpers (`A._sparseCasesOn_1`). -/
-def defKey (env : Environment) (n : Name) (d : DefinitionVal) : Expr × Expr × List (Expr × Expr) :=
+`i`-th auxiliary constant `_aux.i`, and each other constant that `canon` maps (a duplicate
+definition, `dupCanon`) its image (the first copy). Two definitions with one key are equal up to
+their names, including two definitions that differ only in the names of their matchers
+(`A.match_1` and `B.match_1`), of their matchers' helpers (`A._sparseCasesOn_1`) or of the
+duplicates they use (`A.prog` and `B.prog`). -/
+def defKey (env : Environment) (canon : Std.HashMap Name Name) (n : Name) (d : DefinitionVal) :
+    Expr × Expr × List (Expr × Expr) :=
   let isAuxOf (c : Name) := c != n && (n.isPrefixOf c || Meta.isMatcherCore env c ||
     (isGenerated env c && env.find? c matches some (.defnInfo _)))
   let aux : Array Name := Id.run do
@@ -167,13 +175,41 @@ def defKey (env : Environment) (n : Name) (d : DefinitionVal) : Expr × Expr × 
   let ren (e : Expr) : Expr := e.replace fun
     | .const c us =>
       if c == n then some (.const `_self us)
-      else (aux.findIdx? (· == c)).map fun i => .const (Name.mkNum `_aux i) us
+      else match aux.findIdx? (· == c) with
+        | some i => some (.const (Name.mkNum `_aux i) us)
+        | none => canon[c]?.map (.const · us)
     | _ => none
   (ren d.type, ren d.value, aux.toList.filterMap fun c =>
     match env.find? c with
     | some (.defnInfo a) => some (ren a.type, ren a.value)
     | some ci => some (ren ci.type, .sort 0)
     | none => none)
+
+/-- The renaming of duplicate definitions: each definition of `decls` whose `defKey`, at the
+renaming so far, is an earlier one's maps to the first of them (the probe's, `probe`, compared
+only with each other). Recomputed until it stops growing, since a copy that calls copies is found
+only at the pass after them (`constNames` is in no declaration order). -/
+def dupCanon (env : Environment) (probe : Name → Bool) (decls : Array Name) :
+    Std.HashMap Name Name := Id.run do
+  let ds := decls.filterMap fun n =>
+    if isAux env n then none
+    else match env.find? n with
+      | some (.defnInfo d) =>
+        if d.safety == .safe && !Meta.isInstanceCore env n then some (n, d) else none
+      | _ => none
+  let mut canon : Std.HashMap Name Name := {}
+  for _ in [0:ds.size + 1] do
+    let mut first : Std.HashMap (Bool × Expr × Expr × List (Expr × Expr)) Name := {}
+    let mut next : Std.HashMap Name Name := {}
+    for (n, d) in ds do
+      let k := (probe n, defKey env canon n d)
+      match first[k]? with
+      | some m => next := next.insert n m
+      | none => first := first.insert k n
+    -- the classes only merge, so the same number of renamed definitions is the same renaming
+    if next.size == canon.size then return next
+    canon := next
+  return canon
 
 /-- Whether a side of an equivalence may be headed by constant `c`'s kind: a definition or an
 inductive type (an inductive predicate written twice, with an `iff` between the two, is two
@@ -197,21 +233,34 @@ partial def unfoldWith (env : Environment) (vals : Std.HashMap Name Expr) (e : E
       (v.instantiateLevelParams ps us).beta (x.getAppArgs.map (unfoldWith env vals))
     | _ => none
 
-/-- Adds to the cache the value, with `unfoldWith` applied, of each constant that `unfoldable`
-accepts and that `e` uses, directly or through such values. A constant met again while its own
-value is being unfolded stays folded. -/
-partial def prepare (env : Environment) (e : Expr) : StateM (Std.HashMap Name Expr) Unit := do
+/-- `e` with each constant that `canon` renames (a duplicate definition) replaced by its first
+copy's name (`dupCanon`). -/
+def canonize (canon : Std.HashMap Name Name) (e : Expr) : Expr :=
+  e.replace fun
+    | .const c us => canon[c]?.map (.const · us)
+    | _ => none
+
+/-- Adds to the cache the value, renamed by `canonize` and with `unfoldWith` applied, of each
+constant that `unfoldable` accepts and that `e` uses, directly or through such values, so the
+constants an unfolding introduces are renamed as the statement's are. A constant met again while
+its own value is being unfolded stays folded. -/
+partial def prepare (env : Environment) (canon : Std.HashMap Name Name) (e : Expr) :
+    StateM (Std.HashMap Name Expr) Unit := do
   for c in e.getUsedConstants do
     if !(← get).contains c && unfoldable env c then
       let some (.defnInfo d) := env.find? c | continue
       modify (·.insert c (.const c (d.levelParams.map .param)))
-      prepare env d.value
-      modify fun vals => vals.insert c (unfoldWith env vals d.value)
+      let v := canonize canon d.value
+      prepare env canon v
+      modify fun vals => vals.insert c (unfoldWith env vals v)
 
-/-- The key of a statement for `DUPTHM`: the statement with every reducible definition that is
-not an instance unfolded (`unfoldable`), through the values of the cache, which it extends. -/
-def statementKey (env : Environment) (ty : Expr) : StateM (Std.HashMap Name Expr) Expr := do
-  prepare env ty
+/-- The key of a statement for `DUPTHM`: the statement, renamed by `canonize`, with every
+reducible definition that is not an instance unfolded (`unfoldable`), through the values of the
+cache, which it extends. -/
+def statementKey (env : Environment) (canon : Std.HashMap Name Name) (ty : Expr) :
+    StateM (Std.HashMap Name Expr) Expr := do
+  let ty := canonize canon ty
+  prepare env canon ty
   return unfoldWith env (← get) ty
 
 /-- The axioms a constant depends on, with a cache shared across constants. -/
@@ -609,6 +658,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   let mut probeDefs : Std.HashMap (Expr × Expr × List (Expr × Expr)) Name := {}
   let mut probeDups : Array (Name × Name) := #[]
   let mut vals : Std.HashMap Name Expr := {}
+  let canon := dupCanon env (fun n => probe.isPrefixOf (userName n)) allDecls
   -- `dup[0]` and `dup[1]`: the library's DUPDEF and DUPTHM; `dup[2]` and `dup[3]`: the tests'
   let mut dup : Array (Array String) := #[#[], #[], #[], #[]]
   for i in [0:allDecls.size] do
@@ -618,7 +668,7 @@ unsafe def main (args : List String) : IO UInt32 := do
     match env.find? n with
     | some (.defnInfo d) =>
       if d.safety == .safe && !Meta.isInstanceCore env n then
-        let k := defKey env n d
+        let k := defKey env canon n d
         if probe.isPrefixOf (userName n) then
           match probeDefs[k]? with
           | some m => probeDups := probeDups.push (n, m)
@@ -628,7 +678,7 @@ unsafe def main (args : List String) : IO UInt32 := do
           | some m => dup := dup.modify t (·.push s!"{userName n} = {userName m}")
           | none => defs := defs.insert k n
     | some (.thmInfo th) =>
-      let (k, v) := (statementKey env th.type).run vals
+      let (k, v) := (statementKey env canon th.type).run vals
       vals := v
       if probe.isPrefixOf (userName n) then
         match probeThms[k]? with
@@ -703,7 +753,12 @@ unsafe def main (args : List String) : IO UInt32 := do
     | _, _ => false
   let paired (x y : Name) := probeDups.any fun (a, b) => (a == x && b == y) || (a == y && b == x)
   -- and two identical definitions with one `match`, which Lean shares between them
-  let dupOk := differ && paired pA pB && paired (probe ++ `pickA) (probe ++ `pickB)
+  -- and two definitions, then two theorems, that differ only in which of those two they use
+  -- and a theorem over an `abbrev` of both copies, which unfolds to a statement over both
+  let dupOk := differ && paired pA pB && paired (probe ++ `pickA) (probe ++ `pickB) &&
+    paired (probe ++ `pickTwiceA) (probe ++ `pickTwiceB) &&
+    paired (probe ++ `pickA_pos) (probe ++ `pickB_pos) &&
+    paired (probe ++ `viaB_pos) (probe ++ `pickSq_pos)
   IO.println s!"duplicates probe: {if dupOk then "ok" else "FAILED"}"
   -- instances: a theorem whose statement is an instance of a library theorem's, by a proof that
   -- does not reach it; the library's theorems against each other, the tests' against the library's
