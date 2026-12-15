@@ -136,7 +136,7 @@ The repository already has this row, and `add` refuses a file already in the man
 own kernel, use your own family name.
 
 A new row changes the corpus's counts, which a test checks: in `MojoProofTest/Corpus.lean`, the
-expected message of `#mojo_corpus` (`mojo_corpus: 127 rows, 120 imported, ...` after this
+expected message of `#mojo_corpus` (`mojo_corpus: 127 rows, 127 imported, ...` after this
 example) must count your row, or step 8's build fails there with "Docstring on `#guard_msgs`
 does not match".
 

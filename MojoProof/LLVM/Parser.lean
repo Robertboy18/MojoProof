@@ -710,6 +710,17 @@ partial def inst (op : String) : P Inst := do
       else pure none
     let ord ← choice ordering? "ordering"
     return .atomicrmw v o p x sc ord (← align? "atomicrmw")
+  -- LangRef, "'fence' Instruction", Syntax: `fence [syncscope("<target-scope>")] <ordering>`;
+  -- Semantics: "They can only be given acquire, release, acq_rel, and seq_cst orderings."
+  | "fence" =>
+    let sc ← if ← acceptKw "syncscope" then do
+        expectP '('; let s ← str; expectP ')'; pure (some s)
+      else pure none
+    let ord ← choice ordering? "ordering"
+    if ord == .monotonic then
+      fail "a fence of ordering monotonic, where LangRef (\"'fence' Instruction\") says \"They \
+        can only be given acquire, release, acq_rel, and seq_cst orderings\""
+    return .fence sc ord
   -- at the opcode's line: the opcode is the token before the current one, nothing after it read
   | _ => failAt ((← get).pos - 1) s!"unsupported instruction '{op}'"
 
@@ -753,13 +764,14 @@ partial def terminator (op : String) : P Term := do
 
 private def isTerm (k : String) : Bool := k ∈ ["ret", "br", "switch", "unreachable"]
 
-/-- Whether an instruction has a result: every one but `store` and a `call` of type `void`
-(LangRef: such an instruction, unnamed, takes the next number). The parser numbers an unnamed
+/-- Whether an instruction has a result: every one but `store`, `fence` and a `call` of type
+`void` (LangRef: such an instruction, unnamed, takes the next number). The parser numbers an unnamed
 one by it and refuses a named one without a result at its name's line (`block`; LangRef, "Void
 Type": "The void type does not represent any value"), and the importer's check of a module built
 otherwise counts its slot by it (`Func.numNames`). -/
 def hasResult : Inst → Bool
   | .store .. => false
+  | .fence .. => false
   | .call _ .void _ _ => false
   | _ => true
 

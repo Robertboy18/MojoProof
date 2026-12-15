@@ -1005,6 +1005,145 @@ theorem Grid.fire_error_advance {L : Launch} {c : Nat → Ctx} {g g' : Grid} {n 
               · cases he
         · simp only [h32, ↓reduceIte] at hg'
           cases hg'
+    · rename_i op a msk
+      cases hmk : msk.word? with
+      | none => simp only [hmk] at he hg'; cases hg'
+      | some mask =>
+        simp only [hmk] at he hg'
+        by_cases h32 : mask = 2 ^ 32 - 1
+        · simp only [h32, ↓reduceIte, bind, Except.bind, pure, Except.pure] at he hg'
+          split at hg'
+          · cases hg'
+          · rename_i parts' hparts'
+            split at he
+            · obtain ⟨j, hj, e₀, hje, y, hjy⟩ := mapM_error ‹_› hparts'
+              by_cases hjk : n - n % volume L.block % 32 + j = k
+              · rw [hjk] at hje
+                simp only [htk] at hje
+                cases hje
+              · simp only [hset _ hjk] at hjy
+                rw [hjy] at hje
+                cases hje
+            · rename_i parts hparts
+              split at he
+              · rename_i ps hps
+                have hkl : ∀ j ∈ (List.range 32).filter (fun j => decide
+                    (n % volume L.block - n % volume L.block % 32 + j < volume L.block)),
+                    n - n % volume L.block % 32 + j ≠ k := fun j hj e => by
+                  obtain ⟨o, ho, hop⟩ := mapM_ok_mem hparts hj
+                  rw [e] at ho
+                  simp only [htk] at ho
+                  cases ho
+                  obtain ⟨y, hy, -⟩ := mapM_id_mem hop hps
+                  cases hy
+                have e2 : (Except.ok parts' : Except Fault _) = .ok parts := by
+                  rw [← hparts', ← hparts]
+                  exact mapM_congr fun j hj => by simp only [hset _ (hkl j hj)]
+                cases e2
+                simp only [hps] at hg'
+                have hPl : ∀ y ∈ ps, y.1 ∈ (List.range 32).filter (fun j => decide
+                    (n % volume L.block - n % volume L.block % 32 + j < volume L.block)) := by
+                  refine mapM_mem_option (P := fun p => p.1 ∈ (List.range 32).filter (fun j =>
+                      decide (n % volume L.block - n % volume L.block % 32 + j <
+                        volume L.block))) hps
+                    (fun o ho y hy => mapM_mem (P := fun o => ∀ y, o = some y → y.1 ∈
+                      (List.range 32).filter (fun j => decide
+                        (n % volume L.block - n % volume L.block % 32 + j < volume L.block)))
+                      hparts (fun j hj o' ho' y' hy' => ?_) o ho y hy)
+                  subst hy'
+                  repeat' split at ho'
+                  all_goals cases ho'
+                  exact hj
+                cases hrv : reduxVal op (ps.map (·.2)) with
+                | error => simp only [hrv] at hg'; cases hg'
+                | ok rv =>
+                  simp only [hrv] at he hg'
+                  have hkP : k ∉ ps.map (n - n % volume L.block % 32 + ·.1) := fun h => by
+                    obtain ⟨y, hy, e⟩ := List.mem_map.1 h
+                    exact hkl _ (hPl y hy) e
+                  rw [resumeAll_set_eq hkP, ← resumeAll_shape hsh _ (fun p _ x hx => ?_)] at hg'
+                  · split at he
+                    · rename_i hr
+                      simp only [hr] at hg'
+                      cases hg'
+                    · cases he
+                  · obtain rfl : rv = x := Option.some.inj hx
+                    rcases reduxVal_ok hrv with rfl | ⟨_, _, rfl⟩ <;> trivial
+              · cases he
+        · simp only [h32, ↓reduceIte] at hg'
+          cases hg'
+    · rename_i w msk tl
+      cases hmk : msk.word? with
+      | none => simp only [hmk] at he hg'; cases hg'
+      | some mask =>
+        simp only [hmk] at he hg'
+        by_cases h32 : mask = 2 ^ 32 - 1
+        · by_cases hcut : w ≠ .sync ∨
+              n % volume L.block - n % volume L.block % 32 + 32 ≤ volume L.block
+          swap
+          · simp only [h32, hcut, ↓reduceIte] at hg'
+            cases hg'
+          simp only [h32, hcut, ↓reduceIte, bind, Except.bind, pure, Except.pure] at he hg'
+          split at hg'
+          · cases hg'
+          · rename_i parts' hparts'
+            split at he
+            · obtain ⟨j, hj, e₀, hje, y, hjy⟩ := mapM_error ‹_› hparts'
+              by_cases hjk : n - n % volume L.block % 32 + j = k
+              · rw [hjk] at hje
+                simp only [htk] at hje
+                cases hje
+              · simp only [hset _ hjk] at hjy
+                rw [hjy] at hje
+                cases hje
+            · rename_i parts hparts
+              split at he
+              · rename_i ps hps
+                have hkl : ∀ j ∈ (List.range 32).filter (fun j => decide
+                    (n % volume L.block - n % volume L.block % 32 + j < volume L.block)),
+                    n - n % volume L.block % 32 + j ≠ k := fun j hj e => by
+                  obtain ⟨o, ho, hop⟩ := mapM_ok_mem hparts hj
+                  rw [e] at ho
+                  simp only [htk] at ho
+                  cases ho
+                  obtain ⟨y, hy, -⟩ := mapM_id_mem hop hps
+                  cases hy
+                have e2 : (Except.ok parts' : Except Fault _) = .ok parts := by
+                  rw [← hparts', ← hparts]
+                  exact mapM_congr fun j hj => by simp only [hset _ (hkl j hj)]
+                cases e2
+                simp only [hps] at hg'
+                have hPl : ∀ y ∈ ps, y.1 ∈ (List.range 32).filter (fun j => decide
+                    (n % volume L.block - n % volume L.block % 32 + j < volume L.block)) := by
+                  refine mapM_mem_option (P := fun p => p.1 ∈ (List.range 32).filter (fun j =>
+                      decide (n % volume L.block - n % volume L.block % 32 + j <
+                        volume L.block))) hps
+                    (fun o ho y hy => mapM_mem (P := fun o => ∀ y, o = some y → y.1 ∈
+                      (List.range 32).filter (fun j => decide
+                        (n % volume L.block - n % volume L.block % 32 + j < volume L.block)))
+                      hparts (fun j hj o' ho' y' hy' => ?_) o ho y hy)
+                  subst hy'
+                  repeat' split at ho'
+                  all_goals cases ho'
+                  exact hj
+                have hkP : k ∉ ps.map (n - n % volume L.block % 32 + ·.1) := fun h => by
+                  obtain ⟨y, hy, e⟩ := List.mem_map.1 h
+                  exact hkl _ (hPl y hy) e
+                cases hv : warpRes w ps with
+                | error e₀ => simp only [hv] at hg'; cases hg'
+                | ok v =>
+                  simp only [hv] at he hg'
+                  rw [resumeAll_set_eq hkP, ← resumeAll_shape hsh _ (fun p _ x hx => ?_)] at hg'
+                  · split at he
+                    · rename_i hr
+                      simp only [hr] at hg'
+                      cases hg'
+                    · cases he
+                  · obtain ⟨_, _, rfl⟩ := warpRes_bits hv x hx
+                    trivial
+              · cases he
+        · simp only [h32, ↓reduceIte] at hg'
+          cases hg'
     · rename_i v
       by_cases hw : n % volume L.block - n % volume L.block % 32 + 32 ≤ volume L.block
       · simp only [hw, ↓reduceIte, bind, Except.bind, pure, Except.pure] at he hg'
@@ -1270,6 +1409,115 @@ theorem Grid.fire_error_fire {L : Launch} {c : Nat → Ctx} {g g' : Grid} {n j :
                     exact (hset _ (hlP _ (hPl y hy))).symm) hts'
                   simp only [hts] at he
                   cases he
+              · cases he
+        · simp only [h32, ↓reduceIte] at hg'
+          cases hg'
+    · rename_i op a msk
+      cases hmk : msk.word? with
+      | none => simp only [hmk] at he hg'; cases hg'
+      | some mask =>
+        simp only [hmk] at he hg'
+        by_cases h32 : mask = 2 ^ 32 - 1
+        · simp only [h32, ↓reduceIte, bind, Except.bind, pure, Except.pure] at he hg'
+          split at hg'
+          · cases hg'
+          · rename_i parts' hparts'
+            split at he
+            · rename_i e₀ hparts
+              have e2 : (Except.ok parts' : Except Fault _) = .error e₀ := by
+                rw [← hparts', ← hparts]
+                exact mapM_congr fun q hq => by simp only [hset _ (hlP q hq)]
+              cases e2
+            · rename_i parts hparts
+              have e2 : (Except.ok parts' : Except Fault _) = .ok parts := by
+                rw [← hparts', ← hparts]
+                exact mapM_congr fun q hq => by simp only [hset _ (hlP q hq)]
+              cases e2
+              split at he
+              · rename_i ps hps
+                simp only [hps] at hg'
+                have hPl : ∀ y ∈ ps, y.1 ∈ (List.range 32).filter (fun j => decide
+                    (n % volume L.block - n % volume L.block % 32 + j < volume L.block)) := by
+                  refine mapM_mem_option (P := fun p => p.1 ∈ (List.range 32).filter (fun j =>
+                      decide (n % volume L.block - n % volume L.block % 32 + j <
+                        volume L.block))) hps
+                    (fun o ho y hy => mapM_mem (P := fun o => ∀ y, o = some y → y.1 ∈
+                      (List.range 32).filter (fun j => decide
+                        (n % volume L.block - n % volume L.block % 32 + j < volume L.block)))
+                      hparts (fun j hj o' ho' y' hy' => ?_) o ho y hy)
+                  subst hy'
+                  repeat' split at ho'
+                  all_goals cases ho'
+                  exact hj
+                cases hrv : reduxVal op (ps.map (·.2)) with
+                | error => simp only [hrv] at hg'; cases hg'
+                | ok rv =>
+                  simp only [hrv] at he hg'
+                  split at hg'
+                  · cases hg'
+                  · rename_i ts' hts'
+                    obtain ⟨ts, hts, -⟩ := resumeAll_agree hkeep (fun p hp => by
+                      obtain ⟨y, hy, rfl⟩ := List.mem_map.1 hp
+                      exact (hset _ (hlP _ (hPl y hy))).symm) hts'
+                    simp only [hts] at he
+                    cases he
+              · cases he
+        · simp only [h32, ↓reduceIte] at hg'
+          cases hg'
+    · rename_i w msk tl
+      cases hmk : msk.word? with
+      | none => simp only [hmk] at he hg'; cases hg'
+      | some mask =>
+        simp only [hmk] at he hg'
+        by_cases h32 : mask = 2 ^ 32 - 1
+        · by_cases hcut : w ≠ .sync ∨
+              n % volume L.block - n % volume L.block % 32 + 32 ≤ volume L.block
+          swap
+          · simp only [h32, hcut, ↓reduceIte] at hg'
+            cases hg'
+          simp only [h32, hcut, ↓reduceIte, bind, Except.bind, pure, Except.pure] at he hg'
+          split at hg'
+          · cases hg'
+          · rename_i parts' hparts'
+            split at he
+            · rename_i e₀ hparts
+              have e2 : (Except.ok parts' : Except Fault _) = .error e₀ := by
+                rw [← hparts', ← hparts]
+                exact mapM_congr fun q hq => by simp only [hset _ (hlP q hq)]
+              cases e2
+            · rename_i parts hparts
+              have e2 : (Except.ok parts' : Except Fault _) = .ok parts := by
+                rw [← hparts', ← hparts]
+                exact mapM_congr fun q hq => by simp only [hset _ (hlP q hq)]
+              cases e2
+              split at he
+              · rename_i ps hps
+                simp only [hps] at hg'
+                have hPl : ∀ y ∈ ps, y.1 ∈ (List.range 32).filter (fun j => decide
+                    (n % volume L.block - n % volume L.block % 32 + j < volume L.block)) := by
+                  refine mapM_mem_option (P := fun p => p.1 ∈ (List.range 32).filter (fun j =>
+                      decide (n % volume L.block - n % volume L.block % 32 + j <
+                        volume L.block))) hps
+                    (fun o ho y hy => mapM_mem (P := fun o => ∀ y, o = some y → y.1 ∈
+                      (List.range 32).filter (fun j => decide
+                        (n % volume L.block - n % volume L.block % 32 + j < volume L.block)))
+                      hparts (fun j hj o' ho' y' hy' => ?_) o ho y hy)
+                  subst hy'
+                  repeat' split at ho'
+                  all_goals cases ho'
+                  exact hj
+                cases hv : warpRes w ps with
+                | error e₀ => simp only [hv] at hg'; cases hg'
+                | ok v =>
+                  simp only [hv] at he hg'
+                  split at hg'
+                  · cases hg'
+                  · rename_i ts' hts'
+                    obtain ⟨ts, hts, -⟩ := resumeAll_agree hkeep (fun p hp => by
+                      obtain ⟨y, hy, rfl⟩ := List.mem_map.1 hp
+                      exact (hset _ (hlP _ (hPl y hy))).symm) hts'
+                    simp only [hts] at he
+                    cases he
               · cases he
         · simp only [h32, ↓reduceIte] at hg'
           cases hg'

@@ -21,6 +21,11 @@ global index (`Sym.Kernel.sregOf`, `Sym.Kernel.isSreg`, `Sym.Kernel.isGidx`, `Sy
   the guards the path takes and the operand's nodes by rules for every program
   (`Sym.Kernel.idxNode`, `Sym.Kernel.idxStep`, `Sym.Kernel.idxGuard`; the rules and their theorem,
   `Sym.Kernel.idxUb_holds`, are in MojoProof/Kernels/FootIdxEval.lean).
+* `Sym.Kernel.offStep`, `Sym.Kernel.isBase32`, `Sym.Kernel.offOf` and `Sym.Kernel.offKey`: the
+  32-bit global index in either order of its operands, and that index plus a literal offset with
+  the offset, keyed at the 64-bit extension an address takes (their theorems, `Sym.Kernel.offOf_ok`,
+  `Sym.Kernel.offOf_eval` and `Sym.Kernel.offKey_eval`, are in MojoProof/Kernels/FootOff.lean);
+  `Sym.Kernel.footOf` does not read them yet.
 * `Sym.Kernel.chaseReg_lastWith` and `Sym.Kernel.resolve_lastWith`: along a path whose blocks
   exit without `phi`s, at the entry valuation of its last block (`Valuation.lastWith false`), a
   register holds the path's start's value or the value of the entry `Kernel.chaseReg` finds,
@@ -304,8 +309,9 @@ theorem Kernel.resolve_lastWithAt (c : Bool) {V : Valuation} {l : Nat} {ds : Lis
 (`Valuation.lastWith false`) and node values (`vals`) of the blocks, `v`'s value (as an
 `Option`) is `V`'s value of register `r` when `Kernel.resolve` gives `.inl r` (a register no
 block before sets), and the value of `v'` at the last block of a prefix `qs` of `ps` when it
-gives `.inr (ctx, v')`, `ctx` that block's context (by `Kernel.resolve_lastWithAt` at flag false, which follows each
-register by `Kernel.chaseReg_lastWithAt`). On every valuation, not only along a run. -/
+gives `.inr (ctx, v')`, `ctx` that block's context (by `Kernel.resolve_lastWithAt` at flag
+false, which follows each register by `Kernel.chaseReg_lastWithAt`). On every valuation, not only
+along a run. -/
 theorem Kernel.resolve_lastWith {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
     (fuel : Nat) : ∀ {ps : List (Nat × List Cond × Summary)},
     (∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e) → ∀ v : SVal,
@@ -642,29 +648,39 @@ def Kernel.strideTwo (fn : Func) : Bool :=
   | none => false
 
 /-- **A bound on a kernel's block along `x` that its launch check asks**, for every module `md`
-and kernel `fn` with no `!nvvm.annotations` entry (`Func.annots`): with `"nvvm.reqntid"` and no
-`"nvvm.maxntid"`, the `x` extent of its value (`ntidDims`), which is `block.x` at every launch
-that passes `Func.checkLaunch`; with `"nvvm.maxntid"` and no `"nvvm.reqntid"`, the product of its
-value's extents, which bounds the block's thread count; `none` otherwise (no limit, both, a value
-`ntidDims` does not read, or an annotation entry). At every launch of a footprint's launch test,
-which asks `Func.checkLaunch`, `block.x` is at most the bound (`Kernel.Foot.launch_cap`). -/
+and kernel `fn` with no `!nvvm.annotations` pair (`Func.annots` is `.ok []`, which an entry
+`!{ptr @k}` that lists no key leaves it): with `"nvvm.reqntid"` and no `"nvvm.maxntid"`, the `x`
+extent of its value (`ntidDims`), which is `block.x` at every launch that passes
+`Func.checkLaunch`; with `"nvvm.maxntid"` and no `"nvvm.reqntid"`, the product of its value's
+extents, which bounds the block's thread count; `none` otherwise (no limit, both, a value
+`ntidDims` does not read, an annotation pair, or annotations the reader refuses). At every launch
+of a footprint's launch test, which asks `Func.checkLaunch`, `block.x` is at most the bound
+(`Kernel.Foot.launch_cap`). -/
 def Kernel.blockCap (md : Module) (fn : Func) : Option Nat :=
   match fn.annots md, fn.strAttr md "nvvm.maxntid", fn.strAttr md "nvvm.reqntid" with
   | .ok [], none, some v => (ntidDims v).map (·.1)
   | .ok [], some v, none => (ntidDims v).map fun d => d.1 * d.2.1 * d.2.2
   | _, _, _ => none
 
-/-- **Whether an integer is a mask that keeps `tid.x`**, for every module `md`: the kernel has a
-literal stride `C` (`Kernel.fnStride`) and `m` is `2 ^ j - 1` with `j ≤ 32` and `2 ^ j` at least
-`C` or the bound on the block that its launch check asks (`Kernel.blockCap`), whichever is less.
-At a launch of the launch test `tid.x < block.x`, with `block.x ≤ C` (`Kernel.idxTest`) and
-`block.x` at most the bound (`Func.checkLaunch`), so `tid.x & m` is `tid.x`: Triton's
-`and tid.x, 127` at the stride 1024 of a kernel with `"nvvm.reqntid"="128"` among them. -/
-def Kernel.maskLit (md : Module) (fn : Func) (m : Int) : Bool :=
+/-- **Whether an integer is a mask that keeps `tid.x` below a bound on the block**, for every
+kernel `fn` and bound `cap` (`none` for no bound): the kernel has a literal stride `C`
+(`Kernel.fnStride`) and `m` is `2 ^ j - 1` with `j ≤ 32` and `2 ^ j` at least `C` or `cap`,
+whichever is less. At a launch of the launch test `tid.x < block.x`, with `block.x ≤ C`
+(`Kernel.idxTest`), and with `cap` the bound on the block that the launch check asks
+(`Kernel.blockCap`), `block.x` at most `cap` (`Func.checkLaunch`, `Kernel.Foot.tid_cap`), so
+`tid.x & m` is `tid.x`: Triton's `and tid.x, 127` at the stride 1024 of a kernel with
+`"nvvm.reqntid"="128"` among them. -/
+def Kernel.maskCap (fn : Func) (cap : Option Nat) (m : Int) : Bool :=
   match Kernel.fnStride fn with
-  | some C => decide (0 ≤ m) && decide (min C ((Kernel.blockCap md fn).getD C) ≤ m.toNat + 1) &&
+  | some C => decide (0 ≤ m) && decide (min C (cap.getD C) ≤ m.toNat + 1) &&
       m.toNat + 1 == 2 ^ Nat.log2 (m.toNat + 1) && decide (Nat.log2 (m.toNat + 1) ≤ 32)
   | none => false
+
+/-- **Whether an integer is a mask that keeps `tid.x`**: the kernel has a literal stride `C`
+(`Kernel.fnStride`) and `m` is `2 ^ j - 1` with `C ≤ 2 ^ j` and `j ≤ 32` (`Kernel.maskCap` with
+no bound on the block). At a launch of the launch test `tid.x < block.x ≤ C`, so `tid.x & m` is
+`tid.x`. -/
+def Kernel.maskLit (fn : Func) (m : Int) : Bool := Kernel.maskCap fn none m
 
 /-- **Whether an operand is `ctaid.x` times the stride in 32 bits along a path**: operand `p` of
 the block heading `ctx` is the 32-bit `mul` of `ctaid.x` (`Kernel.isSreg`) by the stride, with
@@ -681,13 +697,14 @@ def Kernel.isStride32 (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary
   | _ => false
 
 /-- **Whether an operand is `tid.x` in 32 bits along a path**: operand `t` of the block heading
-`ctx` is `tid.x` (`Kernel.isSreg`), or its 32-bit `and` with a literal mask that keeps it
-(`Kernel.maskLit`). -/
+`ctx` is `tid.x` (`Kernel.isSreg`), or its 32-bit `and` with a literal mask that keeps it below
+the stride or the bound on the block that the launch check asks (`Kernel.maskCap` at
+`Kernel.blockCap`). -/
 def Kernel.isTid32 (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) (t : SVal) :
     Bool :=
   Kernel.isSreg P fn fuel ctx t .tid || match Kernel.nodeOf fuel ctx t with
   | some (c, .bin .and _ 32 t' (.int 32 m)) =>
-    Kernel.isSreg P fn fuel c t' .tid && Kernel.maskLit P.module fn m
+    Kernel.isSreg P fn fuel c t' .tid && Kernel.maskCap fn (Kernel.blockCap P.module fn) m
   | _ => false
 
 /-- **Whether an operand is the one-dimensional global index computed in 32 bits**: the kernel
@@ -698,8 +715,14 @@ the 32-bit `add`, with every flag, of `ctaid.x` times the stride (`Kernel.isStri
 `block_idx.x * block_dim.x + thread_idx.x` on `UInt32`s; or their 32-bit `or`, with every flag,
 when the literal stride is a power of two (`Kernel.strideTwo`), Triton's
 `or disjoint (shl ctaid.x k) (and tid.x (2 ^ k' - 1))` at `k' ≤ k`, with `2 ^ k'` threads a
-block or fewer when `k' < k` (`Kernel.maskLit`). At a launch of `Kernel.idxTest` it is each
-thread's cell (`Kernel.cellOf`) below `2 ^ 31`. -/
+block or fewer when `k' < k` (`Kernel.maskCap`, `Kernel.blockCap`). At a launch that is
+one-dimensional (`Kernel.oneD`) and passes `Kernel.idxTest` and `Func.checkLaunch`, as a
+footprint's launch test asks (`Kernel.launchOf`), it is each thread's cell (`Kernel.cellOf`)
+below `2 ^ 31` (`Kernel.isGidx32_eval`). Neither of the other two gives it without the first:
+at tests/triton/vadd_b1024.ll's kernel (`"nvvm.reqntid"="128"`), one block of 256 threads passes
+`idxTest`, and thread 128's `tid.x & 127` is 0 where its cell is 128; two blocks along `y` of
+128 threads pass both `idxTest` and the launch check, and thread 128 (`ctaid.x = 0`,
+`tid.x = 0`) has the index 0 where its cell is 1024. -/
 def Kernel.isGidx32 (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) (v : SVal) :
     Bool :=
   Kernel.fn32 fn && match Kernel.nodeOf fuel ctx v with
@@ -746,6 +769,76 @@ def Kernel.indexKey (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) 
   | some (ctx₁, .cast .zext 64 a) =>
     if Kernel.isGidx32 P fn fuel ctx₁ a then (Kernel.keyOf fuel ctx₁ a).map (·, none) else self
   | _ => self
+
+/-- **The step of a kernel's literal offsets**, for every stride `C` and bound `cap` on the block
+(`none` for no bound): `2 ^ log2 (2 T - 1)`, the least power of two at least
+`T = min C (cap.getD C)` (`Kernel.le_offStep`), the bound below which `tid.x` is at a launch of
+a footprint's launch test (`Kernel.Foot.tid_cap`). A multiple of it has no bit of `tid.x`. -/
+def Kernel.offStep (C : Nat) (cap : Option Nat) : Nat :=
+  2 ^ Nat.log2 (2 * min C (cap.getD C) - 1)
+
+/-- **Whether an operand is the 32-bit global index, in either order of its operands**: operand
+`v` of the block heading `ctx` is the 32-bit global index that `Kernel.isGidx32` reads
+(`ctaid.x` times the stride first), or the kernel multiplies `ctaid.x` in 32 bits
+(`Kernel.fn32`) and `v` is the 32-bit `add`, with every flag, of `tid.x` (`Kernel.isTid32`) and
+`ctaid.x` times the stride (`Kernel.isStride32`), or their 32-bit `or`, with every flag, when the
+literal stride is a power of two (`Kernel.strideTwo`): Triton's `or disjoint tid.x, (shl ctaid.x
+k)`, tests/triton/vadd_b1024.ll:18. -/
+def Kernel.isBase32 (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) (v : SVal) :
+    Bool :=
+  Kernel.isGidx32 P fn fuel ctx v || Kernel.fn32 fn && match Kernel.nodeOf fuel ctx v with
+  | some (c₁, .bin op _ 32 t p) =>
+    (op == .add || op == .or && Kernel.strideTwo fn) && Kernel.isTid32 P fn fuel c₁ t &&
+      Kernel.isStride32 P fn fuel c₁ p
+  | _ => false
+
+/-- **Whether an operand is the 32-bit global index plus a literal offset**, and the offset, at
+a kernel with no literal stride or whose literal stride `C` (`Kernel.fnStride`) is at least the
+step `D` of the kernel's offsets (`Kernel.offStep` at the bound on the block that the launch
+check asks, `Kernel.blockCap`), `none` at every other kernel (stride 3 and no bound: `D = 4`):
+`0` when operand `v` of the block heading `ctx` is the 32-bit global index in either order
+(`Kernel.isBase32`); `c` when the kernel has the literal stride `C` and `v` is the 32-bit `add`,
+with every flag, of that index and the literal `c`, or their 32-bit `or`, with every flag
+(`disjoint` or not), at a stride that is a power of two (`Kernel.strideTwo`), with `c` a
+multiple of `D` and `c + D ≤ C`; `none` otherwise. Every offset it reads at a kernel with a
+literal stride meets the injectivity premises `D ∣ c` and `c + D ≤ C` (`Kernel.offOf_ok`), and
+`tid.x + c < C`, so the sum does not reach the next block's cells. At the `or` (a stride
+`2 ^ K`) `c` has no bit of `tid.x` (below `D`) nor of `ctaid.x * C`, so the `or` is the sum; at
+the `add` the literal may share bits with the cell (stride 6, `"nvvm.reqntid"="2"`, so `D = 2`,
+`ctaid.x = 1`, `tid.x = 0` and `c = 2`: `6 &&& 2 = 2`), and the `add` is the sum
+(`Kernel.offOf_eval`). tests/triton/vadd_b1024.ll's `%11` to `%19` have the offsets 0, 128, ...,
+768, 0 and 896 (`%18` is the index with `tid.x` first). -/
+def Kernel.offOf (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) (v : SVal) :
+    Option Nat :=
+  if (Kernel.fnStride fn).all fun C => decide (Kernel.offStep C (Kernel.blockCap P.module fn) ≤ C)
+  then
+    if Kernel.isBase32 P fn fuel ctx v then some 0 else
+    match Kernel.fnStride fn, Kernel.nodeOf fuel ctx v with
+    | some C, some (c₁, .bin op _ 32 a (.int 32 c)) =>
+      if (op == .add || op == .or && Kernel.strideTwo fn) && Kernel.isBase32 P fn fuel c₁ a &&
+          decide (0 ≤ c) &&
+          decide (c.toNat + Kernel.offStep C (Kernel.blockCap P.module fn) ≤ C) &&
+          c.toNat % Kernel.offStep C (Kernel.blockCap P.module fn) == 0
+      then some c.toNat else none
+    | _, _ => none
+  else none
+
+/-- **An index's key and offset, the 64-bit extension of the 32-bit global index plus a literal
+offset**: the key (`Kernel.keyOf`) of `a` and the offset `c` when the index `v` of the block
+heading `ctx` is the `sext` or the `zext` to 64 bits of an operand `a` that `Kernel.offOf` reads
+with the offset `c` (the cell plus `c`, below `2 ^ 31`, so both extensions keep it); `none`
+otherwise. A guard compares `a`, the address takes `v`: tests/triton/vadd_b1024.ll's `%30` is
+`sext i32 %12 to i64` and its guard `%21` is `icmp slt i32 %12, %3`, so the key is the one the
+guard's reader `Kernel.guardCount` matches. `Kernel.indexKey` reads the index itself only, with no
+offset; `Kernel.footOf` does not read this key yet. -/
+def Kernel.offKey (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) (v : SVal) :
+    Option ((Nat ⊕ (Nat × SVal)) × Nat) :=
+  match Kernel.nodeOf fuel ctx v with
+  | some (ctx₁, .cast .sext 64 a) =>
+    (Kernel.offOf P fn fuel ctx₁ a).bind fun c => (Kernel.keyOf fuel ctx₁ a).map (·, c)
+  | some (ctx₁, .cast .zext 64 a) =>
+    (Kernel.offOf P fn fuel ctx₁ a).bind fun c => (Kernel.keyOf fuel ctx₁ a).map (·, c)
+  | _ => none
 
 /-- **How a comparison taken at a value says its first operand is below its second**: `some
 false` (unsigned) for `icmp ult` taken as true and `icmp uge` as false, `some true` (signed) for

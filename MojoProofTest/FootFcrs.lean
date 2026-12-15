@@ -72,7 +72,7 @@ Kernels written on the same parameters (`withBody`), each storing 0 at the desti
   bits, Kernel.isGidx32's `shl`, mask and `or`): accepted, the same footprint, at the literal
   stride 128, whose launch test asks `block.x ≤ 128`; with the mask 255 or with `add` for the
   `or`, and with the `mul` by 128 for the `shl`: accepted. Refused: the mask 63, which drops
-  the bit 64 of `tid.x` at `block.x = 128` (`Kernel.maskLit`), and the `or` at the stride 96,
+  the bit 64 of `tid.x` at `block.x = 128` (`Kernel.maskCap`), and the `or` at the stride 96,
   no power of two (`Kernel.strideTwo`), where `ctaid.x * 96 ||| tid.x` is not the sum.
 * copying the source's cell `i` (an `!invariant.load` at the global index): accepted, the source
   read and the destination written; the source's cell `i + 0` or `i / 2` (`udiv`): refused, the

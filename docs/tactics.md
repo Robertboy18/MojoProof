@@ -828,8 +828,8 @@ block outside the checker's fragment and a loop (a branch to a block on the curr
 `loop` clause names, and with `map2` an `fn` that is not a constant, a program with globals and a
 kernel of another shape; a refused command adds nothing, and a failed proof (an `n.ret` that
 `mojo_ret` does not prove) refuses it. After the shape checks it decides `P.entry fn.name = some fn`
-(`Program.entry`: `fn` is the module's `ptx_kernel` definition of its name, the one the start runs)
-by `mojo_entry`, a premise of `n.sound_of` and `n.starts`; without that definition it fails naming
+(`Program.entry`: `fn` is the module's kernel definition of its name, `Func.kernel`: `ptx_kernel`
+or `amdgpu_kernel`, the one the start runs, which refuses one of another target than the module's) by `mojo_entry`, a premise of `n.sound_of` and `n.starts`; without that definition it fails naming
 the check, as do `mojo_safe` (with `walk` at a launch, unless the launch fails first) and
 `mojo_foot`; `mojo_add_parts` does not decide it (`Kernel.Foot.sound_add` takes it as `hfn`). A
 `loop h := pre inv trips post by tac` clause, one per loop for loops in sequence (a loop nested in
@@ -1103,7 +1103,7 @@ intrinsics' rows; docs/TRUST.md T21), so a module that holds one, in any functio
 target is refused at every launch. Tests (`MojoProofTest/Asm.lean`): the strings each form
 is recognized by and five near misses, each check of `AsmCall.checkCall` failing, and
 `Module.check` on modules of one call (both forms accepted, a near miss refused with its check,
-the two e4m3 conversions refused). It also refuses a terminator (`br`, conditional `br`, `switch`)
+the two e4m3 conversions accepted as calls of their intrinsics). It also refuses a terminator (`br`, conditional `br`, `switch`)
 with its function's entry block, the first block, as a target, naming the branching block, the
 entry block and the function, since LLVM's verifier allows the entry block no predecessors
 (`Func.entryBlockBad`, which the start runs too; tests: `entryBranch`, a `switch` case and
@@ -1165,7 +1165,7 @@ same arguments, runs the same checks, keeps nothing and logs the counts.
 which adds the names `Kernels.vadd.*`, `Kernels.vmul.*` and `Kernels.matmul.*`. Untrusted as
 `mojo_import` is: the terms it adds are checked by evaluation and by the kernel.
 
-Tests (`MojoProofTest/Corpus.lean`): `#mojo_corpus` on every row (127 rows, 120 imported, 7 refused
+Tests (`MojoProofTest/Corpus.lean`): `#mojo_corpus` on every row (128 rows, 128 imported, 0 refused
 as `REFUSALS.tsv` lists; 14 to 17 minutes, most of it the 22 multistage GEMM files, which is why
 the whole corpus is checked in the tests and not imported by `Kernels.lean`); the directory
 `reduction` imported under its path's name, and its program recorded with its file (`progFiles`,

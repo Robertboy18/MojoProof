@@ -6,6 +6,7 @@ ref: LLVM LangRef 24.0.0git #shl-instruction
 quote: "The ‘shl’ instruction returns the first operand shifted to the left a specified number of bits."
 lean: MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.intBin, MojoProof.Sym.exec_bin
 corpus: tests/corpus/mgemm/g_multistage_gemm_kernel_bfloat16_bfloat16_bfloat16_False_126ea5ea.nvptx.ll, tests/corpus/mgemm/g_multistage_gemm_kernel_bfloat16_bfloat16_bfloat16_False_d7e21bec.nvptx.ll, tests/corpus/mgemm/g_multistage_gemm_kernel_bfloat16_bfloat16_bfloat16_True_01cf4f39.nvptx.ll, tests/corpus/mgemm/g_multistage_gemm_kernel_bfloat16_bfloat16_bfloat16_True_c8f5de2a.nvptx.ll, tests/corpus/mgemm/g_multistage_gemm_kernel_float32_bfloat16_bfloat16_True_6b56a724.nvptx.ll
+files: 9
 tests: MojoProofTest.Rule, MojoProofTest.Corpus, MojoProofTest.Modelled
 upstream:
 level: L1
@@ -18,7 +19,7 @@ LangRef's section on `shl` (the quote is the first sentence of its overview). Th
 
 ## Corpus
 
-9 of the 127 corpus files use it (27 uses); `corpus` lists the first 5 in path order.
+9 of the 128 corpus files use it (27 uses); `corpus` lists the first 5 in path order.
 
 ## Out of scope
 

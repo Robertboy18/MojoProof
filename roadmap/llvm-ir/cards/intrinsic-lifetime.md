@@ -5,7 +5,8 @@ kind: construct
 ref: LLVM LangRef 24.0.0git #llvm-lifetime-start-intrinsic
 quote: "The ‘llvm.lifetime.start’ intrinsic specifies the start of a memory object’s lifetime."
 lean: MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sem.lifetimeStarted, MojoProof.Sym.exec_lifetime
-corpus: tests/corpus/gemv/gemv_f32_gemv_kernel_float32_float32_float32_False_b79a852b.nvptx.ll, tests/corpus/gemv_dev2026112705/gemv_f32_gemv_kernel_float32_float32_float32_False_b79a852b.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs1024_c4d21970.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs128_847b1b53.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs256_762bdc07.nvptx.ll
+corpus: tests/corpus/gemv/gemv_f32_gemv_kernel_float32_float32_float32_False_b79a852b.nvptx.ll, tests/corpus/gemv_dev2026112705/gemv_f32_gemv_kernel_float32_float32_float32_False_b79a852b.nvptx.ll, tests/corpus/index_fp8_dev2026112705/test_index_fp8_fp8_index_reduce_logits_2596b737.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs1024_c4d21970.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs128_847b1b53.nvptx.ll
+files: 71
 tests: MojoProofTest.Rule, MojoProofTest.Corpus, MojoProofTest.Modelled
 upstream:
 level: L1
@@ -18,7 +19,7 @@ LangRef's section on the intrinsic (the quote is the section's first sentence). 
 
 ## Corpus
 
-70 of the 127 corpus files use it (36551 uses); `corpus` lists the first 5 in path order. The members called: `llvm.lifetime.end.p0`, `llvm.lifetime.start.p0`.
+71 of the 128 corpus files use it (36596 uses); `corpus` lists the first 5 in path order. The members called: `llvm.lifetime.end.p0`, `llvm.lifetime.start.p0`.
 
 ## Out of scope
 

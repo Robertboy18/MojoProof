@@ -1217,6 +1217,123 @@ theorem Grid.fire_skel {lab : Labels} {pay : Nat → Prop} {L : Launch} {prog : 
       rw [hpay]
       exact Option.Rel.mapM (R := Labels.Rel (t₁.payRes lab) Val.Skel)
         (fun _ _ hx => withAttrs_rel hg.mem _ _ _ hx hr) (.some (hsrc _))
+  case redux op =>
+    have e : a₁ = a₂ := by
+      revert hA
+      cases t₁.payRes lab <;> exact id
+    subst e
+    rcases a₁ with _ | ⟨x, _ | ⟨msk, _ | ⟨y, r⟩⟩⟩
+    all_goals try exact .error _
+    dsimp only
+    generalize msk.word? = w
+    cases w with
+    | none => exact .error _
+    | some mask =>
+    dsimp only
+    refine Except.Rel.ite (fun _ => ?_) (fun _ => .error _)
+    generalize n - n % volume L.block % 32 = base
+    refine Except.Rel.bind (Except.Rel.mapM (R := Eq) (S := Eq) ?_
+      ((List.forall₂_same (Rₐ := (· = ·))).2 fun _ _ => rfl)) ?_
+    · intro k k' e
+      rw [← e]
+      have hk := hg.threads (base + k)
+      generalize g₁.threads[base + k]? = o₁ at hk ⊢
+      generalize g₂.threads[base + k]? = o₂ at hk ⊢
+      cases hk with
+      | none => exact .ok rfl
+      | @some y₁ y₂ hy =>
+      cases y₁ <;> cases y₂
+      all_goals try exact (hy : False).elim
+      all_goals try exact .ok rfl
+      all_goals try exact .error _
+      rename_i u₁ j₁ b₁ h₁ u₂ j₂ b₂ h₂
+      obtain ⟨hu, e₃, -, hB⟩ := hy
+      cases j₁ <;> subst e₃
+      all_goals try exact .error _
+      have e : b₁ = b₂ := by
+        revert hB
+        cases u₁.payRes lab <;> exact id
+      subst e
+      rcases b₁ with _ | ⟨x', _ | ⟨msk', _ | ⟨y', r'⟩⟩⟩
+      all_goals try exact .error _
+      dsimp only
+      rw [← hu.at, ← ht.at]
+      exact .refl (fun _ => rfl) _
+    · intro s₁ s₂ hs
+      rw [List.forall₂_eq_eq_eq] at hs
+      subst hs
+      generalize List.mapM (m := Option) id s₁ = o
+      cases o with
+      | none => exact .ok .none
+      | some parts =>
+      dsimp only
+      refine Except.Rel.bind (R := Eq) (.refl (fun _ => rfl) _) fun r₁ r₂ hr => ?_
+      subst hr
+      refine Except.Rel.bind (resumeAll_skel _ hg.threads fun k t i a fn _ => ?_)
+        fun _ _ h => .ok (.some ⟨h, hg.mem⟩)
+      have e : ∀ l ty attrs, withAttrs l g₁.mem ty attrs = withAttrs l g₂.mem ty attrs :=
+        fun l ty attrs => funext fun _ =>
+          withAttrs_shape (hg.mem.sameShape fun _ => True) (Val.namesIn_top _) l ty attrs
+      rw [e]
+      exact .refl (Option.Rel.refl (Labels.Rel.refl Val.Skel.refl _)) _
+  case warp w =>
+    have e : a₁ = a₂ := by unfold Labels.Rel at hA; split at hA <;> exact hA
+    subst e
+    rcases a₁ with _ | ⟨msk, r⟩
+    all_goals try exact .error _
+    dsimp only
+    generalize msk.word? = wm
+    cases wm with
+    | none => exact .error _
+    | some mask =>
+    dsimp only
+    refine Except.Rel.ite (fun _ => ?_) (fun _ => .error _)
+    refine Except.Rel.ite (fun _ => ?_) (fun _ => .error _)
+    generalize n - n % volume L.block % 32 = base
+    refine Except.Rel.bind (Except.Rel.mapM (R := Eq) (S := Eq) ?_
+      ((List.forall₂_same (Rₐ := (· = ·))).2 fun _ _ => rfl)) ?_
+    · intro j j' e
+      rw [← e]
+      have hj := hg.threads (base + j)
+      generalize g₁.threads[base + j]? = o₁ at hj ⊢
+      generalize g₂.threads[base + j]? = o₂ at hj ⊢
+      cases hj with
+      | none => exact .ok rfl
+      | @some y₁ y₂ hy =>
+      cases y₁ <;> cases y₂
+      all_goals try exact (hy : False).elim
+      all_goals try exact .ok rfl
+      all_goals try exact .error _
+      rename_i u₁ j₁ b₁ h₁ u₂ j₂ b₂ h₂
+      obtain ⟨hu, e₃, -, hB⟩ := hy
+      cases j₁ <;> subst e₃
+      all_goals try exact .error _
+      have e : b₁ = b₂ := by unfold Labels.Rel at hB; split at hB <;> exact hB
+      subst e
+      rcases b₁ with _ | ⟨msk', r'⟩
+      all_goals try exact .error _
+      dsimp only
+      rw [← hu.at, ← ht.at]
+      exact .refl (fun _ => rfl) _
+    · intro s₁ s₂ hs
+      rw [List.forall₂_eq_eq_eq] at hs
+      subst hs
+      generalize List.mapM (m := Option) id s₁ = o
+      cases o with
+      | none => exact .ok .none
+      | some ps =>
+      dsimp only
+      refine Except.Rel.bind (.refl (fun _ => rfl) _) fun v v' hv => ?_
+      subst hv
+      refine Except.Rel.bind (resumeAll_skel _ hg.threads fun _ _ _ _ fn _ => ?_)
+        fun _ _ h => .ok (.some ⟨h, hg.mem⟩)
+      refine Option.Rel.mapM (R := Eq) (fun x _ hx => ?_) (?_ : Option.Rel Eq v v)
+      · subst hx
+        rw [withAttrs_shape (hg.mem.sameShape fun _ => True) (Val.namesIn_top _)]
+        exact .refl (Labels.Rel.refl Val.Skel.refl _) _
+      · cases v
+        · exact .none
+        · exact .some rfl
   case mma v =>
     dsimp only
     refine Except.Rel.ite (fun _ => ?_) (fun _ => .error _)

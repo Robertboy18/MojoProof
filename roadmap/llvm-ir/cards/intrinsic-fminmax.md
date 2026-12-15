@@ -6,6 +6,7 @@ ref: LLVM LangRef 24.0.0git #llvm-maxnum-intrinsic
 quote: "The ‘llvm.maxnum.*’ intrinsics return the maximum of the two arguments."
 lean: MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic
 corpus: tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs1024_c4d21970.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs128_847b1b53.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs256_762bdc07.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs64_f6f88241.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w4_bs1024_43a5be9b.nvptx.ll
+files: 36
 tests: MojoProofTest.Rule, MojoProofTest.Corpus, MojoProofTest.Modelled
 upstream:
 level: L1
@@ -18,7 +19,7 @@ LangRef's section on the intrinsic (the quote is the section's first sentence). 
 
 ## Corpus
 
-36 of the 127 corpus files use it (381 uses); `corpus` lists the first 5 in path order. The members called: `llvm.maxnum.f32`, `llvm.maxnum.v2f32`, `llvm.maxnum.v4f32`.
+36 of the 128 corpus files use it (381 uses); `corpus` lists the first 5 in path order. The members called: `llvm.maxnum.f32`, `llvm.maxnum.v2f32`, `llvm.maxnum.v4f32`.
 
 ## Out of scope
 

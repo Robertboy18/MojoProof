@@ -8,8 +8,9 @@ import MojoProof.Sem.SkelStep
 `fsub`, `fmul`, `fdiv`, `frem`) and change nothing else. `neverFuse o` is the oracle row whose
 number at `p` is `3 * (o p / 3)`: the NaN choice of `o p` and remainder 0, at which `contract`
 never fuses. The fragment `Stmt.fbinOracle`, `Func.fbinOracle`, `Program.fbinOracle` excludes the
-other readers of an oracle number: `fpext`, `fptrunc`, and the intrinsics `maxnum`, `minnum` and
-`rsqrt.approx`.
+other readers of an oracle number: `fpext`, `fptrunc`, and the intrinsics that read one
+(`Intrinsic.chooses`: `maxnum`, `minnum`, `rsqrt.approx`, `rcp.approx` and the 8-bit
+conversions).
 
 Proved here, for every program `P` and every program `Q` with `P`'s module with the flags
 removed and `P`'s layout and intrinsics:
@@ -85,11 +86,12 @@ def _root_.MojoProof.LLVM.Func.fbinOracle (fn : Func) : Bool :=
   fn.blocks.all fun b => b.stmts.all Stmt.fbinOracle
 
 /-- The only statements of program `P` that read an oracle number are its float binary
-operations: no function has an `fpext` or `fptrunc` (`Func.fbinOracle`), and no intrinsic is
-`maxnum`, `minnum` or `rsqrt.approx`. -/
+operations: no function has an `fpext` or `fptrunc` (`Func.fbinOracle`), and no intrinsic reads
+one (`Intrinsic.chooses`: `maxnum`, `minnum`, `rsqrt.approx`, `rcp.approx` and the 8-bit
+conversions). -/
 def _root_.MojoProof.LLVM.Program.fbinOracle (P : Program) : Bool :=
   P.module.funcs.all Func.fbinOracle &&
-    P.intrinsics.all fun p => !(p.2 matches .fminmax .. | .rsqrtApprox)
+    P.intrinsics.all fun p => !p.2.chooses
 
 /-- Frame `f` of a run with contraction off: its function's `contract` flags removed and no
 recorded factors. -/
@@ -215,21 +217,49 @@ theorem _root_.MojoProof.LLVM.Inst.contractOff_casts (i : Inst) :
     i.contractOff.casts = i.casts := by
   cases i <;> rfl
 
-/-- The flags removed keep what a module whose triple is not NVPTX's holds of NVPTX's
-(`Module.offTargetBad`: its triple, named metadata and attribute groups are kept, and so are its
-cast operations, `Inst.contractOff_casts`). -/
-theorem _root_.MojoProof.LLVM.Module.contractOff_offTargetBad (md : LLVM.Module) :
-    md.contractOff.offTargetBad = md.offTargetBad := by
+/-- The flags removed keep an instruction's call argument attributes (`Inst.argAttrs`). -/
+theorem _root_.MojoProof.LLVM.Inst.contractOff_argAttrs (i : Inst) :
+    i.contractOff.argAttrs = i.argAttrs := by
+  cases i <;> rfl
+
+/-- The flags removed keep a function's cast operations (`Func.casts`). -/
+theorem _root_.MojoProof.LLVM.Func.contractOff_casts (f : Func) :
+    f.contractOff.casts = f.casts := by
+  simp only [Func.casts, Func.contractOff, LLVM.Block.contractOff, List.toList_toArray,
+    List.flatMap_map, Stmt.contractOff, Inst.contractOff_casts]
+
+/-- The flags removed keep the attributes a function writes outside attribute groups
+(`Func.placedAttrs`: its name, result and parameter attributes are kept, and so are its calls'
+argument attributes, `Inst.contractOff_argAttrs`). -/
+theorem _root_.MojoProof.LLVM.Func.contractOff_placedAttrs (f : Func) :
+    f.contractOff.placedAttrs = f.placedAttrs := by
+  simp only [Func.placedAttrs, Func.contractOff, LLVM.Block.contractOff, List.toList_toArray,
+    List.flatMap_map, Stmt.contractOff, Inst.contractOff_argAttrs]
+
+/-- The flags removed, from a module and from functions `fs`, keep what a module whose triple is
+not NVPTX's holds of NVPTX's with them (`Module.offTargetAt`: its triple, named metadata, metadata
+and attribute groups are kept, and so are the functions' attributes,
+`Func.contractOff_placedAttrs`, and cast operations, `Func.contractOff_casts`). -/
+theorem _root_.MojoProof.LLVM.Module.contractOff_offTargetAt (md : LLVM.Module) (fs : List Func) :
+    md.contractOff.offTargetAt (fs.map Func.contractOff) = md.offTargetAt fs := by
   have hc : md.contractOff.casts = md.casts := by
-    unfold LLVM.Module.casts
-    simp only [LLVM.Module.contractOff, List.toList_toArray, List.flatMap_map, Func.contractOff,
-      LLVM.Block.contractOff, Stmt.contractOff, Inst.contractOff_casts]
-  unfold LLVM.Module.offTargetBad
+    simp only [LLVM.Module.casts, LLVM.Module.contractOff, List.toList_toArray, List.flatMap_map,
+      Func.contractOff_casts]
+    rfl
+  unfold LLVM.Module.offTargetAt
   rw [hc]
+  simp only [List.flatMap_append, List.flatMap_map, Func.contractOff_casts,
+    Func.contractOff_placedAttrs, LLVM.Module.contractOff, List.toList_toArray]
   rfl
 
+/-- The flags removed keep what a module whose triple is not NVPTX's holds of NVPTX's
+(`Module.offTargetBad`, `Module.contractOff_offTargetAt` at no function besides the module's). -/
+theorem _root_.MojoProof.LLVM.Module.contractOff_offTargetBad (md : LLVM.Module) :
+    md.contractOff.offTargetBad = md.offTargetBad :=
+  md.contractOff_offTargetAt []
+
 /-- The flags removed keep the reason a launch is refused for its target (`Func.targetBad`: what
-`Module.offTargetBad` refuses, `Module.contractOff_offTargetBad`, the functions' `"target-cpu"`
+`Module.offTargetAt` refuses, `Module.contractOff_offTargetAt`, the functions' `"target-cpu"`
 and `"target-features"` values, the module's target `Module.cpu` and PTX ISA version bound
 `Module.ptxBound`, the intrinsic declarations and the calls of them and of inline assembly are
 kept). -/
@@ -247,8 +277,10 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_targetBad (md : LLVM.Module) (fn 
       Function.comp_def, Func.contractOff_isEmpty]
     rfl
   have hg : md.contractOff.groupMap = md.groupMap := rfl
+  have ho : md.contractOff.offTargetAt [fn.contractOff] = md.offTargetAt [fn] :=
+    md.contractOff_offTargetAt [fn]
   unfold Func.targetBad
-  simp only [hg, hc, hb, LLVM.Module.contractOff_offTargetBad]
+  simp only [hg, hc, hb, ho]
   simp only [LLVM.Module.contractOff, List.toList_toArray, ← List.map_cons, List.filterMap_map,
     List.findSome?_map, List.flatMap_map, Function.comp_def, Func.contractOff_gatedCall,
     Func.contractOff_isEmpty]
@@ -435,11 +467,11 @@ theorem _root_.MojoProof.LLVM.Module.contractOff_initBad (md : LLVM.Module) :
 
 /-- The flags removed keep whether a module declares a function that is no supported intrinsic
 (`Func.declBad`: each function's name, signature, parameter attributes, calling convention and
-whether it has blocks are kept). -/
-theorem _root_.MojoProof.LLVM.Module.contractOff_declBad (md : LLVM.Module) :
-    md.contractOff.funcs.toList.findSome? Func.declBad =
-      md.funcs.toList.findSome? Func.declBad := by
-  have h : ∀ fn : Func, fn.contractOff.declBad = fn.declBad := fun fn => by
+whether it has blocks are kept), at either reading of the AMDGPU names (`amd`). -/
+theorem _root_.MojoProof.LLVM.Module.contractOff_declBad (md : LLVM.Module) (amd : Bool) :
+    md.contractOff.funcs.toList.findSome? (Func.declBad · amd) =
+      md.funcs.toList.findSome? (Func.declBad · amd) := by
+  have h : ∀ fn : Func, fn.contractOff.declBad amd = fn.declBad amd := fun fn => by
     unfold Func.declBad
     rw [Func.contractOff_isEmpty]
     cases fn; rfl
@@ -480,17 +512,33 @@ theorem _root_.MojoProof.LLVM.Func.contractOff_check (md : LLVM.Module) (fn : Fu
     rfl
   have hm := LLVM.Module.contractOff_mdBad md [fn]
   simp only [List.map_cons, List.map_nil] at hm
+  have ho : md.contractOff.offTargetAt [fn.contractOff] = md.offTargetAt [fn] :=
+    md.contractOff_offTargetAt [fn]
+  have hv : md.contractOff.foreignConv fn.contractOff = md.foreignConv fn := rfl
+  have ht : md.contractOff.nvptxTriple = md.nvptxTriple := rfl
+  have hf : ∀ f : Func, md.contractOff.foreignDecl f.contractOff = md.foreignDecl f := fun f => by
+    unfold LLVM.Module.foreignDecl
+    rw [Func.contractOff_isEmpty]
+    cases f; rfl
+  have hs : md.contractOff.funcs.toList.findSome? md.contractOff.foreignDecl =
+      md.funcs.toList.findSome? md.foreignDecl := by
+    rw [LLVM.Module.contractOff_funcs, Array.toList_map, List.findSome?_map]
+    simp only [Function.comp_def, hf]
+  have hi : md.contractOff.funcs.toList.map (·.name) = md.funcs.toList.map (·.name) := by
+    have hn : ∀ f : Func, f.contractOff.name = f.name := fun f => by cases f; rfl
+    rw [LLVM.Module.contractOff_funcs, Array.toList_map, List.map_map]
+    simp only [Function.comp_def, hn]
   unfold Func.check
-  rw [Func.contractOff_isEmpty, LLVM.Module.contractOff_reservedBad, Func.contractOff_lifetimeOk,
-    Func.contractOff_gepsOk,
+  rw [ht, Func.contractOff_isEmpty, LLVM.Module.contractOff_reservedBad,
+    Func.contractOff_lifetimeOk, Func.contractOff_gepsOk,
     Func.contractOff_staticBad, Func.contractOff_stmtTyBad, Func.contractOff_constBad,
     LLVM.Module.contractOff_spaces, Func.contractOff_constTypeBad,
     Func.contractOff_rmwBad, Func.contractOff_paramUseBad,
     LLVM.Module.contractOff_declLinkBad, LLVM.Module.contractOff_tyBad,
     hm, LLVM.Module.contractOff_initBad, LLVM.Module.contractOff_declBad,
     LLVM.Module.contractOff_cpuMixed,
-    Func.contractOff_targetBad, hd, Func.contractOff_entryBlockBad, Func.contractOff_callsBad,
-    Func.contractOff_uses]
+    Func.contractOff_targetBad, hd, hv, hs, hf fn, ho, Func.contractOff_entryBlockBad,
+    Func.contractOff_callsBad, Func.contractOff_uses, hi]
   rfl
 
 /-- The flags removed, from a function and its module, keep whether a call of the function is a
@@ -634,19 +682,19 @@ theorem evalTVs_ch (s : Scope) (ch : Nat → Nat) (vs : List TValue) :
     evalTVs { s with ch := ch } vs = evalTVs s vs :=
   evalTVs_regs (r := s.regs) (p := fun _ => false) (fun _ _ => rfl) vs (TValue.anyMentions_none vs)
 
-/-- An intrinsic other than `maxnum`, `minnum` and `rsqrt.approx` reads no oracle number and no
+/-- An intrinsic that reads no float choice (`Intrinsic.chooses`) reads no oracle number and no
 program. -/
 theorem intrinsic_contractOff (c : Ctx) (Q : Program) (o : Nat → Nat) (s : Scope)
     (ch : Nat → Nat) (fm : FastMath) {i : Intrinsic}
-    (hi : (i matches .fminmax .. | .rsqrtApprox) = false) (args : List Val) :
+    (hi : i.chooses = false) (args : List Val) :
     intrinsic { c with prog := Q, oracle := o } { s with ch := ch } fm i args =
       intrinsic c s fm i args := by
   unfold intrinsic
-  split <;> first | rfl | (simp at hi)
+  split <;> first | (simp [Intrinsic.chooses] at hi; done) | rfl
 
 /-- `intrinsic_contractOff` for `ownUndef`. -/
 theorem ownUndef_contractOff (c : Ctx) (Q : Program) (o : Nat → Nat) (s : Scope)
-    (ch : Nat → Nat) {i : Intrinsic} (hi : (i matches .fminmax .. | .rsqrtApprox) = false)
+    (ch : Nat → Nat) {i : Intrinsic} (hi : i.chooses = false)
     (args : List Val) :
     ownUndef { c with prog := Q, oracle := o } { s with ch := ch } i args =
       ownUndef c s i args := by
@@ -689,7 +737,7 @@ theorem _root_.MojoProof.LLVM.Stmt.checkAtomic_contractOff (fn : Func) (st : Stm
 
 /-- The fragment's premise on the intrinsics, at every name the program maps to one. -/
 def IntrinsicsOff (P : Program) : Prop :=
-  ∀ g i, P.intrinsics.lookup g = some i → (i matches .fminmax .. | .rsqrtApprox) = false
+  ∀ g i, P.intrinsics.lookup g = some i → i.chooses = false
 
 /-- A statement with contraction off, at a cast other than `fpext` and `fptrunc`. -/
 theorem exec_contractOff_cast {c : Ctx} {Q : Program} (hl : Q.layout = c.prog.layout)
@@ -793,7 +841,7 @@ theorem exec_contractOff_call {c : Ctx} {Q : Program} (hQ : Q.module = c.prog.mo
   · have hF : c.prog.module.contractOff.funcs.find? (·.name == g) = none := by
       rw [LLVM.Module.contractOff_funcs, Array.find?_map, Function.comp_def]
       simp only [Func.contractOff_name, hG, Option.map_none]
-    simp only [exec, bind, Except.bind, hG, hQ, hF, evalTV_ch, throw, throwThe,
+    simp only [exec, bind, Except.bind, hG, hQ, hF, throw, throwThe,
       MonadExceptOf.throw]
     repeat' split
     all_goals simp only [Except.map, *]
@@ -804,8 +852,8 @@ theorem exec_contractOff_call {c : Ctx} {Q : Program} (hQ : Q.module = c.prog.mo
   · exact exec_contractOff_intrinsic hQ hl hi hI o s ch k f res fm ret g args md hG hE hL
 
 /-- **One statement.** For every context `c`, every program `Q` with the module of `c.prog` with
-the flags removed, `c.prog`'s layout and intrinsics, where `c.prog` maps no name to `maxnum`,
-`minnum` or `rsqrt.approx` (`IntrinsicsOff`), every oracle row `o` and every scope `s` whose
+the flags removed, `c.prog`'s layout and intrinsics, where `c.prog` maps no name to an intrinsic
+that reads an oracle number (`IntrinsicsOff`), every oracle row `o` and every scope `s` whose
 oracle numbers are `3 * (ch i / 3)`, every step number and frame, and every statement that is not
 an `fpext` or `fptrunc` (`Stmt.fbinOracle`): `exec` of the statement with its flags removed on the
 frame with its flags and factors removed (`Frame.contractOff`), in the context of `Q` with oracle
@@ -1010,7 +1058,7 @@ theorem step_contractOff_term (c : Ctx) {Q : Program} (hl : Q.layout = c.prog.la
 
 /-- **One thread step.** For every context `c` with oracle row `neverFuse o`, every program `Q`
 with the module of `c.prog` with the flags removed, `c.prog`'s layout and intrinsics, where
-`c.prog` maps no name to `maxnum`, `minnum` or `rsqrt.approx` (`IntrinsicsOff`), every thread
+`c.prog` maps no name to an intrinsic that reads an oracle number (`IntrinsicsOff`), every thread
 whose frames' functions are of the fragment (`Func.fbinOracle`) and every memory: the step of the
 thread with its frames mapped by `Frame.contractOff`, in the context of `Q` with oracle row `o`,
 is the thread's step in `c`, mapped by `Step.contractOff`. -/
@@ -1036,7 +1084,8 @@ theorem step_contractOff {c : Ctx} {Q : Program} (hQ : Q.module = c.prog.module.
 
 /-! ### The grid -/
 
-/-- A program of the fragment maps no name to `maxnum`, `minnum` or `rsqrt.approx`. -/
+/-- A program of the fragment maps no name to an intrinsic that reads an oracle number
+(`Intrinsic.chooses`). -/
 theorem IntrinsicsOff.of_fbinOracle {P : Program} (h : P.fbinOracle = true) : IntrinsicsOff P := by
   intro g i hg
   simp only [LLVM.Program.fbinOracle, Bool.and_eq_true, List.all_eq_true] at h
@@ -1486,6 +1535,101 @@ theorem Grid.fire_contractOff {P Q : Program} {ω : Nat → Nat → Nat} {c c' :
       | none => exact .ok .none
       | some parts =>
       dsimp only
+      exact Except.Rel.bind (resumeAll_contractOff _ _ _ _ _) fun _ _ e => .ok (.some (by
+        subst e
+        rfl))
+  case redux op =>
+    rcases args with _ | ⟨a, _ | ⟨msk, _ | ⟨_, _⟩⟩⟩
+    all_goals try exact .error _
+    dsimp only
+    generalize msk.word? = w
+    cases w with
+    | none => exact .error _
+    | some mask =>
+    dsimp only
+    refine Except.Rel.ite (fun _ => ?_) (fun _ => .error _)
+    generalize n - n % volume L.block % 32 = base
+    refine Except.Rel.bind (Except.Rel.mapM (R := Eq) (S := Eq) ?_
+      ((List.forall₂_same (Rₐ := (· = ·))).2 fun _ _ => rfl)) ?_
+    · intro j j' e
+      rw [← e]
+      have hj := ht (base + j)
+      generalize g.threads[base + j]? = o₁ at hj ⊢
+      generalize g.contractOff.threads[base + j]? = o₂ at hj ⊢
+      cases hj with
+      | none => exact .ok rfl
+      | @some y₁ y₂ hy =>
+      subst hy
+      cases y₁ with
+      | run => exact .ok rfl
+      | done => exact .error _
+      | wait u j₁ b₁ fn' =>
+      dsimp only [Status.contractOff]
+      cases j₁
+      all_goals try exact .error _
+      rcases b₁ with _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩
+      all_goals try exact .error _
+      dsimp only
+      simp only [Thread.at_contractOff]
+      exact .refl (fun _ => rfl) _
+    · intro ps₁ ps₂ hps
+      rw [List.forall₂_eq_eq_eq] at hps
+      subst hps
+      generalize List.mapM (m := Option) id ps₁ = o
+      cases o with
+      | none => exact .ok .none
+      | some parts =>
+      dsimp only
+      refine Except.Rel.bind (R := Eq) (.refl (fun _ => rfl) _) fun r₁ r₂ hr => ?_
+      subst hr
+      exact Except.Rel.bind (resumeAll_contractOff _ _ _ _ _) fun _ _ e => .ok (.some (by
+        subst e
+        rfl))
+  case warp w =>
+    rcases args with _ | ⟨msk, r⟩
+    all_goals try exact .error _
+    dsimp only
+    generalize msk.word? = wm
+    cases wm with
+    | none => exact .error _
+    | some mask =>
+    dsimp only
+    refine Except.Rel.ite (fun _ => ?_) (fun _ => .error _)
+    refine Except.Rel.ite (fun _ => ?_) (fun _ => .error _)
+    generalize n - n % volume L.block % 32 = base
+    refine Except.Rel.bind (Except.Rel.mapM (R := Eq) (S := Eq) ?_
+      ((List.forall₂_same (Rₐ := (· = ·))).2 fun _ _ => rfl)) ?_
+    · intro j j' e
+      rw [← e]
+      have hj := ht (base + j)
+      generalize g.threads[base + j]? = o₁ at hj ⊢
+      generalize g.contractOff.threads[base + j]? = o₂ at hj ⊢
+      cases hj with
+      | none => exact .ok rfl
+      | @some y₁ y₂ hy =>
+      subst hy
+      cases y₁ with
+      | run => exact .ok rfl
+      | done => exact .error _
+      | wait u j₁ b₁ fn' =>
+      dsimp only [Status.contractOff]
+      cases j₁
+      all_goals try exact .error _
+      rcases b₁ with _ | ⟨_, _⟩
+      all_goals try exact .error _
+      dsimp only
+      simp only [Thread.at_contractOff]
+      exact .refl (fun _ => rfl) _
+    · intro ps₁ ps₂ hps
+      rw [List.forall₂_eq_eq_eq] at hps
+      subst hps
+      generalize List.mapM (m := Option) id ps₁ = o
+      cases o with
+      | none => exact .ok .none
+      | some parts =>
+      dsimp only
+      refine Except.Rel.bind (.refl (fun _ => rfl) _) fun v v' hv => ?_
+      subst hv
       exact Except.Rel.bind (resumeAll_contractOff _ _ _ _ _) fun _ _ e => .ok (.some (by
         subst e
         rfl))

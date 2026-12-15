@@ -2,6 +2,7 @@ import MojoProof.LLVM.Import
 import MojoProof.Sym.Info
 import MojoProof.Sym.KernelCmd
 import MojoProof.Kernels.SafeCmd
+import MojoProof.Kernels.SafeRun
 
 /-!
 # The automation attempt of the breadth sweep (docs/proofs/safe.md)
@@ -30,9 +31,9 @@ their new rows to `<state>/attempts.<i>.tsv`, each as its attempt completes
 (`scripts/safe_sweep.py attempt` starts the `k` processes and merges them). The count it prints
 names the revision and the tree (`tree`, `git rev-parse HEAD`). The steps:
 
-1. the importer, as `mojo_import` runs it (`MojoProof.LLVM.parse`, then
-   `MojoProof.LLVM.Module.check` at the file's SHA-256): on its error, `importer refusal` with
-   its message;
+1. the importer, as `mojo_import` runs it (`MojoProof.LLVM.parse`, its expansions
+   `MojoProof.LLVM.Module.expand`, then `MojoProof.LLVM.Module.check` at the file's SHA-256): on
+   its error, `importer refusal` with its message;
 2. the kept kernel (a `ptx_kernel` function of the program by its name, else the step refuses),
    block by block, from after each block's `phi`s (`MojoProof.Sym.phiCount`): a block with no
    collective call by the block checker with both flags (`MojoProof.Sym.summarizeAt true`, with
@@ -40,12 +41,19 @@ names the revision and the tree (`tree`, `git rev-parse HEAD`). The steps:
    (`MojoProof.Sym.pieceStops` with the `alloca` flag, the barrier and the shuffles, which
    `SState.waitAt` takes), `MojoProof.Sym.summarizePieces` with the `alloca` flag and without
    `fmul contract` (it has no contract flag), whose segments `Piece.through` runs a thread
-   through for every program. At the first block refused, `automation failure` with `outside
-   the fragment: <opcode>:` and the block and statement (`MojoProof.Sym.refusalAt`,
-   `MojoProof.Sym.refusedText`); in a block with collective calls the statement is the first
-   that the block checker refuses in the first segment refused (`piecesRefusal`), with `in a
-   segment between collective calls`, or the call that ends it, with `a collective call the
-   segment checker refuses (SState.waitAt)`;
+   through for every program; a call of a function the module defines (with blocks) is a stop
+   too (`SState.callOf`, `summarizeCall`, MojoProof/Sym/CallSeg.lean), and its callee is checked
+   once per kernel (`calleeRefusal`): every block of it by the block checker at both flags off
+   and every path of it from its first block to `ret void` by the path checker
+   (`coversPathWith false`), the paths along which `Piece.throughTo` runs the callee and returns.
+   At the first block refused, `automation failure` with `outside the fragment: <opcode>:` and
+   the block and statement (`MojoProof.Sym.refusalAt`, `MojoProof.Sym.refusedText`); in a block
+   with collective calls the statement is the first that the block checker refuses in the first
+   segment refused (`piecesRefusal`), with `in a segment between collective calls`, or the call
+   that ends it, with `a collective call the segment checker refuses (SState.waitAt)`; in a
+   block with a call of a defined function, `in a segment between calls` or `a call the segment
+   checker refuses (SState.waitAt, SState.callOf)`; at a callee refused, `outside the fragment:
+   callee:` with the call and why the callee is refused;
 3. the branches between the summaries' exits (`MojoProof.Sym.Exit.succs`), depth first from the
    entry block: at a branch back to a block on the current path (`backEdge`, the header of a
    loop), the walk mode (`walkMode`), as `mojo_safe … contract walk F` runs it
@@ -110,22 +118,31 @@ hold at …`, `Kernel.firstFail`'s obligation); the check over the time limit (`
 ended by a signal …`), each with the sizes; a check whose log holds no completion record, or
 whose wrapper failed, is not credited.
 
-A kernel with a collective call whose blocks all pass step 2 goes to neither mode: the outcome is
-`automation failure` with `collective calls (…) in <n> blocks`, the callees with their numbers
-of calls, after `a loop at block <label>; ` when it has a loop (`collReason`). Each block's
-segments pass, but no theorem of the spec-free mode is automated for collective calls: the
-theorems of a kernel with them (`Kernel.sound_of_warps`, `Kernel.sound_of_prefixes`,
-`Kernel.sound_of_phases`, MojoProof/Sym/KernelWarps.lean) take each lane's runs and what the
-collectives deliver as premises.
+A kernel with a collective call whose blocks all pass step 2 goes to neither mode but to the run
+mode: the outcome is `automation failure` with `collective calls (…) in <n> blocks`, the callees
+with their numbers of calls, then its calls of defined functions with theirs when it has any,
+after `a loop at block <label>; ` when it has a loop, and `the run mode applies`
+(`collReason`): `Kernel.safe_of_runs` (MojoProof/Kernels/SafeRun.lean) is `Kernel.Safe` at the
+admission `Kernel.admitsRun` for every fuel, number of phases, launch, arguments and memory whose
+pointer bytes are known, decided by the semantics' evaluator `Grid.run` (each thread's loops run,
+its collective calls completed by `Grid.fire`, at one launch, choice and oracle). That theorem
+uses neither the block summaries nor the callees' paths; the attempt chooses no launch, so the
+outcome is not `proved`. A kernel with calls of defined functions and no collective call whose
+blocks and callees all pass step 2 goes to neither mode: `calls of defined functions (…) in <n>
+blocks`, the callees with their numbers of calls (`defReason`), after `a loop at block <label>; `
+when it has a loop: the per-thread run through the calls is `Piece.through`, but the spec-free
+mode's theorems by summaries run each thread in one frame (`Kernel.sound_of_paths`), so none is
+automated for such a call.
 
 No step of the attempt proves anything and no outcome it writes is `proved` or `counterexample`:
 the attempt measures how far the per-kernel automation gets without a specification, and only
 the witness's checked theorem, above, makes a row `proved`. A `mojo_safe … at` theorem of a test
 module about a kept file does not change its row's outcome: the row stays an `automation failure`
 and `scripts/safe_sweep.py table` names the theorem in the separate `theorem` column. With
-`--self-test` it checks `reusable` at `reuseCases`, the attempt at the files of `tests/corpus/` it
-names (`selfTest`), the entry (`entryCase`: a module of two kernels, `vector_addition` and one
-that only returns, attempted at each by its name, and at a name of neither, refused), the walk's
+`--self-test` it checks `reusable` at `reuseCases`, the attempt at the files of `tests/corpus/`
+and `tests/sweep/` it names (`selfTest`), the entry (`entryCase`: a module of two kernels,
+`vector_addition` and one that only returns, attempted at each by its name, and at a name of
+neither, refused), the walk's
 message (`walkCase`: a loop whose header makes an `alloca`, refused by the walk mode at that
 statement, with both flags named), a stale
 digest (`staleCase`: when a kept file's bytes have another digest than kept.tsv records, the step
@@ -249,15 +266,78 @@ def piecesRefusal (P : Program) (fn : Func) (b : LLVM.Block) : Nat → List Nat 
       | none => (p1, true)
 
 /-- The reason of a kernel whose blocks all pass step 2 and that has collective calls: their
-callees with their numbers (`calls`), the number of blocks with one (`nb`), what passed, and that
-no theorem of the spec-free mode is automated for collective calls. -/
-def collReason (calls : List (String × Nat)) (nb : Nat) : String :=
+callees with their numbers (`calls`), the number of blocks with one (`nb`), the callees of its
+calls of defined functions with their numbers (`defs`, empty when none) and the number of blocks
+with one (`nbd`), what passed, and that the run mode applies (`Kernel.safe_of_runs`,
+MojoProof/Kernels/SafeRun.lean), which needs neither the summaries nor the callees' paths. -/
+def collReason (calls : List (String × Nat)) (nb : Nat) (defs : List (String × Nat))
+    (nbd : Nat) : String :=
+  let list (xs : List (String × Nat)) := ", ".intercalate (xs.map fun (g, n) => s!"@{g} {n}")
+  let bs (k : Nat) := if k == 1 then "block" else "blocks"
+  let ds := if defs.isEmpty then "" else
+    s!", calls of defined functions ({list defs}) in {nbd} {bs nbd}"
+  let ps := if defs.isEmpty then "" else
+    " and each callee's paths to ret void the path checker (coversPathWith false)"
+  s!"collective calls ({list calls}) in {nb} {bs nb}{ds}: every block passes the per-thread \
+    block checker (summarizePieces with alloca at those calls, Piece.through; summarizeAt \
+    elsewhere){ps}, and the run mode applies: Kernel.safe_of_runs gives Kernel.Safe at the \
+    admission Kernel.admitsRun at every fuel and number of phases, decided by the semantics' \
+    evaluator (Grid.run: each thread's loops run, its collective calls completed by Grid.fire), \
+    no block summary used; no launch, arguments, memory, fuel or phases are chosen"
+
+/-- Why the callee `g` of a call of a defined function is refused, or `none`: every block of `g`
+has the block checker's summary from after its `phi`s at both flags off (`summarizeAt false`), and
+every path of `g` from its first block to `ret void` (`kernelSegs`: no loop, every path ends at a
+block that returns) is accepted by the path checker without `fmul contract` from position 0
+(`coversPathWith false`): the paths along which `Piece.throughTo`'s call case
+(MojoProof/Sym/Segment.lean) runs the callee and returns to the caller. -/
+def calleeRefusal (P : Program) (g : Func) : Option String := Id.run do
+  let name (l : Nat) : String := s!"%{g.names[l]?.getD (toString l)}"
+  let mut sums : Array Summary := #[]
+  for b in g.blocks do
+    let p0 := phiCount g b.label
+    match summarizeAt false P g b.label p0 (fun σ tm => σ.exitAt g b.label tm) false with
+    | some S => sums := sums.push S
+    | none =>
+      let i := (refusalAt false false P g b p0).getD b.stmts.size
+      return some s!"its block {name b.label} is outside the fragment {refusedText g b i}"
+  let idx (l : Nat) : Nat := (g.blocks.findIdx? (·.label == l)).getD g.blocks.size
+  let succ (i : Nat) : List Nat := ((sums.getD i default).exit.succs).map idx
+  let lbl (i : Nat) : Nat := (g.blocks.getD i default).label
+  let some es := (kernelSegs succ (fun _ => false) (g.blocks.size + 1) [] 0).toOption
+    | return some "a loop in it (the callee's paths have no invariant)"
+  for (p, _) in es do
+    let path := p.map fun i => (lbl i, (sums.getD i default).obls, sums.getD i default)
+    unless coversPathWith false P g 0 path do
+      return some s!"the path checker refuses its path {", ".intercalate (p.map (name ∘ lbl))} \
+        (coversPathWith false)"
+  return none
+
+/-- Statement `j` of block `b` calls a function that `P.intrinsics` names a collective
+(`Coll.of`), a stop of `pieceStops` the segment checker ends at a collective's wait. -/
+def isColl (P : Program) (b : LLVM.Block) (j : Nat) : Bool :=
+  match b.stmts[j]?.map Stmt.inst with
+  | some (.call _ _ (.fn g) _) => ((P.intrinsics.lookup g).bind Coll.of).isSome
+  | _ => false
+
+/-- Statement `j` of block `b` calls a function of `P`'s module with blocks, a stop of
+`pieceStops` at a call of a defined function (`summarizeCall`). -/
+def isDef (P : Program) (b : LLVM.Block) (j : Nat) : Bool :=
+  match b.stmts[j]?.map Stmt.inst with
+  | some (.call _ _ (.fn g) _) => P.module.funcs.any fun fd => fd.name == g && !fd.blocks.isEmpty
+  | _ => false
+
+/-- The reason of a kernel whose blocks all pass step 2, with calls of defined functions and no
+collective call: the callees with their numbers of calls (`calls`), the number of blocks with one
+(`nb`), what passed, and that no theorem of the spec-free mode is automated for such calls. -/
+def defReason (calls : List (String × Nat)) (nb : Nat) : String :=
   let cs := ", ".intercalate (calls.map fun (g, n) => s!"@{g} {n}")
   let bs := if nb == 1 then "block" else "blocks"
-  s!"collective calls ({cs}) in {nb} {bs}: every block passes the per-thread block checker \
-    (summarizePieces with alloca at those calls, Piece.through; summarizeAt elsewhere), but the \
-    spec-free mode has no automated theorem for collective calls (Kernel.sound_of_warps, \
-    sound_of_prefixes, sound_of_phases take per-lane runs and the deliveries as premises)"
+  s!"calls of defined functions ({cs}) in {nb} {bs}: every block passes the per-thread block \
+    checker (summarizePieces with alloca at those calls, Piece.through; summarizeAt elsewhere) \
+    and each callee's paths to ret void the path checker (coversPathWith false; Piece.throughTo \
+    runs the callee and returns), but the spec-free mode has no automated theorem for a call of \
+    a defined function (Kernel.sound_of_paths runs each thread in one frame)"
 
 /-- The outcome and reason of the attempt at kernel `k` (its name in the file, kept.tsv's
 `kernel`) of the file with bytes `bytes` and SHA-256 digest `sha` (the module docstring's steps);
@@ -265,7 +345,7 @@ def collReason (calls : List (String × Nat)) (nb : Nat) : String :=
 functions (`Program.kernels`): the kept row does not describe the bytes, and no other kernel of
 the file is attempted in its place. -/
 def attempt (bytes : ByteArray) (sha k : String) : Except String (String × String) := do
-  let m ← match parse bytes with
+  let m ← match parse bytes >>= Module.expand with
     | .ok m => pure m
     | .error e => return ("importer refusal", oneLine e)
   let P ← match m.check sha with
@@ -278,7 +358,9 @@ def attempt (bytes : ByteArray) (sha k : String) : Except String (String × Stri
   let name (l : Nat) : String := s!"%{fn.names[l]?.getD (toString l)}"
   let mut succ : List (Nat × List Nat) := []
   let mut calls : List (String × Nat) := []
+  let mut defs : List (String × Nat) := []
   let mut nb := 0
+  let mut nbd := 0
   for b in fn.blocks do
     let p0 := phiCount fn b.label
     let ps := pieceStops P b true
@@ -289,12 +371,23 @@ def attempt (bytes : ByteArray) (sha k : String) : Except String (String × Stri
     | some x =>
       succ := (b.label, x.succs) :: succ
       unless ps.isEmpty do
-        nb := nb + 1
+        if ps.any (isColl P b) then nb := nb + 1
+        if ps.any (isDef P b) then nbd := nbd + 1
         for j in ps do
           if let some (.call _ _ (.fn g) _) := b.stmts[j]?.map Stmt.inst then
-            calls := match calls.lookup g with
-              | some n => (calls.filter (·.1 != g)) ++ [(g, n + 1)]
-              | none => calls ++ [(g, 1)]
+            match P.module.funcs.find? fun fd => fd.name == g && !fd.blocks.isEmpty with
+            | some fd =>
+              if defs.lookup g |>.isNone then
+                if let some why := calleeRefusal P fd then
+                  return ("automation failure", oneLine s!"outside the fragment: callee: block \
+                    {name b.label} {refusedText fn b j}; the callee @{g}: {why}")
+              defs := match defs.lookup g with
+                | some n => (defs.filter (·.1 != g)) ++ [(g, n + 1)]
+                | none => defs ++ [(g, 1)]
+            | none =>
+              calls := match calls.lookup g with
+                | some n => (calls.filter (·.1 != g)) ++ [(g, n + 1)]
+                | none => calls ++ [(g, 1)]
     | none =>
       let (i, atCall) := if ps.isEmpty then
           ((refusalAt true true P fn b p0).getD b.stmts.size, false)
@@ -303,9 +396,12 @@ def attempt (bytes : ByteArray) (sha k : String) : Except String (String × Stri
       let op := match b.stmts[i]? with
         | some _ => opcode ((t.splitOn ": ").drop 1 |> ": ".intercalate)
         | none => "terminator"
-      let seg := if ps.isEmpty then "" else if atCall then
-          ", a collective call the segment checker refuses (SState.waitAt),"
-        else ", in a segment between collective calls (summarizePieces, no fmul contract),"
+      let seg := if ps.isEmpty then "" else if !ps.any (isDef P b) then
+          if atCall then ", a collective call the segment checker refuses (SState.waitAt),"
+          else ", in a segment between collective calls (summarizePieces, no fmul contract),"
+        else if atCall then
+          ", a call the segment checker refuses (SState.waitAt, SState.callOf),"
+        else ", in a segment between calls (summarizePieces, no fmul contract),"
       return ("automation failure",
         oneLine s!"outside the fragment: {op}: block {name b.label}{seg} {t}")
   let succOf (i : Nat) := (succ.lookup i).getD []
@@ -313,20 +409,27 @@ def attempt (bytes : ByteArray) (sha k : String) : Except String (String × Stri
   match loop with
   | some h =>
     if nb > 0 then
-      return ("automation failure", s!"a loop at block {name h}; {collReason calls nb}")
+      return ("automation failure", s!"a loop at block {name h}; \
+        {collReason calls nb defs nbd}")
+    if nbd > 0 then
+      return ("automation failure", s!"a loop at block {name h}; {defReason defs nbd}")
     return walkMode P fn h
   | none =>
-    if nb > 0 then return ("automation failure", collReason calls nb)
+    if nb > 0 then return ("automation failure", collReason calls nb defs nbd)
+    if nbd > 0 then return ("automation failure", defReason defs nbd)
     return mode P fn
 
 /-- The attempt's expected outcome at corpus files: the mode applies at `vector_addition`; the
 naive matmul's kernel has its loop at `%46`, and the walk mode applies at its 9 blocks;
 gemv_kernel (the two `shfl.sync.idx` of its entry block and the five `shfl.sync.bfly` of its warp
 reduction) and gevm_kernel (the CTA barrier and five shuffles in one block) have loops and every
-block passes step 2, the reason for collective calls; the layernorm kernel of
-tests/corpus/layernorm/ (block size 128) is refused inside a segment of block `%151`, at the
-`llvm.maxnum.f32` call of statement 31. Each a path under `tests/corpus/`, the kernel and the
-start of the reason. -/
+block passes step 2, the reason for collective calls (the run mode applies); the layernorm
+kernel of tests/corpus/layernorm/ (block size 128) is refused inside a segment of block `%151`, at
+the `llvm.maxnum.f32` call of statement 31; the mha_bmm1 kernel of tests/sweep/483e1348/ whose entry
+block `%9` calls the grid helper `@max_gpu_primitives_grid_contr6A6A6A6A6A6A_2376f9a6514f34bc`, a
+function the module defines, at statement 51, has its loop at `%77`, and every block passes step 2,
+the reason for calls of defined functions. Each a path relative to `tests/corpus/`, the kernel
+and the start of the reason. -/
 def selfTest : List (String × String × String × String) := [
   ("vadd/vadd_vector_addition_vector_addition6A6A_793e5fe36a195e73.nvptx.ll",
     "vector_addition_vector_addition6A6A_793e5fe36a195e73",
@@ -338,17 +441,24 @@ def selfTest : List (String × String × String × String) := [
     "gemv_kernel_float32_float32_float32_False_b79a852b",
     "automation failure", "a loop at block %54; collective calls \
       (@llvm.nvvm.shfl.sync.idx.i32 2, @llvm.nvvm.shfl.sync.bfly.i32 5) in 2 blocks: every block \
-      passes the per-thread block checker"),
+      passes the per-thread block checker (summarizePieces with alloca at those calls, \
+      Piece.through; summarizeAt elsewhere), and the run mode applies: Kernel.safe_of_runs"),
   ("gemv/gemv_f32_gevm_kernel_float32_float32_float32_1024_1308aaae.nvptx.ll",
     "gevm_kernel_float32_float32_float32_1024_1308aaae",
     "automation failure", "a loop at block %39; collective calls \
       (@llvm.nvvm.barrier.cta.sync.aligned.all 1, @llvm.nvvm.shfl.sync.bfly.i32 5) in 1 block: \
-      every block passes the per-thread block checker"),
+      every block passes the per-thread block checker (summarizePieces with alloca at those \
+      calls, Piece.through; summarizeAt elsewhere), and the run mode applies"),
   ("layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs128_847b1b53.nvptx.ll",
     "rowwise_block_t0_r1_ax0_w1_bs128_847b1b53",
     "automation failure", "outside the fragment: call: block %151, in a segment between \
       collective calls (summarizePieces, no fmul contract), at statement 31: %173 = call float \
-      @llvm.maxnum.f32(float %172, float 1.000000e+00)")]
+      @llvm.maxnum.f32(float %172, float 1.000000e+00)"),
+  ("../sweep/483e1348/test_mha_sm100_crossp_last_block_mha_bmm1_bfloat16_float32_False_733bcf4c.nvptx.ll",
+    "mha_bmm1_bfloat16_float32_False_733bcf4c",
+    "automation failure", "a loop at block %77; calls of defined functions \
+      (@max_gpu_primitives_grid_contr6A6A6A6A6A6A_2376f9a6514f34bc 1) in 1 block: every block \
+      passes the per-thread block checker")]
 
 /-- The row of `prev` (rows `file, sha256, kernel, revision, outcome, reason`) that the attempt at
 kernel `k` of a file of digest `sha` at revision `rev` reuses: the last with that digest, that
@@ -732,7 +842,7 @@ def theoremOf (bytes : ByteArray) (sha k root path wit : String) (origin : Origi
     (imported : Option String := Option.none) : Except String (String × String) := do
   if wit.startsWith "unresolved: " then throw s!"the witness: {wit}"
   let w ← parseWit wit
-  let m ← match parse bytes with
+  let m ← match parse bytes >>= Module.expand with
     | .ok m => pure m
     | .error e => throw (oneLine s!"importer refusal: {e}")
   let P ← match m.check sha with

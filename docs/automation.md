@@ -15,7 +15,8 @@ itself is proved sound.
 | `MojoProof/Sym/Block.lean` | its soundness: `SState.stmt_sound`, `Block.sound`, `Block.soundC`, the pointer facts |
 | `MojoProof/Sym/Exec.lean` | the statements `exec` runs (`exec_bin` to `exec_minmax`) and the shape of the memory the effects make (`SEff.run_shape`) |
 | `MojoProof/Sym/ArgsOnly.lean` | the intrinsics whose outcome their arguments alone give (`Intrinsic.argsOnly`), their purity (`intrinsic_argsOnly`), `llvm.trap`'s lack of a value (`argsOnlyVal_trap`) and the closed constants (`Value.closedLit`, `evalV_closedLit`) |
-| `MojoProof/Sym/Segment.lean` | segments that end at a barrier or a warp shuffle: `summarizeTo`, `SegSummary`, `Seg.sound`, `Seg.through`; or at a lifetime marker: `summarizeLife`, `Seg.lifetime`, `Seg.lifetime_ptr` |
+| `MojoProof/Sym/CallSeg.lean` | segments that end at a call of a defined function: `SState.callOf`, `summarizeCall`, `Seg.call` (the step pushes the callee's frame) |
+| `MojoProof/Sym/Segment.lean` | segments that end at a barrier or a warp shuffle: `summarizeTo`, `SegSummary`, `Seg.sound`, `Seg.through`; or at a lifetime marker: `summarizeLife`, `Seg.lifetime`, `Seg.lifetime_ptr`; or at a call of a defined function (`Piece.call`), the callee run along a path the path checker accepts (`Piece.throughTo`) |
 | `MojoProof/Sym/Path.lean` | along a path: `coversPathWith`, `WalkWith`, edges into blocks with `phi`s, returns |
 | `MojoProof/Sym/Loop.lean` | loops: `Block.sound_loop`, invariants, sequences of loops and nested loops |
 | `MojoProof/Sym/PtrMem.lean` | the memory premises of a path from a labelling's memory hypothesis |
@@ -127,10 +128,12 @@ The fragment the checker accepts:
   `Func.check` refuses too (a fast-math flag other than `contract` alone on a floating-point
   result, `Ty.floating`, whose value is the flagless one; a condition that is not `i1` or `<n x
   i1>` with arms of `n` lanes; arms of different types), and not one at a floating-point type
-  with an arm whose entry may carry an `fmul contract` record (`SState.noProd` refuses an entry
-  register and a node with factors): the result keeps its chosen arm's record (`selectProd`),
-  which the table's `regProdIn` does not follow through a `select`. The semantics fuses a
-  product read directly as a register or through a `select`, and offers no other contraction;
+  with an arm that is a node with factors: the result keeps its chosen arm's record
+  (`selectProd`), which the table's `regProdIn` does not follow through a `select`. With an arm
+  that is an entry register, whose record is the valuation's, the node is `SNode.selectR`, whose
+  value is a fault unless `selectProd` gives the result no record (`SState.armOk`). The semantics
+  fuses a product read directly as a register or through a `select`, and offers no other
+  contraction;
   every result about a program assumes that the code generator performs none (TRUST T9), neither
   along another path from an `fmul contract` result (for example a `phi`, memory, an aggregate or
   vector element, a call, a conversion, `fneg`) nor of a multiply a rewrite creates (an `fdiv`
@@ -641,14 +644,14 @@ thread its statement names:
 
 | Declaration | Where | What it gives |
 |---|---|---|
-| `summarizeTo` | MojoProof/Sym/Segment.lean:162 | the summary (`SegSummary`, :135) of positions `p0` to `p1 - 1`, ending at the collective call at `p1` with its argument terms |
-| `Seg.sound` | Segment.lean:261 | from a frame at `p0` that meets the obligations, the steps reach `p1` and the step there is the collective's `.wait` |
-| `summarizeLife` | Segment.lean:498 | a segment that ends at a lifetime marker; `Seg.lifetime` (:633) runs it past the marker |
-| `summarizePieces` | Segment.lean:712 | a block's segments at the positions `ps` (`Piece`, :691, a collective's or a marker's, by `summarizePiece`, :701), and the summary of the rest |
-| `Piece.through` | Segment.lean:888 | one thread runs the segments and the rest of the block (`Piece.Through`, :798), the deliveries a parameter |
+| `summarizeTo` | MojoProof/Sym/Segment.lean:166 | the summary (`SegSummary`, :139) of positions `p0` to `p1 - 1`, ending at the collective call at `p1` with its argument terms |
+| `Seg.sound` | Segment.lean:242 | from a frame at `p0` that meets the obligations, the steps reach `p1` and the step there is the collective's `.wait` |
+| `summarizeLife` | Segment.lean:480 | a segment that ends at a lifetime marker; `Seg.lifetime` (:615) runs it past the marker |
+| `summarizePieces` | Segment.lean:699 | a block's segments at the positions `ps` (`Piece`, :673, a collective's, a marker's or a defined function's call, by `summarizePiece`, :687), and the summary of the rest |
+| `Piece.through` | Segment.lean:946 | one thread runs the segments and the rest of the block (`Piece.Through`, :838), the deliveries a parameter |
 | `RunsVia` | MojoProof/Sym/OblSeg.lean:79 | a thread's run through a list of waits to its end; a block's waits are `Piece.Wait` (:247) at `Piece.Wait.via` (:266) |
-| `RunsVia.of_fires` | OblSeg.lean:358 | `RunsVia` through `Piece.waits` (:317) from `Piece.Through` and the Boolean `Piece.fires` (:340) at the entry valuation |
-| `RunsVia.of_ends`, `RunsVia.of_chain` | OblSeg.lean:221, :474 | after the last collective, a path to the `ret`; a chain of loops into a block |
+| `RunsVia.of_fires` | OblSeg.lean:361 | `RunsVia` through `Piece.waits` (:320) from `Piece.Through` and the Boolean `Piece.fires` (:343) at the entry valuation |
+| `RunsVia.of_ends`, `RunsVia.of_chain` | OblSeg.lean:222, :478 | after the last collective, a path to the `ret`; a chain of loops into a block |
 | `RunsVia.of_runs`, `.of_block`, `.of_blocks` | MojoProof/Sym/WarpRoute.lean:56, :65, :84 | `RunsVia` for a run with no wait, and restated at one block or two |
 | `Piece.Wait.shflOk` | WarpRoute.lean:101 | the Boolean check of one lane's waits against the shuffles (mode, position, full mask, offer, lane operand, clamp, `Grid.fire`'s delivery) |
 | `WarpRun.shfl_of` | WarpRoute.lean:139 | `WarpRun.of_waits`' shuffle premise from every lane's `Piece.Wait.shflOk` and the declarations' keeping (`Program.shfl_nil`, :120) |
@@ -659,10 +662,10 @@ thread its statement names:
 | `BlockBar.of_waits`, `CanonWait.of_merge`, `BlockRun.of_inv`, `PhaseRun.of_inv` | MojoProof/Sym/CanonBar.lean:146, :632, :671, :702 | a block's barrier from its threads' waits, the warps to their waits, a block's phases, the blocks in turn |
 | `CanonRun.start_sound`, `PhaseRun.start_sound` | CanonBar.lean:814, :552 | Theorem 0 at a canonical run, or at a run at the phase level, with `EndChecks` (:538) |
 | `WarpSegs.run`, `WarpSegsTo.wait`, `WarpSegsBar.wait` | MojoProof/Sym/KernelWarps.lean:115, :309, :438 | one warp's run to its end (`WarpRun`), or to a barrier (`WarpWait`), from its premises in the checker's form (`WarpSegs`, :91; `WarpSegsTo`, :269, its lanes' runs stopping at the barrier; `WarpSegsBar`, :161, its lanes' runs to their ends, cut by `WarpSegsBar.to`, :337) |
-| `Kernel.run_of_prefixes`, `Kernel.run_of_phases` | KernelWarps.lean:467, :550 | a start's run through each block's phases (`Kernel.Prefixes`, :435; or each phase to a barrier a `WarpSegsBar`) to a done grid whose memory is of the last memory predicate, with no end checks: the run and done conjuncts of `kernel_sound_sig`'s run premise (MojoProof/Sym/SigKernel.lean:174) |
+| `Kernel.run_of_prefixes`, `Kernel.run_of_phases` | KernelWarps.lean:497, :580 | a start's run through each block's phases (`Kernel.Prefixes`, :465; or each phase to a barrier a `WarpSegsBar`) to a done grid whose memory is of the last memory predicate, with no end checks: the run and done conjuncts of `kernel_sound_sig`'s run premise (MojoProof/Sym/SigKernel.lean:174) |
 | `Kernel.sound_of_prefixes`, `Kernel.sound_of_phases`, `Kernel.sound_of_warps` | KernelWarps.lean:617, :659, :707 | the kernel theorem from each block's phases between its barriers (`Kernel.Prefixes`, or `WarpSegsBar`), or with no barrier |
 
-The command uses none of these: it calls `summarizeAt` (MojoProof/Sym/Checker.lean:738)
+The command uses none of these: it calls `summarizeAt` (MojoProof/Sym/Checker.lean:825)
 on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:330) on paths of whole blocks, and
 `Kernel.sound_of_chainsAt` (Kernel.lean:382), whose threads run in turn, one after another
 (`Seq.start_sound_inv`, MojoProof/Sym/Sched.lean:374), with no collective between them.
@@ -728,8 +731,8 @@ on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:330) on paths of who
    ```
 
    Its proof, as planned: in phase `i < J b`, each warp to its barrier waits by
-   `WarpSegsBar.wait` (:272; then `WarpWait.of_waits`, its shuffles by `WarpRun.shfl_of`, now
-   `WarpSegsTo.wait`, :225, at `WarpSegsBar.to`, below), the
+   `WarpSegsBar.wait` (:438; then `WarpWait.of_waits`, its shuffles by `WarpRun.shfl_of`, now
+   `WarpSegsTo.wait`, :309, at `WarpSegsBar.to`, below), the
    block's warps by `CanonWait.of_merge` with each thread's status the barrier wait
    (`blockWarps_nodup`, CanonBar.lean:113), the barrier by `BlockBar.of_waits` (the waits'
    threads are the resumed ones, `Status.wait.inj`); in phase `J b`, `WarpSegs.run` and
@@ -778,7 +781,7 @@ on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:330) on paths of who
    and through it `Kernel.sound_of_chainsAt`, the case with no collective, where each warp's
    `WarpSegs` at no shuffle is its lanes' runs (`RunsVia.of_runs`). The second reduction is not
    proved: Kernel.lean is not changed here. Its statement is `Kernel.sound_of_chainsAt`'s
-   (Kernel.lean:357) unchanged, and its proof plan:
+   (Kernel.lean:382) unchanged, and its proof plan:
 
    1. Kernel.lean cannot import KernelWarps.lean: KernelWarps reaches Kernel.lean through
       WarpWaits, WaitAt, WaitVia, SegTrace and OblLemmas. So `Kernel.sound_of_chainsAt` (name
@@ -786,7 +789,7 @@ on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:330) on paths of who
       imports it, and KernelCmd.lean, its one user in the library, imports that module (it is
       not in KernelWarps' imports, so there is no cycle); the tests that name it import it too.
    2. The per-thread part of the present proof (from `Grid.start_thread` to `Runs.of_chainsAt`,
-      Kernel.lean:385-405) becomes a lemma: for every thread `k < g.threads.size` and memory `m'`
+      Kernel.lean:410-430) becomes a lemma: for every thread `k < g.threads.size` and memory `m'`
       of `P k`, `∃ me, Runs (c k) (Grid.thread g k) m' me ∧ P (k + 1) me`.
    3. The statement has no premise `0 < volume L.block`, which `Kernel.sound_of_warps` takes: at
       `volume L.block = 0` the grid has no thread (`Grid.start_size`) and the present proof
@@ -821,7 +824,7 @@ the trace's extension, which are library theorems already):
 |---|---|---|---|
 | gemv_kernel | `GemvDet.grid_det_end` (MojoProofTest/GemvSound.lean:605), the end of the run | 44 | `Kernel.sound_of_warps` |
 | | `GemvWarpRun.Lanes.grid_run_inv_any` (MojoProofTest/GemvWarpRun.lean:1454), the warps in turn | 117 | the same |
-| | `GemvWarpRun.Lanes.warp` (GemvWarpRun.lean:814) and `GemvWarpRun.Out.warp` (:1272), their `WarpRun.of_waits` calls | 18 and 14 | `WarpSegs.run` |
+| | `GemvWarpRun.Lanes.warp` (GemvWarpRun.lean:820) and `GemvWarpRun.Out.warp` (:1278), their `WarpRun.of_waits` calls | 18 and 14 | `WarpSegs.run` |
 | gevm_kernel | replaced (built): `GevmWarp1.grid` (MojoProofTest/GevmWarp1.lean:1153) takes the phases' premises `GevmWarp0.phase0`, `GevmWarp1.Inv1.bar`, `phase1`, `Inv1.cols` and `Inv.step` (docs/proofs/gemv.md, item (e)); the grid's, blocks' and warps' runs it no longer uses stay theorems: `GevmWarp1.blocks` (by `Inv.step`), `GevmWarp1.block` (by `Inv1.step` and `Inv1.cols`), `GevmWarp0.block`, `GevmWarp0.warp` and `GevmWarp1.Warp.warp` (by `Warp.segs`) | `grid` 43 before, 89 now; 119 (`warp_to`, `phase0`, `Inv1.step`, `phase1`, `Inv1.bar`, `Inv1.cols`) and 47 (`Inv.bufs`, `Inv.step`, `Pre.zero`); the five runs 67, 88, 38, 17 and 6 before, 52, 31, 38, 17 and 6 now | `Kernel.run_of_prefixes` |
 
 What stays per kernel is what the premises ask: the memory invariant and its frame lemmas

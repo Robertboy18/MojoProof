@@ -172,6 +172,7 @@ MojoProofTest.SafeRoute.vaddW.safe_at	MojoProof.Kernels.vadd.prog	vector_additio
 MojoProofTest.SafeRoute.vsubR.safe	MojoProof.Kernels.vsub.prog	vector_subtraction_vector_subtr6A6A_a0b4d9d2b6e652e1	safe	-
 MojoProofTest.SafeRoute.vsubR.safe_at	MojoProof.Kernels.vsub.prog	vector_subtraction_vector_subtr6A6A_a0b4d9d2b6e652e1	safe	-
 MojoProofTest.SafeRoute.vsubR4.safe_at	MojoProof.Kernels.vsub.prog	vector_subtraction_vector_subtr6A6A_a0b4d9d2b6e652e1	safe	-
+MojoProofTest.SafeRun.gemv_safe	MojoProofTest.SymLane.gemv.prog	gemv_kernel_float32_float32_float32_False_b79a852b	safe	-
 MojoProofTest.SafeVadd.vadd_safe	MojoProof.Kernels.vadd.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	safe	-
 MojoProofTest.SafeVadd.vadd_safe23	MojoProof.Kernels.vadd.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	safe	-
 MojoProofTest.SetBufFoot.safe1	MojoProof.Kernels.setBuf.prog	nn_attention_gpu_mla_set_buf6A6A6A6A6A6A6A6A_ebe44f31e66accaa	safe	-

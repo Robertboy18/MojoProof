@@ -4,14 +4,19 @@ import MojoProofTest.StartLayout
 /-!
 # Tests of the inline assembly the importer accepts (MojoProof/LLVM/Asm.lean, Expand.lean)
 
-`AsmCall.ofText?` recognizes the two `cp.async` strings of the multistage GEMM kernels, with
-`sideeffect`, and nothing else: not the strings without `sideeffect`, not one form's template with
+`AsmCall.ofText?` recognizes the two `cp.async` strings of the multistage GEMM kernels and the
+mbarrier forms of the sweep's kernels (MojoProofTest/Mbarrier.lean), each with `sideeffect`, and
+nothing else: not the strings without `sideeffect`, not one form's template with
 the other's constraints, not the two e4m3 conversions of the float8 kernels. `AsmCall.checkCall`
 accepts the corpus calls and fails, naming the check, on a result, fast-math flags, an argument
 attribute and each wrong operand (a size other than the constant 16, a shared destination given as
 a pointer, a source in another address space, a missing or an extra operand). `Module.check`, on
-modules written here, accepts both forms and refuses a near miss with the check that fails and the
-conversions with the message it gives every other inline assembly.
+modules written here, accepts both forms and refuses a near miss with the check that fails; the
+e4m3 conversions it accepts, as calls of their intrinsics (`Func.expandCvt`,
+MojoProofTest/FloatCvt.lean). `cp.async.wait.all` is read at `void ()` and refused at
+`void (i32)`; in the sweep's two `mha` files of tests/sweep/483e1348/ that call it, every
+`cp.async` declaration is read and the importer's refusal, if any, names no `cp.async` intrinsic
+or form.
 
 For Triton's predicated family, the expansion's five refusals: `Asm.clobber?` finds LangRef's
 case of an output written before a later instruction reads an input of its register class or tied
@@ -137,8 +142,8 @@ unsupported inline asm "cp.async.cg.shared.global [$0], [$1], $2;", "r,l,n" in '
 than (i32, ptr addrspace(1), i32 16)
 unsupported inline asm "cp.async.cg.shared.global [$0], [$1], $2, $3;", "r,l,n,r" in '@f': a result
 unsupported inline asm "cp.async.cg.shared.global [$0], [$1], $2;", "r,l,n" in '@f'
-unsupported inline asm "cvt.rn.f16x2.e4m3x2 $0, $1;", "=r,h" in '@f'
-unsupported inline asm "cvt.rn.satfinite.e4m3x2.f32 $0, $1, $2;", "=h,f,f" in '@f'
+accepted
+accepted
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println ("\n".intercalate [
@@ -271,7 +276,8 @@ refused by its layout
 /-! The address's register: every member's address operand inside `[ ]` (numbered over
 `Asm.codes`) is its pointer of address space 1, the argument after its `k` value operands, of
 constraint `l` (a 64-bit register, LangRef, "Constraint Codes", NVPTX); `cp.async`'s are its `i32`
-destination, of `r` (32 bits), and its pointer of space 1, of `l`. A layout `Target.layoutBad`
+destination, of `r` (32 bits), and its pointer of space 1, of `l`; an mbarrier form's one address
+is its object's `i32` shared address, of `r`. A layout `Target.layoutBad`
 admits gives space 1 64-bit pointers, so each address fits its register at every imported module.
 -/
 
@@ -287,7 +293,8 @@ def addrs (s : String) : List Nat :=
   let o := ((Asm.codes a.text.2).filter (·.startsWith "=")).length
   (addrs a.text.1).map (fun i => ((Asm.codes a.text.2)[i]?, i - o)) == [(some "l", a.dims.2.2)]
 #guard AsmCall.all.all fun a =>
-  (addrs a.text.1).map ((Asm.codes a.text.2)[·]?) == [some "r", some "l"]
+  (addrs a.text.1).map ((Asm.codes a.text.2)[·]?) ==
+    if a == .cpAsyncCg || a == .cpAsyncCgSrc then [some "r", some "l"] else [some "r"]
 
 /-- `Target.layoutBad`'s reason at NVPTX (`Target.nvptx`) and the layout text `spec` (`""` when
 it passes or does not parse). -/
@@ -601,5 +608,50 @@ to 32 bits, where it has 64 bits in "L2"; the module has no target datalayout li
       let t ← IO.FS.readFile f.path
       unless (t.splitOn s!"target datalayout = \"{nvptxLayout}\"\n").length == 2 do
         throw (IO.userError s!"{f.fileName}: another layout")
+
+/-! `cp.async.wait.all` (`Intrinsic.cpAsyncWait true`): read at its LLVM signature, `void ()`, and
+refused at another; the sweep's two `mha` files of tests/sweep/483e1348/ that call it, which the
+importer refused at its declaration (roadmap/kernels/sweep.tsv, reason `unsupported intrinsic
+'@llvm.nvvm.cp.async.wait.all'`), have each of their `cp.async` declarations read, and whatever
+the importer refuses in them now names no `cp.async` intrinsic or form. -/
+
+#guard Intrinsic.ofDecl "llvm.nvvm.cp.async.wait.all" .void [] == some (.cpAsyncWait true)
+#guard Intrinsic.ofDecl "llvm.nvvm.cp.async.wait.all" .void [.int 32] == none
+#guard Intrinsic.ofDecl "llvm.nvvm.cp.async.wait.group" .void [.int 32] == some (.cpAsyncWait false)
+
+/-- `withCall call` with the declaration line `decl` after it. -/
+def waitAllMod (call decl : String) : String := withCall call ++ decl ++ "\n"
+
+/--
+info: accepted
+unsupported intrinsic '@llvm.nvvm.cp.async.wait.all' (declared, not defined)
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  IO.println (importText (waitAllMod "call void @llvm.nvvm.cp.async.wait.all()"
+    "declare void @llvm.nvvm.cp.async.wait.all()"))
+  IO.println (importText (waitAllMod "call void @llvm.nvvm.cp.async.wait.all(i32 0)"
+    "declare void @llvm.nvvm.cp.async.wait.all(i32)"))
+
+/--
+info: commit.group read, wait.all read; refusal names cp.async: false
+commit.group read, wait.all read; refusal names cp.async: false
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for f in ["repro_decode_hang_mha_decoding_depth128_bfloat16_bfloat16_16x128x32_False_nqh32_nk_\
+      b313d167349a0d4a.nvptx.ll", "test_mha_fallback_pdl_wait_mha_decoding_depth128_float32_\
+      float32_16x128x16_False_nqh8_nkvh8_a5578f354308bdc2.nvptx.ll"] do
+    let b ← IO.FS.readBinFile ("tests/sweep/483e1348/" ++ f)
+    let m ← IO.ofExcept (parse b)
+    let ds := m.funcs.toList.filter fun g =>
+      g.blocks.isEmpty && g.name.startsWith "llvm.nvvm.cp.async"
+    let read := ds.map fun g =>
+      let ok := (Intrinsic.ofDecl g.name g.ret (g.params.map (·.ty))).isSome
+      s!"{g.name.replace "llvm.nvvm.cp.async." ""} {if ok then "read" else "refused"}"
+    let named := match importBytes b with
+      | .ok _ => false
+      | .error e => (e.splitOn "cp.async").length > 1
+    IO.println s!"{", ".intercalate read}; refusal names cp.async: {named}"
 
 end MojoProofTest.Asm

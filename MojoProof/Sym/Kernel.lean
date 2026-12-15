@@ -186,7 +186,7 @@ theorem Grid.start_thread {prog : Program} {fn : Func} {L : Launch} {args : List
 
 /-- **A thread's argument at the start.** For every program, kernel `fn`, launch, argument values
 `args`, memory, address choice `ch` and oracle whose start gives `(g, c)`, with `fn` the module's
-`ptx_kernel` definition of its name (`Program.entry`), and every thread `k` of `g` with frame
+kernel definition of its name (`Program.entry`), and every thread `k` of `g` with frame
 `f`: for every position `i` whose parameter `p` names register `r` (no earlier parameter naming
 `r`) and whose argument is `v`, register `r` of `f` holds a value `w` that is what `launchArgs`
 makes for `p` and `v` in `g`'s memory (`LaunchArg`, with thread `k`'s address choices;
@@ -257,7 +257,7 @@ theorem _root_.MojoProof.Sem.Mem.load_byval {l : Layout} {m : Mem} {b n i : Nat}
 
 /-- **A `byval` argument at the start.** For every program, kernel, launch, argument values,
 memory, address choice and oracle whose start gives `(g, c)`, with the kernel the module's
-`ptx_kernel` definition of its name (`Program.entry`), thread `k` of `g` with frame `f`, and
+kernel definition of its name (`Program.entry`), thread `k` of `g` with frame `f`, and
 position `i` whose parameter `p` is `byval(T)` and names register `r` (no earlier parameter
 naming `r`), with argument `enc x` for a codec of `T` (`Layout.Codec`) and alignment `al`
 dividing `T`'s and `2 ^ w`: register `r` of `f` points to offset 0 of a block `q` of `g`'s memory
@@ -283,7 +283,7 @@ theorem Grid.start_buffer {prog : Program} {fn : Func} {L : Launch} {args : List
 
 /-- **A non-`byval` argument at the start.** For every program, kernel, launch, argument values,
 memory, address choice and oracle whose start gives `(g, c)`, with the kernel the module's
-`ptx_kernel` definition of its name (`Program.entry`), thread `k` of `g` with frame `f`, and
+kernel definition of its name (`Program.entry`), thread `k` of `g` with frame `f`, and
 position `i` whose parameter `p` has no `byval` and names register `r` (no earlier parameter
 naming `r`), with argument `v` that `p`'s attributes take to `w` on every memory that keeps the
 caller's memory's blocks (`Mem.KeepsBlocks`; the start reads the attributes at such memories

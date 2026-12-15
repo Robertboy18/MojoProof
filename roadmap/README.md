@@ -43,6 +43,7 @@ ref: <source>@<version or commit>:<path>[:<line>|#<section>]
 quote: "<a short exact quote of that source>"
 lean: <comma-separated full declaration names> | not stated yet
 corpus: <comma-separated paths or globs under tests/corpus> | none
+files: <optional: the number of corpus files, when `corpus` lists only some>
 tests: <comma-separated full test declaration names or MojoProofTest modules> | none
 upstream:                        # an issue number if one is filed; otherwise empty
 depends: <comma-separated card ids, optional>
@@ -60,6 +61,7 @@ evidence: <optional: L<k>: item, item; L<m>: item>
 | quote | a short exact quote of the ref, in double quotes; `""` when no copy of the source is at hand, and the body then says "quote to be added" | a double-quoted string |
 | lean | the Lean declarations of the item, full names; for a kernel, the TorchLean operation and the kernel's terms and theorems | each is a declaration |
 | corpus | the corpus files of the item | each matches a file under tests/corpus |
+| files | the number of corpus files of the item, when `corpus` lists only the first few (the generated cards list 5) | a number above the count `corpus` matches; the count of the status table |
 | tests | the tests of the item, declarations or whole MojoProofTest modules | each is a declaration or a module file |
 | upstream | an issue filed upstream (`#123` or its URL); never bug text | empty or an issue number |
 | depends | the cards this one needs, by id (`<area>/<id>` if the id is in more than one area) | each is a card |

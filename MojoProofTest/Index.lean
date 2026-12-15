@@ -160,7 +160,7 @@ theorem inj2222 {n n' : Nat} (hn : n < 16) (hn' : n' < 16)
     (by simpa [volume, launch2] using hn) (by simpa [volume, launch2] using hn') hx hy
 
 /-- The launch of grid (1, 1, 1) and block (1, 1, 2). -/
-def L112 : Launch := ⟨fun _ => 1, fun | .z => 2 | _ => 1, 0, gridAcc⟩
+def L112 : Launch := ⟨fun _ => 1, fun | .z => 2 | _ => 1, 0, gridAcc, fun _ => 1⟩
 
 /-- **The twin of the `z` premise**: `L112` is valid and has 2 threads, and threads 0 and 1 both
 have row 0 and column 0 (`Launch.index` in `x` and `y`) but `z` indices 0 and 1, so equal row
@@ -169,7 +169,8 @@ theorem twin112 : L112.Valid ∧ volume L112.grid * volume L112.block = 2 ∧
     L112.index 0 .x = 0 ∧ L112.index 1 .x = 0 ∧ L112.index 0 .y = 0 ∧ L112.index 1 .y = 0 ∧
     L112.index 0 .z = 0 ∧ L112.index 1 .z = 1 :=
   ⟨⟨fun d => by cases d <;> decide, fun d => by cases d <;> decide,
-    fun d => by cases d <;> decide, fun d => by cases d <;> decide, by decide⟩,
+    fun d => by cases d <;> decide, fun d => by cases d <;> decide, by decide, fun _ => Nat.one_pos,
+    fun _ => Nat.one_dvd _, by decide⟩,
     by decide +kernel⟩
 
 /-- **The twin of `col < s`**: on `launch2 2 2 2 2` with stride 1, thread 1 (row 1, column 0) and

@@ -367,12 +367,11 @@ theorem vadd128_entry_join {L : Launch} (hL : L.Valid) (hg : L.grid .y = 1 ∧ L
 -- Triton's index: the `shl` by 7 is the literal stride 128 (`Kernel.fnStride`), a power of two
 -- (`Kernel.strideTwo`), and the `and` with 127 keeps `tid.x` below it (`Kernel.maskLit`).
 #guard Kernel.fnStride iota128.fn_0 == some 128 && Kernel.fn32 iota128.fn_0 &&
-  Kernel.strideTwo iota128.fn_0 && Kernel.maskLit iota128.prog.module iota128.fn_0 127
+  Kernel.strideTwo iota128.fn_0 && Kernel.maskLit iota128.fn_0 127
 -- Masks `maskLit` refuses: 63 drops the bit 64 of `tid.x` in a block of 128 (`tid.x = 64`), and
 -- 128 is no mask `2 ^ j - 1`; a mask above the stride is kept, as is 255.
-#guard !Kernel.maskLit iota128.prog.module iota128.fn_0 63 &&
-  !Kernel.maskLit iota128.prog.module iota128.fn_0 128 &&
-  Kernel.maskLit iota128.prog.module iota128.fn_0 255
+#guard !Kernel.maskLit iota128.fn_0 63 && !Kernel.maskLit iota128.fn_0 128 &&
+  Kernel.maskLit iota128.fn_0 255
 #guard ((64 : BitVec 32) &&& 63) != 64 && ((64 : BitVec 32) &&& 255) == 64
 -- At a stride that is no power of two the `or` is not the sum: `1 * 96 ||| 32` is 96.
 #guard ((96 : BitVec 32) ||| 32) != 96 + 32

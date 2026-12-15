@@ -601,10 +601,10 @@ theorem ln_life_end : ∃ σ, summarizeLife ln.prog ln.fn_0 ln.fn_0.b_42.label 1
   exact ⟨fe, me, w, hSt, hpc, hw, fun q h ho => (hq q h ho).imp fun _ ⟨hs, _, _, h3⟩ => ⟨hs, h3⟩⟩
 
 /-- The flag, pointer term and number of statements of a lifetime marker's segment; `none` for a
-collective's. -/
+collective's or a defined function's call. -/
 def lifeShape : Piece → Option (Bool × SVal × Nat)
   | .life _ s x n => some (s, x, n)
-  | .coll _ => none
+  | _ => none
 
 /-- The stops of gemv_kernel's entry block `%6` (`gemv.fn_0.b_0`) from statement 3: the shuffles
 at 17 and 18 and the lifetime markers on `%9`, `%8` and `%7` at 19, 20, 22, 23, 25, 28, 38, 39

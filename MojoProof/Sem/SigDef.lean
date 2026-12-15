@@ -170,9 +170,16 @@ a CTA can contain" without the number; it is this library's restriction, so a la
 threads in a block is outside every theorem with this premise. Neither table has a row for
 `sm_11x`, while the importer accepts `sm_110`, `sm_110a` and `sm_110f` (`nvptxCpus`): the limits at
 those targets are assumed to be those of the other targets from `sm_30` (TRUST T21), not read
-from the tables; targets below `sm_30` are refused (`smTarget`). -/
+from the tables; targets below `sm_30` are refused (`smTarget`). Every side of the cluster is
+positive and divides the grid's side, and a cluster has at most 256 blocks: the clusters tile
+the grid (`Launch.env`, TRUST T29), and 256 is this library's bound, the range LLVM's declaration
+of `llvm.nvvm.read.ptx.sreg.cluster.ctarank` gives (`range(i32 0, 256)`), since PTX ISA 9.5 says
+only that "There is a maximum number of threads that a CTA can contain and a maximum number of
+CTAs that a cluster can contain" (section 2.2.3) without the number; a launch beyond it, or whose
+grid the clusters do not tile, is outside every theorem with this premise. A launch with no
+cluster (sides 1, `Launch.cluster`'s default) meets the three. -/
 structure Launch.Valid (L : Launch) : Prop where
-  /-- Builds `Launch.Valid` from its five fields. -/
+  /-- Builds `Launch.Valid` from its eight fields. -/
   mk ::
   /-- Every side of the grid is positive. -/
   grid_pos : ∀ d, 0 < L.grid d
@@ -184,6 +191,12 @@ structure Launch.Valid (L : Launch) : Prop where
   block_le : ∀ d, L.block d ≤ maxBlock d
   /-- A block has at most 1024 threads. -/
   threads : volume L.block ≤ 1024
+  /-- Every side of the cluster is positive. -/
+  cluster_pos : ∀ d, 0 < L.cluster d
+  /-- Every side of the cluster divides the grid's side. -/
+  cluster_dvd : ∀ d, L.cluster d ∣ L.grid d
+  /-- A cluster has at most 256 blocks. -/
+  cluster_le : volume L.cluster ≤ 256
 
 /-! ### Phases and bytes of accesses -/
 
@@ -448,10 +461,11 @@ def sigExempt (a b : MojoProof.Core.Access (MojoProof.Core.Agent Nat Empty) Nat 
   | _, _ => false
 
 /-- The level whose instances a call of intrinsic `i` joins: a barrier the block of threads, a
-shuffle, `ldmatrix` and `mma` the warp, any other intrinsic (none waits) the thread. -/
+shuffle, a reduction (`redux.sync`), a warp barrier or vote, `ldmatrix` and `mma` the warp, any
+other intrinsic (none waits) the thread. -/
 def collLevel : Intrinsic → Fin 4
   | .barrier => 2
-  | .shfl _ | .ldmatrix _ | .mma _ => 1
+  | .shfl _ | .redux _ | .warp _ | .ldmatrix _ | .mma _ => 1
   | _ => 0
 
 /-- Access `a` of a run as a core access: the access of its thread to its block from its

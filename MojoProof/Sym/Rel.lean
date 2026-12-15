@@ -127,6 +127,116 @@ theorem SState.op_flit {σ : SState} {ft : FloatTy} {lit : FloatLit} {x : SVal}
   obtain ⟨hlt, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hj
   exact ⟨j, rfl, by rw [List.getElem?_eq_getElem hlt, beq_iff_eq.1 hp]⟩
 
+/-- **`zeroinitializer` of a type `Kernel.zeroTy` accepts has a value**, for every layout `l`:
+`Layout.zero` gives one. -/
+theorem Kernel.zeroTy_zero (l : Layout) {t : Ty} (h : Kernel.zeroTy t = true) :
+    (l.zero t).isSome = true := by
+  match t, h with
+  | .int _, _ | .fp _, _ | .ptr _, _ => simp [Layout.zero]
+  | .vec _ (.int _), _ | .vec _ (.fp _), _ | .vec _ (.ptr _), _ => simp [Layout.zero]
+  | .arr _ (.int _), _ | .arr _ (.fp _), _ | .arr _ (.ptr _), _ => simp [Layout.zero]
+
+/-- **A constant `SNode.constIs` names**: for every function, type, constant and node it accepts,
+the constant is one its type alone gives (`tyConst`), which the node's statement has as an
+operand at the type, and it has a value in every scope (`Kernel.zeroTy_zero` for a
+`zeroinitializer`). -/
+theorem SNode.constIs_spec {fn : Func} {t : Ty} {v : Value} {nd : SNode}
+    (h : nd.constIs fn t v = true) :
+    tyConst v = true ∧ (∀ s : Scope, ∃ w, evalV s t v = .ok w) ∧
+      ∃ l pc i st, nd = .constAt l pc i ∧ fn.stmtAt l pc = some st ∧
+        st.inst.operands[i]? = some (.mk t v) := by
+  cases nd with
+  | constAt l pc i =>
+    simp only [SNode.constIs] at h
+    cases hb : (fn.stmtAt l pc).bind (·.inst.operands[i]?) with
+    | none => rw [hb] at h; cases h
+    | some tv =>
+      obtain ⟨t', w⟩ := tv
+      rw [hb] at h
+      obtain ⟨st, hst, ho⟩ := Option.bind_eq_some_iff.1 hb
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨rfl, hw⟩, hz⟩ := h
+      obtain rfl : w = v := by
+        cases w <;> cases v <;> simp only [tyConstEq, Bool.false_eq_true] at hw <;> rfl
+      have hc : tyConst w = true := by
+        cases w <;> simp only [tyConstEq, Bool.false_eq_true] at hw <;> rfl
+      refine ⟨hc, fun s => ?_, l, pc, i, st, rfl, hst, ho⟩
+      cases w <;> simp only [tyConst, Bool.false_eq_true] at hc
+      all_goals first
+        | exact ⟨_, rfl⟩
+        | (simp only [Bool.not_true, Bool.false_or] at hz
+           obtain ⟨z, hz⟩ := Option.isSome_iff_exists.1 (Kernel.zeroTy_zero s.layout hz)
+           exact ⟨z, by simp only [evalV, hz, pure, Except.pure]⟩)
+  | _ => simp [SNode.constIs] at h
+
+/-- **A constant's node `SNode.constIs` names has the constant's value**: for every valuation `V`,
+node values `vs`, scope `s` of the program's layout, type, constant and node it accepts in `V`'s
+function, the node has value `y` exactly when `evalV` gives the constant `y` in `s`
+(`SNode.eval_constAt`). -/
+theorem SNode.constIs_eval {V : Valuation} {vs : List (Except Fault Val)} {t : Ty} {v : Value}
+    {nd : SNode} (h : nd.constIs V.fn t v = true) {s : Scope}
+    (hl : s.layout = V.ctx.prog.layout) {y : Val} :
+    nd.eval V vs = .ok y ↔ evalV s t v = .ok y := by
+  obtain ⟨hc, -, l, pc, i, st, rfl, hst, ho⟩ := SNode.constIs_spec h
+  exact SNode.eval_constAt hst ho hc hl
+
+/-- The entry `SState.phiOp` gives: `SState.op`'s, or a node of the table that `SNode.constIs`
+accepts. -/
+theorem SState.phiOp_cases {fn : Func} {σ : SState} {t : Ty} {v : Value} {x : SVal}
+    (h : σ.phiOp fn t v = some x) :
+    σ.op t v = some x ∨ ∃ j nd, x = .node j ∧ σ.nodes[j]? = some nd ∧ nd.constIs fn t v = true := by
+  unfold SState.phiOp at h
+  cases ho : σ.op t v with
+  | some y => rw [ho] at h; exact .inl h
+  | none =>
+    rw [ho, Option.none_or] at h
+    obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.1 h
+    obtain ⟨hlt, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hj
+    exact .inr ⟨j, _, rfl, List.getElem?_eq_getElem hlt, hp⟩
+
+/-- A cast of an operator `CastOp.const` admits reads no oracle number: `castV` gives the same
+for every two choices. -/
+theorem castV_const {l : Layout} {m : Mem} {op : CastOp} {s t : Ty} {x : Val} {ch ch' : Nat → Nat}
+    (h : op.const = true) : castV l m op s x t ch = castV l m op s x t ch' := by
+  cases op <;> simp only [CastOp.const, Bool.false_eq_true] at h <;> unfold castV <;>
+    generalize s.elt = se <;> generalize t.elt = te <;> cases se <;> cases te <;> rfl
+
+/-- **A cast constant expression of a global** (`Value.globCast`) has the same value (`evalV`) in
+every two scopes with the same layout and globals whose memories have the same shape
+(`castV_shape`, `castV_const`): it reads no register and no oracle number. -/
+theorem evalV_globCast {s s' : Scope} (hl : s.layout = s'.layout) (hg : s.globals = s'.globals)
+    (hm : s.mem.SameShape (fun _ => True) s'.mem) (t : Ty) {w : Value} (h : w.globCast = true) :
+    evalV s t w = evalV s' t w := by
+  match w, h with
+  | .cast op (.mk (.ptr a) (.glob g)) t', h =>
+    simp only [Value.globCast] at h
+    simp only [evalV, h, ↓reduceIte, evalTV, hg]
+    cases s'.globals g with
+    | none => rfl
+    | some p =>
+      simp only [bind, Except.bind, pure, Except.pure, hl]
+      rw [castV_shape hm (Val.namesIn_top _), castV_const h]
+
+/-- The entry `SState.opAt` gives: `SState.op`'s, or, when no effect before it is an `alloca`, for a
+cast constant expression of a global, a node of the table that is the operand's `SNode.constAt`. -/
+theorem SState.opAt_cases {σ : SState} {lbl pc i : Nat} {t : Ty} {a : Value} {x : SVal}
+    (h : σ.opAt lbl pc i t a = some x) :
+    σ.op t a = some x ∨ (a.globCast = true ∧
+      σ.effs.all (fun e => !(e matches .alloca ..)) = true ∧
+      ∃ j, x = .node j ∧ σ.nodes[j]? = some (.constAt lbl pc i)) := by
+  unfold SState.opAt at h
+  cases ho : σ.op t a with
+  | some y => rw [ho] at h; exact .inl h
+  | none =>
+    rw [ho, Option.none_or] at h
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.1 h
+      obtain ⟨hlt, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hj
+      exact .inr ⟨hc.1, hc.2, j, rfl, by rw [List.getElem?_eq_getElem hlt, beq_iff_eq.1 hp]⟩
+    · cases h
+
 /-- An operand's entry that evaluates gives the operand's value. -/
 theorem SState.op_eval {V : Valuation} {vs : List (Except Fault Val)} {f fi : Frame} {σ : SState}
     {mi : Mem} (hR : Rel V vs f σ fi mi) {s : Scope} (hs : s.regs = fi.regs) {t : Ty} {a : Value}
@@ -188,6 +298,42 @@ theorem SState.prodOf_none {V : Valuation} {vs : List (Except Fault Val)} {f fi 
       | int _ _ => rfl
       | null => rfl
   | _ => rfl
+
+/-- **The `fmul contract` operands of an arm `SState.armOk` accepts** in a frame `Rel` relates to
+the state (`Frame.prodOf`) are its entry's at the valuation (`SVal.prods`), `p`: a register at the
+block entry has the valuation's (`Rel.prods`, `regProdIn`), and an entry `SState.noProd` accepts
+has none (`SState.prodOf_none`). -/
+theorem SState.prodOf_arm {V : Valuation} {vs : List (Except Fault Val)} {f fi : Frame}
+    {σ : SState} {mi : Mem} (hR : Rel V vs f σ fi mi) {t : Ty} {a : Value} {y : SVal}
+    (h : σ.op t a = some y) (hy : σ.armOk y = true) {p : Option (Val × Val)}
+    (hp : y.prods V = p) : fi.prodOf a = p := by
+  subst hp
+  cases hn : σ.noProd y
+  · have hr : ∃ r, y = .reg r := by
+      unfold SState.armOk at hy
+      rw [hn, Bool.or_false] at hy
+      cases y <;> simp_all
+    obtain ⟨r, rfl⟩ := hr
+    cases a with
+    | loc r' =>
+      simp only [SState.op, Option.some.injEq] at h
+      unfold SState.get at h
+      cases hl : σ.regs.lookup r' with
+      | some x =>
+        rw [hl, Option.getD_some] at h
+        obtain ⟨j, hj, -⟩ := hR.wf r' x hl
+        rw [hj] at h
+        cases h
+      | none =>
+        rw [hl, Option.getD_none] at h
+        cases h
+        simp only [Frame.prodOf, hR.prods r, regProdIn, hl, SVal.prods]
+    | float lit =>
+      exfalso
+      cases t <;> simp [SState.op] at h
+    | _ => exfalso; cases t <;> simp [SState.op] at h
+  · rw [SState.prodOf_none hR h hn]
+    cases y <;> first | rfl | simp [SState.noProd] at hn
 
 /-- The typed operand whose entry `SState.tvOp` gives evaluates, in a scope with the frame's
 registers, to the entry's value (`SState.op_eval`). -/
@@ -251,6 +397,43 @@ theorem SState.op_wf {V : Valuation} {vs : List (Except Fault Val)} {f fi : Fram
     cases he
     exact (List.getElem?_eq_some_iff.1 hj').1
   · cases h
+
+/-- **An operand's entry by position that evaluates gives the operand's value** in the scope
+`exec` runs the statement at position `fi.pc` of block `lbl` in: `SState.op_eval` for
+`SState.op`'s entry, and for a cast constant expression of a global its node's value
+(`SNode.constAt`), at the entry memory, which the thread's memory has the shape of when no effect
+before it makes a block (`SEff.run_shape`, `evalV_globCast`). For every valuation, node values
+`vs` that extend the values of the table, frames, state, memory, statement and operand `i` of
+it. -/
+theorem SState.opAt_eval {V : Valuation} {vs : List (Except Fault Val)} {f fi : Frame} {σ : SState}
+    {mi : Mem} (hR : Rel V vs f σ fi mi) {lbl i : Nat} {st : Stmt} {t : Ty} {a : Value}
+    {x : SVal} (hst : V.stmt lbl fi.pc = some st) (ho : st.inst.operands[i]? = some ⟨t, a⟩)
+    (h : σ.opAt lbl fi.pc i t a = some x) {us : List (Except Fault Val)}
+    (hus : vs = vals V σ.nodes ++ us) {v : Val} (hv : x.eval V (vals V σ.nodes) = .ok v)
+    (k : Nat) : evalV (V.ctx.scope mi fi k) t a = .ok v := by
+  rcases SState.opAt_cases h with hx | ⟨hg, hA, j, rfl, hj⟩
+  · refine SState.op_eval hR rfl hx ?_
+    rw [hus]
+    exact SVal.eval_append (by rw [vals_length]; exact SState.op_wf hR hx) hv us
+  · have hv' : (SNode.constAt lbl fi.pc i).eval V (vals V (σ.nodes.take j)) = .ok v := by
+      simpa only [SVal.eval, vals_getElem?, hj, Option.map_some, Option.getD_some] using hv
+    have hnc : tyConst a = false := by
+      cases a <;> simp_all [Value.globCast, tyConst]
+    have he : (SNode.constAt lbl fi.pc i).eval V (vals V (σ.nodes.take j)) =
+        evalV V.scope0 t a := by
+      cases a <;> simp only [tyConst, reduceCtorEq] at hnc <;>
+        simp only [SNode.eval, SNode.evalMore, hst, ho, hg, ↓reduceIte]
+      all_goals simp_all [Value.globCast]
+    rw [he] at hv'
+    have hb : SEff.blocks V σ.effs = [] := by
+      simp only [SEff.blocks, List.reverse_eq_nil_iff, List.filterMap_eq_nil_iff]
+      intro e he
+      have := List.all_eq_true.1 hA e he
+      cases e <;> simp_all [SEff.block?]
+    have hm : V.mem.SameShape (fun _ => True) mi :=
+      SEff.run_shape hR.mem _ (fun _ h => by rw [hb] at h; cases h)
+    rw [← hv']
+    exact (evalV_globCast (s := V.scope0) (s' := V.ctx.scope mi fi k) rfl rfl hm t hg).symm
 
 /-- **Operands taken one by one**: for a state related to frame `fi` and operands `idx` whose
 entries `SState.op` gives as `ys` (a `getelementptr`'s indices), if `ys` have values `xs` on the
@@ -648,6 +831,32 @@ theorem litNodes_flit {fn : Func} {lbl p0 : Nat} {b : LLVM.Block} {nd : SNode}
     exact ⟨_, _, rfl⟩
   · cases ha
 
+/-- Every node of a block's start table (`SState.start`) is a float constant node (`litNodes`) or
+a constant's node (`SNode.constAt`, `edgeConsts` and `stmtConsts`). -/
+theorem start_nodes {fn : Func} {lbl p0 : Nat} {b : LLVM.Block} {nd : SNode}
+    (h : nd ∈ (SState.start fn lbl p0 b).nodes) :
+    (∃ ft lit, nd = .flit ft lit) ∨ ∃ l pc i, nd = .constAt l pc i := by
+  rcases List.mem_append.1 h with h | h
+  · rcases List.mem_append.1 h with h | h
+    · exact .inl (litNodes_flit h)
+    · refine .inr ?_
+      rw [edgeConsts, List.mem_eraseDups, List.mem_flatMap] at h
+      obtain ⟨d, -, h⟩ := h
+      split at h
+      · obtain ⟨⟨st, pc⟩, -, h⟩ := List.mem_filterMap.1 h
+        dsimp only at h
+        repeat' split at h
+        all_goals first | (cases h; exact ⟨_, _, _, rfl⟩) | cases h
+      · cases h
+  · refine .inr ?_
+    rw [stmtConsts, List.mem_flatMap] at h
+    obtain ⟨⟨st, pc⟩, -, h⟩ := h
+    obtain ⟨⟨⟨t, w⟩, i⟩, -, h⟩ := List.mem_filterMap.1 h
+    dsimp only at h
+    split at h
+    · cases h; exact ⟨_, _, _, rfl⟩
+    · cases h
+
 /-- A summary without `fmul contract` (`summarizeAt alloca` with `contract = false`) has no
 `fmul contract` node, for both values of the `alloca` flag. -/
 theorem summarizeAt_factors {alloca : Bool} {P : Program} {fn : Func} {lbl p0 : Nat}
@@ -660,8 +869,7 @@ theorem summarizeAt_factors {alloca : Bool} {P : Program} {fn : Func} {lbl p0 : 
       split at h
       · cases h
         exact SState.run_factors hσ fun _ hnd => by
-          obtain ⟨_, _, rfl⟩ := litNodes_flit hnd
-          rfl
+          rcases start_nodes hnd with ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> rfl
       · cases h
     · cases h
   · cases h
@@ -868,8 +1076,12 @@ theorem SState.enter_ok {V : Valuation} {vs : List (Except Fault Val)} {f fi : F
           split at ho
           · rename_i v l' hf
             obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.1 ho
-            obtain ⟨w, hw⟩ := hc
-            exact ⟨w, by simp only [hi, hf, SState.op_eval hR hs hx hw, bind, Except.bind]⟩
+            rcases SState.phiOp_cases hx with hx | ⟨j, nd, -, -, hnd⟩
+            · obtain ⟨w, hw⟩ := hc
+              exact ⟨w, by simp only [hi, hf, SState.op_eval hR hs hx hw, bind, Except.bind]⟩
+            · -- a constant its type alone gives: it has a value in every scope
+              obtain ⟨w, hw⟩ := (SNode.constIs_spec hnd).2.1 s
+              exact ⟨w, by simp only [hi, hf, hw, bind, Except.bind]⟩
           · cases ho
         · cases ho
       · cases ho

@@ -32,11 +32,19 @@ The instances of MojoProof/Kernels/DagChain.lean (which holds for every function
 * A `#guard`: `Kernel.condDef` reads the entry's compare at both of the entry block's edges at
   fuel 50, the `or disjoint` of `shl ctaid.x, 10` and `tid.x & 127` read by its operands' masks
   (`Kernel.bitsOf`), which share no bit. So `Kernel.footOf_none_of_cond` does not apply at the
-  kernel's entry. Another: the index reader takes the entry's `%11` (`Kernel.maskLit`: the mask
+  kernel's entry. Another: the index reader takes the entry's `%11` (`Kernel.maskCap`: the mask
   127 is below the stride 1024 and keeps `tid.x` at the launch check's block of 128,
-  `Kernel.blockCap`) and refuses `%12` to `%19`, `%11` with a literal offset; thread 0's chain
-  alone (`labels0`), whose accesses are at `%11`, gets a footprint. `Kernel.footOf` at the 2^24
-  chains is neither evaluated nor proved `none`.
+  `Kernel.blockCap`) and refuses `%12` to `%19` (`%12` to `%17` are `or disjoint %11, 128 j`,
+  `%18` is `or disjoint` of the unmasked `tid.x` and the shifted `ctaid.x`, `%19` its `or` with
+  896); thread 0's chain alone (`labels0`), whose accesses are at `%11`, gets a footprint, and
+  thread 0's at a count of 129, which loads `x` at `%12`, gets none. Where the reader stops
+  (`accIdx`'s `#guard`): at block 111's load of `x` at `sext %12`, `Kernel.indexKey` and so
+  `Kernel.guardCnt` give none, `%12`'s operand `%11` being no `mul` or `shl` of `ctaid.x`
+  (`Kernel.isStride32`). `Kernel.footOf` at the 2^24 chains is neither evaluated nor proved
+  `none`. Others: the launch test's launch check refuses a block of 256,
+  which the index test alone admits and where `%11` is not thread 128's cell; `Kernel.blockCap`
+  at `"nvvm.maxntid"="4,32"` is the extents' product, with or without an annotation entry that
+  lists no key.
 * `ov_foot_none`: at a mutant of the kernel (`ovFn`) whose entry `or disjoint` is of `tid.x` and
   `tid.x & 127`, whose masks share bits 0 to 6, `Kernel.footOf` gives no footprint of its chains
   read on their edges, from one chain's existence (`ovFn_chain`, thread 0's labels) and a
@@ -378,18 +386,28 @@ theorem ovRefused_eq : ovRefused = true := by decide +kernel
 /-- The order check accepts `ovFn` (`Func.forward`). -/
 theorem ovFn_forward : ovFn.forward = true := by decide +kernel
 
-/-- Thread 0's 28 labels at vadd_b1024.ll's witness launch, `runW 0`'s (a `#guard` of
-`MojoProofTest.DagWitness` checks their first two and their count). -/
+/-- Thread 0's 28 labels at vadd_b1024.ll's witness launch, `runW 0`'s (the `#guard` below
+compares the whole list). -/
 def labels0 : List Nat := [6, 108, 109, 112, 115, 118, 121, 124, 127, 130, 132, 133, 136, 139,
   142, 145, 148, 151, 154, 156, 157, 159, 161, 163, 165, 167, 169, 171]
 
+-- `labels0` is thread 0's whole run at the witness launch (`runW 0`), and the mutant `ovFn` has
+-- the original's blocks and edges: `ovFn_chain`'s membership and `ovRefused_eq`'s refusal are of
+-- `ovFn`, whose graph is vadd_b1024.ll's
+#guard (runW 0).map (·.1) == some labels0
+#guard (vadd1024.fn_0.blocks.toList.map fun b => (b.label, vadd1024.fn_0.succs b.label)) ==
+  (ovFn.blocks.toList.map fun b => (b.label, ovFn.succs b.label))
+
 -- the launch check's bound on the block, `"nvvm.reqntid"="128"` (`Kernel.blockCap`), is below the
--- stride 1024, so the mask 127 keeps `tid.x` and 63 does not (`Kernel.maskLit`); the index reader
--- takes the entry's `%11`, `or disjoint (shl ctaid.x, 10), (and tid.x, 127)`, and none of `%12` to
--- `%19`, `or disjoint %11, 128 j` (a literal offset)
+-- stride 1024, so the mask 127 keeps `tid.x` and 63 does not (`Kernel.maskCap`; the stride alone
+-- keeps neither, `Kernel.maskLit`); the index reader takes the entry's `%11`, `or disjoint
+-- (shl ctaid.x, 10), (and tid.x, 127)`, and none of `%12` to `%19`: `%12` to `%17` are
+-- `or disjoint %11, 128 j` (a literal offset), `%18` is `or disjoint %9, %8` (the unmasked
+-- `tid.x` first) and `%19` is `or %18, 896` (no `disjoint`), tests/triton/vadd_b1024.ll:12-19
 #guard Kernel.blockCap vadd1024.prog.module vadd1024.fn_0 == some 128 &&
-  Kernel.maskLit vadd1024.prog.module vadd1024.fn_0 127 &&
-  !Kernel.maskLit vadd1024.prog.module vadd1024.fn_0 63 &&
+  Kernel.maskCap vadd1024.fn_0 (Kernel.blockCap vadd1024.prog.module vadd1024.fn_0) 127 &&
+  !Kernel.maskCap vadd1024.fn_0 (Kernel.blockCap vadd1024.prog.module vadd1024.fn_0) 63 &&
+  !Kernel.maskLit vadd1024.fn_0 127 &&
   ((sumAt 6).regs.lookup 11).map (Kernel.isGidx32 vadd1024.prog vadd1024.fn_0 50 [sumAt 6]) ==
     some true &&
   (List.range' 12 8).all fun r =>
@@ -399,6 +417,54 @@ def labels0 : List Nat := [6, 108, 109, 112, 115, 118, 121, 124, 127, 130, 132, 
 -- bound is the limit's product
 #guard Kernel.blockCap MojoProof.Kernels.bitonicT.prog.module MojoProof.Kernels.bitonicT.fn_0 ==
   some 256
+
+-- `%11` is each thread's cell at a launch of the footprint's launch test, which asks the launch
+-- check beside the index test (`Kernel.launchOf`): one block of 256 threads passes the index test
+-- (`Kernel.idxTest`: 256 ≤ 1024 and 1024 < 2 ^ 31) and not the launch check
+-- (`"nvvm.reqntid"="128"`), and there thread 128's cell is 128 where `%11`'s `tid.x & 127` is 0;
+-- one block of 128 passes both
+#guard Kernel.idxTest vadd1024.fn_0 (launch2 1 1 256 1) &&
+  !(vadd1024.fn_0.checkLaunch vadd1024.prog.module (launch2 1 1 256 1).block
+    vadd1024.fn_0.params.length).toBool &&
+  !Kernel.launchOf vadd1024.prog vadd1024.fn_0 (launch2 1 1 256 1) &&
+  Kernel.launchOf vadd1024.prog vadd1024.fn_0 (launch2 1 1 128 1) &&
+  Kernel.cellOf vadd1024.fn_0 (launch2 1 1 256 1) 128 == 128 && 128 &&& 127 == 0
+-- the launch test also asks a one-dimensional launch (`Kernel.oneD`): two blocks along `y` of
+-- 128 threads pass the index test and the launch check, and there thread 128 (block `(0, 1)`,
+-- `ctaid.x = 0`, `tid.x = 0`) has the cell 1024 where `%11` is 0
+#guard Kernel.idxTest vadd1024.fn_0 (launch2 1 2 128 1) &&
+  (vadd1024.fn_0.checkLaunch vadd1024.prog.module (launch2 1 2 128 1).block
+    vadd1024.fn_0.params.length).toBool &&
+  !Kernel.oneD (launch2 1 2 128 1) &&
+  !Kernel.launchOf vadd1024.prog vadd1024.fn_0 (launch2 1 2 128 1) &&
+  ((launch2 1 2 128 1).env 128).sreg .ctaid .x == 0 &&
+  ((launch2 1 2 128 1).env 128).sreg .tid .x == 0 &&
+  Kernel.cellOf vadd1024.fn_0 (launch2 1 2 128 1) 128 == 1024
+
+/-- A kernel `@k` with the literal stride 1024 (the `shl` of `ctaid.x` by 10, `Kernel.fnStride`)
+and the attribute group `#0 = { "nvvm.maxntid"="4,32" }`, and, when `ann`, the
+`!nvvm.annotations` entry `!{ptr @k}`, which lists no key. -/
+def capText (ann : Bool) : String :=
+  "define ptx_kernel void @k(ptr addrspace(1) %0) #0 {\n  \
+  %2 = tail call i32 @llvm.nvvm.read.ptx.sreg.ctaid.x()\n  %3 = shl i32 %2, 10\n  ret void\n}\n\
+  declare i32 @llvm.nvvm.read.ptx.sreg.ctaid.x()\n\
+  attributes #0 = { \"nvvm.maxntid\"=\"4,32\" }\n" ++
+  (if ann then "!nvvm.annotations = !{!0}\n!0 = !{ptr @k}\n" else "")
+
+/-- The module the parser gives `capText ann` and its first function, `@k` (`none` if the parser
+refuses the text). -/
+def capMod (ann : Bool) : Option (Module × Func) :=
+  (parse (capText ann).toUTF8).toOption.bind fun m => m.funcs[0]?.map (m, ·)
+
+-- at `"nvvm.maxntid"="4,32"` the bound on the block (`Kernel.blockCap`) is the extents' product
+-- 128, not the `x` extent 4: the launch check admits a block of 128 by 1, so the mask 127 keeps
+-- `tid.x` and 3 does not (`Kernel.maskCap`); the same with the entry `!{ptr @k}`, which gives no
+-- annotation pair (`Func.annots` is `.ok []`)
+#guard [false, true].all fun ann => (capMod ann).any fun (m, f) =>
+  (f.annots m).toOption == some [] && Kernel.fnStride f == some 1024 &&
+    Kernel.blockCap m f == some 128 &&
+    (f.checkLaunch m (launch2 1 1 128 1).block f.params.length).toBool &&
+    Kernel.maskCap f (Kernel.blockCap m f) 127 && !Kernel.maskCap f (Kernel.blockCap m f) 3
 
 -- read on its edges at `sumAt`, `labels0` alone, whose access blocks are 108, 132 and 156 (the
 -- loads of `x` and `y` and the store of `out` at `sext %11`), gets a footprint: every branch
@@ -413,8 +479,23 @@ def labels0 : List Nat := [6, 108, 109, 112, 115, 118, 121, 124, 127, 130, 132, 
     (Kernel.footOf vadd1024.prog vadd1024.fn_0 [p]).map (fun F =>
       (F.bufs.map fun e => (e.param, e.reads, e.writes, e.extent),
         F.scalars.map fun c => (c.param, c.width, c.bound))) ==
-      some ([(0, true, false, .mul (.word 3) (.const 4)), (1, true, false, .mul (.word 3) (.const 4)),
-        (2, false, true, .mul (.word 3) (.const 4))], [(3, 32, 2 ^ 31)])
+      some ([(0, true, false, .mul (.word 3) (.const 4)),
+        (1, true, false, .mul (.word 3) (.const 4)), (2, false, true, .mul (.word 3) (.const 4))],
+        [(3, 32, 2 ^ 31)])
+-- a chain through an access at `%12` gets no footprint: thread 0's run at `n = 129` and blocks of
+-- 4096 bytes (`startOf 129 4096`, at most 400 steps), read on its edges at `sumAt`, passes the
+-- guards `%20` and `%21` and takes block 111 (the load of `x` at `sext %12`); every branch
+-- condition on it is read (`Kernel.pathConds`), and `Kernel.footOf` of that one path is `none`,
+-- since the index reader does not take `%12`
+#guard (match startOf 129 4096 with
+    | .ok (g, cs) => if 0 < g.threads.size then frameSteps? (cs 0) 400 (Grid.thread g 0) g.mem
+      else none
+    | .error _ => none : Option (List Nat × Thread × Mem)).any fun r =>
+  let p := Kernel.edges vadd1024.fn_0 (r.1.map fun u => (u, (sumAt u).obls, sumAt u))
+  r.1.contains 111 &&
+    Kernel.pathConds vadd1024.prog vadd1024.fn_0 (p.length + 1)
+      (List.range vadd1024.fn_0.params.length) [] p &&
+    (Kernel.footOf vadd1024.prog vadd1024.fn_0 [p]).isNone
 
 /-- **`labels0` is one of `ovFn`'s chains**: it starts at the first block's label 6, follows
 `ovFn`'s edges and ends at a block ending in `ret` (`Func.Chain.of_isChain`, each edge by
@@ -605,6 +686,55 @@ theorem blocksF_none : blocksF = none := by
       (Kernel.pathAccs vadd1024.prog vadd1024.fn_0 50 [] [] [] (Kernel.edges vadd1024.fn_0
         ((u :: l).map fun v => (v, (sumAt v).obls, sumAt v)))).isNone
 
+/-- The first access of vadd_b1024.ll's block labelled `u` on the block's path from the entry
+(`blockPath`), as `Kernel.pathAccs` reads it: the context of the operands of its
+`getelementptr`, the index, the conditions taken before the block (`Kernel.guardsTo`) and the
+fuel `Kernel.pathAccs` is given in the `#guard` above. `none` when the block has no such
+access. -/
+def accIdx (u : Nat) : Option (List Summary × SVal × List (List Summary × SVal × Bool) × Nat) :=
+  let ctx := ((blockPath u).map (·.2.2)).reverse
+  let f := (blockPath u).length + 1
+  let gep : SVal → Option (List Summary × SVal × List (List Summary × SVal × Bool) × Nat) :=
+    fun p => match Kernel.nodeOf f ctx p with
+      | some (c₁, .gep _ _ _ i) => some (c₁, i, Kernel.guardsTo [] [] u (blockPath u).dropLast, f)
+      | _ => none
+  (sumAt u).effs.findSome? fun e => match e with
+    | .load _ _ p => gep p
+    | .store _ _ _ p => gep p
+    | _ => none
+
+-- what the footprint at vadd_b1024.ll (the race step's premise `Kernel.footOf … = some F`) is
+-- blocked on, at the first value the reader refuses: block 111 loads `x` at `sext %12`, `%12`
+-- being `or disjoint i32 %11, 128` (tests/triton/vadd_b1024.ll:12). Its first operand `%11` is
+-- the index `Kernel.isGidx32` takes, an `or`, where `Kernel.isStride32` matches only the `mul`
+-- or `shl` of `ctaid.x`, so `Kernel.isGidx32` is false at `%12` and `Kernel.indexKey` gives none;
+-- so does `Kernel.guardCnt`, which keys the index by `Kernel.indexKey` first, and so do the xor
+-- reader `Kernel.xorCnt` (no `xor`) and the bounded-read fallback `Kernel.idxUbMaps` at the maps
+-- `[]` (the index a defined word all the same): `Kernel.accOf` refuses the load. The reading it
+-- needs: the global index plus a literal offset, in either order of the index's operands
+-- (`Kernel.offKey`, MojoProof/Kernels/FootRead.lean), as `Kernel.guardCnt`'s key, with the offsets
+-- each buffer is read at kept in `Kernel.FootBuf`, so that the race step's exclusivity holds at
+-- offsets (`Kernel.Foot.Excl.of_offPair`). Block 108's load of `x` at `sext %11` is read.
+#guard match accIdx 111 with
+  | some (c₁, i, gs, f) =>
+    (match Kernel.nodeOf f c₁ i with
+      | some (c₂, .cast .sext 64 a) => match Kernel.nodeOf f c₂ a with
+        | some (c₃, .bin .or _ 32 p (.int 32 128)) =>
+          Kernel.isGidx32 vadd1024.prog vadd1024.fn_0 f c₃ p &&
+            !Kernel.isStride32 vadd1024.prog vadd1024.fn_0 f c₃ p &&
+            !Kernel.isGidx32 vadd1024.prog vadd1024.fn_0 f c₂ a
+        | _ => false
+      | _ => false) &&
+    (Kernel.indexKey vadd1024.prog vadd1024.fn_0 f c₁ i).isNone &&
+    (Kernel.guardCnt vadd1024.prog vadd1024.fn_0 f gs 1 4 c₁ i).isNone &&
+    (Kernel.xorCnt vadd1024.prog vadd1024.fn_0 f gs 1 4 c₁ i).isNone &&
+    Kernel.wordWith vadd1024.prog vadd1024.fn_0 f (Kernel.defArgs vadd1024.fn_0) true 64 c₁ i ==
+      some 64 &&
+    (Kernel.idxUbMaps vadd1024.prog vadd1024.fn_0 f [] gs 64 c₁ i).isNone
+  | none => false
+#guard (accIdx 108).any fun (c₁, i, gs, f) =>
+  (Kernel.guardCnt vadd1024.prog vadd1024.fn_0 f gs 1 4 c₁ i).isSome
+
 /-- The block checker's summary of vector_addition's block labelled `u` from its `phiCount`. -/
 def sumV (u : Nat) : Summary :=
   (summarizeAt false MojoProof.Kernels.vadd.prog MojoProof.Kernels.vadd.fn_0 u
@@ -699,8 +829,8 @@ theorem blocksD_eq : blocksD = some detourF := by
   | some F => rfl
 
 /-- **The detour's footprint admits a launch with a thread past the count**: `detourF`'s launch
-test accepts one block of 5 threads, and `MojoProofTest.Kernel.mem4` (inputs of 5 floats, an output of
-4) with count 4 meets `detourF.Pre` (`Kernel.Foot.pre?_sound`, evaluated). -/
+test accepts one block of 5 threads, and `MojoProofTest.Kernel.mem4` (inputs of 5 floats, an
+output of 4) with count 4 meets `detourF.Pre` (`Kernel.Foot.pre?_sound`, evaluated). -/
 theorem detourF_pre : detourF.launch launchD = true ∧
     detourF.Pre detourFn detourProg.layout argsD MojoProofTest.Kernel.mem4 :=
   ⟨by decide +kernel, Kernel.Foot.pre?_sound MojoProofTest.Kernel.pre4.closed.above

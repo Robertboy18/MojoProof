@@ -26,20 +26,23 @@ Definitions:
   it, oldest group first.
 * `Async.committed ops`: the copies of `ops` issued before its last commit, in order;
   `Async.uncommitted ops`: those issued after it.
+* `Async.waitAll`: PTX's cp.async.wait_all as the operations section 9.7.10.28.3.3 defines it
+  to be, a commit and `wait_group 0`.
 
 Proved: `Async.Run.lazy` (the lazy choice is a run, so no statement about every run is vacuous);
 `Async.Run.within` (in every run, the copies not landed are those of the lazy run with some
 removed, group by group, and every issued copy is landed or not); `Async.lazyRun_init`;
 `Async.wait_run` (after `wait_group n`, in every run at most `n` groups are pending and every
 copy the lazy run has landed has landed, whatever else landed); `Async.visible` (after
-`wait_group 0`, in every run every committed copy has landed); `Async.determined` (a shared byte
-that no possibly pending copy writes at the end, and that no copy writes while another possibly
-pending copy writes it, has the same value under every completion choice, for every sequence of
-operations); `Async.visible_bytes` (after `wait_group 0` the bytes of every committed copy are in
-shared memory under every completion choice, when the issued copies' destinations are pairwise
-disjoint). That no other access touches a destination or a source while a copy is pending (race
-freedom) is the caller's premise: the model reads the global memory `gm` when a copy lands, and no
-other thread writes the shared memory.
+`wait_group 0`, in every run every committed copy has landed); `Async.visible_all` (after
+wait_all, in every run no copy is pending and every issued copy has landed); `Async.determined`
+(a shared byte that no possibly pending copy writes at the end, and that no copy writes while
+another possibly pending copy writes it, has the same value under every completion choice, for
+every sequence of operations); `Async.visible_bytes` (after `wait_group 0` the bytes of every
+committed copy are in shared memory under every completion choice, when the issued copies'
+destinations are pairwise disjoint). That no other access touches a destination or a source
+while a copy is pending (race freedom) is the caller's premise: the model reads the global memory
+`gm` when a copy lands, and no other thread writes the shared memory.
 -/
 
 namespace MojoProof.Sem
@@ -124,6 +127,10 @@ def committed (ops : List AsyncOp) : List AsyncCopy :=
 -/
 def uncommitted (ops : List AsyncOp) : List AsyncCopy :=
   (ops.reverse.takeWhile (!·.isCommit)).reverse.filterMap AsyncOp.copy?
+
+/-- `cp.async.wait_all` as operations: PTX ISA 9.5, section 9.7.10.28.3.3, "cp.async.wait_all is
+equivalent to : cp.async.commit_group; cp.async.wait_group 0;". -/
+def waitAll : List AsyncOp := [.commit, .wait 0]
 
 /-- The state of a thread that has issued no copy. -/
 def init : Async := ⟨[], [], []⟩
@@ -405,6 +412,20 @@ theorem visible (ops : List AsyncOp) {t : Async} (h : Run init (ops ++ [.wait 0]
   rw [lazyRun_append, List.foldl_cons, List.foldl_nil] at hp
   rw [← (lazyRun_init ops).2]
   exact hp
+
+/-- **Visibility after `wait_all`, under every completion choice**, for every sequence of
+operations `ops` from the empty state: in every run of `ops` and `wait_all` (`waitAll`), no group
+and no uncommitted copy is pending, and every copy `ops` issued has landed. -/
+theorem visible_all (ops : List AsyncOp) {t : Async} (h : Run init (ops ++ waitAll) t) :
+    t.groups = [] ∧ t.pending = [] ∧ ops.filterMap AsyncOp.copy? <+~ t.landed := by
+  have hc : committed (ops ++ [.commit]) = ops.filterMap AsyncOp.copy? := by
+    simp [committed, AsyncOp.isCommit, AsyncOp.copy?]
+  have hu : uncommitted (ops ++ [.commit]) = [] := by
+    simp [uncommitted, AsyncOp.isCommit]
+  obtain ⟨h1, h2, h3⟩ := visible (ops ++ [.commit]) (t := t) (by simpa [waitAll] using h)
+  rw [hc] at h2
+  rw [hu] at h3
+  exact ⟨h1, List.sublist_nil.1 h3, h2⟩
 
 private theorem land_writes (gm : Nat → UInt8) {c : AsyncCopy} {x : Nat} (h : c.Writes x)
     (sm sm' : Nat → UInt8) : c.land gm sm x = c.land gm sm' x := by

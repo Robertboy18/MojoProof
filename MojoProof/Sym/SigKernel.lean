@@ -98,7 +98,7 @@ open LLVM Sem
 memory closed for them (`Mem.Closed`), address choice and oracle, if `startCheck` passes and the
 launch passes the kernel's launch check (`Func.checkLaunch`: one argument per parameter, and the
 block within the kernel's `nvvm.maxntid` or `nvvm.reqntid`), `Grid.start` returns a grid and
-contexts, with `fn` the module's `ptx_kernel` definition of its name (`Program.entry`), its
+contexts, with `fn` the module's kernel definition of its name (`Program.entry`), its
 shared memory placed (`sharedFits`), both by `rfl` at a concrete module, and the arguments
 passing the start's argument check (`Func.checkArgs`: each a value of its parameter's type naming
 no block of another address space at it), by `rfl` at a concrete module whose pointer parameters

@@ -977,7 +977,7 @@ info: ["not well formed: argument 0 (from 0) of the call of '@llvm.ctlz.i32' in 
   ctlzDead "i32 3, i1 false" "i32 immarg, i1 immarg"].map importMsg
 
 -- The candidates of `i32 @llvm.ctlz.i32(i32, i1)` that take a constant and bear its name give
--- the flag, position 1, read through the four members of `Intrinsic.candidates_imm`
+-- the flag, position 1, read through the five members of `Intrinsic.candidates_imm`
 -- (`Intrinsic.immMembers`, the list `Func.immPos` reads)
 example : (((Intrinsic.candidates "llvm.ctlz.i32" (.int 32) [.int 32, .int 1]).filter
     (!·.imm.isEmpty)).filter (·.name == some "llvm.ctlz.i32")).flatMap Intrinsic.imm = [1] := by
@@ -1465,8 +1465,8 @@ def main (args : List String) : IO UInt32 := do
       match parse (print m).toUTF8 with
       | .error e => fails := fails.push s!"{p}: printed text does not parse: {e}"
       | .ok m' => unless m == m' do fails := fails.push s!"{p}: round trip changed the module"
-      -- the import of `importBytes`: the expansion of Triton's predicated inline PTX, then the check
-      match m.expandAsm >>= (·.check h) with
+      -- the import of `importBytes`: the expansions (`Module.expand`), then the check
+      match m.expand >>= (·.check h) with
       | .ok _ => ok := ok + 1
       | .error e => refused := refused.push (p, e)
   for (p, e) in refused do

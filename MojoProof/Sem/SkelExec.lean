@@ -23,7 +23,7 @@ for a skeleton result, `castV_ch`), `select`, `extractvalue`, `insertvalue`, `ex
 operands by `gep_shape` and `Mem.alloc_skel`; `load` by `Mem.load_skel`, `store` by
 `Mem.store_skel` and `atomicrmw` by `Mem.load_skel` and `rmw_skel`, with `Labels.MemAt` for the
 block; `call` by `exec_call_skel`
-(`withAttrs_skel` for payload arguments and results, `fminmax_skel`, `rsqrt_skel`,
+(`withAttrs_skel` for payload arguments and results, `fminmax_skel`, `chooses_skel`,
 `intrinsic_skel`, `shfl_erase`). `phi` is refused by `exec` in both runs (it is `enter`'s).
 
 The step for a branch to block `dest`: for the same labelling, payload blocks, context, oracle,
@@ -468,12 +468,12 @@ theorem _root_.List.eq_of_rel {α : Type} {R : α → α → Prop} {q : Nat → 
   List.ext_getElem? fun j => Labels.Rel.option_eq (by simpa only [hq j] using h j)
 
 /-- For every context, oracle `o`, two scopes with memories related by `Mem.SkelEq`, flags,
-intrinsic but `maxnum`, `minnum` and `rsqrt.approx`, and arguments, `intrinsic` under the context
-and under it with oracle `o` gives one fault, or `none` in both, or one result and related
+intrinsic that reads no float choice (`Intrinsic.chooses`), and arguments, `intrinsic` under the
+context and under it with oracle `o` gives one fault, or `none` in both, or one result and related
 memories. -/
 theorem intrinsic_skel {pay : Nat → Prop} (c : Ctx) (o : Nat → Nat) {s₁ s₂ : Scope}
     (hm : s₁.mem.SkelEq pay s₂.mem) (fm : FastMath) {i : Intrinsic}
-    (hi : (i matches .fminmax .. | .rsqrtApprox) = false) (vs : List Val) :
+    (hi : i.chooses = false) (vs : List Val) :
     Except.Rel (Option.Rel fun r₁ r₂ => r₁.1 = r₂.1 ∧ r₁.2.SkelEq pay r₂.2)
       (intrinsic c s₁ fm i vs) (intrinsic { c with oracle := o } s₂ fm i vs) := by
   have ho : ∀ (p : Ptr) w, ((s₂.mem.block p).any fun B : Block => B.owner == w) =
@@ -512,13 +512,15 @@ theorem intrinsic_skel {pay : Nat → Prop} (c : Ctx) (o : Nat → Nat) {s₁ s�
     repeat' (first | split at h | (simp only [bind, Except.bind, pure, Except.pure] at h))
     all_goals cases h
     all_goals first
-      | (simp at hi; done)
+      | (simp [Intrinsic.chooses] at hi; done)
       | exact .error _
       | exact .ok .none
       | exact .ok (.some ⟨rfl, hm⟩)
+      | contradiction
       | (simp only [*, bind, Except.bind, pure, Except.pure, ↓reduceIte]
          first
           | exact .error _
+          | exact .ok .none
           | exact .ok (.some ⟨rfl, hm⟩)
           | exact .ok (.some ⟨rfl, Mem.setLive_skel hm _ _⟩))
 
@@ -559,13 +561,17 @@ theorem intrinsic_fminmax (c : Ctx) (s : Scope) (fm : FastMath) (max : Bool) (t 
   · intro h
     cases h
 
-/-- `rsqrt.approx` on one argument never returns `none` (a collective's stop). -/
-theorem intrinsic_rsqrt (c : Ctx) (s : Scope) (fm : FastMath) (x : Val) :
-    intrinsic c s fm .rsqrtApprox [x] ≠ .ok none := by
-  dsimp only [intrinsic]
-  split
-  all_goals try split
-  all_goals intro h; cases h
+/-- An intrinsic that reads a float choice (`Intrinsic.chooses`), `maxnum` and `minnum` aside,
+never returns `none` (a collective's stop), on every argument list. -/
+theorem intrinsic_chooses (c : Ctx) (s : Scope) (fm : FastMath) {i : Intrinsic}
+    (hc : i.chooses = true) (hm : (i matches .fminmax ..) = false) (xs : List Val) :
+    intrinsic c s fm i xs ≠ .ok none := by
+  intro h
+  cases i <;> simp only [Intrinsic.chooses, Bool.false_eq_true, Bool.true_eq_false] at hc hm
+  all_goals
+    unfold intrinsic at h
+    repeat' (first | split at h | (simp only [bind, Except.bind, pure, Except.pure] at h))
+    all_goals first | contradiction | cases h
 
 /-- For every `shfl.sync`, argument lists equal at every index but 1, where they are related by
 `Val.Skel`, are equal after `Intrinsic.eraseArgs`. -/
@@ -609,9 +615,10 @@ theorem Attr.name_ne {x : Attr} (h : (x == .flag "noundef") = true) : x.name ≠
 /-- `exec_skel` for a `call` (the premises on operands are those `exec_skel` derives): an inline
 `asm` is refused in both runs; a defined function gets arguments related by `Val.Skel` at its
 payload parameters, by (O4) for the arguments and `range`-free payload parameters; a declared
-intrinsic of `maxnum` or `minnum` gives related results by `fminmax_skel`, and of `rsqrt.approx`
-by `rsqrt_skel`, a `shfl.sync` waits with arguments equal after `Intrinsic.eraseArgs`, and every
-other intrinsic, of skeleton arguments by (O1), gives one result by `intrinsic_skel`. -/
+intrinsic of `maxnum` or `minnum` gives related results by `fminmax_skel`, and of `rsqrt.approx`,
+`rcp.approx` or an 8-bit conversion by `chooses_skel`, a `shfl.sync` waits with arguments equal
+after `Intrinsic.eraseArgs`, and every other intrinsic, of skeleton arguments by (O1), gives one
+result by `intrinsic_skel`. -/
 theorem exec_call_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat → Nat} {k : Nat}
     {f₁ f₂ : Frame} {m₁ m₂ : Mem} {res : Option Nat} {fm : FastMath} {cc : Ty}
     {callee : Callee} {args : List (TValue × List Attr)} {md : List (String × Nat)}
@@ -671,12 +678,13 @@ theorem exec_call_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat �
           have hr := hok.1
           simp only [h.1.2, Bool.not_true, Bool.false_or] at hr
           exact ⟨h.2, hnr hr⟩
-        · cases pr
-          · simp at hok
-          · simp only [Bool.true_and, Bool.and_eq_true, ↓reduceIte] at hok
-            exact ⟨List.all_eq_true.1 hok.2 _ (List.mem_map_of_mem hz'), hnr hok.1.2⟩
-        · have h := List.all_eq_true.1 hok _ hz'
-          simp [hmt] at h
+        all_goals first
+          | (have h := List.all_eq_true.1 hok _ hz'
+             simp [hmt] at h; done)
+          | cases pr
+            · simp at hok
+            · simp only [Bool.true_and, Bool.and_eq_true, ↓reduceIte] at hok
+              exact ⟨List.all_eq_true.1 hok.2 _ (List.mem_map_of_mem hz'), hnr hok.1.2⟩
       · simp only [Bool.and_eq_true] at hok
         have h := List.all_eq_true.1 hok.2 _ hz
         simp only [hmt, Bool.not_true, Bool.false_or, Bool.and_eq_true] at h
@@ -752,10 +760,11 @@ theorem exec_call_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat �
     simp only [hi] at hok
     dsimp only
     by_cases hsp : (match (generalizing := false) i with
-      | .fminmax .. | .rsqrtApprox | .shfl _ => true | _ => false) = true
+      | .fminmax .. | .rsqrtApprox | .rcpApprox | .approx _ | .f8x2ToF16x2 _ | .ffToF8x2 _
+      | .shfl _ => true
+      | _ => false) = true
     swap
-    · have hi0 : (match (generalizing := false) i with
-          | .fminmax .. | .rsqrtApprox => true | _ => false) = false := by
+    · have hi0 : i.chooses = false := by
         revert hsp
         cases i <;> first | (intro; rfl) | (intro h; exact absurd rfl h)
       replace hok : args.all (fun a => !a.1.mentions (lab.reg f₁.fn.name)) = true := by
@@ -791,10 +800,13 @@ theorem exec_call_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat �
             withAttrs_shape (hn.sameShape fun _ => True) (Val.namesIn_top v) _ _ _]
         exact .bind_eq _ fun w _ =>
           .ok ⟨hf.next (Option.Rel.refl (Labels.Rel.refl Val.Skel.refl _) w) .none, hn⟩
-    revert hsp
+    have hcm : (i.chooses && !(i matches .fminmax ..)) = true →
+        i.chooses = true ∧ (i matches .fminmax ..) = false := fun h => by
+      simpa only [Bool.and_eq_true, Bool.not_eq_true'] using h
+    revert hcm hsp
     cases i
     case fminmax max t =>
-      intro _
+      intro _ _
       refine .bind_eq _ fun _ _ => ?_
       dsimp only at hok
       cases pr
@@ -829,7 +841,7 @@ theorem exec_call_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat �
           fun _ _ hw => .ok ⟨hf.next (Option.Rel.imp (fun _ _ h => Labels.Rel.of_rel hpr h) hw)
             .none, hm⟩
     case shfl sh =>
-      intro _
+      intro _ _
       refine .bind_eq _ fun _ _ => ?_
       dsimp only at hok
       rw [Bool.and_eq_true] at hok
@@ -851,8 +863,8 @@ theorem exec_call_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat �
             ((List.mem_zipIdx_iff_getElem? (x := ((tv, as), j))).2 ha)
           simp only [hj, Bool.not_true, Bool.false_or, Bool.and_eq_true] at h
           exact h.1.1
-    case rsqrtApprox =>
-      intro _
+    case rsqrtApprox | rcpApprox | approx _ | f8x2ToF16x2 _ | ffToF8x2 _ =>
+      intro _ hcm
       refine .bind_eq _ fun _ _ => ?_
       dsimp only at hok
       cases pr
@@ -864,28 +876,30 @@ theorem exec_call_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat �
         bne_iff_ne.1 (List.all_eq_true.1 hnr x (List.mem_append_left _ hx))
       have h2 := List.forall₂_of_rel fun j =>
         Option.Rel.imp (fun _ _ h => Labels.Rel.to Val.Skel.refl h) (hws j)
-      rcases h2 with _ | ⟨hx, _ | ⟨_, _⟩⟩
-      all_goals try exact .error _
-      have H := rsqrt_skel hn hi' c { c with oracle := o } (c.scope m₁ f₁ k)
-        ({ c with oracle := o }.scope m₂ f₂ k) hx
-      refine Except.Rel.bind_ok H fun r₁ r₂ he hr => ?_
+      obtain ⟨hc, hm'⟩ := hcm rfl
+      refine Except.Rel.bind_ok (chooses_skel hn hi' c { c with oracle := o } (c.scope m₁ f₁ k)
+        ({ c with oracle := o }.scope m₂ f₂ k) hc hm' h2) fun r₁ r₂ he hr => ?_
       cases hr with
-      | none => exact absurd he (intrinsic_rsqrt _ _ _ _)
+      | none => exact absurd he (intrinsic_chooses _ _ _ hc hm' _)
       | some hr =>
         rename_i a b
         obtain ⟨v₁, n₁⟩ := a
         obtain ⟨v₂, n₂⟩ := b
         obtain ⟨hv, rfl, rfl⟩ := hr
         dsimp only
-        have hd : ∀ {x₁ x₂ : Val}, x₁.Skel x₂ → [x₂].all Val.defined = [x₁].all Val.defined :=
-          fun hx => by simp only [List.all_cons, List.all_nil, hx.defined]
-        rw [ownUndef_rel (fun _ _ h => h.1) (rsqrt_skel (fm := {}) rfl rfl c
-          { c with oracle := o } _ _ hx), hd hx]
+        have hd : ∀ {xs ys : List Val}, List.Forall₂ Val.Skel xs ys →
+            ys.all Val.defined = xs.all Val.defined := by
+          intro xs ys h
+          induction h with
+          | nil => rfl
+          | cons hx _ ih => simp only [List.all_cons, hx.defined, ih]
+        rw [ownUndef_rel (fun _ _ h => h.1) (chooses_skel (fm := {}) rfl rfl c
+          { c with oracle := o } _ _ hc hm' h2), hd h2]
         refine .ite (fun _ => .error _) (fun _ => ?_)
         exact (Option.Rel.mapM (fun _ _ h => withAttrs_skel hm _ _ _ h (.inl hret)) hv).bind
           fun _ _ hw => .ok ⟨hf.next (Option.Rel.imp (fun _ _ h => Labels.Rel.of_rel hpr h) hw)
             .none, hm⟩
-    all_goals intro h; cases h
+    all_goals intro h _; cases h
 
 /-- T3b's statement lemma: for every labelling `lab` and payload blocks `pay`, context, oracle `o`,
 thread position `k`, frames related by `Frame.Skel` and memories by `Mem.SkelEq`, a program that
@@ -1232,6 +1246,7 @@ theorem exec_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat → Nat
       exact hr.bind fun r₁ r₂ hr => (Mem.store_skel (Mem.log_skel hm _) hr.1 hr.2 _ _ _ _ _ _).bind
         fun _ _ h => .ok ⟨hf.succ, h⟩
     all_goals exact .error _
+  case fence => exact .ok ⟨hf.succ, hm⟩
 
 /-- Frames related by `Frame.Skel` stay related when both move to statement `n` of block `l`. -/
 theorem Frame.Skel.goto {lab : Labels} {f₁ f₂ : Frame} (hf : f₁.Skel lab f₂) (l n : Nat) :

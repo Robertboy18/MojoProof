@@ -122,6 +122,7 @@ def relabelNode (a b : Nat) : SNode → SNode
     .gepNAfter l pc (relabel a b x) (ys.map (relabel a b)) (es.map (relabelEff a b))
   | .callAt l pc xs => .callAt l pc (xs.map (·.map (relabel a b)))
   | .arg x => .arg (relabel a b x)
+  | .selectR w c x y => .selectR w (relabel a b c) (relabel a b x) (relabel a b y)
 
 /-- The number of local `%n` of `vector_addition`. -/
 def local? (n : String) : Nat :=

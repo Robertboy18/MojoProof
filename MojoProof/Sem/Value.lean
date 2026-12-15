@@ -38,8 +38,10 @@ as bytes, and loads, stores and allocation.
   in LangRef), and a load from another dead block (a returned frame's) is undefined behavior. The
   owner of a thread's local memory (its `alloca`s and `byval` copies) is the thread, of shared
   memory the block of threads: PTX ISA 9.5 makes local memory private to each thread (section 5.1.5)
-  and shared memory accessible to the threads of its cluster (5.1.7; a launch here has no clusters,
-  so a cluster is one block of threads). LLVM's single memory does not say what another thread's
+  and shared memory accessible to the threads of its cluster (5.1.7). A launch's clusters
+  (`Launch.cluster`) give only the cluster registers their values: the semantics has no access
+  to another block's shared memory (no `shared::cluster` address space, no `mapa`), so each
+  block's shared memory is its own threads'. LLVM's single memory does not say what another thread's
   access means.
 * The memory records a trace, newest first, of the accesses of the run (thread, block, offset,
   bytes, write or read, by `atomicrmw` or not, by a load with `!invariant.load` or not) and of

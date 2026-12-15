@@ -73,7 +73,7 @@ areas:
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
         corpus_kernels: 34
-        lean: [MojoProof.Sem.rsqrt, MojoProof.Sem.rsqrtErr, MojoProof.Sem.rsqrtOk, MojoProof.Sem.rpow_le_rsqrtErr, MojoProof.Sem.rsqrtOk_rSqrt, MojoProof.Sem.rsqrtOk_of_rsqrt, MojoProof.Sem.rsqrt_toNatBits, MojoProof.Sem.intrinsic_rsqrt, MojoProof.Sem.rsqrt_close, FloatLib.Floats.Formats.BinaryInterchange.Model.rSqrt, FloatLib.Floats.Formats.BinaryInterchange.Model.toReal_rSqrt_eq_roundAt]
+        lean: [MojoProof.Sem.rsqrt, MojoProof.Sem.rsqrtErr, MojoProof.Sem.rsqrtOk, MojoProof.Sem.rpow_le_rsqrtErr, MojoProof.Sem.rsqrtOk_rSqrt, MojoProof.Sem.rsqrtOk_of_rsqrt, MojoProof.Sem.rsqrt_toNatBits, MojoProof.Sem.intrinsic_chooses, MojoProof.Sem.rsqrt_close, FloatLib.Floats.Formats.BinaryInterchange.Model.rSqrt, FloatLib.Floats.Formats.BinaryInterchange.Model.toReal_rSqrt_eq_roundAt]
         depends: [floats/deliver]
   - id: gpu-model
     title: "The GPU model"
@@ -463,26 +463,106 @@ areas:
   - id: llvm-ir
     title: "LLVM IR constructs"
     readme: roadmap/llvm-ir/README.md
-    levels: {L0: 8, L1: 36, L2: 0, L3: 20, L4: 0}
+    levels: {L0: 14, L1: 37, L2: 0, L3: 20, L4: 0}
     cards:
-      - id: asm-cp-async-cg-shared-global-3
-        title: "Inline asm `cp.async.cg.shared.global` with 3 operands"
+      - id: asm-cp-async-cg
+        title: "Inline asm `AsmCall.cpAsyncCg` (`cp.async.cg.shared.global`)"
         kind: construct
         level: L0
         evidence_present: []
         evidence_scope: {}
         next: "L1 needs a Lean model"
-        corpus_kernels: 5
+        corpus_kernels: 8
         lean: []
         depends: []
-      - id: asm-cp-async-cg-shared-global-4
-        title: "Inline asm `cp.async.cg.shared.global` with 4 operands"
+      - id: asm-cp-async-cg-src
+        title: "Inline asm `AsmCall.cpAsyncCgSrc` (`cp.async.cg.shared.global`)"
         kind: construct
         level: L0
         evidence_present: []
         evidence_scope: {}
         next: "L1 needs a Lean model"
-        corpus_kernels: 5
+        corpus_kernels: 22
+        lean: []
+        depends: []
+      - id: asm-cvt
+        title: "Inline asm `CvtAsm` (7 forms of `cvt.rn.f16x2.e4m3x2`, `cvt.rn.satfinite.e4m3x2.f32`, `cvt.rn.f16x2.e5m2x2`, `cvt.rn.satfinite.e5m2x2.f32`, `ex2.approx.ftz.f32`, `lg2.approx.ftz.f32` and `sqrt.approx.ftz.f32`)"
+        kind: construct
+        level: L0
+        evidence_present: []
+        evidence_scope: {}
+        next: "L1 needs a Lean model"
+        corpus_kernels: 7
+        lean: []
+        depends: []
+      - id: asm-mbar-arrive-expect-tx
+        title: "Inline asm `AsmCall.mbarArriveExpectTx` (`mbarrier.arrive.expect_tx.shared::cta.b64`)"
+        kind: construct
+        level: L0
+        evidence_present: []
+        evidence_scope: {}
+        next: "L1 needs a Lean model"
+        corpus_kernels: 0
+        lean: []
+        depends: []
+      - id: asm-mbar-try-wait
+        title: "Inline asm `AsmCall.mbarTryWait` (`mbarrier.try_wait.parity.shared::cta.b64`)"
+        kind: construct
+        level: L0
+        evidence_present: []
+        evidence_scope: {}
+        next: "L1 needs a Lean model"
+        corpus_kernels: 0
+        lean: []
+        depends: []
+      - id: asm-mbar-try-wait-acq
+        title: "Inline asm `AsmCall.mbarTryWaitAcq` (`mbarrier.try_wait.parity.acquire.cluster.shared::cta.b64`)"
+        kind: construct
+        level: L0
+        evidence_present: []
+        evidence_scope: {}
+        next: "L1 needs a Lean model"
+        corpus_kernels: 0
+        lean: []
+        depends: []
+      - id: asm-mbar-try-wait-hint
+        title: "Inline asm `AsmCall.mbarTryWaitHint` (`mbarrier.try_wait.parity.shared::cta.b64`)"
+        kind: construct
+        level: L0
+        evidence_present: []
+        evidence_scope: {}
+        next: "L1 needs a Lean model"
+        corpus_kernels: 0
+        lean: []
+        depends: []
+      - id: asm-mbar-try-wait-test
+        title: "Inline asm `AsmCall.mbarTryWaitTest` (`mbarrier.try_wait.parity.shared::cta.b64`)"
+        kind: construct
+        level: L0
+        evidence_present: []
+        evidence_scope: {}
+        next: "L1 needs a Lean model"
+        corpus_kernels: 0
+        lean: []
+        depends: []
+      - id: asm-pred
+        title: "Inline asm `PredAsm` (20 forms of `ld.global.b16`, `st.global.b16`, `ld.global.b32`, `st.global.b32`, `ld.global.b64`, `st.global.b64`, `ld.global.v2.b32`, `st.global.v2.b32`, `ld.global.v2.b64`, `st.global.v2.b64`, `ld.global.v4.b32` and `st.global.v4.b32`)"
+        kind: construct
+        level: L0
+        evidence_present: []
+        evidence_scope: {}
+        next: "L1 needs a Lean model"
+        corpus_kernels: 0
+        lean: []
+        depends: []
+      - id: asm-redux
+        title: "Inline asm `ReduxAsm` (34 forms of `redux.sync.add.u32`, `redux.sync.add.s32`, `redux.sync.and.b32`, `redux.sync.or.b32`, `redux.sync.xor.b32`, `redux.sync.min.u32`, `redux.sync.max.u32`, `redux.sync.min.s32`, `redux.sync.max.s32`, `redux.sync.min.f32`, `redux.sync.min.NaN.f32`, `redux.sync.min.abs.f32`, `redux.sync.min.abs.NaN.f32`, `redux.sync.max.f32`, `redux.sync.max.NaN.f32`, `redux.sync.max.abs.f32` and `redux.sync.max.abs.NaN.f32`)"
+        kind: construct
+        level: L0
+        evidence_present: []
+        evidence_scope: {}
+        next: "L1 needs a Lean model"
+        corpus_kernels: 0
         lean: []
         depends: []
       - id: inst-add
@@ -492,7 +572,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 128
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.intBin, MojoProof.Sym.exec_bin]
         depends: []
       - id: inst-addrspacecast
@@ -502,7 +582,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 32
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sym.exec_cast]
         depends: []
       - id: inst-alloca
@@ -512,7 +592,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 71
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sym.exec_alloca]
         depends: []
       - id: inst-and
@@ -522,7 +602,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 42
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.intBin, MojoProof.Sym.exec_bin]
         depends: []
       - id: inst-ashr
@@ -532,7 +612,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 37
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.intBin, MojoProof.Sym.exec_bin]
         depends: []
       - id: inst-atomicrmw
@@ -552,7 +632,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 36
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.bitcast, MojoProof.Sym.exec_cast]
         depends: []
       - id: inst-call
@@ -562,7 +642,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 128
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sym.exec_sreg, MojoProof.Sym.exec_laneid, MojoProof.Sym.exec_griddep, MojoProof.Sym.exec_minmax, MojoProof.Sym.exec_argsOnly, MojoProof.Sym.exec_lifetime]
         depends: []
       - id: inst-extractelement
@@ -572,7 +652,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 57
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sym.exec_extractelement]
         depends: []
       - id: inst-extractvalue
@@ -582,7 +662,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 122
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sym.exec_extract]
         depends: []
       - id: inst-fadd
@@ -592,7 +672,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 91
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.floatBin, MojoProof.Sym.exec_fbin, MojoProof.Sym.exec_fbinC]
         depends: []
       - id: inst-fdiv
@@ -602,7 +682,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 36
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.floatBin, MojoProof.Sym.exec_fbin, MojoProof.Sym.exec_fbinC]
         depends: []
       - id: inst-fmul
@@ -612,7 +692,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 77
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.floatBin, MojoProof.Sym.exec_fbin, MojoProof.Sym.exec_fbinC]
         depends: []
       - id: inst-fpext
@@ -622,7 +702,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 11
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.floatCast, MojoProof.Sym.exec_cast]
         depends: []
       - id: inst-fptrunc
@@ -632,7 +712,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 8
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.floatCast, MojoProof.Sym.exec_cast]
         depends: []
       - id: inst-fsub
@@ -642,7 +722,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 38
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.floatBin, MojoProof.Sym.exec_fbin, MojoProof.Sym.exec_fbinC]
         depends: []
       - id: inst-getelementptr
@@ -652,7 +732,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 128
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sym.exec_gep]
         depends: []
       - id: inst-icmp
@@ -662,7 +742,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 128
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.LLVM.ICmp.holds, MojoProof.Sym.exec_icmp]
         depends: []
       - id: inst-insertelement
@@ -672,7 +752,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 53
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sym.exec_insertelement]
         depends: []
       - id: inst-insertvalue
@@ -682,7 +762,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 68
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sym.exec_insertvalue]
         depends: []
       - id: inst-load
@@ -692,7 +772,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 128
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sym.exec_load]
         depends: []
       - id: inst-lshr
@@ -702,7 +782,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 20
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.intBin, MojoProof.Sym.exec_bin]
         depends: []
       - id: inst-mul
@@ -712,7 +792,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 122
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.intBin, MojoProof.Sym.exec_bin]
         depends: []
       - id: inst-or
@@ -722,7 +802,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 49
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.intBin, MojoProof.Sym.exec_bin]
         depends: []
       - id: inst-phi
@@ -732,7 +812,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 111
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec]
         depends: []
       - id: inst-ptrtoint
@@ -742,7 +822,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 42
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sym.exec_cast]
         depends: []
       - id: inst-sdiv
@@ -752,7 +832,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 44
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.intBin, MojoProof.Sym.exec_bin]
         depends: []
       - id: inst-select
@@ -762,7 +842,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 120
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sym.exec_select]
         depends: []
       - id: inst-sext
@@ -772,7 +852,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 127
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.intCast, MojoProof.Sym.exec_cast]
         depends: []
       - id: inst-shl
@@ -782,7 +862,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 9
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.intBin, MojoProof.Sym.exec_bin]
         depends: []
       - id: inst-shufflevector
@@ -792,7 +872,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 42
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec]
         depends: []
       - id: inst-sitofp
@@ -812,7 +892,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 128
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sym.exec_store]
         depends: []
       - id: inst-sub
@@ -822,7 +902,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 80
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.intBin, MojoProof.Sym.exec_bin]
         depends: []
       - id: inst-trunc
@@ -832,7 +912,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 119
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.intCast, MojoProof.Sym.exec_cast]
         depends: []
       - id: inst-udiv
@@ -842,7 +922,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 71
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.intBin, MojoProof.Sym.exec_bin]
         depends: []
       - id: inst-urem
@@ -852,7 +932,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 30
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.intBin, MojoProof.Sym.exec_bin]
         depends: []
       - id: inst-xor
@@ -862,7 +942,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 87
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.intBin, MojoProof.Sym.exec_bin]
         depends: []
       - id: inst-zext
@@ -872,7 +952,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 120
         lean: [MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.intCast, MojoProof.Sym.exec_cast]
         depends: []
       - id: intrinsic-barrier
@@ -882,7 +962,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 56
         lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic]
         depends: []
       - id: intrinsic-cpasynccommit
@@ -892,7 +972,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 24
         lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic]
         depends: []
       - id: intrinsic-cpasyncwait
@@ -902,7 +982,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 24
         lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic]
         depends: []
       - id: intrinsic-extract
@@ -912,7 +992,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 30
         lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sym.exec_argsOnly]
         depends: []
       - id: intrinsic-fminmax
@@ -922,7 +1002,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 36
         lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic]
         depends: []
       - id: intrinsic-griddeplaunch
@@ -932,7 +1012,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 12
         lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sym.exec_griddep]
         depends: []
       - id: intrinsic-griddepwait
@@ -942,7 +1022,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 12
         lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sym.exec_griddep]
         depends: []
       - id: intrinsic-laneid
@@ -952,7 +1032,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 73
         lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sym.exec_laneid]
         depends: []
       - id: intrinsic-ldmatrix
@@ -962,7 +1042,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L1 needs a Lean model"
-        corpus_kernels: 5
+        corpus_kernels: 24
         lean: []
         depends: []
       - id: intrinsic-lifetime
@@ -972,7 +1052,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 71
         lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sem.lifetimeStarted, MojoProof.Sym.exec_lifetime]
         depends: []
       - id: intrinsic-minmax
@@ -982,7 +1062,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 91
         lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sem.intMinMax, MojoProof.Sym.exec_minmax, MojoProof.Sym.exec_argsOnly]
         depends: []
       - id: intrinsic-mma
@@ -992,7 +1072,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L1 needs a Lean model"
-        corpus_kernels: 5
+        corpus_kernels: 29
         lean: []
         depends: []
       - id: intrinsic-reduceand
@@ -1002,7 +1082,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 18
         lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sym.exec_argsOnly]
         depends: []
       - id: intrinsic-rsqrtapprox
@@ -1012,7 +1092,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 36
         lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sem.rsqrt, MojoProof.Sem.rsqrtOk]
         depends: []
       - id: intrinsic-shfl
@@ -1022,7 +1102,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 66
         lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sem.shflSource]
         depends: []
       - id: intrinsic-sreg
@@ -1032,7 +1112,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 120
         lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sym.exec_sreg]
         depends: []
       - id: intrinsic-stepvector
@@ -1042,28 +1122,18 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
-        corpus_kernels: 5
+        corpus_kernels: 18
         lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sym.exec_argsOnly]
         depends: []
-      - id: refused-asm-cvt-rn-f16x2-e4m3x2-2
-        title: "Refused: inline asm `cvt.rn.f16x2.e4m3x2` with 2 operands"
+      - id: intrinsic-trap
+        title: "The intrinsic family `Intrinsic.trap`"
         kind: construct
-        level: L0
+        level: L1
         evidence_present: []
         evidence_scope: {}
-        next: "L1 needs a Lean model"
-        corpus_kernels: 4
-        lean: []
-        depends: []
-      - id: refused-asm-cvt-rn-satfinite-e4m3x2-f32-3
-        title: "Refused: inline asm `cvt.rn.satfinite.e4m3x2.f32` with 3 operands"
-        kind: construct
-        level: L0
-        evidence_present: []
-        evidence_scope: {}
-        next: "L1 needs a Lean model"
-        corpus_kernels: 3
-        lean: []
+        next: "L2 needs a recorded GPU run (a conformance test, not a proof)"
+        corpus_kernels: 1
+        lean: [MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sym.exec_argsOnly]
         depends: []
       - id: refused-load-atomic
         title: "Refused: `load atomic`"
@@ -1092,7 +1162,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 120
         lean: [MojoProof.LLVM.Parser.terminator, MojoProof.LLVM.Term, MojoProof.Sem.step, MojoProof.Sym.SState.exit_sound, MojoProof.Sym.SState.exitAt_sound]
         depends: []
       - id: term-ret
@@ -1102,7 +1172,7 @@ areas:
         evidence_present: []
         evidence_scope: {}
         next: "top level"
-        corpus_kernels: 5
+        corpus_kernels: 128
         lean: [MojoProof.LLVM.Parser.terminator, MojoProof.LLVM.Term, MojoProof.Sem.step, MojoProof.Sym.SState.exit_sound]
         depends: []
   - id: std-math

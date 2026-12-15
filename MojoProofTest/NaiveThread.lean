@@ -3,6 +3,7 @@ import MojoProofTest.SymSelect
 import MojoProofTest.NaiveRun
 import MojoProof.Sym.KernelMat
 import MojoProof.Sym.LoopFacts
+import MojoProofTest.KernelRfl
 
 /-!
 # The naive matmul kernel's thread: every thread from premises, and one launch
@@ -46,6 +47,9 @@ which stores the accumulator `%48` to its cell of `C` and returns.
   the one in bounds) multiplies row 0 of `NaiveRun.aw` by row 0 of `NaiveRun.bw`, under an
   oracle that fuses the `fadd` at step 73.
 * `reg_of_bits`, `reg_of_float`: a register's value from a `decide +kernel` check.
+* `VN0_fn`: thread 0's entry frame runs the function of `naive`, by the kernel
+  (`kernel_rfl`: the elaborator's `rfl` evaluates the start's check again inside
+  `thread0_chain`).
 * `thread0_chain`, `thread0`: `thread_run`'s premises at thread 0, closed by `decide +kernel`, and
   the thread's run from `Grid.start`'s entry frame to `ret` (`Runs.of_chainsWith true`): cell
   `(0, 0)` holds `dotLoop` under the oracle numbers of steps 54, 55, 72 and 73, those of `oN`.
@@ -379,6 +383,10 @@ def QN (me : Mem) : Prop :=
   me.load naive.prog.layout (cN 0).who 0 (.fp .float) ⟨1, 0⟩ (some 4) =
     .ok (.ofFloat .float (dotLoop true (oN (cN 0) 0) (Model.zero _ false) psN))
 
+/-- Thread 0's entry valuation runs the function of `naive`: the head frame of thread 0 at the start
+(evaluated by the kernel). -/
+theorem VN0_fn : (VN 0).fn = naive.fn_0 := by kernel_rfl
+
 /-- **The premises of `thread_run` at thread 0 of the launch**, closed by evaluation: the
 thread's run from `VN 0` through `chainN` to `ret` leaves cell `(0, 0)` of `QN`. -/
 theorem thread0_chain : ∃ C ∈ [chainN], RetLsWith true QN C.loops (VN 0) C.l C.ds C.S C.E := by
@@ -391,7 +399,7 @@ theorem thread0_chain : ∃ C ∈ [chainN], RetLsWith true QN C.loops (VN 0) C.l
     obtain ⟨-, -, hk0, -, -, hkj, -⟩ := steps (VN 0) (head (VN 0)) j'
     obtain rfl : j' = j := by omega
     exact ⟨rfl, hj'⟩
-  refine thread_run (G := GN) rfl psN ⟨hE.1.1, hE.1.2.1⟩
+  refine thread_run (G := GN) VN0_fn psN ⟨hE.1.1, hE.1.2.1⟩
     ⟨⟨reg_of_bits (by decide +kernel), reg_of_float (by decide +kernel)⟩, 0, by omega, rfl⟩ ?_ ?_
   · intro j hj W _ hk hI hG
     obtain ⟨rfl, -⟩ := hfix j W hk hG

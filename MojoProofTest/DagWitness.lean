@@ -88,7 +88,8 @@ def runW (k : Nat) : Option (List Nat × Thread × Mem) :=
   | .error _ => true
 
 -- thread 0's run takes the entry block 6, block 108 (the load of `x` that `%20` guards) and 26
--- more to the `ret`; thread 1's skips 108 and takes 25 blocks in all
+-- more to the `ret` (`MojoProofTest.DagChain` compares the whole list with `labels0`); thread 1's
+-- skips 108 and takes 25 blocks in all
 #guard (runW 0).map (·.1.length) == some 28
 #guard (runW 0).map (·.1.take 2) == some [6, 108]
 #guard (runW 1).map (·.1.take 2) == some [6, 109]

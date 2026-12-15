@@ -1,7 +1,7 @@
-import MojoProof.Sym.Block
+import MojoProof.Sym.CallSeg
 
 /-!
-# Segments of a block that end at a collective call or a lifetime marker
+# Segments of a block that end at a collective call, a lifetime marker or a defined function's call
 
 A thread's step at a call of the barrier or of a warp shuffle is `.wait i args fn` (`step`,
 `exec`: `intrinsic` gives no result for them), and the grid layer resumes the thread with the
@@ -50,9 +50,14 @@ the summary of a segment of a block that ends at one:
   `Piece.ThroughTo` whose continuation is the rest of the block to its end, and `Piece.through`
   is `Piece.throughTo` with `Block.sound_withAt` there. `summarizeSegs_pieces` and
   `Piece.Through.seg`: with collectives only, the same segments and `Seg.Through`.
-* `pieceStops P b alloca`: the positions of block `b`'s calls of a collective and, with the
-  `alloca` flag off, of a lifetime marker, by the callee's name: the stops that
-  `summarizePieces` takes (MojoProofTest/SymStops.lean: gemv_kernel's hand list is its value).
+* Calls of defined functions (`Piece.call`): a segment may also end at a call of a function the
+  module defines (`summarizeCall`, MojoProof/Sym/CallSeg.lean); at it the step pushes the callee's
+  frame (`Seg.call`), the callee runs along any path of it that the path checker accepts from its
+  first block to `ret void` (`Block.sound_retWith` under the caller's frame), and the thread
+  returns to the position after the call, where the next segment starts (`Piece.throughTo`).
+* `pieceStops P b alloca`: the positions of block `b`'s calls of a collective, of a defined
+  function and, with the `alloca` flag off, of a lifetime marker, by the callee's name: the stops
+  that `summarizePieces` takes (MojoProofTest/SymStops.lean: gemv_kernel's hand list is its value).
 * The `alloca` flag: `summarizeTo`, `summarizeLife`, `summarizePiece` and `summarizePieces` take
   the block checker's flag (`SState.alloca`, off by default), so a segment, and the rest after
   the last call (`summarizeAt`), may make `alloca`s (`SEff.alloca`); `Waits`, `Seg.life` and
@@ -191,29 +196,6 @@ def Waits (c : Ctx) (t : Thread) (m : Mem) (f : Frame) (rest : List Frame) :
       SEff.run V (vals V S.nodes) S.effs = .ok me ∧
       S.args.mapM (·.eval V (vals V S.nodes)) = .ok ws ∧
       step c ⟨fe :: rest, V.k + S.len⟩ me = .ok (.wait S.call.intr ws fd)
-
-/-- Terms that each evaluate have values. -/
-theorem SVal.mapM_ok {V : Valuation} {vs : List (Except Fault Val)} :
-    ∀ {xs : List SVal}, (∀ x ∈ xs, ∃ v, x.eval V vs = .ok v) →
-      ∃ ws, xs.mapM (·.eval V vs) = .ok ws
-  | [], _ => ⟨[], rfl⟩
-  | x :: xs, h => by
-    obtain ⟨w, hw⟩ := h x List.mem_cons_self
-    obtain ⟨ws, hws⟩ := SVal.mapM_ok fun y hy => h y (List.mem_cons_of_mem x hy)
-    exact ⟨w :: ws, by simp only [List.mapM_cons, hw, hws, bind, Except.bind, pure, Except.pure]⟩
-
-/-- For every layout and memory, the arguments `exec` passes to a declaration whose parameters,
-as many as the arguments, have no attributes, with no call-site attributes, are the arguments'
-values: `withAttrs` with no attribute keeps each (`withAttrs_nil`). -/
-theorem mapM_withAttrs_nil {l : Layout} {m : Mem} {s : Scope} {ps : List Param}
-    {args : List (TValue × List Attr)} {vs : List Val} (hp : ps.all (·.attrs.isEmpty) = true)
-    (ha : args.all (·.2.isEmpty) = true) (hl : ps.length = args.length)
-    (hv : args.mapM (fun a => evalTV s a.1) = .ok vs) :
-    ((ps.zip vs).zip args).mapM
-      (fun x => withAttrs l m x.1.1.ty (x.1.1.attrs ++ x.2.2) x.1.2) = .ok vs :=
-  mapM_withAttrs_keep (fun p h v => by
-    rw [List.isEmpty_iff.1 (List.all_eq_true.1 hp p h)]
-    exact withAttrs_nil ..) ha hl hv
 
 /-- `exec` of a call that waits: for every context, scope, step count and frame, a statement
 whose metadata `checkMd` accepts that calls, with no fast-math flags and no call-site
@@ -685,23 +667,29 @@ The segments of a block, each ending at a collective call or at a lifetime marke
 statements after the last of them: the thread runs the block through them in turn. -/
 
 /-- A segment of a block (`summarizePiece`): one that ends at a collective call, with its
-summary (`summarizeTo`), or one that ends at a lifetime marker, with what `summarizeLife` gives
-and its number of statements. -/
+summary (`summarizeTo`), one that ends at a lifetime marker, with what `summarizeLife` gives and
+its number of statements, or one that ends at a call of a defined function, with what
+`summarizeCall` gives (MojoProof/Sym/CallSeg.lean) and its number of statements. -/
 inductive Piece where
   /-- A segment that ends at a collective call, with its summary. -/
   | coll (S : SegSummary)
   /-- A segment of `len` statements that ends at a lifetime marker: the state after them,
   whether the marker starts the lifetime, and the pointer's term. -/
   | life (σ : SState) (start : Bool) (x : SVal) (len : Nat)
+  /-- A segment of `len` statements that ends at a call of the defined function named `g`: the
+  state after them, the callee's name and the argument terms. -/
+  | call (σ : SState) (g : String) (xs : List SVal) (len : Nat)
 
 /-- The segment of block `lbl` of `fn` from position `p0` that ends at the call at position
 `p1`: the collective's (`summarizeTo`) when it gives one, else the lifetime marker's
-(`summarizeLife`, with `p1 - p0` statements); `none` when both are `none`. -/
+(`summarizeLife`, with `p1 - p0` statements), else the defined function's (`summarizeCall`, with
+`p1 - p0` statements); `none` when all three are `none`. -/
 def summarizePiece (P : Program) (fn : Func) (lbl p0 p1 : Nat) (alloca : Bool := false) :
     Option Piece :=
   match summarizeTo P fn lbl p0 p1 alloca with
   | some S => some (.coll S)
-  | none => (summarizeLife P fn lbl p0 p1 alloca).map fun r => .life r.1 r.2.1 r.2.2 (p1 - p0)
+  | none => ((summarizeLife P fn lbl p0 p1 alloca).map fun r => .life r.1 r.2.1 r.2.2 (p1 - p0)).or
+      ((summarizeCall P fn lbl p0 p1 alloca).map fun r => .call r.1 r.2.1.name r.2.2 (p1 - p0))
 
 /-- The segments of block `lbl` of `fn` from position `p0` that end at the collective calls and
 lifetime markers at positions `ps` (`summarizePiece`, each from the position after the previous
@@ -722,16 +710,19 @@ of `b`'s statements that call a function that `P.intrinsics` names a collective 
 barrier or a warp shuffle), where only a segment can end (`summarizeTo`, `SState.waitAt`: the
 block checker's statement case has no collective), and, with the flag off, those that call one
 it names `lifetime start`, where a segment ends (`summarizeLife`, `SState.lifeAt`), since only
-the statement case with the flag on takes a lifetime marker (`SEff.live`). It reads the callee's
-name only: whether `SState.waitAt` or `SState.lifeAt` takes the call (fast-math flags,
-attributes, declaration, arguments) is `summarizePieces`' check, which gives `none` otherwise.
+the statement case with the flag on takes a lifetime marker (`SEff.live`), and those that call a
+function of `P`'s module with blocks, a defined function, where only a segment can end
+(`summarizeCall`, `SState.callOf`: the block checker's statement case has no such call). It reads
+the callee's name only: whether `SState.waitAt`, `SState.lifeAt` or `SState.callOf` takes the
+call (fast-math flags, attributes, declaration, arguments) is `summarizePieces`' check, which
+gives `none` otherwise.
 It needs no soundness theorem of its own: `Piece.through` holds at every list of positions at
 which `summarizePieces` gives segments. -/
 def pieceStops (P : Program) (b : LLVM.Block) (alloca : Bool := false) : List Nat :=
   (List.range b.stmts.size).filter fun j => match b.stmts[j]?.map Stmt.inst with
     | some (.call _ _ (.fn g) _) => match P.intrinsics.lookup g with
       | some i => (Coll.of i).isSome || (!alloca && i matches .lifetime _)
-      | none => false
+      | none => P.module.funcs.any fun fd => fd.name == g && !fd.blocks.isEmpty
     | _ => false
 
 /-- The run on one thread of the segments `Ss` of block `lbl`, then the continuation `K` on the
@@ -748,7 +739,20 @@ reach, at step count `t.k + n`, a frame `fe` at position `f.pc + n` of `f`'s fun
 registers and `fmul contract` operands, on the memory `me` `σ`'s effects make, `x` is a value `v`,
 and for every memory `m'` that `intrinsic` gives with no value on `v` the step there moves, on
 `m'`, to `fe` at the next position, from which the thread runs the other segments with the same
-`w`. With no segment left: `K t m f`. -/
+`w`. With a defined function's segment of `n` statements, state `σ`, callee name `g` and argument
+terms `xs` first: if each argument term evaluates, `σ`'s effects run and `σ`'s obligations hold
+under `V`, the thread's steps reach, at step count `t.k + n`, a frame `fe` with the facts above,
+on the memory `me` the effects make, the argument terms have values `ws`, the program's module
+has a function `fd` of name `g` (the first, as the call finds it), and, if `fd` is `norecurse`
+only when no frame of the stack runs a function of its name, the step there pushes `fd`'s frame
+`fc` (position 0 of `fd`'s first block, `calleeRegs fd ws`, no `fmul contract` operands, no
+`alloca` block) above `fe` recording the call; and for every path of `fd` from `fc`'s block that
+the path checker accepts without `fmul contract` from position 0 (`coversPathWith false`), whose
+premises hold from `fc`'s entry valuation (`WalkWith false`) and whose last exit is `ret void`,
+the last block's effects make a memory `me'`, the thread's steps run the callee and return to
+`fe`'s function at the position after the call, at step count `t.k + n + 1 + pathLen S ps + 1`,
+on `me'` (the callee's frame has no `alloca` block to end), from which the thread runs the other
+segments with the same `w`. With no segment left: `K t m f`. -/
 def Piece.ThroughTo (c : Ctx) (lbl : Nat) (rest : List Frame) (K : Thread → Mem → Frame → Prop) :
     List Piece → (Nat → Option Val × Mem) → Thread → Mem → Frame → Prop
   | [], _, t, m, f => K t m f
@@ -789,6 +793,43 @@ def Piece.ThroughTo (c : Ctx) (lbl : Nat) (rest : List Frame) (K : Thread → Me
           .ok (.next ⟨{ fe with pc := fe.pc + 1 } :: rest, t.k + n + 1⟩ m') ∧
         Piece.ThroughTo c lbl rest K Ss w ⟨{ fe with pc := fe.pc + 1 } :: rest, t.k + n + 1⟩ m'
           { fe with pc := fe.pc + 1 }
+  | .call σ g xs n :: Ss, w, t, m, f =>
+    (∀ d ∈ xs.map Cond.ok ++ .mem σ.effs :: σ.obls, d.Holds (Valuation.entry c t.k m f)
+      (vals (Valuation.entry c t.k m f) σ.nodes)) →
+    ∃ fe me ws, Steps c t m ⟨fe :: rest, t.k + n⟩ me ∧ fe.fn = f.fn ∧ fe.label = lbl ∧
+      fe.pc = f.pc + n ∧
+      fe.allocas = SEff.blocks (Valuation.entry c t.k m f) σ.effs ++ f.allocas ∧ fe.dest = f.dest ∧
+      (∀ r, fe.regs r = regVal (Valuation.entry c t.k m f)
+        (vals (Valuation.entry c t.k m f) σ.nodes) σ.regs r) ∧
+      (∀ r, fe.prods r = regProdIn (Valuation.entry c t.k m f)
+        (vals (Valuation.entry c t.k m f) σ.nodes) σ.nodes σ.regs r) ∧
+      SEff.run (Valuation.entry c t.k m f) (vals (Valuation.entry c t.k m f) σ.nodes) σ.effs =
+        .ok me ∧
+      xs.mapM (·.eval (Valuation.entry c t.k m f) (vals (Valuation.entry c t.k m f) σ.nodes)) =
+        .ok ws ∧
+      ∃ fd, c.prog.module.funcs.find? (·.name == g) = some fd ∧
+      (((fd.attrs c.prog.module).contains (.flag "norecurse") = true →
+          (fe :: rest).any (·.fn.name == fd.name) = false) →
+        ∃ fc, step c ⟨fe :: rest, t.k + n⟩ me = .ok (.next
+            ⟨fc :: { fe with calls := (fe.label, fe.pc) :: fe.calls } :: rest, t.k + n + 1⟩ me) ∧
+          fc.fn = fd ∧ (fd.blocks[0]?.map (·.label)) = some fc.label ∧ fc.pc = 0 ∧
+          fc.regs = calleeRegs fd ws ∧ fc.prods = (fun _ => none) ∧ fc.allocas = [] ∧
+          ∀ (ps : List (Nat × List Cond × Summary)) (ds : List Cond) (S : Summary),
+            coversPathWith false c.prog fd 0 ((fc.label, ds, S) :: ps) = true →
+            WalkWith false (Valuation.entry c (t.k + n + 1) me fc) ((fc.label, ds, S) :: ps) →
+            ((Valuation.entry c (t.k + n + 1) me fc).lastWith false fc.label S ps).2.2.exit =
+              .ret →
+            ∃ me', SEff.run ((Valuation.entry c (t.k + n + 1) me fc).lastWith false fc.label S ps).1
+                (vals ((Valuation.entry c (t.k + n + 1) me fc).lastWith false fc.label S ps).1
+                  ((Valuation.entry c (t.k + n + 1) me fc).lastWith false fc.label S ps).2.2.nodes)
+                ((Valuation.entry c (t.k + n + 1) me fc).lastWith false fc.label S ps).2.2.effs =
+                .ok me' ∧
+              Steps c t m ⟨{ fe with calls := (fe.label, fe.pc) :: fe.calls, pc := fe.pc + 1 } ::
+                rest, t.k + n + 1 + pathLen S ps + 1⟩ me' ∧
+              Piece.ThroughTo c lbl rest K Ss w
+                ⟨{ fe with calls := (fe.label, fe.pc) :: fe.calls, pc := fe.pc + 1 } :: rest,
+                  t.k + n + 1 + pathLen S ps + 1⟩ me'
+                { fe with calls := (fe.label, fe.pc) :: fe.calls, pc := fe.pc + 1 })
 
 /-- The run on one thread of the segments `Ss` of block `lbl`, then of its statements after the
 last call, with summary `L` (`Piece.ThroughTo` whose continuation is the block's end): with no
@@ -865,15 +906,33 @@ theorem Piece.throughTo {P : Program} {fn : Func} {lbl : Nat} {alloca : Bool} {c
         refine ⟨fe, me, ws, fd, hSt, hfe, hle, hpc, ha, hd, hr, hpr, hm, hws, hw, fr, hres, ?_⟩
         exact ih hR hK (fun i => w (i + 1)) rfl (h1.trans (hfe.trans hfn)) (h2.trans hle)
           (by rw [h3, hpc, hp, hlen])
-      · obtain ⟨⟨σ, s, x⟩, hL, he⟩ := Option.map_eq_some_iff.1 hS
-        cases he
-        intro hds
-        obtain ⟨h01, fe, me, v, hSt, hfe, hle, hpc, ha, hd, hr, hpr, hm, hx, hst⟩ :=
-          Seg.life hL hP ht hfn hl hp hds
-        refine ⟨fe, me, v, hSt, hfe.trans hfn.symm, hle, by omega, ha, hd, hr, hpr, hm, hx,
-          fun m' hi => ?_⟩
-        rw [hpc]
-        exact ⟨hst m' hi, ih hR hK w rfl hfe hle rfl⟩
+      · rcases Option.or_eq_some_iff.1 hS with hS | ⟨-, hS⟩
+        · obtain ⟨⟨σ, s, x⟩, hL, he⟩ := Option.map_eq_some_iff.1 hS
+          cases he
+          intro hds
+          obtain ⟨h01, fe, me, v, hSt, hfe, hle, hpc, ha, hd, hr, hpr, hm, hx, hst⟩ :=
+            Seg.life hL hP ht hfn hl hp hds
+          refine ⟨fe, me, v, hSt, hfe.trans hfn.symm, hle, by omega, ha, hd, hr, hpr, hm, hx,
+            fun m' hi => ?_⟩
+          rw [hpc]
+          exact ⟨hst m' hi, ih hR hK w rfl hfe hle rfl⟩
+        · obtain ⟨⟨σ, g, xs⟩, hC, he⟩ := Option.map_eq_some_iff.1 hS
+          cases he
+          intro hds
+          obtain ⟨h01, fe, me, ws, hSt, hfe, hle, hpc, ha, hd, hr, hpr, hm, hws, hst⟩ :=
+            Seg.call hC hP ht hfn hl hp hds
+          refine ⟨fe, me, ws, hSt, hfe.trans hfn.symm, hle, by omega, ha, hd, hr, hpr, hm, hws,
+            g, by rw [hP]; exact summarizeCall_find hC, fun hrec => ?_⟩
+          obtain ⟨fc, hs, hfc, hlab, hpc0, hreg, hprod, hal⟩ := hst hrec
+          refine ⟨fc, hs, hfc, hlab, hpc0, hreg, hprod, hal, fun cps ds S hc hW hret => ?_⟩
+          obtain ⟨fe₂, me₂, hS₂, hrun, hst₂⟩ := Block.sound_retWith (alloca := false)
+            (contract := false) (c := c) (P := c.prog) (fn := g) rfl hc
+            (t := ⟨fc :: { fe with calls := (fe.label, fe.pc) :: fe.calls } :: rest,
+              t.k + (p1 - p0) + 1⟩) rfl hfc rfl hpc0 hW rfl hret
+          simp only [Valuation.allocsWith_nil cps hc, List.nil_append, hal, List.foldl_nil,
+            Frame.set_none] at hst₂
+          refine ⟨me₂, hrun, hSt.trans_step hs (hS₂.trans_step hst₂ (.refl _ _)), ?_⟩
+          exact ih hR hK w rfl (hfe.trans rfl) hle (by rw [hpc])
     · cases h
 
 /-- **A block through its collectives and lifetime markers on one thread**, for every flag

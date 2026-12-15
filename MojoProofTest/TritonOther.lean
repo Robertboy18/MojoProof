@@ -12,10 +12,10 @@ in block 24, whose `phi` `%15` block 6's edge sets to the constant 0. Read on th
 (`Kernel.edges`), the eight paths of each file give a footprint (`Kernel.footOf`): on the four
 through block 6's edge, block 24's obligation `Cond.ok (.reg 15)` is that constant, which
 `Kernel.oblOk` reads by `Kernel.wordR` (no other of its readers reads it). With the constant
-replaced by `undef` or `poison` in the kernel (`constPhi`), the block checker refuses block 6 (it
-has no summary), so the kernel has no paths and no footprint; with block 6's entry for `%15` that
-constant's node (`constAt15`), `Kernel.wordR` reads no word and `Kernel.oblOk` refuses the
-`bitcast` of `%15` (`reads15`).
+replaced by `undef` or `poison` in the kernel (`constPhi`), the block checker gives block 6 a
+summary whose edge entry for `%15` is that constant's node (`SState.phiOp`), so the kernel has its
+paths; with block 6's entry for `%15` that constant's node (`constAt15`), `Kernel.wordR` reads no
+word and `Kernel.oblOk` refuses the `bitcast` of `%15` (`reads15`).
 
 Each file's footprint family by `mojo_foot`, on the paths' edges as `vadd128_foot`
 (MojoProofTest/TritonFoot.lean): `other32_foot`, `other16_foot` and `otherBf16_foot`,
@@ -117,13 +117,13 @@ example (fn : Func) : constPhi .undef fn = { fn with blocks := fn.blocks.map fun
       | _ => st } } := rfl
 
 -- With the constant `undef` or `poison`, the mutant kernel differs from the file's, and the block
--- checker refuses its block 6 (no summary, at no other block: a `phi`'s entry is a register, an
--- integer constant, `null` or a float constant, `SState.op`), so it has no paths and no
--- footprint.
+-- checker gives every block a summary (block 6's edge entry for `%15` is the `phi` operand's node
+-- `SNode.constAt 24 0 0`, which the start state holds, `edgeConsts`, `SState.phiOp`), so the
+-- kernel has its paths.
 #guard others.all fun (P, fn) => [Value.undef, .poison].all fun c =>
   let g := constPhi c fn
-  g != fn && (edgePaths P g).isNone && (g.blocks.toList.filter fun b => (summarizeAt false P g
-    b.label (phiCount g b.label) (fun σ tm => σ.exitAt g b.label tm)).isNone).map (·.label) == [6]
+  g != fn && (edgePaths P g).isSome && g.blocks.toList.all fun b => (summarizeAt false P g
+    b.label (phiCount g b.label) (fun σ tm => σ.exitAt g b.label tm)).isSome
 
 /-- Block 24's context on the f32 file's fifth path read on its edges (blocks 6, 24, 26, 27, 29,
 30): its summary, then block 6's on its edge, which sets the `phi` `%15` to the constant `0`
@@ -135,9 +135,9 @@ def ctx24 : List Summary :=
 
 /-- Context `ctx` with its second block's entry for `%15` (block 6's, in `ctx24`) a node appended
 to that block's table, `SNode.constAt 24 0 0`: the constant that is operand 0 of block 24's
-statement 0, the `phi`'s value from block 6. Written by hand: the block checker gives no summary
-with it (it refuses the `phi`'s `undef` and `poison`, above); its nodes of constants by type are
-an `insertvalue`'s, an `insertelement`'s or a `store`'s. -/
+statement 0, the `phi`'s value from block 6. Written by hand on the file's summaries, whose
+block 6 has the constant `0` there; at the mutants the block checker puts the node at the head of
+block 6's table (`edgeConsts`). -/
 def constAt15 : List Summary → List Summary
   | S :: E :: pre =>
     let E' : Summary := { E with

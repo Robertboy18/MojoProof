@@ -6,6 +6,7 @@ ref: PTX ISA 9.5 #parallel-synchronization-and-communication-instructions-gridde
 quote: "Control execution of dependent grids."
 lean: MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sym.exec_griddep
 corpus: tests/corpus/mgemm/g_matmul_split_k_reduce_r2_w16_b256_gs_False_623520a3.nvptx.ll, tests/corpus/mgemm/g_matmul_split_k_reduce_r2_w16_b256_gs_False_fee81d5b.nvptx.ll, tests/corpus/mgemm/g_matmul_split_k_reduce_r2_w16_b256_gs_True_2e0d4661.nvptx.ll, tests/corpus/mgemm/g_matmul_split_k_reduce_r2_w16_b256_gs_True_7946e0b2.nvptx.ll, tests/corpus/mgemm/g_matmul_split_k_reduce_r2_w4_b256_gs_False_506bb3e7.nvptx.ll
+files: 12
 tests: MojoProofTest.Rule, MojoProofTest.Corpus, MojoProofTest.Modelled
 upstream:
 level: L1
@@ -18,7 +19,7 @@ PTX ISA's section on the instruction NVPTX lowers it to (the quote is the sectio
 
 ## Corpus
 
-12 of the 127 corpus files use it (12 uses); `corpus` lists the first 5 in path order. The members called: `llvm.nvvm.griddepcontrol.launch.dependents`.
+12 of the 128 corpus files use it (12 uses); `corpus` lists the first 5 in path order. The members called: `llvm.nvvm.griddepcontrol.launch.dependents`.
 
 ## Out of scope
 

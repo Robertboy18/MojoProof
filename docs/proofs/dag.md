@@ -18,7 +18,7 @@ buffer (`args[s]? = some (.ptr ⟨cb, 0⟩)`, :617) at its first memory of at le
 all met at one launch. For every function of at least one block, whose edges pass the order check
 and whose every block the block checker accepts, its edge chains pass the tree check
 (`Kernel.treeOk_chains`); the block checker refuses a block ending in `unreachable`, and the
-tree check fails at a reachable branch to it (`MojoProofTest/DagChain.lean:166`). Under layer 3's premises,
+tree check fails at a reachable branch to it (`MojoProofTest/DagChain.lean:171`). Under layer 3's premises,
 each chain meets `PathGuard` if each block's conditions hold at every run's entry to it
 (`Func.guard_chains`), and the blocks' checks with the footprint `Kernel.footOf` gives of the
 chains give `Kernel.Safe` (`Kernel.safe_of_chains`): vector_addition meets every premise;
@@ -26,13 +26,16 @@ vadd_b1024.ll its blocks' and edges' checks (`vadd1024_checks`), but no footprin
 Every chain starts with the entry's compare of `or disjoint (shl ctaid.x, 10), (and tid.x, 127)`
 (`MojoProofTest/Dag.lean:1228`), which the word reader reads at both of the entry's edges (the
 operands' masks, `Kernel.bitsOf`, MojoProof/Kernels/Foot.lean:485, share no bit; `#guard`,
-MojoProofTest/DagChain.lean:302). The index reader takes the entry's `%11`, the mask 127 below
-the stride 2^10 keeping `tid.x` at the launch check's block of 128 threads (`Kernel.maskLit`,
-`Kernel.blockCap`, MojoProof/Kernels/FootRead.lean:651, :663; `Kernel.Foot.tid_cap`,
+MojoProofTest/DagChain.lean:307). The index reader takes the entry's `%11`, the mask 127 below
+the stride 2^10 keeping `tid.x` at the launch check's block of 128 threads (`Kernel.maskCap`,
+`Kernel.blockCap`, MojoProof/Kernels/FootRead.lean:659, :673; `Kernel.Foot.tid_cap`,
 MojoProof/Kernels/FootLaunch.lean:102), and refuses `%12` to `%19`, `%11` with a literal offset
-(`#guard`, MojoProofTest/DagChain.lean:390). So thread 0's chain alone, whose accesses are at
-`%11`, gets a footprint (`#guard`, :408), and a chain through an access at `%12` to `%19` gets
-none. `Kernel.footOf` is not evaluated at the 2^24 chains, and the kernel's safety is not proved.
+(`#guard`, MojoProofTest/DagChain.lean:404). So thread 0's chain alone, whose accesses are at
+`%11`, gets a footprint (`#guard`, :471), and a chain through an access at `%12` to `%19` gets
+none. A second reader, which `Kernel.footOf` does not use yet, reads all of `%11` to `%19` with
+their offsets 0, 128, ..., 768, 0 and 896 and every one of the 24 accesses' indices
+(`Kernel.offOf`, MojoProof/Kernels/FootRead.lean; `#guard`, MojoProofTest/DagOff.lean:52, :78).
+`Kernel.footOf` is not evaluated at the 2^24 chains, and the kernel's safety is not proved.
 This page says why `vadd128_foot`'s route (triton.md) misses them, chooses between two routes,
 states the layers proved and plans the rest.
 
@@ -40,7 +43,7 @@ states the layers proved and plans the rest.
 
 Each predicated call (T25) becomes a `br i1` on its predicate around one access: the expansion
 keeps the function's blocks and adds two per call (`Func.expandAsm`,
-MojoProof/LLVM/Expand.lean:200), so these files' kernels, one block with `n` calls, have `2n + 1`
+MojoProof/LLVM/Expand.lean:207), so these files' kernels, one block with `n` calls, have `2n + 1`
 blocks and `2^n` paths. A decided path is one on which a `br i1` on a register the
 path already branched on goes the way it went (`MojoProofTest.Dag.decided`).
 
@@ -57,7 +60,7 @@ At vadd_b1024.ll the 24 calls test 8 registers, `%20` to `%27` (lines 20-27, `ic
 
 The loads' joins of vadd_b1024_d16.ll (`asm.0.join` to `asm.3.join`, results `%20`, `%29`, `%40`,
 `%49`) are `phi { i32, i32, i32, i32 } [ zeroinitializer, … ]`, the zero on the bypass edge and
-the loaded register on the load's edge (MojoProof/LLVM/Expand.lean:172). The block checker has no
+the loaded register on the load's edge (MojoProof/LLVM/Expand.lean:179). The block checker has no
 aggregate constant (`SState.op`, MojoProof/Sym/Checker.lean:174), so the checker cannot build the
 obligations of the bypass edge into each join (`SState.phiConds`, Checker.lean:657, is `none`) and
 no list of paths covers the kernel, in either route. The load's edge has them, and the path checker
@@ -136,7 +139,7 @@ its value to the run's end.
 Layer 2: a run splits at each edge it takes (:511 `FrameSteps.leave`; at a cut, :725
 `FrameSteps.cut`) and enters each later block after its `phi`s (:573 `FrameSteps.entered`),
 where `Block.sound_ptrs`
-(MojoProof/Sym/Block.lean:1666) starts a summary; a `br i1` on a register enters the side its
+(MojoProof/Sym/Block.lean:1692) starts a summary; a `br i1` on a register enters the side its
 bit 0 picks and keeps the register if that block does not define it (DagRun.lean:877 `step_condBr`), so a
 block whose one predecessor so branches on a register the block does not define, taken after the
 run's first block, is entered with a word there whose bit 0 picks the block (:995
@@ -196,7 +199,7 @@ the next label, the block ends and its exit's step enters that label at the entr
 `Valuation.intoWith` gives (:768 `PathGuard.of_steps`, by `Block.sound_pathAt_ptrs` and
 `Ends.edgeWith`). The order check is not used. `hds` does not follow from the checks: at the
 diamond's entry frame with `%c` poison the entry's `Cond.bool` fails, and with it every chain's
-`PathGuard` (MojoProofTest/DagChain.lean:158). At such a function with a first block without
+`PathGuard` (MojoProofTest/DagChain.lean:163). At such a function with a first block without
 `phi` the chains pass the entry check (MojoProof/Kernels/DagChain.lean:856
 `Func.coversEntry_chains`); at every function, with summaries that allocate nothing they pass
 `noAlloca` (:889 `Func.noAlloca_chains`), and with each edge's `Kernel.edgeOk` (:906
@@ -218,47 +221,105 @@ on their edges, each path's blocks read again (on a line of `n` blocks the paths
 at `entry → a → join` with an unreachable `dead → join` it gives `join` `entry, a` (`#guard`);
 that it gives the dominators is not proved. `Kernel.footBlocks_block` (:1023) gives facts of each
 block's path only. It gives no footprint at vadd_b1024.ll (`blocksF_none`,
-MojoProofTest/DagChain.lean:585) and one at vector_addition (:621).
+MojoProofTest/DagChain.lean:663) and one at vector_addition (:699).
 
-Dominators do not suffice. The detour (MojoProofTest/DagChain.lean:636 `detourFn`: vector_addition
+Dominators do not suffice. The detour (MojoProofTest/DagChain.lean:714 `detourFn`: vector_addition
 with `entry: if i < n then store else detour`, `detour → store`) gives the store the path `[entry,
 store]`, read where `i < n` holds, so `Kernel.footBlocks` gives `vaddF`'s buffers and scalars
-(:694 `blocksD_eq`; `Kernel.footOf` refuses the chain through `detour`). At one block of 5
-threads and `n = 4` that footprint's launch test and precondition hold (:704 `detourF_pre`) and
-thread 4 takes the detour and attempts a store past the output, which faults (:713 `detour_unsafe`), so `Kernel.safe_of_chains` with it for
-`hF` is false (:749 `not_safeOfBlocks`). The plan needs the guarded edge, not its source block, to
+(:772 `blocksD_eq`; `Kernel.footOf` refuses the chain through `detour`). At one block of 5
+threads and `n = 4` that footprint's launch test and precondition hold (:782 `detourF_pre`) and
+thread 4 takes the detour and attempts a store past the output, which faults (:791 `detour_unsafe`), so `Kernel.safe_of_chains` with it for
+`hF` is false (:827 `not_safeOfBlocks`). The plan needs the guarded edge, not its source block, to
 dominate the access. None is proved.
 
 ## The route to vadd_b1024.ll's safety
 
-Step 1's mask is proved; the rest is planned. `Kernel.Safe` of the kernel at every launch of a
+Step 1's mask and its literal offsets' reader are proved; the footprint's reading them, and the
+rest, are planned. `Kernel.Safe` of the kernel at every launch of a
 footprint, with a witness launch, needs four steps.
 
-1. The index reader (`Kernel.isGidx32`, `Kernel.isStride32`, `Kernel.isTid32`, `Kernel.maskLit`,
-   `Kernel.strideShl`, MojoProof/Kernels/FootRead.lean:631-709) at a wider index. It reads
+1. The index reader (`Kernel.isGidx32`, `Kernel.isStride32`, `Kernel.isTid32`, `Kernel.maskCap`,
+   `Kernel.strideShl`, MojoProof/Kernels/FootRead.lean:637-732) at a wider index. It reads
    `ctaid.x * 2^k` (a `mul` or a `shl`) joined with `tid.x & (2^k' - 1)` (`k' ≤ k`) by an `add`,
    or by an `or` at a stride `2^k`, at a launch whose block the launch check bounds by `2^k'` when
    `k' < k` (`Kernel.blockCap`: `"nvvm.reqntid"`'s `x` extent or `"nvvm.maxntid"`'s product, with
    `block.x` at most it at every launch of a footprint's launch test, `Kernel.Foot.launch_cap`). It
    must also read a literal `c` joined the same way:
-   vadd_b1024.ll's `%12` to `%19` are `or disjoint %11, 128 j`, and `128 j` shares no bit with
-   `tid.x & 127`. This holds at a launch test asking `block.x ≤ 2^k'`, where the mask keeps
-   `tid.x`. The cell map is `(ctaid.x, tid.x, c) ↦ ctaid.x * 2^k + tid.x + c`, in place of
+   vadd_b1024.ll's `%12` to `%17` are `or disjoint %11, 128 j` (`j` from 1 to 6), and `128 j`
+   shares no bit with `tid.x & 127`; `%18` is `or disjoint %9, %8`, the unmasked `tid.x` with the
+   shifted block index, and `%19`, the last guard's operand, is `or %18, 896`, with no `disjoint`
+   (tests/triton/vadd_b1024.ll:18-19, :27). This holds at a launch test asking `block.x ≤ 2^k'`,
+   where the mask keeps `tid.x` and the unmasked `tid.x` is below `2^k'`, so `896` shares no bit
+   with `%18`. The cell map is `(ctaid.x, tid.x, c) ↦ ctaid.x * 2^k + tid.x + c`, in place of
    `Kernel.cellOf`'s one cell per thread.
-   - The race step (two threads' writes at two cells) asks that map to be injective on the
-     accesses' threads and literals. At vadd_b1024.ll, `tid.x < 128` and `j < 8`, so
-     `tid.x + 128 j < 2^10`, and the map is injective.
-   - Each access's guard compares its own offset with `n` (`icmp slt %(11 + j), %3`), as
-     `Kernel.guardCount` reads a guard at the global index.
+   - Proved, for every kernel (the readers in MojoProof/Kernels/FootRead.lean, with the other
+     index readers; their theorems in MojoProof/Kernels/FootOff.lean): `Kernel.isBase32` reads the index
+     in either order of its operands, and `Kernel.offOf` its `add` (any stride) or `or` (a stride
+     `C` that is a power of two), with or without `disjoint`, with a literal `c`, a multiple of
+     the step `D` (`Kernel.offStep`, the least power of two at least the bound on `tid.x`) with
+     `c + D ≤ C`, at a kernel with `D ≤ C`: it refuses every operand, the index itself too, at a
+     kernel with `C < D` (stride 3 and no bound on the block: `D = 4`), so every offset it reads
+     meets the injectivity premises (`Kernel.offOf_ok`). On a path whose blocks exit without
+     `phi`s, the operand's value, where it has one, is the cell plus `c`, below `2^31`
+     (`Kernel.offOf_eval`, at every launch of a footprint's launch test). Only at the `or` is `c`
+     free of the cell's bits; at the `add` it may share them (stride 6, `D = 2`: block 1's cell 6
+     and `c = 2`), and the `add` is the sum. The arithmetic map on thread numbers,
+     `(n, c) ↦ Kernel.cellOf fn L n + c`, is injective at every launch with `0 < block.x ≤ D`
+     (`Kernel.cellOff_inj`, `Kernel.Foot.offCell_inj`), so the thread numbers' cells at such
+     offsets meet the race step's premise `Kernel.Foot.Excl` (`Kernel.Foot.Excl.of_off`, at the
+     elements `Kernel.offIx`). That map is the kernel's address `ctaid.x * C + tid.x + c` only at
+     a one-dimensional launch (`Kernel.oneD`) and for threads below the launch's thread count
+     (`Kernel.Foot.cell_word`), which a footprint's launch test asks
+     (MojoProof/Kernels/Foot.lean:1411, `Kernel.launchOf`). `0 < block.x ≤ D` alone does not
+     make it so: at the grid `(1, 2, 1)` and block `(128, 1, 1)`, which pass the index test and
+     the launch check, threads 0 and 128 have the same `ctaid.x` and `tid.x` (PTX's `%ctaid` and
+     `%tid` are vectors of coordinates, one a dimension), so at offset 0 they compute the same
+     address while their cells are 0 and 1024 (MojoProofTest/DagChain.lean:432). With each
+     buffer's partner, the elements are `Kernel.pairIx` at the cell plus each offset
+     (`Kernel.offPair`): at the one offset 0 they contain `Kernel.pairIx`'s, the elements every
+     footprint proof reads now (`Kernel.offPair_zero`), at a buffer with no partner they are
+     `Kernel.offIx`'s (`Kernel.offPair_none`), and they meet `Kernel.Foot.Excl` when a written
+     buffer with a partner has the offset 0 alone (`Kernel.Foot.Excl.of_offPair`; at vadd_b1024.ll,
+     MojoProofTest/DagOff.lean:183). At vadd_b1024.ll `D = 128`; the reader takes the 24
+     accesses at `128 j` and refuses mutants of `%12` at 64, 1024, 960 and -128, each of which
+     passes module validation, and `Kernel.Foot.Excl` holds at its cells at the eight offsets at
+     one block of 128 threads (MojoProofTest/DagOff.lean:147-171).
+   - Proved, for every kernel: the access's index, the `sext` or `zext` to 64 bits of an operand
+     `Kernel.offOf` reads, is keyed at that operand with its offset (`Kernel.offKey`), the key the
+     guard's reader `Kernel.guardCount` matches, and its value is the i64 word of the cell plus
+     the offset (`Kernel.offKey_eval`). At vadd_b1024.ll each of the 24 accesses is keyed with
+     its offset `128 j` and guarded by its own compare with `%3` (MojoProofTest/DagOff.lean:104).
+   - Proved, for every kernel: a guard taken along a run bounds every number whose word its
+     operand is, below the word's sign bit, by its count (`Kernel.Foot.Pre.guard_lt`,
+     `Kernel.Foot.Pre.taken_lt`, `Kernel.Foot.Pre.bound_lt`, through `Kernel.guardCount_val_lt`
+     and `Kernel.guardConst_lt`; their statements at the cell are kept as examples through
+     `Kernel.isGidxAny_eval`). At an operand `Kernel.offOf` reads with the offset `c`, the access's
+     own guard gives `cellOf + c` below the count (`Kernel.Foot.Pre.bound_lt` at the value
+     `Kernel.offOf_eval` gives, an example in MojoProof/Kernels/FootOff.lean): at vadd_b1024.ll's
+     `icmp slt i32 %12, %3`, the cell plus 128 below `%3`'s argument. Its premise `hF` is a
+     footprint `Kernel.footOf` gives, which at vadd_b1024.ll it does not yet.
+   - Left: `Kernel.indexKey` and `Kernel.footOf` read one cell a thread. A footprint whose
+     accesses carry offsets needs the step of `Kernel.Foot.safe_of_step` (`Kernel.Foot.Step`) at
+     the elements `cellOf + c` (`Kernel.offPair`, with the step's present lemmas at
+     `Kernel.pairIx` kept as its corollaries at offset 0): each access's word in range and at an
+     element of its thread. The reader and the step go in one change: once `Kernel.guardCnt` keys
+     an access by `Kernel.offKey`, `Kernel.footOf` gives vadd_b1024.ll's accesses at
+     `cellOf + 128 j`, and `Kernel.Foot.effAt_reach`, which states each access at `Kernel.pairIx`'s
+     element `cellOf` (MojoProof/Kernels/FootReach.lean), is false there. Those are proofs over
+     `Kernel.Foot`'s reader (MojoProof/Kernels/FootHold.lean and the step modules), which every
+     footprint proof imports; `Kernel.offOf` is not yet read there.
+   - Each access's guard compares its own offset with `n` (`icmp slt %(11 + j), %3` for `j` up
+     to 6, and `icmp slt %19, %3` for the last, not `%18`), as `Kernel.guardCount` reads a guard
+     at the global index.
    - gfx942's index (`workgroup.id.x` and `workitem.id.x` for `ctaid.x` and `tid.x`) is then a
      later instance at other special registers.
 2. The paths. `Kernel.footOf` reads every path (`mapM`), so at 2^24 chains it is never computed.
    The route reads the kernel per block, keyed on edges. An access block `u` whose one
    predecessor `p` ends in a `br i1` on a register is read at the path `[p, u]`, with `p`'s branch
-   as the one condition taken. Each of vadd_b1024.ll's 24 access blocks is such a block, and
-   `FrameSteps.guard` gives the register's bit at every run's entry to `u`. The registers of
-   earlier blocks are read through their defining blocks' summaries (layer 1,
-   `FrameSteps.regs_def`), not through a path's edges.
+   as the one condition taken. Each of vadd_b1024.ll's 24 access blocks is such a block, on the
+   branch's true side (`#guard`, MojoProofTest/DagOff.lean:115), and `FrameSteps.guard` gives the
+   register's bit at every run's entry to `u`. The registers of earlier blocks are read through
+   their defining blocks' summaries (layer 1, `FrameSteps.regs_def`), not through a path's edges.
    - The detour is the regression. Its store block has two predecessors, so this reader refuses
      it.
    - `Kernel.footBlocks` at `Func.doms` reads the conditions of the dominators' path, and it gives
@@ -304,7 +365,7 @@ joins' words from data (`vadd1024_run_word`, from `vadd1024_run_phi` by
 `vadd1024_joins_of_data`); each `br i1` on `%(20 + j)` has its `Cond.bool`
 (`vadd1024_cond_bool`, 23 summaries, `#guard`; the entry's, `vadd1024_entry_bool`, at
 thread 0 of one launch `vadd1024_wit_entry`).
-MojoProofTest/DagWitness.lean:179: thread 0's run at one block of 128 threads meets
+MojoProofTest/DagWitness.lean:180: thread 0's run at one block of 128 threads meets
 `vadd1024_guard_grid`'s premises and `vadd1024_run_ends`' (`vadd1024_wit_at`) at blocks 108, 132
 and 156, `vadd1024_run_word`'s at 156 (`vadd1024_wit_word`) and, at `n = 897`, 129, 153 and 170,
 element 896, entered only past `n = 896` (`vadd1024_wit_last`, a run that stops at the access
@@ -314,8 +375,10 @@ chains meet `PathGuard` from thread `k`'s start at every valid launch of at most
 a 32-bit word at argument 3, given the conditions but `Cond.bool` at every run's block entry
 (`vadd1024_guard_chains`: `vadd1024_entry_bool` at block 6, `vadd1024_cond_bool` elsewhere), and
 `Kernel.condDef` reads the entry's compare at its two edges (`#guard`), and thread 0's chain alone
-gets a footprint (`#guard`), but a chain through an access at `%12` to `%19` gets none (`#guard`),
-so no launch is proved safe. At a mutant
+gets a footprint (`#guard`), but a chain through an access at `%12` gets none: the guard runs
+thread 0 at `n = 129` (`startOf 129 4096`), whose path takes block 111 (the load of `x` at
+`sext %12`) and whose branch conditions are all read (`Kernel.pathConds`), and pins
+`Kernel.footOf`'s `none` on that one path (`#guard`). So no launch is proved safe. At a mutant
 whose entry `or disjoint` is of `tid.x` and `tid.x & 127`, whose masks share bits 0 to 6,
 `Kernel.footOf` gives no footprint of the chains (`ov_foot_none`: `Kernel.footOf_none_of_cond` at
 the entry's two edges, `decide +kernel` at every fuel up to 50);
@@ -337,7 +400,9 @@ result that is a parameter.
   they write one output cell, a potential collision; no grid run of it is built.
 - The footprint read off the summaries and `Kernel.Foot.safe_of_blocks` (the route's steps 2
   and 3).
-- The index `ctaid.x * 2^k + tid.x` with a literal offset, and its cells (the route's step 1).
+- The footprint's reading of the index `ctaid.x * 2^k + tid.x` with a literal offset, and its
+  step at the cells with offsets (the route's step 1; the reader, its values, the injectivity and
+  the race step's premise are proved).
 - The joins of vadd_b1024_d16.ll, in either route.
 - Runs across a call, a `ret` or a collective's wait.
 - `Func.ssa` reads no label and no `phi` operand; `Func.forward` accepts a branch to a label no

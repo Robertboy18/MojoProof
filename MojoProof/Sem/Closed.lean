@@ -89,6 +89,24 @@ theorem lanes_countZeros_namesIn {lead : Bool} {z x y : Val}
     (h : lanes (fun _ => countZeros lead z) x = .ok y) (hx : x.NamesIn S) : y.NamesIn S :=
   lanes_namesIn (fun _ _ _ hw _ => countZeros_namesIn hw) hx h
 
+/-- A value `cvtFromF8` gives names no number: two words, or poison lanes. -/
+theorem cvtFromF8_namesIn {f : F8} {ch : Nat → Nat} {x v : Val} (h : cvtFromF8 f ch x = .ok v) :
+    v.NamesIn S := by
+  unfold cvtFromF8 at h
+  repeat' (first | split at h | (simp only [pure, Except.pure] at h))
+  all_goals cases h
+  · simp only [Val.NamesIn, Val.allNamesIn_iff, List.mem_cons, List.not_mem_nil, or_false]
+    rintro _ (rfl | rfl) <;> trivial
+  · exact fill_namesIn (x := .poison) trivial _
+
+/-- A value `cvtToF8` gives names only numbers of `S` if its operands do: a word, or poison. -/
+theorem cvtToF8_namesIn {f : F8} {ch : Nat → Nat} {x y v : Val} (h : cvtToF8 f ch x y = .ok v)
+    (hx : x.NamesIn S) (hy : y.NamesIn S) : v.NamesIn S := by
+  unfold cvtToF8 at h
+  refine floats2_namesIn ?_ h hx hy
+  intro _ _
+  trivial
+
 /-- The value of an intrinsic that completes names only numbers of `S` if its arguments do, and
 its memory keeps that every pointer byte names a number of `S`. -/
 theorem intrinsic_namesIn {c : Ctx} {s : Scope} {fm : FastMath} {i : Intrinsic}
@@ -119,6 +137,8 @@ theorem intrinsic_namesIn {c : Ctx} {s : Scope} {fm : FastMath} {i : Intrinsic}
            obtain ⟨j, -, rfl⟩ := List.mem_map.1 hy
            trivial)
         | exact lanes_countZeros_namesIn ‹_› (hargs _ (by simp))
+        | exact cvtFromF8_namesIn ‹_›
+        | exact cvtToF8_namesIn ‹_› (hargs _ (by simp)) (hargs _ (by simp))
 
 end Frames
 
@@ -479,6 +499,14 @@ theorem Grid.fire_closed {L : Launch} {c : Nat → Ctx} {g g' : Grid} {n : Nat}
            exact Val.allNamesIn_iff.2 fun r hr => by
              obtain ⟨w, b, rfl⟩ := hrs r hr
              trivial)
+        | (refine ⟨hg.null, resumeAll_namesIn ‹_› hg.threads ?_, hg.bytes, hg.globals⟩
+           intro k x hx
+           cases hx
+           rcases reduxVal_ok ‹_› with rfl | ⟨_, _, rfl⟩ <;> trivial)
+        | (refine ⟨hg.null, resumeAll_namesIn ‹_› hg.threads ?_, hg.bytes, hg.globals⟩
+           intro k x hx
+           obtain ⟨_, _, rfl⟩ := warpRes_bits ‹_› x hx
+           trivial)
 
 /-- A property of grids that every step of a thread and every fire keeps holds of every grid
 reachable from a grid that has it. -/

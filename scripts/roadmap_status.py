@@ -137,7 +137,7 @@ Witnesses = dict[str, list[tuple[str, str, str, str]]]
 # output's real value equal to a real rounded, or its error against a reference bounded (L4).
 SHAPES = {'L3': ('eq', 'naneq', 'fineq'), 'L4': ('round', 'bound')}
 REQUIRED = ('id', 'title', 'kind', 'ref', 'quote', 'lean', 'corpus', 'tests', 'upstream', 'level')
-OPTIONAL = ('depends', 'evidence')
+OPTIONAL = ('depends', 'evidence', 'files')
 NONE = {'lean': 'not stated yet', 'corpus': 'none', 'tests': 'none'}
 
 # The ladders: (level, meaning, the evidence the script accepts).
@@ -971,6 +971,13 @@ def check_card(c: Card, index: Index) -> list[str]:
                 errs.append(f'corpus path {p} matches no file under tests/corpus')
             c.files += len({f for f in files if f.endswith('.ll')})
             c.corpus |= {pathlib.Path(f).relative_to(ROOT).as_posix() for f in files}
+    if 'files' in k:
+        n = int(k['files']) if k['files'].isdigit() else -1
+        if n <= c.files:
+            errs.append(f'files {k["files"]} is not more than the {c.files} '
+                        f'corpus kernels `corpus` lists')
+        else:
+            c.files = n
     try:
         c.evidence = parse_evidence(k.get('evidence', ''))
     except ValueError as e:

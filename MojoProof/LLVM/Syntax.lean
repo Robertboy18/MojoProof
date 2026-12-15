@@ -471,6 +471,10 @@ inductive Inst
   old value at `p`, store the result of `op` on it and `v`, and give the old value. -/
   | atomicrmw (volatile : Bool) (op : RmwOp) (p v : TValue) (scope : Option String)
       (ord : Ordering) (align : Option Nat)
+  /-- `fence [syncscope("scope")] ord`: LangRef, "'fence' Instruction", Semantics: "Fence
+  instructions take an ordering argument which defines what synchronizes-with edges they add.
+  They can only be given acquire, release, acq_rel, and seq_cst orderings." -/
+  | fence (scope : Option String) (ord : Ordering)
   deriving Repr, Inhabited, BEq, Hashable
 
 /-- An instruction with its optional result name and its metadata attachments
@@ -555,8 +559,10 @@ structure Func where
 
 /-- Whether function `f`'s calling convention is a kernel one: `ptx_kernel` (NVPTX: a PTX
 `.entry`, PTX ISA 9.5, section 11.3.1) or `amdgpu_kernel` (AMDGPU: a kernel the runtime launches,
-LLVM's AMDGPUUsage, "AMDGPU Calling Conventions", not on this machine). The importer accepts each
-only in a module of its target (`LLVM.Target.convs`, `LLVM.Module.foreignBad`). -/
+LLVM's AMDGPUUsage, "AMDGPU Calling Conventions", not on this machine), in a module of either
+target. The importer accepts each only in a module of its target (`LLVM.Target.convs`,
+`LLVM.Module.foreignBad`), and so does the start of a defined function (`Func.check`, by
+`LLVM.Module.foreignConv`). -/
 def Func.kernel (f : Func) : Bool :=
   f.cconv == some "ptx_kernel" || f.cconv == some "amdgpu_kernel"
 
@@ -670,6 +676,7 @@ def Inst.operands : Inst → List TValue
   | .store _ a b _ | .extractelement a b | .insertvalue a b _ | .atomicrmw _ _ a b _ _ _ => [a, b]
   | .gep _ _ b idx => b :: idx
   | .call _ _ _ args => args.map (·.1)
+  | .fence _ _ => []
 
 /-- The operands of a terminator. -/
 def Term.operands : Term → List TValue

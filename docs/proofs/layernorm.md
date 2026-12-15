@@ -385,7 +385,7 @@ The left-out premises are `run_entryB`'s, at `ln256.prog.layout`. Two routes:
   depend on the valuation's program and function only through what the path reads: the
   statements it executes (each block's from the pc the path enters it at), the `phi`s of each
   block a `phi` exit enters with their operands for the path's predecessor (`enter`,
-  MojoProof/Sem/Thread.lean:1577, run by `Valuation.intoWith`, MojoProof/Sym/Path.lean:191, writes
+  MojoProof/Sem/Thread.lean:1857, run by `Valuation.intoWith`, MojoProof/Sym/Path.lean:191, writes
   that operand to the `phi`'s register, so their number, `Exit.pc`, :85, is not enough: another
   operand can reverse the next branch; LangRef, "'phi' Instruction"), the layout, and at
   each call the callee's declaration, found by name, with its intrinsic and its attribute groups.
@@ -395,15 +395,15 @@ The left-out premises are `run_entryB`'s, at `ln256.prog.layout`. Two routes:
   `ln.prog` transport to `ln256.fn_0` in `ln256.prog`, where all of these agree (below), and
   `Block.sound_edge` (MojoProof/Sym/Loop.lean:299) turns them and `file_256`'s covers there into
   the run. The run does not transport: it also reads each block's terminator (`Block.term`,
-  MojoProof/LLVM/Syntax.lean:513, run by `step`, MojoProof/Sem/Thread.lean:1912), and a
+  MojoProof/LLVM/Syntax.lean:517, run by `step`, MojoProof/Sem/Thread.lean:2189), and a
   conditional `br` with its destinations swapped keeps the statements. That layer is
   MojoProof/Sym/.
 
-What a step reads, and where the files differ. `step` (MojoProof/Sem/Thread.lean:1858) reads the
-current block (:1851) and the program's layout (:1329, :1425); a call of a defined function checks
-the callee against the whole module (:1859, :965-:998). These files define only the kernel, so each
-call is of an intrinsic declaration, where a step reads the intrinsics (:1499, :1511) and, of the
-module, the callee by name and its attribute groups (:1492, :1512, :1516). Evaluated, `lnFam.fn 256`
+What a step reads, and where the files differ. `step` (MojoProof/Sem/Thread.lean:2166) reads the
+current block (:2076) and the program's layout (:1552, :1649); a call of a defined function checks
+the callee against the whole module (:2084, :1143-:1178). These files define only the kernel, so each
+call is of an intrinsic declaration, where a step reads the intrinsics (:1723, :1735) and, of the
+module, the callee by name and its attribute groups (:1716, :1736, :1740). Evaluated, `lnFam.fn 256`
 and `ln256.fn_0` (likewise at 64 and 1024) differ in 5 of their 60 blocks, at labels 1, 73, 97, 451
 and 455. The loop's blocks (labels 471, 473, 486, 487, 488, 499, 500, 501 and 510) and the exit's
 target 38 are equal, and the entry edge's block 455 (`ln.fn_0.b_42`) differs only at statement 1,

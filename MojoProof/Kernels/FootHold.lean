@@ -380,8 +380,8 @@ theorem Kernel.isStride32_val {P : Program} {fn : Func}
 for an operand `t` of the path's last block that `Kernel.isTid32` reads: `t`'s value at the
 path's last block is the i32 word of `tid.x`: the register itself (`Kernel.sreg_val`), or its
 `and` with a mask `2 ^ j - 1` at least the literal stride `C` less one, or the bound on the
-block its launch check asks less one if that is less (`Kernel.maskLit_eq`), which keeps `tid.x`,
-below both (`Kernel.Foot.tid_cap`, `intBin_and_mask`). With a value, unlike
+block its launch check asks less one if that is less (`Kernel.maskCap_eq` at `Kernel.blockCap`),
+which keeps `tid.x`, below both (`Kernel.Foot.tid_cap`, `intBin_and_mask`). With a value, unlike
 `Kernel.isTid32_eval`. -/
 theorem Kernel.isTid32_val {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
@@ -406,7 +406,7 @@ theorem Kernel.isTid32_val {P : Program} {fn : Func}
       obtain ⟨q₂, -, hq₂, rfl, -, e₂⟩ := Kernel.nodeOf_val hx ho h2
       obtain ⟨hx₂, ho₂⟩ := Kernel.prefix_blocks hx ho hq₂
       have s₂ := Kernel.sreg_val hv hx₂ ho₂ hs hP hfn hE
-      obtain ⟨C, j, hC, hCj, hj, rfl⟩ := Kernel.maskLit_eq hm
+      obtain ⟨C, j, hC, hCj, hj, rfl⟩ := Kernel.maskCap_eq hm
       have htC := Kernel.Foot.tid_cap hF hL hn hC
       have hmv : (SVal.int 32 ((2 ^ j - 1 : Nat) : Int)).eval (V.lastWith false l S q₂).1
           (vals (V.lastWith false l S q₂).1 (V.lastWith false l S q₂).2.2.nodes) =

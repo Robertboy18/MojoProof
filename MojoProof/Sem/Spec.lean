@@ -54,8 +54,8 @@ is one step of any schedule.
   block of threads, thread and parameter, an `alloca` by its thread's step, `Ctx.addr`), and
   every pair of aligned addresses in range is a choice (`Mem.alloc_addr`; blocks may overlap,
   TRUST T11, as the shared memories of different blocks of threads do on a GPU); every word
-  `rsqrt.approx` may return and every NaN is an oracle number's (`rsqrt_toNatBits`,
-  `exists_deliver`).
+  `rsqrt.approx`, `rcp.approx` and the approximate functions may return and every NaN is an
+  oracle number's (`rsqrt_toNatBits`, `rcp_toNatBits`, `approx_toNatBits`, `exists_deliver`).
   The kernel theorems with `fun _ _ => True` are `Kernel.sound_ret_launch` (the `ret void`
   kernel, MojoProof/Sem/Trace.lean) and its instance `ret_empty` (MojoProofTest/Close.lean).
   `Kernel.sound_of_paths` (MojoProof/Sym/Kernel.lean) and `mojo_kernel`'s `n.sound_of` take any
@@ -145,7 +145,8 @@ theorem launch2_valid {x y bx by' : Nat}
   obtain ⟨hx, hy, hbx, hby, hx', hy', ht⟩ := h
   have hbx' : bx ≤ 1024 := (Nat.le_mul_of_pos_right bx hby).trans ht
   have hby' : by' ≤ 1024 := (Nat.le_mul_of_pos_left by' hbx).trans ht
-  refine ⟨fun d => ?_, fun d => ?_, fun d => ?_, fun d => ?_, ?_⟩
+  refine ⟨fun d => ?_, fun d => ?_, fun d => ?_, fun d => ?_, ?_, fun _ => Nat.one_pos,
+    fun _ => Nat.one_dvd _, (by decide : (1 : Nat) * 1 * 1 ≤ 256)⟩
   all_goals first
     | (cases d <;> simp only [launch2, Launch.maxGrid, Launch.maxBlock] <;> omega)
     | (simp only [launch2, volume]; omega)
@@ -508,16 +509,20 @@ theorem Mem.alloc_addr (l : Layout) (m : Mem) (space size align : Nat) (live rea
 
 /-- The least value of special register `r` on valid launches. -/
 def _root_.MojoProof.LLVM.SReg.lo : SReg → Nat
-  | .tid | .ctaid => 0
-  | .ntid | .nctaid => 1
+  | .tid | .ctaid | .clusterid | .clusterCtaid | .ctarank => 0
+  | .ntid | .nctaid | .nclusterid | .clusterNctaid | .nctarank => 1
 
-/-- One more than the largest value of special register `r` in dimension `d` on valid launches.
--/
+/-- One more than the largest value of special register `r` in dimension `d` on valid launches:
+the cluster registers of a dimension are bounded as the grid's, a cluster's sides being at most
+the grid's (`Launch.Valid.cluster_dvd`), and the rank by the cluster's 256 blocks
+(`Launch.Valid.cluster_le`). -/
 def _root_.MojoProof.LLVM.SReg.hi : SReg → Dim → Nat
   | .tid, d => Launch.maxBlock d
   | .ntid, d => Launch.maxBlock d + 1
-  | .ctaid, d => Launch.maxGrid d
-  | .nctaid, d => Launch.maxGrid d + 1
+  | .ctaid, d | .clusterid, d | .clusterCtaid, d => Launch.maxGrid d
+  | .nctaid, d | .nclusterid, d | .clusterNctaid, d => Launch.maxGrid d + 1
+  | .ctarank, _ => 256
+  | .nctarank, _ => 257
 
 /-- A coordinate of thread number `n` in a box `d` is below the box's side, for every positive
 side. -/
@@ -526,14 +531,36 @@ theorem coord_lt {d : Dim → Nat} (n : Nat) {k : Dim} (h : 0 < d k) : coord d n
 
 /-- On a valid launch, every special register of every thread lies in `[r.lo, r.hi d)`: the
 ranges the corpus's `range` attributes give them (`%tid.x` in `[0, 1024)`, `%nctaid.x` in
-`[1, 2^31)`, ...), all below `2^31`. -/
+`[1, 2^31)`, `%cluster_ctarank` in `[0, 256)`, ...), all below `2^31`. -/
 theorem Launch.sreg_bound {L : Launch} (h : L.Valid) (n : Nat) (r : SReg) (d : Dim) :
     r.lo ≤ (L.env n).sreg r d ∧ (L.env n).sreg r d < r.hi d := by
+  have hc : ∀ k, coord L.grid (n / volume L.block) k < L.grid k := fun k =>
+    coord_lt _ (h.grid_pos k)
+  have hcg : ∀ k, L.cluster k ≤ L.grid k := fun k => Nat.le_of_dvd (h.grid_pos k) (h.cluster_dvd k)
   cases r <;> simp only [Launch.env, SReg.lo, SReg.hi]
   · exact ⟨Nat.zero_le _, lt_of_lt_of_le (coord_lt _ (h.block_pos d)) (h.block_le d)⟩
   · exact ⟨h.block_pos d, Nat.lt_succ_of_le (h.block_le d)⟩
-  · exact ⟨Nat.zero_le _, lt_of_lt_of_le (coord_lt _ (h.grid_pos d)) (h.grid_le d)⟩
+  · exact ⟨Nat.zero_le _, lt_of_lt_of_le (hc d) (h.grid_le d)⟩
   · exact ⟨h.grid_pos d, Nat.lt_succ_of_le (h.grid_le d)⟩
+  · exact ⟨Nat.zero_le _,
+      lt_of_le_of_lt (Nat.div_le_self _ _) (lt_of_lt_of_le (hc d) (h.grid_le d))⟩
+  · exact ⟨(Nat.one_le_div_iff (h.cluster_pos d)).2 (hcg d),
+      Nat.lt_succ_of_le ((Nat.div_le_self _ _).trans (h.grid_le d))⟩
+  · exact ⟨Nat.zero_le _, lt_of_lt_of_le (Nat.mod_lt _ (h.cluster_pos d))
+      (((hcg d).trans (h.grid_le d)))⟩
+  · exact ⟨h.cluster_pos d, Nat.lt_succ_of_le ((hcg d).trans (h.grid_le d))⟩
+  · refine ⟨Nat.zero_le _, lt_of_lt_of_le ?_ h.cluster_le⟩
+    have hm : ∀ k, coord L.grid (n / volume L.block) k % L.cluster k < L.cluster k := fun k =>
+      Nat.mod_lt _ (h.cluster_pos k)
+    have key : ∀ {a b c e : Nat}, a < b → c < e → a + b * c < b * e := fun ha hc =>
+      calc _ < _ + _ := Nat.add_lt_add_right ha _
+        _ = _ * (_ + 1) := by rw [Nat.mul_succ, Nat.add_comm]
+        _ ≤ _ := Nat.mul_le_mul_left _ hc
+    have hx := key (hm .x) (key (hm .y) (hm .z))
+    rw [← Nat.mul_assoc] at hx
+    exact hx
+  · exact ⟨Nat.mul_pos (Nat.mul_pos (h.cluster_pos .x) (h.cluster_pos .y)) (h.cluster_pos .z),
+      Nat.lt_succ_of_le h.cluster_le⟩
 
 /-- The launch of one thread is valid: `launch2_valid` at `launch2 1 1 1 1`. -/
 theorem Launch.valid_one : Launch.one.Valid := launch2_valid (by decide)

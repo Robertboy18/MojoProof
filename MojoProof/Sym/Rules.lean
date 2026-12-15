@@ -5,7 +5,7 @@ import MojoProof.Sym.Block
 # The block checker's rule table
 
 The rules and refusals of the block checker (`SState.stmt` and `SState.exitAt`,
-MojoProof/Sym/Checker.lean) for every constructor of `Inst` (19), `Term` (5) and `Intrinsic` (20),
+MojoProof/Sym/Checker.lean) for every constructor of `Inst` (20), `Term` (5) and `Intrinsic` (27),
 by `@[mojo_rule]` and mojo_refuse (MojoProof/Sym/RuleAttr.lean). The rules are lemmas of other
 modules, tagged here: `exec_bin`, `exec_icmp`, `exec_cast`, `exec_extract`, `exec_insertvalue`,
 `exec_extractelement`, `exec_insertelement`, `exec_gep`, `exec_load`, `exec_store`, `exec_alloca`,
@@ -95,7 +95,7 @@ mojo_refuse Inst.select
   "SState.stmt refuses the selects selectBad names, which Func.check refuses"
 mojo_refuse Inst.alloca "without SState.alloca" :
   "SState.stmt takes alloca only with SState.alloca on, which SState.start leaves off"
-mojo_refuse Inst.fneg Inst.fcmp Inst.shufflevector Inst.atomicrmw :
+mojo_refuse Inst.fneg Inst.fcmp Inst.shufflevector Inst.atomicrmw Inst.fence :
   "SState.stmt has no case for it"
 mojo_refuse Inst.phi : "set on the edge into its block (SState.phiConds), not by SState.stmt"
 mojo_refuse Inst.call "another callee, arguments or fast-math flags" :
@@ -114,8 +114,10 @@ mojo_refuse Intrinsic.lifetime
   flags" :
   "SState.stmt takes a lifetime marker on an operand other than poison only with SState.alloca \
   on, which SState.start leaves off"
-mojo_refuse Intrinsic.barrier Intrinsic.shfl Intrinsic.fminmax Intrinsic.rsqrtApprox
-  Intrinsic.cpAsyncCommit Intrinsic.cpAsyncWait Intrinsic.ldmatrix Intrinsic.mma :
+mojo_refuse Intrinsic.barrier Intrinsic.shfl Intrinsic.redux Intrinsic.warp Intrinsic.fminmax
+  Intrinsic.rsqrtApprox Intrinsic.rcpApprox Intrinsic.approx Intrinsic.f8x2ToF16x2
+  Intrinsic.ffToF8x2 Intrinsic.cpAsyncCommit Intrinsic.cpAsyncWait Intrinsic.ldmatrix Intrinsic.mma
+  Intrinsic.mbarrier :
   "SState.stmt has no case for a call of it"
 mojo_refuse Intrinsic.prefetchTensormap :
   "SState.stmt has no case for a call of it: its meaning reads the block its pointer names (the \

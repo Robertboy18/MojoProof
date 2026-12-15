@@ -23,7 +23,7 @@ open Lean (Name)
 open MojoProof MojoProof.LLVM
 
 -- Every row of the corpus.
-/-- info: mojo_corpus: 127 rows, 120 imported, 7 refused as REFUSALS.tsv lists -/
+/-- info: mojo_corpus: 128 rows, 128 imported, 0 refused as REFUSALS.tsv lists -/
 #guard_msgs in
 #mojo_corpus
 

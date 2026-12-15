@@ -280,7 +280,8 @@ to `xs` and its effects make a memory `me` (both at `V`), the wait is
 its obligations hold at `V` (the pointer's term evaluates and the effects run), the effects make
 a memory `me` on which the pointer, a pointer `q`, is into a block the thread owns, the rest is
 from `V.resume (σ.toSummary n) none (none, me.setLive q.block start)`, and the segment's blocks
-come after the rest's. With no segment left, no delivery is left, the valuation is `V` and there
+come after the rest's. A defined function's segment (`Piece.call`) gives `none`: the callee's run
+is not walked here. With no segment left, no delivery is left, the valuation is `V` and there
 is no block. For every function, block, list of segments, position, list of deliveries and
 valuation. -/
 def Piece.walk (fn : Func) (lbl : Nat) :
@@ -309,6 +310,7 @@ def Piece.walk (fn : Func) (lbl : Nat) :
           else none
         | _, _ => none
       else none
+  | .call .. :: _, _, _, _ => none
 
 /-- **The waits of a block's segments**: `Piece.walk`'s waits, none when it gives `none`.
 Irreducible, as are `Piece.after`, `Piece.allocs` and `Piece.fires`: a statement about concrete
@@ -451,6 +453,7 @@ theorem RunsVia.of_fires {c : Ctx} {lbl : Nat} {rest : List Frame}
             · cases hw
           · cases hw
         · cases hw
+      | call => simp only [Piece.walk] at hw; cases hw
   intro Ss p ds t m f h hfn hp hF
   unfold Piece.fires at hF
   unfold Piece.waits Piece.after Piece.allocs

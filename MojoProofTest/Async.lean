@@ -13,6 +13,9 @@ after it.
   there, for every run.
 * `wait0`: the instance of `visible`: after `wait_group 0`, in every run `c0` and `c1` have
   landed and at most `c2` has not.
+* `waitAll`: the instance of `visible_all`: after wait_all, in every run no copy is pending
+  and `c0`, `c1` and `c2` have landed; `boundary` is its twin, `wait_group 0` with no commit
+  before it, after which `c2` may still be pending.
 * `bytes`: the instance of `visible_bytes`, with global byte `x` equal to `x % 256` (`gm`) and a
   shared memory of `0xff` bytes: in every run, byte 2 of `c1`'s destination is global byte 66,
   and byte 5 is 0, past `src-size`.
@@ -68,6 +71,12 @@ theorem wait0 {t : Async} (h : Async.Run Async.init (ops ++ [.wait 0]) t) :
   have := Async.visible ops h
   rw [split.1, split.2] at this
   exact this
+
+/-- The instance of `Async.visible_all` at `ops`: after `wait_all`, in every run no group and no
+uncommitted copy is pending, and `c0`, `c1` and `c2` have landed. -/
+theorem waitAll {t : Async} (h : Async.Run Async.init (ops ++ Async.waitAll) t) :
+    t.groups = [] ∧ t.pending = [] ∧ [c0, c1, c2] <+~ t.landed :=
+  Async.visible_all ops h
 
 /-- The global memory whose byte `x` is `x % 256`. -/
 def gm (x : Nat) : UInt8 := x.toUInt8

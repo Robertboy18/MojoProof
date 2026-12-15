@@ -9,16 +9,23 @@ to exactly these families. Each family generates its LLVM name (with LLVM's type
 overloaded intrinsics) and its signature from its parameters, so a declaration is recognized only
 if both its name and its signature are the ones LLVM defines for that family member.
 
-Families: the PTX special registers `%tid`, `%ntid`, `%ctaid`, `%nctaid` (x, y, z) and `%laneid`,
-`%tid` and `%ctaid` also under their AMDGPU names (`Intrinsic.amdName`: `llvm.amdgcn.workitem.id.*`
-and `llvm.amdgcn.workgroup.id.*`);
-the block barrier; warp shuffles; integer `smax`/`smin`/`umax`/`umin` and float `maxnum`/`minnum`
-on scalars and vectors; `rsqrt.approx.ftz.f`; lifetime markers; `vector.reduce.and`,
+Families: the PTX special registers `%tid`, `%ntid`, `%ctaid`, `%nctaid`, `%clusterid`,
+`%nclusterid`, `%cluster_ctaid`, `%cluster_nctaid` (x, y, z), `%cluster_ctarank`,
+`%cluster_nctarank` and `%laneid`, `%tid` and `%ctaid` also under their AMDGPU names
+(`Intrinsic.amdName`: `llvm.amdgcn.workitem.id.*` and `llvm.amdgcn.workgroup.id.*`);
+the block barrier; warp shuffles; the warp reductions `redux.sync`; the warp barrier
+`bar.warp.sync` and the warp votes `vote.sync` (`all`, `any`, `uni`, `ballot`); integer
+`smax`/`smin`/`umax`/`umin` and float `maxnum`/`minnum` on scalars and vectors;
+`rsqrt.approx.ftz.f` and `rcp.approx.ftz.f`; the approximate `ex2`, `lg2` and `sqrt` on binary32
+(`Approx`); the conversions of two 8-bit floats (E4M3 or E5M2)
+to two halves and of two floats to two 8-bit floats; lifetime markers; `vector.reduce.and`,
 `vector.extract`, `stepvector`; `ctlz` and `cttz` on integers and integer vectors; grid
-dependency control; `cp.async` commit and wait; `ldmatrix` `m8n8.x4`; the tensor-core `mma` at
-the shapes and input types of `Mma.table`, those the PTX ISA lists whose names the importer
-decodes; `prefetch.tensormap` at a generic address (given a meaning only into a live block of the
-constant space, on a target of sm_90 or higher); and `trap`.
+dependency control; `cp.async` commit and waits (`cp.async.wait.group`, `cp.async.wait.all`);
+`ldmatrix` `m8n8.x4`; the tensor-core `mma` at the shapes and input types of `Mma.table`, those
+the PTX ISA lists whose names the importer decodes; `prefetch.tensormap` at a generic address
+(given a meaning only into a live block of the constant space, on a target of sm_90 or higher);
+the mbarrier family (`Mbar`: `mbarrier.init`, `mbarrier.arrive`, mbarrier.arrive.expect_tx,
+`cp.async.mbarrier.arrive` with and without `.noinc`, and fence.mbarrier_init); and `trap`.
 
 This module defines data and executable checks; it proves nothing.
 -/
@@ -35,7 +42,10 @@ inductive Dim
   | z
   deriving DecidableEq, Repr, Inhabited
 
-/-- PTX special registers with a dimension: thread index, block size, block index, grid size. -/
+/-- PTX special registers read by `llvm.nvvm.read.ptx.sreg`: thread index, block size, block
+index, grid size, and the cluster registers of PTX ISA 9.5, sections 10.12 to 10.17 (a cluster is
+a group of blocks of the grid, section 2.2.2). All but `ctarank` and `nctarank` have a dimension;
+those two are scalars (`SReg.scalar`). -/
 inductive SReg
   /-- `%tid`, the thread's index in its block. -/
   | tid
@@ -45,7 +55,27 @@ inductive SReg
   | ctaid
   /-- `%nctaid`, the number of blocks of the grid. -/
   | nctaid
+  /-- `%clusterid`, "Cluster identifier within a grid" (PTX ISA 9.5, section 10.12). -/
+  | clusterid
+  /-- `%nclusterid`, "Number of cluster identifiers per grid" (section 10.13). -/
+  | nclusterid
+  /-- `%cluster_ctaid`, "CTA identifier within a cluster" (section 10.14). -/
+  | clusterCtaid
+  /-- `%cluster_nctaid`, "Number of CTA identifiers per cluster" (section 10.15). -/
+  | clusterNctaid
+  /-- `%cluster_ctarank`, "CTA identifier in a cluster across all dimensions" (section 10.16). -/
+  | ctarank
+  /-- `%cluster_nctarank`, "Number of CTA identifiers in a cluster across all dimensions"
+  (section 10.17). -/
+  | nctarank
   deriving DecidableEq, Repr, Inhabited
+
+/-- The special registers with no dimension, `%cluster_ctarank` and `%cluster_nctarank` (PTX ISA
+9.5, sections 10.16 and 10.17: each a `.u32`, where the others are `.v4.u32` vectors): their
+intrinsic's name has no dimension suffix (`Intrinsic.name`). -/
+def SReg.scalar : SReg → Bool
+  | .ctarank | .nctarank => true
+  | _ => false
 
 /-- Warp shuffle modes: the lane each lane reads, from the shuffle's operands `b` (the lane or the
 offset, the third argument, mod 32) and `c` (the clamp and the segment mask, the fourth), as
@@ -61,6 +91,126 @@ inductive Shfl
   /-- `down`: lane `i` reads lane `i + b`. -/
   | down
   deriving DecidableEq, Repr, Inhabited
+
+/-- The operations of the warp reduction `redux.sync` (PTX ISA 9.5, section 9.7.15.13), as LLVM's
+NVVM intrinsics `llvm.nvvm.redux.sync.<op>` name them: on 32-bit integers the sum, the signed or
+unsigned minimum or maximum and the bitwise and, or and exclusive or; on binary32 the minimum or
+maximum, of the absolute values when `abs` (`.abs`), with a NaN input giving a NaN when `nan`
+(`.NaN`). The section's syntax: "redux.sync.op.type dst, src, membermask;" with ".op = {.add,
+.min, .max}" and ".type = {.u32, .s32}"; "redux.sync.op.b32 dst, src, membermask;" with ".op =
+{.and, .or, .xor}"; and "redux.sync.op{.abs.}{.NaN}.f32 dst, src, membermask;" with ".op = { .min,
+.max }". -/
+inductive Redux
+  /-- `add`: the sum, "For the .add operation result is truncated to 32 bits". -/
+  | add
+  /-- `and`: the bitwise and. -/
+  | and
+  /-- `or`: the bitwise or. -/
+  | or
+  /-- `xor`: the bitwise exclusive or. -/
+  | xor
+  /-- `min`, `max` (`signed`, `.s32`) or `umin`, `umax` (`.u32`): the least or greatest word. -/
+  | minmax (signed max : Bool)
+  /-- `fmin` or `fmax` (`max`), `.abs` when `abs`, `.NaN` when `nan`, on binary32. -/
+  | fminmax (max abs nan : Bool)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Every operation of `Redux`: the four of `add`, `and`, `or`, `xor`, the four integer minimums
+and maximums and the eight binary32 forms. -/
+def Redux.all : List Redux :=
+  let bools := [false, true]
+  [.add, .and, .or, .xor] ++ bools.flatMap (fun s => bools.map (.minmax s ·)) ++
+    bools.flatMap fun m => bools.flatMap fun a => bools.map (.fminmax m a ·)
+
+/-- The suffix of the NVVM intrinsic's name after `llvm.nvvm.redux.sync.`: `add`, `and`, `or`,
+`xor`, `min`, `max`, `umin`, `umax`, and `fmin` or `fmax` with `.abs` and `.NaN` as given. -/
+def Redux.suffix : Redux → String
+  | .add => "add" | .and => "and" | .or => "or" | .xor => "xor"
+  | .minmax s m => s!"{if s then "" else "u"}{if m then "max" else "min"}"
+  | .fminmax m a n =>
+    s!"f{if m then "max" else "min"}{if a then ".abs" else ""}{if n then ".NaN" else ""}"
+
+/-- The LLVM name of the NVVM intrinsic of reduction `o`, `llvm.nvvm.redux.sync.<suffix>`
+(`Redux.suffix`), the name `Intrinsic.name` gives `Intrinsic.redux o`. -/
+def Redux.llvmName (o : Redux) : String := "llvm.nvvm.redux.sync." ++ o.suffix
+
+/-- The type the reduction reads and writes: `float` for the binary32 forms, else `i32`. -/
+def Redux.ty : Redux → Ty
+  | .fminmax .. => .fp .float
+  | _ => .int 32
+
+/-- The warp collectives over a member mask other than the shuffles: the warp barrier and the four
+forms of `vote.sync` (PTX ISA 9.5, sections 9.7.15.2 and 9.7.15.10). Each takes the member mask
+first; a vote takes the lane's predicate second. -/
+inductive WarpOp
+  /-- `bar.warp.sync`, "Barrier synchronization for threads in a warp" (section 9.7.15.2). -/
+  | sync
+  /-- `vote.sync.all.pred`: "True if source predicate is True for all non-exited threads in
+  membermask" (section 9.7.15.10). -/
+  | all
+  /-- `vote.sync.any.pred`: "True if source predicate is True for some thread in membermask". -/
+  | any
+  /-- `vote.sync.uni.pred`: "True if source predicate has the same value in all non-exited
+  threads in membermask". -/
+  | uni
+  /-- `vote.sync.ballot.b32`: "copies the predicate from each thread in membermask into the
+  corresponding bit position of destination register d, where the bit position corresponds to the
+  thread's lane id". -/
+  | ballot
+  deriving DecidableEq, Repr, Inhabited
+
+/-- An 8-bit float format of PTX's `cvt` (PTX ISA 9.5, section 9.7.10.24: `.f8x2type = { .e4m3x2,
+.e5m2x2 }`), each the OCP 8-bit format of its name. -/
+inductive F8
+  /-- E4M3: 4 exponent bits, 3 fraction bits, no infinity, `S.1111.111` the NaN. -/
+  | e4m3
+  /-- E5M2: 5 exponent bits, 2 fraction bits, with infinities and NaNs as in IEEE 754. -/
+  | e5m2
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The name of two 8-bit floats of a format in PTX's and NVVM's spelling, `e4m3x2` or
+`e5m2x2`. -/
+def F8.x2 : F8 → String
+  | .e4m3 => "e4m3x2"
+  | .e5m2 => "e5m2x2"
+
+/-- An approximate binary32 function of PTX that flushes subnormal inputs and results (`.ftz`)
+and that NVVM has as an intrinsic of one `float` operand (PTX ISA 9.5, section 9.7.3: `ex2`,
+9.7.3.21; `lg2`, 9.7.3.20; `sqrt`, 9.7.3.15). The semantics gives each the words its section's
+error bound and table of special inputs allow (MojoProof/Sem/Approx.lean). -/
+inductive Approx
+  /-- `ex2.approx.ftz.f32`: "Raise 2 to the power a". -/
+  | ex2
+  /-- `lg2.approx.ftz.f32`: "Determine the log2 of a". -/
+  | lg2
+  /-- `sqrt.approx.ftz.f32`: "Compute sqrt(a)". -/
+  | sqrt
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Every approximate function. -/
+def Approx.all : List Approx := [.ex2, .lg2, .sqrt]
+
+/-- The PTX instruction of an approximate function, as an inline-assembly template spells it. -/
+def Approx.ptx : Approx → String
+  | .ex2 => "ex2.approx.ftz.f32"
+  | .lg2 => "lg2.approx.ftz.f32"
+  | .sqrt => "sqrt.approx.ftz.f32"
+
+/-- The PTX ISA 9.5 section of an approximate function. -/
+def Approx.sec : Approx → String
+  | .ex2 => "9.7.3.21"
+  | .lg2 => "9.7.3.20"
+  | .sqrt => "9.7.3.15"
+
+/-- NVVM's name of the intrinsic of an approximate function, as the LLVM that Mojo
+1.3.0.dev2026111705 ships names it (read from its `libLLVM.so`): `llvm.nvvm.lg2.approx.ftz.f`
+and `llvm.nvvm.sqrt.approx.ftz.f`, and `llvm.nvvm.ex2.approx.ftz`, overloaded on its float type,
+at `float` (LangRef, "Intrinsic Functions": an overloaded intrinsic's name carries its types,
+`.f32` for `float`). -/
+def Approx.llvmName : Approx → String
+  | .ex2 => "llvm.nvvm.ex2.approx.ftz.f32"
+  | .lg2 => "llvm.nvvm.lg2.approx.ftz.f"
+  | .sqrt => "llvm.nvvm.sqrt.approx.ftz.f"
 
 /-- Input types of tensor-core `mma`. -/
 inductive MmaTy
@@ -159,9 +309,53 @@ def Mma.ofName? (s : String) : Option Mma := do
     | _ => none
   return { m, n, k, ab, cd }
 
+/-- The members of the mbarrier family (PTX ISA 9.5, section 9.7.15.16: "mbarrier is a barrier
+created in shared memory"; "An mbarrier object is an opaque object in memory which can be
+initialized and invalidated using : mbarrier.init mbarrier.inval"), each by the NVVM intrinsic
+Mojo's kernels declare for it. The object each takes is an 8-byte `.b64` object of the `.shared`
+space (section 9.7.15.16.1), here a pointer of address space 3. What each does to the object's
+phases and counts is `MojoProof.Sem.MbarState` (MojoProof/Sem/Mbarrier.lean). -/
+inductive Mbar
+  /-- `llvm.nvvm.mbarrier.init.p3(ptr addrspace(3) addr, i32 count, i32 immarg layout)`, PTX's
+  `mbarrier.init{.layout}.shared::cta.b64 [addr], count` (section 9.7.15.16.12): "initializes the
+  mbarrier object at the location specified by the address operand addr with the unsigned 32-bit
+  integer count". The third operand selects the `.layout` qualifier (docs/TRUST.md, T27, for
+  which value names which layout). -/
+  | init
+  /-- `llvm.nvvm.mbarrier.arrive.shared(ptr addrspace(3) addr)`, PTX's
+  `mbarrier.arrive.shared.b64 state, [addr]` (section 9.7.15.16.16): "A thread executing
+  mbarrier.arrive performs an arrive-on operation on the mbarrier object", with count 1 ("If the
+  count argument is not specified, then it defaults to 1"), and returns the opaque `i64` state
+  "capturing the phase of the mbarrier object prior to the arrive-on operation". -/
+  | arrive
+  /-- `llvm.nvvm.mbarrier.arrive.expect.tx.scope.cta.space.cta(ptr addrspace(3) addr, i32 tx)`,
+  PTX's `mbarrier.arrive.expect_tx.release.cta.shared::cta.b64 state, [addr], tx` (section
+  9.7.15.16.16): "The optional qualifier .expect_tx specifies that an expect-tx operation is
+  performed prior to the arrive-on operation"; "When both qualifiers .arrive and .expect_tx are
+  specified, then the count argument of the arrive-on operation is assumed to be 1". -/
+  | arriveExpectTx
+  /-- `llvm.nvvm.cp.async.mbarrier.arrive.shared(ptr addrspace(3) addr)`, PTX's
+  `cp.async.mbarrier.arrive.shared.b64 [addr]` (section 9.7.15.16.18): "Causes an arrive-on
+  operation to be triggered by the system on the mbarrier object upon the completion of all prior
+  cp.async operations initiated by the executing thread"; without `.noinc`, "the pending count of
+  the mbarrier object is incremented by 1 prior to the asynchronous arrive-on operation". -/
+  | cpArrive
+  /-- `llvm.nvvm.cp.async.mbarrier.arrive.noinc.shared(ptr addrspace(3) addr)`, the same with
+  `.noinc` (section 9.7.15.16.18): "When the .noinc modifier is specified, the increment to the
+  pending count of the mbarrier object is not performed". -/
+  | cpArriveNoinc
+  /-- `llvm.nvvm.fence.mbarrier_init.release.cluster()`, PTX's
+  `fence.mbarrier_init.release.cluster` (section 9.7.15.4): "When .op_restrict is
+  .mbarrier_init, the synchronizing effect of the fence only applies to the prior mbarrier.init
+  operations executed by the same thread on mbarrier objects in .shared::cta state space". -/
+  | fenceInit
+  deriving DecidableEq, Repr, Inhabited
+
 /-- The supported intrinsic families. Type parameters are the overloaded types of LLVM's name. -/
 inductive Intrinsic
-  /-- `llvm.nvvm.read.ptx.sreg.<r>.<d>`, a special register at dimension `d`. -/
+  /-- `llvm.nvvm.read.ptx.sreg.<r>.<d>`, a special register at dimension `d`; for a register
+  with no dimension (`SReg.scalar`), `llvm.nvvm.read.ptx.sreg.<r>`, whatever `d` (the importer
+  reads it at `x`, `candidates`). -/
   | sreg (r : SReg) (d : Dim)
   /-- `llvm.nvvm.read.ptx.sreg.laneid`, the thread's lane in its warp. -/
   | laneid
@@ -169,6 +363,11 @@ inductive Intrinsic
   | barrier
   /-- `llvm.nvvm.shfl.sync.<m>.i32`, a warp shuffle of an `i32`. -/
   | shfl (m : Shfl)
+  /-- `llvm.nvvm.redux.sync.<op>`, a warp's reduction of its lanes' operands by `op`. -/
+  | redux (op : Redux)
+  /-- `llvm.nvvm.bar.warp.sync` (`w = .sync`) or `llvm.nvvm.vote.<m>.sync` (the votes), a warp
+  collective over the member mask, its first argument. -/
+  | warp (w : WarpOp)
   /-- `llvm.smax`, `llvm.smin`, `llvm.umax`, `llvm.umin` at type `t`: the signed or unsigned
   maximum or minimum. -/
   | minmax (signed max : Bool) (t : Ty)
@@ -176,6 +375,16 @@ inductive Intrinsic
   | fminmax (max : Bool) (t : Ty)
   /-- `llvm.nvvm.rsqrt.approx.ftz.f`, PTX's approximate reciprocal square root on binary32. -/
   | rsqrtApprox
+  /-- `llvm.nvvm.rcp.approx.ftz.f`, PTX's approximate reciprocal on binary32. -/
+  | rcpApprox
+  /-- The intrinsic of the approximate function `f` on binary32 (`Approx.llvmName`). -/
+  | approx (f : Approx)
+  /-- `llvm.nvvm.<f>x2.to.f16x2.rn`, PTX's `cvt.rn.f16x2.<f>x2`: two 8-bit floats of format `f`,
+  packed in an `i16`, to two halves. -/
+  | f8x2ToF16x2 (f : F8)
+  /-- `llvm.nvvm.ff.to.<f>x2.rn`, PTX's `cvt.rn.satfinite.<f>x2.f32`: two floats to two 8-bit
+  floats of format `f`, packed in an `i16`. -/
+  | ffToF8x2 (f : F8)
   /-- `llvm.lifetime.start.p0` and `llvm.lifetime.end.p0`, the start or end of a stack object's
   lifetime. -/
   | lifetime (start : Bool)
@@ -191,8 +400,12 @@ inductive Intrinsic
   | griddepLaunch
   /-- `llvm.nvvm.cp.async.commit.group`: close the current group of asynchronous copies. -/
   | cpAsyncCommit
-  /-- `llvm.nvvm.cp.async.wait.group`: wait for groups of asynchronous copies to complete. -/
-  | cpAsyncWait
+  /-- `llvm.nvvm.cp.async.wait.group` (`all` false), PTX's `cp.async.wait_group N`: wait until
+  at most `N` of the thread's most recent groups of asynchronous copies are pending; and
+  `llvm.nvvm.cp.async.wait.all` (`all` true), PTX's `cp.async.wait_all`, which PTX ISA 9.5,
+  section 9.7.10.28.3.3, defines thus: "cp.async.wait_all is equivalent to : cp.async.commit_group;
+  cp.async.wait_group 0;". -/
+  | cpAsyncWait (all : Bool)
   /-- `llvm.nvvm.ldmatrix.sync.aligned.m8n8.x4[.trans].b16.p3`, a warp's load of four 8×8
   matrices of 16-bit elements from shared memory, transposed when `trans`. -/
   | ldmatrix (trans : Bool)
@@ -204,6 +417,8 @@ inductive Intrinsic
   /-- `llvm.nvvm.prefetch.tensormap.p0`, PTX's `prefetch.tensormap` at a generic address: a hint
   to bring a tensor map into the cache. -/
   | prefetchTensormap
+  /-- A member of the mbarrier family (`Mbar`). -/
+  | mbarrier (op : Mbar)
   /-- `llvm.trap`, the abort of the program. -/
   | trap
   deriving Repr, Inhabited, BEq
@@ -226,20 +441,34 @@ private def dimName : Dim → String
 
 private def sregName : SReg → String
   | .tid => "tid" | .ntid => "ntid" | .ctaid => "ctaid" | .nctaid => "nctaid"
+  | .clusterid => "clusterid" | .nclusterid => "nclusterid" | .clusterCtaid => "cluster.ctaid"
+  | .clusterNctaid => "cluster.nctaid" | .ctarank => "cluster.ctarank"
+  | .nctarank => "cluster.nctarank"
 
 private def shflName : Shfl → String
   | .bfly => "bfly" | .idx => "idx" | .up => "up" | .down => "down"
 
 /-- LLVM's name of a family member, if its overloaded types can be mangled. -/
 def name : Intrinsic → Option String
-  | .sreg r d => some s!"llvm.nvvm.read.ptx.sreg.{sregName r}.{dimName d}"
+  | .sreg r d => some (if r.scalar then s!"llvm.nvvm.read.ptx.sreg.{sregName r}"
+      else s!"llvm.nvvm.read.ptx.sreg.{sregName r}.{dimName d}")
   | .laneid => some "llvm.nvvm.read.ptx.sreg.laneid"
   | .barrier => some "llvm.nvvm.barrier.cta.sync.aligned.all"
   | .shfl m => some s!"llvm.nvvm.shfl.sync.{shflName m}.i32"
+  | .redux o => (some o.suffix).map ("llvm.nvvm.redux.sync." ++ ·)
+  | .warp .sync => some "llvm.nvvm.bar.warp.sync"
+  | .warp .all => some "llvm.nvvm.vote.all.sync"
+  | .warp .any => some "llvm.nvvm.vote.any.sync"
+  | .warp .uni => some "llvm.nvvm.vote.uni.sync"
+  | .warp .ballot => some "llvm.nvvm.vote.ballot.sync"
   | .minmax s m t =>
     (mangle t).map (s!"llvm.{if s then "s" else "u"}{if m then "max" else "min"}." ++ ·)
   | .fminmax m t => (mangle t).map (s!"llvm.{if m then "maxnum" else "minnum"}." ++ ·)
   | .rsqrtApprox => some "llvm.nvvm.rsqrt.approx.ftz.f"
+  | .rcpApprox => some "llvm.nvvm.rcp.approx.ftz.f"
+  | .approx f => some f.llvmName
+  | .f8x2ToF16x2 f => some s!"llvm.nvvm.{f.x2}.to.f16x2.rn"
+  | .ffToF8x2 f => some s!"llvm.nvvm.ff.to.{f.x2}.rn"
   | .lifetime s => some s!"llvm.lifetime.{if s then "start" else "end"}.p0"
   | .reduceAnd t => (mangle t).map ("llvm.vector.reduce.and." ++ ·)
   | .extract r s => do return s!"llvm.vector.extract.{← mangle r}.{← mangle s}"
@@ -247,12 +476,19 @@ def name : Intrinsic → Option String
   | .griddepWait => some "llvm.nvvm.griddepcontrol.wait"
   | .griddepLaunch => some "llvm.nvvm.griddepcontrol.launch.dependents"
   | .cpAsyncCommit => some "llvm.nvvm.cp.async.commit.group"
-  | .cpAsyncWait => some "llvm.nvvm.cp.async.wait.group"
+  | .cpAsyncWait all =>
+    some s!"llvm.nvvm.cp.async.wait.{if all then "all" else "group"}"
   | .ldmatrix t =>
     some s!"llvm.nvvm.ldmatrix.sync.aligned.m8n8.x4.{if t then "trans." else ""}b16.p3"
   | .mma v => v.suffix.map (s!"llvm.nvvm.mma.m{v.m}n{v.n}k{v.k}.row.col." ++ ·)
   | .countZeros l t => (mangle t).map (s!"llvm.{if l then "ctlz" else "cttz"}." ++ ·)
   | .prefetchTensormap => some "llvm.nvvm.prefetch.tensormap.p0"
+  | .mbarrier .init => some "llvm.nvvm.mbarrier.init.p3"
+  | .mbarrier .arrive => some "llvm.nvvm.mbarrier.arrive.shared"
+  | .mbarrier .arriveExpectTx => some "llvm.nvvm.mbarrier.arrive.expect.tx.scope.cta.space.cta"
+  | .mbarrier .cpArrive => some "llvm.nvvm.cp.async.mbarrier.arrive.shared"
+  | .mbarrier .cpArriveNoinc => some "llvm.nvvm.cp.async.mbarrier.arrive.noinc.shared"
+  | .mbarrier .fenceInit => some "llvm.nvvm.fence.mbarrier_init.release.cluster"
   | .trap => some "llvm.trap"
 
 private def isIntTy : Ty → Bool
@@ -270,14 +506,22 @@ for vectors with integer elements that are at least 8 bits in size"; `ctlz` and 
 integer or integer vector type with an `i1` flag, "'llvm.ctlz.*' Intrinsic": "You can use
 llvm.ctlz on any integer bit width, or any vector whose elements are integers", "The return type
 must match the first argument type", the second "a constant flag"; `llvm.trap`, "declare void
-@llvm.trap() cold noreturn nounwind"). -/
+@llvm.trap() cold noreturn nounwind"); the mbarrier family's as Mojo's kernels declare them: an
+object pointer of address space 3, `mbarrier.init`'s count and layout `i32`s, `expect_tx`'s
+`i32` transaction count, and the `i64` state the two arrives return). -/
 def sig : Intrinsic → Option (Ty × List Ty)
   | .sreg _ _ | .laneid => some (.int 32, [])
   | .barrier => some (.void, [.int 32])
   | .shfl _ => some (.int 32, [.int 32, .int 32, .int 32, .int 32])
+  | .redux o => some (o.ty, [o.ty, .int 32])
+  | .warp .sync => some (.void, [.int 32])
+  | .warp .ballot => some (.int 32, [.int 32, .int 1])
+  | .warp _ => some (.int 1, [.int 32, .int 1])
   | .minmax _ _ t => if isIntTy t then some (t, [t, t]) else none
   | .fminmax _ t => if isFloatTy t then some (t, [t, t]) else none
-  | .rsqrtApprox => some (.fp .float, [.fp .float])
+  | .rsqrtApprox | .rcpApprox | .approx _ => some (.fp .float, [.fp .float])
+  | .f8x2ToF16x2 _ => some (.vec 2 (.fp .half), [.int 16])
+  | .ffToF8x2 _ => some (.int 16, [.fp .float, .fp .float])
   | .lifetime _ => some (.void, [.ptr 0])
   | .reduceAnd t@(.vec _ (.int 1)) => some (.int 1, [t])
   | .reduceAnd _ => none
@@ -287,7 +531,8 @@ def sig : Intrinsic → Option (Ty × List Ty)
   | .stepvector t@(.vec _ (.int w)) => if 8 ≤ w then some (t, []) else none
   | .stepvector _ => none
   | .griddepWait | .griddepLaunch | .cpAsyncCommit => some (.void, [])
-  | .cpAsyncWait => some (.void, [.int 32])
+  | .cpAsyncWait false => some (.void, [.int 32])
+  | .cpAsyncWait true => some (.void, [])
   | .ldmatrix _ => some (.struct (List.replicate 4 (.int 32)), [.ptr 3])
   | .mma v =>
     if v.ok then
@@ -298,6 +543,11 @@ def sig : Intrinsic → Option (Ty × List Ty)
     else none
   | .countZeros _ t => if isIntTy t then some (t, [t, .int 1]) else none
   | .prefetchTensormap => some (.void, [.ptr 0])
+  | .mbarrier .init => some (.void, [.ptr 3, .int 32, .int 32])
+  | .mbarrier .arrive => some (.int 64, [.ptr 3])
+  | .mbarrier .arriveExpectTx => some (.int 64, [.ptr 3, .int 32])
+  | .mbarrier .cpArrive | .mbarrier .cpArriveNoinc => some (.void, [.ptr 3])
+  | .mbarrier .fenceInit => some (.void, [])
   | .trap => some (.void, [])
 
 /-- What a family member does, against which the promises of its declaration are checked
@@ -309,7 +559,11 @@ orders the memory of dependent grids, 9.7.15.14). `prefetch.tensormap` is a cach
 the .tensormap qualifier is specified then the prefetch instruction brings the cache line
 containing the specified address in the .const or .param memory state space for subsequent use by
 the cp.async.bulk.tensor instruction" (9.7.10.16); `trap` aborts (LangRef, "'llvm.trap'
-Intrinsic"; PTX ISA 9.5, 9.7.21.4). -/
+Intrinsic"; PTX ISA 9.5, 9.7.21.4). The mbarrier family acts on an opaque object ("An
+mbarrier object is an opaque object in memory", PTX ISA 9.5, 9.7.15.16), whose state is not the
+bytes of memory (`MojoProof.Sem.MbarState`), as LLVM's declarations of `mbarrier.init` say
+(`memory(inaccessiblemem: readwrite)`): "Performing any non-mbarrier or mbarrier.init operations
+on an initialized mbarrier object results in undefined behavior". -/
 structure Effects where
   /-- The effects from their flags. -/
   mk ::
@@ -329,32 +583,52 @@ structure Effects where
   aborts : Bool := false
 
 /-- The effects of each family member. The barrier orders the memory accesses of its block of
-threads (PTX ISA 9.5, 9.7.15.1); a shuffle exchanges registers and orders no access; `lifetime`
-markers change the liveness and bytes of the block their argument points to; `ctlz` and `cttz`
-are functions of their operands; `prefetch.tensormap` changes nothing the semantics has (it has no
-caches); `trap` never completes, and changes no memory before the run stops. -/
+threads (PTX ISA 9.5, 9.7.15.1); a shuffle exchanges registers and orders no access, and so does
+a reduction (`redux.sync`, 9.7.15.13, whose description names the lanes' registers and no
+memory); `lifetime` markers change the liveness and bytes of the block their argument points to;
+`ctlz` and `cttz` are functions of their operands; the warp barrier orders other memory as PTX
+describes it ("bar.warp.sync also guarantee memory ordering among threads participating in
+barrier", PTX ISA 9.5, 9.7.15.2), so its declaration may promise no less, though the semantics'
+race check does not use that ordering (`Grid.fire`), and a vote exchanges predicates and orders
+no access (section 9.7.15.10 states no ordering); `prefetch.tensormap` changes nothing the
+semantics has (it has no caches); `trap` never completes, and changes no memory before the run
+stops. `mbarrier.init` completes alone and changes only its object (it orders nothing: other
+threads see prior inits only through `fence.mbarrier_init`, PTX ISA 9.5, 9.7.15.4); the arrives
+release the thread's prior accesses to the threads that wait on the phase ("If the .sem qualifier
+is absent, .release is assumed by default", 9.7.15.16.16), the `cp.async` arrives complete with
+the thread's copies (9.7.15.16.18), and `fence.mbarrier_init` is a release fence (9.7.15.4): each
+of these orders other memory. -/
 def effects : Intrinsic → Effects
-  | .sreg .. | .laneid | .minmax .. | .fminmax .. | .rsqrtApprox | .reduceAnd _ | .extract ..
-  | .stepvector _ | .countZeros .. | .prefetchTensormap => { alone := true, pure := true }
+  | .sreg .. | .laneid | .minmax .. | .fminmax .. | .rsqrtApprox | .rcpApprox | .approx _
+  | .f8x2ToF16x2 _ | .ffToF8x2 _ | .reduceAnd _ | .extract .. | .stepvector _ | .countZeros ..
+  | .prefetchTensormap => { alone := true, pure := true }
   | .trap => { alone := false, pure := false, aborts := true }
   | .lifetime _ => { alone := true, pure := false, argWrite := true }
   | .barrier => { alone := false, pure := false, other := true, convergent := true }
-  | .shfl _ => { alone := false, pure := false, convergent := true }
-  | .griddepWait | .griddepLaunch | .cpAsyncCommit | .cpAsyncWait =>
+  | .shfl _ | .redux _ => { alone := false, pure := false, convergent := true }
+  | .warp .sync => { alone := false, pure := false, other := true, convergent := true }
+  | .warp _ => { alone := false, pure := false, convergent := true }
+  | .griddepWait | .griddepLaunch | .cpAsyncCommit | .cpAsyncWait _ =>
     { alone := false, pure := false, other := true }
   | .ldmatrix _ => { alone := false, pure := false, argRead := true }
   | .mma _ => { alone := false, pure := false }
+  | .mbarrier .init => { alone := true, pure := false }
+  | .mbarrier _ => { alone := false, pure := false, other := true }
 
 /-- The argument positions (from 0) at which a call of a family member must pass a constant,
 whatever its declaration spells: the second argument of `ctlz` and `cttz` ("'llvm.ctlz.*'
 Intrinsic" and "'llvm.cttz.*' Intrinsic", Arguments: "The second argument is a constant flag"),
 the index of `vector.extract` ("'llvm.vector.extract' Intrinsic", Arguments: "idx must be a
 constant multiple of the known-minimum vector length of the result type") and the operand of
-`cp.async.wait.group` (PTX ISA 9.5, section 9.7.10.28.3.3: "Operand N is an integer constant").
-No other member has one: the barrier's operand may be a register, and the others take values. -/
+`cp.async.wait.group` (PTX ISA 9.5, section 9.7.10.28.3.3: "Operand N is an integer constant"),
+and the third operand of `mbarrier.init`, its layout (`Mbar.init`: the `.layout` qualifier of PTX
+ISA 9.5 section 9.7.15.16.12, part of the instruction, not a register operand). No other member
+has one (`cp.async.wait.all` takes no operand): the barrier's operand may be a register, and the
+others take values. -/
 def imm : Intrinsic → List Nat
   | .countZeros .. | .extract .. => [1]
-  | .cpAsyncWait => [0]
+  | .cpAsyncWait false => [0]
+  | .mbarrier .init => [2]
   | _ => []
 
 /-- The AMDGPU name of a family member that is an NVPTX special register under another name, or
@@ -379,15 +653,28 @@ theorem amdName_lifetimeStart {i : Intrinsic} : i.amdName ≠ some "llvm.lifetim
   case sreg r d => cases r <;> cases d <;> exact absurd h (by decide)
   all_goals simp [amdName] at h
 
+/-- Whether a call of the family member reads its step's float choices (the semantics' oracle,
+MojoProof/Sem/Thread.lean, `intrinsic`): `maxnum` and `minnum` for a NaN result, `rsqrt.approx`,
+`rcp.approx` and the approximate functions (`Approx`) for their approximate word, and the 8-bit
+conversions for a NaN result. -/
+def chooses : Intrinsic → Bool
+  | .fminmax .. | .rsqrtApprox | .rcpApprox | .approx _ | .f8x2ToF16x2 _ | .ffToF8x2 _ => true
+  | _ => false
+
 /-- The family members a declaration `ret @name(params)` could be: every fixed member, and the
 overloaded members instantiated at the declaration's own types. -/
 def candidates (name : String) (ret : Ty) (params : List Ty) : List Intrinsic :=
   let p := params.headD .void
   let bools := [true, false]
-  ([SReg.tid, .ntid, .ctaid, .nctaid].flatMap fun r => [Dim.x, .y, .z].map (sreg r)) ++
-  [laneid, barrier, rsqrtApprox, griddepWait, griddepLaunch, cpAsyncCommit, cpAsyncWait,
-    prefetchTensormap, trap] ++
-  [Shfl.bfly, .idx, .up, .down].map shfl ++
+  ([SReg.tid, .ntid, .ctaid, .nctaid, .clusterid, .nclusterid, .clusterCtaid,
+    .clusterNctaid].flatMap fun r => [Dim.x, .y, .z].map (sreg r)) ++
+  [sreg .ctarank .x, sreg .nctarank .x] ++
+  [laneid, barrier, rsqrtApprox, rcpApprox, griddepWait, griddepLaunch, cpAsyncCommit,
+    cpAsyncWait false, cpAsyncWait true, prefetchTensormap, trap] ++ Approx.all.map approx ++
+  [F8.e4m3, .e5m2].flatMap (fun f => [f8x2ToF16x2 f, ffToF8x2 f]) ++
+  [Mbar.init, .arrive, .arriveExpectTx, .cpArrive, .cpArriveNoinc, .fenceInit].map mbarrier ++
+  [Shfl.bfly, .idx, .up, .down].map shfl ++ Redux.all.map redux ++
+  [WarpOp.sync, .all, .any, .uni, .ballot].map warp ++
   bools.flatMap (fun s => bools.map fun m => minmax s m ret) ++
   bools.map (fminmax · ret) ++ bools.map lifetime ++ bools.map ldmatrix ++
   [reduceAnd p, extract ret p, stepvector ret] ++ bools.map (countZeros · ret) ++
@@ -435,7 +722,14 @@ theorem name_lifetimeStart {i : Intrinsic} :
       exact absurd hp (by decide)
     | sreg r d => cases r <;> cases d <;> exact absurd h (by decide)
     | shfl m => cases m <;> exact absurd h (by decide)
-    | ldmatrix t => cases t <;> exact absurd h (by decide)
+    | redux o =>
+      simp only [name, Option.map_some, Option.some.injEq] at h
+      exact absurd (pre_of_eq h) (by decide)
+    | warp w => cases w <;> exact absurd h (by decide)
+    | ldmatrix t | cpAsyncWait t => cases t <;> exact absurd h (by decide)
+    | f8x2ToF16x2 f | ffToF8x2 f => cases f <;> exact absurd h (by decide)
+    | approx f => cases f <;> exact absurd h (by decide)
+    | mbarrier o => cases o <;> exact absurd h (by decide)
     | minmax s m t =>
       cases s <;> cases m <;>
       · simp only [name, Option.map_eq_some_iff] at h
@@ -470,7 +764,11 @@ architectures"), `ptx` the least PTX ISA version its PTX ISA Notes give, ten tim
 `+ptxNN` feature writes it (78 for 7.8), or, when `ptxWhy` is not empty, a version this library
 takes for the reason `ptxWhy` (the notes give several versions, one per spelling, and which
 spelling the code generator prints is not checked). `lib` is a least target number this library
-requires beyond PTX's (0 when it requires none), for the reason `why`. -/
+requires beyond PTX's (0 when it requires none), for the reason `why`. `only`, when not empty, is
+the list of targets that have the instruction, for an instruction whose Target ISA Notes require an
+`a` or `f` target: each a `"target-cpu"` value with the least PTX ISA version (ten times it) at
+which that target has it; a module whose target is none of them, or whose version is below that
+target's, does not meet the row. -/
 structure Req where
   /-- The row from its two minimums, its section, and the library's minimum and reasons. -/
   mk ::
@@ -487,6 +785,9 @@ structure Req where
   /-- Why `ptx` is this library's choice and not one PTX ISA version of the notes; empty when it
   is the notes' one version. -/
   ptxWhy : String := ""
+  /-- The only targets that have the instruction, each with its least PTX ISA version; empty
+  when every target from `sm` on has it. -/
+  only : List (String × Nat) := []
   deriving Repr, DecidableEq
 
 end MojoProof.LLVM

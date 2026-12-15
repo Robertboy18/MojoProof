@@ -161,10 +161,15 @@ example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
         (([(4, vaddD4, vaddS4)].map (·.2.2)).reverse, .node 15, true)) = some (3, 32) := by
     decide +kernel
   obtain ⟨kk, hky, hg⟩ := Option.bind_eq_some_iff.1 hkg
+  have hgx : Kernel.isGidxAny Kernels.vadd.prog Kernels.vadd.fn_0 2
+      (([(4, vaddD4, vaddS4)].map (·.2.2)).reverse) (.node 14) = true := by
+    decide +kernel
+  have hy := fun w => Kernel.isGidxAny_eval (fuel := 2) (V := Valuation.entry (c k) n M f)
+    (w := w) vaddF_of hL hn hx1 hgx hPr hfn hE
   have hlt := Kernel.Foot.Pre.taken_lt (fuel := 2) (l := 4) (ds := vaddD4) (S := vaddS4)
     (ps := []) (ps₁ := []) (ps₂ := []) (V := Valuation.entry (c k) n M f) (l' := 21)
-    vaddF_of hL hP hn hx1 (List.prefix_refl _) (List.prefix_refl _) hPr hfn hE
-    (by decide +kernel) hky hg
+    (i := Kernel.cellOf Kernels.vadd.fn_0 L k) vaddF_of hP hx1 (List.prefix_refl _)
+    (List.prefix_refl _) hky hy hg
     (show Kernel.taken vaddS4.exit (some 21) = some (.node 15, true) by decide +kernel) hd hs hr
   rw [Kernels.vadd_cell, id_eq] at hlt
   refine ⟨hlt, ?_⟩
@@ -196,10 +201,15 @@ example {L : Launch} {args : List Val} {m : Mem} {ch : Nat → Nat}
         (([(4, vaddD4, vaddS4)].map (·.2.2)).reverse, .node 15, true)) = some (3, 32) := by
     decide +kernel
   obtain ⟨kk, hky, hg⟩ := Option.bind_eq_some_iff.1 hkg
+  have hgx : Kernel.isGidxAny Kernels.vadd.prog Kernels.vadd.fn_0 2
+      (([(4, vaddD4, vaddS4)].map (·.2.2)).reverse) (.node 14) = true := by
+    decide +kernel
+  have hy := fun w => Kernel.isGidxAny_eval (fuel := 2) (V := Valuation.entry (c k) n M f)
+    (w := w) vaddF_of hL hn hx1 hgx hPr hfn hE
   have hlt := Kernel.Foot.Pre.taken_lt (fuel := 2) (l := 4) (ds := vaddD4) (S := vaddS4)
     (ps := []) (ps₁ := []) (ps₂ := []) (V := Valuation.entry (c k) n M f) (l' := 21)
-    vaddF_of hL hP hn hx1 (List.prefix_refl _) (List.prefix_refl _) hPr hfn hE
-    (by decide +kernel) hky hg
+    (i := Kernel.cellOf Kernels.vadd.fn_0 L k) vaddF_of hP hx1 (List.prefix_refl _)
+    (List.prefix_refl _) hky hy hg
     (show Kernel.taken vaddS4.exit (some 21) = some (.node 15, true) by decide +kernel) hd hs hr
   rw [Kernels.vadd_cell, id_eq] at hlt
   obtain ⟨v, hv, hvb⟩ := hP.scalars _ hs

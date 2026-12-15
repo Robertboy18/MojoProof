@@ -73,6 +73,7 @@ digraph modules {
     "MojoProof.Kernels.FootLoopPin";
     "MojoProof.Kernels.FootMaps";
     "MojoProof.Kernels.FootOf";
+    "MojoProof.Kernels.FootOff";
     "MojoProof.Kernels.FootPart";
     "MojoProof.Kernels.FootPre";
     "MojoProof.Kernels.FootProd";
@@ -94,6 +95,7 @@ digraph modules {
     "MojoProof.Kernels.RepeatFoot";
     "MojoProof.Kernels.Safe";
     "MojoProof.Kernels.SafeCmd";
+    "MojoProof.Kernels.SafeRun";
     "MojoProof.Kernels.SetBufFoot";
     "MojoProof.Kernels.Unlock";
     "MojoProof.Kernels.Vadd";
@@ -107,6 +109,7 @@ digraph modules {
     "MojoProof.LLVM.Attrs";
     "MojoProof.LLVM.Corpus";
     "MojoProof.LLVM.Expand";
+    "MojoProof.LLVM.ExpandMem";
     "MojoProof.LLVM.Family";
     "MojoProof.LLVM.Import";
     "MojoProof.LLVM.ImportMd";
@@ -118,6 +121,8 @@ digraph modules {
     "MojoProof.LLVM.Quote";
     "MojoProof.LLVM.Syntax";
     "MojoProof.LLVM.Target";
+    "MojoProof.Sem.Approx";
+    "MojoProof.Sem.ApproxReal";
     "MojoProof.Sem.Async";
     "MojoProof.Sem.Bad";
     "MojoProof.Sem.Bfly";
@@ -141,6 +146,7 @@ digraph modules {
     "MojoProof.Sem.LitOk";
     "MojoProof.Sem.Lockstep";
     "MojoProof.Sem.Matmul";
+    "MojoProof.Sem.Mbarrier";
     "MojoProof.Sem.Names";
     "MojoProof.Sem.Op";
     "MojoProof.Sem.Precond";
@@ -172,6 +178,7 @@ digraph modules {
     "MojoProof.Sym.ArgsOnly";
     "MojoProof.Sym.Block";
     "MojoProof.Sym.Bounds";
+    "MojoProof.Sym.CallSeg";
     "MojoProof.Sym.Canon";
     "MojoProof.Sym.CanonBar";
     "MojoProof.Sym.Checker";
@@ -195,6 +202,7 @@ digraph modules {
     "MojoProof.Sym.LoadAfter";
     "MojoProof.Sym.Loop";
     "MojoProof.Sym.LoopFacts";
+    "MojoProof.Sym.LoopInv";
     "MojoProof.Sym.MetaRun";
     "MojoProof.Sym.Obl";
     "MojoProof.Sym.OblHave";
@@ -246,7 +254,9 @@ digraph modules {
   subgraph "cluster_MojoProofTest" { label="MojoProofTest";
     "MojoProofTest.AlignedRelease";
     "MojoProofTest.ApartCheck";
+    "MojoProofTest.Approx";
     "MojoProofTest.Asm";
+    "MojoProofTest.AsmForms";
     "MojoProofTest.Async";
     "MojoProofTest.AsyncGpu";
     "MojoProofTest.Atomics";
@@ -261,6 +271,7 @@ digraph modules {
     "MojoProofTest.Cert";
     "MojoProofTest.Close";
     "MojoProofTest.Closed";
+    "MojoProofTest.Cluster";
     "MojoProofTest.Confluence";
     "MojoProofTest.ConstTable";
     "MojoProofTest.ContractOff";
@@ -287,6 +298,7 @@ digraph modules {
     "MojoProofTest.Dag";
     "MojoProofTest.DagAccess";
     "MojoProofTest.DagChain";
+    "MojoProofTest.DagOff";
     "MojoProofTest.DagWitness";
     "MojoProofTest.Determinism";
     "MojoProofTest.Dot";
@@ -301,6 +313,7 @@ digraph modules {
     "MojoProofTest.FloatCanonHalve";
     "MojoProofTest.FloatCanonIff";
     "MojoProofTest.FloatCardSums";
+    "MojoProofTest.FloatCvt";
     "MojoProofTest.FloatEx2";
     "MojoProofTest.FloatNorm";
     "MojoProofTest.FloatRel";
@@ -400,11 +413,14 @@ digraph modules {
     "MojoProofTest.LnRunTest";
     "MojoProofTest.Lockstep";
     "MojoProofTest.LoopFacts";
+    "MojoProofTest.LoopInv";
     "MojoProofTest.LoopsRefuse";
     "MojoProofTest.Main";
     "MojoProofTest.Map2Step";
     "MojoProofTest.MatDerive";
     "MojoProofTest.Matmul";
+    "MojoProofTest.Mbarrier";
+    "MojoProofTest.MemFence";
     "MojoProofTest.MetaRun";
     "MojoProofTest.Modelled";
     "MojoProofTest.Mutate";
@@ -450,6 +466,7 @@ digraph modules {
     "MojoProofTest.Race";
     "MojoProofTest.RacySig";
     "MojoProofTest.RacySigRun";
+    "MojoProofTest.Redux";
     "MojoProofTest.RepeatFoot";
     "MojoProofTest.RepeatRead";
     "MojoProofTest.RepeatRw";
@@ -457,6 +474,7 @@ digraph modules {
     "MojoProofTest.Rollback";
     "MojoProofTest.Rule";
     "MojoProofTest.SafeRoute";
+    "MojoProofTest.SafeRun";
     "MojoProofTest.SafeVadd";
     "MojoProofTest.Same";
     "MojoProofTest.ScheduleOwned";
@@ -490,6 +508,8 @@ digraph modules {
     "MojoProofTest.SymChain";
     "MojoProofTest.SymColl";
     "MojoProofTest.SymContract";
+    "MojoProofTest.SymDefCall";
+    "MojoProofTest.SymFragment";
     "MojoProofTest.SymGemvTail";
     "MojoProofTest.SymGriddep";
     "MojoProofTest.SymInfo";
@@ -537,6 +557,7 @@ digraph modules {
     "MojoProofTest.Vmul";
     "MojoProofTest.WarpDot";
     "MojoProofTest.WarpRoute";
+    "MojoProofTest.WarpVote";
     "MojoProofTest.Writes";
   }
   subgraph "cluster_pkg_TorchLean" { label="package TorchLean"; style=dashed;
@@ -570,6 +591,7 @@ digraph modules {
     "FloatLib.Floats.Formats.BinaryInterchange.Arithmetic.Runtime" [shape=ellipse];
     "FloatLib.Floats.Formats.BinaryInterchange.Arithmetic.SignedSemantics.Commutation" [shape=ellipse];
     "FloatLib.Floats.Formats.BinaryInterchange.Arithmetic.SignedSemantics.Core" [shape=ellipse];
+    "FloatLib.Floats.Formats.BinaryInterchange.Conversion.Cast.Exact" [shape=ellipse];
     "FloatLib.Floats.Formats.BinaryInterchange.Conversion.Cast.NaN" [shape=ellipse];
     "FloatLib.Floats.Formats.BinaryInterchange.Conversion.Cast.Proof" [shape=ellipse];
     "FloatLib.Floats.Formats.BinaryInterchange.Conversion.Cast.Runtime" [shape=ellipse];
@@ -589,6 +611,8 @@ digraph modules {
     "FloatLib.Floats.Formats.BinaryInterchange.Operations.Runtime" [shape=ellipse];
     "FloatLib.Floats.Formats.BinaryInterchange.Reduction.Schedule.Runtime" [shape=ellipse];
     "FloatLib.Floats.Formats.BinaryInterchange.Reduction.Tree" [shape=ellipse];
+    "FloatLib.Floats.Formats.BinaryInterchange.Rounding.Comparison.Directions" [shape=ellipse];
+    "FloatLib.Floats.Formats.BinaryInterchange.Rounding.Comparison.Runtime" [shape=ellipse];
     "FloatLib.Floats.Formats.BinaryInterchange.Rounding.Comparison.Underflow" [shape=ellipse];
     "FloatLib.Floats.Formats.BinaryInterchange.Spec.Division" [shape=ellipse];
     "FloatLib.Floats.Formats.BinaryInterchange.Transcendentals.CorrectlyRounded.Proof" [shape=ellipse];
@@ -609,6 +633,7 @@ digraph modules {
     "Mathlib.Algebra.BigOperators.Group.List.Basic" [shape=ellipse];
     "Mathlib.Algebra.Order.BigOperators.Group.Finset" [shape=ellipse];
     "Mathlib.Analysis.Complex.ExponentialBounds" [shape=ellipse];
+    "Mathlib.Analysis.SpecialFunctions.Log.Base" [shape=ellipse];
     "Mathlib.Analysis.SpecialFunctions.Pow.Real" [shape=ellipse];
     "Mathlib.Data.Bool.Basic" [shape=ellipse];
     "Mathlib.Data.Fin.Tuple.Take" [shape=ellipse];
@@ -779,6 +804,9 @@ digraph modules {
   "MojoProof.Kernels.FootLoopPin" -> "MojoProof.Kernels.FootLoopAcc";
   "MojoProof.Kernels.FootMaps" -> "MojoProof.Kernels.FootHold";
   "MojoProof.Kernels.FootOf" -> "MojoProof.Kernels.Foot";
+  "MojoProof.Kernels.FootOff" -> "MojoProof.Kernels.FootEvalGidx";
+  "MojoProof.Kernels.FootOff" -> "MojoProof.Kernels.FootInv";
+  "MojoProof.Kernels.FootOff" -> "MojoProof.Sym.DagRun";
   "MojoProof.Kernels.FootPart" -> "MojoProof.Kernels.FootRaw";
   "MojoProof.Kernels.FootPart" -> "MojoProof.Kernels.FootSafe";
   "MojoProof.Kernels.FootPart" -> "MojoProof.Sym.Ops";
@@ -826,6 +854,9 @@ digraph modules {
   "MojoProof.Kernels.SafeCmd" -> "MojoProof.LLVM.Mutate";
   "MojoProof.Kernels.SafeCmd" -> "MojoProof.Sym.KernelCmd";
   "MojoProof.Kernels.SafeCmd" -> "MojoProof.Sym.Walk";
+  "MojoProof.Kernels.SafeRun" -> "MojoProof.Core.RaceKey";
+  "MojoProof.Kernels.SafeRun" -> "MojoProof.Kernels.Safe";
+  "MojoProof.Kernels.SafeRun" -> "MojoProof.Sym.SchedWait";
   "MojoProof.Kernels.SetBufFoot" -> "MojoProof.Kernels.FootCmd";
   "MojoProof.Kernels.SetBufFoot" -> "MojoProof.Kernels.Vadd";
   "MojoProof.Kernels.Unlock" -> "MojoProof.Kernels.Safe";
@@ -860,10 +891,12 @@ digraph modules {
   "MojoProof.LLVM.Expand" -> "MojoProof.LLVM.Printer";
   "MojoProof.LLVM.Expand" -> "MojoProof.LLVM.Target";
   "MojoProof.LLVM.Expand" -> "MojoProof.Sem.Value";
+  "MojoProof.LLVM.ExpandMem" -> "MojoProof.LLVM.Expand";
+  "MojoProof.LLVM.ExpandMem" -> "MojoProof.LLVM.ImportMd";
   "MojoProof.LLVM.Family" -> "MojoProof.LLVM.Quote";
   "MojoProof.LLVM.Import" -> "MojoProof.LLVM.Asm";
   "MojoProof.LLVM.Import" -> "MojoProof.LLVM.Attrs";
-  "MojoProof.LLVM.Import" -> "MojoProof.LLVM.Expand";
+  "MojoProof.LLVM.Import" -> "MojoProof.LLVM.ExpandMem";
   "MojoProof.LLVM.Import" -> "MojoProof.LLVM.ImportMd";
   "MojoProof.LLVM.Import" -> "MojoProof.LLVM.Intrinsic";
   "MojoProof.LLVM.Import" -> "MojoProof.LLVM.Parser";
@@ -894,6 +927,11 @@ digraph modules {
   "MojoProof.LLVM.Quote" -> "MojoProof.LLVM.Printer";
   "MojoProof.LLVM.Target" -> "MojoProof.LLVM.Syntax";
   "MojoProof.LLVM.Target" -> "MojoProof.Sem.Layout";
+  "MojoProof.Sem.Approx" -> "FloatLib.Floats.Formats.BinaryInterchange.Rounding.Comparison.Runtime";
+  "MojoProof.Sem.Approx" -> "MojoProof.Sem.Float";
+  "MojoProof.Sem.ApproxReal" -> "FloatLib.Floats.Formats.BinaryInterchange.Rounding.Comparison.Directions";
+  "MojoProof.Sem.ApproxReal" -> "Mathlib.Analysis.SpecialFunctions.Log.Base";
+  "MojoProof.Sem.ApproxReal" -> "MojoProof.Sem.Approx";
   "MojoProof.Sem.Async" -> "Mathlib.Data.List.Forall2";
   "MojoProof.Sem.Async" -> "Mathlib.Data.List.Induction";
   "MojoProof.Sem.Async" -> "Mathlib.Data.List.Perm.Subperm";
@@ -926,14 +964,17 @@ digraph modules {
   "MojoProof.Sem.Eval" -> "MojoProof.Sem.Op";
   "MojoProof.Sem.Float" -> "FloatLib.Floats.Formats.BinaryInterchange.Algebraic.RootProof";
   "MojoProof.Sem.Float" -> "FloatLib.Floats.Formats.BinaryInterchange.Analysis.Error";
+  "MojoProof.Sem.Float" -> "FloatLib.Floats.Formats.BinaryInterchange.Analysis.StandardModel";
   "MojoProof.Sem.Float" -> "FloatLib.Floats.Formats.BinaryInterchange.Arithmetic.Runtime";
+  "MojoProof.Sem.Float" -> "FloatLib.Floats.Formats.BinaryInterchange.Conversion.Cast.Exact";
   "MojoProof.Sem.Float" -> "FloatLib.Floats.Formats.BinaryInterchange.Conversion.Cast.Runtime";
+  "MojoProof.Sem.Float" -> "FloatLib.Floats.Formats.BinaryInterchange.Conversion.Cast.Saturating";
   "MojoProof.Sem.Float" -> "FloatLib.Floats.Formats.BinaryInterchange.DirectedSemantics.Rational.Conversion";
   "MojoProof.Sem.Float" -> "FloatLib.Floats.Formats.BinaryInterchange.Format.Catalog";
   "MojoProof.Sem.Float" -> "FloatLib.Floats.Formats.BinaryInterchange.Operations.Classification.Semantics";
   "MojoProof.Sem.Float" -> "FloatLib.Floats.Formats.BinaryInterchange.Operations.Runtime";
   "MojoProof.Sem.Float" -> "Mathlib.Analysis.SpecialFunctions.Pow.Real";
-  "MojoProof.Sem.Float" -> "MojoProof.LLVM.Syntax";
+  "MojoProof.Sem.Float" -> "MojoProof.LLVM.Intrinsic";
   "MojoProof.Sem.FloatRel" -> "FloatLib.Floats.Formats.BinaryInterchange.Arithmetic.Proof";
   "MojoProof.Sem.FloatRel" -> "FloatLib.Floats.Formats.BinaryInterchange.Arithmetic.SignedSemantics.Commutation";
   "MojoProof.Sem.FloatRel" -> "FloatLib.Floats.Formats.BinaryInterchange.Arithmetic.SignedSemantics.Core";
@@ -1016,6 +1057,7 @@ digraph modules {
   "MojoProof.Sem.Thread" -> "Mathlib.Data.Nat.Pairing";
   "MojoProof.Sem.Thread" -> "MojoProof.LLVM.Import";
   "MojoProof.Sem.Thread" -> "MojoProof.LLVM.Printer";
+  "MojoProof.Sem.Thread" -> "MojoProof.Sem.Approx";
   "MojoProof.Sem.Thread" -> "MojoProof.Sem.Eval";
   "MojoProof.Sem.Trace" -> "MojoProof.Core.Sound";
   "MojoProof.Sem.Trace" -> "MojoProof.Sem.Buffer";
@@ -1031,6 +1073,7 @@ digraph modules {
   "MojoProof.Sym.ArgsOnly" -> "MojoProof.Sem.Thread";
   "MojoProof.Sym.Block" -> "MojoProof.Sym.Rel";
   "MojoProof.Sym.Bounds" -> "Lean";
+  "MojoProof.Sym.CallSeg" -> "MojoProof.Sym.Path";
   "MojoProof.Sym.Canon" -> "MojoProof.Sym.OblSeg";
   "MojoProof.Sym.Canon" -> "MojoProof.Sym.SchedChain";
   "MojoProof.Sym.CanonBar" -> "MojoProof.Sym.Canon";
@@ -1092,6 +1135,7 @@ digraph modules {
   "MojoProof.Sym.Loop" -> "MojoProof.Sym.Sched";
   "MojoProof.Sym.LoopFacts" -> "MojoProof.Sym.Inv";
   "MojoProof.Sym.LoopFacts" -> "MojoProof.Sym.Payload";
+  "MojoProof.Sym.LoopInv" -> "MojoProof.Sym.Loop";
   "MojoProof.Sym.MetaRun" -> "MojoProof.Sem.SigDef";
   "MojoProof.Sym.MetaRun" -> "MojoProof.Sym.Term";
   "MojoProof.Sym.Obl" -> "Lean";
@@ -1142,7 +1186,7 @@ digraph modules {
   "MojoProof.Sym.SegTrace" -> "MojoProof.Sem.Shared";
   "MojoProof.Sym.SegTrace" -> "MojoProof.Sym.OblLemmas";
   "MojoProof.Sym.SegTrace" -> "MojoProof.Sym.SchedWait";
-  "MojoProof.Sym.Segment" -> "MojoProof.Sym.Block";
+  "MojoProof.Sym.Segment" -> "MojoProof.Sym.CallSeg";
   "MojoProof.Sym.ShflDeliver" -> "MojoProof.Sym.Canon";
   "MojoProof.Sym.SigKernel" -> "MojoProof.Sem.Determinism";
   "MojoProof.Sym.SigKernel" -> "MojoProof.Sem.Precond";
@@ -1194,8 +1238,12 @@ digraph modules {
   "MojoProof.Util.Modules" -> "Lean";
   "MojoProofTest.AlignedRelease" -> "MojoProofTest.Eval";
   "MojoProofTest.ApartCheck" -> "MojoProof.Kernels.Apart";
+  "MojoProofTest.Approx" -> "MojoProofTest.Eval";
+  "MojoProofTest.Approx" -> "MojoProofTest.FloatCvt";
+  "MojoProofTest.Approx" -> "MojoProofTest.FloatRel";
   "MojoProofTest.Asm" -> "MojoProof.LLVM.Import";
   "MojoProofTest.Asm" -> "MojoProofTest.StartLayout";
+  "MojoProofTest.AsmForms" -> "MojoProof.LLVM.Expand";
   "MojoProofTest.Async" -> "MojoProof.Sem.Async";
   "MojoProofTest.AsyncGpu" -> "MojoProof.Sem.Async";
   "MojoProofTest.AsyncGpu" -> "MojoProofTest.TensorCoreGpu";
@@ -1218,6 +1266,8 @@ digraph modules {
   "MojoProofTest.Closed" -> "MojoProof.Sem.Closed";
   "MojoProofTest.Closed" -> "MojoProofTest.Close";
   "MojoProofTest.Closed" -> "MojoProofTest.Pending";
+  "MojoProofTest.Cluster" -> "MojoProof.Kernels.Apart";
+  "MojoProofTest.Cluster" -> "MojoProofTest.Eval";
   "MojoProofTest.Confluence" -> "MojoProof.Sem.Confluence";
   "MojoProofTest.Confluence" -> "MojoProofTest.Launch";
   "MojoProofTest.Confluence" -> "MojoProofTest.Writes";
@@ -1320,6 +1370,8 @@ digraph modules {
   "MojoProofTest.DagChain" -> "MojoProof.Kernels.VaddFoot";
   "MojoProofTest.DagChain" -> "MojoProofTest.DagWitness";
   "MojoProofTest.DagChain" -> "MojoProofTest.Kernel";
+  "MojoProofTest.DagOff" -> "MojoProof.Kernels.FootOff";
+  "MojoProofTest.DagOff" -> "MojoProofTest.DagChain";
   "MojoProofTest.DagWitness" -> "MojoProofTest.Dag";
   "MojoProofTest.Determinism" -> "MojoProof.Sem.Determinism";
   "MojoProofTest.Determinism" -> "MojoProofTest.Bad";
@@ -1355,6 +1407,9 @@ digraph modules {
   "MojoProofTest.FloatCanonIff" -> "MojoProofTest.FloatCanon";
   "MojoProofTest.FloatCardSums" -> "MojoProof.Float.CardSums";
   "MojoProofTest.FloatCardSums" -> "MojoProofTest.FloatCanon";
+  "MojoProofTest.FloatCvt" -> "MojoProof.LLVM.Import";
+  "MojoProofTest.FloatCvt" -> "MojoProof.Sem.Thread";
+  "MojoProofTest.FloatCvt" -> "MojoProofTest.FloatRel";
   "MojoProofTest.FloatEx2" -> "MojoProof.Float.Ex2";
   "MojoProofTest.FloatEx2" -> "MojoProofTest.FloatStats";
   "MojoProofTest.FloatNorm" -> "MojoProof.Float.Norm";
@@ -1619,6 +1674,9 @@ digraph modules {
   "MojoProofTest.LoopFacts" -> "MojoProofTest.SymLoop";
   "MojoProofTest.LoopFacts" -> "MojoProofTest.SymNaive";
   "MojoProofTest.LoopFacts" -> "MojoProofTest.SymSelect";
+  "MojoProofTest.LoopInv" -> "MojoProof.Sym.LoopInv";
+  "MojoProofTest.LoopInv" -> "MojoProofTest.SymNaive";
+  "MojoProofTest.LoopInv" -> "MojoProofTest.SymPhi";
   "MojoProofTest.LoopsRefuse" -> "MojoProofTest.SymLoop";
   "MojoProofTest.Main" -> "MojoProof.LLVM.Import";
   "MojoProofTest.Main" -> "MojoProof.LLVM.Printer";
@@ -1630,10 +1688,15 @@ digraph modules {
   "MojoProofTest.MatDerive" -> "MojoProofTest.SymLoop";
   "MojoProofTest.Matmul" -> "MojoProof.Sem.Matmul";
   "MojoProofTest.Matmul" -> "MojoProofTest.FloatRel";
+  "MojoProofTest.Mbarrier" -> "MojoProof.LLVM.Import";
+  "MojoProofTest.Mbarrier" -> "MojoProof.Sem.Mbarrier";
+  "MojoProofTest.MemFence" -> "MojoProofTest.AlignedRelease";
+  "MojoProofTest.MemFence" -> "MojoProofTest.StartDecls";
   "MojoProofTest.MetaRun" -> "MojoProof.Sym.Block";
   "MojoProofTest.MetaRun" -> "MojoProof.Sym.MetaRun";
   "MojoProofTest.MetaRun" -> "MojoProofTest.Eval";
   "MojoProofTest.Modelled" -> "MojoProofTest.Eval";
+  "MojoProofTest.Modelled" -> "MojoProofTest.StartDecls";
   "MojoProofTest.Mutate" -> "MojoProof.Kernels";
   "MojoProofTest.Mutate" -> "MojoProof.Kernels.Vmul";
   "MojoProofTest.Mutate" -> "MojoProof.LLVM.Mutate";
@@ -1676,6 +1739,7 @@ digraph modules {
   "MojoProofTest.NaiveStart" -> "MojoProofTest.NaiveOff";
   "MojoProofTest.NaiveThread" -> "MojoProof.Sym.KernelMat";
   "MojoProofTest.NaiveThread" -> "MojoProof.Sym.LoopFacts";
+  "MojoProofTest.NaiveThread" -> "MojoProofTest.KernelRfl";
   "MojoProofTest.NaiveThread" -> "MojoProofTest.NaiveRun";
   "MojoProofTest.NaiveThread" -> "MojoProofTest.SymNaive";
   "MojoProofTest.NaiveThread" -> "MojoProofTest.SymSelect";
@@ -1758,6 +1822,8 @@ digraph modules {
   "MojoProofTest.RacySig" -> "MojoProof.Sem.SigDef";
   "MojoProofTest.RacySig" -> "MojoProofTest.Eval";
   "MojoProofTest.RacySigRun" -> "MojoProofTest.RacySig";
+  "MojoProofTest.Redux" -> "MojoProofTest.AlignedRelease";
+  "MojoProofTest.Redux" -> "MojoProofTest.Atomics";
   "MojoProofTest.RepeatFoot" -> "MojoProof.Kernels.RepeatFoot";
   "MojoProofTest.RepeatFoot" -> "MojoProofTest.RepeatRead";
   "MojoProofTest.RepeatRead" -> "MojoProof.Kernels.FootCmd";
@@ -1779,6 +1845,11 @@ digraph modules {
   "MojoProofTest.SafeRoute" -> "MojoProofTest.KernelCmd";
   "MojoProofTest.SafeRoute" -> "MojoProofTest.PreDec";
   "MojoProofTest.SafeRoute" -> "MojoProofTest.SweepSafe";
+  "MojoProofTest.SafeRun" -> "MojoProof.Kernels.SafeCmd";
+  "MojoProofTest.SafeRun" -> "MojoProof.Kernels.SafeRun";
+  "MojoProofTest.SafeRun" -> "MojoProof.Kernels.Witness";
+  "MojoProofTest.SafeRun" -> "MojoProofTest.Corpus";
+  "MojoProofTest.SafeRun" -> "MojoProofTest.SymLane";
   "MojoProofTest.SafeVadd" -> "MojoProof.Kernels.Safe";
   "MojoProofTest.SafeVadd" -> "MojoProofTest.Kernel";
   "MojoProofTest.Same" -> "MojoProof.Sem.Schedule";
@@ -1874,6 +1945,12 @@ digraph modules {
   "MojoProofTest.SymColl" -> "MojoProofTest.Confluence";
   "MojoProofTest.SymColl" -> "MojoProofTest.KernelRfl";
   "MojoProofTest.SymContract" -> "MojoProofTest.SymPhi";
+  "MojoProofTest.SymDefCall" -> "MojoProof.LLVM.Quote";
+  "MojoProofTest.SymDefCall" -> "MojoProof.Sym.Segment";
+  "MojoProofTest.SymDefCall" -> "MojoProofTest.HelpWanted";
+  "MojoProofTest.SymFragment" -> "MojoProof.Kernels";
+  "MojoProofTest.SymFragment" -> "MojoProof.Sym.Info";
+  "MojoProofTest.SymFragment" -> "MojoProof.Sym.Segment";
   "MojoProofTest.SymGemvTail" -> "MojoProof.Sym.OblSeg";
   "MojoProofTest.SymGemvTail" -> "MojoProofTest.SymLane";
   "MojoProofTest.SymGemvTail" -> "MojoProofTest.SymSeg";
@@ -1990,6 +2067,7 @@ digraph modules {
   "MojoProofTest.WarpDot" -> "MojoProof.Tile.MatVec";
   "MojoProofTest.WarpDot" -> "MojoProofTest.FloatRel";
   "MojoProofTest.WarpRoute" -> "MojoProof.Sym.WarpRoute";
+  "MojoProofTest.WarpVote" -> "MojoProofTest.Eval";
   "MojoProofTest.Writes" -> "MojoProof.Sem.Writes";
   "MojoProofTest.Writes" -> "MojoProofTest.Closed";
 }

@@ -27,3 +27,4 @@ date	functions
 2026-12-12	max/examples/gpu-functions/vector_addition.mojo:vector_addition;max/kernels/src/linalg/gemv.mojo:gemv_kernel;max/kernels/src/linalg/matmul/gpu/__init__.mojo:matmul_kernel_naive
 2026-12-13	max/examples/gpu-functions/vector_addition.mojo:vector_addition;max/kernels/src/linalg/gemv.mojo:gemv_kernel;max/kernels/src/linalg/matmul/gpu/__init__.mojo:matmul_kernel_naive
 2026-12-14	max/examples/gpu-functions/vector_addition.mojo:vector_addition;max/kernels/src/linalg/gemv.mojo:gemv_kernel;max/kernels/src/linalg/matmul/gpu/__init__.mojo:matmul_kernel_naive
+2026-12-15	max/examples/gpu-functions/vector_addition.mojo:vector_addition;max/kernels/src/linalg/gemv.mojo:gemv_kernel;max/kernels/src/linalg/matmul/gpu/__init__.mojo:matmul_kernel_naive

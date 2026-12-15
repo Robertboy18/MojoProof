@@ -488,8 +488,10 @@ oracles `ω₁`, `ω₂`:
   and every other operand faults on both sides. Its proof is by cases on the two operands and the
   definition of `intrinsic`, and needs no theorem about `rsqrt`, since `rsqrt` returns a word on
   every operand by definition; so `Grid.skel_six`'s proof closure still has no theorem of
-  FloatLib, Sem/Float or Sem/FloatRel. In `exec_call_skel` its case is the `maxnum` case with one
-  argument (`intrinsic_rsqrt`: it never returns `none`). Instance and twins `approx_skel`: 1
+  FloatLib, Sem/Float or Sem/FloatRel. `chooses_skel` gives it with the rows of `rcp.approx`
+  and of the approximate functions (`Approx`, the same proof) and of the 8-bit conversions (`cvtFromF8_skel`, `floats2_skel`), and in
+  `exec_call_skel` their one case is the `maxnum` case with the arguments related one by one
+  (`intrinsic_chooses`: none of them returns `none`). Instance and twins `approx_skel`: 1
   under the oracle number 0 (its word `+0` misses the contract, so the fallback 1) and 4 under
   the word of 0.5 give the related words of 1 and 0.5; with `nnan`, -1 gives `poison` and 1 a
   word; with `ninf`, likewise `+0`. `Labels.Ok`'s row and its twins: `rsqrt_ok`
@@ -576,8 +578,8 @@ oracles `ω₁`, `ω₂`:
   and `done` has no frames), and so does a fire (`Grid.fire_framesOk`: a resume replaces the first
   frame by one of the same function and `dest`, `Thread.resume_framesOk` by `Labels.FramesOk.head`),
   so every grid reachable from one that meets it does (`Grid.reach_framesOk`, by `Grid.reach_inv`).
-  It holds at every start, as the start runs the module's `ptx_kernel` definition of the kernel's
-  name (`Program.entry`) and every thread has one frame of it (`Grid.start_framesOk`, by
+  It holds at every start, as the start runs the module's kernel definition of the kernel's
+  name (`Program.entry`, `Func.kernel`) and every thread has one frame of it (`Grid.start_framesOk`, by
   `Grid.start_run`), and so at every grid reachable from the start if the program passes
   `Labels.Ok` (`Grid.start_reach_framesOk`; instance `start_framesOk`, and
   `start_framesOk_entry`: a kernel with the name of the module's kernel and other statements

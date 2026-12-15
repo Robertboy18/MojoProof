@@ -666,7 +666,8 @@ theorem Kernel.footOf_phi_ret {P : Program} {fn : Func}
 context) and value at the path's last block: a global index `y` in 64 or in 32 bits
 (`Kernel.isGidxAny`) of a prefix's context has key `k` (`Kernel.keyOf`): `v` itself, the operand
 of the `trunc` under its `sext`, or the operand of its `zext` or `sext`
-(`Kernel.nodeOf_lastWith`). The premises `hy` and `hky` of `Kernel.Foot.Pre.taken_lt`. -/
+(`Kernel.nodeOf_lastWith`). The premise `hky` of `Kernel.Foot.Pre.taken_lt`, and its `hy` through
+`Kernel.isGidxAny_eval`. -/
 theorem Kernel.indexKey_gidx {P : Program} {fn : Func} {fuel : Nat} {V : Valuation} {l : Nat}
     {ds : List Cond} {S : Summary} {ps : List (Nat × List Cond × Summary)}
     (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e) {v : SVal}

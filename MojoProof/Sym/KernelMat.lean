@@ -86,7 +86,7 @@ structure Mat.Entry (prog : Program) (fn : Func) (L : Launch) (T : Ty) (z : Val)
 
 /-- **The kernel theorem of a matmul kernel from its threads' runs, with or without
 `fmul contract`.** For every flag `contract`, program `prog`, kernel `fn` that is the module's
-`ptx_kernel` definition of its name (`Program.entry`, by `mojo_entry` at a concrete module) whose
+kernel definition of its name (`Program.entry`, by `mojo_entry` at a concrete module) whose
 parameters are `p0` to `p5`, the one at each position `j` named `%j`, `p0`, `p1`, `p2` `byval` of
 a struct type
 `T` whose values `.agg [.ptr p, z]` have a codec (`Layout.Codec`) and `p3`, `p4`, `p5` not

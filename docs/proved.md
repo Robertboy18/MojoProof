@@ -361,6 +361,18 @@ the invariant and the trip count are the user's. The `loop` clause's kernel theo
 programs, each at one memory, address choice and float choice (MojoProofTest/KernelLoop.lean
 `kernelK`, KernelCells.lean `kernelC`).
 
+Every program: a counted loop read at its header (`LoopInv.ofHeader`, MojoProof/Sym/LoopInv.lean:
+the phi's seed at its signed value at the counter's width, the phi's two incoming blocks exactly the
+header's predecessors, the latch ending with a branch to the header, and the latch reached from the
+body and not from the exit) keeps the counter in its interval at every round whose step and round
+conditions hold at the round's iterate, for a bound `y` with `y + c ≤ 2^(w-1)` at the step `c` and
+width `w` (the premise `hfit`: at `i8` from 126 with step 2 below the bound 127 the counter wraps to
+-128 at round one, `MojoProofTest.LoopInv.wrap8_not_round1`) (`LoopInv.rounds_iter`,
+`LoopInv.sound_loop_iter`). One program: for the naive matrix product's loop at its header `%46`, at
+one context and memory, for every bound `K ≤ 4`, the thread runs `K` rounds back to the header, the
+counter's signed value `j` at round `j` with `0 ≤ j < K` (`MojoProofTest.LoopInv.naive_interval`,
+every premise proved). `RoundStep` is not yet derived from the path's summaries for every program.
+
 ## Elementwise kernels
 
 A family ([proofs/elementwise.md](proofs/elementwise.md), [kernel.md](kernel.md)): every kernel whose

@@ -535,25 +535,27 @@ def Kernel.apartFail (w : Nat → Nat) (n : Nat) (bs : Nat → Option Block) : O
           else some s!"{text i a} is in {win b} of {text j b}"
 
 /-- The checks of `Launch.Valid` on side `d`: the grid's and the block's sides are positive and
-at most `maxGrid d` and `maxBlock d`. -/
+at most `maxGrid d` and `maxBlock d`, and the cluster's side is positive and divides the grid's. -/
 def Launch.sideOk (L : Launch) (d : Dim) : Bool :=
   decide (0 < L.grid d ∧ L.grid d ≤ Launch.maxGrid d ∧ 0 < L.block d ∧
-    L.block d ≤ Launch.maxBlock d)
+    L.block d ≤ Launch.maxBlock d ∧ 0 < L.cluster d ∧ L.grid d % L.cluster d = 0)
 
-/-- `Launch.Valid` as a test: every side passes `Launch.sideOk` and a block has at most 1024
-threads. -/
+/-- `Launch.Valid` as a test: every side passes `Launch.sideOk`, a block has at most 1024
+threads and a cluster at most 256 blocks. -/
 def Launch.valid (L : Launch) : Bool :=
-  L.sideOk .x && L.sideOk .y && L.sideOk .z && decide (volume L.block ≤ 1024)
+  L.sideOk .x && L.sideOk .y && L.sideOk .z && decide (volume L.block ≤ 1024) &&
+    decide (volume L.cluster ≤ 256)
 
 /-- **A launch that passes the test is valid**, for every launch: at a closed launch `by decide`
 proves the premise. -/
 theorem Launch.Valid.of_valid {L : Launch} (h : L.valid = true) : L.Valid := by
   simp only [Launch.valid, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨hx, hy⟩, hz⟩, ht⟩ := h
+  obtain ⟨⟨⟨⟨hx, hy⟩, hz⟩, ht⟩, hc⟩ := h
   have hd : ∀ d, 0 < L.grid d ∧ L.grid d ≤ Launch.maxGrid d ∧ 0 < L.block d ∧
-      L.block d ≤ Launch.maxBlock d := fun d =>
+      L.block d ≤ Launch.maxBlock d ∧ 0 < L.cluster d ∧ L.grid d % L.cluster d = 0 := fun d =>
     of_decide_eq_true (by cases d <;> assumption)
-  exact ⟨fun d => (hd d).1, fun d => (hd d).2.1, fun d => (hd d).2.2.1, fun d => (hd d).2.2.2, ht⟩
+  exact ⟨fun d => (hd d).1, fun d => (hd d).2.1, fun d => (hd d).2.2.1, fun d => (hd d).2.2.2.1,
+    ht, fun d => (hd d).2.2.2.2.1, fun d => Nat.dvd_of_mod_eq_zero (hd d).2.2.2.2.2, hc⟩
 
 /-- The empty memory has no block from its `next` on. -/
 theorem Mem.empty_freeAbove : ({} : Mem).FreeAbove := fun _ _ => rfl
@@ -756,7 +758,7 @@ def Kernel.admitsApart (contract : Bool) (prog : Program) (fn : Func) (L : Launc
   | .error _ => false
 
 /-- **Every observed run passes the address check.** For every flag `contract`, program `prog`,
-kernel `fn` that is the module's `ptx_kernel` definition of its name (`Program.entry`, by `mojo_entry`
+kernel `fn` that is the module's kernel definition of its name (`Program.entry`, by `mojo_entry`
 at a concrete module), list of paths that `coversEntryWith contract` accepts (`coversEntry` at
 `contract := false`, the `example` after it), launch `L`, arguments `args`, memory `m` whose
 pointer bytes are known (`Mem.BytesIn`) and with no block from its `next` on (`Mem.FreeAbove`),

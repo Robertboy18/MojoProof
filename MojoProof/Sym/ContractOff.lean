@@ -5,8 +5,9 @@ import MojoProof.Sem.ContractOff
 # Contraction off: the observations of complete runs (docs/proofs/contract-off.md)
 
 For every program `P` of the fragment `Program.fbinOracle` (no `fpext` or `fptrunc` in any
-function, no `maxnum`, `minnum` or `rsqrt.approx` intrinsic), every program `Q` with `P`'s module
-with the `contract` flags removed (`Module.contractOff`) and `P`'s layout and intrinsics, and
+function, no intrinsic that reads an oracle number, `Intrinsic.chooses`), every program `Q` with
+`P`'s module with the `contract` flags removed (`Module.contractOff`) and `P`'s layout and
+intrinsics, and
 every kernel `fn` of the fragment `Func.fbinOracle`:
 
 - `Kernel.Obs.contractOff_iff`: at every address choices `ch` and oracle family `ω`, a value is

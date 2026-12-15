@@ -135,7 +135,7 @@ def SNode.pay (lab : Labels) (fn : Func) (ps : List Bool) : SNode → Bool
   | .gepN lbl pc a is =>
     a.pay lab fn ps || is.any (·.pay lab fn ps) || (resReg fn lbl pc).any (lab.reg fn.name)
   | .load lbl pc p => p.pay lab fn ps || (resReg fn lbl pc).any (lab.reg fn.name)
-  | .fbin .. | .fbinP .. | .callAt .. => true
+  | .fbin .. | .fbinP .. | .callAt .. | .selectR .. => true
   | .select _ c a b | .insEltAt _ _ c a b => c.pay lab fn ps || a.pay lab fn ps || b.pay lab fn ps
   | .flit .. | .globalAt .. | .constAt .. => false
   | .castAt lbl pc _ a => a.pay lab fn ps || floatCastAt fn lbl pc
@@ -183,7 +183,7 @@ def Summary.oblivious (lab : Labels) (fn : Func) (S : Summary) : Bool :=
     | .load _ _ p | .loadAfter _ _ p _ => free p
     -- a `select` chooses an operand by its condition, as a branch does, and an `extractelement`
     -- or `insertelement` a lane by its index
-    | .select _ c _ _ | .eltAt _ _ _ c | .insEltAt _ _ _ _ c => free c
+    | .select _ c _ _ | .selectR _ c _ _ | .eltAt _ _ _ c | .insEltAt _ _ _ _ c => free c
     -- the other nodes neither choose nor address memory
     | .bin .. | .icmp .. | .cast .. | .extract .. | .call .. | .fbin .. | .minmax .. | .fbinP ..
     | .flit .. | .castAt .. | .globalAt .. | .constAt .. | .insert .. | .fresh .. | .icmpAfter ..
@@ -367,11 +367,18 @@ theorem SNode.eval_skel {lab : Labels} {pay : Nat → Prop} {V₁ V₂ : Valuati
       obtain rfl := hv.2 hnp
       exact .refl (fun _ => rfl) _
     · rfl
-  | fbin | fbinP | loadAfter | fresh | icmpAfter | castAfter | gepAfter | gepNAfter | callAt =>
-    simp [SNode.pay] at hnd
+  | fbin | fbinP | loadAfter | fresh | icmpAfter | castAfter | gepAfter | gepNAfter | callAt
+  | selectR => simp [SNode.pay] at hnd
   | flit ft lit => rfl
   | globalAt lbl pc i => simp only [SNode.eval, hst, hg]
-  | constAt lbl pc i => simp only [SNode.eval, SNode.evalMore, hst, h.prog]
+  | constAt lbl pc i =>
+    -- a cast constant expression of a global: one value at two memories of one shape and one
+    -- table of globals (`evalV_globCast`)
+    simp only [SNode.eval, SNode.evalMore, hst, h.prog]
+    have he : ∀ t w, w.globCast = true → evalV V₁.scope0 t w = evalV V₂.scope0 t w :=
+      fun t w hw => evalV_globCast (by simp only [Valuation.scope0, h.prog]) hg hS t hw
+    repeat' split
+    all_goals first | rfl | exact he _ _ ‹_›
   | select w c a b =>
     simp only [SNode.pay, Bool.or_eq_false_iff] at hnd
     simp only [SNode.eval, SVal.eval_skel h hvs hnd.1.1, SVal.eval_skel h hvs hnd.1.2,
@@ -570,8 +577,9 @@ def SNode.payOk (lab : Labels) (fn : Func) (ps : List Bool) : SNode → Bool
   -- the reads of the blocks' addresses and sizes after an `alloca`, whose memory has the
   -- `alloca`'s block, whose number is the step count's
   | .fresh .. | .icmpAfter .. | .castAfter .. | .gepAfter .. | .gepNAfter .. => false
-  -- a call of an intrinsic of `Intrinsic.argsOnly` other than through `minmax`: not checked
-  | .callAt .. => false
+  -- a call of an intrinsic of `Intrinsic.argsOnly` other than through `minmax`, and a `select` of
+  -- arms that may carry `fmul contract` operands: not checked
+  | .callAt .. | .selectR .. => false
 
 /-- **(O3) on a summary's table**: each node whose role is payload passes `SNode.payOk` on the
 roles of the nodes before it. -/
@@ -824,7 +832,8 @@ theorem SNode.eval_rel {lab : Labels} {pay : Nat → Prop} {V₁ V₂ : Valuatio
       exact (hto a).bind fun _ _ hx => castV_skel h.mem _ (by simpa using hok) _ _ hx _ _
     · exact .error _
   | globalAt | constAt => simp [SNode.pay] at hp
-  | fresh | icmpAfter | castAfter | gepAfter | gepNAfter | callAt => simp [SNode.payOk] at hok
+  | fresh | icmpAfter | castAfter | gepAfter | gepNAfter | callAt | selectR =>
+    simp [SNode.payOk] at hok
   | insert is a b =>
     simp only [SNode.eval, SNode.evalMore]
     exact (hto a).bind fun _ _ hx => (hto b).bind fun _ _ hy => insertV_skel hy is hx
@@ -1152,7 +1161,7 @@ def SVal.baseIn (ns : List SNode) (rs : List Nat) : SVal → Bool
     | some (.constAt ..) | some (.insert ..) | some (.eltAt ..) | some (.insEltAt ..)
     | some (.gepN ..) | some (.fresh ..) | some (.icmpAfter ..) | some (.castAfter ..)
     | some (.gepAfter ..) | some (.gepNAfter ..) | some (.callAt ..) | some (.arg ..)
-    | none => false
+    | some (.selectR ..) | none => false
   | .int .. | .null => false
 
 /-- **A pointer from its base register.** For every set of blocks `B`, valuation `V`, table

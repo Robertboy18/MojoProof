@@ -131,6 +131,7 @@ theorem size (k : Nat) (hk : k = 4 ∨ k = 8) : volume (L k).grid * volume (L k)
 theorem block (k : Nat) (hk : k = 4 ∨ k = 8) : volume (L k).block = k := by
   rcases hk with rfl | rfl <;> rfl
 
+set_option maxHeartbeats 400000 in
 /-- Each phase's runs to the waits, as `runTo` computes them: in phase `j < 3`, thread `n` from
 `(ph k j).1 n` on the memory after the threads before it runs to `stat k j n`. -/
 theorem waits (k : Nat) (hk : k = 4 ∨ k = 8) :

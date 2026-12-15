@@ -251,6 +251,9 @@ def inst (ns : Array String) : Inst → String
     let sc := match sc with | some s => s!" syncscope({quote s})" | none => ""
     s!"atomicrmw {kws [(v, "volatile")]}{rmwOp op} {tvalue ns p}, {tvalue ns x}{sc} " ++
       s!"{ordering o}{align a}"
+  | .fence sc o =>
+    let sc := match sc with | some s => s!" syncscope({quote s})" | none => ""
+    s!"fence{sc} {ordering o}"
 
 /-- A statement: result, instruction, metadata attachments. -/
 def stmt (ns : Array String) (s : Stmt) : String :=

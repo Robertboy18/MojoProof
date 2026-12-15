@@ -1478,6 +1478,71 @@ theorem rsqrt_skel {fm : FastMath} (hn : fm.nnan = false) (hi : fm.ninf = false)
   all_goals simp only []
   all_goals first | exact .error _ | exact .ok (.some ⟨.some rfl, rfl, rfl⟩)
 
+/-- For every format and two oracle rows, `cvtFromF8` on related values gives one fault, or
+related values: two words of 16 bits give two `<2 x half>` vectors, whatever the two words and
+choices are, and `poison` gives `poison` lanes. -/
+theorem cvtFromF8_skel (f : F8) (ch₁ ch₂ : Nat → Nat) {x₁ x₂ : Val} (hx : x₁.Skel x₂) :
+    Except.Rel Val.Skel (cvtFromF8 f ch₁ x₁) (cvtFromF8 f ch₂ x₂) := by
+  rcases x₁ with _ | _ | _ | _ | _ | _ <;> rcases x₂ with _ | _ | _ | _ | _ | _
+  all_goals try (exfalso; simp [Val.Skel, Val.erase] at hx; done)
+  all_goals try (obtain ⟨rfl, -⟩ := Val.bits.inj hx)
+  all_goals simp only [cvtFromF8]
+  all_goals try split_ifs
+  all_goals first | exact .error _ | exact .ok rfl
+
+/-- For every two contexts and two scopes, and flags without `nnan` and `ninf`, an intrinsic that
+reads a float choice (`Intrinsic.chooses`) other than `maxnum` and `minnum` (`rsqrt.approx`,
+`rcp.approx`, the approximate functions and the 8-bit conversions), on arguments related one by
+one, gives one fault, or two results with related values that leave the scopes' memories
+unchanged (their rows of `Op.total_skel`): `rsqrt_skel`; `rcp.approx` and the approximate
+functions as `rsqrt.approx`; `cvtFromF8_skel`; and two
+floats converted to 8-bit floats give two words of 16 bits, by `floats2_skel`. -/
+theorem chooses_skel {fm : FastMath} (hn : fm.nnan = false) (hi : fm.ninf = false) (c₁ c₂ : Ctx)
+    (s₁ s₂ : Scope) {i : Intrinsic} (hc : i.chooses = true) (hm : (i matches .fminmax ..) = false)
+    {xs ys : List Val} (h : List.Forall₂ Val.Skel xs ys) :
+    Except.Rel (Option.Rel fun r₁ r₂ => Option.Rel Val.Skel r₁.1 r₂.1 ∧ r₁.2 = s₁.mem ∧
+        r₂.2 = s₂.mem)
+      (intrinsic c₁ s₁ fm i xs) (intrinsic c₂ s₂ fm i ys) := by
+  have ret : ∀ {r₁ r₂ : Except Fault Val}, Except.Rel Val.Skel r₁ r₂ →
+      Except.Rel (Option.Rel fun r₁ r₂ => Option.Rel Val.Skel r₁.1 r₂.1 ∧ r₁.2 = s₁.mem ∧
+        r₂.2 = s₂.mem)
+        (do return some (some (← r₁), s₁.mem)) (do return some (some (← r₂), s₂.mem)) :=
+    fun h => h.bind fun _ _ h => .ok (.some ⟨.some h, rfl, rfl⟩)
+  cases i <;> simp only [Intrinsic.chooses, Bool.false_eq_true, Bool.true_eq_false] at hc hm
+  case rsqrtApprox =>
+    rcases h with _ | ⟨hx, _ | ⟨_, _⟩⟩
+    · exact .error _
+    · exact rsqrt_skel hn hi c₁ c₂ s₁ s₂ hx
+    · exact .error _
+  case rcpApprox | approx =>
+    rcases h with _ | ⟨hx, _ | ⟨_, _⟩⟩
+    · exact .error _
+    · rename_i x₁ x₂
+      rcases x₁ with _ | _ | _ | _ | _ | _ <;> rcases x₂ with _ | _ | _ | _ | _ | _
+      all_goals try (exfalso; simp [Val.Skel, Val.erase] at hx; done)
+      all_goals try (obtain ⟨rfl, -⟩ := Val.bits.inj hx)
+      all_goals simp only [intrinsic, Val.float?, withFlags, FastMath.poisons, hn, hi,
+        Bool.false_and, Bool.or_false, Bool.false_eq_true, ↓reduceIte, Option.elim]
+      all_goals try exact .ok (.some ⟨.some rfl, rfl, rfl⟩)
+      all_goals try exact .error _
+      split_ifs
+      all_goals simp only []
+      all_goals first | exact .error _ | exact .ok (.some ⟨.some rfl, rfl, rfl⟩)
+    · exact .error _
+  case f8x2ToF16x2 f =>
+    rcases h with _ | ⟨hx, _ | ⟨_, _⟩⟩
+    · exact .error _
+    · exact ret (cvtFromF8_skel f _ _ hx)
+    · exact .error _
+  case ffToF8x2 f =>
+    rcases h with _ | ⟨hx, _ | ⟨hy, _ | ⟨_, _⟩⟩⟩
+    · exact .error _
+    · exact .error _
+    · refine ret ?_
+      unfold cvtToF8
+      exact floats2_skel .float (fun _ _ _ _ => by simp only [Val.Skel, Val.erase]) hx hy
+    · exact .error _
+
 /-- For every layout, type and list of attributes and memories related for some set of payload
 blocks, `withAttrs` on related values, if no attribute is a `range` or the values are equal, gives
 one fault, or related values: `noundef` faults on both or neither (`Val.Skel.defined`), and

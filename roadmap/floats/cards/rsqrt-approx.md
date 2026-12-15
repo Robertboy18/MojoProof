@@ -4,7 +4,7 @@ title: rsqrt.approx.ftz.f32, the approximate reciprocal square root
 kind: construct
 ref: PTX ISA 9.5 #9.7.3.16
 quote: ""
-lean: MojoProof.Sem.rsqrt, MojoProof.Sem.rsqrtErr, MojoProof.Sem.rsqrtOk, MojoProof.Sem.rpow_le_rsqrtErr, MojoProof.Sem.rsqrtOk_rSqrt, MojoProof.Sem.rsqrtOk_of_rsqrt, MojoProof.Sem.rsqrt_toNatBits, MojoProof.Sem.intrinsic_rsqrt, MojoProof.Sem.rsqrt_close, FloatLib.Floats.Formats.BinaryInterchange.Model.rSqrt, FloatLib.Floats.Formats.BinaryInterchange.Model.toReal_rSqrt_eq_roundAt
+lean: MojoProof.Sem.rsqrt, MojoProof.Sem.rsqrtErr, MojoProof.Sem.rsqrtOk, MojoProof.Sem.rpow_le_rsqrtErr, MojoProof.Sem.rsqrtOk_rSqrt, MojoProof.Sem.rsqrtOk_of_rsqrt, MojoProof.Sem.rsqrt_toNatBits, MojoProof.Sem.intrinsic_chooses, MojoProof.Sem.rsqrt_close, FloatLib.Floats.Formats.BinaryInterchange.Model.rSqrt, FloatLib.Floats.Formats.BinaryInterchange.Model.toReal_rSqrt_eq_roundAt
 corpus: tests/corpus/layernorm
 tests: MojoProofTest.FloatRel
 upstream:

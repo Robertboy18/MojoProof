@@ -37,6 +37,7 @@ T14	const	MojoProof.Sem.quadC
 T14	const	MojoProof.Sem.gridAcc
 T14	const	MojoProof.Sem.mmaGrid
 T15	const	MojoProof.Sem.Async.Step
+T15	const	MojoProof.Sem.Async.waitAll
 T16	module	MojoProof.Core.Layout.Basic
 T16	module	MojoProof.Core.Layout.Algebra
 T16	module	MojoProof.Core.Layout.Bits
@@ -57,6 +58,8 @@ T21	const	MojoProof.Sem.smVersion
 T21	const	MojoProof.Sem.smTarget
 T21	const	MojoProof.LLVM.Intrinsic.minTarget
 T21	const	MojoProof.LLVM.Mma.minTarget
+T21	const	MojoProof.LLVM.Redux.minTarget
+T21	const	MojoProof.LLVM.SReg.clusterSec
 T21	const	MojoProof.LLVM.AsmCall.minTarget
 T21	const	MojoProof.LLVM.Intrinsic.gated
 T21	const	MojoProof.Sem.nvptxPtx
@@ -73,3 +76,19 @@ T24	module	MojoProof.Kernels
 T25	const	MojoProof.LLVM.Func.expandAsm
 T26	const	MojoProof.LLVM.Target.amdgpu
 T26	const	MojoProof.LLVM.Intrinsic.amdName
+T26	const	MojoProof.LLVM.Target.wave
+T26	const	MojoProof.Sem.amdNoIds
+T27	const	MojoProof.LLVM.Mbar
+T27	const	MojoProof.LLVM.AsmCall.text
+T27	const	MojoProof.Sem.MbarState
+T28	const	MojoProof.LLVM.ReduxAsm
+T28	const	MojoProof.LLVM.Module.expandRedux
+T29	const	MojoProof.Sem.Launch.env
+T30	const	MojoProof.Sem.rcpOk
+T30	const	MojoProof.Sem.cvtFromF8
+T30	const	MojoProof.Sem.cvtToF8
+T30	const	MojoProof.LLVM.Func.expandCvt
+T31	const	MojoProof.LLVM.Func.expandMem
+T31	const	MojoProof.LLVM.Module.memDeclBad
+T32	const	MojoProof.Sem.approxOk
+T32	const	MojoProof.LLVM.Approx.llvmName

@@ -632,8 +632,8 @@ theorem twin_tid {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop} (hadm 
 in `x`: the grid `(1, 2, 1)` (`launch2 1 2 3 1`) and the grid `(1, 1, 2)` of blocks `(3, 1, 1)`,
 the block `(3, 2, 1)` (`launch2 1 1 3 2`) and the block `(3, 1, 2)` in a grid `(1, 1, 1)`. -/
 def rows2 : List Launch :=
-  [launch2 1 2 3 1, ⟨fun | .z => 2 | _ => 1, fun | .x => 3 | _ => 1, 0, gridAcc⟩,
-    launch2 1 1 3 2, ⟨fun _ => 1, fun | .x => 3 | .z => 2 | _ => 1, 0, gridAcc⟩]
+  [launch2 1 2 3 1, ⟨fun | .z => 2 | _ => 1, fun | .x => 3 | _ => 1, 0, gridAcc, fun _ => 1⟩,
+    launch2 1 1 3 2, ⟨fun _ => 1, fun | .x => 3 | .z => 2 | _ => 1, 0, gridAcc, fun _ => 1⟩]
 
 /-- **Negative twin (d), launches with two rows**: each launch of `rows2` is valid, and of the
 sides of its grid and block in `y` and `z`, all of which `Kernels.vadd.correct` requires to be 1,
@@ -651,7 +651,8 @@ theorem twin_2d : ∀ L ∈ rows2, L.Valid ∧ L.grid .y * L.grid .z * L.block .
   simp only [rows2, List.mem_cons, List.not_mem_nil, or_false]
   rintro L (rfl | rfl | rfl | rfl) <;>
     exact ⟨⟨fun d => by cases d <;> decide, fun d => by cases d <;> decide,
-      fun d => by cases d <;> decide, fun d => by cases d <;> decide, by decide⟩, by decide,
+      fun d => by cases d <;> decide, fun d => by cases d <;> decide, by decide,
+      fun _ => Nat.one_pos, fun _ => Nat.one_dvd _, by decide⟩, by decide,
       fun hadm _ _ _ => Kernel.replay_unsafe (fuel := 64) (phases := 1) (by decide +kernel) hadm⟩
 
 /-- **The canaries of `vector_addition`'s theorem** (probes of the observation), certified

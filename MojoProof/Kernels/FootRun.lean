@@ -22,7 +22,11 @@ footprint and the caller's side of it (`Kernel.footOf`, MojoProof/Kernels/Foot.l
   scalars' registers hold their arguments (`Sym.Kernel.Foot.Pre.scalar_regs`, the start
   frame's): `Sym.Kernel.guardCount_lt` with
   the count below its sign bit by `Sym.Kernel.footOf_bound`. With `Sym.Kernel.Foot.Pre.gep_eq` it
-  puts the access's address inside its buffer.
+  puts the access's address inside its buffer. It and `Sym.Kernel.Foot.Pre.taken_lt` and
+  `Sym.Kernel.Foot.Pre.bound_lt` bound every number whose word the guard's operand is, below the
+  word's sign bit (`Sym.Kernel.guardCount_val_lt`, `Sym.Kernel.guardConst_lt`): the cell at
+  the global index (`Sym.Kernel.isGidxAny_eval`), the cell plus an offset at an operand
+  `Kernel.offOf` reads (`Sym.Kernel.offOf_eval`, MojoProof/Kernels/FootOff.lean).
 * `Sym.Kernel.accOf_some`: an access of a footprint is a `getelementptr` on a buffer's
   parameter at an index a guard bounds by the count term of the buffer's extent
   (`Kernel.guardBound`: a word parameter's sign extension, or a literal below its sign bit and
@@ -637,18 +641,57 @@ theorem Kernel.footOf_bound {P : Program} {fn : Func}
   obtain ⟨p, -, hp⟩ := Kernel.mem_of_mapM h1 xs hxs
   exact Kernel.pathAccs_bound hp a ha' s has
 
-/-- **A guard taken at its value bounds the thread's cell by its count's argument**, for every
-program `P`, kernel `fn`, list of paths, footprint `F` that `Kernel.footOf P fn paths` gives, launch
-`L` of its launch test, arguments `args` and memory `m` of its caller's side (`Kernel.Foot.Pre`),
-thread number `n` below the launch's thread count, and the operand `y`, key `k`, condition `c`,
-value `pol`, path and prefixes of `Kernel.guardCount_lt`, with `c` being `pol` (`Val.ofBool pol`) at
-the entry valuation of its block: if the guard's count `q` of width `w` is a scalar of `F` and in
-`V` the register of every scalar's parameter holds the scalar's argument
-(`Kernel.Foot.Pre.scalar_regs`, the start frame's), then thread `n`'s cell (`Kernel.cellOf`, `n`
-for a kernel without a literal stride) is below `q`'s argument (`Kernel.wordArg`). The argument is
-below the scalar's bound (`Kernel.Foot.Pre`'s field `scalars`), so below its sign bit
-(`Kernel.footOf_bound`). It is the premise on the index of `Kernel.Foot.Pre.gep_eq`. -/
+/-- **A guard taken at its value bounds the value its operand has by its count's argument**, for
+every program `P`, kernel `fn`, list of paths, footprint `F` that `Kernel.footOf P fn paths` gives,
+arguments `args` and memory `m` of its caller's side (`Kernel.Foot.Pre`), number `i`, and the
+operand `y`, key `k`, condition `c`, value `pol`, path and prefixes of `Kernel.guardCount_val_lt`,
+with `y`'s every value at the entry valuation of its block the word of `i` below its sign bit and
+`c` being `pol` (`Val.ofBool pol`) at the entry valuation of its block: if the guard's count `q` of
+width `w` is a scalar of `F` and in `V` the register of every scalar's parameter holds the
+scalar's argument (`Kernel.Foot.Pre.scalar_regs`, the start frame's), then `i` is below `q`'s
+argument (`Kernel.wordArg`). The argument is below the scalar's bound (`Kernel.Foot.Pre`'s field
+`scalars`), so below its sign bit (`Kernel.footOf_bound`). At an operand `Kernel.isGidxAny` reads
+as the global index, `i` is thread `n`'s cell (`Kernel.cellOf`, `Kernel.isGidxAny_eval` at a launch
+of `F`'s launch test and a valuation of `P`, `fn` and `n`'s environment); at one `Kernel.offOf`
+reads with the offset `c'`, the cell plus `c'` (`Kernel.offOf_eval`). It is the premise on the
+index of `Kernel.Foot.Pre.gep_eq`. -/
 theorem Kernel.Foot.Pre.guard_lt {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot}
+    {args : List Val} {m : Mem} (hF : Kernel.footOf P fn paths = some F)
+    (hPre : F.Pre fn P.layout args m) {fuel : Nat} {V : Valuation} {l : Nat}
+    {ds : List Cond} {S : Summary} {ps ps₁ ps₂ : List (Nat × List Cond × Summary)}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (h₁ : ps₁ <+: ps) (h₂ : ps₂ <+: ps) {k : Nat ⊕ (Nat × SVal)} {y : SVal}
+    (hky : Kernel.keyOf fuel (((l, ds, S) :: ps₂).map (·.2.2)).reverse y = some k) {i : Nat}
+    (hy : ∀ u, y.eval (V.lastWith false l S ps₂).1
+      (vals (V.lastWith false l S ps₂).1 (V.lastWith false l S ps₂).2.2.nodes) = .ok u →
+        ∃ W, i < 2 ^ (W - 1) ∧ u = .bits W (BitVec.ofNat W i))
+    {c : SVal} {pol : Bool} {q w : Nat}
+    (hg : Kernel.guardCount fn fuel k ((((l, ds, S) :: ps₁).map (·.2.2)).reverse, c, pol) =
+      some (q, w))
+    (hc : c.eval (V.lastWith false l S ps₁).1
+      (vals (V.lastWith false l S ps₁).1 (V.lastWith false l S ps₁).2.2.nodes) =
+        .ok (Val.ofBool pol))
+    {b : Nat} (hs : (⟨q, w, b⟩ : Kernel.FootScalar) ∈ F.scalars)
+    (hr : ∀ s ∈ F.scalars, ∀ r, Kernel.paramOf fn r = some s.param →
+      ∃ v : BitVec s.width, args[s.param]? = some (.bits s.width v) ∧ v.toNat < s.bound ∧
+        V.regs r = some (.bits s.width v)) :
+    i < Kernel.wordArg args q := by
+  obtain ⟨v, hv, hvb⟩ : ∃ v : BitVec w, args[q]? = some (.bits w v) ∧ v.toNat < b :=
+    hPre.scalars _ hs
+  have hb : v.toNat < 2 ^ (w - 1) := Nat.lt_of_lt_of_le hvb (Kernel.footOf_bound hF _ hs)
+  have h := Kernel.guardCount_val_lt hx h₁ h₂ hky hy hg hc (cv := v)
+    (fun r hq => by
+      obtain ⟨v', hv', -, hreg⟩ := hr _ hs r hq
+      rw [hv] at hv'
+      cases hv'
+      exact hreg) hb
+  simp only [Kernel.wordArg, hv]
+  exact h
+
+-- `Kernel.Foot.Pre.guard_lt`'s previous form, at the operand `Kernel.isGidxAny` reads as the
+-- global index: the cell's word below its sign bit (`Kernel.isGidxAny_eval`).
+example {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
     {args : List Val} {m : Mem} {n : Nat} (hF : Kernel.footOf P fn paths = some F)
     (hL : F.launch L = true) (hPre : F.Pre fn P.layout args m)
@@ -670,18 +713,11 @@ theorem Kernel.Foot.Pre.guard_lt {P : Program} {fn : Func}
     (hr : ∀ s ∈ F.scalars, ∀ r, Kernel.paramOf fn r = some s.param →
       ∃ v : BitVec s.width, args[s.param]? = some (.bits s.width v) ∧ v.toNat < s.bound ∧
         V.regs r = some (.bits s.width v)) :
-    Kernel.cellOf fn L n < Kernel.wordArg args q := by
-  obtain ⟨v, hv, hvb⟩ : ∃ v : BitVec w, args[q]? = some (.bits w v) ∧ v.toNat < b :=
-    hPre.scalars _ hs
-  have hb : v.toNat < 2 ^ (w - 1) := Nat.lt_of_lt_of_le hvb (Kernel.footOf_bound hF _ hs)
-  have h := Kernel.guardCount_lt hF hL hn hx h₁ h₂ hP hfn hE hy hky hg hc (cv := v)
-    (fun r hq => by
-      obtain ⟨v', hv', -, hreg⟩ := hr _ hs r hq
-      rw [hv] at hv'
-      cases hv'
-      exact hreg) hb
-  simp only [Kernel.wordArg, hv]
-  exact h
+    Kernel.cellOf fn L n < Kernel.wordArg args q :=
+  Kernel.Foot.Pre.guard_lt (i := Kernel.cellOf fn L n) hF hPre hx h₁ h₂ hky
+    (fun _ hu => Kernel.isGidxAny_eval hF hL hn (Kernel.noPhi_prefix hx h₂) hy hP hfn hE hu)
+    hg hc hs hr
+
 
 -- `Kernel.Foot.Pre.guard_lt`'s 7059b5af form: the 64-bit global index (`Kernel.isGidx`) and the
 -- thread's number, which is at most its cell (`Kernel.Foot.le_cell`).
@@ -709,8 +745,9 @@ example {P : Program} {fn : Func}
         V.regs r = some (.bits s.width v)) :
     n < Kernel.wordArg args q :=
   lt_of_le_of_lt (Kernel.Foot.le_cell hF hL n)
-    (Kernel.Foot.Pre.guard_lt hF hL hPre hn hx h₁ h₂ hP hfn hE (Bool.or_eq_true_iff.2 (.inl hy)) hky
-      hg hc hs hr)
+    (Kernel.Foot.Pre.guard_lt (i := Kernel.cellOf fn L n) hF hPre hx h₁ h₂ hky
+      (fun _ hu => Kernel.isGidxAny_eval hF hL hn (Kernel.noPhi_prefix hx h₂)
+        (Bool.or_eq_true_iff.2 (.inl hy)) hP hfn hE hu) hg hc hs hr)
 
 /-- **An `icmp` word is the `i1` of its bit 0**: for every layout, memory, predicate, type and
 operands, a word `b` that `icmpV` gives (`Val.ofBool` of the comparison, the one word it gives) is
@@ -865,15 +902,45 @@ theorem Kernel.guardCount_true {fn : Func} {fuel : Nat} {V : Valuation} {l : Nat
     exact Kernel.icmp_pol hx hnd hc hl
   · cases hg
 
-/-- **A guard on the path a run takes bounds the thread's cell by its count's argument**: for
-the footprint, caller, thread, path, prefixes, operand, key and guard of
+/-- **A guard on the path a run takes bounds the value its operand has by its count's argument**:
+for the footprint, caller, path, prefixes, operand, number `i`, key and guard of
 `Kernel.Foot.Pre.guard_lt`, if the guard's condition and value `c` are the ones the last block
 of `(l, ds, S) :: ps₁` takes to block `l'` (`Kernel.taken`: true to its true destination, false to
 its false one) and that block's exit goes to `l'` at its entry valuation (`Exit.dest`, the step of
-a run that follows the path there), then thread `n`'s cell (`Kernel.cellOf`) is below the count's
-argument: the condition has bit
-0 its value (`Kernel.taken_dest`), so is that value (`Kernel.guardCount_true`). -/
+a run that follows the path there), then `i` is below the count's argument: the condition has bit
+0 its value (`Kernel.taken_dest`), so is that value (`Kernel.guardCount_true`). At the access's
+own guard of an index plus an offset (tests/triton/vadd_b1024.ll's `icmp slt i32 %12, %3`, `%12`
+the index plus 128, `Kernel.offOf`), `i` is the cell plus the offset (`Kernel.offOf_eval`). -/
 theorem Kernel.Foot.Pre.taken_lt {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot}
+    {args : List Val} {m : Mem} (hF : Kernel.footOf P fn paths = some F)
+    (hPre : F.Pre fn P.layout args m) {fuel : Nat} {V : Valuation} {l : Nat}
+    {ds : List Cond} {S : Summary} {ps ps₁ ps₂ : List (Nat × List Cond × Summary)}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (h₁ : ps₁ <+: ps) (h₂ : ps₂ <+: ps) {k : Nat ⊕ (Nat × SVal)} {y : SVal}
+    (hky : Kernel.keyOf fuel (((l, ds, S) :: ps₂).map (·.2.2)).reverse y = some k) {i : Nat}
+    (hy : ∀ u, y.eval (V.lastWith false l S ps₂).1
+      (vals (V.lastWith false l S ps₂).1 (V.lastWith false l S ps₂).2.2.nodes) = .ok u →
+        ∃ W, i < 2 ^ (W - 1) ∧ u = .bits W (BitVec.ofNat W i))
+    {c : SVal × Bool} {q w : Nat}
+    (hg : Kernel.guardCount fn fuel k ((((l, ds, S) :: ps₁).map (·.2.2)).reverse, c) =
+      some (q, w))
+    {l' : Nat} (ht : Kernel.taken (V.lastWith false l S ps₁).2.2.exit (some l') = some c)
+    (hd : (V.lastWith false l S ps₁).2.2.exit.dest (V.lastWith false l S ps₁).1
+      (vals (V.lastWith false l S ps₁).1 (V.lastWith false l S ps₁).2.2.nodes) = some l')
+    {b : Nat} (hs : (⟨q, w, b⟩ : Kernel.FootScalar) ∈ F.scalars)
+    (hr : ∀ s ∈ F.scalars, ∀ r, Kernel.paramOf fn r = some s.param →
+      ∃ v : BitVec s.width, args[s.param]? = some (.bits s.width v) ∧ v.toNat < s.bound ∧
+        V.regs r = some (.bits s.width v)) :
+    i < Kernel.wordArg args q := by
+  obtain ⟨c, pol⟩ := c
+  obtain ⟨w₀, b₀, hc, hl⟩ := Kernel.taken_dest ht hd
+  exact Kernel.Foot.Pre.guard_lt hF hPre hx h₁ h₂ hky hy hg
+    (Kernel.guardCount_true (Kernel.noPhi_prefix hx h₁) hg hc hl) hs hr
+
+-- `Kernel.Foot.Pre.taken_lt`'s previous form, at the operand `Kernel.isGidxAny` reads as the
+-- global index: the cell's word below its sign bit (`Kernel.isGidxAny_eval`).
+example {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
     {args : List Val} {m : Mem} {n : Nat} (hF : Kernel.footOf P fn paths = some F)
     (hL : F.launch L = true) (hPre : F.Pre fn P.layout args m)
@@ -895,16 +962,11 @@ theorem Kernel.Foot.Pre.taken_lt {P : Program} {fn : Func}
     (hr : ∀ s ∈ F.scalars, ∀ r, Kernel.paramOf fn r = some s.param →
       ∃ v : BitVec s.width, args[s.param]? = some (.bits s.width v) ∧ v.toNat < s.bound ∧
         V.regs r = some (.bits s.width v)) :
-    Kernel.cellOf fn L n < Kernel.wordArg args q := by
-  obtain ⟨c, pol⟩ := c
-  have hx₁ : ∀ b ∈ (l, ds, S) :: ps₁, ∀ x d e, b.2.2.exit ≠ .phi x d e := fun b hb =>
-    hx b (by
-      rcases List.mem_cons.1 hb with h | h
-      · exact h ▸ List.mem_cons_self
-      · exact List.mem_cons_of_mem _ (h₁.subset h))
-  obtain ⟨w₀, b₀, hc, hl⟩ := Kernel.taken_dest ht hd
-  exact Kernel.Foot.Pre.guard_lt hF hL hPre hn hx h₁ h₂ hP hfn hE hy hky hg
-    (Kernel.guardCount_true hx₁ hg hc hl) hs hr
+    Kernel.cellOf fn L n < Kernel.wordArg args q :=
+  Kernel.Foot.Pre.taken_lt (i := Kernel.cellOf fn L n) hF hPre hx h₁ h₂ hky
+    (fun _ hu => Kernel.isGidxAny_eval hF hL hn (Kernel.noPhi_prefix hx h₂) hy hP hfn hE hu)
+    hg ht hd hs hr
+
 
 -- `Kernel.Foot.Pre.taken_lt`'s 7059b5af form: the 64-bit global index (`Kernel.isGidx`) and the
 -- thread's number, which is at most its cell (`Kernel.Foot.le_cell`).
@@ -932,21 +994,64 @@ example {P : Program} {fn : Func}
         V.regs r = some (.bits s.width v)) :
     n < Kernel.wordArg args q :=
   lt_of_le_of_lt (Kernel.Foot.le_cell hF hL n)
-    (Kernel.Foot.Pre.taken_lt hF hL hPre hn hx h₁ h₂ hP hfn hE (Bool.or_eq_true_iff.2 (.inl hy)) hky
-      hg ht hd hs hr)
+    (Kernel.Foot.Pre.taken_lt (i := Kernel.cellOf fn L n) hF hPre hx h₁ h₂ hky
+      (fun _ hu => Kernel.isGidxAny_eval hF hL hn (Kernel.noPhi_prefix hx h₂)
+        (Bool.or_eq_true_iff.2 (.inl hy)) hP hfn hE hu) hg ht hd hs hr)
 
-/-- **A guard on the path a run takes bounds the thread's cell by its count term**: for the
-footprint, caller, thread, path, prefixes, operand, key, block `l'` and run of
+/-- **A guard on the path a run takes bounds the value its operand has by its count term**: for
+the footprint, caller, path, prefixes, operand, number `i`, key, block `l'` and run of
 `Kernel.Foot.Pre.taken_lt`, a condition and value `c` taken to `l'` that `Kernel.guardBound` reads
 at key `k` and truncation width `tw` as the count term `cnt` with scalar `s`, a scalar of `F`
-when there is one: thread `n`'s cell (`Kernel.cellOf`) is below `cnt`'s value at the arguments
-(`Kernel.Extent.eval`), and that value is at most `2 ^ (t - 1)` for a truncation to `t` bits. For
-the sign extension of a word parameter `q` (`Kernel.guardCount`), `cnt` is `.word q`, by
-`Kernel.Foot.Pre.taken_lt`, and the argument is below the scalar's bound `Kernel.countBound`
-(`Kernel.Foot.Pre`'s field `scalars`, `Kernel.countBound_lt`); for a literal `b`
-(`Kernel.guardConst`), `cnt` is `.const b`, by `Kernel.guardConst_lt` with the condition its value
-(`Kernel.taken_dest`, `Kernel.icmp_pol`). -/
+when there is one: `i` is below `cnt`'s value at the arguments (`Kernel.Extent.eval`), and that
+value is at most `2 ^ (t - 1)` for a truncation to `t` bits. For the sign extension of a word
+parameter `q` (`Kernel.guardCount`), `cnt` is `.word q`, by `Kernel.Foot.Pre.taken_lt`, and the
+argument is below the scalar's bound `Kernel.countBound` (`Kernel.Foot.Pre`'s field `scalars`,
+`Kernel.countBound_lt`); for a literal `b` (`Kernel.guardConst`), `cnt` is `.const b`, by
+`Kernel.guardConst_lt` with the condition its value (`Kernel.taken_dest`,
+`Kernel.icmp_pol`). -/
 theorem Kernel.Foot.Pre.bound_lt {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot}
+    {args : List Val} {m : Mem} (hF : Kernel.footOf P fn paths = some F)
+    (hPre : F.Pre fn P.layout args m) {fuel : Nat} {V : Valuation} {l : Nat}
+    {ds : List Cond} {S : Summary} {ps ps₁ ps₂ : List (Nat × List Cond × Summary)}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (h₁ : ps₁ <+: ps) (h₂ : ps₂ <+: ps) {k : Nat ⊕ (Nat × SVal)} {y : SVal}
+    (hky : Kernel.keyOf fuel (((l, ds, S) :: ps₂).map (·.2.2)).reverse y = some k) {i : Nat}
+    (hy : ∀ u, y.eval (V.lastWith false l S ps₂).1
+      (vals (V.lastWith false l S ps₂).1 (V.lastWith false l S ps₂).2.2.nodes) = .ok u →
+        ∃ W, i < 2 ^ (W - 1) ∧ u = .bits W (BitVec.ofNat W i))
+    {c : SVal × Bool} {tw : Option Nat} {cnt : Kernel.Extent} {s : Option Kernel.FootScalar}
+    (hg : Kernel.guardBound fn fuel tw k ((((l, ds, S) :: ps₁).map (·.2.2)).reverse, c) =
+      some (cnt, s))
+    {l' : Nat} (ht : Kernel.taken (V.lastWith false l S ps₁).2.2.exit (some l') = some c)
+    (hd : (V.lastWith false l S ps₁).2.2.exit.dest (V.lastWith false l S ps₁).1
+      (vals (V.lastWith false l S ps₁).1 (V.lastWith false l S ps₁).2.2.nodes) = some l')
+    (hs : ∀ s', s = some s' → s' ∈ F.scalars)
+    (hr : ∀ s ∈ F.scalars, ∀ r, Kernel.paramOf fn r = some s.param →
+      ∃ v : BitVec s.width, args[s.param]? = some (.bits s.width v) ∧ v.toNat < s.bound ∧
+        V.regs r = some (.bits s.width v)) :
+    i < cnt.eval args ∧ ∀ t, tw = some t → cnt.eval args ≤ 2 ^ (t - 1) := by
+  obtain ⟨c, pol⟩ := c
+  rcases Kernel.guardBound_some hg with ⟨q, w, hq, rfl, rfl⟩ | ⟨-, b, hb, rfl, rfl⟩
+  · have hsF := hs _ rfl
+    obtain ⟨v, hv, hvb⟩ : ∃ v : BitVec w, args[q]? = some (.bits w v) ∧
+        v.toNat < Kernel.countBound w tw := hPre.scalars _ hsF
+    refine ⟨Kernel.Foot.Pre.taken_lt hF hPre hx h₁ h₂ hky hy hq ht hd hsF hr, fun t htw => ?_⟩
+    simp only [Kernel.Extent.eval, Kernel.wordArg, hv]
+    exact (Kernel.countBound_lt hvb).2 t htw
+  · obtain ⟨w₀, b₀, hc, hl⟩ := Kernel.taken_dest ht hd
+    have hb' := hb
+    unfold Kernel.guardConst at hb'
+    dsimp only at hb'
+    split at hb'
+    · rename_i hnd
+      exact Kernel.guardConst_lt hx h₁ h₂ hky hy hb
+        (Kernel.icmp_pol (Kernel.noPhi_prefix hx h₁) hnd hc hl)
+    · cases hb'
+
+-- `Kernel.Foot.Pre.bound_lt`'s previous form, at the operand `Kernel.isGidxAny` reads as the
+-- global index: the cell's word below its sign bit (`Kernel.isGidxAny_eval`).
+example {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
     {args : List Val} {m : Mem} {n : Nat} (hF : Kernel.footOf P fn paths = some F)
     (hL : F.launch L = true) (hPre : F.Pre fn P.layout args m)
@@ -968,30 +1073,11 @@ theorem Kernel.Foot.Pre.bound_lt {P : Program} {fn : Func}
     (hr : ∀ s ∈ F.scalars, ∀ r, Kernel.paramOf fn r = some s.param →
       ∃ v : BitVec s.width, args[s.param]? = some (.bits s.width v) ∧ v.toNat < s.bound ∧
         V.regs r = some (.bits s.width v)) :
-    Kernel.cellOf fn L n < cnt.eval args ∧ ∀ t, tw = some t → cnt.eval args ≤ 2 ^ (t - 1) := by
-  obtain ⟨c, pol⟩ := c
-  rcases Kernel.guardBound_some hg with ⟨q, w, hq, rfl, rfl⟩ | ⟨-, b, hb, rfl, rfl⟩
-  · have hsF := hs _ rfl
-    obtain ⟨v, hv, hvb⟩ : ∃ v : BitVec w, args[q]? = some (.bits w v) ∧
-        v.toNat < Kernel.countBound w tw := hPre.scalars _ hsF
-    refine ⟨Kernel.Foot.Pre.taken_lt hF hL hPre hn hx h₁ h₂ hP hfn hE hy hky hq ht hd hsF hr,
-      fun t htw => ?_⟩
-    simp only [Kernel.Extent.eval, Kernel.wordArg, hv]
-    exact (Kernel.countBound_lt hvb).2 t htw
-  · have hx₁ : ∀ b ∈ (l, ds, S) :: ps₁, ∀ x d e, b.2.2.exit ≠ .phi x d e := fun b hb =>
-      hx b (by
-        rcases List.mem_cons.1 hb with h | h
-        · exact h ▸ List.mem_cons_self
-        · exact List.mem_cons_of_mem _ (h₁.subset h))
-    obtain ⟨w₀, b₀, hc, hl⟩ := Kernel.taken_dest ht hd
-    have hb' := hb
-    unfold Kernel.guardConst at hb'
-    dsimp only at hb'
-    split at hb'
-    · rename_i hnd
-      exact Kernel.guardConst_lt hF hL hn hx h₁ h₂ hP hfn hE hy hky hb
-        (Kernel.icmp_pol hx₁ hnd hc hl)
-    · cases hb'
+    Kernel.cellOf fn L n < cnt.eval args ∧ ∀ t, tw = some t → cnt.eval args ≤ 2 ^ (t - 1) :=
+  Kernel.Foot.Pre.bound_lt (i := Kernel.cellOf fn L n) hF hPre hx h₁ h₂ hky
+    (fun _ hu => Kernel.isGidxAny_eval hF hL hn (Kernel.noPhi_prefix hx h₂) hy hP hfn hE hu)
+    hg ht hd hs hr
+
 
 -- `Kernel.Foot.Pre.bound_lt`'s 7059b5af form: the 64-bit global index (`Kernel.isGidx`) and the
 -- thread's number, which is at most its cell (`Kernel.Foot.le_cell`).
@@ -1018,8 +1104,9 @@ example {P : Program} {fn : Func}
       ∃ v : BitVec s.width, args[s.param]? = some (.bits s.width v) ∧ v.toNat < s.bound ∧
         V.regs r = some (.bits s.width v)) :
     n < cnt.eval args ∧ ∀ t, tw = some t → cnt.eval args ≤ 2 ^ (t - 1) :=
-  (Kernel.Foot.Pre.bound_lt hF hL hPre hn hx h₁ h₂ hP hfn hE (Bool.or_eq_true_iff.2 (.inl hy)) hky
-      hg ht hd hs hr).imp_left
+  (Kernel.Foot.Pre.bound_lt (i := Kernel.cellOf fn L n) hF hPre hx h₁ h₂ hky
+      (fun _ hu => Kernel.isGidxAny_eval hF hL hn (Kernel.noPhi_prefix hx h₂)
+        (Bool.or_eq_true_iff.2 (.inl hy)) hP hfn hE hu) hg ht hd hs hr).imp_left
     (lt_of_le_of_lt (Kernel.Foot.le_cell hF hL n))
 
 /-- **A product guard on the path a run takes bounds the thread's cell by the product**: for the

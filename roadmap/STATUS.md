@@ -31,7 +31,7 @@ roadmap/README.md describes the cards and the levels.
 | [The GPU model](gpu-model/README.md) | 9 | 0 | 8 | 0 | 1 | 0 |
 | [Kernels](kernels/README.md) | 13 | 9 | 0 | 1 | 0 | 3 |
 | [Layout laws](layout/README.md) | 15 | 0 | 15 | 0 | 0 | 0 |
-| [LLVM IR constructs](llvm-ir/README.md) | 64 | 8 | 36 | 0 | 20 | 0 |
+| [LLVM IR constructs](llvm-ir/README.md) | 71 | 14 | 37 | 0 | 20 | 0 |
 | [std.math functions the corpus kernels call](std-math/README.md) | 3 | 0 | 3 | 0 | 0 | 0 |
 
 Records of GPU runs the cards cite: 4.
@@ -114,70 +114,77 @@ Records of GPU runs the cards cite: 4.
 
 | Card | Kind | Level | Evidence above the level | Scope of the cited theorems | Next | Corpus kernels |
 |---|---|---|---|---|---|---|
-| [asm-cp-async-cg-shared-global-3](llvm-ir/cards/asm-cp-async-cg-shared-global-3.md): Inline asm `cp.async.cg.shared.global` with 3 operands | construct | L0 | - | - | L1 needs a Lean model | 5 |
-| [asm-cp-async-cg-shared-global-4](llvm-ir/cards/asm-cp-async-cg-shared-global-4.md): Inline asm `cp.async.cg.shared.global` with 4 operands | construct | L0 | - | - | L1 needs a Lean model | 5 |
-| [inst-add](llvm-ir/cards/inst-add.md): The `add` instruction | construct | L3 | - | - | top level | 5 |
-| [inst-addrspacecast](llvm-ir/cards/inst-addrspacecast.md): The `addrspacecast` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-alloca](llvm-ir/cards/inst-alloca.md): The `alloca` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-and](llvm-ir/cards/inst-and.md): The `and` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-ashr](llvm-ir/cards/inst-ashr.md): The `ashr` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
+| [asm-cp-async-cg](llvm-ir/cards/asm-cp-async-cg.md): Inline asm `AsmCall.cpAsyncCg` (`cp.async.cg.shared.global`) | construct | L0 | - | - | L1 needs a Lean model | 8 |
+| [asm-cp-async-cg-src](llvm-ir/cards/asm-cp-async-cg-src.md): Inline asm `AsmCall.cpAsyncCgSrc` (`cp.async.cg.shared.global`) | construct | L0 | - | - | L1 needs a Lean model | 22 |
+| [asm-cvt](llvm-ir/cards/asm-cvt.md): Inline asm `CvtAsm` (7 forms of `cvt.rn.f16x2.e4m3x2`, `cvt.rn.satfinite.e4m3x2.f32`, `cvt.rn.f16x2.e5m2x2`, `cvt.rn.satfinite.e5m2x2.f32`, `ex2.approx.ftz.f32`, `lg2.approx.ftz.f32` and `sqrt.approx.ftz.f32`) | construct | L0 | - | - | L1 needs a Lean model | 7 |
+| [asm-mbar-arrive-expect-tx](llvm-ir/cards/asm-mbar-arrive-expect-tx.md): Inline asm `AsmCall.mbarArriveExpectTx` (`mbarrier.arrive.expect_tx.shared::cta.b64`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
+| [asm-mbar-try-wait](llvm-ir/cards/asm-mbar-try-wait.md): Inline asm `AsmCall.mbarTryWait` (`mbarrier.try_wait.parity.shared::cta.b64`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
+| [asm-mbar-try-wait-acq](llvm-ir/cards/asm-mbar-try-wait-acq.md): Inline asm `AsmCall.mbarTryWaitAcq` (`mbarrier.try_wait.parity.acquire.cluster.shared::cta.b64`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
+| [asm-mbar-try-wait-hint](llvm-ir/cards/asm-mbar-try-wait-hint.md): Inline asm `AsmCall.mbarTryWaitHint` (`mbarrier.try_wait.parity.shared::cta.b64`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
+| [asm-mbar-try-wait-test](llvm-ir/cards/asm-mbar-try-wait-test.md): Inline asm `AsmCall.mbarTryWaitTest` (`mbarrier.try_wait.parity.shared::cta.b64`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
+| [asm-pred](llvm-ir/cards/asm-pred.md): Inline asm `PredAsm` (20 forms of `ld.global.b16`, `st.global.b16`, `ld.global.b32`, `st.global.b32`, `ld.global.b64`, `st.global.b64`, `ld.global.v2.b32`, `st.global.v2.b32`, `ld.global.v2.b64`, `st.global.v2.b64`, `ld.global.v4.b32` and `st.global.v4.b32`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
+| [asm-redux](llvm-ir/cards/asm-redux.md): Inline asm `ReduxAsm` (34 forms of `redux.sync.add.u32`, `redux.sync.add.s32`, `redux.sync.and.b32`, `redux.sync.or.b32`, `redux.sync.xor.b32`, `redux.sync.min.u32`, `redux.sync.max.u32`, `redux.sync.min.s32`, `redux.sync.max.s32`, `redux.sync.min.f32`, `redux.sync.min.NaN.f32`, `redux.sync.min.abs.f32`, `redux.sync.min.abs.NaN.f32`, `redux.sync.max.f32`, `redux.sync.max.NaN.f32`, `redux.sync.max.abs.f32` and `redux.sync.max.abs.NaN.f32`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
+| [inst-add](llvm-ir/cards/inst-add.md): The `add` instruction | construct | L3 | - | - | top level | 128 |
+| [inst-addrspacecast](llvm-ir/cards/inst-addrspacecast.md): The `addrspacecast` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 32 |
+| [inst-alloca](llvm-ir/cards/inst-alloca.md): The `alloca` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 71 |
+| [inst-and](llvm-ir/cards/inst-and.md): The `and` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 42 |
+| [inst-ashr](llvm-ir/cards/inst-ashr.md): The `ashr` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 37 |
 | [inst-atomicrmw](llvm-ir/cards/inst-atomicrmw.md): The `atomicrmw` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 1 |
-| [inst-bitcast](llvm-ir/cards/inst-bitcast.md): The `bitcast` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-call](llvm-ir/cards/inst-call.md): The `call` instruction | construct | L3 | - | - | top level | 5 |
-| [inst-extractelement](llvm-ir/cards/inst-extractelement.md): The `extractelement` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-extractvalue](llvm-ir/cards/inst-extractvalue.md): The `extractvalue` instruction | construct | L3 | - | - | top level | 5 |
-| [inst-fadd](llvm-ir/cards/inst-fadd.md): The `fadd` instruction | construct | L3 | - | - | top level | 5 |
-| [inst-fdiv](llvm-ir/cards/inst-fdiv.md): The `fdiv` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-fmul](llvm-ir/cards/inst-fmul.md): The `fmul` instruction | construct | L3 | - | - | top level | 5 |
-| [inst-fpext](llvm-ir/cards/inst-fpext.md): The `fpext` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-fptrunc](llvm-ir/cards/inst-fptrunc.md): The `fptrunc` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-fsub](llvm-ir/cards/inst-fsub.md): The `fsub` instruction | construct | L3 | - | - | top level | 5 |
-| [inst-getelementptr](llvm-ir/cards/inst-getelementptr.md): The `getelementptr` instruction | construct | L3 | - | - | top level | 5 |
-| [inst-icmp](llvm-ir/cards/inst-icmp.md): The `icmp` instruction | construct | L3 | - | - | top level | 5 |
-| [inst-insertelement](llvm-ir/cards/inst-insertelement.md): The `insertelement` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-insertvalue](llvm-ir/cards/inst-insertvalue.md): The `insertvalue` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-load](llvm-ir/cards/inst-load.md): The `load` instruction | construct | L3 | - | - | top level | 5 |
-| [inst-lshr](llvm-ir/cards/inst-lshr.md): The `lshr` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-mul](llvm-ir/cards/inst-mul.md): The `mul` instruction | construct | L3 | - | - | top level | 5 |
-| [inst-or](llvm-ir/cards/inst-or.md): The `or` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-phi](llvm-ir/cards/inst-phi.md): The `phi` instruction | construct | L3 | - | - | top level | 5 |
-| [inst-ptrtoint](llvm-ir/cards/inst-ptrtoint.md): The `ptrtoint` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-sdiv](llvm-ir/cards/inst-sdiv.md): The `sdiv` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-select](llvm-ir/cards/inst-select.md): The `select` instruction | construct | L3 | - | - | top level | 5 |
-| [inst-sext](llvm-ir/cards/inst-sext.md): The `sext` instruction | construct | L3 | - | - | top level | 5 |
-| [inst-shl](llvm-ir/cards/inst-shl.md): The `shl` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-shufflevector](llvm-ir/cards/inst-shufflevector.md): The `shufflevector` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
+| [inst-bitcast](llvm-ir/cards/inst-bitcast.md): The `bitcast` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 36 |
+| [inst-call](llvm-ir/cards/inst-call.md): The `call` instruction | construct | L3 | - | - | top level | 128 |
+| [inst-extractelement](llvm-ir/cards/inst-extractelement.md): The `extractelement` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 57 |
+| [inst-extractvalue](llvm-ir/cards/inst-extractvalue.md): The `extractvalue` instruction | construct | L3 | - | - | top level | 122 |
+| [inst-fadd](llvm-ir/cards/inst-fadd.md): The `fadd` instruction | construct | L3 | - | - | top level | 91 |
+| [inst-fdiv](llvm-ir/cards/inst-fdiv.md): The `fdiv` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 36 |
+| [inst-fmul](llvm-ir/cards/inst-fmul.md): The `fmul` instruction | construct | L3 | - | - | top level | 77 |
+| [inst-fpext](llvm-ir/cards/inst-fpext.md): The `fpext` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 11 |
+| [inst-fptrunc](llvm-ir/cards/inst-fptrunc.md): The `fptrunc` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 8 |
+| [inst-fsub](llvm-ir/cards/inst-fsub.md): The `fsub` instruction | construct | L3 | - | - | top level | 38 |
+| [inst-getelementptr](llvm-ir/cards/inst-getelementptr.md): The `getelementptr` instruction | construct | L3 | - | - | top level | 128 |
+| [inst-icmp](llvm-ir/cards/inst-icmp.md): The `icmp` instruction | construct | L3 | - | - | top level | 128 |
+| [inst-insertelement](llvm-ir/cards/inst-insertelement.md): The `insertelement` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 53 |
+| [inst-insertvalue](llvm-ir/cards/inst-insertvalue.md): The `insertvalue` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 68 |
+| [inst-load](llvm-ir/cards/inst-load.md): The `load` instruction | construct | L3 | - | - | top level | 128 |
+| [inst-lshr](llvm-ir/cards/inst-lshr.md): The `lshr` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 20 |
+| [inst-mul](llvm-ir/cards/inst-mul.md): The `mul` instruction | construct | L3 | - | - | top level | 122 |
+| [inst-or](llvm-ir/cards/inst-or.md): The `or` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 49 |
+| [inst-phi](llvm-ir/cards/inst-phi.md): The `phi` instruction | construct | L3 | - | - | top level | 111 |
+| [inst-ptrtoint](llvm-ir/cards/inst-ptrtoint.md): The `ptrtoint` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 42 |
+| [inst-sdiv](llvm-ir/cards/inst-sdiv.md): The `sdiv` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 44 |
+| [inst-select](llvm-ir/cards/inst-select.md): The `select` instruction | construct | L3 | - | - | top level | 120 |
+| [inst-sext](llvm-ir/cards/inst-sext.md): The `sext` instruction | construct | L3 | - | - | top level | 127 |
+| [inst-shl](llvm-ir/cards/inst-shl.md): The `shl` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 9 |
+| [inst-shufflevector](llvm-ir/cards/inst-shufflevector.md): The `shufflevector` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 42 |
 | [inst-sitofp](llvm-ir/cards/inst-sitofp.md): The `sitofp` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 3 |
-| [inst-store](llvm-ir/cards/inst-store.md): The `store` instruction | construct | L3 | - | - | top level | 5 |
-| [inst-sub](llvm-ir/cards/inst-sub.md): The `sub` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-trunc](llvm-ir/cards/inst-trunc.md): The `trunc` instruction | construct | L3 | - | - | top level | 5 |
-| [inst-udiv](llvm-ir/cards/inst-udiv.md): The `udiv` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-urem](llvm-ir/cards/inst-urem.md): The `urem` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-xor](llvm-ir/cards/inst-xor.md): The `xor` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [inst-zext](llvm-ir/cards/inst-zext.md): The `zext` instruction | construct | L3 | - | - | top level | 5 |
-| [intrinsic-barrier](llvm-ir/cards/intrinsic-barrier.md): The intrinsic family `Intrinsic.barrier` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [intrinsic-cpasynccommit](llvm-ir/cards/intrinsic-cpasynccommit.md): The intrinsic family `Intrinsic.cpAsyncCommit` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [intrinsic-cpasyncwait](llvm-ir/cards/intrinsic-cpasyncwait.md): The intrinsic family `Intrinsic.cpAsyncWait` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [intrinsic-extract](llvm-ir/cards/intrinsic-extract.md): The intrinsic family `Intrinsic.extract` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [intrinsic-fminmax](llvm-ir/cards/intrinsic-fminmax.md): The intrinsic family `Intrinsic.fminmax` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [intrinsic-griddeplaunch](llvm-ir/cards/intrinsic-griddeplaunch.md): The intrinsic family `Intrinsic.griddepLaunch` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [intrinsic-griddepwait](llvm-ir/cards/intrinsic-griddepwait.md): The intrinsic family `Intrinsic.griddepWait` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [intrinsic-laneid](llvm-ir/cards/intrinsic-laneid.md): The intrinsic family `Intrinsic.laneid` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [intrinsic-ldmatrix](llvm-ir/cards/intrinsic-ldmatrix.md): The intrinsic family `Intrinsic.ldmatrix` | construct | L0 | - | - | L1 needs a Lean model | 5 |
-| [intrinsic-lifetime](llvm-ir/cards/intrinsic-lifetime.md): The intrinsic family `Intrinsic.lifetime` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [intrinsic-minmax](llvm-ir/cards/intrinsic-minmax.md): The intrinsic family `Intrinsic.minmax` | construct | L3 | - | - | top level | 5 |
-| [intrinsic-mma](llvm-ir/cards/intrinsic-mma.md): The intrinsic family `Intrinsic.mma` | construct | L0 | - | - | L1 needs a Lean model | 5 |
-| [intrinsic-reduceand](llvm-ir/cards/intrinsic-reduceand.md): The intrinsic family `Intrinsic.reduceAnd` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [intrinsic-rsqrtapprox](llvm-ir/cards/intrinsic-rsqrtapprox.md): The intrinsic family `Intrinsic.rsqrtApprox` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [intrinsic-shfl](llvm-ir/cards/intrinsic-shfl.md): The intrinsic family `Intrinsic.shfl` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [intrinsic-sreg](llvm-ir/cards/intrinsic-sreg.md): The intrinsic family `Intrinsic.sreg` | construct | L3 | - | - | top level | 5 |
-| [intrinsic-stepvector](llvm-ir/cards/intrinsic-stepvector.md): The intrinsic family `Intrinsic.stepvector` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 5 |
-| [refused-asm-cvt-rn-f16x2-e4m3x2-2](llvm-ir/cards/refused-asm-cvt-rn-f16x2-e4m3x2-2.md): Refused: inline asm `cvt.rn.f16x2.e4m3x2` with 2 operands | construct | L0 | - | - | L1 needs a Lean model | 4 |
-| [refused-asm-cvt-rn-satfinite-e4m3x2-f32-3](llvm-ir/cards/refused-asm-cvt-rn-satfinite-e4m3x2-f32-3.md): Refused: inline asm `cvt.rn.satfinite.e4m3x2.f32` with 3 operands | construct | L0 | - | - | L1 needs a Lean model | 3 |
+| [inst-store](llvm-ir/cards/inst-store.md): The `store` instruction | construct | L3 | - | - | top level | 128 |
+| [inst-sub](llvm-ir/cards/inst-sub.md): The `sub` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 80 |
+| [inst-trunc](llvm-ir/cards/inst-trunc.md): The `trunc` instruction | construct | L3 | - | - | top level | 119 |
+| [inst-udiv](llvm-ir/cards/inst-udiv.md): The `udiv` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 71 |
+| [inst-urem](llvm-ir/cards/inst-urem.md): The `urem` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 30 |
+| [inst-xor](llvm-ir/cards/inst-xor.md): The `xor` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 87 |
+| [inst-zext](llvm-ir/cards/inst-zext.md): The `zext` instruction | construct | L3 | - | - | top level | 120 |
+| [intrinsic-barrier](llvm-ir/cards/intrinsic-barrier.md): The intrinsic family `Intrinsic.barrier` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 56 |
+| [intrinsic-cpasynccommit](llvm-ir/cards/intrinsic-cpasynccommit.md): The intrinsic family `Intrinsic.cpAsyncCommit` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 24 |
+| [intrinsic-cpasyncwait](llvm-ir/cards/intrinsic-cpasyncwait.md): The intrinsic family `Intrinsic.cpAsyncWait` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 24 |
+| [intrinsic-extract](llvm-ir/cards/intrinsic-extract.md): The intrinsic family `Intrinsic.extract` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 30 |
+| [intrinsic-fminmax](llvm-ir/cards/intrinsic-fminmax.md): The intrinsic family `Intrinsic.fminmax` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 36 |
+| [intrinsic-griddeplaunch](llvm-ir/cards/intrinsic-griddeplaunch.md): The intrinsic family `Intrinsic.griddepLaunch` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 12 |
+| [intrinsic-griddepwait](llvm-ir/cards/intrinsic-griddepwait.md): The intrinsic family `Intrinsic.griddepWait` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 12 |
+| [intrinsic-laneid](llvm-ir/cards/intrinsic-laneid.md): The intrinsic family `Intrinsic.laneid` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 73 |
+| [intrinsic-ldmatrix](llvm-ir/cards/intrinsic-ldmatrix.md): The intrinsic family `Intrinsic.ldmatrix` | construct | L0 | - | - | L1 needs a Lean model | 24 |
+| [intrinsic-lifetime](llvm-ir/cards/intrinsic-lifetime.md): The intrinsic family `Intrinsic.lifetime` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 71 |
+| [intrinsic-minmax](llvm-ir/cards/intrinsic-minmax.md): The intrinsic family `Intrinsic.minmax` | construct | L3 | - | - | top level | 91 |
+| [intrinsic-mma](llvm-ir/cards/intrinsic-mma.md): The intrinsic family `Intrinsic.mma` | construct | L0 | - | - | L1 needs a Lean model | 29 |
+| [intrinsic-reduceand](llvm-ir/cards/intrinsic-reduceand.md): The intrinsic family `Intrinsic.reduceAnd` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 18 |
+| [intrinsic-rsqrtapprox](llvm-ir/cards/intrinsic-rsqrtapprox.md): The intrinsic family `Intrinsic.rsqrtApprox` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 36 |
+| [intrinsic-shfl](llvm-ir/cards/intrinsic-shfl.md): The intrinsic family `Intrinsic.shfl` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 66 |
+| [intrinsic-sreg](llvm-ir/cards/intrinsic-sreg.md): The intrinsic family `Intrinsic.sreg` | construct | L3 | - | - | top level | 120 |
+| [intrinsic-stepvector](llvm-ir/cards/intrinsic-stepvector.md): The intrinsic family `Intrinsic.stepvector` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 18 |
+| [intrinsic-trap](llvm-ir/cards/intrinsic-trap.md): The intrinsic family `Intrinsic.trap` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 1 |
 | [refused-load-atomic](llvm-ir/cards/refused-load-atomic.md): Refused: `load atomic` | construct | L0 | - | - | L1 needs a Lean model | 0 |
 | [refused-store-atomic](llvm-ir/cards/refused-store-atomic.md): Refused: `store atomic` | construct | L0 | - | - | L1 needs a Lean model | 0 |
-| [term-br](llvm-ir/cards/term-br.md): The `br` terminator | construct | L3 | - | - | top level | 5 |
-| [term-ret](llvm-ir/cards/term-ret.md): The `ret` terminator | construct | L3 | - | - | top level | 5 |
+| [term-br](llvm-ir/cards/term-br.md): The `br` terminator | construct | L3 | - | - | top level | 120 |
+| [term-ret](llvm-ir/cards/term-ret.md): The `ret` terminator | construct | L3 | - | - | top level | 128 |
 
 ## std.math functions the corpus kernels call
 

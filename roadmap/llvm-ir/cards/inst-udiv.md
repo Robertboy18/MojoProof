@@ -6,6 +6,7 @@ ref: LLVM LangRef 24.0.0git #udiv-instruction
 quote: "The ‘udiv’ instruction returns the quotient of its two operands."
 lean: MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.intBin, MojoProof.Sym.exec_bin
 corpus: tests/corpus/gemv/gemv_f32_gemv_kernel_float32_float32_float32_False_b79a852b.nvptx.ll, tests/corpus/gemv/gemv_f32_gevm_kernel_float32_float32_float32_1024_1308aaae.nvptx.ll, tests/corpus/gemv_dev2026112705/gemv_f32_gemv_kernel_float32_float32_float32_False_b79a852b.nvptx.ll, tests/corpus/gemv_dev2026112705/gemv_f32_gevm_kernel_float32_float32_float32_1024_1308aaae.nvptx.ll, tests/corpus/gevm_t512/gevm_f32_t512_gevm_kernel_float32_float32_float32_512_7a789db0.nvptx.ll
+files: 71
 tests: MojoProofTest.Rule, MojoProofTest.Corpus, MojoProofTest.Modelled
 upstream:
 level: L1
@@ -18,7 +19,7 @@ LangRef's section on `udiv` (the quote is the first sentence of its overview). T
 
 ## Corpus
 
-71 of the 127 corpus files use it (226 uses); `corpus` lists the first 5 in path order.
+71 of the 128 corpus files use it (226 uses); `corpus` lists the first 5 in path order.
 
 ## Out of scope
 

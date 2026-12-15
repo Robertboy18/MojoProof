@@ -40,8 +40,13 @@ structure Target where
   convs : List String
   /-- The prefix of the target-specific intrinsic names of this target (LangRef, "Intrinsic
   Functions": target-specific intrinsics are named `llvm.<target>.*`), refused in a module of
-  another target (`LLVM.Module.foreignBad`). -/
+  another target (`LLVM.Module.foreignDecl`: at import, and at the start and the dispatch in a
+  module whose triple is not NVPTX's). -/
   intrinsicPrefix : String
+  /-- The number of threads of a warp (NVPTX) or wave (AMDGPU), the lanes that execute a
+  collective of the target together: the width a lane index and a warp's or wave's lanes are
+  counted at. -/
+  wave : Nat
   deriving Repr, Inhabited
 
 /-- The NVPTX backend with 64-bit addresses (architecture `nvptx64`; Mojo writes the triple
@@ -52,7 +57,10 @@ short pointers, where spaces 3, 4, 5, 6, 7 and 101 have them (the layout of ever
 and every tests/triton file); and clang 15.0.7's at default options
 (tests/foot/torchlean_staged.nvptx.ll:9), with no 32-bit space and no `i256` entry. In each,
 `i64` and `i128` are aligned to their size, as are the 16- and 32-bit vectors, and `alloca` is in
-space 0. The 32-bit backend (`nvptx`) is not an entry. -/
+space 0. Its warps are of 32 threads (PTX ISA 9.5, section 4.5.1: "The predefined integer
+constant WARP_SZ specifies the number of threads per warp for the target platform; to date, all
+target architectures have a WARP_SZ value of 32"). The
+32-bit backend (`nvptx`) is not an entry. -/
 def Target.nvptx : Target where
   name := "NVPTX"
   arches := ["nvptx64"]
@@ -63,6 +71,7 @@ def Target.nvptx : Target where
     "e-i64:64-i128:128-v16:16-v32:32-n16:32:64"]
   convs := ["ptx_kernel", "ptx_device"]
   intrinsicPrefix := "llvm.nvvm."
+  wave := 32
 
 /-- The AMDGPU backend at the architecture Triton 3.9.0 writes for gfx942 (its triple
 `amdgpu9.42-amd-amdhsa`: tests/triton/vadd_b128_gfx942.ll:4), with the one layout of the gfx942
@@ -70,7 +79,10 @@ files (tests/triton/vadd_b128_gfx942.ll:3), the string Triton's bundled LLVM wri
 LLVM's sources: 64-bit pointers in spaces 0, 1 and 4, 32-bit in 2, 3, 5 and 6; the buffer spaces
 7, 8 and 9 non-integral (`ni:7:8:9`) with index widths below their sizes; `alloca` in space 5,
 globals in space 1, the stack aligned to 32 bits, ELF mangling, the native widths 32 and 64. Its
-definitions are `amdgpu_kernel` kernels. -/
+definitions are `amdgpu_kernel` kernels. Its waves are of 64 threads: gfx942's default wavefront
+size, which tests/triton/gen.py:111 gives Triton as the target's warp size
+(`GPUTarget("hip", "gfx942", 64)`) and which neither gfx942 file changes (no `target-features`
+attribute, so no `+wavefrontsize32`). -/
 def Target.amdgpu : Target where
   name := "AMDGPU"
   arches := ["amdgpu9.42"]
@@ -80,6 +92,7 @@ def Target.amdgpu : Target where
       v256:256-v512:512-v1024:1024-v2048:2048-n32:64-S32-A5-G1-ni:7:8:9"]
   convs := ["amdgpu_kernel"]
   intrinsicPrefix := "llvm.amdgcn."
+  wave := 64
 
 /-- `Target.nvptx`'s first layout as `Sem.Layout.parse` reads it, written out as data (the parse
 of that text gives it: MojoProofTest/Asm.lean checks it), so that a program built by hand has the
@@ -182,12 +195,13 @@ def Target.layoutBad (t : Target) (l : Sem.Layout) : Option String :=
       expects\": it gives {"; ".intercalate (whys.filterMap id)}"
 
 /-- The target module `m` is read as: the first entry of `Target.all` whose architectures hold
-its triple's (the text before the first `-`, all of it when there is none), or the first entry
-when `m` has no triple; `none` for a triple no entry names (`Module.tripleBad`). -/
+its triple's (the text before the first `-`, all of it when there is none; compared as lists of
+characters, which the kernel evaluates, as `Module.nvptxTriple` does), or the first entry when `m`
+has no triple; `none` for a triple no entry names (`Module.tripleBad`). -/
 def Module.target? (m : Module) : Option Target :=
   match m.triple with
   | none => Target.all.head?
-  | some t => Target.all.find? (·.arches.contains ((t.splitOn "-").headD ""))
+  | some t => Target.all.find? (·.arches.any (·.toList == t.toList.takeWhile (· != '-')))
 
 /-- The data layout text module `m` is read at: its `target datalayout`, else the empty text,
 LangRef's defaults ("Data Layout": "If you don't specify the string, the default specifications

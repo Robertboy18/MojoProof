@@ -6,6 +6,7 @@ ref: LLVM LangRef 24.0.0git #select-instruction
 quote: "The ‘select’ instruction is used to choose one value based on a condition, without IR-level branching."
 lean: MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sym.exec_select
 corpus: tests/corpus/gemv/gemv_f32_gemv_kernel_float32_float32_float32_False_b79a852b.nvptx.ll, tests/corpus/gemv/gemv_f32_gevm_kernel_float32_float32_float32_1024_1308aaae.nvptx.ll, tests/corpus/gemv_dev2026112705/gemv_f32_gemv_kernel_float32_float32_float32_False_b79a852b.nvptx.ll, tests/corpus/gemv_dev2026112705/gemv_f32_gevm_kernel_float32_float32_float32_1024_1308aaae.nvptx.ll, tests/corpus/gevm_t512/gevm_f32_t512_gevm_kernel_float32_float32_float32_512_7a789db0.nvptx.ll
+files: 120
 tests: MojoProofTest.Rule, MojoProofTest.Corpus, MojoProofTest.Modelled
 upstream:
 level: L3
@@ -19,7 +20,7 @@ LangRef's section on `select` (the quote is the first sentence of its overview).
 
 ## Corpus
 
-119 of the 127 corpus files use it (5909 uses); `corpus` lists the first 5 in path order.
+120 of the 128 corpus files use it (5911 uses); `corpus` lists the first 5 in path order.
 
 ## GPU runs
 

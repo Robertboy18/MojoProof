@@ -103,9 +103,11 @@ theorem vaddF_guard_lt : 4 < Kernel.wordArg (vaddArgs 5) 3 := by
       ((((4, vaddD4, vaddS4) :: []).map (·.2.2)).reverse, .node 15, true) = some (3, 32) := by
     decide +kernel
   refine Kernel.Foot.Pre.guard_lt (fuel := 2) (ds := vaddD4) (ps := [vaddB21]) (ps₁ := [])
-    (ps₂ := [vaddB21]) (V := vaddVc 4 5) (b := 2 ^ 31) vaddF_of vaddF_pre23.2.1
-    vaddF_pre23.2.2 (by decide +kernel) vadd_path2_phi List.nil_prefix (List.prefix_refl _) rfl
-    rfl rfl (by decide +kernel) hk hg vadd_guard_true
+    (ps₂ := [vaddB21]) (V := vaddVc 4 5) (b := 2 ^ 31) (i := Kernel.cellOf Kernels.vadd.fn_0 L23 4)
+    vaddF_of vaddF_pre23.2.2 vadd_path2_phi List.nil_prefix (List.prefix_refl _) hk
+    (fun _ hu => Kernel.isGidxAny_eval (fuel := 2) vaddF_of vaddF_pre23.2.1 (by decide +kernel)
+      (Kernel.noPhi_prefix vadd_path2_phi (List.prefix_refl _)) (by decide +kernel) rfl rfl rfl hu)
+    hg vadd_guard_true
     (by rw [vaddF_eq.2.1]; exact List.mem_singleton_self _) ?_
   intro s hs r hq
   rw [vaddF_eq.2.1, List.mem_singleton] at hs
@@ -152,9 +154,12 @@ theorem vaddF_taken_lt :
     rw [Kernels.vadd_cell, id_eq] at h
     exact ⟨hd, h⟩
   refine Kernel.Foot.Pre.taken_lt (fuel := 2) (ds := vaddD4) (ps := [vaddB21]) (ps₁ := [])
-    (ps₂ := [vaddB21]) (V := vaddVc 4 5) (b := 2 ^ 31) (l' := 21) vaddF_of vaddF_pre23.2.1
-    vaddF_pre23.2.2 (by decide +kernel) vadd_path2_phi List.nil_prefix (List.prefix_refl _) rfl
-    rfl rfl (by decide +kernel) hk hg (by decide +kernel) hd
+    (ps₂ := [vaddB21]) (V := vaddVc 4 5) (b := 2 ^ 31) (l' := 21)
+    (i := Kernel.cellOf Kernels.vadd.fn_0 L23 4) vaddF_of vaddF_pre23.2.2 vadd_path2_phi
+    List.nil_prefix (List.prefix_refl _) hk
+    (fun _ hu => Kernel.isGidxAny_eval (fuel := 2) vaddF_of vaddF_pre23.2.1 (by decide +kernel)
+      (Kernel.noPhi_prefix vadd_path2_phi (List.prefix_refl _)) (by decide +kernel) rfl rfl rfl hu)
+    hg (by decide +kernel) hd
     (by rw [vaddF_eq.2.1]; exact List.mem_singleton_self _) ?_
   intro s hs r hq
   rw [vaddF_eq.2.1, List.mem_singleton] at hs
@@ -453,9 +458,12 @@ theorem vaddW_walk_lt {k : Nat} (hk : k < 6)
   suffices h : Kernel.cellOf Kernels.vadd.fn_0 L23 k < Kernel.wordArg (vaddArgs 5) 3 by
     rwa [Kernels.vadd_cell, id_eq] at h
   refine Kernel.Foot.Pre.taken_lt (fuel := 2) (ds := vaddD4) (ps := [vaddB21]) (ps₁ := qs)
-    (ps₂ := [vaddB21]) (V := vaddW k) (b := 2 ^ 31) (l' := vaddB21.1) vaddF_of
-    vaddF_pre23.2.1 vaddF_pre23.2.2 hn vadd_path2_phi hq (List.prefix_refl _)
-    hP hfn hE (by decide +kernel) hky hg ht hd
+    (ps₂ := [vaddB21]) (V := vaddW k) (b := 2 ^ 31) (l' := vaddB21.1)
+    (i := Kernel.cellOf Kernels.vadd.fn_0 L23 k) vaddF_of vaddF_pre23.2.2 vadd_path2_phi hq
+    (List.prefix_refl _) hky
+    (fun _ hu => Kernel.isGidxAny_eval (fuel := 2) vaddF_of vaddF_pre23.2.1 hn
+      (Kernel.noPhi_prefix vadd_path2_phi (List.prefix_refl _)) (by decide +kernel) hP hfn hE hu)
+    hg ht hd
     (by rw [vaddF_eq.2.1]; exact List.mem_singleton_self _) ?_
   intro s hs r hr
   obtain ⟨v, hv, hb, hreg⟩ := h3 s hs r hr

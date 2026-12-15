@@ -4,7 +4,7 @@ import MojoProof.LLVM.Printer
 import MojoProof.LLVM.Attrs
 import MojoProof.LLVM.Intrinsic
 import MojoProof.LLVM.Asm
-import MojoProof.LLVM.Expand
+import MojoProof.LLVM.ExpandMem
 import MojoProof.LLVM.Target
 import MojoProof.Util.SHA256
 import MojoProof.Sem.Layout
@@ -489,13 +489,24 @@ mutual
     | t :: ts => t.spaces ++ Ty.listSpaces ts
 end
 
+/-- The typed values that module `md`'s numbered metadata nodes hold, at every depth of a node
+(`MD.leaves`: `!0 = !{!{ptr null}, i32 1}` holds `ptr null` and `i32 1`), in order. A named
+metadata lists node numbers only (`Module.namedMD`) and a statement's attachment names a node
+(`Stmt.md`), so these are all the typed values the module's metadata holds. -/
+def Module.mdVals (md : Module) : List TValue :=
+  md.mds.toList.flatMap fun (_, d) => d.leaves.filterMap fun
+    | .val v => some v
+    | _ => none
+
 /-- The types module `md` writes, as far as `Module.spaceBad` reads them: each global's type, a
-pointer of its address space and the types in its initializer (`Value.tys`); each function's
-result and parameter types and parameter type attributes (`Attr.sizedTy?`); each statement's
-types (`Inst.sizedTys`, with a call's result type) and each terminator's (`Term.sizedTys`). -/
+pointer of its address space and the types in its initializer (`Value.tys`); the types of the
+typed values its metadata holds and the types inside them (`Module.mdVals`, `TValue.tys`); each
+function's result and parameter types and parameter type attributes (`Attr.sizedTy?`); each
+statement's types (`Inst.sizedTys`, with a call's result type) and each terminator's
+(`Term.sizedTys`). -/
 def Module.writtenTys (md : Module) : List Ty :=
   md.globals.toList.flatMap (fun g => g.ty :: .ptr g.addrSpace :: (g.init.map Value.tys).getD []) ++
-    md.funcs.toList.flatMap fun f =>
+    TValue.listTys md.mdVals ++ md.funcs.toList.flatMap fun f =>
       f.ret :: f.params.flatMap (fun p => p.ty :: p.attrs.filterMap Attr.sizedTy?) ++
         f.blocks.toList.flatMap fun b =>
           b.stmts.toList.flatMap (fun s => (match s.inst with
@@ -541,12 +552,38 @@ def Inst.casts (i : Inst) : List CastOp :=
     | .cast op _ _ => [op]
     | _ => []) ++ TValue.listCasts i.operands
 
-/-- The cast operations module `md` writes: those inside each global's initializer, and those of
-each statement (`Inst.casts`) and inside each terminator's operands of each function. -/
+/-- The cast operations function `f` writes: those of each statement (`Inst.casts`) and those
+inside each terminator's operands (`TValue.listCasts`), of each block. -/
+def Func.casts (f : Func) : List CastOp :=
+  f.blocks.toList.flatMap fun b =>
+    b.stmts.toList.flatMap (·.inst.casts) ++ TValue.listCasts b.term.operands
+
+/-- The cast operations module `md` writes: those inside each global's initializer, those inside
+the typed values its metadata holds (`Module.mdVals`, at every depth of a node and of a
+constant), and those of each function (`Func.casts`). -/
 def Module.casts (md : Module) : List CastOp :=
   md.globals.toList.flatMap (fun g => (g.init.map Value.casts).getD []) ++
-    md.funcs.toList.flatMap fun f => f.blocks.toList.flatMap fun b =>
-      b.stmts.toList.flatMap (·.inst.casts) ++ TValue.listCasts b.term.operands
+    TValue.listCasts md.mdVals ++ md.funcs.toList.flatMap Func.casts
+
+/-- The attributes of each argument of instruction `i`, a call, in order (`Inst.call`); none for
+another instruction. -/
+def Inst.argAttrs : Inst → List (List Attr)
+  | .call _ _ _ args => args.map (·.2)
+  | _ => []
+
+/-- The attributes function `f` writes outside attribute groups, each after the name of its kind
+and its place: its result's attributes (`Func.retAttrs`: "result attribute", "the result of
+@f"), each parameter's (`Param.attrs`: "parameter attribute", "parameter i of @f", from 0), and
+each call argument's (`Inst.call`: "argument attribute", "an argument of a call in @f"). These
+and the attribute groups (`Module.attrGroups`: a function's group `#n` and a call's) are every
+attribute the parser keeps: it reads a function's attributes after its parameters as one group
+reference only, and refuses any other text there, and a call's result attributes are not read. -/
+def Func.placedAttrs (f : Func) : List (String × String × List Attr) :=
+  ("result attribute", s!"the result of @{f.name}", f.retAttrs) ::
+    ((f.params.zipIdx.map fun (p, i) =>
+      ("parameter attribute", s!"parameter {i} of @{f.name}", p.attrs)) ++
+    f.blocks.toList.flatMap fun b => b.stmts.toList.flatMap fun s => s.inst.argAttrs.map fun as =>
+      ("argument attribute", s!"an argument of a call in @{f.name}", as))
 
 /-- Module `md` is read as an NVPTX module: it has no triple (`Module.target?` reads such a module
 as the first entry of `Target.all`, NVPTX), or its triple's architecture, the text before the
@@ -556,62 +593,107 @@ def Module.nvptxTriple (md : Module) : Bool :=
   | none => true
   | some t => Target.nvptx.arches.any (·.toList == t.toList.takeWhile (· != '-'))
 
-/-- Why module `md`, whose triple is not NVPTX's (`Module.nvptxTriple`), holds what this library
-reads as NVPTX's only, or `none` (always `none` for an NVPTX module): a named metadata whose name
-starts with `nvvm.` (the NVVM annotations, `!nvvm.annotations`, which `Module.limitsBad` reads as
-NVPTX's launch limits); a string function attribute, in any attribute group, whose key starts with
-`nvvm.` (`"nvvm.maxntid"`, `"nvvm.reqntid"`: NVPTX's launch limits) or is `"target-cpu"` or
-`"target-features"` (`Func.targetBad` reads their values as PTX targets and features; the
-gfx942 files write neither: tests/triton/vadd_b128_gfx942.ll:65); or an `addrspacecast`, as an
-instruction or inside a constant at any depth (`Module.casts`): the semantics converts an address
-between spaces by PTX's windows only (`Sem.Mem.castSpace`, PTX ISA 9.5 section 6.4.1.1). The
-importer (`Module.foreignBad`) and the start of every function (`Func.targetBad`) refuse such a
-module by this one definition. -/
-def Module.offTargetBad (md : Module) : Option String :=
+/-- Why module `md`, whose triple is not NVPTX's (`Module.nvptxTriple`), with the functions `fs`
+read with its own, holds what this library reads as NVPTX's only, or `none` (always `none` for an
+NVPTX module): a named metadata whose name starts with `nvvm.` (the NVVM annotations,
+`!nvvm.annotations`, which `Module.limitsBad` reads as NVPTX's launch limits); a string attribute
+whose key starts with `nvvm.` (`"nvvm.maxntid"`, `"nvvm.reqntid"`: NVPTX's launch limits) or is
+`"target-cpu"` or `"target-features"` (`Func.targetBad` reads their values as PTX targets and
+features; the gfx942 files write neither: tests/triton/vadd_b128_gfx942.ll:65), in any attribute
+group or written in place on a result, parameter or call argument of a function of `md` or of `fs`
+(`Func.placedAttrs`); or an `addrspacecast`, as an instruction or inside a constant at any depth,
+of `md` (`Module.casts`: its globals, metadata and functions) or of a function of `fs`
+(`Func.casts`): the semantics converts an address between spaces by PTX's windows only
+(`Sem.Mem.castSpace`, PTX ISA 9.5 section 6.4.1.1). The importer (`Module.foreignBad`, through
+`Module.offTargetBad`, at no function besides the module's) and the start of every function
+(`Func.targetBad`, at the function it starts, which need not be one of `md`'s) refuse such a module
+by this one definition, and so does the check of an intrinsic declaration at its call
+(`Func.check`, at the declaration). -/
+def Module.offTargetAt (md : Module) (fs : List Func) : Option String :=
   if md.nvptxTriple then none else
   let at_ := "in a module whose triple is not NVPTX's"
+  let placed := md.attrGroups.toList.map (fun (g, xs) =>
+      ("function attribute", s!"attribute group #{g}", xs)) ++
+    (md.funcs.toList ++ fs).flatMap Func.placedAttrs
   ((md.namedMD.toList.find? fun (n, _) => "nvvm.".toList.isPrefixOf n.toList).map fun (n, _) =>
     s!"the named metadata !{n} {at_}: this library reads the nvvm. metadata (the NVVM \
       annotations) as NVPTX's only") <|>
-  (md.attrGroups.toList.findSome? fun (g, xs) => xs.findSome? fun
+  (placed.findSome? fun (kind, w, xs) => xs.findSome? fun
     | .str k _ =>
       if "nvvm.".toList.isPrefixOf k.toList then
-        some s!"the function attribute \"{k}\" of attribute group #{g} {at_}: this library reads \
-          the nvvm. attributes (the launch limits) as NVPTX's only"
+        some s!"the {kind} \"{k}\" of {w} {at_}: this library reads the nvvm. attributes (the \
+          launch limits) as NVPTX's only"
       else if k == "target-cpu" || k == "target-features" then
-        some s!"the function attribute \"{k}\" of attribute group #{g} {at_}: this library reads \
-          target-cpu and target-features as NVPTX's (PTX targets and features) only"
+        some s!"the {kind} \"{k}\" of {w} {at_}: this library reads target-cpu and \
+          target-features as NVPTX's (PTX targets and features) only"
       else none
     | _ => none) <|>
-  if md.casts.any (· matches .addrspacecast) then
+  if (md.casts ++ fs.flatMap Func.casts).any (· matches .addrspacecast) then
     some s!"an addrspacecast {at_}: the semantics converts an address between address spaces by \
       PTX's windows only (PTX ISA 9.5 section 6.4.1.1)"
   else none
 
-/-- Why module `md` holds something of another target than its own (`Module.target?`), or
-`none`: a definition whose calling convention is a convention of another entry of `Target.all`
-(`Target.convs`: `ptx_kernel` or `ptx_device` in an AMDGPU module, `amdgpu_kernel` in an NVPTX
-one); a declaration named with another entry's intrinsic prefix (`Target.intrinsicPrefix`:
-`llvm.amdgcn.` in an NVPTX module, `llvm.nvvm.` in an AMDGPU one; LangRef, "Intrinsic Functions":
-target-specific intrinsics are named for their target); or, in a module of a target other than
-NVPTX, a call of inline assembly, which this library reads as PTX only (`AsmCall.ofText?`); or,
-in a module whose triple is not NVPTX's, what `Module.offTargetBad` refuses (an `nvvm.` named
-metadata or function attribute, a `"target-cpu"` or `"target-features"` attribute, an
-`addrspacecast`). The importer (`Module.check`) refuses such a module. -/
+/-- Why module `md`, whose triple is not NVPTX's, holds what this library reads as NVPTX's only,
+or `none`: `Module.offTargetAt` at no function besides the module's own. The importer
+(`Module.foreignBad`) refuses such a module by this. -/
+def Module.offTargetBad (md : Module) : Option String :=
+  md.offTargetAt []
+
+/-- Why function `f` of module `md` has a calling convention of another target than the
+module's (`Module.target?`), or `none`: `f`'s convention is one of an entry of `Target.all`
+(`Target.convs`: `ptx_kernel`, `ptx_device`, `amdgpu_kernel`) and not one of the module's
+target's, or the module's triple names no entry of `Target.all` (`Module.tripleBad`). A convention
+of no entry, and none (the C convention), give `none`. The importer (`Module.foreignBad`, at every
+function of the module) and the start of a defined function (`Func.check`, at the function it
+starts, so every launch: `Grid.start` checks its kernel) refuse such a function, so a kernel
+(`Func.kernel`) starts only at its own target's convention: `ptx_kernel` in an NVPTX module and
+`amdgpu_kernel` in an AMDGPU one. -/
+def Module.foreignConv (md : Module) (f : Func) : Option String :=
+  f.cconv.bind fun c =>
+    if !Target.all.any (·.convs.contains c) then none else
+    match md.target? with
+    | some t =>
+      if t.convs.contains c then none else
+        some s!"'@{f.name}' has the calling convention {c}, one of another target than the \
+          module's, {t.name}, whose definitions may have {t.convs}"
+    | none => some s!"'@{f.name}' has the calling convention {c} in a module whose triple names \
+        no target this library reads"
+
+/-- Why function `f` of module `md`, a declaration (no blocks), is named with the intrinsic prefix
+of another entry of `Target.all` than the module's target (`Module.target?`;
+`Target.intrinsicPrefix`: `llvm.amdgcn.` in an NVPTX module, `llvm.nvvm.` in an AMDGPU one; LangRef,
+"Intrinsic Functions": target-specific intrinsics are named for their target), or of any entry when
+the module's triple names none, or `none` (also for every definition). The importer
+(`Module.foreignBad`) runs it at every module; the start and the dispatch (`Func.check`) at a module
+whose triple is not NVPTX's only, where `Func.declares` also matches a member's AMDGPU name: in an
+NVPTX module that name declares no member, so `Func.declBad` refuses its declaration there with no
+comparison against another target's intrinsic prefix (`Target.intrinsicPrefix`). -/
+def Module.foreignDecl (md : Module) (f : Func) : Option String :=
+  if !f.blocks.isEmpty then none else
+  let others : List Target := match md.target? with
+    | some t => Target.all.filter fun o : Target => o.name != t.name
+    | none => Target.all
+  let at_ : String := match md.target? with
+    | some t => s!"in a module of the {t.name} target"
+    | none => "in a module whose triple names no target this library reads"
+  (others.find? fun o : Target => f.name.startsWith o.intrinsicPrefix).map fun o : Target =>
+    s!"the declaration of '@{f.name}', an intrinsic of the {o.name} target, {at_}"
+
+/-- Why module `md` holds something of another target than its own (`Module.target?`), or `none`: a
+definition whose calling convention is a convention of another entry of `Target.all`
+(`Module.foreignConv`; `Target.convs`: `ptx_kernel` or `ptx_device` in an AMDGPU module,
+`amdgpu_kernel` in an NVPTX one); a declaration named with another entry's intrinsic prefix
+(`Module.foreignDecl`: `llvm.amdgcn.` in an NVPTX module, `llvm.nvvm.` in an AMDGPU one); or, in a
+module of a target other than NVPTX, a call of inline assembly, which this library reads as PTX only
+(`AsmCall.ofText?`); or, in a module whose triple is not NVPTX's, what `Module.offTargetBad` refuses
+(an `nvvm.` named metadata, an `nvvm.`, `"target-cpu"` or `"target-features"` attribute in an
+attribute group or on a result, parameter or call argument, an `addrspacecast` in a global, metadata
+or function). The importer (`Module.check`) refuses such a module. -/
 def Module.foreignBad (md : Module) : Option String :=
   (md.target?.bind fun t =>
-    let others := Target.all.filter (·.name != t.name)
     md.funcs.toList.findSome? fun f =>
-      (f.cconv.bind fun c =>
-        if !t.convs.contains c && others.any (·.convs.contains c) then
-          some s!"unsupported: '@{f.name}' has the calling convention {c}, one of another \
-            target than the module's, {t.name}, whose definitions may have {t.convs}"
-        else none).orElse fun _ =>
-      (if f.blocks.isEmpty then
-        (others.find? fun o => f.name.startsWith o.intrinsicPrefix).map fun o =>
-          s!"unsupported: the declaration of '@{f.name}', an intrinsic of the {o.name} \
-            target, in a module of the {t.name} target"
-      else none).orElse fun _ =>
+      ((md.foreignConv f).map ("unsupported: " ++ ·)).orElse fun _ =>
+      ((md.foreignDecl f).map ("unsupported: " ++ ·)).orElse fun _ =>
       if t.name != Target.nvptx.name && f.callees.any (· matches .asm ..) then
         some s!"unsupported: '@{f.name}' calls inline assembly in a module of the {t.name} \
           target, where this library reads inline assembly as PTX only"
@@ -1035,11 +1117,12 @@ def callTypeBad (m : Module) (ret : Ty) (g : String) (args : List (TValue × Lis
   | some d => d.callTypeBad ret args
 
 /-- The family members that take a constant at some position, at the result type `ret` and the
-parameter types `params` of a declaration: `cp.async.wait.group`, `vector.extract` at `ret` and
-the first of `params`, and `ctlz` and `cttz` at `ret` (`Intrinsic.candidates_imm`: the members
-of `Intrinsic.candidates` with an `Intrinsic.imm` position, in order). `Func.immPos` reads them. -/
+parameter types `params` of a declaration: `cp.async.wait.group`, `mbarrier.init`,
+`vector.extract` at `ret` and the first of `params`, and `ctlz` and `cttz` at `ret`
+(`Intrinsic.candidates_imm`: the members of `Intrinsic.candidates` with an `Intrinsic.imm`
+position, in order). `Func.immPos` reads them. -/
 def Intrinsic.immMembers (ret : Ty) (params : List Ty) : List Intrinsic :=
-  [.cpAsyncWait, .extract ret (params.headD .void)] ++
+  [.cpAsyncWait false, .mbarrier .init, .extract ret (params.headD .void)] ++
     [true, false].map (Intrinsic.countZeros · ret)
 
 /-- The members a declaration `ret @name(params)` could be (`Intrinsic.candidates`) that take a
@@ -1051,16 +1134,38 @@ theorem Intrinsic.candidates_imm (name : String) (ret : Ty) (params : List Ty) :
   unfold Intrinsic.candidates Intrinsic.immMembers
   cases Mma.ofName? name <;> rfl
 
-/-- Whether family member `i` is the one function `d` declares: `i`'s LLVM name (or its AMDGPU
-name, `Intrinsic.amdName`) is `d`'s and
-its signature is `d`'s result and parameter types (`Ty.same`, which the kernel evaluates), as
-`Intrinsic.ofDecl` requires of the member it finds. `Func.check` refuses a declaration read as a
-member it does not declare (a `Program` built otherwise than by the importer). The signature is
-compared first: the kernel compares two types faster than two names. -/
-def Func.declares (d : Func) (i : Intrinsic) : Bool :=
+/-- Why operands `vs` of a call of family member `i` give `mbarrier.init` a layout this library
+does not model, or `none`: the third operand of `.mbarrier .init` (the layout, `Mbar.init`) must
+be the constant 0, `.layout::v0`, the layout of `MojoProof.Sem.MbarState` (PTX ISA 9.5 section
+9.7.15.16.12: "The .layout qualifier specifies the layout that is used to initialize the mbarrier
+object. If not specified explicitly, a .layout::v0 mbarrier is initialized."). Every other member
+and operand list gives `none`. The importer (`Module.check`) refuses by this whether or not the
+declaration marks the parameter `immarg`. The operand is an immediate position of the member
+(`Intrinsic.imm`), so a register there, such as `%r = add i32 0, 0`, is refused by the importer, at
+the start (`Func.callsBad`) and at the call (`Func.callPreBad`), in a `Program` built otherwise too;
+the dispatch (`MojoProof.Sem.intrinsic`) refuses a constant other than the word 0. -/
+def Intrinsic.layoutBad (i : Intrinsic) (vs : List Value) : Option String :=
+  match i, vs with
+  | .mbarrier .init, [_, _, l] =>
+    if l == .int 0 || l == .zero then none
+    else some "gives mbarrier.init a layout operand other than the constant 0 (.layout::v0, the \
+      only mbarrier layout this library models; PTX ISA 9.5 section 9.7.15.16.12)"
+  | _, _ => none
+
+/-- Whether family member `i` is the one function `d` declares: `i`'s LLVM name is `d`'s, or, when
+`amd` holds, its AMDGPU name (`Intrinsic.amdName`) is, and its signature is `d`'s result and
+parameter types (`Ty.same`, which the kernel evaluates), as `Intrinsic.ofDecl` requires of the
+member it finds. `Func.check` refuses a declaration read as a member it does not declare (a
+`Program` built otherwise than by the importer), with `amd` true when the module's triple is not
+NVPTX's (`Module.nvptxTriple`): an AMDGPU name declares no member in an NVPTX module, so the start
+and the dispatch read `llvm.amdgcn.workitem.id.x` as `.sreg .tid .x` in an AMDGPU module only, as
+the importer does, with no comparison against another target's intrinsic prefix
+(`Target.intrinsicPrefix`) on the NVPTX path. The signature is compared
+first: the kernel compares two types faster than two names. -/
+def Func.declares (d : Func) (i : Intrinsic) (amd : Bool := false) : Bool :=
   match i.sig with
     | some (r, ps) => r.same d.ret && Ty.sameAll ps (d.params.map (·.ty)) &&
-      (i.name == some d.name || i.amdName == some d.name)
+      (i.name == some d.name || amd && i.amdName == some d.name)
     | none => false
 
 /-- Why function `f`, a declaration (no blocks), is none this library reads, or `none` (also for
@@ -1070,15 +1175,17 @@ Attributes", byval) while every intrinsic here reads the pointer the caller pass
 void @llvm.lifetime.start.p0(ptr byval(i32))` called with `ptr byval(i32) %a` would start a copy,
 no `alloca`; or a name and signature that are no supported intrinsic's (no member of
 `Intrinsic.candidates`, the members `Intrinsic.ofDecl` searches, that `f` declares,
-`Func.declares`: LLVM name and signature exactly the declaration's; LangRef gives each
-intrinsic's signature in its Syntax, such as "declare void @llvm.lifetime.start(ptr
-captures(none) <ptr>)"), so `declare i32 @llvm.lifetime.start.p0(ptr)` and `declare i64
-@llvm.ctlz.i32(i32, i1)` are refused (an `llvm.amdgcn.readfirstlane` declaration with a reason
-of its own: a wave of 64 lanes, where the semantics has warps of 32). The importer (`Module.check`) and the
-start of every function the semantics runs (`Func.check`, over every declaration of the module,
-before a call or a lifetime marker is read) refuse by this one definition, which the kernel
-evaluates (`Ty.same`). -/
-def Func.declBad (f : Func) : Option String :=
+`Func.declares` at `amd`: LLVM name, or AMDGPU name when `amd` holds, and signature exactly the
+declaration's; LangRef gives each intrinsic's signature in its Syntax, such as "declare void
+@llvm.lifetime.start(ptr captures(none) <ptr>)"), so `declare i32 @llvm.lifetime.start.p0(ptr)`
+and `declare i64 @llvm.ctlz.i32(i32, i1)` are refused (the declaration named
+`llvm.amdgcn.readfirstlane.i32`, compared as a whole name, with a reason of its own: a wave of
+`Target.amdgpu.wave` lanes, where the semantics has warps of `Target.nvptx.wave`).
+The importer (`Module.check`) and the start of every function the semantics runs (`Func.check`,
+over every declaration of the module, before a call or a lifetime marker is read) refuse by this
+one definition, which the kernel evaluates (`Ty.same`), both with `amd` true exactly when the
+module's triple is not NVPTX's (`Module.nvptxTriple`). -/
+def Func.declBad (f : Func) (amd : Bool := false) : Option String :=
   if !f.blocks.isEmpty then none
   else match f.convBad with
     | some e => some s!"unsupported: the declaration of '@{f.name}' {e}"
@@ -1088,12 +1195,13 @@ def Func.declBad (f : Func) : Option String :=
           which LangRef (\"Parameter Attributes\", byval) says \"a hidden copy of the pointee is \
           made between the caller and the callee\", while this library's intrinsics read the \
           caller's pointer"
-      else if (Intrinsic.candidates f.name f.ret (f.params.map (·.ty))).any f.declares then none
-      else if f.name.startsWith "llvm.amdgcn.readfirstlane" then
+      else if (Intrinsic.candidates f.name f.ret (f.params.map (·.ty))).any (f.declares · amd) then
+        none
+      else if f.name == "llvm.amdgcn.readfirstlane.i32" then
         some s!"unsupported intrinsic '@{f.name}' (declared, not defined): it returns its \
           operand's value at the lowest active lane of the wave (a convergent operation; \
-          gfx942's waves are of 64 lanes), where this library runs threads in warps of 32 lanes \
-          and has no wave of 64"
+          gfx942's waves are of {Target.amdgpu.wave} lanes), where this library runs threads in \
+          warps of {Target.nvptx.wave} lanes and has no wave of {Target.amdgpu.wave}"
       else some s!"unsupported intrinsic '@{f.name}' (declared, not defined)"
 
 /-- The argument positions (from 0) at which a call of function `d` must pass a constant: those
@@ -1102,7 +1210,8 @@ constant somewhere at the result type `d` declares or at its first parameter's t
 (`Intrinsic.immMembers`, the list of `Intrinsic.candidates_imm`), whatever `d`'s attributes (the
 second argument of `llvm.ctlz` and `llvm.cttz`: LangRef, "'llvm.ctlz.*' Intrinsic", Arguments:
 "The second argument is a constant flag"; the index of `llvm.vector.extract`; the operand of
-`cp.async.wait.group`), then the other positions of the parameters `d` marks `immarg` (LangRef,
+`cp.async.wait.group`; the layout of `mbarrier.init`, a qualifier of the PTX instruction), then
+the other positions of the parameters `d` marks `immarg` (LangRef,
 "Parameter Attributes", immarg: "This indicates the parameter is required to be an immediate
 value"), in parameter order. A declaration `i64 @llvm.ctlz.i32(i32, i1)`, whose result is not
 the type its name mangles, has its name's flag position all the same, by the member at its first
@@ -1111,8 +1220,9 @@ parameter's type. The importer (`Module.check`), the start of the calling functi
 before it dispatches to the callee) read the positions here. The lists are those of
 `Intrinsic.immMembers` rather than the filter of all the candidates: the same members, and an
 evaluation, `whnf` included, that compares names and parses none. The two types are the only ones
-a member's name there mangles (`cp.async.wait.group` none, `vector.extract` its result and first
-parameter, `ctlz` and `cttz` their result, which is their first parameter's type), so a member at
+a member's name there mangles (`cp.async.wait.group` none, `mbarrier.init` its first parameter,
+the pointer of space 3, `vector.extract` its result and first parameter, `ctlz` and `cttz` their
+result, which is their first parameter's type), so a member at
 another parameter's type is never one `d` declares (`Func.declares`), and the importer refuses a
 declaration that declares none (`Intrinsic.ofDecl`). -/
 def Func.immPos (d : Func) : List Nat :=
@@ -1189,8 +1299,9 @@ def Param.byvalBad (p : Param) : Option (String × String) :=
     | none => none
 
 /-- Why statement `s` (with the data layout `l`) defines a local LangRef does not allow, or
-`none`: a result name on an instruction that has no result (a `store`, or a call of result type
-`void`; LangRef, "'store' Instruction" and "'call' Instruction": neither returns a value), or a
+`none`: a result name on an instruction that has no result (a `store`, a `fence`, or a call of
+result type `void`; LangRef, "'store' Instruction", "'fence' Instruction" and "'call'
+Instruction": none returns a value), or a
 statement other than a `store` whose written types give no result type (`Inst.resTy`): an
 `extractvalue` at indices not within its aggregate's type (`Ty.atIndices`), an `extractelement`
 of an operand that is no vector, a `shufflevector` whose first operand or mask is no vector, a
@@ -1200,6 +1311,7 @@ instruction and the type. -/
 def Stmt.defBad (l : Sem.Layout) (s : Stmt) : Option String :=
   match s.res, s.inst with
   | some _, .store .. => some "a result name on a store, which has no result"
+  | some _, .fence .. => some "a result name on a fence, which has no result"
   | some _, .call _ .void _ _ => some "a result name on a call of result type void, which has no \
       result"
   | _, i => if (i.resTy l).isSome then none else match i with
@@ -1868,6 +1980,42 @@ def Module.initBad (m : Module) : Option String :=
     (g.init.bind fun v => v.typeBad (fun _ => none) m.spaces #[] g.ty).map fun e =>
       s!"type mismatch in the initializer of global '@{g.name}': {e}"
 
+/-- Where the source states that member `i` takes a constant at its immediate positions
+(`Intrinsic.imm`), for the importer's reason when a call passes something else there: the PTX ISA
+for `cp.async.wait.group` (section 9.7.10.28.3.3), LLVM's NVPTX Usage with the PTX ISA's
+`.layout` qualifier for `mbarrier.init` (its operand 2, which the intrinsic's Syntax marks
+`immarg`), and LangRef's Arguments of the intrinsic for the others (`ctlz`, `cttz`,
+`vector.extract`). -/
+def Intrinsic.immSource : Intrinsic → String
+  | .cpAsyncWait false => "the PTX ISA's cp.async.wait.group, section 9.7.10.28.3.3: \"Operand N \
+      is an integer constant\""
+  | .mbarrier .init => "LLVM's NVPTX Usage, llvm.nvvm.mbarrier.init: \"%layout is an immediate \
+      argument that accepts only 0 (layout::v0) or 1 (layout::v1)\", the .layout qualifier of \
+      the PTX ISA's mbarrier.init, section 9.7.15.16.12"
+  | _ => "LangRef's Arguments of the intrinsic"
+
+/-- Why the signature of function `f` (a definition's or a declaration's) is none `Module.check`
+reads, the first in this order, or `none`: a parameter attribute naming a type of no size
+(`Attr.sizedTy?`, `Ty.noSize`); a parameter `Param.byvalBad` refuses (its `byval` type's rules);
+a parameter attribute `Attr.valueBad` refuses at a parameter and its type; a result attribute it
+refuses at the result; or a signature `Attr.sigBad` refuses (a result or parameter of no size, two
+attributes of one group on one parameter such as `writeonly writeonly`, `sret` and `returned`
+rules), at a declaration exactly when `f` has no blocks. The reason names the function and the
+parameter (from 0). The per-function part of `Module.check` that reads no block, which the memory
+expansion also runs on each declaration it leaves out (`Module.expandMem`). -/
+def Func.headBad (f : Func) : Option String :=
+  (f.params.findSome? fun p => (p.attrs.filterMap Attr.sizedTy?).findSome? fun t =>
+    if t.noSize then some s!"parameter of type {Printer.ty t}, which has no size, in '@{f.name}'"
+    else none) <|>
+  (f.params.zipIdx.findSome? fun (p, j) =>
+    (p.byvalBad.map fun (k, e) => s!"{k}: parameter {j} (from 0) of '@{f.name}' {e}") <|>
+    (p.attrs.findSome? (Attr.valueBad .param p.ty)).map fun e =>
+      s!"not well formed: parameter {j} (from 0) of '@{f.name}' is marked {e}") <|>
+  ((f.retAttrs.findSome? (Attr.valueBad .ret f.ret)).map fun e =>
+    s!"not well formed: the result of '@{f.name}' is marked {e}") <|>
+  ((Attr.sigBad f.blocks.isEmpty "parameter" f.ret f.retAttrs
+    (f.params.map fun p => (p.ty, p.attrs))).map fun e => s!"not well formed: '@{f.name}' has {e}")
+
 /-- Check closure of a parsed module and build the program: no function with blocks and no global
 variable is named in the namespace `llvm.` (LangRef, "Intrinsic Functions": "This prefix is
 reserved in LLVM for intrinsic names; thus, function names may not begin with this prefix.
@@ -2029,7 +2177,7 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
   -- each intrinsic declaration with its member (a call's immediate positions are
   -- `Func.immPos` of its callee: the member's `Intrinsic.imm` and the declaration's `immarg`)
   let imms ← m.funcs.toList.filter (·.blocks.isEmpty) |>.mapM fun f => do
-    if let some e := f.declBad then throw e
+    if let some e := f.declBad !m.nvptxTriple then throw e
     match Intrinsic.ofDecl f.name f.ret (f.params.map (·.ty)) with
     | some i => pure (f.name, i)
     | none => throw s!"unsupported intrinsic '@{f.name}' (declared, not defined)"
@@ -2058,20 +2206,7 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
         i := i + 1
       if let some e := b.term.tyBad then
         throw s!"{e}, in '@{f.name}' (block {bn})"
-    for p in f.params do
-      for t in p.attrs.filterMap Attr.sizedTy? do
-        if t.noSize then
-          throw s!"parameter of type {Printer.ty t}, which has no size, in '@{f.name}'"
-    for (p, j) in f.params.zipIdx do
-      if let some (k, e) := p.byvalBad then
-        throw s!"{k}: parameter {j} (from 0) of '@{f.name}' {e}"
-      if let some e := p.attrs.findSome? (Attr.valueBad .param p.ty) then
-        throw s!"not well formed: parameter {j} (from 0) of '@{f.name}' is marked {e}"
-    if let some e := f.retAttrs.findSome? (Attr.valueBad .ret f.ret) then
-      throw s!"not well formed: the result of '@{f.name}' is marked {e}"
-    if let some e := Attr.sigBad f.blocks.isEmpty "parameter" f.ret f.retAttrs
-        (f.params.map fun p => (p.ty, p.attrs)) then
-      throw s!"not well formed: '@{f.name}' has {e}"
+    if let some e := f.headBad then throw e
     if !f.blocks.isEmpty then
       if let some e := f.entryBad then throw s!"not well formed: the definition of {e}"
     if let some e := f.defBad layout then throw e
@@ -2114,14 +2249,17 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
                     throw <| s!"not well formed: argument {j} (from 0) of the call of '@{n}' \
                       {loc} is {Printer.value f.names a} at type {Printer.ty t}, not a \
                       constant, " ++
-                      if (imms.lookup n).any (·.imm.contains j) then "where the intrinsic \
-                        takes a constant whatever its declaration says (LangRef's Arguments of \
-                        the intrinsic, or the PTX ISA's for cp.async.wait.group; a constant \
-                        integer, not undef or poison)"
+                      if let some i := (imms.lookup n).filter (·.imm.contains j) then
+                        s!"where the intrinsic takes a constant whatever its declaration says \
+                          ({i.immSource}; a constant integer, not undef or poison)"
                       else "where the declaration marks the parameter immarg (LangRef, \
                         \"Parameter Attributes\": \"This indicates the parameter is required \
                         to be an immediate value. This must be a trivial immediate integer or \
                         floating-point constant. Undef or constant expressions are not valid.\")"
+          -- `mbarrier.init`'s layout operand, `.layout::v0` only (`Intrinsic.layoutBad`)
+          if let .fn n := c then
+            if let some e := (imms.lookup n).bind (·.layoutBad (args.map (·.1.2))) then
+              throw s!"unsupported: the call of '@{n}' {loc} {e}"
         k := k + 1
     if let some e := f.staticBadAt then throw e
     if let some e := f.rmwBad fun a => (layout.ptr a).1 then
@@ -2260,16 +2398,54 @@ theorem Module.check_reservedBad {m : Module} {sha : String} {P : Program}
 
 /-- The kernel definition of `prog`'s module named `name`: the module's first function of
 that name (the one a call to `@name` reaches), if it has a kernel calling convention
-(`Func.kernel`: `ptx_kernel`, or `amdgpu_kernel` in an AMDGPU module) and a block (PTX ISA 9.5,
-sections 11.3.1-2: a kernel entry is an `.entry`, not a `.func`). -/
+(`Func.kernel`: `ptx_kernel` or `amdgpu_kernel`, whatever the module's triple) and a block (PTX
+ISA 9.5, sections 11.3.1-2: a kernel entry is an `.entry`, not a `.func`). The convention is
+matched to the module's target by the check the start runs next (`Func.check`, by
+`Module.foreignConv`: `ptx_kernel` in an NVPTX module, `amdgpu_kernel` in an AMDGPU one), not
+here. -/
 def Program.entry (prog : Program) (name : String) : Option Func :=
   (prog.module.funcs.toList.find? (·.name == name)).filter fun f =>
     f.kernel && !f.blocks.isEmpty
 
+/-- Why function `d` of module `m`, a declaration `MemCall.ofDecl` reads, which the memory
+expansion leaves out of the module, is one `Module.check` would refuse, or `none` (also for every
+other function): its local names (`Func.namesBad`, the part of `Module.namesBad` that reads one
+function: a parameter whose name index the function's name table lacks, among others), then its
+signature (`Func.headBad`: two attributes of one group on a parameter, such as `ptr writeonly
+writeonly`, among others). Of the other rules `Module.check` applies to one declaration,
+`MemCall.ofDecl` implies each: no linkage keyword (`Func.linkBad`), the default calling convention
+(`Module.foreignConv`, `Func.convBad`), a name of the prefix `llvm.mem` (`Module.foreignDecl`), no
+`byval` and no attribute with a type (`MemCall.attrsOk`, so `Func.declBad`'s `byval` rule and the
+attribute types of `Module.spaceBad`), the only function of its name (`Module.namesBad`'s
+duplicates), and pointer spaces `Sem.Layout.spaceWhy` admits (`Module.spaceBad`); the rules that
+read blocks give `none` at a declaration, and the module-wide ones (attribute groups, metadata)
+read the expanded module, which keeps all but the declarations. -/
+def Module.memDeclBad (m : Module) (d : Func) : Option String :=
+  (MemCall.ofDecl m d).bind fun _ => d.namesBad <|> d.headBad
+
+/-- Module `m` with every function's `memset` and `memcpy` calls expanded (`Func.expandMem`) and
+every declaration `MemCall.ofDecl` reads left out (no call names one after the expansion); `m`
+itself when it has no such declaration. Refused, before anything is expanded, when a declaration
+it would leave out is one `Module.check` would refuse (`Module.memDeclBad`, the first in the
+module's order), so that leaving it out hides no reason the check would give, whether a call
+names it or not. -/
+def Module.expandMem (m : Module) : Except String Module := do
+  unless m.funcs.any (MemCall.ofDecl m · |>.isSome) do return m
+  if let some e := m.funcs.toList.findSome? m.memDeclBad then throw e
+  let funcs ← m.funcs.mapM (Func.expandMem m)
+  return { m with funcs := funcs.filter (MemCall.ofDecl m · |>.isNone) }
+
+/-- The importer's expansions of module `m`, in order: Triton's predicated inline-PTX loads and
+stores (`Module.expandAsm`), then `memset` and `memcpy` calls (`Module.expandMem`); `m` itself
+when it has neither. -/
+def Module.expand (m : Module) : Except String Module :=
+  m.expandAsm >>= Module.expandMem
+
 /-- Import the kernel text `bytes`: digest, parse, expand Triton's predicated inline-PTX loads
-and stores (`Module.expandAsm`), check. -/
+and stores, the inline-PTX warp reductions and the `memset` and `memcpy` calls (`Module.expand`),
+check. -/
 def importBytes (bytes : ByteArray) : Except String Program := do
-  (← (← parse bytes).expandAsm).check (SHA256.hex bytes)
+  (← (← parse bytes).expand).check (SHA256.hex bytes)
 
 /-- Import a kernel file. -/
 def importFile (path : System.FilePath) : IO (Except String Program) :=

@@ -6,6 +6,7 @@ ref: PTX ISA 9.5 #floating-point-instructions-rsqrt
 quote: "Take the reciprocal of the square root of a value."
 lean: MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sem.rsqrt, MojoProof.Sem.rsqrtOk
 corpus: tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs1024_c4d21970.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs128_847b1b53.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs256_762bdc07.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs64_f6f88241.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w4_bs1024_43a5be9b.nvptx.ll
+files: 36
 tests: MojoProofTest.Rule, MojoProofTest.Corpus, MojoProofTest.Modelled
 upstream:
 level: L1
@@ -18,7 +19,7 @@ PTX ISA's section on the instruction NVPTX lowers it to (the quote is the sectio
 
 ## Corpus
 
-36 of the 127 corpus files use it (84 uses); `corpus` lists the first 5 in path order. The members called: `llvm.nvvm.rsqrt.approx.ftz.f`.
+36 of the 128 corpus files use it (84 uses); `corpus` lists the first 5 in path order. The members called: `llvm.nvvm.rsqrt.approx.ftz.f`.
 
 ## Out of scope
 

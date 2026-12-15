@@ -494,21 +494,23 @@ which the importer would refuse), started on `blocks` blocks of `threads` thread
 choices `ch` and payload choices `oracle` (zero by default), on arguments `args b`, where `b`
 points to a buffer of 64 bytes (space 1) at address `16 * addr` in space 1 and in the generic
 space, allocated in memory `m0`, with the accumulation policy `acc` of `mma` (`gridAcc` by
-default): the layout, the launch, the buffer's block, the grid and the contexts. -/
+default) and clusters of `cluster` blocks (1 by default): the layout, the launch, the buffer's
+block, the grid and the contexts. -/
 def startText (src : String) (threads : Nat) (args : Val → List Val) (blocks := 1)
     (addr := 0x100) (ch : Nat → Nat := fun _ => 0) (oracle : Nat → Nat → Nat := fun _ _ => 0)
-    (m0 : Mem := {}) (acc : MmaAcc := gridAcc) (edit : Program → Program := id) :
+    (m0 : Mem := {}) (acc : MmaAcc := gridAcc) (edit : Program → Program := id)
+    (cluster : Dim → Nat := fun _ => 1) :
     Except String (Layout × Launch × Nat × Grid × (Nat → Ctx)) := do
   let prog := edit (← importBytes (Target.nvptx.layoutLine ++ src).toUTF8)
   let some fn := prog.module.funcs.find? (some ·.name == prog.kernels.head?)
     | throw "no kernel"
   let (m, c) := m0.alloc prog.layout 1 64 16 true false .all addr addr
-  let L := { launch2 blocks 1 threads 1 with acc := acc }
+  let L := { launch2 blocks 1 threads 1 with acc := acc, cluster := cluster }
   let (g, ctx) ← (Grid.start prog fn L (args (.ptr ⟨c, 0⟩)) m ch oracle).mapError err
   return (prog.layout, L, c, g, ctx)
 
-/-- Run kernel text `src` started as `startText` starts it, with the accumulation policy `acc`
-and the program's change `edit`; `pre` changes the grid after the start. Returns the buffer's
+/-- Run kernel text `src` started as `startText` starts it, with the accumulation policy `acc`,
+the program's change `edit` and the clusters `cluster`; `pre` changes the grid after the start. Returns the buffer's
 first `n` values of type `ty`. With `rev` the threads first run in reverse order, each until it
 waits or returns. A data race in the run's trace (the core's `racy` at `sig`), a disagreement of
 `fast` with it, or a write to the bytes of an `!invariant.load` (the core's
@@ -517,8 +519,9 @@ def runText (src : String) (threads : Nat) (args : Val → List Val) (n : Nat :=
     (blocks := 1) (addr := 0x100) (ty : Ty := .int 32) (rev := false)
     (ch : Nat → Nat := fun _ => 0) (oracle : Nat → Nat → Nat := fun _ _ => 0)
     (m0 : Mem := {}) (pre : Grid → Grid := id) (acc : MmaAcc := gridAcc)
-    (edit : Program → Program := id) : Except String (List Val) := do
-  let (l, L, c, g, ctx) ← startText src threads args blocks addr ch oracle m0 acc edit
+    (edit : Program → Program := id) (cluster : Dim → Nat := fun _ => 1) :
+    Except String (List Val) := do
+  let (l, L, c, g, ctx) ← startText src threads args blocks addr ch oracle m0 acc edit cluster
   let g := pre g
   let g ← if rev then (g.runAll ctx 1000 (List.range g.threads.size).reverse).mapError err
     else pure g

@@ -216,12 +216,14 @@ large) -/
 mojo_import "vadd/none.ll" as none
 
 /--
-error: mojo_import: mgemm/g_matmul_split_k_reduce_r2_w16_b256_gs_False_623520a3.nvptx.ll is
-outside the subset: unsupported inline asm "cvt.rn.f16x2.e4m3x2 $0, $1;", "=r,h" in
-'@matmul_split_k_reduce_r2_w16_b256_gs_False_623520a3'
+error: mojo_import: 483e1348/test_routed_rows_finalize_nn_routed_rows_finalize__route6A6A6A6A_6aa33bc2a7670379.nvptx.ll
+is outside the subset: unsupported intrinsic '@llvm.nvvm.barrier.cta.sync.aligned.count' (declared, not defined)
 -/
 #guard_msgs (whitespace := lax) in
-mojo_import "mgemm/g_matmul_split_k_reduce_r2_w16_b256_gs_False_623520a3.nvptx.ll" as refused
+set_option mojo_import.root "tests/sweep" in
+mojo_import
+  "483e1348/test_routed_rows_finalize_nn_routed_rows_finalize__route6A6A6A6A_6aa33bc2a7670379.nvptx.ll"
+  as refused
 
 /--
 error: mojo_import: k.ll has sha256

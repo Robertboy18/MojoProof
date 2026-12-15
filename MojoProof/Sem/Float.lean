@@ -1,4 +1,4 @@
-import MojoProof.LLVM.Syntax
+import MojoProof.LLVM.Intrinsic
 import FloatLib.Floats.Formats.BinaryInterchange.Arithmetic.Runtime
 import FloatLib.Floats.Formats.BinaryInterchange.Algebraic.RootProof
 import FloatLib.Floats.Formats.BinaryInterchange.Operations.Runtime
@@ -6,6 +6,9 @@ import FloatLib.Floats.Formats.BinaryInterchange.Conversion.Cast.Runtime
 import FloatLib.Floats.Formats.BinaryInterchange.DirectedSemantics.Rational.Conversion
 import FloatLib.Floats.Formats.BinaryInterchange.Format.Catalog
 import FloatLib.Floats.Formats.BinaryInterchange.Analysis.Error
+import FloatLib.Floats.Formats.BinaryInterchange.Analysis.StandardModel
+import FloatLib.Floats.Formats.BinaryInterchange.Conversion.Cast.Saturating
+import FloatLib.Floats.Formats.BinaryInterchange.Conversion.Cast.Exact
 import FloatLib.Floats.Formats.BinaryInterchange.Operations.Classification.Semantics
 import Mathlib.Analysis.SpecialFunctions.Pow.Real
 
@@ -32,6 +35,15 @@ LLVM's freedoms are functions of an oracle number `n`; the semantics quantifies 
 * `llvm.nvvm.rsqrt.approx.ftz.f` (`rsqrt`): any word that meets the contract of PTX's
   `rsqrt.approx.ftz.f32` (`rsqrtOk`: PTX ISA 9.5, section 9.7.3.16), with subnormal operands
   flushed. Its relative error bound is the rational `rsqrtErr`, at least PTX's `2 ^ -22.9`.
+* `llvm.nvvm.rcp.approx.ftz.f` (`rcp`): any word that meets the contract of PTX's
+  `rcp.approx.ftz.f32` (`rcpOk`: PTX ISA 9.5, section 9.7.3.13), with subnormal operands
+  flushed and a result below the normal range allowed to be the zero of the operand's sign. Its
+  relative error bound is the rational `rcpErr`, our reading of PTX's "maximum ulp error is 1"
+  (docs/TRUST.md, T30).
+* The 8-bit conversions of PTX's `cvt` (section 9.7.10.24), on the OCP formats E4M3 and E5M2 as
+  FloatLib defines them (`F8.fmt`): an 8-bit float to binary16 is FloatLib's cast (`f8ToHalf`),
+  a binary32 to an 8-bit float FloatLib's saturating cast (`toF8`, `.satfinite`), rounding to
+  nearest even; a NaN result is any NaN of the destination (`deliver`).
 
 Proved here, for all operands: `deliver` returns `r` when `r` is not a NaN
 (`deliver_of_isNaN_eq_false`), and otherwise returns a NaN (`isNaN_deliver`) and can return every
@@ -43,12 +55,25 @@ positive operand, the rational test `rsqrtNear` is the relative error bound over
 (`rsqrtNear_iff`); for every binary32 `x`, FloatLib's reciprocal square root `Model.rSqrt` of
 `x` with subnormals flushed, the fallback of `rsqrt`, meets the contract (`rsqrtOk_rSqrt`), so
 every value of `rsqrt` meets it (`rsqrtOk_of_rsqrt`), and every word that meets it is a value
-(`rsqrt_toNatBits`).
+(`rsqrt_toNatBits`). The same three for `rcp`: for a nonzero rational `a`, `rcpNear a b` is the
+relative error bound `rcpErr` over the reals (`rcpNear_iff`); FloatLib's quotient `1 / x` with
+subnormal operands and results flushed (`rcpFallback`) meets the contract for every `x`
+(`rcpOk_rcpFallback`), so every value of `rcp` does (`rcpOk_of_rcp`), and every word that meets it
+is a value (`rcp_toNatBits`). An 8-bit float that is finite converts to a finite half of the same
+real value (`f8ToHalf_exact`), and a finite binary32 to the finite 8-bit float that is its rounding
+to nearest even clipped to the largest finite magnitude (`toF8_finite`).
 -/
 
 namespace MojoProof.LLVM
 
 open FloatLib.Floats.Formats.BinaryInterchange
+
+/-- The FloatLib format of an 8-bit float of PTX's `cvt`: FloatLib's OCP E4M3 (bias 7, no
+infinity, `S.1111.111` the NaN, largest finite 448) and E5M2 (an IEEE 754 format of 5 exponent and
+2 fraction bits). -/
+def F8.fmt : F8 → FloatFormat
+  | .e4m3 => .e4m3
+  | .e5m2 => .e5m2
 
 /-- The FloatLib format of a float type. -/
 def FloatTy.fmt : FloatTy → FloatFormat
@@ -485,6 +510,244 @@ theorem rsqrtOk_of_rsqrt (x : Model .binary32) (n : Nat) : rsqrtOk x (rsqrt x n)
   split
   · assumption
   · exact rsqrtOk_rSqrt x
+
+/-- The relative error of the `rcp.approx.ftz.f32` contract, `(1 + 2 ^ -22) · 2 ^ -23`. PTX ISA 9.5,
+section 9.7.3.13, bounds the instruction by "The maximum ulp error is 1 across the full range of
+inputs"; on the normal range one unit in the last place of a binary32 `v` is at most
+`2 ^ -23 · |v|`, so a word within one ulp of `1 / a`, the ulp taken at `1 / a` or at the word,
+is within relative error `rcpErr` of `1 / a`. That reading is trusted (docs/TRUST.md, T30). -/
+def rcpErr : ℚ := (1 + 1 / 2 ^ 22) / 2 ^ 23
+
+/-- `b` is within relative error `rcpErr` of `1 / a`, in rationals (`rcpNear_iff`):
+`|b a - 1| ≤ rcpErr`. -/
+def rcpNear (a b : ℚ) : Bool := |b * a - 1| ≤ rcpErr
+
+/-- For a nonzero rational `a`: `rcpNear a b` holds exactly when `b` is within relative error
+`rcpErr` of `1 / a`, in the reals. -/
+theorem rcpNear_iff {a b : ℚ} (ha : a ≠ 0) :
+    rcpNear a b = true ↔ |(b : ℝ) - 1 / a| ≤ rcpErr / |(a : ℝ)| := by
+  have ha' : (a : ℝ) ≠ 0 := by exact_mod_cast ha
+  have h0 : 0 < |(a : ℝ)| := abs_pos.2 ha'
+  rw [show (b : ℝ) - 1 / a = (b * a - 1) / a by field_simp, abs_div, div_le_div_iff_of_pos_right h0]
+  simp only [rcpNear, decide_eq_true_eq, ← Rat.cast_le (K := ℝ)]
+  push_cast
+  rfl
+
+/-- Word `w` meets the contract of `rcp.approx.ftz.f32` on operand `x` (PTX ISA 9.5, section
+9.7.3.13: "Compute 1/a, store result in d"; its table of special inputs, -Inf to -0.0, -0.0 to
+-Inf, +0.0 to +Inf, +Inf to +0.0, NaN to NaN; "The maximum ulp error is 1 across the full range of
+inputs"; "rcp.ftz.f32 flushes subnormal inputs and results to sign-preserving zero"). A subnormal
+`x` counts as a zero of its sign. A NaN `x` gives a NaN, a zero the infinity of its sign, an
+infinity the zero of its sign, and a finite normal `x = a` a finite `w` that is either not
+subnormal, not zero and within relative error `rcpErr` of `1 / a` (`rcpNear`), or the zero of `x`'s
+sign when the bound allows a result below the normal range, `(1 - rcpErr) / |a| < 2 ^ -126` (the
+flushed result). -/
+def rcpOk (x w : Model .binary32) : Bool :=
+  if x.isNaN then w.isNaN
+  else if x.isZero || x.isSubnormal then
+    w == if x.signBit then Model.negInf .binary32 else Model.posInf .binary32
+  else if x.isInfinite then
+    w == if x.signBit then Model.negZero .binary32 else Model.posZero .binary32
+  else match x.toRat?, w.toRat? with
+    | some a, some b =>
+      if w.isZero then w.signBit == x.signBit && (1 - rcpErr) * 2 ^ 126 < |a|
+      else !w.isSubnormal && rcpNear a b
+    | _, _ => false
+
+/-- The word `rcp` returns when the oracle's word does not meet the contract: by PTX's table of
+special inputs for a NaN, zero, subnormal or infinite `x` (the NaN `x` itself), else FloatLib's
+binary32 quotient `1 / x`, rounded to nearest even, with a subnormal or zero quotient flushed to
+the zero of `x`'s sign. It meets the contract for every `x` (`rcpOk_rcpFallback`). -/
+def rcpFallback (x : Model .binary32) : Model .binary32 :=
+  let z := if x.signBit then Model.negZero .binary32 else Model.posZero .binary32
+  if x.isNaN then x
+  else if x.isZero || x.isSubnormal then
+    (if x.signBit then Model.negInf .binary32 else Model.posInf .binary32)
+  else if x.isInfinite then z
+  else
+    let r : Model .binary32 := Model.div (Model.posOne .binary32) x
+    if r.isSubnormal || r.isZero then z else r
+
+set_option maxRecDepth 4096 in
+/-- For every binary32 `x`, `rcpFallback x` meets the contract: the special inputs by the table,
+and for a normal `x` FloatLib's quotient `T` of `1 / x` is finite since `|1 / x| ≤ 2 ^ 126`, and by
+FloatLib's standard model (`Model.toReal_div_standardModel`) within relative error `2 ^ -24` or
+absolute error `2 ^ -150` of `1 / x`: a normal `T` is then within relative error `rcpErr` of
+`1 / x`, and a subnormal or zero `T`, flushed, leaves `(1 - rcpErr) / |x|` below `2 ^ -126`. -/
+theorem rcpOk_rcpFallback (x : Model .binary32) : rcpOk x (rcpFallback x) = true := by
+  unfold rcpOk rcpFallback
+  by_cases hn : x.isNaN = true
+  · simp [hn]
+  replace hn : x.isNaN = false := by simpa using hn
+  by_cases hz : (x.isZero || x.isSubnormal) = true
+  · simp [hn, hz]
+  replace hz : (x.isZero || x.isSubnormal) = false := by simpa using hz
+  by_cases hi : x.isInfinite = true
+  · simp [hn, hz, hi]
+  replace hi : x.isInfinite = false := by simpa using hi
+  simp only [hn, hz, hi, Bool.false_eq_true, ↓reduceIte]
+  have hz0 : x.isZero = false := by simp_all
+  have hsub : x.isSubnormal = false := by simp_all
+  have hf := Model.isFinite_eq_true_of_isNaN_eq_false_of_isInfinite_eq_false x hn hi
+  obtain ⟨a, ha⟩ : ∃ a, x.toRat? = some a :=
+    Option.isSome_iff_exists.1 (by rw [Model.Algebraic.toRat?_isSome_eq_isFinite]; exact hf)
+  have har : (a : ℝ) = x.toReal := (Model.Algebraic.toReal_of_toRat?_eq_some ha).symm
+  have hmine : FloatFormat.binary32.minNormalExponent = -126 := by decide
+  set X := x.toReal with hX
+  have X0 : X ≠ 0 := fun h => by
+    have := (Model.isZero_eq_true_iff_toReal_eq_zero x hf).2 h
+    simp_all
+  have Xlo : 1 / 2 ^ 126 ≤ |X| := by
+    by_contra hlt
+    have := (Model.isSubnormal_iff_abs_toReal x).2 ⟨hf, abs_pos.2 X0,
+      by rw [hmine]; norm_num at hlt ⊢; linarith⟩
+    simp_all
+  have hpm : (2:ℝ) ^ 126 ≤ Model.toReal (Model.posMaxFinite .binary32) := by
+    have h2 : FloatFormat.binary32.maxFiniteFracField = 8388607 := by decide
+    have h3 : FloatFormat.binary32.maxNormalExponent = 127 := by decide
+    rw [Model.toReal_posMaxFinite, h2, h3]
+    norm_num [FloatFormat.binary32, Model.pow2, Flocq.bpow, FloatLib.Numerics.binaryRadix,
+      FloatLib.Numerics.Radix.toReal]
+  have hu : Model.unitRoundoffAt .binary32 = 1 / 2 ^ 24 := by
+    rw [Model.unitRoundoffAt_eq]; norm_num [FloatFormat.binary32]
+  have he : Model.underflowErrorAt .binary32 = 1 / 2 ^ 150 := by
+    rw [Model.underflowErrorAt_eq]
+    norm_num [FloatFormat.binary32, FloatFormat.minSubnormalExponent, FloatFormat.minNormalExponent]
+  -- `Y = |1 / X|`, at most `2 ^ 126`.
+  set Y := |1 / X| with hY
+  have Y0 : 0 < Y := abs_pos.2 (one_div_ne_zero X0)
+  have YX : Y * |X| = 1 := by rw [hY, ← abs_mul, one_div_mul_cancel X0, abs_one]
+  have Yhi : Y ≤ 2 ^ 126 := by
+    have : Y * (1 / 2 ^ 126) ≤ Y * |X| := mul_le_mul_of_nonneg_left Xlo Y0.le
+    rw [YX] at this
+    have := (le_div_iff₀ (by positivity : (0:ℝ) < 1 / 2 ^ 126)).2 this
+    norm_num at this ⊢; linarith
+  set D : Model .binary32 := Model.div (Model.posOne .binary32) x with hD
+  have hDf : D.isFinite = true := Model.isFinite_div_of_abs_div_le_posMaxFinite _ x rfl
+    (Model.isFinite_posOne _) hf hz0 (by rw [Model.toReal_posOne, ← hX]; exact Yhi.trans hpm)
+  obtain ⟨δ, η, hT, hδ, hη, hδη⟩ := Model.toReal_div_standardModel _ x rfl hf hDf
+  rw [← hD, ← hX, Model.toReal_posOne] at hT
+  rw [hu] at hδ
+  rw [he] at hη
+  set T := D.toReal with hTdef
+  -- the error of `T` from `1 / X`: relative `2 ^ -24` or absolute `2 ^ -150`
+  have herr : |T - 1 / X| ≤ 1 / 2 ^ 24 * Y ∨ |T - 1 / X| ≤ 1 / 2 ^ 150 := by
+    rcases mul_eq_zero.1 hδη with h | h
+    · right; rw [hT, h]; simpa using hη
+    · left; rw [hT, h, add_zero, show 1 / X * (1 + δ) - 1 / X = 1 / X * δ by ring, abs_mul]
+      rw [mul_comm]; exact mul_le_mul_of_nonneg_right hδ (abs_nonneg _)
+  have hre : (1 : ℝ) / 2 ^ 23 ≤ rcpErr := by norm_num [rcpErr]
+  have hre1 : (rcpErr : ℝ) < 1 := by norm_num [rcpErr]
+  obtain ⟨b, hb⟩ : ∃ b, D.toRat? = some b :=
+    Option.isSome_iff_exists.1 (by rw [Model.Algebraic.toRat?_isSome_eq_isFinite]; exact hDf)
+  have hbr : (b : ℝ) = T := (Model.Algebraic.toReal_of_toRat?_eq_some hb).symm
+  by_cases hs : (D.isSubnormal || D.isZero) = true
+  · -- flushed to the zero of `x`'s sign
+    have Thi : |T| < 1 / 2 ^ 126 := by
+      rcases Bool.or_eq_true_iff.1 hs with h | h
+      · have := ((Model.isSubnormal_iff_abs_toReal D).1 h).2.2
+        rw [hmine] at this; norm_num at this ⊢; exact this
+      · rw [hTdef, (Model.isZero_eq_true_iff_toReal_eq_zero D hDf).1 h]; norm_num
+    have key : (1 - (rcpErr : ℝ)) * 2 ^ 126 < |X| := by
+      have hYT : Y ≤ |T| + |T - 1 / X| := by
+        have := abs_sub_abs_le_abs_sub (1 / X) T
+        rw [abs_sub_comm (1/X) T] at this; rw [hY]; linarith
+      rw [show |X| = 1 / Y by rw [eq_div_iff Y0.ne', mul_comm, YX], lt_div_iff₀ Y0]
+      rcases herr with h | h
+      · nlinarith
+      · nlinarith
+    have z0 : (Model.negZero FloatFormat.binary32).toRat? = some 0 := by decide +kernel
+    have z1 : (Model.posZero FloatFormat.binary32).toRat? = some 0 := by decide +kernel
+    have z2 : (Model.negZero FloatFormat.binary32).isZero = true := by decide
+    have z3 : (Model.posZero FloatFormat.binary32).isZero = true := by decide
+    have z4 : (Model.negZero FloatFormat.binary32).signBit = true := by decide
+    have z5 : (Model.posZero FloatFormat.binary32).signBit = false := by decide
+    have key' : (1 - rcpErr) * 2 ^ 126 < |a| := by
+      rw [← Rat.cast_lt (K := ℝ)]; push_cast; rw [har]; exact key
+    cases hxs : x.signBit <;> simp [hs, ha, z0, z1, z2, z3, z4, z5, key']
+  · replace hs : (D.isSubnormal || D.isZero) = false := by simpa using hs
+    have hDs : D.isSubnormal = false := by simp_all
+    have hDz : D.isZero = false := by simp_all
+    have T0 : T ≠ 0 := fun h => by
+      have := (Model.isZero_eq_true_iff_toReal_eq_zero D hDf).2 h
+      simp_all
+    have Tlo : 1 / 2 ^ 126 ≤ |T| := by
+      by_contra hlt
+      have := (Model.isSubnormal_iff_abs_toReal D).2 ⟨hDf, abs_pos.2 T0,
+        by rw [hmine]; norm_num at hlt ⊢; linarith⟩
+      simp_all
+    have key : |T - 1 / X| ≤ rcpErr / |X| := by
+      rw [show (rcpErr : ℝ) / |X| = rcpErr * Y by
+        rw [hY, abs_div, abs_one]; ring]
+      rcases herr with h | h
+      · nlinarith
+      · have hYT : |T| - |T - 1 / X| ≤ Y := by
+          have := abs_sub_abs_le_abs_sub T (1 / X); rw [hY]; linarith
+        nlinarith
+    have ha0 : a ≠ 0 := fun h => X0 (by rw [← har, h]; simp)
+    have key' : rcpNear a b = true := by
+      rw [rcpNear_iff ha0, hbr, har]; exact key
+    simp [ha, hb, hDs, hDz, key']
+
+
+/-- `rcp.approx.ftz.f32` of `x` with oracle number `n`: the word `n` if it meets the contract
+(`rcpOk`), else `rcpFallback x`. Its values are exactly the words that meet the contract
+(`rcpOk_of_rcp`, `rcp_toNatBits`). -/
+def rcp (x : Model .binary32) (n : Nat) : Model .binary32 :=
+  let w := Model.ofNatBits n
+  if rcpOk x w then w else rcpFallback x
+
+/-- For every binary32 word `w` that meets the contract on `x`, `rcp` gives `w` under the oracle
+number of its bits. -/
+theorem rcp_toNatBits {x w : Model .binary32} (h : rcpOk x w = true) :
+    rcp x w.toNatBits = w := by
+  simp [rcp, h]
+
+/-- For every binary32 operand and oracle number, the value of `rcp.approx.ftz.f32` meets the
+contract: the oracle's word if it does, else the fallback, by `rcpOk_rcpFallback`. -/
+theorem rcpOk_of_rcp (x : Model .binary32) (n : Nat) : rcpOk x (rcp x n) = true := by
+  simp only [rcp]
+  split
+  · assumption
+  · exact rcpOk_rcpFallback x
+
+/-- One lane of `cvt.rn.f16x2.<f>x2`, the 8-bit float `x` of format `f` to binary16 with oracle
+number `n` (PTX ISA 9.5, section 9.7.10.24: "Each 8-bit input value in operand a is converted to
+.f16/.bf16 type"): FloatLib's cast to nearest even, which keeps the value of every finite `x`
+(`f8ToHalf_exact`), an E5M2 infinity the infinity of its sign; PTX does not say which NaN a NaN
+gives, so a NaN result is any NaN (`deliver`). -/
+def f8ToHalf (f : F8) (x : Model f.fmt) (n : Nat) : Model .binary16 :=
+  deliver (Model.cast f.fmt .binary16 x) n
+
+/-- One lane of `cvt.rn.satfinite.<f>x2.f32`, the binary32 `x` to the 8-bit format `f` with oracle
+number `n` (PTX ISA 9.5, section 9.7.10.24, `.rn` "mantissa LSB rounds to nearest even" and
+`.satfinite`: "if the input value is NaN, then the result is NaN in the specified destination
+format", "If the absolute value of input (ignoring sign) is greater than MAX_NORM of the specified
+destination format, then the result is sign-preserved MAX_NORM of the destination format"):
+FloatLib's saturating cast to nearest even (`Model.saturatingCast`), an infinity the largest finite
+value of its sign, and a NaN result any NaN of `f` (`deliver`). -/
+def toF8 (f : F8) (x : Model .binary32) (n : Nat) : Model f.fmt :=
+  deliver (Model.saturatingCast .binary32 f.fmt x) n
+
+/-- Every finite 8-bit float, of either format, converts to a finite half of the same real value,
+for every oracle number: binary16 extends E4M3 and E5M2 (FloatLib's `FloatFormat.Extends`). -/
+theorem f8ToHalf_exact (f : F8) {x : Model f.fmt} (hx : x.isFinite = true) (n : Nat) :
+    (f8ToHalf f x n).isFinite = true ∧ (f8ToHalf f x n).toReal = x.toReal := by
+  have hext : f.fmt.Extends .binary16 := by cases f <;> decide
+  have hfin := Model.isFinite_cast_of_extends hext rfl .nearest hx
+  rw [f8ToHalf, deliver_of_isNaN_eq_false (Model.isNaN_eq_false_of_isFinite_eq_true _ hfin)]
+  exact ⟨hfin, Model.cast_exact_of_extends hext rfl .nearest hx⟩
+
+/-- Every finite binary32 converts to a finite 8-bit float whose value is FloatLib's rounding to
+nearest even onto the grid of `f`, clipped to its largest finite magnitude (`Model.clampAt`), for
+every oracle number. -/
+theorem toF8_finite (f : F8) {x : Model .binary32} (hx : x.isFinite = true) (n : Nat) :
+    (toF8 f x n).isFinite = true ∧
+      (toF8 f x n).toReal = Model.clampAt f.fmt (Model.roundAt f.fmt x.toReal) := by
+  have hfin := Model.isFinite_saturatingCast (dst := f.fmt)
+    (Model.isNaN_eq_false_of_isFinite_eq_true _ hx)
+  rw [toF8, deliver_of_isNaN_eq_false (Model.isNaN_eq_false_of_isFinite_eq_true _ hfin)]
+  exact ⟨hfin, Model.toReal_saturatingCast hx⟩
 
 /-- The IEEE 754 operation (round to nearest even) of a float binary operator; `frem`, which is
 C's `fmod` rather than IEEE `remainder`, has none. -/

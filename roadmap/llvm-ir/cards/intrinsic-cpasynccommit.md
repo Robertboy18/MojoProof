@@ -6,6 +6,7 @@ ref: PTX ISA 9.5 #data-movement-and-conversion-instructions-cp-async-commit-grou
 quote: "Commits all prior initiated but uncommitted cp.async instructions into a cp.async-group."
 lean: MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic
 corpus: tests/corpus/mgemm/g_multistage_gemm_kernel_bfloat16_bfloat16_bfloat16_False_126ea5ea.nvptx.ll, tests/corpus/mgemm/g_multistage_gemm_kernel_bfloat16_bfloat16_bfloat16_False_d7e21bec.nvptx.ll, tests/corpus/mgemm/g_multistage_gemm_kernel_bfloat16_bfloat16_bfloat16_True_01cf4f39.nvptx.ll, tests/corpus/mgemm/g_multistage_gemm_kernel_bfloat16_bfloat16_bfloat16_True_c8f5de2a.nvptx.ll, tests/corpus/mgemm/g_multistage_gemm_kernel_compute_fn_float32_float32_float32_True_1_b8699ce6f48a0bbb.nvptx.ll
+files: 24
 tests: MojoProofTest.Rule, MojoProofTest.Corpus, MojoProofTest.Modelled
 upstream:
 level: L1
@@ -18,7 +19,7 @@ PTX ISA's section on the instruction NVPTX lowers it to (the quote is the sectio
 
 ## Corpus
 
-24 of the 127 corpus files use it (96 uses); `corpus` lists the first 5 in path order. The members called: `llvm.nvvm.cp.async.commit.group`.
+24 of the 128 corpus files use it (96 uses); `corpus` lists the first 5 in path order. The members called: `llvm.nvvm.cp.async.commit.group`.
 
 ## Out of scope
 

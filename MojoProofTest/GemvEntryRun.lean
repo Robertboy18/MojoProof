@@ -93,6 +93,8 @@ piece. -/
             seen := seen.push (σ, name)
             items := items.push (mkApp4 (mkConst ``Piece.life) (mkConst name) (toExpr s)
               (toExpr x) (toExpr n))
+        | .call .. => throwError "sym_pieces: a segment that ends at a call of a defined \
+            function (Piece.call), which this command does not add"
       let tl := ns ++ Name.mkSimple s!"{base}_tail"
       addAndCompile <| .defnDecl
         { name := tl, levelParams := [], type := mkConst ``Summary, value := toExpr L,

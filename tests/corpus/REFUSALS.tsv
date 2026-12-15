@@ -1,8 +1,1 @@
 path	reason
-mgemm/g_matmul_kernel_naive_float8_e4m3fn_bfloat16_bfloat16_True_16_c159_00c8af24fa246f7a.nvptx.ll	unsupported inline asm "cvt.rn.satfinite.e4m3x2.f32 $0, $1, $2;", "=h,f,f" in '@matmul_kernel_naive_float8_e4m3fn_bfloat16_bfloat16_True_16_c1599541'
-mgemm/g_matmul_split_k_reduce_r2_w16_b256_gs_False_623520a3.nvptx.ll	unsupported inline asm "cvt.rn.f16x2.e4m3x2 $0, $1;", "=r,h" in '@matmul_split_k_reduce_r2_w16_b256_gs_False_623520a3'
-mgemm/g_matmul_split_k_reduce_r2_w16_b256_gs_False_fee81d5b.nvptx.ll	unsupported inline asm "cvt.rn.f16x2.e4m3x2 $0, $1;", "=r,h" in '@matmul_split_k_reduce_r2_w16_b256_gs_False_fee81d5b'
-mgemm/g_matmul_split_k_reduce_r2_w16_b256_gs_True_2e0d4661.nvptx.ll	unsupported inline asm "cvt.rn.f16x2.e4m3x2 $0, $1;", "=r,h" in '@matmul_split_k_reduce_r2_w16_b256_gs_True_2e0d4661'
-mgemm/g_matmul_split_k_reduce_r2_w16_b256_gs_True_7946e0b2.nvptx.ll	unsupported inline asm "cvt.rn.f16x2.e4m3x2 $0, $1;", "=r,h" in '@matmul_split_k_reduce_r2_w16_b256_gs_True_7946e0b2'
-mgemm/g_multistage_gemm_kernel_float8_e4m3fn_bfloat16_bfloat16_True_2c1c_8e92f2bb57c3c342.nvptx.ll	unsupported inline asm "cvt.rn.satfinite.e4m3x2.f32 $0, $1, $2;", "=h,f,f" in '@multistage_gemm_kernel_float8_e4m3fn_bfloat16_bfloat16_True_2c1c1250'
-mgemm/g_multistage_gemm_split_k_kernel_float8_e4m3fn_bfloat16_bfloat16_T_c45dbbac780aa7c3.nvptx.ll	unsupported inline asm "cvt.rn.satfinite.e4m3x2.f32 $0, $1, $2;", "=h,f,f" in '@multistage_gemm_split_k_kernel_float8_e4m3fn_bfloat16_bfloat16_True_a5896592'

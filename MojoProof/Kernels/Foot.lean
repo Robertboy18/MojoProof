@@ -480,8 +480,8 @@ length of `r.hi a - 1`, its largest value on a valid launch (`2 ^ 10 - 1` at `ti
 `or`'s, with or without `disjoint`, their `|||`; a `shl`'s by a constant `k` below `w` its first
 operand's mask shifted left by `k` and cut to its low `w` bits, the shift amount compared with `w`
 before any shift (each a mask whatever the flags, a `poison` result being no word); every bit
-below `w` (`2 ^ w - 1`) otherwise, a `shl` by `w` or more among them. The known bits `Kernel.wordWith` reads an `or disjoint`
-with. -/
+below `w` (`2 ^ w - 1`) otherwise, a `shl` by `w` or more among them. The known bits
+`Kernel.wordWith` reads an `or disjoint` with. -/
 def Kernel.bitsOf (P : Program) (fn : Func) (fuel w : Nat) : Nat → List Summary → SVal → Nat
   | 0, _, v => match v with
     | .int _ c => (BitVec.ofInt w c).toNat
@@ -1082,7 +1082,7 @@ def SNode.opnds : SNode → List SVal
   | .bin _ _ _ a b | .icmp _ _ a b | .gep _ _ a b | .fbin _ _ _ _ a b | .minmax _ _ a b
   | .insert _ a b | .eltAt _ _ a b => [a, b]
   | .cast _ _ a | .extract _ a | .load _ _ a | .castAt _ _ _ a | .arg a => [a]
-  | .select _ c a b => [c, a, b]
+  | .select _ c a b | .selectR _ c a b => [c, a, b]
   | .insEltAt _ _ a e i => [a, e, i]
   | .fbinP _ _ _ _ a b pa pb =>
     [a, b] ++ (pa.toList.flatMap fun q => [q.1, q.2]) ++ pb.toList.flatMap fun q => [q.1, q.2]
@@ -1192,25 +1192,6 @@ def Kernel.castFW (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (d : Na
       decide (w' = w) && decide (ft.fmt.bitWidth = w) && Kernel.floatWith P fn fuel sc d c ft a
     | _ => false
   | _ => false
-
-/-- **Whether `zeroinitializer` of a type is a value `Layout.zero` gives**, read without
-recursion: an integer, float or pointer type, or a vector or an array of one
-(`Kernel.zeroTy_zero`); `false` for every other type. -/
-def Kernel.zeroTy : Ty → Bool
-  | .int _ | .fp _ | .ptr _ => true
-  | .vec _ t | .arr _ t => match t with
-    | .int _ | .fp _ | .ptr _ => true
-    | _ => false
-  | _ => false
-
-/-- **`zeroinitializer` of a type `Kernel.zeroTy` accepts has a value**, for every layout `l`:
-`Layout.zero` gives one. -/
-theorem Kernel.zeroTy_zero (l : Layout) {t : Ty} (h : Kernel.zeroTy t = true) :
-    (l.zero t).isSome = true := by
-  match t, h with
-  | .int _, _ | .fp _, _ | .ptr _, _ => simp [Layout.zero]
-  | .vec _ (.int _), _ | .vec _ (.fp _), _ | .vec _ (.ptr _), _ => simp [Layout.zero]
-  | .arr _ (.int _), _ | .arr _ (.fp _), _ | .arr _ (.ptr _), _ => simp [Layout.zero]
 
 /-- **Whether a node is a constant its operand's type gives**: the node `SNode.constAt lbl pc i`
 of operand `i` of statement `pc` of block `lbl` of `fn`, when that operand is `zeroinitializer`

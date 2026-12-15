@@ -179,6 +179,7 @@ MojoProofTest.SafeRoute.vaddW.safe_at	-	-	-	-	-
 MojoProofTest.SafeRoute.vsubR.safe	-	-	-	-	-
 MojoProofTest.SafeRoute.vsubR.safe_at	-	-	-	-	-
 MojoProofTest.SafeRoute.vsubR4.safe_at	-	-	-	-	-
+MojoProofTest.SafeRun.gemv_safe	-	-	-	-	-
 MojoProofTest.SafeVadd.vadd_safe	-	-	-	-	-
 MojoProofTest.SafeVadd.vadd_safe23	-	-	-	-	-
 MojoProofTest.SetBufFoot.safe1	-	-	-	-	-

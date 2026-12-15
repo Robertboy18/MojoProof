@@ -66,7 +66,7 @@ an `and` with `2 ^ j - 1` keeps a word below `2 ^ j` (`intBin_and_mask`). The li
 it by a literal `k` below 31, `2 ^ k`; the product is `ctaid.x` times it, by a `mul` or by a
 `shl` (`Kernel.isStride32`); `tid.x` may be masked by `2 ^ j - 1` with `2 ^ j` at least the stride or the
 bound on the block that the launch check asks, whichever is less (`Kernel.isTid32`,
-`Kernel.maskLit`, `Kernel.blockCap`: the launch test asks `block.x ≤ C`, and the launch check
+`Kernel.maskCap` at `Kernel.blockCap`: the launch test asks `block.x ≤ C`, and the launch check
 `block.x` at most the bound, so `tid.x < 2 ^ j`, `Kernel.Foot.tid_cap`); the two are joined by `add`, or by `or` when the stride is a power of two
 (`Kernel.strideTwo`); and the `sext` of that 32-bit index, below `2 ^ 31`, is keyed like its
 `zext` (`Kernel.indexKey`). Triton's `or disjoint (shl ctaid.x 7) (and tid.x 127)` is one case.
@@ -217,35 +217,70 @@ What the importer reads in them:
   LLVM's AMDGPUUsage is not on this machine.
 - **Refusals.** A module of one target that holds another target's calling convention or
   intrinsic declaration is refused, and so is inline assembly outside NVPTX (`Module.foreignBad`,
-  `Module.expandAsm`).
+  `Module.expandAsm`). The start refuses a kernel of another target's calling convention too, in
+  a program built without the importer (`Func.check`, by `Module.foreignConv`). The intrinsic
+  prefix is one rule at the module's target (`Module.foreignDecl`), run by the importer and, in a
+  module whose triple is not NVPTX's, by the start at every function of the module and by the
+  check of a declaration at its call; in an NVPTX module an AMDGPU name declares no member
+  (`Func.declares` reads `Intrinsic.amdName` off NVPTX only), so a program built by hand whose
+  NVPTX module declares `llvm.amdgcn.workitem.id.x` as `%tid.x` is refused at the start
+  (`Func.declBad`) and at the dispatch (`Func.declares`), as at the import
+  (`MojoProofTest.TritonAmd`). The check of an
+  intrinsic declaration at its call also refuses one that holds what `Module.offTargetAt` refuses
+  (as a `"target-cpu"` in its attribute group) in a module whose triple is not NVPTX's.
 
-Both files are refused at `llvm.amdgcn.readfirstlane.i32` (`Func.declBad`, with the reason in
-`tests/triton/REFUSALS.tsv`). The intrinsic returns its operand's value at the lowest active lane
-of the wave. It is convergent, and gfx942's waves are 64 lanes. The semantics has warps of 32
+Both files are refused at `llvm.amdgcn.readfirstlane.i32` (`Func.declBad`, which compares that
+whole name, with the reason in `tests/triton/REFUSALS.tsv`). The intrinsic returns its operand's
+value at the lowest active lane of the wave. It is convergent, and gfx942's waves are 64 lanes
+(`Target.amdgpu.wave`; `Target.nvptx.wave` is 32, PTX's `WARP_SZ`). The semantics has warps of 32
 lanes: `% 32` and the warp width are written into the semantics and the symbolic checker. It has
 no wave of 64 to read that lane from. With the call read as its operand and the declaration
 dropped, each file imports, and `MojoProofTest.TritonAmd` checks this.
 
+With the call so read, each kernel is refused at the start, at its attribute
+`"amdgpu-no-workitem-id-x"` (`Attr.noIdBad`, in `Func.check`). Attribute group `#0` of both files
+carries `"amdgpu-no-workitem-id-x"` and `"amdgpu-no-workgroup-id-x"` (with the `y` and `z` ones),
+and the kernels call `llvm.amdgcn.workitem.id.x` and `llvm.amdgcn.workgroup.id.x`. AMDGPUUsage
+("LLVM IR Attributes") reads each attribute as a promise that the function does not depend on the
+intrinsic, and a call of it under the promise as undefined behavior of the program. The semantics
+gives the call a defined value, so the start refuses a function with one of the six attributes in
+a module that declares the intrinsic it names. This is a correct result: the two files as Triton
+wrote them have no behavior this library may claim, whatever `readfirstlane` reads.
+
 ## What is left for gfx942
 
-- **A wave of 64.** Make the warp width a target datum (32 for NVPTX, 64 for gfx942). It is read
-  by the lane id, the shuffles' lane resolution and the confluence proofs. `readfirstlane`
+- **A wave of 64.** The width is a target datum, `Target.wave` (32 for NVPTX, 64 for gfx942),
+  which the `readfirstlane` refusal reads. The grid's collectives (`Grid.fire`: shuffles,
+  `redux.sync`, the warp operations, `mma`) still count lanes at 32: every one of them is an
+  NVPTX intrinsic, which a gfx942 program cannot declare. The lane id, the shuffles' lane
+  resolution and the confluence proofs would read it. `readfirstlane`
   returns its operand at the first active lane of the wave's `EXEC` mask (AMD Instinct MI300 ISA,
   `V_READFIRSTLANE_B32`), so it is not a rendezvous of all lanes: its meaning needs the wave's
   active mask. Until the semantics has one, the refusal stays. An oracle reading (any value) is
   sound but proves no safety: under it, two waves may store at one index.
 - **The footprint.** Both programs' index is
   `(tid.x & 63) | (readfirstlane(tid.x) & 64) | (ctaid.x << 7)`, an `or disjoint`. The vector
-  add's store is guarded by `readfirstlane(tid.x) & 128 == 0`. No closed form of
-  `readfirstlane(tid.x)` holds at every launch: in a `(48,4,1)` workgroup the second wave starts
-  at linear work-item 64, whose `x` is 16, so `readfirstlane(tid.x)` is 16 there, while
-  `tid.x - tid.x % 64` is 0 at every lane. A reader case needs both a premise on the active mask
-  and one on the launch's shape (for example a one-dimensional block).
-- **The launch limit.** Both entries carry `"amdgpu-flat-work-group-size"="1,256"`. `Func.check`
-  refuses every string attribute outside `strAttrs` (MojoProof/Sem/Thread.lean), this one and
-  the other `amdgpu-` strings of attribute group `#0` among them, and `Grid.start` runs
-  `Func.check` first, so neither program can start at any launch, even once `readfirstlane` has
-  a meaning. The
-  attribute must be read as a launch limit (a block of more than 256 or fewer than 1 work-items
-  is a launch failure) before any gfx942 theorem holds at a launch. `MojoProofTest.TritonAmd`
-  checks the import only, not a start.
+  add's store is guarded by `readfirstlane(tid.x) & 128 == 0`. `tid.x - tid.x % 64` is not its
+  value: in a `(48,4,1)` workgroup the second wave starts at linear work-item 64, whose `x` is 16,
+  so `readfirstlane(tid.x)` is 16 there, while `tid.x - tid.x % 64` is 0 at every lane. With the
+  work-items numbered x fastest, a nonempty `EXEC` mask whose first active lane is `a`, wave `w`
+  of the workgroup and block width `B = block.x`, the value is `(64 w + a) % B`
+  (`V_READFIRSTLANE_B32`), at every shape. A reader case needs this formula and so the active
+  mask, which the semantics does not have: the refusal stays until it does.
+- **The imports and the start.** Neither original entry imports: the importer refuses each file
+  at its declaration of `llvm.amdgcn.readfirstlane.i32` (`Func.declBad`;
+  MojoProofTest/TritonAmd.lean:94). With the call read as its operand and the declaration dropped
+  (`noRfl`), each file imports (MojoProofTest/TritonAmd.lean:103), and neither modified entry
+  passes the start's preflight, the check `Grid.start` runs first (`Func.check`): it refuses
+  `@add_kernel` and `@iota_kernel` at `Attr.noIdBad`, the attribute `"amdgpu-no-workitem-id-x"`
+  in a module that declares `llvm.amdgcn.workitem.id.x` (MojoProofTest/TritonAmd.lean:399). With
+  the six ID attributes removed from group `#0`, the vector add's kernel is refused by the next
+  check of the same preflight, the loop over its function attributes, at `mustprogress`
+  (MojoProofTest/TritonAmd.lean:457); behind it in that loop are the `amdgpu-` strings of group
+  `#0`, `"amdgpu-flat-work-group-size"="1,256"` among them, which `Func.check` refuses as outside
+  `strAttrs` (MojoProof/Sem/Thread.lean). A gfx942 launch theorem would still need a meaning for
+  `readfirstlane` (the wave's active mask, above), files whose kernels keep their ID promises or a
+  reading of the promises, a reading of each function attribute of group `#0` that `Func.check`
+  refuses (`mustprogress` the first, the `amdgpu-` strings) as changing no run or as what it says,
+  `"amdgpu-flat-work-group-size"` as a launch limit (a block of more than 256 or fewer than 1
+  work-items a launch failure), and the wave of 64 in the collectives.

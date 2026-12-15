@@ -49,7 +49,8 @@ The cases:
   checker gives no summary (`SState.noProd`: the semantics forwards `%4`'s operands to the
   result, `selectProd`, and the node does not carry them); `selProd ""` (a plain `fmul`): a
   launch, `%5` is 25.0. `selParam "float"`, a `select` of the float parameter (a register at the
-  block entry): no summary; `selParam "i32"`: a summary (both summary only).
+  block entry): a summary with the node `SNode.selectR`; `selParam "i32"`: a summary (both
+  summary only).
 * `selNull`: `select i1 %2, ptr null, ptr %4` and `select i1 %2, ptr addrspace(3) %3,
   ptr addrspace(3) null`: a launch (`SVal.null`); `%5` is the pointer `null` (block 0, offset 0).
 * `extAt "i64 %4" true` (an SSA index, 2 at the launch), `extAt "i64 1" true`, `extAt "i64 4"
@@ -322,10 +323,10 @@ def selParam (t : String) : String :=
   s!"  %4 = select i1 %3, {t} %1, {t} {if t == "float" then "2.000000e+00" else "2"}\n" ++
   "  ret void\n}\n"
 
--- a summary only: at `float`, the block checker gives none (`SState.noProd`: the operands of a
--- register at the block entry are the valuation's, which the block does not know); at `i32`
--- (no floating-point type, so no operands) it gives one
-#guard importMsg (selParam "float") == "ok" && (summ (selParam "float")).isNone
+-- a summary: at `float`, the node `SNode.selectR` (the operands of a register at the block entry
+-- are the valuation's, which the block does not know, and its value is a fault unless the
+-- `select` forwards none); at `i32` (no floating-point type, so no operands) `SNode.select`
+#guard importMsg (selParam "float") == "ok" && (summ (selParam "float")).isSome
 #guard (summ (selParam "i32")).isSome
 
 /-! ### The pointer constant `null` -/
@@ -364,8 +365,8 @@ def extAt (idx : String) (imm : Bool) : String := kText "" (
 /--
 info: ["not well formed: argument 1 (from 0) of the call of '@llvm.vector.extract.v2i32.v4i32'
   in '@k' (block '%1', statement 3) is %4 at type i64, not a constant, where the intrinsic takes a
-  constant whatever its declaration says (LangRef's Arguments of the intrinsic, or the PTX ISA's
-  for cp.async.wait.group; a constant integer, not undef or poison)",
+  constant whatever its declaration says (LangRef's Arguments of the intrinsic; a constant integer,
+  not undef or poison)",
   "unsupported: @llvm.vector.extract.v2i32.v4i32 at index 1, not a multiple of the result's 2 lanes
   with the result inside the source's 4 lanes in '@k' (block '%1', statement 3)",
   "unsupported: @llvm.vector.extract.v2i32.v4i32 at index 4, not a multiple of the result's 2 lanes

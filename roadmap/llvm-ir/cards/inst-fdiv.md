@@ -6,6 +6,7 @@ ref: LLVM LangRef 24.0.0git #fdiv-instruction
 quote: "The ‘fdiv’ instruction returns the quotient of its two operands."
 lean: MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.floatBin, MojoProof.Sym.exec_fbin, MojoProof.Sym.exec_fbinC
 corpus: tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs1024_c4d21970.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs128_847b1b53.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs256_762bdc07.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs64_f6f88241.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w4_bs1024_43a5be9b.nvptx.ll
+files: 36
 tests: MojoProofTest.Rule, MojoProofTest.Corpus, MojoProofTest.Modelled
 upstream:
 level: L1
@@ -18,7 +19,7 @@ LangRef's section on `fdiv` (the quote is the first sentence of its overview). T
 
 ## Corpus
 
-36 of the 127 corpus files use it (471 uses); `corpus` lists the first 5 in path order.
+36 of the 128 corpus files use it (471 uses); `corpus` lists the first 5 in path order.
 
 ## Out of scope
 

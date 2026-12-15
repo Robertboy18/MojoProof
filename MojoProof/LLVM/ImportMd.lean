@@ -562,9 +562,9 @@ def Module.globNumsBad (m : Module) : Option String :=
 /-- The locals function `f` defines, in the order the parser reads their definitions (the
 parameters, then each block's label and its statements' results), each its index in `Func.names`:
 a parameter with no name, and a statement with no result name whose instruction has a result
-(`Parser.hasResult`: every one but a `store` and a `call` of type `void`), is `none`, a slot the
-printer leaves unnamed and the parser numbers with the counter; a statement with no result (a
-`store`, a `void` call, with no result name) takes no slot and is left out. -/
+(`Parser.hasResult`: every one but a `store`, a `fence` and a `call` of type `void`), is `none`,
+a slot the printer leaves unnamed and the parser numbers with the counter; a statement with no
+result (a `store`, a `fence`, a `void` call, with no result name) takes no slot and is left out. -/
 def Func.defs (f : Func) : List (Option Nat) :=
   f.params.map (·.name) ++
     f.blocks.toList.flatMap fun b =>
@@ -576,6 +576,28 @@ definitions), each index looked up in `Func.names` (an index the table lacks as 
 `Module.namesBad` refuses before it reads these names); an unnamed slot is `none`. -/
 def Func.numNames (f : Func) : List (Option String) :=
   f.defs.map (·.map (f.names.getD · ""))
+
+/-- Why a local name of function `f` (a definition's or a declaration's) is not one whose printed
+text the parser reads back as that name, or `none`, the first in this order: a local it defines
+(`Func.defs`: its parameters, then each block's label and results) whose index `Func.names` lacks
+(the printer writes it `%""`, which the lexer refuses), a local name the lexer refuses
+(`Lexer.nameBad`), a numbered name of a parameter, block or result (`numberedBad` at
+`Func.numNames`: one of 2^32 or more, of 2^32 - 1, with a leading zero, or below the one before
+it, a name two of them share included), and a name two of its parameters, blocks and results share
+(`firstDup` of `Func.numNames`; LLVM: "multiple definition of local value named"). The part of
+`Module.namesBad` that reads one function, which the memory expansion also runs on each
+declaration it leaves out (`Module.expandMem`). -/
+def Func.namesBad (f : Func) : Option String :=
+  (f.defs.findSome? fun i => i.bind fun i => if i < f.names.size then none else
+    some s!"not well formed: the local %{i} defined in @{f.name} has no name in the \
+      function's table, which the printer writes %\"\" and the lexer refuses") <|>
+  (f.numNames.filterMap id).findSome? (fun n => (Lexer.nameBad n).map fun e =>
+    s!"unsupported: the name {n.quote} of a local in @{f.name}, which the lexer refuses after \
+      '%': {e}") <|>
+  numberedBad '%' s!" in @{f.name}" 0 f.numNames <|>
+    (firstDup (f.numNames.filterMap id)).map fun n =>
+      s!"not well formed: '%{n}' in @{f.name} is defined twice (llvm-as: \"multiple \
+        definition of local value named '{n}'\")"
 
 /-- Why a name of a global, function, parameter, block or result of module `m` is not one whose
 printed text the parser reads back as that name, or `none`, the first in this order: a global's
@@ -589,8 +611,8 @@ refuses (`Lexer.nameBad`), a numbered name of a parameter, block or result (`num
 more, of 2^32 - 1, with a leading zero, or below the one before it, a name two of them share
 included), and a name two of a function's parameters, blocks and results share (`firstDup` of
 `Func.numNames`, a block and a value included, as LLVM keeps one table of a function's local
-names: "multiple definition of local value named"; the text parser refuses it by `Module.twice`).
-The importer (`Module.check`) refuses such a
+names: "multiple definition of local value named"; the text parser refuses it by `Module.twice`),
+the per-function part being `Func.namesBad`. The importer (`Module.check`) refuses such a
 module by it, and the start does not: the semantics reads a local by its index and a global or
 function by the first of its name, so the module's runs are defined, and the kernel's check of
 these names at each start (a `Std.TreeSet` of strings, and each local's bytes) costs more than all
@@ -601,15 +623,7 @@ def Module.namesBad (m : Module) : Option String :=
   m.globNames.findSome? (spell '@' · "global or function") <|>
   ((firstDup m.globNames).map fun n => s!"not well formed: '@{n}' is defined twice (llvm-as: \
     \"redefinition of global '@{n}'\")") <|>
-  m.funcs.toList.findSome? fun f =>
-    (f.defs.findSome? fun i => i.bind fun i => if i < f.names.size then none else
-      some s!"not well formed: the local %{i} defined in @{f.name} has no name in the \
-        function's table, which the printer writes %\"\" and the lexer refuses") <|>
-    (f.numNames.filterMap id).findSome? (spell '%' · s!"local in @{f.name}") <|>
-    numberedBad '%' s!" in @{f.name}" 0 f.numNames <|>
-      (firstDup (f.numNames.filterMap id)).map fun n =>
-        s!"not well formed: '%{n}' in @{f.name} is defined twice (llvm-as: \"multiple \
-          definition of local value named '{n}'\")"
+  m.funcs.toList.findSome? Func.namesBad
 
 /-- Why the launch limits of a kernel of module `m` are not ones this library reads, or `none`:
 the first kernel definition `@g` of `m` (`Func.kernel`: `ptx_kernel` or `amdgpu_kernel`), in the

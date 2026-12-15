@@ -1,4 +1,5 @@
 import MojoProofTest.Eval
+import MojoProofTest.StartDecls
 
 /-!
 # Which constructs the semantics gives a meaning to
@@ -10,7 +11,7 @@ importer and per intrinsic family (`MojoProof.LLVM.Intrinsic`) through the grid 
 (`Grid.start`, then `Grid.run`), on one block of one thread with a buffer of 64 bytes (and, for a
 kernel of two parameters, a pointer into a block of the constant space, `constArg`), and prints
 what the run does; a kernel calling an intrinsic that has a minimum target is at the target
-sm_90 with the feature `+ptx80` (`kernelAt90`):
+sm_90 with the feature `+ptx81` (`kernelAt90`):
 
 * `returns`: every thread returned, so the semantics executed each instruction of the kernel's
   straight-line body (the `br` and `switch` kernels branch on constants);
@@ -24,12 +25,19 @@ row covers the form its kernel runs (shown in `cases`), not every form of the co
 `returns` row is a witness that the semantics runs that form, and other forms may still be
 unsupported (an `atomicrmw sub`, or one with another ordering than `seq_cst`).
 
+After the table, `mbarrier.init`'s layout operand (PTX ISA 9.5 section 9.7.15.16.12: no
+`.layout` qualifier is `.layout::v0`): the importer refuses the layout 1 (`Intrinsic.layoutBad`),
+with and without `immarg` on the declaration's parameter, and reads the layout 0; a program built
+with the layout 1 is refused at the call's dispatch, and the layout 0 runs to the grid's refusal of
+every mbarrier operation, the whole messages checked.
+
 The check after the table fails the build unless every constructor of `Intrinsic` has a row.
 -/
 
 namespace MojoProofTest.Modelled
 
 open MojoProof MojoProof.LLVM MojoProof.Sem
+open MojoProofTest.StartDecls (importMsg)
 
 /-- The kernel `@k` of one buffer argument `%0` (64 bytes in space 1) whose entry block is the
 instruction lines `body` (each ends in a newline) followed by `ret void`, then the module text
@@ -40,14 +48,14 @@ def kernel (body : String) (decls : String := "") : String :=
 /-- The kernel calling the intrinsic declared by `decl` with the call line `call`. -/
 def calls (call decl : String) : String := kernel ("  " ++ call ++ "\n") (decl ++ "\n")
 
-/-- `kernel body decls` with the `"target-cpu"` `sm_90` and the `"target-features"` `+ptx80`
+/-- `kernel body decls` with the `"target-cpu"` `sm_90` and the `"target-features"` `+ptx81`
 (attribute group `#9`), a target and a PTX ISA version that meet every row of
 `Intrinsic.minTarget`'s table (`Func.targetBad`): the grid dependency control instructions and
-`prefetch.tensormap` require sm_90, the others less, and `prefetch.tensormap` PTX ISA version 8.0,
-the others less. -/
+`prefetch.tensormap` require sm_90, the others less, and the 8-bit conversions PTX ISA version
+8.1, the others less. -/
 def kernelAt90 (body : String) (decls : String := "") : String :=
   "define ptx_kernel void @k(ptr addrspace(1) %0) #9 {\n" ++ body ++ "  ret void\n}\n" ++ decls ++
-    "\nattributes #9 = { \"target-cpu\"=\"sm_90\" \"target-features\"=\"+ptx80\" }\n"
+    "\nattributes #9 = { \"target-cpu\"=\"sm_90\" \"target-features\"=\"+ptx81\" }\n"
 
 /-- `calls` in a kernel whose `"target-cpu"` is `sm_90` (`kernelAt90`). -/
 def callsAt90 (call decl : String) : String := kernelAt90 ("  " ++ call ++ "\n") (decl ++ "\n")
@@ -138,6 +146,12 @@ def cases : List (String × String) :=
       "%a = call i32 @llvm.nvvm.shfl.sync.bfly.i32(i32 -1, i32 0, i32 1, i32 31)"
       "declare i32 @llvm.nvvm.shfl.sync.bfly.i32(i32, i32, i32, i32) #0\n\
       attributes #0 = { convergent }"),
+   ("Intrinsic.redux", callsAt90 "%a = call i32 @llvm.nvvm.redux.sync.add(i32 1, i32 -1)"
+      "declare i32 @llvm.nvvm.redux.sync.add(i32, i32) #0\n\
+      attributes #0 = { convergent }"),
+   ("Intrinsic.warp", callsAt90 "%a = call i32 @llvm.nvvm.vote.ballot.sync(i32 -1, i1 true)"
+      "declare i32 @llvm.nvvm.vote.ballot.sync(i32, i1) #0\n\
+      attributes #0 = { convergent }"),
    ("Intrinsic.minmax", calls "%a = call i64 @llvm.smax.i64(i64 1, i64 2)"
       "declare i64 @llvm.smax.i64(i64, i64)"),
    ("Intrinsic.fminmax", calls
@@ -146,6 +160,18 @@ def cases : List (String × String) :=
    ("Intrinsic.rsqrtApprox", callsAt90
       "%a = call float @llvm.nvvm.rsqrt.approx.ftz.f(float 4.000000e+00)"
       "declare float @llvm.nvvm.rsqrt.approx.ftz.f(float)"),
+   ("Intrinsic.rcpApprox", callsAt90
+      "%a = call float @llvm.nvvm.rcp.approx.ftz.f(float 4.000000e+00)"
+      "declare float @llvm.nvvm.rcp.approx.ftz.f(float)"),
+   ("Intrinsic.approx", callsAt90
+      "%a = call float @llvm.nvvm.ex2.approx.ftz.f32(float 5.000000e-01)"
+      "declare float @llvm.nvvm.ex2.approx.ftz.f32(float)"),
+   ("Intrinsic.f8x2ToF16x2", callsAt90
+      "%a = call <2 x half> @llvm.nvvm.e4m3x2.to.f16x2.rn(i16 14462)"
+      "declare <2 x half> @llvm.nvvm.e4m3x2.to.f16x2.rn(i16)"),
+   ("Intrinsic.ffToF8x2", callsAt90
+      "%a = call i16 @llvm.nvvm.ff.to.e4m3x2.rn(float 1.000000e+00, float 4.480000e+02)"
+      "declare i16 @llvm.nvvm.ff.to.e4m3x2.rn(float, float)"),
    ("Intrinsic.lifetime", kernel "  %p = alloca i32, align 4\n\
       call void @llvm.lifetime.start.p0(ptr %p)\n\
       call void @llvm.lifetime.end.p0(ptr %p)\n"
@@ -166,8 +192,10 @@ def cases : List (String × String) :=
       "declare void @llvm.nvvm.griddepcontrol.launch.dependents()"),
    ("Intrinsic.cpAsyncCommit", callsAt90 "call void @llvm.nvvm.cp.async.commit.group()"
       "declare void @llvm.nvvm.cp.async.commit.group()"),
-   ("Intrinsic.cpAsyncWait", callsAt90 "call void @llvm.nvvm.cp.async.wait.group(i32 0)"
-      "declare void @llvm.nvvm.cp.async.wait.group(i32 immarg)"),
+   ("Intrinsic.cpAsyncWait", callsAt90 "call void @llvm.nvvm.cp.async.wait.group(i32 0)\n  \
+      call void @llvm.nvvm.cp.async.wait.all()"
+      "declare void @llvm.nvvm.cp.async.wait.group(i32 immarg)\n\
+      declare void @llvm.nvvm.cp.async.wait.all()"),
    ("Intrinsic.ldmatrix", kernelAt90
       "  %a = call { i32, i32, i32, i32 } @llvm.nvvm.ldmatrix.sync.aligned.m8n8.x4.b16.p3(\
       ptr addrspace(3) @s)\n"
@@ -184,6 +212,12 @@ def cases : List (String × String) :=
    ("Intrinsic.countZeros", calls "%a = call i32 @llvm.ctlz.i32(i32 2, i1 false)"
       "declare i32 @llvm.ctlz.i32(i32, i1 immarg)"),
    ("Intrinsic.prefetchTensormap", prefetchAt90),
+   ("Intrinsic.mbarrier", kernelAt90
+      "  call void @llvm.nvvm.mbarrier.init.p3(ptr addrspace(3) @s, i32 1, i32 0)\n"
+      "@s = internal addrspace(3) global [8 x i8] undef, align 8\n\
+      declare void @llvm.nvvm.mbarrier.init.p3(ptr addrspace(3), i32, i32 immarg range(i32 0, 2)) \
+      #0\n\
+      attributes #0 = { convergent nocallback nofree nosync nounwind willreturn }\n"),
    ("Intrinsic.trap", calls "call void @llvm.trap()" "declare void @llvm.trap() #0\n\
       attributes #0 = { cold noreturn nounwind memory(inaccessiblemem: write) }")]
 
@@ -270,9 +304,15 @@ Intrinsic.sreg: returns
 Intrinsic.laneid: returns
 Intrinsic.barrier: returns
 Intrinsic.shfl: returns
+Intrinsic.redux: returns
+Intrinsic.warp: returns
 Intrinsic.minmax: returns
 Intrinsic.fminmax: returns
 Intrinsic.rsqrtApprox: returns
+Intrinsic.rcpApprox: returns
+Intrinsic.approx: returns
+Intrinsic.f8x2ToF16x2: returns
+Intrinsic.ffToF8x2: returns
 Intrinsic.lifetime: returns
 Intrinsic.reduceAnd: returns
 Intrinsic.extract: returns
@@ -285,11 +325,78 @@ Intrinsic.ldmatrix: unsupported: ldmatrix in a grid
 Intrinsic.mma: unsupported: mma in a warp cut by its block of threads
 Intrinsic.countZeros: returns
 Intrinsic.prefetchTensormap: returns
+Intrinsic.mbarrier: unsupported: mbarrier operation in a grid (the grid holds no mbarrier object)
 Intrinsic.trap: aborts: llvm.trap: the program aborts
 -/
 #guard_msgs in
 #eval do
   for (k, src) in cases do IO.println s!"{k}: {outcome src}"
+
+/-- The kernel at sm_90 that initializes the mbarrier object `@s` with the count 1 and the
+layout operand `l`, the declaration's third parameter with the attributes `imm`. -/
+def mbarInit (l : Nat) (imm : String := " immarg range(i32 0, 2)") : String :=
+  kernelAt90
+    s!"  call void @llvm.nvvm.mbarrier.init.p3(ptr addrspace(3) @s, i32 1, i32 {l})\n"
+    ("@s = internal addrspace(3) global [8 x i8] undef, align 8\n" ++
+      s!"declare void @llvm.nvvm.mbarrier.init.p3(ptr addrspace(3), i32, i32{imm}) #0\n" ++
+      "attributes #0 = { convergent nocallback nofree nosync nounwind willreturn }\n")
+
+/-- Program `P` with each call's third operand, the constant `0`, made the constant `l` (a
+program the importer refuses for `l ≠ 0`). -/
+def setLayout (l : Nat) (P : Program) : Program :=
+  { P with module := { P.module with funcs := P.module.funcs.map fun f =>
+    { f with blocks := f.blocks.map fun b => { b with stmts := b.stmts.map fun st =>
+      match st.inst with
+      | .call fm r (.fn g) [a, c, (⟨t, .int 0⟩, at3)] =>
+        { st with inst := .call fm r (.fn g) [a, c, (⟨t, .int l⟩, at3)] }
+      | _ => st } } } }
+
+-- `mbarrier.init`'s layout operand: the importer refuses the layout 1, with the declaration's
+-- parameter `immarg range(i32 0, 2)` and without attributes, and reads the layout 0; the
+-- dispatch refuses a program built with the layout 1 at the call, and the layout 0 runs to the
+-- grid's refusal of every mbarrier operation (the row of `Intrinsic.mbarrier` above)
+#guard importMsg (mbarInit 1) == "unsupported: the call of '@llvm.nvvm.mbarrier.init.p3' in \
+  '@k' (block '%1', statement 0) gives mbarrier.init a layout operand other than the constant 0 \
+  (.layout::v0, the only mbarrier layout this library models; PTX ISA 9.5 section \
+  9.7.15.16.12)"
+#guard importMsg (mbarInit 1 "") == importMsg (mbarInit 1)
+#guard importMsg (mbarInit 0) == "ok"
+#guard importMsg (mbarInit 0 "") == "ok"
+#guard (match runText (mbarInit 0) 1 (fun p => [p]) 1 (edit := setLayout 1) with
+  | .error e => e
+  | .ok _ => "runs") == err (.unsupported "mbarrier.init with a layout operand other than the \
+    word 0 (.layout::v0, the only mbarrier layout this library models; PTX ISA 9.5 section \
+    9.7.15.16.12)")
+#guard (match runText (mbarInit 0) 1 (fun p => [p]) 1 (edit := setLayout 0) with
+  | .error e => e
+  | .ok _ => "runs") == err (.unsupported
+    "mbarrier operation in a grid (the grid holds no mbarrier object)")
+
+/-- `mbarInit`'s kernel with the layout operand the register `%r`, set by `%r = add i32 0, 0`
+just before the call, and the declaration's third parameter with the attributes `imm`. -/
+def mbarInitReg (imm : String := " immarg range(i32 0, 2)") : String :=
+  (mbarInit 0 imm).replace "  call void @llvm.nvvm.mbarrier.init.p3(ptr addrspace(3) @s, i32 1, i32 0)"
+    "  %r = add i32 0, 0\n  call void @llvm.nvvm.mbarrier.init.p3(ptr addrspace(3) @s, i32 1, i32 %r)"
+
+-- `mbarrier.init`'s layout operand is an immediate position (`Intrinsic.imm`): the importer
+-- refuses the register `%r = add i32 0, 0` there, with the declaration's parameter `immarg` and
+-- without it; a program built by hand from the parsed module of the declaration without `immarg`
+-- (in place of the imported `mbarInit 0`'s) is refused at the start (`Func.callsBad`)
+#guard importMsg mbarInitReg == "not well formed: argument 2 (from 0) of the call of \
+  '@llvm.nvvm.mbarrier.init.p3' in '@k' (block '%1', statement 1) is %r at type i32, not a \
+  constant, where the intrinsic takes a constant whatever its declaration says (LLVM's NVPTX \
+  Usage, llvm.nvvm.mbarrier.init: \"%layout is an immediate argument that accepts only 0 \
+  (layout::v0) or 1 (layout::v1)\", the .layout qualifier of the PTX ISA's mbarrier.init, section \
+  9.7.15.16.12; a constant integer, not undef or poison)"
+#guard importMsg (mbarInitReg "") == importMsg mbarInitReg
+#guard (match parse (Target.nvptx.layoutLine ++ mbarInitReg "").toUTF8 with
+  | .error e => e
+  | .ok m => match runText (mbarInit 0) 1 (fun p => [p]) 1 (edit := fun P =>
+      { P with module := m }) with
+    | .error e => e
+    | .ok _ => "runs") == err (.unsupported "a call of @llvm.nvvm.mbarrier.init.p3 whose \
+    argument 2 (from 0) is not a constant, where @llvm.nvvm.mbarrier.init.p3 takes one there \
+    (Func.immPos) in @k")
 
 -- every constructor of `Intrinsic` has a row
 run_meta do

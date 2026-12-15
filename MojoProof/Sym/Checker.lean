@@ -23,7 +23,11 @@ linear in the block's (one node per float constant and per statement, operands b
 `covers` holds when `summarize` gives the summary `S` and the obligations of `S` are the first
 conditions of `ds` (`List.isPrefixOf`: a check by position, linear).
 
-The fragment: `bin`, scalar integer `icmp`, `trunc` / `zext` / `sext`, the other casts that `castV`
+The fragment: `bin` (an operand that is a cast constant expression of a global,
+`Value.globCast`, such as `ptrtoint (ptr addrspace(3) @g to i64)`, before an `alloca`: its node
+`SNode.constAt`, which the start state holds, `stmtConsts`, valued at the entry memory, whose
+blocks' addresses the block's stores keep; `SState.opAt`), scalar integer `icmp`,
+`trunc` / `zext` / `sext`, the other casts that `castV`
 evaluates (`castOk`: not `fptoui`, `fptosi` or `inttoptr`; node `SNode.castAt`,
 at the statement's operator and types), `extractvalue`, `insertvalue` (`SNode.insert`),
 `extractelement` and `insertelement` (`SNode.eltAt`, `SNode.insEltAt`; an `insertvalue` or
@@ -39,8 +43,10 @@ contract` (in the fragment of `coversC`, whose float nodes carry their operands'
 operand, as `exec` evaluates both; not one that `selectBad` refuses, which `Func.check` refuses:
 flags but `contract` on a floating-point result, a condition that is not `i1` or `<n x i1>` with
 arms of `n` lanes, arms of different types; at a floating-point type, `Ty.floating`, not one with
-an arm that is a register at the block entry or an `fmul contract` node, `SState.noProd`, whose
-`fmul contract` operands `exec` forwards to the result, `selectProd`, while the node has none),
+an arm that is an `fmul contract` node, whose `fmul contract` operands `exec` forwards to the
+result, `selectProd`, while the node has none; with an arm that is a register at the block entry,
+which may carry some, `SState.noProd`, the node `SNode.selectR`, whose value is a fault unless
+`selectProd` gives the result none from the arms' operands at the valuation, `SState.armOk`),
 calls of a special register or of the lane number
 (a declaration that `P.intrinsics` names `sreg r d` or `laneid`, with no arguments and no
 fast-math flags, whose check before a call passes (`Func.callPreBad`: the written result type is
@@ -70,9 +76,12 @@ the entry memory's blocks' addresses, sizes and spaces, which the block's stores
 the effects before it (the memory it reads; their operands are nodes of the table before it,
 `SEff.before`); terminators `br`, `br i1` and `ret void`.
 A branch to blocks that start with `phi`s is `Exit.phi`: for each target, each `phi`'s incoming
-operand from this block must be a register, an integer constant or a float constant, and its
-obligation is that the operand evaluates (`SState.phiConds`; a float constant's obligation is that
-its node evaluates, which `decide` checks only when the kernel reduces `floatLit` of the literal).
+operand from this block must be a register, an integer constant, a float constant, or a constant
+its type alone gives (`zeroinitializer` at a type `Kernel.zeroTy` accepts, `undef`, `poison`; its node
+`SNode.constAt` of the `phi`'s operand, which the start state holds, `edgeConsts`), and its
+obligation is that the operand evaluates (`SState.phiConds`, `SState.phiOp`; a float constant's
+obligation is that its node evaluates, which `decide` checks only when the kernel reduces
+`floatLit` of the literal).
 Anything else (other calls among them) makes `summarize` fail. `summarize` and `covers` are
 `summarizeWith` and `coversWith` with the exit function `SState.exitAt`; `coversTo P fn lbl p0 d₀`
 is `coversWith` with `SState.exitTo`, whose `br i1` into blocks with `phi`s has the obligations of
@@ -165,6 +174,12 @@ no `fmul contract` node (`SVal.factors`). -/
 def SState.noProd (σ : SState) : SVal → Bool
   | .reg _ => false
   | x => (x.factors σ.nodes).isNone
+
+/-- Entry `x` is a register at the block entry or carries no `fmul contract` operands
+(`SState.noProd`): the arms `SNode.selectR` takes, whose `fmul contract` operands are those of
+the valuation (`SVal.prods`). -/
+def SState.armOk (σ : SState) (x : SVal) : Bool :=
+  x matches .reg _ || σ.noProd x
 
 /-- The entry of operand `a` of type `t`: a register's, an integer constant, the pointer
 constant `null` at a pointer type (`ptr null`, `ptr addrspace(N) null`: `SVal.null`), or for a
@@ -342,6 +357,15 @@ def SState.argsOps (σ : SState) (P : Program) (fm : FastMath) (ty : Ty) (g : St
     else none
   | _, _ => none
 
+/-- The entry of operand `a` of type `t`, operand `i` (`Inst.operands`) of the statement at
+position `pc` of block `lbl`: `SState.op`'s, else, for a cast constant expression of a global
+(`Value.globCast`) before an `alloca` of the block (a lifetime marker before it is taken: it
+makes no block), the node `SNode.constAt lbl pc i` of the table, whose value is the expression's
+at the entry memory (the start state holds one per such operand of the block, `stmtConsts`). -/
+def SState.opAt (σ : SState) (lbl pc i : Nat) (t : Ty) (a : Value) : Option SVal :=
+  (σ.op t a).or (if a.globCast && σ.effs.all (fun e => !(e matches .alloca ..)) then
+    (σ.nodes.findIdx? (· == .constAt lbl pc i)).map .node else none)
+
 /-- Statement `st` at position `pc` of block `lbl`, `n` statements after the entry, from state
 `σ`; `none` outside the fragment. With `contract` (`coversC`), `fmul contract` is in the
 fragment too; a float operator's node is `SNode.fbinOf` of its operands' `fmul contract` operand
@@ -357,8 +381,8 @@ def SState.stmt (P : Program) (lbl pc n : Nat) (σ : SState) (st : Stmt)
   if st.checkMd.isOk then
     match st.inst with
     | .bin op fl t a b => do
-      let x ← σ.op t a
-      let y ← σ.op t b
+      let x ← σ.opAt lbl pc 0 t a
+      let y ← σ.opAt lbl pc 1 t b
       pure (σ.def st.res (.bin op fl (P.layout.scalarBits t.elt) x y))
     | .icmp p (.int w) a b => if SEff.allocates σ.effs then
         -- after an `alloca`: on the memory the effects before it make
@@ -527,7 +551,10 @@ def SState.stmt (P : Program) (lbl pc n : Nat) (σ : SState) (st : Stmt)
         let x ← σ.op ct c
         let y ← σ.op t a
         let z ← σ.op t b
-        if t.floating && !(σ.noProd y && σ.noProd z) then none
+        if t.floating && !(σ.noProd y && σ.noProd z) then
+          -- an arm that is a register at the block entry: `SNode.selectR`, whose value checks
+          -- that the result carries no `fmul contract` operands; not an `fmul contract` node's
+          if σ.armOk y && σ.armOk z then pure (σ.def st.res (.selectR t x y z)) else none
         else pure (σ.def st.res (.select t x y z))
     | .call fm ty (.fn g) [(.mk ta a, []), (.mk tb b, [])] =>
       match P.module.funcs.find? (·.name == g), P.intrinsics.lookup g, σ.op ta a, σ.op tb b with
@@ -636,10 +663,69 @@ def litNodes (fn : Func) (lbl p0 : Nat) (b : LLVM.Block) : List SNode :=
   (((b.stmts.toList.drop p0).flatMap (·.inst.operands) ++
       (termDests b.term).flatMap (edgeOps fn lbl)).filterMap SNode.litOf).eraseDups
 
+/-- The constant nodes of the edges of terminator `tm` of block `lbl` of `fn`: for each block `d`
+the terminator branches to and each `phi` at the head of `d`, at position `pc`, whose operand for
+`lbl` (the first, as `enter` takes it) is a constant its type alone gives (`tyConst`:
+`zeroinitializer`, `undef` or `poison`), the node `SNode.constAt d pc i` of that operand, `i` its
+index among the `phi`'s operands (`Inst.operands`), without repeats. `SState.phiOp` finds them. -/
+def edgeConsts (fn : Func) (lbl : Nat) (tm : Term) : List SNode :=
+  ((termDests tm).flatMap fun d => match fn.blocks.find? (·.label == d) with
+    | some b => (b.stmts.toList.takeWhile (·.inst matches .phi _ _)).zipIdx.filterMap
+        fun (st, pc) => match st.inst with
+          | .phi _ inc => match inc.findIdx? (·.2 == lbl) with
+            | some i => match inc[i]? with
+              | some (v, _) => if tyConst v then some (.constAt d pc i) else none
+              | none => none
+            | none => none
+          | _ => none
+    | none => []).eraseDups
+
+/-- The constant nodes of the statements of block `b` (label `lbl`) from position `p0`: for each
+operand `i` (`Inst.operands`) of the statement at position `pc` that is a cast constant expression
+of a global (`Value.globCast`), the node `SNode.constAt lbl pc i`, in order. `SState.opAt` finds
+them. -/
+def stmtConsts (lbl p0 : Nat) (b : LLVM.Block) : List SNode :=
+  (b.stmts.toList.zipIdx.drop p0).flatMap fun (st, pc) =>
+    st.inst.operands.zipIdx.filterMap fun
+      | (.mk _ w, i) => if w.globCast then some (.constAt lbl pc i) else none
+
 /-- The state at the entry of block `b` (label `lbl`) of `fn` from position `p0`: `SState.init`
-with the table of the block's float constants (`litNodes`), which `SState.op` refers to. -/
+with the table of the block's float constants (`litNodes`), which `SState.op` refers to, then the
+constant nodes of its edges (`edgeConsts`), which `SState.phiOp` refers to, and of its statements
+(`stmtConsts`), which `SState.opAt` refers to. -/
 def SState.start (fn : Func) (lbl p0 : Nat) (b : LLVM.Block) : SState :=
-  { SState.init with nodes := litNodes fn lbl p0 b }
+  { SState.init with
+    nodes := litNodes fn lbl p0 b ++ edgeConsts fn lbl b.term ++ stmtConsts lbl p0 b }
+
+/-- Two constants that their type alone gives (`tyConst`) are the same one. -/
+def tyConstEq : Value → Value → Bool
+  | .zero, .zero | .undef, .undef | .poison, .poison => true
+  | _, _ => false
+
+/-- **Whether `zeroinitializer` of a type is a value `Layout.zero` gives**, read without
+recursion: an integer, float or pointer type, or a vector or an array of one
+(`Kernel.zeroTy_zero`); `false` for every other type. -/
+def Kernel.zeroTy : Ty → Bool
+  | .int _ | .fp _ | .ptr _ => true
+  | .vec _ t | .arr _ t => match t with
+    | .int _ | .fp _ | .ptr _ => true
+    | _ => false
+  | _ => false
+
+/-- Node `nd` is a constant's node `SNode.constAt l pc i` whose operand in `fn` (operand `i` of
+the statement at position `pc` of block `l`, `Inst.operands`) is the constant `v` at type `t`, one
+its type alone gives (`tyConst`), a `zeroinitializer` only at a type `Kernel.zeroTy` accepts. -/
+def SNode.constIs (fn : Func) (t : Ty) (v : Value) : SNode → Bool
+  | .constAt l pc i => match (fn.stmtAt l pc).bind (·.inst.operands[i]?) with
+    | some (.mk t' w) => decide (t' = t) && tyConstEq w v && (!(v matches .zero) || Kernel.zeroTy t)
+    | none => false
+  | _ => false
+
+/-- The entry of a `phi`'s operand `v` of type `t` on an edge of function `fn`: `SState.op`'s, else
+for a constant its type alone gives the first node of the table that `SNode.constIs` names it by
+(`SState.start` puts one per such operand of the block's edges, `edgeConsts`). -/
+def SState.phiOp (fn : Func) (σ : SState) (t : Ty) (v : Value) : Option SVal :=
+  (σ.op t v).or ((σ.nodes.findIdx? (SNode.constIs fn t v)).map .node)
 
 /-- The exit of terminator `tm` from state `σ`, with its obligations. -/
 def SState.exit (fn : Func) (σ : SState) : Term → Option (Exit × List Cond)
@@ -653,14 +739,15 @@ def SState.exit (fn : Func) (σ : SState) : Term → Option (Exit × List Cond)
 /-- The obligations of the edge from block `lbl` into block `d` of `fn`, from state `σ`: for
 each `phi` at the head of `d`, its metadata passes `checkMd` and its operand for `lbl` has an
 entry (`SState.op`: a register, an integer constant or a float constant's node) that evaluates
-(`Cond.ok`). `none` when `fn` has no block `d` or a `phi` has no such operand. -/
+(`Cond.ok`), or a constant its type alone gives with a node of the table (`SState.phiOp`). `none`
+when `fn` has no block `d` or a `phi` has no such operand. -/
 def SState.phiConds (fn : Func) (σ : SState) (lbl d : Nat) : Option (List Cond) :=
   match fn.blocks.find? (·.label == d) with
   | some b => (b.stmts.toList.takeWhile (·.inst matches .phi _ _)).mapM fun st =>
     if st.checkMd.isOk then
       match st.inst with
       | .phi t inc => match inc.find? (·.2 == lbl) with
-        | some (v, _) => (σ.op t v).map .ok
+        | some (v, _) => (σ.phiOp fn t v).map .ok
         | none => none
       | _ => none
     else none

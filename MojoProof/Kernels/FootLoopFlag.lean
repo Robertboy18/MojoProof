@@ -41,13 +41,16 @@ open MojoProof.LLVM MojoProof.Sem
 /-- **Whether node `nd`'s value reads the `fmul contract` operands of a valuation**
 (`Valuation.prods`): a float operation (`SNode.fbin`) with an operand that is a register, whose
 operands `SVal.prods` reads, or a float operation with product terms (`SNode.fbinP`) with such an
-operand and no term for it (`SVal.prodsWith` at `none`). No other node's value reads them
+operand and no term for it (`SVal.prodsWith` at `none`), or a `select` whose arms may carry them
+(`SNode.selectR`) with an arm that is a register. No other node's value reads them
 (`SNode.eval`, `SNode.evalMore`; `SNode.eval_prods_irrel`). -/
 def SNode.readsProds : SNode → Bool
   | .fbin _ _ _ _ (.reg _) _ => true
   | .fbin _ _ _ _ _ (.reg _) => true
   | .fbinP _ _ _ _ (.reg _) _ none _ => true
   | .fbinP _ _ _ _ _ (.reg _) _ none => true
+  | .selectR _ _ (.reg _) _ => true
+  | .selectR _ _ _ (.reg _) => true
   | _ => false
 
 /-- Whether no node of summary `S` reads the `fmul contract` operands (`SNode.readsProds`). -/
@@ -83,6 +86,12 @@ theorem SNode.eval_prods_irrel (V : Valuation) (p : Nat → Option (Val × Val))
       | none => cases a <;> cases b <;> cases pa <;> first | rfl | (simp [SNode.readsProds] at h)
       | some pq => simp only [SVal.prodsWith, prodVal, SVal.eval_prods_irrel]
     simp only [SNode.eval, SVal.eval_prods_irrel, ha, hb]
+  | selectR t c a b =>
+    have ha : a.prods { V with prods := p } = a.prods V := by
+      cases a <;> first | rfl | (simp [SNode.readsProds] at h)
+    have hb : b.prods { V with prods := p } = b.prods V := by
+      cases a <;> cases b <;> first | rfl | (simp [SNode.readsProds] at h)
+    simp only [SNode.eval, SNode.evalMore, SVal.eval_prods_irrel, ha, hb]
   | _ => rfl
 
 /-- **A table of nodes that read no product has the same values at either set of products**:

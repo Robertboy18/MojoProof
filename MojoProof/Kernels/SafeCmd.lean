@@ -228,7 +228,7 @@ def Kernel.admitsWalk (contract : Bool) (prog : Program) (fn : Func) (L : Launch
 
 /-- **The spec-free theorem from a table of block summaries, with or without
 `fmul contract`.** For every flag `contract`, program `prog`, kernel `fn` that is the module's
-`ptx_kernel` definition of its name (`Program.entry`, by default as at
+kernel definition of its name (`Program.entry`, by default as at
 `Kernel.safe_of_admits`), table
 `sums` that `MojoProof.Sym.coversTable contract` accepts (each summary the block checker's from
 after its block's `phi`s), fuel, and every launch `L`, arguments `args` and memory `m` whose

@@ -9,7 +9,7 @@ not hold them, so a path's readers (`Sym.Kernel.resolve`) find no entry for a `p
 The summary of block `l` on its edge to block `d` holds them:
 
 * `Sym.Summary.phiEntry` and `Sym.Summary.phiRegs`: the entries of `d`'s `phi`s for the operands
-  they take from `l`, in the summary's terms (`SState.op` at its nodes and register entries), the
+  they take from `l`, in the summary's terms (`SState.phiOp` at its nodes and register entries), the
   last `phi` first.
 * `Sym.Summary.edge`: the summary with those entries before its own and the exit `Exit.cond` of
   the same condition and targets; a summary whose exit is no `Exit.phi` is its own edge.
@@ -33,18 +33,19 @@ namespace MojoProof.Sym
 
 open MojoProof.LLVM MojoProof.Sem
 
-/-- **The entry of a `phi` on the edge from block `l`**, for summary `S` of block `l`: for a
-statement `st` with valid metadata (`Stmt.checkMd`) that is a `phi` of type `t` with result
-register `r`, the pair of `r` and the entry `SState.op` gives, at `S`'s nodes and register
-entries, for the operand the `phi` takes from `l`; `none` when `st` is no such `phi`, has no
-operand from `l` or the operand has no entry (`SState.op`: a register, an integer constant,
-`null` or a float constant with a node of `S`). -/
-def Summary.phiEntry (S : Summary) (l : Nat) (st : Stmt) : Option (Nat × SVal) :=
+/-- **The entry of a `phi` on the edge from block `l`**, for kernel `fn` and summary `S` of block
+`l`: for a statement `st` with valid metadata (`Stmt.checkMd`) that is a `phi` of type `t` with
+result register `r`, the pair of `r` and the entry `SState.phiOp` gives, at `S`'s nodes and
+register entries, for the operand the `phi` takes from `l`; `none` when `st` is no such `phi`, has
+no operand from `l` or the operand has no entry (`SState.phiOp`: a register, an integer constant,
+`null`, a float constant with a node of `S`, or a constant its type alone gives with a node of
+`S`, `SNode.constIs`). -/
+def Summary.phiEntry (fn : Func) (S : Summary) (l : Nat) (st : Stmt) : Option (Nat × SVal) :=
   if st.checkMd.isOk then
     match st.res, st.inst with
     | some r, .phi t inc => match inc.find? (·.2 == l) with
       | some (v, _) =>
-        ((⟨S.nodes, S.regs, [], [], false, false⟩ : SState).op t v).map fun x => (r, x)
+        ((⟨S.nodes, S.regs, [], [], false, false⟩ : SState).phiOp fn t v).map fun x => (r, x)
       | none => none
     | _, _ => none
   else none
@@ -54,7 +55,7 @@ target `d`: `Summary.phiEntry` of each `phi` at the head of block `d` of `fn` (t
 `enter` reads), the last first; `none` when `fn` has no block `d` or a `phi` has no entry. -/
 def Summary.phiRegs (fn : Func) (S : Summary) (l d : Nat) : Option (List (Nat × SVal)) :=
   match fn.blocks.find? (·.label == d) with
-  | some b => ((b.stmts.toList.takeWhile (·.inst matches .phi _ _)).mapM (S.phiEntry l)).map
+  | some b => ((b.stmts.toList.takeWhile (·.inst matches .phi _ _)).mapM (S.phiEntry fn l)).map
       List.reverse
   | none => none
 
@@ -148,11 +149,11 @@ values `ys`, and a fold that sets each statement's result to its value with no `
 operands (`Frame.set`, as `enter`'s), from a frame whose registers and `fmul contract` operands
 are `regVal` and `regProd` of entries `A ++ base`, gives those of `E0.reverse ++ (A ++ base)`:
 the later statement's entry first. -/
-theorem Summary.phis_ok {V : Valuation} {S : Summary} {l : Nat} {base : List (Nat × SVal)}
-    {g : Stmt → Except Fault Val}
-    (hg : ∀ st e, S.phiEntry l st = some e → ∀ y, e.2.eval V (vals V S.nodes) = .ok y →
+theorem Summary.phis_ok {fn : Func} {V : Valuation} {S : Summary} {l : Nat}
+    {base : List (Nat × SVal)} {g : Stmt → Except Fault Val}
+    (hg : ∀ st e, S.phiEntry fn l st = some e → ∀ y, e.2.eval V (vals V S.nodes) = .ok y →
       g st = .ok y ∧ st.res = some e.1) :
-    ∀ (phis : List Stmt) (E0 : List (Nat × SVal)), phis.mapM (S.phiEntry l) = some E0 →
+    ∀ (phis : List Stmt) (E0 : List (Nat × SVal)), phis.mapM (S.phiEntry fn l) = some E0 →
       (∀ p ∈ E0, ∃ v, p.2.eval V (vals V S.nodes) = .ok v) → ∀ {r : Except Fault (List Val)},
       phis.mapM g = r → ∃ ys, r = .ok ys ∧
         ∀ (F : Frame → Stmt × Val → Frame),
@@ -209,7 +210,8 @@ of `d`'s `phi`s on the edge from `f`'s block exist (`Summary.phiRegs`) and each 
 `S`'s node values, `enter` succeeds with a frame whose registers and `fmul contract` operands
 are those of the entries `E ++ S.regs` (`Summary.phis_ok`). -/
 theorem Summary.enter_edge {V : Valuation} {S : Summary} {d : Nat} {E : List (Nat × SVal)}
-    {s : Scope} {f : Frame} (hs : s.regs = f.regs)
+    {s : Scope} {f : Frame} (hs : s.regs = f.regs) (hl : s.layout = V.ctx.prog.layout)
+    (hfn : f.fn = V.fn)
     (hr : f.regs = regVal V (vals V S.nodes) S.regs) (hp : f.prods = regProd V S.regs)
     (hE : S.phiRegs f.fn f.label d = some E)
     (hok : ∀ p ∈ E, ∃ v, p.2.eval V (vals V S.nodes) = .ok v) :
@@ -239,8 +241,16 @@ theorem Summary.enter_edge {V : Valuation} {S : Summary} {d : Nat} {E : List (Na
           · rename_i v l' hf
             obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.1 he
             refine ⟨?_, hres⟩
-            simp only [isOk_unit hmd, hinst, hf, Summary.op_evalV (hs.trans hr) hx hy, bind,
-              Except.bind]
+            rcases SState.phiOp_cases hx with hx | ⟨j, nd, rfl, hj, hnd⟩
+            · simp only [isOk_unit hmd, hinst, hf, Summary.op_evalV (hs.trans hr) hx hy, bind,
+                Except.bind]
+            · -- a constant its type alone gives: its node's value (`SNode.constIs_eval`)
+              rw [hfn] at hnd
+              have hy' : nd.eval V (vals V (S.nodes.take j)) = .ok y := by
+                simpa only [SVal.eval, vals_getElem?, hj, Option.map_some, Option.getD_some]
+                  using hy
+              simp only [isOk_unit hmd, hinst, hf, (SNode.constIs_eval hnd hl).1 hy', bind,
+                Except.bind]
           · cases he
         · cases he
       · cases he
@@ -265,7 +275,7 @@ theorem Summary.intoWith_edge {fn : Func} {V : Valuation} {l d : Nat} {S S' : Su
     subst hfn
     obtain ⟨f', hf', hr, hp⟩ := Summary.enter_edge
       (s := V.ctx.scope (V.afterWith false S).mem (V.frameAtWith false l S) (V.k + S.len))
-      (f := V.frameAtWith false l S) rfl rfl rfl hE (hok E hE)
+      (f := V.frameAtWith false l S) rfl rfl rfl rfl rfl hE (hok E hE)
     have e1 : V.intoWith false l S =
         { V.afterWith false S with regs := f'.regs, prods := f'.prods } := by
       unfold Valuation.intoWith

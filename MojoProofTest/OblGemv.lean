@@ -29,9 +29,9 @@ Registers: `%k` is register `k` for `k ≤ 42`; `%53` (the trip count) is 54, `%
 * `entry_edge`: mojo_obl proves the premises of `%6` from statement 41 and of `%44`, and their
   edge into the header `%54` at position 2 (`EdgeWith true`), at every thread of every valid
   launch and every row `r < M`, with `M, K < 2 ^ 31` and the output buffer of `M` floats.
-* `entry_regs`: the header's registers after that edge by `obl_have`: the round 0, the sum `+0`
-  with no recorded product, the trip count `⌈K / 32⌉`, the row's offset `r K`, the lane, lane
-  0's flag, the output pointer and `K`, on the same memory.
+* `entry_regs_lane`, `entry_regs`: the header's registers after that edge by `obl_have`: the
+  round 0, the sum `+0` with no recorded product, the trip count `⌈K / 32⌉`, the row's offset
+  `r K`, the lane, lane 0's flag, the output pointer and `K`, on the same memory.
 * `entry_open`: the twin of `entry_edge` at the branch of `%6`, with `r < M` behind the
   irreducible `MojoProofTest.Obl.Below`: the direction of the branch is left open, as logged.
 * `roundA`: mojo_obl proves the premises of round `i` through `%70` (`RoundWith true` of `loopA`)
@@ -112,13 +112,34 @@ theorem entry_edge (L : Launch) (hL : L.Valid) (k : Nat) (c : Ctx) (hcp : c.prog
 `V` (`Valuation.roundWith true`, the edge's `phi`s included). A test definition. -/
 abbrev head (V : Valuation) : Valuation := Valuation.roundWith true 6 (gC 6 41) [gB 44 0] V
 
+/-- **The header's lane registers after the edge, by `obl_have`**, gemv_kernel, with
+`entry_regs`'s premises: the lane `%40` is `laneid` and lane 0's flag `%41` is `laneid = 0`
+(apart from `entry_regs`'s other registers, each declaration within the elaborator's budget). -/
+theorem entry_regs_lane (L : Launch) (hL : L.Valid) (k : Nat) (c : Ctx) (hcp : c.prog = gemv.prog)
+    (hce : c.env = L.env k) (s : Nat) (m : Mem) (f : Frame) (hf : f.fn = gemv.fn_0)
+    (M K r p0 : Nat) (hM : M < 2 ^ 31) (hK : K < 2 ^ 31) (hr : r < M)
+    (hr0 : f.regs 0 = some (.ptr ⟨p0, 0⟩))
+    (h11 : f.regs 11 = some (.bits 64 (BitVec.ofNat 64 K)))
+    (h35 : f.regs 35 = some (.vec [.bits 32 ((BitVec.ofNat 64 r).extractLsb' 0 32),
+      .bits 32 ((BitVec.ofNat 64 r).extractLsb' 32 32)]))
+    (hb0 : m.Buffer p0 (M * 4) 4 true) (hf0 : m.Fits gemv.prog.layout p0 (M * 4)) :
+    (head (Valuation.entry c s m f)).regs 40 =
+        some (.bits 64 (BitVec.ofNat 64 (L.env k).laneid)) ∧
+      (head (Valuation.entry c s m f)).regs 41 =
+        some (.ofBool (decide ((L.env k).laneid = 0))) := by
+  have h36 := row_node c s m f hf r h35
+  obl_have g40 : (head (Valuation.entry c s m f)).regs 40,
+    g41 : (head (Valuation.entry c s m f)).regs 41
+  exact ⟨g40, g41⟩
+
 /-- **The header's registers after the edge, by `obl_have`**, gemv_kernel, with the premises of
 `entry_edge` but the one on `%10` (the row guard's direction is not needed for the registers): at
 the header `%54` after `%6` from statement 41 and `%44`
 (`head`), the round `%55` is 0, the sum `%56` is `+0` with no recorded
 product, the trip count `%53` is `⌈K / 32⌉ = (K + 31) / 32`, the row's offset `%38` is `r K`, the
 lane `%40` is `laneid`, lane 0's flag `%41` is `laneid = 0`, the output pointer `%37` is element
-`r` of `p0` (4 bytes each), `%11` is `K`, and the memory is `m`. -/
+`r` of `p0` (4 bytes each), `%11` is `K`, and the memory is `m` (the lane's two by
+`entry_regs_lane`). -/
 theorem entry_regs (L : Launch) (hL : L.Valid) (k : Nat) (c : Ctx) (hcp : c.prog = gemv.prog)
     (hce : c.env = L.env k) (s : Nat) (m : Mem) (f : Frame) (hf : f.fn = gemv.fn_0)
     (M K r p0 : Nat) (hM : M < 2 ^ 31) (hK : K < 2 ^ 31) (hr : r < M)
@@ -143,9 +164,10 @@ theorem entry_regs (L : Launch) (hL : L.Valid) (k : Nat) (c : Ctx) (hcp : c.prog
   obl_have g58 : (head (Valuation.entry c s m f)).regs 58,
     g60 : (head (Valuation.entry c s m f)).regs 60, q60 : (head (Valuation.entry c s m f)).prods 60,
     g54 : (head (Valuation.entry c s m f)).regs 54, g38 : (head (Valuation.entry c s m f)).regs 38,
-    g40 : (head (Valuation.entry c s m f)).regs 40, g41 : (head (Valuation.entry c s m f)).regs 41,
     g37 : (head (Valuation.entry c s m f)).regs 37, g11 : (head (Valuation.entry c s m f)).regs 11,
     gm : (head (Valuation.entry c s m f)).mem
+  obtain ⟨g40, g41⟩ :=
+    entry_regs_lane L hL k c hcp hce s m f hf M K r p0 hM hK hr hr0 h11 h35 hb0 hf0
   refine ⟨g58, g60.trans (by kernel_rfl), q60, g54.trans (OblGevm.word_eq ?_), g38, g40, g41,
     g37.trans (by kernel_rfl), g11, gm⟩
   simp only [Nat.reducePow, Nat.reduceSub, Nat.reduceAdd]

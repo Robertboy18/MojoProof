@@ -6,6 +6,7 @@ ref: LLVM LangRef 24.0.0git #llvm-vector-reduce-and-intrinsic
 quote: "The ‘llvm.vector.reduce.and.*’ intrinsics do a bitwise AND reduction of a vector, returning the result as a scalar."
 lean: MojoProof.LLVM.Intrinsic.ofDecl, MojoProof.LLVM.Intrinsic, MojoProof.Sem.intrinsic, MojoProof.Sym.exec_argsOnly
 corpus: tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w4_bs1024_43a5be9b.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w4_bs128_2d84049c.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w4_bs256_b2a56671.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r1_ax0_w4_bs64_3aca57b2.nvptx.ll, tests/corpus/layernorm/ln_rowwise_block_t0_r2_ax1_w4_bs1024_e8108490.nvptx.ll
+files: 18
 tests: MojoProofTest.Rule, MojoProofTest.Corpus, MojoProofTest.Modelled
 upstream:
 level: L1
@@ -18,7 +19,7 @@ LangRef's section on the intrinsic (the quote is the section's first sentence). 
 
 ## Corpus
 
-18 of the 127 corpus files use it (18 uses); `corpus` lists the first 5 in path order. The members called: `llvm.vector.reduce.and.v2i1`, `llvm.vector.reduce.and.v4i1`.
+18 of the 128 corpus files use it (18 uses); `corpus` lists the first 5 in path order. The members called: `llvm.vector.reduce.and.v2i1`, `llvm.vector.reduce.and.v4i1`.
 
 ## Out of scope
 

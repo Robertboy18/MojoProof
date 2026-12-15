@@ -107,6 +107,23 @@ by 32 (indices in x, y, z order, x fastest). A thread's special registers come f
   as poison or `undef`) is undefined behavior; another lane's such mask counts as another mask.
   A shuffle orders no memory access: the trace records no completion of it, so accesses on both
   sides of it race (test "shuffle in a warp").
+* `redux.sync` (`Intrinsic.redux`) is supported as the shuffles are, with the full member mask
+  and the lanes of the warp inside its block of threads: it completes when every lane waits at
+  the same instruction with the same operation and mask, and each lane gets the reduction of the
+  lanes' operands (`reduxVal`; PTX ISA 9.5, section 9.7.15.13). Another mask, a returned lane
+  and a lane waiting at another collective call are unsupported, and an undefined mask of the
+  completing thread is undefined behavior. Like a shuffle it orders no memory access: the trace
+  records no completion of it.
+* `bar.warp.sync` and `vote.sync` (`Intrinsic.warp`; PTX ISA 9.5, sections 9.7.15.2 and
+  9.7.15.10) are supported as the shuffle is, with the full member mask and the lanes of the warp
+  inside the block taking part, the same refusals, and an undefined member mask undefined
+  behavior; a vote's result is `warpRes`'s. A warp barrier in a warp cut by its block (a last,
+  partial warp) is unsupported: section 9.7.15.2 waits for "all threads corresponding to
+  membermask", not only the non-exited ones as the shuffle, `redux.sync` and the votes do, and
+  the lanes past the block never reach it. The warp barrier is a sync point of the run (no lane
+  passes it before every lane has reached it), but the trace records no completion of it, so the
+  race check does not use the memory ordering PTX gives it: accesses of two lanes ordered only by
+  it race (test module `MojoProofTest.WarpVote`).
 * At an `mma` the participants are the 32 lanes of `n`'s warp, which must lie whole in its block
   of threads and wait at the same `mma` at the same instruction (`mmaRes`; another collective
   or a returned lane is unsupported), reached by the same decisions at its conditions, as for
@@ -161,9 +178,11 @@ namespace MojoProof.Sem
 open LLVM
 
 /-- A launch: the grid size in blocks and the block size in threads, by dimension, the bytes
-of dynamic shared memory and the accumulation policy of `mma`. -/
+of dynamic shared memory, the accumulation policy of `mma` and the cluster size in blocks, by
+dimension. -/
 structure Launch where
-  /-- Builds a launch from its grid, block and dynamic shared memory sizes and its `mma` policy. -/
+  /-- Builds a launch from its grid, block and dynamic shared memory sizes, its `mma` policy and
+  its cluster's sides. -/
   mk ::
   /-- The grid's size in blocks, by dimension. -/
   grid : Dim → Nat
@@ -174,6 +193,11 @@ structure Launch where
   /-- The accumulation policy of the device's `mma`, which the PTX ISA leaves open (`MmaAcc`;
   `gridAcc` by default). -/
   acc : MmaAcc := gridAcc
+  /-- The cluster's size in blocks, by dimension: 1 by default, a launch with no cluster (PTX ISA
+  9.5, section 2.2.2: "If the user specifies the cluster dimensions at launch time then it will be
+  treated as explicit cluster launch, otherwise it will be treated as implicit cluster launch with
+  default dimension 1x1x1"). The clusters tile the grid (`Launch.env`). -/
+  cluster : Dim → Nat := fun _ => 1
 
 /-- The number of points of a box of sides `d`. -/
 def volume (d : Dim → Nat) : Nat := d .x * d .y * d .z
@@ -184,13 +208,30 @@ def coord (d : Dim → Nat) (n : Nat) : Dim → Nat
   | .y => n / d .x % d .y
   | .z => n / (d .x * d .y) % d .z
 
-/-- The special registers of thread number `n`. -/
+/-- The special registers of thread number `n`. The cluster registers read the grid as tiled by
+clusters of `L.cluster` blocks, x fastest, as the block registers read the grid as tiled by
+blocks: in each dimension, a block's cluster is its index divided by the cluster's side
+(`%clusterid`), its index in the cluster the remainder (`%cluster_ctaid`), the grid has the
+grid's side divided by the cluster's clusters (`%nclusterid`), and a block's rank in its cluster
+(`%cluster_ctarank`) is its index in the cluster numbered x fastest, `x + X (y + Y z)`, of
+`X Y Z` ranks (`%cluster_nctarank`). PTX ISA 9.5 names the registers (sections 2.2.2 and 10.12
+to 10.17) and does not state this tiling or the order of the ranks: they are this library's
+reading (TRUST T29). The scalar registers (`SReg.scalar`) have the same value at every
+dimension. -/
 def Launch.env (L : Launch) (n : Nat) : Env where
   sreg r d := match r with
     | .tid => coord L.block (n % volume L.block) d
     | .ntid => L.block d
     | .ctaid => coord L.grid (n / volume L.block) d
     | .nctaid => L.grid d
+    | .clusterid => coord L.grid (n / volume L.block) d / L.cluster d
+    | .nclusterid => L.grid d / L.cluster d
+    | .clusterCtaid => coord L.grid (n / volume L.block) d % L.cluster d
+    | .clusterNctaid => L.cluster d
+    | .ctarank =>
+      let c := fun k => coord L.grid (n / volume L.block) k % L.cluster k
+      c .x + L.cluster .x * (c .y + L.cluster .y * c .z)
+    | .nctarank => volume L.cluster
   laneid := n % volume L.block % 32
 
 /-- The alignment of the dynamic shared block of globals `gs` in layout `l`: the largest of the
@@ -712,9 +753,10 @@ theorem _root_.MojoProof.LLVM.Func.checkArgs_eq {l : Layout} {m₁ m₂ : Mem} {
   rw [this]
 
 /-- The kernel named `fn.name` of `prog` launched with `L` on argument values `args` and memory
-`m`: the grid with every thread at the start of the module's `ptx_kernel` definition of that name
+`m`: the grid with every thread at the start of the module's kernel definition of that name
 (`Program.entry`; unsupported if there is none, so neither a helper nor a body that is not the
-module's runs; of `fn` itself only its name is read), and the context of each thread number. Every
+module's runs; of `fn` itself only its name is read; the kernel's check refuses a calling
+convention of another target than the module's, `Module.foreignConv`), and the context of each thread number. Every
 address comes from the skeleton choices `ch`: block of threads `b`'s shared memory reads
 `ch (Nat.pair (b + 2) i)`, thread `n`'s `byval` copies `ch (Nat.pair 0 (Nat.pair n i))` and its
 `alloca`s `ch (Nat.pair 1 (Nat.pair n j))` (`Ctx.addr`). Thread `n` gets the payload choices
@@ -1212,6 +1254,93 @@ def shflSource (mode : Shfl) (lane b c : Nat) : Nat :=
       (j, decide (j ≤ maxLane))
   if ok then j.toNat else lane
 
+/-- The 32-bit word of a scalar of 32 bits. -/
+def Val.word32? : Val → Option (BitVec 32)
+  | .bits 32 b => some b
+  | _ => none
+
+open FloatLib.Floats.Formats FloatLib.Floats.Formats.BinaryInterchange in
+/-- The value `redux.sync` of operation `o` writes to each participating lane, from the words
+`w :: ws` of the lanes' operands (PTX ISA 9.5, section 9.7.15.13: "redux.sync performs a reduction
+operation .op of the 32 bit source register src across all non-exited threads in the membermask.
+The result of the reduction operation is written to the 32 bit destination register dst"). On
+words: the sum modulo 2^32 ("For the .add operation result is truncated to 32 bits"), the bitwise and, or and exclusive
+or, and the least or greatest word, signed or unsigned. On binary32 (`Redux.fminmax`): the operands
+are read as FloatLib binary32 values, with the sign bit cleared under `.abs` ("If .abs qualifier is
+specified, then the absolute value of the input is considered for the reduction operation"); the
+non-NaN ones are reduced by IEEE 754-2019 `minimumNumber` or `maximumNumber`, which order `-0`
+below `+0` ("For .f32 instruction type, if the input value is 0.0 then +0.0 > -0.0"). The NaN
+rule: "If the .NaN qualifier is specified, then the result of the reduction operation is canonical
+NaN if the input to the reduction operation from any participating thread is NaN. In the absence of
+.NaN qualifier, only non-NaN values are considered for the reduction operation and the result will
+be canonical NaN when all inputs are NaNs." Where the section gives the canonical NaN the result
+here is `none`, which `reduxVal` refuses (unsupported): the section gives no binary32 encoding of
+the canonical NaN, and section 9.7.3 says "Single-precision instructions return an unspecified
+NaN", so the semantics chooses no value. This is conservative: `poison` would also be sound,
+since a defined NaN refines `poison` (LangRef, "Poison Values"), but refusing claims less. The
+operands are folded in lane order; the section names no order. -/
+def reduxOf (o : Redux) (w : BitVec 32) (ws : List (BitVec 32)) : Option Val :=
+  match o with
+  | .add => some (.bits 32 (ws.foldl (· + ·) w))
+  | .and => some (.bits 32 (ws.foldl (· &&& ·) w))
+  | .or => some (.bits 32 (ws.foldl (· ||| ·) w))
+  | .xor => some (.bits 32 (ws.foldl (· ^^^ ·) w))
+  | .minmax signed max =>
+    some (.bits 32
+      (ws.foldl (fun a b => if (if signed then a.slt b else a.ult b) == max then b else a) w))
+  | .fminmax max abs nan =>
+    let fs : List (Model FloatFormat.binary32) :=
+      (w :: ws).map fun w => Model.ofBits (if abs then w &&& 0x7FFFFFFF else w)
+    if nan && fs.any (·.isNaN) then none
+    else match fs.filter (!·.isNaN) with
+      | y :: rest =>
+        some (.ofFloat .float
+          (rest.foldl (if max then Model.maximumNumber else Model.minimumNumber) y))
+      | [] => none
+
+/-- **A reduction of words is a word**: `reduxOf` gives a scalar whenever it gives a value. -/
+theorem reduxOf_bits {o : Redux} {w : BitVec 32} {ws : List (BitVec 32)} {v : Val}
+    (h : reduxOf o w ws = some v) : ∃ n b, v = .bits n b := by
+  unfold reduxOf at h
+  split at h
+  all_goals try (cases h; exact ⟨_, _, rfl⟩)
+  dsimp only at h
+  repeat' split at h
+  all_goals cases h
+  all_goals exact ⟨_, _, rfl⟩
+
+/-- The value `redux.sync` of operation `o` writes to each participating lane, from the lanes'
+operands `xs` (`reduxOf` of their words): `poison` if one is `poison`; unsupported if one is
+`undef`, if one is no 32-bit word, if there is none, or where the result is PTX's canonical NaN
+(`reduxOf` gives `none`). -/
+def reduxVal (o : Redux) (xs : List Val) : Except Fault Val :=
+  if xs.any (· matches .undef) then throw (.unsupported "use of undef")
+  else if xs.any (· matches .poison) then pure .poison
+  else match xs.mapM Val.word32? with
+    | some (w :: ws) => match reduxOf o w ws with
+      | some v => pure v
+      | none => throw (.unsupported "redux.sync.f32 min or max whose result is PTX's canonical NaN \
+          (PTX ISA 9.5 section 9.7.15.13 gives no binary32 encoding of it)")
+    | some [] => throw (.unsupported "redux.sync with no participant")
+    | none => throw (.unsupported "redux.sync of an operand that is no 32-bit word")
+
+/-- **A reduction's value is `poison` or a scalar**, for every operation and operands:
+`reduxVal` gives no pointer, vector or aggregate. -/
+theorem reduxVal_ok {o : Redux} {xs : List Val} {v : Val} (h : reduxVal o xs = .ok v) :
+    v = .poison ∨ ∃ w b, v = .bits w b := by
+  unfold reduxVal at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+    exact .inl rfl
+  split at h
+  · split at h
+    · cases h
+      exact .inr (reduxOf_bits ‹_›)
+    · cases h
+  all_goals cases h
+
 /-- The threads `ns` of `ts` that wait, resumed with results `v` under their callees' return
 attributes in memory `m` (`withAttrs`). -/
 def resumeAll (l : Layout) (m : Mem) (ts : Array Status) (ns : List Nat) (v : Nat → Option Val) :
@@ -1289,6 +1418,45 @@ def mmaRes (A : MmaAcc) (sts : List (Option Status)) (p : Option (String × Nat 
     throw (.unsupported "mma operands the grid does not model")
   return some y
 
+/-- The result every lane of a warp barrier or vote `w` (`Intrinsic.warp`) resumes with, from the
+lanes `ps` that take part, each lane of the warp with its arguments after the member mask: none
+for `bar.warp.sync`, which has no result; for a vote, from the lanes' predicates (`Val.bit?`), as
+PTX ISA 9.5, section 9.7.15.10 gives them over "all non-exited threads in membermask" (here the
+lanes `ps`): `.all` true when every predicate is, `.any` when one is, `.uni` when all are equal,
+and `.ballot` the word whose bit `j` is lane `j`'s predicate ("copies the predicate from each
+thread in membermask into the corresponding bit position of destination register d, where the
+bit position corresponds to the thread's lane id"), 0 for a lane not in `ps`. A predicate that is
+not defined (poison or undef) is unsupported, this library's refusal: neither LangRef nor PTX says
+what a vote of one gives. -/
+def warpRes (w : WarpOp) (ps : List (Nat × List Val)) : Except Fault (Option Val) := do
+  if w = .sync then return none
+  let bs ← ps.mapM fun
+    | (j, [p]) => match p.bit? with
+      | some b => pure (j, b)
+      | none => throw (.unsupported "vote of a predicate that is not defined")
+    | _ => throw (.unsupported "vote with ill-typed arguments")
+  return some <| match w with
+    | .ballot => .bits 32 (BitVec.ofNat 32 (bs.map fun (j, b) => if b then 2 ^ j else 0).sum)
+    | .all => .ofBool (bs.all (·.2))
+    | .any => .ofBool (bs.any (·.2))
+    | .uni | .sync => .ofBool (bs.all (·.2) || bs.all (!·.2))
+
+/-- **A warp barrier or vote resumes with an integer or nothing**, for every form `w` and lanes
+`ps`: a result `warpRes` gives is `bits` (an `i32` ballot word or an `i1` vote). -/
+theorem warpRes_bits {w : WarpOp} {ps : List (Nat × List Val)} {v : Option Val}
+    (h : warpRes w ps = .ok v) : ∀ x, v = some x → ∃ k b, x = .bits k b := by
+  intro x hx
+  unfold warpRes at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  split at h
+  · cases h
+    cases hx
+  · split at h
+    · cases h
+    · cases h
+      cases hx
+      cases w <;> exact ⟨_, _, rfl⟩
+
 /-- The collective call thread `n` waits at, completed for all its participants (their results
 under the callee's return attributes, in thread `n`'s context), or `none`; `none` if thread `n`
 does not wait. Every participant is looked at, so a fault at one is the result even when another
@@ -1332,6 +1500,29 @@ still runs.
   at the check (`Intrinsic.minTarget`'s sm_70, this library's restriction; `Func.targetBad`).
   This sm_70 meaning is the shuffles' only: the barrier and `mma` are `.aligned` at every target,
   and their release compares the decisions (`Thread.decisions`).
+- At a warp barrier (`bar.warp.sync`) or a vote (`vote.sync`, `Intrinsic.warp`) the participants
+  are the lanes of `n`'s warp inside its block of threads, as at a shuffle, with the same
+  refusals: one that waits at another collective, or at this one with another form, mask or
+  instruction, or has returned, is unsupported, and so is a partial member mask of `n`; an
+  undefined member mask of `n` is undefined behavior ("The behavior of bar.warp.sync is undefined
+  if the executing thread is not in the membermask", PTX ISA 9.5, section 9.7.15.2; the same of
+  `vote.sync`, 9.7.15.10). A warp barrier in a warp cut by its block of threads (a last warp
+  with lanes past the block) is unsupported: section 9.7.15.2 has it "wait until all threads
+  corresponding to membermask have executed a bar.warp.sync", with no exception for threads that
+  do not run, and the full mask names lanes the block does not have, which never execute it; the
+  shuffle, `redux.sync` and the votes wait for "all non-exited threads corresponding to
+  membermask" (9.7.10.6, 9.7.15.13, 9.7.15.10), read here as the lanes inside the block, so a
+  cut warp's lanes complete them. If no lane faults and one runs, the result is `none`; if all
+  wait here, each resumes with `warpRes`'s result. As at a shuffle, the release at one site is the
+  sm_70 meaning of both ("wait until all threads corresponding to membermask have executed a
+  bar.warp.sync with the same membermask value", "wait until all non-exited threads corresponding
+  to membermask have executed vote.sync with the same qualifiers and same membermask value"), and
+  older targets are refused at the check (`Intrinsic.minTarget`). The warp barrier is a sync
+  point of the run: no lane passes it before every lane of the warp has reached it. It logs no
+  event (`Grid.fired`), so the race check (MojoProof/Sem/Race.lean), which orders
+  accesses by block barriers only, does not use the memory ordering PTX gives it ("bar.warp.sync
+  also guarantee memory ordering among threads participating in barrier"): two lanes' accesses
+  that only a warp barrier orders count as a race, stricter than PTX, never weaker.
 - At an `mma` the participants are the 32 lanes of `n`'s warp: a warp not whole in its block of
   threads, a lane that waits at another collective or instruction or has returned (`mmaRes`),
   and operands `mmaGrid` does not model are unsupported, and so are a lane at this instruction
@@ -1341,8 +1532,21 @@ still runs.
   9.7.16.5.14's rule). If no lane faults and one
   runs, the result is `none`; if all wait here, each lane resumes with its aggregate of D
   registers, from the launch's accumulation policy `L.acc`.
+- At a `redux.sync` the participants are those of a shuffle, the lanes of `n`'s warp inside its
+  block of threads, and the rules are the shuffle's: one that waits at another collective, or at
+  this one with another operation, mask or instruction, or has returned, is unsupported, as is a
+  partial member mask of `n`, and an undefined member mask of `n` is undefined behavior. If no
+  lane faults and one runs, the result is `none`; if all wait here, each resumes with the
+  reduction of their operands (`reduxVal`). Section 9.7.15.13 has `redux.sync` "wait until all
+  non-exited threads corresponding to membermask have executed redux.sync with the same
+  qualifiers and same membermask value before resuming execution", and requires sm_80, where the
+  release at one site is the shuffles' sm_70 meaning; "The behavior of redux.sync is undefined if
+  the executing thread is not in the membermask", which the full mask excludes.
 - `ldmatrix` (`.aligned` too, section 9.7.16.5.15, but not released here), and a collective call
-  with ill-typed arguments, are unsupported. -/
+  with ill-typed arguments, are unsupported.
+- A member of the mbarrier family (`Mbar`) that waits here is unsupported: the grid holds no
+  mbarrier object, whose phases and counts `MbarState` (MojoProof/Sem/Mbarrier.lean) models for
+  one object, so no thread gets past an `mbarrier.init` or an arrive. -/
 def Grid.fire (L : Launch) (c : Nat → Ctx) (g : Grid) (n : Nat) :
     Except Fault (Option Grid) := do
   let some (.wait t i args _) := g.threads[n]? | return none
@@ -1394,6 +1598,46 @@ def Grid.fire (L : Launch) (c : Nat → Ctx) (g : Grid) (n : Nat) :
     let res (k : Nat) : Option Val :=
       (parts.find? (base + ·.1 = k)).map fun (j, _, b, c) => src (shflSource mode j b c)
     return some { g with threads := ← resumeAll l g.mem g.threads (parts.map (base + ·.1)) res }
+  | .redux op, [_, msk] =>
+    let some mask := msk.word? | throw (.ub "redux.sync member mask not defined")
+    unless mask = 2 ^ 32 - 1 do throw (.unsupported "redux.sync with a partial member mask")
+    let lane := n % size % 32
+    let base := n - lane
+    let lanes := (List.range 32).filter fun j => n % size - lane + j < size
+    let parts : List (Option (Nat × Val)) ← lanes.mapM fun j =>
+      match g.threads[base + j]? with
+      | some (Status.wait t' (.redux op') [a, msk'] _) =>
+        if op' = op ∧ msk'.word? = some mask ∧ t'.at = t.at then pure (some (j, a))
+        else throw (.unsupported "lanes of a warp at different collectives")
+      | some (Status.wait ..) => throw (.unsupported "lanes of a warp at different collectives")
+      | some .done => throw (.unsupported "redux.sync in a warp with a returned lane")
+      | _ => pure none
+    let some parts := parts.mapM id | return none
+    let r ← reduxVal op (parts.map (·.2))
+    let res (_ : Nat) : Option Val := some r
+    return some { g with threads := ← resumeAll l g.mem g.threads (parts.map (base + ·.1)) res }
+  | .warp w, msk :: _ =>
+    let some mask := msk.word? | throw (.ub "warp barrier or vote member mask not defined")
+    unless mask = 2 ^ 32 - 1 do
+      throw (.unsupported "warp barrier or vote with a partial member mask")
+    let lane := n % size % 32
+    let base := n - lane
+    unless w ≠ .sync ∨ n % size - lane + 32 ≤ size do
+      throw (.unsupported "bar.warp.sync with the full member mask in a warp cut by its block of \
+        threads (PTX ISA 9.7.15.2 waits for all threads of the member mask)")
+    let lanes := (List.range 32).filter fun j => n % size - lane + j < size
+    let parts : List (Option (Nat × List Val)) ← lanes.mapM fun j =>
+      match g.threads[base + j]? with
+      | some (Status.wait t' (.warp w') (msk' :: ps) _) =>
+        if w' = w ∧ msk'.word? = some mask ∧ t'.at = t.at then pure (some (j, ps))
+        else throw (.unsupported "lanes of a warp at different collectives")
+      | some (Status.wait ..) => throw (.unsupported "lanes of a warp at different collectives")
+      | some .done => throw (.unsupported "warp barrier or vote in a warp with a returned lane")
+      | _ => pure none
+    let some parts := parts.mapM id | return none
+    let v ← warpRes w parts
+    let ts ← resumeAll l g.mem g.threads (parts.map (base + ·.1)) fun _ => v
+    return some { g with threads := ts }
   | .mma v, _ =>
     let lane := n % size % 32
     let base := n - lane
@@ -1406,6 +1650,8 @@ def Grid.fire (L : Launch) (c : Nat → Ctx) (g : Grid) (n : Nat) :
     let lanes := (List.range 32).map (base + ·)
     return some { g with threads := ← resumeAll l g.mem g.threads lanes res }
   | .ldmatrix _, _ => throw (.unsupported "ldmatrix in a grid")
+  | .mbarrier _, _ => throw (.unsupported "mbarrier operation in a grid (the grid holds no \
+      mbarrier object)")
   | _, _ => throw (.unsupported "collective call with ill-typed arguments")
 
 /-- **The `mma` results come from lanes that all wait at it**, for every policy, statuses,

@@ -240,8 +240,10 @@ theorem Kernel.Foot.effAt_reach {P : Program} {fn : Func}
         · cases hgd
         obtain ⟨qs, hqs, hyy, hcq, hdest⟩ := Valuation.taken_at_dests hd (hsplit.trans hs₁)
         rw [List.append_nil, ← hcq] at hgc
-        obtain ⟨hlt, hct⟩ := Kernel.Foot.Pre.bound_lt hF hL hP hkn hx hqs (hp₂.trans hq₁) hPr
-          hfnV hE hyg hky hgc (by rw [hyy]; exact hty) hdest hsF hrs
+        obtain ⟨hlt, hct⟩ := Kernel.Foot.Pre.bound_lt (i := Kernel.cellOf fn L k) hF hP hx hqs
+          (hp₂.trans hq₁) hky (fun _ hu => Kernel.isGidxAny_eval hF hL hkn
+            (Kernel.noPhi_prefix hx (hp₂.trans hq₁)) hyg hPr hfnV hE hu)
+          hgc (by rw [hyy]; exact hty) hdest hsF hrs
         have htw : ∀ t, tw = some t → Kernel.cellOf fn L k < 2 ^ (t - 1) := fun t ht =>
           lt_of_lt_of_le hlt (hct t ht)
         refine ⟨_, Kernel.indexKey_eval hF hL hkn (hxq hq₁) hik htw hPr hfnV hE hxi, hlt, hwr,

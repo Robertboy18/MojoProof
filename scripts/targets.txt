@@ -9,6 +9,16 @@ MojoProof.Sem.rpow_le_rsqrtErr
 MojoProof.Sem.rsqrtNear_iff
 MojoProof.Sem.rsqrtOk_of_rsqrt
 MojoProof.Sem.rsqrt_toNatBits
+MojoProof.Sem.rcpOk_of_rcp
+MojoProof.Sem.rcp_toNatBits
+MojoProof.Sem.ex2Cmp_eq
+MojoProof.Sem.lg2Cmp_eq
+MojoProof.Sem.between_iff
+MojoProof.Sem.sqrtNear_iff
+MojoProof.Sem.approx_toNatBits
+MojoProof.Sem.approxOk_approx_ex2
+MojoProof.Sem.f8ToHalf_exact
+MojoProof.Sem.toF8_finite
 MojoProof.Sem.contract_error
 MojoProof.Sem.isProd_withFlags
 MojoProof.Sem.rsqrtOk_rSqrt
@@ -828,3 +838,22 @@ MojoProof.Sym.FrameSteps.coversPath
 MojoProof.Sym.step_stmt_exec
 MojoProof.Sym.step_term_enter
 MojoProof.Sym.FrameSteps.phis
+# the literal-offset reader's value, its keyed index's value, its offsets' injectivity premises,
+# its cells' injectivity and the race step's premise at offsets with partners, which the
+# footprint's multi-cell reader will read and no proof reads yet (MojoProof/Kernels/FootOff)
+MojoProof.Sym.Kernel.offOf_eval
+MojoProof.Sym.Kernel.offKey_eval
+MojoProof.Sym.Kernel.Foot.offCell_inj
+MojoProof.Sym.Kernel.offOf_ok
+MojoProof.Sym.Kernel.Foot.Excl.of_offPair
+MojoProof.Sym.Kernel.offPair_zero
+# the mask test at no bound on the block, kept under its name beside Kernel.maskCap_eq, which the
+# proofs read in its place (MojoProof/Kernels/FootEvalGidx)
+MojoProof.Sym.Kernel.maskLit_eq
+# the off-target check of a module alone with the flags removed, kept under its name beside
+# Module.contractOff_offTargetAt, which the proofs read in its place (MojoProof/Sem/ContractOff)
+MojoProof.LLVM.Module.contractOff_offTargetBad
+MojoProof.Sem.MbarState.init_valid
+MojoProof.Sem.MbarState.step_valid
+MojoProof.Sem.MbarState.wait_after_arrivals
+MojoProof.Sem.MbarState.arrives_run

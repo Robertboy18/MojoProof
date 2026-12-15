@@ -24,8 +24,13 @@ restored (`MojoProof.Sym.rollback`), so that none of its declarations is one of 
   MojoProofTest/GemvLoopTail.lean's (from position 1).
 * `import_spec` with a name it declares taken (`Taken`: `readOut_sum`; `Collide`: the importer's
   own, `sumImp`, whose `eq` case closes; `CollideOpen`: the importer's own, whose `eq` case is
-  open): the command checks every name it declares first and fails at the taken one with that
-  error alone, no warning, and the constant declared before it keeps its type and value; and with
+  open; `Rooted`: the importer's `_root_.Existing.sumImp`, resolved from the root, whose `eq` case
+  is open): the command checks every name it declares first, as Lean resolves it, and fails at the
+  taken one with that error alone, no warning, and the constant declared before it keeps its type
+  and value; with one name for two roles (`AsReader`: the importer named `readIn`, whose `eq`
+  case is open): the command fails naming both roles; with the importer named like a declaration
+  the source type's inductive adds (`AuxName`: `SumOp.casesOn`, whose `eq` case is open): the
+  importer under its own name does not elaborate, and the command fails at it, no warning; and with
   a reading that does not elaborate (`Unread`: a name that is not declared): the inductive type,
   `denote`, `translate` and the readings are added before the error. Accepted: `Kept`, with the
   importer. The importer dropped with its warning is no error (`Open`, as
@@ -179,10 +184,55 @@ import_spec sumImp g mono : SumOp (n : ℕ) where
     from fun i => v i.rev
     at fun _ => y
 end CollideOpen
+
+namespace AsReader
+/-- error: import_spec: the input reader and the importer are both named
+`MojoProofTest.Rollback.AsReader.readIn` -/
+#guard_msgs (whitespace := lax) in
+/-- Twice the sum's importer, named like the input reader: its `eq` case is open (as `Open`'s),
+and the command fails at the one name for two roles, with no warning. -/
+import_spec readIn g mono : SumOp (n : ℕ) where
+  /-- Twice the sum of a real vector. -/
+  | sum (v : Fin n → ℝ) → (y : ℝ) := 2 * ∑ i, v i
+    ↦ MojoProof.Core.Spec.sumReal g mono
+    from fun i => v i.rev
+    at fun _ => y
+end AsReader
+
+/-- The name an importer written `_root_.Existing.sumImp` declares, in any namespace, taken. -/
+def _root_.Existing.sumImp : String := "the rooted importer, taken"
+
+namespace Rooted
+/-- error: `Existing.sumImp` has already been declared -/
+#guard_msgs in
+/-- Twice the sum's importer, under a `_root_.` name taken: its `eq` case is open, and the
+command fails at the name it resolves to, with no warning. -/
+import_spec _root_.Existing.sumImp g mono : SumOp (n : ℕ) where
+  /-- Twice the sum of a real vector. -/
+  | sum (v : Fin n → ℝ) → (y : ℝ) := 2 * ∑ i, v i
+    ↦ MojoProof.Core.Spec.sumReal g mono
+    from fun i => v i.rev
+    at fun _ => y
+end Rooted
+
+namespace AuxName
+/-- error: `MojoProofTest.Rollback.AuxName.SumOp.casesOn` has already been declared -/
+#guard_msgs in
+/-- Twice the sum's importer, named like the source type's `casesOn`, which the inductive
+declares (so the name is free before the command): its `eq` case is open, and the importer under
+its own name does not elaborate, so the command fails, with no warning. -/
+import_spec SumOp.casesOn g mono : SumOp (n : ℕ) where
+  /-- Twice the sum of a real vector. -/
+  | sum (v : Fin n → ℝ) → (y : ℝ) := 2 * ∑ i, v i
+    ↦ MojoProof.Core.Spec.sumReal g mono
+    from fun i => v i.rev
+    at fun _ => y
+end AuxName
 end Spec
 
--- The name taken before the refused command keeps its value.
+-- The names taken before the refused commands keep their values.
 #guard CollideOpen.sumImp == "the importer, taken before an open eq"
+#guard Existing.sumImp == "the rooted importer, taken"
 
 -- The refusals add nothing: no declaration of this module is under a refused command's names
 -- but the names taken before it; the accepted runs' names are declared, and the dropped importer
@@ -192,7 +242,8 @@ run_cmd do
   let env ← getEnv
   let r (n : Name) : Name := `MojoProofTest.Rollback ++ n
   let kept := env.constants.map₂.toList.filterMap fun (n, _) =>
-    if [r `clashF, r `clashS_0, r `Taken, r `Unread, r `Collide, r `CollideOpen].any
+    if [r `clashF, r `clashS_0, r `Taken, r `Unread, r `Collide, r `CollideOpen, r `AsReader,
+        r `Rooted, r `AuxName].any
         (·.isPrefixOf n) && n != r `Taken.readOut_sum && n != r `Collide.sumImp &&
         n != r `CollideOpen.sumImp then some n else none
   unless kept.isEmpty do throwError "kept after a refusal: {kept}"
@@ -202,5 +253,7 @@ run_cmd do
   if env.contains (r `Open.sumImp) then throwError "Open.sumImp is declared"
   unless (env.find? (r `CollideOpen.sumImp)).any (·.type == .const ``String []) do
     throwError "CollideOpen.sumImp is not the string declared before the command"
+  unless (env.find? `Existing.sumImp).any (·.type == .const ``String []) do
+    throwError "Existing.sumImp is not the string declared before the command"
 
 end MojoProofTest.Rollback

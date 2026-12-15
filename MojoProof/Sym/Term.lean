@@ -132,6 +132,16 @@ def tyConst : Value → Bool
   | .zero | .undef | .poison => true
   | _ => false
 
+/-- A cast constant expression of a global: `op (ptr addrspace(a) @g to t)` with an operator
+LangRef allows in a constant expression (`CastOp.const`), such as `ptrtoint (ptr addrspace(3) @g
+to i64)`. LangRef, "Constant Expressions": "`ptrtoint (CST to TYPE)`: Perform the ptrtoint
+operation on constants" (and likewise `trunc`, `inttoptr`, `bitcast`, `addrspacecast`). Its value
+(`evalV`, `castV`) reads the layout, the global's address and the memory's blocks, no register and
+no oracle number. -/
+def _root_.MojoProof.LLVM.Value.globCast : Value → Bool
+  | .cast op (.mk (.ptr _) (.glob _)) _ => op.const
+  | _ => false
+
 /-- A node of the table (see the module docstring). -/
 inductive SNode where
   /-- Integer operator `op` with flags `fl` at width `w` (lane by lane). -/
@@ -187,8 +197,10 @@ inductive SNode where
   | loadAfter (lbl pc : Nat) (p : SVal) (es : List SEff)
   /-- The constant that operand `i` (`Inst.operands`) of the statement at position `pc` of block
   `lbl` is, when its type alone gives its value (`tyConst`: `zeroinitializer`, `undef` or
-  `poison`): the value `evalV` gives the constant at the operand's type. It names the statement,
-  not the type, so the node's equality compares numbers only. -/
+  `poison`): the value `evalV` gives the constant at the operand's type; or, for a cast constant
+  expression of a global (`Value.globCast`, such as `ptrtoint (ptr addrspace(3) @g to i64)`),
+  the value `evalV` gives it in `Valuation.scope0`, at the entry memory and the context's
+  globals. It names the statement, not the type, so the node's equality compares numbers only. -/
   | constAt (lbl pc i : Nat)
   /-- `insertvalue` of `b` into the aggregate `a` at indices `is`. -/
   | insert (is : List Nat) (a b : SVal)
@@ -229,6 +241,12 @@ inductive SNode where
   the `ret` operand's (`exec` sets the result register with no record). It names no statement.
   No summary of the block checker has one yet: it refuses the call of a function with blocks. -/
   | arg (x : SVal)
+  /-- `select` on condition `c` of `a` and `b`, values of floating-point type `t`, as `select`,
+  whose arms may be registers at the block entry, which may carry `fmul contract` operands
+  (`SVal.prods`): its value is `selectV t`'s when `selectProd` gives the result none from the
+  arms' operands, as `exec` records them (`Frame.prodOf`), and a fault otherwise, so its
+  obligation holds only where the result carries no `fmul contract` operands. -/
+  | selectR (t : Ty) (c a b : SVal)
   deriving DecidableEq, Repr, Inhabited
 
 /-- The operand terms of node `nd` when it is an `fmul contract` (an `fbin` or `fbinP` node with
@@ -436,9 +454,9 @@ theorem SEff.blocks_eq_nil {V : Valuation} {es : List SEff} (h : SEff.allocates 
 
 /-- The value of node `nd` under valuation `V`, given the values `vs` of the nodes before it,
 for the nodes of `SNode.eval`'s last case (`constAt`, `insert`, `eltAt`, `insEltAt`, `gepN`,
-`fresh`, `icmpAfter`, `castAfter`, `gepAfter`, `gepNAfter` and `callAt`), with the faults of the
-instruction each stands for; a fault for the others, which `SNode.eval` takes before.
-(`SNode.eval` takes these eleven in one case, which keeps its unfolding small.) -/
+`fresh`, `icmpAfter`, `castAfter`, `gepAfter`, `gepNAfter`, `callAt` and `selectR`), with the
+faults of the instruction each stands for; a fault for the others, which `SNode.eval` takes
+before. (`SNode.eval` takes these twelve in one case, which keeps its unfolding small.) -/
 def SNode.evalMore (V : Valuation) (vs : List (Except Fault Val)) : SNode → Except Fault Val
   | .constAt lbl pc i => match V.stmt lbl pc with
     | some st => match st.inst.operands[i]? with
@@ -447,7 +465,9 @@ def SNode.evalMore (V : Valuation) (vs : List (Except Fault Val)) : SNode → Ex
         | none => throw (.unsupported "zeroinitializer of this type")
       | some (.mk t .undef) => pure (fill .undef t)
       | some (.mk t .poison) => pure (fill .poison t)
-      | _ => throw (.unsupported "symbolic constant at no constant operand")
+      | some (.mk t w) => if w.globCast then evalV V.scope0 t w
+        else throw (.unsupported "symbolic constant at no constant operand")
+      | none => throw (.unsupported "symbolic constant at no constant operand")
     | none => throw (.unsupported "symbolic constant at no statement")
   | .insert is a b => do insertV (← a.eval V vs) (← b.eval V vs) is
   | .eltAt lbl pc a i => match V.stmt lbl pc with
@@ -500,6 +520,13 @@ def SNode.evalMore (V : Valuation) (vs : List (Except Fault Val)) : SNode → Ex
         else pure v
       | _, _ => throw (.unsupported "symbolic call of no intrinsic")
     | _ => throw (.unsupported "symbolic call at no call")
+  | .selectR t c a b => do
+    let x ← c.eval V vs
+    let y ← a.eval V vs
+    let z ← b.eval V vs
+    if (selectProd t x (a.prods V) (b.prods V)).isSome then
+      throw (.unsupported "symbolic select whose arms carry fmul contract operands")
+    else selectV t x y z
   | _ => throw (.unsupported "a node SNode.eval takes before its last case")
 
 /-- The value of node `nd` under valuation `V`, given the values `vs` of the nodes before it,

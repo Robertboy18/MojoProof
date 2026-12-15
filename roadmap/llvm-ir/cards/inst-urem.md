@@ -6,6 +6,7 @@ ref: LLVM LangRef 24.0.0git #urem-instruction
 quote: "The ‘urem’ instruction returns the remainder from the unsigned division of its two arguments."
 lean: MojoProof.LLVM.Parser.inst, MojoProof.LLVM.Inst, MojoProof.Sem.exec, MojoProof.Sem.intBin, MojoProof.Sym.exec_bin
 corpus: tests/corpus/mgemm/g_matmul_split_k_reduce_r2_w16_b256_gs_False_fee81d5b.nvptx.ll, tests/corpus/mgemm/g_matmul_split_k_reduce_r2_w16_b256_gs_True_2e0d4661.nvptx.ll, tests/corpus/mgemm/g_matmul_split_k_reduce_r2_w4_b256_gs_False_506bb3e7.nvptx.ll, tests/corpus/mgemm/g_matmul_split_k_reduce_r2_w4_b256_gs_True_02035925.nvptx.ll, tests/corpus/mgemm/g_matmul_split_k_reduce_r2_w8_b256_gs_False_ce81e313.nvptx.ll
+files: 30
 tests: MojoProofTest.Rule, MojoProofTest.Corpus, MojoProofTest.Modelled
 upstream:
 level: L1
@@ -18,7 +19,7 @@ LangRef's section on `urem` (the quote is the first sentence of its overview). T
 
 ## Corpus
 
-30 of the 127 corpus files use it (186 uses); `corpus` lists the first 5 in path order.
+30 of the 128 corpus files use it (186 uses); `corpus` lists the first 5 in path order.
 
 ## Out of scope
 

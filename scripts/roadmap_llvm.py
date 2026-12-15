@@ -35,14 +35,17 @@ The cards are generated, not written by hand. The inputs are:
   (`lake env lean --run scripts/L3Programs.lean --check`); this script only reads it.
 
 It writes one card per opcode the corpus uses, one per intrinsic family the corpus calls, one
-per form of inline assembly the importer accepts (the `AsmCall.text` arms of
-MojoProof/LLVM/Asm.lean, L0: the semantics faults at the call), and one per construct the
-importer refuses (each distinct reason of REFUSALS.tsv, and each explicit refusal of the parser),
-and the area's README.md.
+per form of inline assembly the importer accepts and one per family of forms it expands (the
+table MojoProofTest/AsmForms.lean pins: the `AsmCall` forms, L0, since the semantics faults at the
+call, and the `PredAsm`, `ReduxAsm` and `CvtAsm` families, L0, since no row of
+MojoProofTest/Modelled.lean runs a kernel of the call), and one per construct the importer
+refuses (each distinct reason of REFUSALS.tsv, and each explicit refusal of the parser), and the
+area's README.md.
 
 An opcode or family card is L1 only if the semantics runs the construct: its row of
 MojoProofTest/Modelled.lean's table says `returns`, that is, the grid evaluator ran a kernel of the
-construct (one block of one thread, a straight-line body) until every thread returned. Any other
+construct (one block of one thread, a straight-line body) until every thread returned, or says
+the stop that is the construct's meaning (`MEANT`: `llvm.trap`'s abort). Any other
 row (the run stops with `unsupported`, or with another fault, or does not start) makes the card
 L0, "parsed, not modelled": its `lean` is `not stated yet` and its body names the importer's
 declarations and the row. Its open work reports the row as that test kernel's failure, and joins
@@ -207,6 +210,7 @@ QUOTES = {
                            'integers.',
     'llvm-maxnum-intrinsic': 'The ‘llvm.maxnum.*’ intrinsics return the maximum of the two '
                              'arguments.',
+    'llvm-trap-intrinsic': 'The ‘llvm.trap’ intrinsic.',
     'llvm-lifetime-start-intrinsic': 'The ‘llvm.lifetime.start’ intrinsic specifies the start of a '
                                      'memory object’s lifetime.',
     'llvm-vector-reduce-and-intrinsic': 'The ‘llvm.vector.reduce.and.*’ intrinsics do a bitwise '
@@ -223,6 +227,9 @@ QUOTES = {
     'data-movement-and-conversion-instructions-shfl-sync':
         'Register data shuffle within threads of a warp.',
     'floating-point-instructions-rsqrt': 'Take the reciprocal of the square root of a value.',
+    'floating-point-instructions-ex2': 'Find the base-2 exponential of a value.',
+    'floating-point-instructions-lg2': 'Find the base-2 logarithm of a value.',
+    'floating-point-instructions-sqrt': 'Take the square root of a value.',
     'parallel-synchronization-and-communication-instructions-griddepcontrol':
         'Control execution of dependent grids.',
     'data-movement-and-conversion-instructions-cp-async-commit-group':
@@ -235,6 +242,17 @@ QUOTES = {
     'data-movement-and-conversion-instructions-cvt': 'Convert a value from one type to another.',
     'data-movement-and-conversion-instructions-cp-async':
         'Initiates an asynchronous copy operation from one state space to another.',
+    'parallel-synchronization-and-communication-instructions-mbarrier-test-wait-try-wait':
+        'Checks whether the mbarrier object has completed the phase.',
+    'parallel-synchronization-and-communication-instructions-mbarrier-arrive':
+        'Performs arrive-on operation on the mbarrier object.',
+    'data-movement-and-conversion-instructions-ld':
+        'Load a register variable from an addressable state space variable.',
+    'data-movement-and-conversion-instructions-st':
+        'Store data to an addressable state space variable.',
+    'parallel-synchronization-and-communication-instructions-redux-sync':
+        'Perform reduction operation on the data from each predicated active thread in the thread '
+        'group.',
 }
 PTX_ANCHORS = {a for a in QUOTES if not a.endswith(('-instruction', '-intrinsic'))}
 
@@ -253,7 +271,7 @@ FAMILY_REF = {
     'cpAsyncCommit': 'data-movement-and-conversion-instructions-cp-async-commit-group',
     'cpAsyncWait': 'data-movement-and-conversion-instructions-cp-async-wait-group',
     'ldmatrix': 'warp-level-matrix-instructions-ldmatrix',
-    'mma': 'warp-level-matrix-instructions-mma',
+    'mma': 'warp-level-matrix-instructions-mma', 'trap': 'llvm-trap-intrinsic',
 }
 FAMILY_HELPERS = {
     'shfl': ['MojoProof.Sem.shflSource'], 'minmax': ['MojoProof.Sem.intMinMax'],
@@ -272,8 +290,10 @@ OP_HELPERS = {
 # What a family's card adds about its members.
 FAMILY_NOTE = {
     'sreg': 'The family is the special registers `%tid`, `%ntid`, `%ctaid` and `%nctaid` in x, y '
-            'and z; the ref is the section on `%tid` (PTX ISA 10.1; `%ntid` 10.2, `%ctaid` 10.6, '
-            '`%nctaid` 10.7). ',
+            'and z, and the cluster registers `%clusterid`, `%nclusterid`, `%cluster_ctaid` and '
+            '`%cluster_nctaid` in x, y and z and the scalars `%cluster_ctarank` and '
+            '`%cluster_nctarank` (`SReg.scalar`); the ref is the section on `%tid` (PTX ISA 10.1; '
+            '`%ntid` 10.2, `%ctaid` 10.6, `%nctaid` 10.7). ',
     'minmax': 'The family is `llvm.smax`, `llvm.smin`, `llvm.umax` and `llvm.umin`; the ref is the '
               'section on `llvm.smax`. ',
     'fminmax': 'The family is `llvm.maxnum` and `llvm.minnum`; the ref is the section on '
@@ -307,6 +327,46 @@ STEP_THEOREMS = {
 ASM_REF = {
     'cvt': 'data-movement-and-conversion-instructions-cvt',
     'cp.async': 'data-movement-and-conversion-instructions-cp-async',
+    'mbarrier.try_wait':
+        'parallel-synchronization-and-communication-instructions-mbarrier-test-wait-try-wait',
+    'mbarrier.arrive': 'parallel-synchronization-and-communication-instructions-mbarrier-arrive',
+    'ld.': 'data-movement-and-conversion-instructions-ld',
+    'st.': 'data-movement-and-conversion-instructions-st',
+    'redux.sync': 'parallel-synchronization-and-communication-instructions-redux-sync',
+    'ex2': 'floating-point-instructions-ex2', 'lg2': 'floating-point-instructions-lg2',
+    'sqrt': 'floating-point-instructions-sqrt',
+}
+# The outcome of the Modelled table's run that is a family's meaning, when it is not `returns`:
+# `llvm.trap` "is lowered to the target-dependent trap instruction. If the target does not have
+# a trap instruction, this intrinsic will be lowered to a call of the abort() function" (LangRef,
+# its Semantics), so its test kernel's run is to abort at the call.
+MEANT = {'Intrinsic.trap': 'aborts: llvm.trap: the program aborts'}
+# The inline-assembly kinds of the table MojoProofTest/AsmForms.lean pins: what the importer does
+# with a call of the kind, and the open work of its cards.
+ASM_FORMS = 'MojoProofTest/AsmForms.lean'
+ASM_KINDS = {
+    'AsmCall': ('The form is parsed, not modelled: `MojoProof.Sem.exec` has no case for inline '
+                'assembly and stops the thread with an `unsupported` fault, so no launch that '
+                'reaches the call is `Kernel.Sound`.',
+                ['MojoProof.LLVM.AsmCall', 'MojoProof.LLVM.AsmCall.ofText?',
+                 'MojoProof.LLVM.AsmCall.checkCall', 'MojoProof.LLVM.AsmCall.minTarget',
+                 'MojoProof.LLVM.Module.check']),
+    'PredAsm': ('The importer expands each call before the semantics into a branch on the '
+                'predicate around a plain `load` or `store` (`Func.expandAsm`; the meaning of each '
+                'template is trusted, docs/TRUST.md T25).',
+                ['MojoProof.LLVM.PredAsm', 'MojoProof.LLVM.PredAsm.ofText?',
+                 'MojoProof.LLVM.Func.expandAsm', 'MojoProof.LLVM.Module.expandAsm']),
+    'ReduxAsm': ('The importer reads each call before the semantics as a call of the NVVM '
+                 'intrinsic `llvm.nvvm.redux.sync.<op>` of the same operation '
+                 '(`Module.expandRedux`, the `redux` family of `Intrinsic`; docs/TRUST.md T28).',
+                 ['MojoProof.LLVM.ReduxAsm', 'MojoProof.LLVM.ReduxAsm.ofText?',
+                  'MojoProof.LLVM.Module.expandRedux', 'MojoProof.LLVM.Module.expandAsm']),
+    'CvtAsm': ('The importer writes each call before the semantics as a call of the NVVM '
+               'intrinsic of the same PTX instruction (`Func.expandCvt`, `CvtAsm.intrinsic`; '
+               'docs/TRUST.md T30, and T32 for `ex2`, `lg2` and `sqrt`), with or without '
+               '`sideeffect`.',
+               ['MojoProof.LLVM.CvtAsm', 'MojoProof.LLVM.CvtAsm.ofText?',
+                'MojoProof.LLVM.Func.expandCvt', 'MojoProof.LLVM.Module.expandAsm']),
 }
 
 
@@ -446,34 +506,71 @@ def template_end(s: str, i: int) -> int:
         i += 1
 
 
-def families() -> dict[str, re.Pattern]:
-    """The intrinsic families and a pattern for the LLVM names `Intrinsic.name` gives them."""
-    t = read('MojoProof/LLVM/Intrinsic.lean')
-    names = {}
-    for f, body in re.findall(r'private def (\w+Name) : \w+ →\n(.*?)\n\n', t, re.S):
-        names[f] = re.findall(r'"([a-z]+)"', body)
-    body = def_body(t, 'def name : Intrinsic → Option String')
-    fams = inductive(t, 'Intrinsic')
-    out = {}
-    for line in re.split(r'\n  \| \.', body)[1:]:
-        fam = re.match(r'(\w+)', line).group(1)
-        assert fam in fams, fam
-        k = line.index('"')
+def template_regex(line: str, names: dict[str, list[str]]) -> str:
+    """A pattern for the names the string templates of `line` (one constructor's case of a name
+    function) give: one alternative per `"llvm.` template, so a case with an `if` over two
+    spellings matches both; a template followed by `++ ·` takes any suffix. A case with no
+    template whose name is a name function of its argument (`.approx f => some f.llvmName`) takes
+    that function's strings (`names`, keyed `Approx.llvmName`)."""
+    if '"' not in line and (m := re.search(r'some \w+\.(\w+)\s*$', line)):
+        fs = [f for f in names if f.endswith('.' + m.group(1))]
+        assert len(fs) == 1, line
+        return '(?:' + '|'.join(re.escape(a) for a in names[fs[0]] if a.startswith('llvm.')) + ')$'
+    alts, k = [], line.find('"')
+    while k >= 0:
         end = template_end(line, k + 1)
+        nxt = line.find('"', end + 1)
         regex = ''
         for kind, part in split_template(line[k + 1:end]):
             if kind == 'lit':
                 regex += re.escape(part)
-            elif alts := re.findall(r'"([^"]*)"', part):
-                regex += '(?:' + '|'.join(re.escape(a) for a in alts) + ')'
+            elif alts_ := re.findall(r'"([^"]*)"', part):
+                regex += '(?:' + '|'.join(re.escape(a) for a in alts_) + ')'
             elif (g := part.split()[0]) in names:
                 regex += '(?:' + '|'.join(re.escape(a) for a in names[g]) + ')'
             else:
                 regex += r'[a-z0-9]+'
-        if '++ ·' in line[end:]:
+        if '++ ·' in line[end:nxt if nxt >= 0 else len(line)]:
             regex += r'[a-z0-9.]+'
-        out[fam] = re.compile(regex + '$')
-    return out
+        if line[k + 1:].startswith('llvm.'):
+            alts.append(regex)
+        k = nxt
+    assert alts, line
+    return '(?:' + '|'.join(alts) + ')$'
+
+
+def families() -> dict[str, re.Pattern]:
+    """The intrinsic families and a pattern for the LLVM names `Intrinsic.name` gives them: the
+    alternatives of every case of the family (`.warp .sync` and `.warp .all` both). A pattern can
+    admit a spelling the importer refuses (a hole takes any of its name function's strings
+    whatever the case's condition: scalar `llvm.nvvm.read.ptx.sreg.ntid`); `scan_corpus` matches
+    it only against the calls of files the importer reads, where every `llvm.` callee other than
+    an expanded one is declared and `Intrinsic.ofDecl` read that declaration as a member, so a
+    name a pattern admits there is a member's, and the family it is counted under is the only one
+    whose pattern admits it (`generate` asserts that no name is admitted by none or by two)."""
+    t = read('MojoProof/LLVM/Intrinsic.lean')
+    names = {}
+    for f, body in re.findall(r'private def (\w+Name) : \w+ → String\n(.*?)\n\n', t, re.S):
+        names[f] = re.findall(r'"([a-z.]+)"', body)
+    for f, body in re.findall(r'^def (\w+\.\w+) : \w+ → String\n(.*?)\n\n', t, re.S | re.M):
+        names[f] = re.findall(r'"([a-z0-9.]+)"', body)
+    body = def_body(t, 'def name : Intrinsic → Option String')
+    fams = inductive(t, 'Intrinsic')
+    alts: dict[str, list[str]] = {}
+    for line in re.split(r'\n  \| \.', body)[1:]:
+        fam = re.match(r'(\w+)', line).group(1)
+        assert fam in fams, fam
+        alts.setdefault(fam, []).append(template_regex(line, names))
+    return {fam: re.compile('|'.join(rs)) for fam, rs in alts.items()}
+
+
+def expanded() -> re.Pattern:
+    """The names of the calls the importer expands before the semantics (`MemCall.name`,
+    MojoProof/LLVM/ExpandMem.lean: `llvm.memset` and `llvm.memcpy` become byte loops), which no
+    family's page covers: their instructions are the loop's."""
+    body = def_body(read('MojoProof/LLVM/ExpandMem.lean'), 'def MemCall.name : MemCall → String')
+    return re.compile('|'.join(template_regex(line, {})
+                               for line in re.split(r'\n  \| \.', body)[1:]))
 
 
 def rule_table() -> dict[str, list[str]]:
@@ -601,9 +698,15 @@ LINE = re.compile(r'^\s+(?:%[-\w.$]+ = )?(?:(?:tail|notail|musttail) )?([a-z]+)\
 CALL = re.compile(r'\bcall [^@\n]*@(llvm\.[\w.$]+)')
 
 
-def scan_corpus(ops: dict[str, Op], fams: dict[str, re.Pattern]):
-    """For each opcode and family: the corpus files that use it and the number of uses."""
+def scan_corpus(ops: dict[str, Op], fams: dict[str, re.Pattern], refused: set[str] | None = None):
+    """For each opcode and family: the corpus files that use it and the number of uses (a call the
+    importer expands, `expanded`, under `exp:` and its name). Calls count only in the files the
+    importer reads, not the `refused` ones (by default those tests/corpus/REFUSALS.tsv lists;
+    `families`)."""
     used: dict[str, dict[str, int]] = {}
+    exp = expanded()
+    if refused is None:
+        refused = {f for fs in refusals_tsv().values() for f in fs}
     for f in sorted(CORPUS.rglob('*.ll')):
         rel = str(f.relative_to(ROOT))
         for line in f.read_text().split('\n'):
@@ -611,9 +714,10 @@ def scan_corpus(ops: dict[str, Op], fams: dict[str, re.Pattern]):
             if m and m.group(1) in ops:
                 d = used.setdefault('op:' + m.group(1), {})
                 d[rel] = d.get(rel, 0) + 1
-            for name in CALL.findall(line):
+            for name in CALL.findall(line) if rel not in refused else []:
                 fam = [k for k, r in fams.items() if r.match(name)]
-                key = 'fam:' + (fam[0] if len(fam) == 1 else '?' + name)
+                key = ('exp:' + name if not fam and exp.match(name) else
+                       'fam:' + (fam[0] if len(fam) == 1 else '?' + name))
                 d = used.setdefault(key, {})
                 d[rel] = d.get(rel, 0) + 1
     return used
@@ -689,13 +793,30 @@ def step_theorem(fam: str, decls: set[str], members: list[str]):
     return name, rel, line, cov, [n for n in members if n not in cov], assumes
 
 
-def accepted_asm() -> list[tuple[str, str, str]]:
-    """The inline assembly the importer accepts: each constructor of `AsmCall`
-    (MojoProof/LLVM/Asm.lean) with the template and constraints of its `text` arm."""
-    body = def_body(read('MojoProof/LLVM/Asm.lean'), 'def text : AsmCall → String × String')
-    out = re.findall(r'\| (\w+) => \("((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)"\)', body)
-    assert out, 'MojoProof/LLVM/Asm.lean: no `AsmCall.text` arms'
+def accepted_asm() -> list[tuple[str, str, str, str, str]]:
+    """The inline assembly the importer accepts, from the table MojoProofTest/AsmForms.lean pins
+    (its build checks it against the kinds' `all` lists): (kind, constructor, result type,
+    template, constraints), the last two quoted as LLVM writes them in a call."""
+    m = re.search(r'/--\ninfo: (.*?)\n-/\n#guard_msgs in', read(ASM_FORMS), re.S)
+    assert m, f'{ASM_FORMS}: no pinned table'
+    out = [tuple(x.split('\t')) for x in m.group(1).split('\n')]
+    assert all(len(x) == 5 and x[0] in ASM_KINDS for x in out), f'{ASM_FORMS}: a bad row'
     return out
+
+
+def unquote(q: str) -> str:
+    """The string an LLVM quoted string `q` (with its quotes) holds: `\\XX` is the byte XX."""
+    return re.sub(r'\\([0-9A-Fa-f]{2})', lambda m: chr(int(m.group(1), 16)), q[1:-1])
+
+
+def asm_instr(template: str) -> str:
+    """The PTX instruction a template is about: its first statement (predicate, labels, braces
+    and `.reg` declarations dropped) whose opcode has a section in `ASM_REF`."""
+    for st in re.split(r'[;\n]', unquote(template)):
+        op = re.sub(r'^@\S+\s+', '', st.strip()).split(' ')[0]
+        if any(op.startswith(k) for k in ASM_REF):
+            return op
+    raise AssertionError(template)
 
 
 def refusals_tsv() -> dict[str, list[str]]:
@@ -715,6 +836,11 @@ def yq(s: str) -> str:
 
 def corpus_field(files: list[str]) -> str:
     return ', '.join(files[:SHOWN]) if files else 'none'
+
+
+def corpus_count(files: list[str]) -> list[str]:
+    """The `files` key, the number of corpus files, when `corpus` lists only the first `SHOWN`."""
+    return [f'files: {len(files)}'] if len(files) > SHOWN else []
 
 
 def corpus_text(files: dict[str, int] | list[str], total: int) -> str:
@@ -743,9 +869,9 @@ def card(cid, title, ref, lean, files, tests, body, gpu=(), kernels=()) -> str:
     head = ['---', f'id: {cid}', f'title: {title}', 'kind: construct', f'ref: {ref}',
             f'quote: {yq(QUOTES[ref.split("#")[1]])}',
             f'lean: {", ".join(lean) if lean else "not stated yet"}',
-            f'corpus: {corpus_field(files)}', f'tests: {", ".join(tests) if tests else "none"}',
-            'upstream:', f'level: {level}'] + ([f'evidence: {"; ".join(ev)}'] if ev else []) \
-        + ['---', '']
+            f'corpus: {corpus_field(files)}'] + corpus_count(files) \
+        + [f'tests: {", ".join(tests) if tests else "none"}', 'upstream:', f'level: {level}'] \
+        + ([f'evidence: {"; ".join(ev)}'] if ev else []) + ['---', '']
     return '\n'.join(head) + body.rstrip('\n') + '\n'
 
 
@@ -931,9 +1057,16 @@ def generate() -> dict[str, str]:
                       'MojoProof.Sem.intrinsic'] + FAMILY_HELPERS.get(fam, []) + lemmas)
         run = runs.get(f'Intrinsic.{fam}')
         assert run, f'{MODELLED} has no row for Intrinsic.{fam}'
-        gpu = gpu_of(files, run)
+        ok = run == MEANT.get(f'Intrinsic.{fam}', 'returns')
+        gpu = gpu_of(files, 'returns' if ok else run)
         kernels = proved_of(files, gpu) if lean else []
-        if run == 'returns':
+        if ok and run != 'returns':
+            sem_text = ('The semantics gives a call its meaning in `MojoProof.Sem.intrinsic`: '
+                        'the run stops with an abort, as LangRef\'s semantics has it ("lowered '
+                        'to the target-dependent trap instruction", or "a call of the abort() '
+                        f'function"). {MODELLED} runs a kernel of a call (its row '
+                        f'`Intrinsic.{fam}`), and the run stops with `{run}`. ')
+        elif ok:
             sem_text = ('The semantics gives a call its meaning in `MojoProof.Sem.intrinsic`'
                         + (', and the grid completes the collective call in '
                            '`MojoProof.Sem.Grid.fire`' if fam in collectives else '')
@@ -941,9 +1074,9 @@ def generate() -> dict[str, str]:
                         'the run returns. ')
         names_used = sorted({n for f in files for n in CALL.findall((ROOT / f).read_text())
                              if fams[fam].match(n)})
-        thm = step_theorem(fam, decls, names_used) if run != 'returns' else None
+        thm = step_theorem(fam, decls, names_used) if not ok else None
         recs = [r for r in irecs if any(fams[fam].match(n) for n in r[2])]
-        if run != 'returns' and thm is not None:
+        if not ok and thm is not None:
             sem_text = (f'The level counts the family as parsed, not modelled: {MODELLED}\'s '
                         f'kernel of a call (its row `Intrinsic.{fam}`) stops with `{run}`. '
                         'The grid gives a call a meaning in `MojoProof.Sem.Grid.fire` all the '
@@ -951,7 +1084,7 @@ def generate() -> dict[str, str]:
                         f'succeeds when {thm[5]}. The declarations: '
                         + ', '.join(f'`{x}`' for x in lean) + '. ')
             lean = []
-        elif run != 'returns':
+        elif not ok:
             sem_text = (f'The family is parsed, not modelled: {MODELLED}\'s kernel of a call (its '
                         f'row `Intrinsic.{fam}`) stops with `{run}`. The declarations: '
                         + ', '.join(f'`{x}`' for x in lean) + '. ')
@@ -976,46 +1109,72 @@ def generate() -> dict[str, str]:
                    + ').' if anchor in PTX_ANCHORS else
                    'That the semantics gives the family the meaning LLVM gives it rests on reading '
                    'LangRef (docs/TRUST.md T7).') + '\n\n'
-                '## Open\n\n' + open_text(run, gpu, kernels, recs, thm))
+                '## Open\n\n' + open_text('returns' if ok else run, gpu, kernels, recs, thm))
         out[f'cards/{cid}.md'] = card(cid, title, ref_of(anchor), lean, sorted(files),
                                       ['MojoProofTest.Rule', 'MojoProofTest.Corpus',
                                        'MojoProofTest.Modelled'], body, gpu, kernels)
-        items.append((cid, title, 'intrinsic', run == 'returns', gpu, kernels))
-    for ctor, template, constraints in accepted_asm():
-        instr = template.split()[0]
-        anchor = next((a for p, a in ASM_REF.items() if instr.startswith(p)), None)
-        assert anchor, template
-        nargs = template.count('$')
-        slug = re.sub(r'[^a-z0-9]+', '-', instr.lower()).strip('-')
-        cid = f'asm-{slug}-{nargs}'
-        title = f'Inline asm `{instr}` with {nargs} operands'
-        call = f'asm sideeffect "{template}", "{constraints}"'
-        files = {}
-        for f in sorted(CORPUS.rglob('*.ll')):
-            n = f.read_text().count(call)
-            if n:
-                files[str(f.relative_to(ROOT))] = n
-        lean = names(['MojoProof.LLVM.AsmCall', 'MojoProof.LLVM.AsmCall.ofText?',
-                      'MojoProof.LLVM.AsmCall.checkCall', 'MojoProof.LLVM.Module.check',
-                      'MojoProof.Sem.exec'])
-        body = (f'# {title}\n\n'
-                f'## Rule\n\nThe importer accepts a call `call void {call}(...)` '
-                f'(`AsmCall.{ctor}`, recognized by `AsmCall.ofText?` and checked by '
-                '`AsmCall.checkCall` in `Module.check`: the template and constraints exactly, '
-                '`sideeffect`, a `void` result, no fast-math flags or argument attributes, and '
-                'the operands of the form). It is parsed, not modelled: `MojoProof.Sem.exec` has '
-                'no case for inline assembly and stops the thread with an `unsupported` fault, so '
-                'no launch that reaches the call is `Kernel.Sound`. The declarations: '
-                + ', '.join(f'`{x}`' for x in lean) + f'. The quote is the first sentence of PTX '
-                f'ISA\'s section on `{instr.split(".")[0]}`, the instruction the string holds.\n\n'
-                f'## Corpus\n\n{corpus_text(files, total)}' + kernel_note(files) + '\n\n'
-                '## Out of scope\n\nEverything the copy does: no Lean model of it exists, and the '
-                'files that call it import but have no run without a fault.\n\n'
-                '## Open\n\nL1 needs a semantics of the copy (pending until its group\'s '
-                '`cp.async.wait.group`) in place of the fault.\n')
-        out[f'cards/{cid}.md'] = card(cid, title, ref_of(anchor), [], sorted(files),
-                                      ['MojoProofTest.Asm', 'MojoProofTest.Corpus'], body)
-        items.append((cid, title, 'asm', False, [], []))
+        items.append((cid, title, 'intrinsic', ok, gpu, kernels))
+    forms = accepted_asm()
+    for kind, (does, decls_) in ASM_KINDS.items():
+        rows = [r for r in forms if r[0] == kind]
+        assert rows, f'{ASM_FORMS}: no {kind} row'
+        each = [rows] if kind != 'AsmCall' else [[r] for r in rows]
+        for group in each:
+            instrs = list(dict.fromkeys(asm_instr(r[3]) for r in group))
+            anchor = next(a for p, a in ASM_REF.items() if instrs[0].startswith(p))
+            pre = r'asm (?:sideeffect )?' if kind == 'CvtAsm' else r'asm sideeffect '
+            calls = re.compile('|'.join(pre + re.escape(f'{r[3]}, {r[4]}(') for r in group))
+            files = {}
+            for f in sorted(CORPUS.rglob('*.ll')):
+                n = len(calls.findall(f.read_text()))
+                if n:
+                    files[str(f.relative_to(ROOT))] = n
+            ins = ' and '.join(', '.join(f'`{i}`' for i in instrs).rsplit(', ', 1))
+            lean = names(decls_)
+            if kind == 'AsmCall':
+                ctor = group[0][1].rsplit('.', 1)[1]
+                cid = 'asm-' + re.sub(r'(?<!^)([A-Z])', r'-\1', ctor).lower()
+                title = f'Inline asm `AsmCall.{ctor}` (`{instrs[0]}`)'
+                ret, tq, cq = group[0][2:]
+                rule = (f'The importer accepts a call `call {ret} asm sideeffect {tq}, {cq}(...)` '
+                        f'(`AsmCall.{ctor}`, recognized by `AsmCall.ofText?` and checked by '
+                        '`AsmCall.checkCall` in `Module.check`: the template and constraints '
+                        f'exactly, `sideeffect`, {"a `void` result" if ret == "void" else f"an `{ret}` result"} '
+                        '(`AsmCall.ret`), no fast-math flags or argument attributes, and the '
+                        'operands of the form), at a target at least its `AsmCall.minTarget`. '
+                        + does)
+                copy = instrs[0].startswith('cp.async')
+                scope = ('Everything the ' + ('copy' if copy else 'mbarrier operation')
+                         + ' does: no Lean model of it in the grid exists, and the files that '
+                         'call it import, but a run that reaches the call faults there.')
+                todo = ('L1 needs a semantics of the copy (pending until its group\'s '
+                        '`cp.async.wait.group`) in place of the fault.' if copy else
+                        'L1 needs a semantics of the operation in the grid in place of the fault: '
+                        'the count model of MojoProof/Sem/Mbarrier.lean (`MbarState`) is not '
+                        'connected to the grid.')
+            else:
+                cid = f'asm-{kind.removesuffix("Asm").lower()}'
+                title = f'Inline asm `{kind}` ({len(group)} forms of {ins})'
+                rets = sorted({r[2] for r in group})
+                rule = (f'The importer accepts a call of each of the {len(group)} forms of '
+                        f'`{kind}.all` (`{kind}.ofText?`: the template and constraints exactly; '
+                        f'{ASM_FORMS} lists them, with their result types '
+                        + ', '.join(f'`{t}`' for t in rets) + '). ' + does + ' The card is L0 '
+                        f'all the same: {MODELLED} runs no kernel of the call itself.')
+                scope = ('What the call means beyond what the importer writes for it: that '
+                         'reading rests on the trusted item named above.')
+                todo = (f'L1 needs a row of {MODELLED} whose kernel calls a form of the family '
+                        'and whose run returns.')
+            body = (f'# {title}\n\n## Rule\n\n{rule} The declarations: '
+                    + ', '.join(f'`{x}`' for x in lean) + '. The quote is the first sentence of '
+                    f'PTX ISA\'s section on `{instrs[0].split(".")[0]}`, the instruction the '
+                    'string holds.\n\n'
+                    f'## Corpus\n\n{corpus_text(files, total)}' + kernel_note(files) + '\n\n'
+                    f'## Out of scope\n\n{scope}\n\n## Open\n\n{todo}\n')
+            out[f'cards/{cid}.md'] = card(cid, title, ref_of(anchor), [], sorted(files),
+                                          ['MojoProofTest.AsmForms', 'MojoProofTest.Asm',
+                                           'MojoProofTest.Corpus'], body)
+            items.append((cid, title, 'asm' if kind == 'AsmCall' else 'expanded', False, [], []))
     for k, (reason, files) in enumerate(sorted(refusals_tsv().items()), 1):
         asm = re.match(r'unsupported inline asm "([^"]*)"', reason)
         instr = asm.group(1).split()[0] if asm else ''
@@ -1062,14 +1221,21 @@ def generate() -> dict[str, str]:
 
 
 def readme(items, total, ops, records, proved) -> str:
-    groups = {'opcode': [], 'intrinsic': [], 'asm': [], 'refused': []}
+    groups = {'opcode': [], 'intrinsic': [], 'asm': [], 'expanded': [], 'refused': []}
     for cid, title, g, ok, gpu, ks in items:
         note = ' (tested against the GPU, used by a proved kernel)' if ks else \
             ' (tested against the GPU)' if gpu else \
-            '' if ok or g == 'refused' else ' (parsed, not modelled)'
+            '' if ok or g == 'refused' else \
+            f' (expanded by the importer, no row of {MODELLED})' if g == 'expanded' else \
+            ' (parsed, not modelled)'
         groups[g].append(f'- [{cid}](cards/{cid}.md): {title}{note}')
     constructs = [(cid, ok) for cid, _, g, ok, _, _ in items if g in ('opcode', 'intrinsic')]
     asm = [cid for cid, _, g, _, _, _ in items if g == 'asm']
+    expanded = [cid for cid, _, g, _, _, _ in items if g == 'expanded']
+    refused_asm = [cid for cid, _, g, _, _, _ in items if cid.startswith('refused-asm-')]
+
+    def codes(cs):
+        return ' and '.join(', '.join(f'`{c}`' for c in cs).rsplit(', ', 1))
     l2 = sum(bool(gpu) for _, _, _, _, gpu, _ in items)
     l3 = sum(bool(ks) for _, _, _, _, _, ks in items)
     l1 = sum(ok for _, ok in constructs)
@@ -1088,9 +1254,14 @@ def readme(items, total, ops, records, proved) -> str:
                     + ' L0, parsed but not modelled: the semantics stops a run at the construct. ')
                    if unmodelled else '')
                 + (('The accepted inline asm card' + ('s ' if len(asm) > 1 else ' ')
-                    + ' and '.join(', '.join(f'`{c}`' for c in asm).rsplit(', ', 1))
+                    + codes(asm)
                     + (' are' if len(asm) > 1 else ' is') + ' L0: the importer accepts the call, '
                     'and `MojoProof.Sem.exec` stops a run at it. ') if asm else '')
+                + (('The card' + ('s ' if len(expanded) > 1 else ' ') + codes(expanded)
+                    + (' are' if len(expanded) > 1 else ' is') + ' L0 too: the importer '
+                    'expands those calls into instructions or intrinsic calls the semantics '
+                    f'reads, and {MODELLED} runs no kernel of the call itself. ')
+                   if expanded else '')
                 + 'The refused constructs are L0. '
                 + (f'{l2} of the L1 cards are L2: a record of a GPU run that agrees with the '
                    'evaluator ran a corpus kernel whose IR uses the construct ('
@@ -1124,13 +1295,16 @@ def readme(items, total, ops, records, proved) -> str:
         '',
         f'The LLVM IR the {total} corpus files use: every opcode the importer reads that some '
         'corpus file uses, every intrinsic family some corpus file calls, every form of inline '
-        'assembly the importer accepts, and every construct the importer refuses. The corpus '
+        f'assembly the importer accepts (the table {ASM_FORMS} pins: a card per `AsmCall` form '
+        'and one per family the importer expands), and every construct the importer refuses. '
+        'The corpus '
         'IR declares no LLVM version (it has no `llvm.ident`); the '
         'cards cite the LangRef and PTX ISA versions the semantics was read from (LangRef '
         '24.0.0git, PTX ISA 9.5, docs/TRUST.md T7). An opcode or family card is L1 when its `lean` '
         'names exist and the semantics runs the construct: the grid evaluator runs a kernel of it '
         f'until every thread returns, the row `returns` of the table {MODELLED} pins (its build '
-        'checks the table). A construct the importer reads and the semantics stops at (with '
+        'checks the table), or, for `llvm.trap`, whose meaning is to abort, until the run aborts '
+        'at the call. A construct the importer reads and the semantics stops at (with '
         '`unsupported` or another fault) is L0, parsed but not modelled, and its card says so.',
         '',
         '## Items',
@@ -1146,6 +1320,7 @@ def readme(items, total, ops, records, proved) -> str:
         '### Accepted inline assembly',
         '',
         *groups['asm'],
+        *groups['expanded'],
         '',
         '### Refused constructs',
         '',
@@ -1175,8 +1350,11 @@ def readme(items, total, ops, records, proved) -> str:
           if l3 < l2 else []),
         *(['- A semantics of the constructs parsed but not modelled ('
            + ', '.join(f'`{c}`' for c in unmodelled) + '), for L1.'] if unmodelled else []),
-        '- A model of the refused inline asm (`cvt` to and from e4m3), so the refused files '
-        'import, and a semantics of the accepted `cp.async.cg` copies, for L1 of their cards.',
+        *([f'- A model of the refused inline asm ({codes(refused_asm)}), so the refused files '
+           'import.'] if refused_asm else []),
+        *([f'- A semantics of the accepted inline asm ({codes(asm)}) in the grid, and rows of '
+           f'{MODELLED} for the expanded families ({codes(expanded)}), for L1 of their '
+           'cards.'] if asm or expanded else []),
         '- The block checker\'s refusals listed in each card, which bound what a proved kernel '
         'can use today.',
         '',
@@ -1211,7 +1389,9 @@ def self_test() -> int:
     line. The records counted include tests/gpu/vadd/record.txt, and that record with its first
     launch comparing no word (`launch: 1 1 1 0`, its evaluator line `0 words agree`) fails their
     check. On the tables, the vadd card is a proved kernel, and is none when every witness's
-    check is `-`."""
+    check is `-`. The warp family's pattern admits the names of two of its cases
+    (`llvm.nvvm.bar.warp.sync`, `llvm.nvvm.vote.all.sync`), and the corpus scan with the vadd file
+    refused counts its opcodes and none of its calls, which it counts otherwise."""
     m = manifest(CORPUS)
     vadd, vmul = (next(p for p in sorted(m) if p.startswith(d + '/')) for d in ('vadd', 'vmul'))
     fa, fm = f'tests/corpus/{vadd}', f'tests/corpus/{vmul}'
@@ -1259,6 +1439,16 @@ def self_test() -> int:
         bad.append('the vadd card with and without the address check')
     if 'vadd' in proved_kernels(real, other):
         bad.append('the vadd card with its witnesses at another kernel of its file')
+    fams, ops = families(), importer_ops()[0]
+    if not all(fams['warp'].match(n) for n in ('llvm.nvvm.bar.warp.sync', 'llvm.nvvm.vote.all.sync')):
+        bad.append('the warp family\'s pattern (two cases)')
+
+    def files_of(used: dict[str, dict[str, int]], kind: str) -> set[str]:
+        return {f for k, d in used.items() if k.startswith(kind) for f in d}
+    listed = scan_corpus(ops, fams, {fa})
+    if fa not in files_of(scan_corpus(ops, fams), 'fam:') or fa in files_of(listed, 'fam:') \
+            or fa not in files_of(listed, 'op:'):
+        bad.append('the vadd file\'s calls when it is refused')
     for n in bad:
         print(f'self-test: {n} is not what the reader should make of it')
     print('self-test: ' + ('failed' if bad else 'the shadowing program is taken to the inner '
@@ -1266,7 +1456,8 @@ def self_test() -> int:
                            'text names the failed test kernel, the theorem of a whole warp and the '
                            'instruction\'s record; the zero-word record fails; the vadd card is '
                            'a proved kernel only with the address check, and not with its '
-                           'witnesses moved to another kernel of its file'))
+                           'witnesses moved to another kernel of its file; the warp pattern has '
+                           'both cases; a refused file\'s calls are not counted'))
     return 1 if bad else 0
 
 

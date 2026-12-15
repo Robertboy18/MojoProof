@@ -23,17 +23,33 @@ block's space and `poison` to a space whose window is disjoint (`spacesApart`); 
 block 0's to `ptr` too, is unsupported (`Mem.castSpace`; LangRef, "'addrspacecast .. to'
 Instruction"; PTX ISA 9.5 sections 6.4.1.1 and 9.7.10.23). These windows are PTX's: a module whose
 triple is not NVPTX's (the AMDGPU one) holding an `addrspacecast`, as an instruction or inside a
-constant, is unsupported at the start and at import (`Module.offTargetBad`).
+constant, in a global, a metadata node or a function, is unsupported at import
+(`Module.offTargetBad`), and so is one at the start, or a function started that holds one
+(`Module.offTargetAt`, through `Func.targetBad`), and an intrinsic declaration, at the check of
+its call, that holds what `Module.offTargetAt` refuses (as `"target-cpu"` in its attribute group),
+or whose module does (`Func.check`).
 
 A `getelementptr` whose indices are all zero by their own values (before the conversion to the index
 width) gives its base pointer itself, its offset as it is; an index conversion that loses its value,
 and an offset product or running sum outside the index width's range, is poison under `nusw`,
 `inbounds` or `nuw` whether the base has an address or not (decided before the address); a store of
 a whole poison or `undef` value of a type the semantics does not store (`Layout.encodes`) is refused
-as a defined value is; the start runs the module's `ptx_kernel` definition of the kernel's name
-(`Program.entry`: the first function of that name with the `ptx_kernel` calling convention and a
-body), never the given function, and refuses the launch (`.unsupported`) when the module has none
-([TRUST.md](../TRUST.md) T19); a theorem about the given function's body takes the premise `hfn :
+as a defined value is; the start runs the module's kernel definition of the kernel's name
+(`Program.entry`: the first function of that name, if it has a kernel calling convention,
+`Func.kernel`, which is `ptx_kernel` or `amdgpu_kernel`, and a body), never the given function,
+and refuses the launch (`.unsupported`) when the module has none, or when that definition's
+convention is of another target than the module's triple (`Func.check`, by
+`Module.foreignConv`: a kernel starts as `ptx_kernel` in an NVPTX module and as `amdgpu_kernel`
+in an AMDGPU one, as the importer accepts them), or when a function of the module is a
+declaration named with another target's intrinsic prefix: in a module whose triple is not
+NVPTX's, a `llvm.nvvm.` name (`Func.check`, by `Module.foreignDecl`, the importer's rule), which
+the check of a declaration at its call refuses too; in an NVPTX module, an `llvm.amdgcn.` name,
+which declares no member there (`Func.declares` matches a member's AMDGPU name,
+`Intrinsic.amdName`, only off NVPTX), so `Func.declBad` refuses it at the start and the check at
+its call, with no comparison against another target's intrinsic prefix on the NVPTX path (the
+one AMDGPU name `Func.declBad` gives its own reason, `llvm.amdgcn.readfirstlane.i32`, is compared
+as a whole name) ([TRUST.md](../TRUST.md) T19); a theorem about the given function's body
+takes the premise `hfn :
 prog.entry fn.name = some fn`, which a concrete module meets by `mojo_entry` (`rfl`, else `rfl` at
 all transparency, as at a module built by `Array.map`; MojoProof/Sym/Entry.lean).
 
@@ -106,7 +122,9 @@ module flag, not of behavior 3 (Require), of an identifier and value `MD.flagRul
 of the module (`Func.kernel`; `kernel` makes no function a kernel), no kernel, of either
 convention, has both limits or a key or limit attribute twice (`Module.limitsBad`), a module whose
 triple is not NVPTX's has no `nvvm.` named metadata and no `nvvm.` attribute, NVPTX's annotations
-and launch limits (`Module.offTargetBad`, at the start through `Func.targetBad`), no attribute group is empty, repeated or numbered
+and launch limits, in an attribute group or on a result, parameter or call argument of any
+function (`Module.offTargetBad`, `Func.placedAttrs`; at the start, in the module and in the
+function started, through `Func.targetBad`), no attribute group is empty, repeated or numbered
 2^32 or more (`Module.groupsBad`, `Module.idsBad`), no numbered global or function name is one the
 lexer refuses or reads as another, or below the one before it (`Module.globNumsBad`; the
 importer's check alone, `Module.namesBad`, refuses a local name so too, counting each unnamed result
@@ -224,7 +242,9 @@ Notes and PTX ISA Notes: the barrier sm_30 and 7.8 (this library's choice: the h
 versions section 9.7.15.1 gives its three spellings, since which one the code generator prints is
 not checked), the shuffles sm_30 and 6.0, `ldmatrix` sm_75 and 6.5, the `cp.async` group calls and
 the two `cp.async` assembly forms sm_80 and 7.0, `mma` sm_75 to sm_90 and 6.5 to 7.8 by shape and
-type, grid dependency control sm_90 and 7.8, `prefetch.tensormap` sm_90 and 8.0, and on every target
+type, grid dependency control sm_90 and 7.8, `prefetch.tensormap` sm_90 and 8.0, the mbarrier
+family and its assembly forms sm_80 to sm_90 and 7.8 to 8.0 (7.8 for an instruction on `.shared`,
+this library's choice for the `::cta` spelling; [TRUST.md](../TRUST.md) T27), and on every target
 `%laneid` 1.3 and `rsqrt.approx.ftz.f32` 1.4 (this library's choice for the explicit spelling); and
 this library's sm_70 for the barrier and the shuffles, sections 9.7.15.1 and 9.7.10.6 requiring
 convergence below it (the shuffles' release at one site is PTX's sm_70 meaning of `shfl.sync`; the
@@ -232,6 +252,14 @@ barrier and `mma` are `.aligned` at every target, and their release by threads t
 decisions at a condition of the site, and, whatever the decisions, in a cycle with several entries
 of the reachable blocks (this library's restriction), is refused, unsupported,
 [TRUST.md](../TRUST.md) T23); an `a` or `f` target meets every minimum up to its number).
+`bar.warp.sync` and the votes take the full member mask only, a partial one unsupported, and
+`bar.warp.sync` is unsupported too in a warp its block of threads cuts short (a block of 48
+threads: the second warp has lanes 0-15), where section 9.7.15.2 has each lane wait until every
+lane of the mask has executed it and the warp has no thread at some of them (`Grid.fire`); the
+votes there read section 9.7.15.10's "non-exited threads" as the lanes the warp has. A binary32
+`redux.sync` minimum or maximum is unsupported where section 9.7.15.13 gives the canonical NaN (a
+NaN operand under `.NaN`, all operands NaNs without it), a value it gives no binary32 encoding of
+(`reduxOf`, `reduxVal`).
 
 The module's target is `Module.cpu`, the one value that the defined functions which state a
 `"target-cpu"` give (a helper with none is taken to be compiled for it), unknown when none states
@@ -249,3 +277,38 @@ null, `poison`, another space's block, a kernel parameter's `byval` copy ([TRUST
 T19). `llvm.trap` aborts the program (`Fault.abort`, section 9.7.21.4), an outcome of its own that
 the replay reports as an abort (`Replay.Found.abort`). An intrinsic declaration may be `cold`, and
 `noreturn` only on `llvm.trap`.
+
+The mbarrier family (`Mbar`: `mbarrier.init`, `mbarrier.arrive`, `mbarrier.arrive.expect_tx`,
+`cp.async.mbarrier.arrive` with and without `.noinc`, `fence.mbarrier_init`; PTX ISA 9.5 section
+9.7.15.16) is read by the importer, and a thread stops at each of its calls for the grid, which
+refuses it (`Grid.fire`: the grid holds no mbarrier object), so no run passes an `mbarrier.init`;
+an `mbarrier.init` whose layout operand is not the constant 0 is refused: the operand is an
+immediate position (`Intrinsic.imm`), so a register there, even one set to 0 by `add i32 0, 0`, is
+refused by the importer, at the start (`Func.callsBad`) and at the call (`Func.callPreBad`), in a
+hand-built program too, and a constant other than 0 by the importer (`Intrinsic.layoutBad`,
+whether or not the declaration marks the operand `immarg`) and at the dispatch, section
+9.7.15.16.12 giving `.layout::v0` as the layout with no qualifier and this
+library modelling that layout only;
+`fence.mbarrier_init`, whose effect applies only to the thread's prior inits, does nothing. One
+object's phases, pending and expected arrivals, tx-count and the parity rule of the waits are
+`MbarState` (MojoProof/Sem/Mbarrier.lean), with `MbarState.wait_after_arrivals`: a parity wait that
+reports a phase complete comes after all the arrivals the phase had pending ([TRUST.md](../TRUST.md)
+T27).
+
+The importer writes each `llvm.memset` and `llvm.memcpy` call as a loop of one-byte accesses
+(`Func.expandMem`, MojoProof/LLVM/ExpandMem.lean; [TRUST.md](../TRUST.md) T31). The counter and the
+index are `i64`, a narrower length `zext` to `i64` before the loop, so an `i8` length of 200 sets
+200 bytes; a `memcpy` branches on its length first, so at a length of 0 it computes neither address
+(`ptr undef` there is never cast), and its branch on an overlap goes to a block of `unreachable`
+placed after the loop, so the entry block stays first when the `memcpy` is in it. Only a declaration
+that `MemCall.ofDecl` reads is left out of the module: no linkage keyword, parameter attributes the
+loop keeps (`MemCall.attrsOk`; `captures(none)`, `nocapture` and `noalias` on the pointers only),
+the only function of its name, and pointers of spaces `Sem.Layout.spaceWhy` names none of at the
+module's layout; another, such as one with `noalias` on the byte operand, the linkage `internal` or
+a pointer of the AMDGPU buffer space 7 (`declare void @llvm.memset.p7.i64(ptr addrspace(7), i8, i64,
+i1 immarg)`, called or not), stays, and `Module.check` refuses it with its own reason
+(`Module.spaceBad`, `Module.namesBad`, or as an intrinsic it does not read). One it reads is left
+out only when `Module.check` would not refuse it by its local names or its signature
+(`Module.memDeclBad`, MojoProof/LLVM/Import.lean): `ptr writeonly writeonly` passes
+`MemCall.attrsOk`, which reads each attribute alone, and the expansion refuses the module at it,
+called or not.

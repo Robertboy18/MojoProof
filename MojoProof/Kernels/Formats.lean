@@ -37,7 +37,7 @@ open MojoProof.LLVM MojoProof.Sem MojoProof.Sym TorchLean FloatLib.Floats.Format
 
 unseal Array.anyM.loop in
 /-- Every kernel `F` of a program `P` with `vector_addition`'s layout, no globals, `vadd.fn_0`'s
-parameters, the module's `ptx_kernel` definition of its name (`Program.entry`), whose check passes
+parameters, the module's kernel definition of its name (`Program.entry`), whose check passes
 (`Func.check`), starts on `vadd.args` for every
 launch that passes its launch check (`Func.checkLaunch`: within `F`'s launch limits, if it has
 any), block numbers, count, memory closed for them (`Mem.Closed`), address choice and oracle
@@ -81,7 +81,7 @@ theorem _root_.MojoProof.LLVM.Program.entry_retype (P : Program) (t : LLVM.Float
 
 /-- **The kernel theorem at float format `t` of every kernel with `vector_addition`'s layout and
 parameters.** For every program `P` with `vector_addition`'s layout and no globals, kernel `F`
-with `vadd.fn_0`'s parameters, the module's `ptx_kernel` definition of its name (`Program.entry`,
+with `vadd.fn_0`'s parameters, the module's kernel definition of its name (`Program.entry`,
 by `rfl` at a concrete module, its default), whose check at `t` passes, paths `paths` that the
 path checker at `t` accepts from the entry (`coversEntry`), launch `L` that passes the retyped
 kernel's launch check (`Func.checkLaunch`), caller's memory of

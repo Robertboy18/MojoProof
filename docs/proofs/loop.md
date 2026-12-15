@@ -1098,3 +1098,107 @@ round (refused, named), and `PRE := False` (refused at `n.pre`).
    at those oracle numbers, `pre`'s satisfying thread at one launch by evaluation), then the
    older compile, with NaiveIn's theorems as its corollaries;
    (f) the twins.
+
+# The counter's interval at a counted loop (`LoopInv.ofHeader`, `LoopInv.sound_loop`)
+
+Lean: `MojoProof/Sym/LoopInv.lean`. Tests: `MojoProofTest/LoopInv.lean`.
+
+**Scope.** Every function and header for the reader, which returns `some` only for a header of
+the shape statement 1 lists (one loop entered from one block, its latch branching back) and `none`
+for every other; every program, function, loop path, bound with `y + c ≤ 2 ^ (w - 1)`, trip count
+and valuation for the lemmas; one program, context and memory, at the bounds `K ≤ 4`, for the run
+(`naive_interval`).
+
+## Statement
+
+1. `LoopInv.ofHeader fn h` (MojoProof/Sym/LoopInv.lean:141) reads a counted loop at header `h`.
+   The header must end with `br i1 %g, label %body, label %exit`. Its `%g` must be
+   `icmp slt i<w> %i, %b` with `%b` not `%i`, and its `%i` must be a two-entry `phi i<w>`: an
+   integer constant `k` from block `pre` and a register `%nx` from block `latch`, in either order.
+   `pre` and `latch` must differ, and the function's edges into `h` must be exactly two, one
+   from a block labeled `pre` and one from a block labeled `latch`: each target `h` of a block's
+   terminator (`succs`) counts once per occurrence, so `br i1 %g, label %h, label %h` is two
+   edges and its block is two of the header's predecessors. The first block labeled `latch` must
+   end with a branch to `h`. The step from `%i` to `%nx` is `add i<w> %i, c` with
+   `c > 0`, directly or behind `select i1 (icmp eq %i, %b), %i, %a` (`LoopInv.stepOf`, :107).
+   Within as many edges as the function has blocks, entering no block labeled `h`
+   (`Func.reachOut`, :122), `latch` must be reached from `body` and not from `exit`. Anything else
+   gives `none`: the reader returns `some` exactly for the functions and headers where every check
+   above holds. The start `lo` is `k`'s signed value at width `w`, `(BitVec.ofInt w k).toInt`,
+   the word the `phi` gives (`Sem.evalV` reads an integer constant as `BitVec.ofInt w`):
+   `phi i8 [255, …]` and `phi i8 [-1, …]` both start at `-1`.
+2. `LoopInv.AtRound L y j W` (:165) says that at round `j` the counter's signed value is
+   `lo + j * c`, and at most the larger of `lo` and `y + (c - 1)`, while the bound holds `y`.
+   `LoopInv.RoundStep L R Q` (:173) says that a round `R`, at every valuation where `Q`
+   holds, finds the guard true, steps the counter by `c` and keeps the bound.
+   `LoopInv.roundStep_eq` (:223) gives `RoundStep` at one valuation (`Q` is `(· = W₀)`) from the
+   counter's and the bound's words before and after the round.
+3. `LoopInv.toInt_step` (:181): below the bound `y`, with `y + c ≤ 2 ^ (w - 1)`, the step adds
+   `c` to the signed value (no wrap). `LoopInv.fit_one` (:193) shows this always holds at `c = 1`.
+   At a larger step it is a premise: at `i8`, from 126 with step 2 and the signed bound 127, the
+   guard holds at round 0 and the counter's next word is -128, not 128 (`wrap8_words`), so the
+   interval fails at round one (`wrap8_not_round1`, below).
+4. `LoopInv.rounds_iter` (:240), through `Round.of_inv`, with `R = Valuation.roundWith contract h S B`,
+   for a bound `y` with `hfit : y.toInt + L.c ≤ 2 ^ (L.w - 1)` (statement 3's premise), from
+   `AtRound L y 0` at `V`, with the premises
+   - `hS : ∀ j < n, L.RoundStep R (· = R^[j] V)` and
+   - `hR : ∀ j < n, RoundWith contract h p ds S B (R^[j] V)`,
+
+   at the iterates of one valuation only: every round `j < n` runs at its premises with the
+   counter's signed value `lo + j * c` in `lo ≤ i < y`, and after `n` rounds `AtRound L y n`
+   holds. `LoopInv.rounds` (:275) has `hfit` and the premises
+   - `hS : L.RoundStep R (RoundWith contract h p ds S B)` and
+   - `hR : ∀ j < n, ∀ W, L.AtRound y j W → RoundWith contract h p ds S B W`,
+
+   and is proved from `LoopInv.rounds_iter`. Its `hR` is over every valuation at `AtRound`: the
+   function, the context, the memory and every register other than the counter and the bound
+   are free there, so a loop path whose premises read any of them (naive's latch loads through
+   `%11` and `%12`) does not meet it. `RoundStep` alone does not suffice for either.
+5. `LoopInv.sound_loop_iter` (:302), through `Block.sound_loop_inv`, with `hfit`: a thread at the
+   header whose entry valuation `E` is at `AtRound L y 0`, with `hS` and `hR` as in
+   `rounds_iter` at the iterates from `E`, steps to the header again with entry valuation
+   `R^[n] E`, at `AtRound L y n`. `LoopInv.sound_loop` (:339) has `rounds`'s premises.
+
+## Instances
+
+- `naive_loop` (MojoProofTest/LoopInv.lean:64) reads the naive matmul kernel's header `%46`
+  (tests/corpus/mgemm/g_matmul_kernel_naive_float32_float32_float32_True_16_16826c8c.nvptx.ll:53).
+  It gets the counter `%47` from 0 (:54), the guard `icmp slt i64 %47, %16` (:56, :57), the bound
+  `%16 = smax(%15, 0)` (:17) and the step 1 behind the latch's `select` (:66-68).
+- `naive_mul` (MojoProofTest/LoopInv.lean:77) refuses the same function when `%54` is a `mul`,
+  and `naive_swap` (:93) when the guard's targets are swapped (`br i1 %49, label %51,
+  label %50`): the latch `%52` is not reached from `%51`.
+- `naive_ret` (:106) refuses it when the latch `%52` returns (`ret void`) in place of its branch
+  to `%46`, the phi still naming `%52`; a `#guard_msgs` test (:142) reads the file's text with
+  the latch's `br label %46` (the file's line 80) replaced by `ret void` (`String.replace`) as `none`, and the
+  real text as a counted loop.
+- `dup_latch` (:124) refuses the naive function when its latch's branch is
+  `br i1 true, label %46, label %46`, the phi unchanged: the header has three incoming edges, two
+  of them from the latch. The file's text with that latch parses, and `Module.check` refuses it
+  (one `phi` pair for a block that branches to the header twice), so the test builds the `Func`
+  by hand: `ofHeader` reads functions built otherwise too.
+- `loop8_loop` (:196) reads a small `i8` loop written as text (`loop8Text`, :163: a preheader,
+  the header with `phi i8 [k, %1], [%6, %5]` and `icmp slt i8 %3, %0`, a latch adding 1, and
+  an exit), read by the importer and checked by `Module.check` (:184) with the start written
+  `255` and `-1`, as one loop starting at `-1`; `loop8_round0` (:212) is the step from the
+  preheader into the header at both spellings, after which the thread is at the header past its `phi` (`pc` 1)
+  and at round 0 of that loop with the counter's word `255#8`.
+- `wrap8_words` (:227) and `wrap8_not_round1` (:237), by `decide`: the loop `wrap8` at `i8` from
+  126 with step 2 and the bound 127, where `hfit` fails (129 ≤ 128 is false); its counter's word
+  after one step, `126 + 2`, is -128, and no valuation holding it is at round 1.
+- `naive_rounds` (:252) and `naive_thread` (:271) are `rounds` and `sound_loop` at this loop, with
+  their premise `hR` over every valuation.
+- `naive_interval` (:337) is the loop at an actual run, with no premise: for every bound
+  `K ≤ 4`, the thread of the one frame `frameK K` (:293; MojoProofTest/SymNaive.lean:233's `frameL`
+  with `%16 = K`) under `ctxN` on `mem0` steps through `K` rounds of the loop path
+  `%46 → %50 → %52` with `fmul contract` (`naiveL`, MojoProofTest/SymNaive.lean:179, accepted by
+  `naiveL_covers`, :188) back to `%46` at round `K`, and at each round `j < K` the counter is
+  `j`, in `0 ≤ j < K`. Its `hS` and `hR` at the iterates are `naive_iter_facts`
+  (MojoProofTest/LoopInv.lean:304, by `decide +kernel`) and `LoopInv.roundStep_eq`.
+
+## Limits
+
+`RoundStep` is a premise: nothing derives it from the loop path's summaries for every program
+yet; `naive_interval` meets it at the iterates of one run by evaluation. Nothing connects the
+interval to the body's bounds or to `Kernel.Safe` (`Kernel.safe_of_loopInv` is not stated in
+Lean).

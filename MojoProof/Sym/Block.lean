@@ -192,6 +192,7 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
   have hmd := isOk_unit hmd
   split at h
   · -- bin
+    -- each operand by `SState.opAt` (a cast constant expression of a global by its node)
     rename_i op fl t a b hi
     obtain ⟨x, hx, h⟩ := Option.bind_eq_some_iff.1 h
     obtain ⟨y, hy, h⟩ := Option.bind_eq_some_iff.1 h
@@ -201,8 +202,11 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
     simp only [SNode.eval] at hw'
     obtain ⟨u, hu, hw'⟩ := Except.bind_eq_ok.1 hw'
     obtain ⟨u', hu', hw'⟩ := Except.bind_eq_ok.1 hw'
-    exact ⟨_, _, exec_bin hmd hi (SState.op_eval hR rfl hx (lift hx hus hu))
-      (SState.op_eval hR rfl hy (lift hy hus hu')) hw', hR.def st.res hw, rfl, SState.def_ptrs⟩
+    have ho : ∀ i tv, i < 2 → [⟨t, a⟩, ⟨t, b⟩][i]? = some tv → st.inst.operands[i]? = some tv :=
+      fun i tv _ h => by rw [hi]; exact h
+    exact ⟨_, _, exec_bin hmd hi (SState.opAt_eval hR hst (ho 0 _ (by decide) rfl) hx hus hu _)
+      (SState.opAt_eval hR hst (ho 1 _ (by decide) rfl) hy hus hu' _) hw', hR.def st.res hw, rfl,
+      SState.def_ptrs⟩
   · -- icmp: on the thread's memory as on the entry one, which has its shape (`SEff.run_shape`)
     rename_i p w a b hi
     split at h
@@ -1003,7 +1007,30 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
     obtain ⟨y, hy, h⟩ := Option.bind_eq_some_iff.1 h
     obtain ⟨z, hz, h⟩ := Option.bind_eq_some_iff.1 h
     split at h
-    · cases h
+    · -- an arm that may carry `fmul contract` operands: `SNode.selectR`, whose value is a fault
+      -- unless `selectProd` gives the result none from the arms' operands, which are the frame's
+      -- (`SState.prodOf_arm`)
+      split at h
+      · rename_i harm
+        cases h
+        simp only [Bool.and_eq_true] at harm
+        obtain ⟨v, hv⟩ := hO (.ok _) (List.Mem.head _)
+        obtain ⟨hv', hus⟩ := SState.node_ok hN hv
+        simp only [SNode.eval, SNode.evalMore] at hv'
+        obtain ⟨u, hu, hv'⟩ := Except.bind_eq_ok.1 hv'
+        obtain ⟨u', hu', hv'⟩ := Except.bind_eq_ok.1 hv'
+        obtain ⟨u'', hu'', hv'⟩ := Except.bind_eq_ok.1 hv'
+        split at hv'
+        · cases hv'
+        rename_i hsp
+        have hp : selectProd w u (fi.prodOf a) (fi.prodOf b) = none := by
+          rw [SState.prodOf_arm hR hy harm.1 rfl, SState.prodOf_arm hR hz harm.2 rfl]
+          simpa only [Bool.not_eq_true, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none]
+            using hsp
+        exact ⟨_, _, exec_select_none hmd hi (SState.op_eval hR rfl hx (lift hx hus hu))
+          (SState.op_eval hR rfl hy (lift hy hus hu')) (SState.op_eval hR rfl hz (lift hz hus hu''))
+          hv' hp, hR.def st.res hv, rfl, SState.def_ptrs⟩
+      · cases h
     rename_i hnp
     cases h
     obtain ⟨v, hv⟩ := hO (.ok _) (List.Mem.head _)
@@ -1350,8 +1377,7 @@ theorem Rel.startAt {c : Ctx} {k : Nat} {m : Mem} {f : Frame} {b : LLVM.Block} {
   · cases x with
     | node i =>
       obtain ⟨nd, hnd, hf⟩ := Option.bind_eq_some_iff.1 h
-      obtain ⟨_, _, rfl⟩ := litNodes_flit (List.mem_of_getElem? hnd)
-      cases hf
+      rcases start_nodes (List.mem_of_getElem? hnd) with ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> cases hf
     | _ => cases h
   · obtain ⟨hlt, -⟩ := List.getElem?_eq_some_iff.1 hj
     simp only [SVal.eval]
@@ -1550,8 +1576,8 @@ theorem Block.soundAt {alloca : Bool} {P : Program} {fn : Func} {lbl p0 : Nat}
           · exact hL j l pc p hj hn
           · have hn' : σ.nodes[j]? = some (.load l pc p) := hn
             rw [hns, List.getElem?_append_left (by omega)] at hn'
-            obtain ⟨_, _, he⟩ := litNodes_flit (List.mem_of_getElem? hn')
-            cases he
+            rcases start_nodes (List.mem_of_getElem? hn') with ⟨_, _, he⟩ | ⟨_, _, _, he⟩ <;>
+              cases he
         · cases hS
       · cases hS
     · cases hS

@@ -1,4 +1,4 @@
-# Asynchronous copies and their groups (`AsyncCopy`, `AsyncOp`, `Async`, `Async.Step`, `Async.Run`, `Async.lazyRun`, `Async.Run.lazy`, `Async.Run.within`, `Async.lazyRun_init`, `Async.wait_run`, `Async.visible`, `Async.determined`, `Async.visible_bytes`)
+# Asynchronous copies and their groups (`AsyncCopy`, `AsyncOp`, `Async`, `Async.Step`, `Async.Run`, `Async.lazyRun`, `Async.Run.lazy`, `Async.Run.within`, `Async.lazyRun_init`, `Async.wait_run`, `Async.visible`, `Async.waitAll`, `Async.visible_all`, `Async.determined`, `Async.visible_bytes`)
 
 Lean: MojoProof/Sem/Async.lean; instances and twins in MojoProofTest/Async.lean. The statements
 are about one thread's sequence of operations from the empty state, for every such sequence and
@@ -9,7 +9,7 @@ reaching `cp.async` computes them is not proved, since the grid does not run the
 ## The model
 
 The source is the PTX ISA, version 9.5: section 9.7.10.28.3.1 (`cp.async`), 9.7.10.28.3.2
-(`cp.async.commit_group`) and 9.7.10.28.3.3 (`cp.async.wait_group`). The repository holds no
+(`cp.async.commit_group`) and 9.7.10.28.3.3 (`cp.async.wait_group` and `cp.async.wait_all`). The repository holds no
 copy of the ISA, so the citation is by section.
 
 A copy `AsyncCopy.mk dst src size srcSize` writes `size` bytes at the shared address `dst`, the
@@ -37,7 +37,9 @@ a wait requires it; the runs are every such choice. `Async.lazyRun s ops` is one
 lazy choice: a copy lands only when a wait needs it, oldest group first, in issue order.
 `Async.smem gm sm s` is the shared memory after the landed copies of `s`, in landing order.
 `Async.committed ops` is the copies of `ops` issued before its last commit, in order, and
-`Async.uncommitted ops` those issued after it.
+`Async.uncommitted ops` those issued after it. `Async.waitAll` is `cp.async.wait_all` as the
+operations section 9.7.10.28.3.3 defines it to be: "cp.async.wait_all is equivalent to :
+cp.async.commit_group; cp.async.wait_group 0;", that is `[commit, wait 0]`.
 
 ## Statements
 
@@ -56,6 +58,9 @@ lazy choice: a copy lands only when a wait needs it, oldest group first, in issu
 5. `Async.visible`, for every `ops` and run of `ops` and `wait 0`: no group is pending, every
    copy of `committed ops` has landed, and the copies not landed are among `uncommitted ops`,
    in order.
+   `Async.visible_all`, for every `ops` and run of `ops` and `Async.waitAll`: no group and no
+   uncommitted copy is pending, and every copy `ops` issues has landed (`visible` at
+   `ops ++ [commit]`, whose committed copies are all of them).
 6. `Async.determined`, the protocol theorem, for every `ops`, `gm`, `sm` and shared byte `x`:
    if every copy of `ops` that writes `x` is issued when no copy the lazy run has not landed
    writes `x` (a byte is written again only after a wait for its previous writer), and no copy
@@ -73,7 +78,8 @@ The tests run one sequence of two committed copies and one uncommitted copy `c2`
 `wait 1` and `wait 0`, and give the boundary twins at `c2`'s first byte: after `wait 0`, which
 waits only for the earlier groups, the byte is the initial one in one run and `c2`'s in
 another, both runs exhibited; once `c2`'s own group is committed and waited for, it is `c2`'s in
-every run. `reused` writes a buffer, waits, and writes it again: the byte is the second copy's in
+every run, and after `wait_all` (`waitAll`) all three copies have landed in every run, the
+instance of `visible_all` whose twin is the first boundary run. `reused` writes a buffer, waits, and writes it again: the byte is the second copy's in
 every run. The twin `overlap` has two copies to the same bytes in one group, and after `wait 0`
 the byte is either copy's, as they land in either order; so neither the disjointness premise of
 `visible_bytes` nor the reuse premise of `determined` can be dropped.

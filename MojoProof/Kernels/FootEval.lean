@@ -54,10 +54,11 @@ MojoProof/Kernels/FootEvalGidx.lean, which this module imports).
   signed or unsigned, taken at the value it reads, bounds by its count every number whose word its
   operand is, below the word's sign bit, and so the thread's cell when the operand is the global
   index, when the count's registers hold a word below its sign bit (`Kernel.cmp_lt`).
-  `Sym.Kernel.guardConst_lt`: a guard that `Kernel.guardConst` reads, taken at the value it reads,
-  bounds the thread's cell by its literal, which is at most `2 ^ (t - 1)` for a truncation to `t`
-  bits. The cell is at least the number (`Sym.Kernel.Foot.le_cell`), so each bounds the number
-  too.
+  `Sym.Kernel.guardConst_lt`: a guard that `Kernel.guardConst`
+  reads, taken at the value it reads, bounds by its literal every number whose word its operand
+  is, below the word's sign bit, and so the thread's cell when the operand is the global index;
+  the literal is at most `2 ^ (t - 1)` for a truncation to `t` bits. The cell is at least the
+  thread's number (`Sym.Kernel.Foot.le_cell`), so it bounds the number too.
 -/
 
 namespace MojoProof.Sym
@@ -1660,45 +1661,38 @@ example {n : Nat} {i : Int} (hn : n < 2 ^ 63) (h0 : 0 ≤ i) (hi : i.toNat < 2 ^
     (h : (BitVec.ofNat 64 n).slt (BitVec.ofInt 64 i) = true) : n < i.toNat :=
   Kernel.cmp_lt (p := .slt) (pol := true) (.inl rfl) hn (by rw [BitVec.toNat_ofInt]; omega) h
 
-/-- **A literal guard bounds the thread's cell by the literal**, for every program `P`, kernel
-`fn`, list of paths, footprint `F` that `Kernel.footOf P fn paths` gives, launch `L` of its launch
-test, thread number `n` below the launch's thread count, fuel, valuation `V` of `P`, `fn` and thread
-`n`'s environment, and path `(l, ds, S) :: ps` whose blocks exit without `phi`s: for an operand `y`
-of the last block of a prefix `(l, ds, S) :: ps₂` that `Kernel.isGidxAny` reads as the global
-index, in 64 or in 32 bits, of key `k` (`Kernel.keyOf`), and a condition `c` of the last block of
-a prefix `(l, ds, S) :: ps₁` taken at the value `pol` that `Kernel.guardConst` reads, at truncation
-width `tw`, as a comparison, signed or unsigned, saying an operand of key `k` is below the literal
-`b` of a width `w` (`Kernel.ltPol`, `Kernel.ultPol`), with `0 ≤ b < Kernel.countBound w tw`: if `c`
-is `pol` (`Val.ofBool pol`) at the entry valuation and node values of that block, then thread `n`'s
-cell (`Kernel.cellOf`, `n` for a kernel without a literal stride) is below `b`, and
-`b ≤ 2 ^ (t - 1)` for a truncation to `t` bits. The operand compared has the cell's word
-(`Kernel.keyOf_lastWith`, `Kernel.isGidxAny_eval`), of 64 or 32 bits below its sign bit, so the
-comparison has a value at the index's width `w` only, where the literal's word is the literal and
-either reading gives the cell below it (`Kernel.cmp_lt`). -/
-theorem Kernel.guardConst_lt {P : Program} {fn : Func}
-    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
-    (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
-    (hn : n < volume L.grid * volume L.block) {fuel : Nat} {V : Valuation} {l : Nat}
+/-- **A literal guard bounds the value its operand has by the literal**, for every fuel,
+valuation `V`, path `(l, ds, S) :: ps` whose blocks exit without `phi`s and number `m`: for
+an operand `y` of the last block of a prefix `(l, ds, S) :: ps₂` of key `k` (`Kernel.keyOf`) whose
+every value at the entry valuation and node values of that block is the word of `m` of some width
+`W` with `m` below `2 ^ (W - 1)`, and a condition `c` of the last block of a prefix
+`(l, ds, S) :: ps₁` taken at the value `pol` that `Kernel.guardConst` reads, at truncation width
+`tw`, as a comparison, signed or unsigned, saying an operand of key `k` is below the literal `b`
+of a width `w` (`Kernel.ltPol`, `Kernel.ultPol`), with `0 ≤ b < Kernel.countBound w tw`: if `c` is
+`pol` (`Val.ofBool pol`) at the entry valuation and node values of that block, then `m` is below
+`b`, and `b ≤ 2 ^ (t - 1)` for a truncation to `t` bits. The operand compared has `y`'s value
+(`Kernel.keyOf_lastWith`), so the comparison has a value at `y`'s width only, where the literal's
+word is the literal and either reading gives `m` below it (`Kernel.cmp_lt`). At the operand
+`Kernel.isGidxAny` reads as the global index the number is the thread's cell
+(`Kernel.isGidxAny_eval`); at an operand `Kernel.offOf` reads with the offset `c'`, the cell plus
+`c'` (`Kernel.offOf_eval`). -/
+theorem Kernel.guardConst_lt {fuel : Nat} {V : Valuation} {l : Nat}
     {ds : List Cond} {S : Summary} {ps ps₁ ps₂ : List (Nat × List Cond × Summary)}
     (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
-    (h₁ : ps₁ <+: ps) (h₂ : ps₂ <+: ps)
-    (hP : V.ctx.prog = P) (hfn : V.fn = fn) (hE : V.ctx.env = L.env n)
-    {k : Nat ⊕ (Nat × SVal)} {y : SVal}
-    (hy : Kernel.isGidxAny P fn fuel (((l, ds, S) :: ps₂).map (·.2.2)).reverse y = true)
-    (hky : Kernel.keyOf fuel (((l, ds, S) :: ps₂).map (·.2.2)).reverse y = some k)
+    (h₁ : ps₁ <+: ps) (h₂ : ps₂ <+: ps) {k : Nat ⊕ (Nat × SVal)} {y : SVal}
+    (hky : Kernel.keyOf fuel (((l, ds, S) :: ps₂).map (·.2.2)).reverse y = some k) {m : Nat}
+    (hy : ∀ u, y.eval (V.lastWith false l S ps₂).1
+      (vals (V.lastWith false l S ps₂).1 (V.lastWith false l S ps₂).2.2.nodes) = .ok u →
+        ∃ W, m < 2 ^ (W - 1) ∧ u = .bits W (BitVec.ofNat W m))
     {c : SVal} {pol : Bool} {tw : Option Nat} {b : Nat}
     (hg : Kernel.guardConst fuel tw k ((((l, ds, S) :: ps₁).map (·.2.2)).reverse, c, pol) =
       some b)
     (hc : c.eval (V.lastWith false l S ps₁).1
       (vals (V.lastWith false l S ps₁).1 (V.lastWith false l S ps₁).2.2.nodes) =
         .ok (Val.ofBool pol)) :
-    Kernel.cellOf fn L n < b ∧ ∀ t, tw = some t → b ≤ 2 ^ (t - 1) := by
+    m < b ∧ ∀ t, tw = some t → b ≤ 2 ^ (t - 1) := by
   have hxq : ∀ {qs : List (Nat × List Cond × Summary)}, qs <+: ps →
-      ∀ b ∈ (l, ds, S) :: qs, ∀ x d e, b.2.2.exit ≠ .phi x d e := fun hq b hb =>
-    hx b (by
-      rcases List.mem_cons.1 hb with h | h
-      · exact h ▸ List.mem_cons_self
-      · exact List.mem_cons_of_mem _ (hq.subset h))
+      ∀ b ∈ (l, ds, S) :: qs, ∀ x d e, b.2.2.exit ≠ .phi x d e := Kernel.noPhi_prefix hx
   unfold Kernel.guardConst at hg
   dsimp only at hg
   split at hg
@@ -1719,7 +1713,7 @@ theorem Kernel.guardConst_lt {P : Program} {fn : Func}
         (vals (V.lastWith false l S ps₂).1 (V.lastWith false l S ps₂).2.2.nodes) with
       | error e => intro h; cases h
       | ok u => intro h; cases h; rfl
-    obtain ⟨W, hW, hxn⟩ := Kernel.isGidxAny_eval hF hL hn (hxq h₂) hy hP hfn hE hyv
+    obtain ⟨W, hW, hxn⟩ := hy xv hyv
     subst hxn
     simp only [SVal.eval] at hbv
     cases hbv
@@ -1730,12 +1724,35 @@ theorem Kernel.guardConst_lt {P : Program} {fn : Func}
       simp only [pure, Except.pure, Except.ok.injEq, BitVec.cast_eq] at hcmp
       exact ⟨Kernel.cmp_lt (by simpa only [Bool.or_eq_true] using hpol) hW
         (by
-          obtain ⟨m, rfl⟩ := Int.eq_ofNat_of_zero_le hi0
+          obtain ⟨m', rfl⟩ := Int.eq_ofNat_of_zero_le hi0
           rw [BitVec.ofInt_natCast, BitVec.toNat_ofNat, Int.toNat_natCast]
           exact Nat.mod_le _ _) (Kernel.ofBool_inj hcmp),
         (Kernel.countBound_lt hib).2⟩
     · cases hcmp
   · cases hg
+
+-- `Kernel.guardConst_lt`'s previous form, at the operand `Kernel.isGidxAny` reads as the global
+-- index, in 64 or in 32 bits: thread `n`'s cell is below the literal (`Kernel.isGidxAny_eval`).
+example {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
+    (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
+    (hn : n < volume L.grid * volume L.block) {fuel : Nat} {V : Valuation} {l : Nat}
+    {ds : List Cond} {S : Summary} {ps ps₁ ps₂ : List (Nat × List Cond × Summary)}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (h₁ : ps₁ <+: ps) (h₂ : ps₂ <+: ps)
+    (hP : V.ctx.prog = P) (hfn : V.fn = fn) (hE : V.ctx.env = L.env n)
+    {k : Nat ⊕ (Nat × SVal)} {y : SVal}
+    (hy : Kernel.isGidxAny P fn fuel (((l, ds, S) :: ps₂).map (·.2.2)).reverse y = true)
+    (hky : Kernel.keyOf fuel (((l, ds, S) :: ps₂).map (·.2.2)).reverse y = some k)
+    {c : SVal} {pol : Bool} {tw : Option Nat} {b : Nat}
+    (hg : Kernel.guardConst fuel tw k ((((l, ds, S) :: ps₁).map (·.2.2)).reverse, c, pol) =
+      some b)
+    (hc : c.eval (V.lastWith false l S ps₁).1
+      (vals (V.lastWith false l S ps₁).1 (V.lastWith false l S ps₁).2.2.nodes) =
+        .ok (Val.ofBool pol)) :
+    Kernel.cellOf fn L n < b ∧ ∀ t, tw = some t → b ≤ 2 ^ (t - 1) :=
+  Kernel.guardConst_lt (m := Kernel.cellOf fn L n) hx h₁ h₂ hky
+    (fun _ hu => Kernel.isGidxAny_eval hF hL hn (Kernel.noPhi_prefix hx h₂) hy hP hfn hE hu) hg hc
 
 -- `Kernel.guardConst_lt`'s 7059b5af form: the 64-bit global index (`Kernel.isGidx`) and the
 -- thread's number, which is at most its cell (`Kernel.Foot.le_cell`).
@@ -1757,8 +1774,9 @@ example {P : Program} {fn : Func}
       (vals (V.lastWith false l S ps₁).1 (V.lastWith false l S ps₁).2.2.nodes) =
         .ok (Val.ofBool pol)) :
     n < b ∧ ∀ t, tw = some t → b ≤ 2 ^ (t - 1) :=
-  (Kernel.guardConst_lt hF hL hn hx h₁ h₂ hP hfn hE (Bool.or_eq_true_iff.2 (.inl hy)) hky hg
-      hc).imp_left
+  (Kernel.guardConst_lt (m := Kernel.cellOf fn L n) hx h₁ h₂ hky
+      (fun _ hu => Kernel.isGidxAny_eval hF hL hn (Kernel.noPhi_prefix hx h₂)
+        (Bool.or_eq_true_iff.2 (.inl hy)) hP hfn hE hu) hg hc).imp_left
     (lt_of_le_of_lt (Kernel.Foot.le_cell hF hL n))
 
 end MojoProof.Sym

@@ -260,7 +260,7 @@ theorem Grid.start_ok_at {prog : Program} {fn : Func} {L : Launch} {args : List 
   type has no padding and is one the semantics stores (`Func.byvalPlaced`, for pointers of `w`
   bits in address space 0;
   `launchArgs`);
-* `fn` is the module's `ptx_kernel` definition of its name (`Program.entry`, so it has a body for
+* `fn` is the module's kernel definition of its name (`Program.entry`, so it has a body for
   `Thread.start`, `Program.entry_body`), by `rfl` at a concrete module;
 * every block of the shared memory has an address (`sharedFits`, checked by `sharedCheck`), by
   `rfl` at a concrete module;
@@ -289,7 +289,7 @@ theorem Grid.start_ok {prog : Program} {fn : Func} {L : Launch} {args : List Val
 
 /-- **The start's threads, one by one.** For every program, kernel `fn`, launch, argument values,
 memory, address choice `ch` and oracle whose start gives grid `g`, with `fn` the module's
-`ptx_kernel` definition of its name (`Program.entry`, by `mojo_entry` at a concrete module): `g` has
+kernel definition of its name (`Program.entry`, by `mojo_entry` at a concrete module): `g` has
 `volume L.grid * volume L.block` threads, and every thread `k` of them runs at the start of `fn`
 (`Thread.start`) with the arguments `launchArgs` makes for thread `k` (from some memory with a
 positive `next`, with thread `k`'s address choices), every block of the memory that `launchArgs`

@@ -85,31 +85,30 @@ def otherImm : List String :=
 /--
 info: not well formed: argument 1 (from 0) of the call of '@llvm.ctlz.i32' in '@f' (block '%entry',
 statement 0) is %z at type i1, not a constant, where the intrinsic takes a constant whatever its
-declaration says (LangRef's Arguments of the intrinsic, or the PTX ISA's for cp.async.wait.group; a
+declaration says (LangRef's Arguments of the intrinsic; a
 constant integer, not undef or poison)
 not well formed: argument 1 (from 0) of the call of '@llvm.ctlz.i32' in '@f' (block '%dead',
 statement 0) is %z at type i1, not a constant, where the intrinsic takes a constant whatever its
-declaration says (LangRef's Arguments of the intrinsic, or the PTX ISA's for cp.async.wait.group; a
+declaration says (LangRef's Arguments of the intrinsic; a
 constant integer, not undef or poison)
 ok
 ok
 ok
 not well formed: argument 1 (from 0) of the call of '@llvm.ctlz.i32' in '@f' (block '%entry',
 statement 0) is poison at type i1, not a constant, where the intrinsic takes a constant whatever
-its declaration says (LangRef's Arguments of the intrinsic, or the PTX ISA's for
-cp.async.wait.group; a constant integer, not undef or poison)
+its declaration says (LangRef's Arguments of the intrinsic; a constant integer, not undef or poison)
 not well formed: argument 1 (from 0) of the call of '@llvm.ctlz.i32' in '@f' (block '%entry',
 statement 0) is undef at type i1, not a constant, where the intrinsic takes a constant whatever its
-declaration says (LangRef's Arguments of the intrinsic, or the PTX ISA's for cp.async.wait.group; a
+declaration says (LangRef's Arguments of the intrinsic; a
 constant integer, not undef or poison)
 not well formed: argument 1 (from 0) of the call of '@llvm.vector.extract.v2i32.v4i32' in '@f'
 (block '%0', statement 0) is %i at type i64, not a constant, where the intrinsic takes a constant
-whatever its declaration says (LangRef's Arguments of the intrinsic, or the PTX ISA's for
-cp.async.wait.group; a constant integer, not undef or poison)
+whatever its declaration says (LangRef's Arguments of the intrinsic; a constant integer, not undef
+or poison)
 not well formed: argument 0 (from 0) of the call of '@llvm.nvvm.cp.async.wait.group' in '@f'
 (block '%0', statement 0) is %n at type i32, not a constant, where the intrinsic takes a constant
-whatever its declaration says (LangRef's Arguments of the intrinsic, or the PTX ISA's for
-cp.async.wait.group; a constant integer, not undef or poison)
+whatever its declaration says (the PTX ISA's cp.async.wait.group, section 9.7.10.28.3.3: "Operand
+N is an integer constant"; a constant integer, not undef or poison)
 ok
 -/
 #guard_msgs (whitespace := lax) in
