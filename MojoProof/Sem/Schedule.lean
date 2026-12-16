@@ -857,7 +857,7 @@ theorem zero_namesIn (h0 : S 0) (l : Layout) : ∀ (t : Ty) {v : Val}, l.zero t 
     rintro _ ⟨_, rfl⟩
     exact zero_namesIn h0 l t hz
   | .struct fs, v, h => by
-    simp only [Layout.zero, Option.map_eq_some_iff] at h
+    simp only [Layout.zero, Layout.zeroFields_eq, Option.map_eq_some_iff] at h
     obtain ⟨zs, hz, rfl⟩ := h
     exact Val.allNamesIn_iff.2 (mapM_mem_option hz fun t ht _ h => zero_namesIn h0 l t h)
   | .void, v, h | .label, v, h | .metadata, v, h => by simp [Layout.zero] at h

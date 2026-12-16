@@ -5,6 +5,7 @@ import MojoProof.LLVM.Attrs
 import MojoProof.LLVM.Intrinsic
 import MojoProof.LLVM.Asm
 import MojoProof.LLVM.ExpandMem
+import MojoProof.LLVM.ExpandAtomic
 import MojoProof.LLVM.Target
 import MojoProof.Util.SHA256
 import MojoProof.Sem.Layout
@@ -50,6 +51,13 @@ digest, its data layout, the recognized intrinsic of every declaration, and the 
 
 The checks of types with no size and of attributes (`Ty.noSize`, `Ty.sizedBad`, `Attr.placeBad`,
 `Attr.fnBad`, `Attr.pairBad` and the others) are in MojoProof/LLVM/Attrs.lean.
+
+Before the expansions (`Module.expand`), the source module as written is checked too
+(`Module.sourceBad`): every function header's attribute group is one the module defines
+(`Module.groupRefBad`), and every definition passes `Func.defBad` and `Func.typeBad`, so an
+expansion that drops or rewrites an operand hides no reason the check would give it. The theorems
+about `Module.check` (its intrinsic registry, the reserved names) are in
+MojoProof/LLVM/ImportThm.lean.
 
 This module is executable code with one theorem: `Intrinsic.candidates_imm`, that the members of
 `Intrinsic.candidates` with a constant position are those of `Intrinsic.immMembers`, the list
@@ -116,16 +124,16 @@ end
 
 /-- The types of instruction `i` that LangRef requires to have a size: the type an arithmetic or
 comparison instruction or a `phi` names (its operands'), a cast's target type, an `alloca`'s and a
-`load`'s type, a `getelementptr`'s source type (LangRef, "getelementptr": the "first argument is
-always a type used as the basis for the calculations"; "Array Type": the element type is "any type
-with a size"), a call argument's type attribute (`Attr.sizedTy?`), and then every operand's type
-with the types written inside it when it is a constant (`TValue.tys` of `Inst.operands`: a
-constant `getelementptr`'s source type, an aggregate constant's elements' types, a cast
-constant's types, at every depth). A call's return type is not one (it may be `void`). -/
+`load`'s type (plain or atomic), a `getelementptr`'s source type (LangRef, "getelementptr": the
+"first argument is always a type used as the basis for the calculations"; "Array Type": the element
+type is "any type with a size"), a call argument's type attribute (`Attr.sizedTy?`), and then every
+operand's type with the types written inside it when it is a constant (`TValue.tys` of
+`Inst.operands`: a constant `getelementptr`'s source type, an aggregate constant's elements' types,
+a cast constant's types, at every depth). A call's return type is not one (it may be `void`). -/
 def Inst.sizedTys (i : Inst) : List Ty :=
   (match i with
     | .bin _ _ t _ _ | .fbin _ _ t _ _ | .icmp _ t _ _ | .fcmp _ _ t _ _ | .phi t _
-    | .cast _ _ t | .alloca t _ _ | .load _ t _ _ | .gep _ t _ _ => [t]
+    | .cast _ _ t | .alloca t _ _ | .load _ t _ _ | .loadAtomic _ t _ _ _ _ | .gep _ t _ _ => [t]
     | .call _ _ _ args => args.flatMap (·.2.filterMap Attr.sizedTy?)
     | _ => []) ++ i.operands.flatMap TValue.tys
 
@@ -135,13 +143,20 @@ condition's and a `switch`'s. -/
 def Term.sizedTys (t : Term) : List Ty :=
   t.operands.flatMap TValue.tys
 
-/-- The type of the memory a `load`, `store` or `alloca` accesses, with the instruction's name;
-`none` for every other instruction. -/
+/-- The type of the memory a `load`, `store` (plain or atomic) or `alloca` accesses, with the
+instruction's name; `none` for every other instruction. -/
 def Inst.accessTy : Inst → Option (String × Ty)
   | .load _ t _ _ => some ("load", t)
   | .store _ (.mk t _) _ _ => some ("store", t)
+  | .loadAtomic _ t _ _ _ _ => some ("load atomic", t)
+  | .storeAtomic _ (.mk t _) _ _ _ _ => some ("store atomic", t)
   | .alloca t _ _ => some ("alloca", t)
   | _ => none
+
+/-- The importer's reason for a direct call of `@n` in function `@f` where the module has no
+function `@n` (`Module.check`, `Module.addedCalleeBad`). -/
+def undeclaredCallWhy (n f : String) : String :=
+  s!"call to undeclared function '@{n}' in '@{f}'"
 
 /-- The callees of a function body. -/
 def Func.callees (f : Func) : List Callee :=
@@ -257,11 +272,11 @@ def castWhy (op : CastOp) (s t : Ty) : Option String :=
   else some s!"{Printer.castOp op} of an operand written at type {Printer.ty s} to type \
     {Printer.ty t}, which LangRef does not allow"
 
-/-- Why statement `s`'s written types alone are outside LangRef, or `none`: a `load`, `store` or
-`alloca` of a type with no size (`Inst.accessTy`, `Ty.noSize`; LangRef, "'load' Instruction":
-the type "must be a first class type of known size", "'store' Instruction": "Only values of
-first class types of known size ... can be stored", "'alloca' Instruction": the type "may be any
-sized type"), the reason naming the instruction; then a type of `Inst.sizedTys` that
+/-- Why statement `s`'s written types alone are outside LangRef, or `none`: a `load` or `store`
+(plain or atomic) or an `alloca` of a type with no size (`Inst.accessTy`, `Ty.noSize`; LangRef,
+"'load' Instruction": the type "must be a first class type of known size", "'store' Instruction":
+"Only values of first class types of known size ... can be stored", "'alloca' Instruction": the type
+"may be any sized type"), the reason naming the instruction; then a type of `Inst.sizedTys` that
 `Ty.sizedBad` refuses: one with no size, or one that is or holds a type LangRef does not allow,
 so `%r = add i0 0, 0`. A statement's result type is one of its written types or a vector of a
 written type's lane count (a `shufflevector`'s, its mask's), so this covers it. The importer
@@ -943,7 +958,7 @@ struct's fields or an array's elements, a non-vector operand of `extractelement`
 `store`; the importer refuses a statement other than a `store` that gives `none`
 (`Func.defBad`). -/
 def Inst.resTy (l : Sem.Layout) : Inst → Option Ty
-  | .bin _ _ t _ _ | .fbin _ _ t _ _ | .phi t _ | .load _ t _ _ => some t
+  | .bin _ _ t _ _ | .fbin _ _ t _ _ | .phi t _ | .load _ t _ _ | .loadAtomic _ t _ _ _ _ => some t
   | .fneg _ (.mk t _) | .select _ _ (.mk t _) _ | .insertvalue (.mk t _) _ _
   | .insertelement (.mk t _) _ _ | .atomicrmw _ _ _ (.mk t _) _ _ _ => some t
   | .icmp _ t _ _ | .fcmp _ _ t _ _ => some (match t with
@@ -1204,6 +1219,42 @@ def Func.declBad (f : Func) (amd : Bool := false) : Option String :=
           warps of {Target.nvptx.wave} lanes and has no wave of {Target.amdgpu.wave}"
       else some s!"unsupported intrinsic '@{f.name}' (declared, not defined)"
 
+/-- Where the source states that member `i` takes a constant at its immediate positions
+(`Intrinsic.imm`), for the reason when a call passes something else there (`Intrinsic.immWhy`):
+the PTX ISA for `cp.async.wait.group` (section 9.7.10.28.3.3), LLVM's NVPTX Usage with the PTX ISA's
+`.layout` qualifier for `mbarrier.init` (its operand 2, which the intrinsic's Syntax marks
+`immarg`), and LangRef's Arguments of the intrinsic for the others (`ctlz`, `cttz`,
+`vector.extract`). -/
+def Intrinsic.immSource : Intrinsic → String
+  | .cpAsyncWait false => "the PTX ISA's cp.async.wait.group, section 9.7.10.28.3.3: \"Operand N \
+      is an integer constant\""
+  | .mbarrier .init => "LLVM's NVPTX Usage, llvm.nvvm.mbarrier.init: \"%layout is an immediate \
+      argument that accepts only 0 (layout::v0) or 1 (layout::v1)\", the .layout qualifier of \
+      the PTX ISA's mbarrier.init, section 9.7.15.16.12"
+  | _ => "LangRef's Arguments of the intrinsic"
+
+/-- The clause of a refusal of a call whose argument `j` (from 0) is not a constant, where the
+callee takes one there, by member `i?` of the callee's family: the source of the member's rule
+(`Intrinsic.immSource`) when `j` is one of its immediate positions (`Intrinsic.imm`), else
+LangRef's sentence on `immarg`, which the declaration marks the parameter with. The importer
+(`Module.check`, at the member of the declaration) and the interpreter's call (`Func.callPreBad`,
+at `Func.immMember`) end their reasons with it. -/
+def Intrinsic.immWhy (i? : Option Intrinsic) (j : Nat) : String :=
+  if let some i := i?.filter (·.imm.contains j) then
+    s!"where the intrinsic takes a constant whatever its declaration says ({i.immSource}; a \
+      constant integer, not undef or poison)"
+  else "where the declaration marks the parameter immarg (LangRef, \"Parameter Attributes\": \
+    \"This indicates the parameter is required to be an immediate value. This must be a trivial \
+    immediate integer or floating-point constant. Undef or constant expressions are not valid.\")"
+
+/-- The first family member of the name of function `d` among the members that take a constant
+somewhere at the result type `d` declares or at its first parameter's type
+(`Intrinsic.immMembers`), or `none`: the member whose immediate positions `Func.immPos` gives. -/
+def Func.immMember (d : Func) : Option Intrinsic :=
+  let ps := d.params.map (·.ty)
+  ([d.ret, ps.headD .void].flatMap fun t => Intrinsic.immMembers t ps).find? fun i =>
+    i.name == some d.name
+
 /-- The argument positions (from 0) at which a call of function `d` must pass a constant: those
 `Intrinsic.imm` gives the first family member of `d`'s name among the members that take a
 constant somewhere at the result type `d` declares or at its first parameter's type
@@ -1226,9 +1277,7 @@ result, which is their first parameter's type), so a member at
 another parameter's type is never one `d` declares (`Func.declares`), and the importer refuses a
 declaration that declares none (`Intrinsic.ofDecl`). -/
 def Func.immPos (d : Func) : List Nat :=
-  let ps := d.params.map (·.ty)
-  let is := (([d.ret, ps.headD .void].flatMap fun t => Intrinsic.immMembers t ps).find? fun i =>
-    i.name == some d.name).toList.flatMap Intrinsic.imm
+  let is := d.immMember.toList.flatMap Intrinsic.imm
   is ++ (d.params.zipIdx.filter fun (p, j) =>
     p.attrs.contains (.flag "immarg") && !is.contains j).map (·.2)
 
@@ -1264,8 +1313,7 @@ def Func.callPreBad (d : Func) (fm : FastMath) (ret : Ty) (args : List (TValue �
     \"Fast-math flags are only valid for calls that return supported floating-point types\"")
   |>.orElse fun _ => (d.callTypeBad ret args)
   |>.orElse fun _ => ((d.immAt args).map fun j => s!"a call of @{Printer.name d.name} whose \
-    argument {j} (from 0) is not a constant, where @{Printer.name d.name} takes one there \
-    (Func.immPos: the intrinsic's Arguments in LangRef, or the declaration's immarg)")
+    argument {j} (from 0) is not a constant, " ++ Intrinsic.immWhy d.immMember j)
   |>.orElse fun _ => (d.callBad ret args).map (s!"a call that {·}")
 
 /-- Why parameter `p` of a function breaks a rule of `byval`, the class of the reason (`"not well
@@ -1310,7 +1358,8 @@ different lane counts (`gepTy`, `gepWhy`). The reason names the
 instruction and the type. -/
 def Stmt.defBad (l : Sem.Layout) (s : Stmt) : Option String :=
   match s.res, s.inst with
-  | some _, .store .. => some "a result name on a store, which has no result"
+  | some _, .store .. | some _, .storeAtomic .. =>
+    some "a result name on a store, which has no result"
   | some _, .fence .. => some "a result name on a fence, which has no result"
   | some _, .call _ .void _ _ => some "a result name on a call of result type void, which has no \
       result"
@@ -1952,6 +2001,18 @@ def Func.typeBad (m : Module) (l : Sem.Layout) (fn : Func) : Option String :=
         result type {Printer.ty fn.ret}"
     | _ => none)
 
+/-- The first reason, in block order, that `Stmt.tyBad` gives a statement of function `fn` or
+`Term.tyBad` gives a terminator (statements before their block's terminator), with the function,
+the block and the statement's number in it (from 0); `none` if none gives one. The importer refuses
+by it the source module before any expansion (`Module.sourceBad`) and the expanded module
+(`Module.check`). -/
+def Func.tyBadAt (fn : Func) : Option String :=
+  fn.blocks.toList.findSome? fun b =>
+    let bn := s!"'%{fn.names.getD b.label ""}'"
+    (b.stmts.toList.zipIdx.findSome? fun (s, i) =>
+      s.tyBad.map fun e => s!"{e}, in '@{fn.name}' (block {bn}, statement {i})").orElse fun _ =>
+    b.term.tyBad.map fun e => s!"{e}, in '@{fn.name}' (block {bn})"
+
 /-- The first reason, in block order, that `Inst.staticBad` gives a statement of function `fn`
 or `Term.classBad` or `Term.retBad` (at the function's result type) gives a terminator (the reason
 `Func.staticBad` gives), with the function, the block and the statement's number in it (from 0)
@@ -1979,20 +2040,6 @@ def Module.initBad (m : Module) : Option String :=
       s!"not well formed: the initializer of global '@{g.name}' is or holds {e}") <|>
     (g.init.bind fun v => v.typeBad (fun _ => none) m.spaces #[] g.ty).map fun e =>
       s!"type mismatch in the initializer of global '@{g.name}': {e}"
-
-/-- Where the source states that member `i` takes a constant at its immediate positions
-(`Intrinsic.imm`), for the importer's reason when a call passes something else there: the PTX ISA
-for `cp.async.wait.group` (section 9.7.10.28.3.3), LLVM's NVPTX Usage with the PTX ISA's
-`.layout` qualifier for `mbarrier.init` (its operand 2, which the intrinsic's Syntax marks
-`immarg`), and LangRef's Arguments of the intrinsic for the others (`ctlz`, `cttz`,
-`vector.extract`). -/
-def Intrinsic.immSource : Intrinsic → String
-  | .cpAsyncWait false => "the PTX ISA's cp.async.wait.group, section 9.7.10.28.3.3: \"Operand N \
-      is an integer constant\""
-  | .mbarrier .init => "LLVM's NVPTX Usage, llvm.nvvm.mbarrier.init: \"%layout is an immediate \
-      argument that accepts only 0 (layout::v0) or 1 (layout::v1)\", the .layout qualifier of \
-      the PTX ISA's mbarrier.init, section 9.7.15.16.12"
-  | _ => "LangRef's Arguments of the intrinsic"
 
 /-- Why the signature of function `f` (a definition's or a declaration's) is none `Module.check`
 reads, the first in this order, or `none`: a parameter attribute naming a type of no size
@@ -2186,7 +2233,7 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
       match c with
       | .fn n =>
         unless defs.contains n || imms.any (·.1 == n) do
-          throw s!"call to undeclared function '@{n}' in '@{f.name}'"
+          throw (undeclaredCallWhy n f.name)
       | .asm se t k =>
         if (AsmCall.ofText? se t k).isNone then
           throw s!"unsupported inline asm \"{t}\", \"{k}\" in '@{f.name}'"
@@ -2197,15 +2244,7 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
             if let .error e := a.checkCall fm r args then
               throw s!"unsupported inline asm \"{t}\", \"{k}\" in '@{f.name}': {e}"
     if let some e := f.entryBlockBad then throw e
-    for b in f.blocks do
-      let bn := s!"'%{f.names.getD b.label ""}'"
-      let mut i := 0
-      for s in b.stmts do
-        if let some e := s.tyBad then
-          throw s!"{e}, in '@{f.name}' (block {bn}, statement {i})"
-        i := i + 1
-      if let some e := b.term.tyBad then
-        throw s!"{e}, in '@{f.name}' (block {bn})"
+    if let some e := f.tyBadAt then throw e
     if let some e := f.headBad then throw e
     if !f.blocks.isEmpty then
       if let some e := f.entryBad then throw s!"not well formed: the definition of {e}"
@@ -2248,14 +2287,7 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
                 if let some (⟨t, a⟩, _) := args[j]? then
                     throw <| s!"not well formed: argument {j} (from 0) of the call of '@{n}' \
                       {loc} is {Printer.value f.names a} at type {Printer.ty t}, not a \
-                      constant, " ++
-                      if let some i := (imms.lookup n).filter (·.imm.contains j) then
-                        s!"where the intrinsic takes a constant whatever its declaration says \
-                          ({i.immSource}; a constant integer, not undef or poison)"
-                      else "where the declaration marks the parameter immarg (LangRef, \
-                        \"Parameter Attributes\": \"This indicates the parameter is required \
-                        to be an immediate value. This must be a trivial immediate integer or \
-                        floating-point constant. Undef or constant expressions are not valid.\")"
+                      constant, " ++ Intrinsic.immWhy (imms.lookup n) j
           -- `mbarrier.init`'s layout operand, `.layout::v0` only (`Intrinsic.layoutBad`)
           if let .fn n := c then
             if let some e := (imms.lookup n).bind (·.layoutBad (args.map (·.1.2))) then
@@ -2267,134 +2299,6 @@ def Module.check (m : Module) (sha : String) : Except String Program := do
   if let some e := m.initBad then throw e
   let kernels := m.funcs.toList.filter (·.kernel) |>.map (·.name)
   return { module := m, sha256 := sha, layout, intrinsics := imms, kernels }
-
-/-- An `Except` `mapM` that succeeds pairs its input and output lists: each output is `f` of an
-input, and each input's `f` is an output. -/
-private theorem mapM_ok {α β ε : Type} {f : α → Except ε β} :
-    ∀ {l : List α} {ys : List β}, l.mapM f = .ok ys →
-      (∀ y ∈ ys, ∃ x ∈ l, f x = .ok y) ∧ (∀ x ∈ l, ∃ y ∈ ys, f x = .ok y)
-  | [], ys, h => by
-    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at h; subst h; simp
-  | a :: l, ys, h => by
-    simp only [List.mapM_cons, bind, Except.bind, pure, Except.pure] at h
-    split at h
-    · cases h
-    · rename_i b hb
-      split at h
-      · cases h
-      · rename_i bs hbs
-        simp only [Except.ok.injEq] at h; subst h
-        obtain ⟨ih1, ih2⟩ := mapM_ok hbs
-        constructor
-        · intro y hy
-          rcases List.mem_cons.mp hy with rfl | hy
-          · exact ⟨a, List.mem_cons_self, hb⟩
-          · obtain ⟨x, hx, hfx⟩ := ih1 y hy
-            exact ⟨x, List.mem_cons_of_mem _ hx, hfx⟩
-        · intro x hx
-          rcases List.mem_cons.mp hx with rfl | hx
-          · exact ⟨b, List.mem_cons_self, hb⟩
-          · obtain ⟨y, hy, hfy⟩ := ih2 x hx
-            exact ⟨y, List.mem_cons_of_mem _ hy, hfy⟩
-
-/-- `Module.check`'s intrinsic registry: each entry is a declaration (a function with no blocks)
-of the module, under its name, with the member `Intrinsic.ofDecl` reads from its name and
-signature; and each declaration of the module has an entry under its name. -/
-theorem Module.check_intrinsics {m : Module} {sha : String} {P : Program}
-    (h : m.check sha = .ok P) :
-    (∀ p ∈ P.intrinsics, ∃ f ∈ m.funcs.toList, f.blocks.isEmpty ∧ f.name = p.1 ∧
-      Intrinsic.ofDecl f.name f.ret (f.params.map (·.ty)) = some p.2) ∧
-    (∀ f ∈ m.funcs.toList, f.blocks.isEmpty → ∃ i, (f.name, i) ∈ P.intrinsics) := by
-  unfold Module.check at h
-  simp only [bind, Except.bind, pure, Except.pure] at h
-  repeat' split at h
-  all_goals (try (cases h; done))
-  all_goals (try contradiction)
-  simp only [Except.ok.injEq] at h; subst h
-  obtain ⟨h1, h2⟩ := mapM_ok ‹_›
-  constructor
-  · intro p hp
-    obtain ⟨f, hf, hfp⟩ := h1 p hp
-    obtain ⟨hf', hb⟩ := List.mem_filter.mp hf
-    repeat' split at hfp
-    all_goals (try contradiction)
-    simp only [Except.ok.injEq] at hfp; subst hfp; exact ⟨f, hf', hb, rfl, ‹_›⟩
-  · intro f hf hb
-    obtain ⟨p, hp, hfp⟩ := h2 f (List.mem_filter.mpr ⟨hf, hb⟩)
-    repeat' split at hfp
-    all_goals (try contradiction)
-    simp only [Except.ok.injEq] at hfp; subst hfp; exact ⟨_, hp⟩
-
-/-- An association list whose entries under `k` all hold `v`, and that has one, looks `k` up to
-`v`. -/
-private theorem lookup_const {α : Type} {k : String} {v : α} :
-    ∀ {l : List (String × α)}, (∀ p ∈ l, p.1 = k → p.2 = v) → (∃ w, (k, w) ∈ l) →
-      l.lookup k = some v
-  | [], _, ⟨_, hw⟩ => by cases hw
-  | (a, b) :: l, h, ⟨w, hw⟩ => by
-    by_cases hk : a = k
-    · subst hk
-      simp only [List.lookup_cons, beq_self_eq_true]
-      exact congrArg some (h _ List.mem_cons_self rfl)
-    · have hk' : (k == a) = false := beq_false_of_ne (Ne.symm hk)
-      simp only [List.lookup_cons, hk']
-      refine lookup_const (fun p hp => h p (List.mem_cons_of_mem _ hp)) ⟨w, ?_⟩
-      rcases List.mem_cons.mp hw with hw | hw
-      · cases hw; exact absurd rfl hk
-      · exact hw
-
-/-- On an imported program, the registry looks `llvm.lifetime.start.p0` up to `lifetime true`
-when the module declares it (`Module.check_intrinsics`, `Intrinsic.ofDecl_lifetimeStart`). -/
-theorem Module.check_lifetimeStart {m : Module} {sha : String} {P : Program}
-    (h : m.check sha = .ok P) {f : Func} (hf : f ∈ m.funcs.toList) (hb : f.blocks.isEmpty)
-    (hn : f.name = "llvm.lifetime.start.p0") :
-    P.intrinsics.lookup "llvm.lifetime.start.p0" = some (.lifetime true) := by
-  obtain ⟨h1, h2⟩ := Module.check_intrinsics h
-  obtain ⟨i, hi⟩ := h2 f hf hb
-  refine lookup_const (fun p hp hk => ?_) ⟨i, hn ▸ hi⟩
-  obtain ⟨g, -, -, hg, hgp⟩ := h1 p hp
-  rw [hg, hk] at hgp
-  exact Intrinsic.ofDecl_lifetimeStart hgp
-
-/-- On an imported program, the registry looks a name up to `lifetime true` only when the name is
-`llvm.lifetime.start.p0`: each entry is a declaration's, whose member `Intrinsic.ofDecl` takes by
-the declaration's name (`Module.check_intrinsics`, `Intrinsic.name_lifetimeStart`). -/
-theorem Module.check_lookup_name {m : Module} {sha : String} {P : Program}
-    (h : m.check sha = .ok P) {g : String} (hl : P.intrinsics.lookup g = some (.lifetime true)) :
-    g = "llvm.lifetime.start.p0" := by
-  obtain ⟨l₁, l₂, hl, -⟩ := List.lookup_eq_some_iff.1 hl
-  obtain ⟨f, -, -, hg, hgp⟩ :=
-    (Module.check_intrinsics h).1 _ (hl ▸ List.mem_append_right l₁ List.mem_cons_self)
-  have hc := List.find?_some hgp
-  simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hc
-  rw [hg] at hc
-  rcases hc.1 with hc | hc
-  · rw [Intrinsic.name_lifetimeStart.mpr rfl] at hc
-    exact (Option.some.inj hc).symm
-  · simp [Intrinsic.amdName] at hc
-
-/-- On an imported program, the registry looks a declaration's name up to `lifetime true` exactly
-when the name is `llvm.lifetime.start.p0` (`Module.check_lookup_name`,
-`Module.check_lifetimeStart`). -/
-theorem Module.check_lookup_lifetime {m : Module} {sha : String} {P : Program}
-    (h : m.check sha = .ok P) {f : Func} (hf : f ∈ m.funcs.toList) (hb : f.blocks.isEmpty) :
-    P.intrinsics.lookup f.name = some (.lifetime true) ↔ f.name = "llvm.lifetime.start.p0" :=
-  ⟨Module.check_lookup_name h, fun hn => hn ▸ Module.check_lifetimeStart h hf hb hn⟩
-
-/-- An imported module holds no name LangRef reserves (`Module.reservedBad`, the importer's first
-rule after the data layout): no defined function in the namespace `llvm.`, no global in it. -/
-theorem Module.check_reservedBad {m : Module} {sha : String} {P : Program}
-    (h : m.check sha = .ok P) : m.reservedBad = none := by
-  unfold Module.check at h
-  simp only [bind, Except.bind] at h
-  split at h
-  · cases h
-  · split at h
-    · cases h
-    · rename_i hn
-      cases hr : m.reservedBad with
-      | none => rfl
-      | some e => exact absurd (by rw [hr]; rfl) (hn e)
 
 /-- The kernel definition of `prog`'s module named `name`: the module's first function of
 that name (the one a call to `@name` reaches), if it has a kernel calling convention
@@ -2409,19 +2313,26 @@ def Program.entry (prog : Program) (name : String) : Option Func :=
 
 /-- Why function `d` of module `m`, a declaration `MemCall.ofDecl` reads, which the memory
 expansion leaves out of the module, is one `Module.check` would refuse, or `none` (also for every
-other function): its local names (`Func.namesBad`, the part of `Module.namesBad` that reads one
-function: a parameter whose name index the function's name table lacks, among others), then its
-signature (`Func.headBad`: two attributes of one group on a parameter, such as `ptr writeonly
-writeonly`, among others). Of the other rules `Module.check` applies to one declaration,
-`MemCall.ofDecl` implies each: no linkage keyword (`Func.linkBad`), the default calling convention
-(`Module.foreignConv`, `Func.convBad`), a name of the prefix `llvm.mem` (`Module.foreignDecl`), no
-`byval` and no attribute with a type (`MemCall.attrsOk`, so `Func.declBad`'s `byval` rule and the
-attribute types of `Module.spaceBad`), the only function of its name (`Module.namesBad`'s
-duplicates), and pointer spaces `Sem.Layout.spaceWhy` admits (`Module.spaceBad`); the rules that
-read blocks give `none` at a declaration, and the module-wide ones (attribute groups, metadata)
-read the expanded module, which keeps all but the declarations. -/
+other function): its locals (`Func.namesBad`, `Module.namesBad`'s part for one function), the
+group its header names (`Func.groupBad`, `Module.idsBad`'s: a number of 2^32 or more), then its
+signature (`Func.headBad`: `ptr writeonly writeonly`, among others). Each other rule of
+`Module.check`, in its order, the declaration passes or reads the expanded module, which keeps
+all but the declarations left out: `Module.reservedBad` (definitions, globals); `Module.tripleBad`,
+`Module.layoutBad`, the layout's parse (`MemCall.ofDecl` parses it); `Module.foreignBad` (the
+calling convention, the default here; the name, `llvm.mem` being no target's prefix; calls, none;
+off NVPTX, `Module.offTargetAt`'s groups, which stay, and attributes in place, of which
+`MemCall.attrsOk` admits no string one); `Module.spaceBad` (typed attributes, none; the pointer
+spaces, ones `Sem.Layout.spaceWhy` names none of); `Module.namesBad` (a member's name, the only
+function of it); `Module.declLinkBad` (no linkage); `Module.tyBad` (globals); `Module.mdBad` (the
+group numbers, here and at the groups, which stay; `Module.globNumsBad`, a member's name being no
+number; kernels and limits; attachments, none); the group loop (the groups); `Func.declBad` (the
+default convention, no `byval`, and the intrinsic rule the expansion stands in for); the callee and
+inline-assembly loops, `Func.entryBlockBad`, `Stmt.tyBad`, `Term.tyBad`, `Func.defBad`,
+`Func.typeBad`, the call loop, `Func.staticBadAt` and `Func.rmwBad` (blocks, none); `Func.entryBad`
+(a kernel convention, none); and `Module.initBad` (globals: an initializer naming the declaration
+is refused by its name, `Value.typeBad`'s intrinsic as a value, as an operand naming it is). -/
 def Module.memDeclBad (m : Module) (d : Func) : Option String :=
-  (MemCall.ofDecl m d).bind fun _ => d.namesBad <|> d.headBad
+  (MemCall.ofDecl m d).bind fun _ => d.namesBad <|> d.groupBad <|> d.headBad
 
 /-- Module `m` with every function's `memset` and `memcpy` calls expanded (`Func.expandMem`) and
 every declaration `MemCall.ofDecl` reads left out (no call names one after the expansion); `m`
@@ -2435,15 +2346,60 @@ def Module.expandMem (m : Module) : Except String Module := do
   let funcs ← m.funcs.mapM (Func.expandMem m)
   return { m with funcs := funcs.filter (MemCall.ofDecl m · |>.isNone) }
 
-/-- The importer's expansions of module `m`, in order: Triton's predicated inline-PTX loads and
-stores (`Module.expandAsm`), then `memset` and `memcpy` calls (`Module.expandMem`); `m` itself
-when it has neither. -/
-def Module.expand (m : Module) : Except String Module :=
-  m.expandAsm >>= Module.expandMem
+/-- Why the inline-PTX expansion `m'` of module `m` (`Module.expandAsm`) would let a direct call
+of `m` pass the check's closure rule that `m` breaks, or `none`: the first direct call, in the
+order of `m`'s functions and of their calls (`Func.callees`), of a name that no function of `m`
+has and a function `m'` adds has (a declaration `Module.expandRedux` or `Module.expandCvt` adds
+for the calls it writes), with the reason `Module.check` gives such a call in `m`
+(`undeclaredCallWhy`). A direct call of a name neither has is left to `Module.check`, which
+refuses it with the same reason in its own order. -/
+def Module.addedCalleeBad (m m' : Module) : Option String :=
+  let added := (m'.funcs.toList.filter fun g => !m.funcs.any (·.name == g.name)).map (·.name)
+  if added.isEmpty then none else
+  m.funcs.toList.findSome? fun f => f.callees.findSome? fun
+    | .fn n => if added.contains n then some (undeclaredCallWhy n f.name) else none
+    | .asm .. => none
+
+/-- Why the source module `m`, as written, before any expansion, breaks a rule of its written
+types, its locals or its operands, or `none`: a function header's attribute group no group of `m`
+defines (`Module.groupRefBad`), then, at the layout `m` is read at, the first definition, in the
+module's order, whose statements the check refuses (a declaration has no statement), by the rules
+in `Module.check`'s order: the written types (`Func.tyBadAt`: `Stmt.tyBad` and `Term.tyBad`, every
+type written in a statement or terminator, inside a constant operand too, so a constant
+`getelementptr`'s source type), the locals (`Func.defBad`: the CFG, dominance and `Stmt.defBad`),
+the operands' types (`Func.typeBad`: every operand at the type it is written at, every call at its
+callee's signature), and the operands' classes, flags and orderings (`Func.staticBadAt`:
+`Inst.staticBad`, an atomic access's address and ordering among them). These are the definitions
+`Module.check` runs on the expanded module, run here on `m` too. An expansion may drop or rewrite a
+source operand (a `memcpy` or `memset` of literal length 0 is dropped with its pointer operands,
+`Module.expandMem`; an inline-PTX form is read as other instructions, `Module.expandAsm`; an atomic
+access is written as a plain one, `Module.expandAtomic`), so the check of the expanded module alone
+could pass an operand LangRef refuses: LangRef ("'call' Instruction", Arguments: "The argument types
+must match the types implied by this signature") holds of a call as written, whatever it does at run
+time. Every operand of `m` is read here, so no expansion can hide one. -/
+def Module.sourceBad (m : Module) : Except String (Option String) := do
+  if let some e := m.groupRefBad then return some e
+  let l ← Sem.Layout.parse m.layoutText
+  return m.funcs.toList.findSome? fun f =>
+    if f.blocks.isEmpty then none
+    else f.tyBadAt <|> f.defBad l <|> f.typeBad m l <|> f.staticBadAt
+
+/-- The importer's expansions of module `m`, in order, after the source module's checks
+(`Module.sourceBad`, which refuses `m` before anything is expanded): the inline PTX
+(`Module.expandAsm`: the target check, then the warp reductions, the predicated loads and stores,
+and the conversions and approximate functions), refused when the declarations it adds would
+declare a direct call of `m` that names no function of `m` (`Module.addedCalleeBad`), then
+`memset` and `memcpy` calls (`Module.expandMem`), then atomic loads and stores
+(`Module.expandAtomic`); `m` itself when it has none of these. -/
+def Module.expand (m : Module) : Except String Module := do
+  if let some e := (← m.sourceBad) then throw e
+  let m' ← m.expandAsm
+  if let some e := m.addedCalleeBad m' then throw e
+  (← m'.expandMem).expandAtomic
 
 /-- Import the kernel text `bytes`: digest, parse, expand Triton's predicated inline-PTX loads
-and stores, the inline-PTX warp reductions and the `memset` and `memcpy` calls (`Module.expand`),
-check. -/
+and stores, the inline-PTX warp reductions, the `memset` and `memcpy` calls and the atomic loads
+and stores (`Module.expand`), check. -/
 def importBytes (bytes : ByteArray) : Except String Program := do
   (← (← parse bytes).expand).check (SHA256.hex bytes)
 

@@ -7,7 +7,7 @@ The imported terms are usable in the kernel (their kernel names, function counts
 constants, by `rfl`); the comparison that checks a term against the importer's program finds a
 changed field (`Program.diff`); the comparison of the printed term with the file's tokens finds a
 changed token and its line (`printDiff`); and the command refuses a file with no manifest row and
-a file outside the subset, naming the construct, and a changed file: `tests/stale/k.ll` is a
+a changed file: `tests/stale/k.ll` is a
 kernel, after NVPTX's first layout line, with a comment added after its manifest row was written
 (the row has the digest of the file without it). The digest check alone is tested on a program
 (`digestError`). That functions and blocks two imports share are defined once is checked by the
@@ -214,16 +214,6 @@ large) -/
 /-- error: mojo_import: vadd/none.ll has no row in tests/corpus/MANIFEST.tsv -/
 #guard_msgs in
 mojo_import "vadd/none.ll" as none
-
-/--
-error: mojo_import: 483e1348/test_routed_rows_finalize_nn_routed_rows_finalize__route6A6A6A6A_6aa33bc2a7670379.nvptx.ll
-is outside the subset: unsupported intrinsic '@llvm.nvvm.barrier.cta.sync.aligned.count' (declared, not defined)
--/
-#guard_msgs (whitespace := lax) in
-set_option mojo_import.root "tests/sweep" in
-mojo_import
-  "483e1348/test_routed_rows_finalize_nn_routed_rows_finalize__route6A6A6A6A_6aa33bc2a7670379.nvptx.ll"
-  as refused
 
 /--
 error: mojo_import: k.ll has sha256

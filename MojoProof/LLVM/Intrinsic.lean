@@ -13,19 +13,26 @@ Families: the PTX special registers `%tid`, `%ntid`, `%ctaid`, `%nctaid`, `%clus
 `%nclusterid`, `%cluster_ctaid`, `%cluster_nctaid` (x, y, z), `%cluster_ctarank`,
 `%cluster_nctarank` and `%laneid`, `%tid` and `%ctaid` also under their AMDGPU names
 (`Intrinsic.amdName`: `llvm.amdgcn.workitem.id.*` and `llvm.amdgcn.workgroup.id.*`);
-the block barrier; warp shuffles; the warp reductions `redux.sync`; the warp barrier
-`bar.warp.sync` and the warp votes `vote.sync` (`all`, `any`, `uni`, `ballot`); integer
+the block barrier; the named barriers with a thread count and the cluster barrier (`Bar`:
+`barrier.cta.sync` and `barrier.cta.arrive` with a count, `barrier.cluster.arrive` and
+`barrier.cluster.wait`, each with and without `.aligned`); warp shuffles; the warp reductions
+`redux.sync`; the warp barrier `bar.warp.sync`, the warp votes `vote.sync` (`all`, `any`, `uni`,
+`ballot`) and `elect.sync`; integer
 `smax`/`smin`/`umax`/`umin` and float `maxnum`/`minnum` on scalars and vectors;
 `rsqrt.approx.ftz.f` and `rcp.approx.ftz.f`; the approximate `ex2`, `lg2` and `sqrt` on binary32
 (`Approx`); the conversions of two 8-bit floats (E4M3 or E5M2)
 to two halves and of two floats to two 8-bit floats; lifetime markers; `vector.reduce.and`,
-`vector.extract`, `stepvector`; `ctlz` and `cttz` on integers and integer vectors; grid
+`vector.extract`, `stepvector`; `ctlz`, `cttz` and `ctpop` on integers and integer vectors;
+`fabs` on floats and float vectors, and NVVM's `fabs` at its six types; grid
 dependency control; `cp.async` commit and waits (`cp.async.wait.group`, `cp.async.wait.all`);
 `ldmatrix` `m8n8.x4`; the tensor-core `mma` at the shapes and input types of `Mma.table`, those
 the PTX ISA lists whose names the importer decodes; `prefetch.tensormap` at a generic address
 (given a meaning only into a live block of the constant space, on a target of sm_90 or higher);
 the mbarrier family (`Mbar`: `mbarrier.init`, `mbarrier.arrive`, mbarrier.arrive.expect_tx,
-`cp.async.mbarrier.arrive` with and without `.noinc`, and fence.mbarrier_init); and `trap`.
+`cp.async.mbarrier.arrive` with and without `.noinc`, and fence.mbarrier_init); the async proxy
+(`Bulk`: the proxy fence fence.proxy.async, the bulk copies cp.async.bulk between global and
+shared memory, the bulk prefetch to L2, the tensor copies in tile mode, and the bulk async-group's
+commit and wait); and `trap`.
 
 This module defines data and executable checks; it proves nothing.
 -/
@@ -139,9 +146,9 @@ def Redux.ty : Redux → Ty
   | .fminmax .. => .fp .float
   | _ => .int 32
 
-/-- The warp collectives over a member mask other than the shuffles: the warp barrier and the four
-forms of `vote.sync` (PTX ISA 9.5, sections 9.7.15.2 and 9.7.15.10). Each takes the member mask
-first; a vote takes the lane's predicate second. -/
+/-- The warp collectives over a member mask other than the shuffles: the warp barrier, the four
+forms of `vote.sync` and `elect.sync` (PTX ISA 9.5, sections 9.7.15.2, 9.7.15.10 and 9.7.15.15).
+Each takes the member mask first; a vote takes the lane's predicate second. -/
 inductive WarpOp
   /-- `bar.warp.sync`, "Barrier synchronization for threads in a warp" (section 9.7.15.2). -/
   | sync
@@ -157,6 +164,19 @@ inductive WarpOp
   corresponding bit position of destination register d, where the bit position corresponds to the
   thread's lane id". -/
   | ballot
+  /-- `elect.sync d|p, membermask` (section 9.7.15.15): "elect.sync elects one predicated active
+  leader thread from among a set of threads specified by membermask. laneid of the elected thread
+  is returned in the 32-bit destination operand d"; "The predicate destination p is set to True
+  for the leader thread, and False for all other threads"; "Election of a leader thread happens
+  deterministically, i.e. the same leader thread is elected for the same membermask every time";
+  "The mandatory .sync qualifier indicates that elect causes the executing thread to wait until
+  all threads in the membermask execute the elect instruction before resuming execution". Its
+  NVVM intrinsic, `{i32, i1} @llvm.nvvm.elect.sync(i32 %membermask)`, returns the two in that
+  order (LLVM's NVPTX usage: "The laneid of the elected thread is captured in the i32 return
+  value. The i1 return value is set to True for the leader thread and False for all the other
+  threads"). This library does not choose the elected lane: the grid refuses the release
+  (`MojoProof.Sem.warpRes`). -/
+  | elect
   deriving DecidableEq, Repr, Inhabited
 
 /-- An 8-bit float format of PTX's `cvt` (PTX ISA 9.5, section 9.7.10.24: `.f8x2type = { .e4m3x2,
@@ -351,6 +371,202 @@ inductive Mbar
   | fenceInit
   deriving DecidableEq, Repr, Inhabited
 
+/-- The barriers of the PTX ISA other than the block barrier (`Intrinsic.barrier`), each by its
+NVVM intrinsic, with and without `.aligned`: the named barriers with a thread count (PTX ISA 9.5,
+section 9.7.15.1: "barrier{.cta}.sync{.aligned} a{, b};", "barrier{.cta}.arrive{.aligned} a, b;";
+"Each CTA instance has sixteen barriers numbered 0..15"; "Operand b specifies the number of
+threads participating in the barrier"; "When a barrier completes, the waiting threads are
+restarted without delay, and the barrier is reinitialized so that it can be immediately reused")
+and the two halves of the cluster barrier (section 9.7.15.3:
+"barrier.cluster.arrive{.sem}{.aligned};", "barrier.cluster.wait{.acquire}{.aligned};"; "When
+all non-exited threads in the cluster have executed barrier.cluster.arrive, the barrier completes
+and is automatically reinitialized"). Each is a sync point: a thread stops at it for the grid
+layer, which faults there (`MojoProof.Sem.Grid.fire`, `MojoProof.Sem.barFault`): undefined
+behavior at an undefined barrier number or thread count, a number past 15 or a count that is not
+a multiple of 32, unsupported otherwise, since the grid holds no barrier's arrival count. -/
+inductive Bar
+  /-- `llvm.nvvm.barrier.cta.sync.count(i32 %id, i32 %n)`, `.aligned.count` when `aligned`: PTX's
+  `barrier.cta.sync{.aligned} a, b`. LLVM's NVPTX usage: "the '.count' suffix indicates that only
+  the threads specified by the %n operand should participate in the barrier"; the `.sync` forms
+  "cause the executing thread to wait for non-exited threads of all other warps participating in
+  the barrier to arrive". -/
+  | sync (aligned : Bool)
+  /-- `llvm.nvvm.barrier.cta.arrive.count(i32 %id, i32 %n)`, `.aligned.count` when `aligned`:
+  PTX's `barrier.cta.arrive{.aligned} a, b`, which "does not cause executing thread to wait for
+  threads of other participating warps" (section 9.7.15.1). -/
+  | arrive (aligned : Bool)
+  /-- `llvm.nvvm.barrier.cluster.arrive()`, with `.relaxed` when `relaxed` and `.aligned` when
+  `aligned`: PTX's `barrier.cluster.arrive{.relaxed}{.aligned}`, which "marks warps' arrival at
+  barrier without causing executing thread to wait for threads of other participating warps"
+  (section 9.7.15.3); "If the optional .sem qualifier is absent for barrier.cluster.arrive,
+  .release is assumed by default", and ".relaxed ... specifies that there are no memory ordering
+  and visibility guarantees provided for the memory accesses performed prior to
+  barrier.cluster.arrive". -/
+  | clusterArrive (relaxed aligned : Bool)
+  /-- `llvm.nvvm.barrier.cluster.wait()`, `.aligned` when `aligned`: PTX's
+  `barrier.cluster.wait{.aligned}`, which "causes the executing thread to wait for all non-exited
+  threads of the cluster to perform barrier.cluster.arrive" and "guarantees that when it completes
+  the execution, memory accesses (except asynchronous operations) requested, in program order,
+  prior to the preceding barrier.cluster.arrive by all threads in the cluster are complete and
+  visible to the executing thread" (section 9.7.15.3). -/
+  | clusterWait (aligned : Bool)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The LLVM name of a barrier of `Bar`, its qualifiers in LLVM's order. -/
+def Bar.llvmName : Bar → String
+  | .sync a => "llvm.nvvm.barrier.cta.sync" ++ (if a then ".aligned" else "") ++ ".count"
+  | .arrive a => "llvm.nvvm.barrier.cta.arrive" ++ (if a then ".aligned" else "") ++ ".count"
+  | .clusterArrive r a =>
+    "llvm.nvvm.barrier.cluster.arrive" ++ (if r then ".relaxed" else "") ++
+      (if a then ".aligned" else "")
+  | .clusterWait a => "llvm.nvvm.barrier.cluster.wait" ++ (if a then ".aligned" else "")
+
+/-- Every barrier of `Bar`: the two named-barrier forms and the three cluster-barrier forms, each
+with and without `.aligned`. -/
+def Bar.all : List Bar :=
+  [false, true].flatMap fun a =>
+    [.sync a, .arrive a, .clusterArrive false a, .clusterArrive true a, .clusterWait a]
+
+/-- The state spaces a proxy fence of the async proxy may name (PTX ISA 9.5, section 9.7.15.4,
+`.proxykind = { .alias, .async, .async.global, .async.shared::{cta, cluster} }`): "The memory
+ordering is limited only to operations performed on objects in the state space specified. If no
+state space is specified, then the memory ordering applies on all state spaces." -/
+inductive ProxySpace
+  /-- No state space: `fence.proxy.async`, every state space. -/
+  | all
+  /-- `.global`. -/
+  | global
+  /-- `.shared::cta`. -/
+  | sharedCta
+  /-- `.shared::cluster`. -/
+  | sharedCluster
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The operations of the async proxy the importer reads (PTX ISA 9.5, section 9.7.10.28.2: "The
+cp{.reduce}.async.bulk operations are performed in the asynchronous proxy (or async proxy)";
+section 8.6: "async-proxy and tensormap-proxy accesses by .async.bulk operations"), each by the
+NVVM intrinsic LLVM's NVPTX usage declares for it (the commit and the wait, which it does not
+declare, as the corpus declares them, at :426 and :429 of
+tests/sweep/483e1348/test_grouped_nvfp4_quantization_pdl_grouped_quantize_dynamic_scaled_async_fp4_kernel_81b8054e.nvptx.ll):
+the proxy fence, the bulk copies between global and shared memory, the bulk prefetch to L2, the
+tensor copies in tile mode, and the bulk async-group's commit and wait. The `.relaxed`, `.bytemask`, `im2col`,
+`gather4`, `scatter4`, `reduce` and property-override forms are not members. What the semantics
+gives each is `MojoProof.Sem.intrinsic` (MojoProof/Sem/Thread.lean). -/
+inductive Bulk
+  /-- `llvm.nvvm.fence.proxy.async[.global|.shared_cta|.shared_cluster]()`, PTX's
+  `fence.proxy.async[.global|.shared::cta|.shared::cluster]` (section 9.7.15.4): "Value .async of
+  the .proxykind qualifier specifies that the memory ordering is established between the async
+  proxy and the generic proxy". -/
+  | fence (sp : ProxySpace)
+  /-- `llvm.nvvm.cp.async.bulk.global.to.shared.cta(ptr addrspace(3) dst, ptr addrspace(3) mbar,
+  ptr addrspace(1) src, i32 size, i32 ibl, i32 ibr, i64 ch, i1 flag_ch, i1 flag_oob, i32
+  flag_valid_pattern)`, PTX's `cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes`
+  (section 9.7.10.28.4.1): "a non-blocking instruction which initiates an asynchronous bulk-copy
+  operation from the location specified by source address operand srcMem to the location
+  specified by destination address operand dstMem"; "The complete-tx operation, with
+  completeCount argument equal to amount of data copied in bytes, will be performed on the
+  mbarrier object specified by the operand mbar". -/
+  | toShared
+  /-- `llvm.nvvm.cp.async.bulk.global.to.shared.cluster.<i16|i32>(ptr addrspace(7) dst, ptr
+  addrspace(3) mbar, ptr addrspace(1) src, i32 size, <i16|i32> mc, i64 ch, i1 flag_mc, i1
+  flag_ch, i32 flag_valid_pattern)`, the `i32` multicast mask when `mc32`: PTX's
+  `cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes` (section 9.7.10.28.4.1). -/
+  | toCluster (mc32 : Bool)
+  /-- `llvm.nvvm.cp.async.bulk.shared.cta.to.global(ptr addrspace(1) dst, ptr addrspace(3) src,
+  i32 size, i64 ch, i1 flag_ch)`, PTX's `cp.async.bulk.global.shared::cta.bulk_group` (section
+  9.7.10.28.4.1): "The modifier .bulk_group specifies that the cp.async.bulk variant uses bulk
+  async-group based completion mechanism". -/
+  | toGlobal
+  /-- `llvm.nvvm.cp.async.bulk.prefetch.L2(ptr addrspace(1) src, i32 size, i64 ch, i1 flag_ch)`,
+  PTX's `cp.async.bulk.prefetch.L2.global` (section 9.7.10.28.4.3): "Provides a hint to the system
+  to initiate the asynchronous prefetch of data to the cache". -/
+  | prefetch
+  /-- `llvm.nvvm.cp.async.bulk.tensor.g2s.tile.<d>d.<i16|i32>(ptr addrspace(7) dst, ptr
+  addrspace(3) bar, ptr tensor_map, i32 d0, ..., <i16|i32> mc, i64 ch, i1 flag_mc, i1 flag_ch, i32
+  cta_group, i32 flag_valid_pattern)` at `d` coordinates, the `i32` mask when `mc32`: PTX's
+  `cp.async.bulk.tensor.<d>d.shared::cluster.global.tile` (section 9.7.10.28.5.3), "a
+  non-blocking instruction which initiates an asynchronous copy operation of tensor data from the
+  location in .src state space to the location in the .dst state space". -/
+  | tileLoad (d : Nat) (mc32 : Bool)
+  /-- `llvm.nvvm.cp.async.bulk.tensor.s2g.tile.<d>d(ptr addrspace(3) src, ptr tensor_map, i32 d0,
+  ..., i64 ch, i1 flag_ch)` at `d` coordinates: PTX's
+  `cp.async.bulk.tensor.<d>d.global.shared::cta.tile.bulk_group` (section 9.7.10.28.5.3). -/
+  | tileStore (d : Nat)
+  /-- `llvm.nvvm.cp.async.bulk.commit.group()`, PTX's `cp.async.bulk.commit_group` (section
+  9.7.10.28.6.1): "creates a new per-thread bulk async-group and batches all prior
+  cp{.reduce}.async.bulk{.prefetch}{.tensor}/applypriority.async.bulk{.tensor} instructions"
+  that use the bulk-group completion and are not committed; "If there are no uncommitted
+  cp{.reduce}.async.bulk{.prefetch}{.tensor}/applypriority.async.bulk{.tensor} instructions then
+  cp.async.bulk.commit_group results in an empty bulk async-group". -/
+  | commit
+  /-- `llvm.nvvm.cp.async.bulk.wait.group[.read](i32 N)`, `.read` when `read`, PTX's
+  `cp.async.bulk.wait_group{.read} N` (section 9.7.10.28.6.2): "will cause the executing thread to
+  wait until only N or fewer of the most recent bulk async-groups are pending and all the prior
+  bulk async-groups committed by the executing threads are complete". -/
+  | wait (read : Bool)
+  deriving DecidableEq, Repr, Inhabited
+
+namespace Bulk
+
+/-- The tensor copies' coordinate counts, 1 to 5 ("The dimension of the tensor data ranges from
+1d to 5d", LLVM's NVPTX usage, `llvm.nvvm.cp.async.bulk.tensor.g2s.tile.[1-5]d`). -/
+def dims : List Nat := [1, 2, 3, 4, 5]
+
+/-- Every member: the four fences, the four bulk copies and the prefetch, the tensor copies at
+each coordinate count of `dims` (the loads at both mask widths), the commit and both waits. -/
+def all : List Bulk :=
+  [ProxySpace.all, .global, .sharedCta, .sharedCluster].map fence ++
+    [toShared, toCluster false, toCluster true, toGlobal, prefetch] ++
+    dims.flatMap (fun d => [tileLoad d false, tileLoad d true, tileStore d]) ++
+    [commit, wait false, wait true]
+
+/-- The mask type of a multicast copy: `i32` when `mc32`, else `i16`. -/
+def maskTy (mc32 : Bool) : Ty := .int (if mc32 then 32 else 16)
+
+/-- The suffix of `mc32`'s name: `.i32` or `.i16`. -/
+def maskName (mc32 : Bool) : String := if mc32 then ".i32" else ".i16"
+
+/-- The name of member `o` after `llvm.nvvm.`. -/
+def suffix : Bulk → String
+  | fence .all => "fence.proxy.async"
+  | fence .global => "fence.proxy.async.global"
+  | fence .sharedCta => "fence.proxy.async.shared_cta"
+  | fence .sharedCluster => "fence.proxy.async.shared_cluster"
+  | toShared => "cp.async.bulk.global.to.shared.cta"
+  | toCluster m => "cp.async.bulk.global.to.shared.cluster" ++ maskName m
+  | toGlobal => "cp.async.bulk.shared.cta.to.global"
+  | prefetch => "cp.async.bulk.prefetch.L2"
+  | tileLoad d m => s!"cp.async.bulk.tensor.g2s.tile.{d}d" ++ maskName m
+  | tileStore d => s!"cp.async.bulk.tensor.s2g.tile.{d}d"
+  | commit => "cp.async.bulk.commit.group"
+  | wait r => if r then "cp.async.bulk.wait.group.read" else "cp.async.bulk.wait.group"
+
+/-- The parameter types of member `o`, as LLVM's NVPTX usage declares them (every member returns
+`void`; the commit and the wait as the corpus declares them, `Bulk`);
+`none` for a tensor copy at a coordinate count outside `dims`. -/
+def params : Bulk → Option (List Ty)
+  | fence _ | commit => some []
+  | wait _ => some [.int 32]
+  | toShared => some [.ptr 3, .ptr 3, .ptr 1, .int 32, .int 32, .int 32, .int 64, .int 1, .int 1,
+      .int 32]
+  | toCluster m => some [.ptr 7, .ptr 3, .ptr 1, .int 32, maskTy m, .int 64, .int 1, .int 1,
+      .int 32]
+  | toGlobal => some [.ptr 1, .ptr 3, .int 32, .int 64, .int 1]
+  | prefetch => some [.ptr 1, .int 32, .int 64, .int 1]
+  | tileLoad d m => if d ∈ dims then
+      some ([.ptr 7, .ptr 3, .ptr 0] ++ List.replicate d (.int 32) ++
+        [maskTy m, .int 64, .int 1, .int 1, .int 32, .int 32]) else none
+  | tileStore d => if d ∈ dims then
+      some ([.ptr 3, .ptr 0] ++ List.replicate d (.int 32) ++ [.int 64, .int 1]) else none
+
+/-- Whether member `o` is a copy, the members whose completion is asynchronous: the bulk and
+tensor copies. -/
+def copies : Bulk → Bool
+  | toShared | toCluster _ | toGlobal | tileLoad .. | tileStore _ => true
+  | _ => false
+
+end Bulk
+
 /-- The supported intrinsic families. Type parameters are the overloaded types of LLVM's name. -/
 inductive Intrinsic
   /-- `llvm.nvvm.read.ptx.sreg.<r>.<d>`, a special register at dimension `d`; for a register
@@ -361,6 +577,8 @@ inductive Intrinsic
   | laneid
   /-- `llvm.nvvm.barrier.cta.sync.aligned.all`, the barrier of the threads of a block. -/
   | barrier
+  /-- A named barrier with a thread count or a half of the cluster barrier (`Bar`). -/
+  | bar (b : Bar)
   /-- `llvm.nvvm.shfl.sync.<m>.i32`, a warp shuffle of an `i32`. -/
   | shfl (m : Shfl)
   /-- `llvm.nvvm.redux.sync.<op>`, a warp's reduction of its lanes' operands by `op`. -/
@@ -414,11 +632,23 @@ inductive Intrinsic
   /-- `llvm.ctlz` (`lead`) or `llvm.cttz` at integer or integer vector type `t`: the number of
   leading or trailing zero bits of each element, with the flag `is_zero_poison`. -/
   | countZeros (lead : Bool) (t : Ty)
+  /-- `llvm.ctpop` at integer or integer vector type `t`: the number of bits set in each
+  element. -/
+  | ctpop (t : Ty)
+  /-- `llvm.fabs` at floating-point or floating-point vector type `t`: each element with its sign
+  bit cleared. -/
+  | fabs (t : Ty)
+  /-- `llvm.nvvm.fabs` at type `t` (`float`, `double`, `half`, `<2 x half>`, `bfloat` or
+  `<2 x bfloat>`): the absolute value of each element, an unspecified NaN for a NaN element. -/
+  | nvvmFabs (t : Ty)
   /-- `llvm.nvvm.prefetch.tensormap.p0`, PTX's `prefetch.tensormap` at a generic address: a hint
   to bring a tensor map into the cache. -/
   | prefetchTensormap
   /-- A member of the mbarrier family (`Mbar`). -/
   | mbarrier (op : Mbar)
+  /-- An operation of the async proxy (`Bulk`): a proxy fence, a bulk or tensor copy, the bulk
+  prefetch, or the bulk async-group's commit or wait. -/
+  | bulk (op : Bulk)
   /-- `llvm.trap`, the abort of the program. -/
   | trap
   deriving Repr, Inhabited, BEq
@@ -454,6 +684,7 @@ def name : Intrinsic → Option String
       else s!"llvm.nvvm.read.ptx.sreg.{sregName r}.{dimName d}")
   | .laneid => some "llvm.nvvm.read.ptx.sreg.laneid"
   | .barrier => some "llvm.nvvm.barrier.cta.sync.aligned.all"
+  | .bar b => some b.llvmName
   | .shfl m => some s!"llvm.nvvm.shfl.sync.{shflName m}.i32"
   | .redux o => (some o.suffix).map ("llvm.nvvm.redux.sync." ++ ·)
   | .warp .sync => some "llvm.nvvm.bar.warp.sync"
@@ -461,6 +692,7 @@ def name : Intrinsic → Option String
   | .warp .any => some "llvm.nvvm.vote.any.sync"
   | .warp .uni => some "llvm.nvvm.vote.uni.sync"
   | .warp .ballot => some "llvm.nvvm.vote.ballot.sync"
+  | .warp .elect => some "llvm.nvvm.elect.sync"
   | .minmax s m t =>
     (mangle t).map (s!"llvm.{if s then "s" else "u"}{if m then "max" else "min"}." ++ ·)
   | .fminmax m t => (mangle t).map (s!"llvm.{if m then "maxnum" else "minnum"}." ++ ·)
@@ -482,6 +714,9 @@ def name : Intrinsic → Option String
     some s!"llvm.nvvm.ldmatrix.sync.aligned.m8n8.x4.{if t then "trans." else ""}b16.p3"
   | .mma v => v.suffix.map (s!"llvm.nvvm.mma.m{v.m}n{v.n}k{v.k}.row.col." ++ ·)
   | .countZeros l t => (mangle t).map (s!"llvm.{if l then "ctlz" else "cttz"}." ++ ·)
+  | .ctpop t => (mangle t).map ("llvm.ctpop." ++ ·)
+  | .fabs t => (mangle t).map ("llvm.fabs." ++ ·)
+  | .nvvmFabs t => (mangle t).map ("llvm.nvvm.fabs." ++ ·)
   | .prefetchTensormap => some "llvm.nvvm.prefetch.tensormap.p0"
   | .mbarrier .init => some "llvm.nvvm.mbarrier.init.p3"
   | .mbarrier .arrive => some "llvm.nvvm.mbarrier.arrive.shared"
@@ -489,6 +724,7 @@ def name : Intrinsic → Option String
   | .mbarrier .cpArrive => some "llvm.nvvm.cp.async.mbarrier.arrive.shared"
   | .mbarrier .cpArriveNoinc => some "llvm.nvvm.cp.async.mbarrier.arrive.noinc.shared"
   | .mbarrier .fenceInit => some "llvm.nvvm.fence.mbarrier_init.release.cluster"
+  | .bulk o => some ("llvm.nvvm." ++ o.suffix)
   | .trap => some "llvm.trap"
 
 private def isIntTy : Ty → Bool
@@ -499,23 +735,43 @@ private def isFloatTy : Ty → Bool
   | .fp _ | .vec _ (.fp _) => true
   | _ => false
 
+/-- The types NVVM declares `llvm.nvvm.fabs` at (LLVM's NVPTX usage guide, "'llvm.nvvm.fabs.*'
+Intrinsic", Syntax: `float`, `double`, `half`, `<2 x half>`, `bfloat`, `<2 x bfloat>`). -/
+private def isNvvmFabsTy : Ty → Bool
+  | .fp _ | .vec 2 (.fp .half) | .vec 2 (.fp .bfloat) => true
+  | _ => false
+
 /-- LLVM's signature (return type, parameter types) of a family member, if its type parameters
 are admissible (for example `smax` on an integer or integer vector type; `stepvector` on a vector
 of integers of at least 8 bits, "'llvm.stepvector' Intrinsic": "This intrinsic can only be used
 for vectors with integer elements that are at least 8 bits in size"; `ctlz` and `cttz` on an
 integer or integer vector type with an `i1` flag, "'llvm.ctlz.*' Intrinsic": "You can use
 llvm.ctlz on any integer bit width, or any vector whose elements are integers", "The return type
-must match the first argument type", the second "a constant flag"; `llvm.trap`, "declare void
+must match the first argument type", the second "a constant flag"; `ctpop` on an integer or
+integer vector type, "'llvm.ctpop.*' Intrinsic": "You can use llvm.ctpop on any integer bit width,
+or on any vector with integer elements", "The return type must match the argument type"; `fabs` on
+a floating-point or floating-point vector type, "'llvm.fabs.*' Intrinsic": "You can use llvm.fabs
+on any floating-point or vector of floating-point type", "The argument and return value are
+floating-point numbers of the same type"; NVVM's `fabs` at the six types of `isNvvmFabsTy`;
+`llvm.trap`, "declare void
 @llvm.trap() cold noreturn nounwind"); the mbarrier family's as Mojo's kernels declare them: an
 object pointer of address space 3, `mbarrier.init`'s count and layout `i32`s, `expect_tx`'s
-`i32` transaction count, and the `i64` state the two arrives return). -/
+`i32` transaction count, and the `i64` state the two arrives return); the named barriers and
+`elect.sync` as LLVM's NVPTX usage declares them ("declare void
+@llvm.nvvm.barrier.cta.sync.count(i32 %id, i32 %n)", "declare {i32, i1}
+@llvm.nvvm.elect.sync(i32 %membermask)"), and the cluster barrier's halves with no operand, as the
+PTX instructions take none (PTX ISA 9.5, section 9.7.15.3); the async proxy's (`Bulk.params`),
+each returning `void`. -/
 def sig : Intrinsic → Option (Ty × List Ty)
   | .sreg _ _ | .laneid => some (.int 32, [])
   | .barrier => some (.void, [.int 32])
+  | .bar (.sync _) | .bar (.arrive _) => some (.void, [.int 32, .int 32])
+  | .bar _ => some (.void, [])
   | .shfl _ => some (.int 32, [.int 32, .int 32, .int 32, .int 32])
   | .redux o => some (o.ty, [o.ty, .int 32])
   | .warp .sync => some (.void, [.int 32])
   | .warp .ballot => some (.int 32, [.int 32, .int 1])
+  | .warp .elect => some (.struct [.int 32, .int 1], [.int 32])
   | .warp _ => some (.int 1, [.int 32, .int 1])
   | .minmax _ _ t => if isIntTy t then some (t, [t, t]) else none
   | .fminmax _ t => if isFloatTy t then some (t, [t, t]) else none
@@ -542,12 +798,16 @@ def sig : Intrinsic → Option (Ty × List Ty)
         List.replicate a v.ab.reg ++ List.replicate b v.ab.reg ++ List.replicate c acc)
     else none
   | .countZeros _ t => if isIntTy t then some (t, [t, .int 1]) else none
+  | .ctpop t => if isIntTy t then some (t, [t]) else none
+  | .fabs t => if isFloatTy t then some (t, [t]) else none
+  | .nvvmFabs t => if isNvvmFabsTy t then some (t, [t]) else none
   | .prefetchTensormap => some (.void, [.ptr 0])
   | .mbarrier .init => some (.void, [.ptr 3, .int 32, .int 32])
   | .mbarrier .arrive => some (.int 64, [.ptr 3])
   | .mbarrier .arriveExpectTx => some (.int 64, [.ptr 3, .int 32])
   | .mbarrier .cpArrive | .mbarrier .cpArriveNoinc => some (.void, [.ptr 3])
   | .mbarrier .fenceInit => some (.void, [])
+  | .bulk o => o.params.map (.void, ·)
   | .trap => some (.void, [])
 
 /-- What a family member does, against which the promises of its declaration are checked
@@ -577,7 +837,8 @@ structure Effects where
   argWrite : Bool := false
   /-- It reads or writes, or orders the accesses to, memory that is not its argument's. -/
   other : Bool := false
-  /-- It is a collective whose participants the semantics matches at one call instruction. -/
+  /-- It is a collective whose participants the semantics matches at one call instruction, or a
+  barrier of `Bar`, whose calls the grid refuses: its declaration must be `convergent`. -/
   convergent : Bool := false
   /-- Every call of it stops the run with a fault: it never returns (LangRef, `noreturn`). -/
   aborts : Bool := false
@@ -586,25 +847,39 @@ structure Effects where
 threads (PTX ISA 9.5, 9.7.15.1); a shuffle exchanges registers and orders no access, and so does
 a reduction (`redux.sync`, 9.7.15.13, whose description names the lanes' registers and no
 memory); `lifetime` markers change the liveness and bytes of the block their argument points to;
-`ctlz` and `cttz` are functions of their operands; the warp barrier orders other memory as PTX
+`ctlz`, `cttz`, `ctpop` and both `fabs` are functions of their operands (NVVM's `fabs` with a
+float choice for a NaN result); the warp barrier orders other memory as PTX
 describes it ("bar.warp.sync also guarantee memory ordering among threads participating in
 barrier", PTX ISA 9.5, 9.7.15.2), so its declaration may promise no less, though the semantics'
 race check does not use that ordering (`Grid.fire`), and a vote exchanges predicates and orders
 no access (section 9.7.15.10 states no ordering); `prefetch.tensormap` changes nothing the
 semantics has (it has no caches); `trap` never completes, and changes no memory before the run
-stops. `mbarrier.init` completes alone and changes only its object (it orders nothing: other
+stops. A barrier of `Bar` orders other memory as PTX describes it ("The barrier{.cta}.sync or
+barrier{.cta}.red or barrier{.cta}.arrive instruction guarantees that when the barrier completes,
+prior memory accesses requested by this thread are performed relative to all threads participating
+in the barrier", 9.7.15.1; `barrier.cluster.wait`'s guarantee, 9.7.15.3), so its declaration may
+promise no less, though the grid refuses every call of one; the relaxed cluster arrive, which
+orders none ("no memory ordering and visibility guarantees"), takes the same effects, a promise
+its declaration cannot make smaller. `elect.sync` orders no access (section 9.7.15.15 states no
+ordering). `mbarrier.init` completes alone and changes only its object (it orders nothing: other
 threads see prior inits only through `fence.mbarrier_init`, PTX ISA 9.5, 9.7.15.4); the arrives
 release the thread's prior accesses to the threads that wait on the phase ("If the .sem qualifier
 is absent, .release is assumed by default", 9.7.15.16.16), the `cp.async` arrives complete with
 the thread's copies (9.7.15.16.18), and `fence.mbarrier_init` is a release fence (9.7.15.4): each
-of these orders other memory. -/
+of these orders other memory. Of the async proxy (`Bulk`), the bulk prefetch is a hint that changes
+nothing the semantics has ("Provides a hint to the system to initiate the asynchronous prefetch of
+data to the cache", PTX ISA 9.5, 9.7.10.28.4.3); the proxy fence orders memory between the
+proxies (9.7.15.4), and so do the bulk async-group's commit and wait (9.7.10.28.6.1-2); a copy
+reads and writes through its pointer arguments, completes asynchronously ("a non-blocking
+instruction", 9.7.10.28.4.1 and 9.7.10.28.5.3) and orders other memory (the complete-tx on its
+mbarrier "has .release semantics at the .cluster scope", 9.7.10.28.4.1). -/
 def effects : Intrinsic → Effects
   | .sreg .. | .laneid | .minmax .. | .fminmax .. | .rsqrtApprox | .rcpApprox | .approx _
   | .f8x2ToF16x2 _ | .ffToF8x2 _ | .reduceAnd _ | .extract .. | .stepvector _ | .countZeros ..
-  | .prefetchTensormap => { alone := true, pure := true }
+  | .ctpop _ | .fabs _ | .nvvmFabs _ | .prefetchTensormap => { alone := true, pure := true }
   | .trap => { alone := false, pure := false, aborts := true }
   | .lifetime _ => { alone := true, pure := false, argWrite := true }
-  | .barrier => { alone := false, pure := false, other := true, convergent := true }
+  | .barrier | .bar _ => { alone := false, pure := false, other := true, convergent := true }
   | .shfl _ | .redux _ => { alone := false, pure := false, convergent := true }
   | .warp .sync => { alone := false, pure := false, other := true, convergent := true }
   | .warp _ => { alone := false, pure := false, convergent := true }
@@ -614,6 +889,10 @@ def effects : Intrinsic → Effects
   | .mma _ => { alone := false, pure := false }
   | .mbarrier .init => { alone := true, pure := false }
   | .mbarrier _ => { alone := false, pure := false, other := true }
+  | .bulk .prefetch => { alone := true, pure := true }
+  | .bulk o => if o.copies then
+      { alone := false, pure := false, argRead := true, argWrite := true, other := true }
+    else { alone := false, pure := false, other := true }
 
 /-- The argument positions (from 0) at which a call of a family member must pass a constant,
 whatever its declaration spells: the second argument of `ctlz` and `cttz` ("'llvm.ctlz.*'
@@ -656,9 +935,10 @@ theorem amdName_lifetimeStart {i : Intrinsic} : i.amdName ≠ some "llvm.lifetim
 /-- Whether a call of the family member reads its step's float choices (the semantics' oracle,
 MojoProof/Sem/Thread.lean, `intrinsic`): `maxnum` and `minnum` for a NaN result, `rsqrt.approx`,
 `rcp.approx` and the approximate functions (`Approx`) for their approximate word, and the 8-bit
-conversions for a NaN result. -/
+conversions and NVVM's `fabs` for a NaN result. -/
 def chooses : Intrinsic → Bool
-  | .fminmax .. | .rsqrtApprox | .rcpApprox | .approx _ | .f8x2ToF16x2 _ | .ffToF8x2 _ => true
+  | .fminmax .. | .rsqrtApprox | .rcpApprox | .approx _ | .f8x2ToF16x2 _ | .ffToF8x2 _
+  | .nvvmFabs _ => true
   | _ => false
 
 /-- The family members a declaration `ret @name(params)` could be: every fixed member, and the
@@ -673,11 +953,13 @@ def candidates (name : String) (ret : Ty) (params : List Ty) : List Intrinsic :=
     cpAsyncWait false, cpAsyncWait true, prefetchTensormap, trap] ++ Approx.all.map approx ++
   [F8.e4m3, .e5m2].flatMap (fun f => [f8x2ToF16x2 f, ffToF8x2 f]) ++
   [Mbar.init, .arrive, .arriveExpectTx, .cpArrive, .cpArriveNoinc, .fenceInit].map mbarrier ++
+  Bulk.all.map bulk ++
   [Shfl.bfly, .idx, .up, .down].map shfl ++ Redux.all.map redux ++
-  [WarpOp.sync, .all, .any, .uni, .ballot].map warp ++
+  [WarpOp.sync, .all, .any, .uni, .ballot, .elect].map warp ++ Bar.all.map bar ++
   bools.flatMap (fun s => bools.map fun m => minmax s m ret) ++
   bools.map (fminmax · ret) ++ bools.map lifetime ++ bools.map ldmatrix ++
   [reduceAnd p, extract ret p, stepvector ret] ++ bools.map (countZeros · ret) ++
+  [ctpop ret, fabs ret, nvvmFabs ret] ++
   (Mma.ofName? name).toList.map mma
 
 /-- The supported intrinsic a declaration denotes: the family member whose LLVM name (or AMDGPU
@@ -730,6 +1012,11 @@ theorem name_lifetimeStart {i : Intrinsic} :
     | f8x2ToF16x2 f | ffToF8x2 f => cases f <;> exact absurd h (by decide)
     | approx f => cases f <;> exact absurd h (by decide)
     | mbarrier o => cases o <;> exact absurd h (by decide)
+    | bar b =>
+      rcases b with a | a | ⟨r, a⟩ | a <;> (try cases r) <;> cases a <;> exact absurd h (by decide)
+    | bulk o =>
+      simp only [name, Option.some.injEq] at h
+      exact absurd (pre_of_eq h) (by decide)
     | minmax s m t =>
       cases s <;> cases m <;>
       · simp only [name, Option.map_eq_some_iff] at h
@@ -740,7 +1027,7 @@ theorem name_lifetimeStart {i : Intrinsic} :
       · simp only [name, Option.map_eq_some_iff] at h
         obtain ⟨_, -, h⟩ := h
         exact absurd (pre_of_eq h) (by decide)
-    | reduceAnd t | stepvector t =>
+    | reduceAnd t | stepvector t | ctpop t | fabs t | nvvmFabs t =>
       simp only [name, Option.map_eq_some_iff] at h
       obtain ⟨_, -, h⟩ := h
       exact absurd (pre_of_eq h) (by decide)

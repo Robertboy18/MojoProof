@@ -197,7 +197,7 @@ private def rmwOp : RmwOp → String
 
 private def ordering : Ordering → String
   | .monotonic => "monotonic" | .acquire => "acquire" | .release => "release"
-  | .acqRel => "acq_rel" | .seqCst => "seq_cst"
+  | .acqRel => "acq_rel" | .seqCst => "seq_cst" | .unordered => "unordered"
 
 private def intFlags (f : IntFlags) : String :=
   kws [(f.nuw, "nuw"), (f.nsw, "nsw"), (f.exact, "exact"), (f.disjoint, "disjoint")]
@@ -207,6 +207,11 @@ private def fastMath (f : FastMath) : String :=
   if f == ⟨true, true, true, true, true, true, true⟩ then "fast "
   else kws [(f.reassoc, "reassoc"), (f.nnan, "nnan"), (f.ninf, "ninf"), (f.nsz, "nsz"),
     (f.arcp, "arcp"), (f.contract, "contract"), (f.afn, "afn")]
+
+/-- A written `syncscope`, with the space before it, or nothing. -/
+private def scope : Option String → String
+  | some s => s!" syncscope({quote s})"
+  | none => ""
 
 private def align : Option Nat → String
   | some n => s!", align {n}"
@@ -248,12 +253,15 @@ def inst (ns : Array String) : Inst → String
     s!"call {fastMath f}{ty r} {callee}(" ++
       ", ".intercalate (as.map fun (.mk t v, a) => words [ty t, attrs a, valueAt ns t v]) ++ ")"
   | .atomicrmw v op p x sc o a =>
-    let sc := match sc with | some s => s!" syncscope({quote s})" | none => ""
-    s!"atomicrmw {kws [(v, "volatile")]}{rmwOp op} {tvalue ns p}, {tvalue ns x}{sc} " ++
+    s!"atomicrmw {kws [(v, "volatile")]}{rmwOp op} {tvalue ns p}, {tvalue ns x}{scope sc} " ++
       s!"{ordering o}{align a}"
-  | .fence sc o =>
-    let sc := match sc with | some s => s!" syncscope({quote s})" | none => ""
-    s!"fence{sc} {ordering o}"
+  | .fence sc o => s!"fence{scope sc} {ordering o}"
+  | .loadAtomic v t p sc o a =>
+    s!"load atomic {kws [(v, "volatile")]}{ty t}, {tvalue ns p}{scope sc} {ordering o}" ++
+      align (some a)
+  | .storeAtomic v x p sc o a =>
+    s!"store atomic {kws [(v, "volatile")]}{tvalue ns x}, {tvalue ns p}{scope sc} {ordering o}" ++
+      align (some a)
 
 /-- A statement: result, instruction, metadata attachments. -/
 def stmt (ns : Array String) (s : Stmt) : String :=

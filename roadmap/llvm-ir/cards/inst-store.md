@@ -16,7 +16,7 @@ evidence: L2: tests/gpu/naive/record.txt, tests/gpu/vadd/record.txt, tests/gpu/v
 
 ## Rule
 
-LangRef's section on `store` (the quote is the first sentence of its overview). The importer reads `store` as `Inst.store` (`Parser.inst`); the semantics gives it a meaning in `MojoProof.Sem.exec`. MojoProofTest/Modelled.lean runs a kernel of it (its row `store`), and the run returns. The block checker (MojoProof/Sym/Rules.lean): `Sym.exec_store`.
+LangRef's section on `store` (the quote is the first sentence of its overview). The importer reads `store` as `Inst.storeAtomic` or `Inst.store` (`Parser.inst`); the semantics gives it a meaning in `MojoProof.Sem.exec`. MojoProofTest/Modelled.lean runs a kernel of it (its row `store`), and the run returns. The block checker (MojoProof/Sym/Rules.lean): refused: the importer writes it as a plain access (Module.expandAtomic); `Sym.exec_store`.
 
 ## Corpus
 

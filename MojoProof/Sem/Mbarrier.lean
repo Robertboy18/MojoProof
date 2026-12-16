@@ -44,7 +44,10 @@ were pending at its start. So a thread whose wait on phase `p` returns True come
 arrival phase `p` waited for; section 9.7.15.16.19 makes that the ordering of memory: "All memory
 accesses (except async operations) requested prior, in program order, to mbarrier.arrive having
 release semantics during the completed phase by the participating threads of the CTA are performed
-and are visible to the executing thread".
+and are visible to the executing thread". The tx-count: `MbarState.run_tx` (a run changes it by
+its operations' `MbarState.MbarOp.txDelta`) and `MbarState.wait_after_tx` (in the same runs, the
+wait's phase completed at a first part of the run that made the pending arrivals and whose
+expect-tx and complete-tx counts cancel the start's tx-count), for every run of operations.
 
 Limits: one object; `.layout::v0` only (no payload report, no conditional phase of its own); no
 `mbarrier.inval` (no kernel of the sweep calls it), and no expect_tx outside an arrive; the
@@ -320,6 +323,129 @@ theorem wait_after_arrivals {ops : List MbarOp} {s t : MbarState} (h : run ops s
   rcases Nat.lt_or_ge s.phase t.phase with hl | hl
   · exact hl
   · exact absurd (by rw [show t.phase = s.phase by omega]) hw
+
+/-- The change operation `op` makes to the tx-count: `n` for mbarrier.arrive.expect_tx's
+expect-tx of `n` (section 9.7.15.16.6.1), `-n` for a complete-tx of `n` (9.7.15.16.6.2), none for
+the others. -/
+def MbarOp.txDelta : MbarOp → Int
+  | .arriveExpectTx n => n
+  | .completeTx n => -n
+  | .arrive _ | .cpIssue _ => 0
+
+/-- The transition leaves the tx-count as it is. -/
+theorem settle_tx (s : MbarState) : (settle s).tx = s.tx := by
+  unfold settle; split <;> rfl
+
+/-- What one operation does to the tx-count, for every operation: it adds the operation's change
+(`MbarOp.txDelta`), and when the operation advances the phase the tx-count after it is zero (the
+phase completes only at a zero tx-count, 9.7.15.16.8). -/
+theorem step_tx {op : MbarOp} {s t : MbarState} (h : step op s = some t) :
+    t.tx = s.tx + op.txDelta ∧ (t.phase = s.phase + 1 → t.tx = 0) := by
+  have arr : ∀ {c} {u : MbarState}, arriveOn c u = some t →
+      t.tx = u.tx ∧ (t.phase = u.phase + 1 → t.tx = 0) := by
+    intro c u h
+    unfold arriveOn at h
+    split at h
+    · cases h
+      unfold settle complete
+      split
+      · rename_i hc
+        simp only [Bool.and_eq_true, beq_iff_eq] at hc
+        exact ⟨rfl, fun _ => hc.2⟩
+      · exact ⟨rfl, fun e => by simp only at e; omega⟩
+    · cases h
+  cases op with
+  | arrive c =>
+    obtain ⟨h1, h2⟩ := arr h
+    exact ⟨by simp [h1, MbarOp.txDelta], h2⟩
+  | arriveExpectTx n =>
+    simp only [step, Option.bind_eq_some_iff] at h
+    obtain ⟨u, hu, h⟩ := h
+    obtain ⟨rfl, -⟩ := checked_valid hu
+    obtain ⟨h1, h2⟩ := arr h
+    exact ⟨by simp [h1, MbarOp.txDelta], h2⟩
+  | cpIssue noinc =>
+    simp only [step] at h
+    split at h
+    · cases h; exact ⟨by simp [MbarOp.txDelta], fun e => by omega⟩
+    · obtain ⟨rfl, -⟩ := checked_valid h
+      exact ⟨by simp [MbarOp.txDelta], fun e => by simp only at e; omega⟩
+  | completeTx n =>
+    simp only [step, Option.map_eq_some_iff] at h
+    obtain ⟨u, hu, rfl⟩ := h
+    obtain ⟨rfl, -⟩ := checked_valid hu
+    refine ⟨by simp [settle_tx, MbarOp.txDelta, Int.sub_eq_add_neg], fun e => ?_⟩
+    unfold settle at e ⊢
+    split
+    · rename_i hc
+      simp only [complete, Bool.and_eq_true, beq_iff_eq] at hc
+      exact hc.2
+    · rename_i hc; simp only [hc, Bool.false_eq_true, ite_false] at e; omega
+
+/-- A run of two lists of operations is the run of the first, then the run of the second. -/
+theorem run_append : ∀ (a b : List MbarOp) (s : MbarState), run (a ++ b) s = (run a s).bind (run b)
+  | [], b, s => by simp [run]
+  | op :: a, b, s => by
+    simp only [List.cons_append, run]
+    cases step op s <;> simp [run_append a b]
+
+/-- **The phase's first completion**, for every run of operations that ends at a later phase than
+its start: the run is a part that stays at the start's phase, one operation that advances it by
+one, and the rest. -/
+theorem run_advance : ∀ {ops : List MbarOp} {s t : MbarState}, run ops s = some t →
+    s.phase < t.phase → ∃ ops₁ op ops₂ u v, ops = ops₁ ++ op :: ops₂ ∧ run ops₁ s = some u ∧
+      u.phase = s.phase ∧ step op u = some v ∧ v.phase = s.phase + 1 ∧ run ops₂ v = some t
+  | [], s, t, h, hp => by cases h; omega
+  | op :: ops, s, t, h, hp => by
+    simp only [run, Option.bind_eq_some_iff] at h
+    obtain ⟨w, hw, h⟩ := h
+    rcases step_phase hw with ⟨e, -⟩ | ⟨e, -⟩
+    · exact ⟨[], op, ops, s, w, rfl, rfl, rfl, hw, e, h⟩
+    · obtain ⟨ops₁, op', ops₂, u, v, rfl, h1, hu, h2, hv, h3⟩ := run_advance h (by omega)
+      exact ⟨op :: ops₁, op', ops₂, u, v, rfl, by simp [run, hw, h1], by omega, h2,
+        by omega, h3⟩
+
+/-- In every run of operations, the tx-count at the end is the start's plus the operations'
+changes. -/
+theorem run_tx : ∀ {ops : List MbarOp} {s t : MbarState}, run ops s = some t →
+    t.tx = s.tx + (ops.map MbarOp.txDelta).sum
+  | [], s, t, h => by cases h; simp
+  | op :: ops, s, t, h => by
+    simp only [run, Option.bind_eq_some_iff] at h
+    obtain ⟨u, hu, h⟩ := h
+    rw [run_tx h, (step_tx hu).1]
+    simp only [List.map_cons, List.sum_cons]
+    omega
+
+/-- **A completed wait comes after the phase's transactions**, for every run of operations: from
+an object `s` at phase `p`, a run that ends at an object at most one phase further on, at which a
+parity wait on `p`'s parity reports the phase complete, has a first part (its first `k`
+operations) after which the phase is complete, in which the operations' arrivals are at least the
+arrivals `s` had pending, and in which the tx-count's changes (the expect-tx counts less the
+complete-tx counts) cancel `s`'s tx-count. So with no transaction pending at the start, the
+bytes the completed phase's complete-tx operations reported are exactly the bytes its expect-tx
+operations announced. -/
+theorem wait_after_tx {ops : List MbarOp} {s t : MbarState} (h : run ops s = some t)
+    (hnear : t.phase ≤ s.phase + 1) (hw : t.parityDone s.phase = true) :
+    ∃ k, ∃ u, run (ops.take k) s = some u ∧ u.phase = s.phase + 1 ∧
+      s.pending ≤ ((ops.take k).map MbarOp.arrivals).sum ∧
+      s.tx + ((ops.take k).map MbarOp.txDelta).sum = 0 := by
+  have hlt : s.phase < t.phase := by
+    rw [parityDone_iff] at hw
+    have hle := run_phase_le h
+    rcases Nat.lt_or_ge s.phase t.phase with hl | hl
+    · exact hl
+    · exact absurd (by rw [show t.phase = s.phase by omega]) hw
+  obtain ⟨ops₁, op, ops₂, u, v, rfl, h1, hu, h2, hv, -⟩ := run_advance h hlt
+  have hrun : run (ops₁ ++ [op]) s = some v := by
+    rw [run_append, h1]; simp [run, h2]
+  have ht : (ops₁ ++ op :: ops₂).take (ops₁.length + 1) = ops₁ ++ [op] := by
+    simp [List.take_append, List.take_of_length_le (Nat.le_succ ops₁.length)]
+  refine ⟨ops₁.length + 1, v, ht ▸ hrun, hv, ht ▸ run_arrivals hrun (by omega), ?_⟩
+  rw [ht]
+  have e1 := run_tx hrun
+  have e2 := (step_tx h2).2 (by omega)
+  omega
 
 /-- `n` arrive-on operations of count 1. -/
 def arrives (n : Nat) : List MbarOp := List.replicate n (.arrive 1)

@@ -1418,6 +1418,45 @@ def mmaRes (A : MmaAcc) (sts : List (Option Status)) (p : Option (String × Nat 
     throw (.unsupported "mma operands the grid does not model")
   return some y
 
+/-- The fault of a thread of a block of `size` threads that waits at the barrier `b` of `Bar`
+with arguments `args` (`Grid.fire`), each read from PTX ISA 9.5. At `barrier.cta.sync` and
+`barrier.cta.arrive` (section 9.7.15.1), an undefined barrier number, or one outside `0-15`
+("Source operand a specifies a logical barrier resource as an immediate constant or register
+with value 0 through 15"), is undefined behavior; so is an undefined thread count, and a count
+that is not a multiple of 32 ("When specifying a thread count, the value must be a multiple of
+the warp size"), or zero at an arrive ("Note that a non-zero thread count is required for
+barrier{.cta}.arrive"). A count other than the block's thread count `size` is unsupported: its
+participants are any warps that arrive with that barrier number ("either specified number of
+threads (in multiple of warp size) or all threads in the CTA participate"), not a group the grid
+can name. At the block's count the barrier is the block barrier's group, but it completes on
+arrivals at any instruction with its number and count, sync or arrive ("Different warps may
+execute different forms of the barrier{.cta} instruction using the same barrier name and thread
+count"), and the grid holds no arrival count: unsupported too, as is every arrive, which "does
+not cause executing thread to wait for threads of other participating warps". The cluster
+barrier (section 9.7.15.3) completes when "all non-exited threads in the cluster have executed
+barrier.cluster.arrive", of every block of the cluster: unsupported. Other arguments are
+unsupported. -/
+def barFault (size : Nat) (b : Bar) (args : List Val) : Fault :=
+  match b, args with
+  | .sync _, [x, k] | .arrive _, [x, k] =>
+    match x.word?, k.word? with
+    | none, _ => .ub "barrier number not defined"
+    | some a, none => if a < 16 then .ub "barrier thread count not defined"
+      else .ub "barrier number outside 0-15"
+    | some a, some n =>
+      if 16 ≤ a then .ub "barrier number outside 0-15"
+      else if n % 32 ≠ 0 then .ub "barrier thread count not a multiple of the warp size"
+      else if n = 0 ∧ b matches .arrive _ then .ub "barrier.cta.arrive with thread count 0"
+      else if n ≠ size then .unsupported s!"barrier with thread count {n} in a block whose \
+        thread count is {size} (the grid does not name the warps that take part)"
+      else if b matches .arrive _ then .unsupported "barrier.cta.arrive in a grid (the grid \
+        holds no barrier's arrival count)"
+      else .unsupported "barrier.cta.sync with a thread count in a grid (the grid holds no \
+        barrier's arrival count, which an arrive at the same barrier also counts)"
+  | .clusterArrive .., _ | .clusterWait _, _ => .unsupported "cluster barrier in a grid (the grid \
+    holds no cluster's arrivals)"
+  | _, _ => .unsupported "barrier with ill-typed arguments"
+
 /-- The result every lane of a warp barrier or vote `w` (`Intrinsic.warp`) resumes with, from the
 lanes `ps` that take part, each lane of the warp with its arguments after the member mask: none
 for `bar.warp.sync`, which has no result; for a vote, from the lanes' predicates (`Val.bit?`), as
@@ -1427,19 +1466,24 @@ and `.ballot` the word whose bit `j` is lane `j`'s predicate ("copies the predic
 thread in membermask into the corresponding bit position of destination register d, where the
 bit position corresponds to the thread's lane id"), 0 for a lane not in `ps`. A predicate that is
 not defined (poison or undef) is unsupported, this library's refusal: neither LangRef nor PTX says
-what a vote of one gives. -/
+what a vote of one gives. `elect.sync` is unsupported: its lanes pass no predicate, and this
+library does not choose the lane it elects, which PTX ISA 9.5 section 9.7.15.15 leaves to the
+hardware ("Election of a leader thread happens deterministically, i.e. the same leader thread is
+elected for the same membermask every time"); the result `.elect` shares with `.uni` and `.sync`
+in the last match is not reached. -/
 def warpRes (w : WarpOp) (ps : List (Nat × List Val)) : Except Fault (Option Val) := do
   if w = .sync then return none
   let bs ← ps.mapM fun
     | (j, [p]) => match p.bit? with
       | some b => pure (j, b)
       | none => throw (.unsupported "vote of a predicate that is not defined")
-    | _ => throw (.unsupported "vote with ill-typed arguments")
+    | _ => throw (.unsupported (if w = .elect then "elect.sync in a grid (this library does not \
+      choose the elected lane)" else "vote with ill-typed arguments"))
   return some <| match w with
     | .ballot => .bits 32 (BitVec.ofNat 32 (bs.map fun (j, b) => if b then 2 ^ j else 0).sum)
     | .all => .ofBool (bs.all (·.2))
     | .any => .ofBool (bs.any (·.2))
-    | .uni | .sync => .ofBool (bs.all (·.2) || bs.all (!·.2))
+    | .uni | .sync | .elect => .ofBool (bs.all (·.2) || bs.all (!·.2))
 
 /-- **A warp barrier or vote resumes with an integer or nothing**, for every form `w` and lanes
 `ps`: a result `warpRes` gives is `bits` (an `i32` ballot word or an `i1` vote). -/
@@ -1513,7 +1557,8 @@ still runs.
   shuffle, `redux.sync` and the votes wait for "all non-exited threads corresponding to
   membermask" (9.7.10.6, 9.7.15.13, 9.7.15.10), read here as the lanes inside the block, so a
   cut warp's lanes complete them. If no lane faults and one runs, the result is `none`; if all
-  wait here, each resumes with `warpRes`'s result. As at a shuffle, the release at one site is the
+  wait here, each resumes with `warpRes`'s result; at `elect.sync` (`WarpOp.elect`) `warpRes` refuses
+  the release, unsupported. As at a shuffle, the release at one site is the
   sm_70 meaning of both ("wait until all threads corresponding to membermask have executed a
   bar.warp.sync with the same membermask value", "wait until all non-exited threads corresponding
   to membermask have executed vote.sync with the same qualifiers and same membermask value"), and
@@ -1546,7 +1591,18 @@ still runs.
   with ill-typed arguments, are unsupported.
 - A member of the mbarrier family (`Mbar`) that waits here is unsupported: the grid holds no
   mbarrier object, whose phases and counts `MbarState` (MojoProof/Sem/Mbarrier.lean) models for
-  one object, so no thread gets past an `mbarrier.init` or an arrive. -/
+  one object, so no thread gets past an `mbarrier.init` or an arrive.
+- A barrier of `Bar` that waits here faults as `barFault` gives: an undefined barrier number or
+  thread count, a number outside 0-15, a count that is not a multiple of 32, or a zero count at
+  an arrive, is undefined behavior (PTX ISA 9.5 section 9.7.15.1); every other case is
+  unsupported, since the grid holds no barrier's arrival count. A named barrier completes when
+  its thread count has arrived, whole warps at a time, at any of its instructions, sync or arrive
+  ("Different warps may execute different forms of the barrier{.cta} instruction using the same
+  barrier name and thread count", section 9.7.15.1), and the cluster barrier when "all
+  non-exited threads in the cluster have executed barrier.cluster.arrive" (section 9.7.15.3);
+  neither is a group of threads at one instruction, as the block barrier's release reads it. So
+  no thread gets past one, an arrive included, which in PTX does not wait: a run that reaches one
+  stops with this fault, never with a meaning the barrier does not have. -/
 def Grid.fire (L : Launch) (c : Nat → Ctx) (g : Grid) (n : Nat) :
     Except Fault (Option Grid) := do
   let some (.wait t i args _) := g.threads[n]? | return none
@@ -1652,6 +1708,7 @@ def Grid.fire (L : Launch) (c : Nat → Ctx) (g : Grid) (n : Nat) :
   | .ldmatrix _, _ => throw (.unsupported "ldmatrix in a grid")
   | .mbarrier _, _ => throw (.unsupported "mbarrier operation in a grid (the grid holds no \
       mbarrier object)")
+  | .bar b, _ => throw (barFault size b args)
   | _, _ => throw (.unsupported "collective call with ill-typed arguments")
 
 /-- **The `mma` results come from lanes that all wait at it**, for every policy, statuses,

@@ -6,7 +6,8 @@ import MojoProof.Sem.Thread
 The intrinsics that `intrinsic` (MojoProof/Sem/Thread.lean) evaluates from their arguments'
 values alone (`Intrinsic.argsOnly`): the integer maximum and minimum (`minmax`, `llvm.smax` and
 the three others), `llvm.vector.reduce.and` (`reduceAnd`), `llvm.vector.extract` (`extract`),
-`llvm.stepvector` (`stepvector`), `llvm.ctlz` and `llvm.cttz` (`countZeros`, lane by lane), and
+`llvm.stepvector` (`stepvector`), `llvm.ctlz` and `llvm.cttz` (`countZeros`, lane by lane),
+`llvm.ctpop` (`ctpop`, lane by lane), `llvm.fabs` (`fabs`, lane by lane), and
 `llvm.trap` (`trap`), whose outcome on every list of arguments is a fault: the abort on the empty
 list, which its declaration takes. The block checker's node for a call of one of them
 (`SNode.callAt`, MojoProof/Sym/Term.lean) evaluates `intrinsic` itself (`argsOnlyVal`), on the
@@ -34,10 +35,11 @@ namespace MojoProof.Sym
 open MojoProof.LLVM MojoProof.Sem
 
 /-- The intrinsics whose outcome `intrinsic` computes from the arguments' values alone (see the
-module docstring): `minmax`, `reduceAnd`, `extract`, `stepvector`, `countZeros` and `trap` (whose
-outcome is a fault). -/
+module docstring): `minmax`, `reduceAnd`, `extract`, `stepvector`, `countZeros`, `ctpop`, `fabs`
+and `trap` (whose outcome is a fault). -/
 def _root_.MojoProof.LLVM.Intrinsic.argsOnly : Intrinsic → Bool
-  | .minmax .. | .reduceAnd _ | .extract .. | .stepvector _ | .countZeros .. | .trap => true
+  | .minmax .. | .reduceAnd _ | .extract .. | .stepvector _ | .countZeros .. | .ctpop _ | .fabs _
+  | .trap => true
   | _ => false
 
 /-- The value of intrinsic `i` on the arguments' values `vs`, by `intrinsic` with context `c`,
@@ -103,6 +105,21 @@ theorem intrinsic_argsOnly {i : Intrinsic} (hi : i.argsOnly = true) (c c' : Ctx)
     · cases a <;> rfl
     · simp only [intrinsic, argsOnlyVal]
       cases lanes (fun _ => countZeros lead b) a <;> rfl
+    · cases a <;> rfl
+  case ctpop t =>
+    rcases vs with _ | ⟨a, _ | ⟨b, rest⟩⟩
+    · rfl
+    · simp only [intrinsic, argsOnlyVal]
+      cases lanes (fun _ => popCount) a <;> rfl
+    · cases a <;> rfl
+  case fabs t =>
+    rcases vs with _ | ⟨a, _ | ⟨b, rest⟩⟩
+    · rfl
+    · simp only [intrinsic, argsOnlyVal]
+      split
+      · rename_i ft _
+        cases lanes (fun _ => floatAbs ft none) a <;> rfl
+      · rfl
     · cases a <;> rfl
   case trap =>
     rcases vs with _ | ⟨a, _ | ⟨b, _ | ⟨d, rest⟩⟩⟩

@@ -244,7 +244,8 @@ not checked), the shuffles sm_30 and 6.0, `ldmatrix` sm_75 and 6.5, the `cp.asyn
 the two `cp.async` assembly forms sm_80 and 7.0, `mma` sm_75 to sm_90 and 6.5 to 7.8 by shape and
 type, grid dependency control sm_90 and 7.8, `prefetch.tensormap` sm_90 and 8.0, the mbarrier
 family and its assembly forms sm_80 to sm_90 and 7.8 to 8.0 (7.8 for an instruction on `.shared`,
-this library's choice for the `::cta` spelling; [TRUST.md](../TRUST.md) T27), and on every target
+this library's choice for the `::cta` spelling; [TRUST.md](../TRUST.md) T27), the async proxy
+(`Bulk`) sm_90 and 8.0, 8.6 for the bulk copy into `.shared::cta`, and on every target
 `%laneid` 1.3 and `rsqrt.approx.ftz.f32` 1.4 (this library's choice for the explicit spelling); and
 this library's sm_70 for the barrier and the shuffles, sections 9.7.15.1 and 9.7.10.6 requiring
 convergence below it (the shuffles' release at one site is PTX's sm_70 meaning of `shfl.sync`; the
@@ -268,7 +269,12 @@ the larger of its `+ptxNN` value and the version that introduced its target (sec
 ISA Notes), either alone when the other is unknown (`Func.check`, `Func.targetBad`;
 [TRUST.md](../TRUST.md) T19, T21 and T22; the release, T23). `llvm.ctlz` and `llvm.cttz` at every
 integer and integer vector type count lane by lane: the width at 0 when the flag is_zero_poison is
-false, `poison` when it is true (`countZeros`; LangRef, "'llvm.ctlz.*' Intrinsic").
+false, `poison` when it is true (`countZeros`; LangRef, "'llvm.ctlz.*' Intrinsic"). `llvm.ctpop`
+at every integer and integer vector type counts the bits set lane by lane (`popCount`; LangRef,
+"'llvm.ctpop.*' Intrinsic"); `llvm.fabs` at every float and float vector type clears each lane's
+sign bit and nothing else, a NaN's payload included (`floatAbs`; LangRef, "'llvm.fabs.*'
+Intrinsic"); NVVM's `llvm.nvvm.fabs`, at its six types, is the same but gives any NaN for a NaN
+(the oracle's, `deliver`; [TRUST.md](../TRUST.md) T35).
 
 `llvm.nvvm.prefetch.tensormap.p0` does nothing at a pointer into a live block of the constant space
 (address space 4, the `.const` window) that the thread may access, at an offset inside the block
@@ -295,20 +301,105 @@ object's phases, pending and expected arrivals, tx-count and the parity rule of 
 reports a phase complete comes after all the arrivals the phase had pending ([TRUST.md](../TRUST.md)
 T27).
 
+The grid with its synchronization objects (`OGrid`, MojoProof/Sem/ObjGrid.lean) runs what `Grid.fire`
+refuses here, and leaves `Grid.fire`, `Grid.advance` and their theorems as they are: a grid and its
+objects (`Objs`), the mbarrier objects of each CTA by shared address, each held as its
+`mbarrier.init` count and its operations since, so that its state is `MbarState.run` of them from
+`MbarState.init` by definition (`Objs.mbar_run`, `Objs.mbar_valid`: every object of every run is a
+valid run of the model), the named barriers of each CTA and the cluster barrier of each cluster as
+`CountBar`s, and a log of the arrivals and completed waits with their thread, object and phase,
+which no step reads. `OGrid.advance` runs Mojo's inline-assembly try-wait loops (a thread whose
+phase is incomplete takes no step), the single try-wait (its `i1` result is `parityDone`) and the
+predicated `mbarrier.arrive.expect_tx`; `OGrid.fire` runs `mbarrier.init`, the arrives and
+`cp.async.mbarrier.arrive` (issue and arrive at once: no `cp.async` copy runs), the `.aligned`
+named barriers with a thread count (one arrival of 32 per warp at one site), the cluster barrier
+(one arrival per thread toward its cluster's thread count) and `elect.sync` at the full mask, whose
+elected lane is a parameter of the step relation (`OGrid.Step`), so a theorem about every step
+holds for every choice. Every other step is the grid's. An mbarrier count out of Table 43's range
+and the barrier's cases of `barFault` are undefined behavior; an operation on an address no
+`mbarrier.init` made, a second `mbarrier.init`, a named barrier that is not `.aligned`, a block
+barrier at a number with named-barrier arrivals pending, and a returned thread in a cluster at
+its barrier are unsupported. `OGrid.run_reach`: every state the evaluator returns is reachable by
+steps. Tested on one kernel per class with a faulting twin each (MojoProofTest/ObjGrid.lean;
+[TRUST.md](../TRUST.md) T39). No copy is in flight in these runs (`MbarState.MbarOp.completeTx` is never
+taken), and no theorem about a kernel of the corpus rests on them yet.
+
+The async proxy (`Bulk`: the proxy fence fence.proxy.async at each state space it may name, the
+bulk copies `cp.async.bulk` between global and shared memory, the bulk prefetch to L2, the tensor
+copies in tile mode, and the bulk async-group's commit and wait; PTX ISA 9.5 sections 9.7.15.4 and
+9.7.10.28.4 to 9.7.10.28.6) is read by the importer. The copies are unsupported (each completes
+asynchronously, at a complete-tx on an mbarrier object or at a bulk async-group's wait, and the
+semantics has no copy in flight), and a thread that reaches the inline assembly of a `cp.async`
+faults, so in a run without a fault no asynchronous copy is pending: the proxy fence, which takes
+"effect within a single thread" (section 9.7.15.4), the commit and the wait do nothing. The bulk
+prefetch does nothing at a pointer into a live block of the global space that the thread may
+access, with its `size` bytes inside the block and its address a multiple of 16; a size that is
+not a multiple of 16 is undefined behavior, and every other operand is unsupported. The prefetch
+records no access, so it takes part in no race ([TRUST.md](../TRUST.md) T34). Proved of these steps
+is what is proved of every intrinsic's: the prefetch reads the memory only at the owner, shape,
+liveness and address of its block (`intrinsic_agree`, MojoProof/Sem/Frame.lean), and each step gives
+one fault, or one result on related memories, on two memories with one skeleton (`intrinsic_skel`,
+MojoProof/Sem/SkelExec.lean). That each step is PTX's is trusted (T34), and tested: on one block of
+4 threads, each thread stores `7 + tid` at its word, fences the async proxy on the global space,
+prefetches the whole 64-byte buffer, commits, waits for 0 groups, loads its word and stores it plus
+1: the words are 8 to 11 and the trace has no race (MojoProofTest/AsyncProxy.lean). The copies stay
+refused.
+
 The importer writes each `llvm.memset` and `llvm.memcpy` call as a loop of one-byte accesses
 (`Func.expandMem`, MojoProof/LLVM/ExpandMem.lean; [TRUST.md](../TRUST.md) T31). The counter and the
 index are `i64`, a narrower length `zext` to `i64` before the loop, so an `i8` length of 200 sets
-200 bytes; a `memcpy` branches on its length first, so at a length of 0 it computes neither address
-(`ptr undef` there is never cast), and its branch on an overlap goes to a block of `unreachable`
-placed after the loop, so the entry block stays first when the `memcpy` is in it. Only a declaration
-that `MemCall.ofDecl` reads is left out of the module: no linkage keyword, parameter attributes the
-loop keeps (`MemCall.attrsOk`; `captures(none)`, `nocapture` and `noalias` on the pointers only),
-the only function of its name, and pointers of spaces `Sem.Layout.spaceWhy` names none of at the
-module's layout; another, such as one with `noalias` on the byte operand, the linkage `internal` or
-a pointer of the AMDGPU buffer space 7 (`declare void @llvm.memset.p7.i64(ptr addrspace(7), i8, i64,
-i1 immarg)`, called or not), stays, and `Module.check` refuses it with its own reason
-(`Module.spaceBad`, `Module.namesBad`, or as an intrinsic it does not read). One it reads is left
-out only when `Module.check` would not refuse it by its local names or its signature
-(`Module.memDeclBad`, MojoProof/LLVM/Import.lean): `ptr writeonly writeonly` passes
-`MemCall.attrsOk`, which reads each attribute alone, and the expansion refuses the module at it,
-called or not.
+200 bytes; a call of a constant length of 0 (`i64 0` or `zeroinitializer`) is left out, and a
+`memcpy` branches on its length first, so at a register length of 0 it computes neither address
+(`ptr undef` there is never cast); its branch on an overlap goes to a block of `unreachable` placed
+after the loop, so the entry block stays first when the `memcpy` is in it, and is taken exactly when
+the two ranges of generic addresses share a byte or one of them reaches 2^64 (its end, modulo 2^64,
+below its start), in any blocks. In a module whose triple is not NVPTX's, where
+`Module.check` refuses every `addrspacecast`, a `memcpy` with a pointer of a space other than 0 is
+refused unless its length is a constant 0. Only a declaration that `MemCall.ofDecl` reads is left
+out of the module: no linkage keyword, parameter attributes the loop keeps (`MemCall.attrsOk`;
+`captures(none)`, `nocapture` and `noalias` on the pointers only), the only function of its name,
+and pointers of spaces `Sem.Layout.spaceWhy` names none of at the module's layout; another, such as
+one with `noalias` on the byte operand, the linkage `internal` or a pointer of the AMDGPU buffer
+space 7 (`declare void @llvm.memset.p7.i64(ptr addrspace(7), i8, i64, i1 immarg)`, called or not),
+stays, and `Module.check` refuses it with its own reason (`Module.spaceBad`, `Module.namesBad`, or
+as an intrinsic it does not read). One it reads is left out only when `Module.check` would not
+refuse it by its local names, its attribute group's number (`Func.groupBad`, as `Module.idsBad`
+reads it) or its signature (`Module.memDeclBad`, MojoProof/LLVM/Import.lean, whose docstring lists
+every rule of `Module.check` with what it decides of such a declaration): `ptr writeonly writeonly`
+passes `MemCall.attrsOk`, which reads each attribute alone, and the expansion refuses the module at
+it, called or not.
+
+Before any rewrite, the importer checks the parsed module itself (`Module.sourceBad`,
+MojoProof/LLVM/Import.lean): every function refers only to attribute groups the module defines
+(`Module.groupRefBad`; LangRef, "Attribute Groups", reads a reference as the group of that ID and
+gives an undefined one no meaning), and every function with blocks passes `Func.tyBadAt` (the
+written types: a type with no size, such as `[1 x void]` as a `getelementptr` constant's source
+type, LangRef "Array Type": "elementtype may be any type with a size"), `Func.defBad`,
+`Func.typeBad` and `Func.staticBadAt` (an access's address of no pointer type, an atomic load's or
+store's ordering LangRef does not allow), the checks `Module.check` runs after the expansion, so a
+call the expansion leaves out or rewrites (a `memcpy` or `memset` of constant length 0, an
+inline-assembly form) or an ordering it drops cannot hide a written type with no size, a use of an
+undefined value or an operand whose type is not its parameter's (LangRef, "'call'
+Instruction", Arguments: "The argument types must match the types implied by this signature"):
+`i32 %x` passed as `ptr %x` to a `memcpy` of length `i64 0` is refused with the operand named
+(MojoProofTest/ImportRules.lean). The one group an expansion adds, `Module.expandRedux`'s, is
+numbered one above every group the module defines or a function refers to (`Module.freshGroup`).
+LangRef's "Allocated Objects" bounds an object at index width w by the largest signed integer of
+that width, 2^(w-1) - 1 bytes (32,767 at w = 16), and every block the semantics places keeps it
+(`Sem.placed`); a caller's block is not placed and `Grid.start` does not bound it. The byte loop's
+offsets are reduced at the index width (`Sem.gepPtr`), so in a block of fewer than 2^w bytes an
+offset the reduction changes is negative and faults; in a caller's block of at least 2^w bytes the
+offset wraps from 2^w - 1 to 0 with no fault (a 2-byte `memset` from offset 65,535 of a
+65,536-byte block at w = 16, MojoProofTest/ImportRules.lean; [TRUST.md](../TRUST.md) T31).
+
+Atomic loads and stores are written as the plain access of the same type, operands and alignment
+(`Module.expandAtomic`, MojoProof/LLVM/ExpandAtomic.lean, the last step of `Module.expand`;
+[TRUST.md](../TRUST.md) T33). A `volatile` one, one with a metadata attachment, one of a type
+LangRef does not allow and one at an address space other than 0, 1 and 3 (PTX ISA 9.5, `ld` and
+`st`: the scoped accesses are on `.global`, `.shared` or generic addresses) are refused there; an
+address of no pointer type and an ordering LangRef does not allow on each are refused before any
+expansion and by `Module.check` (`Inst.staticBad`), and in text by the parser, which also refuses
+`unordered` on an `atomicrmw` or a `fence`, a missing alignment and `elementwise`. The
+semantics gives an atomic access no synchronizes-with edge for its ordering or scope, so two atomic
+stores of different threads to one cell with no barrier between them are a race
+(MojoProofTest/Atomic.lean).

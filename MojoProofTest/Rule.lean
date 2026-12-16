@@ -99,6 +99,8 @@ and no effect (SState.lifeNoop)); refused (another callee, arguments or fast-mat
 SState.stmt takes the calls of its rules only
 Inst.atomicrmw: refused: SState.stmt has no case for it
 Inst.fence: refused: SState.stmt has no case for it
+Inst.loadAtomic: refused: the importer writes it as a plain access (Module.expandAtomic)
+Inst.storeAtomic: refused: the importer writes it as a plain access (Module.expandAtomic)
 Term.ret: Sym.SState.exit_sound (ret void); refused (ret with a value): SState.exit takes ret void
 only
 Term.br: Sym.SState.exit_sound (into blocks that start without a phi); Sym.SState.exitAt_sound (into
@@ -112,6 +114,7 @@ Term.unreachable: refused: SState.exitAt has no case for it
 Intrinsic.sreg: Sym.exec_sreg (a special register: no arguments, no fast-math flags)
 Intrinsic.laneid: Sym.exec_laneid (the lane number: no arguments, no fast-math flags)
 Intrinsic.barrier: refused: SState.stmt has no case for a call of it
+Intrinsic.bar: refused: SState.stmt has no case for a call of it
 Intrinsic.shfl: refused: SState.stmt has no case for a call of it
 Intrinsic.redux: refused: SState.stmt has no case for a call of it
 Intrinsic.warp: refused: SState.stmt has no case for a call of it
@@ -155,10 +158,20 @@ Intrinsic.countZeros: Sym.exec_argsOnly (an intrinsic whose value its arguments 
 fast-math flags or call-site attributes, each argument an operand or a closed constant
 (SNode.callAt)); refused (with fast-math flags, call-site attributes, or an argument neither an
 operand nor a closed constant): SState.argsOps gives none
+Intrinsic.ctpop: Sym.exec_argsOnly (an intrinsic whose value its arguments alone give: no
+fast-math flags or call-site attributes, each argument an operand or a closed constant
+(SNode.callAt)); refused (with fast-math flags, call-site attributes, or an argument neither an
+operand nor a closed constant): SState.argsOps gives none
+Intrinsic.fabs: Sym.exec_argsOnly (an intrinsic whose value its arguments alone give: no
+fast-math flags or call-site attributes, each argument an operand or a closed constant
+(SNode.callAt)); refused (with fast-math flags, call-site attributes, or an argument neither an
+operand nor a closed constant): SState.argsOps gives none
+Intrinsic.nvvmFabs: refused: SState.stmt has no case for a call of it
 Intrinsic.prefetchTensormap: refused: SState.stmt has no case for a call of it: its meaning reads
 the block its pointer names (the owner, liveness, space and size), which no node of the block
 checker reads
 Intrinsic.mbarrier: refused: SState.stmt has no case for a call of it
+Intrinsic.bulk: refused: SState.stmt has no case for a call of it
 Intrinsic.trap: Sym.exec_argsOnly (llvm.trap, whose node (SNode.callAt) is the abort: its
 obligation holds at no valuation, so no walk through it passes the admission); refused (with
 fast-math flags, call-site attributes, or an argument neither an operand nor a closed constant):

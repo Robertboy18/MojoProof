@@ -1490,13 +1490,26 @@ theorem cvtFromF8_skel (f : F8) (ch₁ ch₂ : Nat → Nat) {x₁ x₂ : Val} (h
   all_goals try split_ifs
   all_goals first | exact .error _ | exact .ok rfl
 
+/-- For every float type and two oracle numbers or none, `floatAbs` on related values gives one
+fault, or related values: a word of the type's width gives a word of that width, whatever the two
+words and choices are, and `poison` gives `poison`. -/
+theorem floatAbs_skel (t : FloatTy) (n₁ n₂ : Option Nat) {x₁ x₂ : Val} (hx : x₁.Skel x₂) :
+    Except.Rel Val.Skel (floatAbs t n₁ x₁) (floatAbs t n₂ x₂) := by
+  rcases x₁ with _ | _ | _ | _ | _ | _ <;> rcases x₂ with _ | _ | _ | _ | _ | _
+  all_goals try (exfalso; simp [Val.Skel, Val.erase] at hx; done)
+  all_goals try (obtain ⟨rfl, -⟩ := Val.bits.inj hx)
+  all_goals simp only [floatAbs, Val.float?]
+  all_goals try split_ifs
+  all_goals first | exact .error _ | exact .ok rfl
+
 /-- For every two contexts and two scopes, and flags without `nnan` and `ninf`, an intrinsic that
 reads a float choice (`Intrinsic.chooses`) other than `maxnum` and `minnum` (`rsqrt.approx`,
-`rcp.approx`, the approximate functions and the 8-bit conversions), on arguments related one by
-one, gives one fault, or two results with related values that leave the scopes' memories
-unchanged (their rows of `Op.total_skel`): `rsqrt_skel`; `rcp.approx` and the approximate
-functions as `rsqrt.approx`; `cvtFromF8_skel`; and two
-floats converted to 8-bit floats give two words of 16 bits, by `floats2_skel`. -/
+`rcp.approx`, the approximate functions, the 8-bit conversions and NVVM's `fabs`), on arguments
+related one by one, gives one fault, or two results with related values that leave the scopes'
+memories unchanged (their rows of `Op.total_skel`): `rsqrt_skel`; `rcp.approx` and the
+approximate functions as `rsqrt.approx`; `cvtFromF8_skel`; two floats converted to 8-bit floats
+give two words of 16 bits, by `floats2_skel`; and NVVM's `fabs` lane by lane, by
+`floatAbs_skel`. -/
 theorem chooses_skel {fm : FastMath} (hn : fm.nnan = false) (hi : fm.ninf = false) (c₁ c₂ : Ctx)
     (s₁ s₂ : Scope) {i : Intrinsic} (hc : i.chooses = true) (hm : (i matches .fminmax ..) = false)
     {xs ys : List Val} (h : List.Forall₂ Val.Skel xs ys) :
@@ -1541,6 +1554,14 @@ theorem chooses_skel {fm : FastMath} (hn : fm.nnan = false) (hi : fm.ninf = fals
     · refine ret ?_
       unfold cvtToF8
       exact floats2_skel .float (fun _ _ _ _ => by simp only [Val.Skel, Val.erase]) hx hy
+    · exact .error _
+  case nvvmFabs t =>
+    rcases h with _ | ⟨hx, _ | ⟨_, _⟩⟩
+    · exact .error _
+    · simp only [intrinsic]
+      split
+      · exact ret (lanes_skel (fun _ _ _ h => floatAbs_skel _ _ _ h) hx)
+      · exact .error _
     · exact .error _
 
 /-- For every layout, type and list of attributes and memories related for some set of payload

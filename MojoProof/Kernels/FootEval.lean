@@ -1731,7 +1731,7 @@ theorem Kernel.guardConst_lt {fuel : Nat} {V : Valuation} {l : Nat}
     · cases hcmp
   · cases hg
 
--- `Kernel.guardConst_lt`'s previous form, at the operand `Kernel.isGidxAny` reads as the global
+-- `Kernel.guardConst_lt`'s 1c947a05 form, at the operand `Kernel.isGidxAny` reads as the global
 -- index, in 64 or in 32 bits: thread `n`'s cell is below the literal (`Kernel.isGidxAny_eval`).
 example {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}

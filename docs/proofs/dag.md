@@ -43,7 +43,7 @@ states the layers proved and plans the rest.
 
 Each predicated call (T25) becomes a `br i1` on its predicate around one access: the expansion
 keeps the function's blocks and adds two per call (`Func.expandAsm`,
-MojoProof/LLVM/Expand.lean:207), so these files' kernels, one block with `n` calls, have `2n + 1`
+MojoProof/LLVM/Expand.lean:208), so these files' kernels, one block with `n` calls, have `2n + 1`
 blocks and `2^n` paths. A decided path is one on which a `br i1` on a register the
 path already branched on goes the way it went (`MojoProofTest.Dag.decided`).
 
@@ -60,7 +60,7 @@ At vadd_b1024.ll the 24 calls test 8 registers, `%20` to `%27` (lines 20-27, `ic
 
 The loads' joins of vadd_b1024_d16.ll (`asm.0.join` to `asm.3.join`, results `%20`, `%29`, `%40`,
 `%49`) are `phi { i32, i32, i32, i32 } [ zeroinitializer, … ]`, the zero on the bypass edge and
-the loaded register on the load's edge (MojoProof/LLVM/Expand.lean:179). The block checker has no
+the loaded register on the load's edge (MojoProof/LLVM/Expand.lean:180). The block checker has no
 aggregate constant (`SState.op`, MojoProof/Sym/Checker.lean:174), so the checker cannot build the
 obligations of the bypass edge into each join (`SState.phiConds`, Checker.lean:657, is `none`) and
 no list of paths covers the kernel, in either route. The load's edge has them, and the path checker

@@ -3,6 +3,7 @@ import MojoProof.Sym.Info
 import MojoProof.Sym.KernelCmd
 import MojoProof.Kernels.SafeCmd
 import MojoProof.Kernels.SafeRun
+import MojoProof.Kernels.Witness
 
 /-!
 # The automation attempt of the breadth sweep (docs/proofs/safe.md)
@@ -712,52 +713,89 @@ structure Wit where
   block : List Nat
   /-- The arguments, in order. -/
   args : List ((Nat × Nat × List Nat) ⊕ Nat)
+  /-- The fuel of the walk mode (`fuel F`: `mojo_safe … contract walk F`), for a kernel with a
+  loop; `none` for the spec-free mode's paths. -/
+  fuel : Option Nat := none
+  /-- The search's values (`values V N W`: `searchArgs`): the arguments from the kernel's
+  parameter types, every integer `V` and every buffer `N` bytes, in place of `args`: with `W = 0`
+  one-byte cells, each 0; else cells of `W` bytes, each its index (`List.range`); `none` for the
+  arguments `args`. -/
+  vals : Option (Nat × Nat × Nat) := none
+  /-- The run mode's fuel and number of phases (`run F N`: `Kernel.admitsRun … F N`, a kernel
+  with collective calls); `none` for the other modes. -/
+  run : Option (Nat × Nat) := none
 
-/-- The witness of witness.tsv's text `grid X Y Z; block X Y Z; buf W N [D …]; int V; …`, else
-the error naming the part. -/
+/-- The witness of witness.tsv's text `grid X Y Z; block X Y Z; buf W N [D …]; int V; …`, and
+the search's `fuel F`, `values V N W` and `run F N` (`searchWit`), else the error naming the
+part. -/
 def parseWit (s : String) : Except String Wit := do
-  let mut w : Wit := ⟨[], [], []⟩
+  let mut w : Wit := { grid := [], block := [], args := [] }
   for part in s.splitOn ";" do
     let ws := (part.splitOn " ").filter (· ≠ "")
     let ns := (ws.drop 1).map String.toNat?
-    let bad := s!"the witness's part `{" ".intercalate ws}` is not grid, block, buf or int with \
-      its numbers"
+    let bad := s!"the witness's part `{" ".intercalate ws}` is not grid, block, buf, int, fuel, \
+      values or run with its numbers"
     unless ns.all (·.isSome) do throw bad
     match ws.head?, ns.filterMap id with
     | some "grid", [x, y, z] => w := { w with grid := [x, y, z] }
     | some "block", [x, y, z] => w := { w with block := [x, y, z] }
     | some "buf", c :: n :: ds => w := { w with args := w.args ++ [.inl (c, n, ds)] }
     | some "int", [v] => w := { w with args := w.args ++ [.inr v] }
+    | some "fuel", [f] => w := { w with fuel := some f }
+    | some "values", [v, n, c] => w := { w with vals := some (v, n, c) }
+    | some "run", [f, n] => w := { w with run := some (f, n) }
     | _, _ => throw bad
   return w
 
-/-- The value text of a field of type `t` of a buffer's `byval` struct after its pointer: a
+/-- An argument of a generated theorem, as the generator builds it from the kernel's parameter
+types: a buffer's pointer (`Witness.ptr b`), an integer (`Witness.int w v`) or a struct of
+arguments (`.agg`). Its text (`Arg.text`) is what the theorem says and its value (`Arg.val`) what
+the witness search evaluates, one term. -/
+inductive Arg
+  | ptr (b : Nat)
+  | int (w v : Nat)
+  | agg (xs : List Arg)
+  deriving Inhabited
+
+/-- The argument's text in a generated theorem. -/
+partial def Arg.text : Arg → String
+  | .ptr b => s!"Witness.ptr {b}"
+  | .int w v => s!"Witness.int {w} {v}"
+  | .agg xs => s!".agg [{", ".intercalate (xs.map Arg.text)}]"
+
+/-- The argument's value: the term `Arg.text` writes, evaluated. -/
+partial def Arg.val : Arg → MojoProof.Sem.Val
+  | .ptr b => MojoProof.Sem.Witness.ptr b
+  | .int w v => MojoProof.Sem.Witness.int w v
+  | .agg xs => .agg (xs.map Arg.val)
+
+/-- The argument of a field of type `t` of a buffer's `byval` struct after its pointer: a
 struct field by field, an `i64` the next of the runtime dimensions `ds`; with the dimensions
 left. Any other field is an error (the witness gives no value for it). -/
-partial def fieldText (t : Ty) (ds : List Nat) : Except String (String × List Nat) := do
+partial def fieldArg (t : Ty) (ds : List Nat) : Except String (Arg × List Nat) := do
   match t with
   | .struct fs =>
     let mut out := #[]
     let mut ds := ds
     for f in fs do
-      let (x, ds') ← fieldText f ds
+      let (x, ds') ← fieldArg f ds
       out := out.push x
       ds := ds'
-    return (s!".agg [{", ".intercalate out.toList}]", ds)
+    return (.agg out.toList, ds)
   | .int 64 => match ds with
-    | d :: ds => return (s!"Witness.int 64 {d}", ds)
+    | d :: ds => return (.int 64 d, ds)
     | [] => throw "an i64 of a buffer's struct (a runtime dimension or stride) that the \
         witness gives no value for"
   | t => throw (oneLine s!"a field {reprStr t} of a buffer's struct")
 
-/-- The arguments' text for the kernel's parameters `ps` at the witness's arguments `as`, in
+/-- The arguments for the kernel's parameters `ps` at the witness's arguments `as`, in
 order: a buffer at a `byval` struct whose first field is a pointer is that struct with the
 buffer's block (`Witness.ptr b`, the `b`-th buffer is block `b`, as `Witness.mem` allocates
-them) and its runtime dimensions (`fieldText`); a buffer at a pointer parameter is the pointer;
+them) and its runtime dimensions (`fieldArg`); a buffer at a pointer parameter is the pointer;
 an integer at an `iN` parameter is `Witness.int N v`. Any other pairing, or another number of
 arguments than parameters, is an error naming it (numbered from 1). -/
-def argsText (ps : List Param) (xs : List ((Nat × Nat × List Nat) ⊕ Nat)) :
-    Except String (List String) := do
+def argsOf (ps : List Param) (xs : List ((Nat × Nat × List Nat) ⊕ Nat)) :
+    Except String (List Arg) := do
   unless ps.length == xs.length do
     throw s!"the launch passes {xs.length} arguments, the kernel has {ps.length} parameters"
   let mut b := 1
@@ -768,19 +806,19 @@ def argsText (ps : List Param) (xs : List ((Nat × Nat × List Nat) ⊕ Nat)) :
       | _ => Option.none
     match a, byval, p.ty with
     | .inl (_, _, ds), some (Ty.struct (Ty.ptr _ :: fs)), _ =>
-      let mut xs := #[s!"Witness.ptr {b}"]
+      let mut xs := #[Arg.ptr b]
       let mut ds := ds
       for f in fs do
-        let (x, ds') ← fieldText f ds
+        let (x, ds') ← fieldArg f ds
         xs := xs.push x
         ds := ds'
       unless ds.isEmpty do
         throw s!"argument {i + 1}: the witness gives more runtime dimensions than its \
           struct's i64s"
-      out := out.push s!".agg [{", ".intercalate xs.toList}]"
+      out := out.push (.agg xs.toList)
       b := b + 1
-    | .inl _, none, .ptr _ => out := out.push s!"Witness.ptr {b}"; b := b + 1
-    | .inr v, none, .int w => out := out.push s!"Witness.int {w} {v}"
+    | .inl _, none, .ptr _ => out := out.push (.ptr b); b := b + 1
+    | .inr v, none, .int w => out := out.push (.int w v)
     | _, _, _ =>
       let kind := match a with
         | .inl _ => "a buffer"
@@ -790,36 +828,234 @@ def argsText (ps : List Param) (xs : List ((Nat × Nat × List Nat) ⊕ Nat)) :
         ({reprStr p.ty}{bv})")
   return out.toList
 
+/-- The search's argument of type `t` at value `v`, its buffers numbered from the state's (each
+pointer the next buffer, `Witness.ptr b`; the state the next number): an integer of any width
+`v`, a float its bits 0 (+0.0), a struct field by field, an array `[n x t]` its `n` elements (both
+aggregates, as `Layout.encode` reads them); any other type (a vector, `void`, `label`, metadata)
+an error naming it. -/
+partial def searchArg (v : Nat) : Ty → StateT Nat (Except String) Arg
+  | .ptr _ => modifyGet fun b => (.ptr b, b + 1)
+  | .int w => pure (.int w v)
+  | .fp f => pure (.int f.fmt.bitWidth 0)
+  | .struct fs => .agg <$> fs.mapM (searchArg v)
+  | .arr n t => .agg <$> (List.replicate n t).mapM (searchArg v)
+  | t => throw (oneLine s!"a value of type {reprStr t}")
+
+/-- The search's arguments for the kernel's parameters `ps` at value `v` (`values V N`): each
+parameter's argument of its `byval` type (the struct `launchArgs` copies, whatever its fields) or
+else of its type (`searchArg`), its pointers buffers numbered from 1 in order, with each buffer's
+parameter (numbered from 0); else the parameter the search gives no value for (numbered from
+1). -/
+def searchArgs (ps : List Param) (v : Nat) : Except String (List Arg × List Nat) := do
+  let mut b := 1
+  let mut out := #[]
+  let mut owner := #[]
+  for (p, i) in ps.zipIdx do
+    let t := (p.attrs.findSome? fun | Attr.ty "byval" t => some t | _ => Option.none).getD p.ty
+    let (x, b') ← ((searchArg v t).run b).mapError fun e =>
+      s!"parameter {i + 1}: {e}: the search gives it no value"
+    out := out.push x
+    owner := owner ++ (List.replicate (b' - b) i).toArray
+    b := b'
+  return (out.toList, owner.toList)
+
+/-- The cells of a generated theorem's buffer: `n` cells of `w` bytes, each 0 (`index` false:
+`List.replicate n 0`) or each its index (`index` true: `List.range n`), at parameter `param`
+(numbered from 0). -/
+structure Buf where
+  w : Nat
+  n : Nat
+  index : Bool
+  param : Nat
+
+/-- The buffer's cells, the term `Buf.text` writes. -/
+def Buf.cells (b : Buf) : List Nat := if b.index then List.range b.n else List.replicate b.n 0
+
+/-- The buffer's entry of `Witness.mem`'s list in a generated theorem. -/
+def Buf.text (b : Buf) : String :=
+  if b.index then s!"({b.w}, List.range {b.n})" else s!"({b.w}, List.replicate {b.n} 0)"
+
+/-- The witness's arguments for the kernel's parameters `ps` and its buffers in order: with
+`values V N W` the search's (`searchArgs`, every buffer `N` bytes, zero one-byte cells at `W = 0`,
+else cells of `W` bytes holding their indices), else `argsOf`'s, the `b`-th buffer the `b`-th
+buffer argument, zero cells. -/
+def Wit.resolve (w : Wit) (ps : List Param) : Except String (List Arg × List Buf) := do
+  match w.vals with
+  | some (v, n, c) =>
+    let (xs, owner) ← searchArgs ps v
+    return (xs, owner.map fun i =>
+      if c == 0 then { w := 1, n, index := false, param := i }
+      else { w := c, n := n / c, index := true, param := i })
+  | none =>
+    return (← argsOf ps w.args, w.args.zipIdx.filterMap fun
+      | (.inl (c, n, _), i) => some { w := c, n, index := false, param := i }
+      | (.inr _, _) => Option.none)
+
 /-- `s` with every character but a letter, a digit and `_` replaced by `_`: a Lean name's part. -/
 def ident (s : String) : String :=
   String.ofList (s.toList.map fun c => if c.isAlphanum || c == '_' then c else '_')
 
 /-- Where the launch of a generated theorem came from, which its doc comment says
 (`Origin.text`): the test's, as the witness step reads it (`test`, every theorem `--theorems`
-writes), or a launch supplied by hand (`hand`, a reduced one, as MojoProofTest/SweepSafe.lean's
-for the bitonic step). -/
-inductive Origin | test | hand
+writes), a launch supplied by hand (`hand`, a reduced one, as MojoProofTest/SweepSafe.lean's
+for the bitonic step), or one the witness search chose from the kernel's parameter types
+(`search`, every theorem `--search` writes: `searchWit`). -/
+inductive Origin | test | hand | search
   deriving BEq
 
 /-- The words of a theorem's doc comment for its launch's origin. -/
 def Origin.text : Origin → String
   | .test => "the test's geometry and sizes, read by the witness step"
   | .hand => "a launch supplied by hand (reduced), not the test's"
+  | .search => "a launch the witness search chose from the kernel's parameter types, not the \
+    test's"
 
 /-- The read-only flags of a witness's buffers (`Witness.mem`'s `ro`) at kernel `fn` of program
-`P` and the witness's arguments `xs`: when `Kernel.footOf` gives a footprint at the paths of step
-4 (`pathsOf`), the flag of each buffer, in order, is whether the footprint has a buffer at its
-parameter that the kernel does not write; no flags (`[]`, every block writable) when it gives
-none, or when no flag is `true`. The command's footprint route (MojoProof/Kernels/SafeCmd.lean)
-asks a buffer the kernel only reads to be a read-only block. -/
-def readOnly (P : Program) (fn : Func) (xs : List ((Nat × Nat × List Nat) ⊕ Nat)) : List Bool :=
+`P` and the buffers' parameters `owner` (`Wit.resolve`, in order): when `Kernel.footOf` gives a
+footprint at the paths of step 4 (`pathsOf`), the flag of each buffer, in order, is whether it is
+its parameter's only buffer and the footprint has a buffer at that parameter that the kernel does
+not write; no flags (`[]`, every block writable) when it gives none, or when no flag is `true`.
+The command's footprint route (MojoProof/Kernels/SafeCmd.lean) asks a buffer the kernel only
+reads to be a read-only block. -/
+def readOnly (P : Program) (fn : Func) (owner : List Nat) : List Bool :=
   match (pathsOf P fn).toOption.bind (Kernel.footOf P fn) with
   | some F =>
-    let ro := xs.zipIdx.filterMap fun
-      | (.inl _, i) => some (F.bufs.any fun e => e.param == i && !e.writes)
-      | (.inr _, _) => Option.none
+    let ro := owner.map fun i =>
+      owner.count i == 1 && F.bufs.any fun e => e.param == i && !e.writes
     if ro.any id then ro else []
   | none => []
+
+/-- Where `Kernel.pathAccs P fn fuel [] pre gs p` is `none`, as text: the first block of the path
+that exits by a phi before the last, or the first effect `Kernel.effAt` reads no access of, with
+its block's name and the effect's kind and position. -/
+def accWhy (P : Program) (fn : Func) (fuel : Nat) :
+    List Summary → List (List Summary × SVal × Bool) → List (Nat × List Cond × Summary) →
+      Option String
+  | _, _, [] => none
+  | pre, gs, (l, _, S) :: rest =>
+    let name := fn.names[l]?.getD (toString l)
+    if rest ≠ [] ∧ (S.exit matches .phi ..) then
+      some s!"block %{name} exits by a phi before the path's last block"
+    else match S.effs.find? fun e => (Kernel.effAt P fn fuel [] (S :: pre) gs e).isNone with
+    | some e =>
+      let what := match e with
+        | .load _ pc _ => s!"the load at position {pc}"
+        | .store _ pc _ _ => s!"the store at position {pc}"
+        | .alloca _ pc _ _ => s!"the alloca at position {pc}"
+        | .live _ pc _ _ => s!"the lifetime marker at position {pc}"
+      some s!"{what} of block %{name} has no extent of the footprint (Kernel.effAt)"
+    | none =>
+      accWhy P fn fuel (S :: pre)
+        (gs ++ ((Kernel.taken S.exit (rest.head?.map (·.1))).map fun c => (S :: pre, c)).toList)
+        rest
+
+/-- Why `Kernel.footWith P fn [] ps`, the footprint at no map that `Kernel.footOf` tries first,
+is `none`: the first of its tests that fails, as text (`none` when it gives a footprint). -/
+def footWhy (P : Program) (fn : Func) (ps : List (List (Nat × List Cond × Summary))) :
+    Option String :=
+  if !fn.params.all Kernel.byvalOne then
+    some "a byval parameter is not of one cell (Kernel.byvalOne)"
+  else if !fn.byvalPlaced P.layout (fn.params.map fun _ => .undef) then
+    some "the byval parameters are not placeable (Func.byvalPlaced)"
+  else if !(Kernel.fnStride fn).all (fun C => decide (C < 2 ^ 31)) then
+    some "the kernel's stride is not below 2^31 (Kernel.fnStride)"
+  else
+  match (ps.zip (List.range ps.length)).find? fun (p, _) =>
+      (Kernel.pathAccs P fn (p.length + 1) [] [] [] p).isNone with
+  | some (p, i) => some s!"path {i}: \
+      {(accWhy P fn (p.length + 1) [] [] p).getD "an access"} (Kernel.pathAccs)"
+  | none =>
+  match ps.mapM fun p => Kernel.pathAccs P fn (p.length + 1) [] [] [] p with
+  | none => some "an access has no extent of the footprint (Kernel.pathAccs)"
+  | some accs =>
+    match accs.flatten.foldlM (fun bs a => Kernel.addBuf a.1 bs) [] with
+    | none => some "two accesses of one buffer do not join (Kernel.addBuf)"
+    | some bufs =>
+      if !(bufs.all fun e => !e.writes || Kernel.guardExt e.extent) then
+        some "a written buffer's extent is not guarded (Kernel.guardExt)"
+      else if !(bufs.all fun e => e.extent.fits P.layout e.space) then
+        some "a buffer's extent does not fit its address space (Kernel.Extent.fits)"
+      else
+      let s₀ := (accs.flatten.filterMap (·.2)).eraseDups
+      let s₁ := s₀ ++ Kernel.bitScalars fn ps s₀ bufs
+      let scalars := s₁ ++ Kernel.prodScalars fn bufs s₁
+      let words := (Kernel.bitWords fn ps s₀).filter fun qw => !scalars.any (·.param == qw.1)
+      let sc := scalars.map (·.param) ++ words.map (·.1) ++ Kernel.defArgs fn
+      if !(bufs.all fun e => e.xor.all fun q => scalars.any (·.param == q)) then
+        some "a buffer's xor operand is no scalar of the footprint"
+      else if !(bufs.all fun e => !(e.inv && e.writes)) then
+        some "a written buffer is invariant (FootBuf.inv)"
+      else if !(scalars.all fun s => fn.params[s.param]?.any (·.byval?.isNone)) then
+        some "a scalar of the footprint is a byval parameter"
+      else if let some i := (List.range ps.length).find? fun i =>
+          !(ps[i]?.all fun p => Kernel.pathConds P fn (p.length + 1) sc [] p) then
+        some s!"path {i}: a branch condition is not over the footprint's scalars (Kernel.pathConds)"
+      else if let some i := (List.range ps.length).find? fun i =>
+          !(ps[i]?.all fun p =>
+            Kernel.pathObls P fn (p.length + 1) sc (bufs.map (·.param)) [] p) then
+        some s!"path {i}: an obligation is not over the footprint (Kernel.pathObls)"
+      else if let some i := (List.range ps.length).find? fun i =>
+          !(ps[i]?.all fun p => Kernel.pathStores P fn (p.length + 1) sc [] p) then
+        some s!"path {i}: a stored value is not over the footprint (Kernel.pathStores)"
+      else none
+
+/-- Why `mojo_safe … at L args m` of kernel `fn` of program `P` at step 4's paths `ps` does not
+take the footprint's route, the first of `Kernel.footRoute`'s tests that fails, as text; `none`
+when every test passes, and the command then adds `n.fam`, `Kernel.Safe` at every launch of the
+footprint's launch test and every arguments and memory of its caller's side (`Kernel.Foot.Pre`).
+-/
+def famWhy (P : Program) (fn : Func) (ps : List (List (Nat × List Cond × Summary)))
+    (L : MojoProof.Sem.Launch) (args : List MojoProof.Sem.Val) (m : MojoProof.Sem.Mem) :
+    Option String :=
+  match Kernel.footOf P fn ps with
+  | none => some s!"Kernel.footOf gives no footprint of the paths\
+      {match footWhy P fn ps with
+        | some r => s!" (at no map: {r})"
+        | none => " (at no map one, but its maps fail Kernel.Foot.mapWit)"}"
+  | some F =>
+    if !Kernel.treeOk ps then some "Kernel.progOk: the paths are no tree (Kernel.treeOk)"
+    else if !noAlloca ps then some "Kernel.progOk: a path has an alloca (noAlloca)"
+    else if !Kernel.progOk P fn ps F then some "Kernel.progOk fails (a path's last block exits \
+      by a phi, Func.check or Kernel.globalsOk)"
+    else if !F.launch L then some "the footprint's launch test refuses the launch"
+    else if let some why := preWhy F fn P.layout args m then
+      some s!"the caller's side (Kernel.Foot.pre?): {why}"
+    else if !MojoProof.Sem.sharedFits P.layout P.module.globals.toList L.dynShared then
+      some "the shared memory is not placeable at the launch (sharedFits)"
+    else none
+
+/-- The run mode's theorem text (`theoremOf` for a witness with `run F N`): `<name>.runs`, the
+admission `Kernel.admitsRun … F N` at the launch `L` (`Ld` in the comment, unparenthesized),
+arguments `argT` and memory `mem`, at the separating choice and the oracle 0, decided by `decide
++kernel`; `<name>.safe_at`, the kernel safe (`Kernel.Safe`) at that launch, arguments and memory
+for the admission of that one choice and oracle (`Kernel.safe_of_runs`, narrowed by
+`Kernel.Safe.narrow`), as `mojo_safe`'s `safe_at` says it of the other modes; and `<name>.work`,
+`Kernel.runStores` at the same run (some thread writes), each with its axioms pinned. -/
+def runText (head name a k : String) (i : Nat) (Ld L argT mem memD : String)
+    (origin : Origin) (f n : Nat) (axS axW : String) : String :=
+  let at' := s!"{a}.prog {a}.fn_{i} {L}\n    [{argT}]\n    {mem}\n    {f} {n}"
+  s!"{head}/-! `{name}.safe_at`:\nthe IR's kernel `@{k}`\nsafe at {origin.text}\n(`{Ld}`, \
+    its buffer sizes \
+    and integer arguments), {memD}, not the test's data,\nby the run mode (the grid's own run, \
+    `Grid.run`, at most {f} steps per thread and phase\nand {n} phases; its loops run and its \
+    collective calls completed by `Grid.fire`). -/\n\n\
+    set_option maxHeartbeats 0 in\n\
+    /-- The grid's run at this launch passes the run mode's admission. -/\n\
+    theorem {name}.runs :\n    Kernel.admitsRun {at'}\n    Kernel.SepChoice (fun _ _ => 0) = true \
+    := by\n  decide +kernel\n\n\
+    /-- The kernel is safe at this launch, for the admission of the one choice and oracle\n\
+    `{name}.runs` is decided at: `Kernel.safe_of_runs`, narrowed. -/\n\
+    theorem {name}.safe_at :\n    Kernel.Safe {a}.prog {a}.fn_{i} {L}\n    [{argT}]\n    \
+    {mem}\n    \
+    (fun ch ω => ch = Kernel.SepChoice ∧ ω = fun _ _ => 0) (fun m => some m.blocks) :=\n  \
+    Kernel.Safe.narrow\n    (Kernel.safe_of_runs (prog := {a}.prog) (fn := {a}.fn_{i}) {f} {n} \
+    {L}\n      [{argT}]\n      {mem}\n      (Witness.mem_bytesIn _ _))\n    \
+    (by rintro _ _ ⟨rfl, rfl⟩; exact {name}.runs)\n\n{axS}\n\
+    set_option maxHeartbeats 0 in\n\
+    /-- At this launch some thread stores: the grid's run adds a write to the memory's trace\n\
+    (`Kernel.runStores`, evaluated by the kernel). -/\n\
+    theorem {name}.work :\n    Kernel.runStores {at'}\n    Kernel.SepChoice (fun _ _ => 0) = true \
+    := by\n  decide +kernel\n\n{axW}"
 
 /-- The theorem of kernel `k` of the file of bytes `bytes` (digest `sha`, imported by
 `mojo_import` from `path` under the directory `root`) at witness text `wit`, whose launch came
@@ -832,9 +1068,12 @@ arguments from the kernel's parameter types (`argsText`), each buffer a block of
 of `w` bytes, read-only by its flag in `ro` (`readOnly`; no `ro` when it gives none), after a
 `/-! … -/` comment that says the launch's origin (`Origin.text`), the zero-filled memory and,
 with flags, that the buffers the kernel only reads are read-only, then `#print axioms` of its
-`safe_at` pinned by `#guard_msgs` to `propext`, `Classical.choice` and `Quot.sound`; else the
-reason it has none (the witness unresolved, the importer's refusal, a parameter the witness does
-not match, a launch with a third dimension).
+`safe_at` pinned by `#guard_msgs` to `propext`, `Classical.choice` and `Quot.sound` and, at a
+searched launch (`Origin.search`) of the paths mode, those of `<name>.fam` (`Kernel.Safe` at every
+launch of the footprint's launch test and every arguments and memory of its caller's side) when
+the command takes the footprint's route (`famWhy` is `none`), else a comment with `famWhy`'s
+reason; else the reason it has none (the witness unresolved, the importer's refusal, a parameter
+the witness does not match, a launch with a third dimension).
 With `some a` for `imported`, the file is the one an earlier `mojo_import … as a` imported (a
 module that imports one file twice defines its blocks or its module twice): no `mojo_import`,
 `P` is `a.prog`, and the `example` pins `a.prog.sha256`. -/
@@ -854,11 +1093,11 @@ def theoremOf (bytes : ByteArray) (sha k root path wit : String) (origin : Origi
   let [bx, by', bz] := w.block | throw "the witness gives no block"
   unless gz == 1 && bz == 1 do
     throw s!"the witness: a launch of grid z {gz} and block z {bz} (launch2 has two dimensions)"
-  let args ← (argsText fn.params w.args).mapError (s!"the witness: " ++ ·)
-  let bufs := w.args.filterMap fun a => match a with
-    | .inl (c, n, _) => some s!"({c}, List.replicate {n} 0)"
-    | .inr _ => Option.none
-  let ro := readOnly P fn w.args
+  let (xs, bs) ← (w.resolve fn.params).mapError (s!"the witness: " ++ ·)
+  let args := xs.map Arg.text
+  let bufs := bs.map Buf.text
+  -- the walk mode's buffers are all writable: `readOnly` reads the footprint of step 4's paths
+  let ro := if w.fuel.isSome || w.run.isSome then [] else readOnly P fn (bs.map (·.param))
   let roT := if ro.isEmpty then "" else s!"\n      [{", ".intercalate (ro.map toString)}]"
   let roD := if ro.isEmpty then "" else ",\nthe buffers the kernel only reads read-only"
   let name := s!"safe_{ident k}"
@@ -869,15 +1108,57 @@ def theoremOf (bytes : ByteArray) (sha k root path wit : String) (origin : Origi
   let head := match imported with
     | some _ => pin
     | none => s!"set_option mojo_import.root \"{root}\" in\nmojo_import \"{path}\" as {a}\n\n{pin}"
+  let walkD := match w.fuel with
+    | some f => s!",\nby the walk mode (each thread's walk through the table of its blocks' \
+      summaries,\nat most {f} blocks, `fmul contract` in the fragment)"
+    | none => ""
+  let memD := match bs.find? (·.index) with
+    | some b => s!"memory whose cells of {b.w} bytes hold their indices\n(`Witness.mem`: cell \
+      `i` of each buffer is `i`{roD})"
+    | none => s!"zero-filled memory\n(`Witness.mem`: every cell 0{roD})"
   let doc := s!"/-! `{name}.safe_at`:\nthe IR's kernel `@{k}`\n\
     safe at {origin.text}\n(`launch2 {gx} {gy} {bx} {by'}`, its buffer sizes and integer \
-    arguments), zero-filled memory\n(`Witness.mem`: every cell 0{roD}), not the test's data. -/\n\n"
-  return (name, s!"{head}{doc}mojo_safe {name} :=\n    {a}.prog {a}.fn_{i}\n  \
-    at (launch2 {gx} {gy} {bx} {by'})\n    \
-    [{argT}]\n    (Witness.mem {a}.prog.layout\n      [{bufT}]{roT})\n    \
+    arguments), {memD}, not the test's \
+    data{walkD}. -/\n\n"
+  let mode := match w.fuel with
+    | some f => s!" contract walk {f}"
+    | none => ""
+  let L := s!"(launch2 {gx} {gy} {bx} {by'})"
+  let mem := s!"(Witness.mem {a}.prog.layout\n      [{bufT}]{roT})"
+  let axioms (n : String) : String := s!"/-- info: '{n}' depends on axioms:\n[propext, \
+    Classical.choice, Quot.sound] -/\n#guard_msgs (whitespace := lax) in\n#print axioms {n}\n"
+  -- a searched launch's non-emptiness, `Kernel.stores` at the paths the admission runs
+  let work := if origin != .search then "" else
+    let (c, paths) := match w.fuel with
+      | some f => ("true", s!"(Kernel.walks true {a}.prog {a}.fn_{i} {L}\n      [{argT}]\n      \
+          {mem}\n      {name}.sums {f} Kernel.SepChoice (fun _ _ => 0))")
+      | none => ("false", s!"{name}.paths")
+    s!"\n/-- At this launch some thread stores: the threads, run in turn along the paths the \
+      admission\nruns, add a write to the memory's trace (`Kernel.stores`, evaluated by the \
+      kernel). -/\n\
+      theorem {name}.work :\n    Kernel.stores {c} {a}.prog {a}.fn_{i} {L}\n    [{argT}]\n    \
+      {mem}\n    {paths}\n    Kernel.SepChoice (fun _ _ => 0) = true := by\n  decide +kernel\n\n\
+      {axioms s!"{name}.work"}"
+  -- a searched launch of step 4's paths: `n.fam` when the command takes the footprint's route
+  let fam := if origin != .search || w.fuel.isSome || w.run.isSome then "" else
+    let why := match pathsOf P fn with
+      | .ok ps => famWhy P fn ps (MojoProof.Sem.launch2 gx gy bx by') (xs.map Arg.val)
+          (MojoProof.Sem.Witness.mem P.layout (bs.map fun (b : Buf) => (b.w, b.cells)) ro)
+      | .error (_, r) => some r
+    match why with
+    | none => s!"\n/-! `{name}.fam`, which the command adds on the footprint's route: \
+        `Kernel.Safe` at every\nlaunch of the footprint's launch test and every arguments and \
+        memory of its caller's side\n(`Kernel.Foot.Pre`), every admission. -/\n\n\
+        {axioms s!"{name}.fam"}"
+    | some r => s!"\n/-! No theorem for every launch: {r}. -/\n"
+  if let some (f, n) := w.run then
+    return (name, runText head name a k i s!"launch2 {gx} {gy} {bx} {by'}" L argT mem memD origin
+      f n (axioms s!"{name}.safe_at") (axioms s!"{name}.work"))
+  return (name, s!"{head}{doc}mojo_safe {name} :=\n    {a}.prog {a}.fn_{i}{mode}\n  \
+    at {L}\n    \
+    [{argT}]\n    {mem}\n    \
     Kernel.SepChoice (fun _ _ => 0) (Witness.mem_bytesIn _ _) (Witness.mem_free _ _)\n\n\
-    /-- info: '{name}.safe_at' depends on axioms:\n[propext, Classical.choice, Quot.sound] -/\n\
-    #guard_msgs (whitespace := lax) in\n#print axioms {name}.safe_at\n")
+    {axioms s!"{name}.safe_at"}{work}{fam}")
 
 /-- The completion record of a theorem file whose theorem is `name` and whose bytes before it
 have the SHA-256 `d`: its last command, an `#eval` that prints the line `witness check complete:
@@ -910,6 +1191,292 @@ imports MojoProof/Kernels/FootDec.lean, the footprint's route) and MojoProof/Ker
 def theoremHeader : String :=
   "import MojoProof.Kernels.SafeCmd\nimport MojoProof.Kernels.Witness\n\n\
     open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym\n\n"
+
+/-- The header of a run mode theorem file: `theoremHeader`'s imports and
+MojoProof/Kernels/SafeRun.lean (`Kernel.admitsRun`, `Kernel.safe_of_runs`, `Kernel.runStores`). -/
+def runHeader : String :=
+  "import MojoProof.Kernels.SafeCmd\nimport MojoProof.Kernels.SafeRun\n\
+    import MojoProof.Kernels.Witness\n\n\
+    open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym\n\n"
+
+/-- The witness's text, as `parseWit` reads it: `grid X Y Z; block X Y Z`, its arguments (`buf W
+N D …`, `int V`), the search's `values V N` and, for the walk mode, `fuel F`. -/
+def Wit.text (w : Wit) : String :=
+  let ns (xs : List Nat) : String := " ".intercalate (xs.map toString)
+  "; ".intercalate ([s!"grid {ns w.grid}", s!"block {ns w.block}"] ++ w.args.map (fun
+    | .inl (c, n, ds) => s!"buf {ns (c :: n :: ds)}"
+    | .inr v => s!"int {v}") ++ (w.vals.map fun (v, n, c) => s!"values {v} {n} {c}").toList ++
+    (w.fuel.map (s!"fuel {·}")).toList ++ (w.run.map fun (f, n) => s!"run {f} {n}").toList)
+
+/-- The values of the search's candidates, in the order tried: every integer argument and runtime
+dimension at once. -/
+def searchValues : List Nat := [1, 2, 4, 8, 3]
+
+/-- The buffer sizes of the search's candidates, in bytes, in the order tried at each value. -/
+def searchSizes : List Nat := [256, 4096]
+
+/-- The cells of the search's candidates' buffers, in the order tried after every value and
+size: zero bytes (`0`), then 4-byte cells holding their indices (`4`; a kernel that reads offsets
+or counts from a buffer, a group's rows from `offsets[g + 1] - offsets[g]` say, does no work on
+zero memory). -/
+def searchFills : List Nat := [0, 4]
+
+/-- The fuel the search walks each thread with before it takes the longest walk as the
+theorem's fuel: a longer walk is not tried (its theorem's check, `decide +kernel` over the walks,
+grows with their length). -/
+def searchFuel : Nat := 512
+
+/-- The walk mode's table of kernel `fn` of program `P`: each block's label and its summary from
+after its `phi`s with `fmul contract` on and the `alloca` flag off, as `walkMode` and `mojo_safe …
+contract walk F` build it; else the first block refused. -/
+def walkTable (P : Program) (fn : Func) : Except String (List (Nat × Summary)) :=
+  fn.blocks.toList.mapM fun b =>
+    match summarizeAt false P fn b.label (phiCount fn b.label)
+        (fun σ tm => σ.exitAt fn b.label tm) true with
+    | some S => pure (b.label, S)
+    | none => throw s!"block %{fn.names[b.label]?.getD (toString b.label)} is outside the \
+        walk mode's fragment"
+
+/-- One candidate of the witness search at kernel `fn` of program `P`, by evaluation of the tests
+`mojo_safe … at` decides, at one block of one thread (`launch2 1 1 1 1`), the arguments of value
+`v` and buffers of `n` bytes filled as `c` says (`values v n c`, `Wit.resolve`), the
+memory `Witness.mem` of their buffers (with `walk` none read-only, else `readOnly`'s
+flags), the separating choice and the oracle 0: with `walk` (the walk mode's table `sums`) every
+thread's walk reaches `ret` within `searchFuel` blocks (`Kernel.walkFail`), and the fuel is the
+longest walk's length, at which the walks are taken again; then, at the paths (the walks, or
+step 4's `paths`), the admission holds (`Kernel.firstFail`), the addresses pass the address check
+(`Kernel.apartWhy`) and some thread stores (`Kernel.stores`). The witness, else the first test
+that fails. The theorem's check decides each again in the kernel. -/
+def tryWit (P : Program) (fn : Func) (walk : Bool) (sums : List (Nat × Summary))
+    (paths : List (List (Nat × List Cond × Summary))) (v n c : Nat) : Except String Wit := do
+  let L := MojoProof.Sem.launch2 1 1 1 1
+  let ch := MojoProof.Sem.Kernel.SepChoice
+  let ω : Nat → Nat → Nat := fun _ _ => 0
+  let w : Wit := { grid := [1, 1, 1], block := [1, 1, 1], args := [], vals := some (v, n, c) }
+  let (xs, bs) ← w.resolve fn.params
+  let args := xs.map Arg.val
+  let ro := if walk then [] else readOnly P fn (bs.map (·.param))
+  let m := MojoProof.Sem.Witness.mem P.layout (bs.map fun b => (b.w, b.cells)) ro
+  let (w, ps) ← if walk then do
+      if let some e := Kernel.walkFail true P fn L args m sums searchFuel ch ω then throw e
+      let f := (Kernel.walks true P fn L args m sums searchFuel ch ω).foldl
+        (fun k p => max k p.length) 0
+      if let some e := Kernel.walkFail true P fn L args m sums f ch ω then
+        throw s!"at the fuel {f} of the longest walk: {e}"
+      pure ({ w with fuel := some f }, Kernel.walks true P fn L args m sums f ch ω)
+    else pure (w, paths)
+  if let some e := Kernel.firstFail walk P fn L args m ps ch ω then throw e
+  if let some e := Kernel.apartWhy walk P fn L args m ps ch ω then throw e
+  unless MojoProof.Sem.Kernel.stores walk P fn L args m ps ch ω do
+    throw "no thread stores (Kernel.stores is false)"
+  return w
+
+/-- The modes of the witness search: step 4's paths, step 3's walk mode and the run mode. -/
+inductive SearchMode
+  | paths
+  | walk
+  | run
+  deriving BEq
+
+/-- The run mode's fuel, steps per thread and phase, and number of phases: bounds of the grid's
+run (`Grid.run`), which stops when every thread has returned, so the theorem's check evaluates
+the steps the run takes, not the bounds. -/
+def runFuel : Nat × Nat := (100000, 10000)
+
+/-- The block sizes the run mode's search tries, in order: one thread, the shortest run for the
+kernel to evaluate, then one warp, for a kernel whose run at one thread faults or stores nothing. -/
+def runBlocks : List Nat := [1, 32]
+
+/-- One candidate of the run mode's witness search at kernel `fn` of program `P`, by evaluation:
+one block of `b` threads (`launch2 1 1 b 1`), the arguments of value `v` and buffers of `n` bytes
+filled as `c` says (`values v n c`), every buffer writable, the separating choice and the oracle
+0; the grid's run within `runFuel` passes `Kernel.admitsRun` and writes memory
+(`Kernel.runStores`). The witness, else the run's fault, or why the admission or the writes
+fail. The theorem's check decides both again in the kernel. -/
+def tryRun (P : Program) (fn : Func) (b v n c : Nat) : Except String Wit := do
+  let L := MojoProof.Sem.launch2 1 1 b 1
+  let ch := MojoProof.Sem.Kernel.SepChoice
+  let ω : Nat → Nat → Nat := fun _ _ => 0
+  let (f, ph) := runFuel
+  let w : Wit := { grid := [1, 1, 1], block := [b, 1, 1], args := [], vals := some (v, n, c) }
+  let w := { w with run := some runFuel }
+  let (xs, bs) ← w.resolve fn.params
+  let args := xs.map Arg.val
+  let m := MojoProof.Sem.Witness.mem P.layout (bs.map fun b => (b.w, b.cells)) []
+  let why (e : MojoProof.Sem.Fault) : String := match e with
+    | .ub s => s!"undefined behavior: {s}"
+    | .abort s => s!"abort: {s}"
+    | .unsupported s => s!"unsupported: {s}"
+  match MojoProof.Sem.Grid.start P fn L args m ch ω with
+  | .error e => throw s!"the launch does not start: {why e}"
+  | .ok (g, cx) => match g.run L cx f ph with
+    | .error e => throw s!"the run at a block of {b}: {why e}"
+    | .ok _ => pure ()
+  unless MojoProof.Sem.Kernel.admitsRun P fn L args m f ph ch ω do
+    throw s!"the run at a block of {b}: a data race, or a broken promise of !invariant.load"
+  unless MojoProof.Sem.Kernel.runStores P fn L args m f ph ch ω do
+    throw s!"the run at a block of {b}: no thread stores (Kernel.runStores is false)"
+  return w
+
+/-- The run mode's witness search at kernel `fn` of program `P`: the candidates at each fill of
+`searchFills`, value of `searchValues`, size of `searchSizes` and block of `runBlocks` in turn,
+each tried by `tryRun`; the first that passes, else the last candidate's failure. It reads no
+test: the launch is one block and the arguments come from the kernel's parameter types. -/
+def searchRun (P : Program) (fn : Func) : Except String Wit := do
+  discard <| searchArgs fn.params 0
+  let mut last := "no candidate"
+  for c in searchFills do
+    for v in searchValues do
+      for n in searchSizes do
+        for b in runBlocks do
+          match tryRun P fn b v n c with
+          | .ok w => return w
+          | .error e => last := s!"at every value {v} and buffers of {n} bytes ({if c == 0 then
+              "zero" else s!"{c}-byte cells holding their indices"}): {e}"
+  throw last
+
+/-- **The witness search** at kernel `fn` of program `P`, in the walk mode (`walk`, a kernel with
+a loop) or the spec-free mode's paths (step 4, `pathsOf`): the candidates at each value of
+`searchValues` and size of `searchSizes`, at each fill of `searchFills` in turn, each tried by
+`tryWit`; the first that
+passes, else the last candidate's failure (a parameter the search gives no value for at once).
+It reads no test: the launch is one block of one thread and the arguments come from the kernel's
+parameter types. -/
+def searchWit (P : Program) (fn : Func) (mode : SearchMode) : Except String Wit := do
+  if mode == .run then return ← searchRun P fn
+  let walk := mode == .walk
+  let sums ← if walk then walkTable P fn else pure []
+  let paths ← if walk then pure [] else (pathsOf P fn).mapError (·.2)
+  discard <| searchArgs fn.params 0
+  let mut last := "no candidate"
+  for c in searchFills do
+    for v in searchValues do
+      for n in searchSizes do
+        match tryWit P fn walk sums paths v n c with
+        | .ok w => return w
+        | .error e => last := s!"at every value {v} and buffers of {n} bytes ({if c == 0 then
+            "zero" else s!"{c}-byte cells holding their indices"}): {e}"
+  throw last
+
+/-- Whether an attempt's reason is one the search takes: step 4's `the mode applies` (the paths),
+step 3's walk mode applies (the walk mode) or the run mode applies (`collReason`, a kernel with
+collective calls); `none` for any other. -/
+def searchMode (reason : String) : Option SearchMode :=
+  if reason.startsWith "the mode applies" then some .paths
+  else if (reason.splitOn "; the walk mode applies (").length > 1 then some .walk
+  else if (reason.splitOn ", and the run mode applies: ").length > 1 then some .run
+  else none
+
+/-- The search step at state directory `state` (its `attempts.tsv`), the kept files under
+`files`, checker revision `rev` and shard `shard`: for each row of attempts.tsv at `rev` whose
+reason `searchMode` takes (in the shard), the file read once and hashed (a digest other than the
+row's is the row's reason), the witness searched (`searchWit`) and its theorem
+(`theoremOf`, origin `search`, under `theoremHeader`, then the completion record) written to
+`<state>/search/<sha256>/<the theorem's SHA-256>.lean`, beside a copy of the file and its
+`MANIFEST.tsv` (the theorem's `mojo_import` root). It writes `<state>/search.tsv` (or, with shard
+`(i, k)`, `<state>/search.<i>.tsv`) as each row completes: `file, sha256, kernel, revision,
+witness, theorem, reason`, `-` for a part there is none of. Before each row it writes the row's
+`file, sha256, kernel` to `<that file>.at` (where the step, scripts/sweep_search.py, finds the row
+a worker it ended was at). When that file already holds rows, it appends and skips the rows it
+holds (by file, digest and kernel; a part of a row a worker ended mid-row dropped first), so a
+worker started again goes on after them. The rows with a theorem and those without, this run's. -/
+def searchAll (state files rev : String) (shard : Option (Nat × Nat)) : IO (Nat × Nat) := do
+  let dest := match shard with
+    | some (i, _) => System.FilePath.mk state / s!"search.{i}.tsv"
+    | none => System.FilePath.mk state / "search.tsv"
+  let atF := dest.toString ++ ".at"
+  let prior ← if ← dest.pathExists then IO.FS.readFile dest else pure ""
+  let old := (prior.splitOn "\n").drop 1 |>.filter fun l => (l.splitOn "\t").length == 7
+  IO.FS.writeFile dest ("file\tsha256\tkernel\trevision\twitness\ttheorem\treason\n" ++
+    String.join (old.map (· ++ "\n")))
+  let seen := old.map fun l => (l.splitOn "\t").take 3
+  let h ← IO.FS.Handle.mk dest .append
+  let mut n := 0
+  let mut absent := 0
+  let rowsAt := (← rows (System.FilePath.mk state / "attempts.tsv")).filter fun r =>
+    r.length == 6 && r[3]? == some rev && (searchMode (r[5]?.getD "")).isSome
+  for (r, j) in rowsAt.zipIdx do
+    unless inShard shard j do continue
+    let [f, sha, k, _, _, why] := r | continue
+    let some mode := searchMode why | continue
+    if seen.contains [f, sha, k] then continue
+    IO.FS.writeFile atF s!"{f}\t{sha}\t{k}\n"
+    let bytes ← IO.FS.readBinFile (System.FilePath.mk files / f)
+    let d := SHA256.hex bytes
+    let dir := System.FilePath.mk state / "search" / sha
+    let res : Except String Wit := do
+      if d != sha then throw s!"{f}: bytes at digest {d}, attempts.tsv records {sha}"
+      let m ← (parse bytes >>= Module.expand).mapError (s!"importer refusal: " ++ ·)
+      let P ← (m.check sha).mapError (s!"importer refusal: " ++ ·)
+      let some fn := m.funcs.find? (·.name == k) | throw s!"no function {k} in the file"
+      (searchWit P fn mode).mapError (s!"the witness search: " ++ ·)
+    let res ← match res with
+      | .ok w => do
+        IO.FS.createDirAll dir
+        let root := (← IO.FS.realPath dir).toString
+        pure ((theoremOf bytes d k root f w.text .search).map fun (nm, t) => (w.text, nm, t, root))
+      | .error e => pure (.error e)
+    match res with
+    | .ok (wt, name, text, _) =>
+      IO.FS.writeBinFile (dir / f) bytes
+      IO.FS.writeFile (dir / "MANIFEST.tsv") s!"path\tsha256\n{f}\t{d}\n"
+      let body := (if mode == .run then runHeader else theoremHeader) ++ text
+      let full := body ++ completion name (SHA256.hex body.toUTF8)
+      let td := SHA256.hex full.toUTF8
+      IO.FS.writeFile (dir / s!"{td}.lean") full
+      h.putStr s!"{f}\t{sha}\t{k}\t{rev}\t{wt}\t{td}\t-\n"
+      n := n + 1
+    | .error e =>
+      h.putStr s!"{f}\t{sha}\t{k}\t{rev}\t-\t-\t{oneLine e}\n"
+      absent := absent + 1
+    h.flush
+  return (n, absent)
+
+/-- The searched theorem of kernel `k` of the file of bytes `bytes` (imported from `path` under
+`root`): the attempt's reason (`attempt`) picks the mode (`searchMode`), the witness search
+(`searchWit`) the launch, and `theoremOf` the text, origin `search`; else why there is none. -/
+def searchedTheorem (bytes : ByteArray) (k root path : String) : Except String (String × String) := do
+  let d := SHA256.hex bytes
+  let (_, why) ← attempt bytes d k
+  let some mode := searchMode why | throw s!"the attempt: {why}"
+  let m ← (parse bytes >>= Module.expand).mapError (s!"importer refusal: " ++ ·)
+  let P ← (m.check d).mapError (s!"importer refusal: " ++ ·)
+  let some fn := m.funcs.find? (·.name == k) | throw s!"no function {k} in the file"
+  let w ← (searchWit P fn mode).mapError (s!"the witness search: " ++ ·)
+  theoremOf bytes d k root path w.text .search
+
+/-- The search case of the self-test (a file under tests/sweep/, its kernel): the `gevm` kernel
+(float32, 1024) of test_linalg_matmul_gpu, a loop, a barrier and five warp shuffles, a row of the
+sweep whose attempt chose no launch and whose run mode applies; the searched theorem's text must be
+in MojoProofTest/SweepSearch.lean, so the build checks it. -/
+def searchCases : List (String × String) :=
+  [("483e1348/test_linalg_matmul_gpu_gevm_kernel_float32_float32_float32_1024_256995ab.nvptx.ll",
+    "gevm_kernel_float32_float32_float32_1024_256995ab")]
+
+/-- The search case's differences: each of `searchCases` has a searched theorem whose text is in
+MojoProofTest/SweepSearch.lean, and a kernel whose one store is guarded by `n > 100` (above every
+value of `searchValues`) has none, the search saying that no thread stores. -/
+def searchCase : IO (List String) := do
+  let held ← IO.FS.readFile "MojoProofTest/SweepSearch.lean"
+  let mut bad := []
+  for (p, k) in searchCases do
+    let b ← IO.FS.readBinFile ("tests/sweep" / p)
+    match searchedTheorem b k "tests/sweep" p with
+    | .ok (_, t) =>
+      unless (held.splitOn t).length > 1 do
+        bad := bad ++ [s!"self-test: search {k}: its theorem is not in \
+          MojoProofTest/SweepSearch.lean:\n{t}"]
+    | .error e => bad := bad ++ [s!"self-test: search {k}: {e}"]
+  let text := Target.nvptx.layoutLine ++
+    "define ptx_kernel void @g(ptr addrspace(1) %0, i32 %1) {\n  %3 = icmp ugt i32 %1, 100\n  \
+    br i1 %3, label %4, label %5\n\n4:\n  store i32 7, ptr addrspace(1) %0, align 4\n  \
+    br label %5\n\n5:\n  ret void\n}\n"
+  match searchedTheorem text.toUTF8 "g" "." "g.ll" with
+  | .error e =>
+    unless (e.splitOn "no thread stores").length > 1 do
+      bad := bad ++ [s!"self-test: search g: {e}, not that no thread stores"]
+  | .ok (_, t) => bad := bad ++ [s!"self-test: search g: a theorem, not none:\n{t}"]
+  return bad
 
 /-- The theorems of `<state>/witness.tsv`'s rows (`file, sha256, kernel, witness`; the files
 under `files`): each file read once and hashed (a digest other than the row's is the row's
@@ -1065,15 +1632,34 @@ def run (args : List String) : IO UInt32 := do
           IO.println s!"self-test: {p}: {o'}: {r'}, not {o}: {r}…"; bad := bad + 1
       | .error e => IO.println s!"self-test: {p}: {e}, not {o}: {r}…"; bad := bad + 1
     for e in (← entryCase) ++ (← staleCase) ++ (← staleShardCase) ++ (← raceCase) ++ walkCase ++
-        (← witnessCase) ++ (← routeCase) ++ completionCase do
+        (← witnessCase) ++ (← routeCase) ++ completionCase ++ (← searchCase) do
       IO.println e; bad := bad + 1
     IO.println s!"self-test: {bad} differences"
     return if bad == 0 then 0 else 1
+  if let "--search" :: state :: files :: rev :: sh := args then
+    let shard ← match sh with
+      | [] => pure none
+      | [x] => match x.splitOn "/" |>.map String.toNat? with
+        | [some i, some k] => if i < k then pure (some (i, k)) else
+            IO.println "usage: SafeSweep.lean --search <state> <files> <revision> [<i>/<k>]"
+            return 2
+        | _ => IO.println "usage: SafeSweep.lean --search <state> <files> <revision> [<i>/<k>]"
+               return 2
+      | _ => IO.println "usage: SafeSweep.lean --search <state> <files> <revision> [<i>/<k>]"
+             return 2
+    let (n, absent) ← searchAll state files rev shard
+    IO.println s!"{n} searched witnesses with a theorem under {System.FilePath.mk state / "search"}, \
+      {absent} rows with none"
+    return 0
   if let ["--theorems", state, files] := args then
     let (n, absent) ← theoremsAll state files
     IO.println s!"{n} theorems written to {System.FilePath.mk state / "theorems"}, {absent} rows \
       with none (theorems.tsv gives the reason)"
     return 0
+  if let ["--search-text", root, path, k] := args then
+    match searchedTheorem (← IO.FS.readBinFile (System.FilePath.mk root / path)) k root path with
+    | .ok (_, t) => IO.print t; return 0
+    | .error e => IO.eprintln e; return 1
   if let "--text" :: root :: path :: k :: wit :: o :: imp := args then
     let origin ← match o with
       | "test" => pure Origin.test

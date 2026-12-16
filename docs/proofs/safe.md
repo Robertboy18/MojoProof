@@ -782,7 +782,7 @@ bytes only through the buffer's extent, which can be less than the block's size 
   `i64` reads a pointer's bytes, which `Layout.decode` does not decode as an integer), is
   aligned beyond the type or carries `!noundef` (an aligned
   load with `!noundef` of a copy with a `poison` field is undefined behavior,
-  MojoProof/Sem/Thread.lean:1794; of the two load metadata the semantics supports, :1528, it is
+  MojoProof/Sem/Thread.lean:1830; of the two load metadata the semantics supports, :1595, it is
   the one that makes a value undefined behavior; `F.Pre`'s `byval` asks the encoding to exist
   and decode back to the argument, not the argument to be defined (a `poison` field of a type with
 bytes does both; one of a type with no bytes does not, its bytes decoding to the type's empty
@@ -955,7 +955,7 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
   its argument itself (`= .ok v`: no `range` or `nonnull` turning it to `poison`, so the
   register the kernel reads is the argument the footprint bounds) at every such memory from
   `attrs`, and the placement of the
-  `byval` copies from `placed` (`Func.byvalPlaced`, MojoProof/Sem/Thread.lean:2263: each copy's
+  `byval` copies from `placed` (`Func.byvalPlaced`, MojoProof/Sem/Thread.lean:2302: each copy's
   type has a nonzero lowest aligned address at which a block of its size is `placed`); at
   vector_addition, the start at both launches above (`vaddF_start23`, `vaddF_start14`), and
   `n.starts` of `mojo_kernel` is it for one kernel. `Grid.start_ok` (Start.lean:272), the start on
@@ -968,7 +968,7 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
   addresses are not values of the choice: the start puts copy `i` at `place w al size true (ch
   i)` (MojoProof/Sem/Value.lean:514), which is the choice when that choice's aligned,
   width-reduced address is `placed` and the lowest nonzero aligned address otherwise, so that
-  every choice gives a `placed`, nonzero address (`place_placed`, Thread.lean:2185), whatever the
+  every choice gives a `placed`, nonzero address (`place_placed`, Thread.lean:2252), whatever the
   choice's value. The start's argument is that placement property, at every
   choice, not an equation between a choice's value and an address.
 - The admission is every choice, `adm := fun _ _ => True`, in the statement, since the start
@@ -993,7 +993,7 @@ value: MojoProofTest/FootRun.lean's `poison_not_pre`, whose arguments meet `F.Pr
   32fd60cf's paths (its product count, below). Of their start, only this is known: their two buffer parameters
   are `ptr noundef nonnull readonly byval(…)`, and the start runs no attribute test on a copy's
   pointer: it installs the pointer to the block it allocates for the copy (`launchArgs`,
-  MojoProof/Sem/Thread.lean:2317), whose address the placement property above makes nonzero at
+  MojoProof/Sem/Thread.lean:2356), whose address the placement property above makes nonzero at
   every choice, so `nonnull` holds of it by construction; their three
   words are `i32 noundef`, which `attrs` gives back whenever they are words. The naive matmul:
   "The footprint through a counted loop", below.
@@ -2924,14 +2924,14 @@ No theorem of this section exists; it is the plan for an `fmul contract` result 
 (the code generator performs no contraction the semantics does not offer, and the semantics does
 not fuse along that path; MojoProofTest/Eval.lean's `oracleTests` has the control).
 
-What the semantics would do. `enter` (MojoProof/Sem/Thread.lean:1857) sets each `phi`'s register
+What the semantics would do. `enter` (MojoProof/Sem/Thread.lean:1896) sets each `phi`'s register
 with no `fmul contract` operands (`f.set st.res (some v) none`). The change: each `phi`'s record
-is `f.prodOf v` (Thread.lean:1645) of its incoming operand `v` for the edge, read from the frame
+is `f.prodOf v` (Thread.lean:1712) of its incoming operand `v` for the edge, read from the frame
 `f` before any `phi` is set, as its value is (the `phi`s take their values together, LangRef,
 "'phi' Instruction"): none for a constant, the register's record for a register. The
 semantics' lemmas about `enter` then need the record term in the fold: `enter_fields`
 (MojoProof/Sym/Rel.lean:1014) and `SState.enter_ok` (Rel.lean:847), `enter_contractOff`
-(MojoProof/Sem/ContractOff.lean:945), `enter_skel` (MojoProof/Sem/SkelExec.lean:1288),
+(MojoProof/Sem/ContractOff.lean:945), `enter_skel` (MojoProof/Sem/SkelExec.lean:1289),
 `enter_closed` (MojoProof/Sem/Closed.lean:225), `enter_retrace` (MojoProof/Sem/Schedule.lean:549),
 `enter_fn` (MojoProof/Sem/SkelStep.lean:245), `enter_allocas` (MojoProof/Sem/Writes.lean:363),
 `enter_of_find` and `enter_of_phiOps`
@@ -3003,9 +3003,9 @@ result register, `outer` the caller's blocks. Each statement of the callee is on
 `ret` ends the callee's `alloca` blocks and sets the caller's result register to the value (by
 `withAttrs` at `g.ret` and `g.retAttrs`), the caller's `pc` one past the call. So a call whose
 callee's block has `L` statements before its `ret` is `L + 2` steps of the thread, not one: the
-call's step (MojoProof/Sem/Thread.lean:1809-1828, Thread.lean:2145-2156), one step for each
-of the `L` statements, and the `ret`'s step (Thread.lean:2174-2180); each step adds 1 to the thread's step
-count (`t.k + 1`, Thread.lean:2138). A helper that is only `ret void` takes 2.
+call's step (MojoProof/Sem/Thread.lean:1845-1864, Thread.lean:2212-2223), one step for each
+of the `L` statements, and the `ret`'s step (Thread.lean:2241-2247); each step adds 1 to the thread's step
+count (`t.k + 1`, Thread.lean:2205). A helper that is only `ret void` takes 2.
 
 What is to be proved, for which callees. One case of `SState.stmt`, for every program: a call,
 with a result register or none, of a module function `g` with blocks, when these checks pass,
@@ -3024,7 +3024,7 @@ each decided when the caller's block is summarized:
   `g.check P.module` passes;
 - every actual argument, used by the callee or not, gets the obligation that its entry evaluates
   (`Cond.ok x`, MojoProof/Sym/Term.lean:772): `exec` evaluates all of them once the callee is
-  found and its checks pass, before either dispatch (`args.mapM`, MojoProof/Sem/Thread.lean:1815),
+  found and its checks pass, before either dispatch (`args.mapM`, MojoProof/Sem/Thread.lean:1851),
   so a call with an argument that faults faults whatever the callee reads, and the callee's
   summary, which reads only the formals it uses, would not show it (an argument's fresh node,
   below, appended by `SState.def`, MojoProof/Sym/Checker.lean:189, gets that obligation as its own
@@ -3033,8 +3033,8 @@ each decided when the caller's block is summarized:
 
 **Formals and the result are fresh value-only nodes.** The interpreter's call entry gives the
 callee's frame the formals' values and no `fmul contract` operands (`prods := fun _ => none`,
-MojoProof/Sem/Thread.lean:2184), and its `ret` gives the caller's result register the value with
-none (`g.set f.dest v none`, Thread.lean:2180). So the callee's state does not take the caller's
+MojoProof/Sem/Thread.lean:2223), and its `ret` gives the caller's result register the value with
+none (`g.set f.dest v none`, Thread.lean:2247). So the callee's state does not take the caller's
 entries for its formals: the call appends to the table, for each formal, a new node `SNode.arg x`
 of the argument's entry `x` in the caller's state, with `x`'s value and no operand terms (above),
 and sets the formal's register to that node. Then a literal argument is a node too, so `Rel.wf`
@@ -3046,7 +3046,7 @@ is the case this settles: in the callee the formal's node has no operand terms, 
 `fsub contract` is the node `SNode.fbin` (`SNode.fbinOf` of no operands), unfused as the
 interpreter computes it, and the caller's factors do not reach it. After the `ret`, the caller's
 result register is set to one more fresh node `SNode.arg y` of the `ret` operand's entry `y`,
-again with no operand terms (as Thread.lean:2180 records none), so no restriction on the
+again with no operand terms (as Thread.lean:2247 records none), so no restriction on the
 returned operand's node is needed and a returned constant is a node. A `select` in the callee
 whose arm is a formal passes `SState.noProd` (its node has no operand terms); before, an arm that
 is a register at the block entry did not.
@@ -3057,7 +3057,7 @@ the flag `callee` on: a field of `SState` of default `false`, as `alloca` is one
 by which `SState.op` of an unset register is `none` (its case `.loc r`, Checker.lean:174, reads
 `σ.regs.lookup r` in place of `some (σ.get r)`, whose fallback `.reg r`, Checker.lean:159,
 evaluates at the valuation's entry registers, Term.lean:299, the caller's), since the callee's
-frame has only the formals' registers (Thread.lean:2151). So the callee's state has no fallback: no
+frame has only the formals' registers (Thread.lean:2218). So the callee's state has no fallback: no
 entry of it is `.reg r`, no node it appends reads the valuation's entry registers or operands
 (`SVal.eval` and `SVal.prods` of `.reg r`, Term.lean:299, :290), and a callee statement that reads
 a register its block does not set (which the importer's dominance check refuses already) is
@@ -3095,15 +3095,15 @@ Checker.lean:111). What each item of the plan becomes:
 1. **Step counts.** `SState.run` already gives `SState.stmt` a statement's position and its
    step offset apart (`p0 + n` and `n`); it advances the offset by the statement's steps
    (`Stmt.steps`, below: `1`, or `L + 2` in the new case: the call step pushes the frame,
-   Thread.lean:2145-2156, each callee statement is one step, and the `ret` step pops it,
-   Thread.lean:2174-2180), and `Summary`
+   Thread.lean:2212-2223, each callee statement is one step, and the `ret` step pops it,
+   Thread.lean:2241-2247), and `Summary`
    gets its steps beside `len`, its statements: `Steps` in `SState.run_ptrs` (whose `kk = V.k +
    n` ties the two today), `EndsWith`, `EndsAt` and the walks' chains count steps, the frame's
    position counts statements.
 2. **The callee's relation.** `Rel` gets the entry registers `ρ` and `fmul contract` operands
    `π` as parameters in place of `V.regs` and `V.prods` in `Rel.regs` and `Rel.prods` (`regVal`
    and `regProdIn` read them for an unset register; `V.regs` and `V.prods` for the caller, as now;
-   `fun _ => none` for the callee's frame, Thread.lean:2151-2153). They are tied to the registers
+   `fun _ => none` for the callee's frame, Thread.lean:2218-2220). They are tied to the registers
    the checker falls back to by the state's mode: in the caller's mode (`σ.callee = false`) an
    unset register's entry is `.reg r`, whose value and operands are the valuation's (`W.regs r`
    and `W.prods r`, Term.lean:299, :290), so the relation is sound only at `ρ = W.regs` and
@@ -3121,13 +3121,13 @@ Checker.lean:111). What each item of the plan becomes:
    registers and operands); a node that names a statement (`SNode.callAt lbl pc …`) needs its
    function in its statement reference, the other choice above.
 3. **`SState.callDef_sound`.** From `Rel` before the call: `exec` gives `.call g vs`
-   (Thread.lean:1784-1797: the arguments' values, through `withAttrs` with no attributes, no `byval`),
+   (Thread.lean:1851-1864: the arguments' values, through `withAttrs` with no attributes, no `byval`),
    `vs` the values of the arguments' fresh nodes; `step` checks `g.check` and pushes the callee's
-   frame (Thread.lean:2145-2156), which the callee's relation describes; `SState.run_from` (below),
+   frame (Thread.lean:2212-2223), which the callee's relation describes; `SState.run_from` (below),
    general in the frames below (here the caller's and `rest`), runs the `L` statements at the frozen
    valuation, in the callee's mode (`σ.callee = true`, so its premise on `ρ` and `π` holds with
    nothing to show at `ρ = π = fun _ => none`); the `ret` step ends no block (the callee's `allocas`
-   are empty) and sets the caller's result register to the value with no operands (Thread.lean:2180),
+   are empty) and sets the caller's result register to the value with no operands (Thread.lean:2247),
    which the result's fresh node and `Rel.prods` at the caller describe. Back at `V`: the caller's
    effects are unchanged (the callee's summary has none), so the caller's `Rel.mem` and
    `Rel.allocas` carry over; the callee's nodes, appended to the table, have the values at `V` they
@@ -3138,12 +3138,12 @@ Checker.lean:111). What each item of the plan becomes:
    (`SState.run_calls`, below) uses for the new case where `SState.run_ptrs` uses
    `SState.stmt_sound`.
 4. **The stack premise.** `step`'s `norecurse` test reads the whole stack, by name
-   (`(f :: rest).any (·.fn.name == g.name)`, Thread.lean:2148-2150), which a summary does not see:
+   (`(f :: rest).any (·.fn.name == g.name)`, Thread.lean:2215-2217), which a summary does not see:
    the caller's run with calls (`SState.run_calls`, below) gets the premise that no frame of
    `rest` runs a function the summary calls (`hstack`), and the checker case checks that `g` is
    not the caller (`g.name ≠ V.fn.name`), which is the frame `f` of the test. The mode's theorems
    use it at the kernel's frame, where `rest = []` (`Thread.start` gives each thread one frame,
-   Thread.lean:2365). The premise is stronger than the test, which only a `norecurse` callee
+   Thread.lean:2432). The premise is stronger than the test, which only a `norecurse` callee
    runs; the first version needs no more. The frozen prefix does not change this item: the test
    reads frames' functions, not the valuation. The callee's run (`SState.run_from`) needs no
    stack premise: its statements call no function with blocks, so no step of it reaches the
@@ -3175,7 +3175,7 @@ def GoodFrom (W : Valuation) (vs₀ vs : List (Except Fault Val)) (σ : SState) 
     ∃ ws, vs = valsFrom W vs₀ σ.nodes ++ ws
 
 /-- The function with blocks that statement `st` calls (`exec` gives `.call fn vs` for it,
-Thread.lean:1597), or `none`. -/
+Thread.lean:1664), or `none`. -/
 def Stmt.callee (P : Program) (st : Stmt) : Option Func :=
   match st.inst with
   | .call _ _ (.fn g) _ => (P.module.funcs.find? (·.name == g)).filter (!·.blocks.isEmpty)
@@ -3211,14 +3211,14 @@ Each premise and conclusion, against the code at this tree:
   the position `p0 + n` and the offset `n`). `W.k = V.k`, so the callee's statements, at offsets
   `n + 1` to `n + L`, count from the caller's start.
 - **Call-free** (`Stmt.callee … = none` for every statement): then each statement is one step,
-  `exec`'s `.next` (Thread.lean:2143), and the conclusion's count `kk + sts.length` holds.
+  `exec`'s `.next` (Thread.lean:2210), and the conclusion's count `kk + sts.length` holds.
   Without it the count is false: a one-statement suffix that calls a `ret void` helper takes 2 steps
-  (push, Thread.lean:2145-2156, and return, Thread.lean:2174-2180). The callee's body is call-free in
+  (push, Thread.lean:2212-2223, and return, Thread.lean:2241-2247). The callee's body is call-free in
   the first version (the checker case refuses a callee with a call of a function with blocks), and
   so is every summary the current checker makes (its call cases are of declarations,
   Checker.lean:486-556), so `SState.run_ptrs` is `SState.run_from` at `vs₀ = []`, `ρ = V.regs` and
   `π = V.prods`, the mode's premise by `⟨rfl, rfl⟩`. No stack premise: no step of a call-free run
-  reaches `step`'s `norecurse` test (Thread.lean:2148-2150, in the push's case only).
+  reaches `step`'s `norecurse` test (Thread.lean:2215-2217, in the push's case only).
 - `vs₀.length ≤ σ.nodes.length`: the frozen nodes are the start table's first ones (the
   caller's at the call, the arguments' fresh nodes among them), so every node the run appends
   is evaluated at `W`.
@@ -3226,7 +3226,7 @@ Each premise and conclusion, against the code at this tree:
   and operands `π` replace `V.regs` and `V.prods` in `Rel.regs` and `Rel.prods` (Rel.lean:105,
   :108; `regVal` and `regProdIn`, Checker.lean:111, :127); `fun _ => none` for the callee's
   frame, whose registers are the formals' only and whose operands are none
-  (Thread.lean:2151-2153). `Rel.vfn` (Rel.lean:96) holds as `W.fn = g = fi.fn`. `Rel.mem`
+  (Thread.lean:2218-2220). `Rel.vfn` (Rel.lean:96) holds as `W.fn = g = fi.fn`. `Rel.mem`
   (Rel.lean:117) holds of the callee's empty effects at `W`, since `SEff.run W vs [] = .ok W.mem`
   (MojoProof/Sym/Term.lean:399-400) and `W.mem = mi`.
 - **The entry registers by mode** (`σ.callee = false → ρ = W.regs ∧ π = W.prods`): without it

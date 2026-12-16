@@ -142,6 +142,10 @@ def cases : List (String × String) :=
    ("Intrinsic.barrier", callsAt90 "call void @llvm.nvvm.barrier.cta.sync.aligned.all(i32 0)"
       "declare void @llvm.nvvm.barrier.cta.sync.aligned.all(i32) #0\n\
       attributes #0 = { convergent }"),
+   ("Intrinsic.bar", callsAt90
+      "call void @llvm.nvvm.barrier.cta.sync.aligned.count(i32 1, i32 32)"
+      "declare void @llvm.nvvm.barrier.cta.sync.aligned.count(i32, i32) #0\n\
+      attributes #0 = { convergent nocallback nounwind }"),
    ("Intrinsic.shfl", callsAt90
       "%a = call i32 @llvm.nvvm.shfl.sync.bfly.i32(i32 -1, i32 0, i32 1, i32 31)"
       "declare i32 @llvm.nvvm.shfl.sync.bfly.i32(i32, i32, i32, i32) #0\n\
@@ -211,6 +215,14 @@ def cases : List (String × String) :=
       attributes #0 = { nocallback nounwind memory(none) }"),
    ("Intrinsic.countZeros", calls "%a = call i32 @llvm.ctlz.i32(i32 2, i1 false)"
       "declare i32 @llvm.ctlz.i32(i32, i1 immarg)"),
+   ("Intrinsic.ctpop", calls "%a = call i32 @llvm.ctpop.i32(i32 7)"
+      "declare i32 @llvm.ctpop.i32(i32)"),
+   ("Intrinsic.fabs", calls "%a = call <2 x float> @llvm.fabs.v2f32(\
+      <2 x float> <float -1.000000e+00, float 2.000000e+00>)"
+      "declare <2 x float> @llvm.fabs.v2f32(<2 x float>)"),
+   ("Intrinsic.nvvmFabs", callsAt90 "%a = call <2 x bfloat> @llvm.nvvm.fabs.v2bf16(\
+      <2 x bfloat> <bfloat 0xRBF80, bfloat 0xR4000>)"
+      "declare <2 x bfloat> @llvm.nvvm.fabs.v2bf16(<2 x bfloat>)"),
    ("Intrinsic.prefetchTensormap", prefetchAt90),
    ("Intrinsic.mbarrier", kernelAt90
       "  call void @llvm.nvvm.mbarrier.init.p3(ptr addrspace(3) @s, i32 1, i32 0)\n"
@@ -218,6 +230,9 @@ def cases : List (String × String) :=
       declare void @llvm.nvvm.mbarrier.init.p3(ptr addrspace(3), i32, i32 immarg range(i32 0, 2)) \
       #0\n\
       attributes #0 = { convergent nocallback nofree nosync nounwind willreturn }\n"),
+   ("Intrinsic.bulk", callsAt90 "call void @llvm.nvvm.fence.proxy.async.shared_cta()"
+      "declare void @llvm.nvvm.fence.proxy.async.shared_cta() #0\n\
+      attributes #0 = { nocallback nounwind }"),
    ("Intrinsic.trap", calls "call void @llvm.trap()" "declare void @llvm.trap() #0\n\
       attributes #0 = { cold noreturn nounwind memory(inaccessiblemem: write) }")]
 
@@ -303,6 +318,8 @@ unreachable: undefined behavior: unreachable
 Intrinsic.sreg: returns
 Intrinsic.laneid: returns
 Intrinsic.barrier: returns
+Intrinsic.bar: unsupported: barrier with thread count 32 in a block whose thread count is 1 (the
+grid does not name the warps that take part)
 Intrinsic.shfl: returns
 Intrinsic.redux: returns
 Intrinsic.warp: returns
@@ -324,8 +341,12 @@ Intrinsic.cpAsyncWait: returns
 Intrinsic.ldmatrix: unsupported: ldmatrix in a grid
 Intrinsic.mma: unsupported: mma in a warp cut by its block of threads
 Intrinsic.countZeros: returns
+Intrinsic.ctpop: returns
+Intrinsic.fabs: returns
+Intrinsic.nvvmFabs: returns
 Intrinsic.prefetchTensormap: returns
 Intrinsic.mbarrier: unsupported: mbarrier operation in a grid (the grid holds no mbarrier object)
+Intrinsic.bulk: returns
 Intrinsic.trap: aborts: llvm.trap: the program aborts
 -/
 #guard_msgs in

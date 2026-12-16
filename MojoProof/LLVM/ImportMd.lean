@@ -4,19 +4,19 @@ import Std.Data.TreeMap
 /-!
 # Import: the metadata readers
 
-The readers of a module's metadata that the importer (`Module.check`) and the start of every
-defined function (`Func.check`) share, through `Module.mdBad`
-(MojoProof/LLVM/Import.lean): the operands of a node at every depth (`MD.leaves`), the index of the
-numbered nodes (`MD.index`), the module flags of `!llvm.module.flags` (`MD.flag?`,
-`MD.flagValWhy`, `MD.flagRuleWhy`, `MD.flagsWhy`), the entries of `!nvvm.annotations`
-(`MD.annot`, which the start's `Func.annots` also reads; `MD.annotMap`, their keys grouped by
-global), the attribute groups (`Module.groupMap`, `Module.groupsBad`), the group and node numbers
-(`Module.idsBad`), the numbered names of globals and functions (`Module.globNumsBad`), the launch
-limits of a
-module's kernels (`MD.limitsWhy`, `Module.limitsBad`) and the attachments of a function's
-statements (`Inst.loadMdWhy`, `Func.loadMdBad`); and the names that the importer alone checks
-(`Module.namesBad`: a name the lexer refuses, a global or function name twice, a local with no
-name in its function's table, a local's numbered name, a local name twice).
+The readers of a module's metadata that the importer (`Module.check`) and the start of every defined
+function (`Func.check`) share, through `Module.mdBad` (MojoProof/LLVM/Import.lean): the operands of
+a node at every depth (`MD.leaves`), the index of the numbered nodes (`MD.index`), the module flags
+of `!llvm.module.flags` (`MD.flag?`, `MD.flagValWhy`, `MD.flagRuleWhy`, `MD.flagsWhy`), the entries
+of `!nvvm.annotations` (`MD.annot`, which the start's `Func.annots` also reads; `MD.annotMap`, their
+keys grouped by global), the attribute groups (`Module.groupMap`, `Module.groupsBad`; a header's
+reference to a group the module does not define, `Module.groupRefBad`, and the ID an expansion gives
+a group it adds, `Module.freshGroup`), the group and node numbers (`Module.idsBad`), the numbered
+names of globals and functions (`Module.globNumsBad`), the launch limits of a module's kernels
+(`MD.limitsWhy`, `Module.limitsBad`) and the attachments of a function's statements
+(`Inst.loadMdWhy`, `Func.loadMdBad`); and the names that the importer alone checks
+(`Module.namesBad`: a name the lexer refuses, a global or function name twice, a local with no name
+in its function's table, a local's numbered name, a local name twice).
 
 This module is executable code with two theorems: `MD.index_get`, that the index's map looks a
 number up to the first node of that number, and `Func.attrs_groupMap`, that the groups' map looks
@@ -486,6 +486,42 @@ def Module.groupsBad (m : Module) : Option String :=
   (m.attrGroups.toList.find? (·.2.isEmpty)).map fun (k, _) =>
     s!"not well formed: attribute group has no attributes (#{k})"
 
+/-- Why an attribute group number `k` is not one LLVM reads, or `none`: `k` is 2^32 or more
+(`Lexer.idFits`, the lexer's bound), which `llvm-as` 15.0.7 and 24.0.0git read modulo 2^32, as
+another group (`Module.idsBad`). -/
+def groupNumBad (k : Nat) : Option String := if Lexer.idFits k then none else
+  some s!"unsupported: the attribute group number #{k} does not fit 32 bits, where llvm-as 15 \
+    and 24 read it modulo 2^32, as another group"
+
+/-- Why the attribute group function `f`'s header refers to (`Func.group`) is not one LLVM reads
+(`groupNumBad`), or `none`, `none` too when it refers to none. `Module.idsBad` reads it at every
+function, and `Module.memDeclBad` at a memory declaration the expansion leaves out. -/
+def Func.groupBad (f : Func) : Option String := f.group.bind groupNumBad
+
+/-- Why a function header of module `m` refers to an attribute group (`Func.group`) that no group
+of `m` defines, or `none`: the first such function in the module's order, with the group and the
+function named. LangRef ("Attribute Groups": "To use an attribute group, an object references the
+attribute group's ID") gives a reference no meaning when no group has that ID, and this library
+would read it as no attributes (`Func.attrs`), so it is refused; a call's group the parser refuses
+at its line. The importer runs it on the source module, before any expansion
+(`Module.expand`), so a group an expansion adds is never the one such a reference names. A
+number of 2^32 or more is refused first, with `groupNumBad`'s reason, as `Module.idsBad` does. -/
+def Module.groupRefBad (m : Module) : Option String :=
+  m.funcs.toList.findSome? fun f => f.group.bind fun k =>
+    if let some e := groupNumBad k then some e else
+    if m.attrGroups.any (·.1 == k) then none else
+    some s!"not well formed: '@{f.name}' refers to the attribute group #{k}, which the module \
+      does not define, where LangRef (\"Attribute Groups\") reads a reference as the group of \
+      that ID"
+
+/-- The attribute group ID an expansion of module `m` gives a group it adds: one more than every
+ID a group of `m` defines and every ID a function header of `m` refers to (`Func.group`), 0 when
+there is none. So the added group is no group of `m` and no group a header names, whether `m`
+defines it or not. Every expansion that adds a group takes its ID here (`Module.expandRedux`). -/
+def Module.freshGroup (m : Module) : Nat :=
+  let k := m.attrGroups.foldl (fun k (n, _) => max k (n + 1)) 0
+  m.funcs.foldl (fun k f => match f.group with | some n => max k (n + 1) | none => k) k
+
 /-- Why a group or node number of module `m` is not one LLVM reads, or `none`, the first in this
 order: a group ID of 2^32 or more (`Lexer.idFits`, the lexer's bound) that a group defines or a
 function's header refers to (`Func.group`; a call keeps no group), and a node number of 2^32 or
@@ -497,11 +533,8 @@ node defines (`Module.mdBad`, `Func.loadMdBad`). The importer (`Module.check`) a
 every defined function (`Func.check`) refuse such a module by this one definition, through
 `Module.mdBad`; the lexer refuses such a number written. -/
 def Module.idsBad (m : Module) : Option String :=
-  let group (k : Nat) : Option String := if Lexer.idFits k then none else
-    some s!"unsupported: the attribute group number #{k} does not fit 32 bits, where llvm-as 15 \
-      and 24 read it modulo 2^32, as another group"
-  (m.attrGroups.toList.findSome? (group ·.1)) <|>
-  (m.funcs.toList.findSome? (·.group.bind group)) <|>
+  (m.attrGroups.toList.findSome? (groupNumBad ·.1)) <|>
+  (m.funcs.toList.findSome? Func.groupBad) <|>
   m.mds.toList.findSome? fun (k, _) => if Lexer.idFits k then none else
     some s!"not well formed: the metadata node number !{k} does not fit 32 bits (llvm-as 15 \
       and 24: \"expected 32-bit integer (too large)\")"

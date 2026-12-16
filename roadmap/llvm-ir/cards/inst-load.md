@@ -16,7 +16,7 @@ evidence: L2: tests/gpu/naive/record.txt, tests/gpu/vadd/record.txt, tests/gpu/v
 
 ## Rule
 
-LangRef's section on `load` (the quote is the first sentence of its overview). The importer reads `load` as `Inst.load` (`Parser.inst`); the semantics gives it a meaning in `MojoProof.Sem.exec`. MojoProofTest/Modelled.lean runs a kernel of it (its row `load`), and the run returns. The block checker (MojoProof/Sym/Rules.lean): `Sym.exec_load` (before or after a store; after one, the load from the memory the effects before it make (SNode.loadAfter)).
+LangRef's section on `load` (the quote is the first sentence of its overview). The importer reads `load` as `Inst.loadAtomic` or `Inst.load` (`Parser.inst`); the semantics gives it a meaning in `MojoProof.Sem.exec`. MojoProofTest/Modelled.lean runs a kernel of it (its row `load`), and the run returns. The block checker (MojoProof/Sym/Rules.lean): refused: the importer writes it as a plain access (Module.expandAtomic); `Sym.exec_load` (before or after a store; after one, the load from the memory the effects before it make (SNode.loadAfter)).
 
 ## Corpus
 

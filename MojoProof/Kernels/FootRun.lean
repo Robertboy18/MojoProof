@@ -689,7 +689,7 @@ theorem Kernel.Foot.Pre.guard_lt {P : Program} {fn : Func}
   simp only [Kernel.wordArg, hv]
   exact h
 
--- `Kernel.Foot.Pre.guard_lt`'s previous form, at the operand `Kernel.isGidxAny` reads as the
+-- `Kernel.Foot.Pre.guard_lt`'s 1c947a05 form, at the operand `Kernel.isGidxAny` reads as the
 -- global index: the cell's word below its sign bit (`Kernel.isGidxAny_eval`).
 example {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
@@ -938,7 +938,7 @@ theorem Kernel.Foot.Pre.taken_lt {P : Program} {fn : Func}
   exact Kernel.Foot.Pre.guard_lt hF hPre hx h₁ h₂ hky hy hg
     (Kernel.guardCount_true (Kernel.noPhi_prefix hx h₁) hg hc hl) hs hr
 
--- `Kernel.Foot.Pre.taken_lt`'s previous form, at the operand `Kernel.isGidxAny` reads as the
+-- `Kernel.Foot.Pre.taken_lt`'s 1c947a05 form, at the operand `Kernel.isGidxAny` reads as the
 -- global index: the cell's word below its sign bit (`Kernel.isGidxAny_eval`).
 example {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}
@@ -1049,7 +1049,7 @@ theorem Kernel.Foot.Pre.bound_lt {P : Program} {fn : Func}
         (Kernel.icmp_pol (Kernel.noPhi_prefix hx h₁) hnd hc hl)
     · cases hb'
 
--- `Kernel.Foot.Pre.bound_lt`'s previous form, at the operand `Kernel.isGidxAny` reads as the
+-- `Kernel.Foot.Pre.bound_lt`'s 1c947a05 form, at the operand `Kernel.isGidxAny` reads as the
 -- global index: the cell's word below its sign bit (`Kernel.isGidxAny_eval`).
 example {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch}

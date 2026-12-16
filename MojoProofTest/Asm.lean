@@ -51,6 +51,13 @@ give, and every tests/triton file. A module with no layout line is
 read at LangRef's defaults (`Module.layoutText`) and refused, with the empty text's reason and a
 note that it has no layout line; the modules written here start with NVPTX's first layout line
 (`Target.layoutLine`).
+
+A direct call of an intrinsic the module does not declare is refused with the callee named
+(`Module.addedCalleeBad`), also when inline PTX elsewhere would make the expansion add that
+declaration (`ex2Direct`), and imports with the declaration. An expansion of
+`sqrt.approx.ftz.f32` or of `redux.sync.add.u32` does not reuse a declaration of its intrinsic
+with an attribute its own declaration lacks (`Func.extraAttr`: a `noundef` result or parameter),
+naming the attribute, and reuses one without.
 -/
 
 namespace MojoProofTest.Asm
@@ -653,5 +660,65 @@ commit.group read, wait.all read; refusal names cp.async: false
       | .ok _ => false
       | .error e => (e.splitOn "cp.async").length > 1
     IO.println s!"{", ".intercalate read}; refusal names cp.async: {named}"
+
+/-! The closure check reads the parsed module (`Module.addedCalleeBad`), and an inline-PTX
+expansion reuses a declaration only when it has no attribute the added one lacks
+(`Func.extraAttr`). -/
+
+/-- A kernel that loads a float from `%0`, computes `call` of it into `%b` and stores `%b` back,
+with the text `rest` after it. -/
+def floatKernel (call rest : String) : String :=
+  Target.nvptx.layoutLine ++ "define ptx_kernel void @k(ptr addrspace(1) %0) {\n\
+    %a = load float, ptr addrspace(1) %0, align 4\n\
+    %b = " ++ call ++ "\n\
+    store float %b, ptr addrspace(1) %0, align 4\n\
+    ret void\n}\n" ++ rest
+
+/-- `floatKernel` calling `@llvm.nvvm.ex2.approx.ftz.f32` directly, then, when `asm` holds, a
+function `@f` that computes the same instruction as inline PTX, then `decl`. -/
+def ex2Direct (asm : Bool) (decl : String) : String :=
+  floatKernel "call float @llvm.nvvm.ex2.approx.ftz.f32(float %a)" <|
+    (if asm then "define float @f(float %x) {\n\
+      %y = call float asm \"ex2.approx.ftz.f32 $0, $1;\", \"=f,f\"(float %x)\n\
+      ret float %y\n}\n" else "") ++ decl
+
+-- the review's module: the inline PTX of `@f` would add the declaration the direct call lacks
+#guard importText (ex2Direct true "") ==
+  "call to undeclared function '@llvm.nvvm.ex2.approx.ftz.f32' in '@k'"
+-- without the inline PTX, the same reason (`Module.check`)
+#guard importText (ex2Direct false "") ==
+  "call to undeclared function '@llvm.nvvm.ex2.approx.ftz.f32' in '@k'"
+-- with the declaration, both calls import
+#guard importText (ex2Direct true "declare float @llvm.nvvm.ex2.approx.ftz.f32(float)\n") ==
+  "accepted"
+
+/-- `floatKernel` computing `sqrt.approx.ftz.f32` as inline PTX, then `decl`. -/
+def sqrtAsm (decl : String) : String :=
+  floatKernel "call float asm \"sqrt.approx.ftz.f32 $0, $1;\", \"=f,f\"(float %a)" decl
+
+-- a declaration of the intrinsic with a `noundef` result is not reused, and the module is
+-- refused naming the attribute; with none it is reused, and with no declaration one is added
+#guard ((importText (sqrtAsm "declare noundef float @llvm.nvvm.sqrt.approx.ftz.f(float)\n")).splitOn
+  "@llvm.nvvm.sqrt.approx.ftz.f has the attribute noundef, which the call written for the inline \
+    PTX would read").length == 2
+#guard importText (sqrtAsm "declare float @llvm.nvvm.sqrt.approx.ftz.f(float)\n") == "accepted"
+#guard importText (sqrtAsm "") == "accepted"
+
+/-- A kernel that reduces the word at `%0` over the warp by the inline PTX
+`redux.sync.add.u32` and stores the sum back, then `decl`. -/
+def reduxAsm (decl : String) : String :=
+  Target.nvptx.layoutLine ++ "define ptx_kernel void @k(ptr addrspace(1) %0) {\n\
+    %a = load i32, ptr addrspace(1) %0, align 4\n\
+    %b = call i32 asm sideeffect \"redux.sync.add.u32 $0, $1, $2;\", \"=r,r,i\"(i32 %a, i32 -1)\n\
+    store i32 %b, ptr addrspace(1) %0, align 4\n\
+    ret void\n}\n" ++ decl
+
+-- a reduction's declaration with a `noundef` parameter is refused, naming it; one whose group
+-- holds `convergent` alone is reused
+#guard ((importText (reduxAsm "declare i32 @llvm.nvvm.redux.sync.add(i32 noundef, i32) #0\n\
+    attributes #0 = { convergent }\n")).splitOn
+  "@llvm.nvvm.redux.sync.add has the attribute noundef").length == 2
+#guard importText (reduxAsm "declare i32 @llvm.nvvm.redux.sync.add(i32, i32) #0\n\
+    attributes #0 = { convergent }\n") == "accepted"
 
 end MojoProofTest.Asm

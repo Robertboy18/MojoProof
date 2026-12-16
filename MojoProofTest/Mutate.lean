@@ -99,8 +99,8 @@ its SHA-256 `8e4779ad54f40f0a4a38467397efdf29deaa0a4c39c35825e5c4eeb13b458b0c` (
 `MANIFEST.tsv` digest), its data layout, intrinsic declarations and kernel names. `mojo_import`'s
 core checks, when it adds this term, that it evaluates to the importer's result, that the file
 parsed again by itself prints back to the file's tokens, and that this term's module is the
-expansion of that parsed module (`Module.expand`; the same module when the file has no
-predicated inline PTX, no inline-PTX reduction and no memset or memcpy).
+expansion of that parsed module (`Module.expand`), or, when the expansion returns the parsed
+module unchanged, that parsed module itself.
 The program of the mutant `MojoProofTest.Mutate.vadd.m0` (the term `vaddMutant 0`: operator `icmp
 slt->sle` at fn 0 %4 stmt 15, index 0 of `selected table Kernels.vadd.prog 32`, of the program
 `Kernels.vadd.prog`), whose printed module has SHA-256

@@ -31,7 +31,7 @@ roadmap/README.md describes the cards and the levels.
 | [The GPU model](gpu-model/README.md) | 9 | 0 | 8 | 0 | 1 | 0 |
 | [Kernels](kernels/README.md) | 13 | 9 | 0 | 1 | 0 | 3 |
 | [Layout laws](layout/README.md) | 15 | 0 | 15 | 0 | 0 | 0 |
-| [LLVM IR constructs](llvm-ir/README.md) | 71 | 14 | 37 | 0 | 20 | 0 |
+| [LLVM IR constructs](llvm-ir/README.md) | 73 | 16 | 37 | 0 | 20 | 0 |
 | [std.math functions the corpus kernels call](std-math/README.md) | 3 | 0 | 3 | 0 | 0 | 0 |
 
 Records of GPU runs the cards cite: 4.
@@ -116,13 +116,17 @@ Records of GPU runs the cards cite: 4.
 |---|---|---|---|---|---|---|
 | [asm-cp-async-cg](llvm-ir/cards/asm-cp-async-cg.md): Inline asm `AsmCall.cpAsyncCg` (`cp.async.cg.shared.global`) | construct | L0 | - | - | L1 needs a Lean model | 8 |
 | [asm-cp-async-cg-src](llvm-ir/cards/asm-cp-async-cg-src.md): Inline asm `AsmCall.cpAsyncCgSrc` (`cp.async.cg.shared.global`) | construct | L0 | - | - | L1 needs a Lean model | 22 |
-| [asm-cvt](llvm-ir/cards/asm-cvt.md): Inline asm `CvtAsm` (7 forms of `cvt.rn.f16x2.e4m3x2`, `cvt.rn.satfinite.e4m3x2.f32`, `cvt.rn.f16x2.e5m2x2`, `cvt.rn.satfinite.e5m2x2.f32`, `ex2.approx.ftz.f32`, `lg2.approx.ftz.f32` and `sqrt.approx.ftz.f32`) | construct | L0 | - | - | L1 needs a Lean model | 7 |
+| [asm-cvt](llvm-ir/cards/asm-cvt.md): Inline asm `CvtAsm` (4 forms of `cvt.rn.f16x2.e4m3x2`, `cvt.rn.satfinite.e4m3x2.f32`, `cvt.rn.f16x2.e5m2x2` and `cvt.rn.satfinite.e5m2x2.f32`) | construct | L0 | - | - | L1 needs a Lean model | 7 |
+| [asm-cvt-ex2](llvm-ir/cards/asm-cvt-ex2.md): Inline asm `CvtAsm` (one form of `ex2.approx.ftz.f32`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
+| [asm-cvt-lg2](llvm-ir/cards/asm-cvt-lg2.md): Inline asm `CvtAsm` (one form of `lg2.approx.ftz.f32`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
+| [asm-cvt-sqrt](llvm-ir/cards/asm-cvt-sqrt.md): Inline asm `CvtAsm` (one form of `sqrt.approx.ftz.f32`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
 | [asm-mbar-arrive-expect-tx](llvm-ir/cards/asm-mbar-arrive-expect-tx.md): Inline asm `AsmCall.mbarArriveExpectTx` (`mbarrier.arrive.expect_tx.shared::cta.b64`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
 | [asm-mbar-try-wait](llvm-ir/cards/asm-mbar-try-wait.md): Inline asm `AsmCall.mbarTryWait` (`mbarrier.try_wait.parity.shared::cta.b64`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
 | [asm-mbar-try-wait-acq](llvm-ir/cards/asm-mbar-try-wait-acq.md): Inline asm `AsmCall.mbarTryWaitAcq` (`mbarrier.try_wait.parity.acquire.cluster.shared::cta.b64`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
 | [asm-mbar-try-wait-hint](llvm-ir/cards/asm-mbar-try-wait-hint.md): Inline asm `AsmCall.mbarTryWaitHint` (`mbarrier.try_wait.parity.shared::cta.b64`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
 | [asm-mbar-try-wait-test](llvm-ir/cards/asm-mbar-try-wait-test.md): Inline asm `AsmCall.mbarTryWaitTest` (`mbarrier.try_wait.parity.shared::cta.b64`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
-| [asm-pred](llvm-ir/cards/asm-pred.md): Inline asm `PredAsm` (20 forms of `ld.global.b16`, `st.global.b16`, `ld.global.b32`, `st.global.b32`, `ld.global.b64`, `st.global.b64`, `ld.global.v2.b32`, `st.global.v2.b32`, `ld.global.v2.b64`, `st.global.v2.b64`, `ld.global.v4.b32` and `st.global.v4.b32`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
+| [asm-pred-ld](llvm-ir/cards/asm-pred-ld.md): Inline asm `PredAsm` (14 forms of `ld.global.b16`, `ld.global.b32`, `ld.global.b64`, `ld.global.v2.b32`, `ld.global.v2.b64` and `ld.global.v4.b32`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
+| [asm-pred-st](llvm-ir/cards/asm-pred-st.md): Inline asm `PredAsm` (6 forms of `st.global.b16`, `st.global.b32`, `st.global.b64`, `st.global.v2.b32`, `st.global.v2.b64` and `st.global.v4.b32`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
 | [asm-redux](llvm-ir/cards/asm-redux.md): Inline asm `ReduxAsm` (34 forms of `redux.sync.add.u32`, `redux.sync.add.s32`, `redux.sync.and.b32`, `redux.sync.or.b32`, `redux.sync.xor.b32`, `redux.sync.min.u32`, `redux.sync.max.u32`, `redux.sync.min.s32`, `redux.sync.max.s32`, `redux.sync.min.f32`, `redux.sync.min.NaN.f32`, `redux.sync.min.abs.f32`, `redux.sync.min.abs.NaN.f32`, `redux.sync.max.f32`, `redux.sync.max.NaN.f32`, `redux.sync.max.abs.f32` and `redux.sync.max.abs.NaN.f32`) | construct | L0 | - | - | L1 needs a Lean model | 0 |
 | [inst-add](llvm-ir/cards/inst-add.md): The `add` instruction | construct | L3 | - | - | top level | 128 |
 | [inst-addrspacecast](llvm-ir/cards/inst-addrspacecast.md): The `addrspacecast` instruction | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 32 |
@@ -181,8 +185,6 @@ Records of GPU runs the cards cite: 4.
 | [intrinsic-sreg](llvm-ir/cards/intrinsic-sreg.md): The intrinsic family `Intrinsic.sreg` | construct | L3 | - | - | top level | 120 |
 | [intrinsic-stepvector](llvm-ir/cards/intrinsic-stepvector.md): The intrinsic family `Intrinsic.stepvector` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 18 |
 | [intrinsic-trap](llvm-ir/cards/intrinsic-trap.md): The intrinsic family `Intrinsic.trap` | construct | L1 | - | - | L2 needs a recorded GPU run (a conformance test, not a proof) | 1 |
-| [refused-load-atomic](llvm-ir/cards/refused-load-atomic.md): Refused: `load atomic` | construct | L0 | - | - | L1 needs a Lean model | 0 |
-| [refused-store-atomic](llvm-ir/cards/refused-store-atomic.md): Refused: `store atomic` | construct | L0 | - | - | L1 needs a Lean model | 0 |
 | [term-br](llvm-ir/cards/term-br.md): The `br` terminator | construct | L3 | - | - | top level | 120 |
 | [term-ret](llvm-ir/cards/term-ret.md): The `ret` terminator | construct | L3 | - | - | top level | 128 |
 

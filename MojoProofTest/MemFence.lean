@@ -18,22 +18,29 @@ the buffer or its fault.
   is 0, it is no-op"), and the kernel stores 5.
 * `memcpy` of 4 bytes from word 0 to word 2, with a register length: `0x01020304, 0,
   0x01020304, 0`; of overlapping ranges and of one range onto itself: undefined behavior (the
-  `unreachable` the expansion branches to); of a length of 0 between the same pointers, and
-  from `ptr null` to `ptr undef`: nothing (the expansion computes no address at a length of 0),
-  and the kernel stores 5. A `memcpy` that is its function's only memory intrinsic, in the entry
-  block (`cpyOnly`), imports and copies: the expansion's block of `unreachable` comes after the
-  loop, and the entry block stays first.
+  `unreachable` the expansion branches to), and so is a copy whose destination's or source's end
+  wraps past 2^64 (a buffer at the generic address 2^64 - 16, 2 bytes from byte 14 to byte 15, or
+  from byte 15 to byte 14: ranges sharing byte 15, which the comparison of the ends alone misses),
+  where a copy of 4 bytes in a buffer ending at 2^64 - 1 copies; of a
+  register length of 0 between the same pointers: nothing (the expansion computes no address at a
+  length of 0), and of a constant length of 0 from `ptr null` to `ptr undef` (the call left out),
+  the kernel stores 5. An AMDGPU `memcpy` between pointers of space 1 imports at a constant
+  length of 0 and is refused at a length of 4, by its `addrspacecast`. A `memcpy` that is its
+  function's only memory intrinsic, in the entry block (`cpyOnly`), imports and copies: the
+  expansion's block of `unreachable` comes after the loop, and the entry block stays first.
 * An `i8` length of 130 (`memset8`, the byte `0x82`, negative as a signed `i8`) sets 130 bytes:
   the length is `zext` to the loop's `i64` counter, so byte 129 of the `alloca` holds 7.
 * Refused, with the reason: a volatile `memset`, a call with a fast-math flag; a declaration with
   a promise the loop does not keep (`memory(none)`), with `noalias` on the byte operand (an
   attribute LLVM allows on pointers only), with an `i16` byte operand, or with a linkage keyword
   (`internal`) is no member `MemCall.ofDecl` reads, and stays: `Module.check` refuses the first
-  three as an unsupported intrinsic, and the well-formedness check the linkage (LangRef's
-  sentence), the whole messages checked. A declaration `MemCall.ofDecl` reads whose destination is
+  two as an unsupported intrinsic, the source module's type check (`Module.sourceBad`) the `i16`
+  one, called with an `i8`, and the well-formedness check the linkage (LangRef's sentence), the
+  whole messages checked. A declaration `MemCall.ofDecl` reads whose destination is
   marked `writeonly` twice (`twiceDecl`), called or not, and one whose parameter has a name index
-  the function's table lacks (`namelessParam`, built by hand) are refused by the expansion, with
-  the reasons `Module.check` gives (`Module.memDeclBad`).
+  the function's table lacks (`namelessParam`, built by hand) or whose header names the group
+  number 2^32 (`bigGroup`, built by hand) are refused by the expansion, with the reasons
+  `Module.check` gives (`Module.memDeclBad`).
 -/
 
 namespace MojoProofTest.MemFence
@@ -161,6 +168,33 @@ def namelessParam : String :=
     | .ok _ => "ok"
     | .error e => e
 
+/-- The import of the module of `declKernel` with the plain declaration of `@llvm.memset.p0.i64`
+(`MemCall.ofDecl` reads it) and no call, its header given the attribute group number `2 ^ 32`, a
+module the parser does not make: `"ok"` or the importer's message. -/
+def bigGroup : String :=
+  match parse (Target.nvptx.layoutLine ++ declKernel "declare void @llvm.memset.p0.i64(ptr, i8, \
+      i64, i1 immarg)" "").toUTF8 with
+  | .error e => e
+  | .ok m =>
+    let funcs := m.funcs.map fun f => if f.name != "llvm.memset.p0.i64" then f else
+      { f with group := some (2 ^ 32) }
+    match ({ m with funcs } : Module).expand >>= (·.check "") with
+    | .ok _ => "ok"
+    | .error e => e
+
+/-- An AMDGPU kernel that copies `len` bytes (the `i64` operand's text) from byte 8 of `%0` to
+byte 0 by `llvm.memcpy.p1.p1.i64`: `"ok"` or the importer's message. -/
+def amdCpy (len : String) : String :=
+  match importBytes (Target.amdgpu.layoutLine ++ "target triple = \"amdgpu9.42-amd-amdhsa\"\n\
+      define amdgpu_kernel void @k(ptr addrspace(1) %0) {\n\
+      %s = getelementptr i8, ptr addrspace(1) %0, i64 8\n\
+      call void @llvm.memcpy.p1.p1.i64(ptr addrspace(1) %0, ptr addrspace(1) %s, i64 " ++ len ++
+      ", i1 false)\n  ret void\n}\n\
+      declare void @llvm.memcpy.p1.p1.i64(ptr addrspace(1) noalias writeonly captures(none), \
+      ptr addrspace(1) noalias readonly captures(none), i64, i1 immarg)\n").toUTF8 with
+  | .ok _ => "ok"
+  | .error e => e
+
 /-- The failures of the tests of the module docstring. -/
 def failures : Array String :=
   checkWords "fence" [3, 4] (runText fenceKernel 1 one 2) ++
@@ -174,14 +208,25 @@ def failures : Array String :=
   checkWords "memcpy of 0 from null to undef" [5] (runText (declKernel cpyDecl
     "  call void @llvm.memcpy.p0.p0.i64(ptr undef, ptr null, i64 0, i1 false)\n") 1 one 1) ++
   checkWords "memcpy alone in the entry block" [0x01020304] (runText cpyOnly 1 one 1) ++
+  -- a buffer whose generic address is `2 ^ 64 - 16` (`runText`'s `addr` times the alignment 16):
+  -- the copy of 2 bytes from byte 14 to byte 15, whose destination's end wraps to 1, then the one
+  -- from byte 15 to byte 14, whose source's end wraps; the ranges share byte 15
+  checkFault "memcpy whose destination's end wraps" "unreachable"
+    (runText (memcpyKernel 15 14 2) 1 one 1 (addr := 2 ^ 60 - 1)) ++
+  checkFault "memcpy whose source's end wraps" "unreachable"
+    (runText (memcpyKernel 14 15 2) 1 one 1 (addr := 2 ^ 60 - 1)) ++
+  -- and the copy of disjoint ranges of a buffer at `2 ^ 64 - 64`, which ends at `2 ^ 64 - 1`
+  checkWords "memcpy at the top of the address space" [0x01020304, 0, 0x01020304, 0]
+    (runText (memcpyKernel 8 0 4) 1 one 4 (addr := 2 ^ 60 - 4)) ++
   checkWords "memset of an i8 length of 130" [7] (runText memset8 1 one 1) ++
   (if (importMsg (kernel
       "  call void @llvm.memset.p0.i64(ptr null, i8 0, i64 4, i1 true)\n")).endsWith
       "whose volatile flag is not i1 false (the semantics gives volatile accesses no meaning)"
     then #[] else #["volatile memset: not refused"]) ++
-  (if (importMsg (kernel
-      "  call fast void @llvm.memset.p0.i64(ptr null, i8 0, i64 4, i1 false)\n")).endsWith
-      "with fast-math flags" then #[] else #["memset with fast-math flags: not refused"]) ++
+  (if ((importMsg (kernel
+      "  call fast void @llvm.memset.p0.i64(ptr null, i8 0, i64 4, i1 false)\n")).splitOn
+      "Fast-math flags are only valid for calls that return supported floating-point types").length
+      > 1 then #[] else #["memset with fast-math flags: not refused"]) ++
   (if ((importMsg ("define ptx_kernel void @k(ptr addrspace(1) %0) {\n\
       call void @llvm.memset.p0.i64(ptr null, i8 0, i64 0, i1 false)\n  ret void\n}\n\
       declare void @llvm.memset.p0.i64(ptr, i8, i64, i1 immarg) #0\n\
@@ -192,14 +237,16 @@ def failures : Array String :=
 #guard failures == #[]
 
 -- A declaration with `noalias` on the byte operand, one with an `i16` byte operand and one with
--- the linkage `internal` stay in the module: the first two are refused as intrinsics the module
--- check does not read, the third by the well-formedness check (the whole messages)
+-- the linkage `internal` stay in the module: the first is refused as an intrinsic the module
+-- check does not read, the second by the source module's type check (the call passes an `i8`),
+-- the third by the well-formedness check (the whole messages)
 #guard importMsg (withDecl "declare void @llvm.memset.p1.i64(ptr addrspace(1) writeonly \
   captures(none), i8 noalias, i64, i1 immarg) #0") ==
   "unsupported intrinsic '@llvm.memset.p1.i64' (declared, not defined)"
 #guard importMsg (withDecl "declare void @llvm.memset.p1.i64(ptr addrspace(1) writeonly \
   captures(none), i16, i64, i1 immarg) #0") ==
-  "unsupported intrinsic '@llvm.memset.p1.i64' (declared, not defined)"
+  "type mismatch in '@k' (block '%1', statement 0): argument 1 of a call of \
+  @llvm.memset.p1.i64 written at type i8, declared i16"
 #guard importMsg (withDecl "declare internal void @llvm.memset.p1.i64(ptr addrspace(1) writeonly \
   captures(none), i8, i64, i1 immarg) #0") == "not well formed: the declaration of \
   '@llvm.memset.p1.i64' has the linkage internal, where LangRef (\"Linkage Types\") says \"It is \
@@ -221,6 +268,16 @@ def failures : Array String :=
 -- and so is one with a parameter whose name the function's table lacks (`Func.namesBad`)
 #guard namelessParam == "not well formed: the local %0 defined in @llvm.memset.p1.i64 has no \
   name in the function's table, which the printer writes %\"\" and the lexer refuses"
+-- and so is one whose header names an attribute group number of 2^32 or more (`Func.groupBad`)
+#guard bigGroup == "unsupported: the attribute group number #4294967296 does not fit 32 bits, \
+  where llvm-as 15 and 24 read it modulo 2^32, as another group"
+
+-- An AMDGPU `memcpy` of a constant length 0 is left out and imports; at another length the
+-- expansion's `addrspacecast` to the generic space is refused off NVPTX (`Module.offTargetAt`)
+#guard amdCpy "0" == "ok"
+#guard amdCpy "4" == "unsupported: an addrspacecast in a module whose triple is not NVPTX's: \
+  the semantics converts an address between address spaces by PTX's windows only (PTX ISA 9.5 \
+  section 6.4.1.1)"
 
 -- `fence monotonic` is refused at its line with LangRef's sentence.
 #guard match parse (kernel "  fence monotonic\n").toUTF8 with

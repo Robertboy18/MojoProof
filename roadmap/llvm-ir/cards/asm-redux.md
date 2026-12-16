@@ -14,7 +14,7 @@ level: L0
 
 ## Rule
 
-The importer accepts a call of each of the 34 forms of `ReduxAsm.all` (`ReduxAsm.ofText?`: the template and constraints exactly; MojoProofTest/AsmForms.lean lists them, with their result types `float`, `i32`). The importer reads each call before the semantics as a call of the NVVM intrinsic `llvm.nvvm.redux.sync.<op>` of the same operation (`Module.expandRedux`, the `redux` family of `Intrinsic`; docs/TRUST.md T28). The card is L0 all the same: MojoProofTest/Modelled.lean runs no kernel of the call itself. The declarations: `MojoProof.LLVM.ReduxAsm`, `MojoProof.LLVM.ReduxAsm.ofText?`, `MojoProof.LLVM.Module.expandRedux`, `MojoProof.LLVM.Module.expandAsm`. The quote is the first sentence of PTX ISA's section on `redux`, the instruction the string holds.
+The importer accepts a call of each of the 34 forms of `ReduxAsm.all` (`ReduxAsm.ofText?`: the template and constraints exactly; MojoProofTest/AsmForms.lean lists them, with their result types `float`, `i32`). The importer reads each call before the semantics as a call of the NVVM intrinsic `llvm.nvvm.redux.sync.<op>` of the same operation (`Module.expandRedux`, the `redux` family of `Intrinsic`; docs/TRUST.md T28). The card is L0 all the same: MojoProofTest/Modelled.lean runs no kernel of the call itself. The declarations: `MojoProof.LLVM.ReduxAsm`, `MojoProof.LLVM.ReduxAsm.ofText?`, `MojoProof.LLVM.Module.expandRedux`, `MojoProof.LLVM.Module.expandAsm`. The quote is the first sentence of PTX ISA's section on `redux.sync`, the instruction the string holds.
 
 ## Corpus
 

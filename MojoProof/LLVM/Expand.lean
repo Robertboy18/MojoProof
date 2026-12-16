@@ -1,4 +1,5 @@
 import MojoProof.LLVM.Asm
+import MojoProof.LLVM.ImportMd
 import MojoProof.LLVM.Printer
 import MojoProof.LLVM.Target
 import MojoProof.Sem.Value
@@ -315,20 +316,38 @@ def Func.expandRedux (fn : Func) : Except String (Func × List Redux) := do
     bs := bs.push { b with stmts := out }
   return ({ fn with blocks := bs }, used)
 
+/-- The first attribute of function `f` of module `m` that the declaration an expansion adds for
+its calls does not have, when the expansion reuses `f` instead: a result attribute, a parameter
+attribute, or a function attribute (`Func.attrs`) not in `fnAttrs`, the added declaration's;
+`none` when `f` has no other. The call the expansion writes would read such an attribute (a
+`noundef` result makes a poison one undefined behavior, say), which the inline PTX does not have,
+so `Module.expandRedux` and `Module.expandCvt` refuse to reuse `f` then. -/
+def Func.extraAttr (m : Module) (fnAttrs : List Attr) (f : Func) : Option Attr :=
+  f.retAttrs.head? <|> (f.params.flatMap (·.attrs)).head? <|>
+    (f.attrs m).find? (!fnAttrs.contains ·)
+
 /-- Module `m` with every inline-PTX warp reduction read as the call of its NVVM intrinsic
 (`Func.expandRedux`), and for each intrinsic so called that `m` has no function of that name, its
-declaration `declare <t> @llvm.nvvm.redux.sync.<op>(<t>, i32)` appended, in one new attribute
-group (numbered one past the largest of `m`'s) of the one attribute `convergent`, the property
-LLVM gives the intrinsics (llvm/include/llvm/IR/IntrinsicsNVVM.td, "REDUX.SYNC": `IntrProperties =
-[IntrConvergent, IntrInaccessibleMemOnly, IntrNoCallback]`) that `Func.check` asks of a
-collective; `m` itself when no function calls one. A function of `m` with the intrinsic's name is
-not replaced: `Module.check` reads it as any declaration. -/
+declaration `declare <t> @llvm.nvvm.redux.sync.<op>(<t>, i32)` appended, in one new attribute group
+(`Module.freshGroup`: numbered past every group `m` defines or a header refers to) of the one
+attribute `convergent`, the property LLVM gives the intrinsics
+(llvm/include/llvm/IR/IntrinsicsNVVM.td, "REDUX.SYNC": `IntrProperties = [IntrConvergent,
+IntrInaccessibleMemOnly, IntrNoCallback]`) that `Func.check` asks of a collective; `m` itself when
+no function calls one. A function of `m` with the intrinsic's name is not replaced: `Module.check`
+reads it as any declaration. Refused when such a function has an attribute but `convergent`
+(`Func.extraAttr`), which the call written for the inline PTX would read. -/
 def Module.expandRedux (m : Module) : Except String Module := do
   unless m.funcs.any (·.blocks.any (·.stmts.any (·.reduxAsm?.isSome))) do return m
   let rs ← m.funcs.mapM Func.expandRedux
   let used := rs.foldl (fun acc (_, us) => acc ++ us.filter (!acc.contains ·)) []
   let missing := used.filter fun o => !m.funcs.any (·.name == o.llvmName)
-  let g := (m.attrGroups.foldl (fun k (n, _) => max k (n + 1)) 0)
+  for o in used do
+    if let some f := m.funcs.find? (·.name == o.llvmName) then
+      if let some x := f.extraAttr m [.flag "convergent"] then
+        throw s!"unsupported: an inline-PTX warp reduction in a module whose @{o.llvmName} has \
+          the attribute {Printer.attr x}, which the call written for the inline PTX would read, \
+          where the declaration the expansion adds has none but convergent"
+  let g := m.freshGroup
   let decl (o : Redux) : Func :=
     { linkage := [], cconv := none, retAttrs := [], ret := o.ty, name := o.llvmName,
       params := [⟨o.ty, [], none⟩, ⟨.int 32, [], none⟩], group := some g, names := #[],
@@ -394,7 +413,8 @@ def Func.expandCvt (fn : Func) : Except String Func := do
 /-- Module `m` with every function's calls of a member of `CvtAsm` written as intrinsic calls
 (`Func.expandCvt`), and a declaration of each intrinsic so called that `m` does not declare
 (no attributes, LLVM's signature, `Intrinsic.sig`); `m` itself when no function has such a call.
-An error names a function of the intrinsic's name that is not a declaration of that signature. -/
+An error names a function of the intrinsic's name that is not a declaration of that signature, or
+one with an attribute (`Func.extraAttr`), which the call written for the inline PTX would read. -/
 def Module.expandCvt (m : Module) : Except String Module := do
   let used := CvtAsm.all.filter fun a =>
     m.funcs.any (·.blocks.any (·.stmts.any fun st => (st.cvtAsm?.map (·.1)) == some a))
@@ -409,6 +429,10 @@ def Module.expandCvt (m : Module) : Except String Module := do
       unless f.blocks.isEmpty && f.ret == ret && f.params.map (·.ty) == ps do
         throw s!"unsupported: the inline PTX {Printer.quote a.text.1} in a module whose @{g} is \
           not the declaration of the intrinsic's signature"
+      if let some x := f.extraAttr m [] then
+        throw s!"unsupported: the inline PTX {Printer.quote a.text.1} in a module whose @{g} has \
+          the attribute {Printer.attr x}, which the call written for the inline PTX would read, \
+          where the declaration the expansion adds has none"
     | none =>
       let d : Func := { linkage := [], cconv := none, retAttrs := [], ret, name := g,
                         params := ps.map fun t => ⟨t, [], none⟩, group := none, names := #[],

@@ -1,5 +1,6 @@
 import MojoProofTest.Eval
 import MojoProofTest.SymStatic
+import MojoProofTest.StartDecls
 
 /-!
 # The importer's rules for immediate arguments, `switch` conditions, `llvm.` globals, repeated
@@ -7,7 +8,8 @@ import MojoProofTest.SymStatic
 at run time
 
 Each test is by evaluation, at build time (`#guard_msgs`), on a small module; each result is the
-import's verdict (`MojoProofTest.SymStatic.importMsg`: "ok", or the refusal) or a run of a kernel
+import's verdict (`MojoProofTest.SymStatic.importMsg`: "ok", or the refusal; the source module's
+tests take the whole importer's, `MojoProofTest.StartDecls.importMsg`) or a run of a kernel
 (`runText`: `Grid.start`, then `Grid.run`, on one block, with a buffer of 64 bytes as `%0`). The
 results are for these modules only; the checks themselves are `Module.check`'s for every module.
 
@@ -49,6 +51,34 @@ results are for these modules only; the checks themselves are `Module.check`'s f
 * One-lane pointer casts at run time (`bitcast`, `Val.lane0`): `ptr` to `<1 x ptr>` and back, on
   the buffer's generic address and on null, then the store of `extractelement` of the vector's lane
   through the result, or a comparison with null: each kernel stores its word.
+* The source module before the expansions (`Module.sourceBad`): a kernel of parameter `i32 %x`
+  whose one statement is `llvm.memcpy.p0.p0.i64(ptr %x, ptr null, i64 0, i1 false)`, a call the
+  memory expansion drops at its literal length 0, is refused for the call's operand 0, `%x` at
+  `ptr`; the same call with `ptr poison` for `%x` imports. With the constant
+  `getelementptr ([1 x void], ptr null, i64 1)` as its destination the text is refused by the
+  parser (an array of an element with no size, LangRef "Array Type"), and the parsed module of
+  the `[1 x i8]` call with its source type set to `[1 x void]` by hand is refused by
+  `Module.expand` (`Func.tyBadAt`), the type and the statement named; at `[1 x i8]` it imports
+  and expands to a kernel with no statement. A module whose kernel names the defined
+  group `#0` and whose called declaration of `llvm.nvvm.barrier.cta.sync.aligned.all(i32)` names
+  the undefined group `#1` is refused, the group and the declaration named, with and without an
+  inline-PTX warp reduction in the kernel (whose expansion adds a group); the ID the expansion
+  would give that group (`Module.freshGroup`) is 2, past the referenced `#1`, and with `#1`
+  defined the reduction's module imports.
+* A caller block the semantics does not place, in which a `memset` wraps. The kernel is imported
+  at NVPTX's layout and run at one whose space 3 has 16-bit pointers, so a 16-bit index
+  (`atLayout`; a caller block of `2 ^ 32` bytes at NVPTX's 32-bit space 3 is out of reach of an
+  evaluation, since the start reads every byte of a caller block, `Mem.namesBelow`). A live
+  writable block of space 3 of `2 ^ 16` bytes, and a 2-byte `memset` of 7 from offset
+  `2 ^ 16 - 1`: the first byte is at that offset (the loop's index 0 keeps the pointer) and the
+  second at offset 0 (`2 ^ 16` reduced at the index width), so the run writes byte 0 of the block,
+  which LangRef's call ("fill "len" bytes of memory starting at the destination location") does
+  not, and does not fault. In a block of `2 ^ 15` bytes the same `memset` from its last byte
+  faults out of bounds (offset `2 ^ 15` reduces to `-2 ^ 15`). docs/TRUST.md T31's claim holds for
+  placed blocks and caller blocks of fewer than `2 ^ w` bytes only: a wrap with no fault starts
+  from an offset of at least `2 ^ w - 1`. LangRef ("Allocated Objects") makes a size past the
+  largest signed integer of the index width, `2 ^ (w - 1) - 1` (32,767 at `w = 16`), undefined
+  behavior; every block the semantics places is below `2 ^ (w - 1)` bytes (`Sem.placed`).
 -/
 
 namespace MojoProofTest.ImportRules
@@ -341,5 +371,125 @@ Attributes": "Function attributes are set to communicate additional information 
 #guard (importMsg (groupAttrs "noundef")).startsWith
   "not well formed: the attribute group #0 holds noundef, an attribute LangRef"
 #guard ((importMsg (groupAttrs "noundef")).splitOn "pre-LLVM-16").length == 1
+
+/-! ## The source module before the expansions -/
+
+/-- A kernel of parameter `i32 %x` whose one statement is a `memcpy` of literal length 0 to
+`dst`. -/
+def zeroCpy (dst : String) : String :=
+  "define ptx_kernel void @k(i32 %x) {\n\
+    call void @llvm.memcpy.p0.p0.i64(ptr " ++ dst ++ ", ptr null, i64 0, i1 false)\n\
+    ret void\n}\n\
+  declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg)\n"
+
+-- `%x`, an `i32`, at a `ptr` operand of the call: refused, the operand named; `ptr poison`
+-- imports (the call is a no-op).
+#guard let e := StartDecls.importMsg (zeroCpy "%x")
+  (e.splitOn "type mismatch in '@k'").length == 2 &&
+    (e.splitOn "statement 0, operand 0").length == 2 && (e.splitOn "%x").length > 1
+#guard StartDecls.importMsg (zeroCpy "poison") == "ok"
+
+-- A constant `getelementptr` of source type `[1 x void]` at the call's operand: refused by the
+-- parser (an array of an element with no size, "Array Type"); `[1 x i8]` imports (the call is a
+-- no-op); and `Ty.langBad` refuses an array and a struct of an element with no size.
+#guard let e := StartDecls.importMsg (zeroCpy "getelementptr ([1 x void], ptr null, i64 1)")
+  (e.splitOn "an array of void, label or metadata elements").length == 2 &&
+    (e.splitOn "elementtype may be any type with a size").length == 2
+#guard StartDecls.importMsg (zeroCpy "getelementptr ([1 x i8], ptr null, i64 1)") == "ok"
+#guard (Ty.arr 1 .void).langBad && (Ty.struct [.int 8, .label]).langBad &&
+  (Ty.arr 2 (.arr 1 .metadata)).langBad && !(Ty.arr 1 (.int 8)).langBad &&
+  !(Ty.struct [.int 8, .arr 0 (.int 32)]).langBad
+
+/-- Module `m` with each constant `getelementptr` at a call's argument given the source type
+`t`, a hand-built module (the parser refuses `[1 x void]` in the text). -/
+def gepSrc (t : Ty) (m : Module) : Module :=
+  { m with funcs := m.funcs.map fun f => { f with blocks := f.blocks.map fun b =>
+    { b with stmts := b.stmts.map fun st => match st.inst with
+      | .call fm r c args => { st with inst := .call fm r c (args.map fun
+          | (.mk ty (.gep g _ bv ix), attrs) => (.mk ty (.gep g t bv ix), attrs)
+          | a => a) }
+      | _ => st } } }
+
+-- On the parsed module with the source type set to `[1 x void]` by hand, `Module.expand` refuses
+-- the call before the expansion drops it (`Module.sourceBad`, `Func.tyBadAt`), naming the type
+-- and the statement; at `[1 x i8]` it expands to a module with no call.
+#guard match parse (Target.nvptx.layoutLine ++
+    zeroCpy "getelementptr ([1 x i8], ptr null, i64 1)").toUTF8 with
+  | .ok m => (match (gepSrc (.arr 1 .void) m).expand with
+      | .error e => (e.splitOn "of type [1 x void], which has no size").length == 2 &&
+        (e.splitOn "statement 0").length == 2
+      | .ok _ => false) &&
+    (match (gepSrc (.arr 1 (.int 8)) m).expand with
+      | .ok e => e.funcs.all (·.blocks.all (·.stmts.isEmpty))
+      | .error _ => false)
+  | .error _ => false
+
+/-- The kernel with the defined group `#0` calling `@llvm.nvvm.barrier.cta.sync.aligned.all`,
+whose declaration names group `#g` (`groups` the module's `attributes` lines), after an inline-PTX
+warp reduction of word 0 when `redux`. -/
+def danglingGroup (redux : Bool) (g : Nat) (groups : String) : String :=
+  "define ptx_kernel void @k(ptr addrspace(1) %0) #0 {\n" ++
+  (if redux then "  %a = load i32, ptr addrspace(1) %0, align 4\n\
+    %b = call i32 asm sideeffect \"redux.sync.add.u32 $0, $1, $2;\", \"=r,r,i\"(i32 %a, i32 -1)\n\
+    store i32 %b, ptr addrspace(1) %0, align 4\n" else "") ++
+  "  call void @llvm.nvvm.barrier.cta.sync.aligned.all(i32 0)\n  ret void\n}\n\
+  declare void @llvm.nvvm.barrier.cta.sync.aligned.all(i32) #" ++ toString g ++ "\n" ++ groups
+
+/-- The groups of `danglingGroup`: `#0` only. -/
+def group0 : String := "attributes #0 = { nounwind }\n"
+
+-- the dangling `#1` is refused, named, with and without the reduction
+#guard [false, true].all fun r => StartDecls.importMsg (danglingGroup r 1 group0) ==
+  "not well formed: '@llvm.nvvm.barrier.cta.sync.aligned.all' refers to the attribute group #1, \
+    which the module does not define, where LangRef (\"Attribute Groups\") reads a reference as \
+    the group of that ID"
+-- the ID an added group takes is past every defined and every referenced one
+#guard match parse (Target.nvptx.layoutLine ++ danglingGroup true 1 group0).toUTF8 with
+  | .ok m => m.freshGroup == 2
+  | .error _ => false
+-- with `#1` defined as `convergent`, the reduction's module imports
+#guard StartDecls.importMsg (danglingGroup true 1 (group0 ++ "attributes #1 = { convergent }\n")) ==
+  "ok"
+
+/-! ## A wrapped `memset` in a caller block of `2 ^ 16` bytes at a 16-bit index -/
+
+/-- A kernel that sets the 2 bytes from its `ptr addrspace(3)` parameter to 7 by `llvm.memset`. -/
+def wrapSet : String :=
+  "define ptx_kernel void @k(ptr addrspace(3) %d) {\n\
+    call void @llvm.memset.p3.i32(ptr addrspace(3) %d, i8 7, i32 2, i1 false)\n\
+    ret void\n}\n\
+  declare void @llvm.memset.p3.i32(ptr addrspace(3), i8, i32, i1 immarg)\n"
+
+/-- The layout of the wrap test: 64-bit generic pointers, 16-bit pointers of space 3. -/
+def wrapLayout : Program → Program := atLayout "e-p:64:64-p3:16:16"
+
+-- the layout parses (`atLayout` keeps NVPTX's on a parse error), with 16-bit space-3 pointers
+#guard (Layout.parse "e-p:64:64-p3:16:16").toOption.map (·.ptr 3) == some (16, 16)
+
+/-- `wrapSet` imported at NVPTX's layout and run at `wrapLayout` on one thread with a live
+writable block of space 3 and `size` bytes (block 1, at address 0 of space 3 and generic address
+`2 ^ 40`) whose bytes are undefined, its parameter the pointer to offset `size - 1` of it: the
+bytes at offsets 0 and `size - 1` after the run (`none` for an undefined one), or the fault. -/
+def wrapRun (size : Nat) : Except String (Option Nat × Option Nat) := do
+  let prog := wrapLayout (← importBytes (Target.nvptx.layoutLine ++ wrapSet).toUTF8)
+  let (m0, b) := ({} : Mem).alloc prog.layout 3 size 4 true false .all 0 (2 ^ 38)
+  let (l, L, _, g, ctx) ← startText wrapSet 1 (fun _ => [.ptr ⟨b, size - 1⟩]) (m0 := m0)
+    (edit := wrapLayout)
+  let g ← (g.run L ctx 1000 10).mapError err
+  let byte (o : Nat) : Except String (Option Nat) :=
+    match g.mem.load l default 3 (.int 8) ⟨b, o⟩ (some 1) with
+    | .ok v => pure v.word?
+    | .error e => throw (err e)
+  return (← byte 0, ← byte (size - 1))
+
+-- in `2 ^ 16` bytes the second byte wrapped to offset 0: both bytes are 7, and the run did not
+-- fault
+#guard match wrapRun (2 ^ 16) with
+  | .ok (some 7, some 7) => true
+  | _ => false
+-- in `2 ^ 15` bytes the second byte is out of bounds
+#guard match wrapRun (2 ^ 15) with
+  | .error e => e == err (.ub "access out of bounds")
+  | .ok _ => false
 
 end MojoProofTest.ImportRules

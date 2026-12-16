@@ -16,9 +16,14 @@ The relations (`approxOk`), evaluated on words:
   is that word; at `128`, whose `2 ^ 128` rounds to `+∞`, `+∞` and the largest finite word; at
   `-200`, whose `2 ^ -200` rounds to `+0`, both zeros; the table: `-∞` to `+0`, `±0` and a
   subnormal to `+1`, `+∞` to `+∞`, a NaN to a NaN.
-* `lg2`: at `4` the word `2` and not `2 + 2 ^ -18`; at `1` the word `2 ^ -23` and not `2 ^ -21`
-  (a zero word at `1` is not evaluated here: its bound `2 ^ -22 + 2 ^ -126` makes `lg2Cmp 1`
-  raise `1` to the power `2 ^ 126`); the table: `±0` to `-∞`, `-1` to a NaN, `+∞` to `+∞`.
+* `lg2`: at `4` the word `2` and not `2 + 2 ^ -18`; at `1` the words `2 ^ -23`, `2 ^ -24`,
+  `-2 ^ -23`, the least normal word and both zeros (the zero words' bound `2 ^ -22 + 2 ^ -126`
+  decided by the bounded comparator `lg2Cmp`, in milliseconds), and not `2 ^ -21`; the fallback
+  is `+0` at `1`, `2` at `4`, `1` at `2`, `0x3f15c01a` (the nearest-even rounding of `log₂ 1.5`)
+  at `1.5`, `128` at the largest finite word and `-126` at the least normal one; FloatLib's
+  enclosures of `log a` that `lg2Cmp` uses (`lg2Deg`) are narrower than `2 ^ -50` at nine
+  operands from `2 ^ -149` to the largest finite word, and the one of `log 2` than `2 ^ -60`; the
+  table: `±0` to `-∞`, `-1` to a NaN, `+∞` to `+∞`.
 * `sqrt`: at `4` the words `2` and one above, and not two above; the table: `-0` to `-0`, `-1` to
   a NaN; the fallback at `2` is `0x3fb504f3`.
 
@@ -104,6 +109,19 @@ open MojoProofTest.FloatCvt (funcNames)
 #guard !approxOk .lg2 (f32 0x40800000) (f32 0x40000010)
 #guard approxOk .lg2 (f32 0x3f800000) (f32 0x34000000)
 #guard !approxOk .lg2 (f32 0x3f800000) (f32 0x35000000)
+#guard [0x00000000, 0x80000000, 0x33800000, 0xb4000000, 0x00800000].all fun n =>
+  approxOk .lg2 (f32 0x3f800000) (f32 n)
+#guard (approx .lg2 (f32 0x3f800000) 0x35000000).toNatBits == 0
+#guard (approx .lg2 (f32 0x40800000) 0x40000010).toNatBits == 0x40000000
+#guard (approx .lg2 (f32 0x40000000) 0x40000010).toNatBits == 0x3f800000
+#guard (approx .lg2 (f32 0x3fc00000) 0x7f800000).toNatBits == 0x3f15c01a
+#guard (approx .lg2 (f32 0x7f7fffff) 0x7f800000).toNatBits == 0x43000000
+#guard (approx .lg2 (f32 0x00800000) 0x7f800000).toNatBits == 0xc2fc0000
+#guard [(1 : ℚ), 4, 3 / 2, 2, 2 ^ 100, 1 / 2 ^ 100, 2 ^ 127 * (2 - 1 / 2 ^ 23), 1 / 2 ^ 126,
+    1 / 2 ^ 149].all fun a =>
+  let I := FloatLib.Numerics.Enclosure.log a lg2Deg
+  I.hi - I.lo < 1 / 2 ^ 50
+#guard let J := FloatLib.Numerics.Enclosure.log 2 lg2Deg; J.hi - J.lo < 1 / 2 ^ 60
 #guard [0x00000000, 0x80000000].all fun n => approxOk .lg2 (f32 n) (f32 0xff800000)
 #guard approxOk .lg2 (f32 0xbf800000) (f32 0x7fc00000)
 #guard approxOk .lg2 (f32 0x7f800000) (f32 0x7f800000)

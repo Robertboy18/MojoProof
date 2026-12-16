@@ -30,6 +30,9 @@ after phase, with loops and collective calls inside them run as they come.
   the admission `Kernel.admitsRun … fuel phases` for the observation of the blocks: the run is a
   run of `Grid.Step`s to a done grid (`Grid.run_reach`, `Grid.run_done`), and Theorem 0
   (`Grid.start_done_sound`) makes the start's grid sound from that one run, for every schedule.
+* `MojoProof.Sem.Kernel.runStores`: the same run writes memory (more write accesses in its trace
+  than at the start), decided by evaluation; the sweep's witness search asks it of the launch it
+  chose.
 
 What it does not say: anything about a launch, choice or oracle the evaluation was not run at (no
 family of launches, no footprint), and nothing about the output's value. It asks nothing of the
@@ -58,6 +61,24 @@ def Kernel.admitsRun (prog : Program) (fn : Func) (L : Launch) (args : List Val)
   | .ok (g, c) => match g.run L c fuel phases with
     | .ok z => !MojoProof.Core.racyByKey sig (z.mem.trace.map (Event.toCore L)).reverse &&
         MojoProof.Core.kept sig (z.mem.trace.map (Event.toCore L)).reverse
+    | .error _ => false
+  | .error _ => false
+
+/-- **The grid's run writes memory**, for every program `prog`, kernel `fn`, launch `L`, arguments
+`args`, memory `m`, fuel, number of phases, choice `ch` and oracle `ω`: `Grid.start` at `ch` and
+`ω` gives grid `g` and contexts `c`, `Grid.run L c fuel phases g` returns a grid `z`, and `z`'s
+memory trace holds more write accesses than `g`'s. A test decided by evaluation, as
+`Kernel.admitsRun`; the sweep's witness search (scripts/SafeSweep.lean's `--search`) asks it of a
+launch it chose, so that a launch at which no thread writes is not taken. It is about that one run,
+not a statement about every schedule. -/
+def Kernel.runStores (prog : Program) (fn : Func) (L : Launch) (args : List Val) (m : Mem)
+    (fuel phases : Nat) (ch : Nat → Nat) (ω : Nat → Nat → Nat) : Bool :=
+  let writes (t : List Event) : Nat := t.countP fun
+    | .access a => a.write
+    | .barrier _ => false
+  match Grid.start prog fn L args m ch ω with
+  | .ok (g, c) => match g.run L c fuel phases with
+    | .ok z => decide (writes g.mem.trace < writes z.mem.trace)
     | .error _ => false
   | .error _ => false
 

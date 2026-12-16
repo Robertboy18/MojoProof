@@ -28,18 +28,19 @@ import sweep_test_order
 import sweep_test_scope
 import sweep_test_table
 import sweep_test_witness
+import sweep_search
 
 # the number of checks `self_test` runs (each call of its `check`, a check in a loop once per
 # round) at the tree that last added one: a run of fewer fails, so a check removed or skipped
 # is seen; a change that adds checks raises it to the new count
-FLOOR = 501
+FLOOR = 504
 
 # the parts, in the order their checks run: before the temporary directory, in it, after it
 BEFORE = (sweep_test_keep.part_names, sweep_test_compile.part_targets,
           sweep_test_order.part_launches, sweep_test_table.part_rows, sweep_test_order.part_graph,
           sweep_test_table.part_counts, sweep_test_order.part_states,
           sweep_test_witness.part_witness, sweep_test_bind.part_statements,
-          sweep_test_bind.part_names)
+          sweep_test_bind.part_names, sweep_search.part_search)
 INSIDE = (sweep_test_compile.part_child, sweep_test_keep.part_step, sweep_test_keep.part_identity,
           sweep_test_deps.part_deps,
           sweep_test_compile.part_signals, sweep_test_keep.part_cut,

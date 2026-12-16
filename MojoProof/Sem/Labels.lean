@@ -16,10 +16,11 @@ a constant is skeleton.
   `getelementptr` bases and indices, `alloca` counts, `extractelement` and `insertelement`
   indices, `shufflevector` masks, and the arguments of intrinsic calls, but a `shfl.sync`'s
   exchanged value (its second argument) and the operands of `maxnum`, `minnum`, `rsqrt.approx`,
-  `rcp.approx` and the 8-bit conversions;
+  `rcp.approx`, the 8-bit conversions and NVVM's `fabs`;
 - (O2) a statement with a skeleton result has skeleton operands and reads no payload choice
   (`Scope.ch`): it is not `fadd`, `fsub`, `fmul`, `fdiv`, `frem`, `fpext`, `fptrunc`, `maxnum`,
-  `minnum`, `rsqrt.approx`, `rcp.approx` or an 8-bit conversion, and a call to a defined function
+  `minnum`, `rsqrt.approx`, `rcp.approx`, an 8-bit conversion or NVVM's `fabs`, and a call to a
+  defined function
   with a payload result (`lab.ret`) has a payload result register;
 - (O3) a statement with a payload result is an operation of `Op.Total` on operands that are
   registers or skeleton (`TValue.payOk`; LLVM's constants hold no register), skeleton at the
@@ -27,12 +28,12 @@ a constant is skeleton.
   skeleton if `BinOp.skelB`; `fbin`, `fneg` and `fcmp` without `nnan` and `ninf`; every `icmp`,
   cast but `zext nneg` and `uitofp nneg` (`CastOp.nneg`: their poison reads the operand's sign
   bit), `select`, `phi`, `extractvalue`, `insertvalue`, `extractelement`, `insertelement` and
-  `shufflevector`; `maxnum`, `minnum`, `rsqrt.approx`, `rcp.approx` and the 8-bit conversions
-  without `nnan` and `ninf`; a
+  `shufflevector`; `maxnum`, `minnum`, `rsqrt.approx`, `rcp.approx`, the 8-bit conversions and
+  NVVM's `fabs` without `nnan` and `ninf`; a
   `shfl.sync`; a call to a defined function; an intrinsic call on skeleton arguments, an `alloca`
   or `getelementptr`, whose results are equal in the two runs; and a `load` of a data type
   (`Ty.data`). The declaration of a `maxnum`, `minnum`, `rsqrt.approx`, `rcp.approx`, an 8-bit
-  conversion or `shfl.sync` with a
+  conversion, NVVM's `fabs` or `shfl.sync` with a
   payload result has no `range` attribute on its result or parameters (`withAttrs` in `exec` and
   `resumeAll` would read the value; a waiting shuffle's arguments are related only up to its
   exchanged value, `Status.Skel`). A stored value, a payload argument and a returned payload
@@ -43,6 +44,8 @@ a constant is skeleton.
   a function the module does not have are registers or skeleton (`exec` evaluates them before it
   refuses the call); a call of inline assembly passes (`exec` refuses it before it evaluates
   anything). A call through a pointer has no form in the AST (`Callee`): the parser refuses it.
+  An atomic load or store fails `Labels.stmtOk`: the importer writes each as a plain access
+  (`Module.expandAtomic`), so a program it imports has none.
 
 The kernel's parameters need no condition: the two runs take the same arguments. Payload enters
 through memory.
@@ -119,6 +122,7 @@ def Labels.stmtOk (lab : Labels) (prog : Program) (fn : Func) (st : Stmt) : Bool
   | .insertelement v e i => sk i && ops [v, e]
   | .shufflevector a b m => sk m && ops [a, b]
   | .fence .. => true
+  | .loadAtomic .. | .storeAtomic .. => false
   | .call fm _ (.fn g) args => match prog.module.funcs.find? (·.name == g) with
     | none => args.all (·.1.payOk P)
     | some h =>
@@ -129,7 +133,7 @@ def Labels.stmtOk (lab : Labels) (prog : Program) (fn : Func) (st : Stmt) : Bool
         | some (.shfl _) => (!pr || noRange) && args.zipIdx.all fun ((a, _), j) =>
           sk a || j == 1 && pr && a.payOk P
         | some .rsqrtApprox | some .rcpApprox | some (.approx _) | some (.f8x2ToF16x2 _)
-        | some (.ffToF8x2 _) =>
+        | some (.ffToF8x2 _) | some (.nvvmFabs _) =>
           pr && flags fm && noRange && ops (args.map (·.1))
         | _ => args.all (sk ·.1)
       else (!lab.ret g || pr) && args.zipIdx.all fun ((a, _), j) =>

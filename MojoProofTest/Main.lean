@@ -16,7 +16,7 @@ import MojoProofTest.SymStatic
    float`, `fadd contract i32`, `icmp eq float`, `fcmp oeq i32`) and of the `label` result and
    parameter, without the refused construct, are accepted: `#guard`s). At build
    time (`#guard_msgs`): a type with no size written inside a constant operand is refused, the
-   constant `getelementptr ([0 x void], ptr null, i64 0)` as a `store`'s value (`unsizedGep`) and
+   constant `getelementptr (void, ptr null, i64 0)` as a `store`'s value (`unsizedGep`) and
    inside each other constant form and place (`constForms`), each accepted with `[0 x i8]`.
    Also at build time, the import's verdict (`MojoProofTest.SymStatic.importMsg`: the parse,
    then `Module.check`; the message checked): the static check
@@ -92,7 +92,10 @@ def entryBranchTwin : String :=
 #guard importBytes (Target.nvptx.layoutLine ++ entryBranchTwin).toUTF8 matches .ok _
 
 /-- A kernel whose entry block starts with a `phi`, which LangRef ("Functions") forbids (the entry
-block has no predecessors) and `Module.check` refuses. -/
+block has no predecessors). The importer's source check refuses it first: the `phi`'s one pair names
+`%dead`, which does not branch to the entry block (a pair whose block does branch there is a branch
+to the entry block). `Module.check`'s own rule for it is tested at the start, in
+`MojoProofTest.StartAttrs`. -/
 def entryPhi : String :=
   "define ptx_kernel void @k() {\nentry:\n  %v = phi i32 [0, %dead]\n  ret void\n" ++
   "dead:\n  ret void\n}\n"
@@ -208,17 +211,17 @@ def constStore (t c : String) : String :=
 /-- The constant `getelementptr` of source type `t` from `null` by `i64 0`. -/
 def nullGep (t : String) : String := s!"getelementptr ({t}, ptr null, i64 0)"
 
-/-- A kernel storing a constant `getelementptr` of source type `[0 x void]`, which has no size
-(LangRef, "Array Type"), though both of the `store`'s operands are of type `ptr`; it is
-`constStore "ptr" (nullGep "[0 x void]")`. -/
+/-- A kernel storing a constant `getelementptr` of source type `void`, which has no size
+(LangRef, "Void Type"), though both of the `store`'s operands are of type `ptr`; it is
+`constStore "ptr" (nullGep "void")`. -/
 def unsizedGep : String :=
   "define ptx_kernel void @k(ptr %out) {\nentry:\n" ++
-  "  store ptr getelementptr ([0 x void], ptr null, i64 0), ptr %out, align 8\n  ret void\n}\n"
+  "  store ptr getelementptr (void, ptr null, i64 0), ptr %out, align 8\n  ret void\n}\n"
 
-#guard unsizedGep = constStore "ptr" (nullGep "[0 x void]")
+#guard unsizedGep = constStore "ptr" (nullGep "void")
 
 /--
-info: "operand or result of type [0 x void], which has no size, in '@k' (block '%entry',
+info: "operand or result of type void, which has no size, in '@k' (block '%entry',
 statement 0)"
 -/
 #guard_msgs (whitespace := lax) in
@@ -250,28 +253,28 @@ def constForms (t : String) : List (String × String) :=
    ("global", s!"@q = global ptr {g}\n")]
 
 /--
-info: [("gep base", "operand or result of type [0 x void], which has no size, in '@k'
+info: [("gep base", "operand or result of type void, which has no size, in '@k'
   (block '%entry', statement 0)"),
-  ("gep index", "operand or result of type [0 x void], which has no size, in '@k'
+  ("gep index", "operand or result of type void, which has no size, in '@k'
   (block '%entry', statement 0)"),
-  ("cast", "operand or result of type [0 x void], which has no size, in '@k'
+  ("cast", "operand or result of type void, which has no size, in '@k'
   (block '%entry', statement 0)"),
-  ("vector", "operand or result of type [0 x void], which has no size, in '@k'
+  ("vector", "operand or result of type void, which has no size, in '@k'
   (block '%entry', statement 0)"),
-  ("array", "operand or result of type [0 x void], which has no size, in '@k'
+  ("array", "operand or result of type void, which has no size, in '@k'
   (block '%entry', statement 0)"),
-  ("struct", "operand or result of type [0 x void], which has no size, in '@k'
+  ("struct", "operand or result of type void, which has no size, in '@k'
   (block '%entry', statement 0)"),
-  ("splat", "operand or result of type [0 x void], which has no size, in '@k'
+  ("splat", "operand or result of type void, which has no size, in '@k'
   (block '%entry', statement 0)"),
-  ("call", "operand or result of type [0 x void], which has no size, in '@k'
+  ("call", "operand or result of type void, which has no size, in '@k'
   (block '%0', statement 0)"),
-  ("ret", "terminator operand of type [0 x void], which has no size, in '@f' (block '%0')"),
-  ("br", "terminator operand of type [0 x void], which has no size, in '@f' (block '%0')"),
-  ("global", "initializer of global '@q' holds type [0 x void], which has no size")]
+  ("ret", "terminator operand of type void, which has no size, in '@f' (block '%0')"),
+  ("br", "terminator operand of type void, which has no size, in '@f' (block '%0')"),
+  ("global", "initializer of global '@q' holds type void, which has no size")]
 -/
 #guard_msgs (whitespace := lax) in
-#eval (constForms "[0 x void]").map fun (n, s) => (n, importMsg s)
+#eval (constForms "void").map fun (n, s) => (n, importMsg s)
 
 -- With the sized source type `[0 x i8]`, every form is accepted.
 #guard (constForms "[0 x i8]").all fun (_, s) => importMsg s == "ok"
@@ -1053,8 +1056,14 @@ def refusals : List (String × String) :=
    ("@g = global <2 x { i32 }> zeroinitializer", "unsupported vector type"),
    ("@g = global <2 x <2 x i8>> zeroinitializer", "unsupported vector type"),
    ("@g = global <0 x i32> zeroinitializer", "unsupported vector type"),
-   ("define void @f() {\n  %1 = load atomic i32, ptr null acquire, align 4\n  ret void\n}",
-    "unsupported instruction 'load atomic'"),
+   ("define void @f() {\n  %1 = load atomic i32, ptr null release, align 4\n  ret void\n}",
+    "load atomic of ordering release or acq_rel"),
+   ("define void @f() {\n  store atomic i32 0, ptr null acquire, align 4\n  ret void\n}",
+    "store atomic of ordering acquire or acq_rel"),
+   ("define void @f() {\n  %1 = load atomic i32, ptr null monotonic\n  ret void\n}",
+    "load atomic without an alignment"),
+   ("define void @f() {\n  %1 = load atomic elementwise <2 x i32>, ptr null monotonic, \
+     align 8\n  ret void\n}", "unsupported 'elementwise' on load atomic"),
    ("declare void @f(ptr inalloca(i32))", "unsupported attribute 'inalloca'"),
    ("define void @f() {\n  call void @g() #3\n  ret void\n}\ndeclare void @g()",
     "call attribute group #3, which the module does not define"),
@@ -1099,7 +1108,7 @@ def refusals : List (String × String) :=
    ("define void @f(i8 %0, ptr %1) {\n  store <1 x i8> <i8 %0>, ptr %1\n  ret void\n}",
     "local name in a constant"),
    (entryBranch, "branch from '%set' to the entry block '%entry' in '@k'"),
-   (entryPhi, "phi in the entry block '%entry' of '@k'"),
+   (entryPhi, "a phi pair for '%dead', which does not branch to this block, in '@k'"),
    (storeText "void" "poison", "store of type void, which has no size, in '@k'"),
    (storeText "void" "undef", "store of type void, which has no size, in '@k'"),
    ("define ptx_kernel void @k(ptr %0) {\n  %v = load void, ptr %0, align 1\n  ret void\n}\n",
@@ -1107,9 +1116,9 @@ def refusals : List (String × String) :=
    ("define void @f(i32 %0) {\n  switch i32 %0, label %2 [\n    i32 0, label %1\n  ]\n2:\n" ++
     "  ret void\n}", "branch from '%1' to the entry block '%1' in '@f'"),
    (kernelText "ptr byval([0 x void]) %0" "",
-    "parameter of type [0 x void], which has no size, in '@k'"),
+    "an array of void, label or metadata elements"),
    (kernelText "ptr sret({ i32, void }) %0" "",
-    "parameter of type { i32, void }, which has no size, in '@k'"),
+    "a struct with a void, label or metadata field"),
    (kernelText "void %0" "",
     "'@k' has its parameter at position 0 (from 0) of type void, which has no size"),
    (kernelText "i32 byval(i32) %0" "",
@@ -1183,15 +1192,15 @@ def refusals : List (String × String) :=
       \"Function Attributes\") allows only on a parameter or a call's argument, not on a \
       function"),
    (kernelText "ptr %0" "  %p = alloca [0 x void], align 1\n",
-    "alloca of type [0 x void], which has no size, in '@k'"),
+    "an array of void, label or metadata elements"),
    (kernelText "ptr %0" "  %p = alloca { i32, void }, align 4\n",
-    "alloca of type { i32, void }, which has no size, in '@k'"),
+    "a struct with a void, label or metadata field"),
    (kernelText "ptr %0" "  %p = getelementptr [0 x void], ptr %0, i64 0\n",
-    "operand or result of type [0 x void], which has no size, in '@k'"),
+    "an array of void, label or metadata elements"),
    (kernelText "ptr %0" "  %v = extractvalue { i32, [0 x void] } undef, 0\n",
-    "operand or result of type { i32, [0 x void] }, which has no size, in '@k'"),
+    "an array of void, label or metadata elements"),
    ("@g = internal addrspace(3) global [0 x void] undef, align 1\n" ++ kernelText "ptr %0" "",
-    "global '@g' of type [0 x void], which has no size"),
+    "an array of void, label or metadata elements"),
    (kernelText "ptr %0" "  store i8 1, ptr %0, align 8589934592\n",
     "alignment 8589934592 of store is not a power of two at most 2^32"),
    (kernelText "ptr %0" "  store i8 1, ptr %0, align 3\n",

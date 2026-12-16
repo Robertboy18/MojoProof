@@ -507,6 +507,27 @@ theorem intrinsic_skel {pay : Nat → Prop} (c : Ctx) (o : Nat → Nat) {s₁ s�
       dsimp only at e₁ e₂ e₃ e₄
       simp only [Option.any_some, e₁, e₂, e₃, e₄]
     · rfl
+  have hq : ∀ (p : Ptr) w (n : Nat), ((s₂.mem.block p).any fun B : Block =>
+      B.owner.admits w && B.live && B.space == 1 && decide (0 ≤ p.off) &&
+        decide (p.off + n ≤ B.size) && (B.addr + p.off.toNat) % 16 == 0) =
+      ((s₁.mem.block p).any fun B : Block => B.owner.admits w && B.live && B.space == 1 &&
+        decide (0 ≤ p.off) && decide (p.off + n ≤ B.size) &&
+          (B.addr + p.off.toNat) % 16 == 0) := by
+    intro p w n
+    simp only [Mem.block]
+    have h := hm.blocks p.block
+    revert h
+    generalize s₁.mem.blocks p.block = x₁
+    generalize s₂.mem.blocks p.block = x₂
+    rintro (h | _)
+    · have e₁ := congrArg Block.owner h.shape
+      have e₂ := congrArg Block.live h.shape
+      have e₃ := congrArg Block.space h.shape
+      have e₄ := congrArg Block.size h.shape
+      have e₅ := congrArg Block.addr h.shape
+      dsimp only at e₁ e₂ e₃ e₄ e₅
+      simp only [Option.any_some, e₁, e₂, e₃, e₄, e₅]
+    · rfl
   cases h : intrinsic c s₁ fm i vs <;>
   · unfold intrinsic at h ⊢
     repeat' (first | split at h | (simp only [bind, Except.bind, pure, Except.pure] at h))
@@ -761,6 +782,7 @@ theorem exec_call_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat �
     dsimp only
     by_cases hsp : (match (generalizing := false) i with
       | .fminmax .. | .rsqrtApprox | .rcpApprox | .approx _ | .f8x2ToF16x2 _ | .ffToF8x2 _
+      | .nvvmFabs _
       | .shfl _ => true
       | _ => false) = true
     swap
@@ -863,7 +885,7 @@ theorem exec_call_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat �
             ((List.mem_zipIdx_iff_getElem? (x := ((tv, as), j))).2 ha)
           simp only [hj, Bool.not_true, Bool.false_or, Bool.and_eq_true] at h
           exact h.1.1
-    case rsqrtApprox | rcpApprox | approx _ | f8x2ToF16x2 _ | ffToF8x2 _ =>
+    case rsqrtApprox | rcpApprox | approx _ | f8x2ToF16x2 _ | ffToF8x2 _ | nvvmFabs _ =>
       intro _ hcm
       refine .bind_eq _ fun _ _ => ?_
       dsimp only at hok
@@ -1247,6 +1269,7 @@ theorem exec_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat → Nat
         fun _ _ h => .ok ⟨hf.succ, h⟩
     all_goals exact .error _
   case fence => exact .ok ⟨hf.succ, hm⟩
+  case loadAtomic | storeAtomic => exact .error _
 
 /-- Frames related by `Frame.Skel` stay related when both move to statement `n` of block `l`. -/
 theorem Frame.Skel.goto {lab : Labels} {f₁ f₂ : Frame} (hf : f₁.Skel lab f₂) (l n : Nat) :

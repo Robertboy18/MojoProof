@@ -8,7 +8,7 @@ card and checks, reporting every problem it finds:
 * the area has a README.md whose first line is a `# ` heading (the area's title);
 * the card starts with front matter between `---` lines, one `key: value` per line (a `#` after
   a space starts a comment), with the keys id, title, kind, ref, quote, lean, corpus, tests,
-  upstream and level, and optionally depends and evidence, and no other key;
+  upstream and level, and optionally depends, evidence and files, and no other key;
 * id is the file name without `.md`; kind is `kernel` or `construct`; quote is a double-quoted
   string; upstream is empty or an issue number (`#123` or a URL ending in one);
 * a ref `repo:<path>:<line>` names a file of this repository, and its line contains the quote;
@@ -22,6 +22,10 @@ card and checks, reporting every problem it finds:
   MojoProofTest/<M>.lean;
 * every corpus entry is a path or a glob under tests/corpus/ that matches at least one file
   (the status counts the `.ll` files, the kernels);
+* a files key is only on a card of roadmap/llvm-ir/, whose cards scripts/roadmap_llvm.py --check
+  pins to its count of the corpus files that use the construct; it is a number more than the
+  `.ll` files `corpus` lists and at most the `.ll` files under tests/corpus/, and is the status's
+  count in their place;
 * every depends entry is a card id, `<id>` in the card's area or else the one card of that id,
   or `<area>/<id>`;
 * evidence is `L<k>: item, item; L<m>: ...`, each level once, at most the kind's top level;
@@ -973,9 +977,14 @@ def check_card(c: Card, index: Index) -> list[str]:
             c.corpus |= {pathlib.Path(f).relative_to(ROOT).as_posix() for f in files}
     if 'files' in k:
         n = int(k['files']) if k['files'].isdigit() else -1
-        if n <= c.files:
+        total = sum(1 for _ in (ROOT / 'tests/corpus').rglob('*.ll'))
+        if c.area != 'llvm-ir':
+            errs.append('files is a key of the generated roadmap/llvm-ir/ cards only')
+        elif n <= c.files:
             errs.append(f'files {k["files"]} is not more than the {c.files} '
                         f'corpus kernels `corpus` lists')
+        elif n > total:
+            errs.append(f'files {n} is more than the {total} corpus kernels')
         else:
             c.files = n
     try:

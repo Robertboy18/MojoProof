@@ -416,7 +416,30 @@ inductive Ordering
   | acqRel
   /-- `seq_cst`, sequentially consistent. -/
   | seqCst
+  /-- `unordered`, of an atomic load or store only (LangRef, "Atomic Memory Ordering
+  Constraints": "The set of values that can be read is governed by the happens-before partial
+  order. A value cannot be read unless some operation wrote it ... This ordering cannot be
+  specified for read-modify-write operations"); the parser refuses it on `atomicrmw` and `fence`. -/
+  | unordered
   deriving DecidableEq, Repr, Inhabited, Hashable
+
+/-- Why ordering `o` is not valid on an atomic load (`load` set) or an atomic store (`load`
+unset), or `none`: `release` and `acq_rel` on a load (LangRef, "'load' Instruction", Arguments:
+"The release and acq_rel orderings are not valid on load instructions"), `acquire` and `acq_rel`
+on a store ("'store' Instruction", Arguments: "The acquire and acq_rel orderings are not valid on
+store instructions"). Every other ordering gives `none`. The parser (as it reads `load atomic` and
+`store atomic`), the importer (`Inst.staticBad`, by `Module.sourceBad` before any expansion and
+by `Module.check`) and the start (`Func.staticBad`) decide by this one definition. -/
+def Ordering.accessBad (load : Bool) (o : Ordering) : Option String :=
+  if load then
+    if o matches .release | .acqRel then
+      some "load atomic of ordering release or acq_rel, where LangRef (\"'load' Instruction\") \
+        says \"The release and acq_rel orderings are not valid on load instructions\""
+    else none
+  else if o matches .acquire | .acqRel then
+    some "store atomic of ordering acquire or acq_rel, where LangRef (\"'store' Instruction\") \
+      says \"The acquire and acq_rel orderings are not valid on store instructions\""
+  else none
 
 /-- The callee of a `call`: a function by name, or inline assembly with its side-effect flag,
 template and constraint string. -/
@@ -475,6 +498,22 @@ inductive Inst
   instructions take an ordering argument which defines what synchronizes-with edges they add.
   They can only be given acquire, release, acq_rel, and seq_cst orderings." -/
   | fence (scope : Option String) (ord : Ordering)
+  /-- `load atomic [volatile] t, p [syncscope("scope")] ord, align n`: LangRef, "'load'
+  Instruction", Arguments: "If the load is marked as atomic, it takes an extra ordering and
+  optional syncscope("<target-scope>") argument. The release and acq_rel orderings are not valid
+  on load instructions. Atomic loads produce defined results when they may see multiple atomic
+  stores." The importer writes it as the plain load of `t` at `p`, `align n`
+  (`Module.expandAtomic`); the semantics runs no statement of this form. -/
+  | loadAtomic (volatile : Bool) (t : Ty) (p : TValue) (scope : Option String) (ord : Ordering)
+      (align : Nat)
+  /-- `store atomic [volatile] v, p [syncscope("scope")] ord, align n`: LangRef, "'store'
+  Instruction", Arguments: "If the store is marked as atomic, it takes an extra ordering, an
+  optional syncscope("<target-scope>"), and an optional elementwise argument. The acquire and
+  acq_rel orderings are not valid on store instructions." The importer writes it as the plain
+  store of `v` at `p`, `align n` (`Module.expandAtomic`); the semantics runs no statement of this
+  form. -/
+  | storeAtomic (volatile : Bool) (v p : TValue) (scope : Option String) (ord : Ordering)
+      (align : Nat)
   deriving Repr, Inhabited, BEq, Hashable
 
 /-- An instruction with its optional result name and its metadata attachments
@@ -669,11 +708,12 @@ end
 `alloca`'s count. -/
 def Inst.operands : Inst → List TValue
   | .bin _ _ t a b | .fbin _ _ t a b | .icmp _ t a b | .fcmp _ _ t a b => [⟨t, a⟩, ⟨t, b⟩]
-  | .fneg _ a | .cast _ a _ | .load _ _ a _ | .extractvalue a _ => [a]
+  | .fneg _ a | .cast _ a _ | .load _ _ a _ | .loadAtomic _ _ a _ _ _ | .extractvalue a _ => [a]
   | .select _ a b c | .insertelement a b c | .shufflevector a b c => [a, b, c]
   | .phi t inc => inc.map (⟨t, ·.1⟩)
   | .alloca _ cnt _ => cnt.toList
-  | .store _ a b _ | .extractelement a b | .insertvalue a b _ | .atomicrmw _ _ a b _ _ _ => [a, b]
+  | .store _ a b _ | .storeAtomic _ a b _ _ _ | .extractelement a b | .insertvalue a b _
+  | .atomicrmw _ _ a b _ _ _ => [a, b]
   | .gep _ _ b idx => b :: idx
   | .call _ _ _ args => args.map (·.1)
   | .fence _ _ => []
@@ -1090,12 +1130,13 @@ def Value.constMask (ta tm : Ty) (mask : Value) : Bool :=
 
 /-- Why an operand of instruction `i` at a position whose class LangRef fixes is written at a type
 of another class, or `none` (LangRef, each instruction's Syntax and Arguments): the address of a
-`load`, a `store` or an `atomicrmw` that is no pointer ("'load' Instruction", Syntax: "load
-[volatile] <ty>, ptr <pointer>"; "'store' Instruction", Syntax: "store [volatile] <ty> <value>,
-ptr <pointer>"; "'atomicrmw' Instruction": "The type of the <pointer> operand must be a pointer
-to the type of <value>"); an `atomicrmw`'s operand of a class its operation does not take
-(`RmwOp.admits`; its width, at the layout, is `Func.rmwBad`'s); an `alloca`'s
-count that is no integer ("'alloca' Instruction": "If
+`load`, a `store` (plain or atomic, by one rule) or an `atomicrmw` that is no pointer ("'load'
+Instruction", Syntax: "load [volatile] <ty>, ptr <pointer>" and "load atomic [volatile] <ty>, ptr
+<pointer>"; "'store' Instruction", Syntax: "store [volatile] <ty> <value>, ptr <pointer>" and
+"store atomic [volatile] <ty> <value>, ptr <pointer>"; "'atomicrmw' Instruction": "The type of the
+<pointer> operand must be a pointer to the type of <value>"); an `atomicrmw`'s operand of a class
+its operation does not take (`RmwOp.admits`; its width, at the layout, is `Func.rmwBad`'s); an
+`alloca`'s count that is no integer ("'alloca' Instruction": "If
 “NumElements” is specified, it is the number of elements allocated"); a `getelementptr`'s base
 that is no pointer or vector of pointers ("'getelementptr' Instruction": "The second argument is
 always a pointer or a vector of pointers"), or an index that is no integer or vector of integers
@@ -1117,10 +1158,10 @@ value arguments to the PHI node", the three types `selectBad` reads as no first-
 A `select`'s condition and arms are `selectBad`'s; every other instruction gives `none` here (a
 call's callee is a name or inline assembly, no typed operand). -/
 def Inst.operandBad : Inst → Option String
-  | .load _ _ (.mk p _) _ => if p matches .ptr _ then none
+  | .load _ _ (.mk p _) _ | .loadAtomic _ _ (.mk p _) _ _ _ => if p matches .ptr _ then none
     else some "load from an address that is no pointer, where LangRef's syntax of load reads \
       \"ptr <pointer>\""
-  | .store _ _ (.mk p _) _ => if p matches .ptr _ then none
+  | .store _ _ (.mk p _) _ | .storeAtomic _ _ (.mk p _) _ _ _ => if p matches .ptr _ then none
     else some "store to an address that is no pointer, where LangRef's syntax of store reads \
       \"ptr <pointer>\""
   | .atomicrmw _ o (.mk p _) (.mk t _) _ _ _ => if !(p matches .ptr _) then
@@ -1191,7 +1232,8 @@ def Inst.operandBad : Inst → Option String
 constants alone, or `none`: first the class of its operand type by its opcode (`Inst.classBad`),
 then the class of each operand at a position LangRef fixes (`Inst.operandBad`: an address, an
 `atomicrmw`'s operand and its width, a count, a base, an index, an aggregate, a vector, an inserted
-element, a `shufflevector`'s mask, a `phi`'s type), then an integer binary operator
+element, a `shufflevector`'s mask, a `phi`'s type), then an atomic load's or store's ordering
+by `Ordering.accessBad`, an integer binary operator
 by `BinOp.flagsBad` (a flag its syntax has no place for), a `select` by `selectBad` (its flags,
 condition type and arm types), a call by `FastMath.resultBad` (fast-math flags on a result that is
 no floating-point type, with LangRef's sentence) and then a direct one by `extractBad`; every other
@@ -1202,6 +1244,8 @@ number of attributes that impose additional rules", and "If inbounds is present 
 getelementptr instruction, the nusw attribute will be automatically set as well"). -/
 def Inst.staticBad (i : Inst) : Option String :=
   i.classBad.orElse fun _ => i.operandBad.orElse fun _ => match i with
+  | .loadAtomic _ _ _ _ o _ => o.accessBad true
+  | .storeAtomic _ _ _ _ o _ => o.accessBad false
   | .bin b f _ _ _ => b.flagsBad f
   | .select fm (.mk ct _) (.mk t _) (.mk t' _) => selectBad fm ct t t'
   | .call fm ret c args => ((fm.resultBad "call" ret).map fun r => s!"{r}, where LangRef \
@@ -1283,8 +1327,11 @@ mutual
   /-- Type `t` is or holds, at any depth (a vector's element, an array's element, a struct's
   field), a type LangRef does not allow: a vector type `Ty.noLanes` refuses (LangRef, "Vector
   Type": "Vectors of size zero are not allowed"; the elements are integers, floating-point
-  values or pointers), an integer type of no bits or of more than 2^23 bits (LangRef, "Integer
-  Type": "Any bit width from 1 bit to 2^23 (about 8 million) can be specified"), a pointer
+  values or pointers), an array or a struct with an element or a field of type `void`, `label` or
+  `metadata` (LangRef, "Array Type": "elementtype may be any type with a size"; "Structure Type":
+  "The elements of a structure may be any type that has a size"; an aggregate element holding one
+  is refused at its own depth), an integer type of no bits or of more than 2^23 bits (LangRef,
+  "Integer Type": "Any bit width from 1 bit to 2^23 (about 8 million) can be specified"), a pointer
   type of an address space `spaceOk` refuses, a vector of 2^32 lanes or more or an array of 2^64
   elements or more (LLVM's `LLParser::parseArrayVectorType`: a vector's count is a 32-bit
   `unsigned`, "size too large for vector", and an array's a 64-bit one). The parser refuses each
@@ -1295,8 +1342,8 @@ mutual
   def Ty.langBad : Ty → Bool
     | .int w => w == 0 || 8388608 < w
     | .vec n t => n == 0 || 4294967296 ≤ n || !t.scalar || t.langBad
-    | .arr n t => 18446744073709551616 ≤ n || t.langBad
-    | .struct fs => Ty.anyLangBad fs
+    | .arr n t => 18446744073709551616 ≤ n || t matches .void | .label | .metadata || t.langBad
+    | .struct fs => fs.any (· matches .void | .label | .metadata) || Ty.anyLangBad fs
     | .ptr a => !spaceOk a
     | .fp _ | .void | .label | .metadata => false
 

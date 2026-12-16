@@ -409,6 +409,89 @@ What is not automated:
   the `phi` `%48` is its node 0, `pre_covers`, MojoProofTest/SymPhi.lean); `coversC` accepts all
   nine.
 
+## Pipelined loops: a ring of stages
+
+A pipelined loop (copy, wait, compute, repeat) keeps `k` stages in flight. `MojoProof/Sym/Ring.lean`
+states its invariant once, for every number of stages `k ≥ 1`, expected arrival count `e` and
+iteration, so that a kernel's invariant is generated from `k`, `e` and its stages' buffers:
+
+- iteration `j` uses stage `Ring.stage k j = j % k`, waits on that stage's mbarrier for phase
+  `Ring.phase k j = j / k`, at the parity `Ring.parity k j = (j / k) % 2` (the operand of
+  `mbarrier.try_wait.parity`), and owns the bytes `base + s * size` to `base + (s + 1) * size` of
+  its stage `s` (`Ring.slot`, `Ring.Owns`);
+- `Ring.Inv k e n st`, the invariant at the head of iteration `n`: each stage `s < k`'s object
+  (`MojoProof.Sem.MbarState`, MojoProof/Sem/Mbarrier.lean) is at the start of phase
+  `Ring.uses k s n`, the number of earlier iterations that used it, with `e` arrivals pending;
+- `Ring.Round e ops`, the hook: from the start of every phase, the operations one iteration issues
+  on its stage's object run to the start of the next. `Ring.round_arrives` (`e` arrivals of 1)
+  and `Ring.round_tx` (`mbarrier.arrive.expect_tx` of `n` bytes, then the copy's complete-tx of
+  `n`) are its instances on main's `MbarState.run`.
+
+Proved: `Ring.runTo_inv` (from `k` objects at `mbarrier.init e`, `Ring.init_start`, when every
+iteration's operations satisfy `Round`, the first `n` iterations have no undefined behavior and
+end at `Inv k e n`, for every `n`); `Ring.wait_pending` and `Ring.wait_done` (at `Inv k e n`,
+iteration `j`'s wait at its parity reports the phase incomplete when `n ≤ j < n + k` and complete
+when `j < n ≤ j + k`); `Ring.stage_ne` and `Ring.owns_apart` (iterations less than `k` apart use
+different stages and own disjoint buffers). Tests: MojoProofTest/Ring.lean (three stages of 4096
+bytes, seven iterations decided, the parities, and the wrong parity seen complete too early).
+
+The ring of a `cp.async` pipeline (MojoProof/Sym/RingAsync.lean), over main's asynchronous copies
+(`MojoProof.Sem.Async`, every completion choice): `Ring.pipeline k cp n` is the schedule of a
+`k`-stage loop, a prologue that issues iterations `0` to `k - 2`'s copies, a group each, then per
+iteration `j` the group of iteration `j + k - 1` and `cp.async.wait_group (k - 1)`. Proved for
+every `k ≥ 1`, every family of copies `cp` whose copies of iteration `i` write only stage
+`stage k i`'s buffer and are pairwise disjoint, and every iteration `n`: `Ring.lazy_pipeline`
+(the lazy run at the head of iteration `n`), `Ring.pipeline_determined` (in every run through
+iteration `n`'s wait, every byte of its stage's buffer holds the value iterations `0` to `n`'s
+copies give it in issue order) and `Ring.pipeline_reads` (every byte a copy of iteration `n`
+writes holds that copy's global byte, or zero past its `srcSize`). Tests: MojoProofTest/Ring.lean
+(three stages of 16 bytes, two copies per iteration, one zero-filling; `pipeline_reads` for every
+iteration and every run, and the lazy run of five iterations decided at two bytes). No kernel
+theorem rests on it: the grid faults at a `cp.async`'s inline assembly.
+
+What is not done: no kernel theorem rests on the ring yet. The grid refuses every mbarrier
+operation but `fence.mbarrier_init` (`Grid.fire`), so a kernel's loop body cannot be run to the
+operations `Round` is about; when it runs them, each iteration's operations on its stage's object
+discharge `Round`. In the sweep's kept files at checker revision 5210020885f4df9c, 3,220 rows have
+a loop with `cp.async` or an mbarrier operation (1,540 with a barrier, `cp.async` and an mbarrier,
+792 with a barrier and `cp.async`, 778 with `cp.async` and an mbarrier, 64 with `cp.async` alone,
+46 with an mbarrier alone). 2,657 of them stop at the importer (`barrier.cta.arrive`,
+`barrier.cluster.arrive`, `fence.proxy.async`, `elect.sync`, `barrier.cta.sync` with a count,
+`cp.async.bulk.prefetch.L2`, and others), and 563 (a loop, a barrier and `cp.async`) at the
+checker: 514 at the inline `cp.async.cg.shared.global` of a segment between collective calls, 47
+at its `cp.async.wait.group`, 2 at a `getelementptr`; so none reaches a theorem.
+
+Loops with barriers and no asynchronous copy get a theorem at one launch from the run mode's
+witness search (scripts/SafeSweep.lean's `searchRun`, MojoProof/Kernels/SafeRun.lean's
+`Kernel.safe_of_runs`): the grid's own run unrolls the loop and completes its collective calls at
+one block of one thread or one warp, so the theorem covers that launch, not every launch, and asks
+no invariant. Its instance is MojoProofTest/SweepSearch.lean's
+`safe_gevm_kernel_float32_float32_float32_1024_256995ab` (a loop, a barrier and five warp
+shuffles, at one block of one thread, the integer arguments 1 and buffers of 256 zero bytes; the
+module builds in 18 s). Of seven tests/sweep kernels with a barrier tried, it is the
+only one with a theorem: two others' searches end at the run (the last candidate's run: an access
+out of bounds for the `repack_Q4_0_for_sm8x` kernel; an `addrspacecast` to space 5 for
+`gemv_split_k`), and four stop at the attempt (a call to `llvm.maxnum.f32`, an `atomicrmw`, a
+volatile load, `fence.proxy.async`).
+
+A searched launch of the paths mode gets a theorem for every launch when `mojo_safe` takes the
+footprint's route there: the command then adds `<name>.fam`, `Kernel.Safe` at every launch of
+the footprint's launch test and every arguments and memory of its caller's side
+(`Kernel.Foot.Pre`), every admission, and the searched theorem file pins its axioms
+(scripts/SafeSweep.lean's `theoremOf`); else the file says the first of `Kernel.footRoute`'s tests
+that fails (`famWhy`, `footWhy`, `accWhy`), and searched.tsv's reason names the theorem or that
+reason (scripts/sweep_search.py's `every`). On the 96 witness-only rows, those whose attempt chose
+no launch (checker revision 7bb0ceef9b7ab708, 8 attempt workers, 3 check workers in a 16G scope:
+attempt 25 s and 3.4 GB, search and checks 19 min 24 s and 3.8 GB), 94 are proved at the searched
+launch and 40 of them at every launch (32 `cudnn_filter_fcrs_to_krsc` of width 1, 5
+`repeat_interleave`, and one each of `vector_addition`, `mla_set_buf` and
+`cumsum_row_chain_clear`). The other 54 stop at the footprint: 42 at a store that `Kernel.effAt`
+gives no extent (the store of a vector of 8 elements at element `8 * gid` of the 32
+`cudnn_filter_fcrs_to_krsc` kernels of width 8, and the stores of 10 `conv2d_transpose_filter_to_nk` kernels), 2
+`indexer_remap` kernels at a block before the last that exits by a phi, and 10 (9
+`conv3d_transpose_qrscf_to_nk`, one `vector_addition`) at the caller's side for the buffer of
+parameter 0 (`Kernel.FootBuf.ok?`). The 2 bitonic rows have no witness that stores.
+
 ## A warp's run through its shuffles: what is automated and what is not
 
 A warp's run (`WarpRun`, MojoProof/Sym/Canon.lean) through `J` shuffles is `WarpRun.of_waits`

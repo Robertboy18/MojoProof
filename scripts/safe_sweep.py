@@ -286,6 +286,18 @@ names a step writes through (`compile.tsv.new`, `order.tsv.new`, `kept.tsv.new`,
       row, its file, its sources, its witness, its import closure and the files Lean's loader reads
       for the closure's modules are the ones it was checked at, the modules built from their sources
       before the check). It holds the writer lock.
+  safe_sweep.py search <state> <files> --workers <k> [--limit <s>]
+      the search step (scripts/sweep_search.py, its docstring the design): for each kept row
+      whose attempt at the current revision stops at `the mode applies` or at the walk mode
+      applying, a witness searched from the kernel's IR (one block of one thread, the arguments
+      from the parameter types, no test read: SafeSweep.lean's `--search`, in k fresh
+      processes, one whose shard gains no row for <s> seconds ended, its row over the limit, and
+      started again after it), its theorem written under <state>/search/, each theorem checked
+      by `lake env lean` at most <s> seconds (default 600), k at a time, and
+      <state>/searched.tsv written,
+      which `table` applies to the rows proofs.tsv leaves unproved (`proved` only by a check
+      that printed the file's completion record, while the file and its kept file's copy hash as
+      recorded). It holds the writer lock.
   safe_sweep.py table <src-root> <state> <modular-commit> <nightly> <round> [--files <dir>]
       writes roadmap/kernels/sweep.tsv (`table`) from order.tsv, compile.tsv, kept.tsv,
       ambiguous.tsv (refused, nothing written, when the two are not one keep step's pair:
@@ -293,7 +305,8 @@ names a step writes through (`compile.tsv.new`, `order.tsv.new`, `kept.tsv.new`,
       universe.tsv's commit does not begin with <modular-commit>, the sweep's source, and for an
       order.tsv `order_refused` refuses) and attempts.tsv, each kept file by its attempt at its
       digest, its kernel and
-      the current revision, after hashing each kept file under <dir> (default <state>/kept): when
+      the current revision (with proofs.tsv's outcomes, then searched.tsv's on the rows left
+      unproved), after hashing each kept file under <dir> (default <state>/kept): when
       one's bytes have another digest than kept.tsv records, it names the files, writes nothing and
       exits 1; each universe definition keyed by (source path, name, line), universe.tsv's rows
       (`universe_rows`, 477 at its commit, two definitions of one name in one file two): a kept file
@@ -422,6 +435,7 @@ from sweep_graph import *  # noqa: E402,F403  (the launch reading and the call g
 # sweep_credit.py; every name of it is read here as this module's
 from sweep_credit import *  # noqa: E402,F403  (keep's crediting rules)
 import sweep_witness  # noqa: E402  (the witness step, its theorems and proofs.tsv)
+import sweep_search  # noqa: E402  (the search step, its theorems and searched.tsv)
 # the state's files and a compile's command, process and log; every name of each is read here
 # as this module's
 from sweep_files import *  # noqa: E402,F403  (the state's files)
@@ -1663,8 +1677,10 @@ def cmd_table(src: pathlib.Path, state: pathlib.Path, files: pathlib.Path, commi
     try:
         text = table(fns, where_in(src, universe_keys(fns)), order_rows, compiled,
                      read_tsv(state / 'kept.tsv'),
-                     sweep_witness.applied(read_tsv(state / 'attempts.tsv'),
-                                           sweep_witness.proofs(state, ROOT, src=src)),
+                     sweep_search.applied(
+                         sweep_witness.applied(read_tsv(state / 'attempts.tsv'),
+                                               sweep_witness.proofs(state, ROOT, src=src)),
+                         sweep_search.searched(state)),
                      rev, logs, header, now, theorems, ran,
                      read_tsv(state / 'ambiguous.tsv'))
     except ValueError as e:
@@ -1947,6 +1963,11 @@ def main(argv: list[str]) -> int:
             pathlib.Path(o['--lib']).resolve() if '--lib' in o else None,
             float(o.get('--limit', '600')), o.get('--wrap'),
             int(o['--max-threads']) if '--max-threads' in o else None)
+    if a[:1] == ['search'] and len(a) in (5, 7) and a[3] == '--workers' and a[4].isdigit() \
+            and (len(a) == 5 or a[5] == '--limit'):
+        return one_writer('search')(sweep_search.cmd_search)(
+            pathlib.Path(a[1]).resolve(), pathlib.Path(a[2]).resolve(), revision(ROOT),
+            tree(ROOT), ROOT, int(a[4]), float(a[6]) if len(a) == 7 else 600.0)
     if a == ['revision']:
         print(revision(ROOT))
         return 0

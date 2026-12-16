@@ -26,12 +26,14 @@ Sources at 483e1348 and the number of files kept from each (all in 483e1348/):
     max/examples/gpu-functions/vector_addition.mojo                            1
     max/examples/gpu-intro/vector_addition.mojo                                1
     max/kernels/test/gpu/basics/test_wmma.mojo                                 1
+    max/kernels/test/gpu/comm/test_p2p_ep_combine.mojo                         1
     max/kernels/test/gpu/examples/test_double_buffer_gemm.mojo                 1
     max/kernels/test/gpu/fuzz/repro_decode_hang.mojo                           3
     max/kernels/test/gpu/kv_cache/test_ragged_matmul_native_views.mojo         8
     max/kernels/test/gpu/layout/test_ldmatrix.mojo                             1
     max/kernels/test/gpu/layout/test_stmatrix.mojo                             1
     max/kernels/test/gpu/layout/test_vendor_blas_matmul.mojo                   1
+    max/kernels/test/gpu/linalg/test_cublaslt_scaled_mxfp8_matmul.mojo         1
     max/kernels/test/gpu/linalg/test_gemv.mojo                                 7
     max/kernels/test/gpu/linalg/test_gemv2.mojo                                22
     max/kernels/test/gpu/linalg/test_gemv_bf16.mojo                            2
@@ -54,12 +56,14 @@ Sources at 483e1348 and the number of files kept from each (all in 483e1348/):
     max/kernels/test/gpu/nn/test_conv2d_sm100_column.mojo                      1
     max/kernels/test/gpu/nn/test_conv_gpu.mojo                                 14
     max/kernels/test/gpu/nn/test_conv_grouped.mojo                             1
-    max/kernels/test/gpu/nn/test_cumsum_gpu.mojo                               2
+    max/kernels/test/gpu/nn/test_cumsum_gpu.mojo                               3
     max/kernels/test/gpu/nn/test_indexer_candidates.mojo                       1
     max/kernels/test/gpu/nn/test_mha_fallback_pdl_wait.mojo                    3
     max/kernels/test/gpu/nn/test_mha_splitk_reduce.mojo                        1
     max/kernels/test/gpu/nn/test_mla_prefill_plan_chunk_overflow.mojo          1
     max/kernels/test/gpu/nn/test_repeat_interleave_gpu.mojo                    1
+    max/kernels/test/gpu/nn/test_warp_bitonic_sort.mojo                        1
+    max/kernels/test/gpu/quantization/test_grouped_nvfp4_quantization_pdl.mojo 1
     max/kernels/test/gpu/quantization/test_multistage_gemm_q.mojo              2
     max/kernels/test/gpu/quantization/test_repack_q4_0.mojo                    1
 

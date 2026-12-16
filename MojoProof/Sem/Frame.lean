@@ -359,7 +359,7 @@ def _root_.MojoProof.LLVM.Intrinsic.ops : Intrinsic → List Val → List Mem.Op
 arguments name and at the liveness of those whose owner admits the thread: on a memory `m` that
 has them at the numbers of `S` it gives the same fault or result, and `m` with the changes
 `Intrinsic.ops`. The lifetime markers read the owner, `prefetch.tensormap` the owner, space, size
-and liveness. -/
+and liveness, and the bulk prefetch to L2 these and the block's address. -/
 theorem intrinsic_agree {c : Ctx} {s : Scope} {m : Mem} {fm : FastMath} {i : Intrinsic}
     {vs : List Val} (ho : ∀ b, S b → Option.Rel (fun x y : Block => x.owner = y.owner ∧
       x.shape = y.shape ∧ (x.owner.admits c.who → x.live = y.live)) (m.blocks b) (s.mem.blocks b))
@@ -402,6 +402,35 @@ theorem intrinsic_agree {c : Ctx} {s : Scope} {m : Mem} {fm : FastMath} {i : Int
     split
     · rfl
     · split <;> rename_i hc <;> simp only [hc, ↓reduceIte] <;> rfl
+  by_cases hq : i = .bulk .prefetch ∧ ∃ p w n a b, vs = [.ptr p, .bits w n, a, b]
+  · obtain ⟨rfl, p, w, n, a, b, rfl⟩ := hq
+    have e : ∀ x y : Block, x.owner = y.owner ∧ x.shape = y.shape ∧
+        (x.owner.admits c.who → x.live = y.live) →
+        (x.owner.admits c.who && x.live && x.space == 1 && decide (0 ≤ p.off) &&
+          decide (p.off + n.toNat ≤ x.size) && (x.addr + p.off.toNat) % 16 == 0) =
+        (y.owner.admits c.who && y.live && y.space == 1 && decide (0 ≤ p.off) &&
+          decide (p.off + n.toNat ≤ y.size) && (y.addr + p.off.toNat) % 16 == 0) := by
+      rintro x y ⟨h1, h2, h3⟩
+      simp only [Block.shape, Prod.mk.injEq] at h2
+      rw [← h1, ← h2.1, ← h2.2.1, ← h2.2.2.1]
+      cases ha : x.owner.admits c.who
+      · rfl
+      · rw [h3 ha]
+    have e' : ((m.blocks p.block).any fun x : Block => x.owner.admits c.who && x.live &&
+          x.space == 1 && decide (0 ≤ p.off) && decide (p.off + n.toNat ≤ x.size) &&
+          (x.addr + p.off.toNat) % 16 == 0) =
+        ((s.mem.blocks p.block).any fun x : Block => x.owner.admits c.who && x.live &&
+          x.space == 1 && decide (0 ≤ p.off) && decide (p.off + n.toNat ≤ x.size) &&
+          (x.addr + p.off.toNat) % 16 == 0) :=
+      match m.blocks p.block, s.mem.blocks p.block, ho _ (hvs _ List.mem_cons_self) with
+      | _, _, .none => rfl
+      | _, _, .some h => e _ _ h
+    simp only [intrinsic, Mem.block, Intrinsic.ops, e']
+    split
+    · rfl
+    · split
+      · split <;> rename_i hc <;> simp only [hc, ↓reduceIte] <;> rfl
+      · rfl
   · cases h : intrinsic c s fm i vs <;>
     · unfold intrinsic at h ⊢
       repeat' (first | split at h | (simp only [bind, Except.bind, pure, Except.pure] at h))
@@ -410,6 +439,7 @@ theorem intrinsic_agree {c : Ctx} {s : Scope} {m : Mem} {fm : FastMath} {i : Int
         | rfl
         | (exfalso; exact hl ⟨_, _, rfl, rfl⟩)
         | (exfalso; exact hp ⟨rfl, _, rfl⟩)
+        | (exfalso; exact hq ⟨rfl, _, _, _, _, _, rfl⟩)
         | simp [bind, Except.bind, pure, Except.pure, Except.map, *]
       all_goals rfl
 

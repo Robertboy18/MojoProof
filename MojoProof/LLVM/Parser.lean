@@ -322,10 +322,11 @@ def startsTy : Tok → Bool
   | .punct c => c == '<' || c == '[' || c == '{'
   | _ => false
 
-/-- Types. Refuses packed structs, scalable vectors, typed pointers, named types and integer types
-wider than `2 ^ 23` (LangRef, "Integer Type": "Any bit width from 1 bit to 2^23 (about 8 million)
-can be specified"), so no type the parser builds, a vector's element, a `range`'s type and a
-parameter's included, has a wider width, and no later check computes a power of a wider one. -/
+/-- Types. Refuses packed structs, scalable vectors, typed pointers, named types, arrays and
+structs with a `void`, `label` or `metadata` element or field (`Ty.langBad`'s rule) and integer
+types wider than `2 ^ 23` (LangRef, "Integer Type": "Any bit width from 1 bit to 2^23 (about 8
+million) can be specified"), so no type the parser builds, a vector's element, a `range`'s type and
+a parameter's included, has a wider width, and no later check computes a power of a wider one. -/
 partial def ty : P Ty := do
   let t ← peek
   match t with
@@ -361,8 +362,17 @@ partial def ty : P Ty := do
     unless n < 18446744073709551616 do
       fail s!"an array of {n} elements, not below 2^64 (LLVM's assembler reads the count as a \
         64-bit integer)"
-    expectKw "x"; let e ← ty; expectP ']'; return .arr n e
-  | .punct '{' => bump; let fs ← sepBy '}' ty; expectP '}'; return .struct fs
+    expectKw "x"; let e ← ty; expectP ']'
+    if e matches .void | .label | .metadata then
+      fail "an array of void, label or metadata elements, where LangRef (\"Array Type\") says \
+        \"elementtype may be any type with a size\""
+    return .arr n e
+  | .punct '{' =>
+    bump; let fs ← sepBy '}' ty; expectP '}'
+    if fs.any (· matches .void | .label | .metadata) then
+      fail "a struct with a void, label or metadata field, where LangRef (\"Structure Type\") \
+        says \"The elements of a structure may be any type that has a size\""
+    return .struct fs
   | _ => unsupported "type"
 
 /-! ## Values -/
@@ -562,7 +572,8 @@ private def rmwOp? : String → Option RmwOp
 
 private def ordering? : String → Option Ordering
   | "monotonic" => some .monotonic | "acquire" => some .acquire | "release" => some .release
-  | "acq_rel" => some .acqRel | "seq_cst" => some .seqCst | _ => none
+  | "acq_rel" => some .acqRel | "seq_cst" => some .seqCst | "unordered" => some .unordered
+  | _ => none
 
 /-- Integer flags in any order. -/
 private partial def intFlags (f : IntFlags := {}) : P IntFlags := do
@@ -590,6 +601,24 @@ private def align? (what : String) : P (Option Nat) := do
   if (← peek) == .punct ',' && (← peekAt 1) == .kw "align" then
     bump; bump; return some (← alignment what true)
   return none
+
+/-- An optional `syncscope("<target-scope>")` (LangRef, "Memory Model for Concurrent
+Operations", syncscope): its scope string, or `none` when not written. -/
+private def syncscope? : P (Option String) := do
+  if ← acceptKw "syncscope" then
+    expectP '('; let s ← str; expectP ')'; return some s
+  return none
+
+/-- The tail `[syncscope("<target-scope>")] <ordering>, align <alignment>` of an atomic load or
+store `what`: its scope, ordering and alignment, which LangRef requires ("align must be explicitly
+specified on atomic loads", and on atomic stores). -/
+private def atomicTail (what : String) : P (Option String × Ordering × Nat) := do
+  let sc ← syncscope?
+  let ord ← choice ordering? "ordering"
+  let some al ← align? what | fail s!"{what} without an alignment, where LangRef says \"align \
+    must be explicitly specified\" on atomic loads and stores"
+  if al == 0 then fail s!"{what} of alignment 0, where LangRef requires an explicit alignment"
+  return (sc, ord, al)
 
 private def isNat : Tok → Bool
   | .int (.ofNat _) => true
@@ -661,12 +690,32 @@ partial def inst (op : String) : P Inst := do
     let n ← commaMany startsTy tvalue
     if n.length > 1 then fail "alloca with more than one count"
     return .alloca t n.head? (← align? "alloca")
+  -- LangRef, "'load' Instruction", Syntax: `load atomic [volatile] [elementwise] <ty>, ptr
+  -- <pointer> [syncscope("<target-scope>")] <ordering>, align <alignment>`; Arguments: "The
+  -- release and acq_rel orderings are not valid on load instructions", "align must be explicitly
+  -- specified on atomic loads".
   | "load" =>
-    if (← peek) == .kw "atomic" then fail "unsupported instruction 'load atomic'"
+    if ← acceptKw "atomic" then
+      let v ← acceptKw "volatile"
+      if (← peek) == .kw "elementwise" then fail "unsupported 'elementwise' on load atomic"
+      let t ← ty; expectP ','; let p ← tvalue
+      let (sc, ord, al) ← atomicTail "load atomic"
+      if let some e := ord.accessBad true then fail e
+      return .loadAtomic v t p sc ord al
     let v ← acceptKw "volatile"
     let t ← ty; expectP ','; let p ← tvalue; return .load v t p (← align? "load")
+  -- LangRef, "'store' Instruction", Syntax: `store atomic [volatile] [elementwise] <ty> <value>,
+  -- ptr <pointer> [syncscope("<target-scope>")] <ordering>, align <alignment>`; Arguments: "The
+  -- acquire and acq_rel orderings are not valid on store instructions", "align must be explicitly
+  -- specified on atomic stores".
   | "store" =>
-    if (← peek) == .kw "atomic" then fail "unsupported instruction 'store atomic'"
+    if ← acceptKw "atomic" then
+      let v ← acceptKw "volatile"
+      if (← peek) == .kw "elementwise" then fail "unsupported 'elementwise' on store atomic"
+      let x ← tvalue; expectP ','; let p ← tvalue
+      let (sc, ord, al) ← atomicTail "store atomic"
+      if let some e := ord.accessBad false then fail e
+      return .storeAtomic v x p sc ord al
     let v ← acceptKw "volatile"
     let x ← tvalue; expectP ','; let p ← tvalue; return .store v x p (← align? "store")
   | "getelementptr" =>
@@ -705,20 +754,21 @@ partial def inst (op : String) : P Inst := do
     let v ← acceptKw "volatile"
     let o ← choice rmwOp? "atomicrmw operation"
     let p ← tvalue; expectP ','; let x ← tvalue
-    let sc ← if ← acceptKw "syncscope" then do
-        expectP '('; let s ← str; expectP ')'; pure (some s)
-      else pure none
+    let sc ← syncscope?
     let ord ← choice ordering? "ordering"
+    if ord == .unordered then
+      fail "atomicrmw of ordering unordered, where LangRef (\"Atomic Memory Ordering \
+        Constraints\") says of unordered \"This ordering cannot be specified for \
+        read-modify-write operations\""
     return .atomicrmw v o p x sc ord (← align? "atomicrmw")
   -- LangRef, "'fence' Instruction", Syntax: `fence [syncscope("<target-scope>")] <ordering>`;
   -- Semantics: "They can only be given acquire, release, acq_rel, and seq_cst orderings."
   | "fence" =>
-    let sc ← if ← acceptKw "syncscope" then do
-        expectP '('; let s ← str; expectP ')'; pure (some s)
-      else pure none
+    let sc ← syncscope?
     let ord ← choice ordering? "ordering"
-    if ord == .monotonic then
-      fail "a fence of ordering monotonic, where LangRef (\"'fence' Instruction\") says \"They \
+    if ord matches .monotonic | .unordered then
+      let o := if ord == .monotonic then "monotonic" else "unordered"
+      fail s!"a fence of ordering {o}, where LangRef (\"'fence' Instruction\") says \"They \
         can only be given acquire, release, acq_rel, and seq_cst orderings\""
     return .fence sc ord
   -- at the opcode's line: the opcode is the token before the current one, nothing after it read
@@ -764,13 +814,13 @@ partial def terminator (op : String) : P Term := do
 
 private def isTerm (k : String) : Bool := k ∈ ["ret", "br", "switch", "unreachable"]
 
-/-- Whether an instruction has a result: every one but `store`, `fence` and a `call` of type
-`void` (LangRef: such an instruction, unnamed, takes the next number). The parser numbers an unnamed
-one by it and refuses a named one without a result at its name's line (`block`; LangRef, "Void
-Type": "The void type does not represent any value"), and the importer's check of a module built
-otherwise counts its slot by it (`Func.numNames`). -/
+/-- Whether an instruction has a result: every one but `store` (atomic or not), `fence` and a
+`call` of type `void` (LangRef: such an instruction, unnamed, takes the next number). The parser
+numbers an unnamed one by it and refuses a named one without a result at its name's line (`block`;
+LangRef, "Void Type": "The void type does not represent any value"), and the importer's check of
+a module built otherwise counts its slot by it (`Func.numNames`). -/
 def hasResult : Inst → Bool
-  | .store .. => false
+  | .store .. | .storeAtomic .. => false
   | .fence .. => false
   | .call _ .void _ _ => false
   | _ => true

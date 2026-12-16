@@ -1,5 +1,6 @@
 import MojoProof.Sem.Float
 import FloatLib.Floats.Formats.BinaryInterchange.Rounding.Comparison.Runtime
+import FloatLib.Numerics.Enclosure.Elementary.Runtime
 
 /-!
 # The approximate functions `ex2`, `lg2` and `sqrt` of binary32 under `.ftz`
@@ -22,24 +23,32 @@ Every word the relation allows is a value (`approx_toNatBits`).
   (`approxOk_approx_ex2`), so the values are exactly the words the relation allows.
 * `lg2`: "The maximum absolute error is 2-22 when the input operand is in the range (0.5, 2). For
   positive finite inputs outside of this interval, maximum relative error is 2-22." The relation
-  bounds the word against `log₂ a` through the exact comparator `lg2Cmp a` (`lg2Cmp_eq`), and the
-  fallback is the nearest-even rounding of `log₂ a`, flushed.
+  bounds the word against `log₂ a` through the comparator `lg2Cmp a`, which decides from
+  FloatLib's enclosures of `log a` and `log 2` (`FloatLib.Numerics.Enclosure.log`) and answers
+  `.eq` when they leave the comparison open (`lg2Cmp_sound` in MojoProof/Sem/ApproxReal.lean: a
+  `.lt` or `.gt` is the exact ordering). Each bound is checked with `between`, which passes an
+  open comparison, so the relation admits every word PTX's bounds allow (`between_of_mem`) and
+  also the words whose bounds miss `log₂ a` by less than the enclosures' width (below `2 ^ -50`
+  at the operands the tests measure). The fallback is the nearest-even rounding of `lg2Mid a`,
+  the enclosures' midpoint quotient, flushed.
 * `sqrt`: "The maximum relative error over the entire positive finite floating-point range is
   2-23." The relation is a comparison of rationals (`sqrtNear_iff`), and the fallback FloatLib's
   correctly rounded `Model.sqrt`.
 
 For `lg2` and `sqrt` no theorem here shows that the fallback meets the relation (the nearest-even
-rounding is within relative error `2 ^ -24` of the exact value in the normal range, which both
-bounds allow, but that is not proved here), so their values are the words the relation allows and
-the fallback.
+rounding is within relative error `2 ^ -24` of the value it rounds in the normal range, which
+both bounds allow, but that is not proved here), so their values are the words the relation
+allows and the fallback.
 
-The comparators are exact and computable: `ex2Cmp a q` compares `2 ^ num a` with `q ^ den a`, and
-`lg2Cmp a q` compares `a ^ den q` with `2 ^ num q`, so their cost grows with the denominators: a
-run of the evaluator at an operand or a bound with a long fraction is slow, and out of reach when
-the exponent is beyond a machine word (`lg2Cmp 1` at `2 ^ -22 + 2 ^ -126`). No check of the
-library evaluates them; the block checker refuses the call (MojoProof/Sym/Rules.lean).
+`ex2Cmp a q` is exact: it compares `2 ^ num a` with `q ^ den a`, so its cost grows with the
+operand's denominator and is out of reach for an operand with a long fraction (`2 ^ -100` has
+denominator `2 ^ 100`). `lg2Cmp a q` costs two series of degree `lg2Deg` in rationals of the
+operand's size and products of `q` with them, a cost polynomial in the bit lengths of `a` and
+`q`, for every operand and bound. `Kernel.admitsRun` (MojoProof/Kernels/SafeRun.lean) evaluates
+both when a run reaches the call; the block checker refuses the call (MojoProof/Sym/Rules.lean).
 
-The theorems about the comparators in the reals (`ex2Cmp_eq`, `lg2Cmp_eq`, `between_iff`) are in
+The theorems about the comparators in the reals (`ex2Cmp_eq`, `lg2Cmp_sound`, `between_iff`,
+`between_of_mem`) are in
 MojoProof/Sem/ApproxReal.lean, which imports `Real.logb` and FloatLib's directed roundings; the
 semantics (MojoProof/Sem/Thread.lean) imports this module only.
 
@@ -58,11 +67,32 @@ compares with `q` as `2 ^ num a` with `q ^ den a`. -/
 def ex2Cmp (a q : ℚ) : _root_.Ordering :=
   if q ≤ 0 then .gt else cmp ((2 : ℚ) ^ a.num) (q ^ a.den)
 
-/-- The exact comparator of `log₂ a` for `a > 0` (`lg2Cmp_eq`): `log₂ a` compares with `q` as `a`
-with `2 ^ q`, so as `a ^ den q` with `2 ^ num q`. -/
-def lg2Cmp (a q : ℚ) : _root_.Ordering := cmp (a ^ q.den) ((2 : ℚ) ^ q.num)
+/-- The degree of the series of FloatLib's logarithm enclosures that `lg2Cmp` and `lg2Mid` use
+(`FloatLib.Numerics.Enclosure.log`): each of its two series in `t = (x - 1) / (x + 1)`, with
+`x` in `[1, 2]` after FloatLib's reduction, has the remainder bound `|t| ^ 41 / (1 - |t|)`, below
+`2 ^ -63` for `|t| ≤ 1 / 3`. -/
+def lg2Deg : Nat := 40
 
-/-- Whether the real number that the comparator `c` orders lies in `[lo, hi]` (`between_iff`). -/
+/-- The comparator of `log₂ a` for `a > 0` (`lg2Cmp_sound`), bounded: with FloatLib's
+enclosures `I` of `log a` and `J` of `log 2` at degree `lg2Deg`, `.lt` when `I`'s upper end is
+below both `q · J.lo` and `q · J.hi` (so `log a < q · log 2`), `.gt` when both are below `I`'s
+lower end, and `.eq` otherwise, also when the enclosures leave the comparison open. -/
+def lg2Cmp (a q : ℚ) : _root_.Ordering :=
+  let I := FloatLib.Numerics.Enclosure.log a lg2Deg
+  let J := FloatLib.Numerics.Enclosure.log 2 lg2Deg
+  if I.hi < q * J.lo && I.hi < q * J.hi then .lt
+  else if q * J.lo < I.lo && q * J.hi < I.lo then .gt else .eq
+
+/-- The quotient of the midpoints of FloatLib's enclosures of `log a` and of `log 2` at degree
+`lg2Deg`, a rational near `log₂ a` for `a > 0`, which `approxFallback` rounds. -/
+def lg2Mid (a : ℚ) : ℚ :=
+  let I := FloatLib.Numerics.Enclosure.log a lg2Deg
+  let J := FloatLib.Numerics.Enclosure.log 2 lg2Deg
+  (I.lo + I.hi) / (J.lo + J.hi)
+
+/-- Whether the real number that the comparator `c` orders lies in `[lo, hi]` (`between_iff`), or,
+for a comparator that answers `.eq` when undecided, whether the comparator leaves that open
+(`between_of_mem`). -/
 def between (c : ℚ → _root_.Ordering) (lo hi : ℚ) : Bool := c lo != .lt && c hi != .gt
 
 /-! ## The order of binary32 words, and flushing -/
@@ -129,19 +159,21 @@ theorem sqrtNear_iff {a b : ℚ} (ha : 0 < a) :
     exact ⟨⟨hb, pow_le_pow_left₀ p0 l1 2⟩, pow_le_pow_left₀ hb (by nlinarith) 2⟩
 
 /-- The `lg2.approx.ftz.f32` contract at the positive normal operand `a`, on a word `w` with
-rational value `b`, for the comparator `c` of `log₂ a`: for `1/2 < a < 2`, either `w` is a normal
-word within `lg2Err` of `log₂ a`, or `w` is `+0` and `log₂ a` is within `lg2Err` of a real in
-`[0, 2 ^ -126)`, or `-0` and within `lg2Err` of one in `(-2 ^ -126, 0]` (a result within the bound
-below the normal range, flushed to the zero of its sign); for other `a`, `w` is a normal word
-within relative error `lg2Err` of `log₂ a`: `log₂ a` lies between `b / (1 + lg2Err)` and
-`b / (1 - lg2Err)`. -/
+rational value `b`, for the comparator `c` of `log₂ a`, each bound checked by `between c`: for
+`1/2 < a < 2`, either `w` is a normal word within `lg2Err` of `log₂ a`, or `w` is `+0` and
+`log₂ a` is within `lg2Err` of a real in `[0, 2 ^ -126]`, or `-0` and within `lg2Err` of one in
+`[-2 ^ -126, 0]` (a result within the bound below the normal range, flushed to the zero of its
+sign; the ends `±2 ^ -126` are admitted too, more words than PTX's open ends); for other `a`, `w`
+is a normal word within relative error `lg2Err` of `log₂ a`: `log₂ a` lies between
+`b / (1 + lg2Err)` and `b / (1 - lg2Err)`. For a comparator that answers `.eq` when undecided
+(`lg2Cmp`) each bound passes when the comparison is open. -/
 def lg2Near (c : ℚ → _root_.Ordering) (a b : ℚ) (w : Model .binary32) : Bool :=
   let m : ℚ := 1 / 2 ^ 126
   if w.isSubnormal then false
   else if 1 / 2 < a && a < 2 then
     if w.isZero then
-      if w.signBit then between c (-(lg2Err + m)) lg2Err && c (-(lg2Err + m)) != .eq
-      else between c (-lg2Err) (lg2Err + m) && c (lg2Err + m) != .eq
+      if w.signBit then between c (-(lg2Err + m)) lg2Err
+      else between c (-lg2Err) (lg2Err + m)
     else between c (b - lg2Err) (b + lg2Err)
   else !w.isZero && between c (min (b / (1 + lg2Err)) (b / (1 - lg2Err)))
     (max (b / (1 + lg2Err)) (b / (1 - lg2Err)))
@@ -186,8 +218,8 @@ def approxOk (f : Approx) (x w : Model .binary32) : Bool :=
 itself for a NaN; for `ex2`, the table's word at an infinite, zero or subnormal `x`, and the
 middle word of `ex2Window`, the nearest-even rounding of `2 ^ a` flushed, at a finite normal
 `x = a` (which meets the contract, `approxOk_approx_ex2`); for `lg2`, `-∞` at a zero or subnormal
-`x`, the canonical NaN at a negative one, `+∞` at `+∞`, and the nearest-even rounding of `log₂ a`
-(`lg2Cmp`), flushed, at a positive normal `x = a`; for `sqrt`, FloatLib's correctly rounded
+`x`, the canonical NaN at a negative one, `+∞` at `+∞`, and the nearest-even rounding of
+`lg2Mid a`, flushed, at a positive normal `x = a`; for `sqrt`, FloatLib's correctly rounded
 `Model.sqrt` of `x` flushed (`ftz`), itself flushed. -/
 def approxFallback (f : Approx) (x : Model .binary32) : Model .binary32 :=
   if x.isNaN then x
@@ -203,7 +235,7 @@ def approxFallback (f : Approx) (x : Model .binary32) : Model .binary32 :=
     else if x.signBit then Model.canonicalNaN .binary32
     else if x.isInfinite then Model.posInf .binary32
     else match x.toRat? with
-      | some a => ftz (Model.ComparisonRounding.round .binary32 (lg2Cmp a))
+      | some a => ftz (Model.ComparisonRounding.round .binary32 (cmp (lg2Mid a)))
       | none => x
   | .sqrt => ftz (Model.sqrt (ftz x))
 

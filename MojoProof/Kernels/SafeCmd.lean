@@ -34,6 +34,8 @@ proof line (docs/proofs/safe.md, "The spec-free mode").
   whose pointer bytes are known, the kernel safe at that admission for the observation of the
   blocks. With loops it asks no loop invariant: the walks unroll each thread's loops at the one
   choice and oracle that the admission is decided at.
+* `Kernel.stores`: whether some thread stores at one launch, along the paths the admission
+  runs (the non-emptiness test of the sweep's searched witnesses), a test by evaluation.
 * `Kernel.Safe.narrow`: safety at an admission gives it at every smaller admission.
 * `MojoProof.Sym.Kernel.firstFail`: the first obligation of the admission that does not hold, as
   text; `MojoProof.Sym.Kernel.walkFail`: the first thread whose walk gives no path.
@@ -225,6 +227,26 @@ def Kernel.admitsWalk (contract : Bool) (prog : Program) (fn : Func) (L : Launch
     (ch : Nat → Nat) (ω : Nat → Nat → Nat) : Bool :=
   Kernel.admits contract prog fn L args m
     (MojoProof.Sym.Kernel.walks contract prog fn L args m sums fuel ch ω) ch ω
+
+/-- Whether some thread stores at one launch, arguments, memory, choice and oracle, with or
+without `fmul contract`: `Grid.start` at `ch` and `ω` succeeds with grid `g` and contexts `c`, and
+the memory the threads leave in turn along `paths` (`MojoProof.Sym.Kernel.mems contract`, the
+memory whose trace `Kernel.admits contract` checks) has more write accesses in its trace than the
+start's memory `g.mem`; false when the start faults. A test decided by evaluation, for the
+witnesses of the sweep (scripts/SafeSweep.lean's `--search`: a launch at which some thread does
+work); it is about the paths' effects as `Kernel.mems` computes them, not a statement about every
+run of the semantics. -/
+def Kernel.stores (contract : Bool) (prog : Program) (fn : Func) (L : Launch)
+    (args : List Val) (m : Mem)
+    (paths : List (List (Nat × List MojoProof.Sym.Cond × MojoProof.Sym.Summary)))
+    (ch : Nat → Nat) (ω : Nat → Nat → Nat) : Bool :=
+  let writes (t : List Event) : Nat := t.countP fun
+    | .access a => a.write
+    | .barrier _ => false
+  match Grid.start prog fn L args m ch ω with
+  | .ok (g, c) => decide (writes g.mem.trace <
+      writes (MojoProof.Sym.Kernel.mems contract g c paths g.threads.size).trace)
+  | .error _ => false
 
 /-- **The spec-free theorem from a table of block summaries, with or without
 `fmul contract`.** For every flag `contract`, program `prog`, kernel `fn` that is the module's

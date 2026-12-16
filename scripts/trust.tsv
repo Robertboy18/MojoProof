@@ -25,6 +25,9 @@ T12	const	MojoProof.Sem.withAttrs
 T12	const	MojoProof.LLVM.Func.check
 T12	const	MojoProof.Sem.Grid.Kept
 T13	const	MojoProof.Sem.Grid.Step
+T13	const	MojoProof.Sem.Ev.core
+T13	const	MojoProof.Sem.Sees
+T13	const	MojoProof.Sem.AJobs.step
 T14	const	MojoProof.Sem.AccOk
 T14	const	MojoProof.Sem.AccBy
 T14	const	MojoProof.Sem.fragA
@@ -92,3 +95,11 @@ T31	const	MojoProof.LLVM.Func.expandMem
 T31	const	MojoProof.LLVM.Module.memDeclBad
 T32	const	MojoProof.Sem.approxOk
 T32	const	MojoProof.LLVM.Approx.llvmName
+T33	const	MojoProof.LLVM.Module.expandAtomic
+T34	const	MojoProof.LLVM.Bulk
+T34	const	MojoProof.LLVM.Bulk.minTarget
+T35	const	MojoProof.Sem.floatAbs
+T36	const	MojoProof.Sem.TxState.step
+T37	const	MojoProof.Sem.Elect.res
+T38	const	MojoProof.Sem.CountBar.step
+T39	const	MojoProof.Sem.OGrid.fire

@@ -1,5 +1,6 @@
 import MojoProof.LLVM.Import
 import MojoProof.Sem.Mbarrier
+import MojoProof.Sem.MbarCopy
 
 /-!
 # The mbarrier family: the importer's reading and the model of one object
@@ -16,7 +17,10 @@ Then the model `MojoProof.Sem.MbarState` (MojoProof/Sem/Mbarrier.lean), by evalu
 theorems: an object of 3 arrivals completes its phase at the third (`MbarState.arrives_run`),
 the producer's mbarrier.arrive.expect_tx and the copy's complete-tx complete the phase in
 either order, and a wait on the old phase's parity follows the arrivals
-(`MbarState.wait_after_arrivals`).
+(`MbarState.wait_after_arrivals`). Last, the bulk copies that complete on an object
+(`MojoProof.Sem.TxState`, MojoProof/Sem/MbarCopy.lean): a producer's expect-tx of 8 bytes and two
+copies of 4 bytes that land in either order complete the phase with the bytes in shared memory,
+and `TxState.wait_landed`'s premises hold for that run.
 -/
 
 namespace MojoProofTest.Mbarrier
@@ -59,7 +63,7 @@ info: test_routed_rows_finalize_nn_routed_rows_finalize__route6A6A6A6A_6aa33bc2a
   llvm.nvvm.mbarrier.arrive.shared: some (MojoProof.LLVM.Intrinsic.mbarrier (MojoProof.LLVM.Mbar.arrive))
   llvm.nvvm.mbarrier.arrive.expect.tx.scope.cta.space.cta: some (MojoProof.LLVM.Intrinsic.mbarrier (MojoProof.LLVM.Mbar.arriveExpectTx))
   inline mbarrier assembly: 2 calls, 2 recognized
-  refusal names an mbarrier operation: false
+  imported
 test_gemm_mma_cpasync_gemm_mma_cpasync_bfloat16_bfloat16_bfloat16_64_75_d8b93cdd.nvptx.ll
   llvm.nvvm.cp.async.mbarrier.arrive.noinc.shared: some (MojoProof.LLVM.Intrinsic.mbarrier (MojoProof.LLVM.Mbar.cpArriveNoinc))
   llvm.nvvm.mbarrier.arrive.shared: some (MojoProof.LLVM.Intrinsic.mbarrier (MojoProof.LLVM.Mbar.arrive))
@@ -108,5 +112,53 @@ example (ops : List MbarState.MbarOp) (t : MbarState)
 example (op : MbarState.MbarOp) (s t : MbarState) (h0 : MbarState.init 4 = some s)
     (h : MbarState.step op s = some t) : t.Valid :=
   MbarState.step_valid (MbarState.init_valid h0).1 h
+
+/-- For every run from an object at phase 0 with 1 arrival pending and no transaction, that ends
+at phase 1: a first part of the run made the arrival and its expect-tx and complete-tx counts
+cancel (`MbarState.wait_after_tx`). -/
+example (ops : List MbarState.MbarOp) (t : MbarState)
+    (h : MbarState.run ops ⟨0, 1, 1, 0⟩ = some t) (ht : t.phase = 1) :
+    ∃ k u, MbarState.run (ops.take k) ⟨0, 1, 1, 0⟩ = some u ∧ u.phase = 1 ∧
+      1 ≤ ((ops.take k).map MbarState.MbarOp.arrivals).sum ∧
+      0 + ((ops.take k).map MbarState.MbarOp.txDelta).sum = 0 :=
+  MbarState.wait_after_tx h (by simp [ht]) (by simp [MbarState.parityDone, ht])
+
+/-- Two bulk copies of 4 bytes, global 100-103 and 200-203 to shared 0-3 and 4-7. -/
+def copies : List AsyncCopy := [⟨0, 100, 4, 4⟩, ⟨4, 200, 4, 4⟩]
+
+/-- A global memory whose byte at `x` is `x + 1 mod 256`. -/
+def gm : Nat → UInt8 := fun x => (x + 1).toUInt8
+
+/-- The producer's `mbarrier.arrive.expect_tx` of 8 bytes, the issue of both copies, then the
+landings: the second copy first (index 1), then the first (now index 0). -/
+def ops : List TxOp := [.mbar (.arriveExpectTx 8)] ++ copies.map .issue ++ [.land 1, .land 0]
+
+/-- The object of `mbarrier.init 1`, no copy in flight, shared memory of zeros. -/
+def start : TxState := ⟨⟨0, 1, 1, 0⟩, [], fun _ => 0⟩
+
+/-- The run completes phase 0, with no copy in flight and the copied bytes in shared memory. -/
+example : ((TxState.run gm ops start).map fun t =>
+    (t.mbar, t.flight, (List.range 8).map t.sm)) =
+    some (⟨1, 1, 1, 0⟩, [], [101, 102, 103, 104, 201, 202, 203, 204]) := by decide
+
+/-- After the issues and one landing, a wait on parity 0 is not done. -/
+example : ((TxState.run gm (ops.take 4) start).map (·.mbar.parityDone 0)) = some false := by
+  decide
+
+/-- `TxState.wait_landed`'s premises hold for this run: the copies have positive sizes and no
+first part issues more bytes than the expect-tx announced. -/
+example : ∃ k u, TxState.run gm (ops.take k) start = some u ∧ u.mbar.phase = 1 ∧
+    u.flight = [] ∧ TxState.run gm (ops.drop k) u = TxState.run gm ops start := by
+  have hr : (TxState.run gm ops start).map (·.mbar.phase) = some 1 := by decide
+  cases ht : TxState.run gm ops start with
+  | none => simp [ht] at hr
+  | some t =>
+    simp only [ht, Option.map_some, Option.some.injEq] at hr
+    refine TxState.wait_landed ht rfl rfl ?_ ?_ (by simp [start, hr]) (by
+      simp [start, hr, MbarState.parityDone])
+    · intro c hc; simp [ops, copies] at hc; rcases hc with rfl | rfl <;> decide
+    · intro k
+      rcases k with _ | _ | _ | _ | _ | _ | k <;>
+        simp [ops, copies, TxOp.bal, MbarState.MbarOp.txDelta]
 
 end MojoProofTest.Mbarrier

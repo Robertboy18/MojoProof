@@ -12,8 +12,9 @@ MojoProof.Sem.rsqrt_toNatBits
 MojoProof.Sem.rcpOk_of_rcp
 MojoProof.Sem.rcp_toNatBits
 MojoProof.Sem.ex2Cmp_eq
-MojoProof.Sem.lg2Cmp_eq
+MojoProof.Sem.lg2Cmp_sound
 MojoProof.Sem.between_iff
+MojoProof.Sem.between_of_mem
 MojoProof.Sem.sqrtNear_iff
 MojoProof.Sem.approx_toNatBits
 MojoProof.Sem.approxOk_approx_ex2
@@ -857,3 +858,61 @@ MojoProof.Sem.MbarState.init_valid
 MojoProof.Sem.MbarState.step_valid
 MojoProof.Sem.MbarState.wait_after_arrivals
 MojoProof.Sem.MbarState.arrives_run
+# the memory model's headline results that no proof reads: the grid as the model's SC case, one
+# result of a synced trace, and a consistent assignment of every trace (MojoProof/Sem/Visible,
+# MojoProof/Sem/GridSC)
+MojoProof.Sem.Grid.consistent_sc
+MojoProof.Sem.Consistent.unique
+MojoProof.Sem.consistent_scVal
+# the command that states a kernel theorem's memory model corollary and its elaborator, which
+# MojoProofTest/ModelSC runs and no proof reads (MojoProof/Sem/ScCmd)
+MojoProof.Sem.modelSc
+MojoProof.Sem.elabModelSc
+# each member of a group of the gated table has a name whose key is one of the group's, the fact
+# by which Func.targetBad's search by keys finds what a search of the whole table finds
+# (MojoProof/Sem/Target)
+MojoProof.LLVM.Intrinsic.gatedBy_keys
+# the gated table as one list, kept under its name beside Intrinsic.gatedBy, which
+# Func.targetBad reads in its place (MojoProof/Sem/Target)
+MojoProof.LLVM.Intrinsic.gated
+# the tx-count of one mbarrier object across a run, and a completed wait's first part that made the
+# pending arrivals with its expect-tx and complete-tx counts cancelling (MojoProof/Sem/Mbarrier)
+MojoProof.Sem.MbarState.run_tx
+MojoProof.Sem.MbarState.wait_after_tx
+# the bulk copies that complete on an mbarrier object: the balance of a run and a completed wait
+# after the phase's copies have landed (MojoProof/Sem/MbarCopy)
+MojoProof.Sem.TxState.run_bal
+MojoProof.Sem.TxState.wait_landed
+# the leader elect.sync elects, for every valid choice of the hardware (MojoProof/Sem/Elect)
+MojoProof.Sem.Elect.res_fst
+MojoProof.Sem.Elect.leader_unique
+MojoProof.Sem.Elect.low_ok
+MojoProof.Sem.Elect.lanes_nodup
+# a completed wait at a counted or cluster barrier after arrivals that make up its count
+# (MojoProof/Sem/CountBar)
+MojoProof.Sem.CountBar.wait_after
+MojoProof.Sem.CountBar.cta_wait_after
+# the grid with its synchronization objects: every mbarrier object a run of the model from its
+# init, valid, an operation appending to its history, and every state the evaluator returns
+# reachable by its steps (MojoProof/Sem/ObjGrid)
+MojoProof.Sem.Objs.mbar_run
+MojoProof.Sem.Objs.mbar_valid
+MojoProof.Sem.Objs.mbarOp_hist
+MojoProof.Sem.OGrid.run_reach
+#lane-C
+# the ring invariant's start, a round's arrivals, the waits before and after the phase completes,
+# the invariant along the loop and the stages' disjoint buffers, which the pipelined-loop proofs
+# will read and no proof reads yet (MojoProof/Sym/Ring)
+MojoProof.Sym.Ring.init_start
+MojoProof.Sym.Ring.round_arrives
+MojoProof.Sym.Ring.runTo_inv
+MojoProof.Sym.Ring.wait_pending
+MojoProof.Sym.Ring.wait_done
+MojoProof.Sym.Ring.owns_apart
+# the bytes a cp.async pipeline's consumer reads in its stage under every completion choice, which
+# the pipelined-loop proofs will read and no proof reads yet (MojoProof/Sym/RingAsync)
+MojoProof.Sym.Ring.pipeline_reads
+# the threads' writes along the admission's paths or walks, which the sweep's searched theorems of
+# the paths and walk modes state (scripts/SafeSweep.lean's searchedTheorem) and no module holds now
+# (MojoProof/Kernels/SafeCmd)
+MojoProof.Sem.Kernel.stores

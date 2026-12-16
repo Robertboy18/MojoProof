@@ -5,7 +5,7 @@ import MojoProof.Sym.Block
 # The block checker's rule table
 
 The rules and refusals of the block checker (`SState.stmt` and `SState.exitAt`,
-MojoProof/Sym/Checker.lean) for every constructor of `Inst` (20), `Term` (5) and `Intrinsic` (27),
+MojoProof/Sym/Checker.lean) for every constructor of `Inst` (22), `Term` (5) and `Intrinsic` (32),
 by `@[mojo_rule]` and mojo_refuse (MojoProof/Sym/RuleAttr.lean). The rules are lemmas of other
 modules, tagged here: `exec_bin`, `exec_icmp`, `exec_cast`, `exec_extract`, `exec_insertvalue`,
 `exec_extractelement`, `exec_insertelement`, `exec_gep`, `exec_load`, `exec_store`, `exec_alloca`,
@@ -65,7 +65,7 @@ attribute [mojo_rule Inst.call Intrinsic.griddepWait Intrinsic.griddepLaunch
 attribute [mojo_rule Inst.call Intrinsic.minmax
   "a scalar integer maximum or minimum: two operands, no flags or attributes"] exec_minmax
 attribute [mojo_rule Inst.call Intrinsic.minmax Intrinsic.reduceAnd Intrinsic.extract
-  Intrinsic.stepvector Intrinsic.countZeros
+  Intrinsic.stepvector Intrinsic.countZeros Intrinsic.ctpop Intrinsic.fabs
   "an intrinsic whose value its arguments alone give: no fast-math flags or call-site \
   attributes, each argument an operand or a closed constant (SNode.callAt)"] exec_argsOnly
 attribute [mojo_rule Inst.call Intrinsic.trap
@@ -97,6 +97,8 @@ mojo_refuse Inst.alloca "without SState.alloca" :
   "SState.stmt takes alloca only with SState.alloca on, which SState.start leaves off"
 mojo_refuse Inst.fneg Inst.fcmp Inst.shufflevector Inst.atomicrmw Inst.fence :
   "SState.stmt has no case for it"
+mojo_refuse Inst.loadAtomic Inst.storeAtomic :
+  "the importer writes it as a plain access (Module.expandAtomic)"
 mojo_refuse Inst.phi : "set on the edge into its block (SState.phiConds), not by SState.stmt"
 mojo_refuse Inst.call "another callee, arguments or fast-math flags" :
   "SState.stmt takes the calls of its rules only"
@@ -105,7 +107,7 @@ mojo_refuse Term.br Term.condBr "a condition or phi operand outside the fragment
   "SState.exitAt gives none"
 mojo_refuse Term.switch Term.unreachable : "SState.exitAt has no case for it"
 mojo_refuse Intrinsic.minmax Intrinsic.reduceAnd Intrinsic.extract Intrinsic.stepvector
-  Intrinsic.countZeros Intrinsic.trap
+  Intrinsic.countZeros Intrinsic.ctpop Intrinsic.fabs Intrinsic.trap
   "with fast-math flags, call-site attributes, or an argument neither an operand nor a closed \
   constant" :
   "SState.argsOps gives none"
@@ -117,7 +119,7 @@ mojo_refuse Intrinsic.lifetime
 mojo_refuse Intrinsic.barrier Intrinsic.shfl Intrinsic.redux Intrinsic.warp Intrinsic.fminmax
   Intrinsic.rsqrtApprox Intrinsic.rcpApprox Intrinsic.approx Intrinsic.f8x2ToF16x2
   Intrinsic.ffToF8x2 Intrinsic.cpAsyncCommit Intrinsic.cpAsyncWait Intrinsic.ldmatrix Intrinsic.mma
-  Intrinsic.mbarrier :
+  Intrinsic.mbarrier Intrinsic.bar Intrinsic.bulk Intrinsic.nvvmFabs :
   "SState.stmt has no case for a call of it"
 mojo_refuse Intrinsic.prefetchTensormap :
   "SState.stmt has no case for a call of it: its meaning reads the block its pointer names (the \

@@ -75,9 +75,6 @@ theorem hA_of {fn : Func} {args : List Val} {V : Valuation} (h : argsHeld fn arg
   subst hname
   exact heldAt_sound hq'
 
-/-- The fuel of the reads below. -/
-def fuelO : Nat := 40
-
 /-- `hA` at thread 0 of the launch (the kernel decides the check). -/
 theorem off_A : ∀ r q w, Kernel.paramOf Nightly.naiveOffNew.fn_0 r = some q →
     (Nightly.naiveOffNew.fn_0.params[q]?.map (·.ty)) = some (.int w) →
@@ -92,7 +89,7 @@ theorem off_E : Kernel.flat offCF.1.S offCF.1.E = true := by decide +kernel
 `Kernel.tripOf_eval` proves 2 the trip at `argsN`. -/
 theorem off_trip_sTrip : (2 : BitVec 64).toInt.toNat = (Kernel.sTrip 5 32).eval NaiveThread.argsN :=
   Kernel.tripOf_eval (c := false) (fn := Nightly.naiveOffNew.fn_0) (V := VO) (l := offCF.1.l)
-    (ds := offCF.1.ds) (S := offCF.1.S) (ps := offCF.1.E) (H := offL.H) (fuel := fuelO)
+    (ds := offCF.1.ds) (S := offCF.1.S) (ps := offCF.1.E) (H := offL.H) (fuel := 40)
     (w := 64) (b := .reg 16) rfl
     (Kernel.flat_dropLast off_E) off_A (fun _ h => by cases h; decide +kernel) (by decide +kernel)
     (by decide +kernel)
@@ -102,7 +99,7 @@ theorem off_trip_sTrip : (2 : BitVec 64).toInt.toNat = (Kernel.sTrip 5 32).eval 
 theorem off_trip_const8 :
     (8 : BitVec 64).toInt.toNat = (Kernel.Extent.const 8).eval NaiveThread.argsN :=
   Kernel.tripOf_eval (c := false) (fn := Nightly.naiveOffNew.fn_0) (V := VO) (l := offCF.1.l)
-    (ds := offCF.1.ds) (S := offCF.1.S) (ps := offCF.1.E) (H := offL.H) (fuel := fuelO)
+    (ds := offCF.1.ds) (S := offCF.1.S) (ps := offCF.1.E) (H := offL.H) (fuel := 40)
     (w := 64) (b := .int 64 8) rfl
     (Kernel.flat_dropLast off_E) off_A (fun _ h => by cases h) (by decide +kernel)
     (by decide +kernel)
@@ -112,7 +109,7 @@ theorem off_trip_const8 :
 theorem off_trip_const4 :
     (4 : BitVec 32).toInt.toNat = (Kernel.Extent.const 4).eval NaiveThread.argsN :=
   Kernel.tripOf_eval (c := false) (fn := Nightly.naiveOffNew.fn_0) (V := VO) (l := offCF.1.l)
-    (ds := offCF.1.ds) (S := offCF.1.S) (ps := offCF.1.E) (H := offL.H) (fuel := fuelO)
+    (ds := offCF.1.ds) (S := offCF.1.S) (ps := offCF.1.E) (H := offL.H) (fuel := 40)
     (w := 32) (b := .int 32 4) rfl
     (Kernel.flat_dropLast off_E) off_A (fun _ h => by cases h) (by decide +kernel)
     (by decide +kernel)
@@ -123,7 +120,7 @@ bits, which `Kernel.tripWord` reads as `Kernel.sTrip 5 32` (its parameter branch
 theorem off_trip_param :
     (2 : BitVec 32).toInt.toNat = (Kernel.sTrip 5 32).eval NaiveThread.argsN :=
   Kernel.tripOf_eval (c := false) (fn := Nightly.naiveOffNew.fn_0) (V := VO) (l := offCF.1.l)
-    (ds := offCF.1.ds) (S := offCF.1.S) (ps := offCF.1.E) (H := offL.H) (fuel := fuelO)
+    (ds := offCF.1.ds) (S := offCF.1.S) (ps := offCF.1.E) (H := offL.H) (fuel := 40)
     (w := 32) (b := .reg 5) rfl
     (Kernel.flat_dropLast off_E) off_A (fun _ h => by cases h; decide +kernel) (by decide +kernel)
     (by decide +kernel)
@@ -170,7 +167,7 @@ which holds the word 2 at the head, and `Kernel.tripOf_eval` proves 2 the trip a
 theorem offW_trip :
     (2 : BitVec 64).toInt.toNat = (Kernel.Extent.word 5).eval NaiveThread.argsN :=
   Kernel.tripOf_eval (c := false) (fn := offW) (V := VW) (l := offWCF.1.l)
-    (ds := offWCF.1.ds) (S := offWCF.1.S) (ps := offWCF.1.E) (H := offWL.H) (fuel := fuelO)
+    (ds := offWCF.1.ds) (S := offWCF.1.S) (ps := offWCF.1.E) (H := offWL.H) (fuel := 40)
     (w := 64) (b := .reg 16) rfl
     (Kernel.flat_dropLast offW_E) offW_A (fun _ h => by cases h; decide +kernel)
     (by decide +kernel) (by decide +kernel)

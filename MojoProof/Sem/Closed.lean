@@ -89,6 +89,23 @@ theorem lanes_countZeros_namesIn {lead : Bool} {z x y : Val}
     (h : lanes (fun _ => countZeros lead z) x = .ok y) (hx : x.NamesIn S) : y.NamesIn S :=
   lanes_namesIn (fun _ _ _ hw _ => countZeros_namesIn hw) hx h
 
+/-- `ctpop` (`popCount`) that succeeds gives a word or poison, which names no number: it names
+only numbers of every `S`. -/
+theorem popCount_namesIn {x w : Val} (h : popCount x = .ok w) : w.NamesIn S := by
+  simp only [popCount, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
+  repeat' split at h
+  all_goals cases h
+  all_goals trivial
+
+/-- `fabs` (`floatAbs`) that succeeds gives a word or poison, which names no number: it names
+only numbers of every `S`. -/
+theorem floatAbs_namesIn {t : FloatTy} {n : Option Nat} {x w : Val}
+    (h : floatAbs t n x = .ok w) : w.NamesIn S := by
+  simp only [floatAbs, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
+  repeat' split at h
+  all_goals cases h
+  all_goals trivial
+
 /-- A value `cvtFromF8` gives names no number: two words, or poison lanes. -/
 theorem cvtFromF8_namesIn {f : F8} {ch : Nat → Nat} {x v : Val} (h : cvtFromF8 f ch x = .ok v) :
     v.NamesIn S := by
@@ -137,6 +154,10 @@ theorem intrinsic_namesIn {c : Ctx} {s : Scope} {fm : FastMath} {i : Intrinsic}
            obtain ⟨j, -, rfl⟩ := List.mem_map.1 hy
            trivial)
         | exact lanes_countZeros_namesIn ‹_› (hargs _ (by simp))
+        | (refine lanes_namesIn (fun _ _ _ hw _ => popCount_namesIn hw) ?_ ‹_›
+           exact hargs _ (by simp))
+        | (refine lanes_namesIn (fun _ _ _ hw _ => floatAbs_namesIn hw) ?_ ‹_›
+           exact hargs _ (by simp))
         | exact cvtFromF8_namesIn ‹_›
         | exact cvtToF8_namesIn ‹_› (hargs _ (by simp)) (hargs _ (by simp))
 

@@ -396,9 +396,9 @@ unsupported: declaration @llvm.amdgcn.workitem.id.x read as an intrinsic whose L
 starts
 %t = 3
 vadd_b128_gfx942.ll: no foreign declaration
-vadd_b128_gfx942.ll add_kernel: unsupported: function attribute amdgpu-no-workitem-id-x in a module that declares @llvm.amdgcn.workitem.id.x: the attribute says the function does not read that ID, and a call of @llvm.amdgcn.workitem.id.x under it is undefined behavior (AMDGPUUsage, LLVM IR Attributes), where this library reads the ID (@add_kernel)
+vadd_b128_gfx942.ll add_kernel: unsupported: function attribute amdgpu-no-workitem-id-x in a module that declares @llvm.amdgcn.workitem.id.x: a call of @llvm.amdgcn.workitem.id.x under it is undefined behavior, where this library reads the ID (AMDGPUUsage, docs revision 373d1cb2, section "LLVM IR Attributes", the row of "amdgpu-no-workitem-id-x": "Indicates the function does not depend on the value of the llvm.amdgcn.workitem.id.x intrinsic. If a function is marked with this attribute, or reached through a call site marked with this attribute, and that intrinsic is called, the behavior of the program is undefined.") (@add_kernel)
 iota_b128_gfx942.ll: no foreign declaration
-iota_b128_gfx942.ll iota_kernel: unsupported: function attribute amdgpu-no-workitem-id-x in a module that declares @llvm.amdgcn.workitem.id.x: the attribute says the function does not read that ID, and a call of @llvm.amdgcn.workitem.id.x under it is undefined behavior (AMDGPUUsage, LLVM IR Attributes), where this library reads the ID (@iota_kernel)
+iota_b128_gfx942.ll iota_kernel: unsupported: function attribute amdgpu-no-workitem-id-x in a module that declares @llvm.amdgcn.workitem.id.x: a call of @llvm.amdgcn.workitem.id.x under it is undefined behavior, where this library reads the ID (AMDGPUUsage, docs revision 373d1cb2, section "LLVM IR Attributes", the row of "amdgpu-no-workitem-id-x": "Indicates the function does not depend on the value of the llvm.amdgcn.workitem.id.x intrinsic. If a function is marked with this attribute, or reached through a call site marked with this attribute, and that intrinsic is called, the behavior of the program is undefined.") (@iota_kernel)
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -456,7 +456,7 @@ ok
 info: [(amdgpu-no-workitem-id-x, llvm.amdgcn.workitem.id.x), (amdgpu-no-workgroup-id-x, llvm.amdgcn.workgroup.id.x), (amdgpu-no-workitem-id-y, llvm.amdgcn.workitem.id.y), (amdgpu-no-workgroup-id-y, llvm.amdgcn.workgroup.id.y), (amdgpu-no-workitem-id-z, llvm.amdgcn.workitem.id.z), (amdgpu-no-workgroup-id-z, llvm.amdgcn.workgroup.id.z)]
 add_kernel: unsupported: function attribute mustprogress
 none
-function attribute amdgpu-no-workgroup-id-y in a module that declares @llvm.amdgcn.workgroup.id.y: the attribute says the function does not read that ID, and a call of @llvm.amdgcn.workgroup.id.y under it is undefined behavior (AMDGPUUsage, LLVM IR Attributes), where this library reads the ID
+function attribute amdgpu-no-workgroup-id-y in a module that declares @llvm.amdgcn.workgroup.id.y: a call of @llvm.amdgcn.workgroup.id.y under it is undefined behavior, where this library reads the ID (AMDGPUUsage, docs revision 373d1cb2, section "LLVM IR Attributes", the row of "amdgpu-no-workitem-id-x": "Indicates the function does not depend on the value of the llvm.amdgcn.workitem.id.x intrinsic. If a function is marked with this attribute, or reached through a call site marked with this attribute, and that intrinsic is called, the behavior of the program is undefined."; the row of "amdgpu-no-workgroup-id-y": "The same as amdgpu-no-workitem-id-x, except for the llvm.amdgcn.workgroup.id.y intrinsic.")
 waves 32 64
 -/
 #guard_msgs in

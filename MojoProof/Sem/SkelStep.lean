@@ -49,7 +49,7 @@ Thread `n`'s fires in two grids related by `Grid.SkelRel`, the first meeting `Gr
 module's function of the callee's name, with no blocks), under contexts that differ only in their
 oracles and whose program `prog` passes `Labels.Ok`, agree (`Grid.fire_skel`). The participants'
 statuses are related, so their arguments that decide the fire are equal (`Intrinsic.barrier_args`,
-`Intrinsic.shfl_args`) and so are their instructions (`Thread.Skel.at`); participants at one
+`Intrinsic.bar_args`, whose fault, `barFault`, is then one fault, `Intrinsic.shfl_args`) and so are their instructions (`Thread.Skel.at`); participants at one
 instruction under one program have one label of their result (`Thread.payRes_at`), and with a
 payload result the saved declaration of a shuffle has no `range` on its result
 (`Thread.AtCall.noRange`, from (O3)), so `withAttrs` keeps the exchanged values related
@@ -922,6 +922,13 @@ theorem _root_.MojoProof.LLVM.Intrinsic.barrier_args {p : Bool} {a₁ a₂ : Lis
       a₁ a₂) : a₁ = a₂ := by
   cases p <;> exact h
 
+/-- The arguments of waiting named or cluster barriers (`Bar`) related by `Status.Skel` are
+equal. -/
+theorem _root_.MojoProof.LLVM.Intrinsic.bar_args {p : Bool} {b : Bar} {a₁ a₂ : List Val}
+    (h : Labels.Rel p (fun a c => (Intrinsic.bar b).eraseArgs a = (Intrinsic.bar b).eraseArgs c)
+      a₁ a₂) : a₁ = a₂ := by
+  cases p <;> exact h
+
 /-- The arguments of waiting shuffles related by `Status.Skel`: equal lists of fewer than two, or
 lists that differ only in their second members, related by `Labels.Rel p Val.Skel`. -/
 theorem _root_.MojoProof.LLVM.Intrinsic.shfl_args {p : Bool} {mode : Shfl} {a₁ a₂ : List Val}
@@ -1069,6 +1076,9 @@ theorem Grid.fire_skel {lab : Labels} {pay : Nat → Prop} {L : Launch} {prog : 
   dsimp only
   cases i₁ <;> subst e₁
   all_goals try exact .error _
+  case bar =>
+    obtain rfl := Intrinsic.bar_args hA
+    exact .error _
   case barrier =>
     have e := Intrinsic.barrier_args hA
     rcases a₁ with _ | ⟨x, _ | ⟨y, r⟩⟩ <;> subst e

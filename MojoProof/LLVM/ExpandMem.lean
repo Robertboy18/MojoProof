@@ -32,18 +32,27 @@ becomes
 and a `memcpy`'s body loads the source byte (`%mem.0.s`, `%mem.0.b = load i8 ...`) and stores it at
 the destination byte (`%mem.0.p`). Before its loop a `memcpy` branches on its length: a length of
 0 goes to the join (`%mem.0.nz`, then `br i1 %mem.0.nz, label %mem.0.chk, label %mem.0.join`), and
-another to a block `%mem.0.chk` that compares the two ranges by their generic addresses
-(`addrspacecast` to `ptr` for another space, `ptrtoint` to `i64`) and branches to a block of
-`unreachable`, placed after the loop so that the entry block stays first, when each range starts
-below the other's end: an overlap, which LangRef makes undefined
-behavior, and also equal ranges, which LangRef allows ("must either be equal or non-overlapping");
-the expansion makes that case undefined behavior too, a refusal of this library's and not undefined
-behavior of the source (the declaration need not mark its pointers `noalias`: `MemCall.attrsOk`
-admits none), so a theorem that no run has undefined behavior holds of the call as LangRef reads
-it. A length of 0 runs no iteration and computes no address (a `memset` computes its
+another to a block `%mem.0.chk` that computes the two ranges' generic addresses (`addrspacecast` to
+`ptr` for another space, `ptrtoint` to `i64`), `x` the destination's and `y` the source's, and
+their ends `x + n` and `y + n` modulo `2 ^ 64` (`n` the length, 1 to `2 ^ 64 - 1`), and branches to
+a block of `unreachable`, placed after the loop so that the entry block stays first, when an end
+is below its start (`%mem.0.w1`, `%mem.0.w2`: the sum wrapped, so the range reaches `2 ^ 64`) or
+each range starts below the other's end (`%mem.0.c1`, `%mem.0.c2`, `%mem.0.both`; with no end
+wrapped, exactly the two ranges sharing a byte as ranges of integers). So any two ranges that
+share a byte reach `unreachable`, whichever blocks they are in and whether or not the semantics
+places those (`Sem.placed`), and so does a range that ends at `2 ^ 64` or past it. An overlap
+LangRef makes undefined behavior; equal ranges LangRef allows ("must either be equal or
+non-overlapping"), and a range that reaches `2 ^ 64` it does not name; the expansion makes both
+cases undefined behavior too, a refusal of this library's and not undefined behavior of the source
+(the declaration need not mark its pointers `noalias`: `MemCall.attrsOk` admits none), so a
+theorem that no run has undefined behavior holds of the call as LangRef reads it. A constant
+length of 0 (`i64 0`, or `zeroinitializer`) leaves the call out, with no block made, and a
+register length of 0 runs no iteration and computes no address (a `memset` computes its
 destination's in the loop's body only, a `memcpy` its two in `%mem.0.chk` only), so no pointer is
 read or cast and the call is a no-op, as LangRef says, whatever its pointers: `ptr undef` and `ptr
-poison` included.
+poison` included. In a module whose triple is not NVPTX's the check refuses any
+`addrspacecast` (`Module.offTargetAt`), so there a `memcpy` with a pointer of a space other than 0
+is refused unless its length is a constant 0.
 
 Its limits, each making a run fault where LangRef's call may not, never the other way: a source byte
 that holds part of a stored pointer is loaded as an `i8`, which the semantics refuses (unsupported:
@@ -54,14 +63,17 @@ index to the pointer's index width and reads the result as a signed number (Lang
 pointer's index type", "the index itself is sign-extended or truncated"; `Sem.gepPtr`, by
 `Int.bmod`), so at an index width of `k` bits (32 for a
 space of 32-bit pointers, such as space 3 at `p3:32:32`; 64 for the others) the indices `2 ^ 32`
-and `2 ^ 32 + 1` are 0 and 1 at `k = 32`, and `2 ^ (k - 1)` is `-2 ^ (k - 1)`. No iteration reaches
-such an index: a block the semantics places has fewer than `2 ^ (k - 1)` bytes (`Sem.placed`), so
-at a longer length the loop's access at the first byte past the block's end, at an index below
-`2 ^ (k - 1)`, is out of bounds and faults first, as LangRef's call is undefined behavior there
-too, and no access lands on an offset the truncation wrapped; a poison length is a branch on
-poison (undefined behavior). Two distinct blocks whose generic address ranges overlap would make
-the copy between them undefined behavior, as an overlap; the ranges of a block are inside the address space
-(`Sem.placed`), so the sums do not wrap for accesses in bounds.
+and `2 ^ 32 + 1` are 0 and 1 at `k = 32`, and `2 ^ (k - 1)` is `-2 ^ (k - 1)`. No access lands on an
+offset the truncation wrapped: `Sem.gepPtr` reduces the pointer's offset by `Int.bmod` at the
+index width too, so the first iteration whose offset reaches `2 ^ (k - 1)`, at an index of at most
+`2 ^ (k - 1)`, has a negative offset, out of bounds, and its access faults, in any block. A block
+the semantics places (`Sem.placed`: the dynamic shared block, the shared globals, the allocas and
+the byval copies at their space-0 addresses) has fewer than `2 ^ (k - 1)` bytes, so there the loop's
+access at the first byte past the block's end faults first, as LangRef's call is undefined behavior
+there too; the blocks of the memory a run starts from (`Grid.start`'s argument) are not placed, and
+in one of `2 ^ (k - 1)` bytes or more the wrapped access faults where LangRef's call may not. A
+poison length is a branch on poison (undefined behavior). Two distinct blocks whose generic address
+ranges share a byte make the copy between them reach `unreachable`, as an overlap.
 
 An expansion is made only for a call of a declaration that `MemCall.ofDecl` reads: with no linkage
 keyword, the name and signature of a member (`MemCall.name`, `MemCall.params`), with the function
@@ -186,7 +198,9 @@ def Stmt.memCall? (md : Module) (st : Stmt) :
 `args`, in the piece `cur` whose statements so far are `acc` (the module docstring): the pieces it
 ends are pushed, and the result is the label and statements of the piece after it. Refused before
 anything is pushed: flags, metadata, a result name or type, argument attributes, operands not of
-the member's types, a volatile flag other than `i1 false`, and a length wider than 64 bits. -/
+the member's types, a volatile flag other than `i1 false`, and a length wider than 64 bits. A
+constant length of 0 (`.int 0` or `.zero`) pushes nothing and gives `cur` and `acc`, the call left
+out. -/
 def ExpandSt.mem (cur : Nat) (acc : Array Stmt) (st : Stmt) (c : MemCall) (fm : FastMath)
     (ret : Ty) (args : List (TValue × List Attr)) : ExpandM (Nat × Array Stmt) := do
   let why := s!"unsupported: a call of @{c.name}"
@@ -206,6 +220,9 @@ def ExpandSt.mem (cur : Nat) (acc : Array Stmt) (st : Stmt) (c : MemCall) (fm : 
   let lenTy := n.1
   let w := match lenTy with | .int w => w | _ => 0
   unless w ≤ 64 do throw s!"{why} with a length wider than 64 bits"
+  -- a constant length of 0: the call is left out (LangRef: "If <len> is 0, it is no-op"), so
+  -- neither pointer is read or cast
+  if n.2 matches .int 0 | .zero then return (cur, acc)
   let k := (← get).count
   modify fun s => { s with count := s.count + 1 }
   let fresh := ExpandSt.freshAs "mem" "a memset or memcpy call" k
@@ -248,14 +265,23 @@ def ExpandSt.mem (cur : Nat) (acc : Array Stmt) (st : Stmt) (c : MemCall) (fm : 
       let se ← fresh "se"
       let c1 ← fresh "c1"
       let c2 ← fresh "c2"
+      let both ← fresh "both"
+      let w1 ← fresh "w1"
+      let w2 ← fresh "w2"
+      let wr ← fresh "w"
       let ov ← fresh "ov"
       let nz ← fresh "nz"
       -- a length of 0 branches to the join before either address is computed (LangRef: "If
-      -- <len> is 0, it is no-op"), so `ptr undef` or `ptr poison` there is never cast
+      -- <len> is 0, it is no-op"), so `ptr undef` or `ptr poison` there is never cast; at a
+      -- length `n` of 1 to `2 ^ 64 - 1` an end `x + n` wraps exactly when it is below `x`, and
+      -- without a wrap `c1 && c2` is the overlap of the two ranges as integers
       let check := dS ++ sS ++ #[stmt de (.bin .add {} i64 dA nV),
         stmt se (.bin .add {} i64 sA nV), stmt c1 (.icmp .ult i64 dA (.loc se)),
         stmt c2 (.icmp .ult i64 sA (.loc de)),
-        stmt ov (.bin .and {} (.int 1) (.loc c1) (.loc c2))]
+        stmt both (.bin .and {} (.int 1) (.loc c1) (.loc c2)),
+        stmt w1 (.icmp .ult i64 (.loc de) dA), stmt w2 (.icmp .ult i64 (.loc se) sA),
+        stmt wr (.bin .or {} (.int 1) (.loc w1) (.loc w2)),
+        stmt ov (.bin .or {} (.int 1) (.loc both) (.loc wr))]
       pure (#[stmt sp (.gep {} (.int 8) x [⟨i64, .loc i⟩]),
           stmt b (.load false (.int 8) ⟨x.1, .loc sp⟩ (some 1)), dGep,
           { res := none, inst := .store false ⟨.int 8, .loc b⟩ ⟨d.1, .loc p⟩ (some 1) }],

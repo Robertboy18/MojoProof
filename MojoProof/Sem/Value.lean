@@ -377,15 +377,34 @@ mutual
   termination_by structural fs => fs
 end
 
-/-- The zero value of a type (`zeroinitializer`). -/
-def zero (l : Layout) : Ty → Option Val
-  | .int w => some (.bits w 0)
-  | .fp f => some (.bits f.fmt.bitWidth 0)
-  | .ptr _ => some (.ptr ⟨0, 0⟩)
-  | .vec n t => (l.zero t).map fun z => .vec (List.replicate n z)
-  | .arr n t => (l.zero t).map fun z => .agg (List.replicate n z)
-  | .struct fs => (fs.mapM fun t => l.zero t).map .agg
-  | _ => none
+mutual
+  /-- The zero value of a type (`zeroinitializer`). By structural recursion on the type, with
+  `zeroFields` on the fields of a struct (`fs.mapM l.zero`, `zeroFields_eq`), so the kernel
+  evaluates it (well-founded recursion would not unfold under `decide +kernel`). -/
+  def zero (l : Layout) : Ty → Option Val
+    | .int w => some (.bits w 0)
+    | .fp f => some (.bits f.fmt.bitWidth 0)
+    | .ptr _ => some (.ptr ⟨0, 0⟩)
+    | .vec n t => (l.zero t).map fun z => .vec (List.replicate n z)
+    | .arr n t => (l.zero t).map fun z => .agg (List.replicate n z)
+    | .struct fs => (l.zeroFields fs).map .agg
+    | _ => none
+  termination_by structural t => t
+
+  /-- The zero values of struct fields `fs`, in order. By structural recursion on `fs`. -/
+  def zeroFields (l : Layout) : List Ty → Option (List Val)
+    | [] => some []
+    | t :: ts => do
+      let x ← l.zero t
+      let rest ← l.zeroFields ts
+      return x :: rest
+  termination_by structural fs => fs
+end
+
+/-- The zero values of struct fields are `List.mapM` of `zero` over them. -/
+theorem zeroFields_eq (l : Layout) : ∀ fs, l.zeroFields fs = fs.mapM l.zero
+  | [] => rfl
+  | t :: ts => by rw [zeroFields, List.mapM_cons, zeroFields_eq l ts]
 
 end Layout
 

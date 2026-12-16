@@ -351,7 +351,8 @@ ASM_KINDS = {
                 ['MojoProof.LLVM.AsmCall', 'MojoProof.LLVM.AsmCall.ofText?',
                  'MojoProof.LLVM.AsmCall.checkCall', 'MojoProof.LLVM.AsmCall.minTarget',
                  'MojoProof.LLVM.Module.check']),
-    'PredAsm': ('The importer expands each call before the semantics into a branch on the '
+    'PredAsm': ('The importer expands each call it does not refuse before the semantics into a '
+                'branch on the '
                 'predicate around a plain `load` or `store` (`Func.expandAsm`; the meaning of each '
                 'template is trusted, docs/TRUST.md T25).',
                 ['MojoProof.LLVM.PredAsm', 'MojoProof.LLVM.PredAsm.ofText?',
@@ -384,15 +385,21 @@ def index() -> set[str]:
 
 def modelled() -> dict[str, str]:
     """The table MojoProofTest/Modelled.lean pins: construct (an opcode keyword, or
-    `Intrinsic.fam`) to the grid evaluator's outcome (`returns`, or the fault)."""
+    `Intrinsic.fam`) to the grid evaluator's outcome (`returns`, or the fault). A line that does
+    not start with `<construct>: ` continues the outcome above it (Lean wraps a long message)."""
     m = re.search(r'/--\ninfo: (.*?)\n-/\n#guard_msgs in\n#eval do\n  for \(k, src\) in cases',
                   read(MODELLED), re.S)
     assert m, f'{MODELLED}: no pinned table'
-    out = {}
+    out: dict[str, str] = {}
+    k = None
     for line in m.group(1).split('\n'):
-        k, outcome = line.split(': ', 1)
-        assert k not in out, k
-        out[k] = outcome
+        if e := re.fullmatch(r'([\w.]+): (.*)', line):
+            k = e.group(1)
+            assert k not in out, k
+            out[k] = e.group(2)
+        else:
+            assert k, line
+            out[k] += ' ' + line
     return out
 
 
@@ -506,16 +513,45 @@ def template_end(s: str, i: int) -> int:
         i += 1
 
 
-def template_regex(line: str, names: dict[str, list[str]]) -> str:
+def name_fn_regex(body: str) -> str:
+    """A pattern for the strings a name function `T → String` gives (`body`, its cases):
+    per case, its `++` parts in order, a string literal as itself and `(if c then "x" else "y")`
+    as either; any other part fails the assert."""
+    cases = re.split(r'\n  \| ', '\n' + body)[1:]
+    alts = []
+    for case in cases:
+        expr = ' '.join(case.split('=>', 1)[1].split())
+        parts, depth, k = [], 0, 0
+        for i, c in enumerate(expr):
+            depth += (c == '(') - (c == ')')
+            if depth == 0 and expr.startswith(' ++ ', i):
+                parts.append(expr[k:i])
+                k = i + 4
+        parts.append(expr[k:])
+        regex = ''
+        for part in (x.strip() for x in parts):
+            if m := re.fullmatch(r'"([^"]*)"', part):
+                regex += re.escape(m.group(1))
+            elif m := re.fullmatch(r'\(if .* then "([^"]*)" else "([^"]*)"\)', part):
+                regex += f'(?:{re.escape(m.group(1))}|{re.escape(m.group(2))})'
+            else:
+                raise AssertionError(case)
+        alts.append(regex)
+    return '|'.join(alts)
+
+
+def template_regex(line: str, names: dict[str, list[str]],
+                   fns: dict[str, str] = {}, arg_ty: dict[str, str] = {}) -> str:
     """A pattern for the names the string templates of `line` (one constructor's case of a name
     function) give: one alternative per `"llvm.` template, so a case with an `if` over two
     spellings matches both; a template followed by `++ ·` takes any suffix. A case with no
     template whose name is a name function of its argument (`.approx f => some f.llvmName`) takes
-    that function's strings (`names`, keyed `Approx.llvmName`)."""
-    if '"' not in line and (m := re.search(r'some \w+\.(\w+)\s*$', line)):
-        fs = [f for f in names if f.endswith('.' + m.group(1))]
-        assert len(fs) == 1, line
-        return '(?:' + '|'.join(re.escape(a) for a in names[fs[0]] if a.startswith('llvm.')) + ')$'
+    the pattern of that function of the argument's type (`fns`, keyed `Approx.llvmName`, the type
+    read from the constructor's declaration, `arg_ty`)."""
+    if '"' not in line and (m := re.match(r'(\w+) (\w+) => some \2\.(\w+)\s*$', line)):
+        f = f'{arg_ty.get(m.group(1))}.{m.group(3)}'
+        assert f in fns, line
+        return f'(?:{fns[f]})$'
     alts, k = [], line.find('"')
     while k >= 0:
         end = template_end(line, k + 1)
@@ -554,13 +590,18 @@ def families() -> dict[str, re.Pattern]:
         names[f] = re.findall(r'"([a-z.]+)"', body)
     for f, body in re.findall(r'^def (\w+\.\w+) : \w+ → String\n(.*?)\n\n', t, re.S | re.M):
         names[f] = re.findall(r'"([a-z0-9.]+)"', body)
+    fns = {f: name_fn_regex(body) for f, body in
+           re.findall(r'^def (\w+\.\w+) : \w+ → String\n(.*?)\n\n', t, re.S | re.M)
+           if f.endswith('.llvmName')}
+    decl = re.search(r'^inductive Intrinsic\b.*?(?=\n\S)', t, re.S | re.M).group(0)
+    arg_ty = dict(re.findall(r'^  \| (\w+) \(\w+ : (\w+)\)', decl, re.M))
     body = def_body(t, 'def name : Intrinsic → Option String')
     fams = inductive(t, 'Intrinsic')
     alts: dict[str, list[str]] = {}
     for line in re.split(r'\n  \| \.', body)[1:]:
         fam = re.match(r'(\w+)', line).group(1)
         assert fam in fams, fam
-        alts.setdefault(fam, []).append(template_regex(line, names))
+        alts.setdefault(fam, []).append(template_regex(line, names, fns, arg_ty))
     return {fam: re.compile('|'.join(rs)) for fam, rs in alts.items()}
 
 
@@ -801,6 +842,26 @@ def accepted_asm() -> list[tuple[str, str, str, str, str]]:
     assert m, f'{ASM_FORMS}: no pinned table'
     out = [tuple(x.split('\t')) for x in m.group(1).split('\n')]
     assert all(len(x) == 5 and x[0] in ASM_KINDS for x in out), f'{ASM_FORMS}: a bad row'
+    return out
+
+
+TRITON = 'MojoProofTest/Triton.lean'
+
+
+def clobbered() -> dict[str, tuple[str, str]]:
+    """The `PredAsm` members the expansion refuses (`Asm.clobber?`: an output written before an
+    input that may share its register is read), from the list MojoProofTest/Triton.lean pins, as
+    the constructor column of the AsmForms table writes them, each with its (output, input)."""
+    m = re.search(r'#guard \(PredAsm\.all\.filterMap fun a => \(Asm\.clobber\? a\.text\.1 '
+                  r'a\.text\.2\)\.map \(a, ·\)\) ==\s*\[(.*?)\]\n', read(TRITON), re.S)
+    assert m, f'{TRITON}: no pinned list of the refused members'
+    out = {}
+    for ctor, o, i in re.findall(r'\((\.[^,()]*), \((\d+), (\d+)\)\)', m.group(1)):
+        op, *xs = ctor.split()
+        out['MojoProof.LLVM.PredAsm.' + op[1:] + ''.join(
+            f' (MojoProof.LLVM.PredSrc.{x[1:]})' if x.startswith('.') else f' {x}'
+            for x in xs)] = (o, i)
+    assert out, f'{TRITON}: an empty list of the refused members'
     return out
 
 
@@ -1115,13 +1176,21 @@ def generate() -> dict[str, str]:
                                        'MojoProofTest.Modelled'], body, gpu, kernels)
         items.append((cid, title, 'intrinsic', ok, gpu, kernels))
     forms = accepted_asm()
+    clob = clobbered()
+    assert set(clob) <= {r[1] for r in forms if r[0] == 'PredAsm'}, \
+        f'{TRITON}: a refused member not in the table'
     for kind, (does, decls_) in ASM_KINDS.items():
         rows = [r for r in forms if r[0] == kind]
         assert rows, f'{ASM_FORMS}: no {kind} row'
-        each = [rows] if kind != 'AsmCall' else [[r] for r in rows]
+        # A card cites one section, so a kind gets a card for each PTX instruction its forms hold.
+        sec = {r: next(p for p in ASM_REF if asm_instr(r[3]).startswith(p)) for r in rows}
+        keys = list(dict.fromkeys(sec.values()))
+        each = [[r] for r in rows] if kind == 'AsmCall' else \
+            [[r for r in rows if sec[r] == k] for k in keys]
         for group in each:
             instrs = list(dict.fromkeys(asm_instr(r[3]) for r in group))
-            anchor = next(a for p, a in ASM_REF.items() if instrs[0].startswith(p))
+            key = sec[group[0]]
+            anchor = ASM_REF[key]
             pre = r'asm (?:sideeffect )?' if kind == 'CvtAsm' else r'asm sideeffect '
             calls = re.compile('|'.join(pre + re.escape(f'{r[3]}, {r[4]}(') for r in group))
             files = {}
@@ -1153,13 +1222,30 @@ def generate() -> dict[str, str]:
                         'the count model of MojoProof/Sem/Mbarrier.lean (`MbarState`) is not '
                         'connected to the grid.')
             else:
-                cid = f'asm-{kind.removesuffix("Asm").lower()}'
-                title = f'Inline asm `{kind}` ({len(group)} forms of {ins})'
+                k = kind.removesuffix('Asm').lower()
+                slug = key.strip('.').replace('.', '-')
+                cid = f'asm-{k}' if len(keys) == 1 or slug == k else f'asm-{k}-{slug}'
+                n = f'{len(group)} forms' if len(group) > 1 else 'one form'
+                title = f'Inline asm `{kind}` ({n} of {ins})'
                 rets = sorted({r[2] for r in group})
-                rule = (f'The importer accepts a call of each of the {len(group)} forms of '
-                        f'`{kind}.all` (`{kind}.ofText?`: the template and constraints exactly; '
+                part = '' if len(keys) == 1 else \
+                    f' that hold{"s" * (len(group) == 1)} `{key.strip(".")}`, of its {len(rows)}'
+                bad = [r for r in group if r[1] in clob] if kind == 'PredAsm' else []
+                refused = (f'The expansion refuses {len(bad)} of them and expands the other '
+                           f'{len(group) - len(bad)}: in each it refuses, the template writes an '
+                           'output before it reads an input that may share the output\'s register '
+                           f'(`Asm.clobber?`; {TRITON} pins the {len(bad)}: '
+                           + ', '.join(f'`{r[1].replace("MojoProof.LLVM.", "")}` (output '
+                                       f'`${clob[r[1]][0]}`, input `${clob[r[1]][1]}`)'
+                                       for r in bad) + '). '
+                           if bad else '')
+                rule = ('The importer ' + ('recognizes' if bad else 'accepts') + ' a call of '
+                        + (f'each of the {n}' if len(group) > 1 else 'the one form') + ' of '
+                        f'`{kind}.all`{part} (`{kind}.ofText?`: the template and constraints '
+                        'exactly; '
                         f'{ASM_FORMS} lists them, with their result types '
-                        + ', '.join(f'`{t}`' for t in rets) + '). ' + does + ' The card is L0 '
+                        + ', '.join(f'`{t}`' for t in rets) + '). ' + refused + does
+                        + ' The card is L0 '
                         f'all the same: {MODELLED} runs no kernel of the call itself.')
                 scope = ('What the call means beyond what the importer writes for it: that '
                          'reading rests on the trusted item named above.')
@@ -1167,7 +1253,7 @@ def generate() -> dict[str, str]:
                         'and whose run returns.')
             body = (f'# {title}\n\n## Rule\n\n{rule} The declarations: '
                     + ', '.join(f'`{x}`' for x in lean) + '. The quote is the first sentence of '
-                    f'PTX ISA\'s section on `{instrs[0].split(".")[0]}`, the instruction the '
+                    f'PTX ISA\'s section on `{key.strip(".")}`, the instruction the '
                     'string holds.\n\n'
                     f'## Corpus\n\n{corpus_text(files, total)}' + kernel_note(files) + '\n\n'
                     f'## Out of scope\n\n{scope}\n\n## Open\n\n{todo}\n')

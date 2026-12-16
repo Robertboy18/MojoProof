@@ -2374,7 +2374,8 @@ def callPreTests : Array String :=
   checkWords "ctlz, constant flag" [28] (runText ctlz 1 none' 1) ++
   checkFault "ctlz, register flag (start)" "takes one there (Func.immPos) in @k"
     (runText ctlz 1 none' 1 (edit := flagReg)) ++
-  checkFault "ctlz, register flag (call)" "takes one there (Func.immPos: the intrinsic's"
+  checkFault "ctlz, register flag (call)" "is not a constant, where the intrinsic takes a \
+    constant whatever its declaration says (LangRef's Arguments of the intrinsic;"
     (runText ctlz 1 none' 1 (pre := editFrames (editCall none (some (1, 1))))) ++
   (match runText rsqrt 1 (fun b => [b]) 1 (pre := editFrames (editCall (some (.fp .float)) none))
     with

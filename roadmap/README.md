@@ -43,7 +43,7 @@ ref: <source>@<version or commit>:<path>[:<line>|#<section>]
 quote: "<a short exact quote of that source>"
 lean: <comma-separated full declaration names> | not stated yet
 corpus: <comma-separated paths or globs under tests/corpus> | none
-files: <optional: the number of corpus files, when `corpus` lists only some>
+files: <optional, llvm-ir cards only: the number of corpus files, when `corpus` lists only some>
 tests: <comma-separated full test declaration names or MojoProofTest modules> | none
 upstream:                        # an issue number if one is filed; otherwise empty
 depends: <comma-separated card ids, optional>
