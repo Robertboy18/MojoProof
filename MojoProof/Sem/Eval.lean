@@ -466,7 +466,7 @@ destination is the generic space or `b`'s space. -/
 theorem Mem.castSpace_eq {m : Mem} {d : Nat} {p : Ptr} {b : Block} (hb : m.block p = some b)
     (hw : b.within p.off = true) (h : d = 0 ∨ b.space = d) : m.castSpace d p = .ok (.ptr p) := by
   simp only [Mem.castSpace, hb]
-  rw [if_pos hw, if_pos h]
+  rw [ite_eq_left hw, ite_eq_left h]
   rfl
 
 /-- **`addrspacecast` keeps a pointer in its block's space and to the generic space**: for every

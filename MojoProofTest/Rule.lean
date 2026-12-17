@@ -54,11 +54,15 @@ Inst.fbin: Sym.exec_fbin (on a float element type, but fmul contract); Sym.exec_
 element type, fmul contract included, with coversC); refused (fmul contract without coversC, or a
 non-float element type): SState.stmt takes a contracted fmul only with its contract flag and no fbin
 on a non-float element type
-Inst.fneg: refused: SState.stmt has no case for it
+Inst.fneg: Sym.exec_pure (an instruction whose operands alone give its value (Inst.pureOps), each
+operand one SState.op takes or a closed constant (SState.pureStep, SNode.callAt)); refused (an
+operand neither one SState.op takes nor a closed constant): SState.pureStep gives none
 Inst.icmp: Sym.exec_icmp (on an integer type; after an alloca, on the memory the effects before it
 make (SNode.icmpAfter)); refused (on a non-integer type): SState.stmt takes icmp on an integer type
 only
-Inst.fcmp: refused: SState.stmt has no case for it
+Inst.fcmp: Sym.exec_pure (an instruction whose operands alone give its value (Inst.pureOps), each
+operand one SState.op takes or a closed constant (SState.pureStep, SNode.callAt)); refused (an
+operand neither one SState.op takes nor a closed constant): SState.pureStep gives none
 Inst.cast: Sym.exec_cast (the casts castV evaluates (castOk): not fptoui, fptosi or inttoptr;
 ptrtoint and addrspacecast after an alloca on the memory the effects before it make
 (SNode.castAfter)); refused
@@ -85,7 +89,10 @@ Inst.insertvalue: Sym.exec_insertvalue (into an operand or a constant its type g
 Inst.extractelement: Sym.exec_extractelement
 Inst.insertelement: Sym.exec_insertelement (into an operand or a constant its type gives
 (zeroinitializer, undef or poison))
-Inst.shufflevector: refused: SState.stmt has no case for it
+Inst.shufflevector: Sym.exec_pure (an instruction whose operands alone give its value
+(Inst.pureOps), each operand one SState.op takes or a closed constant (SState.pureStep,
+SNode.callAt)); refused (an operand neither one SState.op takes nor a closed constant):
+SState.pureStep gives none
 Inst.call: Sym.exec_sreg (a special register: no arguments, no fast-math flags); Sym.exec_laneid
 (the lane number: no arguments, no fast-math flags); Sym.exec_griddep (grid dependency control: no
 arguments, no fast-math flags; no node and no effect); Sym.exec_minmax (a scalar integer maximum or
@@ -93,10 +100,13 @@ minimum: two operands, no flags or attributes); Sym.exec_argsOnly (an intrinsic 
 arguments alone give: no fast-math flags or call-site attributes, each argument an operand or a
 closed constant (SNode.callAt)); Sym.exec_argsOnly (llvm.trap, whose node (SNode.callAt) is the
 abort: its obligation holds at no valuation, so no walk through it passes the admission);
-Sym.exec_lifetime (a lifetime marker, with SState.alloca on: one argument, no flags or call-site
-attributes (SState.lifeAt), the effect SEff.live; on poison, with SState.alloca on or off: no node
-and no effect (SState.lifeNoop)); refused (another callee, arguments or fast-math flags):
-SState.stmt takes the calls of its rules only
+Sym.exec_chOnly (an intrinsic whose value its arguments and its step's oracle numbers alone give
+(Intrinsic.chooses): no fast-math flags or call-site attributes, each argument an operand or a
+closed constant (SNode.callAt, at its statement's oracle numbers)); Sym.exec_lifetime (a lifetime
+marker, with SState.alloca on: one argument, no flags or call-site attributes (SState.lifeAt), the
+effect SEff.live; on poison, with SState.alloca on or off: no node and no effect (SState.lifeNoop));
+refused (another callee, arguments or fast-math flags): SState.stmt takes the calls of its rules
+only
 Inst.atomicrmw: refused: SState.stmt has no case for it
 Inst.fence: refused: SState.stmt has no case for it
 Inst.loadAtomic: refused: the importer writes it as a plain access (Module.expandAtomic)
@@ -123,12 +133,36 @@ attributes); Sym.exec_argsOnly (an intrinsic whose value its arguments alone giv
 flags or call-site attributes, each argument an operand or a closed constant (SNode.callAt));
 refused (with fast-math flags, call-site attributes, or an argument neither an operand nor a closed
 constant): SState.argsOps gives none
-Intrinsic.fminmax: refused: SState.stmt has no case for a call of it
-Intrinsic.rsqrtApprox: refused: SState.stmt has no case for a call of it
-Intrinsic.rcpApprox: refused: SState.stmt has no case for a call of it
-Intrinsic.approx: refused: SState.stmt has no case for a call of it
-Intrinsic.f8x2ToF16x2: refused: SState.stmt has no case for a call of it
-Intrinsic.ffToF8x2: refused: SState.stmt has no case for a call of it
+Intrinsic.fminmax: Sym.exec_chOnly (an intrinsic whose value its arguments and its step's oracle
+numbers alone give (Intrinsic.chooses): no fast-math flags or call-site attributes, each argument an
+operand or a closed constant (SNode.callAt, at its statement's oracle numbers)); refused (with
+fast-math flags, call-site attributes, or an argument neither an operand nor a closed constant):
+SState.argsOps gives none
+Intrinsic.rsqrtApprox: Sym.exec_chOnly (an intrinsic whose value its arguments and its step's oracle
+numbers alone give (Intrinsic.chooses): no fast-math flags or call-site attributes, each argument an
+operand or a closed constant (SNode.callAt, at its statement's oracle numbers)); refused (with
+fast-math flags, call-site attributes, or an argument neither an operand nor a closed constant):
+SState.argsOps gives none
+Intrinsic.rcpApprox: Sym.exec_chOnly (an intrinsic whose value its arguments and its step's oracle
+numbers alone give (Intrinsic.chooses): no fast-math flags or call-site attributes, each argument an
+operand or a closed constant (SNode.callAt, at its statement's oracle numbers)); refused (with
+fast-math flags, call-site attributes, or an argument neither an operand nor a closed constant):
+SState.argsOps gives none
+Intrinsic.approx: Sym.exec_chOnly (an intrinsic whose value its arguments and its step's oracle
+numbers alone give (Intrinsic.chooses): no fast-math flags or call-site attributes, each argument an
+operand or a closed constant (SNode.callAt, at its statement's oracle numbers)); refused (with
+fast-math flags, call-site attributes, or an argument neither an operand nor a closed constant):
+SState.argsOps gives none
+Intrinsic.f8x2ToF16x2: Sym.exec_chOnly (an intrinsic whose value its arguments and its step's oracle
+numbers alone give (Intrinsic.chooses): no fast-math flags or call-site attributes, each argument an
+operand or a closed constant (SNode.callAt, at its statement's oracle numbers)); refused (with
+fast-math flags, call-site attributes, or an argument neither an operand nor a closed constant):
+SState.argsOps gives none
+Intrinsic.ffToF8x2: Sym.exec_chOnly (an intrinsic whose value its arguments and its step's oracle
+numbers alone give (Intrinsic.chooses): no fast-math flags or call-site attributes, each argument an
+operand or a closed constant (SNode.callAt, at its statement's oracle numbers)); refused (with
+fast-math flags, call-site attributes, or an argument neither an operand nor a closed constant):
+SState.argsOps gives none
 Intrinsic.lifetime: Sym.exec_lifetime (a lifetime marker, with SState.alloca on: one argument, no
 flags or call-site attributes (SState.lifeAt), the effect SEff.live; on poison, with SState.alloca
 on or off: no node and no effect (SState.lifeNoop)); refused (without SState.alloca on an operand
@@ -166,7 +200,11 @@ Intrinsic.fabs: Sym.exec_argsOnly (an intrinsic whose value its arguments alone 
 fast-math flags or call-site attributes, each argument an operand or a closed constant
 (SNode.callAt)); refused (with fast-math flags, call-site attributes, or an argument neither an
 operand nor a closed constant): SState.argsOps gives none
-Intrinsic.nvvmFabs: refused: SState.stmt has no case for a call of it
+Intrinsic.nvvmFabs: Sym.exec_chOnly (an intrinsic whose value its arguments and its step's oracle
+numbers alone give (Intrinsic.chooses): no fast-math flags or call-site attributes, each argument an
+operand or a closed constant (SNode.callAt, at its statement's oracle numbers)); refused (with
+fast-math flags, call-site attributes, or an argument neither an operand nor a closed constant):
+SState.argsOps gives none
 Intrinsic.prefetchTensormap: refused: SState.stmt has no case for a call of it: its meaning reads
 the block its pointer names (the owner, liveness, space and size), which no node of the block
 checker reads
@@ -176,6 +214,11 @@ Intrinsic.trap: Sym.exec_argsOnly (llvm.trap, whose node (SNode.callAt) is the a
 obligation holds at no valuation, so no walk through it passes the admission); refused (with
 fast-math flags, call-site attributes, or an argument neither an operand nor a closed constant):
 SState.argsOps gives none
+Intrinsic.pure: Sym.exec_argsOnly (an intrinsic whose value its arguments alone give: no
+fast-math flags or call-site attributes, each argument an operand or a closed constant
+(SNode.callAt)); refused (with fast-math flags, call-site attributes, or an argument neither an
+operand nor a closed constant): SState.argsOps gives none; refused (llvm.assume):
+Intrinsic.argsOnly excludes it (it has no value), and SState.stmt has no other case for it
 -/
 #guard_msgs (whitespace := lax) in
 #mojo_rules Inst Term Intrinsic

@@ -171,10 +171,7 @@ evaluates in the kernel with its check of the caller's memory in place
 `Mat.Pre`, is applied there at `K = 768` (`MojoProofTest.NaiveKernel.sound12`) and, with the address
 check, at one 2 × 3 block and `K = 4` (`naive_sep`); no theorem says every such memory passes the check.
 
-**Open.** A witness of `MojoProofTest.NaiveOff.correct` with the address check, as `naive_sep`
-is of `MojoProofTest.NaiveKernel.correct`. The other specializations; generating or
-discharging the invariant's three facts (at the loop head, at each round and at the exit), which are
-proved by hand. The `mat … inv` clause generates the run of an in-bounds thread from them
+**Open.** The `mat … inv` clause generates the run of an in-bounds thread from them
 (`MojoProofTest.NaiveSound.naive.runInv`), with the facts `MojoProof.Sym.Mat.Head` and the registers
 the loop keeps (`MojoProofTest.NaiveSound.naive.kept`) at every head of a round, and the run of an
 out-of-bounds thread (`MojoProofTest.NaiveSound.naive.out`).

@@ -91,8 +91,9 @@ space 0 or 1, whose pointers are 64 bits wide; its pointer is the `getelementptr
 statement `gpc` of block `glbl` (`Kernel.nodeOf`), a one-index `getelementptr` of a `src` element
 on a pointer of the access's space, whose size is the access type's store size, a multiple of
 `a`; its base is a buffer's parameter, `e`'s (`Kernel.bufParam`); and either its index has key
-`k` and truncation width `tw` (`Kernel.indexKey`), the first guard of `gs` that
-`Kernel.guardBound` reads at key `k` and `tw` gives the count term `cnt` and `s` (the sign
+`k` and truncation width `tw` (`Kernel.indexKey`), the first guard of `gs` or conjunct of one
+(`Kernel.guardParts`) that `Kernel.guardBound` reads at key `k` and `tw` gives the count term
+`cnt` and `s` (the sign
 extension of a word parameter, `.word q` with the scalar `q`, or a literal below
 `Kernel.countBound` at its width and `tw`, `.const c` with none), `e` is written for a store
 and read for a load, and its partner (`Kernel.FootBuf`'s field `xor`) is the guards'
@@ -103,8 +104,9 @@ count term is
 `Kernel.idxCnt B`, `s` is none and `e` is read and not written; or the access is a load or a
 store at a thread's partner cell, `Kernel.xorCnt` reading its index under `gs` with the partner
 `q`, the count term `cnt` and the scalar `s`, and `e` is written for a store and read for a
-load, with partner `q`; or its index has key `k` and no truncation, no guard of `gs` is read by
-`Kernel.guardBound` at `k`, the first that `Kernel.guardProd` reads at `k` gives the factors `qs`
+load, with partner `q`; or its index has key `k` and no truncation, no guard of `gs` or conjunct
+of one is read by `Kernel.guardBound` at `k`, the first guard of `gs` that `Kernel.guardProd`
+reads at `k` gives the factors `qs`
 at width `w₀`, the count term is `Kernel.prodExt qs`, `s` is none, `e` is written for a store and
 read for a load, and its partner is the guards'. In all four, `e`'s extent is `cnt`
 times the store size, at space `sp`, alignment `a`, with the access's `!invariant.load` flag
@@ -123,8 +125,8 @@ theorem Kernel.accOf_some {P : Program} {fn : Func} {fuel : Nat}
       0 < P.layout.stored t ∧ P.layout.size src = P.layout.stored t ∧
       P.layout.stored t % a = 0 ∧ Kernel.bufParam P.layout fn fuel ctx₁ base = some e.param ∧
       ((∃ k tw, Kernel.indexKey P fn fuel ctx₁ idx = some (k, tw) ∧
-          gs.findSome? (Kernel.guardBound fn fuel tw k) = some (cnt, s) ∧ e.writes = st ∧
-          e.reads = !st ∧ e.xor = Kernel.xorQ P fn fuel gs) ∨
+          (Kernel.guardParts fuel gs).findSome? (Kernel.guardBound fn fuel tw k) = some (cnt, s) ∧
+          e.writes = st ∧ e.reads = !st ∧ e.xor = Kernel.xorQ P fn fuel gs) ∨
         (∃ B, Kernel.wordWith P fn fuel (Kernel.defArgs fn) true 64 ctx₁ idx = some 64 ∧
           Kernel.idxUbMaps P fn fuel maps gs 64 ctx₁ idx = some B ∧ cnt = Kernel.idxCnt B ∧
           s = none ∧ st = false ∧ e.writes = false ∧ e.reads = true) ∨
@@ -132,7 +134,7 @@ theorem Kernel.accOf_some {P : Program} {fn : Func} {fuel : Nat}
             some (q, cnt, some sc) ∧ Kernel.wordW P fn fuel [q] 64 ctx₁ idx = some 64 ∧
           s = some sc ∧ e.writes = st ∧ e.reads = !st ∧ e.xor = some q) ∨
         ∃ k qs w₀, Kernel.indexKey P fn fuel ctx₁ idx = some (k, none) ∧
-          gs.findSome? (Kernel.guardBound fn fuel none k) = none ∧
+          (Kernel.guardParts fuel gs).findSome? (Kernel.guardBound fn fuel none k) = none ∧
           gs.findSome? (Kernel.guardProd fn fuel k) = some (qs, w₀) ∧ cnt = Kernel.prodExt qs ∧
           s = none ∧ e.writes = st ∧ e.reads = !st ∧ e.xor = Kernel.xorQ P fn fuel gs) ∧
       e.extent = .mul cnt (.const (P.layout.stored t)) ∧ e.space = sp ∧
@@ -184,12 +186,14 @@ theorem Kernel.accOf_some {P : Program} {fn : Func} {fuel : Nat}
 -- `Kernel.guardProd` reads (`hnp`): an access is read at a guard's count or at a bounded index (an
 -- access at a partner cell, the third case above, gives its buffer a partner, the first case's
 -- partner is dropped, and the fourth case is a product guard's), at no map; its bounded index is
--- read with the held integer loads (`Kernel.wordWith`), as `Kernel.accOf` now reads it.
+-- read with the held integer loads (`Kernel.wordWith`), as `Kernel.accOf` now reads it; at guards
+-- with no conjuncts (`hgp`, `Kernel.guardParts`), since a conjunct of one may bound the index.
 example {P : Program} {fn : Func} {fuel : Nat} {ctx : List Summary}
     {gs : List (List Summary × SVal × Bool)} {st inv : Bool} {t : Ty} {sp : Nat} {al : Option Nat}
     {p : SVal} {e : Kernel.FootBuf} {s : Option Kernel.FootScalar}
     (h : Kernel.accOf P fn fuel [] ctx gs st inv t sp al p = some (e, s)) (hxn : e.xor = none)
-    (hnp : ∀ k, gs.findSome? (Kernel.guardProd fn fuel k) = none) :
+    (hnp : ∀ k, gs.findSome? (Kernel.guardProd fn fuel k) = none)
+    (hgp : Kernel.guardParts fuel gs = gs) :
     ∃ a ctx₁ glbl gpc base idx res fl src pv ix md cnt,
       al = some a ∧ (sp = 0 ∨ sp = 1) ∧ (P.layout.ptr sp).1 = 64 ∧
       Kernel.nodeOf fuel ctx p = some (ctx₁, .gep glbl gpc base idx) ∧
@@ -207,7 +211,8 @@ example {P : Program} {fn : Func} {fuel : Nat} {ctx : List Summary}
   obtain ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, cnt, h1, h2, h3, h4, h5, h6,
     h7, h8, h9, ⟨k, tw, h10, h12, h13, h14, -⟩ | h10 | ⟨_, -, -, -, -, -, -, h0⟩ |
     ⟨k, _, _, -, -, hp, -⟩, h11⟩ := Kernel.accOf_some h
-  · exact ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, cnt, h1, h2, h3, h4, h5, h6,
+  · rw [hgp] at h12
+    exact ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, cnt, h1, h2, h3, h4, h5, h6,
       h7, h8, h9, .inl ⟨k, tw, h10, h12, h13, h14⟩, h11⟩
   · exact ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, cnt, h1, h2, h3, h4, h5, h6,
       h7, h8, h9, .inr h10, h11⟩
@@ -219,13 +224,15 @@ example {P : Program} {fn : Func} {fuel : Nat} {ctx : List Summary}
 -- `Kernel.accOf_some`'s 75ddda1a form, at a store (`st = true`): a load may be read at a bounded
 -- index instead (the second case above), whose extent no guard gives; at a buffer with no partner
 -- (`hxn`), since a store may be at a partner cell (the third case: MojoProofTest/FootXor.lean's
--- swap kernel), and at guards none of which `Kernel.guardProd` reads (`hnp`, the fourth case).
+-- swap kernel), and at guards none of which `Kernel.guardProd` reads (`hnp`, the fourth case),
+-- with no conjuncts (`hgp`, `Kernel.guardParts`).
 example {P : Program} {fn : Func} {fuel : Nat}
     {maps : List (Nat × Kernel.Extent)} {ctx : List Summary}
     {gs : List (List Summary × SVal × Bool)} {st inv : Bool} {t : Ty} {sp : Nat} {al : Option Nat}
     {p : SVal} {e : Kernel.FootBuf} {s : Option Kernel.FootScalar}
     (h : Kernel.accOf P fn fuel maps ctx gs st inv t sp al p = some (e, s)) (hst : st = true)
-    (hxn : e.xor = none) (hnp : ∀ k, gs.findSome? (Kernel.guardProd fn fuel k) = none) :
+    (hxn : e.xor = none) (hnp : ∀ k, gs.findSome? (Kernel.guardProd fn fuel k) = none)
+    (hgp : Kernel.guardParts fuel gs = gs) :
     ∃ a ctx₁ glbl gpc base idx res fl src pv ix md k tw cnt,
       al = some a ∧ (sp = 0 ∨ sp = 1) ∧ (P.layout.ptr sp).1 = 64 ∧
       Kernel.nodeOf fuel ctx p = some (ctx₁, .gep glbl gpc base idx) ∧
@@ -240,7 +247,8 @@ example {P : Program} {fn : Func} {fuel : Nat}
     h7, h8, h9, ⟨k, tw, h10, h11, h14, h18, -⟩ | ⟨-, -, -, -, -, h0, -⟩ |
     ⟨_, -, -, -, -, -, -, h0⟩ | ⟨k, _, _, -, -, hp, -⟩, h12, h13, h15, h16, h17⟩ :=
     Kernel.accOf_some h
-  · exact ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, k, tw, cnt, h1, h2, h3, h4,
+  · rw [hgp] at h11
+    exact ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, k, tw, cnt, h1, h2, h3, h4,
       h5, h6, h7, h8, h9, h10, h11, h12, h13, h15, h14, h16, h17, h18⟩
   · rw [hst] at h0
     cases h0
@@ -293,13 +301,14 @@ theorem Kernel.guardBound_count {fn : Func} {fuel : Nat} {tw : Option Nat}
 -- `Kernel.accOf_some`'s form before the literal guard, at an access with a scalar: the guard is
 -- the first word guard (`Kernel.guardCount`), the extent its parameter's value times the size,
 -- and the scalar's bound `Kernel.countBound` at `tw` (`Kernel.findSome?_guardBound`); at a
--- buffer with no partner, since an access at a partner cell gives its buffer one.
+-- buffer with no partner, since an access at a partner cell gives its buffer one; at guards with
+-- no conjuncts (`hgp`, `Kernel.guardParts`).
 example {P : Program} {fn : Func} {fuel : Nat}
     {maps : List (Nat × Kernel.Extent)} {ctx : List Summary}
     {gs : List (List Summary × SVal × Bool)} {st inv : Bool} {t : Ty} {sp : Nat} {al : Option Nat}
     {p : SVal} {e : Kernel.FootBuf} {s : Kernel.FootScalar}
     (h : Kernel.accOf P fn fuel maps ctx gs st inv t sp al p = some (e, some s))
-    (hxn : e.xor = none) :
+    (hxn : e.xor = none) (hgp : Kernel.guardParts fuel gs = gs) :
     ∃ a ctx₁ glbl gpc base idx res fl src pv ix md k tw,
       al = some a ∧ (sp = 0 ∨ sp = 1) ∧ (P.layout.ptr sp).1 = 64 ∧
       Kernel.nodeOf fuel ctx p = some (ctx₁, .gep glbl gpc base idx) ∧
@@ -314,7 +323,8 @@ example {P : Program} {fn : Func} {fuel : Nat}
   obtain ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, cnt, h1, h2, h3, h4, h5, h6,
     h7, h8, h9, ⟨k, tw, h10, h11, h14, h18, -⟩ | ⟨-, -, -, -, h0, -⟩ | ⟨_, -, -, -, -, -, -, h0⟩ |
     ⟨_, _, _, -, -, -, -, h0, -⟩, h12, h13, h15, h16, h17⟩ := Kernel.accOf_some h
-  · obtain ⟨hc, rfl, hb⟩ := Kernel.findSome?_guardBound h11
+  · rw [hgp] at h11
+    obtain ⟨hc, rfl, hb⟩ := Kernel.findSome?_guardBound h11
     exact ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, k, tw, h1, h2, h3, h4, h5, h6,
       h7, h8, h9, h10, hc, h12, h13, h15, h14, hb, h16, h17, h18⟩
   · cases h0
@@ -324,13 +334,13 @@ example {P : Program} {fn : Func} {fuel : Nat}
 
 -- `Kernel.accOf_some`'s 22ea6873 form: a `getelementptr` of any index list, without the access
 -- type's `Kernel.dataTy` and the buffer's read flag, at an access with a scalar, at a buffer with
--- no partner.
+-- no partner, at guards with no conjuncts (`hgp`).
 example {P : Program} {fn : Func} {fuel : Nat}
     {maps : List (Nat × Kernel.Extent)} {ctx : List Summary}
     {gs : List (List Summary × SVal × Bool)} {st inv : Bool} {t : Ty} {sp : Nat} {al : Option Nat}
     {p : SVal} {e : Kernel.FootBuf} {s : Kernel.FootScalar}
     (h : Kernel.accOf P fn fuel maps ctx gs st inv t sp al p = some (e, some s))
-    (hxn : e.xor = none) :
+    (hxn : e.xor = none) (hgp : Kernel.guardParts fuel gs = gs) :
     ∃ a ctx₁ glbl gpc base idx res fl src pv ix md k tw,
       al = some a ∧ (sp = 0 ∨ sp = 1) ∧ (P.layout.ptr sp).1 = 64 ∧
       Kernel.nodeOf fuel ctx p = some (ctx₁, .gep glbl gpc base idx) ∧
@@ -344,7 +354,8 @@ example {P : Program} {fn : Func} {fuel : Nat}
   obtain ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, cnt, h1, h2, h3, h4, h5, h6,
     h7, h8, h9, ⟨k, tw, h10, h11, h14, -⟩ | ⟨-, -, -, -, h0, -⟩ | ⟨_, -, -, -, -, -, -, h0⟩ |
     ⟨_, _, _, -, -, -, -, h0, -⟩, h12, h13, h15, h16, -⟩ := Kernel.accOf_some h
-  · obtain ⟨hc, rfl, hb⟩ := Kernel.findSome?_guardBound h11
+  · rw [hgp] at h11
+    obtain ⟨hc, rfl, hb⟩ := Kernel.findSome?_guardBound h11
     exact ⟨a, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, [ix], md, k, tw, h1, h2, h3, h4, h5,
       h6, h7, h8, h9, h10, hc, h12, h13, h15, h14, hb, h16⟩
   · cases h0
@@ -998,6 +1009,63 @@ example {P : Program} {fn : Func}
       (fun _ hu => Kernel.isGidxAny_eval hF hL hn (Kernel.noPhi_prefix hx h₂)
         (Bool.or_eq_true_iff.2 (.inl hy)) hP hfn hE hu) hg ht hd hs hr)
 
+/-- **A guard that holds bounds the value its operand has by its count term**: for every
+program `P`, kernel `fn`, list of paths, footprint `F` that `Kernel.footOf P fn paths` gives,
+arguments and memory of `F.Pre`, valuation `V`, path `(l, ds, S) :: ps` whose blocks exit without
+`phi`s, prefixes `ps₁` and `ps₂` of `ps`, operand `y` of the last block of `(l, ds, S) :: ps₂` with
+key `k` (`Kernel.keyOf`) each of whose values is the word of `i` below its sign bit, and condition
+`c` taken at `pol` in the context of the last block of `(l, ds, S) :: ps₁` that
+`Kernel.guardBound` reads at key `k` and truncation width `tw` as the count term `cnt` with scalar
+`s`, a scalar of `F` when there is one: if `c` evaluates at that block's entry valuation to a word
+whose bit 0 is `pol` (the form `Kernel.guardsTo_hg` gives a path's guards and
+`Kernel.andParts_bits` their conjuncts), `i` is below `cnt`'s value at the arguments, and that
+value is at most `2 ^ (t - 1)` for a truncation to `t` bits. For the sign extension of a word
+parameter `q` (`Kernel.guardCount`), `cnt` is `.word q` (`Kernel.Foot.Pre.guard_lt`,
+`Kernel.guardCount_true`), and the argument is below the scalar's bound `Kernel.countBound`
+(`Kernel.Foot.Pre`'s field `scalars`, `Kernel.countBound_lt`); for a literal `b`
+(`Kernel.guardConst`), `cnt` is `.const b`, by `Kernel.guardConst_lt` with the condition its value
+(`Kernel.icmp_pol`). -/
+theorem Kernel.Foot.Pre.bits_lt {P : Program} {fn : Func}
+    {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot}
+    {args : List Val} {m : Mem} (hF : Kernel.footOf P fn paths = some F)
+    (hPre : F.Pre fn P.layout args m) {fuel : Nat} {V : Valuation} {l : Nat}
+    {ds : List Cond} {S : Summary} {ps ps₁ ps₂ : List (Nat × List Cond × Summary)}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (h₁ : ps₁ <+: ps) (h₂ : ps₂ <+: ps) {k : Nat ⊕ (Nat × SVal)} {y : SVal}
+    (hky : Kernel.keyOf fuel (((l, ds, S) :: ps₂).map (·.2.2)).reverse y = some k) {i : Nat}
+    (hy : ∀ u, y.eval (V.lastWith false l S ps₂).1
+      (vals (V.lastWith false l S ps₂).1 (V.lastWith false l S ps₂).2.2.nodes) = .ok u →
+        ∃ W, i < 2 ^ (W - 1) ∧ u = .bits W (BitVec.ofNat W i))
+    {c : SVal} {pol : Bool} {tw : Option Nat} {cnt : Kernel.Extent}
+    {s : Option Kernel.FootScalar}
+    (hg : Kernel.guardBound fn fuel tw k ((((l, ds, S) :: ps₁).map (·.2.2)).reverse, c, pol) =
+      some (cnt, s))
+    {w₀ : Nat} {b₀ : BitVec w₀}
+    (hc : c.eval (V.lastWith false l S ps₁).1
+      (vals (V.lastWith false l S ps₁).1 (V.lastWith false l S ps₁).2.2.nodes) =
+        .ok (.bits w₀ b₀)) (hl : b₀.getLsbD 0 = pol)
+    (hs : ∀ s', s = some s' → s' ∈ F.scalars)
+    (hr : ∀ s ∈ F.scalars, ∀ r, Kernel.paramOf fn r = some s.param →
+      ∃ v : BitVec s.width, args[s.param]? = some (.bits s.width v) ∧ v.toNat < s.bound ∧
+        V.regs r = some (.bits s.width v)) :
+    i < cnt.eval args ∧ ∀ t, tw = some t → cnt.eval args ≤ 2 ^ (t - 1) := by
+  rcases Kernel.guardBound_some hg with ⟨q, w, hq, rfl, rfl⟩ | ⟨-, b, hb, rfl, rfl⟩
+  · have hsF := hs _ rfl
+    obtain ⟨v, hv, hvb⟩ : ∃ v : BitVec w, args[q]? = some (.bits w v) ∧
+        v.toNat < Kernel.countBound w tw := hPre.scalars _ hsF
+    refine ⟨Kernel.Foot.Pre.guard_lt hF hPre hx h₁ h₂ hky hy hq
+      (Kernel.guardCount_true (Kernel.noPhi_prefix hx h₁) hq hc hl) hsF hr, fun t htw => ?_⟩
+    simp only [Kernel.Extent.eval, Kernel.wordArg, hv]
+    exact (Kernel.countBound_lt hvb).2 t htw
+  · have hb' := hb
+    unfold Kernel.guardConst at hb'
+    dsimp only at hb'
+    split at hb'
+    · rename_i hnd
+      exact Kernel.guardConst_lt hx h₁ h₂ hky hy hb
+        (Kernel.icmp_pol (Kernel.noPhi_prefix hx h₁) hnd hc hl)
+    · cases hb'
+
 /-- **A guard on the path a run takes bounds the value its operand has by its count term**: for
 the footprint, caller, path, prefixes, operand, number `i`, key, block `l'` and run of
 `Kernel.Foot.Pre.taken_lt`, a condition and value `c` taken to `l'` that `Kernel.guardBound` reads
@@ -1159,7 +1227,8 @@ for every effect `x` whose access `Kernel.effAcc` reads as a buffer's (`some (so
 `x` is a `load` or a `store` of statement `pc` of block `lbl` through a pointer `p`, `p` is a
 `getelementptr` node (of statement `gpc` of block `glbl`, in the context `ctx₁`,
 `Kernel.nodeOf`), and either its index has key `k` (`Kernel.indexKey`, with truncation width
-`tw`) and a guard `g` of `gs` bounds the key `k` by a count term with scalar `s`
+`tw`) and a guard `g` of `gs` or a conjunct of one (`Kernel.guardParts`) bounds the key `k` by a
+count term with scalar `s`
 (`Kernel.guardBound`), or `s` is none and `e` is not written (a read at a bounded index,
 `Kernel.idxUbMaps`), or `e` has a partner `q` and a guard or conjunct of `gs` (`Kernel.guardParts`)
 bounds some key by a count term with scalar `s` with no truncation (a load or store at a partner
@@ -1175,7 +1244,8 @@ theorem Kernel.effAcc_guard {P : Program} {fn : Func} {fuel : Nat}
       ∃ ctx₁ glbl gpc base idx,
         Kernel.nodeOf fuel ctx p = some (ctx₁, .gep glbl gpc base idx) ∧
         ((∃ k tw, Kernel.indexKey P fn fuel ctx₁ idx = some (k, tw) ∧
-          ∃ g ∈ gs, ∃ cnt, Kernel.guardBound fn fuel tw k g = some (cnt, s)) ∨
+          ∃ g ∈ Kernel.guardParts fuel gs, ∃ cnt,
+            Kernel.guardBound fn fuel tw k g = some (cnt, s)) ∨
         s = none ∧ e.writes = false ∨ (∃ q, e.xor = some q ∧ ∃ k, ∃ g ∈ Kernel.guardParts fuel gs,
           ∃ cnt, Kernel.guardBound fn fuel none k g = some (cnt, s)) ∨
         ∃ k, Kernel.indexKey P fn fuel ctx₁ idx = some (k, none) ∧ s = none ∧
@@ -1185,7 +1255,8 @@ theorem Kernel.effAcc_guard {P : Program} {fn : Func} {fuel : Nat}
       ∃ ctx₁ glbl gpc base idx,
         Kernel.nodeOf fuel ctx p = some (ctx₁, .gep glbl gpc base idx) ∧
         ((∃ k tw, Kernel.indexKey P fn fuel ctx₁ idx = some (k, tw) ∧
-          ∃ g ∈ gs, ∃ cnt, Kernel.guardBound fn fuel tw k g = some (cnt, s)) ∨
+          ∃ g ∈ Kernel.guardParts fuel gs, ∃ cnt,
+            Kernel.guardBound fn fuel tw k g = some (cnt, s)) ∨
         s = none ∧ e.writes = false ∨ (∃ q, e.xor = some q ∧ ∃ k, ∃ g ∈ Kernel.guardParts fuel gs,
           ∃ cnt, Kernel.guardBound fn fuel none k g = some (cnt, s)) ∨
         ∃ k, Kernel.indexKey P fn fuel ctx₁ idx = some (k, none) ∧ s = none ∧
@@ -1226,13 +1297,15 @@ theorem Kernel.effAcc_guard {P : Program} {fn : Func} {fuel : Nat}
 -- `Kernel.effAcc_guard`'s 75ddda1a form, at an access of a written buffer (`e.writes`): a read at
 -- a bounded index (`Kernel.accOf`) has no guard; at a buffer with no partner (`hxn`), since an
 -- access at a partner cell may be written (MojoProofTest/FootXor.lean's swap kernel), and at
--- guards none of which `Kernel.guardProd` reads (`hnp`), since an access at a product guard may be.
+-- guards none of which `Kernel.guardProd` reads (`hnp`), since an access at a product guard may be,
+-- with no conjuncts (`hgp`, `Kernel.guardParts`).
 example {P : Program} {fn : Func} {fuel : Nat}
     {maps : List (Nat × Kernel.Extent)} {ctx : List Summary}
     {gs : List (List Summary × SVal × Bool)} {x : SEff} {e : Kernel.FootBuf}
     {s : Option Kernel.FootScalar} (h : Kernel.effAcc P fn fuel maps ctx gs x = some (some (e, s)))
     (hw : e.writes = true) (hxn : e.xor = none)
-    (hnp : ∀ k, ∀ g ∈ gs, Kernel.guardProd fn fuel k g = none) :
+    (hnp : ∀ k, ∀ g ∈ gs, Kernel.guardProd fn fuel k g = none)
+    (hgp : Kernel.guardParts fuel gs = gs) :
     ∃ lbl pc p, (x = .load lbl pc p ∨ ∃ v, x = .store lbl pc v p) ∧
       ∃ ctx₁ glbl gpc base idx k tw,
         Kernel.nodeOf fuel ctx p = some (ctx₁, .gep glbl gpc base idx) ∧
@@ -1240,7 +1313,8 @@ example {P : Program} {fn : Func} {fuel : Nat}
         ∃ g ∈ gs, ∃ cnt, Kernel.guardBound fn fuel tw k g = some (cnt, s) := by
   obtain ⟨lbl, pc, p, hx, ctx₁, glbl, gpc, base, idx, hn, ⟨k, tw, hk, hg⟩ | ⟨-, h0⟩ |
     ⟨q, h0, -⟩ | ⟨k, -, -, g, hg, qs, w₀, hp⟩⟩ := Kernel.effAcc_guard h
-  · exact ⟨lbl, pc, p, hx, ctx₁, glbl, gpc, base, idx, k, tw, hn, hk, hg⟩
+  · rw [hgp] at hg
+    exact ⟨lbl, pc, p, hx, ctx₁, glbl, gpc, base, idx, k, tw, hn, hk, hg⟩
   · rw [hw] at h0
     cases h0
   · rw [hxn] at h0
@@ -1250,12 +1324,13 @@ example {P : Program} {fn : Func} {fuel : Nat}
 
 -- `Kernel.effAcc_guard`'s 0b79b783 form, at a buffer with no partner (`e.xor = none`): an access
 -- at no guard's count is a read with no scalar (an access at a partner cell gives its buffer a
--- partner), at guards none of which `Kernel.guardProd` reads (`hnp`).
+-- partner), at guards none of which `Kernel.guardProd` reads (`hnp`), with no conjuncts (`hgp`).
 example {P : Program} {fn : Func} {fuel : Nat}
     {maps : List (Nat × Kernel.Extent)} {ctx : List Summary}
     {gs : List (List Summary × SVal × Bool)} {x : SEff} {e : Kernel.FootBuf}
     {s : Option Kernel.FootScalar} (h : Kernel.effAcc P fn fuel maps ctx gs x = some (some (e, s)))
-    (hxn : e.xor = none) (hnp : ∀ k, ∀ g ∈ gs, Kernel.guardProd fn fuel k g = none) :
+    (hxn : e.xor = none) (hnp : ∀ k, ∀ g ∈ gs, Kernel.guardProd fn fuel k g = none)
+    (hgp : Kernel.guardParts fuel gs = gs) :
     ∃ lbl pc p, (x = .load lbl pc p ∨ ∃ v, x = .store lbl pc v p) ∧
       ∃ ctx₁ glbl gpc base idx,
         Kernel.nodeOf fuel ctx p = some (ctx₁, .gep glbl gpc base idx) ∧
@@ -1264,7 +1339,8 @@ example {P : Program} {fn : Func} {fuel : Nat}
         s = none ∧ e.writes = false) := by
   obtain ⟨lbl, pc, p, hx, ctx₁, glbl, gpc, base, idx, hn, hk | ⟨h0, hw⟩ | ⟨q, h0, -⟩ |
     ⟨k, -, -, g, hg, qs, w₀, hp⟩⟩ := Kernel.effAcc_guard h
-  · exact ⟨lbl, pc, p, hx, ctx₁, glbl, gpc, base, idx, hn, .inl hk⟩
+  · rw [hgp] at hk
+    exact ⟨lbl, pc, p, hx, ctx₁, glbl, gpc, base, idx, hn, .inl hk⟩
   · exact ⟨lbl, pc, p, hx, ctx₁, glbl, gpc, base, idx, hn, .inr ⟨h0, hw⟩⟩
   · rw [hxn] at h0
     cases h0
@@ -1274,11 +1350,12 @@ example {P : Program} {fn : Func} {fuel : Nat}
 -- `Kernel.effAcc_guard`'s form before the literal guard, at an access with a scalar: the guard's
 -- word count is the scalar's parameter at its width (`Kernel.guardBound_count`); at a buffer with
 -- no partner, since an access at a partner cell, whose guard may be a conjunct of one of `gs`,
--- gives its buffer one.
+-- gives its buffer one; at guards with no conjuncts (`hgp`, `Kernel.guardParts`).
 example {P : Program} {fn : Func} {fuel : Nat}
     {maps : List (Nat × Kernel.Extent)} {ctx : List Summary}
     {gs : List (List Summary × SVal × Bool)} {x : SEff} {e : Kernel.FootBuf} {s : Kernel.FootScalar}
-    (h : Kernel.effAcc P fn fuel maps ctx gs x = some (some (e, some s))) (hxn : e.xor = none) :
+    (h : Kernel.effAcc P fn fuel maps ctx gs x = some (some (e, some s))) (hxn : e.xor = none)
+    (hgp : Kernel.guardParts fuel gs = gs) :
     ∃ lbl pc p, (x = .load lbl pc p ∨ ∃ v, x = .store lbl pc v p) ∧
       ∃ ctx₁ glbl gpc base idx k tw,
         Kernel.nodeOf fuel ctx p = some (ctx₁, .gep glbl gpc base idx) ∧
@@ -1286,7 +1363,8 @@ example {P : Program} {fn : Func} {fuel : Nat}
         ∃ g ∈ gs, Kernel.guardCount fn fuel k g = some (s.param, s.width) := by
   obtain ⟨lbl, pc, p, hx, ctx₁, glbl, gpc, base, idx, hn, ⟨k, tw, hk, g, hg, cnt, hb⟩ |
     ⟨h0, -⟩ | ⟨q, h0, -⟩ | ⟨_, -, h0, -⟩⟩ := Kernel.effAcc_guard h
-  · exact ⟨lbl, pc, p, hx, ctx₁, glbl, gpc, base, idx, k, tw, hn, hk, g, hg,
+  · rw [hgp] at hg
+    exact ⟨lbl, pc, p, hx, ctx₁, glbl, gpc, base, idx, k, tw, hn, hk, g, hg,
       Kernel.guardBound_count hb⟩
   · cases h0
   · rw [hxn] at h0
@@ -1294,15 +1372,17 @@ example {P : Program} {fn : Func} {fuel : Nat}
   · cases h0
 
 -- The form before that gave only a guard of `gs` and some key, at an access with a scalar, at a
--- buffer with no partner.
+-- buffer with no partner, at guards with no conjuncts (`hgp`).
 example {P : Program} {fn : Func} {fuel : Nat}
     {maps : List (Nat × Kernel.Extent)} {ctx : List Summary}
     {gs : List (List Summary × SVal × Bool)} {x : SEff} {e : Kernel.FootBuf} {s : Kernel.FootScalar}
-    (h : Kernel.effAcc P fn fuel maps ctx gs x = some (some (e, some s))) (hxn : e.xor = none) :
+    (h : Kernel.effAcc P fn fuel maps ctx gs x = some (some (e, some s))) (hxn : e.xor = none)
+    (hgp : Kernel.guardParts fuel gs = gs) :
     ∃ g ∈ gs, ∃ k, Kernel.guardCount fn fuel k g = some (s.param, s.width) := by
   obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨k, tw, -, g, hg, cnt, hb⟩ | ⟨h0, -⟩ | ⟨q, h0, -⟩ |
     ⟨_, -, h0, -⟩⟩ := Kernel.effAcc_guard h
-  · exact ⟨g, hg, k, Kernel.guardBound_count hb⟩
+  · rw [hgp] at hg
+    exact ⟨g, hg, k, Kernel.guardBound_count hb⟩
   · cases h0
   · rw [hxn] at h0
     cases h0
@@ -1490,7 +1570,8 @@ taken before the block (`Kernel.guardsTo`): `a` is one of `accs` (`Kernel.pathAc
 one of those guards is
 one of `gs` or a condition a block of `ps₀` takes to the block after it (`Kernel.guardsTo_mem`),
 and `x` is a `load` or `store` through a `getelementptr` node whose index has a key `k` that one
-of those guards bounds by a count term with `a`'s scalar (`Kernel.guardBound`), or `a` is not
+of those guards or a conjunct of one (`Kernel.guardParts`) bounds by a count term with `a`'s
+scalar (`Kernel.guardBound`), or `a` is not
 written and has no scalar (a read at a bounded index) or has a partner and a conjunct of one of
 those guards bounds some key by a count term with its scalar (an access at a partner cell), or
 the index has a key `k` with no truncation, `a` has no scalar and one of those guards is a
@@ -1520,7 +1601,7 @@ theorem Kernel.pathAccs_guard {P : Program} {fn : Func} {fuel : Nat}
       Kernel.nodeOf fuel (S :: ((ps₀.map (·.2.2)).reverse ++ pre)) p =
         some (ctx₁, .gep glbl gpc base idx) ∧
       ((∃ k tw, Kernel.indexKey P fn fuel ctx₁ idx = some (k, tw) ∧
-        ∃ g ∈ Kernel.guardsTo pre gs l ps₀, ∃ cnt,
+        ∃ g ∈ Kernel.guardParts fuel (Kernel.guardsTo pre gs l ps₀), ∃ cnt,
           Kernel.guardBound fn fuel tw k g = some (cnt, a.2)) ∨
       a.2 = none ∧ a.1.writes = false ∨ (∃ q, a.1.xor = some q ∧ ∃ k,
           ∃ g ∈ Kernel.guardParts fuel (Kernel.guardsTo pre gs l ps₀), ∃ cnt,
@@ -1535,7 +1616,8 @@ theorem Kernel.pathAccs_guard {P : Program} {fn : Func} {fuel : Nat}
 -- at a bounded index (`Kernel.accOf`) has no guard. It holds at an access with no partner
 -- (`hxn`); without it it is false since a store at a partner cell: MojoProofTest/FootXor.lean's
 -- swap kernel stores at the partner, at an index no guard bounds; and at guards none of which
--- `Kernel.guardProd` reads (`hnp`), since a store at a product guard has no `Kernel.guardBound`.
+-- `Kernel.guardProd` reads (`hnp`), since a store at a product guard has no `Kernel.guardBound`,
+-- with no conjuncts (`hgp`, `Kernel.guardParts`).
 example {P : Program} {fn : Func} {fuel : Nat}
     {maps : List (Nat × Kernel.Extent)} {pre : List Summary}
     {gs : List (List Summary × SVal × Bool)} {ps : List (Nat × List Cond × Summary)}
@@ -1547,7 +1629,8 @@ example {P : Program} {fn : Func} {fuel : Nat}
     (hx : Kernel.effAcc P fn fuel maps (S :: ((ps₀.map (·.2.2)).reverse ++ pre))
       (Kernel.guardsTo pre gs l ps₀) x = some (some a)) (hw : a.1.writes = true)
     (hxn : a.1.xor = none)
-    (hnp : ∀ k, ∀ g ∈ Kernel.guardsTo pre gs l ps₀, Kernel.guardProd fn fuel k g = none) :
+    (hnp : ∀ k, ∀ g ∈ Kernel.guardsTo pre gs l ps₀, Kernel.guardProd fn fuel k g = none)
+    (hgp : Kernel.guardParts fuel (Kernel.guardsTo pre gs l ps₀) = Kernel.guardsTo pre gs l ps₀) :
     a ∈ accs ∧
     (∀ g ∈ Kernel.guardsTo pre gs l ps₀, g ∈ gs ∨ ∃ ps₁ y z ps₂ c,
       ps₀ ++ [(l, ds, S)] = ps₁ ++ y :: z :: ps₂ ∧
@@ -1563,7 +1646,8 @@ example {P : Program} {fn : Func} {fuel : Nat}
   obtain ⟨h1, h2, lbl, pc, p, hx', ctx₁, glbl, gpc, base, idx, hn,
     ⟨k, tw, hk, hg⟩ | ⟨-, h0⟩ | ⟨q, h0, -⟩ | ⟨k, -, -, g, hg, qs, w₀, hp⟩⟩ :=
     Kernel.pathAccs_guard h hps hj hx
-  · exact ⟨h1, h2, lbl, pc, p, hx', ctx₁, glbl, gpc, base, idx, k, tw, hn, hk, hg⟩
+  · rw [hgp] at hg
+    exact ⟨h1, h2, lbl, pc, p, hx', ctx₁, glbl, gpc, base, idx, k, tw, hn, hk, hg⟩
   · rw [hw] at h0
     cases h0
   · rw [hxn] at h0
@@ -1573,7 +1657,7 @@ example {P : Program} {fn : Func} {fuel : Nat}
 
 -- `Kernel.pathAccs_guard`'s 0b79b783 form, at an access of a buffer with no partner
 -- (`a.1.xor = none`) under guards none of which `Kernel.guardProd` reads (`hnp`): one at no
--- guard's count is a read with no scalar.
+-- guard's count is a read with no scalar; with no conjuncts (`hgp`).
 example {P : Program} {fn : Func} {fuel : Nat}
     {maps : List (Nat × Kernel.Extent)} {pre : List Summary}
     {gs : List (List Summary × SVal × Bool)} {ps : List (Nat × List Cond × Summary)}
@@ -1584,7 +1668,8 @@ example {P : Program} {fn : Func} {fuel : Nat}
     {j : Nat} {x : SEff} (hj : S.effs[j]? = some x) {a : Kernel.FootBuf × Option Kernel.FootScalar}
     (hx : Kernel.effAcc P fn fuel maps (S :: ((ps₀.map (·.2.2)).reverse ++ pre))
       (Kernel.guardsTo pre gs l ps₀) x = some (some a)) (hxn : a.1.xor = none)
-    (hnp : ∀ k, ∀ g ∈ Kernel.guardsTo pre gs l ps₀, Kernel.guardProd fn fuel k g = none) :
+    (hnp : ∀ k, ∀ g ∈ Kernel.guardsTo pre gs l ps₀, Kernel.guardProd fn fuel k g = none)
+    (hgp : Kernel.guardParts fuel (Kernel.guardsTo pre gs l ps₀) = Kernel.guardsTo pre gs l ps₀) :
     a ∈ accs ∧
     (∀ g ∈ Kernel.guardsTo pre gs l ps₀, g ∈ gs ∨ ∃ ps₁ y z ps₂ c,
       ps₀ ++ [(l, ds, S)] = ps₁ ++ y :: z :: ps₂ ∧
@@ -1600,7 +1685,8 @@ example {P : Program} {fn : Func} {fuel : Nat}
       a.2 = none ∧ a.1.writes = false) := by
   obtain ⟨h1, h2, lbl, pc, p, hx', ctx₁, glbl, gpc, base, idx, hn, hk | ⟨h0, hw⟩ | ⟨q, h0, -⟩ |
     ⟨k, -, -, g, hg, qs, w₀, hp⟩⟩ := Kernel.pathAccs_guard h hps hj hx
-  · exact ⟨h1, h2, lbl, pc, p, hx', ctx₁, glbl, gpc, base, idx, hn, .inl hk⟩
+  · rw [hgp] at hk
+    exact ⟨h1, h2, lbl, pc, p, hx', ctx₁, glbl, gpc, base, idx, hn, .inl hk⟩
   · exact ⟨h1, h2, lbl, pc, p, hx', ctx₁, glbl, gpc, base, idx, hn, .inr ⟨h0, hw⟩⟩
   · rw [hxn] at h0
     cases h0

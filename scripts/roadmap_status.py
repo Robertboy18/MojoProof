@@ -41,6 +41,9 @@ card and checks, reporting every problem it finds:
   and construct L3's items are kernel card ids whose card has L2 evidence;
 * level is the computed level: the highest level whose evidence, and that of every level below
   it, is present (L0 is the card itself; construct L1's evidence is its lean names);
+* a card is not planned only: a card at L0 with no evidence present above it must name in lean a
+  declaration of MojoProof/ or MojoProofTest/, unless its title starts with `Refused:` (a
+  construct the importer refuses, a limit and not a plan). Planned work is tracked privately;
 * a kernel's L2 evidence concludes `Kernel.Sound` of programs bound to corpus files, by the
   table roadmap/llvm-ir/programs.tsv (`programs`, `l2_problem`), which scripts/L3Programs.lean
   writes from the built environment: each theorem's row must name a declaration whose
@@ -96,7 +99,7 @@ A premise only some of a level's theorems have is reported after their names. Th
 Lean: another premise on the launch's shape is reported as such, without its meaning.
 
 It writes roadmap/STATUS.md (a table per area: each card's level, the evidence present above
-it, the scope of the theorems it cites, and what the next level needs), roadmap/status.yaml
+it and the scope of the theorems it cites), roadmap/status.yaml
 (the same as data), roadmap/graph.dot (the areas as clusters, the cards, and an edge from each
 card to each card it depends on) and
 roadmap/graph.svg (`/usr/bin/dot -Tsvg` on graph.dot, skipped if dot is missing). The output is
@@ -176,18 +179,6 @@ LADDER = {
     ],
 }
 GPU_LEVEL = {'kernel': 'L1', 'construct': 'L2'}
-NEXT = {
-    ('kernel', 'L1'): 'L1 needs a recorded GPU run (a conformance test, not a proof)',
-    ('kernel', 'L2'): 'L2 needs a Kernel.Sound theorem with a witness that passes the address '
-                      'check',
-    ('kernel', 'L3'): 'L3 needs a theorem against TorchLean that roadmap/llvm-ir/evidence.tsv '
-                      'credits at L3',
-    ('kernel', 'L4'): 'L4 needs an IEEE bound or bit-exact theorem that '
-                      'roadmap/llvm-ir/evidence.tsv credits at L4',
-    ('construct', 'L1'): 'L1 needs a Lean model',
-    ('construct', 'L2'): 'L2 needs a recorded GPU run (a conformance test, not a proof)',
-    ('construct', 'L3'): 'L3 needs a proved kernel that uses it',
-}
 
 BLOCK = re.compile(r'b\d+')
 KERNEL = re.compile(r'^mojo_kernel\s+([^\s:]+)\s+:=')
@@ -1051,6 +1042,15 @@ def resolve(ref: str, area: str, cards: dict[str, Card]) -> Card | None:
     return same[0] if len(same) == 1 else None
 
 
+def planned(c: Card) -> bool:
+    """An L0 card with no evidence present above it that names no declaration of MojoProof/ or
+    MojoProofTest/ in lean, and is not a refusal (a title starting with `Refused:`)."""
+    own = [n for n in items(c.keys['lean']) if n.split('.')[0] in ('MojoProof', 'MojoProofTest')] \
+        if c.keys['lean'] != NONE['lean'] else []
+    return c.level == 'L0' and not c.present and not own and \
+        not c.keys['title'].startswith('Refused:')
+
+
 def levels(cards: dict[str, Card]) -> list[str]:
     """Compute each card's level and evidence present; the cards' level and depends problems."""
     errs = []
@@ -1081,25 +1081,22 @@ def levels(cards: dict[str, Card]) -> list[str]:
         c.present = [lv for lv in ladder if lv > c.level and met.get(lv)]
         if c.keys['level'] != c.level:
             errs.append(f'{c.key}: level {c.keys["level"]} but the computed level is {c.level}')
+        if planned(c):
+            errs.append(f'{c.key}: planned only (L0, no evidence above it, and no lean name of '
+                        'MojoProof/ or MojoProofTest/): planned work is tracked privately')
         for d in items(c.keys.get('depends', '')):
             if resolve(d, c.area, cards) is None:
                 errs.append(f'{c.key}: depends on {d}, which is no card (or more than one)')
     return errs
 
 
-def status_line(c: Card) -> tuple[str, str]:
-    """The evidence present above the card's level, and what the next level needs."""
-    kind = c.keys['kind']
-    ladder = [lv for lv, _, _ in LADDER[kind]]
-    if c.level == ladder[-1]:
-        return '', 'top level'
-    nxt = ladder[ladder.index(c.level) + 1]
-    present = ''
-    if c.present:
-        ps = c.present
-        present = (ps[0] if len(ps) == 1 else ', '.join(ps[:-1]) + ' and ' + ps[-1]) + \
-            ' evidence present'
-    return present, NEXT[(kind, nxt)]
+def status_line(c: Card) -> str:
+    """The evidence present above the card's level."""
+    if not c.present:
+        return ''
+    ps = c.present
+    return (ps[0] if len(ps) == 1 else ', '.join(ps[:-1]) + ' and ' + ps[-1]) + \
+        ' evidence present'
 
 
 def md(s: str) -> str:
@@ -1130,13 +1127,13 @@ def write_status(areas: dict[str, str], cards: dict[str, Card]) -> str:
     for a in sorted(areas):
         out += [f'## {md(areas[a])}', '', f'[{a}/README.md]({a}/README.md)', '',
                 '| Card | Kind | Level | Evidence above the level | Scope of the cited theorems | '
-                'Next | Corpus kernels |',
-                '|---|---|---|---|---|---|---|']
+                'Corpus kernels |',
+                '|---|---|---|---|---|---|']
         for c in sorted((c for c in cards.values() if c.area == a), key=lambda c: c.id):
-            present, nxt = status_line(c)
+            present = status_line(c)
             out.append(f'| [{c.id}]({a}/cards/{c.id}.md): {md(c.keys["title"])} | '
                        f'{c.keys["kind"]} | {c.level} | {present or "-"} | '
-                       f'{md(scope_line(c)) or "-"} | {nxt} | {c.files} |')
+                       f'{md(scope_line(c)) or "-"} | {c.files} |')
         out.append('')
     return '\n'.join(out)
 
@@ -1155,13 +1152,12 @@ def write_yaml(areas: dict[str, str], cards: dict[str, Card]) -> str:
                     f'L{i}: {sum(c.level == f"L{i}" for c in cs)}' for i in range(5)) + '}',
                 '    cards:']
         for c in cs:
-            present, nxt = status_line(c)
             out += [f'      - id: {c.id}', f'        title: {yq(c.keys["title"])}',
                     f'        kind: {c.keys["kind"]}', f'        level: {c.level}',
                     '        evidence_present: [' + ', '.join(c.present) + ']',
                     '        evidence_scope: {' + ', '.join(
                         f'{lv}: {yq(sc)}' for lv, sc in sorted(c.scopes.items())) + '}',
-                    f'        next: {yq(nxt)}', f'        corpus_kernels: {c.files}',
+                    f'        corpus_kernels: {c.files}',
                     '        lean: [' + ', '.join(
                         [] if c.keys['lean'] == NONE['lean'] else items(c.keys['lean'])) + ']',
                     '        depends: [' + ', '.join(

@@ -12,10 +12,11 @@ which also declare `llvm.nvvm.barrier.cta.sync.aligned.count` and `llvm.nvvm.ele
 second `llvm.nvvm.barrier.cluster.wait.aligned`. For each, every declaration whose name holds
 `barrier` (not `mbarrier`) or `elect` is read as its intrinsic (`Intrinsic.ofDecl`): the block
 barrier, a member of `MojoProof.LLVM.Bar`, or `WarpOp.elect`; and the importer's refusal names no
-barrier and no `elect.sync`: the kernels now stop at a construct of another class (inline
-`tcgen05.fence` assembly, `llvm.assume`). A run that reaches a barrier of `Bar` or `elect.sync`
-stops with the grid's fault (`MojoProof.Sem.Grid.fire`, `MojoProof.Sem.barFault`,
-`MojoProof.Sem.warpRes`; MojoProofTest/Modelled.lean runs one of `Bar`).
+barrier and no `elect.sync` intrinsic: the first kernel now stops at a construct of another class
+(inline `tcgen05.fence` assembly), the second, past `llvm.assume` (MojoProof/Sem/Pure.lean), at an
+inline assembly block of `elect.sync`, whose refusal names it. A run that reaches a barrier of
+`Bar` or `elect.sync` stops with the grid's fault (`MojoProof.Sem.Grid.fire`,
+`MojoProof.Sem.barFault`, `MojoProof.Sem.warpRes`; MojoProofTest/Modelled.lean runs one of `Bar`).
 
 After the sweep files, the grid's faults at each form, on one block of 64 threads (two warps) at
 the target sm_90 with `+ptx81`, the whole messages checked: the block barrier
@@ -70,7 +71,7 @@ test_grouped_matmul_sm100_token_tile_grouped_matmul_sm100_bfloat16_bfloat16_bflo
   llvm.nvvm.barrier.cta.arrive.aligned.count: some (MojoProof.LLVM.Intrinsic.bar (MojoProof.LLVM.Bar.arrive true))
   llvm.nvvm.barrier.cta.sync.aligned.count: some (MojoProof.LLVM.Intrinsic.bar (MojoProof.LLVM.Bar.sync true))
   llvm.nvvm.elect.sync: some (MojoProof.LLVM.Intrinsic.warp (MojoProof.LLVM.WarpOp.elect))
-  refusal names a barrier or elect.sync: false
+  refusal names a barrier or elect.sync: true
 -/
 #guard_msgs in
 #eval do

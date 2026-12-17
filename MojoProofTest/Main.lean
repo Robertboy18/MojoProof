@@ -980,7 +980,7 @@ info: ["not well formed: argument 0 (from 0) of the call of '@llvm.ctlz.i32' in 
   ctlzDead "i32 3, i1 false" "i32 immarg, i1 immarg"].map importMsg
 
 -- The candidates of `i32 @llvm.ctlz.i32(i32, i1)` that take a constant and bear its name give
--- the flag, position 1, read through the five members of `Intrinsic.candidates_imm`
+-- the flag, position 1, read through the seven members of `Intrinsic.candidates_imm`
 -- (`Intrinsic.immMembers`, the list `Func.immPos` reads)
 example : (((Intrinsic.candidates "llvm.ctlz.i32" (.int 32) [.int 32, .int 1]).filter
     (!·.imm.isEmpty)).filter (·.name == some "llvm.ctlz.i32")).flatMap Intrinsic.imm = [1] := by

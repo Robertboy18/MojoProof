@@ -32,7 +32,10 @@ the mbarrier family (`Mbar`: `mbarrier.init`, `mbarrier.arrive`, mbarrier.arrive
 `cp.async.mbarrier.arrive` with and without `.noinc`, and fence.mbarrier_init); the async proxy
 (`Bulk`: the proxy fence fence.proxy.async, the bulk copies cp.async.bulk between global and
 shared memory, the bulk prefetch to L2, the tensor copies in tile mode, and the bulk async-group's
-commit and wait); and `trap`.
+commit and wait); `trap`; and the pure intrinsics of `Pure`: `nvvm.prmt`, `vector.insert`, the
+integer reductions `vector.reduce.or`/`xor`/`add`/`mul`, `is.fpclass`, `vector.interleave<k>`
+and `vector.deinterleave<k>` (k from 2 to 8), `vector.splice.left` and `.right`, `copysign` and
+`assume`.
 
 This module defines data and executable checks; it proves nothing.
 -/
@@ -567,6 +570,52 @@ def copies : Bulk → Bool
 
 end Bulk
 
+/-- An integer reduction `llvm.vector.reduce.<op>` (LangRef, "'llvm.vector.reduce.or.*'
+Intrinsic": "do a bitwise OR reduction of a vector, returning the result as a scalar. The return
+type matches the element-type of the vector input", and so for `xor`, `add` and `mul`). The `and`
+reduction of `i1` vectors is `Intrinsic.reduceAnd`. -/
+inductive RedOp
+  /-- The bitwise or of the elements. -/
+  | or
+  /-- The bitwise xor of the elements. -/
+  | xor
+  /-- The sum of the elements, modulo two to the width. -/
+  | add
+  /-- The product of the elements, modulo two to the width. -/
+  | mul
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+/-- The four reductions of `RedOp`. -/
+def RedOp.all : List RedOp := [.or, .xor, .add, .mul]
+
+/-- The reduction's name in `llvm.vector.reduce.<op>`. -/
+def RedOp.name : RedOp → String
+  | .or => "or" | .xor => "xor" | .add => "add" | .mul => "mul"
+
+/-- The pure intrinsics whose value is a function of their arguments alone, with no float
+choice: their values are `Pure.val` (MojoProof/Sem/Pure.lean). -/
+inductive Pure
+  /-- `llvm.nvvm.prmt`, PTX's `prmt.b32` in its generic form: four bytes picked from two words. -/
+  | prmt
+  /-- `llvm.vector.insert.<res>.<sub>`: a subvector of type `sub` written into a vector of type
+  `res` at a constant index. -/
+  | insert (res sub : Ty)
+  /-- `llvm.vector.reduce.<op>` at integer vector type `t`. -/
+  | reduce (op : RedOp) (t : Ty)
+  /-- `llvm.is.fpclass` at float or float vector type `t`: the class test of each element. -/
+  | isFpclass (t : Ty)
+  /-- `llvm.vector.interleave<k>` with result type `t`: `k` vectors interleaved into one. -/
+  | interleave (k : Nat) (t : Ty)
+  /-- `llvm.vector.deinterleave<k>` with operand type `t`: a vector split into `k`. -/
+  | deinterleave (k : Nat) (t : Ty)
+  /-- `llvm.vector.splice.right` (`right`) or `llvm.vector.splice.left` at vector type `t`. -/
+  | splice (right : Bool) (t : Ty)
+  /-- `llvm.copysign` at float or float vector type `t`. -/
+  | copysign (t : Ty)
+  /-- `llvm.assume`: undefined behavior unless its condition is true. -/
+  | assume
+  deriving Repr, Inhabited, BEq
+
 /-- The supported intrinsic families. Type parameters are the overloaded types of LLVM's name. -/
 inductive Intrinsic
   /-- `llvm.nvvm.read.ptx.sreg.<r>.<d>`, a special register at dimension `d`; for a register
@@ -651,6 +700,8 @@ inductive Intrinsic
   | bulk (op : Bulk)
   /-- `llvm.trap`, the abort of the program. -/
   | trap
+  /-- A pure intrinsic of `Pure`. -/
+  | pure (p : Pure)
   deriving Repr, Inhabited, BEq
 
 namespace Intrinsic
@@ -665,6 +716,22 @@ def mangle : Ty → Option String
   | .ptr a => some s!"p{a}"
   | .vec n t => (mangle t).map (s!"v{n}" ++ ·)
   | _ => none
+
+/-- LLVM's name of a pure intrinsic (`Pure`), if its overloaded types can be mangled; the name
+of `is.fpclass` is mangled by its operand's type, of `interleave<k>` by its result's, of
+`deinterleave<k>` by its operand's ("'llvm.vector.deinterleave2/3/4/5/6/7/8' Intrinsic", Syntax:
+`@llvm.vector.deinterleave2.v4f64(<4 x double> %vec1)`). -/
+def _root_.MojoProof.LLVM.Pure.name : Pure → Option String
+  | .prmt => some "llvm.nvvm.prmt"
+  | .insert r s => do return s!"llvm.vector.insert.{← mangle r}.{← mangle s}"
+  | .reduce o t => (mangle t).map (("llvm.vector.reduce." ++ o.name ++ ".") ++ ·)
+  | .isFpclass t => (mangle t).map ("llvm.is.fpclass." ++ ·)
+  | .interleave k t => (mangle t).map (("llvm.vector.interleave" ++ toString k ++ ".") ++ ·)
+  | .deinterleave k t => (mangle t).map (("llvm.vector.deinterleave" ++ toString k ++ ".") ++ ·)
+  | .splice r t => (mangle t).map (("llvm.vector.splice." ++ (if r then "right" else "left") ++
+      ".") ++ ·)
+  | .copysign t => (mangle t).map ("llvm.copysign." ++ ·)
+  | .assume => some "llvm.assume"
 
 private def dimName : Dim → String
   | .x => "x" | .y => "y" | .z => "z"
@@ -726,6 +793,7 @@ def name : Intrinsic → Option String
   | .mbarrier .fenceInit => some "llvm.nvvm.fence.mbarrier_init.release.cluster"
   | .bulk o => some ("llvm.nvvm." ++ o.suffix)
   | .trap => some "llvm.trap"
+  | .pure p => p.name
 
 private def isIntTy : Ty → Bool
   | .int _ | .vec _ (.int _) => true
@@ -740,6 +808,62 @@ Intrinsic", Syntax: `float`, `double`, `half`, `<2 x half>`, `bfloat`, `<2 x bfl
 private def isNvvmFabsTy : Ty → Bool
   | .fp _ | .vec 2 (.fp .half) | .vec 2 (.fp .bfloat) => true
   | _ => false
+
+/-- The signature (return type, parameter types) of a pure intrinsic, if its type parameters are
+admissible: `prmt` on three `i32` words (LLVM's NVVM declaration, PTX's `prmt.b32 d, a, b, c`,
+PTX ISA 9.5, section 9.7.10.7); `vector.insert` of a vector of `n'` elements into one of `n`
+elements of the same element type with an `i64` index, `0 < n' ≤ n` ("'llvm.vector.insert'
+Intrinsic": "The return type matches the type of the vector we insert into"); a reduction of
+`RedOp` of an integer vector to its element type ("The argument to this intrinsic must be a vector
+of integer values"); `is.fpclass` of a float or a float vector with an `i32` test, giving `i1` or a
+vector of `i1` of as many elements ("If the first argument is a floating-point vector, then the
+result type is a vector of boolean with the same number of elements"); `interleave<k>` and
+`deinterleave<k>` for `k` from 2 to 8 between a vector of `m` elements, a multiple of `k`, and `k`
+vectors of `m / k` ("All arguments must be vectors of the same type whereby their logical
+concatenation matches the result type"; "The argument is a vector whose type corresponds to the
+logical concatenation of the aggregated result types"); a splice of two vectors of one type with
+an `i32` offset ("The first two operands are vectors with the same type. offset is an unsigned
+scalar i32"); `copysign` on a float or float vector type ("The arguments and return value are
+floating-point numbers of the same type"); `assume` of an `i1` ("declare void @llvm.assume(i1
+%cond)"). -/
+def _root_.MojoProof.LLVM.Pure.sig : Pure → Option (Ty × List Ty)
+  | .prmt => some (.int 32, [.int 32, .int 32, .int 32])
+  | .insert r@(.vec n e) s@(.vec n' e') =>
+    if e.scalar && e.same e' && 0 < n' && n' ≤ n then some (r, [r, s, .int 64]) else none
+  | .insert _ _ => none
+  | .reduce _ t@(.vec n (.int w)) => if 0 < n then some (.int w, [t]) else none
+  | .reduce _ _ => none
+  | .isFpclass t@(.fp _) => some (.int 1, [t, .int 32])
+  | .isFpclass t@(.vec n (.fp _)) => if 0 < n then some (.vec n (.int 1), [t, .int 32]) else none
+  | .isFpclass _ => none
+  | .interleave k t@(.vec m e) =>
+    if e.scalar && 2 ≤ k && k ≤ 8 && 0 < m && m % k == 0 then
+      some (t, List.replicate k (.vec (m / k) e))
+    else none
+  | .interleave _ _ => none
+  | .deinterleave k t@(.vec m e) =>
+    if e.scalar && 2 ≤ k && k ≤ 8 && 0 < m && m % k == 0 then
+      some (.struct (List.replicate k (.vec (m / k) e)), [t])
+    else none
+  | .deinterleave _ _ => none
+  | .splice _ t@(.vec n e) => if e.scalar && 0 < n then some (t, [t, t, .int 32]) else none
+  | .splice _ _ => none
+  | .copysign t@(.fp _) => some (t, [t, t])
+  | .copysign t@(.vec n (.fp _)) => if 0 < n then some (t, [t, t]) else none
+  | .copysign _ => none
+  | .assume => some (.void, [.int 1])
+
+/-- The pure intrinsics (`Pure`) a declaration `ret @name(params)` could be: the fixed ones, and
+the overloaded ones at the declaration's own types (`deinterleave<k>` with `k` the number of the
+result's fields, `interleave<k>` with `k` the number of parameters). -/
+def _root_.MojoProof.LLVM.Pure.cands (ret : Ty) (params : List Ty) : List Pure :=
+  let p := params.headD .void
+  let k := match ret with
+    | .struct fs => fs.length
+    | _ => 0
+  [.prmt, .assume, .insert ret (params.getD 1 .void), .isFpclass p, .interleave params.length ret,
+    .deinterleave k p, .splice true ret, .splice false ret, .copysign ret] ++
+  RedOp.all.map (.reduce · p)
 
 /-- LLVM's signature (return type, parameter types) of a family member, if its type parameters
 are admissible (for example `smax` on an integer or integer vector type; `stepvector` on a vector
@@ -782,7 +906,7 @@ def sig : Intrinsic → Option (Ty × List Ty)
   | .reduceAnd t@(.vec _ (.int 1)) => some (.int 1, [t])
   | .reduceAnd _ => none
   | .extract r@(.vec n e) s@(.vec n' e') =>
-    if e == e' && 0 < n && n ≤ n' then some (r, [s, .int 64]) else none
+    if e.same e' && 0 < n && n ≤ n' then some (r, [s, .int 64]) else none
   | .extract _ _ => none
   | .stepvector t@(.vec _ (.int w)) => if 8 ≤ w then some (t, []) else none
   | .stepvector _ => none
@@ -809,6 +933,7 @@ def sig : Intrinsic → Option (Ty × List Ty)
   | .mbarrier .fenceInit => some (.void, [])
   | .bulk o => o.params.map (.void, ·)
   | .trap => some (.void, [])
+  | .pure p => p.sig
 
 /-- What a family member does, against which the promises of its declaration are checked
 (`Func.check`): as the semantics gives it (MojoProof/Sem/Thread.lean, `intrinsic`; Grid.lean,
@@ -876,7 +1001,8 @@ mbarrier "has .release semantics at the .cluster scope", 9.7.10.28.4.1). -/
 def effects : Intrinsic → Effects
   | .sreg .. | .laneid | .minmax .. | .fminmax .. | .rsqrtApprox | .rcpApprox | .approx _
   | .f8x2ToF16x2 _ | .ffToF8x2 _ | .reduceAnd _ | .extract .. | .stepvector _ | .countZeros ..
-  | .ctpop _ | .fabs _ | .nvvmFabs _ | .prefetchTensormap => { alone := true, pure := true }
+  | .ctpop _ | .fabs _ | .nvvmFabs _ | .prefetchTensormap | .pure _ =>
+    { alone := true, pure := true }
   | .trap => { alone := false, pure := false, aborts := true }
   | .lifetime _ => { alone := true, pure := false, argWrite := true }
   | .barrier | .bar _ => { alone := false, pure := false, other := true, convergent := true }
@@ -901,13 +1027,17 @@ the index of `vector.extract` ("'llvm.vector.extract' Intrinsic", Arguments: "id
 constant multiple of the known-minimum vector length of the result type") and the operand of
 `cp.async.wait.group` (PTX ISA 9.5, section 9.7.10.28.3.3: "Operand N is an integer constant"),
 and the third operand of `mbarrier.init`, its layout (`Mbar.init`: the `.layout` qualifier of PTX
-ISA 9.5 section 9.7.15.16.12, part of the instruction, not a register operand). No other member
+ISA 9.5 section 9.7.15.16.12, part of the instruction, not a register operand), the index of
+`vector.insert` ("idx must be a constant multiple of subvec's known minimum vector length") and
+the test of `is.fpclass` ("It must be a compile-time integer constant"). No other member
 has one (`cp.async.wait.all` takes no operand): the barrier's operand may be a register, and the
 others take values. -/
 def imm : Intrinsic → List Nat
   | .countZeros .. | .extract .. => [1]
   | .cpAsyncWait false => [0]
   | .mbarrier .init => [2]
+  | .pure (.insert ..) => [2]
+  | .pure (.isFpclass _) => [1]
   | _ => []
 
 /-- The AMDGPU name of a family member that is an NVPTX special register under another name, or
@@ -959,7 +1089,7 @@ def candidates (name : String) (ret : Ty) (params : List Ty) : List Intrinsic :=
   bools.flatMap (fun s => bools.map fun m => minmax s m ret) ++
   bools.map (fminmax · ret) ++ bools.map lifetime ++ bools.map ldmatrix ++
   [reduceAnd p, extract ret p, stepvector ret] ++ bools.map (countZeros · ret) ++
-  [ctpop ret, fabs ret, nvvmFabs ret] ++
+  [ctpop ret, fabs ret, nvvmFabs ret] ++ (Pure.cands ret params).map pure ++
   (Mma.ofName? name).toList.map mma
 
 /-- The supported intrinsic a declaration denotes: the family member whose LLVM name (or AMDGPU
@@ -1031,6 +1161,27 @@ theorem name_lifetimeStart {i : Intrinsic} :
       simp only [name, Option.map_eq_some_iff] at h
       obtain ⟨_, -, h⟩ := h
       exact absurd (pre_of_eq h) (by decide)
+    | pure p =>
+      cases p with
+      | insert r s =>
+        cases hr : mangle r <;> cases hs : mangle s <;> simp [name, Pure.name, hr, hs] at h
+        have hp := pre_of_eq h
+        repeat replace hp := pre_left hp
+        exact absurd hp (by decide)
+      | prmt | assume => exact absurd h (by decide)
+      | splice r t =>
+        cases r <;>
+        · simp only [name, Pure.name, Option.map_eq_some_iff] at h
+          obtain ⟨_, -, h⟩ := h
+          have hp := pre_of_eq h
+          repeat replace hp := pre_left hp
+          exact absurd hp (by decide)
+      | _ =>
+        simp only [name, Pure.name, Option.map_eq_some_iff] at h
+        obtain ⟨_, -, h⟩ := h
+        have hp := pre_of_eq h
+        repeat replace hp := pre_left hp
+        exact absurd hp (by decide)
     | _ => exact absurd h (by decide)
   · rintro rfl; rfl
 

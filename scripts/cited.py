@@ -59,7 +59,10 @@ tactic or command declared by `elab`, `syntax` or `macro` with a quoted name
 inside the quotes, after an optional `(name := …)` and an optional `docComment`, `(docComment)?`
 or `d:docComment`, and with `: tactic` or `: command` on the same line or an indented line below)
 is a declaration of that name at the root. So a library lemma `Mem.load_skel` does not stand in for a deleted test
-`load_skel`. A name that none of our files declares at those namespaces may be a dependency's: it
+`load_skel`. The Lean files of GPUCore/ and GPUCoreTest/ are scanned for declarations
+as ours are (their module docstrings are not checked), and a docstring that names a GPUCore file
+or module adds its namespaces as one of ours does, so a docstring can cite `PTX.tsc_ptx95` from a
+file that opens `GPUCore`. A name that none of our files declares at those namespaces may be a dependency's: it
 resolves if a Lean file of a package under `.lake/packages/` or of the toolchain's own library
 (`Init`, `Std` and `Lean` under the toolchain's `src/lean/`) declares it at one of them (these are
 read, by the same scan, at the first such name), so a docstring can cite Mathlib's
@@ -168,8 +171,8 @@ LEX = re.compile(r'/-|--|(?<![\w\'.!?])r#*"|"|(?<![\w\'])\'(?:\\(?:x[0-9a-fA-F]{
 TERM = re.compile(LEX.pattern + r'|[{}]')
 NEST = re.compile(r'/-|-/')
 TICK = re.compile(r"`((?:[A-Za-z_][A-Za-z0-9_'₂]*\.)*[a-z][A-Za-z0-9'₂]*(?:_[A-Za-z0-9'₂]+)+)`")
-PATH = re.compile(r'\b((?:GPUProof|MojoProof(?:Test)?)/[A-Za-z0-9_/]+\.lean)\b')
-MODULE = re.compile(r'\b((?:GPUProof|MojoProof(?:Test)?)(?:\.[A-Z][A-Za-z0-9_]*)+)\b')
+PATH = re.compile(r'\b((?:GPUProof|GPUCore(?:Test)?|MojoProof(?:Test)?)/[A-Za-z0-9_/]+\.lean)\b')
+MODULE = re.compile(r'\b((?:GPUProof|GPUCore(?:Test)?|MojoProof(?:Test)?)(?:\.[A-Z][A-Za-z0-9_]*)+)\b')
 FRONT = re.compile(r'\A---\n.*?\n---\n', re.S)
 SPAN = re.compile(r'`([^`]*)`')
 QUAL = re.compile(r"((?:GPUProof|MojoProof(?:Test)?)(?:\.[\w'!?]+)+)(?![\w'!?.])")
@@ -837,11 +840,19 @@ def deleted(rev: str, decls: set[str], fields: set[str]) -> int:
     return found
 
 
+# The directories whose Lean files are scanned for declarations: the library, its tests, and
+# GPUCore with its tests, so a docstring of the library can cite a GPUCore theorem by name
+# (`PTX.tsc_ptx95` in MojoProof/Bridge/PTX.lean). Only the module docstrings of `CHECKED` are
+# checked: GPUCore's docstrings follow GPUCore's conventions (tactic names, rows of its registry).
+SCANNED = ('GPUCore', 'GPUCoreTest', 'MojoProof', 'MojoProofTest')
+CHECKED = ('MojoProof', 'MojoProofTest')
+
+
 def main() -> int:
     if failed := selfcheck():
         print(f'cited.py self-checks failed: {failed}')
         return 1
-    files = [p for d in ('MojoProof', 'MojoProofTest') for p in sorted(pathlib.Path(d).rglob('*.lean'))]
+    files = [p for d in SCANNED for p in sorted(pathlib.Path(d).rglob('*.lean'))]
     texts = {p: p.read_text() for p in files}
     info = {p: scan(t) for p, t in texts.items()}
     decls = set().union(*(i[0] for i in info.values()))
@@ -852,6 +863,8 @@ def main() -> int:
         return 1 if heads_check() else 0
     missing = 0
     for p, text in texts.items():
+        if p.parts[0] not in CHECKED:
+            continue
         for doc in docs(text):
             named = {pathlib.Path(f) for f in PATH.findall(doc)}
             named |= {pathlib.Path(m.replace('.', '/') + '.lean') for m in MODULE.findall(doc)}

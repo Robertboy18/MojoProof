@@ -70,7 +70,7 @@ def SNode.reads : SNode → List Nat
   | .icmpAfter _ _ a b es | .gepAfter _ _ a b es => a.reads ++ b.reads ++ es.flatMap SEff.reads
   | .castAfter _ _ _ a es => a.reads ++ es.flatMap SEff.reads
   | .gepNAfter _ _ a is es => a.reads ++ is.flatMap SVal.reads ++ es.flatMap SEff.reads
-  | .callAt _ _ xs => xs.flatMap fun | some x => x.reads | none => []
+  | .callAt _ _ _ xs => xs.flatMap fun | some x => x.reads | none => []
 
 /-- The registers obligation `d`'s operands read (`SVal.reads`). -/
 def Cond.reads : Cond → List Nat

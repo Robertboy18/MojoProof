@@ -95,7 +95,7 @@ def cZ : Nat → Ctx := runZ.2
 /-- **The launch starts**, with grid `gZ` and contexts `cZ` (evaluated). -/
 theorem startZ :
     Grid.start naive.prog naive.fn_0 (launch2 1 1 2 2) argsZ memZ (fun _ => 0) ωN = .ok (gZ, cZ) :=
-  rfl
+  (rfl)
 
 /-- Thread `k`'s frame at the start. -/
 def frZ (k : Nat) : Frame :=

@@ -416,227 +416,6 @@ evaluating `Kernel.apartFail` on their observed blocks):
 
 A witness without the check credits nothing (above, under Witness).
 
-### The universal theorem (plan)
-
-The goal: one choice, computed from the program, kernel, launch, arguments and memory, at which
-every run passes the check, so that a witness needs no evaluation of the check and a kernel theorem
-gives the check at every launch it covers.
-
-**What a launch allocates.** `Grid.start prog fn L args m ch ω` and the steps after it make these
-blocks and no other (MojoProof/Sem/Grid.lean, `shared`; MojoProof/Sem/Thread.lean, `launchArgs`
-and `exec`'s `alloca`), with `l := prog.layout`:
-
-- per CTA `b`, the dynamic shared block, `L.dynShared` bytes (0 when no `external` shared global
-  names it, `dynSize`) of space 3 at the alignment `al₀`
-  (the largest of the `external` shared globals', 1 with none), at the values
-  `ch (Nat.pair (b + 2) 0)` and `ch (Nat.pair (b + 2) 1)`; and per `internal` shared global `j` of
-  `prog.module.globals`, the size of its type, of space 3 at its alignment, at
-  `ch (Nat.pair (b + 2) (2 j + 2))` and `ch (Nat.pair (b + 2) (2 j + 3))`;
-- per thread `n`, a copy of each `byval` parameter `i` of `fn`, `l.size t` bytes of space 0 at
-  `l.align t`, at `place (l.ptr 0).1 (l.align t) (l.size t) true (ch (Nat.pair 0 (Nat.pair n
-  (2 i))))`. The start bounds these itself: `Func.byvalPlaced` refuses it when no address admits
-  a copy (its size at least `2 ^ (w 0 - 1)`, or the lowest nonzero aligned address plus the size
-  reaching `2 ^ w 0`);
-- per thread `n` and step `k` that runs an `alloca` of type `T`, count `c` (1 when it has none) and
-  alignment `al` (`l.align T` when it has none), a block of `c * l.size T` bytes of space
-  `l.allocaSpace`, number `m.fresh n k`, at `ch (Nat.pair 1 (Nat.pair n (Nat.pair k 0)))` and
-  `ch (Nat.pair 1 (Nat.pair n (Nat.pair k 1)))`. A thread runs the module's kernel definition (`Func.kernel`) of
-  `fn`'s name (`Grid.start` replaces `fn` by `prog.entry fn.name`, below `fn`) and its callees,
-  which `exec` finds by name in `prog.module.funcs` (the `call` case, `funcs.find?`). An `alloca`
-  that no address holds (`Layout.allocaFits`: an `alloca [2147483648 x i8]` at 32-bit pointers) is
-  undefined behavior and makes no block.
-
-So the premises test `fn` and the functions its calls reach, and bound every one of these
-blocks by its size: the shared blocks and the `alloca`s by the room test, the copies by the start.
-
-**The `alloca` rule** `Kernel.entryAllocas prog fn` (not defined), a test of the IR: every `alloca`
-of `fn` is in its entry block (`fn.blocks[0]`), before the block's first call, with a constant
-count; no branch or `switch` of `fn` targets the entry block's label (LangRef's rule that the entry
-block has no predecessor, which the start checks, `Func.entryBlockBad`); and no function that a call
-of `fn`, or of a function so reached, names (`prog.module.funcs.find?` at the name) has an `alloca`,
-`fn` included when a call names it. Then a thread's run enters the entry block once, at its first
-step (`Thread.start`: `pc := 0`, `k := 0`; `step` adds 1 to `k` per statement, and no frame is
-pushed before the first call), so its `alloca` at position `j` of the entry block runs at step `j`,
-once (lemma 6): the launch's `alloca` blocks are one per thread and position at most, of the sizes
-`sⱼ := cⱼ * l.size Tⱼ` the IR fixes. A kernel with no `alloca` (none in `fn` nor in a reached
-function) passes with no position. A kernel with an `alloca` outside the entry block, after a call,
-in a reached function or with a count that is not a constant is **not covered**: the step that runs
-it, and so the choice value it reads, or its size depends on the run.
-
-**The choice** `Kernel.BumpChoice prog fn L args m` (not defined): one counter runs up the generic
-space and gives the global, window and generic addresses. The launch makes no global block
-(`shared` refuses a global outside space 3), so the global blocks are the caller's, below the
-counter's start `t`: the least multiple of `A` at or above every `Block.gen b + Block.extent b`
-of a block `b` of `m` (a block of no bytes counts its address) and at least `A`, where `A` is the
-least common multiple of the alignments of the launch's blocks (the dynamic shared block's, the
-internal shared globals', the `byval` types' and the entry `alloca`s'). Below, `⌈x⌉` is the next
-multiple of `A` and every offset advances by the extent (`max size 1`), so a block of no bytes
-holds its address alone. From `t`, in order:
-
-1. the shared window, base `B₃ := t`: CTA `b`'s shared blocks at own offsets `o₀ := 0` (the dynamic
-   block) and `oⱼ₊₁ := oⱼ + ⌈max sⱼ 1⌉` (`sⱼ` block `j`'s size; block `j + 1` the global at
-   position `j` of `prog.module.globals`, of size 0 when it is external, as it makes no block), the
-   same for every `b`, since two CTAs' blocks never meet but share the window:
-   `ch (Nat.pair (b + 2) (2 j)) := oⱼ / alⱼ` (own) and `ch (Nat.pair (b + 2) (2 j + 1)) :=
-   (B₃ + oⱼ) / alⱼ` (generic), which `Mem.alloc` multiplies back by `alⱼ`. The window ends at
-   `B₃ + W₃`, `W₃` the last offset plus the last extent;
-2. the threads' copies, from `G := ⌈B₃ + W₃⌉`: thread `n`'s copy of parameter `i` at `G + pᵢ`
-   (`pᵢ` the rounded extents of the copies before it), the same for every thread, since two
-   threads' blocks never meet: `ch (Nat.pair 0 (Nat.pair n (2 i))) := (G + pᵢ) / alᵢ`, which
-   `place` keeps (`placed`: nonzero, its end below `2 ^ w 0`, its size below `2 ^ (w 0 - 1)`);
-   the generic value `ch (Nat.pair 0 (Nat.pair n (2 i + 1)))` is not read for a block of space 0
-   (`Block.gen`). The copies end at `G + P`;
-3. the threads' `alloca`s, from `H := ⌈G + P⌉`: thread `n`'s `alloca` at entry position `j` at
-   offset `qⱼ` (the rounded extents of the entry's `alloca`s before it), the same for every
-   thread. When `l.allocaSpace = 5`, a local window of base `H`:
-   `ch (Nat.pair 1 (Nat.pair n (Nat.pair j 0))) := qⱼ / alⱼ` (own) and
-   `ch (Nat.pair 1 (Nat.pair n (Nat.pair j 1))) := (H + qⱼ) / alⱼ` (generic); when it is 0, both
-   `(H + qⱼ) / alⱼ`. The `alloca`s end at `H + Q`.
-
-**Every alignment in `A` is at least 1.** The start allocates a shared global (`shared`,
-MojoProof/Sem/Grid.lean) and an `alloca` (MojoProof/Sem/Thread.lean) at `Layout.alignOf`
-(MojoProof/Sem/Value.lean): `match al with | some (k + 1) => k + 1 | _ => l.align t`, so an explicit
-`align 0`, like an absent alignment, is the type's ABI alignment. That reading is this semantics'
-interpretation (the parser's `alignment`, MojoProof/LLVM/Parser.lean), not LangRef's text:
-LangRef's "Global Variables" says of a global's alignment "If not present, or if the alignment is
-set to zero, the alignment of the global is set by the target to whatever it feels convenient",
-and its "'alloca' Instruction" speaks only of an omitted alignment ("If not specified, the target
-can choose to align the allocation on any convenient boundary compatible with the type"), not of
-`align 0`. `Layout.align` is at least 1 by its definition (every case is a
-`max 1 _`, a `nextPowerOfTwo` or 1; MojoProof/Sem/Layout.lean, with no lemma stating it yet), and so
-is the dynamic shared block's alignment (the largest of 1 and the globals'). The start places each
-block at `place w al size true (ch _)` for its generic address (and `place … false` for a space-3
-or space-5 address), which keeps the choice when its address (the choice times the alignment) is
-`placed` (in range, and nonzero for the generic one) and falls back to choice 1 (the address `al`;
-choice 0 for the own address) otherwise: the choices above give `H > 0`, so their generic addresses
-are nonzero and in range when `Kernel.room` holds, and the plan's addresses are the start's.
-
-The index families (`Nat.pair 0 _`, `Nat.pair 1 _`, `Nat.pair (b + 2) _`) are disjoint
-(`Nat.pair` is injective), so the choice is one function by cases on `Nat.unpair`. No address
-depends on the number of CTAs or threads, so the room the choice needs does not grow with the
-launch.
-
-**The statement**, for every program, kernel, launch, arguments and memory, with
-`w := fun a => (prog.layout.ptr a).1`:
-
-```lean
-theorem Kernel.exists_apart (hA : Kernel.Apart w m.blocks) (hf : m.FreeAbove)
-    (hw : ∀ i b, m.blocks i = some b → windowSpace b.space = false)
-    (he : Kernel.entryAllocas prog fn = true) (hr : Kernel.room prog fn L args m = true) :
-    ∀ ω g c, Grid.start prog fn L args m (Kernel.BumpChoice prog fn L args m) ω = .ok (g, c) →
-      ∀ g', Relation.ReflTransGen (Grid.Step L c) g g' → Kernel.Apart w g'.mem.blocks
-```
-
-(a plan: `Kernel.exists_apart`, `Kernel.BumpChoice`, `Kernel.entryAllocas` and `Kernel.room` are
-not defined). The premises:
-
-- `hA`: the caller's blocks pass the check (`memS` does; `mem5` does not, and no choice repairs a
-  given memory);
-- `hf`: no block of `m` from its `next` on (`Grid.start` allocates there, `Mem.alloc_freeAbove`;
-  an `alloca`'s number `m.fresh n k` is at or above `next` too);
-- `hw`: no block of `m` is in a window space (else the caller fixes a window's base and the
-  counter must start at it);
-- `he`: the `alloca` rule above, on the definition the start runs (`prog.entry fn.name`) and the
-  functions its calls reach;
-- `hr`: `Kernel.room`, decided by evaluation at a closed launch: `t`, `B₃ + W₃`, `G + P` and
-  `H + Q` below `2 ^ w 0`; `W₃` below `2 ^ w 3` and, for `alloca`s in space 5, `Q` below
-  `2 ^ w 5`; `l.allocaSpace` 0 or 5 when there is an `alloca`; and the size of every block the
-  launch makes but the copies (the dynamic shared block's `dynSize`, `L.dynShared` with an
-  `external` shared global and else 0; each internal shared global's; each entry `alloca`'s
-  `cⱼ * l.size Tⱼ`) below `2 ^ (w s - 1)` (`s` its space) and
-  `2 ^ (w 0 - 1)`, at most the largest signed index.
-
-No premise on the launch's validity, the program's globals or the kernel's paths: a start that
-fails (a global outside space 3, a launch over its limits, a copy no address admits) makes the
-statement hold vacuously, and the statement is of the semantics, loops included, not of the mode's
-paths: a loop outside the entry block runs no `alloca` under `he`.
-
-**The lemmas**, in order:
-
-1. `Kernel.Apart.insert` (proved: MojoProof/Kernels/Apart.lean, tested in
-   MojoProofTest/ApartCheck.lean): a block that fits and is apart from every block, both ways, set
-   at a number, keeps the check. It is the step of the induction over the allocations.
-2. `Mem.alloc`'s block (MojoProof/Sem/Value.lean; statement only), for the launch's blocks
-   (`num := none`, at `next`) and an `alloca`'s (`num := some (m.fresh n k)`):
-
-   ```lean
-   theorem Mem.alloc_blocks :
-       (m.alloc l space size align live readOnly owner a g init num).1.blocks = fun c =>
-         if c = num.getD m.next then some { space, size, live, readOnly, owner,
-           bytes := ByteTree.bytesOf init, addr := a * align % 2 ^ (l.ptr space).1,
-           gaddr := g * align % 2 ^ (l.ptr 0).1 } else m.blocks c
-   ```
-
-   with `Mem.allocNext`'s case (`.ok (m', d)` gives `d = m.next` and `m'` that allocation), and
-   `a * align % 2 ^ k = a * align` when `a * align < 2 ^ k` (`Nat.mod_eq_of_lt`), which `hr`
-   gives at every value of the choice.
-3. `place` keeps a placed choice (MojoProof/Sem/Thread.lean; statement only):
-
-   ```lean
-   theorem place_of_placed (h : placed w size nz (a * al % 2 ^ w) = true) :
-       place w al size nz a = a
-   ```
-
-4. The start's allocations (MojoProof/Sem/Grid.lean; statement only): when `Grid.start … ch ω =
-   .ok (g, c)` from a memory with `Mem.FreeAbove`, `g.mem`'s blocks are `m`'s
-   (`Grid.start_blocks`; `Mem.compact` is the identity) and, from `m.next` on, the allocations of
-   the two folds in order (each CTA's `shared`, then each thread's `launchArgs`), each by
-   `Mem.allocNext` with the values of `ch` at the indices above, and `c n`'s `addr` is
-   `fun j => ch (Nat.pair 1 (Nat.pair n j))`. With 1 to 3, an induction over the folds at the
-   bump choice gives the check of `g.mem`: each new block fits by `hr` (`Block.ends`,
-   `Block.sized`; `Block.known`, its generic address the base plus its own; `Block.nonnull`, its
-   generic address at least `t ≥ A`, and `A ≥ 1` only at the normalized alignments above), and is
-   apart from every earlier one: from the caller's
-   (`hw`, and their generic ranges with extents end at or below `t`); a shared block from a shared
-   block of its CTA (own offsets apart, one base `B₃`) or of another CTA (one base); a copy from a
-   shared block (its generic range above the window), from a copy of its thread (offsets apart)
-   and from another thread's (no meeting, no window).
-5. The step's shape (MojoProof/Sem/Thread.lean and Grid.lean; statement only):
-   `Grid.Step L c g g'` keeps every block's space, size, owner and addresses (`ret` sets its
-   frame's blocks dead and keeps them) and makes a block only by an `alloca`, at
-   `g.mem.fresh n k` for the thread `n` that steps and its step `k`, with the fields `exec` gives
-   it (space `l.allocaSpace`, size the count times the type's, owner `.thread n`, addresses
-   `(c n).addr (Nat.pair k 0)` and `(c n).addr (Nat.pair k 1)` times the alignment, modulo the
-   widths). It is more than `Mem.SameShape`, whose `Block.shape` has no owner. With it and the
-   check's reading of those five fields only (`Kernel.Apart.congr`, to prove in Apart.lean),
-   every grid the start reaches has the start's blocks at their places.
-6. The entry `alloca`s (MojoProof/Sem/Thread.lean and Grid.lean; statement only): under `he`,
-   every block a step makes in a run from the start is thread `n`'s `alloca` at a position `j` of
-   `fn`'s entry block, made at step `j`, so at number `m.fresh n j` with size `sⱼ` and the choice
-   values of position `j`; no number is made twice (a thread's entry block runs once and no
-   reached function has an `alloca`):
-
-   ```lean
-   theorem Kernel.entry_allocas (he : Kernel.entryAllocas prog fn = true)
-       (hs : Grid.start prog fn L args m ch ω = .ok (g, c))
-       (hr : Relation.ReflTransGen (Grid.Step L c) g g') (hd : g.mem.blocks d = none)
-       (hb : g'.mem.blocks d = some b) :
-       ∃ n j, d = g.mem.fresh n j ∧ Kernel.entryAlloca prog fn j = some (b.space, b.size) ∧
-         b.owner = .thread n ∧ b.addr = (c n).addr (Nat.pair j 0) * Kernel.entryAlign prog fn j %
-           2 ^ w b.space ∧ b.gaddr = (c n).addr (Nat.pair j 1) * Kernel.entryAlign prog fn j %
-           2 ^ w 0
-   ```
-
-   (`Kernel.entryAlloca` and `Kernel.entryAlign`, the space and size and the alignment of the
-   entry block's `alloca` at position `j`, not defined). With 5 and 6, an induction over the run
-   from lemma 4's check gives the theorem: each `alloca` block fits by `hr` (its generic address at
-   least `H > 0`) and is apart, by 1, from every other block: from the caller's and the shared
-   blocks (its generic range, and its window for space 5, above `G`), from its thread's copies
-   (above `G + P`), from its thread's other `alloca`s (offsets apart, one base `H` in space 5) and
-   from another thread's (no meeting; in space 5 one base).
-
-`Kernel.exists_apart` keeps the check along a run **given** a start that succeeds at the bump
-choice; it does not give the run. A witness takes the run from the kernel theorem: at an admission
-that admits `Kernel.BumpChoice prog fn L args m` and `ω` (`fun _ ω' => ω' = ω` admits every
-choice), `Kernel.Sound.exists_obs` (MojoProof/Sem/Spec.lean) gives the start `.ok (g, c)`, a grid
-`g'` it reaches with every thread returned, and the observation `some g'.mem.blocks`; then
-`Kernel.exists_apart` at that start and reach gives `Kernel.Apart w g'.mem.blocks`, the check of
-the observed blocks. So a kernel theorem's witness gets the check at `Kernel.BumpChoice` from the
-theorem and `Kernel.exists_apart`, in place of the evaluation, on a memory whose blocks pass the
-check: for the naive matmul (loops, no `alloca`) a memory other than `mem12`, from the general
-constructors; for the gemv (loops and three `alloca`s per thread) such a memory, with `he` checked
-on its IR (its `alloca`s in the entry block before the first call), and no step bound.
-
 ### The theorem over a launch family (plan)
 
 The choice above is one part of the universal theorem; this part is the admission. `n.safe` holds
@@ -1406,13 +1185,6 @@ header's exit goes to its target outside the round (`offX_dest`). Naive's bounds
 (`footRB`, MojoProofTest/FootLoopJoin.lean): `N ≤ 50257`, `K ≤ 768` and
 `M * 50257 < 2 ^ 31`, so `M * 768` and `N * 768` are below `2 ^ 31`, at every caller of the
 footprint (`footRB_below`), and at `argsN` and `memR`.
-
-Left, in order: the invariant's step from a round's footprint; that target as the path out's
-first block, from `Kernel.chainOf`; naive's footprint with these bounds
-(`footRB` is `off`'s first load alone); `Kernel.safe_of_foot_loop`, by `Kernel.sound_of_chains`
-with `Kernel.loopOf_retLs`; the instance at
-test_multistage_gemm_kernel's launch (grid `(2, 3142, 1)`, block `(16, 16, 1)`), at every launch of
-the footprint.
 
 ### The index bound of read-only buffers
 
@@ -2809,10 +2581,6 @@ No kept file of the round is proved.
 
 ## Next: the spec-free mode with warp shuffles (plan)
 
-No theorem of this section exists; it is the plan for the files whose blocks all pass with
-collective calls (round 16: 436, 392 of them with a warp shuffle, 298 with the CTA barrier and 432
-with a loop).
-
 What the kernel theorem asks. `Kernel.sound_of_warps` (MojoProof/Sym/KernelWarps.lean) gives
 `Kernel.Sound`, which `Kernel.Safe.of_sound` makes `Kernel.Safe`, at each admitted choice and
 oracle, from a family `P` of memory predicates indexed by the number of warps done (`P 0` of the
@@ -2847,37 +2615,9 @@ qualifiers and same membermask value"); a module whose target is below `sm_70` i
 launch (`Func.targetBad`, this library's `sm_70` for the shuffles and the barrier, docs/TRUST.md
 T21), since the Notes of sections 9.7.10.6 and 9.7.15.1 require convergence at `sm_6x`.
 A kernel with a shuffle that some lanes of a warp branch around, or call with a lane-dependent
-offset, fails it and is outside `Kernel.sound_of_warps`. The check is decided per warp at a
-launch, as the admission is: each lane's walk gives its waits, and lane 0's give `lbl`, `mo`,
-`pos`, `ofs` and `cl`, which the other lanes' must match. The deliveries are a computation across
-the warp: lane `j`'s delivery at phase `i` is read from the other lanes' offers at phase `i`, each
-of which depends on that lane's deliveries before it. So the evaluator runs phase by phase: every
-lane to its `i`-th wait with the deliveries of the phases before, the offers `X i` collected, each
-lane's delivery `shflVal` at `shflSource`'s lane. `warp_route` (MojoProof/Sym/WarpRoute.lean)
+offset, fails it and is outside `Kernel.sound_of_warps`. `warp_route` (MojoProof/Sym/WarpRoute.lean)
 closes these premises from hand-stated lane facts at one warp (`warp78` and `warp43`,
-MojoProofTest/GemvWarp.lean, gemv_kernel's seven shuffles at hand launches); the plan computes
-them.
-
-The smallest next theorem: `Kernel.safe_of_warps`, for every program, kernel that is the
-module's kernel definition (`Func.kernel`) of its name, launch, arguments and memory whose pointer bytes are
-known, `Kernel.Safe` at an admission `Kernel.admitsWarps` (the start succeeds; per warp, the
-evaluator above gives waits, offers and memories that pass `Piece.Wait.shflOk` at every lane;
-`Program.shflNil`; the race and `!invariant.load` checks of `Kernel.admits` on the final memory)
-for the observation of the blocks, for a kernel with no barrier and no loop whose shuffles are
-in one block, entered from the entry block by a path of the block checker and left by one to
-the return. Proof: at each admitted choice and oracle, `P i` the memory after the warps before
-`i` (as `Kernel.sound_of_chainsAt` has one by threads), each warp's `WarpSegs` from
-`Piece.throughTo`, `RunsVia.of_fires`, `RunsVia.of_block`, the evaluated `shflOk` and
-`Program.shfl_nil`, then `Kernel.sound_of_warps` and `Kernel.Safe.of_sound`. It covers every
-launch the admission admits, each decided by evaluation, not a family of launches.
-
-Which sweep files it reaches: none. Of the 392 files with a shuffle among round 16's 436 whose
-blocks all pass, 391 have a loop, and the other (`_arg_nonzero_offsets_kernel`) has the CTA barrier
-and shuffles in 5 blocks. They need the theorem after it, which joins the walks
-(`Kernel.admitsWalk`): per lane, the walk's paths between the blocks with shuffles
-(`RunsVia.of_chain`), the shape of gemv_kernel (two `shfl.sync.idx` in its entry block, the loop at
-`%54`, five `shfl.sync.bfly` in `%78`); those at the CTA barrier need `Kernel.sound_of_phases` too,
-each phase's lanes stopping at the barrier's wait.
+MojoProofTest/GemvWarp.lean, gemv_kernel's seven shuffles at hand launches).
 
 ## Collective calls, by the grid's run
 
@@ -2917,70 +2657,6 @@ loop. Measured at the tests' launches: gemv_kernel at one block of 32 threads pa
 pass by evaluation; argsort's `bitonic_local_sort` (a barrier inside its loop) at 256 threads did
 not end within 480 s by evaluation.
 
-## `fmul contract` operands through a `phi` (plan)
-
-No theorem of this section exists; it is the plan for an `fmul contract` result that reaches an
-`fadd` or `fsub contract` through a `phi`, which today is one case of TRUST T9's assumption
-(the code generator performs no contraction the semantics does not offer, and the semantics does
-not fuse along that path; MojoProofTest/Eval.lean's `oracleTests` has the control).
-
-What the semantics would do. `enter` (MojoProof/Sem/Thread.lean:1896) sets each `phi`'s register
-with no `fmul contract` operands (`f.set st.res (some v) none`). The change: each `phi`'s record
-is `f.prodOf v` (Thread.lean:1712) of its incoming operand `v` for the edge, read from the frame
-`f` before any `phi` is set, as its value is (the `phi`s take their values together, LangRef,
-"'phi' Instruction"): none for a constant, the register's record for a register. The
-semantics' lemmas about `enter` then need the record term in the fold: `enter_fields`
-(MojoProof/Sym/Rel.lean:1014) and `SState.enter_ok` (Rel.lean:847), `enter_contractOff`
-(MojoProof/Sem/ContractOff.lean:945), `enter_skel` (MojoProof/Sem/SkelExec.lean:1289),
-`enter_closed` (MojoProof/Sem/Closed.lean:225), `enter_retrace` (MojoProof/Sem/Schedule.lean:549),
-`enter_fn` (MojoProof/Sem/SkelStep.lean:245), `enter_allocas` (MojoProof/Sem/Writes.lean:363),
-`enter_of_find` and `enter_of_phiOps`
-(MojoProof/Sym/OblLemmas.lean:1731, :1870) and `enter_rel` (MojoProof/Sym/Payload.lean:1007);
-`enter_congr` (Rel.lean:757) already has the premise `g.prods = f.prods`. Every module rebuilds.
-
-What the block checker needs: no change. It enters a block's `phi`s through `Exit.phi` and
-`Valuation.into_of_enter` (MojoProof/Sym/Loop.lean:1086), which takes the next block's `fmul
-contract` operands from the frame `enter` gives; the next block's summary reads a `phi`'s register
-as an entry register, whose record `Rel.prods` (Rel.lean:108) reads from the valuation and which
-`SState.noProd` (MojoProof/Sym/Checker.lean:174) refuses as an arm of a floating-point `select`.
-
-What the automation needs. `mojo_obl` computes a register's `fmul contract` operands at a
-valuation (`prodOf`, MojoProof/Sym/Obl.lean:1606), and at an edge into blocks with `phi`s
-(Obl.lean:1627-1646) it uses two lemmas that become false for a `phi` whose incoming operand is
-an `fmul contract` register:
-- `Valuation.intoWith_prods_phi` (OblLemmas.lean:2064): a register a `phi` sets has none after
-  the edge. It is replaced by the incoming operand's record, read from the frame before the
-  `phi`s are set: with the same premises (the exit `hx`, the destination `hd`, the function `hF`,
-  the operands `hops` and their values `hxs` in the edge's scope, so that `enter` succeeds) and
-  `(some r, t, v)` the last entry of `ops` whose register is `r`,
-  `(V.intoWith c l S).prods r = (V.frameAtWith c l S).prodOf v`. For `v = .loc q` that is
-  `(V.afterWith c S).prods q` (the frame's operands are those after the block), which `prodOf`
-  computes as for any register after the block; for a constant it is none.
-- `Valuation.intoWith_prods_phi_none` (OblLemmas.lean:2176, by `foldl_set_prods_of_none`, :2158):
-  a register with none after the block has none after the edge, whether or not a `phi` sets it,
-  with no operand evaluated. It is false when a `phi` sets the register from a register with a
-  record. It keeps its form with one more premise: every entry of `ops` whose register is `r` has
-  an operand with none in the frame before the `phi`s
-  (`∀ e ∈ ops, e.1 = some r → (V.frameAtWith c l S).prodOf e.2.2 = none`), still with no operand
-  evaluated: `Valuation.intoWith_phi_of` (:2099) then folds `f.set st.res (some v) (f₀.prodOf w)`
-  with `f₀ = V.frameAtWith c l S` fixed, and `foldl_set_prods_of_none`'s step reads `f₀`'s record.
-- Obl.lean:1636 tries the second (now with the extra premise, by `prodOf` of each operand
-  register after the block), then the first (`phiVals` for `hxs`, then `prodOf` of the operand).
-  `Valuation.intoWith_prods_phi_ne` (OblLemmas.lean:2133: a register no `phi` sets keeps its
-  operands) stays.
-
-Which obligations change: those whose value reads a `phi`'s register's record at the entry of
-the block after the edge, the `.ok` obligations (and values) of an `fadd` or `fsub contract` node
-with that register as an operand. For an `SNode.fbin` node `mojo_obl` uses
-`SNode.eval_fbin_ofFloat` (OblLemmas.lean:1224), whose premises `a.prods V = none` and
-`b.prods V = none` it proves by `prodOf` (Obl.lean:1137-1150); with a record those premises fail,
-and the node's value is the fused one, which needs the route of `SNode.fbinP` (the operands'
-factors as float pairs, `laneOf_prodsWith_none`, Obl.lean:1170-1187) at an entry register. Where
-every incoming operand is a constant or a register with none, the values are unchanged and only
-the proof terms change: the naive matmul kernel's `%48 = phi float [0.0, %45], [%66, %52]` and
-`%68 = phi float [%48, %51]` (`%66` an `fadd contract`; MojoProofTest/SymPhi.lean), and
-MojoProofTest/Obl.lean's `%inext` (an integer `add`).
-
 ## Calls of defined functions (plan)
 
 No theorem of this section exists; it is the plan for the files whose first gap is a call of a
@@ -3007,319 +2683,6 @@ call's step (MojoProof/Sem/Thread.lean:1845-1864, Thread.lean:2212-2223), one st
 of the `L` statements, and the `ret`'s step (Thread.lean:2241-2247); each step adds 1 to the thread's step
 count (`t.k + 1`, Thread.lean:2205). A helper that is only `ret void` takes 2.
 
-What is to be proved, for which callees. One case of `SState.stmt`, for every program: a call,
-with a result register or none, of a module function `g` with blocks, when these checks pass,
-each decided when the caller's block is summarized:
-- `g` has one block, so no branch and no `phi`; its terminator is `ret void`, or `ret` of an
-  operand with an entry in the callee's state (`SState.op`);
-- its statements are in the block checker's fragment at the `alloca` flag off, with no call of a
-  function with blocks (so no recursion and no deeper frame) and, in the first version, no node
-  or effect that names a statement by block and position or reads the memory (no `load`, `store`,
-  `getelementptr`, constant operand node (`SNode.constAt`, `SNode.globalAt`), `SNode.callAt`, or
-  `icmp` or `ptrtoint` of pointers; item 2 below), so its summary has no effect;
-- the call has no fast-math flags and no call-site attributes, and `g` no parameter or result
-  attributes, so `withAttrs` gives back its value (a lemma: `withAttrs l m t [] v = .ok v`); each
-  argument has an entry in the caller's state (`SState.op`: a register, an integer constant,
-  `null`, or a float constant's node), and there are as many arguments as `g` has parameters;
-  `g.check P.module` passes;
-- every actual argument, used by the callee or not, gets the obligation that its entry evaluates
-  (`Cond.ok x`, MojoProof/Sym/Term.lean:772): `exec` evaluates all of them once the callee is
-  found and its checks pass, before either dispatch (`args.mapM`, MojoProof/Sem/Thread.lean:1851),
-  so a call with an argument that faults faults whatever the callee reads, and the callee's
-  summary, which reads only the formals it uses, would not show it (an argument's fresh node,
-  below, appended by `SState.def`, MojoProof/Sym/Checker.lean:189, gets that obligation as its own
-  `.ok`);
-- `g` is not the caller, and the caller's effects before the call make no `alloca` block.
-
-**Formals and the result are fresh value-only nodes.** The interpreter's call entry gives the
-callee's frame the formals' values and no `fmul contract` operands (`prods := fun _ => none`,
-MojoProof/Sem/Thread.lean:2223), and its `ret` gives the caller's result register the value with
-none (`g.set f.dest v none`, Thread.lean:2247). So the callee's state does not take the caller's
-entries for its formals: the call appends to the table, for each formal, a new node `SNode.arg x`
-of the argument's entry `x` in the caller's state, with `x`'s value and no operand terms (above),
-and sets the formal's register to that node. Then a literal argument is a node too, so `Rel.wf`
-(every register the block set is a node of the table, MojoProof/Sym/Rel.lean:110) holds of the
-callee's state, and `Rel.prods` (Rel.lean:108) holds of the callee's entry frame, since
-`regProdIn` of a formal is the new node's operands, none (MojoProof/Sym/Checker.lean:128, MojoProof/Sym/Term.lean:244). A caller's
-`fmul contract` node passed to a helper that returns `fsub contract` of that formal and another
-is the case this settles: in the callee the formal's node has no operand terms, so its
-`fsub contract` is the node `SNode.fbin` (`SNode.fbinOf` of no operands), unfused as the
-interpreter computes it, and the caller's factors do not reach it. After the `ret`, the caller's
-result register is set to one more fresh node `SNode.arg y` of the `ret` operand's entry `y`,
-again with no operand terms (as Thread.lean:2247 records none), so no restriction on the
-returned operand's node is needed and a returned constant is a node. A `select` in the callee
-whose arm is a formal passes `SState.noProd` (its node has no operand terms); before, an arm that
-is a register at the block entry did not.
-
-The callee's block is summarized by `SState.stmt` itself, from a state with the caller's table
-(and the new nodes), the formals' registers set to their nodes, no effect and no obligation, and
-the flag `callee` on: a field of `SState` of default `false`, as `alloca` is one (Checker.lean:153),
-by which `SState.op` of an unset register is `none` (its case `.loc r`, Checker.lean:174, reads
-`σ.regs.lookup r` in place of `some (σ.get r)`, whose fallback `.reg r`, Checker.lean:159,
-evaluates at the valuation's entry registers, Term.lean:299, the caller's), since the callee's
-frame has only the formals' registers (Thread.lean:2218). So the callee's state has no fallback: no
-entry of it is `.reg r`, no node it appends reads the valuation's entry registers or operands
-(`SVal.eval` and `SVal.prods` of `.reg r`, Term.lean:299, :290), and a callee statement that reads
-a register its block does not set (which the importer's dominance check refuses already) is
-refused by the checker case. Its float constants' nodes (`SNode.flit`) are appended
-too, as `SState.start` makes them only for the caller's block (`litNodes`, Checker.lean:630), so
-`Rel.lits` (Rel.lean:115) holds. The step offsets are `n + 1` to `n + L`; then the caller's
-registers are back, the result register set to its fresh node, the callee's obligations appended
-to the caller's, and the next statement is at offset `n + L + 2`.
-
-The caller's prefix is frozen. A valuation names its function (`Valuation.fn`, Term.lean:257),
-and an effect or a node that names a statement by block and position looks the statement up
-there (`Valuation.stmt`, Term.lean:275): `SEff.apply` of a `load`, `store` or `alloca` effect and
-the nodes `SNode.constAt`, `SNode.globalAt`, `SNode.gep` and `SNode.callAt`. A relation of the
-callee's frame at `{ V with fn := g }` that kept the caller's effects (`Rel.mem`, Rel.lean:117:
-`SEff.run` of them is the frame's memory) would replay a caller's `store` before a call of a pure
-`ret void` helper at the callee's statement of that block and position. So the callee's relation
-is at the valuation `{ V with fn := g, mem := mi }`, `mi` the memory the caller's effects made
-(the caller's `Rel.mem`), with the callee's state's effects empty: the caller's effects are
-evaluated once, before the call, and not replayed. The caller's nodes are not evaluated again
-either: the relation takes their values `vs` as given (`Rel V vs …`), evaluated at `V`. The
-valuation keeps `V.regs` and `V.prods`, so a new node of an argument that is a caller's register
-at its block entry (`SVal.reg r`) has the caller's value there. The other choice, qualifying
-every statement reference by its function (a function name in each of the constructors above and
-in `Valuation.stmt`), changes every constructor and proof that names a statement, for callees
-that, in the first version, name none; it is for the version with callees' `load`s and `store`s.
-The `grid_controls` callee is the instance with no parameter, `L = 1`, a statement of no node and
-no effect (`llvm.nvvm.griddepcontrol.wait`, `griddepWait`, MojoProof/Sym/Checker.lean:503) and
-`ret void`: no name is tested.
-
-How the frame stack enters the soundness proof. `SState.stmt_sound` is of one `exec` step, and
-`SState.run_ptrs` (MojoProof/Sym/Block.lean:1276) of one thread step per statement, in a relation
-`Rel V vs f σ fi mi` (Rel.lean:88) whose frame runs the valuation's function `V.fn` (`Rel.vfn`,
-Rel.lean:96) and reads an unset register at `V.regs` (`Rel.regs` by `regVal`, Rel.lean:105,
-Checker.lean:111). What each item of the plan becomes:
-1. **Step counts.** `SState.run` already gives `SState.stmt` a statement's position and its
-   step offset apart (`p0 + n` and `n`); it advances the offset by the statement's steps
-   (`Stmt.steps`, below: `1`, or `L + 2` in the new case: the call step pushes the frame,
-   Thread.lean:2212-2223, each callee statement is one step, and the `ret` step pops it,
-   Thread.lean:2241-2247), and `Summary`
-   gets its steps beside `len`, its statements: `Steps` in `SState.run_ptrs` (whose `kk = V.k +
-   n` ties the two today), `EndsWith`, `EndsAt` and the walks' chains count steps, the frame's
-   position counts statements.
-2. **The callee's relation.** `Rel` gets the entry registers `ρ` and `fmul contract` operands
-   `π` as parameters in place of `V.regs` and `V.prods` in `Rel.regs` and `Rel.prods` (`regVal`
-   and `regProdIn` read them for an unset register; `V.regs` and `V.prods` for the caller, as now;
-   `fun _ => none` for the callee's frame, Thread.lean:2218-2220). They are tied to the registers
-   the checker falls back to by the state's mode: in the caller's mode (`σ.callee = false`) an
-   unset register's entry is `.reg r`, whose value and operands are the valuation's (`W.regs r`
-   and `W.prods r`, Term.lean:299, :290), so the relation is sound only at `ρ = W.regs` and
-   `π = W.prods` (`SState.run_from`'s premise, below); in the callee's mode (`σ.callee = true`)
-   the checker falls back to no register (the flag above), so the run reads `ρ` and `π` at no
-   register it reads, and `fun _ => none` is free. The relation is at the valuation
-   `{ V with fn := g, mem := mi }` (the frozen prefix above), with the callee's state's effects
-   empty, so its `Rel.mem` is `SEff.run` of no effect, `mi`, its `Rel.trace` (Rel.lean:119) holds
-   of `mi` itself, and its `Rel.allocas` (Rel.lean:101) of the callee's empty `allocas`. The
-   formals are set registers of the callee's state, bound to the fresh nodes, so `Rel.regs`
-   holds of them by the nodes' values and `Rel.prods` by their having no operand terms; `Rel.wf`
-   and `Rel.fwf` (Rel.lean:110, :112) hold as the nodes are appended to the table. The first
-   version's nodes evaluate alike at `V` and there, since they name no statement and read no
-   memory (a lemma of `SVal.eval` at two valuations with the same context, step count, entry
-   registers and operands); a node that names a statement (`SNode.callAt lbl pc …`) needs its
-   function in its statement reference, the other choice above.
-3. **`SState.callDef_sound`.** From `Rel` before the call: `exec` gives `.call g vs`
-   (Thread.lean:1851-1864: the arguments' values, through `withAttrs` with no attributes, no `byval`),
-   `vs` the values of the arguments' fresh nodes; `step` checks `g.check` and pushes the callee's
-   frame (Thread.lean:2212-2223), which the callee's relation describes; `SState.run_from` (below),
-   general in the frames below (here the caller's and `rest`), runs the `L` statements at the frozen
-   valuation, in the callee's mode (`σ.callee = true`, so its premise on `ρ` and `π` holds with
-   nothing to show at `ρ = π = fun _ => none`); the `ret` step ends no block (the callee's `allocas`
-   are empty) and sets the caller's result register to the value with no operands (Thread.lean:2247),
-   which the result's fresh node and `Rel.prods` at the caller describe. Back at `V`: the caller's
-   effects are unchanged (the callee's summary has none), so the caller's `Rel.mem` and
-   `Rel.allocas` carry over; the callee's nodes, appended to the table, have the values at `V` they
-   have at the frozen valuation (item 2's lemma); its obligations, which name its nodes only, hold
-   at `V` as there. Premises beyond `Rel`: the checker case's checks, and that no frame of `rest`
-   runs `g` and `g` is not the caller, by name (item 4). Conclusion: `Steps` from `⟨fi :: rest, k⟩`
-   to `⟨fi' :: rest, k + L + 2⟩` with `Rel` at `V` after the call, which the caller's run with calls
-   (`SState.run_calls`, below) uses for the new case where `SState.run_ptrs` uses
-   `SState.stmt_sound`.
-4. **The stack premise.** `step`'s `norecurse` test reads the whole stack, by name
-   (`(f :: rest).any (·.fn.name == g.name)`, Thread.lean:2215-2217), which a summary does not see:
-   the caller's run with calls (`SState.run_calls`, below) gets the premise that no frame of
-   `rest` runs a function the summary calls (`hstack`), and the checker case checks that `g` is
-   not the caller (`g.name ≠ V.fn.name`), which is the frame `f` of the test. The mode's theorems
-   use it at the kernel's frame, where `rest = []` (`Thread.start` gives each thread one frame,
-   Thread.lean:2432). The premise is stronger than the test, which only a `norecurse` callee
-   runs; the first version needs no more. The frozen prefix does not change this item: the test
-   reads frames' functions, not the valuation. The callee's run (`SState.run_from`) needs no
-   stack premise: its statements call no function with blocks, so no step of it reaches the
-   test.
-
-**The callee's run: a suffix-evaluation invariant.** `SState.run_ptrs` cannot run the callee's
-statements at the callee's valuation `W = { V with fn := g, mem := mi }`: its premise
-`Good W vs σf` (MojoProof/Sym/Block.lean:1221) asks `vs = vals W σf.nodes ++ ws`, every node of
-the table evaluated at `W` (`vals`, Term.lean:630), the caller's included, and a caller's `load`
-node (`SNode.load lbl pc p`, Term.lean:528) looks its statement up in `W.fn = g`
-(`Valuation.stmt`, Term.lean:275): at a `ret void` helper there is no `load` at the caller's
-`lbl` and `pc`, so the node gives `.unsupported "symbolic load at no load"` where the caller's
-table has the load's value, and `Good W vs σf` is false (so for `SNode.gep`, Term.lean:523,
-`SNode.call`, :514, and `SNode.constAt` and `SNode.globalAt`, `SNode.evalMore`, :442). The
-caller's nodes are not evaluated again: their values are the frozen `vs₀`, and only the nodes
-the callee appends are evaluated, at `W`, on the values before them:
-
-```lean
-/-- The values of table `ns` whose first `vs₀.length` nodes have the frozen values `vs₀` (the
-caller's, at the caller's valuation) and whose later nodes evaluate at `W` on the values before
-them; `valsFrom V [] ns = vals V ns`. -/
-def valsFrom (W : Valuation) (vs₀ : List (Except Fault Val)) (ns : List SNode) :
-    List (Except Fault Val) :=
-  (ns.drop vs₀.length).foldl (fun vs nd => vs ++ [nd.eval W vs]) vs₀
-
-/-- `Good` with the first `vs₀.length` values frozen; `GoodFrom V [] vs σ ↔ Good V vs σ`. -/
-def GoodFrom (W : Valuation) (vs₀ vs : List (Except Fault Val)) (σ : SState) : Prop :=
-  (∀ d ∈ σ.obls, d.Holds W vs) ∧ (∃ m, SEff.run W vs σ.effs = .ok m) ∧
-    ∃ ws, vs = valsFrom W vs₀ σ.nodes ++ ws
-
-/-- The function with blocks that statement `st` calls (`exec` gives `.call fn vs` for it,
-Thread.lean:1664), or `none`. -/
-def Stmt.callee (P : Program) (st : Stmt) : Option Func :=
-  match st.inst with
-  | .call _ _ (.fn g) _ => (P.module.funcs.find? (·.name == g)).filter (!·.blocks.isEmpty)
-  | _ => none
-
-theorem SState.run_from {W : Valuation} {vs₀ vs : List (Except Fault Val)}
-    {ρ : Nat → Option Val} {π : Nat → Option (Val × Val)} {f : Frame} {b : LLVM.Block}
-    {lbl : Nat} {rest : List Frame} {contract : Bool}
-    (hb : W.fn.blocks.find? (·.label == lbl) = some b) (hfn : f.fn = W.fn)
-    (hlbl : f.label = lbl) :
-    ∀ (sts : List Stmt) (p n : Nat) (σ σf : SState) (fi : Frame) (mi : Mem) (kk : Nat),
-      sts <+: b.stmts.toList.drop p → fi.pc = p → kk = W.k + n →
-      (∀ st ∈ sts, Stmt.callee W.ctx.prog st = none) →
-      vs₀.length ≤ σ.nodes.length → (σ.callee = false → ρ = W.regs ∧ π = W.prods) →
-      Rel W ρ π vs f σ fi mi → SState.run contract W.ctx.prog lbl p sts n σ = some σf →
-      GoodFrom W vs₀ vs σf →
-      (∃ fe me, Steps W.ctx ⟨fi :: rest, kk⟩ mi ⟨fe :: rest, kk + sts.length⟩ me ∧
-        Rel W ρ π vs f σf fe me ∧ fe.pc = fi.pc + sts.length) ∧
-      (∀ j l pc q, σ.nodes.length ≤ j → σf.nodes[j]? = some (.load l pc q) →
-        PtrAt W.ctx ⟨fi :: rest, kk⟩ mi rest W.fn l pc true
-          (q.eval W (valsFrom W vs₀ (σf.nodes.take j)))) ∧
-      ∀ l pc v q, SEff.store l pc v q ∈ σf.effs.drop σ.effs.length →
-        PtrAt W.ctx ⟨fi :: rest, kk⟩ mi rest W.fn l pc false (q.eval W vs) ∧
-          StoreAt W.fn l pc σf.nodes σf.regs v
-```
-
-Each premise and conclusion, against the code at this tree:
-- `hb`, `hfn`, `hlbl`, `sts <+: …`, `kk = W.k + n`, `Rel … → SState.run … → GoodFrom …` and the
-  three conclusions are `SState.run_ptrs`'s (MojoProof/Sym/Block.lean:1276-1290, `PtrAt` at
-  Block.lean:1255, `StoreAt` at MojoProof/Sym/Rel.lean:1207, `Steps` at Rel.lean:40) at `W`, with
-  the position `p` apart from the step offset `n` (`fi.pc = p`; today `fi.pc = p0 + n`,
-  Block.lean:1280, and `SState.run`, MojoProof/Sym/Checker.lean:599-604, gives `SState.stmt`
-  the position `p0 + n` and the offset `n`). `W.k = V.k`, so the callee's statements, at offsets
-  `n + 1` to `n + L`, count from the caller's start.
-- **Call-free** (`Stmt.callee … = none` for every statement): then each statement is one step,
-  `exec`'s `.next` (Thread.lean:2210), and the conclusion's count `kk + sts.length` holds.
-  Without it the count is false: a one-statement suffix that calls a `ret void` helper takes 2 steps
-  (push, Thread.lean:2212-2223, and return, Thread.lean:2241-2247). The callee's body is call-free in
-  the first version (the checker case refuses a callee with a call of a function with blocks), and
-  so is every summary the current checker makes (its call cases are of declarations,
-  Checker.lean:486-556), so `SState.run_ptrs` is `SState.run_from` at `vs₀ = []`, `ρ = V.regs` and
-  `π = V.prods`, the mode's premise by `⟨rfl, rfl⟩`. No stack premise: no step of a call-free run
-  reaches `step`'s `norecurse` test (Thread.lean:2215-2217, in the push's case only).
-- `vs₀.length ≤ σ.nodes.length`: the frozen nodes are the start table's first ones (the
-  caller's at the call, the arguments' fresh nodes among them), so every node the run appends
-  is evaluated at `W`.
-- `Rel W ρ π vs f σ fi mi`: item 2's relation (`Rel`, Rel.lean:88), whose entry registers `ρ`
-  and operands `π` replace `V.regs` and `V.prods` in `Rel.regs` and `Rel.prods` (Rel.lean:105,
-  :108; `regVal` and `regProdIn`, Checker.lean:111, :127); `fun _ => none` for the callee's
-  frame, whose registers are the formals' only and whose operands are none
-  (Thread.lean:2218-2220). `Rel.vfn` (Rel.lean:96) holds as `W.fn = g = fi.fn`. `Rel.mem`
-  (Rel.lean:117) holds of the callee's empty effects at `W`, since `SEff.run W vs [] = .ok W.mem`
-  (MojoProof/Sym/Term.lean:399-400) and `W.mem = mi`.
-- **The entry registers by mode** (`σ.callee = false → ρ = W.regs ∧ π = W.prods`): without it
-  the statement is false. In the caller's mode take the empty state (`SState.init`), the one
-  statement `%x = add i32 %r, 1`, `ρ r = some 1` and `W.regs r = some 7`. `Rel W ρ π vs f σ fi mi`
-  holds of a frame with `%r = 1` (`Rel.regs` of an unset register reads `ρ`); the checker's
-  operand is `σ.get r = .reg r` (Checker.lean:159, :174), whose value is `W.regs r = 7`
-  (Term.lean:299), so `GoodFrom` admits the table whose node for `%x` has the value 8, while the
-  frame's one step writes 2, and the conclusion's `Rel W ρ π vs f σf fe me` (`fe.regs x = 2`, its
-  `regVal` 8) is false. The premise refuses this case: in the caller's mode it gives
-  `ρ = W.regs`, so `ρ r = 1` with `W.regs r = 7` is excluded, and at `ρ r = W.regs r = 7` the
-  step writes 8, the node's value. In the callee's mode the statement on a state that does not
-  set `%r` is refused by the checker (`SState.op` is `none` under the flag, so the premise
-  `SState.run … = some σf` is false), and with `%r` a formal its entry is a node, whose value
-  `Rel.regs` gives the frame (`regVal` of a set register, Checker.lean:111). `SState.stmt`
-  changes no flag (as for `alloca`), so the mode at the start is the mode at every suffix of
-  the induction.
-- **The load pointers by the frozen prefix**: a `load` node's pointer term is evaluated on
-  `valsFrom W vs₀ (σf.nodes.take j)`, whose first `vs₀.length` values are the caller's as
-  computed at the caller's valuation and whose later ones are the run's nodes at `W` (a value
-  for every node before `j`, as `vs₀.length ≤ σ.nodes.length ≤ j`). `SState.run_ptrs`'s
-  conjunct evaluates the prefix by `vals V (σf.nodes.take j)` (Block.lean:1256-1258); at `W`
-  that would evaluate the caller's nodes again at the callee's valuation, where a caller's
-  `load` node looks its statement up in `g` (`Valuation.stmt`, Term.lean:275; `SNode.load`,
-  Term.lean:528) and gives `.unsupported "symbolic load at no load"`, the error the frozen
-  prefix prevents. The store conjunct reads the final table `vs`, whose first values are the
-  frozen ones (`GoodFrom`), so it changes only to `W`. In the first version the callee has no
-  `load` or `store` (its summary has no effect and no node that names a statement), so both
-  conjuncts are empty there; they are stated for the version with callees' memory accesses.
-
-`SState.stmt_sound` (Block.lean:148) takes the same change: its premise
-`hN : ∃ ws, vs = vals V σ'.nodes ++ ws` becomes `∃ ws, vs = valsFrom W vs₀ σ'.nodes ++ ws` with
-`vs₀.length ≤ σ.nodes.length`, and its lifting of an operand's value to the final table
-(`SVal.eval_append` with `vals_length`) uses `(valsFrom W vs₀ ns).length = ns.length` when
-`vs₀.length ≤ ns.length`. `SState.run_ptrs`'s old statement is kept as an `example`. At the
-call, `GoodFrom W vs₀ vs σc` (σc the callee's final state) comes from the caller's
-`Good V vs σf`, whose table and obligations contain the callee's: `vs₀ = vals V σ₀.nodes` for
-the caller's state `σ₀` at the call (`vals_append`, Term.lean:650); the callee's nodes, which in
-the first version name no statement and read no memory, evaluate alike at `V` and `W` (item 2's
-lemma); and its obligations, `.ok` and `.bool` of nodes (its summary has no effect), read the
-table only (`SVal.eval` of `.node j` is `vs[j]?`, Term.lean:303), so they hold at `W` as at `V`.
-
-**The caller's run with calls** counts steps and has the stack premise:
-
-```lean
-/-- The steps statement `st` takes: `L + 2` for a call of a function with blocks whose entry
-block has `L` statements (push, the body, return), else 1. -/
-def Stmt.steps (P : Program) (st : Stmt) : Nat :=
-  match Stmt.callee P st with
-  | some g => (g.blocks[0]?.map (·.stmts.size)).getD 0 + 2
-  | none => 1
-
-theorem SState.run_calls {V : Valuation} {vs : List (Except Fault Val)} {f : Frame}
-    {b : LLVM.Block} {lbl : Nat} {rest : List Frame} {contract : Bool}
-    (hb : V.fn.blocks.find? (·.label == lbl) = some b) (hfn : f.fn = V.fn)
-    (hlbl : f.label = lbl) :
-    ∀ (sts : List Stmt) (p n : Nat) (σ σf : SState) (fi : Frame) (mi : Mem) (kk : Nat),
-      sts <+: b.stmts.toList.drop p → fi.pc = p → kk = V.k + n →
-      (∀ st ∈ sts, ∀ g, Stmt.callee V.ctx.prog st = some g → ∀ fr ∈ rest, fr.fn.name ≠ g.name) →
-      Rel V V.regs V.prods vs f σ fi mi → SState.run contract V.ctx.prog lbl p sts n σ = some σf →
-      Good V vs σf →
-      (∃ fe me, Steps V.ctx ⟨fi :: rest, kk⟩ mi
-          ⟨fe :: rest, kk + (sts.map (Stmt.steps V.ctx.prog)).sum⟩ me ∧
-        Rel V V.regs V.prods vs f σf fe me ∧ fe.pc = fi.pc + sts.length) ∧
-      (∀ j l pc q, σ.nodes.length ≤ j → σf.nodes[j]? = some (.load l pc q) →
-        PtrAt V.ctx ⟨fi :: rest, kk⟩ mi rest V.fn l pc true
-          (q.eval V (vals V (σf.nodes.take j)))) ∧
-      ∀ l pc v q, SEff.store l pc v q ∈ σf.effs.drop σ.effs.length →
-        PtrAt V.ctx ⟨fi :: rest, kk⟩ mi rest V.fn l pc false (q.eval V vs) ∧
-          StoreAt V.fn l pc σf.nodes σf.regs v
-```
-
-- The count: `Stmt.steps` is what `step` takes for a callee the checker case accepts (one block,
-  a body with no call of a function with blocks, so `L` steps between the push and the `ret`);
-  `SState.run … = some σf` gives that for each call of `sts`, and `SState.run` advances the
-  offset by `Stmt.steps` (`n + 1` after a statement, `n + L + 2` after a call) and the position
-  by 1: positions count statements (`fe.pc = fi.pc + sts.length`), offsets count steps. For a
-  call-free `sts` the sum is `sts.length` (a lemma), so the kernel theorems' counts stay.
-- The stack premise (`hstack`, the fourth): item 4; the checker case checks `g.name ≠ V.fn.name`.
-- The pointer conjuncts are `SState.run_ptrs`'s, at `V`: the caller's prefix at the caller's
-  valuation, where `vals V` is right; the callee's nodes appended to the caller's table evaluate
-  alike at `V` and `W` (item 2's lemma), and in the first version none is a `load` node.
-- The proof: induction on `sts`; at a call, `SState.callDef_sound` (item 3, whose callee's body
-  runs by `SState.run_from` at `W`); at any other statement, `SState.stmt_sound` as in
-  `SState.run_ptrs`.
-
-The plan's earlier text bound each formal to the caller's entry itself; that fails both ways
-the fresh nodes settle: a literal argument is not a node (`Rel.wf`), and a caller's `fmul
-contract` node keeps its operand terms in the callee (`regProdIn`), where the interpreter has
-none. Its restriction of `ret` to a register whose node has no operand terms is replaced by the
-result's fresh node, and its premise that every register the callee reads is a formal or set
-before in the block is the unset-register flag, checked as the callee is summarized.
-
 ## `ptrtoint` constant expressions of globals
 
 What exists now is a node, not the new `SVal` term the plan below describes. An operand of a
@@ -3333,112 +2696,14 @@ where the thread's memory has the entry memory's shape (`SEff.run_shape`), so th
 (`SState.opAt_eval`, by `evalV_globCast`: one value in two scopes of one layout and table of
 globals whose memories have one shape; `castV_const`: such a cast reads no oracle number). After an
 `alloca` the operand stays outside the fragment, and so does such an operand of any other
-instruction. The plan's text follows.
-
-Round 5's 458 files whose first gap is `sub` (154 in a
-block, 304 in a segment between collective calls) are all at one form, `sub i64 %x, ptrtoint (ptr
-addrspace(3) @extern_ptr_syml… to i64)`, of an `external` shared global `[0 x T]`. The semantics'
-value of the operand (`evalV` of the cast constant expression, then `castV`'s `ptrtoint`) is the
-address `Mem.addr` of the global's pointer in the scope's memory: its block's address in its space
-(or its generic address in space 0), plus the offset, wrapped to the result's width. The block
-checker's operand evaluation `SState.op` takes registers, integer constants and float constants;
-other constants are nodes named by statement and operand (`SNode.constAt`, `SNode.globalAt`),
-which only the cases of `insertvalue`, `insertelement`, `getelementptr`, `load` and `store` make.
-The plan is one case of `SState.op`, for every instruction: at `.int w`, the cast constant
-expression `ptrtoint` of a global `@g` written at `ptr addrspace(a)` is a new term of `SVal`, the
-address of global `g` in space `a` at width `w`, evaluated as the semantics evaluates the
-expression but at the entry memory `V.mem`. Its soundness is a new case of `SState.op_eval`, whose
-scope premise is too weak for it: `hs : s.regs = fi.regs` says only that the scope `s` has the
-frame's registers, so `s.globals` may have no `@g` (`evalV` of `.glob g` is then unsupported)
-or another pointer, and `s.mem` may be any memory. The new case needs the scope to be the one
-`exec` runs the statement in, `V.ctx.scope mi fi k` (Ctx.scope, MojoProof/Sem/Thread.lean): its
-globals the context's, `s.globals = V.ctx.globals`, and its memory the one the state's effects
-make, `s.mem = mi`, which `Rel.mem` relates to the entry memory (`SEff.run V vs σ.effs = .ok mi`).
-As the statement changes, the theorem is a new one, `SState.op_evalAt` with the premise
-`hs : s = V.ctx.scope mi fi k`, and `SState.op_eval` stays as its corollary for the operands
-that are not the new term. The premise holds by `rfl` where `SState.stmt_sound` uses
-`SState.op_eval` now: each of its cases applies an `exec_…` lemma at the scope
-`V.ctx.scope mi fi (V.k + n)`. At a kernel's start it holds by `Rel.startAt`
-(MojoProof/Sym/Block.lean), whose relation is at `Valuation.entry c k m f` with `mi = m`: the
-valuation's context is `c`, the context `Grid.start` makes (its `globals` the start's shared
-tables), and its memory `m` is the frame's memory, so `V.ctx.globals = c.globals` and
-`V.mem = mi` there. The term's value at `V.mem` is then its value at `mi` because every effect
-the summary runs keeps the address, space and generic address of each block of the entry memory
-(a `store` writes bytes, an `alloca` adds a block at a number not in use, a lifetime marker sets
-the live flag), a lemma of `SEff.run` with no `alloca` premise; no premise that `@g` has a block
-is needed, since the case assumes the term evaluates at `V.mem`, which needs the block there.
-The term names no node, so the facts on the table (`SVal.eval_append`, `SState.op_wf`) hold of it
-as of a constant. It is a new address term, so it waits for its own change.
+instruction.
 
 ## Volatile accesses (plan)
 
 A `volatile` load, store or `atomicrmw` is unsupported (`Stmt.checkMd`, MojoProof/Sem/Thread.lean,
 which `exec` and the block checker's `load` and `store` rules run first), so a kernel that writes
 one has no theorem: in the kept files of round 13 the 159 files that call `llvm.trap` pass the
-trap's block and stop at a `store volatile`. The plan gives a volatile `load` or `store` of the
-global or shared space the meaning of the ordinary access.
-
-**The texts.** LangRef, "Volatile Memory Accesses": "The optimizers must not change the number of
-volatile operations or change their order of execution relative to other volatile operations",
-"This is not Java's “volatile” and has no cross-thread synchronization behavior", and "A volatile
-load or store may have additional target-specific semantics. Any volatile operation can have side
-effects, and any volatile operation can read and/or modify state which is not accessible via a
-regular load or store in this module"; its memory model's read rule: "If R is volatile, the result
-is target-dependent". So LangRef gives the access no meaning of its own; the target's is the one to
-read. PTX ISA 9.5 section 8.4.2 ("volatile Operation"): "A volatile operation is a memory
-operation with .volatile qualifier specified. The semantics of volatile operations are
-equivalent to a relaxed memory operation with system-scope but with the following extra
-implementation-specific constraints: The number of volatile instructions (not operations) executed
-by a program is preserved. ... Volatile instructions are not re-ordered around other volatile
-instructions, but the memory operations performed by those instructions may be re-ordered around
-each other"; and sections 9.7.10.8 and 9.7.10.11 (`ld`, `st`): ".volatile: May be used with .global,
-.shared, .local spaces, or with generic addressing where the address points to .global, .shared,
-or .local space". NVPTX writes a volatile IR access as `ld.volatile` or `st.volatile` (its
-instruction selection; to be checked in the LLVM sources of the corpus's Mojo before the trust
-item is written). Section 8.4.2's "relaxed memory operation with system-scope" is a term of the
-memory consistency model, and section 8.1 ("Scope and applicability of the model") limits that
-model: "The constraints specified under this model apply to PTX programs with any PTX ISA version
-number, running on sm_70 or later architectures". Below `sm_70` the texts read here give a
-volatile access no meaning.
-
-**The rule.** A `volatile` `load` or `store` whose pointer is into a block of address space 1
-(global) or 3 (shared), written in that space or generic, has the meaning of the same access
-without `volatile`: the same bytes, the same value, the same alignment and bounds checks, and the
-same race check. A relaxed operation at system scope is a strong operation, and PTX calls two
-morally strong accesses no data race; the semantics' race check still refuses two threads'
-volatile stores to one address without an order between them, a restriction of this library (it
-admits fewer programs, and a theorem says nothing of those). Every other volatile access stays
-unsupported, with a message that names the space and says the restriction is the library's: the
-local space (an `alloca`; PTX allows `.local`, the semantics does not read it), the constant and
-parameter spaces (PTX does not allow `.volatile` there), and a volatile `atomicrmw` (no PTX text
-read). The rule holds only in a module whose target is `sm_70` or higher (`Module.cpu`; section
-8.1): a volatile access in a module with a lower or unknown target is refused at the launch, with
-a message that quotes section 8.1 and says the restriction is the library's (PTX writes
-`ld.volatile` at every target; the model that gives it a meaning starts at `sm_70`). The number
-and order of volatile instructions need nothing: the semantics runs each instruction once, in
-program order per thread.
-
-**The definitions it changes.** `Stmt.checkMd` admits a volatile `load` and `store` (its metadata
-rule unchanged, the `atomicrmw` case kept); `exec`'s `load` and `store` cases refuse a volatile
-access whose block is not of space 1 or 3, after the pointer's block is known (the generic case);
-`Func.targetBad` (MojoProof/Sem/Thread.lean) refuses a volatile `load` or `store` in any function
-of a module whose target does not meet `sm_70`, a row (`Req`) of this library's `lib` 70 with
-section 8.1's sentence as its reason, scanned as the inline-assembly forms are;
-the block checker's `load` and `store` rules (MojoProof/Sym/Block.lean) admit a volatile access
-whose pointer's space is statically 1 or 3 and refuse the others, each rule's soundness case by
-the same lemma as the access without `volatile`; and a new trust item of docs/TRUST.md: that a
-volatile access of these spaces is the target's ordinary relaxed access (section 8.4.2), not a
-meaning LangRef gives.
-
-**The tests.** By `Grid.run`: a volatile store then a volatile load of one global address by one
-thread gives the stored value; the same through a generic pointer; two threads' volatile stores to
-one global address with no barrier between them are a race; a volatile store to an `alloca`, a
-volatile `atomicrmw` and a volatile load of the constant space are unsupported, each message naming
-the space; a volatile store at `sm_60` and in a module with no `"target-cpu"` refused at the
-launch, at `sm_70` run. The block checker: the summary of a block with a volatile global store and
-load, its obligations holding at a launch, equal to the summary of the twin without `volatile`; a
-volatile access to an `alloca` refused. The sweep: the 159 trap files attempted again at the
-revision.
+trap's block and stop at a `store volatile`.
 
 ## Aligned barriers in divergent code
 
@@ -3661,42 +2926,9 @@ too.
 **What is left.** A barrier or `mma` whose block depends on a branch, which `Thread.decisions_one`
 does not cover: a barrier in a loop (its block depends on the loop's branch), layernorm's barriers
 (whose block depends on a branch that reads a phi of constants of the row loop, a block-uniform
-condition) and mgemm's `mma` sites in its k-loop. There the symbolic walk must carry the trace
-(`Exit.next` records it, `enter_trace` relates it), and a uniformity fact must show the lanes'
-recorded decisions at the dependent blocks equal: a Boolean of the walk's values, equal across the
-block's lanes (the warp's, for `mma`). No kernel theorem of the library or of the test modules needs
+condition) and mgemm's `mma` sites in its k-loop. No kernel theorem of the library or of the test modules needs
 it yet. The kept files that call the barrier or `mma` have not been attempted again with the check.
 
-**The iteration theorem (plan).** The tests' claim above, for every graph, stated here and not
-proved. On a graph `g : Array (List Nat)` (each block's successors, by position) whose successors
-are positions (`∀ u, ∀ v ∈ g.getD u [], v < g.size`), with the positions as labels
-(`cfg := g.mapIdx fun i ds => (i, ds)`, `n := g.size`, as in the search), block 0 the entry block
-and `b` a block:
-- a path is a list `w : List Nat` from the entry block along the successors (`w.head? = some 0`
-  and `w.Chain' fun u v => v ∈ g.getD u []`); its edges are its consecutive pairs, in order;
-- the rounds are `ctrlScan`'s: `G 0` is the reachable graph (`ctrlScan`'s `succ`) and
-  `G (k + 1) = cutCycles (G k) b`; round `k`'s cycle `C k` is the set of blocks
-  `(cycleOf (G k) b).1` marks and its entries are `H k = (cycleOf (G k) b).2`, for the rounds
-  `k < K`, `K` the first round with `H K = []`;
-- the conditions are `D = (ctrlScan n cfg b).1` and the flag is `(ctrlScan n cfg b).2`;
-- each block `u` has a terminator `tm u` whose destinations are its successors
-  (`(tm u).dests = g.getD u []`), and the decisions `dec w` are, in order, `(tm u).dec u v`
-  (`Term.dec`, MojoProof/Sem/Thread.lean) for the edges `(u, v)` of `w` whose `u` is in `D`:
-  `[(u, v)]` where `tm u` is a conditional branch with two distinct targets or a `switch` (one whose
-  cases all go to its default, a single successor, included), `[]` otherwise; these are what
-  `Frame.trace` records (`Frame.decided`, `Frame.switched`) and what the release compares of it
-  (`Frame.ctrls`);
-- the iteration `iter k w` is the number of edges of `w` from a block of `C k` into a block of
-  `H k` after its last edge into `C k` from a block outside it (from its start if there is none):
-  the search's `iters`.
-
-The theorem: if the flag is `false`, then for every two paths `w` and `w'` that end at `b`, visit
-`b` equally often (`w.count b = w'.count b`) and have the same decisions (`dec w = dec w'`),
-`iter k w = iter k w'` for every round `k < K`. With a frame's `Frame.trace` read as `dec` of the
-blocks the frame took, newest first (step 7), and the visits of `b` equal (step 6), it says that two
-threads whose release the rule admits are at the same iteration of each cycle that contains the
-site. The lemmas
-it needs, in order, each for every graph:
 1. Proved, in MojoProof/Sem/CtrlGraph.lean: `mem_predsOf_iff`, `reachBack_path`, `cycleOf_mem` (a
    block of the cycle of `b` reaches `b` and is reached from it), `cycleOf_transGen`,
    `mem_cutCycles` (a cut graph's edge is the graph's or into the new block),
@@ -3711,30 +2943,6 @@ it needs, in order, each for every graph:
    reaches and that reaches `b`, so with `cycleOf_mem` it marks exactly those. Not proved: the
    entries are exactly the cycle's blocks with a predecessor outside it, and block 0 if it is one
    of them (`b` alone if there is none).
-3. The rounds: `C (k + 1)` is the set of blocks that `b` reaches and that reach `b` inside `C k`
-   without `H k` (by 1 and 2: the cut redirects exactly the edges from `C k` into `H k`); a block of
-   `C (k + 1)` has the same predecessors outside it in `G (k + 1)` as in `G 0`, so the entries are
-   the search's (`hier`); and `K` is below `ctrlScan`'s bound (each round redirects to its new
-   block at least one edge between two blocks of `g`, of which there are fewer than the bound).
-4. Post-dominance: `depsIn (G k) b` is the closure of `b`'s control dependence on the terminators
-   (`b` post-dominates a successor of `a` and does not strictly post-dominate `a`, with the exits
-   `depsIn` takes), by 2 at the exits.
-5. The core, at a round `k` whose one entry is `h`: cut the path at its edges from `C k` into `h`
-   (its iterations of `C k`); within one iteration the path is a path of `G (k + 1)` (by 3), where
-   those edges go to the new block, an exit; whether, and how often, an iteration reaches `b` is
-   given by its decisions at `b`'s conditions in `G (k + 1)` (by 4), which are in `D`. So equal
-   decisions, in order, and equal counts of `b` pair the two paths' iterations, and `iter k` is
-   equal at their ends; the rounds by induction, each inner cycle within an iteration of the outer.
-6. The visits. The theorem takes `w.count b = w'.count b`, which the rule does not compare: it
-   compares the top frame's decisions, and only below the top the number of calls made at the
-   frame's position (`Frame.callNo`, the visits of the call). The step: two participants that wait
-   at the site in one top frame with equal decisions at its conditions have visited `b` equally
-   often. From the paths alone that holds where every cycle through `b` has an edge that `dec`
-   records; in a cycle through `b` with none (an unconditional loop through `b`, `b: site; br b`,
-   or one whose branches `b` post-dominates on both sides) two paths that end at `b` with equal
-   decisions visit it a different number of times, and what keeps the participants at one visit is
-   the release itself (each earlier visit of the site a release of the same participants), not the
-   comparison. Neither is proved, nor tested: the tests above take the counts equal.
 7. The trace as `dec`. Proved, for every context, thread, memory and program: a terminator's
    step other than a `ret` that gives a next thread leaves its frames `f' :: rest`, `f'` in
    `f`'s function, with `f'.trace = b.term.dec f.label f'.label ++ f.trace` (`step_term_trace`,
@@ -3752,42 +2960,17 @@ it needs, in order, each for every graph:
    and leaves the caller's trace as it was, is not stated).
 Step 2's entries, steps 3 to 6, step 7's filter to `D` and its runs through calls are not proved.
 
-**The plan for the loops**, in order, each step for every program:
-1. *The frame's trace in the block relation.* No statement of a block changes a frame's trace: only
-   a terminator's step does (`Frame.decided` at a conditional branch, `Frame.switched` at a
-   `switch`), a call pushes a frame with an empty trace and a return pops it. `Rel`
-   (MojoProof/Sym/Rel.lean) gets the fact that the frame's trace is the entry frame's, so
-   `SState.exit_sound` and `SState.exitAt_sound` give the trace after the exit as `fe.decided d e`
-   at the branch's value, which `Exit.next` records.
-2. *The walk's decisions.* The walk over blocks (`walkAt`, MojoProof/Sym/Walk.lean) and the loop
-   rules (MojoProof/Sym/Loop.lean) record, at each conditional exit, the block and the exit's
-   condition term; at a lane's valuation these give that lane's `Frame.trace`.
-3. *Uniformity as obliviousness at two lanes.* The two-run relation of payload.md
-   (`Valuation.Skel`, MojoProof/Sym/Payload.lean) asks one environment and one thread; two lanes of
-   a block are two runs whose environments differ in the thread and lane indices only. With those
-   relaxed to equal special registers where the labelling leaves the call's result skeleton (the
-   thread and lane indices labelled payload, the block index, the block's and grid's sizes and the
-   kernel's arguments skeleton), `Summary.oblivious_skel` gives one exit block under two lanes'
-   valuations. It is asked only of the summaries of the site's conditions (`Func.ctrlDeps`), so a
-   branch on the thread index elsewhere stays allowed. Layernorm's condition reads a `phi` of
-   constants of the row loop, whose edges a skeleton condition picks; mgemm's reads the k-loop's
-   counter and a kernel argument.
 4. *From the walk to the release's premise.* Lanes whose frames agree on the function, block and
    position and whose traces agree at their blocks' conditions have equal decisions
    (`Thread.decisions_congr`, MojoProof/Sym/KernelWarps.lean, for every two threads), which is
    `WarpSegsBar`'s `u.decisions = D` with `D` the first lane's; `Thread.decisions_one` stays the
    case of a block with no condition.
-5. *The instances*, each a kernel theorem whose result is the Grid test's: the barrier in the
-   loop `for i in 0..2` of MojoProofTest/AlignedRelease.lean, then layernorm's barriers, then
-   mgemm's `mma` sites.
 
 Step 4's lemma is written, with its instance in MojoProofTest/KernelWarps.lean: a hand-built
 function of the tiles loop's shape (a loop whose body runs an inner loop, which the threads may run
 different numbers of times, then the site's block), two threads at the site with traces that
 differ at the inner loop's block and agree at the tiles loop's header, which the lemma gives equal
-decisions (`decisions_tile`), and a thread one iteration further, whose decisions differ. Steps 1
-to 3 wait: they change Rel.lean, Walk.lean, Loop.lean and Payload.lean, below the symbolic layer's
-kernel theorems, a build of most of the library.
+decisions (`decisions_tile`), and a thread one iteration further, whose decisions differ.
 
 ## The admission's cost in the threads (plan)
 

@@ -109,38 +109,6 @@ and that nothing reads the destination before the wait, is the caller's premise:
 modelled here, and `determined` and `visible_bytes` state the bytes only under it. The parts of
 it about the thread's own copies, which may land in any order, are their hypotheses.
 
-## Plan: the copies in the grid
-
-Not code yet; the order of the work, each step building on the last.
-
-1. **The state.** Each thread carries its copies: a field `async : Async` of `Thread`, starting
-   at `Async.init`. `Thread` is a structure that the grid's statements are about, so every
-   constructor of a thread changes (`Grid.start`, the call and return steps of `exec`, and the
-   others that build one from `frames` and `k`), and so does every proof that rebuilds one; the
-   statements do not, since no step but those below reads or writes the field. A map from
-   thread to state in `Grid` instead would need every step of one thread to touch two places,
-   and the projection in step 4 to read both.
-2. **The operations.** `exec` runs the importer's `AsmCall` of `cp.async.cg.shared.global` as
-   `Async.Step`'s `copy` (the shared address, the global address, the size and the source
-   size from the call's operands, the last one the size without `src-size`), `cp.async.commit.group`
-   as `commit`, and `cp.async.wait.group n` as a wait that the thread repeats while
-   `Async.Step`'s `wait n` is not enabled. The fault at inline asm and the two no-ops go.
-3. **The landings.** A new step of the grid lands one copy not landed of one thread: the shared
-   bytes it writes become those `AsyncCopy.land` gives from the global memory at that step.
-   The access log records them as writes of shared memory and reads of global memory by the
-   issuing thread, so the race-freedom premise of the kernel theorems covers a copy as it
-   covers a store: a copy's source must not change while it may be pending. The landings
-   commute with the other threads' steps on disjoint bytes, which the confluence and frame
-   statements need as a new case.
-4. **The projection.** For every grid run, the operations a thread performs and the landings
-   of its copies, in order, are an `Async.Run` of that thread from `Async.init`; its shared
-   memory at the bytes only its copies write is `Async.smem` of the final state.
-5. **The statement.** With the projection, `Async.visible_bytes` and `Async.determined` hold of
-   a grid run: after a thread's `cp.async.wait.group 0`, under disjoint destinations, every
-   byte of a committed copy holds the global byte or zero in every run, the grid's choices
-   of landing included. Tests: one program of each of the importer's two forms, and the twin of
-   `overlap` in the grid.
-
 ## Not proved
 
 - The grid's semantics of the copies. The importer accepts the two inline-asm forms of

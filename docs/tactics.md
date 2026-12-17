@@ -939,10 +939,7 @@ special-register calls included. `tiled_matmul` (fully unrolled: no back edges) 
 four empty branch blocks and the epilogue `%569`, `%573`, `%574`), 16 are refused at a
 `getelementptr` whose base is a shared-memory global, 4 (`%67`, `%297`, `%400`, `%503`) at their
 first statement, a barrier, and the entry `%3` at statement 32, a `select` (its four
-special-register calls before it are in the fragment). So the next fragment steps for
-`tiled_matmul` are, in order: global operands (`Value.glob`, an atom read from `Ctx`), `select`,
-barrier calls (a block split at the call, with the call's `step` from `Grid`), and
-`fmul contract` (the `prods` record).
+special-register calls before it are in the fragment).
 
 ## The mutation harness (`MojoProof/LLVM/Mutate.lean`)
 

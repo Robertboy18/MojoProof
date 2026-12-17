@@ -210,8 +210,7 @@ by `Exit.phi`, `Kernel.safe_of_edges_ro` (MojoProof/Kernels/FootGuard.lean:677) 
 it proves (`Kernel.Foot.guard_of_foot`, :599), so `hds` is no premise
 (MojoProof/Kernels/DagChain.lean:960 `Kernel.safe_of_chains`).
 
-Planned: `Kernel.Foot.safe_of_blocks`, `Kernel.safe_of_chains` with `hF` from the blocks'
-summaries. `Kernel.footOf` refuses a path with a block before the last that exits with `phi`s
+`Kernel.footOf` refuses a path with a block before the last that exits with `phi`s
 (`Kernel.footOf_phi`, MojoProof/Kernels/Foot.lean:1961), as vadd_b1024.ll's block 108 does, so
 `hF` is of the chains on their edges, and reads each. The reader `Kernel.footBlocks P fn maps dom
 ds S` (MojoProof/Kernels/DagChain.lean:1011) is `Kernel.footWith`'s tests
@@ -229,8 +228,7 @@ store]`, read where `i < n` holds, so `Kernel.footBlocks` gives `vaddF`'s buffer
 (:772 `blocksD_eq`; `Kernel.footOf` refuses the chain through `detour`). At one block of 5
 threads and `n = 4` that footprint's launch test and precondition hold (:782 `detourF_pre`) and
 thread 4 takes the detour and attempts a store past the output, which faults (:791 `detour_unsafe`), so `Kernel.safe_of_chains` with it for
-`hF` is false (:827 `not_safeOfBlocks`). The plan needs the guarded edge, not its source block, to
-dominate the access. None is proved.
+`hF` is false (:827 `not_safeOfBlocks`).
 
 ## The route to vadd_b1024.ll's safety
 
@@ -298,37 +296,9 @@ footprint, with a witness launch, needs four steps.
      `Kernel.offOf_eval` gives, an example in MojoProof/Kernels/FootOff.lean): at vadd_b1024.ll's
      `icmp slt i32 %12, %3`, the cell plus 128 below `%3`'s argument. Its premise `hF` is a
      footprint `Kernel.footOf` gives, which at vadd_b1024.ll it does not yet.
-   - Left: `Kernel.indexKey` and `Kernel.footOf` read one cell a thread. A footprint whose
-     accesses carry offsets needs the step of `Kernel.Foot.safe_of_step` (`Kernel.Foot.Step`) at
-     the elements `cellOf + c` (`Kernel.offPair`, with the step's present lemmas at
-     `Kernel.pairIx` kept as its corollaries at offset 0): each access's word in range and at an
-     element of its thread. The reader and the step go in one change: once `Kernel.guardCnt` keys
-     an access by `Kernel.offKey`, `Kernel.footOf` gives vadd_b1024.ll's accesses at
-     `cellOf + 128 j`, and `Kernel.Foot.effAt_reach`, which states each access at `Kernel.pairIx`'s
-     element `cellOf` (MojoProof/Kernels/FootReach.lean), is false there. Those are proofs over
-     `Kernel.Foot`'s reader (MojoProof/Kernels/FootHold.lean and the step modules), which every
-     footprint proof imports; `Kernel.offOf` is not yet read there.
    - Each access's guard compares its own offset with `n` (`icmp slt %(11 + j), %3` for `j` up
      to 6, and `icmp slt %19, %3` for the last, not `%18`), as `Kernel.guardCount` reads a guard
      at the global index.
-   - gfx942's index (`workgroup.id.x` and `workitem.id.x` for `ctaid.x` and `tid.x`) is then a
-     later instance at other special registers.
-2. The paths. `Kernel.footOf` reads every path (`mapM`), so at 2^24 chains it is never computed.
-   The route reads the kernel per block, keyed on edges. An access block `u` whose one
-   predecessor `p` ends in a `br i1` on a register is read at the path `[p, u]`, with `p`'s branch
-   as the one condition taken. Each of vadd_b1024.ll's 24 access blocks is such a block, on the
-   branch's true side (`#guard`, MojoProofTest/DagOff.lean:115), and `FrameSteps.guard` gives the
-   register's bit at every run's entry to `u`. The registers of earlier blocks are read through
-   their defining blocks' summaries (layer 1, `FrameSteps.regs_def`), not through a path's edges.
-   - The detour is the regression. Its store block has two predecessors, so this reader refuses
-     it.
-   - `Kernel.footBlocks` at `Func.doms` reads the conditions of the dominators' path, and it gives
-     a footprint where the kernel is not safe (`not_safeOfBlocks`). It is to be replaced by this
-     reader or deleted.
-3. The theorem `Kernel.Foot.safe_of_blocks`: `Kernel.safe_of_chains` with `hF` from step 2's
-   footprint. Each chain's accesses are those of its access blocks, each read at its block's path,
-   whose guard holds on every run (`FrameSteps.guard`). `hL` and `hP` are then of that footprint.
-   The witness launch is `vadd1024_wit_at`'s, one block of 128 threads.
 4. `Func.guard_chains`' `hds` (`vadd1024_guard_chains`) has no instance proved. The route does not
    need one: `Kernel.safe_of_chains` does not ask for it and proves the guards from the footprint
    (`Kernel.Foot.guard_of_foot`). An instance at a footprint's precondition would come from

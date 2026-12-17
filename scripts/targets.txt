@@ -899,6 +899,73 @@ MojoProof.Sem.Objs.mbar_run
 MojoProof.Sem.Objs.mbar_valid
 MojoProof.Sem.Objs.mbarOp_hist
 MojoProof.Sem.OGrid.run_reach
+# a program without object operations runs on the grid with objects as on the grid, from any
+# objects with no named-barrier arrival pending (the empty ones among them) (MojoProof/Sem/ObjGrid)
+MojoProof.Sem.OGrid.start_reach
+MojoProof.Sem.Objs.empty_idle
+# AGrid (MojoProof/Sem/AsyncGrid.lean): cp.async copies in a grid run are Async runs
+MojoProof.Sem.AGrid.reach_jobs
+MojoProof.Sem.AGrid.run_reach
+# the command MojoProofTest/ModelOSound runs and no proof reads (MojoProof/Sem/OSoundCmd)
+MojoProof.Sem.modelOSound
+MojoProof.Sem.elabModelOSound
+# the way back from the kernel statement over OGrid, which no proof reads yet (MojoProof/Sem/ObjSound)
+MojoProof.Sem.Kernel.OSound.sound
+#lane-A
+# decoding data bytes and encoding the value back gives the bytes, which the copy kernels' value
+# step on the footprint route (Kernel.Foot.StepV for a load and its store) will read and no proof
+# reads yet (MojoProof/Kernels/FootSound)
+MojoProof.Sem.Layout.encode_decode_data
+# Sound on the footprint route from the decided footprint and a value step, which the families'
+# theorems at every launch will read (MojoProofTest/FootSound instantiates it at vector_addition
+# in an example) and no proof reads yet (MojoProof/Kernels/FootSound)
+MojoProof.Sym.Kernel.sound_of_foot_ok
+# the AMD contract applies to a sound kernel's fenced PTX program when its atomics are aligned, the
+# contract-level form of Bridge.kernel_hsa, which no proof reads: no kernel of the corpus has an
+# alignment theorem for its atomics yet (MojoProof/Bridge/AMD)
+MojoProof.Bridge.kernel_amdContract
+# no bulk copy lands from the source of a step with none in flight, the statement that the
+# premise of Bridge.agrid_allowed leaves bulk landings out, which no proof reads
+# (MojoProof/Bridge/Async; MojoProofTest/BridgeObj evaluates the bulk mutant)
+MojoProof.Sem.AGrid.PlainStep.not_landBulk
+#lane-B
+# the forms for an intrinsic whose value its arguments alone give (Intrinsic.argsOnly), kept as
+# corollaries of the chooser forms (Intrinsic.chOnly) that the block checker's proofs read
+# (MojoProof/Sym/ArgsOnly, MojoProof/Sym/Exec)
+MojoProof.Sym.argsOnlyVal_eq
+MojoProof.Sym.ownUndef_argsOnly
+MojoProof.Sym.exec_argsOnly
+# the family specs against TorchLean (MojoProof/Kernels/SpecTorch.lean): the link of the specs'
+# tensor reading to Block.Holds, and the copy's transfer (no sweep row is an identity gather)
+MojoProof.Sem.Spec.block_holds
+MojoProof.Sem.Kernel.Sound.copy
+# the unary pointwise transfer (MojoProof/Kernels/SpecElem.lean): no Safe sweep row is a unary
+# elementwise kernel
+MojoProof.Sem.Kernel.Sound.unary
+# the fixed-order reductions' transfers to TorchLean's Tensor.sum, in index order and reversed
+# (MojoProof/Kernels/SpecFold.lean): the sweep's sum and sumrev rows (scripts/sweep_sound.py) use
+# them, no proof in the tree does
+MojoProof.Sem.Kernel.Sound.sum
+MojoProof.Sem.Kernel.Sound.sumRev
+# the integer words' reading back (MojoProof/Kernels/SpecElem.lean), the side condition of the
+# sweep's int32 and int64 sum rows; no proof in the tree reads it
+MojoProof.Sem.Val.bits?_bits
+# the identity copy's transfer with its source at the launch's memory (MojoProof/Kernels/SpecTorch.lean):
+# no sweep row is an identity copy
+MojoProof.Sem.Kernel.Sound.ident
+# the matmul and gemv transfers to TorchLean's Tensor.matmul and the roundoff form against the real
+# product (MojoProof/Kernels/SpecMatmul.lean): no sweep row or proof in the tree reads them yet
+MojoProof.Sem.Kernel.Sound.matmul
+MojoProof.Sem.Kernel.Sound.matvec
+MojoProof.Sem.Kernel.Sound.matmulError
+MojoProof.Sem.Kernel.Sound.matmulT
+# the gather spec's TorchLean form on one set of blocks (MojoProof/Kernels/SpecTorch.lean), kept
+# for its statement; the copy now reads the launch's blocks (Spec.holds_pull_id)
+MojoProof.Sem.Spec.holds_gather
+# the partial-sum reduction's transfers to TorchLean's fold of each column and sum over the outer
+# axis (MojoProof/Kernels/SpecPartials.lean): no sweep row or proof in the tree reads them yet
+MojoProof.Sem.Kernel.Sound.partials
+MojoProof.Sem.Kernel.Sound.partialsSum
 #lane-C
 # the ring invariant's start, a round's arrivals, the waits before and after the phase completes,
 # the invariant along the loop and the stages' disjoint buffers, which the pipelined-loop proofs
@@ -916,3 +983,11 @@ MojoProof.Sym.Ring.pipeline_reads
 # the paths and walk modes state (scripts/SafeSweep.lean's searchedTheorem) and no module holds now
 # (MojoProof/Kernels/SafeCmd)
 MojoProof.Sem.Kernel.stores
+# a counted loop's round to its last block with the header's edge from the loop's pins and only the
+# body's edges premised, a corollary form beside the general one at any block of the round
+# (MojoProof/Kernels/FootLoopJoin)
+MojoProof.Sym.Kernel.accLoop_cell_round
+# a guard's count bound at the edge the path takes, the corollary form beside the general one at a
+# guard or conjunct that holds (Kernel.Foot.Pre.bits_lt), which the count route now reads
+# (MojoProof/Kernels/FootRun)
+MojoProof.Sym.Kernel.Foot.Pre.bound_lt

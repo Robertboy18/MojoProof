@@ -1,6 +1,7 @@
 import MojoProof.Kernels.FootLoop
 import MojoProof.Kernels.FootIdxEval
 import MojoProof.Kernels.FootLaunch
+import MojoProof.Kernels.FootAt
 
 /-!
 # A counted loop's access at its counter, read for the footprint route
@@ -42,7 +43,8 @@ other start register the bound its caller gives.
   already evaluated to a word at a matching path prefix (the premise): it is a 64-bit word below
   the count, the premises of `Kernel.Foot.Pre.gep_node` but for the base's value.
   `Sym.Kernel.accLoop_node`: at arguments and memory meeting a footprint's precondition
-  (`Kernel.Foot.Pre`) with the access among its buffers, for an index already evaluated to a word
+  (`Kernel.Foot.Pre`) with a buffer that covers the access (`Kernel.FootBuf.Covers`: the
+  access itself, or one `Kernel.addBuf` joined it into), for an index already evaluated to a word
   at a matching path prefix (the premise), its word times the element's size (the byte offset) is
   below the extent, and, with the base (the buffer's pointer at offset 0) and the memory's shape
   premised, the `getelementptr` node, whose statement is a one-index `getelementptr`, is the
@@ -498,7 +500,9 @@ extent**, for every program `P`, kernel `fn`, fuel, counted loop `L`, width `w`,
 `Kernel.accLoop_lt`'s premises on the valuation `V` and the path (`hx`, `hP`, `hfn`, `hreg`, `hg`,
 `hpin`, the counter's word `i` below `L.trip` at `args`: `hi`, `hit`), and for every footprint `F`
 whose precondition the arguments `args` and memory `m` meet (`hF : F.Pre fn P.layout args m`) with
-`e` among its buffers (`he`): `e`'s parameter names a block `c` (`Kernel.argBlock`), and the
+a buffer `e'` that covers `e` (`he`, `hcv`: `Kernel.FootBuf.Covers`, so the two have one
+parameter, extent and space; `e' = e` by `Kernel.FootBuf.Covers.refl`): `e`'s parameter names a
+block `c` (`Kernel.argBlock`), and the
 load's pointer is, at `Kernel.retHead ctx`, the node of the `getelementptr` at position `gpc` of
 block `glbl`, whose statement there (`Func.stmtAt`) is a one-index `getelementptr` of source type
 `src` on a pointer of `e`'s space, with base `base` and index `idx`, such that at the last block
@@ -531,7 +535,8 @@ theorem Kernel.accLoop_node {P : Program} {fn : Func} {fuel : Nat} {L : Kernel.F
     (hpin : ∀ r B, pins.lookup r = some B → ∀ u, V.regs r = some u → B.Ok args →
       B.Holds args u)
     {i : BitVec w} (hi : V.regs L.ctr = some (.bits w i)) (hit : i.toNat < L.trip.eval args)
-    {F : Kernel.Foot} {m : Mem} (hF : F.Pre fn P.layout args m) (he : e ∈ F.bufs) :
+    {F : Kernel.Foot} {m : Mem} (hF : F.Pre fn P.layout args m) {e' : Kernel.FootBuf}
+    (he : e' ∈ F.bufs) (hcv : e.Covers e') :
     ∃ c ctx₁ glbl gpc base idx res fl src pv ix md, Kernel.argBlock fn args e.param = some c ∧
       Kernel.nodeOf fuel (Kernel.retHead ctx) p = some (ctx₁, .gep glbl gpc base idx) ∧
       fn.stmtAt glbl gpc = some ⟨res, .gep fl src (.mk (.ptr e.space) pv) [ix], md⟩ ∧
@@ -547,7 +552,10 @@ theorem Kernel.accLoop_node {P : Program} {fn : Func} {fuel : Nat} {L : Kernel.F
             (SNode.gep glbl gpc base idx).eval (V.lastWith false l S qs).1
               (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) =
                 .ok (.ptr ⟨c, ((b.toNat * P.layout.size src : Nat) : Int)⟩)) := by
-  obtain ⟨c, hc, hnw, -⟩ := hF.nowrap e he
+  obtain ⟨hpa, hex', -, hsp', -⟩ := hcv
+  obtain ⟨c, hc', hnw, -⟩ := hF.nowrap e' he
+  have hc : Kernel.argBlock fn args e.param = some c := by rw [← hpa]; exact hc'
+  rw [hex', hsp'] at hnw
   have hfit : e.extent.eval args < 2 ^ (P.layout.ptr e.space).1 :=
     lt_of_lt_of_le hnw (Nat.pow_le_pow_right (by norm_num) (Nat.sub_le _ _))
   obtain ⟨ctx₁, glbl, gpc, base, idx, cnt, res, fl, src, pv, ix, md, hn, hst, hex, hs, hsp, hw,
@@ -568,8 +576,47 @@ theorem Kernel.accLoop_node {P : Program} {fn : Func} {fuel : Nat} {L : Kernel.F
           .ok (.bits 64 (BitVec.ofNat 64 b.toNat)) := by
       rw [BitVec.ofNat_toNat, BitVec.setWidth_eq]
       exact hev
-    exact Kernel.Foot.Pre.gep_node hF he hex hs hsp (le_of_eq hw.symm) hlt (lt_trans hlt hc63)
-      (hfn₁.trans hfn) (by rw [hk₁]; exact hP) hst hev' hc hb hM
+    exact Kernel.Foot.Pre.gep_node hF he (hex'.trans hex) hs (by rw [hsp']; exact hsp)
+      (by rw [hsp']; exact le_of_eq hw.symm) hlt (lt_trans hlt hc63) (hfn₁.trans hfn)
+      (by rw [hk₁]; exact hP) (by rw [hsp']; exact hst) hev' hc' hb hM
+
+-- `Kernel.accLoop_node`'s 0cdefccf form, at a buffer of the footprint itself: the one above at
+-- `Kernel.FootBuf.Covers.refl`.
+example {P : Program} {fn : Func} {fuel : Nat} {L : Kernel.FootLoop} {w : Nat}
+    {bases : List (Nat × Nat)} {pins : List (Nat × Kernel.IdxBnd)}
+    {gs : List (List Summary × SVal × Bool)} {ctx : List Summary} {inv : Bool} {t : Ty}
+    {sp : Nat} {al : Option Nat} {p : SVal} {e : Kernel.FootBuf}
+    (h : Kernel.accLoop P fn fuel L w bases pins gs ctx inv t sp al p = some e)
+    {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
+    {ps : List (Nat × List Cond × Summary)} {args : List Val}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hP : V.ctx.prog = P) (hfn : V.fn = fn)
+    (hreg : ∀ r q w, Kernel.paramOf fn r = some q → (fn.params[q]?.map (·.ty)) = some (.int w) →
+      ∀ w' (b : BitVec w'), V.regs r = some (.bits w' b) → args[q]? = some (.bits w' b) ∧ w' = w)
+    (hg : ∀ g ∈ gs, ∃ ps₁, ps₁ <+: ps ∧ g.1 = (((l, ds, S) :: ps₁).map (·.2.2)).reverse ∧
+      ∃ w, ∃ c : BitVec w, g.2.1.eval (V.lastWith false l S ps₁).1
+        (vals (V.lastWith false l S ps₁).1 (V.lastWith false l S ps₁).2.2.nodes) =
+          .ok (.bits w c) ∧ c.getLsbD 0 = g.2.2)
+    (hpin : ∀ r B, pins.lookup r = some B → ∀ u, V.regs r = some u → B.Ok args →
+      B.Holds args u)
+    {i : BitVec w} (hi : V.regs L.ctr = some (.bits w i)) (hit : i.toNat < L.trip.eval args)
+    {F : Kernel.Foot} {m : Mem} (hF : F.Pre fn P.layout args m) (he : e ∈ F.bufs) :
+    ∃ c ctx₁ glbl gpc base idx res fl src pv ix md, Kernel.argBlock fn args e.param = some c ∧
+      Kernel.nodeOf fuel (Kernel.retHead ctx) p = some (ctx₁, .gep glbl gpc base idx) ∧
+      fn.stmtAt glbl gpc = some ⟨res, .gep fl src (.mk (.ptr e.space) pv) [ix], md⟩ ∧
+      ∀ qs, qs <+: ps → (((l, ds, S) :: qs).map (·.2.2)).reverse = ctx₁ →
+        ∀ w' (b : BitVec w'), idx.eval (V.lastWith false l S qs).1
+          (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) =
+            .ok (.bits w' b) →
+          w' = 64 ∧ b.toNat * P.layout.size src < e.extent.eval args ∧
+          (base.eval (V.lastWith false l S qs).1
+              (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) =
+                .ok (.ptr ⟨c, 0⟩) →
+            m.SameShape (· = c) (V.lastWith false l S qs).1.mem →
+            (SNode.gep glbl gpc base idx).eval (V.lastWith false l S qs).1
+              (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) =
+                .ok (.ptr ⟨c, ((b.toNat * P.layout.size src : Nat) : Int)⟩)) :=
+  Kernel.accLoop_node h hx hP hfn hreg hg hpin hi hit hF he (.refl e)
 
 -- `Kernel.accLoop_node`'s 23a32a03 form, with no statement of the `getelementptr`: from the
 -- one above.
@@ -607,7 +654,7 @@ example {P : Program} {fn : Func} {fuel : Nat} {L : Kernel.FootLoop} {w : Nat}
               (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) =
                 .ok (.ptr ⟨c, ((b.toNat * P.layout.size src : Nat) : Int)⟩)) := by
   obtain ⟨c, ctx₁, glbl, gpc, base, idx, -, -, src, -, -, -, hc, hn, -, hq⟩ :=
-    Kernel.accLoop_node h hx hP hfn hreg hg hpin hi hit hF he
+    Kernel.accLoop_node h hx hP hfn hreg hg hpin hi hit hF he (.refl e)
   exact ⟨c, ctx₁, glbl, gpc, base, idx, src, hc, hn, hq⟩
 
 /-- **A round's index at the counter is a 64-bit word**, for every program `P`, kernel `fn`,
@@ -702,7 +749,8 @@ theorem Kernel.accLoop_cell {P : Program} {fn : Func} {fuel : Nat} {L : Kernel.F
     (hpw : ∀ r B, pins.lookup r = some B → ∀ u, V.regs r = some u →
       ∃ b : BitVec B.width, u = .bits B.width b)
     {i : BitVec w} (hi : V.regs L.ctr = some (.bits w i)) (hit : i.toNat < L.trip.eval args)
-    {F : Kernel.Foot} {m : Mem} (hF : F.Pre fn P.layout args m) (he : e ∈ F.bufs) :
+    {F : Kernel.Foot} {m : Mem} (hF : F.Pre fn P.layout args m) {e' : Kernel.FootBuf}
+    (he : e' ∈ F.bufs) (hcv : e.Covers e') :
     ∃ c ctx₁ glbl gpc base idx res fl src pv ix md, Kernel.argBlock fn args e.param = some c ∧
       Kernel.nodeOf fuel (Kernel.retHead ctx) p = some (ctx₁, .gep glbl gpc base idx) ∧
       fn.stmtAt glbl gpc = some ⟨res, .gep fl src (.mk (.ptr e.space) pv) [ix], md⟩ ∧
@@ -718,12 +766,51 @@ theorem Kernel.accLoop_cell {P : Program} {fn : Func} {fuel : Nat} {L : Kernel.F
               (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) =
                 .ok (.ptr ⟨c, ((b.toNat * P.layout.size src : Nat) : Int)⟩)) := by
   obtain ⟨c, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, hc, hn, hst, hnode⟩ :=
-    Kernel.accLoop_node h hx hP hfn hreg hg hpin hi hit hF he
+    Kernel.accLoop_node h hx hP hfn hreg hg hpin hi hit hF he hcv
   refine ⟨c, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, hc, hn, hst,
     fun qs hq hctx x hev => ?_⟩
   obtain ⟨b, rfl⟩ := Kernel.accLoop_word h hx hi hpw hn hq hctx hev
   obtain ⟨-, hlt, hgep⟩ := hnode qs hq hctx 64 b hev
   exact ⟨b, rfl, hlt, hgep⟩
+
+-- `Kernel.accLoop_cell`'s 0cdefccf form, at a buffer of the footprint itself: the one above at
+-- `Kernel.FootBuf.Covers.refl`.
+example {P : Program} {fn : Func} {fuel : Nat} {L : Kernel.FootLoop} {w : Nat}
+    {bases : List (Nat × Nat)} {pins : List (Nat × Kernel.IdxBnd)}
+    {gs : List (List Summary × SVal × Bool)} {ctx : List Summary} {inv : Bool} {t : Ty}
+    {sp : Nat} {al : Option Nat} {p : SVal} {e : Kernel.FootBuf}
+    (h : Kernel.accLoop P fn fuel L w bases pins gs ctx inv t sp al p = some e)
+    {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
+    {ps : List (Nat × List Cond × Summary)} {args : List Val}
+    (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hP : V.ctx.prog = P) (hfn : V.fn = fn)
+    (hreg : ∀ r q w, Kernel.paramOf fn r = some q → (fn.params[q]?.map (·.ty)) = some (.int w) →
+      ∀ w' (b : BitVec w'), V.regs r = some (.bits w' b) → args[q]? = some (.bits w' b) ∧ w' = w)
+    (hg : ∀ g ∈ gs, ∃ ps₁, ps₁ <+: ps ∧ g.1 = (((l, ds, S) :: ps₁).map (·.2.2)).reverse ∧
+      ∃ w, ∃ c : BitVec w, g.2.1.eval (V.lastWith false l S ps₁).1
+        (vals (V.lastWith false l S ps₁).1 (V.lastWith false l S ps₁).2.2.nodes) =
+          .ok (.bits w c) ∧ c.getLsbD 0 = g.2.2)
+    (hpin : ∀ r B, pins.lookup r = some B → ∀ u, V.regs r = some u → B.Ok args →
+      B.Holds args u)
+    (hpw : ∀ r B, pins.lookup r = some B → ∀ u, V.regs r = some u →
+      ∃ b : BitVec B.width, u = .bits B.width b)
+    {i : BitVec w} (hi : V.regs L.ctr = some (.bits w i)) (hit : i.toNat < L.trip.eval args)
+    {F : Kernel.Foot} {m : Mem} (hF : F.Pre fn P.layout args m) (he : e ∈ F.bufs) :
+    ∃ c ctx₁ glbl gpc base idx res fl src pv ix md, Kernel.argBlock fn args e.param = some c ∧
+      Kernel.nodeOf fuel (Kernel.retHead ctx) p = some (ctx₁, .gep glbl gpc base idx) ∧
+      fn.stmtAt glbl gpc = some ⟨res, .gep fl src (.mk (.ptr e.space) pv) [ix], md⟩ ∧
+      ∀ qs, qs <+: ps → (((l, ds, S) :: qs).map (·.2.2)).reverse = ctx₁ →
+        ∀ x, idx.eval (V.lastWith false l S qs).1
+          (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) = .ok x →
+          ∃ b : BitVec 64, x = .bits 64 b ∧ b.toNat * P.layout.size src < e.extent.eval args ∧
+          (base.eval (V.lastWith false l S qs).1
+              (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) =
+                .ok (.ptr ⟨c, 0⟩) →
+            m.SameShape (· = c) (V.lastWith false l S qs).1.mem →
+            (SNode.gep glbl gpc base idx).eval (V.lastWith false l S qs).1
+              (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) =
+                .ok (.ptr ⟨c, ((b.toNat * P.layout.size src : Nat) : Int)⟩)) :=
+  Kernel.accLoop_cell h hx hP hfn hreg hg hpin hpw hi hit hF he (.refl e)
 
 /-- **The flag does not change the last block's entry when every block of the path but its last
 records no `fmul contract` product**: for every valuation `V`, label `l`, conditions `ds`,
@@ -932,7 +1019,7 @@ theorem Kernel.accLoop_node_with {P : Program} {fn : Func} {fuel : Nat} {L : Ker
     rw [(hA _ hp).1] at hev
     exact ⟨ps₁, hp, h1, w, c, hev, hb⟩
   obtain ⟨c, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, hc, hn, hst, hq⟩ :=
-    Kernel.accLoop_node h hx hP hfn hreg hg' hpin hi hit hF he
+    Kernel.accLoop_node h hx hP hfn hreg hg' hpin hi hit hF he (.refl e)
   refine ⟨c, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, hc, hn, hst,
     fun qs hq' hctx w' b hev => ?_⟩
   obtain ⟨hv, hgep, hm⟩ := hA qs hq'

@@ -59,6 +59,8 @@ parameter, return or call-site attributes, whose attributes `Func.check` accepts
 `SNode.minmax`), and the other calls of an intrinsic whose value its arguments alone give
 (`Intrinsic.argsOnly`: `minmax`, `llvm.vector.reduce.and`, `llvm.vector.extract`, `llvm.stepvector`,
 `llvm.ctlz`, `llvm.cttz`, and `llvm.trap`, whose node has no value, so its obligation never holds;
+and the choosers of `Intrinsic.chOnly`, `llvm.maxnum`, `llvm.minnum`, the approximations, the fp8
+conversions and `nvvm.fabs`, which read their statement's oracle numbers;
 `SState.argsOps`: a declaration that `P.intrinsics` names, with as many parameters as arguments and
 no parameter attribute but `immarg`, whose check before a call passes (`Func.callPreBad`: the
 written types are the signature, and the arguments at the positions that take a constant,
@@ -66,7 +68,9 @@ written types are the signature, and the arguments at the positions that take a 
 fast-math flags and no return or call-site attributes, whose attributes `Func.check` accepts, each
 argument an operand or a closed constant,
 `Value.closedLit`: node `SNode.callAt`, which evaluates Sem's `intrinsic`; a vector maximum or
-minimum, or one on a closed constant, is such a call), with
+minimum, or one on a closed constant, is such a call), `fneg`, `fcmp` and `shufflevector`
+(`Inst.pureOps`, `SState.pureStep`: each operand one `SState.op` takes or a closed constant; node
+`SNode.callAt` at the statement, which evaluates `Inst.pureVal`, `exec`'s value of it), with
 operands that are registers, integer constants, float constants or the pointer constant `null`
 (`SVal.null`). The nodes of `getelementptr`,
 `icmp`, `ptrtoint`, `addrspacecast` and the calls of a special register or the lane number read
@@ -337,7 +341,7 @@ def SState.argOp (σ : SState) : TValue × List Attr → Option (Option SVal)
 
 /-- The operands (`SState.argOp`) of a call, with fast-math flags `fm`, of function `g` on the
 arguments `args`, for its node `SNode.callAt`: when `P.intrinsics` names `g` an intrinsic whose
-value its arguments alone give (`Intrinsic.argsOnly`), `g` has no blocks and no return
+value its arguments and its step's oracle numbers alone give (`Intrinsic.chOnly`), `g` has no blocks and no return
 attributes, the call has no fast-math flags and no call-site attributes, `g` has as many
 parameters as the call has arguments, each with no attribute but `immarg`, the call of result
 type `ty` passes `g`'s check before a call (`Func.callPreBad`, as `exec` checks: its written types
@@ -349,13 +353,23 @@ def SState.argsOps (σ : SState) (P : Program) (fm : FastMath) (ty : Ty) (g : St
     (args : List (TValue × List Attr)) : Option (List (Option SVal)) :=
   match P.module.funcs.find? (·.name == g), P.intrinsics.lookup g with
   | some fn, some i =>
-    if i.argsOnly && (fm == {}) && fn.blocks.isEmpty && fn.retAttrs.isEmpty &&
+    if i.chOnly && (fm == {}) && fn.blocks.isEmpty && fn.retAttrs.isEmpty &&
         fn.params.length == args.length &&
         fn.params.all (·.attrs.all (· == .flag "immarg")) && args.all (·.2.isEmpty) &&
         (fn.callPreBad fm ty args).isNone && (fn.check P.module (some i)).isOk then
       args.mapM σ.argOp
     else none
   | _, _ => none
+
+/-- Statement `st` at position `pc` of block `lbl` when its instruction's operands alone give its
+value (`Inst.pureOps`: `fneg`, `fcmp`, `shufflevector`), the block's statement `n`: the node
+`SNode.callAt lbl pc n xs`, with
+an operand per operand of the instruction (`SState.argOp`: one `SState.op` takes, or a closed
+constant); `none` for another instruction or another operand. -/
+def SState.pureStep (σ : SState) (lbl pc n : Nat) (st : Stmt) : Option SState := do
+  let ops ← st.inst.pureOps
+  let xs ← (ops.map (·, [])).mapM σ.argOp
+  pure (σ.def st.res (.callAt lbl pc n xs))
 
 /-- The entry of operand `a` of type `t`, operand `i` (`Inst.operands`) of the statement at
 position `pc` of block `lbl`: `SState.op`'s, else, for a cast constant expression of a global
@@ -539,7 +553,7 @@ def SState.stmt (P : Program) (lbl pc n : Nat) (σ : SState) (st : Stmt)
         -- another intrinsic with no arguments (`llvm.stepvector`, `llvm.trap`): `SNode.callAt`
         | _ => do
           let xs ← σ.argsOps P fm ty g []
-          pure (σ.def st.res (.callAt lbl pc xs))
+          pure (σ.def st.res (.callAt lbl pc n xs))
       | none => none
     -- `select` at the first operand's type `t`, as `exec` evaluates both operands; not one
     -- `selectBad` refuses (its flags, its condition's type, its arms' types), which `Func.check`
@@ -567,12 +581,12 @@ def SState.stmt (P : Program) (lbl pc n : Nat) (σ : SState) (st : Stmt)
           pure (σ.def st.res (.minmax sg mx x y))
         else do
           let xs ← σ.argsOps P fm ty g [(.mk ta a, []), (.mk tb b, [])]
-          pure (σ.def st.res (.callAt lbl pc xs))
+          pure (σ.def st.res (.callAt lbl pc n xs))
       -- another intrinsic with two arguments (`llvm.vector.extract`, `llvm.ctlz`, `llvm.cttz`, a
       -- vector maximum or minimum, one on a closed constant): `SNode.callAt`
       | _, _, _, _ => do
         let xs ← σ.argsOps P fm ty g [(.mk ta a, []), (.mk tb b, [])]
-        pure (σ.def st.res (.callAt lbl pc xs))
+        pure (σ.def st.res (.callAt lbl pc n xs))
     -- a lifetime marker (`SState.lifeAt`), with the `alloca` flag: the effect that makes its
     -- block live or dead; the loads after it read the memory the effects make (`stored`), and the
     -- `getelementptr`s, `icmp`s and `ptrtoint`s after it read it too (`SEff.allocates`); a
@@ -585,13 +599,15 @@ def SState.stmt (P : Program) (lbl pc n : Nat) (σ : SState) (st : Stmt)
         else none
       | none => if SState.lifeNoop P st then some σ else do
         let xs ← σ.argsOps P fm ty g args
-        pure (σ.def st.res (.callAt lbl pc xs))
+        pure (σ.def st.res (.callAt lbl pc n xs))
     | .alloca _ cnt _ => if σ.alloca then do
         -- the pointer to the new block, then the effect that makes it
         let c ← σ.count cnt
         pure { σ.def st.res (.fresh n) with effs := σ.effs ++ [.alloca lbl pc n c], stored := true }
       else none
-    | _ => none
+    -- an instruction whose operands alone give its value (`fneg`, `fcmp`, `shufflevector`):
+    -- `SNode.callAt` (`SState.pureStep`)
+    | _ => σ.pureStep lbl pc n st
   else none
 
 /-- Statements `sts` from position `p0 + n` of block `lbl`, `n` statements after the entry, with

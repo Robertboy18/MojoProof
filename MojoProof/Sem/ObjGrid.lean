@@ -3,6 +3,7 @@ import MojoProof.Sem.Mbarrier
 import MojoProof.Sem.CountBar
 import MojoProof.Sem.Elect
 import MojoProof.LLVM.Asm
+import MojoProof.Sem.NoRmw
 
 /-!
 # ObjGrid: the grid with its synchronization objects
@@ -39,11 +40,9 @@ The steps (`OGrid.Step`, for a choice `pick` of the lane `elect.sync` elects):
 * `OGrid.fire`: a thread that waits at a member of the mbarrier family (`Mbar`) completes it
   alone, on the object its pointer operand names (`mbarAt`): `mbarrier.init` (section
   9.7.15.16.12) makes the object, `mbarrier.arrive` (9.7.15.16.16) is an arrive-on of 1, and
-  mbarrier.arrive.expect_tx an `arriveExpectTx`; `cp.async.mbarrier.arrive` (9.7.15.16.18) is
-  its issue (`MbarState.MbarOp.cpIssue`) then its arrive-on, at once, since the thread has no
-  `cp.async` in flight: the semantics runs no copy of `cp.async` (the inline-assembly copies are
-  refused at `exec`), so "the completion of all prior cp.async operations initiated by the
-  executing thread" has happened. The state an arrive returns, which PTX leaves opaque, is
+  mbarrier.arrive.expect_tx an `arriveExpectTx`; `cp.async.mbarrier.arrive` (9.7.15.16.18),
+  whose arrive-on waits for the thread's copies, is refused here and stepped by `AGrid.fire`
+  (MojoProof/Sem/AsyncGrid.lean). The state an arrive returns, which PTX leaves opaque, is
   `undef`, so a use the semantics refuses at undef is refused (docs/TRUST.md, T39).
 * A named barrier with a thread count (`Bar.sync`, `Bar.arrive`, `.aligned` only) is one arrival
   of weight 32 per warp toward its count (section 9.7.15.1: "the arrival count is incremented by
@@ -82,9 +81,17 @@ does; a phase in which no thread takes a step and no collective completes is a d
 (undefined behavior, as in `Grid.run`). `OGrid.run_reach`: every state it returns is reachable by
 `OGrid.Step`, for every launch, contexts, choice and grid.
 
-Limits: no copy in flight (bulk copies and `cp.async` stay refused:
-`MbarState.MbarOp.completeTx` is never an operation here), one CTA's objects only (no
-`.shared::cluster` operand), no `mbarrier.inval`, and no memory ordering: the log records the
+Programs without object operations (`Program.noObj`, decidable: no intrinsic of the mbarrier
+family but the init fence (`Mbar.fenceInit`), no barrier or `elect.sync` intrinsic, no
+recognized inline assembly but the two `cp.async` copies) run in `OGrid` exactly as in `Grid`,
+for every launch, contexts and choice: `OGrid.step_plain` (a step from idle objects is a
+`Grid.Step` that keeps the objects), `OGrid.reach_plain` and `OGrid.start_reach` (from
+`Grid.start`, the reachable states are `Grid`'s with the objects unchanged, and each one's
+`advance` and `fire`, faults included, are `Grid`'s: `OGrid.Lifts`).
+
+Limits: no copy in flight (`cp.async` and the bulk copy to `.shared::cta` run in `AGrid`,
+MojoProof/Sem/AsyncGrid.lean: `MbarState.MbarOp.completeTx` is never an operation here), one
+CTA's objects only (no `.shared::cluster` operand), no `mbarrier.inval`, and no memory ordering: the log records the
 order of the arrivals and waits, which the race check (MojoProof/Sem/Race.lean) does not read, so
 a run that only these objects order is a race there, stricter than PTX, never weaker.
 -/
@@ -258,6 +265,95 @@ def Thread.asmAt (t : Thread) : Option (AsmCall × List TValue) :=
     | _ => none
   | [] => none
 
+/-! ### Evaluator loops, for every state type
+
+`Steps.thread`, `Steps.seq` and `Steps.each` are the loops of the evaluators `OGrid.run` and
+`AGrid.run` (MojoProof/Sem/AsyncGrid.lean), stated once for every state type and partial step
+function, with what each returns reachable by any relation the steps it takes are in. -/
+
+namespace Steps
+
+open Relation
+
+variable {α : Type} {R : α → α → Prop}
+
+/-- Takes steps `f` from `x` until there is none, for at most `fuel` steps (more is a fault:
+out of fuel); with whether it took one. -/
+def thread (f : α → Except Fault (Option α)) : Nat → α → Except Fault (α × Bool)
+  | 0, _ => throw (.unsupported "out of fuel")
+  | fuel + 1, x => do
+    match ← f x with
+    | some y => return ((← thread f fuel y).1, true)
+    | none => pure (x, false)
+
+/-- Runs `g n` for each `n` of `ns` in turn; with whether one of them took a step. -/
+def seq (g : Nat → α → Except Fault (α × Bool)) : List Nat → α → Except Fault (α × Bool)
+  | [], x => pure (x, false)
+  | n :: ns, x => do
+    let (y, b) ← g n x
+    let (z, b') ← seq g ns y
+    return (z, b || b')
+
+/-- Takes the step `f n`, where there is one, for each `n` of `ns` in turn; with whether one was
+taken. -/
+def each (f : Nat → α → Except Fault (Option α)) : List Nat → α → Except Fault (α × Bool)
+  | [], x => pure (x, false)
+  | n :: ns, x => do
+    match ← f n x with
+    | some y => return ((← each f ns y).1, true)
+    | none => each f ns x
+
+/-- What `Steps.thread` returns is reachable by `R` when each step is in `R`, for every state
+type, relation, step function, fuel and state. -/
+theorem thread_reach {f : α → Except Fault (Option α)} (hf : ∀ x y, f x = .ok (some y) → R x y) :
+    ∀ {fuel : Nat} {x y : α} {b : Bool}, thread f fuel x = .ok (y, b) → ReflTransGen R x y
+  | 0, x, y, b, h => by simp [thread] at h
+  | fuel + 1, x, y, b, h => by
+    simp only [thread, bind, Except.bind] at h
+    split at h
+    · cases h
+    · rename_i o ho
+      cases o with
+      | none => cases h; exact .refl
+      | some x₁ =>
+        simp only [pure, Except.pure] at h; split at h
+        · cases h
+        · rename_i p hp; cases h; exact .head (hf _ _ ho) (thread_reach hf hp)
+
+/-- What `Steps.seq` returns is reachable by `R` when what each `g n` returns is, for every state
+type, relation, function, list and state. -/
+theorem seq_reach {g : Nat → α → Except Fault (α × Bool)}
+    (hg : ∀ n x y b, g n x = .ok (y, b) → ReflTransGen R x y) :
+    ∀ {ns : List Nat} {x y : α} {b : Bool}, seq g ns x = .ok (y, b) → ReflTransGen R x y
+  | [], x, y, b, h => by cases h; exact .refl
+  | n :: ns, x, y, b, h => by
+    simp only [seq, bind, Except.bind] at h
+    split at h
+    · cases h
+    · rename_i p h₁; split at h
+      · cases h
+      · rename_i q h₂; cases h; exact (hg _ _ _ _ h₁).trans (seq_reach hg h₂)
+
+/-- What `Steps.each` returns is reachable by `R` when each step is in `R`, for every state type,
+relation, step function, list and state. -/
+theorem each_reach {f : Nat → α → Except Fault (Option α)}
+    (hf : ∀ n x y, f n x = .ok (some y) → R x y) :
+    ∀ {ns : List Nat} {x y : α} {b : Bool}, each f ns x = .ok (y, b) → ReflTransGen R x y
+  | [], x, y, b, h => by cases h; exact .refl
+  | n :: ns, x, y, b, h => by
+    simp only [each, bind, Except.bind] at h
+    split at h
+    · cases h
+    · rename_i o ho
+      cases o with
+      | none => exact each_reach hf h
+      | some x₁ =>
+        simp only [pure, Except.pure] at h; split at h
+        · cases h
+        · rename_i p hp; cases h; exact .head (hf _ _ _ ho) (each_reach hf hp)
+
+end Steps
+
 namespace OGrid
 
 /-- Thread `n` past its inline-assembly call with result `v`, and objects `o`. -/
@@ -347,11 +443,6 @@ def fire (L : Launch) (c : Nat → Ctx) (pick : Nat → Nat → Nat) (x : OGrid)
     let some tx := tx.word? | throw (.unsupported "mbarrier.arrive.expect_tx count not defined")
     let (o', ph) ← o.mbarOp k a (.arriveExpectTx tx)
     resume [n] (fun _ => state) (o'.note n (.mbar k a) true ph)
-  | .mbarrier .cpArrive, [p] | .mbarrier .cpArriveNoinc, [p] => do
-    let a ← mbarAt l g.mem (c n).who p
-    let (o₁, _) ← o.mbarOp k a (.cpIssue (i matches .mbarrier .cpArriveNoinc))
-    let (o₂, ph) ← o₁.mbarOp k a (.arrive 1)
-    resume [n] (fun _ => none) (o₂.note n (.mbar k a) true ph)
   | .bar b, [xv, kv] => do
     unless b matches .sync true | .arrive true do
       throw (.unsupported "named barrier that is not .aligned (this library counts the \
@@ -444,32 +535,21 @@ def Step (L : Launch) (c : Nat → Ctx) (pick : Nat → Nat → Nat) (x y : OGri
   ∃ n, x.advance L c n = .ok (some y) ∨ x.fire L c pick n = .ok (some y)
 
 /-- Thread `n` runs until it waits, blocks or returns, for at most `fuel` steps; with whether it
-took one. -/
-def runThread (L : Launch) (c : Nat → Ctx) (n : Nat) : Nat → OGrid → Except Fault (OGrid × Bool)
-  | 0, _ => throw (.unsupported "out of fuel")
-  | fuel + 1, x => do
-    match ← x.advance L c n with
-    | some y => return ((← runThread L c n fuel y).1, true)
-    | none => pure (x, false)
+took one (`Steps.thread` of its `OGrid.advance`). -/
+def runThread (L : Launch) (c : Nat → Ctx) (n : Nat) : Nat → OGrid → Except Fault (OGrid × Bool) :=
+  Steps.thread (·.advance L c n)
 
-/-- Threads `ns` run in turn until each waits, blocks or returns; with whether one took a step. -/
+/-- Threads `ns` run in turn until each waits, blocks or returns; with whether one took a step
+(`Steps.seq` of `OGrid.runThread`). -/
 def runAll (L : Launch) (c : Nat → Ctx) (fuel : Nat) :
-    List Nat → OGrid → Except Fault (OGrid × Bool)
-  | [], x => pure (x, false)
-  | n :: ns, x => do
-    let (y, b) ← runThread L c n fuel x
-    let (z, b') ← runAll L c fuel ns y
-    return (z, b || b')
+    List Nat → OGrid → Except Fault (OGrid × Bool) :=
+  Steps.seq (runThread L c · fuel)
 
 /-- The collective calls threads `ns` wait at complete in turn, where they can; with whether one
-did. -/
+did (`Steps.each` of `OGrid.fire`). -/
 def fireAll (L : Launch) (c : Nat → Ctx) (pick : Nat → Nat → Nat) :
-    List Nat → OGrid → Except Fault (OGrid × Bool)
-  | [], x => pure (x, false)
-  | n :: ns, x => do
-    match ← x.fire L c pick n with
-    | some y => return ((← fireAll L c pick ns y).1, true)
-    | none => fireAll L c pick ns x
+    List Nat → OGrid → Except Fault (OGrid × Bool) :=
+  Steps.each (fun n x => x.fire L c pick n)
 
 /-- The evaluator: at most `phases` phases with at most `fuel` steps per thread and phase; a
 phase in which no thread steps and no collective completes, with a thread that has not returned,
@@ -493,60 +573,22 @@ variable {L : Launch} {c : Nat → Ctx} {pick : Nat → Nat → Nat}
 choice, thread, fuel and state. -/
 theorem runThread_reach {n : Nat} :
     ∀ {fuel : Nat} {x y : OGrid} {b : Bool}, runThread L c n fuel x = .ok (y, b) →
-      Relation.ReflTransGen (Step L c pick) x y
-  | 0, x, y, b, h => by simp [runThread] at h
-  | fuel + 1, x, y, b, h => by
-    simp only [runThread, bind, Except.bind] at h
-    split at h
-    · cases h
-    · rename_i o ho
-      cases o with
-      | none => cases h; exact .refl
-      | some x₁ =>
-        simp only [pure, Except.pure] at h
-        split at h
-        · cases h
-        · rename_i p hp
-          cases h
-          exact .head ⟨n, .inl ho⟩ (runThread_reach hp)
+      Relation.ReflTransGen (Step L c pick) x y :=
+  Steps.thread_reach fun _ _ h => ⟨n, .inl h⟩
 
 /-- What `OGrid.runAll` returns is reachable by `OGrid.Step`, for every launch, contexts,
 choice, fuel, threads and state. -/
 theorem runAll_reach {fuel : Nat} :
     ∀ {ns : List Nat} {x y : OGrid} {b : Bool}, runAll L c fuel ns x = .ok (y, b) →
-      Relation.ReflTransGen (Step L c pick) x y
-  | [], x, y, b, h => by cases h; exact .refl
-  | n :: ns, x, y, b, h => by
-    simp only [runAll, bind, Except.bind] at h
-    split at h
-    · cases h
-    · rename_i p h₁
-      split at h
-      · cases h
-      · rename_i q h₂
-        cases h
-        exact (runThread_reach h₁).trans (runAll_reach h₂)
+      Relation.ReflTransGen (Step L c pick) x y :=
+  Steps.seq_reach fun _ _ _ _ h => runThread_reach h
 
 /-- What `OGrid.fireAll` returns is reachable by `OGrid.Step`, for every launch, contexts,
 choice, threads and state. -/
 theorem fireAll_reach :
     ∀ {ns : List Nat} {x y : OGrid} {b : Bool}, fireAll L c pick ns x = .ok (y, b) →
-      Relation.ReflTransGen (Step L c pick) x y
-  | [], x, y, b, h => by cases h; exact .refl
-  | n :: ns, x, y, b, h => by
-    simp only [fireAll, bind, Except.bind] at h
-    split at h
-    · cases h
-    · rename_i o ho
-      cases o with
-      | none => exact fireAll_reach h
-      | some x₁ =>
-        simp only [pure, Except.pure] at h
-        split at h
-        · cases h
-        · rename_i p hp
-          cases h
-          exact .head ⟨n, .inr ho⟩ (fireAll_reach hp)
+      Relation.ReflTransGen (Step L c pick) x y :=
+  Steps.each_reach fun n _ _ h => ⟨n, .inr h⟩
 
 /-- **Every state the evaluator reaches is reachable by steps**, for every launch, contexts,
 choice of the elected lane, fuel, phases and state. -/
@@ -571,6 +613,273 @@ theorem run_reach {fuel : Nat} :
           · split at h
             · cases h; exact hr
             · cases h
+
+end OGrid
+
+/-! ## Programs without object operations
+
+A program none of whose intrinsics is one `OGrid.fire` steps itself (`Intrinsic.objOp`) and none
+of whose functions has an inline-assembly form `OGrid.advance` steps itself (`AsmCall.objOp`)
+runs on `OGrid` exactly as on `Grid`, with its objects untouched: `OGrid.advance_plain` and
+`OGrid.fire_plain` (every grid whose threads meet the conditions, every launch, contexts and
+choice: the results are `Grid.advance`'s and `Grid.fire`'s, faults included), `OGrid.step_plain`
+(the steps are `Grid.Step`'s with the same objects), `OGrid.reach_plain` and `OGrid.start_reach`
+(every grid a start of such a program reaches, from every objects with no named-barrier arrival
+pending: the reachable states of `OGrid.Step` are the grids `Grid.Step` reaches, with those
+objects). -/
+
+/-- Intrinsic `i` is one whose waiting thread `OGrid.fire` completes itself: a member of the
+mbarrier family other than the init fence (`Mbar.fenceInit`), a barrier of `Bar`, or
+`elect.sync`. -/
+def _root_.MojoProof.LLVM.Intrinsic.objOp : Intrinsic → Bool
+  | .mbarrier m => m != .fenceInit
+  | .bar _ | .warp .elect => true
+  | _ => false
+
+/-- Inline-assembly form `a` is one `OGrid.advance` steps itself: every form but the `cp.async`
+copies. -/
+def _root_.MojoProof.LLVM.AsmCall.objOp : AsmCall → Bool
+  | .cpAsyncCg | .cpAsyncCgSrc => false
+  | _ => true
+
+/-- Statement `st` is no inline-assembly call of a form `OGrid.advance` steps itself. -/
+def _root_.MojoProof.LLVM.Stmt.noObj (st : Stmt) : Bool :=
+  match st.inst with
+  | .call _ _ (.asm se tp k) _ => !((AsmCall.ofText? se tp k).any AsmCall.objOp)
+  | _ => true
+
+/-- No statement of function `fn` is an inline-assembly call `OGrid.advance` steps itself. -/
+def _root_.MojoProof.LLVM.Func.noObj (fn : Func) : Bool :=
+  fn.blocks.all fun b => b.stmts.all Stmt.noObj
+
+/-- Program `P` has no object operation: no intrinsic of it is an `Intrinsic.objOp` and no
+function of its module has an `AsmCall.objOp` statement (`Func.noObj`). -/
+def _root_.MojoProof.LLVM.Program.noObj (P : Program) : Bool :=
+  P.intrinsics.all (fun p => !p.2.objOp) && P.module.funcs.all Func.noObj
+
+/-- No named barrier of the objects has an arrival pending. -/
+def Objs.Idle (o : Objs) : Prop := ∀ k id, (o.cbar k id).cur = none
+
+/-- `Objs.empty` has no arrival pending. -/
+theorem Objs.empty_idle : Objs.empty.Idle := fun _ _ => rfl
+
+/-- **The start's threads run functions of the program**, for every predicate `p` all functions of
+the program's module have, kernel, launch, arguments, memory, choice and oracle. -/
+theorem Grid.start_fnsAll {p : Func → Bool} {prog : Program} {fn : Func} {L : Launch}
+    {args : List Val} {m : Mem} {ch : Nat → Nat} {ω : Nat → Nat → Nat} {g : Grid}
+    {c : Nat → Ctx} (h : Grid.start prog fn L args m ch ω = .ok (g, c))
+    (hP : prog.module.funcs.all p = true) : g.FnsAll p := by
+  intro j s hs
+  obtain ⟨-, f', as, t, he, ht, rfl⟩ := Grid.start_run h j s hs
+  have hf' : p f' = true :=
+    Array.all_eq_true'.1 hP _ (Array.mem_of_find?_eq_some (Program.entry_find he).1)
+  intro fn hfn
+  unfold Thread.start at ht
+  split at ht
+  · cases ht
+    simp only [Status.fns, List.map_cons, List.map_nil, List.mem_singleton] at hfn
+    exact hfn ▸ hf'
+  · cases ht
+
+/-- **Every grid a grid reaches runs functions with `p`** when it does, for every predicate `p`,
+launch and contexts whose modules' functions all have `p` (`Grid.Step.fnsAll` along the steps). -/
+theorem Grid.reach_fnsAll {p : Func → Bool} {L : Launch} {c : Nat → Ctx}
+    (hc : ∀ n, ∀ fn ∈ (c n).prog.module.funcs, p fn = true) {g g' : Grid}
+    (h : Relation.ReflTransGen (Grid.Step L c) g g') (hg : g.FnsAll p) : g'.FnsAll p := by
+  induction h with
+  | refl => exact hg
+  | tail _ hs ih => exact hs.fnsAll hc ih
+
+/-- A thread whose frames' functions have `Func.noObj` is at no inline-assembly form
+`OGrid.advance` steps itself. -/
+theorem Thread.asmAt_plain {t : Thread} {a : AsmCall} {tvs : List TValue}
+    (hf : ∀ fn ∈ t.frames.map (·.fn), fn.noObj = true) (h : t.asmAt = some (a, tvs)) :
+    a.objOp = false := by
+  unfold Thread.asmAt at h
+  split at h
+  · rename_i f rest hfr
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨b, hb, st, hst, hm⟩ := h
+    have hfn := hf f.fn (by simp [hfr])
+    have hs : st.noObj = true :=
+      Array.all_eq_true'.1 (Array.all_eq_true'.1 hfn b (Array.mem_of_find?_eq_some hb)) st
+        (Array.mem_of_getElem? hst)
+    unfold Stmt.noObj at hs
+    split at hm
+    · rename_i se tp k args hi
+      rw [hi] at hs
+      obtain ⟨a', ha', he⟩ := Option.map_eq_some_iff.1 hm
+      cases he
+      simpa [ha'] using hs
+    · cases hm
+  · cases h
+
+namespace OGrid
+
+variable {L : Launch} {c : Nat → Ctx} {pick : Nat → Nat → Nat}
+
+/-- A grid's result with objects `o`. -/
+abbrev lift (r : Except Fault (Option Grid)) (o : Objs) : Except Fault (Option OGrid) :=
+  do return (← r).map (⟨·, o⟩)
+
+/-- A result `r` of a step with objects is the grid result `r'` with objects `o`: it succeeds
+with a state exactly when `r'` succeeds with that state's grid and the state's objects are `o`,
+it succeeds with no step exactly when `r'` does, and it faults exactly when `r'` does, with the
+same fault. -/
+def Lifts (r : Except Fault (Option OGrid)) (r' : Except Fault (Option Grid)) (o : Objs) : Prop :=
+  (∀ y, r = .ok (some y) ↔ r' = .ok (some y.g) ∧ y.o = o) ∧ (r = .ok none ↔ r' = .ok none) ∧
+    ∀ e, r = .error e ↔ r' = .error e
+
+/-- `lift r o` is `r` with objects `o`, for every grid result and objects. -/
+theorem lifts_lift {r : Except Fault (Option Grid)} {o : Objs} : Lifts (lift r o) r o := by
+  refine ⟨fun ⟨g', o'⟩ => ?_, ?_, fun e => ?_⟩
+  · rcases r with e | _ | g <;> simp [lift, bind, Except.bind, pure, Except.pure]
+    exact fun _ => eq_comm
+  all_goals rcases r with e' | _ | g <;> simp [lift, bind, Except.bind, pure, Except.pure]
+
+/-- **A thread at no object form steps as in `Grid`**, for every launch, contexts, state and
+thread: when thread `n` runs at no inline-assembly form `OGrid.advance` steps itself, its step is
+`Grid.advance`'s with the same objects (`Lifts`), faults included. -/
+theorem advance_plain {x : OGrid} {n : Nat}
+    (h : ∀ t, x.g.threads[n]? = some (.run t) → ∀ a tvs, t.asmAt = some (a, tvs) →
+      a.objOp = false) :
+    Lifts (x.advance L c n) (x.g.advance c n) x.o := by
+  suffices e : x.advance L c n = lift (x.g.advance c n) x.o from e ▸ lifts_lift
+  unfold advance
+  dsimp only
+  rcases hn : x.g.threads[n]? with _ | s
+  · rfl
+  · rcases s with t | _ | _
+    · dsimp only
+      rcases ha : t.asmAt with _ | ⟨a, tvs⟩
+      · rfl
+      · have hp := h t hn a tvs ha
+        dsimp only
+        rcases hf : t.frames.head? with _ | f
+        · rfl
+        · cases a <;> simp [AsmCall.objOp] at hp <;> rfl
+    · rfl
+    · rfl
+
+/-- **A thread at no object operation fires as in `Grid`**, for every launch, contexts, choice,
+state and thread: when thread `n` waits at no `Intrinsic.objOp` and no named barrier has an
+arrival pending, its fire is `Grid.fire`'s with the same objects (`Lifts`), faults included. -/
+theorem fire_plain {x : OGrid} {n : Nat}
+    (h : ∀ t i args fn, x.g.threads[n]? = some (.wait t i args fn) → i.objOp = false)
+    (ho : x.o.Idle) :
+    Lifts (x.fire L c pick n) (x.g.fire L c n) x.o := by
+  suffices e : x.fire L c pick n = lift (x.g.fire L c n) x.o from e ▸ lifts_lift
+  unfold fire
+  dsimp only
+  rcases hn : x.g.threads[n]? with _ | s
+  · simp [Grid.fire, hn, lift, bind, Except.bind, pure, Except.pure]
+  · rcases s with t | ⟨t, i, args, fn⟩ | _
+    · simp [Grid.fire, hn, lift, bind, Except.bind, pure, Except.pure]
+    · have hi := h t i args fn hn
+      dsimp only
+      split
+      all_goals first
+        | (simp [Intrinsic.objOp] at hi; done)
+        | rfl
+        | simp [show ∀ k id, (x.o.cbar k id).cur = none from ho, lift]
+    · simp [Grid.fire, hn, lift, bind, Except.bind, pure, Except.pure]
+
+/-- The conditions of `advance_plain` and `fire_plain` at a grid whose threads run functions
+with `Func.noObj` and wait at their calls (`Grid.AtCalls`), under contexts whose programs have
+`Program.noObj`. -/
+theorem plain_of {g : Grid} (hc : ∀ n, (c n).prog.noObj = true) (hg : g.FnsAll Func.noObj)
+    (ha : g.AtCalls c) (n : Nat) :
+    (∀ t, g.threads[n]? = some (.run t) → ∀ a tvs, t.asmAt = some (a, tvs) →
+      a.objOp = false) ∧
+    (∀ t i args fn, g.threads[n]? = some (.wait t i args fn) → i.objOp = false) := by
+  refine ⟨fun t ht a tvs h => Thread.asmAt_plain (hg n _ ht) h, fun t i args fn ht => ?_⟩
+  obtain ⟨-, -, -, -, -, -, gn, -, -, -, -, -, -, -, hl⟩ := ha n _ ht
+  have hP := hc n
+  simp only [Program.noObj, Bool.and_eq_true, List.all_eq_true] at hP
+  obtain ⟨l₁, l₂, e, -⟩ := List.lookup_eq_some_iff.1 hl
+  have hm : (gn, i) ∈ (c n).prog.intrinsics := by
+    rw [e]
+    exact List.mem_append_right _ List.mem_cons_self
+  simpa only [Bool.not_eq_true'] using hP.1 _ hm
+
+/-- **The steps of a grid at no object operation are `Grid.Step`'s**, for every launch, choice,
+contexts whose programs have `Program.noObj`, and state whose threads run functions with
+`Func.noObj`, wait at their calls and whose objects have no named-barrier arrival pending: a step
+to `y` is a `Grid.Step` to `y.g` that keeps the objects, and every such grid step is a step. -/
+theorem step_plain {x y : OGrid} (hc : ∀ n, (c n).prog.noObj = true)
+    (hg : x.g.FnsAll Func.noObj) (ha : x.g.AtCalls c) (ho : x.o.Idle) :
+    Step L c pick x y ↔ Grid.Step L c x.g y.g ∧ y.o = x.o := by
+  constructor
+  · rintro ⟨n, h | h⟩
+    · obtain ⟨h, e⟩ := ((advance_plain (plain_of hc hg ha n).1).1 y).1 h
+      exact ⟨⟨n, .inl h⟩, e⟩
+    · obtain ⟨h, e⟩ := ((fire_plain (plain_of hc hg ha n).2 ho).1 y).1 h
+      exact ⟨⟨n, .inr h⟩, e⟩
+  · rintro ⟨⟨n, h | h⟩, e⟩
+    · exact ⟨n, .inl (((advance_plain (plain_of hc hg ha n).1).1 y).2 ⟨h, e⟩)⟩
+    · exact ⟨n, .inr (((fire_plain (plain_of hc hg ha n).2 ho).1 y).2 ⟨h, e⟩)⟩
+
+/-- The functions of contexts whose programs have `Program.noObj` have `Func.noObj`. -/
+theorem fns_of (hc : ∀ n, (c n).prog.noObj = true) :
+    ∀ n, ∀ fn ∈ (c n).prog.module.funcs, fn.noObj = true := fun n fn hfn => by
+  have := hc n
+  simp only [Program.noObj, Bool.and_eq_true, Array.all_eq_true_iff_forall_mem] at this
+  exact this.2 fn hfn
+
+/-- **A grid at no object operation reaches on `OGrid` what it reaches on `Grid`**, for every
+launch, choice, contexts whose programs have `Program.noObj`, grid whose threads run functions
+with `Func.noObj` and wait at their calls, and objects with no named-barrier arrival pending: the
+states `OGrid.Step` reaches from `⟨g, o⟩` are the grids `Grid.Step` reaches from `g`, each with
+the objects `o`. -/
+theorem reach_plain {g : Grid} {o : Objs} {y : OGrid} (hc : ∀ n, (c n).prog.noObj = true)
+    (hg : g.FnsAll Func.noObj) (ha : g.AtCalls c) (ho : o.Idle) :
+    Relation.ReflTransGen (Step L c pick) ⟨g, o⟩ y ↔
+      Relation.ReflTransGen (Grid.Step L c) g y.g ∧ y.o = o := by
+  have inv : ∀ {g'}, Relation.ReflTransGen (Grid.Step L c) g g' →
+      g'.FnsAll Func.noObj ∧ g'.AtCalls c := fun hr =>
+    ⟨Grid.reach_fnsAll (fns_of hc) hr hg, Grid.reach_atCalls hr ha⟩
+  constructor
+  · intro h
+    induction h with
+    | refl => exact ⟨.refl, rfl⟩
+    | tail _ hs ih =>
+      obtain ⟨hr, e⟩ := ih
+      obtain ⟨hf, hac⟩ := inv hr
+      obtain ⟨hs', e'⟩ := (step_plain hc hf hac (e ▸ ho)).1 hs
+      exact ⟨hr.tail hs', e'.trans e⟩
+  · rintro ⟨h, e⟩
+    obtain ⟨g', o'⟩ := y
+    simp only at h e
+    subst e
+    induction h with
+    | refl => exact .refl
+    | tail hr hs ih =>
+      obtain ⟨hf, hac⟩ := inv hr
+      exact ih.tail ((step_plain (x := ⟨_, o'⟩) (y := ⟨_, o'⟩) hc hf hac ho).2 ⟨hs, rfl⟩)
+
+/-- **A start of a program without object operations runs on `OGrid` as on `Grid`**, for every
+program with `Program.noObj`, kernel, launch, arguments, memory, address choice, oracle, choice of
+the elected lane, and objects with no named-barrier arrival pending (`Objs.empty` among them):
+the states `OGrid.Step` reaches from the start's grid with those objects are the grids
+`Grid.Step` reaches, with the same objects, and at each of them every thread's step and fire is
+`Grid.advance`'s and `Grid.fire`'s, faults included. So `Grid.Safe` and every other property of
+the reachable grids of `Grid.Step` is the same property of the reachable states of `OGrid`. -/
+theorem start_reach {prog : Program} {fn : Func} {args : List Val} {m : Mem}
+    {ch : Nat → Nat} {ω : Nat → Nat → Nat} {g : Grid} {o : Objs} {y : OGrid}
+    (h : Grid.start prog fn L args m ch ω = .ok (g, c)) (hP : prog.noObj = true)
+    (ho : o.Idle) (hy : Relation.ReflTransGen (Step L c pick) ⟨g, o⟩ y) :
+    Relation.ReflTransGen (Grid.Step L c) g y.g ∧ y.o = o ∧
+      ∀ n, Lifts (y.advance L c n) (y.g.advance c n) y.o ∧
+        Lifts (y.fire L c pick n) (y.g.fire L c n) y.o := by
+  have hc : ∀ n, (c n).prog.noObj = true := fun n => (Grid.start_ctx h n).1 ▸ hP
+  have hg : g.FnsAll Func.noObj := Grid.start_fnsAll h (by
+    simp only [Program.noObj, Bool.and_eq_true] at hP; exact hP.2)
+  have ha := Grid.start_atCalls h c
+  obtain ⟨hr, e⟩ := (reach_plain hc hg ha ho).1 hy
+  have hf : y.g.FnsAll Func.noObj := Grid.reach_fnsAll (fns_of hc) hr hg
+  have hac := Grid.reach_atCalls hr ha
+  refine ⟨hr, e, fun n => ⟨advance_plain (plain_of hc hf hac n).1,
+    fire_plain (plain_of hc hf hac n).2 (e ▸ ho)⟩⟩
 
 end OGrid
 

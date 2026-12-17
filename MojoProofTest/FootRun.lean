@@ -256,7 +256,9 @@ theorem vadd_path_guard : ∀ j < 3, ∃ x a, vaddB21.2.2.effs[j]? = some x ∧ 
   obtain ⟨k, tw, hk, g, hgm, cnt, hgc⟩ := hor.resolve_right fun h =>
     h.elim (fun h => nomatch h.1.symm.trans hs) fun h =>
       h.elim (fun ⟨_, h, _⟩ => nomatch h.symm.trans hxn) fun ⟨_, _, h, _⟩ => nomatch h.symm.trans hs
-  rw [hg, List.mem_singleton] at hgm
+  have hp : Kernel.guardParts 4 [([vaddS4], .node 15, true)] = [([vaddS4], .node 15, true)] := by
+    decide +kernel
+  rw [hg, hp, List.mem_singleton] at hgm
   subst hgm
   rw [hs] at hgc
   exact ⟨_, _, hx, ha, he, hs, lbl, pc, p, hlp, ctx₁, glbl, gpc, base, idx, k, tw, hn, hk,

@@ -24,7 +24,7 @@ invariant of `Grid.Step` for every program, launch and contexts, and draws the c
 * `Grid.start_noRmw`: a start of a program with `Program.noRmw` is plain with all frames of such
   functions; `Grid.start_exempt`: every grid it reaches has no exempt pair (every program,
   kernel, launch, arguments, memory, choice and oracle).
-* `Grid.ModelSC'`, `Kernel.ModelSC` and `Kernel.Sound.sc`: the model's SC case with no premise
+* `Grid.OnlySC`, `Kernel.ModelSC` and `Kernel.Sound.sc`: the model's SC case with no premise
   on exempt pairs, for every program with `Program.noRmw` and every kernel, launch, arguments,
   memory, admission, observation and relation at which the kernel is sound (`Kernel.Sound.sc`,
   from `Kernel.Sound.consistent_sc`). MojoProof/Sem/ScCmd.lean's `model_sc` states it at named
@@ -286,7 +286,7 @@ theorem Grid.start_exempt {prog : Program} {fn : Func} {L : Launch} {args : List
 reaches under launch `L` and contexts `c`: every assignment `rd` of the bytes read that the model
 allows (`Consistent`), from every initial bytes `m₀` and written bytes `wr`, is the sequentially
 consistent one (`SC`). `Grid.ModelSC` with no premise on exempt pairs. -/
-def Grid.ModelSC' (L : Launch) (c : Nat → Ctx) (g : Grid) : Prop :=
+def Grid.OnlySC (L : Launch) (c : Nat → Ctx) (g : Grid) : Prop :=
   ∀ g', ReflTransGen (Grid.Step L c) g g' →
     ∀ (m₀ : sig.Loc → sig.Byte) (wr rd : Nat → sig.Loc → sig.Byte),
       Consistent sig (g'.mem.trace.map (Event.toCore L)).reverse m₀ wr rd →
@@ -295,11 +295,11 @@ def Grid.ModelSC' (L : Launch) (c : Nat → Ctx) (g : Grid) : Prop :=
 /-- At every address choice `ch` and oracle `ω` that `adm` admits, the launch of kernel `fn` of
 program `prog` at launch `L`, arguments `args` and memory `m` starts at a grid `g` with contexts
 `c` at which every result the memory model allows, at every grid `g` reaches, is the
-sequentially consistent one (`Grid.ModelSC'`). -/
+sequentially consistent one (`Grid.OnlySC`). -/
 def Kernel.ModelSC (prog : Program) (fn : Func) (L : Launch) (args : List Val) (m : Mem)
     (adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop) : Prop :=
   ∀ ch ω, adm ch ω →
-    ∃ g c, Grid.start prog fn L args m ch ω = .ok (g, c) ∧ Grid.ModelSC' L c g
+    ∃ g c, Grid.start prog fn L args m ch ω = .ok (g, c) ∧ Grid.OnlySC L c g
 
 /-- **A sound kernel of a program without `atomicrmw` runs in the model's SC case**, with no
 premise on exempt pairs (`Kernel.ModelSC`): for every program `prog` with `Program.noRmw`, kernel

@@ -24,7 +24,3 @@ PTX ISA's section on the instruction NVPTX lowers it to (the quote is the sectio
 ## Out of scope
 
 Members of the family the corpus does not call. The NVPTX backend's documentation of the NVVM intrinsics is not quoted (no local copy); that the intrinsic is the PTX instruction cited rests on reading the PTX ISA (docs/TRUST.md T7).
-
-## Open
-
-L2 needs a recorded GPU run of a test of the construct; there is none.

@@ -43,30 +43,3 @@ The file is LLVM 15's textual IR, as clang writes it before the NVPTX backend ru
 native build makes (step 4) and not PTX. LLVM 15 spells some forms that later versions upgrade on
 reading; the importer reads the current LangRef's forms.
 
-## The plan
-
-1. The semantic gaps, in the order the importer meets them; the shared tiles (two `addrspace(3)`
-   arrays read through generic pointers) the semantics has (`Mem.castSpace`). (a) The
-   `!nvvm.annotations` key `kernel` on a function of the default convention: a kernel is a
-   `ptx_kernel` definition (`Program.entry`), the form `llvm-as` 24 upgrades the key to. (b) `!tbaa`
-   on every access, whose meaning is aliasing undefined behavior: one tag per access is not enough
-   (two tags of sibling scalar types under one root may answer no-alias, LangRef "'tbaa' Metadata");
-   a rule that every access carries the same tag, of no immutable kind, makes the tags never answer
-   no-alias, and here every access carries `!5`. (c) `readnone` on a function, LLVM 15's spelling of
-   `memory(none)`, which the start reads (`Func.check`). (d) `llvm.nvvm.barrier0`, the block barrier
-   with no operand, absent from `Intrinsic` (newer LLVM upgrades it to
-   `barrier.cta.sync.aligned.all(0)`). (e) `llvm.fma.f32`, one rounding, which the float semantics
-   lacks and TorchLean's arithmetic has (`Arithmetic.fma`, `Kernel/Expr.lean:161`).
-   (a) and (c) are spellings; (b), (d), (e) need the semantics.
-2. `Kernel.Sound` of the imported program at `launch`'s launch: the observation is the output's
-   4096 floats; the relation, that each is, bit for bit up to NaN payloads (LangRef leaves them
-   unspecified), the store of its index in TorchLean's `Program.runBlock`
-   (`Kernel/Block.lean:195`) at the same inputs and IEEE `binary32` arithmetic, so TorchLean's
-   theorem and this one meet at the store list.
-3. The kernel's interface (TRUST T20: the parameters, the buffers' extents, the launch shape and
-   the count operand) generated from `launch` and the emitter instead of read off by hand.
-4. The deployed PTX: TorchLean's native build compiles the text with NVRTC
-   (`csrc/libtorch/nvrtc.cpp:57-58`: `--fmad=false` and `--ftz=false`, as `Kernel/Emit.lean:21`
-   requires), so a result here is about this IR. Either the launcher loads the PTX the
-   NVPTX backend makes of this module, its digest, flags, arch and ABI recorded, or the deployed
-   PTX is checked separately against the same claim; TorchLean decides which.

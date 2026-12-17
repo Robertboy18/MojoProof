@@ -234,7 +234,10 @@ def cases : List (String × String) :=
       "declare void @llvm.nvvm.fence.proxy.async.shared_cta() #0\n\
       attributes #0 = { nocallback nounwind }"),
    ("Intrinsic.trap", calls "call void @llvm.trap()" "declare void @llvm.trap() #0\n\
-      attributes #0 = { cold noreturn nounwind memory(inaccessiblemem: write) }")]
+      attributes #0 = { cold noreturn nounwind memory(inaccessiblemem: write) }"),
+   ("Intrinsic.pure", calls "%a = call float @llvm.copysign.f32(float 1.000000e+00, \
+      float -2.000000e+00)"
+      "declare float @llvm.copysign.f32(float, float)")]
 
 /-- The memory before the start of kernel text `src` and its arguments after the buffer: for a
 kernel of two parameters, a live read-only block of 64 bytes of address space 4 (the constant
@@ -348,6 +351,7 @@ Intrinsic.prefetchTensormap: returns
 Intrinsic.mbarrier: unsupported: mbarrier operation in a grid (the grid holds no mbarrier object)
 Intrinsic.bulk: returns
 Intrinsic.trap: aborts: llvm.trap: the program aborts
+Intrinsic.pure: returns
 -/
 #guard_msgs in
 #eval do

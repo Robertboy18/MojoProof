@@ -124,11 +124,12 @@ def stepsN (c : Ctx) : Nat → Thread → Mem → Option Thread
 /-- **The cross-check**: each register the summary of text `s` sets, in the order of the block,
 with its value under the summary (`SVal.eval` of its entry on the node values at the launch) and
 its value in the interpreter's frame after the summary's `len` steps from the launch
-(`stepsN`), each by `valStr`. -/
-def regsCheck (s : String) : Except String (List (Nat × String × String)) := do
+(`stepsN`), each by `valStr`, both at the payload choices `oracle` (0 by default). -/
+def regsCheck (s : String) (oracle : Nat → Nat → Nat := fun _ _ => 0) :
+    Except String (List (Nat × String × String)) := do
   let some S := summ s | throw "no summary"
-  let V ← entryV s
-  let (c, t, m) ← launch s
+  let V ← entryV s oracle
+  let (c, t, m) ← launch s oracle
   let some t' := stepsN c S.len t m | throw "the run stops"
   let f :: _ := t'.frames | throw "no frame"
   pure (S.regs.reverse.map fun (r, x) =>

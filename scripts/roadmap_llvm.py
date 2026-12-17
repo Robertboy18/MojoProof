@@ -34,13 +34,15 @@ The cards are generated, not written by hand. The inputs are:
   constant records, and have it (`corpus_file`). The gate checks the table against the build
   (`lake env lean --run scripts/L3Programs.lean --check`); this script only reads it.
 
-It writes one card per opcode the corpus uses, one per intrinsic family the corpus calls, one
-per form of inline assembly the importer accepts and one per family of forms it expands (the
-table MojoProofTest/AsmForms.lean pins: the `AsmCall` forms, L0, since the semantics faults at the
+It computes a card for each opcode the corpus uses, each intrinsic family the corpus calls, each
+form of inline assembly the importer accepts and each family of forms it expands (the table
+MojoProofTest/AsmForms.lean pins: the `AsmCall` forms, L0, since the semantics faults at the
 call, and the `PredAsm`, `ReduxAsm` and `CvtAsm` families, L0, since no row of
-MojoProofTest/Modelled.lean runs a kernel of the call), and one per construct the importer
-refuses (each distinct reason of REFUSALS.tsv, and each explicit refusal of the parser), and the
-area's README.md.
+MojoProofTest/Modelled.lean runs a kernel of the call), and each construct the importer refuses
+(each distinct reason of REFUSALS.tsv, and each explicit refusal of the parser). It writes the
+cards at L1 or above and the refused constructs' cards, and the area's README.md, which names the
+L0 constructs that are not refusals without a card: planned work is tracked privately, so a card
+says what is done and what is out of scope, not what the next level needs (`done_text`).
 
 An opcode or family card is L1 only if the semantics runs the construct: its row of
 MojoProofTest/Modelled.lean's table says `returns`, that is, the grid evaluator ran a kernel of the
@@ -48,7 +50,8 @@ construct (one block of one thread, a straight-line body) until every thread ret
 the stop that is the construct's meaning (`MEANT`: `llvm.trap`'s abort). Any other
 row (the run stops with `unsupported`, or with another fault, or does not start) makes the card
 L0, "parsed, not modelled": its `lean` is `not stated yet` and its body names the importer's
-declarations and the row. Its open work reports the row as that test kernel's failure, and joins
+declarations and the row (such a card is not written; `open_text`, which its self-test checks,
+says what it lacks). Its open work reports the row as that test kernel's failure, and joins
 the other evidence about the construct, which does not change the level: a theorem of the grid's
 step at it (`STEP_THEOREMS`, with the members of the family whose calls it covers and what it
 assumes), and the records of GPU runs of a test of one instruction whose intrinsics are members
@@ -540,15 +543,54 @@ def name_fn_regex(body: str) -> str:
     return '|'.join(alts)
 
 
+def opt_name_regex(text: str, ty: str, body: str, names: dict[str, list[str]]) -> str:
+    """A pattern for the names an option-valued name function `T → Option String` gives (`body`,
+    its cases): per case, its parts in order, a string literal as itself (an `s!` hole any
+    `[a-z0-9]+`), `(if c then "x" else "y")` as either, `toString k` as digits, `x.name` as the
+    strings of the name function of `x`'s type (read from the constructor's declaration) and `·`,
+    a mangled type, as any `[a-z0-9]+`."""
+    decl = re.search(rf'^inductive {ty}\b.*?(?=\n\S)', text, re.S | re.M).group(0)
+    args = {c: [t for vs, t in re.findall(r'\(([\w ]+) : (\w+)\)', bs) for _ in vs.split()]
+            for c, bs in re.findall(r'^  \| (\w+)((?: \([\w ]+ : \w+\))*)', decl, re.M)}
+    tok = re.compile(r'\(if \w+ then "([^"]*)" else "([^"]*)"\)|s!"([^"]*)"|"([^"]*)"'
+                     r'|toString \w+|(\w+)\.name\b|·')
+    alts = []
+    for case in re.split(r'\n  \| \.', '\n' + body)[1:]:
+        pat, expr = case.split('=>', 1)
+        c, *vs = pat.split()
+        tys = dict(zip(vs, args.get(c, [])))
+        regex = ''
+        for m in tok.finditer(' '.join(expr.split())):
+            if m.group(1) is not None:
+                regex += f'(?:{re.escape(m.group(1))}|{re.escape(m.group(2))})'
+            elif m.group(3) is not None:
+                regex += ''.join(re.escape(x) if kind == 'lit' else r'[a-z0-9]+'
+                                 for kind, x in split_template(m.group(3)))
+            elif m.group(4) is not None:
+                regex += re.escape(m.group(4))
+            elif m.group(0).startswith('toString'):
+                regex += r'[0-9]+'
+            elif m.group(5):
+                f = f'{tys.get(m.group(5))}.name'
+                assert f in names, case
+                regex += '(?:' + '|'.join(re.escape(a) for a in names[f]) + ')'
+            else:
+                regex += r'[a-z0-9]+'
+        assert regex.startswith('llvm'), case
+        alts.append(regex)
+    return '|'.join(alts)
+
+
 def template_regex(line: str, names: dict[str, list[str]],
                    fns: dict[str, str] = {}, arg_ty: dict[str, str] = {}) -> str:
     """A pattern for the names the string templates of `line` (one constructor's case of a name
     function) give: one alternative per `"llvm.` template, so a case with an `if` over two
     spellings matches both; a template followed by `++ ·` takes any suffix. A case with no
-    template whose name is a name function of its argument (`.approx f => some f.llvmName`) takes
-    the pattern of that function of the argument's type (`fns`, keyed `Approx.llvmName`, the type
-    read from the constructor's declaration, `arg_ty`)."""
-    if '"' not in line and (m := re.match(r'(\w+) (\w+) => some \2\.(\w+)\s*$', line)):
+    template whose name is a name function of its argument (`.approx f => some f.llvmName`, or
+    an option-valued one, `.pure p => p.name`) takes the pattern of that function of the
+    argument's type (`fns`, keyed `Approx.llvmName`, the type read from the constructor's
+    declaration, `arg_ty`)."""
+    if '"' not in line and (m := re.match(r'(\w+) (\w+) => (?:some )?\2\.(\w+)\s*$', line)):
         f = f'{arg_ty.get(m.group(1))}.{m.group(3)}'
         assert f in fns, line
         return f'(?:{fns[f]})$'
@@ -593,6 +635,9 @@ def families() -> dict[str, re.Pattern]:
     fns = {f: name_fn_regex(body) for f, body in
            re.findall(r'^def (\w+\.\w+) : \w+ → String\n(.*?)\n\n', t, re.S | re.M)
            if f.endswith('.llvmName')}
+    for ty, fn, body in re.findall(r'^def (?:_root_\.MojoProof\.LLVM\.)?(\w+)\.(\w+) : \w+ → '
+                                   r'Option String\n(.*?)\n\n', t, re.S | re.M):
+        fns[f'{ty}.{fn}'] = opt_name_regex(t, ty, body, names)
     decl = re.search(r'^inductive Intrinsic\b.*?(?=\n\S)', t, re.S | re.M).group(0)
     arg_ty = dict(re.findall(r'^  \| (\w+) \(\w+ : (\w+)\)', decl, re.M))
     body = def_body(t, 'def name : Intrinsic → Option String')
@@ -979,6 +1024,22 @@ def open_text(run: str, gpu=(), kernels=(), recs=(), thm=None) -> str:
     return (head + tail + scope).rstrip() + '\n'
 
 
+def done_text(run: str, gpu=(), kernels=(), recs=()) -> str:
+    """The end of a written (L1 or higher) card's body: at the top of the ladder, the scope of
+    L3 (`open_text`, under `## Open`); below it, the records of GPU runs of one instruction of it
+    (`instruction_records`, under `## GPU runs`), which do not change the level; else nothing.
+    What the next level needs is not written: planned work is tracked privately."""
+    if run == 'returns' and gpu and kernels:
+        return '\n## Open\n\n' + open_text(run, gpu, kernels)
+    inst = ''.join(
+        f'{rel}:{line} records a GPU run, on {g}, of a test kernel of one instruction that calls '
+        + ', '.join(f'`{n}`' for n in ns) + '; it is not a corpus kernel, so the rule of L2 (a '
+        'record of a corpus kernel whose IR uses the construct) does not count it. '
+        for rel, line, ns, g in recs)
+    return '\n## GPU runs\n\n' + inst.rstrip() + '\n' if run == 'returns' and not gpu and inst \
+        else ''
+
+
 def checker_text(entries: list[str]) -> str:
     if not entries:
         return 'The block checker has no entry for it.'
@@ -1101,8 +1162,7 @@ def generate() -> dict[str, str]:
                 'same parser case, but no corpus file exercises them. That the semantics gives '
                 f'`{kw}` the meaning LLVM gives it rests on reading LangRef (docs/TRUST.md T7), '
                 + ('and on the GPU runs above for their inputs, ' if gpu else '')
-                + 'not on a check against LLVM.\n\n'
-                '## Open\n\n' + open_text(run, gpu, kernels))
+                + 'not on a check against LLVM.\n' + done_text(run, gpu, kernels))
         out[f'cards/{cid}.md'] = card(cid, title, ref_of(anchor), lean, sorted(files),
                                       ['MojoProofTest.Rule', 'MojoProofTest.Corpus',
                                        'MojoProofTest.Modelled'], body, gpu, kernels)
@@ -1169,8 +1229,8 @@ def generate() -> dict[str, str]:
                    'the PTX ISA (docs/TRUST.md T7' + (', T10' if fam == 'rsqrtApprox' else '')
                    + ').' if anchor in PTX_ANCHORS else
                    'That the semantics gives the family the meaning LLVM gives it rests on reading '
-                   'LangRef (docs/TRUST.md T7).') + '\n\n'
-                '## Open\n\n' + open_text('returns' if ok else run, gpu, kernels, recs, thm))
+                   'LangRef (docs/TRUST.md T7).') + '\n'
+                + done_text('returns' if ok else run, gpu, kernels, recs))
         out[f'cards/{cid}.md'] = card(cid, title, ref_of(anchor), lean, sorted(files),
                                       ['MojoProofTest.Rule', 'MojoProofTest.Corpus',
                                        'MojoProofTest.Modelled'], body, gpu, kernels)
@@ -1279,9 +1339,7 @@ def generate() -> dict[str, str]:
                 f'string holds.\n\n'
                 f'## Corpus\n\n{corpus_text(files, total)}\n\n'
                 '## Out of scope\n\nEverything: no Lean model exists, and the files that call it '
-                'are not imported.\n\n'
-                '## Open\n\nA model of the instruction (an intrinsic family with a stated '
-                'contract) before the importer can accept these files.\n')
+                'are not imported.\n')
         out[f'cards/{cid}.md'] = card(cid, title, ref_of(anchor), [], files,
                                       ['MojoProofTest.Corpus'], body)
         items.append((cid, title, 'refused', False, [], []))
@@ -1296,12 +1354,13 @@ def generate() -> dict[str, str]:
                 f'`{kw}`; the atomic form is described in the same section.\n\n'
                 '## Corpus\n\nNo corpus file uses it: the corpus check would refuse such a file, '
                 'and tests/corpus/REFUSALS.tsv gives no such reason.\n\n'
-                '## Out of scope\n\nEverything: no Lean model exists.\n\n'
-                '## Open\n\nA model of the atomic load and store orderings, if a kernel needs '
-                'them.\n')
+                '## Out of scope\n\nEverything: no Lean model exists.\n')
         out[f'cards/{cid}.md'] = card(cid, title, ref_of(f'{kw}-instruction'), [], [],
                                       ['MojoProofTest.Corpus'], body)
         items.append((cid, title, 'refused', False, [], []))
+    for cid, _, g, ok, _, _ in items:
+        if not ok and g != 'refused':
+            del out[f'cards/{cid}.md']   # L0 and not a refusal: planned work, tracked privately
     out['README.md'] = readme(items, total, ops, sorted(records), proved)
     return out
 
@@ -1314,7 +1373,8 @@ def readme(items, total, ops, records, proved) -> str:
             '' if ok or g == 'refused' else \
             f' (expanded by the importer, no row of {MODELLED})' if g == 'expanded' else \
             ' (parsed, not modelled)'
-        groups[g].append(f'- [{cid}](cards/{cid}.md): {title}{note}')
+        if ok or g == 'refused':   # the L0 constructs that are not refusals have no card
+            groups[g].append(f'- [{cid}](cards/{cid}.md): {title}{note}')
     constructs = [(cid, ok) for cid, _, g, ok, _, _ in items if g in ('opcode', 'intrinsic')]
     asm = [cid for cid, _, g, _, _, _ in items if g == 'asm']
     expanded = [cid for cid, _, g, _, _, _ in items if g == 'expanded']
@@ -1322,6 +1382,11 @@ def readme(items, total, ops, records, proved) -> str:
 
     def codes(cs):
         return ' and '.join(', '.join(f'`{c}`' for c in cs).rsplit(', ', 1))
+
+    def named(cids):
+        """The constructs of the cards `cids`, by the first code span of their titles."""
+        title = {cid: t for cid, t, _, _, _, _ in items}
+        return list(dict.fromkeys(re.search(r'`([^`]*)`', title[c]).group(1) for c in cids))
     l2 = sum(bool(gpu) for _, _, _, _, gpu, _ in items)
     l3 = sum(bool(ks) for _, _, _, _, _, ks in items)
     l1 = sum(ok for _, ok in constructs)
@@ -1334,20 +1399,21 @@ def readme(items, total, ops, records, proved) -> str:
                 '`MojoProof.Sem.intrinsic` gives it a meaning, and the grid evaluator runs a '
                 f'kernel of it to the end ({MODELLED}); the card repeats the block checker\'s '
                 'rules and refusals for its constructors. '
-                + (('The ' + ' and '.join(', '.join(f'`{c}`' for c in unmodelled).rsplit(', ', 1))
-                    + ' card'
-                    + ('s are' if len(unmodelled) > 1 else ' is')
-                    + ' L0, parsed but not modelled: the semantics stops a run at the construct. ')
+                + (('The construct' + ('s ' if len(unmodelled) > 1 else ' ')
+                    + codes(named(unmodelled))
+                    + (' are' if len(unmodelled) > 1 else ' is')
+                    + ' parsed but not modelled: the semantics stops a run at the construct. ')
                    if unmodelled else '')
-                + (('The accepted inline asm card' + ('s ' if len(asm) > 1 else ' ')
-                    + codes(asm)
-                    + (' are' if len(asm) > 1 else ' is') + ' L0: the importer accepts the call, '
-                    'and `MojoProof.Sem.exec` stops a run at it. ') if asm else '')
-                + (('The card' + ('s ' if len(expanded) > 1 else ' ') + codes(expanded)
-                    + (' are' if len(expanded) > 1 else ' is') + ' L0 too: the importer '
-                    'expands those calls into instructions or intrinsic calls the semantics '
-                    f'reads, and {MODELLED} runs no kernel of the call itself. ')
+                + (('The importer accepts the inline asm form' + ('s ' if len(asm) > 1 else ' ')
+                    + codes(named(asm)) + ', and `MojoProof.Sem.exec` stops a run at '
+                    + ('each. ' if len(asm) > 1 else 'it. ')) if asm else '')
+                + (('It expands the inline asm famil' + ('ies ' if len(named(expanded)) > 1
+                                                          else 'y ')
+                    + codes(named(expanded)) + ' into instructions or intrinsic calls the '
+                    f'semantics reads, and {MODELLED} runs no kernel of the call itself. ')
                    if expanded else '')
+                + ('These are L0, and have no card here: planned work is tracked privately. '
+                   if unmodelled or asm or expanded else '')
                 + 'The refused constructs are L0. '
                 + (f'{l2} of the L1 cards are L2: a record of a GPU run that agrees with the '
                    'evaluator ran a corpus kernel whose IR uses the construct ('
@@ -1381,8 +1447,8 @@ def readme(items, total, ops, records, proved) -> str:
         '',
         f'The LLVM IR the {total} corpus files use: every opcode the importer reads that some '
         'corpus file uses, every intrinsic family some corpus file calls, every form of inline '
-        f'assembly the importer accepts (the table {ASM_FORMS} pins: a card per `AsmCall` form '
-        'and one per family the importer expands), and every construct the importer refuses. '
+        f'assembly the importer accepts (the table {ASM_FORMS} pins: the `AsmCall` forms and '
+        'the families the importer expands), and every construct the importer refuses. '
         'The corpus '
         'IR declares no LLVM version (it has no `llvm.ident`); the '
         'cards cite the LangRef and PTX ISA versions the semantics was read from (LangRef '
@@ -1391,7 +1457,8 @@ def readme(items, total, ops, records, proved) -> str:
         f'until every thread returns, the row `returns` of the table {MODELLED} pins (its build '
         'checks the table), or, for `llvm.trap`, whose meaning is to abort, until the run aborts '
         'at the call. A construct the importer reads and the semantics stops at (with '
-        '`unsupported` or another fault) is L0, parsed but not modelled, and its card says so.',
+        '`unsupported` or another fault) is L0, parsed but not modelled. A card is written for '
+        'each construct at L1 or above and each refused construct.',
         '',
         '## Items',
         '',
@@ -1403,11 +1470,8 @@ def readme(items, total, ops, records, proved) -> str:
         '',
         *groups['intrinsic'],
         '',
-        '### Accepted inline assembly',
-        '',
-        *groups['asm'],
-        *groups['expanded'],
-        '',
+        *(['### Accepted inline assembly', '', *groups['asm'], *groups['expanded'], '']
+          if groups['asm'] or groups['expanded'] else []),
         '### Refused constructs',
         '',
         *groups['refused'],
@@ -1426,23 +1490,6 @@ def readme(items, total, ops, records, proved) -> str:
         '## Coverage in MojoProof',
         '',
         coverage,
-        '',
-        '## Next steps',
-        '',
-        '- A recorded GPU run of a kernel that uses the construct, for L2 of the L1 cards that '
-        'are not L2.',
-        *(['- A proved kernel (a kernel card with L2 evidence) with a theorem about a program '
-           'whose IR uses the construct, for L3 of the L2 cards that are not L3.']
-          if l3 < l2 else []),
-        *(['- A semantics of the constructs parsed but not modelled ('
-           + ', '.join(f'`{c}`' for c in unmodelled) + '), for L1.'] if unmodelled else []),
-        *([f'- A model of the refused inline asm ({codes(refused_asm)}), so the refused files '
-           'import.'] if refused_asm else []),
-        *([f'- A semantics of the accepted inline asm ({codes(asm)}) in the grid, and rows of '
-           f'{MODELLED} for the expanded families ({codes(expanded)}), for L1 of their '
-           'cards.'] if asm or expanded else []),
-        '- The block checker\'s refusals listed in each card, which bound what a proved kernel '
-        'can use today.',
         '',
     ])
 

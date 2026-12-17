@@ -120,7 +120,7 @@ def relabelNode (a b : Nat) : SNode → SNode
     .gepAfter l pc (relabel a b x) (relabel a b y) (es.map (relabelEff a b))
   | .gepNAfter l pc x ys es =>
     .gepNAfter l pc (relabel a b x) (ys.map (relabel a b)) (es.map (relabelEff a b))
-  | .callAt l pc xs => .callAt l pc (xs.map (·.map (relabel a b)))
+  | .callAt l pc n xs => .callAt l pc n (xs.map (·.map (relabel a b)))
   | .arg x => .arg (relabel a b x)
   | .selectR w c x y => .selectR w (relabel a b c) (relabel a b x) (relabel a b y)
 

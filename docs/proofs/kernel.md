@@ -830,8 +830,6 @@ in it are the ones `mojo_kernel` generates, and the run in bounds is by hand. It
 
 **What remains.**
 
-- The naive kernel's roadmap card: its L3 and L4 evidence from `NaiveKernel.matmul_nanEq` and
-  `NaiveKernel.matmul_error`, and a GPU run for L1.
 - The run of a thread in bounds is not generated. The `mat` clause (the next section)
   generates the call of `Kernel.sound_mat` (13) and the run of a thread out of bounds
   (`naive.out`), so `naive_sound` is one term. `RunIn` (MojoProofTest/NaiveSpec.lean) takes the

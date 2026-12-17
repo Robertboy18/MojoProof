@@ -57,5 +57,4 @@ raise no level.
 **Out of scope.** Other rounding modes and the floating-point environment (LLVM's default
 assumes neither changes), and `frem`.
 
-**Open.** The construct ladder's top level. A GPU run of an `fdiv` and of other formats would
-test more of the rule. Ref: quote to be added.
+**Open.** The construct ladder's top level. Ref: quote to be added.

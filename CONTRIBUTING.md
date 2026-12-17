@@ -6,14 +6,11 @@
 adding it to the corpus, importing it, writing its specification and running `mojo_kernel`.
 `docs/kernel.md` and `docs/tactics.md` are the reference for the command and the tactics.
 `AGENTS.md` has the same steps and the rules below as a checklist for automated agents.
-`docs/help-wanted.md` lists nine small Modular kernels of the corpus to start from: what is proved
-of each today, what blocks the rest, the TorchLean specification each needs, and the command that
-checks it locally.
 
 ## Building and checking
 
 You need [elan](https://github.com/leanprover/elan) (it installs the toolchain that
-`lean-toolchain` names, Lean 4 v4.36.0), git and python3. Mojo is needed only to add a kernel to
+`lean-toolchain` names, Lean 4 v4.37.0), git and python3. Mojo is needed only to add a kernel to
 the corpus, and graphviz 2.44.0 (`dot`) only to regenerate or check the dependency documents:
 `deps.py check` compares the rendered SVGs byte for byte, and they record that version.
 
@@ -22,6 +19,7 @@ lake exe cache get        # prebuilt Mathlib files
 lake build                # the default targets: MojoProof (the core included), MojoProofKernels
 lake build MojoProofTest  # every test module
 lake test                 # the test runner mojoproof_test
+lake build GPUCore GPUCoreTest  # GPUCore and its tests (not default; the lint tests take about an hour)
 lake env lean --run scripts/Audit.lean
 python3 scripts/cited.py
 python3 scripts/corpus.py check

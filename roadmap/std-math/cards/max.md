@@ -24,7 +24,3 @@ float32 `maxnum` and `i64` `smax`, as the corpus IR calls them.
 ## Out of scope
 
 Which source call produced each intrinsic call. `pop.max` is lowered by the compiler, which we cannot see, and the IR does not say whether the call was `std.math.max` or another `max`. Boolean and unsigned `max`, and the variadic overload (math.mojo:3308).
-
-## Open
-
-L2 needs a recorded GPU run of a test of the construct; there is none.

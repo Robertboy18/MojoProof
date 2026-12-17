@@ -24,7 +24,3 @@ level: L1
 ## Out of scope
 
 Float `min` (`llvm.minnum`), which the corpus does not call. As for `max`, which source call produced each `smin` is not traced, since the lowering is the compiler's.
-
-## Open
-
-L2 needs a recorded GPU run of a test of the construct; there is none.

@@ -117,10 +117,7 @@ core events are accesses of the one proxy and the rendezvous of a block's barrie
 * `Kernel.Sound.consistent_sc` (MojoProof/Sem/KernelSC.lean): for every sound kernel and every
   admitted address choice and oracle, the launch starts at a grid at which the model allows only
   the sequentially consistent result (`Grid.ModelSC`), at every reachable grid whose trace has no
-  exempt pair. MojoProofTest/MemModelGrid.lean: `vadd128_model_sc` at the Triton `vadd128` kernel,
-  for every launch, arguments and memory whose known bytes are in range and every choice and
-  oracle that `vadd128_safe`'s admission admits; `vadd128_model_sc_at` at one launch of 128
-  threads. The exempt-pair premise is not discharged there; it is in the next section.
+  exempt pair. The exempt-pair premise is discharged in the next section.
 * `asyncEvs` (MojoProof/Sem/AsyncEv.lean): a recorded run of a thread's copies (operations and
   landings, each copy named by its job number) as events; `wait_group n` acquires the jobs of the
   groups other than the `n` most recent. `land_wait_hb`: on every trace, a job's write, the
@@ -150,8 +147,7 @@ core events are accesses of the one proxy and the rendezvous of a block's barrie
   specification theorems (`Kernels.vadd.correct`, `NaiveKernel.correct`,
   `GemvSound.kernel_sound_any`, `GevmSound.kernel_sound`) and at five more footprint families: 21
   corollaries, each covering what its theorem covers. None of these programs has an `atomicrmw`,
-  so none keeps the premise; `Triton.vadd128_safe.safe.sc` and `Triton.vadd128_safe_at.sc` are
-  `vadd128_model_sc` and `vadd128_model_sc_at` without it.
+  so none keeps the premise.
 
 ## Job numbers for `Async` (MojoProof/Sem/AsyncJobs.lean)
 

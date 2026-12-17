@@ -1062,8 +1062,8 @@ theorem Kernel.total_congr {P : Program} {fn : Func} {fuel : Nat} {sc : List Nat
 kernel, fuel, scalars' parameters, context `ctx` and operand `x` that `Kernel.total` accepts,
 whose node is `nd` of the block heading `c` (`Kernel.nodeOf`), of a kind `Kernel.stepKind`
 takes: each operand of `nd` that `Kernel.total`'s induction reads (`Kernel.totalOps`) is one
-`Kernel.wordW` reads at depth 8 in `c` (an integer operation's, an `icmp`'s and a cast's; a
-call, a float literal and a constant have none). -/
+`Kernel.wordW` reads at depth 8 in `c` (an integer operation's, an `icmp`'s, a cast's and a
+minimum's or maximum's; a call, a float literal and a constant have none). -/
 theorem Kernel.total_ops {P : Program} {fn : Func} {fuel : Nat} {sc : List Nat}
     {ctx c : List Summary} {x : SVal} {nd : SNode} (h : Kernel.total P fn fuel sc ctx x = true)
     (hnd : Kernel.nodeOf fuel ctx x = some (c, nd)) (hk : Kernel.stepKind nd = true) :
@@ -1089,6 +1089,12 @@ theorem Kernel.total_ops {P : Program} {fn : Func} {fuel : Nat} {sc : List Nat}
     simp only [Kernel.totalOps, List.mem_singleton] at hy
     subst hy
     exact h.2
+  | minmax sg mx a b =>
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    simp only [Kernel.totalOps, List.mem_cons, List.not_mem_nil, or_false] at hy
+    rcases hy with rfl | rfl
+    · exact h.1
+    · rw [← h.2]; exact h.1
   | _ => first | (simp [Kernel.totalOps] at hy; done) | simp [Kernel.stepKind] at hk
 
 /-- **A node `Kernel.total` accepts has a value**, under the premises of `Kernel.wordW_val`, for

@@ -358,8 +358,7 @@ for its numbers. The rules got stricter on Nov 29: before, a theorem counted wit
 a witness the Lean kernel checked at a run that passes the address check. So the step from 4 to 3 on Nov 29 is
 not a lost proof. The <a href="roadmap/index.html">roadmap</a> shows its cards day by day since Nov 22.</figcaption>
 </figure>
-<p>Want to move one of these? The <a href="docs/help-wanted.html">help-wanted page</a> lists small kernels
-that are ready to try, and <a href="guide/index.html">How to contribute</a> says how.</p>'''
+<p>Want to move one of these? <a href="guide/index.html">How to contribute</a> says how.</p>'''
 
 
 CSS = '''

@@ -176,7 +176,7 @@ theorem SNode.eval_congr {V : Valuation} {vs vs' : List (Except Fault Val)} {nd 
     simp only [SNode.eval, SNode.evalMore, h a (by simp [SNode.opnds]),
       mapM_congr fun x hx => h x (List.mem_append_left _ (List.mem_cons_of_mem _ hx)),
       hr (ys := a :: is) (es := es) h]
-  | callAt _ _ xs =>
+  | callAt _ _ _ xs =>
     have hz : ∀ args : List (TValue × List Attr),
         (xs.zip args).mapM (SVal.argEval V vs) = (xs.zip args).mapM (SVal.argEval V vs') :=
       fun _ => mapM_congr fun q hq => by

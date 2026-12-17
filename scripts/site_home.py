@@ -193,13 +193,14 @@ def home_body(site) -> str:
                  for n, w, h in stats(site))
     why_mojo = readme_section(site, 'Why Mojo')
     why_ver = readme_section(site, 'Why verification')
+    import roadmap_history
     import site_coverage
     import site_progress
     import site_roadmap
     ks = site_progress.kernels(site)
     pc = site_progress.counts(ks)
     rm_total = sum(len(a['cards']) for a in site.areas)
-    rm_done = sum(1 for a in site.areas for c in a['cards'] if c.get('next') == 'top level')
+    rm_done = sum(1 for a in site.areas for c in a['cards'] if roadmap_history.done(c))
     return f'''
 <section class="hero">
 <h1>MojoProof</h1>

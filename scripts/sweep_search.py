@@ -39,13 +39,17 @@ its row's reason that the search ran over the limit, and a fresh one goes on aft
 `<state>/search.tsv` (`file, sha256, kernel, revision, witness, theorem, reason`); then each
 theorem file checked by `lake env lean <file>` (`CHECK`), at most `--workers` at a time, each in a
 session of its own and ended with it at `--limit` seconds; `<state>/searched.tsv` (`SEARCH_COLS`)
-gets each row's outcome: `proved` only when the check exits 0 with no error and its output holds
+gets each row's outcome (rows and checks an earlier run left at the revision reused: `held_rows`,
+`checked`; so a run ended part way, by its caller's timeout say, goes on where it stopped, and a
+new revision searches every row again): `proved` only when the check exits 0 with no error and its output holds
 the file's completion record (`sweep_proofs.record`: `<name>.safe_at` in the environment on no
 axiom beyond `propext`, `Classical.choice` and `Quot.sound`; the file's `#guard_msgs` pin both
 theorems' axioms, so another axiom or `sorry` is an error), else `automation failure` with the
 search's reason or the check's (`sweep_proofs.outcome`). A proved row's reason names `<name>.fam`
 when the file pins its axioms, else the file's reason there is no theorem for every launch
-(`every`). The step runs at the tree it is started
+(`every`); an unproved row's reason says where the check's `decide` got stuck (`stuck`). The
+step prints, per mode (`mode_of`), the rows Safe at every launch, Safe at one launch, with no
+witness and with a failed check (`scope`). The step runs at the tree it is started
 in and checks with the `lean` of that tree's toolchain, which T1 trusts; unlike the witness step
 it does not snapshot the modules the check loads, so a build of the tree during the step is not
 detected: run it on a built tree that nothing else writes.
@@ -97,6 +101,81 @@ def theorem_path(state: pathlib.Path, sha: str, digest: str) -> pathlib.Path:
 def sha_of(p: pathlib.Path) -> str | None:
     """The SHA-256 of `p`'s bytes, or None when it is no file."""
     return hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else None
+
+
+def mode_of(reason: str) -> str | None:
+    """The search's mode of an attempt's reason, as SafeSweep.lean's `searchMode` reads it:
+    `paths` (step 4's `the mode applies`), `walk` (`; the walk mode applies (`) or `run`
+    (`, and the run mode applies: `); None for any other reason."""
+    if reason.startswith('the mode applies'):
+        return 'paths'
+    if '; the walk mode applies (' in reason:
+        return 'walk'
+    if ', and the run mode applies: ' in reason:
+        return 'run'
+    return None
+
+
+# the classes of a searched row's outcome that the step counts per mode, in the order printed
+SCOPES = ['Safe at every launch', 'Safe at one launch', 'no witness', 'check failed']
+
+
+def scope(o: str, why: str) -> str:
+    """The class of a searched.tsv row's outcome `o` and reason `why` (`SCOPES`): a proved row
+    whose reason names `<name>.fam` (`EVERY`) is Kernel.Safe at every launch of the footprint's
+    launch test, any other proved row at its searched launch; an unproved row has no witness when
+    its reason is the search's (`the witness search: ...`, no theorem written), else its theorem's
+    check failed."""
+    if o == CHECK_OK:
+        return SCOPES[0] if '.fam, Kernel.Safe at every launch' in why else SCOPES[1]
+    return SCOPES[2] if not why.startswith('the witness:') else SCOPES[3]
+
+
+def stuck(log: str) -> str:
+    """Where a failed check's `decide` stopped, from Lean's `Reduction got stuck at` and the term
+    after it (its first 240 characters, spaces collapsed), as a clause after the check's reason;
+    empty when the log has none."""
+    m = re.search(r'Reduction got stuck at\n((?:[ \t]+[^\n]*\n?)+)', log)
+    return f' (reduction stuck at `{" ".join(m.group(1).split())[:240]}`)' if m else ''
+
+
+def unique(rows: list[str]) -> list[str]:
+    """The search rows `rows` with only the first row of each (file, sha256, kernel), in order."""
+    seen, out = set(), []
+    for l in rows:
+        k = tuple(l.split('\t')[:3])
+        if k not in seen:
+            seen.add(k)
+            out.append(l)
+    return out
+
+
+def held_rows(state: pathlib.Path, rev: str) -> list[str]:
+    """The search rows at revision `rev` that an earlier run of the step left: search.tsv's, then
+    the complete rows of the shards a run ended before its merge left (`shard_rows`), one per
+    (file, sha256, kernel) (`unique`). A row whose theorem file no longer hashes to its name is
+    dropped, so it is searched again. The step seeds every worker's shard with them, and
+    SafeSweep.lean's `searchAll` skips the rows its shard holds."""
+    texts = [state / 'search.tsv'] + sorted(state.glob('search.*.tsv'))
+    rows = [l for f in texts if f.is_file() for l in shard_rows(f.read_text())]
+    return unique([l for l in rows if (r := l.split('\t'))[3] == rev and
+                   (r[5] == '-' or sha_of(theorem_path(state, r[1], r[5])) == r[5])])
+
+
+def checked(state: pathlib.Path, rev: str) -> dict[str, tuple[str, str, str, str]]:
+    """searched.tsv's checks at revision `rev` by theorem digest (outcome, reason, seconds, peak
+    kB), each only while the theorem file hashes to its name and the check ended by itself (not
+    over the limit, not by a signal), so a later run of the step reuses it and does not check that
+    file again."""
+    f = state / 'searched.tsv'
+    out = {}
+    for r in read_tsv_text(f.read_text()) if f.is_file() else []:
+        if r.get('revision') != rev or r.get('theorem', '-') == '-' or \
+                'did not end within' in r['reason'] or 'ended by a signal' in r['reason']:
+            continue
+        if sha_of(theorem_path(state, r['sha256'], r['theorem'])) == r['theorem']:
+            out[r['theorem']] = (r['outcome'], r['reason'], r['seconds'], r['peak_kb'])
+    return out
 
 
 def run_workers(root: pathlib.Path, cmds: list[list[str]], logs: list[pathlib.Path],
@@ -183,15 +262,18 @@ def search_workers(root: pathlib.Path, state: pathlib.Path, cmds: list[list[str]
 # the clause a proved row's reason gets when its theorem file pins `<name>.fam`
 EVERY = ('; and {n}.fam, Kernel.Safe at every launch of the footprint\'s launch test and every '
          'arguments and memory of its caller\'s side (Kernel.Foot.Pre)')
-# the comment a theorem file holds when `mojo_safe` does not take the footprint's route
+# the comment a theorem file holds when `mojo_safe` does not take the footprint's route and
+# `mojo_foot`'s tests fail
 NO_EVERY = re.compile(r'^/-! No theorem for every launch: (.*)\. -/$', re.M)
 
 
 def every(text: str, want: str | None) -> str:
     """The clause of a proved theorem file's reason for every launch: `EVERY` when the file pins
     the axioms of `<name>.fam` (`want`, the completion record, names the theorem), the theorem for
-    every launch that `mojo_safe` adds on the footprint's route; else the file's `NO_EVERY`
-    comment, why it has none (SafeSweep.lean's `famWhy`); else nothing."""
+    every launch that `mojo_safe` adds on the footprint's route, or that `mojo_foot <name>.fam`
+    adds with the footprint's own witness when the route is not taken at the searched launch;
+    else the file's `NO_EVERY` comment, why it has neither (SafeSweep.lean's `famWhy` and
+    `footCmdWhy`); else nothing."""
     n = want.split(' ')[-2] if want else None
     if n and f'#print axioms {n}.fam\n' in text:
         return EVERY.format(n=n)
@@ -208,8 +290,9 @@ def peak(log: str) -> str:
 def cmd_search(state: pathlib.Path, files: pathlib.Path, rev: str, here: str, root: pathlib.Path,
                workers: int, limit: float) -> int:
     """The search step (module docstring) at revision `rev` and tree `here`, from the repository
-    `root`: the workers, the merge into search.tsv, the checks and searched.tsv. Prints each
-    worker's exit, time and peak RSS, and the counts."""
+    `root`: the workers (their shards seeded with `held_rows`), the merge into search.tsv, the
+    checks not `checked` before and searched.tsv. Prints each worker's exit, time and peak RSS,
+    the counts and the counts per mode (`scope`)."""
     if not 1 <= workers <= 8:
         print('search: --workers must be 1 to 8')
         return 2
@@ -218,10 +301,12 @@ def cmd_search(state: pathlib.Path, files: pathlib.Path, rev: str, here: str, ro
         return 1
     runs = state / 'search_runs' / time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
     runs.mkdir(parents=True)
+    prior = held_rows(state, rev)
+    for f in state.glob('search.*.tsv*'):
+        f.unlink()
     for i in range(workers):
-        for f in (state / f'search.{i}.tsv', state / f'search.{i}.tsv.at'):
-            if f.is_file():
-                f.unlink()
+        (state / f'search.{i}.tsv').write_text('\t'.join(SEARCH_HEAD) + '\n'
+                                               + ''.join(l + '\n' for l in prior))
     cmds = [SEARCH + [str(state), str(files), rev, f'{i}/{workers}'] for i in range(workers)]
     res = search_workers(root, state, cmds, [runs / f'search.{i}.log' for i in range(workers)],
                          rev, limit)
@@ -230,24 +315,31 @@ def cmd_search(state: pathlib.Path, files: pathlib.Path, rev: str, here: str, ro
     if any(code != 0 for code, _, _ in res):
         print(f'search: a worker failed; search.tsv and searched.tsv unchanged (logs in {runs})')
         return 1
-    rows = [l for i in range(workers)
-            for l in shard_rows((state / f'search.{i}.tsv').read_text())]
+    rows = unique(prior + [l for i in range(workers)
+                           for l in shard_rows((state / f'search.{i}.tsv').read_text())])
     (state / 'search.tsv').write_text('\t'.join(SEARCH_HEAD) + '\n'
                                       + ''.join(l + '\n' for l in rows))
     for i in range(workers):
         (state / f'search.{i}.tsv').unlink()
         (state / f'search.{i}.tsv.at').unlink(missing_ok=True)
     found = [dict(zip(SEARCH_HEAD, l.split('\t'))) for l in rows]
-    todo = [r for r in found if r['theorem'] != '-']
+    done = checked(state, rev)
+    todo = [r for r in found if r['theorem'] != '-' and r['theorem'] not in done]
     checks = run_workers(root, [CHECK + [str(theorem_path(state, r['sha256'], r['theorem']))]
                                 for r in todo],
                          [runs / f'check.{r["theorem"]}.log' for r in todo], limit, workers)
     by = dict(zip((r['theorem'] for r in todo), checks))
     out = ['\t'.join(SEARCH_COLS)]
     counts: dict[str, int] = {}
+    modes = {(a['file'], a['sha256'], a['kernel']): mode_of(a.get('reason', ''))
+             for a in read_tsv_text((state / 'attempts.tsv').read_text())
+             if a.get('revision') == rev}
+    per: dict[str, dict[str, int]] = {}
     for r in found:
         if r['theorem'] == '-':
             o, why, secs, kb = 'automation failure', r['reason'], '-', '-'
+        elif r['theorem'] in done:
+            o, why, secs, kb = done[r['theorem']]
         else:
             code, s, log = by[r['theorem']]
             want = record(theorem_path(state, r['sha256'], r['theorem']).read_bytes())
@@ -256,15 +348,23 @@ def cmd_search(state: pathlib.Path, files: pathlib.Path, rev: str, here: str, ro
             if o == CHECK_OK:
                 why = f'the searched witness `{r["witness"]}`' + every(
                     theorem_path(state, r['sha256'], r['theorem']).read_text(), want)
+            else:
+                why += stuck(log)
             secs, kb = f'{s:.0f}', peak(log)
         counts[o] = counts.get(o, 0) + 1
+        m = per.setdefault(modes.get((r['file'], r['sha256'], r['kernel'])) or '?', {})
+        k = scope(o, why)
+        m[k] = m.get(k, 0) + 1
         out.append('\t'.join([r['file'], r['sha256'], r['kernel'], r['revision'], o, why,
                               r['theorem'], secs, kb]))
     (state / 'searched.tsv.new').write_text('\n'.join(out) + '\n')
     os.replace(state / 'searched.tsv.new', state / 'searched.tsv')
     print(f'search at checker revision {rev}, tree {here}: {len(found)} rows, '
           f'{len(todo)} theorems checked; '
-          + ', '.join(f'{o} {n}' for o, n in sorted(counts.items())) + f' (logs in {runs})')
+          + ', '.join(f'{o} {n}' for o, n in sorted(counts.items())) + f' (logs in {runs}); '
+          f'{len(prior)} rows and {len(done)} checks of an earlier run at the revision reused')
+    for m in sorted(per):
+        print(f'search, {m} mode: ' + ', '.join(f'{k} {per[m].get(k, 0)}' for k in SCOPES))
     return 0
 
 
@@ -304,7 +404,9 @@ def applied(attempts: list[dict], pr: dict) -> list[dict]:
 def part_search(env: dict) -> dict:
     """The self-test's part (scripts/safe_sweep_test.py): `shard_rows` drops a cut row and the
     header; `UNCHOSEN` removes the three modes' clauses; `applied` proves an unproved row at its
-    key and leaves a proved one and another key's as they are."""
+    key and leaves a proved one and another key's as they are; `mode_of` reads the three modes and
+    no other; `scope` gives each class; `stuck` reads Lean's stuck term; `unique` keeps a key's
+    first row."""
     check = env['check']
     t = '\t'.join(SEARCH_HEAD) + '\n' + '\t'.join('abcdefg') + '\n' + 'a\tb\n'
     check('search: shard_rows', shard_rows(t), ['\t'.join('abcdefg')])
@@ -324,4 +426,16 @@ def part_search(env: dict) -> dict:
           'reason': 'z'}]
     check('search: applied', applied(a, {('s', 'k', 'r'): (CHECK_OK, 'w')}),
           [dict(a[0], outcome=CHECK_OK, reason='the mode applies: x; w'), a[1], a[2]])
+    check('search: mode_of', [mode_of(r) for r in [
+        'the mode applies (4 blocks, 2 paths): x', 'a loop at block %5; the walk mode applies (9 '
+        'blocks): x', 'calls of defined functions (@f 1) in 1 block: x, and the run mode applies: '
+        'y', 'outside the fragment: x']], ['paths', 'walk', 'run', None])
+    check('search: scope', [scope(o, w) for o, w in [
+        (CHECK_OK, 'the searched witness `w`' + EVERY.format(n='n')), (CHECK_OK, 'the searched '
+         'witness `w`'), ('automation failure', 'the witness search: x'),
+        ('automation failure', 'the witness: the check failed: x')]], SCOPES)
+    check('search: stuck', [stuck('e\nReduction got stuck at\n  match\n    f  x\nnext:1:2: e'),
+                            stuck('error: x')], [' (reduction stuck at `match f x`)', ''])
+    check('search: unique', unique(['a\tb\tc\t1', 'a\tb\tc\t2', 'a\tb\td\t3']),
+          ['a\tb\tc\t1', 'a\tb\td\t3'])
     return {}

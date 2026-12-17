@@ -600,7 +600,7 @@ theorem cell_ptr :
         intro h
         cases h)
       rfl rfl strVc_reg (by simp) strVc_pin.1 strVc_pin.2 (i := 5) (by decide +kernel)
-      (by decide +kernel) cellPre (List.mem_singleton_self _)
+      (by decide +kernel) cellPre (List.mem_singleton_self _) (.refl _)
   have hb : Kernel.argBlock offFn cellArgs strE.param = some 1 := by decide +kernel
   rw [hb, Option.some.injEq] at hc
   subst hc

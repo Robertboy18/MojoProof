@@ -25,6 +25,6 @@ PTX ISA's section on the instruction NVPTX lowers it to (the quote is the sectio
 
 Members of the family the corpus does not call. The NVPTX backend's documentation of the NVVM intrinsics is not quoted (no local copy); that the intrinsic is the PTX instruction cited rests on reading the PTX ISA (docs/TRUST.md T7).
 
-## Open
+## GPU runs
 
-L2 needs a recorded GPU run of a corpus kernel whose IR uses the construct; there is none. tests/gpu/cp-async/record.txt:25 records a GPU run, on NVIDIA A100-SXM4-80GB, of a test kernel of one instruction that calls `llvm.nvvm.barrier.cta.sync.aligned.all`, `llvm.nvvm.cp.async.commit.group`, `llvm.nvvm.cp.async.wait.group`; it is not a corpus kernel, so the rule of L2 (a record of a corpus kernel whose IR uses the construct) does not count it.
+tests/gpu/cp-async/record.txt:25 records a GPU run, on NVIDIA A100-SXM4-80GB, of a test kernel of one instruction that calls `llvm.nvvm.barrier.cta.sync.aligned.all`, `llvm.nvvm.cp.async.commit.group`, `llvm.nvvm.cp.async.wait.group`; it is not a corpus kernel, so the rule of L2 (a record of a corpus kernel whose IR uses the construct) does not count it.

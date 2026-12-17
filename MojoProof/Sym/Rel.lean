@@ -675,7 +675,7 @@ theorem SState.stmt_mono {P : Program} {lbl pc n : Nat} {σ σ' : SState} {st : 
     {contract : Bool} (h : σ.stmt P lbl pc n st contract = some σ') :
     (∀ d ∈ σ.obls, d ∈ σ'.obls) ∧ (∃ es, σ'.effs = σ.effs ++ es) ∧
       (∃ ns, σ'.nodes = σ.nodes ++ ns) ∧ ∃ rs, σ'.regs = rs ++ σ.regs := by
-  unfold SState.stmt at h
+  unfold SState.stmt SState.pureStep at h
   repeat' (first
     | (split at h)
     | (rw [Option.bind_eq_some_iff] at h; obtain ⟨_, _, h⟩ := h)
@@ -735,7 +735,7 @@ and with it off adds no `alloca`'s effect (`SEff.allocates`). -/
 theorem SState.stmt_alloca {P : Program} {lbl pc n : Nat} {σ σ' : SState} {st : Stmt}
     {contract : Bool} (h : σ.stmt P lbl pc n st contract = some σ') :
     σ'.alloca = σ.alloca ∧ (σ.alloca = false → SEff.allocates σ'.effs = SEff.allocates σ.effs) := by
-  unfold SState.stmt at h
+  unfold SState.stmt SState.pureStep at h
   repeat' (first
     | (split at h)
     | (rw [Option.bind_eq_some_iff] at h; obtain ⟨_, _, h⟩ := h)
@@ -779,7 +779,7 @@ theorem SState.stmt_factors {P : Program} {lbl pc n : Nat} {σ σ' : SState} {st
       | none => rfl
       | some nd => exact hf nd (List.mem_of_getElem? hj)
     | _ => rfl
-  unfold SState.stmt at h
+  unfold SState.stmt SState.pureStep at h
   repeat' (first
     | (split at h)
     | (rw [Option.bind_eq_some_iff] at h; obtain ⟨_, _, h⟩ := h)

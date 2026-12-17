@@ -580,7 +580,7 @@ def b3 : Grid := advB 0 b2
 def b4 : Grid := advB 1 b3
 
 /-- The launch `startB` starts, with the grid `runB.1` and contexts `cB`. -/
-theorem startB_eq : startB = .ok (runB.1, cB) := rfl
+theorem startB_eq : startB = .ok (runB.1, cB) := (rfl)
 
 /-- The four steps from the start to `b4`. -/
 theorem b4_reach : Relation.ReflTransGen (Grid.Step (launch2 2 1 1 1) cB) runB.1 b4 :=

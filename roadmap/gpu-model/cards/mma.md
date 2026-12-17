@@ -81,7 +81,7 @@ such `mma`. No GPU record of `m8n8k4` with f16 inputs or of an 8-bit `mma`: the 
 at `m8n8k4` does not compile for sm_80 (its intrinsic call expects two results where the
 intrinsic returns eight), and its only 8-bit `mma`, fp8 in inline PTX, needs sm_89.
 
-**Open.** The grid's `mma` on tf32 and f64 inputs. That the A100 computes `gridAcc` on
+**Open.** That the A100 computes `gridAcc` on
 other inputs, shapes and types is not tested. L2: the recorded GPU run agrees with `fuseAcc` word
 for word, but it ran a driver of the instruction, not a corpus kernel, and the level counts only
 records of corpus kernels. L3: no proved kernel uses it. Ref: the section is the one docs/TRUST.md

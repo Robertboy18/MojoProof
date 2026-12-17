@@ -481,8 +481,8 @@ which `Kernel.Foot.PtrAt` does not keep). An access of a buffer (`Kernel.accOf`)
 one-index `getelementptr` node (`Kernel.nodeOf_valSelf`: of the last block, it is the access's
 operand, so below `J`; each block is ordered, `Kernel.pathObls_ordered`) whose index is a word
 (`Kernel.indexKey_val`) with the global index's key, so the guard the path takes bounds the
-thread's cell by the count (`Kernel.indexKey_gidx`, `Kernel.guardsTo_mem`,
-`Valuation.taken_at_dests`, `Kernel.Foot.Pre.taken_lt`) and the word is the thread's cell (below
+thread's cell by the count (`Kernel.indexKey_gidx`, `Kernel.guardParts_bits`,
+`Kernel.guardsTo_hg`, `Kernel.Foot.Pre.bits_lt`) and the word is the thread's cell (below
 `Kernel.countBound`), or, at a read-only access through a bounded index, a 64-bit word read with
 the `noundef` integer parameters and the held integer loads below the `getelementptr`'s node
 (`Kernel.wordW_valBelow`, its operands below it, `Kernel.ordered_lt`; `hld` at the node's prefix,
@@ -661,16 +661,15 @@ theorem Kernel.Foot.acc_ptrBelow {P : Program} {fn : Func}
       · obtain ⟨bw, hib, hbeq⟩ := Kernel.indexKey_val (V := Valuation.entry (c k) n M f) hF hL hkn
           hx₁ ho₁ hik hPr hfnV hE
         obtain ⟨ps₂, yg, hp₂, hyg, hky⟩ := Kernel.indexKey_gidx hx₁ hik hib
-        obtain ⟨gd, hgd, hgc⟩ := List.exists_of_findSome?_eq_some hfs
-        rcases Kernel.guardsTo_mem (ds := dsb) (S := Sb) gd hgd with hgd |
-          ⟨ps₁, yy, zz, ps₃, c₀, hs₁, hty, rfl⟩
-        · cases hgd
-        obtain ⟨qs, hqs, hyy, hcq, hdest⟩ := Valuation.taken_at_dests hd (hsplit.trans hs₁)
-        rw [List.append_nil, ← hcq] at hgc
-        obtain ⟨hlt, hct⟩ := Kernel.Foot.Pre.bound_lt (i := Kernel.cellOf fn L k) hF hP hx hqs
+        obtain ⟨⟨g1, g2, g3⟩, hgd, hgc⟩ := List.exists_of_findSome?_eq_some hfs
+        obtain ⟨qs, hqs, hcq, w₀, b₀, hv, hl⟩ :=
+          Kernel.guardParts_bits hx (Kernel.guardsTo_hg hd hsplit) _ hgd
+        dsimp only at hcq hv hl
+        subst hcq
+        obtain ⟨hlt, hct⟩ := Kernel.Foot.Pre.bits_lt (i := Kernel.cellOf fn L k) hF hP hx hqs
           (hp₂.trans hq₁) hky (fun _ hu => Kernel.isGidxAny_eval hF hL hkn
             (Kernel.noPhi_prefix hx (hp₂.trans hq₁)) hyg hPr hfnV hE hu)
-          hgc (by rw [hyy]; exact hty) hdest hsF hrs
+          hgc hv hl hsF hrs
         have htw : ∀ t, tw = some t → Kernel.cellOf fn L k < 2 ^ (t - 1) := fun t ht =>
           lt_of_lt_of_le hlt (hct t ht)
         refine ⟨_, by rw [hib, hbeq htw], hlt, fun _ => rfl, ?_⟩

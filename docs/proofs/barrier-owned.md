@@ -145,13 +145,6 @@ Whole-run form: `racy_eq_false_of_owned` becomes `racy_eq_false_of_phased` with 
   - the inputs are untiled (read only);
   - the kernel's `byval` argument copy is untiled (only read).
 
-  The planned test is a Bool check of `hO`, `hG` and `hX` on the full launch's trace (37,888 accesses,
-  MojoProofTest/Eval.lean). It covers one launch, not the kernel. The proof for every launch comes after
-  T3 and T4.
-  - With `own := id`, `hX` is immediate, and the disjointness of the global index's tiles is the
-    index lemma on a one-dimensional launch (`Launch.index_oneDim`, index.md).
-  - A tile of length 0 at offset 0 meets `Tiling.disj` with every tile (`0 + 0 ≤ off j`), so one
-    `Tiling Nat` can give every other thread an empty tile.
 - **`gevm_kernel`'s transposition, every launch with `ntid.x = 1024` (proved, as a library
   lemma).** `racy_tpose` (MojoProof/Sem/Transpose.lean; warp-dot.md, "The transposition through
   shared memory") is this theorem at `own := id`: in phase 0 each block's shared array is tiled

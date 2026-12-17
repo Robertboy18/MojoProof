@@ -14,7 +14,7 @@ program, kernel, launch, arguments, memory, admission, observation and relation:
   launch starts at a grid of `Grid.ModelSC`.
 
 The premise on exempt pairs stays a premise: no theorem says that a program without `atomicrmw`
-leaves no update in its trace. MojoProofTest/MemModelGrid.lean applies this at a corpus kernel.
+leaves no update in its trace here; MojoProof/Sem/NoRmw.lean's `Kernel.Sound.sc` discharges it.
 -/
 
 namespace MojoProof.Sem

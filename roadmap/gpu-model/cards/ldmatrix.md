@@ -39,8 +39,6 @@ random row addresses; every one of the 4,096 loaded 16-bit elements is the one
 
 **Out of scope.** `.m16n16` and `.b8` shapes, and the `stmatrix` store.
 
-**Open.** The grid's dispatch under `MojoProof.Sem.Grid.warpReady`, which needs those
-statements to allow a collective call's reads, and the importer's `.x1`
-and `.x2`. L2: the recorded GPU run agrees, but it ran a driver of the instruction, not a
+**Open.** L2: the recorded GPU run agrees, but it ran a driver of the instruction, not a
 corpus kernel, and the level counts only records of corpus kernels. L3: no proved kernel uses
 it. Ref: quote to be added.

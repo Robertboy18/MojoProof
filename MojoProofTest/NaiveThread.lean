@@ -330,7 +330,7 @@ def cN : Nat → Ctx := runN.2
 /-- **The launch starts**, with grid `gN` and contexts `cN` (evaluated). -/
 theorem startN :
     Grid.start naive.prog naive.fn_0 (launch2 1 1 2 2) argsN memN (fun _ => 0) ωN = .ok (gN, cN) :=
-  rfl
+  (rfl)
 
 /-- Thread `k`'s frame at the start. -/
 def frN (k : Nat) : Frame :=

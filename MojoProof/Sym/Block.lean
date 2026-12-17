@@ -99,18 +99,18 @@ theorem argOps_eval {σ : SState} {V : Valuation} {vs : List (Except Fault Val)}
 `SState.stmt_sound` at each of its three arms in `SState.stmt`): for every valuation, node
 values, frames, state, memory and statement in the relation `Rel`, a call that
 `SState.argsOps` takes, with operands `xs`, whose node's obligation holds in a final table that
-extends the next state's: `exec` sets its register to the node's value (`exec_argsOnly`) and
+extends the next state's: `exec` sets its register to the node's value (`exec_chOnly`) and
 moves to the next statement, on the same memory, in the next state's relation. -/
 theorem SState.callAt_sound {V : Valuation} {vs : List (Except Fault Val)} {lbl n : Nat}
     {f fi : Frame} {σ : SState} {mi : Mem} {st : Stmt} {fm ty g args} {xs : List (Option SVal)}
     {ws : List (Except Fault Val)} (hR : Rel V vs f σ fi mi) (hst : V.stmt lbl fi.pc = some st)
     (hmd : st.checkMd = .ok ()) (hi : st.inst = .call fm ty (.fn g) args)
     (h : σ.argsOps V.ctx.prog fm ty g args = some xs)
-    (hO : ∀ d ∈ (σ.def st.res (.callAt lbl fi.pc xs)).obls, d.Holds V vs)
-    (hN : vs = vals V (σ.def st.res (.callAt lbl fi.pc xs)).nodes ++ ws) :
+    (hO : ∀ d ∈ (σ.def st.res (.callAt lbl fi.pc n xs)).obls, d.Holds V vs)
+    (hN : vs = vals V (σ.def st.res (.callAt lbl fi.pc n xs)).nodes ++ ws) :
     ∃ fi' mi', exec V.ctx (V.ctx.scope mi fi (V.k + n)) (V.k + n) fi st = .ok (.next fi' mi') ∧
-      Rel V vs f (σ.def st.res (.callAt lbl fi.pc xs)) fi' mi' ∧ fi'.pc = fi.pc + 1 ∧
-      StmtPtrs V vs lbl fi.pc σ (σ.def st.res (.callAt lbl fi.pc xs)) st
+      Rel V vs f (σ.def st.res (.callAt lbl fi.pc n xs)) fi' mi' ∧ fi'.pc = fi.pc + 1 ∧
+      StmtPtrs V vs lbl fi.pc σ (σ.def st.res (.callAt lbl fi.pc n xs)) st
         (V.ctx.scope mi fi (V.k + n)) := by
   obtain ⟨v, hv⟩ := hO (.ok _) (List.Mem.head _)
   obtain ⟨hv', hus⟩ := SState.node_ok hN hv
@@ -134,13 +134,57 @@ theorem SState.callAt_sound {V : Valuation} {vs : List (Except Fault Val)} {lbl 
           ws'.all Val.defined && !u.defined)
       · simp only [hb, Bool.cond_false, pure, Except.pure, Except.ok.injEq] at hv'
         subst hv'
-        exact ⟨_, _, exec_argsOnly hmd hi hfn hg ho hfm hd (List.isEmpty_iff.1 hra)
-          (beq_iff_eq.1 hl) hpa has (Option.isNone_iff_eq_none.1 him) (isOk_unit hck) hev
-          ((argsOnlyVal_eq ho _ _ _ _ _).trans hu) hb, hR.def st.res hv, rfl, SState.def_ptrs⟩
+        exact ⟨_, _, exec_chOnly (s' := V.scopeAt n) hmd hi hfn hg ho hfm hd
+          (List.isEmpty_iff.1 hra) (beq_iff_eq.1 hl) hpa has (Option.isNone_iff_eq_none.1 him)
+          (isOk_unit hck) hev rfl hu hb, hR.def st.res hv, rfl, SState.def_ptrs⟩
       · simp only [hb, Bool.cond_true] at hv'
         cases hv'
     · cases h
   · cases h
+
+/-- At a statement of an instruction whose operands alone give its value (`Inst.pureOps`), the
+node `SNode.callAt` evaluates `Inst.pureVal` on its operands' values (`SVal.argEval`), for every
+valuation, node values, position and operands. -/
+theorem SNode.eval_callAt_pure {V : Valuation} {vs : List (Except Fault Val)} {lbl pc n : Nat}
+    {st : Stmt} {ops : List TValue} {xs : List (Option SVal)} (hst : V.stmt lbl pc = some st)
+    (ho : st.inst.pureOps = some ops) :
+    (SNode.callAt lbl pc n xs).eval V vs =
+      ((xs.zip (ops.map (·, []))).mapM (SVal.argEval V vs)).bind st.inst.pureVal := by
+  obtain ⟨res, i, md⟩ := st
+  cases i <;> simp only [Inst.pureOps, reduceCtorEq, Option.some.injEq] at ho <;> subst ho <;>
+    simp only [SNode.eval, SNode.evalMore, hst, Inst.pureOps, bind]
+
+/-- **An instruction whose operands alone give its value** (`SState.pureStep`, the last case of
+`SState.stmt`: `fneg`, `fcmp`, `shufflevector`): for every valuation, node values, frames, state,
+memory and statement in the relation `Rel`, a statement that `SState.pureStep` takes, whose node's
+obligation holds in a final table that extends the next state's: `exec` sets its register to the
+node's value (`exec_pure`) and moves to the next statement, on the same memory, in the next
+state's relation. -/
+theorem SState.pureStep_sound {V : Valuation} {vs : List (Except Fault Val)} {lbl n : Nat}
+    {f fi : Frame} {σ σ' : SState} {mi : Mem} {st : Stmt} {ws : List (Except Fault Val)}
+    (hR : Rel V vs f σ fi mi) (hst : V.stmt lbl fi.pc = some st) (hmd : st.checkMd = .ok ())
+    (h : σ.pureStep lbl fi.pc n st = some σ') (hO : ∀ d ∈ σ'.obls, d.Holds V vs)
+    (hN : vs = vals V σ'.nodes ++ ws) :
+    ∃ fi' mi', exec V.ctx (V.ctx.scope mi fi (V.k + n)) (V.k + n) fi st = .ok (.next fi' mi') ∧
+      Rel V vs f σ' fi' mi' ∧ fi'.pc = fi.pc + 1 ∧
+      StmtPtrs V vs lbl fi.pc σ σ' st (V.ctx.scope mi fi (V.k + n)) := by
+  simp only [SState.pureStep] at h
+  obtain ⟨ops, hops, h⟩ := Option.bind_eq_some_iff.1 h
+  obtain ⟨xs, hxs, h⟩ := Option.bind_eq_some_iff.1 h
+  simp only [pure, Option.some.injEq] at h
+  subst h
+  obtain ⟨v, hv⟩ := hO (.ok _) (List.Mem.head _)
+  obtain ⟨hv', hus⟩ := SState.node_ok hN hv
+  rw [SNode.eval_callAt_pure hst hops] at hv'
+  obtain ⟨ws', hws, hv'⟩ := Except.bind_eq_ok.1 hv'
+  have hop : ∀ {t a x w}, σ.op t a = some x → x.eval V (vals V σ.nodes) = .ok w →
+      evalV (V.ctx.scope mi fi (V.k + n)) t a = .ok w := fun hx hw =>
+    SState.op_eval hR rfl hx (by
+      rw [hus]
+      exact SVal.eval_append (by rw [vals_length]; exact SState.op_wf hR hx) hw _)
+  have hev := argOps_eval (s := V.ctx.scope mi fi (V.k + n)) rfl hop hxs hws
+  rw [List.mapM_map] at hev
+  exact ⟨_, _, exec_pure hmd hops hev hv', hR.def st.res hv, rfl, SState.def_ptrs⟩
 
 /-- A statement in the fragment whose obligations hold and whose effects run, in a final table
 that extends the next state's: `exec` runs it to a frame and memory that the next state
@@ -1241,7 +1285,8 @@ theorem SState.stmt_sound {V : Valuation} {vs : List (Except Fault Val)} {P : Pr
       · exact (SState.def_ptrs (V := V) (vs := vs) (lbl := lbl) (pc := fi.pc) (σ := σ)
           (res := st.res) (nd := .fresh n) (st := st) (s := V.ctx.scope mi fi (V.k + n))).1
     · cases h
-  · cases h
+  · -- an instruction whose operands alone give its value: `SNode.callAt` (`SState.pureStep`)
+    exact SState.pureStep_sound hR hst hmd h hO hN
 
 /-- The obligations of `σ` hold and its effects run, in final table `vs`, which extends the
 values of `σ`'s table. -/

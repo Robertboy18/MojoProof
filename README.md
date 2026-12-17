@@ -76,6 +76,26 @@ Each line says how far it reaches. Every statement, with all its premises, is in
   finite result within a stated error of the exact or TorchLean's real value
   ([docs/proofs/float-reductions.md](docs/proofs/float-reductions.md)).
 
+## GPUCore
+
+`GPUCore/` is a second, independent library: an abstract parallel machine (launches, a thread
+hierarchy, thread semantics and candidate executions) that fixes no memory model. A vendor's memory
+model is a contract, a predicate on candidate executions with the laws a theorem may use, and a
+theorem states the laws it needs. Three contracts are in: PTX ISA 9.5 (`GPUCore.PTX95`), the
+HSA/AMDGPU model as LLVM documents it for GFX942 (`GPUCore.AMD`) and sequential consistency (`GPUCore.SC`),
+and the laws are proved for each of them. Every clause of a contract carries its evidence in a
+registry: a quote of a pinned vendor text, a reading of one, or a derivation (the GPUCore section
+of [docs/TRUST.md](docs/TRUST.md#gpucore)). `GPUCoreTest/` holds the litmus tests, the negative
+tests (executions a contract forbids, mutants the release lint rejects) and the release lint itself.
+Neither is a default target:
+
+```sh
+lake build GPUCore GPUCoreTest
+```
+
+GPUCore imports only Lean, Mathlib, FloatLib and itself. A few of its lint tests take most of an
+hour each to build.
+
 ## Quick start
 
 Install Lean's toolchain manager [elan](https://github.com/leanprover/elan), then get and build
@@ -116,10 +136,7 @@ To prove your own kernel, follow [docs/new-kernel.md](docs/new-kernel.md), or ha
 
 The bugs we've found and filed in Mojo and MAX are listed in [docs/found-bugs.md](docs/found-bugs.md).
 
-Contributions are welcome! [docs/help-wanted.md](docs/help-wanted.md) lists nine small Modular
-kernels you or your coding agent can try now, each with its compiled file, what blocks it, the
-specification it needs and the command that checks it. Or pick a card on the
-[roadmap](roadmap/STATUS.md) whose level can go up;
+Contributions are welcome!
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to build, test and check a change. The website is
 rebuilt from main on every merge. More: [the repository's layout](docs/layout.md) and
 [related work](docs/related-work.md).

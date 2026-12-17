@@ -23,7 +23,3 @@ LangRef's section on the intrinsic (the quote is the section's first sentence). 
 ## Out of scope
 
 Members of the family the corpus does not call. That the semantics gives the family the meaning LLVM gives it rests on reading LangRef (docs/TRUST.md T7).
-
-## Open
-
-L2 needs a recorded GPU run of a test of the construct; there is none.

@@ -24,7 +24,3 @@ LangRef's section on `insertvalue` (the quote is the first sentence of its overv
 ## Out of scope
 
 Forms of the instruction the corpus does not use are read by the same parser case, but no corpus file exercises them. That the semantics gives `insertvalue` the meaning LLVM gives it rests on reading LangRef (docs/TRUST.md T7), not on a check against LLVM.
-
-## Open
-
-L2 needs a recorded GPU run of a test of the construct; there is none.

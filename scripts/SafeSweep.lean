@@ -452,9 +452,9 @@ def selfTest : List (String × String × String × String) := [
       calls, Piece.through; summarizeAt elsewhere), and the run mode applies"),
   ("layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs128_847b1b53.nvptx.ll",
     "rowwise_block_t0_r1_ax0_w1_bs128_847b1b53",
-    "automation failure", "outside the fragment: call: block %151, in a segment between \
-      collective calls (summarizePieces, no fmul contract), at statement 31: %173 = call float \
-      @llvm.maxnum.f32(float %172, float 1.000000e+00)"),
+    "automation failure", "outside the fragment: fmul: block %151, in a segment between \
+      collective calls (summarizePieces, no fmul contract), at statement 41: %183 = fmul contract \
+      float %177, %177"),
   ("../sweep/483e1348/test_mha_sm100_crossp_last_block_mha_bmm1_bfloat16_float32_False_733bcf4c.nvptx.ll",
     "mha_bmm1_bfloat16_float32_False_733bcf4c",
     "automation failure", "a loop at block %77; calls of defined functions \
@@ -1024,6 +1024,51 @@ def famWhy (P : Program) (fn : Func) (ps : List (List (Nat × List Cond × Summa
       some "the shared memory is not placeable at the launch (sharedFits)"
     else none
 
+/-- Why `mojo_foot n := P fn` (MojoProof/Kernels/FootCmd.lean, `elabMojoFoot`) refuses kernel `fn`
+of program `P` at step 4's paths `ps`, the first of its tests that fails, as text, in its order;
+`none` when every test passes, and the command then adds `n`, `Kernel.Safe` at every launch of the
+footprint's launch test and every arguments and memory of its caller's side, with its own witness
+`n.wit` (`footWitness`) in place of the searched launch's. Its footprint is that of the paths,
+else of the paths read on their edges (`Kernel.edges`) when each passes `Kernel.edgesOk`, as at a
+`phi` exit before a path's last block; its witness launch is one block of the kernel's
+`"nvvm.reqntid"` sides (`reqntidOf`), else 1 by 1 by 1. -/
+def footCmdWhy (P : Program) (fn : Func) (ps : List (List (Nat × List Cond × Summary))) :
+    Option String :=
+  if !fn.params.all Kernel.byvalOne then some "a parameter fails Kernel.byvalOne" else
+  let F? := match Kernel.footOf P fn ps with
+    | some F => some F
+    | none => if ps.all (Kernel.edgesOk fn) then Kernel.footOf P fn (ps.map (Kernel.edges fn))
+        else none
+  match F? with
+  | none => some s!"Kernel.footOf gives no footprint of the paths, nor of them read on their edges\
+      {if ps.all (Kernel.edgesOk fn) then
+        match footWhy P fn (ps.map (Kernel.edges fn)) with
+        | some r => s!" (on their edges at no map: {r})"
+        | none => " (on their edges at no map one, but its maps fail Kernel.Foot.mapWit)"
+      else " (Kernel.edgesOk refuses them)"}"
+  | some F =>
+    if !Kernel.treeOk ps then some "the paths are no tree (Kernel.treeOk)"
+    else if !noAlloca ps then some "a path has an alloca (noAlloca)"
+    else if !(ps.all fun p => p.getLast?.all fun b => !(b.2.2.exit matches .phi ..)) then
+      some "a path's last block exits by a phi"
+    else if !(fn.check P.module).toBool then some "the kernel's check fails (Func.check)"
+    else if !MojoProof.Sem.Kernel.globalsOk P.module.globals.toList then
+      some "Kernel.globalsOk fails"
+    else
+    let (bx, by', bz) := (reqntidOf P.module fn).getD (1, 1, 1)
+    let L : MojoProof.Sem.Launch :=
+      { grid := fun _ => 1, block := fun | .x => bx | .y => by' | .z => bz }
+    if !F.launch L then some "the footprint's launch test refuses the witness launch" else
+    match footWitness F P.layout fn with
+    | .error e => some s!"no witness of the footprint: {e}"
+    | .ok (args, bufs, ro, al) =>
+      match preWhy F fn P.layout args (dataView (MojoProof.Sem.Witness.mem P.layout bufs ro al)) with
+      | some why => some s!"the caller's side fails at the footprint's witness: {why}"
+      | none =>
+        if !MojoProof.Sem.sharedFits P.layout P.module.globals.toList 0 then
+          some "the shared memory is not placeable at the witness launch (sharedFits)"
+        else none
+
 /-- The run mode's theorem text (`theoremOf` for a witness with `run F N`): `<name>.runs`, the
 admission `Kernel.admitsRun … F N` at the launch `L` (`Ld` in the comment, unparenthesized),
 arguments `argT` and memory `mem`, at the separating choice and the oracle 0, decided by `decide
@@ -1071,9 +1116,10 @@ with flags, that the buffers the kernel only reads are read-only, then `#print a
 `safe_at` pinned by `#guard_msgs` to `propext`, `Classical.choice` and `Quot.sound` and, at a
 searched launch (`Origin.search`) of the paths mode, those of `<name>.fam` (`Kernel.Safe` at every
 launch of the footprint's launch test and every arguments and memory of its caller's side) when
-the command takes the footprint's route (`famWhy` is `none`), else a comment with `famWhy`'s
-reason; else the reason it has none (the witness unresolved, the importer's refusal, a parameter
-the witness does not match, a launch with a third dimension).
+the command takes the footprint's route (`famWhy` is `none`), else `mojo_foot <name>.fam`, the
+same family with the footprint's own witness, when that command's tests pass (`footCmdWhy` is
+`none`), else a comment with both reasons; else the reason it has none (the witness unresolved,
+the importer's refusal, a parameter the witness does not match, a launch with a third dimension).
 With `some a` for `imported`, the file is the one an earlier `mojo_import … as a` imported (a
 module that imports one file twice defines its blocks or its module twice): no `mojo_import`,
 `P` is `a.prog`, and the `example` pins `a.prog.sha256`. -/
@@ -1142,15 +1188,22 @@ def theoremOf (bytes : ByteArray) (sha k root path wit : String) (origin : Origi
   -- a searched launch of step 4's paths: `n.fam` when the command takes the footprint's route
   let fam := if origin != .search || w.fuel.isSome || w.run.isSome then "" else
     let why := match pathsOf P fn with
-      | .ok ps => famWhy P fn ps (MojoProof.Sem.launch2 gx gy bx by') (xs.map Arg.val)
-          (MojoProof.Sem.Witness.mem P.layout (bs.map fun (b : Buf) => (b.w, b.cells)) ro)
-      | .error (_, r) => some r
+      | .ok ps => (famWhy P fn ps (MojoProof.Sem.launch2 gx gy bx by') (xs.map Arg.val)
+          (MojoProof.Sem.Witness.mem P.layout (bs.map fun (b : Buf) => (b.w, b.cells)) ro)).map
+          fun r => (r, footCmdWhy P fn ps)
+      | .error (_, r) => some (r, some "no paths")
     match why with
     | none => s!"\n/-! `{name}.fam`, which the command adds on the footprint's route: \
         `Kernel.Safe` at every\nlaunch of the footprint's launch test and every arguments and \
         memory of its caller's side\n(`Kernel.Foot.Pre`), every admission. -/\n\n\
         {axioms s!"{name}.fam"}"
-    | some r => s!"\n/-! No theorem for every launch: {r}. -/\n"
+    -- off the route at the searched launch: `mojo_foot` with the footprint's own witness
+    | some (r, none) => s!"\n/-! `{name}.fam`, by `mojo_foot`: `Kernel.Safe` at every launch of \
+        the\nfootprint's launch test and every arguments and memory of its caller's side\n\
+        (`Kernel.Foot.Pre`), every admission, with the footprint's own witness\n\
+        `{name}.fam.wit`; the command's route at the searched launch is not taken:\n{r}. -/\n\n\
+        mojo_foot {name}.fam := {a}.prog {a}.fn_{i}\n\n{axioms s!"{name}.fam"}"
+    | some (r, some r') => s!"\n/-! No theorem for every launch: {r}; mojo_foot: {r'}. -/\n"
   if let some (f, n) := w.run then
     return (name, runText head name a k i s!"launch2 {gx} {gy} {bx} {by'}" L argT mem memD origin
       f n (axioms s!"{name}.safe_at") (axioms s!"{name}.work"))
@@ -1223,8 +1276,8 @@ def searchFills : List Nat := [0, 4]
 
 /-- The fuel the search walks each thread with before it takes the longest walk as the
 theorem's fuel: a longer walk is not tried (its theorem's check, `decide +kernel` over the walks,
-grows with their length). -/
-def searchFuel : Nat := 512
+grows with their length, so a short walk is checked at its own length whatever this bound). -/
+def searchFuel : Nat := 2048
 
 /-- The walk mode's table of kernel `fn` of program `P`: each block's label and its summary from
 after its `phi`s with `fmul contract` on and the `alloca` flag off, as `walkMode` and `mojo_safe …

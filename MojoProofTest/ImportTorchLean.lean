@@ -283,4 +283,20 @@ theorem cell_spec {fmt : FloatFormat} (σ : ℕ × ℕ) (A : Tensor (Model fmt) 
           (Tensor.map Model.toReal A, Tensor.map Model.toReal v) trivial) i
     _ = _ := by rw [readIn_map]
 
+
+/-- `MojoProof.Import.permute_swap12_apply` at a `[2, 2, 3]` real filter (two filters, two
+channels, three taps): its KRSC transpose at an output coordinate is the filter at the coordinate
+with axes 1 and 2 swapped. -/
+theorem permute_swap12_223 (x : Tensor ℝ [2, 2, 3]) (o : Shape.Coord [2, 3, 2]) (q : Shape.Coord [2, 2, 3])
+    (h0 : Shape.Coord.index q 0 = Shape.Coord.index o 0)
+    (h1 : Shape.Coord.index q 2 = Shape.Coord.index o 1)
+    (h2 : Shape.Coord.index q 1 = Shape.Coord.index o 2) :
+    (Tensor.permute x (Equiv.swap (⟨1, by simp [Shape.rank]⟩ : Fin (Shape.rank [2, 2, 3]))
+      ⟨2, by simp [Shape.rank]⟩) [2, 3, 2] (by tensor_shape)).get o = x.get q :=
+  MojoProof.Import.permute_swap12_apply 2 2 3 x o q h0 h1 h2
+
+/-- info: 'MojoProof.Import.permute_swap12_apply' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms MojoProof.Import.permute_swap12_apply
+
 end MojoProofTest.ImportTorchLean

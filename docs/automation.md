@@ -492,6 +492,15 @@ gives no extent (the store of a vector of 8 elements at element `8 * gid` of the
 `conv3d_transpose_qrscf_to_nk`, one `vector_addition`) at the caller's side for the buffer of
 parameter 0 (`Kernel.FootBuf.ok?`). The 2 bitonic rows have no witness that stores.
 
+When the route is not taken at the searched launch, the theorem file takes `mojo_foot
+<name>.fam` (MojoProof/Kernels/FootCmd.lean): the same family with the footprint's own witness
+(one block of the kernel's `reqntid` sides, buffers sized by the footprint's extents), when that
+command's tests pass (`footCmdWhy`); else its comment gives both reasons. On the 42 paths rows
+that were Safe only at a searched launch (checker revision 48867d31fa75a696, 4 workers: attempt
+26 s, search and checks 4 min 5 s, scope peak 6.8 GB), the 7 `conv3d_transpose_qrscf_to_nk` rows
+that stopped at the caller's side are Safe at every launch this way; the other 35 stop at the
+footprint on their edges too (33 at a store, 2 at a load, that `Kernel.effAt` gives no extent).
+
 ## A warp's run through its shuffles: what is automated and what is not
 
 A warp's run (`WarpRun`, MojoProof/Sym/Canon.lean) through `J` shuffles is `WarpRun.of_waits`
@@ -719,8 +728,7 @@ A generator would have to produce the following:
 
 `mojo_kernel` summarizes whole blocks, so it stops at the first collective inside a block:
 gevm's barrier in `%59`, gemv's `shfl.sync.idx` in `%6` (with `alloca`) and its first
-`shfl.sync.bfly` in `%78`. This is the plan for a clause that cuts blocks at their collectives,
-and for the kernel theorem it needs. The theorem is built (below), the clause is not.
+`shfl.sync.bfly` in `%78`.
 
 **What the checker already has.** Each of these is for every program, function, block and
 thread its statement names:
@@ -862,43 +870,7 @@ on whole blocks, `coversEntryAt` (MojoProof/Sym/Kernel.lean:330) on paths of who
 
    It generalizes `Kernel.sound_of_warps`, the case `J b = 0` for every block (proved, above),
    and through it `Kernel.sound_of_chainsAt`, the case with no collective, where each warp's
-   `WarpSegs` at no shuffle is its lanes' runs (`RunsVia.of_runs`). The second reduction is not
-   proved: Kernel.lean is not changed here. Its statement is `Kernel.sound_of_chainsAt`'s
-   (Kernel.lean:382) unchanged, and its proof plan:
-
-   1. Kernel.lean cannot import KernelWarps.lean: KernelWarps reaches Kernel.lean through
-      WarpWaits, WaitAt, WaitVia, SegTrace and OblLemmas. So `Kernel.sound_of_chainsAt` (name
-      and statement unchanged) moves from Kernel.lean to KernelWarps.lean, or to a module that
-      imports it, and KernelCmd.lean, its one user in the library, imports that module (it is
-      not in KernelWarps' imports, so there is no cycle); the tests that name it import it too.
-   2. The per-thread part of the present proof (from `Grid.start_thread` to `Runs.of_chainsAt`,
-      Kernel.lean:410-430) becomes a lemma: for every thread `k < g.threads.size` and memory `m'`
-      of `P k`, `∃ me, Runs (c k) (Grid.thread g k) m' me ∧ P (k + 1) me`.
-   3. The statement has no premise `0 < volume L.block`, which `Kernel.sound_of_warps` takes: at
-      `volume L.block = 0` the grid has no thread (`Grid.start_size`) and the present proof
-      (`Seq.start_sound_inv` with no thread to run) stays; otherwise `Kernel.sound_of_warps`.
-   4. Its memory predicate after `i` warps is `P` at the warp's first thread,
-      `P (if h : i < ws.length then ws[i] else g.threads.size)`, `ws` the grid's warps
-      (`warps L g.threads.size`).
-   5. Each warp `k`'s `WarpSegs` is at `J = 0`: no shuffle, so `Piece.Wait.shflOk` at `J = 0` is
-      `rfl` and the keeping, the waits' memories and the phases' starts are about no `i < 0`;
-      the lanes' memories `M 0 j` are chosen in turn from the lemma of step 2 (by
-      `Classical.choose`, `M 0 (j + 1)` from `M 0 j` with `P (k + j)`), and each lane's run is
-      `RunsVia.of_runs` of its `Runs`.
-   6. `Q (M 0 len)` is `P` at the next warp's first thread: a warp's lanes are its threads
-      `k + j`, `j < (warpLanes L k).length`, and the next warp starts at
-      `k + (warpLanes L k).length`, or that is `g.threads.size` after the last warp. A lemma
-      about `warps` is missing for this: `warpsCover L (warps L N) 0 N = true`
-      (`warpsCover`, CanonBar.lean:833, the property `CanonRun.of_turns` takes), with the
-      index form `(warps L N)[i + 1]? = some (ws[i] + (warpLanes L ws[i]).length)` derived from
-      it.
-   7. The end: `P ws.length` is `P g.threads.size`, the `else` branch, and the checks are the
-      present premise's.
-
-   The cost: steps 2, 5 and 6 are new proof lines (about 25 moved, 30 new); the move changes
-   Kernel.lean and KernelCmd.lean, so every module that imports them is rebuilt (about 10
-   minutes, the full build).
-
+   `WarpSegs` at no shuffle is its lanes' runs (`RunsVia.of_runs`). 
 What they would replace in the two kernels' proofs (proof lines, prooflines.py; the families of
 the table in "What a generator would have to produce" are the start, the assembly, not bad and
 the trace's extension, which are library theorems already):
@@ -1018,44 +990,13 @@ premise, which `Kernel.sound_of_phases` already asks (`WarpSegs` or `WarpSegsBar
    - the phase premises: the thread predicates `T`, the memories `pm` and their seven
      equations, the per-warp `WarpSegsTo` and `WarpSegs` witnesses (`J = 0`, the barrier wait
      `bw`, the lanes' memories), and the case split over the block's two warps (`phase0`,
-     `phase1`); `mojo_kernel`'s `barrier` clause (below) would derive them from the summaries;
+     `phase1`);
    - the end checks: `racy`, `kept` and the observation decided on the last memory by
      `decide +kernel` and `kernel_rfl`, as in the other tests.
    Elaboration needs care: `subst` on an equation whose right side is one of these memories
    evaluates it in the elaborator and runs out of heartbeats, so the proofs rewrite with
    `P_iff` and the `pm_*` equations instead.
 
-**The command's clauses, in order.** After the ones it has (`reads`, `writes`, `scalars`,
-`pointers`, `map2`, `contract`, `alloca`), and before `loop` and `mat`:
-
-1. `segments`: a flag. The command cuts each block at the positions where `summarizeTo` or
-   `summarizeLife` gives a summary (its collectives and lifetime markers) and summarizes it by
-   `summarizePieces`, with the `alloca` flag; a block with no such position is summarized as
-   now. It adds `n.pieces_<l>` (the segments of block `l`, by `decide +kernel`), and for each
-   path the lane lemma in `RunsVia.of_fires`' form (`Piece.through`, then `RunsVia.of_fires`,
-   then `RunsVia.of_ends` to the `ret`), its `Piece.fires` premise left as the thread's
-   premise, as `RetWith` is now.
-2. `shfl i := mo, ofs, cl` (one per shuffle, in order): the mode, lane operand and clamp of the
-   `i`-th shuffle, which `Piece.Wait.shflOk` checks against the waits. Without a `barrier`
-   clause the command adds `n.sound_of` by `Kernel.sound_of_warps`, the shuffles' premises left
-   as premises; when `prog.shflNil` holds (`decide +kernel`), the keeping premise is closed by
-   `Program.shfl_nil`.
-3. `barrier i := bar` (one per barrier, in order): its number, a numeral below 16. The command
-   then adds `n.sound_of` by `Kernel.sound_of_phases`.
-
-The refusals, each with one message:
-
-- a collective call that the clauses do not list, or a listed one at no collective: the message
-  names the block, the position and the call, as LLVM text (`refusedText`,
-  MojoProof/Sym/Info.lean:58);
-- a segment that `summarizePieces` refuses: the message names the first statement it refuses,
-  as `refusalAt` (Info.lean:40) does for a whole block;
-- `segments` with `map2` or `mat` (their theorems are about whole blocks), or with a `loop`
-  clause whose loop has a collective in it (a loop's round is one path of whole blocks);
-- `shfl` or `barrier` without `segments`;
-- a global in address space 3 (a shared array): `map2` and `mat` refuse it today, and the
-  start's shared arrays need their own premises in `WarpSegsBar`, which this plan does not
-  give.
 
 **The theorem's two steps.**
 
@@ -1074,8 +1015,6 @@ The refusals, each with one message:
    start's; the twin, a wait at another barrier word, refused (`bar_other`). SymChain's `bar0`
    is not used: the theorem builds the block's `BlockBar` itself, by `BlockBar.of_waits`. Built.
 
-The clauses come after these two: they change MojoProof/Sym/KernelCmd.lean, so every module
-that imports it is rebuilt.
 
 ## Tests
 

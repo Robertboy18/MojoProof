@@ -234,6 +234,7 @@ def endMem (ra : List Attr) (B n : Nat) (ds : List (Option Val × Mem)) : Mem :=
     (Piece.allocs kern 4 (shP ra).1 0 ds (V1 ra B n) ++
       (V0 ra B n).allocsWith false 0 (sS ra 0 0) []) (endPs ra)
 
+set_option maxHeartbeats 1000000 in
 /-- **A lane that shuffles, by the checkers**: for every result attributes `ra` of the shuffle's
 declaration at which the checkers accept the kernel (`Checks`), block size `B` whose start
 succeeds, thread `n` of the start with `Edge ra B n`, and deliveries `ds` at which `sh`'s segments

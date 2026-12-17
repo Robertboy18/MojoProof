@@ -83,8 +83,8 @@ written or both: under the premises of `Kernel.Foot.acc_ptr`, at every fuel, eac
 operand `x` of the last block of `(l, ds, S) :: qb` that `Kernel.total` accepts at a list `sc`
 of parameters each of which is a scalar's or a word's of the footprint or a `noundef` integer one
 (`Kernel.defArgs`; `hs`) has a value at that block's entry valuation. By the node's kind
-(`Kernel.nodeOf_val`): an integer operation, `icmp`, cast, special register's call, float
-literal or constant (`Kernel.total_val`); a float operation or a bitcast to a float
+(`Kernel.nodeOf_val`): an integer operation, `icmp`, cast, minimum or maximum, special
+register's call, float literal or constant (`Kernel.total_val`); a float operation or a bitcast to a float
 (`Kernel.floatWith_val` on the loads' words, `Kernel.Foot.load_words`), a bitcast of a float to a
 word (`Kernel.castFW_val`); a `getelementptr`, through the pointer of the effect of its
 defining block that has it (`Kernel.Foot.acc_ptr` there, `Kernel.resolve_lastWith`); a `load`

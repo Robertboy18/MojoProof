@@ -33,7 +33,7 @@ import sweep_search
 # the number of checks `self_test` runs (each call of its `check`, a check in a loop once per
 # round) at the tree that last added one: a run of fewer fails, so a check removed or skipped
 # is seen; a change that adds checks raises it to the new count
-FLOOR = 504
+FLOOR = 508
 
 # the parts, in the order their checks run: before the temporary directory, in it, after it
 BEFORE = (sweep_test_keep.part_names, sweep_test_compile.part_targets,

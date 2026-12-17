@@ -19,6 +19,9 @@
   `lake test` runs the rest: SHA-256 vectors, the importer's refusals, each corpus file's digest and
   print-parse round trip, and the evaluator on `vector_addition`, `tiled_matmul` and small test
   kernels.
+- `GPUCore/`, `GPUCoreTest/`: the abstract parallel machine with its vendor memory-model contracts
+  (PTX 9.5, AMD GFX942, SC) and its tests; not default targets (`lake build GPUCore GPUCoreTest`).
+  `scripts/gpucore_quotes.py` checks the registry's quotes against the pinned vendor texts.
 - `tests/corpus/`: the compiled kernels, with `MANIFEST.tsv` (digests and provenance) and the
   files the importer refuses, with their reasons (`REFUSALS.tsv`).
 - `tests/gpu/`: records of GPU runs of `vector_addition`, the vector multiply and

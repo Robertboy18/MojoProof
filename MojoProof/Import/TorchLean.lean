@@ -4,6 +4,7 @@ import MojoProof.Import.Command
 import MojoProof.Sem.Matmul
 import TorchLean.NN.FDeriv.TensorVectorization
 import TorchLean.Tensor.LinearAlgebra.Matrix
+import TorchLean.Tensor.Movement
 
 /-!
 # The TorchLean importer for the matrix-vector and vector-matrix products
@@ -46,6 +47,11 @@ there (`entry_eq`). At `.matVec` the spec's input `inl (i, k)` is the matrix's e
   words, `readIn` is the real values of the words of `matVecPairs A v`'s pairs, and `readOut` of
   TorchLean's contraction at `i` is the exact sum of the products of `matVecPairs A v i`
   (`MojoProof.Sem.matVec_cell_real`).
+
+* `permute_swap12_apply`: TorchLean's `permute` of an `[F, C, RS]` tensor swapping axes 1 and 2
+  at an output coordinate is the input at the coordinate with those indices swapped, the
+  tensor form of the FCRS to KRSC transpose `MojoProof.Sem.Spec.krsc`
+  (MojoProof/Kernels/SpecFam.lean; `MojoProof.Sem.Spec.krsc_eq` is its index form).
 
 docs/proofs/import.md gives the departures from the design and the command's design.
 -/
@@ -211,5 +217,30 @@ theorem readOut_map {fmt : FloatFormat} (σ : ℕ × ℕ) (A : Tensor (Model fmt
       ((MojoProof.Sem.matVecPairs A v i).map fun ab => ab.1.toReal * ab.2.toReal).sum := by
   rw [readOut_matVec]
   exact (entry_getScalar _ i).trans (MojoProof.Sem.matVec_cell_real A v i).symm
+
+/-- **TorchLean's `permute` swapping axes 1 and 2** of an `[F, C, RS]` tensor (the FCRS to KRSC
+filter transpose, `MojoProof.Sem.Spec.krsc`), for every element type, extents `F`, `C`, `RS`,
+tensor `x`, output coordinate `o` of `[F, RS, C]` and input coordinate `q` of `[F, C, RS]` with
+`q`'s indices along axes 0, 2 and 1 those of `o` along 0, 1 and 2: the permuted tensor at `o` is
+`x` at `q`. By TorchLean's `Tensor.permute_apply`. -/
+theorem permute_swap12_apply {α : Type} [Storage α] (F C RS : Nat) (x : Tensor α [F, C, RS])
+    (o : Shape.Coord [F, RS, C]) (q : Shape.Coord [F, C, RS])
+    (h0 : Shape.Coord.index q 0 = Shape.Coord.index o 0)
+    (h1 : Shape.Coord.index q 2 = Shape.Coord.index o 1)
+    (h2 : Shape.Coord.index q 1 = Shape.Coord.index o 2) :
+    (Tensor.permute x (Equiv.swap (⟨1, by simp [Shape.rank]⟩ : Fin (Shape.rank [F, C, RS]))
+      ⟨2, by simp [Shape.rank]⟩) [F, RS, C] (by tensor_shape)).get o =
+      x.get q := by
+  erw [Tensor.permute_apply]
+  congr 1
+  apply Shape.Coord.ext_index
+  intro k hk
+  rw [Shape.Coord.index_ofFun, dite_eq_left hk]
+  simp only [Fin.val_cast, Shape.Coord.val_get]
+  match k, hk with
+  | 0, _ => exact h0.symm
+  | 1, _ => exact (Shape.Coord.index_reindexEq _ _ _).trans h2.symm
+  | 2, _ => exact (Shape.Coord.index_reindexEq _ _ _).trans h1.symm
+  | n + 3, h => simp [Shape.rank] at h
 
 end MojoProof.Import

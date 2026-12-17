@@ -103,3 +103,16 @@ T36	const	MojoProof.Sem.TxState.step
 T37	const	MojoProof.Sem.Elect.res
 T38	const	MojoProof.Sem.CountBar.step
 T39	const	MojoProof.Sem.OGrid.fire
+T40	const	MojoProof.Sem.AGrid.cpOps
+T40	const	MojoProof.Sem.AGrid.landMem
+T40	const	MojoProof.Sem.AGrid.bulkMem
+T40	const	MojoProof.Sem.AGrid.callVals
+T40	const	MojoProof.Sem.AGrid.fireOA
+T41	const	MojoProof.Bridge.accLabel
+T41	const	MojoProof.Bridge.barLabel
+T41	const	MojoProof.Bridge.ofTrace
+T42	const	MojoProof.Bridge.fenceOf
+T42	const	MojoProof.Bridge.fenced
+T42	const	MojoProof.Bridge.ofTraceA
+T43	const	MojoProof.Bridge.ogrid_allowed
+T43	const	MojoProof.Bridge.agrid_allowed

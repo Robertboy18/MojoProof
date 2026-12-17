@@ -28,7 +28,3 @@ A library-wide statement, since the obligation depends on the launch.
 ## In MojoProof
 
 For every flat layout and width `w`: `Lay.call_flat_ofNat`, the offset computed in `w`-bit arithmetic is the exact offset modulo `2^w`; `Lay.call_flat_toNat`, it is the exact offset when that is below `2^w`. These are the facts a kernel's obligation needs; at 8 bits the offset 300 of (100, 2):(3, 0) wraps to 44 (MojoProofTest.LayoutLaws).
-
-## Open
-
-The obligation stated per kernel, where a proved kernel uses a narrow index type.

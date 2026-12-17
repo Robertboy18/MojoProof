@@ -252,8 +252,7 @@ wrote them have no behavior this library may claim, whatever `readfirstlane` rea
 - **A wave of 64.** The width is a target datum, `Target.wave` (32 for NVPTX, 64 for gfx942),
   which the `readfirstlane` refusal reads. The grid's collectives (`Grid.fire`: shuffles,
   `redux.sync`, the warp operations, `mma`) still count lanes at 32: every one of them is an
-  NVPTX intrinsic, which a gfx942 program cannot declare. The lane id, the shuffles' lane
-  resolution and the confluence proofs would read it. `readfirstlane`
+  NVPTX intrinsic, which a gfx942 program cannot declare. `readfirstlane`
   returns its operand at the first active lane of the wave's `EXEC` mask (AMD Instinct MI300 ISA,
   `V_READFIRSTLANE_B32`), so it is not a rendezvous of all lanes: its meaning needs the wave's
   active mask. Until the semantics has one, the refusal stays. An oracle reading (any value) is
@@ -278,9 +277,4 @@ wrote them have no behavior this library may claim, whatever `readfirstlane` rea
   check of the same preflight, the loop over its function attributes, at `mustprogress`
   (MojoProofTest/TritonAmd.lean:457); behind it in that loop are the `amdgpu-` strings of group
   `#0`, `"amdgpu-flat-work-group-size"="1,256"` among them, which `Func.check` refuses as outside
-  `strAttrs` (MojoProof/Sem/Thread.lean). A gfx942 launch theorem would still need a meaning for
-  `readfirstlane` (the wave's active mask, above), files whose kernels keep their ID promises or a
-  reading of the promises, a reading of each function attribute of group `#0` that `Func.check`
-  refuses (`mustprogress` the first, the `amdgpu-` strings) as changing no run or as what it says,
-  `"amdgpu-flat-work-group-size"` as a launch limit (a block of more than 256 or fewer than 1
-  work-items a launch failure), and the wave of 64 in the collectives.
+  `strAttrs` (MojoProof/Sem/Thread.lean).

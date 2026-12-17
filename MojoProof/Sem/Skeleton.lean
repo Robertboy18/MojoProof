@@ -1436,7 +1436,7 @@ theorem castV_skel {pay : Nat → Prop} {m₁ m₂ : Mem} (hm : m₁.SkelEq pay 
   all_goals try exact .error _
   all_goals try exact .ok rfl
   all_goals obtain rfl := Val.ptr.inj ha
-  all_goals try simp only [Mem.addr_shape (hm.sameShape fun _ => True) trivial,
+  all_goals simp only [Mem.addr_shape (hm.sameShape fun _ => True) trivial,
     Mem.castFrom_shape (hm.sameShape fun _ => True) trivial]
   all_goals exact Except.Rel.refl Val.Skel.refl _
 

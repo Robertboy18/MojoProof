@@ -23,8 +23,3 @@ The llvm-ir cards for the intrinsics (`intrinsic-rsqrtapprox`, `intrinsic-fminma
 ## Coverage in MojoProof
 
 Every card is L1: its contract is stated in Lean (`MojoProof.Sem.rsqrtOk`, `MojoProof.Sem.maxnum`, `MojoProof.Sem.intMinMax`). No card is L2, since no GPU run is recorded, and so none is L3.
-
-## Next steps
-
-- A recorded GPU run of each contract, for L2: the 2^-22.9 bound of `rsqrt` and the NaN cases of `maxnum`.
-- A card per function as more corpus kernels call `std.math`.

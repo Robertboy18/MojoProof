@@ -127,7 +127,7 @@ def g0 : Grid := run0.1
 def c : Nat → Ctx := run0.2
 
 /-- The launch starts, with grid `g0` and contexts `c`. -/
-theorem start_eq : start = .ok (g0, c) := rfl
+theorem start_eq : start = .ok (g0, c) := (rfl)
 
 /-- Thread `n`'s run in `c n` from `t` on `m` to its next wait or return, in at most 4 steps
 (`runTo`); `t` on `m` returning to `m` if it does not get there. -/

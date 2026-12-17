@@ -16,6 +16,10 @@ package MojoProof where
     ⟨`autoImplicit, false⟩,
     ⟨`relaxedAutoImplicit, false⟩]
   testDriver := "mojoproof_test"
+  -- No file here has a `module` header, while Mathlib, FloatLib and TorchLean are written for the
+  -- module system. Lake 4.37 warns at every such import and replays each module's warnings in
+  -- every dependant's job log, which overflows Lake's stack on this tree; this opts out.
+  allowNonModules := true
 
 require floatlib from git
   "https://github.com/lean-dojo/FloatLib" @ "main"
@@ -25,7 +29,7 @@ require TorchLean from git
 
 -- Keep `mathlib` last so Mathlib's dependency versions win (required by `lake exe cache get`).
 require mathlib from git
-  "https://github.com/leanprover-community/mathlib4" @ "v4.36.0"
+  "https://github.com/leanprover-community/mathlib4" @ "v4.37.0"
 
 /-- The corpus: an input of the modules that import from it, built before them; as with `sweep`,
 a changed or new file makes every module of each library needing it stale. -/
@@ -54,7 +58,25 @@ lean_lib MojoProof where
     .submodules `MojoProof.Float,
     .submodules `MojoProof.Sym,
     .submodules `MojoProof.Tile,
-    .submodules `MojoProof.Import]
+    .submodules `MojoProof.Import,
+    .submodules `MojoProof.Bridge]
+
+/-- GPUCore: an abstract parallel machine whose vendor memory models (PTX 9.5, AMD HSA/GFX942, SC)
+are contracts, with each contract's laws proved per instance. Every module under GPUCore/, with no
+root module; its modules import only Lean core, Mathlib, FloatLib and GPUCore. Contracts quantify
+over the operations, `[FloatOps XReal]` included, even where a global instance exists; Mathlib's
+`concreteInstances` linter would specialize them to that instance. -/
+lean_lib GPUCore where
+  roots := #[]
+  globs := #[.submodules `GPUCore]
+  leanOptions := #[⟨`weak.linter.concreteInstances, false⟩]
+
+/-- GPUCore's tests: litmus tests, negative tests and the release lint, each checked when its
+module builds (`lake build GPUCoreTest`). -/
+lean_lib GPUCoreTest where
+  roots := #[]
+  globs := #[.submodules `GPUCoreTest]
+  leanOptions := #[⟨`weak.linter.concreteInstances, false⟩, ⟨`warningAsError, true⟩]
 
 /-- The imported kernels (`mojo_import`) and their theorems. -/
 @[default_target]

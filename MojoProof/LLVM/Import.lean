@@ -1133,12 +1133,14 @@ def callTypeBad (m : Module) (ret : Ty) (g : String) (args : List (TValue × Lis
 
 /-- The family members that take a constant at some position, at the result type `ret` and the
 parameter types `params` of a declaration: `cp.async.wait.group`, `mbarrier.init`,
-`vector.extract` at `ret` and the first of `params`, and `ctlz` and `cttz` at `ret`
+`vector.extract` at `ret` and the first of `params`, `ctlz` and `cttz` at `ret`,
+`vector.insert` at `ret` and the second of `params`, and `is.fpclass` at the first of `params`
 (`Intrinsic.candidates_imm`: the members of `Intrinsic.candidates` with an `Intrinsic.imm`
 position, in order). `Func.immPos` reads them. -/
 def Intrinsic.immMembers (ret : Ty) (params : List Ty) : List Intrinsic :=
   [.cpAsyncWait false, .mbarrier .init, .extract ret (params.headD .void)] ++
-    [true, false].map (Intrinsic.countZeros · ret)
+    [true, false].map (Intrinsic.countZeros · ret) ++
+    [.pure (.insert ret (params.getD 1 .void)), .pure (.isFpclass (params.headD .void))]
 
 /-- The members a declaration `ret @name(params)` could be (`Intrinsic.candidates`) that take a
 constant at some position (`Intrinsic.imm` not empty) are `Intrinsic.immMembers ret params`, in
@@ -1261,7 +1263,8 @@ constant somewhere at the result type `d` declares or at its first parameter's t
 (`Intrinsic.immMembers`, the list of `Intrinsic.candidates_imm`), whatever `d`'s attributes (the
 second argument of `llvm.ctlz` and `llvm.cttz`: LangRef, "'llvm.ctlz.*' Intrinsic", Arguments:
 "The second argument is a constant flag"; the index of `llvm.vector.extract`; the operand of
-`cp.async.wait.group`; the layout of `mbarrier.init`, a qualifier of the PTX instruction), then
+`cp.async.wait.group`; the layout of `mbarrier.init`, a qualifier of the PTX instruction; the
+index of `llvm.vector.insert`; the test of `llvm.is.fpclass`), then
 the other positions of the parameters `d` marks `immarg` (LangRef,
 "Parameter Attributes", immarg: "This indicates the parameter is required to be an immediate
 value"), in parameter order. A declaration `i64 @llvm.ctlz.i32(i32, i1)`, whose result is not
@@ -1273,7 +1276,8 @@ before it dispatches to the callee) read the positions here. The lists are those
 evaluation, `whnf` included, that compares names and parses none. The two types are the only ones
 a member's name there mangles (`cp.async.wait.group` none, `mbarrier.init` its first parameter,
 the pointer of space 3, `vector.extract` its result and first parameter, `ctlz` and `cttz` their
-result, which is their first parameter's type), so a member at
+result, which is their first parameter's type, `vector.insert` its result and second parameter,
+`is.fpclass` its first parameter, whatever the type the list is taken at), so a member at
 another parameter's type is never one `d` declares (`Func.declares`), and the importer refuses a
 declaration that declares none (`Intrinsic.ofDecl`). -/
 def Func.immPos (d : Func) : List Nat :=

@@ -43,8 +43,12 @@ blocks' addresses and sizes after an `alloca` (`SNode.icmpAfter`, `SNode.castAft
   (`SNode.insert`), `extractelement` and `insertelement` (`SNode.eltAt`, `SNode.insEltAt`), and
   the calls of an intrinsic whose value its arguments alone give (`SNode.callAt`,
   `Intrinsic.argsOnly`: `llvm.vector.reduce.and`, `llvm.vector.extract`, `llvm.stepvector`,
-  `llvm.ctlz`, `llvm.cttz`, `llvm.trap`), whose value is `intrinsic`'s on its operands' values
-  (`argsOnlyVal`; `llvm.trap` has none, its outcome is the abort), and an operand's value
+  `llvm.ctlz`, `llvm.cttz`, `llvm.trap`, and the choosers of `Intrinsic.chOnly`: `llvm.maxnum`,
+  `llvm.minnum`, the approximations, the fp8 conversions and `nvvm.fabs`, at their statement's
+  oracle numbers, `Valuation.scopeAt`), whose value is `intrinsic`'s on its operands' values
+  (`argsOnlyVal`; `llvm.trap` has none, its outcome is the abort), the same node at the
+  instructions whose operands alone give their value (`Inst.pureOps`: `fneg`, `fcmp`,
+  `shufflevector`; its value `Inst.pureVal`'s), and an operand's value
   with no `fmul contract` operands (`SNode.arg`, for a called function's formal parameters and
   result; no summary has one yet). A node whose instruction has a type the node does not hold
   (a `getelementptr`'s source type, a `load`'s type, a call's declaration, a cast's types, a
@@ -229,13 +233,16 @@ inductive SNode where
   /-- The `getelementptr` at position `pc` of block `lbl`, as `gepN`, on the memory the effects
   `es` make from the entry memory: one with other than one index after an `alloca`. -/
   | gepNAfter (lbl pc : Nat) (base : SVal) (idx : List SVal) (es : List SEff)
-  /-- The call at position `pc` of block `lbl` of an intrinsic whose value its arguments alone
-  give (`Intrinsic.argsOnly`), with one operand per argument: `some x`, the operand `x`; `none`,
-  the argument's own constant, whose value the layout alone gives (`Value.closedLit`, evaluated
-  in `Valuation.scope0`). Its value is `intrinsic`'s on the operands' values (`argsOnlyVal`),
-  with the semantics' `nocreateundeforpoison` test; a call of `llvm.trap` has none (the abort),
-  so its node's obligation holds at no valuation. -/
-  | callAt (lbl pc : Nat) (xs : List (Option SVal))
+  /-- The call at position `pc` of block `lbl`, the block's statement `n`, of an intrinsic whose
+  value its arguments and its step's oracle numbers alone give (`Intrinsic.chOnly`), with one
+  operand per argument: `some x`, the operand `x`; `none`, the argument's own constant, whose
+  value the layout alone gives (`Value.closedLit`, evaluated in `Valuation.scope0`). Its value is
+  `intrinsic`'s on the operands' values (`argsOnlyVal`, in `Valuation.scopeAt`, whose oracle
+  numbers are statement `n`'s), with the semantics' `nocreateundeforpoison` test; a call of `llvm.trap` has none (the abort),
+  so its node's obligation holds at no valuation. At a statement of an instruction whose
+  operands alone give its value (`Inst.pureOps`: `fneg`, `fcmp`, `shufflevector`), one operand
+  per operand of the instruction, likewise, and its value is `Inst.pureVal`'s on their values. -/
+  | callAt (lbl pc n : Nat) (xs : List (Option SVal))
   /-- The value of operand `x`, with no `fmul contract` operands (`SNode.factors`): a formal
   parameter of a called function with blocks, at its argument's operand, or the call's result, at
   the `ret` operand's (`exec` sets the result register with no record). It names no statement.
@@ -298,10 +305,18 @@ example (V : Valuation) (lbl pc : Nat) :
     V.stmt lbl pc = (V.fn.blocks.find? (·.label == lbl)).bind (·.stmts[pc]?) := rfl
 
 /-- A scope of the valuation's context, entry memory and entry registers with every oracle number
-0: the scope `SNode.callAt` evaluates its constant arguments and its intrinsic in, which read only
-the layout (`evalV_closedLit`) and nothing of it (`argsOnlyVal_eq`). -/
+0: the scope `SNode.callAt` evaluates its constant arguments in, which read only the layout
+(`evalV_closedLit`); its intrinsic reads the oracle numbers of `Valuation.scopeAt` and nothing
+else of it (`argsOnlyVal_ch`). -/
 def Valuation.scope0 (V : Valuation) : Scope :=
   ⟨V.ctx.prog.layout, V.mem, V.ctx.globals, V.regs, fun _ => 0⟩
+
+/-- The scope `SNode.callAt` at the block's statement `n` evaluates its intrinsic in: the
+valuation's `Valuation.scope0` with the oracle numbers of step `V.k + n`, those `exec` gives the
+statement (`Ctx.scope`), which the intrinsics of `Intrinsic.chOnly` read and nothing else of it
+(`argsOnlyVal_ch`). -/
+def Valuation.scopeAt (V : Valuation) (n : Nat) : Scope :=
+  { V.scope0 with ch := fun i => V.ctx.oracle (Nat.pair (V.k + n) i) }
 
 /-- The `fmul contract` operands an operand carries: an entry register's. -/
 def SVal.prods (V : Valuation) : SVal → Option (Val × Val)
@@ -508,18 +523,21 @@ def SNode.evalMore (V : Valuation) (vs : List (Except Fault Val)) : SNode → Ex
       let m ← SEff.run V vs es
       MojoProof.Sem.gep V.ctx.prog.layout m fl src a is b
     | _ => throw (.unsupported "symbolic getelementptr at no getelementptr")
-  | .callAt lbl pc xs => match V.stmt lbl pc with
+  | .callAt lbl pc n xs => match V.stmt lbl pc with
     | some ⟨_, .call _ _ (.fn g) args, _⟩ =>
       match V.ctx.prog.module.funcs.find? (·.name == g), V.ctx.prog.intrinsics.lookup g with
       | some fn, some i => do
         let ws ← (xs.zip args).mapM (SVal.argEval V vs)
-        let v ← argsOnlyVal V.ctx V.scope0 i ws
+        let v ← argsOnlyVal V.ctx (V.scopeAt n) i ws
         bif (fn.attrs V.ctx.prog.module).contains (.flag "nocreateundeforpoison") &&
             ws.all Val.defined && !v.defined then
           throw (.ub "nocreateundeforpoison result not defined")
         else pure v
       | _, _ => throw (.unsupported "symbolic call of no intrinsic")
-    | _ => throw (.unsupported "symbolic call at no call")
+    | some ⟨_, i, _⟩ => match i.pureOps with
+      | some ops => do i.pureVal (← (xs.zip (ops.map (·, []))).mapM (SVal.argEval V vs))
+      | none => throw (.unsupported "symbolic call at no call")
+    | none => throw (.unsupported "symbolic call at no call")
   | .selectR t c a b => do
     let x ← c.eval V vs
     let y ← a.eval V vs

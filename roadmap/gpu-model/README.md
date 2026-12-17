@@ -33,6 +33,4 @@ and each card says "quote to be added".
 A construct passes L1 only with a recorded GPU run of a test of it, a conformance test and not
 a proof; STATUS.md lists the cards that have one. The launch is at L3: the GPU runs of
 tests/gpu/ test it on their launches (one- and two-dimensional, `z` sides 1) and the proved
-kernels use it. The barrier, shuffles, shared memory and atomics wait for a GPU run and a
-proved kernel that use them; `mma`, `ldmatrix` and `cp.async` have a model the grid does not
-run yet, and wait for its dispatch.
+kernels use it.

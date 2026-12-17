@@ -22,7 +22,8 @@ and the sweep's files they blocked.
   sm_53 and 6.5, at `double` sm_13 and 1.0, at `float` nothing; `ctpop` and `fabs` have no row.
 * The block checker: `ctpop` and `fabs` (`Intrinsic.argsOnly`) are `SNode.callAt` nodes, whose
   obligations hold at the launch and whose values are the interpreter's; a call of NVVM's `fabs`
-  (`Intrinsic.chooses`) is refused, and the interpreter runs it.
+  (`Intrinsic.chooses`, `Intrinsic.chOnly`) is one too, read at its statement's oracle numbers,
+  with the interpreter's value.
 * The sweep's files (tests/sweep/483e1348), refused before at the declarations of
   `llvm.ctpop.i32`, `llvm.fabs.f32` and `llvm.nvvm.fabs.v2bf16`: the importer's result now.
 -/
@@ -157,8 +158,12 @@ def absNvvm : String := absText (
 
 #eval run abs5
 
--- NVVM's `fabs` reads a float choice: the block checker refuses the block, the interpreter runs it
-#guard (summ absNvvm).isNone
+-- NVVM's `fabs` reads a float choice: the block checker takes it at its statement's oracle
+-- numbers, with the interpreter's value
+#guard (summ absNvvm).isSome
+#guard match regsCheck absNvvm with
+  | .ok l => l.all fun (_, a, b) => a == b
+  | .error _ => false
 
 #eval run absNvvm
 

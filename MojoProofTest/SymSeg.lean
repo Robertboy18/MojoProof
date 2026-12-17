@@ -516,13 +516,13 @@ theorem ln_shared {V : Valuation} (hf : V.fn = ln.fn_0) (vs : List (Except Fault
 /-- **A segment that ends at a lifetime marker**: from statement 1 of layernorm's block `%453`
 (`b_42`), the statements before the `lifetime.end` call on `%12` (entry register 12) of
 statement 10 are a segment (`summarizeLife`) with the effects of `ln_after`, ending at that
-marker; and from statement 11, after it, the checker takes statements 11 to 15 (three
-`extractvalue`s, an `fdiv` and an `fadd contract`) and first refuses statement 16, the
-`rsqrt.approx` call (`refusal`). -/
+marker; and from statement 11, after it, the checker takes the rest of the block (`refusal` is
+none): three `extractvalue`s, an `fdiv`, an `fadd contract` and, at 16, the `rsqrt.approx` call
+(`Intrinsic.chOnly`). -/
 theorem ln_life :
     (summarizeLife ln.prog ln.fn_0 ln.fn_0.b_42.label 1 10).map (fun r => (r.1.effs, r.2)) =
       some (lnEffs ++ [.load ln.fn_0.b_42.label 9 (.reg 12)], false, .reg 12) ∧
-    refusal ln.prog ln.fn_0 ln.fn_0.b_42 11 = some 16 := by
+    refusal ln.prog ln.fn_0 ln.fn_0.b_42 11 = none := by
   decide +kernel
 
 /-- **Lifetime markers that end and start**: layernorm's block `%151` (`b_30`) ends and starts
@@ -560,8 +560,8 @@ theorem ln_zero :
 17 through the second, from the memory the `store`'s effect makes (`SNode.loadAfter`), are a
 segment to the shuffle at 18 (`summarizeTo`): a `getelementptr` reads only the blocks' addresses
 and sizes, which a `store` keeps (`SEff.run_shape`). The open twin: from statement 27, a
-`getelementptr` with two indices (`SNode.gepN`), the checker refuses statement 31, the call of
-`llvm.maxnum.f32` (`refusal`). -/
+`getelementptr` with two indices (`SNode.gepN`), the checker takes the call of `llvm.maxnum.f32`
+at 31 (`Intrinsic.chOnly`) and refuses statement 41, an `fmul contract` (`refusal`). -/
 theorem ln_after_store :
     (summarizeTo ln.prog ln.fn_0 ln.fn_0.b_30.label 14 18).map (fun S => (S.nodes, S.effs)) =
       some ([.flit .float (.dec false "1" "000000" 0),
@@ -571,7 +571,7 @@ theorem ln_after_store :
             [.store ln.fn_0.b_30.label 14 (.reg 161) (.reg 11)]],
         [.store ln.fn_0.b_30.label 14 (.reg 161) (.reg 11),
           .load ln.fn_0.b_30.label 17 (.node 2)]) ∧
-    refusal ln.prog ln.fn_0 ln.fn_0.b_30 27 = some 31 := by
+    refusal ln.prog ln.fn_0 ln.fn_0.b_30 27 = some 41 := by
   decide +kernel
 
 /-- **The step at `%453`'s `lifetime.end`**: the segment of `ln_life` has a state `σ`, and for

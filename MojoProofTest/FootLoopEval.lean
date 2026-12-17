@@ -143,7 +143,7 @@ def runO : Grid × (Nat → Ctx) :=
 /-- **The launch starts**, with grid `runO.1` and contexts `runO.2` (evaluated). -/
 theorem startO : Grid.start Nightly.naiveOffNew.prog Nightly.naiveOffNew.fn_0 Launch.one
     NaiveThread.argsN NaiveThread.memN (fun _ => 0) (fun _ _ => 0) = .ok runO :=
-  rfl
+  (rfl)
 
 /-- Thread 0's entry valuation: context `runO.2 0`, step count 0, the start's memory and thread
 0's frame. -/

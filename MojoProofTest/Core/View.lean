@@ -140,7 +140,7 @@ coordinate `c` is its byte `c`. -/
 def elem (w : Nat) : Lay := Lay.flat [(w, 1)]
 
 /-- The element layout's shape and stride have one nesting, for every width `w`. -/
-theorem elem_congruent (w : Nat) : congruentL (elem w).shape (elem w).stride = true := rfl
+theorem elem_congruent (w : Nat) : congruentL (elem w).shape (elem w).stride = true := (rfl)
 
 /-- The element layout's one extent is positive, for every positive width `w`. -/
 theorem elem_pos {w : Nat} (hw : 0 < w) : ∀ s ∈ leavesL (elem w).shape, 0 < s := by

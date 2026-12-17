@@ -1,5 +1,6 @@
 import MojoProof.Sem.Eval
 import MojoProof.Sem.Approx
+import MojoProof.Sem.Pure
 import MojoProof.LLVM.Import
 import MojoProof.Sem.Target
 import MojoProof.LLVM.Printer
@@ -963,6 +964,7 @@ def intrinsic (c : Ctx) (s : Scope) (fm : FastMath) (i : Intrinsic) (args : List
       complete-tx on an mbarrier object or at a bulk async-group's wait, and the semantics has \
       no copy in flight")
     else throw (.unsupported "intrinsic call with ill-typed arguments")
+  | .pure p, xs => do return some ((← p.run xs), m)
   | _, _ => throw (.unsupported "intrinsic call with ill-typed arguments")
 
 /-- Intrinsic `i` on `args` gives a result that is not defined before any call-site fast-math

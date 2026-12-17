@@ -45,6 +45,6 @@ does not test when copies land.
 
 **Out of scope.** `cp.async.bulk`, the mbarrier-based completion, and the cache hints.
 
-**Open.** exec's copies and the grid's per-thread state. L2: the recorded GPU run agrees, but
+**Open.** L2: the recorded GPU run agrees, but
 it ran a driver of the instruction, not a corpus kernel, and the level counts only records of
 corpus kernels. L3: no proved kernel uses it. Ref: quote to be added.

@@ -26,10 +26,12 @@ MojoProof/Kernels/FootIdxEval.lean, whose `select` and `icmp` lemmas they use). 
   guard `i < i ^ s`, two threads' pairs of cells share none.
 * `Sym.Kernel.andParts` and `Sym.Kernel.andParts_eval`: a guard `select c, a, false` taken true
   (`.int 1 0` its false arm) splits into `a` taken true and, when `c` is an `icmp`, `c` taken true;
-  each part is true at the entry valuation of the last block of a prefix of the path, in the
-  context `Kernel.nodeOf` gives the `select`. `Sym.Kernel.andParts_bits`: the same at a guard
-  that evaluates to a word whose bit 0 is its value (the form of a path's guards,
-  `Kernel.guardsTo_hg`), each part a word whose bit 0 is set.
+  a guard `select c, true, b` taken false (`.int 1 1` its true arm) into `b` taken false and,
+  when `c` is an `icmp`, `c` taken false; each part has the guard's value at the entry valuation
+  of the last block of a prefix of the path, in the context `Kernel.nodeOf` gives the `select`.
+  `Sym.Kernel.andParts_bits`: the same at a guard that evaluates to a word whose bit 0 is its
+  value (the form of a path's guards, `Kernel.guardsTo_hg`), each part a word whose bit 0 is the
+  guard's value.
 * `Sym.Kernel.idxGt`, `Sym.Kernel.idxGt_lt`, `Sym.Kernel.xorAbove` and
   `Sym.Kernel.xorAbove_lt`: a guard `i < i ^ s` (`icmp slt`, `ult` and their negations with the
   global index first, `sgt`, `ugt` and theirs with the xor first) taken at the value it reads, a
@@ -169,14 +171,32 @@ theorem Kernel.xor_apart {a b s : Nat} (hab : a ≠ b) (ha : a < a ^^^ s) (hb : 
   · have h' : b ^^^ s = a := by rw [← h, e a]
     omega
 
+/-- **A one-bit `and` true or `or` false fixes its operands**: for every flags `fl` and words
+`a`, `b` of one bit, `intBits op fl a b` a word whose bit 0 is `pol`, with `op` the `and` at
+`pol` true and the `or` at `pol` false, has `a` and `b` both the bit `pol`. -/
+theorem Kernel.bit1_andOr {op : BinOp} {fl : IntFlags} {a b : BitVec 1} {pol : Bool}
+    (hop : (if pol then op == .and else op == .or) = true) {w' : Nat} {r : BitVec w'}
+    (h : intBits op fl a b = .ok (.bits w' r)) (hl : r.getLsbD 0 = pol) :
+    a = (if pol then 1 else 0) ∧ b = (if pol then 1 else 0) := by
+  cases pol <;> simp only [Bool.false_eq_true, ↓reduceIte, beq_iff_eq] at hop <;> subst hop <;>
+    simp only [intBits, pure, Except.pure] at h
+  · split at h
+    · cases h
+    · cases h
+      rename_i hb; clear hb; revert hl; revert a b; decide
+  · cases h
+    revert hl; revert a b; decide
+
 /-- **A guard's conjuncts hold**, for every valuation `V`, fuel and path `(l, ds, S) :: ps` whose
 blocks exit without `phi`s: for a condition `v` of its last block that is `pol`
 (`Val.ofBool pol`) at the entry valuation and node values of that block, every part `g` that
-`Kernel.andParts` gives of `v` taken at `pol` is taken true in the context of the last block of a
-prefix `(l, ds, S) :: qs`, and is true there. The `select` is a word, so its condition is a word
-and picks the arm its bit 0 says (`Kernel.selectV_bits`); the false arm is false, so the bit is set
-and the true arm `a` is true; an `icmp` condition of integers is a boolean (`Kernel.icmpV_bits`),
-its bit 0 (`Kernel.ofBool_lsb`). -/
+`Kernel.andParts` gives of `v` taken at `pol` is taken at `pol` in the context of the last block
+of a prefix `(l, ds, S) :: qs`, and is `pol` there. A one-bit `and` or `or` is `intBits` on two one-bit words
+(`Kernel.lanes2_bits`, `Kernel.intBin_bits`), each the bit `pol` (`Kernel.bit1_andOr`). The `select` is a word, so its condition is a
+word and picks the arm its bit 0 says (`Kernel.selectV_bits`); at `pol` true the false arm is
+false, so the bit is set and the true arm is true; at `pol` false the true arm is true, so the bit
+is clear and the false arm is false; an `icmp` condition of integers is a boolean
+(`Kernel.icmpV_bits`), its bit 0 (`Kernel.ofBool_lsb`). -/
 theorem Kernel.andParts_eval {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
     {fuel : Nat} {ps : List (Nat × List Cond × Summary)}
     (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e) {v : SVal} {pol : Bool}
@@ -185,54 +205,89 @@ theorem Kernel.andParts_eval {V : Valuation} {l : Nat} {ds : List Cond} {S : Sum
         .ok (Val.ofBool pol))
     {g : List Summary × SVal × Bool}
     (hg : g ∈ Kernel.andParts fuel ((((l, ds, S) :: ps).map (·.2.2)).reverse, v, pol)) :
-    ∃ qs, qs <+: ps ∧ g.1 = (((l, ds, S) :: qs).map (·.2.2)).reverse ∧ g.2.2 = true ∧
+    ∃ qs, qs <+: ps ∧ g.1 = (((l, ds, S) :: qs).map (·.2.2)).reverse ∧ g.2.2 = pol ∧
       g.2.1.eval (V.lastWith false l S qs).1
         (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) =
-          .ok (Val.ofBool true) := by
+          .ok (Val.ofBool pol) := by
   unfold Kernel.andParts at hg
   dsimp only at hg
-  split_ifs at hg with hp
-  · subst hp
-    split at hg
-    next ctx₁ t c a h1 =>
-      obtain ⟨qs, j, hq, hc₁, hev⟩ := Kernel.nodeOf_lastWith hx h1 hv
-      obtain ⟨xc, ya, zb, hcx, hay, hbz, hsel⟩ := SNode.eval_select_ok hev
-      subst hc₁
-      simp only [SVal.eval, pure, Except.pure, Except.ok.injEq] at hbz
-      subst hbz
-      obtain ⟨m, y, rfl, hpick⟩ := Kernel.selectV_bits (w := 1) (r := 1) hsel
-      have hy : y.getLsbD 0 = true := by
+  split at hg
+  next ctx₁ t c a b h1 =>
+    by_cases hab : (if pol then b == .int 1 0 else a == .int 1 1) = true
+    swap
+    · simp [hab] at hg
+    simp only [hab, ↓reduceIte] at hg
+    obtain ⟨qs, j, hq, hc₁, hev⟩ := Kernel.nodeOf_lastWith hx h1 hv
+    obtain ⟨xc, ya, zb, hcx, hay, hbz, hsel⟩ := SNode.eval_select_ok hev
+    subst hc₁
+    obtain ⟨m, y, rfl, hpick⟩ := Kernel.selectV_bits (w := 1) (r := if pol then 1 else 0) hsel
+    have hy : y.getLsbD 0 = pol := by
+      cases pol
+      · simp only [Bool.false_eq_true, ↓reduceIte, beq_iff_eq] at hab
+        subst hab
+        simp only [SVal.eval, pure, Except.pure, Except.ok.injEq] at hay
+        subst hay
         cases hl : y.getLsbD 0
-        · simp [hl] at hpick
         · rfl
-      simp only [hy, ↓reduceIte] at hpick
-      rcases List.mem_append.1 hg with hg | hg
-      · split at hg
-        next c' p' w' a' b' h2 =>
-          rw [List.mem_singleton] at hg
-          subst hg
-          refine ⟨qs, hq, rfl, rfl, ?_⟩
-          obtain ⟨qs', j', -, -, hev'⟩ := Kernel.nodeOf_lastWith (Kernel.noPhi_prefix hx hq) h2 hcx
-          obtain ⟨x₁, y₁, -, -, hcmp⟩ := SNode.eval_icmp_ok hev'
-          rw [hcx]
-          rcases Kernel.icmpV_bits hcmp with ⟨_, _, _, -, -, hcb⟩ | ⟨_, _, rfl, rfl⟩
-          · rw [hcb, ← Kernel.ofBool_lsb hcb, hy]
-          · simp [icmpV, lanes2, strict2, Ty.elt] at hcmp
-        next => simp at hg
-      · rw [List.mem_singleton] at hg
+        · simp only [hl, ↓reduceIte, Bool.false_eq_true] at hpick
+          cases hpick
+      · simp only [↓reduceIte, beq_iff_eq] at hab
+        subst hab
+        simp only [SVal.eval, pure, Except.pure, Except.ok.injEq] at hbz
+        subst hbz
+        cases hl : y.getLsbD 0
+        · simp only [hl, ↓reduceIte, Bool.false_eq_true] at hpick
+          cases hpick
+        · rfl
+    rw [hy] at hpick
+    rcases List.mem_append.1 hg with hg | hg
+    · split at hg
+      next c' p' w' a' b' h2 =>
+        rw [List.mem_singleton] at hg
         subst hg
-        exact ⟨qs, hq, rfl, rfl, by rw [hay, hpick]; rfl⟩
-    next => simp at hg
-  · simp at hg
+        refine ⟨qs, hq, rfl, rfl, ?_⟩
+        obtain ⟨qs', j', -, -, hev'⟩ := Kernel.nodeOf_lastWith (Kernel.noPhi_prefix hx hq) h2 hcx
+        obtain ⟨x₁, y₁, -, -, hcmp⟩ := SNode.eval_icmp_ok hev'
+        rw [hcx]
+        rcases Kernel.icmpV_bits hcmp with ⟨_, _, _, -, -, hcb⟩ | ⟨_, _, rfl, rfl⟩
+        · rw [hcb, ← Kernel.ofBool_lsb hcb, hy]
+        · simp [icmpV, lanes2, strict2, Ty.elt] at hcmp
+      next => simp at hg
+    · rw [List.mem_singleton] at hg
+      subst hg
+      refine ⟨qs, hq, rfl, rfl, ?_⟩
+      cases pol
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hpick ⊢
+        rw [hbz, hpick]; rfl
+      · simp only [↓reduceIte] at hpick ⊢
+        rw [hay, hpick]; rfl
+  next ctx₁ op fl c d h1 =>
+    by_cases hop : (if pol then op == .and else op == .or) = true
+    swap
+    · simp [hop] at hg
+    simp only [hop, ↓reduceIte] at hg
+    obtain ⟨qs, j, hq, hc₁, hev⟩ := Kernel.nodeOf_lastWith hx h1 hv
+    obtain ⟨x, y, hcx, hdy, hb⟩ := SNode.eval_bin_ok hev
+    subst hc₁
+    obtain ⟨a, b, rfl, rfl, hab⟩ :=
+      Kernel.intBin_bits (Kernel.lanes2_bits (w := 1) (r := if pol then 1 else 0) hb)
+    obtain ⟨ha, hb'⟩ := Kernel.bit1_andOr hop hab (by cases pol <;> decide)
+    subst ha hb'
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hg
+    rcases hg with rfl | rfl
+    · exact ⟨qs, hq, rfl, rfl, by rw [hcx]; cases pol <;> rfl⟩
+    · exact ⟨qs, hq, rfl, rfl, by rw [hdy]; cases pol <;> rfl⟩
+  next => simp at hg
 
 /-- **A guard's conjuncts hold, at a guard that is a word**, for every valuation `V`, fuel and
 path `(l, ds, S) :: ps` whose blocks exit without `phi`s: for a condition `v` of its last block
 that evaluates at the entry valuation and node values of that block to a word `b₀` whose bit 0
 is `pol` (the form `Kernel.guardsTo_hg` gives a path's guards in), every part `g` that
-`Kernel.andParts` gives of `v` taken at `pol` is taken true in the context of the last block of a
-prefix `(l, ds, S) :: qs` of the path, and evaluates there to a word whose bit 0 is set. The
-`select`'s false arm is the `i1` 0, so the condition's bit 0 is set (`Kernel.selectV_bits`) and the
-`select` is its true arm `a`. -/
+`Kernel.andParts` gives of `v` taken at `pol` is taken at `pol` in the context of the last block
+of a prefix `(l, ds, S) :: qs` of the path, and evaluates there to a word whose bit 0 is `pol`.
+At `pol` true the `select`'s false arm is the `i1` 0, so the condition's bit 0 is set
+(`Kernel.selectV_bits`) and the `select` is its true arm; at `pol` false its true arm is the `i1`
+1, so the bit is clear and the `select` is its false arm. -/
 theorem Kernel.andParts_bits {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
     {fuel : Nat} {ps : List (Nat × List Cond × Summary)}
     (hx : ∀ b ∈ (l, ds, S) :: ps, ∀ x d e, b.2.2.exit ≠ .phi x d e) {v : SVal} {pol : Bool}
@@ -242,40 +297,73 @@ theorem Kernel.andParts_bits {V : Valuation} {l : Nat} {ds : List Cond} {S : Sum
         .ok (.bits w₀ b₀)) (hl : b₀.getLsbD 0 = pol)
     {g : List Summary × SVal × Bool}
     (hg : g ∈ Kernel.andParts fuel ((((l, ds, S) :: ps).map (·.2.2)).reverse, v, pol)) :
-    ∃ qs, qs <+: ps ∧ g.1 = (((l, ds, S) :: qs).map (·.2.2)).reverse ∧ g.2.2 = true ∧
+    ∃ qs, qs <+: ps ∧ g.1 = (((l, ds, S) :: qs).map (·.2.2)).reverse ∧ g.2.2 = pol ∧
       ∃ w, ∃ c : BitVec w, g.2.1.eval (V.lastWith false l S qs).1
         (vals (V.lastWith false l S qs).1 (V.lastWith false l S qs).2.2.nodes) =
-          .ok (.bits w c) ∧ c.getLsbD 0 = true := by
+          .ok (.bits w c) ∧ c.getLsbD 0 = pol := by
   unfold Kernel.andParts at hg
   dsimp only at hg
-  split_ifs at hg with hp
-  · subst hp
-    split at hg
-    next ctx₁ t c a h1 =>
-      obtain ⟨qs, j, hq, hc₁, hev⟩ := Kernel.nodeOf_lastWith hx h1 hv
-      obtain ⟨xc, ya, zb, hcx, hay, hbz, hsel⟩ := SNode.eval_select_ok hev
-      subst hc₁
-      simp only [SVal.eval, pure, Except.pure, Except.ok.injEq] at hbz
-      subst hbz
-      obtain ⟨m, y, rfl, hpick⟩ := Kernel.selectV_bits hsel
-      have hy : y.getLsbD 0 = true := by
+  split at hg
+  next ctx₁ t c a b h1 =>
+    by_cases hab : (if pol then b == .int 1 0 else a == .int 1 1) = true
+    swap
+    · simp [hab] at hg
+    simp only [hab, ↓reduceIte] at hg
+    obtain ⟨qs, j, hq, hc₁, hev⟩ := Kernel.nodeOf_lastWith hx h1 hv
+    obtain ⟨xc, ya, zb, hcx, hay, hbz, hsel⟩ := SNode.eval_select_ok hev
+    subst hc₁
+    obtain ⟨m, y, rfl, hpick⟩ := Kernel.selectV_bits hsel
+    have hy : y.getLsbD 0 = pol := by
+      cases pol
+      · simp only [Bool.false_eq_true, ↓reduceIte, beq_iff_eq] at hab
+        subst hab
+        simp only [SVal.eval, pure, Except.pure, Except.ok.injEq] at hay
+        subst hay
+        cases hl' : y.getLsbD 0
+        · rfl
+        · simp only [hl', ↓reduceIte] at hpick
+          cases hpick
+          exact absurd hl (by decide)
+      · simp only [↓reduceIte, beq_iff_eq] at hab
+        subst hab
+        simp only [SVal.eval, pure, Except.pure, Except.ok.injEq] at hbz
+        subst hbz
         cases hl' : y.getLsbD 0
         · simp only [hl', Bool.false_eq_true, ↓reduceIte] at hpick
           cases hpick
           exact absurd hl (by decide)
         · rfl
-      simp only [hy, ↓reduceIte] at hpick
-      rcases List.mem_append.1 hg with hg | hg
-      · split at hg
-        · rw [List.mem_singleton] at hg
-          subst hg
-          exact ⟨qs, hq, rfl, rfl, m, y, hcx, hy⟩
-        · simp at hg
+    rcases List.mem_append.1 hg with hg | hg
+    · split at hg
       · rw [List.mem_singleton] at hg
         subst hg
-        exact ⟨qs, hq, rfl, rfl, w₀, b₀, by rw [hay, hpick], hl⟩
-    next => simp at hg
-  · simp at hg
+        exact ⟨qs, hq, rfl, rfl, m, y, hcx, hy⟩
+      · simp at hg
+    · rw [List.mem_singleton] at hg
+      subst hg
+      refine ⟨qs, hq, rfl, rfl, w₀, b₀, ?_, hl⟩
+      rw [hy] at hpick
+      cases pol
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hpick ⊢
+        rw [hbz, hpick]
+      · simp only [↓reduceIte] at hpick ⊢
+        rw [hay, hpick]
+  next ctx₁ op fl c d h1 =>
+    by_cases hop : (if pol then op == .and else op == .or) = true
+    swap
+    · simp [hop] at hg
+    simp only [hop, ↓reduceIte] at hg
+    obtain ⟨qs, j, hq, hc₁, hev⟩ := Kernel.nodeOf_lastWith hx h1 hv
+    obtain ⟨x, y, hcx, hdy, hb⟩ := SNode.eval_bin_ok hev
+    subst hc₁
+    obtain ⟨a, b, rfl, rfl, hab⟩ := Kernel.intBin_bits (Kernel.lanes2_bits hb)
+    obtain ⟨ha, hb'⟩ := Kernel.bit1_andOr hop hab hl
+    subst ha hb'
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hg
+    rcases hg with rfl | rfl
+    · exact ⟨qs, hq, rfl, rfl, 1, _, hcx, by cases pol <;> rfl⟩
+    · exact ⟨qs, hq, rfl, rfl, 1, _, hdy, by cases pol <;> rfl⟩
+  next => simp at hg
 
 /-- **A comparison read as above orders its words' values**: for every predicate `p`, value
 `pol` and reading `s` that `Kernel.idxGt` gives, and words `a` and `b` of `w` bits with
@@ -366,14 +454,46 @@ theorem Kernel.xorAbove_lt {P : Program} {fn : Func}
         cases hu
   next => cases h
 
+/-- **The conjuncts of guards that hold hold**: for every valuation `V`, path `(l, ds, S) :: qb`
+whose blocks exit without `phi`s, fuel and guards `gs` each of which is a condition of the last
+block of a prefix `(l, ds, S) :: ps₁` that evaluates at that block's entry valuation
+(`Valuation.lastWith false`) to a word whose bit 0 is the value it is taken at (`hg`, the form
+`Kernel.guardsTo_hg` gives a path's guards), every guard of `Kernel.guardParts fuel gs` has the
+same form: it is a guard of `gs` or a conjunct of one (`Kernel.andParts_bits`). -/
+theorem Kernel.guardParts_bits {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
+    {qb : List (Nat × List Cond × Summary)}
+    (hx : ∀ b ∈ (l, ds, S) :: qb, ∀ x d e, b.2.2.exit ≠ .phi x d e) {fuel : Nat}
+    {gs : List (List Summary × SVal × Bool)}
+    (hg : ∀ g ∈ gs, ∃ ps₁, ps₁ <+: qb ∧ g.1 = (((l, ds, S) :: ps₁).map (·.2.2)).reverse ∧
+      ∃ w, ∃ c : BitVec w, g.2.1.eval (V.lastWith false l S ps₁).1
+        (vals (V.lastWith false l S ps₁).1 (V.lastWith false l S ps₁).2.2.nodes) =
+          .ok (.bits w c) ∧ c.getLsbD 0 = g.2.2) :
+    ∀ g ∈ Kernel.guardParts fuel gs, ∃ ps₁, ps₁ <+: qb ∧
+      g.1 = (((l, ds, S) :: ps₁).map (·.2.2)).reverse ∧
+      ∃ w, ∃ c : BitVec w, g.2.1.eval (V.lastWith false l S ps₁).1
+        (vals (V.lastWith false l S ps₁).1 (V.lastWith false l S ps₁).2.2.nodes) =
+          .ok (.bits w c) ∧ c.getLsbD 0 = g.2.2 := by
+  intro g hgm
+  unfold Kernel.guardParts at hgm
+  obtain ⟨g₀, hg₀, hgg⟩ := List.mem_flatMap.1 hgm
+  rcases List.mem_cons.1 hgg with rfl | hgp
+  · exact hg g hg₀
+  · obtain ⟨ps₁, hps, hc1, w₀, b₀, hv, hl⟩ := hg g₀ hg₀
+    have hx₁ := Kernel.noPhi_prefix hx hps
+    obtain ⟨g1, g2, g3⟩ := g₀
+    dsimp only at hc1 hv hl hgp
+    subst hc1
+    obtain ⟨qs, hqs, hq1, hp3, w₁, c₁, hv₁, hl₁⟩ := Kernel.andParts_bits hx₁ hv hl hgp
+    exact ⟨qs, hqs.trans hps, hq1, w₁, c₁, hv₁, hl₁.trans hp3.symm⟩
+
 /-- **A partner-above guard puts the thread's cell below its partner**, for every program `P`,
 kernel `fn`, list of paths, footprint `F` that `Kernel.footOf P fn paths` gives, launch `L` of its
 launch test, thread `n` of the launch, fuel and valuation `V` of `P`, `fn` and thread `n`'s
 environment, path `(l, ds, S) :: qb` whose blocks exit without `phi`s and guards `gs` as in
 `Kernel.xorCnt_above` (`hg`): for a guard of `gs` or a conjunct of one (`Kernel.guardParts`) that
 `Kernel.xorAbove` reads as `i < i ^ q` at width `w`, when `V`'s registers naming `q` hold a word
-`cs` below its sign bit, the thread's cell is below the cell xor `cs`: the guard is a guard of
-`gs` (`Kernel.xorAbove_lt`) or a conjunct of one (`Kernel.andParts_bits`). -/
+`cs` below its sign bit, the thread's cell is below the cell xor `cs`: the guard holds
+(`Kernel.guardParts_bits`), so `Kernel.xorAbove_lt` applies. -/
 theorem Kernel.guardParts_above {P : Program} {fn : Func}
     {paths : List (List (Nat × List Cond × Summary))} {F : Kernel.Foot} {L : Launch} {n : Nat}
     (hF : Kernel.footOf P fn paths = some F) (hL : F.launch L = true)
@@ -391,23 +511,11 @@ theorem Kernel.guardParts_above {P : Program} {fn : Func}
     (hr : ∀ r, Kernel.paramOf fn r = some q → V.regs r = some (.bits w cs))
     (hb : cs.toNat < 2 ^ (w - 1)) :
     Kernel.cellOf fn L n < Kernel.cellOf fn L n ^^^ cs.toNat := by
-  unfold Kernel.guardParts at hgm
-  obtain ⟨g₀, hg₀, hgg⟩ := List.mem_flatMap.1 hgm
-  obtain ⟨ps₁, hps, hc1, w₀, b₀, hv, hl⟩ := hg g₀ hg₀
-  have hx₁ := Kernel.noPhi_prefix hx hps
-  rcases List.mem_cons.1 hgg with rfl | hgp
-  · obtain ⟨g1, g2, g3⟩ := g
-    dsimp only at hc1 hv hl hga
-    subst hc1
-    exact Kernel.xorAbove_lt hF hL hn hx₁ hP hfn hE hga hv hl hr hb
-  · obtain ⟨g1, g2, g3⟩ := g₀
-    dsimp only at hc1 hv hl hgp
-    subst hc1
-    obtain ⟨qs, hqs, hq1, hp3, w₁, c₁, hv₁, hl₁⟩ := Kernel.andParts_bits hx₁ hv hl hgp
-    obtain ⟨h1, h2, h3⟩ := g
-    dsimp only at hq1 hp3 hv₁ hl₁ hga
-    subst hq1 hp3
-    exact Kernel.xorAbove_lt hF hL hn (Kernel.noPhi_prefix hx₁ hqs) hP hfn hE hga hv₁ hl₁ hr hb
+  obtain ⟨ps₁, hps, hc1, w₀, b₀, hv, hl⟩ := Kernel.guardParts_bits hx hg g hgm
+  obtain ⟨g1, g2, g3⟩ := g
+  dsimp only at hc1 hv hl hga
+  subst hc1
+  exact Kernel.xorAbove_lt hF hL hn (Kernel.noPhi_prefix hx hps) hP hfn hE hga hv hl hr hb
 
 /-- **An index at a partner puts the thread's cell below its partner**, for every program `P`,
 kernel `fn`, list of paths, footprint `F` that `Kernel.footOf P fn paths` gives, launch `L` of

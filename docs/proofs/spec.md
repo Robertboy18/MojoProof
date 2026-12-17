@@ -817,7 +817,7 @@ do (`sameK`).
 6. **`Encodings.uniform` takes one scalar encoding per `DType`**, not one `NumFormat`, so a spec
    with `real` and `int` entries (an index input, a mask) also has a uniform case.
 7. **`NumFormat` has a phase 0 form in the core.** FloatLib's format sum is an intake item and not
-   released; the core's three cases are replaced by it in one change.
+   released.
 8. **The NaN equivalence is defined once, in a core module that imports nothing.**
    `MojoProof.Core.UpToNaN nan` (MojoProof/Core/NaN.lean) is equality up to the NaN words `nan`, for every word
    type, with its equivalence proved once (`MojoProof.Core.UpToNaN.equivalence`). The encodings'
@@ -826,8 +826,7 @@ do (`sameK`).
    `MojoProof.Sem.FinEq` is `UpToNaN` at the words that are not finite, each with its name, type
    and every lemma's statement unchanged; so `ScalarEnc.ieee`'s relation and MojoProof's are one
    definition. The core cannot import MojoProof, so the definition is the core's, in a module of
-   its own, so that a change to the spec layer does not rebuild MojoProof. FloatLib's intake (with
-   `Model.add_comm_nanEq`) is its later home.
+   its own, so that a change to the spec layer does not rebuild MojoProof.
 9. **The importer's structure is core and its TorchLean instance is in `MojoProof`.**
    `MojoProofTest/Core/Imports.lean` refuses TorchLean in the core's closure.
    `MojoProof.Core.Importer` imports only `MojoProof.Core.Spec.Basic`, so it is core; the instance

@@ -315,6 +315,8 @@ is that of the instruction form the intrinsic's name names. Rows, as the notes h
   .e4m3x2/.e5m2x2 for sm_90 or higher introduced in PTX ISA version 7.8", "cvt with
   .e4m3x2/.e5m2x2 for sm_89 introduced in PTX ISA version 8.1": the row takes the higher, 8.1,
   this library's choice (`Req.ptxWhy`);
+* `prmt.b32` (`Pure.prmt`): section 9.7.10.7, "Introduced in PTX ISA version 2.0", "prmt requires
+  sm_20 or higher";
 * no row, since the construct is in every PTX ISA version (introduced in 1.0, on all targets):
   `%tid`, `%ntid`, `%ctaid` and `%nctaid` (sections 10.1, 10.2, 10.6 and 10.7, "Introduced in PTX
   ISA version 1.0 with type .v4.u16. Redefined as type .v4.u32 in PTX ISA version 2.0", "Supported
@@ -324,8 +326,8 @@ is that of the instruction form the intrinsic's name names. Rows, as the notes h
   at `float` (section 9.7.3.9, "Introduced in PTX ISA version 1.0", "abs.f32 supported on all
   target architectures");
 * not NVVM: `smax`, `smin`, `umax`, `umin`, `maxnum`, `minnum`, the lifetime markers,
-  `vector.reduce.and`, `vector.extract`, `stepvector`, `ctlz`, `cttz`, `ctpop` and `fabs`, LLVM's
-  own intrinsics, whose instructions the code generator chooses for the target.
+  `vector.reduce.and`, `vector.extract`, `stepvector`, `ctlz`, `cttz`, `ctpop` and `fabs`, and the
+  members of `Pure` but `prmt`, LLVM's own intrinsics, whose instructions the code generator chooses for the target.
 The barrier, the shuffles, the warp barrier and the votes also require sm_70 (`Req.lib`), this
 library's restriction, not PTX's: at `.target sm_6x` or below, the Notes of sections 9.7.15.1
 ("All threads in warp (except for those have exited) must execute barrier{.cta} instruction in
@@ -391,8 +393,9 @@ def _root_.MojoProof.LLVM.Intrinsic.minTarget : Intrinsic → Option Req
     some { sm := 13, ptx := 10, sec := "9.7.3.9" }
   | .nvvmFabs _ => none
   | .trap => none
+  | .pure .prmt => some { sm := 20, ptx := 20, sec := "9.7.10.7" }
   | .minmax .. | .fminmax .. | .lifetime _ | .reduceAnd _ | .extract .. | .stepvector _
-  | .countZeros .. | .ctpop _ | .fabs _ => none
+  | .countZeros .. | .ctpop _ | .fabs _ | .pure _ => none
 
 /-- `Intrinsic.gated` in groups, each with the keys (`Intrinsic.key`) of its members' names
 (`gatedBy_keys`), so that `Func.targetBad` compares a declaration's name only with the members of
@@ -412,6 +415,7 @@ def _root_.MojoProof.LLVM.Intrinsic.gatedBy : List (List (UInt8 × UInt8) × Lis
       [Mbar.init, .arrive, .arriveExpectTx, .cpArrive, .cpArriveNoinc, .fenceInit].map .mbarrier),
     ([(102, 120), (99, 98)], Bulk.all.map .bulk), ([(109, 107), (109, 52)], Mma.table.map .mma),
     ([(114, 99)], Redux.all.map .redux),
+    ([(112, 0)], [.pure .prmt]),
     ([(102, 0), (102, 54), (102, 49)], [Ty.fp .half, .vec 2 (.fp .half), .fp .bfloat,
       .vec 2 (.fp .bfloat), .fp .double].map .nvvmFabs), ([(114, 115)],
       ([SReg.clusterid, .nclusterid, .clusterCtaid, .clusterNctaid].flatMap fun r =>
@@ -424,7 +428,7 @@ calls (commit, `wait.group` and `wait.all`), the two `ldmatrix`, the two grid de
 `prefetch.tensormap`, the six members of the mbarrier family, the members of the async proxy
 (`Bulk.all`), `%laneid`, `rsqrt.approx.ftz.f32`, `rcp.approx.ftz.f32`, the three approximate
 functions (`Approx.all`), the four 8-bit conversions, NVVM's `fabs` at `half`, `<2 x half>`,
-`bfloat`, `<2 x bfloat>` and `double`, each `mma` of `Mma.table`, each `redux.sync` of `Redux.all`, and the cluster registers at the dimensions the importer reads (`candidates`: `x`,
+`bfloat`, `<2 x bfloat>` and `double`, each `mma` of `Mma.table`, each `redux.sync` of `Redux.all`, `prmt`, and the cluster registers at the dimensions the importer reads (`candidates`: `x`,
 `y` and `z`, and `x` alone for the scalar ones), in the groups of `Intrinsic.gatedBy`.
 `Func.targetBad` finds a declaration's member here by its LLVM name (`Intrinsic.name`), a
 comparison of strings that the kernel evaluates (the signature comparison of `Intrinsic.ofDecl` is

@@ -89,7 +89,6 @@ DOC_ORDER = ['docs/proved.md', 'docs/found-bugs.md', 'docs/TRUST.md', 'docs/kern
 DOC_GROUPS = [
     ('Start here', '', [
         ('docs/new-kernel.md', 'From a Mojo kernel to its theorem, step by step.'),
-        ('docs/help-wanted.md', 'Small Modular kernels that are ready to try, each with the command to run.'),
         ('roadmap/README.md', 'What the roadmap cards and their levels mean.'),
         ('docs/layout.md', 'Where everything is in the repository.'),
     ]),
@@ -518,9 +517,10 @@ class Site:
                      'No card cites a record of a GPU run yet. Kernel L1 and construct L2 need '
                      'one, so for now no kernel card is past L0 and no construct card is past '
                      'L1; each card lists the evidence it already has above its level.')
+        import roadmap_history
         import site_roadmap
         n_cards = len(cards)
-        n_done = sum(1 for a, c in cards.values() if c.get('next') == 'top level')
+        n_done = sum(1 for a, c in cards.values() if roadmap_history.done(c))
         body = f'''<h1>Roadmap</h1>
 <p class="lede">Everything MojoProof sets out to prove, one card per item, and where each one stands.</p>
 <p>A card is <strong>done</strong> when it reaches the top of its ladder: for a kernel, outputs with an
@@ -534,7 +534,7 @@ promise : )</p>
 day picked above the panels; Play steps through the days. (a) The cards linked by a dependency, in columns by
 the length of their chain of dependencies, with every kernel card in the last column and an arrow from each card
 to the cards that need it. (b) The cards with no dependencies either way, most of them single LLVM IR instructions. Hover a
-card for its title, its level and what its next level needs, and click it to open the card.</figcaption>
+card for its title and its level on each day, and click it to open the card.</figcaption>
 </figure>
 <figure id="figure-2">
 {site_roadmap.history_svg(self, 'rmhist')}
@@ -577,13 +577,13 @@ every level below it.</p>
             rows.append(f'<tr><td><a href="{c["id"]}.html">{esc(c["id"])}</a>: '
                         f'{inline(fronts[a["id"] + "/" + c["id"]][0]["title"])}</td>'
                         f'<td>{esc(c["kind"])}</td><td class="level">{esc(c["level"])}</td>'
-                        f'<td>{esc(present)}</td><td>{esc(c["next"])}</td>'
+                        f'<td>{esc(present)}</td>'
                         f'<td class="num">{c["corpus_kernels"]}</td></tr>')
         table = ('<h2 id="status-of-the-cards">Status of the cards</h2>\n'
                  f'<p>From <a href="{BLOB}roadmap/status.yaml"><code>roadmap/status.yaml</code></a>, '
                  'which the roadmap script writes from the code.</p>\n'
                  '<div class="table-wrap"><table><thead><tr><th>Card</th><th>Kind</th>'
-                 '<th>Level</th><th>Evidence above the level</th><th>Next</th>'
+                 '<th>Level</th><th>Evidence above the level</th>'
                  '<th class="num">Corpus kernels</th></tr></thead><tbody>' + ''.join(rows) +
                  '</tbody></table></div>' if rows else
                  '<p>No cards in this area yet.</p>')
@@ -678,9 +678,10 @@ every level below it.</p>
         present_html = (esc(', '.join(present)) + ' <span class="note">(shown, not counted, '
                         'until the levels below have their evidence)</span>' if present else
                         '<span class="none">None above the level.</span>')
+        import roadmap_history
         level_html = (f'<span class="level">{esc(c["level"])}</span> '
-                      f'({esc(rs_meaning(kind, c["level"]))}). Next: {esc(c["next"])}.'
-                      if c['next'] != 'top level' else
+                      f'({esc(rs_meaning(kind, c["level"]))}).'
+                      if not roadmap_history.done(c) else
                       f'<span class="level">{esc(c["level"])}</span>, the top level.')
         dl = [('Area', f'<a href="index.html">{esc(a["title"])}</a>'),
               ('Kind', esc(kind)),

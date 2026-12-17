@@ -59,8 +59,8 @@ MojoProof/Kernels/FootRead.lean.
   conditions of its entry in the path, is one `Sym.Kernel.oblOk` reads as holding
   (`Sym.Kernel.pathObls`: each node reads only nodes before it, through every operand its evaluation
   reads, `Sym.SNode.opnds`, and each node such an obligation names is one that evaluates without a
-  fault, `Sym.Kernel.total`: an integer operation, `icmp` or cast of defined words,
-  `Sym.Kernel.wordW`, whose operands have no flag, with no division by a word that may be 0 and
+  fault, `Sym.Kernel.total`: an integer operation, `icmp`, cast or minimum or maximum of defined
+  words, `Sym.Kernel.wordW`, whose operands have no flag, with no division by a word that may be 0 and
   no shift by a register (`Sym.Kernel.binOkAt`: a literal divisor, or one a `select` chooses away
   from 0, `Sym.Kernel.divSel`, with a signed dividend whose magnitude `Sym.Kernel.sAbs` bounds
   below the sign bit; `Sym.Kernel.binOk_intBin` and `Sym.Kernel.intBin_div` give the
@@ -603,28 +603,6 @@ def Kernel.unitExt : Kernel.Extent → Bool
   | .mul (.const 1) _ => true
   | _ => false
 
-/-- **The count and scalar of an index a guard bounds**, at the access's space `sp` and element
-size `size`, of an index `idx` of the block heading `ctx`: the first guard of `gs` that
-`Kernel.guardBound` reads at the index's key (`Kernel.indexKey`); when none does and the index has
-no truncation, the first that `Kernel.guardProd` reads at that key, as the product of its word
-parameters (`Kernel.prodExt`) with no scalar; when the count times the size passes
-`Kernel.Extent.fits` in the space (a word parameter's count or a product always does; a literal's
-only when its extent in bytes is below the sign bit of the space's pointers), the check
-`Kernel.footOf` asks of every buffer's extent. A product with a truncation is not read: at a
-truncation to `t` bits the index is the sign extension of the cell's low `t` bits, the cell
-itself only below `2 ^ (t - 1)`, which a product up to `2 ^ t` does not give. -/
-def Kernel.guardCnt (P : Program) (fn : Func) (fuel : Nat) (gs : List (List Summary × SVal × Bool))
-    (sp size : Nat) (ctx : List Summary) (idx : SVal) :
-    Option (Kernel.Extent × Option Kernel.FootScalar) := do
-  let (k, tw) ← Kernel.indexKey P fn fuel ctx idx
-  let (cnt, s) ← (match gs.findSome? (Kernel.guardBound fn fuel tw k) with
-    | some r => some r
-    | none => if tw = none then
-        (gs.findSome? (Kernel.guardProd fn fuel k)).map fun r => (Kernel.prodExt r.1, none)
-      else none)
-  guard ((Kernel.Extent.mul cnt (.const size)).fits P.layout sp = true)
-  some (cnt, s)
-
 /-- **The xor index's reading**: an operand `v` in context `ctx` that `Kernel.nodeOf` gives as the
 node `xor i64 a b` with `a` the global index (`Kernel.isGidx`) and `b` a word parameter
 (`Kernel.countParam` at 64 bits) of width at most 64 gives that parameter and its width; anything
@@ -638,20 +616,28 @@ def Kernel.xorIdx (P : Program) (fn : Func) (fuel : Nat) (ctx : List Summary) (v
     else none
   | _ => none
 
-/-- **A guard's conjuncts**: a guard `g` (context, condition, value taken) taken true whose
-condition `Kernel.nodeOf` gives as `select c, a, false` (the `i1` literal 0 as its false arm)
-splits into `a` taken true and, when `Kernel.nodeOf` gives `c` as an `icmp`, `c` taken true, each
-in the context of the `select`; any other guard gives none. -/
+/-- **A guard's conjuncts**: a guard `g` (context, condition, value taken) whose condition
+`Kernel.nodeOf` gives as a `select c, a, b` splits, when it is taken true and `b` is the `i1`
+literal 0 (`select c, a, false`, the `and` of `c` and `a`), into `a` taken true and, when
+`Kernel.nodeOf` gives `c` as an `icmp`, `c` taken true; when it is taken false and `a` is the `i1`
+literal 1 (`select c, true, b`, the `or` of `c` and `b`), into `b` taken false and, when `c` is an
+`icmp`, `c` taken false; each in the context of the `select`. A guard that `Kernel.nodeOf` gives as
+a one-bit `and c, d` taken true, or a one-bit `or c, d` taken false, splits into `c` and `d` taken
+at the guard's value, in the context of the operation. Any other guard gives none. -/
 def Kernel.andParts (fuel : Nat) (g : List Summary × SVal × Bool) :
     List (List Summary × SVal × Bool) :=
-  if g.2.2 then
-    match Kernel.nodeOf fuel g.1 g.2.1 with
-    | some (ctx₁, .select _ c a (.int 1 0)) =>
+  match Kernel.nodeOf fuel g.1 g.2.1 with
+  | some (ctx₁, .select _ c a b) =>
+    if (if g.2.2 then b == .int 1 0 else a == .int 1 1) = true then
       (match Kernel.nodeOf fuel ctx₁ c with
-        | some (_, .icmp ..) => [(ctx₁, c, true)]
-        | _ => []) ++ [(ctx₁, a, true)]
-    | _ => []
-  else []
+        | some (_, .icmp ..) => [(ctx₁, c, g.2.2)]
+        | _ => []) ++ [(ctx₁, if g.2.2 then a else b, g.2.2)]
+    else []
+  | some (ctx₁, .bin op _ 1 c d) =>
+    if (if g.2.2 then op == .and else op == .or) = true then
+      [(ctx₁, c, g.2.2), (ctx₁, d, g.2.2)]
+    else []
+  | _ => []
 
 /-- **How a comparison taken at a value says its first operand is above its second**: `some
 false` (unsigned) for `icmp ugt` taken as true and `icmp ule` as false, `some true` (signed) for
@@ -684,6 +670,30 @@ followed by the parts `Kernel.andParts` splits it into, in order. -/
 def Kernel.guardParts (fuel : Nat) (gs : List (List Summary × SVal × Bool)) :
     List (List Summary × SVal × Bool) :=
   gs.flatMap fun g => g :: Kernel.andParts fuel g
+
+/-- **The count and scalar of an index a guard bounds**, at the access's space `sp` and element
+size `size`, of an index `idx` of the block heading `ctx`: the first guard of `gs` or conjunct of
+one (`Kernel.guardParts`) that `Kernel.guardBound` reads at the index's key (`Kernel.indexKey`);
+when none does and the index has no truncation, the first guard of `gs` that `Kernel.guardProd`
+reads at that key, as the product of its word parameters (`Kernel.prodExt`) with no scalar; when
+the count times the size passes
+`Kernel.Extent.fits` in the space (a word parameter's count or a product always does; a literal's
+only when its extent in bytes is below the sign bit of the space's pointers), the check
+`Kernel.footOf` asks of every buffer's extent. A product with a truncation is not read: at a
+truncation to `t` bits the index is the sign extension of the cell's low `t` bits, the cell
+itself only below `2 ^ (t - 1)`, which a product up to `2 ^ t` does not give. -/
+def Kernel.guardCnt (P : Program) (fn : Func) (fuel : Nat) (gs : List (List Summary × SVal × Bool))
+    (sp size : Nat) (ctx : List Summary) (idx : SVal) :
+    Option (Kernel.Extent × Option Kernel.FootScalar) := do
+  let (k, tw) ← Kernel.indexKey P fn fuel ctx idx
+  let (cnt, s) ← (match (Kernel.guardParts fuel gs).findSome?
+      (Kernel.guardBound fn fuel tw k) with
+    | some r => some r
+    | none => if tw = none then
+        (gs.findSome? (Kernel.guardProd fn fuel k)).map fun r => (Kernel.prodExt r.1, none)
+      else none)
+  guard ((Kernel.Extent.mul cnt (.const size)).fits P.layout sp = true)
+  some (cnt, s)
 
 /-- **The partner, count and scalar of an index at a partner**, at the access's space `sp` and
 element size `size`, of an index `idx` of the block heading `ctx` under the guards `gs` the path
@@ -1092,15 +1102,16 @@ def SNode.opnds : SNode → List SVal
   | .icmpAfter _ _ a b es | .gepAfter _ _ a b es => a :: b :: es.flatMap SEff.opnds
   | .castAfter _ _ _ a es => a :: es.flatMap SEff.opnds
   | .gepNAfter _ _ a is es => a :: is ++ es.flatMap SEff.opnds
-  | .callAt _ _ xs => xs.filterMap id
+  | .callAt _ _ _ xs => xs.filterMap id
 
 /-- **The operands `Kernel.total`'s induction reads**: both of a binary operation, an `icmp` and
-a float operation (`fbin`, `fbinP`, without the `fmul contract` operand terms), the base and the
-index of a `getelementptr`, the one of a cast, an `extractvalue` and a `load`; none for every
-other node. They are among the node's operands (`Kernel.totalOps_sublist`, a sublist of
+a float operation (`fbin`, `fbinP`, without the `fmul contract` operand terms) and a minimum or
+maximum (`minmax`), the base and the index of a `getelementptr`, the one of a cast, an
+`extractvalue` and a `load`; none for every other node. They are among the node's operands (`Kernel.totalOps_sublist`, a sublist of
 `SNode.opnds`). -/
 def Kernel.totalOps : SNode → List SVal
-  | .bin _ _ _ a b | .icmp _ _ a b | .fbin _ _ _ _ a b | .fbinP _ _ _ _ a b _ _ => [a, b]
+  | .bin _ _ _ a b | .icmp _ _ a b | .fbin _ _ _ _ a b | .fbinP _ _ _ _ a b _ _
+  | .minmax _ _ a b => [a, b]
   | .gep _ _ base idx => [base, idx]
   | .cast _ _ a | .extract _ a | .load _ _ a => [a]
   | _ => []
@@ -1222,7 +1233,8 @@ scalars, of the operand `x` of the block heading `ctx` that `Kernel.nodeOf` read
 its kind: an integer operation at width `w` on two defined words of width `w`
 (`Kernel.wordW`, at depth 8) that `Kernel.binOkAt` accepts (no division by a word that may be 0);
 an `icmp` at width `w` of two defined words of width `w`; a `trunc`, `zext` or `sext` of a
-defined word; the call of a special register at any dimension (`Kernel.sregOf`);
+defined word; a signed or unsigned minimum or maximum (`SNode.minmax`, `intMinMax`) of two defined
+words of one width; the call of a special register at any dimension (`Kernel.sregOf`);
 a `getelementptr` node `j` of its block that an effect of that block (a `load` or a `store`)
 has as its pointer, compared in that block's terms (`Kernel.resolve` gives `.node j`; the effect's
 pointer is then an access `Kernel.accOf` reads, at a `getelementptr` statement of `fn`), a
@@ -1247,6 +1259,8 @@ def Kernel.total (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ctx : L
     Kernel.wordW P fn fuel sc 8 c a == some w && Kernel.wordW P fn fuel sc 8 c b == some w
   | some (c, .cast op _ a) =>
     (op == .trunc || op == .zext || op == .sext) && (Kernel.wordW P fn fuel sc 8 c a).isSome
+  | some (c, .minmax _ _ a b) => (Kernel.wordW P fn fuel sc 8 c a).isSome &&
+    Kernel.wordW P fn fuel sc 8 c a == Kernel.wordW P fn fuel sc 8 c b
   | some (_, .call _ _) => (Kernel.sregOf P fn fuel ctx x).isSome
   | some (_, .gep _ _ _ _) => match Kernel.resolve fuel ctx x with
     | some (.inr (S :: _, v)) => S.effs.any fun

@@ -47,8 +47,8 @@ The effects `footOf` reads (`Kernel.pathAccs_effAcc`): a load of a `byval` copy 
 to a block thread `k` owns (`Grid.start_arg`), which no buffer's argument names
 (`Kernel.Foot.Pre.start_bufs`); an access of a buffer (`Kernel.accOf`) is through a `getelementptr`
 of the buffer's base (`Kernel.Foot.Pre.base_at`) at the thread's index (`Kernel.indexKey_eval`),
-below the count of the guard the path takes (`Kernel.guardsTo_mem`, `Valuation.taken_at_dests`,
-`Kernel.Foot.Pre.taken_lt`), and below its partner when the guards give one (`Kernel.xorQ_cell`),
+below the count of the guard the path takes or a conjunct of one (`Kernel.guardParts_bits`,
+`Kernel.Foot.Pre.bits_lt`), and below its partner when the guards give one (`Kernel.xorQ_cell`),
 or at that index xor the partner, above it and below the count (`Kernel.xorCnt_cell`), or, for a
 read-only buffer, at a 64-bit word read with the held integer loads (`Kernel.wordW_evalBelow`;
 they are words, `Kernel.Foot.load_ints`, the blocks before keeping data,
@@ -234,16 +234,15 @@ theorem Kernel.Foot.effAt_reach {P : Program} {fn : Func}
       rcases hro with ⟨kk, tw, hik, hfs, hwr, -, hxQ⟩ | ⟨B, hwW, hB, rfl, rfl, rfl, hwr, -⟩ |
         ⟨xq, sc, hxc, -, rfl, hwr, -, hxo⟩ | ⟨kk, qp, w₀, hik, -, hfp, rfl, rfl, hwr, -, hxQ⟩
       · obtain ⟨ps₂, yg, hp₂, hyg, hky⟩ := Kernel.indexKey_gidx (hxq hq₁) hik hxi
-        obtain ⟨gd, hgd, hgc⟩ := List.exists_of_findSome?_eq_some hfs
-        rcases Kernel.guardsTo_mem (ds := dsb) (S := Sb) gd hgd with hgd |
-          ⟨ps₁, yy, zz, ps₃, c₀, hs₁, hty, rfl⟩
-        · cases hgd
-        obtain ⟨qs, hqs, hyy, hcq, hdest⟩ := Valuation.taken_at_dests hd (hsplit.trans hs₁)
-        rw [List.append_nil, ← hcq] at hgc
-        obtain ⟨hlt, hct⟩ := Kernel.Foot.Pre.bound_lt (i := Kernel.cellOf fn L k) hF hP hx hqs
+        obtain ⟨⟨g1, g2, g3⟩, hgd, hgc⟩ := List.exists_of_findSome?_eq_some hfs
+        obtain ⟨qs, hqs, hcq, w₀, b₀, hv, hl⟩ :=
+          Kernel.guardParts_bits hx (Kernel.guardsTo_hg hd hsplit) _ hgd
+        dsimp only at hcq hv hl
+        subst hcq
+        obtain ⟨hlt, hct⟩ := Kernel.Foot.Pre.bits_lt (i := Kernel.cellOf fn L k) hF hP hx hqs
           (hp₂.trans hq₁) hky (fun _ hu => Kernel.isGidxAny_eval hF hL hkn
             (Kernel.noPhi_prefix hx (hp₂.trans hq₁)) hyg hPr hfnV hE hu)
-          hgc (by rw [hyy]; exact hty) hdest hsF hrs
+          hgc hv hl hsF hrs
         have htw : ∀ t, tw = some t → Kernel.cellOf fn L k < 2 ^ (t - 1) := fun t ht =>
           lt_of_lt_of_le hlt (hct t ht)
         refine ⟨_, Kernel.indexKey_eval hF hL hkn (hxq hq₁) hik htw hPr hfnV hE hxi, hlt, hwr,

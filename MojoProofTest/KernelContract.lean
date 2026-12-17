@@ -193,7 +193,7 @@ def runF : Grid × (Nat → Ctx) :=
   | .error _ => (⟨#[], {}⟩, fun _ => SymRun.ctx0)
 
 /-- **The launch starts**, with grid `runF.1` and contexts `runF.2` (evaluated). -/
-theorem startF : Grid.start kfP kf L23 argsF outF.1 ch₀ ω₁ = .ok (runF.1, runF.2) := rfl
+theorem startF : Grid.start kfP kf L23 argsF outF.1 ch₀ ω₁ = .ok (runF.1, runF.2) := (rfl)
 
 /-- `outF` has no pointer byte. -/
 theorem outF_bytesIn : outF.1.BytesIn outF.1.Known :=

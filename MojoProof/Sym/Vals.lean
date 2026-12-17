@@ -100,8 +100,8 @@ def ifStep (e : Expr) : M (Option (Expr × Expr)) := do
         return some (r, hint (mkAppN (mkConst neg [lv]) #[c, inst, hc, α, t, f]) (← mkEq e r))
       catch _ => return none
   match u.getAppFnArgs with
-  | (``dite, #[α, c, inst, t, f]) => take ``dif_pos ``dif_neg c inst α t f true
-  | (``ite, #[α, c, inst, t, f]) => take ``if_pos ``if_neg c inst α t f false
+  | (``dite, #[α, c, inst, t, f]) => take ``dite_eq_left ``dite_eq_right c inst α t f true
+  | (``ite, #[α, c, inst, t, f]) => take ``ite_eq_left ``ite_eq_right c inst α t f false
   | _ => return none
 
 /-- The distinct subterms `decide p` of `e` with no bound variables, in the order `Expr.find?`

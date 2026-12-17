@@ -92,6 +92,11 @@ end
 /-- Decidable equality of LLVM types, by `Ty.decEq`. -/
 instance : DecidableEq Ty := Ty.decEq
 
+deriving instance DecidableEq for Pure
+
+/-- Decidable equality of pure intrinsics, derived. -/
+add_decl_doc instDecidableEqPure
+
 deriving instance DecidableEq for Intrinsic
 
 /-- Decidable equality of intrinsics, derived. -/

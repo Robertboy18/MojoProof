@@ -229,7 +229,7 @@ def gC : Grid := runC.1
 def cC : Nat → Ctx := runC.2
 
 /-- **The launch starts**, with grid `gC` and contexts `cC` (evaluated). -/
-theorem startC : Grid.start kcP kc L23 argsC outM.1 ch₀ ω₀ = .ok (gC, cC) := rfl
+theorem startC : Grid.start kcP kc L23 argsC outM.1 ch₀ ω₀ = .ok (gC, cC) := (rfl)
 
 /-- The start has six threads. -/
 theorem sizeC : gC.threads.size = 6 := by decide +kernel

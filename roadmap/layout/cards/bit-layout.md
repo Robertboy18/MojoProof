@@ -28,7 +28,3 @@ Nested layouts and runtime leaves (`is_bit_linear` refuses the latter). `kill`, 
 ## In MojoProof
 
 MojoProof/Core/Layout/Bits.lean transcribes `BitLayout` (images and the domain mask), `put`, `__call__` (`BitLayout.call`), `is_bit_linear` (`isBitLinear`) and `placement`. `BitLayout.call_xor`: every bit layout is linear over F2, `m(x ^ y) = m(x) ^ m(y)`, for every map and every pair of points. `placement_call`: for every flat layout that `is_bit_linear` accepts, with extents and strides below `2 ^ 64` and a size of at most `2 ^ 64`, the placement's domain mask is the size minus 1 and the placement maps every point below the size to the layout's offset of that point. `Swizzle.call_xor`: every swizzle is linear over F2, `S(x ^ y) = S(x) ^ S(y)`, for every value and every bits, base and shift. MojoProofTest.LayoutLaws has an instance of each, `row_major(4, 8)`'s placement (domain mask 31, and 13 to 11) among them, and the twin of `placement_call`: (2, 2):(1, 1), whose extents and strides are powers of two but whose two modes reach the offset bit 0, maps 1 and 2 to 1 and 3 to 2, not to 1 ^ 1 = 0, so the docstring's sentence needs `is_bit_linear`'s stride conditions; `is_bit_linear` refuses that layout.
-
-## Open
-
-A conformance test of `placement` and `is_bit_linear` against Mojo's compiled values; the transcription is checked by no test yet. Nested layouts.

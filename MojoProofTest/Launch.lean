@@ -111,7 +111,7 @@ def g4 : Grid := fire g3
 def g5 : Grid := adv g4
 
 /-- The launch starts, with grid `g0` and contexts `c`. -/
-theorem start_eq : start = .ok (g0, c) := rfl
+theorem start_eq : start = .ok (g0, c) := (rfl)
 
 /-- The five steps of the run: four steps of thread 0 and the barrier. -/
 theorem steps :

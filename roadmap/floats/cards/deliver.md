@@ -37,5 +37,4 @@ delivered, and their theorems hold for every oracle, so for every NaN `deliver` 
 (`MojoProofTest.Kernel.vadd_finEq` with `FinEq.deliver`). The naive matmul's `matmul_nanEq`
 states `NaNEq`, but that card has no L2 credit (no witness with the address check).
 
-**Open.** The construct ladder's top level. A GPU run that makes a NaN would test the NaN
-case. Ref: quote to be added.
+**Open.** The construct ladder's top level. Ref: quote to be added.

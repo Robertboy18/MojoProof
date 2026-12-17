@@ -310,8 +310,8 @@ valid run of the model), the named barriers of each CTA and the cluster barrier 
 `CountBar`s, and a log of the arrivals and completed waits with their thread, object and phase,
 which no step reads. `OGrid.advance` runs Mojo's inline-assembly try-wait loops (a thread whose
 phase is incomplete takes no step), the single try-wait (its `i1` result is `parityDone`) and the
-predicated `mbarrier.arrive.expect_tx`; `OGrid.fire` runs `mbarrier.init`, the arrives and
-`cp.async.mbarrier.arrive` (issue and arrive at once: no `cp.async` copy runs), the `.aligned`
+predicated `mbarrier.arrive.expect_tx`; `OGrid.fire` runs `mbarrier.init`, the arrives (not
+`cp.async.mbarrier.arrive`, which `AGrid` runs with the copies, below), the `.aligned`
 named barriers with a thread count (one arrival of 32 per warp at one site), the cluster barrier
 (one arrival per thread toward its cluster's thread count) and `elect.sync` at the full mask, whose
 elected lane is a parameter of the step relation (`OGrid.Step`), so a theorem about every step
@@ -323,6 +323,23 @@ its barrier are unsupported. `OGrid.run_reach`: every state the evaluator return
 steps. Tested on one kernel per class with a faulting twin each (MojoProofTest/ObjGrid.lean;
 [TRUST.md](../TRUST.md) T39). No copy is in flight in these runs (`MbarState.MbarOp.completeTx` is never
 taken), and no theorem about a kernel of the corpus rests on them yet.
+
+`AGrid` (MojoProof/Sem/AsyncGrid.lean) adds each thread's `cp.async` copies to `OGrid`: the
+inline-assembly `cp.async.cg.shared.global` forms issue numbered jobs (`NAsync`), the group
+intrinsics commit and wait as `NStep`s (a `wait_group` takes no step until its groups have
+landed), a job lands at a step of its own, writing its bytes, and `cp.async.mbarrier.arrive`
+makes its arrive-on when the thread's jobs in flight at its issue have landed; the bulk copy to
+`.shared::cta` lands at a step of its own with the complete-tx of its size on its mbarrier
+object. `AGrid.reach_jobs`:
+in every reachable state each thread's copies are a valid recorded run, an `Async.Run` from
+`Async.init`. Tested on one kernel per class with a faulting twin each
+(MojoProofTest/AsyncGrid.lean; [TRUST.md](../TRUST.md) T40).
+
+`Kernel.OSound` (MojoProof/Sem/ObjSound.lean) is `Kernel.Sound` over `OGrid.Step`, at every
+choice of the elected lane; `Kernel.Sound.osound` and `Kernel.OSound.sound`: for every program
+with `Program.noObj` the two are the same statement (from `OGrid.reach_plain` and the `Lifts`
+of `advance` and `fire`); `model_osound` (MojoProof/Sem/OSoundCmd.lean) restates the 21
+headline theorems of MojoProofTest/ModelSC.lean so (MojoProofTest/ModelOSound.lean).
 
 The async proxy (`Bulk`: the proxy fence fence.proxy.async at each state space it may name, the
 bulk copies `cp.async.bulk` between global and shared memory, the bulk prefetch to L2, the tensor

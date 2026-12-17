@@ -38,5 +38,3 @@ which `TorchLean.Roundoff.TransformerBlock.get2_layerNorm_forward` links to Torc
 two-pass `MojoProof.Float.mean_error` and `MojoProof.Float.var_error`
 (docs/proofs/float-reductions.md) bound another algorithm. That a grid run computes these words
 is not proved.
-
-**Open.** Every level above L0, first for one specialization, then for the family.

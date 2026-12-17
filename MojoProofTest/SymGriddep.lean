@@ -72,11 +72,12 @@ def summ (s : String) : Option Summary := do
   summarizeAt false P K l 0 fun σ tm => σ.exitAt K l tm
 
 /-- Thread 0 of the launch of `@k` as one thread (`Launch.one`) with the argument 5 from the
-empty memory, with the skeleton choices the identity and every payload choice 0: its context,
-thread and the memory, or the launch's fault. -/
-def launch (s : String) : Except String (Ctx × Thread × Mem) := do
+empty memory, with the skeleton choices the identity and the payload choices `oracle` (every
+one 0 by default): its context, thread and the memory, or the launch's fault. -/
+def launch (s : String) (oracle : Nat → Nat → Nat := fun _ _ => 0) :
+    Except String (Ctx × Thread × Mem) := do
   let some (P, K) := kern s | throw "no kernel"
-  match Grid.start P K Launch.one [.bits 32 5] {} (fun i => i) (fun _ _ => 0) with
+  match Grid.start P K Launch.one [.bits 32 5] {} (fun i => i) oracle with
   | .error e => throw s!"Grid.start: {faultStr e}"
   | .ok r =>
     let g : Grid := r.1
@@ -85,20 +86,22 @@ def launch (s : String) : Except String (Ctx × Thread × Mem) := do
     | _ => throw "no running thread"
 
 /-- The entry valuation of thread 0's frame at the launch (`launch`). -/
-def entryV (s : String) : Except String Valuation := do
-  let (c, t, m) ← launch s
+def entryV (s : String) (oracle : Nat → Nat → Nat := fun _ _ => 0) :
+    Except String Valuation := do
+  let (c, t, m) ← launch s oracle
   let f :: _ := t.frames | throw "no frame"
   pure (Valuation.entry c t.k m f)
 
 /-- The summary's obligations of text `s` at the launch (`entryV`), each by `condMsg`. -/
-def oblMsgs (s : String) : Except String (List String) := do
+def oblMsgs (s : String) (oracle : Nat → Nat → Nat := fun _ _ => 0) :
+    Except String (List String) := do
   let some S := summ s | throw "no summary"
-  let V ← entryV s
+  let V ← entryV s oracle
   pure (S.obls.map (condMsg V (vals V S.nodes)))
 
 /-- The interpreter's run of thread 0 from the launch (`launch`), at most 20 steps. -/
-def run (s : String) : String :=
-  match launch s with
+def run (s : String) (oracle : Nat → Nat → Nat := fun _ _ => 0) : String :=
+  match launch s oracle with
   | .ok (c, t, m) => runMsg c 20 t m
   | .error e => e
 

@@ -936,7 +936,7 @@ theorem gep_namesIn {m : Mem} {x y : Val} (hx : x.NamesIn S) {l fl src a idx}
       rintro _ ⟨_, rfl⟩
       trivial
     · trivial
-  all_goals simp only [gep, pure, Except.pure] at h
+  all_goals simp only [gep] at h
   all_goals cases h
 
 mutual

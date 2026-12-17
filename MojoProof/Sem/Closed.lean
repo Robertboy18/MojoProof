@@ -124,6 +124,27 @@ theorem cvtToF8_namesIn {f : F8} {ch : Nat → Nat} {x y v : Val} (h : cvtToF8 f
   intro _ _
   trivial
 
+/-- A value of `Val.flat` (no pointer: the values of the pure intrinsics, `Pure.run_flat`) names
+only numbers of every `S`. -/
+theorem Val.flat_namesIn {v : Val} (h : v.flat = true) : v.NamesIn S := by
+  have hl : ∀ y : Val, y.leaf = true → y.NamesIn S := by
+    intro y hy
+    cases y <;> simp only [Val.leaf, reduceCtorEq] at hy <;> trivial
+  cases v with
+  | vec xs =>
+    simp only [Val.flat, List.all_eq_true] at h
+    exact Val.allNamesIn_iff.2 fun y hy => hl y (h y hy)
+  | agg xs =>
+    simp only [Val.flat, List.all_eq_true] at h
+    refine Val.allNamesIn_iff.2 fun y hy => ?_
+    have hy' := h y hy
+    cases y with
+    | vec ys =>
+      simp only [List.all_eq_true] at hy'
+      exact Val.allNamesIn_iff.2 fun z hz => hl z (hy' z hz)
+    | _ => exact hl _ hy'
+  | _ => exact hl _ h
+
 /-- The value of an intrinsic that completes names only numbers of `S` if its arguments do, and
 its memory keeps that every pointer byte names a number of `S`. -/
 theorem intrinsic_namesIn {c : Ctx} {s : Scope} {fm : FastMath} {i : Intrinsic}
@@ -160,6 +181,7 @@ theorem intrinsic_namesIn {c : Ctx} {s : Scope} {fm : FastMath} {i : Intrinsic}
            exact hargs _ (by simp))
         | exact cvtFromF8_namesIn ‹_›
         | exact cvtToF8_namesIn ‹_› (hargs _ (by simp)) (hargs _ (by simp))
+        | exact Val.flat_namesIn (Pure.run_flat ‹_›)
 
 end Frames
 

@@ -6,6 +6,8 @@ card's level from the declarations, corpus files and records the card names, che
 card states that level, and writes the status pages. A card that names a declaration the code
 does not have fails the check.
 
+Planned work is tracked privately.
+
 The status: [STATUS.md](STATUS.md) (and [status.yaml](status.yaml), the same as data). The
 cards and their dependencies: [graph.svg](graph.svg), drawn from [graph.dot](graph.dot).
 docs/deps/ is a different graph, of the Lean modules.
@@ -25,9 +27,8 @@ script reads every directory under roadmap/, so a new area needs no change to it
 | [std-math](std-math/README.md) | the standard library's math functions |
 
 An area's README starts with a `# ` heading, the area's title (the status pages use it), and
-has at least three sections: **Scope** (what the area covers and its reference documents, with
-their versions), **Cards** or **Items** (a link to each card with one line about it) and
-**Open** or **Next steps** (what the area needs next).
+has at least two sections: **Scope** (what the area covers and its reference documents, with
+their versions) and **Cards** or **Items** (a link to each card with one line about it).
 
 ## A card
 
@@ -155,4 +156,6 @@ TorchLean names, so the dependencies must be fetched first.
 ## Adding a card
 
 Copy a card of the same kind, set `id` to the new file name, fill in the keys, set `level:
-L0`, and run the script: it says the level it computes, which the card must then state.
+L0`, and run the script: it says the level it computes, which the card must then state. A card
+with nothing above L0 must name a declaration of MojoProof/ or MojoProofTest/ in `lean`, or be a
+refused construct's (title `Refused: ...`): the script refuses a planned-only card.

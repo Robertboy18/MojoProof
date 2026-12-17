@@ -19,7 +19,8 @@ the lowest lane of the mask (`Elect.low`):
 * `elect.sync`: of two lanes, lane 0 is elected and only it gets True; with a partial mask it is
   refused.
 
-Each is one example: the run of that kernel, decided by evaluation.
+Each is one example: the run of that kernel, decided by evaluation. Last, `Program.noObj` holds
+of a kernel that only stores and fails for each of the kernels above.
 -/
 
 namespace MojoProofTest.ObjGrid
@@ -198,5 +199,20 @@ def orun (src : String) (threads : Nat) (n : Nat := 2) (blocks := 1) (cluster :=
 /-- info: unsupported: elect.sync with a partial member mask -/
 #guard_msgs in
 #eval IO.println <| orun (electK 3) 2
+
+/-- `Program.noObj` of kernel `src`'s program (the hypothesis of `OGrid.start_reach`), or the
+start fault. -/
+def noObjOf (src : String) : String :=
+  match startText src 1 (fun b => [b]) 1 with
+  | .error e => s!"not started: {e}"
+  | .ok (_, _, _, _, ctx) => toString (ctx 0).prog.noObj
+
+/-- info: true -/
+#guard_msgs in
+#eval IO.println <| noObjOf (kern storeRet "")
+
+/-- info: [false, false, false, false, false] -/
+#guard_msgs in
+#eval IO.println <| [mbarK 2, testK, namedK 1 64, clusterK, electK (-1)].map noObjOf
 
 end MojoProofTest.ObjGrid

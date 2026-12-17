@@ -28,11 +28,11 @@ MojoProof/Kernels/FootEvalGidx.lean, which this module imports).
   `w` as its value on the nodes before a position `J` of its block when it has one, when the
   path's held integer loads below `J` are words (`Sym.Kernel.IntLoadsBelow`) if it reads loads
   (`Sym.Kernel.wordW` reads none: `Sym.Kernel.wordW_eval_free`, on all the block's nodes); and an
-  integer operation, `icmp` or cast that `Kernel.total` accepts has a value when its operands do
-  (the `icmp` an `i1` word).
+  integer operation, `icmp`, cast or minimum or maximum that `Kernel.total` accepts has a value
+  when its operands do (the `icmp` an `i1` word).
 * `Sym.Kernel.total_step`: the step of the induction over a block's nodes, at every kind
-  `Sym.Kernel.stepKind` takes (integer operations, `icmp`s, casts, special registers' calls,
-  float literals and constants): such a node of a path's last block that `Kernel.total` accepts
+  `Sym.Kernel.stepKind` takes (integer operations, `icmp`s, casts, minima and maxima, special
+  registers' calls, float literals and constants): such a node of a path's last block that `Kernel.total` accepts
   has a value there when its operands (`Kernel.totalOps`) have values;
   `Sym.Kernel.total_vals`, the induction: in an ordered block, every node of a list `J` of such
   nodes whose operands are nodes of `J` or have values has its value in the block's node values.
@@ -944,7 +944,8 @@ theorem Kernel.total_eval {V : Valuation} {vs : List (Except Fault Val)} {w : Na
     rcases hop with rfl | rfl | rfl <;> exact ⟨_, rfl⟩
 
 /-- **The kinds of node whose value `Kernel.total_step` gives from its operands' values**: an
-integer operation, an `icmp`, a cast, a call (`Kernel.total` accepts one of a special register,
+integer operation, an `icmp`, a cast, a minimum or maximum (`SNode.minmax`), a call
+(`Kernel.total` accepts one of a special register,
 `Kernel.sregOf`), a float literal and a constant (`SNode.constAt`). The other kinds that
 `Kernel.total` accepts are not: a `getelementptr`'s value is its base's and index's
 (`Kernel.Foot.Pre.gep_node`), a `load` and an `extractvalue` of a `load` read memory (the block's
@@ -952,7 +953,7 @@ integer operation, an `icmp`, a cast, a call (`Kernel.total` accepts one of a sp
 `Kernel.copyLoad_start`), and a float operation's value is `Kernel.floatV_val`'s
 (MojoProof/Kernels/FootHold.lean), on its loads' words. -/
 def Kernel.stepKind : SNode → Bool
-  | .bin .. | .icmp .. | .cast .. | .call .. | .flit .. | .constAt .. => true
+  | .bin .. | .icmp .. | .cast .. | .minmax .. | .call .. | .flit .. | .constAt .. => true
   | _ => false
 
 /-- **The step of the induction over a block's nodes**: under the premises of
@@ -964,7 +965,8 @@ kind `Kernel.stepKind` takes that `Kernel.total` accepts: if each operand of the
 (`Kernel.totalOps`) has a value at the last block's entry valuation and node values
 (`Valuation.lastWith false`, `vals`), the node has one there. An integer operation, `icmp` or
 cast: `Kernel.wordW_eval_free` makes each operand a word of its width, `Kernel.binOkAt_intBin` and
-`Kernel.total_eval` evaluate the node; a special register's call has its register's word
+`Kernel.total_eval` evaluate the node; a minimum or maximum, `intMinMax` on two words of one
+width; a special register's call has its register's word
 (`Kernel.sregOf_eval`, at the valid launch `Kernel.Foot.launch_valid` gives); a float literal,
 the literal's value; a constant, `zeroinitializer` of a type `Kernel.zeroTy` accepts
 (`Kernel.zeroTy_zero`), `undef` or `poison` filled at its type. -/
@@ -1023,6 +1025,15 @@ theorem Kernel.total_step {P : Program} {fn : Func}
     obtain ⟨ba, rfl⟩ := hw ha hxa
     obtain ⟨c, hc⟩ := (Kernel.total_eval hxa hxa).2.2 op w (by simpa only [or_assoc] using hop)
     exact ⟨_, hc⟩
+  | minmax sg mx a b =>
+    simp only [Bool.and_eq_true, beq_iff_eq, Option.isSome_iff_exists] at ht
+    obtain ⟨⟨w, ha⟩, hab⟩ := ht
+    obtain ⟨xa, hxa⟩ := hops a (by simp [Kernel.totalOps])
+    obtain ⟨xb, hxb⟩ := hops b (by simp [Kernel.totalOps])
+    obtain ⟨ba, rfl⟩ := hw ha hxa
+    obtain ⟨bb, rfl⟩ := hw (hab ▸ ha) hxb
+    exact ⟨.bits w (if (if sg then ba.slt bb else ba.ult bb) = mx then bb else ba), by
+      simp [SNode.eval, hxa, hxb, intMinMax, strict2, bind, Except.bind, pure, Except.pure]⟩
   | call lbl pc =>
     obtain ⟨hv, -, -⟩ := Kernel.Foot.launch_valid hF hL
     obtain ⟨⟨r, a⟩, hs⟩ := Option.isSome_iff_exists.1 ht

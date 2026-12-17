@@ -606,7 +606,7 @@ theorem rcpOk_rcpFallback (x : Model .binary32) : rcpOk x (rcpFallback x) = true
     have h2 : FloatFormat.binary32.maxFiniteFracField = 8388607 := by decide
     have h3 : FloatFormat.binary32.maxNormalExponent = 127 := by decide
     rw [Model.toReal_posMaxFinite, h2, h3]
-    norm_num [FloatFormat.binary32, Model.pow2, Flocq.bpow, FloatLib.Numerics.binaryRadix,
+    norm_num [FloatFormat.binary32, Model.pow2_eq_two_pow, Flocq.bpow, FloatLib.Numerics.binaryRadix,
       FloatLib.Numerics.Radix.toReal]
   have hu : Model.unitRoundoffAt .binary32 = 1 / 2 ^ 24 := by
     rw [Model.unitRoundoffAt_eq]; norm_num [FloatFormat.binary32]

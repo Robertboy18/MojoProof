@@ -53,5 +53,4 @@ address check).
 **Out of scope.** The other fast-math flags (`reassoc`, `afn` and the rest) are a separate
 matter.
 
-**Open.** The construct ladder's top level. A GPU run whose code does not fuse (or an oracle
-that does not) would test the other choice. Ref: quote to be added.
+**Open.** The construct ladder's top level. Ref: quote to be added.

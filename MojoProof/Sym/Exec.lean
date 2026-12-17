@@ -708,19 +708,54 @@ theorem withAttrs_immarg (l : Layout) (m : Mem) (t : Ty) {as : List Attr}
       obtain rfl := hl a hm
       split <;> first | rfl | contradiction | simp_all
 
-/-- `exec` of a call of an intrinsic whose value its arguments alone give (`Intrinsic.argsOnly`:
-the integer maximum and minimum, `llvm.vector.reduce.and`, `llvm.vector.extract`,
-`llvm.stepvector`, `llvm.ctlz`, `llvm.cttz`, and `llvm.trap`, on whose arguments `argsOnlyVal`
-gives no value, so that the premise `hr` holds for no call of it): for every context, scope,
-step count and frame, a statement whose metadata `checkMd` accepts that calls, with no fast-math
-flags and no call-site attributes, a declaration that `c.prog.intrinsics` names `i`, with no
-blocks, no return attributes, as many parameters as arguments, each with no attribute but
-`immarg`, whose check before a call passes (`Func.callPreBad`: the call's written types its
-signature, and at each position where it takes a constant, `Func.immAt`, an argument
-`Value.immargOk` accepts at its written type, a scalar integer or floating-point constant), and
-attributes `Func.check` accepts, on arguments with values `ws` on which `argsOnlyVal` gives `v`,
-without the `nocreateundeforpoison` fault, sets its register to `v` and moves to the next
-statement, on the same memory. -/
+/-- `exec` of a call of an intrinsic whose value its arguments and its step's oracle numbers alone
+give (`Intrinsic.chOnly`: those of `Intrinsic.argsOnly`, the integer maximum and minimum,
+`llvm.vector.reduce.and`, `llvm.vector.extract`, `llvm.stepvector`, `llvm.ctlz`, `llvm.cttz`, and
+`llvm.trap`, on whose arguments `argsOnlyVal` gives no value, so that the premise `hr` holds for no
+call of it, and the choosers, `Intrinsic.chooses`): for every context, scope, step count and
+frame, a statement whose metadata `checkMd` accepts that calls, with no fast-math flags and no
+call-site attributes, a declaration that `c.prog.intrinsics` names `i`, with no blocks, no return
+attributes, as many parameters as arguments, each with no attribute but `immarg`, whose check
+before a call passes (`Func.callPreBad`: the call's written types its signature, and at each
+position where it takes a constant, `Func.immAt`, an argument `Value.immargOk` accepts at its
+written type, a scalar integer or floating-point constant), and attributes `Func.check` accepts,
+on arguments with values `ws` on which `argsOnlyVal`, in a scope `s'` with the scope's oracle
+numbers, gives `v`, without the `nocreateundeforpoison` fault, sets its register to `v` and moves
+to the next statement, on the same memory. -/
+theorem exec_chOnly {c : Ctx} {s s' : Scope} {k : Nat} {f : Frame} {st : Stmt}
+    {fm ty g args fn i ws v} (hmd : st.checkMd = .ok ())
+    (hi : st.inst = .call fm ty (.fn g) args)
+    (hfn : c.prog.module.funcs.find? (·.name == g) = some fn)
+    (hg : c.prog.intrinsics.lookup g = some i) (ho : i.chOnly = true)
+    (hfm : (fm == {}) = true) (hd : fn.blocks.isEmpty = true) (hra : fn.retAttrs = [])
+    (hl : fn.params.length = args.length)
+    (hpa : fn.params.all (·.attrs.all (· == .flag "immarg")) = true)
+    (has : args.all (·.2.isEmpty) = true) (hp : fn.callPreBad fm ty args = none)
+    (hc : fn.check c.prog.module (some i) = .ok ())
+    (hv : args.mapM (fun a => evalTV s a.1) = .ok ws) (hch : s.ch = s'.ch)
+    (hr : argsOnlyVal c s' i ws = .ok v)
+    (hu : ((fn.attrs c.prog.module).contains (.flag "nocreateundeforpoison") &&
+      ws.all Val.defined && !v.defined) = false) :
+    exec c s k f st = .ok (.next { f.set st.res (some v) none with pc := f.pc + 1 } s.mem) := by
+  obtain rfl : fm = {} := beq_iff_eq.1 hfm
+  have hna : args.all (·.2.all (· == .flag "noundef")) = true :=
+    List.all_eq_true.2 fun a ha => by
+      have h := List.all_eq_true.1 has a ha
+      simp only [List.isEmpty_iff] at h
+      simp [h]
+  have hwa := mapM_withAttrs_keep (l := c.prog.layout) (m := s.mem)
+    (fun p h v => withAttrs_immarg _ _ _ (List.all_eq_true.1 hpa p h) v) has hl hv
+  have hm := intrinsic_chOnly ho c c hch ws
+  rw [hr] at hm
+  have hou := ownUndef_chOnly ho ((argsOnlyVal_ch ho c c hch ws).trans hr)
+  simp only [exec, hmd, hi, hfn, hg, hfm, hd, hp, hc, hv, hm, hna, hwa, hou, hra, hu,
+    Except.map, withAttrs_nil, Option.mapM_some, Bool.true_or, Bool.not_true, bind, Except.bind,
+    pure, Except.pure, Bool.false_eq_true, ↓reduceIte, Functor.map]
+
+/-- `exec_chOnly` for an intrinsic of `Intrinsic.argsOnly`, with `argsOnlyVal` in the scope
+itself: for every context, scope, step count and frame, such a call on arguments with values `ws`
+on which `argsOnlyVal` gives `v`, without the `nocreateundeforpoison` fault, sets its register to
+`v` and moves to the next statement, on the same memory. -/
 theorem exec_argsOnly {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
     {fm ty g args fn i ws v} (hmd : st.checkMd = .ok ())
     (hi : st.inst = .call fm ty (.fn g) args)
@@ -734,21 +769,9 @@ theorem exec_argsOnly {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt}
     (hv : args.mapM (fun a => evalTV s a.1) = .ok ws) (hr : argsOnlyVal c s i ws = .ok v)
     (hu : ((fn.attrs c.prog.module).contains (.flag "nocreateundeforpoison") &&
       ws.all Val.defined && !v.defined) = false) :
-    exec c s k f st = .ok (.next { f.set st.res (some v) none with pc := f.pc + 1 } s.mem) := by
-  obtain rfl : fm = {} := beq_iff_eq.1 hfm
-  have hna : args.all (·.2.all (· == .flag "noundef")) = true :=
-    List.all_eq_true.2 fun a ha => by
-      have h := List.all_eq_true.1 has a ha
-      simp only [List.isEmpty_iff] at h
-      simp [h]
-  have hwa := mapM_withAttrs_keep (l := c.prog.layout) (m := s.mem)
-    (fun p h v => withAttrs_immarg _ _ _ (List.all_eq_true.1 hpa p h) v) has hl hv
-  have hm := intrinsic_argsOnly ho c c s s {} ws
-  rw [hr] at hm
-  have hou := ownUndef_argsOnly ho hr
-  simp only [exec, hmd, hi, hfn, hg, hfm, hd, hp, hc, hv, hm, hna, hwa, hou, hra, hu,
-    Except.map, withAttrs_nil, Option.mapM_some, Bool.true_or, Bool.not_true, bind, Except.bind,
-    pure, Except.pure, Bool.false_eq_true, ↓reduceIte, Functor.map]
+    exec c s k f st = .ok (.next { f.set st.res (some v) none with pc := f.pc + 1 } s.mem) :=
+  exec_chOnly hmd hi hfn hg (by simp only [Intrinsic.chOnly, ho, Bool.true_or]) hfm hd hra hl hpa
+    has hp hc hv rfl hr hu
 
 -- The earlier statements of `exec_argsOnly`, with a premise on the `immarg` parameters' arguments
 -- in place of `hp`, are false now that `exec` checks a call before it binds its arguments

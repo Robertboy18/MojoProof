@@ -24,7 +24,3 @@ float32 on the GPU, as the corpus IR calls it (all 34 layer-norm files).
 ## Out of scope
 
 float64 (`rsqrt.approx.d`), float16 and bfloat16 (which `_sqrt` widens to float32, cuda_math.mojo:166-167; whether `rsqrt` does is not checked here), and the CPU path `1.0 / sqrt(x)`. That the hook on line 280 resolves to `_rsqrt_nvvm` is read from the IR, which has the intrinsic call, not traced through the plugin table.
-
-## Open
-
-L2 needs a recorded GPU run against the bound. Proving that a kernel's result is within its error is the floats area's work.

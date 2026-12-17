@@ -7,8 +7,8 @@ The intrinsics that `intrinsic` (MojoProof/Sem/Thread.lean) evaluates from their
 values alone (`Intrinsic.argsOnly`): the integer maximum and minimum (`minmax`, `llvm.smax` and
 the three others), `llvm.vector.reduce.and` (`reduceAnd`), `llvm.vector.extract` (`extract`),
 `llvm.stepvector` (`stepvector`), `llvm.ctlz` and `llvm.cttz` (`countZeros`, lane by lane),
-`llvm.ctpop` (`ctpop`, lane by lane), `llvm.fabs` (`fabs`, lane by lane), and
-`llvm.trap` (`trap`), whose outcome on every list of arguments is a fault: the abort on the empty
+`llvm.ctpop` (`ctpop`, lane by lane), `llvm.fabs` (`fabs`, lane by lane), the members of `Pure`
+but `llvm.assume`, which has no value (`pure`, `Pure.val`), and `llvm.trap` (`trap`), whose outcome on every list of arguments is a fault: the abort on the empty
 list, which its declaration takes. The block checker's node for a call of one of them
 (`SNode.callAt`, MojoProof/Sym/Term.lean) evaluates `intrinsic` itself (`argsOnlyVal`), on the
 values of its operands, one of which may be a constant whose value the layout alone gives
@@ -22,9 +22,20 @@ Proved, for every context, scope, fast-math flags and argument values:
   registers, globals or oracle numbers, nor the fast-math flags: its result is a value, the one
   `argsOnlyVal` gives at any other context and scope, with the memory unchanged, or that
   value's fault;
+* `intrinsic_chOnly`: the intrinsics of `Intrinsic.chOnly`, those of `argsOnly` and the choosers
+  (`Intrinsic.chooses`: `llvm.maxnum`, `llvm.minnum`, the `approx` functions, `rsqrt.approx`,
+  `rcp.approx`, the fp8 conversions and `nvvm.fabs`), with no fast-math flags, read the scope's
+  oracle numbers alone: their result is the value `argsOnlyVal` gives at any other context and
+  scope with the same oracle numbers, with the memory unchanged, or that value's fault;
+  `argsOnlyVal_ch` and `ownUndef_chOnly` are its two consequences as below;
 * `argsOnlyVal_eq` (the value at one context and scope is the value at every other one),
   `argsOnlyVal_trap` (`trap` has none) and `ownUndef_argsOnly` (the semantics'
   `nocreateundeforpoison` test is that the value is not defined);
+* `exec_pure`: the instructions whose operands alone give their value (`Inst.pureOps`: `fneg`,
+  `fcmp` and `shufflevector`) set the result to `Inst.pureVal`'s value on their operands' values,
+  with no product, the memory unchanged, at every context, scope and frame (whose statement's
+  metadata passes `Stmt.checkMd`); the block checker's node of one (`SNode.callAt`) evaluates
+  `Inst.pureVal` on its operands' values (`SNode.eval_callAt_pure`, MojoProof/Sym/Block.lean);
 * `evalV_closedLit`: a closed constant (`Value.closedLit`: an integer, float, `null`, `undef`,
   `poison` or `zeroinitializer` constant, a `splat` of one, or a vector of them) has the same
   value (`evalV`) in every two scopes with the same layout.
@@ -35,11 +46,12 @@ namespace MojoProof.Sym
 open MojoProof.LLVM MojoProof.Sem
 
 /-- The intrinsics whose outcome `intrinsic` computes from the arguments' values alone (see the
-module docstring): `minmax`, `reduceAnd`, `extract`, `stepvector`, `countZeros`, `ctpop`, `fabs`
-and `trap` (whose outcome is a fault). -/
+module docstring): `minmax`, `reduceAnd`, `extract`, `stepvector`, `countZeros`, `ctpop`, `fabs`,
+`pure` but `assume`, and `trap` (whose outcome is a fault). -/
 def _root_.MojoProof.LLVM.Intrinsic.argsOnly : Intrinsic → Bool
   | .minmax .. | .reduceAnd _ | .extract .. | .stepvector _ | .countZeros .. | .ctpop _ | .fabs _
   | .trap => true
+  | .pure p => p.valued
   | _ => false
 
 /-- The value of intrinsic `i` on the arguments' values `vs`, by `intrinsic` with context `c`,
@@ -121,6 +133,9 @@ theorem intrinsic_argsOnly {i : Intrinsic} (hi : i.argsOnly = true) (c c' : Ctx)
         cases lanes (fun _ => floatAbs ft none) a <;> rfl
       · rfl
     · cases a <;> rfl
+  case pure p =>
+    simp only [intrinsic, argsOnlyVal, bind, Except.bind, Pure.run_val hi]
+    cases p.val vs <;> rfl
   case trap =>
     rcases vs with _ | ⟨a, _ | ⟨b, _ | ⟨d, rest⟩⟩⟩
     · rfl
@@ -144,14 +159,57 @@ theorem argsOnlyVal_trap (c : Ctx) (s : Scope) (vs : List Val) :
   · exact ⟨_, rfl⟩
   · cases a <;> exact ⟨_, rfl⟩
 
+/-- The intrinsics whose outcome `intrinsic` computes from the arguments' values and the scope's
+oracle numbers (`Scope.ch`) alone, with no fast-math flags: those of `Intrinsic.argsOnly` and the
+choosers (`Intrinsic.chooses`: `llvm.maxnum`, `llvm.minnum` and the other `fminmax`, the
+`approx` instructions, `rsqrt.approx`, `rcp.approx`, the fp8 conversions and `nvvm.fabs`). -/
+def _root_.MojoProof.LLVM.Intrinsic.chOnly (i : Intrinsic) : Bool := i.argsOnly || i.chooses
+
+/-- **The intrinsics of `Intrinsic.chOnly`**: for every such intrinsic, contexts `c` and `c'`,
+scopes `s` and `s'` with the same oracle numbers (`Scope.ch`) and argument values, `intrinsic` at
+`c` and `s` with no fast-math flags gives the value `argsOnlyVal` gives at `c'` and `s'`, with
+`s`'s memory unchanged, or its fault. So it reads neither the context, nor the scope's memory,
+registers or globals. -/
+theorem intrinsic_chOnly {i : Intrinsic} (hi : i.chOnly = true) (c c' : Ctx) {s s' : Scope}
+    (hch : s.ch = s'.ch) (vs : List Val) :
+    intrinsic c s {} i vs = (argsOnlyVal c' s' i vs).map fun v => some (some v, s.mem) := by
+  have throw_eq : ∀ {α : Type} (e : Fault), (throw e : Except Fault α) = .error e := fun _ => rfl
+  cases ha : i.argsOnly
+  · simp only [Intrinsic.chOnly, ha, Bool.false_or] at hi
+    cases i <;> simp only [Intrinsic.chooses, Bool.false_eq_true] at hi
+    all_goals rcases vs with _ | ⟨a, _ | ⟨b, _ | ⟨d, rest⟩⟩⟩
+    all_goals first
+      | rfl
+      | (simp only [intrinsic, argsOnlyVal, hch, bind, Except.bind, pure, Except.pure, Except.map,
+          throw_eq]
+         repeat' split
+         all_goals first | rfl | simp_all)
+  · exact intrinsic_argsOnly ha c c' s s' {} vs
+
+/-- For every intrinsic of `Intrinsic.chOnly`, contexts and scopes with the same oracle numbers
+and argument values, `argsOnlyVal` gives the same at both (`intrinsic_chOnly`). -/
+theorem argsOnlyVal_ch {i : Intrinsic} (hi : i.chOnly = true) (c c' : Ctx) {s s' : Scope}
+    (hch : s.ch = s'.ch) (vs : List Val) : argsOnlyVal c s i vs = argsOnlyVal c' s' i vs := by
+  conv => lhs; unfold argsOnlyVal
+  rw [intrinsic_chOnly hi c c' hch]
+  cases argsOnlyVal c' s' i vs <;> rfl
+
+/-- For every intrinsic of `Intrinsic.chOnly`, context, scope and argument values on which
+`argsOnlyVal` gives `v`, the semantics' test of an own `undef` or `poison` result (`ownUndef`,
+of a `nocreateundeforpoison` call) is that `v` is not defined. -/
+theorem ownUndef_chOnly {i : Intrinsic} (hi : i.chOnly = true) {c : Ctx} {s : Scope}
+    {vs : List Val} {v : Val} (h : argsOnlyVal c s i vs = .ok v) :
+    ownUndef c s i vs = !v.defined := by
+  simp only [ownUndef, intrinsic_chOnly hi c c rfl, h]
+  rfl
+
 /-- For every intrinsic of `Intrinsic.argsOnly`, context, scope and argument values on which
 `argsOnlyVal` gives `v`, the semantics' test of an own `undef` or `poison` result (`ownUndef`,
 of a `nocreateundeforpoison` call) is that `v` is not defined. -/
 theorem ownUndef_argsOnly {i : Intrinsic} (hi : i.argsOnly = true) {c : Ctx} {s : Scope}
     {vs : List Val} {v : Val} (h : argsOnlyVal c s i vs = .ok v) :
-    ownUndef c s i vs = !v.defined := by
-  simp only [ownUndef, intrinsic_argsOnly hi c c s s, h]
-  rfl
+    ownUndef c s i vs = !v.defined :=
+  ownUndef_chOnly (by simp only [Intrinsic.chOnly, hi, Bool.true_or]) h
 
 /-- A constant whose value its type and the layout alone give: an integer, float, `null`,
 `undef`, `poison` or `zeroinitializer` constant. -/
@@ -194,5 +252,71 @@ theorem evalV_closedLit {s s' : Scope} (hl : s.layout = s'.layout) (t : Ty) {v :
     simp only [Value.closedLit] at h
     simp only [evalV, evalTVs_atom hl h]
   | _ => exact evalV_atom hl t h
+
+/-- The instructions whose value `exec` computes from their operands' values alone, with the
+operands in the order it evaluates them: `fneg` (one), `fcmp` (two, at the written type) and
+`shufflevector` (the two vectors and the mask); `none` for every other instruction. -/
+def _root_.MojoProof.LLVM.Inst.pureOps : Inst → Option (List TValue)
+  | .fneg _ a => some [a]
+  | .fcmp _ _ t a b => some [⟨t, a⟩, ⟨t, b⟩]
+  | .shufflevector a b m => some [a, b, m]
+  | _ => none
+
+/-- The value of instruction `i` of `Inst.pureOps` on its operands' values `ws`, as `exec`
+computes it (`fnegV`, `fcmpV`, `shuffleV`); a fault for another instruction or another number of
+values. -/
+def _root_.MojoProof.LLVM.Inst.pureVal : Inst → List Val → Except Fault Val
+  | .fneg fm (.mk t _), [x] => fnegV fm t x
+  | .fcmp fm p t _ _, [x, y] => fcmpV fm p t x y
+  | .shufflevector (.mk t _) _ _, [x, y, z] => shuffleV t x y z
+  | _, _ => throw (.unsupported "no instruction whose operands alone give its value")
+
+/-- **The instructions whose operands alone give their value** (`Inst.pureOps`): for every
+context, scope, step count and frame, a statement whose metadata `checkMd` accepts with such an
+instruction, whose operands evaluate (`evalTV`) to `ws`, on which `Inst.pureVal` gives `v`, sets
+its register to `v` with no `fmul contract` operands and moves to the next statement, on the same
+memory. -/
+theorem exec_pure {c : Ctx} {s : Scope} {k : Nat} {f : Frame} {st : Stmt} {ops : List TValue}
+    {ws : List Val} {v : Val} (hmd : st.checkMd = .ok ()) (ho : st.inst.pureOps = some ops)
+    (hv : ops.mapM (evalTV s) = .ok ws) (hr : st.inst.pureVal ws = .ok v) :
+    exec c s k f st = .ok (.next { f.set st.res (some v) none with pc := f.pc + 1 } s.mem) := by
+  have cons : ∀ (a : TValue) (l : List TValue) (us : List Val),
+      List.mapM (evalTV s) (a :: l) = Except.ok us →
+      ∃ x xs, evalTV s a = .ok x ∧ List.mapM (evalTV s) l = .ok xs ∧ us = x :: xs := by
+    intro a l us h
+    rw [List.mapM_cons] at h
+    obtain ⟨x, hx, h⟩ := Except.bind_eq_ok.1 h
+    obtain ⟨xs, hxs, h⟩ := Except.bind_eq_ok.1 h
+    exact ⟨x, xs, hx, hxs, (Except.ok.inj h).symm⟩
+  have nil : ∀ us : List Val, List.mapM (evalTV s) [] = Except.ok us → us = [] :=
+    fun _ h => (Except.ok.inj h).symm
+  obtain ⟨res, i, md⟩ := st
+  cases i <;> simp only [Inst.pureOps, reduceCtorEq, Option.some.injEq] at ho <;> subst ho
+  · rename_i fm a
+    obtain ⟨t, a⟩ := a
+    obtain ⟨x, xs, hx, h1, hw⟩ := cons _ _ _ hv
+    rw [nil _ h1] at hw
+    subst hw
+    simp only [Inst.pureVal] at hr
+    simp only [evalTV] at hx
+    simp only [exec, hmd, hx, hr, bind, Except.bind, pure, Except.pure]
+  · rename_i fm p t a b
+    obtain ⟨x, xs, hx, h1, hw⟩ := cons _ _ _ hv
+    obtain ⟨y, ys, hy, h2, hw2⟩ := cons _ _ _ h1
+    rw [nil _ h2] at hw2
+    subst hw2 hw
+    simp only [Inst.pureVal] at hr
+    simp only [evalTV] at hx hy
+    simp only [exec, hmd, hx, hy, hr, bind, Except.bind, pure, Except.pure]
+  · rename_i a b m
+    obtain ⟨t, a⟩ := a
+    obtain ⟨x, xs, hx, h1, hw⟩ := cons _ _ _ hv
+    obtain ⟨y, ys, hy, h2, hw2⟩ := cons _ _ _ h1
+    obtain ⟨z, zs, hz, h3, hw3⟩ := cons _ _ _ h2
+    rw [nil _ h3] at hw3
+    subst hw3 hw2 hw
+    simp only [Inst.pureVal] at hr
+    simp only [evalTV] at hx
+    simp only [exec, hmd, hx, hy, hz, hr, bind, Except.bind, pure, Except.pure]
 
 end MojoProof.Sym

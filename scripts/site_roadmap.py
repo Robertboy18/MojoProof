@@ -173,8 +173,7 @@ def graph_figure(site, prefix: str, fig: str) -> str:
         recs = [(d, hist[d][k]) for d in days if k in hist[d]]
         steps = [f'{day_label(d)}: {lv}, {"done" if dn else "not done"}'
                  for i, (d, (lv, dn)) in enumerate(recs) if i == 0 or recs[i - 1][1] != (lv, dn)]
-        tip = (f'{c["title"]} ({AREA_SHORT.get(c["area"], c["area"])}): ' + '; '.join(steps)
-               + ('' if now == 2 else f'; next: {c.get("next", "")}'))
+        tip = f'{c["title"]} ({AREA_SHORT.get(c["area"], c["area"])}): ' + '; '.join(steps)
         return (f'<a href="{prefix}{c["area"]}/{c["id"]}.html" class="nd {classes(k)}"><title>{esc(tip)}</title>'
                 f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h}" rx="{h / 2}" fill="{fill}"/>'
                 f'<text x="{x + w / 2:.1f}" y="{y + 15.2:.1f}" text-anchor="middle" fill="#ffffff" font-size="{size:.1f}" '

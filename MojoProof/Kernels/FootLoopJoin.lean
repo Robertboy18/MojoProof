@@ -19,18 +19,27 @@ layer: the pins' words and bounds (`Kernel.pins_loop_with`) at the heads whose c
 * `Sym.Kernel.loop_params`: the registers naming parameters keep their arguments at every head
   when the entry and the round keep them (`Kernel.paramPins`, `Kernel.paramPins_kept`), so
   `Kernel.paramWords` gives `Kernel.accLoop_cell`'s `hreg` there.
+* `Sym.Kernel.CellsOn`: the conclusion the cell theorems below share (a load's pointer a
+  one-index `getelementptr` whose index values are cells of its buffer's block along a path).
 * `Sym.Kernel.accLoop_cell_loop`: layer 3's cell addresses at the head after `n` rounds, for
   `n` below the trip count: `Kernel.accLoop_cell` with its pins and counter from
   `Kernel.loop_pins` and its `hreg` from `Kernel.loop_params`, on a path from the head whose
-  guards (`hgA`) and exits (`hx`) the caller proves.
-* `Sym.Kernel.accLoop_cell_round`: the same on the loop's own round, its last exit made `ret`, at
-  the flag `c`: the header's edge from `Kernel.loop_pins`' header choice, the guards from the
-  round's edges (`Kernel.guardsTo_hg`), the exits from the round being flat; the edges between
-  the round's blocks after the header premised (`hdB`).
-* `Sym.WalkWith.dests_last`: a walk's exits go to the next block on the walk with its last
-  block's summary replaced (its exit made `ret`), so `hdB` from a walk;
+  guards (`hgA`) and exits (`hx`) the caller proves, at a buffer of the footprint that covers the
+  access (`Kernel.FootBuf.Covers`).
+* `Sym.Kernel.loopOf_flat`: a one-loop result's round is flat; `Sym.Exit.dest_congr`: an exit's
+  destination reads only its operands' values.
+* `Sym.Kernel.accLoop_cell_at`: the same on the loop's own round to any of its blocks (the header
+  included), that block's exit made `ret`, at the flag `c`: the guards from the path's edges
+  (`Kernel.guardsTo_hg`), the exits from the round being flat; the path's edges premised (`hdc`).
+* `Sym.Kernel.accLoop_cell_round`: the same at the round's last block, the header's edge from
+  `Kernel.loop_pins`' header choice; the edges between the round's blocks after the header
+  premised (`hdB`).
+* `Sym.WalkWith.dests_at`, `Sym.WalkWith.dests_last`: a walk's exits go to the next block on the
+  walk to one of its blocks, or to its last, with that block's summary replaced (its exit made
+  `ret`), so `hdc` and `hdB` from a walk;
   `Sym.Kernel.accLoop_cell_ofRound`: `Kernel.accLoop_cell_round` with `hdB` from round `n`'s
-  premises (`RoundWith` at the head after `n` rounds, as `hR` gives them below `n`).
+  premises (`RoundWith` at the head after `n` rounds, as `hR` gives them below `n`), by
+  `Kernel.accLoop_cell_at` with `hdc` from the round's walk.
 * `Sym.WalkWith.of_guard`: a path is a walk when its guard holds and each exit goes to the next
   block; `Sym.Kernel.loopOf_round`: round `n`'s `RoundWith`, for `n` below the trip count, its
   header's edge from `Kernel.loopOf_counter_args`, its guard, body edges and back edge premised;
@@ -282,6 +291,36 @@ theorem Kernel.loop_params {fn : Func} {c : Bool} {l h : Nat} {S H : Summary}
     (Valuation.roundWith_k c l S E 1 V).2.1.trans hF
   exact ⟨x, hx1, Valuation.iterate_regs_keep hf1 hPR hSR h1 n⟩
 
+/-- **A load's cell addresses along a path from a loop's head**, the conclusion
+`Kernel.accLoop_cell_loop`, `Kernel.accLoop_cell_at`, `Kernel.accLoop_cell_round`,
+`Kernel.accLoop_cell_ofRound` and `Kernel.roundBufs_full` share, for program `P`, kernel `fn`,
+flag `c`, arguments `args`, memory `m`, buffer `e`, fuel `fuelA`, context `ctx`, pointer `p`,
+valuation `V'` and path `(l, ds, S) :: qs`: `e`'s parameter names a block `k`
+(`Kernel.argBlock`), `p` is a one-index `getelementptr` at `Kernel.retHead ctx`
+(`Kernel.nodeOf` at `fuelA`), and at the last block of every prefix `qs₁` of `qs` whose context
+is the node's, at the flag `c` (`Valuation.lastWith c` from `V'`), each value of its index is a
+64-bit word whose offset is below `e`'s extent at `args`, and the node's value is the pointer
+into block `k` at that offset when its base is the block's pointer and `m` has the shape of
+block `k` in that block's entry memory. A definition only; the theorems named above prove it.
+-/
+def Kernel.CellsOn (P : Program) (fn : Func) (c : Bool) (args : List Val) (m : Mem)
+    (e : Kernel.FootBuf) (fuelA : Nat) (ctx : List Summary) (p : SVal) (V' : Valuation) (l : Nat)
+    (ds : List Cond) (S : Summary) (qs : List (Nat × List Cond × Summary)) : Prop :=
+  ∃ k ctx₁ glbl gpc base idx res fl src pv ix md, Kernel.argBlock fn args e.param = some k ∧
+    Kernel.nodeOf fuelA (Kernel.retHead ctx) p = some (ctx₁, .gep glbl gpc base idx) ∧
+    fn.stmtAt glbl gpc = some ⟨res, .gep fl src (.mk (.ptr e.space) pv) [ix], md⟩ ∧
+    ∀ qs₁, qs₁ <+: qs → (((l, ds, S) :: qs₁).map (·.2.2)).reverse = ctx₁ →
+      ∀ x, idx.eval (V'.lastWith c l S qs₁).1
+        (vals (V'.lastWith c l S qs₁).1 (V'.lastWith c l S qs₁).2.2.nodes) = .ok x →
+        ∃ b : BitVec 64, x = .bits 64 b ∧ b.toNat * P.layout.size src < e.extent.eval args ∧
+        (base.eval (V'.lastWith c l S qs₁).1
+            (vals (V'.lastWith c l S qs₁).1 (V'.lastWith c l S qs₁).2.2.nodes) =
+              .ok (.ptr ⟨k, 0⟩) →
+          m.SameShape (· = k) (V'.lastWith c l S qs₁).1.mem →
+          (SNode.gep glbl gpc base idx).eval (V'.lastWith c l S qs₁).1
+            (vals (V'.lastWith c l S qs₁).1 (V'.lastWith c l S qs₁).2.2.nodes) =
+              .ok (.ptr ⟨k, ((b.toNat * P.layout.size src : Nat) : Int)⟩))
+
 /-- **Layer 3's cell addresses at every head of a counted loop**: `Kernel.accLoop_cell` at the
 head `V'` after `n` rounds (`hV`), with its pins (`hpin`, `hpw`) and counter from
 `Kernel.loop_pins` and its parameters' words (`hreg`) from `Kernel.loop_params`. For every
@@ -291,12 +330,80 @@ the registers naming parameters (`hkE`, `hkR`), a load `e` that `Kernel.accLoop`
 (`hacc`), a path `(l, ds, S) :: qs` from the head whose blocks exit without `phi`s (`hx`) and
 that takes `gsA`'s guards at the flag off (`hgA`), a round below the trip count
 (`hn : n < F.trip.eval args`) and a footprint `Fo` whose premises hold at `args` and `m` (`hFo`)
-and that lists `e` (`he`): `e`'s parameter names a block, the load's pointer is a one-index
+with a buffer `e'` that covers `e` (`he`, `hcv`: `Kernel.FootBuf.Covers`; `e' = e` by
+`Kernel.FootBuf.Covers.refl`): `e`'s parameter names a block, the load's pointer is a one-index
 `getelementptr` at `Kernel.retHead ctx`, and at the last block of every prefix of `qs` whose
 context is the node's, each value of its index is a 64-bit word whose offset is below `e`'s
 extent at `args`, and the node's value is the pointer into the block at that offset when its
 base is the block's pointer and `m` has the shape of that block's entry memory. -/
 theorem Kernel.accLoop_cell_loop {P : Program} {fn : Func} {c : Bool} {C : LoopChain}
+    {F : Kernel.FootLoop} (hl : Kernel.loopOf P fn c = .ok (C, F)) {L : LoopSeg}
+    (hL : C.loops = [L]) {V : Valuation} (hP : V.ctx.prog = P) (hF : V.fn = fn) {w : Nat}
+    {B : BitVec w} (hB : Kernel.BoundAt L.H (Valuation.roundWith c C.l C.S C.E V) w B)
+    (hE : Kernel.flat C.S C.E = true) {args : List Val}
+    (hA : ∀ r q w, Kernel.paramOf fn r = some q → (fn.params[q]?.map (·.ty)) = some (.int w) →
+      ∃ x : BitVec w, args[q]? = some (.bits w x) ∧ V.regs r = some (.bits w x))
+    (hin : EdgeWith c L.h L.p V C.l C.ds C.S C.E) (hpin : Kernel.PhisOn c fn L.h V C.l C.S C.E)
+    (n : Nat)
+    (hR : ∀ i < n, RoundWith c L.h L.p L.dh L.H L.B
+        ((Valuation.roundWith c L.h L.H L.B)^[i] (Valuation.roundWith c C.l C.S C.E V)) ∧
+      Kernel.PhisOn c fn L.h ((Valuation.roundWith c L.h L.H L.B)^[i]
+        (Valuation.roundWith c C.l C.S C.E V)) L.h L.H L.B)
+    {ps : List (Nat × List Cond × Summary)} {l' : Nat} {ds' : List Cond} {S' : Summary}
+    (hC : C.E = ps ++ [(l', ds', S')]) {fuel : Nat} {gs : List (List Summary × SVal × Bool)}
+    {d : Nat} {pins : List (Nat × Kernel.IdxBnd)}
+    (hg : ∀ g ∈ gs, ∃ ps₁, ps₁ <+: ps ++ [(l', ds', { S' with exit := .ret })] ∧
+      g.1 = (((C.l, C.ds, C.S) :: ps₁).map (·.2.2)).reverse ∧
+      ∃ w, ∃ c : BitVec w, g.2.1.eval (V.lastWith false C.l C.S ps₁).1
+        (vals (V.lastWith false C.l C.S ps₁).1 (V.lastWith false C.l C.S ps₁).2.2.nodes) =
+          .ok (.bits w c) ∧ c.getLsbD 0 = g.2.2)
+    (hpe : ∀ r B, pins.lookup r = some B → Kernel.idxUb P fn fuel gs d
+      (Kernel.retHead ((((C.l, C.ds, C.S) :: (ps ++ [(l', ds', S')])).map (·.2.2)).reverse))
+      (Kernel.regOut S' r) = some B)
+    (hw : ∀ r B, pins.lookup r = some B → ∃ b : BitVec B.width,
+      (Kernel.regOut S' r).eval (V.lastWith false C.l C.S (ps ++ [(l', ds', S')])).1
+        (vals (V.lastWith false C.l C.S (ps ++ [(l', ds', S')])).1 S'.nodes) =
+          .ok (.bits B.width b))
+    (hfa : Kernel.FlagAgrees c V C.l C.S C.E) (hk : Kernel.pinsKept fn L.H L.B pins = true)
+    (hkE : Kernel.pinsKept fn C.S C.E (Kernel.paramPins fn) = true)
+    (hkR : Kernel.pinsKept fn L.H L.B (Kernel.paramPins fn) = true)
+    {fuelA : Nat} {bases : List (Nat × Nat)} {gsA : List (List Summary × SVal × Bool)}
+    {ctx : List Summary} {inv : Bool} {t : Ty} {sp : Nat} {al : Option Nat} {p : SVal}
+    {e : Kernel.FootBuf}
+    (hacc : Kernel.accLoop P fn fuelA F w bases pins gsA ctx inv t sp al p = some e)
+    {V' : Valuation}
+    (hV : V' = (Valuation.roundWith c L.h L.H L.B)^[n] (Valuation.roundWith c C.l C.S C.E V))
+    {l : Nat} {ds : List Cond} {S : Summary} {qs : List (Nat × List Cond × Summary)}
+    (hx : ∀ b ∈ (l, ds, S) :: qs, ∀ x d e, b.2.2.exit ≠ .phi x d e)
+    (hgA : ∀ g ∈ gsA, ∃ qs₁, qs₁ <+: qs ∧ g.1 = (((l, ds, S) :: qs₁).map (·.2.2)).reverse ∧
+      ∃ w, ∃ c : BitVec w, g.2.1.eval (V'.lastWith false l S qs₁).1
+        (vals (V'.lastWith false l S qs₁).1 (V'.lastWith false l S qs₁).2.2.nodes) =
+          .ok (.bits w c) ∧ c.getLsbD 0 = g.2.2)
+    (hn : n < F.trip.eval args) {Fo : Kernel.Foot} {m : Mem}
+    (hFo : Fo.Pre fn P.layout args m) {e' : Kernel.FootBuf} (he : e' ∈ Fo.bufs)
+    (hcv : e.Covers e') :
+    Kernel.CellsOn P fn false args m e fuelA ctx p V' l ds S qs := by
+  unfold Kernel.CellsOn
+  subst hV
+  obtain ⟨⟨-, -, hctr, -⟩, hpin', hpw'⟩ :=
+    Kernel.loop_pins hl hL hP hF hB hE hA hin hpin n hR hC hg hpe hw hfa hk
+  have h1 : (Valuation.roundWith c C.l C.S C.E V).ctx = V.ctx ∧
+      (Valuation.roundWith c C.l C.S C.E V).fn = V.fn :=
+    ⟨(Valuation.roundWith_k c C.l C.S C.E 1 V).1, (Valuation.roundWith_k c C.l C.S C.E 1 V).2.1⟩
+  have hn' := Valuation.roundWith_k c L.h L.H L.B n (Valuation.roundWith c C.l C.S C.E V)
+  have hP' : ((Valuation.roundWith c L.h L.H L.B)^[n]
+      (Valuation.roundWith c C.l C.S C.E V)).ctx.prog = P := by
+    rw [hn'.1, h1.1]
+    exact hP
+  have hit : (BitVec.ofNat w n).toNat < F.trip.eval args := by
+    rw [BitVec.toNat_ofNat]
+    exact lt_of_le_of_lt (Nat.mod_le _ _) hn
+  exact Kernel.accLoop_cell hacc hx hP' (hn'.2.1.trans (h1.2.trans hF))
+    (Kernel.paramWords (Kernel.loop_params hF hA hkE hkR n)) hgA hpin' hpw' hctr hit hFo he hcv
+
+-- `Kernel.accLoop_cell_loop`'s 0cdefccf form, at a buffer of the footprint itself: the one above
+-- at `Kernel.FootBuf.Covers.refl`.
+example {P : Program} {fn : Func} {c : Bool} {C : LoopChain}
     {F : Kernel.FootLoop} (hl : Kernel.loopOf P fn c = .ok (C, F)) {L : LoopSeg}
     (hL : C.loops = [L]) {V : Valuation} (hP : V.ctx.prog = P) (hF : V.fn = fn) {w : Nat}
     {B : BitVec w} (hB : Kernel.BoundAt L.H (Valuation.roundWith c C.l C.S C.E V) w B)
@@ -354,23 +461,141 @@ theorem Kernel.accLoop_cell_loop {P : Program} {fn : Func} {c : Bool} {C : LoopC
             m.SameShape (· = c) (V'.lastWith false l S qs₁).1.mem →
             (SNode.gep glbl gpc base idx).eval (V'.lastWith false l S qs₁).1
               (vals (V'.lastWith false l S qs₁).1 (V'.lastWith false l S qs₁).2.2.nodes) =
-                .ok (.ptr ⟨c, ((b.toNat * P.layout.size src : Nat) : Int)⟩)) := by
-  subst hV
-  obtain ⟨⟨-, -, hctr, -⟩, hpin', hpw'⟩ :=
-    Kernel.loop_pins hl hL hP hF hB hE hA hin hpin n hR hC hg hpe hw hfa hk
-  have h1 : (Valuation.roundWith c C.l C.S C.E V).ctx = V.ctx ∧
-      (Valuation.roundWith c C.l C.S C.E V).fn = V.fn :=
-    ⟨(Valuation.roundWith_k c C.l C.S C.E 1 V).1, (Valuation.roundWith_k c C.l C.S C.E 1 V).2.1⟩
-  have hn' := Valuation.roundWith_k c L.h L.H L.B n (Valuation.roundWith c C.l C.S C.E V)
-  have hP' : ((Valuation.roundWith c L.h L.H L.B)^[n]
-      (Valuation.roundWith c C.l C.S C.E V)).ctx.prog = P := by
-    rw [hn'.1, h1.1]
-    exact hP
-  have hit : (BitVec.ofNat w n).toNat < F.trip.eval args := by
-    rw [BitVec.toNat_ofNat]
-    exact lt_of_le_of_lt (Nat.mod_le _ _) hn
-  exact Kernel.accLoop_cell hacc hx hP' (hn'.2.1.trans (h1.2.trans hF))
-    (Kernel.paramWords (Kernel.loop_params hF hA hkE hkR n)) hgA hpin' hpw' hctr hit hFo he
+                .ok (.ptr ⟨c, ((b.toNat * P.layout.size src : Nat) : Int)⟩)) :=
+  Kernel.accLoop_cell_loop hl hL hP hF hB hE hA hin hpin n hR hC hg hpe hw hfa hk hkE hkR hacc hV
+    hx hgA hn hFo he (.refl e)
+
+/-- **A one-loop `Kernel.loopOf` result's round is flat**: for every program `P`, kernel `fn`,
+flag `c` and result `(C, F)` of `Kernel.loopOf P fn c` with `L` the chain's one loop,
+`Kernel.flat L.H L.B` (`Kernel.loopOfChain_ok`'s check of the round), so no block of the round
+before its last exits by `Exit.phi` (`Kernel.flat_dropLast`). -/
+theorem Kernel.loopOf_flat {P : Program} {fn : Func} {c : Bool} {C : LoopChain}
+    {F : Kernel.FootLoop} (hl : Kernel.loopOf P fn c = .ok (C, F)) {L : LoopSeg}
+    (hL : C.loops = [L]) : Kernel.flat L.H L.B = true := by
+  unfold Kernel.loopOf at hl
+  rw [Except.bind_eq_ok] at hl
+  obtain ⟨C', -, hl⟩ := hl
+  rw [Except.bind_eq_ok] at hl
+  obtain ⟨F', hF', hl⟩ := hl
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hl
+  obtain ⟨rfl, rfl⟩ := hl
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -,
+    -, -, -, -, -, -, hflat, -⟩ := Kernel.loopOfChain_ok hL hF'
+  exact hflat
+
+/-- **An exit's destination reads its operands' values only**: for every exit `x`, valuations
+`W`, `W'` and node values `vs`, `vs'` on which every operand evaluates alike, `x` goes to the
+same label from both (`Exit.dest`). -/
+theorem Exit.dest_congr (x : Exit) {W W' : Valuation} {vs vs' : List (Except Fault Val)}
+    (h : ∀ v : SVal, v.eval W vs = v.eval W' vs') : x.dest W vs = x.dest W' vs' := by
+  cases x <;> simp only [Exit.dest, Exit.target, h]
+
+/-- **Layer 3's cell addresses at any block of a counted loop's round**: `Kernel.accLoop_cell_loop`
+on the round's blocks to a block `bk` (`hs`: the round `(L.h, L.dh, L.H) :: L.B` is
+`ps₁ ++ bk :: ps₂`), `bk`'s exit made `ret` (`hq`: the path `(l, ds, S) :: qs` is
+`ps₁ ++ [bk with exit ret]`; for the header, `ps₁ = []` and the path is the header alone), from
+the head `V'` after `n` rounds (`hV`), with the flag `c` in the conclusion. For every program
+`P`, kernel `fn`, flag `c` and result `(C, F)` of `Kernel.loopOf P fn c` (`hl`) with `L` the
+chain's one loop (`hL`): under `Kernel.loop_pins`' premises, an entry and a round that keep the
+registers naming parameters (`hkE`, `hkR`), a load `e` that `Kernel.accLoop` gives at `F` with the
+guards `Kernel.guardsTo` reads of the round to `bk` (`hacc`), the path's exits at their entry
+valuations from `V'` at the flag `c` going to the next block of the path (`hdc`; a walk's,
+`Sym.WalkWith.dests`), the flag's agreement with the flag off on the path (`hfaR`:
+`Kernel.FlagAgrees`), a round below the trip count (`hn : n < F.trip.eval args`) and a footprint
+`Fo` whose premises hold at `args` and `m` (`hFo`) with a buffer `e'` that covers `e` (`he`,
+`hcv`: `Kernel.FootBuf.Covers`): `e`'s parameter names a block `k`, the load's pointer is a
+one-index `getelementptr` at `Kernel.retHead ctx`, and at the last block of every prefix of the
+path whose context is the node's, at the flag `c`, each value of its index is a 64-bit word whose
+offset is below `e`'s extent at `args`, and the node's value is the pointer into block `k` at
+that offset when its base is the block's pointer and `m` has the shape of block `k` in that
+block's entry memory. The guards come from the path's edges by `Kernel.guardsTo_hg`, the exits
+without `phi`s from the round being flat (`Kernel.loopOf_flat`, `Kernel.flat_dropLast`). -/
+theorem Kernel.accLoop_cell_at {P : Program} {fn : Func} {c : Bool} {C : LoopChain}
+    {F : Kernel.FootLoop} (hl : Kernel.loopOf P fn c = .ok (C, F)) {L : LoopSeg}
+    (hL : C.loops = [L]) {V : Valuation} (hP : V.ctx.prog = P) (hF : V.fn = fn) {w : Nat}
+    {B : BitVec w} (hB : Kernel.BoundAt L.H (Valuation.roundWith c C.l C.S C.E V) w B)
+    (hE : Kernel.flat C.S C.E = true) {args : List Val}
+    (hA : ∀ r q w, Kernel.paramOf fn r = some q → (fn.params[q]?.map (·.ty)) = some (.int w) →
+      ∃ x : BitVec w, args[q]? = some (.bits w x) ∧ V.regs r = some (.bits w x))
+    (hin : EdgeWith c L.h L.p V C.l C.ds C.S C.E) (hpin : Kernel.PhisOn c fn L.h V C.l C.S C.E)
+    (n : Nat)
+    (hR : ∀ i < n, RoundWith c L.h L.p L.dh L.H L.B
+        ((Valuation.roundWith c L.h L.H L.B)^[i] (Valuation.roundWith c C.l C.S C.E V)) ∧
+      Kernel.PhisOn c fn L.h ((Valuation.roundWith c L.h L.H L.B)^[i]
+        (Valuation.roundWith c C.l C.S C.E V)) L.h L.H L.B)
+    {ps : List (Nat × List Cond × Summary)} {l' : Nat} {ds' : List Cond} {S' : Summary}
+    (hC : C.E = ps ++ [(l', ds', S')]) {fuel : Nat} {gs : List (List Summary × SVal × Bool)}
+    {d : Nat} {pins : List (Nat × Kernel.IdxBnd)}
+    (hg : ∀ g ∈ gs, ∃ ps₁, ps₁ <+: ps ++ [(l', ds', { S' with exit := .ret })] ∧
+      g.1 = (((C.l, C.ds, C.S) :: ps₁).map (·.2.2)).reverse ∧
+      ∃ w, ∃ c : BitVec w, g.2.1.eval (V.lastWith false C.l C.S ps₁).1
+        (vals (V.lastWith false C.l C.S ps₁).1 (V.lastWith false C.l C.S ps₁).2.2.nodes) =
+          .ok (.bits w c) ∧ c.getLsbD 0 = g.2.2)
+    (hpe : ∀ r B, pins.lookup r = some B → Kernel.idxUb P fn fuel gs d
+      (Kernel.retHead ((((C.l, C.ds, C.S) :: (ps ++ [(l', ds', S')])).map (·.2.2)).reverse))
+      (Kernel.regOut S' r) = some B)
+    (hw : ∀ r B, pins.lookup r = some B → ∃ b : BitVec B.width,
+      (Kernel.regOut S' r).eval (V.lastWith false C.l C.S (ps ++ [(l', ds', S')])).1
+        (vals (V.lastWith false C.l C.S (ps ++ [(l', ds', S')])).1 S'.nodes) =
+          .ok (.bits B.width b))
+    (hfa : Kernel.FlagAgrees c V C.l C.S C.E) (hk : Kernel.pinsKept fn L.H L.B pins = true)
+    (hkE : Kernel.pinsKept fn C.S C.E (Kernel.paramPins fn) = true)
+    (hkR : Kernel.pinsKept fn L.H L.B (Kernel.paramPins fn) = true)
+    {ps₁ ps₂ : List (Nat × List Cond × Summary)} {bk : Nat × List Cond × Summary}
+    (hs : (L.h, L.dh, L.H) :: L.B = ps₁ ++ bk :: ps₂)
+    {fuelA : Nat} {bases : List (Nat × Nat)} {ctx : List Summary} {inv : Bool} {t : Ty}
+    {sp : Nat} {al : Option Nat} {p : SVal} {e : Kernel.FootBuf}
+    (hacc : Kernel.accLoop P fn fuelA F w bases pins (Kernel.guardsTo [] [] bk.1 ps₁) ctx inv t
+      sp al p = some e)
+    {V' : Valuation}
+    (hV : V' = (Valuation.roundWith c L.h L.H L.B)^[n] (Valuation.roundWith c C.l C.S C.E V))
+    {l : Nat} {ds : List Cond} {S : Summary} {qs : List (Nat × List Cond × Summary)}
+    (hq : (l, ds, S) :: qs = ps₁ ++ [(bk.1, bk.2.1, { bk.2.2 with exit := .ret })])
+    (hdc : ∀ qs' y, qs' ++ [y] <+: qs →
+      (V'.lastWith c l S qs').2.2.exit.dest (V'.lastWith c l S qs').1
+        (vals (V'.lastWith c l S qs').1 (V'.lastWith c l S qs').2.2.nodes) = some y.1)
+    (hfaR : Kernel.FlagAgrees c V' l S qs)
+    (hn : n < F.trip.eval args) {Fo : Kernel.Foot} {m : Mem}
+    (hFo : Fo.Pre fn P.layout args m) {e' : Kernel.FootBuf} (he : e' ∈ Fo.bufs)
+    (hcv : e.Covers e') :
+    Kernel.CellsOn P fn c args m e fuelA ctx p V' l ds S qs := by
+  unfold Kernel.CellsOn
+  have hsum : ∀ qs, (V'.lastWith c l S qs).2.2 = (V'.lastWith false l S qs).2.2 := by
+    intro qs
+    obtain ⟨_, h1⟩ := Valuation.lastWith_ctx c V' l ds S qs
+    obtain ⟨_, h2⟩ := Valuation.lastWith_ctx false V' l ds S qs
+    exact (List.cons.inj (h1.symm.trans h2)).1
+  have hd : ∀ qs' y, qs' ++ [y] <+: qs →
+      (V'.lastWith false l S qs').2.2.exit.dest (V'.lastWith false l S qs').1
+        (vals (V'.lastWith false l S qs').1 (V'.lastWith false l S qs').2.2.nodes) =
+          some y.1 := by
+    intro qs' y hy
+    have h2 := hdc qs' y hy
+    rw [Exit.dest_congr _ (hfaR qs' ((List.prefix_append _ _).trans hy)).1, hsum] at h2
+    exact h2
+  have hgA := Kernel.guardsTo_hg (V := V') hd hq
+  have hx : ∀ b ∈ (l, ds, S) :: qs, ∀ x d e, b.2.2.exit ≠ .phi x d e := by
+    have h := Kernel.flat_dropLast (l := L.h) (ds := L.dh) (Kernel.loopOf_flat hl hL)
+    rw [hs, List.dropLast_append_cons] at h
+    intro b hb
+    rw [hq, List.mem_append, List.mem_singleton] at hb
+    rcases hb with hb | rfl
+    · exact h b (List.mem_append_left _ hb)
+    · intro x d e he
+      cases he
+  obtain ⟨k, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, hk1, hn1, hst, hcell⟩ :=
+    Kernel.accLoop_cell_loop hl hL hP hF hB hE hA hin hpin n hR hC hg hpe hw hfa hk hkE hkR hacc
+      hV hx hgA hn hFo he hcv
+  refine ⟨k, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, hk1, hn1, hst, ?_⟩
+  intro qs₁ hq₁ hctx x hev
+  obtain ⟨hv, hgep, hm⟩ := hfaR qs₁ hq₁
+  rw [hv] at hev
+  obtain ⟨b, hbx, hlt, hptr⟩ := hcell qs₁ hq₁ hctx x hev
+  refine ⟨b, hbx, hlt, fun hbase hshape => ?_⟩
+  rw [hv] at hbase
+  rw [hm] at hshape
+  rw [hgep]
+  exact hptr hbase hshape
 
 /-- **Layer 3's cell addresses at a counted loop's own round**: `Kernel.accLoop_cell_loop` on the
 round from the head `V'` after `n` rounds (`hV`), its last exit made `ret`, with the guards it
@@ -391,7 +616,7 @@ extent at `args`, and the node's value is the pointer into block `k` at that off
 is the block's pointer and `m` has the shape of block `k` in that block's entry memory. The
 header's edge into the round is `Kernel.loop_pins`' header choice at `n < F.trip.eval args`, the
 guards come from the round's edges by `Kernel.guardsTo_hg`, and the exits without `phi`s from
-`Kernel.loopOf`'s check that the round is flat (`Kernel.flat_dropLast`). -/
+`Kernel.loopOf`'s check that the round is flat (`Kernel.loopOf_flat`, `Kernel.flat_dropLast`). -/
 theorem Kernel.accLoop_cell_round {P : Program} {fn : Func} {c : Bool} {C : LoopChain}
     {F : Kernel.FootLoop} (hl : Kernel.loopOf P fn c = .ok (C, F)) {L : LoopSeg}
     (hL : C.loops = [L]) {V : Valuation} (hP : V.ctx.prog = P) (hF : V.fn = fn) {w : Nat}
@@ -437,39 +662,12 @@ theorem Kernel.accLoop_cell_round {P : Program} {fn : Func} {c : Bool} {C : Loop
     (hfaR : Kernel.FlagAgrees c V' L.h L.H (Bs ++ [(lb, db, { Sb with exit := .ret })]))
     (hn : n < F.trip.eval args) {Fo : Kernel.Foot} {m : Mem}
     (hFo : Fo.Pre fn P.layout args m) (he : e ∈ Fo.bufs) :
-    ∃ k ctx₁ glbl gpc base idx res fl src pv ix md, Kernel.argBlock fn args e.param = some k ∧
-      Kernel.nodeOf fuelA (Kernel.retHead ctx) p = some (ctx₁, .gep glbl gpc base idx) ∧
-      fn.stmtAt glbl gpc = some ⟨res, .gep fl src (.mk (.ptr e.space) pv) [ix], md⟩ ∧
-      ∀ qs₁, qs₁ <+: Bs ++ [(lb, db, { Sb with exit := .ret })] →
-        (((L.h, L.dh, L.H) :: qs₁).map (·.2.2)).reverse = ctx₁ →
-        ∀ x, idx.eval (V'.lastWith c L.h L.H qs₁).1
-          (vals (V'.lastWith c L.h L.H qs₁).1 (V'.lastWith c L.h L.H qs₁).2.2.nodes) = .ok x →
-          ∃ b : BitVec 64, x = .bits 64 b ∧ b.toNat * P.layout.size src < e.extent.eval args ∧
-          (base.eval (V'.lastWith c L.h L.H qs₁).1
-              (vals (V'.lastWith c L.h L.H qs₁).1 (V'.lastWith c L.h L.H qs₁).2.2.nodes) =
-                .ok (.ptr ⟨k, 0⟩) →
-            m.SameShape (· = k) (V'.lastWith c L.h L.H qs₁).1.mem →
-            (SNode.gep glbl gpc base idx).eval (V'.lastWith c L.h L.H qs₁).1
-              (vals (V'.lastWith c L.h L.H qs₁).1 (V'.lastWith c L.h L.H qs₁).2.2.nodes) =
-                .ok (.ptr ⟨k, ((b.toNat * P.layout.size src : Nat) : Int)⟩)) := by
+    Kernel.CellsOn P fn c args m e fuelA ctx p V' L.h L.dh L.H
+      (Bs ++ [(lb, db, { Sb with exit := .ret })]) := by
+  unfold Kernel.CellsOn
   have hch := (Kernel.loop_pins hl hL hP hF hB hE hA hin hpin n hR hC hg hpe hw hfa hk).1.2.2.2
   rw [← hV] at hch
   have hd0 := hch.2 hn
-  have hEB : Kernel.flat L.H L.B = true := by
-    unfold Kernel.loopOf at hl
-    rw [Except.bind_eq_ok] at hl
-    obtain ⟨C', -, hl⟩ := hl
-    rw [Except.bind_eq_ok] at hl
-    obtain ⟨F', hF', hl⟩ := hl
-    simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hl
-    obtain ⟨rfl, rfl⟩ := hl
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -,
-      -, -, -, -, -, -, hflat, -⟩ := Kernel.loopOfChain_ok hL hF'
-    exact hflat
-  have hdest : ∀ (x : Exit) {W W' : Valuation} {vs vs' : List (Except Fault Val)},
-      (∀ v : SVal, v.eval W vs = v.eval W' vs') → x.dest W vs = x.dest W' vs' := by
-    intro x W W' vs vs' h
-    cases x <;> simp only [Exit.dest, Exit.target, h]
   have hsum : ∀ qs, (V'.lastWith c L.h L.H qs).2.2 = (V'.lastWith false L.h L.H qs).2.2 := by
     intro qs
     obtain ⟨_, h1⟩ := Valuation.lastWith_ctx c V' L.h L.dh L.H qs
@@ -493,13 +691,13 @@ theorem Kernel.accLoop_cell_round {P : Program} {fn : Func} {c : Bool} {C : Loop
         rfl
     | q :: qs, hy =>
       have h2 := hdB (q :: qs) y hy (List.cons_ne_nil _ _)
-      rw [hdest _ (hfaR (q :: qs) ((List.prefix_append _ _).trans hy)).1, hsum] at h2
+      rw [Exit.dest_congr _ (hfaR (q :: qs) ((List.prefix_append _ _).trans hy)).1, hsum] at h2
       exact h2
   have hgA := Kernel.guardsTo_hg (V := V') (ds := L.dh) (ps₀ := (L.h, L.dh, L.H) :: Bs)
     (dsb := db) (Sb := { Sb with exit := .ret }) hd rfl
   have hx : ∀ b ∈ (L.h, L.dh, L.H) :: (Bs ++ [(lb, db, { Sb with exit := .ret })]),
       ∀ x d e, b.2.2.exit ≠ .phi x d e := by
-    have h := Kernel.flat_dropLast (l := L.h) (ds := L.dh) hEB
+    have h := Kernel.flat_dropLast (l := L.h) (ds := L.dh) (Kernel.loopOf_flat hl hL)
     rw [hB1, ← List.cons_append, List.dropLast_concat] at h
     intro b hb
     rw [← List.cons_append, List.mem_append, List.mem_singleton] at hb
@@ -509,7 +707,7 @@ theorem Kernel.accLoop_cell_round {P : Program} {fn : Func} {c : Bool} {C : Loop
       cases he
   obtain ⟨k, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, hk1, hn1, hst, hcell⟩ :=
     Kernel.accLoop_cell_loop hl hL hP hF hB hE hA hin hpin n hR hC hg hpe hw hfa hk hkE hkR hacc
-      hV hx hgA hn hFo he
+      hV hx hgA hn hFo he (.refl e)
   refine ⟨k, ctx₁, glbl, gpc, base, idx, res, fl, src, pv, ix, md, hk1, hn1, hst, ?_⟩
   intro qs₁ hq hctx x hev
   obtain ⟨hv, hgep, hm⟩ := hfaR qs₁ hq
@@ -521,30 +719,46 @@ theorem Kernel.accLoop_cell_round {P : Program} {fn : Func} {c : Bool} {C : Loop
   rw [hgep]
   exact hptr hbase hshape
 
-/-- **A walk's exits go to the next block, its last block's summary replaced**: for every flag
-`c`, valuation `V` and path `(l, ds, S) :: (Bs ++ [(lb, db, Sb)])` that is a `WalkWith c` from
-`V`, and every summary `Sb'`, for each block `y` of `Bs ++ [(lb, db, Sb')]` after a prefix `qs`
-(`qs ++ [y] <+: Bs ++ [(lb, db, Sb')]`), the exit of the last block of `(l, ds, S) :: qs` at its
-entry valuation (`Valuation.lastWith c`) goes to `y`'s label (`Sym.WalkWith.dests`; the last
-block's summary is not read): `Kernel.accLoop_cell_round`'s `hdB`, with `Sb'` the last summary
-with its exit made `ret`. -/
-theorem WalkWith.dests_last {c : Bool} {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
-    {Bs : List (Nat × List Cond × Summary)} {lb : Nat} {db : List Cond} {Sb Sb' : Summary}
-    (hw : WalkWith c V ((l, ds, S) :: (Bs ++ [(lb, db, Sb)]))) :
-    ∀ qs y, qs ++ [y] <+: Bs ++ [(lb, db, Sb')] → (V.lastWith c l S qs).2.2.exit.dest
+/-- **A walk's exits go to the next block, to a block of the walk whose summary is replaced**:
+for every flag `c`, valuation `V` and path `(l, ds, S) :: (Bs ++ b :: Cs)` that is a
+`WalkWith c` from `V`, and every summary `Sb'`, for each block `y` of `Bs ++ [(b.1, b.2.1, Sb')]`
+after a prefix `qs`, the exit of the last block of `(l, ds, S) :: qs` at its entry valuation
+(`Valuation.lastWith c`) goes to `y`'s label (`Sym.WalkWith.dests`; `b`'s summary is not read):
+`Kernel.accLoop_cell_at`'s `hdc` on the round to `b`, with `Sb'` `b`'s summary with its exit made
+`ret`. -/
+theorem WalkWith.dests_at {c : Bool} {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
+    {Bs Cs : List (Nat × List Cond × Summary)} {b : Nat × List Cond × Summary} {Sb' : Summary}
+    (hw : WalkWith c V ((l, ds, S) :: (Bs ++ b :: Cs))) :
+    ∀ qs y, qs ++ [y] <+: Bs ++ [(b.1, b.2.1, Sb')] → (V.lastWith c l S qs).2.2.exit.dest
       (V.lastWith c l S qs).1 (vals (V.lastWith c l S qs).1 (V.lastWith c l S qs).2.2.nodes) =
         some y.1 := by
   intro qs y hq
   rcases List.prefix_concat_iff.1 hq with he | hq
   · obtain ⟨rfl, hy⟩ := List.append_inj' he rfl
     obtain rfl := List.singleton_inj.1 hy
-    exact WalkWith.dests hw qs (lb, db, Sb) (List.prefix_refl _)
+    exact WalkWith.dests hw qs b ⟨Cs, by rw [List.append_assoc, List.singleton_append]⟩
   · exact WalkWith.dests hw qs y (hq.trans (List.prefix_append _ _))
+
+/-- **A walk's exits go to the next block, its last block's summary replaced**: for every flag
+`c`, valuation `V` and path `(l, ds, S) :: (Bs ++ [(lb, db, Sb)])` that is a `WalkWith c` from
+`V`, and every summary `Sb'`, for each block `y` of `Bs ++ [(lb, db, Sb')]` after a prefix `qs`
+(`qs ++ [y] <+: Bs ++ [(lb, db, Sb')]`), the exit of the last block of `(l, ds, S) :: qs` at its
+entry valuation (`Valuation.lastWith c`) goes to `y`'s label (`Sym.WalkWith.dests`; the last
+block's summary is not read; `Sym.WalkWith.dests_at` at the last block):
+`Kernel.accLoop_cell_round`'s `hdB`, with `Sb'` the last summary with its exit made `ret`. -/
+theorem WalkWith.dests_last {c : Bool} {V : Valuation} {l : Nat} {ds : List Cond} {S : Summary}
+    {Bs : List (Nat × List Cond × Summary)} {lb : Nat} {db : List Cond} {Sb Sb' : Summary}
+    (hw : WalkWith c V ((l, ds, S) :: (Bs ++ [(lb, db, Sb)]))) :
+    ∀ qs y, qs ++ [y] <+: Bs ++ [(lb, db, Sb')] → (V.lastWith c l S qs).2.2.exit.dest
+      (V.lastWith c l S qs).1 (vals (V.lastWith c l S qs).1 (V.lastWith c l S qs).2.2.nodes) =
+        some y.1 :=
+  WalkWith.dests_at (b := (lb, db, Sb)) (Cs := []) hw
 
 /-- **Layer 3's cell addresses at a counted loop's own round, from the round's premises**:
 `Kernel.accLoop_cell_round` with its `hdB` from round `n`'s premises at the head `V'` after `n`
 rounds (`hRn`: `RoundWith c` of the header and `L.B`, the form `hR` gives for each round below
-`n`; its walk gives each block's edge, `Sym.WalkWith.dests_last`). For every program `P`, kernel
+`n`; its walk gives each block's edge, the header's included, `Sym.WalkWith.dests_at`), proved
+as `Kernel.accLoop_cell_at` at the round's last block. For every program `P`, kernel
 `fn`, flag `c` and result `(C, F)` of `Kernel.loopOf P fn c` (`hl`) with `L` the chain's one loop
 (`hL`): under `Kernel.accLoop_cell_round`'s premises but `hdB`, and `hRn`, the conclusion of
 `Kernel.accLoop_cell_round`: `e`'s parameter names a block `k`, the load's pointer is a one-index
@@ -596,24 +810,13 @@ theorem Kernel.accLoop_cell_ofRound {P : Program} {fn : Func} {c : Bool} {C : Lo
     (hfaR : Kernel.FlagAgrees c V' L.h L.H (Bs ++ [(lb, db, { Sb with exit := .ret })]))
     (hn : n < F.trip.eval args) {Fo : Kernel.Foot} {m : Mem}
     (hFo : Fo.Pre fn P.layout args m) (he : e ∈ Fo.bufs) :
-    ∃ k ctx₁ glbl gpc base idx res fl src pv ix md, Kernel.argBlock fn args e.param = some k ∧
-      Kernel.nodeOf fuelA (Kernel.retHead ctx) p = some (ctx₁, .gep glbl gpc base idx) ∧
-      fn.stmtAt glbl gpc = some ⟨res, .gep fl src (.mk (.ptr e.space) pv) [ix], md⟩ ∧
-      ∀ qs₁, qs₁ <+: Bs ++ [(lb, db, { Sb with exit := .ret })] →
-        (((L.h, L.dh, L.H) :: qs₁).map (·.2.2)).reverse = ctx₁ →
-        ∀ x, idx.eval (V'.lastWith c L.h L.H qs₁).1
-          (vals (V'.lastWith c L.h L.H qs₁).1 (V'.lastWith c L.h L.H qs₁).2.2.nodes) = .ok x →
-          ∃ b : BitVec 64, x = .bits 64 b ∧ b.toNat * P.layout.size src < e.extent.eval args ∧
-          (base.eval (V'.lastWith c L.h L.H qs₁).1
-              (vals (V'.lastWith c L.h L.H qs₁).1 (V'.lastWith c L.h L.H qs₁).2.2.nodes) =
-                .ok (.ptr ⟨k, 0⟩) →
-            m.SameShape (· = k) (V'.lastWith c L.h L.H qs₁).1.mem →
-            (SNode.gep glbl gpc base idx).eval (V'.lastWith c L.h L.H qs₁).1
-              (vals (V'.lastWith c L.h L.H qs₁).1 (V'.lastWith c L.h L.H qs₁).2.2.nodes) =
-                .ok (.ptr ⟨k, ((b.toNat * P.layout.size src : Nat) : Int)⟩)) :=
-  Kernel.accLoop_cell_round hl hL hP hF hB hE hA hin hpin n hR hC hg hpe hw hfa hk hkE hkR hB1 hacc
-    hV (fun qs y hq _ => WalkWith.dests_last (Sb := Sb) (by rw [← hB1]; exact hRn.1) qs y hq) hfaR
-    hn hFo he
+    Kernel.CellsOn P fn c args m e fuelA ctx p V' L.h L.dh L.H
+      (Bs ++ [(lb, db, { Sb with exit := .ret })]) :=
+  Kernel.accLoop_cell_at hl hL hP hF hB hE hA hin hpin n hR hC hg hpe hw hfa hk hkE hkR
+    (ps₁ := (L.h, L.dh, L.H) :: Bs) (ps₂ := []) (bk := (lb, db, Sb)) (by rw [hB1]; rfl) hacc hV
+    (l := L.h) (ds := L.dh) (S := L.H) (qs := Bs ++ [(lb, db, { Sb with exit := .ret })]) rfl
+    (WalkWith.dests_at (Cs := []) (b := (lb, db, Sb)) (by rw [← hB1]; exact hRn.1)) hfaR hn hFo
+    he (.refl e)
 
 /-- **A walk from its guard and its edges**: for every flag `c`, valuation `V` and path
 `(l, ds, S) :: ps`, if the path's conditions hold at each block a run along it reaches

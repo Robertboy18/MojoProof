@@ -5,8 +5,8 @@
   python3 scripts/roadmap_history.py --check  exit 1 if roadmap/history.tsv differs from what it would write
 
 For each day (UTC) from the first commit of roadmap/status.yaml to its last, the file holds the status.yaml of the
-last commit on or before the end of that day, one row per card: its level, and whether it is done (its `next` is
-"top level": L4 for a kernel card, L3 for a construct card). The site draws the roadmap's history from this file,
+last commit on or before the end of that day, one row per card: its level, and whether it is done (its level is the
+top of its ladder: L4 for a kernel card, L3 for a construct card; a past status.yaml says so in its `next`, "top level"). The site draws the roadmap's history from this file,
 since the site is built from a checkout without history. Run it after each commit that changes status.yaml.
 """
 import argparse
@@ -50,8 +50,13 @@ def parse_status(text: str) -> list[dict]:
     return areas
 
 
+TOP = {'kernel': 'L4', 'construct': 'L3'}
+
+
 def done(card: dict) -> bool:
-    return card.get('next') == 'top level'
+    if 'next' in card:
+        return card['next'] == 'top level'
+    return card.get('level') == TOP.get(card.get('kind'))
 
 
 def rows_of(areas: list[dict]) -> list[tuple[str, str, int]]:
