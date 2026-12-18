@@ -360,7 +360,7 @@ info: footprint of GPUCore.Tests.Release.MutA: 1 clause
 #footprint MutB MutA
 
 /--
-info: lint_release: 40 modules (GPUCore.Footprint, GPUCore.Fault, GPUCore.Machine, GPUCore.Progress, GPUCore.LintWalk, GPUCore.LintJointly, GPUCore.Lint, GPUCore.Contract, GPUCore.PTX95, GPUCore.PTXLaws, GPUCore.SCContract, GPUCore.AMDContract, GPUCore.CandIso, GPUCore.FragProg, GPUCore.FragOrder, GPUCore.Frag, GPUCore.FragFault, GPUCore.FragCompute, GPUCore.FragLin, GPUCore.ParInst, GPUCore.RoundsInst, GPUCore.PTXAlias, GPUCore.PTXAsync, GPUCore.PTXBar, GPUCore.PTXAlloc, GPUCore.PTXDsmem, GPUCore.PTXClc, GPUCore.PTXMultimem, GPUCore.PTXFabric, GPUCore.PTXGranule, GPUCore.PTXValue, GPUCore.PTXThreads, GPUCore.ProgressModels, GPUCore.PTXSpace, GPUCore.Staged, GPUCore.MachineAdmission, GPUCore.AMDBar, GPUCore.Num.Rows, GPUCore.Num.Admit, GPUCore.Num.Rms), 5946 declarations, 592 checked, no violation
+info: lint_release: 40 modules (GPUCore.Footprint, GPUCore.Fault, GPUCore.Machine, GPUCore.Progress, GPUCore.LintWalk, GPUCore.LintJointly, GPUCore.Lint, GPUCore.Contract, GPUCore.PTX95, GPUCore.PTXLaws, GPUCore.SCContract, GPUCore.AMDContract, GPUCore.CandIso, GPUCore.FragProg, GPUCore.FragOrder, GPUCore.Frag, GPUCore.FragFault, GPUCore.FragCompute, GPUCore.FragLin, GPUCore.ParInst, GPUCore.RoundsInst, GPUCore.PTXAlias, GPUCore.PTXAsync, GPUCore.PTXBar, GPUCore.PTXAlloc, GPUCore.PTXDsmem, GPUCore.PTXClc, GPUCore.PTXMultimem, GPUCore.PTXFabric, GPUCore.PTXGranule, GPUCore.PTXValue, GPUCore.PTXThreads, GPUCore.ProgressModels, GPUCore.PTXSpace, GPUCore.Staged, GPUCore.MachineAdmission, GPUCore.AMDBar, GPUCore.Num.Rows, GPUCore.Num.Admit, GPUCore.Num.Rms), 5949 declarations, 592 checked, no violation
 -/
 #guard_msgs in
 #lint_release GPUCore

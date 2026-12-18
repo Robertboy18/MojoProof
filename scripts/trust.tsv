@@ -116,3 +116,7 @@ T42	const	MojoProof.Bridge.fenced
 T42	const	MojoProof.Bridge.ofTraceA
 T43	const	MojoProof.Bridge.ogrid_allowed
 T43	const	MojoProof.Bridge.agrid_allowed
+T44	const	MojoProof.Sem.AGrid.LBStep
+T44	const	MojoProof.Bridge.insOf
+T44	const	MojoProof.Bridge.ownOf
+T44	const	MojoProof.Bridge.cands

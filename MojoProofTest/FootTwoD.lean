@@ -8,7 +8,10 @@ import MojoProof.Kernels.FootTwoD
 repository's test max/kernels/test/gpu/linalg/test_multistage_gemm_kernel.mojo: a grid of
 2 × 3142 blocks of 16 × 16 threads (`naive`) and the row stride 50257, the matrix's `N`. The last
 thread, 1608703, has row 31 and column 50271, past the stride: the launch does not bound the
-column below `N`, the kernel's guard does.
+column below `N`, the kernel's guard does. So the launch test at the row stride 50257
+(`Sem.Kernel.twoDAt`) refuses it, with its reason (`Sem.Kernel.twoDWhy`), and the test at 50272
+accepts it, every thread's cell then in the matrix and distinct (`Sem.Kernel.cellXY_lt_at`,
+`Sem.Kernel.cellXY_inj_at`).
 -/
 
 open MojoProof.Sem
@@ -44,5 +47,29 @@ theorem naive_cell_inj :
     Function.Injective fun t : {n // n < 6284 * 256 ∧ naive.index n .y < 50257} =>
       Kernel.cellXY naive 50257 t.1 :=
   Kernel.cellXY_inj naive_valid rfl
+
+/-- info: false -/
+#guard_msgs in #eval Kernel.twoDAt 50257 naive
+
+/-- info: some "columns 50272 (grid.y * block.y) above the row stride 50257" -/
+#guard_msgs in #eval Kernel.twoDWhy 50257 naive
+
+/-- info: none -/
+#guard_msgs in #eval Kernel.twoDWhy 50272 naive
+
+/-- info: some "not two-dimensional: grid.z 2, block.z 1" -/
+#guard_msgs in
+#eval Kernel.twoDWhy 50272 { naive with grid := fun | .x => 2 | .y => 3142 | .z => 2 }
+
+/-- **Every thread of the naive launch has its cell at the row stride 50272 below `32 * 50272`**
+(`Kernel.cellXY_lt_at`: the launch passes the test at 50272). -/
+theorem naive_cell_lt_at (n : Nat) : Kernel.cellXY naive 50272 n < 32 * 50272 :=
+  Kernel.cellXY_lt_at naive_valid (by decide) n
+
+/-- **The naive launch's threads have distinct cells at the row stride 50272**
+(`Kernel.cellXY_inj_at`, no premise on the column). -/
+theorem naive_cell_inj_at :
+    Function.Injective fun t : {n // n < 6284 * 256} => Kernel.cellXY naive 50272 t.1 :=
+  Kernel.cellXY_inj_at naive_valid (by decide)
 
 end MojoProofTest.FootTwoD

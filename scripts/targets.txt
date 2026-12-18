@@ -928,6 +928,56 @@ MojoProof.Bridge.kernel_amdContract
 # premise of Bridge.agrid_allowed leaves bulk landings out, which no proof reads
 # (MojoProof/Bridge/Async; MojoProofTest/BridgeObj evaluates the bulk mutant)
 MojoProof.Sem.AGrid.PlainStep.not_landBulk
+# every AGrid state of a kernel whose logged runs' async images have no racing writes maps
+# to an allowed async interleaving, bulk copies included; no kernel of the corpus has the
+# premise proved (MojoProof/Bridge/BulkOk; MojoProofTest/BridgeBulk evaluates one run)
+MojoProof.Bridge.kernel_agrid_bulk
+# a kernel all of whose logged states pass the proxy-aware race check has no racing writes through
+# the async proxy, the premise kernel_agrid_bulk reads; no kernel of the corpus has it proved
+# (MojoProof/Bridge/AsyncBulk; MojoProofTest/BridgeBulk evaluates the check at final states)
+MojoProof.Sem.Kernel.ABulkOrd.raceFree
+# the proxy-aware race check over every logged state of a kernel, the premise ABulkOrd.raceFree
+# reads; only ABulkOrd.raceFree, inside its namespace, mentions it (MojoProof/Bridge/AsyncBulk)
+MojoProof.Sem.Kernel.ABulkOrd
+# the candidates of a list each of which may follow those before it are built as they are, the
+# statement the proof that the bridge keeps every candidate of every logged run reads
+# (MojoProof/Bridge/AsyncBulk; read by MojoProof/Bridge/BulkOk)
+MojoProof.Bridge.build_eq_of_ok
+# every state of every logged run from the start meets the first clauses of the bulk log's
+# reachable-state invariant, the statement the proof that the bridge keeps every candidate of every
+# logged run reads (MojoProof/Bridge/BulkInv; read by MojoProof/Bridge/BulkOk)
+MojoProof.Sem.AGrid.init_inv
+# every state of every logged run from the start meets the in-flight clauses of that invariant
+# (each copy in flight logged as an issue, the issuing thread on each landing's accesses), which
+# the same proof will read; none does yet (MojoProof/Bridge/BulkInv)
+MojoProof.Sem.AGrid.init_invF
+MojoProof.Sem.AGrid.init_issuedBefore
+# on every state of every logged run from the start, each thread's i-th bulk copy in flight is the
+# copy of a logged issue by that thread of the job jobAt reads, with no landing yet, the job
+# identity clause the proof that the bridge keeps every candidate will read; none does yet
+# (MojoProof/Bridge/BulkJobs)
+MojoProof.Sem.AGrid.init_jobAt
+# on every state of every logged run from the start, for contexts that number the threads in their
+# blocks, a logged wait comes after every logged landing on its object at a phase at most the one
+# it saw completed, the order clause the proof that the bridge keeps every candidate reads
+# (MojoProof/Bridge/BulkPhase; read by MojoProof/Bridge/BulkOk)
+MojoProof.Sem.AGrid.init_wait_after
+# a kernel all of whose logged states' candidates pass the proxy-aware race check passes it, with
+# no build (on every logged run from the start build keeps every candidate); no kernel of the
+# corpus has the premise proved (MojoProof/Bridge/BulkOk)
+MojoProof.Sem.Kernel.abulkOrd_of_cands
+# the per-job pseudo-thread reading of the async proxy (B8581): its program order is inside the
+# existing one, T-SC in it, and its clauses at every logged state once relabelled; no theorem of
+# the bridge reads the reading yet (MojoProof/Bridge/AsyncJob; MojoProofTest/BridgeJob evaluates
+# two copies in flight)
+MojoProof.Bridge.po_atJob
+MojoProof.Bridge.tscJ
+MojoProof.Bridge.ofBulk_clausesJ
+# at the pseudo-threads jobPt (one past the largest thread of the interleaving's events, plus the
+# job) the per-job program order orders only events of one job, or of none, inside the existing
+# one, at every logged state, with no premise on the pseudo-threads (MojoProof/Bridge/AsyncJob;
+# MojoProofTest/BridgeJob evaluates it at two copies in flight)
+MojoProof.Bridge.ofBulk_po_atJob
 #lane-B
 # the forms for an intrinsic whose value its arguments alone give (Intrinsic.argsOnly), kept as
 # corollaries of the chooser forms (Intrinsic.chOnly) that the block checker's proofs read
@@ -966,6 +1016,28 @@ MojoProof.Sem.Spec.holds_gather
 # axis (MojoProof/Kernels/SpecPartials.lean): no sweep row or proof in the tree reads them yet
 MojoProof.Sem.Kernel.Sound.partials
 MojoProof.Sem.Kernel.Sound.partialsSum
+# the serial scans' transfers to TorchLean's cumsum (MojoProof/Kernels/SpecScan.lean): read by the
+# cumsum_serial sweep rows' files (scripts/sweep_sound.py scan, scanrev, scanexcl, scanexclrev), not in the tree
+MojoProof.Sem.Kernel.Sound.cumsum
+MojoProof.Sem.Kernel.Sound.cumsumMap
+MojoProof.Sem.Kernel.Sound.cumsumMapRev
+MojoProof.Sem.Kernel.Sound.cumsumMapExcl
+MojoProof.Sem.Kernel.Sound.cumsumMapExclRev
+# the strided, widened gemm against TorchLean's Tensor.matmul, plain and with the right factor
+# transposed (MojoProof/Kernels/SpecGemm.lean): read through Kernel.Sound.imp by the matmul_kernel_naive
+# sweep rows' files (scripts/sweep_sound.py matmul), not in the tree
+MojoProof.Sem.Spec.holds_gemm
+MojoProof.Sem.Spec.holds_gemmT
+MojoProof.Sem.Spec.holds_gemmZip
+MojoProof.Sem.Spec.zipCell_enc
+MojoProof.Sem.Spec.lift_coord
+# Spec.gemmAt_cell at a final map the same at every coordinate (Spec.gemm's cell), no longer read by
+# holds_gemm (now a corollary of holds_gemmAt)
+MojoProof.Sem.Spec.gemm_cell
+# The warp gemv (MojoProof/Kernels/SpecGemv.lean): the bit-exact cell, written by sweep_sound.py's gemv family,
+# and its reading over exact arithmetic (TorchLean's matrix-vector entry)
+MojoProof.Sem.Spec.holds_gemv
+MojoProof.Sem.Spec.warpMatvec_matvec
 #lane-C
 # the ring invariant's start, a round's arrivals, the waits before and after the phase completes,
 # the invariant along the loop and the stages' disjoint buffers, which the pipelined-loop proofs
@@ -991,3 +1063,41 @@ MojoProof.Sym.Kernel.accLoop_cell_round
 # guard or conjunct that holds (Kernel.Foot.Pre.bits_lt), which the count route now reads
 # (MojoProof/Kernels/FootRun)
 MojoProof.Sym.Kernel.Foot.Pre.bound_lt
+# the floats a counted loop's header carries hold words at the head of every round up to the trip
+# count, which the loop route's stored value (Kernel.safe_of_foot_loop, not yet written) will read and
+# no proof reads yet (MojoProof/Kernels/FootLoopOut)
+MojoProof.Sym.Kernel.accs_loop
+# the integers a counted loop's header carries hold words at the head of every round up to the trip
+# count, which the loop route's stored value (Kernel.safe_of_foot_loop, not yet written) will read
+# and no proof reads yet (MojoProof/Kernels/FootLoopOut)
+MojoProof.Sym.Kernel.ints_loop
+# the reason a launch fails the two-dimensional test at a row stride is none exactly at a launch of
+# the test, which the loop footprint's launch test will read and no proof reads yet
+# (MojoProof/Kernels/FootTwoD)
+MojoProof.Sem.Kernel.twoDWhy_none
+# at a launch of the cell test a key operand is its thread's two-dimensional cell and distinct threads
+# have distinct cells, and a store at such a cell writes its thread's cell of the buffer, which the
+# loop route's written buffer (Kernel.safe_of_foot_loop, not yet written) will read and no proof
+# reads yet (MojoProof/Kernels/FootCell)
+MojoProof.Sym.Kernel.cellKey_at
+MojoProof.Sym.Kernel.cellStore_cell
+# the loop footprint's written buffer holds every store of the path out at its thread's cell, and
+# every round buffer is covered by one of its buffers, which an instance of the loop route's
+# per-thread obligations (Kernel.LoopRun, not yet written) will read and no proof reads yet
+# (MojoProof/Kernels/FootLoopOf)
+MojoProof.Sym.Kernel.footLoopOf_store
+MojoProof.Sym.Kernel.footLoopOf_covers
+# a counted loop's kernel is safe at every launch of its footprint's test from per-round
+# obligations at each thread (Kernel.LoopRun), whose instance is not yet written, and what the
+# per-kernel test Kernel.loopRunOf accepts and what the argument test Kernel.intArgsOk accepts
+# (MojoProof/Kernels/FootLoopRun)
+MojoProof.Sym.Kernel.safe_of_foot_loop_run
+MojoProof.Sym.Kernel.loopRunOf_sound
+MojoProof.Sym.Kernel.intArgsOk_sound
+# each float scalar parameter's register holds a float of its type at the start and along a run,
+# and floatAt_val's premise on the path's start at the floats with those parameters added, which a
+# footprint reader adding Kernel.floatParams to its floats (not yet written) will read
+# (MojoProof/Kernels/FootFloatArg)
+MojoProof.Sym.Kernel.Foot.Pre.float_regs
+MojoProof.Sym.Kernel.floatParams_run
+MojoProof.Sym.Kernel.floatParams_acc

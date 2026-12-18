@@ -1,4 +1,4 @@
-import MojoProof.Kernels.FootLoopFoot
+import MojoProof.Kernels.FootLoopOut
 import MojoProofTest.FootLoopJoin
 
 /-!
@@ -37,6 +37,10 @@ kernel: the instances of the reader, not a count over kernels.
 * `offX_store_value`: where the path out stops at the stored value: the store's value is the
   header's accumulator `phi`, which `Kernel.defV` does not read, so `Kernel.pathStores` refuses
   the path out.
+* `off_loopAccs`, `offX_store_acc`: MojoProof/Kernels/FootLoopOut.lean's reader keeps that
+  `phi` (register 52, a `float`) as a float the header carries, and with it as a float of the
+  path's start `Kernel.pathStoresAt` accepts the path out after the header; the same register
+  read as a `double`, or no float at all, is still refused.
 -/
 
 open MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym
@@ -289,6 +293,29 @@ theorem offX_store_value :
         ((offL.X.head?.map (·.2.2)).getD default :: offL.H :: ctxO) (.fp .float) (.reg 52) =
         false ∧
       Kernel.pathStores offP offFn 40 (Kernel.defArgs offFn) (offL.H :: ctxO) offL.X = false := by
+  decide +kernel
+
+/-- **The accumulator the header carries**: `Kernel.loopAccs` with the word reader of
+`Kernel.defV` (`Kernel.wordR` at `Kernel.defArgs`) keeps the header's float `phi` register 52:
+after the path into the loop its incoming value is the constant `0.0`, and after a round with
+register 52 as a float of the round's start it is register 51, `fadd float %52, (fmul (load)
+(load))`. -/
+theorem off_loopAccs :
+    Kernel.headFloats offFn offL.h = [(52, .float)] ∧
+      Kernel.loopAccs offFn 40 (Kernel.wordR offP offFn 40 (Kernel.defArgs offFn)) offCF.1 offL =
+        some [(52, .float)] := by
+  decide +kernel
+
+/-- **The stored accumulator accepted**: with register 52 a `float` of the path's start (the head
+after the rounds, `Kernel.accs_loop`), `Kernel.pathStoresAt` accepts the path out after the
+header; read as a `double`, or with no float of the start (`Kernel.pathStores`,
+`offX_store_value`), it refuses it. -/
+theorem offX_store_acc :
+    Kernel.pathStoresAt offP offFn 40 (Kernel.defArgs offFn) true [(52, .float)] [offL.H] offL.X =
+        true ∧
+      Kernel.pathStoresAt offP offFn 40 (Kernel.defArgs offFn) true [(52, .double)] [offL.H] offL.X =
+        false ∧
+      Kernel.pathStores offP offFn 40 (Kernel.defArgs offFn) [offL.H] offL.X = false := by
   decide +kernel
 
 end MojoProofTest.FootLoopFoot

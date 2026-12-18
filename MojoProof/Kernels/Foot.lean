@@ -501,14 +501,18 @@ def Kernel.bitsOf (P : Program) (fn : Func) (fuel w : Nat) : Nat → List Summar
           else 2 ^ w - 1
         | _ => 2 ^ w - 1
 
-/-- **The width of a defined word**, for the parameters `sc` of the footprint's scalars, whether
-held integer loads are read (`ld`), at
+/-- **The width of a defined word**, for the parameters `sc` of the footprint's scalars, the
+integers `ia` of the path's start (register and width), whether held integer loads are read
+(`ld`), at
 depth `d`, of an operand `v` of the block heading `ctx`: `some w` when `v` is an integer constant
 of width `w`, or (at a positive depth) the one-dimensional global index (`Kernel.isGidx`, width
 64; computed in 32 bits, `Kernel.isGidx32`, with or without flags, width 32), the call of a special
 register (`Kernel.sregOf`: `tid`, `ntid`, `ctaid` or `nctaid` at `x`, `y` or `z`, width 32), a
 register no block of the path sets that is an integer parameter of width `w` in `sc` (a footprint
-scalar, a word of its width by `Kernel.Foot.Pre`'s field `scalars`), a `trunc` to `w` bits of a
+scalar, a word of its width by `Kernel.Foot.Pre`'s field `scalars`), a register no block of the
+path sets that is no parameter, at the width `ia` lists it with (`List.lookup`: an integer the
+caller proves the start holds, such as one computed on the path into a loop and read in the path
+out), a `trunc` to `w` bits of a
 defined word of more bits at the depth below, a `zext` or `sext` to `w` bits of one of fewer
 (LangRef, "'trunc' Instruction", "'zext' Instruction", "'sext' Instruction", Arguments: a cast
 of another width is no instruction), an integer operation with no flag at width
@@ -522,8 +526,8 @@ the depth below (`selectV` picks an arm by the condition's bit 0), or, when `ld`
 integer load of width `w` (`Kernel.loadW`); `none` otherwise: an operand that may be `poison` or
 `undef` (a parameter that is no scalar, a loaded value when `ld` is `false`, an operation with
 flags but an `or disjoint` of operands with disjoint masks, a shift by a register) has none. -/
-def Kernel.wordWith (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ld : Bool) :
-    Nat → List Summary → SVal → Option Nat
+def Kernel.wordWithAt (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat)
+    (ia : List (Nat × Nat)) (ld : Bool) : Nat → List Summary → SVal → Option Nat
   | 0, _, v => match v with
     | .int w _ => some w
     | _ => none
@@ -540,10 +544,10 @@ def Kernel.wordWith (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ld :
                 | some ⟨.int w, _, _⟩ => some w
                 | _ => none)
             else none
-          | none => none
+          | none => ia.lookup r
         | _ => match Kernel.nodeOf fuel ctx v with
           | some (ctx₁, .cast op w a) =>
-            match Kernel.wordWith P fn fuel sc ld d ctx₁ a with
+            match Kernel.wordWithAt P fn fuel sc ia ld d ctx₁ a with
             | some w₁ =>
               if op = .trunc ∧ w < w₁ ∨ (op = .zext ∨ op = .sext) ∧ w₁ < w then some w
               else none
@@ -552,25 +556,32 @@ def Kernel.wordWith (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ld :
             if fl.nuw = false ∧ fl.nsw = false ∧ fl.exact = false ∧
                 (fl.disjoint = false ∨ op = .or ∧
                   Kernel.bitsOf P fn fuel w d ctx₁ a &&& Kernel.bitsOf P fn fuel w d ctx₁ b = 0) ∧
-                Kernel.wordWith P fn fuel sc ld d ctx₁ a = some w ∧
-                Kernel.wordWith P fn fuel sc ld d ctx₁ b = some w ∧
+                Kernel.wordWithAt P fn fuel sc ia ld d ctx₁ a = some w ∧
+                Kernel.wordWithAt P fn fuel sc ia ld d ctx₁ b = some w ∧
                 Kernel.binOkAt P fn fuel ctx₁ op w a b = true then
               some w
             else none
           | some (ctx₁, .icmp _ w a b) =>
-            if Kernel.wordWith P fn fuel sc ld d ctx₁ a = some w ∧
-                Kernel.wordWith P fn fuel sc ld d ctx₁ b = some w then
+            if Kernel.wordWithAt P fn fuel sc ia ld d ctx₁ a = some w ∧
+                Kernel.wordWithAt P fn fuel sc ia ld d ctx₁ b = some w then
               some 1
             else none
           | some (ctx₁, .select _ c a b) =>
-            match Kernel.wordWith P fn fuel sc ld d ctx₁ a with
+            match Kernel.wordWithAt P fn fuel sc ia ld d ctx₁ a with
             | some w =>
-              if Kernel.wordWith P fn fuel sc ld d ctx₁ c = some 1 ∧
-                  Kernel.wordWith P fn fuel sc ld d ctx₁ b = some w then
+              if Kernel.wordWithAt P fn fuel sc ia ld d ctx₁ c = some 1 ∧
+                  Kernel.wordWithAt P fn fuel sc ia ld d ctx₁ b = some w then
                 some w
               else none
             | none => none
           | _ => if ld then Kernel.loadW fn fuel ctx v else none
+
+/-- **The width of a defined word, no register of the path's start read but parameters**:
+`Kernel.wordWithAt` with no integer of the path's start, so a register no block of the path sets
+is a word only when it is a footprint scalar. -/
+def Kernel.wordWith (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ld : Bool) :
+    Nat → List Summary → SVal → Option Nat :=
+  Kernel.wordWithAt P fn fuel sc [] ld
 
 /-- **The width of a defined word, no load read**: `Kernel.wordWith` with `ld` false, the reading
 of an index or a node's operand, where a load is no defined word. -/
@@ -1132,20 +1143,28 @@ def Kernel.ordered (S : Summary) : Bool :=
       | .node k => decide (k < j)
       | _ => true
 
-/-- **Whether an operand is a float of type `ft`, for a word reader `wr`**, for every kernel `fn`
-and fuel, at depth `d`, of the block heading `ctx`: a `load` of `ft` (the type of its statement in
+/-- **Whether an operand is a float of type `ft`, for a word reader `wr`, the float casts flag `cv`
+and the floats `acc` of the path's start**, for every kernel `fn` and fuel, at depth `d`, of the
+block heading `ctx`: a
+register of the path's start (`Kernel.resolve` gives `.inl r`: no block of the path before sets
+it) that `acc` lists at `ft` (a loop's accumulator at its header, whose float the caller proves:
+`Kernel.floatAt_val` premises it), a `load` of `ft` (the type of its statement in
 `fn`) that its block's effects hold, a float constant of `ft` that `floatLit` gives, a `bitcast`
 of an integer of `ft`'s width to `ft` (the node `SNode.castAt` of a statement `bitcast iw x to
 ft`, `w` the bit width of `ft`'s format) whose operand `wr` reads as a word of width `w` (at depth
 `d`, in the terms of the block heading the node's context), or (at a positive depth) a float
 operation at `ft` other than `frem` with no flag but `contract` on two floats of `ft` at the
-depth below. A load at a data type from data bytes is a defined float (`Kernel.dataTy_load`); a
+depth below, or, when `cv`, an `fpext` or `fptrunc` to `ft` of a float of its source type at the
+depth below (`floatCast` gives a float of `ft` from a word of the source's width), or a `sitofp`
+or `uitofp` of an integer of width `w` to `ft` whose operand `wr` reads as a word of width `w`
+(`intToFloat` gives a float of `ft` from every word). A load at a data type from data bytes is a defined float (`Kernel.dataTy_load`); a
 bitcast between two scalar types of one width keeps the bits (`bitcast_bits`); `floatBin` faults
 on a flag `nsz`, `reassoc`, `arcp` or `afn`, on `frem` and on `undef`, and gives `poison` only
-under `nnan` or `ninf` or on `poison`. `Kernel.floatV` is the reader with no word reader (no
-`bitcast`), `Kernel.floatWith` the one with `Kernel.wordR`. -/
-def Kernel.floatR (fn : Func) (fuel : Nat) (wr : Nat → List Summary → SVal → Option Nat) :
-    Nat → List Summary → FloatTy → SVal → Bool
+under `nnan` or `ninf` or on `poison`. `Kernel.floatR` is the reader with no such register,
+`Kernel.floatV` the one with no word reader either (no `bitcast`), `Kernel.floatWith` the one
+with `Kernel.wordR`. -/
+def Kernel.floatAt (fn : Func) (fuel : Nat) (wr : Nat → List Summary → SVal → Option Nat)
+    (cv : Bool) (acc : List (Nat × FloatTy)) : Nat → List Summary → FloatTy → SVal → Bool
   | d, ctx, ft, v => match Kernel.nodeOf fuel ctx v with
     | some (c, .load lbl pc p) =>
       (c.head?.any fun S => S.effs.contains (.load lbl pc p)) &&
@@ -1156,13 +1175,27 @@ def Kernel.floatR (fn : Func) (fuel : Nat) (wr : Nat → List Summary → SVal �
     | some (c, .castAt lbl pc _ a) => match fn.stmtAt lbl pc with
       | some ⟨_, .cast .bitcast (.mk (.int w) _) (.fp ft'), _⟩ =>
         decide (ft' = ft) && decide (w = ft.fmt.bitWidth) && wr d c a == some w
+      | some ⟨_, .cast op (.mk (.fp s) _) (.fp ft'), _⟩ => match d with
+        | 0 => false
+        | d + 1 => cv && (op matches .fpext | .fptrunc) && decide (ft' = ft) &&
+          Kernel.floatAt fn fuel wr cv acc d c s a
+      | some ⟨_, .cast op (.mk (.int w) _) (.fp ft'), _⟩ =>
+        cv && (op matches .sitofp | .uitofp) && decide (ft' = ft) && wr d c a == some w
       | _ => false
     | some (c, .fbin op fm ft' _ a b) | some (c, .fbinP op fm ft' _ a b _ _) => match d with
       | 0 => false
       | d + 1 => decide (ft' = ft) && op != .frem &&
         !(fm.nnan || fm.ninf || fm.nsz || fm.arcp || fm.reassoc || fm.afn) &&
-        Kernel.floatR fn fuel wr d c ft a && Kernel.floatR fn fuel wr d c ft b
-    | _ => false
+        Kernel.floatAt fn fuel wr cv acc d c ft a && Kernel.floatAt fn fuel wr cv acc d c ft b
+    | _ => match Kernel.resolve fuel ctx v with
+      | some (.inl r) => acc.contains (r, ft)
+      | _ => false
+
+/-- **Whether an operand is a float of type `ft`, for a word reader `wr`**: `Kernel.floatAt` with
+no float cast read and no register of the path's start read as a float. -/
+def Kernel.floatR (fn : Func) (fuel : Nat) (wr : Nat → List Summary → SVal → Option Nat) :
+    Nat → List Summary → FloatTy → SVal → Bool :=
+  Kernel.floatAt fn fuel wr false []
 
 /-- **Whether an operand is a float of type `ft`**, at depth `d`, of the block heading `ctx`: the
 reader `Kernel.floatR` with no word reader, so a held `load` of `ft`, a float constant of `ft`
@@ -1171,15 +1204,25 @@ no flag but `contract` on two such floats at the depth below; no `bitcast`. -/
 def Kernel.floatV (fn : Func) (fuel : Nat) : Nat → List Summary → FloatTy → SVal → Bool :=
   Kernel.floatR fn fuel fun _ _ _ => none
 
-/-- **The width of a defined word, a constant through registers read**: the width `w` of an
-integer constant `.int w _` that the operand resolves to along the path (`Kernel.resolve`; a
-register a `phi` sets on an edge to a constant, `Summary.edge`), and otherwise the width
-`Kernel.wordWith` reads with held integer loads (`ld` true) at depth `d`. -/
-def Kernel.wordR (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (d : Nat)
-    (ctx : List Summary) (a : SVal) : Option Nat :=
+/-- **The width of a defined word, a constant through registers read, integers of the path's
+start read**: the width `w` of an integer constant `.int w _` that the operand resolves to along
+the path (`Kernel.resolve`; a register a `phi` sets on an edge to a constant, `Summary.edge`), and
+otherwise the width `Kernel.wordWithAt` reads with the integers `ia` of the path's start and held
+integer loads (`ld` true) at depth `d`. -/
+def Kernel.wordRAt (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ia : List (Nat × Nat))
+    (d : Nat) (ctx : List Summary) (a : SVal) : Option Nat :=
   match Kernel.resolve fuel ctx a with
   | some (.inr (_, .int w _)) => some w
-  | _ => Kernel.wordWith P fn fuel sc true d ctx a
+  | _ => Kernel.wordWithAt P fn fuel sc ia true d ctx a
+
+/-- **The width of a defined word, a constant through registers read**: `Kernel.wordRAt` with no
+integer of the path's start, so the width `w` of an integer constant `.int w _` that the operand
+resolves to along the path (`Kernel.resolve`; a register a `phi` sets on an edge to a constant,
+`Summary.edge`), and otherwise the width `Kernel.wordWith` reads with held integer loads (`ld`
+true) at depth `d`. -/
+def Kernel.wordR (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (d : Nat)
+    (ctx : List Summary) (a : SVal) : Option Nat :=
+  Kernel.wordRAt P fn fuel sc [] d ctx a
 
 /-- **Whether an operand is a float of type `ft`, bitcasts read**, for the parameters `sc` of the
 footprint's scalars, at depth `d`, of the block heading `ctx`: the reader `Kernel.floatR` with the
@@ -1352,36 +1395,65 @@ def Kernel.pathObls (P : Program) (fn : Func) (fuel : Nat) (sc bs : List Nat) :
     Kernel.pathObls P fn fuel sc bs (S :: pre) rest
 
 /-- **Whether a stored value of type `t` is defined at `t`**, for the parameters `sc` of the
-footprint's scalars, of the operand `x` of the block heading `ctx`: a defined word of `t`'s width
-for an integer type (`Kernel.wordWith`, at depth 8, held integer loads read, or a bitcast of a
-float of that width, `Kernel.castFW`), a float of `t` for a float type (`Kernel.floatWith`, at
-depth 8), or a `zeroinitializer` constant of `t` itself whose
-zero encodes at `t` (`Kernel.zeroAt`); neither `poison` nor `undef`, nor a value that may be either,
-nor a constant of another type. -/
-def Kernel.defV (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ctx : List Summary)
-    (t : Ty) (x : SVal) : Bool :=
+footprint's scalars, the float casts flag `cv`, the floats `acc` and the integers `ia` of the
+path's start, of the operand `x` of the block heading `ctx`: a defined word of `t`'s width for an
+integer type (`Kernel.wordWithAt` at `ia`, at depth 12, held integer loads read, or a bitcast of
+a float of that width, `Kernel.castFW`, at depth 8), a float of `t` for a float type
+(`Kernel.floatAt` with the word reader `Kernel.wordRAt` at `ia`, `cv` and `acc`, at depth 12),
+or a `zeroinitializer` constant of `t` itself whose zero encodes at `t` (`Kernel.zeroAt`);
+neither `poison` nor `undef`, nor a value that may be either, nor a constant of another type. -/
+def Kernel.defVIn (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (cv : Bool)
+    (acc : List (Nat × FloatTy)) (ia : List (Nat × Nat)) (ctx : List Summary) (t : Ty)
+    (x : SVal) : Bool :=
   (match t with
-    | .int w => Kernel.wordWith P fn fuel sc true 8 ctx x == some w ||
+    | .int w => Kernel.wordWithAt P fn fuel sc ia true 12 ctx x == some w ||
       Kernel.castFW P fn fuel sc 8 ctx w x
-    | .fp ft => Kernel.floatWith P fn fuel sc 8 ctx ft x
+    | .fp ft => Kernel.floatAt fn fuel (Kernel.wordRAt P fn fuel sc ia) cv acc 12 ctx ft x
     | _ => false) ||
   match Kernel.nodeOf fuel ctx x with
   | some (_, .constAt lbl pc i) => Kernel.zeroAt P fn t lbl pc i
   | _ => false
 
+/-- **Whether a stored value of type `t` is defined at `t`, floats of the path's start read**:
+`Kernel.defVIn` with no integer of the path's start. -/
+def Kernel.defVAt (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (cv : Bool)
+    (acc : List (Nat × FloatTy)) (ctx : List Summary) (t : Ty) (x : SVal) : Bool :=
+  Kernel.defVIn P fn fuel sc cv acc [] ctx t x
+
+/-- **Whether a stored value of type `t` is defined at `t`**: `Kernel.defVAt` with no float cast
+read and no register of the path's start read as a float. -/
+def Kernel.defV (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (ctx : List Summary)
+    (t : Ty) (x : SVal) : Bool :=
+  Kernel.defVAt P fn fuel sc false [] ctx t x
+
 /-- **Whether every store of a path stores a defined value**, for the parameters `sc` of the
-footprint's scalars and the summaries `pre` of the blocks before (the latest first): each
-`store` effect of each block, of the value `x` at the type `t` of its statement, has `x` defined
-in the block (`Kernel.defV`), so the bytes it writes are bytes of data. -/
-def Kernel.pathStores (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) :
+footprint's scalars, the float casts flag `cv`, the floats `acc` (`Kernel.floatAt`) and the
+integers `ia` (`Kernel.wordWithAt`) of the path's start and the summaries
+`pre` of the blocks before (the latest first): each `store` effect of each block, of the value
+`x` at the type `t` of its statement, has `x` defined in the block (`Kernel.defVIn`), so the
+bytes it writes are bytes of data. -/
+def Kernel.pathStoresIn (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (cv : Bool)
+    (acc : List (Nat × FloatTy)) (ia : List (Nat × Nat)) :
     List Summary → List (Nat × List Cond × Summary) → Bool
   | _, [] => true
   | pre, (_, _, S) :: rest => S.effs.all (fun
       | .store lbl pc x _ => match fn.stmtAt lbl pc with
-        | some ⟨_, .store _ ⟨t, _⟩ _ _, _⟩ => Kernel.defV P fn fuel sc (S :: pre) t x
+        | some ⟨_, .store _ ⟨t, _⟩ _ _, _⟩ => Kernel.defVIn P fn fuel sc cv acc ia (S :: pre) t x
         | _ => false
       | _ => true) &&
-    Kernel.pathStores P fn fuel sc (S :: pre) rest
+    Kernel.pathStoresIn P fn fuel sc cv acc ia (S :: pre) rest
+
+/-- **Whether every store of a path stores a defined value, floats of the path's start read**:
+`Kernel.pathStoresIn` with no integer of the path's start (`Kernel.defVAt` at each store). -/
+def Kernel.pathStoresAt (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) (cv : Bool)
+    (acc : List (Nat × FloatTy)) : List Summary → List (Nat × List Cond × Summary) → Bool :=
+  Kernel.pathStoresIn P fn fuel sc cv acc []
+
+/-- **Whether every store of a path stores a defined value**: `Kernel.pathStoresAt` with no float
+cast read and no register of the path's start read as a float (`Kernel.defV` at each store). -/
+def Kernel.pathStores (P : Program) (fn : Func) (fuel : Nat) (sc : List Nat) :
+    List Summary → List (Nat × List Cond × Summary) → Bool :=
+  Kernel.pathStoresAt P fn fuel sc false []
 
 /-- **A buffer added to a footprint's buffers**: a buffer of a new parameter goes last; one of a
 parameter already there must have its extent, alignment, space and partner, and the reads,

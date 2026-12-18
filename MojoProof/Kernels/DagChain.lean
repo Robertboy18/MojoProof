@@ -1054,20 +1054,22 @@ theorem Kernel.footBlocks_block {P : Program} {fn : Func} {maps : List (Nat × K
 /-! ## Where `Kernel.footOf` gives no footprint -/
 
 /-- **A word read at some parameters is read at more**, for every program `P`, function `fn`, fuel,
-load flag `ld`, depth `d`, summaries `ctx` and operand `v`: if each parameter of `sc` below `fn`'s
-parameter count is one of `sc'`, the width `Kernel.wordWith` gives at the scalars `sc` it gives at
-`sc'` (it reads `sc` only at a parameter's register, then the parameter's type). -/
-theorem Kernel.wordWith_mono {P : Program} {fn : Func} {fuel : Nat} {sc sc' : List Nat}
-    {ld : Bool} (h : ∀ q, sc.contains q = true → q < fn.params.length → sc'.contains q = true) :
+integers `ia` of the path's start, load flag `ld`, depth `d`, summaries `ctx` and operand `v`: if
+each parameter of `sc` below `fn`'s parameter count is one of `sc'`, the width
+`Kernel.wordWithAt` gives at the scalars `sc` it gives at `sc'` (it reads `sc` only at a
+parameter's register, then the parameter's type). -/
+theorem Kernel.wordWithAt_mono {P : Program} {fn : Func} {fuel : Nat} {sc sc' : List Nat}
+    {ia : List (Nat × Nat)} {ld : Bool}
+    (h : ∀ q, sc.contains q = true → q < fn.params.length → sc'.contains q = true) :
     ∀ {d : Nat} {ctx : List Summary} {v : SVal} {w : Nat},
-      Kernel.wordWith P fn fuel sc ld d ctx v = some w →
-        Kernel.wordWith P fn fuel sc' ld d ctx v = some w := by
+      Kernel.wordWithAt P fn fuel sc ia ld d ctx v = some w →
+        Kernel.wordWithAt P fn fuel sc' ia ld d ctx v = some w := by
   intro d
   induction d with
-  | zero => intro ctx v w hw; unfold Kernel.wordWith at hw ⊢; exact hw
+  | zero => intro ctx v w hw; unfold Kernel.wordWithAt at hw ⊢; exact hw
   | succ d ih =>
     intro ctx v w hw
-    unfold Kernel.wordWith at hw ⊢
+    unfold Kernel.wordWithAt at hw ⊢
     split at hw
     · exact hw
     rename_i hv
@@ -1085,7 +1087,7 @@ theorem Kernel.wordWith_mono {P : Program} {fn : Func} {fuel : Nat} {sc sc' : Li
     case some.inl =>
       rcases hq : Kernel.paramOf fn r with _ | q
       all_goals simp only [hq] at hw ⊢
-      case none => cases hw
+      case none => exact hw
       case some =>
         by_cases hc : sc.contains q = true
         · rw [ite_eq_left_of_eq_true _ _ (eq_true hc)] at hw
@@ -1124,6 +1126,15 @@ theorem Kernel.wordWith_mono {P : Program} {fn : Func} {fuel : Nat} {sc sc' : Li
            · rename_i hc
              rw [ite_eq_left_of_eq_true _ _ (eq_true ⟨ih hc.1, ih hc.2⟩)]; exact hw
            · cases hw)
+
+/-- **A word read at some parameters is read at more**: `Kernel.wordWithAt_mono` with no integer of
+the path's start (`Kernel.wordWith`). -/
+theorem Kernel.wordWith_mono {P : Program} {fn : Func} {fuel : Nat} {sc sc' : List Nat}
+    {ld : Bool} (h : ∀ q, sc.contains q = true → q < fn.params.length → sc'.contains q = true) :
+    ∀ {d : Nat} {ctx : List Summary} {v : SVal} {w : Nat},
+      Kernel.wordWith P fn fuel sc ld d ctx v = some w →
+        Kernel.wordWith P fn fuel sc' ld d ctx v = some w :=
+  Kernel.wordWithAt_mono h
 
 /-- **A condition `Kernel.condAtom` reads at some parameters it reads at more**, for every program
 `P`, function `fn`, fuel, summaries `ctx` and condition `c`, under `Kernel.wordWith_mono`'s

@@ -76,6 +76,13 @@ rules of GPUCore/Num/Profile.lean, for every format, every leaf type and every s
 * `Rms.exists_words_read`, `OrderSet.rms_family_read_exists`: their words exist, as
   `Rms.exists_words` and `OrderSet.rms_family_exists`, with rules with a rounding mode at the two
   reads and the reads' step bounds.
+* `Rms.read_near_real`, `Rms.exists_words_round`, `OrderSet.rms_family_round_exists`: the same
+  with each read a rounding parameter, a relation `R v y` from the exact value `v` to a real `y`
+  within `u · |v| + η` of it, with a result at every `v` in range. A rule's word of a format and
+  its value gives the `_read` forms (`Rms.read_near`, `Rms.exists_words_read`,
+  `OrderSet.rms_family_read_exists`); the exact value itself (`y = v`, constants `0`) gives
+  `Rms.exists_words` and `OrderSet.rms_family_exists`, the latter's bound the general one at `compErr 0 ed = ed`,
+  `(1 + 0) δd + 0 = δd` and `compErr 0 er + 0 · √S = er`.
 
 The steps after the sum go through `NumRule.ErrLe` and words, not real step functions.
 `NumRule.ErrLe u η` (GPUCore/Num/Order.lean) is a hypothesis at every real: every word `w`
@@ -717,6 +724,69 @@ theorem post_near {fa fm fout : FloatFormat} {re : NumRule fa} {rm : NumRule fm}
   exact rms_near hT hn heps hεT hδT hed hδd hua hηa her hum huo hD h1 h2 h3 (hrs _ hls)
     (hrm _ _ hm1) (hrm _ _ hm2) (hro _ _ ho)
 
+/-- **The two reads as a division and an inverse square root, at reads to reals**: `Rms.read_near`
+with the reads' results any reals, `q` within `ud · |dv T' n| + ηd` of `dv T' n` and `r` within
+`ur · |rs s| + ηr` of `rs s`: a rule's word of a format (`Rms.read_near`), or no read at all
+(`q = dv T' n` and `r = rs s`, at `ud = ηd = ur = ηr = 0`). -/
+theorem read_near_real {fa : FloatFormat} {re : NumRule fa} {ud ηd ua ηa ur ηr : ℝ}
+    (hre : re.ErrLe ua ηa) {dv : ℝ → ℝ → ℝ} {rs : ℝ → ℝ} {T' ed δd lo hi A er lr n eps S : ℝ}
+    (hed : 0 ≤ ed) (hδd : 0 ≤ δd) (hud : 0 ≤ ud) (hηd : 0 ≤ ηd) (hua : 0 ≤ ua) (her : 0 ≤ er)
+    (hur : 0 ≤ ur) (hηr : 0 ≤ ηr) (hn : 0 < n) (heps : 0 < eps) (hlr0 : 0 < lr)
+    (hdv : DivNear ed δd lo hi A dv) (hrs : RsqrtNear er lr rs) (hlo : lo ≤ n) (hhi : n ≤ hi)
+    (hS : (1 + ua) * ((1 + compErr ud ed) * (A / n) + ((1 + ud) * δd + ηd) + eps) + ηa ≤ S)
+    (hA : |T'| ≤ A) {q : ℝ} {s : Model fa} {r : ℝ} (hq : |q - dv T' n| ≤ ud * |dv T' n| + ηd)
+    (hs : re.Meets (q + eps) s) (hr : |r - rs s.toReal| ≤ ur * |rs s.toReal| + ηr) :
+    DivNear (compErr ud ed) ((1 + ud) * δd + ηd) lo hi A
+        (fun a b => if a = T' ∧ b = n then q else dv a b) ∧
+      RsqrtNear (compErr ur er + ηr * Real.sqrt S) lr
+        (fun a => if a = s.toReal then r else rs a) := by
+  have hce : ed ≤ compErr ud ed := by unfold compErr; nlinarith [mul_nonneg hud hed]
+  have hcr : er ≤ compErr ur er + ηr * Real.sqrt S := by
+    have := mul_nonneg hηr (Real.sqrt_nonneg S); unfold compErr; nlinarith [mul_nonneg hur her]
+  have h2 : |q - T' / n| ≤ compErr ud ed * |T' / n| + ((1 + ud) * δd + ηd) :=
+    near_comp hud hq
+      (hdv T' n (by rw [abs_of_pos hn]; exact hlo) (by rw [abs_of_pos hn]; exact hhi) hA)
+  refine ⟨fun a b hb1 hb2 ha => ?_, fun a ha => ?_⟩
+  · dsimp only
+    split_ifs with h
+    · obtain ⟨rfl, rfl⟩ := h
+      exact h2
+    · have e1 := hdv a b hb1 hb2 ha
+      have e2 := mul_le_mul_of_nonneg_right hce (abs_nonneg (a / b))
+      nlinarith [mul_nonneg hud hδd]
+  · dsimp only
+    split_ifs with h
+    · subst h
+      have hs0 : 0 < s.toReal := lt_of_lt_of_le hlr0 ha
+      have hTn : |T' / n| ≤ A / n := by
+        rw [abs_div, abs_of_pos hn]; exact div_le_div_of_nonneg_right hA hn.le
+      have hqb : |q + eps| ≤
+          (1 + compErr ud ed) * (A / n) + ((1 + ud) * δd + ηd) + eps := by
+        have e1 := abs_sub_abs_le_abs_sub q (T' / n)
+        have e2 := mul_le_mul_of_nonneg_left hTn
+          (by linarith [comp_nonneg hud hed] : (0 : ℝ) ≤ 1 + compErr ud ed)
+        have e3 := abs_add_le q eps
+        rw [abs_of_pos heps] at e3
+        linarith
+      have hsS : s.toReal ≤ S := by
+        have e0 := hre _ s hs
+        have e1 := abs_sub_abs_le_abs_sub s.toReal (q + eps)
+        have e2 := mul_le_mul_of_nonneg_left hqb hua
+        have e3 := le_abs_self s.toReal
+        linarith
+      have hρ : 0 < 1 / Real.sqrt s.toReal := one_div_pos.mpr (Real.sqrt_pos.mpr hs0)
+      have e2 := near_comp hur hr
+        (show |rs s.toReal - 1 / Real.sqrt s.toReal| ≤ er * |1 / Real.sqrt s.toReal| + 0 by
+          rw [abs_of_pos hρ]; linarith [hrs _ ha])
+      rw [abs_of_pos hρ] at e2
+      have e3 : ηr ≤ ηr * Real.sqrt S * (1 / Real.sqrt s.toReal) := by
+        rw [mul_one_div, le_div_iff₀ (Real.sqrt_pos.mpr hs0)]
+        exact mul_le_mul_of_nonneg_left (Real.sqrt_le_sqrt hsS) hηr
+      linarith
+    · have e1 := hrs a ha
+      have e2 := mul_le_mul_of_nonneg_right hcr (one_div_nonneg.2 (Real.sqrt_nonneg a))
+      linarith
+
 /-- **The two reads as a division and an inverse square root**: under `Rms.post_near_read`'s
 premises on the division `dv`, the inverse square root `rs` and the reads `rd` and `rr`, with
 `|T'| ≤ A` and words `q`, `s` and `r` meeting `rd` at `dv T' n`, `re` at `q + eps` and `rr` at
@@ -736,53 +806,9 @@ theorem read_near {fd fa fr : FloatFormat} {rd : NumRule fd} {re : NumRule fa}
     DivNear (compErr ud ed) ((1 + ud) * δd + ηd) lo hi A
         (fun a b => if a = T' ∧ b = n then q.toReal else dv a b) ∧
       RsqrtNear (compErr ur er + ηr * Real.sqrt S) lr
-        (fun a => if a = s.toReal then r.toReal else rs a) := by
-  have hce : ed ≤ compErr ud ed := by unfold compErr; nlinarith [mul_nonneg hud hed]
-  have hcr : er ≤ compErr ur er + ηr * Real.sqrt S := by
-    have := mul_nonneg hηr (Real.sqrt_nonneg S); unfold compErr; nlinarith [mul_nonneg hur her]
-  have h2 : |q.toReal - T' / n| ≤ compErr ud ed * |T' / n| + ((1 + ud) * δd + ηd) :=
-    near_comp hud (hrd _ q hq)
-      (hdv T' n (by rw [abs_of_pos hn]; exact hlo) (by rw [abs_of_pos hn]; exact hhi) hA)
-  refine ⟨fun a b hb1 hb2 ha => ?_, fun a ha => ?_⟩
-  · dsimp only
-    split_ifs with h
-    · obtain ⟨rfl, rfl⟩ := h
-      exact h2
-    · have e1 := hdv a b hb1 hb2 ha
-      have e2 := mul_le_mul_of_nonneg_right hce (abs_nonneg (a / b))
-      nlinarith [mul_nonneg hud hδd]
-  · dsimp only
-    split_ifs with h
-    · subst h
-      have hs0 : 0 < s.toReal := lt_of_lt_of_le hlr0 ha
-      have hTn : |T' / n| ≤ A / n := by
-        rw [abs_div, abs_of_pos hn]; exact div_le_div_of_nonneg_right hA hn.le
-      have hqb : |q.toReal + eps| ≤
-          (1 + compErr ud ed) * (A / n) + ((1 + ud) * δd + ηd) + eps := by
-        have e1 := abs_sub_abs_le_abs_sub q.toReal (T' / n)
-        have e2 := mul_le_mul_of_nonneg_left hTn
-          (by linarith [comp_nonneg hud hed] : (0 : ℝ) ≤ 1 + compErr ud ed)
-        have e3 := abs_add_le q.toReal eps
-        rw [abs_of_pos heps] at e3
-        linarith
-      have hsS : s.toReal ≤ S := by
-        have e0 := hre _ s hs
-        have e1 := abs_sub_abs_le_abs_sub s.toReal (q.toReal + eps)
-        have e2 := mul_le_mul_of_nonneg_left hqb hua
-        have e3 := le_abs_self s.toReal
-        linarith
-      have hρ : 0 < 1 / Real.sqrt s.toReal := one_div_pos.mpr (Real.sqrt_pos.mpr hs0)
-      have e2 := near_comp hur (hrr _ r hr)
-        (show |rs s.toReal - 1 / Real.sqrt s.toReal| ≤ er * |1 / Real.sqrt s.toReal| + 0 by
-          rw [abs_of_pos hρ]; linarith [hrs _ ha])
-      rw [abs_of_pos hρ] at e2
-      have e3 : ηr ≤ ηr * Real.sqrt S * (1 / Real.sqrt s.toReal) := by
-        rw [mul_one_div, le_div_iff₀ (Real.sqrt_pos.mpr hs0)]
-        exact mul_le_mul_of_nonneg_left (Real.sqrt_le_sqrt hsS) hηr
-      linarith
-    · have e1 := hrs a ha
-      have e2 := mul_le_mul_of_nonneg_right hcr (one_div_nonneg.2 (Real.sqrt_nonneg a))
-      linarith
+        (fun a => if a = s.toReal then r.toReal else rs a) :=
+  read_near_real hre hed hδd hud hηd hua her hur hηr hn heps hlr0 hdv hrs hlo hhi hS hA
+    (hrd _ q hq) hs (hrr _ r hr)
 
 /-- **RMSNorm after the reduction, with both reads rounded** (the adapter's `rms_family_read`
 step): `Rms.post_near` with the division's result read through a rule `rd` of a format `fd`
@@ -819,6 +845,125 @@ theorem post_near_read {fd fa fr fm fout : FloatFormat} {rd : NumRule fd} {re : 
     (add_nonneg (comp_nonneg hur her) (mul_nonneg hηr (Real.sqrt_nonneg _))) hum huo hn heps hR.1
     hR.2 hlo hhi hD hlr h1 hA (by simpa using hs) (by simpa using hm1) hm2 ho
 
+/-- **RMSNorm's step words exist, with each read a rounding parameter**: `Rms.exists_words_read`
+with the two reads any relations `Rd` and `Rr` from the exact value to a real within
+`ud · |·| + ηd` (`hRd`) and `ur · |·| + ηr` (`hRr`) of it, each with a result at every exact
+value in its range (`hfd`: `|dv T' n| ≤ (1 + ed) (A / n) + δd`; `hfr`: `|rs s| ≤ (1 + er) / √lr`):
+a rule's word of a format and its value (`Rms.exists_words_read`), or the exact value itself
+(no read, `Rms.exists_words`). There are reads `q` and `r` and words `s`, `m1`, `m2` and `o`,
+each at the exact result of the step before. -/
+theorem exists_words_round {fa fm fout : FloatFormat} {re : NumRule fa} {rm : NumRule fm}
+    {ro : NumRule fout} {ud ηd ua ηa ur ηr um ηm : ℝ} {Rd Rr : ℝ → ℝ → Prop}
+    (hRd : ∀ v y, Rd v y → |y - v| ≤ ud * |v| + ηd) (hre : re.ErrLe ua ηa)
+    (hRr : ∀ v y, Rr v y → |y - v| ≤ ur * |v| + ηr) (hrm : rm.ErrLe um ηm)
+    {ma mm mo : Model.IEEERoundingMode} {msa msm mso : List Model.IEEERoundingMode}
+    (hre' : re.modes = some (ma :: msa)) (hrm' : rm.modes = some (mm :: msm))
+    (hro' : ro.modes = some (mo :: mso))
+    {dv : ℝ → ℝ → ℝ} {rs : ℝ → ℝ} {T T' εT δT ed δd lo hi A er lr n eps S x w X W : ℝ}
+    (hT : 0 ≤ T) (hεT : 0 ≤ εT) (hδT : 0 ≤ δT) (hed : 0 ≤ ed) (hδd : 0 ≤ δd) (hud : 0 ≤ ud)
+    (hηd : 0 ≤ ηd) (hua : 0 ≤ ua) (hηa : 0 ≤ ηa) (her : 0 ≤ er) (hur : 0 ≤ ur) (hηr : 0 ≤ ηr)
+    (hum : 0 ≤ um) (hn : 0 < n) (heps : 0 < eps) (hlr0 : 0 < lr)
+    (hdv : DivNear ed δd lo hi A dv) (hrs : RsqrtNear er lr rs) (hlo : lo ≤ n) (hhi : n ≤ hi)
+    (hD : denomErr εT δT (compErr ud ed) ((1 + ud) * δd + ηd) ua ηa n eps < 1)
+    (hlr : lr ≤ (1 - denomErr εT δT (compErr ud ed) ((1 + ud) * δd + ηd) ua ηa n eps) * eps)
+    (hS : (1 + ua) * ((1 + compErr ud ed) * (A / n) + ((1 + ud) * δd + ηd) + eps) + ηa ≤ S)
+    (h1 : |T' - T| ≤ εT * T + δT) (hA : |T'| ≤ A) (hx : |x| ≤ X) (hw : |w| ≤ W)
+    (hfd : ∀ v, |v| ≤ (1 + ed) * (A / n) + δd → ∃ y, Rd v y)
+    (hfa : (1 + compErr ud ed) * (A / n) + ((1 + ud) * δd + ηd) + eps ≤
+      (Model.posMaxFinite fa).toReal)
+    (hfr : ∀ v, |v| ≤ (1 + er) / Real.sqrt lr → ∃ y, Rr v y)
+    (hfm1 : X * ((1 + (compErr ur er + ηr * Real.sqrt S)) / Real.sqrt lr) ≤
+      (Model.posMaxFinite fm).toReal)
+    (hfm2 : ((1 + um) * (X * ((1 + (compErr ur er + ηr * Real.sqrt S)) / Real.sqrt lr)) + ηm) *
+      W ≤ (Model.posMaxFinite fm).toReal)
+    (hfo : (1 + um) * (((1 + um) * (X * ((1 + (compErr ur er + ηr * Real.sqrt S)) /
+      Real.sqrt lr)) + ηm) * W) + ηm ≤ (Model.posMaxFinite fout).toReal) :
+    ∃ (q : ℝ) (s : Model fa) (r : ℝ) (m1 m2 : Model fm) (o : Model fout),
+      Rd (dv T' n) q ∧ re.Meets (q + eps) s ∧ Rr (rs s.toReal) r ∧
+      rm.Meets (x * r) m1 ∧ rm.Meets (m1.toReal * w) m2 ∧ ro.Meets m2.toReal o := by
+  have hc0 : 0 ≤ compErr ud ed := comp_nonneg hud hed
+  have hδ0 : 0 ≤ (1 + ud) * δd + ηd := add_nonneg (mul_nonneg (by linarith) hδd) hηd
+  have h2 : |dv T' n - T' / n| ≤ ed * |T' / n| + δd :=
+    hdv T' n (by rw [abs_of_pos hn]; exact hlo) (by rw [abs_of_pos hn]; exact hhi) hA
+  have hTn : |T' / n| ≤ A / n := by
+    rw [abs_div, abs_of_pos hn]; exact div_le_div_of_nonneg_right hA hn.le
+  have hdq : |dv T' n| ≤ (1 + ed) * (A / n) + δd := by
+    have e1 := abs_sub_abs_le_abs_sub (dv T' n) (T' / n)
+    have e2 := mul_le_mul_of_nonneg_left hTn (show (0 : ℝ) ≤ 1 + ed by linarith)
+    linarith
+  obtain ⟨q, hq⟩ := hfd _ hdq
+  have h2' := near_comp hud (hRd _ q hq) h2
+  have hqb : |q + eps| ≤ (1 + compErr ud ed) * (A / n) + ((1 + ud) * δd + ηd) + eps := by
+    have e1 := abs_sub_abs_le_abs_sub q (T' / n)
+    have e2 := mul_le_mul_of_nonneg_left hTn (by linarith : (0 : ℝ) ≤ 1 + compErr ud ed)
+    have e3 := abs_add_le q eps
+    rw [abs_of_pos heps] at e3
+    linarith
+  obtain ⟨s, -, hs⟩ := NumRule.exists_meets_of_modes hre' (hqb.trans hfa)
+  have h3 := hre _ s hs
+  have hd := denom_near hT hn heps hεT hδT hc0 hδ0 hua hηa h1 h2' h3
+  have hS0 : eps ≤ T / n + eps := by have := div_nonneg hT hn.le; linarith
+  have hls : lr ≤ s.toReal := le_of_rel hd le_rfl hS0 hD.le heps.le hlr
+  have hs0 : 0 < s.toReal := lt_of_lt_of_le hlr0 hls
+  have hsS : s.toReal ≤ S := by
+    have e1 := abs_sub_abs_le_abs_sub s.toReal (q + eps)
+    have e2 := mul_le_mul_of_nonneg_left hqb hua
+    have e3 := le_abs_self s.toReal
+    linarith
+  have hinv : 1 / Real.sqrt s.toReal ≤ 1 / Real.sqrt lr :=
+    one_div_le_one_div_of_le (Real.sqrt_pos.2 hlr0) (Real.sqrt_le_sqrt hls)
+  have hrsb := hrs _ hls
+  have hρ : 0 < 1 / Real.sqrt s.toReal := one_div_pos.mpr (Real.sqrt_pos.mpr hs0)
+  have hR : |rs s.toReal| ≤ (1 + er) / Real.sqrt lr := by
+    have e1 := abs_sub_abs_le_abs_sub (rs s.toReal) (1 / Real.sqrt s.toReal)
+    rw [abs_of_pos hρ] at e1
+    have e2 := mul_le_mul_of_nonneg_left hinv (show (0 : ℝ) ≤ 1 + er by linarith)
+    rw [div_eq_mul_one_div (1 + er)]
+    linarith
+  obtain ⟨r, hr⟩ := hfr _ hR
+  have h4 : |r - 1 / Real.sqrt s.toReal| ≤
+      (compErr ur er + ηr * Real.sqrt S) * (1 / Real.sqrt s.toReal) := by
+    have e2 := near_comp hur (hRr _ r hr)
+      (show |rs s.toReal - 1 / Real.sqrt s.toReal| ≤ er * |1 / Real.sqrt s.toReal| + 0 by
+        rw [abs_of_pos hρ]; linarith)
+    rw [abs_of_pos hρ] at e2
+    have e3 : ηr ≤ ηr * Real.sqrt S * (1 / Real.sqrt s.toReal) := by
+      rw [mul_one_div, le_div_iff₀ (Real.sqrt_pos.mpr hs0)]
+      exact mul_le_mul_of_nonneg_left (Real.sqrt_le_sqrt hsS) hηr
+    linarith
+  have he0 : 0 ≤ compErr ur er + ηr * Real.sqrt S :=
+    add_nonneg (comp_nonneg hur her) (mul_nonneg hηr (Real.sqrt_nonneg _))
+  have hR' : |r| ≤ (1 + (compErr ur er + ηr * Real.sqrt S)) / Real.sqrt lr := by
+    have e1 := abs_sub_abs_le_abs_sub r (1 / Real.sqrt s.toReal)
+    rw [abs_of_pos hρ] at e1
+    have e2 := mul_le_mul_of_nonneg_left hinv
+      (show (0 : ℝ) ≤ 1 + (compErr ur er + ηr * Real.sqrt S) by linarith)
+    rw [div_eq_mul_one_div (1 + (compErr ur er + ηr * Real.sqrt S))]
+    linarith
+  have hK1 : |x * r| ≤ X * ((1 + (compErr ur er + ηr * Real.sqrt S)) / Real.sqrt lr) := by
+    rw [abs_mul]
+    exact mul_le_mul hx hR' (abs_nonneg _) ((abs_nonneg x).trans hx)
+  obtain ⟨m1, -, hm1⟩ := NumRule.exists_meets_of_modes hrm' (hK1.trans hfm1)
+  have hM1 : |m1.toReal| ≤
+      (1 + um) * (X * ((1 + (compErr ur er + ηr * Real.sqrt S)) / Real.sqrt lr)) + ηm := by
+    have e1 := hrm _ _ hm1
+    have e2 := abs_sub_abs_le_abs_sub m1.toReal (x * r)
+    have e3 := mul_le_mul_of_nonneg_left hK1 (show (0 : ℝ) ≤ 1 + um by linarith)
+    linarith
+  have hK2 : |m1.toReal * w| ≤
+      ((1 + um) * (X * ((1 + (compErr ur er + ηr * Real.sqrt S)) / Real.sqrt lr)) + ηm) * W := by
+    rw [abs_mul]
+    exact mul_le_mul hM1 hw (abs_nonneg _) ((abs_nonneg _).trans hM1)
+  obtain ⟨m2, -, hm2⟩ := NumRule.exists_meets_of_modes hrm' (hK2.trans hfm2)
+  have hM2 : |m2.toReal| ≤ (1 + um) * (((1 + um) * (X * ((1 + (compErr ur er + ηr *
+      Real.sqrt S)) / Real.sqrt lr)) + ηm) * W) + ηm := by
+    have e1 := hrm _ _ hm2
+    have e2 := abs_sub_abs_le_abs_sub m2.toReal (m1.toReal * w)
+    have e3 := mul_le_mul_of_nonneg_left hK2 (show (0 : ℝ) ≤ 1 + um by linarith)
+    linarith
+  obtain ⟨o, -, ho⟩ := NumRule.exists_meets_of_modes hro' (hM2.trans hfo)
+  exact ⟨q, s, r, m1, m2, o, hq, hs, hr, hm1, hm2, ho⟩
+
 /-- **RMSNorm's step words exist on inputs in range**: under `Rms.post_near`'s
 premises on the reduction result `T'`, the division and the inverse square root (with `lr > 0`),
 for every rule of the add, of the multiplies and of the output that has a rounding mode (`cr` in
@@ -848,51 +993,17 @@ theorem exists_words {fa fm fout : FloatFormat} {re : NumRule fa} {rm : NumRule 
       (Model.posMaxFinite fout).toReal) :
     ∃ (s : Model fa) (m1 m2 : Model fm) (o : Model fout), re.Meets (dv T' n + eps) s ∧
       rm.Meets (x * rs s.toReal) m1 ∧ rm.Meets (m1.toReal * w) m2 ∧ ro.Meets m2.toReal o := by
-  have h2 : |dv T' n - T' / n| ≤ ed * |T' / n| + δd :=
-    hdv T' n (by rw [abs_of_pos hn]; exact hlo) (by rw [abs_of_pos hn]; exact hhi) hA
-  have hTn : |T' / n| ≤ A / n := by
-    rw [abs_div, abs_of_pos hn]
-    exact div_le_div_of_nonneg_right hA hn.le
-  have hq : |dv T' n + eps| ≤ (1 + ed) * (A / n) + δd + eps := by
-    have e1 := abs_sub_abs_le_abs_sub (dv T' n) (T' / n)
-    have e2 := mul_le_mul_of_nonneg_left hTn (show (0 : ℝ) ≤ 1 + ed by linarith)
-    have e3 := abs_add_le (dv T' n) eps
-    rw [abs_of_pos heps] at e3
-    linarith
-  obtain ⟨s, -, hs⟩ := NumRule.exists_meets_of_modes hre' (hq.trans hfa)
-  have h3 := hre _ s hs
-  have hd := denom_near hT hn heps hεT hδT hed hδd hua hηa h1 h2 h3
-  have hS : eps ≤ T / n + eps := by have := div_nonneg hT hn.le; linarith
-  have hls : lr ≤ s.toReal := le_of_rel hd le_rfl hS hD.le heps.le hlr
-  have hr := hrs _ hls
-  have hinv : 1 / Real.sqrt s.toReal ≤ 1 / Real.sqrt lr :=
-    one_div_le_one_div_of_le (Real.sqrt_pos.2 hlr0) (Real.sqrt_le_sqrt hls)
-  have hR : |rs s.toReal| ≤ (1 + er) / Real.sqrt lr := by
-    have e1 := abs_sub_abs_le_abs_sub (rs s.toReal) (1 / Real.sqrt s.toReal)
-    rw [abs_of_nonneg (one_div_nonneg.2 (Real.sqrt_nonneg _))] at e1
-    have e2 := mul_le_mul_of_nonneg_left hinv (show (0 : ℝ) ≤ 1 + er by linarith)
-    rw [div_eq_mul_one_div (1 + er)]
-    linarith
-  have hK1 : |x * rs s.toReal| ≤ X * ((1 + er) / Real.sqrt lr) := by
-    rw [abs_mul]
-    exact mul_le_mul hx hR (abs_nonneg _) ((abs_nonneg x).trans hx)
-  obtain ⟨m1, -, hm1⟩ := NumRule.exists_meets_of_modes hrm' (hK1.trans hfm1)
-  have hM1 : |m1.toReal| ≤ (1 + um) * (X * ((1 + er) / Real.sqrt lr)) + ηm := by
-    have e1 := hrm _ _ hm1
-    have e2 := abs_sub_abs_le_abs_sub m1.toReal (x * rs s.toReal)
-    have e3 := mul_le_mul_of_nonneg_left hK1 (show (0 : ℝ) ≤ 1 + um by linarith)
-    linarith
-  have hK2 : |m1.toReal * w| ≤ ((1 + um) * (X * ((1 + er) / Real.sqrt lr)) + ηm) * W := by
-    rw [abs_mul]
-    exact mul_le_mul hM1 hw (abs_nonneg _) ((abs_nonneg _).trans hM1)
-  obtain ⟨m2, -, hm2⟩ := NumRule.exists_meets_of_modes hrm' (hK2.trans hfm2)
-  have hM2 : |m2.toReal| ≤
-      (1 + um) * (((1 + um) * (X * ((1 + er) / Real.sqrt lr)) + ηm) * W) + ηm := by
-    have e1 := hrm _ _ hm2
-    have e2 := abs_sub_abs_le_abs_sub m2.toReal (m1.toReal * w)
-    have e3 := mul_le_mul_of_nonneg_left hK2 (show (0 : ℝ) ≤ 1 + um by linarith)
-    linarith
-  obtain ⟨o, -, ho⟩ := NumRule.exists_meets_of_modes hro' (hM2.trans hfo)
+  have e1 : compErr 0 ed = ed := by unfold compErr; ring
+  have e2 : (1 + 0) * δd + 0 = δd := by ring
+  have e3 : ∀ S : ℝ, compErr 0 er + 0 * Real.sqrt S = er := fun _ => by unfold compErr; ring
+  obtain ⟨q, s, r, m1, m2, o, hq, hs, hr, hm1, hm2, ho⟩ := exists_words_round (ud := 0)
+    (ηd := 0) (ur := 0) (ηr := 0) (Rd := fun v y => y = v) (Rr := fun v y => y = v)
+    (by rintro v y rfl; simp) hre (by rintro v y rfl; simp) hrm hre' hrm' hro' hT hεT hδT hed
+    hδd le_rfl le_rfl hua hηa her le_rfl le_rfl hum hn heps hlr0 hdv hrs hlo hhi
+    (by rw [e1, e2]; exact hD) (by rw [e1, e2]; exact hlr) le_rfl h1 hA hx hw
+    (fun v _ => ⟨v, rfl⟩) (by rw [e1, e2]; exact hfa) (fun v _ => ⟨v, rfl⟩)
+    (by rw [e3]; exact hfm1) (by rw [e3]; exact hfm2) (by rw [e3]; exact hfo)
+  subst hq hr
   exact ⟨s, m1, m2, o, hs, hm1, hm2, ho⟩
 
 /-- **RMSNorm's step words exist with both reads rounded** (the adapter's
@@ -933,87 +1044,18 @@ theorem exists_words_read {fd fa fr fm fout : FloatFormat} {rd : NumRule fd} {re
     ∃ (q : Model fd) (s : Model fa) (r : Model fr) (m1 m2 : Model fm) (o : Model fout),
       rd.Meets (dv T' n) q ∧ re.Meets (q.toReal + eps) s ∧ rr.Meets (rs s.toReal) r ∧
       rm.Meets (x * r.toReal) m1 ∧ rm.Meets (m1.toReal * w) m2 ∧ ro.Meets m2.toReal o := by
-  have hc0 : 0 ≤ compErr ud ed := comp_nonneg hud hed
-  have hδ0 : 0 ≤ (1 + ud) * δd + ηd := add_nonneg (mul_nonneg (by linarith) hδd) hηd
-  have h2 : |dv T' n - T' / n| ≤ ed * |T' / n| + δd :=
-    hdv T' n (by rw [abs_of_pos hn]; exact hlo) (by rw [abs_of_pos hn]; exact hhi) hA
-  have hTn : |T' / n| ≤ A / n := by
-    rw [abs_div, abs_of_pos hn]; exact div_le_div_of_nonneg_right hA hn.le
-  have hdq : |dv T' n| ≤ (1 + ed) * (A / n) + δd := by
-    have e1 := abs_sub_abs_le_abs_sub (dv T' n) (T' / n)
-    have e2 := mul_le_mul_of_nonneg_left hTn (show (0 : ℝ) ≤ 1 + ed by linarith)
-    linarith
-  obtain ⟨q, -, hq⟩ := NumRule.exists_meets_of_modes hrd' (hdq.trans hfd)
-  have h2' := near_comp hud (hrd _ q hq) h2
-  have hqb : |q.toReal + eps| ≤ (1 + compErr ud ed) * (A / n) + ((1 + ud) * δd + ηd) + eps := by
-    have e1 := abs_sub_abs_le_abs_sub q.toReal (T' / n)
-    have e2 := mul_le_mul_of_nonneg_left hTn (by linarith : (0 : ℝ) ≤ 1 + compErr ud ed)
-    have e3 := abs_add_le q.toReal eps
-    rw [abs_of_pos heps] at e3
-    linarith
-  obtain ⟨s, -, hs⟩ := NumRule.exists_meets_of_modes hre' (hqb.trans hfa)
-  have h3 := hre _ s hs
-  have hd := denom_near hT hn heps hεT hδT hc0 hδ0 hua hηa h1 h2' h3
-  have hS0 : eps ≤ T / n + eps := by have := div_nonneg hT hn.le; linarith
-  have hls : lr ≤ s.toReal := le_of_rel hd le_rfl hS0 hD.le heps.le hlr
-  have hs0 : 0 < s.toReal := lt_of_lt_of_le hlr0 hls
-  have hsS : s.toReal ≤ S := by
-    have e1 := abs_sub_abs_le_abs_sub s.toReal (q.toReal + eps)
-    have e2 := mul_le_mul_of_nonneg_left hqb hua
-    have e3 := le_abs_self s.toReal
-    linarith
-  have hinv : 1 / Real.sqrt s.toReal ≤ 1 / Real.sqrt lr :=
-    one_div_le_one_div_of_le (Real.sqrt_pos.2 hlr0) (Real.sqrt_le_sqrt hls)
-  have hrsb := hrs _ hls
-  have hρ : 0 < 1 / Real.sqrt s.toReal := one_div_pos.mpr (Real.sqrt_pos.mpr hs0)
-  have hR : |rs s.toReal| ≤ (1 + er) / Real.sqrt lr := by
-    have e1 := abs_sub_abs_le_abs_sub (rs s.toReal) (1 / Real.sqrt s.toReal)
-    rw [abs_of_pos hρ] at e1
-    have e2 := mul_le_mul_of_nonneg_left hinv (show (0 : ℝ) ≤ 1 + er by linarith)
-    rw [div_eq_mul_one_div (1 + er)]
-    linarith
-  obtain ⟨r, -, hr⟩ := NumRule.exists_meets_of_modes hrr' (hR.trans hfr)
-  have h4 : |r.toReal - 1 / Real.sqrt s.toReal| ≤
-      (compErr ur er + ηr * Real.sqrt S) * (1 / Real.sqrt s.toReal) := by
-    have e2 := near_comp hur (hrr _ r hr)
-      (show |rs s.toReal - 1 / Real.sqrt s.toReal| ≤ er * |1 / Real.sqrt s.toReal| + 0 by
-        rw [abs_of_pos hρ]; linarith)
-    rw [abs_of_pos hρ] at e2
-    have e3 : ηr ≤ ηr * Real.sqrt S * (1 / Real.sqrt s.toReal) := by
-      rw [mul_one_div, le_div_iff₀ (Real.sqrt_pos.mpr hs0)]
-      exact mul_le_mul_of_nonneg_left (Real.sqrt_le_sqrt hsS) hηr
-    linarith
-  have he0 : 0 ≤ compErr ur er + ηr * Real.sqrt S :=
-    add_nonneg (comp_nonneg hur her) (mul_nonneg hηr (Real.sqrt_nonneg _))
-  have hR' : |r.toReal| ≤ (1 + (compErr ur er + ηr * Real.sqrt S)) / Real.sqrt lr := by
-    have e1 := abs_sub_abs_le_abs_sub r.toReal (1 / Real.sqrt s.toReal)
-    rw [abs_of_pos hρ] at e1
-    have e2 := mul_le_mul_of_nonneg_left hinv
-      (show (0 : ℝ) ≤ 1 + (compErr ur er + ηr * Real.sqrt S) by linarith)
-    rw [div_eq_mul_one_div (1 + (compErr ur er + ηr * Real.sqrt S))]
-    linarith
-  have hK1 : |x * r.toReal| ≤ X * ((1 + (compErr ur er + ηr * Real.sqrt S)) / Real.sqrt lr) := by
-    rw [abs_mul]
-    exact mul_le_mul hx hR' (abs_nonneg _) ((abs_nonneg x).trans hx)
-  obtain ⟨m1, -, hm1⟩ := NumRule.exists_meets_of_modes hrm' (hK1.trans hfm1)
-  have hM1 : |m1.toReal| ≤
-      (1 + um) * (X * ((1 + (compErr ur er + ηr * Real.sqrt S)) / Real.sqrt lr)) + ηm := by
-    have e1 := hrm _ _ hm1
-    have e2 := abs_sub_abs_le_abs_sub m1.toReal (x * r.toReal)
-    have e3 := mul_le_mul_of_nonneg_left hK1 (show (0 : ℝ) ≤ 1 + um by linarith)
-    linarith
-  have hK2 : |m1.toReal * w| ≤
-      ((1 + um) * (X * ((1 + (compErr ur er + ηr * Real.sqrt S)) / Real.sqrt lr)) + ηm) * W := by
-    rw [abs_mul]
-    exact mul_le_mul hM1 hw (abs_nonneg _) ((abs_nonneg _).trans hM1)
-  obtain ⟨m2, -, hm2⟩ := NumRule.exists_meets_of_modes hrm' (hK2.trans hfm2)
-  have hM2 : |m2.toReal| ≤ (1 + um) * (((1 + um) * (X * ((1 + (compErr ur er + ηr *
-      Real.sqrt S)) / Real.sqrt lr)) + ηm) * W) + ηm := by
-    have e1 := hrm _ _ hm2
-    have e2 := abs_sub_abs_le_abs_sub m2.toReal (m1.toReal * w)
-    have e3 := mul_le_mul_of_nonneg_left hK2 (show (0 : ℝ) ≤ 1 + um by linarith)
-    linarith
-  obtain ⟨o, -, ho⟩ := NumRule.exists_meets_of_modes hro' (hM2.trans hfo)
+  obtain ⟨_, s, _, m1, m2, o, ⟨q, hq, rfl⟩, hs, ⟨r, hr, rfl⟩, hm1, hm2, ho⟩ :=
+    exists_words_round (Rd := fun v y => ∃ q : Model fd, rd.Meets v q ∧ q.toReal = y)
+      (Rr := fun v y => ∃ r : Model fr, rr.Meets v r ∧ r.toReal = y)
+      (by rintro v y ⟨q, hq, rfl⟩; exact hrd v q hq) hre
+      (by rintro v y ⟨r, hr, rfl⟩; exact hrr v r hr) hrm hre' hrm' hro' hT hεT hδT hed hδd hud
+      hηd hua hηa her hur hηr hum hn heps hlr0 hdv hrs hlo hhi hD hlr hS h1 hA hx hw
+      (fun v hv => by
+        obtain ⟨q, -, hq⟩ := NumRule.exists_meets_of_modes hrd' (hv.trans hfd)
+        exact ⟨_, q, hq, rfl⟩) hfa
+      (fun v hv => by
+        obtain ⟨r, -, hr⟩ := NumRule.exists_meets_of_modes hrr' (hv.trans hfr)
+        exact ⟨_, r, hr, rfl⟩) hfm1 hfm2 hfo
   exact ⟨q, s, r, m1, m2, o, hq, hs, hr, hm1, hm2, ho⟩
 
 end Rms
@@ -1206,6 +1248,84 @@ theorem OrderSet.exists_yields_sq (O : OrderSet fo ι) {t : FTree fo ι} (ht : t
     have := mul_le_mul_of_nonneg_left hS (show (0 : ℝ) ≤ (1 + u) ^ O.depth by linarith)
     nlinarith)
 
+/-- **The RMSNorm family over an order set, with its words, each read a rounding parameter**:
+`OrderSet.rms_family_read_exists` with the division's and the inverse square root's results read
+through any relations `Rd` and `Rr` to reals within `ud · |·| + ηd` and `ur · |·| + ηr` of the
+exact value, with a result at every exact value in range (`hfd`, `hfr`, as in
+`Rms.exists_words_round`). A rule's word of a format and its value gives
+`OrderSet.rms_family_read_exists`; the exact value itself (`y = v`, at `ud = ηd = ur = ηr = 0`)
+gives `OrderSet.rms_family_exists`. The reduction value and the reads and words exist, and every
+output word they give is within the bound (`Rms.read_near_real` and `OrderSet.rms_family`). -/
+theorem OrderSet.rms_family_round_exists (O : OrderSet fo ι) {t : FTree fo ι}
+    (ht : t ∈ O.trees) {u η : ℝ} (hu : 0 ≤ u) (hη : 0 ≤ η)
+    (hr : t.AddsBy fun r => r.ErrLe u η ∧ ∃ m ms, r.modes = some (m :: ms))
+    (hlen : 0 < O.leaves.length) {fa fm fout : FloatFormat}
+    {re : NumRule fa} {rm : NumRule fm} {ro : NumRule fout}
+    {ud ηd ua ηa ur ηr um ηm uo ηo : ℝ} {Rd Rr : ℝ → ℝ → Prop}
+    (hRd : ∀ v y, Rd v y → |y - v| ≤ ud * |v| + ηd) (hre : re.ErrLe ua ηa)
+    (hRr : ∀ v y, Rr v y → |y - v| ≤ ur * |v| + ηr) (hrm : rm.ErrLe um ηm) (hro : ro.ErrLe uo ηo)
+    {ma mm mo : Model.IEEERoundingMode} {msa msm mso : List Model.IEEERoundingMode}
+    (hre' : re.modes = some (ma :: msa)) (hrm' : rm.modes = some (mm :: msm))
+    (hro' : ro.modes = some (mo :: mso))
+    {dv : ℝ → ℝ → ℝ} {rs : ℝ → ℝ} {B ed δd lo hi A er lr d eps S x w X W : ℝ}
+    (hed : 0 ≤ ed) (hδd : 0 ≤ δd) (hud : 0 ≤ ud) (hηd : 0 ≤ ηd) (hua : 0 ≤ ua) (hηa : 0 ≤ ηa)
+    (her : 0 ≤ er) (hur : 0 ≤ ur) (hηr : 0 ≤ ηr) (hum : 0 ≤ um) (huo : 0 ≤ uo) (hd : 0 < d)
+    (heps : 0 < eps) (hlr0 : 0 < lr) (hdv : Rms.DivNear ed δd lo hi A dv)
+    (hrs : Rms.RsqrtNear er lr rs) (hlo : lo ≤ d) (hhi : d ≤ hi)
+    (sq : ι → ℝ) (hsq : ∀ i ∈ O.leaves, 0 ≤ sq i) (hB : ∀ i ∈ O.leaves, sq i ≤ B)
+    (hA : (1 + u) ^ O.depth * ((O.leaves.length : ℝ) * B + ((O.leaves.length : ℝ) - 1) * η) ≤ A)
+    (hAfin : A ≤ (Model.posMaxFinite fo).toReal)
+    (hD : Rms.denomErr ((1 + u) ^ O.depth - 1)
+      (((O.leaves.length : ℝ) - 1) * (1 + u) ^ O.depth * η) (Rms.compErr ud ed)
+      ((1 + ud) * δd + ηd) ua ηa d eps < 1)
+    (hlr : lr ≤ (1 - Rms.denomErr ((1 + u) ^ O.depth - 1)
+      (((O.leaves.length : ℝ) - 1) * (1 + u) ^ O.depth * η) (Rms.compErr ud ed)
+      ((1 + ud) * δd + ηd) ua ηa d eps) * eps)
+    (hS : (1 + ua) * ((1 + Rms.compErr ud ed) * (A / d) + ((1 + ud) * δd + ηd) + eps) + ηa ≤ S)
+    (hx : |x| ≤ X) (hw : |w| ≤ W)
+    (hfd : ∀ v, |v| ≤ (1 + ed) * (A / d) + δd → ∃ y, Rd v y)
+    (hfa : (1 + Rms.compErr ud ed) * (A / d) + ((1 + ud) * δd + ηd) + eps ≤
+      (Model.posMaxFinite fa).toReal)
+    (hfr : ∀ v, |v| ≤ (1 + er) / Real.sqrt lr → ∃ y, Rr v y)
+    (hfm1 : X * ((1 + (Rms.compErr ur er + ηr * Real.sqrt S)) / Real.sqrt lr) ≤
+      (Model.posMaxFinite fm).toReal)
+    (hfm2 : ((1 + um) * (X * ((1 + (Rms.compErr ur er + ηr * Real.sqrt S)) / Real.sqrt lr)) +
+      ηm) * W ≤ (Model.posMaxFinite fm).toReal)
+    (hfo : (1 + um) * (((1 + um) * (X * ((1 + (Rms.compErr ur er + ηr * Real.sqrt S)) /
+      Real.sqrt lr)) + ηm) * W) + ηm ≤ (Model.posMaxFinite fout).toReal) :
+    (∃ (T' q : ℝ) (s : Model fa) (r : ℝ) (m1 m2 : Model fm) (o : Model fout),
+      t.Yields sq T' ∧ Rd (dv T' d) q ∧ re.Meets (q + eps) s ∧ Rr (rs s.toReal) r ∧
+      rm.Meets (x * r) m1 ∧ rm.Meets (m1.toReal * w) m2 ∧ ro.Meets m2.toReal o) ∧
+    ∀ (T' q : ℝ) (s : Model fa) (r : ℝ) (m1 m2 : Model fm) (o : Model fout),
+      t.Yields sq T' → Rd (dv T' d) q → re.Meets (q + eps) s → Rr (rs s.toReal) r →
+      rm.Meets (x * r) m1 → rm.Meets (m1.toReal * w) m2 → ro.Meets m2.toReal o →
+      |o.toReal - x * (1 / Real.sqrt ((O.leaves.map sq).sum / d + eps)) * w| ≤
+        Rms.rmsErr ((1 + u) ^ O.depth - 1) (((O.leaves.length : ℝ) - 1) * (1 + u) ^ O.depth * η)
+            (Rms.compErr ud ed) ((1 + ud) * δd + ηd) ua ηa d eps
+            (Rms.compErr ur er + ηr * Real.sqrt S) um uo *
+            |x * (1 / Real.sqrt ((O.leaves.map sq).sum / d + eps)) * w| +
+          ((1 + uo) * ((1 + um) * (ηm * |w|) + ηm) + ηo) := by
+  have hE : t.AddsBy fun r => r.ErrLe u η := hr.mono fun _ h => h.1
+  have hP : 1 ≤ (1 + u) ^ O.depth := one_le_pow₀ (by linarith)
+  have hn1 : (1 : ℝ) ≤ O.leaves.length := by exact_mod_cast hlen
+  refine ⟨?_, fun T' q s r m1 m2 o hT' hq hs hr' hm1 hm2 ho => ?_⟩
+  · obtain ⟨T', hT'⟩ := O.exists_yields_sq ht hu hη hr hlen sq hsq hB hA hAfin
+    obtain ⟨h1, hA', hT0⟩ := O.abs_sub_sum_le_of_nonneg hu hη sq hsq hB ht hE hT'
+    obtain ⟨q, s, r, m1, m2, o, hq, hs, hr', hm1, hm2, ho⟩ := Rms.exists_words_round hRd hre hRr
+      hrm hre' hrm' hro' hT0 (by linarith)
+      (mul_nonneg (mul_nonneg (by linarith) (by linarith)) hη) hed hδd hud hηd hua hηa her hur
+      hηr hum hd heps hlr0 hdv hrs hlo hhi hD hlr hS h1 (hA'.trans hA) hx hw hfd hfa hfr hfm1
+      hfm2 hfo
+    exact ⟨T', q, s, r, m1, m2, o, hT', hq, hs, hr', hm1, hm2, ho⟩
+  · have hR := Rms.read_near_real hre hed hδd hud hηd hua her hur hηr hd heps hlr0 hdv hrs hlo
+      hhi hS ((O.abs_sub_sum_le_of_nonneg hu hη sq hsq hB ht hE hT').2.1.trans hA) (hRd _ _ hq)
+      hs (hRr _ _ hr')
+    exact O.rms_family ht hu hη hE hlen hre hrm hro (Rms.comp_nonneg hud hed)
+      (add_nonneg (mul_nonneg (by linarith) hδd) hηd) hua hηa
+      (add_nonneg (Rms.comp_nonneg hur her) (mul_nonneg hηr (Real.sqrt_nonneg _))) hum huo hd
+      heps hR.1 hR.2 hlo hhi sq hsq hB hA hD hlr hT' (by simpa using hs) (by simpa using hm1) hm2
+      ho
+
 /-- **The RMSNorm family over an order set, with its words**: for every
 accumulation format `fo` and order set `O` of at least one leaf, every tree of `O` whose
 additions err by at most `u · |x| + η` and have a rounding mode (`cr` in every mode, `faithful`,
@@ -1255,16 +1375,22 @@ theorem OrderSet.rms_family_exists (O : OrderSet fo ι) {t : FTree fo ι} (ht : 
             ed δd ua ηa d eps er um uo *
             |x * (1 / Real.sqrt ((O.leaves.map sq).sum / d + eps)) * w| +
           ((1 + uo) * ((1 + um) * (ηm * |w|) + ηm) + ηo) := by
-  have hE : t.AddsBy fun r => r.ErrLe u η := hr.mono fun _ h => h.1
-  have hP : 1 ≤ (1 + u) ^ O.depth := one_le_pow₀ (by linarith)
-  have hn1 : (1 : ℝ) ≤ O.leaves.length := by exact_mod_cast hlen
-  obtain ⟨T', hT'⟩ := O.exists_yields_sq ht hu hη hr hlen sq hsq hB hA hAfin
-  obtain ⟨h1, hA', hT0⟩ := O.abs_sub_sum_le_of_nonneg hu hη sq hsq hB ht hE hT'
-  refine ⟨?_, fun T' s m1 m2 o hT' hs hm1 hm2 ho => O.rms_family ht hu hη hE hlen hre hrm hro
-    hed hδd hua hηa her hum huo hd heps hdv hrs hlo hhi sq hsq hB hA hD hlr hT' hs hm1 hm2 ho⟩
-  obtain ⟨s, m1, m2, o, hs, hm1, hm2, ho⟩ := Rms.exists_words hre hrm hre' hrm' hro' hT0
-    (by linarith) (mul_nonneg (mul_nonneg (by linarith) (by linarith)) hη) hed hδd hua hηa her
-    hum hd heps hlr0 hdv hrs hlo hhi hD hlr h1 (hA'.trans hA) hx hw hfa hfm1 hfm2 hfo
+  have e1 : Rms.compErr 0 ed = ed := by unfold Rms.compErr; ring
+  have e2 : (1 + 0) * δd + 0 = δd := by ring
+  have e3 : ∀ S : ℝ, Rms.compErr 0 er + 0 * Real.sqrt S = er := fun _ => by
+    unfold Rms.compErr; ring
+  obtain ⟨hex, hbd⟩ := O.rms_family_round_exists (ud := 0) (ηd := 0) (ur := 0) (ηr := 0)
+    (Rd := fun v y => y = v) (Rr := fun v y => y = v) ht hu hη hr hlen
+    (by rintro v y rfl; simp) hre (by rintro v y rfl; simp) hrm hro hre' hrm' hro' hed hδd le_rfl
+    le_rfl hua hηa her le_rfl le_rfl hum huo hd heps hlr0 hdv hrs hlo hhi sq hsq hB hA hAfin
+    (by rw [e1, e2]; exact hD) (by rw [e1, e2]; exact hlr) le_rfl hx hw (fun v _ => ⟨v, rfl⟩)
+    (by rw [e1, e2]; exact hfa) (fun v _ => ⟨v, rfl⟩) (by rw [e3]; exact hfm1)
+    (by rw [e3]; exact hfm2) (by rw [e3]; exact hfo)
+  rw [e1, e2, e3] at hbd
+  refine ⟨?_, fun T' s m1 m2 o hT' hs hm1 hm2 ho =>
+    hbd T' (dv T' d) s (rs s.toReal) m1 m2 o hT' rfl hs rfl hm1 hm2 ho⟩
+  obtain ⟨T', q, s, r, m1, m2, o, hT', hq, hs, hr', hm1, hm2, ho⟩ := hex
+  subst hq hr'
   exact ⟨T', s, m1, m2, o, hT', hs, hm1, hm2, ho⟩
 
 /-- **The RMSNorm family over an order set, with both reads rounded and its words** (the
@@ -1324,18 +1450,21 @@ theorem OrderSet.rms_family_read_exists (O : OrderSet fo ι) {t : FTree fo ι}
             (Rms.compErr ur er + ηr * Real.sqrt S) um uo *
             |x * (1 / Real.sqrt ((O.leaves.map sq).sum / d + eps)) * w| +
           ((1 + uo) * ((1 + um) * (ηm * |w|) + ηm) + ηo) := by
-  have hE : t.AddsBy fun r => r.ErrLe u η := hr.mono fun _ h => h.1
-  have hP : 1 ≤ (1 + u) ^ O.depth := one_le_pow₀ (by linarith)
-  have hn1 : (1 : ℝ) ≤ O.leaves.length := by exact_mod_cast hlen
-  obtain ⟨T', hT'⟩ := O.exists_yields_sq ht hu hη hr hlen sq hsq hB hA hAfin
-  obtain ⟨h1, hA', hT0⟩ := O.abs_sub_sum_le_of_nonneg hu hη sq hsq hB ht hE hT'
-  refine ⟨?_, fun T' q s r m1 m2 o hT' hq hs hr' hm1 hm2 ho => O.rms_family_read ht hu hη hE
-    hlen hrd hre hrr hrm hro hed hδd hud hηd hua hηa her hur hηr hum huo hd heps hlr0 hdv hrs
-    hlo hhi sq hsq hB hA hD hlr hS hT' hq hs hr' hm1 hm2 ho⟩
-  obtain ⟨q, s, r, m1, m2, o, hq, hs, hr', hm1, hm2, ho⟩ := Rms.exists_words_read hrd hre hrr
-    hrm hrd' hre' hrr' hrm' hro' hT0 (by linarith)
-    (mul_nonneg (mul_nonneg (by linarith) (by linarith)) hη) hed hδd hud hηd hua hηa her hur hηr
-    hum hd heps hlr0 hdv hrs hlo hhi hD hlr hS h1 (hA'.trans hA) hx hw hfd hfa hfr hfm1 hfm2 hfo
+  obtain ⟨hex, hbd⟩ := O.rms_family_round_exists
+    (Rd := fun v y => ∃ q : Model fd, rd.Meets v q ∧ q.toReal = y)
+    (Rr := fun v y => ∃ r : Model fr, rr.Meets v r ∧ r.toReal = y) ht hu hη hr hlen
+    (by rintro v y ⟨q, hq, rfl⟩; exact hrd v q hq) hre
+    (by rintro v y ⟨r, hr, rfl⟩; exact hrr v r hr) hrm hro hre' hrm' hro' hed hδd hud hηd hua
+    hηa her hur hηr hum huo hd heps hlr0 hdv hrs hlo hhi sq hsq hB hA hAfin hD hlr hS hx hw
+    (fun v hv => by
+      obtain ⟨q, -, hq⟩ := NumRule.exists_meets_of_modes hrd' (hv.trans hfd)
+      exact ⟨_, q, hq, rfl⟩) hfa
+    (fun v hv => by
+      obtain ⟨r, -, hr⟩ := NumRule.exists_meets_of_modes hrr' (hv.trans hfr)
+      exact ⟨_, r, hr, rfl⟩) hfm1 hfm2 hfo
+  refine ⟨?_, fun T' q s r m1 m2 o hT' hq hs hr' hm1 hm2 ho =>
+    hbd T' q.toReal s r.toReal m1 m2 o hT' ⟨q, hq, rfl⟩ hs ⟨r, hr', rfl⟩ hm1 hm2 ho⟩
+  obtain ⟨T', _, s, _, m1, m2, o, hT', ⟨q, hq, rfl⟩, hs, ⟨r, hr', rfl⟩, hm1, hm2, ho⟩ := hex
   exact ⟨T', q, s, r, m1, m2, o, hT', hq, hs, hr', hm1, hm2, ho⟩
 
 end GPUCore.Num

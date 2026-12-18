@@ -1161,20 +1161,41 @@ example {P : Program} {fn : Func}
       .ok v ∧ v.defined = true ∧ ∀ ft, t = .fp ft → ∃ b, v = .bits ft.fmt.bitWidth b :=
   Kernel.Foot.ElemAt.load_ro hF hn hro hP h hk hf hM n hp hqb hx hE hs hfn
 
-/-- **`Kernel.pathStores` of two paths joined**: for every program, kernel, fuel, parameters `sc`,
-summaries `pre` before and paths `xs`, `ys`, the check of `xs ++ ys` is the check of `xs` and that
-of `ys` after `xs`'s summaries (latest first). -/
-theorem Kernel.pathStores_append {P : Program} {fn : Func} {fuel : Nat} {sc : List Nat} :
+/-- **`Kernel.pathStoresIn` of two paths joined**: for every program, kernel, fuel, parameters
+`sc`, float casts flag `cv`, floats `acc` and integers `ia` of the path's start, summaries `pre`
+before and paths `xs`, `ys`, the check of `xs ++ ys` is the check of `xs` and that of `ys` after
+`xs`'s summaries (latest first). -/
+theorem Kernel.pathStoresIn_append {P : Program} {fn : Func} {fuel : Nat} {sc : List Nat}
+    {cv : Bool} {acc : List (Nat × FloatTy)} {ia : List (Nat × Nat)} :
     ∀ {pre : List Summary} {xs ys : List (Nat × List Cond × Summary)},
+      Kernel.pathStoresIn P fn fuel sc cv acc ia pre (xs ++ ys) =
+        (Kernel.pathStoresIn P fn fuel sc cv acc ia pre xs &&
+          Kernel.pathStoresIn P fn fuel sc cv acc ia ((xs.map (·.2.2)).reverse ++ pre) ys)
+  | _, [], _ => by simp [Kernel.pathStoresIn]
+  | pre, (l, ds, S) :: xs, ys => by
+    simp only [List.cons_append, Kernel.pathStoresIn, List.map_cons, List.reverse_cons,
+      List.append_assoc]
+    rw [Kernel.pathStoresIn_append]
+    simp only [Bool.and_assoc, List.nil_append]
+
+/-- **`Kernel.pathStoresAt` of two paths joined**: `Kernel.pathStoresIn_append` with no integer of
+the path's start. -/
+theorem Kernel.pathStoresAt_append {P : Program} {fn : Func} {fuel : Nat} {sc : List Nat}
+    {cv : Bool} {acc : List (Nat × FloatTy)} :
+    ∀ {pre : List Summary} {xs ys : List (Nat × List Cond × Summary)},
+      Kernel.pathStoresAt P fn fuel sc cv acc pre (xs ++ ys) =
+        (Kernel.pathStoresAt P fn fuel sc cv acc pre xs &&
+          Kernel.pathStoresAt P fn fuel sc cv acc ((xs.map (·.2.2)).reverse ++ pre) ys) :=
+  Kernel.pathStoresIn_append
+
+/-- **`Kernel.pathStores` of two paths joined**: `Kernel.pathStoresAt_append` with no float cast
+read and no register of the path's start read as a float. -/
+theorem Kernel.pathStores_append {P : Program} {fn : Func} {fuel : Nat} {sc : List Nat}
+    {pre : List Summary} {xs ys : List (Nat × List Cond × Summary)} :
       Kernel.pathStores P fn fuel sc pre (xs ++ ys) =
         (Kernel.pathStores P fn fuel sc pre xs &&
-          Kernel.pathStores P fn fuel sc ((xs.map (·.2.2)).reverse ++ pre) ys)
-  | _, [], _ => by simp [Kernel.pathStores]
-  | pre, (l, ds, S) :: xs, ys => by
-    simp only [List.cons_append, Kernel.pathStores, List.map_cons, List.reverse_cons,
-      List.append_assoc]
-    rw [Kernel.pathStores_append]
-    simp only [Bool.and_assoc, List.nil_append]
+          Kernel.pathStores P fn fuel sc ((xs.map (·.2.2)).reverse ++ pre) ys) :=
+  Kernel.pathStoresAt_append
 
 /-- **The stores of a path's prefix's last block store values `Kernel.defV` accepts**, for every
 footprint `Kernel.footOf` gives, path `(l, ds, S) :: q` of its list, prefix `qb` of `q` and
@@ -1207,7 +1228,8 @@ theorem Kernel.footOf_store_at {P : Program} {fn : Func}
   rw [← hsplit, Kernel.pathStores_append, Bool.and_eq_true] at hO
   obtain ⟨li, dsi, Si⟩ := b
   have hO := hO.2
-  simp only [Kernel.pathStores, Bool.and_true, List.all_eq_true, List.append_nil] at hO
+  simp only [Kernel.pathStores, Kernel.pathStoresAt, Kernel.pathStoresIn, Bool.and_true,
+    List.all_eq_true, List.append_nil] at hO
   rw [← hsplit] at hpre ⊢
   simp only [List.map_append, List.map_cons, List.map_nil, List.reverse_append,
     List.reverse_cons, List.reverse_nil, List.nil_append, List.singleton_append,
@@ -1673,7 +1695,7 @@ theorem Kernel.Foot.load_words {P : Program} {fn : Func}
   have hS := Kernel.ordered_last false (Valuation.entry (c k) n M f) ho'
   obtain ⟨hqs', hx', hd'⟩ := Kernel.Foot.prefix_walk hqb hx hd hqs
   obtain ⟨pre, hpre⟩ := Valuation.lastWith_ctx false (Valuation.entry (c k) n M f) l ds S qs
-  unfold Kernel.floatV Kernel.floatR at h0
+  unfold Kernel.floatV Kernel.floatR Kernel.floatAt at h0
   rw [Kernel.nodeOf_self false (Valuation.entry (c k) n M f) fuel hj, hpre] at h0
   simp only [List.head?_cons, Option.any_some, Bool.and_eq_true] at h0
   obtain ⟨he, hty⟩ := h0
@@ -1860,7 +1882,7 @@ theorem Kernel.Foot.store_vals {P : Program} {fn : Func}
     rw [Valuation.stmt, hfq, hst] at hs'
     cases hs'
     exact he
-  unfold Kernel.defV at hdef
+  unfold Kernel.defV Kernel.defVAt Kernel.defVIn at hdef
   rw [Bool.or_eq_true] at hdef
   rcases hdef with hw | hz
   · cases t with
@@ -1868,8 +1890,8 @@ theorem Kernel.Foot.store_vals {P : Program} {fn : Func}
       have hil := Kernel.Foot.load_ints hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn
       rw [Bool.or_eq_true] at hw
       rcases hw with hw | hw
-      · obtain ⟨b, hb⟩ := Kernel.wordW_val hF hL hkn hsc hPr hfn' hE 8 hx ho (fun _ => hil)
-          (by simpa using hw)
+      · obtain ⟨b, hb⟩ := Kernel.wordW_val hF hL hkn hsc hPr hfn' hE 12 hx ho (fun _ => hil)
+          (by simpa [Kernel.wordWith] using hw)
         exact ⟨_, hb, by simp [Layout.encode],
           fun bs hbs => Kernel.encode_word_data (.inl ⟨w, rfl⟩) ⟨_, _, rfl⟩ hbs⟩
       · obtain ⟨b, hb⟩ := Kernel.castFW_val hF hL hkn hsc hPr hfn' hE 8 hx ho hil
@@ -1877,7 +1899,7 @@ theorem Kernel.Foot.store_vals {P : Program} {fn : Func}
         exact ⟨_, hb, by simp [Layout.encode],
           fun bs hbs => Kernel.encode_word_data (.inl ⟨w, rfl⟩) ⟨_, _, rfl⟩ hbs⟩
     | fp ft =>
-      obtain ⟨b, hb⟩ := Kernel.floatWith_val hF hL hkn hsc hPr hfn' hE 8 hx ho
+      obtain ⟨b, hb⟩ := Kernel.floatWith_val hF hL hkn hsc hPr hfn' hE 12 hx ho
         (Kernel.Foot.load_ints hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn)
         (Kernel.Foot.load_words hF hL hn hP h hk hf hM n hp hqb hx hd hkd hfn _ ft) hw
       exact ⟨_, hb, by simp [Layout.encode],
