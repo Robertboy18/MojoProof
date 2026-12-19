@@ -325,7 +325,8 @@ is that of the instruction form the intrinsic's name names. Rows, as the notes h
   "Introduced in PTX ISA version 1.0", "Supported on all target architectures") and NVVM's `fabs`
   at `float` (section 9.7.3.9, "Introduced in PTX ISA version 1.0", "abs.f32 supported on all
   target architectures");
-* not NVVM: `smax`, `smin`, `umax`, `umin`, `maxnum`, `minnum`, the lifetime markers,
+* not NVVM: `smax`, `smin`, `umax`, `umin`, `maxnum`, `minnum`, `vector.reduce.fmax`,
+  `vector.reduce.fmin`, `fma`, the lifetime markers,
   `vector.reduce.and`, `vector.extract`, `stepvector`, `ctlz`, `cttz`, `ctpop` and `fabs`, and the
   members of `Pure` but `prmt`, LLVM's own intrinsics, whose instructions the code generator chooses for the target.
 The barrier, the shuffles, the warp barrier and the votes also require sm_70 (`Req.lib`), this
@@ -340,7 +341,18 @@ sm_70 meaning of these instructions; it releases the barrier's when they also to
 decisions at the barrier's conditions, the `.aligned` rule of section 9.7.15.1 at every target,
 `Thread.decisions`). The other warp collectives recognized require more of PTX already:
 `ldmatrix` sm_75, `mma` sm_70 or higher by shape and type (`Mma.minTarget`) and `redux.sync`
-sm_80. Only the binary32 rows of `redux.sync` require an `a` or `f` target (`Req.only`). -/
+sm_80. Only the binary32 rows of `redux.sync` and the two `tcgen05` fences require an `a` or `f`
+target (`Req.only`). The fence `fence.release.sync_restrict::shared::cta.cluster` requires sm_90
+and PTX ISA 8.6, those of its qualifier (section 9.7.15.4: ".sync_restrict qualifier introduced in
+PTX ISA version 8.6", ".sync_restrict qualifier requires sm_90 or higher"). The `tcgen05` fences
+(section 9.7.18.11.1: "Introduced in PTX ISA version 8.6"; "Supported on following architectures:
+sm_100a sm_101a (Renamed to sm_110a from PTX ISA version 9.0) And is supported on following
+family-specific architectures from PTX ISA version 8.8: sm_100f or higher in the same family
+sm_101f or higher in the same family (Renamed to sm_110f from PTX ISA version 9.0) sm_110f or
+higher in the same family") require `sm_100a` or `sm_101a` from 8.6, `sm_110a` and `sm_110f` from
+9.0 (the versions that introduced them, `ptxTargets`), and from 8.8 the members of the sm_10x
+family (`sm_100f`, `sm_103f`, `sm_107f`, `sm_103a`, `sm_107a`, as for `redux.sync`) and
+`sm_101f`. -/
 def _root_.MojoProof.LLVM.Intrinsic.minTarget : Intrinsic → Option Req
   | .barrier | .bar (.sync _) | .bar (.arrive _) =>
     some { sm := 30, ptx := 78, sec := "9.7.15.1", lib := 70, why := convergenceNote "9.7.15.1",
@@ -371,6 +383,12 @@ def _root_.MojoProof.LLVM.Intrinsic.minTarget : Intrinsic → Option Req
     some { sm := 80, ptx := 78, sec := "9.7.15.16.18", ptxWhy := ctaNote }
   | .mbarrier .fenceInit => some { sm := 90, ptx := 80, sec := "9.7.15.4" }
   | .bulk o => some o.minTarget
+  | .ptxFence .releaseCta => some { sm := 90, ptx := 86, sec := "9.7.15.4" }
+  | .ptxFence _ =>
+    some { sm := 100, ptx := 86, sec := "9.7.18.11.1",
+           only := [("sm_100a", 86), ("sm_101a", 86), ("sm_110a", 90), ("sm_100f", 88),
+             ("sm_103f", 88), ("sm_107f", 88), ("sm_103a", 88), ("sm_107a", 88),
+             ("sm_101f", 88), ("sm_110f", 90)] }
   | .laneid => some { sm := 0, ptx := 13, sec := "10.3" }
   | .rsqrtApprox => some { sm := 0, ptx := 14, sec := "9.7.3.16", ptxWhy := "the version of the \
       explicit .approx.ftz spelling, since rsqrt.f32 means rsqrt.approx.ftz.f32 in versions 1.0 \
@@ -394,8 +412,8 @@ def _root_.MojoProof.LLVM.Intrinsic.minTarget : Intrinsic → Option Req
   | .nvvmFabs _ => none
   | .trap => none
   | .pure .prmt => some { sm := 20, ptx := 20, sec := "9.7.10.7" }
-  | .minmax .. | .fminmax .. | .lifetime _ | .reduceAnd _ | .extract .. | .stepvector _
-  | .countZeros .. | .ctpop _ | .fabs _ | .pure _ => none
+  | .minmax .. | .fminmax .. | .freduce .. | .fma _ | .lifetime _ | .reduceAnd _ | .extract ..
+  | .stepvector _ | .countZeros .. | .ctpop _ | .fabs _ | .pure _ => none
 
 /-- `Intrinsic.gated` in groups, each with the keys (`Intrinsic.key`) of its members' names
 (`gatedBy_keys`), so that `Func.targetBad` compares a declaration's name only with the members of
@@ -414,7 +432,7 @@ def _root_.MojoProof.LLVM.Intrinsic.gatedBy : List (List (UInt8 × UInt8) × Lis
     ([(109, 105), (109, 97), (99, 109), (102, 114)],
       [Mbar.init, .arrive, .arriveExpectTx, .cpArrive, .cpArriveNoinc, .fenceInit].map .mbarrier),
     ([(102, 120), (99, 98)], Bulk.all.map .bulk), ([(109, 107), (109, 52)], Mma.table.map .mma),
-    ([(114, 99)], Redux.all.map .redux),
+    ([(114, 99)], Redux.all.map .redux), ([(116, 101), (102, 101)], PtxFence.all.map .ptxFence),
     ([(112, 0)], [.pure .prmt]),
     ([(102, 0), (102, 54), (102, 49)], [Ty.fp .half, .vec 2 (.fp .half), .fp .bfloat,
       .vec 2 (.fp .bfloat), .fp .double].map .nvvmFabs), ([(114, 115)],
@@ -426,8 +444,8 @@ the barrier, the ten barriers of `Bar.all`, the four shuffles, the warp barrier,
 `elect.sync`, the three `cp.async` group
 calls (commit, `wait.group` and `wait.all`), the two `ldmatrix`, the two grid dependency calls,
 `prefetch.tensormap`, the six members of the mbarrier family, the members of the async proxy
-(`Bulk.all`), `%laneid`, `rsqrt.approx.ftz.f32`, `rcp.approx.ftz.f32`, the three approximate
-functions (`Approx.all`), the four 8-bit conversions, NVVM's `fabs` at `half`, `<2 x half>`,
+(`Bulk.all`), the three PTX fences (`PtxFence.all`), `%laneid`, `rsqrt.approx.ftz.f32`,
+`rcp.approx.ftz.f32`, the three approximate functions (`Approx.all`), the four 8-bit conversions, NVVM's `fabs` at `half`, `<2 x half>`,
 `bfloat`, `<2 x bfloat>` and `double`, each `mma` of `Mma.table`, each `redux.sync` of `Redux.all`, `prmt`, and the cluster registers at the dimensions the importer reads (`candidates`: `x`,
 `y` and `z`, and `x` alone for the scalar ones), in the groups of `Intrinsic.gatedBy`.
 `Func.targetBad` finds a declaration's member here by its LLVM name (`Intrinsic.name`), a

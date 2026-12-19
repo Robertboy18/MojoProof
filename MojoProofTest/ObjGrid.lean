@@ -6,7 +6,7 @@ import MojoProofTest.Eval
 
 `MojoProof.Sem.OGrid.run` (MojoProof/Sem/ObjGrid.lean) on one kernel per instruction class, each
 with a faulting twin, all at the target sm_100a with `+ptx88`, the choice of the elected lane
-the lowest lane of the mask (`Elect.low`):
+the lowest lane of the mask (`Elect.low`) unless stated:
 
 * mbarrier: thread 0 initializes an object of count 2, both threads arrive and wait in Mojo's
   try-wait loop, then each stores its number plus one; with count 3 the run deadlocks, with count
@@ -16,8 +16,9 @@ the lowest lane of the mask (`Elect.low`):
   the run deadlocks, at barrier 16 it is undefined behavior;
 * the cluster barrier: two blocks of one cluster arrive and wait; a wait with no arrive is
   refused;
-* `elect.sync`: of two lanes, lane 0 is elected and only it gets True; with a partial mask it is
-  refused.
+* `elect.sync`: of two lanes, lane 0 is elected and only it gets True; with the other choice, lane
+  1, only lane 1 gets True; both also with LLVM's own declaration (`nosync`, `willreturn`, which
+  the call check accepts, B8821); with a partial mask it is refused.
 
 Each is one example: the run of that kernel, decided by evaluation. Last, `Program.noObj` holds
 of a kernel that only stores and fails for each of the kernels above.
@@ -121,9 +122,17 @@ def clusterK (arrive := true) : String :=
     declare void @llvm.nvvm.barrier.cluster.arrive.aligned() #0\n\
     declare void @llvm.nvvm.barrier.cluster.wait.aligned() #0\n"
 
+/-- `llvm.nvvm.elect.sync` as LLVM declares it (IntrinsicsNVVM.td; as at
+tests/foot/bulk_g2s.nvptx.ll), with `nosync` and `willreturn`, the promises the call check keeps
+(`Intrinsic.keeps`, MojoProof/Sem/ElectStep.lean, B8821). -/
+def electDecl : String :=
+  "declare {i32, i1} @llvm.nvvm.elect.sync(i32) #2\n\
+  attributes #2 = { convergent nocallback nofree nosync nounwind willreturn \
+    memory(inaccessiblemem: readwrite) }\n"
+
 /-- Each lane takes part in `elect.sync` with mask `m` and stores ten times the elected lane plus
-its own predicate. -/
-def electK (m : Int) : String :=
+its own predicate; the declaration is LLVM's (`electDecl`) when `llvm`. -/
+def electK (m : Int) (llvm := false) : String :=
   kern (s!"  %e = call \{i32, i1} @llvm.nvvm.elect.sync(i32 {m})\n\
     %l = extractvalue \{i32, i1} %e, 0\n\
     %q = extractvalue \{i32, i1} %e, 1\n\
@@ -133,17 +142,18 @@ def electK (m : Int) : String :=
     %p = getelementptr i32, ptr addrspace(1) %0, i32 %t\n\
     store i32 %v, ptr addrspace(1) %p, align 4\n\
     ret void\n")
-    "declare {i32, i1} @llvm.nvvm.elect.sync(i32) #0\n"
+    (if llvm then electDecl else "declare {i32, i1} @llvm.nvvm.elect.sync(i32) #0\n")
 
 /-- The run of kernel `src` on `blocks` blocks of `threads` threads in clusters of `cluster`
-blocks along x, through `OGrid.run` with the lowest lane elected: the first `n` words of the
-buffer, or the fault. -/
-def orun (src : String) (threads : Nat) (n : Nat := 2) (blocks := 1) (cluster := 1) : String :=
+blocks along x, through `OGrid.run` with the elected lane `pick` (by default the lowest lane of
+the mask): the first `n` words of the buffer, or the fault. -/
+def orun (src : String) (threads : Nat) (n : Nat := 2) (blocks := 1) (cluster := 1)
+    (pick : Nat → Nat → Nat := fun _ m => Elect.low m) : String :=
   match startText src threads (fun b => [b]) blocks
       (cluster := fun d => if d = .x then cluster else 1) with
   | .error e => s!"not started: {e}"
   | .ok (l, L, c, g, ctx) =>
-    match (OGrid.mk g Objs.empty).run L ctx (fun _ m => Elect.low m) 1000 50 with
+    match (OGrid.mk g Objs.empty).run L ctx pick 1000 50 with
     | .error (.ub m) => s!"undefined behavior: {m}"
     | .error (.unsupported m) => s!"unsupported: {m}"
     | .error e => err e
@@ -195,6 +205,14 @@ def orun (src : String) (threads : Nat) (n : Nat := 2) (blocks := 1) (cluster :=
 /-- info: returns [1, 0] -/
 #guard_msgs in
 #eval IO.println <| orun (electK (-1)) 2
+
+/-- info: returns [10, 11] -/
+#guard_msgs in
+#eval IO.println <| orun (electK (-1) (llvm := true)) 2 (pick := fun _ _ => 1)
+
+/-- info: returns [1, 0] -/
+#guard_msgs in
+#eval IO.println <| orun (electK (-1) (llvm := true)) 2
 
 /-- info: unsupported: elect.sync with a partial member mask -/
 #guard_msgs in

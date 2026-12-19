@@ -33,8 +33,11 @@ run from `Kernel.loopOf_retLs` (MojoProof/Kernels/FootLoopJoin.lean) at the inva
   of the path into the loop and of each round (`EffAt`; for the round, the loads that
   `Kernel.roundBufs_full` reads), and the exit path's run to `ret` keeping `Keeps` at `(k ≤ ·)`
   and `Accs` at `k + 1` (its store, the one of `Kernel.footLoopOf_store`).
-* `Kernel.retLs_of_loopRun`: the run `hR` asks, from `Kernel.loopRunTest` and `Kernel.LoopRun`.
-* `Kernel.safe_of_foot_loop_run`: `Kernel.safe_of_foot_loop` with `hR` replaced by them.
+* `Kernel.retLs_of_loopRun`: the run `hR` asks, from `Kernel.loopRunTest` and `Kernel.LoopRun`;
+  `Kernel.retLs_of_start`, at a started thread.
+* `Kernel.safe_of_foot_loop_run`: `Kernel.safe_of_foot_loop` with `hR` replaced by them. With
+  paths beside the loop for the threads whose guard leaves the path into it,
+  `Kernel.safe_of_foot_paths` takes `Kernel.retLs_of_start` at the threads through the loop.
 -/
 
 namespace MojoProof.Sym
@@ -298,6 +301,40 @@ theorem Kernel.retLs_of_loopRun {P : Program} {fn : Func} {contract : Bool} {C :
       (fun _ hme => ⟨hme.1.mono fun _ hj => Nat.le_of_succ_le hj, hme.2⟩)
       (hR.exit V' hV hI.1 hI.2))
 
+/-- **A started thread's run through a counted loop from `Kernel.LoopRun`**, for every program
+`P`, kernel `fn` that is its entry of its name (`hfn`), flag `contract`, chain `C` and counted loop
+`F` that `Kernel.loopOf P fn contract` gives (`hl`) with one loop `L` (`hL`) that
+`Kernel.loopRunTest` accepts (`ht`), footprint `Fo` with arguments and memory of `Fo.Pre` (`hP`)
+whose integer arguments are words (`hI`), start of the launch (`hst`), thread `k` of it with frame
+`f` and memory `M` of the invariant (`hM`, `hT`): `Kernel.LoopRun`'s obligations at the thread's
+entry valuation give its run through the loop to `ret` (`RetLsWith`) with a memory of the
+invariant at `k + 1`. `Kernel.retLs_of_loopRun`, the entry valuation's thread from
+`Grid.start_ctx` and its function from `Kernel.start_frame_fn` (MojoProof/Kernels/FootRun.lean),
+the integer parameters' registers from `Kernel.IntArgs` (`Kernel.Foot.Pre.ints_regs`). -/
+theorem Kernel.retLs_of_start {P : Program} {fn : Func} {contract : Bool} {C : LoopChain}
+    {F : Kernel.FootLoop} (hl : Kernel.loopOf P fn contract = .ok (C, F)) {L : LoopSeg}
+    (hL : C.loops = [L]) (ht : Kernel.loopRunTest C = true) {Fo : Kernel.Foot} {La : Launch}
+    {args : List Val} {m : Mem} (hP : Fo.Pre fn P.layout args m) (hI : Kernel.IntArgs fn args)
+    {ch : Nat → Nat} {ω : Nat → Nat → Nat} {g : Grid} {c : Nat → Ctx}
+    (hst : Grid.start P fn La args m ch ω = .ok (g, c)) {k : Nat} (hk : k < g.threads.size)
+    {M : Mem} {f : Frame} (hM : Kernel.Foot.Keeps Fo fn args g.mem (k ≤ ·) M)
+    (hT : Kernel.Foot.Accs Fo fn args (Kernel.loopIx La) Kernel.loopWd k M.trace)
+    (hf : (Grid.thread g k).frames = [f])
+    (hR : Kernel.LoopRun contract fn C F L Fo La args g.mem k (Valuation.entry (c k) 0 M f))
+    (hfn : P.entry fn.name = some fn := by mojo_entry) :
+    RetLsWith contract (fun me => Kernel.Foot.Keeps Fo fn args g.mem (k + 1 ≤ ·) me ∧
+        Kernel.Foot.Accs Fo fn args (Kernel.loopIx La) Kernel.loopWd (k + 1) me.trace)
+      C.loops (Valuation.entry (c k) 0 M f) C.l C.ds C.S C.E :=
+  Kernel.retLs_of_loopRun hl hL ht
+    (by show (c k).who.thread = k; rw [(Grid.start_ctx hst k).2.1])
+    (by
+      obtain ⟨t, f', hg, hf', hfn', -⟩ := Kernel.start_frame_fn hst hfn k hk
+      have ht : Grid.thread g k = t := by unfold Grid.thread; rw [hg]
+      rw [ht, hf'] at hf
+      cases hf
+      exact hfn')
+    (Kernel.Foot.Pre.ints_regs hP hI hst hk hf hfn) hR hM hT
+
 /-- **A counted loop's kernel safe at every launch of its footprint's test, from per-round
 obligations**: `Kernel.safe_of_foot_loop` with its premise `hR` on each thread's run replaced by
 the chain `C` and counted loop `F` that `Kernel.loopOf P fn contract` gives (`hl`), with one loop
@@ -306,10 +343,9 @@ thread `k` with frame `f` and every memory `M` of the invariant, `Kernel.LoopRun
 the thread's entry valuation (`hR`): the control premises of `Kernel.loopOf_retLs`, the places of
 the effects into the loop and in each round, and the exit path's run. For every program, kernel,
 flag, fuel, footprint, launch, arguments, memory and admission of `Kernel.safe_of_foot_loop`.
-`Kernel.retLs_of_loopRun`, the entry valuation's thread from `Grid.start_ctx` and its function
-from `Kernel.start_frame_fn` (MojoProof/Kernels/FootRun.lean), the integer parameters' registers
-from `Kernel.IntArgs` (`hI`, `Kernel.Foot.Pre.ints_regs`). The obligations of
-`hR` are unproved for every kernel. -/
+`Kernel.retLs_of_start` at each thread. The obligations of `hR` are unproved for every
+kernel (`Kernel.loopRun_of`, MojoProof/Kernels/FootLoopBound.lean, leaves the walks, the guards and
+the effects' places). -/
 theorem Kernel.safe_of_foot_loop_run {P : Program} {fn : Func} {contract : Bool} {fuel : Nat}
     {Fo : Kernel.Foot} {C : LoopChain} {F : Kernel.FootLoop} {L : LoopSeg} {La : Launch}
     {args : List Val} {m : Mem} {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop}
@@ -330,16 +366,7 @@ theorem Kernel.safe_of_foot_loop_run {P : Program} {fn : Func} {contract : Bool}
     Kernel.Safe P fn La args m adm (fun m => some m.blocks) :=
   Kernel.safe_of_foot_loop h hcL hLa hP hf hg
     (fun ch ω g c hst k hk M f hM hT hf =>
-      Kernel.retLs_of_loopRun hl hL ht
-        (by show (c k).who.thread = k; rw [(Grid.start_ctx hst k).2.1])
-        (by
-          obtain ⟨t, f', hg, hf', hfn', -⟩ := Kernel.start_frame_fn hst hfn k hk
-          have ht : Grid.thread g k = t := by unfold Grid.thread; rw [hg]
-          rw [ht, hf'] at hf
-          cases hf
-          exact hfn')
-        (Kernel.Foot.Pre.ints_regs hP hI hst hk hf hfn)
-        (hR ch ω g c hst k hk M f hM hT hf) hM hT)
+      Kernel.retLs_of_start hl hL ht hP hI hst hk hM hT hf (hR ch ω g c hst k hk M f hM hT hf) hfn)
     hfn hsh
 
 end MojoProof.Sym

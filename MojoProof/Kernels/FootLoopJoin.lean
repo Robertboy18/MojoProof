@@ -16,7 +16,9 @@ layer: the pins' words and bounds (`Kernel.pins_loop_with`) at the heads whose c
   into the loop's guards, pins and words, at every head after `n` rounds the counter holds `n`
   and each pin's register, if it holds a value, holds one that satisfies its pin (`hpin`) and is
   a word of its width (`hpw`); that it holds a value is not concluded.
-* `Sym.Kernel.loop_params`: the registers naming parameters keep their arguments at every head
+* `Sym.Kernel.loop_regs`, `Sym.Kernel.loop_regs_into`, `Sym.Kernel.loop_params`: the registers
+  naming parameters (of any type, pointers included) keep their values, and so their arguments,
+  at every head and at the entry of the block the header exits to
   when the entry and the round keep them (`Kernel.paramPins`, `Kernel.paramPins_kept`), so
   `Kernel.paramWords` gives `Kernel.accLoop_cell`'s `hreg` there.
 * `Sym.Kernel.CellsOn`: the conclusion the cell theorems below share (a load's pointer a
@@ -264,13 +266,59 @@ theorem Kernel.paramPins_kept {F : Func} {H : Summary} {B : List (Nat × List Co
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
   exact h
 
+/-- **A loop's entry and rounds keep the registers naming parameters**, for every flag `c`, kernel
+`fn`, valuation `V` of `fn` (`hF`), path into a loop `(l, S, E)` and round `(h, H, B)` that keep
+the registers naming parameters (`hkE`, `hkR`: `Kernel.pinsKept` of `Kernel.paramPins fn`), count
+`n` and register `r` naming a parameter of any type (`hq`) with value `v` at `V` (`hv`): `r` is
+`v` at the head after `n` rounds (`Valuation.roundWith c h H B`'s `n`-th iterate of
+`Valuation.roundWith c l S E V`), a pointer parameter's register included.
+`Valuation.iterate_regs_keep` once on the entry, then `n` times on the round. For every program
+and loop. -/
+theorem Kernel.loop_regs {fn : Func} {c : Bool} {l h : Nat} {S H : Summary}
+    {E B : List (Nat × List Cond × Summary)} {V : Valuation} (hF : V.fn = fn)
+    (hkE : Kernel.pinsKept fn S E (Kernel.paramPins fn) = true)
+    (hkR : Kernel.pinsKept fn H B (Kernel.paramPins fn) = true) (n : Nat) {r q : Nat}
+    (hq : Kernel.paramOf fn r = some q) {v : Val} (hv : V.regs r = some v) :
+    ((Valuation.roundWith c h H B)^[n] (Valuation.roundWith c l S E V)).regs r = some v := by
+  obtain ⟨hPE, hSE⟩ := Kernel.paramPins_kept hkE hq
+  obtain ⟨hPR, hSR⟩ := Kernel.paramPins_kept hkR hq
+  have h1 : (Valuation.roundWith c l S E V).regs r = some v :=
+    Valuation.iterate_regs_keep (c := c) (h := l) hF hPE hSE hv 1
+  have hf1 : (Valuation.roundWith c l S E V).fn = fn :=
+    (Valuation.roundWith_k c l S E 1 V).2.1.trans hF
+  exact Valuation.iterate_regs_keep hf1 hPR hSR h1 n
+
+/-- **The registers naming parameters at a round block's entry**: under `Kernel.loop_regs`'s
+premises, for every register `r` naming a parameter of any type (`hq`) with value
+`v` at `V` (`hv`), `r` is `v` at the entry of the block the header exits to after `n` rounds
+(`Valuation.intoWith c h H` of the head): no `phi` of `fn` and not the header's summary sets `r`
+(`Kernel.paramPins_kept`, `Valuation.intoWith_regs_keep`). For every program and loop. -/
+theorem Kernel.loop_regs_into {fn : Func} {c : Bool} {l h : Nat} {S H : Summary}
+    {E B : List (Nat × List Cond × Summary)} {V : Valuation} (hF : V.fn = fn)
+    (hkE : Kernel.pinsKept fn S E (Kernel.paramPins fn) = true)
+    (hkR : Kernel.pinsKept fn H B (Kernel.paramPins fn) = true) (n : Nat) {r q : Nat}
+    (hq : Kernel.paramOf fn r = some q) {v : Val} (hv : V.regs r = some v) :
+    (((Valuation.roundWith c h H B)^[n] (Valuation.roundWith c l S E V)).intoWith c h H).regs r =
+      some v := by
+  obtain ⟨hPR, hSR⟩ := Kernel.paramPins_kept hkR hq
+  have hH : (H.regs.lookup r).isNone = true := by
+    simp only [List.all_cons, Bool.and_eq_true] at hSR
+    exact hSR.1
+  have hfn : ((Valuation.roundWith c h H B)^[n] (Valuation.roundWith c l S E V)).fn = fn :=
+    (Valuation.roundWith_k c h H B n _).2.1.trans
+      ((Valuation.roundWith_k c l S E 1 V).2.1.trans hF)
+  rw [Valuation.intoWith_regs_keep c hfn hPR h H]
+  show regVal _ (vals _ H.nodes) H.regs r = some v
+  simp only [regVal, Option.isNone_iff_eq_none.1 hH]
+  exact Kernel.loop_regs hF hkE hkR n hq hv
+
 /-- **A loop's entry and rounds keep the parameters' words**: for every flag `c`, kernel `fn`,
 valuation `V` of `fn` (`hF`) whose register naming each integer parameter holds that parameter's
 argument (`hA`), path into a loop `(l, S, E)` and round `(h, H, B)` that keep the registers naming
 parameters (`hkE`, `hkR`: `Kernel.pinsKept` of `Kernel.paramPins fn`) and count `n`, `hA` holds at
 the head after `n` rounds (`Valuation.roundWith c h H B`'s `n`-th iterate of
-`Valuation.roundWith c l S E V`). `Valuation.iterate_regs_keep` once on the entry, then `n`
-times on the round. For every program and loop. -/
+`Valuation.roundWith c l S E V`): `Kernel.loop_regs` at each such register. For every program and
+loop. -/
 theorem Kernel.loop_params {fn : Func} {c : Bool} {l h : Nat} {S H : Summary}
     {E B : List (Nat × List Cond × Summary)} {V : Valuation} (hF : V.fn = fn) {args : List Val}
     (hA : ∀ r q w, Kernel.paramOf fn r = some q → (fn.params[q]?.map (·.ty)) = some (.int w) →
@@ -283,13 +331,7 @@ theorem Kernel.loop_params {fn : Func} {c : Bool} {l h : Nat} {S H : Summary}
           some (.bits w x) := by
   intro r q w hq ht
   obtain ⟨x, hx1, hx2⟩ := hA r q w hq ht
-  obtain ⟨hPE, hSE⟩ := Kernel.paramPins_kept hkE hq
-  obtain ⟨hPR, hSR⟩ := Kernel.paramPins_kept hkR hq
-  have h1 : (Valuation.roundWith c l S E V).regs r = some (.bits w x) :=
-    Valuation.iterate_regs_keep (c := c) (h := l) hF hPE hSE hx2 1
-  have hf1 : (Valuation.roundWith c l S E V).fn = fn :=
-    (Valuation.roundWith_k c l S E 1 V).2.1.trans hF
-  exact ⟨x, hx1, Valuation.iterate_regs_keep hf1 hPR hSR h1 n⟩
+  exact ⟨x, hx1, Kernel.loop_regs (c := c) (h := h) (B := B) hF hkE hkR n hq hx2⟩
 
 /-- **A load's cell addresses along a path from a loop's head**, the conclusion
 `Kernel.accLoop_cell_loop`, `Kernel.accLoop_cell_at`, `Kernel.accLoop_cell_round`,
@@ -834,7 +876,8 @@ theorem WalkWith.of_guard {c : Bool} :
   | V, l, _, S, (l', ds', S') :: _, hg, hd =>
     have h0 : S.exit.dest V (vals V S.nodes) = some l' := hd [] (l', ds', S') ⟨_, rfl⟩
     ⟨hg.1, h0, WalkWith.of_guard (hg.2 h0) fun qs y hq =>
-      hd ((l', ds', S') :: qs) y (by rw [List.cons_append]; exact List.cons_prefix_cons.2 ⟨rfl, hq⟩)⟩
+      hd ((l', ds', S') :: qs) y
+        (by rw [List.cons_append]; exact List.cons_prefix_cons.2 ⟨rfl, hq⟩)⟩
 
 /-- **A counted loop's round at a head below its trip count** (`Kernel.accLoop_cell_ofRound`'s
 `hRn`). For every program `P`, kernel `fn`, flag `c` and result `(C, F)` of `Kernel.loopOf P fn

@@ -138,6 +138,12 @@ numbers alone give (Intrinsic.chooses): no fast-math flags or call-site attribut
 operand or a closed constant (SNode.callAt, at its statement's oracle numbers)); refused (with
 fast-math flags, call-site attributes, or an argument neither an operand nor a closed constant):
 SState.argsOps gives none
+Intrinsic.freduce: Sym.exec_chOnly (an intrinsic whose value its arguments and its step's oracle
+numbers alone give (Intrinsic.chooses): no fast-math flags or call-site attributes, each argument an
+operand or a closed constant (SNode.callAt, at its statement's oracle numbers)); refused (with
+fast-math flags, call-site attributes, or an argument neither an operand nor a closed constant):
+SState.argsOps gives none
+Intrinsic.fma: refused: SState.stmt has no case for a call of it
 Intrinsic.rsqrtApprox: Sym.exec_chOnly (an intrinsic whose value its arguments and its step's oracle
 numbers alone give (Intrinsic.chooses): no fast-math flags or call-site attributes, each argument an
 operand or a closed constant (SNode.callAt, at its statement's oracle numbers)); refused (with
@@ -210,6 +216,7 @@ the block its pointer names (the owner, liveness, space and size), which no node
 checker reads
 Intrinsic.mbarrier: refused: SState.stmt has no case for a call of it
 Intrinsic.bulk: refused: SState.stmt has no case for a call of it
+Intrinsic.ptxFence: refused: SState.stmt has no case for a call of it
 Intrinsic.trap: Sym.exec_argsOnly (llvm.trap, whose node (SNode.callAt) is the abort: its
 obligation holds at no valuation, so no walk through it passes the admission); refused (with
 fast-math flags, call-site attributes, or an argument neither an operand nor a closed constant):

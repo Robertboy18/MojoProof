@@ -12,8 +12,9 @@ declarations the text takes from NVIDIA's headers and the command. The importer 
 `tail` calls (its function has no `alloca` or `byval` parameter) and refuses it at its
 `!nvvm.annotations` entry (which precedes its module flags and `!llvm.ident`), which makes the
 function a kernel by the key `kernel` where this library reads a kernel as `define ptx_kernel` only;
-past it the file holds `!tbaa` attachments, the function attribute `readnone`, `llvm.nvvm.barrier0`
-and `llvm.fma.f32`, none of which this library reads (docs/proofs/torchlean.md).
+past it the file holds `!tbaa` attachments, the function attribute `readnone` and
+`llvm.nvvm.barrier0`, none of which this library reads (docs/proofs/torchlean.md), and
+`llvm.fma.f32`, which it reads since `Intrinsic.fma`.
 
 This module imports no kernel and adds no definition: it pins the importer's first refusal of the
 file, through `mojo_import`, which reads it under `tests/foot` with its `MANIFEST.tsv` digest.

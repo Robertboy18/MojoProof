@@ -22,23 +22,24 @@ at the offsets `gemvOffsets k v`, `bflyOffsets v` then `2 ^ v` times `bflyOffset
   `1, 2, ..., 2 ^ (k + v - 1)`, so lane 0's tree has every virtual lane once (`leaves_bfly`);
 * `Spec.laneFold`: the fold of a step over the cells `pa c` of block `a` and `pb c` of block `b`
   at the columns `c` of a list, from a start (none where a cell does not decode);
-* `Spec.gemvAt l t t' a b c w w' M N lda k v step comb fin init bs₀ bs`: for every `i < M`, cell
-  `i` of `w'` bytes of block `c` of `bs` decodes at `t'` to `fin i` of lane 0's value after the
-  rounds of `comb` at `gemvOffsets k v` from virtual lane `q`'s `laneFold` of `step` from `init`
-  over the columns `stride (2 ^ (k + v)) q` of `0, ..., N - 1` at the cells `i * lda + c` of `a`
-  and `c` of `b` in `bs₀` (false where it is none);
+* `Spec.gemvAt l t t' a b c w w' M N lda ldc k v step comb fin init bs₀ bs`: for every `i < M`,
+  cell `i * ldc` of `w'` bytes of block `c` of `bs` decodes at `t'` to `fin i` of lane 0's value
+  after the rounds of `comb` at `gemvOffsets k v` from virtual lane `q`'s `laneFold` of `step`
+  from `init` over the columns `stride (2 ^ (k + v)) q` of `0, ..., N - 1` at the cells
+  `i * lda + c` of `a` and `c` of `b` in `bs₀` (false where it is none);
 * `Spec.warpMatvec k v u x y i`: the same value on elements, for every carrier `β` with `+`,
   `*`, `0`, widening `u : α → β`, matrix `x : Tensor α [M, N]`, vector `y : Tensor α [N]` and row
   `i`: `bflyRounds (· + ·) (gemvOffsets k v)` of the folds
   `s + u (get2 x i c) * u (y.getScalar c)` from `0` over the strided columns, at lane 0.
 
-Proved, for every layout, types, codecs, blocks, widths, sizes `M`, `N`, strides, lane count
+Proved, for every layout, types, codecs, blocks, widths, sizes `M`, `N`, the matrix's row stride
+`lda`, the destination's row stride `ldc` (1, or a static stride such as 2048), lane count
 `2 ^ k`, vector width `2 ^ v`, step, combination, final map and blocks:
 
 * `Spec.holds_gemv` (bit-exact in the kernel's order): at a step that is `s + u p * u q` on
   encoded values, a combination that is `s + s'` and a final map giving `enc'' (h i s)` at row
   `i`, a source holding `x` at row stride `lda` and one holding `y` give a destination whose cell
-  `i` reads `enc'' (h i (warpMatvec k v u x y i))`. Over FloatLib's `Model fmt` this is the
+  `i * ldc` reads `enc'' (h i (warpMatvec k v u x y i))`. Over FloatLib's `Model fmt` this is the
   kernel's word: every product and add rounded in the accumulator's format, in its lanes' order
   and its tree's (the contraction off, or a contracted kernel at the oracle that fuses nothing);
 * `Spec.warpMatvec_matvec` (over the reals): in every commutative additive monoid with `*`
@@ -91,20 +92,21 @@ def laneFold (l : Layout) (t : Ty) (a b w : Nat) (pa pb : Nat → Nat)
 
 /-- **The warp's gemv spec**, for every layout `l`, types `t` (both sources) and `t'` (the
 destination), blocks `a` (the matrix), `b` (the vector), `c` (the destination), widths `w`, `w'`,
-sizes `M`, `N`, row stride `lda`, lane count `2 ^ k`, vector width `2 ^ v`, step, combination
-`comb` of two lanes' values (its own first), final map `fin` (given the row), start and blocks
-`bs₀`, `bs`: for every `i < M`, cell `i` of `w'` bytes of block `c` of `bs` decodes at `t'` to
+sizes `M`, `N`, row strides `lda` (the matrix) and `ldc` (the destination), lane count `2 ^ k`,
+vector width `2 ^ v`, step, combination `comb` of two lanes' values (its own first), final map
+`fin` (given the row), start and blocks `bs₀`, `bs`: for every `i < M`, cell `i * ldc` of `w'`
+bytes of block `c` of `bs` decodes at `t'` to
 `fin i` of lane 0's value after the rounds of `comb` at `gemvOffsets k v` from virtual lane `q`'s
 `laneFold` from `init` over the columns `stride (2 ^ (k + v)) q` of `0, ..., N - 1` (cell
 `i * lda + c` of `a`, cell `c` of `b`), false where that is none. -/
-def gemvAt (l : Layout) (t t' : Ty) (a b c w w' M N lda k v : Nat)
+def gemvAt (l : Layout) (t t' : Ty) (a b c w w' M N lda ldc k v : Nat)
     (step : Nat → Val → Val → Val → Option Val) (comb : Val → Val → Option Val)
     (fin : Nat → Val → Option Val) (init : Val) (bs₀ bs : Nat → Option Block) : Bool :=
   (List.range M).all fun i =>
     match (bflyRounds (fun x y => x.bind fun p => y.bind (comb p)) (gemvOffsets k v)
         (fun q => laneFold l t a b w (fun c => i * lda + c) id step bs₀ (some init)
           ((stride (2 ^ (k + v)) q (List.finRange N)).map Fin.val)) 0).bind (fin i) with
-    | some r => decide ((cell bs c w' i).bind (l.decode t') = some r)
+    | some r => decide ((cell bs c w' (i * ldc)).bind (l.decode t') = some r)
     | none => false
 
 /-- The warp's matrix-vector value of row `i` on elements, for every carrier `β` with `+`, `*` and
@@ -154,21 +156,23 @@ variable [Storage α]
 maps `enc`, `enc'`, `enc''`, widening `u : α → β` into an accumulator type with `+`, `*`, `0`,
 map `h : Fin M → β → γ` at each row, value step taking `enc' s`, `enc p`, `enc q` to
 `enc' (s + u p * u q)`, combination taking `enc' s`, `enc' s'` to `enc' (s + s')`, final map
-taking `enc' s` at row `i` to `enc'' (h i s)`, blocks, widths, sizes `M`, `N`, stride `lda`, lane
-count `2 ^ k`, vector width `2 ^ v` and tensors `x : Tensor α [M, N]`, `y : Tensor α [N]`:
+taking `enc' s` at row `i` to `enc'' (h i s)`, blocks, widths, sizes `M`, `N`, strides `lda`,
+`ldc`, lane count `2 ^ k`, vector width `2 ^ v` and tensors `x : Tensor α [M, N]`,
+`y : Tensor α [N]`:
 `Spec.gemvAt ... (enc' 0) bs₀ bs`, a source holding `x` at row stride `lda` (`Mat`) and one
-holding `y` (`Holds`) in `bs₀` give, for every `i < M`, a destination cell `i` reading
+holding `y` (`Holds`) in `bs₀` give, for every `i < M`, a destination cell `i * ldc` reading
 `enc'' (h i (warpMatvec k v u x y i))` in `bs`. -/
-theorem holds_gemv [Add β] [Mul β] [Zero β] {a b c w w' M N lda k v : Nat}
+theorem holds_gemv [Add β] [Mul β] [Zero β] {a b c w w' M N lda ldc k v : Nat}
     {step : Nat → Val → Val → Val → Option Val} {comb : Val → Val → Option Val}
     {fin : Nat → Val → Option Val} {u : α → β} {h : Fin M → β → γ} {x : Tensor α [M, N]}
     {y : Tensor α [N]}
     (hop : ∀ r s p q, step r (enc' s) (enc p) (enc q) = some (enc' (s + u p * u q)))
     (hcomb : ∀ s s', comb (enc' s) (enc' s') = some (enc' (s + s')))
     (hfin : ∀ (i : Fin M) s, fin i (enc' s) = some (enc'' (h i s)))
-    (hg : gemvAt l t t' a b c w w' M N lda k v step comb fin (enc' 0) bs₀ bs = true)
+    (hg : gemvAt l t t' a b c w w' M N lda ldc k v step comb fin (enc' 0) bs₀ bs = true)
     (hx : Mat l t enc a w lda x bs₀) (hy : Holds l t enc b w (Shape.size [N]) y bs₀) :
-    ∀ i : Fin M, (cell bs c w' i).bind (l.decode t') = some (enc'' (h i (warpMatvec k v u x y i))) := by
+    ∀ i : Fin M, (cell bs c w' (i.val * ldc)).bind (l.decode t') =
+      some (enc'' (h i (warpMatvec k v u x y i))) := by
   intro i
   have hY : ∀ c : Fin N, (cell bs₀ b w (id c)).bind (l.decode t) = some (enc (y.getScalar c)) :=
     fun c => by

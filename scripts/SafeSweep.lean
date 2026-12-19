@@ -39,9 +39,10 @@ names the revision and the tree (`tree`, `git rev-parse HEAD`). The steps:
    block by block, from after each block's `phi`s (`MojoProof.Sym.phiCount`): a block with no
    collective call by the block checker with both flags (`MojoProof.Sym.summarizeAt true`, with
    `fmul contract`); a block with one by the segment checker at its collective calls
-   (`MojoProof.Sym.pieceStops` with the `alloca` flag, the barrier and the shuffles, which
-   `SState.waitAt` takes), `MojoProof.Sym.summarizePieces` with the `alloca` flag and without
-   `fmul contract` (it has no contract flag), whose segments `Piece.through` runs a thread
+   (`MojoProof.Sym.pieceStops` with the `alloca` flag, the barrier, the shuffles, the warp
+   reductions, the warp barrier and the votes, which
+   `SState.waitAt` takes), `MojoProof.Sym.summarizePieces` with the `alloca` flag and
+   `fmul contract`, whose segments `Piece.through` runs a thread
    through for every program; a call of a function the module defines (with blocks) is a stop
    too (`SState.callOf`, `summarizeCall`, MojoProof/Sym/CallSeg.lean), and its callee is checked
    once per kernel (`calleeRefusal`): every block of it by the block checker at both flags off
@@ -253,16 +254,16 @@ def walkMode (P : Program) (fn : Func) (h : Nat) : String × String := Id.run do
     admission Kernel.admitsWalk at every fuel; no launch, arguments, memory or fuel are chosen")
 
 /-- Where the segment checker refuses block `b` of `fn` from position `p` at the stops `ps`
-(`summarizePieces P fn b.label p ps true`: with the `alloca` flag, without `fmul contract`): at
+(`summarizePieces P fn b.label p ps true true`: with the `alloca` flag and `fmul contract`): at
 the first segment that `summarizePiece` refuses, the first statement there that the block checker
-refuses (`refusalAt true false`) when it is before the segment's call, with `false`, or else the
+refuses (`refusalAt true true`) when it is before the segment's call, with `false`, or else the
 call itself (not as `SState.waitAt` takes it), with `true`; after the last call, the first
 statement the block checker refuses, or the terminator (`b.stmts.size`), with `false`. -/
 def piecesRefusal (P : Program) (fn : Func) (b : LLVM.Block) : Nat → List Nat → Nat × Bool
-  | p, [] => ((refusalAt true false P fn b p).getD b.stmts.size, false)
-  | p, p1 :: ps => match summarizePiece P fn b.label p p1 true with
+  | p, [] => ((refusalAt true true P fn b p).getD b.stmts.size, false)
+  | p, p1 :: ps => match summarizePiece P fn b.label p p1 true true with
     | some _ => piecesRefusal P fn b (p1 + 1) ps
-    | none => match refusalAt true false P fn b p with
+    | none => match refusalAt true true P fn b p with
       | some i => if i < p1 then (i, false) else (p1, true)
       | none => (p1, true)
 
@@ -367,7 +368,7 @@ def attempt (bytes : ByteArray) (sha k : String) : Except String (String × Stri
     let ps := pieceStops P b true
     let r := if ps.isEmpty then
         (summarizeAt true P fn b.label p0 (fun σ tm => σ.exitAt fn b.label tm) true).map (·.exit)
-      else (summarizePieces P fn b.label p0 ps true).map (·.2.exit)
+      else (summarizePieces P fn b.label p0 ps true true).map (·.2.exit)
     match r with
     | some x =>
       succ := (b.label, x.succs) :: succ
@@ -399,10 +400,10 @@ def attempt (bytes : ByteArray) (sha k : String) : Except String (String × Stri
         | none => "terminator"
       let seg := if ps.isEmpty then "" else if !ps.any (isDef P b) then
           if atCall then ", a collective call the segment checker refuses (SState.waitAt),"
-          else ", in a segment between collective calls (summarizePieces, no fmul contract),"
+          else ", in a segment between collective calls (summarizePieces with fmul contract),"
         else if atCall then
           ", a call the segment checker refuses (SState.waitAt, SState.callOf),"
-        else ", in a segment between calls (summarizePieces, no fmul contract),"
+        else ", in a segment between calls (summarizePieces with fmul contract),"
       return ("automation failure",
         oneLine s!"outside the fragment: {op}: block {name b.label}{seg} {t}")
   let succOf (i : Nat) := (succ.lookup i).getD []
@@ -424,9 +425,10 @@ def attempt (bytes : ByteArray) (sha k : String) : Except String (String × Stri
 naive matmul's kernel has its loop at `%46`, and the walk mode applies at its 9 blocks;
 gemv_kernel (the two `shfl.sync.idx` of its entry block and the five `shfl.sync.bfly` of its warp
 reduction) and gevm_kernel (the CTA barrier and five shuffles in one block) have loops and every
-block passes step 2, the reason for collective calls (the run mode applies); the layernorm
-kernel of tests/corpus/layernorm/ (block size 128) is refused inside a segment of block `%151`, at
-the `llvm.maxnum.f32` call of statement 31; the mha_bmm1 kernel of tests/sweep/483e1348/ whose entry
+block passes step 2, the reason for collective calls (the run mode applies), and so has the
+layernorm kernel of tests/corpus/layernorm/ (block size 128; its loop at `%36`, its `fmul
+contract` in segments between collective calls, which step 2 summarizes with the flag on); the
+mha_bmm1 kernel of tests/sweep/483e1348/ whose entry
 block `%9` calls the grid helper `@max_gpu_primitives_grid_contr6A6A6A6A6A6A_2376f9a6514f34bc`, a
 function the module defines, at statement 51, has its loop at `%77`, and every block passes step 2,
 the reason for calls of defined functions. Each a path relative to `tests/corpus/`, the kernel
@@ -452,9 +454,10 @@ def selfTest : List (String × String × String × String) := [
       calls, Piece.through; summarizeAt elsewhere), and the run mode applies"),
   ("layernorm/ln_rowwise_block_t0_r1_ax0_w1_bs128_847b1b53.nvptx.ll",
     "rowwise_block_t0_r1_ax0_w1_bs128_847b1b53",
-    "automation failure", "outside the fragment: fmul: block %151, in a segment between \
-      collective calls (summarizePieces, no fmul contract), at statement 41: %183 = fmul contract \
-      float %177, %177"),
+    "automation failure", "a loop at block %36; collective calls \
+      (@llvm.nvvm.shfl.sync.bfly.i32 30, @llvm.nvvm.barrier.cta.sync.aligned.all 2) in 4 blocks: \
+      every block passes the per-thread block checker (summarizePieces with alloca at those \
+      calls, Piece.through; summarizeAt elsewhere), and the run mode applies"),
   ("../sweep/483e1348/test_mha_sm100_crossp_last_block_mha_bmm1_bfloat16_float32_False_733bcf4c.nvptx.ll",
     "mha_bmm1_bfloat16_float32_False_733bcf4c",
     "automation failure", "a loop at block %77; calls of defined functions \

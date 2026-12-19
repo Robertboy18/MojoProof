@@ -59,6 +59,8 @@ Theorems, for every launch and every logged state (no run premise):
   (`Bridge.WWFree`, the premise of `tsc_ww`), the async interleaving is `AInterleaving.Allowed`
   at the option. `Bridge.wwFree_of_disjoint`: two distinct writes never sharing a byte
   (`Bridge.WWDisjoint`, decidable) suffice.
+* `Bridge.wwFree_of_base`: overlapping writes in trace order at one view and proxy, related by a
+  relation inside base causality within one CTA, do not race (`WWFree`).
 * `Bridge.wwFree_of_ord`: the proxy-aware race check `Bridge.WWOrd` (decidable) gives `WWFree`:
   every two overlapping writes, in trace order, through one proxy at one view and ordered by
   program order or by one barrier synchronization between program-order paths (`Bridge.Ord1`,
@@ -846,11 +848,18 @@ theorem actsIn_write {l : PTX.Label} (h : l.IsWrite) (fp : FenceProxy) :
   unfold PTX.Label.actsIn
   rcases h with h | h <;> rcases e : l.proxy with _ | p <;> simp [h]
 
-/-- **Overlapping writes ordered by the proxy-aware check do not race** (`WWOrd` gives the
-premise `WWFree` of `tsc_ww`), for every option and interleaving: each such pair is in
-proxy-preserved base causality (`Cand.PPBase`) in trace order. -/
-theorem wwFree_of_ord {tr : PTX.Interleaving} (h : WWOrd tr) (o : PTXOptions) :
-    WWFree o tr := by
+/-- **Overlapping writes related by a relation inside base causality do not race** (`WWFree`, the
+premise of `tsc_ww`), for every option, interleaving and relation `R` whose pairs are of one CTA
+and in base causality at every fence proxy reading, when each two overlapping writes in trace
+order have one view and one proxy and are related by `R`: each such pair is in proxy-preserved
+base causality (`Cand.PPBase`) in trace order. -/
+theorem wwFree_of_base {tr : PTX.Interleaving} {R : Fin tr.n → Fin tr.n → Prop}
+    (hR : ∀ {a b}, R a b → ∀ fp, tr.toCand.Base fp a b ∧ (tr.lab a).SameCta (tr.lab b))
+    (h : ∀ w w' : Fin tr.n, w < w' → (tr.lab w).IsWrite → (tr.lab w').IsWrite →
+      (tr.lab w).addr < (tr.lab w').addr + (tr.lab w').size →
+      (tr.lab w').addr < (tr.lab w).addr + (tr.lab w).size →
+      (tr.lab w).view = (tr.lab w').view ∧ (tr.lab w).proxy = (tr.lab w').proxy ∧ R w w')
+    (o : PTXOptions) : WWFree o tr := by
   intro w w' ℓ hw hw' hc hr
   obtain ⟨hne, hb, hb', -⟩ := hc
   have key : ∀ a b : Fin tr.n, a < b → (tr.lab a).IsWrite → (tr.lab b).IsWrite →
@@ -858,13 +867,22 @@ theorem wwFree_of_ord {tr : PTX.Interleaving} (h : WWOrd tr) (o : PTXOptions) :
     intro a b hab ha hb ha' hb'
     obtain ⟨hv, hp, ho⟩ := h a b hab ha hb (by have := ha'.2; have := hb'.2; omega)
       (by have := ha'.2; have := hb'.2; omega)
-    have ho : Ord1 tr a b := by split at ho; exacts [.inr ho, ho]
-    obtain ⟨hB, hC⟩ := base_of_ord1 ho o.fenceProxy
+    obtain ⟨hB, hC⟩ := hR ho o.fenceProxy
     refine .inl ⟨hB, ⟨ℓ, ha', hb'⟩, .inl ⟨hv, .inr ⟨?_, hC⟩⟩⟩
     rw [actsIn_write ha, actsIn_write hb, hp]
   rcases lt_or_gt_of_ne hne with e | e
   · exact hr.1 (key w w' e hw hw' hb hb')
   · exact hr.2.1 (key w' w e hw' hw hb' hb)
+
+/-- **Overlapping writes ordered by the proxy-aware check do not race** (`WWOrd` gives the
+premise `WWFree` of `tsc_ww`), for every option and interleaving: each such pair is `Ord1`
+(`wwFree_of_base`, `base_of_ord1`). -/
+theorem wwFree_of_ord {tr : PTX.Interleaving} (h : WWOrd tr) (o : PTXOptions) :
+    WWFree o tr :=
+  wwFree_of_base (R := Ord1 tr) (fun ho => base_of_ord1 ho)
+    (fun w w' hlt hw hw' h1 h2 =>
+      let ⟨hv, hp, ho⟩ := h w w' hlt hw hw' h1 h2
+      ⟨hv, hp, by split at ho; exacts [.inr ho, ho]⟩) o
 
 /-- Disjoint writes meet the proxy-aware check vacuously, for every interleaving. -/
 theorem ord_of_disjoint {tr : PTX.Interleaving} (h : WWDisjoint tr) : WWOrd tr :=

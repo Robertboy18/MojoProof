@@ -97,8 +97,14 @@ same way, the result type being the intrinsic's (no `bitcast`):
     %e = call float asm "ex2.approx.ftz.f32 $0, $1;", "=f,f"(float %x)
     %e = call float @llvm.nvvm.ex2.approx.ftz.f32(float %x)
 
+The three fences of `PtxFence` (`CvtAsm.fence`) are read the same way, a call with no result:
+
+    call void asm sideeffect "tcgen05.fence::after_thread_sync;", ""()
+    call void @llvm.nvvm.tcgen05.fence.after.thread.sync()
+
 That the template is the intrinsic is trusted, form by form (docs/TRUST.md, T30 for the
-conversions, T32 for the approximate functions, `CvtAsm.approx`). A call with
+conversions, T32 for the approximate functions, `CvtAsm.approx`, T47 and T48 for the fences). A
+call with
 fast-math flags, metadata, argument attributes or types other than the form's is refused with
 the reason, as is a module whose function of the intrinsic's name is not its declaration, and a
 function that already names a local `cvt.k.v`. This module is executable code with no theorems.

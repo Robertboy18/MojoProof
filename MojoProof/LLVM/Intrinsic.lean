@@ -616,6 +616,25 @@ inductive Pure
   | assume
   deriving Repr, Inhabited, BEq
 
+/-- A PTX fence that Mojo writes as inline PTX (`CvtAsm.fence`) and NVVM has as an intrinsic. -/
+inductive PtxFence
+  /-- `tcgen05.fence::before_thread_sync`, `llvm.nvvm.tcgen05.fence.before.thread.sync` (PTX ISA
+  9.5, section 9.7.18.11.1): orders the earlier asynchronous `tcgen05` operations before the later
+  execution ordering operations. -/
+  | tcBefore
+  /-- `tcgen05.fence::after_thread_sync`, `llvm.nvvm.tcgen05.fence.after.thread.sync` (section
+  9.7.18.11.1): orders the later asynchronous `tcgen05` operations after the earlier execution
+  ordering operations. -/
+  | tcAfter
+  /-- `fence.release.sync_restrict::shared::cta.cluster`,
+  `llvm.nvvm.fence.release.sync_restrict.space.cta.scope.cluster` (section 9.7.15.4): a release
+  fence at cluster scope restricted to the operations on the `.shared::cta` space. -/
+  | releaseCta
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The three fences of `PtxFence`. -/
+def PtxFence.all : List PtxFence := [.tcBefore, .tcAfter, .releaseCta]
+
 /-- The supported intrinsic families. Type parameters are the overloaded types of LLVM's name. -/
 inductive Intrinsic
   /-- `llvm.nvvm.read.ptx.sreg.<r>.<d>`, a special register at dimension `d`; for a register
@@ -640,6 +659,13 @@ inductive Intrinsic
   | minmax (signed max : Bool) (t : Ty)
   /-- `llvm.maxnum` and `llvm.minnum` at type `t`: the floating-point maximum or minimum. -/
   | fminmax (max : Bool) (t : Ty)
+  /-- `llvm.vector.reduce.fmax` (`max`) and `llvm.vector.reduce.fmin` at float vector type `t`:
+  the reduction of the elements by `llvm.maxnum` or `llvm.minnum`, in an order LangRef leaves
+  open (`Sem.reduceMaxnum`). -/
+  | freduce (max : Bool) (t : Ty)
+  /-- `llvm.fma` at type `t`, a float scalar or a fixed vector of floats: the fused multiply-add
+  ("'llvm.fma.*' Intrinsic"). -/
+  | fma (t : Ty)
   /-- `llvm.nvvm.rsqrt.approx.ftz.f`, PTX's approximate reciprocal square root on binary32. -/
   | rsqrtApprox
   /-- `llvm.nvvm.rcp.approx.ftz.f`, PTX's approximate reciprocal on binary32. -/
@@ -698,6 +724,9 @@ inductive Intrinsic
   /-- An operation of the async proxy (`Bulk`): a proxy fence, a bulk or tensor copy, the bulk
   prefetch, or the bulk async-group's commit or wait. -/
   | bulk (op : Bulk)
+  /-- A PTX fence of `PtxFence`, which the semantics reads as a step that changes nothing
+  (docs/TRUST.md, T47 and T48). -/
+  | ptxFence (f : PtxFence)
   /-- `llvm.trap`, the abort of the program. -/
   | trap
   /-- A pure intrinsic of `Pure`. -/
@@ -763,6 +792,8 @@ def name : Intrinsic → Option String
   | .minmax s m t =>
     (mangle t).map (s!"llvm.{if s then "s" else "u"}{if m then "max" else "min"}." ++ ·)
   | .fminmax m t => (mangle t).map (s!"llvm.{if m then "maxnum" else "minnum"}." ++ ·)
+  | .freduce m t => (mangle t).map (s!"llvm.vector.reduce.{if m then "fmax" else "fmin"}." ++ ·)
+  | .fma t => (mangle t).map ("llvm.fma." ++ ·)
   | .rsqrtApprox => some "llvm.nvvm.rsqrt.approx.ftz.f"
   | .rcpApprox => some "llvm.nvvm.rcp.approx.ftz.f"
   | .approx f => some f.llvmName
@@ -792,6 +823,9 @@ def name : Intrinsic → Option String
   | .mbarrier .cpArriveNoinc => some "llvm.nvvm.cp.async.mbarrier.arrive.noinc.shared"
   | .mbarrier .fenceInit => some "llvm.nvvm.fence.mbarrier_init.release.cluster"
   | .bulk o => some ("llvm.nvvm." ++ o.suffix)
+  | .ptxFence .tcBefore => some "llvm.nvvm.tcgen05.fence.before.thread.sync"
+  | .ptxFence .tcAfter => some "llvm.nvvm.tcgen05.fence.after.thread.sync"
+  | .ptxFence .releaseCta => some "llvm.nvvm.fence.release.sync_restrict.space.cta.scope.cluster"
   | .trap => some "llvm.trap"
   | .pure p => p.name
 
@@ -899,6 +933,9 @@ def sig : Intrinsic → Option (Ty × List Ty)
   | .warp _ => some (.int 1, [.int 32, .int 1])
   | .minmax _ _ t => if isIntTy t then some (t, [t, t]) else none
   | .fminmax _ t => if isFloatTy t then some (t, [t, t]) else none
+  | .freduce _ t@(.vec n (.fp f)) => if 0 < n then some (.fp f, [t]) else none
+  | .freduce _ _ => none
+  | .fma t => if isFloatTy t then some (t, [t, t, t]) else none
   | .rsqrtApprox | .rcpApprox | .approx _ => some (.fp .float, [.fp .float])
   | .f8x2ToF16x2 _ => some (.vec 2 (.fp .half), [.int 16])
   | .ffToF8x2 _ => some (.int 16, [.fp .float, .fp .float])
@@ -932,6 +969,7 @@ def sig : Intrinsic → Option (Ty × List Ty)
   | .mbarrier .cpArrive | .mbarrier .cpArriveNoinc => some (.void, [.ptr 3])
   | .mbarrier .fenceInit => some (.void, [])
   | .bulk o => o.params.map (.void, ·)
+  | .ptxFence _ => some (.void, [])
   | .trap => some (.void, [])
   | .pure p => p.sig
 
@@ -997,11 +1035,13 @@ data to the cache", PTX ISA 9.5, 9.7.10.28.4.3); the proxy fence orders memory b
 proxies (9.7.15.4), and so do the bulk async-group's commit and wait (9.7.10.28.6.1-2); a copy
 reads and writes through its pointer arguments, completes asynchronously ("a non-blocking
 instruction", 9.7.10.28.4.1 and 9.7.10.28.5.3) and orders other memory (the complete-tx on its
-mbarrier "has .release semantics at the .cluster scope", 9.7.10.28.4.1). -/
+mbarrier "has .release semantics at the .cluster scope", 9.7.10.28.4.1). The PTX fences
+(`PtxFence`) order other memory: the release fence the accesses to `.shared::cta` (9.7.15.4), the
+`tcgen05` fences the asynchronous `tcgen05` operations (9.7.18.11.1). -/
 def effects : Intrinsic → Effects
-  | .sreg .. | .laneid | .minmax .. | .fminmax .. | .rsqrtApprox | .rcpApprox | .approx _
-  | .f8x2ToF16x2 _ | .ffToF8x2 _ | .reduceAnd _ | .extract .. | .stepvector _ | .countZeros ..
-  | .ctpop _ | .fabs _ | .nvvmFabs _ | .prefetchTensormap | .pure _ =>
+  | .sreg .. | .laneid | .minmax .. | .fminmax .. | .freduce .. | .fma _ | .rsqrtApprox | .rcpApprox
+  | .approx _ | .f8x2ToF16x2 _ | .ffToF8x2 _ | .reduceAnd _ | .extract .. | .stepvector _
+  | .countZeros .. | .ctpop _ | .fabs _ | .nvvmFabs _ | .prefetchTensormap | .pure _ =>
     { alone := true, pure := true }
   | .trap => { alone := false, pure := false, aborts := true }
   | .lifetime _ => { alone := true, pure := false, argWrite := true }
@@ -1019,6 +1059,7 @@ def effects : Intrinsic → Effects
   | .bulk o => if o.copies then
       { alone := false, pure := false, argRead := true, argWrite := true, other := true }
     else { alone := false, pure := false, other := true }
+  | .ptxFence _ => { alone := false, pure := false, other := true }
 
 /-- The argument positions (from 0) at which a call of a family member must pass a constant,
 whatever its declaration spells: the second argument of `ctlz` and `cttz` ("'llvm.ctlz.*'
@@ -1063,12 +1104,13 @@ theorem amdName_lifetimeStart {i : Intrinsic} : i.amdName ≠ some "llvm.lifetim
   all_goals simp [amdName] at h
 
 /-- Whether a call of the family member reads its step's float choices (the semantics' oracle,
-MojoProof/Sem/Thread.lean, `intrinsic`): `maxnum` and `minnum` for a NaN result, `rsqrt.approx`,
+MojoProof/Sem/Thread.lean, `intrinsic`): `maxnum` and `minnum` for a NaN result, the reductions
+`vector.reduce.fmax` and `fmin` for their order and a NaN result, `rsqrt.approx`,
 `rcp.approx` and the approximate functions (`Approx`) for their approximate word, and the 8-bit
 conversions and NVVM's `fabs` for a NaN result. -/
 def chooses : Intrinsic → Bool
-  | .fminmax .. | .rsqrtApprox | .rcpApprox | .approx _ | .f8x2ToF16x2 _ | .ffToF8x2 _
-  | .nvvmFabs _ => true
+  | .fminmax .. | .freduce .. | .rsqrtApprox | .rcpApprox | .approx _ | .f8x2ToF16x2 _
+  | .ffToF8x2 _ | .nvvmFabs _ => true
   | _ => false
 
 /-- The family members a declaration `ret @name(params)` could be: every fixed member, and the
@@ -1083,11 +1125,12 @@ def candidates (name : String) (ret : Ty) (params : List Ty) : List Intrinsic :=
     cpAsyncWait false, cpAsyncWait true, prefetchTensormap, trap] ++ Approx.all.map approx ++
   [F8.e4m3, .e5m2].flatMap (fun f => [f8x2ToF16x2 f, ffToF8x2 f]) ++
   [Mbar.init, .arrive, .arriveExpectTx, .cpArrive, .cpArriveNoinc, .fenceInit].map mbarrier ++
-  Bulk.all.map bulk ++
+  Bulk.all.map bulk ++ PtxFence.all.map ptxFence ++
   [Shfl.bfly, .idx, .up, .down].map shfl ++ Redux.all.map redux ++
   [WarpOp.sync, .all, .any, .uni, .ballot, .elect].map warp ++ Bar.all.map bar ++
   bools.flatMap (fun s => bools.map fun m => minmax s m ret) ++
-  bools.map (fminmax · ret) ++ bools.map lifetime ++ bools.map ldmatrix ++
+  bools.map (fminmax · ret) ++ bools.map (freduce · p) ++ [fma ret] ++ bools.map lifetime ++
+  bools.map ldmatrix ++
   [reduceAnd p, extract ret p, stepvector ret] ++ bools.map (countZeros · ret) ++
   [ctpop ret, fabs ret, nvvmFabs ret] ++ (Pure.cands ret params).map pure ++
   (Mma.ofName? name).toList.map mma
@@ -1142,6 +1185,7 @@ theorem name_lifetimeStart {i : Intrinsic} :
     | f8x2ToF16x2 f | ffToF8x2 f => cases f <;> exact absurd h (by decide)
     | approx f => cases f <;> exact absurd h (by decide)
     | mbarrier o => cases o <;> exact absurd h (by decide)
+    | ptxFence f => cases f <;> exact absurd h (by decide)
     | bar b =>
       rcases b with a | a | ⟨r, a⟩ | a <;> (try cases r) <;> cases a <;> exact absurd h (by decide)
     | bulk o =>
@@ -1152,12 +1196,12 @@ theorem name_lifetimeStart {i : Intrinsic} :
       · simp only [name, Option.map_eq_some_iff] at h
         obtain ⟨_, -, h⟩ := h
         exact absurd (pre_of_eq h) (by decide)
-    | fminmax m t | countZeros m t =>
+    | fminmax m t | countZeros m t | freduce m t =>
       cases m <;>
       · simp only [name, Option.map_eq_some_iff] at h
         obtain ⟨_, -, h⟩ := h
         exact absurd (pre_of_eq h) (by decide)
-    | reduceAnd t | stepvector t | ctpop t | fabs t | nvvmFabs t =>
+    | reduceAnd t | stepvector t | ctpop t | fabs t | nvvmFabs t | fma t =>
       simp only [name, Option.map_eq_some_iff] at h
       obtain ⟨_, -, h⟩ := h
       exact absurd (pre_of_eq h) (by decide)

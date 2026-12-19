@@ -23,8 +23,11 @@ MojoProof.Kernels.repeatTorch	MojoProof.Kernels.repeatEmit.prog	repeat_interleav
 MojoProof.Kernels.repeat_safe	MojoProof.Kernels.repeatEmit.prog	repeat_interleave_emit_float32_256_038f86d8	safe	-
 MojoProof.Kernels.repeat_safe.sound_of	MojoProof.Kernels.repeatEmit.prog	repeat_interleave_emit_float32_256_038f86d8	summary	-
 MojoProof.Kernels.setBufAt.safe_at	MojoProof.Kernels.setBuf.prog	nn_attention_gpu_mla_set_buf6A6A6A6A6A6A6A6A_ebe44f31e66accaa	safe	-
+MojoProof.Kernels.setBufFill	MojoProof.Kernels.setBuf.prog	nn_attention_gpu_mla_set_buf6A6A6A6A6A6A6A6A_ebe44f31e66accaa	unclassified	-
+MojoProof.Kernels.setBufFull	MojoProof.Kernels.setBuf.prog	nn_attention_gpu_mla_set_buf6A6A6A6A6A6A6A6A_ebe44f31e66accaa	unclassified	-
 MojoProof.Kernels.setBufSound	MojoProof.Kernels.setBuf.prog	nn_attention_gpu_mla_set_buf6A6A6A6A6A6A6A6A_ebe44f31e66accaa	unclassified	-
 MojoProof.Kernels.setBufTorch	MojoProof.Kernels.setBuf.prog	nn_attention_gpu_mla_set_buf6A6A6A6A6A6A6A6A_ebe44f31e66accaa	unclassified	-
+MojoProof.Kernels.setBufZeros	MojoProof.Kernels.setBuf.prog	nn_attention_gpu_mla_set_buf6A6A6A6A6A6A6A6A_ebe44f31e66accaa	unclassified	-
 MojoProof.Kernels.setBuf_safe	MojoProof.Kernels.setBuf.prog	nn_attention_gpu_mla_set_buf6A6A6A6A6A6A6A6A_ebe44f31e66accaa	safe	-
 MojoProof.Kernels.setBuf_safe.sound_of	MojoProof.Kernels.setBuf.prog	nn_attention_gpu_mla_set_buf6A6A6A6A6A6A6A6A_ebe44f31e66accaa	summary	-
 MojoProof.Kernels.vadd.correct	MojoProof.Kernels.vadd.prog	vector_addition_vector_addition6A6A_793e5fe36a195e73	correct	MojoProofTest.ElemSep.vadd_sep
@@ -58,6 +61,12 @@ MojoProofTest.FootBase.dsx_safe.sound_of	MojoProofTest.FootBase.dsx.prog	dead_se
 MojoProofTest.FootBase.lit1_safe	MojoProofTest.FootBase.lit1.prog	base_bcast	safe	-
 MojoProofTest.FootBase.lit1_safe.sound_of	MojoProofTest.FootBase.lit1.prog	base_bcast	summary	-
 MojoProofTest.FootBase.safe7	MojoProofTest.FootBase.bcast.prog	base_bcast	safe	-
+MojoProofTest.FootEntry.naiveSm100_safe_in	MojoProofTest.FootExit.naiveSm100.prog	matmul_kernel_naive_float32_float32_float32_True_16_e009eac9	safe	-
+MojoProofTest.FootEntry.off_safe_in	MojoProofTest.Nightly.naiveOffNew.prog	matmul_kernel_naive_float32_float32_float32_True_16_343aedc5	safe	-
+MojoProofTest.FootExit.naiveSm100_safe	MojoProofTest.FootExit.naiveSm100.prog	matmul_kernel_naive_float32_float32_float32_True_16_e009eac9	safe	-
+MojoProofTest.FootExit.off_safe_exits	MojoProofTest.Nightly.naiveOffNew.prog	matmul_kernel_naive_float32_float32_float32_True_16_343aedc5	safe	-
+MojoProofTest.FootExit.off_safe_paths	MojoProofTest.Nightly.naiveOffNew.prog	matmul_kernel_naive_float32_float32_float32_True_16_343aedc5	safe	-
+MojoProofTest.FootExit.off_safe_split	MojoProofTest.Nightly.naiveOffNew.prog	matmul_kernel_naive_float32_float32_float32_True_16_343aedc5	safe	-
 MojoProofTest.FootFams.v16_at	MojoProofTest.v16.prog	vector_addition_vector_addition6A6A_b15c0625d18bfb81	safe	-
 MojoProofTest.FootFams.v16_safe	MojoProofTest.v16.prog	vector_addition_vector_addition6A6A_b15c0625d18bfb81	safe	-
 MojoProofTest.FootFams.vb16_at	MojoProofTest.vb16.prog	vector_addition_vector_addition6A6A_de5bc266e6b76899	safe	-

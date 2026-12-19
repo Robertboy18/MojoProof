@@ -543,6 +543,9 @@ MojoProof.Sym.tacticMojo_pre
 # the entry check's tactic, the default of every entry premise `hfn` and the argument the
 # commands pass for it; its parser declaration is used only by the macro (MojoProof/Sym/Entry)
 MojoProof.Sym.tacticMojo_entry
+# the fill commands' parser declarations, used only by their macros (MojoProof/Kernels/FootSoundFill)
+MojoProof.Sym.mojoFill
+MojoProof.Sym.mojoFull
 # layout laws (MojoProof/Core/Layout/)
 MojoProof.Core.Layout.Lay.compose
 MojoProof.Core.Layout.Lay.call_add
@@ -978,6 +981,38 @@ MojoProof.Bridge.ofBulk_clausesJ
 # one, at every logged state, with no premise on the pseudo-threads (MojoProof/Bridge/AsyncJob;
 # MojoProofTest/BridgeJob evaluates it at two copies in flight)
 MojoProof.Bridge.ofBulk_po_atJob
+# the per-job race check gives the existing check and the fixed one, at every launch
+# (MojoProof/Bridge/JobRace, MojoProof/Bridge/JobFix)
+MojoProof.Sem.Kernel.ABulkOrdJ.ord
+MojoProof.Sem.Kernel.ABulkOrdJ.fix
+# the per-job race check over every logged state of a kernel, the premise ABulkOrdJ.ord and
+# ABulkOrdJ.fix read; only they, inside its namespace, mention it (MojoProof/Bridge/JobRace)
+MojoProof.Sem.Kernel.ABulkOrdJ
+# the converse fails: two overlapping writes of two jobs, the later the first write of its weak
+# job, race in the per-job candidate whatever synchronizes them (MojoProof/Bridge/JobRace;
+# MojoProofTest/BridgeJob evaluates JobRace at the re-armed mbarrier kernel, which passes WWOrd)
+MojoProof.Bridge.not_wwFree_of_jobRace
+# a kernel passing the fixed per-job check (the issue's arrive synchronizes with a wait of the
+# job's pseudo-thread) has an allowed fixed image at every logged state (MojoProof/Bridge/JobFix)
+MojoProof.Bridge.kernel_agrid_bulkF
+# the fixed per-job check over every logged state of a kernel, the premise kernel_agrid_bulkF
+# reads (MojoProof/Bridge/JobFix)
+MojoProof.Sem.Kernel.ABulkOrdF
+# in the fixed image the issuing thread's program order before an issue is in base causality
+# with the job's events after it (MojoProof/Bridge/JobFix)
+MojoProof.Bridge.base_issue
+# in the fixed image two copies in flight are not in program order (MojoProof/Bridge/JobFix)
+MojoProof.Bridge.not_po_jobs
+# the fixed check holds when each write overlapping a later one is ordered before it or before
+# the issue of its job, in the fixed image (MojoProof/Bridge/JobFix)
+MojoProof.Bridge.ordT_of_issue
+# the old per-job check gives the fixed one when no issue is a barrier event
+# (MojoProof/Bridge/JobFix)
+MojoProof.Bridge.ordT_of_ordJ
+# elect.sync's nosync and willreturn, the promises the call check accepts on its declaration:
+# a completed elect.sync resumes threads and changes no memory, event or object, for every choice
+# of the elected lane (MojoProof/Sem/ElectStep, B8821)
+MojoProof.Sem.OGrid.fire_elect_mem
 #lane-B
 # the forms for an intrinsic whose value its arguments alone give (Intrinsic.argsOnly), kept as
 # corollaries of the chooser forms (Intrinsic.chOnly) that the block checker's proofs read
@@ -1038,6 +1073,28 @@ MojoProof.Sem.Spec.gemm_cell
 # and its reading over exact arithmetic (TorchLean's matrix-vector entry)
 MojoProof.Sem.Spec.holds_gemv
 MojoProof.Sem.Spec.warpMatvec_matvec
+# the NHWC convolution in the kernel's fold order (MojoProof/Kernels/SpecConv.lean) and its reading over
+# a commutative semiring as TorchLean's Tensor.conv (SpecConvTorch.lean): read by the
+# conv2d_gpu_naive_nhwc_rscf sweep rows' files (scripts/sweep_sound.py conv), not in the tree
+MojoProof.Sem.Kernel.Sound.conv
+MojoProof.Sem.Spec.convK_conv
+# the chunked serial scans against TorchLean's cumsum (MojoProof/Kernels/SpecChunkScan.lean): read by the
+# chunked cumsum_serial sweep rows' files (scripts/sweep_sound.py cscan*), not in the tree
+MojoProof.Sem.Spec.holds_chunkCumsumMapRev
+MojoProof.Sem.Spec.holds_chunkCumsumMapExcl
+MojoProof.Sem.Spec.holds_chunkCumsumMapExclRev
+# the filter to NK transpose against TorchLean's pad of the reshaped permute
+# (MojoProof/Kernels/SpecFilterNK.lean): read by the conv2d_transpose_filter_to_nk sweep rows' files
+# (scripts/sweep_sound.py nk), not in the tree
+MojoProof.Sem.Kernel.Sound.permutePad
+# the lane-tree dot product order's evaluation as the kernel's steps and its reading as TorchLean's
+# Tensor.sum (MojoProof/Kernels/SpecLaneTree.lean), and the gemm spec at the lane-tree order against
+# TorchLean's Tensor.matmul (MojoProof/Kernels/SpecGemmTree.lean): no sweep row or proof reads them
+# yet (B8842)
+MojoProof.Float.eval_laneTree_rounds
+MojoProof.Float.eval_laneTree_sum
+MojoProof.Sem.Spec.gemmTreeAt_matmul
+MojoProof.Sem.Spec.bmmTreeAt_gemm
 #lane-C
 # the ring invariant's start, a round's arrivals, the waits before and after the phase completes,
 # the invariant along the loop and the stages' disjoint buffers, which the pipelined-loop proofs
@@ -1094,6 +1151,31 @@ MojoProof.Sym.Kernel.footLoopOf_covers
 MojoProof.Sym.Kernel.safe_of_foot_loop_run
 MojoProof.Sym.Kernel.loopRunOf_sound
 MojoProof.Sym.Kernel.intArgsOk_sound
+# the early exits beside a counted loop's chain (Kernel.exitsOf) run to ret keeping the
+# footprint's invariant, the first disjunct of Kernel.safe_of_foot_paths' per-thread premise, which
+# MojoProofTest/FootExit.lean reads at one kernel and no library proof reads yet
+# (MojoProof/Kernels/FootExit)
+MojoProof.Sym.Kernel.retWith_exits
+# a counted loop's kernel with early exits is safe at every launch of its footprint's test from the
+# guard of the path in and the rounds (Kernel.SplitRest), its decided premises Kernel.splitCheck,
+# and the command mojo_split writing it per kernel, which MojoProofTest/FootExit.lean runs at one
+# kernel (MojoProof/Kernels/FootExit)
+MojoProof.Sym.Kernel.safe_of_split
+MojoProof.Sym.mojoSplit
+# the same from the rounds alone (Kernel.LoopIn), the guard of the path in at every thread's entry
+# proved for every launch shape (Kernel.Foot.entry_guard) when Kernel.entryIn accepts the kernel,
+# and the command mojo_split_in writing it per kernel, which MojoProofTest/FootEntry.lean runs at
+# two kernels (MojoProof/Kernels/FootEntry)
+MojoProof.Sym.Kernel.safe_of_split_in
+MojoProof.Sym.mojoSplitIn
+# A path's guard from its first block's exit when that block's obligations are its exit
+# condition's (a counted loop's header): the header's part of each round's guard, for the rounds'
+# premise of Kernel.loopRun_of (MojoProof/Kernels/FootExit)
+MojoProof.Sym.Kernel.pathGuard_head
+# a counted loop's run from its rounds' premises without the rounds before each round
+# (Kernel.loopRun_of_prior with them unused), the form of loopRun_of_tail before s193
+# (MojoProof/Kernels/FootExit)
+MojoProof.Sym.Kernel.loopRun_of_tail
 # each float scalar parameter's register holds a float of its type at the start and along a run,
 # and floatAt_val's premise on the path's start at the floats with those parameters added, which a
 # footprint reader adding Kernel.floatParams to its floats (not yet written) will read
@@ -1101,3 +1183,22 @@ MojoProof.Sym.Kernel.intArgsOk_sound
 MojoProof.Sym.Kernel.Foot.Pre.float_regs
 MojoProof.Sym.Kernel.floatParams_run
 MojoProof.Sym.Kernel.floatParams_acc
+# the pad and strided partial-sum transfers to TorchLean's Tensor.pad and narrowed sum over the
+# outer axis (MojoProof/Kernels/SpecPad.lean, SpecPartialsAt.lean): read by the padded_copy_w4 and
+# blockwise_scaled_fp8_nvidia_partials_reduce sweep rows' files (scripts/sweep_sound.py pad,
+# partials), not in the tree
+MojoProof.Sem.Kernel.Sound.pad
+MojoProof.Sem.Kernel.Sound.partialsMap
+# the bulk copy's declaration promises kept by its steps (B7881): the issuing step changes no memory
+# or object (nosync) and a landing reads only its source and writes only its destination and its
+# mbarrier's object (memory(argmem: readwrite), writeonly, readonly), the facts the call check's
+# Intrinsic.keeps and Intrinsic.keepsAt read (TRUST T46), which no proof reads yet
+# (MojoProof/Sem/BulkStep)
+MojoProof.Sem.AGrid.advance_bulk_mem
+MojoProof.Sem.AGrid.landBulk_mem
+# each logged successor AGrid.lsuccs lists is a step's, the soundness direction of the list, beside
+# the completeness AGrid.lcloses_sound reads (MojoProof/Bridge/BulkSucc)
+MojoProof.Sem.AGrid.lsuccs_step
+# the max and min reductions with the IEEE operation at every node of every schedule, the instance
+# of exists_reduceMaxnum that no proof reads yet (MojoProof/Sem/FloatReduce, B9000)
+MojoProof.Sem.exists_reduceMaxnum_extremum

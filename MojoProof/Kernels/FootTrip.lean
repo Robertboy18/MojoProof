@@ -20,7 +20,12 @@ it, for every program, kernel and flag:
 * `Kernel.tripOf_eval`: the bound's value at the head of the loop is the trip's value;
   `Kernel.loopOf_trip`: what `Kernel.loopOf` reads of the bound; `Kernel.loopOf_counter_args`:
   `Kernel.loopOf_counter` with `hT` proved, on a path into the loop whose blocks before its last
-  enter no block with `phi`s (`Kernel.flat`) and arguments the parameters' registers hold.
+  enter no block with `phi`s (`Kernel.flat`) and arguments the parameters' registers hold;
+* the latch's add: `Kernel.intBin_add_wrap` (an `add` without `nuw` and `nsw` is the wrapping
+  sum, never `poison`), `Kernel.ctr_succ` and `Kernel.ctr_succ_int` (below a trip count under
+  `2 ^ w`, resp. `2 ^ (w - 1)`, the counter's word plus 1 is the word of `n + 1`, whose unsigned,
+  resp. signed, value is `n + 1`), `Kernel.ctr_succ_sTrip` (the same below `Kernel.sTrip q w'`
+  for a counter of width at least `w'`, by `Kernel.sTrip_lt`).
 -/
 
 namespace MojoProof.Sym
@@ -315,10 +320,12 @@ theorem Kernel.tripOf_res {c : Bool} {fn : Func} {V : Valuation} {l : Nat} {ds :
       obtain ⟨qs, -, -, hu⟩ := hb
       simp only [SVal.eval, pure, Except.pure, Except.toOption, Option.some.injEq] at hu
       cases hu
-      exact Kernel.toInt_ofInt_small hi.1 hi.2
+      exact Kernel.toInt_ofInt_small hi.2.1 hi.2.2
     · cases ht
   · split at ht
     · rename_i c₁ x w' hn
+      have ht : Kernel.tripWord fn fuel w₀ c₁ x = some trip := by
+        split at ht <;> first | exact ht | cases ht
       obtain ⟨qs, j, hq, hc, -, hu⟩ := Kernel.nodeOf_res hb hn
       have hu' := Except.eq_ok_of_toOption hu.symm
       simp only [SNode.eval] at hu'
@@ -387,7 +394,7 @@ theorem Kernel.tripOf_eval {c : Bool} {fn : Func} {V : Valuation} (hF : V.fn = f
     split at ht
     · rename_i hi
       cases ht
-      exact Kernel.toInt_ofInt_small hi.1 hi.2
+      exact Kernel.toInt_ofInt_small hi.2.1 hi.2.2
     · cases ht
   | _ => simp [Kernel.boundVal] at hb
 
@@ -469,5 +476,63 @@ theorem Kernel.loopOf_counter_args {P : Program} {fn : Func} {c : Bool} {C : Loo
     exact hk.1
   have hT := Kernel.tripOf_eval (c := c) (ds := C.ds) hF (Kernel.flat_dropLast hE) hA hk' ht hbv
   exact Kernel.loopOf_counter hl hL hF hB hT hin hpin n hR
+
+/-- **`add` without `nuw` and `nsw` wraps**: for every width `w`, flags `fl` with neither and
+words `a`, `b` of width `w`, `intBin` gives the word `a + b` (the sum modulo `2 ^ w`), not
+`poison`. -/
+theorem Kernel.intBin_add_wrap {w : Nat} {fl : IntFlags} (hu : fl.nuw = false)
+    (hs : fl.nsw = false) (a b : BitVec w) :
+    intBin w .add fl (.bits w a) (.bits w b) = .ok (.bits w (a + b)) := by
+  simp only [intBin, and_self, dite_true, BitVec.cast_eq, intBits, hu, hs, Bool.false_and,
+    Bool.or_false, Bool.false_eq_true, ↓reduceIte]
+  rfl
+
+/-- **The counter's add below the trip count does not overflow**: for every width `w`, count `n`
+and trip count `t` with `n < t < 2 ^ w`, the word of `n` plus 1 is the word of `n + 1`, and its
+unsigned value is `n + 1`. -/
+theorem Kernel.ctr_succ {w n t : Nat} (hn : n < t) (ht : t < 2 ^ w) :
+    BitVec.ofNat w n + 1 = BitVec.ofNat w (n + 1) ∧ (BitVec.ofNat w (n + 1)).toNat = n + 1 := by
+  have hl : (BitVec.ofNat w (n + 1)).toNat = n + 1 := by
+    simp only [BitVec.toNat_ofNat]
+    exact Nat.mod_eq_of_lt (by omega)
+  refine ⟨BitVec.eq_of_toNat_eq ?_, hl⟩
+  rw [hl, BitVec.toNat_add, BitVec.toNat_ofNat]
+  show (n % 2 ^ w + 1 % 2 ^ w) % 2 ^ w = n + 1
+  rw [Nat.mod_eq_of_lt (a := n) (by omega), Nat.mod_eq_of_lt (a := 1) (by omega),
+    Nat.mod_eq_of_lt (by omega)]
+
+/-- **The counter's add below a signed trip count does not overflow signed**: for every width
+`w > 0`, count `n` and trip count `t` with `n < t < 2 ^ (w - 1)`, the signed value of the word of
+`n + 1` is `n + 1` (a signed comparison of the next counter reads `n + 1`). -/
+theorem Kernel.ctr_succ_int {w n t : Nat} (hn : n < t) (ht : t < 2 ^ (w - 1)) (hw : 0 < w) :
+    (BitVec.ofNat w (n + 1)).toInt = n + 1 := by
+  have h2 : 2 ^ w = 2 * 2 ^ (w - 1) := by
+    rw [← Nat.pow_succ']
+    congr 1
+    omega
+  have hl : (BitVec.ofNat w (n + 1)).toNat = n + 1 := by
+    simp only [BitVec.toNat_ofNat]
+    exact Nat.mod_eq_of_lt (by omega)
+  have hs : 2 * (n + 1) < 2 ^ w := by omega
+  rw [BitVec.toInt_eq_toNat_cond, hl]
+  simp only [hs, ↓reduceIte]
+  push_cast
+  rfl
+
+/-- **The counter's add below `Kernel.sTrip` does not overflow**, for every argument list `args`,
+position `q`, trip width `w'`, counter width `w > 0` with `w' ≤ w` and count `n` below
+`(Kernel.sTrip q w').eval args` (a round of a loop whose trip is `Kernel.sTrip q w'`, as at
+`off` and e009eac9 with `w' = 32` and a 64-bit counter): the counter's word of `n` plus 1 is the
+word of `n + 1`, whose unsigned and signed values are `n + 1` (`Kernel.sTrip_lt`,
+`Kernel.ctr_succ`, `Kernel.ctr_succ_int`). -/
+theorem Kernel.ctr_succ_sTrip {args : List Val} {q w' w n : Nat} (hw : 0 < w) (hle : w' ≤ w)
+    (hn : n < (Kernel.sTrip q w').eval args) :
+    BitVec.ofNat w n + 1 = BitVec.ofNat w (n + 1) ∧ (BitVec.ofNat w (n + 1)).toNat = n + 1 ∧
+      (BitVec.ofNat w (n + 1)).toInt = n + 1 := by
+  have h1 := Kernel.sTrip_lt args q w'
+  have h2 : 2 ^ (w' - 1) ≤ 2 ^ (w - 1) := Nat.pow_le_pow_right (by omega) (by omega)
+  have h3 : 2 ^ (w - 1) < 2 ^ w := Nat.pow_lt_pow_right (by omega) (by omega)
+  exact ⟨(Kernel.ctr_succ hn (by omega)).1, (Kernel.ctr_succ hn (by omega)).2,
+    Kernel.ctr_succ_int hn (by omega) hw⟩
 
 end MojoProof.Sym

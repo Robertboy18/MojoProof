@@ -11,8 +11,10 @@ and the interpreter on `llvm.assume`.
 * Recognized by name and signature, at the shapes of the sweep's files: `llvm.nvvm.prmt`,
   `llvm.vector.insert.v16i16.v8i16`, `llvm.vector.reduce.or.v8i1`, `llvm.is.fpclass.f32`,
   `llvm.vector.interleave2.v8i32`, `llvm.vector.deinterleave2.v8f32`,
-  `llvm.vector.splice.right.v4f32`, `llvm.copysign.f32`, `llvm.assume`; refused: the float
-  choosers not in the table (`llvm.fma.f32`, `llvm.vector.reduce.fmax.v8f32`, `llvm.floor.f32`),
+  `llvm.vector.splice.right.v4f32`, `llvm.copysign.f32`, `llvm.assume`, and outside `Pure`
+  `llvm.fma` (`Intrinsic.fma`) at `f32`, `f16`, `bf16`, `f64` and `v2f32`; refused: `llvm.fma.i32`,
+  the float choosers not in the table (`llvm.floor.f32`; `llvm.vector.reduce.fmax` is read,
+  MojoProofTest/FloatReduce.lean),
   `llvm.nvvm.wgmma.fence.sync.aligned`, an `or` reduction of floats, an interleave of halves of
   the wrong length, an insert of a subvector longer than its vector, and `deinterleave9`.
 * Values: `prmt` in the generic form (byte selection and sign replication), `insert` (and poison
@@ -58,9 +60,12 @@ open MojoProof.Sem.Witness (int)
 #guard Intrinsic.ofDecl "llvm.copysign.f32" (.fp .float) [.fp .float, .fp .float] ==
   some (.pure (.copysign (.fp .float)))
 #guard Intrinsic.ofDecl "llvm.assume" .void [.int 1] == some (.pure .assume)
+#guard [Ty.fp .float, .fp .half, .fp .bfloat, .fp .double, .vec 2 (.fp .float)].all fun t =>
+  (Intrinsic.mangle t).any fun m => Intrinsic.ofDecl ("llvm.fma." ++ m) t [t, t, t] == some (.fma t)
+#guard Intrinsic.ofDecl "llvm.fma.v2f32" (.vec 2 (.fp .float))
+  [.vec 2 (.fp .float), .vec 2 (.fp .float), .vec 2 (.fp .float)] == some (.fma (.vec 2 (.fp .float)))
 -- still refused
-#guard Intrinsic.ofDecl "llvm.fma.f32" (.fp .float) [.fp .float, .fp .float, .fp .float] == none
-#guard Intrinsic.ofDecl "llvm.vector.reduce.fmax.v8f32" (.fp .float) [.vec 8 (.fp .float)] == none
+#guard Intrinsic.ofDecl "llvm.fma.i32" (.int 32) [.int 32, .int 32, .int 32] == none
 #guard Intrinsic.ofDecl "llvm.floor.f32" (.fp .float) [.fp .float] == none
 #guard Intrinsic.ofDecl "llvm.nvvm.wgmma.fence.sync.aligned" .void [] == none
 #guard Intrinsic.ofDecl "llvm.vector.reduce.or.v4f32" (.fp .float) [.vec 4 (.fp .float)] == none

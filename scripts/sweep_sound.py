@@ -3,7 +3,7 @@
 kernel's op family, a generated `Kernel.Sound` theorem at a value spec, and its check.
 
   sweep_sound.py <every.tsv> <kept-dir> <theorems-dir> <out-dir> [--workers N] [--only SHA]
-                 [--table NAME]
+                 [--table NAME] [--carry]
 
 reads <every.tsv> (the columns of searched.tsv: file, sha256, kernel, revision, outcome, reason,
 theorem, ...), takes its rows whose outcome is `proved`, and for each:
@@ -12,7 +12,9 @@ theorem, ...), takes its rows whose outcome is `proved`, and for each:
   digest), by the kernel's name `copy` (the FCRS to KRSC filter
   transpose, `cudnn_filter_fcrs_to_krsc` at every vector width, and conv3d's
   `conv3d_transpose_qrscf_to_nk`, the same transpose at the static channels and taps of its
-  IR's index arithmetic, `qrscf`),
+  IR's index arithmetic, `qrscf`, and conv3d's `pack_conv3d_filter_qrscf`, the `[M, K]` to
+  `[K, M]` transpose through a shared tile and a barrier, `pk_tile`, checked in the run mode at
+  `PK_DIMS` by one block of `max(M, K)` squared threads),
   `gather` (`repeat_interleave`'s emit kernel), `fill`
   (`set_buf`, `cumsum_row_chain_clear`), and by its IR `elem` (`elem_op`: no `phi`, no call but
   intrinsics, one binary `fadd`, `fsub`, `fmul` or `fdiv` of a float type, two loads and one
@@ -26,7 +28,9 @@ theorem, ...), takes its rows whose outcome is `proved`, and for each:
   one thread adds the source's cells in index order and stores each prefix's sum, narrowed back
   for a narrow type, `fptrunc`, `trunc`), `scanrev` (`False_True_False`: from the last cell down),
   `scanexcl` (`True_False_False`: each cell stored before its add) and `scanexclrev`
-  (`True_True_False`: both); the chunked scans (last flag `True`) are `none`; by its name
+  (`True_True_False`: both); the chunked scans (last flag `True`) `cscan`, `cscanrev`, `cscanexcl`
+  and `cscanexclrev` (thread `(b D + d) nc + c` scans chunk `c` of the chunk length, an `i32`
+  argument, from the offsets tensor's cell `(b D + d) stride + c`, in the accumulator's type); by its name
   `matmul` (`matmul_kernel_naive` at `float32`, `bfloat16`, `float16` destinations and sources,
   `True` or `False`: thread `(x, y)` folds row `x` of the source A against column `y` of B, or row
   `y` of B for `True`, each factor widened to `float`, into `C[x * ldc + y]`, narrowed back;
@@ -42,8 +46,12 @@ theorem, ...), takes its rows whose outcome is `proved`, and for each:
   `False`: one warp a row, lane `l` folding the columns `32 j + l`, then five `shfl.sync.bfly`
   rounds, lane 0 storing; checked at one warp, `launch2 1 1 32 1`, by `Kernel.admitsRun` and
   `Kernel.safe_of_runs` (`gv_witness`, `gv_safe`), and its `compute_fn` form whose lambda is a
-  chain of casts and of adds or products by a constant after the warp's sum (`gv_tail`); the
-  vector variant and the other lambdas are `none` with `gv_none`'s reason); any other
+  chain of casts and of adds or products by a constant after the warp's sum (`gv_tail`), in
+  the scalar and the vector variant (`gemv_kernel_vector_compute_fn`; a third operand's row
+  is the index of the store into `%0`, or the row kept in a captured `i64` alloca when the store
+  is into `%0`'s struct's pointer at that row, `gv_slot`); the vector variant's other forms and
+  the other lambdas are `none` with
+  `gv_none`'s reason); any other
   kernel is `none` and its row `failed` with that reason (unary
   elementwise kernels and casts have the family spec `Spec.map` and `Kernel.Sound.unary` in
   MojoProof/Kernels/SpecElem.lean, but no Safe row is one, so none is generated);
@@ -105,7 +113,15 @@ theorem, ...), takes its rows whose outcome is `proved`, and for each:
   `scanexcl` cell 0 reading `h 0` and cell `i + 1` entry `i` of the `Tensor.cumsum`, for
   `scanexclrev` cell `n - 1` reading `h 0` and cell `i` entry `i + 1` of the `scanrev` form, by
   `Kernel.Sound.cumsum`, `Kernel.Sound.cumsumMap`, `Kernel.Sound.cumsumMapRev`,
-  `Kernel.Sound.cumsumMapExcl`, `Kernel.Sound.cumsumMapExclRev` (`u = h = id` at one type); for
+  `Kernel.Sound.cumsumMapExcl`, `Kernel.Sound.cumsumMapExclRev` (`u = h = id` at one type), for
+  the chunked scans (MojoProof/Kernels/SpecChunkScan.lean, `Spec.chunkScanAt`) the same four forms
+  for every offsets tensor held at the launch's memory whose entries are the sums of the widened
+  entries before each chunk (`Spec.PrefixOffsets`), by `Kernel.Sound.imp` at
+  `Spec.holds_chunkCumsumMap`, `holds_chunkCumsumMapRev`, `holds_chunkCumsumMapExcl`,
+  `holds_chunkCumsumMapExclRev` (with `--carry`, at an integer accumulator, `BitVec N`, the
+  offsets' premise is instead the sums of the chunk totals before each chunk, the order of
+  Mojo's carries, `Spec.CarryOffsets`, carried to `Spec.PrefixOffsets` by
+  `Spec.prefixOffsets_of_carry_bits`; a float accumulator's premise stays `Spec.PrefixOffsets`); for
   `matmul` (MojoProof/Kernels/SpecGemm.lean, `Spec.gemm` at `Spec.liftDot` of FloatLib's
   `s + u p * u q` in `float` and the final map `Spec.lift` of `mm_tail`'s FloatLib term, or `some`) the
   destination holding at its stride (`Spec.Mat`) TorchLean's
@@ -120,7 +136,16 @@ theorem, ...), takes its rows whose outcome is `proved`, and for each:
   `Spec.mat_transpose` for `True`), an `epilogue_fn`'s destination block 4 (a captured struct's
   layout: its pointer's block, the struct's pointers blocks 4, 5, ... in order, `mm_cap`); by
   `Kernel.Sound.transpose`, `Kernel.Sound.select`, `Kernel.Sound.full`,
-  `Kernel.Sound.zipWith`, `Kernel.Sound.sum`, `Kernel.Sound.sumRev`; both with their axioms pinned by `#guard_msgs`; and `input_<kernel>`,
+  `Kernel.Sound.zipWith`, `Kernel.Sound.sum`, `Kernel.Sound.sumRev`; for `pad` (a padded copy
+  whose input shape is given at run time, `pad_parts`; MojoProof/Kernels/SpecPad.lean,
+  `Spec.padAt` at `pad_witness`'s source `[1, .., 1, 2, 5]` and high padding) the destination
+  holding TorchLean's `Tensor.pad x 0 high 0 v` of the source's tensor `x` when it held
+  `Tensor.full` of `v` before the run, by `Kernel.Sound.pad`; for `partials` (a partial-sum
+  reduction of a `float32` source of `K` partials, `pr_parts`; MojoProof/Kernels/SpecPartialsAt.lean,
+  `Spec.partialsAt` at `pr_witness`'s `[2, S]` source and 8 threads) the destination's first 8
+  cells holding TorchLean's `Tensor.map h (Tensor.reduceOuterAxis Tensor.sum x)` of the source's
+  tensor `x` (`h` the narrowing to the stored type, `id` at `float32`), by
+  `Kernel.Sound.partialsMap`; both with their axioms pinned by `#guard_msgs`; and `input_<kernel>`,
   the non-vacuity of `torch_<kernel>`'s premises at the row's memory: the cells it reads (the
   source, the index block, both sources; for a fill the destination's, the output side) decode,
   so some tensors are held there (`Spec.holds_exists`, `Spec.indices_exists`, `Spec.mat_exists`,
@@ -145,6 +170,7 @@ import argparse
 import concurrent.futures as cf
 import itertools
 import os
+import math
 import re
 import subprocess
 import sys
@@ -196,6 +222,14 @@ SCAN_ARGS = ['.agg [Witness.ptr 1, .agg [.agg [Witness.int 64 1, Witness.int 64 
              '.agg [Witness.ptr 3, .agg [.agg [Witness.int 64 1, Witness.int 64 1], .agg [Witness.int 64 1, .agg []]]]',
              'Witness.int 32 4']
 
+# the chunked cumsum_serial's arguments (the last flag True) at a [1, 4, 1] input and output of
+# strides (4, 1), the offsets a [1, 2] buffer of row stride 2 (row b * D + d, column the chunk) and
+# the chunk length 2: the thread of chunk c (two threads) scans input cells 2 c, 2 c + 1 into
+# output cells 2 c, 2 c + 1 from offset cell c
+CSCAN_ARGS = SCAN_ARGS[:2] + [
+    '.agg [Witness.ptr 3, .agg [.agg [Witness.int 64 1, Witness.int 64 2], .agg [Witness.int 64 2, .agg []]]]',
+    'Witness.int 32 2']
+
 
 def sum_fuel(ir):
     """The walk fuel of a `sum` or `sumrev` check: 16, the 4 iterations' 13 blocks, for a kernel
@@ -237,6 +271,8 @@ def elem_op(ir, loop=False):
 
 
 SCANS = ('scan', 'scanrev', 'scanexcl', 'scanexclrev')   # the serial scans' families
+CSCANS = ('cscan', 'cscanrev', 'cscanexcl', 'cscanexclrev')   # the chunked serial scans' families
+CARRY = False   # --carry: an integer chunked scan's offsets in the carries' order (Spec.CarryOffsets)
 
 
 def family(kernel, sha='', ir=''):
@@ -245,6 +281,8 @@ def family(kernel, sha='', ir=''):
     if sha == VADD_SHA:
         return 'add'
     if 'fcrs_to_krsc' in kernel or 'qrscf_to_nk' in kernel:
+        return 'copy'
+    if re.fullmatch(r'pack_conv3d_filter_qrscf_(float32|bfloat16|float16)_[0-9a-f]+', kernel) and pk_tile(ir):
         return 'copy'
     if 'repeat_interleave_emit' in kernel:
         return 'gather'
@@ -260,6 +298,11 @@ def family(kernel, sha='', ir=''):
     if g:
         return {'False': {'False': 'scan', 'True': 'scanrev'},
                 'True': {'False': 'scanexcl', 'True': 'scanexclrev'}}[g.group(2)][g.group(3)]
+    g = re.fullmatch(r'cumsum_serial_(float32|float64|int32|int64|bfloat16|float16|int8|uint16)'
+                     r'_(True|False)_(True|False)_True_[0-9a-f]+', kernel)
+    if g:   # chunked: each thread one chunk of the axis, from the chunk's offset cell
+        return {'False': {'False': 'cscan', 'True': 'cscanrev'},
+                'True': {'False': 'cscanexcl', 'True': 'cscanexclrev'}}[g.group(2)][g.group(3)]
     if re.fullmatch(r'matmul_kernel_naive_(float32|bfloat16|float16)_(float32|bfloat16|float16)'
                     r'_(float32|bfloat16|float16)_(True|False)_\d+_[0-9a-f]+', kernel):
         return 'matmul'
@@ -269,7 +312,7 @@ def family(kernel, sha='', ir=''):
                         mm_six_layout(ir) or not mm_six_struct(ir)) and (
                         mm_tail(ir, MM_SCALAR) or mm_tail(ir, None, [])):
         return 'matmul'
-    if re.fullmatch(r'gemv_kernel_(?:compute_fn_|vector_)?(float32|bfloat16|float16)_(float32|bfloat16|float16)'
+    if re.fullmatch(r'gemv_kernel_(?:compute_fn_|vector_(?:compute_fn_)?)?(float32|bfloat16|float16)_(float32|bfloat16|float16)'
                     r'_(float32|bfloat16|float16)_(True|False)(?:_\d+)?_[0-9a-f]+', kernel):
         return 'gemv'
     if re.fullmatch(r'gemv_kernel_(?:vector_)?epilogue_fn_(float32|bfloat16|float16)_(float32|bfloat16|float16)'
@@ -278,6 +321,14 @@ def family(kernel, sha='', ir=''):
         return 'gemv'
     if re.match(r'(?:mha_bmm[01]|naive_grouped_matmul_kernel)_', kernel) and bm_witness(kernel, ir, 'ir'):
         return 'bmm'
+    if re.fullmatch(r'padded_copy_(float32|bfloat16|float16)_w4_[0-9a-f]+', kernel) and pad_parts(ir):
+        return 'pad'
+    if re.fullmatch(r'conv2d_transpose_filter_to_nk_(float32|bfloat16|float16)_(True|False)_[0-9a-f]+', kernel) and nk_parts(kernel, ir):
+        return 'nk'
+    if re.fullmatch(r'blockwise_scaled_fp8_nvidia_partials_reduce_(float32|bfloat16)_[0-9a-f]+', kernel) and pr_parts(ir):
+        return 'partials'
+    if re.match(r'conv2d_gpu_naive_nhwc_rscf_(float32|bfloat16|float16)_', kernel) and cv_parts(ir):
+        return 'conv'
     if elem_op(ir, inplace(kernel)):
         return 'elem'
     return 'none'
@@ -355,6 +406,85 @@ def element(ty):
         return (f'BitVec {m.group(1)}', f'(.int {m.group(1)})', f'(Val.bits {m.group(1)})',
                 f'(0 : BitVec {m.group(1)})')
     return None
+
+
+def cs_torch(fam, spec, el, a, mem='MEM'):
+    """The TorchLean relation of a chunked scan's spec (`Spec.chunkScanAt`) and its proof from the
+    spec's `Kernel.Sound` (MojoProof/Kernels/SpecChunkScan.lean), with the input statement and
+    proof, or None: for every source `x : Tensor ty [n]` and offsets `O : Tensor tyA [nc]` held at
+    the launch's memory, each offset the sum from 0 of the widened entries before its chunk (of
+    the reversal for the reversed scans; `Spec.PrefixOffsets`), the destination holds the serial
+    scan's TorchLean form (`Kernel.Sound.imp` at `Spec.holds_chunkCumsumMap`,
+    `holds_chunkCumsumMapRev`, `holds_chunkCumsumMapExcl`, `holds_chunkCumsumMapExclRev`; the
+    forms of `torch`'s scans)."""
+    ty, t, enc, _ = el
+    T = r'(\(\.fp \.\w+\)|\(\.int \d+\))'
+    g = re.fullmatch(rf'Spec\.chunkScanAt \S+ {T} {T} \1 (\d+) (\d+) (\d+) (\d+) (\d+) (\d+) '
+                     r'(id|\(fun k => \d+ - 1 - k\)) (\d+) (\d+) ([01]) (.*) MEM0', spec)
+    if g is None:
+        return None
+    _, tA, src, ob, dst, w, wa, _, _, n, C, _, rest = g.groups()
+    nc = -(-int(n) // int(C))
+    elA = element(re.sub(r'\(\.fp \.(\w+)\)|\(\.int (\d+)\)', lambda m: m.group(1) or f'i{m.group(2)}', tA))
+    if elA is None:
+        return None
+    tyA, _, encA, _ = elA
+    hold, holdA = f'Spec.Holds {a}.prog.layout {t} {enc}', f'Spec.Holds {a}.prog.layout {tA} {encA}'
+    rt = 'Val.float?_ofFloat' if t.startswith('(.fp') else 'Val.bits?_bits'
+    at = f'\n        {mem}.blocks'
+    cs, ax = '⟨0, Nat.zero_lt_one⟩', '[⟨0, Nat.zero_lt_one⟩]'
+    gw = re.fullmatch(r'\(Spec\.liftAcc (\S+ \S+) \S+ \S+ \S+ \S+ \(fun s a => s \+ ([^()]*)\)\) '
+                      r'\(Spec\.lift \S+ \S+ \S+ \S+ \(fun s => ([^()]*)\)\)', rest)
+    if gw:   # a narrow cell widened, scanned in the accumulator, narrowed back
+        dec, u, h = gw.groups()
+        art = 'Val.float?_ofFloat' if dec.startswith('(Val.float?') else 'Val.bits?_bits'
+        hyps = f'(Spec.liftAcc_enc ({art} _) ({rt} _))\n    (Spec.lift_enc ({art} _))'
+        u, h = f'(fun a => {u})', f'(fun s => {h})'
+        zb = re.fullmatch(r'\(Val\.bits\? (\d+)\)', dec)
+        zero = f'(0 : BitVec {zb.group(1)})' if zb else '0'
+        # a float widening's maps given (inferred, the forward scan times out at `isDefEq`)
+        uh = '_ _' if zb else f'{u} {h}'
+    elif tA == t:   # one type: the identity widening and narrowing
+        u, h, hyps, zero, uh = 'id', 'id', f'(Spec.lift2_enc ({rt} _)) (fun _ => rfl)', '0', 'id id'
+    else:
+        return None
+    rev = fam in ('cscanrev', 'cscanexclrev')
+    entry = f'(Tensor.flip x {ax}) (r, PUnit.unit)' if rev else 'x (r, PUnit.unit)'
+    carry = CARRY and tyA.startswith('BitVec')   # the carries' order, at a wrapping sum
+    pre = (f'∀ (x : Tensor ({ty}) [{n}]) (O : Tensor ({tyA}) [{nc}]),\n'
+           f'      {hold} {src} {w} (Shape.size [{n}]) x{at} →\n'
+           f'      {holdA} {ob} {wa} (Shape.size [{nc}]) O{at} →\n'
+           f'      Spec.{"CarryOffsets" if carry else "PrefixOffsets"} {C} {u} (fun r => {entry}) O →\n')
+    dec = f'({a}.prog.layout.decode {t})'
+    if fam == 'cscan':
+        rel = (pre + f'      {hold} {dst} {w} {n}\n        (Tensor.map {h}\n'
+               f'          (Tensor.cumsum (Tensor.map {u} x) {cs})) bs')
+        name, op = 'chunkCumsumMap', 'Tensor.map h ∘ Tensor.cumsum ∘ Tensor.map u (chunked)'
+    elif fam == 'cscanrev':
+        rel = (pre + f'      {hold} {dst} {w} {n}\n        (Tensor.flip (Tensor.map {h}\n'
+               f'          (Tensor.cumsum (Tensor.map {u} (Tensor.flip x {ax})) {cs})) {ax}) bs')
+        name, op = 'chunkCumsumMapRev', 'Tensor.flip [0] ∘ Tensor.map h ∘ Tensor.cumsum ∘ Tensor.map u ∘ Tensor.flip [0] (chunked)'
+    elif fam == 'cscanexcl':
+        rel = (pre + f'      (0 < {n} → (Spec.cell bs {dst} {w} 0).bind {dec} = some ({enc} ({h} {zero}))) ∧\n'
+               f'        ∀ i : Fin {n}, (i : Nat) + 1 < {n} → (Spec.cell bs {dst} {w} (i + 1)).bind {dec} =\n'
+               f'          some ({enc} (Tensor.map {h} (Tensor.cumsum (Tensor.map {u} x) {cs})\n'
+               f'            (i, PUnit.unit)))')
+        name, op = 'chunkCumsumMapExcl', 'Tensor.cumsum one cell on (exclusive, chunked)'
+    else:
+        rel = (pre + f'      (0 < {n} → (Spec.cell bs {dst} {w} ({n} - 1)).bind {dec} = some ({enc} ({h} {zero}))) ∧\n'
+               f'        ∀ i (hi : i + 1 < {n}), (Spec.cell bs {dst} {w} i).bind {dec} =\n'
+               f'          some ({enc} (Tensor.flip (Tensor.map {h} (Tensor.cumsum (Tensor.map {u}\n'
+               f'            (Tensor.flip x {ax})) {cs})) {ax} (⟨i + 1, hi⟩, PUnit.unit)))')
+        name, op = 'chunkCumsumMapExclRev', 'reversed Tensor.cumsum one cell on (exclusive, chunked)'
+    onto = lambda tt: 'Layout.onto_float _ _' if tt.startswith('(.fp') else 'Layout.onto_int _ _'
+    inp = (f'(∃ x : Tensor ({ty}) [{n}], {hold} {src} {w} (Shape.size [{n}]) x{at}) ∧\n'
+           f'    ∃ O : Tensor ({tyA}) [{nc}], {holdA} {ob} {wa} (Shape.size [{nc}]) O{at}')
+    ex = (f'⟨Spec.holds_exists ({onto(t)}) (by decide +kernel),\n'
+          f'    Spec.holds_exists ({onto(tA)}) (by decide +kernel)⟩')
+    us = '' if uh == '_ _' else '(u := {}) (h := {}) '.format(*(('id', 'id') if uh == 'id id' else (u, h)))
+    hP = '(Spec.prefixOffsets_of_carry_bits hP)' if carry else 'hP'
+    return (rel, f'.imp fun _ hb _ _ hx hO hP => Spec.holds_{name} {us}{hyps}\n    (by decide) hb hx hO {hP}',
+            op, inp, ex)
 
 
 def torch(fam, spec, el, a, mem='MEM'):
@@ -475,7 +605,7 @@ def torch(fam, spec, el, a, mem='MEM'):
                  r'(\d+) (\d+) (\d+) (true|false) \(Spec\.liftDot \S+ \S+ \S+ \S+ \S+ \S+ '
                  r'\(fun s p q => s \+ (Model\.cast \S+ \S+ )?p \* ', spec)
     if fam == 'gemv' and spec in GV:   # the warp's order, bit-exact (Spec.holds_gemv)
-        sty, dty, ta, u, h, M, N, v, extra, c, rblk = GV[spec]
+        sty, dty, ta, u, h, M, N, v, extra, c, rblk, lda, ldc = GV[spec]
         ety, st, senc, _ = element(sty)
         uf, hf = f'(fun a => {u})', f'(fun _ s => {h})'
         hfin = ('(fun _ => Spec.lift_enc (Val.float?_ofFloat _))' if h != 's' else '(fun _ _ => rfl)')
@@ -494,16 +624,18 @@ def torch(fam, spec, el, a, mem='MEM'):
                 rx, rin = f' (R : Tensor ({rety}) [{M}, 1])', f'      {rhold} R{at} →\n'
                 hs, us = 'hx hy hR', '_ _ R'   # R named: h reads it
                 rex = f',\n    {mex}'
-                hfin = '(fun i s => Spec.zipCell_enc hR (Val.float?_ofFloat _) (Val.float?_ofFloat _) i 0 s)'
+                # by intro/exact: a term `fun` here elaborates against the stride's literal and overflows
+                # maxRecDepth at a stride of 3072 (B8843); the tactic form unifies at the stated type
+                hfin = '(by intro i s; exact Spec.zipCell_enc hR (Val.float?_ofFloat _) (Val.float?_ofFloat _) i 0 s)'
             else:
                 hfin = f'(fun i s => Spec.lift_coord (Val.float?_ofFloat _) {G} {F} i 0 s)'
         rel = (f'∀ (x : Tensor ({ety}) [{M}, {N}]) (y : Tensor ({ety}) [{N}]){rx},\n'
-               f'      Spec.Mat {a}.prog.layout {st} {senc} 2 {WIDTH[sty]} {N} x{at} →\n'
+               f'      Spec.Mat {a}.prog.layout {st} {senc} 2 {WIDTH[sty]} {lda} x{at} →\n'
                f'      Spec.Holds {a}.prog.layout {st} {senc} 3 {WIDTH[sty]} (Shape.size [{N}]) y{at} →\n'
                + rin +
-               f'      ∀ i : Fin {M}, (Spec.cell bs {c} {WIDTH[dty]} i).bind ({a}.prog.layout.decode {t}) =\n'
+               f'      ∀ i : Fin {M}, (Spec.cell bs {c} {WIDTH[dty]} (i.val * {ldc})).bind ({a}.prog.layout.decode {t}) =\n'
                f'        some ({enc} ({out}))')
-        inp = (f'(∃ x : Tensor ({ety}) [{M}, {N}], Spec.Mat {a}.prog.layout {st} {senc} 2 {WIDTH[sty]} {N} x{at}) ∧\n'
+        inp = (f'(∃ x : Tensor ({ety}) [{M}, {N}], Spec.Mat {a}.prog.layout {st} {senc} 2 {WIDTH[sty]} {lda} x{at}) ∧\n'
                f'    ' + ('(' if extra and extra[0] == 'bias' else '')
                + f'∃ y : Tensor ({ety}) [{N}], Spec.Holds {a}.prog.layout {st} {senc} 3 {WIDTH[sty]} (Shape.size [{N}]) y{at}'
                + (f') ∧\n    ∃ R : Tensor ({rety}) [{M}, 1], {rhold} R{at}' if extra and extra[0] == 'bias' else ''))
@@ -597,6 +729,51 @@ def torch(fam, spec, el, a, mem='MEM'):
                f'    ∃ ind : Tensor (Fin {d}) [{j}], Spec.Indices {ib} ind{at}')
         return (rel, '.select _ _ _', 'Tensor.gather (selectIndices 1)', inp,
                 f'⟨{ex}, Spec.indices_exists (by decide +kernel)⟩')
+    g = re.fullmatch(r'Spec\.padAt (\d+) (\d+) (\d+) (\d+) (\[[\d, ]+\]) (.*) MEM0', spec)
+    if fam == 'pad' and g and t.startswith('(.fp'):
+        src, dst, w, n, S, pads = g.groups()
+        v, P = f'(Model.ofNatBits 7 : {ty})', f'(Shape.pad {S} {pads})'
+        rel = (f'∀ (x : Tensor ({ty}) {S}) (v : {ty}),\n      {hold} {src} {w} (Shape.size {S}) x{at} →\n'
+               f'      {hold} {dst} {w} {n} (Tensor.full {P} v){at} →\n'
+               f'      {hold} {dst} {w} {n}\n        (Tensor.pad x {pads} v) bs')
+        inp = (f'(∃ x : Tensor ({ty}) {S}, {hold} {src} {w} (Shape.size {S}) x{at}) ∧\n'
+               f'    {hold} {dst} {w} {n} (Tensor.full {P} {v}){at}')
+        return (rel, '.pad _ _ _', 'Tensor.pad', inp,
+                f'⟨{ex},\n    Spec.holds_fill (v := {leb(w, 7)}) (by decide +kernel) (by decide +kernel)⟩')
+    g = re.fullmatch(r'Spec\.partialsAt \S+ \(\.fp \.float\) \(\.fp \.(\w+)\) (\d+) (\d+) 4 (\d+) (\d+) (\d+) (\d+) '
+                     r'\(Spec\.lift2 .*\) (some|\(Spec\.lift \S+ \S+ \S+ \S+ \(fun s => (.*)\)\)) '
+                     r'\(Val\.ofFloat \.float 0\) MEM0', spec)
+    if fam == 'partials' and g:
+        dty, src, dst, wd, K, S, N, _, h = g.groups()
+        sty, st, senc, _ = element('float')
+        shold = f'Spec.Holds {a}.prog.layout {st} {senc}'
+        hf = f'(fun s => {h})' if h else 'id'
+        rel = (f'∀ x : Tensor ({sty}) [{K}, {S}],\n      {shold} {src} 4 (Shape.size [{K}, {S}]) x{at} →\n'
+               f'      {hold} {dst} {wd} {N}\n        (Tensor.map {hf} (Tensor.reduceOuterAxis (fun y => Tensor.sum y) x)) bs')
+        inp = f'∃ x : Tensor ({sty}) [{K}, {S}], {shold} {src} 4 (Shape.size [{K}, {S}]) x{at}'
+        hfin = '(Spec.lift_enc (Val.float?_ofFloat _))' if h else '(fun _ => rfl)'
+        return (rel, f'.partialsMap _ _ _ _ _ _ {hf}\n    (Spec.lift2_enc (Val.float?_ofFloat _)) {hfin}',
+                'Tensor.map h ∘ Tensor.reduceOuterAxis Tensor.sum', inp,
+                'Spec.holds_exists (Layout.onto_float _ _) (by decide +kernel)')
+    g = re.fullmatch(r'Spec\.pullOr (\d+) (\d+) (\d+) (\d+) \(Spec\.padRows (\d+) (\d+) \(Spec\.permAt '
+                     r'(\[[\d, ]+\]) (\[[\d, ]+\]) (\[[\d, ]+\])\)\) \(leBytes \d+ 0\) MEM0', spec)
+    if fam == 'nk' and g and t.startswith('(.fp'):
+        src, dst, w, n, K, Kp = map(int, g.groups()[:6])
+        S, O, I = g.groups()[6:]
+        s, out, inv = (list(map(int, re.findall(r'\d+', v))) for v in (S, O, I))
+        m = 1 + max(r for r in (nk_read(s, inv, out, K, Kp, j) for j in range(n)) if r is not None)
+        fin = lambda i: f'⟨{i}, of_decide_eq_true rfl⟩'   # term proofs: no tactic left for `(by decide)` below
+        sw = ' *\n            '.join(f'Equiv.swap{" (α := Fin (Shape.rank " + S + "))" if k == 0 else ""} {fin(i)} {fin(j)}'
+                                     for k, (i, j) in enumerate([(2, 3), (1, 2), (0, 1)] if inv == [1, 2, 3, 0]
+                                                                else [(1, 2), (2, 3)]))
+        sg = f'({sw})'
+        rel = (f'∀ x : Tensor ({ty}) {S},\n      {hold} {src} {w} {m} x{at} →\n'
+               f'      {hold} {dst} {w} {n}\n        (Tensor.pad (Tensor.reshape (Tensor.permute x\n'
+               f'          {sg} {O} (by decide)) [{out[0]}, {K}] (by decide))\n'
+               f'          (fun _ => 0) (Spec.padCols {K} {Kp}) (fun _ => 0) {zero}) bs')
+        inp = f'∃ x : Tensor ({ty}) {S}, {hold} {src} {w} {m} x{at}'
+        return (rel, '.permutePad _ _ _ _ (by decide) _ (by decide) (by decide +kernel)\n'
+                     '    (by decide +kernel)', 'Tensor.pad ∘ Tensor.reshape ∘ Tensor.permute', inp, ex)
     g = re.fullmatch(r'Spec\.fill (\d+) (\d+) (\d+) \(leBytes \d+ 0\)', spec)
     if fam == 'fill' and g:
         dst, w, n = map(int, g.groups())
@@ -670,6 +847,37 @@ def with_scalars(items, vals):
 
 def leb(w, v):
     return f'(leBytes {w} {v})'
+
+
+PK_DIMS = (2, 3)   # a pack_conv3d_filter_qrscf check's [M, K] source (M rows of K cells), its [K, M] destination
+
+
+def pk_tile(ir):
+    """The tile of a `pack_conv3d_filter_qrscf` kernel's IR, the transpose of an `[M, K]` source
+    (the struct argument's pointer) into a `[K, M]` destination (the pointer argument) through a
+    shared tile: the signature (a byval struct, a pointer, the i32 scalars `M`, `K`), the tile
+    `T` (`mul i64 %ctaid, T`), the shared row pitch (`mul i32 %tid, T + 1`), the row steps
+    (`add i64 %tid.y, s` for the steps `s` of `T`), one barrier between four shared stores of
+    global loads and four global stores of shared loads: (T, step), or None when the IR has not
+    that shape."""
+    sig = re.search(r'ptx_kernel void @\w+\(ptr noundef nonnull readonly byval\(\{ ptr, [^)]*\) %0, '
+                    r'ptr noundef %1, i32 noundef %2, i32 noundef %3\)', ir)
+    t = set(re.findall(r'mul i64 %\d+, (\d+)\n', ir + '\n'))
+    pitch = set(re.findall(r'mul i32 %\d+, (\d+)', ir))
+    ty = re.search(r'(%\d+) = zext i32 %\d+ to i64\n\s+(%\d+) = add i64 \1, (\d+)', ir)
+    if not sig or len(t) != 1 or pitch != {str(int(min(t)) + 1)} or ty is None:
+        return None
+    T = int(min(t))
+    steps = sorted(int(x) for x in re.findall(r'add i64 ' + ty.group(1) + r', (\d+)', ir))
+    st = steps[0] if steps else 0
+    if not st or steps != list(range(st, T, st)):
+        return None
+    if (len(re.findall(r'call void @llvm\.nvvm\.barrier', ir)) != 1
+            or len(re.findall(r'^\s+store \w+ %\d+, ptr addrspace\(3\)', ir, re.M)) != T // st
+            or len(re.findall(r'^\s+%\d+ = load \w+, ptr addrspace\(3\)', ir, re.M)) != T // st
+            or len(re.findall(r'^\s+store \w+ %\d+, ptr %\d+', ir, re.M)) != T // st):
+        return None
+    return T, st
 
 
 def qrscf(ir):
@@ -918,7 +1126,8 @@ def mm_ival(ir, v, env):
     fields `v6_<n>` (`mm_six`), the struct fields `f<arg>_<path>` (`mm_try`'s `fv`) and the cells
     of i32 buffers `buf<arg>_<path>` (a list; `bm_root`'s argument and path); the instructions
     read are casts, integer arithmetic (`add`, `sub`, `mul`, `sdiv`, `srem`, `shl`, `ashr`,
-    `lshr`, `and`, `or`, `xor`, `udiv`, `urem`), `icmp`, `select`, loads of those buffers' cells
+    `lshr`, `and`, `or`, `xor`, `udiv`, `urem`), `icmp`, `select`, `smax`, `smin`, the fields
+    `v<arg>_<path>` of a struct argument other than `%6`, loads of those buffers' cells
     and the special registers (`tid` and `ctaid` of `x`, `y`, `z` from the entries `x`, `y`, `z` and
     `ctaid.x`, `ctaid.y`, `ctaid.z`, 0 where absent); None for any other."""
     defs = dict(re.findall(r'^\s+(%\d+) = (.*)$', ir, re.M))
@@ -956,10 +1165,13 @@ def mm_ival(ir, v, env):
                 return None
             q = abs(a) // abs(b) * (1 if (a >= 0) == (b >= 0) else -1) if b else 0
             ua, ub = a & ((1 << int(g.group(2))) - 1), b & ((1 << int(g.group(2))) - 1)
-            r = {'udiv': ua // ub if ub else 0, 'urem': ua % ub if ub else 0,
-                 'add': a + b, 'sub': a - b, 'mul': a * b, 'sdiv': q, 'srem': a - q * b if b else 0,
-                 'shl': a << b, 'ashr': a >> b, 'lshr': (a & ((1 << int(g.group(2))) - 1)) >> b,
-                 'and': a & b, 'or': a | b, 'xor': a ^ b}[g.group(1)]
+            if g.group(1) in ('shl', 'ashr', 'lshr') and b < 0:   # a negative shift count: unread
+                return None
+            r = {'udiv': lambda: ua // ub if ub else 0, 'urem': lambda: ua % ub if ub else 0,
+                 'add': lambda: a + b, 'sub': lambda: a - b, 'mul': lambda: a * b, 'sdiv': lambda: q,
+                 'srem': lambda: a - q * b if b else 0, 'shl': lambda: a << b, 'ashr': lambda: a >> b,
+                 'lshr': lambda: (a & ((1 << int(g.group(2))) - 1)) >> b,
+                 'and': lambda: a & b, 'or': lambda: a | b, 'xor': lambda: a ^ b}[g.group(1)]()
             return wrap(r, g.group(2))
         g = re.fullmatch(r'icmp (\w+) i\d+ (\S+), (\S+)', e)
         if g and g.group(1) in MM_ICMP:
@@ -969,6 +1181,12 @@ def mm_ival(ir, v, env):
         if g:
             c = go(g.group(1), depth + 1)
             return None if c is None else go(g.group(2) if c else g.group(3), depth + 1)
+        g = re.fullmatch(r'call i(\d+) @llvm\.(smax|smin)\.i\d+\(i\d+ (\S+), i\d+ (\S+)\)', e)
+        if g:   # a signed maximum or minimum (`conv_parts`' loop bounds)
+            a, b = go(g.group(3), depth + 1), go(g.group(4), depth + 1)
+            return None if a is None or b is None else (max if g.group(2) == 'smax' else min)(a, b)
+        if e == 'call i32 @llvm.nvvm.read.ptx.sreg.laneid()':   # one block along x (`pr_parts`)
+            return env.get('x', 0) % 32
         g = re.fullmatch(r'call i32 @llvm\.nvvm\.read\.ptx\.sreg\.(tid|ctaid|ntid)\.([xyz])\(\)', e)
         if g:
             return {'tid': env.get(g.group(2), 0), 'ctaid': env.get('ctaid.' + g.group(2), 0),
@@ -991,6 +1209,8 @@ def mm_ival(ir, v, env):
         if g and g.group(1) in loads:
             arg = loads[g.group(1)]
             return env.get(f'f{int(arg[1:])}_' + g.group(2).replace(' ', '').replace(',', ''))
+        if g and re.fullmatch(r'%\d+', g.group(1)) and g.group(1) not in defs:   # a struct argument's field
+            return env.get(f'v{g.group(1)[1:]}_' + g.group(2).replace(' ', '').replace(',', ''))
         return None
     return go(v)
 
@@ -1384,12 +1604,6 @@ def bm_none(kernel, ir):
     if re.search(r'= phi <\d+ x float>|= fadd(?: \w+)* <\d+ x float>', ir):
         return ('bmm: the inner product runs vector accumulators, a tree over their lanes and a '
                 'scalar remainder, not the fold in index order Spec.bmmAt states')
-    for e in defs.values():
-        g = re.fullmatch(r'fmul(?: \w+)* float (%\d+), (%\d+)', e)
-        fs = g and [bm_factor(defs, g.group(1)), bm_factor(defs, g.group(2))]
-        if fs and None not in fs and fs[0][0] != fs[1][0]:
-            return (f'bmm: the factors have two element types ({fs[0][0]} and {fs[1][0]}); '
-                    'Spec.bmmAt reads both at one type')
     sts = re.findall(r'^\s+store (?:half|bfloat|float) (%\d+), ptr', ir, re.M)
     if len(sts) > 1 and len(set(sts)) == 1:
         return (f'bmm: the IR stores the sum at {len(sts)} pointers (one destination per store); '
@@ -1444,8 +1658,8 @@ def bm_witness(kernel, ir, a):
     """The launch, arguments, buffers and spec of a batched matmul kernel's check (`mha_bmm1`,
     `naive_grouped_matmul_kernel`), all read from its signature and IR, or None when the IR has
     not the shape: one store, of a sum over a loop (one `phi i64` from 0, one `float`
-    accumulator from 0 adding the `fmul` of two loaded factors of one element type, each
-    `fpext`'d to `float` or a `float`), stored as it is, through a `phi` with 0 (an absent group's
+    accumulator from 0 adding the `fmul` of two loaded factors, each `fpext`'d to `float` or a
+    `float`, of one element type or two), stored as it is, through a `phi` with 0 (an absent group's
     branch) or narrowed by `fptrunc`; each factor and the destination a chain of `getelementptr`s
     from a pointer parameter or a `byval` layout's pointer (blocks 1, 2, .. in parameter order).
     At `BM_Z` batches (the grid's z side) of one block of P x M threads (P = 2, M = 2, else 1):
@@ -1459,7 +1673,8 @@ def bm_witness(kernel, ir, a):
     `tb`) and i * ldc + j (C), each stride at least its row's width, the destination's cells
     apart across batches. The spec: `Spec.bmmAt` at those offsets (in bytes), the factors' cells
     `MM_A` and `MM_B` repeated (entry 1 of each row of 4 one more at batch 1), the step
-    `s + u p * u q` and the narrowing."""
+    `s + u p * u q` and the narrowing; at two factor types (B not read transposed)
+    `Spec.bmm2At`, each factor at its own type and width, and the step `s + u p * v q`."""
     ps = gv_params(ir)
     m = re.search(r'^define dso_local ptx_kernel void @[\w.]+\((.*)\) #\d+ \{$', ir, re.M)
     if ps is None or not m:
@@ -1476,15 +1691,15 @@ def bm_witness(kernel, ir, a):
     g = re.fullmatch(r'fadd(?: \w+)* float %\d+, (%\d+)', defs[acc[0][1]])
     g = re.fullmatch(r'fmul(?: \w+)* float (%\d+), (%\d+)', defs.get(g.group(1), ''))
     fa, fb = (bm_factor(defs, g.group(1)), bm_factor(defs, g.group(2))) if g else (None, None)
-    if not fa or not fb or fa[0] != fb[0]:
+    if not fa or not fb:
         return None
-    ta, tc, v = fa[0], sts[0][0], sts[0][1]
+    ta, tB, tc, v = fa[0], fb[0], sts[0][0], sts[0][1]
     h = re.fullmatch(r'fptrunc float (%\d+) to (half|bfloat)', defs.get(v, ''))
     v = h.group(1) if h else v
     h2 = re.fullmatch(r'phi float \[ 0\.000000e\+00, %\d+ \], \[ (%\d+), %\d+ \]', defs.get(v, ''))
     v = h2.group(1) if h2 and h2.group(1) == acc[0][0] else v
-    if v != acc[0][0] or bool(h) != (tc != 'float') or (ta != 'float') != bool(
-            re.search(rf'= fpext {ta} ', ir)):
+    if v != acc[0][0] or bool(h) != (tc != 'float') or any((e != 'float') != bool(
+            re.search(rf'= fpext {e} ', ir)) for e in {ta, tB}):
         return None
     chains = [bm_parts(defs, p) for p in (fa[1], fb[1], sts[0][2])]
     roots = [bm_root(defs, c[0]) if c else None for c in chains]
@@ -1577,15 +1792,15 @@ def bm_witness(kernel, ir, a):
                 break
         if found:
             break
-    if not found:
+    if not found or (tb and ta != tB):
         return None
     M, K, sv, pick, off, lda, ldb, ldc, tb, size = found
     va = {off[0][z] + i * lda + k: fbits(ta, float(MM_A[i % 2][k % 4] + (z if k % 4 == 1 else 0)))
           for z in range(Z) for i in range(M) for k in range(K)}
-    vb = {off[1][z] + (j * ldb + k if tb else k * ldb + j): fbits(ta, float(MM_B[k % 4][j % 2] + (z if k % 4 == 1 else 0)))
+    vb = {off[1][z] + (j * ldb + k if tb else k * ldb + j): fbits(tB, float(MM_B[k % 4][j % 2] + (z if k % 4 == 1 else 0)))
           for z in range(Z) for k in range(K) for j in range(P)}
     ba, bb, bc = (blk[r] for r in roots)
-    bk = {ba: (WIDTH[ta], bm_cells(size[0], va)), bb: (WIDTH[ta], bm_cells(size[1], vb)),
+    bk = {ba: (WIDTH[ta], bm_cells(size[0], va)), bb: (WIDTH[tB], bm_cells(size[1], vb)),
           bc: (WIDTH[tc], f'List.replicate {size[2]} 0')}
     bk.update({blk[r]: (4, '[' + ', '.join(map(str, c)) + ']') for r, c in pick.items()})
     bufs = [f'({bk[b][0]}, {bk[b][1]})' if b in bk else '(4, [0])' for b in range(1, n)]
@@ -1598,23 +1813,31 @@ def bm_witness(kernel, ir, a):
                                lambda q: 2 if kind == 'byval' else 1))
         else:
             args.append(f'Witness.int {kind[1:]} {sv.get(f"%{j}", 1)}')
-    w, wc = WIDTH[ta], WIDTH[tc]
+    w, wb, wc = WIDTH[ta], WIDTH[tB], WIDTH[tc]
     tab = '[' + ', '.join('[' + ', '.join(str(
-        off[0][z] * w if b == ba else off[1][z] * w if b == bb else off[2][z] * wc if b == bc else 0)
+        off[0][z] * w if b == ba else off[1][z] * wb if b == bb else off[2][z] * wc if b == bc else 0)
         for b in range(n)) + ']' for z in range(Z)) + ']'
     offT = f'(fun z n => (({tab} : List (List Nat)).getD z []).getD n 0)'
     _, dec, _ = val_codec(ta)
     t, tt = val_codec(ta)[0], val_codec(tc)[0]
     u = '' if ta == 'float' else f'Model.cast FloatTy.{ta}.fmt FloatTy.float.fmt '
-    step = (f'(Spec.liftDot (Val.float? .float) {dec} (Val.ofFloat .float) '
-            f'(fun s p q => s + {u}p * {u}q))')
+    v = '' if tB == 'float' else f'Model.cast FloatTy.{tB}.fmt FloatTy.float.fmt '
     hb = None if tc == 'float' else f'Model.cast FloatTy.float.fmt FloatTy.{tc}.fmt s'
     fin = 'some' if hb is None else f'(Spec.lift (Val.float? .float) (Val.ofFloat .{tc}) (fun s => {hb}))'
-    spec = (f'Spec.bmmAt {a}.prog.layout {t} {tt} {ba} {bb} {bc} {w} {wc} {M} {K} {P} {lda} {ldb} {ldc} '
-            f'{"true" if tb else "false"} {step} (fun _ _ _ => {fin}) (Val.ofFloat .float 0) {Z} '
-            f'{offT} MEM0')
-    BM[spec] = dict(Z=Z, M=M, K=K, P=P, ta=ta, tb=tb, ba=ba, bb=bb, bc=bc, w=w, wc=wc, lda=lda,
-                    ldb=ldb, ldc=ldc, off=offT, u=u, h=hb)
+    if ta == tB:
+        step = (f'(Spec.liftDot (Val.float? .float) {dec} (Val.ofFloat .float) '
+                f'(fun s p q => s + {u}p * {u}q))')
+        spec = (f'Spec.bmmAt {a}.prog.layout {t} {tt} {ba} {bb} {bc} {w} {wc} {M} {K} {P} {lda} {ldb} {ldc} '
+                f'{"true" if tb else "false"} {step} (fun _ _ _ => {fin}) (Val.ofFloat .float 0) {Z} '
+                f'{offT} MEM0')
+    else:     # two factor types: Spec.bmm2At, each factor at its own type and width
+        step = (f'(Spec.liftDot2 (Val.float? .float) {dec} {val_codec(tB)[1]} (Val.ofFloat .float) '
+                f'(fun s p q => s + {u or "id "}p * {v}q))')
+        spec = (f'Spec.bmm2At {a}.prog.layout {t} {val_codec(tB)[0]} {tt} {ba} {bb} {bc} {w} {wb} {wc} '
+                f'{M} {K} {P} {lda} {ldb} {ldc} false {step} (fun _ _ _ => {fin}) '
+                f'(Val.ofFloat .float 0) {Z} {offT} MEM0')
+    BM[spec] = dict(Z=Z, M=M, K=K, P=P, ta=ta, tB=tB, tb=tb, ba=ba, bb=bb, bc=bc, w=w, wb=wb, wc=wc,
+                    lda=lda, ldb=ldb, ldc=ldc, off=offT, u=u, v=v, h=hb)
     L = f'({{ grid := fun | .z => {Z} | _ => 1, block := fun | .x => {P} | .y => {M} | .z => 1 }} : Launch)'
     return L, args, bufs, spec
 
@@ -1626,16 +1849,20 @@ def bm_torch(spec, el, a, mem):
     views `Spec.shift m₀ (off z)` hold, the destination's view at every batch holds slice `z` of
     `Tensor.map h (Tensor.matmulCommonBatch (batch := [Z]) (Tensor.map u X) (Tensor.map u Y))`
     (`Spec.holds_bmm`; at `tb` the product of the slices with TorchLean's transpose of `Y`'s,
-    `Spec.holds_bmmT`); the input: at every batch the views hold some slices (`Spec.mat_exists`,
+    `Spec.holds_bmmT`; at two factor types `Y : Tensor δ [Z, K, P]` and `Tensor.map v Y`,
+    `Spec.holds_bmm2`); the input: at every batch the views hold some slices (`Spec.mat_exists`,
     the cells decided by the kernel)."""
     s = BM[spec]
     ety, st, senc, _ = element(s['ta'])
+    etyB, stB, sencB, _ = element(s['tB'])
     _, t, enc, _ = el
     Z, M, K, P = s['Z'], s['M'], s['K'], s['P']
     sh = f'(Spec.shift {mem}.blocks\n        ({s["off"]} z))'
     shb = f'(Spec.shift bs\n        ({s["off"]} z))'
     hold = f'Spec.Mat {a}.prog.layout {st} {senc}'
+    holdB = f'Spec.Mat {a}.prog.layout {stB} {sencB}'
     uf = f'(fun a => {s["u"]}a)' if s['u'] else 'id'
+    vf = f'(fun a => {s["v"]}a)' if s['v'] else 'id'
     hf = f'(fun s => {s["h"]})' if s['h'] else 'id'
     yt = f'[{Z}, {P}, {K}]' if s['tb'] else f'[{Z}, {K}, {P}]'
     if s['tb']:
@@ -1644,28 +1871,35 @@ def bm_torch(spec, el, a, mem):
                 f'            [{K}, {P}]))))')
     else:
         prod = (f'(Tensor.unstack (Tensor.map {hf} (Tensor.matmulCommonBatch (batch := [{Z}])\n'
-                f'          (Tensor.map {uf} X) (Tensor.map {uf} Y))) z)')
-    rel = (f'∀ (X : Tensor ({ety}) [{Z}, {M}, {K}]) (Y : Tensor ({ety}) {yt}),\n'
+                f'          (Tensor.map {uf} X) (Tensor.map {vf} Y))) z)')
+    rel = (f'∀ (X : Tensor ({ety}) [{Z}, {M}, {K}]) (Y : Tensor ({etyB}) {yt}),\n'
            f'      (∀ z : Fin {Z}, {hold} {s["ba"]} {s["w"]} {s["lda"]} (Tensor.unstack X z)\n        {sh}) →\n'
-           f'      (∀ z : Fin {Z}, {hold} {s["bb"]} {s["w"]} {s["ldb"]} (Tensor.unstack Y z)\n        {sh}) →\n'
+           f'      (∀ z : Fin {Z}, {holdB} {s["bb"]} {s["wb"]} {s["ldb"]} (Tensor.unstack Y z)\n        {sh}) →\n'
            f'      ∀ z : Fin {Z}, Spec.Mat {a}.prog.layout {t} {enc} {s["bc"]} {s["wc"]} {s["ldc"]}\n'
            f'        {prod}\n        {shb}')
     hfin = '(Spec.lift_enc (Val.float?_ofFloat _))' if s['h'] else '(fun _ => rfl)'
-    name = 'holds_bmmT' if s['tb'] else 'holds_bmm'
-    prf = (f'.imp fun _ hb _ _ hx hy z => Spec.{name} (u := {uf}) (h := {hf})\n'
-           f'    (Spec.liftDot_enc (Val.float?_ofFloat _) (Val.float?_ofFloat _)) {hfin} hb hx hy z')
+    if s['ta'] == s['tB']:
+        name = 'holds_bmmT' if s['tb'] else 'holds_bmm'
+        prf = (f'.imp fun _ hb _ _ hx hy z => Spec.{name} (u := {uf}) (h := {hf})\n'
+               f'    (Spec.liftDot_enc (Val.float?_ofFloat _) (Val.float?_ofFloat _)) {hfin} hb hx hy z')
+    else:
+        prf = (f'.imp fun _ hb _ _ hx hy z => Spec.holds_bmm2 (u := {uf}) (v := {vf}) (h := {hf})\n'
+               f'    (Spec.liftDot2_enc (Val.float?_ofFloat _) (Val.float?_ofFloat _) (Val.float?_ofFloat _))\n'
+               f'    {hfin} hb hx hy z')
     yd = f'{P} {K}' if s['tb'] else f'{K} {P}'
     inp = (f'∀ z : Fin {Z},\n    (∃ x : Tensor ({ety}) [{M}, {K}], {hold} {s["ba"]} {s["w"]} {s["lda"]} x\n      {sh}) ∧\n'
-           f'    ∃ y : Tensor ({ety}) [{yd.replace(" ", ", ")}], {hold} {s["bb"]} {s["w"]} {s["ldb"]} y\n      {sh}')
+           f'    ∃ y : Tensor ({etyB}) [{yd.replace(" ", ", ")}], {holdB} {s["bb"]} {s["wb"]} {s["ldb"]} y\n      {sh}')
     dm = f'Spec.decodesMat {a}.prog.layout {st}'
+    dmB = f'Spec.decodesMat {a}.prog.layout {stB}'
     iprf = (f'by\n    have hd : ∀ z : Fin {Z},\n'
             f'        {dm} {s["ba"]} {s["w"]} {s["lda"]} {M} {K}\n          {sh} = true ∧\n'
-            f'        {dm} {s["bb"]} {s["w"]} {s["ldb"]} {yd}\n          {sh} = true := by\n'
+            f'        {dmB} {s["bb"]} {s["wb"]} {s["ldb"]} {yd}\n          {sh} = true := by\n'
             f'      decide +kernel\n'
             f'    exact fun z => ⟨Spec.mat_exists (Layout.onto_float _ _) (hd z).1,\n'
             f'      Spec.mat_exists (Layout.onto_float _ _) (hd z).2⟩')
     op = ('Tensor.map h ∘ Tensor.matmul (Tensor.map u x) (Tensor.map u yᵀ) at each batch' if s['tb'] else
-          'Tensor.map h ∘ Tensor.matmulCommonBatch (Tensor.map u X) (Tensor.map u Y)')
+          'Tensor.map h ∘ Tensor.matmulCommonBatch (Tensor.map u X) (Tensor.map u Y)' if s['ta'] == s['tB'] else
+          'Tensor.map h ∘ Tensor.matmulCommonBatch (Tensor.map u X) (Tensor.map v Y)')
     return rel, prf, op, inp, iprf
 
 
@@ -1829,9 +2063,12 @@ def gv_cells(N, k, v):
     return av, xv
 
 
-GV_N2 = 32          # the columns of a gemv check at two rows (one a lane: two warps' run)
-GV_ROW1 = {1: 3.0}  # row 1 of the matrix at two rows: 3 at column 1 (against x[1] = 1), so 3
-GV_R = [1.0, 2.0]   # the bias or residual at the two rows
+GV_N2 = 32          # the columns of a third operand's gemv check that is not of whole tiles
+GV_R = 1.0          # the bias or residual at row 0
+# Every gemv check is of one row at one warp (`launch2 1 1 32 1`, B9005): the kernel's evaluation of
+# the grid's run grows faster than the threads (each load passes the stores before it, `Mem.blocks`
+# a chain of `if`s that `Mem.compact` leaves as it is in the kernel), and at two warps the run alone
+# passed 24 GB in 2.5 min and the whole check stopped with "(kernel) deep recursion" at 50 GB.
 
 
 def gv_ldr(ir, row, M):
@@ -1851,6 +2088,102 @@ def gv_ldr(ir, row, M):
     env = {'f6_100': M, 'f6_101': 1, 'f6_110': 1, 'f6_111': 1}
     v0, v1 = (mm_ival(ir, g.group(1), dict(env, **{row: r})) for r in (0, 1))
     return v1 if v0 == 0 and v1 is not None and v1 > 0 else None
+
+
+def gv_slot(ir, i):
+    """The row and row stride of a gemv lambda's store into the destination struct's pointer at
+    index `i`: (the load `l` of an `i64` alloca stored once, the row kept in a slot the lambda
+    captures; `ldc`) with `i` valued `0`, `ldc` and `2 ldc` by `mm_ival` at `l` given `0`, `1`
+    and `2`, `ldc > 0` (the index is the row times a static stride, 1 or such as 2048); None for
+    any other index."""
+    slots = {q for q in re.findall(r'^\s+(%\d+) = alloca i64, i64 1, align \d+$', ir, re.M)
+             if len(re.findall(rf'store i64 %\d+, ptr {q},', ir)) == 1}
+    ls = [l for l, q in re.findall(r'^\s+(%\d+) = load i64, ptr (%\d+), align \d+$', ir, re.M) if q in slots]
+    for l in ls:
+        x = [mm_ival(ir, i, {l: r}) for r in (0, 1, 2)]
+        if x[0] == 0 and x[1] is not None and x[1] > 0 and x[2] == 2 * x[1]:
+            return l, x[1]
+    return None
+
+
+def gv_alloca(ir, defs, p):
+    """The alloca a pointer of the IR denotes: `p` itself when it is an `i64` alloca, or the
+    `load ptr` of element `k` of a `[n x ptr]` alloca (a constant `getelementptr` of it, or one
+    `ptr` past such) stored once, whose stored `insertvalue` chain puts that alloca at `k`; else
+    None."""
+    for _ in range(4):
+        e = defs.get(p, '')
+        if re.fullmatch(r'alloca i64, i64 1, align \d+', e):
+            return p
+        g = re.fullmatch(r'load ptr, ptr (%\d+), align \d+', e)
+        q = g and defs.get(g.group(1), '')
+        h = q and re.fullmatch(r'getelementptr inbounds ptr, ptr (%\d+), i32 (\d+)', q)
+        k = int(h.group(2)) if h else 0
+        a = q and re.fullmatch(r'getelementptr inbounds \[\d+ x ptr\], ptr (%\d+), i32 0, i32 (\d+)',
+                               defs.get(h.group(1), '') if h else q)
+        if not a:
+            return None
+        k += int(a.group(2))
+        sts = re.findall(rf'store \[\d+ x ptr\] (%\d+), ptr {a.group(1)},', ir)
+        if len(sts) != 1:
+            return None
+        v, p = sts[0], None
+        for _ in range(16):
+            iv = re.fullmatch(r'insertvalue \[\d+ x ptr\] (\S+), ptr (%\d+), (\d+)', defs.get(v, ''))
+            if not iv:
+                return None
+            if int(iv.group(3)) == k:
+                p = iv.group(2)
+                break
+            v = iv.group(1)
+        if p is None:
+            return None
+    return None
+
+
+def gv_env(ir, slot, row, r, M, N):
+    """The `mm_ival` environment of lane 0 of warp `r` of a gemv check of `M` rows and `N`
+    columns at its first loop round: the thread `x = 32 r`, the sizes, every `i64` load of the
+    alloca `slot` (through `gv_alloca`) and the row's name `row` valued `r`, every other alloca's
+    `i64` load and every `i64` `phi` valued 0 (the round's counter and the slots stored 0)."""
+    defs = dict(re.findall(r'^\s+(%\d+) = (.*)$', ir, re.M))
+    env = {'x': 32 * r, 'ntid.x': 32 * M, 'ntid.y': 1, '%3': M, '%4': 1, '%5': N}
+    for d, p in re.findall(r'^\s+(%\d+) = load i64, ptr (%\d+), align \d+$', ir, re.M):
+        a = gv_alloca(ir, defs, p)
+        if a is not None:
+            env[d] = r if a == slot else 0
+    for d in re.findall(r'^\s+(%\d+) = phi i64 ', ir, re.M):
+        env[d] = 0
+    if row:
+        env[row] = r
+    return env
+
+
+def gv_lda(ir, sty, envs, N):
+    """The row stride `lda` of a gemv's matrix (argument `%1`) read from its IR: the sum of the
+    `getelementptr` indices (of `sty` elements) of every matrix load's pointer, by `mm_ival` at
+    lane 0 of rows 0, 1 and 2 (`envs`, `gv_env`), all loads agreeing on `0`, `lda` and `2 lda`
+    with `lda >= N` (static, such as 1024 or 7168, or the columns); None for any other."""
+    defs = dict(re.findall(r'^\s+(%\d+) = (.*)$', ir, re.M))
+
+    def idx(p, env):
+        s = 0
+        for _ in range(8):
+            g = re.fullmatch(r'getelementptr inbounds (\w+), ptr (%\d+), i64 (\S+)', defs.get(p, ''))
+            if not g:
+                return s
+            x = mm_ival(ir, g.group(3), env) if g.group(1) == sty else None
+            if x is None:
+                return None
+            s, p = s + x, g.group(2)
+        return None
+    qs = [q for q in re.findall(rf'= load (?:<\d+ x )?{sty}>?, ptr (%\d+), align \d+, !invariant', ir)
+          if mm_base(defs, q) == '%1']
+    vals = {tuple(idx(q, e) for e in envs) for q in qs}
+    if len(vals) != 1:
+        return None
+    a = vals.pop()
+    return a[1] if a[0] == 0 and a[1] is not None and a[1] >= N and a[2] == 2 * a[1] else None
 
 
 def gv_row(ir):
@@ -1927,11 +2260,12 @@ def gv_witness(kernel, ir, a):
     `v > 0`: the run's memory grows with the lanes in the loop, 22 GB at 16 lanes; `2 ^ (5 + v)`, one
     tile of the warp, where the loop's trip count is `udiv` of `N` by the tile: no remainder loop,
     so a smaller `N` runs no iteration). A lambda whose chain
-    reads a third operand `r` is checked at two warps (`launch2 1 1 64 1`), `M = 2`,
-    `N = GV_N2`, row 1 `GV_ROW1`: a bias or residual (block 4, through the captured `byval`
-    layout `%6`, `GV_R` at rows 0 and 1 at its row stride `gv_ldr`; the final map
+    reads a third operand `r` is checked at one warp too, `M = 1` (B9005), `N = GV_N2` or one
+    tile `2 ^ (5 + v)` when the loop runs whole tiles, the row the index of the store into `%0`, or for a store into
+    `%0`'s struct's pointer (`mm_base`) the load of the alloca the row is kept in (`gv_slot`): a bias or residual (block 4, through the captured `byval`
+    layout `%6`, `GV_R` at row 0 (its row stride `gv_ldr`); the final map
     `Spec.zipCell` of it at the row) or `sitofp` of index arithmetic of the row (its values at
-    rows 0 and 1 by `mm_ival`, the captured `i64` or struct of `i64` given `mm_six`'s values; the
+    row 0 by `mm_ival`, the captured `i64` or struct of `i64` given `mm_six`'s values; the
     final map `Spec.lift` of the chain at that row's value). None when the IR has not the
     kernel's parameters (three buffers, three `i32`, and for a third operand the captured `%6`),
     its five shuffle rounds at 16, 8, 4, 2, 1 or one float load type."""
@@ -1961,7 +2295,19 @@ def gv_witness(kernel, ir, a):
         return None
     ta, v = acc.group(2), V.bit_length() - 1
     tile = v > 0 and re.search(rf'= udiv i64 %\d+, {2 ** (5 + v)}\n', ir) is not None   # whole tiles only
-    M, N = (2, GV_N2) if third and not epi else (1, GV_N if v == 0 else 2 ** (5 + v) if tile else 2 ** (v + 1))
+    ri, slot, ldc = None, None, 1   # a third operand's row, the alloca it is kept in, the store's row stride
+    if third and not epi:
+        sp = re.search(r'store (?:half|bfloat|float|double) %\d+, ptr (%\d+)', ir).group(1)
+        rg = re.search(rf'^\s+{sp} = getelementptr inbounds \w+, ptr (%\d+), i64 (%\d+)$', ir, re.M)
+        if rg and rg.group(1) == '%0':
+            ri = rg.group(2)
+        elif rg and mm_base(defs, rg.group(1)) == '%0' and (sl := gv_slot(ir, rg.group(2))):
+            (ri, ldc), slot = sl, re.search(rf'^\s+{sl[0]} = load i64, ptr (%\d+),', ir, re.M).group(1)
+        if not ri:
+            return None
+    M, N = 1, ((2 ** (5 + v) if tile else GV_N2) if third and not epi else
+               GV_N if v == 0 else 2 ** (5 + v) if tile else 2 ** (v + 1))
+    lda = (gv_lda(ir, sty, [gv_env(ir, slot, ri, r, M, N) for r in (0, 1, 2)], N) if third and not epi else None) or N
     u = widen(sty, ta, ir) if sty != ta else 'a'
     cells = gv_cells(N, 5, v)
     if u is None or h is None or ta != 'float' or h == 's' and dty != ta or cells is None:
@@ -1976,9 +2322,9 @@ def gv_witness(kernel, ir, a):
         return None
     ws, wd = WIDTH[sty], WIDTH[dty]
     av, xv = cells
-    rows = [av] + [[GV_ROW1.get(c, 0.0) for c in range(N)] for _ in range(M - 1)]
-    bufs = [f'({wd}, List.replicate {M} 0)',
-            f'({ws}, {words([fbits(sty, x) for r in rows for x in r])})',
+    mat = av   # the one row
+    bufs = [f'({wd}, List.replicate {(M - 1) * ldc + 1} 0)',
+            f'({ws}, {words([fbits(sty, x) for x in mat])})',
             f'({ws}, {words([fbits(sty, x) for x in xv])})']
     args = bargs + [f'Witness.int 32 {M}', 'Witness.int 32 1', f'Witness.int 32 {N}']
     up, uq = re.sub(r'\ba$', 'p', u), re.sub(r'\ba$', 'q', u)
@@ -2000,7 +2346,7 @@ def gv_witness(kernel, ir, a):
             rd = third[0][2] and gv_leaf(defs, third[0][2])
             if not rd or rd[0] not in ptrs or rd[0] == dst or rd[1] != third[0][1] or mm_ival(ir, rd[2], env) != 0:
                 return None
-            rblk, rbuf = 4 + ptrs.index(rd[0]), f'({WIDTH[rd[1]]}, [{fbits(rd[1], GV_R[0])}])'
+            rblk, rbuf = 4 + ptrs.index(rd[0]), f'({WIDTH[rd[1]]}, [{fbits(rd[1], GV_R)}])'
         bufs[0] = f'({wd}, List.replicate {M} 0)'
         bufs += [f'({wd}, List.replicate {M} 0)' if q == dst else rbuf if 4 + n == rblk and rbuf else '(8, [0])'
                  for n, q in enumerate(ptrs)]
@@ -2012,9 +2358,7 @@ def gv_witness(kernel, ir, a):
         args.append(agg(tree))
     if third:
         kind, rty, conv = third[0]
-        row = re.search(r'store (?:half|bfloat|float|double) %\d+, ptr (%\d+)', ir).group(1)
-        rg = re.search(rf'^\s+{row} = getelementptr inbounds \w+, ptr %0, i64 (%\d+)$', ir, re.M)
-        if (rg is None and not epi) or rty not in FLOATS:
+        if rty not in FLOATS:
             return None
         G = f'(fun s r => {h})'
         if kind == 'bias' and epi:
@@ -2023,14 +2367,12 @@ def gv_witness(kernel, ir, a):
                    f'(Val.float? .{ta}) {rdec} (Val.ofFloat .{dty}) {G} i 0)')
             extra = ('bias', rty, 1, G, None)
         elif kind == 'bias':
-            ldr = gv_ldr(ir, rg.group(1), M) if ps[6][0] == 'byval' else None
+            ldr = gv_ldr(ir, ri, M) if ps[6][0] == 'byval' else None
             barg = ldr is not None and layout_arg(ps[6][1], 4, [M, 1])
             if not barg:
                 return None
             args.append(barg)
-            bc = [str(fbits(rty, GV_R[0]))] if ldr == 0 else []
-            for r in range(M if ldr else 0):
-                bc += [str(fbits(rty, GV_R[r]))] + (['0'] * (ldr - 1) if r + 1 < M else [])
+            bc = [str(fbits(rty, GV_R))]   # row 0's
             bufs.append(f'({WIDTH[rty]}, {words(bc)})')
             _, rdec, _ = val_codec(rty)
             fin = (f'(fun i => Spec.zipCell {a}.prog.layout {val_codec(rty)[0]} 4 {WIDTH[rty]} {ldr} MEM0 '
@@ -2052,7 +2394,7 @@ def gv_witness(kernel, ir, a):
             elif len(ps) == 7 and not epi:
                 args.append(f'Witness.int 64 {six["%6"]}')
             env = dict(six, **{'%3': M, '%4': 1, '%5': N})
-            fac = [mm_ival(ir, conv, dict(env, **{(gv_row(ir) if epi else rg.group(1)): r})) for r in range(M)]
+            fac = [mm_ival(ir, conv, dict(env, **{(gv_row(ir) if epi else ri): r})) for r in range(M)]
             if any(x is None or abs(x) > 2 ** 24 or (rty == 'bfloat' and fbits('float', float(x)) & 0xFFFF)
                    or (rty == 'half' and abs(x) > 2048) for x in fac):   # sitofp exact at the row's values
                 return None
@@ -2061,10 +2403,421 @@ def gv_witness(kernel, ir, a):
             fin = (f'(fun i => Spec.lift (Val.float? .{ta}) (Val.ofFloat .{dty}) '
                    f'(fun s => {G} s ({F} i 0)))')
             extra = ('coord', rty, None, G, F)
-    spec = (f'Spec.gemvAt {a}.prog.layout (.fp .{sty}) (.fp .{dty}) 2 3 {c} {ws} {wd} {M} {N} {N} 5 {v} '
+    spec = (f'Spec.gemvAt {a}.prog.layout (.fp .{sty}) (.fp .{dty}) 2 3 {c} {ws} {wd} {M} {N} {lda} {ldc} 5 {v} '
             f'{step} {comb} {fin} (Val.ofFloat .{ta} 0) MEM0')
-    GV[spec] = (sty, dty, ta, u, h, M, N, v, extra, c, rblk)
+    GV[spec] = (sty, dty, ta, u, h, M, N, v, extra, c, rblk, lda, ldc)
     return f'(launch2 1 1 {32 * M} 1)', args, bufs, spec
+
+
+NK_N = 48   # an NK transpose check's most threads: K + 2 cells (the padding cell and row 1's first) when K + 2 <= NK_N, else 8
+
+
+def nk_parts(kernel, ir):
+    """The source shape, inverse permutation and NK matrix of a `conv2d_transpose_filter_to_nk`
+    kernel (Mojo's `_transpose_filter_to_nk`, max/kernels/src/nn/conv/gpu/im2col_matmul_2d.mojo):
+    `(s, inv, out, K)` with `s` the static filter shape, `inv` the inverse of the permutation into
+    `out = [F, R, S, C]` and `K = R * S * C`, or None. The IR reads the filter at three static
+    strides, the `mul i32 %x, CONST` of the load's offset in order: an RSCF filter (`_False_`)
+    `r * sR + s * sS + c * sC + f`, so `F = sC`, `C = sS / sC`, `S = sR / sS` and `R = 1` (free);
+    an FCRS filter (`_True_`) `f * sF + c * sC + r * sR + s`, so `S = sR`, `R = sC / sR`,
+    `C = sF / sC` and `F = 2` (free, two rows). The two stores (the padding's zero, the copied
+    cell) and the five i32 scalars `R, S, C, F, Kp` are required too."""
+    fc = re.search(r'_(True|False)_[0-9a-f]+$', kernel)
+    m = [int(c) for c in re.findall(r'= mul i32 %\d+, (\d+)$', ir, re.M)]
+    df = next((ln for ln in ir.splitlines() if ln.startswith('define ')), '')
+    if (fc is None or len(m) != 3 or min(m) <= 0 or len(re.findall(r'^\s+store ', ir, re.M)) != 2
+            or len(re.findall(r'i32 noundef %\d+', df)) != 5):
+        return None
+    a, b, c = m
+    if a % b or b % c:
+        return None
+    if fc.group(1) == 'False':
+        R, S, C, F = 1, a // b, b // c, c
+        s, inv = [R, S, C, F], [1, 2, 3, 0]
+    else:
+        F, C, R, S = 2, a // b, b // c, c
+        s, inv = [F, C, R, S], [0, 3, 1, 2]
+    return s, inv, [F, R, S, C], R * S * C
+
+
+def nk_digit(P, j, k):
+    """`Spec.digit`: index `k` of row-major position `j` of shape `P`."""
+    for d in range(k):
+        j %= math.prod(P[d + 1:])
+    return j // math.prod(P[k + 1:]) if k < len(P) else 0
+
+
+def nk_read(s, inv, out, K, Kp, j):
+    """`Spec.padRows K Kp (Spec.permAt s out inv) j`: the source position cell `j` reads, or None."""
+    if j % Kp >= K:
+        return None
+    p = j // Kp * K + j % Kp
+    return sum(nk_digit(out, p, inv[i]) * math.prod(s[i + 1:]) for i in range(len(s)))
+
+
+def pad_parts(ir):
+    """The input and output struct trees of a padded copy's parameters `(input, output, i32 rows
+    per block, i32 rows, i32 row width)` (`gv_params`), each `{ ptr, { shape, strides } }` of one
+    rank, the input's shape fields and the output's stride fields given at run time (`i64`); None
+    for any other signature (a static input shape: its cells are fixed by the IR)."""
+    ps = gv_params(ir)
+    if not ps or [k for k, _ in ps] != ['byval', 'byval', 'i32', 'i32', 'i32']:
+        return None
+    ti, to = ps[0][1], ps[1][1]
+    ok = all(isinstance(x, list) and len(x) == 2 and x[0] == 'ptr' and isinstance(x[1], list)
+             and len(x[1]) == 2 and all(isinstance(f, list) for f in x[1]) for x in (ti, to))
+    if not ok or not ti[1][0] or len({len(ti[1][0]), len(ti[1][1]), len(to[1][0]), len(to[1][1])}) != 1:
+        return None
+    if any(f != 'i64' for f in ti[1][0]) or any(f != 'i64' for f in to[1][1]):
+        return None
+    return ti, to
+
+
+def pad_none(kernel, ir):
+    """Why a padded copy has no pad witness, or None."""
+    if re.fullmatch(r'padded_copy_(float32|bfloat16|float16)_w4_[0-9a-f]+', kernel) and not pad_parts(ir):
+        return ('the padded copy\'s input shape is static (its cells are fixed by the IR, at least '
+                'a whole static tensor per check)')
+    return None
+
+
+def pad_witness(ir, w):
+    """The pad check of a padded copy of rank `r`: the row-major source `[1, .., 1, 2, 5]` (`[5]`
+    at rank 1), the cells `0, 1, ..`, padded after by `1` along every axis but the last and `2`
+    along the last into the row-major destination `[2, .., 2, 3, 7]` (`[7]`), all cells `7`;
+    rows per block and rows the source's rows, row width 5; one thread. The spec reads no low or
+    interior padding: the kernel copies row `r` (cells `5 r` to `5 r + 4` of the source) to the
+    destination's offset of its indices (the output's strides)."""
+    pp = pad_parts(ir)
+    if pp is None:
+        return None
+    ti, to = pp
+    r = len(ti[1][0])
+    S, H = ([1] * (r - 2) + [2, 5], [1] * (r - 2) + [1, 2]) if r >= 2 else ([5], [2])
+    P = [s + h for s, h in zip(S, H)]
+    m, n = math.prod(S), math.prod(P)
+    src, dst = layout_arg(ti, 1, S), layout_arg(to, 2, P)
+    if src is None or dst is None:
+        return None
+    rows = m // 5
+    hi = ', '.join(map(str, H))
+    return ('(launch2 1 1 1 1)', [src, dst, f'Witness.int 32 {rows}', f'Witness.int 32 {rows}', 'Witness.int 32 5'],
+            [f'({w}, List.range {m})', f'({w}, List.replicate {n} 7)'],
+            f'Spec.padAt 1 2 {w} {n} [{", ".join(map(str, S))}] (fun _ => 0) '
+            f'(fun d => ([{hi}] : List Nat).getD d.val 0) (fun _ => 0) MEM0')
+
+
+PR_N = 8    # a partials check's threads: destination cells 0 to 7 of row 0
+
+
+def pr_parts(ir):
+    """The check of a partial-sum reduction (blockwise_scaled_fp8's partials_reduce) read from
+    its IR: parameters `(output, partials, i32 K)` (`gv_params`), both `{ ptr, { shape, strides }
+    }` of rank 2; one `i64` loop counter from 0 (the partial `k`) whose body loads a `float` cell
+    of the partials and adds it (`fadd`) to a `float` accumulator from `0.0`, stored after the loop
+    as `float` or narrowed (`fptrunc`) to `bfloat`. At `PR_N` threads of block 0 (row 0), `K = 2`,
+    the output's runtime fields `1` (rows) and `PR_N` (columns, row stride) and the partials' row
+    stride `s`, the load's index (valued by `mm_ival`) must be `k * S + x` and the store's `x` at
+    every thread `x < PR_N` and `k < 2`, where `S = M * s` and `M` the index's step in `k` at
+    `s = 1`; `s` is the least with `S >= PR_N`. Returns a dict (`to`, `tp`, `K`, `M`, `s`, `S`,
+    `dty`) or None."""
+    ps = gv_params(ir)
+    if not ps or [k for k, _ in ps] != ['byval', 'byval', 'i32']:
+        return None
+    to, tp = ps[0][1], ps[1][1]
+    dty = store_type(ir)
+    if dty not in ('float', 'bfloat') or (dty == 'bfloat' and not narrow('float', 'bfloat', ir)):
+        return None
+    if not (re.search(r'= phi float \[ 0\.000000e\+00, %\d+ \]', ir)
+            and re.search(r'= fadd (?:contract )?float %\d+, %\d+', ir)):
+        return None
+    defs = dict(re.findall(r'^\s+(%\d+) = (.*)$', ir, re.M))
+    ld = re.findall(r'= load float, ptr (%\d+)', ir)
+    st = re.findall(rf'^\s+store {dty} %\d+, ptr (%\d+)', ir, re.M)
+    ph = re.findall(r'^\s+(%\d+) = phi i64 \[ 0, %\d+ \], \[ %\d+, %\d+ \]', ir, re.M)
+    if len(ld) != 1 or len(st) != 1 or len(ph) != 1:
+        return None
+    gl = re.fullmatch(r'getelementptr inbounds float, ptr %\d+, i64 (%\d+)', defs.get(ld[0], ''))
+    gs = re.fullmatch(rf'getelementptr inbounds {dty}, ptr %\d+, i64 (%\d+)', defs.get(st[0], ''))
+    if not gl or not gs:
+        return None
+    K = 2
+
+    def env(x, k, s, M):
+        e = {'x': x, 'y': 0, '%2': K, ph[0]: k}
+        for arg, dims in ((0, [1, PR_N]), (1, [K * M, s])):
+            e.update({f'f{arg}_10{d}': v for d, v in enumerate(dims)})
+            e.update({f'f{arg}_11{d}': v for d, v in enumerate([dims[1], 1])})
+        return e
+    i0, i1 = (mm_ival(ir, gl.group(1), env(0, k, 1, 1)) for k in (0, 1))
+    if i0 is None or i1 is None or i1 - i0 < 1:
+        return None
+    M = i1 - i0
+    s = -(-PR_N // M)
+    S = M * s
+    for x in range(PR_N):
+        for k in range(K):
+            if (mm_ival(ir, gl.group(1), env(x, k, s, M)) != k * S + x
+                    or mm_ival(ir, gs.group(1), env(x, k, s, M)) != x):
+                return None
+    return {'to': to, 'tp': tp, 'K': K, 'M': M, 's': s, 'S': S, 'dty': dty}
+
+
+def pr_witness(ir, a):
+    """The partials check (`pr_parts`): `PR_N` threads (`launch2 1 1 PR_N 1`); the output
+    `[1, PR_N]` in block 1 (its cells `0`), the partials `[K * M, s]` in block 2 (the cells `0,
+    1, ..` as `float` words); `Spec.partialsAt` at stride `S`, count `PR_N`, FloatLib's `float`
+    `+` from `0` and the final map `some` or the narrowing to `bfloat`."""
+    q = pr_parts(ir)
+    if q is None:
+        return None
+    K, M, s, S, dty = q['K'], q['M'], q['s'], q['S'], q['dty']
+    dst, src = layout_arg(q['to'], 1, [1, PR_N]), layout_arg(q['tp'], 2, [K * M, s])
+    if dst is None or src is None:
+        return None
+    wd = WIDTH[dty]
+    fin = 'some' if dty == 'float' else f'(Spec.lift (Val.float? .float) (Val.ofFloat .{dty}) (fun s => {narrow("float", dty, ir)}))'
+    return (f'(launch2 1 1 {PR_N} 1)', [dst, src, f'Witness.int 32 {K}'],
+            [f'({wd}, List.replicate {PR_N} 0)', f'(4, List.range {K * S})'],
+            f'Spec.partialsAt {a}.prog.layout (.fp .float) (.fp .{dty}) 2 1 4 {wd} {K} {S} {PR_N} '
+            f'(Spec.lift2 (Val.float? .float) (Val.ofFloat .float) (· + ·)) {fin} (Val.ofFloat .float 0) MEM0')
+
+
+CV = {}     # spec text -> the conv check's geometry and types (`cv_witness`, read by `cv_torch`)
+CV_STEPS = 320    # a conv check's most multiply-adds (threads x channels x taps): 256 took 5 min, 25 GB
+CV_CELLS = 4096   # a conv check's most input or filter cells (a static tensor is held whole)
+
+
+def cv_root(ir, defs, loads, p):
+    """The parameter (`%0`, `%1`, `%2`) whose `byval` layout's pointer the `getelementptr` `p` of
+    the IR offsets, with its index operand: (parameter, index), or None."""
+    g = re.fullmatch(r'getelementptr inbounds \w+, ptr (%\d+), i64 (%\d+)', defs.get(p, ''))
+    if not g:
+        return None
+    b = re.fullmatch(r'extractvalue \{.*\} (%\d+), 0', defs.get(g.group(1), ''))
+    return (loads[b.group(1)], g.group(2)) if b and b.group(1) in loads else None
+
+
+def cv_parts(ir):
+    """The check of a naive NHWC convolution (conv2d_gpu_naive_nhwc_rscf) read from its
+    signature and IR: parameters `(input, filter, output, { i64, i64 } stride, dilation, padding,
+    i32 groups)` (`gv_params`), each tensor `{ ptr, { shape, strides } }` of rank 4, each field an
+    `i64` given at run time or `{}`, static; four `i64` loop counters from 0 (the output channel
+    `f`, the filter row `r`, column `s`, channel `c`), two loads of one element type (`float`,
+    `bfloat`, `half`; the input's and the filter's), each `fpext`'d to `float` unless `float`,
+    multiplied and added (`fmul`, `fadd`) to a `float` accumulator from `0.0`, one store of it
+    (`fptrunc`'d to the loads' type unless `float`) into the output. The geometry: stride,
+    dilation and padding 1 along both axes; the runtime extents `N = 1`, `H = W = 2`, `R = S =
+    2`, `C = 2`, `F = 2`, `P = 2`, `Q = 3` (taps off both column edges), the static ones as the IR's bounds read them (`mm_ival` of
+    the loop bounds, the thread guard and the input bounds); `G = I / C` at a static input, else
+    `2` (`1` at an odd `F`), `I = G * C`; the layouts' runtime strides row-major. The launch:
+    one block of `Q` x `P` threads at a runtime output, else of `min(Q, 4)` threads of output row
+    0 (the spec's `P = 1`; the output's static strides are row-major over `[1, 1, Q', F]`). At
+    every thread, channel and tap on the input (`ConvGeo.ok`), the input load's index must be
+    `ConvGeo.inPos`, the filter's `k * F + f` and the store's the output's row-major position
+    (`mm_ival`). At most `CV_STEPS` multiply-adds (fewer threads of row 0 at a static output) and
+    `CV_CELLS` input and filter cells. Returns a dict or None."""
+    ps = gv_params(ir)
+    if not ps or [k for k, _ in ps] != ['byval'] * 3 + ['val'] * 3 + ['i32'] or any(
+            t != ['i64', 'i64'] for _, t in ps[3:6]):
+        return None
+    trees = [t for _, t in ps[:3]]
+    if not all(isinstance(x, list) and len(x) == 2 and x[0] == 'ptr' and isinstance(x[1], list) and
+               len(x[1]) == 2 and all(isinstance(f, list) and len(f) == 4 and
+                                      all(e in ('i64', []) for e in f) for f in x[1]) for x in trees):
+        return None
+    defs = dict(re.findall(r'^\s+(%\d+) = (.*)$', ir, re.M))
+    loads = {d: a for d, a in re.findall(r'^\s+(%\d+) = load \{.*\}, ptr (%\d+)', ir, re.M)}
+    phis = re.findall(r'^\s+(%\d+) = phi i64 \[ 0, %\d+ \], \[ %\d+, %\d+ \]', ir, re.M)
+    ld = re.findall(r'^\s+(%\d+) = load (float|bfloat|half), ptr (%\d+)', ir, re.M)
+    st = re.findall(r'^\s+store (float|bfloat|half) (%\d+), ptr (%\d+)', ir, re.M)
+    if len(phis) != 4 or len(ld) != 2 or len(st) != 1 or ld[0][1] != ld[1][1]:
+        return None
+    ta, tc = ld[0][1], st[0][0]
+    if not re.search(r'= phi float \[ 0\.000000e\+00, %\d+ \]', ir) or not re.search(
+            r'= fadd (?:contract )?float %\d+, %\d+', ir) or not re.search(r'= fmul (?:contract )?float %\d+, %\d+', ir):
+        return None
+    if ta == 'float':
+        if tc != 'float':
+            return None
+    elif tc != ta or not widen(ta, 'float', ir) or not narrow('float', tc, ir):
+        return None
+    ri, rw, ro = cv_root(ir, defs, loads, ld[0][2]), cv_root(ir, defs, loads, ld[1][2]), cv_root(ir, defs, loads, st[0][2])
+    if not ri or not rw or not ro or (ri[0], rw[0], ro[0]) != ('%0', '%1', '%2'):
+        return None
+    bound = []
+    for p in phis:
+        b = re.search(rf'= icmp slt i64 {p}, (\S+)', ir)
+        if not b:
+            return None
+        bound.append(b.group(1))
+    guard = re.findall(r'= icmp sge i64 %\d+, (\S+)', ir)
+    edge = [b for x, b in re.findall(r'= icmp slt i64 (%\d+), (\S+)', ir) if x not in phis]
+    if len(guard) != 2 or len(edge) != 2:
+        return None
+
+    def iv(v, e):   # `mm_ival`, None where it cannot evaluate (a negative shift)
+        try:
+            return mm_ival(ir, v, e)
+        except (ValueError, OverflowError):
+            return None
+
+    def env(g, P, Q, x=0, y=0, ph=(0, 0, 0, 0)):
+        e = {'x': x, 'y': y, 'ntid.x': Q, 'ntid.y': P, '%6': g['G']}
+        for arg, dims in ((0, [g['N'], g['H'], g['W'], g['I']]), (1, [g['R'], g['S'], g['C'], g['F']]),
+                          (2, [g['N'], g['P'], g['Q'], g['F']])):
+            strides = [dims[1] * dims[2] * dims[3], dims[2] * dims[3], dims[3], 1]
+            e.update({f'f{arg}_10{d}': v for d, v in enumerate(dims)})
+            e.update({f'f{arg}_11{d}': v for d, v in enumerate(strides)})
+        for arg, v in ((3, 1), (4, 1), (5, 1)):
+            e.update({f'v{arg}_0': v, f'v{arg}_1': v})
+        e.update(dict(zip(phis, ph)))
+        return e
+    g = dict(N=1, H=2, W=2, I=4, R=2, S=2, C=2, F=2, P=2, Q=3, G=2)
+    e0 = env(g, 1, 1)
+    vals = [iv(b, e0) for b in bound + guard + edge]
+    if None in vals:
+        return None
+    g.update(dict(zip(['F', 'R', 'S', 'C', 'P', 'Q', 'H', 'W'], vals)))
+    if trees[0][1][0][3] == []:     # a static input: its channel stride from the IR
+        e1 = env(g, 1, 1, x=1)
+        i0, i1 = iv(ri[1], e0), iv(ri[1], e1)
+        if i0 is None or i1 is None or g['C'] == 0:
+            return None
+        g['I'] = i1 - i0
+        g['G'] = g['I'] // g['C']
+    else:
+        g['G'] = 2 if g['F'] % 2 == 0 else 1
+        g['I'] = g['G'] * g['C']
+    if min(g.values()) < 1 or g['F'] % g['G'] or g['I'] != g['G'] * g['C']:
+        return None
+    if trees[2][1][1][0] == 'i64':   # a runtime output: every cell, one block of Q x P threads
+        Ps, Qs = g['P'], g['Q']
+    else:
+        Ps, Qs = 1, min(g['Q'], 4)
+    taps = g['R'] * g['S'] * g['C']
+    while Ps == 1 and Qs > 1 and Qs * g['F'] * taps > CV_STEPS:
+        Qs //= 2
+    if (Ps * Qs * g['F'] * taps > CV_STEPS or g['N'] * g['H'] * g['W'] * g['I'] > CV_CELLS or
+            taps * g['F'] > CV_CELLS):
+        return None
+    if iv(bound[0], env(g, Ps, Qs)) != g['F']:
+        return None
+    R, S, C, F = g['R'], g['S'], g['C'], g['F']
+    for y in range(Ps):
+        for x in range(Qs):
+            for f in range(F):
+                for k in range(R * S * C):
+                    r, s, c = k // (S * C), k // C % S, k % C
+                    row, col = y + r - 1, x + s - 1
+                    if not (0 <= row < g['H'] and 0 <= col < g['W']):
+                        continue
+                    e = env(g, Ps, Qs, x, y, (f, r, s, c))
+                    pos = (row * g['W'] + col) * g['I'] + f // (F // g['G']) * C + c
+                    if (iv(ri[1], e) != pos or iv(rw[1], e) != k * F + f or
+                            iv(ro[1], e) != (y * Qs + x) * F + f):
+                        return None
+    return dict(g=g, Ps=Ps, Qs=Qs, ta=ta, tc=tc, trees=trees)
+
+
+def cv_none(kernel, ir):
+    """Why a naive NHWC convolution has no conv check, or None."""
+    if re.match(r'conv2d_gpu_naive_nhwc_rscf_', kernel) and not cv_parts(ir):
+        return ('the convolution is not a plain kernel-order fold of cv_parts within its bounds (an '
+                'epilogue reads a further tensor, static extents over CV_CELLS cells or CV_STEPS '
+                'steps, or the IR has not its loads, loops or indices)')
+    return None
+
+
+CV_LIT = 288   # longest cell literal of a conv buffer (288 checked); longer ones written by their period
+
+
+def cv_cells(n, ty, mod, off):
+    """`n` cells of type `ty` as list text: cell `p` the float `(p % mod) - off`. Over `CV_LIT`
+    cells, the period's `List.replicate` flattened and the rest: a literal of 512 or 1,024 cells
+    overflowed maxRecDepth in the torch theorem's elaboration (e2b3d357, b28f619d at :65:0)."""
+    cells = [str(fbits(ty, float(p % mod - off))) for p in range(n)]
+    if n <= CV_LIT:
+        return '[' + ', '.join(cells) + ']'
+    k, r = divmod(n, mod)
+    return (f'(List.replicate {k} [' + ', '.join(cells[:mod]) + ']).flatten'
+            + (' ++ [' + ', '.join(cells[k * mod:]) + ']' if r else ''))
+
+
+def cv_witness(ir, a):
+    """The conv check (`cv_parts`): its launch; the input `[1, H, W, I]` in block 1 (cell `p` the
+    float `p % 5 - 2`), the filter `[R, S, C, F]` in block 2 (`p % 3 - 1`), the output in block 3
+    (zeros); the arguments; `Spec.convAt` at the geometry, FloatLib's `float` step
+    `s + u p * u q` (`u` the widening to `float`, none at `float`) from `+0.0` and the final map
+    `some` or the narrowing."""
+    q = cv_parts(ir)
+    if q is None:
+        return None
+    g, Ps, Qs, ta, tc, trees = q['g'], q['Ps'], q['Qs'], q['ta'], q['tc'], q['trees']
+    dims = ([g['N'], g['H'], g['W'], g['I']], [g['R'], g['S'], g['C'], g['F']], [1, g['P'], g['Q'], g['F']])
+    args = [layout_arg(t, b + 1, d) for b, (t, d) in enumerate(zip(trees, dims))]
+    if None in args:
+        return None
+    args += ['.agg [Witness.int 64 1, Witness.int 64 1]'] * 3 + [f'Witness.int 32 {g["G"]}']
+    w, wc = WIDTH[ta], WIDTH[tc]
+    ni, nw, no = math.prod(dims[0]), math.prod(dims[1]), Ps * Qs * g['F']
+    bufs = [f'({w}, {cv_cells(ni, ta, 5, 2)})', f'({w}, {cv_cells(nw, ta, 3, 1)})', f'({wc}, List.replicate {no} 0)']
+    geo = (f'({{ N := 1, H := {g["H"]}, W := {g["W"]}, I := {g["I"]}, R := {g["R"]}, S := {g["S"]}, '
+           f'C := {g["C"]}, F := {g["F"]}, P := {Ps}, Q := {Qs}, sh := 1, sw := 1, dh := 1, dw := 1, '
+           f'ph := 1, pw := 1, G := {g["G"]} }} : Spec.ConvGeo)')
+    t, dec, _ = val_codec(ta)
+    u = '' if ta == 'float' else f'Model.cast FloatTy.{ta}.fmt FloatTy.float.fmt '
+    hb = None if tc == 'float' else f'Model.cast FloatTy.float.fmt FloatTy.{tc}.fmt s'
+    fin = 'some' if hb is None else f'(Spec.lift (Val.float? .float) (Val.ofFloat .{tc}) (fun s => {hb}))'
+    step = (f'(Spec.liftDot2 (Val.float? .float) {dec} {dec} (Val.ofFloat .float) '
+            f'(fun s p q => s + {u}p * {u}q))')
+    spec = (f'Spec.convAt {a}.prog.layout {t} {t} {val_codec(tc)[0]} 1 2 3 {w} {w} {wc}\n      {geo}\n      '
+            f'{step}\n      {fin} (Val.ofFloat .float 0) MEM0')
+    CV[spec] = dict(g=g, Ps=Ps, Qs=Qs, ta=ta, tc=tc, u=u, h=hb, w=w, wc=wc, geo=geo)
+    return f'(launch2 1 1 {Qs} {Ps})', args, bufs, spec
+
+
+def cv_fuel(spec, ir):
+    """The walk fuel of a conv check: twice the block visits of a thread (`2 + F (4 + R (4 + S
+    (6 + 2 C)))`, each loop's header and exit), at least four per block of the IR."""
+    g = CV[spec]['g']
+    nb = 1 + len(re.findall(r'^[\w.]+:', ir, re.M))
+    return max(4 * nb, 2 * (2 + g['F'] * (4 + g['R'] * (4 + g['S'] * (6 + 2 * g['C'])))))
+
+
+def cv_torch(spec, el, a, mem):
+    """The TorchLean relation of a `cv_witness` spec (`CV`), its proof from the spec's
+    `Kernel.Sound` (`Kernel.Sound.conv`), the op, the input statement and its proof, as `torch`
+    returns them: for every input `X : Tensor α [1, H, W, I]` and filter
+    `Wt : Tensor α [R, S, C, F]` blocks 1 and 2 hold at the launch's memory, block 3 holds
+    `Tensor.map h (Spec.convK g (fun s p q => s + u p * u q) 0 z z X Wt)` (the kernel-order
+    convolution, MojoProof/Kernels/SpecConv.lean; over the reals it is TorchLean's `Tensor.conv`,
+    MojoProof/Kernels/SpecConvTorch.lean); the input: some tensors are held there
+    (`Spec.holds_exists`)."""
+    c = CV[spec]
+    g = c['g']
+    ety, st, senc, z = element(c['ta'])
+    _, t, enc, _ = el
+    hold = f'Spec.Holds {a}.prog.layout {st} {senc}'
+    xs, ws = f'[1, {g["H"]}, {g["W"]}, {g["I"]}]', f'[{g["R"]}, {g["S"]}, {g["C"]}, {g["F"]}]'
+    os_ = f'[1, {c["Ps"]}, {c["Qs"]}, {g["F"]}]'
+    uf = f'(fun s p q => s + {c["u"]}p * {c["u"]}q)'
+    hf = f'(fun s => {c["h"]})' if c['h'] else 'id'
+    at = f'\n        {mem}.blocks'
+    rel = (f'∀ (X : Tensor ({ety}) {xs}) (Wt : Tensor ({ety}) {ws}),\n'
+           f'      {hold} 1 {c["w"]} (Shape.size {xs}) X{at} →\n'
+           f'      {hold} 2 {c["w"]} (Shape.size {ws}) Wt{at} →\n'
+           f'      Spec.Holds {a}.prog.layout {t} {enc} 3 {c["wc"]} (Shape.size {os_})\n'
+           f'        (Tensor.map {hf} (Spec.convK {c["geo"]}\n          {uf} 0 {z} {z} X Wt)) bs')
+    hfin = '(Spec.lift_enc (Val.float?_ofFloat _))' if c['h'] else '(fun _ => rfl)'
+    prf = (f'.conv _ _ _ _ _ _ _ _ _ _ _ (by decide)\n'
+           f'    (Spec.liftDot2_enc (Val.float?_ofFloat _) (Val.float?_ofFloat _) (Val.float?_ofFloat _))\n'
+           f'    {hfin}')
+    onto = 'Layout.onto_float _ _'
+    ex = f'Spec.holds_exists ({onto}) (by decide +kernel)'
+    inp = (f'(∃ X : Tensor ({ety}) {xs}, {hold} 1 {c["w"]} (Shape.size {xs}) X{at}) ∧\n'
+           f'    ∃ Wt : Tensor ({ety}) {ws}, {hold} 2 {c["w"]} (Shape.size {ws}) Wt{at}')
+    return rel, prf, 'Tensor.map h ∘ Spec.convK, the kernel-order Tensor.conv', inp, f'⟨{ex}, {ex}⟩'
 
 
 def witness(fam, kernel, w, ir='', a='ir'):
@@ -2078,6 +2831,14 @@ def witness(fam, kernel, w, ir='', a='ir'):
         return ('(launch2 1 1 4 1)', [],
                 [f'({w}, List.range {3 * rs + 1})', f'({w}, List.replicate 4 0)'],
                 f'Spec.pull 1 2 {w} 4 (Spec.krsc {c} {rs}) MEM0')
+    if fam == 'copy' and 'pack_conv3d_filter_qrscf' in kernel:   # [M, K] to [K, M], one block
+        m, k = PK_DIMS     # of max(M, K) x max(M, K) threads, every cell in one tile at one step
+        n, b = m * k, max(m, k)
+        if pk_tile(ir) is None or b > pk_tile(ir)[1]:
+            return None
+        return (f'(launch2 1 1 {b} {b})', [m, k],
+                [f'({w}, List.range {n})', f'({w}, List.replicate {n} 0)'],
+                f'Spec.pull 1 2 {w} {n} (Spec.krsc {m} {k}) MEM0')
     if fam == 'copy':      # 12 threads of V cells: channels 2V, taps 3, a [2, 2V, 3] filter
         v = vec(kernel)    # to [2, 3, 2V] (V = 1: channels 2, count 12)
         n = 12 * v
@@ -2124,12 +2885,48 @@ def witness(fam, kernel, w, ir='', a='ir'):
                 f'Spec.scanAt {a}.prog.layout {t} {t} 2 1 {w} {w} {pos} '
                 f'(Spec.liftAcc {adec} {dec} {aenc} (fun s a => s + {ext})) '
                 f'(Spec.lift {adec} {enc} (fun s => {nar})) ({aenc} 0) MEM0')
+    if fam in CSCANS:   # two threads, chunks of 2 of SUM_CELLS, each from its offset cell
+        ty, ta = store_type(ir), load_type(ir)   # the first scalar load: the chunk's offset
+        if ty not in SUM_CELLS or ta not in SUM_CELLS or acc_type(ty, ir) != ta:
+            return None
+        t, dec, enc = val_codec(ty)
+        wa = WIDTH.get(ta)
+        cells = [f'({w}, [0, 0, 0, 0])', f'({w}, {SUM_CELLS[ty]})', f'({wa}, {SUM_CELLS[ta][:2]})']
+        pos = {'cscan': 'id 4 2 1', 'cscanrev': '(fun k => 4 - 1 - k) 4 2 1', 'cscanexcl': 'id 4 2 0',
+               'cscanexclrev': '(fun k => 4 - 1 - k) 4 2 0'}[fam]
+        if ta == ty:
+            return ('(launch2 1 1 2 1)', CSCAN_ARGS, cells,
+                    f'Spec.chunkScanAt {a}.prog.layout {t} {t} {t} 2 3 1 {w} {wa} {w} {pos} '
+                    f'(Spec.lift2 {dec} {enc} (· + ·)) some MEM0')
+        ext, nar = widen(ty, ta, ir), narrow(ta, ty, ir)
+        if ext is None or nar is None:
+            return None
+        tA, adec, aenc = val_codec(ta)   # each cell widened, added in the accumulator, narrowed
+        return ('(launch2 1 1 2 1)', CSCAN_ARGS, cells,
+                f'Spec.chunkScanAt {a}.prog.layout {t} {tA} {t} 2 3 1 {w} {wa} {w} {pos} '
+                f'(Spec.liftAcc {adec} {dec} {aenc} (fun s a => s + {ext})) '
+                f'(Spec.lift {adec} {enc} (fun s => {nar})) MEM0')
     if fam == 'matmul':
         return mm_witness(kernel, ir, a)
     if fam == 'gemv':
         return gv_witness(kernel, ir, a)
     if fam == 'bmm':
         return bm_witness(kernel, ir, a)
+    if fam == 'nk':        # one block of n threads, Kp = K + 1: the first n cells of the [F, Kp] matrix
+        s, inv, out, K = nk_parts(kernel, ir)
+        Kp = K + 1
+        n = K + 2 if K + 2 <= NK_N else 8
+        m = 1 + max(r for r in (nk_read(s, inv, out, K, Kp, j) for j in range(n)) if r is not None)
+        R, S, C, F = out[1], out[2], out[3], out[0]
+        return (f'(launch2 1 1 {n} 1)', [R, S, C, F, Kp],
+                [f'({w}, List.range {m})', f'({w}, List.replicate {n} 7)'],
+                f'Spec.pullOr 1 2 {w} {n} (Spec.padRows {K} {Kp} (Spec.permAt {s} {out} {inv})) {leb(w, 0)} MEM0')
+    if fam == 'pad':
+        return pad_witness(ir, w)
+    if fam == 'partials':
+        return pr_witness(ir, a)
+    if fam == 'conv':
+        return cv_witness(ir, a)
     if fam == 'fill' and 'cumsum' in kernel:   # 8 threads, count 5
         return ('(launch2 1 1 8 1)', [5], [f'({w}, List.replicate 8 7)'],
                 f'Spec.fill 1 {w} 5 {leb(w, 0)}')
@@ -2153,14 +2950,21 @@ def theorem_text(row, kept, thm_text, ir):
     None)."""
     fam = family(row['kernel'], row['sha256'], ir)
     sha, k = row['sha256'], re.sub(r'\W', '_', row['kernel'])
+    run = fam == 'gemv' or (fam == 'copy' and 'pack_conv3d_filter_qrscf' in row['kernel'])   # the run mode
     head = ('import MojoProof.Kernels.SafeCmd\nimport MojoProof.Kernels.Witness\n'
             'import MojoProof.Kernels.SpecTorch\n'
             + ('import MojoProof.Kernels.SpecElem\n' if fam in ('elem', 'sum', 'sumrev') + SCANS else '')
             + ('import MojoProof.Kernels.SpecFold\n' if fam in ('sum', 'sumrev') else '')
             + ('import MojoProof.Kernels.SpecScan\n' if fam.startswith('scan') else '')
+            + ('import MojoProof.Kernels.SpecElem\nimport MojoProof.Kernels.SpecChunkScan\n' if fam in CSCANS else '')
             + ('import MojoProof.Kernels.SpecGemm\n' if fam == 'matmul' else '')
             + ('import MojoProof.Kernels.SpecBmm\n' if fam == 'bmm' else '')
-            + ('import MojoProof.Kernels.SafeRun\nimport MojoProof.Kernels.SpecGemv\n' if fam == 'gemv' else '')
+            + ('import MojoProof.Kernels.SpecPad\n' if fam == 'pad' else '')
+            + ('import MojoProof.Kernels.SpecFilterNK\n' if fam == 'nk' else '')
+            + ('import MojoProof.Kernels.SpecElem\nimport MojoProof.Kernels.SpecConv\n' if fam == 'conv' else '')
+            + ('import MojoProof.Kernels.SpecElem\nimport MojoProof.Kernels.SpecPartialsAt\n' if fam == 'partials' else '')
+            + ('import MojoProof.Kernels.SafeRun\n' if run else '')
+            + ('import MojoProof.Kernels.SpecGemv\n' if fam == 'gemv' else '')
             + ('import MojoProof.Kernels.Vadd\n' if fam == 'add' else '')
             + '\nopen MojoProof MojoProof.LLVM MojoProof.Sem MojoProof.Sym TorchLean\n'
             '  FloatLib.Floats.Formats.BinaryInterchange\n\n')
@@ -2179,6 +2983,10 @@ def theorem_text(row, kept, thm_text, ir):
         return None, None, 'no family: ' + mm_none(row['kernel'], ir), None
     if fam == 'none' and bm_none(row['kernel'], ir):
         return None, None, 'no family: ' + bm_none(row['kernel'], ir), None
+    if fam == 'none' and pad_none(row['kernel'], ir):
+        return None, None, 'no family: ' + pad_none(row['kernel'], ir), None
+    if fam == 'none' and cv_none(row['kernel'], ir):
+        return None, None, 'no family: ' + cv_none(row['kernel'], ir), None
     if fam == 'none':
         return None, None, 'no family: the kernel is none of copy, gather, fill, add, elem, sum, sumrev, scan, scanrev, scanexcl, scanexclrev, matmul', None
     if fam == 'add':
@@ -2195,7 +3003,7 @@ def theorem_text(row, kept, thm_text, ir):
     w = store_width(ir)
     if w is None:
         return None, None, 'no store width read from the IR', None
-    p = parse_safe(thm_text) or (gv_safe(thm_text) if fam == 'gemv' else None)
+    p = parse_safe(thm_text) or (gv_safe(thm_text) if run else None)
     if p is None:
         return None, None, 'the sweep theorem has no mojo_safe command read', None
     _, i, items, ro, mode = p
@@ -2203,11 +3011,22 @@ def theorem_text(row, kept, thm_text, ir):
     if wt is None:
         return None, None, "no witness: the IR has not the family's index shape", None
     L, scal, bufs, spec = wt
-    if fam in ('sum', 'sumrev', 'matmul', 'gemv', 'bmm') + SCANS:   # the whole argument list, at the sweep theorem's shape
+    if fam in ('sum', 'sumrev', 'matmul', 'gemv', 'bmm') + SCANS + CSCANS:   # the whole argument list, at the sweep theorem's shape
         if norm_ints(items) != norm_ints(scal):
             return None, None, f'the arguments have not the shape of the {fam} kernel\'s', None
         wf = max(sum_fuel(ir), 2 * BM[spec]['K'] + 16) if fam == 'bmm' else sum_fuel(ir)   # a loop of K steps
         args, mode = scal, re.sub(r'walk \d+', f'walk {wf}', mode or '')
+    elif fam == 'partials':   # the whole argument list; a walk of the K = 2 steps' loop
+        args = scal if len(items) == len(scal) else None
+        nb = 1 + len(re.findall(r'^[\w.]+:', ir, re.M))
+        mode = re.sub(r'walk (\d+)', lambda m: f'walk {max(int(m.group(1)), 4 * nb)}', mode or '')
+    elif fam == 'conv':   # the whole argument list (the structs' shapes and strides too); a walk of
+        args = scal if len(items) == len(scal) else None   # every block a thread visits, twice
+        mode = re.sub(r'walk (\d+)', lambda m: f'walk {max(int(m.group(1)), cv_fuel(spec, ir))}', mode or '')
+    elif fam == 'pad':   # the whole argument list (the structs' shapes and strides too); a walk of
+        args = scal if len(items) == len(scal) else None   # each of the 2 rows' 2 loops over the blocks
+        nb = 1 + len(re.findall(r'^[\w.]+:', ir, re.M))
+        mode = re.sub(r'walk (\d+)', lambda m: f'walk {max(int(m.group(1)), 4 * nb)}', mode or '')
     else:
         args = with_scalars(items, scal)
     if args is None:
@@ -2216,13 +3035,15 @@ def theorem_text(row, kept, thm_text, ir):
     mem = (f'(Witness.mem {a}.prog.layout\n      [' + ',\n       '.join(bufs) + ']'
            + (f'\n      {ro}' if ro else '') + ')')
     el = element(GV[spec][1] if fam == 'gemv' and spec in GV else store_type(ir))
-    tr = (bm_torch(spec, el, a, mem) if fam == 'bmm' else torch(fam, spec, el, a, mem)) if el else None
+    tr = (bm_torch(spec, el, a, mem) if fam == 'bmm' else cv_torch(spec, el, a, mem) if fam == 'conv'
+          else cs_torch(fam, spec, el, a, mem) if fam in CSCANS
+          else torch(fam, spec, el, a, mem)) if el else None
     spec0, short, spec = spec, spec.replace(' MEM0', ' m₀'), spec.replace('MEM0', f'{mem}.blocks')
     if tr is None:
         return None, None, f'no TorchLean relation for the {fam} spec at {store_type(ir)}', None
     safe, name, tname, iname = f'safe_{k}', f'sound_{k}', f'torch_{k}', f'input_{k}'
     at = f'{a}.prog {a}.fn_{i} {L}\n    [{argT}]\n    {mem}'
-    if fam == 'gemv':   # the run mode (its shuffles are the grid's collective calls), as the sweep theorem
+    if run:   # the run mode (a gemv's shuffles, a pack's barrier: the grid's collective calls), as the sweep theorem
         sh = (f'set_option maxHeartbeats 0 in\n'
               f'/-- The grid\'s run at this launch passes the run mode\'s admission. -/\n'
               f'theorem {safe}.runs :\n    Kernel.admitsRun {at}\n    100000 10000\n'
@@ -2236,7 +3057,7 @@ def theorem_text(row, kept, thm_text, ir):
     else:
         sh = (f'mojo_safe {safe} :=\n    {a}.prog {a}.fn_{i}{mode}\n  at {L}\n    [{argT}]\n    {mem}\n'
               f'    Kernel.SepChoice (fun _ _ => 0) (Witness.mem_bytesIn _ _) (Witness.mem_free _ _)\n\n')
-    fuel = '100000 10000' if fam == 'gemv' else '100000 4' if fam == 'bmm' else '512 4'
+    fuel = '100000 10000' if run else '100000 4' if fam in ('bmm', 'conv') else '512 4'
     body = (sh +
             f'set_option maxHeartbeats 0 in\n'
             f'/-- `@{row["kernel"]}` is sound at this launch, arguments, memory, choice and oracle\n'
@@ -2288,7 +3109,10 @@ def main():
     ap.add_argument('--only')
     ap.add_argument('--table', default='sound.tsv')
     ap.add_argument('--row-timeout', type=int, default=600)
+    ap.add_argument('--carry', action='store_true')
     o = ap.parse_args()
+    global CARRY
+    CARRY = o.carry
     workers = max(1, min(o.workers, 8))
     os.makedirs(o.out, exist_ok=True)
     kept = os.path.abspath(o.kept)

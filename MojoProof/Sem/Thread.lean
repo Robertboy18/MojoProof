@@ -1,5 +1,6 @@
 import MojoProof.Sem.Eval
 import MojoProof.Sem.Approx
+import MojoProof.Sem.FloatReduce
 import MojoProof.Sem.Pure
 import MojoProof.LLVM.Import
 import MojoProof.Sem.Target
@@ -62,7 +63,7 @@ Statements about all executions quantify over both.
   A load records `!invariant.load` in the trace, whose promise is an obligation
   (MojoProof/Sem/Spec.lean, `Grid.Kept`); other metadata than it and `!noundef` on a load, and
   any metadata on another instruction (a `phi` included), is unsupported, and so is a `volatile`
-  access (`Stmt.checkMd`). A store to a dead `alloca` (outside its lifetime or of a returned
+  `atomicrmw` (`Stmt.checkMd`); a `volatile` load or store is the plain access (TRUST T57). A store to a dead `alloca` (outside its lifetime or of a returned
   frame) is undefined behavior (`Mem.check`), and so is a load from a returned frame's; a load
   from an `alloca` of the loading frame or of a frame below it on the call stack (`Frame.outer`)
   outside its lifetime is unsupported, as LangRef ("Object Lifetime") makes it poison, which the
@@ -431,6 +432,57 @@ compares names, not bodies: the syntax's equality on functions is not one a proo
 def _root_.MojoProof.LLVM.Module.defines (md : Module) (name : String) : Bool :=
   md.funcs.toList.any fun g => g.name == name && !g.blocks.isEmpty
 
+/-- The function attributes of an intrinsic declaration that the semantics keeps although its
+member does not complete alone (`Intrinsic.effects`), each by one proved fact about the step that
+completes the call. `nosync` and `willreturn` on `elect.sync` (LLVM's own declaration has both;
+MojoProof/Sem/ElectStep.lean, B8821): `willreturn`, a completed `elect.sync` resumes the waiting
+lanes at their calls, the caller among them, and changes nothing else
+(`OGrid.fire_elect_resume`); `nosync`, it changes no memory, logs no
+event and changes no object (`OGrid.fire_elect_mem`; LangRef: "an operation can be both convergent
+and nosync"). `nosync`, `willreturn` and `memory(argmem: readwrite)` on the bulk copy to
+`.shared::cta` (LLVM's own declaration has all three; MojoProof/Sem/BulkStep.lean, B7881), read of
+the issuing call's own step, `AGrid.advance` at the call, with the landing a later step of the
+async proxy (TRUST T46): `willreturn`, the call's step never waits and resumes the caller
+(`AGrid.advance_bulk_resume`); `nosync`, it changes no memory, logs no event and changes no object
+(`AGrid.advance_bulk_mem`); `memory(argmem: readwrite)`, the copy's landing reads only the source
+argument's bytes, writes only the destination argument's and changes only the object at the
+mbarrier argument (`AGrid.landBulk_mem`, with `AGrid.advance_bulk_args`). The other bulk copies,
+which `AGrid` does not run, keep none (`Intrinsic.promiseWhy`). -/
+def _root_.MojoProof.LLVM.Intrinsic.keeps : Intrinsic → Attr → Bool
+  | .warp .elect, .flag "nosync" | .warp .elect, .flag "willreturn" => true
+  | .bulk .toShared, .flag "nosync" | .bulk .toShared, .flag "willreturn"
+  | .bulk .toShared, .args "memory" [["argmem", "readwrite"]] => true
+  | _, _ => false
+
+/-- The parameter attributes of an intrinsic declaration that the semantics keeps although its
+member writes through every pointer argument (`Intrinsic.effects`), at parameter `k` (from 0),
+each by one proved fact (MojoProof/Sem/BulkStep.lean, B7881; TRUST T46): on the bulk copy to
+`.shared::cta`, `writeonly` on its destination (parameter 0: the issuing step reads no memory,
+`AGrid.advance_bulk_mem`, and the landing writes the destination and reads only the source,
+`AGrid.landBulk_mem`) and `readonly` on its source (parameter 2: neither step writes it), as LLVM
+declares them. -/
+def _root_.MojoProof.LLVM.Intrinsic.keepsAt : Intrinsic → Nat → Attr → Bool
+  | .bulk .toShared, 0, .flag "writeonly" | .bulk .toShared, 2, .flag "readonly" => true
+  | _, _, _ => false
+
+/-- Why the call check refuses a promise of a bulk copy's declaration (B7881, B8821; LLVM's own
+declarations have them), as the census counts it, at the copies other than the one to
+`.shared::cta`, whose promises the semantics keeps (`Intrinsic.keeps`, `Intrinsic.keepsAt`): `nosync` and `memory(argmem: readwrite)` are
+broken, since the copy's complete-tx on its mbarrier "has .release semantics at the .cluster scope"
+(PTX ISA 9.5, section 9.7.10.28.4.1): it synchronizes with the threads that wait on the mbarrier
+and orders memory that is not its arguments'; `willreturn` and the `writeonly` destination and
+`readonly` source parameters are not proved of the copy's steps (its issue and landing,
+MojoProof/Sem/AsyncGrid.lean). `none` for every other member and attribute. -/
+def _root_.MojoProof.LLVM.Intrinsic.promiseWhy : Intrinsic → Attr → Option String
+  | .bulk o, a => if !o.copies then none else match a with
+    | .flag "nosync" | .args "memory" _ => some "a promise the copy breaks: its complete-tx on \
+      the mbarrier has .release semantics at the .cluster scope (PTX ISA 9.5 section \
+      9.7.10.28.4.1)"
+    | .flag "willreturn" | .flag "writeonly" | .flag "readonly" => some "a promise of the bulk \
+      copy that no theorem of its steps states"
+    | _ => none
+  | _, _ => none
+
 /-- The attributes of function `fn` of module `md` are ones the semantics gives a meaning to;
 `i` is the intrinsic a declaration denotes. First, every attribute is one the importer accepts at
 its place and type, by the importer's definitions: each function attribute one `Attr.fnBad`
@@ -545,7 +597,10 @@ this function is rarely called"); `noreturn` only if every call of it stops the 
 (`Effects.aborts`: `trap`; "This produces undefined behavior at runtime if the function ever does
 dynamically return"); `nosync`, `willreturn` and `nocreateundeforpoison` (checked at calls) only if
 it completes alone, and `mustprogress` ("the function is required to return, unwind, or interact
-with the environment in an observable way") only then too, since such a member returns;
+with the environment in an observable way") only then too, since such a member returns, and
+`nosync` and `willreturn` on `elect.sync`, and `nosync`, `willreturn` and
+`memory(argmem: readwrite)` on the bulk copy to `.shared::cta`, by the facts `Intrinsic.keeps`
+names, and that copy's `writeonly` destination and `readonly` source by `Intrinsic.keepsAt`'s;
 `speculatable` only if it has no effect but its result; `memory(...)` only if it allows the member's
 accesses (all memory, read and written, for one that orders other memory); the parameter attributes
 `captures(none)` (no intrinsic here keeps a pointer), `readonly` unless it writes through its
@@ -553,7 +608,8 @@ argument, and `immarg` (a constant argument, checked at calls). A collective the
 at one instruction (the barrier, `shfl.sync`, `bar.warp.sync`, `vote.sync`, `elect.sync`), and a
 barrier of `Bar`, must be `convergent`.
 Every other attribute (`willreturn` or `noreturn` on a defined function, `writeonly`,
-`dereferenceable(n)`, ...) is a promise the semantics does not check: unsupported. A defined
+`dereferenceable(n)`, ...) is a promise the semantics does not check: unsupported, with the
+reason `Intrinsic.promiseWhy` gives on a bulk copy's declaration. A defined
 function's lifetime markers must take operands LangRef admits (`Func.lifetimeOk`): another operand
 is ill-formed IR, unsupported. A defined function's `getelementptr`s, constant expressions included,
 must index every struct by an
@@ -608,8 +664,10 @@ def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intri
     Except Fault Unit := do
   let decl := fn.blocks.isEmpty
   let e := i.map Intrinsic.effects
-  let broken (a : Attr) : Fault := .unsupported s!"function attribute {a.name} on @{fn.name}, \
-    a promise its semantics does not keep"
+  let broken (a : Attr) : Fault := match i.bind (·.promiseWhy a) with
+    | some r => .unsupported s!"function attribute {a.name} on @{fn.name}: {r}"
+    | none => .unsupported s!"function attribute {a.name} on @{fn.name}, \
+      a promise its semantics does not keep"
   if decl && e.isNone then throw (.unsupported s!"declaration @{fn.name} of no intrinsic")
   if let some i := i then
     -- the AMDGPU names off the NVPTX path only (`Func.declares`)
@@ -679,6 +737,7 @@ def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intri
     throw (.unsupported s!"{r} (@{fn.name})")
   for a in fn.attrs md do
     if let some r := a.fnBad then throw (.unsupported r)
+    if i.any (·.keeps a) then continue
     match e, a with
     | _, .flag "convergent" | _, .flag "nounwind" => pure ()
     | _, .str k v =>
@@ -707,7 +766,7 @@ def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intri
   for a in fn.retAttrs do
     if let some r := Attr.valueBad .ret fn.ret a then throw (.unsupported r)
     unless value a do throw (.unsupported s!"return attribute {a.name}")
-  for p in fn.params do
+  for (p, pk) in fn.params.zipIdx do
     if let some (k, r) := p.byvalBad then
       throw (.unsupported (if k == "unsupported" then s!"a parameter of @{fn.name} {r}"
         else s!"{k}: a parameter of @{fn.name} {r}"))
@@ -717,11 +776,13 @@ def _root_.MojoProof.LLVM.Func.check (md : Module) (fn : Func) (i : Option Intri
       unless (if byval then a matches .ty "byval" _ | .flag "readonly" | .flag "noundef"
             | .flag "nonnull"
           else value a || decl && (a matches .args "captures" [["none"]] | .flag "immarg" ||
-            a matches .flag "readonly" && !e.any (·.argWrite)) ||
+            a matches .flag "readonly" && !e.any (·.argWrite) || i.any (·.keepsAt pk a)) ||
             !decl && p.name.all (!fn.uses ·) && (a matches .flag "nofree" | .flag "readnone"
               | .flag "readonly" | .flag "writeonly" | .args "captures" [["none"]]
               | .flag "nocapture")) do
-        throw (.unsupported s!"parameter attribute {a.name}")
+        throw (.unsupported (match i.bind (·.promiseWhy a) with
+          | some r => s!"parameter attribute {a.name} on @{fn.name}: {r}"
+          | none => s!"parameter attribute {a.name}"))
 
 /-- `smax`, `smin`, `umax` or `umin` of two integer scalars. -/
 def intMinMax (signed max : Bool) : Val → Val → Except Fault Val :=
@@ -760,6 +821,34 @@ def popCount : Val → Except Fault Val
   | .poison => pure .poison
   | .undef => throw (.unsupported "use of undef")
   | _ => throw (.unsupported "ctpop of a non-integer")
+
+/-- `f` on the triples of lanes of three vectors of one length, with the lane number, on scalars
+directly. -/
+def lanes3 (f : Nat → Val → Val → Val → Except Fault Val) : Val → Val → Val → Except Fault Val
+  | .vec xs, .vec ys, .vec zs =>
+    if xs.length = ys.length ∧ ys.length = zs.length then
+      .vec <$> ((xs.zip ys).zip zs).zipIdx.mapM fun (((x, y), z), i) => f i x y z
+    else throw (.unsupported "vector operands of different lengths")
+  | x, y, z => f 0 x y z
+
+/-- `llvm.fma` of float scalars `x`, `y`, `z` of type `t` with flags `fm`, "'llvm.fma.*'
+Intrinsic", Semantics: "Return the same value as the IEEE 754 fusedMultiplyAdd operation. This is
+assumed to not trap or set errno": FloatLib's `Model.fma a b c`, the exact `a · b + c` rounded
+once (to nearest, ties to even), poison when the flags make it so (`withFlags`). Using `undef` is
+unsupported and a poison operand gives poison. A NaN result is unsupported: LangRef leaves its
+payload unspecified ("Behavior of Floating-Point NaN values"), and this library does not choose
+one here (`Intrinsic.chooses` is false at `fma`). -/
+def fusedMulAdd (t : FloatTy) (fm : FastMath) : Val → Val → Val → Except Fault Val
+  | .undef, _, _ | _, .undef, _ | _, _, .undef => throw (.unsupported "use of undef")
+  | .poison, _, _ | _, .poison, _ | _, _, .poison => pure .poison
+  | x, y, z => match x.float? t, y.float? t, z.float? t with
+    | some a, some b, some c => match withFlags fm [a, b, c] (Model.fma a b c) with
+      | none => pure .poison
+      | some r =>
+        if r.isNaN then throw (.unsupported "llvm.fma with a NaN result, whose payload this \
+          library does not choose")
+        else pure (.ofFloat t r)
+    | _, _, _ => throw (.unsupported "fma of a float operand of the wrong type")
 
 /-- The absolute value of a float scalar `x` of type `t`: FloatLib's `Model.abs`, which clears
 the sign bit of a binary16, bfloat16, binary32 or binary64 word. With no oracle number
@@ -801,15 +890,42 @@ def cvtToF8 (f : F8) (ch : Nat → Nat) : Val → Val → Except Fault Val :=
   floats2 .float fun a b =>
     .bits 16 (BitVec.ofNat 16 ((toF8 f a (ch 0)).toNatBits * 256 + (toF8 f b (ch 1)).toNatBits))
 
+/-- The FloatLib values of the scalars `xs` of float type `t`: a fault if one is `undef` or not
+a float of type `t`, else `none` if one is `poison`. -/
+def floatsOf (t : FloatTy) : List Val → Except Fault (Option (List (Model t.fmt)))
+  | [] => pure (some [])
+  | x :: xs => do
+    let r ← floatsOf t xs
+    match x with
+    | .undef => throw (.unsupported "use of undef")
+    | .poison => pure none
+    | x => match x.float? t, r with
+      | some a, some as => pure (some (a :: as))
+      | some _, none => pure none
+      | none, _ => throw (.unsupported "float operand of the wrong type")
+
+/-- `llvm.vector.reduce.fmax` (`max`) or `llvm.vector.reduce.fmin` of the elements `xs` of float
+type `t`, with call flags `fm` and oracle number `n`: `reduceMaxnum` of their values
+(MojoProof/Sem/FloatReduce.lean), `poison` if an element is `poison` or as `withFlags` says
+(`nnan` with a NaN, `ninf` with an infinity, among the elements and the result), and a fault for
+an `undef` element, an element of another type or no element. -/
+def floatReduce (max : Bool) (t : FloatTy) (fm : FastMath) (n : Nat) (xs : List Val) :
+    Except Fault Val := do
+  match ← floatsOf t xs with
+  | none => pure .poison
+  | some [] => throw (.unsupported "vector.reduce.fmax or fmin of an empty vector")
+  | some (a :: as) =>
+    pure ((withFlags fm (a :: as) (reduceMaxnum max a as n)).elim .poison (.ofFloat t))
+
 /-- The effect of intrinsic `i` (not a collective one) on arguments `args` with call flags `fm`
-(`nnan` / `ninf` on `maxnum`, `minnum`, `rsqrt.approx`, `rcp.approx` and the approximate
-functions as `withFlags` says;
-`exec` refuses
+(`nnan` / `ninf` on `maxnum`, `minnum`, `vector.reduce.fmax`, `vector.reduce.fmin`,
+`rsqrt.approx`, `rcp.approx` and the approximate functions as `withFlags` says; `exec` refuses
 other flags): the result and the memory; `none` for a collective intrinsic. `vector.extract` at
 an index that is not a multiple of the result's length is ill-formed ("'llvm.vector.extract'
 Intrinsic", Arguments: "idx must be a constant multiple of the known-minimum vector length of the
 result type"): unsupported, as a call on arguments of other types is. `ctlz` and `cttz` count
-lane by lane (`countZeros`), and so does `ctpop` (`popCount`); `fabs` and NVVM's `fabs` take the
+lane by lane (`countZeros`), and so does `ctpop` (`popCount`), and `fma` (`fusedMulAdd`, three
+operands of one float type, lane by lane on vectors); `fabs` and NVVM's `fabs` take the
 absolute value lane by lane (`floatAbs`), NVVM's with oracle number `j` for lane `j`.
 `prefetch.tensormap` does nothing (a cache hint; the semantics has no
 caches) at the operands PTX ISA 9.5 describes, and is unsupported at every other: section 9.7.10.16
@@ -841,8 +957,13 @@ copies are unsupported: each "initiates an asynchronous bulk-copy operation" (se
 copy in flight. So in a run without a fault no asynchronous copy is pending (a `cp.async`'s inline
 assembly faults, MojoProof/LLVM/Asm.lean), and the proxy fence (9.7.15.4, taking "effect within a
 single thread"), the bulk async-group's commit (9.7.10.28.6.1) and its wait (9.7.10.28.6.2) do
-nothing. The bulk prefetch, a cache hint (9.7.10.28.4.3), does nothing at a pointer into a live
-block of the global space (address space 1) whose owner admits the thread, with the `size` bytes
+nothing. The PTX fences (`PtxFence`) do nothing (docs/TRUST.md, T47 and T48): the `tcgen05`
+fences order only asynchronous `tcgen05` operations (PTX ISA 9.5, section 9.7.18.11.1), of which
+the importer accepts none, and the release fence orders memory accesses of other threads at
+cluster scope (section 9.7.15.4), an ordering this semantics, whose steps each complete at once
+in one memory, has no use for. `vector.reduce.fmax` and `fmin` are `floatReduce`, with oracle
+number `ch 0`. The bulk prefetch, a cache hint (9.7.10.28.4.3), does nothing at a pointer into a
+live block of the global space (address space 1) whose owner admits the thread, with the `size` bytes
 from it inside the block and its address a multiple of 16, as the section requires; a size that
 is not a multiple of 16 is undefined behavior, every other operand unsupported. It records no
 access, so it takes part in no race (TRUST T34). -/
@@ -862,6 +983,12 @@ def intrinsic (c : Ctx) (s : Scope) (fm : FastMath) (i : Intrinsic) (args : List
         | some r => .ofFloat ft r
         | none => .poison) x y)
     | _ => throw (.unsupported "maxnum of non-floats")
+  | .freduce max t, [.vec xs] => match t.elt with
+    | .fp ft => do ret (← floatReduce max ft fm (s.ch 0) xs)
+    | _ => throw (.unsupported "vector.reduce.fmax or fmin of non-floats")
+  | .fma t, [x, y, z] => match t.elt with
+    | .fp ft => do ret (← lanes3 (fun _ => fusedMulAdd ft fm) x y z)
+    | _ => throw (.unsupported "fma of non-floats")
   | .rsqrtApprox, [x] => match x with
     | .poison => ret .poison
     | .undef => throw (.unsupported "use of undef")
@@ -904,7 +1031,7 @@ def intrinsic (c : Ctx) (s : Scope) (fm : FastMath) (i : Intrinsic) (args : List
     | _ => throw (.unsupported "stepvector of a non-integer-vector type")
   | .griddepWait, [] | .griddepLaunch, [] | .cpAsyncCommit, [] | .cpAsyncWait false, [_]
   | .cpAsyncWait true, [] | .mbarrier .fenceInit, [] | .bulk (.fence _), [] | .bulk .commit, []
-  | .bulk (.wait _), [_] =>
+  | .bulk (.wait _), [_] | .ptxFence _, [] =>
     pure (some (none, m))
   | .bulk .prefetch, [x, n, _, _] =>
     let refuse (why : String) : Except Fault (Option (Option Val × Mem)) :=
@@ -1038,13 +1165,16 @@ theorem _root_.MojoProof.LLVM.Func.callsBad_target {md : Module} {fn : Func}
   | some d => exact ⟨d, rfl⟩
 
 /-- The access kind and the metadata attachments of `st` are ones the semantics gives a meaning
-to. A `volatile` load, store or `atomicrmw` is unsupported: LangRef ("Volatile Memory Accesses")
-leaves its meaning to the target and lets it have target-specific effects, which the semantics
-does not model. The metadata attachments must be `!invariant.load` and `!noundef` on a load
+to. A `volatile` load or store passes, and `exec` runs it as the plain access of its type,
+pointer and alignment (TRUST T57, docs/TRUST.md): LangRef ("Volatile Memory Accesses") leaves a
+volatile access's meaning to the target and lets it touch state no plain access reaches, which
+the semantics does not model; the reading has the plain access's checks (bounds, alignment,
+lifetime, and a conflicting access of another thread a data race). A `volatile` `atomicrmw` is
+unsupported. The metadata attachments must be `!invariant.load` and `!noundef` on a load
 (`exec`); any other attachment, and any on another instruction (such as `!noundef`, `!range` or
 `!nonnull` on a `phi`, LangRef "phi"), is unsupported. -/
 def _root_.MojoProof.LLVM.Stmt.checkMd (st : Stmt) : Except Fault Unit := do
-  if st.inst matches .load true .. | .store true .. | .atomicrmw true .. then
+  if st.inst matches .atomicrmw true .. then
     throw (.unsupported "volatile access")
   for (k, _) in st.md do
     unless st.inst matches .load .. && (k == "invariant.load" || k == "noundef") do
@@ -1186,11 +1316,13 @@ theorem selectProd_of_floating {t : Ty} (h : t.floating = false) (c : Val)
 as `exec` reads it before it admits a call's fast-math flags: `fn` is a declaration (no blocks),
 and the member the intrinsics `r` give `g` is one `Func.check` accepts for `fn` against `md` (so
 the member `fn` declares, `Func.declares`, among the rest), and is `maxnum`, `minnum`,
-`rsqrt.approx`, `rcp.approx` or an approximate function (`Approx`). -/
+`vector.reduce.fmax`, `vector.reduce.fmin`, `rsqrt.approx`, `rcp.approx` or an approximate
+function (`Approx`). -/
 def _root_.MojoProof.LLVM.Func.floatCall (fn : Func) (md : Module) (r : List (String × Intrinsic))
     (g : String) : Bool :=
   fn.blocks.isEmpty && (r.lookup g).any fun (i : Intrinsic) =>
-    (fn.check md (some i)).isOk && (i matches .fminmax .. | .rsqrtApprox | .rcpApprox | .approx _)
+    (fn.check md (some i)).isOk && (i matches .fminmax .. | .freduce .. | .rsqrtApprox | .rcpApprox
+      | .approx _)
 
 /-- The effect of statement `st` of frame `f` with scope `s` at step `k`; an `alloca` makes block
 number `m.fresh` of the thread and `k` (unsupported if that number is in use, so no block is

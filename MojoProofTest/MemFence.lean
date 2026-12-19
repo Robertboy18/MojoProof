@@ -221,7 +221,8 @@ def failures : Array String :=
   checkWords "memset of an i8 length of 130" [7] (runText memset8 1 one 1) ++
   (if (importMsg (kernel
       "  call void @llvm.memset.p0.i64(ptr null, i8 0, i64 4, i1 true)\n")).endsWith
-      "whose volatile flag is not i1 false (the semantics gives volatile accesses no meaning)"
+      "whose volatile flag is not i1 false (the semantics gives a volatile memset or memcpy no \
+        meaning)"
     then #[] else #["volatile memset: not refused"]) ++
   (if ((importMsg (kernel
       "  call fast void @llvm.memset.p0.i64(ptr null, i8 0, i64 4, i1 false)\n")).splitOn

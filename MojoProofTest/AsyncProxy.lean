@@ -15,10 +15,12 @@ run through the grid evaluator (`MojoProofTest.Modelled.outcome`): the proxy fen
 space, the bulk async-group's commit and both waits do nothing; the bulk prefetch does nothing on
 the 64-byte buffer and on its last 16 bytes, is undefined behavior at a size that is not a multiple
 of 16, and is unsupported past the buffer's end and at an address not aligned to 16 bytes; the
-bulk copy to `.shared::cta` and the tensor store are unsupported: at their declarations as LLVM
-writes them (a `writeonly` destination, a `readonly` source) the start refuses the promises (it
-checks a declaration's promises against `Intrinsic.effects`, and a copy reads and writes through
-its arguments), and at declarations with no promises the call faults, since the semantics has no
+bulk copy to `.shared::cta` and the tensor store are unsupported: at the tensor store's
+declaration as LLVM writes it (a `readonly` source) the start refuses the promise (it checks a
+declaration's promises against `Intrinsic.effects`, and a copy reads and writes through its
+arguments); the copy to `.shared::cta`'s, with a `writeonly` destination and a `readonly` source,
+the start accepts (`Intrinsic.keepsAt`, proved of AGrid's steps in MojoProof/Sem/BulkStep.lean,
+TRUST T46); there, and at declarations with no promises, the call faults, since this grid has no
 copy in flight. Last, a grid of 4 threads stores, fences, prefetches, commits, waits and loads
 (`storeFenceLoad`), and the members' target rows are checked at the launch (`targets`).
 -/
@@ -160,8 +162,8 @@ prefetch 16 at 48: returns
 prefetch 8 at 0: undefined behavior: cp.async.bulk.prefetch of a size that is not a multiple of 16
 prefetch 32 at 48: unsupported: this library gives cp.async.bulk.prefetch no meaning outside a live block of the global space (address space 1) that the thread may access, or at an address not aligned to 16 bytes
 prefetch 16 at 4: unsupported: this library gives cp.async.bulk.prefetch no meaning outside a live block of the global space (address space 1) that the thread may access, or at an address not aligned to 16 bytes
-copy to shared::cta: unsupported: parameter attribute writeonly
-tensor store: unsupported: parameter attribute readonly
+copy to shared::cta: unsupported: this library gives the copies of the async proxy (cp.async.bulk, cp.async.bulk.tensor) no meaning: each completes asynchronously, at a complete-tx on an mbarrier object or at a bulk async-group's wait, and the semantics has no copy in flight
+tensor store: unsupported: parameter attribute readonly on @llvm.nvvm.cp.async.bulk.tensor.s2g.tile.2d: a promise of the bulk copy that no theorem of its steps states
 copy to shared::cta, no promises: unsupported: this library gives the copies of the async proxy (cp.async.bulk, cp.async.bulk.tensor) no meaning: each completes asynchronously, at a complete-tx on an mbarrier object or at a bulk async-group's wait, and the semantics has no copy in flight
 tensor store, no promises: unsupported: this library gives the copies of the async proxy (cp.async.bulk, cp.async.bulk.tensor) no meaning: each completes asynchronously, at a complete-tx on an mbarrier object or at a bulk async-group's wait, and the semantics has no copy in flight
 -/

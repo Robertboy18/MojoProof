@@ -1149,6 +1149,7 @@ theorem Intrinsic.candidates_imm (name : String) (ret : Ty) (params : List Ty) :
     (Intrinsic.candidates name ret params).filter (!·.imm.isEmpty) =
       Intrinsic.immMembers ret params := by
   unfold Intrinsic.candidates Intrinsic.immMembers
+  simp only [List.filter_append]
   cases Mma.ofName? name <;> rfl
 
 /-- Why operands `vs` of a call of family member `i` give `mbarrier.init` a layout this library

@@ -120,3 +120,9 @@ T44	const	MojoProof.Sem.AGrid.LBStep
 T44	const	MojoProof.Bridge.insOf
 T44	const	MojoProof.Bridge.ownOf
 T44	const	MojoProof.Bridge.cands
+T45	const	MojoProof.LLVM.Intrinsic.keeps
+T46	const	MojoProof.LLVM.Intrinsic.keepsAt
+T47	const	MojoProof.LLVM.PtxFence.tcBefore
+T47	const	MojoProof.LLVM.PtxFence.tcAfter
+T48	const	MojoProof.LLVM.PtxFence.releaseCta
+T57	const	MojoProof.LLVM.Stmt.checkMd

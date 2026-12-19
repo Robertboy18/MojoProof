@@ -25,7 +25,8 @@ every shape and stride:
   steps from `init` at the cells `i * lda + r` of block `a` and `j * ldb + r` (`tb` true) or
   `r * ldb + j` (`tb` false) of block `b` of `bs₀` (false where it is none); `c` is any block
   (the kernel's third buffer, or one an epilogue captures); `Spec.gemm` is `gemmAt` at a final
-  map `fin` the same at every coordinate;
+  map `fin` the same at every coordinate; `gemmAt` is defined as
+  MojoProof/Kernels/SpecGemm2.lean's two-type `Spec.gemm2At` at one type and width;
 * `Spec.zipCell`: the final map reading a third block at the destination's coordinates (a bias
   or residual at row stride `ld`, `ld = 0` a row broadcast down the columns);
 * `Spec.liftDot dec₁ dec₂ enc' g`: the value step of an element step `g : β → α → α → β`
@@ -33,7 +34,8 @@ every shape and stride:
   `Spec.liftDot_enc` its side condition at encoded values;
 * `Spec.gemmAt_cell`: when the step takes `enc' s`, `enc x`, `enc y` to `enc' (g r s x y)`, `fin i j`
   takes `enc' s` to `enc'' (h i j s)` and the sources read `enc (X i k)` and `enc (Y k j)`, cell
-  `i * ldc + j` reads `enc'' (h i j ((List.finRange N).foldl (fun s k => g k s (X i k) (Y k j)) b₀))`;
+  `i * ldc + j` reads `enc'' (h i j ((List.finRange N).foldl (fun s k => g k s (X i k) (Y k j)) b₀))`
+  (`Spec.gemm2At_cell` at one type and width);
   `Spec.gemm_cell` its corollary at an `h` the same at every coordinate: when the step takes `enc' s`, `enc x`, `enc y` to `enc' (g r s x y)`, `fin`
   takes `enc' s` to `enc'' (h s)` and the sources read `enc (X i k)` and `enc (Y k j)`, cell
   `i * ldc + j` reads `enc'' (h ((List.finRange N).foldl (fun s k => g k s (X i k) (Y k j)) b₀))`,
@@ -138,16 +140,12 @@ destination's row `i` and column `j`), start and blocks `bs₀`, `bs`: for every
 `j < P`, cell `i * ldc + j` of `w'` bytes of block `c` of `bs` decodes at `t'` to `fin i j` of the
 fold `dotCells` over `N` steps at the cells `i * lda + r` of `a` and, of `b`, `j * ldb + r` when
 `tb` (a `P × N` right factor read transposed) and `r * ldb + j` when not (an `N × P` one), false
-where that is none. The block `c` is any block: the kernel's third buffer, or a buffer an
-epilogue captures. -/
+where that is none (`Spec.gemm2At` at one type and width). The block `c` is any block: the
+kernel's third buffer, or a buffer an epilogue captures. -/
 def gemmAt (l : Layout) (t t' : Ty) (a b c w w' M N P lda ldb ldc : Nat) (tb : Bool)
     (step : Nat → Val → Val → Val → Option Val) (fin : Nat → Nat → Val → Option Val) (init : Val)
     (bs₀ bs : Nat → Option Block) : Bool :=
-  (List.range M).all fun i => (List.range P).all fun j =>
-    match (dotCells l t a b w (fun r => i * lda + r) (fun r => cond tb (j * ldb + r) (r * ldb + j))
-        step init bs₀ N).bind (fin i j) with
-    | some v => decide ((cell bs c w' (i * ldc + j)).bind (l.decode t') = some v)
-    | none => false
+  gemm2At l t t t' a b c w w w' M N P lda ldb ldc tb step fin init bs₀ bs
 
 /-- **The strided gemm spec**, for every layout `l`, types `t` (both sources) and `t'` (the
 destination), blocks `a`, `b`, `c`, widths `w`, `w'`, sizes `M`, `N`, `P`, row strides `lda`,
@@ -208,15 +206,8 @@ theorem gemmAt_cell {a b c w w' M N P lda ldb ldc : Nat} {tb : Bool}
     (hg : gemmAt l t t' a b c w w' M N P lda ldb ldc tb step fin (enc' b₀) bs₀ bs = true)
     (i : Fin M) (j : Fin P) :
     (cell bs c w' (i * ldc + j)).bind (l.decode t') = some (enc'' (h i j
-      ((List.finRange N).foldl (fun s (k : Fin N) => g k s (X i k) (Y k j)) b₀))) := by
-  have hc := List.all_eq_true.1 (List.all_eq_true.1 hg i (List.mem_range.2 i.isLt)) j
-    (List.mem_range.2 j.isLt)
-  rw [dotCells_eq (pa := fun r => (i : Nat) * lda + r)
-    (pb := fun r => cond tb ((j : Nat) * ldb + r) (r * ldb + j)) (K := N) (X := X i)
-    (Y := fun k => Y k j) hop (fun r hr => hX i ⟨r, hr⟩) (fun r hr => hY ⟨r, hr⟩ j) b₀ N
-    (Nat.le_refl _), Option.bind_some, hfin] at hc
-  rw [← Fin.foldl_eq_finRange_foldl]
-  exact of_decide_eq_true hc
+      ((List.finRange N).foldl (fun s (k : Fin N) => g k s (X i k) (Y k j)) b₀))) :=
+  gemm2At_cell b₀ hop hfin hX hY hg i j
 
 /-- **A cell of the gemm spec is the final map of the fold of its row and column**, for every
 layout, types `t`, `t'`, maps `enc`, `enc'`, `enc''`, blocks `a`, `b`, `c`, widths, sizes `M`,

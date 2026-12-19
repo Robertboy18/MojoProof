@@ -11,7 +11,8 @@ importer and per intrinsic family (`MojoProof.LLVM.Intrinsic`) through the grid 
 (`Grid.start`, then `Grid.run`), on one block of one thread with a buffer of 64 bytes (and, for a
 kernel of two parameters, a pointer into a block of the constant space, `constArg`), and prints
 what the run does; a kernel calling an intrinsic that has a minimum target is at the target
-sm_90 with the feature `+ptx81` (`kernelAt90`):
+sm_90 with the feature `+ptx81` (`kernelAt90`), and the release fence of `PtxFence`'s row, at
+sm_90 with `+ptx86`:
 
 * `returns`: every thread returned, so the semantics executed each instruction of the kernel's
   straight-line body (the `br` and `switch` kernels branch on constants);
@@ -161,6 +162,13 @@ def cases : List (String × String) :=
    ("Intrinsic.fminmax", calls
       "%a = call float @llvm.maxnum.f32(float 1.000000e+00, float 2.000000e+00)"
       "declare float @llvm.maxnum.f32(float, float)"),
+   ("Intrinsic.fma", calls
+      "%a = call float @llvm.fma.f32(float 2.000000e+00, float 3.000000e+00, float 1.000000e+00)"
+      "declare float @llvm.fma.f32(float, float, float)"),
+   ("Intrinsic.freduce", calls
+      "%a = call float @llvm.vector.reduce.fmax.v2f32(<2 x float> <float 1.000000e+00, \
+      float 2.000000e+00>)"
+      "declare float @llvm.vector.reduce.fmax.v2f32(<2 x float>)"),
    ("Intrinsic.rsqrtApprox", callsAt90
       "%a = call float @llvm.nvvm.rsqrt.approx.ftz.f(float 4.000000e+00)"
       "declare float @llvm.nvvm.rsqrt.approx.ftz.f(float)"),
@@ -233,6 +241,11 @@ def cases : List (String × String) :=
    ("Intrinsic.bulk", callsAt90 "call void @llvm.nvvm.fence.proxy.async.shared_cta()"
       "declare void @llvm.nvvm.fence.proxy.async.shared_cta() #0\n\
       attributes #0 = { nocallback nounwind }"),
+   ("Intrinsic.ptxFence",
+      "define ptx_kernel void @k(ptr addrspace(1) %0) #9 {\n  \
+      call void @llvm.nvvm.fence.release.sync_restrict.space.cta.scope.cluster()\n  ret void\n}\n\
+      declare void @llvm.nvvm.fence.release.sync_restrict.space.cta.scope.cluster()\n\
+      attributes #9 = { \"target-cpu\"=\"sm_90\" \"target-features\"=\"+ptx86\" }\n"),
    ("Intrinsic.trap", calls "call void @llvm.trap()" "declare void @llvm.trap() #0\n\
       attributes #0 = { cold noreturn nounwind memory(inaccessiblemem: write) }"),
    ("Intrinsic.pure", calls "%a = call float @llvm.copysign.f32(float 1.000000e+00, \
@@ -328,6 +341,8 @@ Intrinsic.redux: returns
 Intrinsic.warp: returns
 Intrinsic.minmax: returns
 Intrinsic.fminmax: returns
+Intrinsic.fma: returns
+Intrinsic.freduce: returns
 Intrinsic.rsqrtApprox: returns
 Intrinsic.rcpApprox: returns
 Intrinsic.approx: returns
@@ -350,6 +365,7 @@ Intrinsic.nvvmFabs: returns
 Intrinsic.prefetchTensormap: returns
 Intrinsic.mbarrier: unsupported: mbarrier operation in a grid (the grid holds no mbarrier object)
 Intrinsic.bulk: returns
+Intrinsic.ptxFence: returns
 Intrinsic.trap: aborts: llvm.trap: the program aborts
 Intrinsic.pure: returns
 -/

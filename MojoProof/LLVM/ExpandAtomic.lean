@@ -100,8 +100,9 @@ drops only an ordering that LangRef allows. The parser refuses a missing alignme
 lane a scalar atomic access, unordered with the others). A
 `volatile` atomic access is refused here (LangRef, "Volatile Memory Accesses": "A volatile load or
 store may have additional target-specific semantics ... any volatile operation can read and/or
-modify state which is not accessible via a regular load or store in this module"), as the
-semantics refuses a plain `volatile` access (`Stmt.checkMd`). `atomicrmw` is not rewritten here (the
+modify state which is not accessible via a regular load or store in this module"): the
+semantics reads only a non-atomic `volatile` load or store, as the plain access (TRUST T57,
+`Stmt.checkMd`), and refuses a `volatile` `atomicrmw`. `atomicrmw` is not rewritten here (the
 semantics reads it itself, `seq_cst` at system scope only). This module is executable code with
 no theorems.
 -/

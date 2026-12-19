@@ -92,6 +92,7 @@ deriving instance ToExpr for ProxySpace
 deriving instance ToExpr for Bulk
 deriving instance ToExpr for F8
 deriving instance ToExpr for Approx
+deriving instance ToExpr for PtxFence
 deriving instance ToExpr for RedOp
 deriving instance ToExpr for Pure
 deriving instance ToExpr for Intrinsic

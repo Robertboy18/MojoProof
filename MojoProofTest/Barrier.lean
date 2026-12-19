@@ -13,8 +13,9 @@ second `llvm.nvvm.barrier.cluster.wait.aligned`. For each, every declaration who
 `barrier` (not `mbarrier`) or `elect` is read as its intrinsic (`Intrinsic.ofDecl`): the block
 barrier, a member of `MojoProof.LLVM.Bar`, or `WarpOp.elect`; and the importer's refusal names no
 barrier and no `elect.sync` intrinsic: the first kernel now stops at a construct of another class
-(inline `tcgen05.fence` assembly), the second, past `llvm.assume` (MojoProof/Sem/Pure.lean), at an
-inline assembly block of `elect.sync`, whose refusal names it. A run that reaches a barrier of
+(inline `tcgen05.ld` assembly, past the `tcgen05` fences of `MojoProof.LLVM.PtxFence`), the
+second, past `llvm.assume` (MojoProof/Sem/Pure.lean), at an inline assembly block of `elect.sync`,
+whose refusal names it. A run that reaches a barrier of
 `Bar` or `elect.sync` stops with the grid's fault (`MojoProof.Sem.Grid.fire`,
 `MojoProof.Sem.barFault`, `MojoProof.Sem.warpRes`; MojoProofTest/Modelled.lean runs one of `Bar`).
 

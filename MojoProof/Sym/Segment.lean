@@ -3,13 +3,15 @@ import MojoProof.Sym.CallSeg
 /-!
 # Segments of a block that end at a collective call, a lifetime marker or a defined function's call
 
-A thread's step at a call of the barrier or of a warp shuffle is `.wait i args fn` (`step`,
+A thread's step at a call of the barrier, a warp shuffle, a warp reduction, the warp barrier or a
+vote is `.wait i args fn` (`step`,
 `exec`: `intrinsic` gives no result for them), and the grid layer resumes the thread with the
 call's value in its register (`Thread.resume`). So the block checker's summary of a whole block
 (`summarize`, which ends at the terminator) does not reach past such a call. This module adds
 the summary of a segment of a block that ends at one:
 
-* `Coll`: the collectives a segment can end at (the barrier, a warp shuffle).
+* `Coll`: the collectives a segment can end at (the barrier, a warp shuffle, a warp reduction,
+  the warp barrier, a vote).
 * `SState.waitAt`: the collective call a statement makes, with its argument terms.
 * `SegSummary` and `summarizeTo P fn lbl p0 p1`: the summary of the statements at positions
   `p0 ≤ pc < p1` of block `lbl`, by the checker's statement case (`SState.run`), ending at the
@@ -66,6 +68,13 @@ the summary of a segment of a block that ends at one:
   (`Block.sound_withAt`). With the flag off a segment and the rest make none
   (`summarizeTo_allocates`, `summarizeSegs_allocates`), so `Seg.Through` keeps the entry frame's
   (`EndsAt.ends`).
+* The `contract` flag: `summarizeTo`, `summarizeLife`, `summarizeCall`, `summarizePiece` and
+  `summarizePieces` take the block checker's `fmul contract` flag too (off by default): with it on,
+  each segment and the rest run the statement case with `fmul contract` in the fragment
+  (`SState.run true`), `Waits`, `Seg.life` and `Piece.ThroughTo` give the frame's `fmul contract`
+  operands as the table's (`regProdIn`) at every flag, and `Piece.through` ends with
+  `EndsAt contract` (`Block.sound_withAt`, `Piece.Through`'s last argument). A callee's paths are
+  checked without it (`coversPathWith false`) at either flag.
 
 Scope: every program (`Seg.sound`, `Seg.resume`, `Seg.through`, `Seg.life`, `Seg.lifetime`,
 `Piece.throughTo`, `Piece.through`), with the flag on or off; the tests are the warp reductions
@@ -78,23 +87,33 @@ namespace MojoProof.Sym
 open MojoProof.LLVM MojoProof.Sem
 
 /-- The collective calls a segment ends at (`summarizeTo`): the intrinsics at which `exec` gives
-`.wait` and that the block checker summarizes up to. -/
+`.wait` whatever the arguments (`intrinsic` gives no result) and that the grid completes
+(`Grid.fire`), which the block checker summarizes up to. -/
 inductive Coll where
   /-- `llvm.nvvm.barrier.cta.sync.aligned.all` (`Intrinsic.barrier`). -/
   | barrier
   /-- `llvm.nvvm.shfl.sync.<m>.i32` (`Intrinsic.shfl m`). -/
   | shfl (m : Shfl)
+  /-- `llvm.nvvm.redux.sync.<op>` (`Intrinsic.redux op`), the warp reduction. -/
+  | redux (op : Redux)
+  /-- `llvm.nvvm.bar.warp.sync` and the votes (`Intrinsic.warp w`). -/
+  | warp (w : WarpOp)
   deriving DecidableEq, Repr
 
 /-- The intrinsic of a collective. -/
 def Coll.intr : Coll → Intrinsic
   | .barrier => .barrier
   | .shfl m => .shfl m
+  | .redux op => .redux op
+  | .warp w => .warp w
 
-/-- The collective intrinsic `i` is: the barrier and the warp shuffles; `none` for the others. -/
+/-- The collective intrinsic `i` is: the barrier, the warp shuffles, the warp reductions, the
+warp barrier and the votes; `none` for the others. -/
 def Coll.of : Intrinsic → Option Coll
   | .barrier => some .barrier
   | .shfl m => some (.shfl m)
+  | .redux op => some (.redux op)
+  | .warp w => some (.warp w)
   | _ => none
 
 /-- The collective `Coll.of` gives has the intrinsic it was given. -/
@@ -158,17 +177,19 @@ structure SegSummary where
 
 /-- The summary of the statements at positions `p0 ≤ pc < p1` of block `lbl` of `fn` (run by
 `SState.run` from the state with the block's float constants, `SState.start`, with the
-`alloca` flag `alloca`, without `fmul contract`), ending at the collective call at position `p1`
+`alloca` flag `alloca`, with `fmul contract` when `contract`), ending at the collective call at
+position `p1`
 (`SState.waitAt`); its obligations are that each argument term evaluates, that the effects run, and
 the statements'.
 `none` when `p1 < p0`, the block has no statement at `p1`, a statement before it is outside the
 fragment, or the statement at `p1` is not such a call. -/
-def summarizeTo (P : Program) (fn : Func) (lbl p0 p1 : Nat) (alloca : Bool := false) :
+def summarizeTo (P : Program) (fn : Func) (lbl p0 p1 : Nat) (alloca : Bool := false)
+    (contract : Bool := false) :
     Option SegSummary :=
   match fn.blocks.find? (·.label == lbl) with
   | some b => match b.stmts[p1]? with
     | some st => if p0 ≤ p1 then
-        match SState.run false P lbl p0 ((b.stmts.toList.drop p0).take (p1 - p0)) 0
+        match SState.run contract P lbl p0 ((b.stmts.toList.drop p0).take (p1 - p0)) 0
             { SState.start fn lbl p0 b with alloca } with
         | some σ => match σ.waitAt P st with
           | some (cl, xs) => some ⟨σ.nodes, σ.regs, σ.effs,
@@ -239,8 +260,9 @@ if every obligation of `S` holds under the entry valuation, the thread's steps r
 statements before `p1` and reach the `.wait` of the call at `p1`, with the arguments' values
 (`Waits`), and `p0 + S.len = p1`. The next segment starts at `p1 + 1` on the resumed thread
 (`Thread.resume_at`). -/
-theorem Seg.sound {P : Program} {fn : Func} {lbl p0 p1 : Nat} {alloca : Bool} {S : SegSummary}
-    (hS : summarizeTo P fn lbl p0 p1 alloca = some S) {c : Ctx} (hP : c.prog = P) {t : Thread}
+theorem Seg.sound {P : Program} {fn : Func} {lbl p0 p1 : Nat} {alloca contract : Bool}
+    {S : SegSummary} (hS : summarizeTo P fn lbl p0 p1 alloca contract = some S) {c : Ctx}
+    (hP : c.prog = P) {t : Thread}
     {m : Mem} {f : Frame} {rest : List Frame} (ht : t.frames = f :: rest) (hfn : f.fn = fn)
     (hl : f.label = lbl) (hp : f.pc = p0)
     (hds : ∀ d ∈ S.obls, d.Holds (Valuation.entry c t.k m f)
@@ -477,12 +499,13 @@ whether the marker starts the lifetime, and the pointer's term. The segment's ob
 that the term evaluates, that the state's effects run, and the state's. `none` when `p1 < p0`,
 the block has no statement at `p1`, a statement before it is outside the fragment, or the
 statement at `p1` is not such a call. -/
-def summarizeLife (P : Program) (fn : Func) (lbl p0 p1 : Nat) (alloca : Bool := false) :
+def summarizeLife (P : Program) (fn : Func) (lbl p0 p1 : Nat) (alloca : Bool := false)
+    (contract : Bool := false) :
     Option (SState × Bool × SVal) :=
   match fn.blocks.find? (·.label == lbl) with
   | some b => match b.stmts[p1]? with
     | some st => if p0 ≤ p1 then
-        match SState.run false P lbl p0 ((b.stmts.toList.drop p0).take (p1 - p0)) 0
+        match SState.run contract P lbl p0 ((b.stmts.toList.drop p0).take (p1 - p0)) 0
             { SState.start fn lbl p0 b with alloca } with
         | some σ => match σ.lifeAt P st with
           | some (s, x) => some (σ, s, x)
@@ -504,8 +527,9 @@ the memory `me` the effects make, `x` is a value `w`, and when `intrinsic` gives
 `m'` on `w` (`Mem.setLive` of its block,
 `intrinsic_lifetime_ptr`, or `me` on `poison`) the step there moves, on `m'`, to `fe` at
 position `p1 + 1`, where the next segment starts. -/
-theorem Seg.life {P : Program} {fn : Func} {lbl p0 p1 : Nat} {alloca : Bool} {σ : SState}
-    {start : Bool} {x : SVal} (hS : summarizeLife P fn lbl p0 p1 alloca = some (σ, start, x))
+theorem Seg.life {P : Program} {fn : Func} {lbl p0 p1 : Nat} {alloca contract : Bool}
+    {σ : SState} {start : Bool} {x : SVal}
+    (hS : summarizeLife P fn lbl p0 p1 alloca contract = some (σ, start, x))
     {c : Ctx} (hP : c.prog = P) {t : Thread} {m : Mem} {f : Frame} {rest : List Frame}
     (ht : t.frames = f :: rest) (hfn : f.fn = fn) (hl : f.label = lbl) (hp : f.pc = p0)
     (hds : ∀ d ∈ Cond.ok x :: .mem σ.effs :: σ.obls, d.Holds (Valuation.entry c t.k m f)
@@ -612,8 +636,9 @@ valuation `V`, the thread's steps reach, at step count `t.k + (p1 - p0)`, a fram
 `intrinsic` gives no value and memory `m'` on `w` (`Mem.setLive` of its block,
 `intrinsic_lifetime_ptr`, or `me` on `poison`) the step there moves, on `m'`, to a frame of `fn` at
 block `lbl` and position `p1 + 1`, where the next segment starts. -/
-theorem Seg.lifetime {P : Program} {fn : Func} {lbl p0 p1 : Nat} {alloca : Bool} {σ : SState}
-    {start : Bool} {x : SVal} (hS : summarizeLife P fn lbl p0 p1 alloca = some (σ, start, x))
+theorem Seg.lifetime {P : Program} {fn : Func} {lbl p0 p1 : Nat} {alloca contract : Bool}
+    {σ : SState} {start : Bool} {x : SVal}
+    (hS : summarizeLife P fn lbl p0 p1 alloca contract = some (σ, start, x))
     {c : Ctx} (hP : c.prog = P) {t : Thread} {m : Mem} {f : Frame} {rest : List Frame}
     (ht : t.frames = f :: rest) (hfn : f.fn = fn) (hl : f.label = lbl) (hp : f.pc = p0)
     (hds : ∀ d ∈ Cond.ok x :: .mem σ.effs :: σ.obls, d.Holds (Valuation.entry c t.k m f)
@@ -635,9 +660,9 @@ theorem Seg.lifetime {P : Program} {fn : Func} {lbl p0 p1 : Nat} {alloca : Bool}
 a block of the memory `me` at the marker that the thread owns, the step there moves to `p1 + 1`
 on `me` with `q`'s block's lifetime started or ended (`intrinsic_lifetime_ptr`), and when it is
 `poison`, on `me` (`intrinsic_lifetime_poison`). -/
-theorem Seg.lifetime_ptr {P : Program} {fn : Func} {lbl p0 p1 : Nat} {alloca : Bool}
+theorem Seg.lifetime_ptr {P : Program} {fn : Func} {lbl p0 p1 : Nat} {alloca contract : Bool}
     {σ : SState} {start : Bool} {x : SVal}
-    (hS : summarizeLife P fn lbl p0 p1 alloca = some (σ, start, x)) {c : Ctx}
+    (hS : summarizeLife P fn lbl p0 p1 alloca contract = some (σ, start, x)) {c : Ctx}
     (hP : c.prog = P) {t : Thread} {m : Mem} {f : Frame} {rest : List Frame}
     (ht : t.frames = f :: rest) (hfn : f.fn = fn) (hl : f.label = lbl) (hp : f.pc = p0)
     (hds : ∀ d ∈ Cond.ok x :: .mem σ.effs :: σ.obls, d.Holds (Valuation.entry c t.k m f)
@@ -684,12 +709,14 @@ inductive Piece where
 `p1`: the collective's (`summarizeTo`) when it gives one, else the lifetime marker's
 (`summarizeLife`, with `p1 - p0` statements), else the defined function's (`summarizeCall`, with
 `p1 - p0` statements); `none` when all three are `none`. -/
-def summarizePiece (P : Program) (fn : Func) (lbl p0 p1 : Nat) (alloca : Bool := false) :
-    Option Piece :=
-  match summarizeTo P fn lbl p0 p1 alloca with
+def summarizePiece (P : Program) (fn : Func) (lbl p0 p1 : Nat) (alloca : Bool := false)
+    (contract : Bool := false) : Option Piece :=
+  match summarizeTo P fn lbl p0 p1 alloca contract with
   | some S => some (.coll S)
-  | none => ((summarizeLife P fn lbl p0 p1 alloca).map fun r => .life r.1 r.2.1 r.2.2 (p1 - p0)).or
-      ((summarizeCall P fn lbl p0 p1 alloca).map fun r => .call r.1 r.2.1.name r.2.2 (p1 - p0))
+  | none => ((summarizeLife P fn lbl p0 p1 alloca contract).map fun r =>
+        .life r.1 r.2.1 r.2.2 (p1 - p0)).or
+      ((summarizeCall P fn lbl p0 p1 alloca contract).map fun r =>
+        .call r.1 r.2.1.name r.2.2 (p1 - p0))
 
 /-- The segments of block `lbl` of `fn` from position `p0` that end at the collective calls and
 lifetime markers at positions `ps` (`summarizePiece`, each from the position after the previous
@@ -697,25 +724,26 @@ call), and the summary of the statements after the last call to the block's term
 (`summarizeAt` at `SState.exitAt`); each with the `alloca` flag. `none` when one of them is
 `none`. -/
 def summarizePieces (P : Program) (fn : Func) (lbl p0 : Nat) (ps : List Nat)
-    (alloca : Bool := false) : Option (List Piece × Summary) :=
+    (alloca : Bool := false) (contract : Bool := false) : Option (List Piece × Summary) :=
   match ps with
-  | [] => (summarizeAt alloca P fn lbl p0 fun σ tm => σ.exitAt fn lbl tm).map fun L => ([], L)
-  | p1 :: ps => match summarizePiece P fn lbl p0 p1 alloca,
-      summarizePieces P fn lbl (p1 + 1) ps alloca with
+  | [] => (summarizeAt alloca P fn lbl p0 (fun σ tm => σ.exitAt fn lbl tm) contract).map
+      fun L => ([], L)
+  | p1 :: ps => match summarizePiece P fn lbl p0 p1 alloca contract,
+      summarizePieces P fn lbl (p1 + 1) ps alloca contract with
     | some S, some (Ss, L) => some (S :: Ss, L)
     | _, _ => none
 
-/-- The stops of block `b` for `summarizePieces` with the `alloca` flag, in order: the positions
-of `b`'s statements that call a function that `P.intrinsics` names a collective (`Coll.of`: the
-barrier or a warp shuffle), where only a segment can end (`summarizeTo`, `SState.waitAt`: the
-block checker's statement case has no collective), and, with the flag off, those that call one
-it names `lifetime start`, where a segment ends (`summarizeLife`, `SState.lifeAt`), since only
-the statement case with the flag on takes a lifetime marker (`SEff.live`), and those that call a
-function of `P`'s module with blocks, a defined function, where only a segment can end
-(`summarizeCall`, `SState.callOf`: the block checker's statement case has no such call). It reads
-the callee's name only: whether `SState.waitAt`, `SState.lifeAt` or `SState.callOf` takes the
-call (fast-math flags, attributes, declaration, arguments) is `summarizePieces`' check, which
-gives `none` otherwise.
+/-- The stops of block `b` for `summarizePieces` with the `alloca` flag, in order: the positions of
+`b`'s statements that call a function that `P.intrinsics` names a collective (`Coll.of`: the
+barrier, a warp shuffle, a warp reduction, the warp barrier or a vote), where only a segment can end
+(`summarizeTo`, `SState.waitAt`: the block checker's statement case has no collective), and, with
+the flag off, those that call one it names `lifetime start`, where a segment ends (`summarizeLife`,
+`SState.lifeAt`), since only the statement case with the flag on takes a lifetime marker
+(`SEff.live`), and those that call a function of `P`'s module with blocks, a defined function, where
+only a segment can end (`summarizeCall`, `SState.callOf`: the block checker's statement case has no
+such call). It reads the callee's name only: whether `SState.waitAt`, `SState.lifeAt` or
+`SState.callOf` takes the call (fast-math flags, attributes, declaration, arguments) is
+`summarizePieces`' check, which gives `none` otherwise.
 It needs no soundness theorem of its own: `Piece.through` holds at every list of positions at
 which `summarizePieces` gives segments. -/
 def pieceStops (P : Program) (b : LLVM.Block) (alloca : Bool := false) : List Nat :=
@@ -835,23 +863,24 @@ def Piece.ThroughTo (c : Ctx) (lbl : Nat) (rest : List Frame) (K : Thread → Me
 last call, with summary `L` (`Piece.ThroughTo` whose continuation is the block's end): with no
 segment left, if `L`'s obligations hold under the entry valuation of the frame `f` reached, the
 block ends with the blocks of `L`'s `alloca`s in front of `f`'s (`EndsAt false`). -/
-def Piece.Through (c : Ctx) (lbl : Nat) (rest : List Frame) (L : Summary) :
-    List Piece → (Nat → Option Val × Mem) → Thread → Mem → Frame → Prop :=
-  Piece.ThroughTo c lbl rest fun t m f =>
+def Piece.Through (c : Ctx) (lbl : Nat) (rest : List Frame) (L : Summary) (Ss : List Piece)
+    (w : Nat → Option Val × Mem) (t : Thread) (m : Mem) (f : Frame) (contract : Bool := false) :
+    Prop :=
+  Piece.ThroughTo c lbl rest (fun t m f =>
     (∀ d ∈ L.obls, d.Holds (Valuation.entry c t.k m f)
       (vals (Valuation.entry c t.k m f) L.nodes)) →
-    EndsAt false c t m f rest (Valuation.entry c t.k m f, lbl, L)
+    EndsAt contract c t m f rest (Valuation.entry c t.k m f, lbl, L)) Ss w t m f
 
 /-- **The summary of the rest is at the position after the last call**: for every program,
 function, block, flag, position `p0` and positions `ps`, if `summarizePieces` gives the segments
 `Ss` and the summary `L`, then `L` is `summarizeAt`'s summary (exit `SState.exitAt`) from
 `ps.foldl (fun _ p => p + 1) p0`, the position after the last of `ps` (`p0` when `ps` is
 empty). -/
-theorem summarizePieces_last {P : Program} {fn : Func} {lbl : Nat} {alloca : Bool} :
+theorem summarizePieces_last {P : Program} {fn : Func} {lbl : Nat} {alloca contract : Bool} :
     ∀ {ps : List Nat} {p0 : Nat} {Ss : List Piece} {L : Summary},
-      summarizePieces P fn lbl p0 ps alloca = some (Ss, L) →
+      summarizePieces P fn lbl p0 ps alloca contract = some (Ss, L) →
       summarizeAt alloca P fn lbl (ps.foldl (fun _ p => p + 1) p0)
-        (fun σ tm => σ.exitAt fn lbl tm) = some L
+        (fun σ tm => σ.exitAt fn lbl tm) contract = some L
   | [], _, _, _, h => by
     obtain ⟨L', hL, he⟩ := Option.map_eq_some_iff.1 h
     cases he
@@ -874,10 +903,11 @@ every context `c` of the program, continuation `K` that holds of every thread, m
 runs the segments and then `K` holds (`Piece.ThroughTo`), each segment's obligations a premise at
 its own start frame. By induction on `ps`: `Seg.sound` and `Thread.resume_at` at a collective,
 `Seg.life` at a lifetime marker. -/
-theorem Piece.throughTo {P : Program} {fn : Func} {lbl : Nat} {alloca : Bool} {c : Ctx}
-    (hP : c.prog = P) {rest : List Frame} {K : Thread → Mem → Frame → Prop} {ps : List Nat} :
+theorem Piece.throughTo {P : Program} {fn : Func} {lbl : Nat} {alloca contract : Bool}
+    {c : Ctx} (hP : c.prog = P) {rest : List Frame} {K : Thread → Mem → Frame → Prop}
+    {ps : List Nat} :
     ∀ {p0 : Nat} {Ss : List Piece} {L : Summary},
-      summarizePieces P fn lbl p0 ps alloca = some (Ss, L) →
+      summarizePieces P fn lbl p0 ps alloca contract = some (Ss, L) →
       (∀ t m f, t.frames = f :: rest → f.fn = fn → f.label = lbl →
         f.pc = ps.foldl (fun _ p => p + 1) p0 → K t m f) →
     ∀ (w : Nat → Option Val × Mem) {t : Thread} {m : Mem} {f : Frame}, t.frames = f :: rest →
@@ -943,21 +973,21 @@ frame `f` (above frames `rest`) runs `fn` at block `lbl` and position `p0`, with
 thread runs the segments and then the rest of the block (`Piece.Through`), each segment's
 obligations a premise at its own start frame. `Piece.throughTo` whose continuation is
 `Block.sound_withAt` at the position after the last call (`summarizePieces_last`). -/
-theorem Piece.through {P : Program} {fn : Func} {lbl : Nat} {alloca : Bool} {c : Ctx}
+theorem Piece.through {P : Program} {fn : Func} {lbl : Nat} {alloca contract : Bool} {c : Ctx}
     (hP : c.prog = P) {rest : List Frame} {ps : List Nat} {p0 : Nat} {Ss : List Piece}
-    {L : Summary} (h : summarizePieces P fn lbl p0 ps alloca = some (Ss, L))
+    {L : Summary} (h : summarizePieces P fn lbl p0 ps alloca contract = some (Ss, L))
     (w : Nat → Option Val × Mem) {t : Thread} {m : Mem} {f : Frame} (ht : t.frames = f :: rest)
     (hfn : f.fn = fn) (hl : f.label = lbl) (hp : f.pc = p0) :
-    Piece.Through c lbl rest L Ss w t m f := by
+    Piece.Through c lbl rest L Ss w t m f contract := by
   unfold Piece.Through
   refine Piece.throughTo hP h ?_ w ht hfn hl hp
   intro t m f ht hfn hl hp hds
   have hc : coversAt alloca P fn lbl (ps.foldl (fun _ p => p + 1) p0)
-      (fun σ tm => σ.exitAt fn lbl tm) L.obls L = true := by
+      (fun σ tm => σ.exitAt fn lbl tm) L.obls L contract = true := by
     unfold coversAt
     rw [summarizePieces_last h]
     simp [List.isPrefixOf_iff_prefix]
-  exact (Block.sound_withAt (contract := false) (ex := fun σ tm => σ.exitAt fn lbl tm) hc hP ht
+  exact (Block.sound_withAt (contract := contract) (ex := fun σ tm => σ.exitAt fn lbl tm) hc hP ht
     hfn hl hp hds fun hR hb hpc hx hcs => SState.exitAt_sound hR hb hpc
       (by rw [hR.fn, hR.label, hfn, hl]; exact hx) hcs).1
 

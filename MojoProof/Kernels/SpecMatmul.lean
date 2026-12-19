@@ -1,4 +1,4 @@
-import MojoProof.Kernels.SpecTorch
+import MojoProof.Kernels.SpecGemm2
 import MojoProof.Sem.Matmul
 
 /-!
@@ -77,14 +77,12 @@ namespace Spec
 `b`, width `w`, position maps `pa`, `pb`, step `step`, start `init`, blocks `bs₀` and count `k`:
 from `init`, step `r < k` reads cell `pa r` of block `a` and cell `pb r` of block `b` of `w` bytes
 of `bs₀`, each decoded at `t`, and gives `step r acc u v` (`none` where a cell reads none or a
-step gives none). -/
+step gives none): MojoProof/Kernels/SpecGemm2.lean's two-type fold `Spec.dot2Cells` at one type
+and width. -/
 def dotCells (l : Layout) (t : Ty) (a b w : Nat) (pa pb : Nat → Nat)
     (step : Nat → Val → Val → Val → Option Val) (init : Val) (bs₀ : Nat → Option Block) :
-    Nat → Option Val
-  | 0 => some init
-  | k + 1 => (dotCells l t a b w pa pb step init bs₀ k).bind fun acc =>
-      ((cell bs₀ a w (pa k)).bind (l.decode t)).bind fun u =>
-        ((cell bs₀ b w (pb k)).bind (l.decode t)).bind (step k acc u)
+    Nat → Option Val :=
+  dot2Cells l t t a b w w pa pb step init bs₀
 
 /-- **The matmul spec at a position map of the right factor**, for every layout `l`, types `t`,
 `t'`, blocks `a`, `b`, `c`, widths `w`, `w'`, sizes `M`, `N`, `P`, map `pb`, step, start and blocks
@@ -152,12 +150,8 @@ theorem dotCells_eq {a b w : Nat} {pa pb : Nat → Nat} {step : Nat → Val → 
     (b₀ : β) :
     ∀ (k : Nat) (hk : k ≤ K), dotCells l t a b w pa pb step (enc' b₀) bs₀ k =
       some (enc' (Fin.foldl k (fun s (r : Fin k) =>
-        g r s (X (Fin.castLE hk r)) (Y (Fin.castLE hk r))) b₀))
-  | 0, _ => by rw [dotCells, Fin.foldl_zero]
-  | k + 1, hk => by
-    rw [dotCells, dotCells_eq hop hX hY b₀ k (Nat.le_of_succ_le hk), Option.bind_some,
-      hX k hk, Option.bind_some, hY k hk, Option.bind_some, hop, Fin.foldl_succ_last]
-    rfl
+        g r s (X (Fin.castLE hk r)) (Y (Fin.castLE hk r))) b₀)) :=
+  dot2Cells_eq hop hX hY b₀
 
 omit [Storage α] in
 /-- **A cell of the matmul spec is the fold of its row and column**, for every layout, types `t`,

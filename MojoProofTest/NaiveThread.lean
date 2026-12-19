@@ -387,6 +387,7 @@ def QN (me : Mem) : Prop :=
 (evaluated by the kernel). -/
 theorem VN0_fn : (VN 0).fn = naive.fn_0 := by kernel_rfl
 
+set_option maxRecDepth 1024 in
 /-- **The premises of `thread_run` at thread 0 of the launch**, closed by evaluation: the
 thread's run from `VN 0` through `chainN` to `ret` leaves cell `(0, 0)` of `QN`. -/
 theorem thread0_chain : ∃ C ∈ [chainN], RetLsWith true QN C.loops (VN 0) C.l C.ds C.S C.E := by

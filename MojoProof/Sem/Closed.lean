@@ -106,6 +106,19 @@ theorem floatAbs_namesIn {t : FloatTy} {n : Option Nat} {x w : Val}
   all_goals cases h
   all_goals trivial
 
+/-- A value `floatReduce` gives names no number: a float, or poison. -/
+theorem floatReduce_namesIn {max : Bool} {t : FloatTy} {fm : FastMath} {n : Nat} {xs : List Val}
+    {v : Val} (h : floatReduce max t fm n xs = .ok v) : v.NamesIn S := by
+  unfold floatReduce at h
+  cases hf : floatsOf t xs with
+  | error e => simp only [hf, bind, Except.bind] at h; cases h
+  | ok o =>
+    simp only [hf, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
+    rcases o with _ | _ | ⟨a, as⟩
+    · cases h; trivial
+    · cases h
+    · cases h; unfold Option.elim; split <;> trivial
+
 /-- A value `cvtFromF8` gives names no number: two words, or poison lanes. -/
 theorem cvtFromF8_namesIn {f : F8} {ch : Nat → Nat} {x v : Val} (h : cvtFromF8 f ch x = .ok v) :
     v.NamesIn S := by
@@ -145,6 +158,30 @@ theorem Val.flat_namesIn {v : Val} (h : v.flat = true) : v.NamesIn S := by
     | _ => exact hl _ hy'
   | _ => exact hl _ h
 
+/-- `fma` lane by lane (`lanes3` of `fusedMulAdd`) that succeeds gives words or poison, which
+name no number: it names only numbers of every `S`. -/
+theorem lanes3_fma_namesIn {t : FloatTy} {fm : FastMath} {x y z w : Val}
+    (h : lanes3 (fun _ => fusedMulAdd t fm) x y z = .ok w) : w.NamesIn S := by
+  have hf : ∀ {a b c v : Val}, fusedMulAdd t fm a b c = .ok v → v.NamesIn S := by
+    intro a b c v h
+    unfold fusedMulAdd at h
+    repeat' split at h
+    all_goals simp only [pure, Except.pure, throw, throwThe, MonadExceptOf.throw,
+      Except.ok.injEq, reduceCtorEq] at h
+    all_goals (subst h; trivial)
+  unfold lanes3 at h
+  split at h
+  · simp only [Functor.map, Except.map, throw, throwThe, MonadExceptOf.throw] at h
+    split at h
+    · split at h
+      · cases h
+      · cases h
+        refine Val.allNamesIn_iff.2 (mapM_mem ‹_› fun p _ w hw => ?_)
+        obtain ⟨⟨⟨_, _⟩, _⟩, _⟩ := p
+        exact hf hw
+    · cases h
+  · exact hf h
+
 /-- The value of an intrinsic that completes names only numbers of `S` if its arguments do, and
 its memory keeps that every pointer byte names a number of `S`. -/
 theorem intrinsic_namesIn {c : Ctx} {s : Scope} {fm : FastMath} {i : Intrinsic}
@@ -175,12 +212,14 @@ theorem intrinsic_namesIn {c : Ctx} {s : Scope} {fm : FastMath} {i : Intrinsic}
            obtain ⟨j, -, rfl⟩ := List.mem_map.1 hy
            trivial)
         | exact lanes_countZeros_namesIn ‹_› (hargs _ (by simp))
+        | exact lanes3_fma_namesIn ‹_›
         | (refine lanes_namesIn (fun _ _ _ hw _ => popCount_namesIn hw) ?_ ‹_›
            exact hargs _ (by simp))
         | (refine lanes_namesIn (fun _ _ _ hw _ => floatAbs_namesIn hw) ?_ ‹_›
            exact hargs _ (by simp))
         | exact cvtFromF8_namesIn ‹_›
         | exact cvtToF8_namesIn ‹_› (hargs _ (by simp)) (hargs _ (by simp))
+        | exact floatReduce_namesIn ‹_›
         | exact Val.flat_namesIn (Pure.run_flat ‹_›)
 
 end Frames

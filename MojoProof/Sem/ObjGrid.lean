@@ -410,7 +410,10 @@ def lanesOf (size n : Nat) : List Nat :=
   (List.range 32).filter fun j => n % size - n % size % 32 + j < size
 
 /-- The collective call thread `n` waits at, completed where this module gives it a meaning (the
-module docstring), with the choice `pick` of the elected lane; otherwise `Grid.fire`'s. -/
+module docstring), with the choice `pick` of the elected lane; otherwise `Grid.fire`'s. The
+callee's result type is tested with `matches` (which the kernel reduces), not the derived
+`BEq Ty` (which it does not: `Ty.same`), so a closure check over these steps is decided by the
+kernel (MojoProofTest/BulkSucc.lean). -/
 def fire (L : Launch) (c : Nat → Ctx) (pick : Nat → Nat → Nat) (x : OGrid) (n : Nat) :
     Except Fault (Option OGrid) := do
   let g := x.g
@@ -423,7 +426,7 @@ def fire (L : Launch) (c : Nat → Ctx) (pick : Nat → Nat → Nat) (x : OGrid)
   let lanes := lanesOf size n
   let resume (ns : List Nat) (v : Nat → Option Val) (o : Objs) : Except Fault (Option OGrid) := do
     return some ⟨{ g with threads := ← resumeAll l g.mem g.threads ns v }, o⟩
-  let state : Option Val := if fn.ret == .void then none else some .undef
+  let state : Option Val := if fn.ret matches .void then none else some .undef
   match i, args with
   | .mbarrier .init, [p, cnt, _] => do
     let a ← mbarAt l g.mem (c n).who p

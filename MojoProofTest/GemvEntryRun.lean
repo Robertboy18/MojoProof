@@ -42,8 +42,8 @@ run_cmd do
     "Pieces' equality, derived for `sym_pieces`."
 
 /-- `sym_pieces gp := P F lbl pc stops alloc` defines `gp_0`, `gp_1`, … for the pieces that
-`summarizePieces P F lbl pc stops alloc` computes, with `gp_pieces` their list and `gp_tail` the
-summary after the last piece. -/
+`summarizePieces P F lbl pc stops alloc` computes (without `fmul contract`), with `gp_pieces`
+their list and `gp_tail` the summary after the last piece. -/
 syntax (name := symPieces) (docComment)? "sym_pieces " ident " := " term:max term:max term:max
   term:max term:max term:max : command
 
@@ -60,7 +60,8 @@ piece. -/
     let ps ← Term.elabTermEnsuringType stx[8] (mkApp (mkConst ``List [.zero]) (mkConst ``Nat))
     let al ← Term.elabTermEnsuringType stx[9] (mkConst ``Bool)
     Term.synthesizeSyntheticMVarsNoPostponing
-    let e ← instantiateMVars (mkAppN (mkConst ``summarizePieces) #[P, fn, lbl, p0, ps, al])
+    let e ← instantiateMVars (mkAppN (mkConst ``summarizePieces) #[P, fn, lbl, p0, ps, al,
+      mkConst ``Bool.false])
     let ty := mkApp (mkConst ``Option [.zero]) (mkApp2 (mkConst ``Prod [.zero, .zero])
       (mkApp (mkConst ``List [.zero]) (mkConst ``Piece)) (mkConst ``Summary))
     match ← evalExpr (Option (List Piece × Summary)) ty e with

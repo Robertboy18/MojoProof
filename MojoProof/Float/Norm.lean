@@ -34,10 +34,10 @@ Proved:
   at `j` is within `(u, lnErr …)` of TorchLean's real layer norm
   `TorchLean.Roundoff.TransformerBlock.layerNorm γ β ε x j`.
 * `rmsOut_error` and `rmsnorm_error`: the same for RMS norm, against the real value
-  `x j / √(𝔼 k, x k ^ 2 + ε) · γ j`. TorchLean's `TorchLean.Tensor.rmsNorm` divides by the row's
-  largest magnitude first and has no proved closed form over the reals (its docstring states this
-  value for a positive scale), so the real value is written out here; no second RMS norm is
-  defined.
+  `x j / √(𝔼 k, x k ^ 2 + ε) · γ j`, over the reals entry `(i, j)` of TorchLean's
+  `TorchLean.Tensor.rmsNorm` over the last axis of a matrix whose row `i` is `x`
+  (`TorchLean.Normalization.rmsNorm_last`; MojoProof/Kernels/SpecNorm.lean's
+  `rmsnorm_tensor_error`); no second RMS norm is defined.
 * `rmsOff_error` and `rmsnormOff_error`: RMS norm with a weight offset `o` and a dtype, in the
   two orders of Mojo's RMS norm (max/kernels/src/nn/normalization.mojo, lines 339-345 at the
   pinned commit): multiplied in the accumulator before the cast into the dtype,
@@ -273,9 +273,10 @@ finite, positive and normal, `u + (1 + u) · (u · M + msqErr u η t.depth x) / 
 (`M = 𝔼 i, x i ^ 2`) and the output `rmsnorm t x g N ε k j` is finite, then the output is within
 FloatLib's mixed error `((1 + u) · ((1 + u) · κ + u) + u, (1 + u) · η · |g j| + η)` of the real RMS
 norm `x j / √(M + ε) · g j`, with `κ = rsqrtRel u rsqrtErr ((1 + u) · (u · M + msqErr …)) (M + ε)`.
-That real value is the one `TorchLean.Tensor.rmsNorm`'s docstring states; TorchLean proves no
-closed form of it over the reals. `msq_error`, `Sem.rsqrt_close`, `rsqrt_rel` and
-`rmsOut_error`. Nothing is claimed when the output is infinite or a NaN. -/
+Over the reals that value is entry `(i, j)` of TorchLean's `Tensor.rmsNorm` over the last axis of
+a matrix whose row `i` is `x` (`TorchLean.Normalization.rmsNorm_last`). `msq_error`,
+`Sem.rsqrt_close`, `rsqrt_rel` and `rmsOut_error`. Nothing is claimed when the output is infinite
+or a NaN. -/
 theorem rmsnorm_error {n : ℕ} (t : ReductionTree (Fin n)) (ht : t.leaves.Perm (List.finRange n))
     (x g : Fin n → Model .binary32) {N ε : Model .binary32} (hN : N.isFinite = true)
     (hNn : N.toReal = n) (k : ℕ) (hε : 0 < ε.toReal)

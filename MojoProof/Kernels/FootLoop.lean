@@ -20,7 +20,8 @@ kernel's cut points.
 * `Sym.Kernel.sTrip q w`: the number of rounds of a counter from 0 while it is below the word
   parameter `q` of width `w` compared signed; `Sym.Kernel.sTrip_eval`: its value is
   `x.toInt.toNat` (the signed value of `x` when nonnegative, else 0) at every argument list whose
-  argument `q` is a word `x` of width `w`, for every width.
+  argument `q` is a word `x` of width `w`, for every width; `Sym.Kernel.sTrip_lt`: its value is
+  below `2 ^ (w - 1)` at every argument list.
 * `Sym.Kernel.tripWord`, `Sym.Kernel.tripOf`: the number of rounds below a bound operand read
   along a path: a word parameter, its `sext` or `zext` to a wider word, `llvm.smax` of one of
   these and 0, or a literal.
@@ -99,6 +100,18 @@ theorem Kernel.sTrip_eval {args : List Val} {q w : Nat} {x : BitVec w}
       simp only [h1, h2, ↓reduceIte]
       exact (Int.toNat_eq_zero.mpr (by omega)).symm
 
+/-- **`Kernel.sTrip` is below `2 ^ (w - 1)`**, for every argument list `args`, position `q` and
+width `w`: the argument's unsigned value when its quotient by `2 ^ (w - 1)` is 0, else 0. -/
+theorem Kernel.sTrip_lt (args : List Val) (q w : Nat) :
+    (Kernel.sTrip q w).eval args < 2 ^ (w - 1) := by
+  have hp : 0 < 2 ^ (w - 1) := Nat.two_pow_pos _
+  show (if (Kernel.Extent.div (.word q) (.const (2 ^ (w - 1)))).eval args = 0 then
+    Kernel.wordArg args q else 0) < 2 ^ (w - 1)
+  split
+  · rename_i h
+    exact (Nat.div_eq_zero_iff_lt hp).1 h
+  · exact hp
+
 /-- **The number of rounds below a word operand**: for an operand `b` of the block heading `ctx`
 compared signed at width `w₀`, with the counter from 0: `Kernel.sTrip q w` when `b` is the word
 parameter `q` of width `w` (`Kernel.paramWord`) at `w = w₀` or its `sext` to `w₀` bits from
@@ -122,15 +135,17 @@ def Kernel.tripWord (fn : Func) (fuel w₀ : Nat) (ctx : List Summary) (b : SVal
 
 /-- **The number of rounds below a bound operand**: for an operand `b` of the block heading `ctx`
 compared signed at width `w₀`, with the counter from 0: the literal `i` itself when `b` is one
-with `0 ≤ i < 2 ^ (w₀ - 1)`, `Kernel.tripWord` of `x` when `b` is `llvm.smax` of `x` and 0 (as
-many rounds as below `x`), and `Kernel.tripWord` of `b` otherwise. -/
+of width `w₀` with `0 ≤ i < 2 ^ (w₀ - 1)`, `Kernel.tripWord` of `x` when `b` is `llvm.smax` of `x`
+and the literal 0 of width `w₀` (as many rounds as below `x`), and `Kernel.tripWord` of `b`
+otherwise. -/
 def Kernel.tripOf (fn : Func) (fuel w₀ : Nat) (ctx : List Summary) (b : SVal) :
     Option Kernel.Extent :=
   match Kernel.resolve fuel ctx b with
-  | some (.inr (_, .int _ i)) =>
-    if 0 ≤ i ∧ i < 2 ^ (w₀ - 1) then some (.const i.toNat) else none
+  | some (.inr (_, .int w i)) =>
+    if w = w₀ ∧ 0 ≤ i ∧ i < 2 ^ (w₀ - 1) then some (.const i.toNat) else none
   | _ => match Kernel.nodeOf fuel ctx b with
-    | some (c₁, .minmax true true x (.int _ 0)) => Kernel.tripWord fn fuel w₀ c₁ x
+    | some (c₁, .minmax true true x (.int w 0)) =>
+      if w = w₀ then Kernel.tripWord fn fuel w₀ c₁ x else none
     | _ => Kernel.tripWord fn fuel w₀ ctx b
 
 /-- **Whether an operand's key is a given key**: for the key `k?` of an operand (`Kernel.keyOf`)

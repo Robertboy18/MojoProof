@@ -22,8 +22,8 @@ one kernel per class, each with a faulting twin:
   completes the phase and the load reads 5 (the buffer reads [5, 12]); with a size of 8 (not a
   multiple of 16) the issue is undefined behavior; with an expect-tx of 32 the phase never
   completes and the run deadlocks; `OGrid.run` alone refuses the bulk copy; with the corpus's
-  declaration (its `writeonly` destination) the call is refused, as `Thread.exec` refuses it
-  (`Func.check`).
+  declaration (its `writeonly` destination and `readonly` source) the call check accepts the
+  promises (`Intrinsic.keepsAt`, MojoProof/Sem/BulkStep.lean) and the buffer reads [5, 12].
 
 Each is one example: the run of that kernel, decided by evaluation.
 -/
@@ -176,7 +176,7 @@ object or at a bulk async-group's wait, and the semantics has no copy in flight 
 #guard_msgs (whitespace := lax) in
 #eval IO.println <| arun (bulkK 16 16) (obj := true)
 
-/-- info: unsupported: parameter attribute writeonly -/
+/-- info: returns [5, 12] -/
 #guard_msgs in
 #eval IO.println <| arun (bulkK 16 16 (attrs := true))
 

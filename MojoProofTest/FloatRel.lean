@@ -71,6 +71,11 @@ On binary32, by evaluation, with three float counterexamples
   the twin of its operand relation: `fadd` of `+∞` and 1 and of a quiet NaN and 1, operands related
   by `FinEq` and not by `NaNEq`, gives `+∞` and a NaN, which `NaNEq` does not relate
   (`nanEq_row_inst`).
+* `llvm.fma` (`fusedMulAdd`, one rounding), by hand calls of `intrinsic` with no flags, for every
+  context and scope: at `float`, `fma(2, 3, 1) = 7` and `fma(1 + 2 ^ -12, 1 + 2 ^ -12,
+  -(1 + 2 ^ -11)) = 2 ^ -24`, the exact `2 ^ -24` that the product rounded on its own (to
+  `1 + 2 ^ -11`) would lose (`fma_f32`); at `<2 x float>`, the same two lane by lane (`fma_v2f32`);
+  at `half`, `fma(2, 3, 1) = 7` (`fma_f16`); a NaN result is unsupported (`fma_nan`).
 -/
 
 namespace MojoProofTest.FloatRel
@@ -581,5 +586,38 @@ theorem nanEq_row_inst :
   rcases lift_ofFloat (R := NaNEq) (fun _ => .inl rfl) h with h | ⟨h, -⟩
   · exact absurd h (by decide +kernel)
   · exact absurd h (by decide +kernel)
+
+/-- `llvm.fma` at `float` with no flags: `fma(2, 3, 1) = 7`, and `fma(a, a, -(1 + 2 ^ -11)) =
+2 ^ -24` for `a = 1 + 2 ^ -12`, one rounding of the exact `a · a - (1 + 2 ^ -11) = 2 ^ -24`, for
+every context and scope. -/
+theorem fma_f32 (c : Ctx) (s : Scope) :
+    intrinsic c s {} (.fma (.fp .float)) [sc 0x40000000, sc 0x40400000, sc 0x3f800000] =
+      .ok (some (some (sc 0x40e00000), s.mem)) ∧
+    intrinsic c s {} (.fma (.fp .float)) [sc 0x3f800800, sc 0x3f800800, sc 0xbf801000] =
+      .ok (some (some (sc 0x33800000), s.mem)) :=
+  ⟨rfl, rfl⟩
+
+/-- `llvm.fma` at `<2 x float>` with no flags, lane by lane: the two calls of `fma_f32`, for
+every context and scope. -/
+theorem fma_v2f32 (c : Ctx) (s : Scope) :
+    intrinsic c s {} (.fma (.vec 2 (.fp .float))) [.vec [sc 0x40000000, sc 0x3f800800],
+      .vec [sc 0x40400000, sc 0x3f800800], .vec [sc 0x3f800000, sc 0xbf801000]] =
+      .ok (some (some (.vec [sc 0x40e00000, sc 0x33800000]), s.mem)) :=
+  rfl
+
+/-- `llvm.fma` at `half` with no flags: `fma(2, 3, 1) = 7`, for every context and scope. -/
+theorem fma_f16 (c : Ctx) (s : Scope) :
+    intrinsic c s {} (.fma (.fp .half)) [.ofFloat .half (Model.ofNatBits 0x4000),
+      .ofFloat .half (Model.ofNatBits 0x4200), .ofFloat .half (Model.ofNatBits 0x3C00)] =
+      .ok (some (some (.ofFloat .half (Model.ofNatBits 0x4700)), s.mem)) :=
+  rfl
+
+/-- `llvm.fma` at `float` of `+∞`, 1 and `-∞` (a NaN result) is unsupported, for every context
+and scope. -/
+theorem fma_nan (c : Ctx) (s : Scope) :
+    intrinsic c s {} (.fma (.fp .float)) [sc 0x7f800000, sc 0x3f800000, sc 0xff800000] =
+      .error (.unsupported "llvm.fma with a NaN result, whose payload this library does not \
+        choose") :=
+  rfl
 
 end MojoProofTest.FloatRel

@@ -82,8 +82,8 @@ attributes LLVM gives these intrinsics and the parameter attributes the loop kee
 ...)` that allows the accesses; `captures(none)`, `nocapture` and `noalias` on the pointers,
 `writeonly` on the destination, `readonly` on the source, `immarg` on the flag). The call must name
 no result, flags, metadata or argument attributes, pass operands of the declared types, a volatile
-flag `i1 false` (the semantics gives volatile accesses no meaning) and a length of at most 64 bits;
-another call of such a declaration is refused with the reason. Every such declaration is then left
+flag `i1 false` (the semantics gives a volatile `memset` or `memcpy` no meaning) and a length of
+at most 64 bits; another call of such a declaration is refused with the reason. Every such declaration is then left
 out of the module, as no call names it, once none of them is one `Module.check` would refuse by its
 names or its signature (`Module.memDeclBad`: `ptr writeonly writeonly`, say; the first such is the
 expansion's error, whether a call names it or not), so that leaving it out hides no reason the
@@ -215,8 +215,8 @@ def ExpandSt.mem (cur : Nat) (acc : Array Stmt) (st : Stmt) (c : MemCall) (fm : 
     | [d, x, n, vol] => pure (d, x, n, vol)
     | _ => throw s!"{why} with another number of operands than four"
   unless vol.2 == .int 0 || vol.2 == .zero do
-    throw s!"{why} whose volatile flag is not i1 false (the semantics gives volatile accesses \
-      no meaning)"
+    throw s!"{why} whose volatile flag is not i1 false (the semantics gives a volatile memset \
+      or memcpy no meaning)"
   let lenTy := n.1
   let w := match lenTy with | .int w => w | _ => 0
   unless w ≤ 64 do throw s!"{why} with a length wider than 64 bits"

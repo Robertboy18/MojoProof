@@ -1,10 +1,10 @@
 digraph packages {
   rankdir=LR;
   node [shape=box, fontname="Helvetica"];
-  "MojoProof" [label="MojoProof\nthis repository\n675 modules loaded"];
-  "mathlib" [label="mathlib\nb19a33db3379 (v4.37.0)\n2767 modules loaded"];
-  "TorchLean" [label="TorchLean\ne4115f83febf (main)\n118 modules loaded"];
-  "floatlib" [label="floatlib\n1f57cff33a33 (main)\n842 modules loaded"];
+  "MojoProof" [label="MojoProof\nthis repository\n721 modules loaded"];
+  "mathlib" [label="mathlib\nb19a33db3379 (v4.37.0)\n2838 modules loaded"];
+  "TorchLean" [label="TorchLean\ne4115f83febf (main)\n163 modules loaded"];
+  "floatlib" [label="floatlib\n1f57cff33a33 (main)\n843 modules loaded"];
   "plausible" [label="plausible\na8bf4891aaf6 (main)\n13 modules loaded"];
   "LeanSearchClient" [label="LeanSearchClient\nbb1df0f7eae8 (main)\n4 modules loaded"];
   "importGraph" [label="importGraph\nf0ec96a5dd1e (main)\n42 modules loaded"];

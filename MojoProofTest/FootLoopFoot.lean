@@ -21,6 +21,9 @@ kernel: the instances of the reader, not a count over kernels.
 * `off_step`: `Kernel.roundBufs_step` at thread 0's head: the rounds keep the memory's blocks.
 * `bsO`, `off_bsO`, `footO`, `footO_pre`: the round's buffers at `off_cell_round`'s pins, and a
   footprint of them whose premises hold at `argsN` and `memR`.
+* `off_dests`, `off_latch`, `off_regs_into`: at thread 0 at every round below the trip count,
+  `Kernel.roundDests_loop` (the round's exits from the rounds before it), the latch's add
+  (`Kernel.ctr_succ_sTrip`) and the parameters at the round block (`Kernel.loop_regs_into`).
 * `off_full`: `Kernel.roundBufs_full` at thread 0 at every round below the trip count, every
   premise proved: the memory half and each load's address a cell of its buffer's block, at every
   block of the round. A mutant: a footprint of `bsO`'s first buffer alone covers no read of
@@ -206,6 +209,49 @@ theorem off_full (n : Nat) (hn : n < offCF.2.trip.eval NaiveThread.argsN) :
     (fun x hx => ⟨x, hx, .refl x⟩) rfl (offR_rounds n hn).1 hn
   exact ⟨h1, h2, h3, fun ps₁ bk ps₂ hs l ds S qs hq =>
     h4 ps₁ bk ps₂ hs l ds S qs hq fun _ _ => ⟨fun _ => rfl, fun _ _ _ _ => rfl, rfl⟩⟩
+
+/-- **The exits `Kernel.roundBufs_dests` reads, at `off`, at every round**: at thread 0 of the
+launch on one thread at `NaiveThread.argsN` and `memR`, the flag off, for every `n` below the
+trip count, `Kernel.roundDests_loop` at the round's one block from the rounds before `n`
+(`offR_rounds`): along the round's path to each of its blocks, each block's exit goes to the
+next. Round `n`'s own walk is not used. For this program, launch, memory, address choice and
+oracle only. -/
+theorem off_dests (n : Nat) (hn : n < offCF.2.trip.eval NaiveThread.argsN) :
+    ∀ ps₁ bk ps₂, (offL.h, offL.dh, offL.H) :: offL.B = ps₁ ++ bk :: ps₂ →
+      ∀ l ds S qs, (l, ds, S) :: qs = ps₁ ++ [(bk.1, bk.2.1, { bk.2.2 with exit := .ret })] →
+      ∀ qs' y, qs' ++ [y] <+: qs →
+        ((Vn n).lastWith false l S qs').2.2.exit.dest ((Vn n).lastWith false l S qs').1
+          (vals ((Vn n).lastWith false l S qs').1 ((Vn n).lastWith false l S qs').2.2.nodes) =
+            some y.1 := by
+  obtain ⟨b, hb⟩ := List.length_eq_one_iff.1 (by decide +kernel : offL.B.length = 1)
+  exact Kernel.roundDests_loop off_loopOf off_loops rfl offR_B off_E offR_A offR_in.1 offR_in.2 n
+    (fun i hi => offR_rounds i (lt_trans hi hn)) hb hn
+
+/-- **The latch's add at `off`, at every round**: for every `n` below the trip count at
+`NaiveThread.argsN`, the counter's 64-bit word of `n` plus 1 with no flags (`off`'s increment,
+`wrapsOnly`) is the word of `n + 1`, and its unsigned and signed values are `n + 1`: the trip is
+`Kernel.sTrip 5 32` (`off_loop`), below `2 ^ 31` (`Kernel.ctr_succ_sTrip`,
+`Kernel.intBin_add_wrap`). For this program and these arguments only. -/
+theorem off_latch (n : Nat) (hn : n < offCF.2.trip.eval NaiveThread.argsN) :
+    intBin 64 .add {} (.bits 64 (BitVec.ofNat 64 n)) (.bits 64 1) =
+        .ok (.bits 64 (BitVec.ofNat 64 (n + 1))) ∧
+      (BitVec.ofNat 64 (n + 1)).toNat = n + 1 ∧ (BitVec.ofNat 64 (n + 1)).toInt = n + 1 := by
+  rw [off_loop.2.2] at hn
+  obtain ⟨h1, h2, h3⟩ := Kernel.ctr_succ_sTrip (w := 64) (by decide) (by decide) hn
+  exact ⟨(Kernel.intBin_add_wrap rfl rfl _ _).trans (by rw [h1]), h2, h3⟩
+
+/-- **The parameters at `off`'s round block, at every round**: at thread 0 of the launch on one
+thread at `NaiveThread.argsN` and `memR`, the flag off, for every count `n` and every register
+naming an integer parameter of `off`, the register holds its argument at the entry of the block
+the header exits to after `n` rounds (`Kernel.loop_regs_into` from `offR_A`). For this program,
+launch, memory, address choice and oracle only. -/
+theorem off_regs_into (n : Nat) : ∀ r q w, Kernel.paramOf offFn r = some q →
+    ((offFn).params[q]?.map (·.ty)) = some (.int w) →
+    ∃ x : BitVec w, NaiveThread.argsN[q]? = some (.bits w x) ∧
+      ((Vn n).intoWith false offL.h offL.H).regs r = some (.bits w x) := by
+  intro r q w hq ht
+  obtain ⟨x, hx1, hx2⟩ := offR_A r q w hq ht
+  exact ⟨x, hx1, Kernel.loop_regs_into rfl (by decide +kernel) (by decide +kernel) n hq hx2⟩
 
 -- A mutant cover: a footprint without `bsO`'s read of parameter 2 covers no buffer of `bsO` at
 -- parameter 2, so `hcvF` fails there (the kernel decides it).

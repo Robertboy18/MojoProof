@@ -24,14 +24,21 @@ thread's run (`hR`).
   then `Kernel.Safe.of_sound`, at the invariant of `Kernel.Foot.H_of_step` (the start's blocks
   kept for the threads to run, `Kernel.Foot.Keeps`, and the trace's accesses those of the
   footprint, `Kernel.Foot.Accs`), the final trace race-free and keeping its promises by
-  `Kernel.Foot.Accs.racy_kept` at `Kernel.footLoopOf_excl`.
+  `Kernel.Foot.Accs.racy_kept` at `Kernel.footLoopOf_excl`; `Kernel.safe_of_foot_paths`, the
+  same with paths from the first block beside the chain (`coversEntryAt`), each thread's run along
+  one of them (`RetWith`) or through the loop: a thread whose guard leaves the path into the loop
+  takes such a path.
 
 What is not proved here: the premise `hR`, that each thread's run from a memory of the invariant
 goes through the loop to `ret` (`RetLsWith`) with a memory of the next. `Kernel.loopOf_retLs`
 gives such a run from the rounds' premises and an invariant on the rounds; the accesses' places
 are `Kernel.roundBufs_full` (the rounds' loads) and `Kernel.footLoopOf_store` (the path out's
 store at the thread's cell). Neither the rounds' premises at every thread nor the memory each
-round keeps is derived for all programs, so no kernel has an instance of this theorem yet.
+round keeps is derived for all programs, so no kernel discharges `hR` yet. The paths beside the
+chain are read by `Kernel.exitsOf` (MojoProof/Kernels/FootExit.lean), whose runs keep the
+invariant from their walks (`Kernel.retWith_exits`); `off_safe_paths` (MojoProofTest/FootExit.lean)
+is `Kernel.safe_of_foot_paths` at one kernel with those paths, its walks and loop obligations left
+as premises.
 -/
 
 namespace MojoProof.Sym
@@ -118,6 +125,51 @@ theorem Kernel.footLoopOf_start {P : Program} {fn : Func} {c : Bool} {fuel : Nat
     (fun p v hq t ht => by obtain ⟨bs, he, -⟩ := hP.byval p v hq t ht; simp [he])
     (fun p v hq hn m' hm' => ⟨v, hP.attrs p v hq hn m' hm'⟩) hP.placed hfn hsh hP.typed
 
+/-- **A counted loop's kernel safe at every launch of its footprint's test, with paths beside the
+loop**: `Kernel.safe_of_foot_loop` with paths `paths` from the first block that the path checker
+accepts (`hc`, `coversEntryAt`, `alloca` off) beside the chain `C`, each thread running to `ret`
+along one of them (`RetWith contract`) or through `C`'s loop (`RetLsWith contract`), with a memory
+that keeps `Kernel.Foot.Keeps` at `(k + 1 ≤ ·)` and has `Kernel.Foot.Accs` at `k + 1` (`hR`). For
+every program, kernel, flag, fuel, footprint, chain, paths, launch, arguments, memory and
+admission of `Kernel.safe_of_foot_loop`: a thread whose guard leaves the path into the loop (one
+out of the range of a row) takes such a path. `Kernel.sound_of_chainsAt` at the paths and the
+chain, as `Kernel.safe_of_foot_loop`. -/
+theorem Kernel.safe_of_foot_paths {P : Program} {fn : Func} {contract : Bool} {fuel : Nat}
+    {Fo : Kernel.Foot} {C : LoopChain} {paths : List (List (Nat × List Cond × Summary))}
+    {L : Launch} {args : List Val} {m : Mem} {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop}
+    (h : Kernel.footLoopOf P fn contract fuel = some Fo)
+    (hc : coversEntryAt false contract P fn paths = true)
+    (hcL : coversChainsAt false contract P fn [C] = true) (hL : Fo.launch L = true)
+    (hP : Fo.Pre fn P.layout args m) (hf : fn.check P.module = .ok ())
+    (hg : ∀ g ∈ P.module.globals.toList,
+      g.addrSpace = 3 ∧ (g.init = none ∧ g.isConst = false ∨ g.init = some .undef))
+    (hR : ∀ ch ω g c, Grid.start P fn L args m ch ω = .ok (g, c) →
+      ∀ k < g.threads.size, ∀ M f, Kernel.Foot.Keeps Fo fn args g.mem (k ≤ ·) M →
+        Kernel.Foot.Accs Fo fn args (Kernel.loopIx L) Kernel.loopWd k M.trace →
+        (Grid.thread g k).frames = [f] →
+        (∃ ps ∈ paths, RetWith contract (Valuation.entry (c k) 0 M f)
+          (fun me => Kernel.Foot.Keeps Fo fn args g.mem (k + 1 ≤ ·) me ∧
+            Kernel.Foot.Accs Fo fn args (Kernel.loopIx L) Kernel.loopWd (k + 1) me.trace) ps) ∨
+        RetLsWith contract (fun me => Kernel.Foot.Keeps Fo fn args g.mem (k + 1 ≤ ·) me ∧
+            Kernel.Foot.Accs Fo fn args (Kernel.loopIx L) Kernel.loopWd (k + 1) me.trace)
+          C.loops (Valuation.entry (c k) 0 M f) C.l C.ds C.S C.E)
+    (hfn : P.entry fn.name = some fn := by mojo_entry)
+    (hsh : sharedFits P.layout P.module.globals.toList L.dynShared = true := by rfl) :
+    Kernel.Safe P fn L args m adm (fun m => some m.blocks) := by
+  have hix := Kernel.footLoopOf_excl h hL
+  refine Kernel.Safe.of_sound (R := fun _ => True) <|
+    Kernel.sound_of_chainsAt (alloca := false) (contract := contract) (paths := paths)
+      (chains := [C]) hc hcL hP.closed.bytesIn
+      (fun ch ω _ => Kernel.footLoopOf_start h hL hP hf hg ch ω hfn hsh)
+      (fun _ _ h => congrArg some h) (fun ch ω g c _ hst => ?_) hfn
+  refine ⟨fun k M => Kernel.Foot.Keeps Fo fn args g.mem (k ≤ ·) M ∧
+      Kernel.Foot.Accs Fo fn args (Kernel.loopIx L) Kernel.loopWd k M.trace,
+    ⟨Kernel.Foot.Keeps.refl, by rw [Grid.start_trace hst]; exact Kernel.Foot.Accs.nil⟩,
+    fun k hk M f hM hf => (hR ch ω g c hst k hk M f hM.1 hM.2 hf).imp id
+      fun hC => ⟨C, List.mem_singleton_self _, hC⟩,
+    fun M hM => ⟨(Kernel.Foot.Accs.racy_kept hM.2 hix hP.apart).1,
+      (Kernel.Foot.Accs.racy_kept hM.2 hix hP.apart).2, _, rfl, trivial⟩⟩
+
 /-- **A counted loop's kernel safe at every launch of its footprint's test**, for every program `P`,
 kernel `fn` that is its entry of its name (`hfn`) and passes its check (`hf`), module globals of the
 start's kinds (`hg`), fuel, footprint `Fo` that `Kernel.footLoopOf` gives (`h`), flag `contract`
@@ -131,11 +183,11 @@ for `Fo` at the threads from `k` on (`Kernel.Foot.Keeps`) and whose trace has `F
 valuation through `C`'s loop to `ret` with a memory of the same at `k + 1` (`hR`, `RetLsWith
 contract`), then at every admitted address choice and oracle the launch starts and its grid does not
 fault, race, break an `!invariant.load` promise or deadlock, terminates, and observes one value of
-the blocks for every schedule. `Kernel.sound_of_chainsAt` at the chain, no path, the start by
-`Kernel.footLoopOf_start`, the final trace by `Kernel.Foot.Accs.racy_kept` at
-`Kernel.footLoopOf_excl` and `Fo.Pre`'s field `apart`, then `Kernel.Safe.of_sound`. The premise that
-carries the weight is `hR`, each thread's run: the rounds, the memory they keep and the places of
-their accesses. -/
+the blocks for every schedule. `Kernel.safe_of_foot_paths` at no path: `Kernel.sound_of_chainsAt`
+at the chain, the start by `Kernel.footLoopOf_start`, the final trace by
+`Kernel.Foot.Accs.racy_kept` at `Kernel.footLoopOf_excl` and `Fo.Pre`'s field `apart`, then
+`Kernel.Safe.of_sound`. The premise that carries the weight is `hR`, each thread's run: the
+rounds, the memory they keep and the places of their accesses. -/
 theorem Kernel.safe_of_foot_loop {P : Program} {fn : Func} {contract : Bool} {fuel : Nat}
     {Fo : Kernel.Foot} {C : LoopChain} {L : Launch} {args : List Val} {m : Mem}
     {adm : (Nat → Nat) → (Nat → Nat → Nat) → Prop}
@@ -153,19 +205,8 @@ theorem Kernel.safe_of_foot_loop {P : Program} {fn : Func} {contract : Bool} {fu
           C.loops (Valuation.entry (c k) 0 M f) C.l C.ds C.S C.E)
     (hfn : P.entry fn.name = some fn := by mojo_entry)
     (hsh : sharedFits P.layout P.module.globals.toList L.dynShared = true := by rfl) :
-    Kernel.Safe P fn L args m adm (fun m => some m.blocks) := by
-  have hix := Kernel.footLoopOf_excl h hL
-  refine Kernel.Safe.of_sound (R := fun _ => True) <|
-    Kernel.sound_of_chainsAt (alloca := false) (contract := contract) (paths := []) (chains := [C])
-      rfl hcL hP.closed.bytesIn
-      (fun ch ω _ => Kernel.footLoopOf_start h hL hP hf hg ch ω hfn hsh)
-      (fun _ _ h => congrArg some h) (fun ch ω g c _ hst => ?_) hfn
-  refine ⟨fun k M => Kernel.Foot.Keeps Fo fn args g.mem (k ≤ ·) M ∧
-      Kernel.Foot.Accs Fo fn args (Kernel.loopIx L) Kernel.loopWd k M.trace,
-    ⟨Kernel.Foot.Keeps.refl, by rw [Grid.start_trace hst]; exact Kernel.Foot.Accs.nil⟩,
-    fun k hk M f hM hf =>
-      .inr ⟨C, List.mem_singleton_self _, hR ch ω g c hst k hk M f hM.1 hM.2 hf⟩,
-    fun M hM => ⟨(Kernel.Foot.Accs.racy_kept hM.2 hix hP.apart).1,
-      (Kernel.Foot.Accs.racy_kept hM.2 hix hP.apart).2, _, rfl, trivial⟩⟩
+    Kernel.Safe P fn L args m adm (fun m => some m.blocks) :=
+  Kernel.safe_of_foot_paths (paths := []) h rfl hcL hL hP hf hg
+    (fun ch ω g c hst k hk M f hM hT hf => .inr (hR ch ω g c hst k hk M f hM hT hf)) hfn hsh
 
 end MojoProof.Sym

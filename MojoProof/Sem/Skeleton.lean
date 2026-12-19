@@ -1502,14 +1502,53 @@ theorem floatAbs_skel (t : FloatTy) (n₁ n₂ : Option Nat) {x₁ x₂ : Val} (
   all_goals try split_ifs
   all_goals first | exact .error _ | exact .ok rfl
 
+/-- For every float type, `floatsOf` on scalars related one by one gives one fault, or two lists
+of the same length, or `none` on both sides. -/
+theorem floatsOf_skel (t : FloatTy) {xs ys : List Val} (h : List.Forall₂ Val.Skel xs ys) :
+    Except.Rel (fun o₁ o₂ => o₁.map List.length = o₂.map List.length) (floatsOf t xs)
+      (floatsOf t ys) := by
+  induction h with
+  | nil => exact .ok rfl
+  | @cons x₁ x₂ xs ys hx _ ih =>
+    simp only [floatsOf]
+    refine ih.bind fun r₁ r₂ hr => ?_
+    rcases x₁ with _ | _ | _ | _ | _ | _ <;> rcases x₂ with _ | _ | _ | _ | _ | _
+    all_goals try (exfalso; simp [Val.Skel, Val.erase] at hx; done)
+    all_goals try (obtain ⟨rfl, -⟩ := Val.bits.inj hx)
+    all_goals simp only [Val.float?]
+    all_goals try exact .error _
+    all_goals try split_ifs
+    all_goals try exact .ok rfl
+    all_goals rcases r₁ with _ | l₁ <;> rcases r₂ with _ | l₂ <;>
+      simp only [Option.map_none, Option.map_some, reduceCtorEq, Option.some.injEq] at hr
+    all_goals first | exact .ok rfl | exact .error _ | exact .ok (by simp [hr])
+
+/-- For every float type, flags without `nnan` and `ninf` and every two oracle numbers,
+`floatReduce` (`vector.reduce.fmax` and `fmin`) on scalars related one by one gives one fault, or
+two related values: two floats of the type or `poison` on both sides. -/
+theorem floatReduce_skel (max : Bool) (t : FloatTy) {fm : FastMath} (hn : fm.nnan = false)
+    (hi : fm.ninf = false) (n₁ n₂ : Nat) {xs ys : List Val} (h : List.Forall₂ Val.Skel xs ys) :
+    Except.Rel Val.Skel (floatReduce max t fm n₁ xs) (floatReduce max t fm n₂ ys) := by
+  unfold floatReduce
+  refine (floatsOf_skel t h).bind fun o₁ o₂ ho => ?_
+  rcases o₁ with _ | _ | ⟨a, as⟩ <;> rcases o₂ with _ | _ | ⟨b, bs⟩ <;>
+    simp only [Option.map_none, Option.map_some, reduceCtorEq, Option.some.injEq,
+      List.length_nil, List.length_cons] at ho
+  all_goals try omega
+  · exact .ok rfl
+  · exact .error _
+  · simp only [withFlags_some hn hi, Option.elim]
+    exact .ok (Val.ofFloat_skel t _ _)
+
 /-- For every two contexts and two scopes, and flags without `nnan` and `ninf`, an intrinsic that
 reads a float choice (`Intrinsic.chooses`) other than `maxnum` and `minnum` (`rsqrt.approx`,
-`rcp.approx`, the approximate functions, the 8-bit conversions and NVVM's `fabs`), on arguments
+`rcp.approx`, the approximate functions, the 8-bit conversions, NVVM's `fabs` and the reductions
+`vector.reduce.fmax` and `fmin`), on arguments
 related one by one, gives one fault, or two results with related values that leave the scopes'
 memories unchanged (their rows of `Op.total_skel`): `rsqrt_skel`; `rcp.approx` and the
 approximate functions as `rsqrt.approx`; `cvtFromF8_skel`; two floats converted to 8-bit floats
-give two words of 16 bits, by `floats2_skel`; and NVVM's `fabs` lane by lane, by
-`floatAbs_skel`. -/
+give two words of 16 bits, by `floats2_skel`; NVVM's `fabs` lane by lane, by
+`floatAbs_skel`; and the reductions by `floatReduce_skel`. -/
 theorem chooses_skel {fm : FastMath} (hn : fm.nnan = false) (hi : fm.ninf = false) (c₁ c₂ : Ctx)
     (s₁ s₂ : Scope) {i : Intrinsic} (hc : i.chooses = true) (hm : (i matches .fminmax ..) = false)
     {xs ys : List Val} (h : List.Forall₂ Val.Skel xs ys) :
@@ -1563,6 +1602,22 @@ theorem chooses_skel {fm : FastMath} (hn : fm.nnan = false) (hi : fm.ninf = fals
       · exact ret (lanes_skel (fun _ _ _ h => floatAbs_skel _ _ _ h) hx)
       · exact .error _
     · exact .error _
+  case freduce max t =>
+    rcases h with _ | ⟨hx, _ | ⟨_, _⟩⟩
+    · exact .error _
+    · rename_i x₁ x₂
+      rcases x₁ with _ | _ | _ | _ | xs₁ | _ <;> rcases x₂ with _ | _ | _ | _ | xs₂ | _
+      all_goals try (exfalso; simp [Val.Skel, Val.erase] at hx; done)
+      all_goals simp only [intrinsic]
+      all_goals try exact .error _
+      obtain ⟨_, ⟨⟩, hxy⟩ := Val.skel_vec.1 hx
+      split
+      · exact ret (floatReduce_skel max _ hn hi _ _ hxy)
+      · exact .error _
+    · rename_i x₁ x₂ _ _ _ _
+      rcases x₁ with _ | _ | _ | _ | _ | _ <;> rcases x₂ with _ | _ | _ | _ | _ | _
+      all_goals simp only [intrinsic]
+      all_goals exact .error _
 
 /-- For every layout, type and list of attributes and memories related for some set of payload
 blocks, `withAttrs` on related values, if no attribute is a `range` or the values are equal, gives

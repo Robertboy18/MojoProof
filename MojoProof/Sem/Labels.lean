@@ -133,7 +133,7 @@ def Labels.stmtOk (lab : Labels) (prog : Program) (fn : Func) (st : Stmt) : Bool
         | some (.shfl _) => (!pr || noRange) && args.zipIdx.all fun ((a, _), j) =>
           sk a || j == 1 && pr && a.payOk P
         | some .rsqrtApprox | some .rcpApprox | some (.approx _) | some (.f8x2ToF16x2 _)
-        | some (.ffToF8x2 _) | some (.nvvmFabs _) =>
+        | some (.ffToF8x2 _) | some (.nvvmFabs _) | some (.freduce ..) =>
           pr && flags fm && noRange && ops (args.map (·.1))
         | _ => args.all (sk ·.1)
       else (!lab.ret g || pr) && args.zipIdx.all fun ((a, _), j) =>

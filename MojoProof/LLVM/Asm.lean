@@ -73,7 +73,10 @@ MojoProof/LLVM/Expand.lean; docs/TRUST.md, T30), which the semantics reads. So a
 approximate functions Mojo's `math` writes as inline PTX (`CvtAsm.approx`: `<f> $0, $1;` with
 `=f,f` for `f` one of `ex2.approx.ftz.f32`, `lg2.approx.ftz.f32` and `sqrt.approx.ftz.f32`,
 `Approx.ptx`), each written as a call of its NVVM intrinsic (`Approx.llvmName`; docs/TRUST.md,
-T32).
+T32). So are three fences (`CvtAsm.fence`: the templates `tcgen05.fence::before_thread_sync;`,
+`tcgen05.fence::after_thread_sync;` and `fence.release.sync_restrict::shared::cta.cluster;`, each
+with the empty constraint string and no operand), each written as a call of its NVVM intrinsic
+(`PtxFence`; docs/TRUST.md, T47 and T48).
 
 This module is executable code with no theorems.
 -/
@@ -363,9 +366,10 @@ end ReduxAsm
 
 /-- An instruction that Mojo writes as inline PTX and NVVM also has as an intrinsic
 (`CvtAsm.intrinsic`): an 8-bit float conversion, a form of PTX's `cvt` (PTX ISA 9.5,
-§9.7.10.24), or an approximate function of binary32 (`Approx`, §9.7.3). The importer reads a call
-of one as a call of that intrinsic (`Func.expandCvt`); that the template means the intrinsic is
-trusted (docs/TRUST.md, T30 for the conversions, T32 for the approximate functions). -/
+§9.7.10.24), an approximate function of binary32 (`Approx`, §9.7.3), or a fence (`PtxFence`,
+§9.7.15.4 and §9.7.18.11.1). The importer reads a call of one as a call of that intrinsic
+(`Func.expandCvt`); that the template means the intrinsic is trusted (docs/TRUST.md, T30 for the
+conversions, T32 for the approximate functions, T47 and T48 for the fences). -/
 inductive CvtAsm where
   /-- `cvt.rn.f16x2.<f>x2 $0, $1;` with constraints `=r,h`: two 8-bit floats of format `f` in a
   16-bit register to two halves in a 32-bit register, `llvm.nvvm.<f>x2.to.f16x2.rn`. -/
@@ -376,13 +380,19 @@ inductive CvtAsm where
   /-- `<f> $0, $1;` with constraints `=f,f`, `f` the PTX instruction of the approximate function
   (`Approx.ptx`): a float to a float, its NVVM intrinsic (`Approx.llvmName`). -/
   | approx (f : Approx)
+  /-- The fence `f`'s template (`tcgen05.fence::before_thread_sync;`,
+  `tcgen05.fence::after_thread_sync;` or `fence.release.sync_restrict::shared::cta.cluster;`) with
+  the empty constraint string: no result and no operand. Its NVVM intrinsic is
+  `Intrinsic.ptxFence f`. -/
+  | fence (f : PtxFence)
   deriving Repr, Inhabited, DecidableEq
 
 namespace CvtAsm
 
-/-- Every form: the conversions at E4M3 and E5M2, and every approximate function. -/
+/-- Every form: the conversions at E4M3 and E5M2, every approximate function and every fence. -/
 def all : List CvtAsm :=
-  [F8.e4m3, .e5m2].flatMap (fun f => [toF16x2 f, ofF32 f]) ++ Approx.all.map approx
+  [F8.e4m3, .e5m2].flatMap (fun f => [toF16x2 f, ofF32 f]) ++ Approx.all.map approx ++
+    PtxFence.all.map fence
 
 /-- The template and the constraint string of form `a`, as LLVM writes them in the call. The
 constraint codes are LangRef's NVPTX ones ("Constraint Codes": `h` a 16-bit, `r` a 32-bit and `f`
@@ -391,6 +401,9 @@ def text : CvtAsm → String × String
   | toF16x2 f => (s!"cvt.rn.f16x2.{f.x2} $0, $1;", "=r,h")
   | ofF32 f => (s!"cvt.rn.satfinite.{f.x2}.f32 $0, $1, $2;", "=h,f,f")
   | approx f => (s!"{f.ptx} $0, $1;", "=f,f")
+  | fence .tcBefore => ("tcgen05.fence::before_thread_sync;", "")
+  | fence .tcAfter => ("tcgen05.fence::after_thread_sync;", "")
+  | fence .releaseCta => ("fence.release.sync_restrict::shared::cta.cluster;", "")
 
 /-- The form whose template and constraints are `template` and `constraints`, with or without
 `sideeffect` (which keeps LLVM from removing or moving the call and changes nothing the template
@@ -403,13 +416,16 @@ def intrinsic : CvtAsm → Intrinsic
   | toF16x2 f => .f8x2ToF16x2 f
   | ofF32 f => .ffToF8x2 f
   | approx f => .approx f
+  | fence f => .ptxFence f
 
 /-- The call's result type and operand types: `i32` from an `i16` (the registers of `=r` and
-`h`), `i16` from two floats (`=h`, `f`, `f`), and a float from a float (`=f`, `f`). -/
+`h`), `i16` from two floats (`=h`, `f`, `f`), a float from a float (`=f`, `f`), and `void` from
+nothing (a fence, whose constraint string is empty). -/
 def sig : CvtAsm → Ty × List Ty
   | toF16x2 _ => (.int 32, [.int 16])
   | ofF32 _ => (.int 16, [.fp .float, .fp .float])
   | approx _ => (.fp .float, [.fp .float])
+  | fence _ => (.void, [])
 
 end CvtAsm
 

@@ -5,7 +5,7 @@ import MojoProof.Sym.Block
 # The block checker's rule table
 
 The rules and refusals of the block checker (`SState.stmt` and `SState.exitAt`,
-MojoProof/Sym/Checker.lean) for every constructor of `Inst` (22), `Term` (5) and `Intrinsic` (33),
+MojoProof/Sym/Checker.lean) for every constructor of `Inst` (22), `Term` (5) and `Intrinsic` (35),
 by `@[mojo_rule]` and mojo_refuse (MojoProof/Sym/RuleAttr.lean). The rules are lemmas of other
 modules, tagged here: `exec_bin`, `exec_icmp`, `exec_cast`, `exec_extract`, `exec_insertvalue`,
 `exec_extractelement`, `exec_insertelement`, `exec_gep`, `exec_load`, `exec_store`, `exec_alloca`,
@@ -74,8 +74,8 @@ attribute [mojo_rule Inst.call Intrinsic.minmax Intrinsic.reduceAnd Intrinsic.ex
 attribute [mojo_rule Inst.call Intrinsic.trap
   "llvm.trap, whose node (SNode.callAt) is the abort: its obligation holds at no valuation, so \
   no walk through it passes the admission"] exec_argsOnly
-attribute [mojo_rule Inst.call Intrinsic.fminmax Intrinsic.rsqrtApprox Intrinsic.rcpApprox
-  Intrinsic.approx Intrinsic.f8x2ToF16x2 Intrinsic.ffToF8x2 Intrinsic.nvvmFabs
+attribute [mojo_rule Inst.call Intrinsic.fminmax Intrinsic.freduce Intrinsic.rsqrtApprox
+  Intrinsic.rcpApprox Intrinsic.approx Intrinsic.f8x2ToF16x2 Intrinsic.ffToF8x2 Intrinsic.nvvmFabs
   "an intrinsic whose value its arguments and its step's oracle numbers alone give \
   (Intrinsic.chooses): no fast-math flags or call-site attributes, each argument an operand or a \
   closed constant (SNode.callAt, at its statement's oracle numbers)"] exec_chOnly
@@ -121,7 +121,7 @@ mojo_refuse Term.br Term.condBr "a condition or phi operand outside the fragment
 mojo_refuse Term.switch Term.unreachable : "SState.exitAt has no case for it"
 mojo_refuse Intrinsic.minmax Intrinsic.reduceAnd Intrinsic.extract Intrinsic.stepvector
   Intrinsic.countZeros Intrinsic.ctpop Intrinsic.fabs Intrinsic.trap Intrinsic.pure
-  Intrinsic.fminmax Intrinsic.rsqrtApprox Intrinsic.rcpApprox Intrinsic.approx
+  Intrinsic.fminmax Intrinsic.freduce Intrinsic.rsqrtApprox Intrinsic.rcpApprox Intrinsic.approx
   Intrinsic.f8x2ToF16x2 Intrinsic.ffToF8x2 Intrinsic.nvvmFabs
   "with fast-math flags, call-site attributes, or an argument neither an operand nor a closed \
   constant" :
@@ -133,7 +133,7 @@ mojo_refuse Intrinsic.lifetime
   on, which SState.start leaves off"
 mojo_refuse Intrinsic.barrier Intrinsic.shfl Intrinsic.redux Intrinsic.warp
   Intrinsic.cpAsyncCommit Intrinsic.cpAsyncWait Intrinsic.ldmatrix Intrinsic.mma
-  Intrinsic.mbarrier Intrinsic.bar Intrinsic.bulk :
+  Intrinsic.mbarrier Intrinsic.bar Intrinsic.bulk Intrinsic.ptxFence Intrinsic.fma :
   "SState.stmt has no case for a call of it"
 mojo_refuse Intrinsic.pure "llvm.assume" :
   "Intrinsic.argsOnly excludes it (it has no value), and SState.stmt has no other case for it"

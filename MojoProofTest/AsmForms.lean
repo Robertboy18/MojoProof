@@ -8,8 +8,8 @@ forms of `AsmCall` (MojoProof/LLVM/Asm.lean), which `Module.check` accepts and
 `MojoProof.Sem.exec` gives no meaning to, and the members of the three families the importer
 expands before the semantics (`Module.expandAsm`, MojoProof/LLVM/Expand.lean): Triton's
 predicated loads and stores (`PredAsm`, `Func.expandAsm`), the warp reductions (`ReduxAsm`,
-`Module.expandRedux`), and the 8-bit float conversions and the approximate `ex2`, `lg2` and
-`sqrt` of binary32 (`CvtAsm`, `Func.expandCvt`). Each line is
+`Module.expandRedux`), and the 8-bit float conversions, the approximate `ex2`, `lg2` and
+`sqrt` of binary32 and three fences (`CvtAsm`, `Func.expandCvt`). Each line is
 tab-separated: the kind, the form's constructor (`repr`), the call's result type
 (`Printer.ty`), then its template and constraint string quoted as LLVM writes them in the call
 (`Printer.quote`). The table is computed from each kind's `all` list, the list its `ofText?` looks a
@@ -108,6 +108,9 @@ CvtAsm	MojoProof.LLVM.CvtAsm.ofF32 (MojoProof.LLVM.F8.e5m2)	i16	"cvt.rn.satfinit
 CvtAsm	MojoProof.LLVM.CvtAsm.approx (MojoProof.LLVM.Approx.ex2)	float	"ex2.approx.ftz.f32 $0, $1;"	"=f,f"
 CvtAsm	MojoProof.LLVM.CvtAsm.approx (MojoProof.LLVM.Approx.lg2)	float	"lg2.approx.ftz.f32 $0, $1;"	"=f,f"
 CvtAsm	MojoProof.LLVM.CvtAsm.approx (MojoProof.LLVM.Approx.sqrt)	float	"sqrt.approx.ftz.f32 $0, $1;"	"=f,f"
+CvtAsm	MojoProof.LLVM.CvtAsm.fence (MojoProof.LLVM.PtxFence.tcBefore)	void	"tcgen05.fence::before_thread_sync;"	""
+CvtAsm	MojoProof.LLVM.CvtAsm.fence (MojoProof.LLVM.PtxFence.tcAfter)	void	"tcgen05.fence::after_thread_sync;"	""
+CvtAsm	MojoProof.LLVM.CvtAsm.fence (MojoProof.LLVM.PtxFence.releaseCta)	void	"fence.release.sync_restrict::shared::cta.cluster;"	""
 -/
 #guard_msgs in
 #eval show IO Unit from do

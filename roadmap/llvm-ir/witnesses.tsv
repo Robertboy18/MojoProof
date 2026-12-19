@@ -23,8 +23,11 @@ MojoProof.Kernels.repeatTorch	-	-	-	-	-
 MojoProof.Kernels.repeat_safe	-	-	-	-	-
 MojoProof.Kernels.repeat_safe.sound_of	-	-	-	-	-
 MojoProof.Kernels.setBufAt.safe_at	-	-	-	-	-
+MojoProof.Kernels.setBufFill	-	-	-	-	-
+MojoProof.Kernels.setBufFull	-	-	-	-	-
 MojoProof.Kernels.setBufSound	-	-	-	-	-
 MojoProof.Kernels.setBufTorch	-	-	-	-	-
+MojoProof.Kernels.setBufZeros	-	-	-	-	-
 MojoProof.Kernels.setBuf_safe	-	-	-	-	-
 MojoProof.Kernels.setBuf_safe.sound_of	-	-	-	-	-
 MojoProof.Kernels.vadd.correct	MojoProofTest.ElemObs.vadd_obs23	-	MojoProof.Kernels.vadd.prog	MojoProof.Kernels.vadd.fn_0	vector_addition_vector_addition6A6A_793e5fe36a195e73
@@ -61,6 +64,12 @@ MojoProofTest.FootBase.dsx_safe.sound_of	-	-	-	-	-
 MojoProofTest.FootBase.lit1_safe	-	-	-	-	-
 MojoProofTest.FootBase.lit1_safe.sound_of	-	-	-	-	-
 MojoProofTest.FootBase.safe7	-	-	-	-	-
+MojoProofTest.FootEntry.naiveSm100_safe_in	-	-	-	-	-
+MojoProofTest.FootEntry.off_safe_in	-	-	-	-	-
+MojoProofTest.FootExit.naiveSm100_safe	-	-	-	-	-
+MojoProofTest.FootExit.off_safe_exits	-	-	-	-	-
+MojoProofTest.FootExit.off_safe_paths	-	-	-	-	-
+MojoProofTest.FootExit.off_safe_split	-	-	-	-	-
 MojoProofTest.FootFams.v16_at	-	-	-	-	-
 MojoProofTest.FootFams.v16_safe	-	-	-	-	-
 MojoProofTest.FootFams.vb16_at	-	-	-	-	-

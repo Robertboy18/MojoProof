@@ -256,6 +256,10 @@ QUOTES = {
     'parallel-synchronization-and-communication-instructions-redux-sync':
         'Perform reduction operation on the data from each predicated active thread in the thread '
         'group.',
+    'tcgen05-instructions-tcgen05-fence':
+        'Specialized fence for the asynchronous tcgen05 operations.',
+    'parallel-synchronization-and-communication-instructions-membar':
+        'Enforce an ordering of memory operations.',
 }
 PTX_ANCHORS = {a for a in QUOTES if not a.endswith(('-instruction', '-intrinsic'))}
 
@@ -338,6 +342,8 @@ ASM_REF = {
     'redux.sync': 'parallel-synchronization-and-communication-instructions-redux-sync',
     'ex2': 'floating-point-instructions-ex2', 'lg2': 'floating-point-instructions-lg2',
     'sqrt': 'floating-point-instructions-sqrt',
+    'tcgen05.fence': 'tcgen05-instructions-tcgen05-fence',
+    'fence': 'parallel-synchronization-and-communication-instructions-membar',
 }
 # The outcome of the Modelled table's run that is a family's meaning, when it is not `returns`:
 # `llvm.trap` "is lowered to the target-dependent trap instruction. If the target does not have

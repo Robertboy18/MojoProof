@@ -188,7 +188,8 @@ programs the terms `mojo_import` added (`MojoProof.Kernels`).
   `"target-cpu"` in the module it is unsupported; without it an "sm_90" helper of an "sm_80" entry
   is unsupported
   (`Module.cpuMixed`), and an "sm_80" helper of an "sm_80" entry and a module with no `"target-cpu"`
-  run; a `volatile` load, store and `atomicrmw` are unsupported, and their plain twins run; a load
+  run; a `volatile` load and store run as their plain twins do (TRUST T57), a `volatile`
+  `atomicrmw` is unsupported and its plain twin runs; a load
   from an `alloca` after `lifetime.end` or before `lifetime.start` is unsupported (poison in LLVM),
   with `!noundef` undefined behavior, and a store after `lifetime.end` undefined behavior, and both
   run in the lifetime; the same holds for a helper's load (used or discarded, with `!noundef` too)
@@ -1632,8 +1633,9 @@ unsupported (`Module.cpuMixed`, this library's one target per module): an "sm_90
 "sm_80" function, and an "sm_80" entry calling an "sm_90" helper, with `griddepcontrol.wait` in the
 helper or without; the same helper runs under an "sm_90" entry, and an "sm_80" helper runs under an
 "sm_80" entry. With no `"target-cpu"` in the module, the helper's
-`griddepcontrol.wait` is unsupported and a helper without it runs. A `volatile` load, store and
-`atomicrmw` are unsupported (`Stmt.checkMd`); without `volatile` each runs. A load from an `alloca`
+`griddepcontrol.wait` is unsupported and a helper without it runs. A `volatile` load and store
+run as the plain access (`Stmt.checkMd`, TRUST T57), the same words as without `volatile`; a
+`volatile` `atomicrmw` is unsupported, and without `volatile` it runs. A load from an `alloca`
 after `lifetime.end` or before `lifetime.start` is unsupported (LangRef, "Object Lifetime": poison,
 which the semantics does not give to a load), and a store after `lifetime.end` is undefined behavior
 (`Mem.check`: the block is dead); in the lifetime the load gives the stored word. With `!noundef`
@@ -1835,8 +1837,10 @@ def accessTests : Array String :=
     (runText (helperWith (sm "sm_80") (sm "sm_80") false) 1 buf 1) ++
   checkWords "no target-cpu in the module" [3]
     (runText (helperWith "nounwind" "nounwind" false) 1 buf 1) ++
-  (vol "volatile ").foldl (fun acc (k, body, _) => acc ++
-    checkFault s!"volatile {k}" "volatile access" (runText (kernel body "") 1 buf 1)) #[] ++
+  (vol "volatile ").foldl (fun acc (k, body, w) => acc ++
+    (if k == "atomicrmw" then
+      checkFault s!"volatile {k}" "volatile access" (runText (kernel body "") 1 buf 1)
+    else checkWords s!"volatile {k}" [w] (runText (kernel body "") 1 buf 1))) #[] ++
   (vol "").foldl (fun acc (k, body, w) => acc ++
     checkWords s!"{k}, not volatile" [w] (runText (kernel body "") 1 buf 1)) #[] ++
   checkWords "load in the lifetime" [7] (runText (life copy) 1 buf 1) ++

@@ -18,7 +18,8 @@ thread's step, and keeps the footprint's decided safety as it is.
   block `o`, cells `cell` of `w` bytes and bytes `bs`: on each memory that keeps the start's
   blocks (`Kernel.Foot.Keeps`), has the footprint's accesses (`Kernel.Foot.Accs`) and meets `Elem`
   after `k` threads, each run of the last block's effects of a path the thread walks to `ret`
-  ends in a memory of `Elem` after `k + 1` threads.
+  whose trace has the footprint's accesses at `k + 1` ends in a memory of `Elem` after `k + 1`
+  threads.
 * `MojoProof.Sym.Kernel.Foot.sound_of_step`: `Kernel.Foot.safe_of_step` with `StepV` added, for
   every footprint, flag, program, kernel, launch, arguments and memory of `F.Pre`, admission,
   indices with each written element one thread's (`Kernel.Foot.Excl`), widths and paths:
@@ -107,10 +108,11 @@ start's), output block `o`, cells `cell` of `w` bytes and bytes `bs`: for each t
 with frame `f` and each memory `M` that keeps the start's blocks for `F` at the threads from `k`
 on (`Kernel.Foot.Keeps`), whose trace has `F`'s accesses at `k` (`Kernel.Foot.Accs`) and that
 meets `Elem` from `g`'s memory after `k` threads, every run (to `me`) of the last block's
-effects of a path of `paths` that the thread walks to `ret` from its entry valuation ends in a
-memory of `Elem` after `k + 1` threads: block `o` with thread `k`'s bytes `bs k` put at
-`cell k` (nothing at `bs k = none`), every other block unchanged, every access owned. It takes
-the runs `Kernel.Foot.Step` proves to exist and says only what they store. -/
+effects of a path of `paths` that the thread walks to `ret` from its entry valuation, whose
+trace has `F`'s accesses at `k + 1` (as `Kernel.Foot.Step` proves of it), ends in a memory of
+`Elem` after `k + 1` threads: block `o` with thread `k`'s bytes `bs k` put at `cell k` (nothing
+at `bs k = none`), every other block unchanged, every access owned. It takes the runs
+`Kernel.Foot.Step` proves to exist and says only what they store. -/
 def Kernel.Foot.StepV (F : Kernel.Foot) (fn : Func) (args : List Val)
     (ix : Kernel.FootBuf → Nat → Nat → Prop) (wd : Kernel.FootBuf → Nat) (contract : Bool)
     (paths : List (List (Nat × List Cond × Summary))) (g : Grid) (c : Nat → Ctx) (o w : Nat)
@@ -124,7 +126,7 @@ def Kernel.Foot.StepV (F : Kernel.Foot) (fn : Func) (args : List Val)
       (vals ((Valuation.entry (c k) 0 M f).lastWith contract l S q).1
         ((Valuation.entry (c k) 0 M f).lastWith contract l S q).2.2.nodes)
       ((Valuation.entry (c k) 0 M f).lastWith contract l S q).2.2.effs = .ok me →
-    Elem g.mem o w cell bs (k + 1) me
+    Kernel.Foot.Accs F fn args ix wd (k + 1) me.trace → Elem g.mem o w cell bs (k + 1) me
 
 /-- **A loop-free kernel is sound from its footprint's step and value step**, for every
 footprint `F`, flag, program, kernel `fn`, launch `L`, layout, arguments and memory `m` of
@@ -172,7 +174,7 @@ theorem Kernel.Foot.sound_of_step {F : Kernel.Foot} {contract : Bool} {prog : Pr
       exact Nat.not_succ_le_self k
     exact ⟨me, hr', Kernel.Foot.Keeps.path (T := (k + 1 ≤ ·)) hB hW (noAlloca_mem hn hp) hd
       (hM.1.mono fun _ hj => Nat.le_of_succ_le hj) hr', hA,
-      hV ch ω g c ha h k hk M f hM.1 hM.2.1 hM.2.2 hf l' ds S q hp hw hr me hr'⟩
+      hV ch ω g c ha h k hk M f hM.1 hM.2.1 hM.2.2 hf l' ds S q hp hw hr me hr' hA⟩
   · obtain ⟨hr, hk⟩ := Kernel.Foot.Accs.racy_kept hM.2.1 hix hP.apart
     refine ⟨hr, hk, fun x hx => ?_, fun b x hb hx => ?_⟩
     · rw [hM.2.2.cells, Grid.start_blocks h hx, (Grid.start_args h hfn).1]

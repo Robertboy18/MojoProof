@@ -20,8 +20,8 @@ caller's frame). This module has the segment's checker and its theorem:
   before a call passes (`Func.callPreBad`) and whose attributes and body `Func.check` accepts (the
   check `step` makes at the call); every argument has an entry (`SState.tvOp`).
 * `summarizeCall P fn lbl p0 p1`: the statements at positions `p0 ≤ pc < p1` of block `lbl` by the
-  checker's statement case (`SState.run`, without `fmul contract`), ending at such a call at
-  `p1`: the state after them, the callee and the argument terms.
+  checker's statement case (`SState.run`, with `fmul contract` when the flag `contract` is on),
+  ending at such a call at `p1`: the state after them, the callee and the argument terms.
 * `exec_call_def`, `step_call_def`: `exec` of such a call is `.call` of the callee on the
   arguments' values, and the step there pushes the callee's frame, at its entry block, position 0,
   with its parameters' registers set to the arguments' values, no `alloca` block, and the caller's
@@ -81,17 +81,19 @@ def SState.callOf (P : Program) (σ : SState) (st : Stmt) : Option (Func × List
   else none
 
 /-- The statements at positions `p0 ≤ pc < p1` of block `lbl` of `fn`, run as `summarizeTo` runs
-them (from `SState.start` with the `alloca` flag `alloca`, without `fmul contract`), ending at the
-call of a defined function at position `p1` (`SState.callOf`): the state after them, the callee
-and the argument terms. The segment's obligations are that each argument term evaluates, that the
-state's effects run, and the state's. `none` when `p1 < p0`, the block has no statement at `p1`, a
-statement before it is outside the fragment, or the statement at `p1` is not such a call. -/
-def summarizeCall (P : Program) (fn : Func) (lbl p0 p1 : Nat) (alloca : Bool := false) :
+them (from `SState.start` with the `alloca` flag `alloca`, with `fmul contract` when `contract`),
+ending at the call of a defined function at position `p1` (`SState.callOf`): the state after them,
+the callee and the argument terms. The segment's obligations are that each argument term
+evaluates, that the state's effects run, and the state's. `none` when `p1 < p0`, the block has
+no statement at `p1`, a statement before it is outside the fragment, or the statement at `p1` is
+not such a call. -/
+def summarizeCall (P : Program) (fn : Func) (lbl p0 p1 : Nat) (alloca : Bool := false)
+    (contract : Bool := false) :
     Option (SState × Func × List SVal) :=
   match fn.blocks.find? (·.label == lbl) with
   | some b => match b.stmts[p1]? with
     | some st => if p0 ≤ p1 then
-        match SState.run false P lbl p0 ((b.stmts.toList.drop p0).take (p1 - p0)) 0
+        match SState.run contract P lbl p0 ((b.stmts.toList.drop p0).take (p1 - p0)) 0
             { SState.start fn lbl p0 b with alloca } with
         | some σ => (σ.callOf P st).map fun r => (σ, r.1, r.2)
         | none => none
@@ -223,9 +225,9 @@ theorem callOf_some {P : Program} {σ : SState} {st : Stmt} {fd : Func} {xs : Li
 
 /-- The callee `summarizeCall` gives is the module's first function of its name, the one the call
 finds: for every program, function, block, positions, flag, state, callee and argument terms. -/
-theorem summarizeCall_find {P : Program} {fn : Func} {lbl p0 p1 : Nat} {alloca : Bool}
+theorem summarizeCall_find {P : Program} {fn : Func} {lbl p0 p1 : Nat} {alloca contract : Bool}
     {σ : SState} {g : Func} {xs : List SVal}
-    (hS : summarizeCall P fn lbl p0 p1 alloca = some (σ, g, xs)) :
+    (hS : summarizeCall P fn lbl p0 p1 alloca contract = some (σ, g, xs)) :
     P.module.funcs.find? (·.name == g.name) = some g := by
   unfold summarizeCall at hS
   split at hS
@@ -259,8 +261,9 @@ memory `me` the effects make; the argument terms have values `ws`; `g` has a fir
 `g` is `norecurse` only when no frame of the stack runs a function of its name, the step there
 pushes `g`'s frame `fc` (at its first block's label, position 0, with `calleeRegs g ws`, no
 `fmul contract` operands and no `alloca` block) above `fe` recording the call's position. -/
-theorem Seg.call {P : Program} {fn : Func} {lbl p0 p1 : Nat} {alloca : Bool} {σ : SState}
-    {g : Func} {xs : List SVal} (hS : summarizeCall P fn lbl p0 p1 alloca = some (σ, g, xs))
+theorem Seg.call {P : Program} {fn : Func} {lbl p0 p1 : Nat} {alloca contract : Bool}
+    {σ : SState} {g : Func} {xs : List SVal}
+    (hS : summarizeCall P fn lbl p0 p1 alloca contract = some (σ, g, xs))
     {c : Ctx} (hP : c.prog = P) {t : Thread} {m : Mem} {f : Frame} {rest : List Frame}
     (ht : t.frames = f :: rest) (hfn : f.fn = fn) (hl : f.label = lbl) (hp : f.pc = p0)
     (hds : ∀ d ∈ xs.map Cond.ok ++ .mem σ.effs :: σ.obls, d.Holds (Valuation.entry c t.k m f)

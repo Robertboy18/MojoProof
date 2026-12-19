@@ -70,7 +70,7 @@ theorem vadd_stepV {L : Launch} (hL : L.Valid) (hg : L.grid .y = 1 ∧ L.grid .z
     (ix : Kernel.FootBuf → Nat → Nat → Prop) (wd : Kernel.FootBuf → Nat) :
     Kernel.Foot.StepV vaddF Kernels.vadd.fn_0 (Kernels.vadd.args a b o (BitVec.ofNat 32 n)) ix wd
       false Kernels.vadd.paths g c o 4 (fun i => 4 * i) (vadd.bytes ω x y n) := by
-  intro k hk M f _ _ hE hf l ds S q hp hw _ me hrun
+  intro k hk M f _ _ hE hf l ds S q hp hw _ me hrun _
   have hfn : Kernels.vadd.prog.entry Kernels.vadd.fn_0.name = some Kernels.vadd.fn_0 := by
     mojo_entry
   have hk' : k < volume L.grid * volume L.block := by

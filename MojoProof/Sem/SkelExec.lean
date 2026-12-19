@@ -637,9 +637,9 @@ theorem Attr.name_ne {x : Attr} (h : (x == .flag "noundef") = true) : x.name ≠
 `asm` is refused in both runs; a defined function gets arguments related by `Val.Skel` at its
 payload parameters, by (O4) for the arguments and `range`-free payload parameters; a declared
 intrinsic of `maxnum` or `minnum` gives related results by `fminmax_skel`, and of `rsqrt.approx`,
-`rcp.approx` or an 8-bit conversion by `chooses_skel`, a `shfl.sync` waits with arguments equal
-after `Intrinsic.eraseArgs`, and every other intrinsic, of skeleton arguments by (O1), gives one
-result by `intrinsic_skel`. -/
+`rcp.approx`, an 8-bit conversion, NVVM's `fabs` or `vector.reduce.fmax` / `fmin` by
+`chooses_skel`, a `shfl.sync` waits with arguments equal after `Intrinsic.eraseArgs`, and every
+other intrinsic, of skeleton arguments by (O1), gives one result by `intrinsic_skel`. -/
 theorem exec_call_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat → Nat} {k : Nat}
     {f₁ f₂ : Frame} {m₁ m₂ : Mem} {res : Option Nat} {fm : FastMath} {cc : Ty}
     {callee : Callee} {args : List (TValue × List Attr)} {md : List (String × Nat)}
@@ -782,7 +782,7 @@ theorem exec_call_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat �
     dsimp only
     by_cases hsp : (match (generalizing := false) i with
       | .fminmax .. | .rsqrtApprox | .rcpApprox | .approx _ | .f8x2ToF16x2 _ | .ffToF8x2 _
-      | .nvvmFabs _
+      | .nvvmFabs _ | .freduce ..
       | .shfl _ => true
       | _ => false) = true
     swap
@@ -885,7 +885,8 @@ theorem exec_call_skel {lab : Labels} {pay : Nat → Prop} {c : Ctx} {o : Nat �
             ((List.mem_zipIdx_iff_getElem? (x := ((tv, as), j))).2 ha)
           simp only [hj, Bool.not_true, Bool.false_or, Bool.and_eq_true] at h
           exact h.1.1
-    case rsqrtApprox | rcpApprox | approx _ | f8x2ToF16x2 _ | ffToF8x2 _ | nvvmFabs _ =>
+    case rsqrtApprox | rcpApprox | approx _ | f8x2ToF16x2 _ | ffToF8x2 _ | nvvmFabs _
+      | freduce _ _ =>
       intro _ hcm
       refine .bind_eq _ fun _ _ => ?_
       dsimp only at hok
